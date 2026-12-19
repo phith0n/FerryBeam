@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../platform/update_service.dart' show UpdateUrgency;
+
 /// "Theme" on the settings page.
 enum ThemeChoice { system, light, dark }
 
@@ -25,6 +27,7 @@ class UiPrefs {
     this.photosAsOriginals = false,
     this.autoUpdateCheck = true,
     this.dismissedUpdate,
+    this.urgentUpdate,
   });
 
   /// Computers: Enter sends and Shift+Enter starts a new line; off, Enter
@@ -46,15 +49,23 @@ class UiPrefs {
   /// are converted before sending (`PlatformServices.preparePhotos`).
   final bool photosAsOriginals;
 
-  /// Windows, macOS and Android outside Google Play: look for a newer
-  /// FerryBeam by itself (Advanced settings). Off, only "Check for updates"
-  /// under About looks.
+  /// Where there are updates (not Google Play): tell the user about a newer
+  /// FerryBeam found by the automatic checks (Advanced settings). Off, the
+  /// checks still run but only an important or required update is shown;
+  /// "Check for updates" under About shows any.
   final bool autoUpdateCheck;
 
   /// The version whose banner the user closed; the banner comes back only
   /// for a later one. Null: none closed.
   final String? dismissedUpdate;
 
+  /// The last successful update check found an important or required
+  /// update ([UrgentUpdate]); kept so that the app is in that state from
+  /// the start of the next run, before (or without) a check of its own.
+  /// Null: none, or the last check found none.
+  final UrgentUpdate? urgentUpdate;
+
+  /// [clearUrgentUpdate]: [urgentUpdate] becomes null.
   UiPrefs copyWith({
     bool? enterSends,
     bool? notifyMessages,
@@ -64,6 +75,8 @@ class UiPrefs {
     bool? photosAsOriginals,
     bool? autoUpdateCheck,
     String? dismissedUpdate,
+    UrgentUpdate? urgentUpdate,
+    bool clearUrgentUpdate = false,
   }) => UiPrefs(
     enterSends: enterSends ?? this.enterSends,
     notifyMessages: notifyMessages ?? this.notifyMessages,
@@ -73,6 +86,7 @@ class UiPrefs {
     photosAsOriginals: photosAsOriginals ?? this.photosAsOriginals,
     autoUpdateCheck: autoUpdateCheck ?? this.autoUpdateCheck,
     dismissedUpdate: dismissedUpdate ?? this.dismissedUpdate,
+    urgentUpdate: clearUrgentUpdate ? null : urgentUpdate ?? this.urgentUpdate,
   );
 
   Map<String, Object?> toJson() => {
@@ -84,6 +98,7 @@ class UiPrefs {
     'photosAsOriginals': photosAsOriginals,
     'autoUpdateCheck': autoUpdateCheck,
     'dismissedUpdate': ?dismissedUpdate,
+    'urgentUpdate': ?urgentUpdate?.toJson(),
   };
 
   static UiPrefs fromJson(Map<String, Object?> json) {
@@ -115,6 +130,7 @@ class UiPrefs {
         final String version when version.isNotEmpty => version,
         _ => null,
       },
+      urgentUpdate: UrgentUpdate.fromJson(json['urgentUpdate']),
     );
   }
 
@@ -128,7 +144,8 @@ class UiPrefs {
       other.language == language &&
       other.photosAsOriginals == photosAsOriginals &&
       other.autoUpdateCheck == autoUpdateCheck &&
-      other.dismissedUpdate == dismissedUpdate;
+      other.dismissedUpdate == dismissedUpdate &&
+      other.urgentUpdate == urgentUpdate;
 
   @override
   int get hashCode => Object.hash(
@@ -140,10 +157,77 @@ class UiPrefs {
     photosAsOriginals,
     autoUpdateCheck,
     dismissedUpdate,
+    urgentUpdate,
   );
 
   @override
   String toString() => 'UiPrefs(${toJson()})';
+}
+
+/// An important or required update, as the last successful check of
+/// [appVersion] found it ([UiPrefs.urgentUpdate]). Only what the screen
+/// needs before a check of its own: never a package address or hash, so
+/// "Update" always starts from a fresh, verified check.
+@immutable
+class UrgentUpdate {
+  const UrgentUpdate({
+    required this.appVersion,
+    required this.version,
+    required this.urgency,
+  });
+
+  /// The version of FerryBeam that was asked to update. Another version
+  /// (the user updated) ignores this.
+  final String appVersion;
+
+  /// The version offered, for the banner's words.
+  final String version;
+
+  /// [UpdateUrgency.important] or [UpdateUrgency.required].
+  final UpdateUrgency urgency;
+
+  Map<String, Object?> toJson() => {
+    'appVersion': appVersion,
+    'version': version,
+    'urgency': urgency.name,
+  };
+
+  /// Null unless [json] is an object with both versions and an urgency of
+  /// `important` or `required`.
+  static UrgentUpdate? fromJson(Object? json) {
+    if (json is! Map<String, Object?>) return null;
+    final (appVersion, version, urgency) = (
+      json['appVersion'],
+      json['version'],
+      json['urgency'],
+    );
+    if (appVersion is! String || appVersion.isEmpty) return null;
+    if (version is! String || version.isEmpty) return null;
+    final level = switch (urgency) {
+      'important' => UpdateUrgency.important,
+      'required' => UpdateUrgency.required,
+      _ => null,
+    };
+    if (level == null) return null;
+    return UrgentUpdate(
+      appVersion: appVersion,
+      version: version,
+      urgency: level,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is UrgentUpdate &&
+      other.appVersion == appVersion &&
+      other.version == version &&
+      other.urgency == urgency;
+
+  @override
+  int get hashCode => Object.hash(appVersion, version, urgency);
+
+  @override
+  String toString() => 'UrgentUpdate(${toJson()})';
 }
 
 /// `<data dir>/ui-prefs.json`; null without a data directory (the demo

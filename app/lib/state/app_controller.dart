@@ -881,8 +881,24 @@ class AppController extends ChangeNotifier {
     _notify();
   }
 
+  /// Every way content leaves this device goes through [sendText] and
+  /// [sendFiles] (the send box, "+", paste, drops, shares, test hooks), so
+  /// this one check covers them all: while the update check says this
+  /// version must be updated ([UpdateController.sendingBlocked]), sending
+  /// fails with `update_required` and nothing reaches the core. Receiving,
+  /// downloads and everything else go on.
+  void _refuseWhileUpdateRequired() {
+    if (updates?.sendingBlocked ?? false) {
+      throw const BackendException(
+        'update_required',
+        'this version of FerryBeam must be updated before it can send',
+      );
+    }
+  }
+
   /// Sends [text] to [to]. [from]: the conversation it was written in.
-  Future<ItemId> sendText(String text, SendTo to, {Scope? from}) {
+  Future<ItemId> sendText(String text, SendTo to, {Scope? from}) async {
+    _refuseWhileUpdateRequired();
     _rememberTarget(to, from);
     return backend.sendText(text, to);
   }
@@ -897,6 +913,7 @@ class AppController extends ChangeNotifier {
     bool appCopies = false,
     Scope? from,
   }) async {
+    _refuseWhileUpdateRequired();
     _rememberTarget(to, from);
     _sendsInFlight++;
     try {

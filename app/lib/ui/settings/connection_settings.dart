@@ -105,9 +105,10 @@ class AdvancedSettingsPage extends StatelessWidget {
             ),
           ),
         ],
-        // Where there are updates (not from a store): whether the app looks
-        // for a new version by itself. "Check for updates" under About
-        // works either way.
+        // Where there are updates (not from a store): whether the app tells
+        // about an ordinary new version it finds by itself. Important ones
+        // show either way, and "Check for updates" under About works either
+        // way.
         if (app.updates?.supported ?? false) ...[
           const SizedBox(height: 24),
           SectionLabel(l.advancedUpdates),

@@ -1,6 +1,6 @@
-//! Signed update manifest: what the apps for Windows, macOS and Android
-//! (direct APK) read to learn that a newer version exists, and (feature
-//! `client`, not in a browser) fetching it and downloading a package.
+//! Signed update manifest: what the apps for Windows, macOS, Linux and
+//! Android (direct APK) read to learn that a newer version exists, and
+//! (feature `client`, not in a browser) fetching it and downloading a package.
 //!
 //! # Format
 //!
@@ -17,6 +17,31 @@
 //! `android`, ...), each entry carrying `version`, and for platforms with a
 //! package `url`, `sha256` and `size` (Windows also `portable`, an object with
 //! the same three keys). Unknown keys are ignored.
+//!
+//! An entry may also say more about its version ([`Advice`]):
+//!
+//! * `notes`: what the version brings, for the app to show with the update,
+//!   as a key of the manifest's `notes` table (below);
+//! * `important_below`: `X.Y.Z`; a copy older than that is told the update
+//!   is important ([`Urgency::Important`]);
+//! * `required_below`: `X.Y.Z`; a copy older than that must update
+//!   ([`Urgency::Required`]).
+//!
+//! All three are optional, and one that is malformed counts as absent: it
+//! never hides the release. Both thresholds are versions rather than a mark
+//! on the newest release, so they keep their meaning when a later, ordinary
+//! release replaces the entry. A threshold above the entry's own `version`
+//! is malformed like any other and counts as absent: nobody is asked to
+//! update to something the manifest does not offer, and a mistyped
+//! threshold asks nobody for anything.
+//!
+//! The release notes themselves stand once, in the object `notes` beside the
+//! platforms' entries. Each of its keys names one set of notes, an object of
+//! language code to plain text: `{"notes": {"1.2.3": {"en": "..."}}}`.
+//! Entries that offer the same version name the same key and so share one
+//! copy; notes written for one platform get a key of their own
+//! (`1.2.3-macos`). A key is any text, and one the table does not have means
+//! no notes.
 //!
 //! The official public key is `update-signing.pub.pem` at the root of this
 //! crate; [`Source::official`] reads it at compile time.
@@ -48,8 +73,14 @@
 //! is not signed. It is only ever used to show that a newer version exists
 //! and to open the App Store page, whose address is built here from the
 //! app's numeric store id, never taken from the answer.
+//!
+//! The notes and thresholds of the manifest's `ios` entry still apply, as
+//! far as the store's version allows: [`store_advice`].
 
-use std::net::{Ipv4Addr, Ipv6Addr};
+use std::{
+    collections::BTreeMap,
+    net::{Ipv4Addr, Ipv6Addr},
+};
 
 use base64::Engine as _;
 use ed25519_dalek::{Signature, VerifyingKey};
@@ -71,6 +102,17 @@ pub const MAX_PACKAGE_SIZE: u64 = 1 << 30;
 
 /// Largest accepted manifest envelope (256 KiB).
 pub const MAX_MANIFEST_BYTES: usize = 256 * 1024;
+
+/// Largest accepted release notes of one language (16 KiB); longer ones are
+/// dropped.
+pub const MAX_NOTES_BYTES: usize = 16 * 1024;
+
+/// Most languages read from one set of notes.
+const MAX_NOTES_LANGUAGES: usize = 16;
+
+/// The key of the release notes table, beside the platforms' entries in the
+/// signed text.
+const NOTES_TABLE: &str = "notes";
 
 /// DER prefix of an Ed25519 `SubjectPublicKeyInfo` (RFC 8410); the 32 key
 /// bytes follow.
@@ -254,6 +296,121 @@ pub struct Release {
     pub package: Package,
     /// The portable archive (Windows only); `None` when absent or unusable.
     pub portable: Option<Package>,
+    /// Release notes and how strongly the update is asked for.
+    pub advice: Advice,
+}
+
+/// A parsed `X.Y.Z`.
+type Version = (u64, u64, u64);
+
+/// How strongly an update is asked for; ordered from weakest to strongest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Urgency {
+    /// An ordinary update: offered, and the user may put it off.
+    Normal,
+    /// The running copy is older than `important_below`.
+    Important,
+    /// The running copy is older than `required_below`.
+    Required,
+}
+
+/// What an entry says about its version besides the package: release notes
+/// and the versions below which the update is important or required (see
+/// the module documentation).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Advice {
+    /// Release notes by language code (`en`, `zh`, ...): plain text, lines
+    /// separated by `\n`, without control characters, each at most
+    /// [`MAX_NOTES_BYTES`].
+    pub notes: BTreeMap<String, String>,
+    important_below: Option<Version>,
+    required_below: Option<Version>,
+}
+
+impl Advice {
+    /// Reads `notes`, `important_below` and `required_below` of an entry
+    /// whose version is `version`; `table` is the manifest's notes table,
+    /// in which the entry's `notes` is a key. Whatever is malformed counts
+    /// as absent, and so do a threshold above `version` and a key that
+    /// `table` does not have.
+    fn parse(
+        entry: &Map<String, Value>,
+        version: Version,
+        table: Option<&Map<String, Value>>,
+    ) -> Advice {
+        let threshold = |key: &str| {
+            let below = parse_version(entry.get(key)?.as_str()?)?;
+            (below <= version).then_some(below)
+        };
+        let notes = entry
+            .get("notes")
+            .and_then(Value::as_str)
+            .and_then(|key| table?.get(key)?.as_object())
+            .map(|notes| {
+                notes
+                    .iter()
+                    .filter(|(language, _)| is_language_code(language))
+                    .filter_map(|(language, text)| {
+                        Some((language.clone(), clean_notes(text.as_str()?)?))
+                    })
+                    .take(MAX_NOTES_LANGUAGES)
+                    .collect()
+            })
+            .unwrap_or_default();
+        Advice {
+            notes,
+            important_below: threshold("important_below"),
+            required_below: threshold("required_below"),
+        }
+    }
+
+    /// How strongly a copy of version `current` (`X.Y.Z`) is asked to
+    /// update. [`Urgency::Normal`] when `current` is not of that form.
+    pub fn urgency(&self, current: &str) -> Urgency {
+        let Some(current) = parse_version(current) else {
+            return Urgency::Normal;
+        };
+        let older_than = |below: Option<Version>| below.is_some_and(|below| current < below);
+        if older_than(self.required_below) {
+            Urgency::Required
+        } else if older_than(self.important_below) {
+            Urgency::Important
+        } else {
+            Urgency::Normal
+        }
+    }
+
+    /// The release notes in `language` (a code such as `zh`), else the
+    /// English ones, else `None`.
+    pub fn notes_in(&self, language: &str) -> Option<&str> {
+        self.notes
+            .get(language)
+            .or_else(|| self.notes.get("en"))
+            .map(String::as_str)
+    }
+}
+
+/// A language code as `notes` is keyed by: 2 to 8 lowercase ASCII letters
+/// or `-` (`en`, `zh`, `zh-hant`).
+fn is_language_code(code: &str) -> bool {
+    (2..=8).contains(&code.len()) && code.bytes().all(|b| b.is_ascii_lowercase() || b == b'-')
+}
+
+/// Release notes as the app may show them: at most [`MAX_NOTES_BYTES`] as
+/// given, line ends as `\n`, and without control characters or characters
+/// that reorder text. `None` when too long or when nothing is left.
+fn clean_notes(text: &str) -> Option<String> {
+    if text.len() > MAX_NOTES_BYTES {
+        return None;
+    }
+    let reorders = |c: char| matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}');
+    let clean: String = text
+        .replace("\r\n", "\n")
+        .chars()
+        .filter(|&c| c == '\n' || !(c.is_control() || reorders(c)))
+        .collect();
+    let clean = clean.trim();
+    (!clean.is_empty()).then(|| clean.to_string())
 }
 
 /// A manifest whose signature has been verified ([`verify`]).
@@ -268,18 +425,61 @@ impl Manifest {
     /// Entries without a package (`ios`, `web`) yield `None`.
     pub fn release(&self, source: &Source, platform: &str) -> Option<Release> {
         let entry = self.entries.get(platform)?.as_object()?;
-        let version = entry.get("version")?.as_str()?;
-        parse_version(version)?;
+        let (version, advice) = self.advice(platform)?;
         let package = parse_package(source, entry)?;
         let portable = entry
             .get("portable")
             .and_then(Value::as_object)
             .and_then(|p| parse_package(source, p));
         Some(Release {
-            version: version.to_string(),
+            version,
             package,
             portable,
+            advice,
         })
+    }
+
+    /// The version of `platform`'s entry (`X.Y.Z`) and what the entry says
+    /// about it, whether or not the entry has a package (`ios` has none).
+    /// `None` without an entry or without a valid version.
+    pub fn advice(&self, platform: &str) -> Option<(String, Advice)> {
+        let entry = self.entries.get(platform)?.as_object()?;
+        let version = entry.get("version")?.as_str()?;
+        let table = self.entries.get(NOTES_TABLE).and_then(Value::as_object);
+        let advice = Advice::parse(entry, parse_version(version)?, table);
+        Some((version.to_string(), advice))
+    }
+}
+
+/// What the manifest's entry of `platform` (`ios`) adds to an update that
+/// the App Store offers as `store_version` (`X.Y` or `X.Y.Z`).
+///
+/// The manifest records a version when it is uploaded to the store, which
+/// may be days before the store has it, so the entry is trusted only as far
+/// as the store's own version goes:
+///
+/// * the notes are kept when the store's version is the entry's version;
+/// * a threshold is kept when the store's version has reached it, so a copy
+///   is never told that an update is important or required while the store
+///   cannot give it one that settles that.
+///
+/// Empty when there is no such entry or `store_version` does not parse.
+pub fn store_advice(manifest: &Manifest, platform: &str, store_version: &str) -> Advice {
+    let (Some((version, advice)), Some(store)) = (
+        manifest.advice(platform),
+        parse_store_version(store_version),
+    ) else {
+        return Advice::default();
+    };
+    let reached = |below: Option<Version>| below.filter(|below| *below <= store);
+    Advice {
+        notes: if parse_version(&version) == Some(store) {
+            advice.notes
+        } else {
+            BTreeMap::new()
+        },
+        important_below: reached(advice.important_below),
+        required_below: reached(advice.required_below),
     }
 }
 
@@ -480,7 +680,7 @@ mod net {
 
     use super::{
         fetch_url, is_newer, is_newer_store_version, parse_app_store_lookup, validate_package,
-        verify, Package, Release, Source, StoreRelease, UpdateError, MAX_MANIFEST_BYTES,
+        verify, Manifest, Package, Release, Source, StoreRelease, UpdateError, MAX_MANIFEST_BYTES,
     };
     use crate::client::base_http_builder;
 
@@ -521,11 +721,18 @@ mod net {
         platform: &str,
         current_version: &str,
     ) -> Result<Option<Release>, UpdateError> {
-        let body = fetch_small(source.manifest_url.clone()).await?;
-        let manifest = verify(&body, source)?;
-        Ok(manifest
+        Ok(fetch(source)
+            .await?
             .release(source, platform)
             .filter(|release| is_newer(&release.version, current_version)))
+    }
+
+    /// Fetches the manifest of `source` and verifies its signature; limits
+    /// as for [`check`]. For a platform whose update does not come from the
+    /// manifest (iPhone: [`store_advice`](super::store_advice)).
+    pub async fn fetch(source: &Source) -> Result<Manifest, UpdateError> {
+        let body = fetch_small(source.manifest_url.clone()).await?;
+        verify(&body, source)
     }
 
     /// Asks the App Store (`lookup_url`, normally
@@ -691,7 +898,7 @@ mod net {
     feature = "client",
     not(all(target_family = "wasm", target_os = "unknown"))
 ))]
-pub use net::{check, check_app_store, download};
+pub use net::{check, check_app_store, download, fetch};
 
 #[cfg(test)]
 mod tests {
@@ -755,6 +962,290 @@ MCowBQYDK2VwAyEAupsEXN1JmNzwCT7IJQEVZcc4m6eaVuskmTDwCYTHMBQ=
                 "size": 99
             }
         })
+    }
+
+    /// The `ios` entry as the release workflow writes it: no package.
+    fn ios_entry(version: &str) -> Value {
+        serde_json::json!({ "version": version, "commit": "abc", "build": 7 })
+    }
+
+    /// A manifest of one entry, `platform`, whose `notes` names the key
+    /// `1.2.3` of a notes table that holds `notes` under it.
+    fn with_notes(platform: &str, entry: Value, notes: Value) -> Manifest {
+        let entry = plus(entry, serde_json::json!({ "notes": "1.2.3" }));
+        manifest(serde_json::json!({ platform: entry, "notes": { "1.2.3": notes } }))
+    }
+
+    fn plus(mut entry: Value, extra: Value) -> Value {
+        for (key, value) in extra.as_object().unwrap() {
+            entry[key.as_str()] = value.clone();
+        }
+        entry
+    }
+
+    #[test]
+    fn an_entry_without_advice_is_an_ordinary_release() {
+        let m = manifest(serde_json::json!({ "windows": windows_entry() }));
+        let release = m.release(&source(), "windows").unwrap();
+        assert_eq!(release.advice, Advice::default());
+        assert_eq!(release.advice.urgency("1.0.0"), Urgency::Normal);
+        assert_eq!(release.advice.notes_in("en"), None);
+    }
+
+    #[test]
+    fn thresholds_decide_the_urgency() {
+        let entry = plus(
+            windows_entry(),
+            serde_json::json!({ "important_below": "1.2.0", "required_below": "1.1.0" }),
+        );
+        let m = manifest(serde_json::json!({ "windows": entry }));
+        let advice = m.release(&source(), "windows").unwrap().advice;
+        for (current, urgency) in [
+            ("1.0.9", Urgency::Required),
+            ("1.1.0", Urgency::Important),
+            ("1.1.99", Urgency::Important),
+            ("1.2.0", Urgency::Normal),
+            ("1.2.2", Urgency::Normal),
+            ("9.0.0", Urgency::Normal),
+            // Not a version: never more than an ordinary update.
+            ("1.0", Urgency::Normal),
+            ("", Urgency::Normal),
+        ] {
+            assert_eq!(advice.urgency(current), urgency, "{current}");
+        }
+        assert!(Urgency::Normal < Urgency::Important && Urgency::Important < Urgency::Required);
+
+        // "Required" alone is stronger than no "important" at all.
+        let entry = plus(
+            windows_entry(),
+            serde_json::json!({ "required_below": "1.2.3" }),
+        );
+        let m = manifest(serde_json::json!({ "windows": entry }));
+        let advice = m.release(&source(), "windows").unwrap().advice;
+        assert_eq!(advice.urgency("1.2.2"), Urgency::Required);
+        assert_eq!(advice.urgency("1.2.3"), Urgency::Normal);
+    }
+
+    #[test]
+    fn a_threshold_above_the_entry_s_version_counts_as_absent() {
+        // The entry offers 1.2.3. A threshold above that (a mistyped one,
+        // say) asks nobody for anything; the release itself stays.
+        let entry = plus(
+            windows_entry(),
+            serde_json::json!({ "important_below": "2.0.0", "required_below": "1.2.4" }),
+        );
+        let m = manifest(serde_json::json!({ "windows": entry }));
+        let advice = m.release(&source(), "windows").unwrap().advice;
+        assert_eq!(advice, Advice::default());
+        for current in ["1.0.0", "1.2.2", "1.2.3"] {
+            assert_eq!(advice.urgency(current), Urgency::Normal, "{current}");
+        }
+
+        // Each threshold on its own: the bad one goes, the good one stays.
+        let entry = plus(
+            windows_entry(),
+            serde_json::json!({ "important_below": "1.2.3", "required_below": "12.0.0" }),
+        );
+        let m = manifest(serde_json::json!({ "windows": entry }));
+        let advice = m.release(&source(), "windows").unwrap().advice;
+        assert_eq!(advice.urgency("1.2.2"), Urgency::Important);
+        assert_eq!(advice.urgency("1.2.3"), Urgency::Normal);
+
+        // The same for an entry without a package, as the iPhone reads it.
+        let entry = plus(
+            ios_entry("1.3.0"),
+            serde_json::json!({ "required_below": "13.0.0" }),
+        );
+        let m = manifest(serde_json::json!({ "ios": entry }));
+        assert_eq!(store_advice(&m, "ios", "1.3.0"), Advice::default());
+    }
+
+    #[test]
+    fn malformed_advice_counts_as_absent_and_keeps_the_release() {
+        for extra in [
+            serde_json::json!({ "important_below": "1.2", "required_below": 3 }),
+            serde_json::json!({ "important_below": "01.2.0", "required_below": "1.2.0 " }),
+            serde_json::json!({ "important_below": null, "required_below": ["1.2.0"] }),
+            // Notes are named by key, never written in the entry.
+            serde_json::json!({ "notes": { "en": "text" }, "required_below": {} }),
+            serde_json::json!({ "notes": ["1.2.3"] }),
+            serde_json::json!({ "notes": 5 }),
+        ] {
+            let m = manifest(serde_json::json!({
+                "windows": plus(windows_entry(), extra.clone()),
+                "notes": { "1.2.3": { "en": "text" }, "5": { "en": "text" } },
+            }));
+            let release = m.release(&source(), "windows").expect("the release stays");
+            assert_eq!(release.advice, Advice::default(), "{extra}");
+        }
+
+        // Sets of notes with nothing usable in them.
+        for notes in [
+            serde_json::json!("text"),
+            serde_json::json!(["text"]),
+            serde_json::json!({ "en": 5, "EN": "x", "e": "x", "toolongcode": "x" }),
+            serde_json::json!({ "en": " \n\t " }),
+        ] {
+            let m = with_notes("windows", windows_entry(), notes.clone());
+            let release = m.release(&source(), "windows").expect("the release stays");
+            assert_eq!(release.advice, Advice::default(), "{notes}");
+        }
+    }
+
+    #[test]
+    fn notes_are_named_by_a_key_of_the_notes_table() {
+        let named = |key: &str| plus(windows_entry(), serde_json::json!({ "notes": key }));
+        let table = serde_json::json!({
+            "1.2.3": { "en": "• For everyone" },
+            "1.2.3-macos": { "en": "• For the Mac" },
+            "": { "en": "• Under no name" },
+        });
+        // Two entries share one set of notes; a third has notes of its own.
+        let m = manifest(serde_json::json!({
+            "windows": named("1.2.3"),
+            "android": named("1.2.3"),
+            "macos": named("1.2.3-macos"),
+            "linux": named("1.2.4"),
+            "linux-rpm": windows_entry(),
+            "notes": table,
+        }));
+        let notes = |platform: &str| {
+            let advice = m.release(&source(), platform).unwrap().advice;
+            advice.notes_in("en").map(str::to_string)
+        };
+        assert_eq!(notes("windows").as_deref(), Some("• For everyone"));
+        assert_eq!(notes("android").as_deref(), Some("• For everyone"));
+        assert_eq!(notes("macos").as_deref(), Some("• For the Mac"));
+        // A key the table does not have, and an entry that names none.
+        assert_eq!(notes("linux"), None);
+        assert_eq!(notes("linux-rpm"), None);
+        // The table is not a platform.
+        assert!(m.release(&source(), "notes").is_none());
+        assert!(m.advice("notes").is_none());
+
+        // Without a table, or with one that is not an object, a key finds
+        // nothing and the release stays.
+        for table in [None, Some(serde_json::json!("1.2.3")), Some(Value::Null)] {
+            let mut signed = serde_json::json!({ "windows": named("1.2.3") });
+            if let Some(table) = table {
+                signed["notes"] = table;
+            }
+            let release = manifest(signed).release(&source(), "windows").unwrap();
+            assert_eq!(release.advice, Advice::default());
+        }
+    }
+
+    #[test]
+    fn notes_are_read_per_language_and_cleaned() {
+        let long = "x".repeat(MAX_NOTES_BYTES + 1);
+        let m = with_notes(
+            "windows",
+            windows_entry(),
+            serde_json::json!({
+                "en": "  • One\r\n• Two\u{0007}\u{202E} \u{2066}three\t.\n",
+                "zh": "• 一\n• 二",
+                "zh-hant": "• 壹",
+                "de": long,
+            }),
+        );
+        let advice = m.release(&source(), "windows").unwrap().advice;
+        assert_eq!(advice.notes_in("en"), Some("• One\n• Two three."));
+        assert_eq!(advice.notes_in("zh"), Some("• 一\n• 二"));
+        assert_eq!(advice.notes_in("zh-hant"), Some("• 壹"));
+        // Too long: dropped, and like any language without notes, English.
+        assert_eq!(advice.notes_in("de"), advice.notes_in("en"));
+        assert_eq!(advice.notes_in("fr"), advice.notes_in("en"));
+        assert_eq!(advice.notes.len(), 3);
+
+        // Exactly at the limit is kept.
+        let m = with_notes(
+            "windows",
+            windows_entry(),
+            serde_json::json!({ "zh": "y".repeat(MAX_NOTES_BYTES) }),
+        );
+        let advice = m.release(&source(), "windows").unwrap().advice;
+        assert_eq!(advice.notes_in("zh").map(str::len), Some(MAX_NOTES_BYTES));
+        // No English to fall back on.
+        assert_eq!(advice.notes_in("fr"), None);
+    }
+
+    #[test]
+    fn at_most_sixteen_languages_are_read() {
+        let notes: Map<String, Value> = (0..40u8)
+            .map(|i| {
+                let code = format!("{}{}", (b'a' + i / 26) as char, (b'a' + i % 26) as char);
+                (code, Value::String("• x".into()))
+            })
+            .collect();
+        let m = with_notes("windows", windows_entry(), Value::Object(notes));
+        let advice = m.release(&source(), "windows").unwrap().advice;
+        assert_eq!(advice.notes.len(), MAX_NOTES_LANGUAGES);
+    }
+
+    #[test]
+    fn an_entry_without_a_package_still_has_advice() {
+        let entry = plus(
+            ios_entry("1.3.0"),
+            serde_json::json!({ "notes": "1.3.0", "important_below": "1.3.0" }),
+        );
+        let m = manifest(serde_json::json!({
+            "ios": entry,
+            "web": { "version": "bad" },
+            "notes": { "1.3.0": { "en": "• New" } },
+        }));
+        assert!(m.release(&source(), "ios").is_none());
+        let (version, advice) = m.advice("ios").unwrap();
+        assert_eq!(version, "1.3.0");
+        assert_eq!(advice.urgency("1.2.9"), Urgency::Important);
+        assert_eq!(advice.notes_in("zh"), Some("• New"));
+        assert!(m.advice("web").is_none());
+        assert!(m.advice("macos").is_none());
+    }
+
+    #[test]
+    fn store_advice_goes_only_as_far_as_the_store_s_version() {
+        let entry = plus(
+            ios_entry("1.3.0"),
+            serde_json::json!({
+                "notes": "1.3.0",
+                "important_below": "1.3.0",
+                "required_below": "1.2.5",
+            }),
+        );
+        let m = manifest(serde_json::json!({
+            "ios": entry,
+            "notes": { "1.3.0": { "en": "• New in 1.3.0" } },
+        }));
+
+        // The store has what the manifest records: everything applies.
+        for store in ["1.3.0", "1.3"] {
+            let advice = store_advice(&m, "ios", store);
+            assert_eq!(advice.notes_in("en"), Some("• New in 1.3.0"), "{store}");
+            assert_eq!(advice.urgency("1.2.9"), Urgency::Important, "{store}");
+            assert_eq!(advice.urgency("1.2.4"), Urgency::Required, "{store}");
+        }
+
+        // 1.3.0 is still in review and the store offers 1.2.5: the notes are
+        // of another version, "important below 1.3.0" cannot be settled by
+        // the store yet, "required below 1.2.5" can.
+        let advice = store_advice(&m, "ios", "1.2.5");
+        assert_eq!(advice.notes_in("en"), None);
+        assert_eq!(advice.urgency("1.2.4"), Urgency::Required);
+        assert_eq!(advice.urgency("1.2.5"), Urgency::Normal);
+
+        // The store is behind both thresholds: an ordinary update.
+        let advice = store_advice(&m, "ios", "1.2.4");
+        assert_eq!(advice, Advice::default());
+
+        // The store is ahead of the manifest: thresholds hold, notes do not.
+        let advice = store_advice(&m, "ios", "1.4.0");
+        assert_eq!(advice.notes_in("en"), None);
+        assert_eq!(advice.urgency("1.2.9"), Urgency::Important);
+
+        // Nothing to go by.
+        assert_eq!(store_advice(&m, "macos", "1.3.0"), Advice::default());
+        assert_eq!(store_advice(&m, "ios", "soon"), Advice::default());
+        assert_eq!(store_advice(&m, "ios", "1"), Advice::default());
     }
 
     #[test]

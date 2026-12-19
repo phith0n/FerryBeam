@@ -118,6 +118,7 @@ state.
 | `photosAsOriginals` | phones: "Send photos as originals" in the "+" menu | `false` |
 | `autoUpdateCheck` | "Check for updates automatically" in Advanced settings ([Updates](#updates)) | `true` |
 | `dismissedUpdate` | the version whose update banner the user closed with "Later"; absent until then | none |
+| `urgentUpdate` | an important or required update the last successful check found: `{"appVersion", "version", "urgency"}` ([Updates](#updates)); absent otherwise | none |
 
 A missing file, a malformed one or a field that is missing or of the wrong kind means that field's default, so a
 file from an older version loads as it is. `main` reads the file before `runApp` (`AppController.loadPrefs`), so
@@ -531,22 +532,33 @@ user's own file where they keep it, so preview and "open with" accept it outside
 
 The apps look for a newer version themselves (`state/update_controller.dart`, owned by `AppController` as
 `updates`): 15 seconds after the node has started, then every 24 hours while the app runs (on an iPhone that is
-in practice each time the app is opened, since timers stop while iOS has it suspended). A check that fails says nothing and changes nothing, so no network and local-network-only use are
-unaffected. "Check for updates automatically" in Advanced settings (`autoUpdateCheck`, on by default, never asked
-at first launch) turns the automatic checks off; "Check for updates" under Settings > About always works.
+in practice each time the app is opened, since timers stop while iOS has it suspended). A check that fails says
+nothing and changes nothing, so no network and local-network-only use are unaffected. "Check for updates
+automatically" in Advanced settings (`autoUpdateCheck`, on by default, never asked at first launch) decides
+whether an ordinary update found by these checks is shown: with it off the checks still run, but only an
+important or required update appears. An update found by "Check for updates" under Settings > About always shows.
 
 The check itself is in Rust (`ferrybeam_api::update`, reached through the bridge's free functions `check_update`,
 `download_update` and `update_download_progress` in `app/rust/src/api/update.rs`; Dart sees them as
 `UpdateService` in `platform/update_service.dart`). It fetches `https://dl.ferrybeam.com/latest.json`, verifies
 its signature with the public key compiled into the bridge and returns this platform's release when its version
 is higher than the app's own ([releasing.md](releasing.md#update-manifest),
-[security.md](../architecture/security.md#app-updates)).
+[security.md](../architecture/security.md#app-updates)). The release carries what the manifest entry says about
+it besides the package (`FbUpdate.notes`, `FbUpdate.urgency`):
+
+- **Release notes**: plain text per language code, already cleaned in Rust. The app shows the notes in its own
+  UI language, else the English ones, else none (`AppUpdate.notesIn`).
+- **Urgency**: `normal`, `important` or `required`, computed in Rust from the entry's `important_below` and
+  `required_below` and the app's own version.
 
 The iPhone app asks the App Store instead (`check_app_store`, Apple's lookup at
 `https://itunes.apple.com/lookup?bundleId=app.ferrybeam`): `latest.json` records an iPhone version when it is
 uploaded to App Store Connect, which is days before the store has it. The store's version may have two parts
 (`1.1` for the app's `1.1.0`); a missing third part counts as 0. The page to open is built from the answer's
-numeric app ID as `https://apps.apple.com/app/id<ID>`, never taken from the answer as an address.
+numeric app ID as `https://apps.apple.com/app/id<ID>`, never taken from the answer as an address. When the store
+has a newer version, the bridge also reads the signed `latest.json` and takes its `ios` entry's notes and
+thresholds as far as the store's version allows (`ferrybeam_api::update::store_advice`). If the manifest cannot be
+read or does not verify, that is logged in one line and the store's update is an ordinary one without notes.
 
 How a copy is updated depends on how it was installed (`PlatformServices.updateMode`):
 
@@ -578,15 +590,41 @@ again while Sparkle runs only brings its window forward; only the first call's o
 
 A newer version shows as a banner on the main screen (with the other banners, `HomeBanners`) and as the dot on
 Settings. "Later" stores the version (`dismissedUpdate`); the banner and the dot return only for a later version,
-while Settings > About keeps showing the update and its button. During an update the banner and the About row
+while Settings > About keeps showing the update and its button. When the version has notes, the banner has
+"What’s new" and About a "What’s new" row; both open the notes as plain selectable text in a scrollable dialog
+(`ui/update_notes.dart`), never read as Markdown and without links. During an update the banner and the About row
 show the download's progress; a failure offers to try again. On Windows "Installing" follows, and if the
 installer has not closed the app two minutes after it was started, the update counts as failed. On Android the
 system's own dialog follows instead: the user may decline it, and after an update the system closes the app
 without opening it again.
 
+An **important** update has a banner that says so and has no "Later"; it shows, with the dot, whatever
+`dismissedUpdate` and the automatic-check switch say. A **required** update has no "Later" either, its banner says
+that sending needs the update, and the app refuses to send until it is updated: `AppController.sendText` and
+`sendFiles`, which every way of sending goes through (the send box, "+", paste, drops on the window, shares from
+other apps, test hooks), throw `BackendException('update_required')` while `UpdateController.sendingBlocked`,
+before anything reaches the core. The send box gives way to a notice (what was typed or staged stays in it), with
+its own "Update" only where the banner is not on the same page (an open conversation on a phone); a drop or share
+says the same in a snackbar, and the drop overlay says so. Receiving, downloads, history, settings and pairing are
+unaffected, and the node keeps running. Deleting messages is not sending and stays possible.
+
+The urgency of the last successful check is kept in `urgentUpdate` with the app version it was found for and the
+version offered, never with the package's address or hash:
+
+- At start, before any check of this run has worked, a remembered `urgentUpdate` of this app version puts the app
+  in that state (banner, dot, refused sending) from the first frame, also when the check that follows fails.
+- Every successful check replaces it: an important or required update is stored, anything else (an ordinary
+  update, or none) removes it, so a threshold published by mistake can be taken back.
+- A failed check keeps it.
+- One of another app version (the user has updated since) counts for nothing and is removed at start.
+- "Update" with only the remembered state runs a fresh, verified check first and continues with what it found;
+  if that check fails, the banner says so and offers to try again.
+- Where the app has no updates (`none`) it counts for nothing.
+
 Builds with test hooks do not look for updates unless they are given `--update-url` and `--update-key-file`,
-and then only at that address with that key. On iOS the address stands in for Apple's lookup and the key is not
-used. On a Mac, Sparkle then reads the feed next to that manifest instead of `SUFeedURL`: the address with its last
+and then only at that address with that key. On iOS the address stands in for Apple's lookup, and the manifest is
+read next to it, the address with its last path segment replaced by `latest.json`
+(`http://127.0.0.1:8123/lookup` → `http://127.0.0.1:8123/latest.json`), verified with that key. On a Mac, Sparkle then reads the feed next to that manifest instead of `SUFeedURL`: the address with its last
 path segment replaced by `macos/appcast.xml` (`http://127.0.0.1:8123/latest.json` →
 `http://127.0.0.1:8123/macos/appcast.xml`, `UpdateSource.sparkleFeedUrl`, passed to `AppUpdater` as `feedUrl`
 and returned from the delegate's `feedURLString(for:)`). Builds without test hooks always pass none. Sparkle still

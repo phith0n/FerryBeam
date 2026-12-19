@@ -120,6 +120,8 @@ String? localizedError(L10n l, String code) => switch (code) {
   'mailbox_full' => l.errMailboxFull,
   'mailbox_forbidden' => l.errMailboxForbidden,
   'insufficient_space' => l.errInsufficientSpace,
+  // The app's own refusal (AppController), not the core's.
+  'update_required' => l.updateRequiredNotice,
   _ => null,
 };
 

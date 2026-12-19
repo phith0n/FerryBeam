@@ -17,6 +17,7 @@ import '../files/safe_image.dart' show SafeImage;
 import '../format.dart';
 import '../scope.dart';
 import '../shell.dart';
+import '../update_notes.dart';
 import '../../state/app_controller.dart';
 import '../widgets/adaptive.dart';
 import '../widgets/platform_icon.dart';
@@ -61,7 +62,11 @@ class ConversationPage extends StatelessWidget {
           ),
         ),
         const _PreparingBar(),
-        Composer(key: ValueKey(('composer', scope)), scope: scope),
+        Composer(
+          key: ValueKey(('composer', scope)),
+          scope: scope,
+          bannersShown: showBanners,
+        ),
       ],
     );
   }
@@ -709,9 +714,13 @@ class _EmptyConversation extends StatelessWidget {
 /// offers to add one; in the conversation with a device that has left it
 /// says so instead.
 class Composer extends StatefulWidget {
-  const Composer({super.key, required this.scope});
+  const Composer({super.key, required this.scope, this.bannersShown = false});
 
   final Scope scope;
+
+  /// [HomeBanners] is on the same page, so a required update has its button
+  /// there and the notice in place of the send box needs none.
+  final bool bannersShown;
 
   /// The send box of [scope] is on screen and can send: files dropped on
   /// the window are staged there ([stageDropped]).
@@ -805,8 +814,12 @@ class _ComposerState extends State<Composer> {
   }
 
   /// Something can be sent from here, so a drop on the window is staged.
-  bool get _takesDrops =>
-      mounted && AppScope.read(context).targetFor(widget.scope) != null;
+  bool get _takesDrops {
+    if (!mounted) return false;
+    final app = AppScope.read(context);
+    return app.targetFor(widget.scope) != null &&
+        !(app.updates?.sendingBlocked ?? false);
+  }
 
   /// Puts [paths] in the box after what is there; a path already in it is
   /// not added twice. [copies]: they are copies the app made.
@@ -1087,6 +1100,46 @@ class _ComposerState extends State<Composer> {
       );
     }
 
+    // This version must be updated before it can send: the notice takes the
+    // box's place. What was typed or staged stays here and is back once the
+    // block lifts. (AppController refuses the sends themselves.)
+    final updates = app.updates;
+    if (updates != null && updates.sendingBlocked) {
+      if (widget.bannersShown) {
+        return _ComposerNote(
+          key: const ValueKey('composer-update-required'),
+          icon: Icons.upgrade_rounded,
+          text: l.updateRequiredNotice,
+        );
+      }
+      // A phone's open conversation has no banner: the button is here.
+      final busy =
+          updates.phase == UpdatePhase.checking ||
+          updates.phase == UpdatePhase.downloading ||
+          updates.phase == UpdatePhase.installing;
+      // "Update" with only the remembered state checks first; a failed
+      // check is said here too.
+      final checkFailed =
+          updates.available == null &&
+          updates.lastCheck == UpdateCheckResult.failed;
+      return _ComposerNote(
+        key: const ValueKey('composer-update-required'),
+        icon: Icons.upgrade_rounded,
+        text: checkFailed ? l.updateCheckFailed : l.updateRequiredNotice,
+        action: TextButton(
+          key: const ValueKey('composer-update-action'),
+          onPressed: busy || !updates.supported ? null : updates.startUpdate,
+          child: Text(
+            checkFailed
+                ? l.retry
+                : updates.mode == UpdateMode.download
+                ? l.download
+                : l.updateInstall,
+          ),
+        ),
+      );
+    }
+
     final String hint;
     if (target == null) {
       hint = l.composerAlone;
@@ -1285,10 +1338,16 @@ Future<void> _deleteConversation(
 /// In place of the send box: why nothing can be sent here, and what can be
 /// done instead ([action]).
 class _ComposerNote extends StatelessWidget {
-  const _ComposerNote({super.key, required this.text, this.action});
+  const _ComposerNote({
+    super.key,
+    required this.text,
+    this.action,
+    this.icon = Icons.link_off_rounded,
+  });
 
   final String text;
   final Widget? action;
+  final IconData icon;
 
   @override
   Widget build(BuildContext context) {
@@ -1319,7 +1378,7 @@ class _ComposerNote extends StatelessWidget {
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(Icons.link_off_rounded, size: 18, color: c.inkFaint),
+                    Icon(icon, size: 18, color: c.inkFaint),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Column(
@@ -1689,9 +1748,12 @@ class _RelayDownBanner extends StatelessWidget {
 
 /// A newer FerryBeam ([UpdateController.bannerVisible]): which version, the
 /// one button that gets it ("Update" where the app installs it itself or
-/// opens the App Store, "Download" where the browser gets the package) and
+/// opens the App Store, "Download" where the browser gets the package),
+/// "What’s new" when the version has notes, and for an ordinary update
 /// "Later", which hides it until a later version (Settings > About keeps
-/// it). While the update downloads and installs, how far it is.
+/// it). An important update is soft blue with a filled button, a required
+/// one soft amber and says what it stops; neither has "Later". While the
+/// update downloads and installs, how far it is.
 class _UpdateBanner extends StatelessWidget {
   const _UpdateBanner();
 
@@ -1701,14 +1763,50 @@ class _UpdateBanner extends StatelessWidget {
     final c = context.fb;
     final app = AppScope.of(context);
     final updates = app.updates;
-    final update = updates?.available;
-    if (updates == null || update == null || !updates.bannerVisible) {
+    final version = updates?.offeredVersion;
+    if (updates == null || version == null || !updates.bannerVisible) {
       return const SizedBox.shrink();
     }
+    final update = updates.offered;
+    final urgent = updates.urgency.urgent;
+    final required = updates.sendingBlocked;
+    // The three levels at a glance: plain paper, a soft blue, a soft amber
+    // (the palette's own tints).
+    final (ground, accent) = required
+        ? (c.relaySoft, c.relay)
+        : urgent
+        ? (c.bluetoothSoft, c.bluetooth)
+        : (c.paper, c.ink);
+    final plainStyle = TextButton.styleFrom(foregroundColor: accent);
+    final filledStyle = FilledButton.styleFrom(
+      backgroundColor: accent,
+      foregroundColor: c.paper,
+      minimumSize: const Size(0, 36),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+    );
+    Widget mainAction(String label) => urgent
+        ? FilledButton(
+            key: const ValueKey('update-banner-action'),
+            style: filledStyle,
+            onPressed: updates.startUpdate,
+            child: Text(label),
+          )
+        : TextButton(
+            key: const ValueKey('update-banner-action'),
+            onPressed: updates.startUpdate,
+            child: Text(label),
+          );
+    final notes = update == null ? null : updateNotesFor(context, update);
     final later = TextButton(
       key: const ValueKey('update-banner-later'),
       onPressed: updates.dismiss,
       child: Text(l.updateLater),
+    );
+    final whatsNew = TextButton(
+      key: const ValueKey('update-banner-notes'),
+      style: plainStyle,
+      onPressed: () => showUpdateNotes(context, update!.version, notes!),
+      child: Text(l.updateNotes),
     );
     final String text;
     final List<Widget> actions;
@@ -1723,37 +1821,45 @@ class _UpdateBanner extends StatelessWidget {
         actions = const [];
       case UpdatePhase.failed:
         text = l.updateFailed;
-        actions = [
-          TextButton(
-            key: const ValueKey('update-banner-action'),
-            onPressed: updates.startUpdate,
-            child: Text(l.retry),
-          ),
-          later,
-        ];
+        actions = [mainAction(l.retry), if (!urgent) later];
+      // Only a remembered urgent update: "Update" checks again first.
+      case UpdatePhase.checking when update == null:
+        text = l.updateChecking;
+        actions = const [];
       case UpdatePhase.idle || UpdatePhase.checking:
-        text = l.updateBanner(update.version);
+        final checkFailed =
+            update == null && updates.lastCheck == UpdateCheckResult.failed;
+        text = checkFailed
+            ? l.updateCheckFailed
+            : required
+            ? l.updateBannerRequired(version)
+            : urgent
+            ? l.updateBannerImportant(version)
+            : l.updateBanner(version);
         actions = [
-          TextButton(
-            key: const ValueKey('update-banner-action'),
-            onPressed: updates.startUpdate,
-            child: Text(
-              updates.mode == UpdateMode.download
-                  ? l.download
-                  : l.updateInstall,
-            ),
+          if (notes != null) whatsNew,
+          mainAction(
+            checkFailed
+                ? l.retry
+                : updates.mode == UpdateMode.download
+                ? l.download
+                : l.updateInstall,
           ),
-          later,
+          if (!urgent) later,
         ];
     }
     return Container(
       key: const ValueKey('update-banner'),
       margin: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-      padding: const EdgeInsets.fromLTRB(14, 10, 8, 4),
+      padding: urgent
+          ? const EdgeInsets.fromLTRB(14, 12, 10, 10)
+          : const EdgeInsets.fromLTRB(14, 10, 8, 4),
       decoration: BoxDecoration(
-        color: c.paper,
+        color: ground,
         borderRadius: BorderRadius.circular(FbShape.control),
-        border: Border.all(color: c.inkFaint),
+        border: Border.all(
+          color: urgent ? accent.withValues(alpha: 0.35) : c.inkFaint,
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1761,7 +1867,11 @@ class _UpdateBanner extends StatelessWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(Icons.upgrade_rounded, size: 18, color: c.inkSoft),
+              Icon(
+                Icons.upgrade_rounded,
+                size: 18,
+                color: urgent ? accent : c.inkSoft,
+              ),
               const SizedBox(width: 10),
               Expanded(child: Text(text, style: context.text.bodyMedium)),
             ],
@@ -1772,10 +1882,19 @@ class _UpdateBanner extends StatelessWidget {
               child: LinearProgressIndicator(
                 key: const ValueKey('update-banner-progress'),
                 value: fraction,
+                color: accent,
+                backgroundColor: urgent ? accent.withValues(alpha: 0.2) : null,
               ),
             ),
           if (actions.isNotEmpty)
-            Wrap(alignment: WrapAlignment.end, children: actions)
+            Padding(
+              padding: EdgeInsets.only(top: urgent ? 6 : 0),
+              child: Wrap(
+                alignment: WrapAlignment.end,
+                spacing: urgent ? 6 : 0,
+                children: actions,
+              ),
+            )
           else
             const SizedBox(height: 6),
         ],

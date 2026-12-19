@@ -146,6 +146,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FbRecipient dco_decode_fb_recipient(dynamic raw);
 
   @protected
+  FbReleaseNotes dco_decode_fb_release_notes(dynamic raw);
+
+  @protected
   FbScope dco_decode_fb_scope(dynamic raw);
 
   @protected
@@ -165,6 +168,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   FbUpload dco_decode_fb_upload(dynamic raw);
+
+  @protected
+  FbUrgency dco_decode_fb_urgency(dynamic raw);
 
   @protected
   int dco_decode_i_32(dynamic raw);
@@ -195,6 +201,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<FbRecipient> dco_decode_list_fb_recipient(dynamic raw);
+
+  @protected
+  List<FbReleaseNotes> dco_decode_list_fb_release_notes(dynamic raw);
 
   @protected
   List<FbUpload> dco_decode_list_fb_upload(dynamic raw);
@@ -376,6 +385,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FbRecipient sse_decode_fb_recipient(SseDeserializer deserializer);
 
   @protected
+  FbReleaseNotes sse_decode_fb_release_notes(SseDeserializer deserializer);
+
+  @protected
   FbScope sse_decode_fb_scope(SseDeserializer deserializer);
 
   @protected
@@ -395,6 +407,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   FbUpload sse_decode_fb_upload(SseDeserializer deserializer);
+
+  @protected
+  FbUrgency sse_decode_fb_urgency(SseDeserializer deserializer);
 
   @protected
   int sse_decode_i_32(SseDeserializer deserializer);
@@ -429,6 +444,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<FbRecipient> sse_decode_list_fb_recipient(SseDeserializer deserializer);
+
+  @protected
+  List<FbReleaseNotes> sse_decode_list_fb_release_notes(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<FbUpload> sse_decode_list_fb_upload(SseDeserializer deserializer);
@@ -649,6 +669,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_fb_recipient(FbRecipient self, SseSerializer serializer);
 
   @protected
+  void sse_encode_fb_release_notes(
+    FbReleaseNotes self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_fb_scope(FbScope self, SseSerializer serializer);
 
   @protected
@@ -674,6 +700,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_fb_upload(FbUpload self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_fb_urgency(FbUrgency self, SseSerializer serializer);
 
   @protected
   void sse_encode_i_32(int self, SseSerializer serializer);
@@ -717,6 +746,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_fb_recipient(
     List<FbRecipient> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_fb_release_notes(
+    List<FbReleaseNotes> self,
     SseSerializer serializer,
   );
 

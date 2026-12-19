@@ -1,5 +1,22 @@
 import 'package:flutter/foundation.dart';
 
+/// How strongly the signed manifest asks this copy to update (the
+/// manifest's `important_below` and `required_below`, compared with this
+/// app's version in Rust). Ordered from weakest to strongest.
+enum UpdateUrgency {
+  /// An ordinary update: offered, and "Later" puts it off.
+  normal,
+
+  /// Shown whatever "Later" and the automatic-check switch say.
+  important,
+
+  /// As [important], and the app refuses to send until it is updated.
+  required;
+
+  /// [important] or [required].
+  bool get urgent => this != normal;
+}
+
 /// A newer FerryBeam for this platform, from the signed update manifest (on
 /// iOS from the App Store).
 @immutable
@@ -10,6 +27,8 @@ class AppUpdate {
     required this.sha256,
     required this.size,
     this.portableUrl,
+    this.notes = const {},
+    this.urgency = UpdateUrgency.normal,
   });
 
   /// `X.Y.Z`; on iOS the App Store's version, which may be `X.Y`.
@@ -30,6 +49,18 @@ class AppUpdate {
   /// installed with the installer.
   final String? portableUrl;
 
+  /// What the version brings, by language code (`en`, `zh`): plain text,
+  /// lines separated by `\n`, as the manifest gives it (cleaned in Rust).
+  /// Empty when the manifest has none.
+  final Map<String, String> notes;
+
+  /// How strongly this copy is asked to update.
+  final UpdateUrgency urgency;
+
+  /// The notes in [language] (the app's UI language), else the English
+  /// ones, else null.
+  String? notesIn(String language) => notes[language] ?? notes['en'];
+
   @override
   bool operator ==(Object other) =>
       other is AppUpdate &&
@@ -37,18 +68,30 @@ class AppUpdate {
       other.url == url &&
       other.sha256 == sha256 &&
       other.size == size &&
-      other.portableUrl == portableUrl;
+      other.portableUrl == portableUrl &&
+      mapEquals(other.notes, notes) &&
+      other.urgency == urgency;
 
   @override
-  int get hashCode => Object.hash(version, url, sha256, size, portableUrl);
+  int get hashCode => Object.hash(
+    version,
+    url,
+    sha256,
+    size,
+    portableUrl,
+    Object.hashAllUnordered(notes.entries.map((e) => (e.key, e.value))),
+    urgency,
+  );
 
   @override
-  String toString() => 'AppUpdate($version)';
+  String toString() => 'AppUpdate($version, ${urgency.name})';
 }
 
 /// Where the manifest is read from instead of FerryBeam's own: test builds
 /// only (`--update-url`, `--update-key-file`). Builds for users never have
-/// one.
+/// one. On iOS [manifestUrl] stands for Apple's lookup, and the bridge reads
+/// the manifest next to it (`latest.json` in place of its last path
+/// segment), verified with [publicKeyPem].
 @immutable
 class UpdateSource {
   const UpdateSource({required this.manifestUrl, required this.publicKeyPem});

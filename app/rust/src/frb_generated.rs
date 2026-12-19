@@ -3181,6 +3181,18 @@ impl SseDecode for crate::api::node::FbRecipient {
     }
 }
 
+impl SseDecode for crate::api::update::FbReleaseNotes {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_language = <String>::sse_decode(deserializer);
+        let mut var_text = <String>::sse_decode(deserializer);
+        return crate::api::update::FbReleaseNotes {
+            language: var_language,
+            text: var_text,
+        };
+    }
+}
+
 impl SseDecode for crate::api::node::FbScope {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -3284,12 +3296,16 @@ impl SseDecode for crate::api::update::FbUpdate {
         let mut var_sha256 = <String>::sse_decode(deserializer);
         let mut var_size = <u64>::sse_decode(deserializer);
         let mut var_portableUrl = <Option<String>>::sse_decode(deserializer);
+        let mut var_notes = <Vec<crate::api::update::FbReleaseNotes>>::sse_decode(deserializer);
+        let mut var_urgency = <crate::api::update::FbUrgency>::sse_decode(deserializer);
         return crate::api::update::FbUpdate {
             version: var_version,
             url: var_url,
             sha256: var_sha256,
             size: var_size,
             portable_url: var_portableUrl,
+            notes: var_notes,
+            urgency: var_urgency,
         };
     }
 }
@@ -3322,6 +3338,19 @@ impl SseDecode for crate::api::node::FbUpload {
             bytes_sent: var_bytesSent,
             total: var_total,
             path: var_path,
+        };
+    }
+}
+
+impl SseDecode for crate::api::update::FbUrgency {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::update::FbUrgency::Normal,
+            1 => crate::api::update::FbUrgency::Important,
+            2 => crate::api::update::FbUrgency::Required,
+            _ => unreachable!("Invalid variant for FbUrgency: {}", inner),
         };
     }
 }
@@ -3433,6 +3462,20 @@ impl SseDecode for Vec<crate::api::node::FbRecipient> {
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
             ans_.push(<crate::api::node::FbRecipient>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::update::FbReleaseNotes> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::update::FbReleaseNotes>::sse_decode(
+                deserializer,
+            ));
         }
         return ans_;
     }
@@ -4166,6 +4209,27 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::node::FbRecipient>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::update::FbReleaseNotes {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.language.into_into_dart().into_dart(),
+            self.text.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::update::FbReleaseNotes
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::update::FbReleaseNotes>
+    for crate::api::update::FbReleaseNotes
+{
+    fn into_into_dart(self) -> crate::api::update::FbReleaseNotes {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::node::FbScope {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         match self {
@@ -4268,6 +4332,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::update::FbUpdate {
             self.sha256.into_into_dart().into_dart(),
             self.size.into_into_dart().into_dart(),
             self.portable_url.into_into_dart().into_dart(),
+            self.notes.into_into_dart().into_dart(),
+            self.urgency.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -4318,6 +4384,25 @@ impl flutter_rust_bridge::IntoDart for crate::api::node::FbUpload {
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::node::FbUpload {}
 impl flutter_rust_bridge::IntoIntoDart<crate::api::node::FbUpload> for crate::api::node::FbUpload {
     fn into_into_dart(self) -> crate::api::node::FbUpload {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::update::FbUrgency {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Normal => 0.into_dart(),
+            Self::Important => 1.into_dart(),
+            Self::Required => 2.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::update::FbUrgency {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::update::FbUrgency>
+    for crate::api::update::FbUrgency
+{
+    fn into_into_dart(self) -> crate::api::update::FbUrgency {
         self
     }
 }
@@ -4681,6 +4766,14 @@ impl SseEncode for crate::api::node::FbRecipient {
     }
 }
 
+impl SseEncode for crate::api::update::FbReleaseNotes {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.language, serializer);
+        <String>::sse_encode(self.text, serializer);
+    }
+}
+
 impl SseEncode for crate::api::node::FbScope {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -4758,6 +4851,8 @@ impl SseEncode for crate::api::update::FbUpdate {
         <String>::sse_encode(self.sha256, serializer);
         <u64>::sse_encode(self.size, serializer);
         <Option<String>>::sse_encode(self.portable_url, serializer);
+        <Vec<crate::api::update::FbReleaseNotes>>::sse_encode(self.notes, serializer);
+        <crate::api::update::FbUrgency>::sse_encode(self.urgency, serializer);
     }
 }
 
@@ -4778,6 +4873,23 @@ impl SseEncode for crate::api::node::FbUpload {
         <i64>::sse_encode(self.bytes_sent, serializer);
         <i64>::sse_encode(self.total, serializer);
         <String>::sse_encode(self.path, serializer);
+    }
+}
+
+impl SseEncode for crate::api::update::FbUrgency {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::update::FbUrgency::Normal => 0,
+                crate::api::update::FbUrgency::Important => 1,
+                crate::api::update::FbUrgency::Required => 2,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
     }
 }
 
@@ -4871,6 +4983,16 @@ impl SseEncode for Vec<crate::api::node::FbRecipient> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <crate::api::node::FbRecipient>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::update::FbReleaseNotes> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::update::FbReleaseNotes>::sse_encode(item, serializer);
         }
     }
 }

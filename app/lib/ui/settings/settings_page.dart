@@ -11,6 +11,7 @@ import '../../version.dart';
 import '../devices/remove_device.dart';
 import '../format.dart';
 import '../scope.dart';
+import '../update_notes.dart';
 import '../widgets/adaptive.dart';
 import '../widgets/page_frame.dart';
 import 'connection_settings.dart';
@@ -249,8 +250,8 @@ class _SettingsPageState extends State<SettingsPage> {
 
 /// Under About, where there are updates: "Check for updates" and what it
 /// found, or the newer version with the button that gets it (and how far
-/// it is while it downloads and installs). Stays after the banner is
-/// closed.
+/// it is while it downloads and installs), and "What’s new" under it when
+/// the version has notes. Stays after the banner is closed.
 class _UpdateRow extends StatelessWidget {
   const _UpdateRow({required this.updates});
 
@@ -260,9 +261,11 @@ class _UpdateRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final l = L10n.of(context);
     final c = context.fb;
-    final update = updates.available;
+    final update = updates.offered;
+    // Also an important update only remembered from the last run.
+    final version = updates.offeredVersion;
     final phase = updates.phase;
-    if (update == null) {
+    if (version == null) {
       final checking = phase == UpdatePhase.checking;
       return SettingRow(
         key: const ValueKey('update-check-row'),
@@ -279,17 +282,23 @@ class _UpdateRow extends StatelessWidget {
       );
     }
     final busy =
-        phase == UpdatePhase.downloading || phase == UpdatePhase.installing;
-    return SettingRow(
+        phase == UpdatePhase.downloading ||
+        phase == UpdatePhase.installing ||
+        phase == UpdatePhase.checking;
+    final checkFailed =
+        update == null && updates.lastCheck == UpdateCheckResult.failed;
+    final notes = update == null ? null : updateNotesFor(context, update);
+    final row = SettingRow(
       key: const ValueKey('update-available-row'),
-      title: l.updateAvailable(update.version),
+      title: l.updateAvailable(version),
       subtitle: switch (phase) {
         UpdatePhase.downloading => l.updateDownloading(
           ((updates.progress ?? 0) * 100).floor(),
         ),
         UpdatePhase.installing => l.updateInstalling,
         UpdatePhase.failed => l.updateFailed,
-        UpdatePhase.idle || UpdatePhase.checking => null,
+        UpdatePhase.checking => l.updateChecking,
+        UpdatePhase.idle => checkFailed ? l.updateCheckFailed : null,
       },
       trailing: busy
           ? FbSpinner(size: 16, color: c.inkSoft)
@@ -297,13 +306,26 @@ class _UpdateRow extends StatelessWidget {
               key: const ValueKey('update-about-action'),
               onPressed: updates.startUpdate,
               child: Text(
-                phase == UpdatePhase.failed
+                phase == UpdatePhase.failed || checkFailed
                     ? l.retry
                     : updates.mode == UpdateMode.download
                     ? l.download
                     : l.updateInstall,
               ),
             ),
+    );
+    if (notes == null) return row;
+    return Column(
+      children: [
+        row,
+        const Divider(indent: 16),
+        SettingRow(
+          key: const ValueKey('update-notes-row'),
+          title: l.updateNotes,
+          onTap: () => showUpdateNotes(context, update!.version, notes),
+          trailing: Icon(Icons.chevron_right_rounded, color: c.inkFaint),
+        ),
+      ],
     );
   }
 }

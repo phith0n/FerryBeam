@@ -26,7 +26,10 @@ Future<String> readLog({required int maxBytes}) =>
 void writeLog({required String level, required String message}) =>
     RustLib.instance.api.crateApiNodeWriteLog(level: level, message: message);
 
-/// Default data directory for this platform.
+/// Default data directory for this platform. Windows: `%LOCALAPPDATA%\FerryBeam`.
+/// Linux: `app.ferrybeam` (the application ID) in the XDG data directory,
+/// never the command-line client's `ferrybeam`. Elsewhere the native side
+/// knows it.
 Future<FbDirs> defaultDirs() => RustLib.instance.api.crateApiNodeDefaultDirs();
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FbNode>>

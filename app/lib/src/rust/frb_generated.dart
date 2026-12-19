@@ -2563,6 +2563,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  FbReleaseNotes dco_decode_fb_release_notes(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return FbReleaseNotes(
+      language: dco_decode_String(arr[0]),
+      text: dco_decode_String(arr[1]),
+    );
+  }
+
+  @protected
   FbScope dco_decode_fb_scope(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     switch (raw[0]) {
@@ -2632,14 +2644,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   FbUpdate dco_decode_fb_update(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
     return FbUpdate(
       version: dco_decode_String(arr[0]),
       url: dco_decode_String(arr[1]),
       sha256: dco_decode_String(arr[2]),
       size: dco_decode_u_64(arr[3]),
       portableUrl: dco_decode_opt_String(arr[4]),
+      notes: dco_decode_list_fb_release_notes(arr[5]),
+      urgency: dco_decode_fb_urgency(arr[6]),
     );
   }
 
@@ -2669,6 +2683,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       total: dco_decode_i_64(arr[4]),
       path: dco_decode_String(arr[5]),
     );
+  }
+
+  @protected
+  FbUrgency dco_decode_fb_urgency(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return FbUrgency.values[raw as int];
   }
 
   @protected
@@ -2729,6 +2749,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   List<FbRecipient> dco_decode_list_fb_recipient(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_fb_recipient).toList();
+  }
+
+  @protected
+  List<FbReleaseNotes> dco_decode_list_fb_release_notes(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_fb_release_notes).toList();
   }
 
   @protected
@@ -3359,6 +3385,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  FbReleaseNotes sse_decode_fb_release_notes(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_language = sse_decode_String(deserializer);
+    var var_text = sse_decode_String(deserializer);
+    return FbReleaseNotes(language: var_language, text: var_text);
+  }
+
+  @protected
   FbScope sse_decode_fb_scope(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -3450,12 +3484,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_sha256 = sse_decode_String(deserializer);
     var var_size = sse_decode_u_64(deserializer);
     var var_portableUrl = sse_decode_opt_String(deserializer);
+    var var_notes = sse_decode_list_fb_release_notes(deserializer);
+    var var_urgency = sse_decode_fb_urgency(deserializer);
     return FbUpdate(
       version: var_version,
       url: var_url,
       sha256: var_sha256,
       size: var_size,
       portableUrl: var_portableUrl,
+      notes: var_notes,
+      urgency: var_urgency,
     );
   }
 
@@ -3487,6 +3525,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       total: var_total,
       path: var_path,
     );
+  }
+
+  @protected
+  FbUrgency sse_decode_fb_urgency(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return FbUrgency.values[inner];
   }
 
   @protected
@@ -3597,6 +3642,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var ans_ = <FbRecipient>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
       ans_.add(sse_decode_fb_recipient(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<FbReleaseNotes> sse_decode_list_fb_release_notes(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <FbReleaseNotes>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_fb_release_notes(deserializer));
     }
     return ans_;
   }
@@ -4233,6 +4292,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_fb_release_notes(
+    FbReleaseNotes self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.language, serializer);
+    sse_encode_String(self.text, serializer);
+  }
+
+  @protected
   void sse_encode_fb_scope(FbScope self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     switch (self) {
@@ -4297,6 +4366,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.sha256, serializer);
     sse_encode_u_64(self.size, serializer);
     sse_encode_opt_String(self.portableUrl, serializer);
+    sse_encode_list_fb_release_notes(self.notes, serializer);
+    sse_encode_fb_urgency(self.urgency, serializer);
   }
 
   @protected
@@ -4318,6 +4389,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_64(self.bytesSent, serializer);
     sse_encode_i_64(self.total, serializer);
     sse_encode_String(self.path, serializer);
+  }
+
+  @protected
+  void sse_encode_fb_urgency(FbUrgency self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
   }
 
   @protected
@@ -4419,6 +4496,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_fb_recipient(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_fb_release_notes(
+    List<FbReleaseNotes> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_fb_release_notes(item, serializer);
     }
   }
 

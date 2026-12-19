@@ -9,7 +9,10 @@ import 'package:ferrybeam/launch_options.dart';
 import 'package:ferrybeam/platform/platform_services.dart';
 import 'package:ferrybeam/platform/real_platform_services.dart'
     show readLinuxPackage;
+import 'package:ferrybeam/platform/rust_update_service.dart';
 import 'package:ferrybeam/platform/update_service.dart';
+import 'package:ferrybeam/src/rust/api/update.dart'
+    show FbReleaseNotes, FbUpdate, FbUrgency;
 import 'package:ferrybeam/state/app_controller.dart';
 import 'package:ferrybeam/ui/widgets/adaptive.dart' show FbSwitch;
 import 'package:flutter/services.dart' show PlatformException;
@@ -58,6 +61,32 @@ const _store12 = AppUpdate(
   url: 'https://apps.apple.com/app/id6838398416',
   sha256: '',
   size: 0,
+);
+
+/// [_v120] with notes, important for 1.1.0.
+const _v120important = AppUpdate(
+  version: '1.2.0',
+  url: 'https://ferrybeam.com/download/windows/FerryBeam-Setup.exe',
+  sha256: 'ab',
+  size: 1000,
+  notes: {'en': '• Faster sending\n• See https://example.com', 'zh': '• 更快'},
+  urgency: UpdateUrgency.important,
+);
+
+/// [_v120], required for 1.1.0.
+const _v120required = AppUpdate(
+  version: '1.2.0',
+  url: 'https://ferrybeam.com/download/windows/FerryBeam-Setup.exe',
+  sha256: 'ab',
+  size: 1000,
+  urgency: UpdateUrgency.required,
+);
+
+/// What the last run remembered for this test's app version (1.1.0).
+const _rememberedRequired = UrgentUpdate(
+  appVersion: '1.1.0',
+  version: '1.2.0',
+  urgency: UpdateUrgency.required,
 );
 
 /// Answers checks with [answer] (or throws [checkError]); a download waits
@@ -144,6 +173,8 @@ Future<_H> _pump(
   int tab = 0,
   int others = 3,
   String? sparkleFeedUrl,
+  Locale locale = const Locale('en'),
+  ThemeMode? themeMode,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -171,7 +202,7 @@ Future<_H> _pump(
     FerryBeamApp(
       controller: controller,
       platform: platform,
-      options: LaunchOptions(locale: const Locale('en'), tab: tab),
+      options: LaunchOptions(locale: locale, themeMode: themeMode, tab: tab),
     ),
   );
   unawaited(
@@ -504,9 +535,11 @@ void main() {
     await h.close(tester);
   });
 
-  testWidgets('automatic checks off: none run; "Check for updates" under '
-      'About still works', (tester) async {
-    final service = FakeUpdateService();
+  testWidgets('automatic checks off: they run, but an ordinary update they '
+      'find is not shown; "Check for updates" under About still works', (
+    tester,
+  ) async {
+    final service = FakeUpdateService()..answer = _dmg120;
     final h = await _pump(
       tester,
       mode: UpdateMode.download,
@@ -515,8 +548,15 @@ void main() {
       uiPrefs: const UiPrefs(autoUpdateCheck: false),
     );
     await _firstCheck(tester);
+    expect(service.checks, [('macos', '1.1.0')]);
+    expect(h.updates.available, _dmg120);
+    expect(h.updates.offered, isNull);
+    expect(_key('update-banner'), findsNothing);
+    expect(_key('nav-badge-2'), findsNothing);
     await tester.pump(const Duration(hours: 25));
-    expect(service.checks, isEmpty);
+    expect(service.checks, hasLength(2));
+    expect(_key('update-banner'), findsNothing);
+    service.answer = null;
 
     await _openSettings(tester);
     await _toAbout(tester, 'update-check-row');
@@ -528,7 +568,7 @@ void main() {
     service.checkGate = null;
     await tester.pump();
     await tester.pump();
-    expect(service.checks, [('macos', '1.1.0')]);
+    expect(service.checks, hasLength(3));
     expect(find.text('FerryBeam is up to date.'), findsOneWidget);
 
     // No network: one line saying so, and it can be tried again.
@@ -554,6 +594,14 @@ void main() {
     await tester.tap(_key('update-about-action'));
     await tester.pump();
     expect(h.platform.openedUrls, [_v120.url]);
+    // Found by hand, it shows; the next automatic check of the same version
+    // keeps it.
+    expect(h.updates.bannerVisible, isTrue);
+    final checked = service.checks.length;
+    await tester.pump(const Duration(hours: 25));
+    await tester.pump();
+    expect(service.checks.length, greaterThan(checked));
+    expect(h.updates.bannerVisible, isTrue);
     await h.close(tester);
   });
 
@@ -1076,6 +1124,412 @@ void main() {
     expect(match!.group(1), key);
   });
 
+  testWidgets('an important update: the banner says so, has no "Later", and '
+      'shows although "Later" was pressed for that version', (tester) async {
+    final h = await _pump(
+      tester,
+      mode: UpdateMode.install,
+      service: FakeUpdateService()..answer = _v120important,
+      uiPrefs: const UiPrefs(dismissedUpdate: '1.2.0'),
+    );
+    await _firstCheck(tester);
+    expect(h.updates.urgency, UpdateUrgency.important);
+    expect(_key('update-banner'), findsOneWidget);
+    expect(
+      find.text('Important update: FerryBeam 1.2.0 is available.'),
+      findsOneWidget,
+    );
+    expect(_key('update-banner-later'), findsNothing);
+    expect(_key('nav-badge-2'), findsOneWidget);
+    // Nothing closes it.
+    h.updates.dismiss();
+    await tester.pump();
+    expect(_key('update-banner'), findsOneWidget);
+    // Important is not required: sending works.
+    expect(h.updates.sendingBlocked, isFalse);
+    expect(_key('composer-update-required'), findsNothing);
+    // Kept for the next start of this version.
+    expect(
+      h.controller.uiPrefs.urgentUpdate,
+      const UrgentUpdate(
+        appVersion: '1.1.0',
+        version: '1.2.0',
+        urgency: UpdateUrgency.important,
+      ),
+    );
+    await h.close(tester);
+  });
+
+  testWidgets('"What’s new": the notes in the app’s language as plain '
+      'selectable text, on the banner and under About', (tester) async {
+    final h = await _pump(
+      tester,
+      mode: UpdateMode.install,
+      service: FakeUpdateService()..answer = _v120important,
+    );
+    await _firstCheck(tester);
+    await tester.tap(_key('update-banner-notes'));
+    await tester.pumpAndSettle();
+    expect(find.text('What’s new in 1.2.0'), findsOneWidget);
+    final text = tester.widget<SelectableText>(_key('update-notes-text'));
+    expect(text.data, '• Faster sending\n• See https://example.com');
+    await tester.tap(_key('update-notes-close'));
+    await tester.pumpAndSettle();
+    expect(_key('update-notes'), findsNothing);
+
+    await _openSettings(tester);
+    await _toAbout(tester, 'update-notes-row');
+    await tester.tap(_key('update-notes-row'));
+    await tester.pumpAndSettle();
+    expect(find.text('What’s new in 1.2.0'), findsOneWidget);
+    await tester.tap(_key('update-notes-close'));
+    await tester.pumpAndSettle();
+    await h.close(tester);
+  });
+
+  testWidgets('no notes in the app’s language nor in English: no "What’s '
+      'new"', (tester) async {
+    final h = await _pump(
+      tester,
+      mode: UpdateMode.install,
+      service: FakeUpdateService()
+        ..answer = const AppUpdate(
+          version: '1.2.0',
+          url: 'https://ferrybeam.com/download/windows/FerryBeam-Setup.exe',
+          sha256: 'ab',
+          size: 1000,
+          notes: {'zh': '• 只有中文'},
+        ),
+    );
+    await _firstCheck(tester);
+    expect(_key('update-banner'), findsOneWidget);
+    expect(_key('update-banner-notes'), findsNothing);
+    await _openSettings(tester);
+    await _toAbout(tester, 'update-available-row');
+    expect(_key('update-notes-row'), findsNothing);
+    await h.close(tester);
+  });
+
+  test('notes: the app’s language, else English, else none', () {
+    const both = AppUpdate(
+      version: '1.2.0',
+      url: 'https://x',
+      sha256: '',
+      size: 0,
+      notes: {'en': 'E', 'zh': 'Z'},
+    );
+    expect(both.notesIn('zh'), 'Z');
+    expect(both.notesIn('en'), 'E');
+    expect(both.notesIn('fr'), 'E');
+    const onlyZh = AppUpdate(
+      version: '1.2.0',
+      url: 'https://x',
+      sha256: '',
+      size: 0,
+      notes: {'zh': 'Z'},
+    );
+    expect(onlyZh.notesIn('zh'), 'Z');
+    expect(onlyZh.notesIn('en'), isNull);
+    expect(_v120.notesIn('en'), isNull);
+  });
+
+  test('the bridge’s notes and urgency reach the app', () {
+    AppUpdate map(FbUrgency urgency) => RustUpdateService.fromBridge(
+      FbUpdate(
+        version: '1.2.0',
+        url: 'https://dl.ferrybeam.com/x.exe',
+        sha256: 'ab',
+        size: BigInt.from(10),
+        notes: const [
+          FbReleaseNotes(language: 'en', text: '• One'),
+          FbReleaseNotes(language: 'zh', text: '• 一'),
+        ],
+        urgency: urgency,
+      ),
+    );
+    expect(map(FbUrgency.normal).urgency, UpdateUrgency.normal);
+    expect(map(FbUrgency.important).urgency, UpdateUrgency.important);
+    expect(map(FbUrgency.required_).urgency, UpdateUrgency.required);
+    expect(map(FbUrgency.normal).notes, {'en': '• One', 'zh': '• 一'});
+  });
+
+  testWidgets('automatic checks off: an important update they find is '
+      'shown', (tester) async {
+    final h = await _pump(
+      tester,
+      mode: UpdateMode.install,
+      service: FakeUpdateService()..answer = _v120important,
+      uiPrefs: const UiPrefs(autoUpdateCheck: false),
+    );
+    await _firstCheck(tester);
+    expect(_key('update-banner'), findsOneWidget);
+    expect(
+      find.text('Important update: FerryBeam 1.2.0 is available.'),
+      findsOneWidget,
+    );
+    expect(_key('nav-badge-2'), findsOneWidget);
+    await h.close(tester);
+  });
+
+  testWidgets('a required update: sending is refused at the one central '
+      'place, the send box gives way to a notice', (tester) async {
+    final service = FakeUpdateService()..answer = _v120required;
+    final h = await _pump(tester, mode: UpdateMode.install, service: service);
+    await _firstCheck(tester);
+    expect(h.updates.sendingBlocked, isTrue);
+    expect(_key('composer-update-required'), findsOneWidget);
+    expect(
+      find.text(
+        'This version of FerryBeam can no longer send. Update to keep '
+        'sending.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.byType(TextField), findsNothing);
+    expect(_key('update-banner-later'), findsNothing);
+
+    final before = (await h.backend.timeline(Scope.everything)).length;
+    Matcher refused() => throwsA(
+      isA<BackendException>().having((e) => e.code, 'code', 'update_required'),
+    );
+    await expectLater(h.controller.sendText('hi', SendTo.all), refused());
+    // Refused before anything is read: the file need not exist.
+    const file = '/nowhere/a.txt';
+    await expectLater(h.controller.sendFiles([file], SendTo.all), refused());
+    await expectLater(
+      h.controller.sendFiles([file], SendTo.all, appCopies: true),
+      refused(),
+    );
+    expect((await h.backend.timeline(Scope.everything)).length, before);
+
+    // The banner over the conversation has the button; the notice has none.
+    expect(_key('composer-update-action'), findsNothing);
+    await tester.tap(_key('update-banner-action'));
+    await tester.pump();
+    expect(service.downloads.single.$1, _v120required);
+    await h.close(tester);
+  });
+
+  testWidgets('a required update on a phone: an open conversation has no '
+      'banner, so the notice has the button', (tester) async {
+    final service = FakeUpdateService()
+      ..checkError = const UpdateFailure('network', 'offline');
+    final h = await _pump(
+      tester,
+      mode: UpdateMode.systemInstall,
+      desktop: false,
+      android: true,
+      size: const Size(375, 812),
+      service: service,
+      uiPrefs: const UiPrefs(urgentUpdate: _rememberedRequired),
+    );
+    await tester.tap(_key('conversation-all'));
+    await tester.pumpAndSettle();
+    expect(_key('composer-update-required'), findsOneWidget);
+    expect(_key('update-banner').hitTestable(), findsNothing);
+
+    // The check fails: said here, with "Try again".
+    await tester.tap(_key('composer-update-action'));
+    await tester.pump();
+    await tester.pump();
+    expect(
+      find.descendant(
+        of: _key('composer-update-required'),
+        matching: find.text('Try again'),
+      ),
+      findsOneWidget,
+    );
+
+    service
+      ..checkError = null
+      ..answer = _v120required;
+    await tester.tap(_key('composer-update-action'));
+    await tester.pump();
+    await tester.pump();
+    expect(service.downloads.single.$1, _v120required);
+    await h.close(tester);
+  });
+
+  for (final (size, dark) in [
+    (const Size(375, 812), true),
+    (const Size(375, 812), false),
+    (const Size(1440, 900), true),
+  ]) {
+    testWidgets('a required update in Chinese, ${size.width.toInt()} wide, '
+        '${dark ? 'dark' : 'light'}: banner, notice and notes fit', (
+      tester,
+    ) async {
+      final h = await _pump(
+        tester,
+        mode: UpdateMode.systemInstall,
+        desktop: size.width > 1000,
+        android: size.width < 1000,
+        size: size,
+        others: 1,
+        locale: const Locale('zh'),
+        themeMode: dark ? ThemeMode.dark : ThemeMode.light,
+        service: FakeUpdateService()
+          ..answer = const AppUpdate(
+            version: '1.2.0',
+            url: 'https://dl.ferrybeam.com/android/FerryBeam-1.2.0.apk',
+            sha256: 'ef',
+            size: 3000,
+            notes: {'en': '• Faster', 'zh': '• 更快\n• 更稳'},
+            urgency: UpdateUrgency.required,
+          ),
+      );
+      await _firstCheck(tester);
+      expect(find.text('需要更新到 FerryBeam 1.2.0 才能继续发送。'), findsOneWidget);
+      expect(_key('composer-update-required'), findsOneWidget);
+      expect(find.text('当前版本的 FerryBeam 已不能发送，更新后即可继续发送。'), findsOneWidget);
+      await tester.tap(_key('update-banner-notes'));
+      await tester.pumpAndSettle();
+      expect(find.text('1.2.0 更新内容'), findsOneWidget);
+      expect(
+        tester.widget<SelectableText>(_key('update-notes-text')).data,
+        '• 更快\n• 更稳',
+      );
+      await tester.tap(_key('update-notes-close'));
+      await tester.pumpAndSettle();
+      await h.close(tester);
+    });
+  }
+
+  testWidgets('remembered: a restart whose check fails is in the same '
+      'required state from the start; "Update" checks again before anything '
+      'is installed', (tester) async {
+    final service = FakeUpdateService()
+      ..checkError = const UpdateFailure('network', 'offline');
+    final h = await _pump(
+      tester,
+      mode: UpdateMode.install,
+      service: service,
+      uiPrefs: const UiPrefs(urgentUpdate: _rememberedRequired),
+    );
+    // Before any check.
+    expect(service.checks, isEmpty);
+    expect(h.updates.sendingBlocked, isTrue);
+    expect(_key('composer-update-required'), findsOneWidget);
+    expect(
+      find.text('Update to FerryBeam 1.2.0 to keep sending.'),
+      findsOneWidget,
+    );
+    expect(_key('nav-badge-2'), findsOneWidget);
+    await expectLater(
+      h.controller.sendText('hi', SendTo.all),
+      throwsA(isA<BackendException>()),
+    );
+
+    // The check fails: nothing changes, nothing is forgotten.
+    await _firstCheck(tester);
+    expect(service.checks, hasLength(1));
+    expect(h.updates.sendingBlocked, isTrue);
+    expect(h.controller.uiPrefs.urgentUpdate, _rememberedRequired);
+    expect(_key('update-banner'), findsOneWidget);
+
+    // "Update" with nothing but the remembered state: a fresh check first,
+    // which fails too and says so; nothing is downloaded.
+    await tester.tap(_key('update-banner-action'));
+    await tester.pump();
+    await tester.pump();
+    expect(service.checks, hasLength(2));
+    expect(service.downloads, isEmpty);
+    expect(
+      find.descendant(
+        of: _key('update-banner'),
+        matching: find.text(
+          'Couldn’t check for updates. Check your connection and try again.',
+        ),
+      ),
+      findsOneWidget,
+    );
+
+    // Back online: "Try again" checks, then downloads what that check
+    // found.
+    service
+      ..checkError = null
+      ..answer = _v120required;
+    await tester.tap(_key('update-banner-action'));
+    await tester.pump();
+    await tester.pump();
+    expect(service.checks, hasLength(3));
+    expect(service.downloads.single.$1, _v120required);
+    await h.close(tester);
+  });
+
+  testWidgets('remembered: a successful check without urgency replaces it '
+      '(the block lifts), and one that finds nothing clears it', (
+    tester,
+  ) async {
+    final service = FakeUpdateService()..answer = _v120;
+    final h = await _pump(
+      tester,
+      mode: UpdateMode.install,
+      service: service,
+      uiPrefs: const UiPrefs(urgentUpdate: _rememberedRequired),
+    );
+    expect(h.updates.sendingBlocked, isTrue);
+    await _firstCheck(tester);
+    expect(h.updates.urgency, UpdateUrgency.normal);
+    expect(h.updates.sendingBlocked, isFalse);
+    expect(h.controller.uiPrefs.urgentUpdate, isNull);
+    expect(_key('composer-update-required'), findsNothing);
+    expect(find.text('FerryBeam 1.2.0 is available.'), findsOneWidget);
+    expect(_key('update-banner-later'), findsOneWidget);
+    await h.controller.sendText('hi', SendTo.all);
+
+    // Required again, then nothing newer at all: cleared once more.
+    service.answer = _v120required;
+    await tester.pump(const Duration(hours: 24));
+    await tester.pump();
+    expect(h.controller.uiPrefs.urgentUpdate, _rememberedRequired);
+    service.answer = null;
+    await tester.pump(const Duration(hours: 24));
+    await tester.pump();
+    expect(h.controller.uiPrefs.urgentUpdate, isNull);
+    expect(h.updates.sendingBlocked, isFalse);
+    expect(_key('update-banner'), findsNothing);
+    await h.close(tester);
+  });
+
+  testWidgets('remembered for another app version (the user updated): '
+      'ignored and cleared', (tester) async {
+    final h = await _pump(
+      tester,
+      mode: UpdateMode.install,
+      service: FakeUpdateService()
+        ..checkError = const UpdateFailure('network', 'offline'),
+      uiPrefs: const UiPrefs(
+        urgentUpdate: UrgentUpdate(
+          appVersion: '1.0.0',
+          version: '1.1.0',
+          urgency: UpdateUrgency.required,
+        ),
+      ),
+    );
+    expect(h.updates.sendingBlocked, isFalse);
+    expect(h.controller.uiPrefs.urgentUpdate, isNull);
+    expect(_key('update-banner'), findsNothing);
+    expect(_key('composer-update-required'), findsNothing);
+    await h.close(tester);
+  });
+
+  testWidgets('Google Play: a remembered required update blocks nothing', (
+    tester,
+  ) async {
+    final h = await _pump(
+      tester,
+      mode: UpdateMode.none,
+      desktop: false,
+      android: true,
+      size: const Size(390, 2400),
+      uiPrefs: const UiPrefs(urgentUpdate: _rememberedRequired),
+    );
+    expect(h.updates.sendingBlocked, isFalse);
+    expect(_key('update-banner'), findsNothing);
+    await h.close(tester);
+  });
+
   testWidgets('Advanced settings: the switch, "Custom" and "Restore '
       'defaults"', (tester) async {
     final service = FakeUpdateService();
@@ -1100,14 +1554,17 @@ void main() {
     await tester.pump();
     expect(h.controller.uiPrefs.autoUpdateCheck, isFalse);
     expect(
-      find.text('You can still check under Settings > About.'),
+      find.text(
+        'FerryBeam still tells you about important updates. You can also '
+        'check under Settings > About.',
+      ),
       findsOneWidget,
     );
     expect(tester.widget<FbSwitch>(_key('auto-update')).value, isFalse);
     expect(h.controller.advancedIsDefault, isFalse);
-    // Off: the first check never comes.
+    // Off: the check runs all the same (for important updates).
     await tester.pump(const Duration(seconds: 20));
-    expect(service.checks, isEmpty);
+    expect(service.checks, hasLength(1));
 
     // "Restore defaults" turns it back on, without touching the servers.
     final settingsBefore = h.controller.settings;
@@ -1119,9 +1576,9 @@ void main() {
     expect(h.controller.advancedIsDefault, isTrue);
     expect(identical(h.controller.settings, settingsBefore), isTrue);
     expect(find.text('Switch'), findsNothing);
-    // On again: checks start 15 seconds later.
-    await _firstCheck(tester);
-    expect(service.checks, hasLength(1));
+    // The checks go on as they were.
+    await tester.pump(const Duration(hours: 24));
+    expect(service.checks, hasLength(2));
 
     // Back on the settings page, "Custom" follows the switch.
     await tester.tap(_key('auto-update'));

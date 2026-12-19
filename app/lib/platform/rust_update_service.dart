@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
 import '../src/rust/api/node.dart' show FbError;
 import '../src/rust/api/update.dart';
 import 'update_service.dart';
@@ -38,7 +40,7 @@ class RustUpdateService implements UpdateService {
         currentVersion: currentVersion,
         testSource: _source,
       );
-      return found == null ? null : _fromBridge(found);
+      return found == null ? null : fromBridge(found);
     } on FbError catch (e) {
       throw UpdateFailure(e.code, e.message);
     }
@@ -68,19 +70,30 @@ class RustUpdateService implements UpdateService {
     }
   }
 
-  static AppUpdate _fromBridge(FbUpdate u) => AppUpdate(
+  @visibleForTesting
+  static AppUpdate fromBridge(FbUpdate u) => AppUpdate(
     version: u.version,
     url: u.url,
     sha256: u.sha256,
     size: u.size.toInt(),
     portableUrl: u.portableUrl,
+    notes: {for (final n in u.notes) n.language: n.text},
+    urgency: switch (u.urgency) {
+      FbUrgency.normal => UpdateUrgency.normal,
+      FbUrgency.important => UpdateUrgency.important,
+      FbUrgency.required_ => UpdateUrgency.required,
+    },
   );
 
+  /// The download only uses the package's address, hash and size; notes
+  /// and urgency are not sent back.
   static FbUpdate _toBridge(AppUpdate u) => FbUpdate(
     version: u.version,
     url: u.url,
     sha256: u.sha256,
     size: BigInt.from(u.size),
     portableUrl: u.portableUrl,
+    notes: const [],
+    urgency: FbUrgency.normal,
   );
 }

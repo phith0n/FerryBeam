@@ -499,5 +499,13 @@
   "advancedUpdates": "Updates",
   "autoUpdateCheck": "Check for updates automatically",
   "autoUpdateCheckOn": "FerryBeam tells you when a new version is available.",
-  "autoUpdateCheckOff": "You can still check under Settings > About."
+  "autoUpdateCheckOff": "FerryBeam still tells you about important updates. You can also check under Settings > About.",
+  "updateBannerImportant": "Important update: FerryBeam {version} is available.",
+  "@updateBannerImportant": {"placeholders": {"version": {"type": "String"}}},
+  "updateBannerRequired": "Update to FerryBeam {version} to keep sending.",
+  "@updateBannerRequired": {"placeholders": {"version": {"type": "String"}}},
+  "updateRequiredNotice": "This version of FerryBeam can no longer send. Update to keep sending.",
+  "updateNotes": "What’s new",
+  "updateNotesTitle": "What’s new in {version}",
+  "@updateNotesTitle": {"placeholders": {"version": {"type": "String"}}}
 }

@@ -8,8 +8,8 @@ import 'node.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `check_app_store`, `failed`, `on_rt`, `source_of`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `advice_of`, `check_app_store`, `failed`, `manifest_next_to`, `on_rt`, `source_of`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// The release of `platform` (`windows`, `macos`, `android` or `ios`) if it
 /// is newer than `current_version` (`X.Y.Z`, no build suffix), else `None`.
@@ -21,8 +21,14 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 /// `ios` asks the App Store instead (Apple's lookup, 15 s at most; not
 /// signed, see `ferrybeam_api::update::check_app_store`): the result's `url`
 /// is the app's App Store page, `sha256` is empty and `size` 0, and it is
-/// never downloaded. A `test_source` gives the lookup address to ask; its
-/// key is not used.
+/// never downloaded. When the store has a newer version, the signed
+/// manifest's `ios` entry adds notes and urgency as far as the store's
+/// version allows; without the manifest the update is an ordinary one. A
+/// `test_source` gives the lookup address to ask, and the manifest next to
+/// it is verified with its key.
+///
+/// The result carries the release notes and the urgency for
+/// `current_version`.
 Future<FbUpdate?> checkUpdate({
   required String platform,
   required String currentVersion,
@@ -56,6 +62,28 @@ Future<void> downloadUpdate({
 BigInt updateDownloadProgress() =>
     RustLib.instance.api.crateApiUpdateUpdateDownloadProgress();
 
+/// The release notes in one language.
+class FbReleaseNotes {
+  /// Language code as the manifest keys it (`en`, `zh`, `zh-hant`).
+  final String language;
+
+  /// Lines separated by `\n`.
+  final String text;
+
+  const FbReleaseNotes({required this.language, required this.text});
+
+  @override
+  int get hashCode => language.hashCode ^ text.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FbReleaseNotes &&
+          runtimeType == other.runtimeType &&
+          language == other.language &&
+          text == other.text;
+}
+
 /// A release newer than the running version.
 class FbUpdate {
   /// `X.Y.Z`; on iPhone the App Store's version, `X.Y` or `X.Y.Z`.
@@ -75,12 +103,22 @@ class FbUpdate {
   /// there is none.
   final String? portableUrl;
 
+  /// What the version brings, in every language the manifest has (Dart
+  /// picks one); empty when there are none. Plain text as the manifest
+  /// gives it after `ferrybeam_api::update` cleaned it.
+  final List<FbReleaseNotes> notes;
+
+  /// How strongly the running version is asked to update.
+  final FbUrgency urgency;
+
   const FbUpdate({
     required this.version,
     required this.url,
     required this.sha256,
     required this.size,
     this.portableUrl,
+    required this.notes,
+    required this.urgency,
   });
 
   @override
@@ -89,7 +127,9 @@ class FbUpdate {
       url.hashCode ^
       sha256.hashCode ^
       size.hashCode ^
-      portableUrl.hashCode;
+      portableUrl.hashCode ^
+      notes.hashCode ^
+      urgency.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -100,12 +140,15 @@ class FbUpdate {
           url == other.url &&
           sha256 == other.sha256 &&
           size == other.size &&
-          portableUrl == other.portableUrl;
+          portableUrl == other.portableUrl &&
+          notes == other.notes &&
+          urgency == other.urgency;
 }
 
 /// Another manifest and signing key than FerryBeam's own: test builds only.
-/// On iPhone `manifest_url` is the App Store lookup address to ask instead
-/// and `public_key_pem` is not used.
+/// On iPhone `manifest_url` is the App Store lookup address to ask instead;
+/// the manifest is then read next to it ([`manifest_next_to`]) and verified
+/// with `public_key_pem`.
 class FbUpdateSource {
   /// `https://...`, or `http://` on `127.0.0.1`, `localhost` or `[::1]`.
   final String manifestUrl;
@@ -125,4 +168,16 @@ class FbUpdateSource {
           runtimeType == other.runtimeType &&
           manifestUrl == other.manifestUrl &&
           publicKeyPem == other.publicKeyPem;
+}
+
+/// How strongly an update is asked for (`ferrybeam_api::update::Urgency`).
+enum FbUrgency {
+  /// An ordinary update: offered, and the user may put it off.
+  normal,
+
+  /// The running version is older than the manifest's `important_below`.
+  important,
+
+  /// The running version is older than the manifest's `required_below`.
+  required_,
 }

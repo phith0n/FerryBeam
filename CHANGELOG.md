@@ -13,6 +13,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   them in, or by pasting. You can see what you are about to send (pictures show a small preview; tap or click it to
   see the picture large), remove something added by mistake, and type a message to go with it.
 - Several pictures or messages that arrive together now bring one notification instead of one for each of them.
+- When a new version is out, you can see what it brings: choose "What's new" next to "Update".
+- Some updates matter more than others, for example one that fixes a safety problem. FerryBeam now says when an
+  update is important, keeps reminding you until you have it, and tells you even if you turned off "Check for
+  updates automatically". In rare cases an old version may stop sending until it is updated; everything you
+  already sent and received stays where it is.
 
 ## 1.2.0 - 2026-12-08
 

@@ -37,6 +37,12 @@ Future<bool> sendFromOutside(
   final platform = AppScope.platformOf(context);
   final photos =
       appCopies && platform.canPreparePhotos && share.paths.any(_isPhoto);
+  // This version must be updated first: said before anything is asked.
+  // (AppController.sendFiles and sendText refuse in any case.)
+  if (app.updates?.sendingBlocked ?? false) {
+    messenger.showSnackBar(SnackBar(content: Text(l.updateRequiredNotice)));
+    return false;
+  }
   final others = app.others;
   if (others.isEmpty) {
     messenger.showSnackBar(SnackBar(content: Text(l.noOtherDevice)));

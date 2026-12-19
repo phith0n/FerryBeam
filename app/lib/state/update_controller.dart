@@ -47,10 +47,18 @@ enum UpdateCheckResult {
 /// the node runs and forwards its changes to the widgets.
 ///
 /// * Automatic checks: [firstCheckDelay] after [start], then every
-///   [checkInterval] while the app runs, as long as "Check for updates
-///   automatically" (`UiPrefs.autoUpdateCheck`) is on. A failed check says
-///   nothing and changes nothing.
+///   [checkInterval] while the app runs. With "Check for updates
+///   automatically" (`UiPrefs.autoUpdateCheck`) off they run all the same,
+///   but an ordinary update they find is not shown ([offered]); an
+///   important or required one is. A failed check says nothing and changes
+///   nothing.
 /// * [checkNow]: the row under About; its outcome is [lastCheck].
+/// * [urgency]: the manifest says the update is important (shown whatever
+///   "Later" says, without "Later") or required (also [sendingBlocked]).
+///   The last successful check's urgency is kept in
+///   `UiPrefs.urgentUpdate`, so the next run starts in the same state even
+///   when its own check fails; a successful check replaces it, and another
+///   app version ignores and clears it.
 /// * [startUpdate]: Windows with the installer downloads the new installer
 ///   and runs it ([UpdateMode.install]); Android from the APK downloads the
 ///   new APK and hands it to the system's installer
@@ -59,7 +67,8 @@ enum UpdateCheckResult {
 ///   ([UpdateMode.store]); elsewhere (Linux among them, with the package
 ///   this copy was installed from) the package opens in the browser
 ///   ([UpdateMode.download]).
-/// * [dismiss]: the banner (and the badge) go until a later version.
+/// * [dismiss]: the banner (and the badge) of an ordinary update go until a
+///   later version.
 ///
 /// Nothing runs and nothing shows where [PlatformServices.updateMode] is
 /// [UpdateMode.none] (Google Play).
@@ -106,8 +115,63 @@ class UpdateController extends ChangeNotifier {
   /// How this copy is updated; [UpdateMode.none] until [start] has asked.
   UpdateMode mode = UpdateMode.none;
 
-  /// The newer version, once a check found one.
+  /// The newer version, once a check found one. The screen shows
+  /// [offered].
   AppUpdate? available;
+
+  /// The update to show: [available], unless it is an ordinary update that
+  /// only an automatic check found while "Check for updates
+  /// automatically" is off.
+  AppUpdate? get offered {
+    final update = available;
+    if (!supported || update == null) return null;
+    if (!update.urgency.urgent && !_foundByHand && !_prefs.autoUpdateCheck) {
+      return null;
+    }
+    return update;
+  }
+
+  /// How strongly this copy is asked to update: that of [available] once a
+  /// check of this run has worked, before that what the last run's check
+  /// found for this app version (`UiPrefs.urgentUpdate`). Before [start]
+  /// has asked how this copy is updated, the remembered state already
+  /// counts, so sending is refused from the first frame; where there are no
+  /// updates (Google Play) it is always normal.
+  UpdateUrgency get urgency {
+    if (_platformName == null || (_modeKnown && mode == UpdateMode.none)) {
+      return UpdateUrgency.normal;
+    }
+    if (_checked) return available?.urgency ?? UpdateUrgency.normal;
+    return _remembered?.urgency ?? UpdateUrgency.normal;
+  }
+
+  /// The version the banner names: [offered]'s, or before a check of this
+  /// run has worked the remembered one's.
+  String? get offeredVersion =>
+      offered?.version ?? (_checked ? null : _remembered?.version);
+
+  /// The update is required: nothing may be sent until it is installed
+  /// (`AppController.sendText` and `sendFiles` refuse).
+  bool get sendingBlocked => urgency == UpdateUrgency.required;
+
+  /// [UiPrefs.urgentUpdate] when it is about this app version.
+  UrgentUpdate? get _remembered {
+    final kept = _prefs.urgentUpdate;
+    return kept != null && kept.appVersion == currentVersion ? kept : null;
+  }
+
+  /// A check of this run has worked: [available] is what counts.
+  bool _checked = false;
+
+  /// [available] was found (or found again) by a check the user asked
+  /// for, so it shows whatever the automatic-check switch says.
+  bool _foundByHand = false;
+
+  /// A check the user asked for waits for the check now running.
+  bool _askedByHand = false;
+
+  /// [start] has asked the platform how this copy is updated.
+  bool _modeKnown = false;
 
   UpdatePhase phase = UpdatePhase.idle;
 
@@ -120,12 +184,14 @@ class UpdateController extends ChangeNotifier {
   /// the switch in Advanced settings show.
   bool get supported => mode != UpdateMode.none && _platformName != null;
 
-  /// The banner on the main screen (and the badge on Settings): a newer
-  /// version the user has not closed the banner of.
+  /// The banner on the main screen (and the badge on Settings): an
+  /// important or required update (also one only remembered from the last
+  /// run), or an ordinary one the user has not closed the banner of.
   bool get bannerVisible {
-    final update = available;
-    return supported &&
-        update != null &&
+    if (!supported) return false;
+    if (urgency.urgent) return true;
+    final update = offered;
+    return update != null &&
         laterVersion(update.version, _prefs.dismissedUpdate);
   }
 
@@ -149,9 +215,9 @@ class UpdateController extends ChangeNotifier {
   UiPrefs get _prefs => _prefsSource?.value ?? const UiPrefs();
   bool? _autoCheck;
 
-  /// Connects the preferences: `autoUpdateCheck` and `dismissedUpdate` are
-  /// read from [prefs] and written with [save]. `AppController` calls this
-  /// once.
+  /// Connects the preferences: `autoUpdateCheck`, `dismissedUpdate` and
+  /// `urgentUpdate` are read from [prefs] and written with [save].
+  /// `AppController` calls this once.
   void bindPrefs(ValueListenable<UiPrefs> prefs, void Function(UiPrefs) save) {
     _prefsSource?.removeListener(_onPrefs);
     _prefsSource = prefs;
@@ -160,12 +226,13 @@ class UpdateController extends ChangeNotifier {
     prefs.addListener(_onPrefs);
   }
 
-  /// The switch was turned on or off (or the preferences were read again).
+  /// The switch was turned on or off (or the preferences were read again):
+  /// an ordinary update found automatically shows or hides.
   void _onPrefs() {
     final auto = _prefs.autoUpdateCheck;
     if (auto == _autoCheck) return;
     _autoCheck = auto;
-    _schedule();
+    if (!_disposed) notifyListeners();
   }
 
   bool _started = false;
@@ -199,20 +266,57 @@ class UpdateController extends ChangeNotifier {
       AppLog.warn('update mode unknown: ${e.runtimeType}');
       mode = UpdateMode.none;
     }
-    if (_disposed || mode == UpdateMode.none) return;
+    _modeKnown = true;
+    if (_disposed) return;
+    if (mode == UpdateMode.none) {
+      notifyListeners();
+      return;
+    }
+    _forgetOtherVersion();
     _removeLeftovers();
     notifyListeners();
     _schedule();
   }
 
+  /// A remembered urgent update of another app version (the user has
+  /// updated since): it goes.
+  void _forgetOtherVersion() {
+    final kept = _prefs.urgentUpdate;
+    final save = _savePrefs;
+    if (kept == null || save == null || kept.appVersion == currentVersion) {
+      return;
+    }
+    save(_prefs.copyWith(clearUrgentUpdate: true));
+  }
+
+  /// Keeps what a successful check found: an important or required update
+  /// is remembered for this app version, anything else clears what was.
+  void _remember(AppUpdate? found) {
+    final save = _savePrefs;
+    if (save == null) return;
+    final next = found == null || !found.urgency.urgent
+        ? null
+        : UrgentUpdate(
+            appVersion: currentVersion,
+            version: found.version,
+            urgency: found.urgency,
+          );
+    if (next == _prefs.urgentUpdate) return;
+    save(
+      next == null
+          ? _prefs.copyWith(clearUrgentUpdate: true)
+          : _prefs.copyWith(urgentUpdate: next),
+    );
+  }
+
+  /// The automatic checks run whatever the switch says; [offered] decides
+  /// what shows.
   void _schedule() {
     _firstCheck?.cancel();
     _periodicCheck?.cancel();
     _firstCheck = null;
     _periodicCheck = null;
-    if (!_started || _disposed || !supported || !_prefs.autoUpdateCheck) {
-      return;
-    }
+    if (!_started || _disposed || !supported) return;
     _firstCheck = Timer(firstCheckDelay, () {
       unawaited(_check(manual: false));
       _periodicCheck = Timer.periodic(
@@ -242,6 +346,7 @@ class UpdateController extends ChangeNotifier {
       return;
     }
     if (manual) {
+      _askedByHand = true;
       phase = UpdatePhase.checking;
       lastCheck = UpdateCheckResult.none;
       notifyListeners();
@@ -265,21 +370,38 @@ class UpdateController extends ChangeNotifier {
     try {
       final found = await service.check(name, currentVersion);
       if (_disposed) return true;
-      if (found != available) {
-        available = found;
-        notifyListeners();
-      }
+      // Shown whatever the switch says when the user asked for this check,
+      // or when it is what such a check found before.
+      _foundByHand =
+          _askedByHand || (_foundByHand && found != null && found == available);
+      _askedByHand = false;
+      _checked = true;
+      available = found;
+      _remember(found);
+      notifyListeners();
       return true;
     } catch (_) {
-      // The bridge has logged why.
+      // The bridge has logged why; what was found (or remembered) stays.
+      _askedByHand = false;
       return false;
     }
   }
 
-  /// "Update" / "Download" on the banner or under About.
+  /// "Update" / "Download" on the banner, under About or on the notice
+  /// that replaces the send box. With only a remembered important or
+  /// required update (no check of this run has worked), a fresh check
+  /// comes first and the update goes on from what it found; nothing is
+  /// ever installed from what was stored. If that check fails, [lastCheck]
+  /// says so.
   Future<void> startUpdate() async {
+    if (!supported) return;
+    if (available == null) {
+      if (!urgency.urgent || phase == UpdatePhase.checking) return;
+      await checkNow();
+      if (_disposed) return;
+    }
     final update = available;
-    if (update == null || !supported) return;
+    if (update == null) return;
     switch (mode) {
       case UpdateMode.none:
         return;
@@ -478,11 +600,12 @@ class UpdateController extends ChangeNotifier {
   }
 
   /// Closes the banner for the version shown; it comes back for a later
-  /// one. About keeps showing it.
+  /// one. About keeps showing it. Not for an important or required update
+  /// (the banner has no "Later" then).
   void dismiss() {
     final version = available?.version;
     final save = _savePrefs;
-    if (version == null || save == null) return;
+    if (version == null || save == null || urgency.urgent) return;
     save(_prefs.copyWith(dismissedUpdate: version));
   }
 

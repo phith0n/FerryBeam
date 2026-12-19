@@ -214,6 +214,10 @@ class _HomePageState extends State<HomePage> {
       hint = staging.isAll
           ? l.dropToSendHintAll
           : l.dropToSendHintTo(app.nameOf(staging.devices!.single) ?? '');
+    } else if (app.updates?.sendingBlocked ?? false) {
+      // Nothing can be sent until FerryBeam is updated; a drop says so.
+      title = l.dropToSend;
+      hint = l.updateRequiredNotice;
     } else {
       title = l.dropToSend;
       hint = others.length == 1

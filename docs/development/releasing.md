@@ -78,9 +78,12 @@ gh workflow run release.yml -f version=1.0.2 -f ref=main -f android=true -f ios=
 | `ref` | Branch, tag or commit to build (default `main`); resolved to one commit for the whole run |
 | `android`, `ios`, `macos`, `windows`, `linux`, `cli`, `web` | The platforms to build; any combination |
 | `publish` | Publish what built. Without it the run only builds, and the packages stay available as workflow artifacts for 30 days |
+| `urgency` | How strongly the apps ask people to update (default `normal`): `normal` is the usual reminder, `important` marks the update as important for older copies, `required` makes older copies stop sending until they update. It applies to the app platforms this run publishes ([Update manifest](#update-manifest)) |
 
 Before building, a publishing run checks that `CHANGELOG.md` at that commit has a dated `## X.Y.Z - YYYY-MM-DD`
-entry and that no selected platform would go back to a lower version. Publishing a platform at the version it
+entry, that the entry gives usable release notes (`.github/scripts/release_notes.py`, see
+[Update manifest](#update-manifest)), that an `urgency` other than `normal` comes with at least one app
+platform, and that no selected platform would go back to a lower version. Publishing a platform at the version it
 already has is a **republish**: it replaces that version's files, for example after a failed run or a fix to the
 workflow.
 
@@ -171,14 +174,14 @@ Packages are served from the Cloudflare R2 bucket `ferrybeam-downloads` on the c
 | Key | Contents |
 |---|---|
 | `releases/X.Y.Z/<file>` and `<file>.sha256` | Every package of that version and its SHA-256 sum; replaced only by republishing |
-| `releases/X.Y.Z/<platform>.json` | The publish record: platform, version, source commit and time (also written for the web version). The site is public and the source is not, so a record names neither the repository nor the workflow run; the run is found from the commit and the time |
+| `releases/X.Y.Z/<platform>.json` | The publish record: platform, version, source commit and time (also written for the web version), and the package's address, hash and size. It holds no release notes or thresholds; those are only in `latest.json`. The site is public and the source is not, so a record names neither the repository nor the workflow run; the run is found from the commit and the time |
 | `android/FerryBeam.apk` | The newest Android package, downloaded as `FerryBeam-X.Y.Z.apk`. The website's download button links here, so it needs no change per release |
 | `windows/FerryBeam-Setup.exe`, `windows/FerryBeam-portable.zip` | The newest Windows installer and portable zip, downloaded as `FerryBeam-X.Y.Z-Setup.exe` and `FerryBeam-X.Y.Z-portable.zip`. The website's two Windows buttons link here |
 | `macos/FerryBeam.dmg` | The newest Mac disk image, downloaded as `FerryBeam-X.Y.Z.dmg` |
 | `linux/FerryBeam.deb`, `linux/FerryBeam.rpm`, `linux/FerryBeam-linux-x64.tar.gz` | The newest Linux packages, downloaded as `FerryBeam-X.Y.Z-linux-x64.deb`, `.rpm` and `.tar.gz`. One publish record, `releases/X.Y.Z/linux.json`, covers the three (the `.deb`, with `rpm` and `tar` nested) |
 | `macos/appcast.xml` | The Mac app's update feed: the newest Mac version and its disk image under `releases/X.Y.Z/`, signed ([Mac update feed](#mac-update-feed)) |
 | `cli/ferrybeam-<platform>.tar.gz` (`.zip` for `windows-x64`) | The newest CLI for `linux-x64`, `linux-arm64`, `macos-universal` and `windows-x64`, downloaded under its versioned name |
-| `latest.json` | The published version per platform with its record, signed ([Update manifest](#update-manifest)): `{"signed": "<text>", "signature": "<base64>"}`, where the text is `{"android": {"version", "commit", "published", "url", "sha256", "size"}, "ios": {…, "build"}, "macos": {…same keys as android}, "windows": {…same keys for the installer, "portable": {"url", "sha256", "size"}}, "linux": {…same keys as android, for the `.deb`}, "linux-rpm": {…}, "linux-tar": {…}, "cli": {…, "files": {"<platform>": {"url", "sha256", "size"}}}, "web": {…, "url"}}`. The three Linux packages are entries of their own because a copy updates to the kind of package it was installed from; an app reads only its own entry and ignores the others |
+| `latest.json` | The published version per platform with its record, signed ([Update manifest](#update-manifest)): `{"signed": "<text>", "signature": "<base64>"}`, where the text is `{"android": {"version", "commit", "published", "url", "sha256", "size"}, "ios": {…, "build"}, "macos": {…same keys as android}, "windows": {…same keys for the installer, "portable": {"url", "sha256", "size"}}, "linux": {…same keys as android, for the `.deb`}, "linux-rpm": {…}, "linux-tar": {…}, "cli": {…, "files": {"<platform>": {"url", "sha256", "size"}}}, "web": {…, "url"}}`. The entries of the apps (`android`, `ios`, `macos`, `windows`, `linux`, `linux-rpm`, `linux-tar`) also carry `"notes": "<key>"` and may carry `"important_below": "X.Y.Z"` and `"required_below": "X.Y.Z"`; those of the CLI and the web version do not. Beside the entries, `"notes": {"<key>": {"en": "<text>"}}` holds the release notes those keys name. The three Linux packages are entries of their own because a copy updates to the kind of package it was installed from; an app reads only its own entry and the notes that entry names, and ignores the other entries and any key it does not know |
 
 Everything is cached for five minutes so that a republish reaches every visitor quickly; the files are few and
 R2 does not charge for downloads. The bucket holds only release packages; no user content ever goes there.
@@ -192,17 +195,78 @@ One-time setup, in the Cloudflare dashboard of the account that hosts `ferrybeam
 
 ### Update manifest
 
-`https://dl.ferrybeam.com/latest.json` is both the record of what is published and what the Windows, Mac and
-Android apps read when they look for a newer version ([app.md](app.md#updates)). It is one JSON object,
-`{"signed": "<text>", "signature": "<base64>"}`: `signed` is the versions per platform as JSON text (the table
-above), and `signature` is an Ed25519 signature over the bytes of that text. An app uses it only when the
-signature verifies with the public key it was built with, `crates/ferrybeam-api/update-signing.pub.pem`; it then
-reads its platform's `version`, `url`, `sha256` and `size`.
+`https://dl.ferrybeam.com/latest.json` is both the record of what is published and what the apps read when they
+look for a newer version ([app.md](app.md#updates)). It is one JSON object, `{"signed": "<text>", "signature":
+"<base64>"}`: `signed` is the versions per platform and their release notes as JSON text (the table above), and
+`signature` is an Ed25519 signature over the bytes of that text. An app uses it only when the signature verifies
+with the public key it was built with, `crates/ferrybeam-api/update-signing.pub.pem`; it then reads its platform's
+entry: `version`, `url`, `sha256` and `size`, and the three keys below, with the notes its key names. The iPhone
+app takes the version from the App Store and only the three keys from its entry (`ferrybeam_api::update`). Apps
+ignore keys they do not know, so a key added here does not disturb an installed app.
 
-The release workflow treats the file the same way. To publish, it downloads `latest.json`, verifies the signature
-with that public key, replaces the entries of the platforms of this run, signs the result and uploads it after
-the packages. A new entry holds only what the run itself knows: the version it was started with, the address
-it uploads the package to, and the hash and size of the package it built. Before signing, every package address
+An app's entry says more about its version:
+
+| Key | Meaning |
+|---|---|
+| `notes` | What the entry's `version` brings, as a key of the notes table below. A key the table does not have means no notes |
+| `important_below` | `X.Y.Z`: copies older than this version are told that the update is important |
+| `required_below` | `X.Y.Z`: copies older than this version must update; until then they do not send |
+
+Both thresholds are plain `X.Y.Z` (three numbers, no leading zeros), never above the entry's own `version`;
+absent means none. They are versions rather than a mark on one release, so they keep their meaning when a later,
+ordinary release replaces the entry.
+
+The notes themselves stand once, in the object `notes` beside the entries, so that platforms with the same version
+share one copy:
+
+```json
+{
+  "windows": {"version": "1.3.0", "notes": "1.3.0", …},
+  "android": {"version": "1.3.0", "notes": "1.3.0", …},
+  "macos": {"version": "1.3.0", "notes": "1.3.0-macos", …},
+  "notes": {
+    "1.3.0": {"en": "• …", "zh": "• …"},
+    "1.3.0-macos": {"en": "• …"}
+  }
+}
+```
+
+A key is any text. The workflow uses the version; a platform whose notes differ names a key of its own, such as
+`1.3.0-macos`, which is set by hand
+([Changing thresholds or notes without a release](#changing-thresholds-or-notes-without-a-release)). Under each key
+stands the text per language code; the app shows its own language's, else the English one. A text is plain UTF-8 of
+at most 16384 bytes with no line break at the end: one line per changelog item, each starting with `• ` (U+2022 and
+a space), lines separated by `\n`. No Markdown. The whole signed file must stay within the 262144 bytes the apps
+read; the publish job stops before uploading a larger one.
+
+Publishing an app platform writes the English text under the version's key, keeps other languages already there, and
+points the platform's entry at that key. Notes that no entry names any more are dropped.
+
+The English text comes from the version's entry in `CHANGELOG.md` at the built commit:
+`.github/scripts/release_notes.py` turns it into the text above (the lines of one item joined with single spaces,
+backticks dropped, a link `[text](address)` reduced to its text) and fails when the entry is missing, has no
+items, contains a control character or comes out longer than 16384 bytes. The prepare job runs it, so such a
+release stops before anything is built, and hands the text to the publish job; the script comes from the
+workflow's own commit. Its tests run with `python3 .github/scripts/test_release_notes.py`.
+
+The thresholds follow the `urgency` input, for each app entry the run publishes:
+
+| `urgency` | `important_below` | `required_below` |
+|---|---|---|
+| `normal` | carried over from the entry it replaces | carried over |
+| `important` | this version | carried over |
+| `required` | this version | this version |
+
+A carried-over value that is not a plain `X.Y.Z`, or that is above the new version, is dropped. So a threshold
+stays in force through later releases until someone removes it by hand
+([Changing thresholds or notes without a release](#changing-thresholds-or-notes-without-a-release)). A platform that was
+selected but failed to build gets no threshold from the run; publishing it later needs the same `urgency` again.
+
+The release workflow treats the file the same way as the apps. To publish, it downloads `latest.json`, verifies the
+signature with that public key, replaces the entries of the platforms of this run, signs the result and uploads it
+after the packages. A new entry holds only what the run itself knows or what the verified file already held: the
+version it was started with, the address it uploads the package to, the hash and size of the package it built,
+the key of its release notes, and the thresholds above. Before signing, every package address
 must be under `releases/<that entry's version>/`. A `latest.json` that is missing, unsigned or changed stops the
 publish job before it writes anything, so whoever can write to the download site can neither announce a version
 to the apps nor get one signed at the next release: both take the signing key.
@@ -240,6 +304,51 @@ Upload it as `latest.json` to the bucket (Cloudflare dashboard, R2, `ferrybeam-d
 A workflow from before the signed form must not publish afterwards: it would write the entries next to
 `signed` and the apps would keep reading the old text.
 
+#### Changing thresholds or notes without a release
+
+To mark the current release important or required after it was published, to take back a threshold set by mistake,
+or to give a platform or a language notes of its own, edit the signed text by hand and sign it again, as in
+[Signing by hand](#update-manifest). Do it while no release run is publishing, since that run would replace the
+file with its own. Start from the file on the site and check its signature first:
+
+```sh
+curl -sSf https://dl.ferrybeam.com/latest.json -o latest.current.json
+jq -j .signed latest.current.json > versions.json
+jq -r .signature latest.current.json | base64 -d > versions.sig
+openssl pkeyutl -verify -pubin -inkey crates/ferrybeam-api/update-signing.pub.pem -rawin -in versions.json -sigfile versions.sig
+```
+
+Edit with `jq`, one of these (or several in a row):
+
+```sh
+# Copies of the Mac app older than 1.3.0 are told the update is important:
+jq '.macos.important_below = "1.3.0"' versions.json > versions.new.json
+# Copies of every app older than 1.3.0 must update (entries that are not there are left out):
+jq 'with_entries(if (.key | IN("android", "ios", "macos", "windows", "linux", "linux-rpm", "linux-tar"))
+      then .value += {important_below: "1.3.0", required_below: "1.3.0"} else . end)' versions.json > versions.new.json
+# Take back a threshold set by mistake, for one entry or for all of them:
+jq 'del(.macos.required_below)' versions.json > versions.new.json
+jq 'map_values(if type == "object" then del(.important_below, .required_below) else . end)' versions.json > versions.new.json
+# Add the notes of 1.3.0 in another language, for every platform that names them:
+jq '.notes["1.3.0"].zh = "• …\n• …"' versions.json > versions.new.json
+# Give the Mac app notes of its own:
+jq '.notes["1.3.0-macos"] = {en: "• …\n• …"} | .macos.notes = "1.3.0-macos"' versions.json > versions.new.json
+```
+
+A threshold is a plain `X.Y.Z` and never above that entry's `version`; check the result with
+`diff versions.json versions.new.json` before signing it. Then sign, verify and upload as above:
+
+```sh
+openssl pkeyutl -sign -inkey update-signing.pem -rawin -in versions.new.json -out versions.new.sig
+openssl pkeyutl -verify -pubin -inkey crates/ferrybeam-api/update-signing.pub.pem -rawin -in versions.new.json -sigfile versions.new.sig
+jq -n --rawfile signed versions.new.json --arg signature "$(base64 -w0 versions.new.sig)" \
+  '{signed: $signed, signature: $signature}' > latest.json
+```
+
+The apps see the change at their next check once the file's five-minute cache has expired. The next release
+carries the thresholds over unless its `urgency` sets them, and points the platforms it publishes back at the
+version's own key; the Mac update feed is not affected.
+
 ### Mac update feed
 
 `https://dl.ferrybeam.com/macos/appcast.xml` is what the Mac app's updater, Sparkle, reads when the user clicks
@@ -250,7 +359,12 @@ The feed is RSS 2.0 with one item, the newest published Mac version: `sparkle:ve
 which Sparkle compares with the installed app's `CFBundleVersion`; `sparkle:shortVersionString` is the version
 `X.Y.Z`; `sparkle:minimumSystemVersion` is the app's `LSMinimumSystemVersion`; and the enclosure is
 `releases/X.Y.Z/FerryBeam-X.Y.Z.dmg` with its size and `sparkle:edSignature`, an Ed25519 signature over the bytes
-of the disk image. It has no release notes and no links. The feed is signed too: it ends with
+of the disk image. The item's `<description sparkle:format="plain-text" xml:lang="en">` holds the version's notes,
+the same text as the `notes` of `latest.json` ([Update manifest](#update-manifest)), which Sparkle's update window
+shows. With `sparkle:format="plain-text"` (Sparkle 2.4 and later) Sparkle puts the text in a plain text view,
+not a web view, so nothing in it is read as HTML or runs as script; the workflow escapes `&`, `<` and `>` for XML
+so that the text cannot become markup in the feed either. The feed has no release notes link. The feed is signed
+too: it ends with
 
 ```
 <!-- sparkle-signatures:
@@ -269,7 +383,7 @@ If the key is lost, Sparkle updates nothing, as the apps then see no update at a
 ([Update manifest](#update-manifest)).
 
 The publish job writes the feed for every Mac publish, from the build number and minimum macOS that the macOS
-job read from the built app, and verifies both signatures with the public key before the upload. Uploads go in
+job read from the built app and the notes the prepare job made, and verifies both signatures with the public key before the upload. Uploads go in
 this order: the disk image, the feed, then `latest.json`, so the feed names the new version before
 `latest.json` makes the apps offer it. If the feed cannot be written, signed or uploaded, the publish stops
 there: the Mac is not recorded and `latest.json` is not written.

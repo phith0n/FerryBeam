@@ -2560,8 +2560,38 @@ abstract class L10n {
   /// No description provided for @autoUpdateCheckOff.
   ///
   /// In en, this message translates to:
-  /// **'You can still check under Settings > About.'**
+  /// **'FerryBeam still tells you about important updates. You can also check under Settings > About.'**
   String get autoUpdateCheckOff;
+
+  /// No description provided for @updateBannerImportant.
+  ///
+  /// In en, this message translates to:
+  /// **'Important update: FerryBeam {version} is available.'**
+  String updateBannerImportant(String version);
+
+  /// No description provided for @updateBannerRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Update to FerryBeam {version} to keep sending.'**
+  String updateBannerRequired(String version);
+
+  /// No description provided for @updateRequiredNotice.
+  ///
+  /// In en, this message translates to:
+  /// **'This version of FerryBeam can no longer send. Update to keep sending.'**
+  String get updateRequiredNotice;
+
+  /// No description provided for @updateNotes.
+  ///
+  /// In en, this message translates to:
+  /// **'What’s new'**
+  String get updateNotes;
+
+  /// No description provided for @updateNotesTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'What’s new in {version}'**
+  String updateNotesTitle(String version);
 }
 
 class _L10nDelegate extends LocalizationsDelegate<L10n> {

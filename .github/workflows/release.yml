@@ -5,6 +5,9 @@
 # The version is given per run and written into the packages; each platform keeps its own
 # published version, which only ever goes up (the same version again is a republish). Without
 # `publish` the run only builds, and the packages stay available as workflow artifacts.
+# latest.json carries the version's notes from CHANGELOG.md, which the apps' entries name, and `urgency`
+# says whether older copies are told the update is important or required
+# (docs/development/releasing.md, "Update manifest").
 #
 # Every platform builds in its own job; the `publish` job then publishes whatever built:
 #   Android  APK on the download site; App Bundle (AAB) for Google Play as the workflow
@@ -61,6 +64,16 @@ on:
         description: Publish (otherwise build only)
         type: boolean
         default: false
+      urgency:
+        description: >-
+          How strongly the apps ask people to update: normal (a reminder), important (marked as important),
+          required (older copies stop sending until they update). Applies to the apps published by this run.
+        type: choice
+        options:
+          - normal
+          - important
+          - required
+        default: normal
 
 permissions:
   contents: read
@@ -89,10 +102,19 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       sha: ${{ steps.v.outputs.sha }}
+      # The version's notes for the apps' entries in latest.json, as one JSON string (publishing runs only).
+      notes: ${{ steps.v.outputs.notes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref }}
+          persist-credentials: false
+      # The release scripts come from this workflow's own commit, so an older commit can be released too.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: release-tools
+          sparse-checkout: .github/scripts
           persist-credentials: false
       - id: v
         name: Version, platforms and changelog
@@ -106,6 +128,7 @@ jobs:
           CLI: ${{ inputs.cli }}
           WEB: ${{ inputs.web }}
           PUBLISH: ${{ inputs.publish }}
+          URGENCY: ${{ inputs.urgency }}
           HAS_UPDATE_KEY: ${{ secrets.UPDATE_SIGNING_KEY != '' }}
         run: |
           set -euo pipefail
@@ -121,10 +144,24 @@ jobs:
           [ "${#platforms[@]}" -gt 0 ] || { echo "::error::no platform selected"; exit 1; }
           sha="$(git rev-parse HEAD)"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          echo "Version $VERSION from $REF ($sha): ${platforms[*]}; publish: $PUBLISH" >> "$GITHUB_STEP_SUMMARY"
+          echo "Version $VERSION from $REF ($sha): ${platforms[*]}; publish: $PUBLISH; urgency: $URGENCY" >> "$GITHUB_STEP_SUMMARY"
           [ "$PUBLISH" = true ] || exit 0
           [ "$HAS_UPDATE_KEY" = true ] || { echo "::error::UPDATE_SIGNING_KEY is not configured (docs/development/releasing.md, \"Update manifest\")"; exit 1; }
+          # The urgency becomes a version threshold in the apps' entries of latest.json, which the
+          # apps read only as plain X.Y.Z (no leading zeros); the CLI and the web version have none.
+          case "$URGENCY" in
+            normal) ;;
+            important | required)
+              [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "::error::urgency '$URGENCY' needs a version without leading zeros, got '$VERSION'"; exit 1; }
+              [[ " ${platforms[*]} " =~ \ (android|ios|macos|windows|linux)\  ]] || { echo "::error::urgency '$URGENCY' applies to the apps, and no app platform is selected"; exit 1; }
+              ;;
+            *) echo "::error::urgency must be normal, important or required, got '$URGENCY'"; exit 1 ;;
+          esac
           grep -qE "^## ${VERSION//./\\.} - [0-9]{4}-[0-9]{2}-[0-9]{2}\$" CHANGELOG.md || { echo "::error::CHANGELOG.md at this commit has no dated '## $VERSION - YYYY-MM-DD' entry"; exit 1; }
+          # The notes the apps show for this version, from that entry; notes the update manifest
+          # cannot carry stop the run here, before anything is built.
+          notes="$(python3 release-tools/.github/scripts/release_notes.py --json CHANGELOG.md "$VERSION")"
+          echo "notes=$notes" >> "$GITHUB_OUTPUT"
           # Fail early when the version would go down; the publish job checks again.
           # The site holds {"signed": <the versions as text>, "signature": …}. This early
           # look does not verify the signature; the publish job does.
@@ -1276,6 +1313,10 @@ jobs:
       CLI_OK: ${{ needs.cli.result == 'success' }}
       # The web version was deployed by its own job; here it is only recorded.
       WEB_OK: ${{ needs.web-deploy.result == 'success' }}
+      # For the apps' entries in latest.json and the Mac update feed: this version's notes (a JSON
+      # string, made by the prepare job from CHANGELOG.md at the built commit) and the urgency.
+      NOTES: ${{ needs.prepare.outputs.notes }}
+      URGENCY: ${{ inputs.urgency }}
       AWS_DEFAULT_REGION: auto
       AWS_REQUEST_CHECKSUM_CALCULATION: when_required
       AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
@@ -1334,6 +1375,21 @@ jobs:
             echo "::error::UPDATE_SIGNING_KEY is not the key of crates/ferrybeam-api/update-signing.pub.pem; installed apps would refuse the update manifest"
             exit 1
           fi
+          # What set_entry and appcast write, checked before anything is published.
+          case "$URGENCY" in
+            normal) ;;
+            important | required)
+              [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "::error::urgency '$URGENCY' needs a version without leading zeros, got '$VERSION'"; exit 1; }
+              ;;
+            *) echo "::error::urgency must be normal, important or required, got '$URGENCY'"; exit 1 ;;
+          esac
+          # Plain text of at most 16384 bytes: no control character but "\n", and no U+FFFE or
+          # U+FFFF, which XML does not allow (release_notes.py checks the same).
+          if ! jq -en --argjson n "$NOTES" '$n | type == "string" and length > 0 and utf8bytelength <= 16384
+              and (explode | all(. == 10 or (. > 31 and (. < 127 or . > 159) and . != 65534 and . != 65535)))' > /dev/null 2>&1; then
+            echo "::error::the prepare job gave no usable release notes for latest.json"
+            exit 1
+          fi
           cat > "$RUNNER_TEMP/lib.sh" <<'EOF'
           for v in R2_ACCOUNT_ID AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
             [ -n "${!v}" ] || { echo "::error::$v is not configured (docs/development/releasing.md, \"Automated release\")"; exit 1; }
@@ -1389,31 +1445,64 @@ jobs:
               --arg sha "$(cut -d' ' -f1 "$1.sha256")" --argjson size "$(stat -c %s "$1")" \
               '{url: $url, sha256: $sha, size: $size}'
           }
-          # record <platform> <entry json>: the publish record, and the platform's entry in
-          # latest.json (uploaded by the caller). The download site is public and the source
-          # is not: a record says which commit and when, never where the source or this run is.
-          record() {
-            local rec
-            rec="$(jq -n --arg p "$1" --arg v "$VERSION" --arg c "$SHA" \
+          # publish_record <platform> <entry json>: the publish record, as ./record-<platform>.json
+          # and on the site. The download site is public and the source is not: a record says
+          # which commit and when, never where the source or this run is. It holds neither the
+          # notes nor the thresholds, which are in latest.json.
+          publish_record() {
+            jq -n --arg p "$1" --arg v "$VERSION" --arg c "$SHA" \
               --arg d "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson e "$2" \
-              '{platform: $p, version: $v, commit: $c, published: $d} + $e')"
-            printf '%s\n' "$rec" > "record-$1.json"
-            put "record-$1.json" "releases/$VERSION/$1.json" application/json
-            jq --arg p "$1" --argjson rec "$rec" '.[$p] = ($rec | del(.platform))' latest.json > latest.new.json
+              '{platform: $p, version: $v, commit: $c, published: $d} + $e' > "record-$1.json" || return 1
+            put "record-$1.json" "releases/$VERSION/$1.json" application/json || return 1
+          }
+          # set_entry <platform> <entry json>: the platform's entry in latest.json (uploaded by
+          # the caller), replacing the one there. For an app (not the CLI or the web version) the
+          # notes table of latest.json gets this version's notes under the version as key, next to
+          # any other languages already there, and the entry names that key and gets the thresholds
+          # (docs/development/releasing.md, "Update manifest"): urgency `important` sets
+          # important_below to the entry's version, `required` sets important_below and
+          # required_below to it, and whatever this run does not set is carried over from the
+          # entry it replaces. A carried value that is not X.Y.Z is dropped, and no threshold is
+          # ever above the entry's own version. (The X.Y.Z test is anchored with \A and \z: in
+          # jq, ^ and $ also match at a line break.)
+          set_entry() {
+            jq --arg p "$1" --argjson e "$2" --argjson notes "$NOTES" --arg urgency "$URGENCY" '
+              def xyz: type == "string" and test("\\A(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\z");
+              def num: split(".") | map(tonumber);
+              if $p | IN("android", "ios", "macos", "windows", "linux", "linux-rpm", "linux-tar") then
+                (.[$p] | if type == "object" then . else {} end) as $old
+                | .notes = (.notes | if type == "object" then . else {} end)
+                | .notes[$e.version] = ((.notes[$e.version] | if type == "object" then . else {} end) + {en: $notes})
+                | .[$p] = $e + {notes: $e.version}
+                  + ({important_below: (if $urgency == "normal" then $old.important_below else $e.version end),
+                      required_below: (if $urgency == "required" then $e.version else $old.required_below end)}
+                     | with_entries(select((.value | xyz) and ($e.version | xyz) and (.value | num) <= ($e.version | num))))
+              else .[$p] = $e end' latest.json > latest.new.json || return 1
             mv latest.new.json latest.json
+          }
+          # record <platform> <entry json>: the publish record, and the platform's entry in latest.json.
+          record() {
+            publish_record "$1" "$2" || return 1
+            set_entry "$1" "$(jq -c 'del(.platform)' "record-$1.json")" || return 1
           }
           # publish_latest: signs ./latest.json and uploads it in the form get_latest reads,
           # which is also what the apps read when they check for updates. Before signing,
           # every package must be where this workflow puts that version's files; the
-          # signature is checked against the public key the apps carry before the upload.
+          # signature is checked against the public key the apps carry before the upload, and
+          # so is the file's size against what the apps accept.
           publish_latest() {
-            local key sig misplaced
+            local key sig misplaced size
             # The entries of platforms this run does not publish come from the site as they
-            # are; none may carry the address of a workflow run (see record).
-            jq 'map_values(if type == "object" then del(.run) else . end)' latest.json > latest.new.json || return 1
+            # are; none may carry the address of a workflow run (see record). Notes that no
+            # entry names any more go.
+            jq '(.notes | if type == "object" then . else {} end) as $table
+              | del(.notes) | map_values(if type == "object" then del(.run) else . end)
+              | [.[] | objects | .notes | strings] as $named
+              | ($table | with_entries(select(.key | IN($named[])))) as $kept
+              | if $kept == {} then . else . + {notes: $kept} end' latest.json > latest.new.json || return 1
             mv latest.new.json latest.json
             misplaced="$(jq -r --arg base "$DOWNLOAD_BASE_URL" '
-              to_entries[] | .key as $platform | .value as $e
+              del(.notes) | to_entries[] | .key as $platform | .value as $e
               | [$e, $e.portable, (($e.files // {}) | .[])][]
               | select(type == "object" and has("sha256"))
               | select((.url | type) != "string"
@@ -1440,6 +1529,13 @@ jobs:
             jq -n --rawfile signed latest.json --arg signature "$(base64 -w0 "$sig")" \
               '{signed: $signed, signature: $signature}' > latest.signed.json || return 1
             rm -f "$sig"
+            # The apps read at most 262144 bytes (MAX_MANIFEST_BYTES in ferrybeam-api's update.rs)
+            # and take a longer file for no answer at all, so one must never get onto the site.
+            size="$(stat -c %s latest.signed.json)" || return 1
+            if [ "$size" -gt 262144 ]; then
+              echo "::error::not uploading latest.json: it is $size bytes and the apps read at most 262144; shorten the release notes in CHANGELOG.md"
+              return 1
+            fi
             put latest.signed.json latest.json application/json || return 1
           }
           # sign <file> <signature file>: the file's Ed25519 signature with UPDATE_SIGNING_KEY,
@@ -1459,16 +1555,19 @@ jobs:
           # appcast <disk image> <build number> <minimum macOS>: writes and uploads
           # macos/appcast.xml, the feed the Mac app's updater (Sparkle) reads when the user
           # clicks "Update" (docs/development/releasing.md, "Mac update feed"). It has one item,
-          # this version, whose disk image is already under releases/ with the same file name.
+          # this version, whose disk image is already under releases/ with the same file name, and
+          # its notes, which Sparkle shows as plain text (sparkle:format="plain-text": a text view,
+          # no web view); they are escaped for XML, so no changelog text becomes markup.
           # The updater checks the disk image's Ed25519 signature with the key the app carries,
           # and the feed's own signature, which stands at its end and covers the rest of it: both
           # are made with the update signing key and checked before the upload.
           appcast() {
-            local dmg="$1" build="$2" min_os="$3" size date dmg_sig feed_sig dmg_ed feed_ed length
+            local dmg="$1" build="$2" min_os="$3" size date notes dmg_sig feed_sig dmg_ed feed_ed length
             if [[ ! "$build" =~ ^[0-9]+$ ]] || [[ ! "$min_os" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
               echo "::error::not writing the Mac update feed: build '$build' or minimum macOS '$min_os' is not a number"
               return 1
             fi
+            notes="$(jq -rn --argjson n "$NOTES" '$n | gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;")')" || return 1
             size="$(stat -c %s "$dmg")" || return 1
             date="$(LC_ALL=C date -u '+%a, %d %b %Y %H:%M:%S +0000')" || return 1
             dmg_sig="$(mktemp)" || return 1
@@ -1487,6 +1586,7 @@ jobs:
               printf '    <title>FerryBeam</title>\n'
               printf '    <item>\n'
               printf '      <title>FerryBeam %s</title>\n' "$VERSION"
+              printf '      <description sparkle:format="plain-text" xml:lang="en">%s</description>\n' "$notes"
               printf '      <pubDate>%s</pubDate>\n' "$date"
               printf '      <sparkle:version>%s</sparkle:version>\n' "$build"
               printf '      <sparkle:shortVersionString>%s</sparkle:shortVersionString>\n' "$VERSION"
@@ -1590,13 +1690,14 @@ jobs:
               put "$f" "$key" "$type" --content-disposition "attachment; filename=\"$name\""
               echo "Linux: $DOWNLOAD_BASE_URL/$key" >> "$GITHUB_STEP_SUMMARY"
             done
-            record linux "$(jq -n --argjson d "$(entry "artifacts/linux/$deb")" \
+            publish_record linux "$(jq -n --argjson d "$(entry "artifacts/linux/$deb")" \
               --argjson r "$(entry "artifacts/linux/$rpm")" --argjson t "$(entry "artifacts/linux/$tgz")" \
               '$d + {rpm: $r, tar: $t}')"
-            jq '.linux as $l | ($l | del(.rpm, .tar)) as $base
-              | .linux = $base | .["linux-rpm"] = $base + $l.rpm | .["linux-tar"] = $base + $l.tar' \
-              latest.json > latest.new.json
-            mv latest.new.json latest.json
+            # Each entry: the record's keys, with the url, sha256 and size of its own package.
+            for p in linux linux-rpm linux-tar; do
+              set_entry "$p" "$(jq -c --arg p "$p" 'del(.platform)
+                | del(.rpm, .tar) + (if $p == "linux-rpm" then .rpm elif $p == "linux-tar" then .tar else {} end)' record-linux.json)"
+            done
           fi
 
           if [ "$CLI_OK" = true ] && allowed cli; then

@@ -430,5 +430,10 @@
   "advancedUpdates": "更新",
   "autoUpdateCheck": "自动检查更新",
   "autoUpdateCheckOn": "有新版本时会提示。",
-  "autoUpdateCheckOff": "仍可在“设置 > 关于”中检查。"
+  "autoUpdateCheckOff": "有重要更新时仍会提示，也可在“设置 > 关于”中检查。",
+  "updateBannerImportant": "重要更新：FerryBeam {version} 已发布。",
+  "updateBannerRequired": "需要更新到 FerryBeam {version} 才能继续发送。",
+  "updateRequiredNotice": "当前版本的 FerryBeam 已不能发送，更新后即可继续发送。",
+  "updateNotes": "更新内容",
+  "updateNotesTitle": "{version} 更新内容"
 }

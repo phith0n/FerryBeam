@@ -187,8 +187,9 @@ Everything received is treated as untrusted:
 
 ## App updates
 
-The apps for Windows, macOS and Android ask the download site for the newest version, and the Windows and Mac
-apps install it by themselves, so the answer decides what code runs. It is trusted only through a signature:
+The apps for Windows, macOS, Linux and Android ask the download site for the newest version, and the Windows and
+Mac apps install it when the user clicks "Update", so the answer decides what code runs. It is trusted only through
+a signature:
 
 - The update manifest is signed with an Ed25519 key kept outside the download site (a secret of the release
   workflow). Every app carries the public key and verifies the signature before it reads anything from the
@@ -202,6 +203,17 @@ apps install it by themselves, so the answer decides what code runs. It is trust
   bytes than announced arrive, and starts the installer only after size and hash match.
 - An app accepts only a version higher than its own, so an old manifest played back cannot move it to an older
   version; it can at most offer a release that is newer than the app but no longer the newest.
+- The manifest also carries each version's release notes and two thresholds per app: a copy older than
+  `important_below` is told the update is important (it is reminded at every start and cannot put the update off),
+  and a copy older than `required_below` refuses to send until it is updated. Like everything else, they are
+  read only from a text whose signature verified. The notes are shown as plain text, with control characters
+  removed and nothing turned into a link. A threshold never reaches past the version the manifest itself
+  offers, so only a copy that has an update to go to is affected, and its history and received files stay
+  usable. An app remembers the last important or required answer for its own version: keeping the manifest away
+  from it does not lift the state, and only a verified manifest without the threshold does. Whoever controls
+  the download site without the key can therefore keep a copy from learning that an update is important, or
+  play back an older signed manifest whose threshold has since been taken back; the holder of the key can stop
+  older copies from sending, which is less than what that key already allows.
 - The Android app (installed from the APK) downloads the new APK the same way, with size and hash checked,
   into a folder of its own in the app's private cache, and hands it to the system's package installer by name,
   so no other app that opens APK files gets it. The system asks the user before installing, and refuses a
@@ -227,7 +239,10 @@ apps install it by themselves, so the answer decides what code runs. It is trust
   That answer is not signed; it is used for nothing but showing that a newer version exists and opening the
   app's App Store page, whose address the app builds from the numeric app ID in the answer and which the native
   side opens only on `apps.apple.com`. A false answer can at most show a notice for a version the store does
-  not have.
+  not have. The notes and thresholds of the signed manifest's `ios` entry apply only as far as the store's
+  version goes (the notes when the store has exactly that version, a threshold when the store's version has
+  reached it), because the manifest records a version days before the store has it. A false store answer
+  can thus make a threshold that the signed manifest does carry take effect early, and nothing else.
 
 The format and the key's handling are in [releasing.md](../development/releasing.md#update-manifest), the Mac
 update feed's in [releasing.md](../development/releasing.md#mac-update-feed).

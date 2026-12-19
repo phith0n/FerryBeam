@@ -1566,5 +1566,27 @@ class L10nEn extends L10n {
 
   @override
   String get autoUpdateCheckOff =>
-      'You can still check under Settings > About.';
+      'FerryBeam still tells you about important updates. You can also check under Settings > About.';
+
+  @override
+  String updateBannerImportant(String version) {
+    return 'Important update: FerryBeam $version is available.';
+  }
+
+  @override
+  String updateBannerRequired(String version) {
+    return 'Update to FerryBeam $version to keep sending.';
+  }
+
+  @override
+  String get updateRequiredNotice =>
+      'This version of FerryBeam can no longer send. Update to keep sending.';
+
+  @override
+  String get updateNotes => 'What’s new';
+
+  @override
+  String updateNotesTitle(String version) {
+    return 'What’s new in $version';
+  }
 }
