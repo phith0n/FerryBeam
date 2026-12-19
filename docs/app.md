@@ -404,6 +404,61 @@ B 上线开始接收，`.fbpart` 超过 30% 时强杀 B、再启动 B，等它�
 `app/docs/evidence/android-followup/`。结束时删除手机 `Download/FerryBeam` 里的测试文件、`pm clear app.ferrybeam` 并重新授予通知权限。
 **这个脚本还没有在真机上跑过**（写好时手机处于锁屏），第一次运行请留意输出。
 
+### macOS 上的端到端脚本：`tool/build_test_hooks.sh`、`tool/e2e_mac_android.py`
+
+在 macOS（以后 Linux 也可）上构建 Android 包，并让"电脑 ↔ Android 手机"互传。手机只通过 adb 操作 `app.ferrybeam`。
+
+```bash
+app/tool/build_test_hooks.sh            # → build/hooks/app-release-default.apk、app-release-hooks.apk（约 1–2 分钟，Rust 已缓存时）
+python3 app/tool/e2e_mac_android.py                      # 电脑端是 Mac 应用（默认 build/hooks/macos/FerryBeam.app）
+python3 app/tool/e2e_mac_android.py --peer cli --cli target/release/ferrybeam   # 电脑端换成命令行端
+python3 app/tool/e2e_mac_android.py --stages files,resume_p2m                   # 只跑几段（files / resume_* 会自动带上 pair_m2p）
+```
+
+- `build_test_hooks.sh` 在 macOS 上自己加载 `scripts/env-macos.sh`；先检查 `dart compile kernel` 能不能用
+  （Flutter SDK 带着 macOS 隔离标记时 cargokit 会在 Gradle 里卡很久后失败，见下）。
+- 脚本只用 Python 标准库。Mac 应用的启动方式集中在 `GuiPeer._argv`：`--mac-launch exec`（默认，直接执行包内二进制）或 `open`（`open -n -a … --args`）。
+- 阶段（默认全跑，按此顺序）：
+
+| 阶段 | 内容 |
+|---|---|
+| `pair_m2p` | 清空手机应用数据；电脑出票据（`--ticket-out` / 命令行端 `ticket`），手机 `--join=` 加入；双向文字 |
+| `files` | 电脑 → 手机随机文件、手机 → 电脑确定性文件（`--send-generated`，电脑用同一算法重新生成），比 SHA-256 |
+| `resume_m2p` | 电脑 → 手机；手机收到 25% 时 `am force-stop`，重启后必须续传完成；检查重启后 `.fbpart` 是保留还是重来；SHA-256 |
+| `resume_p2m` | 手机 → 电脑；电脑收到 25% 时强杀（SIGKILL），重启后续传完成；同上 |
+| `pair_p2m` | 反方向配对：手机用独立 `--data-dir` + `--auto-accept` 出票据，新的电脑实例加入；双向文字 |
+| `security` | 默认 APK：`libapp.so` 无钩子字符串、忽略 `fb_args`、拒绝 `file://` 与本应用提供者的分享。放在最后，跑完手机上留的是正式包 |
+
+- 每次传输记录实际路径（钩子日志的 `via=direct|relay`、命令行端的 `done_path`）、速度和两端的连接状态变化；
+  `summary.txt` 每段一行 `RESULT <阶段>: PASS|FAIL (用时; path …)`，另有 `summary.json`；筛过并打码公网地址的日志在 `<work>/evidence/`（`--evidence` 可改）。
+- 默认文件 2 MiB、续传 4 MiB、每步超时 600 秒，是按**跨网络只能走 iroh 公共中转（实测 23–66 KiB/s）**定的；能直连时用 `--file-mb 20 --resume-mb 30`。
+- 票据：应用和命令行端在节点刚启动时出的票据**没有中转地址**（见下"已知问题"），跨网络加入必然 `pairing_unreachable`。
+  脚本默认（`--ticket-relay patch`）在这种票据里补上出票方日志里报告的 home relay，并在结果里写明 `WORKAROUND`；`--ticket-relay off` 原样使用。
+  `--ticket-drop-direct` 是诊断开关：去掉票据里的直连地址，只走中转。
+- 结束时删除手机 `Download/FerryBeam` 里本次的测试文件、`pm clear` 并重新授予通知权限（`--keep` 保留）。
+
+**实测（2026-11-16，Mac 在公司内网 10.22.x，手机 Pixel 8 在访客 Wi-Fi 192.168.243.x）**：两端始终只有中转路径，没有打洞成功的直连。
+
+| 阶段 | 命令行端 ↔ 手机（13:03 一轮） | Mac 应用 ↔ 手机（13:19 完整一轮，c91ffdc 的带钩子包） |
+|---|---|---|
+| `pair_m2p` | PASS（补中转后），加入 1.0 秒 | PASS（补中转后），加入 1.7 秒 |
+| `files` 2 MiB | PASS，电脑→手机 26 KiB/s、手机→电脑 45 KiB/s，均 relay | PASS，电脑→手机 44 KiB/s、手机→电脑 27 KiB/s，均 relay |
+| `resume_m2p` 4 MiB | PASS，强杀时 1.25 MiB，重启后 63 秒完成 | PASS，强杀时 1.25 MiB，`.fbpart` 保留（续传），重启后 73 秒完成 |
+| `resume_p2m` 4 MiB | PASS，强杀时 1.25 MiB，重启后 91 秒完成 | PASS，同上续传，重启后 75 秒完成 |
+| `pair_p2m` | **FAIL**（2/2），`pairing_unreachable`；`--ticket-drop-direct` 后 PASS | **FAIL**（2/2）；`--ticket-drop-direct` 后 PASS |
+| `security` | — | PASS：默认 APK 无钩子字符串、`fb_args` 被忽略、2/2 分享被拒 |
+
+哈希全部一致。命令行端那一轮还没有"续传检查"（`.fbpart` 是否保留），是之后加的。
+
+已知问题（已报主管，脚本没有绕过的部分如实 FAIL）：
+
+1. **刚启动时出的票据没有中转地址**：`Node::create_pairing_ticket` 取的是当时的 `endpoint.addr()`；节点启动后约 0.5–3 秒才连上 home relay，
+   测试钩子的 `--ticket-out` 和命令行端常驻后立刻 `ticket` 都早于此，票据里只有局域网地址。用户若在启动后马上打开"添加设备"，二维码也可能如此。
+2. **反方向配对在"单向可达"的网络里失败**：电脑（公司网）发往手机局域网地址 192.168.243.x 的 UDP 能到达手机（手机日志
+   `conn::incoming remote_addr=Ip(10.22.…)`），回程不通；握手卡在这条直连路径上直到 20 秒拨号超时，没有退回中转。票据里去掉直连地址后立即成功。
+3. Flutter SDK（Homebrew cask）带 `com.apple.quarantine` 时 `dart compile kernel` 被系统拒绝（"library load disallowed by system policy"），
+   cargokit 无法构建 Rust 库；用户同意后已去掉该标记。`build_test_hooks.sh` 会先检查并给出提示。
+
 ### 路径观察（Windows 双实例，核心库路径防护之后）
 
 两个实例（同一台电脑，`iroh=debug,ferrybeam_core=debug`）配对后空闲 330 秒，再每 60 秒发一个 40 MiB 文件、共 3 次：
