@@ -66,7 +66,9 @@ class FakeBackend implements FerryBeamBackend {
   /// `(author, stamp)` of messages deleted here (the core's `gone`).
   final _gone = <ItemId>{};
   final _transfers = <ItemId, Timer>{};
-  final _relayAllowed = <ItemId>{};
+  /// The slow line the user agreed to for a file (as in the core, a yes
+  /// holds for that line only).
+  final _relayAllowed = <ItemId, PeerConnection>{};
   final _pending = <String, PairingRequest>{};
   final _timers = <Timer>[];
   final _random = Random(7);
@@ -417,13 +419,13 @@ class FakeBackend implements FerryBeamBackend {
     if (file == null) return;
     // As in the core, a "wait" can still be turned into a "go".
     if (allow && file.state == FileState.awaitingDirect) {
-      _relayAllowed.add(item);
+      _relayAllowed[item] = file.via ?? PeerConnection.relay;
       _reevaluate(item);
       return;
     }
     if (file.state != FileState.awaitingRelayConfirm) return;
     if (allow) {
-      _relayAllowed.add(item);
+      _relayAllowed[item] = file.via ?? PeerConnection.relay;
       _reevaluate(item);
     } else {
       _replace(file.copyWith(state: FileState.awaitingDirect));
@@ -1114,7 +1116,7 @@ class FakeBackend implements FerryBeamBackend {
         if (refused) {
           next = FileState.awaitingDirect;
         } else if (file.size < relayConfirmThresholdBytes ||
-            _relayAllowed.contains(id)) {
+            _relayAllowed[id] == path) {
           next = FileState.transferring;
         } else if (file.state == FileState.awaitingDirect) {
           // The user already said "wait for direct" for this file.

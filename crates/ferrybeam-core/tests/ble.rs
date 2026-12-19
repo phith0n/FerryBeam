@@ -1,7 +1,8 @@
 //! Integration tests: Bluetooth as the only way between devices. A radio in
 //! memory stands in for the platforms: it links nodes that are "in range"
-//! and both told to start, carries chunks at about 100 KB/s, and can cut
-//! links. The nodes have no IP transports and no relay.
+//! when one of them scans and the other advertises (a `Start` advertises;
+//! `Start { scan: true }` also scans), carries chunks at about 100 KB/s, and
+//! can cut links. The nodes have no IP transports and no relay.
 
 mod common;
 
@@ -26,7 +27,10 @@ const MAX_CHUNK: u16 = 244;
 const BURST: Duration = Duration::from_millis(30);
 
 struct Side {
+    /// Advertising (told to start).
     started: bool,
+    /// Scanning and connecting to what it finds.
+    scanning: bool,
     events: Option<mpsc::UnboundedSender<BleEvent>>,
     /// Sides this one refused to link with again (`Disconnect{ban}`).
     banned: HashSet<usize>,
@@ -69,6 +73,8 @@ struct State {
     links_made: HashMap<(usize, usize), usize>,
     /// Bytes per second of new links (`None`: `RATE`).
     rate: Option<f64>,
+    /// Every `Start` and `Stop`: (side, `Some(scan)` for a start).
+    switches: Vec<(usize, Option<bool>)>,
 }
 
 #[derive(Default)]
@@ -95,6 +101,7 @@ impl Radio {
             let mut st = self.st.lock().unwrap();
             st.sides.push(Side {
                 started: false,
+                scanning: false,
                 events: Some(tx),
                 banned: HashSet::new(),
             });
@@ -133,6 +140,28 @@ impl Radio {
             }
         }
         Self::link_all(&mut st);
+    }
+
+    /// Puts two sides in range of each other if `side` is not scanning
+    /// right now; returns whether it did.
+    fn set_range_while_not_scanning(&self, side: usize, other: usize) -> bool {
+        let mut st = self.st.lock().unwrap();
+        if st.sides[side].scanning {
+            return false;
+        }
+        st.in_range.insert((side.min(other), side.max(other)));
+        Self::link_all(&mut st);
+        true
+    }
+
+    /// Every `Start` and `Stop` `side` was told: `Some(scan)` for a start.
+    fn switches(&self, side: usize) -> Vec<Option<bool>> {
+        let st = self.st.lock().unwrap();
+        st.switches
+            .iter()
+            .filter(|(s, _)| *s == side)
+            .map(|(_, sw)| *sw)
+            .collect()
     }
 
     /// Whether `by` refused to link with `other`.
@@ -219,14 +248,16 @@ impl Radio {
     fn command(&self, side: usize, cmd: BleCommand) {
         let mut st = self.st.lock().unwrap();
         match cmd {
-            BleCommand::Start => {
+            BleCommand::Start { scan } => {
+                st.switches.push((side, Some(scan)));
                 let was = st.sides[side].started;
                 st.sides[side].started = true;
+                st.sides[side].scanning = scan;
                 if !was && st.new_address_on_start {
                     let others: Vec<usize> = (0..st.sides.len())
                         .filter(|o| {
                             *o != side
-                                && st.sides[*o].started
+                                && st.sides[*o].scanning
                                 && st.in_range.contains(&(side.min(*o), side.max(*o)))
                                 && st
                                     .links
@@ -239,7 +270,11 @@ impl Radio {
                     }
                 }
             }
-            BleCommand::Stop => st.sides[side].started = false,
+            BleCommand::Stop => {
+                st.switches.push((side, None));
+                st.sides[side].started = false;
+                st.sides[side].scanning = false;
+            }
             BleCommand::Send { link, data } => {
                 assert!(data.len() <= MAX_CHUNK as usize, "chunk too large");
                 let largest = st.largest_sent.entry(side).or_default();
@@ -283,13 +318,20 @@ impl Radio {
         }
     }
 
-    /// Links every pair in range where both advertise and scan.
+    /// Links every pair in range where one side scans and the other
+    /// advertises; the scanning side is the central.
     fn link_all(st: &mut State) {
         let pairs: Vec<(usize, usize)> = st.in_range.iter().copied().collect();
         for (a, b) in pairs {
-            let ready = st.sides[a].started
-                && st.sides[b].started
-                && !st.sides[a].banned.contains(&b)
+            let finds = |x: usize, y: usize| st.sides[x].scanning && st.sides[y].started;
+            let (a, b) = if finds(a, b) {
+                (a, b)
+            } else if finds(b, a) {
+                (b, a)
+            } else {
+                continue;
+            };
+            let ready = !st.sides[a].banned.contains(&b)
                 && !st.sides[b].banned.contains(&a)
                 && !st
                     .links
@@ -299,7 +341,7 @@ impl Radio {
                 continue;
             }
             Self::link(st, a, b);
-            if st.new_address_on_start {
+            if st.new_address_on_start && st.sides[b].scanning && st.sides[a].started {
                 // Both scan and advertise: each connects to the other.
                 Self::link(st, b, a);
             }
@@ -764,4 +806,85 @@ async fn pairing_is_confirmed_although_the_joiners_packets_were_lost_for_a_while
     joined.expect("joins");
     answered.expect("the host sees the join confirmed");
     synced(&[&a, &b]).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn while_a_member_is_away_a_device_advertises_and_scans_in_windows() {
+    // Short schedule: 2 s without a break, then 2 s of every 6 s.
+    let opts = Opts {
+        ble_scan: Some((
+            Duration::from_secs(2),
+            Duration::from_secs(2),
+            Duration::from_secs(6),
+        )),
+        ..opts()
+    };
+    let radio = Arc::new(Radio::default());
+    let a = Arc::new(Peer::start("alpha", opts.clone()).await);
+    let b = Arc::new(Peer::start("beta", opts.clone()).await);
+    let sa = radio.attach(&a);
+    let sb = radio.attach(&b);
+    radio.set_range(sa, sb, true);
+    pair(&a, &b).await;
+    // `beta` goes away: `alpha` looks for it.
+    b.node.shutdown().await;
+    radio.set_range(sa, sb, false);
+    let from = radio.switches(sa).len();
+    let after = |r: &Radio| radio_switches_from(r, sa, from);
+
+    // Scanning stops after the first 2 s, advertising goes on ...
+    assert!(
+        wait_until(Duration::from_secs(10), || after(&radio)
+            .contains(&Some(false)))
+        .await,
+        "{:?}",
+        after(&radio)
+    );
+    // ... and scanning comes back in windows.
+    assert!(
+        wait_until(Duration::from_secs(10), || {
+            let sw = after(&radio);
+            let off = sw.iter().position(|s| *s == Some(false));
+            off.is_some_and(|i| sw[i..].contains(&Some(true)))
+        })
+        .await,
+        "{:?}",
+        after(&radio)
+    );
+    // Never stopped meanwhile.
+    assert!(!after(&radio).contains(&None), "{:?}", after(&radio));
+
+    // A device that scans finds `alpha` between two windows: here a
+    // stranger with a ticket of its own.
+    let stranger = Arc::new(Peer::start("stranger", opts).await);
+    let ss = radio.attach(&stranger);
+    let _ticket = stranger.create_pairing_ticket().await.unwrap();
+    assert!(
+        wait_until(Duration::from_secs(10), || radio
+            .set_range_while_not_scanning(sa, ss))
+        .await
+    );
+    assert_eq!(radio.link_count(sa, ss), 1);
+    assert_eq!(radio.centrals(sa, ss), vec![ss]);
+
+    // A ticket: scanning without a break.
+    let _ticket = a.create_pairing_ticket().await.unwrap();
+    assert!(
+        wait_until(Duration::from_secs(1), || radio.switches(sa).last()
+            == Some(&Some(true)))
+        .await
+    );
+    // (A check that began before the ticket may still land; give it a
+    // moment.)
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let from = radio.switches(sa).len();
+    tokio::time::sleep(Duration::from_secs(7)).await;
+    let since = radio_switches_from(&radio, sa, from);
+    assert!(since.iter().all(|s| *s == Some(true)), "{since:?}");
+    assert_eq!(radio.switches(sa).last(), Some(&Some(true)));
+}
+
+/// The `Start` / `Stop` `side` was told from the `from`th on.
+fn radio_switches_from(radio: &Radio, side: usize, from: usize) -> Vec<Option<bool>> {
+    radio.switches(side).into_iter().skip(from).collect()
 }

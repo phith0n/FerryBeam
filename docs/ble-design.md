@@ -175,7 +175,8 @@ BLAKE3 的密钥派生模式 `derive_key`（作 KDF）和带密钥模式 `keyed_
 
 ## 4. 核心库（`crates/ferrybeam-core`）
 
-公开接口（`src/ble.rs`、`Node::ble_attach / ble_detach / ble_event`、`NodeConfig.enable_ble`）见 `docs/core-api.md` 5.8a，未改。
+公开接口（`src/ble.rs`、`Node::ble_attach / ble_detach / ble_event`、`NodeConfig.enable_ble`）见 `docs/core-api.md` 5.8a。
+2026-11-19 起 `BleCommand::Start` 带 `scan: bool`（下面"找人时分段扫描"）。
 实现：`src/ble_link.rs`（分片、重组、握手，纯逻辑）、`src/ble_mgr.rs`（链路表、开关策略、iroh 自定义传输与选路）。
 
 - **蓝牙管理器**在节点层（`Inner::ble`），改中转策略重建 iroh 端点时链路不丢。驱动命令经一个专门的任务按序下发，
@@ -200,6 +201,23 @@ BLAKE3 的密钥派生模式 `derive_key`（作 KDF）和带密钥模式 `keyed_
   换一个随机地址广播，还在扫描的对端把它当新设备又连一次——真机上配对刚完成、会话还没建起来的那一两秒，曾因此先停后开，
   同一对设备几秒内建了三条链路。票据有效期间例外，始终 `Start`（主机不知道谁会来）。
   这条规则也消除了配对完成那一下的"先停后开"：票据用掉后加入方已有认出的链路，不会再开。
+- **找人时分段扫描**（解决 7.5 第 3 项）：扫描费电，广播几乎不费；一边一直广播，另一边在下一个扫描窗口里就能找到它，
+  所以一直广播、分段扫描就够了。开蓝牙的原因分两类：
+  - **急**：有票据、正在加入且还没有认出主机的链路、会话走在蓝牙上而链路断了。始终 `Start{scan: true}`，和以前一样。
+  - **只为找不在的成员**（没有活会话、也没有认出的链路的成员，下称"缺席成员"），且不急：进入"找人"状态，
+    `Start` 一直保持（广播不停、已有链路不动），只切换 `scan`：找人开始后的前 5 分钟一直扫；之后到 30 分钟，每 60 秒扫 10 秒；
+    再往后每 180 秒扫 10 秒。每段找人开始时随机取一次抖动，把周期拉长 0–10%，免得两台设备按同一节奏一直错开
+    （广播不停，所以错开影响不大，只是便宜的保险）。窗口在每个周期的开头。核心库每秒评估一次，所以窗口的起止精确到 1 秒左右。
+    数值是 `Tuning` 的 `ble_scan_continuous`（5 分钟）、`ble_scan_window`（10 秒）、`ble_scan_period`（60 秒）、
+    `ble_scan_slow_after`（30 分钟）、`ble_scan_slow_period`（180 秒）；抖动比例 10% 是常量。
+  - **找人什么时候从头开始**（回到一直扫描）：(1) 不在找人状态（不需要蓝牙，或者急）的任何一次评估之后，下一次进入找人就从头开始——
+    出票据、开始加入都先让状态变"急"，所以自然从头；票据过期后若还有缺席成员，也从头开始一段新的找人；
+    (2) 出票据（`tickets_changed`）、开始加入（`JoinGuard::new`）、`Node::network_changed`、平台报 `Adapter{on:true}`、
+    `ble_attach` 时明确从头开始；(3) 缺席成员里出现了上一次评估时不在其中的设备（某台原本有活会话或链路的成员失去了它，
+    或者新加入的成员还没连上）。缺席成员减少（有人回来了）不从头开始。
+    实现：`ble_mgr.rs` 的 `search_scans`（扫描时间表，只依赖距找人开始的时长和抖动）和 `decide`（模式与找人状态），都是纯函数。
+  - 不认识 `scan` 参数的原生层会照旧一直扫描：结果正确，只是不省电。**Windows（`ble_link.cpp`）还没有实现这个参数**，
+    目前一直扫描，要在 Windows 上补（`scan` 为 false 时只停扫描，广播与链路不动；为 true 时立即开始扫描）。
 - **省电**：某台设备的会话连续 2 分钟走在非蓝牙的路上（且会话活着）时，断开它的蓝牙链路（不禁）；只要会话仍在别的路上，
   之后再连上来的链路也在 1 秒内断开（不禁）。原生层断开后 30 秒内不重连同一地址，所以其他成员离线、蓝牙一直开着时，
   反复连接的频率最多每 30 秒一次；不用 `ban` 是因为 Wi-Fi 刚断、会话还没察觉时误断的代价只是这 30 秒，而不是 10 分钟。
@@ -225,11 +243,16 @@ BLAKE3 的密钥派生模式 `derive_key`（作 KDF）和带密钥模式 `keyed_
 - 安全审查的回归测试 `tests/review_ble.rs`：知道设备 ID 的陌生人确认不了任何东西；原样转发的中继只看到 HELLO 和密文、空中没有设备 ID；
   被移除设备的旧链路立即断、新链路认不出且被带禁断开；跨链路反射的两条链路认不出人、立即被带禁断开，本机继续找自己的成员。
   单元测试另有：反射（两种角色组合）、票据标签的两个域、两端算出同一条要保留的链路。
-- 集成 `tests/ble.rs`：内存"无线电"把节点接起来（两边都 `Start` 且"在范围内"才建链路，每块 244 字节、单向约 100 KB/s，可断链），
+- 单元（`ble_mgr`）：扫描时间表（一直扫 → 每 60 秒 10 秒 → 每 180 秒 10 秒、抖动、窗口不短于周期时一直扫）；
+  模式与找人状态（急 / 不需要 / 找人，缺席成员增加时从头开始、减少时不从头开始）。
+- 集成 `tests/ble.rs`：内存"无线电"把节点接起来（"在范围内"且一边在扫描、另一边在广播才建链路，扫描的一边是发起方；
+  每块 244 字节、单向约 100 KB/s，可断链），
   节点没有 IP 传输、中转策略 `Offline`：① 只靠蓝牙配对 + 互发文字 + 发 300 KB 文件；② 传到一半断链 4 秒，链路回来后续传完成；
   ③ 有成员离线的设备与一台陌生设备（不在圈里、没有票据）建链路后，10 秒左右链路以 `ban: true` 断开且不再重连；
   另有：两个方向几乎同时建起两条链路时双方留下同一条（发起方是 ID 较小的一方）、另一条不带禁断开、之后文件正常传完；
-  配对加首个会话最多建 2 条链路；块大小取两端上报的较大值；配对确认在单向丢包时仍可靠。
+  配对加首个会话最多建 2 条链路；块大小取两端上报的较大值；配对确认在单向丢包时仍可靠；
+  成员离线时（缩短的时间表）先一直扫、之后收到 `Start{scan:false}` 和周期性的 `Start{scan:true}`、期间从不 `Stop`，
+  只广播的设备能被正在扫描的设备连上，出票据后立即回到一直扫描。
 
 ### 以后可以优化
 
@@ -248,7 +271,7 @@ Rust 桥接（flutter_rust_bridge）：
 
 ```rust
 FbConfig.enable_ble: bool
-enum FbBleCommand { Start, Stop, Send{link: u32, data: Vec<u8>}, Disconnect{link: u32, ban: bool} }
+enum FbBleCommand { Start{scan: bool}, Stop, Send{link: u32, data: Vec<u8>}, Disconnect{link: u32, ban: bool} }
 FbNode::ble_attach(sink: StreamSink<FbBleCommand>)    // 内部实现 BleDriver，把命令推进流
 FbNode::ble_detach()
 FbNode::ble_adapter(on) / ble_link_up(link, central, max_chunk) / ble_link_down(link)
@@ -269,7 +292,7 @@ Dart → 原生：
 |---|---|---|---|
 | `permission` | 无 | `"granted"` / `"needed"` / `"denied"` / `"unsupported"` | 只查询，不弹窗 |
 | `requestPermission` | 无 | `"granted"` / `"denied"` / `"unsupported"` | Android、iOS、macOS 弹系统权限框，用户作答后返回；Windows 直接返回 |
-| `start` | 无 | null | 开始广播 + 扫描 + 自动连接。幂等。不可用时上报 `adapter{on:false}`，之后变为可用时自动开始 |
+| `start` | `{scan:bool}` | null | 开始广播；`scan` 为 true 时同时扫描 + 自动连接，为 false 时只广播：停止扫描，广播和已有链路不动。幂等；已在运行时再调只切换扫描（为 true 时立即开始扫描）。缺少参数按 true。不可用时上报 `adapter{on:false}`，之后变为可用时按最后一次的 `scan` 自动开始 |
 | `stop` | 无 | null | 停止广播和扫描，已有链路保留。幂等 |
 | `reset` | 无 | null | 停止广播和扫描，断开并忘掉所有链路，清空禁连和退避记录。不必上报 `linkDown`。Dart 在接上核心库之前和摘掉之后各调一次，保证原生层不留着上一个节点的链路 |
 | `send` | `{link:int, data:Uint8List}` | null | 入队一块 |
@@ -288,6 +311,8 @@ Dart → 原生：
 行为要求：
 
 - `link` 由原生层分配，进程内单调递增、不复用。
+- `scan:false` 期间不得因任何定时器（苹果平台的重新扫描、Android 的定期重启扫描）或重试重新开始扫描，扫描结果也不再用来连接；
+  已在建立中的连接照常完成。`reset` 后恢复默认（扫描）。Windows 尚未实现 `scan`（一直扫描），见第 4 节。
 - **发起方**：按服务 UUID 过滤扫描；发现广播者后，若未被禁、未在连接中 / 已连接、当前链路数不到 4，就连接。
   连上后协商尽量大的 MTU（Android 请求 517）、发现服务、订阅 TX 的通知，全部成功才上报 `linkUp{central:true}`。
   连接或这些步骤 10 秒没完成就放弃，30 秒内不再试这个地址。
@@ -320,7 +345,7 @@ Dart → 原生：
 | 平台 | 文件 | 备注 |
 |---|---|---|
 | Android | `app/android/.../BleLink.kt`，清单里加 `BLUETOOTH_SCAN`（`neverForLocation`）、`BLUETOOTH_ADVERTISE`、`BLUETOOTH_CONNECT` | 只支持 Android 12（API 31）及以上，更低版本 `permission` 返回 `unsupported`。发起方请求 MTU 517；被连接方订阅到来即上报 `linkUp`，不等 MTU |
-| Windows | `app/windows/runner/ble_link.{h,cpp}`（C++/WinRT） | 发起方用 `BluetoothLEAdvertisementWatcher` + `BluetoothLEDevice`；被连接方用 `GattServiceProvider`。无权限概念 |
+| Windows | `app/windows/runner/ble_link.{h,cpp}`（C++/WinRT） | 发起方用 `BluetoothLEAdvertisementWatcher` + `BluetoothLEDevice`；被连接方用 `GattServiceProvider`。无权限概念。**还没实现 `start` 的 `scan` 参数**（忽略它、一直扫描） |
 | iOS / macOS | `app/ios/Runner/BleLink.swift`、`app/macos/Runner/BleLink.swift`（CoreBluetooth，两份内容相同） | **已起草，未编译**（在 Windows 上写的，没加进 Xcode 工程）。在 Mac 开发机上要做的事见 `docs/ios.md` 末尾 |
 
 ## 7. 验证（2026-11-19，45c53c1）
@@ -369,7 +394,9 @@ Dart → 原生：
    QUIC 连接因地址不变而保持，功能不受影响，但费电。
 2. 上一次的程序被强制结束后立刻重跑，偶发配对失败（出现过 2–3 次：手机连上并订阅成功，但握手没完成），等约 20 秒再跑正常。
    现在握手没走完不禁连、30 秒后会重试。
-3. 圈里有设备长期不在线时，其他设备会一直扫描和广播，费电；还没有"离线越久扫描越稀"的策略。
+3. 圈里有设备长期不在线时，其他设备会一直扫描和广播，费电。**2026-11-19 已改**：只为找缺席成员时一直广播、分段扫描
+   （第 4 节"找人时分段扫描"），Android、iOS / macOS 已实现 `scan` 参数，Windows 还没有（照旧一直扫描）。
+   只有核心库的单元测试和内存无线电的集成测试，没在真机上测过省电效果，也没验证真机上"一边只广播、另一边按窗口扫描"能在窗口内找到对方。
 4. 会话在非蓝牙路径上满 2 分钟就断开蓝牙链路的省电规则（第 4 节）只有逻辑和测试，没在真机上验证。
 5. 关掉再打开一边的系统蓝牙之后能否自动恢复，没有在真机上验证过（需要改手机或电脑的系统设置，这一轮没做）。
 

@@ -124,6 +124,9 @@ pub const OFFICIAL_SERVER: &str = "https://api.ferrybeam.com";     // 官方服�
 `mailbox_refused_report_after` 10 分钟（某成员持续拒收多久才发 `mailbox_forbidden` 事件）。
 消息（`docs/p2p-design.md` 6.4）：`delivery_ttl` 30 天（一直没能交出去——还是 `waiting`——的投递多久后标为 `expired`、不再重试；
 本机发出的文件在清理规则下最多受保护这么久）。
+蓝牙（5.8a）：只为找不在的成员开蓝牙时一直广播、分段扫描——`ble_scan_continuous` 5 分钟（找人开始后一直扫的时长）、
+`ble_scan_window` 10 秒（之后每个扫描窗口的长度）、`ble_scan_period` 60 秒（到 `ble_scan_slow_after` 为止的窗口周期）、
+`ble_scan_slow_after` 30 分钟、`ble_scan_slow_period` 180 秒（此后的窗口周期）；周期另有每段找人随机取一次的 0–10% 抖动。
 
 中转的选择：策略为 `Offline` → 不配置任何中转；否则按 `relay` 设置：`Custom(url)` → 这一个地址；`IrohPublic` → iroh 公共中转
 （iroh 自己在它的几个中转里选最近的）；`Official`（没有选过）→ `OFFICIAL_RELAY`（`official_services` 为 false 时 iroh 公共中转）。
@@ -482,7 +485,9 @@ pub enum UploadState { Sending, Done, Aborted }     // JSON：sending / done / a
 `bytes_sent` 是文件内的位置（续传时从对方请求的偏移开始，不是本次发送的字节数）。
 
 `fn confirm_relay(&self, item: ItemId, allow: bool) -> Result<()>`
-回答 `RelayConfirmNeeded`。`true`：这个文件继续走慢速线路（中转或蓝牙，回答不区分是哪一种）；`false`：等直连（状态变 `WaitingDirect`，路径变直连后自动开始）。
+回答 `RelayConfirmNeeded`。`true`：这个文件继续走**被问到的那条**慢速线路（下载当前被挡在哪条慢速线路上，就是同意哪条：中转或蓝牙）。同意只对那一条有效：
+同意了蓝牙之后连接换到中转，会重新发 `RelayConfirmNeeded`（`path = relay`），不会自动走中转，反过来也一样；后一次回答覆盖前一次。
+下载没有被挡在慢速线路上时（没有在下载、还没被挡过）`true` 不记录任何东西，返回 `Ok`，等被挡住时会再问。`false`：等直连（状态变 `WaitingDirect`，路径变直连后自动开始）。
 答过 `false` 之后还可以再答 `true`。
 回答按条目保存；取消下载会清除它。`DirectOnly` 策略下回答无效（始终等直连）；发送方是 `DirectOnly` 时回答同样无效（见 11.4）。错误：`NotFound`。
 
@@ -521,7 +526,7 @@ pub enum UploadState { Sending, Done, Aborted }     // JSON：sending / done / a
 平台只负责搬运数据块，认人、分片、流控、选路都在核心库。只在 `NodeConfig.enable_ble` 打开时生效。
 
 `fn ble_attach(&self, driver: Arc<dyn BleDriver>)`
-平台接上驱动。再次调用即替换，旧链路全部作废（核心库自己清空链路表，不等 `LinkDown`）。之后核心库按需发 `Start` / `Stop`。
+平台接上驱动。再次调用即替换，旧链路全部作废（核心库自己清空链路表，不等 `LinkDown`）。之后核心库按需发 `Start{scan}` / `Stop`。
 
 `fn ble_detach(&self)`
 摘掉驱动，链路全部作废；若正在运行先发 `Stop`。`shutdown` 会自动做这一步。
@@ -533,6 +538,10 @@ pub enum UploadState { Sending, Done, Aborted }     // JSON：sending / done / a
 
 行为：
 - 何时运行：已接驱动且（有未过期的配对票据 / 正在加入的主机、没有活会话的成员、会话走蓝牙的成员中有还没有认出链路的）时 `Start`，否则 `Stop`；已有认出的链路就不再为它扫描。一对设备只留一条链路（发起方是设备 ID 较小的一方的那条）。
+- `BleCommand::Start { scan: bool }`：`scan: false` 只广播（停止扫描，已有链路保留）。有票据、正在加入、走蓝牙的会话断了链路时始终 `scan: true`；
+  只为没有活会话的成员开蓝牙时一直广播、分段扫描（找人开始后一直扫 `Tuning::ble_scan_continuous`，之后按 `ble_scan_window` /
+  `ble_scan_period` / `ble_scan_slow_after` / `ble_scan_slow_period` 的窗口扫），出票据、开始加入、`network_changed`、
+  蓝牙重新可用、接上驱动、或有成员新失去会话 / 链路时从头开始。细则见 `docs/ble-design.md` 第 4 节。
 - 选路：局域网 / 打洞直连 > 中转 > 蓝牙。走蓝牙时 `ConnState` 是 `Bluetooth`（2026-11-19 起；它和中转一样是慢速线路，文件的确认规则同样适用，见 11.4）；
   日志里路径名为 `ble`。
 - 加入：票据没有可用地址但蓝牙可用时也可以加入；蓝牙和网络同时尝试，谁先连上用谁。蓝牙一侧多等 10 秒（扫描、连接、认人）。
@@ -921,7 +930,11 @@ nonce 全零（每个信封的密钥都是新的）；附加数据 = `"ferrybeam
 `DirectOnly`、`confirm_relay` 的回答。只有一处不同：`Offline` 策略下没有中转，但可以有蓝牙，这时蓝牙按 `Default` 的大小规则处理
 （小于阈值直接传，否则发 `RelayConfirmNeeded`）；`Offline` 遇到中转路径的处理不变。核心库不对蓝牙设大小上限（没有服务器成本），
 上限和"是否替用户回答"由应用决定（`docs/app.md`）。线上格式随之变化：`XferPath` 增加 `BLUETOOTH = 3`，数据帧路径标记增加 3，
-`XferTrailer` 增加 `path`（发送方中途停下时所在的慢速线路）；`Offline` 策略的接收方请求里现在带 `Default` 和 `relay_ok`。
+`XferTrailer` 增加 `path`（发送方中途停下时所在的慢速线路）；`XferRequest` 增加 `bt_ok`（用户同意走蓝牙；`relay_ok` 只表示同意走中转，发送方按自己所在的线路看对应的那一个）；
+`XferPolicy` 增加 `NO_RELAY = 2`（`Offline` 策略的接收方发这个值：中转上一律不发，蓝牙按 `Default`；不认识的值仍按 `DirectOnly`）。
+`Offline` 策略遇到中转路径（改设置后网络重启前的短暂窗口里可能还在）一律等待，接收方和发送方都不放行。
+接收方显示和询问的线路以**自己看到的**慢速线路为准，自己看到的是直连时才用发送方报的；数据帧里不认识的路径标记按中转处理。
+`conn_kind` 只把 IP 路径算作直连，既不是 IP 也不是蓝牙的路径（中转、以后新增的传输）一律算 `Relay`。
 
 发送方的判定（路径是中转时；路径是直连时永远放行）：
 

@@ -1738,6 +1738,7 @@ impl Node {
         }
         net::kick_all(&self.inner);
         server_link::network_changed(&self.inner);
+        crate::ble_mgr::network_changed(&self.inner);
     }
 
     /// Attaches the platform's Bluetooth driver. Does nothing unless

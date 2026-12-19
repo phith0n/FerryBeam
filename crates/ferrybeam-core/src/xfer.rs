@@ -2531,7 +2531,10 @@ mod tests {
         assert_eq!(sender_hold(d, pd, false, true, t, t, Relay), ask);
         assert_eq!(sender_hold(d, pd, true, false, t, t, Relay), None);
         for (own, peer) in [(d, pd), (off, pd), (d, pn), (off, pn)] {
-            assert_eq!(sender_hold(own, peer, false, false, t - 1, t, Bluetooth), None);
+            assert_eq!(
+                sender_hold(own, peer, false, false, t - 1, t, Bluetooth),
+                None
+            );
             assert_eq!(sender_hold(own, peer, true, false, t, t, Bluetooth), ask);
             assert_eq!(sender_hold(own, peer, false, true, t, t, Bluetooth), None);
         }

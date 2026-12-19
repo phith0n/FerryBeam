@@ -82,6 +82,9 @@ pub struct Opts {
     pub ble: bool,
     /// `TestOptions::no_ip`: no IP transports.
     pub no_ip: bool,
+    /// `Tuning::ble_scan_continuous`, `ble_scan_window` and
+    /// `ble_scan_period` (default: the library defaults).
+    pub ble_scan: Option<(Duration, Duration, Duration)>,
 }
 
 impl Opts {
@@ -169,6 +172,11 @@ pub fn config(dir: &Path, name: &str, opts: &Opts) -> NodeConfig {
     }
     if let Some(ttl) = opts.delivery_ttl {
         cfg.tuning.delivery_ttl = ttl;
+    }
+    if let Some((continuous, window, period)) = opts.ble_scan {
+        cfg.tuning.ble_scan_continuous = continuous;
+        cfg.tuning.ble_scan_window = window;
+        cfg.tuning.ble_scan_period = period;
     }
     cfg.test = TestOptions {
         relay_map: opts.relay.clone(),

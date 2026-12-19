@@ -167,6 +167,9 @@ final class BleLink: NSObject {
 
   /// Dart asked for `start` and has not called `stop` or `reset`.
   private var wanted = false
+  /// The last `start` asked for scanning too (`scan`, missing = true).
+  /// Without it only advertising runs; links stay (docs/ble-design.md 6).
+  private var wantScan = true
   private var reportedOn: Bool?
   /// Report the adapter state at the next settled moment even if unchanged
   /// (every `start` gets an answer).
@@ -234,7 +237,8 @@ final class BleLink: NSObject {
     case "requestPermission":
       queue.async { self.requestPermission(result) }
     case "start":
-      queue.async { self.start() }
+      let scan = (call.arguments as? [String: Any])?["scan"] as? Bool ?? true
+      queue.async { self.start(scan: scan) }
       result(nil)
     case "stop":
       queue.async { self.stop() }
@@ -345,9 +349,18 @@ final class BleLink: NSObject {
 
   // MARK: Start, stop, reset
 
-  private func start() {
-    if !wanted { Self.log("start") }
+  /// Advertises; with [scan] also scans (and connects). Without it,
+  /// scanning stops at once and the rescan timer stays off; advertising and
+  /// links are untouched.
+  private func start(scan: Bool) {
+    if !wanted {
+      Self.log("start (scan \(scan))")
+    } else if scan != wantScan {
+      Self.log("scan \(scan)")
+    }
     wanted = true
+    wantScan = scan
+    if !scan { stopScan() }
     reportNext = true
     apply()
   }
@@ -374,6 +387,7 @@ final class BleLink: NSObject {
     epoch += 1
     let count = links.count + peers.count + clients.count
     wanted = false
+    wantScan = true
     stopScan()
     stopAdvertising()
     for link in Array(links.values) + Array(peers.values) {
@@ -416,7 +430,7 @@ final class BleLink: NSObject {
     if !centralOn { centralRoleLost() }
     if !peripheralOn { peripheralRoleLost() }
     if wanted {
-      if centralOn { startScan() }
+      if centralOn && wantScan { startScan() }
       if peripheralOn { publish() }
     }
     // ...then the adapter. A manager that has not told its state yet
@@ -514,7 +528,7 @@ final class BleLink: NSObject {
   // MARK: Central: scanning
 
   private func startScan() {
-    guard let cm = centralMgr, cm.state == .poweredOn, !scanning else { return }
+    guard wantScan, let cm = centralMgr, cm.state == .poweredOn, !scanning else { return }
     cm.scanForPeripherals(
       withServices: [Self.serviceUUID],
       options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
@@ -540,7 +554,9 @@ final class BleLink: NSObject {
 
   private func rescanTick() {
     rescanTimer = nil
-    guard wanted, scanning, let cm = centralMgr, cm.state == .poweredOn else { return }
+    guard wanted, wantScan, scanning, let cm = centralMgr, cm.state == .poweredOn else {
+      return
+    }
     if rescanNeeded {
       rescanNeeded = false
       cm.stopScan()
@@ -552,7 +568,9 @@ final class BleLink: NSObject {
   }
 
   private func onDiscovered(_ peripheral: CBPeripheral, _ advertisementData: [String: Any]) {
-    guard wanted, scanning, let cm = centralMgr, cm.state == .poweredOn else { return }
+    guard wanted, wantScan, scanning, let cm = centralMgr, cm.state == .poweredOn else {
+      return
+    }
     if let connectable = advertisementData[CBAdvertisementDataIsConnectable] as? NSNumber,
       !connectable.boolValue
     {
