@@ -228,6 +228,9 @@ impl Printer {
             Event::PeerState { device, state } => {
                 println!("{now} 设备 {}：{}", name_of(device), conn_label(*state));
             }
+            Event::Paired { device, name } => {
+                println!("{now} 已与 {name}（{}）配对", device.short());
+            }
             Event::PairingRequest {
                 request_id,
                 device,
@@ -304,7 +307,7 @@ impl Printer {
                 );
                 match code {
                     ErrorCode::NotRecognized => println!(
-                        "{now} 建议：运行 `ferrybeam leave` 退出，再在圈内另一台设备上 `ferrybeam ticket`，本机重新 `ferrybeam join`"
+                        "{now} 建议：运行 `ferrybeam leave` 退出，再在圈内另一台设备上 `ferrybeam ticket`，本机 `ferrybeam pair <票据>` 重新配对"
                     ),
                     ErrorCode::MemberForked => {
                         let who = device.map(|d| d.short()).unwrap_or_else(|| "<设备>".into());

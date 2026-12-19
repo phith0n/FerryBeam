@@ -31,7 +31,7 @@ use crate::{
     pair::PairingState,
     server_link::{self, ServerLink},
     store::{MsgOutcome, Outcome, Store},
-    ticket::PairingTicket,
+    ticket::{PairingTicket, TicketKind},
     types::{
         Circle, CleanupReport, CleanupRule, ConnState, Conversation, DeviceId, DeviceInfo, Event,
         FileState, ItemContent, ItemId, Member, Platform, RelayChoice, RelayPolicy, Scope, SendTo,
@@ -1011,7 +1011,7 @@ impl Node {
 
     /// Runs one of this node's `async` methods to completion from a thread
     /// that is not inside an async runtime, e.g.
-    /// `node.block_on(node.join(ticket))`. Must not be called from async
+    /// `node.block_on(node.pair(ticket))`. Must not be called from async
     /// code (Tokio panics in that case).
     pub fn block_on<F: std::future::Future>(&self, future: F) -> F::Output {
         self.inner.rt.block_on(future)
@@ -1098,8 +1098,19 @@ impl Node {
         })
     }
 
-    /// Creates a single-use pairing ticket (`ferrybeam:pair:...`), valid for
-    /// ten minutes. Show it as text and as a QR code.
+    /// Creates a single-use pairing ticket (`ferrybeam:pair:...`) of the
+    /// given kind. A QR code and a text code are different tickets:
+    ///
+    /// * [`TicketKind::Qr`] lives for `Tuning::qr_ticket_ttl` (a minute).
+    ///   Show it as a QR code and replace it with a new one every half of
+    ///   that; the one before stays valid until its own time is up.
+    /// * [`TicketKind::Text`] lives for `Tuning::ticket_ttl` (ten minutes).
+    ///   It is what gets copied and pasted.
+    ///
+    /// The kind stays with this device (it is not part of the ticket): when
+    /// the ticket is used, it decides whether the user is asked (see
+    /// [`Node::pair`]). At most eight tickets of each kind are outstanding;
+    /// [`Node::void_pairing_tickets`] voids them all.
     ///
     /// Shortly after the node started (or the network changed) the device
     /// may not be connected to its relay yet, and a ticket without the
@@ -1108,7 +1119,7 @@ impl Node {
     /// started; afterwards it returns at once (without a relay when there
     /// is none, e.g. no internet access). Never waits under the `Offline`
     /// policy.
-    pub async fn create_pairing_ticket(&self) -> Result<String> {
+    pub async fn create_pairing_ticket(&self, kind: TicketKind) -> Result<String> {
         let inner = &self.inner;
         let net = inner.net().ok_or(Error::Shutdown)?;
         net.wait_for_relay(inner.cfg.tuning.ticket_relay_wait).await;
@@ -1117,8 +1128,12 @@ impl Node {
         }
         let addr = net.endpoint.addr();
         let secret: [u8; crate::ticket::SECRET_LEN] = rand::random();
-        let expires_at_ms = hlc::wall_ms() + inner.cfg.tuning.ticket_ttl.as_millis() as u64;
-        lock(&inner.pairing).add_ticket(secret, expires_at_ms);
+        let ttl = match kind {
+            TicketKind::Qr => inner.cfg.tuning.qr_ticket_ttl,
+            TicketKind::Text => inner.cfg.tuning.ticket_ttl,
+        };
+        let expires_at_ms = hlc::wall_ms() + ttl.as_millis() as u64;
+        lock(&inner.pairing).add_ticket(secret, kind, expires_at_ms);
         // A ticket is out: Bluetooth may be needed for the joiner.
         crate::ble_mgr::tickets_changed(inner);
         let ticket = PairingTicket {
@@ -1129,6 +1144,7 @@ impl Node {
             expires_at_ms,
         };
         info!(
+            ?kind,
             relay = ticket.relay_url.is_some(),
             direct_addrs = ticket.direct_addrs.len(),
             "pairing: ticket created"
@@ -1136,18 +1152,40 @@ impl Node {
         Ok(ticket.encode())
     }
 
-    /// Joins the circle of the device that issued `ticket`.
+    /// Voids every pairing ticket of this device that has not been used.
+    /// Call it when the page that shows the codes is closed. A pairing
+    /// that is already under way (its ticket was presented) goes on.
+    pub fn void_pairing_tickets(&self) {
+        lock(&self.inner.pairing).void_all();
+        crate::ble_mgr::tickets_changed(&self.inner);
+        info!("pairing: unused tickets voided");
+    }
+
+    /// Pairs this device with the device that issued `ticket` (its code
+    /// was scanned or pasted here). The caller does not choose a
+    /// direction; the two devices work it out:
     ///
-    /// Resolves once the other device's user accepted (or declined) the
-    /// request. On success this device's previous single-device circle is
-    /// abandoned; the messages it holds stay here (they are not sent to the
-    /// new circle).
-    pub async fn join(&self, ticket: &str) -> Result<()> {
-        info!("pairing: joining");
-        let result = crate::pair::join(&self.inner, ticket).await;
+    /// * this device is on its own: it joins the other device's circle
+    ///   (its own single-device circle is abandoned; the messages it holds
+    ///   stay here and are not sent to the new circle);
+    /// * this device shares a circle with other devices and the other one
+    ///   is on its own: the other device joins this one's circle;
+    /// * both share a circle with other devices: [`Error::BothInCircles`],
+    ///   or [`Error::AlreadyPaired`] when it is the same circle. Nothing
+    ///   changes on either device.
+    ///
+    /// Nobody is asked on this device: using the code was the consent. The
+    /// device that showed the code asks its user ([`Event::PairingRequest`])
+    /// only when a text code lets a new device into a group it already has;
+    /// then this call resolves once that user answered.
+    ///
+    /// On success both devices emit [`Event::Paired`].
+    pub async fn pair(&self, ticket: &str) -> Result<()> {
+        info!("pairing: using a code");
+        let result = crate::pair::pair(&self.inner, ticket).await;
         match &result {
-            Ok(()) => info!("pairing: joined the circle"),
-            Err(e) => info!(code = e.code().as_str(), "pairing: join failed: {e}"),
+            Ok(()) => info!("pairing: done"),
+            Err(e) => info!(code = e.code().as_str(), "pairing: failed: {e}"),
         }
         result
     }

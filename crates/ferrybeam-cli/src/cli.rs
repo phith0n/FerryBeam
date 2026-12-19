@@ -52,17 +52,17 @@ pub enum Command {
     },
     /// 显示本机信息、设备圈 ID 与设置
     Info,
-    /// 生成配对票据（临时模式下会一直等到有设备加入）
+    /// 生成配对票据（临时模式下会一直等到配对完成）
     Ticket {
-        /// 临时模式：自动接受第一个加入请求，不询问
+        /// 临时模式：需要确认时（本机已有其他设备）自动接受，不询问
         #[arg(long)]
         yes: bool,
         /// 临时模式：最多等待多少秒
         #[arg(long, default_value_t = 600, value_name = "SECS")]
         timeout: u64,
     },
-    /// 用票据加入另一台设备的设备圈
-    Join {
+    /// 用另一台设备的票据与它配对（谁加入谁的设备圈由两台设备自己决定）
+    Pair {
         /// 票据（ferrybeam:pair:…）
         ticket: String,
     },

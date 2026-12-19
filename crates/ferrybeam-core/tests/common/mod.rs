@@ -10,6 +10,7 @@ use std::{
     time::Duration,
 };
 
+pub use ferrybeam_core::TicketKind;
 use ferrybeam_core::{
     ConnState, DeliveryState, DeviceId, Event, EventStream, FileItem, FileState, ItemContent,
     ItemId, Node, NodeConfig, OfflineDelivery, Platform, RelayPolicy, Scope, SendTo, TestOptions,
@@ -52,6 +53,8 @@ pub struct Opts {
     pub send_limit: Option<Arc<std::sync::atomic::AtomicU64>>,
     pub delivery: Option<Arc<dyn OfflineDelivery>>,
     pub ticket_ttl: Option<Duration>,
+    /// `Tuning::qr_ticket_ttl` (default: the library default).
+    pub qr_ticket_ttl: Option<Duration>,
     pub pairing_response_timeout: Option<Duration>,
     pub mdns: bool,
     pub relay_grace: Option<Duration>,
@@ -154,6 +157,9 @@ pub fn config(dir: &Path, name: &str, opts: &Opts) -> NodeConfig {
         .unwrap_or(Duration::from_secs(10));
     if let Some(ttl) = opts.ticket_ttl {
         cfg.tuning.ticket_ttl = ttl;
+    }
+    if let Some(ttl) = opts.qr_ticket_ttl {
+        cfg.tuning.qr_ticket_ttl = ttl;
     }
     if let Some(poll) = opts.poll {
         cfg.tuning.mailbox_poll_interval = poll;
@@ -557,17 +563,31 @@ pub async fn answering<F: Future>(host: &Node, accept: bool, fut: F) -> F::Outpu
     }
 }
 
-/// Pairs `joiner` into `host`'s circle and waits until they are in sync.
+/// Pairs `joiner` (on its own) into `host`'s circle and waits until they
+/// are in sync: `joiner` uses a text code of `host`, and `host` says yes
+/// where it is asked (it is when it has other devices already).
 pub async fn pair(host: &Peer, joiner: &Peer) {
     if host.opts.relay.is_some() && joiner.opts.relay_only {
         host.wait_relay().await;
         joiner.wait_relay().await;
     }
-    let ticket = host.create_pairing_ticket().await.expect("ticket");
-    answering(&host.node, true, joiner.join(&ticket))
+    let ticket = host
+        .create_pairing_ticket(TicketKind::Text)
+        .await
+        .expect("ticket");
+    answering(&host.node, true, joiner.pair(&ticket))
         .await
         .unwrap_or_else(|e| panic!("{} could not join {}: {e}", joiner.name, host.name));
     synced(&[host, joiner]).await;
+}
+
+/// Gives `host` a second device (started like `host`, paired and in sync),
+/// so that `host` has a group: from then on it asks its user before a text
+/// code lets another device in. Keep the returned device alive.
+pub async fn grouped(host: &Peer) -> Peer {
+    let other = Peer::start("omega", host.opts.clone()).await;
+    pair(host, &other).await;
+    other
 }
 
 /// Waits until every listed node is connected to and in sync with all the

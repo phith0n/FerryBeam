@@ -19,6 +19,24 @@ pub const SECRET_LEN: usize = 16;
 pub const MAX_TICKET_ADDRS: usize = 8;
 /// Longest ticket string accepted.
 pub const MAX_TICKET_CHARS: usize = 2048;
+/// The one time secret and the expiry are the last fields of the encoded
+/// ticket: whatever is shown of a ticket's text must leave out at least
+/// this many characters at its end, so that what is on screen is not enough
+/// to pair (the app shows the text code with its end masked). 48 characters
+/// are 36 bytes; the two fields take at most 18 + 11.
+pub const SECRET_TAIL_CHARS: usize = 48;
+
+/// Which of a device's codes a ticket is. Every kind has its own lifetime
+/// (`Tuning::ticket_ttl`, `Tuning::qr_ticket_ttl`) and its own share of the
+/// tickets that can be outstanding at once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TicketKind {
+    /// Shown as a QR code, which the app replaces every half minute.
+    Qr,
+    /// Passed on as text (copied and pasted, typed on a command line).
+    Text,
+}
 
 /// A decoded pairing ticket.
 #[derive(Clone, PartialEq, Eq)]
@@ -207,6 +225,46 @@ mod tests {
             BASE64URL_NOPAD.encode(&msg.encode_to_vec())
         );
         assert!(PairingTicket::decode(&s).is_err());
+    }
+
+    /// What the app relies on when it shows a text code with its end
+    /// masked: the secret lies within the last `SECRET_TAIL_CHARS`
+    /// characters, whatever else the ticket holds.
+    #[test]
+    fn the_secret_is_at_the_end_of_the_text() {
+        let mut bare = sample();
+        bare.relay_url = None;
+        bare.direct_addrs.clear();
+        let mut full = sample();
+        full.direct_addrs = (0..MAX_TICKET_ADDRS as u16)
+            .map(|i| format!("[2001:db8::{i:x}]:{}", 50000 + i).parse().unwrap())
+            .collect();
+        let mut late = sample();
+        late.expires_at_ms = u64::MAX;
+        for mut t in [bare, sample(), full, late] {
+            // A secret that cannot be mistaken for anything else in there.
+            t.secret = *b"\xF1\xE2\xD3\xC4\xB5\xA6\x97\x88\x79\x6A\x5B\x4C\x3D\x2E\x1F\x0A";
+            let text = t.encode();
+            let body = &text[TICKET_PREFIX.len()..];
+            assert!(body.len() > SECRET_TAIL_CHARS);
+            let bytes = BASE64URL_NOPAD.decode(body.as_bytes()).unwrap();
+            let at = bytes
+                .windows(SECRET_LEN)
+                .position(|w| w == t.secret)
+                .expect("the secret is in the ticket");
+            // Characters that hold no bit of the secret: whole groups of
+            // four (three bytes) before the byte it starts at.
+            let clean_chars = at / 3 * 4;
+            assert!(
+                body.len() - clean_chars <= SECRET_TAIL_CHARS,
+                "the secret starts {} characters before the end",
+                body.len() - clean_chars
+            );
+            // What is left when the tail is cut off is no ticket, and does
+            // not contain the secret.
+            let shown = &text[..text.len() - SECRET_TAIL_CHARS];
+            assert!(!PairingTicket::decode(shown).is_ok_and(|d| d.secret == t.secret));
+        }
     }
 
     #[test]

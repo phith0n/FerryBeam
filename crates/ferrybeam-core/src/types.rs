@@ -937,8 +937,19 @@ pub enum Event {
         /// New state.
         state: ConnState,
     },
-    /// A device presented a valid ticket and asks to join. Answer with
-    /// `respond_pairing`.
+    /// A pairing this device took part in is complete: `device` and this
+    /// device are in one circle now (whichever of the two moved, and
+    /// whichever of them showed the code). Sent once on each of the two
+    /// devices; other members of the circle only get `CircleChanged`.
+    Paired {
+        /// The other device.
+        device: DeviceId,
+        /// Its name.
+        name: String,
+    },
+    /// A device presented a valid text code and asks to join the group
+    /// this device is in (see `Node::pair` for when the user is asked).
+    /// Answer with `respond_pairing`.
     PairingRequest {
         /// Identifier to pass to `respond_pairing`.
         request_id: u64,

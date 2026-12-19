@@ -15,33 +15,12 @@ async fn pairing_and_text_sync_both_ways() {
     assert_eq!(a.member_count(), 1);
     let solo_circle = b.circle().unwrap().id;
 
-    let mut a_events = a.events();
-    let ticket = a.create_pairing_ticket().await.unwrap();
+    let ticket = a.create_pairing_ticket(TicketKind::Text).await.unwrap();
     assert!(ticket.starts_with("ferrybeam:pair:"));
-    // The host is asked before anything is shared.
-    let b_id = b.id();
-    let joined = async { b.join(&ticket).await };
-    let confirm = async {
-        let (request_id, device, name) = wait_event(&mut a_events, LONG, |ev| match ev {
-            Event::PairingRequest {
-                request_id,
-                device,
-                name,
-                ..
-            } => Some((*request_id, *device, name.clone())),
-            _ => None,
-        })
-        .await
-        .expect("host sees the join request");
-        assert_eq!(device, b_id);
-        assert_eq!(name, "beta");
-        assert_eq!(a.pending_pairing_requests().len(), 1);
-        // Not a member until confirmed.
-        assert_eq!(a.member_count(), 1);
-        a.respond_pairing(request_id, true).unwrap();
-    };
-    let (result, ()) = tokio::join!(joined, confirm);
-    result.expect("join succeeds");
+    // Two devices that are each on their own: nobody is asked. (When the
+    // user is asked: see `tests/pair_direction.rs`.)
+    b.pair(&ticket).await.expect("pairing succeeds");
+    assert!(a.pending_pairing_requests().is_empty());
 
     synced(&[&a, &b]).await;
     let circle_a = a.circle().unwrap();
@@ -120,62 +99,65 @@ async fn declined_expired_reused_and_malformed_tickets() {
     let relay = relay().await;
     let a = Peer::start("alpha", Opts::relay(&relay)).await;
     let b = Peer::start("beta", Opts::relay(&relay)).await;
+    // The host has a device already: it asks before a text code lets
+    // another one in.
+    let _a2 = grouped(&a).await;
 
     // Declined by the host's user.
-    let ticket = a.create_pairing_ticket().await.unwrap();
-    let declined = answering(&a.node, false, b.join(&ticket)).await;
+    let ticket = a.create_pairing_ticket(TicketKind::Text).await.unwrap();
+    let declined = answering(&a.node, false, b.pair(&ticket)).await;
     assert!(
         matches!(declined, Err(Error::PairingRejected)),
         "{declined:?}"
     );
-    assert_eq!(a.member_count(), 1);
+    assert_eq!(a.member_count(), 2);
     assert_eq!(b.member_count(), 1);
 
     // A ticket works once: the declined one is spent.
-    let reused = answering(&a.node, true, b.join(&ticket)).await;
+    let reused = answering(&a.node, true, b.pair(&ticket)).await;
     assert!(matches!(reused, Err(Error::TicketRefused)), "{reused:?}");
 
     // Garbage and own tickets never touch the network.
-    assert!(matches!(b.join("hello").await, Err(Error::InvalidTicket)));
+    assert!(matches!(b.pair("hello").await, Err(Error::InvalidTicket)));
     assert!(matches!(
-        b.join("ferrybeam:pair:AAAA").await,
+        b.pair("ferrybeam:pair:AAAA").await,
         Err(Error::InvalidTicket)
     ));
-    let own = b.create_pairing_ticket().await.unwrap();
-    assert!(matches!(b.join(&own).await, Err(Error::InvalidArgument(_))));
+    let own = b.create_pairing_ticket(TicketKind::Text).await.unwrap();
+    assert!(matches!(b.pair(&own).await, Err(Error::InvalidArgument(_))));
 
     // A forged secret is refused. Guesses aimed at a ticket (they share
     // its first bytes, i.e. come from somebody who saw part of it) void
     // that ticket after five; a device that keeps guessing is refused for
     // a while. (Review finding D.)
     let guesser = Peer::start("epsilon", Opts::relay(&relay)).await;
-    let good = a.create_pairing_ticket().await.unwrap();
+    let good = a.create_pairing_ticket(TicketKind::Text).await.unwrap();
     let mut aimed = ferrybeam_core::ticket::PairingTicket::decode(&good).unwrap();
     for byte in &mut aimed.secret[4..] {
         *byte ^= 0x5A;
     }
     let aimed = aimed.encode();
     for _ in 0..5 {
-        let r = guesser.join(&aimed).await;
+        let r = guesser.pair(&aimed).await;
         assert!(matches!(r, Err(Error::TicketRefused)), "{r:?}");
     }
-    let voided = answering(&a.node, true, b.join(&good)).await;
+    let voided = answering(&a.node, true, b.pair(&good)).await;
     assert!(matches!(voided, Err(Error::TicketRefused)), "{voided:?}");
-    assert_eq!(a.member_count(), 1);
+    assert_eq!(a.member_count(), 2);
     // Random guesses (a stranger without the ticket) void nothing.
-    let kept = a.create_pairing_ticket().await.unwrap();
+    let kept = a.create_pairing_ticket(TicketKind::Text).await.unwrap();
     let mut random = ferrybeam_core::ticket::PairingTicket::decode(&kept).unwrap();
     random.secret = [0xEE; 16];
     let random = random.encode();
     for _ in 0..5 {
-        let r = guesser.join(&random).await;
+        let r = guesser.pair(&random).await;
         assert!(matches!(r, Err(Error::TicketRefused)), "{r:?}");
     }
     // The guesser is now refused even with a real ticket.
-    let real = a.create_pairing_ticket().await.unwrap();
-    let blocked = answering(&a.node, true, guesser.join(&real)).await;
+    let real = a.create_pairing_ticket(TicketKind::Text).await.unwrap();
+    let blocked = answering(&a.node, true, guesser.pair(&real)).await;
     assert!(matches!(blocked, Err(Error::TicketRefused)), "{blocked:?}");
-    assert_eq!(a.member_count(), 1);
+    assert_eq!(a.member_count(), 2);
 
     // Nobody answers: the request times out on both sides.
     let c = Peer::start(
@@ -186,12 +168,14 @@ async fn declined_expired_reused_and_malformed_tickets() {
         },
     )
     .await;
-    let ticket = c.create_pairing_ticket().await.unwrap();
-    let ignored = b.join(&ticket).await;
+    let _c2 = grouped(&c).await;
+    let ticket = c.create_pairing_ticket(TicketKind::Text).await.unwrap();
+    let ignored = b.pair(&ticket).await;
     assert!(matches!(ignored, Err(Error::PairingTimeout)), "{ignored:?}");
     assert!(c.pending_pairing_requests().is_empty());
 
-    // Expired tickets are rejected before dialing.
+    // Expired tickets are refused (by the device that made them: the
+    // clocks of two devices may differ by more than a ticket lives).
     let d = Peer::start(
         "delta",
         Opts {
@@ -200,17 +184,17 @@ async fn declined_expired_reused_and_malformed_tickets() {
         },
     )
     .await;
-    let expired = d.create_pairing_ticket().await.unwrap();
-    assert!(matches!(b.join(&expired).await, Err(Error::TicketExpired)));
+    let expired = d.create_pairing_ticket(TicketKind::Text).await.unwrap();
+    assert!(matches!(b.pair(&expired).await, Err(Error::TicketExpired)));
 
     // After all that, a normal pairing still works, with the ticket the
     // random guesses were made against.
-    answering(&a.node, true, b.join(&kept)).await.unwrap();
+    answering(&a.node, true, b.pair(&kept)).await.unwrap();
     synced(&[&a, &b]).await;
-    assert_eq!(a.member_count(), 2);
-    // A device that already shares a circle must leave it first.
-    let other = c.create_pairing_ticket().await.unwrap();
-    assert!(matches!(b.join(&other).await, Err(Error::AlreadyInCircle)));
+    assert_eq!(a.member_count(), 3);
+    // Two devices that each have a group already cannot be paired.
+    let other = c.create_pairing_ticket(TicketKind::Text).await.unwrap();
+    assert!(matches!(b.pair(&other).await, Err(Error::BothInCircles)));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -377,7 +361,7 @@ async fn offline_policy_needs_no_server_at_all() {
     let a = Peer::start("alpha", Opts::offline()).await;
     let b = Peer::start("beta", Opts::offline()).await;
     assert_eq!(a.settings().relay_policy, RelayPolicy::Offline);
-    let ticket = a.create_pairing_ticket().await.unwrap();
+    let ticket = a.create_pairing_ticket(TicketKind::Text).await.unwrap();
     let decoded = ferrybeam_core::ticket::PairingTicket::decode(&ticket).unwrap();
     assert!(decoded.relay_url.is_none());
     assert!(!decoded.direct_addrs.is_empty());

@@ -11,7 +11,7 @@ use prost::Message;
 use crate::error::{Error, Result};
 
 /// ALPN of the pairing protocol.
-pub const ALPN_PAIR: &[u8] = b"ferrybeam/pair/3";
+pub const ALPN_PAIR: &[u8] = b"ferrybeam/pair/4";
 /// ALPN of the sync protocol.
 pub const ALPN_SYNC: &[u8] = b"ferrybeam/sync/3";
 /// ALPN of the file transfer protocol.

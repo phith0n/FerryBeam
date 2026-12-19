@@ -6,7 +6,7 @@ mod common;
 use std::{sync::Arc, time::Duration};
 
 use common::{config, Opts};
-use ferrybeam_core::{ConnState, Error, Node};
+use ferrybeam_core::{ConnState, Error, Node, TicketKind};
 
 fn wait_for(what: &str, mut cond: impl FnMut() -> bool) {
     let deadline = std::time::Instant::now() + Duration::from_secs(30);
@@ -35,24 +35,14 @@ fn shared_instance_is_idempotent_and_usable_without_a_runtime() {
     let clash = a.block_on(Node::start(config(dir_a.path(), "x", &Opts::offline())));
     assert!(matches!(clash, Err(Error::DataDirLocked)));
 
-    // Pairing driven from two plain threads. The host does not listen to
-    // events at all: it polls the pending requests, as a UI that starts late
-    // would.
-    // From a plain thread, the way the app's bridge calls it.
-    let ticket = a.block_on(a.create_pairing_ticket()).unwrap();
+    // Pairing driven from two plain threads, the way the app's bridge
+    // calls it. (Two devices that are each on their own: nobody is asked.)
+    let ticket = a.block_on(a.create_pairing_ticket(TicketKind::Qr)).unwrap();
     let joiner = {
         let b = b.clone();
-        std::thread::spawn(move || b.block_on(b.join(&ticket)))
+        std::thread::spawn(move || b.block_on(b.pair(&ticket)))
     };
-    wait_for("a pending pairing request", || {
-        !a.pending_pairing_requests().is_empty()
-    });
-    let pending = a.pending_pairing_requests();
-    assert_eq!(pending.len(), 1);
-    assert_eq!(pending[0].name, "beta");
-    assert_eq!(pending[0].device, b.device().unwrap().id);
-    a.respond_pairing(pending[0].request_id, true).unwrap();
-    joiner.join().unwrap().expect("join succeeds");
+    joiner.join().unwrap().expect("pairing succeeds");
     assert!(a.pending_pairing_requests().is_empty());
 
     // Synchronous calls from threads without a runtime start background
