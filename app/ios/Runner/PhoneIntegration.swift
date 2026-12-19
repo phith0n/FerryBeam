@@ -19,6 +19,8 @@ import UserNotifications
 /// * `setFilesRoot`, `previewFile`, `openWith`, `saveToPhone`:
 ///   received files (`ReceivedFiles.swift`).
 /// * `copyImage`: a picture (PNG bytes) onto the general pasteboard.
+/// * `takeInitialShare` / `onShare`: what was shared to FerryBeam from
+///   another app through the share extension (`SharedItems.swift`).
 /// * `launchArgs`: the process arguments, only in the `dev` flavor (test
 ///   hooks); compiled out of the real app.
 final class PhoneIntegration: NSObject, FlutterPlugin {
@@ -26,6 +28,7 @@ final class PhoneIntegration: NSObject, FlutterPlugin {
   private let picker = FilePicker()
   private let files = ReceivedFiles()
   private let background = BackgroundTime()
+  private let shared = SharedItems()
   private var notificationsAuthorized: Bool?
 
   private init(registrar: FlutterPluginRegistrar) {
@@ -61,6 +64,10 @@ final class PhoneIntegration: NSObject, FlutterPlugin {
         NotificationTaps.shared.listen { [weak self] target in
           self?.channel?.invokeMethod("notificationTapped", arguments: ["target": target])
         })
+    case "takeInitialShare":
+      shared.listen(
+        { [weak self] share in self?.channel?.invokeMethod("onShare", arguments: share) },
+        result: result)
     case "launchArgs":
       #if FB_DEV_FLAVOR
         // `xcrun devicectl device process launch ... app.ferrybeam.dev -- ARGS`

@@ -1,0 +1,14 @@
+/* 分享 → FerryBeam：正在复制分享来的内容。 */
+"share.preparing" = "正在准备…";
+"share.cancel" = "取消";
+
+/* 没能从分享菜单直接打开 FerryBeam：内容留在 FerryBeam 里等着发。 */
+"share.ready.title" = "已准备好";
+"share.ready.body" = "打开 FerryBeam 就能发送。";
+
+/* 分享来的内容一项都没能取到。 */
+"share.failed.title" = "没能准备好";
+"share.failed.body" = "请再试一次。";
+"share.failed.space" = "存储空间不够。";
+
+"share.ok" = "好";

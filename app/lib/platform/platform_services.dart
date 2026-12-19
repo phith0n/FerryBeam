@@ -2,8 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 
-/// Text and files handed to the app from outside: the Android share sheet,
-/// or the clipboard.
+/// Text and files handed to the app from outside: the share sheet (Android,
+/// and the iOS share extension), or the clipboard.
 class SharedPayload {
   const SharedPayload({this.text, this.paths = const []});
 
@@ -124,7 +124,8 @@ abstract class PlatformServices {
 
   Future<void> init();
 
-  /// Shares that arrive while the app runs (Android share sheet).
+  /// Shares that arrive while the app runs (Android share sheet, iOS share
+  /// extension).
   Stream<SharedPayload> get shares;
 
   /// The share that launched the app, if any. Returns it once.
