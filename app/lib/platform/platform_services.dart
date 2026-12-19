@@ -79,6 +79,11 @@ enum OpenResult {
 
   /// Refused or failed (outside FerryBeam's storage, gone, system error).
   failed,
+
+  /// Windows: opening it would run something (the system's dangerous-type
+  /// check or FerryBeam's list, `windows/runner/file_safety.cpp`). Not
+  /// opened; the UI explains and offers "Show in folder".
+  dangerous,
 }
 
 /// Where a phone saved a file.
@@ -159,7 +164,10 @@ abstract class PlatformServices {
 
   /// Computers: copies [source] to [destination], keeping extended
   /// attributes (on macOS the quarantine mark the core put on a received
-  /// file), replacing what the user agreed to replace in the dialog.
+  /// file; on Windows the copy is marked "from the Internet",
+  /// `Zone.Identifier`), replacing what the user agreed to replace in the
+  /// dialog. A destination that cannot hold the mark (FAT32 / exFAT on
+  /// Windows) still counts as saved; that is only logged.
   Future<void> copyOut(String source, String destination);
 
   /// Files can be dragged out of the window to the desktop or a folder.
@@ -265,8 +273,11 @@ class NoopPlatformServices implements PlatformServices {
   @override
   bool get appInForeground => foreground;
 
+  /// Paths passed to [reveal].
+  final List<String> revealed = [];
+
   @override
-  Future<void> reveal(String path) async {}
+  Future<void> reveal(String path) async => revealed.add(path);
 
   /// Set by [dropTarget]; tests call it to simulate a drop.
   ValueChanged<List<String>>? simulateDrop;
@@ -287,6 +298,7 @@ class NoopPlatformServices implements PlatformServices {
   final List<String> savedToPhone = [];
   final List<(String, String)> copiedOut = [];
   OpenResult previewResult = OpenResult.opened;
+  OpenResult openWithResult = OpenResult.opened;
   PhoneSave phoneSaveResult = const PhoneSave(SavedTo.files);
   String? saveLocation;
   bool dragOutResult = false;
@@ -303,7 +315,7 @@ class NoopPlatformServices implements PlatformServices {
   @override
   Future<OpenResult> openWith(LocalFile file) async {
     openedWith.add(file.path);
-    return OpenResult.opened;
+    return openWithResult;
   }
 
   @override

@@ -322,7 +322,7 @@ abstract class L10n {
   /// No description provided for @resetAsNewDevice.
   ///
   /// In en, this message translates to:
-  /// **'Clear this Mac’s data and start over as a new device'**
+  /// **'Clear this computer’s data and start over as a new device'**
   String get resetAsNewDevice;
 
   /// No description provided for @resetAsNewDevicePhone.
@@ -1684,13 +1684,13 @@ abstract class L10n {
   /// No description provided for @fileProgramTitle.
   ///
   /// In en, this message translates to:
-  /// **'This file is a program'**
+  /// **'This file may be a program'**
   String get fileProgramTitle;
 
   /// No description provided for @fileProgramBody.
   ///
   /// In en, this message translates to:
-  /// **'To keep your computer safe, FerryBeam doesn\'t open programs directly. If you trust where it came from, save it first and open it from there.'**
+  /// **'Opening it would run something on your computer, so FerryBeam won\'t open it for you. If you\'re sure it\'s safe, find it in its folder and open it yourself. Windows may check it with you once more.'**
   String get fileProgramBody;
 
   /// No description provided for @fileSavedDone.

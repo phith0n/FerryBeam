@@ -151,6 +151,16 @@ class LaunchOptions {
         sendDelay: int.tryParse(value('send-delay') ?? '') ?? 0,
         sendRounds: int.tryParse(value('send-rounds') ?? '') ?? 1,
         sendInterval: int.tryParse(value('send-interval') ?? '') ?? 0,
+        saveReceivedTo: nonEmpty(value('save-received-to')),
+        openReceived: values('open-received'),
+        dialogChoices: {
+          for (final v in values('dialog-choice'))
+            if (v.lastIndexOf('=') > 0)
+              v.substring(0, v.lastIndexOf('=')): v.substring(
+                v.lastIndexOf('=') + 1,
+              ),
+        },
+        resetAfterDownloads: int.tryParse(value('reset-after-downloads') ?? ''),
       ),
     );
   }
@@ -176,7 +186,34 @@ class TestHooksOptions {
     this.sendDelay = 0,
     this.sendRounds = 1,
     this.sendInterval = 0,
+    this.saveReceivedTo,
+    this.openReceived = const [],
+    this.dialogChoices = const {},
+    this.resetAfterDownloads,
   });
+
+  /// `--save-received-to=DIR`: every finished download is saved the way
+  /// "Save as..." does (`FileActions.save`: native copy, "from the Internet"
+  /// mark, recorded as exported), with DIR\<name> standing in for the
+  /// place the user would pick in the dialog.
+  final String? saveReceivedTo;
+
+  /// `--open-received=NAME` (repeatable): when NAME has finished
+  /// downloading, open it the way a tap does (`FileActions.open`).
+  final List<String> openReceived;
+
+  /// `--dialog-choice=NAME=reveal|save|cancel|free|keep` (repeatable): how
+  /// to answer a dialog the two steps above leave open for the file NAME
+  /// (the program warning, "no app for this file", or "delete FerryBeam's
+  /// copy?" after saving a big file), after its screenshot. Without one
+  /// the dialog stays open.
+  final Map<String, String> dialogChoices;
+
+  /// `--reset-after-downloads=N`: after N finished downloads (and the steps
+  /// above; 0: right after start), start over as a new device the way the recovery screen does
+  /// (`AppController.resetDataAndRestart`) and log what is left of the
+  /// received files.
+  final int? resetAfterDownloads;
 
   /// Seconds to stay idle after a member connects before the first
   /// `--send-file` round; further rounds wait [sendInterval] seconds each.
@@ -242,5 +279,8 @@ class TestHooksOptions {
       autostart != null ||
       policy != null ||
       logTimeline ||
-      removePeerAfter != null;
+      removePeerAfter != null ||
+      saveReceivedTo != null ||
+      openReceived.isNotEmpty ||
+      resetAfterDownloads != null;
 }

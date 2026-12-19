@@ -180,7 +180,7 @@ class L10nEn extends L10n {
 
   @override
   String get resetAsNewDevice =>
-      'Clear this Mac’s data and start over as a new device';
+      'Clear this computer’s data and start over as a new device';
 
   @override
   String get resetAsNewDevicePhone =>
@@ -1006,11 +1006,11 @@ class L10nEn extends L10n {
       'This device has no app that shows this kind of file. You can try another app, or save the file.';
 
   @override
-  String get fileProgramTitle => 'This file is a program';
+  String get fileProgramTitle => 'This file may be a program';
 
   @override
   String get fileProgramBody =>
-      'To keep your computer safe, FerryBeam doesn\'t open programs directly. If you trust where it came from, save it first and open it from there.';
+      'Opening it would run something on your computer, so FerryBeam won\'t open it for you. If you\'re sure it\'s safe, find it in its folder and open it yourself. Windows may check it with you once more.';
 
   @override
   String get fileSavedDone => 'Saved';

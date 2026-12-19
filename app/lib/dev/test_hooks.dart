@@ -8,7 +8,10 @@ import '../backend/backend.dart';
 import '../backend/rust_backend.dart';
 import '../launch_options.dart';
 import '../platform/platform_services.dart';
+import '../platform/real_platform_services.dart';
 import '../state/app_controller.dart';
+import '../ui/files/file_actions.dart';
+import '../ui/files/file_kind.dart';
 import 'test_file.dart';
 
 /// Unattended steps for end-to-end runs, switched on by launch options
@@ -38,6 +41,10 @@ class TestHooks {
   final _logged = <ItemId>{};
   IOSink? _logSink;
 
+  /// File steps after downloads (save, open, reset) run one at a time.
+  Future<void> _fileSteps = Future<void>.value();
+  int _downloadsDone = 0;
+
   void log(String line) {
     final stamped = '${DateTime.now().toIso8601String()} FB_TEST $line';
     debugPrint(stamped);
@@ -59,6 +66,11 @@ class TestHooks {
       final file = File(options.log!);
       await file.parent.create(recursive: true);
       _logSink = file.openWrite(mode: FileMode.append);
+    }
+    final saveDir = options.saveReceivedTo;
+    if (saveDir != null && platform is RealPlatformServices) {
+      await Directory(saveDir).create(recursive: true);
+      (platform as RealPlatformServices).testSaveDir = saveDir;
     }
     final self = controller.self;
     log(
@@ -145,6 +157,9 @@ class TestHooks {
       });
     }
     controller.backend.events().listen(_onEvent);
+    if (options.resetAfterDownloads == 0) {
+      _fileSteps = _fileSteps.then((_) => _reset());
+    }
 
     final policy = switch (options.policy) {
       'default' => RelayPolicy.standard,
@@ -353,5 +368,124 @@ class TestHooks {
       'via=${_via[id]?.name} saved=$path',
     );
     await _shot('downloaded');
+    _fileSteps = _fileSteps.then((_) => _afterDownload(id));
+  }
+
+  /// `--save-received-to`, `--open-received`, `--reset-after-downloads`:
+  /// the same calls a tap on the file card or its "Save as..." button makes.
+  Future<void> _afterDownload(ItemId id) async {
+    try {
+      FileItem? current() {
+        for (final item in controller.items) {
+          if (item is FileItem && item.id == id) return item;
+        }
+        return null;
+      }
+
+      final item = current();
+      final context = appNavigatorKey.currentState?.overlay?.context;
+      if (item != null && context != null && context.mounted) {
+        final saveDir = options.saveReceivedTo;
+        if (saveDir != null && item.localPath != null) {
+          await _settle(
+            FileActions.save(context, item),
+            'save ${item.name}',
+            item.name,
+          );
+          final copy = File(
+            '$saveDir${Platform.pathSeparator}${fileNameOf(item.localPath!)}',
+          );
+          log(
+            'saved ${item.name}: copy '
+            '${copy.existsSync() ? 'at ${copy.path}' : 'missing'}; '
+            'exported=${current()?.exportedAt != null} '
+            'kept=${current()?.localPath != null}',
+          );
+        }
+        if (options.openReceived.contains(item.name) && context.mounted) {
+          await _settle(
+            FileActions.open(context, item),
+            'open ${item.name}',
+            item.name,
+          );
+        }
+      }
+      _downloadsDone++;
+      if (options.resetAfterDownloads == _downloadsDone) await _reset();
+    } catch (e) {
+      log('file step failed: $e');
+    }
+  }
+
+  /// Runs [action]; if it is still waiting after a moment (a dialog is up),
+  /// takes a screenshot and answers with `--dialog-choice` for [name].
+  Future<void> _settle(Future<void> action, String what, String name) async {
+    final done = Completer<void>();
+    unawaited(
+      action.then(
+        (_) => done.complete(),
+        onError: (Object e) {
+          log('$what: failed: $e');
+          done.complete();
+        },
+      ),
+    );
+    // Until it finishes or a dialog is up (copying a big file takes a
+    // while before "delete FerryBeam's copy?" appears).
+    final navigator = appNavigatorKey.currentState;
+    bool dialogUp() => navigator?.canPop() ?? false;
+    for (var i = 0; i < 80 && !done.isCompleted && !dialogUp(); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+    }
+    // Let the dialog's entrance animation finish before the screenshot.
+    await Future<void>.delayed(const Duration(milliseconds: 700));
+    final slug = what.replaceAll(RegExp(r'[^A-Za-z0-9.-]+'), '-');
+    if (done.isCompleted) {
+      log('$what: finished without a dialog');
+      await _shot(slug);
+      return;
+    }
+    final dialog = dialogUp();
+    log('$what: waiting, dialog open=$dialog');
+    await _shot(slug);
+    final choice = options.dialogChoices[name];
+    if (dialog && choice != null) {
+      navigator!.pop(switch (choice) {
+        'free' => true,
+        'keep' => false,
+        'cancel' => null,
+        _ => choice,
+      });
+      log('$what: answered $choice');
+    }
+    await done.future.timeout(
+      const Duration(seconds: 30),
+      onTimeout: () => log('$what: still waiting after 30 s'),
+    );
+    log('$what: finished');
+    await Future<void>.delayed(const Duration(milliseconds: 800));
+    await _shot('$slug-after');
+  }
+
+  /// Starts over as a new device (what the recovery screen's button does)
+  /// and reports what is left of the received files.
+  Future<void> _reset() async {
+    final root = controller.backend.filesRoot;
+    int received() {
+      if (root == null) return -1;
+      final dir = Directory('$root${Platform.pathSeparator}received');
+      if (!dir.existsSync()) return 0;
+      return dir.listSync(recursive: true).whereType<File>().length;
+    }
+
+    log('reset as a new device: ${received()} received file(s) before');
+    try {
+      await controller.resetDataAndRestart();
+      log('reset done: ${received()} received file(s) after');
+    } catch (e) {
+      log('reset failed: $e; ${received()} received file(s) left');
+    }
+    await Future<void>.delayed(const Duration(seconds: 2));
+    await _shot('after-reset');
   }
 }

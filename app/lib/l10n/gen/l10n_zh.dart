@@ -898,11 +898,11 @@ class L10nZh extends L10n {
   String get fileNoAppBody => '这台设备上没有能显示这种文件的应用。可以试试用其他应用打开，或者把文件保存下来。';
 
   @override
-  String get fileProgramTitle => '这是一个程序文件';
+  String get fileProgramTitle => '这个文件可能是一个程序';
 
   @override
   String get fileProgramBody =>
-      '为了电脑的安全，FerryBeam 不会直接打开程序。如果你确定它来源可靠，请先保存，再从保存的位置打开。';
+      '打开它会在电脑上运行程序，所以 FerryBeam 不会替你打开。如果你确定它没问题，可以在文件夹里找到它，自己双击打开，Windows 可能还会再提醒你一次。';
 
   @override
   String get fileSavedDone => '已保存';

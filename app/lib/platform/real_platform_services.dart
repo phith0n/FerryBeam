@@ -239,6 +239,7 @@ class RealPlatformServices implements PlatformServices {
     // A cancelled app picker is not a failure worth a message.
     'opened' || 'cancelled' => OpenResult.opened,
     'noApp' => OpenResult.noApp,
+    'dangerous' => OpenResult.dangerous,
     _ => OpenResult.failed,
   };
 
@@ -292,9 +293,18 @@ class RealPlatformServices implements PlatformServices {
     });
   }
 
+  /// Test hooks only (`--save-received-to=DIR`): "Save as" answers
+  /// `DIR\<suggested name>` instead of showing the dialog. Ignored in
+  /// builds without test hooks.
+  String? testSaveDir;
+
   @override
   Future<String?> pickSaveLocation(String suggestedName) async {
     if (!_desktopOs) return null;
+    final testDir = testSaveDir;
+    if (kTestHooks && testDir != null) {
+      return '$testDir${Platform.pathSeparator}$suggestedName';
+    }
     final downloads = await _desktop.invokeMethod<String>('downloadsDirectory');
     final location = await getSaveLocation(
       suggestedName: suggestedName,
@@ -306,14 +316,21 @@ class RealPlatformServices implements PlatformServices {
   /// Native on both computers: on macOS `FileManager.copyItem` keeps the
   /// quarantine mark unchanged (measured; `copyfile(COPYFILE_ALL)` rewrites
   /// it), and the copy is checked and re-marked if it went missing; on
-  /// Windows `CopyFileW` keeps alternate data streams.
+  /// Windows the copy gets a `Zone.Identifier` stream (`ZoneId=3`) and the
+  /// native side answers "marked" or why it could not be written.
   @override
   Future<void> copyOut(String source, String destination) async {
     if (!_desktopOs) throw UnsupportedError('copyOut is for computers');
-    await _desktop.invokeMethod<void>('copyOut', {
+    final mark = await _desktop.invokeMethod<Object?>('copyOut', {
       'source': source,
       'destination': destination,
     });
+    if (Platform.isWindows && mark != 'marked') {
+      debugPrint(
+        'FerryBeam: saved copy has no "from the Internet" mark ($mark): '
+        '$destination',
+      );
+    }
   }
 
   @override

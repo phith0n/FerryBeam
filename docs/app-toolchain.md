@@ -382,3 +382,17 @@ Flutter 3.50 的 iOS 模板用 UIScene（`SceneDelegate`）和"隐式引擎"（`
 | 56 | 覆盖安装后应用的数据容器路径变了（`…/Application/5D296BC6-…` → `…/7B010042-…`），数据原样保留 | iOS 的设计 | 不能在数据库里存容器内的绝对路径；见 `docs/ios.md`"应用更新后数据容器路径会变" |
 | 57 | `devicectl device process launch --terminate-existing` 在要结束别人留下的实例时卡住（60 秒超时），不带这个参数立即成功；之后应用进程在，但 Mac 来配对时连不上它 | 前者原因没查；后者怀疑应用被挂在后台（手机停在锁屏界面，背光仍亮） | 先用 `info processes` 找到 PID，`process terminate --pid … --kill`，再不带 `--terminate-existing` 启动；测试时保证手机已解锁、应用在前台 |
 | 55 | 第一次启动刚装好的正式包 `app.ferrybeam`（带测试参数）时 `devicectl device process launch` 超过 5 分钟不返回，手机上没有进程、容器里没建任何目录；10 分钟后不带参数重试立即成功，随后带参数启动也正常 | 没查清。不是参数导致（之后带同样参数启动正常）；当时设备显示已解锁（`lockState`：`unlockedSinceBoot: true`）。老板反馈应用是在重试那次才真正在手机上打开，并弹出了"本地网络"框 | 所有 `devicectl` 调用都带超时（放后台，固定秒数后 kill，再查 `info processes`），超时后重试一次；仍不行再找人看手机屏幕 |
+
+## 10. Windows：回到 Windows 开发机验证内部存储（2026-11-16，分支 `windows-verify`）
+
+| # | 现象 | 原因 | 解决 |
+|---|---|---|---|
+| 58 | 在独立工作树里 `flutter pub get` 报 `Building with plugins requires symlink support` | 新工作树没有插件目录联接 | 先 `pub get` 一次（会失败但生成 `.flutter-plugins-dependencies`），再 `tool\link_windows_plugins.ps1`，再 `pub get` |
+| 59 | `outbox_test` 和 `app_controller_test` 的 outbox 清理在 Windows 上失败 | `Directory.list` 在 Windows 上用 `\` 拼子路径，和用 `/` 拼的 `<root>/<名字>` 比较永远不等 | 按文件夹名比较（`lib/state/outbox.dart`） |
+| 60 | 核心库 `storage::handed_over_files_are_kept_until_every_member_has_them` 在 Windows 上两次都失败（`NotFound("file item …")`） | 测试在条目同步到 B 之前就让 B 下载 | 先 `wait_file(.., Remote)` 再下载（只改测试） |
+| 61 | 点开没有关联程序的文件，界面卡住约 25 秒，然后什么也没发生 | Windows 11 上 `ShellExecuteEx` 即使带 `SEE_MASK_FLAG_NO_UI` 也**成功返回**并启动 `OpenWith.exe`（"你要如何打开这个文件"），而不是报 `ERROR_NO_ASSOCIATION`；加上 `SEE_MASK_NOASYNC` 和所属窗口后会挂住 UI 线程 | 先 `AssocQueryString(ASSOCF_INIT_IGNOREUNKNOWN, ASSOCSTR_PROGID)` 判断有没有默认程序（经典程序和商店应用都有 ProgID；`ASSOCSTR_COMMAND` 对商店应用会失败，不能用） |
+| 62 | 给文件写 `Zone.Identifier` 后文件的修改时间变了 | NTFS 写任何数据流都更新文件的修改时间（实测） | 核心库在记录修改时间之前写；应用层不给内部文件补写（否则核心库认为本机这份被改过） |
+| 63 | `AssocIsDangerous` 对 `.msix .appx .jar .py .rdp .themepack .diagcab .xll` 等返回 FALSE | 系统内置清单较旧 | 系统接口加自己的名单（`windows/runner/file_safety.cpp`） |
+| 64 | `vcvars64.bat` 输出 `'vswhere.exe' is not recognized` | 它内部按 PATH 找 vswhere | 无害，`2>nul` 屏蔽；脚本自己用 `%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe` 定位 |
+| 65 | PowerShell 里 `Wait-Until { $part = …; … }` 之后 `$part` 是空的 | 脚本块在被调用的函数作用域里执行，赋值不会带出来 | 等待结束后重新取一次（`e2e_windows.ps1`） |
+| 66 | PowerShell 命令里写含 `’`（U+2019）的字符串时报解析错误 | Windows PowerShell 5.1 把 `’` 当作单引号 | 改含弯引号的文件用编辑工具，不在命令行里拼 |

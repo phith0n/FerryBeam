@@ -316,7 +316,7 @@ pub(crate) fn export(inner: &Inner, items: &[ItemId], dest_dir: &Path) -> Result
 /// Copies `source` to a free name `dir/name` (numbered when taken). The
 /// name is claimed with `create_new`, so nothing is ever replaced; a
 /// failed copy removes its incomplete target. Received files get the
-/// macOS quarantine mark (a no-op elsewhere).
+/// macOS quarantine mark or the Windows Zone.Identifier (a no-op elsewhere).
 fn copy_new(source: &Path, dir: &Path, name: &str, received: bool) -> Result<PathBuf> {
     for index in 0..10_000u32 {
         let candidate = dir.join(sanitize::numbered_name(name, index));

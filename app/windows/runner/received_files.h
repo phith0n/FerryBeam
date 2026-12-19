@@ -14,14 +14,18 @@
 // on the `app.ferrybeam/desktop` channel:
 //
 //  * previewFile: the default program (ShellExecuteEx); "noApp" when there
-//    is none. Programs and shortcuts (exe, bat, lnk, ...) are never started
-//    this way: the UI asks the user to save them first, and this side
-//    refuses them as well.
+//    is none. Files that would run something (exe, bat, lnk, ...; see
+//    file_safety::IsDangerous) are never started from here: both
+//    previewFile and openWith answer "dangerous" and the UI explains and
+//    offers "Show in folder".
 //  * openWith: the system "Open with" dialog.
 //  * downloadsDirectory: the Downloads known folder (start of "Save as").
-//  * copyOut: copy to the place picked in "Save as" (CopyFileW keeps
-//    alternate data streams), off the UI thread.
-//  * dragOut: drag the file out of the window (shell data object, copy only).
+//  * copyOut: copy to the place picked in "Save as", off the UI thread; the
+//    copy gets the "from the Internet" mark (Zone.Identifier, ZoneId=3).
+//    Answers "marked", or "unmarked: error N" when the destination cannot
+//    hold the mark (FAT32 / exFAT); the copy is kept either way.
+//  * dragOut: drag the file out of the window (shell data object, copy
+//    only). The shell's copy keeps the mark the core put on the file.
 //
 // Every path must be a finished regular file inside `<data dir>\files`
 // (setFilesRoot, first call wins), never a partial download (.fbpart).

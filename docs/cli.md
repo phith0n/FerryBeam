@@ -81,7 +81,7 @@ cargo build --release -p ferrybeam-cli      # → target/release/ferrybeam(.exe)
 | `timeline [--limit N] [--before ID]` | 时间线，新的在前；人类输出按时间正序显示。 |
 | `item <ID>` | 单个条目。 |
 | `download <ID> [--no-wait] [--allow-relay] [--timeout S] [--to DIR]` | 下载并等到完成（显示进度）。收到的文件存在数据目录的 `files/received/` 下（见下）；`--to DIR`：完成后再复制一份到 `DIR`（等于接着 `export`，不能与 `--no-wait` 同用）。需要确认走中转时：`--allow-relay` 自动同意；否则常驻模式提示你另开终端 `confirm-relay`，临时模式以退出码 6 结束。 |
-| `export <ID…> --to DIR` | 把本机持有的文件复制到 `DIR`：文件夹条目按 `rel_path` 重建目录，已有文件不覆盖（重名加序号）；macOS 上收到的文件的副本带隔离标记。FerryBeam 里的那份保留。 |
+| `export <ID…> --to DIR` | 把本机持有的文件复制到 `DIR`：文件夹条目按 `rel_path` 重建目录，已有文件不覆盖（重名加序号）；macOS 上收到的文件的副本带隔离标记，Windows 上带 `Zone.Identifier`（ZoneId=3）。FerryBeam 里的那份保留。 |
 | `storage` | FerryBeam 占用的空间：收到的文件、保管的待发送文件、其中导出过的、下载中的临时文件、整个数据目录、磁盘剩余；超过 5 GB 或磁盘剩余不足 10% 时提醒。 |
 | `cleanup (--older-than-days N \| --exported \| --all) [--dry-run]` | 删除 FerryBeam 保管的文件，时间线条目保留（收到的可以再下载）。`--older-than-days` 与 `--exported` 可同时给（同时满足才删）；不给条件时必须写 `--all`。正在传输的、本机发出且还有成员没取走的不删（规则见 `design.md` 14.7）。`--dry-run` 只统计。 |
 | `delete-local <ID…>` | 删除这些条目在 FerryBeam 里保管的文件（条目保留）；不受"还有成员没取走"的保护，正在传输的跳过。 |

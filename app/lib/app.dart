@@ -36,6 +36,10 @@ class FerryBeamApp extends StatefulWidget {
   State<FerryBeamApp> createState() => _FerryBeamAppState();
 }
 
+/// The app's navigator. Test hooks (`dev/test_hooks.dart`) use its context
+/// to run the same file actions a tap runs.
+final appNavigatorKey = GlobalKey<NavigatorState>();
+
 /// Wraps the whole app; [captureApp] renders it to a PNG.
 final _boundary = GlobalKey();
 
@@ -73,6 +77,7 @@ class _FerryBeamAppState extends State<FerryBeamApp> {
     return RepaintBoundary(
       key: _boundary,
       child: MaterialApp(
+        navigatorKey: appNavigatorKey,
         title: 'FerryBeam',
         debugShowCheckedModeBanner: false,
         theme: buildTheme(Brightness.light),

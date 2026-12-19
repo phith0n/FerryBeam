@@ -1,5 +1,7 @@
 #include "received_files.h"
 
+#include "file_safety.h"
+
 #include <shellapi.h>
 #include <shlguid.h>
 #include <shlobj.h>
@@ -48,28 +50,12 @@ const std::string* StringArg(const EncodableMap* args, const char* key) {
   return std::get_if<std::string>(&it->second);
 }
 
-// Kinds of file Windows would run rather than show (the same list as
-// isProgramFile in lib/ui/files/file_kind.dart).
-bool IsProgram(const std::filesystem::path& file) {
-  static const wchar_t* kPrograms[] = {
-      L".exe", L".msi", L".msix", L".msixbundle", L".appx", L".appxbundle",
-      L".bat", L".cmd", L".com", L".scr", L".pif", L".cpl", L".msc", L".ps1",
-      L".psm1", L".vbs", L".vbe", L".js", L".jse", L".wsf", L".wsh", L".hta",
-      L".lnk", L".url", L".reg", L".inf", L".jar", L".appref-ms",
-      L".application", L".gadget", L".scf", L".settingcontent-ms",
-      L".library-ms", L".search-ms", L".chm", L".diagcab", L".xll", L".iso",
-      L".img", L".vhd", L".vhdx"};
-  const std::wstring ext = Lower(file.extension().wstring());
-  for (const wchar_t* program : kPrograms) {
-    if (ext == program) return true;
-  }
-  return false;
-}
-
 // A background copy's outcome, handed to the UI thread through kCopyDone.
 struct CopyDone {
   std::unique_ptr<flutter::MethodResult<EncodableValue>> result;
   DWORD error = ERROR_SUCCESS;
+  // Writing the "from the Internet" mark on the copy (ERROR_SUCCESS: done).
+  DWORD mark_error = ERROR_SUCCESS;
 };
 
 }  // namespace
@@ -121,8 +107,12 @@ bool ReceivedFiles::HandleMethodCall(
   } else if (method == "previewFile" || method == "openWith") {
     const std::string* path = StringArg(args, "path");
     auto file = path ? Checked(*path) : std::nullopt;
-    if (!file || IsProgram(*file)) {
+    if (!file) {
       result->Success(EncodableValue("failed"));
+    } else if (file_safety::IsDangerous(file->wstring())) {
+      // Never started from here, whatever the UI decided: the UI explains
+      // and offers to show the file in its folder instead.
+      result->Success(EncodableValue("dangerous"));
     } else if (method == "previewFile") {
       result->Success(EncodableValue(Preview(*file)));
     } else {
@@ -149,9 +139,11 @@ bool ReceivedFiles::HandleMethodCall(
 
 std::string ReceivedFiles::Preview(const std::filesystem::path& file) const {
   const std::wstring path = file.wstring();
-  SHELLEXECUTEINFOW info = {sizeof(info)};
   // No "How do you want to open this?" box from here: without a program the
-  // UI offers "Open with" itself.
+  // UI offers "Open with" itself. SEE_MASK_FLAG_NO_UI alone does not stop
+  // Windows 11 from showing that picker, so ask first.
+  if (!file_safety::HasDefaultProgram(path)) return "noApp";
+  SHELLEXECUTEINFOW info = {sizeof(info)};
   info.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
   info.hwnd = window_;
   info.lpVerb = L"open";
@@ -182,11 +174,21 @@ void ReceivedFiles::CopyOut(
     // existing file (the user agreed to replace it) is only replaced by a
     // complete copy.
     const std::wstring temp = destination + L".ferrybeam-partial";
-    if (!::CopyFileW(source.wstring().c_str(), temp.c_str(), FALSE) ||
-        !::MoveFileExW(temp.c_str(), destination.c_str(),
-                       MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    if (!::CopyFileW(source.wstring().c_str(), temp.c_str(), FALSE)) {
       done->error = ::GetLastError();
       ::DeleteFileW(temp.c_str());
+    } else {
+      // CopyFileW already carries the core's mark over from the source; it
+      // is written again so the copy is marked even when the source had
+      // none. Before the move, so the final name never holds an unmarked
+      // copy. A volume without alternate data streams (FAT32, exFAT)
+      // cannot hold it: the copy still counts as saved.
+      done->mark_error = file_safety::MarkFromInternet(temp);
+      if (!::MoveFileExW(temp.c_str(), destination.c_str(),
+                         MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        done->error = ::GetLastError();
+        ::DeleteFileW(temp.c_str());
+      }
     }
     if (!::PostMessageW(window, ReceivedFiles::kCopyDone, 0,
                         reinterpret_cast<LPARAM>(done))) {
@@ -200,7 +202,11 @@ bool ReceivedFiles::HandleMessage(UINT message, WPARAM, LPARAM lparam) {
   if (message != kCopyDone) return false;
   std::unique_ptr<CopyDone> done(reinterpret_cast<CopyDone*>(lparam));
   if (done->error == ERROR_SUCCESS) {
-    done->result->Success();
+    // "marked", or why the mark is missing (the Dart side logs it).
+    done->result->Success(EncodableValue(
+        done->mark_error == ERROR_SUCCESS
+            ? std::string("marked")
+            : "unmarked: error " + std::to_string(done->mark_error)));
   } else {
     done->result->Error("copy_failed",
                         "CopyFile failed: " + std::to_string(done->error));

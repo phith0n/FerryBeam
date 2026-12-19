@@ -9,6 +9,7 @@ import 'package:ferrybeam/launch_options.dart';
 import 'package:ferrybeam/platform/platform_services.dart';
 import 'package:ferrybeam/platform/relay_probe.dart';
 import 'package:ferrybeam/state/app_controller.dart';
+import 'package:ferrybeam/ui/files/file_actions.dart';
 import 'package:ferrybeam/ui/files/safe_image.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -690,6 +691,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(find.byKey(const ValueKey('program-dialog')), findsOneWidget);
+      expect(find.text('This file may be a program'), findsOneWidget);
       expect(h.platform.previewed, isEmpty);
       await tester.tap(
         find.descendant(
@@ -698,6 +700,112 @@ void main() {
         ),
       );
       await tester.pump();
+      expect(h.platform.revealed, isEmpty);
+      // "Show in folder" instead: the file is pointed at, still not opened.
+      await tester.tap(find.byKey(ValueKey('file-${id.author}-${id.seq}')));
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const ValueKey('program-dialog')),
+          matching: find.text('Show in folder'),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(h.platform.revealed, [_file(h, id).localPath]);
+      expect(h.platform.previewed, isEmpty);
+      expect(find.byKey(const ValueKey('program-dialog')), findsNothing);
+      await h.close(tester);
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets(
+      'Windows: a type only the system calls dangerous is not opened either',
+      (tester) async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+        final h = await pumpApp(tester, size: const Size(1200, 2400));
+        // Not on FerryBeam's list; the native side (AssocIsDangerous)
+        // refuses it.
+        h.platform.previewResult = OpenResult.dangerous;
+        h.platform.saveLocation = r'C:\Users\me\Downloads\tool.newtype';
+        final id = h.backend.simulateReceivedFile(
+          FakeBackend.laptopId,
+          'tool.newtype',
+          4096,
+        );
+        await tester.pump();
+        await tester.pump();
+        await tester.ensureVisible(find.text('tool.newtype'));
+        await tester.pump();
+        await tester.tap(find.byKey(ValueKey('file-${id.author}-${id.seq}')));
+        await tester.pump();
+        await tester.pump();
+        expect(h.platform.previewed, hasLength(1), reason: 'asked natively');
+        expect(find.byKey(const ValueKey('program-dialog')), findsOneWidget);
+        // Saving a copy is still possible from the warning.
+        await tester.tap(
+          find.descendant(
+            of: find.byKey(const ValueKey('program-dialog')),
+            matching: find.text('Save as…'),
+          ),
+        );
+        await tester.pump();
+        await tester.pump();
+        expect(h.platform.copiedOut, [
+          (_file(h, id).localPath!, r'C:\Users\me\Downloads\tool.newtype'),
+        ]);
+        expect(h.platform.revealed, isEmpty);
+        await h.close(tester);
+        debugDefaultTargetPlatformOverride = null;
+      },
+    );
+
+    testWidgets('Windows: "open with" refuses a program too', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final h = await pumpApp(tester, size: const Size(1200, 2400));
+      h.platform.openWithResult = OpenResult.dangerous;
+      final cancelInDialog = find.descendant(
+        of: find.byKey(const ValueKey('program-dialog')),
+        matching: find.text('Cancel'),
+      );
+      final id = h.backend.simulateReceivedFile(
+        FakeBackend.laptopId,
+        'notes.newtype',
+        4096,
+      );
+      await tester.pump();
+      await tester.pump();
+      final context = tester.element(
+        find.byKey(ValueKey('file-${id.author}-${id.seq}')),
+      );
+      unawaited(FileActions.openWith(context, _file(h, id)));
+      await tester.pump();
+      await tester.pump();
+      expect(h.platform.openedWith, hasLength(1));
+      expect(find.byKey(const ValueKey('program-dialog')), findsOneWidget);
+      await tester.tap(cancelInDialog);
+      await tester.pump(const Duration(milliseconds: 400));
+      // A listed program does not even reach the native side.
+      final exe = h.backend.simulateReceivedFile(
+        FakeBackend.laptopId,
+        'run.ps1',
+        4096,
+      );
+      await tester.pump();
+      await tester.pump();
+      final exeCard = tester.element(
+        find.byKey(ValueKey('file-${exe.author}-${exe.seq}')),
+      );
+      unawaited(FileActions.openWith(exeCard, _file(h, exe)));
+      await tester.pump();
+      await tester.pump();
+      expect(h.platform.openedWith, hasLength(1));
+      expect(find.byKey(const ValueKey('program-dialog')), findsOneWidget);
+      await tester.tap(cancelInDialog);
+      await tester.pump(const Duration(milliseconds: 400));
       await h.close(tester);
       debugDefaultTargetPlatformOverride = null;
     });

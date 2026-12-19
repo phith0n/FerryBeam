@@ -79,7 +79,11 @@ class Outbox {
     final cutoff = (now ?? DateTime.now()).subtract(minAge);
     var deleted = 0;
     await for (final entry in dir.list(followLinks: false)) {
-      if (entry is! Directory || keep.contains(_plain(entry.path))) continue;
+      if (entry is! Directory) continue;
+      // Compared as "<root>/<name>" (the form [folderOf] gives): the listing
+      // joins with the platform separator, "\" on Windows.
+      final name = entry.path.split(RegExp(r'[\\/]')).last;
+      if (keep.contains('$root/$name')) continue;
       final FileStat stat;
       try {
         stat = await entry.stat();

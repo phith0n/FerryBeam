@@ -1280,7 +1280,7 @@ fn part_path_for(target: &Path) -> PathBuf {
 /// Creates `dir` (the download directory plus the sanitized folders of a
 /// received file's `rel_path`) folder by folder. Each folder this call
 /// creates is marked like a received file (macOS quarantine, see
-/// `quarantine`; a no-op elsewhere): a received folder gets the same system
+/// `quarantine`; Windows marks files only): a received folder gets the same system
 /// check as the files in it. Folders that already exist and the download
 /// directory itself are never marked. Marking failures are only logged.
 pub(crate) fn create_received_dirs(download_dir: &Path, dir: &Path) -> Result<()> {
@@ -1334,8 +1334,8 @@ fn allocate_part(download_dir: &Path, meta: &FileMeta) -> Result<PathBuf> {
 
 /// Moves a verified partial file to its final name without ever replacing
 /// an existing file: the final name is claimed with `create_new` first.
-/// On macOS the file is marked for the system's check of downloaded files
-/// on the way (see `quarantine`).
+/// The file is marked for the system's check of downloaded files on the way
+/// (macOS quarantine, Windows Zone.Identifier; see `quarantine`).
 fn finalize_part(part: &Path) -> Result<PathBuf> {
     let dir = part
         .parent()
@@ -1355,7 +1355,8 @@ fn finalize_part(part: &Path) -> Result<PathBuf> {
             Ok(placeholder) => {
                 drop(placeholder);
                 // Marked before the rename, so the final name never holds
-                // the content without the mark (macOS; a no-op elsewhere).
+                // the content without the mark (macOS quarantine, Windows
+                // Zone.Identifier; a no-op elsewhere).
                 // The empty placeholder is marked too.
                 crate::quarantine::mark(&candidate);
                 crate::quarantine::mark(part);
