@@ -35,6 +35,7 @@ Released changes are listed in [CHANGELOG.md](CHANGELOG.md).
 Checks:
 
 - [ ] On the official service: send a file through the official relay and confirm the speed limit holds
+- [ ] Next Windows release: the uninstaller's "also delete FerryBeam's data?" question has never been compiled or shown; after publishing, uninstall once on a real PC (answer No, data stays), then push the website commit "Install help: the uninstall question about data" (committed in FerryBeam-Website, not pushed)
 
 Store and distribution:
 

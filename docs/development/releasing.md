@@ -337,8 +337,10 @@ The installer asks nothing and needs no administrator rights:
 - A newer installer finds the installed app by the `AppId` GUID in the script (never change it), stops the running
   app from that folder (matched by path, since the CLI is also called `ferrybeam.exe`), replaces the files and
   keeps the folder, so "Start with Windows" keeps working.
-- Uninstalling (Settings > Apps) stops the app, removes the folder and the "Start with Windows" entry, and keeps the
-  data directory, so a reinstall is still the same device with its pairings.
+- Uninstalling (Settings > Apps) stops the app, removes the folder and the "Start with Windows" entry, then asks
+  whether to delete the data directory too (`%LOCALAPPDATA%\FerryBeam`: identity, pairings, messages, received
+  files). The default answer is No, which keeps it, so a reinstall is still the same device with its pairings. A
+  silent uninstall (`/VERYSILENT`) never asks and keeps the data.
 
 The **portable zip** holds the same files in a `FerryBeam` folder, for users who would rather not install: unzip and
 run `ferrybeam.exe`. It uses the same data directory as the installed app, so both are the same device; the

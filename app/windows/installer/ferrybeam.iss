@@ -8,9 +8,10 @@
 ; The installer asks nothing: it installs for the current user (no administrator prompt) into
 ; %LOCALAPPDATA%\Programs\FerryBeam, adds Start menu and desktop shortcuts, and opens the app at
 ; the end. Installing a newer version over an older one closes the running app first and keeps
-; the same folder, so "Start with Windows" keeps pointing at the right file. Uninstalling keeps
-; the user's data (identity, paired devices, received files) so a reinstall picks up where it
-; left off.
+; the same folder, so "Start with Windows" keeps pointing at the right file. Uninstalling asks
+; whether to delete the user's data (identity, paired devices, messages, received files) as well;
+; the answer defaults to No, which keeps it so a reinstall picks up where it left off. A silent
+; uninstall never asks and keeps the data.
 
 #ifndef AppVersion
   #error Define AppVersion, e.g. /DAppVersion=1.0.2
@@ -69,6 +70,10 @@ OutputBaseFilename=FerryBeam-{#AppVersion}-Setup
 ; (from jrsoftware/issrc, tag is-6_7_1, Files/Languages/Unofficial).
 Name: "en"; MessagesFile: "compiler:Default.isl"
 Name: "zh"; MessagesFile: "ChineseSimplified.isl"
+
+[CustomMessages]
+en.DeleteData=Also delete FerryBeam's data on this computer?%n%nThis deletes your messages, the files you received and this computer's pairing with your other devices. If you keep it, reinstalling FerryBeam picks up where you left off.
+zh.DeleteData=同时删除这台电脑上的 FerryBeam 数据吗？%n%n将删除消息、收到的文件，以及这台电脑与其他设备的配对。保留的话，重新安装 FerryBeam 后可以接着使用。
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -134,8 +139,14 @@ end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
+  if CurUninstallStep <> usPostUninstall then
+    Exit;
   // "Start with Windows" (app/windows/runner/desktop_integration.cpp) would point at a
   // missing file.
-  if CurUninstallStep = usPostUninstall then
-    RegDeleteValue(HKCU, RunKey, 'FerryBeam');
+  RegDeleteValue(HKCU, RunKey, 'FerryBeam');
+  // The app's data directory (lib/main.dart, %LOCALAPPDATA%\FerryBeam). The app is already
+  // stopped (InitializeUninstall). Default No: a reinstall is then the same device.
+  if not UninstallSilent and DirExists(ExpandConstant('{localappdata}\FerryBeam')) then
+    if MsgBox(CustomMessage('DeleteData'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+      DelTree(ExpandConstant('{localappdata}\FerryBeam'), True, True, True);
 end;
