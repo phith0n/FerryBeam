@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'node.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `circle`, `device`, `event`, `item_id`, `item`, `live_nodes`, `new`, `on_rt`, `pairing`, `parse_item`, `path_string`, `register`, `registry`, `settings`
+// These functions are ignored because they are not marked as `pub`: `circle`, `device`, `event`, `item_id`, `item`, `live_nodes`, `new`, `on_rt`, `pairing`, `parse_item`, `path_string`, `register`, `registry`, `settings`, `upload_state`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `fmt`, `fmt`, `from`
 
 /// Default data and download directories for this platform.
@@ -52,6 +52,8 @@ abstract class FbNode implements RustOpaqueInterface {
 
   Future<void> rename({required String name});
 
+  /// `respond_pairing_wait`: returns once the joining device has adopted
+  /// the circle (or with `pairing_interrupted` when it did not).
   Future<void> respondPairing({
     required PlatformInt64 requestId,
     required bool accept,
@@ -74,6 +76,9 @@ abstract class FbNode implements RustOpaqueInterface {
       RustLib.instance.api.crateApiNodeFbNodeStart(config: config);
 
   Future<List<FbItem>> timeline({FbItemId? before, required int limit});
+
+  /// Files this device is serving right now (re-readable upload state).
+  Future<List<FbUpload>> uploads();
 }
 
 class FbCircle {
@@ -113,6 +118,13 @@ class FbConfig {
   final Uint8List? keyEncryptionKey;
   final bool enableMdns;
 
+  /// Extra log directives (`target=level,...`), e.g. `iroh=debug` for
+  /// path-selection logs; the core's quiet directives always apply.
+  final String? logDirectives;
+
+  /// Also append captured log lines to this file (desktop diagnostics).
+  final String? logFile;
+
   const FbConfig({
     required this.dataDir,
     required this.deviceName,
@@ -120,6 +132,8 @@ class FbConfig {
     this.downloadDir,
     this.keyEncryptionKey,
     required this.enableMdns,
+    this.logDirectives,
+    this.logFile,
   });
 
   @override
@@ -129,7 +143,9 @@ class FbConfig {
       platform.hashCode ^
       downloadDir.hashCode ^
       keyEncryptionKey.hashCode ^
-      enableMdns.hashCode;
+      enableMdns.hashCode ^
+      logDirectives.hashCode ^
+      logFile.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -141,7 +157,9 @@ class FbConfig {
           platform == other.platform &&
           downloadDir == other.downloadDir &&
           keyEncryptionKey == other.keyEncryptionKey &&
-          enableMdns == other.enableMdns;
+          enableMdns == other.enableMdns &&
+          logDirectives == other.logDirectives &&
+          logFile == other.logFile;
 }
 
 class FbDevice {
@@ -246,6 +264,17 @@ sealed class FbEvent with _$FbEvent {
     required FbItemId item,
     required PlatformInt64 size,
   }) = FbEvent_RelayConfirmNeeded;
+
+  /// This device serves a file: `sending` / `done` / `aborted`.
+  const factory FbEvent.uploadProgress({
+    required PlatformInt64 uploadId,
+    required FbItemId item,
+    required String peer,
+    required String state,
+    required PlatformInt64 bytesSent,
+    required PlatformInt64 total,
+    required String path,
+  }) = FbEvent_UploadProgress;
   const factory FbEvent.error({
     required String code,
     required String message,
@@ -272,6 +301,10 @@ class FbFile {
   /// `offline` / `relay` / `direct`.
   final String path;
 
+  /// Downloads finished on this device: the path the bytes came over
+  /// (`direct` / `relay`), persisted by the core. `None` otherwise.
+  final String? donePath;
+
   const FbFile({
     required this.name,
     required this.size,
@@ -284,6 +317,7 @@ class FbFile {
     this.error,
     this.errorCode,
     required this.path,
+    this.donePath,
   });
 
   @override
@@ -298,7 +332,8 @@ class FbFile {
       localPath.hashCode ^
       error.hashCode ^
       errorCode.hashCode ^
-      path.hashCode;
+      path.hashCode ^
+      donePath.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -315,7 +350,8 @@ class FbFile {
           localPath == other.localPath &&
           error == other.error &&
           errorCode == other.errorCode &&
-          path == other.path;
+          path == other.path &&
+          donePath == other.donePath;
 }
 
 /// A timeline entry; exactly one of `text` and `file` is set.
@@ -484,4 +520,44 @@ class FbSettings {
           downloadDir == other.downloadDir &&
           relayUrl == other.relayUrl &&
           serverUrl == other.serverUrl;
+}
+
+/// A file this device is serving to another device (`Node::uploads`).
+class FbUpload {
+  final PlatformInt64 uploadId;
+  final FbItemId item;
+  final String peer;
+  final PlatformInt64 bytesSent;
+  final PlatformInt64 total;
+  final String path;
+
+  const FbUpload({
+    required this.uploadId,
+    required this.item,
+    required this.peer,
+    required this.bytesSent,
+    required this.total,
+    required this.path,
+  });
+
+  @override
+  int get hashCode =>
+      uploadId.hashCode ^
+      item.hashCode ^
+      peer.hashCode ^
+      bytesSent.hashCode ^
+      total.hashCode ^
+      path.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FbUpload &&
+          runtimeType == other.runtimeType &&
+          uploadId == other.uploadId &&
+          item == other.item &&
+          peer == other.peer &&
+          bytesSent == other.bytesSent &&
+          total == other.total &&
+          path == other.path;
 }

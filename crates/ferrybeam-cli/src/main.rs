@@ -23,10 +23,13 @@ fn main() {
 }
 
 fn init_logging(run: bool) {
+    use ferrybeam_core::QUIET_LOG_DIRECTIVES as QUIET;
     use tracing_subscriber::EnvFilter;
     let filter = match std::env::var("RUST_LOG") {
-        Ok(f) if !f.is_empty() => EnvFilter::new(f),
-        _ if run => EnvFilter::new("ferrybeam_core=warn"),
+        // Keep the user's own directive for those targets if they set one.
+        Ok(f) if !f.is_empty() && f.contains("swarm_discovery") => EnvFilter::new(f),
+        Ok(f) if !f.is_empty() => EnvFilter::new(format!("{f},{QUIET}")),
+        _ if run => EnvFilter::new(format!("ferrybeam_core=warn,{QUIET}")),
         _ => return,
     };
     let _ = tracing_subscriber::fmt()

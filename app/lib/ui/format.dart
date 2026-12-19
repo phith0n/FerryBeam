@@ -69,3 +69,13 @@ String formatAgo(L10n l, DateTime then, DateTime now) {
   if (d.inHours < 24) return l.agoHours(d.inHours);
   return l.agoDays(d.inDays);
 }
+
+/// Wording for core error codes the user can do something about; `null`
+/// means "show the backend's (English) message".
+String? localizedError(L10n l, String code) => switch (code) {
+  'invalid_ticket' => l.pairInvalidTicket,
+  'pairing_interrupted' => l.errPairingInterrupted,
+  'mailbox_full' => l.errMailboxFull,
+  'mailbox_forbidden' => l.errMailboxForbidden,
+  _ => null,
+};

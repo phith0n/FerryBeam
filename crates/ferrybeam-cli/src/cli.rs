@@ -103,9 +103,12 @@ pub enum Command {
         /// 文件或目录
         #[arg(required = true, num_args = 1..)]
         paths: Vec<PathBuf>,
-        /// 临时模式：送达后继续在线多少秒供对方下载（默认一直在线直到 Ctrl-C；0 = 送达即退出）
+        /// 临时模式：送达后固定在线多少秒（0 = 送达即退出）。不给时等到在线设备都下载完
         #[arg(long, value_name = "SECS")]
         linger: Option<u64>,
+        /// 临时模式（未给 --linger 时）：没有任何设备在下载这些文件持续多少秒后退出
+        #[arg(long, default_value_t = 15, value_name = "SECS")]
+        idle_timeout: u64,
     },
     /// 查看时间线（新的在前）
     Timeline {
@@ -169,6 +172,9 @@ pub enum Command {
         /// 自建中转地址；none = 用默认中转
         #[arg(long, value_name = "URL")]
         relay_url: Option<String>,
+        /// 服务端地址（scheme://host[:port]）；none = 不使用服务端
+        #[arg(long, value_name = "URL")]
+        server_url: Option<String>,
     },
     /// 常驻模式：保持在线并实时打印事件
     Run,

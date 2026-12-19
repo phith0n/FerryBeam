@@ -1,0 +1,234 @@
+﻿2026-11-15T21:09:24.668515 FB_TEST ready id=d53ec01f884a880975f3cb5da634205b6bd89286847ebfa9d1b2cdb215aec267 name=PC-B members=1
+2026-11-15T21:09:24.678564 FB_TEST joining
+2026-11-15T21:09:26.216417 FB_TEST joined in 1537 ms; members=2
+2026-11-15T21:09:26.218548 FB_TEST peer 5678922498 is direct
+2026-11-15T21:09:28.217573 FB_TEST peer PC-A connected via direct
+2026-11-15T21:09:28.217573 FB_TEST idle for 330 s before sending files
+2026-11-15T21:14:58.219742 FB_TEST before send: PC-A is direct
+2026-11-15T21:14:58.221744 FB_TEST sent files C:\Users\anywhere\AppData\Local\Temp\fb-flap-win\src\idle-40M.bin (round 1)
+2026-11-15T21:14:58.221744 FB_TEST idle for 60 s before sending files
+2026-11-15T21:14:58.223751 FB_TEST timeline +file from this device: idle-40M.bin size=41943040 state=local path=C:\Users\anywhere\AppData\Local\Temp\fb-flap-win\src\idle-40M.bin
+2026-11-15T21:14:58.641976 FB_TEST upload done item=d53ec01f#3 bytes=41943040/41943040 via=direct
+2026-11-15T21:15:58.223175 FB_TEST before send: PC-A is direct
+2026-11-15T21:15:58.228703 FB_TEST sent files C:\Users\anywhere\AppData\Local\Temp\fb-flap-win\src\idle-40M.bin (round 2)
+2026-11-15T21:15:58.228703 FB_TEST idle for 60 s before sending files
+2026-11-15T21:15:58.230716 FB_TEST timeline +file from this device: idle-40M.bin size=41943040 state=local path=C:\Users\anywhere\AppData\Local\Temp\fb-flap-win\src\idle-40M.bin
+2026-11-15T21:15:58.662712 FB_TEST upload done item=d53ec01f#4 bytes=41943040/41943040 via=direct
+2026-11-15T21:16:58.230760 FB_TEST before send: PC-A is direct
+2026-11-15T21:16:58.235767 FB_TEST sent files C:\Users\anywhere\AppData\Local\Temp\fb-flap-win\src\idle-40M.bin (round 3)
+2026-11-15T21:16:58.236775 FB_TEST timeline +file from this device: idle-40M.bin size=41943040 state=local path=C:\Users\anywhere\AppData\Local\Temp\fb-flap-win\src\idle-40M.bin
+2026-11-15T21:16:58.643445 FB_TEST upload done item=d53ec01f#5 bytes=41943040/41943040 via=direct
+1794748164680 DEBUG iroh::_events::conn::connecting:  remote_id=5678922498 alpn=ferrybeam/pair/1
+1794748164689 DEBUG iroh::_events::conn::connected:  conn_id=2389613294672 side=Client remote_id=5678922498 alpn=ferrybeam/pair/1
+1794748164689 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389613294672 path_id=0 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:53275)
+1794748164689 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389613294672 path_id=0 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:53275) status=Backup prev_status=Available
+1794748164690 DEBUG iroh::_events::path::selected:  remote=5678922498 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:53275) prev_network_path=None
+1794748164690 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389613294672 path_id=0 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:53275) status=Available prev_status=Backup
+1794748164701 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389613294672 path_id=1 network_path=Ip(172.25.96.1->172.25.96.1:53273)
+1794748164701 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389613294672 path_id=2 network_path=Ip(192.168.29.1->192.168.29.1:53273)
+1794748164701 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389613294672 path_id=3 network_path=Ip(192.168.227.1->192.168.227.1:53273)
+1794748164704 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389613294672 path_id=4 network_path=Ip(192.168.1.103->192.168.1.103:53273)
+1794748164704 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389613294672 path_id=5 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:53275)
+1794748164704 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389613294672 path_id=6 network_path=Ip(172.18.48.1->172.18.48.1:53273)
+1794748164705 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389613294672 path_id=1 network_path=Ip(172.25.96.1->172.25.96.1:53273) reason=ApplicationClosed { error_code: 62 }
+1794748164706 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389613294672 path_id=2 network_path=Ip(192.168.29.1->192.168.29.1:53273) reason=ApplicationClosed { error_code: 62 }
+1794748164706 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389613294672 path_id=3 network_path=Ip(192.168.227.1->192.168.227.1:53273) reason=ApplicationClosed { error_code: 62 }
+1794748164706 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389613294672 path_id=4 network_path=Ip(192.168.1.103->192.168.1.103:53273) reason=ApplicationClosed { error_code: 62 }
+1794748164706 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389613294672 path_id=5 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:53275) reason=ApplicationClosed { error_code: 62 }
+1794748164706 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389613294672 path_id=6 network_path=Ip(172.18.48.1->172.18.48.1:53273) reason=ApplicationClosed { error_code: 62 }
+1794748166208 DEBUG iroh::_events::conn::incoming:  remote_addr=Ip([2406:3003:x:x]:53275)
+1794748166213 DEBUG iroh::_events::conn::closed:  conn_id=2389613294672 remote_id=5678922498 reason=LocallyClosed
+1794748166214 DEBUG iroh::_events::conn::connecting:  remote_id=5678922498 alpn=ferrybeam/sync/1
+1794748166216 DEBUG iroh::_events::conn::connected:  conn_id=2389544624224 side=Client remote_id=5678922498 alpn=ferrybeam/sync/1
+1794748166216 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389544624224 path_id=0 network_path=Ip(172.18.48.1->172.18.48.1:53273)
+1794748166216 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389544624224 path_id=0 network_path=Ip(172.18.48.1->172.18.48.1:53273) status=Backup prev_status=Available
+1794748166216 DEBUG iroh::_events::path::selected:  remote=5678922498 network_path=Ip(172.18.48.1->172.18.48.1:53273) prev_network_path=None
+1794748166216 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389544624224 path_id=0 network_path=Ip(172.18.48.1->172.18.48.1:53273) status=Available prev_status=Backup
+1794748166220 DEBUG iroh::_events::conn::connected:  conn_id=2389544620416 side=Server remote_id=5678922498 alpn=ferrybeam/sync/1
+1794748166221 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389544620416 path_id=0 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:53275)
+1794748166221 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389544620416 path_id=0 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:53275) status=Backup prev_status=Available
+1794748166221 DEBUG iroh::_events::conn::closed:  conn_id=2389544624224 remote_id=5678922498 reason=LocallyClosed
+1794748166226 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389544620416 path_id=1 network_path=Ip(172.25.96.1->172.25.96.1:53273)
+1794748166226 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389544620416 path_id=1 network_path=Ip(172.25.96.1->172.25.96.1:53273) status=Backup prev_status=Available
+1794748166226 DEBUG iroh::_events::path::selected:  remote=5678922498 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:53275) prev_network_path=Ip(172.18.48.1->172.18.48.1:53273)
+1794748166226 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389544620416 path_id=0 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:53275) status=Available prev_status=Backup
+1794748166226 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389544620416 path_id=2 network_path=Ip(192.168.29.1->192.168.29.1:53273)
+1794748166226 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389544620416 path_id=2 network_path=Ip(192.168.29.1->192.168.29.1:53273) status=Backup prev_status=Available
+1794748166226 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389544620416 path_id=3 network_path=Ip(192.168.1.103->192.168.1.103:53273)
+1794748166226 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389544620416 path_id=3 network_path=Ip(192.168.1.103->192.168.1.103:53273) status=Backup prev_status=Available
+1794748166226 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389544620416 path_id=4 network_path=Ip(192.168.227.1->192.168.227.1:53273)
+1794748166226 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389544620416 path_id=4 network_path=Ip(192.168.227.1->192.168.227.1:53273) status=Backup prev_status=Available
+1794748166226 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389544620416 path_id=5 network_path=Ip(172.18.48.1->172.18.48.1:53273)
+1794748166227 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389544620416 path_id=5 network_path=Ip(172.18.48.1->172.18.48.1:53273) status=Backup prev_status=Available
+1794748166227 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389544620416 path_id=6 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:53275)
+1794748166227 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389544620416 path_id=6 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:53275) status=Backup prev_status=Available
+1794748166227 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389544620416 path_id=1 network_path=Ip(172.25.96.1->172.25.96.1:53273) reason=RemoteAbandoned { error_code: 62 }
+1794748166227 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389544620416 path_id=2 network_path=Ip(192.168.29.1->192.168.29.1:53273) reason=RemoteAbandoned { error_code: 62 }
+1794748166227 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389544620416 path_id=3 network_path=Ip(192.168.1.103->192.168.1.103:53273) reason=RemoteAbandoned { error_code: 62 }
+1794748166227 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389544620416 path_id=4 network_path=Ip(192.168.227.1->192.168.227.1:53273) reason=RemoteAbandoned { error_code: 62 }
+1794748166227 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389544620416 path_id=5 network_path=Ip(172.18.48.1->172.18.48.1:53273) reason=RemoteAbandoned { error_code: 62 }
+1794748166227 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389544620416 path_id=6 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:53275) reason=RemoteAbandoned { error_code: 62 }
+1794748171226 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389544620416 path_id=7 network_path=Ip(192.168.227.1->192.168.227.1:53273)
+1794748171226 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389544620416 path_id=7 network_path=Ip(192.168.227.1->192.168.227.1:53273) status=Backup prev_status=Available
+1794748171226 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389544620416 path_id=8 network_path=Ip(192.168.1.103->192.168.1.103:53273)
+1794748171226 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389544620416 path_id=8 network_path=Ip(192.168.1.103->192.168.1.103:53273) status=Backup prev_status=Available
+1794748171226 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389544620416 path_id=7 network_path=Ip(192.168.227.1->192.168.227.1:53273) reason=RemoteAbandoned { error_code: 62 }
+1794748171227 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389544620416 path_id=8 network_path=Ip(192.168.1.103->192.168.1.103:53273) reason=RemoteAbandoned { error_code: 62 }
+1794748171228 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389544620416 path_id=9 network_path=Ip(172.18.48.1->172.18.48.1:53273)
+1794748171228 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389544620416 path_id=9 network_path=Ip(172.18.48.1->172.18.48.1:53273) status=Backup prev_status=Available
+1794748171228 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389544620416 path_id=10 network_path=Ip(172.25.96.1->172.25.96.1:53273)
+1794748171228 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389544620416 path_id=10 network_path=Ip(172.25.96.1->172.25.96.1:53273) status=Backup prev_status=Available
+1794748171228 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389544620416 path_id=11 network_path=Ip(192.168.29.1->192.168.29.1:53273)
+1794748171228 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389544620416 path_id=11 network_path=Ip(192.168.29.1->192.168.29.1:53273) status=Backup prev_status=Available
+1794748171228 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389544620416 path_id=12 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:53275)
+1794748171228 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389544620416 path_id=12 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:53275) status=Backup prev_status=Available
+1794748171229 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389544620416 path_id=9 network_path=Ip(172.18.48.1->172.18.48.1:53273) reason=RemoteAbandoned { error_code: 62 }
+1794748171229 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389544620416 path_id=10 network_path=Ip(172.25.96.1->172.25.96.1:53273) reason=RemoteAbandoned { error_code: 62 }
+1794748171229 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389544620416 path_id=11 network_path=Ip(192.168.29.1->192.168.29.1:53273) reason=RemoteAbandoned { error_code: 62 }
+1794748171229 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389544620416 path_id=12 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:53275) reason=RemoteAbandoned { error_code: 62 }
+1794748498228 DEBUG iroh::_events::conn::incoming:  remote_addr=Ip([2406:3003:x:x]:53275)
+1794748498230 DEBUG iroh::_events::conn::connected:  conn_id=2389546037360 side=Server remote_id=5678922498 alpn=ferrybeam/xfer/1
+1794748498231 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389546037360 path_id=0 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:53275)
+1794748498237 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389546037360 path_id=1 network_path=Ip(192.168.227.1->192.168.227.1:53273)
+1794748498238 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389546037360 path_id=1 network_path=Ip(192.168.227.1->192.168.227.1:53273) status=Backup prev_status=Available
+1794748498239 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389546037360 path_id=2 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:53275)
+1794748498240 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389546037360 path_id=2 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:53275) status=Backup prev_status=Available
+1794748498242 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389546037360 path_id=3 network_path=Ip(172.18.48.1->172.18.48.1:53273)
+1794748498243 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389546037360 path_id=3 network_path=Ip(172.18.48.1->172.18.48.1:53273) status=Backup prev_status=Available
+1794748498244 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389546037360 path_id=4 network_path=Ip(172.25.96.1->172.25.96.1:53273)
+1794748498244 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389546037360 path_id=4 network_path=Ip(172.25.96.1->172.25.96.1:53273) status=Backup prev_status=Available
+1794748498247 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389546037360 path_id=5 network_path=Ip(192.168.29.1->192.168.29.1:53273)
+1794748498247 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389546037360 path_id=5 network_path=Ip(192.168.29.1->192.168.29.1:53273) status=Backup prev_status=Available
+1794748498250 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389546037360 path_id=6 network_path=Ip(192.168.1.103->192.168.1.103:53273)
+1794748498250 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389546037360 path_id=6 network_path=Ip(192.168.1.103->192.168.1.103:53273) status=Backup prev_status=Available
+1794748498254 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389546037360 path_id=1 network_path=Ip(192.168.227.1->192.168.227.1:53273) reason=RemoteAbandoned { error_code: 62 }
+1794748498256 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389546037360 path_id=2 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:53275) reason=RemoteAbandoned { error_code: 62 }
+1794748498258 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389546037360 path_id=3 network_path=Ip(172.18.48.1->172.18.48.1:53273) reason=RemoteAbandoned { error_code: 62 }
+1794748498260 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389546037360 path_id=4 network_path=Ip(172.25.96.1->172.25.96.1:53273) reason=RemoteAbandoned { error_code: 62 }
+1794748498263 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389546037360 path_id=5 network_path=Ip(192.168.29.1->192.168.29.1:53273) reason=RemoteAbandoned { error_code: 62 }
+1794748498265 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389546037360 path_id=6 network_path=Ip(192.168.1.103->192.168.1.103:53273) reason=RemoteAbandoned { error_code: 62 }
+1794748498591 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389544620416 path_id=13 network_path=Relay(https://aps1-1.relay.n0.iroh.link./, 5678922498)
+1794748498591 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389544620416 path_id=13 network_path=Relay(https://aps1-1.relay.n0.iroh.link./, 5678922498) status=Backup prev_status=Available
+1794748498690 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389546037360 path_id=7 network_path=Relay(https://aps1-1.relay.n0.iroh.link./, 5678922498)
+1794748498690 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389546037360 path_id=7 network_path=Relay(https://aps1-1.relay.n0.iroh.link./, 5678922498) status=Backup prev_status=Available
+1794748503241 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389546037360 path_id=8 network_path=Ip(192.168.227.1->192.168.227.1:53273)
+1794748503241 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389546037360 path_id=8 network_path=Ip(192.168.227.1->192.168.227.1:53273) status=Backup prev_status=Available
+1794748503241 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389546037360 path_id=9 network_path=Ip(192.168.1.103->192.168.1.103:53273)
+1794748503241 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389546037360 path_id=9 network_path=Ip(192.168.1.103->192.168.1.103:53273) status=Backup prev_status=Available
+1794748503241 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389546037360 path_id=8 network_path=Ip(192.168.227.1->192.168.227.1:53273) reason=RemoteAbandoned { error_code: 62 }
+1794748503241 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389546037360 path_id=9 network_path=Ip(192.168.1.103->192.168.1.103:53273) reason=RemoteAbandoned { error_code: 62 }
+1794748503242 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389546037360 path_id=10 network_path=Ip(172.18.48.1->172.18.48.1:53273)
+1794748503243 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389546037360 path_id=10 network_path=Ip(172.18.48.1->172.18.48.1:53273) status=Backup prev_status=Available
+1794748503243 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389546037360 path_id=11 network_path=Ip(172.25.96.1->172.25.96.1:53273)
+1794748503243 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389546037360 path_id=11 network_path=Ip(172.25.96.1->172.25.96.1:53273) status=Backup prev_status=Available
+1794748503243 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389546037360 path_id=12 network_path=Ip(192.168.29.1->192.168.29.1:53273)
+1794748503243 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389546037360 path_id=12 network_path=Ip(192.168.29.1->192.168.29.1:53273) status=Backup prev_status=Available
+1794748503243 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389546037360 path_id=13 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:53275)
+1794748503243 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389546037360 path_id=13 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:53275) status=Backup prev_status=Available
+1794748503244 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389546037360 path_id=10 network_path=Ip(172.18.48.1->172.18.48.1:53273) reason=RemoteAbandoned { error_code: 62 }
+1794748503244 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389546037360 path_id=11 network_path=Ip(172.25.96.1->172.25.96.1:53273) reason=RemoteAbandoned { error_code: 62 }
+1794748503244 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389546037360 path_id=12 network_path=Ip(192.168.29.1->192.168.29.1:53273) reason=RemoteAbandoned { error_code: 62 }
+1794748503244 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389546037360 path_id=13 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:53275) reason=RemoteAbandoned { error_code: 62 }
+1794748524682 DEBUG iroh::socket::remote_map::remote_state: connections are not good enough, triggering holepunching
+1794748538285 DEBUG iroh::_events::conn::closed:  conn_id=2389546037360 remote_id=5678922498 reason=ApplicationClosed(ApplicationClose { error_code: 0, reason: b"idle" })
+1794748558242 DEBUG iroh::_events::conn::incoming:  remote_addr=Ip([2406:3003:x:x]:53275)
+1794748558246 DEBUG iroh::_events::conn::connected:  conn_id=2389613844112 side=Server remote_id=5678922498 alpn=ferrybeam/xfer/1
+1794748558250 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389613844112 path_id=0 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:53275)
+1794748558250 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389613844112 path_id=1 network_path=Ip(172.18.48.1->172.18.48.1:53273)
+1794748558250 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389613844112 path_id=1 network_path=Ip(172.18.48.1->172.18.48.1:53273) status=Backup prev_status=Available
+1794748558250 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389613844112 path_id=2 network_path=Ip(192.168.1.103->192.168.1.103:53273)
+1794748558250 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389613844112 path_id=2 network_path=Ip(192.168.1.103->192.168.1.103:53273) status=Backup prev_status=Available
+1794748558250 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389613844112 path_id=1 network_path=Ip(172.18.48.1->172.18.48.1:53273) reason=RemoteAbandoned { error_code: 62 }
+1794748558250 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389613844112 path_id=3 network_path=Ip(172.25.96.1->172.25.96.1:53273)
+1794748558250 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389613844112 path_id=3 network_path=Ip(172.25.96.1->172.25.96.1:53273) status=Backup prev_status=Available
+1794748558250 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389613844112 path_id=4 network_path=Ip(192.168.29.1->192.168.29.1:53273)
+1794748558251 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389613844112 path_id=4 network_path=Ip(192.168.29.1->192.168.29.1:53273) status=Backup prev_status=Available
+1794748558251 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389613844112 path_id=5 network_path=Ip(192.168.227.1->192.168.227.1:53273)
+1794748558251 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389613844112 path_id=5 network_path=Ip(192.168.227.1->192.168.227.1:53273) status=Backup prev_status=Available
+1794748558251 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389613844112 path_id=6 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:53275)
+1794748558251 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389613844112 path_id=6 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:53275) status=Backup prev_status=Available
+1794748558251 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389613844112 path_id=2 network_path=Ip(192.168.1.103->192.168.1.103:53273) reason=RemoteAbandoned { error_code: 62 }
+1794748558251 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389613844112 path_id=3 network_path=Ip(172.25.96.1->172.25.96.1:53273) reason=RemoteAbandoned { error_code: 62 }
+1794748558251 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389613844112 path_id=4 network_path=Ip(192.168.29.1->192.168.29.1:53273) reason=RemoteAbandoned { error_code: 62 }
+1794748558252 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389613844112 path_id=5 network_path=Ip(192.168.227.1->192.168.227.1:53273) reason=RemoteAbandoned { error_code: 62 }
+1794748558253 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389613844112 path_id=6 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:53275) reason=RemoteAbandoned { error_code: 62 }
+1794748558316 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389613844112 path_id=7 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:53275)
+1794748558318 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389613844112 path_id=7 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:53275) status=Backup prev_status=Available
+1794748558320 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389613844112 path_id=8 network_path=Ip(192.168.227.1->192.168.227.1:53273)
+1794748558321 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389613844112 path_id=8 network_path=Ip(192.168.227.1->192.168.227.1:53273) status=Backup prev_status=Available
+1794748558323 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389613844112 path_id=9 network_path=Ip(172.18.48.1->172.18.48.1:53273)
+1794748558324 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389613844112 path_id=9 network_path=Ip(172.18.48.1->172.18.48.1:53273) status=Backup prev_status=Available
+1794748558328 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389613844112 path_id=10 network_path=Ip(172.25.96.1->172.25.96.1:53273)
+1794748558329 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389613844112 path_id=10 network_path=Ip(172.25.96.1->172.25.96.1:53273) status=Backup prev_status=Available
+1794748558331 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389613844112 path_id=11 network_path=Ip(192.168.29.1->192.168.29.1:53273)
+1794748558331 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389613844112 path_id=11 network_path=Ip(192.168.29.1->192.168.29.1:53273) status=Backup prev_status=Available
+1794748558331 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389613844112 path_id=12 network_path=Ip(192.168.1.103->192.168.1.103:53273)
+1794748558331 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389613844112 path_id=12 network_path=Ip(192.168.1.103->192.168.1.103:53273) status=Backup prev_status=Available
+1794748558332 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389613844112 path_id=8 network_path=Ip(192.168.227.1->192.168.227.1:53273) reason=RemoteAbandoned { error_code: 62 }
+1794748558332 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389613844112 path_id=7 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:53275) reason=RemoteAbandoned { error_code: 62 }
+1794748558332 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389613844112 path_id=9 network_path=Ip(172.18.48.1->172.18.48.1:53273) reason=RemoteAbandoned { error_code: 62 }
+1794748558332 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389613844112 path_id=10 network_path=Ip(172.25.96.1->172.25.96.1:53273) reason=RemoteAbandoned { error_code: 62 }
+1794748558332 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389613844112 path_id=11 network_path=Ip(192.168.29.1->192.168.29.1:53273) reason=RemoteAbandoned { error_code: 62 }
+1794748558332 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389613844112 path_id=12 network_path=Ip(192.168.1.103->192.168.1.103:53273) reason=RemoteAbandoned { error_code: 62 }
+1794748558681 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389613844112 path_id=13 network_path=Relay(https://aps1-1.relay.n0.iroh.link./, 5678922498)
+1794748558682 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389613844112 path_id=13 network_path=Relay(https://aps1-1.relay.n0.iroh.link./, 5678922498) status=Backup prev_status=Available
+1794748563261 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389613844112 path_id=14 network_path=Ip(192.168.29.1->192.168.29.1:53273)
+1794748563261 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389613844112 path_id=14 network_path=Ip(192.168.29.1->192.168.29.1:53273) status=Backup prev_status=Available
+1794748563261 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389613844112 path_id=15 network_path=Ip(192.168.227.1->192.168.227.1:53273)
+1794748563261 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389613844112 path_id=15 network_path=Ip(192.168.227.1->192.168.227.1:53273) status=Backup prev_status=Available
+1794748563261 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389613844112 path_id=14 network_path=Ip(192.168.29.1->192.168.29.1:53273) reason=RemoteAbandoned { error_code: 62 }
+1794748563261 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389613844112 path_id=15 network_path=Ip(192.168.227.1->192.168.227.1:53273) reason=RemoteAbandoned { error_code: 62 }
+1794748563263 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389613844112 path_id=16 network_path=Ip(192.168.1.103->192.168.1.103:53273)
+1794748563263 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389613844112 path_id=16 network_path=Ip(192.168.1.103->192.168.1.103:53273) status=Backup prev_status=Available
+1794748563263 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389613844112 path_id=17 network_path=Ip(172.18.48.1->172.18.48.1:53273)
+1794748563263 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389613844112 path_id=17 network_path=Ip(172.18.48.1->172.18.48.1:53273) status=Backup prev_status=Available
+1794748563264 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389613844112 path_id=18 network_path=Ip(172.25.96.1->172.25.96.1:53273)
+1794748563264 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389613844112 path_id=18 network_path=Ip(172.25.96.1->172.25.96.1:53273) status=Backup prev_status=Available
+1794748563264 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389613844112 path_id=19 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:53275)
+1794748563264 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389613844112 path_id=19 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:53275) status=Backup prev_status=Available
+1794748563265 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389613844112 path_id=16 network_path=Ip(192.168.1.103->192.168.1.103:53273) reason=RemoteAbandoned { error_code: 62 }
+1794748563265 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389613844112 path_id=17 network_path=Ip(172.18.48.1->172.18.48.1:53273) reason=RemoteAbandoned { error_code: 62 }
+1794748563265 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389613844112 path_id=18 network_path=Ip(172.25.96.1->172.25.96.1:53273) reason=RemoteAbandoned { error_code: 62 }
+1794748563265 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389613844112 path_id=19 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:53275) reason=RemoteAbandoned { error_code: 62 }
+1794748598290 DEBUG iroh::_events::conn::closed:  conn_id=2389613844112 remote_id=5678922498 reason=ApplicationClosed(ApplicationClose { error_code: 0, reason: b"idle" })
+1794748618246 DEBUG iroh::_events::conn::incoming:  remote_addr=Ip([2406:3003:x:x]:53275)
+1794748618248 DEBUG iroh::_events::conn::connected:  conn_id=2389554809712 side=Server remote_id=5678922498 alpn=ferrybeam/xfer/1
+1794748618249 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389554809712 path_id=0 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:53275)
+1794748618254 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389554809712 path_id=1 network_path=Ip(192.168.227.1->192.168.227.1:53273)
+1794748618255 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389554809712 path_id=1 network_path=Ip(192.168.227.1->192.168.227.1:53273) status=Backup prev_status=Available
+1794748618255 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389554809712 path_id=3 network_path=Ip(172.18.48.1->172.18.48.1:53273)
+1794748618255 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389554809712 path_id=3 network_path=Ip(172.18.48.1->172.18.48.1:53273) status=Backup prev_status=Available
+1794748618258 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389554809712 path_id=4 network_path=Ip(172.25.96.1->172.25.96.1:53273)
+1794748618260 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389554809712 path_id=4 network_path=Ip(172.25.96.1->172.25.96.1:53273) status=Backup prev_status=Available
+1794748618262 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389554809712 path_id=5 network_path=Ip(192.168.29.1->192.168.29.1:53273)
+1794748618262 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389554809712 path_id=5 network_path=Ip(192.168.29.1->192.168.29.1:53273) status=Backup prev_status=Available
+1794748618265 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389554809712 path_id=2 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:53275)
+1794748618266 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389554809712 path_id=2 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:53275) status=Backup prev_status=Available
+1794748618268 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389554809712 path_id=6 network_path=Ip(192.168.1.103->192.168.1.103:53273)
+1794748618269 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389554809712 path_id=6 network_path=Ip(192.168.1.103->192.168.1.103:53273) status=Backup prev_status=Available
+1794748618270 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389554809712 path_id=1 network_path=Ip(192.168.227.1->192.168.227.1:53273) reason=RemoteAbandoned { error_code: 62 }
+1794748618272 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389554809712 path_id=2 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:53275) reason=RemoteAbandoned { error_code: 62 }
+1794748618274 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389554809712 path_id=3 network_path=Ip(172.18.48.1->172.18.48.1:53273) reason=RemoteAbandoned { error_code: 62 }
+1794748618276 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389554809712 path_id=4 network_path=Ip(172.25.96.1->172.25.96.1:53273) reason=RemoteAbandoned { error_code: 62 }
+1794748618276 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389554809712 path_id=5 network_path=Ip(192.168.29.1->192.168.29.1:53273) reason=RemoteAbandoned { error_code: 62 }
+1794748618278 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389554809712 path_id=6 network_path=Ip(192.168.1.103->192.168.1.103:53273) reason=RemoteAbandoned { error_code: 62 }
+1794748618660 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389554809712 path_id=7 network_path=Relay(https://aps1-1.relay.n0.iroh.link./, 5678922498)
+1794748618660 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389554809712 path_id=7 network_path=Relay(https://aps1-1.relay.n0.iroh.link./, 5678922498) status=Backup prev_status=Available
+1794748623266 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389554809712 path_id=8 network_path=Ip(192.168.227.1->192.168.227.1:53273)
+1794748623266 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389554809712 path_id=8 network_path=Ip(192.168.227.1->192.168.227.1:53273) status=Backup prev_status=Available
+1794748623266 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389554809712 path_id=9 network_path=Ip(172.25.96.1->172.25.96.1:53273)
+1794748623266 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389554809712 path_id=9 network_path=Ip(172.25.96.1->172.25.96.1:53273) status=Backup prev_status=Available
+1794748623267 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389554809712 path_id=10 network_path=Ip(192.168.29.1->192.168.29.1:53273)
+1794748623267 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389554809712 path_id=10 network_path=Ip(192.168.29.1->192.168.29.1:53273) status=Backup prev_status=Available
+1794748623267 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389554809712 path_id=11 network_path=Ip(172.18.48.1->172.18.48.1:53273)
+1794748623267 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389554809712 path_id=11 network_path=Ip(172.18.48.1->172.18.48.1:53273) status=Backup prev_status=Available
+1794748623268 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389554809712 path_id=13 network_path=Ip(192.168.1.103->192.168.1.103:53273)
+1794748623268 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389554809712 path_id=13 network_path=Ip(192.168.1.103->192.168.1.103:53273) status=Backup prev_status=Available
+1794748623268 DEBUG iroh::_events::path::open:  remote=5678922498 conn_id=2389554809712 path_id=12 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:53275)
+1794748623268 DEBUG iroh::_events::path::set_status:  remote=5678922498 conn_id=2389554809712 path_id=12 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:53275) status=Backup prev_status=Available
+1794748623268 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389554809712 path_id=8 network_path=Ip(192.168.227.1->192.168.227.1:53273) reason=RemoteAbandoned { error_code: 62 }
+1794748623268 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389554809712 path_id=9 network_path=Ip(172.25.96.1->172.25.96.1:53273) reason=RemoteAbandoned { error_code: 62 }
+1794748623268 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389554809712 path_id=10 network_path=Ip(192.168.29.1->192.168.29.1:53273) reason=RemoteAbandoned { error_code: 62 }
+1794748623268 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389554809712 path_id=11 network_path=Ip(172.18.48.1->172.18.48.1:53273) reason=RemoteAbandoned { error_code: 62 }
+1794748623268 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389554809712 path_id=12 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:53275) reason=RemoteAbandoned { error_code: 62 }
+1794748623268 DEBUG iroh::_events::path::abandoned:  remote=5678922498 conn_id=2389554809712 path_id=13 network_path=Ip(192.168.1.103->192.168.1.103:53273) reason=RemoteAbandoned { error_code: 62 }

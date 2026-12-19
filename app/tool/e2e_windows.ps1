@@ -16,6 +16,9 @@ param(
   # middle of the transfer and restarted; the download must resume.
   [int]$ResumeMb = 1024,
   [switch]$SkipResume,
+  # Relay policy for both instances, set before pairing (`offline` = LAN
+  # only: no relay, no server; the ticket then carries direct addresses only).
+  [string]$Policy,
   [switch]$Keep
 )
 $ErrorActionPreference = 'Stop'
@@ -50,6 +53,7 @@ Write-Host "test files: $($small.Length) / $($big.Length) / $($back.Length) byte
 # argument that may contain a space is quoted here.
 function Q([string]$s) { '"' + $s + '"' }
 $common = @('--locale=zh', '--theme=light', '--window=1000x720', '--auto-download')
+if ($Policy) { $common += "--policy=$Policy" }
 $a = Start-Process $Exe -PassThru -ArgumentList (@(
     (Q "--data-dir=$Work\A"), '--device-name=PC-A', '--auto-accept', (Q "--ticket-out=$Work\ticket.txt"),
     (Q "--test-log=$Work\A.log"), (Q "--shot-dir=$shots\A"),

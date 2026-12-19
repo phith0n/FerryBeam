@@ -113,6 +113,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FbSettings dco_decode_fb_settings(dynamic raw);
 
   @protected
+  FbUpload dco_decode_fb_upload(dynamic raw);
+
+  @protected
   int dco_decode_i_32(dynamic raw);
 
   @protected
@@ -132,6 +135,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<FbPairingRequest> dco_decode_list_fb_pairing_request(dynamic raw);
+
+  @protected
+  List<FbUpload> dco_decode_list_fb_upload(dynamic raw);
 
   @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
@@ -255,6 +261,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FbSettings sse_decode_fb_settings(SseDeserializer deserializer);
 
   @protected
+  FbUpload sse_decode_fb_upload(SseDeserializer deserializer);
+
+  @protected
   int sse_decode_i_32(SseDeserializer deserializer);
 
   @protected
@@ -276,6 +285,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<FbPairingRequest> sse_decode_list_fb_pairing_request(
     SseDeserializer deserializer,
   );
+
+  @protected
+  List<FbUpload> sse_decode_list_fb_upload(SseDeserializer deserializer);
 
   @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
@@ -422,6 +434,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_fb_settings(FbSettings self, SseSerializer serializer);
 
   @protected
+  void sse_encode_fb_upload(FbUpload self, SseSerializer serializer);
+
+  @protected
   void sse_encode_i_32(int self, SseSerializer serializer);
 
   @protected
@@ -447,6 +462,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     List<FbPairingRequest> self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_list_fb_upload(List<FbUpload> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_prim_u_8_strict(

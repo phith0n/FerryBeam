@@ -131,6 +131,10 @@ pub struct Tuning {
     pub server_retry_max: Duration,
     /// Shortest time between two wake requests for the same device.
     pub wake_interval: Duration,
+    /// A member whose deliveries the server keeps refusing (`forbidden` /
+    /// `not_found`) is reported with a `mailbox_forbidden` event only after
+    /// the refusals lasted this long. Retries continue regardless.
+    pub mailbox_refused_report_after: Duration,
 }
 
 impl Default for Tuning {
@@ -152,6 +156,7 @@ impl Default for Tuning {
             server_retry_min: Duration::from_secs(2),
             server_retry_max: Duration::from_secs(300),
             wake_interval: Duration::from_secs(120),
+            mailbox_refused_report_after: Duration::from_secs(600),
         }
     }
 }

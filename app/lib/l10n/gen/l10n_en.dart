@@ -140,6 +140,29 @@ class L10nEn extends L10n {
   String get startFailed => 'FerryBeam could not start.';
 
   @override
+  String uploadCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count files',
+      one: '1 file',
+    );
+    return 'Sending $_temp0';
+  }
+
+  @override
+  String get errPairingInterrupted =>
+      'The connection dropped before pairing finished. Make a new code and try again.';
+
+  @override
+  String get errMailboxFull =>
+      'A device has been offline for a long time and its server mailbox is full. It will catch up when it is back online.';
+
+  @override
+  String get errMailboxForbidden =>
+      'The server would not deliver to a device. It may have been removed or not be set up yet; it will catch up over a direct connection.';
+
+  @override
   String get retry => 'Try again';
 
   @override

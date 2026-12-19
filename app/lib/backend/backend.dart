@@ -62,6 +62,9 @@ abstract interface class FerryBeamBackend {
   /// [before] when given.
   Future<List<TimelineItem>> timeline({ItemId? before, int limit = 50});
 
+  /// `node.uploads()`: files this device is serving right now.
+  Future<List<Upload>> uploads();
+
   /// `node.download(item)`: start or resume.
   Future<void> download(ItemId item);
 

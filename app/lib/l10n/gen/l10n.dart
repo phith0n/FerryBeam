@@ -277,6 +277,30 @@ abstract class L10n {
   /// **'FerryBeam could not start.'**
   String get startFailed;
 
+  /// No description provided for @uploadCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Sending {count, plural, =1{1 file} other{{count} files}}'**
+  String uploadCount(int count);
+
+  /// No description provided for @errPairingInterrupted.
+  ///
+  /// In en, this message translates to:
+  /// **'The connection dropped before pairing finished. Make a new code and try again.'**
+  String get errPairingInterrupted;
+
+  /// No description provided for @errMailboxFull.
+  ///
+  /// In en, this message translates to:
+  /// **'A device has been offline for a long time and its server mailbox is full. It will catch up when it is back online.'**
+  String get errMailboxFull;
+
+  /// No description provided for @errMailboxForbidden.
+  ///
+  /// In en, this message translates to:
+  /// **'The server would not deliver to a device. It may have been removed or not be set up yet; it will catch up over a direct connection.'**
+  String get errMailboxForbidden;
+
   /// No description provided for @retry.
   ///
   /// In en, this message translates to:

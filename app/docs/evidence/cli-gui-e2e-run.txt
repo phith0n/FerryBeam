@@ -1,0 +1,34 @@
+﻿CLI 070ca5b6cc ready; ticket issued
+CLI accepted the GUI: True
+GUI joined: True
+transfers finished after 2 s (GUI got file: True, CLI got file: True)
+CLI timeline texts: hello CLI, this is the GUI | hello GUI, this is the CLI
+CLI timeline file: from-gui-30M.bin state=done done_path=direct
+CLI timeline file: from-cli-25M.bin state=local done_path=
+CLI devices: CLI-PC state=offline self=True
+CLI devices: GUI-PC state=direct self=False
+
+--- G.log
+2026-11-15T21:17:35.285799 FB_TEST ready id=df62f716d658bf6df69b21ce2de7a6877f3ae22efc19f6f600f15c874d935bb3 name=GUI-PC members=1
+2026-11-15T21:17:35.289819 FB_TEST joining
+2026-11-15T21:17:35.540373 FB_TEST peer 070ca5b6cc is direct
+2026-11-15T21:17:35.594539 FB_TEST joined in 304 ms; members=2
+2026-11-15T21:17:35.748670 FB_TEST timeline +text from peer: "hello GUI, this is the CLI"
+2026-11-15T21:17:35.749672 FB_TEST received text from CLI-PC: "hello GUI, this is the CLI"
+2026-11-15T21:17:35.792984 FB_TEST timeline +file from peer: from-cli-25M.bin size=26214400 state=transferring path=null
+2026-11-15T21:17:35.792984 FB_TEST received file entry from-cli-25M.bin size=26214400 state=transferring
+2026-11-15T21:17:36.780731 FB_TEST shot C:\Users\anywhere\AppData\Local\Temp\fb-e2e-cli-gui\shots\01-incoming.png
+2026-11-15T21:17:36.812850 FB_TEST shot C:\Users\anywhere\AppData\Local\Temp\fb-e2e-cli-gui\shots\02-incoming.png
+2026-11-15T21:17:36.887022 FB_TEST download done from-cli-25M.bin size=26214400 elapsed_ms=94 MiB/s=266.0 via=direct saved=C:\Users\anywhere\AppData\Local\Temp\fb-e2e-cli-gui\G\downloads\from-cli-25M.bin
+2026-11-15T21:17:36.910944 FB_TEST shot C:\Users\anywhere\AppData\Local\Temp\fb-e2e-cli-gui\shots\03-downloaded.png
+2026-11-15T21:17:37.616883 FB_TEST shot C:\Users\anywhere\AppData\Local\Temp\fb-e2e-cli-gui\shots\04-joined.png
+2026-11-15T21:17:37.616883 FB_TEST peer CLI-PC connected via direct
+2026-11-15T21:17:37.617884 FB_TEST sent text "hello CLI, this is the GUI"
+2026-11-15T21:17:37.618883 FB_TEST sent files C:\Users\anywhere\AppData\Local\Temp\fb-e2e-cli-gui\src\from-gui-30M.bin (round 1)
+2026-11-15T21:17:37.619884 FB_TEST timeline +text from this device: "hello CLI, this is the GUI"
+2026-11-15T21:17:37.619884 FB_TEST timeline +file from this device: from-gui-30M.bin size=31457280 state=local path=C:\Users\anywhere\AppData\Local\Temp\fb-e2e-cli-gui\src\from-gui-30M.bin
+2026-11-15T21:17:37.720102 FB_TEST upload done item=df62f716#4 bytes=31457280/31457280 via=direct
+from-cli-25M.bin   3A60100E69BD227C4A5722F1B849FB7E5916F1F9FD7B4F367BA117D07D1D6AC8 3A60100E69BD227C4A5722F1B849FB7E5916F1F9FD7B4F367BA117D07D1D6AC8 OK
+from-gui-30M.bin   5E6D08CC1ADE0662CB8F72F748EA33EC9EC763E5F4C6746F192E825953596530 5E6D08CC1ADE0662CB8F72F748EA33EC9EC763E5F4C6746F192E825953596530 OK
+RESULT: PASS
+

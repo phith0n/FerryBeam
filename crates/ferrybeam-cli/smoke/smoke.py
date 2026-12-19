@@ -16,7 +16,7 @@ Scenarios:
   5 directory         nested directory, structure and hashes compare
   6 policies          Offline / DirectOnly behaviour (as far as testable locally)
   7 removal           C joins, A removes C, C can no longer sync
-  8 one-shot          A without `run`: text / send --linger / ticket --yes + join
+  8 one-shot          A without `run`: text / send (exits after B downloaded) / ticket --yes + join
 Scenarios 2-8 need 1. Only the Python standard library is used.
 """
 
@@ -420,16 +420,23 @@ def s8_oneshot(ctx):
     src = work / "src" / "oneshot.bin"
     digest = random_file(src, 40 << 20)
     t = time.time()
-    p = A.popen_cmd("send", str(src), "--linger", "8")
+    # Default one-shot send: stays online until every online member has downloaded, then exits by itself.
+    p = A.popen_cmd("send", str(src), "--idle-timeout", "30")
     item_id = wait_until(lambda: next((i["id"] for i in B.timeline(5) if i.get("name") == "oneshot.bin"), None),
                          30, "B sees the one-shot file")
     it = wait_done(B, item_id, 60)
+    t_done = time.time()
     if sha256(it["local_path"]) != digest:
         raise Fail("one-shot send: hash mismatch")
     out, err = p.communicate(timeout=60)
-    if p.returncode != 0 or json.loads(out.strip().splitlines()[-1])["synced"] is not True:
+    t_exit = time.time()
+    res = json.loads(out.strip().splitlines()[-1])
+    if p.returncode != 0 or res["synced"] is not True or res["all_downloaded"] is not True:
         raise Fail(f"one-shot send exited {p.returncode}: {out}")
-    notes.append(f"send --linger 8: 40 MiB downloaded by B while A lingered, process exited after {time.time() - t:.1f}s")
+    if t_exit - t_done > 10:
+        raise Fail(f"one-shot send exited {t_exit - t_done:.1f}s after B finished")
+    notes.append(f"send (default): 40 MiB downloaded by B, sender exited on its own {time.time() - t:.1f}s after start "
+                 f"(≤{t_exit - t_done:.1f}s after B done), all_downloaded=true")
     # One-shot pairing on both sides: A `ticket --yes`, D `join`.
     tp = A.popen_cmd("ticket", "--yes", "--timeout", "60")
     try:

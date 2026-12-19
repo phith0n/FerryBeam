@@ -303,3 +303,13 @@ MainActivity / Flutter（可有可无）
 （经 JNI 读系统 DNS 成功）。网络切换后的效果仍未验证（不能改手机网络设置）。
 
 release 体积：arm64 单 ABI 的 release APK 52 MB；debug APK（三个 ABI、未优化）约 250 MB。
+
+### 7.1 第三轮（适配修复后的核心库）补充
+
+| # | 现象 | 解决 |
+|---|---|---|
+| 12 | 新增事件变体后桥接 crate 编译失败（`non-exhaustive patterns: Event::UploadProgress`） | 映射新变体后重跑 `flutter_rust_bridge_codegen generate`；Dart 侧 `switch` 同样要补分支（analyzer 会报） |
+| 13 | 想看 iroh 的路径选择日志，但桥接层只转发 INFO | `diag.rs` 改为按 `target=level` 指令过滤（默认 `info` + `QUIET_LOG_DIRECTIVES`），启动参数 `--log=iroh=debug`；Windows GUI 进程没有控制台，用 `--log-file=` 写文件。路径事件在 `iroh::_events::path::*` |
+| 14 | release 构建不能 `run-as`，手机上没法放一个"手机原创"的测试文件 | 测试钩子 `--send-generated=NAME:MiB:SEED` 在手机上生成确定性内容，电脑上 `dart run tool/make_test_file.dart` 生成同样内容比哈希 |
+| 15 | 手机日志里只想要本应用的行，但应用重启后 PID 会变 | `adb logcat --uid=<应用 uid>`（`pm list packages -U app.ferrybeam` 查 uid） |
+| 16 | Windows PowerShell 5 读含中文的 `.ps1` 乱码 | 脚本存成带 BOM 的 UTF-8（`tool/android_followup.ps1`） |

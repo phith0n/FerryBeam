@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ferrybeam_core::{Event, FileState, ItemId, Node};
+use ferrybeam_core::{Event, FileState, ItemId, Node, UploadState};
 use serde_json::json;
 use tokio::sync::{mpsc, Notify};
 
@@ -150,6 +150,7 @@ struct Printer {
     seen: HashSet<ItemId>,
     deleted: HashSet<ItemId>,
     progress: HashMap<ItemId, (FileState, Instant, u64)>,
+    uploads: HashMap<u64, Instant>,
 }
 
 impl Printer {
@@ -268,6 +269,39 @@ impl Printer {
             }
             Event::Lagged { missed } => {
                 println!("{now} 事件过多，跳过了 {missed} 条；用 ferrybeam timeline / devices 查看最新状态")
+            }
+            Event::UploadProgress {
+                upload_id,
+                item,
+                peer,
+                state,
+                bytes_sent,
+                total,
+                path,
+            } => {
+                let due = self
+                    .uploads
+                    .get(upload_id)
+                    .is_none_or(|t| t.elapsed() >= Duration::from_secs(2));
+                if !due && *state == UploadState::Sending {
+                    return;
+                }
+                if *state == UploadState::Sending {
+                    self.uploads.insert(*upload_id, Instant::now());
+                } else {
+                    self.uploads.remove(upload_id);
+                }
+                let name = match node.item(*item) {
+                    Ok(Some(it)) => match it.content {
+                        ferrybeam_core::ItemContent::File(f) => f.rel_path.unwrap_or(f.name),
+                        _ => short_item(item),
+                    },
+                    _ => short_item(item),
+                };
+                println!(
+                    "{now} {}",
+                    exec::upload_line(&name, &name_of(peer), *state, *bytes_sent, *total, *path)
+                );
             }
             #[allow(unreachable_patterns)]
             other => println!("{now} {other:?}"),

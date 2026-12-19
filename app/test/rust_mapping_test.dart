@@ -16,6 +16,7 @@ FbFile _file({
   String? errorCode,
   String? error,
   String? localPath,
+  String? donePath,
 }) => FbFile(
   name: 'a.bin',
   size: 1024,
@@ -28,6 +29,7 @@ FbFile _file({
   error: error,
   errorCode: errorCode,
   path: path,
+  donePath: donePath,
 );
 
 FbItem _fileItem(FbFile file) => FbItem(
@@ -173,23 +175,23 @@ void main() {
       expect(item.relPath, 'dir/a.bin');
     });
 
-    test('finished file keeps the remembered path, no rate', () {
+    test('finished file shows the persisted done path, no rate', () {
       final item = itemFromCore(
         _fileItem(
           _file(
             state: 'done',
             path: 'offline',
             done: 1024,
-            localPath: r'C:\d\a.bin',
+            localPath: r'C:\d.bin',
+            donePath: 'direct',
           ),
         ),
-        via: PeerConnection.direct,
         bytesPerSecond: 99,
       ) as FileItem;
       expect(item.state, FileState.done);
       expect(item.via, PeerConnection.direct);
       expect(item.bytesPerSecond, 0);
-      expect(item.localPath, r'C:\d\a.bin');
+      expect(item.localPath, r'C:\d.bin');
     });
 
     test('failure prefers the stable error code', () {
@@ -319,6 +321,43 @@ void main() {
         CircleChanged,
         TimelineChanged,
       ]);
+    });
+
+    test('upload progress', () {
+      final e =
+          eventsFromCore(
+                const FbEvent.uploadProgress(
+                  uploadId: 3,
+                  item: FbItemId(author: _a, seq: 7),
+                  peer: _b,
+                  state: 'done',
+                  bytesSent: 1024,
+                  total: 1024,
+                  path: 'relay',
+                ),
+              ).single
+              as UploadProgress;
+      expect(e.state, UploadState.done);
+      expect(e.upload.uploadId, 3);
+      expect(e.upload.item, const ItemId(_a, 7));
+      expect(e.upload.peer, _b);
+      expect(e.upload.bytesSent, 1024);
+      expect(e.upload.via, PeerConnection.relay);
+      expect(uploadStateFromCore('sending'), UploadState.sending);
+      expect(uploadStateFromCore('aborted'), UploadState.aborted);
+      final u = uploadFromCore(
+        const FbUpload(
+          uploadId: 4,
+          item: FbItemId(author: _a, seq: 8),
+          peer: _b,
+          bytesSent: 10,
+          total: 20,
+          path: 'direct',
+        ),
+      );
+      expect(u.uploadId, 4);
+      expect(u.total, 20);
+      expect(u.via, PeerConnection.direct);
     });
 
     test('lag forces a full re-read', () {

@@ -33,6 +33,21 @@ FileState fileStateFromCore(String value) => switch (value) {
   _ => FileState.failed,
 };
 
+UploadState uploadStateFromCore(String value) => switch (value) {
+  'sending' => UploadState.sending,
+  'done' => UploadState.done,
+  _ => UploadState.aborted,
+};
+
+Upload uploadFromCore(FbUpload u) => Upload(
+  uploadId: u.uploadId.toInt(),
+  item: itemIdFromCore(u.item),
+  peer: u.peer,
+  bytesSent: u.bytesSent.toInt(),
+  total: u.total.toInt(),
+  via: connectionFromCore(u.path),
+);
+
 RelayPolicy relayPolicyFromCore(String value) => switch (value) {
   'direct_only' => RelayPolicy.directOnly,
   'offline' => RelayPolicy.offline,
@@ -104,14 +119,9 @@ PairingRequest pairingFromCore(FbPairingRequest r, {DateTime? now}) =>
       expiresAt: (now ?? DateTime.now()).add(pairingResponseTimeout),
     );
 
-/// [via] is the path to show for a file whose own `path` is `offline`
-/// (finished downloads keep the path their last bytes used, which only the
-/// progress events carry). [bytesPerSecond] comes from the progress events.
-TimelineItem itemFromCore(
-  FbItem i, {
-  PeerConnection? via,
-  int bytesPerSecond = 0,
-}) {
+/// [bytesPerSecond] comes from the progress events. A finished download
+/// shows the path its bytes came over (`done_path`, persisted by the core).
+TimelineItem itemFromCore(FbItem i, {int bytesPerSecond = 0}) {
   final id = itemIdFromCore(i.id);
   final timestamp = DateTime.fromMillisecondsSinceEpoch(i.timestampMs.toInt());
   final f = i.file;
@@ -131,7 +141,9 @@ TimelineItem itemFromCore(
     state: state,
     received: f.bytesDone.toInt(),
     bytesPerSecond: state == FileState.transferring ? bytesPerSecond : 0,
-    via: path != PeerConnection.offline ? path : via,
+    via: path != PeerConnection.offline
+        ? path
+        : (f.donePath == null ? null : connectionFromCore(f.donePath!)),
     localPath: f.localPath,
     error: f.errorCode ?? f.error,
   );
@@ -174,6 +186,28 @@ List<BackendEvent> eventsFromCore(FbEvent e, {int bytesPerSecond = 0}) =>
       FbEvent_RelayConfirmNeeded(:final item, :final size) => [
         RelayConfirmNeeded(item: itemIdFromCore(item), size: size.toInt()),
       ],
+      FbEvent_UploadProgress(
+        :final uploadId,
+        :final item,
+        :final peer,
+        :final state,
+        :final bytesSent,
+        :final total,
+        :final path,
+      ) =>
+        [
+          UploadProgress(
+            Upload(
+              uploadId: uploadId.toInt(),
+              item: itemIdFromCore(item),
+              peer: peer,
+              bytesSent: bytesSent.toInt(),
+              total: total.toInt(),
+              via: connectionFromCore(path),
+            ),
+            uploadStateFromCore(state),
+          ),
+        ],
       FbEvent_Error(:final code, :final message, :final item) => [
         BackendError(
           code: code,

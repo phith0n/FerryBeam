@@ -5,9 +5,11 @@ import 'package:flutter/foundation.dart';
 
 import '../app.dart';
 import '../backend/backend.dart';
+import '../backend/rust_backend.dart';
 import '../launch_options.dart';
 import '../platform/platform_services.dart';
 import '../state/app_controller.dart';
+import 'test_file.dart';
 
 /// Unattended steps for end-to-end runs, switched on by launch options
 /// (`--join=`, `--send-file=`, `--auto-accept` ...; see [TestHooksOptions]).
@@ -91,6 +93,24 @@ class TestHooks {
     }
     controller.backend.events().listen(_onEvent);
 
+    final policy = switch (options.policy) {
+      'default' => RelayPolicy.standard,
+      'direct_only' => RelayPolicy.directOnly,
+      'offline' => RelayPolicy.offline,
+      _ => null,
+    };
+    final current = controller.settings;
+    if (policy != null && current != null) {
+      await controller.updateSettings(current.copyWith(relayPolicy: policy));
+      final backend = controller.backend;
+      final relay = backend is RustBackend
+          ? (await backend.rawDevice()).relayUrl
+          : null;
+      log(
+        'relay policy set to ${policy.name}; relay in use: ${relay ?? 'none'}',
+      );
+    }
+
     final autostart = options.autostart;
     if (autostart != null) {
       await platform.setAutostart(autostart == 'on');
@@ -128,7 +148,22 @@ class TestHooks {
       }
     }
 
-    if (options.sendText != null || options.sendFiles.isNotEmpty) {
+    final files = [...options.sendFiles];
+    for (final spec in options.sendGenerated) {
+      final parts = spec.split(':');
+      final path =
+          '${Directory.systemTemp.path}${Platform.pathSeparator}${parts[0]}';
+      final mib = int.parse(parts[1]);
+      await writeTestFile(
+        path,
+        mib << 20,
+        seed: parts.length > 2 ? int.parse(parts[2]) : 1,
+      );
+      log('generated $path ($mib MiB)');
+      files.add(path);
+    }
+
+    if (options.sendText != null || files.isNotEmpty) {
       final peer = await _waitForPeer();
       if (peer == null) {
         log('no connected member after 180 s; not sending');
@@ -139,9 +174,19 @@ class TestHooks {
         await controller.sendText(options.sendText!);
         log('sent text "${options.sendText}"');
       }
-      if (options.sendFiles.isNotEmpty) {
-        await controller.sendFiles(options.sendFiles);
-        log('sent files ${options.sendFiles.join(', ')}');
+      for (var round = 0; round < options.sendRounds; round++) {
+        final wait = round == 0 ? options.sendDelay : options.sendInterval;
+        if (wait > 0) {
+          log('idle for $wait s before sending files');
+          await Future<void>.delayed(Duration(seconds: wait));
+          for (final m in controller.others) {
+            log('before send: ${m.device.name} is ${m.connection.name}');
+          }
+        }
+        if (files.isNotEmpty) {
+          await controller.sendFiles(files);
+          log('sent files ${files.join(', ')} (round ${round + 1})');
+        }
       }
       await Future<void>.delayed(const Duration(seconds: 3));
       await _shot('sent');
@@ -213,6 +258,12 @@ class TestHooks {
         if (state == FileState.done && _logged.add(item)) {
           unawaited(_logDone(item, event.total));
         }
+      case UploadProgress(:final upload, :final state)
+          when state != UploadState.sending:
+        log(
+          'upload ${state.name} item=${upload.item} '
+          'bytes=${upload.bytesSent}/${upload.total} via=${upload.via.name}',
+        );
       case PeerStateChanged(:final deviceId, :final connection):
         log('peer ${deviceId.substring(0, 10)} is ${connection.name}');
       default:

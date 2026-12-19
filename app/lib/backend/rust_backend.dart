@@ -16,20 +16,27 @@ import 'rust_mapping.dart';
 /// exists, so a caller that subscribes and then re-reads state cannot miss a
 /// change in between.
 class RustBackend implements FerryBeamBackend {
-  RustBackend({this.keyEncryptionKey, this.enableMdns = true});
+  RustBackend({
+    this.keyEncryptionKey,
+    this.enableMdns = true,
+    this.logDirectives,
+    this.logFile,
+  });
 
   /// Android: the Keystore-unwrapped key that seals the identity key.
   final Uint8List? keyEncryptionKey;
   final bool enableMdns;
+
+  /// Extra `target=level` log directives (e.g. `iroh=debug`) and an optional
+  /// file to copy the captured log lines to.
+  final String? logDirectives;
+  final String? logFile;
 
   FbNode? _node;
   Future<void>? _starting;
   StreamSubscription<FbEvent>? _bridgeEvents;
   final _events = StreamController<BackendEvent>.broadcast();
 
-  /// Path last reported by progress events, per file; finished items keep
-  /// showing how their bytes travelled.
-  final _via = <ItemId, PeerConnection>{};
   final _rate = <ItemId, _Rate>{};
 
   FbNode get _n {
@@ -63,6 +70,8 @@ class RustBackend implements FerryBeamBackend {
           downloadDir: config.downloadDir,
           keyEncryptionKey: keyEncryptionKey,
           enableMdns: enableMdns,
+          logDirectives: logDirectives,
+          logFile: logFile,
         ),
       );
     } on FbError catch (e) {
@@ -88,13 +97,11 @@ class RustBackend implements FerryBeamBackend {
     await subscribed.future;
   }
 
-  /// Remembers path and throughput from progress events; returns the
-  /// current bytes per second for [event] (0 for other events).
+  /// Tracks throughput from progress events; returns the current bytes per
+  /// second for [event] (0 for other events).
   int _track(FbEvent event) {
     if (event is! FbEvent_TransferProgress) return 0;
     final id = itemIdFromCore(event.item);
-    final via = connectionFromCore(event.path);
-    if (via != PeerConnection.offline) _via[id] = via;
     if (event.state != 'downloading') {
       _rate.remove(id);
       return 0;
@@ -105,11 +112,7 @@ class RustBackend implements FerryBeamBackend {
 
   TimelineItem _item(FbItem raw) {
     final id = itemIdFromCore(raw.id);
-    return itemFromCore(
-      raw,
-      via: _via[id],
-      bytesPerSecond: _rate[id]?.perSecond ?? 0,
-    );
+    return itemFromCore(raw, bytesPerSecond: _rate[id]?.perSecond ?? 0);
   }
 
   @override
@@ -168,6 +171,11 @@ class RustBackend implements FerryBeamBackend {
             _item(raw),
         ],
       );
+
+  @override
+  Future<List<Upload>> uploads() => _call(
+    (n) async => [for (final u in await n.uploads()) uploadFromCore(u)],
+  );
 
   @override
   Future<void> download(ItemId item) =>

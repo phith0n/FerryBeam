@@ -23,6 +23,8 @@ class LaunchOptions {
     this.dataDir,
     this.fakeBackend = false,
     this.deviceName,
+    this.logDirectives,
+    this.logFile,
     this.hooks = const TestHooksOptions(),
   });
 
@@ -63,6 +65,13 @@ class LaunchOptions {
   /// `--device-name=NAME`: this device's name on first start (default: the
   /// host name / phone model). Handy when two instances share one PC.
   final String? deviceName;
+
+  /// `--log=iroh=debug,ferrybeam_core=debug`: extra log directives for the
+  /// core and iroh (logcat on Android; see also [logFile]).
+  final String? logDirectives;
+
+  /// `--log-file=PATH`: also append those log lines to a file.
+  final String? logFile;
 
   /// Unattended test steps (see `dev/test_hooks.dart`).
   final TestHooksOptions hooks;
@@ -107,6 +116,8 @@ class LaunchOptions {
       fakeBackend:
           (value('backend') ?? environment['FERRYBEAM_BACKEND']) == 'fake',
       deviceName: nonEmpty(value('device-name')),
+      logDirectives: nonEmpty(value('log')),
+      logFile: nonEmpty(value('log-file')),
       hooks: TestHooksOptions(
         autoAccept: args.contains('--auto-accept'),
         autoDownload: args.contains('--auto-download'),
@@ -114,10 +125,15 @@ class LaunchOptions {
         join: value('join'),
         sendText: value('send-text'),
         sendFiles: values('send-file'),
+        sendGenerated: values('send-generated'),
         log: value('test-log'),
         shotDir: value('shot-dir'),
         autostart: value('autostart'),
         logTimeline: args.contains('--log-timeline'),
+        policy: value('policy'),
+        sendDelay: int.tryParse(value('send-delay') ?? '') ?? 0,
+        sendRounds: int.tryParse(value('send-rounds') ?? '') ?? 1,
+        sendInterval: int.tryParse(value('send-interval') ?? '') ?? 0,
       ),
     );
   }
@@ -133,11 +149,27 @@ class TestHooksOptions {
     this.join,
     this.sendText,
     this.sendFiles = const [],
+    this.sendGenerated = const [],
     this.log,
     this.shotDir,
     this.autostart,
     this.logTimeline = false,
+    this.policy,
+    this.sendDelay = 0,
+    this.sendRounds = 1,
+    this.sendInterval = 0,
   });
+
+  /// Seconds to stay idle after a member connects before the first
+  /// `--send-file` round; further rounds wait [sendInterval] seconds each.
+  /// Used to look for path changes on an idle connection.
+  final int sendDelay;
+  final int sendRounds;
+  final int sendInterval;
+
+  /// `default` / `direct_only` / `offline`: set the relay policy at start
+  /// (persisted, like the settings page does).
+  final String? policy;
 
   /// Log every new timeline entry (also the ones this device sends, e.g.
   /// from the share sheet).
@@ -165,6 +197,10 @@ class TestHooksOptions {
   final String? sendText;
   final List<String> sendFiles;
 
+  /// `NAME:MiB:SEED`: generate a deterministic test file in the temp
+  /// directory (see `dev/test_file.dart`) and send it like `--send-file`.
+  final List<String> sendGenerated;
+
   /// Append `FB_TEST` lines here as well as to the debug console.
   final String? log;
 
@@ -178,8 +214,10 @@ class TestHooksOptions {
       join != null ||
       sendText != null ||
       sendFiles.isNotEmpty ||
+      sendGenerated.isNotEmpty ||
       log != null ||
       shotDir != null ||
       autostart != null ||
+      policy != null ||
       logTimeline;
 }

@@ -397,6 +397,40 @@ class TransferProgress extends BackendEvent {
   final FileState state;
 }
 
+/// Phase of a file this device serves to another device.
+enum UploadState { sending, done, aborted }
+
+/// A file this device is serving to another device right now (the sender
+/// side of a transfer; `node.uploads()`).
+@immutable
+class Upload {
+  const Upload({
+    required this.uploadId,
+    required this.item,
+    required this.peer,
+    required this.bytesSent,
+    required this.total,
+    required this.via,
+  });
+
+  final int uploadId;
+  final ItemId item;
+
+  /// Device id of the receiver.
+  final String peer;
+  final int bytesSent;
+  final int total;
+  final PeerConnection via;
+}
+
+/// Upload progress on the sending device. `done` / `aborted` end it.
+class UploadProgress extends BackendEvent {
+  const UploadProgress(this.upload, this.state);
+
+  final Upload upload;
+  final UploadState state;
+}
+
 /// A peer moved between offline, relay and direct.
 class PeerStateChanged extends BackendEvent {
   const PeerStateChanged({required this.deviceId, required this.connection});

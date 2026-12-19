@@ -103,7 +103,8 @@ impl NodeConfig { pub fn new(data_dir, device_name, platform) -> Self }   // 其
 `relay_grace` 15 秒（见 11.4）；`max_concurrent_downloads` 4；`event_capacity` 1024。
 服务端相关（第 9 节）：`server_register_timeout` 3 秒（启动时等登记的上限）；`server_request_timeout` 15 秒（其余每个请求）；
 `mailbox_poll_interval` 60 秒（运行期间定期读信箱的间隔，桌面端没有推送靠它）；`server_retry_min` 2 秒、`server_retry_max` 300 秒
-（登记、投递、读信箱失败后的指数退避）；`wake_interval` 120 秒（同一设备两次唤醒的最短间隔）。
+（登记、投递、读信箱失败后的指数退避）；`wake_interval` 120 秒（同一设备两次唤醒的最短间隔）；
+`mailbox_refused_report_after` 10 分钟（某成员持续拒收多久才发 `mailbox_forbidden` 事件）。
 
 中转地址的优先级：策略为 `Offline` → 不配置任何中转；否则 设置里的 `relay_url` → `default_relays` → iroh 公共中转。
 核心库只用 iroh 的 `presets::Minimal`，**不启用** n0 的 DNS / pkarr 地址发布，设备地址只通过票据、`DeviceInfo` 操作、
@@ -429,7 +430,7 @@ events.into_stream() -> impl Stream<Item = Event> + Send + Unpin   // futures �
 | `removed_from_circle` | 仅事件 | 本机被其他成员移出设备圈 |
 | `no_source` | 预留 | 暂未使用 |
 | `mailbox_full` | 仅事件 | 接收方的服务端信箱满了；这些操作留在队列里，10 分钟后再试（对方上线直连同步后自动出队） |
-| `mailbox_forbidden` | 仅事件 | 服务端拒绝向该成员投递（对方未登记，或对方的 `allow` 里没有本机，例如本机已被移除而自己还不知道）。隔一段时间重试一次仍被拒后，丢弃给该成员排队的操作（直连同步之后仍会补齐） |
+| `mailbox_forbidden` | 仅事件 | 服务端**持续**拒绝向该成员投递超过 `mailbox_refused_report_after`（默认 10 分钟）：对方未登记，或对方的 `allow` 里没有本机（例如本机已被移除而自己还不知道）。只报一次；队列不清，继续按退避重试 |
 
 ## 8. 密钥保护器
 
@@ -456,7 +457,9 @@ pub trait KeyProtector: Send + Sync + 'static {
 
 **登记**（`PUT /v1/device`，每次带完整状态：平台、推送令牌、`allow` = 圈内其他在册成员）：
 启动时（见 2.1，最多等 3 秒，先于连中转）；成员加入 / 移除 / 换圈后；推送令牌变化后；`server_url` 变化后；读信箱或确认得到 `not_found` 后
-（服务端丢了登记）。想要的状态与服务端上次接受的一样时不重复请求。失败按 `server_retry_min`→`server_retry_max` 指数退避重试。
+（服务端丢了登记）。成员变化会立即唤醒后台任务去登记，不等下一次轮询。想要的状态与服务端上次接受的一样时不重复请求。
+失败按 `server_retry_min`→`server_retry_max` 指数退避重试。`shutdown()` 时如果服务端还没有最新的登记（例如刚配对完就关闭），
+先尝试发出，最多等 2 秒。
 启动时没登记上的，之后登记成功会调一次 iroh 的 `Endpoint::network_change()` 并重拨所有成员。注意：iroh 1.4 的中转连接在被拒后按自己的
 退避（10 毫秒起，最长 16 秒，带抖动，无次数上限）重连，`network_change()` 不会打断这个等待，所以**登记成功到连上官方中转最多约 16 秒**；
 这段时间局域网直连照常。
@@ -468,7 +471,9 @@ pub trait KeyProtector: Send + Sync + 'static {
 - `rate_limited`：所有服务端请求暂停到 `Retry-After`（没有时 30 秒），之后继续。
 - 网络错误、5xx、超时：留在队列，按退避重试；`network_changed()` 立即重试。进程重启后队列还在。
 - `mailbox_full`：该接收方暂停 10 分钟，发一次 `mailbox_full` 事件。
-- `forbidden` / `not_found`（接收方）：先暂停一会儿再试一次（对方可能刚换圈还没重新登记），仍被拒则清掉给它的队列并发 `mailbox_forbidden` 事件。
+- `forbidden` / `not_found`（接收方）：最常见的原因是对方刚配对 / 成员刚变化、还没重新登记（例如手机配对完马上进了后台）。
+  **不清队列**，对该接收方按 30 秒起、翻倍、封顶 5 分钟（同时不超过 `server_retry_max`）的退避持续重试，直到投递成功、对方直连确认、
+  对方不再是成员或条目超过 7 天。持续被拒超过 `mailbox_refused_report_after`（10 分钟）才发一次 `mailbox_forbidden` 事件，之后照样重试。
 - `too_large`：多操作的信封则把本地信封上限减半后重打包；单个操作则出队并发 `too_large` 事件。
 - 队列条目超过 7 天（服务端信箱的保存期）、接收方不再是成员时出队。
 - 不能装进信封的操作（例如超过约 16 KB 的文字）不走信箱，改为唤醒对方。
@@ -726,6 +731,11 @@ async fn main() -> ferrybeam_core::Result<()> {
 
 新增测试：`tests/reconnect.rs`（2）、`tests/lifecycle.rs`（10）、单元测试 2 个。现在共 81 个单元测试、42 个集成测试。
 
+**登记竞态修复（第五次会话）**：刚配对完对方还没登记新 `allow` 时，投递得到 `forbidden` / `not_found` 后不再清队列，改为长退避持续重试，
+持续 10 分钟才报 `mailbox_forbidden`（第 9 节）；`shutdown()` 先发出未完成的登记（最多 2 秒）。新增 `Tuning::mailbox_refused_report_after`。
+`tests/server_mailbox.rs` 新增 2 个：接收方登记晚于首次投递仍能从信箱拿到且发送方不报错；配对后立即关闭也能收到信箱内容。
+现在共 81 个单元测试、44 个集成测试。
+
 **已实现并通过自动化测试**
 
 - 单元测试 79 个（新增 2 个：版本 2 信封的往返 / 篡改 / 版本混淆 / 尺寸上限，合并打包的上限与顺序）。
@@ -733,7 +743,7 @@ async fn main() -> ferrybeam_core::Result<()> {
   - 原有 22 个不变（`pairing_sync` 7、`transfer` 7、`policy_security` 7、`shared` 1）。
   - `tests/server_mailbox.rs`（8）：对方离线时投递、发送方关机后接收方启动从信箱拿到、三条文字合并成一个信封、信箱和直连各到一次不重复；
     `handle_push` 带内嵌信封（服务端已停也立即出现）/ 不带时去读信箱 / 坏信封（非信封字节、发给别人的、被篡改的）跳过并确认、不阻塞后面的；
-    成员加入后新成员可投递、被移除成员（自己还不知道）投递得到 `mailbox_forbidden` 事件且队列清空；服务端不可达时启动不卡住
+    成员加入后新成员可投递、被移除成员（自己还不知道）持续被拒后得到 `mailbox_forbidden` 事件且继续重试；服务端不可达时启动不卡住
     （测得 3 秒左右）、局域网 / 中转同步照常、待投递留在队列，服务端恢复后自动登记并补投；`Offline` 策略不发任何请求、切回后先登记；
     `rate_limited` 按 `Retry-After` 等待后全部投递成功；`mailbox_full` 发事件、剩余留在队列，对方上线直连后队列清空且无重复；
     装不进信封的文字触发唤醒推送，且同一设备不重复唤醒。

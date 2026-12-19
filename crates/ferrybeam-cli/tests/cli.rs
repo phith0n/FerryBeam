@@ -111,13 +111,30 @@ fn parses_subcommands() {
             relay_policy: Some("direct-only".into()),
             auto_download_limit: Some("20M".into()),
             download_dir: None,
-            relay_url: None
+            relay_url: None,
+            server_url: None
         }
     );
     assert_eq!(
         p(&["accept", "3"]).unwrap(),
         Command::Accept { request_id: 3 }
     );
+    assert_eq!(
+        p(&["send", "a", "b"]).unwrap(),
+        Command::Send {
+            paths: vec!["a".into(), "b".into()],
+            linger: None,
+            idle_timeout: 15
+        }
+    );
+    assert!(matches!(
+        p(&["send", "a", "--idle-timeout", "3", "--linger", "0"]).unwrap(),
+        Command::Send {
+            linger: Some(0),
+            idle_timeout: 3,
+            ..
+        }
+    ));
     assert!(p(&["set", "--relay-policy", "sometimes"]).is_err());
     assert!(p(&["set", "--auto-download-limit", "lots"]).is_err());
     assert!(p(&["text"]).is_err());
@@ -195,6 +212,7 @@ fn json_shapes_one_shot() {
             "data_dir",
             "device",
             "member_count",
+            "server",
             "settings"
         ]
     );
@@ -207,6 +225,11 @@ fn json_shapes_one_shot() {
         ["direct_addrs", "id", "name", "platform", "relay_url"]
     );
     assert_eq!(v["settings"]["relay_policy"], "offline");
+    assert_eq!(
+        keys(&v["server"]),
+        ["active", "configured", "pending_deliveries", "registered"]
+    );
+    assert_eq!(v["server"]["configured"], false);
     let me = v["device"]["id"].as_str().unwrap().to_string();
 
     let (code, v) = fb(&dir, &["init", "--name", "other"]);
@@ -232,6 +255,15 @@ fn json_shapes_one_shot() {
     );
     assert_eq!(code, 0, "{v}");
     assert_eq!(v["auto_download_limit"], 20u64 << 20);
+    // Server address: stored; with the Offline policy the client stays inactive.
+    let (code, v) = fb(&dir, &["set", "--server-url", "https://fb.example.invalid"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["server_url"], "https://fb.example.invalid");
+    let (_, v) = fb(&dir, &["info"]);
+    assert_eq!(v["server"]["configured"], true);
+    assert_eq!(v["server"]["active"], false);
+    let (_, v) = fb(&dir, &["set", "--server-url", "none"]);
+    assert!(v["server_url"].is_null());
 
     let (_, v) = fb(&dir, &["devices"]);
     assert_eq!(keys(&v), ["id", "members"]);
@@ -259,7 +291,11 @@ fn json_shapes_one_shot() {
     std::fs::write(&f, b"hello").unwrap();
     let (code, v) = fb(&dir, &["send", f.to_str().unwrap(), "--linger", "0"]);
     assert_eq!(code, 0, "{v}");
-    assert_eq!(keys(&v), ["ids", "items", "synced", "total_bytes"]);
+    assert_eq!(
+        keys(&v),
+        ["all_downloaded", "ids", "items", "synced", "total_bytes"]
+    );
+    assert!(v["all_downloaded"].is_null(), "no other member: not waited");
     assert_eq!(v["total_bytes"], 5);
     assert_eq!(v["items"][0]["kind"], "file");
     assert_eq!(v["items"][0]["state"], "local");

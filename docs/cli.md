@@ -20,8 +20,11 @@ cargo build --release -p ferrybeam-cli      # → target/release/ferrybeam(.exe)
 **只能在常驻模式下用的**：`requests`、`accept`、`reject`（加入请求只存在于持有节点的进程内存里）。
 临时模式下的 `ticket` 会自己一直等加入请求（`--yes` 自动接受，否则在终端询问）。
 
-**发送方要在线**：文件不复制，对方下载时才从本机读取。临时模式的 `send` 送达后默认继续在线直到 Ctrl-C，
-`--linger <秒>` 限定时长，`--linger 0` 送达即退出（对方之后要等本机再上线）。
+**发送方要在线**：文件不复制，对方下载时才从本机读取。临时模式的 `send` 送达后默认继续在线，
+根据核心库的上传进度（`upload_progress` 事件 / `uploads()`）等到**送达时在线的每台设备都把每个文件下载完**再退出；
+期间掉线的设备不再等。若持续 `--idle-timeout` 秒（默认 15）没有任何设备在下载这些文件（例如对方设了手动下载、
+`DirectOnly` 在等直连），或按了 Ctrl-C，也会退出，此时 `all_downloaded` 为 `false`。
+`--linger <秒>` 改为固定在线这么久；`--linger 0` 送达即退出（对方之后要等本机再上线）。
 
 ### 本机通道
 
@@ -44,6 +47,7 @@ cargo build --release -p ferrybeam-cli      # → target/release/ferrybeam(.exe)
 | `--sync-timeout <SECS>` | 临时模式下等待操作送达在线设备的最长时间，默认 10。 |
 
 日志：设置 `RUST_LOG`（例如 `RUST_LOG=ferrybeam_core=debug`）后输出到 stderr；`run` 默认输出核心库的警告。
+过滤里总会追加 `ferrybeam_core::QUIET_LOG_DIRECTIVES`（压掉无网络时 mDNS 的告警刷屏），除非 `RUST_LOG` 自己写了 `swarm_discovery` 的级别。
 
 ## 3. 命令
 
@@ -53,7 +57,7 @@ cargo build --release -p ferrybeam-cli      # → target/release/ferrybeam(.exe)
 | 命令 | 作用 |
 |---|---|
 | `init [--name N] [--policy P]` | 初始化本机身份（名字默认取计算机名；`--policy` 设初始中转策略）。已初始化时只显示信息、忽略参数。 |
-| `info` | 本机 ID、名字、中转地址、直连地址、设备圈、设置、是否有常驻进程。 |
+| `info` | 本机 ID、名字、中转地址、直连地址、设备圈、服务端状态（`server_status()`：是否配置 / 启用 / 已登记、待投递条数）、设置、是否有常驻进程。 |
 | `ticket [--yes] [--timeout S]` | 生成配对票据（10 分钟有效、一次性）。常驻模式：立即返回票据，用 `requests` / `accept` 回答。临时模式：打印票据后等待加入请求，接受后等新设备连上并同步。 |
 | `join <票据>` | 加入对方的设备圈；对方确认后返回。 |
 | `requests` | 等待回答的加入请求（常驻）。 |
@@ -63,7 +67,7 @@ cargo build --release -p ferrybeam-cli      # → target/release/ferrybeam(.exe)
 | `remove <设备>` | 把设备移出设备圈。 |
 | `leave` | 退出设备圈，本机另起单人圈。 |
 | `text <文字…>` | 发文字（多个参数用空格连接；单独的 `-` 从标准输入读）。 |
-| `send <路径…> [--linger S]` | 发文件或目录（目录递归，保留结构）。 |
+| `send <路径…> [--linger S] [--idle-timeout S]` | 发文件或目录（目录递归，保留结构）。临时模式的等待规则见第 1 节。 |
 | `timeline [--limit N] [--before ID]` | 时间线，新的在前；人类输出按时间正序显示。 |
 | `item <ID>` | 单个条目。 |
 | `download <ID> [--no-wait] [--allow-relay] [--timeout S]` | 下载并等到完成（显示进度）。需要确认走中转时：`--allow-relay` 自动同意；否则常驻模式提示你另开终端 `confirm-relay`，临时模式以退出码 6 结束。 |
@@ -71,7 +75,7 @@ cargo build --release -p ferrybeam-cli      # → target/release/ferrybeam(.exe)
 | `confirm-relay <ID> [--deny]` | 同意走中转；`--deny` 改为等直连。 |
 | `delete <ID>` | 对全圈删除条目。 |
 | `settings` | 查看设置。 |
-| `set [--relay-policy P] [--auto-download-limit SIZE] [--download-dir DIR] [--relay-url URL]` | 修改设置。`P`：`default` / `direct-only` / `offline`。`SIZE`：字节数，可带 `K`/`M`/`G`（1024 进制），`none` = 不限，`0` = 全部手动。`URL`：`none` = 用默认中转。 |
+| `set [--relay-policy P] [--auto-download-limit SIZE] [--download-dir DIR] [--relay-url URL] [--server-url URL]` | 修改设置。`P`：`default` / `direct-only` / `offline`。`SIZE`：字节数，可带 `K`/`M`/`G`（1024 进制），`none` = 不限，`0` = 全部手动。`--relay-url none` = 用默认中转。`--server-url`：服务端地址 `scheme://host[:port]`，`none` = 不使用服务端。 |
 | `run` | 常驻模式。 |
 | `stop` | 让常驻进程优雅退出。 |
 
@@ -82,7 +86,8 @@ cargo build --release -p ferrybeam-cli      # → target/release/ferrybeam(.exe)
   `message` 是给人看的说明（中文概括 + 核心库英文细节），不要解析。
 - 例外（多行，每行一个对象）：`run`；临时模式的 `ticket`（先一行 `{"ticket","expires_in_secs"}`，接受或拒绝后再一行最终结果）。
 - 进度信息只在人类模式下写到 stderr。
-- 嵌套的核心类型（`DeviceInfo`、`Circle`、`Member`、`Settings`、`TimelineItem`、`PairingRequestInfo`、`Event`）
+- `TimelineItem` 的文件条目带核心库的 `done_path`（本机下载完成时走的路径 `direct` / `relay`），人类输出显示为"（经直连）"。
+- 嵌套的核心类型（`ServerStatus`、`DeviceInfo`、`Circle`、`Member`、`Settings`、`TimelineItem`、`PairingRequestInfo`、`Event`）
   直接用核心库的 JSON 形状，见 `core-api.md` 第 4、6 节。
 - `synced`：`true` 已确认送达所有在线成员；`false` 超时未确认（内容已保存，下次连上自动同步）；
   `null` 没有等待（常驻模式由常驻进程继续同步，或圈里没有其他成员）。
@@ -90,18 +95,18 @@ cargo build --release -p ferrybeam-cli      # → target/release/ferrybeam(.exe)
 | 命令 | 成功时的 JSON |
 |---|---|
 | `init` | 同 `info`，另加 `"created": bool`（本次是否新建身份） |
-| `info` | `{"device": DeviceInfo, "circle_id", "member_count", "settings": Settings, "data_dir", "daemon": bool}` |
+| `info` | `{"device": DeviceInfo, "circle_id", "member_count", "server": ServerStatus, "settings": Settings, "data_dir", "daemon": bool}` |
 | `ticket`（常驻） | `{"ticket", "expires_in_secs"}` |
 | `ticket`（临时，最后一行） | `{"ticket", "request": PairingRequestInfo, "accepted": bool, "synced": bool\|null}` |
 | `join` | `{"circle": Circle, "synced"}` |
 | `requests` | `{"requests": [PairingRequestInfo]}` |
-| `accept` / `reject` | `{"request_id", "accepted": bool}` |
+| `accept` / `reject` | `{"request_id", "accepted": bool}`（用 `respond_pairing_wait`：接受时等到对方确认加入才返回；对方中途断开为 `pairing_interrupted`） |
 | `devices` | `Circle`：`{"id", "members": [Member]}` |
 | `rename` | `{"name", "synced"}` |
 | `remove` | `{"removed": 设备 ID, "synced"}` |
 | `leave` | `{"circle_id": 新圈 ID}` |
 | `text` | `{"id": 条目 ID, "synced"}` |
-| `send` | `{"ids": [条目 ID], "items": [TimelineItem], "total_bytes", "synced"}` |
+| `send` | `{"ids": [条目 ID], "items": [TimelineItem], "total_bytes", "synced", "all_downloaded": bool\|null}`（`all_downloaded`：`true` 在线设备都已下载完；`false` 因空闲超时或 Ctrl-C 提前退出、或送达时没有在线设备；`null` 没有等待——常驻模式、`--linger`、圈里没有其他成员） |
 | `timeline` | `{"items": [TimelineItem], "next_before": 条目 ID\|null}`（`next_before` 非空表示可能还有更早的，传给 `--before`） |
 | `item` | `TimelineItem` |
 | `download` | `{"item": TimelineItem, "elapsed_secs", "resumed_from": 字节}`（`resumed_from`：本次开始时已有的字节数，近似值） |
@@ -110,7 +115,7 @@ cargo build --release -p ferrybeam-cli      # → target/release/ferrybeam(.exe)
 | `delete` | `{"id", "synced"}` |
 | `settings` / `set` | `Settings`（`set` 返回保存后的值） |
 | `stop` | `{"stopped": true}` |
-| `run` | 第一行 `{"event":"started","device": DeviceInfo,"port","pid"}`；之后每行一个核心库 `Event`（`{"event":"timeline_changed",…}` 等）；退出时 `{"event":"stopped"}` |
+| `run` | 第一行 `{"event":"started","device": DeviceInfo,"port","pid"}`；之后每行一个核心库 `Event`（`{"event":"timeline_changed",…}`、发送方的 `{"event":"upload_progress",…}` 等；人类模式下下载和上传进度每条传输约 2 秒打印一行）；退出时 `{"event":"stopped"}` |
 
 ### 错误码
 
@@ -171,8 +176,8 @@ python crates/ferrybeam-cli/smoke/smoke.py [--big-mb 150] [--only 1,3,4] [--keep
 
 ## 7. 已知限制
 
-- 临时模式下关闭节点：圈里有离线成员时约 3 秒（核心库关闭端点时等待未完成的拨号），所以临时命令此时至少耗时约 3 秒。
-- 发送方没有上传进度（核心库不提供），临时模式 `send` 无法知道对方何时下载完，只能靠 `--linger` 或 Ctrl-C。
+- 临时模式 `send` 只等送达时在线的设备；它们若已从别的成员拿到文件（不经本机），本机收不到"上传完成"，要等空闲超时才退出。
+- 被动的上传进度按传输流报告；事件过多（`lagged`）时可能漏掉"完成"，同样靠空闲超时兜底。
 - `download` 输出里的 `resumed_from` 取第一条"下载中"进度事件或数据库里的进度，是近似值。
 - 本机通道没有命令级的并发限制；同一时刻多个客户端的命令在常驻进程里并发执行。
 - 时间线里的短 ID 只在最近 10 000 条里匹配。

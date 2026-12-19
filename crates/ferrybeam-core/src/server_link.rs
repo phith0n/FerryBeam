@@ -65,9 +65,14 @@ const WAKE_GRACE: Duration = Duration::from_secs(5);
 const WAKES_PER_MINUTE: usize = 5;
 /// A recipient whose mailbox is full is retried after this long.
 const MAILBOX_FULL_PAUSE: Duration = Duration::from_secs(600);
-/// A recipient that refused a delivery is tried once more after this long
-/// (capped by `Tuning::server_retry_max`).
-const FORBIDDEN_RETRY: Duration = Duration::from_secs(30);
+/// A recipient that refused a delivery (`forbidden` / `not_found`, usually
+/// because it has not re-registered after a membership change yet) is
+/// retried after this long, doubling up to `REFUSED_RETRY_MAX` (both capped
+/// by `Tuning::server_retry_max`).
+const REFUSED_RETRY_MIN: Duration = Duration::from_secs(30);
+const REFUSED_RETRY_MAX: Duration = Duration::from_secs(300);
+/// Upper bound for the registration attempted while shutting down.
+const SHUTDOWN_REGISTER_TIMEOUT: Duration = Duration::from_secs(2);
 /// Used when a `rate_limited` answer has no `Retry-After`.
 const DEFAULT_RETRY_AFTER: Duration = Duration::from_secs(30);
 /// Queue entries older than the server's mailbox lifetime are dropped.
@@ -102,8 +107,9 @@ struct LinkState {
     outbox_due: Option<Instant>,
     outbox_failures: u32,
     paused: HashMap<DeviceId, Instant>,
-    /// Recipients that refused one delivery (`forbidden` / `not_found`).
-    refused: HashSet<DeviceId>,
+    /// Recipients that refuse deliveries (`forbidden` / `not_found`): when
+    /// the refusals started and how many there were.
+    refused: HashMap<DeviceId, (Instant, u32)>,
     notified: HashSet<(DeviceId, ErrorCode)>,
     wake_pending: HashMap<DeviceId, Instant>,
     wake_last: HashMap<DeviceId, Instant>,
@@ -129,7 +135,7 @@ impl Default for LinkState {
             outbox_due: None,
             outbox_failures: 0,
             paused: HashMap::new(),
-            refused: HashSet::new(),
+            refused: HashMap::new(),
             notified: HashSet::new(),
             wake_pending: HashMap::new(),
             wake_last: HashMap::new(),
@@ -150,6 +156,7 @@ pub(crate) struct Stats {
     pub envelopes_fetched: AtomicU64,
     pub envelopes_skipped: AtomicU64,
     pub wakes_sent: AtomicU64,
+    pub deliveries_refused: AtomicU64,
 }
 
 /// Per-node state of the server client.
@@ -388,6 +395,25 @@ pub(crate) async fn ensure_registered(inner: &Arc<Inner>, timeout: Duration) -> 
             false
         }
     }
+}
+
+/// Called by `Node::shutdown` before anything stops: if the server does not
+/// hold the wanted registration yet (for example the circle changed a moment
+/// ago), try to send it, waiting at most two seconds.
+pub(crate) async fn register_before_shutdown(inner: &Arc<Inner>) {
+    if !active(inner) {
+        return;
+    }
+    let current = lock(&inner.server.state).registered.clone();
+    if current.is_some() && current == wanted(inner).ok() {
+        return;
+    }
+    let node = inner.clone();
+    let task = inner.rt.spawn(async move {
+        ensure_registered(&node, SHUTDOWN_REGISTER_TIMEOUT).await;
+    });
+    let limit = SHUTDOWN_REGISTER_TIMEOUT + Duration::from_millis(200);
+    let _ = tokio::time::timeout(limit, task).await;
 }
 
 /// Members or the push token changed: register again soon.
@@ -664,7 +690,11 @@ fn prune(inner: &Inner) -> Result<BTreeMap<DeviceId, Vec<OutboxEntry>>> {
     for (recipient, ids) in gone {
         inner.store.outbox_remove(&recipient, &ids)?;
     }
-    lock(&inner.server.state).outbox_nonempty = !keep.is_empty();
+    let mut st = lock(&inner.server.state);
+    st.outbox_nonempty = !keep.is_empty();
+    // A refusal streak ends when nothing is queued for that member anymore.
+    st.refused.retain(|d, _| keep.contains_key(d));
+    drop(st);
     Ok(keep)
 }
 
@@ -753,32 +783,38 @@ async fn flush(inner: &Arc<Inner>, client: &Client) {
                             break;
                         }
                         Some(ApiCode::Forbidden) | Some(ApiCode::NotFound) => {
-                            // Right after a membership change the recipient
-                            // may not have re-registered yet: try once more
-                            // after a pause before giving up.
-                            let first = {
+                            // Usually the recipient has not re-registered
+                            // since the membership changed (it just paired
+                            // and went to the background). Keep the queue
+                            // and retry with a long backoff; entries leave
+                            // it on success, direct sync, membership end or
+                            // age. Only persistent refusals are reported.
+                            bump(&stats.deliveries_refused);
+                            let tuning = &inner.cfg.tuning;
+                            let report = {
                                 let mut st = lock(&inner.server.state);
-                                let first = st.refused.insert(recipient);
-                                if first {
-                                    let pause =
-                                        inner.cfg.tuning.server_retry_max.min(FORBIDDEN_RETRY);
-                                    st.paused.insert(recipient, now + pause);
-                                }
-                                first
+                                let entry = st.refused.entry(recipient).or_insert((now, 0));
+                                entry.1 += 1;
+                                let since = entry.0;
+                                let factor = 1u32 << (entry.1 - 1).min(16);
+                                let pause = REFUSED_RETRY_MIN
+                                    .saturating_mul(factor)
+                                    .min(REFUSED_RETRY_MAX)
+                                    .min(tuning.server_retry_max);
+                                st.paused.insert(recipient, now + pause);
+                                now.duration_since(since) >= tuning.mailbox_refused_report_after
                             };
-                            if first {
-                                break;
+                            debug!(peer = %recipient.short(), "delivery refused by the server: {e}");
+                            if report {
+                                notify_once(
+                                    inner,
+                                    &recipient,
+                                    ErrorCode::MailboxForbidden,
+                                    &batch,
+                                    "the server keeps refusing delivery to this member \
+                                     (not registered or not allowed); still retrying",
+                                );
                             }
-                            let _ = inner.store.outbox_clear(&recipient);
-                            lock(&inner.server.state).refused.remove(&recipient);
-                            notify_once(
-                                inner,
-                                &recipient,
-                                ErrorCode::MailboxForbidden,
-                                &batch,
-                                "the server refused delivery to this member \
-                                 (not registered or not allowed)",
-                            );
                             break;
                         }
                         Some(ApiCode::TooLarge) if batch.len() > 1 => {

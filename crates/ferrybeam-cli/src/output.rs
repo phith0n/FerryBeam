@@ -130,6 +130,11 @@ pub fn describe(code: ErrorCode) -> &'static str {
         ErrorCode::Unsupported => "暂不支持",
         ErrorCode::Shutdown => "节点已关闭",
         ErrorCode::RemovedFromCircle => "本机已被移出设备圈",
+        ErrorCode::PairingInterrupted => {
+            "配对在完成前中断（对方未确认加入）；请重新生成票据再配对一次，或用 remove 撤销"
+        }
+        ErrorCode::MailboxFull => "对方的服务端信箱已满，稍后自动重试",
+        ErrorCode::MailboxForbidden => "服务端拒绝向该设备投递（对方未登记或已不在圈内）",
         _ => "",
     }
 }
@@ -239,6 +244,9 @@ pub fn format_item(item: &TimelineItem) -> String {
                 if f.state == FileState::Done {
                     s.push_str(&format!(" → {}", p.display()));
                 }
+            }
+            if let Some(dp) = f.done_path {
+                s.push_str(&format!("（经{}）", conn_label(dp)));
             }
             if let Some(code) = f.error_code {
                 s.push_str(&format!("（{}：{}）", code.as_str(), describe(code)));

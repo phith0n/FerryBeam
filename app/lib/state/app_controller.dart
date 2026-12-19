@@ -73,6 +73,10 @@ class AppController extends ChangeNotifier {
   bool hasOlder = false;
   final List<PairingRequest> pairingRequests = [];
 
+  /// Files this device is serving to others, by upload id. Keeps the Android
+  /// foreground service up while another device downloads from this one.
+  final Map<int, Upload> uploads = {};
+
   final _notices = StreamController<Notice>.broadcast();
   Stream<Notice> get notices => _notices.stream;
 
@@ -102,6 +106,9 @@ class AppController extends ChangeNotifier {
     self = await backend.device();
     circle = await backend.circle();
     settings = await backend.settings();
+    for (final u in await backend.uploads()) {
+      uploads[u.uploadId] = u;
+    }
     // Requests that arrived before this UI existed (events do not replay).
     for (final request in await backend.pendingPairingRequests()) {
       if (!pairingRequests.any((r) => r.requestId == request.requestId)) {
@@ -141,6 +148,13 @@ class AppController extends ChangeNotifier {
         _applyProgress(event);
       case PeerStateChanged():
         _applyPeerState(event);
+      case UploadProgress(:final upload, :final state):
+        if (state == UploadState.sending) {
+          uploads[upload.uploadId] = upload;
+        } else {
+          uploads.remove(upload.uploadId);
+        }
+        _notify();
       case CircleChanged():
         unawaited(_reloadCircle());
       case PairingRequested(:final request):

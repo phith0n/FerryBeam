@@ -122,6 +122,20 @@ class L10nZh extends L10n {
   String get startFailed => 'FerryBeam 无法启动。';
 
   @override
+  String uploadCount(int count) {
+    return '正在发送 $count 个文件';
+  }
+
+  @override
+  String get errPairingInterrupted => '配对还没完成连接就断了。请生成新的二维码再试一次。';
+
+  @override
+  String get errMailboxFull => '有台设备离线太久，它在服务器上的信箱满了。它重新上线后会自动补齐。';
+
+  @override
+  String get errMailboxForbidden => '服务器拒绝转交给某台设备（它可能已被移除或尚未登记），等直接连上后会自动补齐。';
+
+  @override
   String get retry => '重试';
 
   @override

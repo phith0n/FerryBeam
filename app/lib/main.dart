@@ -52,7 +52,11 @@ Future<void> main(List<String> args) async {
   } else {
     await RustLib.init();
     final env = await _nodeEnvironment(platform, options);
-    backend = RustBackend(keyEncryptionKey: env.keyEncryptionKey);
+    backend = RustBackend(
+      keyEncryptionKey: env.keyEncryptionKey,
+      logDirectives: options.logDirectives,
+      logFile: options.logFile,
+    );
     config = NodeConfig(
       dataDir: env.dataDir,
       deviceName: options.deviceName ?? env.deviceName,

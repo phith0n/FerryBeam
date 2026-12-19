@@ -164,6 +164,9 @@ class FakeBackend implements FerryBeamBackend {
   }
 
   @override
+  Future<List<Upload>> uploads() async => const [];
+
+  @override
   Future<List<PairingRequest>> pendingPairingRequests() async => [
     ..._pending.values,
   ];

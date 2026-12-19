@@ -66,6 +66,11 @@ pub struct FbConfig {
     /// falls back to the core's plain, permission-protected key file.
     pub key_encryption_key: Option<Vec<u8>>,
     pub enable_mdns: bool,
+    /// Extra log directives (`target=level,...`), e.g. `iroh=debug` for
+    /// path-selection logs; the core's quiet directives always apply.
+    pub log_directives: Option<String>,
+    /// Also append captured log lines to this file (desktop diagnostics).
+    pub log_file: Option<String>,
 }
 
 /// `ItemId { author, seq }`.
@@ -129,6 +134,19 @@ pub struct FbFile {
     pub error_code: Option<String>,
     /// `offline` / `relay` / `direct`.
     pub path: String,
+    /// Downloads finished on this device: the path the bytes came over
+    /// (`direct` / `relay`), persisted by the core. `None` otherwise.
+    pub done_path: Option<String>,
+}
+
+/// A file this device is serving to another device (`Node::uploads`).
+pub struct FbUpload {
+    pub upload_id: i64,
+    pub item: FbItemId,
+    pub peer: String,
+    pub bytes_sent: i64,
+    pub total: i64,
+    pub path: String,
 }
 
 /// A timeline entry; exactly one of `text` and `file` is set.
@@ -166,6 +184,16 @@ pub enum FbEvent {
     RelayConfirmNeeded {
         item: FbItemId,
         size: i64,
+    },
+    /// This device serves a file: `sending` / `done` / `aborted`.
+    UploadProgress {
+        upload_id: i64,
+        item: FbItemId,
+        peer: String,
+        state: String,
+        bytes_sent: i64,
+        total: i64,
+        path: String,
     },
     Error {
         code: String,
@@ -270,6 +298,7 @@ fn item(i: core::TimelineItem) -> FbItem {
                 error: f.error,
                 error_code: f.error_code.map(|c| c.as_str().to_string()),
                 path: f.path.as_str().to_string(),
+                done_path: f.done_path.map(|p| p.as_str().to_string()),
             }),
         ),
     };
@@ -323,6 +352,23 @@ fn event(e: Event) -> FbEvent {
             item: item_id(item),
             size: size as i64,
         },
+        Event::UploadProgress {
+            upload_id,
+            item,
+            peer,
+            state,
+            bytes_sent,
+            total,
+            path,
+        } => FbEvent::UploadProgress {
+            upload_id: upload_id as i64,
+            item: item_id(item),
+            peer: peer.to_string(),
+            state: upload_state(state).to_string(),
+            bytes_sent: bytes_sent as i64,
+            total: total as i64,
+            path: path.as_str().to_string(),
+        },
         Event::Error {
             code,
             message,
@@ -335,6 +381,14 @@ fn event(e: Event) -> FbEvent {
         Event::Lagged { missed } => FbEvent::Lagged {
             missed: missed as i64,
         },
+    }
+}
+
+fn upload_state(s: core::UploadState) -> &'static str {
+    match s {
+        core::UploadState::Sending => "sending",
+        core::UploadState::Done => "done",
+        core::UploadState::Aborted => "aborted",
     }
 }
 
@@ -390,6 +444,7 @@ impl FbNode {
     /// `Node::start_shared`: idempotent per data directory.
     pub async fn start(config: FbConfig) -> Result<FbNode, FbError> {
         diag::install();
+        diag::configure(config.log_directives.as_deref(), config.log_file.as_deref());
         let mut cfg = NodeConfig::new(
             &config.data_dir,
             config.device_name,
@@ -445,8 +500,27 @@ impl FbNode {
             .collect()
     }
 
-    pub fn respond_pairing(&self, request_id: i64, accept: bool) -> Result<(), FbError> {
-        Ok(self.node.respond_pairing(request_id as u64, accept)?)
+    /// `respond_pairing_wait`: returns once the joining device has adopted
+    /// the circle (or with `pairing_interrupted` when it did not).
+    pub async fn respond_pairing(&self, request_id: i64, accept: bool) -> Result<(), FbError> {
+        let node = self.node.clone();
+        on_rt(async move { Ok(node.respond_pairing_wait(request_id as u64, accept).await?) }).await
+    }
+
+    /// Files this device is serving right now (re-readable upload state).
+    pub fn uploads(&self) -> Vec<FbUpload> {
+        self.node
+            .uploads()
+            .into_iter()
+            .map(|u| FbUpload {
+                upload_id: u.upload_id as i64,
+                item: item_id(u.item),
+                peer: u.peer.to_string(),
+                bytes_sent: u.bytes_sent as i64,
+                total: u.total as i64,
+                path: u.path.as_str().to_string(),
+            })
+            .collect()
     }
 
     pub async fn remove_member(&self, device_id: String) -> Result<(), FbError> {

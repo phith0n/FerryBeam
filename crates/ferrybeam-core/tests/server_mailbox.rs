@@ -334,7 +334,12 @@ async fn allow_list_follows_membership() {
     let srv = Srv::start(|_| {}).await;
     let a = Peer::start("alpha", opts(&relay, &srv)).await;
     let b = Peer::start("beta", opts(&relay, &srv)).await;
-    let c = Peer::start("gamma", opts(&relay, &srv)).await;
+    // Gamma reports persistent refusals after 2 s instead of 10 minutes.
+    let c_opts = Opts {
+        refused_report_after: Some(Duration::from_secs(2)),
+        ..opts(&relay, &srv)
+    };
+    let c = Peer::start("gamma", c_opts).await;
     pair(&a, &b).await;
     pair(&a, &c).await;
     synced(&[&a, &b, &c]).await;
@@ -386,8 +391,13 @@ async fn allow_list_follows_membership() {
     .await;
     assert!(refused.is_some(), "gamma is told the server refused");
     assert!(refused.unwrap().is_some(), "the event names the text item");
-    let ok = wait_until(LONG, || c.server_status().pending_deliveries == 0).await;
-    assert!(ok, "refused deliveries are dropped from the queue");
+    assert!(
+        c.server_status().pending_deliveries >= 1,
+        "refused deliveries stay queued and keep being retried"
+    );
+    let refusals = stat(&c, "deliveries_refused");
+    let ok = wait_until(LONG, || stat(&c, "deliveries_refused") > refusals).await;
+    assert!(ok, "still retrying after the report");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -595,4 +605,103 @@ async fn offline_members_are_woken_with_restraint() {
     a.send_text(&"v".repeat(20 * KB)).unwrap();
     tokio::time::sleep(Duration::from_secs(7)).await;
     assert_eq!(stat(&a, "wakes_sent"), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn late_registration_of_the_recipient_still_gets_the_mail() {
+    let relay = relay().await;
+    let srv = Srv::start(|_| {}).await;
+    let a = Peer::start("alpha", opts(&relay, &srv)).await;
+    // Beta does not talk to the server by itself; the test registers it by
+    // hand to control when the server learns its `allow` list.
+    let b = Peer::start("beta", Opts::relay(&relay)).await;
+    pair(&a, &b).await;
+    let (a_id, b_id) = (a.id(), b.id());
+    let b_stopped = b.stop().await;
+    wait_offline(&a, b_id).await;
+    let b_key = secret_of(b_stopped.dir());
+    let b_client = Client::new(srv.url(), DeviceKey::from_secret_bytes(&b_key.to_bytes())).unwrap();
+    let register = |allow: Vec<api::DeviceId>| api::RegisterDeviceRequest {
+        platform: api::Platform::Cli,
+        push: None,
+        allow,
+    };
+    // Registered, but still with the `allow` list from before the pairing.
+    b_client.register_device(&register(vec![])).await.unwrap();
+
+    let mut events = a.events();
+    a.send_text("sent before beta registered").unwrap();
+    let ok = wait_until(LONG, || stat(&a, "deliveries_refused") >= 2).await;
+    assert!(
+        ok,
+        "the server refuses for now: {:?}",
+        a.debug_server_stats()
+    );
+    assert!(
+        a.server_status().pending_deliveries >= 1,
+        "kept in the queue"
+    );
+
+    // Beta's registration catches up; alpha's retries go through.
+    b_client
+        .register_device(&register(vec![api::DeviceId::from_bytes(*a_id.as_bytes())]))
+        .await
+        .unwrap();
+    let ok = wait_until(LONG, || a.server_status().pending_deliveries == 0).await;
+    assert!(ok, "{:?} {:?}", a.server_status(), a.debug_server_stats());
+    while let Some(ev) = events.try_recv() {
+        assert!(
+            !matches!(
+                ev,
+                Event::Error {
+                    code: ErrorCode::MailboxForbidden,
+                    ..
+                }
+            ),
+            "a short refusal is not reported: {ev:?}"
+        );
+    }
+    let _a = a.stop().await;
+
+    // Beta comes back (now using the server) while alpha is away.
+    let mut b_stopped = b_stopped;
+    b_stopped.opts.server = Some(srv.url());
+    b_stopped.opts.poll = Some(HOUR);
+    let b = b_stopped.start().await;
+    wait_text(&b, "sent before beta registered").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn shutdown_right_after_pairing_sends_the_registration() {
+    let relay = relay().await;
+    let srv = Srv::start(|_| {}).await;
+    let a = Peer::start("alpha", opts(&relay, &srv)).await;
+    let b = Peer::start("beta", opts(&relay, &srv)).await;
+    pair(&a, &b).await;
+    // No waiting for beta's registration: shutdown sends it.
+    let b_id = b.id();
+    let b_stopped = b.stop().await;
+    wait_offline(&a, b_id).await;
+    let mut events = a.events();
+    a.send_text("right after pairing").unwrap();
+    let ok = wait_until(LONG, || a.server_status().pending_deliveries == 0).await;
+    assert!(ok, "{:?} {:?}", a.server_status(), a.debug_server_stats());
+    assert_eq!(
+        stat(&a, "deliveries_refused"),
+        0,
+        "{:?}",
+        a.debug_server_stats()
+    );
+    while let Some(ev) = events.try_recv() {
+        assert!(!matches!(
+            ev,
+            Event::Error {
+                code: ErrorCode::MailboxForbidden,
+                ..
+            }
+        ));
+    }
+    let _a = a.stop().await;
+    let b = b_stopped.start().await;
+    wait_text(&b, "right after pairing").await;
 }

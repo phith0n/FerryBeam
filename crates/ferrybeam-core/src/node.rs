@@ -1117,6 +1117,9 @@ impl Node {
         // this device already recorded it as a member.
         let mut busy = inner.pairing_busy.subscribe();
         let _ = tokio::time::timeout(Duration::from_secs(5), busy.wait_for(|n| *n == 0)).await;
+        // Membership may have changed a moment ago: let the server learn the
+        // new `allow` list before this device goes quiet (at most 2 s).
+        server_link::register_before_shutdown(inner).await;
         inner.shutdown.cancel();
         xfer::stop_all_downloads(inner);
         net::stop(inner).await;
@@ -1177,6 +1180,7 @@ impl Node {
             ("envelopes_fetched", get(&s.envelopes_fetched)),
             ("envelopes_skipped", get(&s.envelopes_skipped)),
             ("wakes_sent", get(&s.wakes_sent)),
+            ("deliveries_refused", get(&s.deliveries_refused)),
         ]
         .into_iter()
         .collect()

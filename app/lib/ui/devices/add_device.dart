@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../backend/backend.dart';
 import '../../l10n/gen/l10n.dart';
 import '../../theme/theme.dart';
+import '../format.dart';
 import '../scope.dart';
 import '../widgets/qr_view.dart';
 import 'scan_page.dart';
@@ -338,7 +339,7 @@ class _JoinPaneState extends State<_JoinPane> {
       if (!mounted) return;
       setState(() {
         _joining = false;
-        _error = e.code == 'invalid_ticket' ? l.pairInvalidTicket : e.message;
+        _error = localizedError(l, e.code) ?? e.message;
       });
     } catch (e) {
       if (!mounted) return;

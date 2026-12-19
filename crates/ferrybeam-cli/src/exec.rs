@@ -2,6 +2,7 @@
 //! long-running `run` process (for requests from the local channel) and by
 //! one-shot commands that start a temporary node.
 
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::str::FromStr;
 use std::sync::Arc;
@@ -9,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use ferrybeam_core::{
     ConnState, DeviceId, ErrorCode, Event, FileState, ItemContent, ItemId, Node, RelayPolicy,
-    TimelineItem,
+    TimelineItem, UploadState,
 };
 use serde_json::{json, Value};
 use tokio::sync::Notify;
@@ -264,7 +265,7 @@ pub async fn execute(node: &Node, cmd: Command, ctx: &Ctx) -> R {
             if !ctx.daemon {
                 return Err(needs_daemon("回答加入请求"));
             }
-            node.respond_pairing(request_id, accept)?;
+            node.respond_pairing_wait(request_id, accept).await?;
             Ok(Output::new(
                 json!({ "request_id": request_id, "accepted": accept }),
                 if accept {
@@ -312,7 +313,11 @@ pub async fn execute(node: &Node, cmd: Command, ctx: &Ctx) -> R {
                 format!("已发送 [{}]{}", short_item(&id), synced_note(synced)),
             ))
         }
-        Command::Send { paths, linger } => send(node, ctx, paths, linger).await,
+        Command::Send {
+            paths,
+            linger,
+            idle_timeout,
+        } => send(node, ctx, paths, linger, idle_timeout).await,
         Command::Timeline { limit, before } => {
             let before = before.map(|b| resolve_item(node, &b)).transpose()?;
             let items = node.timeline(before, limit)?;
@@ -397,6 +402,7 @@ pub async fn execute(node: &Node, cmd: Command, ctx: &Ctx) -> R {
             auto_download_limit,
             download_dir,
             relay_url,
+            server_url,
         } => {
             let mut s = node.settings();
             if let Some(p) = relay_policy {
@@ -409,12 +415,10 @@ pub async fn execute(node: &Node, cmd: Command, ctx: &Ctx) -> R {
                 s.download_dir = d;
             }
             if let Some(u) = relay_url {
-                let t = u.trim();
-                s.relay_url = if t.is_empty() || t.eq_ignore_ascii_case("none") {
-                    None
-                } else {
-                    Some(t.to_string())
-                };
+                s.relay_url = optional_url(&u);
+            }
+            if let Some(u) = server_url {
+                s.server_url = optional_url(&u);
             }
             node.set_settings(s).await?;
             let s = node.settings();
@@ -442,6 +446,37 @@ pub async fn execute(node: &Node, cmd: Command, ctx: &Ctx) -> R {
     }
 }
 
+/// `none` / empty → `None`.
+fn optional_url(u: &str) -> Option<String> {
+    let t = u.trim();
+    if t.is_empty() || t.eq_ignore_ascii_case("none") {
+        None
+    } else {
+        Some(t.to_string())
+    }
+}
+
+/// Human description of the server client state.
+fn server_human(st: &ferrybeam_core::ServerStatus) -> String {
+    if !st.configured {
+        return "未配置".to_string();
+    }
+    format!(
+        "{}，{}，待投递 {} 条",
+        if st.active {
+            "启用"
+        } else {
+            "已配置但未启用（Offline 策略）"
+        },
+        if st.registered {
+            "已登记"
+        } else {
+            "未登记"
+        },
+        st.pending_deliveries
+    )
+}
+
 fn not_found(id: &ItemId) -> CliError {
     CliError::new(
         ErrorCode::NotFound.as_str(),
@@ -455,8 +490,10 @@ pub fn info(node: &Node, ctx: &Ctx, init: bool) -> R {
     let device = node.device()?;
     let circle = node.circle()?;
     let settings = node.settings();
+    let server = node.server_status();
     let mut data = json!({
         "device": to_value(&device),
+        "server": to_value(&server),
         "circle_id": circle.id,
         "member_count": circle.members.len(),
         "settings": to_value(&settings),
@@ -471,7 +508,7 @@ pub fn info(node: &Node, ctx: &Ctx, init: bool) -> R {
         human.push_str("已初始化过，以下是本机信息\n");
     }
     human.push_str(&format!(
-        "设备：{}（{}）\nID：{}\n中转：{}\n直连地址：{}\n设备圈：{}（{} 台设备）\n数据目录：{}\n常驻进程：{}\n{}",
+        "设备：{}（{}）\nID：{}\n中转：{}\n直连地址：{}\n设备圈：{}（{} 台设备）\n数据目录：{}\n常驻进程：{}\n服务端：{}\n{}",
         device.name,
         platform_str(device.platform),
         device.id,
@@ -485,6 +522,7 @@ pub fn info(node: &Node, ctx: &Ctx, init: bool) -> R {
         circle.members.len(),
         ctx.data_dir.display(),
         if ctx.daemon { "运行中" } else { "未运行" },
+        server_human(&server),
         settings_human(&settings),
     ));
     Ok(Output::new(data, human))
@@ -535,7 +573,8 @@ async fn ticket(node: &Node, ctx: &Ctx, yes: bool, timeout: u64) -> R {
             );
             ask(q).await
         };
-        node.respond_pairing(request_id, accept)?;
+        // Waits until the joiner confirmed (or the pairing was interrupted).
+        node.respond_pairing_wait(request_id, accept).await?;
         let req = json!({ "request_id": request_id, "device": device, "name": name, "platform": platform });
         if !accept {
             return Ok(Output::new(
@@ -543,48 +582,7 @@ async fn ticket(node: &Node, ctx: &Ctx, yes: bool, timeout: u64) -> R {
                 format!("已拒绝 {name}"),
             ));
         }
-        // `respond_pairing` returns before the answer reaches the joiner, and
-        // `wait_synced` may already be satisfied by other members: wait
-        // until the new member itself is connected and in sync, otherwise
-        // shutting down would cut its pairing connection. A sync connection
-        // from the new member proves it adopted the circle; if it is a
-        // one-shot `join` it may disconnect again right away.
-        let limit = tokio::time::Instant::now() + ctx.sync_timeout.max(Duration::from_secs(5));
-        let mut synced = false;
-        let mut connected_once = false;
-        while tokio::time::Instant::now() < limit {
-            let state = node
-                .circle()?
-                .members
-                .into_iter()
-                .find(|m| m.id == device)
-                .map(|m| (m.state, m.in_sync));
-            match state {
-                Some((s, in_sync)) if s != ConnState::Offline => {
-                    connected_once = true;
-                    if in_sync {
-                        let rest = limit.saturating_duration_since(tokio::time::Instant::now());
-                        synced = node.wait_synced(rest).await;
-                        break;
-                    }
-                }
-                _ if connected_once => {
-                    synced = true;
-                    break;
-                }
-                _ => {}
-            }
-            tokio::select! {
-                ev = events.recv() => {
-                    if let Some(Event::PeerState { device: d, state }) = ev {
-                        if d == device && state != ConnState::Offline {
-                            connected_once = true;
-                        }
-                    }
-                }
-                _ = tokio::time::sleep(Duration::from_millis(100)) => {}
-            }
-        }
+        let synced = node.wait_synced(ctx.sync_timeout).await;
         let circle = node.circle()?;
         return Ok(Output::new(
             json!({ "ticket": ticket, "request": req, "accepted": true, "synced": synced }),
@@ -611,7 +609,15 @@ async fn ask(question: String) -> bool {
     .unwrap_or(false)
 }
 
-async fn send(node: &Node, ctx: &Ctx, paths: Vec<std::path::PathBuf>, linger: Option<u64>) -> R {
+async fn send(
+    node: &Node,
+    ctx: &Ctx,
+    paths: Vec<std::path::PathBuf>,
+    linger: Option<u64>,
+    idle_timeout: u64,
+) -> R {
+    // Subscribe first so no upload event is missed.
+    let mut events = node.events();
     let ids = node.send_files(paths).await?;
     let mut items: Vec<TimelineItem> = Vec::new();
     for id in &ids {
@@ -627,37 +633,159 @@ async fn send(node: &Node, ctx: &Ctx, paths: Vec<std::path::PathBuf>, linger: Op
         })
         .sum();
     let synced = deliver(node, ctx).await?;
-    let mut human = format!(
-        "已发送 {} 个文件，共 {}{}",
-        ids.len(),
-        human_size(total),
-        synced_note(synced)
-    );
-    for it in &items {
-        human.push_str(&format!("\n  {}", format_item(it)));
-    }
+    let mut all_downloaded = None;
     if !ctx.daemon && synced.is_some() {
         // Sender must stay online while others download.
-        let msg = "保持在线以便对方下载（常驻模式下无需等待）";
         match linger {
             Some(0) => {}
             Some(secs) => {
-                ctx.progress(format!("{msg}，{secs} 秒后退出…"));
+                ctx.progress(format!("保持在线以便对方下载，{secs} 秒后退出…"));
                 tokio::select! {
                     _ = tokio::time::sleep(Duration::from_secs(secs)) => {}
                     _ = tokio::signal::ctrl_c() => {}
                 }
             }
             None => {
-                ctx.progress(format!("{msg}，按 Ctrl-C 退出…"));
-                let _ = tokio::signal::ctrl_c().await;
+                all_downloaded = Some(
+                    wait_uploads(
+                        node,
+                        ctx,
+                        &items,
+                        &mut events,
+                        Duration::from_secs(idle_timeout),
+                    )
+                    .await?,
+                );
             }
         }
     }
+    let mut human = format!(
+        "已发送 {} 个文件，共 {}{}",
+        ids.len(),
+        human_size(total),
+        synced_note(synced)
+    );
+    match all_downloaded {
+        Some(true) => human.push_str("，在线设备均已下载完"),
+        Some(false) => human.push_str("，部分在线设备尚未下载完"),
+        None => {}
+    }
+    for it in &items {
+        human.push_str(&format!(
+            "
+  {}",
+            format_item(it)
+        ));
+    }
     Ok(Output::new(
-        json!({ "ids": ids, "items": to_value(&items), "total_bytes": total, "synced": synced }),
+        json!({ "ids": ids, "items": to_value(&items), "total_bytes": total, "synced": synced,
+                "all_downloaded": all_downloaded }),
         human,
     ))
+}
+
+/// One-shot `send`: stays online until every member that is online has
+/// downloaded every sent file (`true`), or until no upload of these files
+/// has been active for `idle` / Ctrl-C (`false`).
+async fn wait_uploads(
+    node: &Node,
+    ctx: &Ctx,
+    items: &[TimelineItem],
+    events: &mut ferrybeam_core::EventStream,
+    idle: Duration,
+) -> Result<bool, CliError> {
+    let names: HashMap<ItemId, String> = items
+        .iter()
+        .map(|i| {
+            let n = file_of(i).map(|f| f.rel_path.clone().unwrap_or_else(|| f.name.clone()));
+            (i.id, n.unwrap_or_default())
+        })
+        .collect();
+    let mut pending: HashMap<DeviceId, (String, HashSet<ItemId>)> = node
+        .circle()?
+        .members
+        .into_iter()
+        .filter(|m| !m.is_self && m.state != ConnState::Offline)
+        .map(|m| (m.id, (m.name, names.keys().copied().collect())))
+        .collect();
+    if pending.is_empty() {
+        return Ok(false);
+    }
+    ctx.progress("保持在线，等在线设备下载完（Ctrl-C 退出）…");
+    let mut last_activity = Instant::now();
+    let mut last_print: HashMap<u64, Instant> = HashMap::new();
+    loop {
+        pending.retain(|_, (_, s)| !s.is_empty());
+        if pending.is_empty() {
+            return Ok(true);
+        }
+        if node.uploads().iter().any(|u| names.contains_key(&u.item)) {
+            last_activity = Instant::now();
+        } else if last_activity.elapsed() >= idle {
+            let who: Vec<&str> = pending.values().map(|(n, _)| n.as_str()).collect();
+            ctx.progress(format!(
+                "{} 秒内没有设备在下载，退出（尚未下载完：{}）",
+                idle.as_secs(),
+                who.join("、")
+            ));
+            return Ok(false);
+        }
+        tokio::select! {
+            ev = events.recv() => match ev {
+                Some(Event::UploadProgress { upload_id, item, peer, state, bytes_sent, total, path }) => {
+                    let Some(name) = names.get(&item) else { continue };
+                    last_activity = Instant::now();
+                    if state == UploadState::Done {
+                        if let Some((_, s)) = pending.get_mut(&peer) {
+                            s.remove(&item);
+                        }
+                    }
+                    let due = last_print
+                        .get(&upload_id)
+                        .is_none_or(|t| t.elapsed() >= Duration::from_secs(2));
+                    if due || state != UploadState::Sending {
+                        last_print.insert(upload_id, Instant::now());
+                        let to = pending.get(&peer).map(|(n, _)| n.clone()).unwrap_or_else(|| peer.short());
+                        ctx.progress(upload_line(name, &to, state, bytes_sent, total, path));
+                    }
+                }
+                Some(Event::PeerState { device, state: ConnState::Offline }) => {
+                    pending.remove(&device);
+                }
+                Some(_) => {}
+                None => return Ok(false),
+            },
+            _ = tokio::time::sleep(Duration::from_millis(500)) => {}
+            _ = tokio::signal::ctrl_c() => return Ok(false),
+        }
+    }
+}
+
+/// Human line for an upload progress event.
+pub fn upload_line(
+    name: &str,
+    to: &str,
+    state: UploadState,
+    sent: u64,
+    total: u64,
+    path: ConnState,
+) -> String {
+    let pct = if total > 0 {
+        sent as f64 * 100.0 / total as f64
+    } else {
+        100.0
+    };
+    let st = match state {
+        UploadState::Sending => "上传中",
+        UploadState::Done => "上传完成",
+        UploadState::Aborted => "上传中断",
+    };
+    format!(
+        "{st} {name} → {to}：{pct:.1}%（{} / {}，{}）",
+        human_size(sent),
+        human_size(total),
+        conn_label(path)
+    )
 }
 
 fn file_of(item: &TimelineItem) -> Option<&ferrybeam_core::FileItem> {

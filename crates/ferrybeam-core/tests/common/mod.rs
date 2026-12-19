@@ -54,6 +54,8 @@ pub struct Opts {
     pub server: Option<String>,
     /// Mailbox poll interval (default: the library default).
     pub poll: Option<Duration>,
+    /// `Tuning::mailbox_refused_report_after` (default: the library default).
+    pub refused_report_after: Option<Duration>,
 }
 
 impl Opts {
@@ -110,6 +112,9 @@ pub fn config(dir: &Path, name: &str, opts: &Opts) -> NodeConfig {
     }
     cfg.tuning.server_retry_min = Duration::from_millis(200);
     cfg.tuning.server_retry_max = Duration::from_secs(1);
+    if let Some(after) = opts.refused_report_after {
+        cfg.tuning.mailbox_refused_report_after = after;
+    }
     cfg.test = TestOptions {
         relay_map: opts.relay.clone(),
         relay_only: opts.relay_only,

@@ -62,18 +62,8 @@ void main() {
     await b.shutdown();
     // ignore: avoid_print
     print('FB_E2E both nodes shut down');
-    // Known core behaviour (docs/app.md): after shutdown() the shared node
-    // stays in the core's process-wide table and keeps ferrybeam.db open, so
-    // on Windows the data directory cannot be deleted while this process
-    // lives. Report what is still locked and delete the rest.
-    for (final f in tmp.listSync(recursive: true).whereType<File>()) {
-      try {
-        f.deleteSync();
-      } on FileSystemException {
-        // ignore: avoid_print
-        print('FB_E2E still open after shutdown: ${f.path}');
-      }
-    }
+    // shutdown() releases every file handle: the directory can go at once.
+    await tmp.delete(recursive: true);
   });
 
   test('start is idempotent and state is readable', () async {
@@ -204,6 +194,13 @@ void main() {
       (f) => f.name == 'big.bin',
     );
     expect(mine.state, FileState.local);
+
+    // The sender sees its uploads, and they end as `done`.
+    final uploads = eventsA.whereType<UploadProgress>().toList();
+    expect(uploads.where((u) => u.state == UploadState.done), isNotEmpty);
+    expect(await a.uploads(), isEmpty);
+    // Finished downloads remember the path their bytes came over.
+    expect(gotBig.via, PeerConnection.direct);
 
     final progress = eventsB.whereType<TransferProgress>().toList();
     expect(progress, isNotEmpty);

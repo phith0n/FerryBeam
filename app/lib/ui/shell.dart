@@ -184,8 +184,10 @@ class _AppShellState extends State<AppShell> {
           );
         }
         _showPairingDialog(request);
-      case ErrorNotice(:final message):
-        messenger.showSnackBar(SnackBar(content: Text(message)));
+      case ErrorNotice(:final code, :final message):
+        messenger.showSnackBar(
+          SnackBar(content: Text(localizedError(l, code) ?? message)),
+        );
     }
   }
 
@@ -226,8 +228,19 @@ class _AppShellState extends State<AppShell> {
     if (!platform.isAndroid) return;
     final l = L10n.of(context);
     final active = controller.activeTransfers;
+    final sending = controller.uploads.values.toList();
     TransferStatus? status;
-    if (active.isNotEmpty) {
+    if (active.isEmpty && sending.isNotEmpty) {
+      // Only uploads: another device is downloading from this one. The
+      // process must stay alive until it has everything.
+      final total = sending.fold<int>(0, (sum, u) => sum + u.total);
+      final sent = sending.fold<int>(0, (sum, u) => sum + u.bytesSent);
+      status = TransferStatus(
+        title: l.uploadCount(sending.length),
+        text: formatProgressBytes(sent, total),
+        progress: total == 0 ? null : sent / total,
+      );
+    } else if (active.isNotEmpty) {
       final moving = active
           .where((f) => f.state == FileState.transferring)
           .toList();

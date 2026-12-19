@@ -71,7 +71,10 @@ app/
     link_windows_plugins.ps1 没开"开发者模式"时用目录联接代替符号链接（见 app-toolchain.md）
     make_icons.ps1           生成 Windows .ico 与 Android 旧式启动图标
     shots.ps1                批量启动 Windows 应用并自截图（用 --backend=fake）
-    e2e_windows.ps1          本机两个实例互相配对、互发文字、双向传文件（含 120 MB）、核对 SHA-256
+    e2e_windows.ps1          本机两个实例互相配对、互发文字、双向传文件（含 120 MB）、强杀续传、核对 SHA-256；-Policy offline 测仅局域网
+    e2e_cli_gui.ps1          命令行端常驻进程 ↔ 图形端：配对、双向文字、双向文件、核对 SHA-256
+    android_followup.ps1     手机补测（需手机解锁并连 Wi-Fi）：配对、release 速度、空闲路径观察、手机→电脑、双向强杀续传、Offline 全新配对、命令行端 ↔ 手机
+    make_test_file.dart      生成与 --send-generated 相同内容的确定性测试文件（核对手机生成的文件）
   docs/screenshots/          截图
 ```
 
@@ -138,8 +141,15 @@ awaitingDirect / done / local / sourceUnavailable / failed`。界面对每一种
   `FbEvent::Subscribed`，`start` 等到它才返回；之后 `AppController.init` 才去读 `device / circle / settings /
   pendingPairingRequests / timeline`。`Lagged` 和 `removed_from_circle` 映射为"全量重读"（`CircleChanged + TimelineChanged`）。
 - 错误：桥接层返回 `FbError{code, message}`，`RustBackend` 统一转成 `BackendException(code, message)`；`code` 即核心库错误码。
-- 吞吐（`bytesPerSecond`）由 `RustBackend` 按进度事件 2 秒滑动窗口计算；文件"最后走的路径"也由它记住
-  （核心库对完成的条目报告 `path=offline`，只有进度事件带最后路径）。
+- 吞吐（`bytesPerSecond`）由 `RustBackend` 按进度事件 2 秒滑动窗口计算；已完成下载的路径取核心库持久化的 `done_path`。
+- 发送方进度：`UploadProgress` 事件与可重读的 `uploads()`（`AppController.uploads`）。Android 上只有上传在进行时，前台服务也会保持
+  （通知标题"正在发送 N 个文件"）。界面上的文件条目目前**不显示**上传进度。
+- 回答配对请求用 `respond_pairing_wait`：对方确认采用本圈后才返回；中途断开得到 `pairing_interrupted`。
+- 日志：桥接层的 tracing 过滤默认 `info` 加核心库的 `QUIET_LOG_DIRECTIVES`（压掉无网络时的 mDNS 告警）；
+  `--log=iroh=debug,ferrybeam_core=debug` 追加指令（路径选择日志在 `iroh::_events::path::*`），`--log-file=` 另写一份到文件（桌面上看日志用）。
+- 错误文案：`localizedError()`（`ui/format.dart`）为 `invalid_ticket`、`pairing_interrupted`、`mailbox_full`、`mailbox_forbidden` 提供中英文；
+  其余错误码仍显示核心库的英文 `message`。
+- 界面上没有"重置 / 退出并清空"入口（本阶段不做）；核心库的 `shutdown()` 现在会释放全部文件句柄，以后加这个入口时可以关闭节点后直接删除数据目录。
 - 核心库的 `waiting_peer` 在界面上显示为 `queued`（界面没有单独的"等成员上线"状态）。
 - `start` 幂等；同一数据目录第二次 `start_shared` 拿到同一个节点。
 
@@ -155,19 +165,16 @@ Android 清单加了 `android:allowBackup="false"`：设备身份不应随备份
 
 ### 发现的核心库问题与接口缺口（已转核心负责人；应用层没有改核心库）
 
-1. **共享实例 `shutdown()` 后数据库文件仍被占用**。复现：`test/rust_backend_e2e_test.dart` 的 `tearDownAll`（两个节点 `shutdown()` 后删除数据目录）
-   → Windows 上 `ferrybeam.db`、`-wal`、`-shm` 删不掉（"另一个程序正在使用"），进程退出后才释放。推测是共享表仍持有 `Arc<Node>`，
-   连带 SQLite 连接。影响：应用"退出登录 / 重置"时不能在进程内删除数据目录。桥接层未绕过（测试里只记录哪些文件被占用）。
-2. **对端进程被强杀后重连要约 30 秒**。复现：`tool/e2e_windows.ps1` 第二阶段——B 被 `Stop-Process -Force` 后立即重启，
-   B 17:25:10.9 就绪，直到 17:25:42 才出现 `peer … is direct`（A 侧同时刻）。推测 A 仍持有到旧 B 的连接，要等 QUIC 空闲超时；
-   B 的拨号被"保留 ID 较小一方拨出的连接"规则或旧连接挡住。另一次（Windows 重启、手机在线）则是立即重连，所以与方向 / ID 大小有关。
-3. **同一局域网 / 同一台电脑上的成员，同步连接的路径会在直连与中转之间来回切换**。日志：B 在 6 秒内报告 5 次 `direct ↔ relay`；
-   手机与电脑空闲 1–2 分钟后报 `relay`，14 秒后回到 `direct`。界面顶部因此会显示"中转"（截图 `windows-e2e-B-resumed-1GB.png`），
-   若此时开始 ≥ 20 MiB 的文件可能被暂停询问。文件传输本身全程都是直连。
-4. **接口缺口：完成的文件条目不带"最后走的路径"**。`FileItem.path` 在没有传输连接时为 `offline`，只有进度事件带 `done` 时的路径；
-   界面晚于事件启动就无从得知。桥接层绕过：`RustBackend` 记住进度事件里的路径（进程内有效）。建议条目加 `last_path`。
-5. **无网络时 mDNS 告警刷屏**：Android 无网络时 `swarm_discovery` 每约 0.4 秒一条 `error sending mDNS: Network is unreachable`（WARN）。
-6. 发送方没有上传进度（文档已说明），所以 Android 发送大文件时不会启动前台服务；发送方在对方下载完之前被系统杀掉会中断传输。
+第二阶段报告的 6 项，核心库已处理，本次回归结果：
+
+| # | 问题 | 现状 |
+|---|---|---|
+| 1 | 共享实例 `shutdown()` 后数据库文件仍被占用 | **已修复并验证**：端到端测试关闭两个节点后直接 `tmp.delete(recursive: true)` 成功 |
+| 2 | 对端被强杀后约 30 秒才重连 | **已修复并验证**：`e2e_windows.ps1` 第二阶段 B 重启后 4 秒内续传完成 1 GB（之前 31 秒才重连） |
+| 3 | 同一局域网的成员路径在直连 / 中转之间跳变 | 核心库只加了防护（中转需连续 15 秒才询问、降级需持续 3 秒才上报）。Windows 双实例空闲 8 分钟**未再观察到跳变**（见 4.x 节"路径观察"）；但"强杀并重启接收方"那一轮里，发送方 A 在续传完成时报告 `upload … via=relay`，随后 `peer … is relay`，接收方同时报告 `via=direct`——两端对同一条连接的路径判断不一致，仍值得核心负责人看。手机上的观察待补（`android_followup.ps1 -Phases pair,flap`） |
+| 4 | 完成的文件不带"最后走的路径" | 已提供 `done_path`，桥接层的临时记忆已删除 |
+| 5 | 无网络时 mDNS 告警刷屏 | 应用已在日志过滤里加 `QUIET_LOG_DIRECTIVES`；手机无网络时的效果未实测（手机锁屏期间没有断网条件） |
+| 6 | 发送方没有上传进度 | 已提供 `UploadProgress` / `uploads()`，应用已接上（前台服务）；Android 上的效果未实测 |
 
 ## 4. 运行、测试、截图
 
@@ -234,13 +241,47 @@ adb -s <序列号> shell am start -n app.ferrybeam/.MainActivity --es fb_args "-
 | `--log-timeline` | 每出现一条新的时间线条目打一行日志（含本机经分享菜单发出的） |
 | `--shot-dir=DIR` | 在里程碑（收到配对请求、已配对、收到内容、下载完成、已发送）自截图 |
 | `--autostart=on\|off` | 像设置页开关一样写 / 删自启注册表项，并打印读回结果 |
+| `--policy=default\|direct_only\|offline` | 启动后（配对、生成票据之前）把中转策略改成这个 |
+| `--send-delay=S`、`--send-rounds=N`、`--send-interval=S` | 成员连上后先空闲 S 秒再发文件；共发 N 轮，轮间隔 S 秒（观察空闲连接的路径） |
+| `--send-generated=NAME:MiB:SEED` | 在临时目录生成确定性测试文件再发送；电脑上用 `dart run tool/make_test_file.dart <路径> <MiB> <SEED>` 生成同样内容核对哈希 |
+| `--log=DIRECTIVES`、`--log-file=PATH` | 追加日志指令（如 `iroh=debug,ferrybeam_core=debug`）；另写一份到文件 |
 
 ### 本机双实例端到端：`tool/e2e_windows.ps1`
 
 两个实例各用 `%TEMP%\fb-e2e-windows\A|B` 作数据目录：A 写票据并自动允许、发文字和两个文件（3 MB、120 MB）；
 B 用票据加入、发文字和一个 2 MB 文件；双方 `--auto-download`。第二阶段：先关掉两个实例，A 重启并发一个 1 GB 文件，
 B 上线开始接收，`.fbpart` 超过 30% 时强杀 B、再启动 B，等它续传完成。最后对全部文件比 SHA-256，打印 `RESULT: PASS/FAIL`。
-`-SkipResume` 跳过第二阶段，`-Keep` 保留测试数据。截图在 `%TEMP%\fb-e2e-windows\shots`。
+`-SkipResume` 跳过第二阶段，`-Keep` 保留测试数据，`-Policy offline` 让两端在配对前切到仅局域网。截图在 `%TEMP%\fb-e2e-windows\shots`。
+
+### 命令行端 ↔ 图形端：`tool/e2e_cli_gui.ps1`
+
+命令行端（默认 `target\release\ferrybeam.exe`）以 `run` 常驻，`ticket` 出票据；图形端 `--join=` 加入，命令行端 `requests` / `accept`；
+然后双方各发一段文字和一个文件（25 MB / 30 MB），比 SHA-256。
+
+### 手机补测：`tool/android_followup.ps1`
+
+手机解锁、连上与电脑同一个 Wi-Fi 后一条命令跑完（约 25 分钟），也可用 `-Phases` 只跑其中几段：
+
+| 阶段 | 内容 |
+|---|---|
+| `pair` | 清空应用数据 → Windows 出票据 → 手机 `fb_args --join=` 加入 → 双向文字 |
+| `flap` | release 构建下 Windows → 手机 120 MiB 测速；然后空闲 330 秒后发 40 MiB，再每 60 秒发一次共 3 次；两端开 `iroh=debug,ferrybeam_core=debug` 日志，统计手机上"是否走中转"询问次数 |
+| `p2w` | 手机生成 110 MiB 确定性文件发给 Windows，电脑重新生成后比哈希 |
+| `resume` | Windows → 手机 300 MiB，`.fbpart` 过 90 MB 时 `am force-stop`，重启后续传完成；再反向，手机 → Windows 时强杀 Windows 实例 |
+| `offline` | 清空应用数据，两端 `--policy=offline` 全新配对（票据只带直连地址），双向文字和 30 MiB 文件 |
+| `cli` | 清空应用数据，命令行端常驻进程与手机配对，双向文字与 25 MiB 文件 |
+
+结果写在 `%TEMP%\fb-android-followup\summary.txt`（每项 `RESULT … PASS/FAIL`），筛过并给公网地址打码的日志复制到
+`app/docs/evidence/android-followup/`。结束时删除手机 `Download/FerryBeam` 里的测试文件、`pm clear app.ferrybeam` 并重新授予通知权限。
+**这个脚本还没有在真机上跑过**（写好时手机处于锁屏），第一次运行请留意输出。
+
+### 路径观察（Windows 双实例，核心库路径防护之后）
+
+两个实例（同一台电脑，`iroh=debug,ferrybeam_core=debug`）配对后空闲 330 秒，再每 60 秒发一个 40 MiB 文件、共 3 次：
+整个 8 分钟里两端的同步连接一直报告 `direct`，没有 `PeerState` 变化，三次传输都是直连（约 91–95 MiB/s），没有"是否走中转"询问。
+iroh 的路径事件（`iroh::_events::path::open / set_status / abandoned`）显示同一连接上有多个本机地址候选
+（Hyper-V / WSL 虚拟网卡 172.x、192.168.29.x、192.168.227.x 与 Wi-Fi 192.168.1.103），被选中的路径不变，其余被设为 `Backup` 或放弃。
+原始数据：`app/docs/evidence/windows-idle-paths-A.txt`、`windows-idle-paths-B.txt`（公网地址已打码）。
 
 Android 截图用 `adb exec-out screencap -p`（只在 FerryBeam 处于前台时；存进仓库前裁掉状态栏）。
 诊断页会把公网 IPv4 后两段、全局 IPv6 后六组打码。
@@ -312,6 +353,8 @@ Android 截图用 `adb exec-out screencap -p`（只在 FerryBeam 处于前台时
 | Windows：数据目录 / 下载目录 | 已验证 | `%LOCALAPPDATA%\FerryBeam`；设置页显示 `C:\Users\…\Downloads\FerryBeam`（截图未入库，测试后已删除该目录） |
 | Android：Keystore 包裹的 KEK | 已验证 | `files/kek.bin`（60 字节）+ `identity.key` = `FBK1FBS1…`；冷启动多次身份不变 |
 | Android：下载到 `Download/FerryBeam` | 已验证 | 三个文件落在 `/sdcard/Download/FerryBeam/` 且哈希一致 |
+| 适配修复后的核心库（`done_path`、`UploadProgress` / `uploads()`、`respond_pairing_wait`、`QUIET_LOG_DIRECTIVES`、新错误码文案） | 已验证（Windows / 测试）| 端到端测试新增断言：发送方收到 `upload … done`、`uploads()` 为空、完成条目 `via=direct`；`e2e_windows.ps1` 日志里有 `upload done … via=direct`。映射测试 21 个、确定性测试文件 1 个。Android 上传时保持前台服务：**未验证**（手机锁屏） |
+| `shutdown()` 后可立即删除数据目录 | 已验证 | 端到端测试 `tearDownAll` |
 
 ### B. 界面外壳
 
@@ -332,7 +375,10 @@ Android 截图用 `adb exec-out screencap -p`（只在 FerryBeam 处于前台时
 | 项 | 状态 | 说明 / 证据 |
 |---|---|---|
 | 两个实例互相配对、互发文字、双向传文件 | 已验证（全自动） | `tool/e2e_windows.ps1` 多次 `RESULT: PASS`：3 MB / 120 MB / 2 MB 哈希一致，均为直连；日志 `evidence/windows-e2e-run.txt` |
-| 接收方离线时发送、传输中被强杀、重启后续传 | 已验证 | 同上第二阶段：1 GB 文件在 B 收到 340 MB 时强杀，重启后续传完成，SHA-256 一致；截图 `windows-e2e-B-resumed-1GB.png` |
+| 接收方离线时发送、传输中被强杀、重启后续传 | 已验证 | 同上第二阶段：1 GB 文件在 B 收到约 330 MB 时强杀，重启后 4 秒续传完成（核心库修复前要 30 多秒才重连），SHA-256 一致；截图 `windows-e2e-B-resumed-1GB.png` |
+| 仅局域网（两端 `Offline` 策略）下的全新配对与互传 | 已验证 | `e2e_windows.ps1 -Policy offline -SkipResume`：两端日志 `relay in use: none`，票据在切到 Offline 之后生成，配对 1.56 秒，3 MB / 120 MB / 2 MB 哈希一致；`evidence/windows-e2e-offline-run.txt` |
+| 命令行端 ↔ 图形端 | 已验证 | `tool/e2e_cli_gui.ps1`：命令行端常驻、`accept` 图形端的加入请求，双向文字、25 MB / 30 MB 双向文件哈希一致，命令行端时间线里 `done_path=direct`；`evidence/cli-gui-e2e-run.txt` |
+| 空闲连接的路径（Windows 双实例） | 已观察 | 8 分钟内无跳变、无中转询问，见第 4 节"路径观察" |
 | 单实例 | 已验证 | 无参数第二次启动 → 进程立即以 0 退出，`ferrybeam` 进程数仍为 1 |
 | `--data-dir` 绕过单实例 | 已验证 | 双实例脚本 |
 | 开机自启开关 | 已验证（注册表） | `--autostart=on` 后 `HKCU\…\Run\FerryBeam = "…\ferrybeam.exe" --minimized`，`off` 后该值消失（测完已关）。**重启后是否以托盘方式启动未验证**；设置页上的开关本身没手点 |
@@ -363,6 +409,18 @@ Android 截图用 `adb exec-out screencap -p`（只在 FerryBeam 处于前台时
 | FCM 唤醒 | 未开始（按计划） | |
 
 真机测试时手机已解锁、连在 192.168.1.111；电脑 192.168.1.103，同一网段。电脑上 `ferrybeam.exe`（debug 路径）已有入站放行规则，本次没有出现防火墙提示。
+
+### Android 补测（手机锁屏，以下均**未验证**，用 `tool/android_followup.ps1` 一条命令补）
+
+| 项 | 对应阶段 |
+|---|---|
+| release 构建下的传输速度 | `flap`（前半） |
+| 手机与 Windows 同一 Wi-Fi 空闲 ≥ 5 分钟的路径观察、空闲后发 ≥ 20 MiB 不弹"是否走中转" | `flap` |
+| 上传进行时前台服务保持（手机作发送方） | `p2w`（脚本在上传期间查 `dumpsys activity services`） |
+| 手机上的续传：Windows → 手机中途 `am force-stop`；手机 → Windows 中途强杀 Windows | `resume` |
+| 两端 `Offline` 策略的全新配对与互传 | `offline` |
+| 命令行端 ↔ 手机 | `cli` |
+| 无网络时 mDNS 告警是否已被压掉 | 不在脚本里；需要手机断网，不能由我们改网络设置 |
 
 ### 第三阶段接手建议
 
