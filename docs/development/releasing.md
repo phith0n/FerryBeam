@@ -673,7 +673,7 @@ same kind ([app.md](app.md#updates)).
   holds no secrets and cannot touch other platforms' entries.
 - The `.rpm` check runs in `fedora:latest`: a Fedora release that drops a library the app needs stops the
   Linux release until the dependency list is corrected, which is the point of the check.
-- The `.rpm`'s `License` tag is the workspace's (`MIT OR Apache-2.0`, as in the root `Cargo.toml`).
+- The `.rpm`'s `License` tag is the workspace's (`Apache-2.0`, as in the root `Cargo.toml`).
 - The website's download page links the three `linux/` addresses above and says what each is for; its
   install help names the commands (`sudo apt install ./<file>.deb`, `sudo dnf install ./<file>.rpm`) and that
   the tray icon needs the AppIndicator extension on stock GNOME.

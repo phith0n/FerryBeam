@@ -142,3 +142,8 @@ Start at [docs/README.md](docs/README.md). Highlights:
 
 Version **1.0.0**, the first release. Planned work and known issues are in [TODO.md](TODO.md); user-facing
 changes are in [CHANGELOG.md](CHANGELOG.md).
+
+## License
+
+FerryBeam is licensed under the [Apache License, Version 2.0](LICENSE). Some bundled third-party files keep
+their own licenses, which are stated next to them.
