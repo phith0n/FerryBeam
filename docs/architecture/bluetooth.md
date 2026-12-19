@@ -276,6 +276,21 @@ change (after `network_changed`), every 5 seconds while candidates change, and e
 path exists. A punched IP path is added to the same connection and the tiered selector picks it. This is why the
 custom selector is required: iroh's default would keep the lower-RTT path even if that is Bluetooth.
 
+Moving back from Bluetooth to the relay does not interrupt the session either, but it needs a push from the core
+(`relay_return_task` in `net.rs`). iroh adds the relay to a connection only when the connection is made, and has no
+call for adding it later, so a session dialed over Bluetooth while there was no network would never get it. Making
+another connection to the same device opens the relay for it, and the path selector then moves all connections to
+that device there, the session included.
+
+- **When:** the home relay connects, or `network_changed` is called, while the home relay is connected and a
+  session has a Bluetooth link but no other path. Never under the `Offline` policy, which has no relay.
+- **What:** the core makes a transfer connection to that member, asks nothing on it, and closes it as soon as the
+  session has a network path, or after 10 seconds.
+- **How often:** the core checks after pauses of 1, 5, 15, 30 and 60 seconds, then stops until the next such event.
+  It makes all five checks even when the first finds nothing to do: a path of the old network counts as open until it
+  times out (15 seconds, a relay path 30), and only then is the session left with Bluetooth alone. The device whose
+  network returned is the one that acts, so nothing is repeated while the other one has no network.
+
 ### 5.4 When Bluetooth runs
 
 The core evaluates once per second, and immediately when a ticket is made or a join starts. It sends

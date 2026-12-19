@@ -1162,3 +1162,100 @@ async fn bluetooth_coming_back_starts_a_search_over() {
 fn radio_switches_from(radio: &Radio, side: usize, from: usize) -> Vec<Option<bool>> {
     radio.switches(side).into_iter().skip(from).collect()
 }
+
+/// What stands between the devices and their relay; closed, nobody reaches
+/// the relay (no internet).
+struct Gate {
+    open: tokio::sync::watch::Sender<bool>,
+    relays: iroh::RelayMap,
+}
+
+impl Gate {
+    async fn before(relay: &Relay) -> Gate {
+        let url = relay.map.urls::<Vec<_>>()[0].clone();
+        let upstream = format!("{}:{}", url.host_str().unwrap(), url.port().unwrap());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url: iroh::RelayUrl = format!("https://{}", listener.local_addr().unwrap())
+            .parse()
+            .unwrap();
+        let (open, rx) = tokio::sync::watch::channel(true);
+        tokio::spawn(async move {
+            while let Ok((mut near, _)) = listener.accept().await {
+                let (mut rx, upstream) = (rx.clone(), upstream.clone());
+                tokio::spawn(async move {
+                    if !*rx.borrow() {
+                        return;
+                    }
+                    let Ok(mut far) = tokio::net::TcpStream::connect(upstream).await else {
+                        return;
+                    };
+                    tokio::select! {
+                        _ = tokio::io::copy_bidirectional(&mut near, &mut far) => {}
+                        _ = rx.wait_for(|open| !*open) => {}
+                    }
+                });
+            }
+        });
+        Gate {
+            open,
+            relays: iroh::RelayMap::from(url),
+        }
+    }
+}
+
+/// Airplane mode on and off again, for two devices that only ever reach
+/// each other over the relay: the session moves to Bluetooth, and back to
+/// the relay when that can be reached again, without being interrupted.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_session_returns_from_bluetooth_to_the_relay() {
+    let relay = relay().await;
+    let gate = Gate::before(&relay).await;
+    let opts = Opts {
+        relay: Some(gate.relays.clone()),
+        ble: true,
+        no_ip: true,
+        ..Opts::default()
+    };
+    let radio = Arc::new(Radio::default());
+    let phone = Arc::new(Peer::start("phone", opts.clone()).await);
+    let mac = Arc::new(Peer::start("mac", opts).await);
+    let (sp, sm) = (radio.attach(&phone), radio.attach(&mac));
+    phone.wait_relay().await;
+    mac.wait_relay().await;
+    pair(&mac, &phone).await;
+    let both = |state| phone.peer_state(&mac) == state && mac.peer_state(&phone) == state;
+    assert!(wait_until(LONG, || both(ConnState::Relay)).await);
+
+    radio.set_range(sp, sm, true);
+    gate.open.send(false).unwrap();
+    phone.network_changed().await;
+    assert!(wait_until(LONG, || both(ConnState::Bluetooth)).await);
+    // iroh tries to add the relay when the session is made over Bluetooth.
+    // Wait until it has given up: before that, the relay would come back
+    // without this device doing anything.
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    assert!(both(ConnState::Bluetooth));
+
+    let mut events = phone.events();
+    gate.open.send(true).unwrap();
+    phone.network_changed().await;
+    assert!(
+        wait_until(LONG, || both(ConnState::Relay)).await,
+        "phone sees {:?}, mac sees {:?}",
+        phone.peer_state(&mac),
+        mac.peer_state(&phone)
+    );
+
+    // The session itself has the relay now: it lives on without Bluetooth,
+    // after the connection that brought the relay back is closed.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    radio.set_range(sp, sm, false);
+    let text = phone.say("back on the network");
+    mac.wait_holds(text).await;
+    assert!(both(ConnState::Relay));
+    while let Some(event) = events.try_recv() {
+        if let Event::PeerState { state, .. } = event {
+            assert_ne!(state, ConnState::Offline, "the session was interrupted");
+        }
+    }
+}

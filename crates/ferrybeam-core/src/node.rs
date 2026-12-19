@@ -1682,6 +1682,7 @@ impl Node {
         if let Some(net) = self.inner.net() {
             net.restart_relay_epoch();
             net.endpoint.network_change().await;
+            net.check_relay_return();
         }
         net::kick_all(&self.inner);
         server_link::network_changed(&self.inner);

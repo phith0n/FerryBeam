@@ -179,4 +179,5 @@ measures it).
 
 When two devices have no network in common but are near each other, the app carries the same QUIC connections over
 Bluetooth LE. Bluetooth is a slow link and the lowest-ranked path; pairing, sessions and transfers run over it
-unchanged. See [bluetooth.md](bluetooth.md).
+unchanged. When a network is available again, a session moves back to a direct path or the relay without being
+interrupted. See [bluetooth.md](bluetooth.md#53-path-selection).

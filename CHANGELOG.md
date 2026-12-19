@@ -11,6 +11,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   come back to it, not just once a day.
 - Updated the part of FerryBeam that connects your devices. It brings security fixes and steadier connections
   when your devices reach each other through FerryBeam's servers.
+- After a time without a network, for example in airplane mode, devices that had switched to Bluetooth now go back to
+  the faster internet connection by themselves. Before, some stayed on Bluetooth.
 
 ## 1.3.0 - 2026-12-16
 

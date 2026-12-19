@@ -53,6 +53,8 @@ pub(crate) struct Net {
     /// When this endpoint started looking for its home relay: its start,
     /// or the last `network_changed()`. See [`Net::wait_for_relay`].
     relay_epoch: Mutex<time::Instant>,
+    /// Wakes [`relay_return_task`].
+    relay_return: Notify,
 }
 
 impl std::fmt::Debug for Net {
@@ -370,6 +372,7 @@ async fn start_locked(inner: &Arc<Inner>) -> Result<()> {
         relay_enabled,
         relay_urls,
         relay_epoch: Mutex::new(time::Instant::now()),
+        relay_return: Notify::new(),
     });
     *inner.net.write().unwrap_or_else(|e| e.into_inner()) = Some(net.clone());
 
@@ -378,6 +381,9 @@ async fn start_locked(inner: &Arc<Inner>) -> Result<()> {
         .spawn(relay_announce_task(weak.clone(), net.clone()));
     if relay_enabled {
         inner.rt.spawn(relay_status_task(net.clone()));
+        if inner.cfg.enable_ble {
+            inner.rt.spawn(relay_return_task(weak.clone(), net.clone()));
+        }
     }
     inner.rt.spawn(xfer::idle_janitor(weak, cancel));
     reconcile_peers(inner);
@@ -583,6 +589,12 @@ impl Net {
     /// The network changed: the home relay may have to be found again.
     pub fn restart_relay_epoch(&self) {
         *lock(&self.relay_epoch) = time::Instant::now();
+    }
+
+    /// The relay may be usable again: sessions that are left with Bluetooth
+    /// alone get it back (see [`relay_return_task`]).
+    pub fn check_relay_return(&self) {
+        self.relay_return.notify_one();
     }
 
     /// Whether the endpoint is connected to its home relay right now.
@@ -914,6 +926,7 @@ async fn relay_status_task(net: Arc<Net>) {
             if connected && was != Some(true) {
                 info!(url = %url, "home relay connected");
                 known.insert(url, true);
+                net.check_relay_return();
             } else if !connected && was != Some(false) {
                 // Not yet connected after start-up is not worth a line;
                 // a failure or a lost connection is.
@@ -931,6 +944,135 @@ async fn relay_status_task(net: Arc<Net>) {
             r = watcher.updated() => if r.is_err() { return },
         }
     }
+}
+
+/// Pauses before each check of [`relay_return_task`]. The first one lets
+/// the network settle and gives iroh's hole punching a chance to find a
+/// direct path, which makes the attempt unnecessary.
+const RELAY_RETURN_WAITS: [Duration; 5] = [
+    Duration::from_secs(1),
+    Duration::from_secs(5),
+    Duration::from_secs(15),
+    Duration::from_secs(30),
+    Duration::from_secs(60),
+];
+
+/// How long one attempt waits for the session to get a network path once
+/// its extra connection is up.
+const RELAY_RETURN_SETTLE: Duration = Duration::from_secs(10);
+
+/// Brings sessions back from Bluetooth to the relay when this device's
+/// network returns.
+///
+/// Why: after a network change iroh looks for a direct path on the
+/// connections there are, but it adds the relay to a connection only at the
+/// moment that connection is made (seen in 1.4.1; the same in 1.7.0). A
+/// session dialed over Bluetooth while there was no network would stay on
+/// Bluetooth for good between devices that have no direct path. iroh has no
+/// call for adding a path. But making another connection to the device opens
+/// the relay for it, and the path selector then moves every connection to
+/// that device there, the session included, without interrupting it. So
+/// [`regain_relay`] makes one and closes it again.
+///
+/// Runs when the home relay connects and when the network changed, and checks
+/// a few times over the next two minutes. Only the device whose network
+/// returned needs to act, so nothing is repeated for as long as the other
+/// one has no network.
+async fn relay_return_task(weak: Weak<Inner>, net: Arc<Net>) {
+    loop {
+        tokio::select! {
+            _ = net.cancel.cancelled() => return,
+            _ = net.relay_return.notified() => {}
+        }
+        let mut waits = RELAY_RETURN_WAITS.iter();
+        while let Some(wait) = waits.next() {
+            tokio::select! {
+                _ = net.cancel.cancelled() => return,
+                // News: start over.
+                _ = net.relay_return.notified() => {
+                    waits = RELAY_RETURN_WAITS.iter();
+                    continue;
+                }
+                _ = time::sleep(*wait) => {}
+            }
+            let Some(inner) = weak.upgrade() else {
+                return;
+            };
+            // Not connected (yet): connecting wakes this task again.
+            if !net.relay_connected() {
+                break;
+            }
+            // Nobody now does not mean nobody in a moment: a path of the old
+            // network counts as open until it times out (15 s, the relay's
+            // 30 s), and only then is the session left with Bluetooth alone.
+            // So the remaining checks are made in any case.
+            let stranded = bluetooth_only_peers(&inner);
+            let attempts = stranded
+                .iter()
+                .map(|device| regain_relay(&inner, &net, device));
+            tokio::select! {
+                _ = net.cancel.cancelled() => return,
+                _ = n0_future::join_all(attempts) => {}
+            }
+        }
+    }
+}
+
+/// Members whose live session has no path but Bluetooth.
+fn bluetooth_only_peers(inner: &Inner) -> Vec<DeviceId> {
+    let sessions: Vec<(DeviceId, Connection)> = lock(&inner.peers)
+        .iter()
+        .filter_map(|(device, slot)| Some((*device, slot.session.as_ref()?.conn.clone())))
+        .filter(|(_, conn)| conn.close_reason().is_none())
+        .collect();
+    sessions
+        .into_iter()
+        // Right after a network change iroh replaces the Bluetooth path, and
+        // for a moment the session has none at all: the link tells.
+        .filter(|(device, conn)| inner.ble.has_link(device) && !has_network_path(conn))
+        .map(|(device, _)| device)
+        .collect()
+}
+
+/// Whether the connection has a path other than Bluetooth open.
+fn has_network_path(conn: &Connection) -> bool {
+    conn.paths()
+        .iter()
+        .any(|p| !crate::ble_mgr::is_ble(p.remote_addr()))
+}
+
+/// One attempt of [`relay_return_task`]: makes a connection to `device` and
+/// keeps it until the session has a network path, or for
+/// [`RELAY_RETURN_SETTLE`]. It is a transfer connection nothing is asked on,
+/// which every released version accepts.
+async fn regain_relay(inner: &Inner, net: &Net, device: &DeviceId) {
+    let addr = match net.peer_addr(inner, device) {
+        Ok(addr) => addr,
+        Err(e) => {
+            debug!(peer = %device.short(), "no address to leave bluetooth with: {e}");
+            return;
+        }
+    };
+    let dial = net.endpoint.connect(addr, ALPN_XFER);
+    let conn = match time::timeout(inner.cfg.tuning.dial_timeout, dial).await {
+        Ok(Ok(conn)) => conn,
+        Ok(Err(e)) => {
+            debug!(peer = %device.short(), "cannot leave bluetooth yet: {e}");
+            return;
+        }
+        Err(_) => {
+            debug!(peer = %device.short(), "cannot leave bluetooth yet: timed out");
+            return;
+        }
+    };
+    let deadline = time::Instant::now() + RELAY_RETURN_SETTLE;
+    while time::Instant::now() < deadline
+        && conn.close_reason().is_none()
+        && bluetooth_only_peers(inner).contains(device)
+    {
+        time::sleep(Duration::from_millis(100)).await;
+    }
+    conn.close(CLOSE_OK.into(), b"");
 }
 
 // ---------------------------------------------------------------- handlers
