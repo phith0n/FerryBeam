@@ -39,3 +39,7 @@ __pycache__/
 # macOS 文件夹信息；Cloudflare wrangler 本地状态（含账号信息）
 .DS_Store
 .wrangler/
+
+# This computer's tool locations for scripts/env.ps1 and scripts/env.sh
+/scripts/env.local.ps1
+/scripts/env.local.sh
