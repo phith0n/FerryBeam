@@ -27,7 +27,7 @@
 
 ## 进行中
 
-- **macOS 版（`macos` 分支，未并入 `main`）**：Flutter 工程、开发者证书签名与 Hardened Runtime（不开沙盒）、
+- **macOS 版（已于 2026-11-16 并入 `main`，用户人工检查通过）**：Flutter 工程、开发者证书签名与 Hardened Runtime（不开沙盒）、
   钥匙串保护私钥（只认登录钥匙串、校验受信程序与团队分区、禁止弹框）、单实例签名校验、菜单栏、通知、网络变化、
   带钩子的测试包改为独立的 dev 风味（`app.ferrybeam.dev`）。独立安全审查两轮，高危 1、中危 2 已修复并复验通过。
   真机（Mac 公司网 ↔ Pixel 8 访客 Wi-Fi，经 iroh 公共中转，未打洞成功）：两个方向配对、双向文字、双向文件、
@@ -65,7 +65,7 @@
 - 离线成员的重拨间隔（现在最长 30 秒一次）随离线时长继续拉长，减少手机耗电；可与成员模型第四轮的"等待凭证退避"一起做。
 - 偶发失败：`pairing_sync` 的 `mutual_removal_is_exchanged_in_the_handshake_and_takes_both_out`（多次运行中失败 1 次，原因未查）；
   `e2e_mac_android.py` 的 security 阶段偶尔抓不到手机上的 Dart 日志而误判失败（单独重跑通过）。
-- Windows 端在 `macos` 分支的新核心库上回归（`e2e_windows.ps1`、`e2e_cli_gui.ps1`），通过后 `macos` 并入 `main`。
+- Windows 端在新核心库上的回归（`e2e_windows.ps1`、`e2e_cli_gui.ps1`）：`macos` 已先并入 `main`，Windows 回归尚未做。
 - 需要用户在图形界面确认：从其他设备收一个未签名 .pkg/.dmg，双击应出现 Gatekeeper 提示。
 - 低价值、暂不做（已评估）：收到的文件夹本身打隔离标记；"清除本机数据"只删已知文件；用"重新打开"事件替代 show-window 通知。
 
