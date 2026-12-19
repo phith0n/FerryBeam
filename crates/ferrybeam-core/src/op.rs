@@ -11,7 +11,7 @@ use prost::Message;
 
 use crate::{
     error::{Error, Result},
-    membership::{MKind, MOp, Tag, ZERO},
+    membership::{Held, MKind, MOp, Tag, ZERO},
     proto::{self, op_payload::Body},
     types::{CircleId, DeviceId, ItemId, Platform},
 };
@@ -57,8 +57,6 @@ pub enum OpKind {
     MemberRemove = 5,
     /// Device name / platform / relay url.
     DeviceInfo = 6,
-    /// Acknowledgement of membership operations.
-    MemberAck = 7,
 }
 
 /// Decoded body of an operation.
@@ -127,21 +125,9 @@ pub enum OpBody {
         /// Relay url in use.
         relay_url: Option<String>,
     },
-    /// "I have seen the logs of these devices up to here." Written when a
-    /// device learns of membership operations; a later removal signed by
-    /// the same device cannot claim a cut-off below what it acknowledged.
-    MemberAck {
-        /// Circle the op belongs to.
-        circle: CircleId,
-        /// Devices and the sequence numbers seen.
-        seen: Vec<(DeviceId, u64)>,
-    },
     /// A body this version does not understand or that violates a limit.
     Unknown,
 }
-
-/// Most entries of one acknowledgement.
-pub const MAX_ACK_ENTRIES: usize = 256;
 
 fn tag_from(bytes: &[u8]) -> Option<Tag> {
     bytes.try_into().ok()
@@ -157,7 +143,6 @@ impl OpBody {
             OpBody::MemberAdd { .. } => OpKind::MemberAdd,
             OpBody::MemberRemove { .. } => OpKind::MemberRemove,
             OpBody::DeviceInfo { .. } => OpKind::DeviceInfo,
-            OpBody::MemberAck { .. } => OpKind::MemberAck,
             OpBody::Unknown => OpKind::Unknown,
         }
     }
@@ -220,16 +205,6 @@ impl OpBody {
                 name: name.clone(),
                 platform: platform.as_str().to_string(),
                 relay_url: relay_url.clone().unwrap_or_default(),
-            }),
-            OpBody::MemberAck { circle, seen } => Body::MemberAck(proto::MemberAckBody {
-                circle_id: circle.as_bytes().to_vec(),
-                seen: seen
-                    .iter()
-                    .map(|(device, seq)| proto::VvEntry {
-                        author: device.as_bytes().to_vec(),
-                        seq: *seq,
-                    })
-                    .collect(),
             }),
             OpBody::Unknown => return None,
         })
@@ -299,19 +274,6 @@ impl OpBody {
                             .collect::<Option<Vec<Tag>>>()?,
                         cutoff_seq: m.cutoff_seq,
                         cutoff_hash: tag_from(&m.cutoff_hash)?,
-                    }
-                }
-                Body::MemberAck(a) => {
-                    if a.seen.len() > MAX_ACK_ENTRIES {
-                        return None;
-                    }
-                    OpBody::MemberAck {
-                        circle: CircleId::from_slice(&a.circle_id).ok()?,
-                        seen: a
-                            .seen
-                            .iter()
-                            .map(|e| Some((DeviceId::from_slice(&e.author).ok()?, e.seq)))
-                            .collect::<Option<Vec<_>>>()?,
                     }
                 }
                 Body::DeviceInfo(d) => {
@@ -388,11 +350,6 @@ impl OpBody {
             OpBody::MemberRemove { tags, .. } => {
                 if tags.len() > MAX_REMOVED_TAGS {
                     return Err(Error::TooLarge("too many admissions to revoke".into()));
-                }
-            }
-            OpBody::MemberAck { seen, .. } => {
-                if seen.len() > MAX_ACK_ENTRIES {
-                    return Err(Error::TooLarge("too many acknowledgements".into()));
                 }
             }
             OpBody::Delete { .. } => {}
@@ -599,6 +556,7 @@ impl Op {
             hash: self.hash,
             auth,
             kind,
+            held: Held::Loose,
         })
     }
 }

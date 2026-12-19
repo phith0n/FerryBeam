@@ -23,7 +23,7 @@ pub struct OpPayload {
     /// Hash of the author's previous operation (32 bytes; zero for seq 1).
     #[prost(bytes = "vec", tag = "4")]
     pub prev: Vec<u8>,
-    #[prost(oneof = "op_payload::Body", tags = "10, 11, 12, 13, 14, 15, 16")]
+    #[prost(oneof = "op_payload::Body", tags = "10, 11, 12, 13, 14, 15")]
     pub body: Option<op_payload::Body>,
 }
 
@@ -42,8 +42,6 @@ pub mod op_payload {
         MemberRemove(super::MemberRemoveBody),
         #[prost(message, tag = "15")]
         DeviceInfo(super::DeviceInfoBody),
-        #[prost(message, tag = "16")]
-        MemberAck(super::MemberAckBody),
     }
 }
 
@@ -115,16 +113,6 @@ pub struct MemberRemoveBody {
     /// Hash of that operation (32 bytes; zero when `cutoff_seq` is 0).
     #[prost(bytes = "vec", tag = "7")]
     pub cutoff_hash: Vec<u8>,
-}
-
-/// "I have seen these membership operations": limits how far back a later
-/// removal by the same author may claim to cut.
-#[derive(Clone, PartialEq, prost::Message)]
-pub struct MemberAckBody {
-    #[prost(bytes = "vec", tag = "1")]
-    pub circle_id: Vec<u8>,
-    #[prost(message, repeated, tag = "2")]
-    pub seen: Vec<VvEntry>,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -233,23 +221,15 @@ pub struct PairResponse {
     /// them itself and arrives at the host's member list.
     #[prost(message, repeated, tag = "6")]
     pub membership: Vec<SignedOp>,
-    /// Acknowledgements the host has recorded.
-    #[prost(message, repeated, tag = "7")]
-    pub acks: Vec<AckEntry>,
-}
-
-/// `author`, at its sequence number `seq`, acknowledged `target`'s log up
-/// to `target_seq`.
-#[derive(Clone, PartialEq, prost::Message)]
-pub struct AckEntry {
-    #[prost(bytes = "vec", tag = "1")]
-    pub author: Vec<u8>,
-    #[prost(uint64, tag = "2")]
-    pub seq: u64,
-    #[prost(bytes = "vec", tag = "3")]
-    pub target: Vec<u8>,
-    #[prost(uint64, tag = "4")]
-    pub target_seq: u64,
+    /// Hashes of the admissions the host has verified on their authors'
+    /// logs (32 bytes each). The joiner relies on them until it holds
+    /// those logs itself.
+    #[prost(bytes = "vec", repeated, tag = "8")]
+    pub vouched: Vec<Vec<u8>>,
+    /// Proofs of forks the host knows: pairs of operations one device
+    /// signed for the same position.
+    #[prost(message, repeated, tag = "9")]
+    pub forks: Vec<SignedOp>,
 }
 
 // ---------------------------------------------------------------- sync

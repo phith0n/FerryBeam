@@ -27,9 +27,6 @@ pub const CLOSE_DUPLICATE: u32 = 2;
 pub const CLOSE_PROTOCOL: u32 = 3;
 /// Close code: the remote was removed from the circle.
 pub const CLOSE_REMOVED: u32 = 4;
-/// Close code: the remote has just been recognized as a member; it should
-/// connect again for a full session.
-pub const CLOSE_RETRY: u32 = 6;
 
 /// Largest sync frame accepted.
 pub const MAX_SYNC_FRAME: usize = 8 * 1024 * 1024;

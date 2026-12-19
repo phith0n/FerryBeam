@@ -81,8 +81,9 @@ pub(crate) struct PeerSlot {
     pub task_cancel: CancellationToken,
     /// Outgoing transfer connection, opened on demand.
     pub xfer: Arc<tokio::sync::Mutex<Option<XferConn>>>,
-    /// Transfer connections accepted from this peer.
-    pub incoming: Vec<Connection>,
+    /// Transfer connections accepted from this peer, with the time each
+    /// was accepted.
+    pub incoming: Vec<(std::time::Instant, Connection)>,
 }
 
 impl PeerSlot {
@@ -125,7 +126,7 @@ impl PeerSlot {
             session.cancel.cancel();
             session.conn.close(code.into(), b"");
         }
-        for conn in self.incoming.drain(..) {
+        for (_, conn) in self.incoming.drain(..) {
             conn.close(code.into(), b"");
         }
         if let Ok(mut guard) = self.xfer.try_lock() {
@@ -134,6 +135,31 @@ impl PeerSlot {
             }
         }
         self.state = ConnState::Offline;
+    }
+
+    /// The peer's node was restarted (its new sync connection started at
+    /// `since`): closes the transfer connections left over from before.
+    ///
+    /// This matters beyond tidiness. iroh keeps one selected network path
+    /// per remote device, shared by all connections to it, and re-evaluates
+    /// it only when a path opens or closes. A leftover connection keeps the
+    /// path to the peer's *old* address alive (until its idle timeout), so
+    /// the selection stays there; the new connections then have no selected
+    /// path at all, which this library has to treat as "not direct" for the
+    /// relay policy. Closing the leftovers lets the next path event of the
+    /// new connections select a path that exists.
+    pub(crate) fn close_leftovers(&mut self, since: std::time::Instant, code: u32) {
+        self.incoming.retain(|(accepted, conn)| {
+            if *accepted < since && conn.close_reason().is_none() {
+                conn.close(code.into(), b"");
+            }
+            conn.close_reason().is_none()
+        });
+        if let Ok(mut guard) = self.xfer.try_lock() {
+            if let Some(x) = guard.take() {
+                x.conn.close(code.into(), b"");
+            }
+        }
     }
 }
 
@@ -279,13 +305,20 @@ async fn start_locked(inner: &Arc<Inner>) -> Result<()> {
     let relay_enabled = mode != RelayMode::Disabled;
     let relay_only = relay_only(inner);
 
-    // Prefer the port used last time so addresses remembered by peers stay
-    // valid across restarts.
-    let saved_port = inner
-        .store
-        .setting("bind_port")?
-        .and_then(|p| p.parse::<u16>().ok())
-        .filter(|p| *p != 0);
+    // Prefer the ports used last time (IPv4 and IPv6 have separate sockets),
+    // so addresses remembered by peers stay valid across restarts. It also
+    // lets a peer that was not restarted go on with the network path it had
+    // selected: with a new port that path is gone, and the peer finds a new
+    // one only with the next path event (see `PeerSlot::close_leftovers`).
+    let saved = |key: &str| -> Result<Option<u16>> {
+        Ok(inner
+            .store
+            .setting(key)?
+            .and_then(|p| p.parse::<u16>().ok())
+            .filter(|p| *p != 0))
+    };
+    let saved_port = saved("bind_port")?;
+    let saved_port6 = saved("bind_port6")?;
     // An endpoint of this process that was just stopped may still be
     // closing in the background and holding that port; wait for it.
     if let Some(port) = saved_port {
@@ -304,6 +337,15 @@ async fn start_locked(inner: &Arc<Inner>) -> Result<()> {
                 Ok(b) => b,
                 Err(_) => continue,
             };
+            // The IPv6 socket is optional (a host may have no IPv6): if
+            // its port is taken, iroh carries on without it.
+            if let Some(port6) = saved_port6 {
+                let opts = iroh::endpoint::BindOpts::default().set_is_required(false);
+                b = match b.bind_addr_with_opts((std::net::Ipv6Addr::UNSPECIFIED, port6), opts) {
+                    Ok(b) => b,
+                    Err(_) => continue,
+                };
+            }
         }
         match b.bind().await {
             Ok(ep) => {
@@ -325,6 +367,18 @@ async fn start_locked(inner: &Arc<Inner>) -> Result<()> {
             inner
                 .store
                 .set_setting("bind_port", Some(&port.to_string()))?;
+        }
+    }
+    if let Some(port6) = endpoint
+        .bound_sockets()
+        .iter()
+        .find(|a| a.is_ipv6())
+        .map(|a| a.port())
+    {
+        if Some(port6) != saved_port6 {
+            inner
+                .store
+                .set_setting("bind_port6", Some(&port6.to_string()))?;
         }
     }
 

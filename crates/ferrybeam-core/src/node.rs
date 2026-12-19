@@ -63,6 +63,8 @@ pub(crate) struct Inner {
     pub new_ops: broadcast::Sender<Arc<Forward>>,
     /// Bumped when sessions should ask their peer for a re-send.
     pub resync: watch::Sender<u64>,
+    /// Bumped when [`crate::store::Store::membership_tail`] changed.
+    pub tail: watch::Sender<u64>,
     pub settings: RwLock<Settings>,
     /// Bumped when settings or a relay confirmation changed.
     pub policy_gen: watch::Sender<u64>,
@@ -108,6 +110,9 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     // poisoned lock is still safe to use.
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
+
+/// How long `remove_member` waits for the log of the device to arrive.
+const REMOVE_SYNC_WAIT: Duration = Duration::from_secs(8);
 
 fn bump(tx: &watch::Sender<u64>) {
     tx.send_modify(|v| *v = v.wrapping_add(1));
@@ -172,6 +177,11 @@ impl Inner {
     /// Reacts to operations that were just stored: forwards them to peers,
     /// emits events, starts automatic downloads, follows membership changes.
     pub fn after_ingest(self: &Arc<Self>, outcome: Outcome, origin: Option<DeviceId>) {
+        if outcome.tail_changed {
+            // Removals (and what roots their signers) that do not travel
+            // with the logs: every session sends them again.
+            bump(&self.tail);
+        }
         if outcome.is_noop() {
             if outcome.removed_self {
                 self.handle_removed_self();
@@ -210,9 +220,6 @@ impl Inner {
         if outcome.removed_self {
             self.handle_removed_self();
             return;
-        }
-        if origin.is_some() {
-            self.acknowledge(&outcome.applied);
         }
         if outcome.members_changed {
             self.emit(Event::CircleChanged);
@@ -297,36 +304,6 @@ impl Inner {
         let new = !outcome.is_noop();
         self.after_ingest(outcome, None);
         Ok(new)
-    }
-
-    /// Records in this device's own log which membership operations of
-    /// others it has seen. A later removal signed by this device then
-    /// cannot claim to predate them (see [`crate::membership`]).
-    fn acknowledge(self: &Arc<Self>, applied: &[Op]) {
-        let Ok(circle) = self.store.circle_id() else {
-            return;
-        };
-        let mut seen: std::collections::BTreeMap<DeviceId, u64> = Default::default();
-        for op in applied {
-            if op.author == self.me || op.membership(&circle).is_none() {
-                continue;
-            }
-            // Only what is part of the verified log held here.
-            if self.store.max_seq(&op.author).unwrap_or(0) >= op.seq {
-                let entry = seen.entry(op.author).or_insert(0);
-                *entry = (*entry).max(op.seq);
-            }
-        }
-        if seen.is_empty() || !self.store.is_active_member(&self.me).unwrap_or(false) {
-            return;
-        }
-        let body = OpBody::MemberAck {
-            circle,
-            seen: seen.into_iter().collect(),
-        };
-        if let Err(e) = self.local_op(body, None) {
-            warn!("cannot record membership acknowledgement: {e}");
-        }
     }
 
     /// This device learned (from a valid operation) that it was removed.
@@ -556,6 +533,7 @@ impl Node {
             events,
             new_ops,
             resync: watch::channel(0).0,
+            tail: watch::channel(0).0,
             settings: RwLock::new(settings),
             policy_gen: watch::channel(0).0,
             path_override: watch::channel(None).0,
@@ -791,10 +769,34 @@ impl Node {
             return Err(Error::NotMember);
         }
         // The cut-off is what this device has verified of the other
-        // device's log; whatever that device signs beyond it is void.
-        let (_op, outcome) = inner.store.append_member_remove(&inner.secret, id)?;
-        inner.after_ingest(outcome, None);
-        Ok(())
+        // device's log; whatever that device signs beyond it is void, and
+        // so is everybody it admitted beyond it. If an admission is known
+        // that this device has not reached in that log yet, the log is
+        // fetched first (from whoever is connected); the removal is only
+        // signed once it cannot cut off this device or others by accident.
+        let deadline = tokio::time::Instant::now() + REMOVE_SYNC_WAIT;
+        let mut synced = inner.peer_gen.subscribe();
+        loop {
+            match inner.store.append_member_remove(&inner.secret, id) {
+                Ok((_op, outcome)) => {
+                    inner.after_ingest(outcome, None);
+                    return Ok(());
+                }
+                Err(Error::NotSynced) => {
+                    bump(&inner.resync);
+                    net::kick_all(inner);
+                    let wait = tokio::time::timeout_at(deadline, synced.changed());
+                    if tokio::time::timeout(Duration::from_millis(500), wait)
+                        .await
+                        .is_ok_and(|r| r.is_err())
+                        || tokio::time::Instant::now() >= deadline
+                    {
+                        return Err(Error::NotSynced);
+                    }
+                }
+                Err(e) => return Err(e),
+            }
+        }
     }
 
     /// Leaves the circle: tells the other members, then continues as a new

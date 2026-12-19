@@ -44,6 +44,11 @@ pub enum Error {
     /// The referenced device is not a member of the circle.
     #[error("the device is not a member of this circle")]
     NotMember,
+    /// The log of the other device is not held far enough for this yet
+    /// (removing it now would cut off devices it admitted). Try again once
+    /// this device has synced.
+    #[error("not synced with that device yet")]
+    NotSynced,
     /// The referenced timeline item, request or device does not exist.
     #[error("not found: {0}")]
     NotFound(String),
@@ -106,6 +111,7 @@ impl Error {
             Error::PairingInterrupted(_) => ErrorCode::PairingInterrupted,
             Error::AlreadyInCircle => ErrorCode::AlreadyInCircle,
             Error::NotMember => ErrorCode::NotMember,
+            Error::NotSynced => ErrorCode::NotSynced,
             Error::NotFound(_) => ErrorCode::NotFound,
             Error::InvalidState(_) => ErrorCode::InvalidState,
             Error::DataDirLocked => ErrorCode::DataDirLocked,
@@ -150,6 +156,8 @@ pub enum ErrorCode {
     AlreadyInCircle,
     /// See [`Error::NotMember`].
     NotMember,
+    /// See [`Error::NotSynced`].
+    NotSynced,
     /// See [`Error::NotFound`].
     NotFound,
     /// See [`Error::InvalidState`].
@@ -207,6 +215,7 @@ impl ErrorCode {
             ErrorCode::PairingInterrupted => "pairing_interrupted",
             ErrorCode::AlreadyInCircle => "already_in_circle",
             ErrorCode::NotMember => "not_member",
+            ErrorCode::NotSynced => "not_synced",
             ErrorCode::NotFound => "not_found",
             ErrorCode::InvalidState => "invalid_state",
             ErrorCode::DataDirLocked => "data_dir_locked",
@@ -244,6 +253,7 @@ impl ErrorCode {
             ErrorCode::PairingInterrupted,
             ErrorCode::AlreadyInCircle,
             ErrorCode::NotMember,
+            ErrorCode::NotSynced,
             ErrorCode::NotFound,
             ErrorCode::InvalidState,
             ErrorCode::DataDirLocked,

@@ -35,9 +35,8 @@ const MAX_ACTIVE_TICKETS: usize = 8;
 const MAX_PENDING_REQUESTS: usize = 8;
 /// Members accepted in a snapshot.
 const MAX_SNAPSHOT_MEMBERS: usize = 256;
-/// Membership operations / acknowledgements accepted in a snapshot.
+/// Membership operations accepted in a snapshot.
 const MAX_SNAPSHOT_OPS: usize = 4096;
-const MAX_SNAPSHOT_ACKS: usize = 65536;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 /// Pairing connections handled at the same time; more are closed at once.
 /// (At most `MAX_PENDING_REQUESTS` of them can be waiting for the user.)
@@ -314,7 +313,8 @@ fn response(status: PairStatus) -> proto::PairResponse {
         add_op: None,
         founder: Vec::new(),
         membership: Vec::new(),
-        acks: Vec::new(),
+        vouched: Vec::new(),
+        forks: Vec::new(),
     }
 }
 
@@ -445,15 +445,11 @@ async fn admit(
         add_op: Some(add_op.to_signed()),
         founder: snapshot.founder.as_bytes().to_vec(),
         membership: snapshot.membership.iter().map(Op::to_signed).collect(),
-        acks: snapshot
-            .acks
+        vouched: snapshot.vouched.iter().map(|t| t.to_vec()).collect(),
+        forks: snapshot
+            .forks
             .iter()
-            .map(|(author, seq, target, target_seq)| proto::AckEntry {
-                author: author.as_bytes().to_vec(),
-                seq: *seq,
-                target: target.as_bytes().to_vec(),
-                target_seq: *target_seq,
-            })
+            .flat_map(|(a, b)| [a.to_signed(), b.to_signed()])
             .collect(),
     };
     let sent = write_frame(send, &reply).await;
@@ -617,12 +613,13 @@ async fn join_on(
     if !members.iter().any(|(d, ..)| *d == ticket.host) {
         return Err(Error::Protocol("snapshot does not list the host".into()));
     }
-    if reply.membership.len() > MAX_SNAPSHOT_OPS || reply.acks.len() > MAX_SNAPSHOT_ACKS {
+    if reply.membership.len() > MAX_SNAPSHOT_OPS || reply.vouched.len() > MAX_SNAPSHOT_OPS {
         return Err(Error::Protocol("snapshot is too large".into()));
     }
     // Every membership operation is checked (signature) and then evaluated
-    // locally; the host is only trusted for them being on their authors'
-    // logs, which this device verifies itself as it syncs those logs.
+    // locally. The host is trusted for one thing: which admissions it has
+    // verified on their authors' logs (`vouched`); this device relies on
+    // that until it holds those logs itself.
     let mut membership = Vec::with_capacity(reply.membership.len() + 1);
     for signed in &reply.membership {
         membership.push(Op::verify(signed)?);
@@ -630,22 +627,26 @@ async fn join_on(
     if !membership.iter().any(|op| op.hash == add_op.hash) {
         membership.push(add_op.clone());
     }
-    let mut acks = Vec::with_capacity(reply.acks.len());
-    for a in &reply.acks {
-        let bad = |_| Error::Protocol("snapshot acknowledgement is malformed".into());
-        acks.push((
-            DeviceId::from_slice(&a.author).map_err(bad)?,
-            a.seq,
-            DeviceId::from_slice(&a.target).map_err(bad)?,
-            a.target_seq,
-        ));
+    let vouched = reply
+        .vouched
+        .iter()
+        .map(|t| <[u8; 32]>::try_from(t.as_slice()))
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(|_| Error::Protocol("snapshot hash is malformed".into()))?;
+    if reply.forks.len() > 2 * MAX_SNAPSHOT_MEMBERS {
+        return Err(Error::Protocol("snapshot is too large".into()));
+    }
+    let mut forks = Vec::with_capacity(reply.forks.len() / 2);
+    for [a, b] in reply.forks.as_chunks::<2>().0 {
+        forks.push((Op::verify(a)?, Op::verify(b)?));
     }
     let snapshot = Snapshot {
         circle,
         founder: DeviceId::from_slice(&reply.founder)
             .map_err(|_| Error::Protocol("snapshot lacks the founder".into()))?,
         membership,
-        acks,
+        vouched,
+        forks,
         names: members.clone(),
     };
 

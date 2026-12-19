@@ -33,7 +33,7 @@ use crate::{
     types::{CircleId, ConnState, DeviceId},
     wire::{
         read_frame, read_frame_timeout, write_frame, ALPN_SYNC, CLOSE_DUPLICATE, CLOSE_NOT_MEMBER,
-        CLOSE_OK, CLOSE_PROTOCOL, CLOSE_RETRY, MAX_SYNC_FRAME,
+        CLOSE_OK, CLOSE_PROTOCOL, MAX_SYNC_FRAME,
     },
 };
 
@@ -55,10 +55,6 @@ pub(crate) const MAX_HELLO_FRAME: usize = 320 * 1024;
 /// operations per `STASH_WINDOW`; a session that goes beyond is closed.
 const MAX_STASH_PER_PEER: u64 = 16 * 1024 * 1024;
 const STASH_WINDOW: Duration = Duration::from_secs(600);
-/// How long, and how much, we listen to a device that presents an
-/// admission we cannot verify yet.
-const LISTEN_TIMEOUT: Duration = Duration::from_secs(60);
-const LISTEN_MAX_BYTES: usize = 64 * 1024 * 1024;
 
 /// A peer is reported as "relay" only after its path has stayed on the relay
 /// this long; shorter drops from a direct path are not reported at all.
@@ -201,6 +197,7 @@ async fn verify_and_ingest(
 
 /// Dials `device`, performs the handshake and starts a session.
 pub(crate) async fn dial(inner: &Arc<Inner>, net: &Arc<Net>, device: DeviceId) -> Result<()> {
+    let started = std::time::Instant::now();
     let addr = net.peer_addr(inner, &device)?;
     let conn = tokio::time::timeout(
         inner.cfg.tuning.dial_timeout,
@@ -235,9 +232,9 @@ pub(crate) async fn dial(inner: &Arc<Inner>, net: &Arc<Net>, device: DeviceId) -
     }
     .await;
     match result {
-        Ok((send, recv, hello)) => {
-            start_session(inner, net, conn, send, recv, device, hello, inner.me)
-        }
+        Ok((send, recv, hello)) => start_session(
+            inner, net, conn, send, recv, device, hello, inner.me, started,
+        ),
         Err(e) => {
             let code = if matches!(e, Error::NotMember) {
                 CLOSE_NOT_MEMBER
@@ -250,56 +247,38 @@ pub(crate) async fn dial(inner: &Arc<Inner>, net: &Arc<Net>, device: DeviceId) -
     }
 }
 
-/// A peer refused us and may have attached the removals that explain why
-/// (we were removed, or it left the circle).
+/// A peer refused us and may have attached the operations that explain
+/// why: removals of our tags or of tags our admission depends on (with the
+/// admissions that root their signers), or its own leaving. They go
+/// through the same rules as everything else; if they put this device out
+/// of the circle, `after_ingest` acts on it.
 async fn handle_reject(inner: &Arc<Inner>, peer: &DeviceId, reject: proto::SyncReject) {
     debug!(peer = %peer.short(), code = reject.code, "sync rejected by peer");
-    let Ok(circle) = inner.store.circle_id() else {
+    let proofs: Vec<proto::SignedOp> = reject.proofs.into_iter().take(MAX_PROOFS).collect();
+    if proofs.is_empty() {
         return;
-    };
-    let mut rest = Vec::new();
-    for proof in reject.proofs.into_iter().take(16) {
-        let Ok(op) = Op::verify(&proof) else {
-            continue;
-        };
-        // A removal of this device signed by a device that is a member in
-        // our view: we are out. (Our copy of the signer's log may not reach
-        // that far, so this is taken on the signature alone; it only ever
-        // affects this device itself.)
-        let removes_us = matches!(
-            &op.body,
-            OpBody::MemberRemove { circle: c, device, .. } if *c == circle && *device == inner.me
-        );
-        if removes_us && inner.store.is_active_member(&op.author).unwrap_or(false) {
-            inner.handle_removed_self();
-            return;
-        }
-        rest.push(proof);
     }
-    // Anything else (a removal signed by a device we consider removed: one
-    // half of a mutual removal) goes through the normal rules.
-    if !rest.is_empty() {
-        match verify_and_ingest(inner, rest, Vec::new()).await {
-            Ok(outcome) => inner.after_ingest(outcome, Some(*peer)),
-            Err(e) => debug!(peer = %peer.short(), "rejection proof not usable: {e}"),
-        }
+    match verify_and_ingest(inner, proofs, Vec::new()).await {
+        Ok(outcome) => inner.after_ingest(outcome, Some(*peer)),
+        Err(e) => debug!(peer = %peer.short(), "rejection proof not usable: {e}"),
     }
 }
+
+/// Most operations taken from a rejection, or from the hello of a device
+/// that is not a member.
+const MAX_PROOFS: usize = 64;
 
 enum Verdict {
     /// A member: full session.
     Accept,
-    /// Not a member in our view, but it presents an admission signed by a
-    /// member whose log we have not caught up with: listen (send nothing)
-    /// so it can bring us up to date.
-    Listen,
-    /// Refused, with the removals that explain it.
+    /// Refused, with the operations that explain it.
     Reject(RejectCode, Vec<Op>),
 }
 
 /// Handles an incoming sync connection: authorizes the remote device, then
 /// starts a session.
 pub(crate) async fn accept(inner: &Arc<Inner>, net: &Arc<Net>, conn: Connection) -> Result<()> {
+    let started = std::time::Instant::now();
     let remote = DeviceId::from(conn.remote_id());
     let (mut send, mut recv) = tokio::time::timeout(HANDSHAKE_TIMEOUT, conn.accept_bi())
         .await
@@ -315,11 +294,7 @@ pub(crate) async fn accept(inner: &Arc<Inner>, net: &Arc<Net>, conn: Connection)
     match authorize(inner, &remote, &hello).await {
         Verdict::Accept => {
             write_frame(&mut send, &frame(Kind::Hello(my_hello(inner)?))).await?;
-            start_session(inner, net, conn, send, recv, remote, hello, remote)
-        }
-        Verdict::Listen => {
-            write_frame(&mut send, &frame(Kind::Hello(my_hello(inner)?))).await?;
-            listen(inner, &conn, &mut send, &mut recv, remote).await
+            start_session(inner, net, conn, send, recv, remote, hello, remote, started)
         }
         Verdict::Reject(code, proofs) => {
             let reject = proto::SyncReject {
@@ -334,64 +309,6 @@ pub(crate) async fn accept(inner: &Arc<Inner>, net: &Arc<Net>, conn: Connection)
             Err(Error::NotMember)
         }
     }
-}
-
-/// Receives operations from a device that is not a member in our view yet.
-/// Operations are self-authenticating (signed and chained), so taking them
-/// from anybody is safe; nothing is sent back except what we already hold.
-/// Ends as soon as the device turns out to be a member (it reconnects for a
-/// full session), or after a while if it does not.
-async fn listen(
-    inner: &Arc<Inner>,
-    conn: &Connection,
-    send: &mut SendStream,
-    recv: &mut RecvStream,
-    remote: DeviceId,
-) -> Result<()> {
-    let deadline = tokio::time::Instant::now() + LISTEN_TIMEOUT;
-    let mut budget = LISTEN_MAX_BYTES;
-    loop {
-        if inner.store.is_active_member(&remote)? {
-            conn.close(CLOSE_RETRY.into(), b"");
-            return Ok(());
-        }
-        let next = tokio::select! {
-            _ = tokio::time::sleep_until(deadline) => break,
-            _ = inner.shutdown.cancelled() => break,
-            f = read_frame::<SyncFrame>(recv, MAX_SYNC_FRAME) => f,
-        };
-        let Ok(Some(SyncFrame {
-            kind: Some(Kind::Ops(ops)),
-        })) = next
-        else {
-            if matches!(next, Ok(Some(_))) {
-                continue;
-            }
-            break;
-        };
-        let size: usize = ops.ops.iter().map(|o| o.payload.len()).sum();
-        if ops.ops.len() > MAX_OPS_PER_FRAME || size > budget {
-            break;
-        }
-        budget -= size;
-        match verify_and_ingest(inner, ops.ops, Vec::new()).await {
-            Ok(outcome) => {
-                let stashed = outcome.stashed_bytes;
-                inner.after_ingest(outcome, Some(remote));
-                if !charge_stash(inner, &remote, stashed) {
-                    break;
-                }
-            }
-            Err(_) => break,
-        }
-        let have = proto::SyncHave {
-            vv: vv_to_proto(&inner.store.version_vector()?),
-            resync: false,
-        };
-        write_frame(send, &frame(Kind::Have(have))).await?;
-    }
-    conn.close(CLOSE_NOT_MEMBER.into(), b"");
-    Err(Error::NotMember)
 }
 
 /// Decides whether `remote` may sync with us.
@@ -409,10 +326,17 @@ async fn authorize(inner: &Arc<Inner>, remote: &DeviceId, hello: &proto::SyncHel
         let proof = inner.store.own_leave_op(&theirs).ok().flatten();
         return Verdict::Reject(RejectCode::CircleMismatch, proof.into_iter().collect());
     }
-    // Removals the remote signed itself. If we consider it removed, one of
-    // them may be the other half of a mutual removal, which every device
-    // has to see to arrive at the same member list.
-    let own: Vec<proto::SignedOp> = hello
+    if inner.store.is_active_member(remote).unwrap_or(false) {
+        return Verdict::Accept;
+    }
+    // Not a member in our view. What it brings may change that, or may
+    // change the view otherwise:
+    // * its admission, if we have not seen it yet (it counts when it was
+    //   signed under a tag that is live);
+    // * removals it signed itself: they count whatever its own standing
+    //   (the other half of a mutual removal, for example), and every
+    //   device has to see them to arrive at the same member list.
+    let mut brought: Vec<proto::SignedOp> = hello
         .removals
         .iter()
         .take(32)
@@ -423,42 +347,35 @@ async fn authorize(inner: &Arc<Inner>, remote: &DeviceId, hello: &proto::SyncHel
         })
         .cloned()
         .collect();
-    if !own.is_empty() && !inner.store.is_active_member(remote).unwrap_or(false) {
-        // The explanation for the remote is collected first: taking in its
-        // removals may put this device itself out of the circle.
-        let proofs = inner.store.removal_ops_for(remote).unwrap_or_default();
-        if let Ok(outcome) = verify_and_ingest(inner, own, Vec::new()).await {
+    if let Some(proof) = &hello.proof {
+        let admits_remote = Op::verify(proof).is_ok_and(|op| {
+            matches!(&op.body, OpBody::MemberAdd { circle, device, .. } if *circle == mine && device == remote)
+        });
+        if admits_remote {
+            brought.push(proof.clone());
+        }
+    }
+    // The explanation for the remote is collected first: taking in its
+    // removals may put this device itself out of the circle.
+    let proofs = inner.store.rejection_proofs(remote).unwrap_or_default();
+    if !brought.is_empty() {
+        if let Ok(outcome) = verify_and_ingest(inner, brought, Vec::new()).await {
             inner.after_ingest(outcome, Some(*remote));
         }
         if inner.store.circle_id().ok() != Some(mine) {
             return Verdict::Reject(RejectCode::NotMember, proofs);
         }
-    }
-    if inner.store.is_active_member(remote).unwrap_or(false) {
-        return Verdict::Accept;
-    }
-    // Not a member in our view. A device that was just admitted may know it
-    // before we do. Its admission only counts once it is part of the
-    // admitting member's verified log, so we do not take it on its own; but
-    // if a member in good standing signed it and we simply have not caught
-    // up with that member's log, we let the device bring us up to date.
-    if let Some(Ok(op)) = hello.proof.as_ref().map(Op::verify) {
-        let names_remote = matches!(
-            &op.body,
-            OpBody::MemberAdd { circle, device, .. } if *circle == mine && device == remote
-        );
-        let behind = inner.store.is_active_member(&op.author).unwrap_or(false)
-            && inner.store.max_seq(&op.author).unwrap_or(u64::MAX) < op.seq;
-        if names_remote && behind {
-            return Verdict::Listen;
+        if inner.store.is_active_member(remote).unwrap_or(false) {
+            return Verdict::Accept;
         }
     }
-    let proofs = inner.store.removal_ops_for(remote).unwrap_or_default();
     Verdict::Reject(RejectCode::NotMember, proofs)
 }
 
 /// A handshaken connection that is about to become the session with `peer`.
 struct Candidate {
+    /// When this connection attempt began (before the handshake).
+    started: std::time::Instant,
     conn: Connection,
     send: SendStream,
     recv: RecvStream,
@@ -487,8 +404,10 @@ fn start_session(
     peer: DeviceId,
     hello: proto::SyncHello,
     dialer: DeviceId,
+    started: std::time::Instant,
 ) -> Result<()> {
     let candidate = Candidate {
+        started,
         conn,
         send,
         recv,
@@ -564,9 +483,18 @@ fn register(
                     return Ok(Some((candidate, incumbent)));
                 }
             }
+            let restarted = !candidate.hello.instance.is_empty()
+                && !existing.peer_instance.is_empty()
+                && candidate.hello.instance != existing.peer_instance;
             if existing.conn.close_reason().is_none() {
                 existing.cancel.cancel();
                 existing.conn.close(CLOSE_DUPLICATE.into(), b"");
+            }
+            if restarted {
+                // Transfer connections from before the restart are dead
+                // too; while they linger they pin iroh's path selection to
+                // the peer's old address.
+                slot.close_leftovers(candidate.started, CLOSE_DUPLICATE);
             }
         }
         slot.session = Some(SessionHandle {
@@ -803,6 +731,7 @@ async fn writer_loop(
     // Subscribe before reading the backlog so nothing falls in between.
     let mut forwards = inner.new_ops.subscribe();
     let mut resync = inner.resync.subscribe();
+    let mut tail = inner.tail.subscribe();
     let result: Result<()> = async {
         send_backlog(&inner, &mut send, &acked, true).await?;
         loop {
@@ -834,6 +763,12 @@ async fn writer_loop(
                     }
                     Err(broadcast::error::RecvError::Closed) => return Ok(()),
                 },
+                changed = tail.changed() => {
+                    if changed.is_err() {
+                        return Ok(());
+                    }
+                    send_tail(&inner, &mut send).await?;
+                }
                 changed = resync.changed() => {
                     if changed.is_err() {
                         return Ok(());
@@ -900,12 +835,16 @@ async fn send_backlog(
             }
         }
     }
-    // Removals signed by devices that are out themselves: not part of any
-    // log that is synced, but needed by everyone to see mutual removals.
-    for op in &inner.store.membership_tail()? {
-        push!(op);
+    if !batch.is_empty() {
+        let ops = proto::SyncOps {
+            ops: std::mem::take(&mut batch),
+            backlog_done: false,
+            vv: Vec::new(),
+        };
+        write_frame(send, &frame(Kind::Ops(ops))).await?;
     }
-    if !batch.is_empty() || mark_done {
+    send_tail(inner, send).await?;
+    if mark_done {
         let ops = proto::SyncOps {
             ops: batch,
             backlog_done: mark_done,
@@ -914,6 +853,22 @@ async fn send_backlog(
         write_frame(send, &frame(Kind::Ops(ops))).await?;
     }
     Ok(())
+}
+
+/// Sends the operations that decide membership but do not travel with the
+/// logs (see `Store::membership_tail`). They are evaluated together, so
+/// they go in one frame.
+async fn send_tail(inner: &Arc<Inner>, send: &mut SendStream) -> Result<()> {
+    let tail = inner.store.membership_tail()?;
+    if tail.is_empty() {
+        return Ok(());
+    }
+    let ops = proto::SyncOps {
+        ops: tail.iter().map(Op::to_signed).collect(),
+        backlog_done: false,
+        vv: Vec::new(),
+    };
+    write_frame(send, &frame(Kind::Ops(ops))).await
 }
 
 #[cfg(test)]

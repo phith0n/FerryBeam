@@ -523,7 +523,7 @@ pub(crate) async fn idle_janitor(weak: Weak<Inner>, cancel: CancellationToken) {
             return;
         };
         for slot in lock(&inner.peers).values_mut() {
-            slot.incoming.retain(|c| c.close_reason().is_none());
+            slot.incoming.retain(|(_, c)| c.close_reason().is_none());
             if let Ok(mut guard) = slot.xfer.try_lock() {
                 let idle = guard.as_ref().is_some_and(|x| {
                     x.users.load(Ordering::Relaxed) == 0 && lock(&x.last_used).elapsed() > XFER_IDLE
@@ -546,7 +546,7 @@ pub(crate) async fn serve_connection(inner: Arc<Inner>, net: Arc<Net>, conn: Con
             let mut peers = lock(&inner.peers);
             match peers.get_mut(&remote) {
                 Some(slot) => {
-                    slot.incoming.push(conn.clone());
+                    slot.incoming.push((Instant::now(), conn.clone()));
                     true
                 }
                 None => false,

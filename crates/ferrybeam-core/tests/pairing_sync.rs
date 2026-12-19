@@ -479,11 +479,11 @@ async fn mutual_removal_is_exchanged_in_the_handshake_and_takes_both_out() {
 }
 
 /// A newly admitted device meets a member that has not heard of the
-/// admission (the device that admitted it is gone). It may not simply
-/// present the signed admission; instead it brings the member up to date
-/// with the admitting device's log, after which it is recognized.
+/// admission (the device that admitted it is gone). It presents the signed
+/// admission when it connects: signed under a tag that is live, it counts
+/// at once, and the two sync (including the log of the absent device).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn new_member_brings_others_up_to_date_before_it_is_recognized() {
+async fn new_member_is_recognized_by_the_admission_it_presents() {
     let relay = relay().await;
     let a = Peer::start("alpha", Opts::relay(&relay)).await;
     let b = Peer::start("beta", Opts::relay(&relay)).await;

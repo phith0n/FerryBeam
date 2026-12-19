@@ -109,19 +109,26 @@ impl Dev {
         Op::create(&self.sk, seq, hlc::compose(1, 0), prev, body).unwrap()
     }
 
-    /// A removal of `target` signed by hand with a chosen cut-off.
-    fn forge_removal(&self, seq: u64, prev: Tag, target: &Dev, cutoff_seq: u64) -> Op {
-        let circle = self.store.circle_id().unwrap();
-        let snapshot = self.store.snapshot().unwrap();
-        let mops: Vec<MOp> = snapshot
-            .membership
+    /// The membership view of this device.
+    fn view(&self) -> View {
+        let conn = self.store.lock().unwrap();
+        let circle = circle_id(&conn).unwrap();
+        membership_state(&conn, &circle).unwrap().2
+    }
+
+    /// The rooted tags of `of` as this device knows them.
+    fn tags(&self, of: &DeviceId) -> Vec<Tag> {
+        self.view()
+            .tags
             .iter()
-            .filter_map(|o| o.membership(&circle))
-            .collect();
-        let genesis = membership::genesis_tag(&circle, &snapshot.founder);
-        let view = membership::evaluate(&snapshot.founder, &genesis, &mops, &|_, _, _| 0);
-        let my_tags = view.all_tags(&self.id, &snapshot.founder, &genesis, &mops);
-        let target_tags = view.all_tags(&target.id, &snapshot.founder, &genesis, &mops);
+            .filter(|(_, i)| i.device == *of)
+            .map(|(t, _)| *t)
+            .collect()
+    }
+
+    /// A removal of `target` signed by hand with a chosen cut-off on the
+    /// target's real log.
+    fn forge_removal(&self, seq: u64, prev: Tag, target: &Dev, cutoff_seq: u64) -> Op {
         let cutoff_hash = if cutoff_seq == 0 {
             ZERO
         } else {
@@ -132,26 +139,51 @@ impl Dev {
                 .unwrap()
                 .hash
         };
+        self.forge_removal_at(seq, prev, &target.id, (cutoff_seq, cutoff_hash))
+    }
+
+    /// A removal of `target` signed by hand with any cut-off.
+    fn forge_removal_at(&self, seq: u64, prev: Tag, target: &DeviceId, cut: (u64, Tag)) -> Op {
         self.forge(
             seq,
             prev,
             OpBody::MemberRemove {
-                circle,
-                device: target.id,
-                auth: my_tags[0],
-                tags: target_tags,
-                cutoff_seq,
-                cutoff_hash,
+                circle: self.store.circle_id().unwrap(),
+                device: *target,
+                auth: self.tags(&self.id)[0],
+                tags: self.tags(target),
+                cutoff_seq: cut.0,
+                cutoff_hash: cut.1,
             },
         )
+    }
+
+    /// What a sync session sends to a peer that has nothing: the logs.
+    fn log_ops(&self) -> Vec<Op> {
+        let mut out = Vec::new();
+        for (author, limit) in self.store.authors().unwrap() {
+            out.extend(
+                self.store
+                    .ops_after(&author, 0, limit, 100_000, usize::MAX)
+                    .unwrap(),
+            );
+        }
+        out
+    }
+
+    /// Takes in what `from` would send in a sync session: its logs, then
+    /// (as one batch) the operations that do not travel with the logs.
+    fn pull(&self, from: &Dev) {
+        self.ingest(&from.log_ops());
+        self.ingest(&from.store.membership_tail().unwrap());
     }
 }
 
 /// Full exchange in both directions.
 fn sync(a: &Dev, b: &Dev) {
     for _ in 0..3 {
-        a.ingest(&b.all_ops());
-        b.ingest(&a.all_ops());
+        a.pull(b);
+        b.pull(a);
     }
 }
 
@@ -160,7 +192,7 @@ fn sync_all(devs: &[&Dev]) {
         for a in devs {
             for b in devs {
                 if a.id != b.id {
-                    a.ingest(&b.all_ops());
+                    a.pull(b);
                 }
             }
         }
@@ -643,92 +675,6 @@ fn a_device_that_left_has_no_authority_left() {
     assert_eq!(a.texts(), vec!["before leaving"]);
 }
 
-/// Review finding 3: the removed device answers with a removal of its
-/// remover that claims to be older, and reaches another member first.
-#[test]
-fn counter_removal_cannot_keep_the_attacker_in_nor_erase_anything() {
-    let a = dev("a");
-    let b = dev("b");
-    let m = dev("m");
-    b.join(&a);
-    sync(&a, &b);
-    m.join(&b); // b paired m: m's membership does not hang on a
-    sync_all(&[&a, &b, &m]);
-    a.text("a's history");
-    sync_all(&[&a, &b, &m]);
-
-    let rm_m = a.remove(&m.id);
-    // m learns of it and immediately signs a removal of a that claims to
-    // have seen a's log only as far as it provably did (a's admission of
-    // b, from which m's own admission descends).
-    let lowest = 1;
-    let (m_seq, m_tip) = m.tip(&m.id);
-    let rm_a = m.forge_removal(m_seq + 1, m_tip, &a, lowest);
-    // A lower claim is refused outright wherever it arrives.
-    let too_low = m.forge_removal(m_seq + 1, m_tip, &a, 0);
-    let c = dev("probe");
-    c.join(&b);
-    sync(&b, &c);
-    c.ingest(std::slice::from_ref(&too_low));
-    assert!(c.active().contains(&a.id));
-
-    // b hears m first.
-    let out = b.ingest(std::slice::from_ref(&rm_a));
-    assert_eq!(out.removed_members, vec![a.id]);
-    // Nothing of a's is deleted.
-    assert_eq!(b.texts(), vec!["a's history"]);
-    // Then a's removal of m arrives (through a, or anybody who has it).
-    b.ingest(std::slice::from_ref(&rm_m));
-    // And a hears of m's removal.
-    let out = a.ingest(std::slice::from_ref(&rm_a));
-    assert!(out.removed_self, "both ends of a mutual removal are out");
-
-    // Everybody agrees: the attacker is out (so is the device it took
-    // along); b, who was not part of it, is untouched.
-    for d in [&a, &b] {
-        assert!(!d.active().contains(&m.id));
-        assert!(!d.active().contains(&a.id));
-        assert!(d.active().contains(&b.id));
-    }
-    assert_eq!(b.texts(), vec!["a's history"]);
-
-    // The other arrival order gives the same member list.
-    let b2 = dev("b2");
-    b2.join(&b);
-    b2.ingest(&b.all_ops());
-    assert_eq!(b2.active(), BTreeSet::from([b.id, c.id, b2.id]));
-    let late = dev("late");
-    late.join(&b);
-    late.ingest(std::slice::from_ref(&rm_m));
-    late.ingest(std::slice::from_ref(&rm_a));
-    late.ingest(&b.all_ops());
-    assert_eq!(late.active(), BTreeSet::from([b.id, c.id, b2.id, late.id]));
-
-    // m's later attempts: admitting somebody, removing the bystander.
-    let x = dev("x");
-    let circle = b.store.circle_id().unwrap();
-    let m_auth = Op::verify(&m.store.membership_proof().unwrap().unwrap())
-        .unwrap()
-        .hash;
-    let add_x = m.forge(
-        m_seq + 2,
-        rm_a.hash,
-        OpBody::MemberAdd {
-            circle,
-            device: x.id,
-            name: "evil".into(),
-            platform: Platform::Cli,
-            auth: m_auth,
-        },
-    );
-    let rm_b = m.forge_removal(m_seq + 3, add_x.hash, &b, 0);
-    for d in [&b, &late] {
-        d.ingest(&[add_x.clone(), rm_b.clone()]);
-        assert!(d.active().contains(&b.id));
-        assert!(d.store.member(&x.id).unwrap().is_none());
-    }
-}
-
 #[test]
 fn mutual_removal_converges_whatever_arrives_first() {
     let a = dev("a");
@@ -796,55 +742,728 @@ fn removed_devices_log_is_fetched_exactly_up_to_the_cut_off() {
     assert_eq!(b.store.version_vector().unwrap()[&m.id], m2.seq);
 }
 
+/// Review finding 3 (first review): the removed device answers with a
+/// removal of its remover, cut as low as keeps its own admission, and
+/// reaches another member first. Both removals stand, whatever arrives
+/// first; nothing is erased.
 #[test]
-fn a_device_that_showed_different_logs_is_pinned_to_the_cut_one() {
+fn counter_removal_takes_the_remover_out_but_not_the_attacker_back_in() {
+    let a = dev("a");
+    let b = dev("b");
+    let m = dev("m");
+    let add_b = b.join(&a);
+    sync(&a, &b);
+    m.join(&b); // b paired m: m's membership hangs on a's admission of b
+    sync_all(&[&a, &b, &m]);
+    a.text("a's history");
+    sync_all(&[&a, &b, &m]);
+
+    let rm_m = a.remove(&m.id);
+    let (m_seq, m_tip) = m.tip(&m.id);
+    let rm_a = m.forge_removal(m_seq + 1, m_tip, &a, add_b.seq);
+
+    // b hears m first.
+    let out = b.ingest(std::slice::from_ref(&rm_a));
+    assert_eq!(out.removed_members, vec![a.id]);
+    assert!(!out.removed_self, "b's admission lies within the cut-off");
+    assert_eq!(b.texts(), vec!["a's history"]);
+    // Then a's removal of m arrives. It lies beyond a's cut-off, and it
+    // counts all the same.
+    b.ingest(std::slice::from_ref(&rm_m));
+    assert_eq!(b.active(), BTreeSet::from([b.id]));
+    // a hears of m's removal of it.
+    let out = a.ingest(std::slice::from_ref(&rm_a));
+    assert!(out.removed_self);
+    assert_eq!(a.active(), b.active());
+    assert_eq!(b.texts(), vec!["a's history"]);
+
+    // The other arrival order, on a device that joins later.
+    let late = dev("late");
+    late.join(&b);
+    late.pull(&b);
+    assert_eq!(late.active(), BTreeSet::from([b.id, late.id]));
+    // a's log counts up to the cut-off the attacker chose; what a wrote
+    // after it stays where it is held and is not passed on.
+    assert!(late.texts().is_empty());
+
+    // m's later attempts. Admitting somebody does nothing.
+    let x = dev("x");
+    let circle = b.store.circle_id().unwrap();
+    let add_x = m.forge(
+        m_seq + 2,
+        rm_a.hash,
+        OpBody::MemberAdd {
+            circle,
+            device: x.id,
+            name: "evil".into(),
+            platform: Platform::Cli,
+            auth: m.tags(&m.id)[0],
+        },
+    );
+    for d in [&b, &late] {
+        d.ingest(std::slice::from_ref(&add_x));
+        assert!(d.active().contains(&b.id));
+        assert!(d.store.member(&x.id).unwrap().is_none());
+        assert!(!d.active().contains(&m.id));
+    }
+    // The known price of "a removal always counts": m can still remove
+    // others (it cannot get back in, and neither can anybody it names).
+    let rm_b = m.forge_removal(m_seq + 3, add_x.hash, &b, 0);
+    let out = late.ingest(std::slice::from_ref(&rm_b));
+    assert!(out.removed_self, "late was admitted by b");
+    assert!(!late.active().contains(&m.id) && !late.active().contains(&x.id));
+}
+
+/// Second review, N1: the stolen device removes a bystander (the founder)
+/// below the admission of the device that removed it.
+#[test]
+fn n1_cutting_a_bystander_below_the_remover_does_not_keep_the_attacker_in() {
+    let a = dev("a");
+    let c = dev("c");
+    c.join(&a);
+    let m1 = dev("m1");
+    m1.join(&a);
+    sync_all(&[&a, &c, &m1]);
+    // -- m1 is stolen; it sees nothing from here on --
+    let x = dev("x");
+    x.join(&a);
+    sync_all(&[&a, &c, &x]);
+    x.remove(&m1.id);
+    sync_all(&[&a, &c, &x]);
+    assert_eq!(c.active(), BTreeSet::from([a.id, c.id, x.id]));
+
+    // The thief removes a, cutting a's log where m1 last saw it (right
+    // after its own admission, before x's).
+    let (a_seq, a_hash) = m1.tip(&a.id);
+    let (m_seq, m_tip) = m1.tip(&m1.id);
+    let r1 = m1.forge_removal_at(m_seq + 1, m_tip, &a.id, (a_seq, a_hash));
+    c.ingest(std::slice::from_ref(&r1));
+    assert_eq!(c.active(), BTreeSet::from([c.id]), "m1 is not back");
+    sync_all(&[&a, &c, &x]);
+    for d in [&a, &c, &x] {
+        assert_eq!(d.view().members(), BTreeSet::from([c.id]));
+        assert!(!d.store.is_active_member(&m1.id).unwrap());
+    }
+    // c sends nothing of what it writes from now on towards m1: m1 is not
+    // a member, so no session is accepted; and m1's log beyond the cut-off
+    // is not taken.
+    let (ms, mh) = c.tip(&m1.id);
+    let after = m1.forge(
+        ms + 1,
+        mh,
+        OpBody::Text {
+            text: "still here".into(),
+        },
+    );
+    assert_eq!(c.ingest(std::slice::from_ref(&after)).refused, 1);
+}
+
+/// Second review, N1b: a removal made long ago is not undone by another
+/// removed device cutting the remover below it.
+#[test]
+fn n1b_an_old_removal_is_not_undone() {
+    let a = dev("a");
+    let b = dev("b");
+    b.join(&a);
+    let m = dev("m");
+    m.join(&a);
+    let x = dev("x");
+    x.join(&a);
+    sync_all(&[&a, &b, &m, &x]);
+    a.remove(&m.id);
+    for i in 0..5 {
+        a.text(&format!("note {i}"));
+    }
+    sync(&a, &b);
+    a.remove(&x.id);
+    sync(&a, &b);
+    assert_eq!(b.active(), BTreeSet::from([a.id, b.id]));
+    // x cuts a where x last saw it: before both removals.
+    let (a_seq, a_hash) = x.tip(&a.id);
+    let (xs, xh) = x.tip(&x.id);
+    let r = x.forge_removal_at(xs + 1, xh, &a.id, (a_seq, a_hash));
+    b.ingest(std::slice::from_ref(&r));
+    sync(&a, &b);
+    for d in [&a, &b] {
+        assert_eq!(d.view().members(), BTreeSet::from([b.id]));
+    }
+    assert_eq!(b.texts().len(), 5, "nothing is erased");
+}
+
+/// Second review, N4: devices that hold the same operations compute the
+/// same list, also when one of them saw more of the removed device's log
+/// before it learned of the removal.
+#[test]
+fn n4_what_a_device_saw_beyond_the_cut_off_does_not_change_the_list() {
+    let a = dev("a");
+    let b = dev("b");
+    b.join(&a);
+    let d = dev("d");
+    d.join(&a);
+    let m = dev("m");
+    m.join(&a);
+    m.text("everybody sees this");
+    sync_all(&[&a, &b, &d, &m]);
+    // m writes more, admits somebody, and shows it to d only.
+    let y = dev("y");
+    let extra = m.text("only d sees this");
+    let add_y = m.add(&y);
+    d.ingest(&[extra, add_y]);
+    assert!(d.active().contains(&y.id));
+    // a never got it: its cut-off is below.
+    a.remove(&m.id);
+    sync_all(&[&a, &b, &d]);
+    assert_eq!(b.active(), BTreeSet::from([a.id, b.id, d.id]));
+    assert_eq!(d.active(), b.active());
+    assert_eq!(a.active(), b.active());
+    // d keeps what it has, but neither counts nor passes it on.
+    assert_eq!(d.texts(), vec!["everybody sees this", "only d sees this"]);
+    assert_eq!(b.texts(), vec!["everybody sees this"]);
+    assert_eq!(d.store.version_vector().unwrap()[&m.id], a.tip(&m.id).0);
+}
+
+/// Second review, N5: removing the device that admitted us before its log
+/// is here would cut off our own admission. It is refused, not signed.
+#[test]
+fn n5_removal_waits_for_the_log_of_the_device() {
+    let m = dev("m");
+    let a = dev("a");
+    a.join(&m);
+    assert_eq!(a.store.max_seq(&m.id).unwrap(), 0);
+    assert!(matches!(
+        a.store.append_member_remove(&a.sk, m.id),
+        Err(Error::NotSynced)
+    ));
+    assert!(a.active().contains(&m.id));
+    a.pull(&m);
+    a.remove(&m.id);
+    assert_eq!(a.active(), BTreeSet::from([a.id]), "m is out, a is not");
+    m.pull(&a);
+    assert_eq!(m.view().members(), BTreeSet::from([a.id]));
+}
+
+/// Second review, N6: a cut-off hash that matches nothing. The removal
+/// counts; nothing below the removed device can be verified, so it is all
+/// out (what a cut-off at 0 does too). Nothing is deleted, and no log is
+/// sent again and again.
+#[test]
+fn n6_a_bogus_cut_off_hash_voids_what_hangs_below() {
+    let a = dev("a");
+    let b = dev("b");
+    b.join(&a);
+    let m = dev("m");
+    m.join(&b);
+    for i in 0..5 {
+        a.text(&format!("history {i}"));
+    }
+    sync_all(&[&a, &b, &m]);
+    a.remove(&m.id);
+    let (ms, mh) = m.tip(&m.id);
+    let s = m.store.max_seq(&a.id).unwrap();
+    let r = m.forge_removal_at(ms + 1, mh, &a.id, (s, [0x42; 32]));
+    b.pull(&a);
+    let out = b.ingest(std::slice::from_ref(&r));
+    assert!(
+        out.removed_self,
+        "b's admission by a cannot be verified any more"
+    );
+    a.ingest(std::slice::from_ref(&r));
+    assert_eq!(a.view().members(), b.view().members());
+    assert!(b.view().members().is_empty());
+    assert_eq!(b.texts().len(), 5);
+    // a's log does not count any further: it is neither offered nor asked
+    // for, by either side.
+    for d in [&a, &b] {
+        assert!(!d
+            .store
+            .authors()
+            .unwrap()
+            .iter()
+            .any(|(dev, _)| *dev == a.id));
+    }
+}
+
+/// A device that showed different logs to different members: the removal
+/// names one of them. Whoever holds the other finds the proof (two signed
+/// operations for one position); with it everybody agrees that nothing the
+/// device signed under that tag counts. Nothing is replaced or deleted.
+#[test]
+fn a_fork_is_proven_and_voids_the_tag_everywhere() {
     let a = dev("a");
     let b = dev("b");
     let m = dev("m");
     b.join(&a);
     m.join(&a);
     sync_all(&[&a, &b, &m]);
-    let x = dev("x");
+    let (m_seq, m_tip) = a.tip(&m.id);
+    let z = dev("z");
     let circle = a.store.circle_id().unwrap();
-    let m_auth = Op::verify(&m.store.membership_proof().unwrap().unwrap())
-        .unwrap()
-        .hash;
-    let (seq, tip) = m.tip(&m.id);
-    // To a, m shows a harmless text; to b, at the same position, the
-    // admission of another identity.
-    let honest = m.text("harmless");
-    let hidden = m.forge(
-        seq + 1,
-        tip,
+    // To a: an admission. To b: a text at the same position.
+    let to_a = m.forge(
+        m_seq + 1,
+        m_tip,
         OpBody::MemberAdd {
             circle,
-            device: x.id,
-            name: "hidden".into(),
+            device: z.id,
+            name: "z".into(),
             platform: Platform::Cli,
-            auth: m_auth,
+            auth: m.tags(&m.id)[0],
         },
     );
-    a.ingest(std::slice::from_ref(&honest));
-    b.ingest(std::slice::from_ref(&hidden));
+    let to_b = m.forge(
+        m_seq + 1,
+        m_tip,
+        OpBody::Text {
+            text: "harmless".into(),
+        },
+    );
+    a.ingest(std::slice::from_ref(&to_a));
+    b.ingest(std::slice::from_ref(&to_b));
+    assert!(a.active().contains(&z.id));
+    a.remove(&m.id);
     assert!(
-        b.active().contains(&x.id),
-        "b was fooled while m was a member"
+        a.active().contains(&z.id),
+        "within the cut-off as a sees it"
     );
-    // a removes m; the cut-off pins the log a saw.
-    let removal = a.remove(&m.id);
-    b.ingest(std::slice::from_ref(&removal));
-    // b's copy does not match: it asks for the log again...
-    assert_eq!(b.store.version_vector().unwrap()[&m.id], 0);
-    // ...and on receiving the pinned one replaces the differing part. The
-    // hidden identity is gone.
-    b.ingest(
-        &a.store
-            .ops_after(&m.id, 0, u64::MAX, 100, usize::MAX)
-            .unwrap(),
-    );
+    // b learns of the removal: its copy of m's log is not the one named.
+    b.pull(&a);
+    assert!(!b.active().contains(&z.id));
+    assert!(!b.active().contains(&m.id));
+    assert_eq!(b.texts(), vec!["harmless"], "nothing is replaced");
+    // a hears from b: the fork is proven, z is out for a as well.
+    a.pull(&b);
+    b.pull(&a);
+    assert_eq!(a.view().members(), BTreeSet::from([a.id, b.id]));
+    assert_eq!(b.view().members(), a.view().members());
     assert_eq!(b.texts(), vec!["harmless"]);
-    assert!(!b.active().contains(&x.id));
-    assert_eq!(b.active(), a.active());
+    // A device that joins later learns it too.
+    let late = dev("late");
+    late.join(&a);
+    late.pull(&a);
+    assert_eq!(late.active(), BTreeSet::from([a.id, b.id, late.id]));
+}
+
+/// A second removal with another cut-off cannot move the cut-off onto a
+/// chain of the remover's choosing (a fork with a fresh admission in it).
+#[test]
+fn a_lower_cut_off_on_a_fork_admits_nobody_once_the_removal_is_known() {
+    let a = dev("a");
+    let m = dev("m");
+    m.join(&a);
+    let early = dev("early");
+    early.join(&a);
+    sync_all(&[&a, &m, &early]);
+    let m1 = m.text("one");
+    let m2 = m.text("two");
+    let m3 = m.text("three");
+    sync(&a, &m);
+    let rm = a.remove(&m.id); // cut-off: m's log up to "three"
+                              // The thief: a fork of m's log at "two" with an admission, and a
+                              // removal of m's tag signed by the admitted identity, cut on the fork.
+    let puppet = dev("m2");
+    let circle = a.store.circle_id().unwrap();
+    let fork = m.forge(
+        m2.seq,
+        m1.hash,
+        OpBody::MemberAdd {
+            circle,
+            device: puppet.id,
+            name: "m2".into(),
+            platform: Platform::Cli,
+            auth: m.tags(&m.id)[0],
+        },
+    );
+    let lower = puppet.forge(
+        1,
+        ZERO,
+        OpBody::MemberRemove {
+            circle,
+            device: m.id,
+            auth: fork.hash,
+            tags: m.tags(&m.id),
+            cutoff_seq: fork.seq,
+            cutoff_hash: fork.hash,
+        },
+    );
+    // A device that holds m's real log.
+    a.ingest(&[fork.clone(), lower.clone()]);
+    assert_eq!(a.active(), BTreeSet::from([a.id, early.id]));
+    assert_eq!(a.texts(), vec!["one", "two", "three"]);
+    // A device that joins afterwards and is given the fork first, by
+    // whatever way, before it has m's log.
+    let fresh = dev("fresh");
+    fresh.join(&a);
+    fresh.ingest(&[m1.clone(), fork.clone(), lower.clone()]);
+    assert!(!fresh.active().contains(&puppet.id));
+    fresh.pull(&a);
+    assert_eq!(fresh.active(), BTreeSet::from([a.id, early.id, fresh.id]));
+    // A device that has not heard of the removal at all still takes m for
+    // a member, and with it whatever m signs (nothing can prevent that).
+    // As soon as the removal arrives, the puppet is out there too.
+    early.ingest(&[m1.clone(), fork, lower]);
+    assert!(early.active().contains(&puppet.id));
+    early.ingest(&[m2, m3, rm]);
+    assert!(!early.active().contains(&puppet.id));
+    assert!(!early.active().contains(&m.id));
+    early.pull(&a);
+    assert_eq!(early.view().members(), a.view().members());
+    assert_eq!(early.texts(), vec!["one"], "nothing it held is replaced");
+}
+
+/// The admission a new device presents when it connects counts at once if
+/// it was signed under a tag that is live; one signed by a removed device
+/// never does.
+#[test]
+fn a_presented_admission_counts_only_under_a_live_tag() {
+    let a = dev("a");
+    let b = dev("b");
+    b.join(&a);
+    sync(&a, &b);
+    // c joins through b; a has not seen b's log since (and the admission
+    // does not follow directly on what a holds of it).
+    b.text("meanwhile");
+    let c = dev("c");
+    let add_c = c.join(&b);
+    assert!(a.store.max_seq(&b.id).unwrap() < add_c.seq);
+    let out = a.ingest(std::slice::from_ref(&add_c));
+    assert_eq!(out.added_members, vec![c.id]);
+    // Removing b now would cut off c: refused until b's log is here.
+    assert!(matches!(
+        a.store.append_member_remove(&a.sk, b.id),
+        Err(Error::NotSynced)
+    ));
+    a.pull(&b);
+    let rm_b = a.remove(&b.id);
+    assert_eq!(a.active(), BTreeSet::from([a.id, c.id]));
+    // b, removed, signs an admission and its puppet presents it.
+    let y = dev("y");
+    let (bs, bh) = a.tip(&b.id);
+    let add_y = b.forge(
+        bs + 1,
+        bh,
+        OpBody::MemberAdd {
+            circle: a.store.circle_id().unwrap(),
+            device: y.id,
+            name: "y".into(),
+            platform: Platform::Cli,
+            auth: add_b_tag(&a, &b.id),
+        },
+    );
+    let out = a.ingest(std::slice::from_ref(&add_y));
+    assert!(out.added_members.is_empty());
+    assert!(a.store.member(&y.id).unwrap().is_none());
+    // c does not hold b's log up to the cut-off yet when it is told of
+    // the removal. b had verified c's admission itself when c joined, so c
+    // stays; then it checks for itself.
+    let out = c.ingest(std::slice::from_ref(&rm_b));
+    assert!(!out.removed_self);
+    c.pull(&a);
+    assert_eq!(c.view().members(), BTreeSet::from([a.id, c.id]));
+}
+
+fn add_b_tag(view_of: &Dev, of: &DeviceId) -> Tag {
+    view_of.tags(of)[0]
+}
+
+/// Second review, N2: a removed device floods removals (arbitrary targets,
+/// real tags with ever new cut-offs, signed by identities it mints). What
+/// is kept stays small and the cost of taking in a batch does not grow
+/// with what was sent before.
+#[test]
+fn n2_a_flood_of_removals_is_bounded() {
+    let a = dev("a");
+    let m = dev("m");
+    m.join(&a);
+    let b = dev("b");
+    b.join(&a);
+    sync_all(&[&a, &b, &m]);
+    a.remove(&m.id);
+    sync(&a, &b);
+    let circle = a.store.circle_id().unwrap();
+    let m_tag = m.tags(&m.id)[0];
+    let b_tags = a.tags(&b.id);
+    let (ms, mh) = m.tip(&m.id);
+    let count = |d: &Dev| -> i64 {
+        d.store
+            .lock()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM mops", [], |r| r.get(0))
+            .unwrap()
+    };
+    let before = count(&a);
+    let mut chunk_times = Vec::new();
+    let mut seq = ms;
+    let started = std::time::Instant::now();
+    const TOTAL: usize = 4000;
+    for chunk in 0..(TOTAL / 40) {
+        let mut ops = Vec::new();
+        for i in 0..10u64 {
+            // Arbitrary target.
+            let target = DeviceId::from(SecretKey::generate().public());
+            seq += 1;
+            ops.push(m.forge(
+                seq,
+                mh,
+                OpBody::MemberRemove {
+                    circle,
+                    device: target,
+                    auth: m_tag,
+                    tags: vec![[3; 32]],
+                    cutoff_seq: 0,
+                    cutoff_hash: ZERO,
+                },
+            ));
+            // A real tag, every time with another cut-off.
+            seq += 1;
+            ops.push(m.forge(
+                seq,
+                mh,
+                OpBody::MemberRemove {
+                    circle,
+                    device: b.id,
+                    auth: m_tag,
+                    tags: b_tags.clone(),
+                    cutoff_seq: 1000 + chunk as u64 * 10 + i,
+                    cutoff_hash: [7; 32],
+                },
+            ));
+            // A minted identity that removes itself.
+            let puppet_sk = SecretKey::generate();
+            let puppet_id = DeviceId::from(puppet_sk.public());
+            seq += 1;
+            let mint = m.forge(
+                seq,
+                mh,
+                OpBody::MemberAdd {
+                    circle,
+                    device: puppet_id,
+                    name: "p".into(),
+                    platform: Platform::Cli,
+                    auth: m_tag,
+                },
+            );
+            ops.push(
+                Op::create(
+                    &puppet_sk,
+                    1,
+                    hlc::compose(1, 0),
+                    ZERO,
+                    OpBody::MemberRemove {
+                        circle,
+                        device: puppet_id,
+                        auth: mint.hash,
+                        tags: vec![mint.hash],
+                        cutoff_seq: 0,
+                        cutoff_hash: ZERO,
+                    },
+                )
+                .unwrap(),
+            );
+            ops.push(mint);
+        }
+        let t = std::time::Instant::now();
+        a.ingest(&ops);
+        chunk_times.push(t.elapsed());
+    }
+    let total = started.elapsed();
+    let kept = count(&a) - before;
+    let tail = a.store.membership_tail().unwrap().len();
+    let early: std::time::Duration = chunk_times[5..15].iter().sum();
+    let late: std::time::Duration = chunk_times[chunk_times.len() - 10..].iter().sum();
+    eprintln!(
+        "flood of {TOTAL} operations in batches of 40: {total:?} in all; ten batches early {early:?}, \
+         ten batches at the end {late:?}; kept {kept} membership operations, tail {tail}"
+    );
+    assert!(kept <= 4, "kept {kept}");
+    assert!(tail <= 4, "tail {tail}");
+    assert!(
+        late <= early * 3 + std::time::Duration::from_millis(200),
+        "cost per batch grew: {early:?} -> {late:?}"
+    );
+    // b's tag has two different cut-offs now: void. That is all it did.
+    assert_eq!(a.active(), BTreeSet::from([a.id]));
+    // An ordinary operation afterwards costs what it always did.
+    let t = std::time::Instant::now();
+    let bt = b.text("x");
+    a.ingest(std::slice::from_ref(&bt));
+    assert!(t.elapsed() < std::time::Duration::from_millis(500));
+}
+
+/// Second review, N3: operations a removed device signs for positions
+/// below its cut-off never enter the waiting area (they are a fork of what
+/// is held), so they cannot crowd out the early operations of members.
+#[test]
+fn n3_forks_below_the_cut_off_do_not_fill_the_waiting_area() {
+    let a = dev("a");
+    let m = dev("m");
+    m.join(&a);
+    let b = dev("b");
+    b.join(&a);
+    for i in 0..3 {
+        m.text(&format!("m{i}"));
+    }
+    sync_all(&[&a, &b, &m]);
+    a.remove(&m.id);
+    for i in 0..300u32 {
+        let fork = m.forge(
+            2,
+            [(i % 250) as u8 + 1; 32],
+            OpBody::Text {
+                text: format!("fork{i}").repeat(2000),
+            },
+        );
+        a.ingest(std::slice::from_ref(&fork));
+    }
+    assert_eq!(pending_of(&a, &m.id), 0);
+    // Early operations of a member still wait and get applied.
+    let _b1 = b.text("b1");
+    let b2 = b.text("b2");
+    let b3 = b.text("b3");
+    a.ingest(std::slice::from_ref(&b3));
+    a.ingest(std::slice::from_ref(&b2));
+    assert_eq!(pending_of(&a, &b.id), 2);
+    a.pull(&b);
+    assert_eq!(a.store.max_seq(&b.id).unwrap(), b3.seq);
+    assert_eq!(pending_of(&a, &b.id), 0);
+}
+
+/// Every arrival order gives the same member list, with four honest
+/// devices, a stolen one and what it forges.
+///
+/// The batches are what devices really send: slices of logs, and
+/// self-contained groups of operations that do not travel with logs. An
+/// operation of the second kind that arrives without the admissions that
+/// root its signer is dropped (keeping such operations would be unbounded);
+/// it comes again, in a group, with every sync session. So each order ends
+/// with one session with a device that holds everything.
+#[test]
+fn every_arrival_order_gives_the_same_member_list() {
+    // Builds the situation and returns the observer with the batches it
+    // has not seen yet, and the names of the devices.
+    type Built = (Dev, Dev, Vec<Vec<Op>>, Vec<(&'static str, DeviceId)>);
+    fn build() -> Built {
+        let a = dev("a");
+        let b = dev("b");
+        let c = dev("c");
+        let m = dev("m");
+        b.join(&a);
+        c.join(&a);
+        m.join(&a);
+        sync_all(&[&a, &b, &c, &m]);
+        // c is the observer; it sees nothing of what follows until later.
+        let c_has = c.store.version_vector().unwrap();
+        let x = dev("x");
+        x.join(&a); // after m was stolen
+        a.text("a writes");
+        sync_all(&[&a, &b, &x]);
+        x.remove(&m.id);
+        b.text("b writes");
+        sync_all(&[&a, &b, &x]);
+        // The thief: cut a below x's admission; mint a puppet that removes
+        // x as well; fork its own log.
+        let (a_seq, a_hash) = m.tip(&a.id);
+        let (ms, mh) = m.tip(&m.id);
+        let cut_a = m.forge_removal_at(ms + 1, mh, &a.id, (a_seq, a_hash));
+        let puppet = dev("puppet");
+        let circle = a.store.circle_id().unwrap();
+        let mint = m.forge(
+            ms + 2,
+            cut_a.hash,
+            OpBody::MemberAdd {
+                circle,
+                device: puppet.id,
+                name: "p".into(),
+                platform: Platform::Cli,
+                auth: m.tags(&m.id)[0],
+            },
+        );
+        let cut_x = puppet.forge(
+            1,
+            ZERO,
+            OpBody::MemberRemove {
+                circle,
+                device: x.id,
+                auth: mint.hash,
+                tags: x.tags(&x.id),
+                cutoff_seq: 0,
+                cutoff_hash: ZERO,
+            },
+        );
+        let since = |d: &Dev, author: &DeviceId| -> Vec<Op> {
+            let from = c_has.get(author).copied().unwrap_or(0);
+            d.store
+                .ops_after(author, from, u64::MAX, 100_000, usize::MAX)
+                .unwrap()
+        };
+        let batches = vec![
+            since(&a, &a.id),
+            since(&x, &x.id),
+            since(&b, &b.id),
+            vec![cut_a],
+            vec![mint, cut_x],
+        ];
+        let names = vec![
+            ("a", a.id),
+            ("b", b.id),
+            ("c", c.id),
+            ("m", m.id),
+            ("x", x.id),
+            ("puppet", puppet.id),
+        ];
+        for batch in &batches {
+            b.ingest(batch);
+        }
+        (c, b, batches, names)
+    }
+    fn permutations(n: usize) -> Vec<Vec<usize>> {
+        if n == 1 {
+            return vec![vec![0]];
+        }
+        let mut out = Vec::new();
+        for p in permutations(n - 1) {
+            for at in 0..n {
+                let mut q = p.clone();
+                q.insert(at, n - 1);
+                out.push(q);
+            }
+        }
+        out
+    }
+    let mut results: BTreeSet<Vec<&'static str>> = BTreeSet::new();
+    let orders = permutations(5);
+    assert_eq!(orders.len(), 120);
+    for order in orders {
+        let (c, relay, batches, names) = build();
+        for i in &order {
+            c.ingest(&batches[*i]);
+        }
+        // Whatever the order: the stolen device's puppet is never a member
+        // once the removal of the stolen device is known here.
+        let puppet = names[5].1;
+        let m = names[3].1;
+        assert!(c.active().contains(&m) || !c.active().contains(&puppet));
+        c.pull(&relay);
+        assert_eq!(
+            c.view().members(),
+            relay.view().members(),
+            "order {order:?}"
+        );
+        let members = c.view().members();
+        let mut who: Vec<&'static str> = names
+            .iter()
+            .filter(|(_, id)| members.contains(id))
+            .map(|(n, _)| *n)
+            .collect();
+        who.sort();
+        assert_eq!(
+            c.active().iter().filter(|d| **d != c.id).count() + 1,
+            who.len(),
+            "order {order:?}"
+        );
+        results.insert(who);
+    }
+    assert_eq!(results.len(), 1, "{results:?}");
+    assert_eq!(results.into_iter().next().unwrap(), vec!["b", "c"]);
 }
 
 #[test]
