@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Privacy manifest of the FerryBeam app (docs/ios.md, "上架").
+
+  Required-reason APIs used by our own code (Flutter and the plugins ship
+  their own manifests):
+  - File timestamps: the Rust core (ferrybeam_bridge.framework) calls
+    stat / fstat / lstat / fstatat on files in the app container and the
+    App Group container (C617.1) and on files the user picked to send
+    (3B52.1); SharedItems.swift reads creation / modification dates of the
+    share extension's items in the App Group container (C617.1).
+  - Disk space: the core calls statfs / statvfs to check that a received
+    file fits before writing it and to warn when space is low (E174.1).
+  - System boot time: BleLink.swift uses ProcessInfo.systemUptime to measure
+    elapsed time inside the app (35F9.1).
+  Re-check with `nm -u` on the framework when the core gains new system
+  calls. The share and notification extensions use none of these APIs.
+-->
+<plist version="1.0">
+<dict>
+	<key>NSPrivacyTracking</key>
+	<false/>
+	<key>NSPrivacyTrackingDomains</key>
+	<array/>
+	<key>NSPrivacyAccessedAPITypes</key>
+	<array>
+		<dict>
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategoryFileTimestamp</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>C617.1</string>
+				<string>3B52.1</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategoryDiskSpace</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>E174.1</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategorySystemBootTime</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>35F9.1</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>

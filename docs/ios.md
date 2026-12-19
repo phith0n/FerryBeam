@@ -112,7 +112,27 @@ outbox 里的副本不被任何条目引用，只按时间清理。更新后路�
 3. 局域网发现接入 Bonjour 或申请组播权限；"本地网络"权限的说明时机（见上文，需要核心库配合）。
 4. ~~后台推送与通知服务扩展；服务端增加 APNs~~（代码完成 2026-11-20，真实推送未验证，见下文"后台推送与通知服务扩展"）。
 5. ~~分享扩展~~（2026-11-20 写完，模拟器上实测通过；真机签名要机主先建 App ID / App Group，见下文"分享扩展"）。
-6. 上架所需的隐私说明与审核材料（包括出口合规声明 `ITSAppUsesNonExemptEncryption`，没有替公司填）。
+6. 上架所需的隐私说明与审核材料（包括出口合规声明 `ITSAppUsesNonExemptEncryption`，没有替公司填）：进行中，见下文"上架准备"。
+
+## 上架准备（2026-11-24）
+
+已做（开发这边）：
+
+- **隐私清单** `ios/Runner/PrivacyInfo.xcprivacy`（已加进 Runner 的资源）：不追踪；申明我们自己代码用到的"需说明理由的接口"——
+  文件时间戳（核心库的 `stat` 系列，Swift 读分享扩展条目的日期；C617.1、3B52.1）、磁盘空间（核心库 `statfs` / `statvfs`，
+  写入前检查和空间不足提醒；E174.1）、开机时长（`BleLink.swift` 的 `systemUptime`，算间隔；35F9.1）。
+  依据是 `nm -u` 查各二进制的导入符号：两个扩展都没用到这些接口；Flutter 和插件（`file_selector`、`mobile_scanner`）自带清单。
+  核心库加新的系统调用后要重查。没写 `NSPrivacyCollectedDataTypes`：收集数据的申明以 App Store Connect 里机主填的隐私问卷为准。
+- **只支持 iPhone**：所有 target 的 `TARGETED_DEVICE_FAMILY` 改为 1（主管建议、机主 2026-11-24 同意）。iPad 上从没测过；
+  一个版本在商店里支持过 iPad 以后就不能再去掉，所以先只上 iPhone，以后要上 iPad 再改回 `1,2` 并补测、补截图。
+
+没做（要机主决定或操作）：
+
+- **出口合规**：`ITSAppUsesNonExemptEncryption` 仍不写进 Info.plist。应用自带标准加密算法（QUIC/TLS、端到端加密），
+  不只是系统自带的加密；第一次上传后在 App Store Connect 按问卷回答，有法律含义，由机主（必要时问律师）定，定了再把对应的值写进 Info.plist。
+- 版本号仍是 `0.1.0+1`；每次上传的构建号（`+` 后面的数）必须比上一次大。
+- 第一次导出 App Store 包时 Xcode 会在开发者账号里建分发证书和描述文件（自动签名），推送环境自动切到正式（`aps-environment` = production），
+  服务端要能发往正式的 APNs。
 
 ## 分享扩展（第 5 步，2026-11-20）
 
