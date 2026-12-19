@@ -12,7 +12,9 @@ import 'package:ferrybeam/platform/relay_probe.dart';
 import 'package:ferrybeam/src/rust/api/node.dart' show FbBleCommand;
 import 'package:ferrybeam/state/app_controller.dart';
 import 'package:ferrybeam/theme/theme.dart';
+import 'package:ferrybeam/ui/devices/add_device.dart';
 import 'package:ferrybeam/ui/devices/device_detail.dart';
+import 'package:ferrybeam/ui/widgets/qr_view.dart';
 import 'package:ferrybeam/ui/widgets/route_glyph.dart';
 import 'package:ferrybeam/ui/shell.dart' show conversationFromTap;
 import 'package:ferrybeam/ui/settings/connection_settings.dart';
@@ -496,8 +498,10 @@ void main() {
       await tester.pump();
       await tester.pump();
       await tester.pump();
+      await tester.pump();
 
-      expect(find.textContaining('ferrybeam:pair:'), findsOneWidget);
+      // The start of the text code (the rest is hidden) and the button.
+      expect(find.byKey(const ValueKey('pair-code')), findsOneWidget);
       expect(find.text('Copy pairing code'), findsOneWidget);
 
       await h.close(tester);
@@ -3217,37 +3221,225 @@ void main() {
       await h.close(tester);
     });
 
-    testWidgets('"add a device": a computer shows its code, a phone opens on '
-        'joining', (tester) async {
-      var h = await pumpApp(tester, tab: 1);
+    /// Opens "Add device" and lets both codes appear.
+    Future<void> openAddDevice(WidgetTester tester) async {
       await tester.tap(find.text('Add device'));
       await tester.pump();
       await tester.pump();
       await tester.pump();
-      expect(find.textContaining('ferrybeam:pair:'), findsOneWidget);
-      await h.close(tester);
+      // On a phone the page slides in.
+      await tester.pump(const Duration(milliseconds: 600));
+    }
 
-      h = await pumpApp(
-        tester,
-        tab: 1,
-        size: const Size(420, 900),
-        desktop: false,
+    String shownCode(WidgetTester tester) =>
+        tester.widget<Text>(find.byKey(const ValueKey('pair-code'))).data!;
+
+    testWidgets('"add a device" is one page, the same on a computer and on a '
+        'phone: this device\'s codes and a place for the other one\'s', (
+      tester,
+    ) async {
+      for (final desktop in [true, false]) {
+        final h = await pumpApp(
+          tester,
+          tab: 1,
+          size: desktop ? const Size(1200, 900) : const Size(420, 900),
+          desktop: desktop,
+        );
+        await openAddDevice(tester);
+        // Nothing to choose between.
+        expect(find.text('Invite from this device'), findsNothing);
+        expect(find.text('Join another device'), findsNothing);
+        expect(find.textContaining('Open Add device on both'), findsOneWidget);
+        expect(find.byKey(const ValueKey('pair-qr')), findsOneWidget);
+        expect(find.text('Copy pairing code'), findsOneWidget);
+        expect(find.byType(TextField), findsOneWidget);
+        expect(find.text('Add'), findsOneWidget);
+        // No countdown and no "new code" button: the codes renew themselves.
+        expect(find.textContaining('Valid for'), findsNothing);
+        expect(find.text('Show new code'), findsNothing);
+        await h.close(tester);
+      }
+    });
+
+    testWidgets('the text code is shown in part only; "Copy pairing code" '
+        'gives all of it, and it is not the QR code\'s ticket', (
+      tester,
+    ) async {
+      final h = await pumpApp(tester, tab: 1);
+      await openAddDevice(tester);
+      final text = h.backend.liveTickets[TicketKind.text]!.single;
+      final qr = h.backend.liveTickets[TicketKind.qr]!.single;
+      expect(text, isNot(qr));
+      expect(
+        tester.widget<QrView>(find.byKey(const ValueKey('pair-qr'))).data,
+        qr,
       );
-      await tester.tap(find.text('Add device'));
-      await tester.pumpAndSettle();
-      expect(find.text('Copy pairing code'), findsNothing);
-      expect(find.text('Join'), findsOneWidget);
-      // Still one tap from showing a code.
-      await tester.tap(find.text('Invite from this device'));
+
+      // On screen: the start of the code and a row of dots.
+      final shown = shownCode(tester);
+      expect(shown, startsWith('ferrybeam:pair:'));
+      expect(shown, endsWith('…••••••••'));
+      final visible = shown.substring(0, shown.indexOf('…'));
+      expect(text, startsWith(visible));
+      expect(visible.length, lessThan(text.length ~/ 2));
+      // The last 48 characters (where a ticket keeps its secret) are never
+      // drawn: no text on the page holds the whole code, or its end.
+      final tail = text.substring(text.length - 48);
+      for (final widget in tester.widgetList<Text>(find.byType(Text))) {
+        final drawn = widget.data ?? widget.textSpan?.toPlainText() ?? '';
+        expect(drawn, isNot(contains(text)));
+        expect(drawn, isNot(contains(tail)));
+        expect(drawn, isNot(contains(qr)));
+      }
+      expect(find.byType(SelectableText), findsNothing);
+      expect(visibleTicketPart(text), visible);
+      // A short code shows nothing but the prefix.
+      expect(visibleTicketPart('ferrybeam:pair:${'A' * 40}'), 'ferrybeam:pair:');
+      expect(visibleTicketPart('something else'), '');
+
+      await tester.tap(find.text('Copy pairing code'));
       await tester.pump();
-      await tester.pump();
-      await tester.pump();
-      expect(find.text('Copy pairing code'), findsOneWidget);
+      expect(h.platform.copied, text);
       await h.close(tester);
     });
 
-    testWidgets('without any network, joining says so at once and a code '
-        'warns it cannot be reached', (tester) async {
+    testWidgets('the QR code is replaced every half minute and the text code '
+        'before its ten minutes are up; closing the page voids them', (
+      tester,
+    ) async {
+      final h = await pumpApp(tester, tab: 1);
+      await openAddDevice(tester);
+      final tickets = h.backend.liveTickets;
+      final firstQr = tickets[TicketKind.qr]!.single;
+      final firstText = tickets[TicketKind.text]!.single;
+
+      await tester.pump(const Duration(seconds: 31));
+      await tester.pump();
+      expect(tickets[TicketKind.qr], hasLength(2));
+      expect(tickets[TicketKind.text], hasLength(1));
+      expect(
+        tester.widget<QrView>(find.byKey(const ValueKey('pair-qr'))).data,
+        isNot(firstQr),
+      );
+      await tester.tap(find.text('Copy pairing code'));
+      await tester.pump();
+      expect(h.platform.copied, firstText);
+
+      // (What is shown of two codes of one device looks the same: they
+      // start alike. What gets copied is the new one.)
+      await tester.pump(const Duration(minutes: 9, seconds: 30));
+      await tester.pump();
+      expect(tickets[TicketKind.text], hasLength(2));
+      expect(tickets[TicketKind.text]!.last, isNot(firstText));
+      await tester.tap(find.text('Copy pairing code'));
+      await tester.pump();
+      expect(h.platform.copied, tickets[TicketKind.text]!.last);
+
+      expect(h.backend.ticketsVoided, 0);
+      await tester.tap(find.byTooltip('Close'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(h.backend.ticketsVoided, 1);
+      expect(tickets[TicketKind.qr], isEmpty);
+      expect(tickets[TicketKind.text], isEmpty);
+      // No timer of the page is left to make new ones.
+      await tester.pump(const Duration(minutes: 1));
+      expect(tickets[TicketKind.qr], isEmpty);
+      await h.close(tester);
+    });
+
+    testWidgets('pasting the other device\'s code adds it: the page closes '
+        'and says which device was added', (tester) async {
+      final h = await pumpApp(tester, tab: 1);
+      final before = h.controller.others.length;
+      await openAddDevice(tester);
+      await tester.enterText(
+        find.byType(TextField),
+        'ferrybeam:pair:AAAAAAAAAAAAAAAAAAAAAAAA',
+      );
+      await tester.pump();
+      await tester.tap(find.text('Add'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.byKey(const ValueKey('join-progress')), findsOneWidget);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      // This device had its devices already: it kept them, and the other
+      // one came to it. Nobody was asked on the way.
+      expect(h.controller.others.length, before + 1);
+      expect(h.controller.pairingRequests, isEmpty);
+      expect(find.text('Copy pairing code'), findsNothing);
+      expect(find.text('Added “Study desktop”'), findsOneWidget);
+      expect(h.backend.ticketsVoided, 1);
+      await h.close(tester);
+    });
+
+    testWidgets('when another device uses this one\'s code, the page closes '
+        'by itself and says which device was added', (tester) async {
+      final h = await pumpApp(tester, tab: 1);
+      await openAddDevice(tester);
+      h.backend.simulatePaired(
+        name: 'New tablet',
+        platform: DevicePlatform.android,
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('Copy pairing code'), findsNothing);
+      expect(find.text('Added “New tablet”'), findsOneWidget);
+      expect(
+        h.controller.others.map((m) => m.device.name),
+        contains('New tablet'),
+      );
+      expect(h.backend.ticketsVoided, 1);
+      await h.close(tester);
+    });
+
+    testWidgets('two devices that each have devices already, and two that '
+        'are together already, get a short explanation', (tester) async {
+      final h = await pumpApp(tester, tab: 1);
+      await openAddDevice(tester);
+      Future<void> tryToAdd(String code) async {
+        h.backend.pairError = code;
+        await tester.enterText(
+          find.byType(TextField),
+          'ferrybeam:pair:AAAAAAAAAAAAAAAAAAAAAAAA',
+        );
+        await tester.pump();
+        await tester.ensureVisible(find.text('Add'));
+        await tester.pump();
+        await tester.tap(find.text('Add'));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pump();
+      }
+
+      await tryToAdd('both_in_circles');
+      expect(
+        find.textContaining(
+          'Each of these devices is already connected to other devices.',
+        ),
+        findsOneWidget,
+      );
+      // Still on the page, ready for another try.
+      expect(find.text('Copy pairing code'), findsOneWidget);
+      expect(find.text('Add'), findsOneWidget);
+
+      await tryToAdd('already_paired');
+      expect(
+        find.text('These two devices are already connected to each other.'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Each of these devices'), findsNothing);
+
+      await tryToAdd('pairing_busy');
+      expect(find.textContaining('Wait a moment, then try again'), findsOneWidget);
+      await h.close(tester);
+    });
+
+    testWidgets('without any network, adding says so at once and the codes '
+        'warn that they cannot be reached', (tester) async {
       final h = await pumpApp(
         tester,
         tab: 1,
@@ -3255,32 +3447,27 @@ void main() {
         desktop: false,
       );
       h.platform.network = false;
-      await tester.tap(find.text('Add device'));
-      await tester.pumpAndSettle();
+      await openAddDevice(tester);
+      expect(find.byKey(const ValueKey('pair-invite-offline')), findsOneWidget);
       await tester.enterText(
         find.byType(TextField),
         'ferrybeam:pair:AAAAAAAAAAAAAAAAAAAAAAAA',
       );
       await tester.pump();
-      await tester.tap(find.text('Join'));
+      await tester.ensureVisible(find.text('Add'));
+      await tester.tap(find.text('Add'));
       await tester.pump();
       await tester.pump();
       expect(
-        find.textContaining('isn’t connected to a network'),
+        find.textContaining('so it can’t reach the other device'),
         findsOneWidget,
       );
-      // Not "waiting for the other device to confirm".
+      // Not "waiting for the other device".
       expect(find.byKey(const ValueKey('join-progress')), findsNothing);
 
-      await tester.tap(find.text('Invite from this device'));
-      await tester.pump();
-      await tester.pump();
-      await tester.pump();
-      expect(find.byKey(const ValueKey('pair-invite-offline')), findsOneWidget);
-      // With the network back, a new code drops the warning.
+      // With the network back, the next code drops the warning.
       h.platform.network = true;
-      await tester.tap(find.text('Show new code').first);
-      await tester.pump();
+      await tester.pump(const Duration(seconds: 31));
       await tester.pump();
       await tester.pump();
       expect(find.byKey(const ValueKey('pair-invite-offline')), findsNothing);
@@ -3288,7 +3475,7 @@ void main() {
     });
 
     testWidgets('without any network but with Bluetooth, nothing warns and '
-        'joining goes ahead', (tester) async {
+        'adding goes ahead', (tester) async {
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
         bleChannel,
         (call) async => call.method == 'permission' ? 'granted' : null,
@@ -3309,28 +3496,22 @@ void main() {
       await h.controller.enableBluetooth();
       expect(h.controller.bluetoothAttached, isTrue);
       h.platform.network = false;
-      await tester.tap(find.text('Add device'));
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.text('Invite from this device'));
-      await tester.pump();
-      await tester.pump();
-      await tester.pump();
+      await openAddDevice(tester);
       expect(find.byKey(const ValueKey('pair-invite-offline')), findsNothing);
 
-      await tester.tap(find.text('Join another device'));
-      await tester.pump();
       await tester.enterText(
         find.byType(TextField),
         'ferrybeam:pair:AAAAAAAAAAAAAAAAAAAAAAAA',
       );
       await tester.pump();
-      await tester.tap(find.text('Join'));
+      await tester.ensureVisible(find.text('Add'));
+      await tester.tap(find.text('Add'));
       await tester.pump();
       await tester.pump();
       expect(find.textContaining('isn’t connected to a network'), findsNothing);
       expect(find.byKey(const ValueKey('join-progress')), findsOneWidget);
       await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(milliseconds: 400));
       await h.close(tester);
     });
   });
@@ -3723,8 +3904,9 @@ void main() {
 
       await tester.tap(find.byKey(const ValueKey('composer-add-device')));
       await tester.pumpAndSettle();
-      // The phone's "add a device" opens on joining another device.
-      expect(find.text('Join'), findsOneWidget);
+      // "Add a device": this device's code and a place for the other's.
+      expect(find.text('Copy pairing code'), findsOneWidget);
+      expect(find.text('Add'), findsOneWidget);
       await h.close(tester);
     });
 

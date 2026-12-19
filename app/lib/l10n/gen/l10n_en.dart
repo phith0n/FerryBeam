@@ -482,11 +482,25 @@ class L10nEn extends L10n {
   String get etaLong => 'a long time';
 
   @override
-  String get pairInviteBody =>
-      'Open FerryBeam on your other device, select “Join another device”, then scan this code or copy the pairing code below to that device.';
+  String get pairCopyTicket => 'Copy pairing code';
 
   @override
-  String get pairCopyTicket => 'Copy pairing code';
+  String get pairHowTo =>
+      'Open Add device on both devices. Then scan one device’s code with the other, or copy the pairing code and paste it on the other device.';
+
+  @override
+  String get pairCodeHidden => 'Pairing code, partly hidden';
+
+  @override
+  String get pairAdd => 'Add';
+
+  @override
+  String get pairAdding => 'Adding';
+
+  @override
+  String pairAdded(String device) {
+    return 'Added “$device”';
+  }
 
   @override
   String get pairTicketCopied => 'Pairing code copied';
@@ -495,14 +509,7 @@ class L10nEn extends L10n {
   String get pairTicketFailed => 'Couldn’t create a pairing code. Try again.';
 
   @override
-  String get pairNewCode => 'Show new code';
-
-  @override
-  String get pairJoinBody =>
-      'This device will be paired with the other device. Content already on this device stays on it.';
-
-  @override
-  String get pairOrPaste => 'Or paste the pairing code';
+  String get pairOrPaste => 'Paste the pairing code from the other device';
 
   @override
   String get pairInvalidTicket =>
@@ -510,11 +517,11 @@ class L10nEn extends L10n {
 
   @override
   String get pairJoinFailed =>
-      'Couldn’t connect to the other device. Make sure FerryBeam is open on it and the code is still on screen. Pairing works best when both devices are on the same Wi-Fi network, or close together with Bluetooth on.';
+      'Couldn’t connect to the other device. Make sure Add device is still open on it. Pairing works best when both devices are on the same Wi-Fi network, or close together with Bluetooth on.';
 
   @override
   String get pairRequestBody =>
-      'Allow only if you just scanned or pasted the pairing code on that device yourself.';
+      'Allow only if you just pasted this device’s pairing code on that device yourself.';
 
   @override
   String get scanNoPermission =>
@@ -537,11 +544,11 @@ class L10nEn extends L10n {
 
   @override
   String get errTicketExpired =>
-      'This pairing code has expired. Show a new code on the other device.';
+      'This pairing code has expired. Scan the code on the other device again, or copy its pairing code again.';
 
   @override
   String get errTicketRefused =>
-      'The other device didn’t accept this pairing code. It may already have been used. Show a new code and try again.';
+      'The other device didn’t accept this pairing code. It may already have been used, or Add device was closed on that device. Scan or copy the code again.';
 
   @override
   String get errPairingRejected =>
@@ -553,11 +560,19 @@ class L10nEn extends L10n {
 
   @override
   String get errPairingInterrupted =>
-      'Pairing wasn’t completed because the connection was lost. Show a new code on the other device and try again.';
+      'Pairing wasn’t completed because the connection was lost. Try again.';
 
   @override
   String get errAlreadyPaired =>
-      'This device is already paired with other devices, so it can’t join by scanning another device’s code. Instead, on this device select Add device > Invite from this device to show a pairing code, then scan it with the new device.';
+      'These two devices are already connected to each other.';
+
+  @override
+  String get errBothPaired =>
+      'Each of these devices is already connected to other devices. First remove one of them on a device it is connected to (Devices > select it > Remove device), then add it again.';
+
+  @override
+  String get errPairingBusy =>
+      'One of the devices is busy adding or removing a device. Wait a moment, then try again.';
 
   @override
   String get errNotMember => 'That device is no longer in your device list.';
@@ -669,7 +684,7 @@ class L10nEn extends L10n {
 
   @override
   String get pairJoinWaiting =>
-      'Connecting to the other device and waiting for confirmation. This can take up to a minute. Select Allow on the other device. If no prompt appears there, the two devices can’t connect. Connect both to the same Wi-Fi network, or bring them close together with Bluetooth on.';
+      'Connecting to the other device. This can take up to a minute. If that device asks whether to allow this one, select Allow there. If nothing happens, the two devices can’t connect. Connect both to the same Wi-Fi network, or bring them close together with Bluetooth on.';
 
   @override
   String get pairNoNetwork =>
@@ -677,7 +692,7 @@ class L10nEn extends L10n {
 
   @override
   String get pairInviteNoNetwork =>
-      'This device isn’t connected to a network and can’t use Bluetooth, so other devices can’t connect with this code. Connect to Wi-Fi or mobile data and show a new code, or turn on Bluetooth and allow FerryBeam to use it.';
+      'This device isn’t connected to a network and can’t use Bluetooth, so other devices can’t reach it with these codes. Connect to Wi-Fi or mobile data, or turn on Bluetooth and allow FerryBeam to use it.';
 
   @override
   String get errRemoved =>
@@ -818,31 +833,7 @@ class L10nEn extends L10n {
       'It will no longer receive new content or sync with your other devices. Content already saved on it isn’t deleted. In rare cases, this device may need to be paired again afterward.';
 
   @override
-  String get pairInviteTab => 'Invite from this device';
-
-  @override
-  String get pairJoinTab => 'Join another device';
-
-  @override
-  String get pairInviteFootnote =>
-      'You’ll be asked to confirm on this device before a new device joins.';
-
-  @override
-  String pairExpiresIn(String time) {
-    return 'Valid for $time';
-  }
-
-  @override
   String get pairScan => 'Scan code';
-
-  @override
-  String get pairJoin => 'Join';
-
-  @override
-  String get pairJoining => 'Joining';
-
-  @override
-  String get pairJoined => 'Joined. Your devices are syncing.';
 
   @override
   String pairRequestTitle(String device) {

@@ -260,6 +260,18 @@ class _AppShellState extends State<AppShell> {
           );
         }
         _showPairingDialog(request);
+      case PairedNotice(:final name):
+        if (background) {
+          platform.notify(
+            AppNotification(id: 5, title: 'FerryBeam', body: l.pairAdded(name)),
+          );
+        }
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            key: const ValueKey('paired-snackbar'),
+            content: Text(l.pairAdded(name)),
+          ),
+        );
       case ErrorNotice(:final code, :final message):
         showErrorSnackBar(context, code, message);
     }

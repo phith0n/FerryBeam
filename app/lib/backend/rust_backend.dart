@@ -142,11 +142,16 @@ class RustBackend implements FerryBeamBackend {
       _call((n) async => circleFromCore(await n.circle()));
 
   @override
-  Future<String> createPairingTicket() => _call((n) => n.createPairingTicket());
+  Future<String> createPairingTicket(TicketKind kind) =>
+      _call((n) => n.createPairingTicket(qr: kind == TicketKind.qr));
 
   @override
-  Future<void> join(String ticket) =>
-      _call((n) => n.join(ticket: ticket.trim()));
+  Future<void> voidPairingTickets() =>
+      _call((n) async => n.voidPairingTickets());
+
+  @override
+  Future<void> pair(String ticket) =>
+      _call((n) => n.pair(ticket: ticket.trim()));
 
   @override
   Future<List<PairingRequest>> pendingPairingRequests() => _call(

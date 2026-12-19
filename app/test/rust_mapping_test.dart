@@ -482,6 +482,14 @@ void main() {
       expect(e.request.requestId, '12');
     });
 
+    test('paired', () {
+      final e =
+          eventsFromCore(const FbEvent.paired(device: _b, name: 'Pixel 8')).single
+              as Paired;
+      expect(e.deviceId, _b);
+      expect(e.name, 'Pixel 8');
+    });
+
     test('relay confirmation', () {
       final e =
           eventsFromCore(

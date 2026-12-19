@@ -724,7 +724,7 @@ class CliPeer:
             ticket_out.write_text(r["ticket"], encoding="utf-8")
         if join_file:
             def join():
-                r = self.cmd("join", join_file.read_text(encoding="utf-8").strip(), timeout=180)
+                r = self.cmd("pair", join_file.read_text(encoding="utf-8").strip(), timeout=180)
                 self._joined = "circle" in r
                 self._join_error = None if self._joined else json.dumps(r.get("error"))
             threading.Thread(target=join, daemon=True).start()
@@ -741,6 +741,10 @@ class CliPeer:
                     for req in self.cmd("requests").get("requests", []):
                         r = self.cmd("accept", str(req["request_id"]))
                         self._accepted = self._accepted or bool(r.get("accepted"))
+                    # It is asked only when it has other devices already; a pairing that
+                    # completed without a question counts the same.
+                    if not self._accepted and len(self.cmd("devices").get("members", [])) > 1:
+                        self._accepted = True
                 for item in self.timeline():
                     if item.get("kind") == "file" and not item.get("is_mine") and item.get("state") == "need_relay_confirm":
                         self.cmd("confirm-relay", item["id"])

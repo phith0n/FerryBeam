@@ -85,7 +85,18 @@ class FakeBackend implements FerryBeamBackend {
   late NodeSettings _settings;
   String _circleId = 'a4c1e9f02b7d4e63805f1a2b3c4d5e6f';
   bool _started = false;
-  String? _ticket;
+
+  /// Tickets that were made and neither used nor voided, oldest first.
+  final liveTickets = <TicketKind, List<String>>{
+    TicketKind.qr: [],
+    TicketKind.text: [],
+  };
+
+  /// How often [voidPairingTickets] was called.
+  int ticketsVoided = 0;
+
+  /// When set, [pair] fails with this error code (tests).
+  String? pairError;
 
   /// Last value passed to [setPushToken]; lets tests assert the wiring.
   String? pushToken;
@@ -160,7 +171,8 @@ class FakeBackend implements FerryBeamBackend {
   );
 
   @override
-  Future<String> createPairingTicket() async {
+  Future<String> createPairingTicket(TicketKind kind) async {
+    // Laid out like a real ticket: the secret and the expiry come last.
     final payload = jsonEncode({
       'host': selfId,
       'relay': _settings.relayUrl ?? 'https://relay.ferrybeam.example',
@@ -169,23 +181,41 @@ class FakeBackend implements FerryBeamBackend {
         16,
         (_) => _random.nextInt(256).toRadixString(16).padLeft(2, '0'),
       ).join(),
-      'exp': _clock().add(const Duration(minutes: 10)).millisecondsSinceEpoch,
+      'exp': _clock()
+          .add(
+            kind == TicketKind.qr
+                ? const Duration(minutes: 1)
+                : const Duration(minutes: 10),
+          )
+          .millisecondsSinceEpoch,
     });
-    _ticket =
+    final ticket =
         'ferrybeam:pair:${base64Url.encode(utf8.encode(payload)).replaceAll('=', '')}';
-    if (autoSimulate) {
+    final first = liveTickets[TicketKind.qr]!.isEmpty;
+    liveTickets[kind]!.add(ticket);
+    if (autoSimulate && kind == TicketKind.qr && first) {
+      // The demo: a moment after the code appears, a tablet scans it.
       _later(const Duration(seconds: 5), () {
-        simulatePairingRequest(
+        if (liveTickets[TicketKind.qr]!.isEmpty) return;
+        simulatePaired(
           name: chinese ? '客厅平板' : 'Living-room tablet',
           platform: DevicePlatform.android,
         );
       });
     }
-    return _ticket!;
+    return ticket;
   }
 
   @override
-  Future<void> join(String ticket) async {
+  Future<void> voidPairingTickets() async {
+    ticketsVoided++;
+    for (final list in liveTickets.values) {
+      list.clear();
+    }
+  }
+
+  @override
+  Future<void> pair(String ticket) async {
     final trimmed = ticket.trim();
     if (!trimmed.startsWith('ferrybeam:pair:') || trimmed.length < 24) {
       throw const BackendException(
@@ -194,29 +224,32 @@ class FakeBackend implements FerryBeamBackend {
       );
     }
     await Future<void>.delayed(const Duration(milliseconds: 900));
-    // Joining another circle: the messages here stay here; deliveries to
-    // the old circle's devices are cancelled (docs/p2p-design.md 3).
-    for (final id in [..._members.keys]) {
-      if (id != selfId) _dropMember(id);
+    final error = pairError;
+    if (error != null) {
+      throw BackendException(error, 'pairing failed: $error');
     }
-    _circleId = 'd7e2b1a09c8f4e6d5b3a2c1f0e9d8c7b';
-    const hostId =
+    const otherId =
         '90ab12cd34ef56a7b8c9d0e1f2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5';
-    _addMember(
-      DeviceInfo(
-        id: hostId,
-        name: chinese ? '书房台式机' : 'Study desktop',
-        platform: DevicePlatform.windows,
-      ),
-      PeerConnection.direct,
+    final other = DeviceInfo(
+      id: otherId,
+      name: chinese ? '书房台式机' : 'Study desktop',
+      platform: DevicePlatform.windows,
     );
+    if (_members.length <= 1) {
+      // On its own, this device moves to the other one's devices: the
+      // messages here stay here (docs/p2p-design.md 3).
+      _circleId = 'd7e2b1a09c8f4e6d5b3a2c1f0e9d8c7b';
+    }
+    // With devices of its own it stays, and the other device joins them.
+    _addMember(other, PeerConnection.direct);
     _events.add(const CircleChanged());
     _events.add(
       const PeerStateChanged(
-        deviceId: hostId,
+        deviceId: otherId,
         connection: PeerConnection.direct,
       ),
     );
+    _events.add(Paired(deviceId: otherId, name: other.name));
     _changed(null);
   }
 
@@ -238,9 +271,11 @@ class FakeBackend implements FerryBeamBackend {
       );
     }
     if (!accept) return;
-    _ticket = null;
     _addMember(request.device, PeerConnection.direct);
     _events.add(const CircleChanged());
+    _events.add(
+      Paired(deviceId: request.device.id, name: request.device.name),
+    );
   }
 
   @override
@@ -840,7 +875,26 @@ class FakeBackend implements FerryBeamBackend {
     _events.add(const CircleChanged());
   }
 
-  /// A new device presents the current ticket. Returns the request id.
+  /// A device used a code of this one and was let in without a question
+  /// (a QR code; or any code while this device had no other device).
+  void simulatePaired({
+    required String name,
+    required DevicePlatform platform,
+  }) {
+    final id = List.generate(
+      32,
+      (_) => _random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ).join();
+    _addMember(
+      DeviceInfo(id: id, name: name, platform: platform),
+      PeerConnection.direct,
+    );
+    _events.add(const CircleChanged());
+    _events.add(Paired(deviceId: id, name: name));
+  }
+
+  /// A new device presents a text code of this device, which has other
+  /// devices already. Returns the request id.
   String simulatePairingRequest({
     required String name,
     required DevicePlatform platform,

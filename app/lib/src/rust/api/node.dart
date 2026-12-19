@@ -73,10 +73,14 @@ abstract class FbNode implements RustOpaqueInterface {
   /// The conversation list, most recent first.
   Future<List<FbConversation>> conversations();
 
+  /// A new pairing ticket: `qr` for the one shown as a QR code (lives a
+  /// minute, the page replaces it every half minute), otherwise the one
+  /// passed on as text (ten minutes).
+  ///
   /// Runs on a flutter_rust_bridge worker thread (not inside a runtime),
   /// so blocking is fine; it waits a few seconds at most for the relay
   /// right after start-up (see `Node::create_pairing_ticket`).
-  Future<String> createPairingTicket();
+  Future<String> createPairingTicket({required bool qr});
 
   /// Removes the message from this device only.
   Future<void> delete({required FbItemId id});
@@ -108,8 +112,6 @@ abstract class FbNode implements RustOpaqueInterface {
 
   Future<FbItem?> item({required FbItemId id});
 
-  Future<void> join({required String ticket});
-
   Future<void> leaveCircle();
 
   /// The app saved these files elsewhere itself (MediaStore, the iOS
@@ -117,6 +119,10 @@ abstract class FbNode implements RustOpaqueInterface {
   Future<void> markExported({required List<FbItemId> ids});
 
   Future<void> networkChanged();
+
+  /// Pairs with the device whose code was scanned or pasted. Which of the
+  /// two moves to the other's devices is worked out by the core.
+  Future<void> pair({required String ticket});
 
   Future<List<FbPairingRequest>> pendingPairingRequests();
 
@@ -174,6 +180,10 @@ abstract class FbNode implements RustOpaqueInterface {
 
   /// Files this device is serving right now (re-readable upload state).
   Future<List<FbUpload>> uploads();
+
+  /// Voids the tickets that were not used (the page that showed them was
+  /// closed).
+  Future<void> voidPairingTickets();
 }
 
 @freezed
@@ -510,6 +520,11 @@ sealed class FbEvent with _$FbEvent {
     required String device,
     required String state,
   }) = FbEvent_PeerState;
+
+  /// A pairing this device took part in is complete (sent on both
+  /// devices, whichever of them used the other's code).
+  const factory FbEvent.paired({required String device, required String name}) =
+      FbEvent_Paired;
   const factory FbEvent.pairingRequest({required FbPairingRequest request}) =
       FbEvent_PairingRequest;
   const factory FbEvent.relayConfirmNeeded({

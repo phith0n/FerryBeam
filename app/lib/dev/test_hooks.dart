@@ -206,7 +206,8 @@ class TestHooks {
     }
 
     if (options.ticketOut != null) {
-      final ticket = await controller.createPairingTicket();
+      // The text code: it lives long enough for a script to pass it on.
+      final ticket = await controller.createPairingTicket(TicketKind.text);
       final file = File(options.ticketOut!);
       await file.parent.create(recursive: true);
       await file.writeAsString(ticket, flush: true);
@@ -220,8 +221,9 @@ class TestHooks {
           : join;
       final t0 = DateTime.now();
       log('joining');
+      _usedCode = true;
       try {
-        await controller.join(ticket);
+        await controller.pair(ticket);
         log(
           'joined in ${DateTime.now().difference(t0).inMilliseconds} ms; '
           'members=${controller.circle?.members.length}',
@@ -314,8 +316,17 @@ class TestHooks {
     return null;
   }
 
+  /// This instance used another device's code (`--join`).
+  bool _usedCode = false;
+
   Future<void> _onNotice(Notice notice) async {
     switch (notice) {
+      case PairedNotice(:final name):
+        log('paired with $name');
+        // What the scripts wait for on the device that showed the code. It
+        // is asked only for a text code while it has other devices; either
+        // way the pairing is done now.
+        if (!_usedCode) log('pairing accepted');
       case PairingNotice(:final request):
         log(
           'pairing request from ${request.device.name} '

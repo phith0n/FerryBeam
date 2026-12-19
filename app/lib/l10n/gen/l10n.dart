@@ -817,17 +817,41 @@ abstract class L10n {
   /// **'a long time'**
   String get etaLong;
 
-  /// No description provided for @pairInviteBody.
-  ///
-  /// In en, this message translates to:
-  /// **'Open FerryBeam on your other device, select “Join another device”, then scan this code or copy the pairing code below to that device.'**
-  String get pairInviteBody;
-
   /// No description provided for @pairCopyTicket.
   ///
   /// In en, this message translates to:
   /// **'Copy pairing code'**
   String get pairCopyTicket;
+
+  /// No description provided for @pairHowTo.
+  ///
+  /// In en, this message translates to:
+  /// **'Open Add device on both devices. Then scan one device’s code with the other, or copy the pairing code and paste it on the other device.'**
+  String get pairHowTo;
+
+  /// No description provided for @pairCodeHidden.
+  ///
+  /// In en, this message translates to:
+  /// **'Pairing code, partly hidden'**
+  String get pairCodeHidden;
+
+  /// No description provided for @pairAdd.
+  ///
+  /// In en, this message translates to:
+  /// **'Add'**
+  String get pairAdd;
+
+  /// No description provided for @pairAdding.
+  ///
+  /// In en, this message translates to:
+  /// **'Adding'**
+  String get pairAdding;
+
+  /// No description provided for @pairAdded.
+  ///
+  /// In en, this message translates to:
+  /// **'Added “{device}”'**
+  String pairAdded(String device);
 
   /// No description provided for @pairTicketCopied.
   ///
@@ -841,22 +865,10 @@ abstract class L10n {
   /// **'Couldn’t create a pairing code. Try again.'**
   String get pairTicketFailed;
 
-  /// No description provided for @pairNewCode.
-  ///
-  /// In en, this message translates to:
-  /// **'Show new code'**
-  String get pairNewCode;
-
-  /// No description provided for @pairJoinBody.
-  ///
-  /// In en, this message translates to:
-  /// **'This device will be paired with the other device. Content already on this device stays on it.'**
-  String get pairJoinBody;
-
   /// No description provided for @pairOrPaste.
   ///
   /// In en, this message translates to:
-  /// **'Or paste the pairing code'**
+  /// **'Paste the pairing code from the other device'**
   String get pairOrPaste;
 
   /// No description provided for @pairInvalidTicket.
@@ -868,13 +880,13 @@ abstract class L10n {
   /// No description provided for @pairJoinFailed.
   ///
   /// In en, this message translates to:
-  /// **'Couldn’t connect to the other device. Make sure FerryBeam is open on it and the code is still on screen. Pairing works best when both devices are on the same Wi-Fi network, or close together with Bluetooth on.'**
+  /// **'Couldn’t connect to the other device. Make sure Add device is still open on it. Pairing works best when both devices are on the same Wi-Fi network, or close together with Bluetooth on.'**
   String get pairJoinFailed;
 
   /// No description provided for @pairRequestBody.
   ///
   /// In en, this message translates to:
-  /// **'Allow only if you just scanned or pasted the pairing code on that device yourself.'**
+  /// **'Allow only if you just pasted this device’s pairing code on that device yourself.'**
   String get pairRequestBody;
 
   /// No description provided for @scanNoPermission.
@@ -910,13 +922,13 @@ abstract class L10n {
   /// No description provided for @errTicketExpired.
   ///
   /// In en, this message translates to:
-  /// **'This pairing code has expired. Show a new code on the other device.'**
+  /// **'This pairing code has expired. Scan the code on the other device again, or copy its pairing code again.'**
   String get errTicketExpired;
 
   /// No description provided for @errTicketRefused.
   ///
   /// In en, this message translates to:
-  /// **'The other device didn’t accept this pairing code. It may already have been used. Show a new code and try again.'**
+  /// **'The other device didn’t accept this pairing code. It may already have been used, or Add device was closed on that device. Scan or copy the code again.'**
   String get errTicketRefused;
 
   /// No description provided for @errPairingRejected.
@@ -934,14 +946,26 @@ abstract class L10n {
   /// No description provided for @errPairingInterrupted.
   ///
   /// In en, this message translates to:
-  /// **'Pairing wasn’t completed because the connection was lost. Show a new code on the other device and try again.'**
+  /// **'Pairing wasn’t completed because the connection was lost. Try again.'**
   String get errPairingInterrupted;
 
   /// No description provided for @errAlreadyPaired.
   ///
   /// In en, this message translates to:
-  /// **'This device is already paired with other devices, so it can’t join by scanning another device’s code. Instead, on this device select Add device > Invite from this device to show a pairing code, then scan it with the new device.'**
+  /// **'These two devices are already connected to each other.'**
   String get errAlreadyPaired;
+
+  /// No description provided for @errBothPaired.
+  ///
+  /// In en, this message translates to:
+  /// **'Each of these devices is already connected to other devices. First remove one of them on a device it is connected to (Devices > select it > Remove device), then add it again.'**
+  String get errBothPaired;
+
+  /// No description provided for @errPairingBusy.
+  ///
+  /// In en, this message translates to:
+  /// **'One of the devices is busy adding or removing a device. Wait a moment, then try again.'**
+  String get errPairingBusy;
 
   /// No description provided for @errNotMember.
   ///
@@ -1114,7 +1138,7 @@ abstract class L10n {
   /// No description provided for @pairJoinWaiting.
   ///
   /// In en, this message translates to:
-  /// **'Connecting to the other device and waiting for confirmation. This can take up to a minute. Select Allow on the other device. If no prompt appears there, the two devices can’t connect. Connect both to the same Wi-Fi network, or bring them close together with Bluetooth on.'**
+  /// **'Connecting to the other device. This can take up to a minute. If that device asks whether to allow this one, select Allow there. If nothing happens, the two devices can’t connect. Connect both to the same Wi-Fi network, or bring them close together with Bluetooth on.'**
   String get pairJoinWaiting;
 
   /// No description provided for @pairNoNetwork.
@@ -1126,7 +1150,7 @@ abstract class L10n {
   /// No description provided for @pairInviteNoNetwork.
   ///
   /// In en, this message translates to:
-  /// **'This device isn’t connected to a network and can’t use Bluetooth, so other devices can’t connect with this code. Connect to Wi-Fi or mobile data and show a new code, or turn on Bluetooth and allow FerryBeam to use it.'**
+  /// **'This device isn’t connected to a network and can’t use Bluetooth, so other devices can’t reach it with these codes. Connect to Wi-Fi or mobile data, or turn on Bluetooth and allow FerryBeam to use it.'**
   String get pairInviteNoNetwork;
 
   /// No description provided for @errRemoved.
@@ -1351,53 +1375,11 @@ abstract class L10n {
   /// **'It will no longer receive new content or sync with your other devices. Content already saved on it isn’t deleted. In rare cases, this device may need to be paired again afterward.'**
   String get removeBody;
 
-  /// No description provided for @pairInviteTab.
-  ///
-  /// In en, this message translates to:
-  /// **'Invite from this device'**
-  String get pairInviteTab;
-
-  /// No description provided for @pairJoinTab.
-  ///
-  /// In en, this message translates to:
-  /// **'Join another device'**
-  String get pairJoinTab;
-
-  /// No description provided for @pairInviteFootnote.
-  ///
-  /// In en, this message translates to:
-  /// **'You’ll be asked to confirm on this device before a new device joins.'**
-  String get pairInviteFootnote;
-
-  /// No description provided for @pairExpiresIn.
-  ///
-  /// In en, this message translates to:
-  /// **'Valid for {time}'**
-  String pairExpiresIn(String time);
-
   /// No description provided for @pairScan.
   ///
   /// In en, this message translates to:
   /// **'Scan code'**
   String get pairScan;
-
-  /// No description provided for @pairJoin.
-  ///
-  /// In en, this message translates to:
-  /// **'Join'**
-  String get pairJoin;
-
-  /// No description provided for @pairJoining.
-  ///
-  /// In en, this message translates to:
-  /// **'Joining'**
-  String get pairJoining;
-
-  /// No description provided for @pairJoined.
-  ///
-  /// In en, this message translates to:
-  /// **'Joined. Your devices are syncing.'**
-  String get pairJoined;
 
   /// No description provided for @pairRequestTitle.
   ///

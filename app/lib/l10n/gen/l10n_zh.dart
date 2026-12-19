@@ -430,11 +430,24 @@ class L10nZh extends L10n {
   String get etaLong => '较长时间';
 
   @override
-  String get pairInviteBody =>
-      '在另一台设备上打开 FerryBeam，选择“加入另一台设备”，然后扫描此二维码，或将下方的配对码复制到该设备。';
+  String get pairCopyTicket => '复制配对码';
 
   @override
-  String get pairCopyTicket => '复制配对码';
+  String get pairHowTo => '在两台设备上都打开“添加设备”，用其中一台扫描另一台的二维码，或复制配对码后粘贴到另一台。';
+
+  @override
+  String get pairCodeHidden => '配对码，已隐藏一部分';
+
+  @override
+  String get pairAdd => '添加';
+
+  @override
+  String get pairAdding => '正在添加';
+
+  @override
+  String pairAdded(String device) {
+    return '已添加“$device”';
+  }
 
   @override
   String get pairTicketCopied => '配对码已复制';
@@ -443,23 +456,17 @@ class L10nZh extends L10n {
   String get pairTicketFailed => '无法生成配对码。请重试。';
 
   @override
-  String get pairNewCode => '更换配对码';
-
-  @override
-  String get pairJoinBody => '此设备将与另一台设备配对。此设备上已有的内容仍保留在此设备上。';
-
-  @override
-  String get pairOrPaste => '或粘贴配对码';
+  String get pairOrPaste => '粘贴另一台设备的配对码';
 
   @override
   String get pairInvalidTicket => '这不是 FerryBeam 配对码。请在另一台设备上重新复制。';
 
   @override
   String get pairJoinFailed =>
-      '无法连接到另一台设备。请确认该设备已打开 FerryBeam，且二维码仍显示在屏幕上。两台设备连接到同一 Wi-Fi，或彼此靠近并打开蓝牙时，最容易成功。';
+      '无法连接到另一台设备。请确认该设备上仍打开着“添加设备”。两台设备连接到同一 Wi-Fi，或彼此靠近并打开蓝牙时，最容易成功。';
 
   @override
-  String get pairRequestBody => '仅当你刚刚在该设备上扫描了二维码或粘贴了配对码时，才选择“允许”。';
+  String get pairRequestBody => '仅当你刚刚在该设备上粘贴了此设备的配对码时，才选择“允许”。';
 
   @override
   String get scanNoPermission => '扫描二维码需要使用摄像头。请在系统设置中允许访问，或改为粘贴配对码。';
@@ -477,10 +484,11 @@ class L10nZh extends L10n {
   String get errInvalidArgument => '操作未完成：部分内容不符合要求。请检查后重试。';
 
   @override
-  String get errTicketExpired => '此配对码已过期。请在另一台设备上更换配对码。';
+  String get errTicketExpired => '此配对码已过期。请重新扫描另一台设备上的二维码，或重新复制它的配对码。';
 
   @override
-  String get errTicketRefused => '另一台设备未接受此配对码，配对码可能已被使用。请更换配对码后重试。';
+  String get errTicketRefused =>
+      '另一台设备未接受此配对码。配对码可能已被使用，或该设备已关闭“添加设备”。请重新扫描或复制后重试。';
 
   @override
   String get errPairingRejected => '另一台设备拒绝了加入请求。';
@@ -489,11 +497,17 @@ class L10nZh extends L10n {
   String get errPairingTimeout => '另一台设备未响应。请在该设备上选择“允许”，然后重试。';
 
   @override
-  String get errPairingInterrupted => '连接中断，配对未完成。请在另一台设备上更换配对码后重试。';
+  String get errPairingInterrupted => '连接中断，配对未完成。请重试。';
 
   @override
-  String get errAlreadyPaired =>
-      '此设备已与其他设备配对，无法再通过扫描其他设备的二维码加入。请改为在此设备上选择“添加设备”>“从此设备邀请”以显示配对码，然后用新设备扫描。';
+  String get errAlreadyPaired => '这两台设备已经连在一起了。';
+
+  @override
+  String get errBothPaired =>
+      '这两台设备各自已经和别的设备连在一起。请先在其中一台原来相连的设备上将它移除（“设备”> 选择该设备 >“移除设备”），然后再添加。';
+
+  @override
+  String get errPairingBusy => '有一台设备正忙于添加或移除其他设备。请稍候片刻后重试。';
 
   @override
   String get errNotMember => '该设备已不在你的设备列表中。';
@@ -592,7 +606,7 @@ class L10nZh extends L10n {
 
   @override
   String get pairJoinWaiting =>
-      '正在连接另一台设备并等待确认，最长需要 1 分钟。请在另一台设备上选择“允许”。如果该设备始终未显示确认提示，则表示两台设备无法连接，请将它们连接到同一 Wi-Fi，或让它们彼此靠近并打开蓝牙。';
+      '正在连接另一台设备，最长需要 1 分钟。如果该设备询问是否允许，请在该设备上选择“允许”。如果始终没有反应，则表示两台设备无法连接，请将它们连接到同一 Wi-Fi，或让它们彼此靠近并打开蓝牙。';
 
   @override
   String get pairNoNetwork =>
@@ -600,7 +614,7 @@ class L10nZh extends L10n {
 
   @override
   String get pairInviteNoNetwork =>
-      '此设备未连接到任何网络，也无法使用蓝牙，其他设备扫描此二维码后无法连接。请连接 Wi-Fi 或移动数据后更换配对码，或者打开蓝牙并允许 FerryBeam 使用。';
+      '此设备未连接到任何网络，也无法使用蓝牙，其他设备扫描或粘贴这里的配对码后无法连接。请连接 Wi-Fi 或移动数据，或者打开蓝牙并允许 FerryBeam 使用。';
 
   @override
   String get errRemoved => '此设备已不再与你的其他设备配对。设备上已有的内容仍然保留。如需继续使用，请重新添加此设备。';
@@ -730,30 +744,7 @@ class L10nZh extends L10n {
       '该设备将不再接收新内容，也无法再与你的其他设备同步。该设备上已保存的内容不会被删除。在极少数情况下，此设备之后可能需要重新配对。';
 
   @override
-  String get pairInviteTab => '从此设备邀请';
-
-  @override
-  String get pairJoinTab => '加入另一台设备';
-
-  @override
-  String get pairInviteFootnote => '新设备加入前，需要在此设备上确认。';
-
-  @override
-  String pairExpiresIn(String time) {
-    return '$time 内有效';
-  }
-
-  @override
   String get pairScan => '扫描二维码';
-
-  @override
-  String get pairJoin => '加入';
-
-  @override
-  String get pairJoining => '正在加入';
-
-  @override
-  String get pairJoined => '已加入，设备正在同步。';
 
   @override
   String pairRequestTitle(String device) {
