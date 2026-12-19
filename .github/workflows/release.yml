@@ -371,6 +371,11 @@ jobs:
           # The runner's clang can target WebAssembly (for SQLite and ring).
           export CC_wasm32_unknown_unknown=clang
           export AR_wasm32_unknown_unknown="$(command -v llvm-ar || ls /usr/bin/llvm-ar-* | sort -V | tail -1)"
+          # Packages come from the public registry only (web/.npmrc); a lockfile naming any
+          # other host was made with a private mirror and would not install here.
+          if grep -o '"resolved": "[^"]*' package-lock.json | grep -v '"resolved": "https://registry.npmjs.org/'; then
+            echo "::error::web/package-lock.json names hosts other than registry.npmjs.org"; exit 1
+          fi
           npm ci
           npm run typecheck
           npm test
