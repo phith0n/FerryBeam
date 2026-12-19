@@ -9,10 +9,12 @@
 //       test/screenshots_ui_test.dart --plain-name p2p
 //
 // Needs the system's CJK font: Hiragino on macOS, Microsoft YaHei on
-// Windows. Skipped unless FB_SHOTS is set; writes to FB_SHOTS_DIR (default:
+// Windows; FB_SHOTS_CJK names another font file to use instead. Skipped
+// unless FB_SHOTS is set; writes to FB_SHOTS_DIR (default:
 // build/shots).
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:ferrybeam/app.dart';
@@ -49,7 +51,11 @@ Future<void> _loadFonts() async {
   ]);
   const hiragino = '/System/Library/Fonts/Hiragino Sans GB.ttc';
   const yahei = r'C:\Windows\Fonts\msyh.ttc';
-  final cjk = File(hiragino).existsSync() ? hiragino : yahei;
+  // FB_SHOTS_CJK: another font file for Chinese (the App Store pictures use
+  // Noto Sans SC, the same on every computer).
+  final cjk =
+      Platform.environment['FB_SHOTS_CJK'] ??
+      (File(hiragino).existsSync() ? hiragino : yahei);
   await _loadFont('PingFang SC', [cjk]);
   await _loadFont('Microsoft YaHei UI', [cjk]);
   // iOS alerts use the system face; Hiragino has Latin and CJK.
@@ -122,10 +128,104 @@ Future<void> _makePictures() async {
   _pictures = paths;
 }
 
+/// Landscapes for the App Store shots: a sky, a sun and a few ridges, the
+/// nearest the darkest. Written once; the first is the one sent on its own.
+Future<List<String>> _makeLandscapes() async {
+  final dir = await Directory.systemTemp.createTemp('fb-store-');
+  // Sky at the top, sky at the horizon, the nearest ridge.
+  const looks = [
+    [Color(0xFF3F5C9A), Color(0xFFF0A072), Color(0xFF2F3757)],
+    [Color(0xFF6FB6E0), Color(0xFFFCEFCB), Color(0xFF285E4F)],
+    [Color(0xFF2B3A67), Color(0xFFE8A0B0), Color(0xFF3B2F52)],
+    [Color(0xFF8EC5D6), Color(0xFFF6F1E3), Color(0xFF3E5C76)],
+    [Color(0xFFE07A5F), Color(0xFFF8D49A), Color(0xFF5B3A3A)],
+    [Color(0xFF4A7C8C), Color(0xFFD9EAD3), Color(0xFF1F4B3F)],
+    [Color(0xFF53457A), Color(0xFFF4B183), Color(0xFF2A2340)],
+    [Color(0xFF9CC9E8), Color(0xFFFFF4D6), Color(0xFF6A7F3F)],
+    [Color(0xFF274060), Color(0xFF9FD3C7), Color(0xFF16324F)],
+    [Color(0xFFCB6D51), Color(0xFFF3C9A0), Color(0xFF4B3B47)],
+    [Color(0xFF5D8AA8), Color(0xFFEFE2BA), Color(0xFF35524A)],
+    [Color(0xFF3A506B), Color(0xFFF7B267), Color(0xFF1C2541)],
+  ];
+  const sizes = [Size(1600, 1067), Size(1200, 1600), Size(1500, 1500)];
+  final paths = <String>[];
+  for (var i = 0; i < looks.length; i++) {
+    final size = sizes[i % sizes.length];
+    final random = math.Random(41 + i);
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+    final rect = Offset.zero & size;
+    final horizon = size.height * (0.52 + random.nextDouble() * 0.1);
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..shader = ui.Gradient.linear(
+          rect.topCenter,
+          Offset(size.width / 2, horizon),
+          [looks[i][0], looks[i][1]],
+        ),
+    );
+    final sun = Offset(
+      size.width * (0.25 + random.nextDouble() * 0.5),
+      horizon - size.height * (0.06 + random.nextDouble() * 0.14),
+    );
+    canvas.drawCircle(
+      sun,
+      size.shortestSide * 0.16,
+      Paint()
+        ..color = const Color(0x40FFFFFF)
+        ..maskFilter = MaskFilter.blur(
+          BlurStyle.normal,
+          size.shortestSide * 0.08,
+        ),
+    );
+    canvas.drawCircle(
+      sun,
+      size.shortestSide * 0.055,
+      Paint()..color = const Color(0xE6FFFFFF),
+    );
+    const ridges = 4;
+    for (var r = 0; r < ridges; r++) {
+      final t = (r + 1) / ridges;
+      final base = horizon + (size.height - horizon) * (r / ridges) * 0.8;
+      final height = size.height * (0.11 - 0.015 * r);
+      final a = random.nextDouble() * 6.3;
+      final b = random.nextDouble() * 6.3;
+      final c = random.nextDouble() * 6.3;
+      final path = Path()..moveTo(0, size.height);
+      for (var x = 0.0; x <= size.width; x += size.width / 160) {
+        final u = x / size.width;
+        final wave =
+            math.sin(u * 5.1 + a) * 0.55 +
+            math.sin(u * 11.7 + b) * 0.3 +
+            math.sin(u * 27.3 + c) * 0.15;
+        path.lineTo(x, base - height * (0.55 + 0.45 * wave));
+      }
+      path
+        ..lineTo(size.width, size.height)
+        ..close();
+      canvas.drawPath(
+        path,
+        Paint()..color = Color.lerp(looks[i][1], looks[i][2], 0.35 + 0.65 * t)!,
+      );
+    }
+    final image = await recorder.endRecording().toImage(
+      size.width.toInt(),
+      size.height.toInt(),
+    );
+    final png = await image.toByteData(format: ui.ImageByteFormat.png);
+    image.dispose();
+    final path = '${dir.path}/IMG_${4100 + i}.png';
+    File(path).writeAsBytesSync(png!.buffer.asUint8List());
+    paths.add(path);
+  }
+  return paths;
+}
+
 /// Loads [path]'s timeline thumbnail into the image cache.
-Future<void> _warm(String path) {
+Future<void> _warm(String path, [double ratio = 2]) {
   final done = Completer<void>();
-  final stream = thumbnailImage(path, 2).resolve(ImageConfiguration.empty);
+  final stream = thumbnailImage(path, ratio).resolve(ImageConfiguration.empty);
   late final ImageStreamListener listener;
   void finish() {
     if (!done.isCompleted) done.complete();
@@ -156,6 +256,11 @@ Future<void> _shoot(
   Size? size,
   int tab = 0,
   int others = 3,
+  bool seed = true,
+  DateTime Function()? clock,
+  double ratio = 2,
+  EdgeInsets safe = EdgeInsets.zero,
+  bool canScan = false,
   Future<void> Function(WidgetTester tester, FakeBackend backend)? act,
 }) async {
   final phone = look == _Look.iphone || look == _Look.android;
@@ -179,13 +284,22 @@ Future<void> _shoot(
           : (look == _Look.windows
                 ? const Size(1280, 800)
                 : const Size(1100, 760)));
-  tester.view.physicalSize = viewSize * 2;
-  tester.view.devicePixelRatio = 2;
+  tester.view.physicalSize = viewSize * ratio;
+  tester.view.devicePixelRatio = ratio;
+  // The status bar and the home indicator of a real phone (store shots).
+  final padding = FakeViewPadding(
+    top: safe.top * ratio,
+    bottom: safe.bottom * ratio,
+  );
+  tester.view.padding = padding;
+  tester.view.viewPadding = padding;
   final backend = FakeBackend(
     autoSimulate: false,
+    seed: seed,
     chinese: locale == 'zh',
     selfPlatform: self,
     otherDevices: others,
+    clock: clock,
   );
   final controller = AppController(backend);
   final platform = NoopPlatformServices(
@@ -193,6 +307,7 @@ Future<void> _shoot(
     isIOS: look == _Look.iphone,
     isAndroid: look == _Look.android,
     isMacOS: look == _Look.mac,
+    canScan: canScan,
   );
   _current = controller;
   _platform = platform;
@@ -234,7 +349,7 @@ Future<void> _shoot(
     backend.simulateLocalPath(photo.id, _pictures[i]);
   }
   await tester.runAsync(() async {
-    if (others < 2) return;
+    if (!seed || others < 2) return;
     final id = backend.simulateReceivedFile(
       FakeBackend.laptopId,
       locale == 'zh' ? '白板.png' : 'whiteboard.png',
@@ -258,7 +373,7 @@ Future<void> _shoot(
     find.byType(RepaintBoundary).first,
   );
   await tester.runAsync(() async {
-    final image = await boundary.toImage(pixelRatio: 2);
+    final image = await boundary.toImage(pixelRatio: ratio);
     final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
     image.dispose();
     final file = File('$_outDir/$name.png');
@@ -653,4 +768,278 @@ void main() {
       await _shoot(tester, name: 'p2p-alone-$tag', look: look, others: 0);
     });
   }
+
+  // --------------------------------------------------------------- store
+  // The screens behind the App Store pictures
+  // (docs/development/app-store-listing.md): an iPhone 16 Pro's screen at
+  // full resolution, English and Chinese, with content written for the
+  // page instead of the seeded test content. No device of another phone
+  // platform appears in them (App Review Guideline 2.3.10).
+  //
+  // Chinese is set in Noto Sans SC, like the headlines over the screens;
+  // FB_SHOTS_CJK is the path of that font's file.
+  //
+  //   FB_SHOTS=1 FB_SHOTS_CJK=<font file> flutter test \
+  //       test/screenshots_ui_test.dart --plain-name store
+  group('store', () {
+    late List<String> photos;
+    late Directory files;
+    setUpAll(() async {
+      photos = await _makeLandscapes();
+      files = await Directory.systemTemp.createTemp('fb-store-files-');
+    });
+
+    for (final locale in ['en', 'zh']) {
+      final zh = locale == 'zh';
+      final today = DateTime.now();
+      var now = today;
+      DateTime at(int hour, int minute) =>
+          DateTime(today.year, today.month, today.day, hour, minute);
+      late String mac;
+      late String pc;
+
+      Future<void> step(
+        WidgetTester tester,
+        FutureOr<void> Function() action,
+      ) async {
+        await tester.runAsync(() async {
+          await action();
+          await Future<void>.delayed(const Duration(milliseconds: 80));
+        });
+        await _settle(tester);
+      }
+
+      /// A file of this device with [name], to send.
+      String own(String name) {
+        final file = File('${files.path}/$name');
+        if (!file.existsSync()) file.writeAsBytesSync(List.filled(1024, 0));
+        return file.path;
+      }
+
+      Future<void> shoot(
+        WidgetTester tester,
+        String name, {
+        int tab = 0,
+        required Future<void> Function(WidgetTester tester, FakeBackend backend)
+        act,
+      }) => _shoot(
+        tester,
+        name: 'store-$name-$locale',
+        look: _Look.iphone,
+        locale: locale,
+        size: const Size(402, 874),
+        ratio: 3,
+        safe: const EdgeInsets.only(top: 62, bottom: 34),
+        canScan: true,
+        tab: tab,
+        others: 0,
+        seed: false,
+        clock: () => now,
+        act: (tester, backend) async {
+          now = at(9, 2);
+          await step(tester, () {
+            backend.simulatePaired(
+              name: 'MacBook Pro',
+              platform: DevicePlatform.macos,
+            );
+            backend.simulatePaired(
+              name: zh ? '办公室电脑' : 'Office PC',
+              platform: DevicePlatform.windows,
+            );
+          });
+          String id(String name) => _current.others
+              .firstWhere((m) => m.device.name == name)
+              .device
+              .id;
+          mac = id('MacBook Pro');
+          pc = id(zh ? '办公室电脑' : 'Office PC');
+          // Until the two "added" notices have come and gone.
+          for (var i = 0; i < 30; i++) {
+            await tester.pump(const Duration(milliseconds: 500));
+          }
+          await tester.runAsync(
+            () => Future.wait(photos.map((path) => _warm(path, 3))),
+          );
+          await act(tester, backend);
+        },
+      );
+
+      void delivered(FakeBackend backend, Iterable<ItemId> ids) {
+        for (final id in ids) {
+          backend.simulateDelivery(id, mac, DeliveryState.delivered);
+          backend.simulateDelivery(id, pc, DeliveryState.delivered);
+        }
+      }
+
+      Future<void> open(WidgetTester tester, Scope scope) =>
+          step(tester, () => _current.openConversation(scope));
+
+      // Everything sent to all devices this morning: text, a photo, files, a link.
+      testWidgets('all devices $locale', (tester) async {
+        await shoot(
+          tester,
+          'all-devices',
+          act: (tester, backend) async {
+            await step(tester, () async {
+              now = at(9, 12);
+              backend.simulateIncomingText(
+                mac,
+                zh
+                    ? '通话记录：\n• 过一遍新的引导页\n• 周五把测试版发给测试用户'
+                    : 'Notes from the call:\n• Review the new onboarding screens\n'
+                          '• Beta goes out to testers on Friday',
+                toAll: true,
+              );
+              backend.simulateReceivedFile(
+                mac,
+                zh ? '第四季度路线图.pdf' : 'Q4-roadmap.pdf',
+                1258291,
+                toAll: true,
+              );
+              now = at(9, 30);
+              delivered(
+                backend,
+                await backend.sendFiles([photos[0]], SendTo.all),
+              );
+              now = at(9, 31);
+              delivered(backend, [
+                await backend.sendText(
+                  zh ? '登机牌发过来了，明早 7:45 的航班。' : 'Boarding pass attached. Flight leaves at 7:45 tomorrow.',
+                  SendTo.all,
+                ),
+              ]);
+              delivered(
+                backend,
+                await backend.sendFiles([
+                  own(zh ? '登机牌.pdf' : 'Boarding-pass.pdf'),
+                ], SendTo.all),
+              );
+              now = at(9, 38);
+              backend.simulateIncomingText(
+                mac,
+                zh
+                    ? '行程的酒店：https://example.com/hotel'
+                    : 'Hotel for the trip: https://example.com/hotel',
+                toAll: true,
+              );
+              backend.simulateReceivedFile(
+                mac,
+                zh ? '设计素材.zip' : 'design-assets.zip',
+                8703180,
+                toAll: true,
+              );
+              now = at(9, 41);
+            });
+            await open(tester, Scope.allDevices);
+          },
+        );
+      });
+
+      // The phone and a Windows computer: files and text both ways.
+      testWidgets('windows $locale', (tester) async {
+        await shoot(
+          tester,
+          'windows',
+          act: (tester, backend) async {
+            await step(tester, () async {
+              now = at(8, 15);
+              backend.simulateReceivedFile(
+                pc,
+                zh ? '研讨会幻灯片.pdf' : 'Workshop-slides.pdf',
+                25794969,
+              );
+              backend.simulateIncomingText(
+                pc,
+                zh ? '4B 会议室，15:00 开始。' : 'Room 4B, starts at 15:00.',
+              );
+              now = at(9, 33);
+              delivered(
+                backend,
+                await backend.sendFiles([photos[4]], SendTo.devices([pc])),
+              );
+              now = at(9, 34);
+              delivered(backend, [
+                await backend.sendText(
+                  zh
+                      ? '客户会议的白板，回家整理。'
+                      : 'Whiteboard from the client meeting. Tidy up at home.',
+                  SendTo.devices([pc]),
+                ),
+              ]);
+              now = at(9, 39);
+              delivered(
+                backend,
+                await backend.sendFiles([
+                  own(zh ? '已签合同.pdf' : 'Signed-contract.pdf'),
+                ], SendTo.devices([pc])),
+              );
+              now = at(9, 41);
+            });
+            await open(tester, Scope.withDevice(pc));
+          },
+        );
+      });
+
+      // No network anywhere: the Mac next to the phone, over Bluetooth.
+      testWidgets('bluetooth $locale', (tester) async {
+        await shoot(
+          tester,
+          'bluetooth',
+          act: (tester, backend) async {
+            await step(tester, () async {
+              backend.simulatePeerState(pc, PeerConnection.offline);
+              backend.simulatePeerState(mac, PeerConnection.bluetooth);
+              now = at(9, 18);
+              delivered(backend, [
+                await backend.sendText(
+                  zh
+                      ? '23A 座，当地时间 16:40 落地。'
+                      : 'Seat 23A. Landing at 16:40 local time.',
+                  SendTo.devices([mac]),
+                ),
+              ]);
+              now = at(9, 26);
+              backend.simulateIncomingText(
+                mac,
+                zh ? '演讲提纲：\n1. 为什么是现在\n2. 演示\n3. 提问' : 'Outline for the talk:\n1. Why now\n2. Demo\n3. Questions',
+              );
+              backend.simulateReceivedFile(
+                mac,
+                zh ? '演讲笔记.txt' : 'talk-notes.txt',
+                12480,
+              );
+              now = at(9, 37);
+              delivered(
+                backend,
+                await backend.sendFiles([photos[2]], SendTo.devices([mac])),
+              );
+              now = at(9, 41);
+            });
+            await open(tester, Scope.withDevice(mac));
+          },
+        );
+      });
+
+      // The devices and nothing else: no account, no contacts.
+      testWidgets('devices $locale', (tester) async {
+        await shoot(tester, 'devices', tab: 1, act: (tester, backend) async {});
+      });
+
+      testWidgets('add device $locale', (tester) async {
+        await shoot(
+          tester,
+          'add-device',
+          tab: 1,
+          act: (tester, backend) async {
+            await tester.tap(find.text(zh ? '添加设备' : 'Add device').first);
+            await _settle(tester);
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 100)),
+            );
+            await _settle(tester);
+          },
+        );
+      });
+    }
+  });
 }

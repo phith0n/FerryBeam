@@ -3,12 +3,17 @@
   App Store hero image (first screenshot slot). Rendered at 1320x2868 from the repo root:
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless --hide-scrollbars \
     --force-device-scale-factor=1 --allow-file-access-from-files --window-size=1320,2868 \
-    --screenshot=docs/images/screenshot-ios-0.png "file://$PWD/docs/images/src/appstore-hero.html"
+    --screenshot=app/build/store/en/0.png "file://$PWD/docs/images/src/appstore-hero.html"
+  The Simplified Chinese one is the same page with "?lang=zh", saved as app/build/store/zh/0.png.
+  The pictures after it are drawn in appstore-shot.html. None of them is kept in the repository.
 -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <title>FerryBeam hero</title>
+<!-- Chinese text is set in Noto Sans SC (SIL Open Font License), fetched from Google Fonts, so that the
+     pictures come out the same on every computer. -->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700;900&display=block">
 <style>
   @font-face {
     font-family: "Atkinson";
@@ -41,15 +46,18 @@
     box-shadow: 0 0 0 2px rgba(244, 247, 250, 0.08); }
   h1 {
     position: absolute; left: 120px; right: 100px; top: 420px;
-    font-size: 150px; line-height: 1.02; font-weight: 750; letter-spacing: -0.025em;
+    font-size: 128px; line-height: 1.04; font-weight: 750; letter-spacing: -0.025em;
   }
-  h1 em { font-style: normal; color: var(--beam); }
+  h1 em { font-style: normal; color: var(--beam); display: block; }
   .sub {
-    position: absolute; left: 120px; right: 120px; top: 790px;
+    position: absolute; left: 120px; right: 120px; top: 870px;
     font-size: 52px; line-height: 1.35; color: var(--muted); font-weight: 450;
   }
   .art { position: absolute; left: 0; top: 1090px; width: 1320px; height: 1600px; }
   .label { font-family: "Atkinson", system-ui, sans-serif; font-size: 40px; font-weight: 600; }
+  html[lang="zh"] body, html[lang="zh"] .label { font-family: "Atkinson", "Noto Sans SC", sans-serif; }
+  html[lang="zh"] h1 { font-size: 110px; line-height: 1.2; letter-spacing: 0; font-weight: 700; }
+  html[lang="zh"] .sub { top: 760px; }
 </style>
 </head>
 <body>
@@ -59,9 +67,9 @@
   FerryBeam
 </div>
 
-<h1>Straight to your <em>other devices.</em></h1>
+<h1>Wi-Fi, internet or Bluetooth. <em>It picks for you.</em></h1>
 
-<p class="sub">Text, photos and files, device to device.<br>No account. End-to-end encrypted.</p>
+<p class="sub">At home, at work or on the road.<br>No account. End-to-end encrypted.</p>
 
 <svg class="art" viewBox="0 0 1320 1600" xmlns="http://www.w3.org/2000/svg">
   <defs>
@@ -146,6 +154,21 @@
   </g>
 </svg>
 
+<script>
+  if (new URLSearchParams(location.search).get("lang") === "zh") {
+    document.documentElement.lang = "zh";
+    document.querySelector("h1").innerHTML = "Wi-Fi、互联网、蓝牙<em>自动切换，不用你选。</em>";
+    document.querySelector(".sub").innerHTML = "在家、在公司、在路上，都能传。<br>无需注册，端到端加密。";
+    const labels = { "Bluetooth": "蓝牙", "Same Wi-Fi": "同一 Wi-Fi", "Internet": "互联网" };
+    for (const text of document.querySelectorAll(".label text")) text.textContent = labels[text.textContent];
+    // A picture with Chinese text in some other font is not what is wanted: say so instead.
+    document.fonts.ready.then(() => {
+      if (!document.fonts.check('700 40px "Noto Sans SC"', "传")) {
+        document.body.textContent = "Noto Sans SC did not load (no network?)";
+      }
+    });
+  }
+</script>
 
 </body>
 </html>

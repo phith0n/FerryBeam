@@ -177,7 +177,7 @@ Tests that need extra setup are skipped unless enabled:
 |---|---|---|
 | `rust_backend_e2e_test.dart` | `FB_BRIDGE_LIB` = path of a release build of the bridge library (`cd rust && cargo build --release`; `ferrybeam_bridge.dll`, `libferrybeam_bridge.dylib` or `.so` under `rust/target/release/`) | Two real nodes in one process: pairing, pending pairing requests, text both ways, files both ways (one over 100 MB). |
 | `screenshots_test.dart` | `FB_SHOTS=1` | Renders the settings screen sections to PNG with the real fonts, over the fake backend. |
-| `screenshots_ui_test.dart` | `FB_SHOTS=1`, optional `FB_SHOTS_DIR` (default `build/shots`) | Renders the main screens as iOS / macOS would show them, in both languages and themes. |
+| `screenshots_ui_test.dart` | `FB_SHOTS=1`, optional `FB_SHOTS_DIR` (default `build/shots`) | Renders the main screens as iOS / macOS would show them, in both languages and themes. Its `store` group (`--plain-name store`) renders the screens behind the App Store pictures, at an iPhone's full resolution ([app-store-listing.md](app-store-listing.md)). |
 
 Other native tests:
 

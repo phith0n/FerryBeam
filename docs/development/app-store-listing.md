@@ -77,7 +77,7 @@ file transfer,send files,share,clipboard,photos,p2p,bluetooth,wifi,offline,encry
 | Support URL | `https://ferrybeam.com/support/` |
 | Marketing URL | `https://ferrybeam.com/` |
 | Copyright | `2026 Xiao Gong` |
-| Screenshots | The required slot is "iPhone with Dynamic Island (medium display)", 1206×2622; App Store Connect scales them to every other iPhone size. Upload, in order, `docs/images/screenshot-ios-0.png` (the hero image), `-1.png`, `-2.png`, `-3.png` (1320×2868) scaled to that size: `sips -z 2622 1206 <in> --out <out>`. The hero image is drawn in `docs/images/src/appstore-hero.html`; the render command is at the top of that file |
+| Screenshots | Six pictures, each making one point: the connection is picked automatically (the hero); phone, Mac, PC and the web version all send to each other; Bluetooth when there is no network; text as well as files; no account and end-to-end encryption; the web version for a computer where nothing can be installed. They are not kept in the repository: they are rendered when needed into `app/build/store/en/0.png` to `5.png` (1320×2868), and App Store Connect holds the ones in use. The hero image is drawn in `docs/images/src/appstore-hero.html` and the others in `docs/images/src/appstore-shot.html`, which puts a headline, and for some a drawing or the web version's page, over a screen rendered by `app/test/screenshots_ui_test.dart` (its `store` group, with content written for the page); the commands are at the top of each file. Change a headline in the HTML files and the content of a screen in the test. The required slot is "iPhone with Dynamic Island (medium display)", 1206×2622; App Store Connect scales them to every other iPhone size. Scale each picture to that size before uploading: `sips -z 2622 1206 <in> --out <out>`. The pictures name no other phone platform: "phone", "PC" and "web" are as far as they go. Chinese text, in the headlines and in the app's screens, is set in Noto Sans SC (open source; the pages fetch it from Google Fonts and the test reads the font file named by `FB_SHOTS_CJK`), so the pictures come out the same on every computer |
 
 ### App Review information
 
@@ -123,6 +123,7 @@ offered.
 |---|---|
 | Name (30) | `FerryBeam` |
 | Subtitle (30) | `在自己的设备之间互传文字和文件` |
+| Screenshots | The same six pictures in Chinese, made and scaled the same way (`lang=zh`, into `app/build/store/zh/`) |
 
 **Promotional text:**
 
