@@ -63,18 +63,17 @@ Pixel 也跟着把 Mac 从名单里去掉。
    陌生人写的记录永远不被接受。
 4. 成员记录 `writer == subject` 且是"在"的丢掉（不能自己把自己加回来）。
 5. 剩下的，同一 `(subject, writer)` 比 `stamp`，**大的留下**（相同时"已移除"胜）。资料记录同一 `subject` 只比 `stamp`。
-   **本机出组前写的记录**（本机写的、时间戳不晚于出组时刻的）：出组时从本机删掉；之后**只在配对时从对方的名单里收**（对方的组若本来就靠这些记录
-   认人，重新加入时照样认得），从连接和信箱来的一律不收。这样出过组的设备不会被不知情的旧成员拉回旧组，也不会把旧组带进它后来加入的组。
-   （2026-11-24 模拟器先后发现"全丢"和"只丢'在'"都会让重新加入的设备认不出组里的老成员，改为这一条。）
 6. 本机时钟跟进收到的最大 `stamp`。
 
 合并之后：
 
 - 本机的当前状态是"已移除" → 本机**出组**：清空名单，只留自己的资料记录和一条**本机自己签的"我已移除"**（退出时就是退出写的那条；
-  被别人移除时此刻补签一条），把它的时间戳记为"出组时刻"（之后不再清除）；取消所有下载和待发的投递，发 `RemovedFromCircle`。
-- 出过组的设备连上一台它不认识、但对方名单里有关于本机的记录的设备（旧成员，还不知道本机已出组）：回一个只含那条移除记录的 `Hello` 后关闭，
-  这条记录是本机自己写的，旧成员一定认识写的人，收下后就知道本机不在了（2026-11-24 模拟器发现：转交别人签的移除时，
-  旧成员可能不认识那个写的人而丢掉它）。
+  被别人移除时此刻补签一条），取消所有下载和待发的投递，发 `RemovedFromCircle`。清空名单是为了让出过组的设备（例如被移除的丢失手机）
+  之后和别的设备配对时，不会把你的设备组带过去。
+- **本机的当前状态是"已移除"期间，谁都不是成员**（本机是单机）。有设备连上来，回本机的 `Hello`（只有资料和那条"我已移除"）后关闭；
+  对方认得本机，收下就知道本机不在了。
+- 除此之外**没有任何例外**：出组前写的记录、别人转交的、信箱里过期的，都按上面第 1–6 步照常合并。
+  （2026-11-24：此前为出组设备加的几种例外规则，模拟器每次都跑出新的分歧，全部删除，改为接受第 9 节第 5 条。）
   本机的消息和文件全部保留。
 - 名单有变化 → 发 `CircleChanged`，把变化的记录推给所有在线的成员，并投进离线成员的信箱（第 5 节）。
 
@@ -178,6 +177,10 @@ Pixel 也跟着把 Mac 从名单里去掉。
 3. **两台互相移除**：两条移除都算数，两台都出组（以前是"先得知的出局"）。再配对一次即可。
 4. **时钟**：判断先后靠时间戳。轻微误差由"配对前先交换名单、时钟跟进"消掉；时钟超前 24 小时以上的记录不收，
    这样的设备在时钟改正前看不到别人的新记录。
+   两件事在真实时间上相差小于设备之间的时钟差时（例如配对刚断开、出码方几秒内又退出），可能按时间戳排出相反的先后。再操作一次即可。
+5. **出过组的设备可能和旧组重新聚到一起**：出过组的设备在加入别的组之后，如果被一台还不知道它出组的旧设备联系上，
+   或者收到过期的信件，两边的名单会合并，旧组的设备回到同一组。对同一个人的设备这通常正是想要的；
+   被移除的丢失手机要借此回来，需要你的某台设备一直不知道这次移除、并且主动去联系它，属于第 1 条那类罕见情况。
 
 ## 10. 改动范围
 
@@ -238,13 +241,12 @@ impl Roster {
     pub fn new(me: DeviceId, hlc_last: u64) -> Self;
     pub fn members(&self) -> Vec<DeviceId>;          // 成员，不含本机，按 ID 排序
     pub fn verdict(&self, peer: &DeviceId) -> Verdict;
-    pub fn farewell_for(&self, peer_hello: &Hello) -> Option<Hello>;      // 出过组时：对方是不知情的旧成员 → 只含本机自签"我已移除"的 Hello
     pub fn hello(&self) -> Hello;
     pub fn merge(&mut self, hello: &Hello, now_ms: u64) -> Merge;               // 第 3 节
     pub fn set_profile(&mut self, key: &SecretKey, name, platform, relay_url, now_ms: u64) -> Profile;
     pub fn remove(&mut self, key: &SecretKey, subject: &DeviceId, now_ms: u64) -> Option<Record>; // 4.2；非成员 → None
     pub fn leave(&mut self, key: &SecretKey, now_ms: u64) -> Record;           // 4.3：写"我已移除"后 reset
-    pub fn reset(&mut self);                                                    // 出组：只留自己的资料和本机自签的"我已移除"，记下出组时刻
+    pub fn reset(&mut self);                                                    // 出组：只留自己的资料和本机自签的"我已移除"
     // 配对（4.1），三步，出码方第 3 步只推进自己的时钟、不改名单：
     pub fn pair_host_accept(&mut self, key: &SecretKey, joiner: &DeviceId, req: &Hello, now_ms: u64) -> (Hello /*出码方名单*/, Record /*E1*/);
     pub fn pair_joiner_commit(&mut self, key: &SecretKey, host: &DeviceId, accept: &Hello, e1: &Record, now_ms: u64) -> Record /*E2*/;
@@ -255,5 +257,5 @@ impl Roster {
 - 名字可以微调，但改了要同步改本节，并告知另一方。
 - `SecretKey` / `DeviceId` 用现有的类型（`iroh::SecretKey`、`types::DeviceId`）。时钟用现有的 `hlc::Hlc`，墙上时间只从参数 `now_ms` 来，模拟器可以给每台设备不同的时钟偏差。
 - 持久化：`store.rs` 负责把 `Roster` 的记录和资料存进 `roster` / `profiles` 表、启动时读回；模块本身不碰数据库。
-- 出组前本机写的记录只在 `pair_host_commit` / `pair_joiner_commit` 合并对方名单时收；`merge`（连接、信箱）不收。
-- 会话（第 5 节）的判断 = `merge(对方的 Hello)` 后看 `verdict(对方)`；`sync.rs` 只按结果发 `Hello` 或关闭。
+- 会话（第 5 节）的判断 = `merge(对方的 Hello)` 后看 `verdict(对方)`；`sync.rs` 只按结果发 `Hello` 或关闭。本机出组中时 `verdict` 对谁都不是 `Member`，
+  但照样回自己的 `Hello` 再关闭。
