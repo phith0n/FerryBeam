@@ -1030,8 +1030,22 @@ async fn main() -> ferrybeam_core::Result<()> {
 
 ## 15. 状态
 
-更新时间：双方换了中转后找不到彼此（第十次会话）。以下各小节按时间倒序，较早的小节里的测试数量和规则描述是当时的；
+更新时间：收到的文件存应用内部（第十一次会话）。以下各小节按时间倒序，较早的小节里的测试数量和规则描述是当时的；
 **成员模型以第 13 节为准，第六、第七次会话小节里描述的机制（担保、散落准入、尾部、`not_synced`）已被取代。**
+
+**收到的文件存应用内部（第十一次会话）——线上格式不变；数据库布局 4 → 5（自动升级）；公开接口有变化（第 16 节）**
+
+- 收到的文件、`.fbpart`、手机交给核心库保管的待发送文件都在 `<data_dir>/files/`，数据库按相对数据目录的位置记录。设计见 `docs/design.md` 第 14 节。
+- 公开接口：删除 `Settings.download_dir`、`NodeConfig::default_download_dir`；新增 `send_files_moving`、`export`、`mark_exported`、`delete_stored`、
+  `cleanup`、`storage_usage`，类型 `CleanupRule` / `CleanupReport` / `StorageUsage`，`FileItem` 三个字段，事件 `storage_warning`（**穷尽匹配 `Event` 的调用方要加分支**），
+  `Tuning` 三项。行为变化：`send_files` 拒绝数据目录内 `files/` 以外的路径；删除条目时删除内部副本。
+- 测试：新增 `tests/storage.rs` 4 个（数据目录整体搬家后完成文件 / `.fbpart` / 待发送文件仍可用且续传只补缺的字节；导出不覆盖、清理规则、"从 FerryBeam 删除"、
+  删除条目连带删除；手机交接、正在传输与还有成员没取走时的保护、转发共享文件；孤儿清理、提醒只发一次），单元测试 2 个（路径编码含恶意相对路径、4→5 升级）。
+  集成测试的源文件改放数据目录之外（数据目录内的文件不能再发送）。
+- 结果（macOS）：四个 crate 全量跑 3 次，第 3 次 327 个全部通过；前两次各有一个 `policy_security` 的计时断言失败（`settings_persist_and_switching_to_offline_rebinds`、
+  `sender_enforces_both_policies_when_the_path_views_differ`），单独跑该文件 6 次全过；改动前的代码（同一台机器，全量 3 次）也出现过一次
+  `settings_persist_and_switching_to_offline_rebinds` 失败，判断是原有的负载相关偶发失败，原因没查。clippy 0、fmt 通过；命令行端冒烟 9/9；桥接层 `cargo test` / clippy 通过。
+- 未验证：真机（iPhone / Mac）；Windows 上删除被占用文件后靠孤儿清理的路径；跨卷移交（`send_files_moving` 的复制回退）没有自动化测试。
 
 **双方换了中转后找不到彼此（第十次会话）——线上格式、数据库布局、公开接口都不变**
 
