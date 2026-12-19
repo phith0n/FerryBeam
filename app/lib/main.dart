@@ -18,6 +18,7 @@ import 'launch_options.dart';
 import 'platform/app_log.dart';
 import 'platform/ble_bridge.dart';
 import 'platform/ios_push.dart';
+import 'platform/notification_permission.dart';
 import 'platform/real_platform_services.dart';
 import 'src/rust/api/node.dart' show defaultDirs, writeLog;
 import 'src/rust/frb_generated.dart';
@@ -147,16 +148,19 @@ Future<void> main(List<String> args) async {
   }
 
   if (Platform.isAndroid) {
-    await platform.requestNotificationPermission();
     await platform.setMulticastLock(true);
+    // Asks for notification permission once another device is paired,
+    // never on a fresh install's first launch.
+    NotificationPermission(controller, platform).start();
   }
   if (Platform.isIOS && backend is RustBackend) {
-    // Asks for notification permission once another device is paired
-    // (docs/development/app.md, "iOS background time, push and the
-    // notification service extension").
+    // Asks for notification permission the same way (docs/development/
+    // app.md, "iOS background time, push and the notification service
+    // extension").
     unawaited(IosPush(controller, backend, platform).start());
   }
-  // After the notification question, never at the same time.
+  // Both permission questions go through AppController.systemDialog, so
+  // they never show at the same time, whichever comes first.
   await controller.enableBluetooth();
 }
 

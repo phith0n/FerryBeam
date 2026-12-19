@@ -60,7 +60,7 @@ only; `X` stays 1 unless the product changes fundamentally.
 ## Automated release
 
 The GitHub Actions workflow `.github/workflows/release.yml` builds release packages and publishes them: Android
-(the direct-download APK), iPhone (uploaded to App Store Connect), Mac (a notarized disk image), Windows (an
+(the direct-download APK, plus the App Bundle for Google Play), iPhone (uploaded to App Store Connect), Mac (a notarized disk image), Windows (an
 installer), the CLI and the web version.
 
 It runs only by hand: Actions > Release > Run workflow, or
@@ -86,7 +86,7 @@ does not hold back the others; the run still ends in failure and names it. Publi
 
 | Platform | Built on | Published as |
 |---|---|---|
-| Android | Ubuntu | `FerryBeam-X.Y.Z.apk` on the download site |
+| Android | Ubuntu | `FerryBeam-X.Y.Z.apk` on the download site. The App Bundle `FerryBeam-X.Y.Z.aab` is the workflow artifact `android-play`, uploaded to Play Console by hand ([Google Play](#google-play)) |
 | iPhone | macOS | Uploaded to App Store Connect with the run number as build number; it appears in TestFlight, and a Linux job answers its export-compliance question once it is processed. Submitting it for review stays manual ([iOS](#ios)) |
 | Mac | macOS | `FerryBeam-X.Y.Z.dmg` on the download site: one app for Apple silicon and Intel, signed with Developer ID and notarized ([macOS](#macos)) |
 | Windows | Windows (x64), on a Dev Drive | `FerryBeam-X.Y.Z-Setup.exe` and `FerryBeam-X.Y.Z-portable.zip` on the download site ([Windows](#windows)) |
@@ -100,7 +100,10 @@ Checks before anything is published:
   release key (its SHA-256 digest is `ANDROID_CERT_SHA256` in the workflow). A build without the signing secrets
   is signed with a throwaway debug key, which is fine for a trial run and never published. The APK contains
   64-bit and 32-bit ARM code (`--target-platform android-arm,android-arm64`), which covers phones; x86
-  (emulators, some Chromebooks) is left out to keep the download smaller.
+  (emulators, some Chromebooks) is left out to keep the download smaller. The App Bundle is built from the same
+  configuration with the same flags and gets the same hook and certificate checks; its package name and
+  versions are not read back (the bundle's manifest is in a format `aapt2` cannot dump) and follow from the APK
+  check.
 - **iPhone:** bundle identifier `app.ferrybeam`, version and build number, both extensions present, no
   test-hook strings in `App.framework`; then the signed package: the app and both extensions signed for
   distribution by the FerryBeam team with the release App Group, and push set to production. A build without the
@@ -221,10 +224,11 @@ flutter build apk --release                # direct install: build/app/outputs/f
 
 ### Google Play
 
-With Play App Signing, Google holds the app signing key and the FerryBeam key above is registered as the
-upload key. Upload the AAB to a testing track first, then promote it to production. The store listing and
-the Data safety form must reflect that content is end-to-end encrypted and that the official server stores
-only encrypted text for a limited time.
+The FerryBeam key above is both Play's app signing key (handed to Play App Signing once, at the first upload)
+and the upload key, so builds installed from Play and the APK from the download site carry the same
+certificate and update each other. Upload the App Bundle from the workflow artifact `android-play` to a
+testing track first, then promote the same release to production. Account setup, the signing step, the store
+listing and every Play Console declaration are in [google-play-listing.md](google-play-listing.md).
 
 ### Push (FCM)
 

@@ -288,6 +288,21 @@ class AppController extends ChangeNotifier {
     if (_bluetoothOn) unawaited(_checkBluetooth(ask: others.isNotEmpty));
   }
 
+  // ------------------------------------------------- system permission dialogs
+
+  Future<void> _dialogs = Future.value();
+
+  /// Shows one system permission dialog at a time: Android cancels a
+  /// permission request made while another one is on screen. [show] starts
+  /// once every dialog asked for before it has been answered; its result
+  /// (or error) is returned. The Bluetooth and the notification questions
+  /// both go through here.
+  Future<T> systemDialog<T>(Future<T> Function() show) {
+    final result = _dialogs.then((_) => show());
+    _dialogs = result.then<void>((_) {}, onError: (Object _) {});
+    return result;
+  }
+
   // -------------------------------------------------------------- bluetooth
 
   bool _bluetoothOn = false;
@@ -299,8 +314,9 @@ class AppController extends ChangeNotifier {
   /// nearby can pair and talk without any network.
   bool get bluetoothAttached => ble?.attached ?? false;
 
-  /// Starts using Bluetooth. `main` calls it once, after its own start-up
-  /// permission questions, so two system dialogs never compete.
+  /// Starts using Bluetooth. `main` calls it once the node runs. The
+  /// permission dialog goes through [systemDialog], so it never competes
+  /// with the notification question.
   ///
   /// Where no permission is needed (or it was granted before) the native
   /// side is attached right away and the core decides when to switch it on.
@@ -333,7 +349,7 @@ class AppController extends ChangeNotifier {
       var permission = await bridge.permission();
       if (permission == BlePermission.needed && ask && !_bluetoothAsked()) {
         _markBluetoothAsked();
-        permission = await bridge.requestPermission();
+        permission = await systemDialog(bridge.requestPermission);
       }
       if (permission == BlePermission.granted && ready && !_disposed) {
         bridge.attach();

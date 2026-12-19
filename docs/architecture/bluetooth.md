@@ -373,7 +373,8 @@ platform.
 
 **Permission** (Android, iOS and macOS show a system dialog; Windows has none). Following the rule of no
 questions on first launch, `AppController` (the "bluetooth" section) does not ask at startup. `main` calls
-`enableBluetooth()` after the notification question, so two system dialogs never appear together. If the native
+`enableBluetooth()` once the node runs; the permission request goes through `AppController.systemDialog`, which
+shows one system dialog at a time, so it never appears together with the notification question. If the native
 `permission` is already `granted`, the bridge attaches at once and the core decides when to start. If it is
 `needed`, `requestPermission` is called once, the first time the user opens "Add a device" or once the circle has
 another device (checked at startup and whenever the circle changes). That it was asked is recorded in

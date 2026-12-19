@@ -6,6 +6,7 @@ import 'package:flutter/services.dart' show PlatformException;
 import '../backend/backend.dart';
 import '../state/app_controller.dart';
 import 'app_log.dart';
+import 'notification_permission.dart';
 import 'platform_services.dart';
 
 /// iPhone push (docs/development/app.md, "iOS background time, push and the
@@ -15,19 +16,24 @@ import 'platform_services.dart';
 /// pushed envelope while FerryBeam is not running.
 ///
 /// Pushes only wake and announce; the messages themselves still arrive
-/// through the normal sync when FerryBeam runs again.
+/// through the normal sync when FerryBeam runs again. Notification
+/// permission is asked by [NotificationPermission] as soon as there is
+/// another device, so pushes can be shown before the first local
+/// notification is due.
 class IosPush {
-  IosPush(this._controller, this._backend, this._platform);
+  IosPush(this._controller, this._backend, this._platform)
+    : _permission = NotificationPermission(_controller, _platform);
 
   final AppController _controller;
   final FerryBeamBackend _backend;
   final PlatformServices _platform;
+  final NotificationPermission _permission;
 
   String? _sent;
-  bool _askedNotifications = false;
 
   /// Call once the node runs.
   Future<void> start() async {
+    _permission.start();
     _controller.addListener(_syncKeys);
     _syncKeys();
     final token = await _platform.apnsToken();
@@ -56,27 +62,6 @@ class IosPush {
     final names = {
       for (final m in _controller.others) m.device.id: m.device.name,
     };
-    // Notification permission is asked as soon as there is another device
-    // (right after the first pairing, or at launch if already paired), so
-    // pushes can be shown before the first local notification is due.
-    if (names.isNotEmpty && !_askedNotifications) {
-      _askedNotifications = true;
-      unawaited(
-        _platform
-            .requestNotificationPermission()
-            .then((allowed) {
-              AppLog.info(
-                'notification permission: ${allowed ? 'allowed' : 'refused'}',
-              );
-              return allowed;
-            })
-            .catchError((Object e) {
-              AppLog.warn('notification permission not asked: ${_why(e)}');
-              _askedNotifications = false;
-              return false;
-            }),
-      );
-    }
     final state = jsonEncode([self.id, names]);
     if (state == _sent) return;
     _sent = state;

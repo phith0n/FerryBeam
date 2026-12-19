@@ -41,6 +41,7 @@ app/
       real_platform_services.dart  implementation over method channels and plugins
       ble_bridge.dart          Bluetooth channel <-> core (docs/architecture/bluetooth.md)
       ios_push.dart            APNs token and notification-extension keys (iOS)
+      notification_permission.dart  asks for notification permission once another device is paired
       app_log.dart             Dart side of the persistent log
       clipboard_image.dart     image encoding for the clipboard
       relay_probe.dart         "Test connection" for a custom relay
@@ -295,9 +296,17 @@ conversation, or a device ID this device knows).
 | Platform | How | Permission |
 |---|---|---|
 | Windows | Tray balloon (shown as a toast on Windows 10/11); `NIN_BALLOONUSERCLICK` reports the tap | none |
-| Android | Posted from Kotlin on channels `transfers` (foreground service, low importance), `arrivals`, `actions`; taps come back through an explicit, immutable `PendingIntent` carrying a random token from app-private storage, so forged launches are ignored | requested at startup (Android 13+) |
+| Android | Posted from Kotlin on channels `transfers` (foreground service, low importance), `arrivals`, `actions`; taps come back through an explicit, immutable `PendingIntent` carrying a random token from app-private storage, so forged launches are ignored | Android 13+: requested once another device is in the circle (`notification_permission.dart`) |
 | macOS | `UNUserNotificationCenter`; taps through the delegate | requested the first time a notification is to be shown |
-| iOS | Local notifications with a hidden-preview placeholder ("New item"), so lock screens with previews off never show file names or text | requested once another device is in the circle (`ios_push.dart`) |
+| iOS | Local notifications with a hidden-preview placeholder ("New item"), so lock screens with previews off never show file names or text | requested once another device is in the circle (`notification_permission.dart`, started by `ios_push.dart`) |
+
+On Android and iOS the question comes right after the first pairing, or at launch when the device is already
+paired; a device on its own is never asked, so a fresh install sees no dialog on launch. It is asked at most once
+per run (again on the next change after a platform error). Android cancels a permission request made while another
+permission dialog is on screen, so the notification and Bluetooth questions both go through
+`AppController.systemDialog`, which shows one at a time in the order they were asked: at launch when already
+paired, notifications first, then Bluetooth; a pairing that completes while the add-device page's Bluetooth dialog
+is open asks for notifications after it is answered.
 
 A tap that launches the app is stored natively and read with `takeNotificationTap` once Dart is ready.
 

@@ -1,0 +1,276 @@
+# Google Play listing
+
+The setup, text and answers entered in Play Console for the Android app. Keep this file in step with Play
+Console: change it here first, then paste. Field limits are Play Console's; the numbers in brackets are the
+current lengths. Building and signing the App Bundle is in [releasing.md](releasing.md#android).
+
+Metadata rules that apply to every field:
+
+- No rankings, prices, awards or calls to action ("best", "#1", "free", "download now") in the name, icon or
+  short description (Play metadata policy).
+- Don't use other companies' trademarks (such as AirDrop or Nearby Share) in the name or short description.
+- Same wording rules as the website: no weaknesses or limits listed, technology explained in plain words.
+
+## Developer account
+
+FerryBeam is published from a personal developer account. Google shows the account's legal name, its country
+and the developer email on the store page, and the full address once an app is monetized; moving to an
+organization account later is done with a Play app transfer, which keeps users, ratings and the signing key.
+
+Personal accounts created after 13 November 2023 publish to production only after a closed test with at
+least 12 testers opted in for the preceding 14 days without interruption ([Testing](#closed-test)).
+
+## Creating the app
+
+| Field | Value |
+|---|---|
+| App name | `FerryBeam` |
+| Default language | English (United States) – en-US |
+| App or game | App |
+| Free or paid | Free (cannot be changed to paid later) |
+| Package name | `app.ferrybeam`, fixed by the first upload |
+
+### App signing
+
+Chosen once, at the first upload, and not changeable afterwards: the FerryBeam release key becomes Play's
+**app signing key** and stays the **upload key**. Builds from Play and the APK from the download site then
+carry the same certificate, so a phone can move between the two without uninstalling (uninstalling deletes
+FerryBeam's data and the phone must be paired again). The release workflow already signs the App Bundle with
+this key, so no other key or secret is needed.
+
+1. Play Console → the app → Test and release → App integrity → App signing → **Use a different app signing
+   key** → **Export and upload a key from Java keystore**.
+2. Play Console shows a download link for its PEPK tool, an encryption key and the exact command to run. Run
+   it on the machine that holds the keystore (`.jks`), with the keystore path and alias from
+   `key.properties`. It writes an encrypted zip.
+3. Upload the zip, then trash it (it is the private key, encrypted for Google).
+4. Check App integrity → App signing: the **SHA-256** of both the app signing key certificate and the upload
+   key certificate must equal `ANDROID_CERT_SHA256` in `.github/workflows/release.yml`.
+
+Google recommends a separate upload key. It adds nothing here: the same key already signs the APK on the
+download site in the same workflow. Play can register a different upload key later (upload key reset) without
+affecting users.
+
+## Store listing
+
+### English (United States) — default
+
+| Field | Value |
+|---|---|
+| App name (30) | `FerryBeam` [9] |
+| Short description (80) | `Send text, photos and files between your own devices. Encrypted, no account.` [76] |
+| App icon | 512×512 PNG, from the app icon source |
+| Feature graphic | 1024×500 PNG or JPEG, no text that repeats the name |
+| Phone screenshots | 2–8, 9:16, at least 1080 px on the short side |
+| Tablet screenshots | Optional; without them Play shows the phone screenshots on tablets |
+| Video | None |
+
+**Full description** (4,000):
+
+```
+FerryBeam sends text, photos and files between your own devices: your Android phone, your iPhone, your Mac, your Windows PC and more. Pair them once with a code, and everything you send arrives on your other devices, end-to-end encrypted.
+
+PEER-TO-PEER, WHEREVER YOUR DEVICES ARE
+Your files don't go up to a cloud and back down. FerryBeam connects your devices to each other and picks the best path by itself:
+• On the same Wi-Fi, devices connect straight to each other at full speed, with no internet needed.
+• On different networks, FerryBeam opens a direct path between the two devices across the internet.
+• When a network won't allow a direct path, an encrypted relay passes the data along, and FerryBeam moves back to a direct path as soon as one opens.
+• With no network at all, two devices close together connect over Bluetooth.
+
+ONE CONVERSATION WITH ALL YOUR DEVICES
+• Send to one device or to all of them at once.
+• Every item shows whether it's waiting, sent or delivered on each device.
+• Text sent to a device that's switched off arrives as soon as it's back.
+• Share from your gallery, your files and other apps with the share menu.
+• Delete an item, and its file, from every device that received it in one step.
+
+NOTHING TO SET UP
+• No account, no email, no password.
+• Add a device by scanning its code, or by pasting its pairing code.
+• Every setting already has the best choice.
+• Transfers keep going in the background, and ones interrupted by a network change resume where they left off.
+• Received files wait in FerryBeam until you save them to your phone, and old ones are easy to clear.
+
+ONLY YOUR DEVICES CAN READ WHAT YOU SEND
+• Everything is end-to-end encrypted between your devices, whichever way it travels.
+• Files go from one device to another and are never stored on our servers.
+• A code from one of your own devices is the only way in.
+• Lost a device? Remove it from your other devices and it receives nothing new.
+
+Install FerryBeam on two or more of your devices to get started. It's built natively for Android, iPhone, Mac and Windows, and also runs in a web browser. Get it for your other devices at ferrybeam.com.
+```
+
+### Chinese (Simplified) – zh-CN
+
+The app itself ships in English and Simplified Chinese. This translation is shown to users whose device
+language is Simplified Chinese (for example in Singapore and Malaysia).
+
+| Field | Value |
+|---|---|
+| App name (30) | `FerryBeam` |
+| Short description (80) | `在自己的设备之间互传文字、照片和文件，端到端加密，无需注册。` [30] |
+
+**Full description:**
+
+```
+FerryBeam 在你自己的设备之间互传文字、照片和文件：Android 手机、iPhone、Mac、Windows 电脑等。用一个码配对一次，之后发送的内容都会到达你的其他设备，全程端到端加密。
+
+点对点，无论设备在哪里
+文件不会先上传到云端再下载。FerryBeam 让你的设备彼此直连，并自动选择最佳路径：
+• 在同一 Wi-Fi 下，设备之间全速直连，不需要互联网。
+• 在不同网络下，FerryBeam 跨越互联网在两台设备之间打通直连路径。
+• 网络不允许直连时，由加密中转代为传递数据；一旦能直连，FerryBeam 会自动切回直连。
+• 完全没有网络时，相距较近的两台设备通过蓝牙连接。
+
+所有设备，一个对话
+• 发给某一台设备，或一次发给所有设备。
+• 每条内容都显示它在每台设备上是等待中、已发送还是已送达。
+• 发给已关机设备的文字，会在它开机后送达。
+• 在相册、文件和其他应用中通过分享菜单直接发送。
+• 一步就能把某条内容及其文件从所有收到它的设备上删除。
+
+无需设置
+• 无需账号、邮箱或密码。
+• 扫描另一台设备的二维码，或粘贴它的配对码，即可添加设备。
+• 每项设置都已是最佳选择。
+• 传输在后台继续进行；因网络变化而中断的传输会从中断处继续。
+• 收到的文件先保存在 FerryBeam 中，你可以存到手机里，旧文件也很容易清理。
+
+只有你的设备能读取你发送的内容
+• 无论走哪条路径，内容都在你的设备之间端到端加密。
+• 文件从一台设备直达另一台，从不存储在我们的服务器上。
+• 只有用你自己设备上的码才能加入。
+• 设备丢了？在其他设备上移除它，它就不会再收到任何新内容。
+
+在两台或更多设备上安装 FerryBeam 即可开始使用。FerryBeam 为 Android、iPhone、Mac 和 Windows 原生打造，也可以在网页浏览器中使用。其他设备的版本请到 ferrybeam.com 下载。
+```
+
+### Store settings
+
+| Field | Value |
+|---|---|
+| App category | Productivity |
+| Tags | File transfer, Productivity (pick the closest ones Play offers) |
+| Email | `support@ferrybeam.com` |
+| Website | `https://ferrybeam.com/` |
+| Phone | Empty |
+
+## App content
+
+Monitor and improve → App content (Policy and programs → App content).
+
+| Declaration | Answer |
+|---|---|
+| Privacy policy | `https://ferrybeam.com/privacy/` |
+| Ads | No, the app does not contain ads |
+| App access | All functionality is available without any access restrictions (there is no sign-in; a second device is needed, as the description says) |
+| Content rating | See [Content rating](#content-rating) |
+| Target audience | 13–15, 16–17, 18 and over; not designed to appeal to children |
+| News app | No |
+| Data safety | See [Data safety](#data-safety) |
+| Government app | No |
+| Financial features | My app doesn't provide any financial features |
+| Health | My app does not have any health features |
+| Advertising ID | No. The merged manifest has no `com.google.android.gms.permission.AD_ID` |
+| Foreground service permissions | See [Foreground service](#foreground-service) |
+
+### Content rating
+
+IARC questionnaire, category **All other app types** (utility and productivity). Answer **No** to every
+question. In particular:
+
+- Users interacting or exchanging content: **No.** Users send only to their own paired devices, never to
+  other people.
+- Shares the user's current physical location with other users: **No.**
+- Digital purchases: **No.**
+- Unrestricted internet or web browser: **No.**
+
+Expected result: Everyone / PEGI 3 / USK 0 and the equivalent in other regions.
+
+### Data safety
+
+The answers follow from the privacy policy and the [server API](../reference/server-api.md). Under Play's
+rules, data that is end-to-end encrypted so that only the sender and recipient can read it is not
+"collected", so messages, photos and files are not declared. Data sent off the device by an SDK is collected
+by the app, so Google ML Kit's diagnostics are declared.
+
+| Question | Answer |
+|---|---|
+| Does your app collect or share any of the required user data types? | Yes |
+| Is all of the user data collected by your app encrypted in transit? | Yes (QUIC/TLS to our servers; HTTPS for ML Kit) |
+| Account creation | My app does not allow users to create an account |
+| Do you provide a way for users to request that their data is deleted? | Yes (by email to support; a device's registration is also deleted after 180 days without use) |
+
+Data types (everything else: not collected):
+
+| Data type | Collected | Shared | Ephemeral | Required or optional | Purposes | Source |
+|---|---|---|---|---|---|---|
+| Device or other IDs | Yes | No | No | Required | App functionality; Analytics | The device's public key registered with our server to deliver text; ML Kit's per-installation identifier |
+| App info and performance → Diagnostics | Yes | No | No | Required | Analytics | ML Kit performance figures and error codes when the QR scanner is used |
+
+Not declared, and why:
+
+- Messages, photos and videos, files: end-to-end encrypted between the user's own devices.
+- IP addresses: used to connect devices and kept in server logs for up to 30 days; no location is inferred
+  from them.
+- Device names: carried inside end-to-end encrypted data only.
+- Push token: the Android app registers none.
+
+### Foreground service
+
+`TransferService` uses the type `dataSync` (`FOREGROUND_SERVICE_DATA_SYNC`).
+
+| Field | Value |
+|---|---|
+| Use case | Network transfer: Upload or download |
+| Description | When the user sends a file to, or receives a file from, another of their own devices, FerryBeam keeps the transfer running while the user switches to another app or turns the screen off, and shows its progress in a notification. The service stops when no transfer is left. |
+| Impact if deferred or interrupted | The transfer pauses; the file the user is waiting for on their other device does not arrive until FerryBeam runs again, when it resumes where it stopped. |
+| Video | Link to an unlisted YouTube video (script below) |
+
+Video script (about 40 seconds, screen recording on the phone, a computer with FerryBeam next to it):
+
+1. Open FerryBeam on the phone; the computer is already paired and shown in the conversation.
+2. Tap **+**, choose a large video file (a few hundred MB), and send it to the computer.
+3. While the progress bar moves, swipe home and open another app.
+4. Pull down the notification shade: FerryBeam's notification shows the transfer progress.
+5. Show the computer receiving the file, then the notification disappearing when the transfer completes.
+
+## Closed test
+
+Test and release → Testing → Closed testing.
+
+- Track: a closed track ("Alpha"), countries: **all**.
+- Testers: an email list of at least 15 Google accounts (12 required; the extra ones keep the count above 12
+  if someone leaves, which would restart the 14 days). Include a few real users who give feedback.
+- Share the opt-in link with the testers, plus these instructions:
+
+```
+Thanks for testing FerryBeam. It sends text, photos and files between your own devices.
+
+1. Open the opt-in link, choose "Become a tester", then install FerryBeam from Google Play.
+2. On a computer (or a second phone), open https://web.ferrybeam.com in a browser. It works as a second device.
+3. In the browser, choose "Add device"; on the phone, choose "Add device" → "Scan code" and scan the code shown in the browser.
+4. Send a few messages, a photo and a file both ways. Please do this on several different days during the test.
+5. Stay opted in for at least 14 days. Tell us anything that was confusing or didn't work.
+```
+
+After 14 days: Dashboard → **Apply for production**. The form asks about the closed test (how testers were
+recruited, how they used the app, the feedback received), the app (its purpose and audience) and production
+readiness (what changed in response to feedback). Answer from what actually happened in the test.
+
+## Releases
+
+For each Android release the release workflow uploads the artifact `android-play`
+(`FerryBeam-X.Y.Z.aab`) next to the download site's APK ([releasing.md](releasing.md#automated-release)).
+Download it from the workflow run and create a release on a track:
+
+- Testing first (internal or closed), then promote the same release to production.
+- Release name: the version, `X.Y.Z`.
+- Release notes (500 per language): the version's entry in `CHANGELOG.md`, shortened, in en-US and zh-CN.
+
+## Pricing and availability
+
+- Price: Free.
+- Countries and regions: all that Play offers. Google Play is not available in China mainland.
+- Devices: phones and tablets. Chromebooks receive the ARM build only if they support ARM apps; the bundle
+  has no x86 code.

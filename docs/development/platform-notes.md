@@ -92,7 +92,7 @@ Manifest (`android/app/src/main/AndroidManifest.xml`):
 | `INTERNET` | networking (Flutter adds it only to the debug manifest) |
 | `ACCESS_NETWORK_STATE` | iroh reads the active network's DNS servers |
 | `ACCESS_WIFI_STATE`, `CHANGE_WIFI_MULTICAST_STATE` | Wi-Fi multicast lock for mDNS |
-| `POST_NOTIFICATIONS` | arrivals and transfer progress (requested at startup on Android 13+) |
+| `POST_NOTIFICATIONS` | arrivals and transfer progress (requested on Android 13+ once another device is paired; see [app.md](app.md#notifications)) |
 | `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC` | `TransferService` (type `dataSync`, not exported) |
 | `CAMERA` (feature optional) | scanning pairing QR codes |
 | `BLUETOOTH_SCAN` (`neverForLocation`), `BLUETOOTH_ADVERTISE`, `BLUETOOTH_CONNECT`, feature `bluetooth_le` optional | Bluetooth links; no location permission is ever requested |

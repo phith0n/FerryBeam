@@ -54,6 +54,7 @@ Building, testing and shipping.
 | [testing.md](development/testing.md) | Unit and integration tests, smoke tests, web checks, end-to-end scripts, manual checklists |
 | [releasing.md](development/releasing.md) | Versioning, signing, and publishing to each store |
 | [app-store-listing.md](development/app-store-listing.md) | App Store Connect text, answers and screenshots, including the hero image |
+| [google-play-listing.md](development/google-play-listing.md) | Play Console setup and app signing, store listing, Data safety and other declarations, the closed test |
 
 ## Operations
 

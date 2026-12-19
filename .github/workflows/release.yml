@@ -7,7 +7,8 @@
 # `publish` the run only builds, and the packages stay available as workflow artifacts.
 #
 # Every platform builds in its own job; the `publish` job then publishes whatever built:
-#   Android  APK on the download site
+#   Android  APK on the download site; App Bundle (AAB) for Google Play as the workflow
+#            artifact `android-play`, uploaded to Play Console by hand
 #   iPhone   uploaded to App Store Connect (submitting it for review stays manual)
 #   Mac      signed and notarized disk image on the download site
 #   Windows  installer and portable zip on the download site
@@ -134,6 +135,10 @@ jobs:
     timeout-minutes: 90
     outputs:
       signed: ${{ steps.check.outputs.signed }}
+    env:
+      # Strings only test-hook code contains; none may be in a release libapp.so
+      # (docs/development/releasing.md, "No test hooks in release builds").
+      HOOK_STRINGS: FB_TEST auto-accept send-generated ticket-out test-log TestHooks FakeBackend
     steps:
       # The runner image has tens of GB of tools this build never uses; the Rust and
       # Gradle builds need the room. Keep the Android SDK, which the build uses.
@@ -200,10 +205,21 @@ jobs:
           # version: X.Y.Z -> X*1000000 + Y*1000 + Z.
           IFS=. read -r x y z <<<"$VERSION"
           code=$((10#$x * 1000000 + 10#$y * 1000 + 10#$z))
+          echo "VERSION_CODE=$code" >> "$GITHUB_ENV"
           flutter pub get
           # Phones only: 64-bit and 32-bit ARM. Plain release build, never FB_TEST_HOOKS.
           flutter build apk --release --target-platform android-arm,android-arm64 \
             --build-name "$VERSION" --build-number "$code"
+
+      # The same app for Google Play, signed with the same release key (Play keeps it as the
+      # app signing key), with the same version, ABIs and flags as the APK. Gradle reuses the
+      # Rust and Dart output of the APK build.
+      - name: Build App Bundle
+        working-directory: app
+        run: |
+          set -euo pipefail
+          flutter build appbundle --release --target-platform android-arm,android-arm64 \
+            --build-name "$VERSION" --build-number "$VERSION_CODE"
 
       - name: Remove signing key
         if: always()
@@ -224,7 +240,7 @@ jobs:
           # No test hooks (docs/development/releasing.md, "No test hooks in release builds").
           for abi in arm64-v8a armeabi-v7a; do
             unzip -p "$apk" "lib/$abi/libapp.so" > "$RUNNER_TEMP/libapp.so"
-            for s in FB_TEST auto-accept send-generated ticket-out test-log TestHooks FakeBackend; do
+            for s in $HOOK_STRINGS; do
               if grep -aqF -- "$s" "$RUNNER_TEMP/libapp.so"; then echo "::error::hook string '$s' in lib/$abi/libapp.so"; exit 1; fi
             done
           done
@@ -244,10 +260,53 @@ jobs:
           (cd dist && sha256sum "$name" > "$name.sha256")
           echo "Android: $name, $(du -h "dist/$name" | cut -f1), release key: $signed" >> "$GITHUB_STEP_SUMMARY"
 
+      # Package name and versions are not checked here: aapt2 cannot read a bundle's
+      # (protobuf) manifest, and both come from the same Gradle config and the same flags
+      # as the APK, which Check APK verified.
+      - name: Check App Bundle
+        run: |
+          set -euo pipefail
+          aab=app/build/app/outputs/bundle/release/app-release.aab
+
+          for abi in arm64-v8a armeabi-v7a; do
+            unzip -p "$aab" "base/lib/$abi/libapp.so" > "$RUNNER_TEMP/libapp.so"
+            for s in $HOOK_STRINGS; do
+              if grep -aqF -- "$s" "$RUNNER_TEMP/libapp.so"; then echo "::error::hook string '$s' in base/lib/$abi/libapp.so of the App Bundle"; exit 1; fi
+            done
+          done
+          unzip -p "$aab" 'base/dex/classes*.dex' > "$RUNNER_TEMP/classes.dex"
+          grep -aqF 'ignoring launch options' "$RUNNER_TEMP/classes.dex" || { echo "::error::Kotlin side of the App Bundle built with test hooks"; exit 1; }
+
+          # A bundle is jar-signed; keytool (JDK) reads its signer. Certificates are public.
+          keytool -printcert -jarfile "$aab" > "$RUNNER_TEMP/aab-certs.txt" 2>&1 || true
+          cat "$RUNNER_TEMP/aab-certs.txt"
+          cert="$(grep -m1 'SHA256:' "$RUNNER_TEMP/aab-certs.txt" | sed -E 's/.*SHA256: *//' | tr -d ':[:space:]' | tr 'A-F' 'a-f' || true)"
+          if [ "$cert" = "$ANDROID_CERT_SHA256" ]; then
+            signed=true
+            usable="upload to Play Console by hand"
+          else
+            signed=false
+            usable="NOT usable on Google Play"
+            echo "::warning::App Bundle is not signed with the FerryBeam release key ($cert)"
+          fi
+
+          mkdir -p dist-play
+          name="FerryBeam-$VERSION.aab"
+          cp "$aab" "dist-play/$name"
+          (cd dist-play && sha256sum "$name" > "$name.sha256")
+          echo "Google Play: $name (artifact android-play), $(du -h "dist-play/$name" | cut -f1), release key: $signed, $usable" >> "$GITHUB_STEP_SUMMARY"
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android
           path: dist/
+          retention-days: 30
+
+      # Not published by this workflow: downloaded by hand from the run and uploaded to Play.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-play
+          path: dist-play/
           retention-days: 30
 
   ios:

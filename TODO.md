@@ -41,7 +41,10 @@ Store and distribution:
 
 - [ ] App Store: export compliance (`ITSAppUsesNonExemptEncryption`), privacy questionnaire, privacy policy and support URLs, review notes
 - [ ] Android: keep an offline backup of the release signing key (losing it means existing installs can never be updated)
-- [ ] Android: decide on Google Play; decide whether Android needs background push (FCM client + Firebase project; the server side exists but has never run against real Google)
+- [ ] Google Play: personal developer account; first App Bundle upload with the FerryBeam key handed to Play App Signing; closed test with at least 12 testers for 14 days; then apply for production ([google-play-listing.md](docs/development/google-play-listing.md))
+- [ ] Google Play: phone screenshots, feature graphic and 512 px icon; the foreground service demo video
+- [ ] Google Play: before the app is monetized, move it to an organization account (a personal account shows the full home address once monetized)
+- [ ] Android: decide whether Android needs background push (FCM client + Firebase project; the server side exists but has never run against real Google)
 - [ ] Windows: code-signing certificate for the app and its installer (until then SmartScreen warns on download)
 - [ ] macOS: decide on the Mac App Store, which requires App Sandbox (the app is not sandboxed today)
 
@@ -66,7 +69,6 @@ Confirmed in the code; each is a small change unless noted.
 - [ ] "Send now (slower)" is shown over Bluetooth but does nothing when the other device forbids slow links
 - [ ] Relaunching right after quitting can show "FerryBeam is already running" instead of retrying
 - [ ] iOS: "Save to Files" does not mark a file as exported, so storage cleanup does not treat it as saved
-- [ ] Android asks for notification permission at first launch, against the "no questions on first launch" rule
 
 ### Platform deadlines
 
