@@ -650,7 +650,9 @@ pub(crate) fn msgs_written(inner: &Arc<Inner>, msgs: &[Msg]) {
     }
 }
 
-fn schedule_flush(inner: &Inner) {
+/// Looks at what waits for the mailboxes soon (new messages, or members
+/// that are back: what waited for them may go now).
+pub(crate) fn schedule_flush(inner: &Inner) {
     let mut st = lock(&inner.server.state);
     st.outbox_nonempty = true;
     if st.outbox_failures == 0 {

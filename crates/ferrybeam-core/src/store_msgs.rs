@@ -463,17 +463,32 @@ pub(super) fn cancel_all_undelivered(tx: &Transaction<'_>, me: DeviceId) -> Resu
     cancel_where(tx, me, "1 = 1")
 }
 
-/// Cancels the deliveries that did not get through to devices that are no
-/// longer members.
-pub(super) fn cancel_undelivered_to_non_members(
+/// Cancels the deliveries that did not get through to any device but
+/// those in `keep` (the members, and the devices whose standing is only
+/// undecided for now).
+pub(super) fn cancel_undelivered_except(
     tx: &Transaction<'_>,
     me: DeviceId,
+    keep: &BTreeSet<DeviceId>,
 ) -> Result<Vec<ItemId>> {
-    cancel_where(
-        tx,
-        me,
-        "recipient NOT IN (SELECT device FROM members WHERE active = 1)",
-    )
+    let mut waiting_for = Vec::new();
+    {
+        let mut stmt =
+            tx.prepare("SELECT DISTINCT recipient FROM deliveries WHERE state IN (1, 2)")?;
+        let rows = stmt.query_map([], |r| device_from_row(r.get(0)?))?;
+        for row in rows {
+            waiting_for.push(row?);
+        }
+    }
+    let gone: Vec<String> = waiting_for
+        .iter()
+        .filter(|d| !keep.contains(d))
+        .map(|d| format!("x'{}'", d.to_hex()))
+        .collect();
+    if gone.is_empty() {
+        return Ok(Vec::new());
+    }
+    cancel_where(tx, me, &format!("recipient IN ({})", gone.join(", ")))
 }
 
 // ---------------------------------------------------------------- timeline

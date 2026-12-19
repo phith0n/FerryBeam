@@ -719,6 +719,13 @@ impl Store {
         load_member(&conn, device)
     }
 
+    /// The devices that are not out for good here: members, and devices
+    /// whose standing is undecided for now (see `not_out_for_good`).
+    pub fn not_out_for_good(&self) -> Result<BTreeSet<DeviceId>> {
+        let conn = self.lock()?;
+        not_out_for_good(&conn)
+    }
+
     /// True when `device` is an active member in the local view.
     pub fn is_active_member(&self, device: &DeviceId) -> Result<bool> {
         Ok(self.member(device)?.is_some_and(|m| m.active))
@@ -2070,13 +2077,16 @@ fn clear_circle_state(tx: &Transaction<'_>, me: DeviceId) -> Result<Vec<ItemId>>
 }
 
 /// Cancels this device's deliveries that can no longer get through: to
-/// devices that are not members (any, while this device is leaving or
+/// devices that are out for good (any, while this device is leaving or
 /// joining). Returns the messages concerned.
 fn cancel_undelivered(tx: &Transaction<'_>, me: DeviceId) -> Result<Vec<ItemId>> {
     if meta_get(tx, "leaving")?.is_some() || joining(tx)?.is_some() {
         return msgs::cancel_all_undelivered(tx, me);
     }
-    msgs::cancel_undelivered_to_non_members(tx, me)
+    // A device that is undecided for now keeps its deliveries: they wait
+    // (nothing is sent to it meanwhile) and go once it is a member again,
+    // or expire.
+    msgs::cancel_undelivered_except(tx, me, &not_out_for_good(tx)?)
 }
 
 /// See [`Store::version_vector`].
@@ -2565,6 +2575,13 @@ fn index_mop(tx: &Transaction<'_>, circle: &CircleId, op: &Op) -> Result<bool> {
 
 /// Evaluates the membership of `circle`.
 fn membership_state(conn: &Connection, circle: &CircleId) -> Result<View> {
+    Ok(membership_views(conn, circle)?.1)
+}
+
+/// The evaluation of `circle` from the logs and certificates alone, and
+/// the one that also holds back tags a member announced as removed (see
+/// below; the second is what counts).
+fn membership_views(conn: &Connection, circle: &CircleId) -> Result<(View, View)> {
     let founder = founder(conn)?;
     let genesis = membership::genesis_tag(circle, &founder);
     let adds = load_adds(conn)?;
@@ -2600,11 +2617,39 @@ fn membership_state(conn: &Connection, circle: &CircleId) -> Result<View> {
         }
     }
     if !suspended {
-        return Ok(view);
+        return Ok((view.clone(), view));
     }
-    Ok(membership::evaluate(
-        &founder, &genesis, &adds, &cuts, &logs,
-    ))
+    let held_back = membership::evaluate(&founder, &genesis, &adds, &cuts, &logs);
+    Ok((view, held_back))
+}
+
+/// The devices that are not out for good in this device's view: members,
+/// and devices that are not members only for now. "For now" is what the
+/// evaluation leaves open: a live tag whose chain cannot be checked yet
+/// (`Status::Out { pending: Some(_) }`, e.g. below a cut-off beyond the
+/// log held here), or a tag held back only because a member announced its
+/// removal and no removal is known here yet (a member in the evaluation
+/// from logs and certificates alone). Everybody else who is not a member
+/// is out for good: removed, left, or its admission voided.
+fn not_out_for_good(conn: &Connection) -> Result<BTreeSet<DeviceId>> {
+    let circle = circle_id(conn)?;
+    let (plain, view) = membership_views(conn, &circle)?;
+    let mut keep = active_set(conn)?;
+    for v in [&plain, &view] {
+        for (device, status) in &v.devices {
+            if matches!(
+                status,
+                Status::Member { .. }
+                    | Status::Out {
+                        pending: Some(_),
+                        ..
+                    }
+            ) {
+                keep.insert(*device);
+            }
+        }
+    }
+    Ok(keep)
 }
 
 /// True when a tag on a held log is held back because a member announced

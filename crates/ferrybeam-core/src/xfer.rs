@@ -1052,19 +1052,18 @@ fn set_state(
 const NO_SOURCE: &str =
     "neither the author nor another recipient of this file is a member any more";
 
-/// Whether a device that may serve `item` is still a member here: its
-/// author, or another of its recipients. When none is, the file can never
-/// be fetched.
+/// Whether a device that may serve `item` is still (or may again be) a
+/// member here: its author, or another of its recipients, unless it is out
+/// for good. When none is, the file can never be fetched. (A device whose
+/// standing is only undecided for now still counts: the download waits.)
 fn has_source(inner: &Inner, item: &ItemId) -> Result<bool> {
     let Some(recipients) = inner.store.file_recipients(item)? else {
         return Ok(false);
     };
-    for device in std::iter::once(&item.author).chain(recipients.iter()) {
-        if *device != inner.me && inner.store.is_active_member(device)? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    let possible = inner.store.not_out_for_good()?;
+    Ok(std::iter::once(&item.author)
+        .chain(recipients.iter())
+        .any(|device| *device != inner.me && possible.contains(device)))
 }
 
 /// After the members changed (or this device changed circles): file

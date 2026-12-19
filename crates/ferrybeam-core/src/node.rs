@@ -424,6 +424,11 @@ impl Inner {
             net::reconcile_peers(self);
             xfer::recheck_sources(self);
             if !outcome.added_members.is_empty() {
+                // What waited for a device whose standing was undecided may
+                // go into its mailbox now.
+                if !self.has_delivery && server_link::active(self) {
+                    server_link::schedule_flush(self);
+                }
                 // Operations of the new member may have been refused before
                 // it was known; ask every peer to send again.
                 bump(&self.resync);

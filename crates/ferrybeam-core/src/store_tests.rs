@@ -2659,3 +2659,76 @@ fn file_recipients_are_known_to_every_party() {
     assert!(b.store.active_files().unwrap().is_empty());
     assert_eq!(b.store.file_recipients(&file.id()).unwrap(), None);
 }
+
+/// Decision of 2026-11-18 (`docs/p2p-design.md` 6.4): only a recipient that
+/// is out for good loses its undelivered messages. One whose standing is
+/// merely undecided here (its admission lies below a cut-off beyond the log
+/// held here) keeps them waiting: nothing goes to it, nothing of it is
+/// taken in, and once the log arrives and it counts again they go.
+#[test]
+fn p2_an_undecided_recipient_keeps_its_deliveries() {
+    let (a, b, c) = trio();
+    // d joins through b: its admission is on b's log.
+    let d = dev("d");
+    d.join(&b);
+    d.note("d");
+    sync_all(&[&a, &b, &c, &d]);
+    assert!(a.active().contains(&d.id));
+    // b writes on; c gets that part of b's log, a does not.
+    b.note("b1");
+    b.note("b2");
+    c.pull(&b);
+    let msg = a.say(SendTo::All, "for everybody");
+    assert_eq!(msg.recipients.len(), 3);
+    // c removes b at the end of the log c holds: beyond what a holds, so
+    // for a the cut-off cannot be checked yet and d hangs below it.
+    let removal = c.remove(&b.id).remove(0);
+    a.ingest(std::slice::from_ref(&removal));
+    assert!(!a.active().contains(&b.id));
+    assert!(
+        !a.active().contains(&d.id),
+        "d is undecided: not a member now"
+    );
+    assert_eq!(
+        a.delivery(&msg, &b.id),
+        DeliveryState::Cancelled,
+        "b is out for good"
+    );
+    assert_eq!(a.delivery(&msg, &d.id), DeliveryState::Waiting, "kept");
+    assert_eq!(a.delivery(&msg, &c.id), DeliveryState::Waiting);
+    // Meanwhile nothing of d is taken in.
+    let from_d = d.say(SendTo::Devices(vec![a.id]), "from d");
+    assert_eq!(
+        a.hear(std::slice::from_ref(&from_d), Some(d.id)),
+        vec![Verdict::Refused]
+    );
+    // The rest of b's log arrives: the cut-off checks out, d counts again,
+    // and what waited for it goes.
+    a.pull(&c);
+    assert!(a.active().contains(&d.id));
+    assert!(!a.active().contains(&b.id));
+    assert_eq!(a.delivery(&msg, &d.id), DeliveryState::Waiting);
+    assert!(a
+        .store
+        .outgoing_to(&d.id)
+        .unwrap()
+        .iter()
+        .any(|m| m.id() == msg.id()));
+    assert!(a.store.outgoing_to(&b.id).unwrap().is_empty());
+    assert_eq!(
+        d.hear(std::slice::from_ref(&msg), Some(a.id)),
+        vec![Verdict::Received]
+    );
+    assert_eq!(
+        a.store
+            .apply_acks(&d.id, &[(msg.id(), proto::MsgAckState::Received)])
+            .unwrap(),
+        vec![msg.id()]
+    );
+    assert_eq!(a.delivery(&msg, &d.id), DeliveryState::Delivered);
+    // A removal of d now is for good.
+    let later = a.say(SendTo::All, "later");
+    a.remove(&d.id);
+    assert_eq!(a.delivery(&later, &d.id), DeliveryState::Cancelled);
+    assert_eq!(a.delivery(&later, &c.id), DeliveryState::Waiting);
+}
