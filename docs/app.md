@@ -803,9 +803,12 @@ Android 截图用 `adb exec-out screencap -p`（只在 FerryBeam 处于前台时
   - **文字配对码只显示一部分**：`visibleTicketPart` 只取前缀 `ferrybeam:pair:` 加其后最多 16 个字符，而且永远不取末尾 48 个字符——
     票据的一次性密钥在末尾 48 个字符之内（核心库 `ticket::SECRET_TAIL_CHARS`，`ticket.rs` 有单元测试）。完整的配对码从不渲染成界面文字
     （不是 `SelectableText`，也没有被遮住的隐藏文本），只在点“复制配对码”时进剪贴板。同一台设备先后两张配对码露出的部分是一样的（都是设备公钥的开头）。
-  - **码只在用户眼前有效**：页面销毁时调用 `voidPairingTickets()`；应用离开前台（生命周期 `hidden` / `paused` / `detached`：手机进后台、
-    桌面窗口被隐藏或最小化）时同样作废并停掉两个定时器，回到前台（`resumed`）且页面还在时重新出码；`inactive`（窗口失去焦点、下拉通知栏）不动。
-    已经在进行的配对不受影响。Windows 点关闭按钮收进托盘（`ShowWindow(SW_HIDE)`）时，runner 把 `WM_SHOWWINDOW` 交给了 Flutter
+  - **码什么时候失效**（2026-11-20 改，backlog D1）：只在页面销毁（离开添加设备页、配对成功后页面自己关掉）时调用 `voidPairingTickets()`，
+    以及各自自然过期。应用离开前台（生命周期 `hidden` / `paused` / `detached`：手机进后台、桌面窗口被隐藏、最小化或被完全遮挡）时**不作废**：
+    用户复制了文字配对码，正要去聊天软件里发给另一台设备。核心库只能一次作废全部票据，所以离开前台时什么都不作废——
+    文字码和它的轮换照旧；二维码从页面上撤下、停止轮换（换下的那张至多 60 秒自然过期），二维码的位置显示转圈，
+    回到屏幕上（`resumed` 或从 `hidden` 回到 `inactive`——Mac 窗口重新露出但没有焦点时只报后者）立即出一张新的二维码、恢复轮换。
+    `inactive` 从 `resumed` 来（窗口失去焦点、下拉通知栏）时不动。已经在进行的配对不受影响。Windows 点关闭按钮收进托盘（`ShowWindow(SW_HIDE)`）时，runner 把 `WM_SHOWWINDOW` 交给了 Flutter
     （`flutter_window.cpp` 的 `HandleTopLevelWindowProc`），按引擎的行为应当报 `hidden`——**这一点没有在真实窗口上确认**；
     Dart 侧另留了一个入口：原生经 `app.ferrybeam/desktop` 调 `windowHidden` 时页面直接关闭（`PlatformServices.windowHidden`，目前没有原生代码发它）。
   - **码被用掉就换新的**：核心库发 `TicketSpent(kind)`（对方用了码但没配成，例如两台都有设备组；或码被错误密钥作废）时，页面立刻换一张那一类的码。

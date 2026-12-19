@@ -288,8 +288,14 @@ class FakeBackend implements FerryBeamBackend {
     }
     if (!_members.containsKey(deviceId)) return;
     _dropMember(deviceId);
+    // In the order of the real core: "the devices changed" first, the
+    // answer later (it first tries to bring the other devices up to date).
     _events.add(const CircleChanged());
+    await Future<void>.delayed(removeTakes);
   }
+
+  /// How long [removeMember] takes to answer after its [CircleChanged].
+  Duration removeTakes = const Duration(milliseconds: 500);
 
   @override
   Future<void> rename(String name) async {
