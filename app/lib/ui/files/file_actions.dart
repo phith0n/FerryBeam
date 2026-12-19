@@ -25,9 +25,9 @@ const exportPromptBytes = 100 * 1024 * 1024;
 abstract final class FileActions {
   /// Tap on a file: pictures open in FerryBeam's viewer, everything else in
   /// the system's viewer (Quick Look on iPhone and Mac, the default app on
-  /// Android and Windows).
+  /// Android and Windows). Also for a file sent from this device.
   static Future<void> open(BuildContext context, FileItem item) async {
-    final file = receivedFile(item);
+    final file = openableFile(item);
     final path = viewablePath(item);
     if (isImageFile(item.name, item.mime) && path != null) {
       // Too big (or too many pixels) to decode here: the system's viewer
@@ -70,7 +70,7 @@ abstract final class FileActions {
 
   /// "Open with another app".
   static Future<void> openWith(BuildContext context, FileItem item) async {
-    final file = receivedFile(item);
+    final file = openableFile(item);
     if (file == null) return;
     if (_looksLikeProgram(file)) {
       await _programWarning(context, item, file);
@@ -247,10 +247,12 @@ abstract final class FileActions {
             label: l.cancel,
             onPressed: () => Navigator.pop(context),
           ),
-          FbDialogAction(
-            label: l.fileSave,
-            onPressed: () => Navigator.pop(context, 'save'),
-          ),
+          // Not for a file sent from here: the user has it already.
+          if (receivedFile(item) != null)
+            FbDialogAction(
+              label: l.fileSave,
+              onPressed: () => Navigator.pop(context, 'save'),
+            ),
           FbDialogAction(
             label: l.fileOpenWith,
             primary: true,
@@ -290,10 +292,11 @@ abstract final class FileActions {
             label: l.cancel,
             onPressed: () => Navigator.pop(context),
           ),
-          FbDialogAction(
-            label: l.fileSaveAs,
-            onPressed: () => Navigator.pop(context, 'save'),
-          ),
+          if (receivedFile(item) != null)
+            FbDialogAction(
+              label: l.fileSaveAs,
+              onPressed: () => Navigator.pop(context, 'save'),
+            ),
           FbDialogAction(
             label: l.showInFolder,
             primary: true,

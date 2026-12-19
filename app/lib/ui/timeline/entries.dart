@@ -466,9 +466,9 @@ class FileEntryCard extends StatelessWidget {
     final image = isImageFile(item.name, item.mime);
     final path = viewablePath(item);
     final received = receivedFile(item) != null;
-    // Pictures open in FerryBeam's viewer (also ones sent from here);
-    // other files only when received, in the system's viewer.
-    final openable = (image && path != null) || received;
+    // Pictures open in FerryBeam's viewer, other files in the system's
+    // viewer; received ones and ones sent from here alike.
+    final openable = (image && path != null) || openableFile(item) != null;
 
     final content = Padding(
       padding: EdgeInsets.fromLTRB(12, 10, more == null ? 14 : 4, 10),

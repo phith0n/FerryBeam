@@ -15,6 +15,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   To stop the reminders, turn off "Check for updates automatically" under Advanced settings.
 - Web addresses in a message are now links: tap or click one to open it in your browser.
 - Web version: AVIF pictures are shown in the page, and so are HEIC pictures in Safari.
+- Web version: click a PDF's name to read it in a new tab, without saving it first.
+- AVIF pictures are shown like other pictures and open in FerryBeam's picture viewer.
+- A file you sent can be opened from the device you sent it from: tap or click it, as with a file you received.
 
 ## 1.1.0 - 2026-12-04
 

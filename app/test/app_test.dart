@@ -1663,6 +1663,21 @@ void main() {
       await h.close(tester);
     });
 
+    testWidgets('tapping a file sent from this computer opens the user\'s '
+        'own file in the system viewer', (tester) async {
+      final h = await pumpApp(
+        tester,
+        size: const Size(1200, 2400),
+        open: _laptop,
+      );
+      final sent = byName(h, 'quarterly-report.xlsx');
+      expect(sent.state, FileState.local);
+      await tapFile(tester, h, sent.name);
+      expect(h.platform.previewed, [sent.localPath]);
+      expect(h.platform.lastPreviewed!.own, isTrue);
+      await h.close(tester);
+    });
+
     testWidgets('no app for the file: offers another app', (tester) async {
       final h = await pumpApp(
         tester,

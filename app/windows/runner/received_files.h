@@ -49,7 +49,8 @@ class ReceivedFiles {
   bool HandleMessage(UINT message, WPARAM wparam, LPARAM lparam);
 
  private:
-  std::optional<std::filesystem::path> Checked(const std::string& utf8) const;
+  std::optional<std::filesystem::path> Checked(const std::string& utf8,
+                                               bool own = false) const;
   std::string Preview(const std::filesystem::path& file) const;
   std::string OpenWith(const std::filesystem::path& file) const;
   void CopyOut(

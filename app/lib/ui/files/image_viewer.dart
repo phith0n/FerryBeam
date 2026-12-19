@@ -651,7 +651,7 @@ class _Unreadable extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l = L10n.of(context);
-    final file = receivedFile(item);
+    final file = openableFile(item);
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(32),

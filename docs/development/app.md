@@ -444,7 +444,8 @@ mDNS needs (`setMulticastLock`).
 Received files live inside the app's storage (see [file-transfer.md](../architecture/file-transfer.md)); the app
 offers ways to look at them and to copy them out. `PlatformServices.setFilesRoot` is called once with
 `<data dir>/files`, and every native method re-checks that a path, after resolving links, is a regular file under
-that root and not a `.fbpart`.
+that root and not a `.fbpart`. The one exception is a file sent from a computer (`LocalFile.own`): it is the
+user's own file where they keep it, so preview and "open with" accept it outside the root; nothing else does.
 
 | Action | iOS | macOS | Android | Windows |
 |---|---|---|---|---|

@@ -40,6 +40,14 @@ const std::string* StringArg(const EncodableMap* args, const char* key) {
   return std::get_if<std::string>(&it->second);
 }
 
+bool BoolArg(const EncodableMap* args, const char* key) {
+  if (!args) return false;
+  auto it = args->find(EncodableValue(key));
+  if (it == args->end()) return false;
+  const bool* value = std::get_if<bool>(&it->second);
+  return value && *value;
+}
+
 const std::vector<uint8_t>* BytesArg(const EncodableMap* args, const char* key) {
   if (!args) return nullptr;
   auto it = args->find(EncodableValue(key));
@@ -87,7 +95,7 @@ struct CopyDone {
 ReceivedFiles::ReceivedFiles(HWND window) : window_(window) {}
 
 std::optional<std::filesystem::path> ReceivedFiles::Checked(
-    const std::string& utf8) const {
+    const std::string& utf8, bool own) const {
   if (!root_ || utf8.empty()) return std::nullopt;
   std::error_code error;
   const std::filesystem::path file =
@@ -97,7 +105,8 @@ std::optional<std::filesystem::path> ReceivedFiles::Checked(
   }
   const std::wstring base = Lower(root_->wstring()) + L"\\";
   const std::wstring path = Lower(file.wstring());
-  if (path.compare(0, base.size(), base) != 0 ||
+  // `own`: a file this computer sent, where the user keeps it.
+  if ((!own && path.compare(0, base.size(), base) != 0) ||
       Lower(file.extension().wstring()) == L".fbpart") {
     return std::nullopt;
   }
@@ -122,7 +131,7 @@ bool ReceivedFiles::HandleMethodCall(
     result->Success();
   } else if (method == "previewFile" || method == "openWith") {
     const std::string* path = StringArg(args, "path");
-    auto file = path ? Checked(*path) : std::nullopt;
+    auto file = path ? Checked(*path, BoolArg(args, "own")) : std::nullopt;
     if (!file) {
       result->Success(EncodableValue("failed"));
     } else if (file_safety::IsDangerous(file->wstring())) {

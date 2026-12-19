@@ -1,10 +1,12 @@
 // Getting at the bytes of files this device holds: pictures shown in the
-// page and files saved as browser downloads. Nothing received is ever shown
-// as a document: pictures are decoded as the image type their name says
-// (never SVG or HTML), everything else is only saved.
+// page, PDFs opened in the browser's own reader, and files saved as browser
+// downloads. The page itself never shows a received file as a document:
+// pictures are decoded as the image type their name says (never SVG or
+// HTML), a PDF goes to a tab of its own as `application/pdf` and nothing
+// else, everything else is only saved.
 
 import type { FileItem, ItemId } from '../backend/backend';
-import { imageType, safeDownloadName } from '../format';
+import { imageType, isKeptPdf, safeDownloadName } from '../format';
 import type { AppStore } from '../state/store';
 
 const MAX_CACHED = 80;
@@ -16,6 +18,23 @@ function key(item: FileItem): string {
 
 /** An object URL for a picture, typed by its name. Rejects for anything else. */
 export function pictureUrl(store: AppStore, item: FileItem): Promise<string> {
+  const type = imageType(item.name);
+  if (!type) return Promise.reject(new Error('not a picture'));
+  return typedUrl(store, item, type);
+}
+
+/**
+ * An object URL for a PDF, to open in a tab of its own. The type is fixed,
+ * so whatever the file really holds, the browser hands it to its PDF reader
+ * and never runs it as a page. Rejects for anything not named `.pdf`.
+ */
+export function pdfUrl(store: AppStore, item: FileItem): Promise<string> {
+  if (!isKeptPdf(item)) return Promise.reject(new Error('not a PDF'));
+  return typedUrl(store, item, 'application/pdf');
+}
+
+/** An item is a picture or a PDF, never both: one address per item and state. */
+function typedUrl(store: AppStore, item: FileItem, type: string): Promise<string> {
   const k = key(item);
   const cached = pictures.get(k);
   if (cached) {
@@ -23,8 +42,6 @@ export function pictureUrl(store: AppStore, item: FileItem): Promise<string> {
     pictures.set(k, cached); // most recently used last
     return cached;
   }
-  const type = imageType(item.name);
-  if (!type) return Promise.reject(new Error('not a picture'));
   const made = store.openFile(item.id).then((file) => URL.createObjectURL(new Blob([file], { type })));
   made.catch(() => pictures.delete(k));
   pictures.set(k, made);
@@ -36,7 +53,7 @@ export function pictureUrl(store: AppStore, item: FileItem): Promise<string> {
   return made;
 }
 
-/** Drops cached pictures of an item (deleted, or its copy removed). */
+/** Drops the cached addresses of an item (deleted, or its copy removed). */
 export function forgetPictures(id: ItemId): void {
   for (const [k, url] of pictures) {
     if (k.startsWith(`${id}|`)) {

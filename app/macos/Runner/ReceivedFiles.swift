@@ -12,7 +12,9 @@ import UniformTypeIdentifiers
 ///
 /// Every path is checked against `<data dir>/files` (`setFilesRoot`, first
 /// call wins): it must be a finished regular file below it, never a partial
-/// download (`.fbpart`).
+/// download (`.fbpart`). The exception is a file this Mac sent (`own`): it
+/// is the user's own file where they keep it, and can only be looked at
+/// (Quick Look, "open with").
 ///
 /// Copies keep the quarantine mark the core put on a received file
 /// (`com.apple.quarantine`, docs/architecture/file-transfer.md,
@@ -60,13 +62,14 @@ final class ReceivedFiles: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDel
       setRoot(args["root"] as? String ?? "")
       result(nil)
     case "previewFile":
-      guard let url = checked(args["path"] as? String) else {
+      let own = args["own"] as? Bool ?? false
+      guard let url = checked(args["path"] as? String, own: own) else {
         result("failed")
         return true
       }
-      result(preview(url))
+      result(preview(url, own: own))
     case "openWith":
-      guard let url = checked(args["path"] as? String) else {
+      guard let url = checked(args["path"] as? String, own: args["own"] as? Bool ?? false) else {
         result("failed")
         return true
       }
@@ -136,12 +139,13 @@ final class ReceivedFiles: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDel
       .standardizedFileURL
   }
 
-  /// [path] if it is a finished file inside FerryBeam's storage.
-  private func checked(_ path: String?) -> URL? {
+  /// [path] if it is a finished file inside FerryBeam's storage; with [own]
+  /// (a file this Mac sent) a finished file anywhere.
+  private func checked(_ path: String?, own: Bool = false) -> URL? {
     guard let root = root, let path = path, path.hasPrefix("/") else { return nil }
     let url = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL
     let base = root.path.hasSuffix("/") ? root.path : root.path + "/"
-    guard url.path.hasPrefix(base), !url.lastPathComponent.hasSuffix(".fbpart") else {
+    guard own || url.path.hasPrefix(base), !url.lastPathComponent.hasSuffix(".fbpart") else {
       NSLog("FerryBeam: refused a file outside FerryBeam's storage")
       return nil
     }
@@ -167,13 +171,20 @@ final class ReceivedFiles: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDel
   /// and change the user's file behind their back. An APFS clone
   /// (`clonefile`) costs no space and keeps the extended attributes, so the
   /// quarantine mark is there too; on a volume without clones it is copied.
-  private func previewCopy(of url: URL) -> URL? {
+  ///
+  /// With [cloneOnly] (the user's own file, which may be huge and on
+  /// another disk) there is no copying: nil when it cannot be cloned.
+  private func previewCopy(of url: URL, cloneOnly: Bool = false) -> URL? {
     let fm = FileManager.default
     let dir = Self.previewDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
     do {
       try fm.createDirectory(at: dir, withIntermediateDirectories: true)
       let copy = dir.appendingPathComponent(url.lastPathComponent)
       if clonefile(url.path, copy.path, 0) != 0 {
+        if cloneOnly {
+          try? fm.removeItem(at: dir)
+          return nil
+        }
         try Self.copyKeepingQuarantine(url, to: copy, replace: false)
       }
       return copy
@@ -189,9 +200,13 @@ final class ReceivedFiles: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDel
     try? FileManager.default.removeItem(at: previewDirectory)
   }
 
-  private func preview(_ url: URL) -> String {
-    guard let panel = QLPreviewPanel.shared(), let copy = previewCopy(of: url) else {
-      return "failed"
+  private func preview(_ url: URL, own: Bool = false) -> String {
+    guard let panel = QLPreviewPanel.shared() else { return "failed" }
+    guard let copy = previewCopy(of: url, cloneOnly: own) else {
+      guard own else { return "failed" }
+      // The user's own file on a disk that cannot clone: Finder shows it.
+      NSWorkspace.shared.activateFileViewerSelecting([url])
+      return "opened"
     }
     if let previous = previewURL, previous != copy {
       try? FileManager.default.removeItem(at: previous.deletingLastPathComponent())

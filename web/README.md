@@ -156,8 +156,9 @@ worker-src 'self'; font-src 'none'; object-src 'none'; base-uri 'none'; form-act
 - Everything that comes from another device (names, file names, text) is rendered as text only. Pictures are shown
   only for `jpg`, `jpeg`, `png`, `gif`, `webp`, `bmp` and `avif` files up to 50 MB, decoded as the type their name
   says, and for `heic` and `heif` in a browser that decoded a sample when the page started (Safari);
-  SVG, HTML and every other file are only saved, never displayed. Saved files go out as
-  `application/octet-stream` under a cleaned name.
+  a file named `.pdf` can be opened in the browser's own PDF reader, in a tab of its own and always as
+  `application/pdf`, where the browser has one (`navigator.pdfViewerEnabled`). SVG, HTML and every other file are
+  only saved, never displayed. Saved files go out as `application/octet-stream` under a cleaned name.
 - Files over 100 MB cannot travel through the shared relay, which is the browser's only path: the page refuses to
   send them and says so on received ones.
 - Words like "relay", "direct" or "ticket" do not appear; the web version always connects through the server, so a

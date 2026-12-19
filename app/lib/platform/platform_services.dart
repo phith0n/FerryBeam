@@ -56,7 +56,8 @@ class TransferStatus {
 /// A finished file in FerryBeam's own storage, as handed to the system to
 /// preview, open, save or drag out. [path] must be a completed file inside
 /// that storage (never a `.fbpart`); the native side checks it again
-/// against the root given to [PlatformServices.setFilesRoot].
+/// against the root given to [PlatformServices.setFilesRoot]. The one
+/// exception is [own].
 @immutable
 class LocalFile {
   const LocalFile({
@@ -64,7 +65,14 @@ class LocalFile {
     required this.name,
     required this.mime,
     required this.size,
+    this.own = false,
   });
+
+  /// A file this computer sent, where the user keeps it: outside
+  /// FerryBeam's storage, so the native side skips that check. Only for
+  /// [PlatformServices.preview] and [PlatformServices.openWith]; it is
+  /// never saved, dragged out or deleted.
+  final bool own;
 
   final String path;
 
@@ -608,6 +616,7 @@ class NoopPlatformServices implements PlatformServices {
 
   String? filesRoot;
   final List<String> previewed = [];
+  LocalFile? lastPreviewed;
   final List<String> openedWith = [];
   final List<String> savedToPhone = [];
   final List<(String, String)> copiedOut = [];
@@ -623,6 +632,7 @@ class NoopPlatformServices implements PlatformServices {
   @override
   Future<OpenResult> preview(LocalFile file) async {
     previewed.add(file.path);
+    lastPreviewed = file;
     return previewResult;
   }
 

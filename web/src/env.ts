@@ -104,6 +104,15 @@ export async function decodesPicture(base64: string, type: string): Promise<bool
 }
 
 /**
+ * Whether this browser shows a PDF itself, in its built-in reader, when a
+ * tab is opened on one. False where it would download the file instead
+ * (the reader is switched off, or the browser has none).
+ */
+export function showsPdf(): boolean {
+  return typeof navigator !== 'undefined' && navigator.pdfViewerEnabled === true;
+}
+
+/**
  * Finds out which of the picture types that only some browsers decode this
  * one does (HEIC and HEIF: Safari), and tells `format.ts`. Awaited before
  * the first conversation is drawn, so a picture is a picture from the start.

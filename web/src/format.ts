@@ -205,6 +205,15 @@ export function showsAsPicture(item: FileItem): boolean {
   );
 }
 
+/**
+ * A PDF this device has the bytes for; the browser's own PDF reader can
+ * show it in a tab of its own (`pdfUrl` in ui/files.ts). Decided by the
+ * file name only.
+ */
+export function isKeptPdf(item: FileItem): boolean {
+  return extension(item.name) === 'pdf' && (item.state === 'done' || item.state === 'local');
+}
+
 export type FileKind = 'image' | 'video' | 'audio' | 'pdf' | 'text' | 'archive' | 'sheet' | 'file';
 
 /** Which icon a file gets (by name; the claimed type only for the broad class). */

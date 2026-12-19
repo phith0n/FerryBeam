@@ -438,6 +438,7 @@ class RealPlatformServices implements PlatformServices {
     'path': file.path,
     'name': file.name,
     'mime': file.mime,
+    'own': file.own,
     'kind': isImageFile(file.name, file.mime)
         ? 'image'
         : isVideoFile(file.name, file.mime)

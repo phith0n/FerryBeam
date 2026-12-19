@@ -11,6 +11,7 @@ import { authorOf, otherRecipients } from '../backend/model';
 import {
   displayName,
   fileKind,
+  isKeptPdf,
   formatBytes,
   formatClock,
   formatDay,
@@ -23,10 +24,11 @@ import {
   WEB_MAX_FILE_BYTES,
   withoutBidiControls,
 } from '../format';
+import { showsPdf } from '../env';
 import { errorText, t } from '../i18n';
 import { findLinks } from '../links';
 import type { AppStore } from '../state/store';
-import { forgetPictures, pictureUrl, saveFile } from './files';
+import { forgetPictures, pdfUrl, pictureUrl, saveFile } from './files';
 import { useStore, useWide } from './hooks';
 import { fileIcon, Icon, platformIcon, type IconName } from './icons';
 import { ask, Dialog, MoreMenu, toast, type MenuAction } from './overlays';
@@ -159,15 +161,39 @@ function TextCard(props: { item: TextItem; mine: boolean; more: JSX.Element }): 
 
 function FileCard(props: { item: FileItem; mine: boolean; more?: JSX.Element }): JSX.Element {
   const { item } = props;
+  const store = useStore();
   const asking = item.state === 'need_relay_confirm';
   const broken = item.state === 'source_unavailable' || item.state === 'failed';
+  // A PDF this device holds: its name is a link that opens it in the
+  // browser's own PDF reader, in a new tab. A real link, so the browser
+  // treats it as the user's click (no pop-up blocking).
+  const opens = isKeptPdf(item) && showsPdf();
+  const [pdf, setPdf] = useState<string | null>(null);
+  useEffect(() => {
+    setPdf(null);
+    if (!opens) return;
+    let live = true;
+    pdfUrl(store, item).then(
+      (u) => live && setPdf(u),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [item.id, item.state, opens]);
   return (
     <div class={`card file-card${props.mine ? ' mine' : ''}${asking ? ' asking' : ''}`}>
       <div class="file-icon" style={broken ? { color: 'var(--ink-faint)' } : undefined}>
         <Icon name={fileIcon(fileKind(item.name, item.mime))} />
       </div>
       <div class="file-main">
-        <div class={`file-name${broken ? ' broken' : ''}`}>{displayName(item)}</div>
+        {pdf ? (
+          <a class="file-name" href={pdf} target="_blank" rel="noopener noreferrer">
+            {displayName(item)}
+          </a>
+        ) : (
+          <div class={`file-name${broken ? ' broken' : ''}`}>{displayName(item)}</div>
+        )}
         <FileStatus item={item} />
         <SendProgress item={item} />
       </div>

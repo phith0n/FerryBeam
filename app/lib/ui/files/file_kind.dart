@@ -6,12 +6,13 @@ String _extension(String name) {
   return dot < 0 ? '' : name.substring(dot + 1).toLowerCase();
 }
 
-/// Formats Flutter's own decoders handle (plus HEIC/HEIF, which the system
-/// decoders on Apple platforms and recent Android usually handle; when they
-/// do not, the thumbnail falls back to the icon and the viewer offers the
-/// system's viewer). No third-party decoders.
+/// Formats Flutter's own decoders handle (plus HEIC/HEIF and AVIF, which
+/// the system decoders on Apple platforms and recent Android usually
+/// handle; when they do not, the thumbnail falls back to the icon and a tap
+/// opens the system's viewer). No third-party decoders.
 const _imageExtensions = {
   'jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'wbmp', 'heic', 'heif', //
+  'avif',
 };
 
 ///
@@ -84,6 +85,24 @@ LocalFile? receivedFile(FileItem item) {
   );
 }
 
+/// The file of [item] that a tap opens in the system's viewer: a received
+/// file, or one sent from this device. On a phone that is the copy
+/// FerryBeam keeps; on a computer it is the user's own file where they
+/// keep it ([LocalFile.own]). Null when this device has no bytes for it.
+LocalFile? openableFile(FileItem item) {
+  final received = receivedFile(item);
+  if (received != null) return received;
+  final path = item.localPath;
+  if (item.state != FileState.local || path == null) return null;
+  return LocalFile(
+    path: path,
+    name: fileNameOf(path),
+    mime: item.mime,
+    size: item.size,
+    own: !item.internal,
+  );
+}
+
 /// Last component of [path], for either separator.
 String fileNameOf(String path) {
   final cut = path.lastIndexOf(RegExp(r'[\\/]'));
@@ -91,8 +110,8 @@ String fileNameOf(String path) {
 }
 
 /// A file this device has bytes for: received, or sent from here (the
-/// user's own original). Only received files go to the system viewers;
-/// both can be shown in FerryBeam's own image viewer.
+/// user's own original). A picture among them is shown in FerryBeam's own
+/// image viewer; [openableFile] is what goes to the system's viewer.
 String? viewablePath(FileItem item) =>
     item.state == FileState.done || item.state == FileState.local
     ? item.localPath

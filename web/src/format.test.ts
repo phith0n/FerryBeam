@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { pickLanguage } from './i18n';
-import { fileKind, formatBytes, formatLimit, formatProgressBytes, imageType, safeDownloadName, setHeifDecodes, showsAsPicture, withoutBidiControls } from './format';
+import { fileKind, formatBytes, formatLimit, formatProgressBytes, imageType, isKeptPdf, safeDownloadName, setHeifDecodes, showsAsPicture, withoutBidiControls } from './format';
 import { visibleTicketPart } from './ui/pairing-code';
 import type { FileItem } from './backend/backend';
 
@@ -45,6 +45,14 @@ describe('format', () => {
     } finally {
       setHeifDecodes(false);
     }
+  });
+
+  it('opens only kept files named .pdf as PDFs, whatever type was claimed', () => {
+    const pdf = { kind: 'file', name: 'Report.PDF', mime: 'text/html', size: 10, state: 'done' } as FileItem;
+    expect(isKeptPdf(pdf)).toBe(true);
+    expect(isKeptPdf({ ...pdf, state: 'local' })).toBe(true);
+    expect(isKeptPdf({ ...pdf, state: 'remote' })).toBe(false);
+    expect(isKeptPdf({ ...pdf, name: 'report.pdf.html', mime: 'application/pdf' })).toBe(false);
   });
 
   it('makes download names safe', () => {
