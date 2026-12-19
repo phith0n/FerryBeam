@@ -1,11 +1,13 @@
 //! The device roster: who is a member of this person's group of devices
 //! (`docs/roster-design.md`).
 //!
-//! A roster is a map from device to the newest signed record about it
-//! ("present" or "removed"), plus the newest profile each device wrote about
-//! itself. The only merge rule is "the newest record per device wins", so
-//! devices that hold the same records hold the same roster, whatever the
-//! order and the path the records arrived by.
+//! A roster holds signed records, each saying that a device is "present" or
+//! "removed": the newest one per pair of (device it is about, device that
+//! wrote it). What a device is now is what the newest of the records about
+//! it says. It also holds the newest profile each device wrote about
+//! itself. Merging keeps the newer of two records with the same key and
+//! nothing else, so devices that hold the same records hold the same
+//! roster, whatever the order and the path the records arrived by.
 //!
 //! This module does no IO, is not async and never reads the system clock:
 //! the wall time is always the `now_ms` argument. Pairing, the session
@@ -146,7 +148,8 @@ impl Record {
         })
     }
 
-    /// Order of two records about one subject: the greater one wins.
+    /// Order of two records about one subject: the greater one says what
+    /// the subject is now. With the same stamp and writer "removed" wins.
     fn rank(&self) -> (u64, DeviceId, Status) {
         (self.stamp, self.writer, self.status)
     }
@@ -318,9 +321,15 @@ pub struct Merge {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Roster {
     me: DeviceId,
-    records: BTreeMap<DeviceId, Record>,
+    /// By (subject, writer): the newest record that writer wrote about
+    /// that subject.
+    records: BTreeMap<(DeviceId, DeviceId), Record>,
     profiles: BTreeMap<DeviceId, Profile>,
     hlc: Hlc,
+    /// Stamp of the record that last took this device out of a group (0:
+    /// never). Records this device wrote up to then are not taken in
+    /// again: what it wrote in a group it left does not bring it back.
+    left_at: u64,
 }
 
 impl Roster {
@@ -331,6 +340,7 @@ impl Roster {
             records: BTreeMap::new(),
             profiles: BTreeMap::new(),
             hlc: Hlc::new(hlc_last),
+            left_at: 0,
         }
     }
 
@@ -339,13 +349,16 @@ impl Roster {
     pub fn restore(
         me: DeviceId,
         hlc_last: u64,
+        left_at: u64,
         records: Vec<Record>,
         profiles: Vec<Profile>,
     ) -> Self {
         let mut roster = Self::new(me, hlc_last);
+        roster.left_at = left_at;
+        roster.follow(left_at);
         for r in records {
             roster.follow(r.stamp);
-            roster.records.insert(r.subject, r);
+            roster.records.insert((r.subject, r.writer), r);
         }
         for p in profiles {
             roster.follow(p.stamp);
@@ -364,23 +377,31 @@ impl Roster {
         self.hlc.last()
     }
 
+    /// Stamp of the record that last took this device out of a group (0:
+    /// never), for persistence.
+    pub fn left_at(&self) -> u64 {
+        self.left_at
+    }
+
     /// The members other than this device, ordered by id.
     pub fn members(&self) -> Vec<DeviceId> {
-        self.records
-            .values()
-            .filter(|r| r.status == Status::Present && r.subject != self.me)
-            .map(|r| r.subject)
+        self.known()
+            .into_iter()
+            .filter(|d| self.is_member(d))
             .collect()
     }
 
     /// Every device there is a record about (present or removed) other than
     /// this device, ordered by id.
     pub fn known(&self) -> Vec<DeviceId> {
-        self.records
+        let mut out: Vec<DeviceId> = self
+            .records
             .keys()
-            .filter(|d| **d != self.me)
-            .copied()
-            .collect()
+            .map(|(subject, _)| *subject)
+            .filter(|d| *d != self.me)
+            .collect();
+        out.dedup();
+        out
     }
 
     /// What the roster says about `peer`.
@@ -388,7 +409,7 @@ impl Roster {
         if *peer == self.me {
             return Verdict::Member;
         }
-        match self.records.get(peer).map(|r| r.status) {
+        match self.record(peer).map(|r| r.status) {
             Some(Status::Present) => Verdict::Member,
             Some(Status::Removed) => Verdict::Removed,
             None => Verdict::Unknown,
@@ -400,9 +421,19 @@ impl Roster {
         self.verdict(peer) == Verdict::Member
     }
 
-    /// The newest record about `device`, if any.
+    /// The record that says what `device` is now: the newest of the
+    /// records about it, if there is any.
     pub fn record(&self, device: &DeviceId) -> Option<&Record> {
-        self.records.get(device)
+        self.about(device).max_by_key(|r| r.rank())
+    }
+
+    /// Every record about `device` (one per writer).
+    fn about(&self, device: &DeviceId) -> impl Iterator<Item = &Record> {
+        let first = DeviceId::from_bytes([0; 32]);
+        let last = DeviceId::from_bytes([0xff; 32]);
+        self.records
+            .range((*device, first)..=(*device, last))
+            .map(|(_, r)| r)
     }
 
     /// The newest profile of `device`, if known.
@@ -414,9 +445,24 @@ impl Roster {
     /// not been paired again. A device on its own keeps it (see
     /// [`Roster::reset`]) and shows it to former members that still dial it.
     pub fn own_removal(&self) -> Option<&Record> {
-        self.records
-            .get(&self.me)
+        self.record(&self.me)
             .filter(|r| r.status == Status::Removed)
+    }
+
+    /// What a device on its own answers a device it does not know: when
+    /// this device left a group or was removed from one, and `peer_hello`
+    /// has records about it (the peer is a member of that group that has
+    /// not heard), the record that says so, alone. `None` otherwise.
+    pub fn farewell_for(&self, peer_hello: &Hello) -> Option<Hello> {
+        let removal = self.own_removal()?;
+        peer_hello
+            .records
+            .iter()
+            .any(|r| r.subject == self.me)
+            .then(|| Hello {
+                records: vec![removal.clone()],
+                profiles: Vec::new(),
+            })
     }
 
     /// The whole roster.
@@ -434,7 +480,11 @@ impl Roster {
     }
 
     fn grouped(&self) -> bool {
-        self.records.keys().any(|d| *d != self.me)
+        self.records.keys().any(|(subject, _)| *subject != self.me)
+    }
+
+    fn insert(&mut self, record: Record) {
+        self.records.insert((record.subject, record.writer), record);
     }
 
     /// Takes records in (section 3 of the design, without its last step:
@@ -449,7 +499,7 @@ impl Roster {
     ) -> bool {
         let limit = now_ms.saturating_add(MAX_FUTURE_MS);
         let mut changed = false;
-        let mut known: BTreeSet<DeviceId> = self.records.keys().copied().collect();
+        let mut known: BTreeSet<DeviceId> = self.records.keys().map(|(s, _)| *s).collect();
         known.insert(self.me);
         known.extend(trusted.copied());
         let mut pending: Vec<&Record> = records
@@ -458,6 +508,8 @@ impl Roster {
             .filter(|r| physical_ms(r.stamp) <= limit)
             // Nobody writes itself back in.
             .filter(|r| !(r.writer == r.subject && r.status == Status::Present))
+            // What this device wrote in a group it left stays out.
+            .filter(|r| !(r.writer == self.me && r.stamp <= self.left_at))
             .collect();
         // Records of one batch may introduce each other's writers: go over
         // them until nothing more is accepted. "Known" only grows.
@@ -467,7 +519,7 @@ impl Roster {
                 if !known.contains(&r.writer) {
                     return true;
                 }
-                let newer = match self.records.get(&r.subject) {
+                let newer = match self.records.get(&(r.subject, r.writer)) {
                     Some(held) if held == *r => return false,
                     Some(held) => r.rank() > held.rank(),
                     None => true,
@@ -478,7 +530,7 @@ impl Roster {
                 known.insert(r.subject);
                 self.follow(r.stamp);
                 if newer {
-                    self.records.insert(r.subject, (*r).clone());
+                    self.insert((*r).clone());
                     changed = true;
                 }
                 false
@@ -562,7 +614,7 @@ impl Roster {
         }
         let stamp = self.hlc.tick(now_ms);
         let record = Record::sign(key, *subject, Status::Removed, stamp);
-        self.records.insert(*subject, record.clone());
+        self.insert(record.clone());
         Some(record)
     }
 
@@ -571,29 +623,36 @@ impl Roster {
     pub fn leave(&mut self, key: &SecretKey, now_ms: u64) -> Record {
         let stamp = self.hlc.tick(now_ms);
         let record = Record::sign(key, self.me, Status::Removed, stamp);
-        self.records.insert(self.me, record.clone());
+        self.insert(record.clone());
         self.reset();
         record
     }
 
     /// Makes this device a device on its own: forgets every other device.
-    /// Kept: its own profile and, when there is one, the record that says
-    /// it was removed (the next pairing writes a newer one; until then a
-    /// former member that has not heard does not bring this device back
-    /// into the group it left).
+    /// Kept: its own profile and, when the newest record about it says
+    /// "removed", that record. Its stamp is remembered as the moment this
+    /// device left: nothing it wrote up to then is taken in again, so a
+    /// former member that has not heard does not bring it back into the
+    /// group it left (the next pairing writes newer records).
     pub fn reset(&mut self) {
         let me = self.me;
-        self.records
-            .retain(|d, r| *d == me && r.status == Status::Removed);
+        let removal = self.own_removal().cloned();
+        self.records.clear();
         self.profiles.retain(|d, _| *d == me);
+        if let Some(removal) = removal {
+            self.left_at = self.left_at.max(removal.stamp);
+            self.insert(removal);
+        }
     }
 
     /// Pairing, step 1 (the device that showed the code): takes the
     /// joiner's roster into a copy of this one and writes `E1` = "the
-    /// joiner is present". Returns the copy's roster and `E1`; this roster
-    /// itself is not changed until [`Roster::pair_host_commit`].
+    /// joiner is present". Returns the copy's roster and `E1`. Of this
+    /// roster itself only the clock moves (to the stamp of `E1`, so that
+    /// whatever this device writes next is later); its rows change with
+    /// [`Roster::pair_host_commit`].
     pub fn pair_host_accept(
-        &self,
+        &mut self,
         key: &SecretKey,
         joiner: &DeviceId,
         req: &Hello,
@@ -604,7 +663,8 @@ impl Roster {
         copy.take_in(Some(joiner), &records, &req.profiles, now_ms);
         let stamp = copy.hlc.tick(now_ms);
         let e1 = Record::sign(key, *joiner, Status::Present, stamp);
-        copy.records.insert(*joiner, e1.clone());
+        copy.insert(e1.clone());
+        self.hlc = copy.hlc;
         (copy.hello(), e1)
     }
 
@@ -625,7 +685,7 @@ impl Roster {
         self.take_in(Some(host), &records, &accept.profiles, now_ms);
         let stamp = self.hlc.tick(now_ms);
         let e2 = Record::sign(key, *host, Status::Present, stamp);
-        self.records.insert(*host, e2.clone());
+        self.insert(e2.clone());
         self.settle(was_grouped, true);
         e2
     }
@@ -819,6 +879,8 @@ mod tests {
         assert!(m.changed && !m.removed_self);
         assert_eq!(a.roster.members().len(), 3);
         assert_eq!(a.roster.record(&a.id).map(|r| r.writer), Some(y.id));
+        // Both records about this device are kept, one per writer.
+        assert_eq!(a.roster.about(&a.id).count(), 2);
         assert!(a.roster.profile(&x.id).is_some());
     }
 
@@ -878,10 +940,11 @@ mod tests {
         assert!(m.changed && m.removed_self);
         assert!(c.roster.members().is_empty() && c.roster.known().is_empty());
         assert!(c.roster.profile(&c.id).is_some() && c.roster.profile(&a.id).is_none());
-        // Hearing it again changes nothing, also from a member that had
-        // not heard (its old rows do not bring C back).
+        // Hearing it again changes nothing.
         assert_eq!(c.roster.merge(&hello, T0 + 7), Merge::default());
         assert!(c.roster.own_removal().is_some());
+        assert_eq!(c.roster.hello().records.len(), 1);
+        assert_eq!(c.roster.left_at(), c.roster.own_removal().unwrap().stamp);
     }
 
     #[test]
@@ -895,11 +958,13 @@ mod tests {
         // why; A takes B off its list.
         assert_eq!(b.roster.merge(&stale, T0 + 2), Merge::default());
         assert_eq!(b.roster.verdict(&a.id), Verdict::Unknown);
-        let shown = Hello {
-            records: vec![b.roster.own_removal().cloned().unwrap()],
-            profiles: vec![],
-        };
-        assert_eq!(shown.records[0], left);
+        assert_eq!(b.roster.hello().records, vec![left.clone()]);
+        let shown = b.roster.farewell_for(&stale).unwrap();
+        assert_eq!(shown.records, vec![left]);
+        assert!(shown.profiles.is_empty());
+        // A stranger is told nothing.
+        assert!(b.roster.farewell_for(&dev("x").roster.hello()).is_none());
+        assert!(a.roster.farewell_for(&stale).is_none());
         assert!(a.roster.merge(&shown, T0 + 3).changed);
         assert!(a.roster.members().is_empty());
         assert_eq!(a.roster.verdict(&b.id), Verdict::Removed);
@@ -967,12 +1032,14 @@ mod tests {
     #[test]
     fn a_host_keeps_nothing_until_the_joiner_confirms() {
         let (mut a, b) = (dev("a"), dev("b"));
-        let before = a.roster.clone();
+        let before = a.roster.hello();
         let (accept, e1) = a
             .roster
             .pair_host_accept(&a.key, &b.id, &b.roster.hello(), T0 + 1);
-        assert_eq!(a.roster, before);
+        assert_eq!(a.roster.hello(), before);
         assert!(accept.records.contains(&e1));
+        // The stamp of `E1` is taken: what the host writes next is later.
+        assert_eq!(a.roster.hlc_last(), e1.stamp);
         // The joiner finished, the host never got the confirmation: on the
         // next session the host recognises its own `E1` and both agree.
         let mut b = b;
@@ -990,7 +1057,53 @@ mod tests {
         let (mut a, mut b) = (dev("a"), dev("b"));
         pair(&mut b, &mut a, T0);
         let hello = a.roster.hello();
-        let back = Roster::restore(a.id, a.roster.hlc_last(), hello.records, hello.profiles);
+        let back = Roster::restore(
+            a.id,
+            a.roster.hlc_last(),
+            a.roster.left_at(),
+            hello.records,
+            hello.profiles,
+        );
         assert_eq!(back, a.roster);
+    }
+
+    /// 2026-11-24, found by the simulator: B uses A's code, C uses A's
+    /// code, D uses B's code. D must come to know A and C: the records
+    /// that introduced them are kept next to the newer ones.
+    #[test]
+    fn a_device_that_joins_later_knows_everybody() {
+        let (mut a, mut b, mut c, mut d) = (dev("a"), dev("b"), dev("c"), dev("d"));
+        pair(&mut b, &mut a, T0);
+        pair(&mut c, &mut a, T0 + 1);
+        pair(&mut d, &mut b, T0 + 2);
+        meet(&mut d, &mut a, T0 + 3);
+        meet(&mut d, &mut c, T0 + 4);
+        meet(&mut a, &mut b, T0 + 5);
+        meet(&mut a, &mut c, T0 + 6);
+        for x in [&a, &b, &c, &d] {
+            assert_eq!(x.roster.members().len(), 3, "{:?}", x.id);
+        }
+        assert_eq!(a.roster.hello(), d.roster.hello());
+    }
+
+    #[test]
+    fn with_the_same_stamp_and_writer_removed_wins() {
+        let (a, b) = (dev("a"), dev("b"));
+        let stamp = compose(T0, 7);
+        let present = Record::sign(&a.key, b.id, Status::Present, stamp);
+        let removed = Record::sign(&a.key, b.id, Status::Removed, stamp);
+        for order in [[&present, &removed], [&removed, &present]] {
+            let mut r = Roster::new(a.id, 0);
+            for rec in order {
+                r.merge(
+                    &Hello {
+                        records: vec![rec.clone()],
+                        profiles: vec![],
+                    },
+                    T0,
+                );
+            }
+            assert_eq!(r.verdict(&b.id), Verdict::Removed);
+        }
     }
 }
