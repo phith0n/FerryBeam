@@ -108,7 +108,8 @@ Files in `deploy/`:
    break the relay's address discovery. With Cloudflare, set the records to "DNS only" (no proxying).
 2. **Firewall.** Allow inbound TCP 80, TCP 443 and UDP 7842, plus SSH. Use the cloud provider's security group:
    ports published by Docker bypass host firewalls such as `ufw`.
-3. **Copy the files.** The build needs the workspace manifests and all crates. From a checkout of the repository:
+3. **Copy the files.** The build needs the workspace manifests and all crates. From an up-to-date checkout of `main`
+   (`git pull` first: an archive of an older checkout silently puts older deploy files on the host):
 
    ```sh
    git archive --format=tar HEAD Cargo.toml Cargo.lock .dockerignore crates deploy \

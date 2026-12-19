@@ -40,7 +40,6 @@ Store and distribution:
 
 - [ ] App Store: export compliance (`ITSAppUsesNonExemptEncryption`), privacy questionnaire, privacy policy and support URLs, review notes
 - [ ] Release workflow: add macOS, Windows and iOS
-- [ ] Apply the stack without the `web` service on the official server (`docker compose up -d --remove-orphans`, then drop `WEB_HOSTNAME` and `WEB_ROOT` from its `.env`)
 - [ ] CLI on the website's download page (after its output is in English)
 - [ ] Android: keep an offline backup of the release signing key (losing it means existing installs can never be updated)
 - [ ] Android: decide on Google Play; decide whether Android needs background push (FCM client + Firebase project; the server side exists but has never run against real Google)
