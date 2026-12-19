@@ -133,6 +133,9 @@ outbox 里的副本不被任何条目引用，只按时间清理。更新后路�
 - 2026-11-24 第一次上传成功：`0.1.0`（构建号 1，96e84ec），`flutter build ipa` 归档后用 `xcodebuild -exportArchive -allowProvisioningUpdates`
   （导出选项 method `app-store-connect`、destination `upload`）导出并上传。下一次上传前先把 `pubspec.yaml` 的构建号改大（`0.1.0+2`）。
   上传时的提醒：2027 年 4 月起必须用 iOS 27 SDK（Xcode 27）构建，现在是 iOS 26.2 SDK。启动画面还是 Flutter 的默认占位图。
+- 2026-11-24 第二次上传：`1.0.0`（构建号 2，成员模型第二版，5513805 之后）。App Store Connect 里建的商店版本是 1.0，构建的版本号必须一致，
+  所以从 0.1.0 改为 1.0.0（`pubspec.yaml`）。构建号 1（0.1.0，旧成员模型）停在"缺少出口合规证明"，不再使用。
+  用 `flutter build ipa --export-options-plist`（destination `upload`）时上传成功后 Flutter 会因本地没有 `build/ios/ipa/` 报错退出，以 Xcode 分发日志里的 "Upload succeeded" 为准。下一次上传前把构建号改成 3。
 - 第一次导出 App Store 包时 Xcode 会在开发者账号里建分发证书和描述文件（自动签名），推送环境自动切到正式（`aps-environment` = production），
   服务端要能发往正式的 APNs。
 
