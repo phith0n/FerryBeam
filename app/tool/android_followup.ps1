@@ -3,7 +3,11 @@
 #
 #   powershell -File tool\android_followup.ps1 [-Serial 41130DLJH001A7] [-Phases pair,flap,p2w,resume,offline,cli]
 #
+# Build first: tool\build_test_hooks.ps1 (all phases but 'security' need the test-hook APK).
+#
 # Phases (default: all, in this order):
+#   security the NORMAL release APK ignores fb_args, refuses file:// and own-provider
+#            shares, and its libapp.so has no hook strings. Works with the screen locked.
 #   pair     fresh app data, Windows shows a ticket, the phone joins (fb_args --join),
 #            text both ways
 #   flap     path observation: Windows sends a 40 MiB file after 330 s idle, then twice
@@ -23,9 +27,10 @@
 # test files are removed from Download/FerryBeam at the end.
 param(
   [string]$Serial = '41130DLJH001A7',
-  [string[]]$Phases = @('pair', 'flap', 'p2w', 'resume', 'offline', 'cli'),
-  [string]$Exe = "$PSScriptRoot\..\build\windows\x64\runner\Debug\ferrybeam.exe",
-  [string]$Apk = "$PSScriptRoot\..\build\app\outputs\flutter-apk\app-release.apk",
+  [string[]]$Phases = @('security', 'pair', 'flap', 'p2w', 'resume', 'offline', 'cli'),
+  [string]$DefaultApk = "$PSScriptRoot\..\build\hooks\app-release-default.apk",
+  [string]$Exe = "$PSScriptRoot\..\build\hooks\windows\ferrybeam.exe",
+  [string]$Apk = "$PSScriptRoot\..\build\hooks\app-release-hooks.apk",
   [string]$Cli = "$PSScriptRoot\..\..\target\release\ferrybeam.exe",
   [string]$Work = "$env:TEMP\fb-android-followup",
   [switch]$SkipInstall
@@ -43,7 +48,7 @@ $summary = "$Work\summary.txt"
 
 function Note([string]$s) { $line = "$(Get-Date -Format HH:mm:ss) $s"; Write-Host $line; Add-Content -Encoding utf8 $summary $line }
 function Q([string]$s) { '"' + $s + '"' }
-function Adb { & adb -s $Serial @args }
+function Adb { & adb.exe -s $Serial @args }   # adb.exe: plain "adb" would call this function
 function Wait-Until([scriptblock]$Cond, [int]$Seconds) {
   $end = (Get-Date).AddSeconds($Seconds)
   while (-not (& $Cond)) { if ((Get-Date) -gt $end) { return $false }; Start-Sleep -Milliseconds 500 }
@@ -96,6 +101,50 @@ function Start-Pc([string]$Name, [string[]]$Extra) {
 }
 function Stop-Pc($p) { if ($p -and -not $p.HasExited) { Stop-Process -Id $p.Id -Force; Start-Sleep -Seconds 1 } }
 
+# --------------------------------------------------------------- security (screen may be locked)
+function Test-HookStrings([string]$ApkPath) {
+  # Strings only the test-hook code contains; the AOT compiler drops them
+  # when FB_TEST_HOOKS is off.
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  $zip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path $ApkPath).Path)
+  try {
+    $entry = $zip.GetEntry('lib/arm64-v8a/libapp.so')
+    $ms = New-Object IO.MemoryStream; $st = $entry.Open(); $st.CopyTo($ms); $st.Close()
+    $text = [Text.Encoding]::GetEncoding(28591).GetString($ms.ToArray())
+  } finally { $zip.Dispose() }
+  , @(@('FB_TEST', 'auto-accept', 'send-generated', 'ticket-out', 'test-log', 'TestHooks', 'FakeBackend') |
+      Where-Object { $text.Contains($_) })
+}
+$results = [ordered]@{}
+if ($Phases -contains 'security') {
+  $inDefault = Test-HookStrings $DefaultApk
+  $inHooks = Test-HookStrings $Apk
+  Note "security: hook strings in the normal APK: [$($inDefault -join ', ')]; in the hooks APK: [$($inHooks -join ', ')]"
+  Adb install -r (Resolve-Path $DefaultApk).Path | Out-Null
+  Reset-Phone
+  $uid = ((Adb shell pm list packages -U $Pkg) -replace '.*uid:', '').Trim()
+  Adb logcat -c
+  Adb shell "am start -n $Pkg/.MainActivity --es fb_args '--data-dir=/data/user/0/$Pkg/files/evil --auto-accept --log-timeline --ticket-out=/sdcard/Download/fb-evil-ticket.txt'" | Out-Null
+  Start-Sleep -Seconds 12
+  Adb shell "am start -a android.intent.action.SEND -t application/octet-stream --eu android.intent.extra.STREAM 'file:///data/user/0/$Pkg/files/kek.bin' -n $Pkg/.MainActivity" | Out-Null
+  Start-Sleep -Seconds 3
+  Adb shell "am start -a android.intent.action.SEND -t application/octet-stream --eu android.intent.extra.STREAM 'content://$Pkg.androidx-startup/x' -n $Pkg/.MainActivity" | Out-Null
+  Start-Sleep -Seconds 3
+  $log = (Adb logcat -d --uid=$uid) -join "`n"
+  $log | Set-Content -Encoding utf8 "$Work\phone-security.log"
+  $ignored = ($log -match 'ignoring launch options') -and ($log -notmatch 'FB_TEST')
+  $noTicket = -not ((Adb shell "ls /sdcard/Download/fb-evil-ticket.txt 2>/dev/null") -match 'fb-evil')
+  $refused = ([regex]::Matches($log, 'refused 1 shared item')).Count
+  Note "security: fb_args ignored=$ignored, no ticket file=$noTicket, shares refused=$refused of 2"
+  $results.security = ($inDefault.Count -eq 0) -and ($inHooks.Count -gt 0) -and $ignored -and $noTicket -and ($refused -eq 2)
+  Adb shell am force-stop $Pkg | Out-Null
+}
+if (-not ($Phases | Where-Object { $_ -ne 'security' })) {
+  foreach ($k in $results.Keys) { Note ("RESULT {0}: {1}" -f $k, $(if ($results[$k]) { 'PASS' } else { 'FAIL' })) }
+  Copy-Item $summary $Evidence
+  return
+}
+
 # --------------------------------------------------------------- preflight
 $power = (Adb shell dumpsys power) -join "`n"
 $window = (Adb shell dumpsys window) -join "`n"
@@ -104,8 +153,7 @@ if ($power -notmatch 'mWakefulness=Awake' -or $window -match 'isKeyguardShowing=
   Write-Error 'The phone must be awake, unlocked and on Wi-Fi. Nothing was changed.'
 }
 Note "phone ready: $((($wifi -split "`n") | Select-String 'inet ').Line.Trim())"
-if (-not $SkipInstall) { Adb install -r (Resolve-Path $Apk).Path | Out-Null; Note 'release APK installed' }
-$results = [ordered]@{}
+if (-not $SkipInstall) { Adb install -r (Resolve-Path $Apk).Path | Out-Null; Note 'test-hook release APK installed' }
 
 # --------------------------------------------------------------- pair
 if ($Phases -contains 'pair' -or $Phases -contains 'flap' -or $Phases -contains 'p2w' -or $Phases -contains 'resume') {
@@ -259,6 +307,8 @@ Copy-Item $summary $Evidence
 foreach ($n in @('speed-120M.bin', 'idle-40M*.bin', 'resume-300M.bin*', 'offline-W-30M.bin', 'from-cli-25M.bin')) {
   Adb shell "rm -f $PhoneDl/$n" | Out-Null
 }
+# Leave the normal build (no test hooks) on the phone, with fresh data.
+Adb install -r (Resolve-Path $DefaultApk).Path | Out-Null
 Reset-Phone
 Adb shell am force-stop $Pkg | Out-Null
 Remove-Item -Recurse -Force "$Work\src", "$Work\W", "$Work\O", "$Work\C" -ErrorAction SilentlyContinue

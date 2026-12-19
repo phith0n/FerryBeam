@@ -1,8 +1,20 @@
+import java.util.Base64
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+// Test hooks (debug launch options read from the `fb_args` intent extra) are
+// compiled in only when the build passes --dart-define=FB_TEST_HOOKS=true,
+// the same switch the Dart side reads (lib/dev/flags.dart). The Flutter
+// tool hands dart-defines to Gradle base64-encoded in `dart-defines`.
+val fbTestHooks: Boolean = (project.findProperty("dart-defines") as String?)
+    ?.split(",")
+    ?.map { String(Base64.getDecoder().decode(it)) }
+    ?.contains("FB_TEST_HOOKS=true")
+    ?: false
 
 android {
     namespace = "app.ferrybeam"
@@ -27,6 +39,11 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        buildConfigField("boolean", "FB_TEST_HOOKS", fbTestHooks.toString())
+    }
+
+    buildFeatures {
+        buildConfig = true
     }
 
     buildTypes {

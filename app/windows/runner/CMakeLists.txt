@@ -31,6 +31,15 @@ target_compile_definitions(${BINARY_NAME} PRIVATE "FLUTTER_VERSION_BUILD=${FLUTT
 # Disable Windows macros that collide with C++ standard library functions.
 target_compile_definitions(${BINARY_NAME} PRIVATE "NOMINMAX")
 
+# Test hooks (see lib/dev/flags.dart): only when the build was made with
+# --dart-define=FB_TEST_HOOKS=true. The Flutter tool writes the dart-defines,
+# base64-encoded, into generated_config.cmake; "RkJfVEVTVF9IT09LUz10cnVl" is
+# base64("FB_TEST_HOOKS=true").
+include("${CMAKE_CURRENT_SOURCE_DIR}/../flutter/ephemeral/generated_config.cmake" OPTIONAL)
+if(FLUTTER_TOOL_ENVIRONMENT MATCHES "RkJfVEVTVF9IT09LUz10cnVl")
+  target_compile_definitions(${BINARY_NAME} PRIVATE "FB_TEST_HOOKS=1")
+endif()
+
 # Add dependency libraries and include directories. Add any application-specific
 # dependencies here.
 target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app)

@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:pasteboard/pasteboard.dart';
 
+import '../dev/flags.dart';
 import 'platform_services.dart';
 
 /// [PlatformServices] for the real Windows and Android apps.
@@ -63,8 +64,12 @@ class RealPlatformServices implements PlatformServices {
 
   /// Launch arguments: `main`'s args on Windows, the `fb_args` intent extra
   /// on Android.
+  ///
+  /// Android has no product use for launch options, so without test hooks
+  /// the intent extra is never read (Kotlin refuses it as well).
   Future<List<String>> launchArgs(List<String> mainArgs) async {
     if (!Platform.isAndroid) return mainArgs;
+    if (!kTestHooks) return const [];
     final extra = await _android.invokeMethod<String>('launchArgs');
     if (extra == null || extra.trim().isEmpty) return mainArgs;
     return extra.trim().split(RegExp(r'\s+'));

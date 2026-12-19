@@ -8,7 +8,7 @@
 # `requests` / `accept`.
 param(
   [string]$Cli = "$PSScriptRoot\..\..\target\release\ferrybeam.exe",
-  [string]$Exe = "$PSScriptRoot\..\build\windows\x64\runner\Debug\ferrybeam.exe",
+  [string]$Exe = "$PSScriptRoot\..\build\hooks\windows\ferrybeam.exe",
   [string]$Work = "$env:TEMP\fb-e2e-cli-gui",
   [string]$Policy,
   [int]$TimeoutSec = 300

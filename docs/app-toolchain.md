@@ -313,3 +313,13 @@ release 体积：arm64 单 ABI 的 release APK 52 MB；debug APK（三个 ABI、
 | 14 | release 构建不能 `run-as`，手机上没法放一个"手机原创"的测试文件 | 测试钩子 `--send-generated=NAME:MiB:SEED` 在手机上生成确定性内容，电脑上 `dart run tool/make_test_file.dart` 生成同样内容比哈希 |
 | 15 | 手机日志里只想要本应用的行，但应用重启后 PID 会变 | `adb logcat --uid=<应用 uid>`（`pm list packages -U app.ferrybeam` 查 uid） |
 | 16 | Windows PowerShell 5 读含中文的 `.ps1` 乱码 | 脚本存成带 BOM 的 UTF-8（`tool/android_followup.ps1`） |
+
+### 7.2 测试钩子改为编译期开关（安全审查后）
+
+| # | 现象 | 解决 |
+|---|---|---|
+| 17 | `build.gradle.kts` 里写 `java.util.Base64` 报 `Unresolved reference 'util'` | 脚本里 `java` 指向 Gradle 的 java 扩展；文件头 `import java.util.Base64` |
+| 18 | `--dart-define` 传不到 Windows runner 的 C++ | Flutter 把 dart-defines（逐个 base64）写进 `windows/flutter/ephemeral/generated_config.cmake` 的 `FLUTTER_TOOL_ENVIRONMENT`；`runner/CMakeLists.txt` include 它并匹配 `base64("FB_TEST_HOOKS=true")` = `RkJfVEVTVF9IT09LUz10cnVl` |
+| 19 | 带钩子和不带钩子的包共用 `build\windows\…\Debug` 与 `app-release.apk` 输出路径，容易拿错 | `tool/build_test_hooks.ps1` 构建后复制到 `build\hooks\`，脚本默认只用那里的产物 |
+| 20 | PowerShell 里自定义函数 `R` / `Adb` 出怪错（`Invoke-History …`、调用深度溢出） | `r` 是 `Invoke-History` 的别名；函数名 `Adb` 与命令 `adb` 不区分大小写，函数里调 `adb` 会递归。改名或写 `adb.exe` |
+| 21 | Windows debug 包里仍能搜到钩子字符串 | debug 是 JIT，`kernel_blob.bin` 含全部源码；摇树只看 release（`data/app.so`、APK 的 `libapp.so`） |

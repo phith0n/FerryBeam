@@ -136,6 +136,9 @@ class L10nZh extends L10n {
   String get errMailboxForbidden => '服务器拒绝转交给某台设备（它可能已被移除或尚未登记），等直接连上后会自动补齐。';
 
   @override
+  String get shareConfirmTitle => '发送到你的所有设备？';
+
+  @override
   String get retry => '重试';
 
   @override

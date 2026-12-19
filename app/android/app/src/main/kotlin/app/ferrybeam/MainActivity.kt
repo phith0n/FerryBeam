@@ -5,6 +5,7 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.ClipData
+import android.content.ContentResolver
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -51,7 +52,13 @@ class MainActivity : FlutterActivity() {
                         result.success(pendingShare)
                         pendingShare = null
                     }
-                    "launchArgs" -> result.success(intent?.getStringExtra(EXTRA_ARGS))
+                    "launchArgs" -> {
+                        // Debug launch options exist only in test-hook builds;
+                        // otherwise any app could steer FerryBeam through them.
+                        result.success(
+                            if (BuildConfig.FB_TEST_HOOKS) intent?.getStringExtra(EXTRA_ARGS) else null,
+                        )
+                    }
                     "nodeEnvironment" -> io.execute {
                         // Keystore calls can take a moment; keep them off
                         // the main thread.
@@ -97,6 +104,9 @@ class MainActivity : FlutterActivity() {
         // Only a fresh launch carries a share; a recreated activity (rotation,
         // process restore) would otherwise send the same thing twice.
         if (savedInstanceState == null) handleShare(intent)
+        if (!BuildConfig.FB_TEST_HOOKS && intent?.hasExtra(EXTRA_ARGS) == true) {
+            Log.w(TAG, "ignoring launch options: this build has no test hooks")
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -189,7 +199,15 @@ class MainActivity : FlutterActivity() {
         if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) return
 
         val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
-        val uris = collectUris(intent)
+        val all = collectUris(intent)
+        val uris = all.filter(::acceptableShareUri)
+        if (uris.size != all.size) Log.w(TAG, "refused ${all.size - uris.size} shared item(s)")
+        // A share whose files were all refused is dropped as a whole (its
+        // EXTRA_TEXT would only be a caption).
+        if (all.isNotEmpty() && uris.isEmpty()) {
+            intent.action = Intent.ACTION_MAIN
+            return
+        }
         // Consume the intent so it is not handled again.
         intent.action = Intent.ACTION_MAIN
 
@@ -224,6 +242,20 @@ class MainActivity : FlutterActivity() {
             }
         }
         return uris.toList()
+    }
+
+    /**
+     * Only `content://` URIs from *another* app's provider. Refuses
+     * `file://` (it would let any app make FerryBeam read and send its own
+     * private files), every other scheme, and content URIs served by this
+     * app's own providers.
+     */
+    private fun acceptableShareUri(uri: Uri): Boolean {
+        if (uri.scheme != ContentResolver.SCHEME_CONTENT) return false
+        val authority = uri.authority ?: return false
+        if (authority == packageName || authority.startsWith("$packageName.")) return false
+        val provider = packageManager.resolveContentProvider(authority, 0) ?: return false
+        return provider.packageName != packageName
     }
 
     private fun deliver(share: Map<String, Any?>) {

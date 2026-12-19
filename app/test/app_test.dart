@@ -153,6 +153,43 @@ void main() {
       await h.close(tester);
     });
 
+    testWidgets('a share from another app is sent only after confirming', (
+      tester,
+    ) async {
+      final h = await pumpApp(
+        tester,
+        desktop: false,
+        size: const Size(420, 860),
+      );
+      final before = h.controller.items.length;
+
+      h.platform.shareController.add(
+        const SharedPayload(text: 'shared but refused'),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Send to all your devices?'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pump();
+      await tester.pump();
+      expect(h.controller.items.length, before);
+
+      h.platform.shareController.add(
+        const SharedPayload(text: 'shared and confirmed'),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('shared and confirmed'), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, 'Send'));
+      await tester.pump();
+      await tester.pump();
+      final last = h.controller.items.last;
+      expect(last, isA<TextItem>());
+      expect((last as TextItem).text, 'shared and confirmed');
+
+      await h.close(tester);
+    });
+
     testWidgets('dropped files are sent', (tester) async {
       final h = await pumpApp(tester);
 

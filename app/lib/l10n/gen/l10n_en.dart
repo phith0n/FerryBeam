@@ -163,6 +163,9 @@ class L10nEn extends L10n {
       'The server would not deliver to a device. It may have been removed or not be set up yet; it will catch up over a direct connection.';
 
   @override
+  String get shareConfirmTitle => 'Send to all your devices?';
+
+  @override
   String get retry => 'Try again';
 
   @override

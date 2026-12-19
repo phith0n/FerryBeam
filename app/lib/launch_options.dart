@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'dev/flags.dart';
+
 /// Options read from the command line (Windows) or from the `fb_args` intent
 /// extra (Android). All are optional; they exist so the app can be put into a
 /// known state for demos, screenshots and the autostart entry.
@@ -76,10 +78,24 @@ class LaunchOptions {
   /// Unattended test steps (see `dev/test_hooks.dart`).
   final TestHooksOptions hooks;
 
+  /// Builds without test hooks ([kTestHooks] false) only honour
+  /// `--minimized` (the autostart entry) and ignore everything else, including
+  /// the environment, so no other program can steer the app through its
+  /// command line or (on Android) an intent extra.
   factory LaunchOptions.parse(
     List<String> args, {
     Map<String, String> environment = const {},
   }) {
+    if (!kTestHooks) {
+      return LaunchOptions(minimized: args.contains('--minimized'));
+    }
+    return LaunchOptions._parseWithTestOptions(args, environment);
+  }
+
+  factory LaunchOptions._parseWithTestOptions(
+    List<String> args,
+    Map<String, String> environment,
+  ) {
     String? value(String name) {
       for (final arg in args) {
         if (arg.startsWith('--$name=')) return arg.substring(name.length + 3);

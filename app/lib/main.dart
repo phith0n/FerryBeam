@@ -9,6 +9,7 @@ import 'app.dart';
 import 'backend/backend.dart';
 import 'backend/fake_backend.dart';
 import 'backend/rust_backend.dart';
+import 'dev/flags.dart';
 import 'dev/test_hooks.dart';
 import 'launch_options.dart';
 import 'platform/real_platform_services.dart';
@@ -34,11 +35,12 @@ Future<void> main(List<String> args) async {
       ? DevicePlatform.android
       : DevicePlatform.windows;
 
-  // The real core by default; `--backend=fake` (or FERRYBEAM_BACKEND=fake)
-  // runs the in-memory demo backend instead.
+  // The real core. Builds with test hooks can run the in-memory demo backend
+  // instead (`--backend=fake` or FERRYBEAM_BACKEND=fake); in other builds
+  // `kTestHooks` is a constant false and that branch is compiled out.
   final FerryBeamBackend backend;
   NodeConfig config;
-  if (options.fakeBackend) {
+  if (kTestHooks && options.fakeBackend) {
     backend = FakeBackend(
       selfPlatform: devicePlatform,
       chinese: language == 'zh',
@@ -80,7 +82,7 @@ Future<void> main(List<String> args) async {
 
   await controller.init(config);
 
-  if (options.hooks.any) {
+  if (kTestHooks && options.hooks.any) {
     unawaited(
       TestHooks(
         options.hooks,

@@ -202,19 +202,34 @@ flutter gen-l10n
 # Windows
 flutter build windows --debug
 build\windows\x64\runner\Debug\ferrybeam.exe [启动参数]
+powershell -File tool\build_test_hooks.ps1 # 端到端脚本要用带测试钩子的包（build\hooks\），见下
 powershell -File tool\e2e_windows.ps1      # 两个实例互传 + 断点续传，见下
 
 # Android（arm64；cargokit 在 debug 下还会顺带编 x86 / x86_64）
 flutter build apk --debug --target-platform android-arm64     # 约 2 分钟（Rust 已缓存时）
 flutter build apk --release --target-platform android-arm64   # 约 3.5 分钟，52 MB
 adb -s <序列号> install -r build\app\outputs\flutter-apk\app-debug.apk
-adb -s <序列号> shell am start -n app.ferrybeam/.MainActivity --es fb_args "--open=probe"
+adb -s <序列号> shell am start -n app.ferrybeam/.MainActivity --es fb_args "--open=probe"   # 只对带钩子的包有效
 ```
 
 ### 启动参数
 
-`lib/launch_options.dart`；Windows 走命令行，Android 走 intent extra `fb_args`（按空白分割，所以 Android 上的参数值不能含空格）。
-**release 构建同样接收 `fb_args` 和外部 `ACTION_SEND`**（Kotlin 直接读 Intent，不受 Flutter 3.50 入口 Intent 校验影响，已实测）。
+**只有"带测试钩子"的构建才认这些参数。** 开关是编译期的 `--dart-define=FB_TEST_HOOKS=true`（`lib/dev/flags.dart` 的 `kTestHooks`），
+默认关闭；`tool/build_test_hooks.ps1` 构建带钩子的 Windows debug 包（`build\hooks\windows\`）和 Android release 包
+（`build\hooks\app-release-hooks.apk`，另附一个不带钩子的 `app-release-default.apk` 供对照）。**带钩子的包不能发给用户。**
+
+- 不带钩子的构建：只认 `--minimized`（开机自启项用，只决定启动时是否显示窗口，不涉及数据和网络）。
+  Dart 侧 `LaunchOptions.parse` 直接返回；`FakeBackend`、`TestHooks`、自截图的分支都由常量 `kTestHooks` 守护，被 AOT 编译整体去掉；
+  环境变量 `FERRYBEAM_DATA_DIR` / `FERRYBEAM_BACKEND` 也不读。
+  Android：`BuildConfig.FB_TEST_HOOKS`（`build.gradle.kts` 从 Flutter 传给 Gradle 的 `dart-defines` 里解出）为 false 时 Kotlin 不读 `fb_args`，
+  只记一条 `ignoring launch options`；Dart 侧也不调用该通道方法。
+  Windows runner：`runner/CMakeLists.txt` 从 `generated_config.cmake` 的 `DART_DEFINES` 里识别该开关并定义 `FB_TEST_HOOKS`；
+  未定义时 `--data-dir` 不能绕过单实例，`--window=` 也不认。
+- 带钩子的构建：Windows 走命令行，Android 走 intent extra `fb_args`（按空白分割，参数值不能含空格）。
+
+如何确认"去掉"而不是"不生效"：在 release 产物里搜只有钩子代码才有的字符串（`FB_TEST`、`auto-accept`、`send-generated`、`ticket-out`、
+`test-log`、`TestHooks`、`FakeBackend`）。默认 APK 的 `libapp.so` 和 Windows release 的 `data/app.so` 里一个都没有，带钩子的 APK 里全部存在
+（`android_followup.ps1 -Phases security` 自动做这个检查）。
 
 | 参数 | 作用 |
 |---|---|
@@ -229,7 +244,7 @@ adb -s <序列号> shell am start -n app.ferrybeam/.MainActivity --es fb_args "-
 | `--shot=<png>`、`--shot-delay-ms=N`、`--quit-after-shot` | 应用把**自己渲染的画面**写成 PNG（不截屏幕） |
 | `--window=WxH` | 仅 Windows：窗口逻辑尺寸 |
 
-测试钩子（`lib/dev/test_hooks.dart`，每一步打印 `FB_TEST …` 行到调试输出 / logcat，`--test-log=PATH` 另写一份）：
+以下全部只在带钩子的构建里有效。测试钩子（`lib/dev/test_hooks.dart`，每一步打印 `FB_TEST …` 行到调试输出 / logcat，`--test-log=PATH` 另写一份）：
 
 | 参数 | 作用 |
 |---|---|
@@ -400,8 +415,10 @@ Android 截图用 `adb exec-out screencap -p`（只在 FerryBeam 处于前台时
 | 通知权限弹窗 | 已验证 | `pm revoke` 后启动 → 系统弹窗"允许 FerryBeam 向您发送通知吗？"→ 点"允许"→ `granted=true` |
 | 组播锁 | 已验证（拿到锁） | `multicast lock held=true`；手机与电脑之间 mDNS 发现本身没单独验证 |
 | 网络变化通知核心库 | 部分验证 | 回调确实触发（`network changed (available)` / `(link properties)`，Kotlin 日志）；**切换网络后的效果未验证**（不能动手机的网络设置） |
+| **安全：外部应用经 `fb_args` 操纵应用** | 已修复并验证 | 见第 4 节"启动参数"。手机（锁屏）上装默认 release APK：带 `--data-dir … --auto-accept --ticket-out=…` 启动后 logcat 只有 `ignoring launch options`、没有任何 `FB_TEST` 行、票据文件没有生成；默认 APK 的 `libapp.so` 不含钩子字符串。Windows 默认构建：带 `--data-dir --auto-accept --ticket-out --test-log --shot --backend=fake` 启动，目录 / 票据 / 日志 / 截图都没有生成，节点用的是默认数据目录；第二次带 `--data-dir` 启动时按单实例交给已运行的实例 |
+| **安全：分享入口** | 已修复，部分验证 | Kotlin 只接受 `content://`，且拒绝本应用自己的提供者（按 authority 前缀和 `resolveContentProvider` 的包名判断）；文件全部被拒的分享整体丢弃。Dart 侧收到分享后先弹确认框（文字摘要、每个文件的名字和大小），点"发送"才发，点"取消"会删除 `cache/outbox` 里的副本。验证：手机上 `file:///data/user/0/app.ferrybeam/files/kek.bin` 和 `content://app.ferrybeam.androidx-startup/x` 两个分享都被拒（logcat `refused 1 shared item(s)`）；确认框有组件测试（取消不发、确认后发）。真机上确认框的外观、来自相册的 `content://` 分享能否通过：**未验证**（手机锁屏） |
 | 分享菜单：文字（冷 / 热启动） | 已验证（debug 与 release） | `am start -a SEND -t text/plain …`；修了一个冷启动缺陷：分享先于节点启动到达时报 `node not started` 且内容丢失（`AppShell._onShare` 现在先 `await controller.whenReady`） |
-| 分享菜单：单个文件（冷 / 热启动） | 已验证（debug 与 release），有限制 | 用 `file://` 指向应用私有目录的文件。**`content://` 授权路径没验证**：shell 无法替 MediaStore / ExternalStorageProvider 的 URI 授权（SecurityException） |
+| 分享菜单：单个文件（冷 / 热启动） | 需要重测 | 上一轮是用 `file://` 测的，这条路径现在按设计被拒绝；`content://` 分享只能从相册 / 文件应用手动测（shell 无法替 MediaStore / ExternalStorageProvider 的 URI 授权） |
 | 分享菜单：多个文件 | 未验证 | `am start` 无法构造 `Uri` 列表的 `EXTRA_STREAM`；需手动从相册 / 文件应用分享 |
 | release 构建下外部 intent 是否被接收 | 已验证 | release APK：外部 `ACTION_SEND`（冷 / 热）与 `fb_args` 都生效；Flutter 的 "will be IGNORED in release builds" 告警只针对它自己的入口处理，不影响我们在 Kotlin 里读 Intent |
 | 返回键 | 已验证 | 诊断页按返回回到三页外壳，前任记录的"离开前台"没有复现 |
@@ -421,6 +438,17 @@ Android 截图用 `adb exec-out screencap -p`（只在 FerryBeam 处于前台时
 | 两端 `Offline` 策略的全新配对与互传 | `offline` |
 | 命令行端 ↔ 手机 | `cli` |
 | 无网络时 mDNS 告警是否已被压掉 | 不在脚本里；需要手机断网，不能由我们改网络设置 |
+
+### 对外入口逐项检查（安全审查后）
+
+| 入口 | 结论 |
+|---|---|
+| `MainActivity`（`exported="true"`：启动器、`SEND` / `SEND_MULTIPLE`） | 启动参数见上（默认构建不读）；分享只接受其他应用提供者的 `content://`，且要用户确认。没有 deep link / `VIEW` intent-filter |
+| `TransferService` | `exported="false"`，只有本应用能启动；它读的 extra 只是通知标题 / 文字 / 进度 |
+| 通知点击的 `PendingIntent` | 显式指向 `MainActivity`、`FLAG_IMMUTABLE`、不带 extra |
+| 插件带进来的组件（合并后的清单） | ML Kit / CameraX 的服务和 `MlKitInitProvider`、`androidx.startup` 提供者、`GoogleApiActivity` 都是 `exported="false"`；唯一导出的是 `androidx.profileinstaller.ProfileInstallReceiver`，要求 `android.permission.DUMP`（只有系统 / shell 有） |
+| `<queries>` 里的 `PROCESS_TEXT` | 只是声明可查询，不是入口 |
+| Windows 命令行 | 默认构建只认 `--minimized`；自启注册表项写的也只有它 |
 
 ### 第三阶段接手建议
 

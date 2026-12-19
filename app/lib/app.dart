@@ -5,6 +5,7 @@ import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'l10n/gen/l10n.dart';
+import 'dev/flags.dart';
 import 'launch_options.dart';
 import 'platform/platform_services.dart';
 import 'state/app_controller.dart';
@@ -59,7 +60,7 @@ class _FerryBeamAppState extends State<FerryBeamApp> {
   void initState() {
     super.initState();
     final path = widget.options.shotPath;
-    if (path != null) {
+    if (kTestHooks && path != null) {
       Future<void>.delayed(widget.options.shotDelay, () async {
         await captureApp(path);
         if (widget.options.quitAfterShot) await widget.platform.quit();

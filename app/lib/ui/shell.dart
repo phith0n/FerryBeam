@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -104,6 +105,18 @@ class _AppShellState extends State<AppShell> {
     _go(_timeline);
     // A share can launch the app: wait until the node is running.
     await controller.whenReady;
+    if (!mounted) return;
+    // Another app started this; nothing leaves the device until the user
+    // has seen what it is and said yes.
+    final confirmed = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => ShareConfirmDialog(share: share),
+    );
+    if (confirmed != true) {
+      _discardShareCopies(share);
+      return;
+    }
     try {
       if (share.paths.isNotEmpty) await controller.sendFiles(share.paths);
       final text = share.text?.trim();
@@ -119,6 +132,20 @@ class _AppShellState extends State<AppShell> {
         ),
       ),
     );
+  }
+
+  /// Android copies shared files into `cache/outbox/` before Dart sees
+  /// them; a refused share leaves nothing behind.
+  void _discardShareCopies(SharedPayload share) {
+    final marker = '${Platform.pathSeparator}outbox${Platform.pathSeparator}';
+    for (final path in share.paths) {
+      if (!path.contains(marker)) continue;
+      try {
+        File(path).parent.deleteSync(recursive: true);
+      } on FileSystemException {
+        // Already gone; the cache is the system's to clear anyway.
+      }
+    }
   }
 
   void _onNotice(Notice notice) {
@@ -547,5 +574,62 @@ class _RailItem extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+/// Asks before sending what another app shared: the text (shortened) and
+/// each file with its size.
+class ShareConfirmDialog extends StatelessWidget {
+  const ShareConfirmDialog({super.key, required this.share});
+
+  final SharedPayload share;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L10n.of(context);
+    final text = share.text?.trim();
+    return AlertDialog(
+      title: Text(l.shareConfirmTitle),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (text != null && text.isNotEmpty)
+              Text(
+                text.length > 300 ? '${text.substring(0, 300)}…' : text,
+                maxLines: 6,
+                overflow: TextOverflow.ellipsis,
+              ),
+            for (final path in share.paths)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  '${path.split(RegExp(r'[\/]')).last}  ·  '
+                  '${formatBytes(_sizeOf(path))}',
+                ),
+              ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(false),
+          child: Text(l.cancel),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(true),
+          child: Text(l.send),
+        ),
+      ],
+    );
+  }
+
+  static int _sizeOf(String path) {
+    try {
+      return File(path).lengthSync();
+    } on FileSystemException {
+      return 0;
+    }
   }
 }

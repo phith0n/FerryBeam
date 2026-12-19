@@ -9,7 +9,7 @@
 # Milestone screenshots (the app's own rendering) go to <work>\shots\A|B.
 param(
   [int]$BigMb = 120,
-  [string]$Exe = "$PSScriptRoot\..\build\windows\x64\runner\Debug\ferrybeam.exe",
+  [string]$Exe = "$PSScriptRoot\..\build\hooks\windows\ferrybeam.exe",
   [string]$Work = "$env:TEMP\fb-e2e-windows",
   [int]$TimeoutSec = 600,
   # Phase 2: the receiver is offline when the file is sent, is killed in the

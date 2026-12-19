@@ -2,11 +2,12 @@
 # of its own rendering (see lib/launch_options.dart). Nothing but FerryBeam's
 # own pixels is captured.
 #
-# Usage:  powershell -File app/tool/shots.ps1 [-Config Debug|Release]
-param([string]$Config = 'Debug')
+# Needs the test-hook build (tool/build_test_hooks.ps1): --shot, --locale,
+# --tab ... are ignored by normal builds.
+# Usage:  powershell -File app/tool/shots.ps1
 $ErrorActionPreference = 'Stop'
 $app = Split-Path -Parent $PSScriptRoot
-$exe = Join-Path $app "build\windows\x64\runner\$Config\ferrybeam.exe"
+$exe = Join-Path $app "build\hooks\windows\ferrybeam.exe"
 $out = Join-Path $app 'docs\screenshots'
 New-Item -ItemType Directory -Force $out | Out-Null
 

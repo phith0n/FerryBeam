@@ -48,6 +48,7 @@
   "errPairingInterrupted": "The connection dropped before pairing finished. Make a new code and try again.",
   "errMailboxFull": "A device has been offline for a long time and its server mailbox is full. It will catch up when it is back online.",
   "errMailboxForbidden": "The server would not deliver to a device. It may have been removed or not be set up yet; it will catch up over a direct connection.",
+  "shareConfirmTitle": "Send to all your devices?",
   "retry": "Try again",
   "view": "View",
   "moreActions": "More",

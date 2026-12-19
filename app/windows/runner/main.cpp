@@ -11,13 +11,18 @@
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
   // Single instance: a second launch only brings the first one forward.
-  // Exception: `--data-dir=PATH` (or FERRYBEAM_DATA_DIR) runs a separate node
-  // from its own directory, so two instances can pair with each other on one
-  // PC for testing. The core's directory lock still stops two processes
-  // from sharing one data directory.
+  // Exception, in test-hook builds only (FB_TEST_HOOKS, see
+  // runner/CMakeLists.txt): `--data-dir=PATH` (or FERRYBEAM_DATA_DIR) runs a
+  // separate node from its own directory, so two instances can pair with
+  // each other on one PC. The core's directory lock still stops two
+  // processes from sharing one data directory.
+#ifdef FB_TEST_HOOKS
   const bool separate_node =
       wcsstr(::GetCommandLineW(), L"--data-dir=") != nullptr ||
       ::GetEnvironmentVariableW(L"FERRYBEAM_DATA_DIR", nullptr, 0) > 0;
+#else
+  const bool separate_node = false;
+#endif
   if (!separate_node && DesktopIntegration::HandOverToRunningInstance()) {
     return EXIT_SUCCESS;
   }
@@ -38,14 +43,16 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
       GetCommandLineArguments();
 
   bool start_hidden = false;
-  // Logical size of the window; `--window=420x800` overrides it (used to
-  // look at the phone layout on a desktop).
+  // Logical size of the window; in test-hook builds `--window=420x800`
+  // overrides it (used to look at the phone layout on a desktop).
   int width = 1080;
   int height = 720;
   for (const std::string& argument : command_line_arguments) {
     if (argument == "--minimized") {
       start_hidden = true;
-    } else if (argument.rfind("--window=", 0) == 0) {
+    }
+#ifdef FB_TEST_HOOKS
+    else if (argument.rfind("--window=", 0) == 0) {
       int w = 0;
       int h = 0;
       if (sscanf_s(argument.c_str() + 9, "%dx%d", &w, &h) == 2 && w >= 320 &&
@@ -54,6 +61,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
         height = h;
       }
     }
+#endif
   }
 
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));

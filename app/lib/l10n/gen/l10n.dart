@@ -301,6 +301,12 @@ abstract class L10n {
   /// **'The server would not deliver to a device. It may have been removed or not be set up yet; it will catch up over a direct connection.'**
   String get errMailboxForbidden;
 
+  /// No description provided for @shareConfirmTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Send to all your devices?'**
+  String get shareConfirmTitle;
+
   /// No description provided for @retry.
   ///
   /// In en, this message translates to:
