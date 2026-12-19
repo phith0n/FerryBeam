@@ -176,7 +176,7 @@ class L10nEn extends L10n {
 
   @override
   String get resetDataBody =>
-      'This removes this device\'s identity, timeline and settings, and the files FerryBeam has received. You will pair it with your other devices again. Save any files you want to keep first.';
+      'Everything FerryBeam keeps on this device will be deleted: its history, settings and the files it has received. This cannot be undone. Files you already saved somewhere else are not affected. You will then need to pair it with your other devices again.';
 
   @override
   String get resetAsNewDevice =>
@@ -191,11 +191,7 @@ class L10nEn extends L10n {
 
   @override
   String get resetAsNewDeviceBody =>
-      'Everything FerryBeam keeps on this Mac will be cleared: its history, settings and the files it has received. Save any files you want to keep first. Your other devices will then see this Mac as a new device, and you will need to pair it with them again. We suggest removing this Mac from the device list on one of your other devices first.';
-
-  @override
-  String get resetAsNewDeviceBodyPhone =>
-      'Everything FerryBeam keeps on this iPhone will be cleared: its history, settings and the files it has received. Save any files you want to keep first. Your other devices will then see this iPhone as a new device, and you will need to pair it with them again. We suggest removing this iPhone from the device list on one of your other devices first.';
+      'Everything FerryBeam keeps on this device will be deleted: its history, settings and the files it has received. This cannot be undone. Files you already saved somewhere else are not affected. You will then need to pair it with your other devices again. We suggest removing this device from the device list on one of your other devices first.';
 
   @override
   String get resetAsNewDeviceConfirm => 'Clear and start over';

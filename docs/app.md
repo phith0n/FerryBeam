@@ -1085,6 +1085,11 @@ xcrun devicectl device process launch --device $DEV --terminate-existing app.fer
 **iOS 权限**：新增 `NSPhotoLibraryAddUsageDescription`（只写入，中英文）。`UIFileSharingEnabled` / `LSSupportsOpeningDocumentsInPlace`
 **保留**：旧版本收到的文件还在 `Documents`，用户仍可在"文件"App 里拿到；新收到的文件不再放那里。
 
+**"清除本机数据 / 作为新设备重新开始"**（老板决定，所有平台一致）：收到的文件随数据目录一起删除，不移动、不保留。
+确认框统一文案"这台设备上 FerryBeam 保存的记录、设置和收到的文件都会被删除，无法恢复。已经保存到其他地方的文件不受影响。
+之后需要和其他设备重新配对。"（"重新开始"再加一句"建议先在另一台设备的设备列表里移除这台设备"），确认按钮是危险色。
+原来区分 Mac / iPhone 的 `resetAsNewDeviceBodyPhone` 删除。
+
 ### 11.3 测试
 
 `test/app_test.dart` 组 'received files'、'storage'（FakeBackend）：点文档走系统预览、没有应用时提供"用其他应用打开"、

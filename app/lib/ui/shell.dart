@@ -704,19 +704,17 @@ class _StartFailedState extends State<_StartFailed> {
   Future<void> _reset() async {
     final l = L10n.of(context);
     final controller = AppScope.read(context);
-    final phone = AppScope.platformOf(context).isIOS;
+    final danger = context.fb.danger;
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(
           widget.asNewDevice ? l.resetAsNewDeviceTitle : l.resetDataTitle,
         ),
+        // The same on every platform: received files are deleted along
+        // with everything else in the data directory, and that is final.
         content: Text(
-          !widget.asNewDevice
-              ? l.resetDataBody
-              : phone
-              ? l.resetAsNewDeviceBodyPhone
-              : l.resetAsNewDeviceBody,
+          widget.asNewDevice ? l.resetAsNewDeviceBody : l.resetDataBody,
         ),
         actions: [
           TextButton(
@@ -724,6 +722,11 @@ class _StartFailedState extends State<_StartFailed> {
             child: Text(l.cancel),
           ),
           FilledButton(
+            key: const ValueKey('reset-confirm'),
+            style: FilledButton.styleFrom(
+              backgroundColor: danger,
+              foregroundColor: Colors.white,
+            ),
             onPressed: () => Navigator.of(context).pop(true),
             child: Text(
               widget.asNewDevice ? l.resetAsNewDeviceConfirm : l.clear,

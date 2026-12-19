@@ -16,6 +16,7 @@ import 'package:ferrybeam/backend/fake_backend.dart';
 import 'package:ferrybeam/launch_options.dart';
 import 'package:ferrybeam/platform/platform_services.dart';
 import 'package:ferrybeam/state/app_controller.dart';
+import 'package:ferrybeam/theme/theme.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -129,9 +130,18 @@ void main() {
       await tester.tap(find.byType(FilledButton));
       await tester.pumpAndSettle();
       expect(find.text('Start over as a new device?'), findsOneWidget);
-      expect(find.textContaining('pair it with them again'), findsOneWidget);
       expect(
-        find.textContaining('removing this Mac from the device list'),
+        find.textContaining('pair it with your other devices again'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining(
+          'the files it has received. This cannot be undone.',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('removing this device from the device list'),
         findsOneWidget,
       );
       await tester.tap(find.text('Cancel'));
@@ -183,5 +193,19 @@ void main() {
     await tester.tap(find.byType(FilledButton));
     await tester.pumpAndSettle();
     expect(find.text('Clear this device\'s data?'), findsOneWidget);
+    // Says plainly that received files go too, for good; the same wording on
+    // every platform, with a danger-coloured confirm button.
+    expect(
+      find.textContaining(
+        'the files it has received. This cannot be undone. Files you already '
+        'saved somewhere else are not affected.',
+      ),
+      findsOneWidget,
+    );
+    final confirm = tester.widget<FilledButton>(
+      find.byKey(const ValueKey('reset-confirm')),
+    );
+    final context = tester.element(find.byKey(const ValueKey('reset-confirm')));
+    expect(confirm.style?.backgroundColor?.resolve({}), context.fb.danger);
   });
 }

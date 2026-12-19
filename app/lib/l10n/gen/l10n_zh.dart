@@ -151,7 +151,7 @@ class L10nZh extends L10n {
 
   @override
   String get resetDataBody =>
-      '这会删除这台设备的身份、时间线、设置，以及 FerryBeam 里收到的文件，之后需要和你的其他设备重新配对。想留下的文件，请先保存到别处。';
+      '这台设备上 FerryBeam 保存的记录、设置和收到的文件都会被删除，无法恢复。已经保存到其他地方的文件不受影响。之后需要和其他设备重新配对。';
 
   @override
   String get resetAsNewDevice => '清除本机数据，作为新设备重新开始';
@@ -164,11 +164,7 @@ class L10nZh extends L10n {
 
   @override
   String get resetAsNewDeviceBody =>
-      '这台 Mac 上 FerryBeam 保存的记录、设置和收到的文件都会清空。想留下的文件，请先保存到别处。之后你的其他设备会把它当作一台新设备，需要重新配对。建议先在另一台设备的设备列表里移除这台 Mac。';
-
-  @override
-  String get resetAsNewDeviceBodyPhone =>
-      '这台 iPhone 上 FerryBeam 保存的记录、设置和收到的文件都会清空。想留下的文件，请先保存到别处。之后你的其他设备会把它当作一台新设备，需要重新配对。建议先在另一台设备的设备列表里移除这台 iPhone。';
+      '这台设备上 FerryBeam 保存的记录、设置和收到的文件都会被删除，无法恢复。已经保存到其他地方的文件不受影响。之后需要和其他设备重新配对。建议先在另一台设备的设备列表里移除这台设备。';
 
   @override
   String get resetAsNewDeviceConfirm => '清除并重新开始';
