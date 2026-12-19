@@ -8,7 +8,7 @@
 #
 # Every platform builds in its own job; the `publish` job then publishes whatever built:
 #   Android  APK on the download site
-#   Windows  installer on the download site
+#   Windows  installer and portable zip on the download site
 #   CLI      archives for Linux, macOS and Windows on the download site
 #   Web      the web version, deployed to Cloudflare
 # Each publish records the source commit on the download site (releases/<version>/<platform>.json).
@@ -237,18 +237,40 @@ jobs:
     if: inputs.windows
     runs-on: windows-2025
     timeout-minutes: 90
+    # The sources are checked out to dd/src: a Dev Drive mounted at dd (next step).
     defaults:
       run:
         shell: pwsh
+        working-directory: dd/src
     env:
       RELEASE_DIR: app\build\windows\x64\runner\Release
       SETUP_NAME: FerryBeam-${{ inputs.version }}-Setup.exe
+      PORTABLE_NAME: FerryBeam-${{ inputs.version }}-portable.zip
       # The installer's AppId (app/windows/installer/ferrybeam.iss).
       UNINSTALL_KEY: HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{C35D2446-C6AE-47F8-A0FA-99B3E0AA6944}_is1
     steps:
+      # A Dev Drive (ReFS, made for builds) for the sources and the build. If one cannot be
+      # made, dd stays a plain folder and the build runs on the normal disk.
+      - name: Dev Drive
+        working-directory: ${{ github.workspace }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory dd | Out-Null
+          try {
+            # Dynamic: grows with use. A Dev Drive must be at least 50 GB.
+            $part = New-VHD -Path "$env:RUNNER_TEMP\dev-drive.vhdx" -SizeBytes 64GB -Dynamic |
+              Mount-VHD -NoDriveLetter -PassThru | Initialize-Disk -PassThru | New-Partition -UseMaximumSize
+            $part | Format-Volume -DevDrive -Confirm:$false -Force | Out-Null
+            $part | Add-PartitionAccessPath -AccessPath "$PWD\dd"
+            Write-Output "dd: $((Get-Volume -FilePath "$PWD\dd\").FileSystem) Dev Drive"
+          } catch {
+            Write-Output "::warning::No Dev Drive, building on the normal disk: $_"
+          }
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.prepare.outputs.sha }}
+          path: dd/src
           persist-credentials: false
 
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
@@ -264,7 +286,7 @@ jobs:
           rustup default $env:RUST_VERSION
 
       - name: Build
-        working-directory: app
+        working-directory: dd/src/app
         run: |
           $ErrorActionPreference = 'Stop'
           flutter pub get
@@ -349,18 +371,38 @@ jobs:
           if (Test-Path "$dir\ferrybeam.exe") { Write-Output '::error::uninstall left the app behind'; exit 1 }
           if (Test-Path $env:UNINSTALL_KEY) { Write-Output '::error::uninstall left the Apps list entry'; exit 1 }
 
+      # The portable version: the same files as the installer, in a FerryBeam folder, for
+      # users who would rather not install.
+      - name: Portable zip
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stage = "$env:RUNNER_TEMP\portable"
+          New-Item -ItemType Directory $stage | Out-Null
+          Copy-Item $env:RELEASE_DIR "$stage\FerryBeam" -Recurse
+          Push-Location $stage
+          7z a -tzip "$env:GITHUB_WORKSPACE\dd\src\dist\$env:PORTABLE_NAME" FerryBeam | Out-Null
+          if ($LASTEXITCODE) { exit 1 }
+          Pop-Location
+          $listing = 7z l -slt "dist\$env:PORTABLE_NAME" | Where-Object { $_ -like 'Path = *' } | ForEach-Object { $_.Substring(7).Replace('/', '\') }
+          foreach ($f in 'FerryBeam\ferrybeam.exe', 'FerryBeam\flutter_windows.dll', 'FerryBeam\ferrybeam_bridge.dll', 'FerryBeam\vcruntime140.dll', 'FerryBeam\data\app.so') {
+            if ($listing -notcontains $f) { Write-Output "::error::$f is not in the zip"; exit 1 }
+          }
+
       - name: Package
         shell: bash
         run: |
           set -euo pipefail
-          (cd dist && sha256sum "$SETUP_NAME" > "$SETUP_NAME.sha256")
-          cat "dist/$SETUP_NAME.sha256"
-          echo "Windows: $SETUP_NAME, $(du -h "dist/$SETUP_NAME" | cut -f1), not code-signed" >> "$GITHUB_STEP_SUMMARY"
+          cd dist
+          for f in "$SETUP_NAME" "$PORTABLE_NAME"; do
+            sha256sum "$f" > "$f.sha256"
+            cat "$f.sha256"
+            echo "Windows: $f, $(du -h "$f" | cut -f1), not code-signed" >> "$GITHUB_STEP_SUMMARY"
+          done
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows
-          path: dist/
+          path: dd/src/dist/
           retention-days: 30
 
   cli:
@@ -659,14 +701,19 @@ jobs:
           fi
 
           if [ "$WINDOWS_OK" = true ] && allowed windows; then
-            name="FerryBeam-$VERSION-Setup.exe"
-            f="artifacts/windows/$name"
-            type=application/vnd.microsoft.portable-executable
-            put "$f" "releases/$VERSION/$name" "$type"
-            put "$f.sha256" "releases/$VERSION/$name.sha256" text/plain
-            put "$f" windows/FerryBeam-Setup.exe "$type" --content-disposition "attachment; filename=\"$name\""
-            record windows "$(entry "$f")"
-            echo "Windows: $DOWNLOAD_BASE_URL/windows/FerryBeam-Setup.exe" >> "$GITHUB_STEP_SUMMARY"
+            setup="FerryBeam-$VERSION-Setup.exe"
+            zip="FerryBeam-$VERSION-portable.zip"
+            for name in "$setup" "$zip"; do
+              f="artifacts/windows/$name"
+              case "$name" in *.zip) type=application/zip; key=windows/FerryBeam-portable.zip ;;
+                *) type=application/vnd.microsoft.portable-executable; key=windows/FerryBeam-Setup.exe ;; esac
+              put "$f" "releases/$VERSION/$name" "$type"
+              put "$f.sha256" "releases/$VERSION/$name.sha256" text/plain
+              put "$f" "$key" "$type" --content-disposition "attachment; filename=\"$name\""
+              echo "Windows: $DOWNLOAD_BASE_URL/$key" >> "$GITHUB_STEP_SUMMARY"
+            done
+            record windows "$(jq -n --argjson s "$(entry "artifacts/windows/$setup")" \
+              --argjson p "$(entry "artifacts/windows/$zip")" '$s + {portable: $p}')"
           fi
 
           if [ "$CLI_OK" = true ] && allowed cli; then

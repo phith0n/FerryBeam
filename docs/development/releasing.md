@@ -84,7 +84,7 @@ does not hold back the others; the run still ends in failure and names it. Publi
 | Platform | Built on | Published as |
 |---|---|---|
 | Android | Ubuntu | `FerryBeam-X.Y.Z.apk` on the download site |
-| Windows | Windows (x64) | `FerryBeam-X.Y.Z-Setup.exe` on the download site ([Windows](#windows)) |
+| Windows | Windows (x64), on a Dev Drive | `FerryBeam-X.Y.Z-Setup.exe` and `FerryBeam-X.Y.Z-portable.zip` on the download site ([Windows](#windows)) |
 | CLI | Ubuntu (Linux x64 and arm64, static musl binaries cross-built with `cargo zigbuild`), macOS (one universal binary for Apple silicon and Intel, macOS 12 or later), Windows (x64, C runtime linked in) | `ferrybeam-X.Y.Z-<platform>.tar.gz` (`.zip` on Windows) on the download site |
 | Web | Ubuntu | Deployed to Cloudflare as the Worker `ferrybeam-web` ([deployment.md](../operations/deployment.md#the-web-version)) |
 
@@ -100,7 +100,7 @@ Checks before anything is published:
   DLL that the program or a DLL next to it imports is bundled, and the installer is tried on the runner: a silent
   install into a scratch folder (files, Start menu shortcut, the version in the Apps list), then a silent uninstall
   that must remove the app and its Apps list entry. The app itself is not started there, since it would register a
-  device with the official server.
+  device with the official server. The portable zip must contain the app's main files in its `FerryBeam` folder.
 - **CLI:** `ferrybeam --version` shows the version (the arm64 Linux binary, which the runner cannot run, is
   checked by its file type).
 - **Web:** type check and unit tests, then `deploy/web-cloudflare/make-headers.sh`, which refuses a build that is
@@ -125,9 +125,9 @@ Packages are served from the Cloudflare R2 bucket `ferrybeam-downloads` on the c
 | `releases/X.Y.Z/<file>` and `<file>.sha256` | Every package of that version and its SHA-256 sum; replaced only by republishing |
 | `releases/X.Y.Z/<platform>.json` | The publish record: platform, version, source commit, time and the workflow run (also written for the web version) |
 | `android/FerryBeam.apk` | The newest Android package, downloaded as `FerryBeam-X.Y.Z.apk`. The website's download button links here, so it needs no change per release |
-| `windows/FerryBeam-Setup.exe` | The newest Windows installer, downloaded as `FerryBeam-X.Y.Z-Setup.exe`. The website's download button links here |
+| `windows/FerryBeam-Setup.exe`, `windows/FerryBeam-portable.zip` | The newest Windows installer and portable zip, downloaded as `FerryBeam-X.Y.Z-Setup.exe` and `FerryBeam-X.Y.Z-portable.zip`. The website's two Windows buttons link here |
 | `cli/ferrybeam-<platform>.tar.gz` (`.zip` for `windows-x64`) | The newest CLI for `linux-x64`, `linux-arm64`, `macos-universal` and `windows-x64`, downloaded under its versioned name |
-| `latest.json` | The published version per platform with its record: `{"android": {"version", "commit", "published", "run", "url", "sha256", "size"}, "windows": {…same keys}, "cli": {…, "files": {"<platform>": {"url", "sha256", "size"}}}, "web": {…, "url"}}` |
+| `latest.json` | The published version per platform with its record: `{"android": {"version", "commit", "published", "run", "url", "sha256", "size"}, "windows": {…same keys for the installer, "portable": {"url", "sha256", "size"}}, "cli": {…, "files": {"<platform>": {"url", "sha256", "size"}}}, "web": {…, "url"}}` |
 
 Everything is cached for five minutes so that a republish reaches every visitor quickly; the files are few and
 R2 does not charge for downloads. The bucket holds only release packages; no user content ever goes there.
@@ -339,6 +339,14 @@ The installer asks nothing and needs no administrator rights:
   keeps the folder, so "Start with Windows" keeps working.
 - Uninstalling (Settings > Apps) stops the app, removes the folder and the "Start with Windows" entry, and keeps the
   data directory, so a reinstall is still the same device with its pairings.
+
+The **portable zip** holds the same files in a `FerryBeam` folder, for users who would rather not install: unzip and
+run `ferrybeam.exe`. It uses the same data directory as the installed app, so both are the same device; the
+single-instance rule keeps them from running at once. "Start with Windows" points at wherever the folder was when it
+was turned on.
+
+The workflow builds on a Dev Drive (a ReFS volume made for builds, in a dynamic VHD mounted at `dd`); if one cannot
+be created it builds on the normal disk.
 
 There is no Microsoft Store (MSIX) package. Neither the installer nor the app is code-signed yet: SmartScreen warns
 about a downloaded installer, and Windows Firewall shows no publisher. Signing means an Authenticode certificate and
