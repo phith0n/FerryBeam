@@ -553,6 +553,16 @@ B 上线开始接收，`.fbpart` 超过 30% 时强杀 B、再启动 B，等它�
 结果写在 `%TEMP%\fb-android-followup\summary.txt`（每项 `RESULT … PASS/FAIL`），筛过并给公网地址打码的日志复制到
 `app/docs/evidence/android-followup/`。结束时 `pm clear app.ferrybeam.dev`（收到的测试文件随之删除）并重新授予通知权限；dev 包留在手机上。
 
+### 蓝牙真机检查：`tool/ble_e2e.ps1`、`tool/ble_pair.ps1`
+
+Windows 带钩子的包与手机上的 dev 包在中转关闭的情况下只靠蓝牙互通（设计见 `docs/ble-design.md`）。先用 `build_test_hooks.ps1` 构建，两边打开蓝牙。
+
+- `ble_e2e.ps1`：清空 dev 包数据、授予蓝牙权限 → 配对 → 双向文字 → 文件（默认 1 MiB，比哈希），打印电脑端看到的路径（应为 `addr=ble`）和速度。
+  参数：`-Direction both|w2p|p2w`（文件方向，默认 `both`）、`-MiB`（文件大小）、`-SkipInstall`（不重装 APK）。
+- `ble_pair.ps1`：只做配对与文字。
+- 要求手机没有网络（关 Wi-Fi、无 SIM），否则测的不是蓝牙；`ble_e2e.ps1` 第一行报告手机有没有 Wi-Fi 地址。
+- 只操作 `app.ferrybeam.dev`，不改系统设置。手机序列号写在脚本里（`ble_e2e.ps1` 可用 `-Serial` 改）。
+
 ### macOS 上的端到端脚本：`tool/build_test_hooks.sh`、`tool/e2e_mac_android.py`
 
 在 macOS（以后 Linux 也可）上构建 Android 包，并让"电脑 ↔ Android 手机"互传。手机只通过 adb 操作 `app.ferrybeam.dev`
