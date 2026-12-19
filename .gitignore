@@ -24,3 +24,6 @@ app/rust/target/
 
 # Kotlin 构建缓存（Gradle 在 macOS 上构建 Android 时生成）
 app/android/.kotlin/
+
+# Host-local compose additions (not part of FerryBeam)
+/deploy/docker-compose.override.yml

@@ -116,6 +116,19 @@ docker compose logs server | grep relay-auth | tail
 
 UDP 7842 是否通，只能从客户端侧验证（App 的网络诊断里能拿到自己的公网地址即为通）。
 
+## 3.6 与同机的其他服务共用 443（可选）
+
+`edge` 只认三类 SNI：`RELAY_HOSTNAME`、`API_HOSTNAME`，以及可选的 `EDGE_PASSTHROUGH_HOSTNAME`；其余（包括没有 SNI 的连接）一律断开。
+同机另有一个自己做 TLS 的服务也要用 443 时：
+
+1. 让它不再占用宿主机的 443，并能从 `edge` 容器访问到。推荐在 `deploy/` 下放一个**本机自用**的 `docker-compose.override.yml`
+   （已在 `.gitignore` 里，compose 会自动读取），把那个服务定义成一个接入 `ferrybeam` 网络的容器，不映射 443。
+2. `.env` 里设 `EDGE_PASSTHROUGH_HOSTNAME=<它的域名>`、`EDGE_PASSTHROUGH_BACKEND=<容器名>:<端口>`，然后 `docker compose up -d`。
+
+连接以原样（仍加密、不带 PROXY 头）转给它。这个域名不需要 DNS 记录（客户端可以直连 IP、只在 SNI 里写它），
+也不要为它申请公开证书（会进证书透明日志）；但 SNI 在网络上是明文的，所以它只是分流条件，不是访问控制。
+同一 IP 上的其他服务若被某些网络封锁，FerryBeam 的中转在那些网络里也会一起不可用。
+
 ## 4. 日志
 
 ```sh

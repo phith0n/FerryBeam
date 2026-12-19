@@ -148,6 +148,9 @@ services:
     environment:
       RELAY_HOSTNAME: ${RELAY_HOSTNAME:?set RELAY_HOSTNAME in .env}
       API_HOSTNAME: ${API_HOSTNAME:?set API_HOSTNAME in .env}
+      # Optional third host name passed through untouched (see .env.example).
+      EDGE_PASSTHROUGH_HOSTNAME: ${EDGE_PASSTHROUGH_HOSTNAME:-passthrough.invalid}
+      EDGE_PASSTHROUGH_BACKEND: ${EDGE_PASSTHROUGH_BACKEND:-127.0.0.1:9}
     volumes:
       - ./edge/nginx.conf:/etc/nginx/nginx.conf:ro
       - ./edge/edge.conf.stream-template:/etc/nginx/templates/edge.conf.stream-template:ro

@@ -1,8 +1,15 @@
-# SNI routing on TCP 443 (rendered with RELAY_HOSTNAME / API_HOSTNAME).
+# SNI routing on TCP 443 (rendered with RELAY_HOSTNAME / API_HOSTNAME and the
+# optional EDGE_PASSTHROUGH_HOSTNAME / EDGE_PASSTHROUGH_BACKEND).
 #
 #   client --TLS--> edge:443 --(PROXY v1 + raw TLS)--> api-tls:443 (Caddy)
 #   client --TLS--> edge:443 --(PROXY v1 + raw TLS)--> 127.0.0.1:7443
 #                            --(raw TLS, no PROXY)----> relay:443
+#   client --TLS--> edge:443 --(PROXY v1 + raw TLS)--> 127.0.0.1:7444
+#                            --(raw TLS, no PROXY)----> EDGE_PASSTHROUGH_BACKEND
+#
+# The passthrough route is for another service on the same host that wants a
+# share of port 443 under its own host name. Unset, it points at the reserved
+# name passthrough.invalid and a closed port, so it never matches anything.
 #
 # TLS is never terminated here; nginx only reads the ClientHello's SNI.
 # Every upstream connection starts with a PROXY protocol header so that
@@ -16,8 +23,9 @@ resolver 127.0.0.11 valid=10s ipv6=off;
 map $ssl_preread_server_name $edge_backend {
     ${RELAY_HOSTNAME}  127.0.0.1:7443;
     ${API_HOSTNAME}    api-tls:443;
-    # No / unknown SNI: Caddy refuses the handshake.
-    default            api-tls:443;
+    ${EDGE_PASSTHROUGH_HOSTNAME}  127.0.0.1:7444;
+    # No / unknown SNI: the connection is closed (nothing listens on port 9).
+    default            127.0.0.1:9;
 }
 
 server {
@@ -36,6 +44,15 @@ server {
     listen 127.0.0.1:7443 proxy_protocol;
     set $relay_backend relay:443;
     proxy_pass $relay_backend;
+    proxy_connect_timeout 5s;
+    proxy_timeout 10m;
+}
+
+# Passthrough hop: same as the relay hop, towards EDGE_PASSTHROUGH_BACKEND.
+server {
+    listen 127.0.0.1:7444 proxy_protocol;
+    set $passthrough_backend ${EDGE_PASSTHROUGH_BACKEND};
+    proxy_pass $passthrough_backend;
     proxy_connect_timeout 5s;
     proxy_timeout 10m;
 }
