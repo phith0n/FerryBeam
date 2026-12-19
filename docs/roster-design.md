@@ -63,15 +63,17 @@ Pixel 也跟着把 Mac 从名单里去掉。
    陌生人写的记录永远不被接受。
 4. 成员记录 `writer == subject` 且是"在"的丢掉（不能自己把自己加回来）。
 5. 剩下的，同一 `(subject, writer)` 比 `stamp`，**大的留下**（相同时"已移除"胜）。资料记录同一 `subject` 只比 `stamp`。
-   **本机写的、时间戳不晚于本机最近一次出组时刻的记录一律丢掉**（见下文"出组"），这样出过组的设备不会被自己以前写的记录拉回旧组。
+   **本机写的、时间戳不晚于本机最近一次出组时刻的"在"记录一律丢掉**（见下文"出组"），这样出过组的设备不会被自己以前写的记录拉回旧组，
+   也不会把旧组的设备带进新组。本机以前写的"已移除"照常有效（2026-11-24 模拟器发现：连移除一起丢掉，重新配对后两边名单永远对不上）。
 6. 本机时钟跟进收到的最大 `stamp`。
 
 合并之后：
 
-- 本机的当前状态是"已移除" → 本机**出组**：清空名单，只留自己的资料记录和**那条移除本机的记录**（退出时是自己写的那条），
-  把那条记录的时间戳记为"出组时刻"；取消所有下载和待发的投递，发 `RemovedFromCircle`。
+- 本机的当前状态是"已移除" → 本机**出组**：清空名单，只留自己的资料记录和一条**本机自己签的"我已移除"**（退出时就是退出写的那条；
+  被别人移除时此刻补签一条），把它的时间戳记为"出组时刻"（之后不再清除）；取消所有下载和待发的投递，发 `RemovedFromCircle`。
 - 出过组的设备连上一台它不认识、但对方名单里有关于本机的记录的设备（旧成员，还不知道本机已出组）：回一个只含那条移除记录的 `Hello` 后关闭，
-  对方认得那条记录的写的人，收下后就知道本机不在了。
+  这条记录是本机自己写的，旧成员一定认识写的人，收下后就知道本机不在了（2026-11-24 模拟器发现：转交别人签的移除时，
+  旧成员可能不认识那个写的人而丢掉它）。
   本机的消息和文件全部保留。
 - 名单有变化 → 发 `CircleChanged`，把变化的记录推给所有在线的成员，并投进离线成员的信箱（第 5 节）。
 
@@ -235,13 +237,13 @@ impl Roster {
     pub fn new(me: DeviceId, hlc_last: u64) -> Self;
     pub fn members(&self) -> Vec<DeviceId>;          // 成员，不含本机，按 ID 排序
     pub fn verdict(&self, peer: &DeviceId) -> Verdict;
-    pub fn farewell_for(&self, peer_hello: &Hello) -> Option<Hello>;      // 出过组时：对方是不知情的旧成员 → 只含移除本机那条记录的 Hello
+    pub fn farewell_for(&self, peer_hello: &Hello) -> Option<Hello>;      // 出过组时：对方是不知情的旧成员 → 只含本机自签"我已移除"的 Hello
     pub fn hello(&self) -> Hello;
     pub fn merge(&mut self, hello: &Hello, now_ms: u64) -> Merge;               // 第 3 节
     pub fn set_profile(&mut self, key: &SecretKey, name, platform, relay_url, now_ms: u64) -> Profile;
     pub fn remove(&mut self, key: &SecretKey, subject: &DeviceId, now_ms: u64) -> Option<Record>; // 4.2；非成员 → None
     pub fn leave(&mut self, key: &SecretKey, now_ms: u64) -> Record;           // 4.3：写"我已移除"后 reset
-    pub fn reset(&mut self);                                                    // 出组：只留自己的资料和移除本机的那条记录，记下出组时刻
+    pub fn reset(&mut self);                                                    // 出组：只留自己的资料和本机自签的"我已移除"，记下出组时刻
     // 配对（4.1），三步，出码方第 3 步只推进自己的时钟、不改名单：
     pub fn pair_host_accept(&mut self, key: &SecretKey, joiner: &DeviceId, req: &Hello, now_ms: u64) -> (Hello /*出码方名单*/, Record /*E1*/);
     pub fn pair_joiner_commit(&mut self, key: &SecretKey, host: &DeviceId, accept: &Hello, e1: &Record, now_ms: u64) -> Record /*E2*/;
