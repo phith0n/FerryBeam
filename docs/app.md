@@ -952,7 +952,7 @@ ios/
     NetworkWatcher.swift        NWPathMonitor → 桥接库的 ferrybeam_network_changed（与 macOS 同一份代码，多一个 poke）
     FilePicker.swift            "照片 / 文件"菜单，PHPicker 与文档选择器，选中的文件移进 Library/Caches/outbox
     Info.plist                  显示名 $(FB_DISPLAY_NAME)、FBKeychainAccessGroup、本地网络与相机用途说明、Bonjour 服务类型、
-                                UIFileSharingEnabled + LSSupportsOpeningDocumentsInPlace
+                                （UIFileSharingEnabled / LSSupportsOpeningDocumentsInPlace 已于 2026-11-16 去掉，见第 11 节）
     en.lproj / zh-Hans.lproj    InfoPlist.strings（权限说明）、Localizable.strings（"照片 / 文件 / 取消"）
 lib/main.dart                   iOS 的平台枚举、桥接库路径、节点环境；iOS 上 enableMdns = false；带钩子必须是 dev 风味
 lib/platform/                   isIOS；app.ferrybeam/ios 通道；iosTestPaths（测试路径解析到数据容器）
@@ -975,7 +975,7 @@ test/outbox_test.dart、test/app_controller_test.dart   Outbox 单元测试、�
 | 项 | iOS 上 |
 |---|---|
 | 数据目录 | `Library/Application Support/FerryBeam`（0700，不进备份），"文件"App 看不到 |
-| 下载目录 | `Documents`，"文件"App 里是"我的 iPhone › FerryBeam"（dev 风味是"FerryBeam Dev"），设置页也这样显示；下载中的 `.fbpart` 也在这里 |
+| 下载目录 | （已取消，2026-11-16 起收到的文件存在数据目录的 `files/received/`，见第 11 节）原为 `Documents`，"文件"App 里是"我的 iPhone › FerryBeam" |
 | 发出的文件 | 从照片或"文件"选中后移进 `Library/Caches/outbox/<n>/<原文件名>`；删除条目、重新开始、启动时清理（见 docs/ios.md） |
 | 身份私钥 | `identity.key` 68 字节 `FBK1FBS1…`，KEK 在钥匙串（服务名 `<Bundle ID>.identity-kek`，账户 `v1`，访问组 `365SB2575S.<Bundle ID>`） |
 | 设备名 | `UIDevice.current.name`，iOS 16 起即"iPhone" |
@@ -1086,7 +1086,7 @@ xcrun devicectl device process launch --device $DEV --terminate-existing app.fer
 所以这个提供者的地址分享回 FerryBeam 会被拒。带 `--data-dir` 的测试实例数据目录不在 `files/ferrybeam` 下，FileProvider 给不出地址，预览会失败（只影响测试）。
 
 **iOS 权限**：新增 `NSPhotoLibraryAddUsageDescription`（只写入，中英文）。`UIFileSharingEnabled` / `LSSupportsOpeningDocumentsInPlace`
-**保留**：旧版本收到的文件还在 `Documents`，用户仍可在"文件"App 里拿到；新收到的文件不再放那里。
+**已去掉**（主管决定）："文件"App 里不再出现 FerryBeam 文件夹，暴露面更小；旧版本留在 `Documents` 里的文件不管；导出走"存储到文件"不受影响。
 
 **"清除本机数据 / 作为新设备重新开始"**（老板决定，所有平台一致）：收到的文件随数据目录一起删除，不移动、不保留。
 确认框统一文案"这台设备上 FerryBeam 保存的记录、设置和收到的文件都会被删除，无法恢复。已经保存到其他地方的文件不受影响。
@@ -1100,6 +1100,15 @@ xcrun devicectl device process launch --device $DEV --terminate-existing app.fer
 Windows 程序文件不打开、未下载的文件点了不动、手机发送走 `sendFilesMoving` / 电脑不走、存储空间显示、清理 30 天前（dry run 数字、取消、确认）、
 没有已保存过的文件时直接提示、只清理已保存过的、5 GB 提醒只出现一次、核心库 `storage_warning` 触发重读、剩余空间不足的提醒和"去清理"。
 `test/safe_image_test.dart`：用真实 PNG 文件验证图片头检查。
+
+### 11.3a 已定的取舍与待办
+
+- 文件菜单的"删除"仍是"从所有设备删除这条"（核心库一并删除内部文件）；"只删本机这份"只出现在导出后的询问和存储清理里（主管同意）。
+- 电脑"另存为"用系统保存对话框（可改名、可确认覆盖）+ 原生复制 + `mark_exported`，不用核心库的 `export`（主管同意）。
+- **待办（主管决定本轮不做）**：多个文件一次保存 / 按文件夹（`rel_path`）整体导出；导出大文件的进度；iPad 上把文件拖出；
+  iOS 分享菜单里"存储到文件"不记为"已保存过"；Windows 打开内部文件时没有"来自网络"标记（Mark of the Web）；
+  Android 旧版本存在 `Download/FerryBeam` 的外部文件在手机上不能预览、没有操作按钮；macOS `QLPreviewPanel` 的 Markup 是否会改到内部文件未核实；
+  Windows 原生代码未编译、拖出后补发 `WM_LBUTTONUP` 的效果未验证。
 
 ### 11.4 构建与本机验证（2026-11-16，接上 core-storage 的桥接层之后）
 

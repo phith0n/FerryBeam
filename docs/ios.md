@@ -39,7 +39,8 @@
 - **收到的文件**（2026-11-16 起）存在应用内部 `Library/Application Support/FerryBeam/files/received/`，"文件"App 看不到。
   点文件：图片在应用内看，其他用 Quick Look（`QLPreviewController`，关闭 Markup）；"保存"把图片 / 视频存到"照片"
   （只写入权限 `NSPhotoLibraryAddUsageDescription`），其他文件弹"存储到文件"；"用其他应用打开"是系统分享菜单。
-  旧版本放在 `Documents` 里的文件不搬不删，`UIFileSharingEnabled` + `LSSupportsOpeningDocumentsInPlace` 因此保留，用户仍能在"文件"App 里找到它们。
+  `UIFileSharingEnabled` 和 `LSSupportsOpeningDocumentsInPlace` 已去掉（主管决定，2026-11-16）："文件"App 里不再有 FerryBeam 文件夹，
+  暴露面更小；旧版本放在 `Documents` 里的文件不管（没有真实用户）。导出走"存储到文件"，不受影响。
 - **发送的文件**：选好的文件仍先复制到 `Library/Caches/outbox/<n>/`，然后交给核心库 `send_files_moving` 移进
   `files/sent/`，按相对位置记录；Caches 被系统清理不再影响已发出的文件。`lib/state/outbox.dart` 仍保留，用来清掉空目录和旧版本留下的副本。
 - **发送文件**：点"+"弹出系统菜单"照片 / 文件"，分别打开 `PHPickerViewController`（不需要相册权限）和

@@ -131,9 +131,9 @@ final class PhoneIntegration: NSObject, FlutterPlugin {
 
   /// Data in `Library/Application Support/FerryBeam` (not visible in the
   /// Files app, excluded from backups). Received files live inside it
-  /// (`files/received/`, docs/design.md 14); `Documents` only still holds
-  /// what older versions saved there, which is why the Files app keeps
-  /// showing it (`UIFileSharingEnabled` + `LSSupportsOpeningDocumentsInPlace`).
+  /// (`files/received/`, docs/design.md 14); the user saves copies out
+  /// through Photos or "Save to Files". FerryBeam has no folder of its own
+  /// in the Files app (no `UIFileSharingEnabled`).
   ///
   /// Why no backup of the data directory: the key-encryption key is
   /// `...ThisDeviceOnly` and does not move to a new phone, so a restored
