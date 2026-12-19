@@ -226,6 +226,8 @@
   "settingsDownloadSection": "接收文件",
   "settingsAutoDownload": "自动下载",
   "settingsAutoDownloadHint": "超过此大小的文件，需选择“下载”后才开始下载。",
+  "settingsAutoDownloadHintAll": "所有文件收到后自动下载。",
+  "settingsAutoDownloadHintNever": "文件需选择“下载”后才开始下载。",
   "autoDownloadNever": "不自动下载",
   "autoDownloadAlways": "不限大小",
   "autoDownloadUpTo": "不超过 {size}",

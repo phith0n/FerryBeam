@@ -288,6 +288,9 @@ fn builder(inner: &Inner, mode: &RelayMode) -> iroh::endpoint::Builder {
     let mut b = Endpoint::builder(presets::Minimal)
         .secret_key(inner.secret.clone())
         .relay_mode(mode.clone());
+    if !inner.cfg.enable_portmapper {
+        b = b.portmapper_config(iroh::endpoint::PortmapperConfig::Disabled);
+    }
     #[cfg(feature = "test-utils")]
     {
         if inner.cfg.test.relay_map.is_some() {

@@ -143,6 +143,13 @@ String _autoDownloadLabel(L10n l, int choice) => switch (choice) {
   _ => l.autoDownloadUpTo(formatBytes(choice)),
 };
 
+/// What the current choice means for an incoming file.
+String _autoDownloadHint(L10n l, int choice) => switch (choice) {
+  0 => l.settingsAutoDownloadHintNever,
+  _unlimited => l.settingsAutoDownloadHintAll,
+  _ => l.settingsAutoDownloadHint,
+};
+
 /// "Download automatically": a menu button on computers and Android; on
 /// iPhone, as in the phone's own Settings, the row shows the current value
 /// and opens a list with a checkmark.
@@ -159,7 +166,7 @@ class _AutoDownloadSetting extends StatelessWidget {
     if (!useCupertino(context)) {
       return SettingRow(
         title: l.settingsAutoDownload,
-        subtitle: l.settingsAutoDownloadHint,
+        subtitle: _autoDownloadHint(l, value ?? _unlimited),
         trailing: _AutoDownloadMenu(value: value, onChanged: onChanged),
       );
     }
@@ -167,7 +174,7 @@ class _AutoDownloadSetting extends StatelessWidget {
     return SettingRow(
       key: const ValueKey('auto-download-row'),
       title: l.settingsAutoDownload,
-      subtitle: l.settingsAutoDownloadHint,
+      subtitle: _autoDownloadHint(l, value ?? _unlimited),
       onTap: () => Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (_) => _AutoDownloadPage(onChanged: onChanged),
@@ -205,7 +212,7 @@ class _AutoDownloadPage extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.fromLTRB(2, 0, 2, 10),
           child: Text(
-            l.settingsAutoDownloadHint,
+            _autoDownloadHint(l, current),
             style: context.text.bodySmall,
           ),
         ),

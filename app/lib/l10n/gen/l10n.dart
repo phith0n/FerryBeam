@@ -1369,6 +1369,18 @@ abstract class L10n {
   /// **'Larger files download when you select Download.'**
   String get settingsAutoDownloadHint;
 
+  /// No description provided for @settingsAutoDownloadHintAll.
+  ///
+  /// In en, this message translates to:
+  /// **'Every file downloads as soon as it arrives.'**
+  String get settingsAutoDownloadHintAll;
+
+  /// No description provided for @settingsAutoDownloadHintNever.
+  ///
+  /// In en, this message translates to:
+  /// **'Files download when you select Download.'**
+  String get settingsAutoDownloadHintNever;
+
   /// No description provided for @autoDownloadNever.
   ///
   /// In en, this message translates to:

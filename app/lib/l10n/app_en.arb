@@ -255,6 +255,8 @@
   "settingsDownloadSection": "Receiving files",
   "settingsAutoDownload": "Download automatically",
   "settingsAutoDownloadHint": "Larger files download when you select Download.",
+  "settingsAutoDownloadHintAll": "Every file downloads as soon as it arrives.",
+  "settingsAutoDownloadHintNever": "Files download when you select Download.",
   "autoDownloadNever": "Never",
   "autoDownloadAlways": "Any size",
   "autoDownloadUpTo": "Up to {size}",

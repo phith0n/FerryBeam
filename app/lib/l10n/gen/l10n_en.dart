@@ -824,6 +824,14 @@ class L10nEn extends L10n {
       'Larger files download when you select Download.';
 
   @override
+  String get settingsAutoDownloadHintAll =>
+      'Every file downloads as soon as it arrives.';
+
+  @override
+  String get settingsAutoDownloadHintNever =>
+      'Files download when you select Download.';
+
+  @override
   String get autoDownloadNever => 'Never';
 
   @override

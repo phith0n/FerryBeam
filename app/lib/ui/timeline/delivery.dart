@@ -199,44 +199,67 @@ class _DeliveryRows extends StatelessWidget {
           Padding(
             key: ValueKey('delivery-row-${r.device}'),
             padding: const EdgeInsets.symmetric(vertical: 8),
+            // Name on its own line and the state under it, so the name
+            // gets the whole width (the iPhone alert is only 270 points).
             child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(
-                  switch (app.deviceOf(r.device)?.platform ?? r.platform) {
-                    final p? => platformIconData(p),
-                    null => Icons.devices_other_rounded,
-                  },
-                  size: 18,
-                  color: c.inkSoft,
+                Padding(
+                  padding: const EdgeInsets.only(top: 1),
+                  child: Icon(
+                    switch (app.deviceOf(r.device)?.platform ?? r.platform) {
+                      final p? => platformIconData(p),
+                      null => Icons.devices_other_rounded,
+                    },
+                    size: 18,
+                    color: c.inkSoft,
+                  ),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
-                  child: Text(
-                    r.name.isEmpty ? l.removedDevice : r.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: context.text.bodyMedium,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Icon(
-                  _iconFor(states[r.device]!),
-                  size: 14,
-                  color: _colorFor(c, states[r.device]!),
-                ),
-                const SizedBox(width: 4),
-                Text(
-                  switch (uploading[r.device]) {
-                    final u? => formatProgressBytes(u.bytesSent, u.total),
-                    null => [
-                      deliveryWord(l, states[r.device]!),
-                      if (states[r.device]!.reached && when[r.device] != null)
-                        _when(l, when[r.device]!, now, locale),
-                    ].join(' · '),
-                  },
-                  style: context.text.bodySmall!.copyWith(
-                    color: c.inkSoft,
-                    fontFeatures: const [FontFeature.tabularFigures()],
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        r.name.isEmpty ? l.removedDevice : r.name,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.text.bodyMedium,
+                      ),
+                      const SizedBox(height: 2),
+                      Row(
+                        children: [
+                          Icon(
+                            _iconFor(states[r.device]!),
+                            size: 14,
+                            color: _colorFor(c, states[r.device]!),
+                          ),
+                          const SizedBox(width: 4),
+                          Flexible(
+                            child: Text(
+                              switch (uploading[r.device]) {
+                                final u? => formatProgressBytes(
+                                  u.bytesSent,
+                                  u.total,
+                                ),
+                                null => [
+                                  deliveryWord(l, states[r.device]!),
+                                  if (states[r.device]!.reached &&
+                                      when[r.device] != null)
+                                    _when(l, when[r.device]!, now, locale),
+                                ].join(' · '),
+                              },
+                              style: context.text.bodySmall!.copyWith(
+                                color: c.inkSoft,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                   ),
                 ),
               ],

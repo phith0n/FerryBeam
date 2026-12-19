@@ -2331,6 +2331,35 @@ void main() {
   });
 
   group('composer keys', () {
+    testWidgets('a send that fails puts the text back in the send box', (
+      tester,
+    ) async {
+      final h = await pumpApp(tester);
+      final field = find.byType(TextField);
+      h.backend.failNextSend = 'io';
+      await tester.enterText(field, 'keep me');
+      await tester.pump();
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pump();
+      await tester.pump();
+      expect(tester.widget<TextField>(field).controller!.text, 'keep me');
+      expect(
+        h.controller.items.any((i) => i is TextItem && i.text == 'keep me'),
+        isFalse,
+      );
+
+      // Sending again works and empties the box.
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pump();
+      await tester.pump();
+      expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+      expect(
+        h.controller.items.any((i) => i is TextItem && i.text == 'keep me'),
+        isTrue,
+      );
+      await h.close(tester);
+    });
+
     testWidgets('computer: Enter sends, Shift+Enter is a new line, Enter '
         'while an input method is composing is not a send', (tester) async {
       final h = await pumpApp(tester);
@@ -4093,8 +4122,8 @@ void main() {
       await h.close(tester);
     });
 
-    testWidgets('no other device: the send box cannot be used and offers to '
-        'add one', (tester) async {
+    testWidgets('no other device: the send box cannot be used and the empty '
+        'page offers one "Add device"', (tester) async {
       final h = await pumpApp(
         tester,
         others: 0,
@@ -4104,10 +4133,12 @@ void main() {
       expect(find.text('Add a second device'), findsOneWidget);
       expect(tester.widget<TextField>(find.byType(TextField)).enabled, isFalse);
       expect(find.text('Add a device to start sending'), findsOneWidget);
-      expect(find.byTooltip('Send'), findsNothing);
       expect(h.controller.targetFor(Scope.everything), isNull);
+      // One button, on the empty page; the send box does not repeat it.
+      expect(find.byKey(const ValueKey('composer-add-device')), findsNothing);
+      expect(find.widgetWithText(FilledButton, 'Add device'), findsOneWidget);
 
-      await tester.tap(find.byKey(const ValueKey('composer-add-device')));
+      await tester.tap(find.widgetWithText(FilledButton, 'Add device'));
       await tester.pumpAndSettle();
       // "Add a device": this device's code and a place for the other's.
       expect(find.text('Copy pairing code'), findsOneWidget);

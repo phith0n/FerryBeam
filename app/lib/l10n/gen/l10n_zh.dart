@@ -733,6 +733,12 @@ class L10nZh extends L10n {
   String get settingsAutoDownloadHint => '超过此大小的文件，需选择“下载”后才开始下载。';
 
   @override
+  String get settingsAutoDownloadHintAll => '所有文件收到后自动下载。';
+
+  @override
+  String get settingsAutoDownloadHintNever => '文件需选择“下载”后才开始下载。';
+
+  @override
   String get autoDownloadNever => '不自动下载';
 
   @override

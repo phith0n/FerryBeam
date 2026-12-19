@@ -741,6 +741,9 @@ impl FbNode {
         let protector = keys::protector(config.key_encryption_key)?;
         cfg.key_protector = protector.inner.clone();
         cfg.enable_mdns = config.enable_mdns;
+        // iOS: the router port-mapping probe would raise the local network
+        // permission prompt at first launch, before anything is paired.
+        cfg.enable_portmapper = !cfg!(target_os = "ios");
         cfg.official_services = config.official_services;
         cfg.enable_ble = config.enable_ble;
         // Only a value replaces the core's default cap; absent keeps it.

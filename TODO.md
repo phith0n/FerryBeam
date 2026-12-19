@@ -35,11 +35,11 @@ Checks:
 - [ ] Three-device check on real devices (Mac, iPhone, Android; Windows if it ships): pair all three, text and files both ways, pair over Bluetooth only, remove and re-pair, remove each other and re-pair, clear data and re-pair
 - [ ] Manual UI pass on each platform, main paths once: scan to pair, drag and drop, tray / menu bar, paste, share from other apps (iOS extension and Android `content://` shares on real devices), notifications and tapping them, image viewer, storage page, slow-link file prompt
 - [ ] On the official service: send a file through the official relay and confirm the speed limit holds
+- [ ] On a real iPhone, fresh install: no local network prompt at first launch; it appears when FerryBeam first reaches another device on the same Wi-Fi (port mapping is off on iOS)
 
 Store and distribution:
 
 - [ ] App Store: export compliance (`ITSAppUsesNonExemptEncryption`), privacy questionnaire, privacy policy and support URLs, review notes
-- [ ] iOS: replace the default Flutter launch image
 - [ ] Android: keep an offline backup of the release signing key (losing it means existing installs can never be updated)
 - [ ] Android: decide on Google Play; decide whether Android needs background push (FCM client + Firebase project; the server side exists but has never run against real Google)
 - [ ] Windows: code-signing certificate and an installer or MSIX package
@@ -59,13 +59,9 @@ Confirmed in the code; each is a small change unless noted.
 - [ ] A device's "I left" notice is sent once and not retried, so other members may learn late that it left
 - [ ] Bluetooth-only pairing can time out: a bad link's 10 s identify timeout plus 30 s backoff exceeds the 30 s join deadline
 - [ ] "Send now (slower)" is shown over Bluetooth but does nothing when the other device forbids slow links
-- [ ] Typed text is lost when sending fails (the composer is cleared before the send)
 - [ ] Relaunching right after quitting can show "FerryBeam is already running" instead of retrying
-- [ ] "Download automatically: Any size" still says larger files need a manual download; the empty first-launch page shows two "Add device" buttons
-- [ ] iPhone: the delivery status dialog truncates device names
 - [ ] iOS: "Save to Files" does not mark a file as exported, so storage cleanup does not treat it as saved
 - [ ] Android asks for notification permission at first launch, against the "no questions on first launch" rule
-- [ ] iPhone: the local network permission prompt appears at first launch (caused by iroh's port mapping probe; needs a core option to turn it off)
 
 ### Platform deadlines
 

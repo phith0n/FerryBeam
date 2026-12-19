@@ -305,8 +305,16 @@ class FakeBackend implements FerryBeamBackend {
     _events.add(const CircleChanged());
   }
 
+  /// Test switch: the next [sendText] fails with this error code.
+  String? failNextSend;
+
   @override
   Future<ItemId> sendText(String text, SendTo to) async {
+    final fail = failNextSend;
+    if (fail != null) {
+      failNextSend = null;
+      throw BackendException(fail, 'simulated send failure');
+    }
     final recipients = _expand(to);
     final at = _clock();
     final id = ItemId(selfId, _stamp(at));

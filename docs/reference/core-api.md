@@ -155,6 +155,7 @@ dependency warns several times per second while a device has no network at all; 
 | `initial_relay_policy` | `Option<RelayPolicy>` | `None` (= `Default`) | Relay policy used while none is stored. |
 | `initial_slow_files` | `Option<SlowFiles>` | `None` (= `AskAbove(default_slow_file_limit)`) | Slow-link file rule used while none is stored. |
 | `enable_mdns` | `bool` | `true` | Announce and discover peers on the local network with mDNS. |
+| `enable_portmapper` | `bool` | `true` | Ask the router for a port mapping (UPnP, PCP, NAT-PMP) to help direct connections across the internet. The probe contacts the gateway when the endpoint binds; the iPhone app turns it off so that iOS does not ask for local network access at launch. |
 | `enable_ble` | `bool` | `false` | Use Bluetooth LE once a driver is attached ([5.10](#510-bluetooth-driver-hooks)). The app turns it on; the CLI does not. |
 | `tuning` | `Tuning` | `Tuning::default()` | Timeouts and limits ([3.2](#32-tuning)). |
 

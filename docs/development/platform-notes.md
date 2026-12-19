@@ -279,9 +279,11 @@ Networking:
   through the relay and connect directly on the same Wi-Fi; without internet, a first pairing works (the pairing
   code carries addresses) and later connections work while the other device keeps its address; if its address
   changes and there is no internet, they cannot find each other (Bluetooth still can, in the foreground).
-- **Local network permission prompt.** The prompt appears on the first launch, before any pairing: iroh's port
-  mapper (UPnP / PCP / NAT-PMP) probes the gateway as soon as the endpoint binds, and the core has no option to turn
-  that off. If the user declines, devices on the same Wi-Fi connect through the relay.
+- **Local network permission prompt.** iroh's port mapper (UPnP / PCP / NAT-PMP) probes the gateway as soon as the
+  endpoint binds, which would raise the prompt on the first launch, before any pairing. The bridge therefore sets
+  the core's `enable_portmapper` to false on iOS; the prompt appears when FerryBeam first reaches another device on
+  the same Wi-Fi. Without port mapping the iPhone relies on hole punching alone (the other device may still map a
+  port on its router). If the user declines, devices on the same Wi-Fi connect through the relay.
 - **Network changes.** `NWPathMonitor` as on macOS; `NetworkWatcher.poke()` additionally re-checks connections when
   the app returns to the foreground and when a wake push arrives.
 

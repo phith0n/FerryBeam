@@ -768,17 +768,39 @@ class _ComposerState extends State<Composer> {
       _text.clear();
       _staged.clear();
     });
+    // What has not gone out yet goes back into the box when a send fails,
+    // so nothing the user typed or staged is lost.
+    var filesSent = files.isEmpty;
     try {
       if (files.isNotEmpty) {
         await app.sendFiles(files, to, from: widget.scope);
+        filesSent = true;
       }
       if (text.isNotEmpty) await app.sendText(text, to, from: widget.scope);
     } on BackendException catch (e) {
-      if (mounted) showErrorSnackBar(context, e.code, e.message);
+      if (mounted) {
+        _restoreUnsent(text, filesSent ? const [] : files);
+        showErrorSnackBar(context, e.code, e.message);
+      }
     } finally {
       if (mounted) setState(() => _sending = false);
       _focus.requestFocus();
     }
+  }
+
+  /// Puts unsent text and files back, ahead of anything typed meanwhile.
+  void _restoreUnsent(String text, List<String> files) {
+    setState(() {
+      if (text.isNotEmpty) {
+        final typed = _text.text;
+        final restored = typed.isEmpty ? text : '$text\n$typed';
+        _text.value = TextEditingValue(
+          text: restored,
+          selection: TextSelection.collapsed(offset: restored.length),
+        );
+      }
+      _staged.insertAll(0, files.where((f) => !_staged.contains(f)));
+    });
   }
 
   Future<void> _attach() async {
@@ -953,7 +975,9 @@ class _ComposerState extends State<Composer> {
               const SizedBox(width: 2),
               Expanded(child: field),
               const SizedBox(width: 6),
-              if (target == null)
+              // Alone with nothing here yet, the empty page above already
+              // offers "Add device"; one such button is enough.
+              if (target == null && app.openItems.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 2),
                   child: FilledButton(

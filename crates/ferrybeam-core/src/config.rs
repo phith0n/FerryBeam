@@ -54,6 +54,12 @@ pub struct NodeConfig {
     pub initial_slow_files: Option<crate::SlowFiles>,
     /// Announce and look up peers with mDNS on the local network.
     pub enable_mdns: bool,
+    /// Ask the router for a port mapping (UPnP, PCP, NAT-PMP), which helps
+    /// direct connections across the internet. The probe reaches the
+    /// gateway on the local network as soon as the endpoint binds, which on
+    /// iOS raises the local network permission prompt at launch; the iPhone
+    /// app turns it off.
+    pub enable_portmapper: bool,
     /// Use Bluetooth Low Energy when the platform attaches a driver
     /// ([`Node::ble_attach`](crate::Node::ble_attach)). Off by default; the
     /// app turns it on, the command line client does not.
@@ -83,6 +89,7 @@ impl NodeConfig {
             initial_relay_policy: None,
             initial_slow_files: None,
             enable_mdns: true,
+            enable_portmapper: true,
             enable_ble: false,
             tuning: Tuning::default(),
             #[cfg(feature = "test-utils")]
@@ -99,6 +106,7 @@ impl fmt::Debug for NodeConfig {
             .field("platform", &self.platform)
             .field("official_services", &self.official_services)
             .field("enable_mdns", &self.enable_mdns)
+            .field("enable_portmapper", &self.enable_portmapper)
             .field("enable_ble", &self.enable_ble)
             .field("tuning", &self.tuning)
             .finish_non_exhaustive()

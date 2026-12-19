@@ -103,7 +103,7 @@ To try it yourself you need two devices with FerryBeam installed, for example tw
 Permissions:
 - Camera: scanning the pairing QR code; asked when the user chooses "Scan code".
 - Bluetooth: transferring between nearby devices when there is no network.
-- Local network: connecting directly to the user's other devices on the same Wi-Fi; iOS may ask when the app starts.
+- Local network: connecting directly to the user's other devices on the same Wi-Fi; asked when FerryBeam first reaches another device on the same network.
 - Notifications: telling the user that something arrived from another of their devices; asked after the first device is paired.
 - Photos (add only): saving a received photo or video; asked when the user chooses "Save to Photos".
 
