@@ -130,7 +130,9 @@ outbox 里的副本不被任何条目引用，只按时间清理。更新后路�
 
 - **出口合规**：`ITSAppUsesNonExemptEncryption` 仍不写进 Info.plist。应用自带标准加密算法（QUIC/TLS、端到端加密），
   不只是系统自带的加密；第一次上传后在 App Store Connect 按问卷回答，有法律含义，由机主（必要时问律师）定，定了再把对应的值写进 Info.plist。
-- 版本号仍是 `0.1.0+1`；每次上传的构建号（`+` 后面的数）必须比上一次大。
+- 2026-11-24 第一次上传成功：`0.1.0`（构建号 1，96e84ec），`flutter build ipa` 归档后用 `xcodebuild -exportArchive -allowProvisioningUpdates`
+  （导出选项 method `app-store-connect`、destination `upload`）导出并上传。下一次上传前先把 `pubspec.yaml` 的构建号改大（`0.1.0+2`）。
+  上传时的提醒：2027 年 4 月起必须用 iOS 27 SDK（Xcode 27）构建，现在是 iOS 26.2 SDK。启动画面还是 Flutter 的默认占位图。
 - 第一次导出 App Store 包时 Xcode 会在开发者账号里建分发证书和描述文件（自动签名），推送环境自动切到正式（`aps-environment` = production），
   服务端要能发往正式的 APNs。
 
