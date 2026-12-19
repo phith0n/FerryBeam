@@ -358,7 +358,7 @@ adb -s <序列号> shell am start -n app.ferrybeam/.MainActivity --es fb_args "-
 | `--open=probe\|add` | 启动后打开连接诊断页 / 添加设备 |
 | `--backend=fake`（或环境变量 `FERRYBEAM_BACKEND=fake`） | 用 FakeBackend 做演示 / 截图；默认是真实核心库 |
 | `--script=off` | 关闭 FakeBackend 的自动演示脚本 |
-| `--data-dir=PATH`（或 `FERRYBEAM_DATA_DIR`） | 用另一个数据目录跑独立节点，下载默认到 `PATH\downloads`；Windows 上同时**跳过单实例**（`main.cpp`），所以同一台电脑可以开两个实例互相配对 |
+| `--data-dir=PATH`（或 `FERRYBEAM_DATA_DIR`） | 用另一个数据目录跑独立节点，收到的文件在 `PATH\files\received\<作者>-<序号>\`；Windows 上同时**跳过单实例**（`main.cpp`），所以同一台电脑可以开两个实例互相配对 |
 | `--device-name=NAME` | 首次启动时的设备名 |
 | `--shot=<png>`、`--shot-delay-ms=N`、`--quit-after-shot` | 应用把**自己渲染的画面**写成 PNG（不截屏幕） |
 | `--window=WxH` | 仅 Windows：窗口逻辑尺寸 |
@@ -379,6 +379,10 @@ adb -s <序列号> shell am start -n app.ferrybeam/.MainActivity --es fb_args "-
 | `--send-delay=S`、`--send-rounds=N`、`--send-interval=S` | 成员连上后先空闲 S 秒再发文件；共发 N 轮，轮间隔 S 秒（观察空闲连接的路径） |
 | `--send-generated=NAME:MiB:SEED` | 在临时目录生成确定性测试文件再发送；电脑上用 `dart run tool/make_test_file.dart <路径> <MiB> <SEED>` 生成同样内容核对哈希 |
 | `--log=DIRECTIVES`、`--log-file=PATH` | 追加日志指令（如 `iroh=debug,ferrybeam_core=debug`）；另写一份到文件 |
+| `--save-received-to=DIR` | 每个下载完成的文件都走一遍"另存为"（`FileActions.save`：原生复制、写"来自网络"标记、记为已保存），保存对话框的答案由 `DIR\<文件名>` 代替（`RealPlatformServices.testSaveDir`，只在带钩子的构建里生效） |
+| `--open-received=NAME`（可多次） | NAME 下载完成后像点一下文件卡片那样打开它（`FileActions.open`） |
+| `--dialog-choice=NAME=reveal\|save\|cancel\|free\|keep`（可多次） | 上面两步给 NAME 留下对话框时（程序文件提示、"这里打不开"、大文件保存后的"从 FerryBeam 删除？"），截图后按这个回答；没给就一直开着 |
+| `--reset-after-downloads=N` | 完成 N 个下载（及上面的步骤）后，像恢复页的按钮那样"清除本机数据重新开始"（`resetDataAndRestart`），并记下之前之后收到的文件数；`0` = 启动后立即 |
 
 ### 本机双实例端到端：`tool/e2e_windows.ps1`
 
@@ -391,6 +395,23 @@ B 上线开始接收，`.fbpart` 超过 30% 时强杀 B、再启动 B，等它�
 
 命令行端（默认 `target\release\ferrybeam.exe`）以 `run` 常驻，`ticket` 出票据；图形端 `--join=` 加入，命令行端 `requests` / `accept`；
 然后双方各发一段文字和一个文件（25 MB / 30 MB），比 SHA-256。
+
+两个脚本按 `<数据目录>\files\received\<作者>-<序号>\<名字>` 找收到的文件和 `.fbpart`（找不到时回落到旧的 `downloads\`）。
+
+### 收到的文件（Windows）：`tool/e2e_windows_files.ps1`
+
+两个实例，A 发 `hello.txt`、`tool.exe`（系统 `charmap.exe` 的副本，万一被运行会留下名为 `tool` 的进程）、`data.fbnoapp`（没有程序能打开的类型）、
+`pack.zip`（默认程序是资源管理器，打开后脚本能找到并关掉那个窗口）、120 MB 的 `big.bin`。B 用上面的钩子：全部"另存为"到 `%TEMP%\fb-e2e-files\saved`；
+打开 `tool.exe`（应出现我们的提示，回答"在文件夹中显示"）、`data.fbnoapp`（应出现"这里打不开"，回答取消）、`pack.zip`（应直接打开）；
+`big.bin` 保存后回答"从 FerryBeam 删除"。然后检查：收到的文件和保存的副本都带 `Zone.Identifier = ZoneId=3`、发送方原件不带；副本哈希一致；
+`tool` 进程从未出现；资源管理器打开了 B 的收到目录和 `pack.zip`（检查后关掉这些窗口，只关路径在测试目录下的）。
+再以 `--tab=2 --shot=` 给设置页的存储空间截图；最后 `--reset-after-downloads=0` 重新开始，确认收到的文件被删光、保存的副本还在。
+每一步都有一行 `ok` / `FAIL`，最后 `RESULT: PASS/FAIL`；`-Keep` 保留测试数据。
+
+### Windows 原生代码的单元测试：`tool/test_windows_native.ps1`
+
+用 VS 生成工具的 `cl` 单独编译 `windows/runner/file_safety.cpp` 和 `windows/runner/test/file_safety_test.cpp`（不需要 Flutter），
+检查危险类型判断（任务要求的每个扩展名、大小写、伪装成 `invoice.pdf.exe` 的、目录名带点的）、有没有默认程序、"来自网络"标记的写入 / 读回 / 覆盖 / 失败返回。
 
 ### 手机补测：`tool/android_followup.ps1`
 
@@ -648,6 +669,8 @@ Android 截图用 `adb exec-out screencap -p`（只在 FerryBeam 处于前台时
 | `--minimized` 启动不显示窗口 | 已验证 | `MainWindowHandle = 0` |
 | 托盘图标存在 | 间接验证 | Win11 的 `HKCU\Control Panel\NotifyIconSettings` 里有本 exe、提示文字 `FerryBeam` 的条目；UI 自动化在任务栏里没枚举到托盘按钮（图标在折叠区）。左键 / 右键菜单 / 关闭到托盘需手点 |
 | 拖放、粘贴、系统通知（托盘气泡） | 已写未验证 | 需手动 |
+| 新核心库（内部存储，b4d3043 之上）的回归（2026-11-16） | 已验证 | 最终构建上各跑一次：`e2e_windows.ps1` PASS，120 MB 1.3 秒（91.9 MiB/s，直连；较早一次 3.1 秒 / 38.7 MiB/s），1 GB 在 314 MiB 处强杀、重启后 9 秒续传完成（较早一次 19 秒）；`-Policy offline -SkipResume` PASS（120 MB 1.5 秒）；`e2e_cli_gui.ps1` PASS。正式构建（release）的 `data/app.so` 里没有任何钩子字符串（含新加的 `save-received-to` 等）。收到的文件都落在 `<数据目录>\files\received\` |
+| 收到的文件：预览、另存为、"来自网络"标记、程序文件提示、导出后删除询问、重新开始 | 已验证（全自动） | `tool/e2e_windows_files.ps1` 41 项全部 ok，见 11.5 |
 
 ### C. 平台集成 — Android（Pixel 8，Android 17）
 
@@ -1053,7 +1076,7 @@ xcrun devicectl device process launch --device $DEV --terminate-existing app.fer
 | 时间线文件卡片（`ui/timeline/entries.dart`） | 图片（按扩展名判断：jpg/jpeg/png/gif/webp/bmp/wbmp/heic/heif，不看对方声明的 mime）显示缩略图（280×180 裁切）；其他显示图标、文件名、大小。整张卡片可点 |
 | 点击 | 图片 → 应用内查看器（`ui/files/image_viewer.dart`：双指/滚轮缩放、双击放大、左右滑或箭头/方向键切换同一时间线里的图片、Esc 关闭）；其他已收到的文件 → 系统预览；系统没有能打开的应用 → "这里打不开这个文件"对话框：用其他应用打开 / 保存 |
 | 图片太大 | 先只读图片头（`ui/files/safe_image.dart`，`ImageDescriptor`，不解码像素）：超过 50 MB 或 1 亿像素不在应用内解码，改走系统预览；缩略图不显示 |
-| Windows 上的程序类文件 | exe、msi、bat、cmd、ps1、vbs、js、lnk、url、reg、iso 等（`ui/files/file_kind.dart` 的 `isProgramFile`，原生侧同一份列表）**不一键打开**，提示"为了电脑的安全……请先保存，再从保存的位置打开" |
+| Windows 上的程序类文件 | 系统判为危险的类型（`AssocIsDangerous`）或名单里的类型（78 个扩展名，`ui/files/file_kind.dart` 与 `windows/runner/file_safety.cpp` 同一份）**不打开**（点击和"用其他应用打开"都不行），提示"这个文件可能是一个程序……可以在文件夹里找到它，自己双击打开"，按钮：取消 / 另存为… / 在文件夹中显示。详见 11.5 |
 | 已完成文件下方 | "保存"（手机）/"另存为…"（电脑）按钮 |
 | 更多菜单 | 保存 / 另存为…、用其他应用打开、删除。删除仍是"从所有设备删除这条"（核心库会一并删掉内部文件），文案已说明 |
 | 拖出（电脑） | 用鼠标按住已收到的文件卡片拖动超过 8 像素，交给系统拖放：拖到桌面 / 文件夹即复制一份，内部保留 |
@@ -1068,11 +1091,11 @@ xcrun devicectl device process launch --device $DEV --terminate-existing app.fer
 | 方法 | iOS（`ios/Runner/ReceivedFiles.swift`） | macOS（`macos/Runner/ReceivedFiles.swift`） | Android（`ReceivedFiles.kt`） | Windows（`runner/received_files.cpp`） |
 |---|---|---|---|---|
 | `setFilesRoot` | 记下 `<数据目录>/files`，只认第一次 | 同左 | 同左 | 同左 |
-| `preview` | `QLPreviewController`（关闭 Markup 编辑）；`canPreview` 为否回 `noApp` | `QLPreviewPanel`（窗口接管面板），**显示的是 APFS 克隆副本**（见下） | `ACTION_VIEW` + FileProvider 地址；没有应用回 `noApp` | `ShellExecuteEx`（不弹系统的选程序框，没有关联回 `noApp`）；程序类拒绝 |
+| `preview` | `QLPreviewController`（关闭 Markup 编辑）；`canPreview` 为否回 `noApp` | `QLPreviewPanel`（窗口接管面板），**显示的是 APFS 克隆副本**（见下） | `ACTION_VIEW` + FileProvider 地址；没有应用回 `noApp` | 先用 `AssocQueryString(ASSOCSTR_PROGID)` 查有没有默认程序，没有回 `noApp`（Windows 11 上 `ShellExecuteEx` 带 `SEE_MASK_FLAG_NO_UI` 也会弹系统的选程序框）；有才 `ShellExecuteEx`；危险类型回 `dangerous` |
 | `openWith` | 系统分享菜单 | 能打开此类文件的应用菜单 +"其他…"（`NSOpenPanel` 选应用） | 系统选择器（`createChooser`） | `SHOpenWithDialog` |
 | `saveToPhone` | 图片 / 视频：`PHPhotoLibrary` 只写入权限存"照片"；其他或"照片"不收：`UIDocumentPickerViewController(forExporting:asCopy:)`（存储到文件） | — | Android 10+ 图片 / 视频写 MediaStore（`Pictures/FerryBeam`、`Movies/FerryBeam`，无需权限）；其他或旧系统：`ACTION_CREATE_DOCUMENT` | — |
 | `pickSaveLocation` | — | `file_selector` 的保存对话框，起始目录"下载"（`downloadsDirectory`） | — | 同左（`FOLDERID_Downloads`） |
-| `copyOut` | — | `FileManager.copyItem` 到临时文件再替换；核对隔离标记，缺了按原值补 | — | 后台线程 `CopyFileW` 到临时文件再 `MoveFileEx` 替换（保留备用数据流） |
+| `copyOut` | — | `FileManager.copyItem` 到临时文件再替换；核对隔离标记，缺了按原值补 | — | 后台线程 `CopyFileW` 到临时文件、给临时文件写 `Zone.Identifier`（ZoneId=3）、再 `MoveFileEx` 替换；写不进（FAT32 / exFAT）也算保存成功，回 `unmarked: error N`，Dart 侧记日志 |
 | `dragOut` | — | `NSFilePromiseProvider`：落点给出目录，我们自己复制（同 `copyOut` 的隔离标记处理，重名加"(1)"），只允许复制；结束后给 Flutter 补一个 mouseUp | — | `SHDoDragDrop`（外壳数据对象，只允许复制）；结束后补 `WM_LBUTTONUP`。COM 初始化改为 `OleInitialize` |
 
 **文件名**：另存为的建议名、拖出后的文件名一律用内部文件的名字（路径最后一段，核心库清洗过的），
@@ -1115,9 +1138,9 @@ Windows 程序文件不打开、未下载的文件点了不动、手机发送走
 - 文件菜单的"删除"仍是"从所有设备删除这条"（核心库一并删除内部文件）；"只删本机这份"只出现在导出后的询问和存储清理里（主管同意）。
 - 电脑"另存为"用系统保存对话框（可改名、可确认覆盖）+ 原生复制 + `mark_exported`，不用核心库的 `export`（主管同意）。
 - **待办（主管决定本轮不做）**：多个文件一次保存 / 按文件夹（`rel_path`）整体导出；导出大文件的进度；iPad 上把文件拖出；
-  iOS 分享菜单里"存储到文件"不记为"已保存过"；Windows 打开内部文件时没有"来自网络"标记（Mark of the Web）；
+  iOS 分享菜单里"存储到文件"不记为"已保存过"；
   Android 旧版本存在 `Download/FerryBeam` 的外部文件在手机上不能预览、没有操作按钮；
-  Windows 原生代码未编译、拖出后补发 `WM_LBUTTONUP` 的效果未验证。
+  Windows 拖出后补发 `WM_LBUTTONUP` 的效果未验证（需要人拖）。
 
 ### 11.4 构建与本机验证（2026-11-16，接上 core-storage 的桥接层之后）
 
@@ -1132,3 +1155,52 @@ Windows 程序文件不打开、未下载的文件点了不动、手机发送走
 | 预览、用其他应用打开、保存、拖出、存储空间页、提醒的实际界面操作 | **未验证**：需要人点屏幕（Mac / iPhone 由主管安排）；Android / Windows 本轮不测 |
 | Windows 原生代码 | **未编译验证**（这台 Mac 编不了） |
 
+### 11.5 Windows（2026-11-16，Windows 开发机，分支 `windows-verify`）
+
+**编译**：在 Mac 上写的 Windows 原生代码（`received_files.cpp`、`desktop_integration.cpp` 的改动、`main.cpp` 的 `OleInitialize`）在 Windows 上第一次编译就通过
+（runner 以 `/W4 /WX` 编译，无警告）。`flutter analyze` 无问题；`flutter test` 起初 2 个失败，都是 `lib/state/outbox.dart` 的 `sweep` 拿
+`Directory.list` 的结果（Windows 上用 `\` 拼接）与 `<root>/<名字>` 比较，已改为按文件夹名比较（只有 iOS 用到 outbox，不影响其他平台）。
+
+**"来自网络"标记（Mark of the Web）**
+
+| 文件 | 谁写 | 说明 |
+|---|---|---|
+| 收到的文件（内部） | 核心库，`finalize_part` 改名前 | `docs/core-api.md` 11.5b |
+| 核心库 `export` 的副本（命令行端 `export`） | 核心库 | 同上 |
+| "另存为"的副本 | 应用原生侧 `copyOut` | 先写临时文件再改名，最终文件名从出现起就带标记 |
+| 拖出的副本 | 资源管理器复制时连同备用数据流一起复制 | 内部文件已带标记；拖到 FAT32 / exFAT 上会丢失（系统行为，未验证） |
+
+**应用层不得给内部文件补写标记**：写备用数据流会改变文件修改时间（实测），核心库随后会认为本机这份被改过、不再提供给其他成员。
+所以旧版本收到、没有标记的内部文件不补标（开发期数据，发布前会清空）。
+
+**打开前的危险类型判断**（`windows/runner/file_safety.cpp`）：系统接口 `AssocIsDangerous`（系统内置的高危清单，加上注册表里标为"总是不安全"的类型）
+**或** FerryBeam 的名单（78 个扩展名：程序与安装包、cmd / PowerShell / WSH / mshta / Python / Git Bash 能执行的脚本、快捷方式与外壳文件、
+`.reg .inf .msc .theme .diagcab` 等改系统的、`.chm .hlp .xll` 和 Access 的、`.iso .img .vhd .vhdx` 磁盘映像）。实测 Windows 11 的 `AssocIsDangerous`
+不认 `.msix .appx .appinstaller .jar .jnlp .py .sh .rdp .wsb .themepack .diagcab .xll .search-ms` 等约 30 个，所以名单不是多余的。
+Dart 侧用同一份名单先判断（不用来回一次），原生侧 `previewFile` / `openWith` 再判断一次，命中回 `dangerous`。
+没有采用 `IAttachmentExecute`：它是给邮件客户端"保存附件并执行"用的，结论依赖设置的来源区域和组策略，提示框是系统自己的（文案不受我们控制），
+而我们只需要"是否危险"的是非判断、并且从不替用户执行；它的 `Save` 会顺带触发杀毒扫描，但 Defender 的实时防护在文件写入时本来就会扫描。
+
+**文案**：标题"这个文件可能是一个程序" / "This file may be a program"；正文"打开它会在电脑上运行程序，所以 FerryBeam 不会替你打开。如果你确定它没问题，
+可以在文件夹里找到它，自己双击打开，Windows 可能还会再提醒你一次。" / "Opening it would run something on your computer, so FerryBeam won't open it for you.
+If you're sure it's safe, find it in its folder and open it yourself. Windows may check it with you once more."；按钮 取消 / 另存为… / 在文件夹中显示。
+截图 `docs/screenshots/win-storage-program-warning-zh.png`。
+
+**顺带修的**：英文的"作为新设备重新开始"按钮写的是 "Clear this Mac's data"，Windows 上也会显示（`identity_key_mismatch`），改为 "this computer's"。
+
+**检查清单在 Windows 上的状态**（`tool/e2e_windows_files.ps1`，截图 `docs/screenshots/win-storage-*.png`）
+
+| 项 | 状态 |
+|---|---|
+| 收到的文件在 `<数据目录>\files\received\<作者>-<序号>\`，带 ZoneId=3；发送方原件不带 | 已验证（脚本） |
+| 点开普通文件 → 默认程序（`.zip` → 资源管理器） | 已验证（脚本，窗口已关）；`.txt` 等会启动用户编辑器的没有点 |
+| 点开没有程序的类型 → "这里打不开这个文件" | 已验证（脚本），`win-storage-no-app-zh.png` |
+| 点开 `.exe` → 我们的提示，程序没运行；"在文件夹中显示"打开资源管理器并选中 | 已验证（脚本），`win-storage-program-warning-zh.png` |
+| 另存为（对话框由钩子代答）→ 副本哈希一致、带 ZoneId=3、记为已保存 | 已验证（脚本）；**系统保存对话框本身未手点** |
+| 大于 100 MB 保存后询问删除 → 删除后条目回到"下载" | 已验证（脚本），`win-storage-export-free-zh.png`、`win-storage-after-free-zh.png` |
+| 设置 › 存储空间的统计 | 已截图 `win-storage-settings-zh.png`（3 个文件、占用、剩余空间） |
+| "清理 30 天前 / 已保存过的文件"按钮 | 未在 Windows 界面上点（组件测试覆盖流程，核心库清理测试在 Windows 上通过） |
+| 重新开始 → 收到的文件全部删除，保存出去的副本还在 | 已验证（脚本），`win-storage-after-reset-zh.png` |
+| 拖出到桌面 / 文件夹、拖出后界面不卡在拖动状态 | **未验证**，需人手拖 |
+| 存储提醒（5 GB / 剩余不足 10%） | 未在 Windows 上触发（组件测试覆盖） |
+| 保存到 FAT32 / exFAT（标记写不进时仍保存成功） | **未验证**（建 FAT32 卷需要管理员权限）；失败路径有原生单元测试 |

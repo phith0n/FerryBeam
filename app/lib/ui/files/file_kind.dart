@@ -32,51 +32,35 @@ bool isVideoFile(String name, String mime) =>
       'avi',
     }.contains(_extension(name));
 
-/// Kinds of file that Windows would *run* rather than show when opened with
-/// the default program. FerryBeam never opens these with one click; the
-/// user can save them and decide from there.
+/// Kinds of file that Windows would *run* (or hand to a script host or
+/// installer) rather than show when opened with the default program.
+/// FerryBeam never opens these with one click; the user can find them in
+/// their folder or save them, and decide from there.
+///
+/// The same list as `kPrograms` in `windows/runner/file_safety.cpp`, which
+/// also asks the system (`AssocIsDangerous`); this copy lets the UI warn
+/// without a round trip. It is a fallback for types the system does not
+/// flag (measured on Windows 11: msix, appx, appinstaller, jar, py, sh,
+/// rdp, themepack, diagcab, xll, search-ms, ...).
 const _programExtensions = {
-  'exe',
-  'msi',
-  'msix',
-  'msixbundle',
-  'appx',
-  'appxbundle',
-  'bat',
-  'cmd',
-  'com',
-  'scr',
-  'pif',
-  'cpl',
-  'msc',
-  'ps1',
-  'psm1',
-  'vbs',
-  'vbe',
-  'js',
-  'jse',
-  'wsf',
-  'wsh',
-  'hta',
-  'lnk',
-  'url',
-  'reg',
-  'inf',
-  'jar',
-  'appref-ms',
-  'application',
-  'gadget',
-  'scf',
-  'settingcontent-ms',
-  'library-ms',
-  'search-ms',
-  'chm',
-  'diagcab',
-  'xll',
-  'iso',
-  'img',
-  'vhd',
-  'vhdx',
+  // Programs and installers.
+  'exe', 'com', 'scr', 'pif', 'cpl', 'msi', 'msp', 'mst', 'msix', //
+  'msixbundle', 'appx', 'appxbundle', 'appinstaller', 'application', //
+  'appref-ms', 'xbap', 'vsto', 'gadget', 'jar', 'jnlp', //
+  // Scripts (cmd, PowerShell, Windows Script Host, mshta, Python, Git Bash).
+  'bat', 'cmd', 'ps1', 'psm1', 'psd1', 'ps1xml', 'psc1', 'pssc', 'vb', //
+  'vbs', 'vbe', 'js', 'jse', 'ws', 'wsf', 'wsc', 'wsh', 'sct', 'hta', 'py', //
+  'pyw', 'pyz', 'pyzw', 'pyc', 'sh', //
+  // Shortcuts and shell files that point somewhere else or run something.
+  'lnk', 'url', 'website', 'scf', 'shs', 'shb', 'settingcontent-ms', //
+  'library-ms', 'search-ms', 'searchconnector-ms', 'rdp', 'wsb', //
+  // Change the system when opened.
+  'reg', 'inf', 'ins', 'isp', 'msc', 'theme', 'themepack', //
+  'deskthemepack', 'diagcab', 'diagcfg', 'diagpkg', //
+  // Help files and add-ins that can run code.
+  'chm', 'hlp', 'xll', 'ade', 'adp', 'mde', //
+  // Disk images: opening one mounts it.
+  'iso', 'img', 'vhd', 'vhdx', //
 };
 
 bool isProgramFile(String name) =>

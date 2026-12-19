@@ -655,3 +655,58 @@ async fn received_files_are_quarantined_on_macos() {
         .remove(0);
     assert_eq!(quarantine(&own), None);
 }
+
+/// Windows: a received file and an exported copy carry the "Mark of the
+/// Web" (`Zone.Identifier` stream, `ZoneId=3`), so SmartScreen and Office's
+/// Protected View treat them like downloads; the sender's own file, the
+/// node's data files and the folders made for a received folder do not.
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn received_files_carry_the_mark_of_the_web_on_windows() {
+    fn zone(path: &std::path::Path) -> Option<String> {
+        let mut stream = path.as_os_str().to_os_string();
+        stream.push(":Zone.Identifier");
+        std::fs::read_to_string(stream).ok()
+    }
+    const MARK: &str = "[ZoneTransfer]\r\nZoneId=3\r\n";
+    let relay = relay().await;
+    let a = Peer::start("alpha", Opts::relay(&relay)).await;
+    let b = Peer::start("beta", Opts::relay(&relay)).await;
+    pair(&a, &b).await;
+    let src = a.outside().join("setup.exe");
+    make_file(&src, 300 * KB, 77);
+    let folder = a.outside().join("album");
+    make_file(&folder.join("deep").join("x.txt"), 10 * KB, 78);
+    let id = a.send_files(vec![src.clone()]).await.unwrap()[0];
+    let in_folder = a.send_files(vec![folder.clone()]).await.unwrap()[0];
+    b.wait_file(id, FileState::Done).await;
+    b.wait_file(in_folder, FileState::Done).await;
+    let got = b.file(id).local_path.unwrap();
+    assert_eq!(zone(&got).as_deref(), Some(MARK), "received file is marked");
+    let nested = b.file(in_folder).local_path.unwrap();
+    assert_eq!(zone(&nested).as_deref(), Some(MARK));
+    assert_eq!(
+        zone(nested.parent().unwrap()),
+        None,
+        "folders are not marked"
+    );
+    assert_eq!(zone(&src), None, "the sender's file is left alone");
+    assert_eq!(zone(&b.dir().join("ferrybeam.db")), None);
+    // An exported copy carries the mark too; the sender exporting its own
+    // file does not add one.
+    let out = b.outside().join("saved");
+    let copy = b.export(vec![id], out.clone()).await.unwrap().remove(0);
+    assert_eq!(copy, out.join("setup.exe"));
+    assert_eq!(
+        zone(&copy).as_deref(),
+        Some(MARK),
+        "exported copy is marked"
+    );
+    assert_eq!(hash(&copy), hash(&src));
+    let own = a
+        .export(vec![id], a.outside().join("mine"))
+        .await
+        .unwrap()
+        .remove(0);
+    assert_eq!(zone(&own), None);
+}

@@ -48,9 +48,8 @@ abstract final class FileActions {
     LocalFile file,
   ) async {
     final platform = AppScope.platformOf(context);
-    if (defaultTargetPlatform == TargetPlatform.windows &&
-        isProgramFile(file.name)) {
-      await _programWarning(context, item);
+    if (_looksLikeProgram(file)) {
+      await _programWarning(context, item, file);
       return;
     }
     final result = await _guard(() => platform.preview(file));
@@ -60,6 +59,8 @@ abstract final class FileActions {
         return;
       case OpenResult.noApp:
         await _noAppDialog(context, item, file);
+      case OpenResult.dangerous:
+        await _programWarning(context, item, file);
       case OpenResult.failed || null:
         _snack(context, L10n.of(context).fileOpenFailed);
     }
@@ -69,14 +70,28 @@ abstract final class FileActions {
   static Future<void> openWith(BuildContext context, FileItem item) async {
     final file = receivedFile(item);
     if (file == null) return;
+    if (_looksLikeProgram(file)) {
+      await _programWarning(context, item, file);
+      return;
+    }
     final result = await _guard(
       () => AppScope.platformOf(context).openWith(file),
     );
     if (!context.mounted) return;
-    if (result == null || result == OpenResult.failed) {
+    if (result == OpenResult.dangerous) {
+      await _programWarning(context, item, file);
+    } else if (result == null || result == OpenResult.failed) {
       _snack(context, L10n.of(context).fileOpenFailed);
     }
   }
+
+  /// Windows: known to run something when opened, decided here without
+  /// asking the native side. The native side also checks with the system
+  /// (`AssocIsDangerous`) and answers [OpenResult.dangerous] for types this
+  /// list misses.
+  static bool _looksLikeProgram(LocalFile file) =>
+      defaultTargetPlatform == TargetPlatform.windows &&
+      isProgramFile(file.name);
 
   /// Save a copy outside FerryBeam: the photo library or Files on a phone,
   /// a "Save as" dialog (starting in Downloads) on a computer.
@@ -216,12 +231,18 @@ abstract final class FileActions {
     }
   }
 
+  /// A file that would run something is never opened from FerryBeam. The
+  /// user can find it in its folder (where opening it goes through
+  /// Windows' own checks: it carries the "from the Internet" mark) or save
+  /// a copy elsewhere.
   static Future<void> _programWarning(
     BuildContext context,
     FileItem item,
+    LocalFile file,
   ) async {
     final l = L10n.of(context);
-    final saveIt = await showDialog<bool>(
+    final platform = AppScope.platformOf(context);
+    final choice = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
         key: const ValueKey('program-dialog'),
@@ -229,18 +250,27 @@ abstract final class FileActions {
         content: Text(l.fileProgramBody),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context, false),
+            onPressed: () => Navigator.pop(context),
             child: Text(l.cancel),
           ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
+          TextButton(
+            onPressed: () => Navigator.pop(context, 'save'),
             child: Text(l.fileSaveAs),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, 'reveal'),
+            child: Text(l.showInFolder),
           ),
         ],
       ),
     );
-    if (saveIt != true || !context.mounted) return;
-    await save(context, item);
+    if (!context.mounted) return;
+    switch (choice) {
+      case 'reveal':
+        await _guard(() => platform.reveal(file.path));
+      case 'save':
+        await save(context, item);
+    }
   }
 
   /// Runs a platform call; a thrown error becomes null.

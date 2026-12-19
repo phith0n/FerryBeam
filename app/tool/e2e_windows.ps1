@@ -60,6 +60,16 @@ Write-Host "test files: $($small.Length) / $($big.Length) / $($back.Length) byte
 # Start-Process joins the list with spaces without quoting, so every
 # argument that may contain a space is quoted here.
 function Q([string]$s) { '"' + $s + '"' }
+# Where a received file (or its .fbpart) lives: <data>\files\received\
+# <author>-<seq>\<name> (docs/design.md 14.2); an older build's
+# <data>\downloads\<name> as a fallback. Returns a path even when nothing is
+# there yet (Test-Path tells).
+function Get-Received([string]$Data, [string]$Name) {
+  $hit = Get-ChildItem -Path "$Data\files\received" -Filter $Name -File -Recurse -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -eq $Name } | Sort-Object FullName | Select-Object -First 1
+  if ($hit) { return $hit.FullName }
+  "$Data\downloads\$Name"
+}
 $common = @('--locale=zh', '--theme=light', '--window=1000x720', '--auto-download')
 if ($Policy) { $common += "--policy=$Policy" }
 $a = Start-Process $Exe -PassThru -ArgumentList (@(
@@ -99,9 +109,9 @@ Write-Host "`n--- B.log"; Get-Content -Encoding UTF8 "$Work\B.log"
 
 Write-Host "`n--- SHA-256"
 $pairs = @(
-  @($small.FullName, "$Work\B\downloads\small-A.bin"),
-  @($big.FullName, "$Work\B\downloads\big-A.bin"),
-  @($back.FullName, "$Work\A\downloads\from-B.bin")
+  @($small.FullName, (Get-Received "$Work\B" 'small-A.bin')),
+  @($big.FullName, (Get-Received "$Work\B" 'big-A.bin')),
+  @($back.FullName, (Get-Received "$Work\A" 'from-B.bin'))
 )
 $ok = $true
 foreach ($p in $pairs) {
@@ -133,11 +143,12 @@ if (-not $SkipResume) {
   Start-Sleep -Seconds 5
   $bArgs = @((Q "--data-dir=$Work\B"), '--log-timeline') + $common
   $b = Start-Process $Exe -PassThru -ArgumentList ($bArgs + @((Q "--test-log=$Work\B2.log")))
-  $part = "$Work\B\downloads\huge-A.bin.fbpart"
   $third = [long]($huge.Length * 0.3)
-  if (Wait-Until { (Test-Path $part) -and ((Get-Item $part).Length -gt $third) } 180) {
+  if (Wait-Until { $part = Get-Received "$Work\B" 'huge-A.bin.fbpart'; (Test-Path $part) -and ((Get-Item $part).Length -gt $third) } 180) {
     Stop-Process -Id $b.Id -Force
     Start-Sleep -Seconds 2
+    # (Set inside the condition's own scope above; look it up again here.)
+    $part = Get-Received "$Work\B" 'huge-A.bin.fbpart'
     $kept = (Get-Item $part).Length
     Write-Host "killed B with $kept of $($huge.Length) bytes in $part"
     $t0 = Get-Date
@@ -153,7 +164,7 @@ if (-not $SkipResume) {
   Write-Host "`n--- B2.log"; if (Test-Path "$Work\B2.log") { Get-Content -Encoding UTF8 "$Work\B2.log" }
   Write-Host "`n--- B3.log"; if (Test-Path "$Work\B3.log") { Get-Content -Encoding UTF8 "$Work\B3.log" }
   $h1 = (Get-FileHash -Algorithm SHA256 $huge.FullName).Hash
-  $target = "$Work\B\downloads\huge-A.bin"
+  $target = Get-Received "$Work\B" 'huge-A.bin'
   $h2 = if (Test-Path $target) { (Get-FileHash -Algorithm SHA256 $target).Hash } else { 'MISSING' }
   if ($h1 -ne $h2) { $ok = $false }
   Write-Host ("{0,-14} {1} {2} {3}" -f 'huge-A.bin', $h1, $h2, $(if ($h1 -eq $h2) { 'OK' } else { 'MISMATCH' }))

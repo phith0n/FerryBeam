@@ -1,6 +1,13 @@
 //! Marks received files the way browsers and AirDrop do, so the system
 //! checks them before they are opened (macOS: Gatekeeper; the quarantine
-//! extended attribute). Other systems: nothing to do here.
+//! extended attribute. Windows: the "Mark of the Web", a `Zone.Identifier`
+//! alternate data stream with `ZoneId=3` (Internet), which SmartScreen,
+//! Office's Protected View and others check). Other systems: nothing to do.
+//!
+//! Windows marks files only: Explorer and the system's checks ignore a
+//! folder's zone, so folders are left alone there. On a volume without
+//! alternate data streams (FAT32, exFAT) the mark cannot be written; that
+//! is logged like any other failure.
 //!
 //! Only received files and the folders created for them are marked, and only
 //! inside the download directory (never the download directory itself): the
@@ -71,13 +78,97 @@ pub(crate) fn mark(path: &Path) {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+/// Contents of the `Zone.Identifier` stream: what browsers write for a
+/// download from the Internet zone (without the optional URLs; we have
+/// none to give).
+#[cfg(windows)]
+pub(crate) const ZONE_IDENTIFIER: &str = "[ZoneTransfer]\r\nZoneId=3\r\n";
+
+/// `<path>:Zone.Identifier`.
+#[cfg(windows)]
+fn zone_stream(path: &Path) -> std::ffi::OsString {
+    let mut stream = path.as_os_str().to_os_string();
+    stream.push(":Zone.Identifier");
+    stream
+}
+
+/// Marks `path` (a received file) as coming from the Internet zone. A folder
+/// is left alone (see the module comment).
+#[cfg(windows)]
+pub(crate) fn mark(path: &Path) {
+    match std::fs::metadata(path) {
+        Ok(meta) if meta.is_file() => {}
+        Ok(_) => return,
+        Err(e) => {
+            tracing::warn!("cannot mark a received item for the system's check: {e}");
+            return;
+        }
+    }
+    // Opening `file:stream` creates (or replaces) that stream of the file;
+    // the file's own content is not touched.
+    if let Err(e) = std::fs::write(zone_stream(path), ZONE_IDENTIFIER) {
+        tracing::warn!(
+            "cannot mark a received item for the system's check (volume without alternate data streams?): {e}"
+        );
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 pub(crate) fn mark(_path: &Path) {}
 
 /// The attribute's value, if any (tests).
 #[cfg(all(test, target_os = "macos"))]
 pub(crate) fn read_mark(path: &Path) -> Option<String> {
     tests::read(path)
+}
+
+/// The `Zone.Identifier` stream's contents, if any (tests).
+#[cfg(all(test, windows))]
+pub(crate) fn read_mark(path: &Path) -> Option<String> {
+    std::fs::read_to_string(zone_stream(path)).ok()
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    #[test]
+    fn marks_a_file_and_survives_rename() {
+        let dir = tempfile::tempdir().unwrap();
+        let part = dir.path().join("setup.exe.fbpart");
+        std::fs::write(&part, b"MZ").unwrap();
+        assert_eq!(read_mark(&part), None);
+        mark(&part);
+        let final_path = dir.path().join("setup.exe");
+        std::fs::rename(&part, &final_path).unwrap();
+        assert_eq!(read_mark(&final_path).as_deref(), Some(ZONE_IDENTIFIER));
+        // The file's own content is unchanged.
+        assert_eq!(std::fs::read(&final_path).unwrap(), b"MZ");
+    }
+
+    #[test]
+    fn marking_replaces_an_existing_mark() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.txt");
+        std::fs::write(&file, b"x").unwrap();
+        std::fs::write(zone_stream(&file), "[ZoneTransfer]\r\nZoneId=1\r\n").unwrap();
+        mark(&file);
+        assert_eq!(read_mark(&file).as_deref(), Some(ZONE_IDENTIFIER));
+    }
+
+    #[test]
+    fn folders_are_not_marked() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("album");
+        std::fs::create_dir(&folder).unwrap();
+        mark(&folder);
+        assert_eq!(read_mark(&folder), None);
+    }
+
+    #[test]
+    fn failure_is_not_fatal() {
+        mark(Path::new(r"C:\nonexistent\ferrybeam\file"));
+    }
 }
 
 #[cfg(all(test, target_os = "macos"))]

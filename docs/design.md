@@ -368,7 +368,7 @@ node.shutdown()
 | `FileItem.stored_at_ms`、`exported_at_ms`（新） | 见 14.4 |
 | `send_files(paths)` | 不变：按原位置引用，不复制（桌面端用） |
 | `send_files_moving(paths)`（新，手机用） | 把这些文件（或文件夹）**移进** `files/sent/<随机>/` 后发送；同一卷上是改名，跨卷时复制后删除原件。只能交给它应用自己复制出来的临时文件 |
-| `export(items, dest_dir) -> Vec<路径>`（新） | 复制到 `dest_dir`，文件夹条目按 `rel_path` 重建目录；绝不覆盖已有文件（重名加序号）；macOS 上给复制出的文件和新建的文件夹打隔离标记；记录 `exported_ms` |
+| `export(items, dest_dir) -> Vec<路径>`（新） | 复制到 `dest_dir`，文件夹条目按 `rel_path` 重建目录；绝不覆盖已有文件（重名加序号）；macOS 上给复制出的文件和新建的文件夹打隔离标记，Windows 上给复制出的文件写 `Zone.Identifier`；记录 `exported_ms` |
 | `mark_exported(items)`（新） | 应用自己完成导出时（Android 写入 MediaStore、iOS 系统的导出面板 / 存到"照片"），告诉核心库记录 `exported_ms` |
 | `delete_stored(items)`（新） | "从 FerryBeam 删除"：删除内部副本，条目留在时间线上。收到的条目回到 `remote`（以后可重新下载）；本机发出的条目变为 `source_unavailable` |
 | `cleanup(rule, dry_run)`（新） | 按规则清理（30 天前 / 已保存过），`dry_run = true` 只统计，用于确认框里的"将释放 X" |
@@ -424,5 +424,7 @@ node.shutdown()
   `ferrybeam/files/received/` 和 `ferrybeam/files/sent/`，**不得开放整个数据目录**（里面有 `identity.key` 和数据库）。
 - **Windows（发布 Windows 版之前必须做）**：收到的文件和导出的副本要写"来自网络"标记（Mark of the Web）：核心库在
   `finalize_part`（下载完成改名前）和 `export`（复制出的副本）给文件加备用数据流 `:Zone.Identifier`，内容 `[ZoneTransfer]` / `ZoneId=3`，
-  效果与 macOS 的隔离标记相同（SmartScreen、Office 受保护视图会检查）。现在还没有做：系统默认程序打开内部文件时没有这个标记。
+  效果与 macOS 的隔离标记相同（SmartScreen、Office 受保护视图会检查）。**已做（2026-11-16，Windows 开发机验证）**：核心库按上述位置写标记
+  （`docs/core-api.md` 11.5b）；应用的"另存为"副本也写（`windows/runner/file_safety.cpp`）；应用内"打开"前用 `AssocIsDangerous` 加一份可执行扩展名名单判断，
+  危险类型不打开，提示后可改为"在文件夹中显示"（`docs/app.md` 11.5）。写标记会改变文件修改时间，所以应用层不得给内部文件补写。
 - 数据目录在 Unix 上是 `0700`（不变），内部文件不对其他用户开放。

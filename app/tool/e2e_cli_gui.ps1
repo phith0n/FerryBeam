@@ -19,6 +19,16 @@ $Exe = (Resolve-Path $Exe).Path
 if (Test-Path $Work) { Remove-Item -Recurse -Force $Work }
 New-Item -ItemType Directory -Force "$Work\src" | Out-Null
 function Q([string]$s) { '"' + $s + '"' }
+# Where a received file (or its .fbpart) lives: <data>\files\received\
+# <author>-<seq>\<name> (docs/design.md 14.2); an older build's
+# <data>\downloads\<name> as a fallback. Returns a path even when nothing is
+# there yet (Test-Path tells).
+function Get-Received([string]$Data, [string]$Name) {
+  $hit = Get-ChildItem -Path "$Data\files\received" -Filter $Name -File -Recurse -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -eq $Name } | Sort-Object FullName | Select-Object -First 1
+  if ($hit) { return $hit.FullName }
+  "$Data\downloads\$Name"
+}
 function CliJson { param([Parameter(ValueFromRemainingArguments)] $rest)
   $out = & $Cli --data-dir "$Work\C" --json @rest
   ($out | Select-Object -Last 1) | ConvertFrom-Json
@@ -78,7 +88,7 @@ Write-Host "`n--- G.log"; Get-Content -Encoding UTF8 "$Work\G.log"
 
 $ok = $guiGot -and $cliGot -and ($cliTexts -contains 'hello CLI, this is the GUI') -and
   ((Get-Content -Raw -Encoding UTF8 "$Work\G.log") -match 'hello GUI, this is the CLI')
-foreach ($p in @(@($cliFile.FullName, "$Work\G\downloads\from-cli-25M.bin"), @($guiFile.FullName, "$Work\C\downloads\from-gui-30M.bin"))) {
+foreach ($p in @(@($cliFile.FullName, (Get-Received "$Work\G" 'from-cli-25M.bin')), @($guiFile.FullName, (Get-Received "$Work\C" 'from-gui-30M.bin')))) {
   $h1 = (Get-FileHash -Algorithm SHA256 $p[0]).Hash
   $h2 = if (Test-Path $p[1]) { (Get-FileHash -Algorithm SHA256 $p[1]).Hash } else { 'MISSING' }
   if ($h1 -ne $h2) { $ok = $false }
