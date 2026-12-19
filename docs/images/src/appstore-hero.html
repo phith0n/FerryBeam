@@ -4,16 +4,18 @@
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless --hide-scrollbars \
     --force-device-scale-factor=1 --allow-file-access-from-files --window-size=1320,2868 \
     --screenshot=app/build/store/en/0.png "file://$PWD/docs/images/src/appstore-hero.html"
-  The Simplified Chinese one is the same page with "?lang=zh", saved as app/build/store/zh/0.png.
+  The other languages are the same page with "?lang=zh" (Simplified Chinese), "?lang=ja" or
+  "?lang=zh-hant" (Traditional Chinese), saved as app/build/store/<lang>/0.png.
   The pictures after it are drawn in appstore-shot.html. None of them is kept in the repository.
 -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <title>FerryBeam hero</title>
-<!-- Chinese text is set in Noto Sans SC (SIL Open Font License), fetched from Google Fonts, so that the
-     pictures come out the same on every computer. -->
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700;900&display=block">
+<!-- CJK text is set in Noto Sans SC, JP or TC (SIL Open Font License) for Simplified Chinese, Japanese or
+     Traditional Chinese, fetched from Google Fonts, so that the pictures come out the same on every
+     computer. -->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700;900&family=Noto+Sans+JP:wght@400;500;700;900&family=Noto+Sans+TC:wght@400;500;700;900&display=block">
 <style>
   @font-face {
     font-family: "Atkinson";
@@ -26,7 +28,12 @@
     --ink: #f4f7fa;
     --muted: #9fb0c2;
     --beam: #4fd8b6;
+    /* The face for CJK text, by language: Simplified Chinese glyphs differ from Japanese and
+       Traditional Chinese ones. */
+    --cjk: "Noto Sans SC";
   }
+  html[lang="ja"] { --cjk: "Noto Sans JP"; }
+  html[lang="zh-Hant"] { --cjk: "Noto Sans TC"; }
   * { margin: 0; padding: 0; box-sizing: border-box; }
   html, body { width: 1320px; height: 2868px; overflow: hidden; }
   body {
@@ -55,9 +62,13 @@
   }
   .art { position: absolute; left: 0; top: 1090px; width: 1320px; height: 1600px; }
   .label { font-family: "Atkinson", system-ui, sans-serif; font-size: 40px; font-weight: 600; }
-  html[lang="zh"] body, html[lang="zh"] .label { font-family: "Atkinson", "Noto Sans SC", sans-serif; }
-  html[lang="zh"] h1 { font-size: 110px; line-height: 1.2; letter-spacing: 0; font-weight: 700; }
-  html[lang="zh"] .sub { top: 760px; }
+  html:not([lang="en"]) body, html:not([lang="en"]) .label { font-family: "Atkinson", var(--cjk), sans-serif; }
+  html:not([lang="en"]) h1 { font-size: 110px; line-height: 1.2; letter-spacing: 0; font-weight: 700; }
+  html:not([lang="en"]) .sub { top: 760px; }
+  /* Japanese: punctuation and kana set proportionally, lines broken between phrases. */
+  html[lang="ja"] h1, html[lang="ja"] .sub { font-feature-settings: "palt"; word-break: auto-phrase; }
+  /* The Japanese headline takes three lines. */
+  html[lang="ja"] .sub { top: 880px; }
 </style>
 </head>
 <body>
@@ -155,19 +166,52 @@
 </svg>
 
 <script>
-  if (new URLSearchParams(location.search).get("lang") === "zh") {
-    document.documentElement.lang = "zh";
-    document.querySelector("h1").innerHTML = "Wi-Fi、互联网、蓝牙<em>自动切换，不用你选。</em>";
-    document.querySelector(".sub").innerHTML = "在家、在公司、在路上，都能传。<br>无需注册，端到端加密。";
-    const labels = { "Bluetooth": "蓝牙", "Same Wi-Fi": "同一 Wi-Fi", "Internet": "互联网" };
-    for (const text of document.querySelectorAll(".label text")) text.textContent = labels[text.textContent];
-    // A picture with Chinese text in some other font is not what is wanted: say so instead.
+  const LANGS = {
+    zh: {
+      tag: "zh", face: "Noto Sans SC", probe: "传",
+      h1: "Wi-Fi、互联网、蓝牙<em>自动切换，不用你选。</em>",
+      sub: "在家、在公司、在路上，都能传。<br>无需注册，端到端加密。",
+      labels: { "Bluetooth": "蓝牙", "Same Wi-Fi": "同一 Wi-Fi", "Internet": "互联网" },
+    },
+    ja: {
+      tag: "ja", face: "Noto Sans JP", probe: "送",
+      h1: "Wi-Fi、インターネット、Bluetooth<em>自動で切り替わります。</em>",
+      sub: "自宅でも、職場でも、外出先でも。<br>登録不要、エンドツーエンドで暗号化。",
+      labels: { "Bluetooth": "Bluetooth", "Same Wi-Fi": "同じ Wi-Fi", "Internet": "インターネット" },
+    },
+    "zh-hant": {
+      tag: "zh-Hant", face: "Noto Sans TC", probe: "傳",
+      h1: "Wi-Fi、網路、藍牙<em>自動切換，不用你選。</em>",
+      sub: "在家、在公司、在路上，都能傳。<br>免註冊，端對端加密。",
+      labels: { "Bluetooth": "藍牙", "Same Wi-Fi": "同一個 Wi-Fi", "Internet": "網路" },
+    },
+  };
+  const key = new URLSearchParams(location.search).get("lang");
+  const lang = Object.hasOwn(LANGS, key) ? LANGS[key] : null;
+  if (lang) {
+    document.documentElement.lang = lang.tag;
+    document.querySelector("h1").innerHTML = lang.h1;
+    document.querySelector(".sub").innerHTML = lang.sub;
+    for (const text of document.querySelectorAll(".label text")) text.textContent = lang.labels[text.textContent];
+    // A picture with CJK text in some other font is not what is wanted: say so instead.
     document.fonts.ready.then(() => {
-      if (!document.fonts.check('700 40px "Noto Sans SC"', "传")) {
-        document.body.textContent = "Noto Sans SC did not load (no network?)";
+      if (!document.fonts.check(`700 40px "${lang.face}"`, lang.probe)) {
+        document.body.textContent = `${lang.face} did not load (no network?)`;
       }
     });
   }
+  // A label too long for its pill: the pill grows, staying centred where it is.
+  document.fonts.ready.then(() => {
+    for (const text of document.querySelectorAll(".label text")) {
+      const pill = text.previousElementSibling;
+      const width = pill.width.baseVal.value;
+      const needed = text.getComputedTextLength() + 2 * 36;
+      if (needed > width) {
+        pill.setAttribute("x", (width - needed) / 2);
+        pill.setAttribute("width", needed);
+      }
+    }
+  });
 </script>
 
 </body>

@@ -20,9 +20,11 @@ import 'dart:ui' as ui;
 import 'package:ferrybeam/app.dart';
 import 'package:ferrybeam/backend/backend.dart';
 import 'package:ferrybeam/backend/fake_backend.dart';
+import 'package:ferrybeam/l10n/gen/l10n.dart';
 import 'package:ferrybeam/launch_options.dart';
 import 'package:ferrybeam/platform/platform_services.dart';
 import 'package:ferrybeam/state/app_controller.dart';
+import 'package:ferrybeam/theme/tokens.dart';
 import 'package:ferrybeam/ui/files/safe_image.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
@@ -56,8 +58,15 @@ Future<void> _loadFonts() async {
   final cjk =
       Platform.environment['FB_SHOTS_CJK'] ??
       (File(hiragino).existsSync() ? hiragino : yahei);
-  await _loadFont('PingFang SC', [cjk]);
-  await _loadFont('Microsoft YaHei UI', [cjk]);
+  // Under every name the app asks for, in every language: a name that is
+  // not loaded falls to the test font, which draws some CJK characters as
+  // boxes.
+  for (final family in {
+    for (final language in ['zh', 'ja', 'zh-hant'])
+      ...FbType.fallbackFor(language),
+  }) {
+    await _loadFont(family, [cjk]);
+  }
   // iOS alerts use the system face; Hiragino has Latin and CJK.
   await _loadFont('CupertinoSystemText', [cjk]);
   await _loadFont('CupertinoSystemDisplay', [cjk]);
@@ -242,6 +251,26 @@ Future<void> _warm(String path, [double ratio = 2]) {
 
 enum _Look { iphone, mac, android, windows }
 
+/// The locale of a language as `shownLanguage` (`l10n/language.dart`) names
+/// it: `en`, `zh`, `zh-hant` or `ja`.
+Locale _localeOf(String language) => language == 'zh-hant'
+    ? const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant')
+    : Locale(language);
+
+/// [en], or the same words in [language].
+String _say(
+  String language,
+  String en, {
+  required String zh,
+  required String zhHant,
+  required String ja,
+}) => switch (language) {
+  'zh' => zh,
+  'zh-hant' => zhHant,
+  'ja' => ja,
+  _ => en,
+};
+
 /// The controller and platform of the shot being taken, for the steps
 /// before it.
 late AppController _current;
@@ -296,7 +325,7 @@ Future<void> _shoot(
   final backend = FakeBackend(
     autoSimulate: false,
     seed: seed,
-    chinese: locale == 'zh',
+    language: locale,
     selfPlatform: self,
     otherDevices: others,
     clock: clock,
@@ -319,7 +348,7 @@ Future<void> _shoot(
       controller: controller,
       platform: platform,
       options: LaunchOptions(
-        locale: Locale(locale),
+        locale: _localeOf(locale),
         themeMode: theme,
         tab: tab,
       ),
@@ -330,10 +359,34 @@ Future<void> _shoot(
       NodeConfig(
         dataDir: '',
         deviceName: switch (look) {
-          _Look.iphone => locale == 'zh' ? '我的 iPhone' : 'My iPhone',
-          _Look.mac => locale == 'zh' ? '书房的 MacBook' : 'Study MacBook',
-          _Look.android => locale == 'zh' ? '我的手机' : 'My phone',
-          _Look.windows => locale == 'zh' ? '书房电脑' : 'Study PC',
+          _Look.iphone => _say(
+            locale,
+            'My iPhone',
+            zh: '我的 iPhone',
+            zhHant: '我的 iPhone',
+            ja: '私の iPhone',
+          ),
+          _Look.mac => _say(
+            locale,
+            'Study MacBook',
+            zh: '书房的 MacBook',
+            zhHant: '書房的 MacBook',
+            ja: '書斎の MacBook',
+          ),
+          _Look.android => _say(
+            locale,
+            'My phone',
+            zh: '我的手机',
+            zhHant: '我的手機',
+            ja: '私のスマートフォン',
+          ),
+          _Look.windows => _say(
+            locale,
+            'Study PC',
+            zh: '书房电脑',
+            zhHant: '書房電腦',
+            ja: '書斎のパソコン',
+          ),
         },
         platform: self,
       ),
@@ -352,7 +405,13 @@ Future<void> _shoot(
     if (!seed || others < 2) return;
     final id = backend.simulateReceivedFile(
       FakeBackend.laptopId,
-      locale == 'zh' ? '白板.png' : 'whiteboard.png',
+      _say(
+        locale,
+        'whiteboard.png',
+        zh: '白板.png',
+        zhHant: '白板.png',
+        ja: 'ホワイトボード.png',
+      ),
       900 * 1024,
       at: DateTime.now().subtract(const Duration(minutes: 1)),
     );
@@ -776,15 +835,17 @@ void main() {
   // --------------------------------------------------------------- store
   // The screens behind the App Store pictures
   // (docs/development/app-store-listing.md): an iPhone 16 Pro's screen at
-  // full resolution, English and Chinese, with content written for the
-  // page instead of the seeded test content. No device of another phone
-  // platform appears in them (App Review Guideline 2.3.10).
+  // full resolution, in English, Simplified Chinese, Japanese and
+  // Traditional Chinese, with content written for the page instead of the
+  // seeded test content. No device of another phone platform appears in
+  // them (App Review Guideline 2.3.10).
   //
-  // Chinese is set in Noto Sans SC, like the headlines over the screens;
-  // FB_SHOTS_CJK is the path of that font's file.
+  // CJK text is set in the face the headlines over the screens use: Noto
+  // Sans SC, JP or TC. FB_SHOTS_CJK is the path of that font's file, so
+  // each language is rendered on its own (<lang> is en, zh, ja or zh-hant):
   //
   //   FB_SHOTS=1 FB_SHOTS_CJK=<font file> flutter test \
-  //       test/screenshots_ui_test.dart --plain-name store
+  //       test/screenshots_ui_test.dart --name "^store <lang> "
   group('store', () {
     late List<String> photos;
     late Directory files;
@@ -793,14 +854,25 @@ void main() {
       files = await Directory.systemTemp.createTemp('fb-store-files-');
     });
 
-    for (final locale in ['en', 'zh']) {
-      final zh = locale == 'zh';
+    for (final locale in ['en', 'zh', 'ja', 'zh-hant']) {
+      String say(
+        String en, {
+        required String zh,
+        required String zhHant,
+        required String ja,
+      }) => _say(locale, en, zh: zh, zhHant: zhHant, ja: ja);
       final today = DateTime.now();
       var now = today;
       DateTime at(int hour, int minute) =>
           DateTime(today.year, today.month, today.day, hour, minute);
       late String mac;
       late String pc;
+      final pcName = say(
+        'Office PC',
+        zh: '办公室电脑',
+        zhHant: '辦公室電腦',
+        ja: '会社のパソコン',
+      );
 
       Future<void> step(
         WidgetTester tester,
@@ -847,7 +919,7 @@ void main() {
               platform: DevicePlatform.macos,
             );
             backend.simulatePaired(
-              name: zh ? '办公室电脑' : 'Office PC',
+              name: pcName,
               platform: DevicePlatform.windows,
             );
           });
@@ -856,7 +928,7 @@ void main() {
               .device
               .id;
           mac = id('MacBook Pro');
-          pc = id(zh ? '办公室电脑' : 'Office PC');
+          pc = id(pcName);
           // Until the two "added" notices have come and gone.
           for (var i = 0; i < 30; i++) {
             await tester.pump(const Duration(milliseconds: 500));
@@ -878,171 +950,245 @@ void main() {
       Future<void> open(WidgetTester tester, Scope scope) =>
           step(tester, () => _current.openConversation(scope));
 
-      // Everything sent to all devices this morning: text, a photo, files, a link.
-      testWidgets('all devices $locale', (tester) async {
-        await shoot(
-          tester,
-          'all-devices',
-          act: (tester, backend) async {
-            await step(tester, () async {
-              now = at(9, 12);
-              backend.simulateIncomingText(
-                mac,
-                zh
-                    ? '通话记录：\n• 过一遍新的引导页\n• 周五把测试版发给测试用户'
-                    : 'Notes from the call:\n• Review the new onboarding screens\n'
-                          '• Beta goes out to testers on Friday',
-                toAll: true,
-              );
-              backend.simulateReceivedFile(
-                mac,
-                zh ? '第四季度路线图.pdf' : 'Q4-roadmap.pdf',
-                1258291,
-                toAll: true,
-              );
-              now = at(9, 30);
-              delivered(
-                backend,
-                await backend.sendFiles([photos[0]], SendTo.all),
-              );
-              now = at(9, 31);
-              delivered(backend, [
-                await backend.sendText(
-                  zh ? '登机牌发过来了，明早 7:45 的航班。' : 'Boarding pass attached. Flight leaves at 7:45 tomorrow.',
-                  SendTo.all,
-                ),
-              ]);
-              delivered(
-                backend,
-                await backend.sendFiles([
-                  own(zh ? '登机牌.pdf' : 'Boarding-pass.pdf'),
-                ], SendTo.all),
-              );
-              now = at(9, 38);
-              backend.simulateIncomingText(
-                mac,
-                zh
-                    ? '行程的酒店：https://example.com/hotel'
-                    : 'Hotel for the trip: https://example.com/hotel',
-                toAll: true,
-              );
-              backend.simulateReceivedFile(
-                mac,
-                zh ? '设计素材.zip' : 'design-assets.zip',
-                8703180,
-                toAll: true,
-              );
-              now = at(9, 41);
-            });
-            await open(tester, Scope.allDevices);
-          },
-        );
-      });
+      group(locale, () {
+        // Everything sent to all devices this morning: text, a photo, files,
+        // a link.
+        testWidgets('all devices', (tester) async {
+          await shoot(
+            tester,
+            'all-devices',
+            act: (tester, backend) async {
+              await step(tester, () async {
+                now = at(9, 12);
+                backend.simulateIncomingText(
+                  mac,
+                  say(
+                    'Notes from the call:\n'
+                    '• Review the new onboarding screens\n'
+                    '• Beta goes out to testers on Friday',
+                    zh: '通话记录：\n• 过一遍新的引导页\n• 周五把测试版发给测试用户',
+                    zhHant: '通話紀錄：\n• 看一遍新的導覽畫面\n• 週五把測試版發給測試人員',
+                    ja:
+                        '通話メモ：\n• 新しいオンボーディング画面を確認\n'
+                        '• 金曜日にベータ版をテスターへ配布',
+                  ),
+                  toAll: true,
+                );
+                backend.simulateReceivedFile(
+                  mac,
+                  say(
+                    'Q4-roadmap.pdf',
+                    zh: '第四季度路线图.pdf',
+                    zhHant: '第四季路線圖.pdf',
+                    ja: '第4四半期ロードマップ.pdf',
+                  ),
+                  1258291,
+                  toAll: true,
+                );
+                now = at(9, 30);
+                delivered(
+                  backend,
+                  await backend.sendFiles([photos[0]], SendTo.all),
+                );
+                now = at(9, 31);
+                delivered(backend, [
+                  await backend.sendText(
+                    say(
+                      'Boarding pass attached. Flight leaves at 7:45 tomorrow.',
+                      zh: '登机牌发过来了，明早 7:45 的航班。',
+                      zhHant: '登機證傳過去了，明天早上 7:45 的班機。',
+                      ja: '搭乗券を送ります。明日の朝 7:45 の便です。',
+                    ),
+                    SendTo.all,
+                  ),
+                ]);
+                delivered(
+                  backend,
+                  await backend.sendFiles([
+                    own(
+                      say(
+                        'Boarding-pass.pdf',
+                        zh: '登机牌.pdf',
+                        zhHant: '登機證.pdf',
+                        ja: '搭乗券.pdf',
+                      ),
+                    ),
+                  ], SendTo.all),
+                );
+                now = at(9, 38);
+                backend.simulateIncomingText(
+                  mac,
+                  say(
+                    'Hotel for the trip: https://example.com/hotel',
+                    zh: '行程的酒店：https://example.com/hotel',
+                    zhHant: '這趟住的飯店：https://example.com/hotel',
+                    ja: '旅行のホテル：https://example.com/hotel',
+                  ),
+                  toAll: true,
+                );
+                backend.simulateReceivedFile(
+                  mac,
+                  say(
+                    'design-assets.zip',
+                    zh: '设计素材.zip',
+                    zhHant: '設計素材.zip',
+                    ja: 'デザイン素材.zip',
+                  ),
+                  8703180,
+                  toAll: true,
+                );
+                now = at(9, 41);
+              });
+              await open(tester, Scope.allDevices);
+            },
+          );
+        });
 
-      // The phone and a Windows computer: files and text both ways.
-      testWidgets('windows $locale', (tester) async {
-        await shoot(
-          tester,
-          'windows',
-          act: (tester, backend) async {
-            await step(tester, () async {
-              now = at(8, 15);
-              backend.simulateReceivedFile(
-                pc,
-                zh ? '研讨会幻灯片.pdf' : 'Workshop-slides.pdf',
-                25794969,
-              );
-              backend.simulateIncomingText(
-                pc,
-                zh ? '4B 会议室，15:00 开始。' : 'Room 4B, starts at 15:00.',
-              );
-              now = at(9, 33);
-              delivered(
-                backend,
-                await backend.sendFiles([photos[4]], SendTo.devices([pc])),
-              );
-              now = at(9, 34);
-              delivered(backend, [
-                await backend.sendText(
-                  zh
-                      ? '客户会议的白板，回家整理。'
-                      : 'Whiteboard from the client meeting. Tidy up at home.',
-                  SendTo.devices([pc]),
-                ),
-              ]);
-              now = at(9, 39);
-              delivered(
-                backend,
-                await backend.sendFiles([
-                  own(zh ? '已签合同.pdf' : 'Signed-contract.pdf'),
-                ], SendTo.devices([pc])),
-              );
-              now = at(9, 41);
-            });
-            await open(tester, Scope.withDevice(pc));
-          },
-        );
-      });
+        // The phone and a Windows computer: files and text both ways.
+        testWidgets('windows', (tester) async {
+          await shoot(
+            tester,
+            'windows',
+            act: (tester, backend) async {
+              await step(tester, () async {
+                now = at(8, 15);
+                backend.simulateReceivedFile(
+                  pc,
+                  say(
+                    'Workshop-slides.pdf',
+                    zh: '研讨会幻灯片.pdf',
+                    zhHant: '研討會簡報.pdf',
+                    ja: 'ワークショップ資料.pdf',
+                  ),
+                  25794969,
+                );
+                backend.simulateIncomingText(
+                  pc,
+                  say(
+                    'Room 4B, starts at 15:00.',
+                    zh: '4B 会议室，15:00 开始。',
+                    zhHant: '4B 會議室，15:00 開始。',
+                    ja: '4B 会議室で 15:00 開始です。',
+                  ),
+                );
+                now = at(9, 33);
+                delivered(
+                  backend,
+                  await backend.sendFiles([photos[4]], SendTo.devices([pc])),
+                );
+                now = at(9, 34);
+                delivered(backend, [
+                  await backend.sendText(
+                    say(
+                      'Whiteboard from the client meeting. Tidy up at home.',
+                      zh: '客户会议的白板，回家整理。',
+                      zhHant: '客戶會議的白板，回家整理。',
+                      ja: '商談のホワイトボード。家で整理します。',
+                    ),
+                    SendTo.devices([pc]),
+                  ),
+                ]);
+                now = at(9, 39);
+                delivered(
+                  backend,
+                  await backend.sendFiles([
+                    own(
+                      say(
+                        'Signed-contract.pdf',
+                        zh: '已签合同.pdf',
+                        zhHant: '已簽合約.pdf',
+                        ja: '署名済み契約書.pdf',
+                      ),
+                    ),
+                  ], SendTo.devices([pc])),
+                );
+                now = at(9, 41);
+              });
+              await open(tester, Scope.withDevice(pc));
+            },
+          );
+        });
 
-      // No network anywhere: the Mac next to the phone, over Bluetooth.
-      testWidgets('bluetooth $locale', (tester) async {
-        await shoot(
-          tester,
-          'bluetooth',
-          act: (tester, backend) async {
-            await step(tester, () async {
-              backend.simulatePeerState(pc, PeerConnection.offline);
-              backend.simulatePeerState(mac, PeerConnection.bluetooth);
-              now = at(9, 18);
-              delivered(backend, [
-                await backend.sendText(
-                  zh
-                      ? '23A 座，当地时间 16:40 落地。'
-                      : 'Seat 23A. Landing at 16:40 local time.',
-                  SendTo.devices([mac]),
-                ),
-              ]);
-              now = at(9, 26);
-              backend.simulateIncomingText(
-                mac,
-                zh ? '演讲提纲：\n1. 为什么是现在\n2. 演示\n3. 提问' : 'Outline for the talk:\n1. Why now\n2. Demo\n3. Questions',
-              );
-              backend.simulateReceivedFile(
-                mac,
-                zh ? '演讲笔记.txt' : 'talk-notes.txt',
-                12480,
-              );
-              now = at(9, 37);
-              delivered(
-                backend,
-                await backend.sendFiles([photos[2]], SendTo.devices([mac])),
-              );
-              now = at(9, 41);
-            });
-            await open(tester, Scope.withDevice(mac));
-          },
-        );
-      });
+        // No network anywhere: the Mac next to the phone, over Bluetooth.
+        testWidgets('bluetooth', (tester) async {
+          await shoot(
+            tester,
+            'bluetooth',
+            act: (tester, backend) async {
+              await step(tester, () async {
+                backend.simulatePeerState(pc, PeerConnection.offline);
+                backend.simulatePeerState(mac, PeerConnection.bluetooth);
+                now = at(9, 18);
+                delivered(backend, [
+                  await backend.sendText(
+                    say(
+                      'Seat 23A. Landing at 16:40 local time.',
+                      zh: '23A 座，当地时间 16:40 落地。',
+                      zhHant: '23A 座位，當地時間 16:40 降落。',
+                      ja: '座席は 23A、現地時間 16:40 着です。',
+                    ),
+                    SendTo.devices([mac]),
+                  ),
+                ]);
+                now = at(9, 26);
+                backend.simulateIncomingText(
+                  mac,
+                  say(
+                    'Outline for the talk:\n1. Why now\n2. Demo\n3. Questions',
+                    zh: '演讲提纲：\n1. 为什么是现在\n2. 演示\n3. 提问',
+                    zhHant: '演講大綱：\n1. 為什麼是現在\n2. 示範\n3. 提問',
+                    ja: '講演の構成：\n1. なぜ今なのか\n2. デモ\n3. 質疑応答',
+                  ),
+                );
+                backend.simulateReceivedFile(
+                  mac,
+                  say(
+                    'talk-notes.txt',
+                    zh: '演讲笔记.txt',
+                    zhHant: '演講筆記.txt',
+                    ja: '講演メモ.txt',
+                  ),
+                  12480,
+                );
+                now = at(9, 37);
+                delivered(
+                  backend,
+                  await backend.sendFiles([photos[2]], SendTo.devices([mac])),
+                );
+                now = at(9, 41);
+              });
+              await open(tester, Scope.withDevice(mac));
+            },
+          );
+        });
 
-      // The devices and nothing else: no account, no contacts.
-      testWidgets('devices $locale', (tester) async {
-        await shoot(tester, 'devices', tab: 1, act: (tester, backend) async {});
-      });
+        // The devices and nothing else: no account, no contacts.
+        testWidgets('devices', (tester) async {
+          await shoot(
+            tester,
+            'devices',
+            tab: 1,
+            act: (tester, backend) async {},
+          );
+        });
 
-      testWidgets('add device $locale', (tester) async {
-        await shoot(
-          tester,
-          'add-device',
-          tab: 1,
-          act: (tester, backend) async {
-            await tester.tap(find.text(zh ? '添加设备' : 'Add device').first);
-            await _settle(tester);
-            await tester.runAsync(
-              () => Future<void>.delayed(const Duration(milliseconds: 100)),
-            );
-            await _settle(tester);
-          },
-        );
+        testWidgets('add device', (tester) async {
+          await shoot(
+            tester,
+            'add-device',
+            tab: 1,
+            act: (tester, backend) async {
+              await tester.tap(
+                find.text(lookupL10n(_localeOf(locale)).addDevice).first,
+              );
+              await _settle(tester);
+              await tester.runAsync(
+                () => Future<void>.delayed(const Duration(milliseconds: 100)),
+              );
+              await _settle(tester);
+            },
+          );
+        });
       });
     }
   });

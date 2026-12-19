@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
-import 'dart:ui';
 
 import 'package:flutter/services.dart' show appFlavor;
 import 'package:flutter/widgets.dart';
@@ -14,6 +13,7 @@ import 'backend/fake_backend.dart';
 import 'backend/rust_backend.dart';
 import 'dev/flags.dart';
 import 'dev/test_hooks.dart';
+import 'l10n/language.dart';
 import 'launch_options.dart';
 import 'platform/app_log.dart';
 import 'platform/ble_bridge.dart';
@@ -82,12 +82,10 @@ Future<void> main(List<String> args) async {
   BleBridge? ble;
   UpdateController? updates;
   if (kTestHooks && options.fakeBackend) {
-    final language =
-        options.locale?.languageCode ??
-        PlatformDispatcher.instance.locale.languageCode;
     backend = FakeBackend(
       selfPlatform: devicePlatform,
-      chinese: language == 'zh',
+      // The made-up content in the language on screen.
+      language: shownLanguage(options.locale),
       autoSimulate: options.script,
     );
     config = NodeConfig(

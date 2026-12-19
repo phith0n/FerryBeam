@@ -78,7 +78,7 @@ share,clipboard,p2p,bluetooth,wifi,offline,encrypted,computer,pc,mac,paste,video
 | Support URL | `https://ferrybeam.com/support/` |
 | Marketing URL | `https://ferrybeam.com/` |
 | Copyright | `2026 Xiao Gong` |
-| Screenshots | Six pictures, each making one point: the connection is picked automatically (the hero); phone, Mac, PC and the web version all send to each other; Bluetooth when there is no network; text as well as files; no account and end-to-end encryption; the web version for a computer where nothing can be installed. They are not kept in the repository: they are rendered when needed into `app/build/store/en/0.png` to `5.png` (1320×2868), and App Store Connect holds the ones in use. The hero image is drawn in `docs/images/src/appstore-hero.html` and the others in `docs/images/src/appstore-shot.html`, which puts a headline, and for some a drawing or the web version's page, over a screen rendered by `app/test/screenshots_ui_test.dart` (its `store` group, with content written for the page); the commands are at the top of each file. Change a headline in the HTML files and the content of a screen in the test. The required slot is "iPhone with Dynamic Island (medium display)", 1206×2622; App Store Connect scales them to every other iPhone size. Scale each picture to that size before uploading: `sips -z 2622 1206 <in> --out <out>`. The pictures name no other phone platform: "phone", "PC" and "web" are as far as they go. Chinese text, in the headlines and in the app's screens, is set in Noto Sans SC (open source; the pages fetch it from Google Fonts and the test reads the font file named by `FB_SHOTS_CJK`), so the pictures come out the same on every computer |
+| Screenshots | Six pictures, each making one point: the connection is picked automatically (the hero); phone, Mac, PC and the web version all send to each other; Bluetooth when there is no network; text as well as files; no account and end-to-end encryption; the web version for a computer where nothing can be installed. They are not kept in the repository: they are rendered when needed into `app/build/store/en/0.png` to `5.png` (1320×2868), and App Store Connect holds the ones in use. The hero image is drawn in `docs/images/src/appstore-hero.html` and the others in `docs/images/src/appstore-shot.html`, which puts a headline, and for some a drawing or the web version's page, over a screen rendered by `app/test/screenshots_ui_test.dart` (its `store` group, with content written for the page); the commands are at the top of each file. Change a headline in the HTML files and the content of a screen in the test. The required slot is "iPhone with Dynamic Island (medium display)", 1206×2622; App Store Connect scales them to every other iPhone size. Scale each picture to that size before uploading: `sips -z 2622 1206 <in> --out <out>`. The pictures name no other phone platform: "phone", "PC" and "web" are as far as they go. Chinese and Japanese text, in the headlines and in the app's screens, is set in Noto Sans SC, Noto Sans TC or Noto Sans JP, matching the language (open source; the pages fetch them from Google Fonts and the test reads the font file named by `FB_SHOTS_CJK`), so the pictures come out the same on every computer |
 
 ### App Review information
 
@@ -114,11 +114,17 @@ Servers: content is end-to-end encrypted between the user's devices. Our servers
 Encryption: the app uses standard algorithms (TLS 1.3 over QUIC, X25519, ChaCha20-Poly1305, Ed25519, BLAKE3) for authentication and end-to-end encryption of the user's own data.
 ```
 
+## Other languages
+
+The app itself ships in English, Simplified Chinese, Traditional Chinese and Japanese, and each of them has a
+localization here. App Store Connect shows a localization to users whose language settings prefer it and
+falls back to English for everyone else. The translations use the same words as the app's own language files
+(`app/lib/l10n/app_*.arb`), so a name on the page is the name the user then sees in the app.
+
 ## Simplified Chinese (zh-Hans) — optional localization
 
-The app itself ships in English and Simplified Chinese. Adding this localization shows Chinese text in
-storefronts whose users prefer Simplified Chinese (for example Singapore and Malaysia). China mainland is not
-offered.
+Shows Chinese text in storefronts whose users prefer Simplified Chinese (for example Singapore and Malaysia).
+China mainland is not offered.
 
 | Field | Value |
 |---|---|
@@ -171,6 +177,122 @@ FerryBeam 在你自己的设备之间互传文字、照片和文件：iPhone、M
 
 ```
 传文件,发送文件,剪贴板,蓝牙,局域网,无网络,加密,点对点,同步,跨设备,视频,文档,无线,复制粘贴
+```
+
+## Traditional Chinese (zh-Hant) — optional localization
+
+Shows Chinese text to users who prefer Traditional Chinese, mainly in Taiwan, Hong Kong and Macau. The wording
+is Taiwan's (裝置, 檔案, 網路), as in the app.
+
+| Field | Value |
+|---|---|
+| Name (30) | `FerryBeam：檔案傳輸` [14] |
+| Subtitle (30) | `手機電腦互傳文字和照片，免註冊` [15] |
+| Screenshots | The same six pictures in Traditional Chinese, made and scaled the same way (`lang=zh-hant`, into `app/build/store/zh-hant/`) |
+
+**Promotional text:**
+
+```
+文字、照片和檔案，從你的一台裝置直達另一台：同一個 Wi-Fi、跨越網際網路，或在沒有網路時透過藍牙。免註冊，端對端加密。
+```
+
+**Description:**
+
+```
+FerryBeam 讓你在自己的裝置之間互傳文字、照片和檔案：iPhone、Mac、Windows 電腦等。用一組碼配對一次，之後傳送的內容都會送到你的其他裝置，全程端對端加密。
+
+點對點，無論裝置在哪裡
+檔案不會先上傳到雲端再下載。FerryBeam 讓你的裝置彼此直接連線，並自動選擇最佳路徑：
+• 在同一個 Wi-Fi 下，裝置之間全速直連，不需要網際網路。
+• 在不同網路下，FerryBeam 會跨越網際網路，在兩台裝置之間建立直連路徑。
+• 網路不允許直連時，由加密中繼代為傳遞資料；一旦可以直連，FerryBeam 會自動切回直連。
+• 完全沒有網路時，距離較近的兩台裝置會透過藍牙連線。
+
+所有裝置，一個對話
+• 傳給某一台裝置，或一次傳給所有裝置。
+• 每則內容都會顯示它在每台裝置上是等待中、已送出還是已送達。
+• 傳給已關機裝置的文字，會在它開機後送達。
+• 在「照片」、「檔案」和其他 App 中，透過分享選單直接傳送。
+• 一個步驟就能把某則內容及其檔案，從所有收到它的裝置上刪除。
+
+無需設定
+• 不需要帳號、電子郵件或密碼。
+• 掃描另一台裝置的 QR 碼，或貼上它的配對碼，即可新增裝置。
+• 每項設定都已是最佳選擇。
+• 因網路變化而中斷的傳輸，會從中斷處繼續。
+• 收到的檔案會先保存在 FerryBeam 中，你可以存到「照片」或「檔案」，舊檔案也很容易清理。
+
+只有你的裝置能讀取你傳送的內容
+• 無論走哪條路徑，內容都在你的裝置之間端對端加密。
+• 檔案從一台裝置直達另一台，從不儲存在我們的伺服器上。
+• 只有用你自己裝置上的碼才能加入。
+• 裝置遺失了？在其他裝置上移除它，它就不會再收到任何新內容。
+
+在兩台或更多裝置上安裝 FerryBeam 即可開始使用。FerryBeam 為 iPhone、Mac 和 Windows 原生打造。電腦版請到 ferrybeam.com 下載。
+```
+
+**Keywords:**
+
+```
+傳檔案,傳送檔案,剪貼簿,藍牙,區域網路,無網路,加密,點對點,同步,跨裝置,影片,文件,無線,複製貼上,分享
+```
+
+## Japanese (ja) — optional localization
+
+Shows Japanese text to users who prefer Japanese, mainly in Japan. Polite style (です・ます), and a half-width
+space between Japanese and Latin letters or digits, as in the app.
+
+| Field | Value |
+|---|---|
+| Name (30) | `FerryBeam：ファイル転送` [16] |
+| Subtitle (30) | `スマートフォンとパソコンで写真やテキストを転送` [23] |
+| Screenshots | The same six pictures in Japanese, made and scaled the same way (`lang=ja`, into `app/build/store/ja/`) |
+
+**Promotional text:**
+
+```
+テキスト、写真、ファイルを、自分のデバイスから別のデバイスへ直接送れます。同じ Wi-Fi でも、インターネット越しでも、ネットワークがないときは Bluetooth でも。アカウント不要、エンドツーエンドで暗号化。
+```
+
+**Description:**
+
+```
+FerryBeam は、自分のデバイスの間でテキスト、写真、ファイルを送り合えるアプリです。iPhone、Mac、Windows パソコンなどに対応しています。一度コードでペアリングすれば、送ったものはすべてエンドツーエンドで暗号化され、ほかのデバイスに届きます。
+
+デバイスがどこにあっても、直接つながる
+ファイルをいったんクラウドにアップロードして、またダウンロードする必要はありません。FerryBeam はデバイス同士を直接つなぎ、最適な経路を自動で選びます。
+• 同じ Wi-Fi なら、インターネットがなくても、デバイス同士が直接つながって最大速度で転送します。
+• 別々のネットワークにいるときは、インターネット越しに 2 台のデバイスの間に直接の経路を開きます。
+• ネットワークの都合で直接つながれないときは、暗号化された中継がデータを受け渡し、直接つながれるようになればすぐに切り替えます。
+• ネットワークがまったくないときは、近くにある 2 台が Bluetooth でつながります。
+
+すべてのデバイスと、ひとつの会話で
+• 1 台のデバイスにも、すべてのデバイスにもまとめて送れます。
+• 送った項目ごとに、各デバイスで送信待ち・送信済み・配信済みのどれなのかがわかります。
+• 電源が切れているデバイスに送ったテキストは、電源が入るとすぐに届きます。
+• 「写真」や「ファイル」などのアプリから、共有シートで送れます。
+• 項目とそのファイルを、受信したすべてのデバイスから一度に削除できます。
+
+設定は必要ありません
+• アカウントもメールアドレスもパスワードも不要です。
+• デバイスの追加は、コードをスキャンするか、ペアリングコードを貼り付けるだけです。
+• すべての設定は、最初から最適な状態になっています。
+• ネットワークの切り替わりで中断した転送は、中断したところから再開します。
+• 受け取ったファイルは、「写真」や「ファイル」に保存するまで FerryBeam 内に保管され、古いものはかんたんに整理できます。
+
+送った内容を読めるのは、自分のデバイスだけ
+• どの経路を通っても、内容はデバイス間でエンドツーエンドで暗号化されます。
+• ファイルはデバイスからデバイスへ直接届き、私たちのサーバーに保存されることはありません。
+• 参加するには、自分のデバイスに表示されるコードが必要です。
+• デバイスをなくしたときは、ほかのデバイスから削除すれば、新しい内容は届かなくなります。
+
+2 台以上のデバイスに FerryBeam をインストールすれば、すぐに使い始められます。iPhone、Mac、Windows 向けのネイティブアプリです。パソコン版は ferrybeam.com からダウンロードできます。
+```
+
+**Keywords:**
+
+```
+共有,スマホ,PC,Mac,クリップボード,コピペ,bluetooth,wifi,オフライン,暗号化,p2p,動画,書類,送信,受信,近く,同期,無線,データ
 ```
 
 ## App Privacy

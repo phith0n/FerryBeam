@@ -100,10 +100,16 @@ ONLY YOUR DEVICES CAN READ WHAT YOU SEND
 Install FerryBeam on two or more of your devices to get started. It's built natively for Android, iPhone, Mac and Windows, and also runs in a web browser. Get it for your other devices at ferrybeam.com.
 ```
 
+### Other languages
+
+The app itself ships in English, Simplified Chinese, Traditional Chinese and Japanese, and each of them has a
+translation here (Store presence → Main store listing → Manage translations). Play shows a translation to
+users whose device language matches it and the default listing to everyone else. The translations use the
+same words as the app's own language files (`app/lib/l10n/app_*.arb`).
+
 ### Chinese (Simplified) – zh-CN
 
-The app itself ships in English and Simplified Chinese. This translation is shown to users whose device
-language is Simplified Chinese (for example in Singapore and Malaysia).
+Shown to users whose device language is Simplified Chinese (for example in Singapore and Malaysia).
 
 | Field | Value |
 |---|---|
@@ -143,6 +149,97 @@ FerryBeam 在你自己的设备之间互传文字、照片和文件：Android �
 • 设备丢了？在其他设备上移除它，它就不会再收到任何新内容。
 
 在两台或更多设备上安装 FerryBeam 即可开始使用。FerryBeam 为 Android、iPhone、Mac 和 Windows 原生打造，也可以在网页浏览器中使用。其他设备的版本请到 ferrybeam.com 下载。
+```
+
+### Chinese (Traditional) – zh-TW, Chinese (Hong Kong) – zh-HK
+
+Shown to users whose device language is Traditional Chinese. Play keeps Taiwan and Hong Kong apart: paste the
+same text into both, so that Hong Kong users also see Chinese. The wording is Taiwan's (裝置, 檔案, 網路), as
+in the app.
+
+| Field | Value |
+|---|---|
+| App name (30) | `FerryBeam` |
+| Short description (80) | `在自己的裝置之間互傳文字、照片和檔案，端對端加密，免註冊。` [29] |
+
+**Full description:**
+
+```
+FerryBeam 讓你在自己的裝置之間互傳文字、照片和檔案：Android 手機、iPhone、Mac、Windows 電腦等。用一組碼配對一次，之後傳送的內容都會送到你的其他裝置，全程端對端加密。
+
+點對點，無論裝置在哪裡
+檔案不會先上傳到雲端再下載。FerryBeam 讓你的裝置彼此直接連線，並自動選擇最佳路徑：
+• 在同一個 Wi-Fi 下，裝置之間全速直連，不需要網際網路。
+• 在不同網路下，FerryBeam 會跨越網際網路，在兩台裝置之間建立直連路徑。
+• 網路不允許直連時，由加密中繼代為傳遞資料；一旦可以直連，FerryBeam 會自動切回直連。
+• 完全沒有網路時，距離較近的兩台裝置會透過藍牙連線。
+
+所有裝置，一個對話
+• 傳給某一台裝置，或一次傳給所有裝置。
+• 每則內容都會顯示它在每台裝置上是等待中、已送出還是已送達。
+• 傳給已關機裝置的文字，會在它開機後送達。
+• 在相簿、檔案和其他應用程式中，透過分享選單直接傳送。
+• 一個步驟就能把某則內容及其檔案，從所有收到它的裝置上刪除。
+
+無需設定
+• 不需要帳號、電子郵件或密碼。
+• 掃描另一台裝置的 QR 碼，或貼上它的配對碼，即可新增裝置。
+• 每項設定都已是最佳選擇。
+• 傳輸會在背景繼續進行；因網路變化而中斷的傳輸，會從中斷處繼續。
+• 收到的檔案會先保存在 FerryBeam 中，你可以存到手機裡，舊檔案也很容易清理。
+
+只有你的裝置能讀取你傳送的內容
+• 無論走哪條路徑，內容都在你的裝置之間端對端加密。
+• 檔案從一台裝置直達另一台，從不儲存在我們的伺服器上。
+• 只有用你自己裝置上的碼才能加入。
+• 裝置遺失了？在其他裝置上移除它，它就不會再收到任何新內容。
+
+在兩台或更多裝置上安裝 FerryBeam 即可開始使用。FerryBeam 為 Android、iPhone、Mac 和 Windows 原生打造，也可以在網頁瀏覽器中使用。其他裝置的版本請到 ferrybeam.com 下載。
+```
+
+### Japanese – ja-JP
+
+Shown to users whose device language is Japanese. Polite style (です・ます), and a half-width space between
+Japanese and Latin letters or digits, as in the app.
+
+| Field | Value |
+|---|---|
+| App name (30) | `FerryBeam` |
+| Short description (80) | `自分のデバイスの間でテキスト、写真、ファイルを送受信。暗号化、アカウント不要。` [39] |
+
+**Full description:**
+
+```
+FerryBeam は、自分のデバイスの間でテキスト、写真、ファイルを送り合えるアプリです。Android スマートフォン、iPhone、Mac、Windows パソコンなどに対応しています。一度コードでペアリングすれば、送ったものはすべてエンドツーエンドで暗号化され、ほかのデバイスに届きます。
+
+デバイスがどこにあっても、直接つながる
+ファイルをいったんクラウドにアップロードして、またダウンロードする必要はありません。FerryBeam はデバイス同士を直接つなぎ、最適な経路を自動で選びます。
+• 同じ Wi-Fi なら、インターネットがなくても、デバイス同士が直接つながって最大速度で転送します。
+• 別々のネットワークにいるときは、インターネット越しに 2 台のデバイスの間に直接の経路を開きます。
+• ネットワークの都合で直接つながれないときは、暗号化された中継がデータを受け渡し、直接つながれるようになればすぐに切り替えます。
+• ネットワークがまったくないときは、近くにある 2 台が Bluetooth でつながります。
+
+すべてのデバイスと、ひとつの会話で
+• 1 台のデバイスにも、すべてのデバイスにもまとめて送れます。
+• 送った項目ごとに、各デバイスで送信待ち・送信済み・配信済みのどれなのかがわかります。
+• 電源が切れているデバイスに送ったテキストは、電源が入るとすぐに届きます。
+• ギャラリーやファイル、ほかのアプリから、共有メニューで送れます。
+• 項目とそのファイルを、受信したすべてのデバイスから一度に削除できます。
+
+設定は必要ありません
+• アカウントもメールアドレスもパスワードも不要です。
+• デバイスの追加は、コードをスキャンするか、ペアリングコードを貼り付けるだけです。
+• すべての設定は、最初から最適な状態になっています。
+• 転送はバックグラウンドでも続き、ネットワークの切り替わりで中断した転送は、中断したところから再開します。
+• 受け取ったファイルは、スマートフォンに保存するまで FerryBeam 内に保管され、古いものはかんたんに整理できます。
+
+送った内容を読めるのは、自分のデバイスだけ
+• どの経路を通っても、内容はデバイス間でエンドツーエンドで暗号化されます。
+• ファイルはデバイスからデバイスへ直接届き、私たちのサーバーに保存されることはありません。
+• 参加するには、自分のデバイスに表示されるコードが必要です。
+• デバイスをなくしたときは、ほかのデバイスから削除すれば、新しい内容は届かなくなります。
+
+2 台以上のデバイスに FerryBeam をインストールすれば、すぐに使い始められます。Android、iPhone、Mac、Windows 向けのネイティブアプリで、Web ブラウザでも使えます。ほかのデバイス用は ferrybeam.com から入手できます。
 ```
 
 ### Store settings
@@ -266,8 +363,8 @@ Download it from the workflow run and create a release on a track:
 
 - Testing first (internal or closed), then promote the same release to production.
 - Release name: the version, `X.Y.Z`.
-- Release notes (500 per language): the version's entry in `CHANGELOG.md` (en-US) and `docs/changelog/zh.md` (zh-CN),
-  shortened.
+- Release notes (500 per language): the version's entry in `CHANGELOG.md` (en-US), `docs/changelog/zh.md`
+  (zh-CN), `docs/changelog/zh-hant.md` (zh-TW and zh-HK) and `docs/changelog/ja.md` (ja-JP), shortened.
 
 ## Pricing and availability
 

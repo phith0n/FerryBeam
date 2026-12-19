@@ -25,7 +25,7 @@ class FakeBackend implements FerryBeamBackend {
     this.selfPlatform = DevicePlatform.windows,
     this.autoSimulate = true,
     this.seed = true,
-    this.chinese = false,
+    this.language = 'en',
     this.otherDevices = 3,
     DateTime Function()? clock,
   }) : assert(otherDevices >= 0 && otherDevices <= 4),
@@ -35,8 +35,26 @@ class FakeBackend implements FerryBeamBackend {
   final bool autoSimulate;
   final bool seed;
 
-  /// Seed content language.
-  final bool chinese;
+  /// Language of the made-up content (device names, messages, file names),
+  /// as `shownLanguage` (`l10n/language.dart`) names it: `en`, `zh`,
+  /// `zh-hant` or `ja`.
+  final String language;
+
+  /// [en], or the same words in [language].
+  String _say(
+    String en, {
+    required String zh,
+    required String zhHant,
+    required String ja,
+  }) => switch (language) {
+    'zh' => zh,
+    'zh-hant' => zhHant,
+    'ja' => ja,
+    _ => en,
+  };
+
+  String get _studyDesktop =>
+      _say('Study desktop', zh: '书房台式机', zhHant: '書房桌機', ja: '書斎のデスクトップ');
 
   /// How many of the seeded other devices exist: 1 = the phone only, 2 =
   /// the phone and the laptop, 3 = also the home server, 4 = also a browser
@@ -205,7 +223,12 @@ class FakeBackend implements FerryBeamBackend {
       _later(const Duration(seconds: 5), () {
         if (liveTickets[TicketKind.qr]!.isEmpty) return;
         simulatePaired(
-          name: chinese ? '客厅平板' : 'Living-room tablet',
+          name: _say(
+            'Living-room tablet',
+            zh: '客厅平板',
+            zhHant: '客廳平板',
+            ja: 'リビングのタブレット',
+          ),
           platform: DevicePlatform.android,
         );
       });
@@ -239,7 +262,7 @@ class FakeBackend implements FerryBeamBackend {
         '90ab12cd34ef56a7b8c9d0e1f2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5';
     final other = DeviceInfo(
       id: otherId,
-      name: chinese ? '书房台式机' : 'Study desktop',
+      name: _studyDesktop,
       platform: DevicePlatform.windows,
     );
     // The two devices (and whatever devices each had) are one group now.
@@ -686,7 +709,12 @@ class FakeBackend implements FerryBeamBackend {
     if (payload['t'] == 'mail') {
       simulateIncomingText(
         payload['from'] ?? phoneId,
-        chinese ? '（由推送唤醒后收到）' : '(delivered after a push wake-up)',
+        _say(
+          '(delivered after a push wake-up)',
+          zh: '（由推送唤醒后收到）',
+          zhHant: '（由推播喚醒後收到）',
+          ja: '（プッシュ通知で起動したあとに受信）',
+        ),
       );
     }
   }
@@ -1355,7 +1383,7 @@ class FakeBackend implements FerryBeamBackend {
       _addMember(
         DeviceInfo(
           id: phoneId,
-          name: selfIsPhone ? (chinese ? '书房台式机' : 'Study desktop') : 'Pixel 8',
+          name: selfIsPhone ? _studyDesktop : 'Pixel 8',
           platform: selfIsPhone
               ? DevicePlatform.windows
               : DevicePlatform.android,
@@ -1367,7 +1395,12 @@ class FakeBackend implements FerryBeamBackend {
       _addMember(
         DeviceInfo(
           id: laptopId,
-          name: chinese ? '工作笔记本' : 'Work laptop',
+          name: _say(
+            'Work laptop',
+            zh: '工作笔记本',
+            zhHant: '工作筆電',
+            ja: '仕事用ノートパソコン',
+          ),
           platform: DevicePlatform.windows,
         ),
         PeerConnection.relay,
@@ -1377,7 +1410,12 @@ class FakeBackend implements FerryBeamBackend {
       _addMember(
         DeviceInfo(
           id: nasId,
-          name: chinese ? '家里的服务器' : 'Home server',
+          name: _say(
+            'Home server',
+            zh: '家里的服务器',
+            zhHant: '家裡的伺服器',
+            ja: '自宅のサーバー',
+          ),
           platform: DevicePlatform.cli,
         ),
         PeerConnection.offline,
@@ -1391,7 +1429,12 @@ class FakeBackend implements FerryBeamBackend {
       _addMember(
         DeviceInfo(
           id: webId,
-          name: chinese ? '图书馆的浏览器' : 'Library browser',
+          name: _say(
+            'Library browser',
+            zh: '图书馆的浏览器',
+            zhHant: '圖書館的瀏覽器',
+            ja: '図書館のブラウザ',
+          ),
           platform: DevicePlatform.web,
         ),
         PeerConnection.relay,
@@ -1482,7 +1525,6 @@ class FakeBackend implements FerryBeamBackend {
     }
 
     const mb = 1024 * 1024;
-    final zh = chinese;
 
     // The laptop: a review, its deck, a report sent back, a big dataset.
     FileItem? dataset;
@@ -1490,21 +1532,34 @@ class FakeBackend implements FerryBeamBackend {
       text(
         laptopId,
         ago(days: 1, hours: 3, minutes: 40),
-        zh
-            ? '周四 15:00 评审会\n会议室 B3-204，记得带上原型机。'
-            : 'Design review Thursday 15:00\nRoom B3-204. Bring the prototype.',
+        _say(
+          'Design review Thursday 15:00\nRoom B3-204. Bring the prototype.',
+          zh: '周四 15:00 评审会\n会议室 B3-204，记得带上原型机。',
+          zhHant: '週四 15:00 評審會\n會議室 B3-204，記得帶上原型機。',
+          ja: '木曜 15:00 デザインレビュー\n会議室 B3-204。試作機を持ってきてください。',
+        ),
       );
       file(
         laptopId,
         ago(days: 1, hours: 3, minutes: 38),
-        zh ? '评审材料-第三版.pdf' : 'review-deck-v3.pdf',
+        _say(
+          'review-deck-v3.pdf',
+          zh: '评审材料-第三版.pdf',
+          zhHant: '評審資料-第三版.pdf',
+          ja: 'レビュー資料-第3版.pdf',
+        ),
         (4.6 * mb).round(),
         FileState.done,
       );
       file(
         selfId,
         ago(days: 1, hours: 1, minutes: 5),
-        zh ? '季度报表.xlsx' : 'quarterly-report.xlsx',
+        _say(
+          'quarterly-report.xlsx',
+          zh: '季度报表.xlsx',
+          zhHant: '季度報表.xlsx',
+          ja: '四半期レポート.xlsx',
+        ),
         482 * 1024,
         FileState.local,
         to: [laptopId],
@@ -1513,7 +1568,12 @@ class FakeBackend implements FerryBeamBackend {
       dataset = file(
         laptopId,
         ago(minutes: 6),
-        zh ? '训练数据集.zip' : 'training-set.zip',
+        _say(
+          'training-set.zip',
+          zh: '训练数据集.zip',
+          zhHant: '訓練資料集.zip',
+          ja: '学習データセット.zip',
+        ),
         1240 * mb,
         FileState.remote,
       );
@@ -1530,7 +1590,12 @@ class FakeBackend implements FerryBeamBackend {
       text(
         selfId,
         ago(hours: 5, minutes: 20),
-        zh ? 'Wi-Fi 密码：harbor-light-2291' : 'Wi-Fi password: harbor-light-2291',
+        _say(
+          'Wi-Fi password: harbor-light-2291',
+          zh: 'Wi-Fi 密码：harbor-light-2291',
+          zhHant: 'Wi-Fi 密碼：harbor-light-2291',
+          ja: 'Wi-Fi パスワード：harbor-light-2291',
+        ),
         to: [phoneId],
       );
       file(
@@ -1552,7 +1617,12 @@ class FakeBackend implements FerryBeamBackend {
       video = file(
         phoneId,
         ago(minutes: 9),
-        zh ? '码头延时摄影.mp4' : 'harbour-timelapse.mp4',
+        _say(
+          'harbour-timelapse.mp4',
+          zh: '码头延时摄影.mp4',
+          zhHant: '碼頭縮時攝影.mp4',
+          ja: '港のタイムラプス.mp4',
+        ),
         842 * mb,
         FileState.remote,
         received: 318 * mb,
@@ -1560,9 +1630,12 @@ class FakeBackend implements FerryBeamBackend {
       text(
         phoneId,
         ago(minutes: 2),
-        zh
-            ? '验证码 480 216，10 分钟内有效'
-            : 'Your code is 480 216. It expires in 10 minutes.',
+        _say(
+          'Your code is 480 216. It expires in 10 minutes.',
+          zh: '验证码 480 216，10 分钟内有效',
+          zhHant: '驗證碼 480 216，10 分鐘內有效',
+          ja: '確認コードは 480 216 です。10 分間有効です。',
+        ),
       );
     }
 
@@ -1573,14 +1646,24 @@ class FakeBackend implements FerryBeamBackend {
       text(
         selfId,
         ago(days: 40),
-        zh ? '月底记得核对一下备份。' : 'Check the backups at the end of the month.',
+        _say(
+          'Check the backups at the end of the month.',
+          zh: '月底记得核对一下备份。',
+          zhHant: '月底記得核對一下備份。',
+          ja: '月末にバックアップを確認すること。',
+        ),
         to: [nasId],
         states: {nasId: DeliveryState.expired},
       );
       file(
         selfId,
         ago(days: 2, hours: 4),
-        zh ? '家庭照片-2026.zip' : 'family-photos-2026.zip',
+        _say(
+          'family-photos-2026.zip',
+          zh: '家庭照片-2026.zip',
+          zhHant: '家庭照片-2026.zip',
+          ja: '家族写真-2026.zip',
+        ),
         364 * mb,
         FileState.local,
         to: [nasId],
@@ -1589,7 +1672,12 @@ class FakeBackend implements FerryBeamBackend {
       text(
         selfId,
         ago(days: 2, hours: 4),
-        zh ? '这些放进 /photos/2026。' : 'These go into /photos/2026.',
+        _say(
+          'These go into /photos/2026.',
+          zh: '这些放进 /photos/2026。',
+          zhHant: '這些放進 /photos/2026。',
+          ja: 'これは /photos/2026 に入れておくこと。',
+        ),
         to: [nasId],
       );
       file(
@@ -1602,7 +1690,12 @@ class FakeBackend implements FerryBeamBackend {
       text(
         selfId,
         ago(hours: 2),
-        zh ? '昨晚的备份做完了吗？' : "Did last night's backup finish?",
+        _say(
+          "Did last night's backup finish?",
+          zh: '昨晚的备份做完了吗？',
+          zhHant: '昨晚的備份做完了嗎？',
+          ja: '昨夜のバックアップは終わった？',
+        ),
         to: [nasId],
         states: {nasId: DeliveryState.sent},
       );
@@ -1613,9 +1706,12 @@ class FakeBackend implements FerryBeamBackend {
       text(
         webId,
         ago(hours: 1, minutes: 15),
-        zh
-            ? '借书证号 2026-0417，还书日期 12 月 3 日'
-            : 'Library card 2026-0417, books due Dec 3',
+        _say(
+          'Library card 2026-0417, books due Dec 3',
+          zh: '借书证号 2026-0417，还书日期 12 月 3 日',
+          zhHant: '借書證號 2026-0417，還書日期 12 月 3 日',
+          ja: '図書カード番号 2026-0417、返却期限は 12 月 3 日',
+        ),
       );
     }
 
@@ -1625,15 +1721,23 @@ class FakeBackend implements FerryBeamBackend {
       text(
         laptopId,
         ago(hours: 3),
-        zh
-            ? '周五的评审改到上午 10 点，地点不变。'
-            : "Friday's review moves to 10:00, same room.",
+        _say(
+          "Friday's review moves to 10:00, same room.",
+          zh: '周五的评审改到上午 10 点，地点不变。',
+          zhHant: '週五的評審改到上午 10 點，地點不變。',
+          ja: '金曜のレビューは 10:00 に変更です。場所は同じです。',
+        ),
         all: true,
       );
       text(
         selfId,
         ago(minutes: 40),
-        zh ? '今晚坐 18:40 的渡轮回家。' : 'Taking the 18:40 ferry home tonight.',
+        _say(
+          'Taking the 18:40 ferry home tonight.',
+          zh: '今晚坐 18:40 的渡轮回家。',
+          zhHant: '今晚坐 18:40 的渡輪回家。',
+          ja: '今夜は 18:40 のフェリーで帰ります。',
+        ),
         all: true,
         states: {if (hasNas) nasId: DeliveryState.sent},
       );
@@ -1651,7 +1755,12 @@ class FakeBackend implements FerryBeamBackend {
     _later(const Duration(seconds: 12), () {
       simulateIncomingText(
         phoneId,
-        chinese ? '到码头了，船 18:40 开' : 'At the pier. The ferry leaves at 18:40.',
+        _say(
+          'At the pier. The ferry leaves at 18:40.',
+          zh: '到码头了，船 18:40 开',
+          zhHant: '到碼頭了，船 18:40 開',
+          ja: '港に着きました。フェリーは 18:40 発です。',
+        ),
       );
     });
     if (_members.containsKey(laptopId)) {
@@ -1665,7 +1774,12 @@ class FakeBackend implements FerryBeamBackend {
     _later(const Duration(seconds: 34), () {
       simulateIncomingFile(
         phoneId,
-        chinese ? '船票.pdf' : 'ferry-ticket.pdf',
+        _say(
+          'ferry-ticket.pdf',
+          zh: '船票.pdf',
+          zhHant: '船票.pdf',
+          ja: 'フェリー乗船券.pdf',
+        ),
         (1.4 * 1024 * 1024).round(),
       );
     });

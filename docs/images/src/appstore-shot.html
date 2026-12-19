@@ -3,17 +3,21 @@
   App Store pictures after the hero image: a headline over a screen of the app in a phone, some of
   them with a drawing of the situation or the web version's page above the phone.
 
-  1. Render the app's screens (app/build/shots/store-<screen>-<lang>.png), in app/, with Chinese set in
-     Noto Sans SC like the headlines. FB_SHOTS_CJK is the path of that font's file: Windows 11 has it in
-     its Fonts folder as NotoSansSC-VF.ttf; elsewhere, download it from fonts.google.com.
-       FB_SHOTS=1 FB_SHOTS_CJK=<font file> flutter test test/screenshots_ui_test.dart --plain-name store
+  <lang> is en, zh (Simplified Chinese), ja or zh-hant (Traditional Chinese).
+
+  1. Render the app's screens (app/build/shots/store-<screen>-<lang>.png), in app/, one language at a
+     time, with CJK text set in the face the headlines use: Noto Sans SC for zh, Noto Sans JP for ja,
+     Noto Sans TC for zh-hant. FB_SHOTS_CJK is the path of that font's file: Windows 11 has Noto Sans SC
+     in its Fonts folder as NotoSansSC-VF.ttf; the others come from fonts.google.com.
+       FB_SHOTS=1 FB_SHOTS_CJK=<font file> flutter test test/screenshots_ui_test.dart \
+         --name "^store <lang> "
   2. For the "web" picture, the web version's first page (app/build/shots/web-fresh-<lang>.png): run
-     `npm run dev` in web/, then, with --lang=en-US and --lang=zh-CN:
+     `npm run dev` in web/, then, with --lang=en-US, zh-CN, ja and zh-TW for en, zh, ja and zh-hant:
        chrome --headless --hide-scrollbars --force-device-scale-factor=2 --lang=en-US \
          --virtual-time-budget=30000 --window-size=840,640 \
          --screenshot=app/build/shots/web-fresh-en.png "http://localhost:5173/?fake=fresh"
   3. Render each picture at 1320x2868 from the repo root; <shot> is one of the names in SHOTS below, in
-     the order of the pictures (1 to 5; the hero image is 0), and <lang> is en or zh:
+     the order of the pictures (1 to 5; the hero image is 0):
        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless --hide-scrollbars \
          --force-device-scale-factor=1 --allow-file-access-from-files --virtual-time-budget=3000 \
          --window-size=1320,2868 --screenshot=app/build/store/en/1.png \
@@ -28,9 +32,10 @@
 <head>
 <meta charset="utf-8">
 <title>FerryBeam App Store picture</title>
-<!-- Chinese text is set in Noto Sans SC (SIL Open Font License), fetched from Google Fonts, so that the
-     pictures come out the same on every computer. -->
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700;900&display=block">
+<!-- CJK text is set in Noto Sans SC, JP or TC (SIL Open Font License) for Simplified Chinese, Japanese or
+     Traditional Chinese, fetched from Google Fonts, so that the pictures come out the same on every
+     computer. -->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700;900&family=Noto+Sans+JP:wght@400;500;700;900&family=Noto+Sans+TC:wght@400;500;700;900&display=block">
 <style>
   @font-face {
     font-family: "Atkinson";
@@ -46,11 +51,16 @@
     /* The screen is drawn in points (402 x 874) and scaled to --screen px wide. */
     --screen: 960px;
     --scale: 2.38806;
+    /* The face for CJK text, by language: Simplified Chinese glyphs differ from Japanese and
+       Traditional Chinese ones. */
+    --cjk: "Noto Sans SC";
   }
+  html[lang="ja"] { --cjk: "Noto Sans JP"; }
+  html[lang="zh-Hant"] { --cjk: "Noto Sans TC"; }
   * { margin: 0; padding: 0; box-sizing: border-box; }
   html, body { width: 1320px; height: 2868px; overflow: hidden; }
   body {
-    font-family: "Atkinson", "Noto Sans SC", sans-serif;
+    font-family: "Atkinson", var(--cjk), sans-serif;
     color: var(--ink);
     background:
       radial-gradient(1100px 900px at 50% 60%, rgba(79, 216, 182, 0.13), transparent 70%),
@@ -61,9 +71,11 @@
   h1 { font-size: 116px; line-height: 1.08; font-weight: 750; letter-spacing: -0.025em; }
   h1 span { display: block; white-space: nowrap; }
   h1 span + span { color: var(--beam); }
-  html[lang="zh"] h1 { font-size: 108px; line-height: 1.16; letter-spacing: 0; font-weight: 700; }
+  html:not([lang="en"]) h1 { font-size: 108px; line-height: 1.16; letter-spacing: 0; font-weight: 700; }
+  /* Japanese: punctuation and kana set proportionally, lines broken between phrases. */
+  html[lang="ja"] h1, html[lang="ja"] .sub { font-feature-settings: "palt"; word-break: auto-phrase; }
   .sub { margin-top: 40px; font-size: 50px; line-height: 1.3; color: var(--muted); font-weight: 450; text-wrap: balance; }
-  html[lang="zh"] .sub { font-size: 48px; }
+  html:not([lang="en"]) .sub { font-size: 48px; }
 
   /* The phone: whole in the "phone" layout, smaller and running off the bottom in the others. */
   .phone {
@@ -98,7 +110,7 @@
   /* The drawing above the phone ("scene" layout). */
   .drawing { position: absolute; left: 100px; top: 640px; width: 1120px; height: 360px; display: none; overflow: visible; }
   body[data-layout="scene"] .drawing { display: block; }
-  .drawing text { font-family: "Atkinson", "Noto Sans SC", sans-serif; font-size: 34px; font-weight: 600; }
+  .drawing text { font-family: "Atkinson", var(--cjk), sans-serif; font-size: 34px; font-weight: 600; }
   .drawing g[data-scene] { display: none; }
 
   /* The web version in a browser window ("web" layout). */
@@ -163,26 +175,26 @@
   <rect x="944" y="192" width="58" height="24" rx="8" fill="#4fd8b6" fill-opacity="0.85"/>
     <path d="M400 126 H 884" fill="none" stroke="#f4f7fa" stroke-opacity="0.75" stroke-width="10" stroke-dasharray="0 26" stroke-linecap="round"/>
     <g transform="translate(642 126)">
-      <rect x="-128" y="-36" width="256" height="72" rx="36" fill="#f4f7fa"/>
+      <rect class="pill" x="-128" y="-36" width="256" height="72" rx="36" fill="#f4f7fa"/>
       <text y="12" text-anchor="middle" fill="#1e2a3b" data-label="1"></text>
     </g>
     <g transform="translate(228 304)">
-      <rect x="-150" y="-34" width="300" height="68" rx="34" fill="#25313f" stroke="#f4f7fa" stroke-opacity="0.5" stroke-width="2.5"/>
+      <rect class="pill" x="-150" y="-34" width="300" height="68" rx="34" fill="#25313f" stroke="#f4f7fa" stroke-opacity="0.5" stroke-width="2.5"/>
       <g transform="translate(-112 0)" fill="none" stroke="#f4f7fa" stroke-opacity="0.75" stroke-width="5" stroke-linecap="round">
         <path d="M-20 -6 a28 28 0 0 1 40 0"/><path d="M-11 5 a15 15 0 0 1 22 0"/>
         <circle cx="0" cy="14" r="3" fill="#f4f7fa" stroke="none"/>
         <line x1="-20" y1="20" x2="20" y2="-18" stroke="#f08a7a" stroke-opacity="1" stroke-width="5.5"/>
       </g>
-      <text x="22" y="12" text-anchor="middle" fill="#f4f7fa" data-label="0"></text>
+      <text x="22" y="12" text-anchor="middle" fill="#f4f7fa" data-label="0" data-room="200"></text>
     </g>
     <g transform="translate(961 304)">
-      <rect x="-150" y="-34" width="300" height="68" rx="34" fill="#25313f" stroke="#f4f7fa" stroke-opacity="0.5" stroke-width="2.5"/>
+      <rect class="pill" x="-150" y="-34" width="300" height="68" rx="34" fill="#25313f" stroke="#f4f7fa" stroke-opacity="0.5" stroke-width="2.5"/>
       <g transform="translate(-112 0)" fill="#f4f7fa" fill-opacity="0.75">
         <rect x="-20" y="6" width="7" height="10" rx="2"/><rect x="-9" y="-1" width="7" height="17" rx="2"/>
         <rect x="2" y="-8" width="7" height="24" rx="2"/><rect x="13" y="-15" width="7" height="31" rx="2"/>
         <line x1="-22" y1="20" x2="22" y2="-18" stroke="#f08a7a" stroke-width="5.5" stroke-linecap="round"/>
       </g>
-      <text x="22" y="12" text-anchor="middle" fill="#f4f7fa" data-label="2"></text>
+      <text x="22" y="12" text-anchor="middle" fill="#f4f7fa" data-label="2" data-room="200"></text>
     </g>
   </g>
 
@@ -212,7 +224,7 @@
       <rect x="-34" y="60" width="68" height="52" rx="8" fill="url(#sunset)"/>
       <rect x="-34" y="122" width="68" height="20" rx="7" fill="#f4f7fa" fill-opacity="0.14"/>
       <rect x="-14" y="152" width="48" height="20" rx="7" fill="#4fd8b6" fill-opacity="0.85"/>
-      <rect x="-100" y="216" width="200" height="64" rx="32" fill="#25313f" stroke="#f4f7fa" stroke-opacity="0.5" stroke-width="2.5"/>
+      <rect class="pill" x="-100" y="216" width="200" height="64" rx="32" fill="#25313f" stroke="#f4f7fa" stroke-opacity="0.5" stroke-width="2.5"/>
       <text y="260" text-anchor="middle" fill="#f4f7fa" data-label="0"></text>
     </g>
     <!-- laptop -->
@@ -225,7 +237,7 @@
       <rect x="-76" y="76" width="72" height="50" rx="8" fill="url(#sunset)"/>
       <rect x="4" y="76" width="72" height="21" rx="7" fill="#f4f7fa" fill-opacity="0.14"/>
       <rect x="20" y="105" width="56" height="21" rx="7" fill="#4fd8b6" fill-opacity="0.85"/>
-      <rect x="-100" y="216" width="200" height="64" rx="32" fill="#25313f" stroke="#f4f7fa" stroke-opacity="0.5" stroke-width="2.5"/>
+      <rect class="pill" x="-100" y="216" width="200" height="64" rx="32" fill="#25313f" stroke="#f4f7fa" stroke-opacity="0.5" stroke-width="2.5"/>
       <text y="260" text-anchor="middle" fill="#f4f7fa" data-label="1"></text>
     </g>
     <!-- desktop computer -->
@@ -239,7 +251,7 @@
       <rect x="-86" y="68" width="82" height="56" rx="8" fill="url(#sunset)"/>
       <rect x="6" y="68" width="80" height="23" rx="7" fill="#f4f7fa" fill-opacity="0.14"/>
       <rect x="26" y="101" width="60" height="23" rx="7" fill="#4fd8b6" fill-opacity="0.85"/>
-      <rect x="-100" y="216" width="200" height="64" rx="32" fill="#f4f7fa"/>
+      <rect class="pill" x="-100" y="216" width="200" height="64" rx="32" fill="#f4f7fa"/>
       <text y="260" text-anchor="middle" fill="#1e2a3b" data-label="2"></text>
     </g>
     <!-- browser window -->
@@ -254,7 +266,7 @@
       <rect x="-2" y="84" width="82" height="20" rx="7" fill="#f4f7fa" fill-opacity="0.14"/>
       <rect x="26" y="112" width="54" height="20" rx="7" fill="#4fd8b6" fill-opacity="0.85"/>
       <rect x="-80" y="144" width="160" height="20" rx="7" fill="none" stroke="#f4f7fa" stroke-opacity="0.25" stroke-width="2.5"/>
-      <rect x="-100" y="216" width="200" height="64" rx="32" fill="#25313f" stroke="#f4f7fa" stroke-opacity="0.5" stroke-width="2.5"/>
+      <rect class="pill" x="-100" y="216" width="200" height="64" rx="32" fill="#25313f" stroke="#f4f7fa" stroke-opacity="0.5" stroke-width="2.5"/>
       <text y="260" text-anchor="middle" fill="#f4f7fa" data-label="3"></text>
     </g>
   </g>
@@ -302,6 +314,11 @@
            ["Phone", "Mac", "PC", "Web"]],
       zh: ["手机、Mac、PC、网页，|都能互传。", "不挑系统。配对一次，以后直接发。",
            ["手机", "Mac", "PC", "网页版"]],
+      ja: ["どのデバイスとも、|送り合えます。",
+           "デバイスの組み合わせは自由。一度ペアリングすれば、あとは送るだけです。",
+           ["スマートフォン", "Mac", "パソコン", "Web 版"]],
+      "zh-hant": ["手機、Mac、電腦、網頁，|都能互傳。", "不挑系統。配對一次，之後直接傳。",
+           ["手機", "Mac", "電腦", "網頁版"]],
     },
     "bluetooth": {
       layout: "scene", screen: "bluetooth", status: "airplane",
@@ -309,28 +326,48 @@
            ["No Wi-Fi", "Bluetooth", "No signal"]],
       zh: ["没有任何网络？|蓝牙接着传。", "没有 Wi-Fi、没有信号，文字和小文件照样送到。",
            ["没有 Wi-Fi", "蓝牙", "没有信号"]],
+      ja: ["ネットワークがまったくない？|Bluetooth で送れます。", "Wi-Fi も電波もなくても、テキストや小さなファイルが届きます。",
+           ["Wi-Fi なし", "Bluetooth", "圏外"]],
+      "zh-hant": ["完全沒有網路？|藍牙接著傳。", "沒有 Wi-Fi、沒有訊號，文字和小檔案照樣送到。",
+           ["沒有 Wi-Fi", "藍牙", "沒有訊號"]],
     },
     "text": {
       layout: "phone", screen: "all-devices",
       en: ["Text, links, photos, files.|Just send.", "Like sending a message, to your own devices."],
       zh: ["一句话、一个链接，|直接发。", "验证码、网址、照片、文件，|像发消息一样发给自己的设备。"],
+      ja: ["テキストも、リンクも、|そのまま送れます。", "確認コード、URL、写真、ファイルを、|メッセージのように自分のデバイスへ。"],
+      "zh-hant": ["一句話、一個連結，|直接傳。", "驗證碼、網址、照片、檔案，|像傳訊息一樣傳給自己的裝置。"],
     },
     "private": {
       layout: "phone", screen: "devices",
       en: ["No account. No sign-in.|End-to-end encrypted.", "Only between your own devices. Our servers never store your files."],
       zh: ["不用注册，不用登录，|端到端加密。", "只在你自己的设备之间传，服务器不保存你的文件。"],
+      ja: ["登録もログインも不要。|エンドツーエンドで暗号化。",
+           "やり取りは自分のデバイスの間だけ。ファイルがサーバーに保存されることはありません。"],
+      "zh-hant": ["免註冊，免登入，|端對端加密。", "只在你自己的裝置之間傳送，伺服器不保存你的檔案。"],
     },
     "web": {
       layout: "web", screen: "add-device",
       en: ["Can’t install anything?|Just open a web page.", "On a shared or office computer, open the page and scan its code."],
       zh: ["不能装软件的电脑？|打开网页扫一扫。", "打印店、公司、图书馆的电脑，扫个码就能收发。"],
+      ja: ["アプリを入れられないパソコンでも？|Web ページを開いてスキャン。",
+           "職場や図書館などの共用パソコンでも、ページのコードをスキャンするだけで送受信できます。"],
+      "zh-hant": ["不能裝軟體的電腦？|打開網頁掃一掃。", "影印店、公司、圖書館的電腦，掃個碼就能收發。"],
     },
+  };
+  // Per language: the page's lang attribute (which also picks the CJK face, see --cjk), and a character
+  // that face must have drawn.
+  const LANGS = {
+    en: { tag: "en" },
+    zh: { tag: "zh", face: "Noto Sans SC", probe: "传" },
+    ja: { tag: "ja", face: "Noto Sans JP", probe: "送" },
+    "zh-hant": { tag: "zh-Hant", face: "Noto Sans TC", probe: "傳" },
   };
   const params = new URLSearchParams(location.search);
   const shot = SHOTS[params.get("shot")] || SHOTS["windows"];
-  const lang = params.get("lang") === "zh" ? "zh" : "en";
+  const lang = Object.hasOwn(LANGS, params.get("lang")) ? params.get("lang") : "en";
   const [title, sub, labels] = shot[lang];
-  document.documentElement.lang = lang;
+  document.documentElement.lang = LANGS[lang].tag;
   document.body.dataset.layout = shot.layout;
   const h1 = document.getElementById("title");
   for (const line of title.split("|")) h1.append(Object.assign(document.createElement("span"), { textContent: line }));
@@ -338,16 +375,18 @@
   for (const [i, line] of sub.split("|").entries()) p.append(...(i ? [document.createElement("br"), line] : [line]));
   document.getElementById("shot").src = `../../../app/build/shots/store-${shot.screen}-${lang}.png`;
   if (shot.status) document.getElementById("points").classList.add(shot.status);
+  let scene = null;
   if (shot.layout === "scene") {
-    const scene = document.querySelector(`g[data-scene="${shot.screen}"]`);
+    scene = document.querySelector(`g[data-scene="${shot.screen}"]`);
     scene.style.display = "inline";
     for (const label of scene.querySelectorAll("[data-label]")) label.textContent = labels[label.dataset.label];
   }
   if (shot.layout === "web") document.getElementById("page").src = `../../../app/build/shots/web-fresh-${lang}.png`;
-  // A picture with Chinese text in some other font is not what is wanted: say so instead.
+  // A picture with CJK text in some other font is not what is wanted: say so instead.
   document.fonts.ready.then(() => {
-    if (lang === "zh" && !document.fonts.check('700 40px "Noto Sans SC"', "传")) {
-      document.body.textContent = "Noto Sans SC did not load (no network?)";
+    const { face, probe } = LANGS[lang];
+    if (face && !document.fonts.check(`700 40px "${face}"`, probe)) {
+      document.body.textContent = `${face} did not load (no network?)`;
     }
   });
   // A headline line that is too wide makes the whole headline smaller.
@@ -355,6 +394,26 @@
     let size = parseFloat(getComputedStyle(h1).fontSize);
     while (size > 60 && [...h1.children].some((line) => line.scrollWidth > 1120)) {
       h1.style.fontSize = `${--size}px`;
+    }
+  });
+  // A label too long for its pill: the pills of the device row grow (all alike, up to the room between
+  // the devices), then a label that still does not fit gets smaller.
+  document.fonts.ready.then(() => {
+    if (!scene) return;
+    const pad = 24;
+    const texts = [...scene.querySelectorAll("text[data-label]")];
+    if (shot.screen === "windows") {
+      const widest = Math.max(...texts.map((t) => t.getComputedTextLength()));
+      const width = Math.min(250, Math.max(200, widest + 2 * pad));
+      for (const pill of scene.querySelectorAll("rect.pill")) {
+        pill.setAttribute("x", -width / 2);
+        pill.setAttribute("width", width);
+      }
+    }
+    for (const t of texts) {
+      const room = Number(t.dataset.room) || t.parentNode.querySelector("rect.pill").width.baseVal.value - 2 * pad;
+      let size = parseFloat(getComputedStyle(t).fontSize);
+      while (size > 20 && t.getComputedTextLength() > room) t.style.fontSize = `${--size}px`;
     }
   });
 </script>

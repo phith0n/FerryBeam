@@ -64,7 +64,7 @@ Future<void> _shoot(
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
-  final backend = FakeBackend(autoSimulate: false, chinese: locale == 'zh');
+  final backend = FakeBackend(autoSimulate: false, language: locale);
   final controller = AppController(backend);
   await tester.pumpWidget(
     FerryBeamApp(
