@@ -411,7 +411,9 @@ Build quirks:
   `libc = "=0.2.189"`, which also holds `mio` at 1.2.4. Remove the pin once netdev and netwatch release fixes and
   iroh picks them up, then `cargo update` and build `aarch64-apple-ios`. The root workspace is not built for iOS
   and has no pin; building the core alone for iOS would hit the same problem.
-- **Linker flags.** As on macOS plus `-framework Network`, in `ios/Podfile` `post_install`.
+- **Linker flags.** As on macOS plus `-framework Network` and `-lresolv`, in `ios/Podfile` `post_install`. When iroh is
+  upgraded, compare them with what `--print native-static-libs` lists: `cargo check` does not link, so only a full iOS
+  build shows a missing one.
 - **Template.** Flutter 3.50's iOS template uses UIScene (`SceneDelegate`) and the implicit engine; plugins use
   SPM, `ferrybeam_bridge` uses CocoaPods (the SPM warning is expected).
 - **Test flavour.** Scheme `dev`, configurations `Debug-dev` / `Release-dev` / `Profile-dev`

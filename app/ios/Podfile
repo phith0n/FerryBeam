@@ -46,14 +46,15 @@ post_install do |installer|
     # The Rust static library (cargokit, rust_builder/) needs these system
     # libraries (`cargo rustc --target aarch64-apple-ios -- --print
     # native-static-libs`); its podspec does not declare them, so the
-    # framework would not link. Same as macos/Podfile, plus Network.
+    # framework would not link. Same as macos/Podfile, plus Network and
+    # libresolv (netdev reads the DNS servers with it on iOS).
     next unless target.name == 'ferrybeam_bridge'
     target.build_configurations.each do |config|
       config.build_settings['OTHER_LDFLAGS'] = [
         '$(inherited)',
         '-framework Network', '-framework SystemConfiguration',
         '-framework Security', '-framework CoreFoundation',
-        '-framework Foundation', '-liconv',
+        '-framework Foundation', '-liconv', '-lresolv',
       ].join(' ')
     end
   end
