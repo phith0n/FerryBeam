@@ -154,6 +154,14 @@ impl ItemId {
     pub fn new(author: DeviceId, seq: u64) -> Self {
         Self { author, seq }
     }
+
+    /// Short form for logs: the author's 8-character prefix and the last
+    /// six digits of the stamp (`8e9ebb48:123456`). The full form would be
+    /// cut by the log's masking to the stamp's first digits, which are the
+    /// same for every message of a few minutes.
+    pub fn short(&self) -> String {
+        format!("{}:{:06}", self.author.short(), self.seq % 1_000_000)
+    }
 }
 
 impl fmt::Display for ItemId {

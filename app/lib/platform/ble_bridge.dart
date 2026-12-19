@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 
 import '../backend/rust_backend.dart';
+import 'app_log.dart';
 import '../src/rust/api/node.dart'
     show
         FbBleCommand,
@@ -91,6 +92,9 @@ class BleBridge {
   StreamSubscription<FbBleCommand>? _commands;
   bool _missing = false;
 
+  /// Last permission answer logged (logged again only when it changes).
+  BlePermission? _lastPermission;
+
   /// The platform has no native Bluetooth side.
   bool get unsupported => _missing;
 
@@ -107,12 +111,19 @@ class BleBridge {
     if (_missing) return BlePermission.unsupported;
     try {
       final answer = await channel.invokeMethod<String>(method);
-      return BlePermission.values.asNameMap()[answer] ??
-          BlePermission.unsupported;
+      final permission =
+          BlePermission.values.asNameMap()[answer] ?? BlePermission.unsupported;
+      if (permission != _lastPermission) {
+        _lastPermission = permission;
+        AppLog.info('bluetooth permission: ${permission.name}');
+      }
+      return permission;
     } on MissingPluginException {
       _missing = true;
+      AppLog.info('bluetooth: no native side on this platform');
       return BlePermission.unsupported;
-    } on PlatformException {
+    } on PlatformException catch (e) {
+      AppLog.warn('bluetooth $method failed: ${e.code}');
       return BlePermission.unsupported;
     }
   }
@@ -127,6 +138,7 @@ class BleBridge {
     // a hot restart) is unknown to this node: start from nothing.
     _invoke('reset');
     _commands = node.attach().listen(_onCommand);
+    AppLog.info('bluetooth handed to the core');
   }
 
   /// Takes the native side away from the core (`ble_detach`), stops
@@ -138,6 +150,7 @@ class BleBridge {
     _commands = null;
     channel.setMethodCallHandler(null);
     node.detach();
+    AppLog.info('bluetooth taken from the core');
     // Not awaited: the bridge stream closes by itself once the core lets go
     // of the driver (see RustBackend.shutdown).
     unawaited(commands.cancel());
@@ -168,9 +181,11 @@ class BleBridge {
             if (e is MissingPluginException) {
               _missing = true;
               detach();
+            } else if (e is PlatformException) {
+              // Refuses one command; the core recovers through its own
+              // timeouts. (Identical warnings are logged once an hour.)
+              AppLog.warn('bluetooth $method refused: ${e.code}');
             }
-            // A PlatformException refuses one command; the core recovers
-            // through its own timeouts.
           },
         );
   }

@@ -141,6 +141,45 @@ fn bump(tx: &watch::Sender<u64>) {
     tx.send_modify(|v| *v = v.wrapping_add(1));
 }
 
+/// At most four ids in their short form, then how many more.
+fn id_list(ids: &[ItemId]) -> String {
+    let mut list: Vec<String> = ids.iter().take(4).map(ItemId::short).collect();
+    if ids.len() > 4 {
+        list.push(format!("+{} more", ids.len() - 4));
+    }
+    list.join(",")
+}
+
+/// One line for messages this device just wrote (one send action): what
+/// kinds, to whom, which ids. Never their text or file names.
+fn log_msgs(what: &str, msgs: &[Msg]) {
+    let Some(first) = msgs.first() else {
+        return;
+    };
+    let count = |f: fn(&MsgBody) -> bool| msgs.iter().filter(|m| f(&m.body)).count();
+    let to = if first.to_all {
+        "all".to_string()
+    } else {
+        first
+            .recipients
+            .iter()
+            .take(4)
+            .map(DeviceId::short)
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    let ids: Vec<ItemId> = msgs.iter().map(Msg::id).collect();
+    info!(
+        texts = count(|b| matches!(b, MsgBody::Text { .. })),
+        files = count(|b| matches!(b, MsgBody::File { .. })),
+        retractions = count(|b| matches!(b, MsgBody::Retract { .. })),
+        to = %to,
+        recipients = first.recipients.len(),
+        items = %id_list(&ids),
+        "{what}"
+    );
+}
+
 impl Inner {
     pub fn emit(&self, event: Event) {
         let _ = self.events.send(event);
@@ -235,6 +274,7 @@ impl Inner {
     /// Messages this device just wrote: shown, sent to the connected
     /// recipients, queued for the mailboxes of the others.
     pub fn after_send(self: &Arc<Self>, msgs: &[Msg]) {
+        log_msgs("message sent", msgs);
         let visible: Vec<ItemId> = msgs
             .iter()
             .filter(|m| matches!(m.body, MsgBody::Text { .. } | MsgBody::File { .. }))
@@ -256,9 +296,20 @@ impl Inner {
         bump(&self.deliveries_gen);
     }
 
-    /// Messages were received (directly or from the mailbox): shown,
-    /// removed (retractions), downloaded.
-    pub fn after_msgs(self: &Arc<Self>, outcome: &MsgOutcome) {
+    /// Messages were received (directly from `via`, or from the mailbox
+    /// when `None`): shown, removed (retractions), downloaded.
+    pub fn after_msgs(self: &Arc<Self>, outcome: &MsgOutcome, via: Option<DeviceId>) {
+        if !outcome.stored.is_empty() || !outcome.deleted.is_empty() || outcome.refused > 0 {
+            info!(
+                from = %via.map(|d| d.short()).unwrap_or_else(|| "mailbox".into()),
+                texts = outcome.stored.len() - outcome.files.len(),
+                files = outcome.files.len(),
+                deleted = outcome.deleted.len(),
+                refused = outcome.refused,
+                items = %id_list(&outcome.stored),
+                "messages received"
+            );
+        }
         self.forget_files(&outcome.deleted);
         let changed: Vec<ItemId> = outcome
             .stored
@@ -283,7 +334,7 @@ impl Inner {
                 if limit.is_none_or(|l| size <= l) {
                     match xfer::start_download(self, *id) {
                         Ok(()) => server_link::wake_for_file(self, id),
-                        Err(e) => debug!(item = %id, "automatic download not started: {e}"),
+                        Err(e) => info!(item = %id.short(), "automatic download not started: {e}"),
                     }
                 }
             }
@@ -316,7 +367,7 @@ impl Inner {
         via: Option<DeviceId>,
     ) -> Result<MsgOutcome> {
         let outcome = self.store.receive_msgs(msgs, via, hlc::wall_ms())?;
-        self.after_msgs(&outcome);
+        self.after_msgs(&outcome, via);
         Ok(outcome)
     }
 
@@ -825,7 +876,11 @@ impl Node {
         if inner.cfg.enable_ble {
             crate::ble_mgr::spawn_tick(&inner);
         }
-        info!(device = %me.short(), "node started");
+        info!(
+            device = %me.short(),
+            version = env!("CARGO_PKG_VERSION"),
+            "node started"
+        );
         Ok(Node { inner })
     }
 
@@ -1369,6 +1424,7 @@ impl Node {
             .store
             .file(&item)?
             .ok_or_else(|| Error::NotFound(format!("file item {item}")))?;
+        info!(item = %item.short(), "download cancelled by the user");
         let unfinished = row.state.is_active()
             || (row.part_path.is_some()
                 && !matches!(row.state, FileState::Done | FileState::Local));
@@ -1400,6 +1456,7 @@ impl Node {
     pub fn delete(&self, item: ItemId) -> Result<()> {
         let inner = &self.inner;
         inner.store.delete_msg(&item)?;
+        info!(item = %item.short(), "message deleted on this device");
         inner.forget_files(&[item]);
         inner.emit(Event::TimelineChanged { item: Some(item) });
         bump(&inner.deliveries_gen);
@@ -1416,6 +1473,11 @@ impl Node {
     pub fn delete_everywhere(&self, item: ItemId) -> Result<Option<ItemId>> {
         let inner = &self.inner;
         let (_, retract) = inner.store.delete_everywhere(&inner.secret, &item)?;
+        info!(
+            item = %item.short(),
+            retraction = retract.is_some(),
+            "message deleted everywhere"
+        );
         inner.forget_files(&[item]);
         inner.emit(Event::TimelineChanged { item: Some(item) });
         match retract {
@@ -1595,6 +1657,11 @@ impl Node {
         inner
             .store
             .set_setting(server_link::PUSH_TOKEN_KEY, saved.as_deref())?;
+        // The push service only (never the token).
+        info!(
+            push = push.as_ref().map_or("none", |p| p.provider.as_str()),
+            "push token saved"
+        );
         if !server_link::configured(inner) {
             return Err(Error::Unsupported(
                 "no server is configured; the token was saved for later".into(),

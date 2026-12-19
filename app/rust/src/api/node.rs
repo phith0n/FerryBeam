@@ -1166,6 +1166,16 @@ pub fn read_log(max_bytes: u32) -> String {
     diag::read_log(u64::from(max_bytes))
 }
 
+/// Writes one line from the Dart side into the persistent log, as
+/// `app::dart: <message>`. `level`: `info`, `warn` or `error`. Masked like
+/// every other line; never pass message text, file names, tokens or
+/// pairing codes. Lines written before a node started are kept in memory
+/// and written once it has opened the log.
+#[frb(sync)]
+pub fn write_log(level: String, message: String) {
+    diag::app_line(diag::level_of(&level), "dart", &message);
+}
+
 /// Default data directory for this platform.
 pub fn default_dirs() -> FbDirs {
     #[cfg(windows)]

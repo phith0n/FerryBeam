@@ -938,7 +938,7 @@ async fn take_msgs(
         })
         .await
         .map_err(|e| Error::Storage(format!("message task failed: {e}")))??;
-    inner.after_msgs(&outcome);
+    inner.after_msgs(&outcome, Some(peer));
     let ack = |id: &ItemId, state: MsgAckState| proto::MsgAck {
         author: id.author.as_bytes().to_vec(),
         stamp: id.seq,

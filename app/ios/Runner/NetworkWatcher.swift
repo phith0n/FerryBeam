@@ -51,7 +51,7 @@ final class NetworkWatcher {
     }
     guard previous != summary else { return }
     last = summary
-    NSLog("FerryBeam: network changed (%@)", summary)
+    FbLog.info("network changed (\(summary))")
     // Interfaces come and go in bursts; tell the core once things settle.
     pending?.cancel()
     let work = DispatchWorkItem { [weak self] in self?.forward() }
@@ -66,5 +66,29 @@ final class NetworkWatcher {
       networkChanged = unsafeBitCast(symbol, to: NetworkChanged.self)
     }
     networkChanged?()
+  }
+}
+
+/// Lines from Swift into FerryBeam's persistent log
+/// (`<data dir>/logs/ferrybeam.log`, as `app::ios: ...`), through the
+/// bridge library's `ferrybeam_log` (`rust/src/apple.rs`). Before a node has
+/// opened the log the line waits in memory. Never pass message text, file
+/// names, tokens or pairing codes.
+enum FbLog {
+  private typealias Write = @convention(c) (Int32, UnsafePointer<CChar>) -> Void
+  private static let write: Write? = {
+    guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "ferrybeam_log") else {
+      return nil
+    }
+    return unsafeBitCast(symbol, to: Write.self)
+  }()
+
+  static func info(_ message: String) { send(0, message) }
+
+  static func warn(_ message: String) { send(1, message) }
+
+  private static func send(_ level: Int32, _ message: String) {
+    NSLog("FerryBeam: %@", message)
+    message.withCString { write?(level, $0) }
   }
 }

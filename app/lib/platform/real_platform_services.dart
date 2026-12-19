@@ -9,6 +9,7 @@ import 'package:pasteboard/pasteboard.dart';
 
 import '../dev/flags.dart';
 import '../ui/files/file_kind.dart';
+import 'app_log.dart';
 import 'clipboard_image.dart';
 import 'platform_services.dart';
 
@@ -377,6 +378,7 @@ class RealPlatformServices implements PlatformServices {
       }
     } on PlatformException catch (e) {
       debugPrint('notification not shown: ${e.message}');
+      AppLog.warn('notification not shown: ${e.code}');
     }
   }
 

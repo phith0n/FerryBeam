@@ -288,12 +288,24 @@ async fn wait_for_shutdown(shutdown: &mut watch::Receiver<bool>) {
     }
 }
 
+/// One line per push at info level (they are as frequent as mailbox
+/// deliveries and wake requests): kind, service, outcome. The token itself
+/// is never logged, only [`redact_token`] of it.
 async fn deliver(sender: &dyn PushSender, db: &Db, message: PushMessage) {
     let recipient = message.recipient.fmt_short();
     let kind = message.payload.t.as_str();
+    let provider = message.provider.as_str();
     match sender.send(&message).await {
+        Ok(()) if sender.delivers(message.provider) => {
+            info!(%recipient, kind, provider, "push accepted by the push service");
+        }
         Ok(()) => {
-            debug!(%recipient, kind, sender = sender.name(), "push handed to push service");
+            info!(
+                %recipient,
+                kind,
+                provider,
+                "push not sent: no credentials for this push service"
+            );
         }
         Err(PushError::InvalidToken(reason)) => {
             match db
@@ -302,6 +314,8 @@ async fn deliver(sender: &dyn PushSender, db: &Db, message: PushMessage) {
             {
                 Ok(true) => info!(
                     %recipient,
+                    kind,
+                    provider,
                     token = %redact_token(&message.token),
                     %reason,
                     "push token invalid, cleared"
@@ -311,7 +325,7 @@ async fn deliver(sender: &dyn PushSender, db: &Db, message: PushMessage) {
             }
         }
         Err(e) => {
-            warn!(%recipient, kind, sender = sender.name(), error = %e, "push failed");
+            warn!(%recipient, kind, provider, error = %e, "push failed");
         }
     }
 }

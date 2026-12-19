@@ -9,7 +9,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use jni::{
-    objects::{JClass, JObject},
+    objects::{JClass, JObject, JString},
     EnvUnowned,
 };
 
@@ -44,6 +44,31 @@ pub extern "system" fn Java_app_ferrybeam_NativeBridge_installContext<'caller>(
         unsafe {
             iroh::dns::install_android_jni_context(vm.get_raw().cast(), context_ptr.cast());
         }
+        Ok(())
+    });
+    outcome.resolve::<jni::errors::ThrowRuntimeExAndDefault>()
+}
+
+/// `NativeBridge.writeLog(level: Int, message: String)`.
+///
+/// One line from Kotlin into the persistent log, as `app::android: <message>`.
+/// `level`: 0 info, 1 warn, 2 error. Before a node opened the log the line
+/// waits in memory.
+#[no_mangle]
+pub extern "system" fn Java_app_ferrybeam_NativeBridge_writeLog<'caller>(
+    mut unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    level: jni::sys::jint,
+    message: JString<'caller>,
+) {
+    let outcome = unowned_env.with_env(|env| -> Result<(), jni::errors::Error> {
+        let text = message.try_to_string(env)?;
+        let level = match level {
+            1 => tracing::Level::WARN,
+            2 => tracing::Level::ERROR,
+            _ => tracing::Level::INFO,
+        };
+        crate::diag::app_line(level, "android", &text);
         Ok(())
     });
     outcome.resolve::<jni::errors::ThrowRuntimeExAndDefault>()

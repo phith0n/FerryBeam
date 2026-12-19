@@ -45,6 +45,7 @@ class TransferService : Service() {
             // background without an exemption, or when the dataSync budget is
             // used up.
             Log.w(TAG, "could not enter the foreground", e)
+            NativeBridge.log("transfer service could not enter the foreground: ${e.javaClass.simpleName}", warn = true)
             stopSelf()
         }
         // If the process dies there is nothing to resume from in phase one.
@@ -53,7 +54,7 @@ class TransferService : Service() {
 
     /** Android 15+: the dataSync time budget is exhausted. */
     override fun onTimeout(startId: Int, fgsType: Int) {
-        Log.w(TAG, "foreground service time limit reached")
+        NativeBridge.log("transfer service: foreground time limit reached", warn = true)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -104,15 +105,18 @@ class TransferService : Service() {
                 .putExtra(EXTRA_PROGRESS, progress)
             try {
                 context.startForegroundService(intent)
+                if (!running) NativeBridge.log("transfer service started")
                 running = true
             } catch (e: Exception) {
                 Log.w(TAG, "could not start the transfer service", e)
+                NativeBridge.log("transfer service not started: ${e.javaClass.simpleName}", warn = true)
             }
         }
 
         fun stop(context: Context) {
             if (!running) return
             running = false
+            NativeBridge.log("transfer service stopped")
             try {
                 context.startService(
                     Intent(context, TransferService::class.java).setAction(ACTION_STOP),

@@ -69,7 +69,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 1455000586;
+  int get rustContentHash => -1035878377;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -271,6 +271,8 @@ abstract class RustLibApi extends BaseApi {
   Future<void> crateApiNodeInitApp();
 
   Future<String> crateApiNodeReadLog({required int maxBytes});
+
+  void crateApiNodeWriteLog({required String level, required String message});
 
   RustArcIncrementStrongCountFnType get rust_arc_increment_strong_count_FbNode;
 
@@ -1971,6 +1973,32 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiNodeReadLogConstMeta =>
       const TaskConstMeta(debugName: "read_log", argNames: ["maxBytes"]);
+
+  @override
+  void crateApiNodeWriteLog({required String level, required String message}) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(level, serializer);
+          sse_encode_String(message, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 49)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiNodeWriteLogConstMeta,
+        argValues: [level, message],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiNodeWriteLogConstMeta => const TaskConstMeta(
+    debugName: "write_log",
+    argNames: ["level", "message"],
+  );
 
   RustArcIncrementStrongCountFnType
   get rust_arc_increment_strong_count_FbNode => wire

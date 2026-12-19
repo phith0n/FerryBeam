@@ -231,6 +231,7 @@ awaitingDirect / done / local / sourceUnavailable / failed`。界面对每一种
 `registered with the server` / `server registration failed`；`transfer ended`（收发两个方向各一行：结果 done / failed 的错误码 /
 cancelled / stopped〔关机或暂停，之后续传〕/ interrupted〔发送方这一段中断〕、大小、耗时、平均速度〔只算实际传数据的时间〕、走过的路径、
 续传起点、中断次数）；`pairing: ticket created / request received / joining / joined the circle / device joined the circle / join failed / pairing failed`。
+2026-11-20 起补了生命周期、推送、信箱、消息收发等，见下面"日志里能看到什么"。
 
 **打码**（写到任何地方之前，`logfile::mask`，规则与原来诊断页的 `maskPublicAddr` 相同）：公网 IPv4 → `a.b.x.x`；全局 IPv6 → 前两组 + `:x:x…`；
 私网、回环、链路本地、100.64/10、IPv6 ULA 保留；16 位以上的十六进制串（设备 ID、密钥、哈希）和 10 位以上含字母的截成前 8 位。
@@ -245,6 +246,61 @@ cancelled / stopped〔关机或暂停，之后续传〕/ interrupted〔发送方
 （中转设置、中转地址〔本机宣告的 home relay，没有时用自定义地址〕、是否连上）和每台设备的路径与往返时间（`Member.rtt`，
 来自核心库 `Member::rtt_ms`）；下面是最近 300 行日志，最新的在上面。"复制日志"复制两份文件的最后 1 MB。
 它取代了原来只能用启动参数打开的"连接详情"页（`ProbePage`）。启动参数 `--open=diagnostics` 直接打开它。
+
+### 日志里能看到什么（2026-11-20）
+
+排查用户设备上的问题时，从 `<数据目录>/logs/ferrybeam.log` 能读出下面这些事件（都是 info 级别，除非写明 warn）。
+`target` 以 `ferrybeam_core::` 开头的是核心库，`app::dart` / `app::ios` / `app::macos` / `app::android` 是应用自己写的
+（Dart 经桥接层 `write_log`，Swift 经 C 入口 `ferrybeam_log`，Kotlin 经 JNI `NativeBridge.writeLog`，都在 `rust/src/diag.rs` 的
+`app_line` 汇合：同样打码、同样的"相同警告一小时一次"，不受过滤级别影响）。节点打开日志文件之前写的行（启动、被推送拉起）
+先留在内存里（最多 200 行），打开后带原来的时间写进去。
+
+条目 ID 写成 `作者前 8 位:stamp 末 6 位`（`ItemId::short()`，例如 `8e9ebb48:123456`）：完整的 stamp 有 18 位，
+会被打码截成前 8 位，几分钟内的消息都一样，分不开。设备 ID 是前 8 位。日志里没有消息文字、文件名、配对码、密钥和推送令牌。
+
+| 类别 | 日志（样例，省略时间和级别） | 什么时候 |
+|---|---|---|
+| 启动 | `app::dart: app starting (ios Version 26.1 (Build …))` | Dart 一启动 |
+| | `app::ios: launched (by the user \| by a push \| by Bluetooth \| …)` | iOS 启动时 iOS 给的原因 |
+| | `ferrybeam_core::node: node started device=8e9ebb48 version=0.1.0` | 节点起来 |
+| | `app::dart: node did not start: storage`（warn） | 节点启动失败（错误码） |
+| | `app::dart: clearing the data directory; starting as a new device` | 用户在启动失败页选了清除本机数据 |
+| 前后台 | `app::dart: app in background` / `app in foreground (512 s in background)` | 手机：`paused` ↔ `resumed`；桌面：窗口 `hidden` ↔ `resumed`。只有 `inactive`（下拉控制中心、失去焦点）不记 |
+| | `app::dart: app detached (the engine is stopping)` | 引擎停止 |
+| 唤醒 / 推送 | `app::ios: wake push received (from 8e9ebb48, app in background)` | iOS 收到 `wake` 静默推送（`mail` 推送由通知扩展显示，主应用看不到） |
+| | `ferrybeam_core::server_link: push received kind=wake from=8e9ebb48 embedded=false` | 有推送交给核心库（`handle_push`，目前只有测试和以后的 Android 推送走这里） |
+| | `app::ios: APNs token received (sandbox: false)` / `no APNs token: …`（warn）/ `no APNs token within a minute`（warn） | iOS 推送令牌（不记令牌本身） |
+| | `ferrybeam_core::node: push token saved push=apns` | 令牌交给核心库（只记服务种类） |
+| | `app::dart: push token not registered: unsupported` | 没有服务端时 |
+| | `app::dart: notification permission: allowed \| refused` | 第一次问通知权限的结果 |
+| 网络 | `app::ios: network changed (satisfied en0,pdp_ip0)` / `app::android: network changed (available), telling the core` | 系统报告网络变化（iOS / macOS 的接口列表；Android 的回调种类） |
+| | `ferrybeam_core::node: network changed` | 核心库重新检查连接（iOS 回到前台、收到唤醒推送时也会有这一行） |
+| 服务端 | `registered with the server members=2 push=apns` | 登记成功（`push=none` 表示没有推送令牌） |
+| | `server registration failed (retry in 4s): …` | 前 3 次失败（之后 debug） |
+| | `mailbox read envelopes=2 skipped=0` | 读到信箱里的信封（空的定时读取不记） |
+| | `mailbox read failed: …` / `mailbox read works again` | 连续失败只记第一次，恢复时记一行 |
+| | `offline delivery: envelope stored on the server peer=8e9ebb48 messages=1 ops=0` | 对方不在线，消息存进服务端信箱 |
+| | `delivery refused by the server (retrying later): …` / `offline delivery failed (retry in …)` | 第一次被拒 / 第一次失败（之后 debug） |
+| | `wake requested peer=8e9ebb48 queued=true` | 请服务端推送唤醒对方；`queued=false`：对方没有推送令牌或服务端没配这种推送 |
+| | `wake request failed: …` / `wake request rate limited for 30s` | |
+| | `server rate limited this device for 30s` | 服务端限速 |
+| 消息 | `message sent texts=1 files=0 retractions=0 to=all recipients=2 items=8e9ebb48:123456` | 本机发出一次（一次发多个文件是一行，ID 最多列 4 个） |
+| | `messages received from=3fa9c0d1 texts=1 files=0 deleted=0 refused=0 items=3fa9c0d1:654321` | 收到（`from=mailbox`：来自信箱）；全是重复的不记 |
+| | `message deleted on this device item=…` / `message deleted everywhere item=… retraction=true` | 用户删除 |
+| 文件 | `download queued item=… size=62.9 MB have=0 B` | 开始（或续传）下载，自动和手动都是这一行 |
+| | `transfer ended dir=receive\|send item=… result=done\|cancelled\|stopped\|interrupted\|<错误码> paths=direct,relay …` | 一次传输结束（已有，见上面"格式"） |
+| | `automatic download not started item=…: …` / `download not resumed item=…: …` | 超过大小限制、空间不够、没有来源 |
+| | `download cancelled by the user item=…` | 用户取消 |
+| | `app::android: transfer service started` / `stopped` / `could not enter the foreground: …`（warn）/ `foreground time limit reached`（warn） | Android 前台服务 |
+| 蓝牙 | `bluetooth adapter on=false` | 系统报告蓝牙开关 / 可用性变化（iOS 切后台时报告不可用也是这一行） |
+| | `bluetooth started scan=true` / `bluetooth stopped` | 核心库开始 / 停止广播和扫描（已有） |
+| | `app::dart: bluetooth permission: granted` / `bluetooth handed to the core` / `bluetooth taken from the core` | 权限结果（变化时才记）、接上 / 断开原生层 |
+| | `app::dart: bluetooth send refused: …`（warn） | 原生层拒绝一条命令 |
+| 其他 warn | `app::dart: notification not shown: …` / `notification keys not saved: …` / `saved copy not recorded: …` | 原来被静默吞掉的平台错误 |
+| | `app::android: Keystore unavailable (…)` / `refused 1 shared item(s)` | |
+
+刻意不记：每分钟一次的空信箱读取、BLE 每条链路的收发、扫描开关的切换（debug）、Dart 侧读写界面偏好文件的失败、
+图片预览失败；消息文字、文件名、完整设备 ID、推送令牌、配对码一律不记。
 
 ### 数据目录、密钥
 

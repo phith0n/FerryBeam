@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import '../backend/backend.dart';
 import '../backend/connection_choice.dart';
 import '../backend/relay_limits.dart';
+import '../platform/app_log.dart';
 import '../platform/ble_bridge.dart';
 import 'outbox.dart';
 
@@ -249,6 +250,7 @@ class AppController extends ChangeNotifier {
     } catch (e) {
       startError = e is BackendException ? e.message : e.toString();
       startErrorCode = e is BackendException ? e.code : null;
+      AppLog.warn('node did not start: ${startErrorCode ?? e.runtimeType}');
       _notify();
       rethrow;
     }
@@ -832,6 +834,7 @@ class AppController extends ChangeNotifier {
   Future<void> resetDataAndRestart() async {
     final config = _config;
     if (config == null || config.dataDir.isEmpty) return;
+    AppLog.info('clearing the data directory; starting as a new device');
     ble?.detach();
     // A new identity: the permission question belongs to the old one's
     // directory, which goes too.
@@ -1159,8 +1162,12 @@ class AppController extends ChangeNotifier {
   Future<void> markExported(ItemId item) async {
     try {
       await backend.markExported([item]);
-    } catch (_) {
+    } catch (e) {
       // Only affects "clear saved files" later.
+      AppLog.warn(
+        'saved copy not recorded: '
+        '${e is BackendException ? e.code : e.runtimeType}',
+      );
     }
     unawaited(refreshStorage());
   }

@@ -8,6 +8,11 @@
 //! goes anywhere; an identical warning is written at most once an hour. The filter is `info` for everything plus the core's
 //! `QUIET_LOG_DIRECTIVES`; extra `target=level` directives such as
 //! `iroh=debug` can be added at start-up (`--log=` launch option).
+//!
+//! The app's own lines (Dart, Swift, Kotlin: lifecycle, pushes, platform
+//! errors) come in through [`app_line`] with the target `app::<source>`.
+//! Lines that arrive before a node opened the log (launch, the push that
+//! started the process) wait in memory and are written when it opens.
 
 use std::{
     collections::HashMap,
@@ -31,6 +36,70 @@ fn directives() -> &'static RwLock<Vec<(String, Level)>> {
 fn sink() -> &'static Mutex<Option<(PathBuf, LogFile)>> {
     static SINK: Mutex<Option<(PathBuf, LogFile)>> = Mutex::new(None);
     &SINK
+}
+
+/// Lines written before the log file was opened (with their timestamps),
+/// at most [`PENDING_MAX`]; the oldest go first.
+static PENDING: Mutex<Vec<String>> = Mutex::new(Vec::new());
+const PENDING_MAX: usize = 200;
+
+/// Longest app line kept (characters); the rest is cut.
+const APP_LINE_MAX: usize = 400;
+
+/// Writes `line` (already masked) to the log file with the current time,
+/// or keeps it until the file is open.
+fn write_line(line: &str) {
+    let stamped = format!("{} {line}", logfile::timestamp(SystemTime::now()));
+    if let Ok(mut sink) = sink().lock() {
+        if let Some((_, file)) = sink.as_mut() {
+            file.write_line(&stamped);
+            return;
+        }
+    }
+    if let Ok(mut pending) = PENDING.lock() {
+        if pending.len() >= PENDING_MAX {
+            pending.remove(0);
+        }
+        pending.push(stamped);
+    }
+}
+
+/// One line from the app itself (`source`: `dart`, `ios`, `android`,
+/// `macos`): same format, masking and once-an-hour rule for repeated
+/// warnings as the core's lines; not subject to the level filter (the app
+/// sends only what it wants kept). Control characters become spaces.
+pub(crate) fn app_line(level: Level, source: &str, message: &str) {
+    let mut text: String = message
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(APP_LINE_MAX)
+        .collect();
+    if message.chars().count() > APP_LINE_MAX {
+        text.push('…');
+    }
+    let line = logfile::mask(&format!("{:<5} app::{source}: {text}", level.as_str()));
+    if level <= Level::WARN && repeated(&line) {
+        return;
+    }
+    forward(level, &line);
+    write_line(&line);
+}
+
+/// Parses `info` / `warn` / `error` (anything else is `info`).
+pub(crate) fn level_of(name: &str) -> Level {
+    match name {
+        "warn" | "warning" => Level::WARN,
+        "error" => Level::ERROR,
+        _ => Level::INFO,
+    }
+}
+
+fn forward(level: Level, line: &str) {
+    match level {
+        Level::ERROR => log::error!(target: "iroh", "{line}"),
+        Level::WARN => log::warn!(target: "iroh", "{line}"),
+        _ => log::info!(target: "iroh", "{line}"),
+    }
 }
 
 fn parse(spec: &str) -> Vec<(String, Level)> {
@@ -58,6 +127,12 @@ pub(crate) fn configure(extra: Option<&str>, data_dir: &str) {
             return;
         }
         *sink = LogFile::open(&dir).ok().map(|f| (dir, f));
+        if let Some((_, file)) = sink.as_mut() {
+            let pending = PENDING.lock().map(|mut p| std::mem::take(&mut *p));
+            for line in pending.unwrap_or_default() {
+                file.write_line(&line);
+            }
+        }
     }
 }
 
@@ -156,11 +231,7 @@ impl<S: Subscriber> Layer<S> for Capture {
         if level <= Level::WARN && repeated(&line) {
             return;
         }
-        match level {
-            Level::ERROR => log::error!(target: "iroh", "{line}"),
-            Level::WARN => log::warn!(target: "iroh", "{line}"),
-            _ => log::info!(target: "iroh", "{line}"),
-        }
+        forward(level, &line);
         if let Ok(mut sink) = sink().lock() {
             if let Some((_, file)) = sink.as_mut() {
                 file.write_line(&format!("{} {line}", logfile::timestamp(SystemTime::now())));

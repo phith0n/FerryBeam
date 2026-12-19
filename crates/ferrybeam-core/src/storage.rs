@@ -399,7 +399,7 @@ fn remove_copy(inner: &Inner, file: &StoredFile, all: &mut [StoredFile]) -> u64 
         FileState::Remote
     };
     if let Err(e) = inner.store.clear_local_copy(&file.id, state) {
-        warn!(item = %file.id, "cannot update file state: {e}");
+        warn!(item = %file.id.short(), "cannot update file state: {e}");
         return 0;
     }
     for other in all.iter_mut() {
@@ -422,7 +422,7 @@ fn remove_copy(inner: &Inner, file: &StoredFile, all: &mut [StoredFile]) -> u64 
         Err(e) if e.kind() == io::ErrorKind::NotFound => 0,
         Err(e) => {
             // Still open (Windows): the orphan sweep removes it later.
-            debug!(item = %file.id, "cannot delete a kept file now: {e}");
+            debug!(item = %file.id.short(), "cannot delete a kept file now: {e}");
             0
         }
     }

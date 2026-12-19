@@ -157,7 +157,7 @@ JSON 请求里不认识的字段会被忽略（向前兼容）。Base64 一律�
 
 ## 3. 推送（规格 7.3）
 
-- 发送器是一个接口（`push::PushSender`）。按令牌所属的服务分派：配置了 `push.fcm.service_account_file` 时 FCM 令牌走 FCM，配置了 `push.apns.key_file` 时 APNs 令牌走 APNs（3.1 节）；没配置的服务用空实现（只在 debug 级别记一行日志），其余功能照常。
+- 发送器是一个接口（`push::PushSender`）。按令牌所属的服务分派：配置了 `push.fcm.service_account_file` 时 FCM 令牌走 FCM，配置了 `push.apns.key_file` 时 APNs 令牌走 APNs（3.1 节）；没配置的服务用空实现，其余功能照常。
 - 推送在后台队列里发送（默认队列 1024、并发 16），请求处理从不等待 FCM；队列满时丢弃推送并记警告（信封仍在信箱里）。
 - FCM HTTP v1 流程：服务账号 JSON → RS256 签名的 JWT（`iss`=`client_email`，`scope`=`https://www.googleapis.com/auth/firebase.messaging`，`aud`=`token_uri`，有效期 3600 秒）→ `POST token_uri` 换访问令牌（缓存到过期前 2 分钟，并发时只换一次）→ `POST {api_base}/v1/projects/{project_id}/messages:send`。
 - 消息体（数据消息，值全是字符串）：
@@ -339,7 +339,10 @@ impl RequestSigner for IrohSigner {
 
 存储是单个 SQLite 文件（WAL 模式，会有 `-wal`、`-shm` 两个伴随文件）。四张表：`devices`、`allow`、`mailbox`、`nonces`。
 
-日志内容：访问日志只有方法、路径、状态、耗时、客户端 IP 和设备公钥前 10 位；从不记录请求头和请求体。推送令牌只显示前 6 个字符加长度。有一条测试把日志级别开到 TRACE，走一遍正常和失败路径，断言日志里没有信封内容（原文、Base64、十六进制）、没有完整推送令牌、没有中转令牌。
+日志内容：访问日志只有方法、路径、状态、耗时、客户端 IP 和设备公钥前 10 位；从不记录请求头和请求体。推送令牌只显示前 6 个字符加长度。
+info 级别另有（2026-11-20）：`envelope stored recipient=… sender=… id=… bytes=… push=queued|dropped|no_token`、
+`wake requested recipient=… sender=… has_token=… queued=…`，每条推送一行：`push accepted by the push service recipient=… kind=mail|wake provider=fcm|apns|apns-sandbox`、
+`push not sent: no credentials for this push service …`、`push token invalid, cleared …`（附令牌前 6 位和服务给的原因），失败是 warn `push failed … error=…`。有一条测试把日志级别开到 TRACE，走一遍正常和失败路径，断言日志里没有信封内容（原文、Base64、十六进制）、没有完整推送令牌、没有中转令牌。
 
 ## 8. 与规格的偏离和歧义取舍
 
