@@ -42,12 +42,12 @@
   "startFailedIdentityKeyPhone": "这台设备的身份信息和这台 iPhone 钥匙串里保存的钥匙对不上，FerryBeam 打不开它。换了新 iPhone 或从备份恢复后可能会这样。你可以让这台 iPhone 作为新设备重新开始。",
   "resetData": "清除本机数据并重新开始",
   "resetDataTitle": "清除这台设备的数据？",
-  "resetDataBody": "这会删除这台设备的身份、时间线和设置，之后需要和你的其他设备重新配对。已经下载的文件不受影响。",
+  "resetDataBody": "这会删除这台设备的身份、时间线、设置，以及 FerryBeam 里收到的文件，之后需要和你的其他设备重新配对。想留下的文件，请先保存到别处。",
   "resetAsNewDevice": "清除本机数据，作为新设备重新开始",
   "resetAsNewDevicePhone": "清除本机数据，作为新设备重新开始",
   "resetAsNewDeviceTitle": "作为新设备重新开始？",
-  "resetAsNewDeviceBody": "这台 Mac 上 FerryBeam 保存的记录和设置都会清空。之后你的其他设备会把它当作一台新设备，需要重新配对。建议先在另一台设备的设备列表里移除这台 Mac。已经下载的文件留在原处，不受影响。",
-  "resetAsNewDeviceBodyPhone": "这台 iPhone 上 FerryBeam 保存的记录和设置都会清空。之后你的其他设备会把它当作一台新设备，需要重新配对。建议先在另一台设备的设备列表里移除这台 iPhone。已经收到的文件留在原处，不受影响。",
+  "resetAsNewDeviceBody": "这台 Mac 上 FerryBeam 保存的记录、设置和收到的文件都会清空。想留下的文件，请先保存到别处。之后你的其他设备会把它当作一台新设备，需要重新配对。建议先在另一台设备的设备列表里移除这台 Mac。",
+  "resetAsNewDeviceBodyPhone": "这台 iPhone 上 FerryBeam 保存的记录、设置和收到的文件都会清空。想留下的文件，请先保存到别处。之后你的其他设备会把它当作一台新设备，需要重新配对。建议先在另一台设备的设备列表里移除这台 iPhone。",
   "resetAsNewDeviceConfirm": "清除并重新开始",
   "clear": "清除",
   "relayOfficial": "FerryBeam 官方中转",
@@ -199,7 +199,7 @@
   "emptyAloneBody": "FerryBeam 在你自己的设备之间传文字和文件，至少需要两台。",
 
   "deleteTitle": "删除这条内容？",
-  "deleteBody": "它会从所有设备的时间线上消失。已经保存下来的文件不受影响。",
+  "deleteBody": "它会从所有设备的时间线上消失，FerryBeam 里的这个文件也会一起删除。你另外保存过的不受影响。",
 
   "download": "下载",
   "resume": "继续下载",
@@ -300,7 +300,7 @@
   "settingsStorageSection": "存储空间",
   "storageUsed": "FerryBeam 占用了 {size}",
   "storageUnknown": "暂时看不到 FerryBeam 占用了多少空间。",
-  "storageFileCount": "{count, plural, other{收到的 {count} 个文件}}",
+  "storageFileCount": "{count, plural, other{{count} 个文件}}",
   "storageDeviceFree": "这台设备还剩 {size}",
   "storageExplain": "收到的文件保存在 FerryBeam 里。想放到别处，在文件上点「保存」。",
   "storageExplainDesktop": "收到的文件保存在 FerryBeam 里。想放到别处，在文件上点「另存为」，或者直接把它拖到桌面或文件夹里。",
@@ -317,5 +317,6 @@
   "storageClearFailed": "没能清理，请稍后再试。",
   "storageReminder": "FerryBeam 已经占用了 {size}。可以在设置里清理旧文件。",
   "storageReminderLowDisk": "这台设备的空间快用完了。可以在设置里清理 FerryBeam 收到的文件。",
-  "storageReminderAction": "去清理"
+  "storageReminderAction": "去清理",
+  "showInFolder": "在文件夹中显示"
 }

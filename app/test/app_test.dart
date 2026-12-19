@@ -565,7 +565,7 @@ void main() {
       expect(h.platform.copiedOut, [
         (file.localPath!, '/Users/me/Downloads/review-deck-v3.pdf'),
       ]);
-      expect(h.backend.saved, contains(file.id));
+      expect(_file(h, file.id).exportedAt, isNotNull);
       expect(find.text('Saved'), findsOneWidget);
       // Small file: no offer to delete FerryBeam's copy.
       expect(find.byKey(const ValueKey('export-free-dialog')), findsNothing);
@@ -587,7 +587,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(h.platform.copiedOut, isEmpty);
-      expect(h.backend.saved, isEmpty);
+      expect(_file(h, file.id).exportedAt, isNull);
       await h.close(tester);
     });
 
@@ -620,7 +620,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(h.platform.savedToPhone, hasLength(1));
-      expect(h.backend.saved, contains(id));
+      expect(_file(h, id).exportedAt, isNotNull);
       expect(find.byKey(const ValueKey('export-free-dialog')), findsOneWidget);
       expect(
         find.text('Saved. Delete this file from FerryBeam to free up 150 MB?'),
@@ -715,6 +715,37 @@ void main() {
       expect(h.platform.previewed, isEmpty);
       await h.close(tester);
     });
+    testWidgets('a phone hands picked files to the core to keep', (
+      tester,
+    ) async {
+      final h = await pumpApp(
+        tester,
+        desktop: false,
+        size: const Size(420, 2400),
+      );
+      h.platform.filesToPick = ['/cache/abc/photo.jpg'];
+      await tester.tap(find.byTooltip('Send files'));
+      await tester.pump();
+      await tester.pump();
+      expect(h.backend.movedPaths, ['/cache/abc/photo.jpg']);
+      await h.close(tester);
+    });
+
+    testWidgets('a computer sends picked files from where they are', (
+      tester,
+    ) async {
+      final h = await pumpApp(tester, size: const Size(1200, 2400));
+      h.platform.filesToPick = ['/Users/me/report.pdf'];
+      await tester.tap(find.byTooltip('Send files'));
+      await tester.pump();
+      await tester.pump();
+      expect(h.backend.movedPaths, isEmpty);
+      expect(
+        h.controller.items.whereType<FileItem>().last.localPath,
+        '/Users/me/report.pdf',
+      );
+      await h.close(tester);
+    });
   });
 
   group('storage', () {
@@ -727,7 +758,8 @@ void main() {
       expect(find.text('Storage'), findsOneWidget);
       // Seed: a 4.6 MB PDF and two photos of 3.1 and 2.8 MB.
       expect(find.text('FerryBeam is using 10.5 MB'), findsOneWidget);
-      expect(find.textContaining('3 received files'), findsOneWidget);
+      expect(find.textContaining('3 files'), findsOneWidget);
+      expect(find.textContaining('free on this device'), findsNothing);
       expect(find.text('Save files to'), findsNothing);
       await h.close(tester);
     });
@@ -792,7 +824,7 @@ void main() {
       final pdf = h.controller.items.whereType<FileItem>().singleWhere(
         (f) => f.name == 'review-deck-v3.pdf',
       );
-      await h.controller.markSaved(pdf.id);
+      await h.controller.markExported(pdf.id);
       await tester.pump();
       await tester.pump();
       await tester.tap(find.byKey(const ValueKey('storage-clear-saved')));
@@ -838,9 +870,23 @@ void main() {
       await h.close(tester);
     });
 
+    testWidgets('the core saying space is tight re-reads it', (tester) async {
+      final h = await pumpApp(tester);
+      h.backend
+        ..volumeFree = 1
+        ..volumeTotal = 100;
+      h.backend.simulateStorageWarning();
+      await tester.pump();
+      await tester.pump();
+      expect(find.byKey(const ValueKey('storage-banner')), findsOneWidget);
+      await h.close(tester);
+    });
+
     testWidgets('low space on the device: reminded too', (tester) async {
       final h = await pumpApp(tester, size: const Size(1200, 2400));
-      h.platform.space = const DiskSpace(free: 5, total: 100);
+      h.backend
+        ..volumeFree = 5
+        ..volumeTotal = 100;
       await h.controller.refreshStorage();
       await tester.pump();
       expect(find.byKey(const ValueKey('storage-banner')), findsOneWidget);

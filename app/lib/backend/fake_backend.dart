@@ -307,64 +307,126 @@ class FakeBackend implements FerryBeamBackend {
     _events.add(const TimelineChanged());
   }
 
-  /// Received files the user saved elsewhere ([markSaved]).
-  final saved = <ItemId>{};
+  /// Pretend `<data dir>/files`.
+  String get _root => _settings.downloadDir;
 
   @override
-  String? get filesRoot => _started ? _settings.downloadDir : null;
+  String? get filesRoot => _started ? _root : null;
+
+  /// Free and total space the fake reports; tests change it.
+  int? volumeFree;
+  int? volumeTotal;
 
   @override
-  Future<void> markSaved(ItemId item) async => saved.add(item);
+  Future<void> sendFilesMoving(List<String> paths) async {
+    movedPaths.addAll(paths);
+    await sendFiles(paths);
+  }
+
+  /// Everything handed to [sendFilesMoving].
+  final movedPaths = <String>[];
 
   @override
-  Future<void> removeLocalFile(ItemId item) async {
-    final file = _file(item);
-    if (file == null || file.state != FileState.done) return;
-    _dropLocal(file);
+  Future<void> markExported(List<ItemId> items) async {
+    for (final id in items) {
+      final file = _file(id);
+      if (file == null || file.localPath == null) continue;
+      _replace(file.copyWith(exportedAt: _clock()));
+    }
     _events.add(const TimelineChanged());
   }
 
-  void _dropLocal(FileItem file) {
-    saved.remove(file.id);
-    _replace(
-      file.copyWith(state: FileState.remote, received: 0, clearLocalPath: true),
-    );
+  bool _stored(FileItem f) =>
+      f.internal &&
+      f.localPath != null &&
+      (f.state == FileState.done || f.state == FileState.local);
+
+  CleanupReport _drop(Iterable<FileItem> files, {required bool dryRun}) {
+    var count = 0, bytes = 0, busy = 0;
+    for (final f in files.toList()) {
+      if (!_stored(f)) {
+        if (f.isActive) busy++;
+        continue;
+      }
+      count++;
+      bytes += f.size;
+      if (dryRun) continue;
+      _replace(
+        f.state == FileState.local
+            ? f.copyWith(
+                state: FileState.sourceUnavailable,
+                clearLocalPath: true,
+              )
+            : f.copyWith(
+                state: FileState.remote,
+                received: 0,
+                clearLocalPath: true,
+              ),
+      );
+    }
+    if (!dryRun && count > 0) _events.add(const TimelineChanged());
+    return CleanupReport(files: count, bytes: bytes, busy: busy);
   }
 
-  Iterable<FileItem> get _doneFiles =>
-      _items.whereType<FileItem>().where((f) => f.state == FileState.done);
+  @override
+  Future<CleanupReport> deleteStored(List<ItemId> items) async =>
+      _drop([for (final id in items) ?_file(id)], dryRun: false);
+
+  @override
+  Future<CleanupReport> cleanup({
+    Duration? olderThan,
+    bool exportedOnly = false,
+    bool dryRun = false,
+  }) async {
+    final cutoff = olderThan == null ? null : _clock().subtract(olderThan);
+    return _drop(
+      _items.whereType<FileItem>().where((f) {
+        if (cutoff != null && !(f.storedAt ?? f.timestamp).isBefore(cutoff)) {
+          return false;
+        }
+        return !exportedOnly || f.exportedAt != null;
+      }),
+      dryRun: dryRun,
+    );
+  }
 
   @override
   Future<StorageUsage> storageUsage() async {
-    final cutoff = _clock().subtract(const Duration(days: 30));
-    var total = 0, old = 0, savedBytes = 0, count = 0;
-    for (final f in _doneFiles) {
-      total += f.size;
-      count++;
-      if (f.timestamp.isBefore(cutoff)) old += f.size;
-      if (saved.contains(f.id)) savedBytes += f.size;
+    var received = 0, receivedBytes = 0, sent = 0, sentBytes = 0;
+    var exported = 0, exportedBytes = 0;
+    for (final f in _items.whereType<FileItem>().where(_stored)) {
+      if (f.state == FileState.done) {
+        received++;
+        receivedBytes += f.size;
+      } else {
+        sent++;
+        sentBytes += f.size;
+      }
+      if (f.exportedAt != null) {
+        exported++;
+        exportedBytes += f.size;
+      }
     }
+    final total = receivedBytes + sentBytes;
+    final free = volumeFree, all = volumeTotal;
     return StorageUsage(
       totalBytes: total,
-      fileCount: count,
-      olderThan30DaysBytes: old,
-      savedBytes: savedBytes,
+      receivedFiles: received,
+      receivedBytes: receivedBytes,
+      sentFiles: sent,
+      sentBytes: sentBytes,
+      exportedFiles: exported,
+      exportedBytes: exportedBytes,
+      volumeFree: free,
+      volumeTotal: all,
+      overLimit: total > 5 * 1024 * 1024 * 1024,
+      lowSpace: free != null && all != null && free * 10 < all,
     );
   }
 
-  @override
-  Future<int> purgeFiles({Duration? olderThan, bool onlySaved = false}) async {
-    final cutoff = olderThan == null ? null : _clock().subtract(olderThan);
-    var freed = 0;
-    for (final f in _doneFiles.toList()) {
-      if (cutoff != null && !f.timestamp.isBefore(cutoff)) continue;
-      if (onlySaved && !saved.contains(f.id)) continue;
-      freed += f.size;
-      _dropLocal(f);
-    }
-    if (freed > 0) _events.add(const TimelineChanged());
-    return freed;
-  }
+  /// Raises `storage_warning` as the core does.
+  void simulateStorageWarning({bool overLimit = false, bool lowSpace = true}) =>
+      _events.add(StorageWarning(overLimit: overLimit, lowSpace: lowSpace));
 
   @override
   Future<NodeSettings> settings() async => _settings;
@@ -458,6 +520,8 @@ class FakeBackend implements FerryBeamBackend {
         state: FileState.done,
         received: size,
         localPath: '${_settings.downloadDir}$separator$name',
+        internal: true,
+        storedAt: at ?? _clock(),
       ),
     );
     return id;
@@ -609,6 +673,8 @@ class FakeBackend implements FerryBeamBackend {
           bytesPerSecond: 0,
           clearVia: true,
           localPath: '${_settings.downloadDir}$separator${file.name}',
+          internal: true,
+          storedAt: _clock(),
         ),
       );
       _events.add(const TimelineChanged());
@@ -725,6 +791,8 @@ class FakeBackend implements FerryBeamBackend {
         localPath: state == FileState.done || state == FileState.local
             ? '${_settings.downloadDir}$separator$name'
             : null,
+        internal: state == FileState.done,
+        storedAt: state == FileState.done ? at : null,
       );
       _items.add(item);
       return item;

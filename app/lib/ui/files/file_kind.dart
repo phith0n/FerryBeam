@@ -89,11 +89,14 @@ const _programExtensions = {
 bool isProgramFile(String name) =>
     _programExtensions.contains(_extension(name));
 
-/// The finished file of [item] in FerryBeam's storage, or null if there is
-/// none (not received, or removed from this device).
+/// The finished file of [item] in FerryBeam's own storage, or null if there
+/// is none (not received, removed from this device, or a file an older
+/// version saved to the Downloads folder).
 LocalFile? receivedFile(FileItem item) {
   final path = item.localPath;
-  if (item.state != FileState.done || path == null) return null;
+  if (item.state != FileState.done || !item.internal || path == null) {
+    return null;
+  }
   return LocalFile(
     path: path,
     name: item.name,

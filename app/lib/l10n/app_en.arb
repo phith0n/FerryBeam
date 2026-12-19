@@ -52,12 +52,12 @@
   "startFailedIdentityKeyPhone": "This device’s identity does not match the key saved in this iPhone’s keychain, so FerryBeam cannot open it. This can happen after moving to a new iPhone or restoring one from a backup. You can start over on this iPhone as a new device.",
   "resetData": "Clear this device's data and start over",
   "resetDataTitle": "Clear this device's data?",
-  "resetDataBody": "This removes this device's identity, timeline and settings. You will pair it with your other devices again. Files you already downloaded are not touched.",
+  "resetDataBody": "This removes this device's identity, timeline and settings, and the files FerryBeam has received. You will pair it with your other devices again. Save any files you want to keep first.",
   "resetAsNewDevice": "Clear this Mac’s data and start over as a new device",
   "resetAsNewDevicePhone": "Clear this iPhone’s data and start over as a new device",
   "resetAsNewDeviceTitle": "Start over as a new device?",
-  "resetAsNewDeviceBody": "Everything FerryBeam keeps on this Mac will be cleared: its history and settings. Your other devices will then see this Mac as a new device, and you will need to pair it with them again. We suggest removing this Mac from the device list on one of your other devices first. Files you already downloaded stay where they are.",
-  "resetAsNewDeviceBodyPhone": "Everything FerryBeam keeps on this iPhone will be cleared: its history and settings. Your other devices will then see this iPhone as a new device, and you will need to pair it with them again. We suggest removing this iPhone from the device list on one of your other devices first. Files you already received stay where they are.",
+  "resetAsNewDeviceBody": "Everything FerryBeam keeps on this Mac will be cleared: its history, settings and the files it has received. Save any files you want to keep first. Your other devices will then see this Mac as a new device, and you will need to pair it with them again. We suggest removing this Mac from the device list on one of your other devices first.",
+  "resetAsNewDeviceBodyPhone": "Everything FerryBeam keeps on this iPhone will be cleared: its history, settings and the files it has received. Save any files you want to keep first. Your other devices will then see this iPhone as a new device, and you will need to pair it with them again. We suggest removing this iPhone from the device list on one of your other devices first.",
   "resetAsNewDeviceConfirm": "Clear and start over",
   "clear": "Clear",
   "relayOfficial": "FerryBeam relay",
@@ -222,7 +222,7 @@
   "emptyAloneBody": "FerryBeam moves text and files between your own devices. It needs at least two.",
 
   "deleteTitle": "Delete this entry?",
-  "deleteBody": "It disappears from the timeline on all your devices. Files already saved stay where they are.",
+  "deleteBody": "It disappears from the timeline on all your devices, and FerryBeam's copy of the file is deleted too. Copies you saved somewhere else stay where they are.",
 
   "download": "Download",
   "resume": "Resume",
@@ -338,7 +338,7 @@
   "storageUsed": "FerryBeam is using {size}",
   "@storageUsed": {"placeholders": {"size": {"type": "String"}}},
   "storageUnknown": "Can't tell how much space FerryBeam is using right now.",
-  "storageFileCount": "{count, plural, =1{1 received file} other{{count} received files}}",
+  "storageFileCount": "{count, plural, =1{1 file} other{{count} files}}",
   "@storageFileCount": {"placeholders": {"count": {"type": "int"}}},
   "storageDeviceFree": "{size} free on this device",
   "@storageDeviceFree": {"placeholders": {"size": {"type": "String"}}},
@@ -360,5 +360,6 @@
   "storageReminder": "FerryBeam is using {size}. You can clear older files in Settings.",
   "@storageReminder": {"placeholders": {"size": {"type": "String"}}},
   "storageReminderLowDisk": "This device is running out of space. You can clear files FerryBeam has received in Settings.",
-  "storageReminderAction": "Clear up space"
+  "storageReminderAction": "Clear up space",
+  "showInFolder": "Show in folder"
 }

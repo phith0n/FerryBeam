@@ -8,7 +8,6 @@ import '../backend/backend.dart';
 import '../backend/connection_choice.dart';
 import '../backend/relay_limits.dart';
 import '../backend/relay_choice.dart';
-import '../platform/platform_services.dart' show DiskSpace;
 import 'outbox.dart';
 
 /// Something the shell should tell the user about, once.
@@ -286,6 +285,8 @@ class AppController extends ChangeNotifier {
             if (file != null) _emit(RelayConfirmNotice(file));
           }),
         );
+      case StorageWarning():
+        unawaited(refreshStorage());
       case BackendError(:final code) when code == 'removed_from_circle':
         alert = const RemovedAlert();
         unawaited(_reloadCircle());
@@ -427,10 +428,18 @@ class AppController extends ChangeNotifier {
 
   Future<void> sendText(String text) => backend.sendText(text);
 
-  Future<void> sendFiles(List<String> paths) async {
+  /// [appCopies]: the paths are copies the app made itself (phone pickers,
+  /// the share sheet), which the core moves into its own storage
+  /// (`send_files_moving`). Otherwise the files are referenced where they
+  /// are (computers).
+  Future<void> sendFiles(List<String> paths, {bool appCopies = false}) async {
     _sendsInFlight++;
     try {
-      await backend.sendFiles(paths);
+      if (appCopies) {
+        await backend.sendFilesMoving(paths);
+      } else {
+        await backend.sendFiles(paths);
+      }
     } finally {
       // A failed call sends no final `SendPreparing`; once nothing is in
       // flight, whatever is left is stale.
@@ -610,30 +619,18 @@ class AppController extends ChangeNotifier {
 
   // ------------------------------------------------------------- storage
 
-  /// Free space of the volume holding [NodeConfig.dataDir]; set by the app
-  /// from the platform services. Null in tests that do not care.
-  Future<DiskSpace?> Function(String path)? diskSpaceOf;
-
-  /// Space taken by received files; null until read (or when the backend
-  /// cannot tell).
+  /// Space FerryBeam takes and the device's free space; null until read
+  /// (or when the backend cannot tell).
   StorageUsage? storage;
-
-  /// Free space of the device, when known.
-  DiskSpace? disk;
 
   /// The one-time "FerryBeam is using a lot of space" reminder is showing.
   bool storageReminder = false;
 
-  /// Over this, the user is reminded once that they can clean up.
-  static const storageReminderBytes = 5 * 1024 * 1024 * 1024;
-
-  /// Below this share of free space on the device, likewise.
-  static const lowDiskFraction = 0.10;
-
   DateTime? _storageReadAt;
 
-  /// Re-reads [storage] and [disk], and decides about the reminder. With
-  /// [throttle], does nothing if the last read was less than a minute ago.
+  /// Re-reads [storage] and decides about the reminder. With [throttle],
+  /// does nothing if the last read was less than a minute ago (the core
+  /// walks the data directory for this).
   Future<void> refreshStorage({bool throttle = false}) async {
     final now = DateTime.now();
     if (throttle &&
@@ -647,29 +644,22 @@ class AppController extends ChangeNotifier {
     } catch (_) {
       storage = null;
     }
-    final dir = backend.filesRoot ?? _config?.dataDir;
-    final probe = diskSpaceOf;
-    if (probe != null && dir != null && dir.isNotEmpty) {
-      try {
-        disk = await probe(dir);
-      } catch (_) {
-        disk = null;
-      }
-    }
     _updateReminder();
     _notify();
   }
 
+  /// Over 5 GiB used, or under 10 % of the device free (the core decides).
   bool get _storageCrowded {
-    final used = storage?.totalBytes ?? 0;
-    final lowDisk = (disk?.freeFraction ?? 1) < lowDiskFraction;
-    return used > storageReminderBytes || (lowDisk && used > 0);
+    final usage = storage;
+    return usage != null && (usage.overLimit || usage.lowSpace);
   }
 
   /// Shown once per time the device gets crowded: remembered in
   /// `<data dir>/ui-storage.json`, forgotten when it is no longer crowded
-  /// (so it can come back after a later build-up).
+  /// (so it can come back after a later build-up). The core's own
+  /// `storage_warning` repeats on every start, hence the app's memory.
   void _updateReminder() {
+    if (storage == null) return;
     final crowded = _storageCrowded;
     final shown = _readStorageFlag();
     if (crowded && !shown) {
@@ -716,30 +706,36 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  /// The user saved [item] outside FerryBeam.
-  Future<void> markSaved(ItemId item) async {
+  /// The user saved [item] somewhere outside FerryBeam.
+  Future<void> markExported(ItemId item) async {
     try {
-      await backend.markSaved(item);
+      await backend.markExported([item]);
     } catch (_) {
       // Only affects "clear saved files" later.
     }
     unawaited(refreshStorage());
   }
 
-  /// Deletes this device's copy of a received file; the entry stays.
-  Future<void> removeLocalFile(ItemId item) async {
-    await backend.removeLocalFile(item);
+  /// "Delete from FerryBeam": this device's copy goes, the entry stays.
+  Future<CleanupReport> deleteStored(ItemId item) async {
+    final report = await backend.deleteStored([item]);
     await refreshStorage();
+    return report;
   }
 
-  /// Clears received files; returns the bytes freed.
-  Future<int> purgeFiles({Duration? olderThan, bool onlySaved = false}) async {
-    final freed = await backend.purgeFiles(
+  /// The settings page's clean-ups; [dryRun] only counts.
+  Future<CleanupReport> cleanup({
+    Duration? olderThan,
+    bool exportedOnly = false,
+    bool dryRun = false,
+  }) async {
+    final report = await backend.cleanup(
       olderThan: olderThan,
-      onlySaved: onlySaved,
+      exportedOnly: exportedOnly,
+      dryRun: dryRun,
     );
-    await refreshStorage();
-    return freed;
+    if (!dryRun) await refreshStorage();
+    return report;
   }
 
   /// Files that are moving or waiting, for the foreground-service

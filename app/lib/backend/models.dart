@@ -225,6 +225,9 @@ class FileItem extends TimelineItem {
     this.via,
     this.localPath,
     this.error,
+    this.internal = false,
+    this.storedAt,
+    this.exportedAt,
   });
 
   final String name;
@@ -251,6 +254,18 @@ class FileItem extends TimelineItem {
   final String? localPath;
   final String? error;
 
+  /// [localPath] is inside FerryBeam's own storage (`<data dir>/files`):
+  /// it can be previewed, saved elsewhere and cleaned up. False for a file
+  /// sent from a computer (the user's original) and for files an older
+  /// version saved to the Downloads folder.
+  final bool internal;
+
+  /// When FerryBeam's copy appeared (download finished, or moved in).
+  final DateTime? storedAt;
+
+  /// Last time it was saved somewhere else; null if never.
+  final DateTime? exportedAt;
+
   double get progress => size == 0 ? 1 : (received / size).clamp(0.0, 1.0);
 
   bool get isActive =>
@@ -269,6 +284,9 @@ class FileItem extends TimelineItem {
     bool clearLocalPath = false,
     String? error,
     bool clearError = false,
+    bool? internal,
+    DateTime? storedAt,
+    DateTime? exportedAt,
   }) => FileItem(
     id: id,
     timestamp: timestamp,
@@ -283,28 +301,79 @@ class FileItem extends TimelineItem {
     via: clearVia ? null : (via ?? this.via),
     localPath: clearLocalPath ? null : (localPath ?? this.localPath),
     error: clearError ? null : (error ?? this.error),
+    internal: internal ?? this.internal,
+    storedAt: storedAt ?? this.storedAt,
+    exportedAt: exportedAt ?? this.exportedAt,
   );
 }
 
-/// How much space received files take in FerryBeam's own storage, and how
-/// much each cleanup would give back.
+/// Space FerryBeam takes (`StorageUsage` in docs/core-api.md 16.2).
 @immutable
 class StorageUsage {
   const StorageUsage({
     required this.totalBytes,
-    required this.fileCount,
-    this.olderThan30DaysBytes,
-    this.savedBytes,
+    this.receivedFiles = 0,
+    this.receivedBytes = 0,
+    this.sentFiles = 0,
+    this.sentBytes = 0,
+    this.exportedFiles = 0,
+    this.exportedBytes = 0,
+    this.partialBytes = 0,
+    this.volumeFree,
+    this.volumeTotal,
+    this.overLimit = false,
+    this.lowSpace = false,
   });
 
+  /// Everything FerryBeam keeps: the whole data directory.
   final int totalBytes;
-  final int fileCount;
 
-  /// What "clear files older than 30 days" frees; null if unknown.
-  final int? olderThan30DaysBytes;
+  /// Finished received files kept inside FerryBeam.
+  final int receivedFiles;
+  final int receivedBytes;
 
-  /// What "clear files you have already saved" frees; null if unknown.
-  final int? savedBytes;
+  /// Files a phone handed to FerryBeam to send.
+  final int sentFiles;
+  final int sentBytes;
+
+  /// Of the two above, the ones saved somewhere else at least once.
+  final int exportedFiles;
+  final int exportedBytes;
+
+  /// Downloads in progress.
+  final int partialBytes;
+
+  /// Free and total space of the device's volume, when known.
+  final int? volumeFree;
+  final int? volumeTotal;
+
+  /// Over 5 GiB.
+  final bool overLimit;
+
+  /// Less than 10 % of the volume free.
+  final bool lowSpace;
+
+  int get fileCount => receivedFiles + sentFiles;
+}
+
+/// What a clean-up deleted, or (dry run) would delete.
+@immutable
+class CleanupReport {
+  const CleanupReport({
+    required this.files,
+    required this.bytes,
+    this.busy = 0,
+    this.keptForPeers = 0,
+  });
+
+  final int files;
+  final int bytes;
+
+  /// Skipped because they are being transferred.
+  final int busy;
+
+  /// Sent from here and not yet fetched by every other device: kept.
+  final int keptForPeers;
 }
 
 @immutable
@@ -504,6 +573,15 @@ class RelayConfirmNeeded extends BackendEvent {
 
   final ItemId item;
   final int size;
+}
+
+/// Space got tight: over 5 GiB used, or under 10 % of the device free
+/// (`storage_warning`). Re-read with `storageUsage`.
+class StorageWarning extends BackendEvent {
+  const StorageWarning({required this.overLimit, required this.lowSpace});
+
+  final bool overLimit;
+  final bool lowSpace;
 }
 
 class BackendError extends BackendEvent {

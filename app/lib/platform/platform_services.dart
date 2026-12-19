@@ -95,17 +95,6 @@ class PhoneSave {
   bool get saved => savedTo != null;
 }
 
-/// Free and total bytes of the volume holding a directory.
-@immutable
-class DiskSpace {
-  const DiskSpace({required this.free, required this.total});
-
-  final int free;
-  final int total;
-
-  double get freeFraction => total <= 0 ? 1 : free / total;
-}
-
 /// Everything the UI needs from the host platform that is not the backend.
 ///
 /// The widgets depend on this interface only; tests use
@@ -179,9 +168,6 @@ abstract class PlatformServices {
   /// Starts dragging [file] out of the window; call while the mouse button
   /// is down. Completes with true once a copy was made somewhere.
   Future<bool> dragOut(LocalFile file);
-
-  /// Free and total space of the volume holding [path], or null if unknown.
-  Future<DiskSpace?> diskSpace(String path);
 
   /// Wraps [child] so files dragged onto it are reported. Platforms without
   /// drag-and-drop return [child] unchanged.
@@ -304,7 +290,6 @@ class NoopPlatformServices implements PlatformServices {
   PhoneSave phoneSaveResult = const PhoneSave(SavedTo.files);
   String? saveLocation;
   bool dragOutResult = false;
-  DiskSpace? space;
 
   @override
   Future<void> setFilesRoot(String root) async => filesRoot ??= root;
@@ -339,9 +324,6 @@ class NoopPlatformServices implements PlatformServices {
 
   @override
   Future<bool> dragOut(LocalFile file) async => dragOutResult;
-
-  @override
-  Future<DiskSpace?> diskSpace(String path) async => space;
 
   @override
   Future<bool> autostartEnabled() async => autostart;

@@ -316,7 +316,7 @@ abstract class L10n {
   /// No description provided for @resetDataBody.
   ///
   /// In en, this message translates to:
-  /// **'This removes this device\'s identity, timeline and settings. You will pair it with your other devices again. Files you already downloaded are not touched.'**
+  /// **'This removes this device\'s identity, timeline and settings, and the files FerryBeam has received. You will pair it with your other devices again. Save any files you want to keep first.'**
   String get resetDataBody;
 
   /// No description provided for @resetAsNewDevice.
@@ -340,13 +340,13 @@ abstract class L10n {
   /// No description provided for @resetAsNewDeviceBody.
   ///
   /// In en, this message translates to:
-  /// **'Everything FerryBeam keeps on this Mac will be cleared: its history and settings. Your other devices will then see this Mac as a new device, and you will need to pair it with them again. We suggest removing this Mac from the device list on one of your other devices first. Files you already downloaded stay where they are.'**
+  /// **'Everything FerryBeam keeps on this Mac will be cleared: its history, settings and the files it has received. Save any files you want to keep first. Your other devices will then see this Mac as a new device, and you will need to pair it with them again. We suggest removing this Mac from the device list on one of your other devices first.'**
   String get resetAsNewDeviceBody;
 
   /// No description provided for @resetAsNewDeviceBodyPhone.
   ///
   /// In en, this message translates to:
-  /// **'Everything FerryBeam keeps on this iPhone will be cleared: its history and settings. Your other devices will then see this iPhone as a new device, and you will need to pair it with them again. We suggest removing this iPhone from the device list on one of your other devices first. Files you already received stay where they are.'**
+  /// **'Everything FerryBeam keeps on this iPhone will be cleared: its history, settings and the files it has received. Save any files you want to keep first. Your other devices will then see this iPhone as a new device, and you will need to pair it with them again. We suggest removing this iPhone from the device list on one of your other devices first.'**
   String get resetAsNewDeviceBodyPhone;
 
   /// No description provided for @resetAsNewDeviceConfirm.
@@ -1240,7 +1240,7 @@ abstract class L10n {
   /// No description provided for @deleteBody.
   ///
   /// In en, this message translates to:
-  /// **'It disappears from the timeline on all your devices. Files already saved stay where they are.'**
+  /// **'It disappears from the timeline on all your devices, and FerryBeam\'s copy of the file is deleted too. Copies you saved somewhere else stay where they are.'**
   String get deleteBody;
 
   /// No description provided for @download.
@@ -1798,7 +1798,7 @@ abstract class L10n {
   /// No description provided for @storageFileCount.
   ///
   /// In en, this message translates to:
-  /// **'{count, plural, =1{1 received file} other{{count} received files}}'**
+  /// **'{count, plural, =1{1 file} other{{count} files}}'**
   String storageFileCount(int count);
 
   /// No description provided for @storageDeviceFree.
@@ -1902,6 +1902,12 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'Clear up space'**
   String get storageReminderAction;
+
+  /// No description provided for @showInFolder.
+  ///
+  /// In en, this message translates to:
+  /// **'Show in folder'**
+  String get showInFolder;
 }
 
 class _L10nDelegate extends LocalizationsDelegate<L10n> {

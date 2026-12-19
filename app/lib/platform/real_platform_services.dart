@@ -237,7 +237,8 @@ class RealPlatformServices implements PlatformServices {
   };
 
   static OpenResult _openResult(String? raw) => switch (raw) {
-    'opened' => OpenResult.opened,
+    // A cancelled app picker is not a failure worth a message.
+    'opened' || 'cancelled' => OpenResult.opened,
     'noApp' => OpenResult.noApp,
     _ => OpenResult.failed,
   };
@@ -317,16 +318,6 @@ class RealPlatformServices implements PlatformServices {
     if (!_desktopOs) return false;
     return await _desktop.invokeMethod<bool>('dragOut', _fileArgs(file)) ??
         false;
-  }
-
-  @override
-  Future<DiskSpace?> diskSpace(String path) async {
-    final raw = await _files?.invokeMapMethod<String, Object?>('diskSpace', {
-      'path': path,
-    });
-    final free = raw?['free'], total = raw?['total'];
-    if (free is! int || total is! int || total <= 0) return null;
-    return DiskSpace(free: free, total: total);
   }
 
   @override

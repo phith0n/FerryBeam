@@ -150,7 +150,8 @@ class L10nZh extends L10n {
   String get resetDataTitle => '清除这台设备的数据？';
 
   @override
-  String get resetDataBody => '这会删除这台设备的身份、时间线和设置，之后需要和你的其他设备重新配对。已经下载的文件不受影响。';
+  String get resetDataBody =>
+      '这会删除这台设备的身份、时间线、设置，以及 FerryBeam 里收到的文件，之后需要和你的其他设备重新配对。想留下的文件，请先保存到别处。';
 
   @override
   String get resetAsNewDevice => '清除本机数据，作为新设备重新开始';
@@ -163,11 +164,11 @@ class L10nZh extends L10n {
 
   @override
   String get resetAsNewDeviceBody =>
-      '这台 Mac 上 FerryBeam 保存的记录和设置都会清空。之后你的其他设备会把它当作一台新设备，需要重新配对。建议先在另一台设备的设备列表里移除这台 Mac。已经下载的文件留在原处，不受影响。';
+      '这台 Mac 上 FerryBeam 保存的记录、设置和收到的文件都会清空。想留下的文件，请先保存到别处。之后你的其他设备会把它当作一台新设备，需要重新配对。建议先在另一台设备的设备列表里移除这台 Mac。';
 
   @override
   String get resetAsNewDeviceBodyPhone =>
-      '这台 iPhone 上 FerryBeam 保存的记录和设置都会清空。之后你的其他设备会把它当作一台新设备，需要重新配对。建议先在另一台设备的设备列表里移除这台 iPhone。已经收到的文件留在原处，不受影响。';
+      '这台 iPhone 上 FerryBeam 保存的记录、设置和收到的文件都会清空。想留下的文件，请先保存到别处。之后你的其他设备会把它当作一台新设备，需要重新配对。建议先在另一台设备的设备列表里移除这台 iPhone。';
 
   @override
   String get resetAsNewDeviceConfirm => '清除并重新开始';
@@ -651,7 +652,7 @@ class L10nZh extends L10n {
   String get deleteTitle => '删除这条内容？';
 
   @override
-  String get deleteBody => '它会从所有设备的时间线上消失。已经保存下来的文件不受影响。';
+  String get deleteBody => '它会从所有设备的时间线上消失，FerryBeam 里的这个文件也会一起删除。你另外保存过的不受影响。';
 
   @override
   String get download => '下载';
@@ -966,7 +967,7 @@ class L10nZh extends L10n {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '收到的 $count 个文件',
+      other: '$count 个文件',
     );
     return '$_temp0';
   }
@@ -1032,4 +1033,7 @@ class L10nZh extends L10n {
 
   @override
   String get storageReminderAction => '去清理';
+
+  @override
+  String get showInFolder => '在文件夹中显示';
 }

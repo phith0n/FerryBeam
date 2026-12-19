@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../backend/backend.dart';
 import '../../l10n/gen/l10n.dart';
 import '../../theme/theme.dart';
 import '../format.dart';
@@ -28,21 +29,37 @@ class _StorageSectionState extends State<StorageSection> {
     });
   }
 
+  static const _month = Duration(days: 30);
+
   Future<void> _clear({required bool old}) async {
     final l = L10n.of(context);
     final app = AppScope.read(context);
     final messenger = ScaffoldMessenger.of(context);
-    final usage = app.storage;
-    final frees = old ? usage?.olderThan30DaysBytes : usage?.savedBytes;
-    if (frees == 0) {
-      messenger
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(l.storageNothing)));
+    void say(String text) => messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text)));
+
+    // What it would free, for the question (the core counts; nothing is
+    // deleted yet).
+    final CleanupReport preview;
+    try {
+      preview = await app.cleanup(
+        olderThan: old ? _month : null,
+        exportedOnly: !old,
+        dryRun: true,
+      );
+    } catch (_) {
+      say(l.storageClearFailed);
+      return;
+    }
+    if (!mounted) return;
+    if (preview.files == 0) {
+      say(l.storageNothing);
       return;
     }
     final body = [
       old ? l.storageClearOldBody : l.storageClearSavedBody,
-      if (frees != null) l.storageFrees(formatBytes(frees)),
+      l.storageFrees(formatBytes(preview.bytes)),
     ].join(' ');
     final confirmed = await showDialog<bool>(
       context: context,
@@ -65,25 +82,17 @@ class _StorageSectionState extends State<StorageSection> {
     if (confirmed != true || !mounted) return;
     setState(() => _busy = true);
     try {
-      final freed = await app.purgeFiles(
-        olderThan: old ? const Duration(days: 30) : null,
-        onlySaved: !old,
+      final report = await app.cleanup(
+        olderThan: old ? _month : null,
+        exportedOnly: !old,
       );
-      messenger
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            content: Text(
-              freed > 0
-                  ? l.storageCleared(formatBytes(freed))
-                  : l.storageNothing,
-            ),
-          ),
-        );
+      say(
+        report.bytes > 0
+            ? l.storageCleared(formatBytes(report.bytes))
+            : l.storageNothing,
+      );
     } catch (_) {
-      messenger
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(l.storageClearFailed)));
+      say(l.storageClearFailed);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -96,7 +105,6 @@ class _StorageSectionState extends State<StorageSection> {
     final app = AppScope.of(context);
     final desktop = AppScope.platformOf(context).isDesktop;
     final usage = app.storage;
-    final disk = app.disk;
 
     final String headline;
     if (usage == null) {
@@ -106,7 +114,8 @@ class _StorageSectionState extends State<StorageSection> {
     }
     final details = [
       if (usage != null) l.storageFileCount(usage.fileCount),
-      if (disk != null) l.storageDeviceFree(formatBytes(disk.free)),
+      if (usage?.volumeFree case final free?)
+        l.storageDeviceFree(formatBytes(free)),
     ].join(' · ');
 
     final buttonStyle = OutlinedButton.styleFrom(

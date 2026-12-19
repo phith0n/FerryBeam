@@ -103,7 +103,7 @@ abstract final class FileActions {
           ? l.fileSavedToPhotos
           : l.fileSavedDone;
     }
-    await app.markSaved(item.id);
+    await app.markExported(item.id);
     if (!context.mounted) return;
     await _afterExport(context, item, done);
   }
@@ -116,7 +116,7 @@ abstract final class FileActions {
     if (file == null || !platform.canDragOut) return;
     final copied = await _guard(() => platform.dragOut(file));
     if (copied != true || !context.mounted) return;
-    await AppScope.read(context).markSaved(item.id);
+    await AppScope.read(context).markExported(item.id);
     if (!context.mounted) return;
     await _afterExport(context, item, L10n.of(context).fileSavedDone);
   }
@@ -164,7 +164,7 @@ abstract final class FileActions {
     FileItem item,
   ) async {
     try {
-      await app.removeLocalFile(item.id);
+      await app.deleteStored(item.id);
       _show(messenger, l.fileRemovedLocal);
     } catch (_) {
       _show(messenger, l.fileRemoveFailed);

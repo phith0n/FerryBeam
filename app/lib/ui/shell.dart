@@ -123,7 +123,10 @@ class _AppShellState extends State<AppShell> {
       return;
     }
     try {
-      if (share.paths.isNotEmpty) await controller.sendFiles(share.paths);
+      if (share.paths.isNotEmpty) {
+        // Android copied them into the app's cache (MainActivity.kt).
+        await controller.sendFiles(share.paths, appCopies: true);
+      }
       final text = share.text?.trim();
       if (text != null && text.isNotEmpty) await controller.sendText(text);
     } on BackendException catch (e) {

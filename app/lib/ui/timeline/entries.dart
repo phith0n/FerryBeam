@@ -699,7 +699,17 @@ class _FileStatus extends StatelessWidget {
                 Flexible(child: line(l.fileSaved(size))),
               ],
             ),
-            if (item.localPath != null)
+            // A file an older version saved to the Downloads folder: it is
+            // the user's already, so only point at it (computers).
+            if (!item.internal && item.localPath != null && platform.isDesktop)
+              actions([
+                TextButton(
+                  style: compact(null),
+                  onPressed: () => platform.reveal(item.localPath!),
+                  child: Text(l.showInFolder),
+                ),
+              ])
+            else if (item.internal && item.localPath != null)
               actions([
                 OutlinedButton.icon(
                   style: compact(null),

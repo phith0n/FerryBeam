@@ -78,29 +78,37 @@ abstract interface class FerryBeamBackend {
   /// `node.delete(item)`: tombstone the entry for the whole circle.
   Future<void> delete(ItemId item);
 
-  // Received files live in FerryBeam's own storage ---------------------------
+  // Received files live in FerryBeam's own storage (docs/core-api.md 16) --
 
-  /// Directory holding every finished received file (the native side only
-  /// previews or exports paths below it). Null before [start].
+  /// `<data dir>/files`: every file FerryBeam keeps (received, and on
+  /// phones the ones handed over to send). Previews and exports only ever
+  /// reach files below it. Null before [start].
   String? get filesRoot;
 
-  /// Records that the user saved [item] somewhere outside FerryBeam (photo
-  /// library, Files, Save As, dragged out), so "clear saved files" can
-  /// find it.
-  Future<void> markSaved(ItemId item);
+  /// `node.send_files_moving(paths)`: moves the files into FerryBeam's
+  /// storage, then sends them. Only for copies the app made itself (phone
+  /// pickers, the share sheet); the originals disappear.
+  Future<void> sendFilesMoving(List<String> paths);
 
-  /// Deletes this device's copy of a received file. The entry stays on the
-  /// timeline (on every device) and can be downloaded again while another
-  /// device still has the file.
-  Future<void> removeLocalFile(ItemId item);
+  /// `node.mark_exported(items)`: the app saved these somewhere else
+  /// (photo library, Files, Save As, dragged out).
+  Future<void> markExported(List<ItemId> items);
 
-  /// Space taken by received files.
+  /// `node.delete_stored(items)`: deletes this device's copies; the entries
+  /// stay (received ones go back to [FileState.remote]).
+  Future<CleanupReport> deleteStored(List<ItemId> items);
+
+  /// `node.cleanup(rule, dry_run)`: deletes copies stored more than
+  /// [olderThan] ago and/or ([exportedOnly]) saved elsewhere already.
+  /// With [dryRun] only counts.
+  Future<CleanupReport> cleanup({
+    Duration? olderThan,
+    bool exportedOnly = false,
+    bool dryRun = false,
+  });
+
+  /// `node.storage_usage()`.
   Future<StorageUsage> storageUsage();
-
-  /// Deletes this device's copies of received files: those received more
-  /// than [olderThan] ago, and/or only those already saved elsewhere.
-  /// Returns the bytes freed. Transfers in progress are not touched.
-  Future<int> purgeFiles({Duration? olderThan, bool onlySaved = false});
 
   /// Files at least this large ask before they travel over a relay under
   /// the `default` policy (the core's `Tuning::relay_confirm_threshold`).

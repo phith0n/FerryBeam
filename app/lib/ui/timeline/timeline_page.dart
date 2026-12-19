@@ -456,8 +456,13 @@ class _ComposerState extends State<Composer> {
   Future<void> _attach() async {
     if (_refuseWhileLeaving()) return;
     final app = AppScope.read(context);
-    final paths = await AppScope.platformOf(context).pickFiles();
-    if (paths.isNotEmpty) await app.sendFiles(paths);
+    final platform = AppScope.platformOf(context);
+    final paths = await platform.pickFiles();
+    // Phones hand over copies in the app's own cache (iOS FilePicker.swift,
+    // Android file_selector), which the core moves into its storage.
+    if (paths.isNotEmpty) {
+      await app.sendFiles(paths, appCopies: !platform.isDesktop);
+    }
   }
 
   /// Paste: files copied in the file manager are staged (a paste is not as
@@ -803,8 +808,7 @@ class _StorageBanner extends StatelessWidget {
     final app = AppScope.of(context);
     if (!app.storageReminder) return const SizedBox.shrink();
     final usage = app.storage?.totalBytes ?? 0;
-    final lowDisk =
-        (app.disk?.freeFraction ?? 1) < AppController.lowDiskFraction;
+    final lowDisk = app.storage?.lowSpace ?? false;
     final text = lowDisk
         ? l.storageReminderLowDisk
         : l.storageReminder(formatBytes(usage));

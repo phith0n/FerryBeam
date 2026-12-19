@@ -66,6 +66,7 @@ class RustBackend implements FerryBeamBackend {
   Future<void> start(NodeConfig config) => _starting ??= _start(config);
 
   Future<void> _start(NodeConfig config) async {
+    _dataDir = config.dataDir;
     final FbNode node;
     try {
       node = await FbNode.start(
@@ -199,29 +200,42 @@ class RustBackend implements FerryBeamBackend {
   Future<void> delete(ItemId item) =>
       _call((n) => n.delete(id: itemIdToCore(item)));
 
-  // Internal storage. TODO(core-storage): wire to the bridge once the core's
-  // storage interface lands (docs/core-api.md); until then these report
-  // `unsupported` and the UI hides what needs them.
+  // Internal storage (docs/core-api.md 16). TODO(core-storage): call the
+  // bridge once it exposes these; until then they report `unsupported` and
+  // the UI hides what needs them.
   static const _notYet = BackendException(
     'unsupported',
     'internal storage is not in this core yet',
   );
 
-  @override
-  String? get filesRoot => null;
+  String? _dataDir;
 
   @override
-  Future<void> markSaved(ItemId item) async {}
+  String? get filesRoot {
+    final dir = _dataDir;
+    if (dir == null || dir.isEmpty) return null;
+    final sep = dir.contains('\\') && !dir.contains('/') ? '\\' : '/';
+    return dir.endsWith(sep) ? '${dir}files' : '$dir${sep}files';
+  }
 
   @override
-  Future<void> removeLocalFile(ItemId item) async => throw _notYet;
+  Future<void> sendFilesMoving(List<String> paths) => sendFiles(paths);
+
+  @override
+  Future<void> markExported(List<ItemId> items) async {}
+
+  @override
+  Future<CleanupReport> deleteStored(List<ItemId> items) async => throw _notYet;
+
+  @override
+  Future<CleanupReport> cleanup({
+    Duration? olderThan,
+    bool exportedOnly = false,
+    bool dryRun = false,
+  }) async => throw _notYet;
 
   @override
   Future<StorageUsage> storageUsage() async => throw _notYet;
-
-  @override
-  Future<int> purgeFiles({Duration? olderThan, bool onlySaved = false}) async =>
-      throw _notYet;
 
   @override
   Future<NodeSettings> settings() =>
