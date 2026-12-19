@@ -233,7 +233,12 @@ class FileItem extends TimelineItem {
     this.internal = false,
     this.storedAt,
     this.exportedAt,
+    this.recipients = const [],
   });
+
+  /// Device ids the sender meant the file for: they download it on their
+  /// own, the others when asked. Empty = every device.
+  final List<String> recipients;
 
   /// The name the sending device gave the file. It comes from another
   /// device and is shown, never used as a path: show [displayName]; files on
@@ -316,6 +321,7 @@ class FileItem extends TimelineItem {
     internal: internal ?? this.internal,
     storedAt: storedAt ?? this.storedAt,
     exportedAt: exportedAt ?? this.exportedAt,
+    recipients: recipients,
   );
 }
 

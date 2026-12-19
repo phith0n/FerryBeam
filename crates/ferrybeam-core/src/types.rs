@@ -520,6 +520,9 @@ pub struct FileItem {
     /// on when it completed (`Direct` or `Relay`). Persisted. `None` for
     /// other states and for files this device sent.
     pub done_path: Option<ConnState>,
+    /// Devices the sender meant the file for (they download it on their
+    /// own; the others when asked). Empty = every device.
+    pub recipients: Vec<DeviceId>,
 }
 
 /// Content of a timeline item.

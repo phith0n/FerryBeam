@@ -166,6 +166,25 @@ class AppController extends ChangeNotifier {
 
   List<Member> get others => circle?.others ?? const [];
 
+  /// Devices (ids) files sent from the timeline go to; empty = every
+  /// device. Kept while the app runs.
+  List<String> get sendTo => _sendTo;
+  List<String> _sendTo = const [];
+  set sendTo(List<String> devices) {
+    final ids = devices.toSet();
+    // Every other device chosen is the same as "all": stay on the default.
+    final all = others.every((m) => ids.contains(m.device.id));
+    _sendTo = all ? const [] : List.unmodifiable(ids);
+    _notify();
+  }
+
+  /// [sendTo] without devices that have left meanwhile; if none of the
+  /// chosen ones is left, every device.
+  List<String> get sendToNow => [
+    for (final id in _sendTo)
+      if (others.any((m) => m.device.id == id)) id,
+  ];
+
   DeviceInfo? deviceOf(String id) => circle?.member(id)?.device;
 
   bool isSelf(String deviceId) => self?.id == deviceId;
@@ -465,13 +484,21 @@ class AppController extends ChangeNotifier {
   /// the share sheet), which the core moves into its own storage
   /// (`send_files_moving`). Otherwise the files are referenced where they
   /// are (computers).
-  Future<void> sendFiles(List<String> paths, {bool appCopies = false}) async {
+  ///
+  /// [toChosen]: the files go to the devices picked with [sendTo] (the
+  /// timeline's "Files go to"); otherwise to every device (the share sheet).
+  Future<void> sendFiles(
+    List<String> paths, {
+    bool appCopies = false,
+    bool toChosen = false,
+  }) async {
+    final recipients = toChosen ? sendToNow : const <String>[];
     _sendsInFlight++;
     try {
       if (appCopies) {
-        await backend.sendFilesMoving(paths);
+        await backend.sendFilesMoving(paths, recipients: recipients);
       } else {
-        await backend.sendFiles(paths);
+        await backend.sendFiles(paths, recipients: recipients);
       }
     } finally {
       // A failed call sends no final `SendPreparing`; once nothing is in

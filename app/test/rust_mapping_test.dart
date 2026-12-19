@@ -20,6 +20,7 @@ FbFile _file({
   bool internal = false,
   int? storedAtMs,
   int? exportedAtMs,
+  List<String> recipients = const [],
 }) => FbFile(
   name: 'a.bin',
   size: 1024,
@@ -36,6 +37,7 @@ FbFile _file({
   internal: internal,
   storedAtMs: storedAtMs,
   exportedAtMs: exportedAtMs,
+  recipients: recipients,
 );
 
 FbItem _fileItem(FbFile file) => FbItem(

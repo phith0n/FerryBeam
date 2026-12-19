@@ -177,11 +177,13 @@ abstract class RustLibApi extends BaseApi {
   Future<List<FbItemId>> crateApiNodeFbNodeSendFiles({
     required FbNode that,
     required List<String> paths,
+    required List<String> recipients,
   });
 
   Future<List<FbItemId>> crateApiNodeFbNodeSendFilesMoving({
     required FbNode that,
     required List<String> paths,
+    required List<String> recipients,
   });
 
   Future<FbItemId> crateApiNodeFbNodeSendText({
@@ -1039,6 +1041,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Future<List<FbItemId>> crateApiNodeFbNodeSendFiles({
     required FbNode that,
     required List<String> paths,
+    required List<String> recipients,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -1049,6 +1052,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             serializer,
           );
           sse_encode_list_String(paths, serializer);
+          sse_encode_list_String(recipients, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -1061,7 +1065,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_fb_error,
         ),
         constMeta: kCrateApiNodeFbNodeSendFilesConstMeta,
-        argValues: [that, paths],
+        argValues: [that, paths, recipients],
         apiImpl: this,
       ),
     );
@@ -1070,13 +1074,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiNodeFbNodeSendFilesConstMeta =>
       const TaskConstMeta(
         debugName: "FbNode_send_files",
-        argNames: ["that", "paths"],
+        argNames: ["that", "paths", "recipients"],
       );
 
   @override
   Future<List<FbItemId>> crateApiNodeFbNodeSendFilesMoving({
     required FbNode that,
     required List<String> paths,
+    required List<String> recipients,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -1087,6 +1092,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             serializer,
           );
           sse_encode_list_String(paths, serializer);
+          sse_encode_list_String(recipients, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -1099,7 +1105,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_fb_error,
         ),
         constMeta: kCrateApiNodeFbNodeSendFilesMovingConstMeta,
-        argValues: [that, paths],
+        argValues: [that, paths, recipients],
         apiImpl: this,
       ),
     );
@@ -1108,7 +1114,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiNodeFbNodeSendFilesMovingConstMeta =>
       const TaskConstMeta(
         debugName: "FbNode_send_files_moving",
-        argNames: ["that", "paths"],
+        argNames: ["that", "paths", "recipients"],
       );
 
   @override
@@ -1788,8 +1794,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   FbFile dco_decode_fb_file(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 15)
-      throw Exception('unexpected arr length: expect 15 but see ${arr.length}');
+    if (arr.length != 16)
+      throw Exception('unexpected arr length: expect 16 but see ${arr.length}');
     return FbFile(
       name: dco_decode_String(arr[0]),
       size: dco_decode_i_64(arr[1]),
@@ -1806,6 +1812,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       errorCode: dco_decode_opt_String(arr[12]),
       path: dco_decode_String(arr[13]),
       donePath: dco_decode_opt_String(arr[14]),
+      recipients: dco_decode_list_String(arr[15]),
     );
   }
 
@@ -2350,6 +2357,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_errorCode = sse_decode_opt_String(deserializer);
     var var_path = sse_decode_String(deserializer);
     var var_donePath = sse_decode_opt_String(deserializer);
+    var var_recipients = sse_decode_list_String(deserializer);
     return FbFile(
       name: var_name,
       size: var_size,
@@ -2366,6 +2374,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       errorCode: var_errorCode,
       path: var_path,
       donePath: var_donePath,
+      recipients: var_recipients,
     );
   }
 
@@ -3000,6 +3009,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.errorCode, serializer);
     sse_encode_String(self.path, serializer);
     sse_encode_opt_String(self.donePath, serializer);
+    sse_encode_list_String(self.recipients, serializer);
   }
 
   @protected
@@ -3408,19 +3418,28 @@ class FbNodeImpl extends RustOpaque implements FbNode {
     accept: accept,
   );
 
-  Future<List<FbItemId>> sendFiles({required List<String> paths}) => RustLib
-      .instance
-      .api
-      .crateApiNodeFbNodeSendFiles(that: this, paths: paths);
+  /// `recipients`: device ids that download the files on their own (the
+  /// others list them); empty = every device.
+  Future<List<FbItemId>> sendFiles({
+    required List<String> paths,
+    required List<String> recipients,
+  }) => RustLib.instance.api.crateApiNodeFbNodeSendFiles(
+    that: this,
+    paths: paths,
+    recipients: recipients,
+  );
 
   /// Phones: moves the files (the app's temporary copies of what the user
   /// picked) into FerryBeam and sends them from there. The originals are
   /// gone afterwards. Desktop: use `send_files`.
-  Future<List<FbItemId>> sendFilesMoving({required List<String> paths}) =>
-      RustLib.instance.api.crateApiNodeFbNodeSendFilesMoving(
-        that: this,
-        paths: paths,
-      );
+  Future<List<FbItemId>> sendFilesMoving({
+    required List<String> paths,
+    required List<String> recipients,
+  }) => RustLib.instance.api.crateApiNodeFbNodeSendFilesMoving(
+    that: this,
+    paths: paths,
+    recipients: recipients,
+  );
 
   Future<FbItemId> sendText({required String text}) =>
       RustLib.instance.api.crateApiNodeFbNodeSendText(that: this, text: text);

@@ -20,6 +20,7 @@ import '../widgets/platform_icon.dart';
 import '../widgets/route_glyph.dart';
 import 'entry_actions.dart';
 import 'full_text_page.dart';
+import 'send_to.dart';
 
 /// Pictures shown on their own (no file card) are at most this large, so
 /// a tall photo does not fill the screen.
@@ -487,6 +488,7 @@ class FileEntryCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 3),
                 _FileStatus(item: item),
+                _MeantFor(item: item),
                 _SendProgress(item: item),
               ],
             ),
@@ -1082,6 +1084,45 @@ class _FileStatus extends StatelessWidget {
           ],
         );
     }
+  }
+}
+
+/// A file sent to some devices only: who it was for. Shown on the sender
+/// and on the devices it was not meant for (which download it by hand).
+class _MeantFor extends StatelessWidget {
+  const _MeantFor({required this.item});
+
+  final FileItem item;
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    if (item.recipients.isEmpty) return const SizedBox.shrink();
+    final mine = app.isSelf(item.id.author);
+    if (!mine && item.recipients.any(app.isSelf)) {
+      return const SizedBox.shrink();
+    }
+    final c = context.fb;
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 1),
+            child: Icon(Icons.devices_rounded, size: 14, color: c.inkFaint),
+          ),
+          const SizedBox(width: 4),
+          Expanded(
+            child: Text(
+              fileMeantFor(L10n.of(context), app, item),
+              key: ValueKey('meant-for-${item.id.author}-${item.id.seq}'),
+              style: context.text.bodySmall!.copyWith(color: c.inkSoft),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }
 

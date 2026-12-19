@@ -99,12 +99,20 @@ abstract class FbNode implements RustOpaqueInterface {
     required bool accept,
   });
 
-  Future<List<FbItemId>> sendFiles({required List<String> paths});
+  /// `recipients`: device ids that download the files on their own (the
+  /// others list them); empty = every device.
+  Future<List<FbItemId>> sendFiles({
+    required List<String> paths,
+    required List<String> recipients,
+  });
 
   /// Phones: moves the files (the app's temporary copies of what the user
   /// picked) into FerryBeam and sends them from there. The originals are
   /// gone afterwards. Desktop: use `send_files`.
-  Future<List<FbItemId>> sendFilesMoving({required List<String> paths});
+  Future<List<FbItemId>> sendFilesMoving({
+    required List<String> paths,
+    required List<String> recipients,
+  });
 
   Future<FbItemId> sendText({required String text});
 
@@ -420,6 +428,10 @@ class FbFile {
   /// (`direct` / `relay`), persisted by the core. `None` otherwise.
   final String? donePath;
 
+  /// Device ids the sender meant the file for (they download it on their
+  /// own; the others when asked). Empty = every device.
+  final List<String> recipients;
+
   const FbFile({
     required this.name,
     required this.size,
@@ -436,6 +448,7 @@ class FbFile {
     this.errorCode,
     required this.path,
     this.donePath,
+    required this.recipients,
   });
 
   @override
@@ -454,7 +467,8 @@ class FbFile {
       error.hashCode ^
       errorCode.hashCode ^
       path.hashCode ^
-      donePath.hashCode;
+      donePath.hashCode ^
+      recipients.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -475,7 +489,8 @@ class FbFile {
           error == other.error &&
           errorCode == other.errorCode &&
           path == other.path &&
-          donePath == other.donePath;
+          donePath == other.donePath &&
+          recipients == other.recipients;
 }
 
 /// A timeline entry; exactly one of `text` and `file` is set.

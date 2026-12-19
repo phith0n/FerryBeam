@@ -40,6 +40,8 @@ pub const MAX_BATCH_ID_BYTES: usize = 32;
 pub const MAX_REMOVED_TAGS: usize = 1;
 /// Most tags one operation may announce as removed (see [`Op::learned`]).
 pub const MAX_LEARNED: usize = 128;
+/// Most devices one file entry may name as its recipients.
+pub const MAX_RECIPIENTS: usize = 64;
 
 /// Kind of an operation, as stored in the database.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,6 +86,10 @@ pub enum OpBody {
         /// BLAKE3 hash of the file content. Signed with the entry, so the
         /// content can be checked whoever serves it.
         blake3: [u8; 32],
+        /// Devices the sender meant the file for: only they download it
+        /// automatically. Empty = every device. A hint, not access
+        /// control: every member sees the entry and may download it.
+        recipients: Vec<DeviceId>,
     },
     /// Deletes a timeline item.
     Delete {
@@ -166,6 +172,7 @@ impl OpBody {
                 batch_id,
                 rel_path,
                 blake3,
+                recipients,
             } => Body::File(proto::FileBody {
                 name: name.clone(),
                 size: *size,
@@ -173,6 +180,7 @@ impl OpBody {
                 batch_id: batch_id.clone().unwrap_or_default(),
                 rel_path: rel_path.clone().unwrap_or_default(),
                 blake3: blake3.to_vec(),
+                recipients: recipients.iter().map(|d| d.as_bytes().to_vec()).collect(),
             }),
             OpBody::Delete { target } => Body::Delete(proto::DeleteBody {
                 target_author: target.author.as_bytes().to_vec(),
@@ -237,9 +245,15 @@ impl OpBody {
                         || f.mime.len() > MAX_MIME_BYTES
                         || f.batch_id.len() > MAX_BATCH_ID_BYTES
                         || f.rel_path.len() > MAX_REL_PATH_BYTES
+                        || f.recipients.len() > MAX_RECIPIENTS
                     {
                         return None;
                     }
+                    let recipients = f
+                        .recipients
+                        .iter()
+                        .map(|d| DeviceId::from_slice(d).ok())
+                        .collect::<Option<Vec<_>>>()?;
                     OpBody::File {
                         name: f.name,
                         size: f.size,
@@ -249,6 +263,7 @@ impl OpBody {
                         // An entry without a content hash cannot be verified
                         // and is not shown.
                         blake3: tag_from(&f.blake3)?,
+                        recipients,
                     }
                 }
                 Body::Delete(d) => OpBody::Delete {
@@ -319,8 +334,12 @@ impl OpBody {
                 mime,
                 rel_path,
                 batch_id,
+                recipients,
                 ..
             } => {
+                if recipients.len() > MAX_RECIPIENTS {
+                    return Err(Error::TooLarge("too many recipients".into()));
+                }
                 if name.is_empty() {
                     return Err(Error::InvalidArgument("file name is empty".into()));
                 }
@@ -415,6 +434,19 @@ pub fn op_hash(payload: &[u8]) -> Tag {
     h.update(HASH_DOMAIN);
     h.update(payload);
     *h.finalize().as_bytes()
+}
+
+/// Recipients of a stored file operation (`ops.payload`); empty for every
+/// device, and for anything that is not a file entry.
+pub fn file_recipients(payload: &[u8]) -> Vec<DeviceId> {
+    proto::OpPayload::decode(payload)
+        .ok()
+        .map(|p| OpBody::from_proto(p.body))
+        .and_then(|body| match body {
+            OpBody::File { recipients, .. } => Some(recipients),
+            _ => None,
+        })
+        .unwrap_or_default()
 }
 
 impl Op {
@@ -770,6 +802,7 @@ mod tests {
                     batch_id: vec![],
                     rel_path: String::new(),
                     blake3: hash,
+                    recipients: vec![],
                 })),
             }
             .encode_to_vec();
@@ -789,6 +822,43 @@ mod tests {
     }
 
     #[test]
+    fn file_recipients_are_checked_and_read_back() {
+        let sk = SecretKey::generate();
+        let file = |recipients: Vec<Vec<u8>>| {
+            let payload = proto::OpPayload {
+                learned: Vec::new(),
+                author: sk.public().as_bytes().to_vec(),
+                seq: 1,
+                timestamp: 1,
+                prev: [0u8; 32].to_vec(),
+                body: Some(Body::File(proto::FileBody {
+                    name: "a.bin".into(),
+                    size: 1,
+                    mime: String::new(),
+                    batch_id: vec![],
+                    rel_path: String::new(),
+                    blake3: vec![1; 32],
+                    recipients,
+                })),
+            }
+            .encode_to_vec();
+            let signature = sk.sign(&signing_input(&payload)).to_bytes().to_vec();
+            Op::verify(&proto::SignedOp { payload, signature }).unwrap()
+        };
+        let mac = DeviceId::from(SecretKey::generate().public());
+        let op = file(vec![mac.as_bytes().to_vec()]);
+        assert!(matches!(&op.body, OpBody::File { recipients, .. } if recipients == &vec![mac]));
+        assert_eq!(file_recipients(&op.payload), vec![mac]);
+        // Not a device id, or too many: the entry has no effect.
+        assert_eq!(file(vec![vec![1; 5]]).body, OpBody::Unknown);
+        assert_eq!(
+            file(vec![mac.as_bytes().to_vec(); MAX_RECIPIENTS + 1]).body,
+            OpBody::Unknown
+        );
+        assert!(file_recipients(&file(vec![]).payload).is_empty());
+    }
+
+    #[test]
     fn all_bodies_roundtrip() {
         let sk = SecretKey::generate();
         let other = DeviceId::from(SecretKey::generate().public());
@@ -801,6 +871,7 @@ mod tests {
                 batch_id: Some(vec![1, 2, 3]),
                 rel_path: Some("d/a.txt".into()),
                 blake3: [5; 32],
+                recipients: vec![other],
             },
             OpBody::Delete {
                 target: ItemId::new(other, 4),

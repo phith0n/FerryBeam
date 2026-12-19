@@ -73,6 +73,12 @@ pub struct FileBody {
     /// BLAKE3 hash of the file content (32 bytes).
     #[prost(bytes = "vec", tag = "6")]
     pub blake3: Vec<u8>,
+    /// Devices (32-byte ids) the sender meant the file for: they download
+    /// it on their own; the others list it and download it when asked.
+    /// Empty = every device. Not access control: every member can see and
+    /// download the entry.
+    #[prost(bytes = "vec", repeated, tag = "7")]
+    pub recipients: Vec<Vec<u8>>,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]

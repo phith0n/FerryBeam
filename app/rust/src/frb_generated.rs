@@ -1253,6 +1253,7 @@ fn wire__crate__api__node__FbNode_send_files_impl(
                 flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FbNode>,
             >>::sse_decode(&mut deserializer);
             let api_paths = <Vec<String>>::sse_decode(&mut deserializer);
+            let api_recipients = <Vec<String>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, crate::api::node::FbError>(
@@ -1274,9 +1275,12 @@ fn wire__crate__api__node__FbNode_send_files_impl(
                             }
                         }
                         let api_that_guard = api_that_guard.unwrap();
-                        let output_ok =
-                            crate::api::node::FbNode::send_files(&*api_that_guard, api_paths)
-                                .await?;
+                        let output_ok = crate::api::node::FbNode::send_files(
+                            &*api_that_guard,
+                            api_paths,
+                            api_recipients,
+                        )
+                        .await?;
                         std::result::Result::Ok(output_ok)
                     })()
                     .await,
@@ -1311,6 +1315,7 @@ fn wire__crate__api__node__FbNode_send_files_moving_impl(
                 flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FbNode>,
             >>::sse_decode(&mut deserializer);
             let api_paths = <Vec<String>>::sse_decode(&mut deserializer);
+            let api_recipients = <Vec<String>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, crate::api::node::FbError>(
@@ -1335,6 +1340,7 @@ fn wire__crate__api__node__FbNode_send_files_moving_impl(
                         let output_ok = crate::api::node::FbNode::send_files_moving(
                             &*api_that_guard,
                             api_paths,
+                            api_recipients,
                         )
                         .await?;
                         std::result::Result::Ok(output_ok)
@@ -2223,6 +2229,7 @@ impl SseDecode for crate::api::node::FbFile {
         let mut var_errorCode = <Option<String>>::sse_decode(deserializer);
         let mut var_path = <String>::sse_decode(deserializer);
         let mut var_donePath = <Option<String>>::sse_decode(deserializer);
+        let mut var_recipients = <Vec<String>>::sse_decode(deserializer);
         return crate::api::node::FbFile {
             name: var_name,
             size: var_size,
@@ -2239,6 +2246,7 @@ impl SseDecode for crate::api::node::FbFile {
             error_code: var_errorCode,
             path: var_path,
             done_path: var_donePath,
+            recipients: var_recipients,
         };
     }
 }
@@ -2924,6 +2932,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::node::FbFile {
             self.error_code.into_into_dart().into_dart(),
             self.path.into_into_dart().into_dart(),
             self.done_path.into_into_dart().into_dart(),
+            self.recipients.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -3317,6 +3326,7 @@ impl SseEncode for crate::api::node::FbFile {
         <Option<String>>::sse_encode(self.error_code, serializer);
         <String>::sse_encode(self.path, serializer);
         <Option<String>>::sse_encode(self.done_path, serializer);
+        <Vec<String>>::sse_encode(self.recipients, serializer);
     }
 }
 

@@ -1077,12 +1077,25 @@ impl Node {
     /// not copied: they are read from their current location when another
     /// device downloads them (desktop). Paths inside the data directory are
     /// refused, except files FerryBeam keeps (forwarding a received file).
-    pub async fn send_files(&self, mut paths: Vec<PathBuf>) -> Result<Vec<ItemId>> {
+    pub async fn send_files(&self, paths: Vec<PathBuf>) -> Result<Vec<ItemId>> {
+        self.send_files_to(paths, Vec::new()).await
+    }
+
+    /// `send_files` for some devices only: `recipients` download the files
+    /// on their own; the other members list them and download them when
+    /// asked. Empty = every device. Each recipient must be another active
+    /// member (`InvalidArgument` otherwise).
+    pub async fn send_files_to(
+        &self,
+        mut paths: Vec<PathBuf>,
+        recipients: Vec<DeviceId>,
+    ) -> Result<Vec<ItemId>> {
         if paths.is_empty() {
             return Err(Error::InvalidArgument("no files given".into()));
         }
+        let recipients = self.check_recipients(recipients)?;
         crate::storage::check_send_paths(&self.inner, &mut paths)?;
-        self.send_paths(paths).await
+        self.send_paths(paths, recipients).await
     }
 
     /// Moves the files (or folders) into FerryBeam (`<data_dir>/files/sent/`)
@@ -1092,6 +1105,16 @@ impl Node {
     /// directory. Errors: those of `send_files`, and `InvalidArgument` for
     /// paths inside the data directory.
     pub async fn send_files_moving(&self, paths: Vec<PathBuf>) -> Result<Vec<ItemId>> {
+        self.send_files_moving_to(paths, Vec::new()).await
+    }
+
+    /// `send_files_moving` for some devices only (see `send_files_to`).
+    pub async fn send_files_moving_to(
+        &self,
+        paths: Vec<PathBuf>,
+        recipients: Vec<DeviceId>,
+    ) -> Result<Vec<ItemId>> {
+        let recipients = self.check_recipients(recipients)?;
         let inner = self.inner.clone();
         let dir = crate::storage::new_sent_dir(&inner);
         // Held until the entries are written (or the send failed).
@@ -1102,10 +1125,37 @@ impl Node {
             .spawn_blocking(move || crate::storage::move_in(&inner, &paths, &dir))
             .await
             .map_err(|e| Error::Io(format!("moving files failed: {e}")))??;
-        self.send_paths(moved).await
+        self.send_paths(moved, recipients).await
     }
 
-    async fn send_paths(&self, paths: Vec<PathBuf>) -> Result<Vec<ItemId>> {
+    /// Recipients as written into file entries: no duplicates, each one
+    /// another active member.
+    fn check_recipients(&self, mut recipients: Vec<DeviceId>) -> Result<Vec<DeviceId>> {
+        recipients.sort();
+        recipients.dedup();
+        if recipients.len() > crate::op::MAX_RECIPIENTS {
+            return Err(Error::InvalidArgument("too many recipients".into()));
+        }
+        if recipients.is_empty() {
+            return Ok(recipients);
+        }
+        let members = self.inner.store.active_members()?;
+        for device in &recipients {
+            if *device == self.inner.me || !members.iter().any(|m| m.device == *device) {
+                return Err(Error::InvalidArgument(format!(
+                    "{} is not another device of this circle",
+                    device.short()
+                )));
+            }
+        }
+        Ok(recipients)
+    }
+
+    async fn send_paths(
+        &self,
+        paths: Vec<PathBuf>,
+        recipients: Vec<DeviceId>,
+    ) -> Result<Vec<ItemId>> {
         let inner = self.inner.clone();
         // Every file is hashed before its entry is written: the hash is
         // part of the signed entry, so receivers can verify the content
@@ -1136,6 +1186,12 @@ impl Node {
             })
             .await
             .map_err(|e| Error::Io(format!("file scan failed: {e}")))??;
+        let mut bodies = bodies;
+        for (body, _) in &mut bodies {
+            if let OpBody::File { recipients: r, .. } = body {
+                r.clone_from(&recipients);
+            }
+        }
         if bodies.is_empty() {
             return Err(Error::InvalidArgument(
                 "nothing to send (empty folder)".into(),

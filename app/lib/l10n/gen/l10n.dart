@@ -2058,6 +2058,42 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **', '**
   String get listSeparator;
+
+  /// No description provided for @done.
+  ///
+  /// In en, this message translates to:
+  /// **'Done'**
+  String get done;
+
+  /// No description provided for @sendToLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Files go to: {target}'**
+  String sendToLabel(String target);
+
+  /// No description provided for @sendToAll.
+  ///
+  /// In en, this message translates to:
+  /// **'All devices'**
+  String get sendToAll;
+
+  /// No description provided for @sendToTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Send files to'**
+  String get sendToTitle;
+
+  /// No description provided for @sendToHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Text always goes to every device. Devices not ticked still list the files and can download them when needed.'**
+  String get sendToHint;
+
+  /// No description provided for @fileMeantFor.
+  ///
+  /// In en, this message translates to:
+  /// **'Sent to {devices}'**
+  String fileMeantFor(String devices);
 }
 
 class _L10nDelegate extends LocalizationsDelegate<L10n> {

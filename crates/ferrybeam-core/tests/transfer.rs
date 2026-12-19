@@ -714,3 +714,47 @@ async fn received_files_carry_the_mark_of_the_web_on_windows() {
         .remove(0);
     assert_eq!(zone(&own), None);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn files_sent_to_one_device_download_only_there() {
+    let relay = relay().await;
+    let a = Peer::start("alpha", Opts::relay(&relay)).await;
+    let b = Peer::start("beta", Opts::relay(&relay)).await;
+    let c = Peer::start("gamma", Opts::relay(&relay)).await;
+    pair(&a, &b).await;
+    pair(&a, &c).await;
+    synced(&[&a, &b, &c]).await;
+
+    let src = a.outside().join("movie.bin");
+    make_file(&src, 200 * KB, 7);
+    // Recipients are other members of the circle.
+    assert!(matches!(
+        a.send_files_to(vec![src.clone()], vec![a.id()]).await,
+        Err(Error::InvalidArgument(_))
+    ));
+
+    let ids = a.send_files_to(vec![src], vec![b.id()]).await.unwrap();
+    assert_eq!(a.file(ids[0]).recipients, vec![b.id()]);
+    b.wait_file(ids[0], FileState::Done).await;
+    synced(&[&a, &b, &c]).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let on_c = c.file(ids[0]);
+    assert_eq!(
+        on_c.state,
+        FileState::Remote,
+        "not meant for gamma: listed, not downloaded"
+    );
+    assert_eq!(on_c.recipients, vec![b.id()]);
+
+    // Gamma can still fetch it when asked.
+    c.download(ids[0]).unwrap();
+    c.wait_file(ids[0], FileState::Done).await;
+
+    // Without recipients every device downloads on its own.
+    let all = a.outside().join("all.bin");
+    make_file(&all, 50 * KB, 8);
+    let ids = a.send_files(vec![all]).await.unwrap();
+    assert!(a.file(ids[0]).recipients.is_empty());
+    b.wait_file(ids[0], FileState::Done).await;
+    c.wait_file(ids[0], FileState::Done).await;
+}

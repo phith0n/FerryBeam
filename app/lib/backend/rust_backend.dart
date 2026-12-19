@@ -173,8 +173,10 @@ class RustBackend implements FerryBeamBackend {
   Future<void> sendText(String text) => _call((n) => n.sendText(text: text));
 
   @override
-  Future<void> sendFiles(List<String> paths) =>
-      _call((n) => n.sendFiles(paths: paths));
+  Future<void> sendFiles(
+    List<String> paths, {
+    List<String> recipients = const [],
+  }) => _call((n) => n.sendFiles(paths: paths, recipients: recipients));
 
   @override
   Future<List<TimelineItem>> timeline({ItemId? before, int limit = 50}) =>
@@ -223,8 +225,10 @@ class RustBackend implements FerryBeamBackend {
   }
 
   @override
-  Future<void> sendFilesMoving(List<String> paths) =>
-      _call((n) => n.sendFilesMoving(paths: paths));
+  Future<void> sendFilesMoving(
+    List<String> paths, {
+    List<String> recipients = const [],
+  }) => _call((n) => n.sendFilesMoving(paths: paths, recipients: recipients));
 
   @override
   Future<void> markExported(List<ItemId> items) => _call(

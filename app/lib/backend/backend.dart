@@ -59,8 +59,13 @@ abstract interface class FerryBeamBackend {
   /// `node.send_text(text)`.
   Future<void> sendText(String text);
 
-  /// `node.send_files(paths)`: the files are referenced, not copied.
-  Future<void> sendFiles(List<String> paths);
+  /// `node.send_files(paths, recipients)`: the files are referenced, not
+  /// copied. [recipients] (device ids) download them on their own, the
+  /// others list them; empty = every device.
+  Future<void> sendFiles(
+    List<String> paths, {
+    List<String> recipients = const [],
+  });
 
   /// `node.timeline(before, limit)`: newest first, strictly older than
   /// [before] when given.
@@ -92,7 +97,10 @@ abstract interface class FerryBeamBackend {
   /// `node.send_files_moving(paths)`: moves the files into FerryBeam's
   /// storage, then sends them. Only for copies the app made itself (phone
   /// pickers, the share sheet); the originals disappear.
-  Future<void> sendFilesMoving(List<String> paths);
+  Future<void> sendFilesMoving(
+    List<String> paths, {
+    List<String> recipients = const [],
+  });
 
   /// `node.mark_exported(items)`: the app saved these somewhere else
   /// (photo library, Files, Save As, dragged out).

@@ -154,6 +154,9 @@ pub struct FbFile {
     /// Downloads finished on this device: the path the bytes came over
     /// (`direct` / `relay`), persisted by the core. `None` otherwise.
     pub done_path: Option<String>,
+    /// Device ids the sender meant the file for (they download it on their
+    /// own; the others when asked). Empty = every device.
+    pub recipients: Vec<String>,
 }
 
 /// A file this device is serving to another device (`Node::uploads`).
@@ -391,6 +394,7 @@ fn item(i: core::TimelineItem) -> FbItem {
                 error_code: f.error_code.map(|c| c.as_str().to_string()),
                 path: f.path.as_str().to_string(),
                 done_path: f.done_path.map(|p| p.as_str().to_string()),
+                recipients: f.recipients.iter().map(|d| d.to_hex()).collect(),
             }),
         ),
     };
@@ -672,11 +676,21 @@ impl FbNode {
         Ok(item_id(self.node.send_text(&text)?))
     }
 
-    pub async fn send_files(&self, paths: Vec<String>) -> Result<Vec<FbItemId>, FbError> {
+    /// `recipients`: device ids that download the files on their own (the
+    /// others list them); empty = every device.
+    pub async fn send_files(
+        &self,
+        paths: Vec<String>,
+        recipients: Vec<String>,
+    ) -> Result<Vec<FbItemId>, FbError> {
         let node = self.node.clone();
         on_rt(async move {
+            let recipients = recipients
+                .iter()
+                .map(|d| d.parse())
+                .collect::<Result<Vec<_>, _>>()?;
             let ids = node
-                .send_files(paths.into_iter().map(PathBuf::from).collect())
+                .send_files_to(paths.into_iter().map(PathBuf::from).collect(), recipients)
                 .await?;
             Ok(ids.into_iter().map(item_id).collect())
         })
@@ -686,11 +700,19 @@ impl FbNode {
     /// Phones: moves the files (the app's temporary copies of what the user
     /// picked) into FerryBeam and sends them from there. The originals are
     /// gone afterwards. Desktop: use `send_files`.
-    pub async fn send_files_moving(&self, paths: Vec<String>) -> Result<Vec<FbItemId>, FbError> {
+    pub async fn send_files_moving(
+        &self,
+        paths: Vec<String>,
+        recipients: Vec<String>,
+    ) -> Result<Vec<FbItemId>, FbError> {
         let node = self.node.clone();
         on_rt(async move {
+            let recipients = recipients
+                .iter()
+                .map(|d| d.parse())
+                .collect::<Result<Vec<_>, _>>()?;
             let ids = node
-                .send_files_moving(paths.into_iter().map(PathBuf::from).collect())
+                .send_files_moving_to(paths.into_iter().map(PathBuf::from).collect(), recipients)
                 .await?;
             Ok(ids.into_iter().map(item_id).collect())
         })

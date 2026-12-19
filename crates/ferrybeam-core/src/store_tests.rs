@@ -1791,6 +1791,7 @@ fn file_items_track_local_state_and_carry_the_content_hash() {
                 batch_id: None,
                 rel_path: None,
                 blake3: [3; 32],
+                recipients: vec![],
             },
             Some(&source),
         )

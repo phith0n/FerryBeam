@@ -344,5 +344,11 @@
   "fullText": "全文",
   "fileSendingTo": "正在发给{device}",
   "fileReceivedBy": "{devices}已收到",
-  "listSeparator": "、"
+  "listSeparator": "、",
+  "done": "完成",
+  "sendToLabel": "文件发到：{target}",
+  "sendToAll": "所有设备",
+  "sendToTitle": "文件发到哪些设备",
+  "sendToHint": "文字总是发到所有设备。没勾选的设备也能看到这些文件，需要时点下载。",
+  "fileMeantFor": "发给了{devices}"
 }

@@ -120,6 +120,8 @@ fn file_entry(
         rel_path,
         // Filled in by `collect_files` once the file has been read.
         blake3: [0; 32],
+        // Set by `send_paths` for the whole send.
+        recipients: Vec::new(),
     };
     let source = LocalSource {
         path,

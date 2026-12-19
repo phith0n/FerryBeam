@@ -1248,4 +1248,27 @@ class L10nEn extends L10n {
 
   @override
   String get listSeparator => ', ';
+
+  @override
+  String get done => 'Done';
+
+  @override
+  String sendToLabel(String target) {
+    return 'Files go to: $target';
+  }
+
+  @override
+  String get sendToAll => 'All devices';
+
+  @override
+  String get sendToTitle => 'Send files to';
+
+  @override
+  String get sendToHint =>
+      'Text always goes to every device. Devices not ticked still list the files and can download them when needed.';
+
+  @override
+  String fileMeantFor(String devices) {
+    return 'Sent to $devices';
+  }
 }

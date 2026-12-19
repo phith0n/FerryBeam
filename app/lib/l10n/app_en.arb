@@ -393,5 +393,13 @@
   "@fileSendingTo": {"placeholders": {"device": {"type": "String"}}},
   "fileReceivedBy": "Received by {devices}",
   "@fileReceivedBy": {"placeholders": {"devices": {"type": "String"}}},
-  "listSeparator": ", "
+  "listSeparator": ", ",
+  "done": "Done",
+  "sendToLabel": "Files go to: {target}",
+  "@sendToLabel": {"placeholders": {"target": {"type": "String"}}},
+  "sendToAll": "All devices",
+  "sendToTitle": "Send files to",
+  "sendToHint": "Text always goes to every device. Devices not ticked still list the files and can download them when needed.",
+  "fileMeantFor": "Sent to {devices}",
+  "@fileMeantFor": {"placeholders": {"devices": {"type": "String"}}}
 }

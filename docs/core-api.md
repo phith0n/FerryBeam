@@ -199,6 +199,7 @@ pub struct FileItem {
     pub error_code: Option<ErrorCode>, // Failed / SourceUnavailable 的机器可读原因，界面据此本地化
     pub path: ConnState,           // 正在进行的下载当前走的路径；没有传输连接时为 Offline
     pub done_path: Option<ConnState>, // 仅本机下载完成的条目：完成时所走的路径（direct / relay），已持久化；其余为 None
+    pub recipients: Vec<DeviceId>,    // 发送方指定的接收设备（它们自动下载，其余设备只列出、点了才下）；空 = 所有设备
 }
 ```
 
@@ -334,6 +335,10 @@ JSON 例：
 错误：`InvalidArgument`（空）、`TooLarge`（超过 1 MiB）。超过约 16 KB 的文字不会进离线信箱，只走直连同步。
 
 `async fn send_files(&self, paths: Vec<PathBuf>) -> Result<Vec<ItemId>>`
+（`send_files_to(paths, recipients)` / `send_files_moving_to(paths, recipients)`：同上，但条目带 `recipients`——只有这些设备按
+自动下载设置自己下载，其余成员照常收到条目、需要时手动下载。**不是访问控制**：每个成员都能看到、能下载。每个接收方必须是另一台在册成员，
+否则 `InvalidArgument`；最多 64 个；空 = 所有设备，即 `send_files`。线上格式：`FileBody` 新增 `repeated bytes recipients = 7`
+（每个 32 字节），格式不对或超过 64 个的条目按 `Unknown` 处理。数据库布局不变：读条目时从 `ops.payload` 里的签名操作解析，不另存列。）
 每个文件产生一条 `File` 条目；目录递归展开（跳过符号链接和空目录），目录内文件带
 `rel_path = "<目录名>/<子路径>/<文件名>"`。一次调用涉及多个文件或任何目录时，所有条目共用一个 `batch_id`。
 **不复制文件**：只记录绝对路径、大小、修改时间，别的设备下载时才读取；届时文件若已改动或删除，条目变为 `SourceUnavailable`。

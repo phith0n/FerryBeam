@@ -165,6 +165,7 @@ TimelineItem itemFromCore(FbItem i, {int bytesPerSecond = 0}) {
     internal: f.internal,
     storedAt: _time(f.storedAtMs),
     exportedAt: _time(f.exportedAtMs),
+    recipients: f.recipients,
   );
 }
 

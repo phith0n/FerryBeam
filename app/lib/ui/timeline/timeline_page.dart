@@ -12,6 +12,7 @@ import '../../state/app_controller.dart';
 import '../widgets/platform_icon.dart';
 import '../widgets/route_glyph.dart';
 import 'entries.dart';
+import 'send_to.dart';
 
 class TimelinePage extends StatefulWidget {
   const TimelinePage({super.key, required this.onAddDevice});
@@ -30,7 +31,7 @@ class _TimelinePageState extends State<TimelinePage> {
     if (paths.isEmpty) return;
     final l = L10n.of(context);
     final messenger = ScaffoldMessenger.of(context);
-    await AppScope.read(context).sendFiles(paths);
+    await AppScope.read(context).sendFiles(paths, toChosen: true);
     messenger.showSnackBar(SnackBar(content: Text(l.sentFiles(paths.length))));
   }
 
@@ -639,7 +640,7 @@ class _ComposerState extends State<Composer> {
       _staged.clear();
     });
     try {
-      if (files.isNotEmpty) await app.sendFiles(files);
+      if (files.isNotEmpty) await app.sendFiles(files, toChosen: true);
       if (text.isNotEmpty) await app.sendText(text);
     } finally {
       if (mounted) setState(() => _sending = false);
@@ -684,7 +685,11 @@ class _ComposerState extends State<Composer> {
     // Phones hand over copies in the app's own cache (iOS FilePicker.swift,
     // Android file_selector), which the core moves into its storage.
     if (paths.isNotEmpty) {
-      await app.sendFiles(paths, appCopies: !platform.isDesktop);
+      await app.sendFiles(
+        paths,
+        appCopies: !platform.isDesktop,
+        toChosen: true,
+      );
     }
   }
 
@@ -840,7 +845,11 @@ class _ComposerState extends State<Composer> {
                       ): _paste,
                     },
                   },
-                  child: box,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [const SendToChip(), box],
+                  ),
                 ),
               ),
             ),

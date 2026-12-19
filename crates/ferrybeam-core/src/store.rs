@@ -440,7 +440,9 @@ pub struct Outcome {
     pub applied: Vec<Op>,
     /// Timeline items that appeared.
     pub new_items: Vec<ItemId>,
-    /// File items by other devices that appeared.
+    /// File items by other devices that appeared and are meant for this
+    /// device (no recipients named, or this device among them): the ones
+    /// to download automatically.
     pub new_files: Vec<ItemId>,
     /// Timeline items hidden by a tombstone.
     pub deleted: Vec<ItemId>,
@@ -1843,8 +1845,9 @@ impl Store {
 
 const ITEM_SELECT: &str = "SELECT i.author, i.seq, i.ts, i.kind, i.text, i.name, i.size, i.mime, \
     i.batch_id, i.rel_path, f.state, f.local_path, f.bytes_done, f.error, f.error_code, f.done_path, \
-    f.stored_ms, f.exported_ms \
-    FROM items i LEFT JOIN files f ON f.author = i.author AND f.seq = i.seq";
+    f.stored_ms, f.exported_ms, o.payload \
+    FROM items i LEFT JOIN files f ON f.author = i.author AND f.seq = i.seq \
+    LEFT JOIN ops o ON o.author = i.author AND o.seq = i.seq";
 
 fn item_from_row(
     r: &rusqlite::Row<'_>,
@@ -1893,6 +1896,12 @@ fn item_from_row(
             done_path: r
                 .get::<_, Option<String>>(15)?
                 .and_then(|p| ConnState::parse(&p)),
+            // Read from the signed operation rather than copied into
+            // `items`: only file entries need it, and only when listed.
+            recipients: r
+                .get::<_, Option<Vec<u8>>>(18)?
+                .map(|p| crate::op::file_recipients(&p))
+                .unwrap_or_default(),
         })
     };
     Ok(TimelineItem {
@@ -3018,6 +3027,7 @@ fn commit_op(
             batch_id,
             rel_path,
             blake3,
+            recipients,
         } => {
             // Sizes beyond i64 cannot exist on any file system we support.
             let size = i64::try_from(*size).unwrap_or(i64::MAX);
@@ -3064,7 +3074,8 @@ fn commit_op(
                 }
             }
             outcome.new_items.push(op.id());
-            if op.author != me {
+            // Only files meant for this device are downloaded on their own.
+            if op.author != me && (recipients.is_empty() || recipients.contains(&me)) {
                 outcome.new_files.push(op.id());
             }
         }

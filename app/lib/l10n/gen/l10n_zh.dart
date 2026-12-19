@@ -1130,4 +1130,26 @@ class L10nZh extends L10n {
 
   @override
   String get listSeparator => '、';
+
+  @override
+  String get done => '完成';
+
+  @override
+  String sendToLabel(String target) {
+    return '文件发到：$target';
+  }
+
+  @override
+  String get sendToAll => '所有设备';
+
+  @override
+  String get sendToTitle => '文件发到哪些设备';
+
+  @override
+  String get sendToHint => '文字总是发到所有设备。没勾选的设备也能看到这些文件，需要时点下载。';
+
+  @override
+  String fileMeantFor(String devices) {
+    return '发给了$devices';
+  }
 }

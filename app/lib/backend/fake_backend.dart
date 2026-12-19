@@ -240,7 +240,10 @@ class FakeBackend implements FerryBeamBackend {
   }
 
   @override
-  Future<void> sendFiles(List<String> paths) async {
+  Future<void> sendFiles(
+    List<String> paths, {
+    List<String> recipients = const [],
+  }) async {
     if (paths.isEmpty) return;
     final batch = paths.length > 1
         ? 'batch-${_clock().microsecondsSinceEpoch}'
@@ -258,6 +261,7 @@ class FakeBackend implements FerryBeamBackend {
           state: FileState.local,
           batchId: batch,
           localPath: path,
+          recipients: recipients,
         ),
       );
     }
@@ -331,9 +335,12 @@ class FakeBackend implements FerryBeamBackend {
   int? volumeTotal;
 
   @override
-  Future<void> sendFilesMoving(List<String> paths) async {
+  Future<void> sendFilesMoving(
+    List<String> paths, {
+    List<String> recipients = const [],
+  }) async {
     movedPaths.addAll(paths);
-    await sendFiles(paths);
+    await sendFiles(paths, recipients: recipients);
   }
 
   /// Everything handed to [sendFilesMoving].
@@ -597,7 +604,14 @@ class FakeBackend implements FerryBeamBackend {
     _events.add(const TimelineChanged());
   }
 
-  ItemId simulateIncomingFile(String fromId, String name, int size) {
+  /// [recipients]: the devices it was sent to; this one downloads it on
+  /// its own only when it is among them (or none are named).
+  ItemId simulateIncomingFile(
+    String fromId,
+    String name,
+    int size, {
+    List<String> recipients = const [],
+  }) {
     final id = _nextId(fromId);
     _append(
       FileItem(
@@ -607,10 +621,12 @@ class FakeBackend implements FerryBeamBackend {
         size: size,
         mime: _mimeFor(name),
         state: FileState.remote,
+        recipients: recipients,
       ),
     );
     final limit = _settings.autoDownloadLimit;
-    if (limit == null || size <= limit) {
+    final forMe = recipients.isEmpty || recipients.contains(selfId);
+    if (forMe && (limit == null || size <= limit)) {
       unawaited(download(id));
     }
     return id;

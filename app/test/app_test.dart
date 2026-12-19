@@ -1857,6 +1857,108 @@ void main() {
       await h.close(tester);
     });
 
+    testWidgets('files can go to chosen devices; text always goes to all', (
+      tester,
+    ) async {
+      final h = await pumpApp(tester, size: const Size(1200, 2400));
+      final chip = find.byKey(const ValueKey('send-to'));
+      expect(chip, findsOneWidget);
+      expect(find.text('Files go to: All devices'), findsOneWidget);
+
+      await tester.tap(chip);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(ValueKey('send-to-${FakeBackend.laptopId}')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('send-to-done')));
+      await tester.pumpAndSettle();
+      expect(find.text('Files go to: Work laptop'), findsOneWidget);
+      expect(h.controller.sendTo, [FakeBackend.laptopId]);
+
+      await h.controller.sendFiles(['/tmp/report.pdf'], toChosen: true);
+      await tester.pump();
+      await tester.pump();
+      final sent = h.controller.items.whereType<FileItem>().lastWhere(
+        (f) => f.name == 'report.pdf',
+      );
+      expect(sent.recipients, [FakeBackend.laptopId]);
+      expect(
+        find.descendant(
+          of: _fileCard(sent.id),
+          matching: find.text('Sent to Work laptop'),
+        ),
+        findsOneWidget,
+      );
+      // The share sheet and every text still go to all devices.
+      await h.controller.sendFiles(['/tmp/shared.pdf']);
+      await tester.pump();
+      expect(
+        h.controller.items
+            .whereType<FileItem>()
+            .lastWhere((f) => f.name == 'shared.pdf')
+            .recipients,
+        isEmpty,
+      );
+
+      // Ticking every device is the same as all of them.
+      await tester.tap(chip);
+      await tester.pumpAndSettle();
+      for (final m in h.controller.others) {
+        if (!h.controller.sendTo.contains(m.device.id)) {
+          await tester.tap(find.byKey(ValueKey('send-to-${m.device.id}')));
+          await tester.pumpAndSettle();
+        }
+      }
+      expect(h.controller.sendTo, isEmpty);
+      await tester.tap(find.byKey(const ValueKey('send-to-done')));
+      await tester.pumpAndSettle();
+      expect(find.text('Files go to: All devices'), findsOneWidget);
+      await h.close(tester);
+    });
+
+    testWidgets('a file meant for another device waits for a tap here', (
+      tester,
+    ) async {
+      final h = await pumpApp(tester, size: const Size(1200, 2400));
+      final id = h.backend.simulateIncomingFile(
+        FakeBackend.phoneId,
+        'holiday.mov',
+        2 * 1024 * 1024,
+        recipients: [FakeBackend.laptopId],
+      );
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      final file = h.controller.items.whereType<FileItem>().firstWhere(
+        (f) => f.id == id,
+      );
+      expect(file.state, FileState.remote, reason: 'not downloaded here');
+      expect(
+        find.descendant(
+          of: _fileCard(id),
+          matching: find.text('Sent to Work laptop'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: _fileCard(id), matching: find.text('Download')),
+        findsOneWidget,
+      );
+
+      // Meant for this device: downloads on its own, no "Sent to" line.
+      final mine = h.backend.simulateIncomingFile(
+        FakeBackend.phoneId,
+        'for-me.pdf',
+        1024,
+        recipients: [FakeBackend.selfId],
+      );
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      expect(
+        find.byKey(ValueKey('meant-for-${mine.author}-${mine.seq}')),
+        findsNothing,
+      );
+      await h.close(tester);
+    });
+
     testWidgets('entries from one device close together share one name', (
       tester,
     ) async {
