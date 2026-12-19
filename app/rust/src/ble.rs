@@ -17,7 +17,7 @@ impl BleDriver for SinkDriver {
     /// just drops the command.
     fn command(&self, cmd: BleCommand) {
         let cmd = match cmd {
-            BleCommand::Start => FbBleCommand::Start,
+            BleCommand::Start { scan } => FbBleCommand::Start { scan },
             BleCommand::Stop => FbBleCommand::Stop,
             BleCommand::Send { link, data } => FbBleCommand::Send { link, data },
             BleCommand::Disconnect { link, ban } => FbBleCommand::Disconnect { link, ban },

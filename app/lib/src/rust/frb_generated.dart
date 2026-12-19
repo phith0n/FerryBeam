@@ -2012,7 +2012,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     switch (raw[0]) {
       case 0:
-        return FbBleCommand_Start();
+        return FbBleCommand_Start(scan: dco_decode_bool(raw[1]));
       case 1:
         return FbBleCommand_Stop();
       case 2:
@@ -2687,7 +2687,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var tag_ = sse_decode_i_32(deserializer);
     switch (tag_) {
       case 0:
-        return FbBleCommand_Start();
+        var var_scan = sse_decode_bool(deserializer);
+        return FbBleCommand_Start(scan: var_scan);
       case 1:
         return FbBleCommand_Stop();
       case 2:
@@ -3561,8 +3562,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_fb_ble_command(FbBleCommand self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     switch (self) {
-      case FbBleCommand_Start():
+      case FbBleCommand_Start(scan: final scan):
         sse_encode_i_32(0, serializer);
+        sse_encode_bool(scan, serializer);
       case FbBleCommand_Stop():
         sse_encode_i_32(1, serializer);
       case FbBleCommand_Send(link: final link, data: final data):

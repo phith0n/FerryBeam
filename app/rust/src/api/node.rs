@@ -307,8 +307,9 @@ pub enum FbEvent {
 /// `BleCommand`: what the core asks the platform's Bluetooth side to do
 /// (docs/ble-design.md 4 and 6). Comes out of the `ble_attach` stream.
 pub enum FbBleCommand {
-    /// Advertise, scan and connect. Idempotent.
-    Start,
+    /// Advertise; with `scan`, also scan and connect (`scan: false`:
+    /// advertise only, links stay). Idempotent.
+    Start { scan: bool },
     /// Stop advertising and scanning; links stay. Idempotent.
     Stop,
     /// Queue one chunk on `link`.

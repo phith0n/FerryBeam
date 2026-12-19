@@ -124,6 +124,9 @@ pub const OFFICIAL_SERVER: &str = "https://api.ferrybeam.com";     // 官方服�
 `mailbox_refused_report_after` 10 分钟（某成员持续拒收多久才发 `mailbox_forbidden` 事件）。
 消息（`docs/p2p-design.md` 6.4）：`delivery_ttl` 30 天（一直没能交出去——还是 `waiting`——的投递多久后标为 `expired`、不再重试；
 本机发出的文件在清理规则下最多受保护这么久）。
+蓝牙（5.8a）：只为找不在的成员开蓝牙时一直广播、分段扫描——`ble_scan_continuous` 5 分钟（找人开始后一直扫的时长）、
+`ble_scan_window` 10 秒（之后每个扫描窗口的长度）、`ble_scan_period` 60 秒（到 `ble_scan_slow_after` 为止的窗口周期）、
+`ble_scan_slow_after` 30 分钟、`ble_scan_slow_period` 180 秒（此后的窗口周期）；周期另有每段找人随机取一次的 0–10% 抖动。
 
 中转的选择：策略为 `Offline` → 不配置任何中转；否则按 `relay` 设置：`Custom(url)` → 这一个地址；`IrohPublic` → iroh 公共中转
 （iroh 自己在它的几个中转里选最近的）；`Official`（没有选过）→ `OFFICIAL_RELAY`（`official_services` 为 false 时 iroh 公共中转）。
@@ -520,7 +523,7 @@ pub enum UploadState { Sending, Done, Aborted }     // JSON：sending / done / a
 平台只负责搬运数据块，认人、分片、流控、选路都在核心库。只在 `NodeConfig.enable_ble` 打开时生效。
 
 `fn ble_attach(&self, driver: Arc<dyn BleDriver>)`
-平台接上驱动。再次调用即替换，旧链路全部作废（核心库自己清空链路表，不等 `LinkDown`）。之后核心库按需发 `Start` / `Stop`。
+平台接上驱动。再次调用即替换，旧链路全部作废（核心库自己清空链路表，不等 `LinkDown`）。之后核心库按需发 `Start{scan}` / `Stop`。
 
 `fn ble_detach(&self)`
 摘掉驱动，链路全部作废；若正在运行先发 `Stop`。`shutdown` 会自动做这一步。
@@ -532,6 +535,10 @@ pub enum UploadState { Sending, Done, Aborted }     // JSON：sending / done / a
 
 行为：
 - 何时运行：已接驱动且（有未过期的配对票据 / 正在加入的主机、没有活会话的成员、会话走蓝牙的成员中有还没有认出链路的）时 `Start`，否则 `Stop`；已有认出的链路就不再为它扫描。一对设备只留一条链路（发起方是设备 ID 较小的一方的那条）。
+- `BleCommand::Start { scan: bool }`：`scan: false` 只广播（停止扫描，已有链路保留）。有票据、正在加入、走蓝牙的会话断了链路时始终 `scan: true`；
+  只为没有活会话的成员开蓝牙时一直广播、分段扫描（找人开始后一直扫 `Tuning::ble_scan_continuous`，之后按 `ble_scan_window` /
+  `ble_scan_period` / `ble_scan_slow_after` / `ble_scan_slow_period` 的窗口扫），出票据、开始加入、`network_changed`、
+  蓝牙重新可用、接上驱动、或有成员新失去会话 / 链路时从头开始。细则见 `docs/ble-design.md` 第 4 节。
 - 选路：局域网 / 打洞直连 > 中转 > 蓝牙。走蓝牙时 `ConnState` 是 `Direct`（没经过服务器，中转的确认和限制不适用）；
   日志里路径名为 `ble`。
 - 加入：票据没有可用地址但蓝牙可用时也可以加入；蓝牙和网络同时尝试，谁先连上用谁。蓝牙一侧多等 10 秒（扫描、连接、认人）。

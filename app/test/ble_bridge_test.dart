@@ -98,9 +98,10 @@ void main() {
     expect(bridge.attached, isTrue);
     final data = Uint8List.fromList([1, 2, 3]);
     node.commands
-      ..add(const FbBleCommand.start())
+      ..add(const FbBleCommand.start(scan: true))
       ..add(FbBleCommand.send(link: 7, data: data))
       ..add(const FbBleCommand.disconnect(link: 7, ban: true))
+      ..add(const FbBleCommand.start(scan: false))
       ..add(const FbBleCommand.stop());
     await pumpEventQueue();
     expect(native.map((c) => c.method), [
@@ -108,10 +109,13 @@ void main() {
       'start',
       'send',
       'disconnect',
+      'start',
       'stop',
     ]);
+    expect(native[1].arguments, {'scan': true});
     expect(native[2].arguments, {'link': 7, 'data': data});
     expect(native[3].arguments, {'link': 7, 'ban': true});
+    expect(native[4].arguments, {'scan': false});
   });
 
   test('native events reach the core', () async {
@@ -159,7 +163,7 @@ void main() {
 
   test('a channel that disappears after attach detaches quietly', () async {
     final bridge = BleBridge(node)..attach();
-    node.commands.add(const FbBleCommand.start());
+    node.commands.add(const FbBleCommand.start(scan: true));
     await pumpEventQueue();
     expect(bridge.unsupported, isTrue);
     expect(bridge.attached, isFalse);
