@@ -141,7 +141,10 @@ class MainActivity : FlutterActivity() {
                     // lib/platform/real_platform_services.dart (updateMode):
                     // an app from Google Play is updated by the store.
                     "installerPackage" -> result.success(installerPackage())
-                    "openUrl" -> openUrl(call.argument<String>("url"), result)
+                    "openUrl" -> openUrl(call.argument<String>("url"), setOf("https"), result)
+                    // A web address in a message (lib/ui/timeline/links.dart).
+                    "openLink" ->
+                        openUrl(call.argument<String>("url"), setOf("https", "http"), result)
                     "installUpdate" -> installUpdate(call.argument<String>("path"), result)
                     else -> result.notImplemented()
                 }
@@ -228,10 +231,10 @@ class MainActivity : FlutterActivity() {
     }
 
     /** Opens a new version's download page in the browser; only https addresses. */
-    private fun openUrl(url: String?, result: MethodChannel.Result) {
+    private fun openUrl(url: String?, schemes: Set<String>, result: MethodChannel.Result) {
         val uri = url?.let(Uri::parse)
-        if (uri == null || uri.scheme != "https" || uri.host.isNullOrEmpty()) {
-            result.error("invalid_url", "only https addresses are opened", null)
+        if (uri == null || uri.scheme !in schemes || uri.host.isNullOrEmpty()) {
+            result.error("invalid_url", "only $schemes addresses are opened", null)
             return
         }
         try {

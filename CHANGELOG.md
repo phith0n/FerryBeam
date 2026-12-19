@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   needs no installing, "Download" gets the new version for you. On iPhone, "Update" opens FerryBeam in the App
   Store.
   To stop the reminders, turn off "Check for updates automatically" under Advanced settings.
+- Web addresses in a message are now links: tap or click one to open it in your browser.
 
 ## 1.1.0 - 2026-12-04
 

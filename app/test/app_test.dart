@@ -26,6 +26,7 @@ import 'package:ferrybeam/ui/timeline/conversation_list.dart';
 import 'package:ferrybeam/ui/timeline/entries.dart';
 import 'package:ferrybeam/ui/timeline/full_text_page.dart';
 import 'package:ferrybeam/ui/timeline/home_page.dart';
+import 'package:ferrybeam/ui/timeline/links.dart';
 import 'package:ferrybeam/ui/timeline/timeline_page.dart';
 import 'package:ferrybeam/ui/files/file_actions.dart';
 import 'package:ferrybeam/ui/files/safe_image.dart';
@@ -3305,6 +3306,29 @@ void main() {
       }
     });
 
+    testWidgets('a web address in a text opens on a tap', (tester) async {
+      final h = await pumpApp(tester, size: const Size(420, 900), open: _phone);
+      h.backend.simulateIncomingText(
+        FakeBackend.phoneId,
+        'https://a.io/b?c=1 ok ok',
+      );
+      await tester.pump();
+      await tester.pump();
+      final text = find.descendant(
+        of: _textCard(textBy(h, FakeBackend.phoneId).id),
+        matching: find.byType(SelectableText),
+      );
+      // On the address (the text starts with it), then on the words after
+      // it (the test font's characters are as wide as the font size, 15).
+      await tester.tapAt(tester.getTopLeft(text) + const Offset(30, 10));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(h.platform.openedLinks, ['https://a.io/b?c=1']);
+      await tester.tapAt(tester.getTopLeft(text) + const Offset(19.5 * 15, 10));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(h.platform.openedLinks, hasLength(1));
+      await h.close(tester);
+    });
+
     testWidgets('long text is folded; "Show all" opens it whole', (
       tester,
     ) async {
@@ -3335,9 +3359,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(FullTextPage), findsOneWidget);
       expect(
-        tester
-            .widget<SelectableText>(find.byKey(const ValueKey('full-text')))
-            .data,
+        tester.widget<LinkedText>(find.byKey(const ValueKey('full-text'))).text,
         long,
       );
       await tester.tap(find.byKey(const ValueKey('full-text-copy')));

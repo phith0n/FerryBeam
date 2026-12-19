@@ -362,6 +362,12 @@ abstract class PlatformServices {
   /// `https` addresses; anything else is refused (throws [ArgumentError]).
   Future<void> openUrl(String url);
 
+  /// Opens a web address found in a message ([findLinks]) the way the
+  /// system opens one: in the default browser, or on a phone in the app
+  /// that takes that address. Only `http` and `https` addresses
+  /// ([isWebUrl]); anything else is refused (throws [ArgumentError]).
+  Future<void> openLink(String url);
+
   /// Starts installing the verified package at [installerPath] and returns;
   /// throws when it could not be started.
   ///
@@ -389,6 +395,15 @@ bool isHttpsUrl(String url) {
   final uri = Uri.tryParse(url);
   return uri != null &&
       uri.scheme == 'https' &&
+      uri.host.isNotEmpty &&
+      uri.userInfo.isEmpty;
+}
+
+/// [url] is an absolute `http` or `https` address with a host.
+bool isWebUrl(String url) {
+  final uri = Uri.tryParse(url);
+  return uri != null &&
+      (uri.scheme == 'http' || uri.scheme == 'https') &&
       uri.host.isNotEmpty &&
       uri.userInfo.isEmpty;
 }
@@ -691,9 +706,10 @@ class NoopPlatformServices implements PlatformServices {
   /// What [updateMode] answers.
   UpdateMode updateModeAnswer = UpdateMode.none;
 
-  /// Every address passed to [openUrl], and the installers passed to
-  /// [installUpdate].
+  /// Every address passed to [openUrl], to [openLink], and the installers
+  /// passed to [installUpdate].
   final List<String> openedUrls = [];
+  final List<String> openedLinks = [];
   final List<String> installedUpdates = [];
 
   /// Thrown by [installUpdate] when set.
@@ -715,6 +731,18 @@ class NoopPlatformServices implements PlatformServices {
   Future<void> openUrl(String url) async {
     if (!isHttpsUrl(url)) throw ArgumentError.value(url, 'url', 'not https');
     openedUrls.add(url);
+  }
+
+  /// Thrown by [openLink] when set.
+  Object? openLinkError;
+
+  @override
+  Future<void> openLink(String url) async {
+    if (!isWebUrl(url)) {
+      throw ArgumentError.value(url, 'url', 'not a web address');
+    }
+    if (openLinkError != null) throw openLinkError!;
+    openedLinks.add(url);
   }
 
   @override

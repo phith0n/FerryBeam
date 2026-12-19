@@ -734,6 +734,12 @@ button:disabled {
   overflow-wrap: anywhere;
   user-select: text;
 }
+.text-body a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--ink-soft);
+  text-underline-offset: 2px;
+}
 .text-body.folded {
   display: -webkit-box;
   -webkit-box-orient: vertical;

@@ -20,6 +20,7 @@ import '../widgets/route_glyph.dart';
 import 'delivery.dart';
 import 'entry_actions.dart';
 import 'full_text_page.dart';
+import 'links.dart';
 
 /// Pictures shown on their own (no file card) are at most this large, so
 /// a tall photo does not fill the screen.
@@ -334,7 +335,8 @@ Widget _selectionMenu(BuildContext context, EditableTextState editable) {
   return AdaptiveTextSelectionToolbar.editableText(editableTextState: editable);
 }
 
-/// Text across the whole row, with its "…" on the right.
+/// Text across the whole row, with its "…" on the right. Web addresses in
+/// it open on a tap ([LinkedText]).
 ///
 /// A long text is folded so it does not push everything else off the
 /// screen: past [foldAbove] lines only the first [foldedLines] show, with
@@ -373,7 +375,7 @@ class TextEntryCard extends StatelessWidget {
                 builder: (context, constraints) =>
                     _isLong(context, style, constraints.maxWidth)
                     ? _folded(context, style)
-                    : SelectableText(
+                    : LinkedText(
                         item.text,
                         style: style,
                         contextMenuBuilder: _selectionMenu,

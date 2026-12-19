@@ -5,9 +5,11 @@ import '../../l10n/gen/l10n.dart';
 import '../../theme/theme.dart';
 import '../scope.dart';
 import 'entry_actions.dart';
+import 'links.dart';
 
 /// A long text in full, on its own page: what "Show all" under a folded
-/// entry opens. Selectable, with Copy (the whole text) at the top.
+/// entry opens. Selectable, its web addresses open on a tap, and Copy (the
+/// whole text) is at the top.
 class FullTextPage extends StatelessWidget {
   const FullTextPage({super.key, required this.item});
 
@@ -45,7 +47,7 @@ class FullTextPage extends StatelessWidget {
               constraints: const BoxConstraints(maxWidth: 800),
               child: SizedBox(
                 width: double.infinity,
-                child: SelectableText(
+                child: LinkedText(
                   item.text,
                   key: const ValueKey('full-text'),
                   style: context.text.bodyLarge!.copyWith(

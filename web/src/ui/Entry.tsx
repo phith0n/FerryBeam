@@ -1,7 +1,8 @@
 // One message of a conversation (app/lib/ui/timeline/entries.dart): who and
 // when, the text or file, and under a message sent from here how far it got.
 // Everything from other devices (names, file names, text) is rendered as
-// text only.
+// text only; the one exception is a web address in a text, which becomes a
+// link that opens in a new tab (../links.ts).
 
 import { createContext, type JSX } from 'preact';
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
@@ -23,6 +24,7 @@ import {
   withoutBidiControls,
 } from '../format';
 import { errorText, t } from '../i18n';
+import { findLinks } from '../links';
 import type { AppStore } from '../state/store';
 import { forgetPictures, pictureUrl, saveFile } from './files';
 import { useStore, useWide } from './hooks';
@@ -89,6 +91,23 @@ function Meta(props: { item: TimelineItem; mine: boolean }): JSX.Element {
 /** Past this many lines a text is folded to eight, with "Show all". */
 const FOLD_ABOVE_LINES = 12;
 
+/** `text` with its web addresses as links; the rest stays plain text. */
+function linked(text: string): (string | JSX.Element)[] {
+  const parts: (string | JSX.Element)[] = [];
+  let at = 0;
+  for (const link of findLinks(text)) {
+    if (link.start > at) parts.push(text.slice(at, link.start));
+    parts.push(
+      <a href={link.url} target="_blank" rel="noopener noreferrer">
+        {text.slice(link.start, link.end)}
+      </a>,
+    );
+    at = link.end;
+  }
+  if (at < text.length) parts.push(text.slice(at));
+  return parts;
+}
+
 function TextCard(props: { item: TextItem; mine: boolean; more: JSX.Element }): JSX.Element {
   const ref = useRef<HTMLDivElement>(null);
   const [long, setLong] = useState(false);
@@ -123,7 +142,7 @@ function TextCard(props: { item: TextItem; mine: boolean; more: JSX.Element }): 
     <div class={`card text-card${props.mine ? ' mine' : ''}`}>
       <div style={{ flex: 1, minWidth: 0 }}>
         <div ref={ref} class={`text-body${long && !open ? ' folded' : ''}`}>
-          {props.item.text}
+          {linked(props.item.text)}
         </div>
         {long && (
           <button class="btn btn-text btn-compact fold-toggle" type="button" onClick={() => setOpen(!open)}>

@@ -197,6 +197,19 @@ final class PhoneIntegration: NSObject, FlutterPlugin {
       UIApplication.shared.open(url, options: [:]) { ok in
         result(ok ? nil : FlutterError(code: "open_failed", message: "not opened", details: nil))
       }
+    case "openLink":
+      // A web address in a message: Safari, or the app that takes it.
+      guard let text = (call.arguments as? [String: Any])?["url"] as? String,
+        let url = URL(string: text), url.scheme == "https" || url.scheme == "http",
+        !(url.host ?? "").isEmpty
+      else {
+        result(
+          FlutterError(code: "invalid_argument", message: "not a web address", details: nil))
+        return
+      }
+      UIApplication.shared.open(url, options: [:]) { ok in
+        result(ok ? nil : FlutterError(code: "open_failed", message: "not opened", details: nil))
+      }
     default:
       result(FlutterMethodNotImplemented)
     }

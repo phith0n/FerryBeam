@@ -709,13 +709,29 @@ class RealPlatformServices implements PlatformServices {
     return UpdateMode.none;
   }
 
-  /// Windows: `rundll32 url.dll,FileProtocolHandler` hands the address to
-  /// the default browser without a shell parsing it. macOS: `open`.
   /// Android: `ACTION_VIEW` (`MainActivity.kt`). iOS: `UIApplication.open`
-  /// (`PhoneIntegration.swift`), which opens App Store pages only.
+  /// (`PhoneIntegration.swift`), which opens App Store pages only. The
+  /// computers: [_open].
   @override
   Future<void> openUrl(String url) async {
     if (!isHttpsUrl(url)) throw ArgumentError.value(url, 'url', 'not https');
+    await _open(url, 'openUrl');
+  }
+
+  /// As [openUrl], through the phones' `openLink`, which takes any `http`
+  /// or `https` address.
+  @override
+  Future<void> openLink(String url) async {
+    if (!isWebUrl(url)) {
+      throw ArgumentError.value(url, 'url', 'not a web address');
+    }
+    await _open(url, 'openLink');
+  }
+
+  /// Windows: `rundll32 url.dll,FileProtocolHandler` hands the address to
+  /// the default browser without a shell parsing it. macOS: `open`. The
+  /// phones: [method] of their channel. [url] is already checked.
+  Future<void> _open(String url, String method) async {
     // Parsed and written out again: characters a URL cannot hold are
     // percent-encoded, so the argument is one plain address.
     url = Uri.parse(url).toString();
@@ -730,9 +746,9 @@ class RealPlatformServices implements PlatformServices {
         url,
       ], mode: ProcessStartMode.detached);
     } else if (Platform.isAndroid) {
-      await _android.invokeMethod<void>('openUrl', {'url': url});
+      await _android.invokeMethod<void>(method, {'url': url});
     } else if (Platform.isIOS) {
-      await _ios.invokeMethod<void>('openUrl', {'url': url});
+      await _ios.invokeMethod<void>(method, {'url': url});
     }
   }
 
