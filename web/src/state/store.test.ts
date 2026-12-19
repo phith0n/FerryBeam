@@ -150,10 +150,10 @@ describe('AppStore', () => {
     expect(store.removedAlert).toBe(false);
   });
 
-  it('signs out to a new device', async () => {
+  it('resets to a new device', async () => {
     const { store } = await started();
     const before = store.self!.id;
-    await store.signOut({ device_name: 'Again' });
+    await store.resetDevice({ device_name: 'Again' });
     expect(store.phase).toBe('ready');
     expect(store.self!.id).not.toBe(before);
     expect(store.others).toHaveLength(0);

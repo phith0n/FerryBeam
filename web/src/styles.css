@@ -1190,12 +1190,12 @@ button.delivery-open:hover {
   gap: 8px;
   margin-top: 12px;
 }
-.sign-out {
+.reset-device {
   margin-top: 32px;
   padding-top: 20px;
   border-top: 1px solid var(--line);
 }
-.sign-out p {
+.reset-device p {
   margin: 6px 0 12px;
   max-width: 40em;
 }

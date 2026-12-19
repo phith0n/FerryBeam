@@ -174,6 +174,9 @@ class RustBackend implements FerryBeamBackend {
       _call((n) => n.removeMember(deviceId: deviceId));
 
   @override
+  Future<void> leaveCircle() => _call((n) => n.leaveCircle());
+
+  @override
   Future<void> rename(String name) => _call((n) => n.rename(name: name));
 
   @override

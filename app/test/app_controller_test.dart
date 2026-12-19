@@ -30,7 +30,61 @@ class _UnreadableDataBackend extends FakeBackend {
   Future<void> close() => super.shutdown();
 }
 
+/// Can "restart" in place: the fake keeps its state across start/shutdown,
+/// so a restart here is a start that finds the node already running.
+class _RestartableBackend extends FakeBackend {
+  _RestartableBackend() : super(autoSimulate: false);
+
+  int starts = 0;
+
+  @override
+  Future<void> start(NodeConfig config) {
+    starts++;
+    return super.start(config);
+  }
+
+  @override
+  Future<void> shutdown() async {}
+
+  Future<void> close() => super.shutdown();
+}
+
 void main() {
+  test(
+    'resetting this device leaves the others and starts over as a new one',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('fb-reset-device-');
+      await File('${dir.path}/identity.key').writeAsString('old identity');
+      final backend = _RestartableBackend();
+      final controller = AppController(backend);
+      await controller.init(
+        NodeConfig(
+          dataDir: dir.path,
+          deviceName: 'Test',
+          platform: DevicePlatform.windows,
+        ),
+      );
+      expect(controller.others, isNotEmpty);
+      controller.setUiPrefs(
+        controller.uiPrefs.copyWith(enterSends: !controller.uiPrefs.enterSends),
+      );
+
+      await controller.resetDevice();
+      expect(backend.leaves, 1);
+      expect(await dir.exists(), isFalse);
+      expect(backend.starts, 2);
+      expect(controller.ready, isTrue);
+      expect(controller.startError, isNull);
+      // Nothing of the old device is left: no other devices, default
+      // preferences.
+      expect(controller.others, isEmpty);
+      expect(controller.uiPrefs, const UiPrefs());
+
+      controller.dispose();
+      await backend.close();
+    },
+  );
+
   test(
     'an unreadable data directory can be cleared and the node restarted',
     () async {

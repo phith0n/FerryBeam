@@ -892,15 +892,36 @@ class AppController extends ChangeNotifier {
     _writeLastTarget(target);
   }
 
+  /// "Reset this device" in the settings: this device leaves the user's
+  /// other devices, then starts over as a new one ([resetDataAndRestart]).
+  /// Leaving is best effort: the core tells the connected devices at once
+  /// (waiting at most two seconds) and the others through their mailboxes.
+  /// If it fails (no network), the reset goes on all the same; the other
+  /// devices can still remove this one from their lists.
+  Future<void> resetDevice() async {
+    AppLog.info('resetting this device: leaving the other devices');
+    // The start screen while leaving takes its (up to two) seconds.
+    ready = false;
+    _notify();
+    try {
+      await backend.leaveCircle().timeout(const Duration(seconds: 10));
+    } catch (e) {
+      AppLog.warn('leaving before the reset failed: $e');
+    }
+    await resetDataAndRestart();
+  }
+
   /// Recovery when the node cannot open its data directory (a database
-  /// this build cannot read, or damage): shut down, delete the directory
-  /// (identity, timeline, settings and the files kept in it) and start
-  /// again as a new device. The core releases every file handle in
-  /// `shutdown()`, so the directory can be deleted right away.
+  /// this build cannot read, or damage), and the second half of
+  /// [resetDevice]: shut down, delete the directory (identity, timeline,
+  /// settings and the files kept in it) and start again as a new device.
+  /// The core releases every file handle in `shutdown()`, so the directory
+  /// can be deleted right away.
   Future<void> resetDataAndRestart() async {
     final config = _config;
     if (config == null || config.dataDir.isEmpty) return;
     AppLog.info('clearing the data directory; starting as a new device');
+    _forgetSession();
     ble?.detach();
     // A new identity: the permission question belongs to the old one's
     // directory, which goes too.
@@ -938,6 +959,42 @@ class AppController extends ChangeNotifier {
     startErrorCode = null;
     _notify();
     await init(config);
+  }
+
+  /// Drops everything read from the old identity's node, so nothing of it
+  /// shows (or is acted on) once [init] starts the new one. The UI shows
+  /// the start spinner meanwhile ([ready] is false). The preferences go
+  /// too: their file is in the data directory, and [loadPrefs] keeps what
+  /// it has when it finds no file.
+  void _forgetSession() {
+    ready = false;
+    _subscription?.cancel();
+    _subscription = null;
+    alert = null;
+    self = null;
+    circle = null;
+    settings = null;
+    items = const [];
+    hasOlder = false;
+    conversations = const [];
+    openScope = null;
+    openItems = const [];
+    openHasOlder = false;
+    unread.clear();
+    pairingRequests.clear();
+    uploads.clear();
+    preparing.clear();
+    _seen.clear();
+    _dirty.clear();
+    _dirtyAll = false;
+    lastTarget = null;
+    storage = null;
+    storageReminder = false;
+    relayDown = false;
+    _relayMisses = 0;
+    connectionPrefs = const ConnectionPrefs();
+    _uiPrefs.value = const UiPrefs();
+    _notify();
   }
 
   Future<void> download(ItemId id) => backend.download(id);

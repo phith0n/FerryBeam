@@ -164,12 +164,12 @@ const en = {
   platformCli: 'Command-line program',
   platformWeb: 'Web browser', // web
 
-  signOut: 'Sign out of this device', // web
-  signOutTitle: 'Sign out of this browser?', // web
-  signOutBody:
+  resetDevice: 'Reset this device', // web
+  resetDeviceTitle: 'Reset this device?', // web
+  resetDeviceBody:
     'This browser leaves your devices, and everything FerryBeam keeps in it is deleted: history and received files. Files you already saved aren’t affected. To use FerryBeam here again, pair this browser again.', // web
-  signOutConfirm: 'Sign out', // web
-  signingOut: 'Signing out…', // web
+  resetDeviceConfirm: 'Reset', // web
+  resettingDevice: 'Resetting…', // web
 
   navSettings: 'Settings',
   settingsDeviceName: 'Device name', // web
@@ -217,7 +217,7 @@ const en = {
   removedBanner:
     'This device is no longer paired with your other devices. Content already on it is kept. Add it again to keep using it.',
   webNote:
-    'FerryBeam keeps this device in this browser. It receives only while this page is open, and clearing this browser’s browsing data signs it out.', // web
+    'FerryBeam keeps this device in this browser. It receives only while this page is open, and clearing this browser’s browsing data deletes it.', // web
 
   starting: 'Starting FerryBeam', // web
   startFailed: 'FerryBeam couldn’t start.',
@@ -423,12 +423,12 @@ const zh: Strings = {
   platformCli: '命令行程序',
   platformWeb: '网页浏览器',
 
-  signOut: '在此设备上退出',
-  signOutTitle: '在此浏览器上退出？',
-  signOutBody:
+  resetDevice: '重置此设备',
+  resetDeviceTitle: '重置此设备？',
+  resetDeviceBody:
     '此浏览器将离开你的设备，FerryBeam 在其中保存的记录和接收的文件都将被删除。已保存的文件不受影响。之后如需在此使用 FerryBeam，需要重新配对。',
-  signOutConfirm: '退出',
-  signingOut: '正在退出…',
+  resetDeviceConfirm: '重置',
+  resettingDevice: '正在重置…',
 
   navSettings: '设置',
   settingsDeviceName: '设备名称',
@@ -468,7 +468,7 @@ const zh: Strings = {
 
   serviceDown: '无法连接到 FerryBeam 的服务器，此页面暂时无法与你的其他设备互传。请检查此电脑的网络连接，恢复后会自动重新连接。',
   removedBanner: '此设备已不再与你的其他设备配对，已有的内容仍然保留。重新添加即可继续使用。',
-  webNote: 'FerryBeam 将此设备保存在此浏览器中。仅在此页面打开时接收内容；清除此浏览器的浏览数据会使此设备退出。',
+  webNote: 'FerryBeam 将此设备保存在此浏览器中。仅在此页面打开时接收内容；清除此浏览器的浏览数据会删除此设备。',
 
   starting: '正在启动 FerryBeam',
   startFailed: 'FerryBeam 无法启动。',

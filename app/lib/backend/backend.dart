@@ -61,6 +61,11 @@ abstract interface class FerryBeamBackend {
   /// `node.remove_member(id)`.
   Future<void> removeMember(String deviceId);
 
+  /// `node.leave_circle()`: this device leaves the user's other devices
+  /// (they are told; it keeps its own data). Nothing happens when it is
+  /// alone.
+  Future<void> leaveCircle();
+
   /// `node.rename(name)`: rename this device.
   Future<void> rename(String name);
 

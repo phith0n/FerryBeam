@@ -811,11 +811,11 @@ export class AppStore {
   }
 
   /**
-   * "Sign out of this device": leaves the user's devices, then deletes
+   * "Reset this device": leaves the user's devices, then deletes
    * everything this browser keeps for it. The page then starts over as a
    * new device.
    */
-  async signOut(options: StartOptions): Promise<void> {
+  async resetDevice(options: StartOptions): Promise<void> {
     try {
       await this.backend.leaveCircle();
     } catch (e) {

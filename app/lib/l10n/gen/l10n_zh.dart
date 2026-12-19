@@ -164,6 +164,19 @@ class L10nZh extends L10n {
   String get resetAsNewDeviceConfirm => '清除并重新开始';
 
   @override
+  String get resetDevice => '重置此设备';
+
+  @override
+  String get resetDeviceTitle => '重置此设备？';
+
+  @override
+  String get resetDeviceBody =>
+      '此设备将离开你的其他设备，FerryBeam 在此设备上保存的记录、设置和接收的文件都将被删除，且无法恢复。已保存到其他位置的文件不受影响。之后如需在此使用 FerryBeam，需要重新配对。';
+
+  @override
+  String get resetDeviceConfirm => '重置';
+
+  @override
   String get clear => '清除';
 
   @override

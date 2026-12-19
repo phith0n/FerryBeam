@@ -191,6 +191,19 @@ class L10nEn extends L10n {
   String get resetAsNewDeviceConfirm => 'Clear and start over';
 
   @override
+  String get resetDevice => 'Reset this device';
+
+  @override
+  String get resetDeviceTitle => 'Reset this device?';
+
+  @override
+  String get resetDeviceBody =>
+      'This device leaves your other devices, and everything FerryBeam keeps on it is deleted: history, settings, and received files. This can’t be undone. Files you saved elsewhere aren’t affected. To use FerryBeam here again, pair this device again.';
+
+  @override
+  String get resetDeviceConfirm => 'Reset';
+
+  @override
   String get clear => 'Clear';
 
   @override

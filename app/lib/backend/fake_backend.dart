@@ -297,6 +297,18 @@ class FakeBackend implements FerryBeamBackend {
   /// How long [removeMember] takes to answer after its [CircleChanged].
   Duration removeTakes = const Duration(milliseconds: 500);
 
+  /// How many times [leaveCircle] was called (tests).
+  int leaves = 0;
+
+  @override
+  Future<void> leaveCircle() async {
+    leaves++;
+    final others = _members.keys.where((id) => id != selfId).toList();
+    if (others.isEmpty) return;
+    others.forEach(_dropMember);
+    _events.add(const CircleChanged());
+  }
+
   @override
   Future<void> rename(String name) async {
     final trimmed = name.trim();

@@ -94,7 +94,7 @@ this order; every row has one default, and a person who never opens the page get
 | Messages | Press Enter to send: shown only where a hardware keyboard is the norm (`(any-pointer: fine)`) | this browser |
 | Appearance | Theme (follow system, light, dark); language (follow browser, 中文, English) | this browser |
 | About | The build's version | the build |
-| (last, set apart) | Sign out of this device | the core (`leave_circle`, then `reset`) |
+| (last, set apart) | Reset this device | the core (`leave_circle`, then `reset`) |
 
 - **Download automatically.** Every transfer of a browser is on the shared relay, where files above the slow-link
   limit (`slow_files`, 10 MiB) wait for the user and files above 100 MiB cannot come at all

@@ -107,7 +107,7 @@ export function SettingsPage(): JSX.Element {
             </div>
           </div>
 
-          <SignOut />
+          <ResetDevice />
         </div>
       </div>
       {renaming && self && <RenameDialog current={self.name} onClose={() => setRenaming(false)} />}
@@ -278,19 +278,19 @@ function StorageCard(): JSX.Element {
   );
 }
 
-// ------------------------------------------------------------ sign out
+// ------------------------------------------------------------ reset
 
 /** Leaves the user's devices and wipes what this browser keeps, after a clear warning. */
-function SignOut(): JSX.Element {
+function ResetDevice(): JSX.Element {
   const store = useStore();
   const [busy, setBusy] = useState(false);
   const run = async (): Promise<void> => {
-    const ok = await ask({ title: t.signOutTitle, body: t.signOutBody, confirm: t.signOutConfirm, destructive: true });
+    const ok = await ask({ title: t.resetDeviceTitle, body: t.resetDeviceBody, confirm: t.resetDeviceConfirm, destructive: true });
     if (!ok) return;
     setBusy(true);
     try {
       // The browser's language, not the page's: see defaultDeviceName.
-      await store.signOut({ device_name: defaultDeviceName(browserLanguage === 'zh') });
+      await store.resetDevice({ device_name: defaultDeviceName(browserLanguage === 'zh') });
     } catch (e) {
       toast(e instanceof BackendError ? errorText(e.code) : t.errGeneric);
     } finally {
@@ -298,12 +298,12 @@ function SignOut(): JSX.Element {
     }
   };
   return (
-    <section class="sign-out">
+    <section class="reset-device">
       <button class="btn btn-outlined text-danger" type="button" disabled={busy} onClick={() => void run()}>
-        {busy ? <Spinner /> : <Icon name="signOut" size={18} />}
-        {busy ? t.signingOut : t.signOut}
+        {busy ? <Spinner /> : <Icon name="reset" size={18} />}
+        {busy ? t.resettingDevice : t.resetDevice}
       </button>
-      <p class="t-body-s">{t.signOutBody}</p>
+      <p class="t-body-s">{t.resetDeviceBody}</p>
     </section>
   );
 }

@@ -147,7 +147,7 @@ AES-GCM `CryptoKey` that the browser generated as non-extractable: script can us
 the key-encryption key the node does not start; an identity that does not open is never replaced by a new one. What
 this does and does not protect against is in [security.md](security.md#device-keys-and-their-storage).
 
-Giving a device up ("sign out of this device") removes everything of it. The worker that runs the device has its
+Giving a device up ("reset this device") removes everything of it. The worker that runs the device has its
 files open, so it only writes a mark; the page ends it, and the next worker removes the key, the files and the
 database before it opens anything. A removal that is interrupted is finished by the next start.
 

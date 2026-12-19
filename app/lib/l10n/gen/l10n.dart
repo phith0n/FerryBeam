@@ -337,6 +337,30 @@ abstract class L10n {
   /// **'Clear and start over'**
   String get resetAsNewDeviceConfirm;
 
+  /// No description provided for @resetDevice.
+  ///
+  /// In en, this message translates to:
+  /// **'Reset this device'**
+  String get resetDevice;
+
+  /// No description provided for @resetDeviceTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Reset this device?'**
+  String get resetDeviceTitle;
+
+  /// No description provided for @resetDeviceBody.
+  ///
+  /// In en, this message translates to:
+  /// **'This device leaves your other devices, and everything FerryBeam keeps on it is deleted: history, settings, and received files. This can’t be undone. Files you saved elsewhere aren’t affected. To use FerryBeam here again, pair this device again.'**
+  String get resetDeviceBody;
+
+  /// No description provided for @resetDeviceConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Reset'**
+  String get resetDeviceConfirm;
+
   /// No description provided for @clear.
   ///
   /// In en, this message translates to:
