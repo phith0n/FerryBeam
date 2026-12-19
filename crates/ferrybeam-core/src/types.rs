@@ -1,0 +1,558 @@
+//! Plain data types exposed by the [`crate::Node`] facade.
+
+use std::{fmt, path::PathBuf, str::FromStr};
+
+use data_encoding::HEXLOWER;
+use serde::{Serialize, Serializer};
+
+use crate::error::{Error, ErrorCode, Result};
+
+/// A device identity: the 32 byte Ed25519 public key (iroh `EndpointId`).
+///
+/// The text form is always 64 lowercase hex characters.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct DeviceId([u8; 32]);
+
+impl DeviceId {
+    /// Wraps raw public key bytes. No curve check is done here.
+    pub fn from_bytes(bytes: [u8; 32]) -> Self {
+        Self(bytes)
+    }
+
+    /// Parses a byte slice of length 32.
+    pub fn from_slice(bytes: &[u8]) -> Result<Self> {
+        let arr: [u8; 32] = bytes
+            .try_into()
+            .map_err(|_| Error::InvalidArgument("device id must be 32 bytes".into()))?;
+        Ok(Self(arr))
+    }
+
+    /// Raw bytes.
+    pub fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+
+    /// 64 character lowercase hex form.
+    pub fn to_hex(&self) -> String {
+        HEXLOWER.encode(&self.0)
+    }
+
+    /// First 10 hex characters, for logs and compact display.
+    pub fn short(&self) -> String {
+        HEXLOWER.encode(&self.0[..5])
+    }
+
+    /// Converts into an iroh public key (validates the curve point).
+    pub fn to_public(&self) -> Result<iroh::PublicKey> {
+        iroh::PublicKey::from_bytes(&self.0)
+            .map_err(|_| Error::InvalidArgument("device id is not a valid public key".into()))
+    }
+}
+
+impl From<iroh::PublicKey> for DeviceId {
+    fn from(k: iroh::PublicKey) -> Self {
+        Self(*k.as_bytes())
+    }
+}
+
+impl fmt::Display for DeviceId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.to_hex())
+    }
+}
+
+impl fmt::Debug for DeviceId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "DeviceId({})", self.short())
+    }
+}
+
+impl FromStr for DeviceId {
+    type Err = Error;
+    fn from_str(s: &str) -> Result<Self> {
+        let bytes = HEXLOWER
+            .decode(s.trim().to_ascii_lowercase().as_bytes())
+            .map_err(|_| Error::InvalidArgument("device id must be 64 hex characters".into()))?;
+        Self::from_slice(&bytes)
+    }
+}
+
+impl Serialize for DeviceId {
+    fn serialize<S: Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+        s.serialize_str(&self.to_hex())
+    }
+}
+
+/// Random 16 byte identifier of a device circle.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct CircleId([u8; 16]);
+
+impl CircleId {
+    /// Generates a fresh random circle id.
+    pub fn random() -> Self {
+        Self(rand::random())
+    }
+
+    /// Wraps raw bytes.
+    pub fn from_bytes(bytes: [u8; 16]) -> Self {
+        Self(bytes)
+    }
+
+    /// Parses a byte slice of length 16.
+    pub fn from_slice(bytes: &[u8]) -> Result<Self> {
+        let arr: [u8; 16] = bytes
+            .try_into()
+            .map_err(|_| Error::Protocol("circle id must be 16 bytes".into()))?;
+        Ok(Self(arr))
+    }
+
+    /// Raw bytes.
+    pub fn as_bytes(&self) -> &[u8; 16] {
+        &self.0
+    }
+
+    /// 32 character lowercase hex form.
+    pub fn to_hex(&self) -> String {
+        HEXLOWER.encode(&self.0)
+    }
+}
+
+impl fmt::Display for CircleId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.to_hex())
+    }
+}
+
+impl fmt::Debug for CircleId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "CircleId({})", self.to_hex())
+    }
+}
+
+impl Serialize for CircleId {
+    fn serialize<S: Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+        s.serialize_str(&self.to_hex())
+    }
+}
+
+/// Identifies one operation, and therefore one timeline item: `(author, seq)`.
+///
+/// Text form: `<author hex>:<seq>`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+pub struct ItemId {
+    /// Device that created the item.
+    pub author: DeviceId,
+    /// Sequence number in the author's log, starting at 1.
+    pub seq: u64,
+}
+
+impl ItemId {
+    /// Creates an item id.
+    pub fn new(author: DeviceId, seq: u64) -> Self {
+        Self { author, seq }
+    }
+}
+
+impl fmt::Display for ItemId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}:{}", self.author, self.seq)
+    }
+}
+
+impl FromStr for ItemId {
+    type Err = Error;
+    fn from_str(s: &str) -> Result<Self> {
+        let (a, q) = s
+            .trim()
+            .split_once(':')
+            .ok_or_else(|| Error::InvalidArgument("item id must look like <device>:<seq>".into()))?;
+        let author = a.parse()?;
+        let seq = q
+            .parse()
+            .map_err(|_| Error::InvalidArgument("item id sequence must be a number".into()))?;
+        Ok(Self { author, seq })
+    }
+}
+
+impl Serialize for ItemId {
+    fn serialize<S: Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+        s.serialize_str(&self.to_string())
+    }
+}
+
+/// Platform a device runs on.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Platform {
+    /// Windows desktop app.
+    Windows,
+    /// Android app.
+    Android,
+    /// Linux desktop.
+    Linux,
+    /// macOS desktop.
+    Macos,
+    /// iOS app.
+    Ios,
+    /// Command line client.
+    Cli,
+}
+
+impl Platform {
+    /// Wire/string name (`windows|android|linux|macos|ios|cli`).
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Platform::Windows => "windows",
+            Platform::Android => "android",
+            Platform::Linux => "linux",
+            Platform::Macos => "macos",
+            Platform::Ios => "ios",
+            Platform::Cli => "cli",
+        }
+    }
+
+    /// Parses a wire name; unknown names (from newer peers) map to `Cli`.
+    pub fn parse_lossy(s: &str) -> Self {
+        s.parse().unwrap_or(Platform::Cli)
+    }
+
+    /// Phones default to a 20 MB auto download limit.
+    pub fn is_mobile(&self) -> bool {
+        matches!(self, Platform::Android | Platform::Ios)
+    }
+}
+
+impl FromStr for Platform {
+    type Err = Error;
+    fn from_str(s: &str) -> Result<Self> {
+        Ok(match s {
+            "windows" => Platform::Windows,
+            "android" => Platform::Android,
+            "linux" => Platform::Linux,
+            "macos" => Platform::Macos,
+            "ios" => Platform::Ios,
+            "cli" => Platform::Cli,
+            other => return Err(Error::InvalidArgument(format!("unknown platform {other:?}"))),
+        })
+    }
+}
+
+impl fmt::Display for Platform {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// How this device currently reaches a peer.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ConnState {
+    /// No connection.
+    Offline,
+    /// Connected, traffic flows through a relay server.
+    Relay,
+    /// Connected over a direct path (LAN or hole punched).
+    Direct,
+}
+
+impl ConnState {
+    /// Lowercase name.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ConnState::Offline => "offline",
+            ConnState::Relay => "relay",
+            ConnState::Direct => "direct",
+        }
+    }
+}
+
+/// Relay policy of the circle (stored locally on each device).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RelayPolicy {
+    /// Sync may use the relay freely; files below the confirmation threshold
+    /// (20 MB) may too, larger files ask the user first.
+    Default,
+    /// The relay is only used for hole punching and small operations; file
+    /// bytes wait for a direct path.
+    DirectOnly,
+    /// Never contact any server: no relay, only mDNS and ticket addresses.
+    Offline,
+}
+
+impl RelayPolicy {
+    /// Stable name (`default|direct_only|offline`).
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            RelayPolicy::Default => "default",
+            RelayPolicy::DirectOnly => "direct_only",
+            RelayPolicy::Offline => "offline",
+        }
+    }
+}
+
+impl FromStr for RelayPolicy {
+    type Err = Error;
+    fn from_str(s: &str) -> Result<Self> {
+        Ok(match s.to_ascii_lowercase().replace('-', "_").as_str() {
+            "default" => RelayPolicy::Default,
+            "direct_only" | "directonly" => RelayPolicy::DirectOnly,
+            "offline" => RelayPolicy::Offline,
+            other => {
+                return Err(Error::InvalidArgument(format!(
+                    "unknown relay policy {other:?} (expected default, direct_only or offline)"
+                )))
+            }
+        })
+    }
+}
+
+/// Information about this device.
+#[derive(Clone, Debug, Serialize)]
+pub struct DeviceInfo {
+    /// Device id (public key).
+    pub id: DeviceId,
+    /// User visible name.
+    pub name: String,
+    /// Platform.
+    pub platform: Platform,
+    /// Home relay currently in use, if any.
+    pub relay_url: Option<String>,
+    /// Direct socket addresses the endpoint currently listens on.
+    pub direct_addrs: Vec<String>,
+}
+
+/// One member of the circle.
+#[derive(Clone, Debug, Serialize)]
+pub struct Member {
+    /// Device id (public key).
+    pub id: DeviceId,
+    /// User visible name.
+    pub name: String,
+    /// Platform.
+    pub platform: Platform,
+    /// Relay url the device announced, if any.
+    pub relay_url: Option<String>,
+    /// True for the local device.
+    pub is_self: bool,
+    /// Connection state. Always `Direct` is never reported for self; self is `Offline`.
+    pub state: ConnState,
+    /// True once the initial backlog exchange with this peer has completed on
+    /// the current connection and the peer acknowledged everything we have.
+    pub in_sync: bool,
+}
+
+/// The circle this device belongs to.
+#[derive(Clone, Debug, Serialize)]
+pub struct Circle {
+    /// Circle id.
+    pub id: CircleId,
+    /// Active members, self first, then by name.
+    pub members: Vec<Member>,
+}
+
+/// Local state of a file item.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileState {
+    /// This device sent the file; the source path is still valid.
+    Local,
+    /// Not downloaded and not queued (above the auto download limit, or cancelled).
+    Remote,
+    /// Waiting for a download slot or for the first connection attempt.
+    Queued,
+    /// Bytes are flowing.
+    Downloading,
+    /// Waiting for a direct path (policy `DirectOnly`, or the user chose to wait).
+    WaitingDirect,
+    /// Waiting for the user to answer a "continue over relay?" question.
+    NeedRelayConfirm,
+    /// No device that holds the file is reachable; will retry automatically.
+    WaitingPeer,
+    /// Completely received and verified.
+    Done,
+    /// Failed; `error` says why. Can be retried with `download`.
+    Failed,
+    /// The source file was changed or removed on the sending device.
+    SourceUnavailable,
+}
+
+impl FileState {
+    /// Stable snake_case name, also used in the database.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            FileState::Local => "local",
+            FileState::Remote => "remote",
+            FileState::Queued => "queued",
+            FileState::Downloading => "downloading",
+            FileState::WaitingDirect => "waiting_direct",
+            FileState::NeedRelayConfirm => "need_relay_confirm",
+            FileState::WaitingPeer => "waiting_peer",
+            FileState::Done => "done",
+            FileState::Failed => "failed",
+            FileState::SourceUnavailable => "source_unavailable",
+        }
+    }
+
+    pub(crate) fn parse(s: &str) -> Self {
+        match s {
+            "local" => FileState::Local,
+            "queued" => FileState::Queued,
+            "downloading" => FileState::Downloading,
+            "waiting_direct" => FileState::WaitingDirect,
+            "need_relay_confirm" => FileState::NeedRelayConfirm,
+            "waiting_peer" => FileState::WaitingPeer,
+            "done" => FileState::Done,
+            "failed" => FileState::Failed,
+            "source_unavailable" => FileState::SourceUnavailable,
+            _ => FileState::Remote,
+        }
+    }
+
+    /// True while a download task should be running for the item.
+    pub fn is_active(&self) -> bool {
+        matches!(
+            self,
+            FileState::Queued
+                | FileState::Downloading
+                | FileState::WaitingDirect
+                | FileState::NeedRelayConfirm
+                | FileState::WaitingPeer
+        )
+    }
+}
+
+/// File part of a timeline item.
+#[derive(Clone, Debug, Serialize)]
+pub struct FileItem {
+    /// File name as announced by the sender (not sanitized; display only).
+    pub name: String,
+    /// Size in bytes.
+    pub size: u64,
+    /// MIME type guessed by the sender.
+    pub mime: String,
+    /// Groups the files of one send action / one folder (hex), if any.
+    pub batch_id: Option<String>,
+    /// Relative path inside the folder (`dir/sub/name`), `/` separated, if any.
+    pub rel_path: Option<String>,
+    /// Local state.
+    pub state: FileState,
+    /// Bytes present locally (equals `size` for `Local` and `Done`).
+    pub bytes_done: u64,
+    /// Local path: the source file for `Local`, the saved file for `Done`.
+    pub local_path: Option<PathBuf>,
+    /// Failure reason for `Failed`.
+    pub error: Option<String>,
+}
+
+/// Content of a timeline item.
+#[derive(Clone, Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ItemContent {
+    /// A text message.
+    Text {
+        /// The text.
+        text: String,
+    },
+    /// A file entry.
+    File(FileItem),
+}
+
+/// One entry of the shared timeline.
+#[derive(Clone, Debug, Serialize)]
+pub struct TimelineItem {
+    /// Item id.
+    pub id: ItemId,
+    /// Wall clock part of the hybrid logical timestamp, Unix milliseconds.
+    pub timestamp_ms: u64,
+    /// Full hybrid logical timestamp (sort key together with `id`).
+    pub hlc: u64,
+    /// Display name of the author at the time of the query.
+    pub author_name: String,
+    /// True when this device created the item.
+    pub is_mine: bool,
+    /// Text or file.
+    #[serde(flatten)]
+    pub content: ItemContent,
+}
+
+/// User adjustable settings. All of them are stored locally.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Settings {
+    /// Relay policy.
+    pub relay_policy: RelayPolicy,
+    /// Files up to this size are downloaded automatically. `None` = no limit.
+    pub auto_download_limit: Option<u64>,
+    /// Directory downloads are saved into.
+    pub download_dir: PathBuf,
+    /// Self hosted relay url. `None` = use the configured default relays.
+    pub relay_url: Option<String>,
+    /// FerryBeam server url (mailbox / push). `None` = no server.
+    pub server_url: Option<String>,
+}
+
+/// Events emitted by a node. Delivered to every subscriber.
+#[derive(Clone, Debug, Serialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum Event {
+    /// The timeline changed (item added, deleted, or file state changed).
+    TimelineChanged {
+        /// The item that changed, when a single item is concerned.
+        item: Option<ItemId>,
+    },
+    /// The member list or a member's name/platform changed.
+    CircleChanged,
+    /// Progress of a download on this device.
+    TransferProgress {
+        /// File item.
+        item: ItemId,
+        /// Current state.
+        state: FileState,
+        /// Bytes received so far.
+        bytes_done: u64,
+        /// Total size.
+        total: u64,
+    },
+    /// Connection state of a peer changed.
+    PeerState {
+        /// Peer device.
+        device: DeviceId,
+        /// New state.
+        state: ConnState,
+    },
+    /// A device presented a valid ticket and asks to join. Answer with
+    /// `respond_pairing`.
+    PairingRequest {
+        /// Identifier to pass to `respond_pairing`.
+        request_id: u64,
+        /// Device asking to join.
+        device: DeviceId,
+        /// Name it announced.
+        name: String,
+        /// Platform it announced.
+        platform: Platform,
+    },
+    /// A file of at least the confirmation threshold would travel over the
+    /// relay. Answer with `confirm_relay`.
+    RelayConfirmNeeded {
+        /// File item.
+        item: ItemId,
+        /// File size.
+        size: u64,
+    },
+    /// Something went wrong in the background.
+    Error {
+        /// Machine readable code.
+        code: ErrorCode,
+        /// Human readable (English) detail.
+        message: String,
+        /// Related item, if any.
+        item: Option<ItemId>,
+    },
+    /// The subscriber was too slow and missed this many events; it should
+    /// re-read the state it displays.
+    Lagged {
+        /// Number of dropped events.
+        missed: u64,
+    },
+}

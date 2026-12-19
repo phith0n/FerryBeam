@@ -1,0 +1,58 @@
+name: ferrybeam
+description: "FerryBeam - share text and files between your own devices"
+publish_to: 'none'
+
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.14.0
+
+# Why each dependency was chosen is recorded in docs/app.md ("Dependencies").
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  material_ui: ^1.1.0
+  intl: ^0.20.3
+
+  # Rust bridge. The codegen binary must be the same version (2.13.0).
+  flutter_rust_bridge: 2.13.0
+  freezed_annotation: ^3.1.0
+  ferrybeam_bridge:
+    path: rust_builder
+
+  # Pairing: draw and scan QR codes.
+  qr: ^4.0.1
+  mobile_scanner: ^7.5.0
+
+  # Host integration.
+  file_selector: ^1.1.0
+  desktop_drop: ^0.8.4
+  pasteboard: ^0.6.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  # Needed by flutter_rust_bridge_codegen for Rust enums that carry data.
+  freezed: ^4.0.3
+  build_runner: ^2.17.1
+
+flutter:
+  uses-material-design: true
+  generate: true
+
+  assets:
+    - assets/fonts/OFL-AtkinsonHyperlegibleNext.txt
+    - assets/fonts/OFL-AtkinsonHyperlegibleMono.txt
+
+  fonts:
+    # Variable fonts (wght axis); weights are set through FontVariation in
+    # lib/theme/tokens.dart.
+    - family: Atkinson Hyperlegible Next
+      fonts:
+        - asset: assets/fonts/AtkinsonHyperlegibleNext.ttf
+    - family: Atkinson Hyperlegible Mono
+      fonts:
+        - asset: assets/fonts/AtkinsonHyperlegibleMono.ttf

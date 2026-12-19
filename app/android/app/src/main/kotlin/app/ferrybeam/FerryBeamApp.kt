@@ -1,0 +1,78 @@
+package app.ferrybeam
+
+import android.app.Application
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+
+/**
+ * Process-level setup. Everything here must work without an Activity,
+ * because the process can be started by a share intent, by the foreground
+ * service and (phase two) by a push message.
+ */
+class FerryBeamApp : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        createNotificationChannels()
+        NativeBridge.init(this)
+        watchNetwork()
+    }
+
+    private fun createNotificationChannels() {
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannels(
+            listOf(
+                NotificationChannel(
+                    CHANNEL_TRANSFERS,
+                    getString(R.string.channel_transfers),
+                    NotificationManager.IMPORTANCE_LOW,
+                ).apply {
+                    description = getString(R.string.channel_transfers_description)
+                    setShowBadge(false)
+                },
+                NotificationChannel(
+                    CHANNEL_ARRIVALS,
+                    getString(R.string.channel_arrivals),
+                    NotificationManager.IMPORTANCE_DEFAULT,
+                ),
+                NotificationChannel(
+                    CHANNEL_ACTIONS,
+                    getString(R.string.channel_actions),
+                    NotificationManager.IMPORTANCE_HIGH,
+                ).apply {
+                    description = getString(R.string.channel_actions_description)
+                },
+            ),
+        )
+    }
+
+    /**
+     * Android gives native code no way to observe network changes (the route
+     * monitor in iroh is a stub on this platform), so they are forwarded from
+     * here. Without this, an endpoint keeps using addresses of a network the
+     * phone has already left.
+     */
+    private fun watchNetwork() {
+        val connectivity = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        connectivity.registerDefaultNetworkCallback(
+            object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) = NativeBridge.notifyNetworkChanged()
+
+                override fun onLost(network: Network) = NativeBridge.notifyNetworkChanged()
+
+                override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) =
+                    NativeBridge.notifyNetworkChanged()
+            },
+        )
+    }
+
+    companion object {
+        const val CHANNEL_TRANSFERS = "transfers"
+
+        const val CHANNEL_ARRIVALS = "arrivals"
+        const val CHANNEL_ACTIONS = "actions"
+    }
+}

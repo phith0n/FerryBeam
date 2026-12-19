@@ -1,0 +1,18 @@
+include: package:flutter_lints/flutter.yaml
+
+analyzer:
+  exclude:
+    # Vendored build tooling (cargokit) with its own pubspec.
+    - rust_builder/**
+    # Generated: flutter_rust_bridge bindings and gen-l10n output.
+    - lib/src/rust/**
+    - lib/l10n/gen/**
+    - rust/**
+    - build/**
+    - android/**
+    - windows/**
+
+linter:
+  rules:
+    prefer_single_quotes: true
+    unawaited_futures: true

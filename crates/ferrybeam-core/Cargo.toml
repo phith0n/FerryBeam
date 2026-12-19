@@ -1,0 +1,39 @@
+[package]
+name = "ferrybeam-core"
+description = "FerryBeam core: identity, circle, sync, transfer, connection policy, storage"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = []
+# Test helpers: in-process relay with self-signed TLS, relay-only endpoints,
+# path override. Never enable in release builds of the app.
+test-utils = ["iroh/test-utils"]
+
+[dependencies]
+iroh = { version = "1.4", default-features = false, features = ["tls-ring", "portmapper"] }
+iroh-mdns-address-lookup = "0.6"
+n0-future = "0.3"
+tokio = { version = "1.49", features = ["rt", "sync", "time", "fs", "io-util", "macros"] }
+tokio-util = "0.7"
+rusqlite = { version = "0.42", features = ["bundled"] }
+prost = "0.14"
+blake3 = "1.8"
+ed25519-dalek = "3"
+curve25519-dalek = "5"
+chacha20poly1305 = "0.10"
+rand = "0.10"
+data-encoding = "2.10"
+thiserror = "2"
+tracing = "0.1"
+serde = { version = "1", features = ["derive"] }
+mime_guess = "2"
+zeroize = "1.9"
+
+[dev-dependencies]
+ferrybeam-core = { path = ".", features = ["test-utils"] }
+tokio = { version = "1.49", features = ["rt-multi-thread", "macros", "time", "fs", "io-util", "sync"] }
+tempfile = "3"
+serde_json = "1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

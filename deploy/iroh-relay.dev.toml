@@ -1,0 +1,15 @@
+# iroh-relay configuration for local development (no TLS, no QUIC).
+#
+#   iroh-relay --dev --config-path deploy/iroh-relay.dev.toml
+#
+# `--dev` serves plain HTTP on port 3340. Start ferrybeam-server with
+# `deploy/ferrybeam-server.dev.toml` first and give the relay the same token:
+#
+#   IROH_RELAY_HTTP_BEARER_TOKEN=dev-relay-token
+
+[limits.client.rx]
+bytes_per_second = 131072
+max_burst_bytes = 262144
+
+[access.http]
+url = "http://127.0.0.1:8081/internal/relay-auth"

@@ -1,0 +1,18 @@
+# ferrybeam-server configuration for local development.
+#
+#   cargo run -p ferrybeam-server -- --config deploy/ferrybeam-server.dev.toml
+#
+# Not for production: the relay token below is public.
+
+[server]
+listen = "127.0.0.1:8080"
+internal_listen = "127.0.0.1:8081"
+# Relative to the working directory (the repository root with `cargo run`);
+# deploy/secrets/ is git-ignored and is created on demand.
+database = "deploy/secrets/ferrybeam-dev.sqlite"
+
+[relay]
+auth_token = "dev-relay-token"
+
+[log]
+level = "info,ferrybeam_server=debug"

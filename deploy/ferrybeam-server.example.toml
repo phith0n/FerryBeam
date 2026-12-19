@@ -1,0 +1,111 @@
+# ferrybeam-server configuration. Every key is optional; the values shown are
+# the defaults unless a comment says otherwise.
+#
+# Copy to `ferrybeam-server.local.toml` (git-ignored). Any key can also be set
+# through the environment as FERRYBEAM__<SECTION>__<KEY>, for example
+#   FERRYBEAM__SERVER__LISTEN=0.0.0.0:8080
+#   FERRYBEAM__RELAY__AUTH_TOKEN=...
+#   FERRYBEAM__PUSH__FCM__SERVICE_ACCOUNT_FILE=/secrets/fcm-service-account.json
+# Environment variables win over this file. Unknown keys are an error.
+#
+# Check the result with:  ferrybeam-server --config <file> --check
+
+[server]
+# Public listener: /healthz and /v1/*.
+# (default 127.0.0.1:8080; docker-compose.yml sets 0.0.0.0:8080)
+listen = "0.0.0.0:8080"
+
+# Separate listener for /internal/relay-auth. When set, the callback is NOT
+# served on the public listener. Leave unset to serve it on `listen`
+# (then make sure your reverse proxy does not forward /internal/).
+# (default: unset; docker-compose.yml sets 0.0.0.0:8081)
+internal_listen = "0.0.0.0:8081"
+
+# SQLite database file (created if missing). Back this file up together with
+# its -wal and -shm companions, or use `sqlite3 <file> ".backup <copy>"`.
+database = "/data/ferrybeam.sqlite"
+
+# Real client address behind a reverse proxy. Without this, every request
+# appears to come from the proxy and the per-IP rate limit throttles all users
+# as one. The header is believed only when the TCP peer is listed in
+# `trusted_proxies`; anything a client put into the header itself is ignored.
+#   nginx:   proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+#   Caddy:   sets X-Forwarded-For by default
+# (default: "" and [] = use the TCP peer address)
+trusted_proxy_header = "X-Forwarded-For"
+trusted_proxies = ["172.30.0.0/24"]
+
+# Seconds to wait for in-flight requests when stopping.
+shutdown_grace_secs = 10
+
+[auth]
+# Allowed difference between X-FB-Timestamp and server time (design spec: 5 min).
+# The server's own clock must be correct (NTP).
+timestamp_window_secs = 300
+
+[limits]
+# One mailbox envelope (design spec: 16 KB).
+max_envelope_bytes = 16384
+# All envelopes waiting for one device (design spec: 1 MB).
+max_mailbox_bytes = 1048576
+# Envelopes older than this are deleted (design spec: 7 days).
+mailbox_ttl_secs = 604800
+# How often expired envelopes / nonces are purged.
+cleanup_interval_secs = 600
+# Maximum size of a device's allow list (its circle minus itself).
+max_allow_entries = 64
+# Maximum number of registered devices, 0 = unlimited. Anyone who knows the
+# API can register a device (there are no accounts), and registration is what
+# grants relay access - set this to something sensible for a private server.
+max_devices = 0
+# Unregister devices that made no request and no relay connection for this
+# many days, 0 = never.
+device_inactive_days = 180
+# GET /v1/mailbox page size without ?limit=, and the largest accepted limit.
+mailbox_page_default = 100
+mailbox_page_max = 500
+
+[rate_limit]
+# Token buckets: `*_per_minute` sustained, `*_burst` bucket size.
+# `*_per_minute = 0` switches a limit off.
+# Per client IP (IPv6: per /64), counted before any signature is checked.
+ip_per_minute = 600
+ip_burst = 300
+# Per authenticated device.
+device_per_minute = 300
+device_burst = 150
+# Wake requests per sending device (each one is a push to somebody's phone).
+wake_per_minute = 6
+wake_burst = 6
+
+[relay]
+# Shared secret the relay presents on POST /internal/relay-auth
+# (iroh-relay: IROH_RELAY_HTTP_BEARER_TOKEN). Generate with e.g.
+# `openssl rand -hex 32`. Prefer FERRYBEAM__RELAY__AUTH_TOKEN over writing it
+# here. Empty = the callback rejects everything, so the relay admits nobody.
+auth_token = ""
+
+[push]
+# Pushes waiting to be sent; beyond this they are dropped (the envelope stays
+# in the mailbox either way).
+queue_size = 1024
+# Concurrent requests to the push service.
+concurrency = 16
+
+[push.fcm]
+# Firebase service account key (JSON). Empty = no push: pushes are only
+# logged, everything else works.
+service_account_file = ""
+# Leave alone outside of tests.
+api_base = "https://fcm.googleapis.com"
+timeout_secs = 10
+# android.ttl of the two kinds of push, in seconds.
+mail_ttl_secs = 86400
+wake_ttl_secs = 300
+
+[log]
+# trace | debug | info | warn | error, or a filter such as
+# "info,ferrybeam_server=debug". RUST_LOG overrides this.
+level = "info"
+# text | json
+format = "text"

@@ -1,0 +1,719 @@
+//! Network layer: the iroh endpoint, protocol routing, and one long-lived
+//! sync connection per circle member.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    net::{Ipv4Addr, SocketAddr},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, Weak,
+    },
+    time::Duration,
+};
+
+use iroh::{
+    endpoint::{presets, Connection},
+    protocol::{AcceptError, ProtocolHandler, Router},
+    Endpoint, EndpointAddr, RelayMode, RelayUrl, TransportAddr, Watcher,
+};
+use iroh_mdns_address_lookup::{DiscoveryEvent, MdnsAddressLookup};
+use n0_future::StreamExt;
+use tokio::sync::{watch, Notify};
+use tokio_util::sync::CancellationToken;
+use tracing::{debug, info, warn};
+
+use crate::{
+    error::{Error, Result},
+    hlc,
+    node::{lock, Inner},
+    op::OpBody,
+    pair, sync,
+    types::{ConnState, DeviceId, Event, RelayPolicy},
+    wire::{ALPN_PAIR, ALPN_SYNC, ALPN_XFER, CLOSE_OK, CLOSE_REMOVED},
+    xfer::{self, XferConn},
+};
+
+/// mDNS service name: peers appear as `<id>._ferrybeam._udp.local`.
+const MDNS_SERVICE: &str = "ferrybeam";
+
+/// The running network endpoint.
+pub(crate) struct Net {
+    pub endpoint: Endpoint,
+    router: Router,
+    /// Cancelled when this endpoint is stopped (restart or shutdown).
+    pub cancel: CancellationToken,
+    /// False under the `Offline` policy: no relay is configured at all.
+    pub relay_enabled: bool,
+}
+
+impl std::fmt::Debug for Net {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Net")
+            .field("relay_enabled", &self.relay_enabled)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A live sync session with a peer.
+pub(crate) struct SessionHandle {
+    pub id: u64,
+    pub conn: Connection,
+    /// Device that dialed the connection (used to break ties).
+    pub dialer: DeviceId,
+    pub cancel: CancellationToken,
+    /// What the peer confirmed to hold, per author (gap-free maximum).
+    pub acked: Arc<Mutex<BTreeMap<DeviceId, u64>>>,
+    /// The peer finished sending its backlog on this session.
+    pub peer_backlog_done: Arc<AtomicBool>,
+}
+
+/// Per-member connection bookkeeping.
+pub(crate) struct PeerSlot {
+    pub state: ConnState,
+    pub session: Option<SessionHandle>,
+    /// Wakes the dial loop (session ended, peer discovered, network change).
+    pub kick: Arc<Notify>,
+    /// Stops the dial loop of this peer.
+    pub task_cancel: CancellationToken,
+    /// Outgoing transfer connection, opened on demand.
+    pub xfer: Arc<tokio::sync::Mutex<Option<XferConn>>>,
+    /// Transfer connections accepted from this peer.
+    pub incoming: Vec<Connection>,
+}
+
+impl PeerSlot {
+    fn new(task_cancel: CancellationToken) -> Self {
+        Self {
+            state: ConnState::Offline,
+            session: None,
+            kick: Arc::new(Notify::new()),
+            task_cancel,
+            xfer: Arc::new(tokio::sync::Mutex::new(None)),
+            incoming: Vec::new(),
+        }
+    }
+
+    /// True when the backlog exchange on the current session is complete and
+    /// the peer acknowledged everything in `my_vv`.
+    pub fn in_sync(&self, my_vv: &BTreeMap<DeviceId, u64>) -> bool {
+        let Some(session) = &self.session else {
+            return false;
+        };
+        if !session.peer_backlog_done.load(Ordering::Relaxed) {
+            return false;
+        }
+        let acked = lock(&session.acked);
+        my_vv
+            .iter()
+            .all(|(author, seq)| acked.get(author).copied().unwrap_or(0) >= *seq)
+    }
+
+    fn has_live_session(&self) -> bool {
+        self.session
+            .as_ref()
+            .is_some_and(|s| s.conn.close_reason().is_none())
+    }
+
+    /// Closes everything that belongs to this peer.
+    fn close_all(&mut self, code: u32) {
+        self.task_cancel.cancel();
+        if let Some(session) = self.session.take() {
+            session.cancel.cancel();
+            session.conn.close(code.into(), b"");
+        }
+        for conn in self.incoming.drain(..) {
+            conn.close(code.into(), b"");
+        }
+        if let Ok(mut guard) = self.xfer.try_lock() {
+            if let Some(x) = guard.take() {
+                x.conn.close(code.into(), b"");
+            }
+        }
+        self.state = ConnState::Offline;
+    }
+}
+
+/// Classifies the path a connection currently sends application data on.
+pub(crate) fn conn_kind(conn: &Connection) -> ConnState {
+    let paths = conn.paths();
+    let mut any_ip = false;
+    let mut any_relay = false;
+    for path in paths.iter() {
+        if path.is_selected() {
+            return if path.is_relay() {
+                ConnState::Relay
+            } else {
+                ConnState::Direct
+            };
+        }
+        any_ip |= !path.is_relay();
+        any_relay |= path.is_relay();
+    }
+    // No path selected yet: be conservative, anything that could be the
+    // relay counts as the relay.
+    if any_ip && !any_relay {
+        ConnState::Direct
+    } else {
+        ConnState::Relay
+    }
+}
+
+/// Follows the path of a connection. The receiver yields `Offline` once the
+/// connection is closed.
+pub(crate) fn watch_paths(conn: &Connection) -> watch::Receiver<ConnState> {
+    let mut events = conn.path_events();
+    let weak = conn.weak_handle();
+    let (tx, rx) = watch::channel(conn_kind(conn));
+    tokio::spawn(async move {
+        while events.next().await.is_some() {
+            let Some(conn) = weak.upgrade() else {
+                break;
+            };
+            let kind = conn_kind(&conn);
+            drop(conn);
+            tx.send_if_modified(|cur| {
+                if *cur != kind {
+                    *cur = kind;
+                    true
+                } else {
+                    false
+                }
+            });
+            if tx.is_closed() {
+                return;
+            }
+        }
+        let _ = tx.send(ConnState::Offline);
+    });
+    rx
+}
+
+/// Remote direct addresses of the open paths of a connection.
+pub(crate) fn direct_remote_addrs(conn: &Connection) -> Vec<SocketAddr> {
+    conn.paths()
+        .iter()
+        .filter_map(|p| match p.remote_addr() {
+            TransportAddr::Ip(addr) => Some(*addr),
+            _ => None,
+        })
+        .collect()
+}
+
+fn relay_mode(inner: &Inner) -> Result<RelayMode> {
+    let settings = inner.settings();
+    if settings.relay_policy == RelayPolicy::Offline {
+        return Ok(RelayMode::Disabled);
+    }
+    #[cfg(feature = "test-utils")]
+    if let Some(map) = &inner.cfg.test.relay_map {
+        return Ok(RelayMode::Custom(map.clone()));
+    }
+    let parse = |s: &str| {
+        s.parse::<RelayUrl>()
+            .map_err(|_| Error::InvalidArgument(format!("invalid relay url {s:?}")))
+    };
+    if let Some(url) = &settings.relay_url {
+        return Ok(RelayMode::custom([parse(url)?]));
+    }
+    if !inner.cfg.default_relays.is_empty() {
+        let urls = inner
+            .cfg
+            .default_relays
+            .iter()
+            .map(|s| parse(s))
+            .collect::<Result<Vec<_>>>()?;
+        return Ok(RelayMode::custom(urls));
+    }
+    // Development default: iroh public relays.
+    Ok(iroh::endpoint::default_relay_mode())
+}
+
+fn builder(inner: &Inner, mode: &RelayMode) -> iroh::endpoint::Builder {
+    #[allow(unused_mut)]
+    let mut b = Endpoint::builder(presets::Minimal)
+        .secret_key(inner.secret.clone())
+        .relay_mode(mode.clone());
+    #[cfg(feature = "test-utils")]
+    {
+        if inner.cfg.test.relay_map.is_some() {
+            b = b.ca_tls_config(iroh::tls::CaTlsConfig::insecure_skip_verify());
+        }
+        if inner.cfg.test.relay_only {
+            b = b.clear_ip_transports();
+        }
+    }
+    b
+}
+
+fn relay_only(inner: &Inner) -> bool {
+    #[cfg(feature = "test-utils")]
+    {
+        inner.cfg.test.relay_only
+    }
+    #[cfg(not(feature = "test-utils"))]
+    {
+        let _ = inner;
+        false
+    }
+}
+
+/// Binds the endpoint and starts every network task. Stores the result in
+/// `inner.net`.
+pub(crate) async fn start(inner: &Arc<Inner>) -> Result<()> {
+    let _guard = inner.net_lock.lock().await;
+    start_locked(inner).await
+}
+
+async fn start_locked(inner: &Arc<Inner>) -> Result<()> {
+    if inner.shutdown.is_cancelled() {
+        return Err(Error::Shutdown);
+    }
+    let mode = relay_mode(inner)?;
+    let relay_enabled = mode != RelayMode::Disabled;
+    let relay_only = relay_only(inner);
+
+    // Prefer the port used last time so addresses remembered by peers stay
+    // valid across restarts.
+    let saved_port = inner
+        .store
+        .setting("bind_port")?
+        .and_then(|p| p.parse::<u16>().ok())
+        .filter(|p| *p != 0);
+    let mut endpoint = None;
+    let mut last_err = String::new();
+    let attempts: &[Option<u16>] = match (saved_port, relay_only) {
+        (Some(_), false) => &[saved_port, None],
+        _ => &[None],
+    };
+    for port in attempts {
+        let mut b = builder(inner, &mode);
+        if let Some(port) = port {
+            b = match b.bind_addr((Ipv4Addr::UNSPECIFIED, *port)) {
+                Ok(b) => b,
+                Err(_) => continue,
+            };
+        }
+        match b.bind().await {
+            Ok(ep) => {
+                endpoint = Some(ep);
+                break;
+            }
+            Err(e) => last_err = e.to_string(),
+        }
+    }
+    let endpoint =
+        endpoint.ok_or_else(|| Error::Network(format!("cannot bind endpoint: {last_err}")))?;
+    if let Some(port) = endpoint
+        .bound_sockets()
+        .iter()
+        .find(|a| a.is_ipv4())
+        .map(|a| a.port())
+    {
+        if Some(port) != saved_port {
+            inner.store.set_setting("bind_port", Some(&port.to_string()))?;
+        }
+    }
+
+    let cancel = inner.shutdown.child_token();
+    let weak = Arc::downgrade(inner);
+
+    if inner.cfg.enable_mdns && !relay_only {
+        match MdnsAddressLookup::builder()
+            .service_name(MDNS_SERVICE)
+            .build(endpoint.id())
+        {
+            Ok(mdns) => match endpoint.address_lookup() {
+                Ok(services) => {
+                    services.add(mdns.clone());
+                    tokio::spawn(mdns_task(weak.clone(), mdns, cancel.clone()));
+                }
+                Err(e) => warn!("mDNS not registered: {e}"),
+            },
+            Err(e) => warn!("mDNS is not available on this network: {e}"),
+        }
+    }
+
+    let router = Router::builder(endpoint.clone())
+        .accept(ALPN_PAIR, PairProtocol(weak.clone()))
+        .accept(ALPN_SYNC, SyncProtocol(weak.clone()))
+        .accept(ALPN_XFER, XferProtocol(weak.clone()))
+        .spawn();
+
+    let net = Arc::new(Net {
+        endpoint,
+        router,
+        cancel: cancel.clone(),
+        relay_enabled,
+    });
+    *inner.net.write().unwrap_or_else(|e| e.into_inner()) = Some(net.clone());
+
+    tokio::spawn(relay_announce_task(weak.clone(), net.clone()));
+    tokio::spawn(xfer::idle_janitor(weak, cancel));
+    reconcile_peers(inner);
+    Ok(())
+}
+
+/// Stops the endpoint and every session.
+pub(crate) async fn stop(inner: &Arc<Inner>) {
+    let _guard = inner.net_lock.lock().await;
+    stop_locked(inner).await;
+}
+
+async fn stop_locked(inner: &Arc<Inner>) {
+    let net = inner.net.write().unwrap_or_else(|e| e.into_inner()).take();
+    let Some(net) = net else {
+        return;
+    };
+    net.cancel.cancel();
+    let mut went_offline = Vec::new();
+    {
+        let mut peers = lock(&inner.peers);
+        for (device, mut slot) in peers.drain() {
+            if slot.state != ConnState::Offline {
+                went_offline.push(device);
+            }
+            slot.close_all(CLOSE_OK);
+        }
+    }
+    for device in went_offline {
+        inner.emit(Event::PeerState {
+            device,
+            state: ConnState::Offline,
+        });
+    }
+    inner.bump_peers();
+    // Closes the endpoint; bounded so a dead network cannot stall shutdown.
+    if tokio::time::timeout(Duration::from_secs(5), net.router.shutdown())
+        .await
+        .is_err()
+    {
+        debug!("endpoint close timed out");
+    }
+}
+
+/// Rebinds the endpoint with the current settings.
+pub(crate) async fn restart(inner: &Arc<Inner>) -> Result<()> {
+    let _guard = inner.net_lock.lock().await;
+    stop_locked(inner).await;
+    start_locked(inner).await
+}
+
+/// Makes the set of dial loops match the set of active members.
+pub(crate) fn reconcile_peers(inner: &Arc<Inner>) {
+    let Some(net) = inner.net() else {
+        return;
+    };
+    let active: BTreeSet<DeviceId> = match inner.store.active_members() {
+        Ok(members) => members
+            .into_iter()
+            .map(|m| m.device)
+            .filter(|d| *d != inner.me)
+            .collect(),
+        Err(e) => {
+            warn!("cannot read members: {e}");
+            return;
+        }
+    };
+    let mut events = Vec::new();
+    {
+        let mut peers = lock(&inner.peers);
+        let gone: Vec<DeviceId> = peers
+            .keys()
+            .filter(|d| !active.contains(d))
+            .copied()
+            .collect();
+        for device in gone {
+            if let Some(mut slot) = peers.remove(&device) {
+                if slot.state != ConnState::Offline {
+                    events.push(device);
+                }
+                slot.task_cancel.cancel();
+                // Leave the session open for a moment so the operation that
+                // removed the member can still reach it, then close.
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                    slot.close_all(CLOSE_REMOVED);
+                });
+            }
+        }
+        for device in &active {
+            if !peers.contains_key(device) {
+                let slot = PeerSlot::new(net.cancel.child_token());
+                tokio::spawn(peer_loop(
+                    inner.clone(),
+                    net.clone(),
+                    *device,
+                    slot.kick.clone(),
+                    slot.task_cancel.clone(),
+                ));
+                peers.insert(*device, slot);
+            }
+        }
+    }
+    for device in events {
+        inner.emit(Event::PeerState {
+            device,
+            state: ConnState::Offline,
+        });
+    }
+    inner.bump_peers();
+}
+
+/// Wakes every dial loop.
+pub(crate) fn kick_all(inner: &Inner) {
+    for slot in lock(&inner.peers).values() {
+        slot.kick.notify_one();
+    }
+}
+
+fn kick(inner: &Inner, device: &DeviceId) {
+    if let Some(slot) = lock(&inner.peers).get(device) {
+        slot.kick.notify_one();
+    }
+}
+
+impl Net {
+    /// Everything known about how to reach `device`.
+    pub fn peer_addr(&self, inner: &Inner, device: &DeviceId) -> Result<EndpointAddr> {
+        let key = device.to_public()?;
+        let mut addrs = Vec::new();
+        if self.relay_enabled {
+            if let Some(url) = inner
+                .store
+                .member(device)?
+                .and_then(|m| m.relay_url)
+                .and_then(|u| u.parse::<RelayUrl>().ok())
+            {
+                addrs.push(TransportAddr::Relay(url));
+            }
+        }
+        for addr in inner.store.peer_addrs(device)? {
+            if let Ok(sa) = addr.parse::<SocketAddr>() {
+                addrs.push(TransportAddr::Ip(sa));
+            }
+        }
+        Ok(EndpointAddr::from_parts(key, addrs))
+    }
+}
+
+/// Keeps one sync session to `device` alive: dials, and redials with
+/// exponential back-off when the session ends.
+async fn peer_loop(
+    inner: Arc<Inner>,
+    net: Arc<Net>,
+    device: DeviceId,
+    kick: Arc<Notify>,
+    cancel: CancellationToken,
+) {
+    let tuning = inner.cfg.tuning.clone();
+    let mut delay = tuning.reconnect_min;
+    loop {
+        if cancel.is_cancelled() {
+            return;
+        }
+        let live = lock(&inner.peers)
+            .get(&device)
+            .is_some_and(|s| s.has_live_session());
+        if live {
+            delay = tuning.reconnect_min;
+            tokio::select! {
+                _ = cancel.cancelled() => return,
+                _ = kick.notified() => {}
+                _ = tokio::time::sleep(Duration::from_secs(5)) => {}
+            }
+            continue;
+        }
+        let attempt = tokio::select! {
+            _ = cancel.cancelled() => return,
+            r = sync::dial(&inner, &net, device) => r,
+        };
+        match attempt {
+            Ok(()) => delay = tuning.reconnect_min,
+            Err(e) => {
+                debug!(peer = %device.short(), "sync dial failed: {e}");
+                let wait = if matches!(e, Error::NotMember) {
+                    tuning.reconnect_max
+                } else {
+                    delay
+                };
+                tokio::select! {
+                    _ = cancel.cancelled() => return,
+                    _ = kick.notified() => {}
+                    _ = tokio::time::sleep(wait) => {}
+                }
+                delay = (delay * 2).min(tuning.reconnect_max);
+            }
+        }
+    }
+}
+
+/// Updates the connection state of a peer if `session_id` is still its
+/// current session.
+pub(crate) fn set_peer_state(inner: &Inner, device: &DeviceId, session_id: u64, state: ConnState) {
+    let changed = {
+        let mut peers = lock(&inner.peers);
+        match peers.get_mut(device) {
+            Some(slot) if slot.session.as_ref().is_some_and(|s| s.id == session_id) => {
+                let changed = slot.state != state;
+                slot.state = state;
+                changed
+            }
+            _ => false,
+        }
+    };
+    if changed {
+        debug!(peer = %device.short(), state = state.as_str(), "peer state");
+        inner.emit(Event::PeerState {
+            device: *device,
+            state,
+        });
+        inner.bump_conns();
+    }
+}
+
+/// Called when a session ends: clears it (if still current), reports the
+/// peer offline and wakes the dial loop.
+pub(crate) fn session_ended(inner: &Inner, device: &DeviceId, session_id: u64) {
+    let was_online = {
+        let mut peers = lock(&inner.peers);
+        match peers.get_mut(device) {
+            Some(slot) if slot.session.as_ref().is_some_and(|s| s.id == session_id) => {
+                slot.session = None;
+                let was = slot.state != ConnState::Offline;
+                slot.state = ConnState::Offline;
+                slot.kick.notify_one();
+                was
+            }
+            _ => false,
+        }
+    };
+    if was_online {
+        inner.emit(Event::PeerState {
+            device: *device,
+            state: ConnState::Offline,
+        });
+    }
+    inner.bump_conns();
+}
+
+/// Remembers the direct addresses a peer is reachable at.
+pub(crate) fn remember_addrs(inner: &Inner, device: &DeviceId, conn: &Connection) {
+    let now = hlc::wall_ms();
+    for addr in direct_remote_addrs(conn) {
+        if let Err(e) = inner.store.remember_peer_addr(device, &addr.to_string(), now) {
+            debug!("cannot remember peer address: {e}");
+        }
+    }
+}
+
+/// Writes a `DeviceInfo` operation when the home relay of this device
+/// changes, so the other members can dial it without any lookup service.
+async fn relay_announce_task(weak: Weak<Inner>, net: Arc<Net>) {
+    let mut watcher = net.endpoint.watch_addr();
+    loop {
+        // Debounce: relay selection can flap briefly at start-up.
+        tokio::select! {
+            _ = net.cancel.cancelled() => return,
+            _ = tokio::time::sleep(Duration::from_secs(2)) => {}
+        }
+        let Some(inner) = weak.upgrade() else {
+            return;
+        };
+        let current = watcher.get().relay_urls().next().map(|u| u.to_string());
+        if let Ok(Some(row)) = inner.store.member(&inner.me) {
+            let announce = match (&current, &row.relay_url) {
+                (Some(cur), known) => known.as_ref() != Some(cur),
+                // Only retract the relay when this device stopped using
+                // relays altogether; a relay that is merely unreachable for
+                // a while stays announced.
+                (None, Some(_)) => !net.relay_enabled,
+                (None, None) => false,
+            };
+            if announce {
+                info!("announcing relay change");
+                if let Err(e) = inner.local_op(
+                    OpBody::DeviceInfo {
+                        name: row.name,
+                        platform: row.platform,
+                        relay_url: current,
+                    },
+                    None,
+                ) {
+                    warn!("cannot announce relay: {e}");
+                }
+            }
+        }
+        drop(inner);
+        tokio::select! {
+            _ = net.cancel.cancelled() => return,
+            r = watcher.updated() => if r.is_err() { return },
+        }
+    }
+}
+
+/// Redials a member as soon as mDNS sees it on the local network.
+async fn mdns_task(weak: Weak<Inner>, mdns: MdnsAddressLookup, cancel: CancellationToken) {
+    let mut events = mdns.subscribe().await;
+    loop {
+        let event = tokio::select! {
+            _ = cancel.cancelled() => return,
+            e = events.next() => e,
+        };
+        let Some(event) = event else {
+            return;
+        };
+        if let DiscoveryEvent::Discovered { endpoint_info, .. } = event {
+            let Some(inner) = weak.upgrade() else {
+                return;
+            };
+            let device = DeviceId::from(endpoint_info.endpoint_id);
+            kick(&inner, &device);
+        }
+    }
+}
+
+// ---------------------------------------------------------------- handlers
+
+fn upgrade(weak: &Weak<Inner>) -> std::result::Result<(Arc<Inner>, Arc<Net>), AcceptError> {
+    let gone = || AcceptError::from_err(std::io::Error::other("node is shutting down"));
+    let inner = weak.upgrade().ok_or_else(gone)?;
+    let net = inner.net().ok_or_else(gone)?;
+    Ok((inner, net))
+}
+
+#[derive(Debug, Clone)]
+struct PairProtocol(Weak<Inner>);
+
+impl ProtocolHandler for PairProtocol {
+    async fn accept(&self, connection: Connection) -> std::result::Result<(), AcceptError> {
+        let (inner, _net) = upgrade(&self.0)?;
+        if let Err(e) = pair::serve(&inner, &connection).await {
+            debug!("pairing connection ended: {e}");
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone)]
+struct SyncProtocol(Weak<Inner>);
+
+impl ProtocolHandler for SyncProtocol {
+    async fn accept(&self, connection: Connection) -> std::result::Result<(), AcceptError> {
+        let (inner, net) = upgrade(&self.0)?;
+        if let Err(e) = sync::accept(&inner, &net, connection).await {
+            debug!("incoming sync connection refused: {e}");
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone)]
+struct XferProtocol(Weak<Inner>);
+
+impl ProtocolHandler for XferProtocol {
+    async fn accept(&self, connection: Connection) -> std::result::Result<(), AcceptError> {
+        let (inner, net) = upgrade(&self.0)?;
+        xfer::serve_connection(inner, net, connection).await;
+        Ok(())
+    }
+}

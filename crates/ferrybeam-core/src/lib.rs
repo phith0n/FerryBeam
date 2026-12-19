@@ -1,0 +1,48 @@
+//! FerryBeam core library.
+//!
+//! Shares text and files between the devices of one person. This crate holds
+//! everything except the user interface: device identity, the device circle,
+//! the signed operation log and its sync protocol, file transfer with
+//! resume, connection state and relay policy, and local storage.
+//!
+//! The entry point is [`Node`]. A user interface (or the command line client)
+//! starts one node, calls its methods and listens to its [`Event`]s; it never
+//! touches the network stack or the database directly. See `docs/core-api.md`
+//! for the full description of the facade.
+
+#![warn(missing_docs)]
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
+mod net;
+mod node;
+mod pair;
+mod sync;
+mod wire;
+mod xfer;
+
+pub mod config;
+pub mod envelope;
+pub mod error;
+pub mod hlc;
+pub mod keystore;
+pub mod mailbox;
+pub mod op;
+pub mod proto;
+pub mod sanitize;
+pub mod store;
+pub mod ticket;
+pub mod types;
+
+pub use config::{NodeConfig, Tuning};
+#[cfg(feature = "test-utils")]
+pub use config::TestOptions;
+pub use error::{Error, ErrorCode, Result};
+pub use keystore::{KeyProtector, PlainKeyProtector};
+pub use mailbox::{DeliveryError, MailboxMessage, NoDelivery, OfflineDelivery};
+pub use node::{EventStream, Node, PairingRequestInfo, MAX_FILES_PER_SEND, MAX_TIMELINE_PAGE};
+pub use types::{
+    Circle, CircleId, ConnState, DeviceId, DeviceInfo, Event, FileItem, FileState, ItemContent,
+    ItemId, Member, Platform, RelayPolicy, Settings, TimelineItem,
+};
+pub use wire::{ALPN_PAIR, ALPN_SYNC, ALPN_XFER};
+pub use xfer::PART_EXTENSION;

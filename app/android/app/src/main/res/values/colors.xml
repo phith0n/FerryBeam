@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_background">#17202A</color>
+    <!-- Window background while Flutter starts; matches the app's "fog". -->
+    <color name="launch_background">#EEF1F4</color>
+</resources>

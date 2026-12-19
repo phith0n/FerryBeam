@@ -1,0 +1,523 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+
+import '../backend/backend.dart';
+import '../l10n/gen/l10n.dart';
+import '../platform/platform_services.dart';
+import '../state/app_controller.dart';
+import '../theme/theme.dart';
+import 'devices/add_device.dart';
+import 'devices/devices_page.dart';
+import 'format.dart';
+import 'scope.dart';
+import 'settings/settings_page.dart';
+import 'timeline/timeline_page.dart';
+import 'widgets/platform_icon.dart';
+
+/// The three pages and the navigation around them: a bottom bar on phones, a
+/// side rail on wide windows. Also the one place that turns [Notice]s into
+/// snackbars, dialogs and system notifications.
+class AppShell extends StatefulWidget {
+  const AppShell({
+    super.key,
+    this.diagnosticsBuilder,
+    this.initialTab = 0,
+    this.initialOpen,
+  });
+
+  final WidgetBuilder? diagnosticsBuilder;
+  final int initialTab;
+
+  /// `probe` or `add`: a page to open on top once the app is ready.
+  final String? initialOpen;
+
+  @override
+  State<AppShell> createState() => _AppShellState();
+}
+
+class _AppShellState extends State<AppShell> {
+  static const _timeline = 0;
+  static const _devices = 1;
+
+  late int _index = widget.initialTab;
+  bool _initialOpenDone = false;
+  bool _unseenArrivals = false;
+  StreamSubscription<Notice>? _notices;
+  StreamSubscription<SharedPayload>? _shares;
+  AppController? _controller;
+  TransferStatus? _lastStatus;
+  final _openPairingDialogs = <String>{};
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final controller = AppScope.read(context);
+    if (!identical(controller, _controller)) {
+      _controller?.removeListener(_syncTransferStatus);
+      _notices?.cancel();
+      _shares?.cancel();
+      _controller = controller;
+      controller.addListener(_syncTransferStatus);
+      _notices = controller.notices.listen(_onNotice);
+      final platform = AppScope.platformOf(context);
+      _shares = platform.shares.listen(_onShare);
+      platform.takeInitialShare().then((share) {
+        if (share != null) _onShare(share);
+      });
+    }
+    final l = L10n.of(context);
+    AppScope.platformOf(context).configureTray(
+      showLabel: l.trayShow,
+      quitLabel: l.trayQuit,
+      tooltip: 'FerryBeam',
+    );
+  }
+
+  @override
+  void dispose() {
+    _controller?.removeListener(_syncTransferStatus);
+    _notices?.cancel();
+    _shares?.cancel();
+    super.dispose();
+  }
+
+  void _go(int index) => setState(() {
+    _index = index;
+    if (index == _timeline) _unseenArrivals = false;
+  });
+
+  void _addDevice() {
+    _go(_devices);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) showAddDevice(context);
+    });
+  }
+
+  // ------------------------------------------------------------ incoming
+
+  Future<void> _onShare(SharedPayload share) async {
+    if (share.isEmpty || !mounted) return;
+    final l = L10n.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    final controller = AppScope.read(context);
+    _go(_timeline);
+    if (share.paths.isNotEmpty) await controller.sendFiles(share.paths);
+    final text = share.text?.trim();
+    if (text != null && text.isNotEmpty) await controller.sendText(text);
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          share.paths.isEmpty ? l.sentText : l.sentFiles(share.paths.length),
+        ),
+      ),
+    );
+  }
+
+  void _onNotice(Notice notice) {
+    if (!mounted) return;
+    final l = L10n.of(context);
+    final platform = AppScope.platformOf(context);
+    final messenger = ScaffoldMessenger.of(context);
+    final background = !platform.appInForeground;
+
+    switch (notice) {
+      case IncomingNotice(:final items, :final from):
+        if (_index != _timeline) setState(() => _unseenArrivals = true);
+        if (background) {
+          final last = items.last;
+          platform.notify(
+            AppNotification(
+              id: 1,
+              title: from?.name ?? 'FerryBeam',
+              body: switch (last) {
+                TextItem(:final text) when items.length == 1 => text,
+                FileItem(:final name) when items.length == 1 => name,
+                _ => l.notifyItems(items.length),
+              },
+            ),
+          );
+        }
+      case DownloadedNotice(:final item):
+        if (background) {
+          platform.notify(
+            AppNotification(
+              id: 2,
+              title: l.notifySaved,
+              body: item.name,
+            ),
+          );
+        }
+      case RelayConfirmNotice(:final item):
+        if (background) {
+          platform.notify(
+            AppNotification(
+              id: 3,
+              title: l.notifyRelayTitle,
+              body: l.notifyRelayBody(item.name, formatBytes(item.size)),
+              important: true,
+            ),
+          );
+        } else if (_index != _timeline) {
+          messenger.showSnackBar(
+            SnackBar(
+              content: Text(l.notifyRelayTitle),
+              action: SnackBarAction(
+                label: l.view,
+                onPressed: () => _go(_timeline),
+              ),
+            ),
+          );
+        }
+      case PairingNotice(:final request):
+        if (background) {
+          platform.notify(
+            AppNotification(
+              id: 4,
+              title: l.pairRequestTitle(request.device.name),
+              body: l.pairRequestBody,
+              important: true,
+            ),
+          );
+        }
+        _showPairingDialog(request);
+      case ErrorNotice(:final message):
+        messenger.showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
+  void _showPairingDialog(PairingRequest request) {
+    if (!_openPairingDialogs.add(request.requestId)) return;
+    // AppScope sits above the navigator, so the dialog can read it directly.
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        // Close by itself once the request is answered from anywhere.
+        final pending = AppScope.of(dialogContext).pairingRequests.any(
+          (r) => r.requestId == request.requestId,
+        );
+        if (!pending) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (dialogContext.mounted &&
+                _openPairingDialogs.remove(request.requestId)) {
+              Navigator.of(dialogContext).pop();
+            }
+          });
+        }
+        return Dialog(
+          backgroundColor: Colors.transparent,
+          elevation: 0,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: PairingRequestCard(request: request),
+          ),
+        );
+      },
+    ).whenComplete(() => _openPairingDialogs.remove(request.requestId));
+  }
+
+  /// Mirrors active transfers into the Android foreground service.
+  void _syncTransferStatus() {
+    final controller = _controller;
+    if (controller == null || !mounted) return;
+    final platform = AppScope.platformOf(context);
+    if (!platform.isAndroid) return;
+    final l = L10n.of(context);
+    final active = controller.activeTransfers;
+    TransferStatus? status;
+    if (active.isNotEmpty) {
+      final moving = active
+          .where((f) => f.state == FileState.transferring)
+          .toList();
+      final total = active.fold<int>(0, (sum, f) => sum + f.size);
+      final received = active.fold<int>(0, (sum, f) => sum + f.received);
+      status = TransferStatus(
+        title: active.length == 1
+            ? active.first.name
+            : l.transferCount(active.length),
+        text: moving.isEmpty
+            ? l.transferWaiting
+            : formatProgressBytes(received, total),
+        progress: moving.isEmpty || total == 0 ? null : received / total,
+      );
+    }
+    final last = _lastStatus;
+    final same = status == null
+        ? last == null
+        : last != null &&
+              last.title == status.title &&
+              ((last.progress ?? -1) * 100).floor() ==
+                  ((status.progress ?? -1) * 100).floor();
+    if (same) return;
+    _lastStatus = status;
+    platform.setTransferStatus(status);
+  }
+
+  // ---------------------------------------------------------------- build
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L10n.of(context);
+    final app = AppScope.of(context);
+    final c = context.fb;
+
+    if (!app.ready) {
+      return Scaffold(
+        body: Center(
+          child: SizedBox(
+            width: 22,
+            height: 22,
+            child: CircularProgressIndicator(strokeWidth: 2, color: c.inkSoft),
+          ),
+        ),
+      );
+    }
+
+    if (!_initialOpenDone) {
+      _initialOpenDone = true;
+      final open = widget.initialOpen;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (open == 'probe' && widget.diagnosticsBuilder != null) {
+          Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: widget.diagnosticsBuilder!),
+          );
+        } else if (open == 'add') {
+          _addDevice();
+        }
+      });
+    }
+
+    final pages = IndexedStack(
+      index: _index,
+      children: [
+        TimelinePage(onAddDevice: _addDevice),
+        const DevicesPage(),
+        SettingsPage(diagnosticsBuilder: widget.diagnosticsBuilder),
+      ],
+    );
+
+    final destinations = [
+      _Destination(
+        l.navTimeline,
+        Icons.view_agenda_outlined,
+        Icons.view_agenda,
+        badge: _unseenArrivals,
+      ),
+      _Destination(
+        l.navDevices,
+        Icons.devices_outlined,
+        Icons.devices,
+        badge: app.pairingRequests.isNotEmpty,
+      ),
+      _Destination(l.navSettings, Icons.tune_outlined, Icons.tune),
+    ];
+
+    if (context.isWide) {
+      return Scaffold(
+        body: Row(
+          children: [
+            _SideRail(
+              destinations: destinations,
+              index: _index,
+              onSelect: _go,
+            ),
+            VerticalDivider(width: 1, color: c.line),
+            Expanded(child: pages),
+          ],
+        ),
+      );
+    }
+    return Scaffold(
+      body: pages,
+      bottomNavigationBar: DecoratedBox(
+        decoration: BoxDecoration(
+          border: Border(top: BorderSide(color: c.line)),
+        ),
+        child: NavigationBar(
+          selectedIndex: _index,
+          onDestinationSelected: _go,
+          destinations: [
+            for (final d in destinations)
+              NavigationDestination(
+                icon: _Badged(show: d.badge, child: Icon(d.icon)),
+                selectedIcon: _Badged(
+                  show: d.badge,
+                  child: Icon(d.selectedIcon),
+                ),
+                label: d.label,
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _Destination {
+  const _Destination(
+    this.label,
+    this.icon,
+    this.selectedIcon, {
+    this.badge = false,
+  });
+
+  final String label;
+  final IconData icon;
+  final IconData selectedIcon;
+  final bool badge;
+}
+
+class _Badged extends StatelessWidget {
+  const _Badged({required this.show, required this.child});
+
+  final bool show;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!show) return child;
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        child,
+        Positioned(
+          right: -3,
+          top: -2,
+          child: Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(
+              color: context.fb.ink,
+              shape: BoxShape.circle,
+              border: Border.all(color: context.fb.paper, width: 1.5),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _SideRail extends StatelessWidget {
+  const _SideRail({
+    required this.destinations,
+    required this.index,
+    required this.onSelect,
+  });
+
+  final List<_Destination> destinations;
+  final int index;
+  final ValueChanged<int> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.fb;
+    final l = L10n.of(context);
+    final self = AppScope.of(context).self;
+    return SizedBox(
+      width: 196,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(10, 14, 10, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 2, 8, 18),
+              child: Text(
+                'FerryBeam',
+                style: FbType.style(17, weight: 700, spacing: -0.2, color: c.ink),
+              ),
+            ),
+            for (final (i, d) in destinations.indexed)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 2),
+                child: _RailItem(
+                  destination: d,
+                  selected: i == index,
+                  onTap: () => onSelect(i),
+                ),
+              ),
+            const Spacer(),
+            if (self != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(10, 0, 8, 2),
+                child: Row(
+                  children: [
+                    PlatformIcon(self.platform, size: 15),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            self.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: context.text.labelMedium,
+                          ),
+                          Text(l.thisDevice, style: context.text.labelSmall),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _RailItem extends StatelessWidget {
+  const _RailItem({
+    required this.destination,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final _Destination destination;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.fb;
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: Material(
+        color: selected ? c.paper : Colors.transparent,
+        borderRadius: BorderRadius.circular(FbShape.control),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(FbShape.control),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+            child: Row(
+              children: [
+                _Badged(
+                  show: destination.badge,
+                  child: Icon(
+                    selected ? destination.selectedIcon : destination.icon,
+                    size: 19,
+                    color: selected ? c.ink : c.inkSoft,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Text(
+                  destination.label,
+                  style: context.text.labelLarge!.copyWith(
+                    color: selected ? c.ink : c.inkSoft,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

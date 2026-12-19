@@ -1,0 +1,228 @@
+//! Error type shared by the whole core library.
+//!
+//! Every variant maps to a stable machine readable [`Error::code`] so that the
+//! UI layer can show a localized, user understandable reason without parsing
+//! English messages.
+
+use std::fmt;
+
+/// Result alias used across the crate.
+pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+/// All failures the core library reports to its callers.
+#[derive(Debug, Clone, thiserror::Error)]
+pub enum Error {
+    /// A caller supplied value is malformed (bad id, empty text, bad path...).
+    #[error("invalid argument: {0}")]
+    InvalidArgument(String),
+    /// The pairing ticket string cannot be parsed.
+    #[error("the pairing ticket is not valid")]
+    InvalidTicket,
+    /// The pairing ticket is past its expiry time.
+    #[error("the pairing ticket has expired")]
+    TicketExpired,
+    /// The host refused the ticket (wrong secret, already used, voided).
+    #[error("the pairing ticket was refused by the other device")]
+    TicketRefused,
+    /// The user on the host device declined the join request.
+    #[error("the other device declined the join request")]
+    PairingRejected,
+    /// Nobody answered the join request in time.
+    #[error("the join request was not answered in time")]
+    PairingTimeout,
+    /// The host could not be reached with the addresses in the ticket.
+    #[error("could not reach the other device: {0}")]
+    PairingUnreachable(String),
+    /// This device already shares a circle with other devices.
+    #[error("this device already belongs to a circle with other devices; leave it first")]
+    AlreadyInCircle,
+    /// The referenced device is not a member of the circle.
+    #[error("the device is not a member of this circle")]
+    NotMember,
+    /// The referenced timeline item, request or device does not exist.
+    #[error("not found: {0}")]
+    NotFound(String),
+    /// The operation does not apply to the current state of the item.
+    #[error("invalid state: {0}")]
+    InvalidState(String),
+    /// Another process already runs a node on this data directory.
+    #[error("the data directory is already in use by another running instance")]
+    DataDirLocked,
+    /// Text or metadata exceeds a protocol limit.
+    #[error("too large: {0}")]
+    TooLarge(String),
+    /// The source file of a transfer was modified or removed.
+    #[error("the source file is no longer available")]
+    SourceUnavailable,
+    /// A downloaded file failed the BLAKE3 integrity check.
+    #[error("the received file failed the integrity check")]
+    HashMismatch,
+    /// The key protector failed to wrap or unwrap the device key.
+    #[error("device key protection failed: {0}")]
+    KeyProtector(String),
+    /// Local database failure.
+    #[error("storage error: {0}")]
+    Storage(String),
+    /// Local file system failure.
+    #[error("file error: {0}")]
+    Io(String),
+    /// Network level failure (cannot bind, cannot connect, connection lost).
+    #[error("network error: {0}")]
+    Network(String),
+    /// The remote peer violated the protocol or sent invalid data.
+    #[error("protocol error: {0}")]
+    Protocol(String),
+    /// Signature or envelope cryptography failed.
+    #[error("cryptographic check failed: {0}")]
+    Crypto(String),
+    /// The feature is reserved for a later phase.
+    #[error("not supported yet: {0}")]
+    Unsupported(String),
+    /// The node is shutting down or already shut down.
+    #[error("the node has been shut down")]
+    Shutdown,
+}
+
+impl Error {
+    /// Stable machine readable code for this error.
+    pub fn code(&self) -> ErrorCode {
+        match self {
+            Error::InvalidArgument(_) => ErrorCode::InvalidArgument,
+            Error::InvalidTicket => ErrorCode::InvalidTicket,
+            Error::TicketExpired => ErrorCode::TicketExpired,
+            Error::TicketRefused => ErrorCode::TicketRefused,
+            Error::PairingRejected => ErrorCode::PairingRejected,
+            Error::PairingTimeout => ErrorCode::PairingTimeout,
+            Error::PairingUnreachable(_) => ErrorCode::PairingUnreachable,
+            Error::AlreadyInCircle => ErrorCode::AlreadyInCircle,
+            Error::NotMember => ErrorCode::NotMember,
+            Error::NotFound(_) => ErrorCode::NotFound,
+            Error::InvalidState(_) => ErrorCode::InvalidState,
+            Error::DataDirLocked => ErrorCode::DataDirLocked,
+            Error::TooLarge(_) => ErrorCode::TooLarge,
+            Error::SourceUnavailable => ErrorCode::SourceUnavailable,
+            Error::HashMismatch => ErrorCode::HashMismatch,
+            Error::KeyProtector(_) => ErrorCode::KeyProtector,
+            Error::Storage(_) => ErrorCode::Storage,
+            Error::Io(_) => ErrorCode::Io,
+            Error::Network(_) => ErrorCode::Network,
+            Error::Protocol(_) => ErrorCode::Protocol,
+            Error::Crypto(_) => ErrorCode::Crypto,
+            Error::Unsupported(_) => ErrorCode::Unsupported,
+            Error::Shutdown => ErrorCode::Shutdown,
+        }
+    }
+}
+
+/// Machine readable error codes. `as_str` gives the stable wire/UI name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorCode {
+    /// See [`Error::InvalidArgument`].
+    InvalidArgument,
+    /// See [`Error::InvalidTicket`].
+    InvalidTicket,
+    /// See [`Error::TicketExpired`].
+    TicketExpired,
+    /// See [`Error::TicketRefused`].
+    TicketRefused,
+    /// See [`Error::PairingRejected`].
+    PairingRejected,
+    /// See [`Error::PairingTimeout`].
+    PairingTimeout,
+    /// See [`Error::PairingUnreachable`].
+    PairingUnreachable,
+    /// See [`Error::AlreadyInCircle`].
+    AlreadyInCircle,
+    /// See [`Error::NotMember`].
+    NotMember,
+    /// See [`Error::NotFound`].
+    NotFound,
+    /// See [`Error::InvalidState`].
+    InvalidState,
+    /// See [`Error::DataDirLocked`].
+    DataDirLocked,
+    /// See [`Error::TooLarge`].
+    TooLarge,
+    /// See [`Error::SourceUnavailable`].
+    SourceUnavailable,
+    /// See [`Error::HashMismatch`].
+    HashMismatch,
+    /// See [`Error::KeyProtector`].
+    KeyProtector,
+    /// See [`Error::Storage`].
+    Storage,
+    /// See [`Error::Io`].
+    Io,
+    /// See [`Error::Network`].
+    Network,
+    /// See [`Error::Protocol`].
+    Protocol,
+    /// See [`Error::Crypto`].
+    Crypto,
+    /// See [`Error::Unsupported`].
+    Unsupported,
+    /// See [`Error::Shutdown`].
+    Shutdown,
+    /// This device was removed from its circle by another member (event only).
+    RemovedFromCircle,
+    /// No member that holds the file is reachable right now (event only).
+    NoSource,
+}
+
+impl ErrorCode {
+    /// Stable snake_case name.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ErrorCode::InvalidArgument => "invalid_argument",
+            ErrorCode::InvalidTicket => "invalid_ticket",
+            ErrorCode::TicketExpired => "ticket_expired",
+            ErrorCode::TicketRefused => "ticket_refused",
+            ErrorCode::PairingRejected => "pairing_rejected",
+            ErrorCode::PairingTimeout => "pairing_timeout",
+            ErrorCode::PairingUnreachable => "pairing_unreachable",
+            ErrorCode::AlreadyInCircle => "already_in_circle",
+            ErrorCode::NotMember => "not_member",
+            ErrorCode::NotFound => "not_found",
+            ErrorCode::InvalidState => "invalid_state",
+            ErrorCode::DataDirLocked => "data_dir_locked",
+            ErrorCode::TooLarge => "too_large",
+            ErrorCode::SourceUnavailable => "source_unavailable",
+            ErrorCode::HashMismatch => "hash_mismatch",
+            ErrorCode::KeyProtector => "key_protector",
+            ErrorCode::Storage => "storage",
+            ErrorCode::Io => "io",
+            ErrorCode::Network => "network",
+            ErrorCode::Protocol => "protocol",
+            ErrorCode::Crypto => "crypto",
+            ErrorCode::Unsupported => "unsupported",
+            ErrorCode::Shutdown => "shutdown",
+            ErrorCode::RemovedFromCircle => "removed_from_circle",
+            ErrorCode::NoSource => "no_source",
+        }
+    }
+}
+
+impl fmt::Display for ErrorCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl From<rusqlite::Error> for Error {
+    fn from(e: rusqlite::Error) -> Self {
+        Error::Storage(e.to_string())
+    }
+}
+
+impl From<std::io::Error> for Error {
+    fn from(e: std::io::Error) -> Self {
+        Error::Io(e.to_string())
+    }
+}
+
+impl From<prost::DecodeError> for Error {
+    fn from(e: prost::DecodeError) -> Self {
+        Error::Protocol(format!("malformed message: {e}"))
+    }
+}

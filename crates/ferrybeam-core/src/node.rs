@@ -1,0 +1,902 @@
+//! The [`Node`] facade: the only type the UI and the command line talk to.
+
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex, MutexGuard, RwLock,
+    },
+    time::Duration,
+};
+
+use iroh::SecretKey;
+use tokio::sync::{broadcast, watch, Semaphore};
+use tokio_util::sync::CancellationToken;
+use tracing::{debug, info, warn};
+
+use crate::{
+    config::NodeConfig,
+    envelope,
+    error::{Error, ErrorCode, Result},
+    hlc,
+    keystore::{self, DataDirLock},
+    mailbox::{NoDelivery, OfflineDelivery},
+    net::{self, Net, PeerSlot},
+    op::{Op, OpBody},
+    pair::PairingState,
+    store::{LocalSource, Outcome, Store},
+    ticket::PairingTicket,
+    types::{
+        Circle, ConnState, DeviceId, DeviceInfo, Event, FileState, ItemId, Member, Platform,
+        RelayPolicy, Settings, TimelineItem,
+    },
+    xfer::{self, DownloadHandle},
+};
+
+/// Most files accepted by one `send_files` call (folders are expanded).
+pub const MAX_FILES_PER_SEND: usize = 10_000;
+/// Largest page `timeline` returns.
+pub const MAX_TIMELINE_PAGE: usize = 500;
+
+/// An operation travelling to the per-peer writers.
+#[derive(Debug)]
+pub(crate) struct Forward {
+    pub op: Op,
+    /// Peer the operation was received from (it is not echoed back).
+    pub origin: Option<DeviceId>,
+}
+
+/// Shared state of a running node.
+pub(crate) struct Inner {
+    pub cfg: NodeConfig,
+    pub store: Store,
+    pub secret: SecretKey,
+    pub me: DeviceId,
+    pub events: broadcast::Sender<Event>,
+    pub new_ops: broadcast::Sender<Arc<Forward>>,
+    /// Bumped when sessions should ask their peer for a re-send.
+    pub resync: watch::Sender<u64>,
+    pub settings: RwLock<Settings>,
+    /// Bumped when settings or a relay confirmation changed.
+    pub policy_gen: watch::Sender<u64>,
+    /// Test hook: pretend every connection uses this kind of path.
+    pub path_override: watch::Sender<Option<ConnState>>,
+    pub net: RwLock<Option<Arc<Net>>>,
+    /// Serializes start/stop of the network layer.
+    pub net_lock: tokio::sync::Mutex<()>,
+    pub peers: Mutex<HashMap<DeviceId, PeerSlot>>,
+    /// Bumped on every peer connection or sync state change.
+    pub peer_gen: watch::Sender<u64>,
+    /// Bumped only when a peer connects, disconnects or changes path.
+    pub conn_gen: watch::Sender<u64>,
+    pub pairing: Mutex<PairingState>,
+    pub downloads: Mutex<HashMap<ItemId, DownloadHandle>>,
+    pub download_slots: Arc<Semaphore>,
+    pub delivery: Arc<dyn OfflineDelivery>,
+    pub has_delivery: bool,
+    pub shutdown: CancellationToken,
+    pub next_id: AtomicU64,
+    _lock: DataDirLock,
+}
+
+pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    // None of the guarded maps can be left half-updated by a panic, so a
+    // poisoned lock is still safe to use.
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn bump(tx: &watch::Sender<u64>) {
+    tx.send_modify(|v| *v = v.wrapping_add(1));
+}
+
+impl Inner {
+    pub fn emit(&self, event: Event) {
+        let _ = self.events.send(event);
+    }
+
+    pub fn emit_error(&self, code: ErrorCode, message: impl Into<String>, item: Option<ItemId>) {
+        self.emit(Event::Error {
+            code,
+            message: message.into(),
+            item,
+        });
+    }
+
+    pub fn settings(&self) -> Settings {
+        self.settings
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    pub fn net(&self) -> Option<Arc<Net>> {
+        self.net.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub fn bump_peers(&self) {
+        bump(&self.peer_gen);
+    }
+
+    pub fn bump_conns(&self) {
+        bump(&self.conn_gen);
+        bump(&self.peer_gen);
+    }
+
+    pub fn bump_policy(&self) {
+        bump(&self.policy_gen);
+    }
+
+    pub fn next_id(&self) -> u64 {
+        self.next_id.fetch_add(1, Ordering::Relaxed)
+    }
+
+    /// Connection state of a peer as seen by its sync session.
+    pub fn peer_state(&self, device: &DeviceId) -> ConnState {
+        lock(&self.peers)
+            .get(device)
+            .map(|s| s.state)
+            .unwrap_or(ConnState::Offline)
+    }
+
+    /// Creates, stores, applies and distributes a local operation.
+    pub fn local_op(self: &Arc<Self>, body: OpBody, source: Option<&LocalSource>) -> Result<Op> {
+        let (op, outcome) = self.store.append_local(&self.secret, body, source)?;
+        self.after_ingest(outcome, None);
+        Ok(op)
+    }
+
+    /// Reacts to operations that were just stored: forwards them to peers,
+    /// emits events, starts automatic downloads, follows membership changes.
+    pub fn after_ingest(self: &Arc<Self>, outcome: Outcome, origin: Option<DeviceId>) {
+        if outcome.is_noop() {
+            return;
+        }
+        for op in &outcome.applied {
+            let _ = self.new_ops.send(Arc::new(Forward {
+                op: op.clone(),
+                origin,
+            }));
+        }
+        if origin.is_none() && self.has_delivery {
+            self.deliver_offline(&outcome.applied);
+        }
+        for id in &outcome.deleted {
+            xfer::cancel_download(self, id);
+        }
+        if !outcome.new_items.is_empty() || !outcome.deleted.is_empty() {
+            let single = match (outcome.new_items.as_slice(), outcome.deleted.as_slice()) {
+                ([one], []) | ([], [one]) => Some(*one),
+                _ => None,
+            };
+            self.emit(Event::TimelineChanged { item: single });
+        }
+        if outcome.removed_self {
+            self.handle_removed_self();
+            return;
+        }
+        if outcome.members_changed {
+            self.emit(Event::CircleChanged);
+            net::reconcile_peers(self);
+            if !outcome.added_members.is_empty() {
+                // Operations of the new member may have been refused before
+                // it was known; ask every peer to send again.
+                bump(&self.resync);
+            }
+        }
+        if !outcome.new_files.is_empty() {
+            let limit = self.settings().auto_download_limit;
+            for id in &outcome.new_files {
+                let size = match self.store.file_meta(id) {
+                    Ok(Some(meta)) if !meta.deleted => meta.size,
+                    _ => continue,
+                };
+                if limit.is_none_or(|l| size <= l) {
+                    if let Err(e) = xfer::start_download(self, *id) {
+                        debug!(item = %id, "automatic download not started: {e}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// Seals locally created small operations for members that are not
+    /// connected and hands them to the offline delivery implementation.
+    fn deliver_offline(self: &Arc<Self>, ops: &[Op]) {
+        let members = match self.store.active_members() {
+            Ok(m) => m,
+            Err(e) => {
+                warn!("cannot list members for offline delivery: {e}");
+                return;
+            }
+        };
+        let offline: Vec<DeviceId> = members
+            .into_iter()
+            .map(|m| m.device)
+            .filter(|d| *d != self.me && self.peer_state(d) == ConnState::Offline)
+            .collect();
+        if offline.is_empty() {
+            return;
+        }
+        for op in ops {
+            if !envelope::fits_in_envelope(op) {
+                continue;
+            }
+            for recipient in &offline {
+                let sealed = match envelope::seal(op, recipient) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        debug!("cannot seal envelope: {e}");
+                        continue;
+                    }
+                };
+                let delivery = self.delivery.clone();
+                let recipient = *recipient;
+                tokio::spawn(async move {
+                    let fut = delivery.deliver(recipient, sealed);
+                    match tokio::time::timeout(Duration::from_secs(30), fut).await {
+                        Ok(Ok(())) => {}
+                        Ok(Err(e)) => debug!(peer = %recipient.short(), "offline delivery failed: {e}"),
+                        Err(_) => debug!(peer = %recipient.short(), "offline delivery timed out"),
+                    }
+                });
+            }
+        }
+    }
+
+    /// This device learned (from a valid operation) that it was removed.
+    fn handle_removed_self(self: &Arc<Self>) {
+        info!("this device was removed from its circle; starting a new one");
+        xfer::cancel_all_downloads(self);
+        if let Err(e) = self.store.reset_to_solo() {
+            warn!("cannot reset circle after removal: {e}");
+        }
+        net::reconcile_peers(self);
+        self.emit_error(
+            ErrorCode::RemovedFromCircle,
+            "this device was removed from the circle by another device",
+            None,
+        );
+        self.emit(Event::CircleChanged);
+        self.emit(Event::TimelineChanged { item: None });
+    }
+}
+
+fn load_settings(store: &Store, cfg: &NodeConfig) -> Result<Settings> {
+    let relay_policy = match store.setting("relay_policy")? {
+        Some(v) => v.parse().unwrap_or(RelayPolicy::Default),
+        None => RelayPolicy::Default,
+    };
+    let auto_download_limit = match store.setting("auto_download_limit")? {
+        Some(v) if v == "none" => None,
+        Some(v) => v.parse().ok(),
+        None if cfg.platform.is_mobile() => Some(20 * 1024 * 1024),
+        None => None,
+    };
+    let download_dir = match store.setting("download_dir")? {
+        Some(v) => PathBuf::from(v),
+        None => cfg
+            .default_download_dir
+            .clone()
+            .unwrap_or_else(|| cfg.data_dir.join("downloads")),
+    };
+    let relay_url = store.setting("relay_url")?;
+    let server_url = match store.setting("server_url")? {
+        Some(v) if v.is_empty() => None,
+        Some(v) => Some(v),
+        None => cfg.server_url.clone(),
+    };
+    Ok(Settings {
+        relay_policy,
+        auto_download_limit,
+        download_dir,
+        relay_url,
+        server_url,
+    })
+}
+
+fn save_settings(store: &Store, s: &Settings) -> Result<()> {
+    store.set_setting("relay_policy", Some(s.relay_policy.as_str()))?;
+    let limit = s
+        .auto_download_limit
+        .map(|l| l.to_string())
+        .unwrap_or_else(|| "none".to_string());
+    store.set_setting("auto_download_limit", Some(&limit))?;
+    let dir = s
+        .download_dir
+        .to_str()
+        .ok_or_else(|| Error::InvalidArgument("download directory is not valid Unicode".into()))?;
+    store.set_setting("download_dir", Some(dir))?;
+    store.set_setting("relay_url", s.relay_url.as_deref())?;
+    store.set_setting("server_url", Some(s.server_url.as_deref().unwrap_or("")))?;
+    Ok(())
+}
+
+/// A pending join request, as reported by [`Node::pending_pairing_requests`].
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct PairingRequestInfo {
+    /// Identifier to pass to [`Node::respond_pairing`].
+    pub request_id: u64,
+    /// Device asking to join.
+    pub device: DeviceId,
+    /// Name it announced.
+    pub name: String,
+    /// Platform it announced.
+    pub platform: Platform,
+}
+
+/// Stream of [`Event`]s for one subscriber.
+///
+/// Every subscriber sees every event emitted after it subscribed. A
+/// subscriber that falls more than the channel capacity behind receives
+/// [`Event::Lagged`] instead of the events it missed.
+#[derive(Debug)]
+pub struct EventStream {
+    rx: broadcast::Receiver<Event>,
+}
+
+impl EventStream {
+    fn new(rx: broadcast::Receiver<Event>) -> Self {
+        Self { rx }
+    }
+
+    /// Waits for the next event. Returns `None` after the node was dropped.
+    /// Cancel safe: dropping the future loses no event.
+    pub async fn recv(&mut self) -> Option<Event> {
+        match self.rx.recv().await {
+            Ok(ev) => Some(ev),
+            Err(broadcast::error::RecvError::Lagged(missed)) => Some(Event::Lagged { missed }),
+            Err(broadcast::error::RecvError::Closed) => None,
+        }
+    }
+
+    /// Returns an event if one is ready, without waiting.
+    pub fn try_recv(&mut self) -> Option<Event> {
+        match self.rx.try_recv() {
+            Ok(ev) => Some(ev),
+            Err(broadcast::error::TryRecvError::Lagged(missed)) => Some(Event::Lagged { missed }),
+            Err(_) => None,
+        }
+    }
+
+    /// Converts into a `futures` compatible stream.
+    pub fn into_stream(self) -> impl n0_future::Stream<Item = Event> + Send + Unpin + 'static {
+        Box::pin(n0_future::stream::unfold(self, |mut events| async move {
+            events.recv().await.map(|ev| (ev, events))
+        }))
+    }
+}
+
+/// A running FerryBeam node.
+///
+/// All methods may be called from any thread. Methods that are `async` must
+/// be awaited on a Tokio runtime; the node itself was started on one and
+/// keeps its background tasks there. Dropping the node stops it (without the
+/// graceful connection close that [`Node::shutdown`] performs).
+#[derive(Debug)]
+pub struct Node {
+    inner: Arc<Inner>,
+}
+
+impl std::fmt::Debug for Inner {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Inner").field("me", &self.me).finish()
+    }
+}
+
+impl Drop for Node {
+    fn drop(&mut self) {
+        self.inner.shutdown.cancel();
+    }
+}
+
+impl Node {
+    /// Starts a node: loads or creates the device identity, opens the
+    /// database, binds the network endpoint and begins connecting to the
+    /// other members of the circle.
+    ///
+    /// Never waits for a relay or a server: without any network the node
+    /// starts normally and works on the local network only.
+    pub async fn start(config: NodeConfig) -> Result<Node> {
+        std::fs::create_dir_all(&config.data_dir)?;
+        let data_lock = DataDirLock::acquire(&config.data_dir)?;
+        let (secret, created) =
+            keystore::load_or_create(&config.data_dir, config.key_protector.as_ref())?;
+        let me = DeviceId::from(secret.public());
+        let store = Store::open(&config.data_dir.join("ferrybeam.db"), me)?;
+        let name = if config.device_name.trim().is_empty() {
+            me.short()
+        } else {
+            config.device_name.trim().to_string()
+        };
+        let new_circle = store.ensure_circle(&name, config.platform)?;
+        if created && !new_circle {
+            return Err(Error::Storage(
+                "the database belongs to a different device key".into(),
+            ));
+        }
+        let settings = load_settings(&store, &config)?;
+        if let Err(e) = std::fs::create_dir_all(&settings.download_dir) {
+            warn!("cannot create download directory: {e}");
+        }
+        let (events, _) = broadcast::channel(config.tuning.event_capacity.max(16));
+        let (new_ops, _) = broadcast::channel(4096);
+        let delivery: Arc<dyn OfflineDelivery> = config
+            .offline_delivery
+            .clone()
+            .unwrap_or_else(|| Arc::new(NoDelivery));
+        let inner = Arc::new(Inner {
+            has_delivery: config.offline_delivery.is_some(),
+            download_slots: Arc::new(Semaphore::new(config.tuning.max_concurrent_downloads.max(1))),
+            pairing: Mutex::new(PairingState::new(config.tuning.pairing_max_failures)),
+            cfg: config,
+            store,
+            secret,
+            me,
+            events,
+            new_ops,
+            resync: watch::channel(0).0,
+            settings: RwLock::new(settings),
+            policy_gen: watch::channel(0).0,
+            path_override: watch::channel(None).0,
+            net: RwLock::new(None),
+            net_lock: tokio::sync::Mutex::new(()),
+            peers: Mutex::new(HashMap::new()),
+            peer_gen: watch::channel(0).0,
+            conn_gen: watch::channel(0).0,
+            downloads: Mutex::new(HashMap::new()),
+            delivery,
+            shutdown: CancellationToken::new(),
+            next_id: AtomicU64::new(1),
+            _lock: data_lock,
+        });
+        if new_circle {
+            // First start: announce name and platform in the log.
+            inner.local_op(
+                OpBody::DeviceInfo {
+                    name,
+                    platform: inner.cfg.platform,
+                    relay_url: None,
+                },
+                None,
+            )?;
+        }
+        net::start(&inner).await?;
+        xfer::resume_downloads(&inner);
+        info!(device = %me.short(), "node started");
+        Ok(Node { inner })
+    }
+
+    /// True when `data_dir` already contains a device identity.
+    pub fn is_initialized(data_dir: &Path) -> bool {
+        keystore::identity_exists(data_dir)
+    }
+
+    /// Information about this device.
+    pub fn device(&self) -> Result<DeviceInfo> {
+        let inner = &self.inner;
+        let row = inner
+            .store
+            .member(&inner.me)?
+            .ok_or_else(|| Error::Storage("own member row is missing".into()))?;
+        let (relay_url, direct_addrs) = match inner.net() {
+            Some(net) => {
+                let addr = net.endpoint.addr();
+                let relay = addr.relay_urls().next().map(|u| u.to_string());
+                let direct: Vec<String> = addr.ip_addrs().map(|a| a.to_string()).collect();
+                (relay, direct)
+            }
+            None => (None, Vec::new()),
+        };
+        Ok(DeviceInfo {
+            id: inner.me,
+            name: row.name,
+            platform: row.platform,
+            relay_url,
+            direct_addrs,
+        })
+    }
+
+    /// The circle: its id and the active members with their connection state.
+    pub fn circle(&self) -> Result<Circle> {
+        let inner = &self.inner;
+        let my_vv = inner.store.version_vector()?;
+        let rows = inner.store.active_members()?;
+        let peers = lock(&inner.peers);
+        let mut members: Vec<Member> = rows
+            .into_iter()
+            .map(|m| {
+                let is_self = m.device == inner.me;
+                let slot = peers.get(&m.device);
+                Member {
+                    id: m.device,
+                    name: m.name,
+                    platform: m.platform,
+                    relay_url: m.relay_url,
+                    is_self,
+                    state: slot.map(|s| s.state).unwrap_or(ConnState::Offline),
+                    in_sync: slot.is_some_and(|s| s.in_sync(&my_vv)),
+                }
+            })
+            .collect();
+        drop(peers);
+        members.sort_by(|a, b| {
+            b.is_self
+                .cmp(&a.is_self)
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        Ok(Circle {
+            id: inner.store.circle_id()?,
+            members,
+        })
+    }
+
+    /// Creates a single-use pairing ticket (`ferrybeam:pair:...`), valid for
+    /// ten minutes. Show it as text and as a QR code.
+    pub fn create_pairing_ticket(&self) -> Result<String> {
+        let inner = &self.inner;
+        let net = inner.net().ok_or(Error::Shutdown)?;
+        let addr = net.endpoint.addr();
+        let secret: [u8; crate::ticket::SECRET_LEN] = rand::random();
+        let expires_at_ms = hlc::wall_ms() + inner.cfg.tuning.ticket_ttl.as_millis() as u64;
+        lock(&inner.pairing).add_ticket(secret, expires_at_ms);
+        let ticket = PairingTicket {
+            host: inner.me,
+            relay_url: addr.relay_urls().next().map(|u| u.to_string()),
+            direct_addrs: crate::ticket::select_ticket_addrs(addr.ip_addrs().copied()),
+            secret,
+            expires_at_ms,
+        };
+        Ok(ticket.encode())
+    }
+
+    /// Joins the circle of the device that issued `ticket`.
+    ///
+    /// Resolves once the other device's user accepted (or declined) the
+    /// request. On success this device's previous single-device circle is
+    /// abandoned; its own timeline content is kept and synced to the new
+    /// circle.
+    pub async fn join(&self, ticket: &str) -> Result<()> {
+        crate::pair::join(&self.inner, ticket).await
+    }
+
+    /// Answers a [`Event::PairingRequest`].
+    pub fn respond_pairing(&self, request_id: u64, accept: bool) -> Result<()> {
+        lock(&self.inner.pairing).respond(request_id, accept)
+    }
+
+    /// Join requests that are still waiting for an answer.
+    pub fn pending_pairing_requests(&self) -> Vec<PairingRequestInfo> {
+        lock(&self.inner.pairing).pending()
+    }
+
+    /// Removes a device from the circle. Its connections are refused from
+    /// now on. Passing this device's own id is the same as
+    /// [`Node::leave_circle`].
+    pub async fn remove_member(&self, id: DeviceId) -> Result<()> {
+        let inner = &self.inner;
+        if id == inner.me {
+            return self.leave_circle().await;
+        }
+        if !inner.store.is_active_member(&id)? {
+            return Err(Error::NotMember);
+        }
+        let circle = inner.store.circle_id()?;
+        let last_seq = inner.store.max_seq(&id)?;
+        inner.local_op(
+            OpBody::MemberRemove {
+                circle,
+                device: id,
+                last_seq,
+            },
+            None,
+        )?;
+        Ok(())
+    }
+
+    /// Leaves the circle: tells the other members, then continues as a new
+    /// single-device circle. Own timeline content is kept.
+    pub async fn leave_circle(&self) -> Result<()> {
+        let inner = &self.inner;
+        let members = inner.store.active_members()?;
+        if members.len() <= 1 {
+            return Ok(());
+        }
+        let circle = inner.store.circle_id()?;
+        // Stored and forwarded like any operation. `last_seq` is unbounded:
+        // everything this device wrote while it was a member stays valid.
+        let (op, _outcome) = inner.store.append_local(
+            &inner.secret,
+            OpBody::MemberRemove {
+                circle,
+                device: inner.me,
+                last_seq: i64::MAX as u64,
+            },
+            None,
+        )?;
+        let _ = inner.new_ops.send(Arc::new(Forward {
+            op: op.clone(),
+            origin: None,
+        }));
+        if inner.has_delivery {
+            inner.deliver_offline(std::slice::from_ref(&op));
+        }
+        // Give connected peers a moment to receive the operation before the
+        // connections are torn down.
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        inner.handle_removed_self();
+        Ok(())
+    }
+
+    /// Changes the name of this device.
+    pub fn rename(&self, name: &str) -> Result<()> {
+        let inner = &self.inner;
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(Error::InvalidArgument("device name is empty".into()));
+        }
+        let row = inner
+            .store
+            .member(&inner.me)?
+            .ok_or_else(|| Error::Storage("own member row is missing".into()))?;
+        inner.local_op(
+            OpBody::DeviceInfo {
+                name: name.to_string(),
+                platform: inner.cfg.platform,
+                relay_url: row.relay_url,
+            },
+            None,
+        )?;
+        Ok(())
+    }
+
+    /// Adds a text message to the timeline.
+    pub fn send_text(&self, text: &str) -> Result<ItemId> {
+        let op = self.inner.local_op(
+            OpBody::Text {
+                text: text.to_string(),
+            },
+            None,
+        )?;
+        Ok(op.id())
+    }
+
+    /// Adds files to the timeline. Directories are sent recursively; their
+    /// files share a batch id and carry their relative path. The files are
+    /// not copied: they are read from their current location when another
+    /// device downloads them.
+    pub async fn send_files(&self, paths: Vec<PathBuf>) -> Result<Vec<ItemId>> {
+        if paths.is_empty() {
+            return Err(Error::InvalidArgument("no files given".into()));
+        }
+        let inner = self.inner.clone();
+        let bodies = tokio::task::spawn_blocking(move || xfer::collect_files(&paths))
+            .await
+            .map_err(|e| Error::Io(format!("file scan failed: {e}")))??;
+        if bodies.is_empty() {
+            return Err(Error::InvalidArgument("nothing to send (empty folder)".into()));
+        }
+        let (ops, outcome) = inner.store.append_local_many(&inner.secret, bodies)?;
+        inner.after_ingest(outcome, None);
+        Ok(ops.iter().map(Op::id).collect())
+    }
+
+    /// Reads a page of the timeline, newest first. `before` (exclusive) is
+    /// the oldest item of the previous page; `None` starts at the newest.
+    pub fn timeline(&self, before: Option<ItemId>, limit: usize) -> Result<Vec<TimelineItem>> {
+        self.inner
+            .store
+            .timeline(before.as_ref(), limit.clamp(1, MAX_TIMELINE_PAGE))
+    }
+
+    /// Reads one timeline item. `None` when unknown or deleted.
+    pub fn item(&self, id: ItemId) -> Result<Option<TimelineItem>> {
+        self.inner.store.item(&id)
+    }
+
+    /// Starts (or retries) downloading a file item.
+    pub fn download(&self, item: ItemId) -> Result<()> {
+        xfer::start_download(&self.inner, item)
+    }
+
+    /// Cancels a running or waiting download and discards the partial file.
+    pub fn cancel(&self, item: ItemId) -> Result<()> {
+        let inner = &self.inner;
+        let row = inner
+            .store
+            .file(&item)?
+            .ok_or_else(|| Error::NotFound(format!("file item {item}")))?;
+        if !xfer::cancel_download(inner, &item) && row.state.is_active() {
+            // No task is running (e.g. it just ended); fix the state anyway.
+            if let Some(part) = &row.part_path {
+                let _ = std::fs::remove_file(part);
+            }
+            inner.store.set_file_part(&item, None, 0)?;
+            inner.store.set_file_state(&item, FileState::Remote, None)?;
+            inner.emit(Event::TimelineChanged { item: Some(item) });
+        }
+        Ok(())
+    }
+
+    /// Answers a [`Event::RelayConfirmNeeded`]: `allow = true` continues over
+    /// the relay, `false` waits for a direct path.
+    pub fn confirm_relay(&self, item: ItemId, allow: bool) -> Result<()> {
+        xfer::confirm_relay(&self.inner, item, allow)
+    }
+
+    /// Deletes a timeline item for the whole circle (tombstone). Files that
+    /// were already saved stay on disk.
+    pub fn delete(&self, item: ItemId) -> Result<()> {
+        let inner = &self.inner;
+        if inner.store.item(&item)?.is_none() {
+            return Err(Error::NotFound(format!("timeline item {item}")));
+        }
+        inner.local_op(OpBody::Delete { target: item }, None)?;
+        Ok(())
+    }
+
+    /// Current settings.
+    pub fn settings(&self) -> Settings {
+        self.inner.settings()
+    }
+
+    /// Replaces the settings. Changing the relay url, or switching to or
+    /// from the `Offline` policy, restarts the network endpoint (connections
+    /// drop and are re-established; running transfers resume by themselves).
+    pub async fn set_settings(&self, settings: Settings) -> Result<()> {
+        let inner = &self.inner;
+        let mut new = settings;
+        if let Some(url) = &new.relay_url {
+            let url = url.trim();
+            if url.is_empty() {
+                new.relay_url = None;
+            } else {
+                url.parse::<iroh::RelayUrl>()
+                    .map_err(|_| Error::InvalidArgument("relay url is not a valid url".into()))?;
+                new.relay_url = Some(url.to_string());
+            }
+        }
+        if let Some(url) = &new.server_url {
+            if url.trim().is_empty() {
+                new.server_url = None;
+            }
+        }
+        if !new.download_dir.is_absolute() {
+            return Err(Error::InvalidArgument(
+                "download directory must be an absolute path".into(),
+            ));
+        }
+        std::fs::create_dir_all(&new.download_dir)
+            .map_err(|e| Error::Io(format!("cannot create download directory: {e}")))?;
+        let old = inner.settings();
+        if old == new {
+            return Ok(());
+        }
+        save_settings(&inner.store, &new)?;
+        *inner.settings.write().unwrap_or_else(|e| e.into_inner()) = new.clone();
+        inner.bump_policy();
+        let offline_changed = (old.relay_policy == RelayPolicy::Offline)
+            != (new.relay_policy == RelayPolicy::Offline);
+        if offline_changed || old.relay_url != new.relay_url {
+            net::restart(inner).await?;
+        }
+        Ok(())
+    }
+
+    /// Registers the push token of this device with the server.
+    ///
+    /// Reserved for phase two (server mailbox and push); returns
+    /// [`Error::Unsupported`] for now.
+    pub async fn set_push_token(&self, _token: Option<String>) -> Result<()> {
+        Err(Error::Unsupported(
+            "push tokens need the server client (phase two)".into(),
+        ))
+    }
+
+    /// Handles a push payload after the app was woken up.
+    ///
+    /// Reserved for phase two; returns [`Error::Unsupported`] for now. The
+    /// envelope part already works through [`Node::ingest_envelope`].
+    pub async fn handle_push(&self, _payload: &str) -> Result<()> {
+        Err(Error::Unsupported(
+            "push handling needs the server client (phase two)".into(),
+        ))
+    }
+
+    /// Decrypts a mailbox envelope addressed to this device and applies the
+    /// operation inside. Returns `true` when the operation was new.
+    ///
+    /// Safe to call with duplicates and in any order relative to direct sync.
+    pub fn ingest_envelope(&self, envelope: &[u8]) -> Result<bool> {
+        let inner = &self.inner;
+        let op = envelope::open(envelope, &inner.secret)?;
+        let outcome = inner.store.ingest(std::slice::from_ref(&op), hlc::wall_ms())?;
+        if !outcome.deferred.is_empty() || outcome.refused > 0 {
+            return Err(Error::NotMember);
+        }
+        let new = !outcome.is_noop();
+        inner.after_ingest(outcome, None);
+        Ok(new)
+    }
+
+    /// Subscribes to events. Each call returns an independent stream.
+    pub fn events(&self) -> EventStream {
+        EventStream::new(self.inner.events.subscribe())
+    }
+
+    /// Tells the node that the device's network changed (Android cannot
+    /// detect this natively). Also retries all peers immediately.
+    pub async fn network_changed(&self) {
+        if let Some(net) = self.inner.net() {
+            net.endpoint.network_change().await;
+        }
+        net::kick_all(&self.inner);
+    }
+
+    /// Waits until every connected peer has exchanged its backlog with this
+    /// device and acknowledged everything this device has, or until
+    /// `timeout` passes. Returns `true` when in sync with at least one peer
+    /// and with every connected peer.
+    pub async fn wait_synced(&self, timeout: Duration) -> bool {
+        let mut rx = self.inner.peer_gen.subscribe();
+        let deadline = tokio::time::Instant::now() + timeout;
+        loop {
+            if let Ok(circle) = self.circle() {
+                let peers: Vec<&Member> = circle.members.iter().filter(|m| !m.is_self).collect();
+                let connected: Vec<&&Member> = peers
+                    .iter()
+                    .filter(|m| m.state != ConnState::Offline)
+                    .collect();
+                if !connected.is_empty() && connected.iter().all(|m| m.in_sync) {
+                    return true;
+                }
+            }
+            tokio::select! {
+                _ = tokio::time::sleep_until(deadline) => return false,
+                // New local operations do not bump `peer_gen`; poll as well.
+                _ = tokio::time::sleep(Duration::from_millis(100)) => {}
+                r = rx.changed() => if r.is_err() { return false },
+            }
+        }
+    }
+
+    /// Stops the node: closes all connections gracefully and stops every
+    /// background task. The node cannot be used afterwards.
+    pub async fn shutdown(&self) {
+        let inner = &self.inner;
+        if inner.shutdown.is_cancelled() {
+            return;
+        }
+        inner.shutdown.cancel();
+        xfer::stop_all_downloads(inner);
+        net::stop(inner).await;
+        info!(device = %inner.me.short(), "node stopped");
+    }
+
+    /// Test hook: makes every policy decision behave as if all connections
+    /// used the given kind of path (`None` = use the real path).
+    #[cfg(feature = "test-utils")]
+    pub fn debug_set_path_override(&self, state: Option<ConnState>) {
+        self.inner.path_override.send_replace(state);
+    }
+
+    /// Test hook: the version vector of the local log.
+    #[cfg(feature = "test-utils")]
+    pub fn debug_version_vector(&self) -> std::collections::BTreeMap<DeviceId, u64> {
+        self.inner.store.version_vector().unwrap_or_default()
+    }
+
+    /// Test hook: number of stored operations.
+    #[cfg(feature = "test-utils")]
+    pub fn debug_op_count(&self) -> u64 {
+        self.inner.store.op_count().unwrap_or(0)
+    }
+}
+
+#[allow(dead_code)]
+fn _assert_send_sync() {
+    fn check<T: Send + Sync>() {}
+    check::<Node>();
+    check::<EventStream>();
+}

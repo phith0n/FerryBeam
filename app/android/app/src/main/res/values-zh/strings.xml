@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="share_label">发给我的设备</string>
+    <string name="channel_transfers">文件传输</string>
+    <string name="channel_transfers_description">收发文件时显示进度。</string>
+    <string name="channel_arrivals">新的文字和文件</string>
+    <string name="channel_actions">需要你决定</string>
+    <string name="channel_actions_description">有设备请求加入，或有大文件在等你决定怎么传。</string>
+</resources>

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">FerryBeam</string>
+    <string name="share_label">Send to my devices</string>
+    <string name="channel_transfers">File transfers</string>
+    <string name="channel_transfers_description">Shows progress while files are being sent or received.</string>
+    <string name="channel_arrivals">New text and files</string>
+    <string name="channel_actions">Needs your answer</string>
+    <string name="channel_actions_description">A device asks to join, or a large file is waiting for your decision.</string>
+</resources>

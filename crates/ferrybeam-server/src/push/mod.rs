@@ -1,0 +1,237 @@
+//! Push delivery: the sender abstraction, the no-op sender and the dispatcher
+//! that decouples request handling from talking to the push service.
+
+use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
+
+use ferrybeam_api::types::{redact_token, DeviceId, PushPayload, PushProvider};
+use tokio::sync::{mpsc, watch, Semaphore};
+use tracing::{debug, info, warn};
+
+use crate::db::{Db, PushTarget};
+
+pub mod fcm;
+
+/// One push to send.
+#[derive(Clone)]
+pub struct PushMessage {
+    /// The device being notified (for logging and token invalidation).
+    pub recipient: DeviceId,
+    /// The push service.
+    pub provider: PushProvider,
+    /// The recipient's registration token.
+    pub token: String,
+    /// The data payload (design spec §7.3).
+    pub payload: PushPayload,
+}
+
+impl PushMessage {
+    /// Builds a message for a stored push target.
+    pub fn new(recipient: DeviceId, target: PushTarget, payload: PushPayload) -> Self {
+        PushMessage {
+            recipient,
+            provider: target.provider,
+            token: target.token,
+            payload,
+        }
+    }
+}
+
+impl std::fmt::Debug for PushMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Neither the token nor the embedded envelope may reach the logs.
+        f.debug_struct("PushMessage")
+            .field("recipient", &self.recipient)
+            .field("provider", &self.provider)
+            .field("token", &redact_token(&self.token))
+            .field("payload", &self.payload)
+            .finish()
+    }
+}
+
+/// Why a push was not delivered to the push service.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum PushError {
+    /// The push service says the token is dead (app uninstalled, token
+    /// rotated, wrong project). The stored token must be cleared.
+    #[error("push token is no longer valid: {0}")]
+    InvalidToken(String),
+    /// Temporary failure (network, 5xx, quota); the push is dropped.
+    #[error("push service temporarily unavailable: {0}")]
+    Unavailable(String),
+    /// The push service rejected the message for another reason.
+    #[error("push rejected: {0}")]
+    Rejected(String),
+    /// Our own credentials are wrong or could not be used.
+    #[error("push credentials problem: {0}")]
+    Credentials(String),
+}
+
+/// Boxed future returned by [`PushSender::send`].
+pub type PushFuture<'a> = Pin<Box<dyn Future<Output = Result<(), PushError>> + Send + 'a>>;
+
+/// Something that can deliver a push message to a push service.
+pub trait PushSender: Send + Sync + 'static {
+    /// Short name for logs.
+    fn name(&self) -> &'static str;
+
+    /// Whether this sender really delivers. `false` for the no-op sender; the
+    /// wake endpoint then reports `queued: false`.
+    fn delivers(&self) -> bool {
+        true
+    }
+
+    /// Sends one message. Implementations do their own retries.
+    fn send<'a>(&'a self, message: &'a PushMessage) -> PushFuture<'a>;
+}
+
+/// The sender used when no push credentials are configured: logs and drops.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct NoopPushSender;
+
+impl PushSender for NoopPushSender {
+    fn name(&self) -> &'static str {
+        "noop"
+    }
+
+    fn delivers(&self) -> bool {
+        false
+    }
+
+    fn send<'a>(&'a self, message: &'a PushMessage) -> PushFuture<'a> {
+        Box::pin(async move {
+            debug!(
+                recipient = %message.recipient.fmt_short(),
+                kind = message.payload.t.as_str(),
+                "push not sent: no push credentials configured"
+            );
+            Ok(())
+        })
+    }
+}
+
+/// Queues pushes and sends them in the background with bounded concurrency.
+///
+/// Request handlers never wait for the push service: a slow or unreachable
+/// FCM must not slow down or fail mailbox deliveries.
+#[derive(Clone)]
+pub struct PushDispatcher {
+    tx: mpsc::Sender<PushMessage>,
+    delivers: bool,
+}
+
+impl PushDispatcher {
+    /// Starts the background worker. It stops when `shutdown` turns `true`
+    /// (after finishing in-flight sends) or when every dispatcher handle is
+    /// dropped.
+    pub fn start(
+        sender: Arc<dyn PushSender>,
+        db: Db,
+        queue_size: usize,
+        concurrency: usize,
+        shutdown: watch::Receiver<bool>,
+    ) -> (PushDispatcher, tokio::task::JoinHandle<()>) {
+        let (tx, rx) = mpsc::channel(queue_size.max(1));
+        let delivers = sender.delivers();
+        let worker = tokio::spawn(run_worker(sender, db, rx, concurrency.max(1), shutdown));
+        (PushDispatcher { tx, delivers }, worker)
+    }
+
+    /// Whether pushes are really delivered (credentials configured).
+    pub fn delivers(&self) -> bool {
+        self.delivers
+    }
+
+    /// Queues a push. Returns `false` when the queue is full or the worker
+    /// has stopped; the push is dropped in that case (the envelope is still
+    /// in the mailbox, the device will see it on its next poll).
+    pub fn enqueue(&self, message: PushMessage) -> bool {
+        match self.tx.try_send(message) {
+            Ok(()) => true,
+            Err(mpsc::error::TrySendError::Full(message)) => {
+                warn!(
+                    recipient = %message.recipient.fmt_short(),
+                    "push queue full, dropping push"
+                );
+                false
+            }
+            Err(mpsc::error::TrySendError::Closed(_)) => false,
+        }
+    }
+}
+
+async fn run_worker(
+    sender: Arc<dyn PushSender>,
+    db: Db,
+    mut rx: mpsc::Receiver<PushMessage>,
+    concurrency: usize,
+    mut shutdown: watch::Receiver<bool>,
+) {
+    let permits = Arc::new(Semaphore::new(concurrency));
+    loop {
+        let message = tokio::select! {
+            biased;
+            _ = wait_for_shutdown(&mut shutdown) => break,
+            message = rx.recv() => match message {
+                Some(message) => message,
+                None => break,
+            },
+        };
+        let permit = match permits.clone().acquire_owned().await {
+            Ok(permit) => permit,
+            Err(_) => break,
+        };
+        let sender = sender.clone();
+        let db = db.clone();
+        tokio::spawn(async move {
+            deliver(sender.as_ref(), &db, message).await;
+            drop(permit);
+        });
+    }
+    // Let in-flight sends finish (bounded: each has its own HTTP timeout).
+    let _ = tokio::time::timeout(
+        Duration::from_secs(5),
+        permits.acquire_many(concurrency as u32),
+    )
+    .await;
+}
+
+async fn wait_for_shutdown(shutdown: &mut watch::Receiver<bool>) {
+    loop {
+        if *shutdown.borrow() {
+            return;
+        }
+        if shutdown.changed().await.is_err() {
+            // Sender dropped without signalling: keep running until the
+            // queue itself closes.
+            std::future::pending::<()>().await;
+        }
+    }
+}
+
+async fn deliver(sender: &dyn PushSender, db: &Db, message: PushMessage) {
+    let recipient = message.recipient.fmt_short();
+    let kind = message.payload.t.as_str();
+    match sender.send(&message).await {
+        Ok(()) => {
+            debug!(%recipient, kind, sender = sender.name(), "push handed to push service");
+        }
+        Err(PushError::InvalidToken(reason)) => {
+            match db
+                .clear_push_token(message.recipient, message.token.clone())
+                .await
+            {
+                Ok(true) => info!(
+                    %recipient,
+                    token = %redact_token(&message.token),
+                    %reason,
+                    "push token invalid, cleared"
+                ),
+                Ok(false) => debug!(%recipient, "push token invalid but already replaced"),
+                Err(e) => warn!(%recipient, error = %e, "failed to clear invalid push token"),
+            }
+        }
+        Err(e) => {
+            warn!(%recipient, kind, sender = sender.name(), error = %e, "push failed");
+        }
+    }
+}

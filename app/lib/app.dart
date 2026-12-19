@@ -1,0 +1,101 @@
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/rendering.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'l10n/gen/l10n.dart';
+import 'launch_options.dart';
+import 'platform/platform_services.dart';
+import 'state/app_controller.dart';
+import 'theme/theme.dart';
+import 'ui/scope.dart';
+import 'ui/shell.dart';
+
+/// The whole app above the backend: theme, languages, and the shell.
+///
+/// It is handed an [AppController] (which wraps a `FerryBeamBackend`) and a
+/// [PlatformServices]; it never constructs either, which is what lets tests
+/// and the phase-two `RustBackend` swap them freely.
+class FerryBeamApp extends StatefulWidget {
+  const FerryBeamApp({
+    super.key,
+    required this.controller,
+    required this.platform,
+    this.options = const LaunchOptions(),
+    this.diagnosticsBuilder,
+  });
+
+  final AppController controller;
+  final PlatformServices platform;
+  final LaunchOptions options;
+  final WidgetBuilder? diagnosticsBuilder;
+
+  @override
+  State<FerryBeamApp> createState() => _FerryBeamAppState();
+}
+
+class _FerryBeamAppState extends State<FerryBeamApp> {
+  final _boundary = GlobalKey();
+
+  @override
+  void initState() {
+    super.initState();
+    final path = widget.options.shotPath;
+    if (path != null) {
+      Future<void>.delayed(widget.options.shotDelay, () async {
+        await _capture(path);
+        if (widget.options.quitAfterShot) await widget.platform.quit();
+      });
+    }
+  }
+
+  /// Writes the app's current frame to [path] as PNG.
+  Future<void> _capture(String path) async {
+    final render = _boundary.currentContext?.findRenderObject();
+    if (render is! RenderRepaintBoundary) return;
+    final ratio = View.of(_boundary.currentContext!).devicePixelRatio;
+    final image = await render.toImage(pixelRatio: ratio);
+    final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+    image.dispose();
+    if (bytes == null) return;
+    final file = File(path);
+    await file.parent.create(recursive: true);
+    await file.writeAsBytes(bytes.buffer.asUint8List(), flush: true);
+    debugPrint('FB_SHOT wrote $path');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return RepaintBoundary(
+      key: _boundary,
+      child: MaterialApp(
+        title: 'FerryBeam',
+        debugShowCheckedModeBanner: false,
+        theme: buildTheme(Brightness.light),
+        darkTheme: buildTheme(Brightness.dark),
+        themeMode: widget.options.themeMode,
+        locale: widget.options.locale,
+        // material_ui ships its own localisation delegates; the ones gen-l10n
+        // lists (from flutter_localizations) serve the legacy
+        // `package:flutter/material.dart` widgets and are not enough here.
+        localizationsDelegates: const [
+          L10n.delegate,
+          ...GlobalMaterialLocalizations.delegates,
+        ],
+        supportedLocales: L10n.supportedLocales,
+        // Above the navigator, so dialogs and pushed pages see the scope too.
+        builder: (context, child) => AppScope(
+          controller: widget.controller,
+          platform: widget.platform,
+          child: child!,
+        ),
+        home: AppShell(
+          initialTab: widget.options.tab,
+          initialOpen: widget.options.open,
+          diagnosticsBuilder: widget.diagnosticsBuilder,
+        ),
+      ),
+    );
+  }
+}
