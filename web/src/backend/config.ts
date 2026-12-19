@@ -22,12 +22,20 @@ export const DEVICE_LOCK = `ferrybeam/${PROFILE}`;
  */
 export const OFFICIAL_SERVICES = import.meta.env.PROD && import.meta.env.MODE === 'production';
 
+/**
+ * The relay of builds other than production when `VITE_FB_RELAY` is not set:
+ * one of iroh's public relays, named without the trailing dot that iroh's own
+ * list puts after its host names. Safari refuses host names that end in a
+ * dot; it is the same server, so devices on iroh's list still meet this one.
+ */
+const TEST_RELAY = 'https://aps1-1.relay.n0.iroh.link';
+
 export function coreStartOptions(deviceName: string): CoreStartOptions {
   if (OFFICIAL_SERVICES) return { device_name: deviceName, official_services: true };
   return {
     device_name: deviceName,
     official_services: false,
-    relay: import.meta.env.VITE_FB_RELAY || null,
+    relay: import.meta.env.VITE_FB_RELAY || TEST_RELAY,
     server_url: import.meta.env.VITE_FB_SERVER || null,
   };
 }
