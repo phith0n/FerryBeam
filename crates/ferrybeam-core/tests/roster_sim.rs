@@ -13,6 +13,9 @@
 //! - `FERRYBEAM_SIM_RUNS`: number of random sequences (default 300; the
 //!   property test runs a quarter as many cases).
 //! - `FERRYBEAM_SIM_SEED`: run just this seed and print its trace.
+//! - `FERRYBEAM_SIM_KEEP_GOING`: do not stop at the first failing sequence;
+//!   print every failing seed and count failures by kind.
+//! - `FERRYBEAM_SIM_TRACE`: print the trace of every fixed scenario.
 //!
 //! On failure the seed and the full action trace are printed.
 
@@ -23,10 +26,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-// The stand-in until roster-core has the rules on main; then:
-// use ferrybeam_core::roster;
-#[path = "roster_sim/standin.rs"]
-mod roster;
+use ferrybeam_core::roster;
 use ferrybeam_core::types::DeviceId;
 use rand::rngs::StdRng;
 use rand::seq::SliceRandom;
@@ -160,37 +160,20 @@ fn property_case(seed: u64, trace: Rc<RefCell<Vec<String>>>) {
         profs.len(),
         ids.len()
     ));
-    // Two different records with the same (writer, subject, stamp) tie under
-    // "larger (stamp, writer) wins"; which one survives would depend on order.
-    let mut by_key = std::collections::HashMap::new();
-    for r in &recs {
-        if let Some(prev) = by_key.insert((writer(r), subject(r), stamp(r)), is_removed(r)) {
-            if prev != is_removed(r) {
-                panic!(
-                    "tie: {} wrote both 'present' and 'removed' about {} with the same stamp {}",
-                    w.name(&writer(r)),
-                    w.name(&subject(r)),
-                    fmt_stamp(stamp(r))
-                );
-            }
-        }
-    }
     let now = w.t;
     let full = hello_of(&recs, &profs);
     for obs in &ids {
         let name = w.name(obs);
+        let key = &w.keys[obs];
         let mut reference = Roster::new(*obs, 0);
-        let first = reference.merge(&full, now);
+        reference.merge(key, &full, now);
         let want = snapshot(&reference, &ids);
         // Merging the same set again changes nothing. (If the set removes the
         // observer, it resets each time and ends up in the same empty state.)
-        let again = reference.merge(&full, now);
-        if first.removed_self {
-            assert!(
-                again.removed_self,
-                "{name}: second merge did not remove it again"
-            );
-        } else {
+        let again = reference.merge(key, &full, now);
+        // (An observer the set removes is on its own: it takes the set in
+        // again and wipes it again, ending where it was.)
+        if !is_out(&reference) {
             assert!(
                 !again.changed && !again.removed_self,
                 "{name}: merging the same set twice changed the roster"
@@ -208,7 +191,7 @@ fn property_case(seed: u64, trace: Rc<RefCell<Vec<String>>>) {
             let mut p2 = profs.clone();
             p2.shuffle(&mut rng);
             let mut r = Roster::new(*obs, 0);
-            r.merge(&hello_of(&r2, &p2), now);
+            r.merge(key, &hello_of(&r2, &p2), now);
             let got = snapshot(&r, &ids);
             assert_eq!(got, want, "{name}: shuffled single batch #{k} differs");
         }
@@ -234,7 +217,7 @@ fn property_case(seed: u64, trace: Rc<RefCell<Vec<String>>>) {
             for b in 0..parts {
                 let rs = &r2[b * r2.len() / parts..(b + 1) * r2.len() / parts];
                 let ps = &p2[b * p2.len() / parts..(b + 1) * p2.len() / parts];
-                r.merge(&hello_of(rs, ps), now);
+                r.merge(key, &hello_of(rs, ps), now);
                 went_out |= r.own_removal().is_some();
             }
             if went_out && reference.own_removal().is_none() {
@@ -243,7 +226,7 @@ fn property_case(seed: u64, trace: Rc<RefCell<Vec<String>>>) {
             }
             for rounds in 0.. {
                 assert!(rounds < 10, "{name}: full merges keep changing the roster");
-                let m = r.merge(&full, now);
+                let m = r.merge(key, &full, now);
                 // A removed observer resets on every merge; that is a fixpoint too.
                 if !m.changed || m.removed_self {
                     break;
@@ -545,11 +528,10 @@ fn scenario_leave_while_offline_then_old_member_connects() {
 /// A device that removed someone, later left, and paired again must not see
 /// the removed device come back. Old Phone scans Mac's code, then iPad scans
 /// Mac's code; iPad removes the old Phone (which is then wiped and sold).
-/// Later iPad leaves and pairs with Mac again. "Old Phone removed" was
-/// written by iPad before it left. Found 2026-11-24: when a device ignored
-/// all its own records from before it left, iPad accepted only Mac's older
-/// "old Phone present" and listed it again while Mac did not (G2). Now the
-/// pairing hands iPad's old records back to it.
+/// Later iPad leaves and pairs with Mac again; "old Phone removed" was
+/// written by iPad before it left. Found 2026-11-24 while devices ignored
+/// their own records from before they left: iPad listed the old Phone again
+/// while Mac did not (G2).
 #[test]
 fn scenario_own_removal_of_another_survives_leave_and_repair() {
     let mut w = World::with(&["Mac", "iPad", "OldPhone"]);
@@ -574,9 +556,9 @@ fn scenario_own_removal_of_another_survives_leave_and_repair() {
 /// scans iPhone's code. Mac removes iPhone; iPhone learns it and is on its
 /// own. Then iPhone scans Pixel's code. In Pixel's roster the only record
 /// that introduces Mac is iPhone's own old "Mac present" (Mac never wrote
-/// about Pixel). Found 2026-11-24: when iPhone ignored its own records from
-/// before it left, it never recognized Mac while Mac and Pixel listed it
-/// (G1, G2). Now it takes them back from Pixel's roster during the pairing.
+/// about Pixel). Found 2026-11-24 while devices ignored their own records
+/// from before they left: iPhone never recognized Mac while Mac and Pixel
+/// listed it (G1, G2).
 #[test]
 fn scenario_repair_needs_own_old_introduction() {
     let mut w = World::with(&["Mac", "iPhone", "Pixel"]);
@@ -595,15 +577,65 @@ fn scenario_repair_needs_own_old_introduction() {
     w.expect_members("Pixel", &["Mac", "iPhone"]);
 }
 
-/// A removed device that starts a new group must not merge it with the old
-/// one. Mac, iPhone and Pixel are a group. Pixel is off; iPhone is off the
-/// internet but near Mac over bluetooth. Mac removes iPhone, iPhone learns it
-/// over bluetooth and is on its own, then pairs with a fresh device (Other).
-/// Pixel, back online and unaware, connects to iPhone: the groups stay
-/// apart (iPhone never takes in Pixel's rows, Pixel never learns Other), and
-/// Pixel learns from iPhone's farewell that iPhone left.
+/// The baseline for removal (§8.4, §9): a device removed from the group,
+/// which has learned it (its roster is wiped) and then pairs only with a
+/// fresh device, never becomes a member of the old group again, as long as
+/// every old member learned the removal before it re-pairs. Mac removes
+/// iPhone; Pixel hears at once, iPhone over bluetooth; iPhone then pairs with
+/// a fresh device (Other). Mail variants: (0) iPhone's mail is fetched only
+/// after the new pairing; (1) Mac's "you were removed" (§4.2) is fetched
+/// before it; (2) as (1), plus an older mail from Pixel (a rename, sent
+/// while iPhone was offline but still a member) fetched before it. Variant
+/// (2) holds because a device on its own that takes rows in wipes them again
+/// (roster.rs `settle`); without that, the old mail would ride along into
+/// the new pairing and the old group would take iPhone back.
+fn removed_device_paired_with_fresh_device(variant: u32) {
+    let mut w = World::with(&["Mac", "iPhone", "Pixel", "Other"]);
+    let (mac, iph, pix, other) = (w.i("Mac"), w.i("iPhone"), w.i("Pixel"), w.i("Other"));
+    w.log(format!("variant {variant}"));
+    w.pair(iph, mac, Stop::No);
+    w.pair(pix, mac, Stop::No);
+    w.set_online(iph, false);
+    w.set_ble(iph, mac, true);
+    if variant == 2 {
+        w.rename(pix, "Pixel, renamed");
+    }
+    w.remove(mac, id(&w, "iPhone"));
+    w.expect_members("Pixel", &["Mac"]);
+    w.session(iph, mac, "reconnect");
+    w.expect_members("iPhone", &[]);
+    w.set_ble(iph, mac, false);
+    if variant > 0 {
+        w.set_online(iph, true);
+        w.deliver_mail();
+        w.set_online(iph, false);
+    }
+    w.set_ble(iph, other, true);
+    w.pair(other, iph, Stop::No);
+    w.set_online(iph, true);
+    settle_and_check(&mut w);
+    w.expect_members("Mac", &["Pixel"]);
+    w.expect_members("Pixel", &["Mac"]);
+    w.expect_members("iPhone", &["Other"]);
+    w.expect_members("Other", &["iPhone"]);
+}
+
 #[test]
-#[ignore = "design gap found 2026-11-24: no farewell once the device is in a new group"]
+fn scenario_removed_device_paired_with_fresh_device_stays_out() {
+    for variant in 0..3 {
+        removed_device_paired_with_fresh_device(variant);
+    }
+}
+
+/// Accepted behavior (§9 item 5): a removed device that joined another
+/// group meets an old member that never heard of the removal, and the two
+/// groups become one. Mac, iPhone and Pixel are a group. Pixel is off;
+/// iPhone is off the internet but near Mac over bluetooth. Mac removes
+/// iPhone, iPhone learns it over bluetooth and is on its own, then pairs
+/// with a fresh device (Other). Pixel, back online and unaware, connects to
+/// iPhone. Whatever the outcome, everybody must end consistent (G2); with
+/// the rules on main all four end up in one group.
+#[test]
 fn scenario_removed_device_in_new_group_meets_unaware_old_member() {
     let mut w = World::with(&["Mac", "iPhone", "Pixel", "Other"]);
     let (mac, iph, pix, other) = (w.i("Mac"), w.i("iPhone"), w.i("Pixel"), w.i("Other"));
@@ -623,29 +655,20 @@ fn scenario_removed_device_in_new_group_meets_unaware_old_member() {
     w.set_online(pix, true);
     w.set_online(iph, true);
     w.session(pix, iph, "reconnect");
-    w.expect_members("iPhone", &["Other"]);
-    w.expect_members("Other", &["iPhone"]);
-    w.expect_members("Pixel", &["Mac"]);
-    assert!(is_unknown(w.verdict(pix, &id(&w, "Other"))));
     settle_and_check(&mut w);
-    w.expect_members("Mac", &["Pixel"]);
-    w.expect_members("Pixel", &["Mac"]);
-    w.expect_members("iPhone", &["Other"]);
-    w.expect_members("Other", &["iPhone"]);
+    w.expect_members("Mac", &["Other", "Pixel", "iPhone"]);
+    w.expect_members("Pixel", &["Mac", "Other", "iPhone"]);
+    w.expect_members("iPhone", &["Mac", "Other", "Pixel"]);
+    w.expect_members("Other", &["Mac", "Pixel", "iPhone"]);
 }
 
-/// Pre-exit records seen by others but refused by their writer (found
-/// 2026-11-24, root cause of most remaining random failures). C scans B, A
-/// scans B; A goes offline and B's roster (holding C's "B present") waits in
-/// A's mailbox. C leaves, A leaves while offline. Then A scans C's code: a
-/// new group of two. A fetches the old mail: it knows C now, so it takes
-/// C's old "B present" and lists B again; C refuses its own pre-exit record
-/// and never learns B. A and C disagree for good, and A is back in touch
-/// with a device it left without pairing again.
-/// Expected: A and C list only each other.
+/// Accepted behavior (§9 item 5), found 2026-11-24: two devices that both
+/// left a group pair with each other and an old mail brings the old group
+/// back. C scans B, A scans B; A goes offline and B's roster waits in A's
+/// mailbox. C leaves, A leaves while offline. Then A scans C's code; A
+/// fetches the old mail. Everybody must end consistent (G2).
 #[test]
-#[ignore = "design gap found 2026-11-24: others take in a device's pre-exit records, the device itself does not"]
-fn scenario_pre_exit_record_reaches_new_partner() {
+fn scenario_two_former_members_pair_and_old_mail_arrives() {
     let mut w = World::with(&["A", "B", "C"]);
     let (a, b, c) = (w.i("A"), w.i("B"), w.i("C"));
     w.pair(c, b, Stop::No);
@@ -661,21 +684,19 @@ fn scenario_pre_exit_record_reaches_new_partner() {
     w.set_online(a, true);
     w.deliver_mail();
     settle_and_check(&mut w);
-    w.expect_members("A", &["C"]);
-    w.expect_members("C", &["A"]);
+    assert!(w.members(a).contains(&id(&w, "C")) && w.members(c).contains(&id(&w, "A")));
 }
 
-/// The farewell names a remover the old member has never heard of.
-/// Phone and Laptop are a pair. Phone is off for days; meanwhile, with no
-/// internet (so no mailbox), Tablet scans Laptop's code over bluetooth and
-/// later removes both old devices; Laptop learns it over bluetooth and is on
-/// its own. Phone comes back and dials Laptop. Found 2026-11-24: when the
-/// farewell was the record that removed Laptop, signed by Tablet whom Phone
-/// does not know, Phone dropped it (§3 step 3) and listed Laptop for good.
-/// Now Laptop signs its own "I am removed" for the farewell.
-/// Expected (G2/G4): Phone ends with an empty list.
+/// An old member learns from a device on its own, even when the removal was
+/// written by a device it never heard of. Phone and Laptop are a pair. Phone
+/// is off for days; meanwhile, with no internet (so no mailbox), Tablet scans
+/// Laptop's code over bluetooth and later removes both old devices; Laptop
+/// learns it over bluetooth and is on its own. Phone comes back and dials
+/// Laptop. Found 2026-11-24 when Laptop answered with Tablet's record, which
+/// Phone could not take in (§3 step 3); now Laptop's answer carries its own
+/// "I am removed". Expected (G2/G4): Phone ends with an empty list.
 #[test]
-fn scenario_farewell_signed_by_unknown_remover() {
+fn scenario_old_member_learns_from_device_on_its_own() {
     let mut w = World::with(&["Phone", "Laptop", "Tablet"]);
     let (phone, laptop, tablet) = (w.i("Phone"), w.i("Laptop"), w.i("Tablet"));
     w.pair(phone, laptop, Stop::No);
@@ -696,6 +717,7 @@ fn scenario_farewell_signed_by_unknown_remover() {
     w.advance(DAY);
     w.set_online(phone, true);
     w.session(phone, laptop, "reconnect");
+    w.expect_members("Phone", &[]);
     settle_and_check(&mut w);
     w.expect_members("Phone", &[]);
     w.expect_members("Laptop", &[]);

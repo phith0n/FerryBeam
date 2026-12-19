@@ -75,19 +75,14 @@ pub fn verdict_name(v: Verdict) -> &'static str {
         Verdict::Unknown => "unknown",
     }
 }
-/// What a device that left or was removed answers a dialer it does not
-/// know (§3 出组, §5): just the record that removed it, when the dialer is a
-/// former member that has not heard.
-pub fn farewell(r: &Roster, peer_hello: &Hello) -> Option<Hello> {
-    r.farewell_for(peer_hello)
+/// On its own after leaving a group or learning it was removed (§3 出组).
+pub fn is_out(r: &Roster) -> bool {
+    r.own_removal().is_some()
 }
 
 /// An empty roster for the device with this key.
 pub fn fresh_roster(key: &SecretKey) -> Roster {
-    let mut r = Roster::new(DeviceId::from(key.public()), 0);
-    // Stand-in only: it signs "I am removed" itself when it leaves a group.
-    r.set_key(key.clone());
-    r
+    Roster::new(DeviceId::from(key.public()), 0)
 }
 
 pub fn empty_hello() -> Hello {
@@ -146,6 +141,8 @@ pub struct World {
     pub mail: Vec<Mail>,
     pub mail_delay_max: u64,
     pub names: HashMap<DeviceId, String>,
+    /// Key of every identity ever created (the property test signs with them).
+    pub keys: HashMap<DeviceId, SecretKey>,
     /// Every identity ever created in the world (not the outside partner).
     pub all_ids: Vec<DeviceId>,
     /// Identities that took part in a pairing that got to step 4.
@@ -177,6 +174,7 @@ impl World {
             mail: Vec::new(),
             mail_delay_max: 0,
             names: HashMap::new(),
+            keys: HashMap::new(),
             all_ids: Vec::new(),
             legit: HashSet::new(),
             outsiders: Vec::new(),
@@ -209,6 +207,7 @@ impl World {
 
     pub fn add_device(&mut self, label: &str, skew: i64, stranger: bool) -> usize {
         let key = self.new_key();
+        self.keys.insert(DeviceId::from(key.public()), key.clone());
         let id = DeviceId::from(key.public());
         self.names.insert(id, label.to_string());
         self.all_ids.push(id);
@@ -238,6 +237,7 @@ impl World {
         let s = self.add_device("Stranger", 0, true);
         let pk = self.new_key();
         let pid = DeviceId::from(pk.public());
+        self.keys.insert(pid, pk.clone());
         self.names.insert(pid, "Stranger-partner".into());
         self.outsiders.push(pid);
         let mut partner = fresh_roster(&pk);
@@ -246,7 +246,8 @@ impl World {
         let d = &mut self.devs[s];
         let (acc, e1) = d.roster.pair_host_accept(&d.key, &pid, &req, now);
         let e2 = partner.pair_joiner_commit(&pk, &d.id, &acc, &e1, now);
-        self.devs[s].roster.pair_host_commit(&req, &e1, &e2, now);
+        let d = &mut self.devs[s];
+        d.roster.pair_host_commit(&d.key, &req, &e1, &e2, now);
         s
     }
 
@@ -282,47 +283,6 @@ impl World {
 
     pub fn fail(&self, msg: String) -> ! {
         panic!("INVARIANT VIOLATED at t=+{}: {msg}", fmt_t(self.t));
-    }
-
-    /// Diagnosis for a disagreement between `a` and `b`: does one of them
-    /// hold records the other wrote before it left a group (which that
-    /// other one refuses to take back in a merge)?
-    pub fn pre_exit_hint(&self, a: usize, b: usize) -> String {
-        let mut out = Vec::new();
-        for (x, y) in [(a, b), (b, a)] {
-            let yid = self.devs[y].id;
-            let left_at = self.devs[y].roster.left_at();
-            if left_at == 0 {
-                continue;
-            }
-            let held: Vec<String> = self.devs[x]
-                .roster
-                .hello()
-                .records
-                .iter()
-                .filter(|r| writer(r) == yid && stamp(r) <= left_at)
-                .map(|r| {
-                    format!(
-                        "{} {}",
-                        self.name(&subject(r)),
-                        if is_removed(r) { "removed" } else { "present" }
-                    )
-                })
-                .collect();
-            if !held.is_empty() {
-                out.push(format!(
-                    "{} holds {}'s pre-exit records [{}]",
-                    self.label(x),
-                    self.label(y),
-                    held.join(", ")
-                ));
-            }
-        }
-        if out.is_empty() {
-            String::new()
-        } else {
-            format!(" [{}]", out.join("; "))
-        }
     }
 
     /// The two records were written (true time) closer together than the
@@ -484,7 +444,10 @@ impl World {
     fn merge_into(&mut self, i: usize, batch: &Hello, ctx: &str) -> Merge {
         let me = self.devs[i].id;
         let now = self.now(i);
-        let m = self.devs[i].roster.merge(batch, now);
+        let m = {
+            let d = &mut self.devs[i];
+            d.roster.merge(&d.key, batch, now)
+        };
         if m.removed_self {
             let culprit = batch
                 .records
@@ -641,7 +604,10 @@ impl World {
             self.devs[h].pending_host.push((stamp(&e2), self.t));
             return;
         }
-        let m = self.devs[h].roster.pair_host_commit(&req, &e1, &e2, now_h);
+        let m = {
+            let d = &mut self.devs[h];
+            d.roster.pair_host_commit(&d.key, &req, &e1, &e2, now_h)
+        };
         self.devs[h].last_pair = Some((stamp(&e2), self.t));
         self.devs[h].reset_since_pair = m.removed_self;
         let ok =
@@ -704,7 +670,13 @@ impl World {
         }
         self.propagate(by);
         if self.devs[by].online {
-            let h = self.hello_of(by);
+            // §4.2 "也投一份进 X 的信箱", read as the removal record alone: X
+            // knows the writer while it is a member, and a whole roster would
+            // hand the group to a device that has already left it.
+            let h = Hello {
+                records: vec![rec],
+                profiles: Vec::new(),
+            };
             self.post(by, target, h);
         }
     }
@@ -749,6 +721,7 @@ impl World {
         let old = self.label(i);
         let key = self.new_key();
         let id = DeviceId::from(key.public());
+        self.keys.insert(id, key.clone());
         let gen = self
             .all_ids
             .iter()
@@ -850,41 +823,30 @@ impl World {
         let ha = self.hello_of(a);
         let ctx = format!("{}'s hello", self.label(a));
         let mb = self.merge_into(b, &ha, &ctx);
-        if mb.removed_self {
-            self.log(format!("  {} closes", self.label(b)));
-            return (false, true);
-        }
-        let vb = self.verdict(b, &aid);
-        if is_unknown(vb) {
-            // A device that left or was removed answers a former member that
-            // has not heard with the record that removed it (§3 出组, §5).
-            let Some(shown) = farewell(&self.devs[b].roster, &ha) else {
-                self.log(format!(
-                    "  {} does not know {}, closes without answering",
-                    self.label(b),
-                    self.label(a)
-                ));
-                return (false, mb.changed);
-            };
+        if is_out(&self.devs[b].roster) {
+            // On its own after leaving or being removed (maybe just now): it
+            // still answers with its hello (its own "I am removed") and closes
+            // (§3 出组, §5), so the dialer learns it is gone.
             self.log(format!(
-                "  {} does not know {}, shows the record that removed it and closes",
-                self.label(b),
-                self.label(a)
+                "  {} is on its own: answers with its hello and closes",
+                self.label(b)
             ));
-            let ctx = format!("{}'s farewell", self.label(b));
-            let ma = self.merge_into(a, &shown, &ctx);
+            let hb = self.hello_of(b);
+            let ctx = format!("{}'s hello", self.label(b));
+            let ma = self.merge_into(a, &hb, &ctx);
             if is_member(self.verdict(a, &bid)) {
                 let msg = format!(
-                    "{} still lists {} after being shown that it left / was removed",
+                    "{} still lists {} after its answer that it left / was removed",
                     self.label(a),
                     self.label(b)
                 );
-                // The "present" that beats the farewell may have been written
+                // The "present" that beats the removal may have been written
                 // at nearly the same moment on a faster clock: then stamps,
                 // not real time, decide (§9.4).
                 let held = self.devs[a].roster.record(&bid).cloned();
-                let concurrent = match (held, shown.records.first()) {
-                    (Some(h), Some(f)) => self.concurrent(&h, f),
+                let own = self.devs[b].roster.own_removal().cloned();
+                let concurrent = match (held, own) {
+                    (Some(h), Some(f)) => self.concurrent(&h, &f),
                     _ => false,
                 };
                 if concurrent && self.strict() {
@@ -893,7 +855,16 @@ impl World {
                     self.skew_check(false, "G4", msg);
                 }
             }
-            return (ma.changed || ma.removed_self, mb.changed);
+            return (ma.changed || ma.removed_self, mb.changed || mb.removed_self);
+        }
+        let vb = self.verdict(b, &aid);
+        if is_unknown(vb) {
+            self.log(format!(
+                "  {} does not know {}, closes without answering",
+                self.label(b),
+                self.label(a)
+            ));
+            return (false, mb.changed);
         }
         let hb = self.hello_of(b);
         let ctx = format!("{}'s hello", self.label(b));
@@ -903,12 +874,11 @@ impl World {
             // a must find its own removal in b's answer and be (or stay) on
             // its own (G4).
             let msg = format!(
-                "{} told {} it is removed, but {} still lists {}{}",
+                "{} told {} it is removed, but {} still lists {}",
                 self.label(b),
                 self.label(a),
                 self.label(a),
-                self.member_names(a),
-                self.pre_exit_hint(a, b)
+                self.member_names(a)
             );
             let alone = self.members(a).is_empty();
             self.skew_check(alone, "G4", msg);
@@ -1132,12 +1102,11 @@ impl World {
                         "G2 asymmetric"
                     };
                     let msg = format!(
-                        "{kind}: {} {} vs {} {}{}",
+                        "{kind}: {} {} vs {} {}",
                         self.label(a),
                         self.member_names(a),
                         self.label(b),
-                        self.member_names(b),
-                        self.pre_exit_hint(a, b)
+                        self.member_names(b)
                     );
                     let held = self.devs[a].roster.record(&bid).cloned();
                     let farewell = self.devs[b].roster.own_removal().cloned();
