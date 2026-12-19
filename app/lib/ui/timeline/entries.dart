@@ -825,6 +825,8 @@ class _FileStatus extends StatelessWidget {
     final small = context.text.bodySmall!;
     final size = formatBytes(item.size);
     final author = AppScope.of(context).deviceOf(item.id.author);
+    // Only web browsers can serve it: no faster connection will come.
+    final web = _onlyFromWeb(app, item);
     final authorName =
         author?.name ??
         (item.authorName.isEmpty ? l.removedDevice : item.authorName);
@@ -953,14 +955,14 @@ class _FileStatus extends StatelessWidget {
               const SizedBox(height: 4),
               line(
                 item.bytesPerSecond > 0
-                    ? l.fileSlowEta(
+                    ? (web ? l.fileSlowEtaWeb : l.fileSlowEta)(
                         formatEta(
                           l,
                           item.size - item.received,
                           item.bytesPerSecond,
                         ),
                       )
-                    : l.fileSlowLong,
+                    : (web ? l.fileSlowLongWeb : l.fileSlowLong),
               ),
             ],
           ],
@@ -986,7 +988,7 @@ class _FileStatus extends StatelessWidget {
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
-                    l.fileSlowQuestion(
+                    (web ? l.fileSlowQuestionWeb : l.fileSlowQuestion)(
                       formatEta(
                         l,
                         item.size - item.received,
@@ -1025,6 +1027,7 @@ class _FileStatus extends StatelessWidget {
 
       case FileState.awaitingDirect:
         final via = _slowLine(item);
+        final never = app.connection?.slowFiles.never ?? false;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -1035,14 +1038,16 @@ class _FileStatus extends StatelessWidget {
               children: [
                 RouteGlyph(via, width: 24),
                 const SizedBox(width: 6),
-                Expanded(child: line(_waitingText(l, app, item))),
+                Expanded(child: line(_waitingText(l, app, item, web: web))),
               ],
             ),
             actions([
-              // Held on Bluetooth for another reason than the setting
-              // (it has no cap): the user may start the file anyway.
-              if (via == PeerConnection.bluetooth &&
-                  !(app.connection?.slowFiles.never ?? false))
+              // Held for another reason than the setting on Bluetooth (it
+              // has no cap) or from a web browser (nothing faster will
+              // come) below the cap: the user may start the file anyway.
+              if (!never &&
+                  (via == PeerConnection.bluetooth ||
+                      (web && !_overRelayCap(app, item))))
                 TextButton(
                   style: compact(null),
                   onPressed: () => app.confirmRelay(item.id, allow: true),
@@ -1205,19 +1210,45 @@ class _PictureSendBar extends StatelessWidget {
 /// Why a file waits for a faster line, in the user's terms: their own
 /// "never over the slow line" setting, the automatic size limit for the
 /// slow line, or a plain wait (their own one-off answer, or the sender's
-/// setting).
-String _waitingText(L10n l, AppController app, FileItem item) {
+/// setting). From a web browser ([web]) no faster line ever comes, so the
+/// texts say what will happen instead of promising one.
+String _waitingText(
+  L10n l,
+  AppController app,
+  FileItem item, {
+  required bool web,
+}) {
   if (app.connection?.slowFiles.never ?? false) {
-    return l.fileWaitingFasterSetting;
+    return web ? l.fileDirectOnlyWeb : l.fileWaitingFasterSetting;
   }
   // A shared relay takes files up to its cap only, whatever the user says.
-  final cap = app.relayCapBytes;
-  if (_slowLine(item) == PeerConnection.relay &&
-      cap != null &&
-      item.size > cap) {
-    return l.fileTooLargeForSlowLine;
+  if (_overRelayCap(app, item)) {
+    return web ? l.fileTooLargeWeb : l.fileTooLargeForSlowLine;
   }
-  return l.fileWaitingFaster;
+  return web ? l.fileWaitingWeb : l.fileWaitingFaster;
+}
+
+/// The file waits on the relay and is larger than the shared relay's cap.
+bool _overRelayCap(AppController app, FileItem item) {
+  final cap = app.relayCapBytes;
+  return _slowLine(item) == PeerConnection.relay &&
+      cap != null &&
+      item.size > cap;
+}
+
+/// Every device that could serve [item] (its sender and the other devices
+/// it went to, as far as they are still the user's) is a web browser. A
+/// browser is reached only through the server, so a faster connection never
+/// comes; while another kind of device could serve the file, it may.
+bool _onlyFromWeb(AppController app, FileItem item) {
+  final sources = {
+    item.id.author,
+    for (final r in item.otherRecipients) r.device,
+  }..removeWhere(app.isSelf);
+  final platforms = [for (final id in sources) app.deviceOf(id)?.platform]
+      .nonNulls;
+  return platforms.isNotEmpty &&
+      platforms.every((p) => p == DevicePlatform.web);
 }
 
 /// The slow line a held file is on (the relay unless it says Bluetooth).

@@ -127,6 +127,7 @@ Future<Harness> pumpApp(
 const _phone = Scope.withDevice(FakeBackend.phoneId);
 const _laptop = Scope.withDevice(FakeBackend.laptopId);
 const _nas = Scope.withDevice(FakeBackend.nasId);
+const _web = Scope.withDevice(FakeBackend.webId);
 
 void main() {
   group('main screen', () {
@@ -806,6 +807,120 @@ void main() {
       await h.controller.confirmRelay(id, allow: true);
       await settle(tester);
       expect(_file(h, id).state, isNot(FileState.awaitingRelayConfirm));
+
+      await h.close(tester);
+    });
+
+    testWidgets('from a web browser: no promise of a faster connection', (
+      tester,
+    ) async {
+      final h = await pumpApp(tester, others: 4, open: _web);
+      Finder onCard(ItemId id, String text) => find.descendant(
+        of: _fileCard(id),
+        matching: find.textContaining(text),
+      );
+
+      // Moving: slower because of the browser, no Wi-Fi advice.
+      final small = h.backend.simulateIncomingFile(
+        FakeBackend.webId,
+        'note.pdf',
+        5 << 20,
+      );
+      // Above the "ask" size: the question says it starts only on a yes.
+      final large = h.backend.simulateIncomingFile(
+        FakeBackend.webId,
+        'scan.pdf',
+        50 << 20,
+      );
+      // Above the shared relay's cap: it can't go at all.
+      final huge = h.backend.simulateIncomingFile(
+        FakeBackend.webId,
+        'movie.mkv',
+        150 << 20,
+      );
+      await settle(tester);
+      expect(_file(h, small).state, FileState.transferring);
+      expect(
+        onCard(small, 'The other device is a web browser, so this is slower'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('same Wi-Fi'), findsNothing);
+
+      expect(_file(h, large).state, FileState.awaitingRelayConfirm);
+      expect(
+        onCard(large, 'It is sent only if you select “Send now (slower)”'),
+        findsOneWidget,
+      );
+      expect(onCard(large, 'starts automatically'), findsNothing);
+
+      expect(_file(h, huge).state, FileState.awaitingDirect);
+      expect(
+        onCard(huge, 'too large to send to or from the web version'),
+        findsOneWidget,
+      );
+      expect(sendNow(huge), findsNothing);
+
+      // Told to wait once: nothing faster will come, so the button stays.
+      await h.controller.confirmRelay(large, allow: false);
+      await settle(tester);
+      expect(_file(h, large).state, FileState.awaitingDirect);
+      expect(onCard(large, 'which is always slower'), findsOneWidget);
+      await tester.ensureVisible(sendNow(large));
+      await tester.tap(sendNow(large));
+      await settle(tester);
+      expect(_file(h, large).state, FileState.transferring);
+
+      await h.close(tester);
+    });
+
+    testWidgets('from a web browser with "direct connection only": the card '
+        'says it can\'t be received', (tester) async {
+      final h = await pumpApp(tester, others: 4, open: _web);
+      await h.controller.updateConnection(
+        server: ServerMode.official,
+        slowFiles: const SlowFiles.never(),
+      );
+      final id = h.backend.simulateIncomingFile(
+        FakeBackend.webId,
+        'note.txt',
+        1 << 20,
+      );
+      await settle(tester);
+      expect(_file(h, id).state, FileState.awaitingDirect);
+      expect(sendNow(id), findsNothing);
+      expect(
+        find.descendant(
+          of: _fileCard(id),
+          matching: find.textContaining('This file can’t be received'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('Waiting for a direct connection'),
+        findsNothing,
+      );
+
+      await h.close(tester);
+    });
+
+    testWidgets('from a web browser to all devices: another device may serve '
+        'it, so the usual words', (tester) async {
+      final h = await pumpApp(tester, others: 4, open: Scope.allDevices);
+      final id = h.backend.simulateIncomingFile(
+        FakeBackend.webId,
+        'note.pdf',
+        5 << 20,
+        toAll: true,
+      );
+      await settle(tester);
+      expect(_file(h, id).state, FileState.transferring);
+      expect(
+        find.descendant(
+          of: _fileCard(id),
+          matching: find.textContaining('The connection is slow'),
+        ),
+        findsOneWidget,
+      );
 
       await h.close(tester);
     });

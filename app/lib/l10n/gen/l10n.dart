@@ -805,6 +805,42 @@ abstract class L10n {
   /// **'The connection is slow, so this may take a long time. Connecting to the same Wi-Fi network is faster.'**
   String get fileSlowLong;
 
+  /// No description provided for @fileSlowEtaWeb.
+  ///
+  /// In en, this message translates to:
+  /// **'The other device is a web browser, so this is slower. About {eta} remaining.'**
+  String fileSlowEtaWeb(String eta);
+
+  /// No description provided for @fileSlowLongWeb.
+  ///
+  /// In en, this message translates to:
+  /// **'The other device is a web browser, so this is slower and may take a long time.'**
+  String get fileSlowLongWeb;
+
+  /// No description provided for @fileSlowQuestionWeb.
+  ///
+  /// In en, this message translates to:
+  /// **'This file is large and comes from a web browser, which is slower. It will take about {eta}. It is sent only if you select “Send now (slower)”.'**
+  String fileSlowQuestionWeb(String eta);
+
+  /// No description provided for @fileWaitingWeb.
+  ///
+  /// In en, this message translates to:
+  /// **'The other device is a web browser, which is always slower. This file is sent only if you select “Send now (slower)”.'**
+  String get fileWaitingWeb;
+
+  /// No description provided for @fileTooLargeWeb.
+  ///
+  /// In en, this message translates to:
+  /// **'This file is too large to send to or from the web version. To send it, use the FerryBeam app on that device instead.'**
+  String get fileTooLargeWeb;
+
+  /// No description provided for @fileDirectOnlyWeb.
+  ///
+  /// In en, this message translates to:
+  /// **'This file can’t be received. Your setting allows files only over a direct connection, and a web browser never connects that way.'**
+  String get fileDirectOnlyWeb;
+
   /// No description provided for @etaUnderMinute.
   ///
   /// In en, this message translates to:

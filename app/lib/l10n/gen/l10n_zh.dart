@@ -417,6 +417,28 @@ class L10nZh extends L10n {
   String get fileSlowLong => '当前线路较慢，可能需要较长时间。连接到同一 Wi-Fi 可加快速度。';
 
   @override
+  String fileSlowEtaWeb(String eta) {
+    return '对方是网页浏览器，传输较慢，预计还需 $eta。';
+  }
+
+  @override
+  String get fileSlowLongWeb => '对方是网页浏览器，传输较慢，可能需要较长时间。';
+
+  @override
+  String fileSlowQuestionWeb(String eta) {
+    return '文件较大，且来自网页浏览器，传输较慢，预计需要 $eta。选择“立即传输（较慢）”后才会传输。';
+  }
+
+  @override
+  String get fileWaitingWeb => '对方是网页浏览器，传输始终较慢。选择“立即传输（较慢）”后才会传输。';
+
+  @override
+  String get fileTooLargeWeb => '此文件过大，无法与网页版互传。请在那台设备上改用 FerryBeam 应用发送。';
+
+  @override
+  String get fileDirectOnlyWeb => '无法接收此文件。按当前设置，文件仅在直连时传输，而网页浏览器无法直连。';
+
+  @override
   String get etaUnderMinute => '不到 1 分钟';
 
   @override

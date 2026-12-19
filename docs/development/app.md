@@ -418,7 +418,11 @@ FerryBeam is for people who know nothing about networks. Every rule below follow
 - **Slow links never pop up.** A file above the threshold is held by the core; its entry explains that the
   connection is slow, estimates the time from the last measured speed, and offers "Send now (slower)",
   "Cancel" and "Change settings". On the shared relays, files above the cap (`FB_RELAY_MAX_FILE_MB`, default
-  100 MB, enforced by the core) cannot be sent at all.
+  100 MB, enforced by the core) cannot be sent at all. When every device that could serve the file (its sender
+  and the other recipients that are still members) is a web browser, no faster connection will come: the entry
+  says the other device is a web browser instead of suggesting the same Wi-Fi, never promises an automatic
+  start, keeps "Send now (slower)" while the file waits, and says plainly when the file is over the cap (use the
+  app on that device) or can never arrive because of the "direct connection only" setting.
 - **Colour is for status only.** Structure is ink and fog grey; green / amber / blue / grey mean direct / relay /
   Bluetooth / offline, and progress bars take the colour of the current path. Each state also has its own shape
   (`ui/widgets/route_glyph.dart`): a solid line for direct, a dashed line through a server ring for relay, a
