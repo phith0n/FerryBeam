@@ -30,8 +30,10 @@
 
 - 没有开启 Windows 开发者模式，Flutter 建不了插件的符号链接；插件有增减后重跑
   `app/tool/link_windows_plugins.ps1`。
-- 新编译出的、会监听网络的程序首次运行时会弹出 Windows 防火墙提示。不点也不影响只用回环地址的测试；
-  Windows 图形端和命令行端的放行规则按路径记录，重新编译后仍然有效。
+- 防火墙：2026-11-17 起已用 `scripts/dev-firewall.ps1 -Apply`（管理员）关掉了"新程序被阻止时通知"，
+  不再弹窗；没有规则的程序被静默阻止局域网入站（回环地址不受影响）。三个工作树
+  （`D:\pronysend`、`D:\prob-win`、`D:\prob-android`）里的 Windows 图形端与命令行端按固定路径放行，
+  只放行本地子网。新增工作树或可执行文件位置时要改脚本里的列表并重新运行。恢复用 `-Revert`。
 - 多个 agent 并行编译时各用独立的 `CARGO_TARGET_DIR`（例如 `target-coreint`、`target-fix`），
   这些目录已在 `.gitignore` 里。
 
