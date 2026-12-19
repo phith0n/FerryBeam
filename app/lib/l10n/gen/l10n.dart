@@ -1471,6 +1471,12 @@ abstract class L10n {
   /// **'Save files to'**
   String get settingsDownloadDir;
 
+  /// Where received files are on iPhone, as the Files app shows it; app is the app name.
+  ///
+  /// In en, this message translates to:
+  /// **'Files › On My iPhone › {app}'**
+  String settingsDownloadDirIos(String app);
+
   /// No description provided for @settingsServerUrl.
   ///
   /// In en, this message translates to:

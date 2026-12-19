@@ -787,6 +787,11 @@ class L10nZh extends L10n {
   String get settingsDownloadDir => '文件保存位置';
 
   @override
+  String settingsDownloadDirIos(String app) {
+    return '“文件” › 我的 iPhone › $app';
+  }
+
+  @override
   String get settingsServerUrl => '信箱与推送服务器';
 
   @override

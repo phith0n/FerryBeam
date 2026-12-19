@@ -275,6 +275,8 @@
   "autoDownloadUpTo": "Up to {size}",
   "@autoDownloadUpTo": {"placeholders": {"size": {"type": "String"}}},
   "settingsDownloadDir": "Save files to",
+  "settingsDownloadDirIos": "Files › On My iPhone › {app}",
+  "@settingsDownloadDirIos": {"description": "Where received files are on iPhone, as the Files app shows it; app is the app name.", "placeholders": {"app": {"type": "String"}}},
   "settingsServerUrl": "Mailbox and push server",
   "settingsServerUrlHint": "Address of your own ferrybeam-server. Leave empty to use the default one.",
   "settingsDefault": "Default",

@@ -887,11 +887,14 @@ ios/
 lib/main.dart                   iOS 的平台枚举、桥接库路径、节点环境；iOS 上 enableMdns = false；带钩子必须是 dev 风味
 lib/platform/                   isIOS；app.ferrybeam/ios 通道；iosTestPaths（测试路径解析到数据容器）
 lib/ui/shell.dart               传输状态也同步给 iOS（决定后台收尾时长）；启动失败页在 iOS 上用"这台 iPhone"的文案
+lib/ui/settings/settings_page.dart  iOS 上"文件保存位置"显示为"“文件” › 我的 iPhone › FerryBeam"（新增 arb 键 settingsDownloadDirIos）
+ios/Runner/Assets.xcassets/LaunchBackground.colorset  启动画面和 Flutter 视图的底色，浅色 / 深色两套，深色模式不闪白
 lib/l10n/app_*.arb              新增 startFailedKeychainPhone、startFailedIdentityKeyPhone、resetAsNewDevicePhone、resetAsNewDeviceBodyPhone
 rust/Cargo.toml、Cargo.lock     显式锁定 libc = "=0.2.189"（mio 随之停在 1.2.4），见 docs/ios.md"依赖问题"
 tool/build_test_hooks_ios.sh    构建正式包和带钩子的 dev 包，检查钩子字符串、签名、打印 entitlements
 tool/make_icons_ios.swift       iOS 应用图标（与其他平台同一图形，满版、无透明通道）
 test/ios_test_paths_test.dart   iosTestPaths 的单元测试
+test/app_test.dart              pumpApp 加 ios 参数；新增"iOS 设置页显示'文件'里的位置"组件测试
 ```
 
 ### 10.2 数据位置与行为
@@ -899,7 +902,7 @@ test/ios_test_paths_test.dart   iosTestPaths 的单元测试
 | 项 | iOS 上 |
 |---|---|
 | 数据目录 | `Library/Application Support/FerryBeam`（0700，不进备份），"文件"App 看不到 |
-| 下载目录 | `Documents`，"文件"App 里是"我的 iPhone › FerryBeam"（dev 风味是"FerryBeam Dev"）；下载中的 `.fbpart` 也在这里 |
+| 下载目录 | `Documents`，"文件"App 里是"我的 iPhone › FerryBeam"（dev 风味是"FerryBeam Dev"），设置页也这样显示；下载中的 `.fbpart` 也在这里 |
 | 发出的文件 | 从照片或"文件"选中后移进 `Library/Caches/outbox/<n>/<原文件名>` |
 | 身份私钥 | `identity.key` 68 字节 `FBK1FBS1…`，KEK 在钥匙串（服务名 `<Bundle ID>.identity-kek`，账户 `v1`，访问组 `365SB2575S.<Bundle ID>`） |
 | 设备名 | `UIDevice.current.name`，iOS 16 起即"iPhone" |
@@ -944,7 +947,7 @@ xcrun devicectl device process launch --device $DEV --terminate-existing app.fer
 
 | 项 | 状态 | 证据 / 说明 |
 |---|---|---|
-| `flutter analyze` / `flutter test` | 已验证 | 无问题；63 通过、1 跳过（Windows 专用的端到端测试） |
+| `flutter analyze` / `flutter test` | 已验证 | 无问题；64 通过、1 跳过（Windows 专用的端到端测试） |
 | 桥接层 `cargo test --lib`、`cargo clippy --all-targets`、`cargo clippy --target aarch64-apple-ios` | 已验证 | 3 个测试通过；两次 clippy 0 警告 |
 | Android / macOS 不受影响 | 已验证 | `cargo ndk -t arm64-v8a check --locked` 0 警告；`flutter build macos --release` 成功，正式包 0 / 7 钩子字符串 |
 | 正式包与 dev 包构建 | 已验证 | `tool/build_test_hooks_ios.sh`：两个包 `codesign --verify --deep --strict` 通过；TeamIdentifier 365SB2575S；entitlements 只有 `application-identifier`、`team-identifier`、`get-task-allow`（开发描述文件必带，见 app-toolchain #48） |
@@ -957,6 +960,8 @@ xcrun devicectl device process launch --device $DEV --terminate-existing app.fer
 | 钥匙串项 | 部分验证 | 代码只建一项（服务名 `<Bundle ID>.identity-kek`、账户 `v1`、本应用访问组）。iOS 的钥匙串不能从电脑上列出来，"只有这一项"无法直接核对；重启后能读回同一个 KEK 已验证 |
 | KEK 打不开身份文件 | 已验证 | 在应用自己的目录里换成别的 KEK 封装的 `identity.key`：报 `identity_key_mismatch`，启动页显示说明和"作为新设备重新开始"，`identity.key` 未被改动 |
 | 拿不到 KEK 时拒绝启动 | 未在真机触发 | 桥接层单元测试覆盖（无 KEK → `keychain_unavailable`）；真机上没有办法让钥匙串不可用 |
+| 启动画面深色模式不闪白 | 已验证（模拟器） | iPhone 17 Pro 模拟器（iOS 26.3）设为深色后启动 dev 包，启动后 0–2.4 秒内连续 6 张截图都没有亮色像素，第一张就是深色底 |
+| 设置页"文件保存位置" | 已验证（模拟器 + 组件测试） | 模拟器上显示"“文件” › 我的 iPhone › FerryBeam Dev"；组件测试覆盖 `Documents` 与其他目录两种情况。模拟器上节点也正常启动（钥匙串可用） |
 | 网络变化、后台收尾、通知、扫码、从照片 / 文件选、"文件"App 里看到收到的文件 | 已写未验证 | 需要人在手机上操作（切网络、按 Home 键、扫码、点选）。符号 `_ferrybeam_network_changed` 已导出 |
 
 **手工检查清单**（给老板，dev 包或正式包都行）：第一次启动时"本地网络"框的文字（点允许）；"添加设备"里扫另一台设备的二维码

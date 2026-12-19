@@ -893,6 +893,11 @@ class L10nEn extends L10n {
   String get settingsDownloadDir => 'Save files to';
 
   @override
+  String settingsDownloadDirIos(String app) {
+    return 'Files › On My iPhone › $app';
+  }
+
+  @override
   String get settingsServerUrl => 'Mailbox and push server';
 
   @override

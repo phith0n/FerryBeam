@@ -243,6 +243,7 @@
   "autoDownloadAlways": "不限大小",
   "autoDownloadUpTo": "不超过 {size}",
   "settingsDownloadDir": "文件保存位置",
+  "settingsDownloadDirIos": "“文件” › 我的 iPhone › {app}",
   "settingsServerUrl": "信箱与推送服务器",
   "settingsServerUrlHint": "填写你自建的 ferrybeam-server 地址。留空则使用默认服务器。",
   "settingsDefault": "默认",
