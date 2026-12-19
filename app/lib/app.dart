@@ -6,6 +6,7 @@ import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'l10n/gen/l10n.dart';
+import 'l10n/language.dart';
 import 'dev/flags.dart';
 import 'launch_options.dart';
 import 'platform/app_log.dart';
@@ -48,16 +49,11 @@ Locale? localeOf(LanguageChoice choice) => switch (choice) {
   LanguageChoice.zh => const Locale('zh'),
   LanguageChoice.en => const Locale('en'),
   LanguageChoice.ja => const Locale('ja'),
+  LanguageChoice.zhHant => const Locale.fromSubtags(
+    languageCode: 'zh',
+    scriptCode: 'Hant',
+  ),
 };
-
-/// The language code of what the app shows for [locale] (null: the
-/// system's languages), resolved as [MaterialApp] resolves it.
-String shownLanguage(Locale? locale) => basicLocaleListResolution(
-  locale != null
-      ? [locale]
-      : WidgetsBinding.instance.platformDispatcher.locales,
-  L10n.supportedLocales,
-).languageCode;
 
 /// The app's navigator. Test hooks (`dev/test_hooks.dart`) use its context
 /// to run the same file actions a tap runs.
@@ -184,6 +180,9 @@ class _FerryBeamAppState extends State<FerryBeamApp>
           ...GlobalMaterialLocalizations.delegates,
         ],
         supportedLocales: L10n.supportedLocales,
+        // The same resolution as shownLanguage, so the fonts and release
+        // notes always match the strings on screen.
+        localeListResolutionCallback: resolveLocales,
         // Above the navigator, so dialogs and pushed pages see the scope too.
         builder: (context, child) => AppScope(
           controller: widget.controller,

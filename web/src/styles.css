@@ -39,6 +39,13 @@
     'Noto Sans JP', Roboto, sans-serif;
 }
 
+/* Traditional Chinese (<html lang="zh-Hant">): Traditional faces in place of
+   the Simplified ones, whose shapes differ for many characters. */
+:root:lang(zh-Hant) {
+  --font: system-ui, -apple-system, 'Segoe UI', 'PingFang TC', 'Microsoft JhengHei UI', 'Noto Sans CJK TC',
+    'Noto Sans TC', Roboto, sans-serif;
+}
+
 /* Dark: the system's choice unless one was picked in Settings
    (<html data-theme>, state/prefs.ts). */
 @media (prefers-color-scheme: dark) {

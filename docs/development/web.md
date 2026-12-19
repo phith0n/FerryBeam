@@ -92,7 +92,7 @@ this order; every row has one default, and a person who never opens the page get
 | Files | Download automatically: a switch | the core (`auto_download_limit`) |
 | Storage | Space used, file count, space left in the browser; clear files older than 30 days; clear files already saved | the core (`storage_usage`, `cleanup`) |
 | Messages | Press Enter to send: shown only where a hardware keyboard is the norm (`(any-pointer: fine)`) | this browser |
-| Appearance | Theme (follow system, light, dark); language (follow browser, 中文, English, 日本語) | this browser |
+| Appearance | Theme (follow system, light, dark); language (follow browser, 简体中文, 繁體中文, English, 日本語) | this browser |
 | About | The build's version | the build |
 | (last, set apart) | Reset this device | the core (`leave_circle`, then `reset`) |
 
@@ -121,8 +121,12 @@ Theme, language and the send key belong to the browser, not to the device, and a
 | Key | Values | Default (no key) |
 |---|---|---|
 | `fb.theme` | `light`, `dark` | follow the system (`prefers-color-scheme`) |
-| `fb.language` | `zh`, `en`, `ja` | follow the browser (`navigator.languages`) |
+| `fb.language` | `zh` (Simplified Chinese), `zh-Hant` (Traditional Chinese), `en`, `ja` | follow the browser (`navigator.languages`) |
 | `fb.enterSends` | `off` | Enter sends |
+
+Following the browser takes the first of its languages that is Chinese, English or Japanese, else English. Chinese is
+Traditional when the tag has `Hant`, or names Taiwan, Hong Kong or Macau without `Hans` (`zh-TW`, `zh-HK`, `zh-MO`);
+any other Chinese is Simplified.
 
 Unknown values are read as the default. Every read and write is guarded: in a private window or with site data
 blocked the page starts with the defaults and a change holds until the page is closed. A change applies at once:

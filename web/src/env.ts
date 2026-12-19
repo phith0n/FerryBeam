@@ -155,6 +155,7 @@ export function defaultDeviceName(language: Language): string {
   if (!os) return browser;
   const named: Record<Language, string> = {
     zh: `${os} 上的 ${browser}`,
+    'zh-Hant': `${os} 上的 ${browser}`,
     en: `${browser} on ${os}`,
     ja: `${os} の ${browser}`,
   };

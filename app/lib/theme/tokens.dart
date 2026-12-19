@@ -147,8 +147,9 @@ extension FbTheme on BuildContext {
 /// for the choice, not decoration. The mono cut is used only for those
 /// strings. CJK text is drawn with the first installed face of [fallback]:
 /// the Simplified Chinese UI faces, preceded by the Japanese ones when the
-/// app is shown in Japanese (a Chinese face would draw kana and kanji with
-/// Chinese glyph shapes).
+/// app is shown in Japanese and by the Traditional Chinese ones when it is
+/// shown in Traditional Chinese (a Simplified Chinese face would draw kana,
+/// kanji and Traditional characters with Simplified Chinese glyph shapes).
 abstract final class FbType {
   static const family = 'Atkinson Hyperlegible Next';
   static const mono = 'Atkinson Hyperlegible Mono';
@@ -166,10 +167,20 @@ abstract final class FbType {
     'Noto Sans CJK JP',
     'Noto Sans JP',
   ];
+  static const _traditionalChinese = <String>[
+    'Microsoft JhengHei UI',
+    'PingFang TC',
+    'Noto Sans CJK TC',
+    'Noto Sans TC',
+  ];
 
-  /// The fallback faces for an app shown in [languageCode].
-  static List<String> fallbackFor(String languageCode) =>
-      languageCode == 'ja' ? const [..._japanese, ..._chinese] : _chinese;
+  /// The fallback faces for an app shown in [language], as `shownLanguage`
+  /// (`l10n/language.dart`) names it.
+  static List<String> fallbackFor(String language) => switch (language) {
+    'ja' => const [..._japanese, ..._chinese],
+    'zh-hant' => const [..._traditionalChinese, ..._chinese],
+    _ => _chinese,
+  };
 
   /// The fallback faces of the language on screen. Set by the app's root
   /// (`app.dart`) before it builds the theme and the pages.

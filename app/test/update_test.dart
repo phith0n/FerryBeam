@@ -1241,6 +1241,45 @@ void main() {
     await h.close(tester);
   });
 
+  for (final (notes, shown) in [
+    ({'en': 'E', 'zh': 'Z', 'zh-hant': 'T'}, 'T'),
+    // None in Traditional Chinese: English, never Simplified.
+    ({'en': 'E', 'zh': 'Z'}, 'E'),
+  ]) {
+    testWidgets('"What’s new" in Traditional Chinese: ${notes.keys}', (
+      tester,
+    ) async {
+      final h = await _pump(
+        tester,
+        mode: UpdateMode.install,
+        locale: const Locale.fromSubtags(
+          languageCode: 'zh',
+          scriptCode: 'Hant',
+        ),
+        service: FakeUpdateService()
+          ..answer = AppUpdate(
+            version: '1.2.0',
+            url: 'https://ferrybeam.com/download/windows/FerryBeam-Setup.exe',
+            sha256: 'ab',
+            size: 1000,
+            notes: notes,
+            urgency: UpdateUrgency.important,
+          ),
+      );
+      await _firstCheck(tester);
+      await tester.tap(_key('update-banner-notes'));
+      await tester.pumpAndSettle();
+      expect(find.text('1.2.0 更新內容'), findsOneWidget);
+      expect(
+        tester.widget<SelectableText>(_key('update-notes-text')).data,
+        shown,
+      );
+      await tester.tap(_key('update-notes-close'));
+      await tester.pumpAndSettle();
+      await h.close(tester);
+    });
+  }
+
   testWidgets('no notes in the app’s language nor in English: no "What’s '
       'new"', (tester) async {
     final h = await _pump(
@@ -1275,7 +1314,17 @@ void main() {
     expect(both.notesIn('zh'), 'Z');
     expect(both.notesIn('en'), 'E');
     expect(both.notesIn('ja'), 'E');
+    expect(both.notesIn('zh-hant'), 'E');
     expect(both.notesIn('fr'), 'E');
+    const traditional = AppUpdate(
+      version: '1.2.0',
+      url: 'https://x',
+      sha256: '',
+      size: 0,
+      notes: {'en': 'E', 'zh': 'Z', 'zh-hant': 'T'},
+    );
+    expect(traditional.notesIn('zh-hant'), 'T');
+    expect(traditional.notesIn('zh'), 'Z');
     const onlyZh = AppUpdate(
       version: '1.2.0',
       url: 'https://x',

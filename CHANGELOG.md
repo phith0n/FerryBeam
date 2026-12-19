@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## Unreleased
 
 - FerryBeam is now available in Japanese.
+- FerryBeam is now available in Traditional Chinese.
 
 ## 1.3.1 - 2026-12-18
 

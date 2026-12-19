@@ -431,12 +431,20 @@ Widget _themeSetting() => ChoiceSetting<ThemeChoice>(
 Widget _languageSetting() => ChoiceSetting<LanguageChoice>(
   id: 'language',
   title: (l) => l.settingsLanguage,
-  choices: LanguageChoice.values,
+  // The display order; the enum's order is the order languages were added.
+  choices: const [
+    LanguageChoice.system,
+    LanguageChoice.zh,
+    LanguageChoice.zhHant,
+    LanguageChoice.en,
+    LanguageChoice.ja,
+  ],
   current: (app) => app.uiPrefs.language,
   // Each language in its own words.
   label: (l, choice) => switch (choice) {
     LanguageChoice.system => l.followSystem,
-    LanguageChoice.zh => '中文',
+    LanguageChoice.zh => '简体中文',
+    LanguageChoice.zhHant => '繁體中文',
     LanguageChoice.en => 'English',
     LanguageChoice.ja => '日本語',
   },

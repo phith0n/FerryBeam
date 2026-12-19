@@ -5,6 +5,7 @@
 ## Unreleased
 
 - FerryBeam が日本語に対応しました。
+- FerryBeam が繁体字中国語に対応しました。
 
 ## 1.3.1 - 2026-12-18
 

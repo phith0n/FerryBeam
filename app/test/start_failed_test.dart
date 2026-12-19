@@ -59,7 +59,11 @@ Future<(AppController, Directory)> _pump(
     FerryBeamApp(
       controller: controller,
       platform: NoopPlatformServices(isDesktop: true),
-      options: LaunchOptions(locale: Locale(locale)),
+      options: LaunchOptions(
+        locale: locale == 'zh-Hant'
+            ? const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant')
+            : Locale(locale),
+      ),
     ),
   );
   unawaited(
@@ -85,6 +89,7 @@ void main() {
       ('en', 'Mac’s keychain'),
       ('zh', 'Mac 的钥匙串'),
       ('ja', 'Mac のキーチェーン'),
+      ('zh-Hant', 'Mac 的鑰匙圈'),
     ]) {
       testWidgets('explains and never offers a reset ($locale)', (
         tester,
@@ -105,6 +110,7 @@ void main() {
       ('en', 'keychain is reset', 'start over as a new device'),
       ('zh', '重置此 Mac 的钥匙串', '作为新设备重新开始'),
       ('ja', 'Mac のキーチェーンをリセット', 'FerryBeam のデータを消去してやり直す'),
+      ('zh-Hant', '重設此 Mac 的鑰匙圈', '作為新裝置重新開始'),
     ]) {
       testWidgets('explains and offers to start over ($locale)', (
         tester,

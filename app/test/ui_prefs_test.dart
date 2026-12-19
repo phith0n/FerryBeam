@@ -102,12 +102,13 @@ void main() {
 
   test('every language is kept by the name an older version wrote', () {
     // Stored by name: existing names never change, and a new language
-    // (`ja`) is read back as itself.
+    // (`ja`, `zhHant`) is read back as itself.
     expect(LanguageChoice.values.map((c) => c.name), [
       'system',
       'zh',
       'en',
       'ja',
+      'zhHant',
     ]);
     for (final language in LanguageChoice.values) {
       final json = jsonDecode(jsonEncode(UiPrefs(language: language).toJson()));

@@ -1,10 +1,11 @@
 # 更新日志
 
-[CHANGELOG.md](../../CHANGELOG.md) 的中文版，每个版本的条目和顺序与英文版一致。每一条写成一行，不换行。
+[CHANGELOG.md](../../CHANGELOG.md) 的简体中文版，每个版本的条目和顺序与英文版一致。每一条写成一行，不换行。
 
 ## Unreleased
 
 - FerryBeam 现已支持日语。
+- FerryBeam 现已支持繁体中文。
 
 ## 1.3.1 - 2026-12-18
 

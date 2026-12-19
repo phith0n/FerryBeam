@@ -1,0 +1,4 @@
+/* Shown by macOS when FerryBeam first looks for your other devices on the network. */
+"NSLocalNetworkUsageDescription" = "FerryBeam 在同一網路中將內容直接傳送到你的其他裝置，速度更快，且不經過網際網路。";
+/* Shown the first time FerryBeam asks to use Bluetooth. */
+"NSBluetoothAlwaysUsageDescription" = "沒有網路時，FerryBeam 透過藍牙與你的其他裝置傳輸內容。";

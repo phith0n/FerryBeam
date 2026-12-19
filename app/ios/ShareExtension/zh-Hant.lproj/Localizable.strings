@@ -1,0 +1,14 @@
+/* Share → FerryBeam: while the shared items are being copied. */
+"share.preparing" = "正在準備…";
+"share.cancel" = "取消";
+
+/* FerryBeam could not be opened from the share sheet: the items wait in FerryBeam. */
+"share.ready.title" = "已準備好";
+"share.ready.body" = "開啟 FerryBeam 就能傳送。";
+
+/* Nothing could be taken from what was shared. */
+"share.failed.title" = "未能準備好";
+"share.failed.body" = "請再試一次。";
+"share.failed.space" = "儲存空間不足。";
+
+"share.ok" = "好";

@@ -370,7 +370,8 @@ which Sparkle compares with the installed app's `CFBundleVersion`; `sparkle:shor
 `releases/X.Y.Z/FerryBeam-X.Y.Z.dmg` with its size and `sparkle:edSignature`, an Ed25519 signature over the bytes
 of the disk image. The item has a `<description sparkle:format="plain-text" xml:lang="…">` per language with the
 version's notes, the same texts as the `notes` of `latest.json` ([Update manifest](#update-manifest)); Sparkle's
-update window shows the one that fits the Mac's language. Chinese is `zh-Hans` here, as in the app's `Info.plist`.
+update window shows the one that fits the Mac's language. Chinese is `zh-Hans` and `zh-Hant` here, as in the app's
+`Info.plist`.
 With `sparkle:format="plain-text"` (Sparkle 2.4 and later) Sparkle puts the text in a plain text view,
 not a web view, so nothing in it is read as HTML or runs as script; the workflow escapes `&`, `<` and `>` for XML
 so that the text cannot become markup in the feed either. The feed has no release notes link. The feed is signed
@@ -626,9 +627,9 @@ iscc /DAppVersion=1.0.2 /DSourceDir=<full path of the Release folder> /DOutputDi
 The installer asks nothing and needs no administrator rights:
 
 - It installs for the current user into `%LOCALAPPDATA%\Programs\FerryBeam`, with a Start menu shortcut and, on the
-  first install only, a desktop shortcut, and opens the app at the end. Its language follows Windows (English or
-  Simplified Chinese, the app's languages; the Chinese messages are a copy of Inno Setup's unofficial translation in
-  `app/windows/installer/`).
+  first install only, a desktop shortcut, and opens the app at the end. Its language follows Windows (English,
+  Simplified Chinese, Traditional Chinese or Japanese, the app's languages; the Chinese messages are copies of Inno
+  Setup's unofficial translations in `app/windows/installer/`).
 - A newer installer finds the installed app by the `AppId` GUID in the script (never change it), stops the running
   app from that folder (matched by path, since the CLI is also called `ferrybeam.exe`), replaces the files and
   keeps the folder, so "Start with Windows" keeps working.
@@ -710,10 +711,11 @@ can now do, what works better, what was fixed. Leave out internal
 changes (refactoring, tests, build scripts) and technical vocabulary that the app itself avoids. Note
 anything users must do, such as pairing their devices again after an incompatible change.
 
-`docs/changelog/` has the translations, one file per language named after its code (`zh.md`, `ja.md`), in the same form
-as `CHANGELOG.md`: the same headings, `## Unreleased` included, and the same items in the same order. They are written
-together with the English entry. The release workflow picks up every file there, so a new language needs only its
-file. Keep an item on one line in languages written without spaces: a line break becomes a space in the app.
+`docs/changelog/` has the translations, one file per language named after its code in lower case (`zh.md`,
+`zh-hant.md`, `ja.md`), in the same form as `CHANGELOG.md`: the same headings, `## Unreleased` included, and the
+same items in the same order. They are written together with the English entry. The release workflow picks up every
+file there, so a new language needs only its file. Keep an item on one line in languages written without spaces: a
+line break becomes a space in the app.
 
 The website (a separate repository, `FerryBeam-Website`) shows the same entries on its "What's new" page and
 lists the download links. After a release, copy the new entry into its `src/content/pages/en/changelog.md`, and set

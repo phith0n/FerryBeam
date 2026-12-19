@@ -49,8 +49,13 @@ String? formatRemaining(L10n l, int remainingBytes, int bytesPerSecond) {
   return l.remainingHours((seconds / 3600).ceil());
 }
 
+/// The `intl` locale for dates in [locale] (a language tag). intl has no
+/// `zh_Hant` dates and would use Simplified Chinese ones (周六), so
+/// Traditional Chinese takes Taiwan's (週六).
+String _dates(String locale) => locale == 'zh-Hant' ? 'zh_TW' : locale;
+
 String formatClock(DateTime time, String locale) =>
-    DateFormat.Hm(locale).format(time);
+    DateFormat.Hm(_dates(locale)).format(time);
 
 /// "Today", "Yesterday", or a date.
 String formatDay(L10n l, DateTime day, DateTime now, String locale) {
@@ -59,8 +64,8 @@ String formatDay(L10n l, DateTime day, DateTime now, String locale) {
   final diff = b.difference(a).inDays;
   if (diff == 0) return l.today;
   if (diff == 1) return l.yesterday;
-  if (a.year == b.year) return DateFormat.MMMEd(locale).format(day);
-  return DateFormat.yMMMEd(locale).format(day);
+  if (a.year == b.year) return DateFormat.MMMEd(_dates(locale)).format(day);
+  return DateFormat.yMMMEd(_dates(locale)).format(day);
 }
 
 /// When the newest message of a conversation was sent, as a list shows it:
@@ -71,8 +76,8 @@ String formatListTime(L10n l, DateTime time, DateTime now, String locale) {
   final diff = b.difference(a).inDays;
   if (diff == 0) return formatClock(time, locale);
   if (diff == 1) return l.yesterday;
-  if (a.year == b.year) return DateFormat.MMMd(locale).format(time);
-  return DateFormat.yMMMd(locale).format(time);
+  if (a.year == b.year) return DateFormat.MMMd(_dates(locale)).format(time);
+  return DateFormat.yMMMd(_dates(locale)).format(time);
 }
 
 /// "3 hours ago" style, for "last seen".

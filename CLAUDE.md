@@ -14,7 +14,7 @@ a team of agents. When reporting, give the conclusion first and explain technica
 |---|---|
 | `TODO.md` | Completed milestones and open work (before release / known issues / ideas). Read before starting; update when a phase ends |
 | `CHANGELOG.md` | User-facing release notes, also used for the app stores. Short, non-technical |
-| `docs/changelog/` | Translations of `CHANGELOG.md`, one file per language (`zh.md`, `ja.md`); the apps show them with an update |
+| `docs/changelog/` | Translations of `CHANGELOG.md`, one file per language (`zh.md`, `zh-hant.md`, `ja.md`); the apps show them with an update |
 | `docs/README.md` | Index of all documentation |
 | `docs/architecture/` | Overview, connectivity, membership (device roster), messaging, file transfer, Bluetooth, security, wire protocol |
 | `docs/reference/` | Core library `Node` API, CLI, server HTTP API |

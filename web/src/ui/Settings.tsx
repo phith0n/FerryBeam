@@ -92,7 +92,8 @@ export function SettingsPage(): JSX.Element {
               options={[
                 { value: 'system', label: t.languageSystem },
                 // Each language in its own words.
-                { value: 'zh', label: '中文', lang: 'zh-CN' },
+                { value: 'zh', label: '简体中文', lang: 'zh-CN' },
+                { value: 'zh-Hant', label: '繁體中文', lang: 'zh-Hant' },
                 { value: 'en', label: 'English', lang: 'en' },
                 { value: 'ja', label: '日本語', lang: 'ja' },
               ]}

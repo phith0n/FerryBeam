@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="share_label">傳送到我的裝置</string>
+    <string name="channel_transfers">檔案傳輸</string>
+    <string name="channel_transfers_description">傳送或接收檔案時顯示進度。</string>
+    <string name="channel_arrivals">新的文字和檔案</string>
+    <string name="channel_actions">需要你確認</string>
+    <string name="channel_actions_description">有裝置要求加入，或有大型檔案等待你確認傳輸方式。</string>
+</resources>

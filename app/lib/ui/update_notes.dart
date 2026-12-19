@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n/gen/l10n.dart';
+import '../l10n/language.dart';
 import '../platform/update_service.dart' show AppUpdate;
 import '../theme/theme.dart';
 import 'widgets/adaptive.dart';
@@ -8,7 +9,7 @@ import 'widgets/adaptive.dart';
 /// The notes of [update] in the app's language, else in English; null
 /// when there are none (no "What’s new" then).
 String? updateNotesFor(BuildContext context, AppUpdate update) =>
-    update.notesIn(Localizations.localeOf(context).languageCode);
+    update.notesIn(shownLanguage(Localizations.localeOf(context)));
 
 /// "What’s new": the notes of [version] as the manifest gives them, plain
 /// selectable text in a scrollable dialog. Never read as Markdown, and

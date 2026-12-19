@@ -1829,10 +1829,85 @@ void main() {
       expect(onPage(find.text('ダーク')), findsOneWidget);
       expect(fallbackOf('外観'), FbType.fallbackFor('ja'));
 
+      await _pick(tester, 'language', 'zhHant');
+      expect(
+        app().locale,
+        const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
+      );
+      expect(h.controller.uiPrefs.language, LanguageChoice.zhHant);
+      expect(onPage(find.text('外觀')), findsOneWidget);
+      expect(onPage(find.text('深色')), findsOneWidget);
+      expect(fallbackOf('外觀'), FbType.fallbackFor('zh-hant'));
+
       await _pick(tester, 'language', 'system');
       expect(app().locale, isNull);
       expect(onPage(find.text('Appearance')), findsOneWidget);
       expect(fallbackOf('Appearance'), FbType.fallbackFor('en'));
+      await h.close(tester);
+    });
+
+    testWidgets('the language menu lists both Chinese scripts, in order', (
+      tester,
+    ) async {
+      final h = await pumpApp(tester, tab: 2, size: const Size(1200, 2600));
+      final menu = find.byKey(const ValueKey('language-menu'));
+      await tester.ensureVisible(menu);
+      await tester.tap(menu);
+      await tester.pumpAndSettle();
+      final keys = ['system', 'zh', 'zhHant', 'en', 'ja'];
+      final tops = [
+        for (final key in keys)
+          tester.getTopLeft(find.byKey(ValueKey('language-$key')).last).dy,
+      ];
+      expect(tops, [...tops]..sort());
+      expect(find.text('简体中文'), findsOneWidget);
+      expect(find.text('繁體中文'), findsOneWidget);
+      await tester.tapAt(Offset.zero);
+      await tester.pumpAndSettle();
+      await h.close(tester);
+    });
+
+    testWidgets('following the system, Chinese of Taiwan is shown in '
+        'Traditional Chinese', (tester) async {
+      // As Windows and Linux report it: no script.
+      tester.platformDispatcher.localesTestValue = const [
+        Locale('zh', 'TW'),
+        Locale('en'),
+      ];
+      addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+      final h = await pumpApp(
+        tester,
+        tab: 2,
+        size: const Size(1200, 2600),
+        locale: null,
+      );
+      final page = tester.element(find.byType(SettingsPage));
+      expect(
+        Localizations.localeOf(page),
+        const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
+      );
+      // Flutter's own texts (menus, tooltips) are Traditional too.
+      expect(MaterialLocalizations.of(page).copyButtonLabel, '複製');
+      expect(
+        find.descendant(
+          of: find.byType(SettingsPage),
+          matching: find.text('外觀'),
+        ),
+        findsOneWidget,
+      );
+      expect(FbType.fallback, FbType.fallbackFor('zh-hant'));
+
+      // The system switches to Simplified Chinese: so does the app.
+      tester.platformDispatcher.localesTestValue = const [Locale('zh', 'CN')];
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byType(SettingsPage),
+          matching: find.text('外观'),
+        ),
+        findsOneWidget,
+      );
+      expect(FbType.fallback, FbType.fallbackFor('zh'));
       await h.close(tester);
     });
 

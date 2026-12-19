@@ -1,0 +1,2 @@
+/* On the lock screen instead of a notification when previews are hidden. */
+"notify.hidden" = "收到新內容";

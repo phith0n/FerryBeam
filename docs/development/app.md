@@ -55,7 +55,7 @@ app/
       settings/                settings, advanced settings, storage, connection diagnostics
       widgets/                 route glyph, adaptive (iOS-style) widgets, action menu, QR view, page frame
     theme/                     colour, type and shape tokens; ThemeData
-    l10n/                      app_en.arb, app_zh.arb, app_ja.arb; gen/ is generated
+    l10n/                      app_en.arb, app_zh.arb, app_zh_Hant.arb, app_ja.arb, language.dart; gen/ is generated
     dev/                       compiled only into test builds (kTestHooks): flags.dart, test_hooks.dart, test_file.dart
     src/rust/                  generated Dart bindings (do not edit)
   rust/                        bridge crate ferrybeam_bridge (outside the root Cargo workspace)
@@ -114,7 +114,7 @@ state.
 | `notifyMessages` | computers: notifications for new messages and finished downloads | `true` |
 | `notificationContent` | computers and Android: notifications show the text or file name | `true` |
 | `theme` | `system`, `light` or `dark` | `system` |
-| `language` | `system`, `zh`, `en` or `ja` | `system` |
+| `language` | `system`, `zh` (Simplified Chinese), `zhHant` (Traditional Chinese), `en` or `ja` | `system` |
 | `photosAsOriginals` | phones: "Send photos as originals" in the "+" menu | `false` |
 | `autoUpdateCheck` | "Check for updates automatically" in Advanced settings ([Updates](#updates)) | `true` |
 | `dismissedUpdate` | the version whose update banner the user closed with "Later"; absent until then | none |
@@ -709,12 +709,12 @@ FerryBeam is for people who know nothing about networks. Every rule below follow
 - **iPhone look.** On iOS the app uses iOS-style alerts, switches, spinners, action sheets and check marks
   (`ui/widgets/adaptive.dart`; Flutter's `.adaptive` constructors are not used because they also change macOS).
 - **Fonts.** Atkinson Hyperlegible Next and Mono, bundled (no download), chosen because they separate 0/O and
-  1/l/I for reading device IDs. CJK text falls back to the system's Simplified Chinese UI font, or to its Japanese
-  UI font first when the app is shown in Japanese (`FbType.fallbackFor`).
+  1/l/I for reading device IDs. CJK text falls back to the system's Simplified Chinese UI font, preceded by its
+  Japanese or Traditional Chinese UI font when the app is shown in that language (`FbType.fallbackFor`).
 
 ### Copy rules
 
-All UI text is in `lib/l10n/app_en.arb`, `app_zh.arb` and `app_ja.arb`, plus the native strings (`*.strings` and `Info.plist`
+All UI text is in `lib/l10n/app_en.arb`, `app_zh.arb`, `app_zh_Hant.arb` and `app_ja.arb`, plus the native strings (`*.strings` and `Info.plist`
 on Apple platforms, `strings.xml` on Android). When adding or changing text:
 
 - **Tone:** written, concise, neutral, in the style of Apple's and Microsoft's interfaces. No colloquialisms, no
@@ -730,6 +730,8 @@ on Apple platforms, `strings.xml` on Android). When adding or changing text:
   subtitles) must not get longer when rewritten.
 - **Chinese punctuation:** “” for UI element and device names; `>` for menu paths; a half-width space between
   Chinese and Latin letters or digits; `…` for ellipses.
+- **Traditional Chinese:** follows the Simplified text sentence by sentence, in Taiwan's vocabulary (裝置, 設定,
+  檔案, 傳送, 訊息, 網路, 連線); 「」 instead of “”; otherwise the Simplified Chinese rules.
 - **Japanese:** polite です・ます form; buttons and menu items without 。; 「」 for UI element and device names;
   full-width 、。（）; a half-width space between Japanese and Latin letters or digits; `…` for ellipses.
 - **English:** Apple HIG tone, US spelling, sentence case (proper names such as All Devices, Photos, Settings
@@ -741,13 +743,19 @@ on Apple platforms, `strings.xml` on Android). When adding or changing text:
 
 ## Localization
 
-`l10n.yaml` generates the class `L10n` into `lib/l10n/gen/` from `app_en.arb` (the template), `app_zh.arb` and `app_ja.arb`.
+`l10n.yaml` generates the class `L10n` into `lib/l10n/gen/` from `app_en.arb` (the template), `app_zh.arb`, `app_zh_Hant.arb` and `app_ja.arb`. `app_zh_Hant.arb`
+must have every key: its generated class extends the Simplified one, so a missing key silently shows Simplified.
 After editing an ARB file run `flutter gen-l10n` in `app/` (builds also regenerate it, since `generate: true` is
 set). Material's own strings come from `GlobalMaterialLocalizations.delegates` of the `material_ui` package, not
 from `flutter_localizations`. The language follows the system unless one is chosen under Settings > Appearance
-(`UiPrefs.language`); test builds' `--locale=zh|en|ja` overrides both. Native strings (permission texts, share
-extension, notification placeholder, Android notification channels) are localized in the platform resource files
-for English, Simplified Chinese and Japanese and always follow the system language.
+(`UiPrefs.language`); test builds' `--locale=zh|zh-Hant|en|ja` overrides both. Following the system, the app shows
+the first of the system's languages that it has, else English. Chinese with the `Hant` script, or of Taiwan, Hong
+Kong or Macau without a script (as Windows and Linux report it), is Traditional Chinese; any other Chinese is
+Simplified (`resolveLocales` in `lib/l10n/language.dart`, used both by `MaterialApp` and by `shownLanguage`, which
+names the shown language for fonts and release notes: `en`, `zh`, `zh-hant`, `ja`). Native strings (permission texts, share extension, notification placeholder, Android notification
+channels) are localized in the platform resource files for English, Simplified Chinese, Traditional Chinese and
+Japanese and always follow the system language. Android keeps Traditional Chinese in `values-b+zh+Hant`: since
+Android 7.0 a bare `values-zh` means Simplified and is never used for a Traditional locale.
 
 ## Launch parameters and test hooks
 
@@ -767,7 +775,7 @@ Parameters are passed on the command line (Windows, macOS, Linux), as the intent
 
 | Parameter | Effect |
 |---|---|
-| `--locale=zh\|en\|ja`, `--theme=light\|dark\|system` | override the language / theme chosen in Settings (or the system's) |
+| `--locale=zh\|zh-Hant\|en\|ja`, `--theme=light\|dark\|system` | override the language / theme chosen in Settings (or the system's) |
 | `--tab=0\|1\|2` | first page: messages / devices / settings |
 | `--open=diagnostics\|add` | open Connection diagnostics / Add a device after start |
 | `--backend=fake` (or `FERRYBEAM_BACKEND=fake`), `--script=off` | use FakeBackend; turn off its demo script |

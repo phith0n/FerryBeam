@@ -1,0 +1,8 @@
+/* Shown by iOS when FerryBeam first reaches your other devices on the network. */
+"NSLocalNetworkUsageDescription" = "FerryBeam 在同一網路中將內容直接傳送到你的其他裝置，速度更快，且不經過網際網路。";
+/* Shown by iOS the first time you scan a pairing code. */
+"NSCameraUsageDescription" = "FerryBeam 僅在新增裝置時使用相機掃描另一台裝置上顯示的 QR 碼。";
+/* Shown by iOS the first time you save a received picture or video. */
+"NSPhotoLibraryAddUsageDescription" = "選擇「儲存」時，FerryBeam 會將收到的照片和影片儲存到「照片」。";
+/* Shown the first time FerryBeam asks to use Bluetooth. */
+"NSBluetoothAlwaysUsageDescription" = "沒有網路時，FerryBeam 透過藍牙與你的其他裝置傳輸內容。";

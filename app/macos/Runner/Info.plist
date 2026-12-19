@@ -21,6 +21,7 @@
 		<string>en</string>
 		<string>zh-Hans</string>
 		<string>ja</string>
+		<string>zh-Hant</string>
 	</array>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>

@@ -1,4 +1,4 @@
-import 'package:ferrybeam/app.dart';
+import 'package:ferrybeam/l10n/language.dart';
 import 'package:ferrybeam/theme/tokens.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -22,6 +22,16 @@ void main() {
     ]);
   });
 
+  test('Traditional Chinese puts the Traditional faces first', () {
+    expect(FbType.fallbackFor('zh-hant'), [
+      'Microsoft JhengHei UI',
+      'PingFang TC',
+      'Noto Sans CJK TC',
+      'Noto Sans TC',
+      ...chinese,
+    ]);
+  });
+
   test('every other language keeps the Chinese faces alone', () {
     expect(FbType.fallbackFor('zh'), chinese);
     expect(FbType.fallbackFor('en'), chinese);
@@ -31,7 +41,8 @@ void main() {
     tester,
   ) async {
     expect(shownLanguage(const Locale('ja', 'JP')), 'ja');
-    expect(shownLanguage(const Locale('zh', 'TW')), 'zh');
+    expect(shownLanguage(const Locale('zh', 'TW')), 'zh-hant');
+    expect(shownLanguage(const Locale('zh', 'CN')), 'zh');
     expect(shownLanguage(const Locale('en')), 'en');
 
     // Null: the system's languages, the first one the app supports.

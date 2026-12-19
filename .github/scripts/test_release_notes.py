@@ -209,11 +209,13 @@ class Repository(unittest.TestCase):
     def test_they_are_read(self):
         names = [n for n in os.listdir(TRANSLATIONS) if n.endswith(".md")]
         self.assertIn("zh.md", names)
-        release_notes.all_notes(CHANGELOG, TRANSLATIONS, "1.2.0")
+        notes, _ = release_notes.all_notes(CHANGELOG, TRANSLATIONS, "1.2.0")
+        # Traditional Chinese is keyed "zh-hant", as the apps look it up.
+        self.assertIn("zh-hant", notes)
 
     def test_no_item_is_wrapped(self):
         # A line break becomes a space, which Chinese and Japanese text must not get.
-        for name in ["zh.md", "ja.md"]:
+        for name in ["zh.md", "zh-hant.md", "ja.md"]:
             path = os.path.join(TRANSLATIONS, name)
             if os.path.exists(path):
                 for line in release_notes.read(path).split("\n"):

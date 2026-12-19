@@ -63,6 +63,7 @@ describe('default device name', () => {
     });
     expect(defaultDeviceName('en')).toBe('Chrome on Mac');
     expect(defaultDeviceName('zh')).toBe('Mac 上的 Chrome');
+    expect(defaultDeviceName('zh-Hant')).toBe('Mac 上的 Chrome');
     expect(defaultDeviceName('ja')).toBe('Mac の Chrome');
   });
 });

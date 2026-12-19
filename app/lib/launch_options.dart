@@ -120,7 +120,14 @@ class LaunchOptions {
     final locale = value('locale');
     return LaunchOptions(
       minimized: args.contains('--minimized'),
-      locale: locale == null ? null : Locale(locale),
+      locale: switch (locale) {
+        null => null,
+        'zh-Hant' => const Locale.fromSubtags(
+          languageCode: 'zh',
+          scriptCode: 'Hant',
+        ),
+        _ => Locale(locale),
+      },
       themeMode: switch (theme) {
         'dark' => ThemeMode.dark,
         'light' => ThemeMode.light,

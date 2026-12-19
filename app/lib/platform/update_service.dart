@@ -49,7 +49,7 @@ class AppUpdate {
   /// installed with the installer.
   final String? portableUrl;
 
-  /// What the version brings, by language code (`en`, `zh`): plain text,
+  /// What the version brings, by language (`en`, `zh`, `zh-hant`): plain text,
   /// lines separated by `\n`, as the manifest gives it (cleaned in Rust).
   /// Empty when the manifest has none.
   final Map<String, String> notes;

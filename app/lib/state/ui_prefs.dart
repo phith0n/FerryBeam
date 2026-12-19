@@ -9,8 +9,9 @@ import '../platform/update_service.dart' show UpdateUrgency;
 enum ThemeChoice { system, light, dark }
 
 /// "Language" on the settings page. Stored by name in `ui-prefs.json`, so a
-/// value is never renamed and a new language goes at the end.
-enum LanguageChoice { system, zh, en, ja }
+/// value is never renamed and a new language goes at the end. `zh` is
+/// Simplified Chinese, `zhHant` Traditional Chinese.
+enum LanguageChoice { system, zh, en, ja, zhHant }
 
 /// How the app behaves on this device, chosen on the settings page or where
 /// the choice is used. Only

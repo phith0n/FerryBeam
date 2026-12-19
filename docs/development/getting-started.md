@@ -260,5 +260,5 @@ unset server means none). App builds with test hooks never use the official serv
   Cargo's lock. Each one takes 2–14 GB, so keep only two or three and delete them when the work is done; the
   same goes for end-to-end work directories.
 - **Formatting and lints.** `cargo fmt` and `clippy --all-targets` must be clean; `flutter analyze` must
-  report no issues. User-facing strings live in the `.arb` files (both languages are changed together); see
+  report no issues. User-facing strings live in the `.arb` files (all languages are changed together); see
   [app.md](app.md) for the copy style.

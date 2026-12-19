@@ -104,7 +104,6 @@ describe('format', () => {
 
   it('picks Chinese, English or Japanese from the browser languages', () => {
     expect(pickLanguage(['zh-CN', 'en'])).toBe('zh');
-    expect(pickLanguage(['zh-TW'])).toBe('zh');
     expect(pickLanguage(['en-GB', 'zh-CN'])).toBe('en');
     expect(pickLanguage(['de-DE', 'zh'])).toBe('zh');
     expect(pickLanguage(['fr'])).toBe('en');
@@ -113,5 +112,18 @@ describe('format', () => {
     expect(pickLanguage(['en-US', 'ja'])).toBe('en');
     expect(pickLanguage(['zh-CN', 'ja'])).toBe('zh');
     expect(pickLanguage(['ko-KR', 'ja-JP', 'zh'])).toBe('ja');
+  });
+
+  it('tells Traditional from Simplified Chinese', () => {
+    for (const tag of ['zh-TW', 'zh-HK', 'zh-MO', 'zh-Hant', 'zh-Hant-HK', 'zh-Hant-CN', 'ZH-tw']) {
+      expect(pickLanguage([tag]), tag).toBe('zh-Hant');
+    }
+    for (const tag of ['zh-CN', 'zh-SG', 'zh', 'zh-Hans', 'zh-Hans-TW', 'zh-Hans-HK']) {
+      expect(pickLanguage([tag]), tag).toBe('zh');
+    }
+    expect(pickLanguage(['zh-TW', 'en'])).toBe('zh-Hant');
+    expect(pickLanguage(['en-US', 'zh-TW'])).toBe('en');
+    expect(pickLanguage(['ko-KR', 'zh-HK', 'zh-CN'])).toBe('zh-Hant');
+    expect(pickLanguage(['zh-CN', 'zh-TW'])).toBe('zh');
   });
 });

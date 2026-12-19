@@ -58,7 +58,7 @@ describe('preferences', () => {
   it('read what was kept', () => {
     const kept = memory({ [PREF_KEYS.theme]: 'dark', [PREF_KEYS.language]: 'zh', [PREF_KEYS.enterSends]: 'off' });
     expect(readPrefs(() => kept)).toEqual({ theme: 'dark', language: 'zh', enterSends: false });
-    for (const language of ['en', 'ja'] as const) {
+    for (const language of ['en', 'ja', 'zh-Hant'] as const) {
       expect(readPrefs(() => memory({ [PREF_KEYS.language]: language })).language).toBe(language);
     }
   });
@@ -102,6 +102,9 @@ describe('preferences', () => {
     new Preferences(() => s).set('language', 'ja');
     expect(s.data.get(PREF_KEYS.language)).toBe('ja');
     expect(new Preferences(() => s).current.language).toBe('ja');
+    new Preferences(() => s).set('language', 'zh-Hant');
+    expect(s.data.get(PREF_KEYS.language)).toBe('zh-Hant');
+    expect(new Preferences(() => s).current.language).toBe('zh-Hant');
   });
 
   it('switch the language of every string', () => {
@@ -117,10 +120,20 @@ describe('preferences', () => {
     expect(t.navSettings).toBe('設定');
     expect(t.lang).toBe('ja');
     expect(locale).toBe('ja-JP');
+    applyToPage({ ...DEFAULT_PREFS, language: 'zh-Hant' });
+    expect(lang).toBe('zh-Hant');
+    expect(t.navSettings).toBe('設定');
+    expect(t.navDevices).toBe('裝置');
+    expect(t.lang).toBe('zh-Hant');
+    expect(locale).toBe('zh-TW');
+    applyToPage({ ...DEFAULT_PREFS, language: 'zh' });
+    expect(t.navDevices).toBe('设备');
+    expect(t.lang).toBe('zh-CN');
     applyToPage(DEFAULT_PREFS);
     expect(lang).toBe(browserLanguage);
     expect(languageOf('system')).toBe(browserLanguage);
     expect(languageOf('zh')).toBe('zh');
+    expect(languageOf('zh-Hant')).toBe('zh-Hant');
     expect(languageOf('ja')).toBe('ja');
   });
 });

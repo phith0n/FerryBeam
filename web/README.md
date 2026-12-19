@@ -93,7 +93,7 @@ src/backend/protocol.ts the messages between the two, and how failures cross
 src/backend/fake.ts     in-memory fake backend (development and tests only)
 src/state/store.ts      AppStore: mirrors backend state, turns events into notices
 src/state/prefs.ts      this browser's preferences (theme, language, send key) in localStorage
-src/i18n.ts             Chinese and English strings: the browser's language unless one is picked in Settings
+src/i18n.ts             Simplified and Traditional Chinese, English and Japanese strings: the browser's language unless one is picked in Settings
 src/format.ts           sizes, times, file kinds, picture types, safe download names
 src/ui/                 Preact components (Messages, Devices, Settings)
 src/dev/                development-only backend factory and panel

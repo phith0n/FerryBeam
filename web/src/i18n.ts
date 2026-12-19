@@ -1,5 +1,5 @@
-// Chinese, English and Japanese strings, picked from the browser's language unless the
-// user picked one in Settings (state/prefs.ts). Wording is
+// Simplified Chinese, Traditional Chinese, English and Japanese strings, picked from the
+// browser's language unless the user picked one in Settings (state/prefs.ts). Wording is
 // the app's (app/lib/l10n/app_*.arb) wherever the app has the string; the
 // ones marked "web" are new for the web version.
 
@@ -533,6 +533,259 @@ const zh: Strings = {
   errMailboxForbidden: '有一台设备暂时无法接收新内容。该设备与此设备连接后将自动同步；如果该设备已被移除，可忽略此提示。',
 };
 
+// Traditional Chinese (Taiwan wording): the Simplified strings sentence by sentence.
+const zhHant: Strings = {
+  lang: 'zh-Hant',
+  cancel: '取消',
+  close: '關閉',
+  save: '儲存',
+  copy: '複製',
+  copied: '已複製',
+  delete: '刪除',
+  retry: '重試',
+  gotIt: '好',
+  moreActions: '更多',
+  back: '返回',
+
+  navMessages: '訊息',
+  navDevices: '裝置',
+  thisDevice: '此裝置',
+  removedDevice: '已移除的裝置',
+  otherDevices: (n) => (n === 0 ? '其他裝置' : `其他裝置（${n}）`),
+  allDevices: '所有裝置',
+  allDevicesHint: '同時傳送給所有裝置',
+  conversationNoMessages: '尚無訊息',
+  conversationRemoved: '已移除',
+  summaryFrom: (device, text) => `${device}：${text}`,
+  summaryPicture: '圖片',
+  today: '今天',
+  yesterday: '昨天',
+  timelineOnline: (n) => `${n} 台裝置在線上`,
+  timelineAllOffline: '其他裝置均不在線上',
+  timelineNoDevices: '尚無其他裝置',
+  headerRemoved: '已不在你的裝置中',
+  conversationEmptyTitle: '此處尚無訊息',
+  conversationEmptyDevice: (d) => `在此處傳送的文字和檔案僅傳送給「${d}」。`,
+  conversationEmptyAll: '在此處傳送的文字和檔案將同時傳送給你的所有裝置。',
+  emptyAloneTitle: '新增第二台裝置',
+  emptyAloneBody: 'FerryBeam 用於在你自己的裝置之間傳輸文字和檔案，至少需要兩台裝置。',
+  composerHintTo: (d) => `傳送給「${d}」`,
+  composerHintAll: '傳送給所有裝置',
+  composerAlone: '新增裝置後即可傳送',
+  composerReadOnly: (d) => `「${d}」已不在你的裝置中，無法再向其傳送內容。此處的內容仍可查看和刪除。`,
+  attachFiles: '加入檔案',
+  send: '傳送',
+  removeAttachment: '移除',
+  view: '查看',
+  dropToSend: '放開以加入檔案',
+  dropToSendHintTo: (d) => `再按傳送，傳給「${d}」`,
+  dropToSendHintAll: '再按傳送，傳給所有裝置',
+  noOtherDevice: '尚無其他裝置。請先新增裝置，然後傳送。',
+  loadingOlder: '正在載入更早的內容',
+  newEntries: (n) => `${n} 則新訊息`,
+  jumpToLatest: '回到最新',
+  unreadCount: (n) => `${n} 則未讀`,
+  showAll: '顯示全部',
+  showLess: '收合',
+  preparingSend: (done, total, pct) => `正在準備傳送：第 ${done} 個，共 ${total} 個 · ${pct}%`,
+  preparingSendOne: (pct) => `正在準備傳送 · ${pct}%`,
+
+  deliveryWaiting: '等待對方上線',
+  deliverySent: '已送出',
+  deliveryDelivered: '已送達',
+  deliveryExpired: '未送達',
+  deliveryRefused: '傳送失敗',
+  deliveryCancelled: '已取消',
+  deliveryCount: (done, total) => `已送達 ${done}/${total}`,
+  deliveryCountFailed: (n) => `${n} 台未送達`,
+  deliveryDetailsTitle: '送達情況',
+  deleteEverywhere: '從所有裝置刪除',
+  deleteEverywhereTitle: '從所有裝置刪除？',
+  deleteEverywhereBody:
+    '此內容將從此裝置和已收到它的裝置上刪除，FerryBeam 中的檔案也將一併刪除。尚未收到的裝置將不再收到。你另行儲存的副本不受影響。',
+
+  picturesReceived: (done, total) => `已收到 ${done} / ${total}`,
+  picturesNotDownloaded: (n) => `${n} 張未下載`,
+  picturesGone: (n) => `${n} 張已無法查看`,
+  picturesDelete: (n) => `刪除這 ${n} 張圖片`,
+  picturesDeleteEverywhere: (n) => `從所有裝置刪除這 ${n} 張圖片`,
+  picturesDeleteEverywhereTitle: (n) => `從所有裝置刪除這 ${n} 張圖片？`,
+  picturesDeleteEverywhereBody:
+    '這些圖片將從此裝置和已收到它們的裝置上刪除，FerryBeam 中的相應檔案也將一併刪除。你另行儲存的副本不受影響。',
+
+  download: '下載',
+  resume: '繼續下載',
+  filePartial: (p) => `已下載 ${p}`,
+  fileWaitingFor: (d) => `等待「${d}」上線`,
+  fileSaved: (size) => `${size}，已收到`,
+  fileSentFromHere: (size) => `${size}，從此裝置送出`,
+  fileSourceGone: (d) => `原檔案在「${d}」上已被移動或刪除`,
+  fileSourcesLeft: (d) => `「${d}」已不在你的裝置中，無法再下載此檔案。`,
+  fileFailed: '下載已中斷',
+  fileSave: '儲存',
+  fileSaveFailed: '無法儲存此檔案。',
+  fileSendingTo: (d) => `正在傳送給${d}`,
+  imageUnreadable: '無法在此處顯示此圖片。',
+  errInsufficientSpace: '此瀏覽器的儲存空間不足。請從 FerryBeam 中刪除一些檔案，然後選擇「重試」。',
+  errTooLarge: '此檔案超過 64 GiB 的單一檔案大小上限，無法傳輸。',
+  fileHashMismatch: '接收的內容與原檔案不一致，已捨棄。可以重試。',
+  useRelay: '立即下載',
+  fileSlowQuestion: (eta) => `檔案較大，網頁版傳輸較慢，預計需要${eta}。選擇「立即下載」後開始。`,
+  fileWaitingConfirm: '檔案較大，選擇「立即下載」後開始。',
+  fileSlowEta: (eta) => `預計還需${eta}。FerryBeam 應用程式傳輸更快。`,
+  fileSlowLong: '可能需要較長時間。FerryBeam 應用程式傳輸更快。',
+  fileTooLargeForWeb: '此檔案超過 100 MB，網頁版無法傳輸。請在另一台裝置上的 FerryBeam 應用程式中下載。',
+  sendTooLargeForWeb: (names) => `網頁版無法傳送超過 100 MB 的檔案：${names}。大型檔案請使用 FerryBeam 應用程式傳送。`,
+  etaUnderMinute: '不到 1 分鐘',
+  etaMinutes: (n) => `${n} 分鐘`,
+  etaHours: (n) => `${n} 小時`,
+  etaLong: '較長時間',
+  remainingSeconds: (n) => `剩餘 ${n} 秒`,
+  remainingMinutes: (n) => `剩餘 ${n} 分鐘`,
+  remainingHours: (n) => `剩餘 ${n} 小時`,
+
+  routeConnected: '已連線',
+  routeOffline: '未連線',
+  routeConnectedDetail: '透過 FerryBeam 的伺服器連線。網頁版始終以這種方式連線，傳輸檔案比應用程式之間慢。',
+  routeOfflineDetail: '無法連線。請確認該裝置已開啟 FerryBeam 並已連上網路。',
+
+  addDevice: '新增裝置',
+  pairHowTo: '在兩台裝置上開啟「新增裝置」，用一台掃描另一台的 QR 碼，或貼上其配對碼。',
+  firstRunTitle: '將此瀏覽器加入你的裝置',
+  firstRunScan: '在手機上開啟 FerryBeam，進入「裝置」，選擇「新增裝置」，再選擇「掃描 QR 碼」，對準此 QR 碼。',
+  firstRunOr: '也可以在電腦上開啟「新增裝置」，複製配對碼並貼到這裡。',
+  firstRunNote: '此頁面開啟期間就是你的一台裝置，無需安裝。',
+  pairCopyTicket: '複製配對碼',
+  pairCodeHidden: '配對碼，已隱藏一部分',
+  pairAdd: '新增',
+  pairAdding: '正在新增',
+  pairAdded: (d) => `已新增「${d}」`,
+  pairTicketCopied: '配對碼已複製',
+  pairTicketFailed: '無法產生配對碼。請重試。',
+  pairQr: '配對 QR 碼',
+  pairOrPaste: '貼上另一台裝置的配對碼',
+  pairInvalidTicket: '這不是 FerryBeam 配對碼。請在另一台裝置上重新複製。',
+  pairJoinFailed: '無法連線到另一台裝置。請確認該裝置仍停留在「新增裝置」頁面，並已連上網路。',
+  pairRequestTitle: (d) => `「${d}」要求加入`,
+  pairRequestBody: '僅當你剛剛在該裝置上貼上了此裝置的配對碼時，才選擇「允許」。',
+  pairAccept: '允許',
+  pairReject: '拒絕',
+
+  devicesEmpty: '目前只有此裝置。',
+  devicesFootnote: '訊息僅傳送到你選擇的裝置，不會傳到其他位置。',
+  deviceId: '裝置 ID',
+  rename: '重新命名',
+  renameTitle: '重新命名此裝置',
+  renameHint: '例如：辦公室瀏覽器',
+  renameDuplicate: '已有裝置使用這個名稱',
+  remove: '移除',
+  removeTitle: (d) => `移除「${d}」？`,
+  removeBody:
+    '該裝置將不再接收新內容，也無法再與你的其他裝置同步。該裝置上已儲存的內容不會被刪除。在極少數情況下，此裝置之後可能需要重新配對。',
+  removeDevice: '移除裝置',
+  removing: (d) => `正在移除「${d}」…`,
+  removedDone: (d) => `已移除「${d}」`,
+  errRemoveFailed: '無法移除該裝置。請稍後重試。',
+  detailStatus: '連線狀態',
+  sendMessage: '傳送訊息',
+  platformWindows: 'Windows 電腦',
+  platformMac: 'Mac',
+  platformLinux: 'Linux 電腦',
+  platformAndroid: 'Android 手機或平板電腦',
+  platformIphone: 'iPhone 或 iPad',
+  platformCli: '命令列程式',
+  platformWeb: '網頁瀏覽器',
+
+  resetDevice: '重設此裝置',
+  resetDeviceTitle: '重設此裝置？',
+  resetDeviceBody:
+    '此瀏覽器將離開你的裝置，FerryBeam 在其中儲存的紀錄和接收的檔案都將被刪除。已儲存的檔案不受影響。之後如需在此使用 FerryBeam，需要重新配對。',
+  resetDeviceConfirm: '重設',
+  resettingDevice: '正在重設…',
+
+  navSettings: '設定',
+  settingsDeviceName: '裝置名稱',
+  settingsFiles: '檔案',
+  settingsAutoDownload: '自動下載',
+  settingsAutoDownloadOn: (size) => `不超過 ${size} 的檔案收到後自動下載，更大的檔案在你選擇後下載。`,
+  settingsAutoDownloadOff: '檔案在你選擇後才下載。',
+  settingsStorage: '儲存空間',
+  storageUsed: (size) => `FerryBeam 已佔用 ${size}`,
+  storageUnknown: '暫時無法取得 FerryBeam 佔用的空間。',
+  storageFileCount: (n) => `${n} 個檔案`,
+  storageBrowserFree: (size) => `此瀏覽器中還可使用 ${size}`,
+  storageExplain: '接收的檔案儲存在此瀏覽器中。如需存放到其他位置，請在檔案上選擇「儲存」。',
+  storageClearOld: '清理 30 天前的檔案',
+  storageClearSaved: '清理所有已儲存的檔案',
+  storageClearOldTitle: '清理 30 天前的檔案？',
+  storageClearOldBody: '30 天前接收的檔案將從此瀏覽器的 FerryBeam 中刪除。你另行儲存的副本不受影響。',
+  storageClearSavedTitle: '清理所有已儲存的檔案？',
+  storageClearSavedBody: '已儲存到其他位置的檔案將從此瀏覽器的 FerryBeam 中刪除。你儲存的副本不受影響。',
+  storageFrees: (size) => `可釋出 ${size}。`,
+  storageClear: '清理',
+  storageCleared: (size) => `已釋出 ${size}`,
+  storageNothing: '沒有需要清理的檔案。',
+  storageClearFailed: '清理失敗。請稍後重試。',
+  settingsEnterSends: '按 Enter 傳送',
+  settingsEnterSendsOn: '按 Shift+Enter 換行。',
+  settingsEnterSendsOff: (keys) => `按 Enter 換行，按 ${keys} 傳送。`,
+  settingsAppearance: '外觀',
+  settingsTheme: '主題',
+  themeSystem: '跟隨系統',
+  themeLight: '淺色',
+  themeDark: '深色',
+  settingsLanguage: '語言',
+  languageSystem: '跟隨瀏覽器',
+  settingsAbout: '關於',
+  settingsVersion: (version) => `版本 ${version}`,
+
+  serviceDown: '無法連線到 FerryBeam 的伺服器，此頁面暫時無法與你的其他裝置互傳。請檢查此電腦的網路連線，恢復後會自動重新連線。',
+  removedBanner: '此裝置已不再與你的其他裝置配對，已有的內容仍然保留。重新加入即可繼續使用。',
+  webNote: 'FerryBeam 將此裝置儲存在此瀏覽器中。僅在此頁面開啟時接收內容；清除此瀏覽器的瀏覽資料會刪除此裝置。',
+
+  starting: '正在啟動 FerryBeam',
+  startFailed: 'FerryBeam 無法啟動。',
+  startFailedStorage: '此裝置上儲存的資料已損毀，或目前版本無法讀取，因此無法開啟。',
+  resetData: '清除此裝置的資料並重新開始',
+  resetDataTitle: '清除此裝置的資料？',
+  resetDataBody:
+    'FerryBeam 在此瀏覽器中儲存的紀錄和接收的檔案都將被刪除，且無法復原。已儲存到其他位置的檔案不受影響。之後需要與其他裝置重新配對。',
+  clear: '清除',
+  errDetails: '詳細資訊',
+  unsupportedTitle: '此瀏覽器無法執行 FerryBeam',
+  unsupportedBody:
+    'FerryBeam 需要較新版本的 Chrome、Edge、Firefox 或 Safari。請更新此瀏覽器，或改用上述瀏覽器開啟此頁面。部分瀏覽器的無痕視窗也不支援。',
+  otherTabTitle: 'FerryBeam 已在另一個分頁中開啟',
+  otherTabBody: '此瀏覽器一次只能在一個分頁中執行 FerryBeam。請切換到另一個分頁，或將其關閉，此分頁隨後會自動繼續。',
+  leaveWhileBusy: '仍有檔案正在傳輸。離開此頁面將中斷傳輸。',
+
+  errGeneric: '發生問題，操作未完成。請稍後重試。',
+  errInvalidArgument: '操作未完成：部分內容不符合要求。請檢查後重試。',
+  errTicketExpired: '配對碼已過期。請重新掃描或複製。',
+  errTicketRefused: '配對碼無效，可能已使用或已失效。請重新掃描或複製。',
+  errPairingRejected: '另一台裝置拒絕了加入要求。',
+  errPairingTimeout: '另一台裝置未回應。請在該裝置上選擇「允許」，然後重試。',
+  errPairingInterrupted: '和另一台裝置的連線中斷了，配對沒有完成。請讓另一台裝置停留在「新增裝置」頁面，再試一次。',
+  errPairingBusy: '還有一次新增裝置在進行中，請等幾秒再試。',
+  errNotMember: '該裝置已不在你的裝置清單中。',
+  errNotFound: '找不到此內容，可能已被刪除。',
+  errInvalidState: '目前無法執行此操作。請稍後重試。',
+  errTooLargeGeneric: '內容過大，無法傳送。',
+  errSourceGone: '原檔案已被移動或刪除，無法傳輸。',
+  errIdentity: '無法讀取此裝置的身分資訊。',
+  errStorage: '無法讀取此裝置上儲存的資料。',
+  errIo: '讀寫此瀏覽器中的檔案時發生錯誤。',
+  errNetwork: '網路連線發生問題。請檢查網路後重試。',
+  errProtocol: '無法識別另一台裝置傳來的資料，兩台裝置的 FerryBeam 版本可能不同。請將兩台裝置都更新到最新版本。',
+  errCrypto: '收到的一項內容無法通過驗證，已忽略。',
+  errUnsupported: '此功能暫時無法使用。',
+  errShutdown: 'FerryBeam 正在關閉。',
+  errRemoved: '此裝置已不再與你的其他裝置配對。重新加入即可繼續使用。',
+  errNoSource: '目前沒有裝置可以提供此檔案。傳送此檔案的裝置上線後將自動繼續。',
+  errMailboxFull: '有一台裝置長時間未上線，暫時無法為其儲存更多內容。該裝置上線後將自動同步，無需任何操作。',
+  errMailboxForbidden: '有一台裝置暫時無法接收新內容。該裝置與此裝置連線後將自動同步；如果該裝置已被移除，可忽略此提示。',
+};
+
 const ja: Strings = {
   lang: 'ja',
   cancel: 'キャンセル',
@@ -793,18 +1046,34 @@ const ja: Strings = {
   errMailboxForbidden: '現在、新しい内容を受け取れないデバイスがあります。このデバイスとつながると自動的に同期されます。そのデバイスを削除した場合は、このメッセージは無視してかまいません。',
 };
 
-export type Language = 'zh' | 'en' | 'ja';
+/** `zh` is Simplified Chinese, `zh-Hant` Traditional Chinese. */
+export type Language = 'zh' | 'zh-Hant' | 'en' | 'ja';
 
-const STRINGS: Record<Language, Strings> = { zh, en, ja };
+const STRINGS: Record<Language, Strings> = { zh, 'zh-Hant': zhHant, en, ja };
 
 /** The locale dates and times are formatted in; undefined: the browser's own. */
-const LOCALES: Record<Language, string | undefined> = { zh: 'zh-CN', en: undefined, ja: 'ja-JP' };
+const LOCALES: Record<Language, string | undefined> = {
+  zh: 'zh-CN',
+  'zh-Hant': 'zh-TW',
+  en: undefined,
+  ja: 'ja-JP',
+};
 
-/** Chinese, English or Japanese: whichever comes first in the browser's languages, else English. */
+/**
+ * Chinese, English or Japanese: whichever comes first in the browser's
+ * languages, else English. Chinese is Traditional when the tag says `Hant`, or
+ * names Taiwan, Hong Kong or Macau without saying `Hans`; any other Chinese
+ * (`zh`, `zh-CN`, `zh-SG`, `zh-Hans-TW`) is Simplified.
+ */
 export function pickLanguage(languages: readonly string[]): Language {
   for (const lang of languages) {
     const l = lang.toLowerCase();
-    if (l.startsWith('zh')) return 'zh';
+    if (l.startsWith('zh')) {
+      const subtags = l.split('-').slice(1);
+      if (subtags.includes('hans')) return 'zh';
+      if (subtags.includes('hant')) return 'zh-Hant';
+      return subtags.some((s) => s === 'tw' || s === 'hk' || s === 'mo') ? 'zh-Hant' : 'zh';
+    }
     if (l.startsWith('en')) return 'en';
     if (l.startsWith('ja')) return 'ja';
   }

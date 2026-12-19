@@ -1573,9 +1573,10 @@ jobs:
               echo "::error::not writing the Mac update feed: build '$build' or minimum macOS '$min_os' is not a number"
               return 1
             fi
-            # Chinese goes by the name the app's Info.plist has for it, which macOS matches exactly.
+            # Chinese goes by the names the app's Info.plist has for it (zh-Hans, zh-Hant), which macOS
+            # matches exactly.
             notes="$(jq -rn --argjson n "$NOTES" '$n | to_entries[]
-              | (if .key == "zh" then "zh-Hans" else .key end) as $language
+              | (if .key == "zh" then "zh-Hans" elif .key == "zh-hant" then "zh-Hant" else .key end) as $language
               | (.value | gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;")) as $text
               | "      <description sparkle:format=\"plain-text\" xml:lang=\"\($language)\">\($text)</description>"')" || return 1
             size="$(stat -c %s "$dmg")" || return 1
