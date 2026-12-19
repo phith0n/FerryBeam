@@ -7,7 +7,6 @@ import 'package:flutter/foundation.dart';
 import '../backend/backend.dart';
 import '../backend/connection_choice.dart';
 import '../backend/relay_limits.dart';
-import '../backend/relay_choice.dart';
 import 'outbox.dart';
 
 /// Something the shell should tell the user about, once.
@@ -196,6 +195,44 @@ class AppController extends ChangeNotifier {
     _notify();
     unawaited(sweepOutbox());
     unawaited(refreshStorage());
+    _relayTimer ??= Timer.periodic(
+      relayCheckInterval,
+      (_) => unawaited(_checkRelay()),
+    );
+  }
+
+  /// How often [relayDown] is re-checked.
+  static const relayCheckInterval = Duration(seconds: 5);
+
+  /// How long the relay must stay out of reach before [relayDown] is set.
+  static const relayDownAfter = Duration(seconds: 30);
+
+  /// The relay the settings select has been out of reach for
+  /// [relayDownAfter], so only devices on the same network can be reached.
+  /// The main screen says so until it is reachable again. Never set under
+  /// "local network only".
+  bool relayDown = false;
+  Timer? _relayTimer;
+  int _relayMisses = 0;
+
+  Future<void> _checkRelay() async {
+    final s = settings;
+    var connected = true;
+    if (s != null && s.relayPolicy != RelayPolicy.offline) {
+      try {
+        connected = await backend.relayConnected();
+      } catch (_) {
+        return; // the node is restarting
+      }
+    }
+    _relayMisses = connected ? 0 : _relayMisses + 1;
+    final down =
+        _relayMisses * relayCheckInterval.inMilliseconds >=
+        relayDownAfter.inMilliseconds;
+    if (down != relayDown) {
+      relayDown = down;
+      _notify();
+    }
   }
 
   /// Deletes outbox copies left behind (see [Outbox]); does nothing while a
@@ -209,6 +246,7 @@ class AppController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _relayTimer?.cancel();
     _subscription?.cancel();
     _notices.close();
     super.dispose();
@@ -498,8 +536,6 @@ class AppController extends ChangeNotifier {
     required ServerMode server,
     SlowLineRule? rule,
     String? customUrl,
-    String official = kOfficialRelay,
-    String officialServer = kOfficialServer,
   }) async {
     final current = settings;
     final view = connection;
@@ -513,8 +549,6 @@ class AppController extends ChangeNotifier {
         server: server,
         rule: nextRule,
         customUrl: customUrl,
-        official: official,
-        officialServer: officialServer,
       ),
     );
     if (nextRule == SlowLineRule.auto) _confirmWaitingRelays();
@@ -522,7 +556,7 @@ class AppController extends ChangeNotifier {
 
   /// "Restore defaults" for the advanced connection settings.
   Future<void> resetConnection() =>
-      updateConnection(server: ServerMode.auto, rule: SlowLineRule.auto);
+      updateConnection(server: ServerMode.official, rule: SlowLineRule.auto);
 
   /// In automatic mode nobody is asked whether a file may use the slower
   /// line: answer for every file the core is holding for that answer.
@@ -586,6 +620,9 @@ class AppController extends ChangeNotifier {
 
   Future<void> updateSettings(NodeSettings next) async {
     settings = next;
+    // A different relay (or none) gets its own 30 seconds.
+    _relayMisses = 0;
+    relayDown = false;
     _notify();
     await backend.setSettings(next);
   }

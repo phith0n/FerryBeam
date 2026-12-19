@@ -14,6 +14,10 @@ param(
   [int]$TimeoutSec = 300
 )
 $ErrorActionPreference = 'Stop'
+
+# Never touch FerryBeam's official relay or server: the test-hooks app build
+# never does, and the CLI is kept away from them by this variable.
+$env:FERRYBEAM_NO_OFFICIAL_SERVICES = '1'
 $Cli = (Resolve-Path $Cli).Path
 $Exe = (Resolve-Path $Exe).Path
 if (Test-Path $Work) { Remove-Item -Recurse -Force $Work }

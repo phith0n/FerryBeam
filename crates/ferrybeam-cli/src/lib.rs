@@ -38,6 +38,12 @@ pub fn default_data_dir() -> PathBuf {
     PathBuf::from("ferrybeam-data")
 }
 
+/// Environment variable that keeps the CLI away from FerryBeam's official
+/// relay and server (tests, development): with it set to anything but empty
+/// or `0`, an unset relay setting means iroh's public relays and an unset
+/// server setting means no server.
+pub const NO_OFFICIAL_SERVICES_ENV: &str = "FERRYBEAM_NO_OFFICIAL_SERVICES";
+
 /// Node configuration used by the CLI.
 pub fn node_config(data_dir: &Path, name: Option<String>) -> NodeConfig {
     let name = name
@@ -46,6 +52,8 @@ pub fn node_config(data_dir: &Path, name: Option<String>) -> NodeConfig {
         .unwrap_or_default();
     let mut c = NodeConfig::new(data_dir.to_path_buf(), name, Platform::Cli);
     c.key_protector = Arc::new(PlainKeyProtector);
+    c.official_services =
+        !std::env::var(NO_OFFICIAL_SERVICES_ENV).is_ok_and(|v| !v.is_empty() && v != "0");
     c
 }
 

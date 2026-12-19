@@ -203,9 +203,6 @@ class L10nEn extends L10n {
   String get relayOfficial => 'FerryBeam relay';
 
   @override
-  String get relayOfficialUnavailable => 'Not available yet';
-
-  @override
   String get relayIroh => 'iroh public relays';
 
   @override
@@ -321,13 +318,6 @@ class L10nEn extends L10n {
   @override
   String get advancedServerIntro =>
       'When two devices are not on the same network, they find each other and exchange data through this server (a relay). It only passes on encrypted data and cannot read it.';
-
-  @override
-  String get serverAuto => 'Automatic';
-
-  @override
-  String get serverAutoBody =>
-      'Uses the FerryBeam relay when it is available, otherwise the iroh public relays.';
 
   @override
   String get relayOfficialBody =>
@@ -1157,6 +1147,13 @@ class L10nEn extends L10n {
 
   @override
   String get storageReminderAction => 'Clear up space';
+
+  @override
+  String get relayDownNotice =>
+      'Can\'t reach the server. For now you can only share with devices on the same Wi-Fi.';
+
+  @override
+  String get relayDownAction => 'Check settings';
 
   @override
   String get showInFolder => 'Show in folder';

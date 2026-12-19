@@ -383,12 +383,14 @@ class CleanupReport {
   final int keptForPeers;
 }
 
-/// Which relay servers the core uses.
+/// Which relay servers the core uses. Whatever is chosen is used; there is
+/// no fallback to another one.
 enum RelayMode {
-  /// Nothing chosen ("automatic"): the core's default.
-  automatic,
+  /// FerryBeam's own relay. This is what "nothing chosen" means (the core
+  /// does not store it).
+  official,
 
-  /// iroh's public relays, chosen explicitly.
+  /// iroh's public relays.
   irohPublic,
 
   /// The relay at [NodeSettings.relayUrl].
@@ -400,7 +402,7 @@ class NodeSettings {
   const NodeSettings({
     required this.relayPolicy,
     required this.autoDownloadLimit,
-    this.relayMode = RelayMode.automatic,
+    this.relayMode = RelayMode.official,
     this.relayUrl,
     this.serverUrl,
   }) : assert((relayMode == RelayMode.custom) == (relayUrl != null));
@@ -416,7 +418,7 @@ class NodeSettings {
   /// The relay for [RelayMode.custom]; `null` for the other modes.
   final String? relayUrl;
 
-  /// ferrybeam-server base URL. `null` means no server.
+  /// ferrybeam-server base URL. `null` means the official server.
   final String? serverUrl;
 
   /// Passing [relayUrl] selects [RelayMode.custom]; passing another

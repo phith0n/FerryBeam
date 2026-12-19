@@ -96,7 +96,7 @@ NodeSettings settingsFromCore(FbSettings s) {
   final mode = switch (s.relay) {
     'iroh_public' => RelayMode.irohPublic,
     'custom' when s.relayUrl != null => RelayMode.custom,
-    _ => RelayMode.automatic,
+    _ => RelayMode.official,
   };
   return NodeSettings(
     relayPolicy: relayPolicyFromCore(s.relayPolicy),
@@ -111,7 +111,7 @@ FbSettings settingsToCore(NodeSettings s) => FbSettings(
   relayPolicy: relayPolicyToCore(s.relayPolicy),
   autoDownloadLimit: s.autoDownloadLimit,
   relay: switch (s.relayMode) {
-    RelayMode.automatic => 'default',
+    RelayMode.official => 'official',
     RelayMode.irohPublic => 'iroh_public',
     RelayMode.custom => 'custom',
   },

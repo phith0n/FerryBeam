@@ -148,7 +148,7 @@ void main() {
     expect(back.relay, 'custom');
     expect(back.relayUrl, raw.relayUrl);
     for (final (core, mode) in [
-      ('default', RelayMode.automatic),
+      ('official', RelayMode.official),
       ('iroh_public', RelayMode.irohPublic),
     ]) {
       final s = settingsFromCore(

@@ -9,6 +9,7 @@ import 'package:ferrybeam/launch_options.dart';
 import 'package:ferrybeam/platform/platform_services.dart';
 import 'package:ferrybeam/platform/relay_probe.dart';
 import 'package:ferrybeam/state/app_controller.dart';
+import 'package:ferrybeam/ui/settings/connection_settings.dart';
 import 'package:ferrybeam/ui/files/file_actions.dart';
 import 'package:ferrybeam/ui/files/safe_image.dart';
 import 'package:flutter/foundation.dart';
@@ -354,9 +355,14 @@ void main() {
 
       await tester.tap(find.byKey(const ValueKey('advanced-toggle')));
       await tester.pump();
-      expect(find.text('Automatic'), findsNWidgets(2));
+      // Only the slow-line rule has an "automatic"; the server list has
+      // four fixed choices with FerryBeam's relay selected.
+      expect(find.text('Automatic'), findsOneWidget);
       expect(find.text('FerryBeam relay'), findsOneWidget);
-      expect(find.text('Not available yet'), findsOneWidget);
+      expect(h.controller.connection!.server, ServerMode.official);
+      ChoiceRow row(String key) => tester.widget(find.byKey(ValueKey(key)));
+      expect(row('server-official').selected, isTrue);
+      expect(row('server-irohPublic').selected, isFalse);
       expect(find.text('iroh public relays'), findsOneWidget);
       expect(find.text('Your own relay'), findsOneWidget);
       expect(find.text('None, local network only'), findsOneWidget);
@@ -398,7 +404,7 @@ void main() {
         'going back restores it', (tester) async {
       final h = await pumpApp(tester, tab: 2, size: const Size(1200, 2600));
       await h.controller.updateConnection(
-        server: ServerMode.auto,
+        server: ServerMode.official,
         rule: SlowLineRule.askLarge,
       );
       await tester.tap(find.byKey(const ValueKey('advanced-toggle')));
@@ -420,14 +426,14 @@ void main() {
       expect(h.controller.connection!.rule, SlowLineRule.askLarge);
 
       // Back online: "ask me" comes back.
-      final auto = find.byKey(const ValueKey('server-auto'));
+      final auto = find.byKey(const ValueKey('server-official'));
       await tester.ensureVisible(auto);
       await tester.tap(auto);
       await tester.pump();
       await _confirmSwitchIfAsked(tester);
       expect((await h.backend.settings()).relayPolicy, RelayPolicy.standard);
       expect(h.controller.connection!.rule, SlowLineRule.askLarge);
-      expect(h.controller.connection!.server, ServerMode.auto);
+      expect(h.controller.connection!.server, ServerMode.official);
 
       await h.close(tester);
     });
@@ -1061,6 +1067,55 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.text('Storage'), findsOneWidget);
+      await h.close(tester);
+    });
+  });
+
+  group('server out of reach', () {
+    Future<void> wait(WidgetTester tester, int seconds) async {
+      for (var i = 0; i < seconds; i++) {
+        await tester.pump(const Duration(seconds: 1));
+      }
+    }
+
+    final banner = find.byKey(const ValueKey('relay-down-banner'));
+
+    testWidgets('after 30 seconds the main screen says so, in plain words, '
+        'until it is reachable again', (tester) async {
+      final h = await pumpApp(tester, size: const Size(1200, 2400));
+      h.backend.relayReachable = false;
+      await wait(tester, 25);
+      expect(banner, findsNothing, reason: 'not before 30 seconds');
+      await wait(tester, 10);
+      expect(banner, findsOneWidget);
+      expect(
+        find.text(
+          "Can't reach the server. For now you can only share with "
+          'devices on the same Wi-Fi.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('relay'), findsNothing);
+
+      // The action opens the settings, where the connection choice is.
+      await tester.tap(find.text('Check settings'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('Connection'), findsWidgets);
+
+      h.backend.relayReachable = true;
+      await wait(tester, 6);
+      expect(h.controller.relayDown, isFalse);
+      await h.close(tester);
+    });
+
+    testWidgets('never under local network only', (tester) async {
+      final h = await pumpApp(tester, size: const Size(1200, 2400));
+      h.backend.relayReachable = false;
+      await h.controller.updateConnection(server: ServerMode.lanOnly);
+      await wait(tester, 40);
+      expect(h.controller.relayDown, isFalse);
+      expect(banner, findsNothing);
       await h.close(tester);
     });
   });

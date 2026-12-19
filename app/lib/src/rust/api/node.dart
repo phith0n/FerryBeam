@@ -79,6 +79,9 @@ abstract class FbNode implements RustOpaqueInterface {
 
   Future<List<FbPairingRequest>> pendingPairingRequests();
 
+  /// `Node::relay_connected`: connected to the relay right now.
+  Future<bool> relayConnected();
+
   Future<void> removeMember({required String deviceId});
 
   Future<void> rename({required String name});
@@ -203,6 +206,10 @@ class FbConfig {
   /// Also append captured log lines to this file (desktop diagnostics).
   final String? logFile;
 
+  /// `NodeConfig::official_services`: `false` in builds with test hooks,
+  /// which must never touch FerryBeam's official relay or server.
+  final bool officialServices;
+
   const FbConfig({
     required this.dataDir,
     required this.deviceName,
@@ -211,6 +218,7 @@ class FbConfig {
     required this.enableMdns,
     this.logDirectives,
     this.logFile,
+    required this.officialServices,
   });
 
   @override
@@ -221,7 +229,8 @@ class FbConfig {
       keyEncryptionKey.hashCode ^
       enableMdns.hashCode ^
       logDirectives.hashCode ^
-      logFile.hashCode;
+      logFile.hashCode ^
+      officialServices.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -234,7 +243,8 @@ class FbConfig {
           keyEncryptionKey == other.keyEncryptionKey &&
           enableMdns == other.enableMdns &&
           logDirectives == other.logDirectives &&
-          logFile == other.logFile;
+          logFile == other.logFile &&
+          officialServices == other.officialServices;
 }
 
 class FbDevice {
@@ -604,11 +614,13 @@ class FbSettings {
   final String relayPolicy;
   final PlatformInt64? autoDownloadLimit;
 
-  /// `default` (nothing chosen) / `iroh_public` / `custom`.
+  /// `official` (nothing chosen) / `iroh_public` / `custom`.
   final String relay;
 
   /// The relay url for `custom`; `None` otherwise.
   final String? relayUrl;
+
+  /// `None` = the official server.
   final String? serverUrl;
 
   const FbSettings({

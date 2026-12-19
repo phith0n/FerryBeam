@@ -50,7 +50,6 @@
   "resetAsNewDeviceConfirm": "清除并重新开始",
   "clear": "清除",
   "relayOfficial": "FerryBeam 官方中转",
-  "relayOfficialUnavailable": "尚未开通",
   "relayIroh": "iroh 公共中转",
   "relayIrohBody": "由 FerryBeam 所用的联网组件 iroh 的开发方免费提供，有限速，不保证一直可用，适合试用。",
   "relayCustom": "自定义中转",
@@ -85,8 +84,6 @@
   "advancedSettings": "高级设置",
   "advancedServer": "连接服务器",
   "advancedServerIntro": "两台设备不在同一个网络时，经这台服务器（中转）互相找到并传输数据。它只转发加密后的数据，看不到内容。",
-  "serverAuto": "自动",
-  "serverAutoBody": "开通了 FerryBeam 官方中转就用它，否则用 iroh 公共中转。",
   "relayOfficialBody": "由 FerryBeam 运营，有限速，只转发加密后的数据。",
   "serverLanOnly": "不连接，仅局域网",
   "serverLanOnlyBody": "不连接任何服务器，只能和同一个 Wi-Fi 或局域网里的设备互传。",
@@ -321,5 +318,7 @@
   "storageReminder": "FerryBeam 已经占用了 {size}。可以在设置里清理旧文件。",
   "storageReminderLowDisk": "这台设备的空间快用完了。可以在设置里清理 FerryBeam 收到的文件。",
   "storageReminderAction": "去清理",
+  "relayDownNotice": "连不上服务器，现在只能和同一个 Wi-Fi 下的设备互传。",
+  "relayDownAction": "查看设置",
   "showInFolder": "在文件夹中显示"
 }

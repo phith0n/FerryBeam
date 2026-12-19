@@ -38,6 +38,11 @@ DEFAULT_BIN = ROOT / "target" / "release" / ("ferrybeam.exe" if os.name == "nt" 
 
 RESULTS = []  # (scenario, status, details)
 
+# Never touch FerryBeam's official relay or server (every instance inherits
+# this): an unset relay setting then means iroh's public relays and an unset
+# server setting means no server.
+os.environ["FERRYBEAM_NO_OFFICIAL_SERVICES"] = "1"
+
 
 def log(msg):
     print(f"[{time.strftime('%H:%M:%S')}] {msg}", flush=True)
@@ -346,7 +351,12 @@ def s5_dir(ctx):
 def s6_policies(ctx):
     A, B, work = ctx["A"], ctx["B"], ctx["work"]
     notes = []
-    relay_a = A.cmd("info")[1]["device"]["relay_url"]
+    info_a = A.cmd("info")[1]
+    relay_a = info_a["device"]["relay_url"]
+    if relay_a and "ferrybeam.com" in relay_a:
+        raise Fail(f"Default: the official relay was used: {relay_a}")
+    if info_a["server"]["configured"]:
+        raise Fail(f"Default: a server is configured: {info_a['server']}")
     notes.append(f"Default: A relay_url={relay_a}")
     # DirectOnly on B (receiver): a file above the relay threshold must arrive over direct, no confirmation.
     B.cmd("set", "--relay-policy", "direct-only")

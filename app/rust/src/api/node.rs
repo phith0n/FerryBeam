@@ -69,6 +69,9 @@ pub struct FbConfig {
     pub log_directives: Option<String>,
     /// Also append captured log lines to this file (desktop diagnostics).
     pub log_file: Option<String>,
+    /// `NodeConfig::official_services`: `false` in builds with test hooks,
+    /// which must never touch FerryBeam's official relay or server.
+    pub official_services: bool,
 }
 
 /// `ItemId { author, seq }`.
@@ -109,10 +112,11 @@ pub struct FbSettings {
     /// `default` / `direct_only` / `offline`.
     pub relay_policy: String,
     pub auto_download_limit: Option<i64>,
-    /// `default` (nothing chosen) / `iroh_public` / `custom`.
+    /// `official` (nothing chosen) / `iroh_public` / `custom`.
     pub relay: String,
     /// The relay url for `custom`; `None` otherwise.
     pub relay_url: Option<String>,
+    /// `None` = the official server.
     pub server_url: Option<String>,
 }
 
@@ -342,7 +346,7 @@ fn settings(s: Settings) -> FbSettings {
         relay_policy: s.relay_policy.as_str().to_string(),
         auto_download_limit: s.auto_download_limit.map(|v| v.min(i64::MAX as u64) as i64),
         relay: match &s.relay {
-            RelayChoice::Default => "default",
+            RelayChoice::Official => "official",
             RelayChoice::IrohPublic => "iroh_public",
             RelayChoice::Custom(_) => "custom",
         }
@@ -567,6 +571,7 @@ impl FbNode {
         let protector = keys::protector(config.key_encryption_key)?;
         cfg.key_protector = protector.inner.clone();
         cfg.enable_mdns = config.enable_mdns;
+        cfg.official_services = config.official_services;
         let node = Node::start_shared(cfg)
             .await
             .map_err(|e| protector.map_start_error(e.into()))?;
@@ -589,6 +594,11 @@ impl FbNode {
                 }
             }
         });
+    }
+
+    /// `Node::relay_connected`: connected to the relay right now.
+    pub fn relay_connected(&self) -> bool {
+        self.node.relay_connected()
     }
 
     pub fn device(&self) -> Result<FbDevice, FbError> {
@@ -779,7 +789,7 @@ impl FbNode {
     pub async fn set_settings(&self, settings: FbSettings) -> Result<(), FbError> {
         let relay_policy: RelayPolicy = settings.relay_policy.parse()?;
         let relay = match (settings.relay.as_str(), settings.relay_url) {
-            ("default", _) => RelayChoice::Default,
+            ("official", _) => RelayChoice::Official,
             ("iroh_public", _) => RelayChoice::IrohPublic,
             ("custom", Some(url)) => RelayChoice::Custom(url),
             (other, _) => {

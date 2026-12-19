@@ -72,6 +72,8 @@ from e2e_mac_android import (  # noqa: E402
     ACTIVITY, HOOK_STRINGS, PHONE_DL, Fail, InstallFail, Phone, compare, fmt_done, generated_file, home_relay,
     hook_done, mask, note, peer_states, resumed_note, sha256, ticket_info, ticket_with_relay, wait_until)
 
+# Importing e2e_mac_android set FERRYBEAM_NO_OFFICIAL_SERVICES for the CLI;
+# the test-hooks app build never uses the official relay or server.
 APK_PKG = base.PKG
 IOS_DEV_ID = "app.ferrybeam.dev"
 IOS_PROD_ID = "app.ferrybeam"

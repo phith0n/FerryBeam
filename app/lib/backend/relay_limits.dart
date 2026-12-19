@@ -27,9 +27,7 @@ class BuildRelayFileLimit implements RelayFileLimit {
 
   @override
   int? maxBytes(ServerMode server) => switch (server) {
-    ServerMode.auto ||
-    ServerMode.official ||
-    ServerMode.irohPublic => megabytes * 1024 * 1024,
+    ServerMode.official || ServerMode.irohPublic => megabytes * 1024 * 1024,
     ServerMode.custom || ServerMode.lanOnly => null,
   };
 }

@@ -15,6 +15,9 @@
 # --join, --send-file, --auto-accept, --shot ... They are compiled in only with
 # --dart-define=FB_TEST_HOOKS=true; normal builds (`flutter build ...` without
 # it) ignore all of them. Never hand a hooks build to users.
+# A hooks build never contacts FerryBeam's official relay or server (main.dart
+# starts the core with official_services off): left at its default, the relay
+# is iroh's public one and no server is used.
 #
 # Note: a Flutter *debug* build also builds the Rust core in debug (cargokit
 # passes --release only for release/profile), so the default Windows hooks

@@ -188,11 +188,11 @@ fn settings_human(s: &ferrybeam_core::Settings) -> String {
             Some(n) => human_size(n),
         },
         match &s.relay {
-            RelayChoice::Default => "自动",
+            RelayChoice::Official => "官方中转",
             RelayChoice::IrohPublic => "iroh 公共中转",
             RelayChoice::Custom(url) => url,
         },
-        s.server_url.as_deref().unwrap_or("（无）"),
+        s.server_url.as_deref().unwrap_or("官方服务端"),
     )
 }
 
@@ -569,20 +569,20 @@ pub async fn execute(node: &Node, cmd: Command, ctx: &Ctx) -> R {
     }
 }
 
-/// `none` / empty → `None`.
-/// `default` / `iroh-public` / a relay url.
+/// `official` / `iroh-public` / a relay url.
 fn parse_relay(r: &str) -> RelayChoice {
     let t = r.trim();
     match t.to_ascii_lowercase().replace('_', "-").as_str() {
-        "default" => RelayChoice::Default,
+        "official" => RelayChoice::Official,
         "iroh-public" => RelayChoice::IrohPublic,
         _ => RelayChoice::Custom(t.to_string()),
     }
 }
 
+/// `official` / empty → `None` (the official server).
 fn optional_url(u: &str) -> Option<String> {
     let t = u.trim();
-    if t.is_empty() || t.eq_ignore_ascii_case("none") {
+    if t.is_empty() || t.eq_ignore_ascii_case("official") {
         None
     } else {
         Some(t.to_string())

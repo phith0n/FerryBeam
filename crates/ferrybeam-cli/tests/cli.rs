@@ -25,6 +25,8 @@ fn fb(dir: &Path, args: &[&str]) -> (i32, Value) {
         .arg("--json")
         .args(args)
         .env_remove("RUST_LOG")
+        // Tests never touch FerryBeam's official relay or server.
+        .env("FERRYBEAM_NO_OFFICIAL_SERVICES", "1")
         .output()
         .expect("run ferrybeam");
     let stdout = String::from_utf8(out.stdout).expect("utf-8");
@@ -248,9 +250,19 @@ fn json_shapes_one_shot() {
     assert_eq!(v["settings"]["relay_policy"], "offline");
     assert_eq!(
         keys(&v["server"]),
-        ["active", "configured", "pending_deliveries", "registered"]
+        [
+            "active",
+            "configured",
+            "pending_deliveries",
+            "registered",
+            "url"
+        ]
     );
-    assert_eq!(v["server"]["configured"], false);
+    assert_eq!(
+        v["server"]["configured"], false,
+        "no official server in tests"
+    );
+    assert!(v["server"]["url"].is_null());
     let me = v["device"]["id"].as_str().unwrap().to_string();
 
     let (code, v) = fb(&dir, &["init", "--name", "other"]);
@@ -263,7 +275,8 @@ fn json_shapes_one_shot() {
         keys(&v),
         ["auto_download_limit", "relay", "relay_policy", "server_url"]
     );
-    assert_eq!(v["relay"], serde_json::json!({"mode": "default"}));
+    assert_eq!(v["relay"], serde_json::json!({"mode": "official"}));
+    assert!(v["server_url"].is_null(), "unset = the official server");
 
     // Storage: nothing kept yet; cleanup needs a condition.
     let (code, v) = fb(&dir, &["storage"]);
@@ -298,17 +311,18 @@ fn json_shapes_one_shot() {
         v["relay"],
         serde_json::json!({"mode": "custom", "url": "https://relay.example.invalid"})
     );
-    let (code, v) = fb(&dir, &["set", "--relay", "default"]);
+    let (code, v) = fb(&dir, &["set", "--relay", "official"]);
     assert_eq!(code, 0, "{v}");
-    assert_eq!(v["relay"], serde_json::json!({"mode": "default"}));
+    assert_eq!(v["relay"], serde_json::json!({"mode": "official"}));
     // Server address: stored; with the Offline policy the client stays inactive.
     let (code, v) = fb(&dir, &["set", "--server-url", "https://fb.example.invalid"]);
     assert_eq!(code, 0, "{v}");
     assert_eq!(v["server_url"], "https://fb.example.invalid");
     let (_, v) = fb(&dir, &["info"]);
     assert_eq!(v["server"]["configured"], true);
+    assert_eq!(v["server"]["url"], "https://fb.example.invalid");
     assert_eq!(v["server"]["active"], false);
-    let (_, v) = fb(&dir, &["set", "--server-url", "none"]);
+    let (_, v) = fb(&dir, &["set", "--server-url", "official"]);
     assert!(v["server_url"].is_null());
 
     let (_, v) = fb(&dir, &["devices"]);
@@ -450,6 +464,8 @@ fn run_serves_one_shot_commands_and_rejects_bad_tokens() {
         .arg(&dir)
         .args(["--json", "run"])
         .env_remove("RUST_LOG")
+        // Tests never touch FerryBeam's official relay or server.
+        .env("FERRYBEAM_NO_OFFICIAL_SERVICES", "1")
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()

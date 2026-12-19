@@ -147,25 +147,17 @@ class _ConnectionSectionState extends State<ConnectionSection> {
   }
 }
 
-/// "Connection server" (advanced): automatic, FerryBeam's relay, iroh's
+/// "Connection server" (advanced): FerryBeam's relay (the default), iroh's
 /// public relays, the user's own relay, or none (local network only).
+/// Whatever is selected is used; nothing is tried on its behalf.
 ///
 /// Self-contained (reads and writes through [AppScope]), so it can also be
 /// placed on another page later.
 class ServerChoice extends StatefulWidget {
-  const ServerChoice({
-    super.key,
-    this.probe,
-    this.official = kOfficialRelay,
-    this.officialServer = kOfficialServer,
-  });
+  const ServerChoice({super.key, this.probe});
 
   /// Defaults to [relayProber].
   final RelayProber? probe;
-
-  /// Build-time addresses; empty means the official relay is not offered.
-  final String official;
-  final String officialServer;
 
   @override
   State<ServerChoice> createState() => _ServerChoiceState();
@@ -188,12 +180,8 @@ class _ServerChoiceState extends State<ServerChoice> {
   Future<void> _apply(ServerMode server, {String? customUrl}) async {
     if (!await _confirmIfBusy(context)) return;
     if (!mounted) return;
-    await AppScope.read(context).updateConnection(
-      server: server,
-      customUrl: customUrl,
-      official: widget.official,
-      officialServer: widget.officialServer,
-    );
+    await AppScope.read(context)
+        .updateConnection(server: server, customUrl: customUrl);
     if (mounted) setState(() => _editingCustom = false);
   }
 
@@ -202,7 +190,7 @@ class _ServerChoiceState extends State<ServerChoice> {
       final settings = AppScope.read(context).settings;
       setState(() {
         _editingCustom = true;
-        _field.text = view.relay == RelayChoice.custom
+        _field.text = view.relay == RelayMode.custom
             ? (settings?.relayUrl ?? '')
             : '';
         _problem = null;
@@ -276,11 +264,9 @@ class _ServerChoiceState extends State<ServerChoice> {
     final view = app.connection;
     if (view == null) return const SizedBox.shrink();
     final shown = _editingCustom ? ServerMode.custom : view.server;
-    final officialAvailable = widget.official.isNotEmpty;
 
     Widget option(ServerMode server) {
       final (title, body, route) = switch (server) {
-        ServerMode.auto => (l.serverAuto, l.serverAutoBody, null),
         ServerMode.official => (
           l.relayOfficial,
           l.relayOfficialBody,
@@ -302,7 +288,6 @@ class _ServerChoiceState extends State<ServerChoice> {
           PeerConnection.offline,
         ),
       };
-      final available = server != ServerMode.official || officialAvailable;
       final showAddress =
           server == ServerMode.custom &&
           view.server == ServerMode.custom &&
@@ -312,10 +297,9 @@ class _ServerChoiceState extends State<ServerChoice> {
         title: title,
         body: body,
         route: route,
-        tag: available ? null : l.relayOfficialUnavailable,
         detail: showAddress ? app.settings?.relayUrl : null,
         selected: shown == server,
-        enabled: available,
+        enabled: true,
         onTap: () => _select(server, view),
       );
     }
@@ -421,7 +405,7 @@ class SlowLineChoice extends StatelessWidget {
     if (view == null) return const SizedBox.shrink();
     final lanOnly = view.server == ServerMode.lanOnly;
     final limit = relayFileLimit.maxBytes(
-      view.server == ServerMode.lanOnly ? ServerMode.auto : view.server,
+      view.server == ServerMode.lanOnly ? ServerMode.official : view.server,
     );
 
     Future<void> pick(SlowLineRule rule) async {
@@ -501,7 +485,6 @@ class ChoiceRow extends StatelessWidget {
     required this.enabled,
     required this.onTap,
     this.route,
-    this.tag,
     this.detail,
   });
 
@@ -512,16 +495,12 @@ class ChoiceRow extends StatelessWidget {
   final VoidCallback onTap;
   final PeerConnection? route;
 
-  /// Short status after the title ("Not available yet").
-  final String? tag;
-
   /// Extra line in monospace (the user's own relay address).
   final String? detail;
 
   @override
   Widget build(BuildContext context) {
     final c = context.fb;
-    final muted = !enabled && tag != null;
     return Semantics(
       inMutuallyExclusiveGroup: true,
       checked: selected,
@@ -562,36 +541,18 @@ class ChoiceRow extends StatelessWidget {
                           title,
                           style: context.text.titleSmall!.copyWith(
                             fontSize: 15,
-                            color: muted ? c.inkFaint : null,
                           ),
                         ),
-                        if (route != null && !muted)
+                        if (route != null)
                           RouteGlyph(
                             route!,
                             width: 26,
                             color: selected ? null : c.inkFaint,
                           ),
-                        if (tag != null)
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 7,
-                              vertical: 1,
-                            ),
-                            decoration: BoxDecoration(
-                              border: Border.all(color: c.inkFaint),
-                              borderRadius: BorderRadius.circular(4),
-                            ),
-                            child: Text(tag!, style: context.text.labelSmall),
-                          ),
                       ],
                     ),
                     const SizedBox(height: 4),
-                    Text(
-                      body,
-                      style: context.text.bodySmall!.copyWith(
-                        color: muted ? c.inkFaint : null,
-                      ),
-                    ),
+                    Text(body, style: context.text.bodySmall),
                     if (detail != null) ...[
                       const SizedBox(height: 4),
                       Text(

@@ -14,6 +14,9 @@
 # the launch arguments reach Dart through the `app.ferrybeam/ios` channel,
 # whose Swift side exists only in the dev flavor (FB_DEV_FLAVOR). Never hand a
 # hooks build to users.
+# A hooks build never contacts FerryBeam's official relay or server (main.dart
+# starts the core with official_services off): left at its default, the relay
+# is iroh's public one and no server is used.
 #
 # The hooks build is the `dev` flavor (scheme `dev`, configuration
 # Release-dev): bundle identifier app.ferrybeam.dev, display name

@@ -60,7 +60,6 @@
   "resetAsNewDeviceConfirm": "Clear and start over",
   "clear": "Clear",
   "relayOfficial": "FerryBeam relay",
-  "relayOfficialUnavailable": "Not available yet",
   "relayIroh": "iroh public relays",
   "relayIrohBody": "Free relays from the makers of iroh, the networking library FerryBeam is built on. Speed-limited and not guaranteed to stay up. Fine for trying FerryBeam out.",
   "relayCustom": "Your own relay",
@@ -97,8 +96,6 @@
   "advancedSettings": "Advanced settings",
   "advancedServer": "Connection server",
   "advancedServerIntro": "When two devices are not on the same network, they find each other and exchange data through this server (a relay). It only passes on encrypted data and cannot read it.",
-  "serverAuto": "Automatic",
-  "serverAutoBody": "Uses the FerryBeam relay when it is available, otherwise the iroh public relays.",
   "relayOfficialBody": "Run by FerryBeam, with a speed limit. It only passes on encrypted data.",
   "serverLanOnly": "None, local network only",
   "serverLanOnlyBody": "No servers at all. Only devices on the same Wi-Fi or local network can reach each other.",
@@ -364,5 +361,7 @@
   "@storageReminder": {"placeholders": {"size": {"type": "String"}}},
   "storageReminderLowDisk": "This device is running out of space. You can clear files FerryBeam has received in Settings.",
   "storageReminderAction": "Clear up space",
+  "relayDownNotice": "Can't reach the server. For now you can only share with devices on the same Wi-Fi.",
+  "relayDownAction": "Check settings",
   "showInFolder": "Show in folder"
 }

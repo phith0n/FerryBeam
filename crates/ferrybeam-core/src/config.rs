@@ -8,6 +8,15 @@ use crate::{
     types::{Platform, RelayPolicy},
 };
 
+/// FerryBeam's own relay. Used while the relay setting is
+/// [`RelayChoice::Official`](crate::RelayChoice::Official), i.e. nothing was
+/// chosen.
+pub const OFFICIAL_RELAY: &str = "https://relay.ferrybeam.com";
+
+/// FerryBeam's own server (mailbox / push / relay admission). Used while the
+/// `server_url` setting is unset.
+pub const OFFICIAL_SERVER: &str = "https://api.ferrybeam.com";
+
 /// Everything a node needs to start.
 #[derive(Clone)]
 pub struct NodeConfig {
@@ -22,20 +31,19 @@ pub struct NodeConfig {
     pub device_name: String,
     /// Platform of this device.
     pub platform: Platform,
-    /// FerryBeam server url (mailbox / push); only used as the initial value
-    /// of the `server_url` setting. Without a server url the node never
-    /// talks to a server.
-    pub server_url: Option<String>,
-    /// Default ("official") relay urls, used while the relay setting is
-    /// [`RelayChoice::Default`](crate::RelayChoice::Default). Empty = iroh
-    /// public relays, which is the development default.
-    pub default_relays: Vec<String>,
+    /// `true` (the default): an unset relay or server setting means
+    /// [`OFFICIAL_RELAY`] / [`OFFICIAL_SERVER`]. `false` is for tests and
+    /// development, which must never touch the official services: an unset
+    /// relay setting then means iroh's public relays and an unset server
+    /// setting means no server. Explicit settings apply either way.
+    pub official_services: bool,
     /// Protects the device secret key at rest.
     pub key_protector: Arc<dyn KeyProtector>,
     /// Custom offline delivery implementation (tests, experiments). `None`
-    /// = the built-in server client, active whenever the `server_url`
-    /// setting is set. When this is `Some`, the built-in client is not used
-    /// and the node only calls `deliver` (phase one behaviour).
+    /// = the built-in server client, active whenever a server is in use
+    /// (see [`Settings::server_url`](crate::Settings::server_url)). When
+    /// this is `Some`, the built-in client is not used and the node only
+    /// calls `deliver` (phase one behaviour).
     pub offline_delivery: Option<Arc<dyn OfflineDelivery>>,
     /// Relay policy used until the user changes the setting. `None` =
     /// `RelayPolicy::Default`. Only consulted while no policy is stored.
@@ -61,8 +69,7 @@ impl NodeConfig {
             data_dir: data_dir.into(),
             device_name: device_name.into(),
             platform,
-            server_url: None,
-            default_relays: Vec::new(),
+            official_services: true,
             key_protector: Arc::new(PlainKeyProtector),
             offline_delivery: None,
             initial_relay_policy: None,
@@ -80,8 +87,7 @@ impl fmt::Debug for NodeConfig {
             .field("data_dir", &self.data_dir)
             .field("device_name", &self.device_name)
             .field("platform", &self.platform)
-            .field("server_url", &self.server_url)
-            .field("default_relays", &self.default_relays)
+            .field("official_services", &self.official_services)
             .field("enable_mdns", &self.enable_mdns)
             .field("tuning", &self.tuning)
             .finish_non_exhaustive()
@@ -220,6 +226,9 @@ pub struct TestOptions {
     /// Use this relay map (from `iroh::test_utils::run_relay_server`) and
     /// accept its self-signed certificate.
     pub relay_map: Option<iroh::RelayMap>,
+    /// Server url used while the `server_url` setting is unset (instead of
+    /// the official server, or none with `official_services` off).
+    pub server_url: Option<String>,
     /// Bind no IP transports: every connection of this node stays on the
     /// relay. Requires `relay_map`.
     pub relay_only: bool,

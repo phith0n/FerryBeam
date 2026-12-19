@@ -14,6 +14,9 @@
 # --join, --send-file, --auto-accept, --shot ... They are compiled in only with
 # --dart-define=FB_TEST_HOOKS=true; normal builds ignore all of them.
 # Never hand a hooks build to users.
+# A hooks build never contacts FerryBeam's official relay or server (main.dart
+# starts the core with official_services off): left at its default, the relay
+# is iroh's public one and no server is used.
 #
 #   app/tool/build_test_hooks.sh [--hooks-only|--default-only]
 #

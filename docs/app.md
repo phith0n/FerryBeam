@@ -116,7 +116,8 @@ app/
 | `markExported` / `deleteStored` / `cleanup(dryRun)` / `storageUsage` | 同名（core-api 第 16 节） | 收到的文件存应用内部，见第 11 节；`filesRoot` = `<数据目录>/files` |
 | `timeline({before, limit})` | `timeline(before, limit)` | 新的在前；`before` 是 `ItemId(author, seq)` |
 | `download` / `cancel` / `confirmRelay(item, allow:)` / `delete` | 同名 | |
-| `settings()` / `setSettings()` | 同名 | `NodeSettings`：中转策略、自动下载上限、中转设置（`relayMode`：自动 / iroh 公共 / 自定义 + `relayUrl`）、服务端地址 |
+| `settings()` / `setSettings()` | 同名 | `NodeSettings`：中转策略、自动下载上限、中转设置（`relayMode`：官方（= 没有选过）/ iroh 公共 / 自定义 + `relayUrl`）、服务端地址（`null` = 官方服务端） |
+| `relayConnected()` | `relay_connected()` | 此刻是否连着所选的中转；`AppController` 每 5 秒查一次 |
 | `setPushToken(token)` / `handlePush(payload)` | 同名 | `payload` 是 FCM data（`t` / `from` / `p`） |
 | `events()` | `events()` | 广播流，不重放 |
 | `shutdown()` | 同名 | |
@@ -158,7 +159,7 @@ awaitingDirect / done / local / sourceUnavailable / failed`。界面对每一种
   调用失败时核心库不发结束事件，所以 `AppController.sendFiles` 在没有进行中的调用时清空残留项。
 - 数据目录打不开（`storage`：数据库布局与当前构建不一致或已损坏；或 `key_protector`）：启动页显示说明和
   "清除本机数据并重新开始"按钮，确认后 `shutdown()` → 删除数据目录（含收到的文件）→ 重新 `start`，本机成为新设备、需要重新配对。
-  新设备的设置都是空的，即"自动"，不需要另外处理。
+  新设备的设置都是空的，即官方中转和官方服务端，不需要另外处理。
 - 准备耗时（Windows，本机 SSD，文件刚写完、在系统缓存里）：1 GB 361–569 ms，120 MB 约 50 ms；冷缓存和手机上的耗时未测。
 - 回答配对请求用 `respond_pairing_wait`：对方确认采用本圈后才返回；中途断开得到 `pairing_interrupted`。
 - 日志：桥接层的 tracing 过滤默认 `info` 加核心库的 `QUIET_LOG_DIRECTIVES`（压掉无网络时的 mDNS 告警）；
@@ -202,9 +203,9 @@ Android 清单加了 `android:allowBackup="false"`：设备身份不应随备份
 
 **设置页**：只有一行"连接方式：自动（推荐）——FerryBeam 会自动选择最快的方式连接你的设备。"高级设置默认折叠，里面是：
 
-- 连接服务器：自动（默认）/ FerryBeam 官方中转 / iroh 公共中转 / 自定义中转（地址校验 + "测试连接"，探测 `GET /generate_204`，先 HTTPS 后 HTTP 80）/ 不连接，仅局域网。"自动"= 中转设置为"没有选过"（核心 `relay = default`），由核心库决定；应用目前没有给核心库配置默认中转，所以实际是 iroh 公共中转（"官方 → 自定义 → iroh 公共按序探测"的新设计另行实现）。官方未开通时那一项显示"尚未开通"且不能选。
+- 连接服务器：FerryBeam 官方中转（默认）/ iroh 公共中转 / 自定义中转（地址校验 + 用户点了才做的"测试连接"，探测 `GET /generate_204`，先 HTTPS 后 HTTP 80）/ 不连接，仅局域网。固定四项，**没有"自动"**：选了哪个就用哪个，不探测可用性、连不上也不换用别的（选 iroh 公共中转时，由 iroh 在它的几个中转里挑最近的）。"官方"就是核心库里"没有选过"（数据库里没有 `relay` 这一项），官方地址是核心库常量，任何构建都一样；首次启动、安装、"清除本机数据"都不写入默认值。
 - 文件经慢速线路（中转）传输：自动（默认）/ 每次先问我 / 不允许，只在直连时传。
-- 信箱与推送服务器地址。
+- 信箱与推送服务器地址（留空 = 官方服务端）。
 
 高级设置的值不是默认时，"连接方式"显示"自定义"并提供"恢复默认"。切换会重启网络端点、连接断开几秒；有传输在进行时先确认。界面组件：`ui/settings/connection_settings.dart`（`ConnectionSection`、`ServerChoice`、`SlowLineChoice`；`ServerChoice` 不依赖设置页，可放进以后的首次启动页）。
 
@@ -212,16 +213,24 @@ Android 清单加了 `android:allowBackup="false"`：设备身份不应随备份
 
 | 连接服务器 | 文件经慢速线路 | 核心 `relay_policy` | 核心 `relay` | 核心 `server_url` | 应用自己记的（`<数据目录>/ui-prefs.json`） |
 |---|---|---|---|---|---|
-| 自动 | 自动 | `default` | `default`（没有选过） | 不变 | — |
-| 官方 | … | … | `custom`：官方地址 | 官方服务端 | — |
+| 官方（默认） | 自动 | `default` | `official`（不存） | 不变 | — |
 | iroh 公共 | … | … | `iroh_public` | 不变 | — |
 | 自定义 | … | … | `custom`：用户地址 | 不变 | — |
 | 任一 | 每次先问我 | `default` | （同上） | （同上） | `slowLineRule = askLarge`（与"自动"同为 `default`，只能由应用区分） |
 | 任一 | 不允许 | `direct_only` | （同上） | （同上） | — |
 | 不连接，仅局域网 | （记住的值） | `offline` | 保持原值 | 不变 | `slowLineRule`：切回联网时恢复 |
 
-反推覆盖核心能存的所有组合（含命令行端写下的）：`offline` 一律是"仅局域网"；`default` 一律是"自动"；`custom` 等于官方地址是"官方"，否则是"自定义"。
-新设备（包括"清除本机数据并重新开始"后）的中转设置就是"没有选过"，即"自动"，不按是否新装另作处理。组件测试 `test/connection_choice_test.dart` 对每种组合做往返。
+反推覆盖核心能存的所有组合（含命令行端写下的）：`offline` 一律是"仅局域网"；否则按核心的 `relay`：`official` 是"官方"，`iroh_public` 是"iroh 公共"，`custom` 是"自定义"（即使地址恰好是官方地址）。
+新设备（包括"清除本机数据并重新开始"后）的中转设置就是"没有选过"，即官方中转，不按是否新装另作处理。
+
+**连不上服务器的提示**：`AppController` 每 5 秒调一次 `relayConnected()`；策略不是"仅局域网"且连续 30 秒没连上时 `relayDown` 为真，
+时间线顶部显示"连不上服务器，现在只能和同一个 Wi-Fi 下的设备互传。"和"查看设置"（打开设置页）；连上后自动消失。
+不出现"中转""直连""离线"这类词。改连接设置后重新计时。组件测试见 `test/app_test.dart` 的 "server out of reach"。
+
+**测试不碰官方服务**：带测试钩子的构建（`FB_TEST_HOOKS=true`）启动核心时 `official_services = false`
+（`main.dart` 传 `RustBackend(officialServices: !kTestHooks)`），中转留在默认时用 iroh 公共中转、不用服务端；设置页仍显示"官方"被选中。
+`test/rust_backend_e2e_test.dart` 同样传 `false`；组件测试用 FakeBackend，不联网。命令行端由环境变量
+`FERRYBEAM_NO_OFFICIAL_SERVICES=1` 做同样的事，`e2e_mac_android.py`（也被 `e2e_ios.py` 引用）、`e2e_cli_gui.ps1`、`android_followup.ps1` 都设了它。组件测试 `test/connection_choice_test.dart` 对每种组合做往返。
 
 旧设计 → 新设计：
 
@@ -230,17 +239,13 @@ Android 清单加了 `android:allowBackup="false"`：设备身份不应随备份
 | 中转策略"大文件先问我"（`default`） | 高级 → 文件经慢速线路"自动"（默认，应用代答）或"每次先问我" |
 | 中转策略"文件只在直连时传"（`direct_only`） | 高级 → 文件经慢速线路"不允许，只在直连时传" |
 | 中转策略"完全不使用服务器"（`offline`） | 高级 → 连接服务器"不连接，仅局域网" |
-| 服务器 → 中转服务器（裸输入框） | 高级 → 连接服务器：自动 / 官方 / iroh 公共 / 自定义（带校验和测试） |
+| 服务器 → 中转服务器（裸输入框） | 高级 → 连接服务器：官方 / iroh 公共 / 自定义（带校验和测试）/ 仅局域网 |
 | 服务器 → 信箱与推送服务器 | 高级里同名一项 |
 
 **大文件不再弹窗**（自动模式）：核心库对不小于 `relay_confirm_threshold`（20 MiB，桥接函数 `relay_confirm_threshold()` 取核心默认值）的文件发"需要确认走中转"时，应用代答：
 
 - 文件不超过上限 → `confirm_relay(true)`，条目显示"当前线路较慢，预计还需 X。把两台设备连到同一个 Wi-Fi 会快很多。"预计时间用实测速度（2 秒窗口）粗粒度显示；速度低于 50 KB/s 或超过 48 小时就说"较长时间"。
 - 超过上限 → `confirm_relay(false)`，条目显示"这个文件太大，当前线路传不了。把两台设备连到同一个 Wi-Fi 就能传，到时会自动开始。"按 `docs/core-api.md` 5.6，`confirm_relay(false)` 后状态为 `WaitingDirect`，路径变直连后核心库自动开始（读文档得出；FakeBackend 组件测试模拟了这一点；**真实核心库上未实测**，同一台电脑上造不出中转路径）。
-- 官方服务地址：正式构建要带 `--dart-define-from-file=config/official.json`（`app/config/official.json` 里是
-  `FB_OFFICIAL_RELAY=https://relay.ferrybeam.com`、`FB_OFFICIAL_SERVER=https://api.ferrybeam.com`），这样"自动"才会用官方中转和服务端；
-  不带时"FerryBeam 官方中转"显示为"尚未开通"、自动模式用 iroh 公共中转且不连服务端。带测试钩子的构建**不要**带它，免得测试设备登记到正式服务端
-  （服务端有 `MAX_DEVICES` 上限）。
 - 上限取值：`backend/relay_limits.dart` 的 `relayFileLimit`（可替换的取值来源）；默认实现 `BuildRelayFileLimit` 读构建参数 `FB_RELAY_MAX_FILE_MB`（默认 100）。官方中转与 iroh 公共中转都按此上限（都是限速共享线路）；自定义中转不设上限。以后改由服务端下发时只换这个取值来源。提示文字的句子结构允许在末尾追加一个操作入口（以后的升级入口），本次没有任何付费相关文字。
 - "每次先问我"时才出现询问（文字含大小和预计时间：用最近一次中转传输的实测速度，没有就说"较长时间"）；"不允许"时条目显示"正在等待更快的线路……按你的设置，文件只在两台设备能直接连接时传"，并有"更改设置"一步跳到设置页。
 - 启动时补答：界面启动前核心库已经在等回答的文件，`AppController.init` 也会按同样规则代答。

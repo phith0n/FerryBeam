@@ -31,8 +31,8 @@ void main() {
   }
 
   late Directory tmp;
-  final a = RustBackend();
-  final b = RustBackend();
+  final a = RustBackend(officialServices: false);
+  final b = RustBackend(officialServices: false);
   final eventsA = <BackendEvent>[];
   final eventsB = <BackendEvent>[];
 
@@ -226,9 +226,9 @@ void main() {
     final after = await a.settings();
     expect(after.relayPolicy, RelayPolicy.directOnly);
     expect(after.autoDownloadLimit, 1 << 20);
-    // A new node is on "automatic"; an explicit iroh choice and a custom
+    // A new node is on the official relay (nothing stored); an explicit iroh choice and a custom
     // relay are stored as such (offline, so no relay is contacted).
-    expect(before.relayMode, RelayMode.automatic);
+    expect(before.relayMode, RelayMode.official);
     expect(before.serverUrl, isNull);
     for (final next in [
       before.copyWith(
@@ -244,10 +244,11 @@ void main() {
       final back = await a.settings();
       expect(back.relayMode, next.relayMode);
       expect(back.relayUrl, next.relayUrl);
+      expect(await a.relayConnected(), isFalse, reason: 'no relay offline');
     }
     await a.setSettings(before);
     expect((await a.settings()).relayPolicy, before.relayPolicy);
-    expect((await a.settings()).relayMode, RelayMode.automatic);
+    expect((await a.settings()).relayMode, RelayMode.official);
   });
 
   test('local network only and back: the peer reconnects', () async {

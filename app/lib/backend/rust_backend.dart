@@ -18,6 +18,7 @@ import 'rust_mapping.dart';
 /// change in between.
 class RustBackend implements FerryBeamBackend {
   RustBackend({
+    required this.officialServices,
     this.keyEncryptionKey,
     this.enableMdns = true,
     this.logDirectives,
@@ -27,6 +28,12 @@ class RustBackend implements FerryBeamBackend {
   /// Android: the Keystore-unwrapped key that seals the identity key.
   final Uint8List? keyEncryptionKey;
   final bool enableMdns;
+
+  /// `NodeConfig::official_services`. `false` keeps the node away from
+  /// FerryBeam's official relay and server (builds with test hooks, tests):
+  /// the relay left at its default then means iroh's public relays, and no
+  /// server is used.
+  final bool officialServices;
 
   /// Extra `target=level` log directives (e.g. `iroh=debug`) and an optional
   /// file to copy the captured log lines to.
@@ -78,6 +85,7 @@ class RustBackend implements FerryBeamBackend {
           enableMdns: enableMdns,
           logDirectives: logDirectives,
           logFile: logFile,
+          officialServices: officialServices,
         ),
       );
     } on FbError catch (e) {
@@ -124,6 +132,9 @@ class RustBackend implements FerryBeamBackend {
   @override
   Future<DeviceInfo> device() =>
       _call((n) async => deviceFromCore(await n.device()));
+
+  @override
+  Future<bool> relayConnected() => _call((n) async => n.relayConnected());
 
   @override
   Future<Circle> circle() =>

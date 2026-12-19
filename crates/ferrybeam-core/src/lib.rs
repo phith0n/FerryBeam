@@ -40,7 +40,7 @@ pub mod types;
 
 #[cfg(feature = "test-utils")]
 pub use config::TestOptions;
-pub use config::{NodeConfig, Tuning};
+pub use config::{NodeConfig, Tuning, OFFICIAL_RELAY, OFFICIAL_SERVER};
 pub use error::{Error, ErrorCode, Result};
 pub use keystore::{KeyProtector, PlainKeyProtector};
 pub use mailbox::{DeliveryError, MailboxMessage, NoDelivery, OfflineDelivery};

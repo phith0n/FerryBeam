@@ -255,16 +255,10 @@ fn relay_mode(inner: &Inner) -> Result<RelayMode> {
     };
     match &settings.relay {
         RelayChoice::Custom(url) => Ok(RelayMode::custom([parse(url)?])),
-        RelayChoice::Default if !inner.cfg.default_relays.is_empty() => {
-            let urls = inner
-                .cfg
-                .default_relays
-                .iter()
-                .map(|s| parse(s))
-                .collect::<Result<Vec<_>>>()?;
-            Ok(RelayMode::custom(urls))
+        RelayChoice::Official if inner.cfg.official_services => {
+            Ok(RelayMode::custom([parse(crate::config::OFFICIAL_RELAY)?]))
         }
-        RelayChoice::Default | RelayChoice::IrohPublic => Ok(iroh::endpoint::default_relay_mode()),
+        RelayChoice::Official | RelayChoice::IrohPublic => Ok(iroh::endpoint::default_relay_mode()),
     }
 }
 
@@ -658,6 +652,17 @@ impl Net {
     /// The network changed: the home relay may have to be found again.
     pub fn restart_relay_epoch(&self) {
         *lock(&self.relay_epoch) = tokio::time::Instant::now();
+    }
+
+    /// Whether the endpoint is connected to its home relay right now.
+    pub fn relay_connected(&self) -> bool {
+        self.relay_enabled
+            && self
+                .endpoint
+                .home_relay_status()
+                .get()
+                .iter()
+                .any(|s| s.is_connected())
     }
 
     /// Waits until the endpoint is connected to its home relay, but not

@@ -621,10 +621,11 @@ async fn settings_persist_and_switching_to_offline_rebinds() {
     let b = Peer::start("beta", Opts::relay(&relay)).await;
     pair(&a, &b).await;
     a.wait_relay().await;
+    assert!(a.relay_connected());
 
     let defaults = a.settings();
     assert_eq!(defaults.relay_policy, RelayPolicy::Default);
-    assert_eq!(defaults.relay, RelayChoice::Default);
+    assert_eq!(defaults.relay, RelayChoice::Official);
     assert_eq!(defaults.server_url, None);
     assert_eq!(
         defaults.auto_download_limit, None,
@@ -650,6 +651,7 @@ async fn settings_persist_and_switching_to_offline_rebinds() {
     // The endpoint was rebound without a relay; the peers find each other
     // again directly (the port is kept, so the remembered address works).
     assert!(a.device().unwrap().relay_url.is_none());
+    assert!(!a.relay_connected(), "no relay under Offline");
     let dropped = wait_event(&mut b_events, LONG, |ev| match ev {
         Event::PeerState {
             state: ConnState::Offline,
@@ -669,6 +671,17 @@ async fn settings_persist_and_switching_to_offline_rebinds() {
     assert_eq!(a.settings(), wanted);
     assert_eq!(a.device().unwrap().name, "alpha");
     synced(&[&a, &b]).await;
+
+    // Going back to "nothing chosen" (the official relay and server) is
+    // not stored as a value: it reads back as unset after a restart.
+    let back = Settings {
+        relay: RelayChoice::Official,
+        server_url: None,
+        ..wanted
+    };
+    a.set_settings(back.clone()).await.unwrap();
+    let a = a.stop().await.start().await;
+    assert_eq!(a.settings(), back);
 }
 
 /// Review finding 4: the two ends of a connection choose their paths

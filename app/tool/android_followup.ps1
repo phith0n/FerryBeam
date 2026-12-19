@@ -57,6 +57,10 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
+# Never touch FerryBeam's official relay or server: the test-hooks app build
+# never does, and the CLI is kept away from them by this variable.
+$env:FERRYBEAM_NO_OFFICIAL_SERVICES = '1'
+
 # --------------------------------------------------------------- the one package we may touch
 $Pkg = 'app.ferrybeam.dev'
 if ($Pkg -ne 'app.ferrybeam.dev') { Write-Error "refusing to touch package $Pkg"; exit 2 }

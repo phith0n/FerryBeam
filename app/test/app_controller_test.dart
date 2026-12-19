@@ -54,9 +54,9 @@ void main() {
       await controller.resetDataAndRestart();
       expect(await dir.exists(), isFalse);
       expect(controller.startError, isNull);
-      // A new device is on "automatic" (nothing chosen) by itself.
-      expect(controller.settings?.relayMode, RelayMode.automatic);
-      expect(controller.connection?.server, ServerMode.auto);
+      // A new device is on the official relay (nothing chosen) by itself.
+      expect(controller.settings?.relayMode, RelayMode.official);
+      expect(controller.connection?.server, ServerMode.official);
       expect(controller.ready, isTrue);
       expect(backend.starts, 2);
 

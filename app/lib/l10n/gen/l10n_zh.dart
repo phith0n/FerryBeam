@@ -176,9 +176,6 @@ class L10nZh extends L10n {
   String get relayOfficial => 'FerryBeam 官方中转';
 
   @override
-  String get relayOfficialUnavailable => '尚未开通';
-
-  @override
   String get relayIroh => 'iroh 公共中转';
 
   @override
@@ -286,12 +283,6 @@ class L10nZh extends L10n {
   @override
   String get advancedServerIntro =>
       '两台设备不在同一个网络时，经这台服务器（中转）互相找到并传输数据。它只转发加密后的数据，看不到内容。';
-
-  @override
-  String get serverAuto => '自动';
-
-  @override
-  String get serverAutoBody => '开通了 FerryBeam 官方中转就用它，否则用 iroh 公共中转。';
 
   @override
   String get relayOfficialBody => '由 FerryBeam 运营，有限速，只转发加密后的数据。';
@@ -1043,6 +1034,12 @@ class L10nZh extends L10n {
 
   @override
   String get storageReminderAction => '去清理';
+
+  @override
+  String get relayDownNotice => '连不上服务器，现在只能和同一个 Wi-Fi 下的设备互传。';
+
+  @override
+  String get relayDownAction => '查看设置';
 
   @override
   String get showInFolder => '在文件夹中显示';

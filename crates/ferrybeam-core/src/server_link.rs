@@ -1,8 +1,9 @@
 //! Built-in offline delivery through `ferrybeam-server` (design 4.3 and 7).
 //!
-//! Active only when the `server_url` setting is set, no custom
+//! Active only when a server is in use (`Inner::server_url`: the setting,
+//! or the official server when it is unset), no custom
 //! [`crate::OfflineDelivery`] was configured and the relay policy is not
-//! `Offline`. Without a server url nothing in here sends a request.
+//! `Offline`. Without a server nothing in here sends a request.
 //!
 //! One background task per node does all the scheduled work, one step at a
 //! time: registration (`PUT /v1/device` with the full state), reading the
@@ -194,9 +195,9 @@ fn backoff(inner: &Inner, failures: u32) -> Duration {
         .min(t.server_retry_max)
 }
 
-/// A server url is set and the built-in client is in use.
+/// A server is in use and the built-in client is in use.
 pub(crate) fn configured(inner: &Inner) -> bool {
-    !inner.has_delivery && inner.settings().server_url.is_some()
+    !inner.has_delivery && inner.server_url().is_some()
 }
 
 /// Configured, and the relay policy allows talking to the server.
@@ -219,7 +220,7 @@ fn client(inner: &Inner) -> Option<Client> {
     if !active(inner) {
         return None;
     }
-    let url = inner.settings().server_url?;
+    let url = inner.server_url()?;
     let mut st = lock(&inner.server.state);
     if let Some((current, client)) = &st.client {
         if *current == url {
@@ -1157,6 +1158,7 @@ pub(crate) fn status(inner: &Inner) -> ServerStatus {
     let configured = configured(inner);
     let st = lock(&inner.server.state);
     ServerStatus {
+        url: if configured { inner.server_url() } else { None },
         configured,
         active: active(inner),
         registered: configured && st.registered.is_some() && st.client.is_some(),

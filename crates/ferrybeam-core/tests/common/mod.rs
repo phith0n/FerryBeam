@@ -53,7 +53,7 @@ pub struct Opts {
     pub pairing_response_timeout: Option<Duration>,
     pub mdns: bool,
     pub relay_grace: Option<Duration>,
-    /// `ferrybeam-server` url (initial `server_url` setting).
+    /// `ferrybeam-server` url, used while the `server_url` setting is unset.
     pub server: Option<String>,
     /// Mailbox poll interval (default: the library default).
     pub poll: Option<Duration>,
@@ -116,6 +116,8 @@ impl Opts {
 
 pub fn config(dir: &Path, name: &str, opts: &Opts) -> NodeConfig {
     let mut cfg = NodeConfig::new(dir, name, Platform::Cli);
+    // Tests never touch FerryBeam's official relay or server.
+    cfg.official_services = false;
     cfg.enable_mdns = opts.mdns;
     cfg.initial_relay_policy = opts.policy;
     cfg.offline_delivery = opts.delivery.clone();
@@ -130,7 +132,6 @@ pub fn config(dir: &Path, name: &str, opts: &Opts) -> NodeConfig {
     if let Some(ttl) = opts.ticket_ttl {
         cfg.tuning.ticket_ttl = ttl;
     }
-    cfg.server_url = opts.server.clone();
     if let Some(poll) = opts.poll {
         cfg.tuning.mailbox_poll_interval = poll;
     }
@@ -159,6 +160,7 @@ pub fn config(dir: &Path, name: &str, opts: &Opts) -> NodeConfig {
     }
     cfg.test = TestOptions {
         relay_map: opts.relay.clone(),
+        server_url: opts.server.clone(),
         relay_only: opts.relay_only,
         send_chunk_delay: opts.send_chunk_delay,
         send_limit: opts.send_limit.clone(),

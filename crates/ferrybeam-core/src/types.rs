@@ -320,37 +320,37 @@ impl FromStr for RelayPolicy {
     }
 }
 
-/// Which relay servers the node uses (a setting).
+/// Which relay servers the node uses (a setting). Whatever is chosen is
+/// used; there is no fallback to another choice.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize)]
 #[serde(tag = "mode", content = "url", rename_all = "snake_case")]
 pub enum RelayChoice {
-    /// Nothing chosen: the configured default relays
-    /// (`NodeConfig::default_relays`), or iroh's public relays when none are
-    /// configured.
+    /// FerryBeam's own relay ([`crate::config::OFFICIAL_RELAY`]). This is
+    /// what "nothing chosen" means: it is never stored.
     #[default]
-    Default,
-    /// iroh's public relays, also when default relays are configured.
+    Official,
+    /// iroh's public relays.
     IrohPublic,
     /// One self-hosted relay (an `https://` url).
     Custom(String),
 }
 
 impl RelayChoice {
-    /// Stored form: `default`, `iroh_public` or the url itself.
-    pub fn as_stored(&self) -> &str {
+    /// Stored form: nothing for `Official`, `iroh_public` or the url itself.
+    pub fn as_stored(&self) -> Option<&str> {
         match self {
-            RelayChoice::Default => "default",
-            RelayChoice::IrohPublic => "iroh_public",
-            RelayChoice::Custom(url) => url,
+            RelayChoice::Official => None,
+            RelayChoice::IrohPublic => Some("iroh_public"),
+            RelayChoice::Custom(url) => Some(url),
         }
     }
 
     /// Reads the stored form (see [`RelayChoice::as_stored`]).
-    pub fn from_stored(s: &str) -> Self {
+    pub fn from_stored(s: Option<&str>) -> Self {
         match s {
-            "default" => RelayChoice::Default,
-            "iroh_public" => RelayChoice::IrohPublic,
-            url => RelayChoice::Custom(url.to_string()),
+            None | Some("") => RelayChoice::Official,
+            Some("iroh_public") => RelayChoice::IrohPublic,
+            Some(url) => RelayChoice::Custom(url.to_string()),
         }
     }
 }
@@ -559,7 +559,9 @@ pub struct Settings {
     pub auto_download_limit: Option<u64>,
     /// Relay servers.
     pub relay: RelayChoice,
-    /// FerryBeam server url (mailbox / push). `None` = no server.
+    /// FerryBeam server url (mailbox / push). `None` = nothing chosen, which
+    /// means the official server ([`crate::config::OFFICIAL_SERVER`]); it
+    /// is not stored.
     pub server_url: Option<String>,
 }
 
@@ -631,7 +633,10 @@ pub struct StorageUsage {
 /// State of the built-in server client, see `Node::server_status`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ServerStatus {
-    /// A server url is set and the built-in client is in use (no custom
+    /// The server in use: the `server_url` setting, or the official server
+    /// while it is unset. `None` when not configured.
+    pub url: Option<String>,
+    /// A server is in use and the built-in client is in use (no custom
     /// `offline_delivery`).
     pub configured: bool,
     /// Configured, and the relay policy is not `Offline`.
@@ -801,12 +806,13 @@ mod tests {
     #[test]
     fn relay_choice_stored_form_round_trips() {
         for choice in [
-            RelayChoice::Default,
+            RelayChoice::Official,
             RelayChoice::IrohPublic,
             RelayChoice::Custom("https://relay.example/".into()),
         ] {
             assert_eq!(RelayChoice::from_stored(choice.as_stored()), choice);
         }
+        assert_eq!(RelayChoice::Official.as_stored(), None);
         assert_eq!(
             serde_json::to_value(RelayChoice::Custom("https://r.example/".into())).unwrap(),
             serde_json::json!({"mode": "custom", "url": "https://r.example/"})

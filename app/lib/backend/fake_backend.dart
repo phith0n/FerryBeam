@@ -426,6 +426,14 @@ class FakeBackend implements FerryBeamBackend {
   void simulateStorageWarning({bool overLimit = false, bool lowSpace = true}) =>
       _events.add(StorageWarning(overLimit: overLimit, lowSpace: lowSpace));
 
+  /// What [relayConnected] reports while the policy is not "local network
+  /// only". Tests switch it to simulate an unreachable relay.
+  bool relayReachable = true;
+
+  @override
+  Future<bool> relayConnected() async =>
+      relayReachable && _settings.relayPolicy != RelayPolicy.offline;
+
   @override
   Future<NodeSettings> settings() async => _settings;
 

@@ -90,8 +90,8 @@ pub struct NodeConfig {
     pub data_dir: PathBuf,                 // 必填
     pub device_name: String,               // 仅首次启动时使用；空串则用设备 ID 前 10 位
     pub platform: Platform,                // 本机平台
-    pub server_url: Option<String>,        // server_url 设置的初始值；为 None 时核心库从不访问服务端
-    pub default_relays: Vec<String>,       // 官方中转地址，relay 设置为 Default 时使用；空 = iroh 公共中转（开发阶段默认）
+    pub official_services: bool,           // 默认 true：中转设置为 Official、服务端地址未设置时用官方中转 / 官方服务端。
+                                           // 测试与开发设 false：这两种情况下改用 iroh 公共中转、不用服务端
     pub key_protector: Arc<dyn KeyProtector>,          // 默认 PlainKeyProtector，见第 8 节
     pub offline_delivery: Option<Arc<dyn OfflineDelivery>>, // 默认 None = 内置服务端客户端；Some = 只调它的 deliver，见第 9 节
     pub initial_relay_policy: Option<RelayPolicy>,     // 尚未保存过策略时使用；默认 Default
@@ -99,7 +99,15 @@ pub struct NodeConfig {
     pub tuning: Tuning,                    // 超时与上限，默认值即规格值
 }
 impl NodeConfig { pub fn new(data_dir, device_name, platform) -> Self }   // 其余取默认
+
+pub const OFFICIAL_RELAY: &str = "https://relay.ferrybeam.com";    // 官方中转
+pub const OFFICIAL_SERVER: &str = "https://api.ferrybeam.com";     // 官方服务端
 ```
+
+官方地址是核心库里的常量，所有构建都一样。"没有选过"本身就表示官方，不在首次启动或任何时候写入默认值；
+只有用户明确改过的设置才会存下来。测试和开发路径（核心库集成测试、命令行端测试与冒烟、应用的测试钩子构建）
+一律把 `official_services` 设为 false，不碰官方服务（服务端每台最多登记 500 台设备）。
+测试专用的 `TestOptions::server_url`（特性 `test-utils`）在服务端地址未设置时代替官方服务端。
 
 `Tuning` 的默认值：`relay_confirm_threshold` 20 MiB；`ticket_ttl` 10 分钟；`pairing_response_timeout` 120 秒；
 `pairing_max_failures` 5；`dial_timeout` 20 秒；`ticket_relay_wait` 5 秒（出票据时等中转的上限，见 5.3）；`pairing_relay_head_start` 5 秒（加入时先只走中转的时长，见 11.5）；`reconnect_min` 0.5 秒、`reconnect_max` 30 秒（指数退避；成员离线超过 10 分钟后上限放宽到 4 倍、超过 1 小时放宽到 10 倍，见 11.5）；
@@ -112,12 +120,13 @@ impl NodeConfig { pub fn new(data_dir, device_name, platform) -> Self }   // 其
 （登记、投递、读信箱失败后的指数退避）；`wake_interval` 120 秒（同一设备两次唤醒的最短间隔）；
 `mailbox_refused_report_after` 10 分钟（某成员持续拒收多久才发 `mailbox_forbidden` 事件）。
 
-中转的选择：策略为 `Offline` → 不配置任何中转；否则按 `relay` 设置：`Custom(url)` → 这一个地址；`IrohPublic` → iroh 公共中转；
-`Default`（没有选过，即"自动"）→ `default_relays`，为空时 iroh 公共中转。
+中转的选择：策略为 `Offline` → 不配置任何中转；否则按 `relay` 设置：`Custom(url)` → 这一个地址；`IrohPublic` → iroh 公共中转
+（iroh 自己在它的几个中转里选最近的）；`Official`（没有选过）→ `OFFICIAL_RELAY`（`official_services` 为 false 时 iroh 公共中转）。
+选了哪个就用哪个：不探测可用性，连不上也不换用别的。是否连上用 `Node::relay_connected()` 查（5.1）。
 核心库只用 iroh 的 `presets::Minimal`，**不启用** n0 的 DNS / pkarr 地址发布，设备地址只通过票据、`DeviceInfo` 操作、
 mDNS 和"上次直连地址"传播。
 
-**中转的配置约定**：同一个圈里的设备应当使用**同一组**中转（同一个 `default_relays` 或都用 iroh 公共中转）。拨号时核心库经过
+**中转的配置约定**：同一个圈里的设备应当使用**同一组**中转（都用官方中转，或都用 iroh 公共中转，或同一个自建中转）。拨号时核心库经过
 "对方最近宣告的中转 + 本机配置的全部中转"（11.5），所以只要对方的 home relay 在这组里，双方各自换了中转也能找到彼此。
 生产环境建议只配**一个**官方中转地址：此时不存在"双方选了不同中转"的问题，也没有额外的中转连接。
 - **代价（配置多个中转时）**：每次拨号都会经过每个配置的中转（开发期的 iroh 公共中转是 4 个），对每个中转各建一条连接。
@@ -152,9 +161,10 @@ pub struct Member { id, name, platform, relay_url: Option<String>, is_self: bool
 pub struct Circle { id: CircleId, members: Vec<Member>, leaving: bool }   // 只含在册成员；自己排第一，其余按名字；leaving 见 13.5
 pub struct Settings { relay_policy, auto_download_limit: Option<u64>,
                       relay: RelayChoice, server_url: Option<String> }
-pub enum RelayChoice { Default, IrohPublic, Custom(String) }   // JSON：{"mode":"default"} / {"mode":"iroh_public"} / {"mode":"custom","url":"…"}
+pub enum RelayChoice { Official, IrohPublic, Custom(String) }  // JSON：{"mode":"official"} / {"mode":"iroh_public"} / {"mode":"custom","url":"…"}
 pub struct PairingRequestInfo { request_id: u64, device: DeviceId, name: String, platform: Platform }
-pub struct ServerStatus { configured: bool,   // 设了 server_url 且使用内置客户端
+pub struct ServerStatus { url: Option<String>,  // 在用的服务端：server_url 设置，未设置时官方服务端；未配置时 None
+                          configured: bool,   // 有服务端可用（见上）且使用内置客户端
                           active: bool,       // configured 且策略不是 Offline
                           registered: bool,   // 服务端持有本机登记（就本机所知）
                           pending_deliveries: u64 }  // 待投递队列长度（每个操作 × 每个接收方算一条）
@@ -227,6 +237,10 @@ JSON 例：
 
 `fn device(&self) -> Result<DeviceInfo>`
 本机 ID、名字、平台、当前使用的中转地址（未连上中转或 `Offline` 策略时为 `None`）、当前监听的直连地址。
+
+`fn relay_connected(&self) -> bool`
+此刻是否连着设置所选的中转。`Offline` 策略下、网络重启期间、中转连不上时都是 `false`。开销很小，供界面轮询：
+应用每 5 秒查一次，连续 30 秒连不上（且策略不是 `Offline`）就在主界面提示（见 `docs/app.md`）。
 
 `fn rename(&self, name: &str) -> Result<()>`
 改本机名字（写一条 `DeviceInfo` 操作，随同步传播，其他设备收到后发 `CircleChanged`）。
@@ -386,10 +400,11 @@ pub enum UploadState { Sending, Done, Aborted }     // JSON：sending / done / a
 |---|---|---|
 | `relay_policy` | `Default` | 见 11.4。立即作用于等待中和进行中的下载。 |
 | `auto_download_limit` | 桌面 / 命令行 `None`（不限），手机 20 MiB | `Some(0)` = 全部手动。不论取值，`Tuning::max_file_size` 和可用空间检查（11.7）始终生效 |
-| `relay` | `Default` | `Default` = 没有选过（"自动"）：`default_relays`，为空时 iroh 公共中转；`IrohPublic` = 明确选了 iroh 公共中转；`Custom(url)` = 自建中转 |
-| `server_url` | 取自配置 | `ferrybeam-server` 地址（只写 `scheme://host[:port]`，不带路径）。`None` = 不使用服务端。改动后后台自动重新登记 |
+| `relay` | `Official` | `Official` = 没有选过，即官方中转；`IrohPublic` = iroh 公共中转；`Custom(url)` = 自建中转。选了哪个就用哪个，没有回落 |
+| `server_url` | `None` | `ferrybeam-server` 地址（只写 `scheme://host[:port]`，不带路径）。`None` = 没有设置，即官方服务端（`official_services` 为 false 时不用服务端）。改动后后台自动重新登记 |
 
-数据库设置项 `relay` 存 `default` / `iroh_public` / 地址本身。
+数据库设置项 `relay`：`Official` 不存（删除该项），`IrohPublic` 存 `iroh_public`，自建中转存地址本身。
+`server_url`：未设置时不存，否则存地址。也就是说，从没改过这两项的设备，数据库里没有它们。
 
 改 `relay`，或在 `Offline` 与其他策略之间切换，会**重启网络端点**：所有连接断开后自动重连（会看到 `PeerState` 先 `offline`），
 进行中的下载自动续传。从 `Offline` 切出且配置了服务端时，重启前先登记（最多等 `server_register_timeout`）。
@@ -1069,6 +1084,16 @@ async fn main() -> ferrybeam_core::Result<()> {
 | §6 地址发现 | 不使用 n0 的 DNS / pkarr 发布（只用 `presets::Minimal`） | 规格要求"不依赖第三方地址查询服务" |
 
 ## 15. 状态
+
+**中转固定选择、官方地址进核心库（2026-11-17）——公开接口有变化；数据库设置项取值变化；线上格式不变**
+
+- `RelayChoice::Default` 改为 `Official`，表示官方中转，且就是"没有选过"：不写入数据库（设置项 `relay` 不存在）。
+  不再有"自动"，也不再探测或回落：选了哪个就用哪个。
+- 官方地址成为核心库常量 `OFFICIAL_RELAY` / `OFFICIAL_SERVER`。删除 `NodeConfig::server_url` 和 `NodeConfig::default_relays`，
+  新增 `NodeConfig::official_services`（默认 true；测试与开发设 false）。`TestOptions` 新增 `server_url`。
+- `Settings.server_url` 为 `None` 表示官方服务端（以前表示不用服务端），未设置时不存。
+- 新增 `Node::relay_connected()`；`ServerStatus` 新增 `url`。
+- 没有兼容旧取值：数据库里旧的 `relay = default` 会被当作自建中转地址"default"而无法使用，删数据目录即可。
 
 **发布前不做向后兼容（2026-11-17）——数据库布局重置为 1；公开接口有变化；线上格式不变**
 

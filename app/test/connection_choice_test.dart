@@ -1,11 +1,8 @@
 import 'package:ferrybeam/backend/connection_choice.dart';
 import 'package:ferrybeam/backend/models.dart';
-import 'package:ferrybeam/backend/relay_choice.dart';
 import 'package:ferrybeam/backend/relay_limits.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-const _official = 'https://relay.ferrybeam.app';
-const _server = 'https://api.ferrybeam.app';
 const _custom = 'https://my.relay.example';
 
 const _base = NodeSettings(
@@ -14,66 +11,44 @@ const _base = NodeSettings(
 );
 
 void main() {
-  for (final official in ['', _official]) {
-    test('every combination survives a round trip '
-        '(official relay ${official.isEmpty ? 'not ' : ''}built in)', () {
-      for (final server in ServerMode.values) {
-        if (server == ServerMode.official && official.isEmpty) continue;
-        for (final rule in SlowLineRule.values) {
-          final saved = applyConnection(
-            _base,
-            server: server,
-            rule: rule,
-            customUrl: _custom,
-            official: official,
-            officialServer: _server,
-          );
-          final back = connectionOf(saved, prefsFor(rule), official: official);
-          expect(back.server, server, reason: '$server/$rule');
-          expect(back.rule, rule, reason: '$server/$rule');
-        }
+  test('every combination survives a round trip', () {
+    for (final server in ServerMode.values) {
+      for (final rule in SlowLineRule.values) {
+        final saved = applyConnection(
+          _base,
+          server: server,
+          rule: rule,
+          customUrl: _custom,
+        );
+        final back = connectionOf(saved, prefsFor(rule));
+        expect(back.server, server, reason: '$server/$rule');
+        expect(back.rule, rule, reason: '$server/$rule');
       }
-    });
-  }
+    }
+  });
 
   test('the mapping onto policy and address', () {
-    NodeSettings apply(
-      ServerMode server,
-      SlowLineRule rule, {
-      String official = _official,
-    }) => applyConnection(
-      _base.copyWith(relayUrl: 'https://before.example'),
+    NodeSettings apply(ServerMode server, SlowLineRule rule) => applyConnection(
+      _base.copyWith(
+        relayUrl: 'https://before.example',
+        serverUrl: 'https://my.server.example',
+      ),
       server: server,
       rule: rule,
       customUrl: _custom,
-      official: official,
-      officialServer: _server,
     );
 
     final lan = apply(ServerMode.lanOnly, SlowLineRule.directOnly);
     expect(lan.relayPolicy, RelayPolicy.offline);
     expect(lan.relayUrl, 'https://before.example', reason: 'address kept');
 
-    // Automatic: nothing chosen, the same with or without an official relay
-    // in the build; the server address is left alone.
-    for (final official in ['', _official]) {
-      final auto = applyConnection(
-        _base.copyWith(relayUrl: 'https://before.example', serverUrl: _server),
-        server: ServerMode.auto,
-        rule: SlowLineRule.auto,
-        official: official,
-        officialServer: _server,
-      );
-      expect(auto.relayPolicy, RelayPolicy.standard);
-      expect(auto.relayMode, RelayMode.automatic);
-      expect(auto.relayUrl, isNull);
-      expect(auto.serverUrl, _server);
-    }
-
+    // The official relay is "nothing chosen"; the server address is a
+    // separate setting and stays as it was.
     final official = apply(ServerMode.official, SlowLineRule.auto);
-    expect(official.relayMode, RelayMode.custom);
-    expect(official.relayUrl, _official);
-    expect(official.serverUrl, _server);
+    expect(official.relayPolicy, RelayPolicy.standard);
+    expect(official.relayMode, RelayMode.official);
+    expect(official.relayUrl, isNull);
+    expect(official.serverUrl, 'https://my.server.example');
 
     final iroh = apply(ServerMode.irohPublic, SlowLineRule.auto);
     expect(iroh.relayMode, RelayMode.irohPublic);
@@ -93,24 +68,30 @@ void main() {
     ConnectionView read(
       RelayPolicy policy,
       String? url, {
-      RelayMode mode = RelayMode.automatic,
+      RelayMode mode = RelayMode.official,
       ConnectionPrefs prefs = const ConnectionPrefs(),
-      String official = '',
     }) => connectionOf(
       url == null
           ? _base.copyWith(relayPolicy: policy, relayMode: mode)
           : _base.copyWith(relayPolicy: policy, relayUrl: url),
       prefs,
-      official: official,
     );
 
-    expect(read(RelayPolicy.standard, null).isDefault, isTrue);
+    // Nothing stored is the official relay, and that is the default.
+    final unset = read(RelayPolicy.standard, null);
+    expect(unset.server, ServerMode.official);
+    expect(unset.relay, RelayMode.official);
+    expect(unset.isDefault, isTrue);
     expect(read(RelayPolicy.directOnly, null).rule, SlowLineRule.directOnly);
-    expect(read(RelayPolicy.directOnly, null).server, ServerMode.auto);
+    expect(read(RelayPolicy.directOnly, null).server, ServerMode.official);
+    expect(read(RelayPolicy.directOnly, null).isDefault, isFalse);
     expect(read(RelayPolicy.standard, _custom).server, ServerMode.custom);
+    final iroh = read(RelayPolicy.standard, null, mode: RelayMode.irohPublic);
+    expect(iroh.server, ServerMode.irohPublic);
+    expect(iroh.isDefault, isFalse);
     final offline = read(RelayPolicy.offline, _custom);
     expect(offline.server, ServerMode.lanOnly);
-    expect(offline.relay, RelayChoice.custom, reason: 'address kept');
+    expect(offline.relay, RelayMode.custom, reason: 'address kept');
     expect(offline.rule, SlowLineRule.auto);
     expect(
       read(
@@ -119,26 +100,6 @@ void main() {
         prefs: const ConnectionPrefs(rule: SlowLineRule.askLarge),
       ).rule,
       SlowLineRule.askLarge,
-    );
-    // Unset is "automatic" whether or not the build names a relay.
-    final auto = read(RelayPolicy.standard, null, official: _official);
-    expect(auto.server, ServerMode.auto);
-    expect(auto.relay, RelayChoice.irohPublic);
-    expect(read(RelayPolicy.standard, null).server, ServerMode.auto);
-    // An explicit iroh choice is told apart from "automatic".
-    for (final official in ['', _official]) {
-      final iroh = read(
-        RelayPolicy.standard,
-        null,
-        mode: RelayMode.irohPublic,
-        official: official,
-      );
-      expect(iroh.server, ServerMode.irohPublic);
-      expect(iroh.relay, RelayChoice.irohPublic);
-    }
-    expect(
-      read(RelayPolicy.standard, _official, official: _official).server,
-      ServerMode.official,
     );
   });
 
@@ -151,7 +112,6 @@ void main() {
 
   test('the build limit applies to shared relays only', () {
     const limit = BuildRelayFileLimit();
-    expect(limit.maxBytes(ServerMode.auto), 100 << 20);
     expect(limit.maxBytes(ServerMode.official), 100 << 20);
     expect(limit.maxBytes(ServerMode.irohPublic), 100 << 20);
     expect(limit.maxBytes(ServerMode.custom), isNull);

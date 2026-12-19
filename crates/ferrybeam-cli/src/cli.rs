@@ -201,11 +201,11 @@ pub enum Command {
         /// 自动下载上限：字节数，可带 K/M/G 后缀；none = 不限；0 = 全部手动
         #[arg(long, value_parser = check_limit, value_name = "SIZE")]
         auto_download_limit: Option<String>,
-        /// 中转：default（自动）/ iroh-public（iroh 公共中转）/ 自建中转地址 https://…
-        #[arg(long, value_name = "default|iroh-public|URL")]
+        /// 中转：official（官方中转，默认）/ iroh-public（iroh 公共中转）/ 自建中转地址 https://…
+        #[arg(long, value_name = "official|iroh-public|URL")]
         relay: Option<String>,
-        /// 服务端地址（scheme://host[:port]）；none = 不使用服务端
-        #[arg(long, value_name = "URL")]
+        /// 服务端地址（scheme://host[:port]）；official = 官方服务端（默认）
+        #[arg(long, value_name = "official|URL")]
         server_url: Option<String>,
     },
     /// 常驻模式：保持在线并实时打印事件

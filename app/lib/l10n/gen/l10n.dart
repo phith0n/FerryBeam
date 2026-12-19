@@ -361,12 +361,6 @@ abstract class L10n {
   /// **'FerryBeam relay'**
   String get relayOfficial;
 
-  /// No description provided for @relayOfficialUnavailable.
-  ///
-  /// In en, this message translates to:
-  /// **'Not available yet'**
-  String get relayOfficialUnavailable;
-
   /// No description provided for @relayIroh.
   ///
   /// In en, this message translates to:
@@ -570,18 +564,6 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'When two devices are not on the same network, they find each other and exchange data through this server (a relay). It only passes on encrypted data and cannot read it.'**
   String get advancedServerIntro;
-
-  /// No description provided for @serverAuto.
-  ///
-  /// In en, this message translates to:
-  /// **'Automatic'**
-  String get serverAuto;
-
-  /// No description provided for @serverAutoBody.
-  ///
-  /// In en, this message translates to:
-  /// **'Uses the FerryBeam relay when it is available, otherwise the iroh public relays.'**
-  String get serverAutoBody;
 
   /// No description provided for @relayOfficialBody.
   ///
@@ -1920,6 +1902,18 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'Clear up space'**
   String get storageReminderAction;
+
+  /// No description provided for @relayDownNotice.
+  ///
+  /// In en, this message translates to:
+  /// **'Can\'t reach the server. For now you can only share with devices on the same Wi-Fi.'**
+  String get relayDownNotice;
+
+  /// No description provided for @relayDownAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Check settings'**
+  String get relayDownAction;
 
   /// No description provided for @showInFolder.
   ///

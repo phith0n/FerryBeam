@@ -89,6 +89,10 @@ Future<void> main(List<String> args) async {
     await RustLib.init(externalLibrary: _bridgeLibrary());
     final env = await _nodeEnvironment(platform, options);
     backend = RustBackend(
+      // Builds with test hooks never touch FerryBeam's official relay or
+      // server: left at its default, the relay is iroh's public one and no
+      // server is used (the settings page still shows the default).
+      officialServices: !kTestHooks,
       keyEncryptionKey: env.keyEncryptionKey,
       // The core's mDNS opens its own multicast socket on UDP 5353, which an
       // iOS app may only do with Apple's multicast entitlement (not granted

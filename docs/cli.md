@@ -56,6 +56,10 @@ cargo build --release -p ferrybeam-cli      # → target/release/ferrybeam(.exe)
 | `--json` | 机器可读输出，见第 4 节。 |
 | `--sync-timeout <SECS>` | 临时模式下等待操作送达在线设备的最长时间，默认 10。 |
 
+环境变量 `FERRYBEAM_NO_OFFICIAL_SERVICES`（设为空和 `0` 以外的值）：不碰 FerryBeam 的官方中转和官方服务端——中转设置为
+`official`（没有选过）时改用 iroh 公共中转，服务端地址没有设置时不用服务端；明确设过的值照常生效。测试与开发用：
+冒烟脚本、命令行端测试和端到端脚本都设了它（官方服务端每台最多登记 500 台设备）。每次启动节点（包括 `run`）都要带着它。
+
 日志：设置 `RUST_LOG`（例如 `RUST_LOG=ferrybeam_core=debug`）后输出到 stderr；`run` 默认输出核心库的警告。
 过滤里总会追加 `ferrybeam_core::QUIET_LOG_DIRECTIVES`（压掉无网络时 mDNS 的告警刷屏），除非 `RUST_LOG` 自己写了 `swarm_discovery` 的级别。
 
@@ -89,7 +93,7 @@ cargo build --release -p ferrybeam-cli      # → target/release/ferrybeam(.exe)
 | `confirm-relay <ID> [--deny]` | 同意走中转；`--deny` 改为等直连。 |
 | `delete <ID>` | 对全圈删除条目。 |
 | `settings` | 查看设置。 |
-| `set [--relay-policy P] [--auto-download-limit SIZE] [--relay R] [--server-url URL]` | 修改设置。`P`：`default` / `direct-only` / `offline`。`SIZE`：字节数，可带 `K`/`M`/`G`（1024 进制），`none` = 不限，`0` = 全部手动。`R`：`default`（没有选过，即 iroh 公共中转）/ `iroh-public`（明确选 iroh 公共中转）/ 自建中转地址 `https://…`。`--server-url`：服务端地址 `scheme://host[:port]`，`none` = 不使用服务端。 |
+| `set [--relay-policy P] [--auto-download-limit SIZE] [--relay R] [--server-url URL]` | 修改设置。`P`：`default` / `direct-only` / `offline`。`SIZE`：字节数，可带 `K`/`M`/`G`（1024 进制），`none` = 不限，`0` = 全部手动。`R`：`official`（官方中转，即没有选过；不存）/ `iroh-public`（iroh 公共中转）/ 自建中转地址 `https://…`。选了哪个就用哪个，没有回落。`--server-url`：服务端地址 `scheme://host[:port]`，`official` 或空 = 官方服务端（即没有设置；不存）。`info` 的 `server.url` 显示实际在用的服务端。 |
 | `run` | 常驻模式。 |
 | `stop` | 让常驻进程优雅退出。 |
 

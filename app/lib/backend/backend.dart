@@ -28,6 +28,10 @@ abstract interface class FerryBeamBackend {
   /// `node.device()`: this device.
   Future<DeviceInfo> device();
 
+  /// `node.relay_connected()`: connected to the relay the settings select
+  /// right now (always false under "local network only").
+  Future<bool> relayConnected();
+
   /// `node.circle()`: members and each member's connection state.
   Future<Circle> circle();
 

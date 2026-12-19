@@ -75,6 +75,12 @@ import time
 import zipfile
 from pathlib import Path
 
+# Never touch FerryBeam's official relay or server. The app is the test-hooks
+# build, which never does; the CLI instances inherit this variable (an unset
+# relay setting then means iroh's public relays, an unset server none).
+# e2e_ios.py imports this module, so it applies there too.
+os.environ["FERRYBEAM_NO_OFFICIAL_SERVICES"] = "1"
+
 # The only package this script (and e2e_ios.py, which imports it) touches.
 PKG = "app.ferrybeam.dev"
 if PKG != "app.ferrybeam.dev":

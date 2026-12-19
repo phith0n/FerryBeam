@@ -41,6 +41,7 @@ class _TimelinePageState extends State<TimelinePage> {
       children: [
         DeviceStrip(onAddDevice: widget.onAddDevice),
         _CircleBanner(onAddDevice: widget.onAddDevice),
+        const _RelayDownBanner(),
         const _StorageBanner(),
         Expanded(child: _TimelineList(onAddDevice: widget.onAddDevice)),
         const _PreparingBar(),
@@ -848,6 +849,53 @@ class _CircleBanner extends StatelessWidget {
             Wrap(alignment: WrapAlignment.end, children: actions)
           else
             const SizedBox(height: 6),
+        ],
+      ),
+    );
+  }
+}
+
+/// Shown while the relay the settings select has been out of reach for a
+/// while ([AppController.relayDown]): only devices on the same network can
+/// be reached. Goes away by itself once the relay is back.
+class _RelayDownBanner extends StatelessWidget {
+  const _RelayDownBanner();
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L10n.of(context);
+    final c = context.fb;
+    final app = AppScope.of(context);
+    if (!app.relayDown) return const SizedBox.shrink();
+    return Container(
+      key: const ValueKey('relay-down-banner'),
+      margin: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+      padding: const EdgeInsets.fromLTRB(14, 10, 8, 4),
+      decoration: BoxDecoration(
+        color: c.paper,
+        borderRadius: BorderRadius.circular(FbShape.control),
+        border: Border.all(color: c.inkFaint),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.cloud_off_outlined, size: 18, color: c.inkSoft),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(l.relayDownNotice, style: context.text.bodyMedium),
+              ),
+            ],
+          ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              onPressed: () => AppShell.openSettings(context),
+              child: Text(l.relayDownAction),
+            ),
+          ),
         ],
       ),
     );

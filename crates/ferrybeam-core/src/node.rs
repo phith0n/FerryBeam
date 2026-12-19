@@ -208,6 +208,21 @@ impl Inner {
             .clone()
     }
 
+    /// The server in use: the `server_url` setting, or when it is unset the
+    /// official server (none with `official_services` off).
+    pub fn server_url(&self) -> Option<String> {
+        if let Some(url) = self.settings().server_url {
+            return Some(url);
+        }
+        #[cfg(feature = "test-utils")]
+        if let Some(url) = &self.cfg.test.server_url {
+            return Some(url.clone());
+        }
+        self.cfg
+            .official_services
+            .then(|| crate::config::OFFICIAL_SERVER.to_string())
+    }
+
     pub fn net(&self) -> Option<Arc<Net>> {
         self.net.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
@@ -505,15 +520,8 @@ fn load_settings(store: &Store, cfg: &NodeConfig) -> Result<Settings> {
         None if cfg.platform.is_mobile() => Some(20 * 1024 * 1024),
         None => None,
     };
-    let relay = store
-        .setting("relay")?
-        .map(|v| RelayChoice::from_stored(&v))
-        .unwrap_or_default();
-    let server_url = match store.setting("server_url")? {
-        Some(v) if v.is_empty() => None,
-        Some(v) => Some(v),
-        None => cfg.server_url.clone(),
-    };
+    let relay = RelayChoice::from_stored(store.setting("relay")?.as_deref());
+    let server_url = store.setting("server_url")?.filter(|v| !v.is_empty());
     Ok(Settings {
         relay_policy,
         auto_download_limit,
@@ -529,8 +537,9 @@ fn save_settings(store: &Store, s: &Settings) -> Result<()> {
         .map(|l| l.to_string())
         .unwrap_or_else(|| "none".to_string());
     store.set_setting("auto_download_limit", Some(&limit))?;
-    store.set_setting("relay", Some(s.relay.as_stored()))?;
-    store.set_setting("server_url", Some(s.server_url.as_deref().unwrap_or("")))?;
+    // "Nothing chosen" (official relay / server) is not stored.
+    store.set_setting("relay", s.relay.as_stored())?;
+    store.set_setting("server_url", s.server_url.as_deref())?;
     Ok(())
 }
 
@@ -807,6 +816,15 @@ impl Node {
     /// True when `data_dir` already contains a device identity.
     pub fn is_initialized(data_dir: &Path) -> bool {
         keystore::identity_exists(data_dir)
+    }
+
+    /// Whether this device is connected to its relay right now (the one the
+    /// relay setting selects). `false` under the `Offline` policy, while the
+    /// network is restarting, and while the relay cannot be reached. Cheap;
+    /// meant to be polled by a user interface that tells the user when the
+    /// relay has been out of reach for a while.
+    pub fn relay_connected(&self) -> bool {
+        self.inner.net().is_some_and(|net| net.relay_connected())
     }
 
     /// Information about this device.
