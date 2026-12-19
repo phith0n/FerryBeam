@@ -466,6 +466,71 @@ python3 app/tool/e2e_mac_android.py --stages files,resume_p2m                   
 3. Flutter SDK（Homebrew cask）带 `com.apple.quarantine` 时 `dart compile kernel` 被系统拒绝（"library load disallowed by system policy"），
    cargokit 无法构建 Rust 库；用户同意后已去掉该标记。`build_test_hooks.sh` 会先检查并给出提示。
 
+### iOS 端到端脚本：`tool/e2e_ios.py`
+
+两台真机 / 实例之间的端到端，至少一方是 iPhone。只用 Python 标准库；工具函数（票据解析、确定性文件、打码、Android 的 `Phone`）
+从 `e2e_mac_android.py` 导入，那个脚本没有改，Mac ↔ Android 仍用它。
+
+```bash
+app/tool/build_test_hooks_ios.sh                          # → build/hooks/ios/Runner.app（dev 风味，带钩子）、build/hooks/ios-default/Runner.app（正式）
+python3 app/tool/e2e_ios.py --combo mac-ios               # Mac dev 包 ↔ iPhone dev 包（默认）
+python3 app/tool/e2e_ios.py --combo ios-android           # iPhone ↔ Pixel（还没实跑）
+python3 app/tool/e2e_ios.py --combo mac-ios --stages files,resume_ba --skip-install
+python3 app/tool/e2e_ios.py --combo mac-mac               # 本机两个 Mac 实例，只用来检查脚本的阶段逻辑
+```
+
+- `--combo A-B`：A 先出票据。各方向都用 `--send-generated` 发确定性文件，接收方的文件取回后与本地重新生成的比 SHA-256。
+- 阶段：`pair_ab`（A 出票据 + `--auto-accept`，B 加入，双向文字）、`files`（双向 2 MiB）、`resume_ab` / `resume_ba`（4 MiB，
+  接收方收到 25% 时强杀、重启后续传完成，并检查 `.fbpart` 是保留还是重来）、`pair_ba`（B 用新实例出票据，新的 A 实例加入）、
+  `security`（手机一方的正式包：钩子字符串、忽略启动参数；放在最后，跑完手机上留着正式包）。
+- iPhone 一方用 `xcrun devicectl`：`device install app`、`device process launch <bundle> -- <参数>`、`device process terminate`、
+  `device copy from`（测试日志、票据、收到的文件）、`device info files`（`.fbpart` 大小）、`device info lockState`。
+  每个实例用容器里独立的数据目录 `Library/e2e-<时间>-<角色>-<实例>`（不在"文件"App 里可见；iOS 没有 `pm clear`，
+  卸载又可能连带去掉对开发者的信任，所以不靠清数据）；路径都写成容器内相对路径，由 dev 包按 `NSHomeDirectory()` 解析。
+- 结果：`<work>/summary.txt`（每段 `RESULT <阶段>: PASS|FAIL (用时; path …)`）、`summary.json`；
+  筛过并打码公网地址的日志在 `<work>/evidence/`（含 iPhone 的测试日志和核心库日志）。
+- 默认 2 MiB / 续传 4 MiB；传输步骤上限 420 秒（中转下实测 60–160 秒），加入和文字 120 秒。
+
+**踩过的坑（iPhone 16，iOS 27.2.1，devicectl 506.7）**
+
+1. **不要用 `process launch --console`**：dev 包（release 构建）启动约 1 秒后被 SIGKILL（"App terminated due to signal 9"，2/2 复现），
+   不带 `--console` 一直正常运行；而且 `FB_TEST` / `debugPrint` 的输出不进 `--console` 的 stdout（在设备 syslog）。脚本只读 `--test-log` 文件。
+2. **不要用 `--terminate-existing`**：它在结束上一轮留下的实例时卡住过（iOS 工程师发现；不带这个参数重试立即成功）；
+   同一时间段里，测试脚本对该应用数据容器的 `info files` / `copy from` 从某一刻起全部超时（16:56:41 起连续 14 次，每次 60 秒），
+   而应用本身照常收发、`lockState` 秒回。脚本现在：启动前按进程列表结束这个应用的所有实例（自己的按 PID，别人的也结束并在日志里写明），
+   先 SIGTERM、10 秒不退再 SIGKILL，确认进程列表里没有了再不带 `--terminate-existing` 启动；收尾时一定结束自己启动的实例。
+   iOS 上一个应用同时只能有一个进程：对一个还在运行的应用再 `launch` 只会把它调到前台，**新参数不生效**，所以必须先确认旧实例已结束。
+3. **每个 devicectl 调用都要有超时**，并且卡住就早失败：脚本里单个调用 15–90 秒（安装 240 秒），**连续 3 次超时整轮中止**（`DeviceUnresponsive`），
+   调用之间至少隔 0.5 秒。iOS 工程师还遇到过正式包首次启动时 `launch` 超过 5 分钟不返回。
+4. **锁屏**：`device info lockState` 的 `passcodeRequired=true` 就是锁着；锁屏时安装 / 启动失败，脚本以 "iPhone is locked" 停下，不重试。
+   dev 风味在前台时关掉了自动锁屏（`isIdleTimerDisabled`，正式包不关）。
+   **锁屏或应用不在前台时，devicectl 对应用数据容器的调用（`info files`、`copy from`）会一直不返回（推断，未复现）**：
+   第二轮 16:56:41 起这类调用全部超时，同一时间应用靠后台执行时间仍在收文件（Mac 16:58:21 发完），其他人没有操作手机；
+   iOS 工程师 17:13 看到应用像被挂在后台、手机疑似停在锁屏界面，17:15 之后同一容器的调用又都正常。
+   **`lockState` 不能用来排除这种情况**：手机停在锁屏界面时它仍可能报 `passcodeRequired=false`。所以跑脚本时要保证
+   FerryBeam Dev 一直在前台、手机不被人按锁屏；脚本遇到连续超时会中止（第 3 条），这时先看手机屏幕。
+5. **devicectl 参数位置**：`-d`、`-j` 等选项要放在 `process launch <bundle>` 前面，`--` 之后的所有词都会传给应用。
+6. **`copy to` 新建的目录应用写不进去**（Permission denied，iOS 工程师实测）：要推文件就放进应用自己建过的目录；本脚本不推文件，只用 `--send-generated`。
+7. 同一部手机同一时间只能由一个人跑：两个人的 `launch` 会互相结束对方的实例。用之前先说一声。
+
+**实测（2026-11-16，`--combo mac-ios`；Mac 在公司内网 10.22.x，iPhone 在访客 Wi-Fi 192.168.243.x，另有蜂窝接口）**：
+iroh 在 iPhone 上报 "IPv4 address detected by QAD varies by destination"（出口地址随目的地变，打洞基本不可能），全程走 iroh 公共中转。
+第一轮（16:47，b65e707 的 dev / 正式包；Mac 端是 `build/hooks/macos/FerryBeam.app`）6 个阶段全部 PASS，哈希全部一致：
+
+| 阶段 | 结果 | 用时 | 路径与速度 |
+|---|---|---|---|
+| `pair_ab` | PASS | 11 秒 | Mac 出票据（带中转地址）、iPhone 加入 1.7 秒；双向文字（含中文）；两端都是 relay |
+| `files` 2 MiB | PASS | 89 秒 | Mac→iPhone relay 26 KiB/s，iPhone→Mac relay 40 KiB/s |
+| `resume_ab` 4 MiB | PASS | 121 秒 | 强杀 iPhone 时已收 1.25 MiB，`.fbpart` 保留（续传），重启后 69 秒完成；relay |
+| `resume_ba` 4 MiB | PASS | 108 秒 | 强杀 Mac 时已收 1.25 MiB，`.fbpart` 保留，重启后 68 秒完成；relay |
+| `pair_ba` | PASS | 14 秒 | iPhone 出票据（6 个直连地址，其中 2 个公网）、新的 Mac 实例加入 1.8 秒；relay |
+| `security` | PASS | 20 秒 | 正式包 `App.framework/App` 钩子字符串 0/7（dev 包 7/7）；正式包带 `--data-dir --auto-accept --ticket-out --test-log --send-generated` 启动 15 秒后仍在运行，容器 `Documents` / `tmp` / `Library` 里没有这些参数产生的任何文件 |
+
+第二轮（16:54，7b8529c 的 dev 包）`pair_ab`、`files` PASS 后在 `resume_ab` 卡住（上面第 2 条），已强停；**第二轮已作废，由主管最终轮替代**
+（全部改动完成后主管用本脚本跑一次）。第 2、3 条的处理（按 PID 结束旧实例、不用 `--terminate-existing`、连续超时早失败）
+只在假设备和 `--combo mac-mac` 上验证过，最终轮是它们第一次上真机。
+`--combo ios-android`（iPhone ↔ Pixel）还没实跑。
+
 ### 路径观察（Windows 双实例，核心库路径防护之后）
 
 两个实例（同一台电脑，`iroh=debug,ferrybeam_core=debug`）配对后空闲 330 秒，再每 60 秒发一个 40 MiB 文件、共 3 次：
@@ -860,3 +925,114 @@ open -n build/hooks/macos/FerryBeam.app --args --data-dir=$W/A ...
 | 带钩子但不是 `dev` 风味 | 退出码 78，没有建任何目录或文件 |
 | 钩子字符串 | 正式包 0 / 7，`dev` 包 7 / 7 |
 
+
+## 10. iOS 版（2026-11-16，分支 `ios`）
+
+结论：能构建、能装到 iPhone 上运行；与 Mac 的配对、双向文字、双向文件已在真机实测通过（哈希一致），但这次全程走中转，
+同一 Wi-Fi 下能否直连取决于"本地网络"权限（见 10.4）。与 Android / Windows / 命令行端的互通由测试工程师的脚本验收。
+计划、取舍和没做的事见 `docs/ios.md`，工具链踩坑见 `docs/app-toolchain.md` 第 9 节。
+
+### 10.1 文件
+
+```
+ios/
+  Podfile                       iOS 15；-dev 配置映射；post_install 给 ferrybeam_bridge 补系统库链接参数（比 macOS 多 Network）
+  Runner.xcodeproj              自动签名（团队 365SB2575S，用现有的通配描述文件）；方案 Runner / dev；配置 Debug、Release、Profile 及各自的 -dev
+  Flutter/Debug-dev.xcconfig、Release-dev.xcconfig   dev 风味的基础配置（引用 CocoaPods 生成的 -dev 配置）
+  Runner/
+    AppDelegate.swift           启动网络监听；回到前台时让核心库重查连接；注册 PhoneIntegration；dev 风味在前台时不自动锁屏
+    PhoneIntegration.swift      app.ferrybeam/ios 通道：nodeEnvironment（目录、设备名、KEK）、pickFiles、notify、
+                                setTransfersActive；launchArgs 只在 dev 风味编进去。BackgroundTime：进入后台时的 beginBackgroundTask
+    KeyVault.swift              数据保护钥匙串里的 KEK（为什么与 macOS 不共用代码写在文件开头）
+    NetworkWatcher.swift        NWPathMonitor → 桥接库的 ferrybeam_network_changed（与 macOS 同一份代码，多一个 poke）
+    FilePicker.swift            "照片 / 文件"菜单，PHPicker 与文档选择器，选中的文件移进 Library/Caches/outbox
+    Info.plist                  显示名 $(FB_DISPLAY_NAME)、FBKeychainAccessGroup、本地网络与相机用途说明、Bonjour 服务类型、
+                                UIFileSharingEnabled + LSSupportsOpeningDocumentsInPlace
+    en.lproj / zh-Hans.lproj    InfoPlist.strings（权限说明）、Localizable.strings（"照片 / 文件 / 取消"）
+lib/main.dart                   iOS 的平台枚举、桥接库路径、节点环境；iOS 上 enableMdns = false；带钩子必须是 dev 风味
+lib/platform/                   isIOS；app.ferrybeam/ios 通道；iosTestPaths（测试路径解析到数据容器）
+lib/ui/shell.dart               传输状态也同步给 iOS（决定后台收尾时长）；启动失败页在 iOS 上用"这台 iPhone"的文案
+lib/ui/settings/settings_page.dart  iOS 上"文件保存位置"显示为"“文件” › 我的 iPhone › FerryBeam"（新增 arb 键 settingsDownloadDirIos）
+ios/Runner/Assets.xcassets/LaunchBackground.colorset  启动画面和 Flutter 视图的底色，浅色 / 深色两套，深色模式不闪白
+lib/l10n/app_*.arb              新增 startFailedKeychainPhone、startFailedIdentityKeyPhone、resetAsNewDevicePhone、resetAsNewDeviceBodyPhone
+rust/Cargo.toml、Cargo.lock     显式锁定 libc = "=0.2.189"（mio 随之停在 1.2.4），见 docs/ios.md"依赖问题"
+tool/build_test_hooks_ios.sh    构建正式包和带钩子的 dev 包，检查钩子字符串、签名、打印 entitlements；
+                                正式包 Runner 的 `nm -u` 里出现 NSHomeDirectory（读测试参数的代码）就失败
+tool/make_icons_ios.swift       iOS 应用图标（与其他平台同一图形，满版、无透明通道）
+test/ios_test_paths_test.dart   iosTestPaths 的单元测试
+test/app_test.dart              pumpApp 加 ios 参数；新增"iOS 设置页显示'文件'里的位置"组件测试
+lib/state/outbox.dart           outbox 副本的清理（删除条目、重新开始、启动时清无主副本）；控制器 AppController(outboxDir:) 调用
+test/outbox_test.dart、test/app_controller_test.dart   Outbox 单元测试、控制器层面的清理测试
+```
+
+### 10.2 数据位置与行为
+
+| 项 | iOS 上 |
+|---|---|
+| 数据目录 | `Library/Application Support/FerryBeam`（0700，不进备份），"文件"App 看不到 |
+| 下载目录 | `Documents`，"文件"App 里是"我的 iPhone › FerryBeam"（dev 风味是"FerryBeam Dev"），设置页也这样显示；下载中的 `.fbpart` 也在这里 |
+| 发出的文件 | 从照片或"文件"选中后移进 `Library/Caches/outbox/<n>/<原文件名>`；删除条目、重新开始、启动时清理（见 docs/ios.md） |
+| 身份私钥 | `identity.key` 68 字节 `FBK1FBS1…`，KEK 在钥匙串（服务名 `<Bundle ID>.identity-kek`，账户 `v1`，访问组 `365SB2575S.<Bundle ID>`） |
+| 设备名 | `UIDevice.current.name`，iOS 16 起即"iPhone" |
+| 局域网发现 | 关闭（`enable_mdns = false`），原因见 `docs/ios.md` |
+| 后台 | 进入后台时申请约 30 秒；有传输时持有到传完或用完，没有传输时 5 秒后交还；被挂起后回到前台自动续传 |
+| 通知 | 本地通知，只在不在前台时发，第一次要发时请求权限；系统设了隐藏预览时锁屏只显示"收到新内容" |
+| 扫码 | `mobile_scanner`，相机权限说明已写 |
+| 粘贴 | 只读文字（`readClipboard` 在 iOS 上不读文件） |
+
+### 10.3 构建、安装、带参数启动
+
+```bash
+source scripts/env-macos.sh; cd app
+flutter build ios --release                    # build/ios/iphoneos/Runner.app（app.ferrybeam）
+tool/build_test_hooks_ios.sh                   # build/hooks/ios/Runner.app（带钩子，dev 风味）+ build/hooks/ios-default/Runner.app（不带）
+swift tool/make_icons_ios.swift                # 重新生成应用图标
+
+DEV=82137520-76EA-57A2-8CB9-97911852ABB6       # devicectl 的设备标识
+xcrun devicectl device install app --device $DEV build/hooks/ios/Runner.app
+xcrun devicectl device process launch --device $DEV --terminate-existing app.ferrybeam.dev -- \
+  --data-dir=Library/fbtest/A --device-name=iPhone-A --auto-accept --auto-download \
+  --ticket-out=Documents/fbtest/ticket.txt --test-log=Documents/fbtest/A.log \
+  "--send-text=hello from iPhone" --send-file=Documents/fbtest/from-iphone.bin --shot-dir=Documents/fbtest/shots
+```
+
+- Flutter 在 iOS 上不把进程参数交给 `main(args)`；dev 风味的 Swift 读 `ProcessInfo` 经通道交给 Dart，正式包里没有这段代码。
+- **相对路径一律相对于应用的数据容器**（`NSHomeDirectory()`；`$HOME` 在 iOS 应用里为空，工作目录是 `/`）。
+  带 `--data-dir` 时下载在 `<data-dir>/downloads`。
+- 取回 / 推入文件：
+  `xcrun devicectl device copy from --device $DEV --domain-type appDataContainer --domain-identifier app.ferrybeam.dev --source Documents/fbtest/A.log --destination ./A.log`，
+  推入用 `copy to`。**推入的文件要放进应用自己建过的目录**：devicectl 新建的目录应用写不进去（`Permission denied`）。
+- 列出容器：`xcrun devicectl device info files --device $DEV --domain-type appDataContainer --domain-identifier app.ferrybeam.dev`。
+- **不要用 `--console`**：看不到 Flutter 输出（release 进 os_log），而且测试工程师复现到带它启动 dev 包约 1 秒后应用被 SIGKILL。
+  所有 `devicectl` 调用都带超时（见 app-toolchain #55）。日志以 `--test-log` 为准；要看系统日志用 Flutter 自带的
+  `$FLUTTER/bin/cache/artifacts/libimobiledevice/idevicesyslog -u <UDID> -p Runner`，`DYLD_LIBRARY_PATH` 指向同目录下
+  `libimobiledevice`、`libimobiledeviceglue`、`libplist`、`libusbmuxd`、`openssl`；UDID 用 `xcrun devicectl device info details` 里的 `udid`。
+- 同一个应用在手机上只能有一个进程，`--terminate-existing` 会结束正在跑的那个（两个人同时用一台手机会互相杀掉）。
+- `dev` 风味在前台时不自动锁屏（`isIdleTimerDisabled`）；正式包照常锁屏。
+- 本机第一次 `flutter build ios --release` 的 Xcode 阶段 105 秒（Rust 只编 arm64），之后每次约 90 秒。
+
+### 10.4 验证记录（iPhone 16，iOS 27.2.1；Mac 端是 `build/hooks/macos/FerryBeam.app`）
+
+| 项 | 状态 | 证据 / 说明 |
+|---|---|---|
+| `flutter analyze` / `flutter test` | 已验证 | 无问题；69 通过、1 跳过（Windows 专用的端到端测试） |
+| 桥接层 `cargo test --lib`、`cargo clippy --all-targets`、`cargo clippy --target aarch64-apple-ios` | 已验证 | 3 个测试通过；两次 clippy 0 警告 |
+| Android / macOS 不受影响 | 已验证 | `cargo ndk -t arm64-v8a check --locked` 0 警告；`flutter build macos --release` 成功，正式包 0 / 7 钩子字符串 |
+| 正式包与 dev 包构建 | 已验证 | `tool/build_test_hooks_ios.sh`：两个包 `codesign --verify --deep --strict` 通过；TeamIdentifier 365SB2575S；entitlements 只有 `application-identifier`、`team-identifier`、`get-task-allow`（开发描述文件必带，见 app-toolchain #48） |
+| 正式包里没有测试钩子 | 已验证 | 钩子字符串正式包 0 / 7、dev 包 7 / 7；正式包的 Runner 不引用 `NSHomeDirectory`（读参数的代码没编进去）；正式包带 `--data-dir --auto-accept --ticket-out --test-log` 启动：日志里没有参数行，没建任何测试目录，节点在默认目录起来 |
+| 桥接库只从应用包加载 | 已验证 | 框架在 `Runner.app/Frameworks/`，Runner 用 `@rpath` 链接，rpath 只有 `/usr/lib/swift`、`@executable_path/Frameworks`、`@loader_path/Frameworks`；Dart 用包内绝对路径打开 |
+| 真机安装、带参数启动、节点就绪 | 已验证 | `FB_TEST ready`；票据写到容器 `Documents/fbtest/` |
+| iPhone ↔ Mac：配对、双向文字、双向文件 | 已验证 | 配对 2.0 秒；双方都收到对方文字；iPhone→Mac 2 MB、Mac→iPhone 1.5 MB，SHA-256 一致；全程 `via=relay`，约 45 / 23 KiB/s |
+| 同一 Wi-Fi 下直连 | 未验证 | 走中转是因为两台设备不在同一网段：iPhone 的地址是 192.168.243.24（Wi-Fi）和几个 10.x / 192.0.0.6（蜂窝），Mac 是公司内网 10.22.113.203（对称型 NAT）。"本地网络"权限老板已对 dev 包和正式包都点了允许 |
+| 身份私钥加密 | 已验证 | dev 和正式包的 `identity.key` 都是 68 字节 `FBK1FBS1…`；重启后身份 ID 与文件哈希不变 |
+| 钥匙串项 | 部分验证 | 代码只建一项（服务名 `<Bundle ID>.identity-kek`、账户 `v1`、本应用访问组）。iOS 的钥匙串不能从电脑上列出来，"只有这一项"无法直接核对；重启后能读回同一个 KEK 已验证 |
+| KEK 打不开身份文件 | 已验证 | 在应用自己的目录里换成别的 KEK 封装的 `identity.key`：报 `identity_key_mismatch`，启动页显示说明和"作为新设备重新开始"，`identity.key` 未被改动 |
+| 拿不到 KEK 时拒绝启动 | 未在真机触发 | 桥接层单元测试覆盖（无 KEK → `keychain_unavailable`）；真机上没有办法让钥匙串不可用 |
+| 启动画面深色模式不闪白 | 已验证（模拟器） | iPhone 17 Pro 模拟器（iOS 26.3）设为深色后启动 dev 包，启动后 0–2.4 秒内连续 6 张截图都没有亮色像素，第一张就是深色底 |
+| 设置页"文件保存位置" | 已验证（模拟器 + 组件测试） | 模拟器上显示"“文件” › 我的 iPhone › FerryBeam Dev"；组件测试覆盖 `Documents` 与其他目录两种情况。模拟器上节点也正常启动（钥匙串可用） |
+| 网络变化、后台收尾、通知、扫码、从照片 / 文件选、"文件"App 里看到收到的文件 | 已写未验证 | 需要人在手机上操作（切网络、按 Home 键、扫码、点选）。符号 `_ferrybeam_network_changed` 已导出 |
+
+**手工检查清单**（给老板，dev 包或正式包都行）：第一次启动时"本地网络"框的文字（点允许）；"添加设备"里扫另一台设备的二维码
+（相机权限框文字）；"+" 弹出"照片 / 文件"，各发一个；在"文件"App → 我的 iPhone → FerryBeam 里看到收到的文件；
+传一个大文件时按 Home 键回到桌面，半分钟内传完的应该完成，传不完的回到 FerryBeam 后接着传；FerryBeam 在后台时另一台设备发文字，
+应该有通知（第一次会先问通知权限）；切换 Wi-Fi / 蜂窝后两边仍能互发。

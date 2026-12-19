@@ -32,6 +32,7 @@ Future<Harness> pumpApp(
   WidgetTester tester, {
   Size size = const Size(1200, 900),
   bool desktop = true,
+  bool ios = false,
   int tab = 0,
   ConnectionPrefs prefs = const ConnectionPrefs(),
 }) async {
@@ -43,7 +44,8 @@ Future<Harness> pumpApp(
   final controller = AppController(backend)..connectionPrefs = prefs;
   final platform = NoopPlatformServices(
     isDesktop: desktop,
-    isAndroid: !desktop,
+    isAndroid: !desktop && !ios,
+    isIOS: ios,
   );
   await tester.pumpWidget(
     FerryBeamApp(
@@ -333,6 +335,36 @@ void main() {
   });
 
   group('settings', () {
+    testWidgets('iOS shows where received files are in the Files app', (
+      tester,
+    ) async {
+      final h = await pumpApp(
+        tester,
+        tab: 2,
+        desktop: false,
+        ios: true,
+        size: const Size(400, 2600),
+      );
+      final settings = h.controller.settings!;
+      await h.controller.updateSettings(
+        settings.copyWith(
+          downloadDir: '/var/mobile/Containers/Data/X/Documents',
+        ),
+      );
+      await tester.pump();
+      expect(find.text('Files › On My iPhone › FerryBeam'), findsOneWidget);
+      expect(find.textContaining('/var/mobile'), findsNothing);
+
+      // A folder elsewhere (a test run's --data-dir) is shown as it is.
+      await h.controller.updateSettings(
+        settings.copyWith(downloadDir: '/var/mobile/x/downloads'),
+      );
+      await tester.pump();
+      expect(find.text('/var/mobile/x/downloads'), findsOneWidget);
+
+      await h.close(tester);
+    });
+
     testWidgets('one line by default; advanced settings start closed', (
       tester,
     ) async {

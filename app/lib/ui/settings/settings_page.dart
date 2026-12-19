@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart' show appFlavor;
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/gen/l10n.dart';
@@ -8,6 +9,21 @@ import '../widgets/page_frame.dart';
 import 'connection_settings.dart';
 
 const appVersion = '0.1.0';
+
+/// iOS: received files go to the app's `Documents`, which the Files app
+/// shows as "On My iPhone › FerryBeam". Shown that way instead of the
+/// container path, which means nothing to the user. Null elsewhere, or for
+/// another folder (a test run's `--data-dir`).
+String? _iosFilesLocation(BuildContext context, String downloadDir) {
+  if (!AppScope.platformOf(context).isIOS) return null;
+  final dir = downloadDir.endsWith('/')
+      ? downloadDir.substring(0, downloadDir.length - 1)
+      : downloadDir;
+  if (!dir.endsWith('/Documents')) return null;
+  // The folder in the Files app carries the app's display name.
+  final app = appFlavor == 'dev' ? 'FerryBeam Dev' : 'FerryBeam';
+  return L10n.of(context).settingsDownloadDirIos(app);
+}
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key, this.diagnosticsBuilder});
@@ -100,8 +116,11 @@ class _SettingsPageState extends State<SettingsPage> {
               const Divider(indent: 16),
               _SettingRow(
                 title: l.settingsDownloadDir,
-                subtitle: settings.downloadDir,
-                subtitleMono: true,
+                subtitle:
+                    _iosFilesLocation(context, settings.downloadDir) ??
+                    settings.downloadDir,
+                subtitleMono:
+                    _iosFilesLocation(context, settings.downloadDir) == null,
                 trailing: platform.isDesktop
                     ? TextButton(
                         onPressed: () async {

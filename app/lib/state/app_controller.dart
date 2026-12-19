@@ -8,6 +8,7 @@ import '../backend/backend.dart';
 import '../backend/connection_choice.dart';
 import '../backend/relay_limits.dart';
 import '../backend/relay_choice.dart';
+import 'outbox.dart';
 
 /// Something the shell should tell the user about, once.
 @immutable
@@ -80,9 +81,13 @@ class ErrorNotice extends Notice {
 /// [Notice]s. It talks only to [FerryBeamBackend], so it works unchanged
 /// over the fake and the real backend.
 class AppController extends ChangeNotifier {
-  AppController(this.backend);
+  /// [outboxDir]: where the platform keeps copies of picked files (iOS);
+  /// see [Outbox]. Null where there is none.
+  AppController(this.backend, {String? outboxDir})
+    : outbox = outboxDir == null ? null : Outbox(outboxDir);
 
   final FerryBeamBackend backend;
+  final Outbox? outbox;
 
   static const _pageSize = 60;
 
@@ -188,6 +193,34 @@ class AppController extends ChangeNotifier {
     ready = true;
     if (!_ready.isCompleted) _ready.complete();
     _notify();
+    unawaited(sweepOutbox());
+  }
+
+  /// Deletes outbox copies no timeline entry points at any more (entries
+  /// deleted on another device, or while this one was not running). Reads
+  /// the whole timeline; does nothing if that fails or a send is still being
+  /// prepared.
+  Future<int> sweepOutbox({DateTime? now}) async {
+    final box = outbox;
+    if (box == null || _sendsInFlight > 0) return 0;
+    final keep = <String>{};
+    try {
+      ItemId? before;
+      while (true) {
+        final page = await backend.timeline(before: before, limit: 500);
+        for (final item in page) {
+          final path = item is FileItem ? item.localPath : null;
+          final folder = path == null ? null : box.folderOf(path);
+          if (folder != null) keep.add(folder);
+        }
+        if (page.length < 500) break;
+        before = page.last.id;
+      }
+    } catch (_) {
+      return 0;
+    }
+    if (_sendsInFlight > 0) return 0;
+    return box.sweep(keep, now: now);
   }
 
   @override
@@ -420,6 +453,8 @@ class AppController extends ChangeNotifier {
     }
     final dir = Directory(config.dataDir);
     if (await dir.exists()) await dir.delete(recursive: true);
+    // Copies of files this device sent belong to the old identity too.
+    await outbox?.clear();
     startError = null;
     startErrorCode = null;
     _notify();
@@ -433,7 +468,17 @@ class AppController extends ChangeNotifier {
   Future<void> confirmRelay(ItemId id, {required bool allow}) =>
       backend.confirmRelay(id, allow: allow);
 
-  Future<void> delete(ItemId id) => backend.delete(id);
+  /// Deletes the entry for the whole circle; a file this device sent from
+  /// the outbox loses its copy there as well (other devices that have it
+  /// keep theirs).
+  Future<void> delete(ItemId id) async {
+    String? source;
+    for (final item in items) {
+      if (item.id == id && item is FileItem) source = item.localPath;
+    }
+    await backend.delete(id);
+    if (source != null) await outbox?.remove(source);
+  }
 
   Future<void> rename(String name) => backend.rename(name);
 

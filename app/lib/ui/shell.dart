@@ -250,12 +250,13 @@ class _AppShellState extends State<AppShell> {
     ).whenComplete(() => _openPairingDialogs.remove(request.requestId));
   }
 
-  /// Mirrors active transfers into the Android foreground service.
+  /// Mirrors active transfers into the Android foreground service, and on
+  /// iOS into how long the app asks to keep running in the background.
   void _syncTransferStatus() {
     final controller = _controller;
     if (controller == null || !mounted) return;
     final platform = AppScope.platformOf(context);
-    if (!platform.isAndroid) return;
+    if (!platform.isAndroid && !platform.isIOS) return;
     final l = L10n.of(context);
     final active = controller.activeTransfers;
     final sending = controller.uploads.values.toList();
@@ -325,11 +326,12 @@ class _AppShellState extends State<AppShell> {
               ? _StartFailed(
                   error: error,
                   // Only these may offer to clear the data directory.
-                  // macOS: identity_key_mismatch (the keychain's key no
-                  // longer opens the identity, e.g. after the user reset
-                  // the keychain) offers it as "start over as a new
-                  // device"; the key can only come from FerryBeam's own
-                  // keychain item (KeyVault.swift), so this is safe.
+                  // macOS and iOS: identity_key_mismatch (the keychain's
+                  // key no longer opens the identity, e.g. after the user
+                  // reset the keychain, or on a new iPhone) offers it as
+                  // "start over as a new device"; the key can only come
+                  // from FerryBeam's own keychain item (KeyVault.swift),
+                  // so this is safe.
                   // keychain_unavailable never does: the keychain itself
                   // is unusable and clearing would not help.
                   recoverable:
@@ -338,12 +340,14 @@ class _AppShellState extends State<AppShell> {
                       app.startErrorCode == 'identity_key_mismatch',
                   asNewDevice: app.startErrorCode == 'identity_key_mismatch',
                   explanation: switch (app.startErrorCode) {
-                    'keychain_unavailable' => L10n.of(
-                      context,
-                    ).startFailedKeychain,
-                    'identity_key_mismatch' => L10n.of(
-                      context,
-                    ).startFailedIdentityKey,
+                    'keychain_unavailable' =>
+                      AppScope.platformOf(context).isIOS
+                          ? L10n.of(context).startFailedKeychainPhone
+                          : L10n.of(context).startFailedKeychain,
+                    'identity_key_mismatch' =>
+                      AppScope.platformOf(context).isIOS
+                          ? L10n.of(context).startFailedIdentityKeyPhone
+                          : L10n.of(context).startFailedIdentityKey,
                     _ => null,
                   },
                 )
@@ -697,6 +701,7 @@ class _StartFailedState extends State<_StartFailed> {
   Future<void> _reset() async {
     final l = L10n.of(context);
     final controller = AppScope.read(context);
+    final phone = AppScope.platformOf(context).isIOS;
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -704,7 +709,11 @@ class _StartFailedState extends State<_StartFailed> {
           widget.asNewDevice ? l.resetAsNewDeviceTitle : l.resetDataTitle,
         ),
         content: Text(
-          widget.asNewDevice ? l.resetAsNewDeviceBody : l.resetDataBody,
+          !widget.asNewDevice
+              ? l.resetDataBody
+              : phone
+              ? l.resetAsNewDeviceBodyPhone
+              : l.resetAsNewDeviceBody,
         ),
         actions: [
           TextButton(
@@ -773,7 +782,11 @@ class _StartFailedState extends State<_StartFailed> {
               FilledButton(
                 onPressed: _busy ? null : _reset,
                 child: Text(
-                  widget.asNewDevice ? l.resetAsNewDevice : l.resetData,
+                  !widget.asNewDevice
+                      ? l.resetData
+                      : AppScope.platformOf(context).isIOS
+                      ? l.resetAsNewDevicePhone
+                      : l.resetAsNewDevice,
                 ),
               ),
             ],

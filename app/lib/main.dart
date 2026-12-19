@@ -24,11 +24,15 @@ import 'state/app_controller.dart';
 import 'ui/settings/probe_page.dart';
 
 Future<void> main(List<String> args) async {
-  // On macOS the test-hooks build must be the `dev` flavor
+  // On macOS and iOS the test-hooks build must be the `dev` flavor
   // (app.ferrybeam.dev): its own bundle identifier keeps it away from the
   // real app's keychain item, data directory and single instance.
-  if (kTestHooks && Platform.isMacOS && appFlavor != 'dev') {
-    stderr.writeln('test hooks on macOS need --flavor dev; refusing to start');
+  if (kTestHooks &&
+      (Platform.isMacOS || Platform.isIOS) &&
+      appFlavor != 'dev') {
+    stderr.writeln(
+      'test hooks on Apple platforms need --flavor dev; refusing to start',
+    );
     exit(78);
   }
   WidgetsFlutterBinding.ensureInitialized();
@@ -54,6 +58,8 @@ Future<void> main(List<String> args) async {
       ? DevicePlatform.android
       : Platform.isMacOS
       ? DevicePlatform.macos
+      : Platform.isIOS
+      ? DevicePlatform.ios
       : DevicePlatform.windows;
 
   // The real core. Builds with test hooks can run the in-memory demo backend
@@ -61,6 +67,7 @@ Future<void> main(List<String> args) async {
   // `kTestHooks` is a constant false and that branch is compiled out.
   final FerryBeamBackend backend;
   NodeConfig config;
+  String? outboxDir;
   if (kTestHooks && options.fakeBackend) {
     backend = FakeBackend(
       selfPlatform: devicePlatform,
@@ -77,9 +84,15 @@ Future<void> main(List<String> args) async {
     final env = await _nodeEnvironment(platform, options);
     backend = RustBackend(
       keyEncryptionKey: env.keyEncryptionKey,
+      // The core's mDNS opens its own multicast socket on UDP 5353, which an
+      // iOS app may only do with Apple's multicast entitlement (not granted
+      // to FerryBeam yet). Without it devices still find each other through
+      // the relay and pairing codes; see docs/ios.md.
+      enableMdns: !Platform.isIOS,
       logDirectives: options.logDirectives,
       logFile: options.logFile,
     );
+    outboxDir = env.outboxDir;
     config = NodeConfig(
       dataDir: env.dataDir,
       deviceName: options.deviceName ?? env.deviceName,
@@ -87,7 +100,7 @@ Future<void> main(List<String> args) async {
       downloadDir: env.downloadDir,
     );
   }
-  final controller = AppController(backend);
+  final controller = AppController(backend, outboxDir: outboxDir);
 
   runApp(
     FerryBeamApp(
@@ -140,12 +153,14 @@ class _NodeEnvironment {
     required this.deviceName,
     this.downloadDir,
     this.keyEncryptionKey,
+    this.outboxDir,
   });
 
   final String dataDir;
   final String deviceName;
   final String? downloadDir;
   final Uint8List? keyEncryptionKey;
+  final String? outboxDir;
 }
 
 /// The bridge library, always from inside the installed app.
@@ -161,11 +176,22 @@ class _NodeEnvironment {
 ///   directory). The runner already links it, so this opens the copy that
 ///   is loaded; Hardened Runtime library validation refuses code not signed
 ///   by the same team, and ignores `DYLD_*` variables.
+/// * iOS: the framework in the app bundle,
+///   `Runner.app/Frameworks/ferrybeam_bridge.framework`, by absolute path,
+///   like macOS. The runner links it, and iOS only runs code signed into the
+///   app anyway.
 /// * Android loads the library packaged in the APK by name.
 ExternalLibrary? _bridgeLibrary() {
   if (Platform.isWindows) {
     final dir = File(Platform.resolvedExecutable).parent.path;
     return ExternalLibrary.open('$dir\\ferrybeam_bridge.dll');
+  }
+  if (Platform.isIOS) {
+    // .../Runner.app/Runner
+    final app = File(Platform.resolvedExecutable).parent.path;
+    return ExternalLibrary.open(
+      '$app/Frameworks/ferrybeam_bridge.framework/ferrybeam_bridge',
+    );
   }
   if (Platform.isMacOS) {
     // .../FerryBeam.app/Contents/MacOS/FerryBeam
@@ -187,23 +213,28 @@ ExternalLibrary? _bridgeLibrary() {
 /// * macOS: `~/Library/Application Support/FerryBeam`, `~/Downloads/FerryBeam`
 ///   and a key-encryption key from the keychain, all from Swift. Without
 ///   the key the node refuses to start (no unprotected fallback).
+/// * iOS: `Library/Application Support/FerryBeam` (excluded from backups),
+///   downloads into `Documents` (shown by the Files app), and a
+///   key-encryption key from the keychain, all from Swift. Without the key
+///   the node refuses to start.
 /// * `--data-dir=PATH`: that directory, downloads to `PATH/downloads`.
 Future<_NodeEnvironment> _nodeEnvironment(
   RealPlatformServices platform,
   LaunchOptions options,
 ) async {
-  if (Platform.isAndroid || Platform.isMacOS) {
+  if (Platform.isAndroid || Platform.isMacOS || Platform.isIOS) {
     final env = await platform.nativeNodeEnvironment();
     final override = options.dataDir;
     return _NodeEnvironment(
       dataDir: override ?? env.dataDir,
       deviceName: env.deviceName,
-      // On macOS a data-dir override keeps test downloads out of the user's
-      // Downloads folder, as on Windows (core default `<data_dir>/downloads`).
-      downloadDir: Platform.isMacOS && override != null
+      // On macOS and iOS a data-dir override keeps test downloads out of the
+      // user's folders, as on Windows (core default `<data_dir>/downloads`).
+      downloadDir: (Platform.isMacOS || Platform.isIOS) && override != null
           ? null
           : env.downloadDir,
       keyEncryptionKey: env.keyEncryptionKey,
+      outboxDir: env.outboxDir,
     );
   }
   final dirs = await defaultDirs();

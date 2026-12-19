@@ -136,6 +136,14 @@ class L10nZh extends L10n {
       '这台设备的身份信息和这台 Mac 钥匙串里保存的钥匙对不上，FerryBeam 打不开它。重置过这台 Mac 的钥匙串后可能会这样。你可以让这台 Mac 作为新设备重新开始。';
 
   @override
+  String get startFailedKeychainPhone =>
+      'FerryBeam 没能从这台 iPhone 的钥匙串里取到保护设备身份的钥匙。如果手机刚重启过，请先解锁一次，然后重新打开 FerryBeam。';
+
+  @override
+  String get startFailedIdentityKeyPhone =>
+      '这台设备的身份信息和这台 iPhone 钥匙串里保存的钥匙对不上，FerryBeam 打不开它。换了新 iPhone 或从备份恢复后可能会这样。你可以让这台 iPhone 作为新设备重新开始。';
+
+  @override
   String get resetData => '清除本机数据并重新开始';
 
   @override
@@ -148,11 +156,18 @@ class L10nZh extends L10n {
   String get resetAsNewDevice => '清除本机数据，作为新设备重新开始';
 
   @override
+  String get resetAsNewDevicePhone => '清除本机数据，作为新设备重新开始';
+
+  @override
   String get resetAsNewDeviceTitle => '作为新设备重新开始？';
 
   @override
   String get resetAsNewDeviceBody =>
       '这台 Mac 上 FerryBeam 保存的记录和设置都会清空。之后你的其他设备会把它当作一台新设备，需要重新配对。建议先在另一台设备的设备列表里移除这台 Mac。已经下载的文件留在原处，不受影响。';
+
+  @override
+  String get resetAsNewDeviceBodyPhone =>
+      '这台 iPhone 上 FerryBeam 保存的记录和设置都会清空。之后你的其他设备会把它当作一台新设备，需要重新配对。建议先在另一台设备的设备列表里移除这台 iPhone。已经收到的文件留在原处，不受影响。';
 
   @override
   String get resetAsNewDeviceConfirm => '清除并重新开始';
@@ -770,6 +785,11 @@ class L10nZh extends L10n {
 
   @override
   String get settingsDownloadDir => '文件保存位置';
+
+  @override
+  String settingsDownloadDirIos(String app) {
+    return '“文件” › 我的 iPhone › $app';
+  }
 
   @override
   String get settingsServerUrl => '信箱与推送服务器';
