@@ -187,6 +187,56 @@ pub struct Parcel {
     pub msgs: Vec<SignedMsg>,
 }
 
+// ---------------------------------------------------------------- roster
+
+/// A membership record of the device roster (`crate::roster::Record`).
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct RosterRecord {
+    /// Device the record is about (32 bytes).
+    #[prost(bytes = "vec", tag = "1")]
+    pub subject: Vec<u8>,
+    /// 1 = present, 2 = removed.
+    #[prost(uint32, tag = "2")]
+    pub status: u32,
+    /// Hybrid logical clock of the writer.
+    #[prost(uint64, tag = "3")]
+    pub stamp: u64,
+    /// Device that wrote the record (32 bytes).
+    #[prost(bytes = "vec", tag = "4")]
+    pub writer: Vec<u8>,
+    /// Ed25519 signature (64 bytes) by the writer.
+    #[prost(bytes = "vec", tag = "5")]
+    pub signature: Vec<u8>,
+}
+
+/// A profile record of the device roster (`crate::roster::Profile`).
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct RosterProfile {
+    #[prost(bytes = "vec", tag = "1")]
+    pub subject: Vec<u8>,
+    #[prost(string, tag = "2")]
+    pub name: String,
+    #[prost(string, tag = "3")]
+    pub platform: String,
+    /// Empty = none.
+    #[prost(string, tag = "4")]
+    pub relay_url: String,
+    #[prost(uint64, tag = "5")]
+    pub stamp: u64,
+    /// Ed25519 signature (64 bytes) by the subject.
+    #[prost(bytes = "vec", tag = "6")]
+    pub signature: Vec<u8>,
+}
+
+/// A roster, or some rows of one (`crate::roster::Hello`).
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct RosterHello {
+    #[prost(message, repeated, tag = "1")]
+    pub records: Vec<RosterRecord>,
+    #[prost(message, repeated, tag = "2")]
+    pub profiles: Vec<RosterProfile>,
+}
+
 // ---------------------------------------------------------------- pairing
 
 #[derive(Clone, PartialEq, prost::Message)]

@@ -39,6 +39,7 @@ pub mod membership;
 pub mod msg;
 pub mod op;
 pub mod proto;
+pub mod roster;
 pub mod sanitize;
 pub mod store;
 pub mod ticket;
