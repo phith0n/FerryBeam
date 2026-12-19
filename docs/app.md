@@ -504,6 +504,11 @@ python3 app/tool/e2e_ios.py --combo mac-mac               # 本机两个 Mac 实
    调用之间至少隔 0.5 秒。iOS 工程师还遇到过正式包首次启动时 `launch` 超过 5 分钟不返回。
 4. **锁屏**：`device info lockState` 的 `passcodeRequired=true` 就是锁着；锁屏时安装 / 启动失败，脚本以 "iPhone is locked" 停下，不重试。
    dev 风味在前台时关掉了自动锁屏（`isIdleTimerDisabled`，正式包不关）。
+   **锁屏或应用不在前台时，devicectl 对应用数据容器的调用（`info files`、`copy from`）会一直不返回（推断，未复现）**：
+   第二轮 16:56:41 起这类调用全部超时，同一时间应用靠后台执行时间仍在收文件（Mac 16:58:21 发完），其他人没有操作手机；
+   iOS 工程师 17:13 看到应用像被挂在后台、手机疑似停在锁屏界面，17:15 之后同一容器的调用又都正常。
+   **`lockState` 不能用来排除这种情况**：手机停在锁屏界面时它仍可能报 `passcodeRequired=false`。所以跑脚本时要保证
+   FerryBeam Dev 一直在前台、手机不被人按锁屏；脚本遇到连续超时会中止（第 3 条），这时先看手机屏幕。
 5. **devicectl 参数位置**：`-d`、`-j` 等选项要放在 `process launch <bundle>` 前面，`--` 之后的所有词都会传给应用。
 6. **`copy to` 新建的目录应用写不进去**（Permission denied，iOS 工程师实测）：要推文件就放进应用自己建过的目录；本脚本不推文件，只用 `--send-generated`。
 7. 同一部手机同一时间只能由一个人跑：两个人的 `launch` 会互相结束对方的实例。用之前先说一声。
