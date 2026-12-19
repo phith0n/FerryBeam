@@ -20,6 +20,7 @@ use crate::{
     node::{lock, Inner, PairingRequestInfo},
     op::{Op, OpBody, MAX_DEVICE_NAME_BYTES},
     proto::{self, PairStatus},
+    store::Snapshot,
     ticket::{PairingTicket, SECRET_LEN},
     types::{CircleId, DeviceId, Event, Platform},
     wire::{read_frame_timeout, write_frame, ALPN_PAIR, CLOSE_OK, CLOSE_PROTOCOL, MAX_PAIR_FRAME},
@@ -31,6 +32,9 @@ const MAX_ACTIVE_TICKETS: usize = 8;
 const MAX_PENDING_REQUESTS: usize = 8;
 /// Members accepted in a snapshot.
 const MAX_SNAPSHOT_MEMBERS: usize = 256;
+/// Membership operations / acknowledgements accepted in a snapshot.
+const MAX_SNAPSHOT_OPS: usize = 4096;
+const MAX_SNAPSHOT_ACKS: usize = 65536;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 
 struct TicketEntry {
@@ -240,6 +244,9 @@ fn response(status: PairStatus) -> proto::PairResponse {
         circle_id: Vec::new(),
         members: Vec::new(),
         add_op: None,
+        founder: Vec::new(),
+        membership: Vec::new(),
+        acks: Vec::new(),
     }
 }
 
@@ -340,32 +347,40 @@ async fn admit(
     // Remember how to reach the new member before it becomes one, so the
     // dial loop started by the membership change has an address to try.
     net::remember_addrs(inner, &remote, conn);
-    let circle = inner.store.circle_id()?;
-    let add_op = inner.local_op(
-        OpBody::MemberAdd {
-            circle,
-            device: remote,
-            name,
-            platform,
-        },
-        None,
-    )?;
-    let members = inner
-        .store
-        .active_members()?
-        .into_iter()
-        .map(|m| proto::MemberEntry {
-            device: m.device.as_bytes().to_vec(),
-            name: m.name,
-            platform: m.platform.as_str().to_string(),
-            relay_url: m.relay_url.unwrap_or_default(),
-        })
-        .collect();
+    let (add_op, outcome) =
+        inner
+            .store
+            .append_member_add(&inner.secret, remote, &name, platform)?;
+    inner.after_ingest(outcome, None);
+    // The joiner gets every membership operation we know and computes the
+    // member list itself.
+    let snapshot = inner.store.snapshot()?;
     let reply = proto::PairResponse {
         status: PairStatus::Accepted as i32,
-        circle_id: circle.as_bytes().to_vec(),
-        members,
+        circle_id: snapshot.circle.as_bytes().to_vec(),
+        members: snapshot
+            .names
+            .iter()
+            .map(|(device, name, platform, relay_url)| proto::MemberEntry {
+                device: device.as_bytes().to_vec(),
+                name: name.clone(),
+                platform: platform.as_str().to_string(),
+                relay_url: relay_url.clone().unwrap_or_default(),
+            })
+            .collect(),
         add_op: Some(add_op.to_signed()),
+        founder: snapshot.founder.as_bytes().to_vec(),
+        membership: snapshot.membership.iter().map(Op::to_signed).collect(),
+        acks: snapshot
+            .acks
+            .iter()
+            .map(|(author, seq, target, target_seq)| proto::AckEntry {
+                author: author.as_bytes().to_vec(),
+                seq: *seq,
+                target: target.as_bytes().to_vec(),
+                target_seq: *target_seq,
+            })
+            .collect(),
     };
     let sent = write_frame(send, &reply).await;
     let _ = send.finish();
@@ -528,13 +543,41 @@ async fn join_on(
     if !members.iter().any(|(d, ..)| *d == ticket.host) {
         return Err(Error::Protocol("snapshot does not list the host".into()));
     }
+    if reply.membership.len() > MAX_SNAPSHOT_OPS || reply.acks.len() > MAX_SNAPSHOT_ACKS {
+        return Err(Error::Protocol("snapshot is too large".into()));
+    }
+    // Every membership operation is checked (signature) and then evaluated
+    // locally; the host is only trusted for them being on their authors'
+    // logs, which this device verifies itself as it syncs those logs.
+    let mut membership = Vec::with_capacity(reply.membership.len() + 1);
+    for signed in &reply.membership {
+        membership.push(Op::verify(signed)?);
+    }
+    if !membership.iter().any(|op| op.hash == add_op.hash) {
+        membership.push(add_op.clone());
+    }
+    let mut acks = Vec::with_capacity(reply.acks.len());
+    for a in &reply.acks {
+        let bad = |_| Error::Protocol("snapshot acknowledgement is malformed".into());
+        acks.push((
+            DeviceId::from_slice(&a.author).map_err(bad)?,
+            a.seq,
+            DeviceId::from_slice(&a.target).map_err(bad)?,
+            a.target_seq,
+        ));
+    }
+    let snapshot = Snapshot {
+        circle,
+        founder: DeviceId::from_slice(&reply.founder)
+            .map_err(|_| Error::Protocol("snapshot lacks the founder".into()))?,
+        membership,
+        acks,
+        names: members.clone(),
+    };
 
-    // Stop talking to nobody in particular: the old (single device) circle
-    // has no peers, but running downloads belong to it.
+    // Running downloads belong to the circle that is being left.
     crate::xfer::cancel_all_downloads(inner);
-    let outcome = inner
-        .store
-        .adopt_circle(circle, &members, &add_op, hlc::wall_ms())?;
+    let outcome = inner.store.adopt_circle(&snapshot, hlc::wall_ms())?;
     let now = hlc::wall_ms();
     for addr in net::direct_remote_addrs(conn) {
         let _ = inner

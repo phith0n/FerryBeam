@@ -400,3 +400,98 @@ async fn mdns_finds_peers_again_on_the_local_network() {
     assert_eq!(a.peer_state(&b), ConnState::Direct);
     drop(blockers);
 }
+
+/// Two members remove each other while they cannot hear one another. When
+/// they meet again each learns the other's removal through the handshake
+/// (it is never part of a log the other side accepts), and everybody ends
+/// up with the same member list: both are out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mutual_removal_is_exchanged_in_the_handshake_and_takes_both_out() {
+    let relay = relay().await;
+    let a = Peer::start("alpha", Opts::relay(&relay)).await;
+    let b = Peer::start("beta", Opts::relay(&relay)).await;
+    let c = Peer::start("gamma", Opts::relay(&relay)).await;
+    pair(&a, &b).await;
+    pair(&a, &c).await;
+    synced(&[&a, &b, &c]).await;
+    a.send_text("before the quarrel").unwrap();
+    synced(&[&a, &b, &c]).await;
+    let circle = c.circle().unwrap().id;
+    let (a_id, b_id) = (a.id(), b.id());
+
+    // Alpha is away while beta removes it; gamma hears of it.
+    let a_stopped = a.stop().await;
+    b.remove_member(a_id).await.unwrap();
+    let ok = wait_until(LONG, || c.member_count() == 2).await;
+    assert!(ok);
+    // Then beta and gamma are away while alpha, unaware, removes beta.
+    let b_stopped = b.stop().await;
+    let c_stopped = c.stop().await;
+    let a = a_stopped.start().await;
+    assert_eq!(a.member_count(), 3);
+    a.remove_member(b_id).await.unwrap();
+    assert_eq!(a.member_count(), 2);
+
+    // Everybody comes back.
+    let b = b_stopped.start().await;
+    let c = c_stopped.start().await;
+    let ok = wait_until(LONG, || {
+        a.member_count() == 1 && b.member_count() == 1 && c.member_count() == 1
+    })
+    .await;
+    assert!(
+        ok,
+        "alpha {:?} beta {:?} gamma {:?}",
+        a.circle(),
+        b.circle(),
+        c.circle()
+    );
+    // Gamma stays in the circle, alone; the two others each start over.
+    assert_eq!(c.circle().unwrap().id, circle);
+    assert_ne!(a.circle().unwrap().id, circle);
+    assert_ne!(b.circle().unwrap().id, circle);
+    // Nobody lost what they had.
+    for p in [&a, &b, &c] {
+        assert_eq!(p.texts(), vec!["before the quarrel"], "{}", p.name);
+    }
+}
+
+/// A newly admitted device meets a member that has not heard of the
+/// admission (the device that admitted it is gone). It may not simply
+/// present the signed admission; instead it brings the member up to date
+/// with the admitting device's log, after which it is recognized.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn new_member_brings_others_up_to_date_before_it_is_recognized() {
+    let relay = relay().await;
+    let a = Peer::start("alpha", Opts::relay(&relay)).await;
+    let b = Peer::start("beta", Opts::relay(&relay)).await;
+    pair(&a, &b).await;
+    b.wait_relay().await;
+    let b_id = b.id();
+    // Beta's relay must be known to alpha, so the newcomer learns it.
+    let ok = wait_until(LONG, || {
+        a.circle().is_ok_and(|c| {
+            c.members
+                .iter()
+                .any(|m| m.id == b_id && m.relay_url.is_some())
+        })
+    })
+    .await;
+    assert!(ok);
+    // Beta is away while gamma is paired by alpha, and alpha leaves the
+    // scene before beta returns.
+    let b_stopped = b.stop().await;
+    let c = Peer::start("gamma", Opts::relay(&relay)).await;
+    a.send_text("alpha, while beta is away").unwrap();
+    pair(&a, &c).await;
+    let _a_stopped = a.stop().await;
+    let b = b_stopped.start().await;
+    assert_eq!(b.member_count(), 2, "beta has not heard of gamma");
+    // Gamma finds beta and they end up in sync, although alpha is gone.
+    synced(&[&b, &c]).await;
+    assert_eq!(b.member_count(), 3);
+    assert_eq!(b.texts(), vec!["alpha, while beta is away"]);
+    c.send_text("hello beta, I am new").unwrap();
+    synced(&[&b, &c]).await;
+    assert_eq!(b.texts().len(), 2);
+}

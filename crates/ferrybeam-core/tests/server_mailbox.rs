@@ -168,9 +168,10 @@ fn secret_of(dir: &Path) -> iroh::SecretKey {
     iroh::SecretKey::from_bytes(&bytes)
 }
 
-fn text_op(secret: &iroh::SecretKey, seq: u64, text: &str) -> Op {
+/// Signs the operation that follows `prev` in the log of `secret`.
+fn text_op(secret: &iroh::SecretKey, seq: u64, prev: [u8; 32], text: &str) -> Op {
     let ts = hlc::compose(hlc::wall_ms(), 0);
-    Op::create(secret, seq, ts, OpBody::Text { text: text.into() }).unwrap()
+    Op::create(secret, seq, ts, prev, OpBody::Text { text: text.into() }).unwrap()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -237,13 +238,13 @@ async fn push_payloads_apply_the_embedded_envelope_or_read_the_mailbox() {
     pair(&a, &b).await;
     registered_after(&b, b_regs).await;
     let a_id = a.id();
-    let a_seq = a.debug_version_vector()[&a_id];
+    let (a_seq, a_tip) = a.debug_log_tip(a_id);
     let a_stopped = a.stop().await;
     let a_secret = secret_of(a_stopped.dir());
     let b_id = b.id();
 
     // 1. Embedded envelope: applied even though the server has nothing.
-    let op1 = text_op(&a_secret, a_seq + 1, "embedded");
+    let op1 = text_op(&a_secret, a_seq + 1, a_tip, "embedded");
     let env1 = envelope::seal(&op1, &b_id).unwrap();
     let payload = PushPayload::mail(api::DeviceId::from_bytes(*a_id.as_bytes()), &env1);
     assert!(payload.p.is_some());
@@ -260,7 +261,7 @@ async fn push_payloads_apply_the_embedded_envelope_or_read_the_mailbox() {
         DeviceKey::from_secret_bytes(&a_secret.to_bytes()),
     )
     .unwrap();
-    let op2 = text_op(&a_secret, a_seq + 2, "fetched");
+    let op2 = text_op(&a_secret, a_seq + 2, op1.hash, "fetched");
     client
         .post_envelope(
             api::DeviceId::from_bytes(*b_id.as_bytes()),
@@ -283,11 +284,12 @@ async fn push_payloads_apply_the_embedded_envelope_or_read_the_mailbox() {
     // 3. Broken envelopes do not block the ones behind them.
     let stranger = iroh::SecretKey::generate();
     let not_for_beta = envelope::seal(
-        &text_op(&a_secret, a_seq + 3, "lost"),
+        &text_op(&a_secret, a_seq + 3, op2.hash, "lost"),
         &ferrybeam_core::DeviceId::from(stranger.public()),
     )
     .unwrap();
-    let mut flipped = envelope::seal(&text_op(&a_secret, a_seq + 3, "lost"), &b_id).unwrap();
+    let mut flipped =
+        envelope::seal(&text_op(&a_secret, a_seq + 3, op2.hash, "lost"), &b_id).unwrap();
     flipped[40] ^= 1;
     let junk: Vec<Vec<u8>> = vec![b"garbage".to_vec(), not_for_beta, flipped];
     for env in junk {
@@ -296,7 +298,8 @@ async fn push_payloads_apply_the_embedded_envelope_or_read_the_mailbox() {
             .await
             .unwrap();
     }
-    let op4 = text_op(&a_secret, a_seq + 4, "after junk");
+    // The junk never arrived, so this is the next operation of the log.
+    let op4 = text_op(&a_secret, a_seq + 3, op2.hash, "after junk");
     client
         .post_envelope(
             api::DeviceId::from_bytes(*b_id.as_bytes()),

@@ -20,7 +20,10 @@ pub struct OpPayload {
     /// Hybrid logical clock: `(unix_ms << 16) | counter`.
     #[prost(uint64, tag = "3")]
     pub timestamp: u64,
-    #[prost(oneof = "op_payload::Body", tags = "10, 11, 12, 13, 14, 15")]
+    /// Hash of the author's previous operation (32 bytes; zero for seq 1).
+    #[prost(bytes = "vec", tag = "4")]
+    pub prev: Vec<u8>,
+    #[prost(oneof = "op_payload::Body", tags = "10, 11, 12, 13, 14, 15, 16")]
     pub body: Option<op_payload::Body>,
 }
 
@@ -39,6 +42,8 @@ pub mod op_payload {
         MemberRemove(super::MemberRemoveBody),
         #[prost(message, tag = "15")]
         DeviceInfo(super::DeviceInfoBody),
+        #[prost(message, tag = "16")]
+        MemberAck(super::MemberAckBody),
     }
 }
 
@@ -62,6 +67,9 @@ pub struct FileBody {
     /// Empty = not part of a folder. `/` separated, includes the file name.
     #[prost(string, tag = "5")]
     pub rel_path: String,
+    /// BLAKE3 hash of the file content (32 bytes).
+    #[prost(bytes = "vec", tag = "6")]
+    pub blake3: Vec<u8>,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -83,6 +91,9 @@ pub struct MemberAddBody {
     pub name: String,
     #[prost(string, tag = "4")]
     pub platform: String,
+    /// Admission tag the author acts under (32 bytes).
+    #[prost(bytes = "vec", tag = "5")]
+    pub auth: Vec<u8>,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -91,11 +102,29 @@ pub struct MemberRemoveBody {
     pub circle_id: Vec<u8>,
     #[prost(bytes = "vec", tag = "2")]
     pub device: Vec<u8>,
-    /// Highest sequence number of the removed device the remover had seen.
-    /// Operations of the removed device above this number are discarded by
-    /// everyone, which keeps all timelines identical.
-    #[prost(uint64, tag = "3")]
-    pub last_seq: u64,
+    /// Admission tag the author acts under (32 bytes).
+    #[prost(bytes = "vec", tag = "4")]
+    pub auth: Vec<u8>,
+    /// Admission tags of `device` that are revoked (32 bytes each).
+    #[prost(bytes = "vec", repeated, tag = "5")]
+    pub tags: Vec<Vec<u8>>,
+    /// Last operation of `device` the author had verified; everything the
+    /// device signed after it is void.
+    #[prost(uint64, tag = "6")]
+    pub cutoff_seq: u64,
+    /// Hash of that operation (32 bytes; zero when `cutoff_seq` is 0).
+    #[prost(bytes = "vec", tag = "7")]
+    pub cutoff_hash: Vec<u8>,
+}
+
+/// "I have seen these membership operations": limits how far back a later
+/// removal by the same author may claim to cut.
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct MemberAckBody {
+    #[prost(bytes = "vec", tag = "1")]
+    pub circle_id: Vec<u8>,
+    #[prost(message, repeated, tag = "2")]
+    pub seen: Vec<VvEntry>,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -197,6 +226,30 @@ pub struct PairResponse {
     /// The `MemberAdd` operation for the joiner: its proof of membership.
     #[prost(message, optional, tag = "4")]
     pub add_op: Option<SignedOp>,
+    /// Founder of the circle (32 bytes).
+    #[prost(bytes = "vec", tag = "5")]
+    pub founder: Vec<u8>,
+    /// Every membership operation the host knows. The joiner evaluates
+    /// them itself and arrives at the host's member list.
+    #[prost(message, repeated, tag = "6")]
+    pub membership: Vec<SignedOp>,
+    /// Acknowledgements the host has recorded.
+    #[prost(message, repeated, tag = "7")]
+    pub acks: Vec<AckEntry>,
+}
+
+/// `author`, at its sequence number `seq`, acknowledged `target`'s log up
+/// to `target_seq`.
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct AckEntry {
+    #[prost(bytes = "vec", tag = "1")]
+    pub author: Vec<u8>,
+    #[prost(uint64, tag = "2")]
+    pub seq: u64,
+    #[prost(bytes = "vec", tag = "3")]
+    pub target: Vec<u8>,
+    #[prost(uint64, tag = "4")]
+    pub target_seq: u64,
 }
 
 // ---------------------------------------------------------------- sync
@@ -224,6 +277,10 @@ pub struct SyncHello {
     /// connection to it is dead. Empty = unknown.
     #[prost(bytes = "vec", tag = "4")]
     pub instance: Vec<u8>,
+    /// Removals the sender signed itself. A receiver that considers the
+    /// sender removed needs them to see a mutual removal.
+    #[prost(message, repeated, tag = "5")]
+    pub removals: Vec<SignedOp>,
 }
 
 /// Liveness probe on an established sync session; answered with `Pong`.
@@ -269,9 +326,9 @@ pub enum RejectCode {
 pub struct SyncReject {
     #[prost(enumeration = "RejectCode", tag = "1")]
     pub code: i32,
-    /// Optional `MemberRemove` operation explaining the rejection.
-    #[prost(message, optional, tag = "2")]
-    pub proof: Option<SignedOp>,
+    /// `MemberRemove` operations explaining the rejection.
+    #[prost(message, repeated, tag = "2")]
+    pub proofs: Vec<SignedOp>,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -308,6 +365,29 @@ pub struct XferRequest {
     pub seq: u64,
     #[prost(uint64, tag = "3")]
     pub offset: u64,
+    /// The receiver's relay policy (`XferPolicy`). The sender applies the
+    /// stricter of this and its own to the path it sends on.
+    #[prost(enumeration = "XferPolicy", tag = "4")]
+    pub policy: i32,
+    /// The receiver's user agreed to this file travelling over the relay.
+    #[prost(bool, tag = "5")]
+    pub relay_ok: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, prost::Enumeration)]
+#[repr(i32)]
+pub enum XferPolicy {
+    Default = 0,
+    DirectOnly = 1,
+}
+
+/// Path a transfer travels on, as seen by the sending side.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, prost::Enumeration)]
+#[repr(i32)]
+pub enum XferPath {
+    Unknown = 0,
+    Direct = 1,
+    Relay = 2,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, prost::Enumeration)]
@@ -323,6 +403,10 @@ pub enum XferStatus {
     BadOffset = 4,
     /// Too many transfers at once; try again later.
     Busy = 5,
+    /// The sender's path is the relay and a policy requires a direct path.
+    WaitDirect = 6,
+    /// The sender's path is the relay and the file needs the user's consent.
+    NeedConfirm = 7,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -332,11 +416,18 @@ pub struct XferHeader {
     /// Total file size.
     #[prost(uint64, tag = "2")]
     pub size: u64,
+    /// Path the sender is on when it answers.
+    #[prost(enumeration = "XferPath", tag = "3")]
+    pub path: i32,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
 pub struct XferTrailer {
-    /// BLAKE3 hash of the whole file (32 bytes).
+    /// BLAKE3 hash of the whole file (32 bytes), when the file is complete.
     #[prost(bytes = "vec", tag = "1")]
     pub blake3: Vec<u8>,
+    /// `Ok` when everything was sent; `WaitDirect` / `NeedConfirm` when the
+    /// sender stopped because of the relay policy (ask again later).
+    #[prost(enumeration = "XferStatus", tag = "2")]
+    pub status: i32,
 }

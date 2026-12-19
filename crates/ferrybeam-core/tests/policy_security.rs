@@ -112,7 +112,8 @@ async fn default_policy_small_files_use_the_relay_large_ones_ask() {
     b.wait_file(big2_id, FileState::WaitingDirect).await;
     tokio::time::sleep(Duration::from_millis(700)).await;
     assert_eq!(b.bytes_done(big2_id), 0);
-    // The path becomes direct: the transfer starts by itself.
+    // The path becomes direct (on both ends): the transfer starts by itself.
+    a.debug_set_path_override(Some(ConnState::Direct));
     b.debug_set_path_override(Some(ConnState::Direct));
     b.wait_file(big2_id, FileState::Done).await;
     assert_eq!(hash(&b.file(big2_id).local_path.unwrap()), hash(&big2));
@@ -165,12 +166,15 @@ async fn direct_only_holds_files_until_the_path_is_direct() {
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(b.file_state(id), Some(FileState::WaitingDirect));
 
-    // The path turns direct: it starts without any further action.
+    // The path turns direct (on both ends): it starts without any further
+    // action.
+    a.debug_set_path_override(Some(ConnState::Direct));
     b.debug_set_path_override(Some(ConnState::Direct));
     b.wait_file(id, FileState::Done).await;
     assert_eq!(hash(&b.file(id).local_path.unwrap()), hash(&src));
 
     // Switching the policy at run time takes effect for waiting downloads.
+    a.debug_set_path_override(None);
     b.debug_set_path_override(None);
     let src2 = a.dir().join("second.bin");
     make_file(&src2, 20 * KB, 2);
@@ -199,10 +203,16 @@ async fn direct_only_sender_keeps_bytes_back_on_the_relay() {
     let src = a.dir().join("held.bin");
     make_file(&src, 600 * KB, 1);
     let id = a.send_files(vec![src.clone()]).await.unwrap()[0];
-    b.wait_file(id, FileState::Downloading).await;
+    // The sender tells the receiver why nothing comes.
+    b.wait_file(id, FileState::WaitingDirect).await;
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert_eq!(a.debug_bytes_served(), 0);
     assert_eq!(b.bytes_done(id), 0);
+    assert_eq!(
+        b.file(id).path,
+        ConnState::Relay,
+        "the receiver shows the sender's path"
+    );
 
     a.debug_set_path_override(None);
     b.wait_file(id, FileState::Done).await;
@@ -319,6 +329,7 @@ async fn try_sync(
             vv: Vec::new(),
             proof,
             instance: Vec::new(),
+            removals: Vec::new(),
         })),
     };
     send_frame(&mut send, &hello).await;
@@ -344,6 +355,8 @@ async fn try_xfer(endpoint: &Endpoint, target: EndpointAddr, item: ferrybeam_cor
         author: item.author.as_bytes().to_vec(),
         seq: item.seq,
         offset: 0,
+        policy: 0,
+        relay_ok: true,
     };
     let body = request.encode_to_vec();
     if send
@@ -387,7 +400,7 @@ async fn strangers_and_removed_devices_are_refused_on_every_protocol() {
         .await
         .expect("a reject frame");
     assert_eq!(reject.code, proto::RejectCode::NotMember as i32);
-    assert!(reject.proof.is_none());
+    assert!(reject.proofs.is_empty());
     // The node closes the connection; nothing else is answered.
     let closed = tokio::time::timeout(Duration::from_secs(10), conn.closed()).await;
     assert!(closed.is_ok(), "connection is closed after the rejection");
@@ -399,7 +412,7 @@ async fn strangers_and_removed_devices_are_refused_on_every_protocol() {
         .expect("a reject frame");
     assert_eq!(reject.code, proto::RejectCode::CircleMismatch as i32);
     // A stranger replaying somebody else's membership proof gains nothing.
-    let a_log_len = a.debug_op_count();
+    let c_log_len = a.debug_log_tip(c.id()).0;
     stranger.close().await;
 
     // 2. Gamma is removed while it is switched off, so it cannot react.
@@ -421,7 +434,7 @@ async fn strangers_and_removed_devices_are_refused_on_every_protocol() {
             .expect("a reject frame");
         assert_eq!(reject.code, proto::RejectCode::NotMember as i32);
         // The rejection carries the signed removal, so the device can learn it.
-        let proof = reject.proof.expect("removal proof");
+        let proof = reject.proofs.first().cloned().expect("removal proof");
         let op = ferrybeam_core::op::Op::verify(&proof).unwrap();
         assert!(matches!(
             op.body,
@@ -436,9 +449,9 @@ async fn strangers_and_removed_devices_are_refused_on_every_protocol() {
         "no file byte for non-members"
     );
     assert_eq!(
-        a.debug_op_count(),
-        a_log_len + 1,
-        "only the removal was added to the log"
+        a.debug_log_tip(c_id).0,
+        c_log_len,
+        "nothing signed with the removed key was taken"
     );
 
     // 3. When gamma itself comes back it finds out and starts over alone.
@@ -558,18 +571,20 @@ async fn mailbox_envelopes_and_direct_sync_give_the_same_result() {
     // Beta wakes up alone and reads its mailbox, newest first and twice.
     let b = b_stopped.start().await;
     assert_eq!(b.texts(), vec!["while both are online"]);
-    assert!(b.ingest_envelope(&envelopes[1]).unwrap());
-    assert_eq!(
-        b.texts(),
-        vec!["while both are online", "second offline message"]
-    );
+    // The newer one cannot be linked to alpha's log yet (the first message
+    // and the large one come before it): it waits, without effect.
+    assert!(!b.ingest_envelope(&envelopes[1]).unwrap());
+    assert_eq!(b.texts(), vec!["while both are online"]);
     assert!(b.ingest_envelope(&envelopes[0]).unwrap());
     assert!(
         !b.ingest_envelope(&envelopes[0]).unwrap(),
         "duplicates are ignored"
     );
     assert!(!b.ingest_envelope(&envelopes[1]).unwrap());
-    assert_eq!(b.texts().len(), 3);
+    assert_eq!(
+        b.texts(),
+        vec!["while both are online", "first offline message"]
+    );
     // Envelopes for somebody else or damaged ones are rejected.
     let mut damaged = envelopes[0].clone();
     let last = damaged.len() - 1;
@@ -664,4 +679,79 @@ async fn settings_persist_and_switching_to_offline_rebinds() {
     assert_eq!(a.settings(), wanted);
     assert_eq!(a.device().unwrap().name, "alpha");
     synced(&[&a, &b]).await;
+}
+
+/// Review finding 4: the two ends of a connection choose their paths
+/// independently. The bytes travel on the path the *sender* is on, so the
+/// sender decides, applying the stricter of both policies.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn sender_enforces_both_policies_when_the_path_views_differ() {
+    let relay = relay().await;
+    let a = Peer::start("alpha", Opts::relay(&relay)).await;
+    let b = Peer::start("beta", Opts::relay(&relay)).await;
+    pair(&a, &b).await;
+    // From here on alpha (the sender) is on the relay while beta still
+    // sees a direct path.
+    a.debug_set_path_override(Some(ConnState::Relay));
+    assert_eq!(b.peer_state(&a), ConnState::Direct);
+
+    // 1. Both `Default`, large file: beta's own view would not ask, but
+    //    nothing leaves alpha until beta's user agrees.
+    let big = a.dir().join("big.bin");
+    make_file(&big, THRESHOLD as usize + 300 * KB, 1);
+    let mut b_events = b.events();
+    let big_id = a.send_files(vec![big.clone()]).await.unwrap()[0];
+    let (asked, _) = wait_relay_confirm(&mut b_events).await;
+    assert_eq!(asked, big_id);
+    b.wait_file(big_id, FileState::NeedRelayConfirm).await;
+    assert_eq!(
+        a.debug_bytes_served(),
+        0,
+        "nothing was sent over the relay unasked"
+    );
+    assert_eq!(b.file(big_id).path, ConnState::Relay);
+    b.confirm_relay(big_id, true).unwrap();
+    b.wait_file(big_id, FileState::Done).await;
+    assert_eq!(hash(&b.file(big_id).local_path.unwrap()), hash(&big));
+    // The receiver records the path the data really took.
+    assert_eq!(b.file(big_id).done_path, Some(ConnState::Relay));
+    let served = a.debug_bytes_served();
+    assert_eq!(served, THRESHOLD + 300 * KB as u64);
+
+    // A small file needs no question.
+    let small = a.dir().join("small.bin");
+    make_file(&small, 100 * KB, 2);
+    let small_id = a.send_files(vec![small]).await.unwrap()[0];
+    b.wait_file(small_id, FileState::Done).await;
+    assert_eq!(b.file(small_id).done_path, Some(ConnState::Relay));
+
+    // 2. Beta switches to `DirectOnly` (alpha stays `Default`): alpha
+    //    honours beta's policy on alpha's own path, even for a tiny file
+    //    and even though beta sees a direct path.
+    b.set_settings(Settings {
+        relay_policy: RelayPolicy::DirectOnly,
+        ..b.settings()
+    })
+    .await
+    .unwrap();
+    let served = a.debug_bytes_served();
+    let tiny = a.dir().join("tiny.bin");
+    make_file(&tiny, 10 * KB, 3);
+    let tiny_id = a.send_files(vec![tiny.clone()]).await.unwrap()[0];
+    b.wait_file(tiny_id, FileState::WaitingDirect).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(
+        a.debug_bytes_served(),
+        served,
+        "DirectOnly: not one byte over the relay"
+    );
+    // Consent given earlier or now does not override `DirectOnly`.
+    b.confirm_relay(tiny_id, true).unwrap();
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(a.debug_bytes_served(), served);
+    // Alpha's path becomes direct: it starts by itself.
+    a.debug_set_path_override(None);
+    b.wait_file(tiny_id, FileState::Done).await;
+    assert_eq!(hash(&b.file(tiny_id).local_path.unwrap()), hash(&tiny));
+    assert_eq!(b.file(tiny_id).done_path, Some(ConnState::Direct));
 }

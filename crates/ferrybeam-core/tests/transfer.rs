@@ -387,3 +387,71 @@ async fn changed_or_missing_source_is_reported() {
     assert!(!b.downloads().join("edited.txt").exists());
     assert!(!b.downloads().join("removed.txt").exists());
 }
+
+/// Review finding 5: a file entry carries the hash of its content, signed
+/// by its author. A member that serves something else (here: a copy that
+/// was altered after it was downloaded, same size, same modification time)
+/// is found out, and the altered content is neither kept nor passed on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn content_from_any_source_is_checked_against_the_signed_hash() {
+    let relay = relay().await;
+    let a = Peer::start("alpha", Opts::relay(&relay)).await;
+    let b = Peer::start("beta", Opts::relay(&relay)).await;
+    let c = Peer::start("gamma", Opts::relay(&relay)).await;
+    pair(&a, &b).await;
+    pair(&a, &c).await;
+    synced(&[&a, &b, &c]).await;
+    no_auto_download(&c).await;
+
+    let src = a.dir().join("contract.pdf");
+    make_file(&src, 400 * KB, 11);
+    let mut a_events = a.events();
+    let id = a.send_files(vec![src.clone()]).await.unwrap()[0];
+    // Hashing is reported while the entry is being prepared.
+    let prepared = wait_event(&mut a_events, LONG, |ev| match ev {
+        Event::SendPreparing {
+            files_done,
+            files_total,
+            bytes_done,
+            bytes_total,
+            ..
+        } if files_done == files_total => Some((*files_total, *bytes_done, *bytes_total)),
+        _ => None,
+    })
+    .await;
+    assert_eq!(prepared, Some((1, 400 * KB as u64, 400 * KB as u64)));
+    b.wait_file(id, FileState::Done).await;
+    synced(&[&a, &b, &c]).await;
+
+    // Beta's copy is altered behind the application's back.
+    let copy = b.file(id).local_path.unwrap();
+    let modified = std::fs::metadata(&copy).unwrap().modified().unwrap();
+    let mut bytes = std::fs::read(&copy).unwrap();
+    bytes[1000] ^= 0xFF;
+    std::fs::write(&copy, &bytes).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&copy)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+
+    // The author goes away; gamma can only get the file from beta.
+    let a_stopped = a.stop().await;
+    c.download(id).unwrap();
+    c.wait_file(id, FileState::Failed).await;
+    let item = c.file(id);
+    assert_eq!(
+        item.error_code,
+        Some(ferrybeam_core::ErrorCode::HashMismatch)
+    );
+    assert!(item.local_path.is_none());
+    assert!(!c.downloads().join("contract.pdf").exists());
+
+    // With the author back, a retry gets the real content.
+    let a = a_stopped.start().await;
+    synced(&[&a, &c]).await;
+    c.download(id).unwrap();
+    c.wait_file(id, FileState::Done).await;
+    assert_eq!(hash(&c.file(id).local_path.unwrap()), hash(&src));
+}

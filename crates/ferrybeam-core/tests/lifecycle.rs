@@ -547,5 +547,7 @@ async fn short_relay_episode_does_not_ask_the_user() {
     );
     b.confirm_relay(id2, true).unwrap();
     b.wait_file(id2, FileState::Done).await;
-    assert_eq!(b.file(id2).done_path, Some(ConnState::Relay));
+    // What is recorded is the path the sender reported for the data, which
+    // stayed direct here (only the receiver's own view was on the relay).
+    assert_eq!(b.file(id2).done_path, Some(ConnState::Direct));
 }

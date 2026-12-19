@@ -247,6 +247,7 @@ mod tests {
             author,
             3,
             99 << 16,
+            [1; 32],
             OpBody::Text {
                 text: "t".repeat(len),
             },
@@ -274,6 +275,7 @@ mod tests {
             &author,
             1,
             1,
+            [0; 32],
             OpBody::Text {
                 text: "a very secret sentence".into(),
             },
@@ -354,7 +356,14 @@ mod tests {
         let ops: Vec<Op> = (1..=5)
             .map(|seq| {
                 let text = format!("m{seq}");
-                Op::create(&author, seq, seq << 16, OpBody::Text { text }).unwrap()
+                Op::create(
+                    &author,
+                    seq,
+                    seq << 16,
+                    if seq == 1 { [0; 32] } else { [7; 32] },
+                    OpBody::Text { text },
+                )
+                .unwrap()
             })
             .collect();
         let env = seal_batch(&ops, &rid, MAX_ENVELOPE_BYTES).unwrap();

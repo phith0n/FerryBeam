@@ -38,7 +38,7 @@ use crate::{
     node::{lock, Inner, MAX_FILES_PER_SEND},
     op::OpBody,
     pair::Busy,
-    proto::{self, XferStatus},
+    proto::{self, XferPolicy, XferStatus},
     sanitize,
     store::{FileMeta, FileRow, LocalSource, RelayChoice},
     types::{ConnState, DeviceId, Event, FileState, ItemId, RelayPolicy, Upload, UploadState},
@@ -58,6 +58,13 @@ const TRAILER_TIMEOUT: Duration = Duration::from_secs(60);
 const PROGRESS_EVENT_INTERVAL: Duration = Duration::from_millis(200);
 const PROGRESS_SAVE_INTERVAL: Duration = Duration::from_secs(1);
 const UPLOAD_EVENT_INTERVAL: Duration = Duration::from_millis(500);
+/// How long the sending side waits for its path to leave the relay before
+/// it tells the receiver to wait.
+const SENDER_SETTLE: Duration = Duration::from_secs(2);
+/// How often a receiver asks again while the sender holds a file back.
+const HOLD_RETRY: Duration = Duration::from_millis(1500);
+/// Largest data frame accepted.
+const MAX_DATA_FRAME: usize = 1024 * 1024;
 /// A download that has to wait for a direct path says so only after this
 /// long, so a short hiccup does not flash a waiting state.
 const WAIT_NOTICE: Duration = Duration::from_secs(1);
@@ -110,6 +117,8 @@ fn file_entry(
         mime,
         batch_id,
         rel_path,
+        // Filled in by `collect_files` once the file has been read.
+        blake3: [0; 32],
     };
     let source = LocalSource {
         path,
@@ -119,10 +128,94 @@ fn file_entry(
     Ok((body, Some(source)))
 }
 
-/// Expands the paths given to `send_files` into file operations. Folders
-/// are walked recursively (symbolic links are skipped); their files carry
-/// `rel_path = <folder name>/<sub dirs>/<file name>`.
-pub(crate) fn collect_files(paths: &[PathBuf]) -> Result<Vec<(OpBody, Option<LocalSource>)>> {
+/// Progress of [`collect_files`].
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Preparing {
+    pub files_done: u64,
+    pub files_total: u64,
+    pub bytes_done: u64,
+    pub bytes_total: u64,
+}
+
+/// BLAKE3 of a file, read in one pass. `seen` is called with the number of
+/// bytes read so far.
+fn hash_file(path: &Path, seen: &mut dyn FnMut(u64)) -> std::io::Result<([u8; 32], u64)> {
+    use std::io::Read;
+    let mut file = fs::File::open(path)?;
+    let mut hasher = blake3::Hasher::new();
+    let mut buf = vec![0u8; 1024 * 1024];
+    let mut total = 0u64;
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+        total += n as u64;
+        seen(total);
+    }
+    Ok((*hasher.finalize().as_bytes(), total))
+}
+
+/// Expands the paths given to `send_files` into file operations and reads
+/// every file once to compute its content hash (part of the signed entry).
+/// Folders are walked recursively (symbolic links are skipped); their files
+/// carry `rel_path = <folder name>/<sub dirs>/<file name>`.
+pub(crate) fn collect_files(
+    paths: &[PathBuf],
+    progress: &mut dyn FnMut(Preparing),
+) -> Result<Vec<(OpBody, Option<LocalSource>)>> {
+    let mut entries = scan_files(paths)?;
+    let files_total = entries.len() as u64;
+    let bytes_total: u64 = entries
+        .iter()
+        .filter_map(|(_, source)| source.as_ref().map(|s| s.size))
+        .sum();
+    let mut bytes_before = 0u64;
+    progress(Preparing {
+        files_done: 0,
+        files_total,
+        bytes_done: 0,
+        bytes_total,
+    });
+    for (index, (body, source)) in entries.iter_mut().enumerate() {
+        let (Some(source), OpBody::File { blake3, .. }) = (source.as_ref(), body) else {
+            continue;
+        };
+        let changed = || {
+            Error::InvalidArgument(format!(
+                "file changed while it was being read: {}",
+                source.path.display()
+            ))
+        };
+        let (hash, read) = hash_file(&source.path, &mut |n| {
+            progress(Preparing {
+                files_done: index as u64,
+                files_total,
+                bytes_done: (bytes_before + n).min(bytes_total),
+                bytes_total,
+            })
+        })
+        .map_err(|e| Error::Io(format!("cannot read {}: {e}", source.path.display())))?;
+        // The entry must describe exactly the bytes that were hashed.
+        let meta = fs::metadata(&source.path).map_err(|_| changed())?;
+        if read != source.size || meta.len() != source.size || mtime_ns(&meta) != source.mtime_ns {
+            return Err(changed());
+        }
+        *blake3 = hash;
+        bytes_before += source.size;
+        progress(Preparing {
+            files_done: index as u64 + 1,
+            files_total,
+            bytes_done: bytes_before,
+            bytes_total,
+        });
+    }
+    Ok(entries)
+}
+
+/// Lists the files `send_files` was asked to send (no content is read).
+fn scan_files(paths: &[PathBuf]) -> Result<Vec<(OpBody, Option<LocalSource>)>> {
     let mut out = Vec::new();
     let mut metas = Vec::with_capacity(paths.len());
     for path in paths {
@@ -240,12 +333,60 @@ fn receiver_gate(
     }
 }
 
-/// May the sender push file bytes over `path`?
-fn sender_gate(policy: RelayPolicy, path: ConnState) -> Gate {
-    if path == ConnState::Relay && policy == RelayPolicy::DirectOnly {
-        Gate::WaitDirect
-    } else {
-        Gate::Open
+/// Decides, on the sending side, whether file bytes may leave over the
+/// path the sender is on. The sender's path is the one the bytes actually
+/// take, so this is the decision that counts. It applies the stricter of
+/// both devices' policies and returns the reason for holding back, if any.
+fn sender_hold(
+    own: RelayPolicy,
+    peer: XferPolicy,
+    relay_ok: bool,
+    size: u64,
+    threshold: u64,
+    path: ConnState,
+) -> Option<XferStatus> {
+    if path != ConnState::Relay {
+        return None;
+    }
+    if own != RelayPolicy::Default || peer != XferPolicy::Default {
+        return Some(XferStatus::WaitDirect);
+    }
+    if size >= threshold && !relay_ok {
+        return Some(XferStatus::NeedConfirm);
+    }
+    None
+}
+
+fn path_code(path: ConnState) -> i32 {
+    match path {
+        ConnState::Relay => proto::XferPath::Relay as i32,
+        ConnState::Direct => proto::XferPath::Direct as i32,
+        ConnState::Offline => proto::XferPath::Unknown as i32,
+    }
+}
+
+fn path_tag(path: ConnState) -> u8 {
+    match path {
+        ConnState::Relay => 2,
+        _ => 1,
+    }
+}
+
+/// The relay is often a passing state (see `relay_grace`): gives the path a
+/// moment to leave it before the sender tells the receiver to wait.
+async fn settled_hold(
+    watch: &mut PolicyWatch,
+    hold: &(dyn Fn(&PolicyWatch) -> Option<XferStatus> + Sync),
+) -> Option<XferStatus> {
+    hold(watch)?;
+    let deadline = tokio::time::Instant::now() + SENDER_SETTLE;
+    loop {
+        tokio::select! {
+            _ = tokio::time::sleep_until(deadline) => return hold(watch),
+            _ = watch.changed() => {
+                hold(watch)?;
+            }
+        }
     }
 }
 
@@ -520,6 +661,7 @@ async fn serve_stream(
     let reply = |status: XferStatus, size: u64| proto::XferHeader {
         status: status as i32,
         size,
+        path: proto::XferPath::Unknown as i32,
     };
     if permit.is_none() {
         write_frame(&mut send, &reply(XferStatus::Busy, 0)).await?;
@@ -548,6 +690,33 @@ async fn serve_stream(
         let _ = send.finish();
         return Ok(());
     }
+    // Content is always checked against the hash in the signed entry.
+    let Some(content_hash) = inner.store.file_meta(&id)?.and_then(|m| m.blake3) else {
+        write_frame(&mut send, &reply(XferStatus::NotFound, 0)).await?;
+        let _ = send.finish();
+        return Ok(());
+    };
+    let mut watch = PolicyWatch::new(inner, path_rx);
+    // An unknown policy value (newer peer) is treated as the strictest.
+    let peer_policy = XferPolicy::try_from(request.policy).unwrap_or(XferPolicy::DirectOnly);
+    let threshold = inner.cfg.tuning.relay_confirm_threshold;
+    let hold = |watch: &PolicyWatch| {
+        sender_hold(
+            inner.settings().relay_policy,
+            peer_policy,
+            request.relay_ok,
+            size,
+            threshold,
+            watch.path(inner),
+        )
+    };
+    if let Some(status) = settled_hold(&mut watch, &hold).await {
+        let mut header = reply(status, size);
+        header.path = path_code(watch.path(inner));
+        write_frame(&mut send, &header).await?;
+        let _ = send.finish();
+        return Ok(());
+    }
     let mut file = match tokio::fs::File::open(&path).await {
         Ok(f) => f,
         Err(_) => {
@@ -559,55 +728,27 @@ async fn serve_stream(
             return Ok(());
         }
     };
-    write_frame(&mut send, &reply(XferStatus::Ok, size)).await?;
-
-    let mut buf = vec![0u8; CHUNK];
-    // The trailer needs the hash of the whole file. Reuse a cached one, or
-    // hash while streaming (and hash the skipped prefix first on a resume).
-    let mut hasher = match row.hash {
-        Some(_) => None,
-        None => Some(blake3::Hasher::new()),
-    };
+    let mut header = reply(XferStatus::Ok, size);
+    header.path = path_code(watch.path(inner));
+    write_frame(&mut send, &header).await?;
     if request.offset > 0 {
-        match hasher.as_mut() {
-            Some(h) => {
-                let mut left = request.offset;
-                while left > 0 {
-                    let want = left.min(CHUNK as u64) as usize;
-                    let n = file.read(&mut buf[..want]).await?;
-                    if n == 0 {
-                        break;
-                    }
-                    h.update(&buf[..n]);
-                    left -= n as u64;
-                }
-                if left > 0 {
-                    let _ = send.reset(RESET_SOURCE_CHANGED.into());
-                    mark_source_unavailable(inner, &id);
-                    return Err(Error::SourceUnavailable);
-                }
-            }
-            None => {
-                file.seek(SeekFrom::Start(request.offset)).await?;
-            }
-        }
+        file.seek(SeekFrom::Start(request.offset)).await?;
     }
 
-    let mut watch = PolicyWatch::new(inner, path_rx);
+    // Data frames: one byte naming the path this chunk leaves on, a length,
+    // the bytes. A zero byte ends the data; the trailer follows.
+    let mut buf = vec![0u8; CHUNK];
     let mut left = size - request.offset;
     let mut upload =
         UploadTracker::start(inner, id, remote, request.offset, size, watch.path(inner));
+    let mut held = None;
     while left > 0 {
-        // Policy is checked for every chunk, so a path change mid-transfer
-        // pauses or resumes the stream without breaking it.
-        loop {
-            let policy = inner.settings().relay_policy;
-            if sender_gate(policy, watch.path(inner)) == Gate::Open {
+        // The policy is checked for every chunk against the path the bytes
+        // would leave on now.
+        if hold(&watch).is_some() {
+            if let Some(status) = settled_hold(&mut watch, &hold).await {
+                held = Some(status);
                 break;
-            }
-            tokio::select! {
-                _ = watch.changed() => {}
-                _ = send.stopped() => return Ok(()),
             }
         }
         let want = left.min(CHUNK as u64) as usize;
@@ -615,21 +756,40 @@ async fn serve_stream(
         if n == 0 {
             break;
         }
-        if let Some(h) = hasher.as_mut() {
-            h.update(&buf[..n]);
-        }
-        send.write_all(&buf[..n])
-            .await
-            .map_err(|e| Error::Network(e.to_string()))?;
+        let path_now = watch.path(inner);
+        let mut head = [0u8; 5];
+        head[0] = path_tag(path_now);
+        head[1..].copy_from_slice(&(n as u32).to_be_bytes());
+        let net = |e: iroh::endpoint::WriteError| Error::Network(e.to_string());
+        send.write_all(&head).await.map_err(net)?;
+        send.write_all(&buf[..n]).await.map_err(net)?;
         left -= n as u64;
         inner.bytes_served.fetch_add(n as u64, Ordering::Relaxed);
-        upload.progress(size - left, watch.path(inner));
+        upload.progress(size - left, path_now);
         #[cfg(feature = "test-utils")]
         if let Some(delay) = inner.cfg.test.send_chunk_delay {
             tokio::time::sleep(delay).await;
         }
     }
-    // The file must still be what we started with.
+    send.write_all(&[0u8])
+        .await
+        .map_err(|e| Error::Network(e.to_string()))?;
+    if let Some(status) = held {
+        // Stopped by the relay policy: the receiver keeps what it has and
+        // asks again (with the user's consent, or once the path is direct).
+        write_frame(
+            &mut send,
+            &proto::XferTrailer {
+                blake3: Vec::new(),
+                status: status as i32,
+            },
+        )
+        .await?;
+        let _ = send.finish();
+        let _ = tokio::time::timeout(Duration::from_secs(5), send.stopped()).await;
+        return Ok(());
+    }
+    // The file must still be what was announced.
     let still_same = left == 0
         && tokio::fs::metadata(&path)
             .await
@@ -641,21 +801,11 @@ async fn serve_stream(
         }
         return Err(Error::SourceUnavailable);
     }
-    let hash: [u8; 32] = match (row.hash, hasher) {
-        (Some(h), _) => h,
-        (None, Some(h)) => {
-            let hash = *h.finalize().as_bytes();
-            if let Err(e) = inner.store.set_file_hash(&id, &hash) {
-                debug!("cannot cache file hash: {e}");
-            }
-            hash
-        }
-        (None, None) => return Err(Error::Storage("file hash is missing".into())),
-    };
     write_frame(
         &mut send,
         &proto::XferTrailer {
-            blake3: hash.to_vec(),
+            blake3: content_hash.to_vec(),
+            status: XferStatus::Ok as i32,
         },
     )
     .await?;
@@ -755,11 +905,11 @@ pub(crate) struct DownloadHandle {
     /// Set when the user cancelled: discard the partial file and go back to
     /// `Remote`. Otherwise (shutdown) everything is left for a later resume.
     discard: Arc<AtomicBool>,
-    /// Current transfer path, see [`path_code`].
+    /// Current transfer path, see [`path_atom`].
     path: Arc<AtomicU8>,
 }
 
-fn path_code(state: ConnState) -> u8 {
+fn path_atom(state: ConnState) -> u8 {
     match state {
         ConnState::Offline => 0,
         ConnState::Relay => 1,
@@ -862,6 +1012,8 @@ pub(crate) fn start_download(inner: &Arc<Inner>, item: ItemId) -> Result<()> {
         cancel: handle.cancel.clone(),
         discard: handle.discard.clone(),
         path: handle.path.clone(),
+        held_since: Mutex::new(None),
+        asked: AtomicBool::new(false),
     };
     downloads.insert(item, handle);
     drop(downloads);
@@ -950,6 +1102,9 @@ enum FetchError {
     SourceUnavailable,
     Cancelled,
     HashMismatch,
+    /// The sender holds the file back because of the relay policy; ask
+    /// again (the waiting has already been done).
+    Held,
     /// Connection level trouble; trying again later can work.
     Transient(String),
     /// Local failure (disk full, permissions): retrying will not help.
@@ -1047,6 +1202,11 @@ struct DownloadTask {
     cancel: CancellationToken,
     discard: Arc<AtomicBool>,
     path: Arc<AtomicU8>,
+    /// Since when the sending side has been holding the file back because
+    /// its path is the relay.
+    held_since: Mutex<Option<Instant>>,
+    /// The user was already asked during this hold.
+    asked: AtomicBool,
 }
 
 enum End {
@@ -1112,7 +1272,7 @@ impl DownloadTask {
     }
 
     fn set_path(&self, path: ConnState) {
-        self.path.store(path_code(path), Ordering::Relaxed);
+        self.path.store(path_atom(path), Ordering::Relaxed);
     }
 
     fn current_path(&self) -> ConnState {
@@ -1211,6 +1371,10 @@ impl DownloadTask {
                         retry_now = true;
                         break;
                     }
+                    Err(FetchError::Held) => {
+                        retry_now = true;
+                        break;
+                    }
                     Err(FetchError::Transient(reason)) => {
                         debug!(item = %item, peer = %source.short(), "transfer interrupted: {reason}");
                     }
@@ -1299,10 +1463,66 @@ impl DownloadTask {
             .unwrap_or(RelayChoice::Unset)
     }
 
+    /// The sender says it will not send over the relay it is on. Shows the
+    /// right waiting state (asking the user only when the relay has lasted
+    /// `relay_grace`), waits a moment, and lets the caller ask again.
+    async fn wait_remote_hold(
+        &self,
+        status: XferStatus,
+        watch: &mut PolicyWatch,
+        permit: &mut Option<OwnedSemaphorePermit>,
+        done: u64,
+    ) -> FetchError {
+        let inner = &self.inner;
+        let total = self.meta.size;
+        permit.take();
+        self.set_path(ConnState::Relay);
+        let since = *lock(&self.held_since).get_or_insert_with(Instant::now);
+        let held = since.elapsed();
+        let ask = status == XferStatus::NeedConfirm
+            && inner.settings().relay_policy == RelayPolicy::Default
+            && self.relay_choice() == RelayChoice::Unset
+            && held >= inner.cfg.tuning.relay_grace;
+        let state = inner.store.file(&self.item).ok().flatten().map(|r| r.state);
+        if ask {
+            if !self.asked.swap(true, Ordering::Relaxed)
+                || state != Some(FileState::NeedRelayConfirm)
+            {
+                set_state(
+                    inner,
+                    &self.item,
+                    FileState::NeedRelayConfirm,
+                    None,
+                    done,
+                    total,
+                );
+                inner.emit(Event::RelayConfirmNeeded {
+                    item: self.item,
+                    size: total,
+                });
+            }
+        } else if held >= WAIT_NOTICE.min(inner.cfg.tuning.relay_grace)
+            && state != Some(FileState::WaitingDirect)
+        {
+            set_state(
+                inner,
+                &self.item,
+                FileState::WaitingDirect,
+                None,
+                done,
+                total,
+            );
+        }
+        tokio::select! {
+            _ = self.cancel.cancelled() => FetchError::Cancelled,
+            _ = watch.changed() => FetchError::Held,
+            _ = tokio::time::sleep(HOLD_RETRY) => FetchError::Held,
+        }
+    }
+
     fn gate(&self, watch: &mut PolicyWatch) -> Gate {
         let inner = &self.inner;
         let path = watch.observe(inner);
-        self.set_path(path);
         receiver_gate(
             inner.settings().relay_policy,
             path,
@@ -1468,10 +1688,18 @@ impl DownloadTask {
             .open_bi()
             .await
             .map_err(|e| FetchError::Transient(e.to_string()))?;
+        let own_policy = inner.settings().relay_policy;
         let request = proto::XferRequest {
             author: item.author.as_bytes().to_vec(),
             seq: item.seq,
             offset,
+            policy: if own_policy == RelayPolicy::Default {
+                XferPolicy::Default
+            } else {
+                XferPolicy::DirectOnly
+            } as i32,
+            relay_ok: own_policy == RelayPolicy::Default
+                && self.relay_choice() == RelayChoice::Allow,
         };
         write_frame(&mut send, &request).await.map_err(transient)?;
         let _ = send.finish();
@@ -1487,6 +1715,11 @@ impl DownloadTask {
                 file.set_len(0).await?;
                 return Err(FetchError::Transient("offset refused; restarting".into()));
             }
+            status @ (XferStatus::WaitDirect | XferStatus::NeedConfirm) => {
+                return Err(self
+                    .wait_remote_hold(status, &mut watch, &mut permit, done)
+                    .await);
+            }
             XferStatus::Busy | XferStatus::Unspecified => {
                 return Err(FetchError::Transient("peer is busy".into()))
             }
@@ -1495,48 +1728,86 @@ impl DownloadTask {
             // The file no longer matches what was announced.
             return Err(FetchError::SourceUnavailable);
         }
+        // From here on the path shown is the one the sender reports: that
+        // is the path the bytes really travel on.
+        let sender_path = |code: i32| match proto::XferPath::try_from(code) {
+            Ok(proto::XferPath::Relay) => ConnState::Relay,
+            _ => ConnState::Direct,
+        };
+        self.set_path(sender_path(header.path));
+        *lock(&self.held_since) = None;
+        self.asked.store(false, Ordering::Relaxed);
+        if permit.is_none() {
+            permit = Some(self.acquire_slot().await?);
+        }
 
         set_state(inner, &item, FileState::Downloading, None, done, total);
         let mut last_event = Instant::now();
         let mut last_save = Instant::now();
         let mut left = total - offset;
-        while left > 0 {
+        let net = |e: &dyn std::fmt::Display| FetchError::Transient(e.to_string());
+        let trailer: proto::XferTrailer = loop {
             if self.gate(&mut watch) != Gate::Open {
-                // Stop reading: flow control pauses the sender. The stream
-                // stays open and continues when the gate opens again.
+                // This device's own view says "relay" and its policy does
+                // not allow that: stop reading (flow control pauses the
+                // sender) until the gate opens again.
                 let _ = inner.store.set_file_progress(&item, done);
+                self.set_path(ConnState::Relay);
                 self.wait_for_gate(&mut watch, &mut permit, done).await?;
                 set_state(inner, &item, FileState::Downloading, None, done, total);
             }
-            let want = left.min(CHUNK as u64) as usize;
-            let n = tokio::select! {
-                _ = self.cancel.cancelled() => {
-                    let _ = file.flush().await;
-                    let _ = inner.store.set_file_progress(&item, done);
-                    return Err(FetchError::Cancelled);
+            // Frame head: path tag, then (for data) the length.
+            let mut tag = [0u8; 1];
+            let read_head = async {
+                recv.read_exact(&mut tag).await.map_err(|e| net(&e))?;
+                if tag[0] == 0 {
+                    return Ok(None);
                 }
-                r = recv.read(&mut buf[..want]) => r,
+                let mut len = [0u8; 4];
+                recv.read_exact(&mut len).await.map_err(|e| net(&e))?;
+                Ok::<_, FetchError>(Some(u32::from_be_bytes(len) as usize))
             };
-            let n = match n {
-                Ok(Some(n)) => n,
+            let head = tokio::select! {
+                _ = self.cancel.cancelled() => Err(FetchError::Cancelled),
+                h = read_head => h,
+            };
+            let len = match head {
+                Ok(Some(len)) => len,
                 Ok(None) => {
-                    let _ = file.flush().await;
-                    let _ = inner.store.set_file_progress(&item, done);
-                    return Err(FetchError::Transient("stream ended early".into()));
+                    break tokio::select! {
+                        _ = self.cancel.cancelled() => return Err(FetchError::Cancelled),
+                        t = read_frame_timeout(&mut recv, MAX_XFER_FRAME, TRAILER_TIMEOUT) => t.map_err(transient)?,
+                    };
                 }
                 Err(e) => {
                     let _ = file.flush().await;
                     let _ = inner.store.set_file_progress(&item, done);
-                    return Err(FetchError::Transient(e.to_string()));
+                    return Err(e);
                 }
             };
-            file.write_all(&buf[..n]).await?;
-            hasher.update(&buf[..n]);
-            left -= n as u64;
-            done += n as u64;
+            if len == 0 || len > MAX_DATA_FRAME || len as u64 > left {
+                return Err(FetchError::Transient("malformed data frame".into()));
+            }
+            self.set_path(if tag[0] == 2 {
+                ConnState::Relay
+            } else {
+                ConnState::Direct
+            });
+            let body = tokio::select! {
+                _ = self.cancel.cancelled() => Err(FetchError::Cancelled),
+                r = recv.read_exact(&mut buf[..len]) => r.map_err(|e| net(&e)),
+            };
+            if let Err(e) = body {
+                let _ = file.flush().await;
+                let _ = inner.store.set_file_progress(&item, done);
+                return Err(e);
+            }
+            file.write_all(&buf[..len]).await?;
+            hasher.update(&buf[..len]);
+            left -= len as u64;
+            done += len as u64;
             if last_event.elapsed() >= PROGRESS_EVENT_INTERVAL {
                 last_event = Instant::now();
-                self.set_path(watch.path(inner));
                 inner.emit(Event::TransferProgress {
                     item,
                     state: FileState::Downloading,
@@ -1551,19 +1822,28 @@ impl DownloadTask {
                 file.flush().await?;
                 let _ = inner.store.set_file_progress(&item, done);
             }
-        }
+        };
         file.flush().await?;
         file.sync_all().await?;
         drop(file);
         let _ = inner.store.set_file_progress(&item, done);
-
-        let trailer: proto::XferTrailer = tokio::select! {
-            _ = self.cancel.cancelled() => return Err(FetchError::Cancelled),
-            t = read_frame_timeout(&mut recv, MAX_XFER_FRAME, TRAILER_TIMEOUT) => t.map_err(transient)?,
-        };
         let _ = recv.stop(0u32.into());
+        match XferStatus::try_from(trailer.status).unwrap_or(XferStatus::Unspecified) {
+            XferStatus::Ok => {}
+            status @ (XferStatus::WaitDirect | XferStatus::NeedConfirm) => {
+                return Err(self
+                    .wait_remote_hold(status, &mut watch, &mut permit, done)
+                    .await);
+            }
+            _ => return Err(FetchError::Transient("transfer ended early".into())),
+        }
+        if left != 0 {
+            return Err(FetchError::Transient("transfer ended early".into()));
+        }
+        // The content must be exactly what the author of the entry signed,
+        // whoever served it.
         let hash = *hasher.finalize().as_bytes();
-        if trailer.blake3.as_slice() != hash.as_slice() {
+        if self.meta.blake3 != Some(hash) {
             return Err(FetchError::HashMismatch);
         }
         inner
@@ -1619,15 +1899,40 @@ mod tests {
     }
 
     #[test]
-    fn sender_gate_only_blocks_direct_only_on_relay() {
+    fn sender_applies_the_stricter_policy_to_its_own_path() {
         use ConnState::{Direct, Relay};
+        let t = 20 * MB;
+        let d = RelayPolicy::Default;
+        let o = RelayPolicy::DirectOnly;
+        let pd = XferPolicy::Default;
+        let po = XferPolicy::DirectOnly;
+        // A direct path never holds anything back.
+        for own in [d, o, RelayPolicy::Offline] {
+            for peer in [pd, po] {
+                assert_eq!(sender_hold(own, peer, false, 100 * MB, t, Direct), None);
+            }
+        }
+        // On the relay: either side's DirectOnly wins, whatever was agreed.
         assert_eq!(
-            sender_gate(RelayPolicy::DirectOnly, Relay),
-            Gate::WaitDirect
+            sender_hold(o, pd, true, 1, t, Relay),
+            Some(XferStatus::WaitDirect)
         );
-        assert_eq!(sender_gate(RelayPolicy::DirectOnly, Direct), Gate::Open);
-        assert_eq!(sender_gate(RelayPolicy::Default, Relay), Gate::Open);
-        assert_eq!(sender_gate(RelayPolicy::Offline, Relay), Gate::Open);
+        assert_eq!(
+            sender_hold(d, po, true, 1, t, Relay),
+            Some(XferStatus::WaitDirect)
+        );
+        assert_eq!(
+            sender_hold(RelayPolicy::Offline, pd, true, 1, t, Relay),
+            Some(XferStatus::WaitDirect)
+        );
+        // Both Default: small files go, large ones need the receiver's
+        // user to agree.
+        assert_eq!(sender_hold(d, pd, false, t - 1, t, Relay), None);
+        assert_eq!(
+            sender_hold(d, pd, false, t, t, Relay),
+            Some(XferStatus::NeedConfirm)
+        );
+        assert_eq!(sender_hold(d, pd, true, t, t, Relay), None);
     }
 
     fn meta(name: &str, rel: Option<&str>) -> FileMeta {
@@ -1636,6 +1941,7 @@ mod tests {
             size: 3,
             rel_path: rel.map(str::to_owned),
             deleted: false,
+            blake3: None,
         }
     }
 
@@ -1718,7 +2024,7 @@ mod tests {
         let single = dir.path().join("single.pdf");
         fs::write(&single, b"dddd").unwrap();
 
-        let entries = collect_files(&[root.clone(), single.clone()]).unwrap();
+        let entries = collect_files(&[root.clone(), single.clone()], &mut |_| {}).unwrap();
         let mut seen: Vec<(String, u64, Option<String>, String)> = entries
             .iter()
             .map(|(body, _)| match body {
@@ -1774,7 +2080,7 @@ mod tests {
         }
 
         // A single file has neither batch nor relative path.
-        let one = collect_files(&[single]).unwrap();
+        let one = collect_files(&[single], &mut |_| {}).unwrap();
         assert!(matches!(
             &one[0].0,
             OpBody::File {
@@ -1783,6 +2089,6 @@ mod tests {
                 ..
             }
         ));
-        assert!(collect_files(&[dir.path().join("missing")]).is_err());
+        assert!(collect_files(&[dir.path().join("missing")], &mut |_| {}).is_err());
     }
 }

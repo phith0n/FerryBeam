@@ -1175,7 +1175,14 @@ mod tests {
         let ops: Vec<Op> = (1..=40)
             .map(|seq| {
                 let text = "x".repeat(900);
-                Op::create(&author, seq, seq << 16, OpBody::Text { text }).unwrap()
+                Op::create(
+                    &author,
+                    seq,
+                    seq << 16,
+                    if seq == 1 { [0; 32] } else { [7; 32] },
+                    OpBody::Text { text },
+                )
+                .unwrap()
             })
             .collect();
         let batches = pack(ops.clone(), envelope::MAX_ENVELOPE_BYTES);

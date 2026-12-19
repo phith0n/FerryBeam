@@ -27,6 +27,7 @@ pub mod error;
 pub mod hlc;
 pub mod keystore;
 pub mod mailbox;
+pub mod membership;
 pub mod op;
 pub mod proto;
 pub mod sanitize;

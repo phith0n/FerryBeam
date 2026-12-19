@@ -606,6 +606,21 @@ pub enum Event {
         /// Path the transfer connection uses.
         path: ConnState,
     },
+    /// `send_files` is reading the files to compute their content hashes;
+    /// the timeline entries appear when it is done. Emitted at the start,
+    /// about five times per second, and once at the end (`done == total`).
+    SendPreparing {
+        /// Identifies one `send_files` call.
+        send_id: u64,
+        /// Files hashed so far.
+        files_done: u64,
+        /// Files in this call.
+        files_total: u64,
+        /// Bytes hashed so far.
+        bytes_done: u64,
+        /// Total bytes in this call.
+        bytes_total: u64,
+    },
     /// Connection state of a peer changed.
     PeerState {
         /// Peer device.

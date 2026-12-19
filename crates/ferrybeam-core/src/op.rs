@@ -1,16 +1,25 @@
-//! Operations: the signed entries of each device's append-only log.
+//! Operations: the signed, hash-chained entries of each device's log.
+//!
+//! Every operation names the hash of its author's previous operation
+//! (`prev`), so one device's log is a chain: whoever knows the hash of entry
+//! `n` knows that entries `1..=n` can never be changed, reordered or
+//! extended in between. Removing a device from the circle relies on this
+//! (see [`crate::membership`]).
 
 use iroh::{SecretKey, Signature};
 use prost::Message;
 
 use crate::{
     error::{Error, Result},
+    membership::{MKind, MOp, Tag, ZERO},
     proto::{self, op_payload::Body},
     types::{CircleId, DeviceId, ItemId, Platform},
 };
 
 /// Domain separation prefix of operation signatures.
-pub const OP_DOMAIN: &[u8] = b"ferrybeam/op/1\0";
+pub const OP_DOMAIN: &[u8] = b"ferrybeam/op/2\0";
+/// Domain separation prefix of operation hashes.
+const HASH_DOMAIN: &[u8] = b"ferrybeam/op-hash/1\0";
 /// Largest text (UTF-8 bytes) of one `Text` operation.
 pub const MAX_TEXT_BYTES: usize = 1024 * 1024;
 /// Largest encoded operation payload accepted from a peer.
@@ -27,6 +36,8 @@ pub const MAX_URL_BYTES: usize = 512;
 pub const MAX_MIME_BYTES: usize = 255;
 /// Largest batch id (bytes).
 pub const MAX_BATCH_ID_BYTES: usize = 32;
+/// Most admission tags one removal can revoke.
+pub const MAX_REMOVED_TAGS: usize = 64;
 
 /// Kind of an operation, as stored in the database.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,6 +57,8 @@ pub enum OpKind {
     MemberRemove = 5,
     /// Device name / platform / relay url.
     DeviceInfo = 6,
+    /// Acknowledgement of membership operations.
+    MemberAck = 7,
 }
 
 /// Decoded body of an operation.
@@ -68,31 +81,42 @@ pub enum OpBody {
         batch_id: Option<Vec<u8>>,
         /// Relative path inside a folder, `/` separated, includes the name.
         rel_path: Option<String>,
+        /// BLAKE3 hash of the file content. Signed with the entry, so the
+        /// content can be checked whoever serves it.
+        blake3: [u8; 32],
     },
     /// Deletes a timeline item.
     Delete {
         /// Item to delete.
         target: ItemId,
     },
-    /// Adds a device to a circle.
+    /// Admits a device to a circle.
     MemberAdd {
         /// Circle the op belongs to.
         circle: CircleId,
-        /// Added device.
+        /// Admitted device.
         device: DeviceId,
         /// Name the device announced when pairing.
         name: String,
         /// Platform the device announced when pairing.
         platform: Platform,
+        /// Admission tag the author acts under.
+        auth: Tag,
     },
-    /// Removes a device from a circle.
+    /// Removes a device from a circle (the author itself when leaving).
     MemberRemove {
         /// Circle the op belongs to.
         circle: CircleId,
         /// Removed device.
         device: DeviceId,
-        /// Operations of the removed device above this sequence are discarded.
-        last_seq: u64,
+        /// Admission tag the author acts under.
+        auth: Tag,
+        /// Admissions of `device` that are revoked.
+        tags: Vec<Tag>,
+        /// Last operation of `device` the author had verified.
+        cutoff_seq: u64,
+        /// Hash of that operation (zero when `cutoff_seq` is 0).
+        cutoff_hash: Tag,
     },
     /// Announces name, platform and relay url of the author.
     DeviceInfo {
@@ -103,8 +127,24 @@ pub enum OpBody {
         /// Relay url in use.
         relay_url: Option<String>,
     },
+    /// "I have seen the logs of these devices up to here." Written when a
+    /// device learns of membership operations; a later removal signed by
+    /// the same device cannot claim a cut-off below what it acknowledged.
+    MemberAck {
+        /// Circle the op belongs to.
+        circle: CircleId,
+        /// Devices and the sequence numbers seen.
+        seen: Vec<(DeviceId, u64)>,
+    },
     /// A body this version does not understand or that violates a limit.
     Unknown,
+}
+
+/// Most entries of one acknowledgement.
+pub const MAX_ACK_ENTRIES: usize = 256;
+
+fn tag_from(bytes: &[u8]) -> Option<Tag> {
+    bytes.try_into().ok()
 }
 
 impl OpBody {
@@ -117,6 +157,7 @@ impl OpBody {
             OpBody::MemberAdd { .. } => OpKind::MemberAdd,
             OpBody::MemberRemove { .. } => OpKind::MemberRemove,
             OpBody::DeviceInfo { .. } => OpKind::DeviceInfo,
+            OpBody::MemberAck { .. } => OpKind::MemberAck,
             OpBody::Unknown => OpKind::Unknown,
         }
     }
@@ -130,12 +171,14 @@ impl OpBody {
                 mime,
                 batch_id,
                 rel_path,
+                blake3,
             } => Body::File(proto::FileBody {
                 name: name.clone(),
                 size: *size,
                 mime: mime.clone(),
                 batch_id: batch_id.clone().unwrap_or_default(),
                 rel_path: rel_path.clone().unwrap_or_default(),
+                blake3: blake3.to_vec(),
             }),
             OpBody::Delete { target } => Body::Delete(proto::DeleteBody {
                 target_author: target.author.as_bytes().to_vec(),
@@ -146,20 +189,28 @@ impl OpBody {
                 device,
                 name,
                 platform,
+                auth,
             } => Body::MemberAdd(proto::MemberAddBody {
                 circle_id: circle.as_bytes().to_vec(),
                 device: device.as_bytes().to_vec(),
                 name: name.clone(),
                 platform: platform.as_str().to_string(),
+                auth: auth.to_vec(),
             }),
             OpBody::MemberRemove {
                 circle,
                 device,
-                last_seq,
+                auth,
+                tags,
+                cutoff_seq,
+                cutoff_hash,
             } => Body::MemberRemove(proto::MemberRemoveBody {
                 circle_id: circle.as_bytes().to_vec(),
                 device: device.as_bytes().to_vec(),
-                last_seq: *last_seq,
+                auth: auth.to_vec(),
+                tags: tags.iter().map(|t| t.to_vec()).collect(),
+                cutoff_seq: *cutoff_seq,
+                cutoff_hash: cutoff_hash.to_vec(),
             }),
             OpBody::DeviceInfo {
                 name,
@@ -169,6 +220,16 @@ impl OpBody {
                 name: name.clone(),
                 platform: platform.as_str().to_string(),
                 relay_url: relay_url.clone().unwrap_or_default(),
+            }),
+            OpBody::MemberAck { circle, seen } => Body::MemberAck(proto::MemberAckBody {
+                circle_id: circle.as_bytes().to_vec(),
+                seen: seen
+                    .iter()
+                    .map(|(device, seq)| proto::VvEntry {
+                        author: device.as_bytes().to_vec(),
+                        seq: *seq,
+                    })
+                    .collect(),
             }),
             OpBody::Unknown => return None,
         })
@@ -201,6 +262,9 @@ impl OpBody {
                         mime: f.mime,
                         batch_id: (!f.batch_id.is_empty()).then_some(f.batch_id),
                         rel_path: (!f.rel_path.is_empty()).then_some(f.rel_path),
+                        // An entry without a content hash cannot be verified
+                        // and is not shown.
+                        blake3: tag_from(&f.blake3)?,
                     }
                 }
                 Body::Delete(d) => OpBody::Delete {
@@ -217,13 +281,39 @@ impl OpBody {
                         device,
                         name: m.name,
                         platform: Platform::parse_lossy(&m.platform),
+                        auth: tag_from(&m.auth)?,
                     }
                 }
-                Body::MemberRemove(m) => OpBody::MemberRemove {
-                    circle: CircleId::from_slice(&m.circle_id).ok()?,
-                    device: DeviceId::from_slice(&m.device).ok()?,
-                    last_seq: m.last_seq,
-                },
+                Body::MemberRemove(m) => {
+                    if m.tags.len() > MAX_REMOVED_TAGS {
+                        return None;
+                    }
+                    OpBody::MemberRemove {
+                        circle: CircleId::from_slice(&m.circle_id).ok()?,
+                        device: DeviceId::from_slice(&m.device).ok()?,
+                        auth: tag_from(&m.auth)?,
+                        tags: m
+                            .tags
+                            .iter()
+                            .map(|t| tag_from(t))
+                            .collect::<Option<Vec<Tag>>>()?,
+                        cutoff_seq: m.cutoff_seq,
+                        cutoff_hash: tag_from(&m.cutoff_hash)?,
+                    }
+                }
+                Body::MemberAck(a) => {
+                    if a.seen.len() > MAX_ACK_ENTRIES {
+                        return None;
+                    }
+                    OpBody::MemberAck {
+                        circle: CircleId::from_slice(&a.circle_id).ok()?,
+                        seen: a
+                            .seen
+                            .iter()
+                            .map(|e| Some((DeviceId::from_slice(&e.author).ok()?, e.seq)))
+                            .collect::<Option<Vec<_>>>()?,
+                    }
+                }
                 Body::DeviceInfo(d) => {
                     if d.name.len() > MAX_DEVICE_NAME_BYTES || d.relay_url.len() > MAX_URL_BYTES {
                         return None;
@@ -295,7 +385,17 @@ impl OpBody {
                     }
                 }
             }
-            OpBody::Delete { .. } | OpBody::MemberRemove { .. } => {}
+            OpBody::MemberRemove { tags, .. } => {
+                if tags.len() > MAX_REMOVED_TAGS {
+                    return Err(Error::TooLarge("too many admissions to revoke".into()));
+                }
+            }
+            OpBody::MemberAck { seen, .. } => {
+                if seen.len() > MAX_ACK_ENTRIES {
+                    return Err(Error::TooLarge("too many acknowledgements".into()));
+                }
+            }
+            OpBody::Delete { .. } => {}
             OpBody::Unknown => {
                 return Err(Error::InvalidArgument(
                     "cannot create an unknown operation".into(),
@@ -312,10 +412,15 @@ impl OpBody {
 pub struct Op {
     /// Author device.
     pub author: DeviceId,
-    /// Sequence number in the author's log.
+    /// Sequence number in the author's log, from 1.
     pub seq: u64,
-    /// Hybrid logical timestamp.
+    /// Hybrid logical timestamp (display order only; never used to decide
+    /// membership).
     pub ts: u64,
+    /// Hash of the author's previous operation (zero for the first).
+    pub prev: Tag,
+    /// Hash of this operation.
+    pub hash: Tag,
     /// Decoded body.
     pub body: OpBody,
     /// Exact signed bytes.
@@ -331,15 +436,25 @@ fn signing_input(payload: &[u8]) -> Vec<u8> {
     msg
 }
 
+/// Hash of an operation: BLAKE3 over its exact signed bytes.
+pub fn op_hash(payload: &[u8]) -> Tag {
+    let mut h = blake3::Hasher::new();
+    h.update(HASH_DOMAIN);
+    h.update(payload);
+    *h.finalize().as_bytes()
+}
+
 impl Op {
-    /// Creates and signs a new local operation.
-    pub fn create(secret: &SecretKey, seq: u64, ts: u64, body: OpBody) -> Result<Op> {
+    /// Creates and signs a new local operation that follows the operation
+    /// with hash `prev` (zero for the first one).
+    pub fn create(secret: &SecretKey, seq: u64, ts: u64, prev: Tag, body: OpBody) -> Result<Op> {
         body.validate_local()?;
         let author = DeviceId::from(secret.public());
         let payload = proto::OpPayload {
             author: author.as_bytes().to_vec(),
             seq,
             timestamp: ts,
+            prev: prev.to_vec(),
             body: body.to_proto(),
         }
         .encode_to_vec();
@@ -351,6 +466,8 @@ impl Op {
             author,
             seq,
             ts,
+            prev,
+            hash: op_hash(&payload),
             body,
             payload,
             signature,
@@ -370,8 +487,20 @@ impl Op {
         let payload = proto::OpPayload::decode(signed.payload.as_slice())?;
         let author = DeviceId::from_slice(&payload.author)
             .map_err(|_| Error::Protocol("operation author must be 32 bytes".into()))?;
-        if payload.seq == 0 {
-            return Err(Error::Protocol("operation sequence must start at 1".into()));
+        if payload.seq == 0 || i64::try_from(payload.seq).is_err() {
+            return Err(Error::Protocol("operation sequence is out of range".into()));
+        }
+        if i64::try_from(payload.timestamp).is_err() {
+            return Err(Error::Protocol(
+                "operation timestamp is out of range".into(),
+            ));
+        }
+        let prev = tag_from(&payload.prev)
+            .ok_or_else(|| Error::Protocol("operation must name its predecessor".into()))?;
+        if (payload.seq == 1) != (prev == ZERO) {
+            return Err(Error::Protocol(
+                "only the first operation has no predecessor".into(),
+            ));
         }
         let key = author
             .to_public()
@@ -385,6 +514,8 @@ impl Op {
             author,
             seq: payload.seq,
             ts: payload.timestamp,
+            prev,
+            hash: op_hash(&signed.payload),
             body: OpBody::from_proto(payload.body),
             payload: signed.payload.clone(),
             signature: signed.signature.clone(),
@@ -397,10 +528,14 @@ impl Op {
             .map_err(|e| Error::Storage(format!("corrupt stored operation: {e}")))?;
         let author = DeviceId::from_slice(&p.author)
             .map_err(|_| Error::Storage("corrupt stored operation author".into()))?;
+        let prev = tag_from(&p.prev)
+            .ok_or_else(|| Error::Storage("corrupt stored operation link".into()))?;
         Ok(Op {
             author,
             seq: p.seq,
             ts: p.timestamp,
+            prev,
+            hash: op_hash(&payload),
             body: OpBody::from_proto(p.body),
             payload,
             signature,
@@ -429,30 +564,90 @@ impl Op {
     pub fn wire_len(&self) -> usize {
         self.payload.len() + self.signature.len() + 8
     }
+
+    /// The membership view of this operation, if it is a membership
+    /// operation of `circle`.
+    pub fn membership(&self, circle: &CircleId) -> Option<MOp> {
+        let (auth, kind) = match &self.body {
+            OpBody::MemberAdd {
+                circle: c,
+                device,
+                auth,
+                ..
+            } if c == circle => (*auth, MKind::Add { device: *device }),
+            OpBody::MemberRemove {
+                circle: c,
+                device,
+                auth,
+                tags,
+                cutoff_seq,
+                cutoff_hash,
+            } if c == circle => (
+                *auth,
+                MKind::Remove {
+                    device: *device,
+                    tags: tags.clone(),
+                    cutoff_seq: *cutoff_seq,
+                    cutoff_hash: *cutoff_hash,
+                },
+            ),
+            _ => return None,
+        };
+        Some(MOp {
+            author: self.author,
+            seq: self.seq,
+            hash: self.hash,
+            auth,
+            kind,
+        })
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn text(secret: &SecretKey, seq: u64, s: &str) -> Op {
-        Op::create(secret, seq, 1 << 16, OpBody::Text { text: s.into() }).unwrap()
+    fn text(secret: &SecretKey, seq: u64, prev: Tag, s: &str) -> Op {
+        Op::create(secret, seq, 1 << 16, prev, OpBody::Text { text: s.into() }).unwrap()
     }
 
     #[test]
     fn sign_and_verify_roundtrip() {
         let sk = SecretKey::generate();
-        let op = text(&sk, 1, "hello");
+        let op = text(&sk, 1, ZERO, "hello");
         let back = Op::verify(&op.to_signed()).unwrap();
         assert_eq!(back, op);
         assert_eq!(back.author, DeviceId::from(sk.public()));
         assert_eq!(back.kind(), OpKind::Text);
+        assert_eq!(back.hash, op_hash(&op.payload));
+    }
+
+    #[test]
+    fn operations_form_a_hash_chain() {
+        let sk = SecretKey::generate();
+        let first = text(&sk, 1, ZERO, "one");
+        let second = text(&sk, 2, first.hash, "two");
+        assert_eq!(Op::verify(&second.to_signed()).unwrap().prev, first.hash);
+        // The link is part of what is signed and hashed.
+        let other = text(&sk, 2, [9; 32], "two");
+        assert_ne!(other.hash, second.hash);
+        // The first operation has no predecessor, later ones must have one.
+        let bad_first = text(&sk, 1, [1; 32], "x");
+        assert!(matches!(
+            Op::verify(&bad_first.to_signed()),
+            Err(Error::Protocol(_))
+        ));
+        let bad_later = text(&sk, 5, ZERO, "x");
+        assert!(matches!(
+            Op::verify(&bad_later.to_signed()),
+            Err(Error::Protocol(_))
+        ));
     }
 
     #[test]
     fn tampered_payload_is_rejected() {
         let sk = SecretKey::generate();
-        let mut signed = text(&sk, 1, "hello").to_signed();
+        let mut signed = text(&sk, 1, ZERO, "hello").to_signed();
         let last = signed.payload.len() - 1;
         signed.payload[last] ^= 1;
         assert!(matches!(Op::verify(&signed), Err(Error::Crypto(_))));
@@ -461,7 +656,7 @@ mod tests {
     #[test]
     fn tampered_signature_is_rejected() {
         let sk = SecretKey::generate();
-        let mut signed = text(&sk, 1, "hello").to_signed();
+        let mut signed = text(&sk, 1, ZERO, "hello").to_signed();
         signed.signature[10] ^= 0x40;
         assert!(matches!(Op::verify(&signed), Err(Error::Crypto(_))));
         signed.signature.truncate(10);
@@ -470,14 +665,14 @@ mod tests {
 
     #[test]
     fn author_substitution_is_rejected() {
-        // An attacker re-labels a victim's op as its own, or signs an op that
-        // names somebody else as the author.
+        // An attacker signs an op that names somebody else as the author.
         let victim = SecretKey::generate();
         let attacker = SecretKey::generate();
         let payload = proto::OpPayload {
             author: victim.public().as_bytes().to_vec(),
             seq: 1,
             timestamp: 5,
+            prev: ZERO.to_vec(),
             body: Some(Body::Text(proto::TextBody {
                 text: "evil".into(),
             })),
@@ -491,7 +686,7 @@ mod tests {
     #[test]
     fn signature_is_domain_separated() {
         let sk = SecretKey::generate();
-        let op = text(&sk, 1, "hello");
+        let op = text(&sk, 1, ZERO, "hello");
         // A signature over the bare payload (no domain prefix) must not verify.
         let bare = sk.sign(&op.payload).to_bytes().to_vec();
         let forged = proto::SignedOp {
@@ -502,18 +697,23 @@ mod tests {
     }
 
     #[test]
-    fn zero_seq_and_oversize_are_rejected() {
+    fn out_of_range_and_oversize_are_rejected() {
         let sk = SecretKey::generate();
-        let payload = proto::OpPayload {
-            author: sk.public().as_bytes().to_vec(),
-            seq: 0,
-            timestamp: 5,
-            body: None,
+        for (seq, ts) in [(0u64, 5u64), (u64::MAX, 5), (1, u64::MAX)] {
+            let payload = proto::OpPayload {
+                author: sk.public().as_bytes().to_vec(),
+                seq,
+                timestamp: ts,
+                prev: ZERO.to_vec(),
+                body: None,
+            }
+            .encode_to_vec();
+            let signature = sk.sign(&signing_input(&payload)).to_bytes().to_vec();
+            assert!(
+                Op::verify(&proto::SignedOp { payload, signature }).is_err(),
+                "seq {seq} ts {ts}"
+            );
         }
-        .encode_to_vec();
-        let signature = sk.sign(&signing_input(&payload)).to_bytes().to_vec();
-        assert!(Op::verify(&proto::SignedOp { payload, signature }).is_err());
-
         let huge = proto::SignedOp {
             payload: vec![0u8; MAX_OP_BYTES + 1],
             signature: vec![0u8; 64],
@@ -526,7 +726,7 @@ mod tests {
         let sk = SecretKey::generate();
         let too_long = "x".repeat(MAX_TEXT_BYTES + 1);
         assert!(matches!(
-            Op::create(&sk, 1, 1, OpBody::Text { text: too_long }),
+            Op::create(&sk, 1, 1, ZERO, OpBody::Text { text: too_long }),
             Err(Error::TooLarge(_))
         ));
         assert!(matches!(
@@ -534,6 +734,7 @@ mod tests {
                 &sk,
                 1,
                 1,
+                ZERO,
                 OpBody::Text {
                     text: String::new()
                 }
@@ -543,25 +744,37 @@ mod tests {
     }
 
     #[test]
-    fn over_limit_remote_body_becomes_unknown_but_verifies() {
+    fn over_limit_or_incomplete_remote_body_becomes_unknown_but_verifies() {
         let sk = SecretKey::generate();
-        let payload = proto::OpPayload {
-            author: sk.public().as_bytes().to_vec(),
-            seq: 3,
-            timestamp: 5,
-            body: Some(Body::File(proto::FileBody {
-                name: "n".repeat(MAX_NAME_BYTES + 1),
-                size: 1,
-                mime: String::new(),
-                batch_id: vec![],
-                rel_path: String::new(),
-            })),
-        }
-        .encode_to_vec();
-        let signature = sk.sign(&signing_input(&payload)).to_bytes().to_vec();
-        let op = Op::verify(&proto::SignedOp { payload, signature }).unwrap();
-        assert_eq!(op.body, OpBody::Unknown);
-        assert_eq!(op.seq, 3);
+        let file = |name: String, hash: Vec<u8>| {
+            let payload = proto::OpPayload {
+                author: sk.public().as_bytes().to_vec(),
+                seq: 3,
+                timestamp: 5,
+                prev: [4u8; 32].to_vec(),
+                body: Some(Body::File(proto::FileBody {
+                    name,
+                    size: 1,
+                    mime: String::new(),
+                    batch_id: vec![],
+                    rel_path: String::new(),
+                    blake3: hash,
+                })),
+            }
+            .encode_to_vec();
+            let signature = sk.sign(&signing_input(&payload)).to_bytes().to_vec();
+            Op::verify(&proto::SignedOp { payload, signature }).unwrap()
+        };
+        assert_eq!(
+            file("n".repeat(MAX_NAME_BYTES + 1), vec![1; 32]).body,
+            OpBody::Unknown
+        );
+        // A file entry without a content hash cannot be verified later.
+        assert_eq!(file("a.txt".into(), vec![]).body, OpBody::Unknown);
+        assert!(matches!(
+            file("a.txt".into(), vec![1; 32]).body,
+            OpBody::File { .. }
+        ));
     }
 
     #[test]
@@ -576,6 +789,7 @@ mod tests {
                 mime: "text/plain".into(),
                 batch_id: Some(vec![1, 2, 3]),
                 rel_path: Some("d/a.txt".into()),
+                blake3: [5; 32],
             },
             OpBody::Delete {
                 target: ItemId::new(other, 4),
@@ -585,11 +799,15 @@ mod tests {
                 device: other,
                 name: "phone".into(),
                 platform: Platform::Android,
+                auth: [6; 32],
             },
             OpBody::MemberRemove {
                 circle,
                 device: other,
-                last_seq: 17,
+                auth: [6; 32],
+                tags: vec![[7; 32], [8; 32]],
+                cutoff_seq: 17,
+                cutoff_hash: [9; 32],
             },
             OpBody::DeviceInfo {
                 name: "pc".into(),
@@ -597,12 +815,20 @@ mod tests {
                 relay_url: Some("https://relay.example".into()),
             },
         ];
+        let mut prev = ZERO;
         for (i, body) in bodies.into_iter().enumerate() {
-            let op = Op::create(&sk, i as u64 + 1, 77, body.clone()).unwrap();
+            let op = Op::create(&sk, i as u64 + 1, 77, prev, body.clone()).unwrap();
             let back = Op::verify(&op.to_signed()).unwrap();
             assert_eq!(back.body, body);
             let stored = Op::from_stored(op.payload.clone(), op.signature.clone()).unwrap();
             assert_eq!(stored, op);
+            // Only membership operations of the right circle are exposed to
+            // the membership evaluation.
+            let is_membership =
+                matches!(body, OpBody::MemberAdd { .. } | OpBody::MemberRemove { .. });
+            assert_eq!(op.membership(&circle).is_some(), is_membership);
+            assert!(op.membership(&CircleId::random()).is_none());
+            prev = op.hash;
         }
     }
 }

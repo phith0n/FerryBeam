@@ -4,18 +4,23 @@
 //! truth; `items`, `tombstones`, `members` and `vv` are derived from it and
 //! are updated in the same transaction as the insert that causes the change.
 //!
-//! Every effect of an operation is order independent:
+//! Each device's log is a hash chain and is only ever extended at its end:
+//! an operation is committed when it links to the last committed operation
+//! of its author. Operations that arrive early wait in `pending`. The
+//! effects of committed operations do not depend on the order in which the
+//! logs of different devices grow:
 //!
 //! * `Text` / `File` add a timeline item keyed by `(author, seq)`.
 //! * `Delete` adds a tombstone; it hides its target whether the target
 //!   arrives before or after it.
-//! * `DeviceInfo` is last-writer-wins by timestamp.
-//! * Membership is recomputed by folding all membership operations in
-//!   timestamp order over the baseline (see `rebuild_members`).
+//! * `DeviceInfo`: the author's latest one (by its own log order) wins.
+//! * Membership is a pure function of the set of membership operations
+//!   (see [`crate::membership`]).
 //!
-//! Therefore operations may arrive duplicated, out of order, with gaps, from
-//! a direct sync or from the mailbox, and every device that holds the same
-//! set of operations shows the same state.
+//! Therefore operations may arrive duplicated, out of order, from a direct
+//! sync or from the mailbox, and every device that holds the same
+//! operations shows the same state. Nothing is ever deleted because of a
+//! removal: a cut-off only decides what is accepted and what counts.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -29,6 +34,7 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use crate::{
     error::{Error, ErrorCode, Result},
     hlc::{self, Hlc},
+    membership::{self, MKind, MOp, Status, Tag, View, ZERO},
     op::{Op, OpBody, OpKind},
     proto,
     types::{
@@ -37,22 +43,66 @@ use crate::{
     },
 };
 
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 
 const SCHEMA: &str = r#"
 CREATE TABLE meta (key TEXT PRIMARY KEY, value BLOB NOT NULL) WITHOUT ROWID;
 CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
+-- Verified, gap-free logs: every row links to the previous one by hash.
 CREATE TABLE ops (
     author BLOB NOT NULL,
     seq INTEGER NOT NULL,
     ts INTEGER NOT NULL,
     kind INTEGER NOT NULL,
+    hash BLOB NOT NULL,
     payload BLOB NOT NULL,
     sig BLOB NOT NULL,
     PRIMARY KEY (author, seq)
 ) WITHOUT ROWID;
-CREATE INDEX ops_kind_ts ON ops (kind, ts);
-CREATE TABLE vv (author BLOB PRIMARY KEY, contig INTEGER NOT NULL) WITHOUT ROWID;
+CREATE INDEX ops_kind ON ops (kind, author, seq);
+CREATE TABLE chains (author BLOB PRIMARY KEY, contig INTEGER NOT NULL, tip BLOB NOT NULL) WITHOUT ROWID;
+-- Signed operations that cannot be linked to their author's log yet.
+CREATE TABLE pending (
+    author BLOB NOT NULL,
+    hash BLOB NOT NULL,
+    seq INTEGER NOT NULL,
+    prev BLOB NOT NULL,
+    payload BLOB NOT NULL,
+    sig BLOB NOT NULL,
+    PRIMARY KEY (author, hash)
+) WITHOUT ROWID;
+CREATE INDEX pending_seq ON pending (author, seq);
+-- Membership operations of the current circle (input of the evaluation).
+-- detached = 1: a removal signed beyond its author's cut-off.
+CREATE TABLE mops (
+    hash BLOB PRIMARY KEY,
+    author BLOB NOT NULL,
+    seq INTEGER NOT NULL,
+    payload BLOB NOT NULL,
+    sig BLOB NOT NULL,
+    detached INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE acks (
+    author BLOB NOT NULL,
+    seq INTEGER NOT NULL,
+    target BLOB NOT NULL,
+    target_seq INTEGER NOT NULL,
+    PRIMARY KEY (author, seq, target)
+) WITHOUT ROWID;
+CREATE TABLE devinfo (
+    device BLOB PRIMARY KEY,
+    name TEXT NOT NULL,
+    platform TEXT NOT NULL,
+    relay_url TEXT NOT NULL,
+    seq INTEGER NOT NULL
+) WITHOUT ROWID;
+-- Result of the evaluation.
+CREATE TABLE members (
+    device BLOB PRIMARY KEY,
+    active INTEGER NOT NULL,
+    cutoff_seq INTEGER,
+    cutoff_hash BLOB
+) WITHOUT ROWID;
 CREATE TABLE items (
     author BLOB NOT NULL,
     seq INTEGER NOT NULL,
@@ -64,6 +114,7 @@ CREATE TABLE items (
     mime TEXT,
     batch_id BLOB,
     rel_path TEXT,
+    hash BLOB,
     PRIMARY KEY (author, seq)
 ) WITHOUT ROWID;
 CREATE INDEX items_ts ON items (ts, author, seq);
@@ -73,21 +124,6 @@ CREATE TABLE tombstones (
     by_author BLOB NOT NULL,
     by_seq INTEGER NOT NULL,
     PRIMARY KEY (target_author, target_seq, by_author, by_seq)
-) WITHOUT ROWID;
-CREATE TABLE baseline (
-    device BLOB PRIMARY KEY,
-    name TEXT NOT NULL,
-    platform TEXT NOT NULL,
-    relay_url TEXT NOT NULL
-) WITHOUT ROWID;
-CREATE TABLE members (
-    device BLOB PRIMARY KEY,
-    active INTEGER NOT NULL,
-    last_seq INTEGER,
-    change_ts INTEGER NOT NULL,
-    name TEXT NOT NULL,
-    platform TEXT NOT NULL,
-    relay_url TEXT NOT NULL
 ) WITHOUT ROWID;
 CREATE TABLE files (
     author BLOB NOT NULL,
@@ -149,16 +185,31 @@ pub struct MemberRow {
     pub device: DeviceId,
     /// False once removed.
     pub active: bool,
-    /// For removed devices: operations above this sequence are refused.
-    pub last_seq: Option<u64>,
-    /// Timestamp of the add/remove operation that set the current status.
-    pub change_ts: u64,
+    /// For removed devices: the last position of their log that counts and
+    /// the hash the log must have there.
+    pub cutoff: Option<(u64, Tag)>,
     /// Display name.
     pub name: String,
     /// Platform.
     pub platform: Platform,
     /// Announced relay url.
     pub relay_url: Option<String>,
+}
+
+/// What a joining device receives from its host: enough to compute the
+/// member list itself.
+#[derive(Clone, Debug)]
+pub struct Snapshot {
+    /// Circle id.
+    pub circle: CircleId,
+    /// Founder of the circle.
+    pub founder: DeviceId,
+    /// Every membership operation the host knows.
+    pub membership: Vec<Op>,
+    /// Acknowledgements: `(author, author seq, target, target seq)`.
+    pub acks: Vec<(DeviceId, u64, DeviceId, u64)>,
+    /// Names for display: `(device, name, platform, relay url)`.
+    pub names: Vec<(DeviceId, String, Platform, Option<String>)>,
 }
 
 /// The user's answer to "send this file over the relay?".
@@ -208,6 +259,8 @@ pub struct FileMeta {
     pub rel_path: Option<String>,
     /// True when a tombstone hides the item.
     pub deleted: bool,
+    /// BLAKE3 hash of the content, signed by the author of the entry.
+    pub blake3: Option<[u8; 32]>,
 }
 
 /// Source file facts recorded when a file is sent.
@@ -335,22 +388,14 @@ impl Store {
             tx.execute_batch(SCHEMA)?;
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             tx.commit()?;
-        } else if version > SCHEMA_VERSION {
+        } else if version != SCHEMA_VERSION {
+            // Not released yet: no migration from earlier layouts.
             return Err(Error::Storage(format!(
-                "database was created by a newer version (schema {version})"
+                "the database has an incompatible layout (version {version}, expected {SCHEMA_VERSION}); \
+                 delete the data directory to start over"
             )));
         }
         conn.execute_batch(SCHEMA_EXTRA)?;
-        // Columns added after the first release; `ADD COLUMN` is not
-        // idempotent, so look first.
-        let has_done_path: bool = conn.query_row(
-            "SELECT COUNT(*) FROM pragma_table_info('files') WHERE name = 'done_path'",
-            [],
-            |r| r.get::<_, i64>(0),
-        )? > 0;
-        if !has_done_path {
-            conn.execute_batch("ALTER TABLE files ADD COLUMN done_path TEXT")?;
-        }
         Ok(Self {
             conn: Mutex::new(Some(conn)),
             me,
@@ -395,11 +440,12 @@ impl Store {
         }
         let circle = CircleId::random();
         meta_set(&tx, "circle_id", circle.as_bytes())?;
+        meta_set(&tx, "founder", self.me.as_bytes())?;
         tx.execute(
-            "INSERT OR REPLACE INTO baseline (device, name, platform, relay_url) VALUES (?1, ?2, ?3, '')",
+            "INSERT OR REPLACE INTO devinfo (device, name, platform, relay_url, seq) VALUES (?1, ?2, ?3, '', 0)",
             params![blob(&self.me), name, platform.as_str()],
         )?;
-        rebuild_members(&tx, self.me, circle)?;
+        evaluate_members(&tx, self.me)?;
         tx.commit()?;
         Ok(true)
     }
@@ -408,6 +454,12 @@ impl Store {
     pub fn circle_id(&self) -> Result<CircleId> {
         let conn = self.lock()?;
         circle_id(&conn)
+    }
+
+    /// Founder of the current circle.
+    pub fn founder(&self) -> Result<DeviceId> {
+        let conn = self.lock()?;
+        founder(&conn)
     }
 
     /// All known devices of the circle, active and removed.
@@ -436,15 +488,21 @@ impl Store {
         Ok(self.member(device)?.is_some_and(|m| m.active))
     }
 
-    /// The `MemberAdd` operation that made this device a member, if it joined
-    /// through pairing.
+    /// The `MemberAdd` operation that admitted this device (its current
+    /// admission tag). `None` for the founder.
     pub fn membership_proof(&self) -> Result<Option<proto::SignedOp>> {
-        use prost::Message;
         let conn = self.lock()?;
-        match meta_get(&conn, "membership_proof")? {
-            Some(bytes) => Ok(proto::SignedOp::decode(bytes.as_slice()).ok()),
-            None => Ok(None),
-        }
+        let Some(tag) = meta_get(&conn, "my_auth")? else {
+            return Ok(None);
+        };
+        let row: Option<(Vec<u8>, Vec<u8>)> = conn
+            .query_row(
+                "SELECT payload, sig FROM mops WHERE hash = ?1",
+                [tag.as_slice()],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        Ok(row.map(|(payload, signature)| proto::SignedOp { payload, signature }))
     }
 
     /// Finds this device's own `MemberRemove` for `circle` (written when it
@@ -472,58 +530,88 @@ impl Store {
         Ok(None)
     }
 
-    /// Finds the newest stored `MemberRemove` that names `device` in the
-    /// current circle.
-    pub fn removal_op_for(&self, device: &DeviceId) -> Result<Option<Op>> {
+    /// The valid removals of `device` in the current circle (the evidence
+    /// handed to a device that is refused).
+    pub fn removal_ops_for(&self, device: &DeviceId) -> Result<Vec<Op>> {
         let conn = self.lock()?;
         let circle = circle_id(&conn)?;
-        let mut stmt = conn.prepare(
-            "SELECT payload, sig FROM ops WHERE kind = ?1 ORDER BY ts DESC, author DESC, seq DESC",
-        )?;
-        let rows = stmt.query_map(params![OpKind::MemberRemove as i64], |r| {
-            Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?))
-        })?;
-        for row in rows {
-            let (payload, sig) = row?;
-            let op = Op::from_stored(payload, sig)?;
-            if let OpBody::MemberRemove {
-                circle: c,
-                device: d,
-                ..
-            } = &op.body
-            {
-                if *c == circle && d == device {
-                    return Ok(Some(op));
-                }
-            }
-        }
-        Ok(None)
+        let (ops, view) = membership_state(&conn, &circle)?;
+        Ok(ops
+            .into_iter()
+            .filter(|op| view.valid.contains(&op.hash))
+            .filter(|op| matches!(&op.body, OpBody::MemberRemove { device: d, .. } if d == device))
+            .take(8)
+            .collect())
+    }
+
+    /// Removals this device signed in the current circle. Sent along when
+    /// connecting, so that a peer which considers this device removed can
+    /// see a mutual removal.
+    pub fn own_removals(&self) -> Result<Vec<Op>> {
+        let conn = self.lock()?;
+        let circle = circle_id(&conn)?;
+        let mut ops: Vec<Op> = load_mops(&conn)?
+            .into_iter()
+            .filter(|op| op.author == self.me)
+            .filter(|op| {
+                matches!(&op.body, OpBody::MemberRemove { circle: c, device, .. }
+                    if *c == circle && *device != self.me)
+            })
+            .collect();
+        ops.sort_by_key(|op| std::cmp::Reverse(op.seq));
+        ops.truncate(32);
+        Ok(ops)
+    }
+
+    /// Everything a joining device needs to compute the member list itself.
+    pub fn snapshot(&self) -> Result<Snapshot> {
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare("SELECT author, seq, target, target_seq FROM acks")?;
+        let acks = stmt
+            .query_map([], |r| {
+                Ok((
+                    device_from_row(r.get(0)?)?,
+                    r.get::<_, i64>(1)? as u64,
+                    device_from_row(r.get(2)?)?,
+                    r.get::<_, i64>(3)? as u64,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(Snapshot {
+            circle: circle_id(&conn)?,
+            founder: founder(&conn)?,
+            membership: load_mops(&conn)?,
+            acks,
+            names: load_members(&conn)?
+                .into_iter()
+                .map(|m| (m.device, m.name, m.platform, m.relay_url))
+                .collect(),
+        })
     }
 
     /// Replaces the current circle by the one described in a pairing
-    /// snapshot. Operations of other authors are dropped, this device's own
-    /// log is kept and will sync into the new circle.
-    pub fn adopt_circle(
-        &self,
-        circle: CircleId,
-        members: &[(DeviceId, String, Platform, Option<String>)],
-        add_op: &Op,
-        now_ms: u64,
-    ) -> Result<Outcome> {
-        use prost::Message;
+    /// snapshot. Nothing this device holds is deleted; its own log continues
+    /// and syncs into the new circle.
+    ///
+    /// Fails if the snapshot does not make this device a member.
+    pub fn adopt_circle(&self, snapshot: &Snapshot, now_ms: u64) -> Result<Outcome> {
         let mut conn = self.lock()?;
         let tx = conn.transaction()?;
         let before = active_set(&tx)?;
-        let own = load_member(&tx, &self.me)?;
-        purge_foreign(&tx, self.me)?;
-        meta_set(&tx, "circle_id", circle.as_bytes())?;
-        meta_set(&tx, "membership_proof", &add_op.to_signed().encode_to_vec())?;
-        tx.execute("DELETE FROM baseline", [])?;
-        let mut has_self = false;
-        for (device, name, platform, relay_url) in members {
-            has_self |= *device == self.me;
+        meta_set(&tx, "circle_id", snapshot.circle.as_bytes())?;
+        meta_set(&tx, "founder", snapshot.founder.as_bytes())?;
+        tx.execute("DELETE FROM mops", [])?;
+        tx.execute("DELETE FROM acks", [])?;
+        tx.execute("DELETE FROM members", [])?;
+        tx.execute("DELETE FROM peer_addrs", [])?;
+        for (device, name, platform, relay_url) in &snapshot.names {
+            if *device == self.me {
+                continue;
+            }
             tx.execute(
-                "INSERT OR REPLACE INTO baseline (device, name, platform, relay_url) VALUES (?1, ?2, ?3, ?4)",
+                "INSERT INTO devinfo (device, name, platform, relay_url, seq) VALUES (?1, ?2, ?3, ?4, 0) \
+                 ON CONFLICT (device) DO UPDATE SET name = excluded.name, platform = excluded.platform, \
+                 relay_url = excluded.relay_url WHERE devinfo.seq = 0",
                 params![
                     blob(device),
                     name,
@@ -532,24 +620,29 @@ impl Store {
                 ],
             )?;
         }
-        if !has_self {
-            let (name, platform) = own
-                .map(|m| (m.name, m.platform))
-                .unwrap_or_else(|| (self.me.short(), Platform::Cli));
+        // The host vouches that these are on their authors' logs.
+        for op in &snapshot.membership {
+            if op.membership(&snapshot.circle).is_some() {
+                insert_mop(&tx, op, false)?;
+            }
+        }
+        for (author, seq, target, target_seq) in &snapshot.acks {
             tx.execute(
-                "INSERT OR REPLACE INTO baseline (device, name, platform, relay_url) VALUES (?1, ?2, ?3, '')",
-                params![blob(&self.me), name, platform.as_str()],
+                "INSERT OR IGNORE INTO acks (author, seq, target, target_seq) VALUES (?1, ?2, ?3, ?4)",
+                params![blob(author), to_i64(*seq)?, blob(target), to_i64(*target_seq)?],
             )?;
         }
-        rebuild_members(&tx, self.me, circle)?;
+        // Whatever this device already holds for that circle (it may have
+        // been a member before) counts as well.
+        reindex_committed(&tx, &snapshot.circle)?;
+        evaluate_members(&tx, self.me)?;
+        if !load_member(&tx, &self.me)?.is_some_and(|m| m.active) {
+            return Err(Error::Protocol(
+                "the snapshot does not admit this device".into(),
+            ));
+        }
         let mut outcome = Outcome::default();
-        ingest_batch(
-            &tx,
-            self.me,
-            std::slice::from_ref(add_op),
-            now_ms,
-            &mut outcome,
-        )?;
+        settle(&tx, self.me, now_ms, &mut outcome)?;
         finish_outcome(&tx, self.me, &before, &mut outcome)?;
         outcome.members_changed = true;
         outcome.removed_self = false;
@@ -557,26 +650,19 @@ impl Store {
         Ok(outcome)
     }
 
-    /// Leaves the current circle: a fresh solo circle is created, operations
-    /// of other authors are dropped, this device's own log is kept.
+    /// Leaves the current circle: a fresh solo circle is created. Nothing
+    /// this device holds is deleted.
     pub fn reset_to_solo(&self) -> Result<CircleId> {
         let mut conn = self.lock()?;
         let tx = conn.transaction()?;
-        let own = load_member(&tx, &self.me)?;
-        purge_foreign(&tx, self.me)?;
         let circle = CircleId::random();
         meta_set(&tx, "circle_id", circle.as_bytes())?;
-        tx.execute("DELETE FROM meta WHERE key = 'membership_proof'", [])?;
-        tx.execute("DELETE FROM baseline", [])?;
-        let (name, platform, relay) = own
-            .map(|m| (m.name, m.platform, m.relay_url.unwrap_or_default()))
-            .unwrap_or_else(|| (self.me.short(), Platform::Cli, String::new()));
-        tx.execute(
-            "INSERT INTO baseline (device, name, platform, relay_url) VALUES (?1, ?2, ?3, ?4)",
-            params![blob(&self.me), name, platform.as_str(), relay],
-        )?;
+        meta_set(&tx, "founder", self.me.as_bytes())?;
+        tx.execute("DELETE FROM mops", [])?;
+        tx.execute("DELETE FROM acks", [])?;
+        tx.execute("DELETE FROM members", [])?;
         tx.execute("DELETE FROM peer_addrs", [])?;
-        rebuild_members(&tx, self.me, circle)?;
+        evaluate_members(&tx, self.me)?;
         tx.commit()?;
         Ok(circle)
     }
@@ -584,7 +670,8 @@ impl Store {
     // ------------------------------------------------------------ log
 
     /// Appends a new local operation: assigns the next sequence number and a
-    /// fresh timestamp, signs, stores and applies it.
+    /// fresh timestamp, links it to the previous one, signs, stores and
+    /// applies it.
     pub fn append_local(
         &self,
         secret: &SecretKey,
@@ -620,68 +707,160 @@ impl Store {
         Ok((ops, total))
     }
 
+    /// Admits `device` to the circle (this device must be a member).
+    pub fn append_member_add(
+        &self,
+        secret: &SecretKey,
+        device: DeviceId,
+        name: &str,
+        platform: Platform,
+    ) -> Result<(Op, Outcome)> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
+        let body = OpBody::MemberAdd {
+            circle: circle_id(&tx)?,
+            device,
+            name: name.to_string(),
+            platform,
+            auth: my_auth(&tx)?,
+        };
+        let (op, outcome) = append_in_tx(&tx, self.me, secret, body, None)?;
+        tx.commit()?;
+        Ok((op, outcome))
+    }
+
+    /// Removes `device` from the circle; `device == me` is leaving.
+    ///
+    /// The cut-off is the part of the device's log this device has verified
+    /// without gaps. Whatever the device signs beyond it will never count.
+    pub fn append_member_remove(
+        &self,
+        secret: &SecretKey,
+        device: DeviceId,
+    ) -> Result<(Op, Outcome)> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
+        let circle = circle_id(&tx)?;
+        let (ops, view) = membership_state(&tx, &circle)?;
+        let mops: Vec<MOp> = ops.iter().filter_map(|o| o.membership(&circle)).collect();
+        let founder = founder(&tx)?;
+        let genesis = membership::genesis_tag(&circle, &founder);
+        let tags = view.all_tags(&device, &founder, &genesis, &mops);
+        if tags.is_empty() {
+            return Err(Error::NotMember);
+        }
+        let (cutoff_seq, cutoff_hash) = if device == self.me {
+            // A device that leaves cuts itself at the removal itself.
+            (0, ZERO)
+        } else {
+            chain_of(&tx, &device)?
+        };
+        let body = OpBody::MemberRemove {
+            circle,
+            device,
+            auth: my_auth(&tx)?,
+            tags,
+            cutoff_seq,
+            cutoff_hash,
+        };
+        let (op, outcome) = append_in_tx(&tx, self.me, secret, body, None)?;
+        tx.commit()?;
+        Ok((op, outcome))
+    }
+
     /// Stores and applies verified operations received from a peer or the
-    /// mailbox. Duplicates are ignored; order does not matter.
+    /// mailbox. Duplicates are ignored; order does not matter: operations
+    /// that cannot be linked to their author's log yet wait until they can.
     pub fn ingest(&self, ops: &[Op], now_ms: u64) -> Result<Outcome> {
         let mut conn = self.lock()?;
         let tx = conn.transaction()?;
         let before = active_set(&tx)?;
         let mut outcome = Outcome::default();
-        ingest_batch(&tx, self.me, ops, now_ms, &mut outcome)?;
+        let circle = circle_id(&tx)?;
+        let mut dirty = false;
+        for op in ops {
+            ingest_one(&tx, self.me, &circle, op, now_ms, &mut outcome, &mut dirty)?;
+        }
+        if dirty {
+            evaluate_members(&tx, self.me)?;
+        }
+        settle(&tx, self.me, now_ms, &mut outcome)?;
         finish_outcome(&tx, self.me, &before, &mut outcome)?;
         tx.commit()?;
         Ok(outcome)
     }
 
-    /// Version vector: for every author the highest sequence number held
-    /// without gaps.
+    /// Version vector for the devices of the current circle: how much of
+    /// each log is held without gaps. For removed devices only the part up
+    /// to their cut-off counts.
     pub fn version_vector(&self) -> Result<BTreeMap<DeviceId, u64>> {
         let conn = self.lock()?;
-        let mut stmt = conn.prepare("SELECT author, contig FROM vv")?;
-        let rows = stmt.query_map([], |r| {
-            Ok((device_from_row(r.get(0)?)?, r.get::<_, i64>(1)? as u64))
-        })?;
         let mut map = BTreeMap::new();
-        for row in rows {
-            let (a, s) = row?;
-            map.insert(a, s);
+        for m in load_members(&conn)? {
+            let (contig, _) = chain_of(&conn, &m.device)?;
+            let have = match m.cutoff {
+                Some((cut_seq, cut_hash)) if !m.active => {
+                    // A log that does not match the cut-off has to be
+                    // fetched again from somebody who holds the right one.
+                    if contig >= cut_seq && hash_at(&conn, &m.device, cut_seq)? != Some(cut_hash) {
+                        0
+                    } else {
+                        contig.min(cut_seq)
+                    }
+                }
+                _ => contig,
+            };
+            map.insert(m.device, have);
         }
         Ok(map)
     }
 
-    /// Highest sequence number held for `author` (gaps allowed below it).
+    /// Length of the verified, gap-free log held for `author`.
     pub fn max_seq(&self, author: &DeviceId) -> Result<u64> {
         let conn = self.lock()?;
-        max_seq(&conn, author)
+        Ok(chain_of(&conn, author)?.0)
     }
 
-    /// Every author with at least one stored operation and its highest
-    /// sequence number.
+    /// The devices of the current circle with the highest sequence number
+    /// of their log that may be sent to peers (the cut-off for removed
+    /// devices).
     pub fn authors(&self) -> Result<Vec<(DeviceId, u64)>> {
         let conn = self.lock()?;
-        let mut stmt = conn.prepare("SELECT author, MAX(seq) FROM ops GROUP BY author")?;
-        let rows = stmt.query_map([], |r| {
-            Ok((device_from_row(r.get(0)?)?, r.get::<_, i64>(1)? as u64))
-        })?;
-        rows.collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(Into::into)
+        let mut out = Vec::new();
+        for m in load_members(&conn)? {
+            let (contig, _) = chain_of(&conn, &m.device)?;
+            let limit = match m.cutoff {
+                Some((cut_seq, _)) if !m.active => contig.min(cut_seq),
+                _ => contig,
+            };
+            if limit > 0 {
+                out.push((m.device, limit));
+            }
+        }
+        Ok(out)
     }
 
-    /// Operations of `author` with a sequence number above `after`, ascending.
-    /// Stops after `limit` operations or once `max_bytes` of payload were
-    /// collected (always returns at least one operation if there is one).
+    /// Operations of `author` with a sequence number in `after+1..=upto`,
+    /// ascending. Stops after `limit` operations or once `max_bytes` of
+    /// payload were collected (always returns at least one if there is one).
     pub fn ops_after(
         &self,
         author: &DeviceId,
         after: u64,
+        upto: u64,
         limit: usize,
         max_bytes: usize,
     ) -> Result<Vec<Op>> {
         let conn = self.lock()?;
         let mut stmt = conn.prepare(
-            "SELECT payload, sig FROM ops WHERE author = ?1 AND seq > ?2 ORDER BY seq LIMIT ?3",
+            "SELECT payload, sig FROM ops WHERE author = ?1 AND seq > ?2 AND seq <= ?3 ORDER BY seq LIMIT ?4",
         )?;
-        let mut rows = stmt.query(params![blob(author), to_i64(after)?, limit as i64])?;
+        let mut rows = stmt.query(params![
+            blob(author),
+            to_i64(after)?,
+            i64::try_from(upto).unwrap_or(i64::MAX),
+            limit as i64
+        ])?;
         let mut out = Vec::new();
         let mut bytes = 0usize;
         while let Some(row) = rows.next()? {
@@ -696,27 +875,24 @@ impl Store {
         Ok(out)
     }
 
-    /// All membership and device info operations in timestamp order. Sent
-    /// first during catch-up so the receiver knows every author.
-    pub fn membership_ops(&self) -> Result<Vec<Op>> {
+    /// Membership operations that lie beyond their author's cut-off
+    /// (removals signed by devices that are themselves out). They are not
+    /// part of any log that is synced, yet every device must see them to
+    /// reach the same member list.
+    pub fn membership_tail(&self) -> Result<Vec<Op>> {
         let conn = self.lock()?;
-        let mut stmt = conn.prepare(
-            "SELECT payload, sig FROM ops WHERE kind IN (?1, ?2, ?3) ORDER BY ts, author, seq",
-        )?;
-        let rows = stmt.query_map(
-            params![
-                OpKind::MemberAdd as i64,
-                OpKind::MemberRemove as i64,
-                OpKind::DeviceInfo as i64
-            ],
-            |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?)),
-        )?;
-        let mut out = Vec::new();
-        for row in rows {
-            let (payload, sig) = row?;
-            out.push(Op::from_stored(payload, sig)?);
-        }
-        Ok(out)
+        let members: BTreeMap<DeviceId, MemberRow> = load_members(&conn)?
+            .into_iter()
+            .map(|m| (m.device, m))
+            .collect();
+        Ok(load_mops(&conn)?
+            .into_iter()
+            .filter(|op| matches!(op.body, OpBody::MemberRemove { .. }))
+            .filter(|op| match members.get(&op.author) {
+                Some(m) if !m.active => m.cutoff.is_some_and(|(cut, _)| op.seq > cut),
+                _ => false,
+            })
+            .collect())
     }
 
     /// Number of stored operations (diagnostics and tests).
@@ -790,7 +966,7 @@ impl Store {
         let conn = self.lock()?;
         conn.query_row(
             "SELECT i.name, i.size, i.rel_path, EXISTS (SELECT 1 FROM tombstones t \
-               WHERE t.target_author = i.author AND t.target_seq = i.seq) \
+               WHERE t.target_author = i.author AND t.target_seq = i.seq), i.hash \
              FROM items i WHERE i.author = ?1 AND i.seq = ?2 AND i.kind = ?3",
             params![blob(&id.author), to_i64(id.seq)?, OpKind::File as i64],
             |r| {
@@ -799,6 +975,9 @@ impl Store {
                     size: r.get::<_, i64>(1)? as u64,
                     rel_path: r.get(2)?,
                     deleted: r.get(3)?,
+                    blake3: r
+                        .get::<_, Option<Vec<u8>>>(4)?
+                        .and_then(|h| h.try_into().ok()),
                 })
             },
         )
@@ -1188,33 +1367,86 @@ fn save_hlc(conn: &Connection, clock: &Hlc) -> Result<()> {
     meta_set(conn, "hlc", &clock.last().to_be_bytes())
 }
 
-fn max_seq(conn: &Connection, author: &DeviceId) -> Result<u64> {
-    let v: Option<i64> = conn.query_row(
-        "SELECT MAX(seq) FROM ops WHERE author = ?1",
-        [blob(author)],
-        |r| r.get(0),
-    )?;
-    Ok(v.unwrap_or(0) as u64)
+fn to_tag(bytes: &[u8]) -> Result<Tag> {
+    bytes
+        .try_into()
+        .map_err(|_| Error::Storage("corrupt hash in database".into()))
+}
+
+/// Length and last hash of the verified, gap-free log held for `author`.
+fn chain_of(conn: &Connection, author: &DeviceId) -> Result<(u64, Tag)> {
+    let row: Option<(i64, Vec<u8>)> = conn
+        .query_row(
+            "SELECT contig, tip FROM chains WHERE author = ?1",
+            [blob(author)],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    match row {
+        Some((contig, tip)) => Ok((contig as u64, to_tag(&tip)?)),
+        None => Ok((0, ZERO)),
+    }
+}
+
+/// Hash of the stored operation `seq` of `author`.
+fn hash_at(conn: &Connection, author: &DeviceId, seq: u64) -> Result<Option<Tag>> {
+    if seq == 0 {
+        return Ok(Some(ZERO));
+    }
+    let row: Option<Vec<u8>> = conn
+        .query_row(
+            "SELECT hash FROM ops WHERE author = ?1 AND seq = ?2",
+            params![blob(author), to_i64(seq)?],
+            |r| r.get(0),
+        )
+        .optional()?;
+    row.map(|h| to_tag(&h)).transpose()
+}
+
+fn founder(conn: &Connection) -> Result<DeviceId> {
+    let bytes = meta_get(conn, "founder")?
+        .ok_or_else(|| Error::Storage("circle is not initialized".into()))?;
+    DeviceId::from_slice(&bytes).map_err(|_| Error::Storage("corrupt founder id".into()))
+}
+
+/// The admission tag this device currently acts under.
+fn my_auth(conn: &Connection) -> Result<Tag> {
+    let bytes = meta_get(conn, "my_auth")?.ok_or(Error::NotMember)?;
+    to_tag(&bytes)
 }
 
 fn member_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<MemberRow> {
+    let device = device_from_row(r.get(0)?)?;
+    let cutoff_seq: Option<i64> = r.get(2)?;
+    let cutoff_hash: Option<Vec<u8>> = r.get(3)?;
+    let cutoff = match (cutoff_seq, cutoff_hash) {
+        (Some(seq), Some(hash)) => <Tag>::try_from(hash.as_slice())
+            .ok()
+            .map(|h| (seq as u64, h)),
+        _ => None,
+    };
+    let name: String = r.get(4)?;
     let relay: String = r.get(6)?;
     Ok(MemberRow {
-        device: device_from_row(r.get(0)?)?,
+        device,
         active: r.get(1)?,
-        last_seq: r.get::<_, Option<i64>>(2)?.map(|v| v as u64),
-        change_ts: r.get::<_, i64>(3)? as u64,
-        name: r.get(4)?,
+        cutoff,
+        name: if name.is_empty() {
+            device.short()
+        } else {
+            name
+        },
         platform: Platform::parse_lossy(&r.get::<_, String>(5)?),
         relay_url: (!relay.is_empty()).then_some(relay),
     })
 }
 
-const MEMBER_SELECT: &str =
-    "SELECT device, active, last_seq, change_ts, name, platform, relay_url FROM members";
+const MEMBER_SELECT: &str = "SELECT m.device, m.active, m.cutoff_seq, m.cutoff_hash, \
+    COALESCE(d.name, ''), COALESCE(d.platform, 'cli'), COALESCE(d.relay_url, '') \
+    FROM members m LEFT JOIN devinfo d ON d.device = m.device";
 
 fn load_members(conn: &Connection) -> Result<Vec<MemberRow>> {
-    let mut stmt = conn.prepare(&format!("{MEMBER_SELECT} ORDER BY name, device"))?;
+    let mut stmt = conn.prepare(&format!("{MEMBER_SELECT} ORDER BY 5, m.device"))?;
     let rows = stmt.query_map([], member_from_row)?;
     rows.collect::<rusqlite::Result<Vec<_>>>()
         .map_err(Into::into)
@@ -1222,7 +1454,7 @@ fn load_members(conn: &Connection) -> Result<Vec<MemberRow>> {
 
 fn load_member(conn: &Connection, device: &DeviceId) -> Result<Option<MemberRow>> {
     conn.query_row(
-        &format!("{MEMBER_SELECT} WHERE device = ?1"),
+        &format!("{MEMBER_SELECT} WHERE m.device = ?1"),
         [blob(device)],
         member_from_row,
     )
@@ -1230,11 +1462,21 @@ fn load_member(conn: &Connection, device: &DeviceId) -> Result<Option<MemberRow>
     .map_err(Into::into)
 }
 
+/// Display names of every device this store has heard of (also devices of
+/// circles this device was in before: their old items keep their names).
 fn member_names(conn: &Connection) -> Result<BTreeMap<DeviceId, String>> {
-    Ok(load_members(conn)?
-        .into_iter()
-        .map(|m| (m.device, m.name))
-        .collect())
+    let mut stmt = conn.prepare("SELECT device, name FROM devinfo")?;
+    let rows = stmt.query_map([], |r| {
+        Ok((device_from_row(r.get(0)?)?, r.get::<_, String>(1)?))
+    })?;
+    let mut map = BTreeMap::new();
+    for row in rows {
+        let (device, name) = row?;
+        if !name.is_empty() {
+            map.insert(device, name);
+        }
+    }
+    Ok(map)
 }
 
 fn active_set(conn: &Connection) -> Result<BTreeSet<DeviceId>> {
@@ -1245,33 +1487,154 @@ fn active_set(conn: &Connection) -> Result<BTreeSet<DeviceId>> {
         .collect())
 }
 
-/// Removes everything authored by other devices (used when the circle is
-/// replaced). Files already saved on disk are not touched.
-fn purge_foreign(tx: &Transaction<'_>, me: DeviceId) -> Result<()> {
-    let me = blob(&me);
-    tx.execute("DELETE FROM ops WHERE author != ?1", [me])?;
-    tx.execute("DELETE FROM items WHERE author != ?1", [me])?;
-    tx.execute("DELETE FROM files WHERE author != ?1", [me])?;
-    tx.execute("DELETE FROM tombstones WHERE by_author != ?1", [me])?;
-    tx.execute("DELETE FROM vv WHERE author != ?1", [me])?;
+/// The membership operations of the current circle that feed the
+/// evaluation.
+fn load_mops(conn: &Connection) -> Result<Vec<Op>> {
+    let mut stmt = conn.prepare("SELECT payload, sig FROM mops ORDER BY hash")?;
+    let rows = stmt.query_map([], |r| {
+        Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?))
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (payload, sig) = row?;
+        out.push(Op::from_stored(payload, sig)?);
+    }
+    Ok(out)
+}
+
+fn insert_mop(tx: &Transaction<'_>, op: &Op, detached: bool) -> Result<()> {
+    tx.execute(
+        "INSERT INTO mops (hash, author, seq, payload, sig, detached) VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
+         ON CONFLICT (hash) DO UPDATE SET detached = MIN(detached, excluded.detached)",
+        params![
+            op.hash.as_slice(),
+            blob(&op.author),
+            to_i64(op.seq)?,
+            op.payload,
+            op.signature,
+            detached
+        ],
+    )?;
     Ok(())
 }
 
-enum AuthorStatus {
-    Allowed,
-    Unknown,
-    Refused,
+/// Evaluates the membership operations of `circle`.
+fn membership_state(conn: &Connection, circle: &CircleId) -> Result<(Vec<Op>, View)> {
+    let ops = load_mops(conn)?;
+    let founder = founder(conn)?;
+    let genesis = membership::genesis_tag(circle, &founder);
+    let mops: Vec<MOp> = ops.iter().filter_map(|o| o.membership(circle)).collect();
+    let acked = |author: &DeviceId, before: u64, target: &DeviceId| -> u64 {
+        conn.query_row(
+            "SELECT MAX(target_seq) FROM acks WHERE author = ?1 AND seq < ?2 AND target = ?3",
+            params![
+                blob(author),
+                i64::try_from(before).unwrap_or(i64::MAX),
+                blob(target)
+            ],
+            |r| r.get::<_, Option<i64>>(0),
+        )
+        .ok()
+        .flatten()
+        .unwrap_or(0) as u64
+    };
+    let view = membership::evaluate(&founder, &genesis, &mops, &acked);
+    Ok((ops, view))
 }
 
-fn author_status(conn: &Connection, author: &DeviceId, seq: u64) -> Result<AuthorStatus> {
-    Ok(match load_member(conn, author)? {
-        Some(m) if m.active => AuthorStatus::Allowed,
-        Some(m) => match m.last_seq {
-            Some(last) if seq <= last => AuthorStatus::Allowed,
-            _ => AuthorStatus::Refused,
-        },
-        None => AuthorStatus::Unknown,
-    })
+/// Recomputes the `members` table from the membership operations.
+fn evaluate_members(tx: &Transaction<'_>, me: DeviceId) -> Result<()> {
+    let circle = circle_id(tx)?;
+    let (ops, view) = membership_state(tx, &circle)?;
+    tx.execute("DELETE FROM members", [])?;
+    for (device, status) in &view.devices {
+        let (active, cutoff) = match status {
+            Status::Active { .. } => (true, None),
+            Status::Removed {
+                cutoff_seq,
+                cutoff_hash,
+            } => (false, Some((*cutoff_seq, *cutoff_hash))),
+        };
+        tx.execute(
+            "INSERT INTO members (device, active, cutoff_seq, cutoff_hash) VALUES (?1, ?2, ?3, ?4)",
+            params![
+                blob(device),
+                active,
+                cutoff.map(|(s, _)| i64::try_from(s).unwrap_or(i64::MAX)),
+                cutoff.map(|(_, h)| h.to_vec())
+            ],
+        )?;
+    }
+    // The name a device announced when it was admitted, until it says more.
+    for op in &ops {
+        if let (
+            true,
+            OpBody::MemberAdd {
+                device,
+                name,
+                platform,
+                ..
+            },
+        ) = (view.valid.contains(&op.hash), &op.body)
+        {
+            tx.execute(
+                "INSERT OR IGNORE INTO devinfo (device, name, platform, relay_url, seq) VALUES (?1, ?2, ?3, '', 0)",
+                params![blob(device), name, platform.as_str()],
+            )?;
+        }
+    }
+    match view.auth_tag(&me) {
+        Some(tag) => meta_set(tx, "my_auth", &tag)?,
+        None => {
+            tx.execute("DELETE FROM meta WHERE key = 'my_auth'", [])?;
+        }
+    }
+    Ok(())
+}
+
+fn insert_acks(tx: &Transaction<'_>, op: &Op, seen: &[(DeviceId, u64)]) -> Result<()> {
+    for (target, target_seq) in seen {
+        if *target == op.author {
+            continue;
+        }
+        tx.execute(
+            "INSERT OR IGNORE INTO acks (author, seq, target, target_seq) VALUES (?1, ?2, ?3, ?4)",
+            params![
+                blob(&op.author),
+                to_i64(op.seq)?,
+                blob(target),
+                i64::try_from(*target_seq).unwrap_or(i64::MAX)
+            ],
+        )?;
+    }
+    Ok(())
+}
+
+/// Feeds the membership tables from the logs already held (used when this
+/// device enters a circle it has operations of).
+fn reindex_committed(tx: &Transaction<'_>, circle: &CircleId) -> Result<()> {
+    let mut stmt =
+        tx.prepare("SELECT payload, sig FROM ops WHERE kind IN (?1, ?2, ?3) ORDER BY author, seq")?;
+    let rows = stmt.query_map(
+        params![
+            OpKind::MemberAdd as i64,
+            OpKind::MemberRemove as i64,
+            OpKind::MemberAck as i64
+        ],
+        |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?)),
+    )?;
+    for row in rows {
+        let (payload, sig) = row?;
+        let op = Op::from_stored(payload, sig)?;
+        if op.membership(circle).is_some() {
+            insert_mop(tx, &op, false)?;
+        } else if let OpBody::MemberAck { circle: c, seen } = &op.body {
+            if c == circle {
+                insert_acks(tx, &op, seen)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn append_in_tx(
@@ -1283,79 +1646,60 @@ fn append_in_tx(
 ) -> Result<(Op, Outcome)> {
     let before = active_set(tx)?;
     let mut clock = load_hlc(tx)?;
-    let ts = clock.tick(hlc::wall_ms());
+    let now_ms = hlc::wall_ms();
+    let ts = clock.tick(now_ms);
     save_hlc(tx, &clock)?;
-    let seq = max_seq(tx, &me)? + 1;
-    let op = Op::create(secret, seq, ts, body)?;
+    let (contig, tip) = chain_of(tx, &me)?;
+    let op = Op::create(secret, contig + 1, ts, tip, body)?;
     if op.author != me {
         return Err(Error::InvalidState(
             "secret key does not belong to this store".into(),
         ));
     }
+    let circle = circle_id(tx)?;
     let mut outcome = Outcome::default();
-    if !insert_op(tx, &op)? {
-        return Err(Error::Storage("sequence number already used".into()));
+    let mut dirty = false;
+    commit_op(tx, me, &circle, &op, source, &mut outcome, &mut dirty)?;
+    if dirty {
+        evaluate_members(tx, me)?;
     }
-    if let (OpBody::File { .. }, Some(src)) = (&op.body, source) {
-        tx.execute(
-            "INSERT OR REPLACE INTO files (author, seq, state, local_path, bytes_done, src_size, src_mtime_ns) \
-             VALUES (?1, ?2, 'local', ?3, ?4, ?4, ?5)",
-            params![
-                blob(&me),
-                to_i64(seq)?,
-                path_to_text(&src.path)?,
-                to_i64(src.size)?,
-                src.mtime_ns
-            ],
-        )?;
-    }
-    apply_effects(tx, me, &op, &mut outcome)?;
-    outcome.applied.push(op.clone());
+    settle(tx, me, now_ms, &mut outcome)?;
     finish_outcome(tx, me, &before, &mut outcome)?;
     Ok((op, outcome))
 }
 
-/// Inserts an operation row; returns false when `(author, seq)` exists.
-fn insert_op(tx: &Transaction<'_>, op: &Op) -> Result<bool> {
-    let n = tx.execute(
-        "INSERT OR IGNORE INTO ops (author, seq, ts, kind, payload, sig) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+/// Appends `op` to its author's verified log and applies its effects. The
+/// caller has checked that it links to the current end of that log.
+fn commit_op(
+    tx: &Transaction<'_>,
+    me: DeviceId,
+    circle: &CircleId,
+    op: &Op,
+    source: Option<&LocalSource>,
+    outcome: &mut Outcome,
+    dirty: &mut bool,
+) -> Result<()> {
+    tx.execute(
+        "INSERT INTO ops (author, seq, ts, kind, hash, payload, sig) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![
             blob(&op.author),
             to_i64(op.seq)?,
             to_i64(op.ts)?,
             op.kind() as i64,
+            op.hash.as_slice(),
             op.payload,
             op.signature
         ],
     )?;
-    if n == 0 {
-        return Ok(false);
-    }
-    // Advance the gap-free high-water mark.
-    let contig: i64 = tx
-        .query_row(
-            "SELECT contig FROM vv WHERE author = ?1",
-            [blob(&op.author)],
-            |r| r.get(0),
-        )
-        .optional()?
-        .unwrap_or(0);
-    if op.seq as i64 == contig + 1 {
-        let mut next = contig + 1;
-        let mut stmt = tx.prepare_cached("SELECT 1 FROM ops WHERE author = ?1 AND seq = ?2")?;
-        while stmt.exists(params![blob(&op.author), next + 1])? {
-            next += 1;
-        }
-        tx.execute(
-            "INSERT INTO vv (author, contig) VALUES (?1, ?2) \
-             ON CONFLICT (author) DO UPDATE SET contig = excluded.contig",
-            params![blob(&op.author), next],
-        )?;
-    }
-    Ok(true)
-}
-
-fn apply_effects(tx: &Transaction<'_>, me: DeviceId, op: &Op, outcome: &mut Outcome) -> Result<()> {
+    tx.execute(
+        "INSERT INTO chains (author, contig, tip) VALUES (?1, ?2, ?3) \
+         ON CONFLICT (author) DO UPDATE SET contig = excluded.contig, tip = excluded.tip",
+        params![blob(&op.author), to_i64(op.seq)?, op.hash.as_slice()],
+    )?;
+    tx.execute(
+        "DELETE FROM pending WHERE author = ?1 AND seq <= ?2",
+        params![blob(&op.author), to_i64(op.seq)?],
+    )?;
     match &op.body {
         OpBody::Text { text } => {
             tx.execute(
@@ -1376,12 +1720,13 @@ fn apply_effects(tx: &Transaction<'_>, me: DeviceId, op: &Op, outcome: &mut Outc
             mime,
             batch_id,
             rel_path,
+            blake3,
         } => {
             // Sizes beyond i64 cannot exist on any file system we support.
             let size = i64::try_from(*size).unwrap_or(i64::MAX);
             tx.execute(
-                "INSERT OR IGNORE INTO items (author, seq, ts, kind, name, size, mime, batch_id, rel_path) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                "INSERT OR IGNORE INTO items (author, seq, ts, kind, name, size, mime, batch_id, rel_path, hash) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                 params![
                     blob(&op.author),
                     to_i64(op.seq)?,
@@ -1391,13 +1736,32 @@ fn apply_effects(tx: &Transaction<'_>, me: DeviceId, op: &Op, outcome: &mut Outc
                     size,
                     mime,
                     batch_id,
-                    rel_path
+                    rel_path,
+                    blake3.as_slice()
                 ],
             )?;
-            tx.execute(
-                "INSERT OR IGNORE INTO files (author, seq, state) VALUES (?1, ?2, 'remote')",
-                params![blob(&op.author), to_i64(op.seq)?],
-            )?;
+            match source {
+                Some(src) => {
+                    tx.execute(
+                        "INSERT OR REPLACE INTO files (author, seq, state, local_path, bytes_done, src_size, src_mtime_ns, hash) \
+                         VALUES (?1, ?2, 'local', ?3, ?4, ?4, ?5, ?6)",
+                        params![
+                            blob(&op.author),
+                            to_i64(op.seq)?,
+                            path_to_text(&src.path)?,
+                            to_i64(src.size)?,
+                            src.mtime_ns,
+                            blake3.as_slice()
+                        ],
+                    )?;
+                }
+                None => {
+                    tx.execute(
+                        "INSERT OR IGNORE INTO files (author, seq, state) VALUES (?1, ?2, 'remote')",
+                        params![blob(&op.author), to_i64(op.seq)?],
+                    )?;
+                }
+            }
             outcome.new_items.push(op.id());
             if op.author != me {
                 outcome.new_files.push(op.id());
@@ -1418,297 +1782,369 @@ fn apply_effects(tx: &Transaction<'_>, me: DeviceId, op: &Op, outcome: &mut Outc
                 outcome.deleted.push(*target);
             }
         }
-        OpBody::MemberAdd { .. } | OpBody::MemberRemove { .. } | OpBody::DeviceInfo { .. } => {
-            let circle = circle_id(tx)?;
-            rebuild_members(tx, me, circle)?;
+        OpBody::MemberAdd { .. } | OpBody::MemberRemove { .. } => {
+            if op.membership(circle).is_some() {
+                insert_mop(tx, op, false)?;
+                *dirty = true;
+            }
+        }
+        OpBody::MemberAck { circle: c, seen } => {
+            if c == circle {
+                insert_acks(tx, op, seen)?;
+                // An acknowledgement can make a later removal by the same
+                // author invalid.
+                *dirty = true;
+            }
+        }
+        OpBody::DeviceInfo {
+            name,
+            platform,
+            relay_url,
+        } => {
+            // The author's own log order decides, not a timestamp.
+            tx.execute(
+                "INSERT INTO devinfo (device, name, platform, relay_url, seq) VALUES (?1, ?2, ?3, ?4, ?5) \
+                 ON CONFLICT (device) DO UPDATE SET name = excluded.name, platform = excluded.platform, \
+                 relay_url = excluded.relay_url, seq = excluded.seq WHERE excluded.seq > devinfo.seq",
+                params![
+                    blob(&op.author),
+                    name,
+                    platform.as_str(),
+                    relay_url.clone().unwrap_or_default(),
+                    to_i64(op.seq)?
+                ],
+            )?;
+            outcome.members_changed = true;
         }
         OpBody::Unknown => {}
+    }
+    outcome.applied.push(op.clone());
+    Ok(())
+}
+
+/// Most waiting operations kept per author / in total.
+const MAX_PENDING_PER_AUTHOR: i64 = 4096;
+const MAX_PENDING_BYTES: i64 = 32 * 1024 * 1024;
+/// Most counter-removals kept per (author, target).
+const MAX_DETACHED_PER_PAIR: usize = 4;
+
+/// Keeps an operation that cannot be linked to its author's log yet.
+/// Returns false when the waiting area is full.
+fn stash(tx: &Transaction<'_>, op: &Op) -> Result<bool> {
+    let (count, _): (i64, i64) = tx.query_row(
+        "SELECT COUNT(*), COALESCE(SUM(LENGTH(payload)), 0) FROM pending WHERE author = ?1",
+        [blob(&op.author)],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let total: i64 = tx.query_row(
+        "SELECT COALESCE(SUM(LENGTH(payload)), 0) FROM pending",
+        [],
+        |r| r.get(0),
+    )?;
+    if count >= MAX_PENDING_PER_AUTHOR || total + op.payload.len() as i64 > MAX_PENDING_BYTES {
+        return Ok(false);
+    }
+    tx.execute(
+        "INSERT OR IGNORE INTO pending (author, hash, seq, prev, payload, sig) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            blob(&op.author),
+            op.hash.as_slice(),
+            to_i64(op.seq)?,
+            op.prev.as_slice(),
+            op.payload,
+            op.signature
+        ],
+    )?;
+    Ok(true)
+}
+
+fn has_pending(conn: &Connection, author: &DeviceId) -> Result<bool> {
+    Ok(conn
+        .prepare_cached("SELECT 1 FROM pending WHERE author = ?1 LIMIT 1")?
+        .exists([blob(author)])?)
+}
+
+/// Commits waiting operations of an active author for as long as the next
+/// one links to the end of its log. Returns whether anything was committed.
+fn drain_active(
+    tx: &Transaction<'_>,
+    me: DeviceId,
+    circle: &CircleId,
+    author: &DeviceId,
+    outcome: &mut Outcome,
+    dirty: &mut bool,
+) -> Result<bool> {
+    let mut any = false;
+    loop {
+        let (contig, tip) = chain_of(tx, author)?;
+        let next: Option<(Vec<u8>, Vec<u8>)> = tx
+            .query_row(
+                "SELECT payload, sig FROM pending WHERE author = ?1 AND seq = ?2 AND prev = ?3 \
+                 ORDER BY hash LIMIT 1",
+                params![blob(author), to_i64(contig + 1)?, tip.as_slice()],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let Some((payload, sig)) = next else {
+            return Ok(any);
+        };
+        let op = Op::from_stored(payload, sig)?;
+        commit_op(tx, me, circle, &op, None, outcome, dirty)?;
+        any = true;
+    }
+}
+
+/// For a removed author: brings the held log to exactly the state the
+/// remover cut, if the waiting operations allow it.
+///
+/// The cut-off hash authenticates the whole log up to the cut-off, so the
+/// operations are verified backwards from it. Operations that do not lead
+/// to that hash (forgeries offered under the removed device's name) are
+/// never committed. If the log held so far differs from the cut log, the
+/// author had shown different logs to different members; the differing
+/// part is replaced by the cut one.
+fn commit_removed(
+    tx: &Transaction<'_>,
+    me: DeviceId,
+    circle: &CircleId,
+    author: &DeviceId,
+    (cut_seq, cut_hash): (u64, Tag),
+    outcome: &mut Outcome,
+    dirty: &mut bool,
+) -> Result<bool> {
+    let (contig, _) = chain_of(tx, author)?;
+    if cut_seq == 0 || (contig >= cut_seq && hash_at(tx, author, cut_seq)? == Some(cut_hash)) {
+        return Ok(false);
+    }
+    let mut chain: Vec<Op> = Vec::new();
+    let mut want = cut_hash;
+    let mut seq = cut_seq;
+    // Walk back until a position where the held log agrees.
+    while !(seq <= contig && hash_at(tx, author, seq)? == Some(want)) {
+        if seq == 0 {
+            return Ok(false);
+        }
+        let row: Option<(Vec<u8>, Vec<u8>)> = tx
+            .query_row(
+                "SELECT payload, sig FROM pending WHERE author = ?1 AND hash = ?2",
+                params![blob(author), want.as_slice()],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let Some((payload, sig)) = row else {
+            return Ok(false);
+        };
+        let op = Op::from_stored(payload, sig)?;
+        if op.seq != seq {
+            return Ok(false);
+        }
+        want = op.prev;
+        seq -= 1;
+        chain.push(op);
+    }
+    if seq < contig {
+        tracing::warn!(
+            author = %author.short(),
+            "removed device had shown a different log; replacing {} operations",
+            contig - seq
+        );
+        let from = to_i64(seq)?;
+        for sql in [
+            "DELETE FROM mops WHERE detached = 0 AND hash IN (SELECT hash FROM ops WHERE author = ?1 AND seq > ?2)",
+            "DELETE FROM ops WHERE author = ?1 AND seq > ?2",
+            "DELETE FROM items WHERE author = ?1 AND seq > ?2",
+            "DELETE FROM files WHERE author = ?1 AND seq > ?2",
+            "DELETE FROM tombstones WHERE by_author = ?1 AND by_seq > ?2",
+            "DELETE FROM acks WHERE author = ?1 AND seq > ?2",
+        ] {
+            tx.execute(sql, params![blob(author), from])?;
+        }
+        let tip = hash_at(tx, author, seq)?.unwrap_or(ZERO);
+        tx.execute(
+            "INSERT INTO chains (author, contig, tip) VALUES (?1, ?2, ?3) \
+             ON CONFLICT (author) DO UPDATE SET contig = excluded.contig, tip = excluded.tip",
+            params![blob(author), from, tip.as_slice()],
+        )?;
+        *dirty = true;
+        outcome.members_changed = true;
+    }
+    for op in chain.into_iter().rev() {
+        commit_op(tx, me, circle, &op, None, outcome, dirty)?;
+    }
+    Ok(true)
+}
+
+/// A removal signed by a device that is itself out, beyond its cut-off.
+/// It is not part of any accepted log, but it must be visible to the
+/// membership evaluation: it may be the other half of a mutual removal.
+fn keep_counter_removal(tx: &Transaction<'_>, circle: &CircleId, op: &Op) -> Result<bool> {
+    let Some(MOp {
+        kind:
+            MKind::Remove {
+                device: target,
+                cutoff_seq,
+                ..
+            },
+        ..
+    }) = op.membership(circle)
+    else {
+        return Ok(false);
+    };
+    if target == op.author {
+        return Ok(false);
+    }
+    if tx
+        .prepare_cached("SELECT 1 FROM mops WHERE hash = ?1")?
+        .exists([op.hash.as_slice()])?
+    {
+        return Ok(false);
+    }
+    // Keep only the few with the lowest cut-off per (author, target); the
+    // choice is the same on every device, whatever arrives first.
+    let mut kept: Vec<(u64, Tag)> = load_mops(tx)?
+        .into_iter()
+        .filter(|o| o.author == op.author)
+        .filter_map(|o| match o.membership(circle)?.kind {
+            MKind::Remove {
+                device, cutoff_seq, ..
+            } if device == target => Some((cutoff_seq, o.hash)),
+            _ => None,
+        })
+        .collect();
+    // Only detached ones are limited (committed ones are part of a log).
+    let detached: BTreeSet<Tag> = {
+        let mut stmt = tx.prepare("SELECT hash FROM mops WHERE detached = 1 AND author = ?1")?;
+        let rows = stmt.query_map([blob(&op.author)], |r| r.get::<_, Vec<u8>>(0))?;
+        rows.filter_map(|h| h.ok().and_then(|h| <Tag>::try_from(h.as_slice()).ok()))
+            .collect()
+    };
+    kept.retain(|(_, h)| detached.contains(h));
+    kept.push((cutoff_seq, op.hash));
+    kept.sort();
+    if kept.len() > MAX_DETACHED_PER_PAIR {
+        let dropped = kept.split_off(MAX_DETACHED_PER_PAIR);
+        if dropped.iter().any(|(_, h)| *h == op.hash) {
+            return Ok(false);
+        }
+        for (_, hash) in dropped {
+            tx.execute("DELETE FROM mops WHERE hash = ?1", [hash.as_slice()])?;
+        }
+    }
+    insert_mop(tx, op, true)?;
+    Ok(true)
+}
+
+fn ingest_one(
+    tx: &Transaction<'_>,
+    me: DeviceId,
+    circle: &CircleId,
+    op: &Op,
+    _now_ms: u64,
+    outcome: &mut Outcome,
+    dirty: &mut bool,
+) -> Result<()> {
+    let (contig, tip) = chain_of(tx, &op.author)?;
+    let member = load_member(tx, &op.author)?;
+    match member {
+        None => {
+            // Author not known in this circle (yet): keep it for later.
+            if op.seq > contig && stash(tx, op)? {
+                outcome.deferred.push(op.clone());
+            }
+        }
+        Some(m) if m.active => {
+            if op.seq <= contig {
+                if hash_at(tx, &op.author, op.seq)? != Some(op.hash) {
+                    tracing::warn!(author = %op.author.short(), seq = op.seq, "conflicting operation for a position already held");
+                }
+            } else if op.seq == contig + 1 && op.prev == tip {
+                commit_op(tx, me, circle, op, None, outcome, dirty)?;
+                drain_active(tx, me, circle, &op.author, outcome, dirty)?;
+            } else {
+                // A gap: wait for the operations in between.
+                stash(tx, op)?;
+            }
+        }
+        Some(m) => {
+            let (cut_seq, cut_hash) = m.cutoff.unwrap_or((0, ZERO));
+            if op.seq <= contig && hash_at(tx, &op.author, op.seq)? == Some(op.hash) {
+                // Already held.
+            } else if op.seq > cut_seq {
+                // Signed after the device was cut off: void, whatever it
+                // says. Only a removal is kept as evidence for the
+                // membership evaluation.
+                if keep_counter_removal(tx, circle, op)? {
+                    *dirty = true;
+                    outcome.applied.push(op.clone());
+                } else {
+                    outcome.refused += 1;
+                }
+            } else if stash(tx, op)? {
+                commit_removed(
+                    tx,
+                    me,
+                    circle,
+                    &op.author,
+                    (cut_seq, cut_hash),
+                    outcome,
+                    dirty,
+                )?;
+            }
+        }
     }
     Ok(())
 }
 
-fn ingest_batch(
-    tx: &Transaction<'_>,
-    me: DeviceId,
-    ops: &[Op],
-    now_ms: u64,
-    outcome: &mut Outcome,
-) -> Result<()> {
-    let mut clock = load_hlc(tx)?;
-    let mut pending: Vec<&Op> = ops.iter().collect();
-    loop {
+/// Re-evaluates membership and commits waiting operations until nothing
+/// changes any more (a new member's operations may have been waiting; a
+/// removal may complete a cut log).
+fn settle(tx: &Transaction<'_>, me: DeviceId, now_ms: u64, outcome: &mut Outcome) -> Result<()> {
+    let circle = circle_id(tx)?;
+    for _round in 0..256 {
+        let mut dirty = false;
         let mut progress = false;
-        let mut next = Vec::new();
-        for op in pending {
-            if i64::try_from(op.ts).is_err() || i64::try_from(op.seq).is_err() {
-                outcome.refused += 1;
+        for m in load_members(tx)? {
+            if !has_pending(tx, &m.device)? {
                 continue;
             }
-            match author_status(tx, &op.author, op.seq)? {
-                AuthorStatus::Allowed => {
-                    if insert_op(tx, op)? {
-                        clock.observe(op.ts, now_ms);
-                        apply_effects(tx, me, op, outcome)?;
-                        outcome.applied.push(op.clone());
-                        progress = true;
-                    }
-                }
-                AuthorStatus::Unknown => next.push(op),
-                AuthorStatus::Refused => outcome.refused += 1,
-            }
+            progress |= match m.cutoff {
+                _ if m.active => drain_active(tx, me, &circle, &m.device, outcome, &mut dirty)?,
+                Some(cut) => commit_removed(tx, me, &circle, &m.device, cut, outcome, &mut dirty)?,
+                None => false,
+            };
         }
-        pending = next;
-        if pending.is_empty() || !progress {
+        if dirty {
+            evaluate_members(tx, me)?;
+            progress = true;
+        }
+        if !progress {
             break;
         }
     }
-    outcome.deferred = pending.into_iter().cloned().collect();
+    // Later local operations sort after everything seen so far.
+    let mut clock = load_hlc(tx)?;
+    for op in &outcome.applied {
+        clock.observe(op.ts, now_ms);
+    }
     save_hlc(tx, &clock)?;
     Ok(())
 }
 
-/// Fills in the membership diff and drops results that a membership change
-/// in the same batch invalidated.
+/// Fills in the membership diff.
 fn finish_outcome(
     tx: &Transaction<'_>,
     me: DeviceId,
     before: &BTreeSet<DeviceId>,
     outcome: &mut Outcome,
 ) -> Result<()> {
-    let touched_members = outcome.applied.iter().any(|op| {
-        matches!(
-            op.kind(),
-            OpKind::MemberAdd | OpKind::MemberRemove | OpKind::DeviceInfo
-        )
-    });
-    if !touched_members {
-        return Ok(());
-    }
     let after = active_set(tx)?;
-    outcome.added_members = after.difference(before).copied().collect();
-    outcome.removed_members = before.difference(&after).copied().collect();
-    outcome.removed_self = before.contains(&me) && !after.contains(&me);
-    outcome.members_changed = true;
-    // A removal may have purged operations stored earlier in this batch.
-    let mut still_there = Vec::with_capacity(outcome.applied.len());
-    let mut stmt = tx.prepare_cached("SELECT 1 FROM ops WHERE author = ?1 AND seq = ?2")?;
-    for op in outcome.applied.drain(..) {
-        if stmt.exists(params![blob(&op.author), to_i64(op.seq)?])? {
-            still_there.push(op);
-        }
+    if after != *before {
+        outcome.added_members = after.difference(before).copied().collect();
+        outcome.removed_members = before.difference(&after).copied().collect();
+        outcome.removed_self = before.contains(&me) && !after.contains(&me);
+        outcome.members_changed = true;
     }
-    let kept: BTreeSet<ItemId> = still_there.iter().map(Op::id).collect();
-    outcome.applied = still_there;
-    outcome.new_items.retain(|id| kept.contains(id));
-    outcome.new_files.retain(|id| kept.contains(id));
     Ok(())
-}
-
-#[derive(Clone)]
-struct MemberState {
-    active: bool,
-    last_seq: Option<u64>,
-    change_ts: u64,
-    name: String,
-    platform: String,
-    relay_url: String,
-}
-
-/// Recomputes the `members` table from the baseline and the stored log.
-///
-/// The fold is deterministic for a given set of operations:
-///
-/// 1. Start with the baseline (the founder itself, or the member list of the
-///    pairing snapshot); all of them are active.
-/// 2. Walk every `MemberAdd` / `MemberRemove` of this circle in
-///    `(timestamp, author, seq)` order. An operation only counts when its
-///    author is an active member at that point of the walk.
-/// 3. For every removed device, discard its operations above the `last_seq`
-///    named by the removal (its own device excepted: a removed device keeps
-///    its own log). If that discarded membership operations, walk again.
-/// 4. Apply `DeviceInfo` operations last-writer-wins.
-fn rebuild_members(tx: &Transaction<'_>, me: DeviceId, circle: CircleId) -> Result<()> {
-    // Bounded: every extra round deletes at least one membership operation.
-    for _round in 0..64 {
-        let mut map: BTreeMap<DeviceId, MemberState> = BTreeMap::new();
-        {
-            let mut stmt = tx.prepare("SELECT device, name, platform, relay_url FROM baseline")?;
-            let rows = stmt.query_map([], |r| {
-                Ok((
-                    device_from_row(r.get(0)?)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                ))
-            })?;
-            for row in rows {
-                let (device, name, platform, relay_url) = row?;
-                map.insert(
-                    device,
-                    MemberState {
-                        active: true,
-                        last_seq: None,
-                        change_ts: 0,
-                        name,
-                        platform,
-                        relay_url,
-                    },
-                );
-            }
-        }
-        {
-            let mut stmt = tx.prepare(
-                "SELECT payload, sig FROM ops WHERE kind IN (?1, ?2) ORDER BY ts, author, seq",
-            )?;
-            let rows = stmt.query_map(
-                params![OpKind::MemberAdd as i64, OpKind::MemberRemove as i64],
-                |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?)),
-            )?;
-            for row in rows {
-                let (payload, sig) = row?;
-                let op = Op::from_stored(payload, sig)?;
-                let author_active = map.get(&op.author).is_some_and(|m| m.active);
-                match op.body {
-                    OpBody::MemberAdd {
-                        circle: c,
-                        device,
-                        name,
-                        platform,
-                    } if c == circle && author_active => {
-                        let entry = map.entry(device).or_insert_with(|| MemberState {
-                            active: false,
-                            last_seq: None,
-                            change_ts: 0,
-                            name: String::new(),
-                            platform: String::new(),
-                            relay_url: String::new(),
-                        });
-                        entry.active = true;
-                        entry.last_seq = None;
-                        entry.change_ts = op.ts;
-                        if entry.name.is_empty() {
-                            entry.name = name;
-                            entry.platform = platform.as_str().to_string();
-                        }
-                    }
-                    OpBody::MemberRemove {
-                        circle: c,
-                        device,
-                        last_seq,
-                    } if c == circle && author_active => {
-                        let entry = map.entry(device).or_insert_with(|| MemberState {
-                            active: false,
-                            last_seq: None,
-                            change_ts: 0,
-                            name: device.short(),
-                            platform: Platform::Cli.as_str().to_string(),
-                            relay_url: String::new(),
-                        });
-                        entry.active = false;
-                        entry.last_seq = Some(last_seq);
-                        entry.change_ts = op.ts;
-                    }
-                    _ => {}
-                }
-            }
-        }
-
-        let mut purged_membership_ops = false;
-        for (device, state) in &map {
-            let (false, Some(last_seq)) = (state.active, state.last_seq) else {
-                continue;
-            };
-            if *device == me {
-                continue;
-            }
-            let last = i64::try_from(last_seq).unwrap_or(i64::MAX);
-            let membership: i64 = tx.query_row(
-                "SELECT COUNT(*) FROM ops WHERE author = ?1 AND seq > ?2 AND kind IN (?3, ?4)",
-                params![
-                    blob(device),
-                    last,
-                    OpKind::MemberAdd as i64,
-                    OpKind::MemberRemove as i64
-                ],
-                |r| r.get(0),
-            )?;
-            let deleted = tx.execute(
-                "DELETE FROM ops WHERE author = ?1 AND seq > ?2",
-                params![blob(device), last],
-            )?;
-            if deleted > 0 {
-                tx.execute(
-                    "DELETE FROM items WHERE author = ?1 AND seq > ?2",
-                    params![blob(device), last],
-                )?;
-                tx.execute(
-                    "DELETE FROM files WHERE author = ?1 AND seq > ?2",
-                    params![blob(device), last],
-                )?;
-                tx.execute(
-                    "DELETE FROM tombstones WHERE by_author = ?1 AND by_seq > ?2",
-                    params![blob(device), last],
-                )?;
-                tx.execute(
-                    "UPDATE vv SET contig = MIN(contig, ?2) WHERE author = ?1",
-                    params![blob(device), last],
-                )?;
-            }
-            purged_membership_ops |= membership > 0;
-        }
-        if purged_membership_ops {
-            continue;
-        }
-
-        {
-            let mut stmt = tx
-                .prepare("SELECT payload, sig FROM ops WHERE kind = ?1 ORDER BY ts, author, seq")?;
-            let rows = stmt.query_map(params![OpKind::DeviceInfo as i64], |r| {
-                Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?))
-            })?;
-            for row in rows {
-                let (payload, sig) = row?;
-                let op = Op::from_stored(payload, sig)?;
-                if let (
-                    OpBody::DeviceInfo {
-                        name,
-                        platform,
-                        relay_url,
-                    },
-                    Some(entry),
-                ) = (op.body, map.get_mut(&op.author))
-                {
-                    entry.name = name;
-                    entry.platform = platform.as_str().to_string();
-                    entry.relay_url = relay_url.unwrap_or_default();
-                }
-            }
-        }
-
-        tx.execute("DELETE FROM members", [])?;
-        let mut stmt = tx.prepare(
-            "INSERT INTO members (device, active, last_seq, change_ts, name, platform, relay_url) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        )?;
-        for (device, s) in &map {
-            let name = if s.name.is_empty() {
-                device.short()
-            } else {
-                s.name.clone()
-            };
-            stmt.execute(params![
-                blob(device),
-                s.active,
-                s.last_seq.map(|v| i64::try_from(v).unwrap_or(i64::MAX)),
-                i64::try_from(s.change_ts).unwrap_or(i64::MAX),
-                name,
-                s.platform,
-                s.relay_url
-            ])?;
-        }
-        return Ok(());
-    }
-    Err(Error::Storage("membership did not converge".into()))
 }
 
 #[cfg(test)]

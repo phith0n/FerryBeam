@@ -168,6 +168,12 @@ impl Inner {
     /// emits events, starts automatic downloads, follows membership changes.
     pub fn after_ingest(self: &Arc<Self>, outcome: Outcome, origin: Option<DeviceId>) {
         if outcome.is_noop() {
+            if outcome.removed_self {
+                self.handle_removed_self();
+            } else if outcome.members_changed {
+                self.emit(Event::CircleChanged);
+                net::reconcile_peers(self);
+            }
             return;
         }
         for op in &outcome.applied {
@@ -196,6 +202,9 @@ impl Inner {
         if outcome.removed_self {
             self.handle_removed_self();
             return;
+        }
+        if origin.is_some() {
+            self.acknowledge(&outcome.applied);
         }
         if outcome.members_changed {
             self.emit(Event::CircleChanged);
@@ -282,8 +291,38 @@ impl Inner {
         Ok(new)
     }
 
+    /// Records in this device's own log which membership operations of
+    /// others it has seen. A later removal signed by this device then
+    /// cannot claim to predate them (see [`crate::membership`]).
+    fn acknowledge(self: &Arc<Self>, applied: &[Op]) {
+        let Ok(circle) = self.store.circle_id() else {
+            return;
+        };
+        let mut seen: std::collections::BTreeMap<DeviceId, u64> = Default::default();
+        for op in applied {
+            if op.author == self.me || op.membership(&circle).is_none() {
+                continue;
+            }
+            // Only what is part of the verified log held here.
+            if self.store.max_seq(&op.author).unwrap_or(0) >= op.seq {
+                let entry = seen.entry(op.author).or_insert(0);
+                *entry = (*entry).max(op.seq);
+            }
+        }
+        if seen.is_empty() || !self.store.is_active_member(&self.me).unwrap_or(false) {
+            return;
+        }
+        let body = OpBody::MemberAck {
+            circle,
+            seen: seen.into_iter().collect(),
+        };
+        if let Err(e) = self.local_op(body, None) {
+            warn!("cannot record membership acknowledgement: {e}");
+        }
+    }
+
     /// This device learned (from a valid operation) that it was removed.
-    fn handle_removed_self(self: &Arc<Self>) {
+    pub(crate) fn handle_removed_self(self: &Arc<Self>) {
         info!("this device was removed from its circle; starting a new one");
         xfer::cancel_all_downloads(self);
         if let Err(e) = self.store.reset_to_solo() {
@@ -740,16 +779,10 @@ impl Node {
         if !inner.store.is_active_member(&id)? {
             return Err(Error::NotMember);
         }
-        let circle = inner.store.circle_id()?;
-        let last_seq = inner.store.max_seq(&id)?;
-        inner.local_op(
-            OpBody::MemberRemove {
-                circle,
-                device: id,
-                last_seq,
-            },
-            None,
-        )?;
+        // The cut-off is what this device has verified of the other
+        // device's log; whatever that device signs beyond it is void.
+        let (_op, outcome) = inner.store.append_member_remove(&inner.secret, id)?;
+        inner.after_ingest(outcome, None);
         Ok(())
     }
 
@@ -761,18 +794,9 @@ impl Node {
         if members.len() <= 1 {
             return Ok(());
         }
-        let circle = inner.store.circle_id()?;
-        // Stored and forwarded like any operation. `last_seq` is unbounded:
-        // everything this device wrote while it was a member stays valid.
-        let (op, _outcome) = inner.store.append_local(
-            &inner.secret,
-            OpBody::MemberRemove {
-                circle,
-                device: inner.me,
-                last_seq: i64::MAX as u64,
-            },
-            None,
-        )?;
+        // The removal cuts this device's own log at the removal itself:
+        // nothing it signs afterwards counts in the circle it leaves.
+        let (op, _outcome) = inner.store.append_member_remove(&inner.secret, inner.me)?;
         let _ = inner.new_ops.send(Arc::new(Forward {
             op: op.clone(),
             origin: None,
@@ -831,9 +855,33 @@ impl Node {
             return Err(Error::InvalidArgument("no files given".into()));
         }
         let inner = self.inner.clone();
+        // Every file is hashed before its entry is written: the hash is
+        // part of the signed entry, so receivers can verify the content
+        // whoever serves it. This reads each file once; progress is
+        // reported with `SendPreparing` events.
+        let send_id = inner.next_id();
+        let reporter = inner.clone();
         let bodies = inner
             .rt
-            .spawn_blocking(move || xfer::collect_files(&paths))
+            .spawn_blocking(move || {
+                let mut last = std::time::Instant::now();
+                let mut first = true;
+                xfer::collect_files(&paths, &mut |progress: xfer::Preparing| {
+                    let finished = progress.bytes_done == progress.bytes_total
+                        && progress.files_done == progress.files_total;
+                    if first || finished || last.elapsed() >= Duration::from_millis(200) {
+                        first = false;
+                        last = std::time::Instant::now();
+                        reporter.emit(Event::SendPreparing {
+                            send_id,
+                            files_done: progress.files_done,
+                            files_total: progress.files_total,
+                            bytes_done: progress.bytes_done,
+                            bytes_total: progress.bytes_total,
+                        });
+                    }
+                })
+            })
             .await
             .map_err(|e| Error::Io(format!("file scan failed: {e}")))??;
         if bodies.is_empty() {
@@ -1153,6 +1201,21 @@ impl Node {
             .get(&peer)
             .and_then(|slot| slot.session.as_ref())
             .map(|session| session.dialer)
+    }
+
+    /// Test hook: length and last hash of the verified log held for `device`.
+    #[cfg(feature = "test-utils")]
+    pub fn debug_log_tip(&self, device: DeviceId) -> (u64, [u8; 32]) {
+        let seq = self.inner.store.max_seq(&device).unwrap_or(0);
+        let hash = self
+            .inner
+            .store
+            .op_at(&device, seq)
+            .ok()
+            .flatten()
+            .map(|op| op.hash)
+            .unwrap_or([0; 32]);
+        (seq, hash)
     }
 
     /// Test hook: the version vector of the local log.
