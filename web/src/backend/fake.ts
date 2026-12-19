@@ -893,8 +893,27 @@ export class FakeBackend implements Backend {
     return report;
   }
 
-  async cleanup(_rule: CleanupRule, _dryRun: boolean): Promise<CleanupReport> {
-    return { files: 0, bytes: 0, busy: 0, kept_for_peers: 0 };
+  /** The core's rule, simplified: received files only (sent ones are kept for the other devices). */
+  async cleanup(rule: CleanupRule, dryRun: boolean): Promise<CleanupReport> {
+    const report: CleanupReport = { files: 0, bytes: 0, busy: 0, kept_for_peers: 0 };
+    const now = Date.now();
+    const matching: ItemId[] = [];
+    for (const item of this.items.values()) {
+      if (item.kind !== 'file') continue;
+      if (item.state === 'local') {
+        report.kept_for_peers++;
+        continue;
+      }
+      if (item.state !== 'done') continue;
+      const stored = item.stored_at_ms ?? item.timestamp_ms;
+      if (rule.older_than !== null && now - stored < rule.older_than * 1000) continue;
+      if (rule.exported_only && item.exported_at_ms === null) continue;
+      matching.push(item.id);
+      report.files++;
+      report.bytes += item.size;
+    }
+    if (!dryRun) await this.deleteStored(matching);
+    return report;
   }
 
   async storageUsage(): Promise<StorageUsage> {
@@ -921,8 +940,8 @@ export class FakeBackend implements Backend {
       exported_bytes: 0,
       partial_bytes: 0,
       total_bytes: receivedBytes + sentBytes + 512 * KiB,
-      volume_free: null,
-      volume_total: null,
+      volume_free: 6 * 1024 * MiB,
+      volume_total: 8 * 1024 * MiB,
       over_limit: false,
       low_space: false,
     };

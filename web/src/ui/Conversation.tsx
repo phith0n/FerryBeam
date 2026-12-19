@@ -9,11 +9,15 @@ import { formatBytes, formatDay, sameDay, WEB_MAX_FILE_BYTES, withoutBidiControl
 import { errorText, t } from '../i18n';
 import type { AppStore } from '../state/store';
 import { PictureViewer, TimelineEntry, ViewerContext } from './Entry';
-import { useStore, useWide } from './hooks';
+import { isApplePlatform } from '../env';
+import { useKeyboardNorm, usePrefs, useStore, useWide } from './hooks';
 import { Icon, platformIcon } from './icons';
 import { NavContext } from './nav';
 import { Spinner, toast } from './overlays';
 import { RouteGlyph } from './RouteGlyph';
+import { sendsOnKey } from './send-key';
+
+const APPLE = isApplePlatform();
 
 export function ConversationView(props: { scope: Scope; onBack?: () => void }): JSX.Element {
   const store = useStore();
@@ -332,6 +336,8 @@ function Composer(props: { scope: Scope }): JSX.Element {
   const store = useStore();
   const nav = useContext(NavContext);
   const wide = useWide();
+  const keyboardNorm = useKeyboardNorm();
+  const prefs = usePrefs();
   const [text, setText] = useState('');
   const [staged, setStaged] = useState<File[]>([]);
   const [sending, setSending] = useState(false);
@@ -399,12 +405,12 @@ function Composer(props: { scope: Scope }): JSX.Element {
   };
 
   const onKeyDown = (e: KeyboardEvent): void => {
-    // Enter sends, Shift+Enter starts a new line; Enter that finishes an
-    // input method's composition (pinyin) belongs to it.
-    if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey || e.isComposing || e.keyCode === 229) {
-      return;
-    }
-    if (!wide) return; // phones: the keyboard's return key is a new line
+    // Enter sends (on phones the keyboard's return key is a new line), or,
+    // with "Press Enter to send" off, Ctrl/⌘+Enter does. The setting is
+    // offered only where a hardware keyboard is the norm; elsewhere Enter
+    // behaves as by default. See send-key.ts.
+    const enterSends = prefs.enterSends || !keyboardNorm;
+    if (!sendsOnKey(e, { enterSends, wide, apple: APPLE })) return;
     e.preventDefault();
     void send();
   };

@@ -1,18 +1,17 @@
 // The devices page (app/lib/ui/devices/): this device, the other devices and
-// how each is connected, join requests, and signing this browser out.
+// how each is connected, join requests. Signing this browser out is in
+// Settings.
 
 import type { JSX } from 'preact';
-import { useContext, useState } from 'preact/hooks';
+import { useContext, useRef, useState } from 'preact/hooks';
 import { BackendError, type DeviceId, type Member, type PairingRequestInfo } from '../backend/backend';
 import { withDevice } from '../backend/model';
 import { groupedDeviceId, platformName, withoutBidiControls } from '../format';
 import { errorText, localizedError, t } from '../i18n';
-import { defaultDeviceName } from '../env';
-import { lang } from '../i18n';
 import { useStore } from './hooks';
 import { Icon, platformIcon } from './icons';
 import { NavContext } from './nav';
-import { ask, Dialog, Spinner, toast } from './overlays';
+import { ask, Dialog, toast } from './overlays';
 import { RouteGlyph } from './RouteGlyph';
 
 export function DevicesPage(): JSX.Element {
@@ -58,7 +57,6 @@ export function DevicesPage(): JSX.Element {
             )}
           </div>
           <p class="t-body-s footnote">{t.devicesFootnote}</p>
-          <SignOut />
         </div>
       </div>
     </div>
@@ -273,11 +271,17 @@ export function DeviceDialog(props: { id: DeviceId; onClose: () => void }): JSX.
   );
 }
 
-function RenameDialog(props: { current: string; onClose: () => void }): JSX.Element {
+/**
+ * Renames this device. A name another device already has is allowed, with
+ * a quiet hint under the field.
+ */
+export function RenameDialog(props: { current: string; onClose: () => void }): JSX.Element {
   const store = useStore();
   const [value, setValue] = useState(props.current);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const hintId = useRef(`rename-hint-${Math.random().toString(36).slice(2)}`).current;
+  const taken = !error && store.nameUsedByOther(value);
   const save = async (e: Event): Promise<void> => {
     e.preventDefault();
     const name = value.trim();
@@ -300,6 +304,7 @@ function RenameDialog(props: { current: string; onClose: () => void }): JSX.Elem
           maxLength={60}
           placeholder={t.renameHint}
           aria-label={t.renameTitle}
+          aria-describedby={taken ? hintId : undefined}
           autoFocus
           onInput={(e) => {
             setValue((e.target as HTMLInputElement).value);
@@ -311,6 +316,9 @@ function RenameDialog(props: { current: string; onClose: () => void }): JSX.Elem
             {error}
           </p>
         )}
+        <p id={hintId} class="field-hint" aria-live="polite">
+          {taken ? t.renameDuplicate : ''}
+        </p>
         <div class="dialog-actions" style={{ padding: '16px 0 12px' }}>
           <button class="btn btn-text" type="button" onClick={props.onClose}>
             {t.cancel}
@@ -321,34 +329,5 @@ function RenameDialog(props: { current: string; onClose: () => void }): JSX.Elem
         </div>
       </form>
     </Dialog>
-  );
-}
-
-// ------------------------------------------------------------ sign out
-
-/** Leaves the user's devices and wipes what this browser keeps, after a clear warning. */
-function SignOut(): JSX.Element {
-  const store = useStore();
-  const [busy, setBusy] = useState(false);
-  const run = async (): Promise<void> => {
-    const ok = await ask({ title: t.signOutTitle, body: t.signOutBody, confirm: t.signOutConfirm, destructive: true });
-    if (!ok) return;
-    setBusy(true);
-    try {
-      await store.signOut({ device_name: defaultDeviceName(lang === 'zh') });
-    } catch (e) {
-      toast(e instanceof BackendError ? errorText(e.code) : t.errGeneric);
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <section class="sign-out">
-      <button class="btn btn-outlined text-danger" type="button" disabled={busy} onClick={() => void run()}>
-        {busy ? <Spinner /> : <Icon name="signOut" size={18} />}
-        {busy ? t.signingOut : t.signOut}
-      </button>
-      <p class="t-body-s">{t.signOutBody}</p>
-    </section>
   );
 }

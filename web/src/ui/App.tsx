@@ -4,9 +4,9 @@
 import type { JSX } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { defaultDeviceName } from '../env';
-import { lang, startFailureText, t } from '../i18n';
+import { browserLanguage, startFailureText, t } from '../i18n';
 import type { AppStore } from '../state/store';
-import { StoreContext, useStore } from './hooks';
+import { StoreContext, usePrefs, useStore } from './hooks';
 import { ask, AskHost, Spinner } from './overlays';
 import { Shell } from './Shell';
 
@@ -18,6 +18,8 @@ export type Boot =
   | { kind: 'running'; store: AppStore };
 
 export function App(props: { boot: Boot; onOtherTab: () => void }): JSX.Element {
+  // A language picked in Settings: everything below renders again in it.
+  usePrefs();
   const { boot } = props;
   switch (boot.kind) {
     case 'checking':
@@ -124,7 +126,7 @@ function StartFailed(): JSX.Element {
     } catch {
       // The new start says what is wrong.
     }
-    await store.init({ device_name: defaultDeviceName(lang === 'zh') });
+    await store.init({ device_name: defaultDeviceName(browserLanguage === 'zh') });
     setBusy(false);
   };
   return (

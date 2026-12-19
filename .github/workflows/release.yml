@@ -982,6 +982,9 @@ jobs:
 
       - name: Build
         working-directory: web
+        env:
+          # Shown under Settings, About (web/vite.config.ts).
+          FERRYBEAM_VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
           # The runner's clang can target WebAssembly (for SQLite and ring).

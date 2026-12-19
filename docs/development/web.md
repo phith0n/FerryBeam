@@ -80,6 +80,57 @@ governed by the headers of its own script. The official hosting takes the header
 `src/backend/csp.test.ts` checks that the production policy names exactly the core's `OFFICIAL_RELAY` and
 `OFFICIAL_SERVER`.
 
+## The settings page
+
+The page has three destinations, in the side rail on wide windows and the bottom bar on phones: Messages, Devices
+and Settings (`src/ui/Settings.tsx`). Settings follows the apps' settings page for what exists in a browser, in
+this order; every row has one default, and a person who never opens the page gets the best behaviour.
+
+| Group | Row | Kept by |
+|---|---|---|
+| This device | Device name: opens the rename dialog (also reachable from the device's page on Devices) | the core (`rename`) |
+| Files | Download automatically: a switch | the core (`auto_download_limit`) |
+| Storage | Space used, file count, space left in the browser; clear files older than 30 days; clear files already saved | the core (`storage_usage`, `cleanup`) |
+| Messages | Press Enter to send: shown only where a hardware keyboard is the norm (`(any-pointer: fine)`) | this browser |
+| Appearance | Theme (follow system, light, dark); language (follow browser, 中文, English) | this browser |
+| About | The build's version | the build |
+| (last, set apart) | Sign out of this device | the core (`leave_circle`, then `reset`) |
+
+- **Download automatically.** Every transfer of a browser is on the shared relay, where files above the slow-link
+  limit (`slow_files`, 10 MiB) wait for the user and files above 100 MiB cannot come at all
+  ([file-transfer.md](../architecture/file-transfer.md#in-a-browser)). A larger automatic limit therefore changes
+  nothing, and the row is a switch: on sets the core's browser default (20 MiB), off sets `0`. The row says up to
+  which size files come by themselves: the smallest of the limit, `slow_files` and 100 MiB.
+- **Storage.** Each clean-up first runs `cleanup(rule, dry_run = true)`: with nothing to clear the page says so;
+  otherwise it asks, naming the space it frees, and only then deletes. The numbers are read again each time the page
+  opens and after a clean-up. The space left is what the browser grants the site.
+- **Press Enter to send.** On (the default): Enter sends on a wide window and Shift+Enter starts a new line; on a
+  narrow window Enter starts a new line. Off: Enter starts a new line and Ctrl+Enter (⌘+Enter on Apple devices)
+  sends. An Enter that ends an input method's composition (`isComposing`, or `keyCode` 229) is never taken as
+  sending. Where the row is not shown the default applies. The rules are in `src/ui/send-key.ts`.
+- **Rename.** When the trimmed name equals another current device's name (ignoring case and direction controls),
+  a quiet line under the field says so; saving is still allowed.
+- **Version.** `vite.config.ts` defines `__FB_VERSION__`: `FERRYBEAM_VERSION` when the build's environment sets it,
+  else `version` in `web/package.json`.
+
+### Preferences of this browser
+
+Theme, language and the send key belong to the browser, not to the device, and are kept in `localStorage`
+(`src/state/prefs.ts`). A key exists only while a choice differs from its default:
+
+| Key | Values | Default (no key) |
+|---|---|---|
+| `fb.theme` | `light`, `dark` | follow the system (`prefers-color-scheme`) |
+| `fb.language` | `zh`, `en` | follow the browser (`navigator.languages`) |
+| `fb.enterSends` | `off` | Enter sends |
+
+Unknown values are read as the default. Every read and write is guarded: in a private window or with site data
+blocked the page starts with the defaults and a change holds until the page is closed. A change applies at once:
+the theme as `data-theme` on `<html>` (the stylesheet's dark colours apply under `prefers-color-scheme: dark`
+unless it is `light`, and always when it is `dark`), the language by switching the strings and re-rendering. They
+are applied before the first render. The default device name given to the core always uses the browser's language,
+never the one picked here.
+
 ## Keys and storage
 
 The identity key is sealed and kept in the origin private file system; the key that seals it is stored in IndexedDB

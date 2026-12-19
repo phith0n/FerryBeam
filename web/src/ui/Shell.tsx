@@ -1,4 +1,4 @@
-// The two pages and the navigation around them: a side rail on wide
+// The three pages and the navigation around them: a side rail on wide
 // windows, a bottom bar on phones. Also the one place that turns notices
 // into toasts and join requests into a dialog.
 
@@ -16,8 +16,9 @@ import { Icon, platformIcon, type IconName } from './icons';
 import { NavContext, type Nav } from './nav';
 import { AskHost, toast, ToastHost } from './overlays';
 import { AddDeviceDialog } from './Pairing';
+import { SettingsPage } from './Settings';
 
-type Tab = 'messages' | 'devices';
+type Tab = 'messages' | 'devices' | 'settings';
 
 export function Shell(): JSX.Element {
   const store = useStore();
@@ -118,8 +119,10 @@ export function Shell(): JSX.Element {
   const items: { tab: Tab; label: string; icon: IconName; badge: boolean }[] = [
     { tab: 'messages', label: t.navMessages, icon: 'chat', badge: unseen && tab !== 'messages' },
     { tab: 'devices', label: t.navDevices, icon: 'devices', badge: store.pairingRequests.length > 0 },
+    { tab: 'settings', label: t.navSettings, icon: 'settings', badge: false },
   ];
-  const go = (next: Tab): void => (next === 'messages' ? nav.showMessages() : nav.showDevices());
+  const go = (next: Tab): void =>
+    next === 'messages' ? nav.showMessages() : next === 'devices' ? nav.showDevices() : setTab('settings');
   const self = store.self;
 
   return (
@@ -151,7 +154,7 @@ export function Shell(): JSX.Element {
             </div>
           )}
         </nav>
-        {tab === 'messages' ? <Home /> : <DevicesPage />}
+        {tab === 'messages' ? <Home /> : tab === 'devices' ? <DevicesPage /> : <SettingsPage />}
         <nav class={`tabbar${inConversation ? ' hidden' : ''}`} aria-label="FerryBeam">
           {items.map((i) => (
             <button

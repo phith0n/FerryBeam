@@ -32,8 +32,10 @@
   color-scheme: light dark;
 }
 
+/* Dark: the system's choice unless one was picked in Settings
+   (<html data-theme>, state/prefs.ts). */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme='light']) {
     --fog: #0e141a;
     --paper: #161e27;
     --raised: #222d39;
@@ -51,6 +53,30 @@
     --shadow: 0 16px 48px rgb(0 0 0 / 0.5), 0 2px 8px rgb(0 0 0 / 0.3);
     --scrim: rgb(0 0 0 / 0.55);
   }
+}
+
+:root[data-theme='dark'] {
+  --fog: #0e141a;
+  --paper: #161e27;
+  --raised: #222d39;
+  --ink: #e7edf3;
+  --ink-soft: #a3afbc;
+  --ink-faint: #7c8895;
+  --line: #2a3541;
+  --direct: #45d3a6;
+  --direct-soft: #12382f;
+  --relay: #f0b24a;
+  --relay-soft: #3d2e10;
+  --offline: #7d8996;
+  --offline-soft: #1f2933;
+  --danger: #ff8272;
+  --shadow: 0 16px 48px rgb(0 0 0 / 0.5), 0 2px 8px rgb(0 0 0 / 0.3);
+  --scrim: rgb(0 0 0 / 0.55);
+  color-scheme: dark;
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
 }
 
 *,
@@ -1177,6 +1203,147 @@ button.delivery-open:hover {
   color: var(--danger);
 }
 
+/* ----------------------------------------------------------- settings */
+
+.setting-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  min-height: 56px;
+  padding: 12px 16px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+button.setting-row:hover:not(:disabled),
+label.setting-row:hover {
+  background: color-mix(in srgb, var(--ink) 3%, transparent);
+}
+button.setting-row:disabled {
+  color: inherit;
+}
+.setting-row + .setting-row {
+  border-top: 1px solid var(--line);
+}
+.setting-row .grow {
+  flex: 1;
+  min-width: 0;
+}
+.setting-row .title {
+  display: block;
+  font-size: 15px;
+  font-weight: 500;
+}
+.setting-row .detail {
+  display: block;
+  margin-top: 2px;
+}
+.setting-row .value {
+  max-width: 50%;
+  color: var(--ink-soft);
+}
+.setting-row .chevron {
+  display: inline-flex;
+  margin-left: -8px;
+  color: var(--ink-faint);
+}
+.switch {
+  position: relative;
+  flex: none;
+  width: 40px;
+  height: 24px;
+  border-radius: 12px;
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--line);
+  transition: background-color 120ms ease;
+}
+.switch i {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--paper);
+  box-shadow: 0 1px 2px rgb(16 22 29 / 0.3);
+  transition: transform 120ms ease;
+}
+[aria-checked='true'] > .switch {
+  background: var(--ink);
+  box-shadow: none;
+}
+[aria-checked='true'] > .switch i {
+  transform: translateX(16px);
+}
+:disabled > .switch {
+  opacity: 0.5;
+}
+.select {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  max-width: 60%;
+}
+.select select {
+  appearance: none;
+  max-width: 100%;
+  min-height: 36px;
+  padding: 0 32px 0 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--fog);
+  font-size: 14px;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.select select:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+.select svg {
+  position: absolute;
+  right: 10px;
+  transform: rotate(90deg);
+  color: var(--ink-soft);
+  pointer-events: none;
+}
+.storage {
+  padding: 14px 16px 16px;
+}
+.storage-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 22px;
+  color: var(--ink-soft);
+}
+.storage-head .grow {
+  flex: 1;
+  min-width: 0;
+  font-size: 15px;
+  color: var(--ink);
+}
+.storage p {
+  margin: 4px 0 0;
+}
+.storage p + p {
+  margin-top: 8px;
+}
+.storage-actions {
+  display: grid;
+  gap: 8px;
+  margin-top: 14px;
+}
+.storage-actions .btn {
+  justify-content: flex-start;
+  white-space: normal;
+  text-align: left;
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
 /* ------------------------------------------------------------ pairing */
 
 .pairing {
@@ -1243,6 +1410,14 @@ button.delivery-open:hover {
   margin: 6px 0 0;
   color: var(--danger);
   font-size: 12.5px;
+}
+.field-hint {
+  margin: 6px 0 0;
+  color: var(--ink-soft);
+  font-size: 12.5px;
+}
+.field-hint:empty {
+  margin: 0;
 }
 .pair-paste label {
   display: block;

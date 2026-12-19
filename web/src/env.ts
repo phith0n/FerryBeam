@@ -70,7 +70,11 @@ export function holdDeviceLock(): Promise<boolean> {
   return holding;
 }
 
-/** A name for this browser device the first time it starts: "Chrome on Mac". */
+/**
+ * A name for this browser device the first time it starts: "Chrome on Mac".
+ * Every caller passes the browser's language (`browserLanguage`), never one
+ * picked in Settings, so the name given to the core stays the same.
+ */
 export function defaultDeviceName(zh: boolean): string {
   const ua = navigator.userAgent;
   const browser = /Edg\//.test(ua)
@@ -97,6 +101,13 @@ export function defaultDeviceName(zh: boolean): string {
               : '';
   if (!os) return browser;
   return zh ? `${os} 上的 ${browser}` : `${browser} on ${os}`;
+}
+
+/** A Mac, iPhone or iPad: shortcuts use ⌘ where other systems use Ctrl. */
+export function isApplePlatform(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const hint = (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform;
+  return /mac|iphone|ipad|ipod/i.test(hint || navigator.platform || '') || /Macintosh|iPhone|iPad/.test(navigator.userAgent);
 }
 
 /** The part of `StorageManager` that persisting needs. */

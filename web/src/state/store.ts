@@ -6,6 +6,8 @@ import {
   BackendError,
   type Backend,
   type Circle,
+  type CleanupReport,
+  type CleanupRule,
   type ConnState,
   type Conversation,
   type DeviceId,
@@ -19,7 +21,9 @@ import {
   type PairingRequestInfo,
   type Scope,
   type SendTo,
+  type Settings,
   type StartOptions,
+  type StorageUsage,
   type TicketKind,
   type TimelineItem,
   type Upload,
@@ -37,6 +41,7 @@ import {
   scopeKey,
   withDevice,
 } from '../backend/model';
+import { WEB_MAX_FILE_BYTES, withoutBidiControls } from '../format';
 
 /** Something the shell tells the user about, once. */
 export type Notice =
@@ -107,6 +112,11 @@ export class AppStore {
    * so the page says so until they answer again.
    */
   serviceDown = false;
+  /** The core's settings, once Settings has read them. */
+  settings: Settings | null = null;
+  /** What the kept files take, as last read; null before the first read or after a failed one. */
+  storage: StorageUsage | null = null;
+  storageUnknown = false;
   private serviceTimer: ReturnType<typeof setInterval> | null = null;
   private serviceDownSince: number | null = null;
   private serviceChecking = false;
@@ -196,6 +206,11 @@ export class AppStore {
 
   isSelf(id: DeviceId): boolean {
     return this.self?.id === id;
+  }
+
+  /** Another current device is called `name` (see `sameDeviceName`). */
+  nameUsedByOther(name: string): boolean {
+    return this.others.some((m) => sameDeviceName(m.name, name));
   }
 
   /** A device's name, also after it has left (from what still carries it). */
@@ -756,6 +771,45 @@ export class AppStore {
     await this.reloadCircle();
   }
 
+  // ----------------------------------------------------------- settings
+
+  /** Reads the core's settings (Settings shows them). */
+  async loadSettings(): Promise<void> {
+    try {
+      this.settings = await this.backend.settings();
+    } catch {
+      return;
+    }
+    this.notify();
+  }
+
+  /** "Download automatically" on or off (`withAutoDownload`). */
+  async setAutoDownload(on: boolean): Promise<void> {
+    const next = withAutoDownload(await this.backend.settings(), on);
+    await this.backend.setSettings(next);
+    this.settings = next;
+    this.notify();
+  }
+
+  /** Reads how much space the kept files take. */
+  async refreshStorage(): Promise<void> {
+    try {
+      this.storage = await this.backend.storageUsage();
+      this.storageUnknown = false;
+    } catch {
+      this.storage = null;
+      this.storageUnknown = true;
+    }
+    this.notify();
+  }
+
+  /** `cleanup(rule, dry_run)`; a real one reads the space used again. */
+  async cleanup(rule: CleanupRule, dryRun: boolean): Promise<CleanupReport> {
+    const report = await this.backend.cleanup(rule, dryRun);
+    if (!dryRun) await this.refreshStorage();
+    return report;
+  }
+
   /**
    * "Sign out of this device": leaves the user's devices, then deletes
    * everything this browser keeps for it. The page then starts over as a
@@ -784,10 +838,54 @@ export class AppStore {
     this.uploads.clear();
     this.preparing.clear();
     this.removedAlert = false;
+    this.settings = null;
+    this.storage = null;
+    this.storageUnknown = false;
     this.seen.clear();
     this.rates.clear();
     await this.init(options);
   }
+}
+
+/**
+ * Two device names a person would take for the same: equal once trimmed,
+ * without direction controls, in the same Unicode form and ignoring case.
+ */
+export function sameDeviceName(a: string, b: string): boolean {
+  const norm = (s: string): string => withoutBidiControls(s).trim().normalize('NFC').toLocaleLowerCase();
+  const x = norm(a);
+  return x !== '' && x === norm(b);
+}
+
+const MiB = 1024 * 1024;
+
+/**
+ * What "Download automatically" sets when switched on: the core's own
+ * default for a browser (`load_settings`), so on is the same as never
+ * having touched it.
+ */
+export const WEB_AUTO_DOWNLOAD_LIMIT = 20 * MiB;
+
+/** "Download automatically" is on: some files download by themselves. */
+export function autoDownloadOn(s: Settings): boolean {
+  return autoDownloadUpTo(s) > 0;
+}
+
+/**
+ * Files up to this size download by themselves in a browser. Every transfer
+ * of a browser is on the shared relay, so besides the automatic download
+ * limit the slow-link rule (`slow_files`: larger files wait for the user)
+ * and the shared relay's cap (`WEB_MAX_FILE_BYTES`) apply.
+ */
+export function autoDownloadUpTo(s: Settings): number {
+  const limit = s.auto_download_limit ?? Infinity;
+  const slow = s.slow_files === 'never' ? 0 : s.slow_files === 'unlimited' ? Infinity : s.slow_files;
+  return Math.min(limit, slow, WEB_MAX_FILE_BYTES);
+}
+
+/** `s` with "Download automatically" switched on (the browser default) or off (0: never). */
+export function withAutoDownload(s: Settings, on: boolean): Settings {
+  return { ...s, auto_download_limit: on ? WEB_AUTO_DOWNLOAD_LIMIT : 0 };
 }
 
 /**

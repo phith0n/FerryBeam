@@ -1,4 +1,5 @@
-// Chinese and English strings, picked from the browser's language. Wording is
+// Chinese and English strings, picked from the browser's language unless the
+// user picked one in Settings (state/prefs.ts). Wording is
 // the app's (app/lib/l10n/app_*.arb) wherever the app has the string; the
 // ones marked "web" are new for the web version.
 
@@ -144,6 +145,7 @@ const en = {
   rename: 'Rename',
   renameTitle: 'Rename this device',
   renameHint: 'For example: Office browser', // web
+  renameDuplicate: 'Another device already has this name', // web
   remove: 'Remove',
   removeTitle: (d: string) => `Remove ${d}?`,
   removeBody:
@@ -168,6 +170,46 @@ const en = {
     'This browser leaves your devices, and everything FerryBeam keeps in it is deleted: history and received files. Files you already saved aren’t affected. To use FerryBeam here again, pair this browser again.', // web
   signOutConfirm: 'Sign out', // web
   signingOut: 'Signing out…', // web
+
+  navSettings: 'Settings',
+  settingsDeviceName: 'Device name', // web
+  settingsFiles: 'Files', // web
+  settingsAutoDownload: 'Download automatically',
+  // web: a browser downloads larger files only after the user agrees, whatever the limit
+  settingsAutoDownloadOn: (size: string) =>
+    `Files up to ${size} download as soon as they arrive. Larger ones download when you choose.`, // web
+  settingsAutoDownloadOff: 'Files download only when you choose.', // web
+  settingsStorage: 'Storage',
+  storageUsed: (size: string) => `FerryBeam is using ${size}`,
+  storageUnknown: 'Can’t determine how much space FerryBeam is using.',
+  storageFileCount: (n: number) => (n === 1 ? '1 file' : `${n} files`),
+  storageBrowserFree: (size: string) => `${size} available in this browser`, // web
+  storageExplain: 'Received files are kept in this browser. To keep a file elsewhere, select Save on it.', // web
+  storageClearOld: 'Clear files older than 30 days',
+  storageClearSaved: 'Clear all files you’ve already saved',
+  storageClearOldTitle: 'Clear files older than 30 days?',
+  storageClearOldBody:
+    'Files received more than 30 days ago will be deleted from FerryBeam in this browser. Copies you saved elsewhere aren’t affected.', // web
+  storageClearSavedTitle: 'Clear all files you’ve already saved?',
+  storageClearSavedBody:
+    'Files you’ve already saved elsewhere will be deleted from FerryBeam in this browser. The copies you saved aren’t affected.', // web
+  storageFrees: (size: string) => `This frees up ${size}.`,
+  storageClear: 'Clear',
+  storageCleared: (size: string) => `Freed up ${size}`,
+  storageNothing: 'No files to clear.',
+  storageClearFailed: 'Couldn’t clear the files. Try again later.',
+  settingsEnterSends: 'Press Enter to send', // web
+  settingsEnterSendsOn: 'Shift+Enter starts a new line.', // web
+  settingsEnterSendsOff: (keys: string) => `Enter starts a new line. ${keys} sends.`, // web
+  settingsAppearance: 'Appearance', // web
+  settingsTheme: 'Theme', // web
+  themeSystem: 'Follow system', // web
+  themeLight: 'Light', // web
+  themeDark: 'Dark', // web
+  settingsLanguage: 'Language', // web
+  languageSystem: 'Follow browser', // web
+  settingsAbout: 'About',
+  settingsVersion: (version: string) => `Version ${version}`,
 
   // web: the browser has no local network to fall back on
   serviceDown:
@@ -362,6 +404,7 @@ const zh: Strings = {
   rename: '重命名',
   renameTitle: '重命名此设备',
   renameHint: '例如：办公室浏览器',
+  renameDuplicate: '已有设备使用这个名字',
   remove: '移除',
   removeTitle: (d) => `移除“${d}”？`,
   removeBody:
@@ -386,6 +429,42 @@ const zh: Strings = {
     '此浏览器将离开你的设备，FerryBeam 在其中保存的记录和接收的文件都将被删除。已保存的文件不受影响。之后如需在此使用 FerryBeam，需要重新配对。',
   signOutConfirm: '退出',
   signingOut: '正在退出…',
+
+  navSettings: '设置',
+  settingsDeviceName: '设备名称',
+  settingsFiles: '文件',
+  settingsAutoDownload: '自动下载',
+  settingsAutoDownloadOn: (size) => `不超过 ${size} 的文件收到后自动下载，更大的文件在你选择后下载。`,
+  settingsAutoDownloadOff: '文件在你选择后才下载。',
+  settingsStorage: '存储空间',
+  storageUsed: (size) => `FerryBeam 已占用 ${size}`,
+  storageUnknown: '暂时无法获取 FerryBeam 占用的空间。',
+  storageFileCount: (n) => `${n} 个文件`,
+  storageBrowserFree: (size) => `此浏览器中还可使用 ${size}`,
+  storageExplain: '接收的文件保存在此浏览器中。如需存放到其他位置，请在文件上选择“保存”。',
+  storageClearOld: '清理 30 天前的文件',
+  storageClearSaved: '清理所有已保存的文件',
+  storageClearOldTitle: '清理 30 天前的文件？',
+  storageClearOldBody: '30 天前接收的文件将从此浏览器的 FerryBeam 中删除。你另行保存的副本不受影响。',
+  storageClearSavedTitle: '清理所有已保存的文件？',
+  storageClearSavedBody: '已保存到其他位置的文件将从此浏览器的 FerryBeam 中删除。你保存的副本不受影响。',
+  storageFrees: (size) => `可释放 ${size}。`,
+  storageClear: '清理',
+  storageCleared: (size) => `已释放 ${size}`,
+  storageNothing: '没有需要清理的文件。',
+  storageClearFailed: '清理失败。请稍后重试。',
+  settingsEnterSends: '按 Enter 发送',
+  settingsEnterSendsOn: '按 Shift+Enter 换行。',
+  settingsEnterSendsOff: (keys) => `按 Enter 换行，按 ${keys} 发送。`,
+  settingsAppearance: '外观',
+  settingsTheme: '主题',
+  themeSystem: '跟随系统',
+  themeLight: '浅色',
+  themeDark: '深色',
+  settingsLanguage: '语言',
+  languageSystem: '跟随浏览器',
+  settingsAbout: '关于',
+  settingsVersion: (version) => `版本 ${version}`,
 
   serviceDown: '无法连接到 FerryBeam 的服务器，此页面暂时无法与你的其他设备互传。请检查此电脑的网络连接，恢复后会自动重新连接。',
   removedBanner: '此设备已不再与你的其他设备配对，已有的内容仍然保留。重新添加即可继续使用。',
@@ -434,8 +513,10 @@ const zh: Strings = {
   errMailboxForbidden: '有一台设备暂时无法接收新内容。该设备与此设备连接后将自动同步；如果该设备已被移除，可忽略此提示。',
 };
 
+export type Language = 'zh' | 'en';
+
 /** `zh` for any Chinese browser language that comes first, else English. */
-export function pickLanguage(languages: readonly string[]): 'zh' | 'en' {
+export function pickLanguage(languages: readonly string[]): Language {
   for (const lang of languages) {
     const l = lang.toLowerCase();
     if (l.startsWith('zh')) return 'zh';
@@ -444,10 +525,37 @@ export function pickLanguage(languages: readonly string[]): 'zh' | 'en' {
   return 'en';
 }
 
-const langs = typeof navigator === 'undefined' ? ['en'] : navigator.languages?.length ? navigator.languages : [navigator.language];
-export const lang = pickLanguage(langs);
-export const t: Strings = lang === 'zh' ? zh : en;
-export const locale = lang === 'zh' ? 'zh-CN' : undefined;
+const langs =
+  typeof navigator === 'undefined' || !navigator.language
+    ? ['en']
+    : navigator.languages?.length
+      ? navigator.languages
+      : [navigator.language];
+
+/**
+ * The browser's language. The page shows it unless the user picked another
+ * one in Settings; the default device name always follows it (`defaultDeviceName`).
+ */
+export const browserLanguage: Language = pickLanguage(langs);
+
+/** The strings of one language. */
+export function stringsFor(language: Language): Strings {
+  return language === 'zh' ? zh : en;
+}
+
+// The language on screen. `setLanguage` changes all three; modules that
+// import them see the new values (live bindings), from the next render on.
+export let lang: Language = browserLanguage;
+export let t: Strings = stringsFor(lang);
+export let locale: string | undefined = lang === 'zh' ? 'zh-CN' : undefined;
+
+/** Shows the page in `language` from the next render on. */
+export function setLanguage(language: Language): void {
+  lang = language;
+  t = stringsFor(language);
+  locale = language === 'zh' ? 'zh-CN' : undefined;
+  if (typeof document !== 'undefined') document.documentElement.lang = t.lang;
+}
 
 /**
  * The sentence under "couldn't start" for a start that failed with `code`;

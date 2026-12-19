@@ -14,6 +14,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   another device.
 - Android: FerryBeam opens on Chromebooks and other devices with Intel or AMD processors; it used to close
   right away.
+- Web version: a Settings page, where you can rename this browser, choose whether files download
+  automatically, free up space, pick light or dark and the language, and decide whether Enter sends.
+  Signing out has moved there.
 
 ## 1.0.0 - 2026-11-26
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { pickLanguage } from './i18n';
-import { fileKind, formatBytes, formatProgressBytes, imageType, safeDownloadName, showsAsPicture, withoutBidiControls } from './format';
+import { fileKind, formatBytes, formatLimit, formatProgressBytes, imageType, safeDownloadName, showsAsPicture, withoutBidiControls } from './format';
 import { visibleTicketPart } from './ui/pairing-code';
 import type { FileItem } from './backend/backend';
 
@@ -10,6 +10,13 @@ describe('format', () => {
     expect(formatBytes(1536)).toBe('1.5 KB');
     expect(formatBytes(150 * 1024 * 1024)).toBe('150 MB');
     expect(formatProgressBytes(312 * 1024 * 1024, 842 * 1024 * 1024)).toBe('312 / 842 MB');
+  });
+
+  it('writes a round limit without decimals', () => {
+    expect(formatLimit(10 * 1024 * 1024)).toBe('10 MB');
+    expect(formatLimit(20 * 1024 * 1024)).toBe('20 MB');
+    expect(formatLimit(1024 * 1024 * 1024)).toBe('1 GB');
+    expect(formatLimit(1536)).toBe('1.5 KB');
   });
 
   it('shows only common picture types, decided by name', () => {

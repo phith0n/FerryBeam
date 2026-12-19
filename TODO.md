@@ -56,8 +56,8 @@ Housekeeping:
 
 - [ ] Check in Firefox; in Safari beyond the main flow (storage quota and eviction, background tabs, private windows)
 - [ ] Build on Windows: the core code that moved into the platform layer (`sys/native`) has not been compiled there
-- [ ] Settings page (device name, storage, sign out)
 - [ ] Browser notifications when something arrives
+- [ ] Settings page: check with the real core, before or right after the next web release (only seen with the fake backend so far): the automatic download switch, the storage numbers, both clean-ups
 
 ### Bugs
 

@@ -18,6 +18,17 @@ export function formatBytes(bytes: number): string {
   return `${text} ${UNITS[unit]}`;
 }
 
+/** A round limit as people say it: 10 MiB -> "10 MB" (not "10.0 MB"); others as `formatBytes`. */
+export function formatLimit(bytes: number): string {
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < UNITS.length - 1) {
+    value /= 1024;
+    unit++;
+  }
+  return Number.isInteger(value) ? `${value} ${UNITS[unit]}` : formatBytes(bytes);
+}
+
 /** "312 / 842 MB": both numbers in the unit of the total. */
 export function formatProgressBytes(received: number, total: number): string {
   let divisor = 1;

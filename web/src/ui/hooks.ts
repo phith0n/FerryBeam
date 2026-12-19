@@ -1,5 +1,6 @@
 import { createContext } from 'preact';
 import { useContext, useEffect, useState } from 'preact/hooks';
+import { prefs, type Prefs } from '../state/prefs';
 import type { AppStore } from '../state/store';
 
 export const StoreContext = createContext<AppStore | null>(null);
@@ -19,18 +20,37 @@ export function useStore(): AppStore {
   return store;
 }
 
-const WIDE = '(min-width: 760px)';
+/** Whether a media query matches, following its changes. */
+function useMedia(query: string): boolean {
+  const [matches, setMatches] = useState(() => matchMedia(query).matches);
+  useEffect(() => {
+    const q = matchMedia(query);
+    const on = (): void => setMatches(q.matches);
+    on();
+    q.addEventListener('change', on);
+    return () => q.removeEventListener('change', on);
+  }, [query]);
+  return matches;
+}
 
 /** Wide window: side rail and list beside the conversation (the app's 760 px breakpoint). */
 export function useWide(): boolean {
-  const [wide, setWide] = useState(() => matchMedia(WIDE).matches);
-  useEffect(() => {
-    const q = matchMedia(WIDE);
-    const on = (): void => setWide(q.matches);
-    q.addEventListener('change', on);
-    return () => q.removeEventListener('change', on);
-  }, []);
-  return wide;
+  return useMedia('(min-width: 760px)');
+}
+
+/**
+ * A mouse or trackpad is attached, so a hardware keyboard is the norm
+ * (computers; not phones and tablets used by touch alone).
+ */
+export function useKeyboardNorm(): boolean {
+  return useMedia('(any-pointer: fine)');
+}
+
+/** This browser's preferences, re-rendering the caller when one changes. */
+export function usePrefs(): Prefs {
+  const [, setVersion] = useState(0);
+  useEffect(() => prefs.subscribe(() => setVersion((n) => n + 1)), []);
+  return prefs.current;
 }
 
 /** Re-renders every `ms` while `active` (relative times, countdowns). */

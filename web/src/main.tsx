@@ -1,13 +1,15 @@
 import { render } from 'preact';
 import { createBackend, devForcesUnsupported } from './app-entry';
 import { browserSupported, defaultDeviceName, deviceFree } from './env';
-import { lang, t } from './i18n';
+import { browserLanguage } from './i18n';
+import { prefs } from './state/prefs';
 import { AppStore } from './state/store';
 import { App, type Boot } from './ui/App';
 import './styles.css';
 
 const root = document.getElementById('app')!;
-document.documentElement.lang = t.lang;
+// Theme and language before anything is drawn.
+prefs.apply();
 
 function show(boot: Boot): void {
   render(<App boot={boot} onOtherTab={() => void waitForTab()} />, root);
@@ -25,7 +27,9 @@ async function start(): Promise<void> {
   }
   store = new AppStore(handle.backend);
   show({ kind: 'running', store });
-  await store.init({ device_name: defaultDeviceName(lang === 'zh') });
+  // The browser's language, never the one picked in Settings: the name the
+  // core is given must not depend on a preference (see defaultDeviceName).
+  await store.init({ device_name: defaultDeviceName(browserLanguage === 'zh') });
   if (import.meta.env.DEV && handle.controls) {
     const { mountDevPanel } = await import('./dev/panel');
     mountDevPanel(handle.controls);

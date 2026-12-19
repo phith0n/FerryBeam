@@ -1,8 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import type { TimelineItem } from '../backend/backend';
+import type { Settings, TimelineItem } from '../backend/backend';
 import { FakeBackend } from '../backend/fake';
 import { ALL_DEVICES, EVERYTHING, compareItemIds, withDevice } from '../backend/model';
-import { AppStore, merged, type Notice } from './store';
+import {
+  AppStore,
+  WEB_AUTO_DOWNLOAD_LIMIT,
+  autoDownloadOn,
+  autoDownloadUpTo,
+  merged,
+  sameDeviceName,
+  withAutoDownload,
+  type Notice,
+} from './store';
 
 const MiB = 1024 * 1024;
 
@@ -252,5 +261,76 @@ describe('compareItemIds', () => {
     expect(Number(s1)).toBe(Number(s2));
     expect(compareItemIds(`${b}:${s1}`, `${a}:${s2}`)).toBeLessThan(0);
     expect(compareItemIds(`${a}:${s1}`, `${b}:${s1}`)).toBeLessThan(0);
+  });
+});
+
+describe('settings', () => {
+  it('recognises a name another device already has, but not this device’s own', async () => {
+    const { store } = await started();
+    expect(store.nameUsedByOther('Pixel 8')).toBe(true);
+    expect(store.nameUsedByOther('  pixel 8 ')).toBe(true);
+    // Names are shown without direction controls, so they are compared without them.
+    expect(store.nameUsedByOther('‮Pixel 8')).toBe(true);
+    expect(store.nameUsedByOther('Pixel 9')).toBe(false);
+    expect(store.nameUsedByOther('Test browser')).toBe(false);
+    expect(store.nameUsedByOther('   ')).toBe(false);
+  });
+
+  it('compares names as a person would', () => {
+    expect(sameDeviceName('Home PC', 'home pc')).toBe(true);
+    expect(sameDeviceName('Café', 'Café')).toBe(true);
+    expect(sameDeviceName('Home PC', 'Home PC 2')).toBe(false);
+    expect(sameDeviceName('', '')).toBe(false);
+  });
+
+  it('turns automatic downloads off and back on to the browser default', async () => {
+    const { store, fake } = await started();
+    await store.loadSettings();
+    expect(store.settings?.auto_download_limit).toBe(WEB_AUTO_DOWNLOAD_LIMIT);
+    expect(autoDownloadOn(store.settings!)).toBe(true);
+    await store.setAutoDownload(false);
+    expect((await fake.settings()).auto_download_limit).toBe(0);
+    expect(autoDownloadOn(store.settings!)).toBe(false);
+    await store.setAutoDownload(true);
+    expect((await fake.settings()).auto_download_limit).toBe(WEB_AUTO_DOWNLOAD_LIMIT);
+    // Everything else is left as it was.
+    expect(await fake.settings()).toEqual(store.settings);
+  });
+
+  it('says up to which size files come by themselves in a browser', () => {
+    const base: Settings = {
+      relay_policy: 'default',
+      slow_files: 10 * MiB,
+      auto_download_limit: 20 * MiB,
+      relay: { mode: 'official' },
+      server_url: null,
+    };
+    // Larger files wait for the user on the relay anyway.
+    expect(autoDownloadUpTo(base)).toBe(10 * MiB);
+    expect(autoDownloadUpTo({ ...base, auto_download_limit: 5 * MiB })).toBe(5 * MiB);
+    expect(autoDownloadUpTo({ ...base, auto_download_limit: null, slow_files: 'unlimited' })).toBe(100 * MiB);
+    expect(autoDownloadOn({ ...base, auto_download_limit: 0 })).toBe(false);
+    expect(withAutoDownload({ ...base, auto_download_limit: 0 }, true).auto_download_limit).toBe(20 * MiB);
+    expect(withAutoDownload(base, false)).toEqual({ ...base, auto_download_limit: 0 });
+  });
+
+  it('counts a clean-up first, then deletes only when asked', async () => {
+    const { store, fake } = await started();
+    await store.refreshStorage();
+    expect(store.storage?.received_files).toBeGreaterThan(0);
+    const received = (await fake.timeline(EVERYTHING, null, 500)).find(
+      (i) => i.kind === 'file' && i.state === 'done' && !i.is_mine,
+    )!;
+    const saved = { older_than: null, exported_only: true };
+    expect(await store.cleanup(saved, true)).toMatchObject({ files: 0 });
+    await store.markExported([received.id]);
+    const preview = await store.cleanup(saved, true);
+    expect(preview.files).toBe(1);
+    expect(await fake.item(received.id)).toMatchObject({ state: 'done' });
+    const before = store.storage!.received_files;
+    const done = await store.cleanup(saved, false);
+    expect(done).toMatchObject({ files: 1, bytes: preview.bytes });
+    expect(await fake.item(received.id)).toMatchObject({ state: 'remote' });
+    expect(store.storage!.received_files).toBe(before - 1);
   });
 });

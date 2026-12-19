@@ -1,6 +1,7 @@
 import { loadEnv, type Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
 import { connectSources, contentSecurityPolicy } from './csp.ts';
+import pkg from './package.json' with { type: 'json' };
 
 /** A file of the core's WebAssembly package, built by `npm run build:core` (not checked in). */
 function corePkg(file: string): string {
@@ -27,12 +28,16 @@ function cspMeta(policy: string): Plugin {
 }
 
 export default defineConfig(({ mode }) => {
-  const env = loadEnv(mode, '.', 'VITE_FB_');
+  const env = loadEnv(mode, '.', ['VITE_FB_', 'FERRYBEAM_VERSION']);
+  // The version Settings shows: FERRYBEAM_VERSION when the build sets it,
+  // else package.json's (docs/development/releasing.md).
+  const version = env.FERRYBEAM_VERSION || pkg.version;
   const policy = contentSecurityPolicy(
     connectSources(mode, { relay: env.VITE_FB_RELAY, server: env.VITE_FB_SERVER }),
   );
   return {
     plugins: [cspMeta(policy)],
+    define: { __FB_VERSION__: JSON.stringify(version) },
     resolve: {
       alias: [
         { find: /^ferrybeam-core-wasm-bg(\?.*)?$/, replacement: `${corePkg('ferrybeam_web_bg.wasm')}$1` },

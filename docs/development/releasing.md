@@ -39,6 +39,7 @@ only; `X` stays 1 unless the product changes fundamentally.
 |---|---|---|
 | App version and build number | `version: X.Y.Z+N` in `app/pubspec.yaml` | Used by builds made by hand. `X.Y.Z` becomes the user-visible version (iOS / macOS `CFBundleShortVersionString`, Android `versionName`, Windows file and product version) and `N` the build number (`CFBundleVersion`, Android `versionCode`). The release workflow passes its own version and build number instead (`--build-name`, `--build-number`). |
 | Rust crates (core, CLI, API, server) | `[workspace.package] version` in the root `Cargo.toml` | Shared by the four crates; shown by `ferrybeam-server --version` and in the core's startup log. `ferrybeam --version` shows `FERRYBEAM_VERSION` when the build sets it (the release workflow does), else this version. |
+| Web version | `version` in `web/package.json` | Shown under Settings, About. A build whose environment sets `FERRYBEAM_VERSION` shows that instead (`web/vite.config.ts`). |
 
 - Increase the build number for **every** upload to a store, even when the version stays the same; App Store
   Connect and Google Play reject a build number they have seen.
