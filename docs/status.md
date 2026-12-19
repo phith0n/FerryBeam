@@ -21,6 +21,19 @@
 **线上格式与兼容性**：配对协议的确认方式变了（加入方以流结束确认，见 `core-api.md`），与 `main` 上的版本不能互相配对；
 蓝牙握手是新增的。数据库布局没变（`SCHEMA_VERSION` 仍为 4）。合入 `main` 后所有测试设备要装同一版本。
 
+**连接方式与蓝牙省电**（2026-11-19 下午，机主午休时由两名工程师并行完成，主管复跑、合入 `main`；**都没上真机**）：
+- 蓝牙成为独立的连接方式（`ConnState::Bluetooth`），和中转一样算"慢速线路"：较慢提示、自动 / 询问 / 不允许的设置都适用；
+  自动模式下蓝牙沿用官方中转的阈值（100 MB），超过时等待更快线路、可选"立即传输（较慢）"。**待机主定**：100 MB 走蓝牙要半小时到两小时，是否给蓝牙更小的阈值。
+- 慢速线路的同意按线路分别记录：对蓝牙说"传"不等于允许走中转（独立审查 Opus 三轮，第一轮发现这个绕过中转大小上限的问题，已修，最终批准）。
+  公开接口：`Node::confirm_relay(item, allow, line)`、`Event::RelayConfirmNeeded` 带 `path`；线上格式：`XferPath` 加蓝牙、`XferTrailer` 带 `path`、`XferPolicy` 加 `NoRelay`、请求带 `bt_ok`。
+  所有设备要装同一版本。
+- 四种连接方式各有图形（直连绿实线、中转琥珀虚线 + 空心圆、蓝牙蓝虚线 + 蓝牙标志、未连接灰色断线），预览 `app/docs/screenshots/route-glyphs.png`；设备详情用一句话写明连接方式。
+- 省电：只因有成员不在线而开蓝牙时，一直广播、分段扫描（前 5 分钟一直扫，30 分钟内每 60 秒扫 10 秒，之后每 180 秒扫 10 秒，`Tuning` 可调）；
+  出票据、加入、网络变化、蓝牙重新可用、有新的设备缺席时从头开始。契约 `Start{scan}`：Android、苹果已实现，**Windows 尚未实现**（忽略参数，照旧一直扫）。
+- 核对（主管运行）：核心库 lib 178、ble 12、policy_security 10、transfer 8、lifecycle 8、review_ble 4、storage 6、messages 14，命令行端 23，clippy / fmt 干净；
+  flutter analyze 无问题、flutter test 172 过；macOS / iOS / Android 正式包编译通过（未安装：要和 iPhone 同时装）。
+  `storage.rs` 的 `orphans_are_swept_and_storage_warnings_are_sent_once` 出现过一次失败（第 376 行"警告不重复"），之后连跑 6 次通过，未查。
+
 **发出消息的状态，文字和文件统一**（2026-11-19，机主要求）：对外只有 等待对方上线 / 已发出 / 已送达（及未送达、发送失败、已取消），
 文件在对方拿到完整文件后才是"已送达"，传输中是"已发出"；去掉了 `mailed`（改名 `sent`）和仅文件的 `fetched`（"已收到"）。
 核心库内部步骤和数据库不变（`core-api.md` 4.1），公开接口 / 命令行 JSON 的状态名变了。
