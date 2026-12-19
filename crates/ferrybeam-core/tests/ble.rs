@@ -2,7 +2,9 @@
 //! memory stands in for the platforms: it links nodes that are "in range"
 //! when one of them scans and the other advertises (a `Start` advertises;
 //! `Start { scan: true }` also scans), carries chunks at about 100 KB/s, and
-//! can cut links. The nodes have no IP transports and no relay.
+//! can cut links. Like Android and the Apple platforms it answers every
+//! `Start` with the adapter's state (`Adapter { on: true }` while Bluetooth
+//! is usable). The nodes have no IP transports and no relay.
 
 mod common;
 
@@ -12,7 +14,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use common::*;
@@ -36,6 +38,8 @@ struct Side {
     events: Option<mpsc::UnboundedSender<BleEvent>>,
     /// Sides this one refused to link with again (`Disconnect{ban}`).
     banned: HashSet<usize>,
+    /// Bluetooth is usable (not switched off).
+    adapter: bool,
 }
 
 struct Active {
@@ -75,8 +79,8 @@ struct State {
     links_made: HashMap<(usize, usize), usize>,
     /// Bytes per second of new links (`None`: `RATE`).
     rate: Option<f64>,
-    /// Every `Start` and `Stop`: (side, `Some(scan)` for a start).
-    switches: Vec<(usize, Option<bool>)>,
+    /// Every `Start` and `Stop`: (side, `Some(scan)` for a start, when).
+    switches: Vec<(usize, Option<bool>, Instant)>,
 }
 
 #[derive(Default)]
@@ -106,6 +110,7 @@ impl Radio {
                 scanning: false,
                 events: Some(tx),
                 banned: HashSet::new(),
+                adapter: true,
             });
             st.sides.len() - 1
         };
@@ -158,12 +163,40 @@ impl Radio {
 
     /// Every `Start` and `Stop` `side` was told: `Some(scan)` for a start.
     fn switches(&self, side: usize) -> Vec<Option<bool>> {
+        self.timed_switches(side)
+            .into_iter()
+            .map(|(sw, _)| sw)
+            .collect()
+    }
+
+    /// [`Self::switches`] with the time each came.
+    fn timed_switches(&self, side: usize) -> Vec<(Option<bool>, Instant)> {
         let st = self.st.lock().unwrap();
         st.switches
             .iter()
-            .filter(|(s, _)| *s == side)
-            .map(|(_, sw)| *sw)
+            .filter(|(s, _, _)| *s == side)
+            .map(|(_, sw, at)| (*sw, *at))
             .collect()
+    }
+
+    /// Switches `side`'s Bluetooth off (its links go, then it reports
+    /// `Adapter { on: false }`) or on again (it reports `Adapter { on: true }`
+    /// and goes on as it was last told).
+    fn set_adapter(&self, side: usize, on: bool) {
+        let mut st = self.st.lock().unwrap();
+        st.sides[side].adapter = on;
+        if !on {
+            let gone: Vec<usize> = (0..st.links.len())
+                .filter(|i| st.links[*i].sides.0 == side || st.links[*i].sides.1 == side)
+                .collect();
+            for i in gone.into_iter().rev() {
+                Self::teardown(&mut st, i);
+            }
+        }
+        if let Some(tx) = &st.sides[side].events {
+            let _ = tx.send(BleEvent::Adapter { on });
+        }
+        Self::link_all(&mut st);
     }
 
     /// Whether `by` refused to link with `other`.
@@ -251,10 +284,16 @@ impl Radio {
         let mut st = self.st.lock().unwrap();
         match cmd {
             BleCommand::Start { scan } => {
-                st.switches.push((side, Some(scan)));
+                st.switches.push((side, Some(scan), Instant::now()));
                 let was = st.sides[side].started;
                 st.sides[side].started = true;
                 st.sides[side].scanning = scan;
+                // Every `Start` is answered with the adapter's state, as on
+                // Android and the Apple platforms.
+                let on = st.sides[side].adapter;
+                if let Some(tx) = &st.sides[side].events {
+                    let _ = tx.send(BleEvent::Adapter { on });
+                }
                 if !was && st.new_address_on_start {
                     let others: Vec<usize> = (0..st.sides.len())
                         .filter(|o| {
@@ -273,7 +312,7 @@ impl Radio {
                 }
             }
             BleCommand::Stop => {
-                st.switches.push((side, None));
+                st.switches.push((side, None, Instant::now()));
                 st.sides[side].started = false;
                 st.sides[side].scanning = false;
             }
@@ -325,7 +364,12 @@ impl Radio {
     fn link_all(st: &mut State) {
         let pairs: Vec<(usize, usize)> = st.in_range.iter().copied().collect();
         for (a, b) in pairs {
-            let finds = |x: usize, y: usize| st.sides[x].scanning && st.sides[y].started;
+            let finds = |x: usize, y: usize| {
+                st.sides[x].scanning
+                    && st.sides[y].started
+                    && st.sides[x].adapter
+                    && st.sides[y].adapter
+            };
             let (a, b) = if finds(a, b) {
                 (a, b)
             } else if finds(b, a) {
@@ -928,6 +972,21 @@ async fn while_a_member_is_away_a_device_advertises_and_scans_in_windows() {
     );
     // Never stopped meanwhile.
     assert!(!after(&radio).contains(&None), "{:?}", after(&radio));
+    // The break between the windows lasts the rest of the period (4 s, a
+    // little more with the jitter), although the platform answered the
+    // `Start { scan: false }` with `Adapter { on: true }`: that is no reason
+    // to look without a break again (a Pixel 8 went back to scanning a
+    // second later and stayed there).
+    let timed: Vec<(Option<bool>, Instant)> =
+        radio.timed_switches(sa).into_iter().skip(from).collect();
+    let off = timed.iter().position(|(s, _)| *s == Some(false)).unwrap();
+    let on = off
+        + timed[off..]
+            .iter()
+            .position(|(s, _)| *s == Some(true))
+            .unwrap();
+    let gap = timed[on].1 - timed[off].1;
+    assert!(gap >= Duration::from_secs(3), "{gap:?}: {timed:?}");
 
     // A device that scans finds `alpha` between two windows: here a
     // stranger with a ticket of its own.
@@ -957,6 +1016,60 @@ async fn while_a_member_is_away_a_device_advertises_and_scans_in_windows() {
     let since = radio_switches_from(&radio, sa, from);
     assert!(since.iter().all(|s| *s == Some(true)), "{since:?}");
     assert_eq!(radio.switches(sa).last(), Some(&Some(true)));
+}
+
+/// Bluetooth switched off and on again during a search: it looks without a
+/// break again, from the beginning; the reports that answer each `Start`
+/// do not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn bluetooth_coming_back_starts_a_search_over() {
+    // Short schedule: 2 s without a break, then 1 s of every 8 s.
+    let opts = Opts {
+        ble_scan: Some((
+            Duration::from_secs(2),
+            Duration::from_secs(1),
+            Duration::from_secs(8),
+        )),
+        ..opts()
+    };
+    let (radio, _a, b, sa, sb) = paired_pair_with(opts).await;
+    b.node.shutdown().await;
+    radio.set_range(sa, sb, false);
+    let from = radio.switches(sa).len();
+    // Between two windows: advertising only.
+    assert!(
+        wait_until(Duration::from_secs(10), || radio_switches_from(
+            &radio, sa, from
+        )
+        .contains(&Some(false)))
+        .await,
+        "{:?}",
+        radio_switches_from(&radio, sa, from)
+    );
+    let from = radio.switches(sa).len();
+    radio.set_adapter(sa, false);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    radio.set_adapter(sa, true);
+    // Scanning again within about a second, well before the next window ...
+    assert!(
+        wait_until(Duration::from_secs(3), || radio.switches(sa).last()
+            == Some(&Some(true)))
+        .await,
+        "{:?}",
+        radio_switches_from(&radio, sa, from)
+    );
+    let at = Instant::now();
+    // ... and without a break for the first 2 s of the new search.
+    assert!(
+        wait_until(Duration::from_secs(6), || radio.switches(sa).last()
+            == Some(&Some(false)))
+        .await
+    );
+    assert!(
+        at.elapsed() >= Duration::from_millis(1500),
+        "{:?}",
+        radio_switches_from(&radio, sa, from)
+    );
 }
 
 /// The `Start` / `Stop` `side` was told from the `from`th on.

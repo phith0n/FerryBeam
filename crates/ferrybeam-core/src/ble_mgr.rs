@@ -144,6 +144,17 @@ fn decide(
     (Radio::On { scan }, Some(search))
 }
 
+/// Whether an `Adapter` report means Bluetooth has just come back: it was
+/// reported unusable before (`before`) and is usable now. Platforms repeat
+/// the report with the same value (Android and Apple answer every `Start`
+/// with `on: true`), and the first one after attaching answers the first
+/// `Start`, whose search has only just begun; neither may start a search
+/// over, or switching scanning off would undo itself a second later
+/// (seen on a Pixel 8: the search never left continuous scanning).
+fn adapter_came_back(before: Option<bool>, on: bool) -> bool {
+    on && before == Some(false)
+}
+
 /// The Bluetooth address of a device.
 pub(crate) fn ble_addr(device: &DeviceId) -> CustomAddr {
     CustomAddr::from_parts(BLE_TRANSPORT_ID, device.as_bytes())
@@ -306,6 +317,9 @@ struct State {
     /// The search under way, if Bluetooth runs only for members that are
     /// away. `None` makes the next one start from the beginning.
     search: Option<Search>,
+    /// What the platform last reported with `Adapter` (`None`: nothing since
+    /// the driver was attached).
+    adapter: Option<bool>,
     links: BTreeMap<u32, Link>,
     /// Where received packets go (the endpoint bound last).
     rx: Option<mpsc::Sender<(DeviceId, Vec<u8>)>>,
@@ -581,6 +595,7 @@ pub(crate) fn attach(inner: &Inner, driver: Arc<dyn BleDriver>) {
         st.links.clear();
         st.started = None;
         st.search = None;
+        st.adapter = None;
         st.driver = Some(Driver { tx });
     }
     info!("bluetooth driver attached");
@@ -598,6 +613,7 @@ pub(crate) fn detach(inner: &Inner) {
     st.links.clear();
     st.started = None;
     st.search = None;
+    st.adapter = None;
     info!("bluetooth driver detached");
 }
 
@@ -611,10 +627,12 @@ pub(crate) fn event(inner: &Inner, event: BleEvent) {
     }
     match event {
         BleEvent::Adapter { on } => {
-            if on {
+            let before = st.adapter.replace(on);
+            if adapter_came_back(before, on) {
                 // Back on: look for everyone without a break again.
+                debug!("bluetooth available again");
                 st.search = None;
-            } else {
+            } else if !on {
                 if !st.links.is_empty() {
                     info!(links = st.links.len(), "bluetooth off; every link is gone");
                 }
@@ -1358,5 +1376,18 @@ mod tests {
         let (radio, search) = decide(false, set(&[a, b]), Some(s), much_later, 0.0, &t);
         assert_eq!(radio, Radio::On { scan: true });
         assert_eq!(search.unwrap().since, much_later);
+    }
+
+    #[test]
+    fn only_bluetooth_coming_back_starts_a_search_over() {
+        // Off, then on: from the beginning.
+        assert!(adapter_came_back(Some(false), true));
+        // The same report again (Android and Apple answer every `Start`
+        // with it), the first one after attaching, or going off: no.
+        assert!(!adapter_came_back(Some(true), true));
+        assert!(!adapter_came_back(None, true));
+        assert!(!adapter_came_back(None, false));
+        assert!(!adapter_came_back(Some(true), false));
+        assert!(!adapter_came_back(Some(false), false));
     }
 }
