@@ -638,12 +638,6 @@ impl Store {
         self.roster().own_removal().cloned()
     }
 
-    /// What to answer a device this one does not know (see
-    /// [`Roster::farewell_for`]).
-    pub fn farewell_for(&self, peer_hello: &Hello) -> Option<Hello> {
-        self.roster().farewell_for(peer_hello)
-    }
-
     /// Every device the roster has a record about: the members first, then
     /// the removed ones, the most recently removed first.
     pub fn known_devices(&self) -> Vec<DeviceId> {
@@ -1240,11 +1234,7 @@ fn load_roster(conn: &Connection, me: DeviceId) -> Result<Roster> {
             profiles.push(row?);
         }
     }
-    let left_at = meta_get(conn, "roster_left_at")?
-        .and_then(|b| <[u8; 8]>::try_from(b.as_slice()).ok())
-        .map(u64::from_be_bytes)
-        .unwrap_or(0);
-    Ok(Roster::restore(me, last, left_at, records, profiles))
+    Ok(Roster::restore(me, last, records, profiles))
 }
 
 /// Writes the whole roster (it is small: two rows per device).
@@ -1284,7 +1274,6 @@ fn save_roster(tx: &Transaction<'_>, roster: &Roster) -> Result<()> {
             ])?;
         }
     }
-    meta_set(tx, "roster_left_at", &roster.left_at().to_be_bytes())?;
     meta_set(tx, "roster_hlc", &roster.hlc_last().to_be_bytes())
 }
 

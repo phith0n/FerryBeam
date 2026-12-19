@@ -571,13 +571,6 @@ class L10nEn extends L10n {
       'The Bluetooth connection to the other device was lost, so pairing wasn’t completed. Bring the two devices closer together and try again.';
 
   @override
-  String get errAlreadyPaired => 'These two devices are already paired.';
-
-  @override
-  String get errBothPaired =>
-      'Both devices are already paired with other devices. Remove one of them first, then add it.';
-
-  @override
   String get errPairingBusy =>
       'Another attempt to add a device is still in progress. Wait a few seconds, then try again.';
 

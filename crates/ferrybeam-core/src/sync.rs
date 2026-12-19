@@ -5,7 +5,8 @@
 //! and then goes by what its roster says about the dialer: a member gets a
 //! `Hello` back and the session runs; a removed device gets a `Hello` back
 //! (it learns from it that it is out) and the connection is closed; a
-//! device that is not known gets nothing. The dialer takes the answer in
+//! device that is not known gets nothing (from a device that is itself out
+//! of its group: its roster, which says so). The dialer takes the answer in
 //! and decides the same way. While the session runs, a side whose roster
 //! changes sends all of it again (`Roster`).
 //!
@@ -311,7 +312,6 @@ pub(crate) async fn accept(inner: &Arc<Inner>, net: &Arc<Net>, conn: Connection)
         return Err(Error::Protocol("expected hello".into()));
     };
     // Records of strangers are dropped by the merge.
-    let theirs = hello.roster.as_ref().map(Hello::from_proto);
     take_roster(inner, hello.roster).await?;
     let (mine, gen) = my_hello(inner);
     let told = match inner.store.verdict(&remote) {
@@ -335,15 +335,11 @@ pub(crate) async fn accept(inner: &Arc<Inner>, net: &Arc<Net>, conn: Connection)
         // Known and removed: it gets the roster, sees that it is out and
         // goes on by itself.
         Verdict::Removed => Some(mine),
-        // Not known. If this device left a group (or was removed) the
-        // dialer may be a member of it that has not heard: it is shown the
-        // record that says so, and nothing else.
-        Verdict::Unknown => theirs
-            .and_then(|theirs| inner.store.farewell_for(&theirs))
-            .map(|farewell| proto::SyncHello {
-                roster: Some(farewell.to_proto()),
-                instance: Vec::new(),
-            }),
+        // Not known. While this device is out of the group it was in (it
+        // left, or was removed), it knows nobody: whoever connects gets
+        // its roster, which is its profile and its own word that it is
+        // out. A former member that had not heard learns it that way.
+        Verdict::Unknown => inner.store.own_removal().map(|_| mine),
     };
     if let Some(hello) = told {
         let _ = write_frame(&mut send, &frame(Kind::Hello(hello))).await;

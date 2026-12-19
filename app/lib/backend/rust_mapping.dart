@@ -90,7 +90,6 @@ DeviceInfo deviceFromCore(FbDevice d) =>
     DeviceInfo(id: d.id, name: d.name, platform: platformFromCore(d.platform));
 
 Circle circleFromCore(FbCircle c) => Circle(
-  id: c.id,
   members: [
     for (final m in c.members)
       Member(
