@@ -17,7 +17,8 @@ import '../widgets/adaptive.dart';
 const exportPromptBytes = 100 * 1024 * 1024;
 
 /// What the user can do with a file on the timeline: open it, save it
-/// elsewhere, hand it to another app, drag it out (computers).
+/// elsewhere, hand it to another app, and on computers drag it out or show
+/// it in its folder.
 ///
 /// Received files live in FerryBeam's own storage. Saving or dragging out
 /// always copies; FerryBeam's copy stays until the user deletes it.
@@ -84,6 +85,16 @@ abstract final class FileActions {
     } else if (result == null || result == OpenResult.failed) {
       _snack(context, L10n.of(context).fileOpenFailed);
     }
+  }
+
+  /// "Show in folder" (computers): the file FerryBeam keeps, selected in
+  /// Explorer or Finder. Only for that file: a copy saved elsewhere may
+  /// have been moved or deleted since, and FerryBeam does not track it.
+  static Future<void> reveal(BuildContext context, FileItem item) async {
+    final file = receivedFile(item);
+    if (file == null) return;
+    final platform = AppScope.platformOf(context);
+    await _guard(() => platform.reveal(file.path));
   }
 
   /// "Copy image": the picture on the clipboard, to paste into another app

@@ -388,12 +388,16 @@ that root and not a `.fbpart`.
 | Open with | system share sheet | app menu + "Other…" | system chooser | `SHOpenWithDialog` |
 | Save | images/videos to Photos (add-only permission), others "Save to Files" | save dialog + native copy | images/videos to MediaStore `Pictures/FerryBeam`, `Movies/FerryBeam`; others `ACTION_CREATE_DOCUMENT` | save dialog + native copy |
 | Drag out | — | `NSFilePromiseProvider`, copy only | — | `SHDoDragDrop`, copy only |
+| Show in folder | — | `open -R` | — | `explorer.exe /select,` |
 | Copy image | PNG (longest side ≤ 4096) | PNG + TIFF | `content://` URI on the clipboard, no decoding | `CF_DIB` + registered `"PNG"` |
 
 - Images are shown in the app only after their header has been read without decoding (`ui/files/safe_image.dart`);
   above 50 MB or 100 million pixels they go to the system preview instead.
 - After a successful save, drag-out or copy-out, the app calls `mark_exported`; for files above 100 MB it offers to
   remove the stored copy (`delete_stored`).
+- "Show in folder" (computers, in a received file's menu) selects the stored file in Explorer or Finder. It is
+  offered only for the file FerryBeam keeps: a copy saved elsewhere is the user's and is not tracked, so there is
+  no "show" for it after saving.
 - **Windows dangerous types.** Files the system considers dangerous (`AssocIsDangerous`) or whose extension is on
   FerryBeam's own list (78 extensions in `ui/files/file_kind.dart` and `windows/runner/file_safety.cpp`, kept
   identical) are never opened by FerryBeam; the user is offered Save as… or Show in folder.

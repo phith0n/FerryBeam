@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- Windows and Mac: a received file's menu has "Show in folder", which opens the folder with the file selected.
 - Windows: a black window no longer flashes when you open FerryBeam for the first time.
 - Windows: when you uninstall FerryBeam, you can choose to delete its data on the computer as well.
 - Android: FerryBeam no longer asks to show notifications the first time you open it, only once you've added
