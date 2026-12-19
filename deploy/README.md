@@ -118,16 +118,13 @@ UDP 7842 是否通，只能从客户端侧验证（App 的网络诊断里能拿�
 
 ## 3.6 与同机的其他服务共用 443（可选）
 
-`edge` 只认三类 SNI：`RELAY_HOSTNAME`、`API_HOSTNAME`，以及可选的 `EDGE_PASSTHROUGH_HOSTNAME`；其余（包括没有 SNI 的连接）一律断开。
-同机另有一个自己做 TLS 的服务也要用 443 时：
+`edge` 只认 `RELAY_HOSTNAME` 和 `API_HOSTNAME` 两个 SNI；其余连接（包括没有 SNI 的）都交给扩展点 `127.0.0.1:7445`，
+默认那里没有监听，连接被断开。同机另有自己做 TLS 的服务也要用 443 时，在一份**放在检出目录之外**的 nginx stream 配置里
+为 `127.0.0.1:7445` 写一个 server（写法见仓库里的 `edge/custom.conf`），在 `.env` 里设 `EDGE_CUSTOM_CONF=<它的路径>`，
+然后 `docker compose up -d --force-recreate edge`。仓库里的 `edge/custom.conf` 是空的，更新时会被覆盖，不要在服务器上改它。
 
-1. 让它不再占用宿主机的 443，并能从 `edge` 容器访问到。推荐在 `deploy/` 下放一个**本机自用**的 `docker-compose.override.yml`
-   （已在 `.gitignore` 里，compose 会自动读取），把那个服务定义成一个接入 `ferrybeam` 网络的容器，不映射 443。
-2. `.env` 里设 `EDGE_PASSTHROUGH_HOSTNAME=<它的域名>`、`EDGE_PASSTHROUGH_BACKEND=<容器名>:<端口>`，然后 `docker compose up -d`。
-
-连接以原样（仍加密、不带 PROXY 头）转给它。这个域名不需要 DNS 记录（客户端可以直连 IP、只在 SNI 里写它），
-也不要为它申请公开证书（会进证书透明日志）；但 SNI 在网络上是明文的，所以它只是分流条件，不是访问控制。
-同一 IP 上的其他服务若被某些网络封锁，FerryBeam 的中转在那些网络里也会一起不可用。
+转过去的连接仍是加密的、不带 PROXY 头。那个域名不需要 DNS 记录，也不要为它申请公开证书（会进证书透明日志）；
+SNI 在网络上是明文的，它只是分流条件，不是访问控制。同一 IP 上的其他服务若被某些网络封锁，FerryBeam 的中转在那些网络里也会一起不可用。
 
 ## 4. 日志
 
@@ -197,12 +194,18 @@ docker compose run --rm --no-deps server --check
 
 ### 升级
 
+服务器上的检出目录不是 git 仓库时，在开发机的仓库根目录上传：
+`git archive --format=tar HEAD Cargo.toml Cargo.lock .dockerignore crates deploy | ssh <服务器> 'cd <检出目录> && tar -xf -'`
+（`.env` 和放在检出目录之外的 `EDGE_CUSTOM_CONF` 不受影响）。然后：
+
 ```sh
-git pull
+docker tag ferrybeam-server:local ferrybeam-server:prev   # 出问题时把 .env 的 FERRYBEAM_IMAGE_TAG 改为 prev 再 up -d
 docker compose build server
 docker compose up -d                 # 只重建有变化的服务
 docker image prune -f
 ```
+
+改了 `edge/`、`caddy/`、`relay/` 下的配置文件时 `up -d` 发现不了，要对相应服务再 `docker compose up -d --force-recreate <服务名>`。
 
 `server` 停止时最多等 `shutdown_grace_secs`（10 秒）完成在途请求，compose 给了 20 秒。
 
