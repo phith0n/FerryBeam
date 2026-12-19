@@ -61,8 +61,7 @@
   用固定证书签名后，macOS 防火墙、本地网络权限、钥匙串授权在重新编译后仍然有效；没签名的程序每次编译都会重新询问。
 - macOS 防火墙开启时，每个新编译的、会监听端口的测试程序都会弹出"是否接受传入连接"。开发期间防火墙已由用户关闭
   （`socketfilterfw --setglobalstate off`，需要管理员密码；恢复用 `on`）。
-- 两个核心库测试在这台机器上稳定失败，原因是机器太快，测试的时序假设不成立，功能本身没错：
-  `lifecycle.rs` 的 `uploads_are_visible_on_the_sending_side`（6 MB 传完前收不到两次进度事件）、
-  `transfer.rs` 的 `download_resumes_after_the_sender_restarts`（发送方停下之前文件已传完）。待核心负责人调整测试。
+- Flutter 由 brew 安装后带着 macOS 的下载隔离标记，cargokit 编译构建工具时会被系统拦下（弹"无法验证"框或卡住）。
+  用户同意后已执行 `xattr -dr com.apple.quarantine /opt/homebrew/share/flutter`；升级 Flutter 后可能要再做一次。
 - 测试手机（Pixel 8）与 Windows 开发机是同一台，规矩相同。这台 Mac 在公司内网、手机在访客 Wi-Fi 时两者不在同一局域网，
   只能测经互联网的路径；同一局域网下的直连要两台设备在同一网络时再测。
