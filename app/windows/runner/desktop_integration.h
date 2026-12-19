@@ -12,6 +12,8 @@
 #include <optional>
 #include <string>
 
+#include "received_files.h"
+
 // FerryBeam's Windows shell integration, kept in the runner so it has no
 // plugin dependencies:
 //
@@ -20,7 +22,8 @@
 //  * start-with-Windows registry entry,
 //  * system notifications (shown through the tray icon, which Windows 10 and
 //    11 present as ordinary toasts),
-//  * the `app.ferrybeam/desktop` method channel that exposes the above to Dart.
+//  * the `app.ferrybeam/desktop` method channel that exposes the above to Dart,
+//    and what can be done with received files (received_files.h).
 class DesktopIntegration {
  public:
   // Name of the mutex that marks the running instance, and of the window
@@ -68,6 +71,7 @@ class DesktopIntegration {
   UINT taskbar_created_message_ = 0;
   std::wstring show_label_ = L"Open FerryBeam";
   std::wstring quit_label_ = L"Quit";
+  ReceivedFiles files_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> channel_;
 };
 

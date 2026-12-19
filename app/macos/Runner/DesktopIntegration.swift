@@ -6,8 +6,9 @@ import UserNotifications
 /// The macOS side of the `app.ferrybeam/desktop` channel, the counterpart of
 /// `windows/runner/desktop_integration.cpp`: menu bar icon, closing the
 /// window keeps FerryBeam running, single instance, login item,
-/// notifications, and where the node lives (data directory, downloads,
-/// device name, key-encryption key from the keychain).
+/// notifications, where the node lives (data directory, downloads,
+/// device name, key-encryption key from the keychain), and what can be done
+/// with received files (`ReceivedFiles.swift`).
 final class DesktopIntegration: NSObject, UNUserNotificationCenterDelegate {
   private let window: NSWindow
   private let channel: FlutterMethodChannel
@@ -16,6 +17,8 @@ final class DesktopIntegration: NSObject, UNUserNotificationCenterDelegate {
   private var quitLabel = "Quit FerryBeam"
   private var tooltip = "FerryBeam"
   private var notificationsAuthorized: Bool?
+  /// Received files: Quick Look, open with, save as, drag out.
+  let files: ReceivedFiles
 
   /// Another FerryBeam process was already running when this one started.
   let otherInstanceAtLaunch: NSRunningApplication?
@@ -26,6 +29,7 @@ final class DesktopIntegration: NSObject, UNUserNotificationCenterDelegate {
   init(window: NSWindow, messenger: FlutterBinaryMessenger, startHidden: Bool) {
     self.window = window
     self.startHidden = startHidden
+    files = ReceivedFiles(window: window)
     let me = NSRunningApplication.current
     otherInstanceAtLaunch = NSRunningApplication.runningApplications(
       withBundleIdentifier: Bundle.main.bundleIdentifier ?? "app.ferrybeam"
@@ -143,6 +147,7 @@ final class DesktopIntegration: NSObject, UNUserNotificationCenterDelegate {
   // MARK: Channel
 
   private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    if files.handle(call, result: result) { return }
     switch call.method {
     case "claimInstance":
       let separate = (call.arguments as? [String: Any])?["separate"] as? Bool ?? false

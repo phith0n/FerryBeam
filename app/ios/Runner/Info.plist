@@ -41,6 +41,8 @@
 	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>FerryBeam uses the camera only to scan the code shown on your other device when you add it.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>FerryBeam saves pictures and videos you received to Photos when you tap Save.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>FerryBeam sends things straight to your other devices on the same network. It is faster, and nothing goes out over the internet.</string>
 	<key>UIApplicationSceneManifest</key>

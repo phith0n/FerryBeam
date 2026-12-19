@@ -261,8 +261,14 @@ class RealPlatformServices implements PlatformServices {
   Future<OpenResult> openWith(LocalFile file) async {
     final channel = _files;
     if (channel == null) return OpenResult.failed;
+    final chinese =
+        WidgetsBinding.instance.platformDispatcher.locale.languageCode == 'zh';
     return _openResult(
-      await channel.invokeMethod<String>('openWith', _fileArgs(file)),
+      await channel.invokeMethod<String>('openWith', {
+        ..._fileArgs(file),
+        // macOS: the last entry of the app menu.
+        'other': chinese ? '其他…' : 'Other…',
+      }),
     );
   }
 

@@ -14,11 +14,14 @@ import UserNotifications
 /// * `setTransfersActive`: whether files are moving, which decides how long
 ///   FerryBeam asks iOS for time after going to the background
 ///   (`BackgroundTime`).
+/// * `setFilesRoot`, `previewFile`, `openWith`, `saveToPhone`:
+///   received files (`ReceivedFiles.swift`).
 /// * `launchArgs`: the process arguments, only in the `dev` flavor (test
 ///   hooks); compiled out of the real app.
 final class PhoneIntegration: NSObject, FlutterPlugin {
   private let registrar: FlutterPluginRegistrar
   private let picker = FilePicker()
+  private let files = ReceivedFiles()
   private let background = BackgroundTime()
   private var notificationsAuthorized: Bool?
 
@@ -79,12 +82,49 @@ final class PhoneIntegration: NSObject, FlutterPlugin {
         body: args["body"] as? String ?? "",
         important: args["important"] as? Bool ?? false)
       result(nil)
+    case "setFilesRoot":
+      files.setRoot((call.arguments as? [String: Any])?["root"] as? String ?? "")
+      result(nil)
+    case "previewFile", "openWith", "saveToPhone":
+      let args = call.arguments as? [String: Any] ?? [:]
+      guard let url = files.checked(args["path"] as? String), let presenter = topPresenter() else {
+        if call.method == "saveToPhone" {
+          result(FlutterError(code: "refused", message: "not a received file", details: nil))
+        } else {
+          result("failed")
+        }
+        return
+      }
+      switch call.method {
+      case "previewFile":
+        result(files.preview(url, from: presenter))
+      case "openWith":
+        files.openWith(url, from: presenter)
+        result("opened")
+      default:
+        files.save(url, kind: args["kind"] as? String ?? "file", from: presenter) { outcome in
+          switch outcome {
+          case .success(let destination): result(destination)
+          case .failure(let error):
+            result(FlutterError(code: "save_failed", message: "\(error)", details: nil))
+          }
+        }
+      }
     case "setTransfersActive":
       background.setTransfersActive(call.arguments as? Bool ?? false)
       result(nil)
     default:
       result(FlutterMethodNotImplemented)
     }
+  }
+
+  /// The view controller on top, which a new sheet is presented from.
+  private func topPresenter() -> UIViewController? {
+    var top = registrar.viewController
+    while let presented = top?.presentedViewController, !presented.isBeingDismissed {
+      top = presented
+    }
+    return top
   }
 
   // MARK: Where the node lives

@@ -25,8 +25,8 @@ import java.util.concurrent.Executors
 
 /**
  * Hosts the Flutter UI and owns the `app.ferrybeam/android` method channel:
- * share-sheet intake, notifications, the transfer foreground service and the
- * multicast lock.
+ * share-sheet intake, notifications, the transfer foreground service, the
+ * multicast lock, and what can be done with received files (ReceivedFiles).
  */
 class MainActivity : FlutterActivity() {
     private var channel: MethodChannel? = null
@@ -41,6 +41,9 @@ class MainActivity : FlutterActivity() {
 
     /** The Dart call waiting for the notification permission dialog. */
     private var permissionResult: MethodChannel.Result? = null
+
+    /** Opening, sharing and saving files FerryBeam keeps. */
+    private val files by lazy { ReceivedFiles(this, io) }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -88,6 +91,14 @@ class MainActivity : FlutterActivity() {
                         )
                         result.success(null)
                     }
+                    "setFilesRoot" -> {
+                        files.setRoot(call.argument<String>("root"))
+                        result.success(null)
+                    }
+                    "previewFile" -> result.success(files.preview(call.argument<String>("path")))
+                    "openWith" -> result.success(files.openWith(call.argument<String>("path")))
+                    "saveToPhone" ->
+                        files.save(call.argument<String>("path"), call.argument<String>("kind"), result)
                     "setMulticastLock" -> {
                         MulticastLock.set(this, call.arguments as? Boolean ?: false)
                         Log.i(TAG, "multicast lock held=${MulticastLock.isHeld()}")
@@ -113,6 +124,13 @@ class MainActivity : FlutterActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleShare(intent)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (files.onActivityResult(requestCode, resultCode, data)) return
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
     }
 
     override fun onDestroy() {

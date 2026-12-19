@@ -1,0 +1,57 @@
+#ifndef RUNNER_RECEIVED_FILES_H_
+#define RUNNER_RECEIVED_FILES_H_
+
+#include <flutter/encodable_value.h>
+#include <flutter/method_channel.h>
+#include <windows.h>
+
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <string>
+
+// What Windows can do with a file FerryBeam keeps (lib/ui/files/file_actions.dart),
+// on the `app.ferrybeam/desktop` channel:
+//
+//  * previewFile: the default program (ShellExecuteEx); "noApp" when there
+//    is none. Programs and shortcuts (exe, bat, lnk, ...) are never started
+//    this way: the UI asks the user to save them first, and this side
+//    refuses them as well.
+//  * openWith: the system "Open with" dialog.
+//  * downloadsDirectory: the Downloads known folder (start of "Save as").
+//  * copyOut: copy to the place picked in "Save as" (CopyFileW keeps
+//    alternate data streams), off the UI thread.
+//  * dragOut: drag the file out of the window (shell data object, copy only).
+//
+// Every path must be a finished regular file inside `<data dir>\files`
+// (setFilesRoot, first call wins), never a partial download (.fbpart).
+class ReceivedFiles {
+ public:
+  // Posted to the window when a background copy has finished.
+  static constexpr UINT kCopyDone = WM_APP + 2;
+
+  explicit ReceivedFiles(HWND window);
+
+  // Handles the received-file methods; returns false (and leaves [result]
+  // alone) for any other method.
+  bool HandleMethodCall(
+      const flutter::MethodCall<flutter::EncodableValue>& call,
+      std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>& result);
+
+  // Called for every top-level window message; true if it was kCopyDone.
+  bool HandleMessage(UINT message, WPARAM wparam, LPARAM lparam);
+
+ private:
+  std::optional<std::filesystem::path> Checked(const std::string& utf8) const;
+  std::string Preview(const std::filesystem::path& file) const;
+  std::string OpenWith(const std::filesystem::path& file) const;
+  void CopyOut(
+      const std::filesystem::path& source, const std::wstring& destination,
+      std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
+  bool DragOut(const std::filesystem::path& file);
+
+  HWND window_;
+  std::optional<std::filesystem::path> root_;
+};
+
+#endif  // RUNNER_RECEIVED_FILES_H_
