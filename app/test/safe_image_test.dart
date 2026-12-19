@@ -96,4 +96,13 @@ void main() {
     expect(await checkDecodable(text.path), isFalse);
     expect(await checkDecodable('${dir.path}/missing.png'), isFalse);
   });
+
+  test('a verdict, once known, is readable without waiting', () async {
+    final file = File('${dir.path}/known.png')..writeAsBytesSync(png(1, 1));
+    expect(knownSafeToDecode(file.path), isNull);
+    expect(await safeToDecode(file.path), isTrue);
+    // What lets the viewer draw an already checked picture in its first
+    // frame.
+    expect(knownSafeToDecode(file.path), isTrue);
+  });
 }

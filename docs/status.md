@@ -39,6 +39,21 @@
 
 ## 进行中
 
+- **界面打磨：看图、菜单、复制图片（分支 `ui-polish`，2026-11-17，工程师报告）**：看图从缩略图放大打开、先显示缩略图再换清晰图、
+  触屏上下拖动关闭；所有"…"菜单和右键菜单去掉展开动画（电脑），手机上改为从底部滑出的操作面板；每条消息右侧恢复"…"按钮，
+  条目里的右键 / 长按只留给选中的文字；图片菜单新增"复制图片"（四个平台的原生实现，见 `docs/app.md` 11.1–11.2）。
+  `flutter analyze` 无问题，`flutter test` 112 通过、1 跳过；原生代码（Swift / Kotlin / C++）**没有编译过**。
+  设置页"自动下载"的下拉选择（`settings_page.dart`）仍有展开动画，归 `diag-log` 分支，需要加 `popUpAnimationStyle: AnimationStyle.noAnimation`。
+  **需要人手检查**：
+  - 编译：`flutter build macos / ios / apk / windows` 各一次（新增的 `copyImage` 原生代码）。
+  - 复制图片，粘贴到微信（或其他聊天应用）和 Word / Pages：macOS（另试"预览"→文件→从剪贴板新建）、Windows（另试"画图"，透明 PNG 粘到 Word 应保留透明）、
+    iOS（粘到微信 / 备忘录）、Android（粘到微信 / Gmail；Android 13 以上系统自己也会弹一个"已复制"的预览，和我们的提示同时出现，看是否要去掉我们的）。
+    各试一张 JPEG、一张带透明的 PNG、一张 HEIC 或 WebP。Android 上再试一张"本机发出"的图片。
+  - 看图：点缩略图是否立刻放大出来、没有黑屏或破图标一闪；大图（4000 万像素以上）打开后先模糊再变清晰；双指缩放和平移是否顺滑；
+    手机上下拖动关闭、短拖弹回、放大后拖动是平移；左右滑动切换；关闭时飞回缩略图。
+  - 菜单：电脑上"…"和查看器右键菜单立即出现、立即消失；手机上"…"和查看器长按从底部滑出，点外面或下拉关闭，"取消"可用；
+    条目里右键 / 长按不出我们的菜单，选中文字后右键 / 长按出现"复制"；macOS 上右键会先选中一个词（系统惯例，确认可以接受）。
+
 - **收到的文件存应用内部（2026-11-16 并入 `main`）**：所有平台收到的文件存进 `<数据目录>/files/`，数据库记相对位置
   （iOS 更新换容器路径后文件和续传仍可用，自动化测试覆盖）；应用内看图、系统预览、保存/另存为/拖出、导出后删除询问、
   存储空间页与提醒；"作为新设备重新开始"删除收到的文件并明确警告。线上格式不变。
@@ -180,7 +195,7 @@
 ## 2026-11-17 晚的遗留（明天从这里接着做）
 
 - 用户在 Windows 与 Pixel 8 上试用连官方服务的正式版（当时的构建还用 `config/official.json`；`relay-fixed` 之后不再需要）。
-  刚改完、待用户手点验证：Android 点"+"选"照片"；右键 / 长按菜单；看图单击关闭；电脑端手形光标；Shift+Enter 换行与拼音组字时的 Enter。
+  刚改完、待用户手点验证：Android 点"+"选"照片"；看图单击关闭；电脑端手形光标；Shift+Enter 换行与拼音组字时的 Enter。
   macOS / iOS 上的同一批改动待在 Mac 上构建验证（右键菜单、Shift+Return、触控板双指点按、长按振动）。
 - Windows 正式版装在 `%LOCALAPPDATA%\Programs\FerryBeam`，防火墙放行规则还没加（需要管理员执行，命令见当时的对话：
   `New-NetFirewallRule -DisplayName 'FerryBeam' -Direction Inbound -Action Allow -Program "$env:LOCALAPPDATA\Programs\FerryBeam\ferrybeam.exe" -Profile Any`）。

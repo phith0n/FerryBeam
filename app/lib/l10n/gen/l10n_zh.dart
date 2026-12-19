@@ -953,6 +953,15 @@ class L10nZh extends L10n {
   String get imageOpenInSystem => '用系统查看';
 
   @override
+  String get imageCopy => '复制图片';
+
+  @override
+  String get imageCopied => '已复制图片';
+
+  @override
+  String get imageCopyFailed => '这张图片没能复制。';
+
+  @override
   String get settingsStorageSection => '存储空间';
 
   @override

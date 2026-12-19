@@ -103,6 +103,7 @@ class MainActivity : FlutterActivity() {
                     }
                     "previewFile" -> result.success(files.preview(call.argument<String>("path")))
                     "openWith" -> result.success(files.openWith(call.argument<String>("path")))
+                    "copyImage" -> result.success(files.copyImage(call.argument<String>("path")))
                     "saveToPhone" ->
                         files.save(call.argument<String>("path"), call.argument<String>("kind"), result)
                     "pickPhotos" -> pickPhotos(result)

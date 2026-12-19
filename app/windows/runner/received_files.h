@@ -9,6 +9,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 // What Windows can do with a file FerryBeam keeps (lib/ui/files/file_actions.dart),
 // on the `app.ferrybeam/desktop` channel:
@@ -26,6 +27,9 @@
 //    hold the mark (FAT32 / exFAT); the copy is kept either way.
 //  * dragOut: drag the file out of the window (shell data object, copy
 //    only). The shell's copy keeps the mark the core put on the file.
+//  * copyImage: "Copy image". Dart decodes the picture and sends it as a
+//    CF_DIB bitmap (laid on white) and as PNG ("PNG" clipboard format);
+//    both go on the clipboard. No path: nothing here reads a file.
 //
 // Every path must be a finished regular file inside `<data dir>\files`
 // (setFilesRoot, first call wins), never a partial download (.fbpart).
@@ -53,6 +57,8 @@ class ReceivedFiles {
       const std::filesystem::path& source, const std::wstring& destination,
       std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
   bool DragOut(const std::filesystem::path& file);
+  bool CopyImage(const std::vector<uint8_t>& png,
+                 const std::vector<uint8_t>& dib) const;
 
   HWND window_;
   std::optional<std::filesystem::path> root_;

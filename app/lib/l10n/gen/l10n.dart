@@ -1777,6 +1777,24 @@ abstract class L10n {
   /// **'Open with the system viewer'**
   String get imageOpenInSystem;
 
+  /// No description provided for @imageCopy.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy image'**
+  String get imageCopy;
+
+  /// No description provided for @imageCopied.
+  ///
+  /// In en, this message translates to:
+  /// **'Image copied'**
+  String get imageCopied;
+
+  /// No description provided for @imageCopyFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'This picture couldn\'t be copied.'**
+  String get imageCopyFailed;
+
   /// No description provided for @settingsStorageSection.
   ///
   /// In en, this message translates to:

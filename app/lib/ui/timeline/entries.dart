@@ -1,5 +1,4 @@
 import 'package:flutter/gestures.dart';
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../backend/backend.dart';
@@ -9,12 +8,15 @@ import '../../state/app_controller.dart';
 import '../../theme/theme.dart';
 import '../files/file_actions.dart';
 import '../files/file_kind.dart';
+import '../files/image_viewer.dart';
 import '../files/safe_image.dart';
 import '../format.dart';
 import '../scope.dart';
 import '../shell.dart';
+import '../widgets/action_menu.dart';
 import '../widgets/platform_icon.dart';
 import '../widgets/route_glyph.dart';
+import 'entry_actions.dart';
 
 /// One timeline entry with its "who and when" line.
 ///
@@ -150,253 +152,72 @@ BoxDecoration _entryDecoration(BuildContext context, {required bool mine}) {
   );
 }
 
-Future<bool> _confirmDelete(BuildContext context) async {
-  final l = L10n.of(context);
-  final result = await showDialog<bool>(
-    context: context,
-    builder: (context) => AlertDialog(
-      title: Text(l.deleteTitle),
-      content: Text(l.deleteBody),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context, false),
-          child: Text(l.cancel),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.pop(context, true),
-          child: Text(l.delete),
-        ),
-      ],
-    ),
-  );
-  return result ?? false;
-}
-
-/// What the context menu of an entry offers.
-enum _EntryAction { copy, save, openWith, delete }
-
-/// The context menu of a timeline entry: right-click with a mouse (any
-/// platform), long-press with a finger. It holds everything the entry can
-/// do besides its main action (a tap opens a file) and the answers a
-/// transfer is waiting for, which stay on the entry itself.
-class _EntryContextMenu extends StatefulWidget {
-  const _EntryContextMenu({
-    required this.item,
-    required this.child,
-    this.onCopy,
-    this.onSecondaryDown,
-  });
+/// The "…" button on the right of every entry: copy, save, open with
+/// another app, delete, as the entry allows ([entryActions]). Right-click
+/// and long-press inside an entry are left to the text in it (select and
+/// copy); this is the one way into the entry's actions.
+class _MoreButton extends StatelessWidget {
+  const _MoreButton({required this.item});
 
   final TimelineItem item;
-  final Widget child;
-
-  /// Texts: copy. Null for files.
-  final VoidCallback? onCopy;
-
-  /// Called when the right button goes down, before anything under the
-  /// pointer reacts to the click.
-  final VoidCallback? onSecondaryDown;
-
-  @override
-  State<_EntryContextMenu> createState() => _EntryContextMenuState();
-}
-
-class _EntryContextMenuState extends State<_EntryContextMenu> {
-  Offset? _secondaryDown;
-  bool _open = false;
-
-  /// Received into FerryBeam's storage: save, open with.
-  bool get _received {
-    final item = widget.item;
-    return item is FileItem && receivedFile(item) != null;
-  }
-
-  List<PopupMenuEntry<_EntryAction>> _entries(BuildContext context) {
-    final l = L10n.of(context);
-    final desktop = AppScope.platformOf(context).isDesktop;
-    PopupMenuItem<_EntryAction> entry(
-      _EntryAction action,
-      IconData icon,
-      String label,
-    ) => PopupMenuItem(
-      key: ValueKey('entry-menu-${action.name}'),
-      value: action,
-      height: 44,
-      child: Row(
-        children: [
-          Icon(icon, size: 18),
-          const SizedBox(width: 12),
-          Flexible(child: Text(label)),
-        ],
-      ),
-    );
-    return [
-      if (widget.onCopy != null)
-        entry(_EntryAction.copy, Icons.copy_rounded, l.copy),
-      if (_received) ...[
-        entry(
-          _EntryAction.save,
-          desktop ? Icons.save_alt_rounded : Icons.download_rounded,
-          desktop ? l.fileSaveAs : l.fileSave,
-        ),
-        entry(_EntryAction.openWith, Icons.open_in_new_rounded, l.fileOpenWith),
-      ],
-      entry(_EntryAction.delete, Icons.delete_outline_rounded, l.delete),
-    ];
-  }
-
-  Future<void> _show(Offset globalPosition) async {
-    if (_open) return;
-    final overlay =
-        Overlay.of(context).context.findRenderObject()! as RenderBox;
-    var at = globalPosition;
-    if (at == Offset.zero) {
-      // Opened by an accessibility action, which has no position: near the
-      // entry's top-left corner.
-      final box = context.findRenderObject()! as RenderBox;
-      at = box.localToGlobal(const Offset(24, 24));
-    }
-    final local = overlay.globalToLocal(at);
-    _open = true;
-    final action = await showMenu<_EntryAction>(
-      context: context,
-      position: RelativeRect.fromRect(
-        Rect.fromLTWH(local.dx, local.dy, 0, 0),
-        Offset.zero & overlay.size,
-      ),
-      items: _entries(context),
-    );
-    _open = false;
-    if (action == null || !mounted) return;
-    await _run(action);
-  }
-
-  Future<void> _run(_EntryAction action) async {
-    final item = widget.item;
-    switch (action) {
-      case _EntryAction.copy:
-        widget.onCopy?.call();
-      case _EntryAction.save:
-        if (item is FileItem) await FileActions.save(context, item);
-      case _EntryAction.openWith:
-        if (item is FileItem) await FileActions.openWith(context, item);
-      case _EntryAction.delete:
-        final app = AppScope.read(context);
-        if (await _confirmDelete(context)) await app.delete(item.id);
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
-    final android = AppScope.platformOf(context).isAndroid;
-    return Listener(
-      // A raw listener, not a gesture: selectable text below also takes
-      // part in right-clicks and would win the gesture arena.
-      onPointerDown: (event) {
-        if (event.kind == PointerDeviceKind.mouse &&
-            event.buttons & kSecondaryMouseButton != 0) {
-          _secondaryDown = event.position;
-          widget.onSecondaryDown?.call();
-        } else {
-          _secondaryDown = null;
-        }
-      },
-      onPointerUp: (event) {
-        final down = _secondaryDown;
-        _secondaryDown = null;
-        if (down == null || (event.position - down).distance > kTouchSlop) {
-          return;
-        }
-        _show(event.position);
-      },
-      onPointerCancel: (_) => _secondaryDown = null,
-      child: GestureDetector(
-        // Long-press is the touch way in; a mouse right-clicks (and a held
-        // mouse button on a file starts dragging it out).
-        supportedDevices: const {
-          PointerDeviceKind.touch,
-          PointerDeviceKind.stylus,
-          PointerDeviceKind.invertedStylus,
-          PointerDeviceKind.unknown,
-        },
-        onLongPressStart: (details) {
-          if (android) {
-            HapticFeedback.vibrate();
-          } else {
-            HapticFeedback.mediumImpact();
-          }
-          _show(details.globalPosition);
-        },
-        child: widget.child,
+    return IconButton(
+      key: ValueKey('more-${item.id.author}-${item.id.seq}'),
+      tooltip: L10n.of(context).moreActions,
+      onPressed: () => showActionMenu(
+        context,
+        anchor: globalRectOf(context),
+        actions: entryActions(context, item),
       ),
+      icon: const Icon(Icons.more_horiz_rounded, size: 18),
+      style: IconButton.styleFrom(minimumSize: const Size(36, 36)),
     );
   }
 }
 
-class TextEntryCard extends StatefulWidget {
+/// The text's own menu (Copy, Select all) only when part of it is
+/// selected: a right-click or long-press elsewhere in the entry shows
+/// nothing.
+Widget _selectionMenu(BuildContext context, EditableTextState editable) {
+  final selection = editable.textEditingValue.selection;
+  if (!selection.isValid || selection.isCollapsed) {
+    return const SizedBox.shrink();
+  }
+  return AdaptiveTextSelectionToolbar.editableText(editableTextState: editable);
+}
+
+class TextEntryCard extends StatelessWidget {
   const TextEntryCard({super.key, required this.item, required this.mine});
 
   final TextItem item;
   final bool mine;
 
   @override
-  State<TextEntryCard> createState() => _TextEntryCardState();
-}
-
-class _TextEntryCardState extends State<TextEntryCard> {
-  /// What is selected in the text (computers), and what was selected when
-  /// the right button went down: "Copy" copies that part, or all of it.
-  TextSelection? _selection;
-  TextSelection? _selectionAtMenu;
-
-  String get _toCopy {
-    final text = widget.item.text;
-    final s = _selectionAtMenu;
-    if (s == null || !s.isValid || s.isCollapsed || s.end > text.length) {
-      return text;
-    }
-    return s.textInside(text);
-  }
-
-  Future<void> _copy() async {
-    final l = L10n.of(context);
-    final messenger = ScaffoldMessenger.of(context);
-    final text = _toCopy;
-    _selectionAtMenu = null;
-    await AppScope.platformOf(context).copyText(text);
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(l.copied),
-          duration: const Duration(milliseconds: 1400),
-        ),
-      );
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final desktop = AppScope.platformOf(context).isDesktop;
     final style = context.text.bodyLarge!.copyWith(fontSize: 15, height: 1.5);
-    final item = widget.item;
-    return _EntryContextMenu(
-      item: item,
-      onCopy: _copy,
-      onSecondaryDown: () => _selectionAtMenu = _selection,
-      child: Container(
-        key: ValueKey('text-${item.id.author}-${item.id.seq}'),
-        width: double.infinity,
-        decoration: _entryDecoration(context, mine: widget.mine),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        child: desktop
-            ? SelectableText(
+    return Container(
+      key: ValueKey('text-${item.id.author}-${item.id.seq}'),
+      width: double.infinity,
+      decoration: _entryDecoration(context, mine: mine),
+      padding: const EdgeInsets.fromLTRB(14, 6, 4, 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: SelectableText(
                 item.text,
                 style: style,
-                // The entry's own menu replaces the text's menu.
-                contextMenuBuilder: null,
-                onSelectionChanged: (selection, _) => _selection = selection,
-              )
-            : Text(item.text, style: style),
+                contextMenuBuilder: _selectionMenu,
+              ),
+            ),
+          ),
+          const SizedBox(width: 4),
+          _MoreButton(item: item),
+        ],
       ),
     );
   }
@@ -461,6 +282,8 @@ class FileEntryCard extends StatelessWidget {
             ],
           ),
         ),
+        const SizedBox(width: 4),
+        _MoreButton(item: item),
       ],
     );
 
@@ -477,14 +300,14 @@ class FileEntryCard extends StatelessWidget {
           onTap: openable ? () => FileActions.open(context, item) : null,
           mouseCursor: fbClickCursor,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+            padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
             child: thumbnail
                 ? Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: _Thumbnail(path: path, name: item.displayName),
+                        padding: const EdgeInsets.only(right: 8, bottom: 10),
+                        child: _Thumbnail(item: item, path: path),
                       ),
                       row,
                     ],
@@ -497,37 +320,43 @@ class FileEntryCard extends StatelessWidget {
     if (received && platform.canDragOut) {
       card = _DragOutSource(item: item, child: card);
     }
-    return _EntryContextMenu(item: item, child: card);
+    return card;
   }
 }
 
 /// A picture's preview on its card, decoded small by Flutter itself. Falls
 /// back to nothing (the icon row stays) when the format is not readable.
+/// A tap opens the viewer, which zooms the picture out of this preview
+/// ([pictureHeroTag]) and starts from the same decoded image.
 class _Thumbnail extends StatelessWidget {
-  const _Thumbnail({required this.path, required this.name});
+  const _Thumbnail({required this.item, required this.path});
 
+  final FileItem item;
   final String path;
-  final String name;
 
-  static const _width = 280.0;
   static const _height = 180.0;
 
   @override
   Widget build(BuildContext context) {
-    final ratio = MediaQuery.devicePixelRatioOf(context);
     return ClipRRect(
       borderRadius: BorderRadius.circular(FbShape.control),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: _width, maxHeight: _height),
-        child: SafeImage(
-          key: const ValueKey('thumbnail'),
-          path: path,
-          width: _width,
-          height: _height,
-          fit: BoxFit.cover,
-          cacheWidth: (_width * ratio * 1.5).round(),
-          semanticLabel: name,
-          fallback: const SizedBox.shrink(),
+        constraints: const BoxConstraints(
+          maxWidth: thumbnailWidth,
+          maxHeight: _height,
+        ),
+        child: Hero(
+          tag: pictureHeroTag(item.id),
+          child: SafeImage(
+            key: const ValueKey('thumbnail'),
+            path: path,
+            image: thumbnailImage(path, MediaQuery.devicePixelRatioOf(context)),
+            width: thumbnailWidth,
+            height: _height,
+            fit: BoxFit.cover,
+            semanticLabel: item.displayName,
+            fallback: const SizedBox.shrink(),
+          ),
         ),
       ),
     );
@@ -817,7 +646,7 @@ class _FileStatus extends StatelessWidget {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Save, open with, show in folder: in the entry's menu.
+            // Save and open with: in the entry's "…" menu.
             Row(
               children: [
                 Icon(Icons.check_rounded, size: 14, color: c.direct),
