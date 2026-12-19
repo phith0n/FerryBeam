@@ -35,6 +35,9 @@ struct Active {
     sides: (usize, usize),
     ids: (u32, u32),
     alive: Arc<AtomicBool>,
+    /// Chunks sent by `sides.0` (and by `sides.1`) are confirmed but never
+    /// delivered: a link that went silent without being reported down.
+    mute: (Arc<AtomicBool>, Arc<AtomicBool>),
     /// Chunks from `sides.0` to `sides.1`, and back.
     pipes: (
         mpsc::UnboundedSender<Vec<u8>>,
@@ -47,6 +50,8 @@ struct State {
     sides: Vec<Side>,
     links: Vec<Active>,
     in_range: HashSet<(usize, usize)>,
+    /// Directions `(from, to)` whose chunks are lost on every link.
+    muted: HashSet<(usize, usize)>,
     next_link: u32,
 }
 
@@ -102,7 +107,10 @@ impl Radio {
         } else {
             st.in_range.remove(&key);
             let gone: Vec<usize> = (0..st.links.len())
-                .filter(|i| st.links[*i].sides == key)
+                .filter(|i| {
+                    let (x, y) = st.links[*i].sides;
+                    (x.min(y), x.max(y)) == key
+                })
                 .collect();
             for i in gone.into_iter().rev() {
                 Self::teardown(&mut st, i);
@@ -116,10 +124,65 @@ impl Radio {
         self.st.lock().unwrap().sides[by].banned.contains(&other)
     }
 
+    /// Loses (or delivers again) everything `from` sends to `to`, on the
+    /// links there are and on new ones; the platform still reports `Sent`.
+    fn set_muted(&self, from: usize, to: usize, on: bool) {
+        let mut st = self.st.lock().unwrap();
+        if on {
+            st.muted.insert((from, to));
+        } else {
+            st.muted.remove(&(from, to));
+        }
+        for l in &st.links {
+            if l.sides == (from, to) {
+                l.mute.0.store(on, Ordering::SeqCst);
+            } else if l.sides == (to, from) {
+                l.mute.1.store(on, Ordering::SeqCst);
+            }
+        }
+    }
+
+    /// Mutes one link in both directions (by the id `side` knows it by).
+    fn mute_link(&self, side: usize, link: u32) {
+        let st = self.st.lock().unwrap();
+        for l in &st.links {
+            if (l.sides.0 == side && l.ids.0 == link) || (l.sides.1 == side && l.ids.1 == link) {
+                l.mute.0.store(true, Ordering::SeqCst);
+                l.mute.1.store(true, Ordering::SeqCst);
+            }
+        }
+    }
+
+    /// The ids `a` knows its links to `b` by.
+    fn links(&self, a: usize, b: usize) -> Vec<u32> {
+        let st = self.st.lock().unwrap();
+        st.links
+            .iter()
+            .filter_map(|l| {
+                if l.sides == (a, b) {
+                    Some(l.ids.0)
+                } else if l.sides == (b, a) {
+                    Some(l.ids.1)
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+
+    /// A further link between two sides, `central` connecting.
+    fn add_link(&self, central: usize, peripheral: usize) {
+        let mut st = self.st.lock().unwrap();
+        Self::link(&mut st, central, peripheral);
+    }
+
     fn link_count(&self, a: usize, b: usize) -> usize {
         let key = (a.min(b), a.max(b));
         let st = self.st.lock().unwrap();
-        st.links.iter().filter(|l| l.sides == key).count()
+        st.links
+            .iter()
+            .filter(|l| (l.sides.0.min(l.sides.1), l.sides.0.max(l.sides.1)) == key)
+            .count()
     }
 
     fn command(&self, side: usize, cmd: BleCommand) {
@@ -175,36 +238,55 @@ impl Radio {
                 && st.sides[b].started
                 && !st.sides[a].banned.contains(&b)
                 && !st.sides[b].banned.contains(&a)
-                && !st.links.iter().any(|l| l.sides == (a, b));
+                && !st
+                    .links
+                    .iter()
+                    .any(|l| l.sides == (a, b) || l.sides == (b, a));
             if !ready {
                 continue;
             }
-            let (ida, idb) = (st.next_link, st.next_link + 1);
-            st.next_link += 2;
-            let alive = Arc::new(AtomicBool::new(true));
-            let (ea, eb) = (
-                st.sides[a].events.clone().unwrap(),
-                st.sides[b].events.clone().unwrap(),
-            );
-            let _ = ea.send(BleEvent::LinkUp {
-                link: ida,
-                central: true,
-                max_chunk: MAX_CHUNK,
-            });
-            let _ = eb.send(BleEvent::LinkUp {
-                link: idb,
-                central: false,
-                max_chunk: MAX_CHUNK,
-            });
-            let ab = pipe(alive.clone(), ea.clone(), ida, eb.clone(), idb);
-            let ba = pipe(alive.clone(), eb, idb, ea, ida);
-            st.links.push(Active {
-                sides: (a, b),
-                ids: (ida, idb),
-                alive,
-                pipes: (ab, ba),
-            });
+            Self::link(st, a, b);
         }
+    }
+
+    fn link(st: &mut State, a: usize, b: usize) {
+        let (ida, idb) = (st.next_link, st.next_link + 1);
+        st.next_link += 2;
+        let alive = Arc::new(AtomicBool::new(true));
+        let mute = (
+            Arc::new(AtomicBool::new(st.muted.contains(&(a, b)))),
+            Arc::new(AtomicBool::new(st.muted.contains(&(b, a)))),
+        );
+        let (ea, eb) = (
+            st.sides[a].events.clone().unwrap(),
+            st.sides[b].events.clone().unwrap(),
+        );
+        let _ = ea.send(BleEvent::LinkUp {
+            link: ida,
+            central: true,
+            max_chunk: MAX_CHUNK,
+        });
+        let _ = eb.send(BleEvent::LinkUp {
+            link: idb,
+            central: false,
+            max_chunk: MAX_CHUNK,
+        });
+        let ab = pipe(
+            alive.clone(),
+            mute.0.clone(),
+            ea.clone(),
+            ida,
+            eb.clone(),
+            idb,
+        );
+        let ba = pipe(alive.clone(), mute.1.clone(), eb, idb, ea, ida);
+        st.links.push(Active {
+            sides: (a, b),
+            ids: (ida, idb),
+            alive,
+            mute,
+            pipes: (ab, ba),
+        });
     }
 }
 
@@ -212,6 +294,7 @@ impl Radio {
 /// the sender.
 fn pipe(
     alive: Arc<AtomicBool>,
+    mute: Arc<AtomicBool>,
     from: mpsc::UnboundedSender<BleEvent>,
     from_link: u32,
     to: mpsc::UnboundedSender<BleEvent>,
@@ -246,6 +329,9 @@ fn pipe(
                 link: from_link,
                 count: 1,
             });
+            if mute.load(Ordering::SeqCst) {
+                continue;
+            }
             let _ = to.send(BleEvent::Chunk {
                 link: to_link,
                 data,
@@ -282,8 +368,12 @@ async fn paired_pair() -> (Arc<Radio>, Arc<Peer>, Arc<Peer>, usize, usize) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn pairing_texts_and_a_file_over_bluetooth_alone() {
     let (_radio, a, b, _, _) = paired_pair().await;
-    assert_eq!(a.peer_state(&b), ConnState::Direct);
-    assert_eq!(b.peer_state(&a), ConnState::Direct);
+    // Over Bluetooth a session counts as direct (no server involved).
+    assert!(
+        wait_until(LONG, || a.peer_state(&b) == ConnState::Direct
+            && b.peer_state(&a) == ConnState::Direct)
+        .await
+    );
 
     let hello = a.say("hello over bluetooth");
     b.wait_holds(hello).await;
@@ -302,12 +392,14 @@ async fn pairing_texts_and_a_file_over_bluetooth_alone() {
 async fn a_transfer_resumes_after_the_link_was_cut() {
     let (radio, a, b, sa, sb) = paired_pair().await;
     let src = b.outside().join("video.bin");
-    let size = 400 * KB;
+    // Progress is reported in 256 KB steps; the cut comes at the first one,
+    // with enough of the file left that it cannot be in flight already.
+    let size = 640 * KB;
     make_file(&src, size, 8);
     let id = b.send_files(vec![src.clone()], SendTo::All).await.unwrap()[0];
 
     // Cut the link half way.
-    assert!(wait_until(LONG, || a.bytes_done(id) >= 120 * KB as u64).await);
+    assert!(wait_until(LONG, || a.bytes_done(id) > 0).await);
     radio.set_range(sa, sb, false);
     let at_cut = a.bytes_done(id);
     tokio::time::sleep(Duration::from_secs(4)).await;
@@ -319,6 +411,37 @@ async fn a_transfer_resumes_after_the_link_was_cut() {
     a.wait_file(id, FileState::Done).await;
     let got = a.file(id).local_path.unwrap();
     assert_eq!(hash(&got), hash(&src));
+    assert_eq!(radio.link_count(sa, sb), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn traffic_leaves_a_link_that_went_silent() {
+    let (radio, a, b, sa, sb) = paired_pair().await;
+    let src = b.outside().join("big.bin");
+    let size = 640 * KB;
+    make_file(&src, size, 9);
+    let id = b.send_files(vec![src.clone()], SendTo::All).await.unwrap()[0];
+    // The transfer runs on the first link; a second one comes up.
+    let first = radio.links(sa, sb)[0];
+    radio.add_link(sb, sa);
+    assert!(wait_until(LONG, || a.bytes_done(id) > 0).await);
+    assert_eq!(radio.link_count(sa, sb), 2);
+
+    // The first link goes silent without being reported down (the
+    // platform still confirms what is sent on it).
+    radio.mute_link(sa, first);
+    let silent_at = std::time::Instant::now();
+    assert!(
+        wait_until(Duration::from_secs(6), || !radio
+            .links(sa, sb)
+            .contains(&first))
+        .await,
+        "the silent link is closed"
+    );
+    let closed_after = silent_at.elapsed();
+    assert!(closed_after < Duration::from_secs(5), "{closed_after:?}");
+    a.wait_file(id, FileState::Done).await;
+    assert_eq!(hash(&a.file(id).local_path.unwrap()), hash(&src));
     assert_eq!(radio.link_count(sa, sb), 1);
 }
 
@@ -351,4 +474,95 @@ async fn a_stranger_is_disconnected_with_a_ban() {
     assert_eq!(radio.link_count(sa, ss), 0);
     assert_eq!(a.member_count(), 2);
     assert_eq!(stranger.member_count(), 1);
+}
+
+/// Joins `joiner` to `host` with a ticket whose direct addresses are
+/// replaced by `addrs`; returns the host's view of the outcome (the answer
+/// waits for the joiner's confirmation).
+async fn join_with_addrs(
+    host: &Peer,
+    joiner: &Peer,
+    addrs: Vec<std::net::SocketAddr>,
+) -> ferrybeam_core::Result<()> {
+    let ticket = host.create_pairing_ticket().await.unwrap();
+    let mut t = ferrybeam_core::ticket::PairingTicket::decode(&ticket).unwrap();
+    t.direct_addrs = addrs;
+    let ticket = t.encode();
+    let mut events = host.events();
+    let answer = async {
+        loop {
+            if let Some(ferrybeam_core::Event::PairingRequest { request_id, .. }) =
+                events.recv().await
+            {
+                return host.respond_pairing_wait(request_id, true).await;
+            }
+        }
+    };
+    let (joined, answered) = tokio::join!(joiner.join(&ticket), answer);
+    joined.expect("joins");
+    answered
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn pairing_over_bluetooth_is_confirmed_when_ip_works_too() {
+    let opts = Opts {
+        ble: true,
+        ..Opts::offline()
+    };
+    let radio = Arc::new(Radio::default());
+    let a = Arc::new(Peer::start("alpha", opts.clone()).await);
+    let b = Arc::new(Peer::start("beta", opts).await);
+    let sa = radio.attach(&a);
+    let sb = radio.attach(&b);
+    radio.set_range(sa, sb, true);
+    // The ticket's address cannot be reached: Bluetooth connects first,
+    // and iroh then finds the IP path by itself.
+    let nowhere = vec!["192.0.2.1:9".parse().unwrap()];
+    join_with_addrs(&a, &b, nowhere)
+        .await
+        .expect("the host sees the join confirmed");
+    synced(&[&a, &b]).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn pairing_is_confirmed_although_the_joiners_packets_were_lost_for_a_while() {
+    // What a path that only works one way does to the confirmation: the
+    // joiner's packets to the host are lost from the moment the host has
+    // the request until two seconds after the joiner adopted the circle.
+    let opts = Opts {
+        join_sync_timeout: Some(Duration::from_secs(12)),
+        ..opts()
+    };
+    let radio = Arc::new(Radio::default());
+    let a = Arc::new(Peer::start("alpha", opts.clone()).await);
+    let b = Arc::new(Peer::start("beta", opts).await);
+    let sa = radio.attach(&a);
+    let sb = radio.attach(&b);
+    radio.set_range(sa, sb, true);
+    let ticket = a.create_pairing_ticket().await.unwrap();
+    let mut a_events = a.events();
+    let mut b_events = b.events();
+    let host = async {
+        let id = wait_event(&mut a_events, LONG, |e| match e {
+            ferrybeam_core::Event::PairingRequest { request_id, .. } => Some(*request_id),
+            _ => None,
+        })
+        .await
+        .expect("a request");
+        radio.set_muted(sb, sa, true);
+        a.respond_pairing_wait(id, true).await
+    };
+    let unmute = async {
+        wait_event(&mut b_events, LONG, |e| {
+            matches!(e, ferrybeam_core::Event::CircleChanged).then_some(())
+        })
+        .await
+        .expect("the joiner adopts the circle");
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        radio.set_muted(sb, sa, false);
+    };
+    let (joined, answered, ()) = tokio::join!(b.join(&ticket), host, unmute);
+    joined.expect("joins");
+    answered.expect("the host sees the join confirmed");
+    synced(&[&a, &b]).await;
 }

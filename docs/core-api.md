@@ -761,6 +761,10 @@ MsgPayload {
 
 加入方开一条双向流，发 `PairRequest{secret, name, platform}`（发起方最多读 4 KiB）；发起方回
 `PairResponse{status, circle_id, members[], add_op, founder(32)}`，随后在同一条流上按 10.3 的补发格式发送全部日志和凭证（`SyncFrame`，以 `backlog_done = true` 的 `Ops` 帧结束）。
+**确认（2026-11-18 起）**：加入方发完请求后不结束自己这一侧的流；存好圈子和日志后才结束它（FIN，不带数据），等发起方确认收到
+（流数据全部被确认）后再以代码 0 关闭连接。发起方读到这个 FIN 即算加入方已确认（代码 0 的关闭也算）。
+以前只靠代码 0 的关闭：那是一个不会重发的包，配对连接走蓝牙、又被 iroh 补上一条单向不通的 IP 路径时会丢，主机就报 `pairing_interrupted`。
+与旧版本不兼容（发布前不做兼容）。
 `status`：`Accepted=1 / Rejected=2 / Refused=3 / Expired=4 / Timeout=5`。
 发起方的防护：同时处理的配对连接最多 16 条，多出的直接关闭。错的密钥按票据计数：密钥前 4 字节与某张票据相同（针对这张票据的猜测）
 才计入该票据，满 `pairing_max_failures`（5）次作废；与任何票据都对不上的猜测不作废任何票据，而记在来源设备上，

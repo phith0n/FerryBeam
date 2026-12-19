@@ -37,6 +37,9 @@ const MAX_PENDING_REQUESTS: usize = 8;
 const MAX_SNAPSHOT_MEMBERS: usize = 256;
 /// How long a pairing connection may take to send its request.
 const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(5);
+/// Bytes the host accepts on the joiner's stream after the request (the
+/// confirmation is its end, with no data).
+const MAX_CONFIRM_BYTES: usize = 64;
 /// Pairing connections one device may hold at a time.
 const MAX_PAIR_PER_SOURCE: u32 = 2;
 
@@ -430,7 +433,7 @@ pub(crate) async fn serve(inner: &Arc<Inner>, conn: &Connection) -> Result<()> {
     // `answer` (and with it the in-flight marker `Node::shutdown` waits
     // for) stays alive until the reply has been dealt with.
     let result = if answer.accept {
-        admit(inner, conn, &mut send, remote, name, platform).await
+        admit(inner, conn, &mut send, &mut recv, remote, name, platform).await
     } else {
         finish(&mut send, conn, PairStatus::Rejected).await;
         Ok(())
@@ -452,6 +455,7 @@ async fn admit(
     inner: &Arc<Inner>,
     conn: &Connection,
     send: &mut iroh::endpoint::SendStream,
+    recv: &mut iroh::endpoint::RecvStream,
     remote: DeviceId,
     name: String,
     platform: Platform,
@@ -491,14 +495,28 @@ async fn admit(
         sent = crate::sync::send_backlog(inner, send, &nothing, true, None).await;
     }
     let _ = send.finish();
-    // The joiner closes the connection with code 0 once it has stored
-    // what it was sent; that is its confirmation.
+    // The joiner ends its side of the stream once it has stored what it
+    // was sent; that is its confirmation. It travels as stream data, which
+    // QUIC delivers reliably, and the joiner closes the connection only
+    // after this side acknowledged it. (A close alone is a single packet
+    // that is never sent again: lost on a path that works one way only,
+    // the confirmation never came.) A close with code 0 also counts: the
+    // joiner sends it only after the end of the stream got here.
     let confirmed = sent.is_ok()
-        && matches!(
-            tokio::time::timeout(inner.cfg.tuning.join_sync_timeout, conn.closed()).await,
-            Ok(ConnectionError::ApplicationClosed(close))
-                if close.error_code.into_inner() == u64::from(CLOSE_OK)
-        );
+        && match tokio::time::timeout(
+            inner.cfg.tuning.join_sync_timeout,
+            recv.read_to_end(MAX_CONFIRM_BYTES),
+        )
+        .await
+        {
+            Ok(Ok(_)) => true,
+            Ok(Err(_)) => matches!(
+                conn.close_reason(),
+                Some(ConnectionError::ApplicationClosed(close))
+                    if close.error_code.into_inner() == u64::from(CLOSE_OK)
+            ),
+            Err(_) => false,
+        };
     conn.close(CLOSE_OK.into(), b"");
     if confirmed {
         info!(peer = %remote.short(), "pairing: device joined the circle");
@@ -702,7 +720,7 @@ async fn join_on(
     write_frame(&mut send, &request)
         .await
         .map_err(interrupted)?;
-    let _ = send.finish();
+    // The stream stays open: its end is the confirmation (see below).
 
     // The host waits for its user; allow a little more than it does.
     let wait = inner.cfg.tuning.pairing_response_timeout + Duration::from_secs(20);
@@ -804,6 +822,14 @@ async fn join_on(
         debug!("logs not received on the pairing connection: {e}");
     }
     net::reconcile_peers(inner);
+    // Confirm: end the stream and wait until the host acknowledged that
+    // (`stopped` resolves once all stream data, the end included, is
+    // acknowledged). Only then may the connection be closed; see `admit`.
+    let _ = send.finish();
+    match tokio::time::timeout(inner.cfg.tuning.join_sync_timeout, send.stopped()).await {
+        Ok(Ok(None)) => {}
+        other => debug!("the host did not acknowledge the confirmation: {other:?}"),
+    }
     Ok(())
 }
 
