@@ -43,9 +43,14 @@ Pixel 也跟着把 Mac 从名单里去掉。
 - `stamp` 用现有的混合逻辑时钟（`hlc.rs`：物理时间为主，收到更新的时间戳时跟进，保证本机之后写的都比见过的新）。
 - 签名：`writer` 的 Ed25519 签名，覆盖整条记录。记录可以由任何设备转交，接收方只看签名，不看是谁转来的。
 - 本机自己不在自己的名单里写"在"；判断"我是不是还在"只看别人写的关于我的最新记录（没有 = 在）。
-- 记录永不删除（被移除的设备留下一行"已移除"）。一个人一辈子配对过的设备数量很小，不设清理。
+- **按"被写的设备 + 写的人"各留最新一条**（不是每台设备只留一条）：同一台设备可以有几条成员记录，分别由不同的设备写下。
+  这样当初引荐某台设备的那条记录不会被后来别人写的记录覆盖掉，"认识谁"永远推得出来（2026-11-24 模拟器发现：只留最新一条时，
+  B 扫 A、C 扫 A、D 扫 B 之后，D 认不出 A 和 C）。条数约等于配对次数的两倍加移除次数，很小。
+- 记录永不删除（被移除的设备留下"已移除"的记录）。一个人一辈子配对过的设备数量很小，不设清理。
 
-**成员** = 名单里最新成员记录是"在"的设备，加上本机。
+某台设备的**当前状态** = 关于它的所有成员记录里 `(stamp, writer, 状态)` 最大的那条（时间戳和写的人都相同时，"已移除"排在"在"之后，即"已移除"胜）。
+
+**成员** = 当前状态是"在"的设备，加上本机。
 
 ## 3. 合并规则
 
@@ -57,12 +62,16 @@ Pixel 也跟着把 Mac 从名单里去掉。
    一批记录里互相引荐的（例如 A 写了"B 在"、B 写了"C 在"），反复过几遍直到不再有新的被接受为止——"认识的"只会越来越多，一定会停。
    陌生人写的记录永远不被接受。
 4. 成员记录 `writer == subject` 且是"在"的丢掉（不能自己把自己加回来）。
-5. 剩下的，同一 `subject` 比 `(stamp, writer)`，**大的留下**。资料记录同理，只比 `stamp`。
+5. 剩下的，同一 `(subject, writer)` 比 `stamp`，**大的留下**（相同时"已移除"胜）。资料记录同一 `subject` 只比 `stamp`。
+   **本机写的、时间戳不晚于本机最近一次出组时刻的记录一律丢掉**（见下文"出组"），这样出过组的设备不会被自己以前写的记录拉回旧组。
 6. 本机时钟跟进收到的最大 `stamp`。
 
 合并之后：
 
-- 关于**本机**的最新成员记录是"已移除" → 本机出组：清空名单（只留自己的资料记录），取消所有下载和待发的投递，发 `RemovedFromCircle`。
+- 本机的当前状态是"已移除" → 本机**出组**：清空名单，只留自己的资料记录和**那条移除本机的记录**（退出时是自己写的那条），
+  把那条记录的时间戳记为"出组时刻"；取消所有下载和待发的投递，发 `RemovedFromCircle`。
+- 出过组的设备连上一台它不认识、但对方名单里有关于本机的记录的设备（旧成员，还不知道本机已出组）：回一个只含那条移除记录的 `Hello` 后关闭，
+  对方认得那条记录的写的人，收下后就知道本机不在了。
   本机的消息和文件全部保留。
 - 名单有变化 → 发 `CircleChanged`，把变化的记录推给所有在线的成员，并投进离线成员的信箱（第 5 节）。
 
@@ -74,7 +83,8 @@ Pixel 也跟着把 Mac 从名单里去掉。
 
 1. 用码方按票据连上出码方，发 `PairRequest{secret, 自己的整张名单（含资料）}`。
 2. 出码方验密钥（规则不变）。文字码且出码方有别的设备时，按现在的规则先问出码方的用户。
-3. 出码方合并对方的名单（先算进下一步自己要写的那一行，第 3 节第 3 步才认得对方带来的设备），时钟跟进，写 `E1 = "用码方在"`，
+3. 出码方合并对方的名单（先算进下一步自己要写的那一行，第 3 节第 3 步才认得对方带来的设备），时钟跟进**并占用** `E1` 的时间戳
+   （之后本机写的记录一定比 `E1` 晚；名单本身此时不变），写 `E1 = "用码方在"`，
    回 `PairAccept{自己的整张名单, E1}`。
 4. 用码方合并对方的名单和 `E1`，时钟跟进，写 `E2 = "出码方在"`，一起落库，回 `PairDone{E2}`。**对用码方来说配对到此成功。**
 5. 出码方收到 `PairDone`，把第 1 步收到的名单、`E1`、`E2` 一起落库。**对出码方来说配对成功。**
@@ -91,7 +101,8 @@ Pixel 也跟着把 Mac 从名单里去掉。
 
 ### 4.3 退出
 
-写一行"我已移除"，推给在线成员（最多等 2 秒）、投进其他成员的信箱，然后清空名单变回单机。之后有旧成员连上来，按第 5 节交换名单后它就知道了。
+写一行"我已移除"，推给在线成员（最多等 2 秒）、投进其他成员的信箱，然后按第 3 节出组（这条记录留着）。之后有旧成员连上来，
+它从本机回的那条记录得知本机已退出。
 
 ### 4.4 改名、换中转
 
@@ -224,14 +235,15 @@ impl Roster {
     pub fn new(me: DeviceId, hlc_last: u64) -> Self;
     pub fn members(&self) -> Vec<DeviceId>;          // 成员，不含本机，按 ID 排序
     pub fn verdict(&self, peer: &DeviceId) -> Verdict;
+    pub fn farewell_for(&self, peer_hello: &Hello) -> Option<Hello>;      // 出过组时：对方是不知情的旧成员 → 只含移除本机那条记录的 Hello
     pub fn hello(&self) -> Hello;
     pub fn merge(&mut self, hello: &Hello, now_ms: u64) -> Merge;               // 第 3 节
     pub fn set_profile(&mut self, key: &SecretKey, name, platform, relay_url, now_ms: u64) -> Profile;
     pub fn remove(&mut self, key: &SecretKey, subject: &DeviceId, now_ms: u64) -> Option<Record>; // 4.2；非成员 → None
     pub fn leave(&mut self, key: &SecretKey, now_ms: u64) -> Record;           // 4.3：写"我已移除"后 reset
-    pub fn reset(&mut self);                                                    // 出组：只留自己的资料
-    // 配对（4.1），三步，出码方第 3 步不改变自己：
-    pub fn pair_host_accept(&self, key: &SecretKey, joiner: &DeviceId, req: &Hello, now_ms: u64) -> (Hello /*出码方名单*/, Record /*E1*/);
+    pub fn reset(&mut self);                                                    // 出组：只留自己的资料和移除本机的那条记录，记下出组时刻
+    // 配对（4.1），三步，出码方第 3 步只推进自己的时钟、不改名单：
+    pub fn pair_host_accept(&mut self, key: &SecretKey, joiner: &DeviceId, req: &Hello, now_ms: u64) -> (Hello /*出码方名单*/, Record /*E1*/);
     pub fn pair_joiner_commit(&mut self, key: &SecretKey, host: &DeviceId, accept: &Hello, e1: &Record, now_ms: u64) -> Record /*E2*/;
     pub fn pair_host_commit(&mut self, req: &Hello, e1: &Record, e2: &Record, now_ms: u64) -> Merge;
 }
