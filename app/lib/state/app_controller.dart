@@ -472,6 +472,11 @@ class AppController extends ChangeNotifier {
     startErrorCode = null;
     _notify();
     await init(config);
+    // A new device, like a fresh install: "automatic" means the official
+    // relay in builds that have one (see main.dart).
+    if (kOfficialRelay.isNotEmpty && startError == null) {
+      await resetConnection();
+    }
   }
 
   Future<void> download(ItemId id) => backend.download(id);
