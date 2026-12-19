@@ -47,8 +47,9 @@ Future<bool> _confirmIfBusy(BuildContext context) async {
 /// "Advanced settings", a page of its own (opened from a row on the
 /// settings page): how devices connect and which servers they use, where a
 /// wrong choice can stop things from arriving. The connection server
-/// (devices that are not on the same network), the mailbox server, one
-/// "Restore defaults" for both, and the connection diagnostics.
+/// (devices that are not on the same network), the mailbox server, where
+/// there are updates "Check for updates automatically", one "Restore
+/// defaults" for all of them, and the connection diagnostics.
 class AdvancedSettingsPage extends StatelessWidget {
   const AdvancedSettingsPage({super.key});
 
@@ -104,7 +105,31 @@ class AdvancedSettingsPage extends StatelessWidget {
             ),
           ),
         ],
-        // Both servers back as they come; the network restarts once.
+        // Where there are updates (not from a store): whether the app looks
+        // for a new version by itself. "Check for updates" under About
+        // works either way.
+        if (app.updates?.supported ?? false) ...[
+          const SizedBox(height: 24),
+          SectionLabel(l.advancedUpdates),
+          PaperCard(
+            child: SettingRow(
+              key: const ValueKey('auto-update-row'),
+              title: l.autoUpdateCheck,
+              subtitle: app.uiPrefs.autoUpdateCheck
+                  ? l.autoUpdateCheckOn
+                  : l.autoUpdateCheckOff,
+              trailing: FbSwitch(
+                key: const ValueKey('auto-update'),
+                value: app.uiPrefs.autoUpdateCheck,
+                onChanged: (value) => app.setUiPrefs(
+                  app.uiPrefs.copyWith(autoUpdateCheck: value),
+                ),
+              ),
+            ),
+          ),
+        ],
+        // Everything above back as it comes; the network restarts once, and
+        // only if a server changes.
         if (!app.advancedIsDefault) ...[
           const SizedBox(height: 12),
           Align(
@@ -112,7 +137,9 @@ class AdvancedSettingsPage extends StatelessWidget {
             child: TextButton(
               key: const ValueKey('advanced-reset'),
               onPressed: () async {
-                if (!await _confirmIfBusy(context)) return;
+                if (!app.serversAreDefault && !await _confirmIfBusy(context)) {
+                  return;
+                }
                 await app.resetAdvanced();
               },
               child: Text(l.advancedRestoreDefaults),

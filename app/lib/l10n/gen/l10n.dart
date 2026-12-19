@@ -2412,6 +2412,96 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'New message'**
   String get notifyNewMessage;
+
+  /// No description provided for @updateBanner.
+  ///
+  /// In en, this message translates to:
+  /// **'FerryBeam {version} is available.'**
+  String updateBanner(String version);
+
+  /// No description provided for @updateInstall.
+  ///
+  /// In en, this message translates to:
+  /// **'Update'**
+  String get updateInstall;
+
+  /// No description provided for @updateLater.
+  ///
+  /// In en, this message translates to:
+  /// **'Later'**
+  String get updateLater;
+
+  /// No description provided for @updateDownloading.
+  ///
+  /// In en, this message translates to:
+  /// **'Downloading update… {percent}%'**
+  String updateDownloading(int percent);
+
+  /// No description provided for @updateInstalling.
+  ///
+  /// In en, this message translates to:
+  /// **'Installing. FerryBeam will reopen by itself.'**
+  String get updateInstalling;
+
+  /// No description provided for @updateFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'The update didn’t finish. Please try again later.'**
+  String get updateFailed;
+
+  /// No description provided for @updateCheck.
+  ///
+  /// In en, this message translates to:
+  /// **'Check for updates'**
+  String get updateCheck;
+
+  /// No description provided for @updateChecking.
+  ///
+  /// In en, this message translates to:
+  /// **'Checking…'**
+  String get updateChecking;
+
+  /// No description provided for @updateUpToDate.
+  ///
+  /// In en, this message translates to:
+  /// **'FerryBeam is up to date.'**
+  String get updateUpToDate;
+
+  /// No description provided for @updateCheckFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t check for updates. Check your connection and try again.'**
+  String get updateCheckFailed;
+
+  /// No description provided for @updateAvailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Version {version} is available'**
+  String updateAvailable(String version);
+
+  /// No description provided for @advancedUpdates.
+  ///
+  /// In en, this message translates to:
+  /// **'Updates'**
+  String get advancedUpdates;
+
+  /// No description provided for @autoUpdateCheck.
+  ///
+  /// In en, this message translates to:
+  /// **'Check for updates automatically'**
+  String get autoUpdateCheck;
+
+  /// No description provided for @autoUpdateCheckOn.
+  ///
+  /// In en, this message translates to:
+  /// **'FerryBeam tells you when a new version is available.'**
+  String get autoUpdateCheckOn;
+
+  /// No description provided for @autoUpdateCheckOff.
+  ///
+  /// In en, this message translates to:
+  /// **'You can still check under Settings > About.'**
+  String get autoUpdateCheckOff;
 }
 
 class _L10nDelegate extends LocalizationsDelegate<L10n> {

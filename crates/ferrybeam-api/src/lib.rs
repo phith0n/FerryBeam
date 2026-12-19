@@ -1,5 +1,6 @@
 //! FerryBeam server HTTP API: wire types, error codes, limits, request signing
-//! and verification, plus an optional typed async client.
+//! and verification, plus an optional typed async client; and the signed app
+//! update manifest ([`update`]).
 //!
 //! This crate is the contract between `ferrybeam-core` (the caller) and
 //! `ferrybeam-server` (the callee). It deliberately does **not** depend on
@@ -19,6 +20,9 @@
 //!   server, these are the spec defaults).
 //! * `client` (feature `client`) – `client::Client`, a typed async client
 //!   built on reqwest + rustls (ring).
+//! * [`update`] – the signed update manifest of the apps: verification,
+//!   release selection, version comparison; with feature `client` (not in a
+//!   browser) also fetching it and downloading a package.
 //!
 //! # Signing in one paragraph
 //!
@@ -61,6 +65,7 @@
 pub mod auth;
 pub mod error;
 pub mod types;
+pub mod update;
 
 #[cfg(feature = "client")]
 pub mod client;

@@ -115,6 +115,8 @@ state.
 | `theme` | `system`, `light` or `dark` | `system` |
 | `language` | `system`, `zh` or `en` | `system` |
 | `photosAsOriginals` | phones: "Send photos as originals" in the "+" menu | `false` |
+| `autoUpdateCheck` | "Check for updates automatically" in Advanced settings ([Updates](#updates)) | `true` |
+| `dismissedUpdate` | the version whose update banner the user closed with "Later"; absent until then | none |
 
 A missing file, a malformed one or a field that is missing or of the wrong kind means that field's default, so a
 file from an older version loads as it is. `main` reads the file before `runApp` (`AppController.loadPrefs`), so
@@ -473,6 +475,38 @@ that root and not a `.fbpart`.
 - Android's FileProvider (`${applicationId}.files`, not exported) exposes only `files/received/` and `files/sent/`
   and grants read access to one file per intent.
 
+### Updates
+
+The apps for Windows, macOS and Android look for a newer version themselves (`state/update_controller.dart`,
+owned by `AppController` as `updates`): 15 seconds after the node has started, then every 24 hours while the app
+runs. A check that fails says nothing and changes nothing, so no network and local-network-only use are
+unaffected. "Check for updates automatically" in Advanced settings (`autoUpdateCheck`, on by default, never asked
+at first launch) turns the automatic checks off; "Check for updates" under Settings > About always works.
+
+The check itself is in Rust (`ferrybeam_api::update`, reached through the bridge's free functions `check_update`,
+`download_update` and `update_download_progress` in `app/rust/src/api/update.rs`; Dart sees them as
+`UpdateService` in `platform/update_service.dart`). It fetches `https://dl.ferrybeam.com/latest.json`, verifies
+its signature with the public key compiled into the bridge and returns this platform's release when its version
+is higher than the app's own ([releasing.md](releasing.md#update-manifest),
+[security.md](../architecture/security.md#app-updates)).
+
+How a copy is updated depends on how it was installed (`PlatformServices.updateMode`):
+
+| Mode | Where | "Update" does |
+|---|---|---|
+| `install` | Windows, installed with the installer (an `unins000.exe` next to `ferrybeam.exe`) | downloads the new installer to `<temp>/FerryBeam-update/` with its size and SHA-256 checked, then starts it with `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /RELAUNCH=1`; the installer stops the app, replaces it and opens it again. The folder is emptied at the next start |
+| `download` | macOS; Android installed from the APK; Windows from the portable zip | the button says "Download" and opens the package's address in the browser (`PlatformServices.openUrl`, `https` only): the disk image, the APK, or the portable zip |
+| `none` | iOS (the App Store updates it); Android installed by Google Play (installer package `com.android.vending`) | no check and nothing on screen |
+
+A newer version shows as a banner on the main screen (with the other banners, `HomeBanners`) and as the dot on
+Settings. "Later" stores the version (`dismissedUpdate`); the banner and the dot return only for a later version,
+while Settings > About keeps showing the update and its button. During an update the banner and the About row
+show the download's progress, then "Installing"; a failure offers to try again. If the installer has not closed
+the app two minutes after it was started, the update counts as failed.
+
+Builds with test hooks do not look for updates unless they are given `--update-url` and `--update-key-file`,
+and then only at that address with that key.
+
 ## UI principles
 
 FerryBeam is for people who know nothing about networks. Every rule below follows from that.
@@ -502,10 +536,11 @@ FerryBeam is for people who know nothing about networks. Every rule below follow
   directory (the fake backend) it only leaves. The web version keeps it at the bottom of its settings page: a browser
   is often borrowed or shared, so there it is an everyday action.
 - **Advanced settings** (one row in Settings, marked "Custom" when the connection server or the mailbox server is not
-  the default) hold how devices connect and which servers they use, where a wrong choice can stop delivery: connection
+  the default, or "Check for updates automatically" is off) hold how devices connect and which servers they use, where a wrong choice can stop delivery: connection
   server (FerryBeam official relay, iroh public relay, custom relay with validation and "Test connection", or none /
   local network only; no "automatic"), then the mailbox and push server address (a separate server, said so on the
-  page), one "Restore defaults" that resets both, Connection diagnostics, and last, set apart, **Reset this device**
+  page), the switch "Check for updates automatically" where the app has updates ([Updates](#updates)), one
+  "Restore defaults" that resets all three, Connection diagnostics, and last, set apart, **Reset this device**
   (rarely wanted and final, so not on the main settings page). Changing the connection server or restoring the
   defaults restarts the network endpoint (confirmed first if transfers run). `connection_choice.dart` maps the server
   and the slow-connection rule to the core's settings and back, covering every combination the core can store.
@@ -611,6 +646,7 @@ Parameters are passed on the command line (Windows, macOS), as the intent extra 
 | `--data-dir=PATH` (or `FERRYBEAM_DATA_DIR`) | separate data directory; also lifts the single-instance rule |
 | `--device-name=NAME` | device name on first start |
 | `--log=DIRECTIVES` | extra tracing filter directives |
+| `--update-url=URL`, `--update-key-file=PATH` | look for updates in this manifest (`https`, or `http` on a loopback address) and verify it with this PEM public key; without both, a test build never looks for updates |
 | `--shot=PNG`, `--shot-delay-ms=N`, `--quit-after-shot`, `--shot-dir=DIR` | the app renders itself to PNG (not a screen capture); `--shot-dir` at milestones |
 | `--window=WxH` | Windows only: logical window size |
 

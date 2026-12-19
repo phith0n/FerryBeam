@@ -7,6 +7,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- Windows, Mac and Android: FerryBeam tells you when a new version is out. On Windows, one click on "Update"
+  installs it and reopens FerryBeam; on a Mac, on Android and with the Windows version that needs no installing,
+  "Download" gets the new version for you to install. To stop the reminders, turn off "Check for updates
+  automatically" under Advanced settings.
+
 ## 1.1.0 - 2026-12-04
 
 - iPhone and Android: photos you send with "+" > "Photos", or share to FerryBeam from your photo app, now arrive

@@ -658,6 +658,80 @@ class RealPlatformServices implements PlatformServices {
     if (!Platform.isAndroid) return;
     await _android.invokeMethod<void>('setMulticastLock', held);
   }
+
+  // ---------------------------------------------------------------- updates
+
+  /// Google Play's installer: the store updates the app itself.
+  static const _playStore = 'com.android.vending';
+
+  @override
+  Future<UpdateMode> updateMode() async {
+    if (Platform.isWindows) {
+      // The installer leaves its uninstaller next to the program; the
+      // portable zip has none.
+      final dir = File(Platform.resolvedExecutable).parent.path;
+      return File('$dir\\unins000.exe').existsSync()
+          ? UpdateMode.install
+          : UpdateMode.download;
+    }
+    if (Platform.isMacOS) return UpdateMode.download;
+    if (Platform.isAndroid) {
+      try {
+        // MainActivity.kt: getInstallSourceInfo (API 30+) or
+        // getInstallerPackageName.
+        final installer = await _android.invokeMethod<String>(
+          'installerPackage',
+        );
+        return installer == _playStore ? UpdateMode.none : UpdateMode.download;
+      } on PlatformException catch (e) {
+        AppLog.warn('installer not known: ${e.code}');
+        return UpdateMode.none;
+      } on MissingPluginException {
+        return UpdateMode.none;
+      }
+    }
+    return UpdateMode.none;
+  }
+
+  /// Windows: `rundll32 url.dll,FileProtocolHandler` hands the address to
+  /// the default browser without a shell parsing it. macOS: `open`.
+  /// Android: `ACTION_VIEW` (`MainActivity.kt`).
+  @override
+  Future<void> openUrl(String url) async {
+    if (!isHttpsUrl(url)) throw ArgumentError.value(url, 'url', 'not https');
+    // Parsed and written out again: characters a URL cannot hold are
+    // percent-encoded, so the argument is one plain address.
+    url = Uri.parse(url).toString();
+    if (Platform.isWindows) {
+      final root = Platform.environment['SystemRoot'] ?? r'C:\Windows';
+      await Process.start('$root\\System32\\rundll32.exe', [
+        'url.dll,FileProtocolHandler',
+        url,
+      ], mode: ProcessStartMode.detached);
+    } else if (Platform.isMacOS) {
+      await Process.start('/usr/bin/open', [
+        url,
+      ], mode: ProcessStartMode.detached);
+    } else if (Platform.isAndroid) {
+      await _android.invokeMethod<void>('openUrl', {'url': url});
+    }
+  }
+
+  /// The installer (`windows/installer/ferrybeam.iss`) stops this process
+  /// before it replaces the files and, because of `/RELAUNCH=1`, opens the
+  /// new version when it is done.
+  @override
+  Future<void> installUpdate(String installerPath) async {
+    if (!Platform.isWindows) {
+      throw UnsupportedError('installUpdate is for Windows');
+    }
+    await Process.start(installerPath, const [
+      '/VERYSILENT',
+      '/SUPPRESSMSGBOXES',
+      '/NORESTART',
+      '/RELAUNCH=1',
+    ], mode: ProcessStartMode.detached);
+  }
 }
 
 /// iOS test hooks: relative paths in path-valued options are taken relative

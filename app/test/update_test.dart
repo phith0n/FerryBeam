@@ -1,0 +1,659 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:ferrybeam/app.dart';
+import 'package:ferrybeam/backend/backend.dart';
+import 'package:ferrybeam/backend/fake_backend.dart';
+import 'package:ferrybeam/launch_options.dart';
+import 'package:ferrybeam/platform/platform_services.dart';
+import 'package:ferrybeam/platform/update_service.dart';
+import 'package:ferrybeam/state/app_controller.dart';
+import 'package:ferrybeam/ui/widgets/adaptive.dart' show FbSwitch;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+const _v120 = AppUpdate(
+  version: '1.2.0',
+  url: 'https://ferrybeam.com/download/windows/FerryBeam-Setup.exe',
+  sha256: 'ab',
+  size: 1000,
+  portableUrl: 'https://ferrybeam.com/download/windows/FerryBeam-portable.zip',
+);
+
+const _v130 = AppUpdate(
+  version: '1.3.0',
+  url: 'https://ferrybeam.com/download/windows/FerryBeam-Setup.exe',
+  sha256: 'cd',
+  size: 2000,
+);
+
+/// Answers checks with [answer] (or throws [checkError]); a download waits
+/// for [downloadGate] when set, reports [progressSteps] and fails with
+/// [downloadError].
+class FakeUpdateService implements UpdateService {
+  AppUpdate? answer;
+  Object? checkError;
+
+  /// When set, a check waits for it.
+  Completer<void>? checkGate;
+
+  final List<(String, String)> checks = [];
+
+  Completer<void>? downloadGate;
+  List<int> progressSteps = const [];
+  Object? downloadError;
+  final List<(AppUpdate, String)> downloads = [];
+
+  /// Called with each progress report while a download is waiting.
+  void Function(int)? progress;
+
+  @override
+  Future<AppUpdate?> check(String platform, String currentVersion) async {
+    checks.add((platform, currentVersion));
+    final gate = checkGate;
+    if (gate != null) await gate.future;
+    final error = checkError;
+    if (error != null) throw error;
+    return answer;
+  }
+
+  @override
+  Future<void> download(
+    AppUpdate update,
+    String dest,
+    void Function(int received) onProgress,
+  ) async {
+    downloads.add((update, dest));
+    progress = onProgress;
+    for (final step in progressSteps) {
+      onProgress(step);
+    }
+    final gate = downloadGate;
+    if (gate != null) await gate.future;
+    final error = downloadError;
+    if (error != null) throw error;
+    onProgress(update.size);
+  }
+}
+
+class _H {
+  _H(this.backend, this.controller, this.platform, this.service);
+
+  final FakeBackend backend;
+  final AppController controller;
+  final NoopPlatformServices platform;
+  final FakeUpdateService service;
+
+  UpdateController get updates => controller.updates!;
+
+  Future<void> close(WidgetTester tester) async {
+    await tester.pumpWidget(const SizedBox());
+    controller.dispose();
+    await backend.shutdown();
+  }
+}
+
+late Directory _downloads;
+
+Future<_H> _pump(
+  WidgetTester tester, {
+  required UpdateMode mode,
+  FakeUpdateService? service,
+  bool desktop = true,
+  bool android = false,
+  bool ios = false,
+  bool mac = false,
+  Size size = const Size(1200, 1600),
+  UiPrefs uiPrefs = const UiPrefs(),
+  int tab = 0,
+  int others = 3,
+}) async {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  final fake = service ?? FakeUpdateService();
+  final backend = FakeBackend(autoSimulate: false, otherDevices: others);
+  final platform = NoopPlatformServices(
+    isDesktop: desktop,
+    isAndroid: android,
+    isIOS: ios,
+    isMacOS: mac,
+  )..updateModeAnswer = mode;
+  final updates = UpdateController(
+    service: fake,
+    platform: platform,
+    currentVersion: '1.1.0',
+    downloadRoot: _downloads.path,
+  );
+  final controller = AppController(backend, updates: updates)
+    ..setUiPrefs(uiPrefs);
+  await tester.pumpWidget(
+    FerryBeamApp(
+      controller: controller,
+      platform: platform,
+      options: LaunchOptions(locale: const Locale('en'), tab: tab),
+    ),
+  );
+  unawaited(
+    controller.init(
+      const NodeConfig(
+        dataDir: '',
+        deviceName: 'Test PC',
+        platform: DevicePlatform.windows,
+      ),
+    ),
+  );
+  for (var i = 0; i < 8 && !controller.ready; i++) {
+    await tester.pump();
+  }
+  expect(controller.ready, isTrue);
+  await tester.pump();
+  await tester.pump();
+  return _H(backend, controller, platform, fake);
+}
+
+/// Past the first automatic check (15 seconds after start).
+Future<void> _firstCheck(WidgetTester tester) async {
+  await tester.pump(const Duration(seconds: 16));
+  await tester.pump();
+  await tester.pump();
+}
+
+Finder _key(String key) => find.byKey(ValueKey(key));
+
+Future<void> _openSettings(WidgetTester tester) async {
+  await tester.tap(find.byIcon(Icons.tune_outlined).first);
+  await tester.pump();
+  await tester.pump();
+}
+
+Future<void> _toAbout(WidgetTester tester, String key) async {
+  await tester.ensureVisible(_key(key));
+  await tester.pump();
+}
+
+void main() {
+  setUp(() {
+    _downloads = Directory.systemTemp.createTempSync('fb-update-test-');
+  });
+  tearDown(() {
+    if (_downloads.existsSync()) _downloads.deleteSync(recursive: true);
+  });
+
+  testWidgets('no newer version: nothing on the main screen, About can check', (
+    tester,
+  ) async {
+    final h = await _pump(tester, mode: UpdateMode.install);
+    expect(h.service.checks, isEmpty, reason: 'not before 15 seconds');
+    await _firstCheck(tester);
+    expect(h.service.checks, [('windows', '1.1.0')]);
+    expect(_key('update-banner'), findsNothing);
+    expect(_key('nav-badge-2'), findsNothing);
+
+    await _openSettings(tester);
+    await _toAbout(tester, 'update-check-row');
+    expect(find.text('Check for updates'), findsOneWidget);
+    // An automatic check says nothing about its outcome.
+    expect(find.text('FerryBeam is up to date.'), findsNothing);
+    await h.close(tester);
+  });
+
+  testWidgets('a newer version: banner and badge (wide window)', (
+    tester,
+  ) async {
+    final h = await _pump(
+      tester,
+      mode: UpdateMode.install,
+      service: FakeUpdateService()..answer = _v120,
+    );
+    await _firstCheck(tester);
+    expect(_key('update-banner'), findsOneWidget);
+    expect(find.text('FerryBeam 1.2.0 is available.'), findsOneWidget);
+    expect(
+      find.descendant(of: _key('update-banner'), matching: find.text('Update')),
+      findsOneWidget,
+    );
+    expect(_key('nav-badge-2'), findsOneWidget);
+    await h.close(tester);
+  });
+
+  testWidgets('a newer version: banner and badge (phone)', (tester) async {
+    final h = await _pump(
+      tester,
+      mode: UpdateMode.download,
+      desktop: false,
+      android: true,
+      size: const Size(390, 844),
+      service: FakeUpdateService()..answer = _v120,
+    );
+    await _firstCheck(tester);
+    expect(h.service.checks.single.$1, 'android');
+    expect(_key('update-banner'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: _key('update-banner'),
+        matching: find.text('Download'),
+      ),
+      findsOneWidget,
+    );
+    expect(_key('nav-badge-2'), findsWidgets);
+    await h.close(tester);
+  });
+
+  testWidgets('one conversation (one other device): the banner is there too', (
+    tester,
+  ) async {
+    final h = await _pump(
+      tester,
+      mode: UpdateMode.install,
+      others: 1,
+      service: FakeUpdateService()..answer = _v120,
+    );
+    await _firstCheck(tester);
+    expect(_key('update-banner'), findsOneWidget);
+    await h.close(tester);
+  });
+
+  testWidgets('"Later" remembers the version: banner and badge go, About '
+      'keeps it, a later version shows again', (tester) async {
+    final h = await _pump(
+      tester,
+      mode: UpdateMode.install,
+      service: FakeUpdateService()..answer = _v120,
+    );
+    await _firstCheck(tester);
+    await tester.tap(_key('update-banner-later'));
+    await tester.pump();
+    expect(_key('update-banner'), findsNothing);
+    expect(_key('nav-badge-2'), findsNothing);
+    expect(h.controller.uiPrefs.dismissedUpdate, '1.2.0');
+
+    await _openSettings(tester);
+    await _toAbout(tester, 'update-available-row');
+    expect(find.text('Version 1.2.0 is available'), findsOneWidget);
+    expect(_key('update-about-action'), findsOneWidget);
+
+    // The next day's check finds the same version: still closed.
+    await tester.pump(const Duration(hours: 24));
+    await tester.pump();
+    expect(h.service.checks, hasLength(2));
+    expect(h.updates.bannerVisible, isFalse);
+
+    // And then a later one.
+    h.service.answer = _v130;
+    await tester.pump(const Duration(hours: 24));
+    await tester.pump();
+    expect(h.service.checks, hasLength(3));
+    expect(h.updates.bannerVisible, isTrue);
+    expect(_key('nav-badge-2'), findsOneWidget);
+    expect(find.text('Version 1.3.0 is available'), findsOneWidget);
+    await h.close(tester);
+  });
+
+  testWidgets('automatic checks off: none run; "Check for updates" under '
+      'About still works', (tester) async {
+    final service = FakeUpdateService();
+    final h = await _pump(
+      tester,
+      mode: UpdateMode.download,
+      mac: true,
+      service: service,
+      uiPrefs: const UiPrefs(autoUpdateCheck: false),
+    );
+    await _firstCheck(tester);
+    await tester.pump(const Duration(hours: 25));
+    expect(service.checks, isEmpty);
+
+    await _openSettings(tester);
+    await _toAbout(tester, 'update-check-row');
+    service.checkGate = Completer();
+    await tester.tap(_key('update-check-row'));
+    await tester.pump();
+    expect(find.text('Checking…'), findsOneWidget);
+    service.checkGate!.complete();
+    service.checkGate = null;
+    await tester.pump();
+    await tester.pump();
+    expect(service.checks, [('macos', '1.1.0')]);
+    expect(find.text('FerryBeam is up to date.'), findsOneWidget);
+
+    // No network: one line saying so, and it can be tried again.
+    service.checkError = const UpdateFailure('network', 'offline');
+    await tester.tap(_key('update-check-row'));
+    await tester.pump();
+    await tester.pump();
+    expect(
+      find.text(
+        'Couldn’t check for updates. Check your connection and try again.',
+      ),
+      findsOneWidget,
+    );
+
+    // A newer version found by hand: the row offers it.
+    service
+      ..checkError = null
+      ..answer = _v120;
+    await tester.tap(_key('update-check-row'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Version 1.2.0 is available'), findsOneWidget);
+    await tester.tap(_key('update-about-action'));
+    await tester.pump();
+    expect(h.platform.openedUrls, [_v120.url]);
+    await h.close(tester);
+  });
+
+  testWidgets('a failed automatic check shows nothing', (tester) async {
+    final h = await _pump(
+      tester,
+      mode: UpdateMode.install,
+      service: FakeUpdateService()
+        ..checkError = const UpdateFailure('network', 'offline'),
+    );
+    await _firstCheck(tester);
+    expect(h.service.checks, hasLength(1));
+    expect(_key('update-banner'), findsNothing);
+    expect(h.updates.lastCheck, UpdateCheckResult.none);
+    expect(h.updates.phase, UpdatePhase.idle);
+    await h.close(tester);
+  });
+
+  testWidgets('no updates here (iPhone, Google Play): no check, nothing '
+      'anywhere', (tester) async {
+    final h = await _pump(
+      tester,
+      mode: UpdateMode.none,
+      desktop: false,
+      android: true,
+      size: const Size(390, 2400),
+      service: FakeUpdateService()..answer = _v120,
+    );
+    await _firstCheck(tester);
+    await tester.pump(const Duration(hours: 25));
+    expect(h.service.checks, isEmpty);
+    expect(_key('update-banner'), findsNothing);
+    expect(_key('nav-badge-2'), findsNothing);
+    await h.updates.checkNow();
+    expect(h.service.checks, isEmpty);
+
+    await _openSettings(tester);
+    expect(_key('update-check-row'), findsNothing);
+    expect(_key('update-available-row'), findsNothing);
+    await tester.ensureVisible(_key('open-advanced'));
+    await tester.tap(_key('open-advanced'));
+    await tester.pumpAndSettle();
+    expect(_key('auto-update-row'), findsNothing);
+    await h.close(tester);
+  });
+
+  testWidgets('iPhone: the platform is never even asked', (tester) async {
+    final h = await _pump(
+      tester,
+      mode: UpdateMode.download,
+      desktop: false,
+      ios: true,
+      size: const Size(390, 844),
+      service: FakeUpdateService()..answer = _v120,
+    );
+    await _firstCheck(tester);
+    expect(h.service.checks, isEmpty);
+    expect(h.updates.supported, isFalse);
+    await h.close(tester);
+  });
+
+  testWidgets('Windows with the installer: download with progress, then the '
+      'installer runs', (tester) async {
+    final service = FakeUpdateService()
+      ..answer = _v120
+      ..progressSteps = const [500]
+      ..downloadGate = Completer();
+    final h = await _pump(tester, mode: UpdateMode.install, service: service);
+    await _firstCheck(tester);
+    await tester.tap(_key('update-banner-action'));
+    await tester.pump();
+    final expected =
+        '${_downloads.path}${Platform.pathSeparator}FerryBeam-1.2.0-Setup.exe';
+    expect(service.downloads.single.$2, expected);
+    expect(h.updates.installerPath(_v120), expected);
+    expect(find.text('Downloading update… 50%'), findsOneWidget);
+    expect(_key('update-banner-progress'), findsOneWidget);
+    expect(_key('update-banner-action'), findsNothing);
+
+    // A second tap (or About's button) starts no second download.
+    await h.updates.startUpdate();
+    expect(service.downloads, hasLength(1));
+    expect(h.platform.installedUpdates, isEmpty);
+    // No check while it downloads.
+    await tester.pump(const Duration(hours: 24));
+    expect(service.checks, hasLength(1));
+
+    service.downloadGate!.complete();
+    await tester.pump();
+    await tester.pump();
+    expect(h.platform.installedUpdates, [expected]);
+    expect(h.updates.phase, UpdatePhase.installing);
+    expect(
+      find.text('Installing. FerryBeam will reopen by itself.'),
+      findsOneWidget,
+    );
+    await h.close(tester);
+  });
+
+  testWidgets('a failed download says so and can be tried again', (
+    tester,
+  ) async {
+    final service = FakeUpdateService()
+      ..answer = _v120
+      ..downloadError = const UpdateFailure('bad_package', 'hash');
+    final h = await _pump(tester, mode: UpdateMode.install, service: service);
+    await _firstCheck(tester);
+    await tester.tap(_key('update-banner-action'));
+    await tester.pump();
+    await tester.pump();
+    expect(h.updates.phase, UpdatePhase.failed);
+    expect(
+      find.text('The update didn’t finish. Please try again later.'),
+      findsOneWidget,
+    );
+    expect(h.platform.installedUpdates, isEmpty);
+
+    service.downloadError = null;
+    expect(
+      find.descendant(
+        of: _key('update-banner'),
+        matching: find.text('Try again'),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(_key('update-banner-action'));
+    await tester.pump();
+    await tester.pump();
+    expect(service.downloads, hasLength(2));
+    expect(h.platform.installedUpdates, hasLength(1));
+    await h.close(tester);
+  });
+
+  testWidgets('an installer that never closes the app counts as failed', (
+    tester,
+  ) async {
+    final h = await _pump(
+      tester,
+      mode: UpdateMode.install,
+      service: FakeUpdateService()..answer = _v120,
+    );
+    await _firstCheck(tester);
+    await h.updates.startUpdate();
+    await tester.pump();
+    expect(h.updates.phase, UpdatePhase.installing);
+    await tester.pump(const Duration(minutes: 3));
+    expect(h.updates.phase, UpdatePhase.failed);
+
+    // And an installer that cannot be started at all.
+    h.platform.installError = const ProcessException('setup', []);
+    await h.updates.startUpdate();
+    await tester.pump();
+    expect(h.updates.phase, UpdatePhase.failed);
+    await h.close(tester);
+  });
+
+  testWidgets('"Download": the package in the browser; the portable zip for '
+      'a Windows copy without the installer', (tester) async {
+    final h = await _pump(
+      tester,
+      mode: UpdateMode.download,
+      service: FakeUpdateService()..answer = _v120,
+    );
+    await _firstCheck(tester);
+    await tester.tap(_key('update-banner-action'));
+    await tester.pump();
+    expect(h.platform.openedUrls, [_v120.portableUrl]);
+    expect(h.service.downloads, isEmpty);
+    expect(h.platform.installedUpdates, isEmpty);
+    // Nothing to wait for: the banner stays as it was.
+    expect(h.updates.phase, UpdatePhase.idle);
+    await h.close(tester);
+  });
+
+  testWidgets('"Download" on a Mac and on Android: the package itself', (
+    tester,
+  ) async {
+    for (final (mac, android) in [(true, false), (false, true)]) {
+      final h = await _pump(
+        tester,
+        mode: UpdateMode.download,
+        desktop: mac,
+        mac: mac,
+        android: android,
+        service: FakeUpdateService()..answer = _v120,
+      );
+      await _firstCheck(tester);
+      await h.updates.startUpdate();
+      expect(h.platform.openedUrls, [_v120.url]);
+      await h.close(tester);
+    }
+  });
+
+  testWidgets('Advanced settings: the switch, "Custom" and "Restore '
+      'defaults"', (tester) async {
+    final service = FakeUpdateService();
+    final h = await _pump(
+      tester,
+      mode: UpdateMode.install,
+      service: service,
+      tab: 2,
+    );
+    expect(_key('advanced-custom'), findsNothing);
+    await tester.ensureVisible(_key('open-advanced'));
+    await tester.tap(_key('open-advanced'));
+    await tester.pumpAndSettle();
+    expect(find.text('Check for updates automatically'), findsOneWidget);
+    expect(
+      find.text('FerryBeam tells you when a new version is available.'),
+      findsOneWidget,
+    );
+    expect(_key('advanced-reset'), findsNothing);
+
+    await tester.tap(_key('auto-update'));
+    await tester.pump();
+    expect(h.controller.uiPrefs.autoUpdateCheck, isFalse);
+    expect(
+      find.text('You can still check under Settings > About.'),
+      findsOneWidget,
+    );
+    expect(tester.widget<FbSwitch>(_key('auto-update')).value, isFalse);
+    expect(h.controller.advancedIsDefault, isFalse);
+    // Off: the first check never comes.
+    await tester.pump(const Duration(seconds: 20));
+    expect(service.checks, isEmpty);
+
+    // "Restore defaults" turns it back on, without touching the servers.
+    final settingsBefore = h.controller.settings;
+    await tester.ensureVisible(_key('advanced-reset'));
+    await tester.tap(_key('advanced-reset'));
+    await tester.pump();
+    await tester.pump();
+    expect(h.controller.uiPrefs.autoUpdateCheck, isTrue);
+    expect(h.controller.advancedIsDefault, isTrue);
+    expect(identical(h.controller.settings, settingsBefore), isTrue);
+    expect(find.text('Switch'), findsNothing);
+    // On again: checks start 15 seconds later.
+    await _firstCheck(tester);
+    expect(service.checks, hasLength(1));
+
+    // Back on the settings page, "Custom" follows the switch.
+    await tester.tap(_key('auto-update'));
+    await tester.pump();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(_key('advanced-custom'), findsOneWidget);
+    await h.close(tester);
+  });
+
+  test('earlier installers are removed when the check starts', () async {
+    final leftover = File(
+      '${_downloads.path}${Platform.pathSeparator}FerryBeam-1.0.0-Setup.exe',
+    )..writeAsStringSync('old');
+    final updates = UpdateController(
+      service: FakeUpdateService(),
+      platform: NoopPlatformServices(isDesktop: true)
+        ..updateModeAnswer = UpdateMode.install,
+      downloadRoot: _downloads.path,
+    );
+    await updates.start();
+    expect(leftover.existsSync(), isFalse);
+    expect(_downloads.existsSync(), isFalse);
+    updates.dispose();
+  });
+
+  test('a version from the manifest cannot leave the download folder', () {
+    final updates = UpdateController(
+      service: FakeUpdateService(),
+      platform: NoopPlatformServices(isDesktop: true),
+      downloadRoot: _downloads.path,
+    );
+    final path = updates.installerPath(
+      const AppUpdate(version: r'..\..\evil', url: '', sha256: '', size: 0),
+    );
+    expect(
+      path,
+      '${_downloads.path}${Platform.pathSeparator}FerryBeam-.._.._evil-Setup.exe',
+    );
+    updates.dispose();
+  });
+
+  test('builds for users take no other update manifest from the command '
+      'line', () {
+    final options = LaunchOptions.parse(const [
+      '--update-url=https://example.com/manifest.json',
+      '--update-key-file=key.pem',
+    ]);
+    expect(options.updateUrl, isNull);
+    expect(options.updateKeyFile, isNull);
+  });
+
+  test('versions compare as numbers', () {
+    expect(laterVersion('1.2.0', null), isTrue);
+    expect(laterVersion('1.2.0', '1.2.0'), isFalse);
+    expect(laterVersion('1.10.0', '1.9.0'), isTrue);
+    expect(laterVersion('1.2', '1.2.0'), isFalse);
+    expect(laterVersion('1.2.1', '1.2'), isTrue);
+    expect(laterVersion('1.1.9', '1.2.0'), isFalse);
+    expect(laterVersion('1.2.0-beta', '1.2.0'), isTrue);
+  });
+
+  test('openUrl takes https addresses only', () async {
+    final platform = NoopPlatformServices();
+    for (final bad in [
+      'http://ferrybeam.com/x',
+      'file:///C:/Windows/System32/calc.exe',
+      'https://user@ferrybeam.com/',
+      'ferrybeam.com',
+      '',
+    ]) {
+      await expectLater(platform.openUrl(bad), throwsArgumentError);
+    }
+    await platform.openUrl('https://ferrybeam.com/download/');
+    expect(platform.openedUrls, ['https://ferrybeam.com/download/']);
+  });
+}

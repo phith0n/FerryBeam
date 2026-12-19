@@ -11,8 +11,10 @@ import '../platform/app_log.dart';
 import '../platform/ble_bridge.dart';
 import 'outbox.dart';
 import 'ui_prefs.dart';
+import 'update_controller.dart';
 
 export 'ui_prefs.dart';
+export 'update_controller.dart';
 
 /// Something the shell should tell the user about, once.
 @immutable
@@ -83,8 +85,18 @@ class AppController extends ChangeNotifier {
   /// [outboxDir]: where the platform keeps copies of picked files (iOS,
   /// Android);
   /// see [Outbox]. Null where there is none.
-  AppController(this.backend, {String? outboxDir, this.ble})
-    : outbox = outboxDir == null ? null : Outbox(outboxDir);
+  ///
+  /// [updates]: the update check (see [UpdateController]); null where the
+  /// app does not look for updates (demo backend, tests that do not ask
+  /// for it). It is started once the node runs.
+  AppController(this.backend, {String? outboxDir, this.ble, this.updates})
+    : outbox = outboxDir == null ? null : Outbox(outboxDir) {
+    final updates = this.updates;
+    if (updates != null) {
+      updates.bindPrefs(_uiPrefs, setUiPrefs);
+      updates.addListener(_notify);
+    }
+  }
 
   final FerryBeamBackend backend;
   final Outbox? outbox;
@@ -93,6 +105,9 @@ class AppController extends ChangeNotifier {
   /// and Dart"); null where the
   /// app does not use Bluetooth (demo backend, tests).
   final BleBridge? ble;
+
+  /// Looks for a newer FerryBeam (banner, About, Advanced settings).
+  final UpdateController? updates;
 
   static const _pageSize = 60;
 
@@ -328,6 +343,8 @@ class AppController extends ChangeNotifier {
       (_) => unawaited(_checkRelay()),
     );
     if (_bluetoothOn) unawaited(_checkBluetooth(ask: others.isNotEmpty));
+    // Never in the way: a failed check says nothing.
+    unawaited(updates?.start());
   }
 
   // ------------------------------------------------- system permission dialogs
@@ -506,6 +523,8 @@ class AppController extends ChangeNotifier {
     ble?.detach();
     _relayTimer?.cancel();
     _subscription?.cancel();
+    updates?.removeListener(_notify);
+    updates?.dispose();
     // _uiPrefs is not disposed: the app widget may still be listening to it
     // while it is taken down, and it holds nothing.
     _notices.close();
@@ -1140,9 +1159,15 @@ class AppController extends ChangeNotifier {
   }
 
   /// The advanced settings are as they come: FerryBeam's own connection
-  /// server and the default mailbox server. (The slow-connection rule is on
+  /// server, the default mailbox server and, where there are updates,
+  /// "Check for updates automatically" on. (The slow-connection rule is on
   /// the main settings page and does not count.)
-  bool get advancedIsDefault {
+  bool get advancedIsDefault =>
+      serversAreDefault &&
+      (!(updates?.supported ?? false) || uiPrefs.autoUpdateCheck);
+
+  /// The connection server and the mailbox server are the defaults.
+  bool get serversAreDefault {
     final view = connection;
     return view == null ||
         (view.server == ServerMode.official && settings?.serverUrl == null);
@@ -1150,11 +1175,15 @@ class AppController extends ChangeNotifier {
 
   /// "Restore defaults" on the advanced settings page: the connection
   /// server and the mailbox server, in one change (one restart of the
-  /// network endpoint). The slow-connection rule stays.
+  /// network endpoint, only if one of them changes), and the automatic
+  /// update check back on. The slow-connection rule stays.
   Future<void> resetAdvanced() async {
+    if (!uiPrefs.autoUpdateCheck) {
+      setUiPrefs(uiPrefs.copyWith(autoUpdateCheck: true));
+    }
     final current = settings;
     final view = connection;
-    if (current == null || view == null) return;
+    if (current == null || view == null || serversAreDefault) return;
     await updateSettings(
       applyConnection(
         current,

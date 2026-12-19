@@ -86,6 +86,17 @@ workflow.
 Each platform builds in its own job and a final `publish` job publishes whatever built, so a failing platform
 does not hold back the others; the run still ends in failure and names it. Publishing runs one at a time.
 
+The web version is deployed by its own job, `web-deploy`, before the publish job, which then only records its
+version. Deploying runs Cloudflare's `wrangler`, which installs packages from npm; in a job of its own that code
+never runs on the machine that holds the key signing `latest.json` ([Update manifest](#update-manifest)) or the
+download site's credentials. The publish job runs none but the workflow's own scripts.
+
+Packages travel from the build jobs to the publish job as workflow artifacts, and any job of a run can replace an
+artifact under the same name. The Android, Mac, Windows and web jobs therefore report the ID of the artifact they
+uploaded, and the publish and `web-deploy` jobs download by that ID: a replacement has another ID, so each
+platform's package is the one its own build job made, whatever code ran in the other jobs. The CLI's archives
+are still fetched by name. `web-deploy` also runs with a repository token that opens nothing.
+
 | Platform | Built on | Published as |
 |---|---|---|
 | Android | Ubuntu | `FerryBeam-X.Y.Z.apk` on the download site. The App Bundle `FerryBeam-X.Y.Z.aab` is the workflow artifact `android-play`, uploaded to Play Console by hand ([Google Play](#google-play)) |
@@ -150,7 +161,7 @@ Packages are served from the Cloudflare R2 bucket `ferrybeam-downloads` on the c
 | `windows/FerryBeam-Setup.exe`, `windows/FerryBeam-portable.zip` | The newest Windows installer and portable zip, downloaded as `FerryBeam-X.Y.Z-Setup.exe` and `FerryBeam-X.Y.Z-portable.zip`. The website's two Windows buttons link here |
 | `macos/FerryBeam.dmg` | The newest Mac disk image, downloaded as `FerryBeam-X.Y.Z.dmg` |
 | `cli/ferrybeam-<platform>.tar.gz` (`.zip` for `windows-x64`) | The newest CLI for `linux-x64`, `linux-arm64`, `macos-universal` and `windows-x64`, downloaded under its versioned name |
-| `latest.json` | The published version per platform with its record: `{"android": {"version", "commit", "published", "run", "url", "sha256", "size"}, "ios": {…, "build"}, "macos": {…same keys as android}, "windows": {…same keys for the installer, "portable": {"url", "sha256", "size"}}, "cli": {…, "files": {"<platform>": {"url", "sha256", "size"}}}, "web": {…, "url"}}` |
+| `latest.json` | The published version per platform with its record, signed ([Update manifest](#update-manifest)): `{"signed": "<text>", "signature": "<base64>"}`, where the text is `{"android": {"version", "commit", "published", "run", "url", "sha256", "size"}, "ios": {…, "build"}, "macos": {…same keys as android}, "windows": {…same keys for the installer, "portable": {"url", "sha256", "size"}}, "cli": {…, "files": {"<platform>": {"url", "sha256", "size"}}}, "web": {…, "url"}}` |
 
 Everything is cached for five minutes so that a republish reaches every visitor quickly; the files are few and
 R2 does not charge for downloads. The bucket holds only release packages; no user content ever goes there.
@@ -162,6 +173,56 @@ One-time setup, in the Cloudflare dashboard of the account that hosts `ferrybeam
 3. R2 > Manage API tokens > Create Account API token with **Object Read & Write**, limited to that bucket. Note
    the Access Key ID and Secret Access Key (shown once) and the account ID. The token value itself is not needed.
 
+### Update manifest
+
+`https://dl.ferrybeam.com/latest.json` is both the record of what is published and what the Windows, Mac and
+Android apps read when they look for a newer version ([app.md](app.md#updates)). It is one JSON object,
+`{"signed": "<text>", "signature": "<base64>"}`: `signed` is the versions per platform as JSON text (the table
+above), and `signature` is an Ed25519 signature over the bytes of that text. An app uses it only when the
+signature verifies with the public key it was built with, `crates/ferrybeam-api/update-signing.pub.pem`; it then
+reads its platform's `version`, `url`, `sha256` and `size`.
+
+The release workflow treats the file the same way. To publish, it downloads `latest.json`, verifies the signature
+with that public key, replaces the entries of the platforms of this run, signs the result and uploads it after
+the packages. A new entry holds only what the run itself knows: the version it was started with, the address
+it uploads the package to, and the hash and size of the package it built. Before signing, every package address
+must be under `releases/<that entry's version>/`. A `latest.json` that is missing, unsigned or changed stops the
+publish job before it writes anything, so whoever can write to the download site can neither announce a version
+to the apps nor get one signed at the next release: both take the signing key.
+
+Before anything else the publish job checks that the secret `UPDATE_SIGNING_KEY` is the private half of the
+public key at the workflow's commit, and it verifies each signature it makes.
+
+**The signing key** is one Ed25519 key for all versions:
+
+```sh
+openssl genpkey -algorithm ed25519 -out update-signing.pem                       # private: secret + offline backup
+openssl pkey -in update-signing.pem -pubout -out crates/ferrybeam-api/update-signing.pub.pem
+gh secret set UPDATE_SIGNING_KEY < update-signing.pem
+```
+
+Keep an offline backup of the private key. Apps trust only the public key they were built with: if the key is
+lost, installed apps stop seeing updates until their users install a newer version by hand. Replacing the key
+has no procedure yet: a new public key reaches installed apps only through a version that the old key still
+announces, and the workflow's key check accepts one key.
+
+**Signing by hand.** The workflow never signs a file it cannot verify, so the first signed `latest.json`, and a
+replacement for one that was deleted or changed on the site, is made by a person who has the private key and has
+read the text being signed:
+
+```sh
+# versions.json: the text to sign, e.g. the unsigned file of a site that has never had a signed one,
+# or `jq -j .signed` of the last good latest.json
+openssl pkeyutl -sign -inkey update-signing.pem -rawin -in versions.json -out versions.sig     # OpenSSL 3
+jq -n --rawfile signed versions.json --arg signature "$(base64 -w0 versions.sig)" \
+  '{signed: $signed, signature: $signature}' > latest.json
+```
+
+Upload it as `latest.json` to the bucket (Cloudflare dashboard, R2, `ferrybeam-downloads`, or
+`wrangler r2 object put ferrybeam-downloads/latest.json --file latest.json --content-type application/json --remote`).
+A workflow from before the signed form must not publish afterwards: it would write the entries next to
+`signed` and the apps would keep reading the old text.
+
 ### Secrets
 
 The workflow reads these repository secrets (Settings > Secrets and variables > Actions):
@@ -171,6 +232,7 @@ The workflow reads these repository secrets (Settings > Secrets and variables > 
 | `ANDROID_KEYSTORE_BASE64` | The release keystore (`.jks`), base64 |
 | `ANDROID_STORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` | The values from `key.properties` |
 | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | The Cloudflare account ID and the R2 API token |
+| `UPDATE_SIGNING_KEY` | The Ed25519 private key that signs the update manifest, as PEM text ([Update manifest](#update-manifest)) |
 | `CLOUDFLARE_API_TOKEN` | A Cloudflare account API token with **Workers Scripts: Edit**, for deploying the web version |
 | `APP_STORE_CONNECT_ISSUER_ID`, `APP_STORE_CONNECT_KEY_ID`, `APP_STORE_CONNECT_PRIVATE_KEY` | An App Store Connect API key with the **App Manager** role (App Store Connect > Users and Access > Integrations > App Store Connect API > Team Keys): the issuer ID, the key ID and the whole downloaded `AuthKey_<key ID>.p8` file as text. Used for iPhone signing files and the upload, and to notarize the Mac app and ask for the result |
 | `APPLE_DISTRIBUTION_CERT_KEY` | An RSA private key for the iPhone distribution certificate, as text: `ssh-keygen -t rsa -b 2048 -m PEM -N '' -f ferrybeam-distribution.key`. The first run creates an Apple Distribution certificate for it; later runs find that certificate again. A new key means a new certificate (a team may have only a few) |
@@ -387,6 +449,9 @@ The installer asks nothing and needs no administrator rights:
 - A newer installer finds the installed app by the `AppId` GUID in the script (never change it), stops the running
   app from that folder (matched by path, since the CLI is also called `ferrybeam.exe`), replaces the files and
   keeps the folder, so "Start with Windows" keeps working.
+- The app updates itself with the same installer: it downloads it, checks it against the update manifest and
+  starts it with `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /RELAUNCH=1`. A silent install shows nothing and
+  opens the app at the end only when `/RELAUNCH=1` is given.
 - Uninstalling (Settings > Apps) stops the app, removes the folder and the "Start with Windows" entry, then asks
   whether to delete the data directory too (`%LOCALAPPDATA%\FerryBeam`: identity, pairings, messages, received
   files). The default answer is No, which keeps it, so a reinstall is still the same device with its pairings. A

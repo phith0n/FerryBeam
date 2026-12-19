@@ -1,0 +1,877 @@
+//! Signed update manifest: what the apps for Windows, macOS and Android
+//! (direct APK) read to learn that a newer version exists, and (feature
+//! `client`, not in a browser) fetching it and downloading a package.
+//!
+//! # Format
+//!
+//! The download site serves one JSON object, the *envelope*:
+//!
+//! ```json
+//! {"signed": "<text of the manifest>", "signature": "<base64>"}
+//! ```
+//!
+//! `signature` is standard base64 of the 64 byte Ed25519 signature over the
+//! UTF-8 bytes of `signed` (plain Ed25519, no prefix, as made by
+//! `openssl pkeyutl -sign -rawin`). Only after the signature checks out is
+//! `signed` parsed: a JSON object keyed by platform (`windows`, `macos`,
+//! `android`, ...), each entry carrying `version`, and for platforms with a
+//! package `url`, `sha256` and `size` (Windows also `portable`, an object with
+//! the same three keys). Unknown keys are ignored.
+//!
+//! The official public key is `update-signing.pub.pem` at the root of this
+//! crate; [`Source::official`] reads it at compile time.
+//!
+//! # What counts as a release
+//!
+//! [`Manifest::release`] returns an entry only when all of it is usable:
+//!
+//! * `version` is `X.Y.Z`: three decimal numbers without sign or leading
+//!   zeros ([`parse_version`]);
+//! * `url` has the same origin (scheme, host, port) as the manifest URL and
+//!   carries no user name or password;
+//! * `sha256` is 64 hex digits (returned in lowercase);
+//! * `size` is between 1 byte and [`MAX_PACKAGE_SIZE`].
+//!
+//! An unusable main package means no release. An unusable `portable` entry
+//! only drops the portable package ([`Release::portable`] is `None`): the
+//! installer is the package the app uses, the portable archive is offered
+//! only as a link, and one bad optional entry must not hide a good update.
+
+use std::net::{Ipv4Addr, Ipv6Addr};
+
+use base64::Engine as _;
+use ed25519_dalek::{Signature, VerifyingKey};
+use serde_json::{Map, Value};
+use url::{Host, Url};
+
+/// Where the official apps read the manifest.
+pub const OFFICIAL_MANIFEST_URL: &str = "https://dl.ferrybeam.com/latest.json";
+
+/// The official manifest signing key (SPKI PEM).
+const OFFICIAL_PUBLIC_KEY_PEM: &str = include_str!("../update-signing.pub.pem");
+
+/// Largest accepted package (1 GiB).
+pub const MAX_PACKAGE_SIZE: u64 = 1 << 30;
+
+/// Largest accepted manifest envelope (256 KiB).
+pub const MAX_MANIFEST_BYTES: usize = 256 * 1024;
+
+/// DER prefix of an Ed25519 `SubjectPublicKeyInfo` (RFC 8410); the 32 key
+/// bytes follow.
+const ED25519_SPKI_PREFIX: [u8; 12] = [
+    0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
+];
+
+/// Errors of this module. [`UpdateError::code`] is a stable short string for
+/// logs; the messages are English and for logs only.
+#[derive(Debug, thiserror::Error)]
+pub enum UpdateError {
+    /// The manifest URL or public key given to [`Source::new`] is not usable.
+    #[error("invalid update source: {0}")]
+    BadSource(String),
+    /// No usable HTTP response: DNS, connect, TLS, timeout, a status other
+    /// than 200 (redirects included).
+    #[error("network error: {0}")]
+    Network(String),
+    /// The envelope or the signed manifest is malformed or too large.
+    #[error("malformed update manifest: {0}")]
+    BadManifest(String),
+    /// The signature is not valid base64, not 64 bytes, or does not verify.
+    #[error("update manifest signature is invalid")]
+    BadSignature,
+    /// A package to download is not acceptable (origin, hash, size), or what
+    /// arrived does not match it.
+    #[error("update package rejected: {0}")]
+    BadPackage(String),
+    /// Reading or writing the local file failed.
+    #[error("i/o error: {0}")]
+    Io(#[from] std::io::Error),
+}
+
+impl UpdateError {
+    /// Stable short code: `bad_source`, `network`, `bad_manifest`,
+    /// `bad_signature`, `bad_package` or `io`.
+    pub fn code(&self) -> &'static str {
+        match self {
+            UpdateError::BadSource(_) => "bad_source",
+            UpdateError::Network(_) => "network",
+            UpdateError::BadManifest(_) => "bad_manifest",
+            UpdateError::BadSignature => "bad_signature",
+            UpdateError::BadPackage(_) => "bad_package",
+            UpdateError::Io(_) => "io",
+        }
+    }
+}
+
+// ------------------------------------------------------------------ source
+
+/// Where the manifest comes from and which key signs it.
+#[derive(Debug, Clone)]
+pub struct Source {
+    manifest_url: Url,
+    key: VerifyingKey,
+}
+
+impl Source {
+    /// The official source: [`OFFICIAL_MANIFEST_URL`], signed with the key in
+    /// `update-signing.pub.pem`.
+    pub fn official() -> Source {
+        Source::new(OFFICIAL_MANIFEST_URL, OFFICIAL_PUBLIC_KEY_PEM)
+            .expect("the official update source is valid")
+    }
+
+    /// A source with its own manifest URL and Ed25519 public key (SPKI PEM,
+    /// `-----BEGIN PUBLIC KEY-----`).
+    ///
+    /// The URL must be `https`, or `http` with the host `127.0.0.1`,
+    /// `localhost` or `[::1]` (tests), and must not contain a user name or
+    /// password.
+    pub fn new(manifest_url: &str, public_key_pem: &str) -> Result<Source, UpdateError> {
+        let url = Url::parse(manifest_url.trim())
+            .map_err(|e| UpdateError::BadSource(format!("manifest url: {e}")))?;
+        let host = url
+            .host()
+            .ok_or_else(|| UpdateError::BadSource("manifest url has no host".into()))?;
+        match url.scheme() {
+            "https" => {}
+            "http" if is_loopback(&host) => {}
+            _ => {
+                return Err(UpdateError::BadSource(
+                    "manifest url must be https (http only on a loopback host)".into(),
+                ))
+            }
+        }
+        if !url.username().is_empty() || url.password().is_some() {
+            return Err(UpdateError::BadSource(
+                "manifest url must not contain credentials".into(),
+            ));
+        }
+        let key = parse_public_key_pem(public_key_pem)?;
+        Ok(Source {
+            manifest_url: url,
+            key,
+        })
+    }
+
+    /// The manifest URL.
+    pub fn manifest_url(&self) -> &str {
+        self.manifest_url.as_str()
+    }
+
+    /// The key the manifest must be signed with.
+    pub fn public_key(&self) -> &VerifyingKey {
+        &self.key
+    }
+
+    /// Whether `url` is an acceptable package URL for this source: same
+    /// origin as the manifest, no credentials.
+    fn package_url(&self, url: &str) -> Option<Url> {
+        let url = Url::parse(url).ok()?;
+        let same_origin = url.scheme() == self.manifest_url.scheme()
+            && url.host() == self.manifest_url.host()
+            && url.port_or_known_default() == self.manifest_url.port_or_known_default();
+        let no_credentials = url.username().is_empty() && url.password().is_none();
+        (same_origin && no_credentials).then_some(url)
+    }
+}
+
+fn is_loopback(host: &Host<&str>) -> bool {
+    match host {
+        Host::Domain(name) => name.eq_ignore_ascii_case("localhost"),
+        Host::Ipv4(ip) => *ip == Ipv4Addr::LOCALHOST,
+        Host::Ipv6(ip) => *ip == Ipv6Addr::LOCALHOST,
+    }
+}
+
+/// Parses an Ed25519 public key in SPKI PEM form, strictly: one
+/// `PUBLIC KEY` block whose DER is exactly the RFC 8410 prefix and 32 bytes.
+fn parse_public_key_pem(pem: &str) -> Result<VerifyingKey, UpdateError> {
+    const BEGIN: &str = "-----BEGIN PUBLIC KEY-----";
+    const END: &str = "-----END PUBLIC KEY-----";
+    let bad = |what: &str| UpdateError::BadSource(format!("public key: {what}"));
+    let body = pem
+        .trim()
+        .strip_prefix(BEGIN)
+        .and_then(|rest| rest.strip_suffix(END))
+        .ok_or_else(|| bad("not a PUBLIC KEY PEM block"))?;
+    let b64: String = body.split_ascii_whitespace().collect();
+    let der = base64::engine::general_purpose::STANDARD
+        .decode(b64)
+        .map_err(|_| bad("invalid base64"))?;
+    if der.len() != ED25519_SPKI_PREFIX.len() + 32 {
+        return Err(bad("wrong length for an Ed25519 key"));
+    }
+    let (prefix, key) = der.split_at(ED25519_SPKI_PREFIX.len());
+    if prefix != ED25519_SPKI_PREFIX {
+        return Err(bad("not an Ed25519 key"));
+    }
+    let key: [u8; 32] = key.try_into().expect("length checked above");
+    VerifyingKey::from_bytes(&key).map_err(|_| bad("invalid Ed25519 point"))
+}
+
+// ---------------------------------------------------------------- manifest
+
+/// One downloadable file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Package {
+    /// Download URL, same origin as the manifest.
+    pub url: String,
+    /// SHA-256 of the file, 64 lowercase hex digits.
+    pub sha256: String,
+    /// Size in bytes, 1 ..= [`MAX_PACKAGE_SIZE`].
+    pub size: u64,
+}
+
+/// The release of one platform.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Release {
+    /// `X.Y.Z`.
+    pub version: String,
+    /// What the app downloads (the installer on Windows).
+    pub package: Package,
+    /// The portable archive (Windows only); `None` when absent or unusable.
+    pub portable: Option<Package>,
+}
+
+/// A manifest whose signature has been verified ([`verify`]).
+#[derive(Debug, Clone)]
+pub struct Manifest {
+    entries: Map<String, Value>,
+}
+
+impl Manifest {
+    /// The release of `platform` (`"windows"`, `"macos"`, `"android"`), if
+    /// the manifest has a fully valid one (see the module documentation).
+    /// Entries without a package (`ios`, `web`) yield `None`.
+    pub fn release(&self, source: &Source, platform: &str) -> Option<Release> {
+        let entry = self.entries.get(platform)?.as_object()?;
+        let version = entry.get("version")?.as_str()?;
+        parse_version(version)?;
+        let package = parse_package(source, entry)?;
+        let portable = entry
+            .get("portable")
+            .and_then(Value::as_object)
+            .and_then(|p| parse_package(source, p));
+        Some(Release {
+            version: version.to_string(),
+            package,
+            portable,
+        })
+    }
+}
+
+fn parse_package(source: &Source, entry: &Map<String, Value>) -> Option<Package> {
+    let package = Package {
+        url: entry.get("url")?.as_str()?.to_string(),
+        sha256: entry.get("sha256")?.as_str()?.to_string(),
+        size: entry.get("size")?.as_u64()?,
+    };
+    validate_package(source, &package).ok()
+}
+
+/// Checks a package against `source` and returns it normalized (lowercase
+/// hash, URL as given).
+fn validate_package(source: &Source, package: &Package) -> Result<Package, UpdateError> {
+    if source.package_url(&package.url).is_none() {
+        return Err(UpdateError::BadPackage(
+            "url is not on the manifest's origin".into(),
+        ));
+    }
+    if package.sha256.len() != 64 || !package.sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(UpdateError::BadPackage(
+            "sha256 is not 64 hex digits".into(),
+        ));
+    }
+    if !(1..=MAX_PACKAGE_SIZE).contains(&package.size) {
+        return Err(UpdateError::BadPackage(format!(
+            "size {} out of range",
+            package.size
+        )));
+    }
+    Ok(Package {
+        url: package.url.clone(),
+        sha256: package.sha256.to_ascii_lowercase(),
+        size: package.size,
+    })
+}
+
+/// Parses and verifies an envelope (see the module documentation). The
+/// signed text is parsed only after its signature has been verified with
+/// `source`'s key.
+pub fn verify(envelope: &[u8], source: &Source) -> Result<Manifest, UpdateError> {
+    #[derive(serde::Deserialize)]
+    struct Envelope {
+        signed: String,
+        signature: String,
+    }
+    let envelope: Envelope = serde_json::from_slice(envelope)
+        .map_err(|e| UpdateError::BadManifest(format!("envelope: {e}")))?;
+    let signature = base64::engine::general_purpose::STANDARD
+        .decode(envelope.signature.trim())
+        .map_err(|_| UpdateError::BadSignature)?;
+    let signature: [u8; 64] = signature
+        .try_into()
+        .map_err(|_| UpdateError::BadSignature)?;
+    source
+        .key
+        .verify_strict(
+            envelope.signed.as_bytes(),
+            &Signature::from_bytes(&signature),
+        )
+        .map_err(|_| UpdateError::BadSignature)?;
+    let entries: Map<String, Value> = serde_json::from_str(&envelope.signed)
+        .map_err(|e| UpdateError::BadManifest(format!("signed manifest: {e}")))?;
+    Ok(Manifest { entries })
+}
+
+// ---------------------------------------------------------------- versions
+
+/// Parses `X.Y.Z`: exactly three decimal numbers separated by dots, without
+/// sign, leading zeros, whitespace or suffix (`1.2.3+4` and `1.2` are
+/// rejected).
+pub fn parse_version(version: &str) -> Option<(u64, u64, u64)> {
+    let mut parts = version.split('.');
+    let mut next = || -> Option<u64> {
+        let part = parts.next()?;
+        let digits = !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+        let no_leading_zero = part == "0" || !part.starts_with('0');
+        if digits && no_leading_zero {
+            part.parse().ok()
+        } else {
+            None
+        }
+    };
+    let parsed = (next()?, next()?, next()?);
+    parts.next().is_none().then_some(parsed)
+}
+
+/// Whether `candidate` is a newer `X.Y.Z` than `current` (numeric, so
+/// `1.10.0` is newer than `1.9.0`). False when either is not of that form.
+pub fn is_newer(candidate: &str, current: &str) -> bool {
+    match (parse_version(candidate), parse_version(current)) {
+        (Some(candidate), Some(current)) => candidate > current,
+        _ => false,
+    }
+}
+
+// -------------------------------------------------------------- networking
+
+#[cfg(all(
+    feature = "client",
+    not(all(target_family = "wasm", target_os = "unknown"))
+))]
+mod net {
+    use std::{
+        ffi::OsString,
+        fs::{self, File},
+        io::{self, Write as _},
+        path::{Path, PathBuf},
+        time::Duration,
+    };
+
+    use reqwest::StatusCode;
+    use sha2::{Digest as _, Sha256};
+
+    use super::{
+        is_newer, validate_package, verify, Package, Release, Source, UpdateError,
+        MAX_MANIFEST_BYTES,
+    };
+    use crate::client::base_http_builder;
+
+    /// Total time allowed for fetching the manifest.
+    const CHECK_TIMEOUT: Duration = Duration::from_secs(15);
+    /// Connect timeout of both requests.
+    const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+    /// A download fails when no bytes arrive for this long.
+    const DOWNLOAD_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+
+    fn network(e: reqwest::Error) -> UpdateError {
+        let e = e.without_url();
+        let mut text = e.to_string();
+        let mut source = std::error::Error::source(&e);
+        while let Some(inner) = source {
+            text.push_str(": ");
+            text.push_str(&inner.to_string());
+            source = inner.source();
+        }
+        UpdateError::Network(text)
+    }
+
+    fn expect_ok(status: StatusCode) -> Result<(), UpdateError> {
+        if status == StatusCode::OK {
+            Ok(())
+        } else {
+            Err(UpdateError::Network(format!("HTTP {}", status.as_u16())))
+        }
+    }
+
+    /// Fetches and verifies the manifest of `source` and returns the release
+    /// of `platform` if it is newer than `current_version` (`X.Y.Z`).
+    ///
+    /// One GET, redirects not followed, 15 s in total, at most
+    /// [`MAX_MANIFEST_BYTES`]; any status other than 200 is an error.
+    pub async fn check(
+        source: &Source,
+        platform: &str,
+        current_version: &str,
+    ) -> Result<Option<Release>, UpdateError> {
+        let http = base_http_builder()
+            .timeout(CHECK_TIMEOUT)
+            .connect_timeout(CONNECT_TIMEOUT)
+            .build()
+            .map_err(network)?;
+        let mut response = http
+            .get(source.manifest_url.clone())
+            .send()
+            .await
+            .map_err(network)?;
+        expect_ok(response.status())?;
+        let too_large = || UpdateError::BadManifest("larger than 256 KiB".into());
+        if response
+            .content_length()
+            .is_some_and(|len| len > MAX_MANIFEST_BYTES as u64)
+        {
+            return Err(too_large());
+        }
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(network)? {
+            if body.len() + chunk.len() > MAX_MANIFEST_BYTES {
+                return Err(too_large());
+            }
+            body.extend_from_slice(&chunk);
+        }
+        let manifest = verify(&body, source)?;
+        Ok(manifest
+            .release(source, platform)
+            .filter(|release| is_newer(&release.version, current_version)))
+    }
+
+    /// Deletes the file when dropped, unless disarmed: covers errors and a
+    /// cancelled download alike.
+    struct RemoveOnDrop {
+        path: PathBuf,
+        armed: bool,
+    }
+
+    impl Drop for RemoveOnDrop {
+        fn drop(&mut self) {
+            if self.armed {
+                let _ = fs::remove_file(&self.path);
+            }
+        }
+    }
+
+    fn remove_if_exists(path: &Path) -> io::Result<()> {
+        match fs::remove_file(path) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
+    }
+
+    /// Downloads `package` to `dest` and verifies it.
+    ///
+    /// The package is checked against `source` again (same origin as the
+    /// manifest, hash and size well-formed). The body is written to
+    /// `<dest>.part`; `progress` gets the number of bytes received so far
+    /// after every chunk. More than `package.size` bytes stop the download at
+    /// once; at the end the size and SHA-256 must match exactly, and only
+    /// then does the file become `dest`.
+    ///
+    /// An existing `dest` is removed first. After an error (or when the
+    /// future is dropped) neither `dest` nor `<dest>.part` exists, so a file
+    /// at `dest` is always a verified one.
+    ///
+    /// One GET, redirects not followed, connect timeout 10 s, fails when no
+    /// data arrives for 30 s, no limit on the total time.
+    pub async fn download(
+        source: &Source,
+        package: &Package,
+        dest: &Path,
+        progress: &(dyn Fn(u64) + Send + Sync),
+    ) -> Result<(), UpdateError> {
+        let package = validate_package(source, package)?;
+        let url = source
+            .package_url(&package.url)
+            .expect("validate_package checked the url");
+
+        let mut part_name: OsString = dest.as_os_str().to_owned();
+        part_name.push(".part");
+        let mut part = RemoveOnDrop {
+            path: PathBuf::from(part_name),
+            armed: true,
+        };
+        remove_if_exists(dest)?;
+
+        let http = base_http_builder()
+            .connect_timeout(CONNECT_TIMEOUT)
+            .read_timeout(DOWNLOAD_IDLE_TIMEOUT)
+            .build()
+            .map_err(network)?;
+        let mut response = http.get(url).send().await.map_err(network)?;
+        expect_ok(response.status())?;
+        if let Some(len) = response.content_length() {
+            if len != package.size {
+                return Err(UpdateError::BadPackage(format!(
+                    "server announces {len} bytes, expected {}",
+                    package.size
+                )));
+            }
+        }
+
+        let mut file = File::create(&part.path)?;
+        let mut hasher = Sha256::new();
+        let mut received: u64 = 0;
+        progress(0);
+        while let Some(chunk) = response.chunk().await.map_err(network)? {
+            received += chunk.len() as u64;
+            if received > package.size {
+                return Err(UpdateError::BadPackage(format!(
+                    "more than the expected {} bytes",
+                    package.size
+                )));
+            }
+            hasher.update(&chunk);
+            file.write_all(&chunk)?;
+            progress(received);
+        }
+        if received != package.size {
+            return Err(UpdateError::BadPackage(format!(
+                "received {received} of {} bytes",
+                package.size
+            )));
+        }
+        file.sync_all()?;
+        drop(file);
+        if hex::encode(hasher.finalize()) != package.sha256 {
+            return Err(UpdateError::BadPackage("sha256 does not match".into()));
+        }
+        remove_if_exists(dest)?;
+        fs::rename(&part.path, dest)?;
+        part.armed = false;
+        Ok(())
+    }
+}
+
+#[cfg(all(
+    feature = "client",
+    not(all(target_family = "wasm", target_os = "unknown"))
+))]
+pub use net::{check, download};
+
+#[cfg(test)]
+mod tests {
+    use ed25519_dalek::{Signer as _, SigningKey};
+
+    use super::*;
+
+    const TEST_URL: &str = "https://dl.example.test/latest.json";
+    const SHA: &str = "00112233445566778899AABBCCDDEEFF00112233445566778899aabbccddeeff";
+
+    /// Fixture made once with OpenSSL 3.2:
+    /// `openssl genpkey -algorithm ed25519 -out key.pem`,
+    /// `openssl pkey -in key.pem -pubout`,
+    /// `openssl pkeyutl -sign -inkey key.pem -rawin -in msg.txt | base64`.
+    const OPENSSL_PUB_PEM: &str = "-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAupsEXN1JmNzwCT7IJQEVZcc4m6eaVuskmTDwCYTHMBQ=
+-----END PUBLIC KEY-----
+";
+    const OPENSSL_MESSAGE: &str = r#"{"windows":{"version":"9.8.7","url":"https://dl.example.test/w.exe","sha256":"00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff","size":3}}"#;
+    const OPENSSL_SIGNATURE: &str =
+        "hWGt6ZynFSfivqUzmUTWk8hBuBgC3Lj9BkcOLfxGusxmwBgPgr9swrXdT5v3kK6WpEA2ukagb0VID+OaMZDDAQ==";
+
+    fn test_key() -> SigningKey {
+        SigningKey::from_bytes(&[42u8; 32])
+    }
+
+    fn pem_of(key: &VerifyingKey) -> String {
+        let mut der = ED25519_SPKI_PREFIX.to_vec();
+        der.extend_from_slice(key.as_bytes());
+        let b64 = base64::engine::general_purpose::STANDARD.encode(der);
+        format!("-----BEGIN PUBLIC KEY-----\n{b64}\n-----END PUBLIC KEY-----\n")
+    }
+
+    fn source() -> Source {
+        Source::new(TEST_URL, &pem_of(&test_key().verifying_key())).unwrap()
+    }
+
+    fn envelope(signed: &str, key: &SigningKey) -> Vec<u8> {
+        let signature = base64::engine::general_purpose::STANDARD
+            .encode(key.sign(signed.as_bytes()).to_bytes());
+        serde_json::to_vec(&serde_json::json!({ "signed": signed, "signature": signature }))
+            .unwrap()
+    }
+
+    fn manifest(signed: Value) -> Manifest {
+        let text = signed.to_string();
+        verify(&envelope(&text, &test_key()), &source()).unwrap()
+    }
+
+    fn windows_entry() -> Value {
+        serde_json::json!({
+            "version": "1.2.3",
+            "commit": "abc",
+            "future_key": [1, 2],
+            "url": "https://dl.example.test/releases/1.2.3/FerryBeam-1.2.3-Setup.exe",
+            "sha256": SHA,
+            "size": 1234,
+            "portable": {
+                "url": "https://dl.example.test/releases/1.2.3/FerryBeam-1.2.3-portable.zip",
+                "sha256": SHA,
+                "size": 99
+            }
+        })
+    }
+
+    #[test]
+    fn official_source_parses() {
+        let source = Source::official();
+        assert_eq!(source.manifest_url(), OFFICIAL_MANIFEST_URL);
+        assert_eq!(
+            pem_of(source.public_key()).trim(),
+            OFFICIAL_PUBLIC_KEY_PEM.trim()
+        );
+    }
+
+    #[test]
+    fn source_rejects_bad_urls_and_keys() {
+        let pem = pem_of(&test_key().verifying_key());
+        for url in [
+            "http://dl.example.test/latest.json",
+            "ftp://dl.example.test/latest.json",
+            "http://127.0.0.2/latest.json",
+            "https://user:pw@dl.example.test/latest.json",
+            "not a url",
+        ] {
+            assert!(Source::new(url, &pem).is_err(), "{url}");
+        }
+        for url in [
+            "http://127.0.0.1:8080/latest.json",
+            "http://localhost/latest.json",
+            "http://[::1]:9/latest.json",
+        ] {
+            assert!(Source::new(url, &pem).is_ok(), "{url}");
+        }
+
+        let der = base64::engine::general_purpose::STANDARD;
+        let wrap = |bytes: &[u8]| {
+            format!(
+                "-----BEGIN PUBLIC KEY-----\n{}\n-----END PUBLIC KEY-----",
+                der.encode(bytes)
+            )
+        };
+        let mut good = ED25519_SPKI_PREFIX.to_vec();
+        good.extend_from_slice(test_key().verifying_key().as_bytes());
+        assert!(Source::new(TEST_URL, &wrap(&good)).is_ok());
+        assert!(Source::new(TEST_URL, &wrap(&good[..43])).is_err());
+        let mut longer = good.clone();
+        longer.push(0);
+        assert!(Source::new(TEST_URL, &wrap(&longer)).is_err());
+        let mut wrong_prefix = good.clone();
+        wrong_prefix[8] = 0x71; // Ed448 OID
+        assert!(Source::new(TEST_URL, &wrap(&wrong_prefix)).is_err());
+        let private = wrap(&good).replace("PUBLIC KEY", "PRIVATE KEY");
+        assert!(Source::new(TEST_URL, &private).is_err());
+        assert!(Source::new(
+            TEST_URL,
+            "-----BEGIN PUBLIC KEY-----\n!!!\n-----END PUBLIC KEY-----"
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn signed_manifest_verifies() {
+        let m = manifest(serde_json::json!({ "windows": windows_entry() }));
+        let release = m.release(&source(), "windows").unwrap();
+        assert_eq!(release.version, "1.2.3");
+        assert_eq!(release.package.size, 1234);
+        assert_eq!(release.package.sha256, SHA.to_ascii_lowercase());
+        assert_eq!(release.portable.unwrap().size, 99);
+        assert!(m.release(&source(), "macos").is_none());
+    }
+
+    #[test]
+    fn openssl_signature_verifies() {
+        let source = Source::new("https://dl.example.test/latest.json", OPENSSL_PUB_PEM).unwrap();
+        let envelope = serde_json::to_vec(&serde_json::json!({
+            "signed": OPENSSL_MESSAGE,
+            "signature": OPENSSL_SIGNATURE,
+        }))
+        .unwrap();
+        let release = verify(&envelope, &source)
+            .unwrap()
+            .release(&source, "windows")
+            .unwrap();
+        assert_eq!(release.version, "9.8.7");
+        assert_eq!(release.package.size, 3);
+    }
+
+    #[test]
+    fn tampering_is_rejected() {
+        let key = test_key();
+        let signed = serde_json::json!({ "windows": windows_entry() }).to_string();
+        let good = envelope(&signed, &key);
+        assert!(verify(&good, &source()).is_ok());
+
+        // One changed byte in `signed`.
+        let mut env: Value = serde_json::from_slice(&good).unwrap();
+        env["signed"] = Value::String(signed.replace("1.2.3", "1.2.4"));
+        let changed = serde_json::to_vec(&env).unwrap();
+        assert_eq!(
+            verify(&changed, &source()).unwrap_err().code(),
+            "bad_signature"
+        );
+
+        // Wrong key.
+        let other = SigningKey::from_bytes(&[7u8; 32]);
+        assert_eq!(
+            verify(&envelope(&signed, &other), &source())
+                .unwrap_err()
+                .code(),
+            "bad_signature"
+        );
+
+        // Bad base64.
+        let mut env: Value = serde_json::from_slice(&good).unwrap();
+        env["signature"] = Value::String("not base64!".into());
+        let bad_b64 = serde_json::to_vec(&env).unwrap();
+        assert_eq!(
+            verify(&bad_b64, &source()).unwrap_err().code(),
+            "bad_signature"
+        );
+
+        // Truncated signature.
+        let sig = key.sign(signed.as_bytes()).to_bytes();
+        let mut env: Value = serde_json::from_slice(&good).unwrap();
+        env["signature"] =
+            Value::String(base64::engine::general_purpose::STANDARD.encode(&sig[..63]));
+        let truncated = serde_json::to_vec(&env).unwrap();
+        assert_eq!(
+            verify(&truncated, &source()).unwrap_err().code(),
+            "bad_signature"
+        );
+
+        // Malformed envelopes.
+        for bad in [
+            &b"not json"[..],
+            b"{}",
+            b"[]",
+            br#"{"signed": 1, "signature": "AA=="}"#,
+            br#"{"signed": "x"}"#,
+        ] {
+            assert_eq!(verify(bad, &source()).unwrap_err().code(), "bad_manifest");
+        }
+
+        // A correctly signed text that is not a JSON object.
+        assert_eq!(
+            verify(&envelope("[1,2]", &key), &source())
+                .unwrap_err()
+                .code(),
+            "bad_manifest"
+        );
+    }
+
+    #[test]
+    fn version_comparison() {
+        assert!(is_newer("1.10.0", "1.9.0"));
+        assert!(is_newer("2.0.0", "1.99.99"));
+        assert!(is_newer("1.1.1", "1.1.0"));
+        assert!(!is_newer("1.1.0", "1.1.0"));
+        assert!(!is_newer("1.0.9", "1.1.0"));
+        for bad in [
+            "1.2",
+            "1.2.3.4",
+            "v1.2.3",
+            "1.2.3+4",
+            "1.2.3-rc1",
+            " 1.2.3",
+            "1..3",
+            "01.2.3",
+            "1.2.-3",
+            "",
+            "1.2.99999999999999999999",
+        ] {
+            assert!(!is_newer(bad, "1.0.0"), "{bad}");
+            assert!(!is_newer("9.9.9", bad), "{bad}");
+        }
+        assert_eq!(parse_version("0.0.0"), Some((0, 0, 0)));
+        assert_eq!(parse_version("10.20.30"), Some((10, 20, 30)));
+    }
+
+    fn release_with(entry: Value) -> Option<Release> {
+        manifest(serde_json::json!({ "windows": entry })).release(&source(), "windows")
+    }
+
+    fn with(key: &str, value: Value) -> Value {
+        let mut entry = windows_entry();
+        entry[key] = value;
+        entry
+    }
+
+    #[test]
+    fn invalid_releases_are_dropped() {
+        assert!(release_with(windows_entry()).is_some());
+        let cases = [
+            (
+                "other origin",
+                with("url", "https://evil.example.test/x.exe".into()),
+            ),
+            (
+                "other port",
+                with("url", "https://dl.example.test:8443/x.exe".into()),
+            ),
+            ("http", with("url", "http://dl.example.test/x.exe".into())),
+            (
+                "credentials",
+                with("url", "https://u:p@dl.example.test/x.exe".into()),
+            ),
+            ("not a url", with("url", "/releases/x.exe".into())),
+            ("short sha", with("sha256", "abc".into())),
+            ("non-hex sha", with("sha256", SHA.replace('0', "g").into())),
+            ("zero size", with("size", 0.into())),
+            ("huge size", with("size", (MAX_PACKAGE_SIZE + 1).into())),
+            ("negative size", with("size", (-1).into())),
+            ("string size", with("size", "12".into())),
+            ("bad version", with("version", "1.2".into())),
+            ("numeric version", with("version", 1.into())),
+        ];
+        for (name, entry) in cases {
+            assert!(release_with(entry).is_none(), "{name}");
+        }
+        for key in ["version", "url", "sha256", "size"] {
+            let mut entry = windows_entry();
+            entry.as_object_mut().unwrap().remove(key);
+            assert!(release_with(entry).is_none(), "missing {key}");
+        }
+        assert!(release_with(Value::String("1.2.3".into())).is_none());
+
+        // The explicit default port is the same origin.
+        assert!(release_with(with("url", "https://dl.example.test:443/x.exe".into())).is_some());
+        // Exactly the maximum size is accepted.
+        assert!(release_with(with("size", MAX_PACKAGE_SIZE.into())).is_some());
+    }
+
+    #[test]
+    fn bad_portable_only_drops_portable() {
+        let mut entry = windows_entry();
+        entry["portable"]["url"] = "https://evil.example.test/p.zip".into();
+        let release = release_with(entry).unwrap();
+        assert!(release.portable.is_none());
+        assert_eq!(release.package.size, 1234);
+
+        let mut entry = windows_entry();
+        entry.as_object_mut().unwrap().remove("portable");
+        assert!(release_with(entry).unwrap().portable.is_none());
+    }
+
+    #[test]
+    fn ios_and_web_have_no_release() {
+        let m = manifest(serde_json::json!({
+            "ios": { "version": "1.2.3", "commit": "abc", "build": 57 },
+            "web": { "version": "1.2.3", "url": "https://web.ferrybeam.com" },
+            "windows": windows_entry(),
+        }));
+        assert!(m.release(&source(), "ios").is_none());
+        assert!(m.release(&source(), "web").is_none());
+        assert!(m.release(&source(), "windows").is_some());
+    }
+}

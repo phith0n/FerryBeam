@@ -838,6 +838,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "thiserror 2.0.21",
+ "url",
  "webpki-roots",
 ]
 
@@ -883,6 +884,7 @@ name = "ferrybeam_bridge"
 version = "0.1.0"
 dependencies = [
  "chacha20poly1305",
+ "ferrybeam-api",
  "ferrybeam-core",
  "flutter_rust_bridge",
  "iroh",

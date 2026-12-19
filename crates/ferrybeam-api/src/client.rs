@@ -177,6 +177,17 @@ pub fn default_http_client(
     timeout: Duration,
     connect_timeout: Duration,
 ) -> Result<reqwest::Client, reqwest::Error> {
+    base_http_builder()
+        .timeout(timeout)
+        .connect_timeout(connect_timeout)
+        .build()
+}
+
+/// The part every native HTTP client of this crate shares: rustls (ring)
+/// with the bundled Mozilla roots, no redirects, the crate's user agent.
+/// Timeouts are the caller's.
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+pub(crate) fn base_http_builder() -> reqwest::ClientBuilder {
     let mut roots = rustls::RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     let tls = rustls::ClientConfig::builder_with_provider(Arc::new(
@@ -190,10 +201,7 @@ pub fn default_http_client(
     reqwest::Client::builder()
         .tls_backend_preconfigured(tls)
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(timeout)
-        .connect_timeout(connect_timeout)
         .user_agent(concat!("ferrybeam-api/", env!("CARGO_PKG_VERSION")))
-        .build()
 }
 
 /// Builds the default HTTP client of a browser: `fetch`. The timeouts are

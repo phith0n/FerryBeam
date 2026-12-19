@@ -20,6 +20,8 @@ import 'platform/ble_bridge.dart';
 import 'platform/ios_push.dart';
 import 'platform/notification_permission.dart';
 import 'platform/real_platform_services.dart';
+import 'platform/rust_update_service.dart';
+import 'platform/update_service.dart';
 import 'src/rust/api/node.dart' show defaultDirs, writeLog;
 import 'src/rust/frb_generated.dart';
 import 'state/app_controller.dart';
@@ -75,6 +77,7 @@ Future<void> main(List<String> args) async {
   NodeConfig config;
   String? outboxDir;
   BleBridge? ble;
+  UpdateController? updates;
   if (kTestHooks && options.fakeBackend) {
     final language =
         options.locale?.languageCode ??
@@ -118,13 +121,19 @@ Future<void> main(List<String> args) async {
     backend = rust;
     ble = BleBridge(RustBleNode(rust));
     outboxDir = env.outboxDir;
+    updates = _updateController(platform, options);
     config = NodeConfig(
       dataDir: env.dataDir,
       deviceName: options.deviceName ?? env.deviceName,
       platform: devicePlatform,
     );
   }
-  final controller = AppController(backend, outboxDir: outboxDir, ble: ble);
+  final controller = AppController(
+    backend,
+    outboxDir: outboxDir,
+    ble: ble,
+    updates: updates,
+  );
   // The chosen theme and language are known before the first frame, so the
   // app never shows itself in the wrong ones first.
   controller.loadPrefs(config.dataDir);
@@ -165,6 +174,35 @@ Future<void> main(List<String> args) async {
   // Both permission questions go through AppController.systemDialog, so
   // they never show at the same time, whichever comes first.
   await controller.enableBluetooth();
+}
+
+/// The update check over the bridge, against FerryBeam's own signed
+/// manifest. Builds with test hooks never reach FerryBeam's servers by
+/// themselves: they look for updates only when given `--update-url` and
+/// `--update-key-file`, and then only there.
+UpdateController? _updateController(
+  RealPlatformServices platform,
+  LaunchOptions options,
+) {
+  UpdateSource? testSource;
+  if (kTestHooks) {
+    final url = options.updateUrl;
+    final keyFile = options.updateKeyFile;
+    if (url == null || keyFile == null) return null;
+    try {
+      testSource = UpdateSource(
+        manifestUrl: url,
+        publicKeyPem: File(keyFile).readAsStringSync(),
+      );
+    } on FileSystemException catch (e) {
+      debugPrint('FerryBeam: update key not read: ${e.message}');
+      return null;
+    }
+  }
+  return UpdateController(
+    service: RustUpdateService(testSource: testSource),
+    platform: platform,
+  );
 }
 
 class _NodeEnvironment {

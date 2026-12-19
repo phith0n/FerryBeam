@@ -26,6 +26,8 @@ class LaunchOptions {
     this.fakeBackend = false,
     this.deviceName,
     this.logDirectives,
+    this.updateUrl,
+    this.updateKeyFile,
     this.hooks = const TestHooksOptions(),
   });
 
@@ -71,6 +73,13 @@ class LaunchOptions {
   /// core and iroh. The lines go to logcat on Android and always to
   /// `<data dir>/logs/ferrybeam.log`.
   final String? logDirectives;
+
+  /// `--update-url=URL` and `--update-key-file=PATH` (a PEM public key):
+  /// the update check reads this manifest and verifies it with this key
+  /// instead of FerryBeam's own. Test builds look for updates only with
+  /// both.
+  final String? updateUrl;
+  final String? updateKeyFile;
 
   /// Unattended test steps (see `dev/test_hooks.dart`).
   final TestHooksOptions hooks;
@@ -131,6 +140,8 @@ class LaunchOptions {
           (value('backend') ?? environment['FERRYBEAM_BACKEND']) == 'fake',
       deviceName: nonEmpty(value('device-name')),
       logDirectives: nonEmpty(value('log')),
+      updateUrl: nonEmpty(value('update-url')),
+      updateKeyFile: nonEmpty(value('update-key-file')),
       hooks: TestHooksOptions(
         autoAccept: args.contains('--auto-accept'),
         autoDownload: args.contains('--auto-download'),

@@ -1458,4 +1458,59 @@ class L10nEn extends L10n {
 
   @override
   String get notifyNewMessage => 'New message';
+
+  @override
+  String updateBanner(String version) {
+    return 'FerryBeam $version is available.';
+  }
+
+  @override
+  String get updateInstall => 'Update';
+
+  @override
+  String get updateLater => 'Later';
+
+  @override
+  String updateDownloading(int percent) {
+    return 'Downloading update… $percent%';
+  }
+
+  @override
+  String get updateInstalling => 'Installing. FerryBeam will reopen by itself.';
+
+  @override
+  String get updateFailed =>
+      'The update didn’t finish. Please try again later.';
+
+  @override
+  String get updateCheck => 'Check for updates';
+
+  @override
+  String get updateChecking => 'Checking…';
+
+  @override
+  String get updateUpToDate => 'FerryBeam is up to date.';
+
+  @override
+  String get updateCheckFailed =>
+      'Couldn’t check for updates. Check your connection and try again.';
+
+  @override
+  String updateAvailable(String version) {
+    return 'Version $version is available';
+  }
+
+  @override
+  String get advancedUpdates => 'Updates';
+
+  @override
+  String get autoUpdateCheck => 'Check for updates automatically';
+
+  @override
+  String get autoUpdateCheckOn =>
+      'FerryBeam tells you when a new version is available.';
+
+  @override
+  String get autoUpdateCheckOff =>
+      'You can still check under Settings > About.';
 }

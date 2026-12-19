@@ -141,6 +141,7 @@ internal network between the relay and the server.
 | Relay | Device IDs and IP addresses of connected devices, which devices exchange packets, and how much and when. | Any content; QUIC is encrypted end to end. |
 | Server | Registered device IDs, platforms, push tokens, `allow` lists (so which devices form a circle), and the sender, recipient, size and time of each envelope. Client IP addresses. | Message text, file names, roster contents, files. Files never go through it. |
 | FCM / APNs | That a push was sent to a device, the sender's device ID, and the sealed envelope when one is embedded. | The content of the envelope. |
+| Download site | The IP address and time of an app's update check and of a package download. | Which device or user asks: the requests carry no device ID, only the version of the app's library as the user agent. |
 
 The server keeps envelopes until they are acknowledged or expire (7 days by default).
 
@@ -182,6 +183,30 @@ Everything received is treated as untrusted:
   that cannot be marked still lands, as in browsers.
 - **Display names** from peers have control characters removed and are capped at 128 bytes.
 
+## App updates
+
+The apps for Windows, macOS and Android ask the download site for the newest version, and the Windows app
+installs it by itself, so the answer decides what code runs. It is trusted only through a signature:
+
+- The update manifest is signed with an Ed25519 key kept outside the download site (a secret of the release
+  workflow). Every app carries the public key and verifies the signature before it reads anything from the
+  manifest. Whoever controls the download site, its domain or the connection to it can withhold updates, but can
+  neither announce a version nor name a package.
+- The release workflow reads the published manifest the same way: it continues only from a text whose signature
+  verifies, and adds only what the run itself built. A manifest changed on the site is therefore never signed
+  again; the publish stops instead.
+- The manifest gives each package's address, size and SHA-256. The address must be on the manifest's own site
+  and redirects are not followed. The Windows app writes the download to a temporary file, stops as soon as more
+  bytes than announced arrive, and starts the installer only after size and hash match.
+- An app accepts only a version higher than its own, so an old manifest played back cannot move it to an older
+  version; it can at most offer a release that is newer than the app but no longer the newest.
+- On Android the system itself refuses a package that is not signed with the key of the installed app; on macOS
+  the user installs a disk image that Gatekeeper checks. On both, the app only opens the package's address in
+  the browser. The same holds for the Windows copy from the portable zip, where nothing checks the downloaded
+  zip: it is as trustworthy as a download from the website.
+
+The format and the key's handling are in [releasing.md](../development/releasing.md#update-manifest).
+
 ## Logs
 
 Secret keys, ticket secrets, push tokens and message content are never logged. The diagnostics log masks public IP
@@ -205,5 +230,8 @@ only by the user; the client first checks that the listening process holds that 
   official relay; it cannot reach any content, because members refuse its sessions.
 - The relay's speed limit applies per connection, not per device or user.
 - The server learns the shape of each circle from the registered `allow` lists.
+- The update signing key is a secret of the release workflow, next to the keys that sign the packages themselves:
+  someone who takes over the repository's release workflow can publish an update that the apps accept. The Windows
+  installer carries no code signature of its own, so there the manifest's signature is the only check.
 - Bluetooth link recognition reveals the rough size of a circle (the number of tags, in steps of 8) to a device that
   connects; see [bluetooth.md](bluetooth.md).

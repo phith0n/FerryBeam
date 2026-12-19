@@ -458,7 +458,13 @@ class _AppShellState extends State<AppShell> {
         Icons.devices,
         badge: app.pairingRequests.isNotEmpty,
       ),
-      _Destination(l.navSettings, Icons.tune_outlined, Icons.tune),
+      _Destination(
+        l.navSettings,
+        Icons.tune_outlined,
+        Icons.tune,
+        // A newer version whose banner is still up.
+        badge: app.updates?.bannerVisible ?? false,
+      ),
     ];
 
     if (context.isWide) {
@@ -488,11 +494,16 @@ class _AppShellState extends State<AppShell> {
                 selectedIndex: _index,
                 onDestinationSelected: _go,
                 destinations: [
-                  for (final d in destinations)
+                  for (final (i, d) in destinations.indexed)
                     NavigationDestination(
-                      icon: _Badged(show: d.badge, child: Icon(d.icon)),
+                      icon: _Badged(
+                        show: d.badge,
+                        index: i,
+                        child: Icon(d.icon),
+                      ),
                       selectedIcon: _Badged(
                         show: d.badge,
+                        index: i,
                         child: Icon(d.selectedIcon),
                       ),
                       label: d.label,
@@ -519,9 +530,12 @@ class _Destination {
 }
 
 class _Badged extends StatelessWidget {
-  const _Badged({required this.show, required this.child});
+  const _Badged({required this.show, required this.index, required this.child});
 
   final bool show;
+
+  /// The destination's place; the dot's key is `nav-badge-<index>`.
+  final int index;
   final Widget child;
 
   @override
@@ -535,6 +549,7 @@ class _Badged extends StatelessWidget {
           right: -3,
           top: -2,
           child: Container(
+            key: ValueKey('nav-badge-$index'),
             width: 8,
             height: 8,
             decoration: BoxDecoration(
@@ -589,6 +604,7 @@ class _SideRail extends StatelessWidget {
                 padding: const EdgeInsets.only(bottom: 2),
                 child: _RailItem(
                   destination: d,
+                  index: i,
                   selected: i == index,
                   onTap: () => onSelect(i),
                 ),
@@ -628,11 +644,13 @@ class _SideRail extends StatelessWidget {
 class _RailItem extends StatelessWidget {
   const _RailItem({
     required this.destination,
+    required this.index,
     required this.selected,
     required this.onTap,
   });
 
   final _Destination destination;
+  final int index;
   final bool selected;
   final VoidCallback onTap;
 
@@ -655,6 +673,7 @@ class _RailItem extends StatelessWidget {
               children: [
                 _Badged(
                   show: destination.badge,
+                  index: index,
                   child: Icon(
                     selected ? destination.selectedIcon : destination.icon,
                     size: 19,

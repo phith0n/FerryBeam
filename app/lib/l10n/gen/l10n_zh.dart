@@ -1336,4 +1336,55 @@ class L10nZh extends L10n {
 
   @override
   String get notifyNewMessage => '新消息';
+
+  @override
+  String updateBanner(String version) {
+    return 'FerryBeam $version 已发布。';
+  }
+
+  @override
+  String get updateInstall => '更新';
+
+  @override
+  String get updateLater => '稍后';
+
+  @override
+  String updateDownloading(int percent) {
+    return '正在下载更新… $percent%';
+  }
+
+  @override
+  String get updateInstalling => '正在安装，FerryBeam 会自动重新打开。';
+
+  @override
+  String get updateFailed => '更新没有成功，请稍后再试。';
+
+  @override
+  String get updateCheck => '检查更新';
+
+  @override
+  String get updateChecking => '正在检查…';
+
+  @override
+  String get updateUpToDate => '已是最新版本。';
+
+  @override
+  String get updateCheckFailed => '无法检查更新，请检查网络后再试。';
+
+  @override
+  String updateAvailable(String version) {
+    return '新版本 $version';
+  }
+
+  @override
+  String get advancedUpdates => '更新';
+
+  @override
+  String get autoUpdateCheck => '自动检查更新';
+
+  @override
+  String get autoUpdateCheckOn => '有新版本时会提示。';
+
+  @override
+  String get autoUpdateCheckOff => '仍可在“设置 > 关于”中检查。';
 }

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../backend/backend.dart';
 import '../../backend/connection_choice.dart';
 import '../../l10n/gen/l10n.dart';
+import '../../platform/platform_services.dart' show UpdateMode;
 import '../../state/app_controller.dart';
 import '../../theme/theme.dart';
 import '../../version.dart';
@@ -216,6 +217,10 @@ class _SettingsPageState extends State<SettingsPage> {
                 title: 'FerryBeam',
                 subtitle: l.settingsVersion(appVersion),
               ),
+              if (app.updates case final updates? when updates.supported) ...[
+                const Divider(indent: 16),
+                _UpdateRow(updates: updates),
+              ],
               const Divider(indent: 16),
               SettingRow(
                 title: l.settingsLicenses,
@@ -230,6 +235,67 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Under About, where there are updates: "Check for updates" and what it
+/// found, or the newer version with the button that gets it (and how far
+/// it is while it downloads and installs). Stays after the banner is
+/// closed.
+class _UpdateRow extends StatelessWidget {
+  const _UpdateRow({required this.updates});
+
+  final UpdateController updates;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L10n.of(context);
+    final c = context.fb;
+    final update = updates.available;
+    final phase = updates.phase;
+    if (update == null) {
+      final checking = phase == UpdatePhase.checking;
+      return SettingRow(
+        key: const ValueKey('update-check-row'),
+        title: l.updateCheck,
+        subtitle: checking
+            ? l.updateChecking
+            : switch (updates.lastCheck) {
+                UpdateCheckResult.upToDate => l.updateUpToDate,
+                UpdateCheckResult.failed => l.updateCheckFailed,
+                UpdateCheckResult.none => null,
+              },
+        onTap: checking ? null : updates.checkNow,
+        trailing: checking ? FbSpinner(size: 16, color: c.inkSoft) : null,
+      );
+    }
+    final busy =
+        phase == UpdatePhase.downloading || phase == UpdatePhase.installing;
+    return SettingRow(
+      key: const ValueKey('update-available-row'),
+      title: l.updateAvailable(update.version),
+      subtitle: switch (phase) {
+        UpdatePhase.downloading => l.updateDownloading(
+          ((updates.progress ?? 0) * 100).floor(),
+        ),
+        UpdatePhase.installing => l.updateInstalling,
+        UpdatePhase.failed => l.updateFailed,
+        UpdatePhase.idle || UpdatePhase.checking => null,
+      },
+      trailing: busy
+          ? FbSpinner(size: 16, color: c.inkSoft)
+          : TextButton(
+              key: const ValueKey('update-about-action'),
+              onPressed: updates.startUpdate,
+              child: Text(
+                phase == UpdatePhase.failed
+                    ? l.retry
+                    : updates.mode == UpdateMode.install
+                    ? l.updateInstall
+                    : l.download,
+              ),
+            ),
     );
   }
 }

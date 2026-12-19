@@ -23,6 +23,8 @@ class UiPrefs {
     this.theme = ThemeChoice.system,
     this.language = LanguageChoice.system,
     this.photosAsOriginals = false,
+    this.autoUpdateCheck = true,
+    this.dismissedUpdate,
   });
 
   /// Computers: Enter sends and Shift+Enter starts a new line; off, Enter
@@ -44,6 +46,15 @@ class UiPrefs {
   /// are converted before sending (`PlatformServices.preparePhotos`).
   final bool photosAsOriginals;
 
+  /// Windows, macOS and Android outside Google Play: look for a newer
+  /// FerryBeam by itself (Advanced settings). Off, only "Check for updates"
+  /// under About looks.
+  final bool autoUpdateCheck;
+
+  /// The version whose banner the user closed; the banner comes back only
+  /// for a later one. Null: none closed.
+  final String? dismissedUpdate;
+
   UiPrefs copyWith({
     bool? enterSends,
     bool? notifyMessages,
@@ -51,6 +62,8 @@ class UiPrefs {
     ThemeChoice? theme,
     LanguageChoice? language,
     bool? photosAsOriginals,
+    bool? autoUpdateCheck,
+    String? dismissedUpdate,
   }) => UiPrefs(
     enterSends: enterSends ?? this.enterSends,
     notifyMessages: notifyMessages ?? this.notifyMessages,
@@ -58,6 +71,8 @@ class UiPrefs {
     theme: theme ?? this.theme,
     language: language ?? this.language,
     photosAsOriginals: photosAsOriginals ?? this.photosAsOriginals,
+    autoUpdateCheck: autoUpdateCheck ?? this.autoUpdateCheck,
+    dismissedUpdate: dismissedUpdate ?? this.dismissedUpdate,
   );
 
   Map<String, Object?> toJson() => {
@@ -67,6 +82,8 @@ class UiPrefs {
     'theme': theme.name,
     'language': language.name,
     'photosAsOriginals': photosAsOriginals,
+    'autoUpdateCheck': autoUpdateCheck,
+    'dismissedUpdate': ?dismissedUpdate,
   };
 
   static UiPrefs fromJson(Map<String, Object?> json) {
@@ -93,6 +110,11 @@ class UiPrefs {
         LanguageChoice.system,
       ),
       photosAsOriginals: flag('photosAsOriginals', fallback: false),
+      autoUpdateCheck: flag('autoUpdateCheck'),
+      dismissedUpdate: switch (json['dismissedUpdate']) {
+        final String version when version.isNotEmpty => version,
+        _ => null,
+      },
     );
   }
 
@@ -104,7 +126,9 @@ class UiPrefs {
       other.notificationContent == notificationContent &&
       other.theme == theme &&
       other.language == language &&
-      other.photosAsOriginals == photosAsOriginals;
+      other.photosAsOriginals == photosAsOriginals &&
+      other.autoUpdateCheck == autoUpdateCheck &&
+      other.dismissedUpdate == dismissedUpdate;
 
   @override
   int get hashCode => Object.hash(
@@ -114,6 +138,8 @@ class UiPrefs {
     theme,
     language,
     photosAsOriginals,
+    autoUpdateCheck,
+    dismissedUpdate,
   );
 
   @override

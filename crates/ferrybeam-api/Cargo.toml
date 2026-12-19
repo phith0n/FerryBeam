@@ -1,6 +1,6 @@
 [package]
 name = "ferrybeam-api"
-description = "FerryBeam server HTTP API types and request signing"
+description = "FerryBeam server HTTP API types and request signing, and the signed app update manifest"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -21,6 +21,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
 thiserror = "2"
+# Manifest and package URLs (update module); the same parser reqwest uses.
+url = "2"
 
 bytes = { version = "1", optional = true }
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2"], optional = true }

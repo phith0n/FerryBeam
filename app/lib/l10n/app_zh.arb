@@ -405,5 +405,20 @@
   "advancedMailboxIntro": "为暂时离线的设备保存加密消息，并唤醒手机。它与连接服务器是两个不同的服务器。",
   "advancedMailboxAddress": "地址",
   "renameDuplicate": "已有设备使用这个名字",
-  "notifyNewMessage": "新消息"
+  "notifyNewMessage": "新消息",
+  "updateBanner": "FerryBeam {version} 已发布。",
+  "updateInstall": "更新",
+  "updateLater": "稍后",
+  "updateDownloading": "正在下载更新… {percent}%",
+  "updateInstalling": "正在安装，FerryBeam 会自动重新打开。",
+  "updateFailed": "更新没有成功，请稍后再试。",
+  "updateCheck": "检查更新",
+  "updateChecking": "正在检查…",
+  "updateUpToDate": "已是最新版本。",
+  "updateCheckFailed": "无法检查更新，请检查网络后再试。",
+  "updateAvailable": "新版本 {version}",
+  "advancedUpdates": "更新",
+  "autoUpdateCheck": "自动检查更新",
+  "autoUpdateCheckOn": "有新版本时会提示。",
+  "autoUpdateCheckOff": "仍可在“设置 > 关于”中检查。"
 }

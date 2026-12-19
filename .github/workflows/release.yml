@@ -100,6 +100,7 @@ jobs:
           CLI: ${{ inputs.cli }}
           WEB: ${{ inputs.web }}
           PUBLISH: ${{ inputs.publish }}
+          HAS_UPDATE_KEY: ${{ secrets.UPDATE_SIGNING_KEY != '' }}
         run: |
           set -euo pipefail
           [[ "$VERSION" =~ ^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$ ]] || { echo "::error::version must be X.Y.Z with numbers below 1000, got '$VERSION'"; exit 1; }
@@ -115,9 +116,12 @@ jobs:
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "Version $VERSION from $REF ($sha): ${platforms[*]}; publish: $PUBLISH" >> "$GITHUB_STEP_SUMMARY"
           [ "$PUBLISH" = true ] || exit 0
+          [ "$HAS_UPDATE_KEY" = true ] || { echo "::error::UPDATE_SIGNING_KEY is not configured (docs/development/releasing.md, \"Update manifest\")"; exit 1; }
           grep -qE "^## ${VERSION//./\\.} - [0-9]{4}-[0-9]{2}-[0-9]{2}\$" CHANGELOG.md || { echo "::error::CHANGELOG.md at this commit has no dated '## $VERSION - YYYY-MM-DD' entry"; exit 1; }
           # Fail early when the version would go down; the publish job checks again.
-          curl -sSf "$DOWNLOAD_BASE_URL/latest.json" -o latest.json || echo '{}' > latest.json
+          # The site holds {"signed": <the versions as text>, "signature": …}. This early
+          # look does not verify the signature; the publish job does.
+          curl -sSf "$DOWNLOAD_BASE_URL/latest.json" | jq -r 'if has("signed") then .signed else tojson end' > latest.json || echo '{}' > latest.json
           for p in "${platforms[@]}"; do
             current="$(jq -r --arg p "$p" '.[$p].version // ""' latest.json)"
             if [ "$current" = "$VERSION" ]; then
@@ -135,6 +139,8 @@ jobs:
     timeout-minutes: 90
     outputs:
       signed: ${{ steps.check.outputs.signed }}
+      # What this job uploaded; the jobs that publish download exactly that (see the publish job).
+      artifact: ${{ steps.artifact.outputs.artifact-id }}
     env:
       # Strings only test-hook code contains; none may be in a release libapp.so
       # (docs/development/releasing.md, "No test hooks in release builds").
@@ -304,7 +310,8 @@ jobs:
           (cd dist-play && sha256sum "$name" > "$name.sha256")
           echo "Google Play: $name (artifact android-play), $(du -h "dist-play/$name" | cut -f1), release key: $signed, $usable" >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - id: artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android
           path: dist/
@@ -465,6 +472,8 @@ jobs:
     outputs:
       signed: ${{ steps.notarize.outputs.signed }}
       notary_id: ${{ steps.notarize.outputs.notary_id }}
+      # What this job uploaded; the jobs that publish download exactly that (see the publish job).
+      artifact: ${{ steps.artifact.outputs.artifact-id }}
     env:
       APP: app/build/macos/Build/Products/Release/FerryBeam.app
       DMG_NAME: FerryBeam-${{ inputs.version }}.dmg
@@ -610,7 +619,8 @@ jobs:
         if: always()
         run: rm -f "$RUNNER_TEMP/AuthKey.p8" "$RUNNER_TEMP/developer-id.p12"
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - id: artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos
           path: dist/
@@ -672,6 +682,9 @@ jobs:
     if: inputs.windows
     runs-on: windows-2025
     timeout-minutes: 90
+    outputs:
+      # What this job uploaded; the jobs that publish download exactly that (see the publish job).
+      artifact: ${{ steps.artifact.outputs.artifact-id }}
     # The sources are checked out to dd/src: a Dev Drive mounted at dd (next step).
     defaults:
       run:
@@ -834,7 +847,8 @@ jobs:
             echo "Windows: $f, $(du -h "$f" | cut -f1), not code-signed" >> "$GITHUB_STEP_SUMMARY"
           done
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - id: artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows
           path: dd/src/dist/
@@ -950,6 +964,9 @@ jobs:
     if: inputs.web
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    outputs:
+      # What this job uploaded; the jobs that publish download exactly that (see the publish job).
+      artifact: ${{ steps.artifact.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1008,7 +1025,8 @@ jobs:
           cp release-tools/deploy/web-cloudflare/wrangler.jsonc web/
           echo "Web: $(du -sh web/dist | cut -f1)" >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - id: artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: web
           path: |
@@ -1016,9 +1034,38 @@ jobs:
             web/wrangler.jsonc
           retention-days: 30
 
+  # Cloudflare's wrangler installs packages from npm. It runs in a job of its own, before
+  # the publish job and with none of its secrets, so that code from outside never shares
+  # a machine with the key that signs latest.json. The prepare job has checked that the
+  # version does not go back; the publish job records the version once this job is done.
+  # Its token opens nothing in the repository, and the packages the publish job takes
+  # are fetched by ID, so this job cannot put another file in their place.
+  web-deploy:
+    name: Deploy web version
+    needs: [prepare, web]
+    if: inputs.publish && needs.web.outputs.artifact != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions: {}
+    concurrency:
+      group: release-web-deploy
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.web.outputs.artifact }}
+          path: artifacts/web
+      - uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4.1.3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.R2_ACCOUNT_ID }}
+          wranglerVersion: 4.169.1
+          workingDirectory: artifacts/web
+          command: deploy
+
   publish:
     name: Publish
-    needs: [prepare, android, ios, macos, macos-notary, windows, cli, web]
+    needs: [prepare, android, ios, macos, macos-notary, windows, cli, web-deploy]
     # Publish whatever built; a failed platform is left out and can be republished once fixed.
     if: always() && inputs.publish && needs.prepare.result == 'success'
     runs-on: ubuntu-24.04
@@ -1029,34 +1076,39 @@ jobs:
     env:
       SHA: ${{ needs.prepare.outputs.sha }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-      ANDROID_OK: ${{ needs.android.result == 'success' && needs.android.outputs.signed == 'true' }}
+      ANDROID_OK: ${{ needs.android.result == 'success' && needs.android.outputs.signed == 'true' && needs.android.outputs.artifact != '' }}
       # The iPhone build was uploaded by its own job; here it is only recorded.
       IOS_OK: ${{ needs.ios.result == 'success' && needs.ios.outputs.uploaded == 'true' }}
       IOS_BUILD: ${{ needs.ios.outputs.build }}
-      MACOS_OK: ${{ needs.macos.result == 'success' && needs.macos.outputs.signed == 'true' && needs.macos-notary.result == 'success' }}
-      WINDOWS_OK: ${{ needs.windows.result == 'success' }}
+      MACOS_OK: ${{ needs.macos.result == 'success' && needs.macos.outputs.signed == 'true' && needs.macos.outputs.artifact != '' && needs.macos-notary.result == 'success' }}
+      WINDOWS_OK: ${{ needs.windows.result == 'success' && needs.windows.outputs.artifact != '' }}
       CLI_OK: ${{ needs.cli.result == 'success' }}
-      WEB_BUILT: ${{ needs.web.result == 'success' }}
+      # The web version was deployed by its own job; here it is only recorded.
+      WEB_OK: ${{ needs.web-deploy.result == 'success' }}
       AWS_DEFAULT_REGION: auto
       AWS_REQUEST_CHECKSUM_CALCULATION: when_required
       AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+      UPDATE_PUBLIC_KEY: ${{ github.workspace }}/source/crates/ferrybeam-api/update-signing.pub.pem
     steps:
-      # Each platform into its own directory, by name: downloading "all" puts a lone
-      # artifact straight into the target directory, without its own subdirectory.
+      # Each platform into its own directory. The apps' packages are fetched by the ID
+      # their build job reported, not by name: any job of a run can replace an artifact
+      # under the same name, but the replacement has another ID, so what arrives here is
+      # what that platform's build job uploaded. A lone artifact goes straight into the
+      # target directory, without its own subdirectory.
       - if: env.ANDROID_OK == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: android
+          artifact-ids: ${{ needs.android.outputs.artifact }}
           path: artifacts/android
       - if: env.MACOS_OK == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: macos
+          artifact-ids: ${{ needs.macos.outputs.artifact }}
           path: artifacts/macos
       - if: env.WINDOWS_OK == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: windows
+          artifact-ids: ${{ needs.windows.outputs.artifact }}
           path: artifacts/windows
       - if: env.CLI_OK == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -1064,16 +1116,28 @@ jobs:
           pattern: cli-*
           path: artifacts/cli
           merge-multiple: true
-      - if: env.WEB_BUILT == 'true'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+
+      # The public half of the update signing key, from the workflow's own commit.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          name: web
-          path: artifacts/web
+          sparse-checkout: crates/ferrybeam-api/update-signing.pub.pem
+          sparse-checkout-cone-mode: false
+          path: source
+          persist-credentials: false
 
       # Helpers for the steps below, sourced by each of them.
       - name: Prepare
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
           set -euo pipefail
+          # The signing key must be the one the apps trust, before anything is published.
+          [ -n "$UPDATE_SIGNING_KEY" ] || { echo "::error::UPDATE_SIGNING_KEY is not configured (docs/development/releasing.md, \"Update manifest\")"; exit 1; }
+          [ -f "$UPDATE_PUBLIC_KEY" ] || { echo "::error::$UPDATE_PUBLIC_KEY is missing at the workflow's commit"; exit 1; }
+          if ! diff <(openssl pkey -pubout <<<"$UPDATE_SIGNING_KEY") "$UPDATE_PUBLIC_KEY" > /dev/null; then
+            echo "::error::UPDATE_SIGNING_KEY is not the key of crates/ferrybeam-api/update-signing.pub.pem; installed apps would refuse the update manifest"
+            exit 1
+          fi
           cat > "$RUNNER_TEMP/lib.sh" <<'EOF'
           for v in R2_ACCOUNT_ID AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
             [ -n "${!v}" ] || { echo "::error::$v is not configured (docs/development/releasing.md, \"Automated release\")"; exit 1; }
@@ -1083,16 +1147,35 @@ jobs:
           # put <local file> <key> <content type> [extra]: cached for five minutes, so a
           # republish reaches every visitor quickly.
           put() { s3 cp "$1" "s3://$R2_BUCKET/$2" --content-type "$3" --cache-control 'public, max-age=300' "${@:4}"; }
-          # get_latest: latest.json into ./latest.json. A missing file starts empty; any
-          # other read error stops, so no platform's entry is ever lost.
+          # get_latest: the published versions into ./latest.json. The download site holds
+          # them as {"signed": <text>, "signature": <Ed25519 signature over that text>}
+          # (docs/development/releasing.md, "Update manifest"). Only a text whose signature
+          # verifies with the apps' public key is used, so what someone else wrote to the
+          # site is never signed again. A missing, unsigned or changed file stops the run.
           get_latest() {
-            local out
-            if out="$(s3api head-object --bucket "$R2_BUCKET" --key latest.json 2>&1)"; then
-              s3 cp "s3://$R2_BUCKET/latest.json" latest.json
-            elif grep -qE '404|Not Found' <<<"$out"; then
-              echo '{}' > latest.json
-            else
-              echo "$out"; return 1
+            local sig
+            rm -f latest.json latest.signed.json
+            if ! s3 cp "s3://$R2_BUCKET/latest.json" latest.signed.json; then
+              echo "::error::latest.json cannot be read from the download site; if it is gone, sign one by hand (docs/development/releasing.md, \"Update manifest\")"
+              return 1
+            fi
+            if ! jq -e 'type == "object" and (.signed | type == "string") and (.signature | type == "string")' latest.signed.json > /dev/null; then
+              echo "::error::latest.json on the download site is not a signed manifest (docs/development/releasing.md, \"Update manifest\")"
+              return 1
+            fi
+            sig="$(mktemp)"
+            jq -j '.signed' latest.signed.json > latest.json || return 1
+            if ! jq -r '.signature' latest.signed.json | base64 -d > "$sig" ||
+              ! openssl pkeyutl -verify -pubin -inkey "$UPDATE_PUBLIC_KEY" -rawin -in latest.json -sigfile "$sig" > /dev/null; then
+              rm -f "$sig" latest.json
+              echo "::error::the signature of latest.json on the download site does not verify: someone else changed it (docs/development/releasing.md, \"Update manifest\")"
+              return 1
+            fi
+            rm -f "$sig"
+            if ! jq -e 'type == "object"' latest.json > /dev/null; then
+              rm -f latest.json
+              echo "::error::the signed text of latest.json is not a JSON object"
+              return 1
             fi
           }
           # allowed <platform>: this version is at least the platform's published one.
@@ -1122,18 +1205,55 @@ jobs:
             jq --arg p "$1" --argjson rec "$rec" '.[$p] = ($rec | del(.platform))' latest.json > latest.new.json
             mv latest.new.json latest.json
           }
+          # publish_latest: signs ./latest.json and uploads it in the form get_latest reads,
+          # which is also what the apps read when they check for updates. Before signing,
+          # every package must be where this workflow puts that version's files; the
+          # signature is checked against the public key the apps carry before the upload.
+          publish_latest() {
+            local key sig misplaced
+            misplaced="$(jq -r --arg base "$DOWNLOAD_BASE_URL" '
+              to_entries[] | .key as $platform | .value as $e
+              | [$e, $e.portable, (($e.files // {}) | .[])][]
+              | select(type == "object" and has("sha256"))
+              | select((.url | type) != "string"
+                  or ((.url | startswith("\($base)/releases/\($e.version)/")) | not))
+              | "\($platform): \(.url)"' latest.json)" || return 1
+            if [ -n "$misplaced" ]; then
+              echo "::error::not signing latest.json, a package is not under its version's releases/ folder: $misplaced"
+              return 1
+            fi
+            key="$(mktemp)"
+            sig="$(mktemp)"
+            printf '%s\n' "$UPDATE_SIGNING_KEY" > "$key"
+            if ! openssl pkeyutl -sign -inkey "$key" -rawin -in latest.json -out "$sig"; then
+              rm -f "$key" "$sig"
+              echo "::error::could not sign the update manifest"
+              return 1
+            fi
+            rm -f "$key"
+            if ! openssl pkeyutl -verify -pubin -inkey "$UPDATE_PUBLIC_KEY" -rawin -in latest.json -sigfile "$sig" > /dev/null; then
+              rm -f "$sig"
+              echo "::error::the update manifest's signature does not verify with the apps' public key"
+              return 1
+            fi
+            jq -n --rawfile signed latest.json --arg signature "$(base64 -w0 "$sig")" \
+              '{signed: $signed, signature: $signature}' > latest.signed.json || return 1
+            rm -f "$sig"
+            put latest.signed.json latest.json application/json || return 1
+          }
           EOF
 
       - name: Download site
         env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
         run: |
           set -euo pipefail
           . "$RUNNER_TEMP/lib.sh"
-          echo "Android: $ANDROID_OK, iPhone: $IOS_OK, Mac: $MACOS_OK, Windows: $WINDOWS_OK, CLI: $CLI_OK" >> "$GITHUB_STEP_SUMMARY"
-          [ "$ANDROID_OK" = true ] || [ "$IOS_OK" = true ] || [ "$MACOS_OK" = true ] || [ "$WINDOWS_OK" = true ] || [ "$CLI_OK" = true ] || exit 0
+          echo "Android: $ANDROID_OK, iPhone: $IOS_OK, Mac: $MACOS_OK, Windows: $WINDOWS_OK, CLI: $CLI_OK, Web: $WEB_OK" >> "$GITHUB_STEP_SUMMARY"
+          [ "$ANDROID_OK" = true ] || [ "$IOS_OK" = true ] || [ "$MACOS_OK" = true ] || [ "$WINDOWS_OK" = true ] || [ "$CLI_OK" = true ] || [ "$WEB_OK" = true ] || exit 0
           get_latest
 
           if [ "$ANDROID_OK" = true ] && allowed android; then
@@ -1198,46 +1318,15 @@ jobs:
             record cli "$(jq -n --argjson f "$files" '{files: $f}')"
           fi
 
+          # Deployed by the job before this one.
+          if [ "$WEB_OK" = true ] && allowed web; then
+            record web '{"url": "https://web.ferrybeam.com"}'
+            echo "Web: https://web.ferrybeam.com" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
           # Written last, so it only ever names files that are already there.
-          put latest.json latest.json application/json
+          publish_latest
           cat latest.json
-
-      - name: Check web version
-        id: web
-        if: env.WEB_BUILT == 'true'
-        env:
-          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-        run: |
-          set -euo pipefail
-          . "$RUNNER_TEMP/lib.sh"
-          get_latest
-          allowed web
-
-      - name: Deploy web version
-        if: steps.web.outcome == 'success'
-        uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4.1.3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.R2_ACCOUNT_ID }}
-          wranglerVersion: 4.169.1
-          workingDirectory: artifacts/web
-          command: deploy
-
-      - name: Record web version
-        if: steps.web.outcome == 'success'
-        env:
-          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-        run: |
-          set -euo pipefail
-          . "$RUNNER_TEMP/lib.sh"
-          get_latest
-          record web '{"url": "https://web.ferrybeam.com"}'
-          put latest.json latest.json application/json
-          echo "Web: https://web.ferrybeam.com" >> "$GITHUB_STEP_SUMMARY"
 
       # A platform that was selected but did not publish fails the run, after the others
       # have been published. Tags are made by hand (docs/development/releasing.md,

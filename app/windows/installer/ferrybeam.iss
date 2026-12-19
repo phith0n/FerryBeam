@@ -12,6 +12,11 @@
 ; whether to delete the user's data (identity, paired devices, messages, received files) as well;
 ; the answer defaults to No, which keeps it so a reinstall picks up where it left off. A silent
 ; uninstall never asks and keeps the data.
+;
+; The app updates itself with this installer (app/lib/state/update_controller.dart): it downloads
+; it and runs it with /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /RELAUNCH=1. The installer closes
+; the running app (StopApp), installs, and because of /RELAUNCH=1 opens the app again. A silent
+; install without /RELAUNCH=1 (the release workflow's check on a build machine) never starts it.
 
 #ifndef AppVersion
   #error Define AppVersion, e.g. /DAppVersion=1.0.2
@@ -89,6 +94,8 @@ Name: "{autodesktop}\FerryBeam"; Filename: "{app}\ferrybeam.exe"; Check: not IsU
 
 [Run]
 Filename: "{app}\ferrybeam.exe"; Description: "{cm:LaunchProgram,FerryBeam}"; Flags: nowait postinstall skipifsilent
+; The app's own update: a silent install started with /RELAUNCH=1 opens the app again.
+Filename: "{app}\ferrybeam.exe"; Flags: nowait skipifnotsilent; Check: RelaunchRequested
 
 [Code]
 const
@@ -108,6 +115,12 @@ end;
 function IsUpdate: Boolean;
 begin
   Result := Updating;
+end;
+
+// /RELAUNCH=1 on the command line: the app started this install to update itself.
+function RelaunchRequested: Boolean;
+begin
+  Result := ExpandConstant('{param:RELAUNCH|0}') = '1';
 end;
 
 // Ends a running FerryBeam from the install folder before its files are replaced or removed.

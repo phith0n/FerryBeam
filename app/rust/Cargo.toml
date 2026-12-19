@@ -18,6 +18,8 @@ flutter_rust_bridge = "=2.13.0"
 # The core library. It lives in the repository workspace; this crate stays
 # outside it (see above) and refers to it by path.
 ferrybeam-core = { path = "../../crates/ferrybeam-core" }
+# Checking for app updates and downloading them (src/api/update.rs).
+ferrybeam-api = { path = "../../crates/ferrybeam-api", features = ["client"] }
 # Only for `iroh::dns::install_android_jni_context` (src/android.rs). Same
 # version and features as the core, so no second copy is built.
 iroh = { version = "=1.4.1", default-features = false, features = ["tls-ring", "portmapper", "unstable-custom-transports"] }

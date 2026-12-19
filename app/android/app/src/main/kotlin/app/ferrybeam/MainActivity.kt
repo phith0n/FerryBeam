@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ContentResolver
 import android.content.Intent
@@ -133,6 +134,10 @@ class MainActivity : FlutterActivity() {
                         Log.i(TAG, "multicast lock held=${MulticastLock.isHeld()}")
                         result.success(null)
                     }
+                    // lib/platform/real_platform_services.dart (updateMode):
+                    // an app from Google Play is updated by the store.
+                    "installerPackage" -> result.success(installerPackage())
+                    "openUrl" -> openUrl(call.argument<String>("url"), result)
                     else -> result.notImplemented()
                 }
             }
@@ -199,6 +204,38 @@ class MainActivity : FlutterActivity() {
             // core (lib/state/outbox.dart cleans them up).
             "outboxDir" to File(cacheDir, OUTBOX).absolutePath,
         )
+    }
+
+    /** The package that installed FerryBeam (`com.android.vending` for Google Play), or null. */
+    private fun installerPackage(): String? = try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            packageManager.getInstallSourceInfo(packageName).installingPackageName
+        } else {
+            @Suppress("DEPRECATION")
+            packageManager.getInstallerPackageName(packageName)
+        }
+    } catch (e: Exception) {
+        Log.w(TAG, "installer package unknown", e)
+        null
+    }
+
+    /** Opens a new version's download page in the browser; only https addresses. */
+    private fun openUrl(url: String?, result: MethodChannel.Result) {
+        val uri = url?.let(Uri::parse)
+        if (uri == null || uri.scheme != "https" || uri.host.isNullOrEmpty()) {
+            result.error("invalid_url", "only https addresses are opened", null)
+            return
+        }
+        try {
+            startActivity(
+                Intent(Intent.ACTION_VIEW, uri)
+                    .addCategory(Intent.CATEGORY_BROWSABLE)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+            result.success(null)
+        } catch (e: ActivityNotFoundException) {
+            result.error("no_browser", "no app opens web addresses", null)
+        }
     }
 
     private fun requestNotificationPermission(result: MethodChannel.Result) {

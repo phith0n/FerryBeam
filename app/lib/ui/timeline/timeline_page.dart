@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../backend/backend.dart';
 import '../../l10n/gen/l10n.dart';
 import '../../platform/photo_log.dart';
+import '../../platform/platform_services.dart' show UpdateMode;
 import '../../theme/theme.dart';
 import '../devices/device_detail.dart';
 import '../format.dart';
@@ -74,6 +75,7 @@ class HomeBanners extends StatelessWidget {
       _CircleBanner(onAddDevice: onAddDevice),
       const _RelayDownBanner(),
       const _StorageBanner(),
+      const _UpdateBanner(),
     ],
   );
 }
@@ -1388,6 +1390,101 @@ class _RelayDownBanner extends StatelessWidget {
               child: Text(l.relayDownAction),
             ),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A newer FerryBeam ([UpdateController.bannerVisible]): which version, the
+/// one button that gets it ("Update" where the app installs it itself,
+/// "Download" where the browser gets the package) and "Later", which hides
+/// it until a later version (Settings > About keeps it). While the update
+/// downloads and installs, how far it is.
+class _UpdateBanner extends StatelessWidget {
+  const _UpdateBanner();
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L10n.of(context);
+    final c = context.fb;
+    final app = AppScope.of(context);
+    final updates = app.updates;
+    final update = updates?.available;
+    if (updates == null || update == null || !updates.bannerVisible) {
+      return const SizedBox.shrink();
+    }
+    final later = TextButton(
+      key: const ValueKey('update-banner-later'),
+      onPressed: updates.dismiss,
+      child: Text(l.updateLater),
+    );
+    final String text;
+    final List<Widget> actions;
+    double? fraction;
+    switch (updates.phase) {
+      case UpdatePhase.downloading:
+        fraction = updates.progress ?? 0;
+        text = l.updateDownloading((fraction * 100).floor());
+        actions = const [];
+      case UpdatePhase.installing:
+        text = l.updateInstalling;
+        actions = const [];
+      case UpdatePhase.failed:
+        text = l.updateFailed;
+        actions = [
+          TextButton(
+            key: const ValueKey('update-banner-action'),
+            onPressed: updates.startUpdate,
+            child: Text(l.retry),
+          ),
+          later,
+        ];
+      case UpdatePhase.idle || UpdatePhase.checking:
+        text = l.updateBanner(update.version);
+        actions = [
+          TextButton(
+            key: const ValueKey('update-banner-action'),
+            onPressed: updates.startUpdate,
+            child: Text(
+              updates.mode == UpdateMode.install ? l.updateInstall : l.download,
+            ),
+          ),
+          later,
+        ];
+    }
+    return Container(
+      key: const ValueKey('update-banner'),
+      margin: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+      padding: const EdgeInsets.fromLTRB(14, 10, 8, 4),
+      decoration: BoxDecoration(
+        color: c.paper,
+        borderRadius: BorderRadius.circular(FbShape.control),
+        border: Border.all(color: c.inkFaint),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.upgrade_rounded, size: 18, color: c.inkSoft),
+              const SizedBox(width: 10),
+              Expanded(child: Text(text, style: context.text.bodyMedium)),
+            ],
+          ),
+          if (fraction != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(28, 8, 6, 0),
+              child: LinearProgressIndicator(
+                key: const ValueKey('update-banner-progress'),
+                value: fraction,
+              ),
+            ),
+          if (actions.isNotEmpty)
+            Wrap(alignment: WrapAlignment.end, children: actions)
+          else
+            const SizedBox(height: 6),
         ],
       ),
     );

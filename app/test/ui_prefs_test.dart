@@ -26,6 +26,48 @@ void main() {
     expect(p.theme, ThemeChoice.system);
     expect(p.language, LanguageChoice.system);
     expect(p.photosAsOriginals, isFalse);
+    expect(p.autoUpdateCheck, isTrue);
+    expect(p.dismissedUpdate, isNull);
+  });
+
+  test('a file written before update checks (every older field, none of '
+      'the new ones) loads: checks on, no banner closed', () {
+    prefs().writeAsStringSync(
+      jsonEncode({
+        'slowLimit': 25 << 20,
+        'enterSends': false,
+        'notifyMessages': true,
+        'notificationContent': true,
+        'theme': 'dark',
+        'language': 'en',
+        'photosAsOriginals': true,
+      }),
+    );
+    final controller = AppController(FakeBackend(autoSimulate: false))
+      ..loadPrefs(dir.path);
+    expect(controller.uiPrefs.autoUpdateCheck, isTrue);
+    expect(controller.uiPrefs.dismissedUpdate, isNull);
+    expect(controller.uiPrefs.enterSends, isFalse);
+    expect(controller.uiPrefs.theme, ThemeChoice.dark);
+
+    // Saving writes the new fields next to the old ones; a closed banner
+    // is absent until there is one.
+    controller.setUiPrefs(controller.uiPrefs.copyWith(autoUpdateCheck: false));
+    var json = jsonDecode(prefs().readAsStringSync()) as Map;
+    expect(json['autoUpdateCheck'], isFalse);
+    expect(json.containsKey('dismissedUpdate'), isFalse);
+    expect(json['slowLimit'], 25 << 20);
+    expect(json['photosAsOriginals'], isTrue);
+
+    controller.setUiPrefs(
+      controller.uiPrefs.copyWith(dismissedUpdate: '1.2.0'),
+    );
+    json = jsonDecode(prefs().readAsStringSync()) as Map;
+    expect(json['dismissedUpdate'], '1.2.0');
+    final again = AppController(FakeBackend(autoSimulate: false))
+      ..loadPrefs(dir.path);
+    expect(again.uiPrefs.autoUpdateCheck, isFalse);
+    expect(again.uiPrefs.dismissedUpdate, '1.2.0');
   });
 
   test('a file written by 1.0.0 (only the slow-connection size) loads: the '
@@ -64,6 +106,8 @@ void main() {
       theme: ThemeChoice.light,
       language: LanguageChoice.en,
       photosAsOriginals: true,
+      autoUpdateCheck: false,
+      dismissedUpdate: '1.4.2',
     );
     AppController(FakeBackend(autoSimulate: false))
       ..loadPrefs(dir.path)
@@ -84,6 +128,8 @@ void main() {
         'theme': 'purple',
         'language': 7,
         'photosAsOriginals': 'yes',
+        'autoUpdateCheck': 'no',
+        'dismissedUpdate': 7,
         'slowLimit': 'lots',
       }),
     ]) {
