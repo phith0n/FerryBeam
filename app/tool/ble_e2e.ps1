@@ -5,7 +5,7 @@
 # Touches only app.ferrybeam.dev on the phone; changes no system setting.
 #
 #   powershell -File tool\ble_e2e.ps1 [-SkipInstall] [-MiB 1]
-param([switch]$SkipInstall, [int]$MiB = 1, [string]$Serial = '41130DLJH001A7')
+param([switch]$SkipInstall, [int]$MiB = 1, [ValidateSet('both', 'w2p', 'p2w')][string]$Direction = 'both', [string]$Serial = '41130DLJH001A7')
 $ErrorActionPreference = 'Stop'
 $Pkg = 'app.ferrybeam.dev'
 if ($Pkg -ne 'app.ferrybeam.dev') { throw "refusing to touch package $Pkg" }
@@ -64,13 +64,16 @@ Pop-Location
 $p2wSha = (Get-FileHash -Algorithm SHA256 "$W\src\p2w-expected.bin").Hash.ToLower()
 
 $log = 'ferrybeam_core=debug'
-$pc = Start-Process $Exe -PassThru -ArgumentList @("`"--data-dir=$W\A`"", '--device-name=PC-A', '--auto-accept', "`"--ticket-out=$W\ticket.txt`"",
+$pcArgs = @("`"--data-dir=$W\A`"", '--device-name=PC-A', '--auto-accept', "`"--ticket-out=$W\ticket.txt`"",
   "`"--test-log=$W\A.log`"", '--auto-download', '--log-timeline', '--locale=zh', '--window=1000x720', '--policy=offline', "--log=$log",
-  '--send-text=hello_from_pc', "`"--send-file=$w2p`"")
+  '--send-text=hello_from_pc')
+if ($Direction -ne 'p2w') { $pcArgs += "`"--send-file=$w2p`"" }
+$pc = Start-Process $Exe -PassThru -ArgumentList $pcArgs
 if (-not (Wait-Until { Test-Path "$W\ticket.txt" } 60)) { Write-Output 'NO TICKET'; exit 4 }
 $ticket = (Get-Content "$W\ticket.txt").Trim()
 $t0 = Get-Date
-Adb shell "am start -n $Activity --es fb_args '--join=$ticket --policy=offline --auto-download --log-timeline --log=$log --send-text=hello_from_pixel --send-generated=p2w.bin:${MiB}:9'" | Out-Null
+$phoneSend = if ($Direction -ne 'w2p') { "--send-generated=p2w.bin:${MiB}:9" } else { '' }
+Adb shell "am start -n $Activity --es fb_args '--join=$ticket --policy=offline --auto-download --log-timeline --log=$log --send-text=hello_from_pixel $phoneSend'" | Out-Null
 
 $paired = Wait-Until { (Has "$W\A.log" 'pairing accepted') -or (Has "$W\A.log" 'pairing_interrupted') } 90
 $pairOk = (Has "$W\A.log" 'pairing accepted') -and -not (Has "$W\A.log" 'pairing_interrupted')
@@ -78,12 +81,13 @@ Write-Output "pair: host accepted=$pairOk ($([int]((Get-Date) - $t0).TotalSecond
 $texts = Wait-Until { (Has "$W\A.log" 'hello_from_pixel') -and (Has "$W\phone.log" 'hello_from_pc') } 90
 Write-Output "texts both ways: $texts ($([int]((Get-Date) - $t0).TotalSeconds) s)"
 $budget = 120 + $MiB * 60
-$files = Wait-Until { (LastLine "$W\A.log" 'FB_TEST download done p2w\.bin ') -and (LastLine "$W\phone.log" 'FB_TEST download done w2p\.bin ') } $budget
+$files = Wait-Until { (($Direction -eq 'w2p') -or (LastLine "$W\A.log" 'FB_TEST download done p2w\.bin ')) -and (($Direction -eq 'p2w') -or (LastLine "$W\phone.log" 'FB_TEST download done w2p\.bin ')) } $budget
 $a = LastLine "$W\A.log" 'FB_TEST download done p2w\.bin '
 $b = LastLine "$W\phone.log" 'FB_TEST download done w2p\.bin '
 Write-Output "files both ways: $files ($([int]((Get-Date) - $t0).TotalSeconds) s)"
-if ($a) { Write-Output ("phone -> PC: MiB/s=$(Field $a 'MiB/s') elapsed_ms=$(Field $a 'elapsed_ms') hash ok=" + ($a -match $p2wSha)) }
-if ($b) { Write-Output ("PC -> phone: MiB/s=$(Field $b 'MiB/s') elapsed_ms=$(Field $b 'elapsed_ms') hash ok=" + ($b -match $w2pSha)) }
+function Rate([string]$l) { $ms = [double](Field $l 'transfer_ms'); if ($ms -gt 0) { [int]([double](Field $l 'size') / 1024 / ($ms / 1000)) } else { '?' } }
+if ($a) { Write-Output ("phone -> PC: transfer_ms=$(Field $a 'transfer_ms') about $(Rate $a) KB/s, hash ok=" + ($a -match $p2wSha)) }
+if ($b) { Write-Output ("PC -> phone: transfer_ms=$(Field $b 'transfer_ms') about $(Rate $b) KB/s, hash ok=" + ($b -match $w2pSha)) }
 $core = "$W\A\logs\ferrybeam.log"
 Write-Output '--- paths the PC saw'
 Select-String -Path $core -Pattern 'peer path' -Encoding UTF8 | ForEach-Object { ($_.Line -replace '^\S+ (\S+) .*?(peer path.*)$', '$1 $2') } | Select-Object -Last 6
