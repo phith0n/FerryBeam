@@ -349,14 +349,9 @@ async fn removed_member_is_refused_and_starts_over() {
     b.leave_circle().await.unwrap();
     let ok = wait_until(LONG, || a.member_count() == 1 && b.member_count() == 1).await;
     assert!(ok, "alpha: {:?}", a.circle());
-    // A device that left is out for good under this identity, like a
-    // removed one: it comes back only as a new device.
-    let ticket = a
-        .create_pairing_ticket(ferrybeam_core::TicketKind::Text)
-        .await
-        .unwrap();
-    let again = b.pair(&ticket).await;
-    assert!(matches!(again, Err(Error::DeviceRemoved)), "{again:?}");
+    // Beta can be paired again at once and gets its history back in sync.
+    pair(&a, &b).await;
+    assert_eq!(a.item_ids(), b.item_ids());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

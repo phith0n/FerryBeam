@@ -376,8 +376,7 @@ Android 清单加了 `android:allowBackup="false"`：设备身份不应随备份
 |---|---|
 | 删除 `Circle.leaving`（退出、被移除都立即换成单人圈） | `Circle.leaving`、`AppController.leaving`、时间线的"正在断开"提示、发送框的拒绝发送都删除；文案 `leavingBanner`、`composerLeaving` 删除 |
 | 删除错误码 `not_recognized`、`member_forked`、`log_rewound` | `NotRecognizedAlert`、`ForkedAlert` 删除，`CircleAlert` 只剩 `RemovedAlert`；文案 `notRecognizedBanner`、`forkedBanner`、`forkedRemove`、`errNotRecognized`、`errMemberForked`、`errLogRewound` 删除 |
-| 新增错误码 `device_removed`（被移除过的设备用原身份配对） | 文案 `errDeviceRemoved`："这台设备之前被移除过，不能直接重新添加。请先清除它上面 FerryBeam 的数据（手机上可卸载后重装），再重新添加。" |
-| 被移除的设备不能用原身份回来 | `removedBanner` / `errRemoved` 改为说明要先清除数据；提示条去掉"添加设备"按钮，只留"知道了" |
+| 被移除或退出的设备经一次新的配对直接回来 | `removedBanner` / `errRemoved`："此设备已不再与你的其他设备配对，已有的内容仍然保留。重新添加即可继续使用。"；提示条保留"添加设备""知道了" |
 | `confirm_relay(item, allow)` 去掉线路参数 | `Backend.confirmRelay(item, allow:)`、`AppController.confirmRelay` 去掉 `via`；`FakeBackend` 一次同意对所有慢速线路有效 |
 | 配对：加入方立即成功，接纳方收到确认才算（5.3） | 添加设备页配对中只显示转圈和"正在添加"（删掉 60 秒进度条和 `pairJoinWaiting`）；两台都收到 `Paired` → "已添加'X'"并关页面 |
 | 清除数据换新身份 | `resetDataAndRestart` 先单独删 `identity.key`，再逐项删其余内容，个别占用中的文件不让整个重置失败；核心库发现数据库不在而密钥还在时也会换新身份 |

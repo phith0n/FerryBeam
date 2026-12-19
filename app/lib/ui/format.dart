@@ -122,7 +122,6 @@ String? localizedError(L10n l, String code) => switch (code) {
   'mailbox_full' => l.errMailboxFull,
   'mailbox_forbidden' => l.errMailboxForbidden,
   'insufficient_space' => l.errInsufficientSpace,
-  'device_removed' => l.errDeviceRemoved,
   _ => null,
 };
 

@@ -143,9 +143,6 @@ pub fn describe(code: ErrorCode) -> &'static str {
         ErrorCode::PairingInterrupted => {
             "配对在完成前中断，两边都没有改变；请重新生成票据再配对一次"
         }
-        ErrorCode::DeviceRemoved => {
-            "这台设备以前被移出过设备圈，不能用原身份回来；请在它上面清除数据（换新身份）后重新配对"
-        }
         ErrorCode::MailboxFull => "对方的服务端信箱已满，稍后自动重试",
         ErrorCode::MailboxForbidden => "服务端拒绝向该设备投递（对方未登记或已不在圈内）",
         _ => "",

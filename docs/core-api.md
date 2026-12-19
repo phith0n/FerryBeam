@@ -2,7 +2,7 @@
 
 本文档描述核心库 `crates/ferrybeam-core` 对外的全部接口，目标是：只看这份文档就能写出命令行端和
 Dart（flutter_rust_bridge）绑定。规格见 `docs/design.md`；与规格不一致的地方集中列在第 14 节；
-成员模型（谁算成员、移除为什么是永久的、明确不保证什么）在第 13 节。
+成员模型（谁算成员、被移除的设备怎样才能回来、明确不保证什么）在第 13 节。
 **消息模型是点对点的**（`docs/p2p-design.md`，2026-11-18 起）：每条消息写明发给哪几台设备，只在作者与这些设备之间传递；
 设备圈的日志（成员账本）只记成员变更和设备信息。
 
@@ -314,10 +314,10 @@ JSON 例：
 （等消息用 `wait_delivered`，5.5）；没有其他成员或都离线时会等满超时。
 
 `async fn remove_member(&self, id: DeviceId) -> Result<()>`
-把设备移出圈：签一条 `MemberRemove`，**立即生效、永久有效**（第 13 节）。本机从此拒绝它的连接、不收它的消息和它签的任何操作、
+把设备移出圈：签一条 `MemberRemove`，**立即生效**，直到一次新的配对重新接纳它为止（第 13 节）。本机从此拒绝它的连接、不收它的消息和它签的任何操作、
 不向它发送；发给它、还没送到的投递全部取消（`cancelled`）。其他成员同步到（或从信箱收到）这条移除后同样处理。
 被移除的设备下次连上任一已得知的成员时，拒绝帧里带着这条移除，它据此换成单人新圈并发 `Error{removed_from_circle}`，本机内容全部保留。
-它用原来的身份**永远回不来**：再配对时对方回 `DeviceRemoved`（5.3）；要回来只能清除数据（换新身份）后重新配对。
+它**不经一次新的配对回不来**：它自己签的准入不算数，没有配对码进不来；用户再配对一次（任一方向、原身份、不用清数据）它就直接回来。
 它在被移除**之前**拉进来的设备仍是成员。不等待任何同步，不会被拒绝或卡住。`id` 是自己时等同 `leave_circle`。
 错误：`NotMember`（不是成员，或已经被移除）。
 
@@ -341,7 +341,7 @@ JSON 例：
 | 已有设备组 | 已有另一个设备组 | 不合并。两边都不变，`pair` 返回 `BothInCircles` |
 | 两台已在同一组 | | 两边都不变，`pair` 返回 `AlreadyPaired` |
 
-"已有设备组" = 本机的成员多于一个。被移除过的设备（在出码方或用码方的圈里）用原身份配对时，对方回 `Removed`，两边都返回 `DeviceRemoved`。
+"已有设备组" = 本机的成员多于一个。被移除过或退出过的设备再配对，和新设备一样直接成功（接纳方签的新准入比那条移除新，13.1）。
 
 - 一台设备同一时刻只参与一次"自己可能搬家"的配对，搬家期间也不接纳别人，否则回 `PairingBusy`（两台设备同时互扫对方的码时，
   至多一边成功，另一边得到 `PairingBusy` 或 `AlreadyPaired`，不会出现"各自搬进对方刚离开的圈"）。`PairingBusy` 都可以稍后原样重试，票据不作废。
@@ -414,7 +414,6 @@ JSON 例：
 | `BothInCircles` | 两台设备各自已有设备组，且不是同一组。两边都没有改变；这张票据已被用掉 |
 | `AlreadyPaired` | 两台设备已在同一组。两边都没有改变；这张票据已被用掉 |
 | `PairingBusy` | 有一台设备正在进行另一次配对。两边都没有改变；稍后重试，票据没有被用掉 |
-| `DeviceRemoved` | 加入的一方以前被这个圈移除过，不能用原身份回来。两边都没有改变；清除它的数据（换新身份）后可以配对 |
 | `PairingUnreachable(原因)` | 用票据里的地址**连不上**对方（`Offline` 策略下票据的中转地址不会被使用） |
 | `PairingInterrupted(原因)` | **已经连上**对方，但在配对完成前连接中断（对方退出、断网等）；或接纳的一方 10 秒内没收到对方"已采用"的确认。两边都没有改变，可以重试 |
 | `TicketRefused` | 对方不认这张票据（密钥错、已用过、已作废——包括对方已关掉"添加设备"页） |
@@ -669,7 +668,6 @@ events.into_stream() -> impl Stream<Item = Event> + Send + Unpin   // futures �
 | `both_in_circles` | `pair` | **2026-11-19 新增**（取代 `already_in_circle`，后者已删除）。两台设备各自已有设备组，无法配对；两边都没有改变 |
 | `already_paired` | `pair` | **2026-11-19 新增**。两台设备已在同一组 |
 | `pairing_busy` | `pair` | 有一台设备正在进行另一次配对；稍后重试 |
-| `device_removed` | `pair` | **2026-11-19 新增**。加入的一方以前被这个圈移除过，不能用原身份回来；清除它的数据（换新身份）后可以配对 |
 | `not_member` | 多处 | 设备不是成员（发送时：名单里有不是在册成员的设备） |
 | `no_recipients` | 发送 | 没有可发的设备：本机还没有其他在册成员，或名单里只有本机 |
 | `not_found` | 多处 | 条目 / 请求不存在 |
@@ -827,7 +825,7 @@ MsgPayload {
 ### 10.2 配对
 
 **2026-11-19 改（ALPN `ferrybeam/pair/5`，与旧版本不兼容，发布前不做兼容）：`PairRequest` 增加 `invite`、`grouped`；`PairStatus` 增加 `Reversed`、
-`BothInCircles`、`SameCircle`、`Busy`、`Removed`；`PairResponse` 的字段 5（创始者）退役、增加 6 `removals`；配对连接上不再传日志。票据（`PairTicket`）的格式没有变。** 下文"用码方"= 扫 / 粘贴了票据、发起连接的设备，"出码方"= 生成票据的设备。
+`BothInCircles`、`SameCircle`、`Busy`；`PairResponse` 的字段 5（创始者）退役、增加 6 `removals`；配对连接上不再传日志。票据（`PairTicket`）的格式没有变。** 下文"用码方"= 扫 / 粘贴了票据、发起连接的设备，"出码方"= 生成票据的设备。
 
 用码方按票据拨号（连接按设备公钥建立，对端就是票据里的那台），开一条双向流，发
 `PairRequest{secret(16), name, platform, invite, grouped}`（出码方最多读 4 KiB）：
@@ -843,7 +841,7 @@ MsgPayload {
 | 只有自己 | 接纳对方 | 回 `Reversed`，加入对方 |
 | 已有设备组 | 接纳对方（按 5.3 的规则决定是否先问用户） | `SameCircle`（对方是本圈成员）或 `BothInCircles` |
 
-用码方在出码方的移除名单上时，不论哪种组合都回 `Removed`；接纳的一方（含反向流程里的用码方）发现要接纳的设备在本圈移除名单上时同样回 `Removed`。
+被移除过的设备照常按上表处理：接纳它时签的新准入使它重新成为成员。
 
 - **接纳对方**：出码方签一条 `MemberAdd`（**先不入账**），回 `PairResponse{status=Accepted, circle_id, members[]（含对方）, add_op, removals[]}`，
   然后结束自己这一侧的流。用码方验签后直接采用快照（13.1），再结束自己这一侧的流（FIN，不带数据）作为"已采用"的确认，等对方确认收到（最多 10 秒）
@@ -853,7 +851,7 @@ MsgPayload {
   发 `PairRequest{secret = 刚收到的 invite, name, platform, invite 空, grouped 否}`——就是一台设备加入另一台时发的那个请求，
   只是密钥换成邀请。用码方在这条流上按"接纳对方"的流程应答（`Accepted` + 快照），出码方按加入方的流程采用、确认。
   两边跑的是同一份加入 / 接纳代码（`ask` + `adopt` / `admit`），`MemberAdd` 的签发、确认都没有第二套实现。
-- 其余状态（`BothInCircles=7 / SameCircle=8 / Busy=9 / Removed=10`）：什么都不改。**只有 `Busy` 把票据放回可以再用**（暂时的忙；若其间页面关闭作废过票据、
+- 其余状态（`BothInCircles=7 / SameCircle=8 / Busy=9`）：什么都不改。**只有 `Busy` 把票据放回可以再用**（暂时的忙；若其间页面关闭作废过票据、
   或票据已到期，则不放回）；`BothInCircles` / `SameCircle` 把票据用掉——它们透露了出码方的状态，放回就能被反复试探。三种都先停 0.5 秒再回。
 - **时限**（持码的对端不能长期占住本机的配对名额）：发请求（开流 + 写帧）10 秒；反向流程里出码方等接纳应答 10 秒（用码方不问用户，立即回）；
   接纳方发快照、等确认各 10 秒；写终态帧 3 秒。超时即关闭连接、释放名额，返回 `PairingInterrupted` / `PairingTimeout`（可重试）。
@@ -863,7 +861,7 @@ MsgPayload {
 在用码方收到 `Reversed` 之后 10 秒内到达（邀请因此最多存活到那时：等第一条应答最多 `pairing_response_timeout` + 20 秒，再加这 10 秒）；`secret` 与这次 `pair` 生成的邀请逐字节相等（常数时间比较）；请求不带 `invite`、`grouped` 为否。
 不满足就回 `Refused` 并以 `Protocol` 结束。邀请不进入本机的票据表：别的设备、或同一设备经另一条连接出示它，走的是普通的验密钥流程，按"密钥不对"被拒。
 
-`status`：`Accepted=1 / Rejected=2 / Refused=3 / Expired=4 / Timeout=5 / Reversed=6 / BothInCircles=7 / SameCircle=8 / Busy=9 / Removed=10`。
+`status`：`Accepted=1 / Rejected=2 / Refused=3 / Expired=4 / Timeout=5 / Reversed=6 / BothInCircles=7 / SameCircle=8 / Busy=9`。
 
 **出码方验密钥的规则（两类票据、正向反向都一样）**：同时处理的配对连接最多 16 条，多出的直接关闭；每台设备同时最多占 2 条配对连接；
 连接建立后 5 秒内没有发来请求帧就释放。票据一次性：密钥对上即从票据表里取走。过期的票据回 `Expired`（过期 10 分钟内还认得出，之后按不存在回 `Refused`）。
@@ -1222,7 +1220,7 @@ async fn main() -> ferrybeam_core::Result<()> {
 
 实现：`src/membership.rs`（纯函数）、`src/store.rs`（日志、成员操作索引、移除名单）、`src/sync.rs` / `src/pair.rs`（传输）。
 
-**原则（机主 2026-11-19 定）**：普通用户的正常操作必须一次成功。安全上只保两件事：丢失的设备被移除后不再收到新内容；陌生人没有配对码进不来。
+**原则（机主 2026-11-19 定）**：普通用户的正常操作必须一次成功。安全上只保两件事：丢失的设备被移除后不再收到新内容（不经一次新的配对回不来）；陌生人没有配对码进不来。
 传输内容始终端到端加密。不防"拿到设备密钥后伪造历史记录"这类对手——出现这种情况时允许各设备的成员名单不一致或被移除的设备混回来。
 
 ### 13.1 规则
@@ -1230,10 +1228,11 @@ async fn main() -> ferrybeam_core::Result<()> {
 1. **根。** 自己开的圈，根是本机自己。加入别的圈时，接纳方在快照里列出的成员都是根（用户刚当面扫了对方的码，信它），加入方立即是成员。
 2. **准入。** 由根或已被接纳的设备签的 `MemberAdd` 使被点名的设备被接纳。准入可以来自本机持有的日志，也可以是一台设备连上来时出示的、
    由本机认定的成员签的准入（日志还没到也算）。
-3. **移除名单。** 由被接纳过的设备签的 `MemberRemove` 把被点名的设备放进本圈的**移除名单**，永久有效，没有任何操作能把它拿出来。
-   退出 = 签一条移除自己的操作。快照里带着接纳方的移除名单，加入方照单收下。
+3. **移除。** 由被接纳过的设备签的 `MemberRemove` 移除被点名设备**当时的那次准入**；退出 = 签一条移除自己的操作。
+   每台设备按时间戳比较它最新的准入和最新的移除，**后者为准**：之后由成员经一次新的配对签发的准入（比那条移除新）使它重新成为成员。
+   一台设备不能准入它自己，所以被移除的设备自己回不来。当前被移除的设备组成**移除名单**；快照里带着接纳方的移除名单，加入方照单收下。
 4. **成员** = 被接纳的设备（含根）减去移除名单。只有两种判断：是成员，或不是。
-5. **得知某台设备被移除之后，不再收它签的任何操作**（直连、转发、信箱都一样）；之前收下的照旧，所以它被移除**之前**拉进来的设备仍是成员。
+5. **某台设备处于被移除状态时，不收它签的任何操作**（直连、转发、信箱都一样），也不转发它的日志；之前收下的照旧，所以它被移除**之前**拉进来的设备仍是成员。
    例外：别人移除**本机**的那条移除，只要签发者曾被本机接纳过就收（本机可能已经反过来移除了它），本机据此出圈，不会卡在"对方都拒绝我、我却不知道为什么"。
 6. **作者是自己日志的权威。** 一台设备本人（经按公钥认证的连接）出示的、它自己的日志与本机持有的副本不一致时，丢掉副本、以它出示的为准
    （10.3）；别人转来的不一致版本忽略。同一身份再次被接纳（重新配对）时，接纳方直接丢掉持有的旧日志。
@@ -1243,13 +1242,13 @@ async fn main() -> ferrybeam_core::Result<()> {
 ### 13.2 保证（每条都有测试）
 
 - **被移除的设备**：已得知的设备拒绝它的连接（同步和文件传输），不收它的消息，不把新消息和文件发给它，发给它还没送到的全部取消；
-  它签的新操作（含它拉别的身份进来的准入）一律不收；它用原身份重新配对被拒绝（`device_removed`），两个方向都是。它连上任一已得知的设备时
-  从拒绝帧得知自己出圈，换成单人新圈，内容全部保留。测试：`tests/membership.rs`、`tests/policy_security.rs`
+  它签的新操作（含它拉别的身份进来、或准入它自己的）一律不收；**不经一次新的配对回不来**。它连上任一已得知的设备时
+  从拒绝帧得知自己出圈，换成单人新圈，内容全部保留。经一次新的配对（任一方向）它直接回来，回来后正常收发；退出后再配对同理。测试：`tests/membership.rs`、`tests/policy_security.rs`
   （`strangers_and_removed_devices_are_refused_on_every_protocol`）、`store_tests.rs` 的 `a_removal_is_for_good` 等、`p2_p7_a_removed_device_gets_nothing_and_is_not_heard`。
 - **陌生人**：没有有效配对码的设备进不了圈；它自己签的准入、移除不起作用；同步握手、文件请求都被拒。成员变更只认成员签的。
   测试：`a_presented_admission_counts_when_a_member_signed_it`、`the_removed_device_learns_it_and_starts_over`（陌生人的移除无效）、
   `tests/policy_security.rs`、`tests/pair_direction.rs`（票据规则）。
-- **正常路径一次成功**：配对（正向、反向）、移除、退出、清数据后以新身份重新配对、同一身份重新配对（覆盖旧日志）、从旧副本恢复的数据目录。
+- **正常路径一次成功**：配对（正向、反向）、移除、退出、被移除或退出后重新配对、清数据后以新身份重新配对、同一身份重新配对（覆盖旧日志）、从旧副本恢复的数据目录。
   测试：`tests/pair_direction.rs`、`tests/membership.rs`、`tests/lifecycle.rs`（`cleared_data_means_a_new_identity`、
   `unconfirmed_pairing_leaves_both_sides_unchanged`）、`store_tests.rs`（`a_device_is_the_authority_on_its_own_log`、
   `pairing_the_same_device_again_replaces_its_old_log`）。
@@ -1261,7 +1260,7 @@ async fn main() -> ferrybeam_core::Result<()> {
    各设备的名单可能因此不一致。被移除之后，还没得知移除的设备在得知之前仍可能收下它伪造的操作（包括拉进来的新身份）。
 2. **还没得知移除的设备**在得知之前仍把被移除的设备当成员（收它的消息、发消息给它）；得知之后纠正。
 3. **两台设备同时互相移除**时结果取决于谁先得知：先被告知的那台出圈，它签的那条移除随之作废（测试 `mutual_removal_the_first_to_be_told_is_out`）。
-4. **退出也是永久的**：退出过的设备用原身份再也加入不了这个圈，要清除数据（换新身份）后重新配对。
+4. 重新接纳靠时间戳比较：接纳方的时钟比签那条移除的设备慢很多、且它还没收到那条移除时，新准入可能比移除旧，被接纳的设备在已知那条移除的成员那里仍算被移除（再配对一次即可）。
 5. 退出时没有任何成员在线、也没有服务端信箱时，旧成员要等到之后与本机连上（`CircleMismatch` 拒绝帧带着那条移除）才得知；在那之前把本机显示为离线成员。
 6. 配对确认在路上丢失时（加入方已采用、接纳方没收到确认），接纳方先显示失败；加入方之后连上来出示准入时，接纳方照样认它（两边最终一致）。
 7. 移除名单只增不减，没有上限（每条一个设备 ID 加一条操作，很小）。
@@ -1272,7 +1271,7 @@ async fn main() -> ferrybeam_core::Result<()> {
 |---|---|---|
 | §3.2 一台设备只属于一个圈，加入时放弃原来的单人圈 | 已有设备组的设备从不搬家：它用别人的码时，对方（只有自己的话）加入它；两台都有设备组则 `both_in_circles`，需先让其中一台 `leave_circle()` 或被移除（2026-11-19 起；之前是 `join` 返回 `already_in_circle`） | 避免误扫票据就丢掉现有的圈 |
 | §4.1 操作 | 每条操作带 `prev`（作者上一条操作的哈希）；签名域改为 `ferrybeam/op/2` | 每个作者的日志是哈希链，同步按"长度 + 末尾哈希"比较，不一致时以作者本人为准（13.1） |
-| §4.1 `MemberAdd { device }`、`MemberRemove { device }` | 两者都带 `circle_id`；`MemberAdd` 带名字和平台。移除进永久的移除名单，名单不按时间戳折叠（第 13 节） | 按时间戳折叠的成员名单可以被倒填操作改写；2026-11-19 起不防持有设备私钥的对手，只保"被移除者回不来、收不到新内容" |
+| §4.1 `MemberAdd { device }`、`MemberRemove { device }` | 两者都带 `circle_id`；`MemberAdd` 带名字和平台。每台设备的准入和移除按时间戳比较、后者为准（第 13 节） | 2026-11-19 起不防持有设备私钥的对手，只保"被移除的设备不经一次新的配对回不来、收不到新内容" |
 | §4.1 `File` | 带内容的 BLAKE3 哈希；`send_files` 因此要先把文件读一遍 | 安全审查：从非作者的成员处下载时，内容此前没有任何签名可核对 |
 | §4.2 版本向量 | 版本向量是"已核实日志的长度"；接不上日志末尾的操作先等待、**不生效** | 哈希链要求按顺序核实。代价：信箱里先到的后一条要等前一条到了才显示（11.3） |
 | §4.2 同步消息 | 增加了 `Have`（确认 / 请求重发）、`Reject`（带那条移除）；`Hello` 带自己的准入（10.3） | 让发送方知道对方确实收到；让被移除的设备得知自己被移除；让还没同步到准入的成员认得新设备 |
@@ -1294,16 +1293,17 @@ async fn main() -> ferrybeam_core::Result<()> {
 
 **成员模型做减法（2026-11-19 晚，机主决定）——不兼容改动：线上格式变了（ALPN 配对 `/5`、同步 `/4`），数据库布局变了（`SCHEMA_VERSION` 5），删数据目录后重新配对**
 
-- 原则见第 13 节开头；规则只剩：根、准入、永久的移除名单、作者是自己日志的权威。
+- 原则见第 13 节开头；规则只剩：根、准入、移除（新的配对可以重新接纳）、作者是自己日志的权威。
 - 删除：截止点、标签（`auth`）、凭证（`Certs` 帧、`Hello.removals`、拒绝帧里的证明组）、分叉证明、`dead_pins` / `walked` / `cuts` / `forks` 表、
   "离开中"（`Circle::leaving`、farewell 等待）、"加入中"（`joining`、`join_sync_timeout`、加入失败回退）、"待定"、"只收不发"会话（关闭码 6）、
   错误码 `not_recognized`、`member_forked`、`log_rewound`。
-- 公开接口：`Circle::leaving` 删除；`confirm_relay(item, allow)` 去掉 `line`（每个文件只问一次，对所有慢速线路有效）；新增错误 `DeviceRemoved`
-  （`device_removed`）；`Tuning::join_sync_timeout` 删除；新增 `keystore::remove_identity`；`Store` 的成员接口换了一套（`adopt_circle`、
+- 公开接口：`Circle::leaving` 删除；`confirm_relay(item, allow)` 去掉 `line`（每个文件只问一次，对所有慢速线路有效）；`Tuning::join_sync_timeout` 删除；新增 `keystore::remove_identity`；`Store` 的成员接口换了一套（`adopt_circle`、
   `accept_member_ops`、`drop_divergent_log`、`is_removed`、`removal_of`，`ingest` 多了 `from` 参数）。桥接层重新生成。
 - 行为：配对时加入方直接采用接纳方的快照、立即成功；接纳方收到确认才入账（5.3）。退出、移除立即生效（5.2）。数据库不在而密钥还在时启动换新身份。
 - 线上格式：`MemberAdd` 字段 5、`MemberRemove` 字段 4–7、`PairResponse` 字段 5、`SyncHello` 字段 5、`SyncReject` 字段 2、`SyncFrame` 标签 7 退役；
-  `PairResponse` 增加 6 `removals`，`SyncReject` 增加 3 `removal`，`PairStatus` 增加 `Removed = 10`。
+  `PairResponse` 增加 6 `removals`，`SyncReject` 增加 3 `removal`。
+- 同日追加：被移除或退出的设备经一次新的配对直接回来（按设备比较最新准入与最新移除的时间戳）；删掉 `DeviceRemoved` / `device_removed`
+  和 `PairStatus::Removed`；`mops`、`removed` 表增加 `ts` 列，`SCHEMA_VERSION` 6；移除名单上的设备的日志不再转发、不计入版本向量。
 - 数据库：新表 `roots`、`removed`；`mops` 改为存成员操作本身；`members` 只剩 `(device, active)`；`farewells` 改为存一条操作。
 
 **配对不分方向、两类票据、确认规则（2026-11-19）——不兼容改动：配对的线上格式变了（ALPN `ferrybeam/pair/4`）；数据库布局不变；成员模型（第 13 节）不变**

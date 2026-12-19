@@ -564,8 +564,7 @@ class L10nZh extends L10n {
       '有一台设备暂时无法接收新内容。该设备与此设备连接后将自动同步；如果该设备已被移除，可忽略此提示。';
 
   @override
-  String get removedBanner =>
-      '此设备已被你的另一台设备移除，设备上已有的内容仍然保留。被移除的设备不能直接重新添加：如需继续使用，请先清除此设备上 FerryBeam 的数据（手机上可卸载后重装），再从另一台设备添加。';
+  String get removedBanner => '此设备已不再与你的其他设备配对，已有的内容仍然保留。重新添加即可继续使用。';
 
   @override
   String get gotIt => '好';
@@ -588,12 +587,7 @@ class L10nZh extends L10n {
       '此设备未联网，蓝牙也不可用，其他设备无法通过此处的二维码或配对码连接。请连接网络，或打开蓝牙。';
 
   @override
-  String get errRemoved =>
-      '此设备已被你的另一台设备移除，设备上已有的内容仍然保留。如需继续使用，请先清除此设备上 FerryBeam 的数据（手机上可卸载后重装），再重新添加。';
-
-  @override
-  String get errDeviceRemoved =>
-      '这台设备之前被移除过，不能直接重新添加。请先清除它上面 FerryBeam 的数据（手机上可卸载后重装），再重新添加。';
+  String get errRemoved => '此设备已不再与你的其他设备配对。重新添加即可继续使用。';
 
   @override
   String get errRemoveFailed => '无法移除该设备。请稍后重试。';

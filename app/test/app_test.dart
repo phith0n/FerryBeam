@@ -1823,17 +1823,29 @@ void main() {
   });
 
   group('my link to the other devices', () {
-    testWidgets('removed: a plain banner, content kept', (tester) async {
+    testWidgets('removed: a plain banner, content kept, add again', (
+      tester,
+    ) async {
       final h = await pumpApp(tester);
       final before = h.controller.items.length;
       h.backend.simulateError('removed_from_circle', 'removed by a member');
       await tester.pump();
       await tester.pump();
 
-      expect(find.textContaining('removed this device'), findsOneWidget);
+      expect(
+        find.textContaining('no longer paired with your other devices'),
+        findsOneWidget,
+      );
       expect(h.controller.items.length, before, reason: 'content kept');
       // No raw code or English core message on screen.
       expect(find.textContaining('removed_from_circle'), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('circle-banner')),
+          matching: find.text('Add device'),
+        ),
+        findsOneWidget,
+      );
       await tester.tap(find.text('OK'));
       await tester.pump();
       expect(find.byKey(const ValueKey('circle-banner')), findsNothing);

@@ -69,7 +69,7 @@ class HomeBanners extends StatelessWidget {
     mainAxisSize: MainAxisSize.min,
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      const _CircleBanner(),
+      _CircleBanner(onAddDevice: onAddDevice),
       const _RelayDownBanner(),
       const _StorageBanner(),
     ],
@@ -1175,9 +1175,11 @@ class _PreparingBar extends StatelessWidget {
 }
 
 /// One plain sentence when this device's link to the others needs the
-/// user: another device removed it.
+/// user: another device removed it (adding it again brings it back).
 class _CircleBanner extends StatelessWidget {
-  const _CircleBanner();
+  const _CircleBanner({required this.onAddDevice});
+
+  final VoidCallback onAddDevice;
 
   @override
   Widget build(BuildContext context) {
@@ -1193,6 +1195,7 @@ class _CircleBanner extends StatelessWidget {
       case RemovedAlert():
         text = l.removedBanner;
         actions = [
+          TextButton(onPressed: onAddDevice, child: Text(l.addDevice)),
           TextButton(onPressed: app.dismissAlert, child: Text(l.gotIt)),
         ];
     }

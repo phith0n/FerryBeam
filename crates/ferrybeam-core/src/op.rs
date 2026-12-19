@@ -362,11 +362,13 @@ impl Op {
                 author: self.author,
                 device: *device,
                 removal: false,
+                ts: self.ts,
             }),
             OpBody::MemberRemove { circle: c, device } if c == circle => Some(MemberOp {
                 author: self.author,
                 device: *device,
                 removal: true,
+                ts: self.ts,
             }),
             _ => None,
         }

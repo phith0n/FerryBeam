@@ -59,11 +59,6 @@ pub enum Error {
     /// devices), or only this device was named.
     #[error("there is no other device to send to")]
     NoRecipients,
-    /// The device that would join was removed from the circle before: it
-    /// cannot come back under this identity. Clearing its data (a new
-    /// identity) and pairing again works. Nothing was changed.
-    #[error("the device was removed from this circle before")]
-    DeviceRemoved,
     /// The referenced timeline item, request or device does not exist.
     #[error("not found: {0}")]
     NotFound(String),
@@ -129,7 +124,6 @@ impl Error {
             Error::PairingBusy => ErrorCode::PairingBusy,
             Error::NotMember => ErrorCode::NotMember,
             Error::NoRecipients => ErrorCode::NoRecipients,
-            Error::DeviceRemoved => ErrorCode::DeviceRemoved,
             Error::NotFound(_) => ErrorCode::NotFound,
             Error::InvalidState(_) => ErrorCode::InvalidState,
             Error::DataDirLocked => ErrorCode::DataDirLocked,
@@ -179,8 +173,6 @@ pub enum ErrorCode {
     NotMember,
     /// See [`Error::NoRecipients`].
     NoRecipients,
-    /// See [`Error::DeviceRemoved`].
-    DeviceRemoved,
     /// See [`Error::NotFound`].
     NotFound,
     /// See [`Error::InvalidState`].
@@ -241,7 +233,6 @@ impl ErrorCode {
             ErrorCode::PairingBusy => "pairing_busy",
             ErrorCode::NotMember => "not_member",
             ErrorCode::NoRecipients => "no_recipients",
-            ErrorCode::DeviceRemoved => "device_removed",
             ErrorCode::NotFound => "not_found",
             ErrorCode::InvalidState => "invalid_state",
             ErrorCode::DataDirLocked => "data_dir_locked",
@@ -282,7 +273,6 @@ impl ErrorCode {
             ErrorCode::PairingBusy,
             ErrorCode::NotMember,
             ErrorCode::NoRecipients,
-            ErrorCode::DeviceRemoved,
             ErrorCode::NotFound,
             ErrorCode::InvalidState,
             ErrorCode::DataDirLocked,

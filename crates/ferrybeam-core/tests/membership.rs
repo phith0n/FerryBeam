@@ -5,14 +5,14 @@
 mod common;
 
 use common::*;
-use ferrybeam_core::{ConnState, DeliveryState, Error, ErrorCode, Event};
+use ferrybeam_core::{ConnState, DeliveryState, ErrorCode, Event};
 
-/// A removed device: the others refuse it, it learns that it is out and
-/// starts over on its own (keeping its messages), what was waiting for it
-/// is cancelled, and it cannot pair again under the same identity, either
-/// way round. The device that stays is not affected.
+/// Without a new pairing a removed device stays out: the others refuse it,
+/// it learns that it is out and starts over on its own (keeping its
+/// messages), what was waiting for it is cancelled and nothing new goes to
+/// it. The device that stays is not affected.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_removed_device_is_out_for_good() {
+async fn a_removed_device_stays_out_without_a_new_pairing() {
     let relay = relay().await;
     let a = Peer::start("alpha", Opts::relay(&relay)).await;
     let b = Peer::start("beta", Opts::relay(&relay)).await;
@@ -53,27 +53,46 @@ async fn a_removed_device_is_out_for_good() {
     assert_eq!(a.peer_state(&c), ConnState::Offline);
     assert!(!c.texts().contains(&"gamma never gets this".to_string()));
 
-    // It cannot come back under this identity: not with alpha's code...
-    let ticket = a
-        .create_pairing_ticket(ferrybeam_core::TicketKind::Qr)
-        .await
-        .unwrap();
-    let again = c.pair(&ticket).await;
-    assert!(matches!(again, Err(Error::DeviceRemoved)), "{again:?}");
-    assert_eq!(again.unwrap_err().code().as_str(), "device_removed");
-    // ...nor when alpha scans its code.
+    // The others go on as before.
+    let after = b.say("beta, after the removal");
+    a.wait_holds(after).await;
+}
+
+/// A removed device comes back with one new pairing, at once (no clearing
+/// of data), either way round; afterwards it sends and receives as before,
+/// also with the member that did not take part in the pairing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_new_pairing_brings_a_removed_device_back() {
+    let relay = relay().await;
+    let a = Peer::start("alpha", Opts::relay(&relay)).await;
+    let b = Peer::start("beta", Opts::relay(&relay)).await;
+    let c = Peer::start("gamma", Opts::relay(&relay)).await;
+    pair(&a, &b).await;
+    pair(&a, &c).await;
+    synced(&[&a, &b, &c]).await;
+    a.remove_member(c.id()).await.unwrap();
+    assert!(wait_until(LONG, || c.member_count() == 1 && b.member_count() == 2).await);
+    // Gamma uses alpha's code (alpha has a group: a text code is confirmed).
+    pair(&a, &c).await;
+    assert_eq!(c.member_count(), 3);
+    synced(&[&a, &b, &c]).await;
+    let to_c = b.say_to(&[&c], "beta to gamma, after it came back");
+    c.wait_holds(to_c).await;
+    let from_c = c.say("gamma is back");
+    a.wait_holds(from_c).await;
+    b.wait_holds(from_c).await;
+
+    // Removed again; this time alpha scans gamma's code.
+    a.remove_member(c.id()).await.unwrap();
+    assert!(wait_until(LONG, || c.member_count() == 1 && b.member_count() == 2).await);
     let ticket = c
         .create_pairing_ticket(ferrybeam_core::TicketKind::Qr)
         .await
         .unwrap();
-    let again = a.pair(&ticket).await;
-    assert!(matches!(again, Err(Error::DeviceRemoved)), "{again:?}");
-    assert_eq!(a.member_count(), 2);
-    assert_eq!(c.member_count(), 1);
-
-    // The others go on as before.
-    let after = b.say("beta, after the removal");
-    a.wait_holds(after).await;
+    a.pair(&ticket).await.expect("pairs at once");
+    synced(&[&a, &b, &c]).await;
+    let again = c.say("gamma is back again");
+    b.wait_holds(again).await;
 }
 
 fn c_dir_id(stopped: &Stopped) -> ferrybeam_core::DeviceId {
@@ -96,6 +115,10 @@ async fn leaving_takes_effect_at_once() {
     assert_ne!(b.circle().unwrap().id, old);
     assert!(wait_until(LONG, || a.member_count() == 1).await);
     assert_eq!(b.texts(), vec!["hello"]);
+    // Pairing again brings it straight back.
+    pair(&a, &b).await;
+    let back = b.say("beta is back");
+    a.wait_holds(back).await;
 }
 
 /// Clearing a device's data makes a new device, which pairs again at the

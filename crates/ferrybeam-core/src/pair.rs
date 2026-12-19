@@ -594,7 +594,6 @@ fn status_error(status: PairStatus) -> Error {
         PairStatus::BothInCircles => Error::BothInCircles,
         PairStatus::SameCircle => Error::AlreadyPaired,
         PairStatus::Busy => Error::PairingBusy,
-        PairStatus::Removed => Error::DeviceRemoved,
         PairStatus::Refused
         | PairStatus::Unspecified
         | PairStatus::Accepted
@@ -679,11 +678,6 @@ pub(crate) async fn serve(inner: &Arc<Inner>, conn: &Connection) -> Result<()> {
     // other outcome uses it up (see `PairingState::put_back`).
     let decide = || -> Result<(Plan, Standing)> {
         let mine = standing(inner)?;
-        if inner.store.is_removed(&remote)? {
-            // Removed for good: it cannot come back under this identity
-            // (whichever way round it would go).
-            return Ok((Plan::Refuse(PairStatus::Removed), mine));
-        }
         let member = inner.store.is_active_member(&remote)?;
         Ok((plan(mine, request.grouped, member), mine))
     };
@@ -772,13 +766,6 @@ async fn admit_checked(
 ) -> Result<()> {
     let name = clean_name(&request.name, &remote);
     let platform = Platform::parse_lossy(&request.platform);
-    if inner.store.is_removed(&remote)? {
-        // Removed for good: it cannot come back under this identity.
-        info!(peer = %remote.short(), "pairing: the device was removed before; refusing");
-        tokio::time::sleep(REFUSE_DELAY).await;
-        finish(send, conn, PairStatus::Removed).await;
-        return Err(Error::DeviceRemoved);
-    }
     if !needs_confirmation(via, alone) {
         info!(peer = %remote.short(), name = %name, ?via, "pairing: admitting without asking");
         // Like an answered request, this is waited for by `Node::shutdown`.

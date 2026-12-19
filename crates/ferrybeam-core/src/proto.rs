@@ -259,9 +259,6 @@ pub enum PairStatus {
     /// The receiver is in the middle of another pairing. Nothing changed;
     /// the ticket can be used again.
     Busy = 9,
-    /// The device that would join was removed from the circle: it cannot
-    /// come back under this identity. Nothing changed.
-    Removed = 10,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]

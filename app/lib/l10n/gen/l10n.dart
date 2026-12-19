@@ -1084,7 +1084,7 @@ abstract class L10n {
   /// No description provided for @removedBanner.
   ///
   /// In en, this message translates to:
-  /// **'Another of your devices removed this device. Content already on it is kept. A removed device can’t be added back as it is: to keep using it, first clear FerryBeam’s data on this device (on a phone, reinstall the app), then add it from another device.'**
+  /// **'This device is no longer paired with your other devices. Content already on it is kept. Add it again to keep using it.'**
   String get removedBanner;
 
   /// No description provided for @gotIt.
@@ -1120,14 +1120,8 @@ abstract class L10n {
   /// No description provided for @errRemoved.
   ///
   /// In en, this message translates to:
-  /// **'Another of your devices removed this device. Content already on it is kept. To keep using it, first clear FerryBeam’s data on this device (on a phone, reinstall the app), then add it again.'**
+  /// **'This device is no longer paired with your other devices. Add it again to keep using it.'**
   String get errRemoved;
-
-  /// No description provided for @errDeviceRemoved.
-  ///
-  /// In en, this message translates to:
-  /// **'This device was removed before and can’t be added back as it is. First clear FerryBeam’s data on it (on a phone, reinstall the app), then add it again.'**
-  String get errDeviceRemoved;
 
   /// No description provided for @errRemoveFailed.
   ///

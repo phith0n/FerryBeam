@@ -427,11 +427,10 @@ fn a_joiner_is_a_member_at_once_and_knows_who_was_removed() {
     assert_eq!(d.active(), BTreeSet::from([a.id, b.id, d.id]));
 }
 
-/// A removal holds for good: nothing the device signs is taken any more,
-/// it cannot be admitted again under this identity, and what it signs
-/// admits nobody.
+/// Without a new pairing a removed device stays out: nothing it signs is
+/// taken any more, what it signs admits nobody (itself included).
 #[test]
-fn a_removal_is_for_good() {
+fn a_removed_device_stays_out_without_a_new_pairing() {
     let (a, b, c) = trio();
     let before = c.note("written before the removal");
     a.remove(&c.id);
@@ -457,20 +456,73 @@ fn a_removal_is_for_good() {
         .added_members
         .is_empty());
     assert!(!a.active().contains(&stranger.id));
-    // Not again under this identity.
-    assert!(matches!(
-        a.store
-            .append_member_add(&a.sk, c.id, "again", Platform::Cli),
-        Err(Error::DeviceRemoved)
-    ));
-    assert!(matches!(
-        a.store.sign_member_add(&a.sk, c.id, "again", Platform::Cli),
-        Err(Error::DeviceRemoved)
-    ));
+    // It cannot sign itself back in, however new its admission.
+    let self_made = c.forge(
+        1_000,
+        [5; 32],
+        OpBody::MemberAdd {
+            circle: a.circle(),
+            device: c.id,
+            name: "c".into(),
+            platform: Platform::Cli,
+        },
+    );
+    a.store
+        .accept_member_ops(std::slice::from_ref(&self_made))
+        .unwrap();
+    a.ingest(std::slice::from_ref(&self_made));
+    assert!(a.store.is_removed(&c.id).unwrap());
     // Another member that learns of it agrees.
     b.pull(&a);
     assert!(b.store.is_removed(&c.id).unwrap());
     assert_eq!(b.active(), BTreeSet::from([a.id, b.id]));
+}
+
+/// A new pairing brings a removed device back at once: a member signs a
+/// new admission, newer than the removal; the others agree once they have
+/// it, and what the device signs is taken again.
+#[test]
+fn a_new_pairing_brings_a_removed_device_back() {
+    let (a, b, c) = trio();
+    let removal = a.remove(&c.id);
+    b.pull(&a);
+    assert!(b.store.is_removed(&c.id).unwrap());
+    // c learns it and starts over on its own.
+    assert!(c.ingest(std::slice::from_ref(&removal)).removed_self);
+    c.store.reset_to_solo(Some(&removal)).unwrap();
+    // b pairs it again (sign, c adopts, b stores).
+    let add = b
+        .store
+        .sign_member_add(&b.sk, c.id, "c again", Platform::Cli)
+        .unwrap();
+    assert!(add.ts > removal.ts);
+    let mut snapshot = b.store.snapshot().unwrap();
+    snapshot
+        .names
+        .push((c.id, "c again".into(), Platform::Cli, None));
+    c.store.adopt_circle(&snapshot, &add).unwrap();
+    b.store.commit_member_add(&b.sk, &add).unwrap();
+    assert!(b.active().contains(&c.id) && !b.store.is_removed(&c.id).unwrap());
+    assert!(c.is_in());
+    // a, which removed it, takes it back once it has the admission (from
+    // b's log, or presented by c).
+    a.store
+        .accept_member_ops(std::slice::from_ref(&add))
+        .unwrap();
+    assert!(a.active().contains(&c.id) && !a.store.is_removed(&c.id).unwrap());
+    // What c signs is taken again.
+    let back = c.note("back");
+    assert_eq!(a.ingest(std::slice::from_ref(&back)).refused, 0);
+    // A device that left comes back the same way.
+    let (leave, _) = b.store.append_member_remove(&b.sk, b.id).unwrap();
+    a.ingest(std::slice::from_ref(&leave));
+    assert!(a.store.is_removed(&b.id).unwrap());
+    let again = a
+        .store
+        .sign_member_add(&a.sk, b.id, "b again", Platform::Cli)
+        .unwrap();
+    a.store.commit_member_add(&a.sk, &again).unwrap();
+    assert!(a.active().contains(&b.id));
 }
 
 /// The devices a removed device admitted before it was removed stay.

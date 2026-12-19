@@ -644,7 +644,7 @@ class L10nEn extends L10n {
 
   @override
   String get removedBanner =>
-      'Another of your devices removed this device. Content already on it is kept. A removed device can’t be added back as it is: to keep using it, first clear FerryBeam’s data on this device (on a phone, reinstall the app), then add it from another device.';
+      'This device is no longer paired with your other devices. Content already on it is kept. Add it again to keep using it.';
 
   @override
   String get gotIt => 'OK';
@@ -669,11 +669,7 @@ class L10nEn extends L10n {
 
   @override
   String get errRemoved =>
-      'Another of your devices removed this device. Content already on it is kept. To keep using it, first clear FerryBeam’s data on this device (on a phone, reinstall the app), then add it again.';
-
-  @override
-  String get errDeviceRemoved =>
-      'This device was removed before and can’t be added back as it is. First clear FerryBeam’s data on it (on a phone, reinstall the app), then add it again.';
+      'This device is no longer paired with your other devices. Add it again to keep using it.';
 
   @override
   String get errRemoveFailed => 'Couldn’t remove the device. Try again later.';

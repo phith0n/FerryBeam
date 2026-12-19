@@ -39,7 +39,7 @@ use crate::{
 
 /// Layout of the database. A database with any other layout is refused
 /// (the user deletes the data directory).
-const SCHEMA_VERSION: i64 = 5;
+const SCHEMA_VERSION: i64 = 6;
 
 const SCHEMA: &str = r#"
 CREATE TABLE meta (key TEXT PRIMARY KEY, value BLOB NOT NULL) WITHOUT ROWID;
@@ -79,12 +79,14 @@ CREATE TABLE mops (
     author BLOB NOT NULL,
     device BLOB NOT NULL,
     removal INTEGER NOT NULL,
+    ts INTEGER NOT NULL,
     payload BLOB NOT NULL,
     sig BLOB NOT NULL
 ) WITHOUT ROWID;
--- The circle's list of removed devices, with one removal each. Nothing
--- takes a device off it.
-CREATE TABLE removed (device BLOB PRIMARY KEY, payload BLOB NOT NULL, sig BLOB NOT NULL) WITHOUT ROWID;
+-- The devices that are removed now (their latest removal is newer than
+-- their latest admission), with that removal. A new admission, signed by a
+-- member through a new pairing, takes a device off it.
+CREATE TABLE removed (device BLOB PRIMARY KEY, ts INTEGER NOT NULL, payload BLOB NOT NULL, sig BLOB NOT NULL) WITHOUT ROWID;
 CREATE TABLE devinfo (
     device BLOB PRIMARY KEY,
     name TEXT NOT NULL,
@@ -777,8 +779,8 @@ impl Store {
             if let Some(m) = op.as_member_op(&snapshot.circle).filter(|m| m.removal) {
                 if m.device != self.me {
                     tx.execute(
-                        "INSERT OR IGNORE INTO removed (device, payload, sig) VALUES (?1, ?2, ?3)",
-                        params![blob(&m.device), op.payload, op.signature],
+                        "INSERT OR IGNORE INTO removed (device, ts, payload, sig) VALUES (?1, ?2, ?3, ?4)",
+                        params![blob(&m.device), to_i64(op.ts)?, op.payload, op.signature],
                     )?;
                 }
             }
@@ -1044,7 +1046,7 @@ impl Store {
     /// The version vector with the hash each log has at its position.
     pub fn version_tips(&self) -> Result<Vec<(DeviceId, u64, Tag)>> {
         let conn = self.lock()?;
-        let mut stmt = conn.prepare("SELECT author, contig, tip FROM chains ORDER BY author")?;
+        let mut stmt = conn.prepare("SELECT author, contig, tip FROM chains WHERE author NOT IN (SELECT device FROM removed) ORDER BY author")?;
         let rows = stmt.query_map([], |r| {
             Ok((
                 device_from_row(r.get(0)?)?,
@@ -1066,7 +1068,8 @@ impl Store {
         Ok(chain_of(&conn, author)?.0)
     }
 
-    /// Every log held, with its length.
+    /// Every log held (but those of removed devices: they are not passed on),
+    /// with its length.
     pub fn authors(&self) -> Result<Vec<(DeviceId, u64)>> {
         let conn = self.lock()?;
         authors(&conn)
@@ -1726,9 +1729,6 @@ fn member_add_body(
             "this device is not a member of its circle".into(),
         ));
     }
-    if is_removed(conn, &device)? {
-        return Err(Error::DeviceRemoved);
-    }
     Ok(OpBody::MemberAdd {
         circle: circle_id(conn)?,
         device,
@@ -1782,7 +1782,7 @@ fn forget_log(tx: &Transaction<'_>, me: DeviceId, author: &DeviceId) -> Result<(
 
 /// See [`Store::authors`].
 fn authors(conn: &Connection) -> Result<Vec<(DeviceId, u64)>> {
-    let mut stmt = conn.prepare_cached("SELECT author, contig FROM chains ORDER BY author")?;
+    let mut stmt = conn.prepare_cached("SELECT author, contig FROM chains WHERE author NOT IN (SELECT device FROM removed) ORDER BY author")?;
     let rows = stmt.query_map([], |r| {
         Ok((device_from_row(r.get(0)?)?, r.get::<_, i64>(1)? as u64))
     })?;
@@ -1797,44 +1797,63 @@ fn index_mop(tx: &Transaction<'_>, circle: &CircleId, op: &Op) -> Result<bool> {
         return Ok(false);
     };
     Ok(tx.execute(
-        "INSERT OR IGNORE INTO mops (hash, author, device, removal, payload, sig) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT OR IGNORE INTO mops (hash, author, device, removal, ts, payload, sig) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![
             op.hash.as_slice(),
             blob(&m.author),
             blob(&m.device),
             m.removal,
+            to_i64(m.ts)?,
             op.payload,
             op.signature
         ],
     )? > 0)
 }
 
-/// Recomputes the `members` table, and adds the devices that valid
-/// removals name to the list of removed devices.
+/// Recomputes the `members` table and the list of removed devices.
 fn evaluate_members(tx: &Transaction<'_>) -> Result<()> {
     let roots = devices(tx, "SELECT device FROM roots")?;
     let mut ops = Vec::new();
     {
-        let mut stmt = tx.prepare("SELECT author, device, removal FROM mops")?;
+        let mut stmt = tx.prepare("SELECT author, device, removal, ts FROM mops")?;
         let rows = stmt.query_map([], |r| {
             Ok(MemberOp {
                 author: device_from_row(r.get(0)?)?,
                 device: device_from_row(r.get(1)?)?,
                 removal: r.get(2)?,
+                ts: r.get::<_, i64>(3)? as u64,
             })
         })?;
         for row in rows {
             ops.push(row?);
         }
     }
-    let kept = removed_set(tx)?;
+    let mut kept: BTreeMap<DeviceId, u64> = BTreeMap::new();
+    {
+        let mut stmt = tx.prepare("SELECT device, ts FROM removed")?;
+        let rows = stmt.query_map([], |r| {
+            Ok((device_from_row(r.get(0)?)?, r.get::<_, i64>(1)? as u64))
+        })?;
+        for row in rows {
+            let (device, ts) = row?;
+            kept.insert(device, ts);
+        }
+    }
     let view = membership::evaluate(&roots, &ops, &kept);
-    for device in view.removed.difference(&kept) {
-        // One removal of it by an admitted device: what is shown to it.
+    // Brought back by a newer admission.
+    for device in kept.keys().filter(|d| !view.removed.contains_key(d)) {
+        tx.execute("DELETE FROM removed WHERE device = ?1", [blob(device)])?;
+    }
+    // Removed now, or by a newer removal: keep that removal (what is shown
+    // to the device).
+    for (device, ts) in &view.removed {
+        if kept.get(device) == Some(ts) {
+            continue;
+        }
         let mut stmt = tx.prepare_cached(
-            "SELECT author, payload, sig FROM mops WHERE removal = 1 AND device = ?1",
+            "SELECT author, payload, sig FROM mops WHERE removal = 1 AND device = ?1 AND ts = ?2",
         )?;
-        let rows = stmt.query_map([blob(device)], |r| {
+        let rows = stmt.query_map(params![blob(device), to_i64(*ts)?], |r| {
             Ok((
                 device_from_row(r.get(0)?)?,
                 r.get::<_, Vec<u8>>(1)?,
@@ -1845,17 +1864,17 @@ fn evaluate_members(tx: &Transaction<'_>) -> Result<()> {
             let (author, payload, sig) = row?;
             if view.admitted.contains(&author) {
                 tx.execute(
-                    "INSERT OR IGNORE INTO removed (device, payload, sig) VALUES (?1, ?2, ?3)",
-                    params![blob(device), payload, sig],
+                    "INSERT OR REPLACE INTO removed (device, ts, payload, sig) VALUES (?1, ?2, ?3, ?4)",
+                    params![blob(device), to_i64(*ts)?, payload, sig],
                 )?;
                 break;
             }
         }
     }
     tx.execute("DELETE FROM members", [])?;
-    for device in view.admitted.union(&view.removed) {
+    for device in view.admitted.iter().chain(view.removed.keys()) {
         tx.execute(
-            "INSERT INTO members (device, active) VALUES (?1, ?2)",
+            "INSERT OR REPLACE INTO members (device, active) VALUES (?1, ?2)",
             params![blob(device), view.is_member(device)],
         )?;
     }
