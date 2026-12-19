@@ -7,6 +7,12 @@ code, then type or drop something in and it arrives on the device you chose. You
 or a protocol: FerryBeam tries the fastest way to reach each device and falls back on its own. Everything is
 end-to-end encrypted, and FerryBeam's servers never store your files.
 
+<p align="center">
+  <img src="docs/images/screenshot-macos-window.png" alt="FerryBeam on macOS" width="68%">
+  &nbsp;
+  <img src="docs/images/screenshot-ios-1.png" alt="FerryBeam on iPhone" width="22%">
+</p>
+
 ## Features
 
 - **Text, photos and files** to one device or to all of them at once, with per-device delivery status

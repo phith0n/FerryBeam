@@ -96,6 +96,7 @@ App:
 - [ ] Android asks for notification permission at first launch, against the "no questions on first launch" rule
 - [ ] Windows: closing to the tray reporting the window as hidden is unconfirmed (the native side never sends `windowHidden`)
 - [ ] macOS: menu items other than the three added by the app are not localized
+- [ ] iPhone: the delivery status dialog truncates device names ("Home serv…")
 - [ ] iOS: "Save to Files" does not mark a file as exported
 - [ ] Android: real `content://` shares, multi-file shares and outbox cleanup are untested on a device
 - [ ] Android without a key-encryption key stores the identity key unprotected; decide whether that fallback is acceptable
