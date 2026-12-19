@@ -216,10 +216,11 @@ unset server means none). App builds with test hooks never use the official serv
   (the `Node` facade, the CLI's JSON output, the server API) is described in the commit message and in the
   matching reference document, and its dependants (app, CLI, server, iOS notification extension) are updated
   in the same change.
-- **No backward compatibility before the first release.** The app is unreleased. Do not write data
-  migrations, fallbacks to old file locations or setting formats, "fresh install vs. upgrade" branches, or
-  format negotiation with older peers. After an incompatible change, delete the data directory (or reinstall
-  the app) and pair again. The core refuses to open a database whose layout does not match and says so.
+- **Existing users' data survives updates.** The app is released. A change must never make an installed user
+  lose data, reinstall or pair again. Database layout, settings files and file locations change only by adding
+  to them, or with a migration that runs by itself on the first start after the update; wire formats stay
+  compatible with released versions. The core has no migration mechanism yet (it refuses to open a database
+  whose layout does not match and says so), so the first change to the database layout has to bring one.
 - **Do not write iroh code from memory.** iroh's API changed substantially across 1.x. Check the exact
   version's documentation on docs.rs or its source in `~/.cargo/registry` before using an API.
 - **No debug entry points in user builds.** Test hooks and debug launch options exist only in builds made

@@ -67,19 +67,22 @@ library is shared by every platform and the CLI. The app works on a LAN without 
   Run an independent security review when a change touches something sensitive (crypto, keys and identity,
   pairing/admission, externally exposed interfaces); ask the user when unsure; ordinary changes need none.
   **Never fix review findings directly**: list them for the user with impact and cost; the user picks.
-- **No backward compatibility before release.** No data migrations, no fallbacks to old file locations / settings
-  formats / field names, no "fresh install vs. existing user" branches, no negotiating formats with older peers.
-  An incompatible change means wiping the data directory or reinstalling.
+- **Existing users' data survives updates.** Version 1.0.0 is released. A change must never make an installed
+  user lose data, reinstall or pair again. Database layout, settings files and file locations change only by
+  adding to them, or with a migration that runs by itself on the first start after the update. Wire formats stay
+  compatible with released versions. Say in the pull request what an existing install goes through.
 - Desktop apps are native Flutter builds; no Electron.
-- git: commit each phase to `main` after checking it, and push to `origin` (authorized for this private repo).
-  Use a separate branch when developing a new platform.
+- git: every change goes on a branch and reaches `main` through a pull request that the owner merges. Never
+  commit or push to `main` directly, never merge a pull request or turn on auto-merge. One pull request per
+  independent piece of work.
 
 ## How we work
 
-- The lead (main session) splits the work, re-runs tests independently to check results, and commits. Test
-  results from an agent's report must be re-run; anything not re-run is marked "engineer report" in the summary
-  and the commit message.
-- Model choice: design work that needs judgment goes to Fable; well-scoped execution goes to Opus 5.5.
+- The lead (main session) splits the work, re-runs tests independently to check results, commits and opens the
+  pull request. Test results from an agent's report must be re-run; anything not re-run is marked "engineer
+  report" in the summary, the commit message and the pull request.
+- Model choice: the lead does the design work that needs judgment itself; work handed to agents runs on Opus 5.5,
+  never on Fable.
 - Each module has an owner; an agent only edits directories it owns. Parallel agents get their own
   `CARGO_TARGET_DIR` at the repo root (`target-*`) to avoid lock waits, but each takes 2–14 GB: at most 2–3 at a
   time, deleted when the phase ends, together with end-to-end test working directories.
