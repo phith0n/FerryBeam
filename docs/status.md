@@ -14,7 +14,7 @@
 | 桥接层与 Dart（`app/rust`、`ble_bridge.dart`） | 完成；随真机运行验证（工程师报告） |
 | Android 原生（`BleLink.kt`） | 完成；Pixel 8 上验证（工程师报告） |
 | Windows 原生（`ble_link.{h,cpp}`） | 完成；一台 Windows 11 开发机上验证（工程师报告） |
-| iOS / macOS 原生（`BleLink.swift`） | 已起草，**未编译**（在 Windows 上写的） |
+| iOS / macOS 原生（`BleLink.swift`） | 2026-11-19 已加进工程、编译无警告，审查后改了 4 处；Mac ↔ iPhone 纯蓝牙文字已通（主管在 Mac 开发机上实测，细节见 `docs/ios.md` 末尾），文件等其余项未测 |
 | 独立安全审查 | 四轮，全部是 AI 审查者；结论是在 `ble-design.md` 写明的边界内可以发布，建议发布前做一次人工密码学审查 |
 | 真机验证 | 只有一对设备（Pixel 8 无 SIM、关 Wi-Fi ↔ Windows 11 开发机），45c53c1，纯蓝牙（`addr=ble`）：连续 11 次全部成功，配对 3–10 秒，双向文字、1 MiB 文件哈希一致；电脑 → 手机中位 54 KB/s、手机 → 电脑中位 40 KB/s，波动大（工程师报告） |
 
@@ -28,8 +28,8 @@
 **待机主定**：核心库把蓝牙链路算作"直连"，所以界面对每秒几十 KB 的蓝牙显示"连接良好，全速传输"，慢速线路的提示和大小规则也不管它
 （`ble-design.md` 第 1 节"第一版不加限制也不加提示"是当时的取舍）。
 
-**还没做、公开发布前要做的**（合入 `main` 时这些都没做；iOS / macOS 的 Swift 文件未加入 Xcode 工程，不参与构建）：
-- 在 Mac 开发机上把 Swift 文件加进工程、编译、和 Android 互测（`docs/ios.md` 末尾）。
+**还没做、公开发布前要做的**：
+- iOS / macOS 的其余验证项（文件、开关蓝牙、陌生设备、iPhone 后台、和 Android / Windows 互连，`docs/ios.md` 末尾第 4 节）。
 - `ble-design.md` 7.4 列的"发布前必须在别的设备上复测"的做法，和 7.5 的已知问题。
 
 测试工具：`app/tool/ble_e2e.ps1`（配对、双向文字、双向文件）、`app/tool/ble_pair.ps1`（只做配对与文字），见 `docs/app.md`。

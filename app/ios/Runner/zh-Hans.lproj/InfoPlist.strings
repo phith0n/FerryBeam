@@ -4,3 +4,5 @@
 "NSCameraUsageDescription" = "FerryBeam 仅在添加设备时使用相机扫描另一台设备上显示的二维码。";
 /* 第一次保存收到的照片或视频时 iOS 询问时显示。 */
 "NSPhotoLibraryAddUsageDescription" = "选择“保存”时，FerryBeam 会将收到的照片和视频存储到“照片”。";
+/* 第一次请求蓝牙权限时显示。 */
+"NSBluetoothAlwaysUsageDescription" = "没有网络时，FerryBeam 通过蓝牙与你的其他设备传输内容。";

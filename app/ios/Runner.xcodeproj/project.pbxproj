@@ -25,6 +25,7 @@
 		9A82F583F812767614DF2AC4 /* NetworkWatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5CD66A2A39C9C1C647BD5C0 /* NetworkWatcher.swift */; };
 		B3067F2D3C8920261DFDFA35 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = A036A55DAE5647C171506725 /* InfoPlist.strings */; };
 		E13E48A270058A172C771C7F /* PhoneIntegration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8ED84250AEE67D9FC471D157 /* PhoneIntegration.swift */; };
+		78487A1FBEA1B4BE84268B5E /* BleLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E98A77EA599A684325CF998 /* BleLink.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -76,6 +77,7 @@
 		7AFA3C8E1D35360C0083082E /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = Release.xcconfig; path = Flutter/Release.xcconfig; sourceTree = "<group>"; };
 		7CAD38BC257434BB4164DF8C /* Debug-dev.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Debug-dev.xcconfig"; path = "Flutter/Debug-dev.xcconfig"; sourceTree = "<group>"; };
 		8ED84250AEE67D9FC471D157 /* PhoneIntegration.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PhoneIntegration.swift; sourceTree = "<group>"; };
+		3E98A77EA599A684325CF998 /* BleLink.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BleLink.swift; sourceTree = "<group>"; };
 		9740EEB21CF90195004384FC /* Debug.xcconfig */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.xcconfig; name = Debug.xcconfig; path = Flutter/Debug.xcconfig; sourceTree = "<group>"; };
 		9740EEB31CF90195004384FC /* Generated.xcconfig */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.xcconfig; name = Generated.xcconfig; path = Flutter/Generated.xcconfig; sourceTree = "<group>"; };
 		97C146EE1CF9000F007C117D /* Runner.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Runner.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -203,6 +205,7 @@
 				CB3A6188D685546944FDCE56 /* KeyVault.swift */,
 				C5CD66A2A39C9C1C647BD5C0 /* NetworkWatcher.swift */,
 				8ED84250AEE67D9FC471D157 /* PhoneIntegration.swift */,
+				3E98A77EA599A684325CF998 /* BleLink.swift */,
 				133BF9C3F614C1D9FC4C097B /* FilePicker.swift */,
 				A1F0C0DE5EC1E1FE5A000002 /* ReceivedFiles.swift */,
 				A036A55DAE5647C171506725 /* InfoPlist.strings */,
@@ -438,6 +441,7 @@
 				819C36BCBA71DDEE61E19F34 /* KeyVault.swift in Sources */,
 				9A82F583F812767614DF2AC4 /* NetworkWatcher.swift in Sources */,
 				E13E48A270058A172C771C7F /* PhoneIntegration.swift in Sources */,
+				78487A1FBEA1B4BE84268B5E /* BleLink.swift in Sources */,
 				31480AC6C477118B0A4E5D88 /* FilePicker.swift in Sources */,
 				A1F0C0DE5EC1E1FE5A000001 /* ReceivedFiles.swift in Sources */,
 			);

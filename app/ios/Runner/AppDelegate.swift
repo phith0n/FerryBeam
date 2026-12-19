@@ -56,5 +56,8 @@ import UserNotifications
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "FerryBeamPhone") {
       PhoneIntegration.register(with: registrar)
     }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "FerryBeamBle") {
+      BleLink.register(with: registrar.messenger())
+    }
   }
 }

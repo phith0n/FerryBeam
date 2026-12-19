@@ -56,6 +56,9 @@ final class BleLink: NSObject {
   /// ATT MTU 23 minus 3: what a connection without an MTU exchange carries.
   private static let minChunk = 20
   private static let maxLinks = 4
+  /// Links where peers connected to us (peripheral side), as on Android and
+  /// Windows.
+  private static let maxPeerLinks = 8
   private static let maxQueued = 1024
   /// Chunks kept for a link that is not reported up yet.
   private static let maxEarly = 64
@@ -193,6 +196,9 @@ final class BleLink: NSObject {
 
   private var serviceState = ServiceState.none
   private var txChar: CBMutableCharacteristic?
+  /// The service `add` was last called with: a `didAdd` for an earlier one
+  /// (from before a reset) is ignored.
+  private var pendingService: CBMutableService?
   private var advertising = false
   private var serviceRetry: DispatchWorkItem?
   private var advertiseRetry: DispatchWorkItem?
@@ -562,7 +568,7 @@ final class BleLink: NSObject {
       return
     }
     let settingUp = clients.values.filter { $0.link == nil }.count
-    if links.count + settingUp >= Self.maxLinks {
+    if links.values.filter({ $0.central }).count + settingUp >= Self.maxLinks {
       rescanNeeded = true
       return
     }
@@ -616,13 +622,17 @@ final class BleLink: NSObject {
     }
   }
 
-  /// A central link is gone (either side, any reason): report it and leave
-  /// that peripheral alone for 30 seconds (docs/ble-design.md 6).
+  /// A central link dropped without being asked to (either side): report
+  /// it and look for the peripheral again at once, with no backoff
+  /// (docs/ble-design.md 6). A link the core disconnects backs off in
+  /// `disconnect`, a failed set-up in `failClient`.
   private func centralLinkLost(_ client: Client, _ link: Link, _ why: String) {
     Self.log("link \(link.id) lost (central, \(why))")
     dropLink(link, report: true)
-    backoff[client.id] = Self.now() + Self.backoffTime
+    // Scanning filters duplicates: restart it so the peripheral is
+    // reported again now rather than at the next rescan tick.
     rescanNeeded = true
+    rescanTick()
   }
 
   // MARK: Peripheral: publishing and advertising
@@ -650,6 +660,7 @@ final class BleLink: NSObject {
     service.characteristics = [rx, tx]
     txChar = tx
     serviceState = .adding
+    pendingService = service
     pm.add(service)
   }
 
@@ -687,6 +698,11 @@ final class BleLink: NSObject {
     let early = earlyWrites.removeValue(forKey: key) ?? []
     earlyOrder.removeAll { $0 == key }
     if Self.blocked(&banned, key, Self.now()) {
+      ignoredCentrals.insert(key)
+      return
+    }
+    if peers.count >= Self.maxPeerLinks {
+      Self.log("subscriber ignored (peripheral links full)")
       ignoredCentrals.insert(key)
       return
     }
@@ -1062,8 +1078,9 @@ extension BleLink: CBPeripheralManagerDelegate {
   func peripheralManager(_ peripheral: CBPeripheralManager, didAdd service: CBService, error: Error?)
   {
     guard peripheral === peripheralMgr, serviceState == .adding,
-      service.uuid == Self.serviceUUID
+      service === pendingService
     else { return }
+    pendingService = nil
     if let error = error {
       Self.log("service not added: \(error)")
       serviceState = .none

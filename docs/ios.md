@@ -121,7 +121,14 @@ outbox 里的副本不被任何条目引用，只按时间清理。更新后路�
 
 ## 蓝牙：在 Mac 开发机上要做的事
 
-状态（2026-11-18，分支 `ble`）：`ios/Runner/BleLink.swift` 和 `macos/Runner/BleLink.swift` 已写好（两份内容相同，
+**2026-11-19 进展（Mac 开发机）**：下面 1–3 已做（两份 Swift 加进工程、注册通道、Info.plist / 本地化 / iOS 后台模式），
+iOS 与 macOS 正式包编译无警告。独立审查（Opus）对照契约查出 4 处并已改：中心侧意外断开不该退避 30 秒（改为立即重新扫描）、
+发起方名额只该数发起方链路、被连接方缺 8 条上限、重置后紧接 start 时旧的 `didAdd` 会被当成新的。
+真机：Mac（联网）↔ iPhone 16（飞行模式、开蓝牙）两个方向的链路都建起、块大小都是 509，iPhone 断网约 1 分钟后会话从中转换到蓝牙
+（`path=direct addr=ble`，RTT 约 224 ms），iPhone → Mac 的文字收到。第 4 节其余各条（文件、Mac → iPhone、开关蓝牙、陌生设备、后台、
+与 Android / Windows 互连）还没做。审查员另指出：iPhone 在后台时重扫等计时器不运行，被跳过的对端要到回到前台才会再连（第 5 节第 9 条）。
+
+原状态（2026-11-18，分支 `ble`）：`ios/Runner/BleLink.swift` 和 `macos/Runner/BleLink.swift` 已写好（两份内容相同，
 平台差异只有 `import Flutter` / `import FlutterMacOS`），是在 Windows 上写的，**没有编译过**。契约见 `docs/ble-design.md`
 第 3.1、6 节；行为对照 Android 的 `BleLink.kt` 和 Windows 的 `ble_link.cpp`。下面的事都要在 Mac 上做，做完把结果补进本节。
 

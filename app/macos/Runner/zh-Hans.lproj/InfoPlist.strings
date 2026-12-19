@@ -1,2 +1,4 @@
 /* macOS 第一次询问"本地网络"权限时显示。 */
 "NSLocalNetworkUsageDescription" = "FerryBeam 在同一网络中将内容直接发送到你的其他设备，速度更快，且不经过互联网。";
+/* 第一次请求蓝牙权限时显示。 */
+"NSBluetoothAlwaysUsageDescription" = "没有网络时，FerryBeam 通过蓝牙与你的其他设备传输内容。";

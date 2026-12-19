@@ -41,6 +41,13 @@
 	<string>FerryBeam uses the camera only to scan the code shown on your other device when you add a device.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>FerryBeam saves received photos and videos to Photos when you select Save.</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>FerryBeam uses Bluetooth to transfer content with your other devices when no network is available.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>bluetooth-central</string>
+		<string>bluetooth-peripheral</string>
+	</array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>FerryBeam sends content directly to your other devices on the same network. This is faster, and nothing is sent over the internet.</string>
 	<key>UIApplicationSceneManifest</key>

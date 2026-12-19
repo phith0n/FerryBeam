@@ -4,3 +4,5 @@
 "NSCameraUsageDescription" = "FerryBeam uses the camera only to scan the code shown on your other device when you add a device.";
 /* Shown by iOS the first time you save a received picture or video. */
 "NSPhotoLibraryAddUsageDescription" = "FerryBeam saves received photos and videos to Photos when you select Save.";
+/* Shown the first time FerryBeam asks to use Bluetooth. */
+"NSBluetoothAlwaysUsageDescription" = "FerryBeam uses Bluetooth to transfer content with your other devices when no network is available.";

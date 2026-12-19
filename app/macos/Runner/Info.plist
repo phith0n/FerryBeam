@@ -8,6 +8,8 @@
 	<string>$(FB_DIRECTORY_NAME)</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.utilities</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>FerryBeam uses Bluetooth to transfer content with your other devices when no network is available.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>FerryBeam sends content directly to your other devices on the same network. This is faster, and nothing is sent over the internet.</string>
 	<key>NSBonjourServices</key>

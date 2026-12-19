@@ -22,6 +22,7 @@
 
 /* Begin PBXBuildFile section */
 		063979F4B400555F9A7601E7 /* DesktopIntegration.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8BF6B28AAA1730874FE3228 /* DesktopIntegration.swift */; };
+		5F0F77BDE51077D52970B204 /* BleLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = E40944BA3436E4D840FBBA8A /* BleLink.swift */; };
 		321E3F82484CB3B2053CF027 /* Pods_RunnerTests.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = DEA06686C07AFC829084F7A4 /* Pods_RunnerTests.framework */; };
 		331C80D8294CF71000263BE5 /* RunnerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 331C80D7294CF71000263BE5 /* RunnerTests.swift */; };
 		335BBD1B22A9A15E00E9071D /* GeneratedPluginRegistrant.swift in Sources */ = {isa = PBXBuildFile; fileRef = 335BBD1A22A9A15E00E9071D /* GeneratedPluginRegistrant.swift */; };
@@ -109,6 +110,7 @@
 		EA3509E7584962EF003309A8 /* NetworkWatcher.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NetworkWatcher.swift; sourceTree = "<group>"; };
 		B2F0C0DE5EC1E1FE5A000002 /* ReceivedFiles.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ReceivedFiles.swift; sourceTree = "<group>"; };
 		F8BF6B28AAA1730874FE3228 /* DesktopIntegration.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DesktopIntegration.swift; sourceTree = "<group>"; };
+		E40944BA3436E4D840FBBA8A /* BleLink.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BleLink.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -210,6 +212,7 @@
 				EA3509E7584962EF003309A8 /* NetworkWatcher.swift */,
 				B2F0C0DE5EC1E1FE5A000002 /* ReceivedFiles.swift */,
 				F8BF6B28AAA1730874FE3228 /* DesktopIntegration.swift */,
+				E40944BA3436E4D840FBBA8A /* BleLink.swift */,
 				0CDEA587985DE9A105B11823 /* InfoPlist.strings */,
 			);
 			path = Runner;
@@ -488,6 +491,7 @@
 				42A14FA7538D64521CE82813 /* NetworkWatcher.swift in Sources */,
 				B2F0C0DE5EC1E1FE5A000001 /* ReceivedFiles.swift in Sources */,
 				063979F4B400555F9A7601E7 /* DesktopIntegration.swift in Sources */,
+				5F0F77BDE51077D52970B204 /* BleLink.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

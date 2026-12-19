@@ -28,6 +28,7 @@ class MainFlutterWindow: NSWindow {
     self.isReleasedWhenClosed = false
 
     RegisterGeneratedPlugins(registry: flutterViewController)
+    BleLink.register(with: flutterViewController.engine.binaryMessenger)
 
     let hidden = arguments.contains("--minimized") || Self.launchedAsLoginItem()
     desktop = DesktopIntegration(
