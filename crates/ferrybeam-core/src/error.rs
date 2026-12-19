@@ -49,6 +49,18 @@ pub enum Error {
     /// repairs it.
     #[error("another member does not recognize this device")]
     NotRecognized,
+    /// Operations of a member cannot be applied here: they wait for a
+    /// removal that no connected device could supply, or the member
+    /// announces removals of tags that do not exist (event only). If it
+    /// lasts, the member should be removed.
+    #[error("operations of a member cannot be applied")]
+    SyncStalled,
+    /// Another device holds more of this device's own log than this device
+    /// does (event only): the data directory was restored from a copy.
+    /// Writing on would sign different operations for positions already
+    /// used; the device should be reset and paired again.
+    #[error("the log of this device was rolled back")]
+    LogRewound,
     /// A member signed two different operations for one position of its
     /// log (event only): it does not follow the rules and should be
     /// removed.
@@ -118,6 +130,8 @@ impl Error {
             Error::NotMember => ErrorCode::NotMember,
             Error::NotRecognized => ErrorCode::NotRecognized,
             Error::MemberForked => ErrorCode::MemberForked,
+            Error::SyncStalled => ErrorCode::SyncStalled,
+            Error::LogRewound => ErrorCode::LogRewound,
             Error::NotFound(_) => ErrorCode::NotFound,
             Error::InvalidState(_) => ErrorCode::InvalidState,
             Error::DataDirLocked => ErrorCode::DataDirLocked,
@@ -166,6 +180,10 @@ pub enum ErrorCode {
     NotRecognized,
     /// See [`Error::MemberForked`].
     MemberForked,
+    /// See [`Error::SyncStalled`].
+    SyncStalled,
+    /// See [`Error::LogRewound`].
+    LogRewound,
     /// See [`Error::NotFound`].
     NotFound,
     /// See [`Error::InvalidState`].
@@ -225,6 +243,8 @@ impl ErrorCode {
             ErrorCode::NotMember => "not_member",
             ErrorCode::NotRecognized => "not_recognized",
             ErrorCode::MemberForked => "member_forked",
+            ErrorCode::SyncStalled => "sync_stalled",
+            ErrorCode::LogRewound => "log_rewound",
             ErrorCode::NotFound => "not_found",
             ErrorCode::InvalidState => "invalid_state",
             ErrorCode::DataDirLocked => "data_dir_locked",
@@ -264,6 +284,8 @@ impl ErrorCode {
             ErrorCode::NotMember,
             ErrorCode::NotRecognized,
             ErrorCode::MemberForked,
+            ErrorCode::SyncStalled,
+            ErrorCode::LogRewound,
             ErrorCode::NotFound,
             ErrorCode::InvalidState,
             ErrorCode::DataDirLocked,

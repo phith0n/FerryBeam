@@ -774,6 +774,11 @@ async fn peer_loop(
 ) {
     let tuning = inner.cfg.tuning.clone();
     let mut delay = tuning.reconnect_min;
+    // Since when the member has not been reachable. The longer, the
+    // longer the pauses between attempts (it saves a phone's battery);
+    // finding it on the local network, a push, or `network_changed()`
+    // still dial at once.
+    let mut offline_since = tokio::time::Instant::now();
     loop {
         if cancel.is_cancelled() {
             return;
@@ -782,6 +787,7 @@ async fn peer_loop(
             .get(&device)
             .is_some_and(|s| s.has_live_session());
         if live {
+            offline_since = tokio::time::Instant::now();
             delay = tuning.reconnect_min;
             tokio::select! {
                 _ = cancel.cancelled() => return,
@@ -795,22 +801,39 @@ async fn peer_loop(
             r = sync::dial(&inner, &net, device) => r,
         };
         match attempt {
-            Ok(()) => delay = tuning.reconnect_min,
+            Ok(()) => {
+                offline_since = tokio::time::Instant::now();
+                delay = tuning.reconnect_min;
+            }
             Err(e) => {
                 debug!(peer = %device.short(), "sync dial failed: {e}");
+                let cap = reconnect_cap(tuning.reconnect_max, offline_since.elapsed());
                 let wait = if matches!(e, Error::NotMember) {
-                    tuning.reconnect_max
+                    cap
                 } else {
-                    delay
+                    delay.min(cap)
                 };
                 tokio::select! {
                     _ = cancel.cancelled() => return,
                     _ = kick.notified() => {}
                     _ = tokio::time::sleep(wait) => {}
                 }
-                delay = (delay * 2).min(tuning.reconnect_max);
+                delay = (delay * 2).min(cap);
             }
         }
+    }
+}
+
+/// Longest pause between two attempts to reach a member that has been
+/// unreachable for `offline`: `reconnect_max` (30 s) for the first ten
+/// minutes, four times that up to an hour, ten times that afterwards.
+fn reconnect_cap(reconnect_max: Duration, offline: Duration) -> Duration {
+    if offline >= Duration::from_secs(3600) {
+        reconnect_max * 10
+    } else if offline >= Duration::from_secs(600) {
+        reconnect_max * 4
+    } else {
+        reconnect_max
     }
 }
 
@@ -985,5 +1008,20 @@ impl ProtocolHandler for XferProtocol {
         let (inner, net) = upgrade(&self.0)?;
         xfer::serve_connection(inner, net, connection).await;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod reconnect_tests {
+    use std::time::Duration;
+
+    #[test]
+    fn members_that_stay_away_are_dialed_less_often() {
+        let max = Duration::from_secs(30);
+        let cap = |s| super::reconnect_cap(max, Duration::from_secs(s));
+        assert_eq!(cap(0), max);
+        assert_eq!(cap(599), max);
+        assert_eq!(cap(600), Duration::from_secs(120));
+        assert_eq!(cap(3600), Duration::from_secs(300));
     }
 }

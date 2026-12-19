@@ -462,6 +462,7 @@ fn event(e: Event) -> FbEvent {
             code,
             message,
             item,
+            ..
         } => FbEvent::Error {
             code: code.as_str().to_string(),
             message,

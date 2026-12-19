@@ -68,6 +68,16 @@ pub(crate) struct Inner {
     pub tail: watch::Sender<u64>,
     /// When the user was last told that a member refuses this device.
     pub not_recognized_at: Mutex<Option<std::time::Instant>>,
+    /// When the user was last told that operations cannot be applied.
+    pub stalled_at: Mutex<Option<std::time::Instant>>,
+    /// The user was told that this device's log was rolled back.
+    pub log_rewound_told: std::sync::atomic::AtomicBool,
+    /// Operations in certificates a device presented in hellos, per device
+    /// and time window (their signatures are checked before the device is
+    /// recognized).
+    pub hello_budget: Mutex<std::collections::HashMap<DeviceId, (std::time::Instant, u64)>>,
+    /// Backlogs sent (diagnostics and tests).
+    pub backlogs_sent: std::sync::atomic::AtomicU64,
     pub settings: RwLock<Settings>,
     /// Bumped when settings or a relay confirmation changed.
     pub policy_gen: watch::Sender<u64>,
@@ -147,7 +157,48 @@ impl Inner {
             code,
             message: message.into(),
             item,
+            device: None,
         });
+    }
+
+    /// An error event about a device.
+    pub fn emit_error_about(&self, code: ErrorCode, message: impl Into<String>, device: DeviceId) {
+        self.emit(Event::Error {
+            code,
+            message: message.into(),
+            item: None,
+            device: Some(device),
+        });
+    }
+
+    /// Operations of `peer`'s circle cannot be applied here and asking
+    /// again does not help. Told to the user once in a while.
+    pub(crate) fn sync_stalled(&self, about: DeviceId) {
+        let now = std::time::Instant::now();
+        let mut last = lock(&self.stalled_at);
+        if last.is_some_and(|t| now.duration_since(t) < Duration::from_secs(600)) {
+            return;
+        }
+        *last = Some(now);
+        self.emit_error_about(
+            ErrorCode::SyncStalled,
+            format!("operations of member {} cannot be applied", about.short()),
+            about,
+        );
+    }
+
+    /// A peer holds more of this device's own log than this device does.
+    pub(crate) fn log_rewound(&self) {
+        if !self
+            .log_rewound_told
+            .swap(true, std::sync::atomic::Ordering::Relaxed)
+        {
+            self.emit_error(
+                ErrorCode::LogRewound,
+                "another device holds more of this device's log than this device does",
+                None,
+            );
+        }
     }
 
     pub fn settings(&self) -> Settings {
@@ -197,13 +248,13 @@ impl Inner {
     /// emits events, starts automatic downloads, follows membership changes.
     pub fn after_ingest(self: &Arc<Self>, outcome: Outcome, origin: Option<DeviceId>) {
         for device in &outcome.forked {
-            self.emit_error(
+            self.emit_error_about(
                 ErrorCode::MemberForked,
                 format!(
                     "member {} signed two different operations for one position",
                     device.short()
                 ),
-                None,
+                *device,
             );
         }
         if outcome.tail_changed {
@@ -346,10 +397,10 @@ impl Inner {
             return;
         }
         *last = Some(now);
-        self.emit_error(
+        self.emit_error_about(
             ErrorCode::NotRecognized,
             format!("member {} does not recognize this device", peer.short()),
-            None,
+            *peer,
         );
     }
 
@@ -361,6 +412,11 @@ impl Inner {
         }
         info!("a member knows that this device left; starting a new circle");
         xfer::stop_all_downloads(self);
+        // The queue for the members of the old circle goes with the
+        // circle: mail them the removal once more, directly.
+        if let Ok(ops) = self.store.own_leave_ops() {
+            server_link::deliver_farewell(self, &ops);
+        }
         if let Err(e) = self.store.reset_to_solo() {
             warn!("cannot reset circle after leaving: {e}");
         }
@@ -371,6 +427,10 @@ impl Inner {
 
     /// A join that could not be completed: back to a circle of one.
     pub(crate) fn handle_join_failed(self: &Arc<Self>) {
+        // What the join brought in is not content the user held: drop it.
+        if let Err(e) = self.store.rollback_join() {
+            warn!("cannot undo a failed join: {e}");
+        }
         if let Err(e) = self.store.reset_to_solo() {
             warn!("cannot reset circle after a failed join: {e}");
         }
@@ -629,6 +689,10 @@ impl Node {
             resync: watch::channel(0).0,
             tail: watch::channel(0).0,
             not_recognized_at: Mutex::new(None),
+            stalled_at: Mutex::new(None),
+            log_rewound_told: Default::default(),
+            hello_budget: Mutex::new(Default::default()),
+            backlogs_sent: Default::default(),
             settings: RwLock::new(settings),
             policy_gen: watch::channel(0).0,
             path_override: watch::channel(None).0,
@@ -678,6 +742,14 @@ impl Node {
         xfer::sweep_stale_parts(&inner);
         crate::storage::sweep_orphans(&inner);
         xfer::resume_downloads(&inner);
+        // A join that was in progress when the process ended: it gets the
+        // same time as a fresh one, then it is given up.
+        if let Ok(Some(host)) = inner.store.joining() {
+            let inner = inner.clone();
+            inner.rt.clone().spawn(async move {
+                let _ = crate::pair::watch_join(&inner, host).await;
+            });
+        }
         info!(device = %me.short(), "node started");
         Ok(Node { inner })
     }
@@ -1376,6 +1448,52 @@ impl Node {
             .get(&peer)
             .and_then(|slot| slot.session.as_ref())
             .map(|session| session.dialer)
+    }
+
+    /// Test hook: the admission tags of `device` on the held logs.
+    #[cfg(feature = "test-utils")]
+    pub fn debug_tags(&self, device: DeviceId) -> Vec<[u8; 32]> {
+        self.inner.store.tags_of(&device).unwrap_or_default()
+    }
+
+    /// Test hook: how many backlogs this node has sent so far.
+    #[cfg(feature = "test-utils")]
+    pub fn debug_backlogs_sent(&self) -> u64 {
+        self.inner
+            .backlogs_sent
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Test hook: takes in operations as if a peer had sent them.
+    #[cfg(feature = "test-utils")]
+    pub fn debug_ingest(&self, ops: &[crate::op::Op]) -> Result<()> {
+        let outcome = self.inner.store.ingest(ops, hlc::wall_ms())?;
+        self.inner.after_ingest(outcome, None);
+        Ok(())
+    }
+
+    /// Test hook: takes in certificates / fork proofs as if a peer had
+    /// sent them (one group each).
+    #[cfg(feature = "test-utils")]
+    pub fn debug_ingest_groups(&self, groups: &[Vec<crate::op::Op>]) -> Result<()> {
+        let outcome = self.inner.store.ingest_groups(groups, hlc::wall_ms())?;
+        self.inner.after_ingest(outcome, None);
+        Ok(())
+    }
+
+    /// Test hook: puts the node into the state of a join through `host`
+    /// that has not fetched any log yet.
+    #[cfg(feature = "test-utils")]
+    pub fn debug_begin_join(&self, host: DeviceId, add_op: &crate::op::Op) -> Result<()> {
+        let snapshot = crate::store::Snapshot {
+            circle: crate::types::CircleId::random(),
+            founder: host,
+            names: Vec::new(),
+        };
+        self.inner
+            .store
+            .begin_join(&snapshot, add_op, host, hlc::wall_ms())?;
+        Ok(())
     }
 
     /// Test hook: length and last hash of the verified log held for `device`.

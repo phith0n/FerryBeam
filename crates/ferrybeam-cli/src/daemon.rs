@@ -263,6 +263,7 @@ impl Printer {
                 code,
                 message,
                 item,
+                ..
             } => {
                 let at = item
                     .map(|i| format!(" [{}]", short_item(&i)))

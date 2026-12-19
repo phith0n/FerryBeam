@@ -55,8 +55,6 @@ impl Drop for SourceSlot {
     }
 }
 
-/// How long a joining device waits for the logs that show its admission.
-const JOIN_SYNC_TIMEOUT: Duration = Duration::from_secs(30);
 /// Pairing connections handled at the same time; more are closed at once.
 /// (At most `MAX_PENDING_REQUESTS` of them can be waiting for the user.)
 pub(crate) const MAX_PAIR_CONNECTIONS: usize = 16;
@@ -490,7 +488,7 @@ async fn admit(
     // what it was sent; that is its confirmation.
     let confirmed = sent.is_ok()
         && matches!(
-            tokio::time::timeout(JOIN_SYNC_TIMEOUT, conn.closed()).await,
+            tokio::time::timeout(inner.cfg.tuning.join_sync_timeout, conn.closed()).await,
             Ok(ConnectionError::ApplicationClosed(close))
                 if close.error_code.into_inner() == u64::from(CLOSE_OK)
         );
@@ -519,9 +517,10 @@ pub(crate) async fn join(inner: &Arc<Inner>, ticket: &str) -> Result<()> {
             "this ticket was created by this device".into(),
         ));
     }
-    // Joining ends a leave that no member has confirmed yet.
-    inner.finish_leave();
-    if inner.store.active_members()?.len() > 1 {
+    // A leave that no member has confirmed yet goes on until the host has
+    // accepted this device (see `join_on`): a pairing that fails must not
+    // cost the undelivered removal.
+    if !inner.store.leaving()? && inner.store.active_members()?.len() > 1 {
         return Err(Error::AlreadyInCircle);
     }
     let net = inner.net().ok_or(Error::Shutdown)?;
@@ -567,22 +566,32 @@ pub(crate) async fn join(inner: &Arc<Inner>, ticket: &str) -> Result<()> {
     };
     conn.close(code.into(), b"");
     result?;
-    // Admissions count only on the logs of their signers: this device is a
-    // member in its own view once it has fetched the logs that show its
-    // admission (from the host, which it treats as connected meanwhile).
-    let deadline = tokio::time::Instant::now() + JOIN_SYNC_TIMEOUT;
+    watch_join(inner, ticket.host).await
+}
+
+/// Waits until this device is a member in its own view: admissions count
+/// only on the logs of their signers, so that is once it has fetched the
+/// logs that show its admission (from the host, which it treats as
+/// connected meanwhile). After `join_sync_timeout` the join is given up:
+/// what it brought in is dropped and the device is on its own again. Also
+/// run at start when a join was under way.
+pub(crate) async fn watch_join(inner: &Arc<Inner>, host: DeviceId) -> Result<()> {
+    let deadline = tokio::time::Instant::now() + inner.cfg.tuning.join_sync_timeout;
     let mut changed = inner.peer_gen.subscribe();
     loop {
         if inner.store.joining()?.is_none() {
             return Ok(());
         }
-        if inner.store.circle_id().ok().is_none() || tokio::time::Instant::now() >= deadline {
+        if tokio::time::Instant::now() >= deadline || inner.shutdown.is_cancelled() {
             break;
         }
-        net::kick(inner, &ticket.host);
+        net::kick(inner, &host);
         let _ = tokio::time::timeout(Duration::from_millis(300), changed.changed()).await;
     }
-    // The host went away before the logs arrived: back to a circle of one.
+    if inner.shutdown.is_cancelled() {
+        // Not given up: it goes on at the next start.
+        return Err(Error::Shutdown);
+    }
     warn!("joined, but could not fetch the logs of the circle; giving up the join");
     inner.handle_join_failed();
     Err(Error::PairingInterrupted(
@@ -675,6 +684,8 @@ async fn join_on(
         names: members.clone(),
     };
 
+    // The host accepted. A leave that is still under way ends here.
+    inner.finish_leave();
     // Running downloads belong to the circle that is being left; what
     // they fetched so far stays on disk.
     crate::xfer::stop_all_downloads(inner);
@@ -700,8 +711,13 @@ async fn join_on(
     inner.after_ingest(outcome, Some(ticket.host));
     // The host sends its logs on this connection. If that breaks off, the
     // sync session with the host has to bring them (see `join`).
-    if let Err(e) =
-        crate::sync::receive_backlog(inner, &mut recv, ticket.host, JOIN_SYNC_TIMEOUT).await
+    if let Err(e) = crate::sync::receive_backlog(
+        inner,
+        &mut recv,
+        ticket.host,
+        inner.cfg.tuning.join_sync_timeout,
+    )
+    .await
     {
         debug!("logs not received on the pairing connection: {e}");
     }

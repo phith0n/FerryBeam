@@ -276,7 +276,10 @@ async fn handed_over_files_are_kept_until_every_member_has_them() {
     let report = a.cleanup(any_age(), false).unwrap();
     assert_eq!((report.files, report.kept_for_peers), (0, 4));
 
-    // While the video is being sent it is busy.
+    // While the video is being sent it is busy. (The entry reaches the
+    // receiver a moment after `send_files_moving` returned.)
+    let ok = wait_until(LONG, || b.item(video_id).unwrap().is_some()).await;
+    assert!(ok, "the entry arrived");
     b.download(video_id).unwrap();
     let ok = wait_until(LONG, || !a.uploads().is_empty()).await;
     assert!(ok, "upload started");

@@ -109,9 +109,11 @@ impl Dev {
             .collect()
     }
 
-    /// True while this device takes itself for a member.
+    /// True while this device takes itself for a member (and is not
+    /// leaving: a device that learns it is out starts leaving at once and
+    /// keeps itself on its list until that is done).
     fn is_in(&self) -> bool {
-        self.active().contains(&self.id)
+        self.active().contains(&self.id) && !self.store.leaving().unwrap()
     }
 
     fn ingest(&self, ops: &[Op]) -> Outcome {
@@ -781,7 +783,11 @@ fn a_removed_device_is_handed_the_whole_certificate() {
         .iter()
         .find(|g| g.last().is_some_and(|op| op.hash == removal.hash))
         .expect("the removal is there");
-    assert_eq!(cert.len(), 102, "100 admissions, b's own, the removal");
+    assert_eq!(
+        cert.len(),
+        102,
+        "m's admission, the 100 it minted, the removal: the whole chain"
+    );
     assert_eq!(cert.last().unwrap().hash, removal.hash);
     assert!(b.is_in());
     assert!(a.refuses(&b).unwrap().removed_self);
@@ -1167,6 +1173,9 @@ fn a_device_cut_beyond_its_log_settles_it() {
     a.groups(&b.store.own_removals().unwrap());
     assert!(a.refuses(&d).unwrap().removed_self);
     assert!(!d.is_in());
+    // Leaving from that moment on: it never sees its old circle without
+    // itself.
+    assert!(d.store.leaving().unwrap() && d.active().contains(&d.id));
 }
 
 /// Review 3, item 10: leaving is not done until a member has been told.
@@ -1181,7 +1190,7 @@ fn leaving_lasts_until_a_member_knows() {
     assert_eq!(ops.len(), 1);
     assert!(b.store.leaving().unwrap());
     assert!(
-        b.is_in(),
+        b.active().contains(&b.id),
         "still the old circle, so the removal can be delivered"
     );
     assert_eq!(b.circle(), a.circle());
@@ -1192,6 +1201,266 @@ fn leaving_lasts_until_a_member_knows() {
     b.store.reset_to_solo().unwrap();
     assert!(!b.store.leaving().unwrap());
     assert_eq!(b.texts(), vec!["b's own"]);
+}
+
+/// Fourth review, item 1 (s1 / t7): a certificate is verified with the
+/// admissions this device holds as well as those it was handed; what is
+/// kept and passed on is the whole chain, so that a device that holds none
+/// of it can verify it too.
+#[test]
+fn a_certificate_is_passed_on_whole() {
+    let a = dev("a");
+    let b = dev("b");
+    let h = dev("h");
+    let m = dev("m");
+    b.join(&a);
+    h.join(&a);
+    m.join(&a);
+    sync_all(&[&a, &b, &h, &m]);
+    // m admits k; only h gets to see that part of m's log.
+    let k = dev("k");
+    let add_k = k.join(&m);
+    h.pull(&m);
+    assert!(h.active().contains(&k.id));
+    // a removes m, cutting before that admission.
+    a.remove(&m.id);
+    sync(&a, &b);
+    h.pull(&a);
+    assert!(!h.active().contains(&k.id) && !h.active().contains(&m.id));
+    // k is rooted all the same. It removes b and shows that to h alone,
+    // without the admissions that root it (h holds them).
+    let (ks, kh) = k.tip(&k.id);
+    let removal = k.forge_removal(ks + 1, kh, add_k.hash, &b.id, h.tags(&b.id)[0], (0, ZERO));
+    assert!(h.groups(&[vec![removal.clone()]]).members_changed);
+    assert!(!h.active().contains(&b.id));
+    let kept = h
+        .tail()
+        .into_iter()
+        .find(|g| g.last().is_some_and(|op| op.hash == removal.hash))
+        .unwrap();
+    assert_eq!(kept.len(), 3, "m's admission, k's admission, the removal");
+    // A device that holds none of it can verify it.
+    let fresh = dev("fresh");
+    {
+        let mut conn = fresh.store.lock().unwrap();
+        let tx = conn.transaction().unwrap();
+        meta_set(&tx, "circle_id", a.circle().as_bytes()).unwrap();
+        meta_set(&tx, "founder", a.id.as_bytes()).unwrap();
+        evaluate_members(&tx, fresh.id).unwrap();
+        tx.commit().unwrap();
+    }
+    fresh.ingest(&a.all_ops());
+    assert!(fresh.groups(std::slice::from_ref(&kept)).members_changed);
+    // Everybody else can verify it too, and h's later operations (which
+    // say that b's tag is removed) are applied everywhere.
+    h.text("after");
+    a.pull(&h);
+    b.pull(&h);
+    assert_eq!(a.view().members(), h.view().members());
+    assert!(a.texts().contains(&"after".to_string()));
+    // The same aimed at h itself (s2): h shows the others why it is out,
+    // and recognizes its removal in a refusal.
+    let (ks, kh) = k.tip(&k.id);
+    let at_h = k.forge_removal(ks + 2, kh, add_k.hash, &h.id, a.tags(&h.id)[0], (0, ZERO));
+    let out = h.groups(&[vec![at_h.clone()]]);
+    assert!(out.removed_self);
+    h.store.farewell(&h.sk).unwrap();
+    a.groups(&h.store.own_removals().unwrap());
+    assert!(!a.active().contains(&h.id));
+    let shown: Vec<Tag> = a
+        .store
+        .rejection_proofs(&h.id, None)
+        .unwrap()
+        .iter()
+        .filter_map(|g| g.last().map(|op| op.hash))
+        .collect();
+    assert!(h.store.farewell_delivered(&shown).unwrap());
+    assert!(!h.store.farewell_delivered(&[[9; 32]]).unwrap());
+    assert!(!h.store.farewell_delivered(&[]).unwrap());
+}
+
+/// Fourth review, item 3 (t8): a device whose admission sits at a forked
+/// position is handed the proof of the fork *and* the certificates.
+#[test]
+fn a_refusal_carries_the_fork_and_the_certificates() {
+    let a = dev("a");
+    let m = dev("m");
+    m.join(&a);
+    sync(&a, &m);
+    let (ms, mh) = a.tip(&m.id);
+    // m admits n at a position where it shows a something else.
+    let n = dev("n");
+    n.join(&m);
+    a.ingest(&[m.forge(
+        ms + 1,
+        mh,
+        OpBody::Text {
+            text: "to a".into(),
+        },
+    )]);
+    a.remove(&m.id);
+    assert!(n.is_in());
+    let proof = Op::verify(&n.store.membership_proof().unwrap().unwrap()).unwrap();
+    let proofs = a.store.rejection_proofs(&n.id, Some(&proof)).unwrap();
+    assert!(proofs
+        .iter()
+        .any(|g| g.len() == 2 && g[0].seq == g[1].seq && g[0].author == m.id));
+    assert!(proofs.iter().any(|g| g
+        .last()
+        .is_some_and(|op| op.as_removal(&a.circle()).is_some())));
+    assert!(a.refuses(&n).unwrap().removed_self);
+}
+
+/// Fourth review, item 4 (p4c): tags a member announces as removed that
+/// are on no log held here are noted (32 bytes each, limited per author),
+/// never turned into certificates, and never announced again by this
+/// device. An author beyond the limit is not applied any further.
+#[test]
+fn announced_tags_that_do_not_exist_are_bounded_and_not_echoed() {
+    let a = dev("a");
+    let m = dev("m");
+    m.join(&a);
+    sync(&a, &m);
+    let rows = |table: &str| -> i64 {
+        a.store
+            .lock()
+            .unwrap()
+            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+            .unwrap()
+    };
+    let (mut seq, mut prev) = a.tip(&m.id);
+    let mut applied = 0;
+    for i in 0..12u32 {
+        let learned: Vec<Tag> = (0..128u32)
+            .map(|j| {
+                let mut t = [0x5a; 32];
+                t[..4].copy_from_slice(&(i * 128 + j).to_be_bytes());
+                t
+            })
+            .collect();
+        let op = Op::create_with(
+            &m.sk,
+            seq + 1,
+            hlc::compose(1, 0),
+            prev,
+            learned,
+            Some(OpBody::Text {
+                text: format!("m{i}"),
+            }),
+        )
+        .unwrap();
+        seq += 1;
+        prev = op.hash;
+        // With a "certificate" for one of them: not kept (not on a log).
+        let fake = m.forge_removal(
+            1_000_000 + u64::from(i),
+            [1; 32],
+            m.tags(&m.id)[0],
+            &a.id,
+            op.learned[0],
+            (0, ZERO),
+        );
+        a.groups(&[vec![fake]]);
+        if !a.ingest(std::slice::from_ref(&op)).is_noop() {
+            applied += 1;
+        }
+    }
+    assert_eq!(applied, 8, "1024 tags; then no more of this author");
+    assert_eq!(rows("noted"), MAX_NOTED_PER_AUTHOR);
+    assert_eq!(rows("cuts"), 0);
+    assert_eq!(a.store.stalled_author().unwrap(), Some(m.id));
+    assert!(a.text("a goes on").learned.is_empty(), "nothing to pass on");
+    assert!(a.is_in());
+}
+
+/// A tag announced as removed before its admission was held here does not
+/// count when the admission arrives without a removal: content must not
+/// reach a device its author knew to be out. It ends when the announcer
+/// is no longer a member (or a removal arrives).
+#[test]
+fn an_announced_tag_does_not_count_before_its_removal_is_known() {
+    let a = dev("a");
+    let b = dev("b");
+    let c = dev("c");
+    b.join(&a);
+    c.join(&a);
+    sync_all(&[&a, &b, &c]);
+    let z = dev("z");
+    let add_z = z.join(&b);
+    // c (by hand) announces z's tag as removed; a has not seen b's log.
+    let (cs, ch) = a.tip(&c.id);
+    let said = Op::create_with(
+        &c.sk,
+        cs + 1,
+        hlc::compose(1, 0),
+        ch,
+        vec![add_z.hash],
+        Some(OpBody::Text {
+            text: "after z was removed".into(),
+        }),
+    )
+    .unwrap();
+    assert!(!a.ingest(std::slice::from_ref(&said)).is_noop());
+    // b's log arrives: the admission is there, no removal is known.
+    let out = a.ingest(&b.all_ops());
+    assert!(!a.active().contains(&z.id), "held back");
+    assert!(out.gated, "the certificate is asked for");
+    // c is removed: what it said no longer holds z back.
+    a.remove(&c.id);
+    assert!(a.active().contains(&z.id));
+}
+
+/// A join that does not complete leaves nothing behind of what it brought
+/// in, except what was already downloaded.
+#[test]
+fn a_failed_join_is_undone() {
+    let a = dev("a");
+    let b = dev("b");
+    b.join(&a);
+    b.text("b's text");
+    sync(&a, &b);
+    let j = dev("j");
+    j.text("j's own");
+    let add = b.add(&j);
+    j.store
+        .begin_join(&b.store.snapshot().unwrap(), &add, b.id, now())
+        .unwrap();
+    // Only a's log arrives; b's (which shows the admission) does not: the
+    // host went away.
+    let a_log = a
+        .store
+        .ops_after(&a.id, 0, u64::MAX, 1000, usize::MAX)
+        .unwrap();
+    j.ingest(&a_log);
+    assert!(j.store.max_seq(&a.id).unwrap() > 0);
+    assert_eq!(j.store.joining().unwrap(), Some(b.id));
+    j.store.rollback_join().unwrap();
+    j.store.reset_to_solo().unwrap();
+    assert_eq!(j.store.max_seq(&a.id).unwrap(), 0);
+    assert_eq!(j.texts(), vec!["j's own"]);
+    assert_eq!(j.active(), BTreeSet::from([j.id]));
+
+    // The same, but a file of a's was downloaded meanwhile (it is in
+    // `files/`): a's log stays, so the file keeps its entry.
+    let k = dev("k");
+    let add = b.add(&k);
+    k.store
+        .begin_join(&b.store.snapshot().unwrap(), &add, b.id, now())
+        .unwrap();
+    k.ingest(&a_log);
+    let seq = k.store.max_seq(&a.id).unwrap();
+    k.store
+        .lock()
+        .unwrap()
+        .execute(
+            "INSERT INTO files (author, seq, state, local_path, src_size) VALUES (?1, ?2, 'done', 'files/x.bin', 4)",
+            params![blob(&a.id), to_i64(seq).unwrap()],
+        )
+        .unwrap();
+    k.store.rollback_join().unwrap();
+    k.store.reset_to_solo().unwrap();
+    assert_eq!(k.store.max_seq(&a.id).unwrap(), seq, "kept");
+    assert!(k.store.file(&ItemId::new(a.id, seq)).unwrap().is_some());
 }
 
 // ---------------------------------------------------------------- schedules
@@ -1784,69 +2053,27 @@ fn kept_files_are_stored_relative_to_the_data_directory() {
     }
 }
 
-/// A layout 4 database is upgraded in place: the download directory
-/// setting goes, partial downloads in the old download directory are
-/// deleted and start over, completed files stay where they are (outside).
+/// Older layouts are refused (not released yet: no upgrades), with a
+/// message that says what to do.
 #[test]
-fn layout_4_is_upgraded() {
+fn older_layouts_are_refused() {
     let dir = tempfile::tempdir().unwrap();
-    let data = dir.path().join("data");
-    std::fs::create_dir_all(&data).unwrap();
-    let old_downloads = dir.path().join("Downloads");
-    std::fs::create_dir_all(&old_downloads).unwrap();
-    let part = old_downloads.join("movie.mkv.fbpart");
-    std::fs::write(&part, b"half").unwrap();
-    let done = old_downloads.join("doc.pdf");
-    std::fs::write(&done, b"done").unwrap();
-    let path = data.join("ferrybeam.db");
-    let sk = SecretKey::generate();
-    let id = DeviceId::from(sk.public());
-    let other = DeviceId::from(SecretKey::generate().public());
+    let path = dir.path().join("ferrybeam.db");
+    let id = DeviceId::from(SecretKey::generate().public());
     {
         let store = Store::open(&path, id).unwrap();
         store.ensure_circle("a", Platform::Cli).unwrap();
-        let conn = store.lock().unwrap();
-        // What layout 4 held: absolute paths in the download directory.
-        conn.execute(
-            "INSERT INTO files (author, seq, state, part_path, bytes_done) VALUES (?1, 1, 'downloading', ?2, 4)",
-            params![blob(&other), part.to_str().unwrap()],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO files (author, seq, state, local_path, src_size) VALUES (?1, 2, 'done', ?2, 4)",
-            params![blob(&other), done.to_str().unwrap()],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO settings (key, value) VALUES ('download_dir', ?1)",
-            [old_downloads.to_str().unwrap()],
-        )
-        .unwrap();
-        // Back to layout 4.
-        conn.execute_batch(
-            "ALTER TABLE files DROP COLUMN stored_ms; ALTER TABLE files DROP COLUMN exported_ms; \
-             DROP TABLE handed; PRAGMA user_version = 4;",
-        )
-        .unwrap();
-        drop(conn);
         store.close();
     }
-    let store = Store::open(&path, id).unwrap();
-    assert_eq!(store.setting("download_dir").unwrap(), None);
-    let downloading = store.file(&ItemId::new(other, 1)).unwrap().unwrap();
-    assert_eq!(downloading.part_path, None);
-    assert_eq!(downloading.bytes_done, 0);
-    assert!(!part.exists(), "the old partial file is deleted");
-    let finished = store.file(&ItemId::new(other, 2)).unwrap().unwrap();
-    assert_eq!(finished.local_path.as_deref(), Some(done.as_path()));
-    assert!(!finished.internal);
-    assert!(done.is_file(), "completed files are left alone");
-    store.record_handed(&ItemId::new(other, 2), &id).unwrap();
-    store.close();
-    // Layouts older than 4 are still refused.
-    {
-        let conn = Connection::open(&path).unwrap();
-        conn.pragma_update(None, "user_version", 3).unwrap();
+    assert!(Store::open(&path, id).is_ok());
+    for old in [3, 4, 5] {
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.pragma_update(None, "user_version", old).unwrap();
+        }
+        match Store::open(&path, id) {
+            Err(Error::Storage(message)) => assert!(message.contains("delete the data directory")),
+            other => panic!("layout {old}: {other:?}"),
+        }
     }
-    assert!(matches!(Store::open(&path, id), Err(Error::Storage(_))));
 }

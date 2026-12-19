@@ -584,6 +584,38 @@ pub(crate) fn enqueue(inner: &Arc<Inner>, ops: &[Op]) {
     }
 }
 
+/// Mails this device's removal of itself to every member, once, without
+/// queueing: used when the leave ends and the queue for the members of the
+/// old circle is about to be dropped.
+pub(crate) fn deliver_farewell(inner: &Arc<Inner>, ops: &[Op]) {
+    let Some(client) = client(inner) else {
+        return;
+    };
+    if ops.is_empty() {
+        return;
+    }
+    let max = lock(&inner.server.state).max_envelope;
+    let members = match inner.store.active_members() {
+        Ok(m) => m,
+        Err(_) => return,
+    };
+    for member in members {
+        let device = member.device;
+        if device == inner.me {
+            continue;
+        }
+        let Ok(sealed) = envelope::seal_batch(ops, &device, max) else {
+            continue;
+        };
+        let client = client.clone();
+        inner.rt.spawn(async move {
+            if let Err(e) = client.post_envelope(to_api(&device), sealed).await {
+                debug!(peer = %device.short(), "offline delivery failed: {e}");
+            }
+        });
+    }
+}
+
 /// What the peer confirmed to hold of `author`'s log on its live session.
 fn acked(inner: &Inner, peer: &DeviceId, author: &DeviceId) -> u64 {
     lock(&inner.peers)

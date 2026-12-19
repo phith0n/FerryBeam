@@ -123,6 +123,10 @@ pub struct Tuning {
     /// while when it was idle; during this time the transfer simply waits
     /// (state `WaitingDirect`, no file bytes over the relay).
     pub relay_grace: Duration,
+    /// How long a joining device waits for the logs that show its own
+    /// admission before it gives the join up (also after a restart in the
+    /// middle of a join). Default: 30 seconds.
+    pub join_sync_timeout: Duration,
     /// Downloads running at the same time.
     pub max_concurrent_downloads: usize,
     /// Largest file this device downloads at all (automatically or when
@@ -188,6 +192,7 @@ impl Default for Tuning {
             reconnect_min: Duration::from_millis(500),
             reconnect_max: Duration::from_secs(30),
             relay_grace: Duration::from_secs(15),
+            join_sync_timeout: Duration::from_secs(30),
             max_concurrent_downloads: 4,
             max_file_size: 64 * 1024 * 1024 * 1024,
             min_free_space: 1024 * 1024 * 1024,
