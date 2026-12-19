@@ -1505,10 +1505,10 @@ impl Node {
     /// (`line` is not used).
     ///
     /// Errors for `allow = true`: `InvalidArgument` when `line` is not a
-    /// slow line; `InvalidState` when the download is not held on `line`
-    /// right now (not running, never held, or held on the other slow line
-    /// by now). Nothing is recorded then; the download asks again when it
-    /// is held.
+    /// slow line; `InvalidState` when `line` is not the slow line the
+    /// download was last held on (not running, never held, or held on the
+    /// other slow line by now). Nothing is recorded then; the download asks
+    /// again when it is held.
     pub fn confirm_relay(&self, item: ItemId, allow: bool, line: ConnState) -> Result<()> {
         xfer::confirm_relay(&self.inner, item, allow, line)
     }

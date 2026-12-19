@@ -406,6 +406,13 @@ fn slow_path_from_code(code: i32) -> Option<ConnState> {
     }
 }
 
+/// Notes that the user is asked about the slow line `line`, and says
+/// whether that was already the line last asked about.
+fn asked_about(asked: &AtomicU8, line: ConnState) -> bool {
+    let atom = path_atom(line);
+    asked.swap(atom, Ordering::Relaxed) == atom
+}
+
 /// An unknown tag (a newer sender) counts as the relay, the stricter line.
 fn path_from_tag(tag: u8) -> ConnState {
     match tag {
@@ -1280,7 +1287,7 @@ pub(crate) fn start_download(inner: &Arc<Inner>, item: ItemId) -> Result<()> {
         path: handle.path.clone(),
         held_on: handle.held_on.clone(),
         held_since: Mutex::new(None),
-        asked: AtomicBool::new(false),
+        asked: AtomicU8::new(0),
         started: Instant::now(),
         stats: Mutex::new(XferStats::default()),
     };
@@ -1645,8 +1652,9 @@ struct DownloadTask {
     /// Since when the sending side has been holding the file back because
     /// its path is the relay.
     held_since: Mutex<Option<Instant>>,
-    /// The user was already asked during this hold.
-    asked: AtomicBool,
+    /// The slow line the user was asked about during this hold by the
+    /// sender ([`path_atom`]); 0 when not asked yet.
+    asked: AtomicU8,
     started: Instant,
     stats: Mutex<XferStats>,
 }
@@ -2088,9 +2096,9 @@ impl DownloadTask {
             && held >= inner.cfg.tuning.relay_grace;
         let state = inner.store.file(&self.item).ok().flatten().map(|r| r.state);
         if ask {
-            if !self.asked.swap(true, Ordering::Relaxed)
-                || state != Some(FileState::NeedRelayConfirm)
-            {
+            // Once per hold and line: the sender moving to the other slow
+            // line is a new question.
+            if !asked_about(&self.asked, line) || state != Some(FileState::NeedRelayConfirm) {
                 set_state(
                     inner,
                     &self.item,
@@ -2350,7 +2358,7 @@ impl DownloadTask {
             _ => ConnState::Relay,
         });
         *lock(&self.held_since) = None;
-        self.asked.store(false, Ordering::Relaxed);
+        self.asked.store(0, Ordering::Relaxed);
         if permit.is_none() {
             permit = Some(self.acquire_slot().await?);
         }
@@ -2558,6 +2566,16 @@ mod tests {
             assert_eq!(sender_hold(own, peer, true, false, t, t, Bluetooth), ask);
             assert_eq!(sender_hold(own, peer, false, true, t, t, Bluetooth), None);
         }
+    }
+
+    #[test]
+    fn a_change_of_slow_line_is_asked_about_again() {
+        let asked = AtomicU8::new(0);
+        assert!(!asked_about(&asked, ConnState::Relay));
+        assert!(asked_about(&asked, ConnState::Relay));
+        assert!(!asked_about(&asked, ConnState::Bluetooth));
+        assert!(asked_about(&asked, ConnState::Bluetooth));
+        assert!(!asked_about(&asked, ConnState::Relay));
     }
 
     #[test]

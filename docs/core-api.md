@@ -493,9 +493,11 @@ pub enum UploadState { Sending, Done, Aborted }     // JSON：sending / done / a
   （`path = relay`），不会自动走中转，反过来也一样。两条线路的同意分别记录、互不覆盖（连接两端可能各在一条线路上，各问各的）。
   答过 `false` 之后还可以再答 `true`。
 - `allow = false`：等直连（状态变 `WaitingDirect`，路径变直连后自动开始），不区分线路，并清掉此前的同意；`line` 不使用。
-- `allow = true` 的错误：`line` 不是慢速线路 → `InvalidArgument`；下载此刻没有被挡在 `line` 上（没有在下载、还没被挡过，或已经换到另一条慢速线路——
+- `allow = true` 的错误：`line` 不是慢速线路 → `InvalidArgument`；`line` 不是下载**最近一次被挡住**的那条慢速线路（没有在下载、还没被挡过，或已经换到另一条慢速线路——
   用户看到问题之后线路变了）→ `InvalidState`，什么都不记录。被挡住时核心库会再问一次，调用方忽略这个错误、等下一次询问即可
   （应用的 `AppController.confirmRelay` 和命令行端的 `download --allow-relay` 都是这样处理的）。
+- "最近一次被挡住的线路"在路径变直连后不清除：下载已经改走直连时，对那条线路的 `true` 仍会被接受并记录（无害，只对那条线路有效）。
+- 发送方挡住文件时每条线路问一次：发送方从一条慢速线路换到另一条，会就新的线路再发一次 `RelayConfirmNeeded`。
 - 发送方因为**自己**所在的线路挡住文件时，询问的是发送方报告的那条线路（它要的就是那条线路的同意），即使接收方自己看到的是另一条。
 
 回答按条目保存；取消下载会清除它。`DirectOnly` 策略下回答无效（始终等直连）；发送方是 `DirectOnly` 时回答同样无效（见 11.4）。错误：`NotFound`。
