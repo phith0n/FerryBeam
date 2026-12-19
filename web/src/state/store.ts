@@ -57,6 +57,16 @@ export type Phase = 'starting' | 'ready' | 'failed';
 
 const PAGE = 60;
 
+/** How often `relayConnected()` is asked. */
+export const SERVICE_CHECK_MS = 2_000;
+/** How long the service must stay out of reach before the page says so. */
+export const SERVICE_DOWN_AFTER_MS = 10_000;
+
+export interface StoreOptions {
+  serviceCheckMs?: number;
+  serviceDownAfterMs?: number;
+}
+
 /** A transfer rate from progress events (exponential moving average). */
 interface RateSample {
   bytes: number;
@@ -91,6 +101,17 @@ export class AppStore {
   removedAlert = false;
   /** The pairing started with `pair`, while it runs. */
   pairing: Promise<void> | null = null;
+  /**
+   * FerryBeam's servers have been out of reach for `SERVICE_DOWN_AFTER_MS`
+   * without a break. A browser reaches the other devices only through them,
+   * so the page says so until they answer again.
+   */
+  serviceDown = false;
+  private serviceTimer: ReturnType<typeof setInterval> | null = null;
+  private serviceDownSince: number | null = null;
+  private serviceChecking = false;
+  private readonly serviceCheckMs: number;
+  private readonly serviceDownAfterMs: number;
 
   /** Bytes per second of running downloads, by item. */
   private rates = new Map<ItemId, RateSample>();
@@ -109,7 +130,13 @@ export class AppStore {
   private wasList = false;
   private disposed = false;
 
-  constructor(readonly backend: Backend) {}
+  constructor(
+    readonly backend: Backend,
+    options: StoreOptions = {},
+  ) {
+    this.serviceCheckMs = options.serviceCheckMs ?? SERVICE_CHECK_MS;
+    this.serviceDownAfterMs = options.serviceDownAfterMs ?? SERVICE_DOWN_AFTER_MS;
+  }
 
   // -------------------------------------------------------- subscribing
 
@@ -275,6 +302,7 @@ export class AppStore {
       this.wasList = this.listMode;
       await this.reloadAll(false);
       this.phase = 'ready';
+      this.watchService();
     } catch (e) {
       this.phase = 'failed';
       this.startError = e instanceof BackendError ? e : new BackendError('io', String(e));
@@ -284,8 +312,56 @@ export class AppStore {
 
   async dispose(): Promise<void> {
     this.disposed = true;
+    this.stopWatchingService();
     this.events?.close();
     await this.backend.shutdown();
+  }
+
+  // ---------------------------------------------- reaching the service
+
+  /**
+   * Asks `relayConnected()` every `serviceCheckMs`. Only an unbroken run of
+   * failures lasting `serviceDownAfterMs` sets `serviceDown` (start-up and
+   * brief reconnects stay quiet); the first success clears it.
+   */
+  private watchService(): void {
+    this.stopWatchingService();
+    this.serviceDownSince = null;
+    this.serviceTimer = setInterval(() => void this.checkService(), this.serviceCheckMs);
+  }
+
+  private stopWatchingService(): void {
+    if (this.serviceTimer) clearInterval(this.serviceTimer);
+    this.serviceTimer = null;
+    this.serviceDownSince = null;
+    if (this.serviceDown) {
+      this.serviceDown = false;
+      this.notify();
+    }
+  }
+
+  /** One check (also called by tests). */
+  async checkService(now = Date.now()): Promise<void> {
+    if (this.serviceChecking) return;
+    this.serviceChecking = true;
+    let connected: boolean;
+    try {
+      connected = await this.backend.relayConnected();
+    } catch {
+      return; // the node is stopping or restarting: no verdict
+    } finally {
+      this.serviceChecking = false;
+    }
+    if (connected) {
+      this.serviceDownSince = null;
+    } else if (this.serviceDownSince === null) {
+      this.serviceDownSince = now;
+    }
+    const down = this.serviceDownSince !== null && now - this.serviceDownSince >= this.serviceDownAfterMs;
+    if (down !== this.serviceDown) {
+      this.serviceDown = down;
+      this.notify();
+    }
   }
 
   private async pump(stream: EventStream): Promise<void> {
@@ -695,6 +771,7 @@ export class AppStore {
     }
     this.events?.close();
     this.events = null;
+    this.stopWatchingService();
     await this.backend.reset();
     this.self = null;
     this.circle = null;

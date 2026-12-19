@@ -16,7 +16,8 @@ async function until(check: () => boolean, ms = 3000): Promise<void> {
 
 async function started(scenario: 'paired' | 'fresh' = 'paired', speed = 1) {
   const fake = new FakeBackend({ scenario, timeScale: 0, speed });
-  const store = new AppStore(fake);
+  // Checks run only when a test calls checkService (no timer in tests).
+  const store = new AppStore(fake, { serviceCheckMs: 1e9 });
   const notices: Notice[] = [];
   store.onNotice((n) => notices.push(n));
   await store.init({ device_name: 'Test browser' });
@@ -155,6 +156,50 @@ describe('AppStore', () => {
     await store.init({ device_name: 'x' });
     expect(store.phase).toBe('failed');
     expect(store.startError?.code).toBe('data_dir_locked');
+  });
+});
+
+describe('cannot reach the service', () => {
+  it('says so only after 10 s without a break, and clears by itself', async () => {
+    const { store, fake } = await started();
+    await store.checkService(0);
+    expect(store.serviceDown).toBe(false);
+
+    fake.controls.setServiceReachable(false);
+    await store.checkService(1_000);
+    await store.checkService(6_000);
+    await store.checkService(10_999);
+    expect(store.serviceDown).toBe(false);
+    await store.checkService(11_000);
+    expect(store.serviceDown).toBe(true);
+
+    fake.controls.setServiceReachable(true);
+    await store.checkService(13_000);
+    expect(store.serviceDown).toBe(false);
+  });
+
+  it('stays quiet through brief reconnects', async () => {
+    const { store, fake } = await started();
+    fake.controls.setServiceReachable(false);
+    await store.checkService(0);
+    await store.checkService(8_000);
+    fake.controls.setServiceReachable(true);
+    await store.checkService(9_000); // back for a moment: the run starts over
+    fake.controls.setServiceReachable(false);
+    await store.checkService(10_000);
+    await store.checkService(19_000);
+    expect(store.serviceDown).toBe(false);
+    await store.checkService(20_000);
+    expect(store.serviceDown).toBe(true);
+  });
+
+  it('takes the devices offline in the fake and brings them back', async () => {
+    const { store, fake } = await started();
+    const online = store.others.filter((m) => m.state !== 'offline').length;
+    fake.controls.setServiceReachable(false);
+    await until(() => store.others.every((m) => m.state === 'offline'));
+    fake.controls.setServiceReachable(true);
+    await until(() => store.others.filter((m) => m.state !== 'offline').length === online);
   });
 });
 

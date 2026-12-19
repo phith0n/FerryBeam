@@ -65,3 +65,38 @@ export function defaultDeviceName(zh: boolean): string {
   if (!os) return browser;
   return zh ? `${os} 上的 ${browser}` : `${browser} on ${os}`;
 }
+
+/** The part of `StorageManager` that persisting needs. */
+export interface PersistStorage {
+  persisted(): Promise<boolean>;
+  persist(): Promise<boolean>;
+}
+
+/**
+ * Makes `ask(paired)`: once this device has other devices, asks the browser
+ * once per page load to keep its data (`navigator.storage.persist()`) unless
+ * it already does. Never before pairing, never waits, ignores the answer
+ * and any failure.
+ */
+export function persistentStorageRequester(
+  storage: () => PersistStorage | undefined,
+): (paired: boolean) => Promise<void> {
+  let asked = false;
+  return async (paired) => {
+    if (!paired || asked) return;
+    asked = true;
+    try {
+      const s = storage();
+      if (!s || (await s.persisted())) return;
+      const granted = await s.persist();
+      if (import.meta.env.DEV) console.info(`[dev] persistent storage requested: ${granted ? 'granted' : 'not granted'}`);
+    } catch {
+      // Not offered here (private window, old browser): nothing to do.
+    }
+  };
+}
+
+/** Call with whether this device has other devices; fire and forget. */
+export const requestPersistentStorage = persistentStorageRequester(() =>
+  typeof navigator !== 'undefined' && typeof navigator.storage?.persist === 'function' ? navigator.storage : undefined,
+);

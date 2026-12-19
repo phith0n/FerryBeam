@@ -74,6 +74,9 @@ export interface FakeControls {
   qrScanned(): void;
   removedFromCircle(): void;
   backgroundError(code: ErrorCode): void;
+  /** FerryBeam's servers out of reach (false) or back (true): `relayConnected()` follows, devices drop and return. */
+  setServiceReachable(reachable: boolean): void;
+  serviceReachable(): boolean;
   others(): Member[];
 }
 
@@ -145,6 +148,9 @@ export class FakeBackend implements Backend {
   private nextId = 1;
   private counter = 0;
   private lastQr: string | null = null;
+  private reachable = true;
+  /** Device states from before the servers went out of reach. */
+  private statesBeforeOutage = new Map<DeviceId, ConnState>();
   private settingsValue: Settings = {
     relay_policy: 'default',
     slow_files: SLOW_ASK_ABOVE,
@@ -372,7 +378,7 @@ export class FakeBackend implements Backend {
 
   async relayConnected(): Promise<boolean> {
     this.ensureStarted();
-    return true;
+    return this.reachable;
   }
 
   async circle(): Promise<Circle> {
@@ -428,6 +434,7 @@ export class FakeBackend implements Backend {
     }
     if (this.tickets.has(t)) throw new BackendError('invalid_argument', 'ticket created by this device');
     await this.wait(1600);
+    if (!this.reachable) throw new BackendError('pairing_unreachable', 'servers out of reach (fake)');
     // Codes containing these words fail, to show the error wording.
     if (t.includes('expired')) throw new BackendError('ticket_expired', 'ticket expired');
     if (t.includes('unreachable')) throw new BackendError('pairing_unreachable', 'no path to the device');
@@ -1024,6 +1031,22 @@ export class FakeBackend implements Backend {
       this.emit({ event: 'error', code: 'removed_from_circle', message: 'removed by another member', item: null, device: null });
       this.emit({ event: 'circle_changed' });
     },
+
+    setServiceReachable: (reachable) => {
+      if (reachable === this.reachable) return;
+      this.reachable = reachable;
+      if (!reachable) {
+        for (const m of this.members.values()) {
+          this.statesBeforeOutage.set(m.id, m.state);
+          this.controls.setPeerState(m.id, 'offline');
+        }
+      } else {
+        for (const [id, state] of this.statesBeforeOutage) this.controls.setPeerState(id, state);
+        this.statesBeforeOutage.clear();
+      }
+    },
+
+    serviceReachable: () => this.reachable,
 
     backgroundError: (code) => {
       this.emit({ event: 'error', code, message: `fake ${code}`, item: null, device: null });

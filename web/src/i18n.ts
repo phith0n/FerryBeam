@@ -168,6 +168,9 @@ const en = {
   signOutConfirm: 'Sign out', // web
   signingOut: 'Signing out…', // web
 
+  // web: the browser has no local network to fall back on
+  serviceDown:
+    'Can’t reach FerryBeam’s server, so this page can’t exchange anything with your other devices right now. Check this computer’s internet connection. FerryBeam reconnects by itself.',
   removedBanner:
     'This device is no longer paired with your other devices. Content already on it is kept. Add it again to keep using it.',
   webNote:
@@ -383,6 +386,7 @@ const zh: Strings = {
   signOutConfirm: '退出',
   signingOut: '正在退出…',
 
+  serviceDown: '无法连接到 FerryBeam 的服务器，此页面暂时无法与你的其他设备互传。请检查此电脑的网络连接，恢复后会自动重新连接。',
   removedBanner: '此设备已不再与你的其他设备配对，已有的内容仍然保留。重新添加即可继续使用。',
   webNote: 'FerryBeam 将此设备保存在此浏览器中。仅在此页面打开时接收内容；清除此浏览器的浏览数据会使此设备退出。',
 

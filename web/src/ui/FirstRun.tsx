@@ -3,6 +3,8 @@
 
 import type { JSX } from 'preact';
 import { t } from '../i18n';
+import { useStore } from './hooks';
+import { ServiceDownBanner } from './Home';
 import { OwnCodes, PasteCode } from './Pairing';
 
 /** This browser and a phone, joined the way the web version connects: through the server. */
@@ -27,8 +29,14 @@ function RouteArt(): JSX.Element {
 }
 
 export function FirstRun(): JSX.Element {
+  const store = useStore();
   return (
     <main class="first-run">
+      {store.serviceDown && (
+        <div class="first-run-alert">
+          <ServiceDownBanner />
+        </div>
+      )}
       <section class="intro">
         <div class="wordmark" style={{ padding: 0 }}>
           FerryBeam

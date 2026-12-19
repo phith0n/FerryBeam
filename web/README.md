@@ -27,7 +27,9 @@ npm run preview      # serves dist/ on http://localhost:4173
 speed, pairing that succeeds after a moment. The "Dev" button (bottom left) makes things happen: incoming texts,
 files and pictures, a 40 MB file that asks before downloading, a 300 MB file that is too large for the web version,
 a join request, the phone scanning the QR code, this device being removed, a background error, devices going
-online and offline. Pasted pairing codes succeed unless they contain `expired` or `unreachable`.
+online and offline, FerryBeam's server going out of reach and coming back (the page says so after 10 s without a
+break and clears the notice by itself). Once the device has other devices, the page asks the browser once per load to
+keep its data (`navigator.storage.persist()`); development builds log the answer to the console. Pasted pairing codes succeed unless they contain `expired` or `unreachable`.
 
 `?fake=` picks how the fake starts:
 

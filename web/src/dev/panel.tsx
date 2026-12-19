@@ -58,6 +58,9 @@ function Panel(props: { c: FakeControls }): JSX.Element {
       {button('Phone scanned the QR code', () => c.qrScanned())}
       {button('Removed from devices', () => c.removedFromCircle())}
       {button('Background error (mailbox full)', () => c.backgroundError('mailbox_full'))}
+      {button(c.serviceReachable() ? 'Server: make unreachable' : 'Server: make reachable', () =>
+        c.setServiceReachable(!c.serviceReachable()),
+      )}
       {others.map((m) =>
         button(`${m.name}: ${m.state === 'offline' ? 'go online' : 'go offline'}`, () =>
           c.setPeerState(m.id, m.state === 'offline' ? 'relay' : 'offline'),

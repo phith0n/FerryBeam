@@ -75,6 +75,7 @@ function Banners(): JSX.Element | null {
   const store = useStore();
   const nav = useContext(NavContext);
   const [seen, setSeen] = useState(noteSeen);
+  if (store.serviceDown) return <ServiceDownBanner />;
   if (store.removedAlert) {
     return (
       <div class="banner" role="status">
@@ -112,6 +113,16 @@ function Banners(): JSX.Element | null {
           {t.gotIt}
         </button>
       </div>
+    </div>
+  );
+}
+
+/** FerryBeam's servers are out of reach: nothing gets through until they answer. Clears by itself. */
+export function ServiceDownBanner(): JSX.Element {
+  return (
+    <div class="banner service-down" role="alert">
+      <span class="dot" style={{ background: 'var(--danger)' }} />
+      <p>{t.serviceDown}</p>
     </div>
   );
 }

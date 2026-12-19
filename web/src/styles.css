@@ -1038,6 +1038,21 @@ button.delivery-open:hover {
   flex: 1 1 280px;
   margin: 0;
 }
+.banner.service-down {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--line));
+}
+.banner.service-down .dot {
+  margin-top: 6px;
+}
+.first-run-alert {
+  grid-column: 1 / -1;
+  align-self: start;
+}
+.first-run-alert .banner {
+  margin: 0;
+}
 .banner .actions {
   display: flex;
   gap: 4px;

@@ -5,6 +5,7 @@
 import type { JSX } from 'preact';
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import type { DeviceId } from '../backend/backend';
+import { requestPersistentStorage } from '../env';
 import { withoutBidiControls } from '../format';
 import { errorText, t } from '../i18n';
 import { DeviceDialog, DevicesPage, PairingRequestDialog } from './Devices';
@@ -73,6 +74,13 @@ export function Shell(): JSX.Element {
     addEventListener('beforeunload', before);
     return () => removeEventListener('beforeunload', before);
   }, []);
+
+  // Once this browser is one of the user's devices, ask the browser to keep
+  // its data (once per page load; never before pairing).
+  const paired = store.others.length > 0;
+  useEffect(() => {
+    void requestPersistentStorage(paired);
+  }, [paired]);
 
   // New messages in the title while the page is in the background.
   useEffect(() => {
