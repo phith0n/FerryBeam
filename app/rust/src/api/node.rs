@@ -65,10 +65,9 @@ pub struct FbConfig {
     pub key_encryption_key: Option<Vec<u8>>,
     pub enable_mdns: bool,
     /// Extra log directives (`target=level,...`), e.g. `iroh=debug` for
-    /// path-selection logs; the core's quiet directives always apply.
+    /// path-selection logs; the core's quiet directives always apply. The
+    /// log is always written to `<data_dir>/logs/` (see [`read_log`]).
     pub log_directives: Option<String>,
-    /// Also append captured log lines to this file (desktop diagnostics).
-    pub log_file: Option<String>,
     /// `NodeConfig::official_services`: `false` in builds with test hooks,
     /// which must never touch FerryBeam's official relay or server.
     pub official_services: bool,
@@ -98,6 +97,8 @@ pub struct FbMember {
     /// `offline` / `relay` / `direct`.
     pub state: String,
     pub in_sync: bool,
+    /// Round-trip time of the current path; `None` while offline.
+    pub rtt_ms: Option<u32>,
 }
 
 pub struct FbCircle {
@@ -335,6 +336,7 @@ fn circle(c: core::Circle) -> FbCircle {
                 is_self: m.is_self,
                 state: m.state.as_str().to_string(),
                 in_sync: m.in_sync,
+                rtt_ms: m.rtt_ms,
             })
             .collect(),
         leaving: c.leaving,
@@ -562,7 +564,7 @@ impl FbNode {
     /// `Node::start_shared`: idempotent per data directory.
     pub async fn start(config: FbConfig) -> Result<FbNode, FbError> {
         diag::install();
-        diag::configure(config.log_directives.as_deref(), config.log_file.as_deref());
+        diag::configure(config.log_directives.as_deref(), &config.data_dir);
         let mut cfg = NodeConfig::new(
             &config.data_dir,
             config.device_name,
@@ -844,6 +846,13 @@ impl FbNode {
 #[frb(sync)]
 pub fn relay_confirm_threshold() -> i64 {
     core::Tuning::default().relay_confirm_threshold as i64
+}
+
+/// The end of the persistent log (`<data_dir>/logs/`, both files), at most
+/// `max_bytes`, oldest line first. Public addresses and ids are already
+/// masked. Empty before a node was started.
+pub fn read_log(max_bytes: u32) -> String {
+    diag::read_log(u64::from(max_bytes))
 }
 
 /// Default data directory for this platform.

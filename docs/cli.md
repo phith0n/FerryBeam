@@ -125,7 +125,7 @@ cargo build --release -p ferrybeam-cli      # → target/release/ferrybeam(.exe)
 | `join` | `{"circle": Circle, "synced"}` |
 | `requests` | `{"requests": [PairingRequestInfo]}` |
 | `accept` / `reject` | `{"request_id", "accepted": bool}`（用 `respond_pairing_wait`：接受时等到对方确认加入才返回；对方中途断开为 `pairing_interrupted`） |
-| `devices` | `Circle`：`{"id", "members": [Member], "leaving": bool}`（`leaving` 见 `leave`） |
+| `devices` | `Circle`：`{"id", "members": [Member], "leaving": bool}`（`leaving` 见 `leave`；成员的 `rtt_ms` 是当前路径的往返毫秒数，离线为 `null`） |
 | `rename` | `{"name", "synced"}` |
 | `remove` | `{"removed": 设备 ID, "synced"}` |
 | `leave` | `{"circle_id", "leaving": bool}`（`leaving: false`：已换成新的单人圈，`circle_id` 是新圈；`true`：仍在离开中，`circle_id` 还是原圈） |

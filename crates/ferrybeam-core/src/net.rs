@@ -229,6 +229,20 @@ pub(crate) fn watch_paths(
     rx
 }
 
+/// The path a connection sends on now: `"relay"`, `"lan"` (a local
+/// address, see [`crate::logfile::is_local`]) or `"public"`, and its
+/// round-trip time. `None` before a path is selected.
+pub(crate) fn selected_path(conn: &Connection) -> Option<(&'static str, Duration)> {
+    let paths = conn.paths();
+    let path = paths.iter().find(|p| p.is_selected())?;
+    let kind = match path.remote_addr() {
+        TransportAddr::Ip(addr) if crate::logfile::is_local(addr.ip()) => "lan",
+        TransportAddr::Ip(_) => "public",
+        _ => "relay",
+    };
+    Some((kind, path.rtt()))
+}
+
 /// Remote direct addresses of the open paths of a connection.
 pub(crate) fn direct_remote_addrs(conn: &Connection) -> Vec<SocketAddr> {
     conn.paths()
@@ -240,26 +254,34 @@ pub(crate) fn direct_remote_addrs(conn: &Connection) -> Vec<SocketAddr> {
         .collect()
 }
 
-fn relay_mode(inner: &Inner) -> Result<RelayMode> {
+/// The relays to use, and for the log which setting chose them.
+fn relay_mode(inner: &Inner) -> Result<(RelayMode, &'static str)> {
     let settings = inner.settings();
     if settings.relay_policy == RelayPolicy::Offline {
-        return Ok(RelayMode::Disabled);
+        return Ok((RelayMode::Disabled, "off"));
     }
     #[cfg(feature = "test-utils")]
     if let Some(map) = &inner.cfg.test.relay_map {
-        return Ok(RelayMode::Custom(map.clone()));
+        return Ok((RelayMode::Custom(map.clone()), "test"));
     }
     let parse = |s: &str| {
         s.parse::<RelayUrl>()
             .map_err(|_| Error::InvalidArgument(format!("invalid relay url {s:?}")))
     };
-    match &settings.relay {
-        RelayChoice::Custom(url) => Ok(RelayMode::custom([parse(url)?])),
-        RelayChoice::Official if inner.cfg.official_services => {
-            Ok(RelayMode::custom([parse(crate::config::OFFICIAL_RELAY)?]))
-        }
-        RelayChoice::Official | RelayChoice::IrohPublic => Ok(iroh::endpoint::default_relay_mode()),
-    }
+    Ok(match &settings.relay {
+        RelayChoice::Custom(url) => (RelayMode::custom([parse(url)?]), "custom"),
+        RelayChoice::Official if inner.cfg.official_services => (
+            RelayMode::custom([parse(crate::config::OFFICIAL_RELAY)?]),
+            "official",
+        ),
+        // Builds without official services (test hooks) fall back to the
+        // public relays.
+        RelayChoice::Official => (
+            iroh::endpoint::default_relay_mode(),
+            "iroh_public (official off)",
+        ),
+        RelayChoice::IrohPublic => (iroh::endpoint::default_relay_mode(), "iroh_public"),
+    })
 }
 
 fn builder(inner: &Inner, mode: &RelayMode) -> iroh::endpoint::Builder {
@@ -302,7 +324,7 @@ async fn start_locked(inner: &Arc<Inner>) -> Result<()> {
     if inner.shutdown.is_cancelled() {
         return Err(Error::Shutdown);
     }
-    let mode = relay_mode(inner)?;
+    let (mode, relay_setting) = relay_mode(inner)?;
     let relay_enabled = mode != RelayMode::Disabled;
     let relay_urls: Vec<RelayUrl> = mode.relay_map().urls();
     let relay_only = relay_only(inner);
@@ -384,6 +406,15 @@ async fn start_locked(inner: &Arc<Inner>) -> Result<()> {
         }
     }
 
+    let urls: Vec<String> = relay_urls.iter().map(|u| u.to_string()).collect();
+    info!(
+        relay = relay_setting,
+        urls = %urls.join(" "),
+        policy = inner.settings().relay_policy.as_str(),
+        sockets = ?endpoint.bound_sockets(),
+        "network started"
+    );
+
     let cancel = inner.shutdown.child_token();
     let weak = Arc::downgrade(inner);
 
@@ -424,6 +455,9 @@ async fn start_locked(inner: &Arc<Inner>) -> Result<()> {
     inner
         .rt
         .spawn(relay_announce_task(weak.clone(), net.clone()));
+    if relay_enabled {
+        inner.rt.spawn(relay_status_task(net.clone()));
+    }
     inner.rt.spawn(xfer::idle_janitor(weak, cancel));
     reconcile_peers(inner);
     Ok(())
@@ -856,7 +890,20 @@ pub(crate) fn set_peer_state(inner: &Inner, device: &DeviceId, session_id: u64, 
         }
     };
     if changed {
-        debug!(peer = %device.short(), state = state.as_str(), "peer state");
+        let path = lock(&inner.peers)
+            .get(device)
+            .and_then(|s| s.session.as_ref())
+            .and_then(|s| selected_path(&s.conn));
+        match path {
+            Some((kind, rtt)) => info!(
+                peer = %device.short(),
+                path = state.as_str(),
+                addr = kind,
+                rtt = %format!("{:.1}ms", rtt.as_secs_f64() * 1000.0),
+                "peer path"
+            ),
+            None => info!(peer = %device.short(), path = state.as_str(), "peer path"),
+        }
         inner.emit(Event::PeerState {
             device: *device,
             state,
@@ -882,6 +929,7 @@ pub(crate) fn session_ended(inner: &Inner, device: &DeviceId, session_id: u64) {
         }
     };
     if was_online {
+        info!(peer = %device.short(), "peer offline");
         inner.emit(Event::PeerState {
             device: *device,
             state: ConnState::Offline,
@@ -948,6 +996,38 @@ async fn relay_announce_task(weak: Weak<Inner>, net: Arc<Net>) {
     }
 }
 
+/// Logs when the home relay connects or is lost (and which one it is).
+async fn relay_status_task(net: Arc<Net>) {
+    let mut watcher = net.endpoint.home_relay_status();
+    // Per relay: connected, or down (already logged).
+    let mut known: BTreeMap<String, bool> = BTreeMap::new();
+    loop {
+        for status in watcher.get() {
+            let url = status.url().to_string();
+            let connected = status.is_connected();
+            let was = known.get(&url).copied();
+            if connected && was != Some(true) {
+                info!(url = %url, "home relay connected");
+                known.insert(url, true);
+            } else if !connected && was != Some(false) {
+                // Not yet connected after start-up is not worth a line;
+                // a failure or a lost connection is.
+                if let Some(e) = status.last_error() {
+                    info!(url = %url, error = %e, "home relay unreachable");
+                    known.insert(url, false);
+                } else if was == Some(true) {
+                    info!(url = %url, "home relay lost");
+                    known.insert(url, false);
+                }
+            }
+        }
+        tokio::select! {
+            _ = net.cancel.cancelled() => return,
+            r = watcher.updated() => if r.is_err() { return },
+        }
+    }
+}
+
 /// Redials a member as soon as mDNS sees it on the local network.
 async fn mdns_task(weak: Weak<Inner>, mdns: MdnsAddressLookup, cancel: CancellationToken) {
     let mut events = mdns.subscribe().await;
@@ -984,8 +1064,10 @@ struct PairProtocol(Weak<Inner>);
 impl ProtocolHandler for PairProtocol {
     async fn accept(&self, connection: Connection) -> std::result::Result<(), AcceptError> {
         let (inner, _net) = upgrade(&self.0)?;
-        if let Err(e) = pair::serve(&inner, &connection).await {
-            debug!("pairing connection ended: {e}");
+        let peer = DeviceId::from(connection.remote_id()).short();
+        match pair::serve(&inner, &connection).await {
+            Ok(()) => {}
+            Err(e) => info!(peer = %peer, code = e.code().as_str(), "pairing failed: {e}"),
         }
         Ok(())
     }

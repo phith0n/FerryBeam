@@ -283,9 +283,23 @@ def ticket_with_relay(ticket: str, relay: str | None, drop_direct: bool = False)
 
 
 def home_relay(log: str) -> str | None:
-    """The newest home relay iroh reported in a log (app core log / logcat)."""
-    m = last_match(log, r"home is now relay (\S+?),")
-    return m.group(1) if m else None
+    """The newest home relay reported in a log: the core's "home relay
+    connected" line (app core log), or iroh's own (logcat with --log=iroh=debug)."""
+    m = last_match(log, r"home relay connected url=(\S+)|home is now relay (\S+?),")
+    return (m.group(1) or m.group(2)) if m else None
+
+
+def core_log_path(data_dir: Path) -> Path:
+    """The app's persistent core log (always written, docs/app.md "连接诊断")."""
+    return data_dir / "logs" / "ferrybeam.log"
+
+
+def copy_core_log(data_dir: Path, dest: Path) -> Path:
+    """Copies an instance's core log next to the other evidence."""
+    src = core_log_path(data_dir)
+    if src.exists():
+        shutil.copyfile(src, dest)
+    return dest
 
 
 def hook_strings(apk: Path) -> list[str]:
@@ -561,8 +575,7 @@ class GuiPeer:
         self.launches += 1
         self.logs.append(self.log_path)
         a = [f"--data-dir={self.data}", f"--device-name=Mac-{self.name}", "--auto-download", "--log-timeline",
-             "--locale=zh", f"--test-log={self.log_path}", f"--log={self.ctx.args.log_directives}",
-             f"--log-file={self.ctx.work / f'{self.name}-core.log'}"]
+             "--locale=zh", f"--test-log={self.log_path}", f"--log={self.ctx.args.log_directives}"]
         if auto_accept:
             a.append("--auto-accept")
         if ticket_out:
@@ -617,7 +630,7 @@ class GuiPeer:
         return bool(self._pids())
 
     def home_relay(self) -> str | None:
-        p = self.ctx.work / f"{self.name}-core.log"
+        p = core_log_path(self.data)
         return home_relay(p.read_text(encoding="utf-8", errors="replace")) if p.exists() else None
 
     def accepted(self) -> bool:
@@ -647,7 +660,8 @@ class GuiPeer:
         return peer_states(self.all_logs())
 
     def evidence(self) -> list[Path]:
-        return [*self.logs, self.ctx.work / f"{self.name}-core.log", self.ctx.work / f"{self.name}-stdout.log"]
+        return [*self.logs, copy_core_log(self.data, self.ctx.work / f"{self.name}-core.log"),
+                self.ctx.work / f"{self.name}-stdout.log"]
 
 
 class CliPeer:
@@ -1109,7 +1123,8 @@ STAGES = {
 
 
 # ----------------------------------------------------------------- evidence and cleanup
-_KEEP = re.compile(r"FB_TEST|_events::(path|conn)|holepunch|WARN|ERROR|network changed|"
+_KEEP = re.compile(r"FB_TEST|_events::(path|conn)|holepunch|WARN|ERROR|network (changed|started)|"
+                   r"home relay|peer (path|offline)|transfer ended|pairing|registered with the server|"
                    r'"event":"(peer_state|pairing_request|relay_confirm_needed|error)"|'
                    r'"state":"(done|failed|need_relay_confirm|waiting_direct)"')
 

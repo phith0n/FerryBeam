@@ -397,6 +397,7 @@ pub(crate) async fn serve(inner: &Arc<Inner>, conn: &Connection) -> Result<()> {
             "too many pending pairing requests".into(),
         ));
     };
+    info!(peer = %remote.short(), name = %name, "pairing: request received");
     inner.emit(Event::PairingRequest {
         request_id,
         device: remote,
@@ -494,7 +495,7 @@ async fn admit(
         );
     conn.close(CLOSE_OK.into(), b"");
     if confirmed {
-        info!(peer = %remote.short(), "device joined the circle");
+        info!(peer = %remote.short(), "pairing: device joined the circle");
         return Ok(());
     }
     // The member was recorded but may not know it. Pairing it again or

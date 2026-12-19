@@ -29,6 +29,7 @@ pub mod envelope;
 pub mod error;
 pub mod hlc;
 pub mod keystore;
+pub mod logfile;
 pub mod mailbox;
 pub mod membership;
 pub mod op;

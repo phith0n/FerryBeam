@@ -157,7 +157,8 @@ mDNS 和"上次直连地址"传播。
 pub struct DeviceInfo { id, name, platform, relay_url: Option<String>, direct_addrs: Vec<String> }
 pub struct Member { id, name, platform, relay_url: Option<String>, is_self: bool,
                     state: ConnState,   // 自己恒为 Offline
-                    in_sync: bool }     // 见 5.2
+                    in_sync: bool,      // 见 5.2
+                    rtt_ms: Option<u32> } // 当前路径的往返时间；离线和自己为 None
 pub struct Circle { id: CircleId, members: Vec<Member>, leaving: bool }   // 只含在册成员；自己排第一，其余按名字；leaving 见 13.5
 pub struct Settings { relay_policy, auto_download_limit: Option<u64>,
                       relay: RelayChoice, server_url: Option<String> }
@@ -250,7 +251,7 @@ JSON 例：
 
 `fn circle(&self) -> Result<Circle>`
 圈 ID 与在册成员。每个成员的 `state` 是到它的同步连接当前的路径；`in_sync` 表示"本次连接上双方已互相补发完毕，
-且对方已确认持有我的全部操作"。
+且对方已确认持有我的全部操作"。`rtt_ms` 是这条连接当前所选路径的往返时间（iroh 的估计值），给"连接诊断"页显示。
 
 `async fn wait_synced(&self, timeout: Duration) -> bool`
 等到"至少连上一个成员，且所有已连上的成员都 `in_sync`"，或超时返回 `false`。命令行的一次性命令（发完文字就退出）

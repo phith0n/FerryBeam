@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 461727529;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1220180578;
 
 // Section: executor
 
@@ -1874,6 +1874,39 @@ fn wire__crate__api__node__init_app_impl(
         },
     )
 }
+fn wire__crate__api__node__read_log_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "read_log",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_max_bytes = <u32>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok = Ok::<_, ()>(crate::api::node::read_log(api_max_bytes))?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__node__relay_confirm_threshold_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -2002,7 +2035,6 @@ impl SseDecode for crate::api::node::FbConfig {
         let mut var_keyEncryptionKey = <Option<Vec<u8>>>::sse_decode(deserializer);
         let mut var_enableMdns = <bool>::sse_decode(deserializer);
         let mut var_logDirectives = <Option<String>>::sse_decode(deserializer);
-        let mut var_logFile = <Option<String>>::sse_decode(deserializer);
         let mut var_officialServices = <bool>::sse_decode(deserializer);
         return crate::api::node::FbConfig {
             data_dir: var_dataDir,
@@ -2011,7 +2043,6 @@ impl SseDecode for crate::api::node::FbConfig {
             key_encryption_key: var_keyEncryptionKey,
             enable_mdns: var_enableMdns,
             log_directives: var_logDirectives,
-            log_file: var_logFile,
             official_services: var_officialServices,
         };
     }
@@ -2254,6 +2285,7 @@ impl SseDecode for crate::api::node::FbMember {
         let mut var_isSelf = <bool>::sse_decode(deserializer);
         let mut var_state = <String>::sse_decode(deserializer);
         let mut var_inSync = <bool>::sse_decode(deserializer);
+        let mut var_rttMs = <Option<u32>>::sse_decode(deserializer);
         return crate::api::node::FbMember {
             id: var_id,
             name: var_name,
@@ -2262,6 +2294,7 @@ impl SseDecode for crate::api::node::FbMember {
             is_self: var_isSelf,
             state: var_state,
             in_sync: var_inSync,
+            rtt_ms: var_rttMs,
         };
     }
 }
@@ -2507,6 +2540,17 @@ impl SseDecode for Option<i64> {
     }
 }
 
+impl SseDecode for Option<u32> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<u32>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<Vec<u8>> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -2515,6 +2559,13 @@ impl SseDecode for Option<Vec<u8>> {
         } else {
             return None;
         }
+    }
+}
+
+impl SseDecode for u32 {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        deserializer.cursor.read_u32::<NativeEndian>().unwrap()
     }
 }
 
@@ -2599,6 +2650,7 @@ fn pde_ffi_dispatcher_primary_impl(
         33 => wire__crate__api__node__FbNode_uploads_impl(port, ptr, rust_vec_len, data_len),
         34 => wire__crate__api__node__default_dirs_impl(port, ptr, rust_vec_len, data_len),
         35 => wire__crate__api__node__init_app_impl(port, ptr, rust_vec_len, data_len),
+        36 => wire__crate__api__node__read_log_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -2611,7 +2663,7 @@ fn pde_ffi_dispatcher_sync_impl(
 ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
-        36 => wire__crate__api__node__relay_confirm_threshold_impl(ptr, rust_vec_len, data_len),
+        37 => wire__crate__api__node__relay_confirm_threshold_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -2683,7 +2735,6 @@ impl flutter_rust_bridge::IntoDart for crate::api::node::FbConfig {
             self.key_encryption_key.into_into_dart().into_dart(),
             self.enable_mdns.into_into_dart().into_dart(),
             self.log_directives.into_into_dart().into_dart(),
-            self.log_file.into_into_dart().into_dart(),
             self.official_services.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -2930,6 +2981,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::node::FbMember {
             self.is_self.into_into_dart().into_dart(),
             self.state.into_into_dart().into_dart(),
             self.in_sync.into_into_dart().into_dart(),
+            self.rtt_ms.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -3110,7 +3162,6 @@ impl SseEncode for crate::api::node::FbConfig {
         <Option<Vec<u8>>>::sse_encode(self.key_encryption_key, serializer);
         <bool>::sse_encode(self.enable_mdns, serializer);
         <Option<String>>::sse_encode(self.log_directives, serializer);
-        <Option<String>>::sse_encode(self.log_file, serializer);
         <bool>::sse_encode(self.official_services, serializer);
     }
 }
@@ -3299,6 +3350,7 @@ impl SseEncode for crate::api::node::FbMember {
         <bool>::sse_encode(self.is_self, serializer);
         <String>::sse_encode(self.state, serializer);
         <bool>::sse_encode(self.in_sync, serializer);
+        <Option<u32>>::sse_encode(self.rtt_ms, serializer);
     }
 }
 
@@ -3487,6 +3539,16 @@ impl SseEncode for Option<i64> {
     }
 }
 
+impl SseEncode for Option<u32> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <u32>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<Vec<u8>> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -3494,6 +3556,13 @@ impl SseEncode for Option<Vec<u8>> {
         if let Some(value) = self {
             <Vec<u8>>::sse_encode(value, serializer);
         }
+    }
+}
+
+impl SseEncode for u32 {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        serializer.cursor.write_u32::<NativeEndian>(self).unwrap();
     }
 }
 

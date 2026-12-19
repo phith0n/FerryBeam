@@ -3,7 +3,9 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import '../src/rust/api/node.dart';
-import '../src/rust/api/node.dart' as bridge show relayConfirmThreshold;
+import '../src/rust/api/node.dart'
+    as bridge
+    show readLog, relayConfirmThreshold;
 import 'backend.dart';
 import 'rust_mapping.dart';
 
@@ -22,7 +24,6 @@ class RustBackend implements FerryBeamBackend {
     this.keyEncryptionKey,
     this.enableMdns = true,
     this.logDirectives,
-    this.logFile,
   });
 
   /// Android: the Keystore-unwrapped key that seals the identity key.
@@ -35,10 +36,9 @@ class RustBackend implements FerryBeamBackend {
   /// server is used.
   final bool officialServices;
 
-  /// Extra `target=level` log directives (e.g. `iroh=debug`) and an optional
-  /// file to copy the captured log lines to.
+  /// Extra `target=level` log directives (e.g. `iroh=debug`). The log is
+  /// always kept in `<data dir>/logs/` ([readLog]).
   final String? logDirectives;
-  final String? logFile;
 
   FbNode? _node;
   Future<void>? _starting;
@@ -84,7 +84,6 @@ class RustBackend implements FerryBeamBackend {
           keyEncryptionKey: keyEncryptionKey,
           enableMdns: enableMdns,
           logDirectives: logDirectives,
-          logFile: logFile,
           officialServices: officialServices,
         ),
       );
@@ -274,8 +273,12 @@ class RustBackend implements FerryBeamBackend {
   Future<void> handlePush(Map<String, String> payload) =>
       _call((n) => n.handlePush(payload: jsonEncode(payload)));
 
-  /// Diagnostics: this device's relay and direct addresses.
+  /// This device's relay and direct addresses (test hooks, tests).
   Future<FbDevice> rawDevice() => _call((n) => n.device());
+
+  @override
+  Future<String> readLog({int maxBytes = 1 << 20}) async =>
+      bridge.readLog(maxBytes: maxBytes);
 
   @override
   Stream<BackendEvent> events() => _events.stream;

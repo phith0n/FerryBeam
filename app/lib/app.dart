@@ -24,13 +24,11 @@ class FerryBeamApp extends StatefulWidget {
     required this.controller,
     required this.platform,
     this.options = const LaunchOptions(),
-    this.diagnosticsBuilder,
   });
 
   final AppController controller;
   final PlatformServices platform;
   final LaunchOptions options;
-  final WidgetBuilder? diagnosticsBuilder;
 
   @override
   State<FerryBeamApp> createState() => _FerryBeamAppState();
@@ -101,7 +99,6 @@ class _FerryBeamAppState extends State<FerryBeamApp> {
         home: AppShell(
           initialTab: widget.options.tab,
           initialOpen: widget.options.open,
-          diagnosticsBuilder: widget.diagnosticsBuilder,
         ),
       ),
     );

@@ -836,6 +836,12 @@ struct UploadTracker {
     info: Upload,
     last_event: Instant,
     finished: bool,
+    /// For the log line: where this stream started, when, when it sent
+    /// its last byte, and the [`path_bit`]s it sent on.
+    offset: u64,
+    started: Instant,
+    last_byte: Instant,
+    paths: u8,
 }
 
 impl UploadTracker {
@@ -856,11 +862,16 @@ impl UploadTracker {
             path,
         };
         lock(&inner.uploads).insert(info.upload_id, info.clone());
+        let now = Instant::now();
         let tracker = Self {
             inner: inner.clone(),
             info,
-            last_event: Instant::now(),
+            last_event: now,
             finished: false,
+            offset,
+            started: now,
+            last_byte: now,
+            paths: 0,
         };
         tracker.emit(UploadState::Sending);
         tracker
@@ -881,6 +892,8 @@ impl UploadTracker {
     fn progress(&mut self, bytes_sent: u64, path: ConnState) {
         self.info.bytes_sent = bytes_sent;
         self.info.path = path;
+        self.last_byte = Instant::now();
+        self.paths |= path_bit(path);
         if let Some(entry) = lock(&self.inner.uploads).get_mut(&self.info.upload_id) {
             entry.bytes_sent = bytes_sent;
             entry.path = path;
@@ -899,6 +912,20 @@ impl UploadTracker {
 impl Drop for UploadTracker {
     fn drop(&mut self) {
         lock(&self.inner.uploads).remove(&self.info.upload_id);
+        let sent = self.info.bytes_sent - self.offset;
+        info!(
+            dir = "send",
+            item = %self.info.item,
+            peer = %self.info.peer.short(),
+            size = %human_bytes(self.info.total as f64),
+            result = if self.finished { "done" } else { "interrupted" },
+            took = ?Duration::from_millis(self.started.elapsed().as_millis() as u64),
+            sent = %human_bytes(sent as f64),
+            speed = %rate(sent, self.last_byte - self.started),
+            paths = paths_str(self.paths),
+            resumed_from = self.offset,
+            "transfer ended"
+        );
         if self.finished && self.info.item.author == self.inner.me {
             // Cleanup keeps files this device sent until every member
             // fetched them (`docs/design.md` 14.7).
@@ -1051,6 +1078,8 @@ pub(crate) fn start_download(inner: &Arc<Inner>, item: ItemId) -> Result<()> {
         path: handle.path.clone(),
         held_since: Mutex::new(None),
         asked: AtomicBool::new(false),
+        started: Instant::now(),
+        stats: Mutex::new(XferStats::default()),
     };
     downloads.insert(item, handle);
     drop(downloads);
@@ -1384,6 +1413,91 @@ struct DownloadTask {
     held_since: Mutex<Option<Instant>>,
     /// The user was already asked during this hold.
     asked: AtomicBool,
+    started: Instant,
+    stats: Mutex<XferStats>,
+}
+
+/// What a download did, for the line logged when it ends.
+#[derive(Default)]
+struct XferStats {
+    /// Bytes already on disk when data first arrived: a resumed download.
+    resumed_from: Option<u64>,
+    bytes: u64,
+    /// Time spent receiving data (not waiting for a peer or a hold).
+    active: Duration,
+    /// Data streams started; more than one means it was interrupted.
+    streams: u32,
+    /// [`path_bit`]s of the paths data arrived on.
+    paths: u8,
+    source: Option<DeviceId>,
+}
+
+/// One data stream of a download; adds itself to the task's stats when it
+/// ends, however it ends.
+struct StreamStats<'a> {
+    stats: &'a Mutex<XferStats>,
+    started: Instant,
+    bytes: u64,
+    paths: u8,
+}
+
+impl<'a> StreamStats<'a> {
+    fn start(stats: &'a Mutex<XferStats>, source: DeviceId, offset: u64) -> Self {
+        let mut s = lock(stats);
+        s.resumed_from.get_or_insert(offset);
+        s.streams += 1;
+        s.source = Some(source);
+        Self {
+            stats,
+            started: Instant::now(),
+            bytes: 0,
+            paths: 0,
+        }
+    }
+}
+
+impl Drop for StreamStats<'_> {
+    fn drop(&mut self) {
+        let mut s = lock(self.stats);
+        s.bytes += self.bytes;
+        s.active += self.started.elapsed();
+        s.paths |= self.paths;
+    }
+}
+
+fn path_bit(state: ConnState) -> u8 {
+    match state {
+        ConnState::Direct => 1,
+        ConnState::Relay => 2,
+        ConnState::Offline => 0,
+    }
+}
+
+fn paths_str(bits: u8) -> &'static str {
+    match bits {
+        1 => "direct",
+        2 => "relay",
+        3 => "direct+relay",
+        _ => "-",
+    }
+}
+
+/// `1.5 MB`, `830 KB`: decimal units, as the app shows sizes.
+fn human_bytes(bytes: f64) -> String {
+    match bytes {
+        b if b >= 1e9 => format!("{:.2} GB", b / 1e9),
+        b if b >= 1e6 => format!("{:.1} MB", b / 1e6),
+        b if b >= 1e3 => format!("{:.0} KB", b / 1e3),
+        b => format!("{b:.0} B"),
+    }
+}
+
+fn rate(bytes: u64, time: Duration) -> String {
+    let secs = time.as_secs_f64();
+    if secs <= 0.0 {
+        return "-".into();
+    }
+    format!("{}/s", human_bytes(bytes as f64 / secs))
 }
 
 enum End {
@@ -1397,6 +1511,7 @@ impl DownloadTask {
         // Counted until the task has let go of its files (see shutdown).
         let _io = Busy::new(&self.inner.io_busy);
         let end = self.drive().await;
+        self.log_end(&end);
         let inner = &self.inner;
         let total = self.meta.size;
         // Only clean up the registry entry if it is still ours.
@@ -1451,6 +1566,36 @@ impl DownloadTask {
                 );
             }
         }
+    }
+
+    /// One line per download that moved data or failed: what happened,
+    /// how fast, on which paths, and whether it was interrupted.
+    fn log_end(&self, end: &End) {
+        let s = lock(&self.stats);
+        let result = match end {
+            End::Done => "done",
+            End::Stopped if self.discard.load(Ordering::Relaxed) => "cancelled",
+            // Shut down or paused; it resumes later.
+            End::Stopped => "stopped",
+            End::Failed(_, _, code) => code.as_str(),
+        };
+        if s.streams == 0 && !matches!(end, End::Failed(..)) {
+            return;
+        }
+        info!(
+            dir = "receive",
+            item = %self.item,
+            peer = %s.source.map(|d| d.short()).unwrap_or_default(),
+            size = %human_bytes(self.meta.size as f64),
+            result,
+            took = ?Duration::from_millis(self.started.elapsed().as_millis() as u64),
+            received = %human_bytes(s.bytes as f64),
+            speed = %rate(s.bytes, s.active),
+            paths = paths_str(s.paths),
+            resumed_from = s.resumed_from.unwrap_or(0),
+            interruptions = s.streams.saturating_sub(1),
+            "transfer ended"
+        );
     }
 
     fn set_path(&self, path: ConnState) {
@@ -1933,6 +2078,7 @@ impl DownloadTask {
         let part_dir = part.parent().unwrap_or(part).to_path_buf();
         ensure_space(inner, &part_dir, total - offset).map_err(FetchError::Fatal)?;
         set_state(inner, &item, FileState::Downloading, None, done, total);
+        let mut stream = StreamStats::start(&self.stats, source, offset);
         let mut last_event = Instant::now();
         let mut last_save = Instant::now();
         let mut left = total - offset;
@@ -1997,6 +2143,8 @@ impl DownloadTask {
             hasher.update(&buf[..len]);
             left -= len as u64;
             done += len as u64;
+            stream.bytes += len as u64;
+            stream.paths |= path_bit(self.current_path());
             if last_event.elapsed() >= PROGRESS_EVENT_INTERVAL {
                 last_event = Instant::now();
                 inner.emit(Event::TransferProgress {
@@ -2015,6 +2163,7 @@ impl DownloadTask {
                 ensure_reserve_left(inner, &part_dir).map_err(FetchError::Fatal)?;
             }
         };
+        drop(stream);
         file.flush().await?;
         file.sync_all().await?;
         drop(file);

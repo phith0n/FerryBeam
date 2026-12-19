@@ -37,9 +37,9 @@ impl DeviceId {
         HEXLOWER.encode(&self.0)
     }
 
-    /// First 10 hex characters, for logs and compact display.
+    /// First 8 hex characters, for logs and compact display.
     pub fn short(&self) -> String {
-        HEXLOWER.encode(&self.0[..5])
+        HEXLOWER.encode(&self.0[..4])
     }
 
     /// Converts into an iroh public key (validates the curve point).
@@ -388,6 +388,9 @@ pub struct Member {
     /// True once the initial backlog exchange with this peer has completed on
     /// the current connection and the peer acknowledged everything we have.
     pub in_sync: bool,
+    /// Round-trip time of the path the connection uses now, in
+    /// milliseconds; `None` while offline (and for self).
+    pub rtt_ms: Option<u32>,
 }
 
 /// The circle this device belongs to.

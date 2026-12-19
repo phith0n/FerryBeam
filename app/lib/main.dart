@@ -19,7 +19,6 @@ import 'platform/real_platform_services.dart';
 import 'src/rust/api/node.dart' show defaultDirs;
 import 'src/rust/frb_generated.dart';
 import 'state/app_controller.dart';
-import 'ui/settings/probe_page.dart';
 
 Future<void> main(List<String> args) async {
   // On macOS and iOS the test-hooks build must be the `dev` flavor
@@ -100,7 +99,6 @@ Future<void> main(List<String> args) async {
       // the relay and pairing codes; see docs/ios.md.
       enableMdns: !Platform.isIOS,
       logDirectives: options.logDirectives,
-      logFile: options.logFile,
     );
     outboxDir = env.outboxDir;
     config = NodeConfig(
@@ -112,15 +110,7 @@ Future<void> main(List<String> args) async {
   final controller = AppController(backend, outboxDir: outboxDir);
 
   runApp(
-    FerryBeamApp(
-      controller: controller,
-      platform: platform,
-      options: options,
-      diagnosticsBuilder: switch (backend) {
-        final RustBackend rust => (context) => ProbePage(backend: rust),
-        _ => null,
-      },
-    ),
+    FerryBeamApp(controller: controller, platform: platform, options: options),
   );
 
   await controller.init(config);

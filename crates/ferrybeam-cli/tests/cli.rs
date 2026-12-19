@@ -337,6 +337,7 @@ fn json_shapes_one_shot() {
             "name",
             "platform",
             "relay_url",
+            "rtt_ms",
             "state"
         ]
     );

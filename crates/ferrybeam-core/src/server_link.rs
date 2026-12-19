@@ -337,7 +337,7 @@ async fn register_now(inner: &Arc<Inner>, client: &Client) -> std::result::Resul
         st.max_envelope = limit.clamp(MIN_ENVELOPE, envelope::MAX_ENVELOPE_BYTES);
         std::mem::take(&mut st.relay_kick)
     };
-    debug!(members = request.allow.len(), "registered with the server");
+    info!(members = request.allow.len(), "registered with the server");
     if kick_relay {
         // The relay refuses unregistered devices; iroh keeps redialing it
         // with its own backoff (at most 16 s). Nudge the endpoint and the

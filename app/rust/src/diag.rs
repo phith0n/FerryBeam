@@ -1,30 +1,25 @@
 //! Routes `tracing` output of the core and iroh to the `log` crate (which
-//! flutter_rust_bridge sends to logcat on Android and stdout elsewhere), and
-//! optionally to a file, filtered by simple `target=level` directives.
+//! flutter_rust_bridge sends to logcat on Android and stdout elsewhere) and
+//! to the persistent log `<data_dir>/logs/ferrybeam.log` (rotated at 2 MB,
+//! one previous file kept; see `ferrybeam_core::logfile`). Always on, in
+//! every build: "连接诊断" in the advanced settings shows it.
 //!
-//! The default is `info` for everything plus the core's
-//! `QUIET_LOG_DIRECTIVES` (silences mDNS warnings that repeat several times a
-//! second without a network). Extra directives such as `iroh=debug` can be
-//! added at start-up (`--log=` launch option) to diagnose path selection.
+//! Every line is masked (`logfile::mask`: public addresses, ids) before it
+//! goes anywhere; an identical warning is written at most once an hour. The filter is `info` for everything plus the core's
+//! `QUIET_LOG_DIRECTIVES`; extra `target=level` directives such as
+//! `iroh=debug` can be added at start-up (`--log=` launch option).
 
 use std::{
-    collections::VecDeque,
+    collections::HashMap,
     fmt::Write as _,
-    fs::File,
-    io::Write as _,
+    path::{Path, PathBuf},
     sync::{Mutex, Once, OnceLock, RwLock},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime},
 };
 
+use ferrybeam_core::logfile::{self, LogFile};
 use tracing::{field::Visit, subscriber::Interest, Event, Level, Metadata, Subscriber};
 use tracing_subscriber::{layer::Context, prelude::*, Layer};
-
-const MAX_LINES: usize = 200;
-
-fn buffer() -> &'static Mutex<VecDeque<String>> {
-    static BUFFER: OnceLock<Mutex<VecDeque<String>>> = OnceLock::new();
-    BUFFER.get_or_init(|| Mutex::new(VecDeque::with_capacity(MAX_LINES)))
-}
 
 /// `(target prefix, most verbose level shown)`; longest prefix wins.
 fn directives() -> &'static RwLock<Vec<(String, Level)>> {
@@ -32,9 +27,10 @@ fn directives() -> &'static RwLock<Vec<(String, Level)>> {
     DIRECTIVES.get_or_init(|| RwLock::new(parse(ferrybeam_core::QUIET_LOG_DIRECTIVES)))
 }
 
-fn file_sink() -> &'static Mutex<Option<File>> {
-    static FILE: Mutex<Option<File>> = Mutex::new(None);
-    &FILE
+/// The open log file and its folder.
+fn sink() -> &'static Mutex<Option<(PathBuf, LogFile)>> {
+    static SINK: Mutex<Option<(PathBuf, LogFile)>> = Mutex::new(None);
+    &SINK
 }
 
 fn parse(spec: &str) -> Vec<(String, Level)> {
@@ -47,8 +43,8 @@ fn parse(spec: &str) -> Vec<(String, Level)> {
 }
 
 /// Adds `extra` directives (after the quiet defaults, so they can override
-/// them) and opens `file` for appending.
-pub(crate) fn configure(extra: Option<&str>, file: Option<&str>) {
+/// them) and writes the log to `<data_dir>/logs/`.
+pub(crate) fn configure(extra: Option<&str>, data_dir: &str) {
     let mut list = parse(ferrybeam_core::QUIET_LOG_DIRECTIVES);
     if let Some(extra) = extra {
         list.extend(parse(extra));
@@ -56,17 +52,23 @@ pub(crate) fn configure(extra: Option<&str>, file: Option<&str>) {
     if let Ok(mut d) = directives().write() {
         *d = list;
     }
-    if let Some(path) = file {
-        if let Ok(f) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-        {
-            if let Ok(mut sink) = file_sink().lock() {
-                *sink = Some(f);
-            }
+    let dir = Path::new(data_dir).join(logfile::LOG_DIR);
+    if let Ok(mut sink) = sink().lock() {
+        if sink.as_ref().is_some_and(|(d, _)| *d == dir) {
+            return;
         }
+        *sink = LogFile::open(&dir).ok().map(|f| (dir, f));
     }
+}
+
+/// The last `max_bytes` of the log (both files), oldest line first.
+pub(crate) fn read_log(max_bytes: u64) -> String {
+    let dir = sink()
+        .lock()
+        .ok()
+        .and_then(|s| s.as_ref().map(|(dir, _)| dir.clone()));
+    dir.map(|d| logfile::read_tail(&d, max_bytes))
+        .unwrap_or_default()
 }
 
 fn allowed(meta: &Metadata<'_>) -> bool {
@@ -84,29 +86,28 @@ fn allowed(meta: &Metadata<'_>) -> bool {
     *meta.level() <= max
 }
 
-/// Warnings and errors seen so far, oldest first.
-#[allow(dead_code)]
-pub(crate) fn captured() -> Vec<String> {
-    buffer()
-        .lock()
-        .map(|b| b.iter().cloned().collect())
-        .unwrap_or_default()
-}
-
-#[allow(dead_code)]
-pub(crate) fn note(line: impl Into<String>) {
-    let line = line.into();
-    log::info!(target: "ferrybeam", "{line}");
-    push(line);
-}
-
-fn push(line: String) {
-    if let Ok(mut b) = buffer().lock() {
-        if b.len() == MAX_LINES {
-            b.pop_front();
-        }
-        b.push_back(line);
+/// Identical warnings are written at most once an hour: some repeat every
+/// few seconds (iroh's NAT report: "IPv4 address detected by QAD varies by
+/// destination", about 40 KB an hour on its own).
+fn repeated(line: &str) -> bool {
+    const AGAIN_AFTER: Duration = Duration::from_secs(3600);
+    static SEEN: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
+    let Ok(mut seen) = SEEN.lock() else {
+        return false;
+    };
+    let seen = seen.get_or_insert_with(HashMap::new);
+    let now = Instant::now();
+    if seen
+        .get(line)
+        .is_some_and(|t| now.duration_since(*t) < AGAIN_AFTER)
+    {
+        return true;
     }
+    if seen.len() >= 256 {
+        seen.clear();
+    }
+    seen.insert(line.to_string(), now);
+    false
 }
 
 struct Capture;
@@ -114,6 +115,14 @@ struct Capture;
 struct MessageVisitor(String);
 
 impl Visit for MessageVisitor {
+    fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+        if field.name() == "message" {
+            self.0.push_str(value);
+        } else {
+            let _ = write!(self.0, " {}={value}", field.name());
+        }
+    }
+
     fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
         if field.name() == "message" {
             let _ = write!(self.0, "{value:?}");
@@ -138,23 +147,24 @@ impl<S: Subscriber> Layer<S> for Capture {
         let level = *meta.level();
         let mut visitor = MessageVisitor(String::new());
         event.record(&mut visitor);
-        let line = format!("{} {}: {}", level, meta.target(), visitor.0);
+        let line = logfile::mask(&format!(
+            "{:<5} {}: {}",
+            level.as_str(),
+            meta.target(),
+            visitor.0
+        ));
+        if level <= Level::WARN && repeated(&line) {
+            return;
+        }
         match level {
             Level::ERROR => log::error!(target: "iroh", "{line}"),
             Level::WARN => log::warn!(target: "iroh", "{line}"),
             _ => log::info!(target: "iroh", "{line}"),
         }
-        if let Ok(mut sink) = file_sink().lock() {
-            if let Some(f) = sink.as_mut() {
-                let ms = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .map(|d| d.as_millis())
-                    .unwrap_or(0);
-                let _ = writeln!(f, "{ms} {line}");
+        if let Ok(mut sink) = sink().lock() {
+            if let Some((_, file)) = sink.as_mut() {
+                file.write_line(&format!("{} {line}", logfile::timestamp(SystemTime::now())));
             }
-        }
-        if level <= Level::WARN {
-            push(line);
         }
     }
 }

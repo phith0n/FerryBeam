@@ -6,16 +6,13 @@ import '../format.dart';
 import '../scope.dart';
 import '../widgets/page_frame.dart';
 import 'connection_settings.dart';
+import 'diagnostics_page.dart';
 import 'storage_section.dart';
 
 const appVersion = '0.1.0';
 
 class SettingsPage extends StatefulWidget {
-  const SettingsPage({super.key, this.diagnosticsBuilder});
-
-  /// Builds the toolchain self-check page. Null hides the entry (tests, and
-  /// builds without the Rust library).
-  final WidgetBuilder? diagnosticsBuilder;
+  const SettingsPage({super.key});
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -79,6 +76,20 @@ class _SettingsPageState extends State<SettingsPage> {
                 ],
               ),
             ),
+            const SizedBox(height: 20),
+            PaperCard(
+              child: _SettingRow(
+                key: const ValueKey('open-diagnostics'),
+                title: l.diagTitle,
+                subtitle: l.diagEntryHint,
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const DiagnosticsPage(),
+                  ),
+                ),
+                trailing: Icon(Icons.chevron_right_rounded, color: c.inkFaint),
+              ),
+            ),
           ],
         ),
         const SizedBox(height: 24),
@@ -133,22 +144,6 @@ class _SettingsPageState extends State<SettingsPage> {
                 title: 'FerryBeam',
                 subtitle: l.settingsVersion(appVersion),
               ),
-              if (widget.diagnosticsBuilder != null) ...[
-                const Divider(indent: 16),
-                _SettingRow(
-                  title: l.settingsDiagnostics,
-                  subtitle: l.settingsDiagnosticsHint,
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: widget.diagnosticsBuilder!,
-                    ),
-                  ),
-                  trailing: Icon(
-                    Icons.chevron_right_rounded,
-                    color: c.inkFaint,
-                  ),
-                ),
-              ],
               const Divider(indent: 16),
               _SettingRow(
                 title: l.settingsLicenses,
@@ -277,6 +272,7 @@ class _UrlDialogState extends State<_UrlDialog> {
 
 class _SettingRow extends StatelessWidget {
   const _SettingRow({
+    super.key,
     required this.title,
     this.subtitle,
     this.subtitleMono = false,

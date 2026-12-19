@@ -88,6 +88,7 @@ Circle circleFromCore(FbCircle c) => Circle(
             : connectionFromCore(m.state),
         isSelf: m.isSelf,
         relayUrl: m.relayUrl,
+        rtt: m.rttMs == null ? null : Duration(milliseconds: m.rttMs!),
       ),
   ],
 );

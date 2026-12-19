@@ -479,7 +479,6 @@ class RealPlatformServices implements PlatformServices {
 List<String> iosTestPaths(List<String> args, String home) {
   const pathOptions = [
     'data-dir',
-    'log-file',
     'ticket-out',
     'send-file',
     'test-log',

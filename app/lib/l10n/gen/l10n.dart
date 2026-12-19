@@ -637,23 +637,101 @@ abstract class L10n {
   /// **'Not used while “None, local network only” is selected.'**
   String get slowLanOnly;
 
-  /// No description provided for @settingsDiagnostics.
+  /// No description provided for @diagTitle.
   ///
   /// In en, this message translates to:
-  /// **'Connection details'**
-  String get settingsDiagnostics;
+  /// **'Connection diagnostics'**
+  String get diagTitle;
 
-  /// No description provided for @settingsDiagnosticsHint.
+  /// No description provided for @diagEntryHint.
   ///
   /// In en, this message translates to:
-  /// **'This device’s network addresses and the kind of line each device is on.'**
-  String get settingsDiagnosticsHint;
+  /// **'The relay, the path to each device, and the network log.'**
+  String get diagEntryHint;
 
-  /// No description provided for @probeTitle.
+  /// No description provided for @diagStatus.
   ///
   /// In en, this message translates to:
-  /// **'Connection details'**
-  String get probeTitle;
+  /// **'Current status'**
+  String get diagStatus;
+
+  /// No description provided for @diagRelaySetting.
+  ///
+  /// In en, this message translates to:
+  /// **'Relay setting'**
+  String get diagRelaySetting;
+
+  /// No description provided for @diagRelayUrl.
+  ///
+  /// In en, this message translates to:
+  /// **'Relay URL'**
+  String get diagRelayUrl;
+
+  /// No description provided for @diagRelayConnection.
+  ///
+  /// In en, this message translates to:
+  /// **'Relay connection'**
+  String get diagRelayConnection;
+
+  /// No description provided for @diagConnected.
+  ///
+  /// In en, this message translates to:
+  /// **'Connected'**
+  String get diagConnected;
+
+  /// No description provided for @diagNotConnected.
+  ///
+  /// In en, this message translates to:
+  /// **'Not connected'**
+  String get diagNotConnected;
+
+  /// No description provided for @diagDevices.
+  ///
+  /// In en, this message translates to:
+  /// **'Devices'**
+  String get diagDevices;
+
+  /// No description provided for @diagNoDevices.
+  ///
+  /// In en, this message translates to:
+  /// **'No other devices yet'**
+  String get diagNoDevices;
+
+  /// No description provided for @diagPeerOffline.
+  ///
+  /// In en, this message translates to:
+  /// **'Offline'**
+  String get diagPeerOffline;
+
+  /// No description provided for @diagPeerDirect.
+  ///
+  /// In en, this message translates to:
+  /// **'Direct'**
+  String get diagPeerDirect;
+
+  /// No description provided for @diagPeerRelay.
+  ///
+  /// In en, this message translates to:
+  /// **'Relay'**
+  String get diagPeerRelay;
+
+  /// No description provided for @diagLog.
+  ///
+  /// In en, this message translates to:
+  /// **'Log (newest first)'**
+  String get diagLog;
+
+  /// No description provided for @diagCopyLog.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy log'**
+  String get diagCopyLog;
+
+  /// No description provided for @diagLogEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No log yet.'**
+  String get diagLogEmpty;
 
   /// No description provided for @routeDirect.
   ///
@@ -1566,90 +1644,6 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'Waiting for a connection'**
   String get transferWaiting;
-
-  /// No description provided for @probeRun.
-  ///
-  /// In en, this message translates to:
-  /// **'Run again'**
-  String get probeRun;
-
-  /// No description provided for @probeRunning.
-  ///
-  /// In en, this message translates to:
-  /// **'Starting the network layer'**
-  String get probeRunning;
-
-  /// No description provided for @probeEndpointId.
-  ///
-  /// In en, this message translates to:
-  /// **'Endpoint ID'**
-  String get probeEndpointId;
-
-  /// No description provided for @probeRelay.
-  ///
-  /// In en, this message translates to:
-  /// **'Relay'**
-  String get probeRelay;
-
-  /// No description provided for @probeRelayNone.
-  ///
-  /// In en, this message translates to:
-  /// **'No relay connection'**
-  String get probeRelayNone;
-
-  /// No description provided for @probeDirectAddrs.
-  ///
-  /// In en, this message translates to:
-  /// **'Direct addresses'**
-  String get probeDirectAddrs;
-
-  /// No description provided for @probeSockets.
-  ///
-  /// In en, this message translates to:
-  /// **'Bound sockets'**
-  String get probeSockets;
-
-  /// No description provided for @probeElapsed.
-  ///
-  /// In en, this message translates to:
-  /// **'Time to relay'**
-  String get probeElapsed;
-
-  /// No description provided for @probeStream.
-  ///
-  /// In en, this message translates to:
-  /// **'Event stream from Rust'**
-  String get probeStream;
-
-  /// No description provided for @probeStreamWaiting.
-  ///
-  /// In en, this message translates to:
-  /// **'Waiting for the first event'**
-  String get probeStreamWaiting;
-
-  /// No description provided for @probeStorage.
-  ///
-  /// In en, this message translates to:
-  /// **'Download folder write test'**
-  String get probeStorage;
-
-  /// No description provided for @probeDiagnostics.
-  ///
-  /// In en, this message translates to:
-  /// **'Warnings from the network layer'**
-  String get probeDiagnostics;
-
-  /// No description provided for @probeNone.
-  ///
-  /// In en, this message translates to:
-  /// **'None'**
-  String get probeNone;
-
-  /// No description provided for @probeFailed.
-  ///
-  /// In en, this message translates to:
-  /// **'The network layer did not start'**
-  String get probeFailed;
 
   /// No description provided for @fileSaveAs.
   ///

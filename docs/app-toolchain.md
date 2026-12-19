@@ -67,7 +67,7 @@ Wi-Fi 开着但没有关联任何网络（昨晚手机和电脑在同一个手�
 
 ```powershell
 . D:\pro\anysend\scripts\env.ps1
-adb -s 41130DLJH001A7 shell am start -n app.ferrybeam/.MainActivity --es fb_args "--open=probe"
+adb -s 41130DLJH001A7 shell am start -n app.ferrybeam/.MainActivity --es fb_args "--open=diagnostics"
 # 等 30 秒
 adb -s 41130DLJH001A7 logcat -d --pid=$(adb -s 41130DLJH001A7 shell pidof app.ferrybeam) | Select-String FB_PROBE
 ```
@@ -309,7 +309,7 @@ release 体积：arm64 单 ABI 的 release APK 52 MB；debug APK（三个 ABI、
 | # | 现象 | 解决 |
 |---|---|---|
 | 12 | 新增事件变体后桥接 crate 编译失败（`non-exhaustive patterns: Event::UploadProgress`） | 映射新变体后重跑 `flutter_rust_bridge_codegen generate`；Dart 侧 `switch` 同样要补分支（analyzer 会报） |
-| 13 | 想看 iroh 的路径选择日志，但桥接层只转发 INFO | `diag.rs` 改为按 `target=level` 指令过滤（默认 `info` + `QUIET_LOG_DIRECTIVES`），启动参数 `--log=iroh=debug`；Windows GUI 进程没有控制台，用 `--log-file=` 写文件。路径事件在 `iroh::_events::path::*` |
+| 13 | 想看 iroh 的路径选择日志，但桥接层只转发 INFO | `diag.rs` 改为按 `target=level` 指令过滤（默认 `info` + `QUIET_LOG_DIRECTIVES`），启动参数 `--log=iroh=debug`；Windows GUI 进程没有控制台，当时用 `--log-file=` 写文件（2026-11-17 起日志总写 `<数据目录>/logs/ferrybeam.log`，该参数已删除）。路径事件在 `iroh::_events::path::*` |
 | 14 | release 构建不能 `run-as`，手机上没法放一个"手机原创"的测试文件 | 测试钩子 `--send-generated=NAME:MiB:SEED` 在手机上生成确定性内容，电脑上 `dart run tool/make_test_file.dart` 生成同样内容比哈希 |
 | 15 | 手机日志里只想要本应用的行，但应用重启后 PID 会变 | `adb logcat --uid=<应用 uid>`（`pm list packages -U app.ferrybeam` 查 uid） |
 | 16 | Windows PowerShell 5 读含中文的 `.ps1` 乱码 | 脚本存成带 BOM 的 UTF-8（`tool/android_followup.ps1`） |

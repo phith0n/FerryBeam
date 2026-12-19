@@ -9,7 +9,7 @@ import 'dev/flags.dart';
 /// ```
 /// ferrybeam.exe --minimized
 /// ferrybeam.exe --locale=zh --theme=dark --tab=1 --shot=C:\out\devices.png
-/// adb shell am start -n app.ferrybeam/.MainActivity --es fb_args "--open=probe"
+/// adb shell am start -n app.ferrybeam/.MainActivity --es fb_args "--open=diagnostics"
 /// ```
 class LaunchOptions {
   const LaunchOptions({
@@ -26,7 +26,6 @@ class LaunchOptions {
     this.fakeBackend = false,
     this.deviceName,
     this.logDirectives,
-    this.logFile,
     this.hooks = const TestHooksOptions(),
   });
 
@@ -40,7 +39,7 @@ class LaunchOptions {
   /// Page to show first: 0 timeline, 1 devices, 2 settings.
   final int tab;
 
-  /// `probe` opens the connection self-check, `add` the pairing flow.
+  /// `diagnostics` opens "连接诊断", `add` the pairing flow.
   final String? open;
 
   /// Write a PNG of the app's own rendering here after [shotDelay], then
@@ -68,11 +67,9 @@ class LaunchOptions {
   final String? deviceName;
 
   /// `--log=iroh=debug,ferrybeam_core=debug`: extra log directives for the
-  /// core and iroh (logcat on Android; see also [logFile]).
+  /// core and iroh. The lines go to logcat on Android and always to
+  /// `<data dir>/logs/ferrybeam.log`.
   final String? logDirectives;
-
-  /// `--log-file=PATH`: also append those log lines to a file.
-  final String? logFile;
 
   /// Unattended test steps (see `dev/test_hooks.dart`).
   final TestHooksOptions hooks;
@@ -132,7 +129,6 @@ class LaunchOptions {
           (value('backend') ?? environment['FERRYBEAM_BACKEND']) == 'fake',
       deviceName: nonEmpty(value('device-name')),
       logDirectives: nonEmpty(value('log')),
-      logFile: nonEmpty(value('log-file')),
       hooks: TestHooksOptions(
         autoAccept: args.contains('--auto-accept'),
         autoDownload: args.contains('--auto-download'),

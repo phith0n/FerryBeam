@@ -12,6 +12,7 @@ import 'devices/add_device.dart';
 import 'devices/devices_page.dart';
 import 'format.dart';
 import 'scope.dart';
+import 'settings/diagnostics_page.dart';
 import 'settings/settings_page.dart';
 import 'timeline/timeline_page.dart';
 import 'widgets/platform_icon.dart';
@@ -25,17 +26,11 @@ class AppShell extends StatefulWidget {
   static void openSettings(BuildContext context) =>
       context.findAncestorStateOfType<_AppShellState>()?._go(2);
 
-  const AppShell({
-    super.key,
-    this.diagnosticsBuilder,
-    this.initialTab = 0,
-    this.initialOpen,
-  });
+  const AppShell({super.key, this.initialTab = 0, this.initialOpen});
 
-  final WidgetBuilder? diagnosticsBuilder;
   final int initialTab;
 
-  /// `probe` or `add`: a page to open on top once the app is ready.
+  /// `diagnostics` or `add`: a page to open on top once the app is ready.
   final String? initialOpen;
 
   @override
@@ -375,10 +370,10 @@ class _AppShellState extends State<AppShell> {
       final open = widget.initialOpen;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        if (open == 'probe' && widget.diagnosticsBuilder != null) {
-          Navigator.of(
-            context,
-          ).push(MaterialPageRoute<void>(builder: widget.diagnosticsBuilder!));
+        if (open == 'diagnostics') {
+          Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => const DiagnosticsPage()),
+          );
         } else if (open == 'add') {
           _addDevice();
         }
@@ -390,7 +385,7 @@ class _AppShellState extends State<AppShell> {
       children: [
         TimelinePage(onAddDevice: _addDevice),
         const DevicesPage(),
-        SettingsPage(diagnosticsBuilder: widget.diagnosticsBuilder),
+        const SettingsPage(),
       ],
     );
 

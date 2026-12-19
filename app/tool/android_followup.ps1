@@ -152,7 +152,8 @@ function Reset-Phone {
 $script:procs = @()
 function Start-Pc([string]$Name, [string[]]$Extra, [string]$Program = $Exe, [string]$Log = $LogDirectives) {
   $a = @((Q "--data-dir=$Work\$Name"), "--device-name=PC-$Name", '--auto-download', '--log-timeline', '--locale=zh',
-    '--window=1000x720', (Q "--test-log=$Work\$Name.log"), (Q "--log-file=$Work\$Name-core.log")) + $Extra
+    '--window=1000x720', (Q "--test-log=$Work\$Name.log")) + $Extra
+  # Core log: $Work\$Name\logs\ferrybeam.log
   if ($Log) { $a += "--log=$Log" }
   $p = Start-Process $Program -PassThru -ArgumentList $a
   $script:procs += $p

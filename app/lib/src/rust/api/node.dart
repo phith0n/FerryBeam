@@ -18,6 +18,12 @@ part 'node.freezed.dart';
 PlatformInt64 relayConfirmThreshold() =>
     RustLib.instance.api.crateApiNodeRelayConfirmThreshold();
 
+/// The end of the persistent log (`<data_dir>/logs/`, both files), at most
+/// `max_bytes`, oldest line first. Public addresses and ids are already
+/// masked. Empty before a node was started.
+Future<String> readLog({required int maxBytes}) =>
+    RustLib.instance.api.crateApiNodeReadLog(maxBytes: maxBytes);
+
 /// Default data directory for this platform.
 Future<FbDirs> defaultDirs() => RustLib.instance.api.crateApiNodeDefaultDirs();
 
@@ -200,11 +206,9 @@ class FbConfig {
   final bool enableMdns;
 
   /// Extra log directives (`target=level,...`), e.g. `iroh=debug` for
-  /// path-selection logs; the core's quiet directives always apply.
+  /// path-selection logs; the core's quiet directives always apply. The
+  /// log is always written to `<data_dir>/logs/` (see [`read_log`]).
   final String? logDirectives;
-
-  /// Also append captured log lines to this file (desktop diagnostics).
-  final String? logFile;
 
   /// `NodeConfig::official_services`: `false` in builds with test hooks,
   /// which must never touch FerryBeam's official relay or server.
@@ -217,7 +221,6 @@ class FbConfig {
     this.keyEncryptionKey,
     required this.enableMdns,
     this.logDirectives,
-    this.logFile,
     required this.officialServices,
   });
 
@@ -229,7 +232,6 @@ class FbConfig {
       keyEncryptionKey.hashCode ^
       enableMdns.hashCode ^
       logDirectives.hashCode ^
-      logFile.hashCode ^
       officialServices.hashCode;
 
   @override
@@ -243,7 +245,6 @@ class FbConfig {
           keyEncryptionKey == other.keyEncryptionKey &&
           enableMdns == other.enableMdns &&
           logDirectives == other.logDirectives &&
-          logFile == other.logFile &&
           officialServices == other.officialServices;
 }
 
@@ -547,6 +548,9 @@ class FbMember {
   final String state;
   final bool inSync;
 
+  /// Round-trip time of the current path; `None` while offline.
+  final int? rttMs;
+
   const FbMember({
     required this.id,
     required this.name,
@@ -555,6 +559,7 @@ class FbMember {
     required this.isSelf,
     required this.state,
     required this.inSync,
+    this.rttMs,
   });
 
   @override
@@ -565,7 +570,8 @@ class FbMember {
       relayUrl.hashCode ^
       isSelf.hashCode ^
       state.hashCode ^
-      inSync.hashCode;
+      inSync.hashCode ^
+      rttMs.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -578,7 +584,8 @@ class FbMember {
           relayUrl == other.relayUrl &&
           isSelf == other.isSelf &&
           state == other.state &&
-          inSync == other.inSync;
+          inSync == other.inSync &&
+          rttMs == other.rttMs;
 }
 
 class FbPairingRequest {

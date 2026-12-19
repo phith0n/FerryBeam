@@ -69,6 +69,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import e2e_mac_android as base  # noqa: E402
 from e2e_mac_android import (  # noqa: E402
+    copy_core_log, core_log_path,
     ACTIVITY, HOOK_STRINGS, PHONE_DL, Fail, InstallFail, Phone, compare, fmt_done, generated_file, home_relay,
     hook_done, mask, note, peer_states, resumed_note, sha256, ticket_info, ticket_with_relay, wait_until)
 
@@ -220,8 +221,7 @@ class MacSide(Side):
     def path_args(self, inst: str, n: int) -> list[str]:
         log = self.ctx.work / f"mac-{self.role}-{inst}-{n}.log"
         self.logs.append(log)
-        return [f"--device-name=Mac-{self.role}-{inst}", "--locale=zh", f"--test-log={log}",
-                f"--log-file={self.ctx.work / f'mac-{self.role}-{inst}-core.log'}"]
+        return [f"--device-name=Mac-{self.role}-{inst}", "--locale=zh", f"--test-log={log}"]
 
     def ticket_arg(self, inst: str) -> str:
         return f"--ticket-out={self._ticket_path(inst)}"
@@ -275,7 +275,7 @@ class MacSide(Side):
         return "".join(p.read_text(encoding="utf-8", errors="replace") for p in self.logs if p.exists())
 
     def core_log(self) -> str:
-        p = self.ctx.work / f"mac-{self.role}-{self.inst}-core.log"
+        p = core_log_path(self.root / self.inst)
         return p.read_text(encoding="utf-8", errors="replace") if p.exists() else ""
 
     def _dl(self, name: str) -> Path:
@@ -296,7 +296,9 @@ class MacSide(Side):
         return sha256(self._dl(name))
 
     def evidence(self) -> list[Path]:
-        return [*self.logs, *self.ctx.work.glob(f"mac-{self.role}-*-core.log"),
+        cores = [copy_core_log(d, self.ctx.work / f"mac-{self.role}-{d.name}-core.log")
+                 for d in sorted(self.root.iterdir()) if core_log_path(d).exists()] if self.root.exists() else []
+        return [*self.logs, *cores,
                 self.ctx.work / f"mac-{self.role}-stdout.log"]
 
     def cleanup(self) -> None:
@@ -543,8 +545,8 @@ class IosSide(Side):
     app of this developer is installed.
 
     Paths are passed relative to the container root ("Documents/x",
-    "tmp/x.log"): the dev app resolves --data-dir, --test-log, --ticket-out,
-    --log-file ... against NSHomeDirectory() (`iosTestPaths` in
+    "tmp/x.log"): the dev app resolves --data-dir, --test-log, --ticket-out
+    ... against NSHomeDirectory() (`iosTestPaths` in
     lib/platform/real_platform_services.dart). `--ios-home /abs/path` passes
     absolute paths instead."""
 
@@ -582,8 +584,7 @@ class IosSide(Side):
     def path_args(self, inst: str, n: int) -> list[str]:
         rel = f"tmp/{self.tag}-{inst}-{n}.log"
         self.logs.append((rel, self.ctx.work / f"ios-{self.role}-{inst}-{n}.log"))
-        return [f"--device-name=iPhone-{self.role}-{inst}", f"--test-log={self.abs(rel)}",
-                f"--log-file={self.abs(f'tmp/{self.tag}-{inst}-core.log')}"]
+        return [f"--device-name=iPhone-{self.role}-{inst}", f"--test-log={self.abs(rel)}"]
 
     def _ticket_rel(self, inst: str) -> str:
         return f"tmp/{self.tag}-{inst}-ticket.txt"
@@ -705,7 +706,7 @@ class IosSide(Side):
 
     def core_log(self) -> str:
         local = self.ctx.work / f"ios-{self.role}-{self.inst}-core.log"
-        self.dev.copy_from(self.bundle, f"tmp/{self.tag}-{self.inst}-core.log", local, timeout=60)
+        self.dev.copy_from(self.bundle, f"{self.data_rel(self.inst)}/logs/ferrybeam.log", local, timeout=60)
         return local.read_text(encoding="utf-8", errors="replace") if local.exists() else ""
 
     def read_ticket(self) -> str | None:
@@ -816,7 +817,7 @@ class IosSide(Side):
                 return
             local = self.ctx.work / f"ios-{self.role}-{inst}-core.log"
             try:
-                self.dev.copy_from(self.bundle, f"tmp/{self.tag}-{inst}-core.log", local, timeout=60)
+                self.dev.copy_from(self.bundle, f"{self.data_rel(inst)}/logs/ferrybeam.log", local, timeout=60)
             except Fail:
                 pass
 

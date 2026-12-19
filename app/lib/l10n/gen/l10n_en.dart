@@ -365,14 +365,53 @@ class L10nEn extends L10n {
       'Not used while “None, local network only” is selected.';
 
   @override
-  String get settingsDiagnostics => 'Connection details';
+  String get diagTitle => 'Connection diagnostics';
 
   @override
-  String get settingsDiagnosticsHint =>
-      'This device’s network addresses and the kind of line each device is on.';
+  String get diagEntryHint =>
+      'The relay, the path to each device, and the network log.';
 
   @override
-  String get probeTitle => 'Connection details';
+  String get diagStatus => 'Current status';
+
+  @override
+  String get diagRelaySetting => 'Relay setting';
+
+  @override
+  String get diagRelayUrl => 'Relay URL';
+
+  @override
+  String get diagRelayConnection => 'Relay connection';
+
+  @override
+  String get diagConnected => 'Connected';
+
+  @override
+  String get diagNotConnected => 'Not connected';
+
+  @override
+  String get diagDevices => 'Devices';
+
+  @override
+  String get diagNoDevices => 'No other devices yet';
+
+  @override
+  String get diagPeerOffline => 'Offline';
+
+  @override
+  String get diagPeerDirect => 'Direct';
+
+  @override
+  String get diagPeerRelay => 'Relay';
+
+  @override
+  String get diagLog => 'Log (newest first)';
+
+  @override
+  String get diagCopyLog => 'Copy log';
+
+  @override
+  String get diagLogEmpty => 'No log yet.';
 
   @override
   String get routeDirect => 'Connected';
@@ -947,48 +986,6 @@ class L10nEn extends L10n {
 
   @override
   String get transferWaiting => 'Waiting for a connection';
-
-  @override
-  String get probeRun => 'Run again';
-
-  @override
-  String get probeRunning => 'Starting the network layer';
-
-  @override
-  String get probeEndpointId => 'Endpoint ID';
-
-  @override
-  String get probeRelay => 'Relay';
-
-  @override
-  String get probeRelayNone => 'No relay connection';
-
-  @override
-  String get probeDirectAddrs => 'Direct addresses';
-
-  @override
-  String get probeSockets => 'Bound sockets';
-
-  @override
-  String get probeElapsed => 'Time to relay';
-
-  @override
-  String get probeStream => 'Event stream from Rust';
-
-  @override
-  String get probeStreamWaiting => 'Waiting for the first event';
-
-  @override
-  String get probeStorage => 'Download folder write test';
-
-  @override
-  String get probeDiagnostics => 'Warnings from the network layer';
-
-  @override
-  String get probeNone => 'None';
-
-  @override
-  String get probeFailed => 'The network layer did not start';
 
   @override
   String get fileSaveAs => 'Save as…';

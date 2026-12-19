@@ -82,6 +82,7 @@ class Member {
     required this.isSelf,
     this.relayUrl,
     this.lastSeen,
+    this.rtt,
   });
 
   final DeviceInfo device;
@@ -95,6 +96,9 @@ class Member {
   final String? relayUrl;
   final DateTime? lastSeen;
 
+  /// Round-trip time of the path in use; null while offline (and for self).
+  final Duration? rtt;
+
   Member copyWith({
     DeviceInfo? device,
     PeerConnection? connection,
@@ -105,6 +109,7 @@ class Member {
     isSelf: isSelf,
     relayUrl: relayUrl,
     lastSeen: lastSeen ?? this.lastSeen,
+    rtt: rtt,
   );
 }
 

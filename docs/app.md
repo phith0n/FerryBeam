@@ -41,7 +41,7 @@ app/
       devices/add_device.dart      添加设备：邀请（二维码 + 票据）/ 加入（扫码或粘贴）
       devices/scan_page.dart       扫码页（mobile_scanner）
       settings/settings_page.dart  设置页
-      settings/probe_page.dart     "连接诊断"页：本机 ID、中转、直连地址、各成员路径（读真实节点，每 2 秒刷新）
+      settings/diagnostics_page.dart "连接诊断"页（高级设置里）：中转设置/地址/是否连上、各设备路径与往返时间、最新日志、复制日志
       widgets/route_glyph.dart     连接状态图形 RouteGlyph / RouteBadge
       widgets/qr_view.dart, platform_icon.dart, page_frame.dart
     src/rust/                FRB 生成的 Dart 绑定（不要手改）
@@ -162,13 +162,51 @@ awaitingDirect / done / local / sourceUnavailable / failed`。界面对每一种
   新设备的设置都是空的，即官方中转和官方服务端，不需要另外处理。
 - 准备耗时（Windows，本机 SSD，文件刚写完、在系统缓存里）：1 GB 361–569 ms，120 MB 约 50 ms；冷缓存和手机上的耗时未测。
 - 回答配对请求用 `respond_pairing_wait`：对方确认采用本圈后才返回；中途断开得到 `pairing_interrupted`。
-- 日志：桥接层的 tracing 过滤默认 `info` 加核心库的 `QUIET_LOG_DIRECTIVES`（压掉无网络时的 mDNS 告警）；
-  `--log=iroh=debug,ferrybeam_core=debug` 追加指令（路径选择日志在 `iroh::_events::path::*`），`--log-file=` 另写一份到文件（桌面上看日志用）。
+- 日志：见下面"连接诊断与持久日志"。`--log=iroh=debug,ferrybeam_core=debug` 追加过滤指令（路径选择日志在 `iroh::_events::path::*`），
+  追加的行同样写进持久日志。
 - 错误文案：`localizedError()`（`ui/format.dart`）为 `invalid_ticket`、`pairing_interrupted`、`mailbox_full`、`mailbox_forbidden` 提供中英文；
   其余错误码仍显示核心库的英文 `message`。
 - 界面上没有"重置 / 退出并清空"入口（本阶段不做）；核心库的 `shutdown()` 现在会释放全部文件句柄，以后加这个入口时可以关闭节点后直接删除数据目录。
 - 核心库的 `waiting_peer` 在界面上显示为 `queued`（界面没有单独的"等成员上线"状态）。
 - `start` 幂等；同一数据目录第二次 `start_shared` 拿到同一个节点。
+
+### 连接诊断与持久日志（2026-11-17）
+
+**持久日志**：所有构建（包括正式版）都写 `<数据目录>/logs/ferrybeam.log`，超过 2 MB 时改名为 `ferrybeam.log.1`（覆盖上一份）
+再开新文件，两份合计不超过约 4 MB。实现：桥接层 `rust/src/diag.rs` 的 tracing 层（过滤默认 `info` 加 `QUIET_LOG_DIRECTIVES`），
+打码、写文件、轮换、读尾部在核心库 `ferrybeam_core::logfile`（单元测试在那里）。同一条警告一小时内只写一次
+（iroh 的"IPv4 address detected by QAD varies by destination"每 25 秒一次，否则空闲时每小时约 40 KB）。
+命令行端仍只写 stderr。
+
+**格式**：`时间(UTC) 级别 target: 消息 键=值…`，例如
+
+```
+2026-11-17 07:18:38.122Z INFO  ferrybeam_core::net: network started relay=official urls=https://… policy=default sockets=[0.0.0.0:64535, [::]:56062]
+2026-11-17 07:18:41.159Z INFO  ferrybeam_core::net: home relay connected url=https://aps1-1.relay.n0.iroh.link./
+2026-11-17 07:18:41.264Z INFO  ferrybeam_core::net: peer path peer=8e9ebb48 path=direct addr=lan rtt=0.5ms
+2026-11-17 07:18:47.495Z INFO  ferrybeam_core::xfer: transfer ended dir=receive item=eeb3b512:4 peer=eeb3b512 size=62.9 MB result=done took=1.125s received=62.9 MB speed=66.2 MB/s paths=direct resumed_from=0 interruptions=0
+```
+
+**核心库的 info 事件**：`network started`（中转设置 `official` / `iroh_public` / `custom` / `off`、中转地址、策略、绑定端口）；
+`home relay connected` / `home relay lost` / `home relay unreachable`（附错误；iroh 1.4 的公开接口拿不到到中转的延迟）；
+`network changed`；`peer path`（路径 direct/relay、对方地址类别 lan/public/relay、往返时间）/ `peer offline`；
+`registered with the server` / `server registration failed`；`transfer ended`（收发两个方向各一行：结果 done / failed 的错误码 /
+cancelled / stopped〔关机或暂停，之后续传〕/ interrupted〔发送方这一段中断〕、大小、耗时、平均速度〔只算实际传数据的时间〕、走过的路径、
+续传起点、中断次数）；`pairing: ticket created / request received / joining / joined the circle / device joined the circle / join failed / pairing failed`。
+
+**打码**（写到任何地方之前，`logfile::mask`，规则与原来诊断页的 `maskPublicAddr` 相同）：公网 IPv4 → `a.b.x.x`；全局 IPv6 → 前两组 + `:x:x…`；
+私网、回环、链路本地、100.64/10、IPv6 ULA 保留；16 位以上的十六进制串（设备 ID、密钥、哈希）和 10 位以上含字母的截成前 8 位。
+核心库的 `DeviceId::short()` 也改为 8 位。日志里不写文件名、文字内容、配对码和密钥；设备名会写。
+
+**量**（2026-11-17 本机两个节点同写一个文件、iroh 公共中转实测）：去重前空闲 120 秒 2.6 KB（几乎全是上面那条警告）；
+去重后空闲 180 秒 0.75 KB（一次 home relay 切换的 5 行）。估计空闲每小时几 KB 以内（公共中转会按延迟换 home relay；
+官方中转只有一个，只在断线重连时有行）。每次文件传输 2–3 行（约 0.6 KB），配对约 8 行。2 MB 够记很久的正常使用；
+开 `--log=iroh=debug` 时很快（实测约 2 KB/秒），只用于排查。
+
+**连接诊断页**（设置 → 高级设置 → 连接诊断，`ui/settings/diagnostics_page.dart`）：每 3 秒刷新。上面是当前状态
+（中转设置、中转地址〔本机宣告的 home relay，没有时用自定义地址〕、是否连上）和每台设备的路径与往返时间（`Member.rtt`，
+来自核心库 `Member::rtt_ms`）；下面是最近 300 行日志，最新的在上面。"复制日志"复制两份文件的最后 1 MB。
+它取代了原来只能用启动参数打开的"连接详情"页（`ProbePage`）。启动参数 `--open=diagnostics` 直接打开它。
 
 ### 数据目录、密钥
 
@@ -250,7 +288,7 @@ Android 清单加了 `android:allowBackup="false"`：设备身份不应随备份
 - "每次先问我"时才出现询问（文字含大小和预计时间：用最近一次中转传输的实测速度，没有就说"较长时间"）；"不允许"时条目显示"正在等待更快的线路……按你的设置，文件只在两台设备能直接连接时传"，并有"更改设置"一步跳到设置页。
 - 启动时补答：界面启动前核心库已经在等回答的文件，`AppController.init` 也会按同样规则代答。
 
-**用词对照**（主界面、通知、错误提示；高级设置和"连接详情"页保留技术词）：
+**用词对照**（主界面、通知、错误提示；高级设置和"连接诊断"页保留技术词）：
 
 | 旧 | 新（中文） | 新（English） |
 |---|---|---|
@@ -260,7 +298,7 @@ Android 清单加了 `android:allowBackup="false"`：设备身份不应随备份
 | 「X」现在只能经中转连接… | 「X」现在只能通过较慢的线路连接… | X can only be reached over a slow line… |
 | 已暂停，等与「X」直连后继续 | 正在等待更快的线路，连上后自动继续 | Waiting for a faster line… |
 | 设备圈 | （不再出现）"和另一台设备连在一起" | linked with the other one |
-| 连接自检 | 连接详情 | Connection details |
+| 连接自检 | 连接诊断 | Connection diagnostics |
 | 错误码 / 英文原始错误 | 每个错误码一句"发生了什么、怎么办"；原始信息在"详细信息"里 | same |
 
 错误码全部有文案（`ui/format.dart` 的 `localizedError`），未知码显示"出了点问题，没有完成。请稍后再试。"；提示条带"详细信息"按钮，弹出原始 `code` 与英文信息。启动失败页的原始错误也收进"详细信息"。
@@ -340,7 +378,7 @@ flutter build apk --release --target-platform android-arm64   # 约 3.5 分钟�
 adb -s <序列号> install -r build\app\outputs\flutter-apk\app-debug.apk
 # 带钩子的包是独立应用 app.ferrybeam.dev；Kotlin 类仍在 app.ferrybeam 包里，要写全类名
 # （写 `.MainActivity` 会被展开成不存在的 app.ferrybeam.dev.MainActivity）
-adb -s <序列号> shell am start -n app.ferrybeam.dev/app.ferrybeam.MainActivity --es fb_args "--open=probe"
+adb -s <序列号> shell am start -n app.ferrybeam.dev/app.ferrybeam.MainActivity --es fb_args "--open=diagnostics"
 ```
 
 ### 启动参数
@@ -370,7 +408,7 @@ adb -s <序列号> shell am start -n app.ferrybeam.dev/app.ferrybeam.MainActivit
 | `--minimized` | 启动后不显示窗口，只在托盘（开机自启项使用） |
 | `--locale=zh\|en`、`--theme=light\|dark` | 覆盖系统语言 / 主题 |
 | `--tab=0\|1\|2` | 首屏：时间线 / 设备 / 设置 |
-| `--open=probe\|add` | 启动后打开连接诊断页 / 添加设备 |
+| `--open=diagnostics\|add` | 启动后打开连接诊断页 / 添加设备 |
 | `--backend=fake`（或环境变量 `FERRYBEAM_BACKEND=fake`） | 用 FakeBackend 做演示 / 截图；默认是真实核心库 |
 | `--script=off` | 关闭 FakeBackend 的自动演示脚本 |
 | `--data-dir=PATH`（或 `FERRYBEAM_DATA_DIR`） | 用另一个数据目录跑独立节点，收到的文件在 `PATH\files\received\<作者>-<序号>\`；Windows 上同时**跳过单实例**（`main.cpp`），所以同一台电脑可以开两个实例互相配对 |
@@ -393,7 +431,7 @@ adb -s <序列号> shell am start -n app.ferrybeam.dev/app.ferrybeam.MainActivit
 | `--policy=default\|direct_only\|offline` | 启动后（配对、生成票据之前）把中转策略改成这个 |
 | `--send-delay=S`、`--send-rounds=N`、`--send-interval=S` | 成员连上后先空闲 S 秒再发文件；共发 N 轮，轮间隔 S 秒（观察空闲连接的路径） |
 | `--send-generated=NAME:MiB:SEED` | 在临时目录生成确定性测试文件再发送；电脑上用 `dart run tool/make_test_file.dart <路径> <MiB> <SEED>` 生成同样内容核对哈希 |
-| `--log=DIRECTIVES`、`--log-file=PATH` | 追加日志指令（如 `iroh=debug,ferrybeam_core=debug`）；另写一份到文件 |
+| `--log=DIRECTIVES` | 追加日志指令（如 `iroh=debug,ferrybeam_core=debug`）；日志总在 `<数据目录>/logs/ferrybeam.log`（`--log-file` 已删除，端到端脚本改为读这个文件） |
 | `--save-received-to=DIR` | 每个下载完成的文件都走一遍"另存为"（`FileActions.save`：原生复制、写"来自网络"标记、记为已保存），保存对话框的答案由 `DIR\<文件名>` 代替（`RealPlatformServices.testSaveDir`，只在带钩子的构建里生效） |
 | `--open-received=NAME`（可多次） | NAME 下载完成后像点一下文件卡片那样打开它（`FileActions.open`） |
 | `--dialog-choice=NAME=reveal\|save\|cancel\|free\|keep`（可多次） | 上面两步给 NAME 留下对话框时（程序文件提示、"这里打不开"、大文件保存后的"从 FerryBeam 删除？"），截图后按这个回答；没给就一直开着 |
@@ -597,7 +635,7 @@ iroh 的路径事件（`iroh::_events::path::open / set_status / abandoned`）�
 界面截图（假后端、真实字体）：`$env:FB_SHOTS="1"; flutter test test\screenshots_test.dart`，输出 `docs/screenshots/ux-*.png`（时间线三种连接状态与慢速线路条目、设置折叠 / 展开、添加设备两页，中英文 × 浅深色 × 宽窄屏）。不需要构建 Windows 包。
 
 Android 截图用 `adb exec-out screencap -p`（只在 FerryBeam 处于前台时；存进仓库前裁掉状态栏）。
-诊断页会把公网 IPv4 后两段、全局 IPv6 后六组打码。
+连接诊断页显示的日志已由核心库打码（公网 IPv4 后两段、全局 IPv6 后六组）。
 
 注意：Windows 版是**单实例 + 关闭到托盘**。窗口关掉后进程还在，此时再启动只会把旧窗口唤出；
 要真正退出用托盘菜单"退出"。调试时如果发现"启动没反应"，先看托盘 / 任务管理器里有没有旧进程。

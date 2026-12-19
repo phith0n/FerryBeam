@@ -482,6 +482,68 @@ void main() {
     });
   });
 
+  group('connection diagnostics', () {
+    testWidgets('advanced settings open it: relay, paths, log, copy', (
+      tester,
+    ) async {
+      final h = await pumpApp(tester, tab: 2, size: const Size(1200, 2600));
+      await tester.tap(find.byKey(const ValueKey('advanced-toggle')));
+      await tester.pump();
+      final entry = find.byKey(const ValueKey('open-diagnostics'));
+      await tester.ensureVisible(entry);
+      await tester.tap(entry);
+      await tester.pumpAndSettle();
+      await tester.pump();
+
+      expect(find.text('Connection diagnostics'), findsOneWidget);
+      expect(find.text('FerryBeam relay'), findsOneWidget);
+      expect(find.text('Connected'), findsOneWidget);
+      // One row per other device: path and round-trip time.
+      expect(find.text('Pixel 8'), findsOneWidget);
+      expect(find.text('Direct  3 ms'), findsOneWidget);
+      expect(find.text('Relay  46 ms'), findsOneWidget);
+      final log = tester.widget<SelectableText>(
+        find.byKey(const ValueKey('diag-log')),
+      );
+      // Newest first.
+      final lines = log.data!.split('\n');
+      expect(lines.last, contains('network started'));
+      expect(lines.first, contains('peer path'));
+
+      await tester.tap(find.byKey(const ValueKey('diag-copy-log')));
+      await tester.pump();
+      expect(h.platform.copied, startsWith('2026-11-17'));
+      expect(h.platform.copied, contains('home relay connected'));
+      expect(find.text('Copied'), findsOneWidget);
+
+      // Refreshed every few seconds.
+      h.backend.relayReachable = false;
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pump();
+      expect(find.text('Not connected'), findsOneWidget);
+
+      await h.close(tester);
+    });
+
+    testWidgets('local network only hides the relay rows', (tester) async {
+      final h = await pumpApp(tester, tab: 2, size: const Size(1200, 2600));
+      final s = h.controller.settings!;
+      await h.controller.updateSettings(
+        s.copyWith(relayPolicy: RelayPolicy.offline),
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('advanced-toggle')));
+      await tester.pump();
+      final entry = find.byKey(const ValueKey('open-diagnostics'));
+      await tester.ensureVisible(entry);
+      await tester.tap(entry);
+      await tester.pumpAndSettle();
+      expect(find.text('None, local network only'), findsWidgets);
+      expect(find.byKey(const ValueKey('diag-relay-connected')), findsNothing);
+      await h.close(tester);
+    });
+  });
+
   group('received files', () {
     FileItem byName(Harness h, String name) => h.controller.items
         .whereType<FileItem>()

@@ -131,6 +131,11 @@ abstract interface class FerryBeamBackend {
   /// payload is the FCM data map (`t`, `from`, `p`).
   Future<void> handlePush(Map<String, String> payload);
 
+  /// The end of the persistent log (`<data dir>/logs/ferrybeam.log` and
+  /// the previous file), at most [maxBytes], oldest line first. Addresses
+  /// and ids are masked by the core. For "连接诊断".
+  Future<String> readLog({int maxBytes = 1 << 20});
+
   /// `node.events()`.
   Stream<BackendEvent> events();
 

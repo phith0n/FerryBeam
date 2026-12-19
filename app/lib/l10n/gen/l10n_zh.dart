@@ -325,13 +325,52 @@ class L10nZh extends L10n {
   String get slowLanOnly => '选了「不连接，仅局域网」时不使用。';
 
   @override
-  String get settingsDiagnostics => '连接详情';
+  String get diagTitle => '连接诊断';
 
   @override
-  String get settingsDiagnosticsHint => '这台设备的网络地址，以及和每台设备之间走的是哪种线路。';
+  String get diagEntryHint => '中转、和每台设备之间的连接路径，以及网络日志。';
 
   @override
-  String get probeTitle => '连接详情';
+  String get diagStatus => '当前状态';
+
+  @override
+  String get diagRelaySetting => '中转设置';
+
+  @override
+  String get diagRelayUrl => '中转地址';
+
+  @override
+  String get diagRelayConnection => '中转连接';
+
+  @override
+  String get diagConnected => '已连接';
+
+  @override
+  String get diagNotConnected => '未连接';
+
+  @override
+  String get diagDevices => '设备';
+
+  @override
+  String get diagNoDevices => '还没有其他设备';
+
+  @override
+  String get diagPeerOffline => '离线';
+
+  @override
+  String get diagPeerDirect => '直连';
+
+  @override
+  String get diagPeerRelay => '中转';
+
+  @override
+  String get diagLog => '日志（最新的在上面）';
+
+  @override
+  String get diagCopyLog => '复制日志';
+
+  @override
+  String get diagLogEmpty => '还没有日志。';
 
   @override
   String get routeDirect => '已连接';
@@ -841,48 +880,6 @@ class L10nZh extends L10n {
 
   @override
   String get transferWaiting => '等待连接';
-
-  @override
-  String get probeRun => '重新运行';
-
-  @override
-  String get probeRunning => '正在启动网络层';
-
-  @override
-  String get probeEndpointId => '端点 ID';
-
-  @override
-  String get probeRelay => '中转';
-
-  @override
-  String get probeRelayNone => '没有连上中转';
-
-  @override
-  String get probeDirectAddrs => '直连地址';
-
-  @override
-  String get probeSockets => '绑定的套接字';
-
-  @override
-  String get probeElapsed => '连上中转耗时';
-
-  @override
-  String get probeStream => '来自 Rust 的事件流';
-
-  @override
-  String get probeStreamWaiting => '等待第一个事件';
-
-  @override
-  String get probeStorage => '下载目录写入测试';
-
-  @override
-  String get probeDiagnostics => '网络层的警告';
-
-  @override
-  String get probeNone => '无';
-
-  @override
-  String get probeFailed => '网络层没有启动成功';
 
   @override
   String get fileSaveAs => '另存为…';

@@ -101,7 +101,22 @@ class FakeBackend implements FerryBeamBackend {
   @override
   Future<Circle> circle() async => Circle(
     id: _circleId,
-    members: [_members[selfId]!, ..._members.values.where((m) => !m.isSelf)],
+    members: [
+      _members[selfId]!,
+      for (final m in _members.values.where((m) => !m.isSelf))
+        Member(
+          device: m.device,
+          connection: m.connection,
+          isSelf: false,
+          relayUrl: m.relayUrl,
+          lastSeen: m.lastSeen,
+          rtt: switch (m.connection) {
+            PeerConnection.direct => const Duration(milliseconds: 3),
+            PeerConnection.relay => const Duration(milliseconds: 46),
+            PeerConnection.offline => null,
+          },
+        ),
+    ],
   );
 
   @override
@@ -466,6 +481,23 @@ class FakeBackend implements FerryBeamBackend {
 
   @override
   Stream<BackendEvent> events() => _events.stream;
+
+  @override
+  Future<String> readLog({int maxBytes = 1 << 20}) async {
+    final lines = [
+      '2026-11-17 08:30:01.204Z INFO  ferrybeam_core::net: network started '
+          'relay=official urls=https://relay.ferrybeam.app./ policy=default',
+      '2026-11-17 08:30:01.871Z INFO  ferrybeam_core::net: home relay connected '
+          'url=https://relay.ferrybeam.app./',
+      for (final m in _members.values.where((m) => !m.isSelf))
+        '2026-11-17 08:30:02.310Z INFO  ferrybeam_core::net: peer path '
+            'peer=${m.device.id.substring(0, 8)} path=${m.connection.name}',
+    ];
+    final text = '${lines.join('\n')}\n';
+    return text.length <= maxBytes
+        ? text
+        : text.substring(text.length - maxBytes);
+  }
 
   @override
   Future<void> shutdown() async {

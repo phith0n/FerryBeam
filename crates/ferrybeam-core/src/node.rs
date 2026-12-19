@@ -863,6 +863,11 @@ impl Node {
             .map(|m| {
                 let is_self = m.device == inner.me;
                 let slot = peers.get(&m.device);
+                let rtt_ms = slot
+                    .filter(|s| s.state != ConnState::Offline)
+                    .and_then(|s| s.session.as_ref())
+                    .and_then(|s| net::selected_path(&s.conn))
+                    .map(|(_, rtt)| rtt.as_millis().min(u32::MAX as u128) as u32);
                 Member {
                     id: m.device,
                     name: m.name,
@@ -871,6 +876,7 @@ impl Node {
                     is_self,
                     state: slot.map(|s| s.state).unwrap_or(ConnState::Offline),
                     in_sync: slot.is_some_and(|s| s.in_sync(&my_vv)),
+                    rtt_ms,
                 }
             })
             .collect();
@@ -916,6 +922,11 @@ impl Node {
             secret,
             expires_at_ms,
         };
+        info!(
+            relay = ticket.relay_url.is_some(),
+            direct_addrs = ticket.direct_addrs.len(),
+            "pairing: ticket created"
+        );
         Ok(ticket.encode())
     }
 
@@ -926,7 +937,13 @@ impl Node {
     /// abandoned; its own timeline content is kept and synced to the new
     /// circle.
     pub async fn join(&self, ticket: &str) -> Result<()> {
-        crate::pair::join(&self.inner, ticket).await
+        info!("pairing: joining");
+        let result = crate::pair::join(&self.inner, ticket).await;
+        match &result {
+            Ok(()) => info!("pairing: joined the circle"),
+            Err(e) => info!(code = e.code().as_str(), "pairing: join failed: {e}"),
+        }
+        result
     }
 
     /// Answers a [`Event::PairingRequest`].
@@ -1382,6 +1399,7 @@ impl Node {
     /// Tells the node that the device's network changed (Android cannot
     /// detect this natively). Also retries all peers immediately.
     pub async fn network_changed(&self) {
+        info!("network changed");
         if let Some(net) = self.inner.net() {
             net.restart_relay_epoch();
             net.endpoint.network_change().await;
