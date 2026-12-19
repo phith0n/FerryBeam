@@ -606,7 +606,7 @@ pub enum UploadState { Sending, Done, Aborted }     // JSON：sending / done / a
 `Offline` 策略下只保存，等策略允许访问服务端时再登记。错误：`InvalidArgument`（超过 4096 字节或含空白字符；APNs 令牌不是十六进制或缺 Bundle ID）、`Storage`、`Unsupported`。
 
 `fn envelope_open_key(&self) -> Zeroizing<[u8; 32]>`（2026-11-20 新增）
-开信箱信封用的 X25519 私钥（Ed25519 种子 SHA-512 的前 32 字节，X25519 自己做 clamp）。只能解密发给本设备的信封，不能以本设备的名义签名。
+开信箱信封用的 X25519 私钥（Ed25519 种子 SHA-512 的前 32 字节，X25519 自己做 clamp）。它同时就是 Ed25519 签名用的私有标量，拿到它的人**可以以本设备的名义签名**，敏感程度等同设备私钥。
 给不启动节点的小程序用：iOS 的通知服务扩展拿它解开推送里内嵌的信封，显示"发送设备名：文字开头"（`docs/ios.md` 第 4 步）。
 按设备私钥的级别保管（iOS 上放在与扩展共享的钥匙串里）。信封格式的固定样本在 `crates/ferrybeam-core/tests/data/envelope-v3.json`，
 格式一变，核心库测试 `envelope_fixture_still_opens` 就会失败，提醒同步改 Swift 实现 `app/ios/NotificationService/EnvelopeOpener.swift`。

@@ -16,7 +16,10 @@ import Security
 ///   iCloud or restored onto another phone;
 /// * value: JSON `{"me": "<hex>", "key": "<base64>", "names": {"<hex>": "<name>"}}`.
 ///   `key` is the core's `envelope_open_key`: it decrypts envelopes for this
-///   device but cannot sign anything as it. The device's identity key stays
+///   device. It is also the Ed25519 signing scalar (it can sign as this
+///   device), so it gets the same protection as the identity KEK and must
+///   never be moved to the shared container, UserDefaults or logs. The
+///   device's identity key stays
 ///   where it was (sealed by the KEK in the app's own access group).
 enum NotificationKeyStore {
   struct Keys {

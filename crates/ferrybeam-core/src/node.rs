@@ -1619,9 +1619,11 @@ impl Node {
     /// The X25519 secret that opens mailbox envelopes addressed to this
     /// device ([`envelope::open_key`]). For a separate, small program that
     /// shows a notification for an envelope embedded in a push without
-    /// starting a node (the iOS notification service extension). It can
-    /// decrypt envelopes but cannot sign anything as this device. Treat it
-    /// like the device key: keep it in the platform's key store only.
+    /// starting a node (the iOS notification service extension). It is also
+    /// the Ed25519 signing scalar, so it can sign as this device: it is as
+    /// sensitive as the device key and must be kept like it (the platform's
+    /// key store, same protection as the identity key; never in files,
+    /// preferences or logs).
     pub fn envelope_open_key(&self) -> zeroize::Zeroizing<[u8; 32]> {
         envelope::open_key(&self.inner.secret)
     }

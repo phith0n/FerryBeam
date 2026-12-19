@@ -145,8 +145,10 @@ pub fn seal(ops: &[Op], msgs: &[Msg], recipient: &DeviceId, max_len: usize) -> R
 /// `secret` (the unclamped lower half of SHA-512 of the Ed25519 seed; X25519
 /// clamps it). A second implementation of [`open`] that only has this value
 /// (the iOS notification service extension,
-/// `app/ios/NotificationService/EnvelopeOpener.swift`) can decrypt but not
-/// sign. The fixture `tests/data/envelope-v3.json` pins the format for it.
+/// `app/ios/NotificationService/EnvelopeOpener.swift`) uses it to decrypt.
+/// It is the Ed25519 signing scalar too, so it is as powerful as the device
+/// key (it can sign as this device): keep it only where the identity key
+/// could be kept. The fixture `tests/data/envelope-v3.json` pins the format for it.
 pub fn open_key(secret: &SecretKey) -> Zeroizing<[u8; 32]> {
     Zeroizing::new(secret.as_signing_key().to_scalar_bytes())
 }

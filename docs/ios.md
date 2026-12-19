@@ -218,7 +218,7 @@ BLAKE3 derive_key 和只读需要字段的 protobuf 解析）。两份实现靠�
 `crates/ferrybeam-core/tests/data/envelope-v3.json`（信封格式一变 `envelope_fixture_still_opens` 就失败），
 `ios/NotificationService/check/check_opener.sh` 在 Mac 上用同一个样本检查 Swift 实现（解密、伪造签名被丢弃、篡改被拒、措辞）。
 
-**扩展拿到的密钥**：不是设备私钥，而是核心库新增的 `envelope_open_key()`（X25519 私钥，只能解密发给本机的信封，不能以本机名义签名）。
+**扩展拿到的密钥**：核心库新增的 `envelope_open_key()`（X25519 私钥，用来解密发给本机的信封）。它同时就是 Ed25519 签名用的私有标量，**可以以本机名义签名，敏感程度等同设备私钥**，所以保护级别与身份密钥相同，绝不能放进共享容器文件、UserDefaults 或日志（独立审查者 2026-11-20 指出原说法有误）。
 和其他成员的名字、本机 ID 一起放在一个钥匙串项里（`NotificationKeyStore.swift`，两个 target 共用）：访问组是 App Group
 （`group.app.ferrybeam` / `group.app.ferrybeam.dev`，App Group 本身就是钥匙串访问组，不需要另加 `keychain-access-groups`），
 `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`、不同步。主应用自己的身份 KEK 仍在原来的 `<团队>.<Bundle ID>` 访问组，没动。
