@@ -53,13 +53,15 @@ $uid = ((Adb shell "cmd package list packages -U $Pkg") -replace '.*uid:(\d+).*'
 Adb logcat -c
 $logcat = Start-Process adb.exe -PassThru -WindowStyle Hidden -ArgumentList @('-s', $Serial, 'logcat', '-v', 'time', "--uid=$uid") -RedirectStandardOutput "$W\phone.log"
 
+# Fresh content every run: a file both sides already hold is not transferred again.
+$seed = Get-Random -Minimum 1 -Maximum 1000000
 # PC -> phone: random bytes. Phone -> PC: the app's generated file, whose
 # hash the PC can recompute.
 $w2p = "$W\src\w2p.bin"
-$bytes = New-Object byte[] ($MiB * 1MB); (New-Object Random 42).NextBytes($bytes); [IO.File]::WriteAllBytes($w2p, $bytes)
+$bytes = New-Object byte[] ($MiB * 1MB); (New-Object Random).NextBytes($bytes); [IO.File]::WriteAllBytes($w2p, $bytes)
 $w2pSha = (Get-FileHash -Algorithm SHA256 $w2p).Hash.ToLower()
 Push-Location $App
-& dart run tool/make_test_file.dart "$W\src\p2w-expected.bin" $MiB 9 | Out-Null
+& dart run tool/make_test_file.dart "$W\src\p2w-expected.bin" $MiB $seed | Out-Null
 Pop-Location
 $p2wSha = (Get-FileHash -Algorithm SHA256 "$W\src\p2w-expected.bin").Hash.ToLower()
 
@@ -72,7 +74,7 @@ $pc = Start-Process $Exe -PassThru -ArgumentList $pcArgs
 if (-not (Wait-Until { Test-Path "$W\ticket.txt" } 60)) { Write-Output 'NO TICKET'; exit 4 }
 $ticket = (Get-Content "$W\ticket.txt").Trim()
 $t0 = Get-Date
-$phoneSend = if ($Direction -ne 'w2p') { "--send-generated=p2w.bin:${MiB}:9" } else { '' }
+$phoneSend = if ($Direction -ne 'w2p') { "--send-generated=p2w.bin:${MiB}:${seed}" } else { '' }
 Adb shell "am start -n $Activity --es fb_args '--join=$ticket --policy=offline --auto-download --log-timeline --log=$log --send-text=hello_from_pixel $phoneSend'" | Out-Null
 
 $paired = Wait-Until { (Has "$W\A.log" 'pairing accepted') -or (Has "$W\A.log" 'pairing_interrupted') } 90
