@@ -21,7 +21,7 @@
 
 <p align="center">
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/github/license/phith0n/FerryBeam"></a>
-  <img alt="Platforms: iOS, Android, macOS, Windows, Linux, Web" src="https://img.shields.io/badge/platforms-iOS%20%7C%20Android%20%7C%20macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20Web-informational">
+  <img alt="Platforms: macOS, Windows, Linux, iOS, Android, Web" src="https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20iOS%20%7C%20Android%20%7C%20Web-informational">
 </p>
 
 <p align="center">
@@ -44,11 +44,11 @@
   ciphertext and never store a file.
 - **Reaches devices that are offline.** A text for an offline device waits, encrypted, and arrives when the
   device comes back. On iPhone a notification shows it even when the app is closed.
-- **On every device you own.** Apps for iPhone, Android, Mac, Windows and Linux, a web app for computers where you
-  can't install anything, and a command-line client for scripts and servers.
+- **On every device you own.** Apps for Mac, Windows and Linux, for iPhone and Android, and a web app for computers
+  where you can't install anything.
 - **Works without us.** On a local network FerryBeam needs no server at all. To reach across networks with your own
   infrastructure, the server in this repository and the stock iroh relay run from one Docker Compose file.
-- **One Rust core.** Every app, the CLI and the web app (as WebAssembly) run the same library, built on
+- **One Rust core.** Every app and the web app (as WebAssembly) run the same library, built on
   [iroh](https://iroh.computer)'s QUIC.
 
 Also: interrupted transfers resume after a network change, a restart or a crash; delete an item from every device at once; received files stay inside FerryBeam
@@ -61,13 +61,12 @@ Current version: **1.3.1**.
 
 | Platform | Download | Notes |
 |---|---|---|
-| iPhone | [App Store](https://apps.apple.com/app/id6838398416) | iOS 15 or later |
-| Android | [FerryBeam.apk](https://dl.ferrybeam.com/android/FerryBeam.apk) | Android 7.0 or later; Bluetooth needs Android 12. Not on Google Play yet |
 | Mac | [FerryBeam.dmg](https://dl.ferrybeam.com/macos/FerryBeam.dmg) | macOS 12 or later, Apple silicon and Intel |
 | Windows | [Installer](https://dl.ferrybeam.com/windows/FerryBeam-Setup.exe) · [Portable .zip](https://dl.ferrybeam.com/windows/FerryBeam-portable.zip) | Windows 10 or later |
 | Linux | [.deb](https://dl.ferrybeam.com/linux/FerryBeam.deb) · [.rpm](https://dl.ferrybeam.com/linux/FerryBeam.rpm) · [.tar.gz](https://dl.ferrybeam.com/linux/FerryBeam-linux-x64.tar.gz) | x86-64 |
+| iPhone | [App Store](https://apps.apple.com/app/id6838398416) | iOS 15 or later |
+| Android | [FerryBeam.apk](https://dl.ferrybeam.com/android/FerryBeam.apk) | Android 7.0 or later; Bluetooth needs Android 12. Not on Google Play yet |
 | Web | [web.ferrybeam.com](https://web.ferrybeam.com) | A recent browser; nothing to install |
-| Command line | [macOS](https://dl.ferrybeam.com/cli/ferrybeam-macos-universal.tar.gz) · [Windows](https://dl.ferrybeam.com/cli/ferrybeam-windows-x64.zip) · [Linux x86-64](https://dl.ferrybeam.com/cli/ferrybeam-linux-x64.tar.gz) · [Linux ARM64](https://dl.ferrybeam.com/cli/ferrybeam-linux-arm64.tar.gz) | One binary; or [build it from source](#building-from-source) |
 
 The apps tell you when a new version is out. On Windows (installer) and Mac, one click installs it; on Android the
 app downloads it and your phone asks to install it; the iPhone app updates through the App Store. Everything is also
@@ -75,8 +74,6 @@ on the [downloads page](https://ferrybeam.com/download/), and what changed in ea
 [changelog](https://ferrybeam.com/changelog/).
 
 ## Quick start
-
-### Pair two devices
 
 1. Install FerryBeam on two of your devices.
 2. On both, open **Add device**. Scan the code shown on one device with the other, or copy the pairing code and paste
@@ -87,18 +84,7 @@ on the [downloads page](https://ferrybeam.com/download/), and what changed in ea
 To add a third device, pair it with any device you already have. To use a computer where you can't install anything,
 open [web.ferrybeam.com](https://web.ferrybeam.com) and scan its code with your phone.
 
-### Command line
-
-```sh
-ferrybeam init --name "Build server"
-ferrybeam pair <pairing code>             # copied from Add device in the app
-ferrybeam text "Build passed"             # to all your devices
-ferrybeam send build.log --to "My phone"  # to one device, by name or ID
-ferrybeam --json devices                  # stable JSON for scripts
-ferrybeam run                             # stay online and print what arrives
-```
-
-Every command and its JSON output: [docs/reference/cli.md](docs/reference/cli.md).
+A command-line client for scripts and servers is also available: [docs/reference/cli.md](docs/reference/cli.md).
 
 ## How it works
 
@@ -141,11 +127,11 @@ Threat model and details: [docs/architecture/security.md](docs/architecture/secu
 
 | Platform | Status | Notes |
 |---|---|---|
-| Windows | App | Tray icon, start with Windows, drag and drop, Bluetooth |
-| Android | App | Share sheet, background transfers, Bluetooth |
 | macOS | App | Menu bar, open at login, drag and drop, Bluetooth |
-| iOS (iPhone) | App | Share extension, push notifications; Bluetooth while the app is open; no automatic local discovery |
+| Windows | App | Tray icon, start with Windows, drag and drop, Bluetooth |
 | Linux | App | Tray icon, start at login, drag and drop, Bluetooth; `.deb`, `.rpm` and `.tar.gz` packages for x86-64 |
+| iOS (iPhone) | App | Share extension, push notifications; Bluetooth while the app is open; no automatic local discovery |
+| Android | App | Share sheet, background transfers, Bluetooth |
 | Web | [web.ferrybeam.com](https://web.ferrybeam.com) | Connects through the relay only, so files up to 100 MiB; online while its tab is open; no Bluetooth or notifications |
 | Command line | `ferrybeam` | Windows, macOS, Linux; all features except Bluetooth |
 
@@ -156,9 +142,8 @@ The apps are built with Flutter on the shared Rust core; the command-line client
 The official service is two programs: an [`iroh-relay`](https://github.com/n0-computer/iroh) and `ferrybeam-server`,
 which registers devices, keeps the encrypted text mailbox, sends push notifications and admits devices to the relay.
 Run your own with the Docker Compose stack in [`deploy/`](deploy/) on a Linux host with two DNS names; see
-[docs/operations/deployment.md](docs/operations/deployment.md). Then point each app at it under *Advanced settings*,
-or the CLI with `ferrybeam set --relay … --server-url …`. Your own relay has no file-size cap, and you choose its
-speed limit.
+[docs/operations/deployment.md](docs/operations/deployment.md). Then point each app at it under *Advanced settings*.
+Your own relay has no file-size cap, and you choose its speed limit.
 
 ## Building from source
 
