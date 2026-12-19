@@ -1873,6 +1873,24 @@ abstract class L10n {
   /// **'Back to latest'**
   String get jumpToLatest;
 
+  /// No description provided for @picturesReceived.
+  ///
+  /// In en, this message translates to:
+  /// **'{done} of {total} received'**
+  String picturesReceived(int done, int total);
+
+  /// No description provided for @picturesNotDownloaded.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 image not downloaded} other{{count} images not downloaded}}'**
+  String picturesNotDownloaded(int count);
+
+  /// No description provided for @picturesGone.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 image is no longer available} other{{count} images are no longer available}}'**
+  String picturesGone(int count);
+
   /// No description provided for @picturesDelete.
   ///
   /// In en, this message translates to:

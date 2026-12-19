@@ -331,8 +331,9 @@ class _GridRow extends _Row {
 const _groupWindow = Duration(minutes: 5);
 
 /// The rows of the timeline, oldest first: a heading per day, and each
-/// entry; pictures of one batch (two or more that can be shown) become one
-/// grid, the batch's other files follow it as cards.
+/// entry; pictures of one batch (two or more, whether they are here yet or
+/// not: [inPictureGrid]) become one grid, the batch's other files follow
+/// it as cards.
 List<_Row> _timelineRows(List<TimelineItem> items) {
   final rows = <_Row>[];
   TimelineItem? previous;
@@ -355,7 +356,7 @@ List<_Row> _timelineRows(List<TimelineItem> items) {
   while (i < items.length) {
     final item = items[i];
     final batch = item is FileItem ? item.batchId : null;
-    if (batch != null && showsAsPicture(item)) {
+    if (batch != null && inPictureGrid(item)) {
       // The run of this batch from this device.
       var end = i + 1;
       while (end < items.length) {
@@ -368,11 +369,11 @@ List<_Row> _timelineRows(List<TimelineItem> items) {
         end++;
       }
       final run = items.sublist(i, end).cast<FileItem>();
-      final pictures = run.where(showsAsPicture).toList();
+      final pictures = run.where(inPictureGrid).toList();
       if (pictures.length >= 2) {
         rows.add(_GridRow(pictures, startsGroup(item)));
         previous = item;
-        for (final other in run.where((f) => !showsAsPicture(f))) {
+        for (final other in run.where((f) => !inPictureGrid(f))) {
           rows.add(_ItemRow(other, startsGroup(other)));
           previous = other;
         }
@@ -710,6 +711,11 @@ class _ComposerState extends State<Composer> {
   final _text = TextEditingController();
   late final _focus = FocusNode(onKeyEvent: _onKey);
   final List<String> _staged = [];
+  final _stagedScroll = ScrollController();
+
+  /// Room for the staged files above the text field: two and a half rows
+  /// of them (a row is 34 high, 6 apart, under 6 of padding).
+  static const _stagedMaxHeight = 6 + 34 + 6 + 34 + 6 + 17.0;
   bool _sending = false;
 
   @override
@@ -722,6 +728,7 @@ class _ComposerState extends State<Composer> {
   void dispose() {
     _text.dispose();
     _focus.dispose();
+    _stagedScroll.dispose();
     super.dispose();
   }
 
@@ -1000,18 +1007,29 @@ class _ComposerState extends State<Composer> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (_staged.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(8, 6, 4, 2),
-              child: Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  for (final path in _staged)
-                    _StagedFile(
-                      path: path,
-                      onRemove: () => setState(() => _staged.remove(path)),
-                    ),
-                ],
+            // Two and a half rows at most, so many pasted files do not
+            // push the conversation off the window; the rest scroll, and
+            // the half row shows that there are more.
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: _stagedMaxHeight),
+              child: Scrollbar(
+                controller: _stagedScroll,
+                child: SingleChildScrollView(
+                  key: const ValueKey('staged-files'),
+                  controller: _stagedScroll,
+                  padding: const EdgeInsets.fromLTRB(8, 6, 4, 2),
+                  child: Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final path in _staged)
+                        _StagedFile(
+                          path: path,
+                          onRemove: () => setState(() => _staged.remove(path)),
+                        ),
+                    ],
+                  ),
+                ),
               ),
             ),
           Row(

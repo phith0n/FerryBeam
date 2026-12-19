@@ -1027,6 +1027,31 @@ class L10nZh extends L10n {
   String get jumpToLatest => '回到最新';
 
   @override
+  String picturesReceived(int done, int total) {
+    return '已收到 $done / $total';
+  }
+
+  @override
+  String picturesNotDownloaded(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 张未下载',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String picturesGone(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 张已无法查看',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String picturesDelete(int count) {
     return '删除这 $count 张图片';
   }

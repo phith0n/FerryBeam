@@ -861,6 +861,7 @@ class FakeBackend implements FerryBeamBackend {
     String name,
     int size, {
     bool toAll = false,
+    String? batch,
   }) {
     final when = _clock();
     final id = ItemId(fromId, _stamp(when));
@@ -873,6 +874,7 @@ class FakeBackend implements FerryBeamBackend {
           size: size,
           mime: _mimeFor(name),
           state: FileState.remote,
+          batchId: batch,
         ),
         recipients: _incomingRecipients(fromId, toAll),
         toAll: toAll,

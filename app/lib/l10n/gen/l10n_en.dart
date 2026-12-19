@@ -1140,6 +1140,33 @@ class L10nEn extends L10n {
   String get jumpToLatest => 'Back to latest';
 
   @override
+  String picturesReceived(int done, int total) {
+    return '$done of $total received';
+  }
+
+  @override
+  String picturesNotDownloaded(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count images not downloaded',
+      one: '1 image not downloaded',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String picturesGone(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count images are no longer available',
+      one: '1 image is no longer available',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String picturesDelete(int count) {
     return 'Delete these $count images';
   }

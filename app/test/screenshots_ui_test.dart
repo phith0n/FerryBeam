@@ -515,6 +515,41 @@ void main() {
       );
     });
 
+    // Twelve photos from the phone, five of them here and the rest on
+    // their way: one grid, one line under it.
+    testWidgets('p2p receiving photos $tag', (tester) async {
+      await _shoot(
+        tester,
+        name: 'p2p-receiving-photos-$tag',
+        look: look,
+        size: wide ? null : const Size(390, 1100),
+        act: (tester, backend) async {
+          late final List<ItemId> ids;
+          await run(tester, () {
+            ids = [
+              for (var i = 0; i < 12; i++)
+                backend.simulateIncomingFile(
+                  FakeBackend.phoneId,
+                  'IMG_${4100 + i}.jpg',
+                  i < 5 ? 1 << 20 : 45 << 20,
+                  batch: 'trip',
+                ),
+            ];
+          });
+          // The small ones arrive with the first step of the transfer.
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 300)),
+          );
+          await run(tester, () {
+            for (var i = 0; i < 5; i++) {
+              backend.simulateLocalPath(ids[i], _pictures[i]);
+            }
+          });
+          await open(tester, const Scope.withDevice(FakeBackend.phoneId));
+        },
+      );
+    });
+
     testWidgets('p2p delete menu $tag', (tester) async {
       await _shoot(
         tester,

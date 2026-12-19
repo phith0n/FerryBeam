@@ -3672,6 +3672,101 @@ void main() {
       await h.close(tester);
     });
 
+    testWidgets('pictures on their way are one grid from the start, with one '
+        'line for all of them', (tester) async {
+      debugSafeToDecode = (_) async => true;
+      addTearDown(() => debugSafeToDecode = null);
+      final h = await pumpApp(
+        tester,
+        size: const Size(1200, 2400),
+        open: _phone,
+      );
+
+      // Twelve photos announced together, none of them here yet.
+      final ids = [
+        for (var i = 0; i < 12; i++)
+          h.backend.simulateIncomingFile(
+            FakeBackend.phoneId,
+            'beach-$i.jpg',
+            40 << 20,
+            batch: 'beach',
+          ),
+      ];
+      await tester.pump();
+      await tester.pump();
+      final grid = find.byKey(
+        ValueKey('grid-${ids.first.author}-${ids.first.seq}'),
+      );
+      int tiles() => [
+        for (final id in ids)
+          if (find
+              .descendant(of: grid, matching: _fileCard(id))
+              .evaluate()
+              .isNotEmpty)
+            id,
+      ].length;
+      expect(grid, findsOneWidget);
+      expect(tiles(), 9);
+      expect(find.text('+3'), findsOneWidget);
+      expect(
+        find.descendant(of: grid, matching: find.byType(Hero)),
+        findsNothing,
+      );
+      // No card per picture: no names, one line under the grid.
+      expect(find.text('beach-0.jpg'), findsNothing);
+      expect(find.text('0 of 12 received'), findsOneWidget);
+
+      // "Cancel" stops all of them; "Download" brings them all back.
+      await tester.tap(
+        find.byKey(
+          ValueKey('grid-cancel-${ids.first.author}-${ids.first.seq}'),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('12 images not downloaded'), findsOneWidget);
+      expect(grid, findsOneWidget);
+      FileState stateOf(ItemId id) => h.controller.openItems
+          .whereType<FileItem>()
+          .firstWhere((f) => f.id == id)
+          .state;
+      expect(ids.map(stateOf).toSet(), {FileState.remote});
+
+      // A tap on an empty tile downloads that picture only.
+      await tester.tap(_fileCard(ids[1]));
+      await tester.pump();
+      await tester.pump();
+      expect(stateOf(ids[1]), FileState.transferring);
+      expect(find.text('11 images not downloaded'), findsOneWidget);
+
+      await tester.tap(
+        find.byKey(
+          ValueKey('grid-download-${ids.first.author}-${ids.first.seq}'),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(ids.map(stateOf).toSet(), {FileState.transferring});
+
+      // All here: the pictures themselves, and nothing under the grid.
+      for (
+        var i = 0;
+        i < 200 && ids.any((id) => stateOf(id) != FileState.done);
+        i++
+      ) {
+        await tester.pump(const Duration(milliseconds: 250));
+      }
+      await tester.pump();
+      expect(ids.map(stateOf).toSet(), {FileState.done});
+      expect(
+        find.descendant(of: grid, matching: find.byType(Hero)),
+        findsNWidgets(9),
+      );
+      expect(find.textContaining('received'), findsNothing);
+      expect(find.textContaining('not downloaded'), findsNothing);
+      await h.close(tester);
+    });
+
     testWidgets('pictures show as pictures; a batch as a grid with "+N"', (
       tester,
     ) async {
@@ -4787,6 +4882,34 @@ void main() {
       } finally {
         debugDefaultTargetPlatformOverride = null;
       }
+    });
+
+    testWidgets('many staged files scroll instead of growing the send box', (
+      tester,
+    ) async {
+      final h = await pumpApp(tester);
+      h.platform.clipboard = SharedPayload(
+        paths: [
+          for (var i = 0; i < 80; i++) 'C:\\Users\\me\\Desktop\\scan-$i.pdf',
+        ],
+      );
+      await tester.tap(find.byType(TextField));
+      await tester.pump();
+      await paste(tester, mac: false);
+      final staged = find.byKey(const ValueKey('staged-files'));
+      expect(tester.getSize(staged).height, lessThanOrEqualTo(103));
+      expect(tester.takeException(), isNull);
+      // The last one is reached by scrolling, and can still be removed.
+      await tester.scrollUntilVisible(
+        find.text('scan-79.pdf'),
+        60,
+        scrollable: find.descendant(
+          of: staged,
+          matching: find.byType(Scrollable),
+        ),
+      );
+      expect(find.text('scan-79.pdf'), findsOneWidget);
+      await h.close(tester);
     });
 
     testWidgets('Windows: Ctrl+V stages files', (tester) async {

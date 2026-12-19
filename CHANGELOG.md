@@ -18,6 +18,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Web version: click a PDF's name to read it in a new tab, without saving it first.
 - AVIF pictures are shown like other pictures and open in FerryBeam's picture viewer.
 - A file you sent can be opened from the device you sent it from: tap or click it, as with a file you received.
+- Many pictures sent together stay together while they arrive: they appear as one group from the start, with empty
+  places for the pictures still on their way and one line saying how many have arrived, instead of a long list of
+  files. "Cancel" and "Download" under the group act on all of them.
+- On a computer, pasting many files no longer makes the box you type in grow over the conversation: the files
+  waiting to be sent scroll.
 
 ## 1.1.0 - 2026-12-04
 

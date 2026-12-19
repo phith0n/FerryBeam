@@ -42,6 +42,29 @@ bool showsAsPicture(TimelineItem item) =>
     viewablePath(item) != null &&
     item.size <= maxDecodeBytes;
 
+/// A picture of a batch that is not on this device, and whose place in the
+/// batch's grid is held by an empty tile instead of a file card: on its
+/// way by itself (queued, arriving), one tap away (not downloaded), or
+/// gone for good. A picture that waits for the user's answer or failed
+/// stays a card, where the question and its buttons are.
+bool holdsGridPlace(FileItem item) =>
+    isImageFile(item.name, item.mime) &&
+    item.size <= maxDecodeBytes &&
+    switch (item.state) {
+      FileState.queued ||
+      FileState.transferring ||
+      FileState.remote ||
+      FileState.sourceUnavailable => true,
+      _ => false,
+    };
+
+/// Belongs in its batch's grid: a picture that can be shown, or the place
+/// of one that cannot yet ([holdsGridPlace]).
+bool inPictureGrid(TimelineItem item) =>
+    item is FileItem &&
+    item.batchId != null &&
+    (showsAsPicture(item) || holdsGridPlace(item));
+
 /// One message of a conversation with its "who and when" line, and under
 /// a message sent from here how far it got ([DeliveryLine]).
 ///
@@ -98,6 +121,12 @@ class TimelineEntry extends StatelessWidget {
 /// opens it in the viewer, where the others are a swipe away. The grid's
 /// "…" acts on all of them together (delete); one picture's own actions
 /// (copy, save, open with) are in the viewer.
+///
+/// The grid has its full size from the moment the batch is announced:
+/// pictures that are not here yet are empty tiles ([holdsGridPlace]), and
+/// one line under the grid says how far the batch is ([_GridStatus]). So
+/// a hundred photos on their way take the room of nine, not a hundred
+/// file cards.
 class PictureGroupEntry extends StatelessWidget {
   const PictureGroupEntry({
     super.key,
@@ -122,11 +151,157 @@ class PictureGroupEntry extends StatelessWidget {
           key: ValueKey('more-grid-${first.id.author}-${first.id.seq}'),
           actions: () => pictureGroupActions(context, items),
         ),
-        picture: (maxWidth) => PictureGrid(items: items, maxWidth: maxWidth),
+        picture: (maxWidth) => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            PictureGrid(items: items, maxWidth: maxWidth),
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: PictureGrid.widthWithin(maxWidth),
+              ),
+              child: _GridStatus(items: items),
+            ),
+          ],
+        ),
       ),
     );
   }
 }
+
+/// Under a grid with pictures that are not here: how many have arrived
+/// (with "Cancel" for the rest), how many are not downloaded (with
+/// "Download"), how many can no longer be had. Each button acts on all the
+/// pictures its line counts. Nothing when every picture is here.
+class _GridStatus extends StatelessWidget {
+  const _GridStatus({required this.items});
+
+  final List<FileItem> items;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L10n.of(context);
+    final c = context.fb;
+    final app = AppScope.of(context);
+    final small = context.text.bodySmall!;
+    final moving = [
+      for (final item in items)
+        if (item.state == FileState.queued ||
+            item.state == FileState.transferring)
+          item,
+    ];
+    final remote = [
+      for (final item in items)
+        if (item.state == FileState.remote) item,
+    ];
+    final gone = items
+        .where((item) => item.state == FileState.sourceUnavailable)
+        .length;
+    if (moving.isEmpty && remote.isEmpty && gone == 0) {
+      return const SizedBox.shrink();
+    }
+    final first = items.first;
+
+    Widget row(Widget text, [Widget? action]) => Padding(
+      padding: const EdgeInsets.only(top: 6, left: 2),
+      child: Row(
+        children: [
+          Expanded(child: text),
+          if (action != null) ...[const SizedBox(width: 8), action],
+        ],
+      ),
+    );
+    Text line(String text) =>
+        Text(text, style: small.copyWith(color: c.inkSoft));
+
+    final rows = <Widget>[];
+    if (moving.isNotEmpty) {
+      final arriving = moving
+          .where((item) => item.state == FileState.transferring)
+          .toList();
+      // Bytes of the pictures that were to come by themselves: those here
+      // and those on their way.
+      final here = items.where(
+        (item) => item.state == FileState.done && !item.isMine,
+      );
+      final total = [...here, ...moving].fold(0, (sum, f) => sum + f.size);
+      final got =
+          here.fold(0, (sum, f) => sum + f.size) +
+          moving.fold(0, (sum, f) => sum + f.received);
+      final author =
+          app.deviceOf(first.id.author)?.name ??
+          (first.authorName.isEmpty ? l.removedDevice : first.authorName);
+      rows
+        ..add(
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: _Bar(
+              progress: total == 0 ? 0 : (got / total).clamp(0, 1),
+              color: arriving.isEmpty
+                  ? c.offline
+                  : c.route(arriving.first.via ?? PeerConnection.direct),
+            ),
+          ),
+        )
+        ..add(
+          row(
+            // Nothing arriving: every source is away.
+            line(
+              arriving.isEmpty
+                  ? l.fileWaitingFor(author)
+                  : l.picturesReceived(
+                      items.where(showsAsPicture).length,
+                      items.length,
+                    ),
+            ),
+            TextButton(
+              key: ValueKey('grid-cancel-${first.id.author}-${first.id.seq}'),
+              style: _compactButton(null),
+              onPressed: () {
+                for (final item in moving) {
+                  app.cancel(item.id);
+                }
+              },
+              child: Text(l.cancel),
+            ),
+          ),
+        );
+    }
+    if (remote.isNotEmpty) {
+      rows.add(
+        row(
+          line(l.picturesNotDownloaded(remote.length)),
+          OutlinedButton.icon(
+            key: ValueKey('grid-download-${first.id.author}-${first.id.seq}'),
+            style: _compactButton(null),
+            onPressed: () {
+              for (final item in remote) {
+                app.download(item.id);
+              }
+            },
+            icon: const Icon(Icons.arrow_downward_rounded, size: 16),
+            label: Text(l.download),
+          ),
+        ),
+      );
+    }
+    if (gone > 0) rows.add(row(line(l.picturesGone(gone))));
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: rows,
+    );
+  }
+}
+
+/// The small buttons under a file's or a grid's state line.
+ButtonStyle _compactButton(ButtonStyle? base) =>
+    (base ?? const ButtonStyle()).copyWith(
+      minimumSize: const WidgetStatePropertyAll(Size(0, 34)),
+      padding: const WidgetStatePropertyAll(
+        EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      ),
+    );
 
 class _EntryRow extends StatelessWidget {
   const _EntryRow({
@@ -681,7 +856,8 @@ class _LiftedPicture extends StatelessWidget {
   }
 }
 
-/// Up to nine pictures in a grid of two or three columns.
+/// Up to nine pictures in a grid of two or three columns. A picture that
+/// is not on this device ([holdsGridPlace]) is an empty tile in its place.
 class PictureGrid extends StatelessWidget {
   const PictureGrid({super.key, required this.items, required this.maxWidth});
 
@@ -690,6 +866,11 @@ class PictureGrid extends StatelessWidget {
 
   static const _gap = 3.0;
   static const _maxTiles = 9;
+  static const _maxWidth = 300.0;
+
+  /// How wide a grid is at most where [maxWidth] is available.
+  static double widthWithin(double maxWidth) =>
+      maxWidth < _maxWidth ? maxWidth : _maxWidth;
 
   @override
   Widget build(BuildContext context) {
@@ -699,7 +880,7 @@ class PictureGrid extends StatelessWidget {
         : items;
     final hidden = items.length - shown.length;
     final columns = shown.length == 2 || shown.length == 4 ? 2 : 3;
-    final available = maxWidth < 300 ? maxWidth : 300.0;
+    final available = widthWithin(maxWidth);
     // Whole pixels, so a row always holds exactly [columns] tiles.
     final tile = ((available - _gap * (columns - 1)) / columns).floorToDouble();
     final width = tile * columns + _gap * (columns - 1);
@@ -707,9 +888,30 @@ class PictureGrid extends StatelessWidget {
 
     Widget tileFor(int index) {
       final item = shown[index];
+      final more = hidden > 0 && index == shown.length - 1;
+      final count = Container(
+        color: Colors.black.withValues(alpha: 0.45),
+        alignment: Alignment.center,
+        child: Text(
+          '+$hidden',
+          style: context.text.titleLarge!.copyWith(color: Colors.white),
+        ),
+      );
+      if (!showsAsPicture(item)) {
+        return SizedBox(
+          width: tile,
+          height: tile,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              _EmptyTile(item: item, plain: more),
+              if (more) IgnorePointer(child: count),
+            ],
+          ),
+        );
+      }
       final path = viewablePath(item)!;
       final blank = Container(color: c.fog);
-      final more = hidden > 0 && index == shown.length - 1;
       return SizedBox(
         width: tile,
         height: tile,
@@ -738,17 +940,7 @@ class PictureGrid extends StatelessWidget {
                 ),
               ),
               _PictureSendBar(item: item),
-              if (more)
-                Container(
-                  color: Colors.black.withValues(alpha: 0.45),
-                  alignment: Alignment.center,
-                  child: Text(
-                    '+$hidden',
-                    style: context.text.titleLarge!.copyWith(
-                      color: Colors.white,
-                    ),
-                  ),
-                ),
+              if (more) count,
             ],
           ),
         ),
@@ -765,6 +957,68 @@ class PictureGrid extends StatelessWidget {
           runSpacing: _gap,
           children: [for (var i = 0; i < shown.length; i++) tileFor(i)],
         ),
+      ),
+    );
+  }
+}
+
+/// The place in a grid of a picture that is not on this device: a thin
+/// bar while its bytes arrive, an arrow when it is not downloaded (a tap
+/// downloads this one), a crossed-out picture when it can no longer be
+/// had. On paper, like what arrived, so that it stands out from the page.
+class _EmptyTile extends StatelessWidget {
+  const _EmptyTile({required this.item, this.plain = false});
+
+  final FileItem item;
+
+  /// No icon: the tile carries the grid's "+N".
+  final bool plain;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.fb;
+    final key = ValueKey('file-${item.id.author}-${item.id.seq}');
+    final remote = item.state == FileState.remote;
+    final tile = Stack(
+      fit: StackFit.expand,
+      children: [
+        ColoredBox(
+          color: c.paper,
+          child: plain
+              ? null
+              : Icon(
+                  switch (item.state) {
+                    FileState.remote => Icons.arrow_downward_rounded,
+                    FileState.sourceUnavailable => Icons.hide_image_outlined,
+                    _ => Icons.image_outlined,
+                  },
+                  color: remote ? c.inkSoft : c.inkFaint,
+                  size: 22,
+                ),
+        ),
+        if (item.state == FileState.transferring && !plain)
+          Positioned(
+            left: 6,
+            right: 6,
+            bottom: 6,
+            child: _Bar(
+              progress: item.progress,
+              color: c.route(item.via ?? PeerConnection.direct),
+            ),
+          ),
+      ],
+    );
+    if (!remote) {
+      return Semantics(key: key, label: item.displayName, child: tile);
+    }
+    return Semantics(
+      button: true,
+      label: '${L10n.of(context).download}: ${item.displayName}',
+      child: GestureDetector(
+        key: key,
+        behavior: HitTestBehavior.opaque,
+        onTap: () => AppScope.read(context).download(item.id),
+        child: MouseRegion(cursor: SystemMouseCursors.click, child: tile),
       ),
     );
   }
@@ -841,13 +1095,7 @@ class _FileStatus extends StatelessWidget {
       child: Wrap(spacing: 8, runSpacing: 6, children: children),
     );
 
-    ButtonStyle compact(ButtonStyle? base) =>
-        (base ?? const ButtonStyle()).copyWith(
-          minimumSize: const WidgetStatePropertyAll(Size(0, 34)),
-          padding: const WidgetStatePropertyAll(
-            EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          ),
-        );
+    const compact = _compactButton;
 
     switch (item.state) {
       case FileState.remote:
