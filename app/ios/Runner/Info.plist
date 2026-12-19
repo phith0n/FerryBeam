@@ -40,6 +40,8 @@
 	</array>
 	<key>CFBundleVersion</key>
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<true/>
 	<key>FBAppGroup</key>
 	<string>$(FB_APP_GROUP)</string>
 	<key>FBKeychainAccessGroup</key>

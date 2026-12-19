@@ -160,8 +160,12 @@ Before submitting:
   starts using another such API, check the imported symbols of each binary (`nm -u`) and update the manifest.
   Flutter and the plugins ship their own manifests.
 - **Export compliance.** FerryBeam contains its own encryption (QUIC/TLS and end-to-end encryption), not only
-  the system's. `ITSAppUsesNonExemptEncryption` is not set in `Info.plist`; answer the export-compliance
-  questions in App Store Connect, then record the answer in `Info.plist` so later builds do not ask again.
+  the system's, using standard algorithms only. In App Store Connect the answer is "Standard encryption
+  algorithms instead of, or in addition to, using or accessing the encryption within Apple's operating system",
+  and the app is not distributed in France, so France stays unticked under Pricing and Availability (France
+  requires its own encryption declaration). `Info.plist` sets `ITSAppUsesNonExemptEncryption` to `true`;
+  App Store Connect gives no compliance code for this answer, so it may still show the questionnaire for a new
+  build. Answer it the same way.
 - **Push environment.** Development-signed builds register for the APNs sandbox; App Store builds register for
   production (`aps-environment` becomes `production` in the distribution profile). The official server must
   hold an APNs key that can send to production (see [Push credentials](#push-credentials)).
