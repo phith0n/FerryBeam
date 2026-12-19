@@ -126,6 +126,7 @@ class RealPlatformServices implements PlatformServices {
               ? 'iPhone'
               : Platform.localHostname),
       keyEncryptionKey: raw['keyEncryptionKey'] as Uint8List?,
+      outboxDir: raw['outboxDir'] as String?,
     );
   }
 
@@ -333,11 +334,15 @@ class NativeNodeEnvironment {
     required this.deviceName,
     this.downloadDir,
     this.keyEncryptionKey,
+    this.outboxDir,
   });
 
   final String dataDir;
   final String deviceName;
   final String? downloadDir;
+
+  /// iOS: where copies of picked files are kept (`lib/state/outbox.dart`).
+  final String? outboxDir;
 
   /// `null` when the Keystore / keychain was unusable. On Android the core
   /// then falls back to a plain key file in app-private storage; on macOS

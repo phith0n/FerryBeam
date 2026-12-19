@@ -24,7 +24,19 @@ final class PhoneIntegration: NSObject, FlutterPlugin {
 
   private init(registrar: FlutterPluginRegistrar) {
     self.registrar = registrar
+    super.init()
+    UNUserNotificationCenter.current().setNotificationCategories([Self.itemCategory])
   }
+
+  /// Every FerryBeam notification is in this category. When the user has
+  /// set notification previews to be hidden (Settings > Notifications >
+  /// Show Previews, e.g. "When Unlocked"), iOS shows this placeholder
+  /// instead of the title and text, which can contain a file name or a
+  /// message. No setting of our own: the system choice decides.
+  private static let itemCategory = UNNotificationCategory(
+    identifier: "app.ferrybeam.item", actions: [], intentIdentifiers: [],
+    hiddenPreviewsBodyPlaceholder: NSLocalizedString("notify.hidden", comment: ""),
+    options: [])
 
   static func register(with registrar: FlutterPluginRegistrar) {
     let channel = FlutterMethodChannel(
@@ -108,6 +120,9 @@ final class PhoneIntegration: NSObject, FlutterPlugin {
       "dataDir": data.path,
       "downloadDir": documents.path,
       "deviceName": deviceName,
+      // Where FilePicker keeps copies of picked files; Dart cleans it up
+      // (lib/state/outbox.dart).
+      "outboxDir": FilePicker.outboxRoot().path,
     ]
     do {
       env["keyEncryptionKey"] = FlutterStandardTypedData(bytes: try KeyVault.keyEncryptionKey())
@@ -126,6 +141,7 @@ final class PhoneIntegration: NSObject, FlutterPlugin {
       let content = UNMutableNotificationContent()
       content.title = title
       content.body = body
+      content.categoryIdentifier = Self.itemCategory.identifier
       if important { content.sound = .default }
       center.add(
         UNNotificationRequest(identifier: "fb-\(id)", content: content, trigger: nil)

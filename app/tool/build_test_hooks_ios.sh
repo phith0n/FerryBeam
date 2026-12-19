@@ -97,6 +97,13 @@ if [ "$skip_default" = 0 ]; then
     echo "FAIL: hook strings in the normal build: $found" >&2
     exit 1
   fi
+  # The Swift side of the test hooks (launch arguments resolved against the
+  # data container, PhoneIntegration.swift under FB_DEV_FLAVOR) is the only
+  # user of NSHomeDirectory; in the normal build it must be compiled out.
+  if nm -u "$out/ios-default/Runner.app/Runner" | grep -q 'NSHomeDirectory'; then
+    echo "FAIL: the normal build's Runner uses NSHomeDirectory (test-hook launch arguments compiled in?)" >&2
+    exit 1
+  fi
   show_signature "$out/ios-default/Runner.app"
   echo "iOS (no hooks): $out/ios-default/Runner.app  ($id; hook strings: none)"
 fi

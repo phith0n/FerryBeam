@@ -144,11 +144,17 @@ final class FilePicker: NSObject, PHPickerViewControllerDelegate,
 
   // MARK: Outbox
 
+  /// `Library/Caches/outbox`. Dart deletes a copy when its timeline entry is
+  /// deleted, when the device starts over, and at start for copies no entry
+  /// points at (`lib/state/outbox.dart`).
+  static func outboxRoot() -> URL {
+    FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
+      .appendingPathComponent("outbox", isDirectory: true)
+  }
+
   private static func intoOutbox(_ source: URL, name: String, move: Bool) -> String? {
     let fm = FileManager.default
-    let caches = fm.urls(for: .cachesDirectory, in: .userDomainMask).first!
-    let dir = caches.appendingPathComponent("outbox", isDirectory: true)
-      .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    let dir = outboxRoot().appendingPathComponent(UUID().uuidString, isDirectory: true)
     // A plain file name only.
     var safe = (name as NSString).lastPathComponent
     if safe.isEmpty || safe == "." || safe == ".." { safe = "file" }

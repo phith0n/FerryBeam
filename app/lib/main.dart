@@ -67,6 +67,7 @@ Future<void> main(List<String> args) async {
   // `kTestHooks` is a constant false and that branch is compiled out.
   final FerryBeamBackend backend;
   NodeConfig config;
+  String? outboxDir;
   if (kTestHooks && options.fakeBackend) {
     backend = FakeBackend(
       selfPlatform: devicePlatform,
@@ -91,6 +92,7 @@ Future<void> main(List<String> args) async {
       logDirectives: options.logDirectives,
       logFile: options.logFile,
     );
+    outboxDir = env.outboxDir;
     config = NodeConfig(
       dataDir: env.dataDir,
       deviceName: options.deviceName ?? env.deviceName,
@@ -98,7 +100,7 @@ Future<void> main(List<String> args) async {
       downloadDir: env.downloadDir,
     );
   }
-  final controller = AppController(backend);
+  final controller = AppController(backend, outboxDir: outboxDir);
 
   runApp(
     FerryBeamApp(
@@ -151,12 +153,14 @@ class _NodeEnvironment {
     required this.deviceName,
     this.downloadDir,
     this.keyEncryptionKey,
+    this.outboxDir,
   });
 
   final String dataDir;
   final String deviceName;
   final String? downloadDir;
   final Uint8List? keyEncryptionKey;
+  final String? outboxDir;
 }
 
 /// The bridge library, always from inside the installed app.
@@ -230,6 +234,7 @@ Future<_NodeEnvironment> _nodeEnvironment(
           ? null
           : env.downloadDir,
       keyEncryptionKey: env.keyEncryptionKey,
+      outboxDir: env.outboxDir,
     );
   }
   final dirs = await defaultDirs();

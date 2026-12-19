@@ -60,4 +60,51 @@ void main() {
       await backend.shutdown();
     },
   );
+
+  test('outbox copies go with their entry, at start and on reset', () async {
+    final tmp = await Directory.systemTemp.createTemp('fb-outbox-ctl-');
+    final outbox = '${tmp.path}/outbox';
+    File put(String folder) =>
+        File('$outbox/$folder/f.jpg')..createSync(recursive: true);
+    final sent = put('sent');
+    final orphan = put('orphan');
+    // Sweeps look from two hours on, past the guard for files still being
+    // prepared.
+    final later = DateTime.now().add(const Duration(hours: 2));
+
+    final backend = _OldDataBackend();
+    final controller = AppController(backend, outboxDir: outbox);
+    final config = NodeConfig(
+      dataDir: '${tmp.path}/data',
+      deviceName: 'Test',
+      platform: DevicePlatform.ios,
+    );
+    await expectLater(controller.init(config), throwsA(anything));
+    await controller.resetDataAndRestart();
+    // Starting over removes every copy of the old identity.
+    expect(Directory(outbox).existsSync(), isFalse);
+
+    final again = put('sent');
+    put('orphan');
+    await controller.sendFiles([again.path]);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    // The sweep keeps what the timeline points at and drops the rest.
+    expect(await controller.sweepOutbox(), 0); // all too new
+    expect(await controller.sweepOutbox(now: later), 1);
+    expect(again.existsSync(), isTrue);
+    expect(Directory('$outbox/orphan').existsSync(), isFalse);
+
+    // Deleting the entry deletes its copy.
+    final item = controller.items.whereType<FileItem>().firstWhere(
+      (i) => i.localPath == again.path,
+    );
+    await controller.delete(item.id);
+    expect(Directory('$outbox/sent').existsSync(), isFalse);
+    expect(sent.path, again.path);
+    expect(orphan.path, isNotEmpty);
+
+    controller.dispose();
+    await backend.close();
+    await tmp.delete(recursive: true);
+  });
 }

@@ -891,10 +891,13 @@ lib/ui/settings/settings_page.dart  iOS 上"文件保存位置"显示为"“文�
 ios/Runner/Assets.xcassets/LaunchBackground.colorset  启动画面和 Flutter 视图的底色，浅色 / 深色两套，深色模式不闪白
 lib/l10n/app_*.arb              新增 startFailedKeychainPhone、startFailedIdentityKeyPhone、resetAsNewDevicePhone、resetAsNewDeviceBodyPhone
 rust/Cargo.toml、Cargo.lock     显式锁定 libc = "=0.2.189"（mio 随之停在 1.2.4），见 docs/ios.md"依赖问题"
-tool/build_test_hooks_ios.sh    构建正式包和带钩子的 dev 包，检查钩子字符串、签名、打印 entitlements
+tool/build_test_hooks_ios.sh    构建正式包和带钩子的 dev 包，检查钩子字符串、签名、打印 entitlements；
+                                正式包 Runner 的 `nm -u` 里出现 NSHomeDirectory（读测试参数的代码）就失败
 tool/make_icons_ios.swift       iOS 应用图标（与其他平台同一图形，满版、无透明通道）
 test/ios_test_paths_test.dart   iosTestPaths 的单元测试
 test/app_test.dart              pumpApp 加 ios 参数；新增"iOS 设置页显示'文件'里的位置"组件测试
+lib/state/outbox.dart           outbox 副本的清理（删除条目、重新开始、启动时清无主副本）；控制器 AppController(outboxDir:) 调用
+test/outbox_test.dart、test/app_controller_test.dart   Outbox 单元测试、控制器层面的清理测试
 ```
 
 ### 10.2 数据位置与行为
@@ -903,12 +906,12 @@ test/app_test.dart              pumpApp 加 ios 参数；新增"iOS 设置页显
 |---|---|
 | 数据目录 | `Library/Application Support/FerryBeam`（0700，不进备份），"文件"App 看不到 |
 | 下载目录 | `Documents`，"文件"App 里是"我的 iPhone › FerryBeam"（dev 风味是"FerryBeam Dev"），设置页也这样显示；下载中的 `.fbpart` 也在这里 |
-| 发出的文件 | 从照片或"文件"选中后移进 `Library/Caches/outbox/<n>/<原文件名>` |
+| 发出的文件 | 从照片或"文件"选中后移进 `Library/Caches/outbox/<n>/<原文件名>`；删除条目、重新开始、启动时清理（见 docs/ios.md） |
 | 身份私钥 | `identity.key` 68 字节 `FBK1FBS1…`，KEK 在钥匙串（服务名 `<Bundle ID>.identity-kek`，账户 `v1`，访问组 `365SB2575S.<Bundle ID>`） |
 | 设备名 | `UIDevice.current.name`，iOS 16 起即"iPhone" |
 | 局域网发现 | 关闭（`enable_mdns = false`），原因见 `docs/ios.md` |
 | 后台 | 进入后台时申请约 30 秒；有传输时持有到传完或用完，没有传输时 5 秒后交还；被挂起后回到前台自动续传 |
-| 通知 | 本地通知，只在不在前台时发，第一次要发时请求权限 |
+| 通知 | 本地通知，只在不在前台时发，第一次要发时请求权限；系统设了隐藏预览时锁屏只显示"收到新内容" |
 | 扫码 | `mobile_scanner`，相机权限说明已写 |
 | 粘贴 | 只读文字（`readClipboard` 在 iOS 上不读文件） |
 
@@ -947,7 +950,7 @@ xcrun devicectl device process launch --device $DEV --terminate-existing app.fer
 
 | 项 | 状态 | 证据 / 说明 |
 |---|---|---|
-| `flutter analyze` / `flutter test` | 已验证 | 无问题；64 通过、1 跳过（Windows 专用的端到端测试） |
+| `flutter analyze` / `flutter test` | 已验证 | 无问题；69 通过、1 跳过（Windows 专用的端到端测试） |
 | 桥接层 `cargo test --lib`、`cargo clippy --all-targets`、`cargo clippy --target aarch64-apple-ios` | 已验证 | 3 个测试通过；两次 clippy 0 警告 |
 | Android / macOS 不受影响 | 已验证 | `cargo ndk -t arm64-v8a check --locked` 0 警告；`flutter build macos --release` 成功，正式包 0 / 7 钩子字符串 |
 | 正式包与 dev 包构建 | 已验证 | `tool/build_test_hooks_ios.sh`：两个包 `codesign --verify --deep --strict` 通过；TeamIdentifier 365SB2575S；entitlements 只有 `application-identifier`、`team-identifier`、`get-task-allow`（开发描述文件必带，见 app-toolchain #48） |
