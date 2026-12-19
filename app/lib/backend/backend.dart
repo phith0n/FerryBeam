@@ -184,7 +184,7 @@ abstract interface class FerryBeamBackend {
 
   /// The end of the persistent log (`<data dir>/logs/ferrybeam.log` and
   /// the previous file), at most [maxBytes], oldest line first. Addresses
-  /// and ids are masked by the core. For "连接诊断".
+  /// and ids are masked by the core. For "Connection diagnostics".
   Future<String> readLog({int maxBytes = 1 << 20});
 
   /// `node.events()`.

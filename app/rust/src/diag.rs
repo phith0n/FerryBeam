@@ -2,7 +2,7 @@
 //! flutter_rust_bridge sends to logcat on Android and stdout elsewhere) and
 //! to the persistent log `<data_dir>/logs/ferrybeam.log` (rotated at 2 MB,
 //! one previous file kept; see `ferrybeam_core::logfile`). Always on, in
-//! every build: "连接诊断" in the advanced settings shows it.
+//! every build: "Connection diagnostics" in the advanced settings shows it.
 //!
 //! Every line is masked (`logfile::mask`: public addresses, ids) before it
 //! goes anywhere; an identical warning is written at most once an hour. The filter is `info` for everything plus the core's

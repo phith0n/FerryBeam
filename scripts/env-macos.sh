@@ -1,5 +1,5 @@
-# 加载 FerryBeam 开发环境（macOS 开发机）：source scripts/env-macos.sh
-# 工具的安装方式见 docs/development/getting-started.md（Prerequisites、Loading the environment）。
+# Loads the FerryBeam development environment (macOS dev machine): source scripts/env-macos.sh
+# How to install the tools: docs/development/getting-started.md (Prerequisites, Loading the environment).
 [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
 export JAVA_HOME="$(/usr/libexec/java_home -v 21)"
 export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
