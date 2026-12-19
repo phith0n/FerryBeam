@@ -75,7 +75,15 @@ constexpr char kChannel[] = "app.ferrybeam/ble";
 constexpr wchar_t kWindowClass[] = L"FerryBeamBleSink";
 constexpr UINT kDrainMessage = WM_APP + 0x40;
 
-constexpr size_t kMaxLinks = 4;
+// Central links (including attempts in progress) and peripheral links are
+// limited separately, so clients connecting to us cannot stop us from
+// connecting out.
+constexpr size_t kMaxCentralLinks = 4;
+constexpr size_t kMaxPeripheralLinks = 8;
+// One client (device id) gets at most this many peripheral links per window;
+// more (subscribing over and over) is treated as a ban.
+constexpr size_t kMaxLinksPerClient = 3;
+constexpr auto kClientWindow = std::chrono::minutes(10);
 constexpr auto kConnectTimeout = std::chrono::seconds(10);
 constexpr auto kRetryAfterFailure = std::chrono::seconds(30);
 constexpr auto kBanTime = std::chrono::minutes(10);
@@ -380,7 +388,7 @@ struct BleLink::Core : std::enable_shared_from_this<BleLink::Core> {
         // Still subscribed (Windows cannot drop it): ignore it from now on.
         ignored_clients.insert(link->key);
       }
-      release = MarkDownLocked(link);
+      release = MarkDownLocked(link, /*back_off=*/true);
     }
     Log(L"link %lld disconnected%s", id, ban ? L" (ban)" : L"");
     if (release) ReleaseLater(link);
@@ -423,6 +431,7 @@ struct BleLink::Core : std::enable_shared_from_this<BleLink::Core> {
       backoff.clear();
       banned_addresses.clear();
       banned_clients.clear();
+      client_history.clear();
       old_watcher = TakeWatcherLocked();
       old_provider = TakeProviderLocked();
       // Link events Dart has not had yet belong to the previous node.
@@ -534,13 +543,18 @@ struct BleLink::Core : std::enable_shared_from_this<BleLink::Core> {
   // Marks a link gone and reports linkDown if it had been reported up.
   // Returns whether the caller should release the link's WinRT objects
   // (a central link that never came up is released by its connect attempt).
-  bool MarkDownLocked(const std::shared_ptr<Link>& link) {
+  // `back_off`: the core asked for the disconnect, so the address waits 30 s
+  // before it is tried again. A central link lost on its own (timeout, the
+  // other side went away) may be reconnected at once; failed connect
+  // attempts back off in RunConnect.
+  bool MarkDownLocked(const std::shared_ptr<Link>& link,
+                      bool back_off = false) {
     if (link->dead) return false;
     link->dead = true;
     link->queue.clear();
     link->early.clear();
     if (link->central) {
-      if (!shutdown) {
+      if (back_off && !shutdown) {
         backoff[link->address] = Clock::now() + kRetryAfterFailure;
       }
     } else {
@@ -583,9 +597,15 @@ struct BleLink::Core : std::enable_shared_from_this<BleLink::Core> {
   }
 
   void PurgeLocked(Clock::time_point now) {
-    if (backoff.size() + banned_addresses.size() + banned_clients.size() <
+    if (backoff.size() + banned_addresses.size() + banned_clients.size() +
+            client_history.size() <
         64) {
       return;
+    }
+    for (auto it = client_history.begin(); it != client_history.end();) {
+      const bool expired =
+          it->second.empty() || it->second.back() + kClientWindow <= now;
+      it = expired ? client_history.erase(it) : std::next(it);
     }
     auto purge = [now](auto& map) {
       for (auto it = map.begin(); it != map.end();) {
@@ -728,6 +748,8 @@ struct BleLink::Core : std::enable_shared_from_this<BleLink::Core> {
   // Subscribed clients that are not links (abandoned or banned).
   std::set<std::wstring> ignored_clients;
   std::map<std::wstring, Clock::time_point> banned_clients;
+  // When each client's recent peripheral links were made (kClientWindow).
+  std::map<std::wstring, std::deque<Clock::time_point>> client_history;
   std::map<std::wstring, RxOrder> rx_order;
 
   int64_t next_link = 1;
@@ -1083,7 +1105,11 @@ void BleLink::Core::OnAdvertisement(
     for (const auto& entry : links) {
       if (entry.second->central && entry.second->address == address) return;
     }
-    if (links.size() + connecting.size() >= kMaxLinks) return;
+    size_t central_links = 0;
+    for (const auto& entry : links) {
+      if (entry.second->central) ++central_links;
+    }
+    if (central_links + connecting.size() >= kMaxCentralLinks) return;
     connecting.insert(address);
     generation_now = generation;
   }
@@ -1528,6 +1554,24 @@ void BleLink::Core::OnSubscribers(gatt::GattLocalCharacteristic const& sender) {
         ignored_clients.insert(key);
         continue;
       }
+      // Over the limit: this client is not taken until it subscribes again.
+      if (peripheral_links.size() >= kMaxPeripheralLinks) {
+        ignored_clients.insert(key);
+        Log(L"subscriber ignored (peripheral links full)");
+        continue;
+      }
+      auto& history = client_history[key];
+      while (!history.empty() && history.front() + kClientWindow <= now) {
+        history.pop_front();
+      }
+      if (history.size() >= kMaxLinksPerClient) {
+        banned_clients[key] = now + kBanTime;
+        ignored_clients.insert(key);
+        history.clear();
+        Log(L"subscriber banned (too many links)");
+        continue;
+      }
+      history.push_back(now);
       auto link = std::make_shared<Link>();
       link->central = false;
       link->key = key;
