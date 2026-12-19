@@ -24,8 +24,18 @@ thiserror = "2"
 
 bytes = { version = "1", optional = true }
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2"], optional = true }
+
+# The client's own TLS stack; a browser brings its own (see below).
+[target.'cfg(not(all(target_family = "wasm", target_os = "unknown")))'.dependencies]
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"], optional = true }
 webpki-roots = { version = "1", optional = true }
+
+# In a browser the client sends its requests with `fetch` (reqwest's wasm
+# backend), random bytes come from the Web Crypto API and the time from `Date`.
+[target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dependencies]
+getrandom = { version = "0.4", features = ["wasm_js"] }
+js-sys = "0.3"
+send_wrapper = { version = "0.6", features = ["futures"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

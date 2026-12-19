@@ -12,7 +12,7 @@ use std::{
     num::NonZeroUsize,
     sync::{Arc, Mutex},
     task::{Context, Poll},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use iroh::{
@@ -36,6 +36,7 @@ use crate::{
     config::Tuning,
     hlc,
     node::{lock, Inner},
+    sys::time::{self, Instant},
     types::DeviceId,
 };
 
@@ -1029,7 +1030,7 @@ pub(crate) fn spawn_tick(inner: &Arc<Inner>) {
         loop {
             tokio::select! {
                 _ = cancel.cancelled() => return,
-                _ = tokio::time::sleep(TICK) => {}
+                _ = time::sleep(TICK) => {}
             }
             let Some(inner) = weak.upgrade() else {
                 return;

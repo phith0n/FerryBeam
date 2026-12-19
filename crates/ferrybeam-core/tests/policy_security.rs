@@ -1,6 +1,9 @@
 //! Integration tests: relay policies, protocol level access control, and the
 //! offline delivery seam.
 
+// Tests use the system directly (see `clippy.toml`).
+#![allow(clippy::disallowed_methods, clippy::disallowed_types)]
+
 mod common;
 
 use std::{

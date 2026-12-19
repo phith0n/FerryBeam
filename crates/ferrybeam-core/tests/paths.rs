@@ -7,6 +7,9 @@
 //! what a guest Wi-Fi does when it lets packets from the office network in
 //! but not back out.
 
+// Tests use the system directly (see `clippy.toml`).
+#![allow(clippy::disallowed_methods, clippy::disallowed_types)]
+
 mod common;
 
 use std::{net::SocketAddr, sync::Arc};

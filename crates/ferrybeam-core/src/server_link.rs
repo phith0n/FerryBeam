@@ -40,10 +40,7 @@ use ferrybeam_api::{
     types::{self as api, PushPayload, PushRegistration, RegisterDeviceRequest},
     ErrorCode as ApiCode,
 };
-use tokio::{
-    sync::{watch, Notify},
-    time::Instant,
-};
+use tokio::sync::{watch, Notify};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
 use zeroize::Zeroizing;
@@ -56,6 +53,7 @@ use crate::{
     net,
     node::{lock, Inner},
     roster::Hello,
+    sys::time::{self, Instant},
     types::{ConnState, DeviceId, Event, ItemId, RelayPolicy, ServerStatus},
 };
 
@@ -403,7 +401,7 @@ pub(crate) async fn ensure_registered(inner: &Arc<Inner>, timeout: Duration) -> 
         return true;
     }
     let net_running = inner.net().is_some();
-    match tokio::time::timeout(timeout, register_now(inner, &client)).await {
+    match time::timeout(timeout, register_now(inner, &client)).await {
         Ok(Ok(())) => true,
         Ok(Err(failure)) => {
             note_register_failure(inner, &failure, net_running);
@@ -433,7 +431,7 @@ pub(crate) async fn register_before_shutdown(inner: &Arc<Inner>) {
         ensure_registered(&node, SHUTDOWN_REGISTER_TIMEOUT).await;
     });
     let limit = SHUTDOWN_REGISTER_TIMEOUT + Duration::from_millis(200);
-    let _ = tokio::time::timeout(limit, task).await;
+    let _ = time::timeout(limit, task).await;
 }
 
 /// Members or the push token changed: register again soon.
@@ -1167,14 +1165,14 @@ async fn run(
         tokio::select! {
             _ = cancel.cancelled() => return,
             _ = kick.notified() => {}
-            _ = tokio::time::sleep_until(next) => {}
+            _ = time::sleep_until(next) => {}
             changed = peers.changed() => {
                 if changed.is_err() {
                     return;
                 }
                 // A peer connected, disconnected or acknowledged operations:
                 // the queue may shrink or need sending. Coalesce bursts.
-                tokio::time::sleep(BATCH_DELAY).await;
+                time::sleep(BATCH_DELAY).await;
                 if let Some(inner) = weak.upgrade() {
                     let mut st = lock(&inner.server.state);
                     if st.outbox_nonempty && st.outbox_failures == 0 {

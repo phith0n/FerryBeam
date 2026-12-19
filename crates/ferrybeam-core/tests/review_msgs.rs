@@ -20,6 +20,9 @@
 //! The ones that need the real wire (envelopes, file requests, streams)
 //! run over the in-process relay like the other integration tests.
 
+// Tests use the system directly (see `clippy.toml`).
+#![allow(clippy::disallowed_methods, clippy::disallowed_types)]
+
 mod common;
 
 use std::{

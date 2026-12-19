@@ -187,6 +187,43 @@ Other native tests:
   dangerous-file-type rules, default-app lookup and the "from the Internet" mark. Prints `RESULT: PASS/FAIL`.
 - **iOS notification extension:** `check_opener.sh`, described under the core tests above.
 
+## Web tests
+
+In `web/` (the core's WebAssembly package must be built for the last command: `npm run build:core`):
+
+```sh
+npm run typecheck
+npm test                 # vitest: the store, formatting and wording, the worker protocol, the policy
+npm run build:e2e        # the bundle as built for users, but never talking to FerryBeam's services
+```
+
+`npm test` runs in Node with no browser: the store against the fake backend, how failures cross between page and
+worker, and that the Content-Security-Policy lists exactly the relay and server the core's constants name. The
+browser module's code that runs outside a browser (the key protector's format, the worker's JSON) is tested with
+`cargo test -p ferrybeam-web`. The file system layer of the core in a real browser is checked by hand: build the
+core with `npm run build:core:dev`, run `npm run dev:core` and call `await ferrybeam.selfTest()` in the page's
+console.
+
+### Manual browser proof with a CLI node
+
+Whether a browser device really pairs and transfers is seen only in a browser. Like every test, it stays away from
+FerryBeam's services: the e2e build uses iroh's public relays and no server.
+
+```sh
+cd web && npm run build:e2e && npm run preview:e2e       # http://localhost:4173
+export FERRYBEAM_NO_OFFICIAL_SERVICES=1                  # in a second terminal
+ferrybeam --data-dir ./cli init --name cli
+ferrybeam --data-dir ./cli run                           # keep it running
+ferrybeam --data-dir ./cli pair "<code from the page>"   # in a third terminal
+ferrybeam --data-dir ./cli text hello
+ferrybeam --data-dir ./cli send ./some-file
+```
+
+Then check in the page: the CLI device appears as connected, the text and the file arrive, a file over 10 MiB asks
+before downloading, the page's own text and files reach the CLI (`ferrybeam --data-dir ./cli timeline`, `devices`
+shows the page as `web` on the `relay`), and a second tab says the device is open elsewhere. Only the steps a change
+touched need repeating. Delete `./cli` and the site's data (the browser's site settings) afterwards.
+
 ## Test-hook builds
 
 The end-to-end scripts drive real app builds through debug launch options (`--data-dir`, `--join`,

@@ -105,6 +105,8 @@ void main() {
     test('platforms', () {
       expect(platformFromCore('android'), DevicePlatform.android);
       expect(platformFromCore('windows'), DevicePlatform.windows);
+      expect(platformFromCore('web'), DevicePlatform.web);
+      expect(platformToCore(DevicePlatform.web), 'web');
       expect(platformFromCore('unknown'), DevicePlatform.cli);
       expect(platformToCore(DevicePlatform.windows), 'windows');
     });

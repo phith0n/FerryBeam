@@ -425,6 +425,14 @@ class L10nEn extends L10n {
       'Can’t connect. Make sure FerryBeam is open on that device and it is online, or nearby with Bluetooth on.';
 
   @override
+  String get routeRelayDetailWeb =>
+      'Connected through a server. A browser always connects this way, so files move more slowly than between the apps.';
+
+  @override
+  String get routeOfflineDetailWeb =>
+      'Can’t connect. A browser can be reached only while the FerryBeam web page is open in it and it is online.';
+
+  @override
   String get useRelay => 'Send now (slower)';
 
   @override
@@ -452,6 +460,32 @@ class L10nEn extends L10n {
   @override
   String get fileSlowLong =>
       'The connection is slow, so this may take a long time. Connecting to the same Wi-Fi network is faster.';
+
+  @override
+  String fileSlowEtaWeb(String eta) {
+    return 'The other device is a web browser, so this is slower. About $eta remaining.';
+  }
+
+  @override
+  String get fileSlowLongWeb =>
+      'The other device is a web browser, so this is slower and may take a long time.';
+
+  @override
+  String fileSlowQuestionWeb(String eta) {
+    return 'This file is large and comes from a web browser, which is slower. It will take about $eta. It is sent only if you select “Send now (slower)”.';
+  }
+
+  @override
+  String get fileWaitingWeb =>
+      'The other device is a web browser, which is always slower. This file is sent only if you select “Send now (slower)”.';
+
+  @override
+  String get fileTooLargeWeb =>
+      'This file is too large to send to or from the web version. To send it, use the FerryBeam app on that device instead.';
+
+  @override
+  String get fileDirectOnlyWeb =>
+      'This file can’t be received. Your setting allows files only over a direct connection, and a web browser never connects that way.';
 
   @override
   String get etaUnderMinute => 'less than a minute';
@@ -1152,6 +1186,9 @@ class L10nEn extends L10n {
 
   @override
   String get platformCli => 'Command-line program';
+
+  @override
+  String get platformWeb => 'Web browser';
 
   @override
   String get detailStatus => 'Connection';

@@ -25,6 +25,8 @@ encrypted; the official services only pass on ciphertext.
 | Command line client `ferrybeam` | `crates/ferrybeam-cli` | A full FerryBeam device for technical users and scripts, built on the same `Node`. `ferrybeam run` keeps a node online and serves one-shot commands from other terminals over a local, token-protected channel. See [cli.md](../reference/cli.md). |
 | Flutter app | `app/` | The graphical app for Windows, Android, macOS and iOS. The Dart UI calls the core through a thin bridge. Platform code (Kotlin, Swift, C++) provides key storage, push notifications and the Bluetooth radio. See [app.md](../development/app.md). |
 | Bridge `ferrybeam_bridge` | `app/rust` | flutter_rust_bridge glue between Dart and the core, plus the platform key protectors. Built separately from the Rust workspace. |
+| Browser module `ferrybeam-web` | `crates/ferrybeam-web` | The core built as WebAssembly for a dedicated Web Worker: the worker's start-up (single-instance lock, storage), the key protector for a browser, and the node behind calls that take and return JSON. |
+| Web page | `web/` | The page for browsers (Vite, TypeScript, Preact). Its backend posts each call to the worker that runs the browser module. See [web/README.md](../../web/README.md). |
 | API crate `ferrybeam-api` | `crates/ferrybeam-api` | The contract between devices and the server: JSON types, error codes, limits, the `FB1` request signature, and an async client. It does not depend on iroh. |
 | Server `ferrybeam-server` | `crates/ferrybeam-server` | A lightweight intermediary (axum + SQLite): device registration, the text **mailbox** for offline devices, **push / wake** notifications, and the admission callback for the relay. See [server-api.md](../reference/server-api.md). |
 | Relay `iroh-relay` | `deploy/` | The official, unmodified iroh relay. Forwards encrypted QUIC packets between devices that cannot reach each other directly, at a limited rate. See [deployment.md](../operations/deployment.md). |
@@ -61,9 +63,10 @@ flowchart TB
 - **The UI only calls `Node`.** The app and the CLI start one node per data directory, call its methods and listen to
   its events. They never touch the network or the database. The methods and events are documented in
   [core-api.md](../reference/core-api.md).
-- **One core for every platform.** The same Rust library runs on Windows, Android, macOS, iOS and in the CLI. Platform
-  differences are limited to three seams the host supplies: a `KeyProtector` for the identity key, a push token, and
-  (in the app) a Bluetooth driver.
+- **One core for every platform.** The same Rust library runs on Windows, Android, macOS, iOS, in the CLI and, built
+  as WebAssembly, in a browser. Platform differences are limited to three seams the host supplies (a `KeyProtector`
+  for the identity key, a push token, and, in the app, a Bluetooth driver) and to the core's own platform layer,
+  described below.
 - **The official services are optional.** Devices on the same network find each other by mDNS and work without any
   server (the iPhone app has no mDNS and relies on addresses it already knows; see
   [platform-notes.md](../development/platform-notes.md)). The relay and server add reachability across networks and delivery to devices that are asleep. Under the
@@ -71,6 +74,82 @@ flowchart TB
 - **The official server is a lightweight intermediary.** The relay forwards ciphertext at a limited speed; the
   mailbox holds only small encrypted envelopes (text and membership updates), never files. File bytes always travel
   between the devices themselves.
+
+### The platform layer
+
+The core's logic is one code base. Whatever it needs from the system it runs on, it asks of one module, the
+**platform layer** (`crates/ferrybeam-core/src/sys/`); no other module of the core calls the system's clocks, the
+async runtime or the file system directly, and a lint configuration (`clippy.toml` in the crate) refuses such calls
+outside it. The layer has two implementations, chosen by the build target:
+
+- `sys/native`, for desktop and phone systems: a thin wrapper around Tokio and the standard library.
+- `sys/web`, for a browser (`wasm32-unknown-unknown`): the core runs in a dedicated Web Worker, on that worker's one
+  thread, on the browser's timers, promises and origin private file system (OPFS).
+
+| Part | What the core asks of it | In a browser |
+|---|---|---|
+| `sys::time` | The monotonic clock and the wall clock, `sleep` and `timeout`. | `performance.now`, `Date.now`, `setTimeout`. |
+| `sys::task` | A `Spawner` that starts the node's background tasks (the node keeps one, so its synchronous methods can start tasks from any thread), and **blocking sections**: work that must not hold up the other tasks. | Tasks are promises on the worker's event loop. There is no thread to block: see below. |
+| `sys::fs` | Files and directories. | A table in memory over the real OPFS tree: see below. |
+| `sys::db` | Opening the SQLite database. | SQLite keeps it in a store of its own in OPFS (a pool of files that are already open, which lets SQLite stay synchronous), next to the files of `sys::fs`. |
+| `sys::disk`, `sys::quarantine`, `sys::logfile` | The free space of a volume, the operating system's mark on received files, the log file of the host. | The space the browser grants the origin (`navigator.storage.estimate()`); no marks; no log file. |
+
+The interface is kept to what both can provide:
+
+- **Tasks.** Everything is started through the `Spawner`; only starting a node asks for a runtime. The futures of the
+  core are `Send` on every target: in the browser the JavaScript values inside them are wrapped, and never leave the
+  worker's thread.
+- **Blocking sections** come in two forms. A short one (checking signatures, a database transaction) is a closure.
+  A long one that reads or writes files (hashing the files of a send, moving files in, export) is a future that
+  blocks only between two kinds of points it awaits: opening a file, and a "breathe" point after each piece of work.
+  `sys/native` runs both forms on Tokio's blocking threads, where those points complete at once. `sys/web` runs them
+  as ordinary tasks; a breathe point gives the event loop its turn when the tasks have kept the thread for about 12 ms.
+- **Files.** Calls about names, metadata and directories, and reading or writing a whole small file (the identity
+  key), are synchronous. Opening a file to read or write its bytes is always awaited: by async tasks (transfers),
+  which also await every read and write, and inside blocking sections, where reads and writes are then plain blocking
+  calls. `settle` waits until every change made so far has reached the file system; the core awaits it before its
+  database records that a file is in place (a new identity key, a finished download).
+
+#### Files in a browser
+
+OPFS answers nothing at once (every call on a directory is a promise), and only a file's *synchronous access handle*,
+which exists in dedicated workers only, reads and writes without waiting. `sys/web` therefore keeps the names itself:
+
+- When the worker starts, before a node does, the host mounts one OPFS directory: its whole tree is read once into a
+  **table** (every folder and file with its size and modification time). From then on names, metadata and folders
+  are answered from the table.
+- A change (create, rename, remove, writing a small file) updates the table at once and is put on a **queue** that a
+  background task applies to the real tree, in order. The real tree has the same names and folders as the table, so
+  the host can give the user a file as the browser's own `File` object.
+- **Opening** a file waits until the queue has applied what was queued before, then takes the file's access handle.
+  A file has one access handle; everybody who has the file open shares it, each with a position of their own.
+  Reads and writes complete at once, and give the event loop its turn like breathe points do, so a loop over them
+  cannot freeze the worker.
+- A queued rename or removal of a file that is still open waits (at most five seconds) until it is closed: the
+  browser refuses to rename or remove a file with an access handle.
+- If the worker ends with changes still queued, they did not happen: the next start reads the tree as it is. Because
+  of `settle`, the database never names a file that is not there under that name; what it does not know of (a file
+  whose removal was lost, a finished download not yet recorded) is treated as on any platform: orphans are removed
+  after their grace period, the download finds its partial file missing and starts again.
+- Nobody else can write these files, and the browser's modification times have millisecond precision and are not
+  guaranteed to survive a rename. So "is this still the file the database recorded?" compares the size only in a
+  browser (`sys::fs::change_stamp` is constant there; on other systems it is the modification time in nanoseconds).
+  Modification times are used only for "has not changed for a while" (stale partial downloads, orphans).
+
+The browser gives the endpoint no sockets: a node there reaches other devices through its relay only, without mDNS,
+port mapping or Bluetooth, and its host holds a Web Lock so that the same device never runs in two tabs.
+
+#### The device's key in a browser
+
+A browser has no keychain a page can use. The identity key is sealed like on Android and macOS (ChaCha20-Poly1305
+under a 32 byte key-encryption key, format `FBS1`), and the key-encryption key is kept in IndexedDB encrypted by an
+AES-GCM `CryptoKey` that the browser generated as non-extractable: script can use that key but never read it. Without
+the key-encryption key the node does not start; an identity that does not open is never replaced by a new one. What
+this does and does not protect against is in [security.md](security.md#device-keys-and-their-storage).
+
+Giving a device up ("sign out of this device") removes everything of it. The worker that runs the device has its
+files open, so it only writes a mark; the page ends it, and the next worker removes the key, the files and the
+database before it opens anything. A removal that is interrupted is finished by the next start.
 
 ## Main data flows
 
@@ -158,7 +237,10 @@ rules and storage warnings. See [file-transfer.md](file-transfer.md).
 ## Repository layout
 
 ```
-crates/ferrybeam-core     core library (Node facade, roster, messages, transfers, networking, storage)
+crates/ferrybeam-core     core library (Node facade, roster, messages, transfers, networking, storage);
+                          src/sys is its platform layer
+crates/ferrybeam-web      the core as a WebAssembly module for a browser worker; build.sh
+web/                      the web page (Vite + TypeScript + Preact) and the page's side of its backend
 crates/ferrybeam-cli      command line client `ferrybeam`; smoke/ holds the end-to-end smoke script
 crates/ferrybeam-api      server API types, request signing, async client (no iroh dependency)
 crates/ferrybeam-server   server: registration, mailbox, push, relay admission (axum + SQLite)

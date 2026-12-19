@@ -7,15 +7,17 @@
 //! being readable by the current user only.
 
 use std::{
-    fmt, fs,
-    io::Write,
+    fmt,
     path::{Path, PathBuf},
 };
 
 use iroh::SecretKey;
 use zeroize::Zeroizing;
 
-use crate::error::{Error, Result};
+use crate::{
+    error::{Error, Result},
+    sys::fs,
+};
 
 const MAGIC: &[u8; 4] = b"FBK1";
 const KEY_FILE: &str = "identity.key";
@@ -60,7 +62,7 @@ pub fn key_file_path(data_dir: &Path) -> PathBuf {
 
 /// True when the data directory already holds a device identity.
 pub fn identity_exists(data_dir: &Path) -> bool {
-    key_file_path(data_dir).is_file()
+    fs::is_file(key_file_path(data_dir))
 }
 
 /// Deletes the device identity of a data directory (the next start makes a
@@ -78,7 +80,7 @@ pub fn remove_identity(data_dir: &Path) -> Result<()> {
 /// Returns the key and whether it was newly created.
 pub fn load_or_create(data_dir: &Path, protector: &dyn KeyProtector) -> Result<(SecretKey, bool)> {
     let path = key_file_path(data_dir);
-    if path.is_file() {
+    if fs::is_file(&path) {
         return Ok((load(&path, protector)?, false));
     }
     let secret = SecretKey::generate();
@@ -123,8 +125,8 @@ fn store(path: &Path, secret: &SecretKey, protector: &dyn KeyProtector) -> Resul
     let plaintext = wrapped.windows(plain.len()).any(|w| w == plain.as_slice());
     let tmp = path.with_extension("key.tmp");
     let _ = fs::remove_file(&tmp);
-    drop(create_private(&tmp)?);
-    if let Err(e) = restrict_permissions(&tmp) {
+    fs::create_private(&tmp)?;
+    if let Err(e) = fs::restrict_permissions(&tmp) {
         if plaintext {
             let _ = fs::remove_file(&tmp);
             return Err(Error::KeyProtector(format!(
@@ -133,14 +135,8 @@ fn store(path: &Path, secret: &SecretKey, protector: &dyn KeyProtector) -> Resul
         }
         tracing::warn!("could not restrict key file permissions: {e}");
     }
-    let written = (|| -> std::io::Result<()> {
-        // The file exists already, so its (restricted) permissions are kept.
-        let mut f = fs::OpenOptions::new().write(true).open(&tmp)?;
-        f.write_all(MAGIC)?;
-        f.write_all(&wrapped)?;
-        f.sync_all()
-    })();
-    if let Err(e) = written {
+    // The file exists already, so its (restricted) permissions are kept.
+    if let Err(e) = fs::write_synced(&tmp, &[MAGIC, &wrapped]) {
         let _ = fs::remove_file(&tmp);
         return Err(e.into());
     }
@@ -148,80 +144,10 @@ fn store(path: &Path, secret: &SecretKey, protector: &dyn KeyProtector) -> Resul
     Ok(())
 }
 
-/// Creates a new, empty file that only the owner can access (`0600` on
-/// Unix; on Windows the ACL is restricted separately).
-fn create_private(path: &Path) -> Result<fs::File> {
-    let mut opts = fs::OpenOptions::new();
-    opts.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-    Ok(opts.open(path)?)
-}
-
-/// Creates `dir` (and missing parents) readable by the owner only (`0700`)
-/// on Unix. Existing directories are left as they are. On Windows the
-/// directory inherits the ACL of its parent; the default locations (under
-/// the user profile) are accessible to the user only.
-pub(crate) fn create_private_dir(dir: &Path) -> std::io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir)
-    }
-    #[cfg(not(unix))]
-    {
-        fs::create_dir_all(dir)
-    }
-}
-
-#[cfg(unix)]
-fn restrict_permissions(path: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o600))
-}
-
-#[cfg(windows)]
-fn restrict_permissions(path: &Path) -> std::io::Result<()> {
-    // Drop inherited entries and grant full control to the current user only.
-    let user =
-        std::env::var("USERNAME").map_err(|_| std::io::Error::other("USERNAME is not set"))?;
-    let principal = match std::env::var("USERDOMAIN") {
-        Ok(domain) if !domain.is_empty() => format!("{domain}\\{user}"),
-        _ => user,
-    };
-    let status = std::process::Command::new("icacls")
-        .arg(path)
-        .arg("/inheritance:r")
-        .arg("/grant:r")
-        .arg(format!("{principal}:F"))
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(std::io::Error::other(format!("icacls {status}")))
-    }
-}
-
-#[cfg(not(any(unix, windows)))]
-fn restrict_permissions(_path: &Path) -> std::io::Result<()> {
-    Err(std::io::Error::other(
-        "file permissions are not supported on this platform",
-    ))
-}
-
 /// Exclusive lock on a data directory. Held for the lifetime of a node so two
 /// processes never run the same identity and database at once.
 pub struct DataDirLock {
-    _file: fs::File,
+    _lock: fs::LockFile,
 }
 
 impl fmt::Debug for DataDirLock {
@@ -233,16 +159,11 @@ impl fmt::Debug for DataDirLock {
 impl DataDirLock {
     /// Takes the lock or fails with [`Error::DataDirLocked`].
     pub fn acquire(data_dir: &Path) -> Result<Self> {
-        let path = data_dir.join("lock");
-        let file = fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(&path)?;
-        match file.try_lock() {
-            Ok(()) => Ok(Self { _file: file }),
-            Err(fs::TryLockError::WouldBlock) => Err(Error::DataDirLocked),
-            Err(fs::TryLockError::Error(e)) => Err(Error::Io(format!("cannot lock data dir: {e}"))),
+        match fs::LockFile::try_acquire(&data_dir.join("lock")) {
+            Ok(lock) => Ok(Self { _lock: lock }),
+            Err(fs::LockError::Held) => Err(Error::DataDirLocked),
+            Err(fs::LockError::Open(e)) => Err(e.into()),
+            Err(fs::LockError::Lock(e)) => Err(Error::Io(format!("cannot lock data dir: {e}"))),
         }
     }
 }
@@ -345,7 +266,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let data = dir.path().join("a").join("b");
-        create_private_dir(&data).unwrap();
+        fs::create_private_dir(&data).unwrap();
         let mode = fs::metadata(&data).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o700);
     }

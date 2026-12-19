@@ -2,6 +2,9 @@
 //! (`docs/architecture/file-transfer.md`): relocation of the data directory, export,
 //! cleanup rules, files handed over for sending, orphans, warnings.
 
+// Tests use the system directly (see `clippy.toml`).
+#![allow(clippy::disallowed_methods, clippy::disallowed_types)]
+
 mod common;
 
 use std::{

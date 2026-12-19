@@ -1,0 +1,51 @@
+import { describe, expect, it } from 'vitest';
+import { pickLanguage } from './i18n';
+import { fileKind, formatBytes, formatProgressBytes, imageType, safeDownloadName, showsAsPicture, withoutBidiControls } from './format';
+import { visibleTicketPart } from './ui/pairing-code';
+import type { FileItem } from './backend/backend';
+
+describe('format', () => {
+  it('formats sizes like the app', () => {
+    expect(formatBytes(512)).toBe('512 B');
+    expect(formatBytes(1536)).toBe('1.5 KB');
+    expect(formatBytes(150 * 1024 * 1024)).toBe('150 MB');
+    expect(formatProgressBytes(312 * 1024 * 1024, 842 * 1024 * 1024)).toBe('312 / 842 MB');
+  });
+
+  it('shows only common picture types, decided by name', () => {
+    expect(imageType('a.JPG')).toBe('image/jpeg');
+    expect(imageType('a.png')).toBe('image/png');
+    expect(imageType('a.svg')).toBeNull();
+    expect(imageType('a.html')).toBeNull();
+    expect(imageType('photo.png.html')).toBeNull();
+    expect(fileKind('x.svg', 'image/svg+xml')).toBe('file');
+    const base = { kind: 'file', name: 'a.png', size: 10, state: 'done' } as FileItem;
+    expect(showsAsPicture(base)).toBe(true);
+    expect(showsAsPicture({ ...base, state: 'downloading' })).toBe(false);
+    expect(showsAsPicture({ ...base, size: 60 * 1024 * 1024 })).toBe(false);
+  });
+
+  it('makes download names safe', () => {
+    expect(safeDownloadName('../../etc/passwd')).toBe('_.._etc_passwd');
+    expect(safeDownloadName('report‮fdp.exe')).toBe('reportfdp.exe');
+    expect(safeDownloadName('  .hidden')).toBe('hidden');
+    expect(safeDownloadName('\u0000')).toBe('file');
+    expect(withoutBidiControls('a⁦b‏c')).toBe('abc');
+  });
+
+  it('never shows the secret end of a pairing code', () => {
+    const ticket = `ferrybeam:pair:${'x'.repeat(200)}`;
+    const shown = visibleTicketPart(ticket);
+    expect(shown).toBe(`ferrybeam:pair:${'x'.repeat(16)}`);
+    expect(visibleTicketPart(`ferrybeam:pair:${'x'.repeat(40)}`)).toBe('ferrybeam:pair:');
+    expect(visibleTicketPart('nonsense')).toBe('');
+  });
+
+  it('picks Chinese or English from the browser languages', () => {
+    expect(pickLanguage(['zh-CN', 'en'])).toBe('zh');
+    expect(pickLanguage(['zh-TW'])).toBe('zh');
+    expect(pickLanguage(['en-GB', 'zh-CN'])).toBe('en');
+    expect(pickLanguage(['de-DE', 'zh'])).toBe('zh');
+    expect(pickLanguage(['fr'])).toBe('en');
+  });
+});

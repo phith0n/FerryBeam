@@ -157,6 +157,24 @@ transfer moves on or holds back as the path changes. The full rules and states a
 The relay sees only encrypted QUIC packets; the size cap is enforced by the clients because the relay cannot see
 files. Deployment settings are in [deployment.md](../operations/deployment.md).
 
+## A device in a browser
+
+A web device (platform `web`, the web version of FerryBeam) runs the same core in a browser worker, but a browser
+gives a page no sockets: its endpoint has no IP path, no mDNS, no port mapping and no Bluetooth. It reaches other
+devices, and they reach it, **through its relay only** (a WebSocket to `wss://<relay>/relay`; `https://<relay>/ping`
+measures it).
+
+- Every connection with a web device is on the relay, on both ends; it never becomes direct. Its state is `Relay`
+  or `Offline`, and every file to or from it is on a slow link: files above the receiver's `slow_files` limit wait
+  for agreement, and on a shared relay files above 100 MiB never travel at all. The web page refuses to send such
+  files and says so about received ones; the app does not suggest a faster connection for a file whose other end is
+  a browser.
+- Pairing codes it makes carry its relay URL and no direct addresses.
+- It is online only while its page is open; a closed page is an offline device and texts for it wait in the mailbox
+  ([messaging.md](messaging.md)). It registers no push token, so the server cannot wake it.
+- Which relay and server it uses is fixed when the page is built: the production build uses the official ones,
+  test builds name their own ([web.md](../development/web.md#builds-and-the-servers-they-talk-to)).
+
 ## Bluetooth
 
 When two devices have no network in common but are near each other, the app carries the same QUIC connections over

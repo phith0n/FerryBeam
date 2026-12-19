@@ -105,7 +105,7 @@ message. While this device has no other member, sending fails with `no_recipient
 |---|---|
 | `init [--name N] [--policy default\|offline]` | Creates the device identity. The name defaults to `COMPUTERNAME` / `HOSTNAME` (or the ID prefix); `--policy` sets the initial relay policy. On an initialized directory it only shows the info and ignores the flags. |
 | `info` | This device (ID, name, relay, direct addresses), member count, server client status, settings, data directory, whether `run` is active. |
-| `devices` | The members with their connection state (`direct`, `relay`, `offline`), and whether they are in sync; the JSON also gives each path's round-trip time (`rtt_ms`). |
+| `devices` | The members with their platform (`windows`, `android`, `linux`, `macos`, `ios`, `cli`, `web`), connection state (`direct`, `relay`, `offline`), and whether they are in sync; the JSON also gives each path's round-trip time (`rtt_ms`). |
 | `rename <NAME>` | Renames this device (at most 128 bytes). |
 | `remove <DEVICE>` | Removes a device from the circle. Pairing again brings it back. |
 | `leave` | Leaves the circle at once: tells the connected members (waiting about 2 s) and the others through their mailboxes; this device then stands alone and keeps its messages. Pairing again rejoins. |

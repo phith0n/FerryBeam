@@ -139,6 +139,8 @@ pub enum Platform {
     Ios,
     /// `cli`
     Cli,
+    /// `web` (the browser client)
+    Web,
     /// Any other value. The server accepts 1–32 characters of `a-z 0-9 _ -`.
     Other(String),
 }
@@ -153,6 +155,7 @@ impl Platform {
             Platform::Macos => "macos",
             Platform::Ios => "ios",
             Platform::Cli => "cli",
+            Platform::Web => "web",
             Platform::Other(s) => s,
         }
     }
@@ -166,6 +169,7 @@ impl Platform {
             "macos" => Platform::Macos,
             "ios" => Platform::Ios,
             "cli" => Platform::Cli,
+            "web" => Platform::Web,
             other => Platform::Other(other.to_string()),
         }
     }
@@ -609,6 +613,26 @@ mod tests {
         assert!(other.platform.is_well_formed());
         assert!(!Platform::Other("Bad Value".into()).is_well_formed());
         assert!(!Platform::Other(String::new()).is_well_formed());
+    }
+
+    #[test]
+    fn named_platforms_round_trip() {
+        for p in [
+            Platform::Windows,
+            Platform::Android,
+            Platform::Linux,
+            Platform::Macos,
+            Platform::Ios,
+            Platform::Cli,
+            Platform::Web,
+        ] {
+            assert_eq!(Platform::parse(p.as_str()), p);
+            assert!(p.is_well_formed());
+            let json = serde_json::to_string(&p).unwrap();
+            assert_eq!(serde_json::from_str::<Platform>(&json).unwrap(), p);
+        }
+        assert_eq!(Platform::Web.as_str(), "web");
+        assert_eq!(Platform::parse("web"), Platform::Web);
     }
 
     #[test]

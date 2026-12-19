@@ -29,6 +29,7 @@ use tracing::{debug, info, warn};
 
 pub mod clock;
 pub mod config;
+pub mod cors;
 pub mod db;
 pub mod error;
 pub mod middleware;
@@ -142,7 +143,11 @@ pub fn build_routers(state: AppState) -> (Router, Option<Router>) {
             .method_not_allowed_fallback(routes::method_not_allowed)
             // Added last = outermost: `common` wraps the timeout, so even a
             // timed-out request gets logged and carries the server time header.
+            // CORS sits outside authentication and the timeout: preflights are
+            // answered before any rate limit or signature check, and every
+            // response to an allowed page (errors included) is readable by it.
             .layer(from_fn(middleware::request_timeout))
+            .layer(from_fn_with_state(state.clone(), cors::cors))
             .layer(from_fn_with_state(state.clone(), middleware::common))
             .with_state(state.clone())
     };

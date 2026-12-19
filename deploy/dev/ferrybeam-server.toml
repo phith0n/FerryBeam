@@ -10,6 +10,8 @@ internal_listen = "127.0.0.1:8081"
 # Relative to the working directory (the repository root with `cargo run`);
 # deploy/secrets/ is git-ignored and is created on demand.
 database = "deploy/secrets/ferrybeam-dev.sqlite"
+# The web client's development server (Vite) may call the API from a browser.
+cors_allowed_origins = ["http://localhost:5173", "http://127.0.0.1:5173"]
 
 [relay]
 auth_token = "dev-relay-token"

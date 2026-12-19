@@ -8,7 +8,10 @@ use std::time::Duration;
 use iroh::endpoint::{ReadExactError, RecvStream, SendStream};
 use prost::Message;
 
-use crate::error::{Error, Result};
+use crate::{
+    error::{Error, Result},
+    sys::time,
+};
 
 /// ALPN of the pairing protocol.
 pub const ALPN_PAIR: &[u8] = b"ferrybeam/pair/6";
@@ -65,7 +68,7 @@ pub async fn write_frame_timeout<M: Message>(
     msg: &M,
     timeout: Duration,
 ) -> Result<()> {
-    match tokio::time::timeout(timeout, write_frame(send, msg)).await {
+    match time::timeout(timeout, write_frame(send, msg)).await {
         Ok(done) => done,
         Err(_) => Err(Error::Network("timed out sending to the peer".into())),
     }
@@ -115,7 +118,7 @@ pub async fn read_frame_timeout<M: Message + Default>(
     max_len: usize,
     timeout: Duration,
 ) -> Result<M> {
-    match tokio::time::timeout(timeout, read_frame(recv, max_len)).await {
+    match time::timeout(timeout, read_frame(recv, max_len)).await {
         Ok(Ok(Some(m))) => Ok(m),
         Ok(Ok(None)) => Err(Error::Protocol("stream ended before a reply".into())),
         Ok(Err(e)) => Err(e),

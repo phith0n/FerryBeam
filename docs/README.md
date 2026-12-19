@@ -10,7 +10,7 @@ build and test it, and how to run the server. For what FerryBeam is and a quick 
   [CHANGELOG.md](../CHANGELOG.md) lists what each release brings.
 - **App developers:** [Getting started](development/getting-started.md) to set up a machine, then the
   [architecture overview](architecture/overview.md), [the app](development/app.md) and the
-  [core API](reference/core-api.md) the app is built on.
+  [core API](reference/core-api.md) the app is built on. The web version: [web.md](development/web.md).
 - **Protocol implementers:** the [architecture overview](architecture/overview.md), then [protocol](architecture/protocol.md),
   [security](architecture/security.md), [membership](architecture/membership.md) and the [server API](reference/server-api.md).
 - **Operators running their own relay and server:** [deployment](operations/deployment.md) and the
@@ -23,7 +23,7 @@ How FerryBeam works and why.
 | Document | Contents |
 |---|---|
 | [overview.md](architecture/overview.md) | Components, how they fit together, product principles; start here |
-| [connectivity.md](architecture/connectivity.md) | Choosing a path: local network, hole-punched direct, relay, Bluetooth; online status |
+| [connectivity.md](architecture/connectivity.md) | Choosing a path: local network, hole-punched direct, relay, Bluetooth; online status; a device in a browser |
 | [security.md](architecture/security.md) | Device identity, encryption, threat model and its limits |
 | [protocol.md](architecture/protocol.md) | Wire protocols between devices: connection setup, pairing, session handshake, mailbox envelopes |
 | [membership.md](architecture/membership.md) | The device roster: records, merge rule, pairing, removing and leaving a device |
@@ -49,8 +49,9 @@ Building, testing and shipping.
 |---|---|
 | [getting-started.md](development/getting-started.md) | Toolchains, building the crates and apps, running locally |
 | [app.md](development/app.md) | Flutter app structure, platform integration, launch options, test hooks |
-| [platform-notes.md](development/platform-notes.md) | Per-platform build pitfalls and constraints (Windows, Android, macOS, iOS) |
-| [testing.md](development/testing.md) | Unit and integration tests, smoke tests, end-to-end scripts, manual checklists |
+| [web.md](development/web.md) | The web version: page and worker, builds and the servers each talks to, hosting |
+| [platform-notes.md](development/platform-notes.md) | Per-platform build pitfalls and constraints (Windows, Android, macOS, iOS, browser) |
+| [testing.md](development/testing.md) | Unit and integration tests, smoke tests, web checks, end-to-end scripts, manual checklists |
 | [releasing.md](development/releasing.md) | Versioning, signing, and publishing to each store |
 | [app-store-listing.md](development/app-store-listing.md) | App Store Connect text, answers and screenshots, including the hero image |
 
@@ -60,7 +61,7 @@ Running the official service or your own.
 
 | Document | Contents |
 |---|---|
-| [deployment.md](operations/deployment.md) | Architecture of the relay and server deployment, configuration, upgrades, monitoring |
+| [deployment.md](operations/deployment.md) | Architecture of the relay, server and web deployment, configuration, upgrades, monitoring |
 | [deploy/README.md](../deploy/README.md) | Quick start next to the Compose files; points to deployment.md |
 
 ## Project files

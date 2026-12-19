@@ -6,6 +6,9 @@
 //! `Start` with the adapter's state (`Adapter { on: true }` while Bluetooth
 //! is usable). The nodes have no IP transports and no relay.
 
+// Tests use the system directly (see `clippy.toml`).
+#![allow(clippy::disallowed_methods, clippy::disallowed_types)]
+
 mod common;
 
 use std::{

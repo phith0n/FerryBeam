@@ -13,6 +13,8 @@ builds in [releasing.md](releasing.md).
 | `crates/ferrybeam-cli` | The command-line client `ferrybeam` ([cli.md](../reference/cli.md)); `smoke/smoke.py` is its end-to-end smoke test. |
 | `crates/ferrybeam-api` | HTTP API types, request signing and an async client for the server (no iroh dependency). |
 | `crates/ferrybeam-server` | The server: device registration, encrypted text mailbox, push / wake, admission callback for the relay ([server-api.md](../reference/server-api.md)). |
+| `crates/ferrybeam-web` | The core built as WebAssembly for a browser worker, with the interface the web page's backend calls and the browser key protector; `build.sh` builds it. |
+| `web/` | The web page (Vite, TypeScript, Preact) and the page's side of its backend ([web/README.md](../../web/README.md)). |
 | `app/` | The Flutter app for Windows, Android, macOS and iOS ([app.md](app.md)). |
 | `app/rust` | The `flutter_rust_bridge` glue crate `ferrybeam_bridge`. **Not part of the root Cargo workspace.** |
 | `deploy/` | Dockerfile and Compose files for the relay and server ([deployment.md](../operations/deployment.md)). |
@@ -88,7 +90,7 @@ cd ferrybeam
 
 ### Rust crates
 
-The root `Cargo.toml` is a workspace of the four crates under `crates/` (`app/` is excluded). From the
+The root `Cargo.toml` is a workspace of the crates under `crates/` (`app/` is excluded). From the
 repository root:
 
 ```sh
@@ -96,6 +98,29 @@ cargo build -p ferrybeam-core -p ferrybeam-cli -p ferrybeam-api -p ferrybeam-ser
 cargo build --release -p ferrybeam-cli        # target/release/ferrybeam(.exe)
 cargo build --release -p ferrybeam-server     # target/release/ferrybeam-server
 ```
+
+### The browser module
+
+`crates/ferrybeam-web` is the core for a browser (`wasm32-unknown-unknown`), with the interface the web page's
+backend calls. One command builds the WebAssembly module and its JavaScript glue into `web/core-pkg/` (not checked
+in), where the page's build picks them up, and prints the size:
+
+```sh
+crates/ferrybeam-web/build.sh                 # as shipped (also: npm run build:core in web/)
+crates/ferrybeam-web/build.sh --dev-tools     # with the core's log in the worker's console and the
+                                              # file system self-test; never for a shipped build
+```
+
+It needs the Rust target (`rustup target add wasm32-unknown-unknown`), the `wasm-bindgen` CLI in the version of the
+`wasm-bindgen` crate in `Cargo.lock`, and a clang that can target WebAssembly for the C code (SQLite, ring). Apple's
+clang cannot; the script finds Homebrew's LLVM (`brew install llvm`) by itself, elsewhere set
+`CC_wasm32_unknown_unknown` and `AR_wasm32_unknown_unknown`. The build uses the `web-release` profile of the root
+`Cargo.toml` (optimised for size).
+
+The page itself, its builds and how to run it against a local device are described in
+[web/README.md](../../web/README.md). `npm run dev:core` there runs the real backend in the development server;
+with a `--dev-tools` package, `await ferrybeam.selfTest()` in the page's console checks the browser's file system
+layer of the core ([overview.md](../architecture/overview.md#files-in-a-browser)).
 
 ### The app
 

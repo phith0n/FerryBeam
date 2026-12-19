@@ -14,14 +14,13 @@
 //! a transfer takes effect immediately without interrupting the stream.
 
 use std::{
-    fs,
     io::SeekFrom,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering},
         Arc, Mutex, Weak,
     },
-    time::{Duration, Instant, UNIX_EPOCH},
+    time::Duration,
 };
 
 use iroh::endpoint::{Connection, RecvStream, SendStream};
@@ -43,6 +42,10 @@ use crate::{
     proto::{self, XferPolicy, XferStatus},
     sanitize,
     store::{FileMeta, FileRow, LocalSource, RelayChoice},
+    sys::{
+        fs, quarantine, task,
+        time::{self, Instant},
+    },
     types::{ConnState, DeviceId, Event, FileState, ItemId, RelayPolicy, Upload, UploadState},
     wire::{
         read_frame_timeout, write_frame, ALPN_XFER, CLOSE_NOT_MEMBER, CLOSE_OK, MAX_XFER_FRAME,
@@ -77,14 +80,10 @@ const RESET_SOURCE_CHANGED: u32 = 1;
 
 // ---------------------------------------------------------------- sending
 
+/// What the core records of a file to tell later whether it changed: its
+/// modification time where the system keeps one worth comparing.
 pub(crate) fn mtime_ns(meta: &fs::Metadata) -> i64 {
-    match meta.modified() {
-        Ok(t) => match t.duration_since(UNIX_EPOCH) {
-            Ok(d) => i64::try_from(d.as_nanos()).unwrap_or(i64::MAX),
-            Err(e) => -i64::try_from(e.duration().as_nanos()).unwrap_or(i64::MAX),
-        },
-        Err(_) => 0,
-    }
+    fs::change_stamp(meta)
 }
 
 fn file_entry(
@@ -141,9 +140,14 @@ pub(crate) struct Preparing {
 
 /// BLAKE3 of a file, read in one pass. `seen` is called with the number of
 /// bytes read so far.
-fn hash_file(path: &Path, seen: &mut dyn FnMut(u64)) -> std::io::Result<([u8; 32], u64)> {
+///
+/// Part of a blocking section (see `sys::task`): reading blocks.
+async fn hash_file(
+    path: &Path,
+    seen: &mut (dyn FnMut(u64) + Send),
+) -> std::io::Result<([u8; 32], u64)> {
     use std::io::Read;
-    let mut file = fs::File::open(path)?;
+    let mut file = fs::open_blocking(path).await?;
     let mut hasher = blake3::Hasher::new();
     let mut buf = vec![0u8; 1024 * 1024];
     let mut total = 0u64;
@@ -155,6 +159,7 @@ fn hash_file(path: &Path, seen: &mut dyn FnMut(u64)) -> std::io::Result<([u8; 32
         hasher.update(&buf[..n]);
         total += n as u64;
         seen(total);
+        task::breathe().await;
     }
     Ok((*hasher.finalize().as_bytes(), total))
 }
@@ -163,9 +168,11 @@ fn hash_file(path: &Path, seen: &mut dyn FnMut(u64)) -> std::io::Result<([u8; 32
 /// every file once to compute its content hash (part of the signed message).
 /// Folders are walked recursively (symbolic links are skipped); their files
 /// carry `rel_path = <folder name>/<sub dirs>/<file name>`.
-pub(crate) fn collect_files(
+///
+/// A blocking section (see `sys::task`): reading the files blocks.
+pub(crate) async fn collect_files(
     paths: &[PathBuf],
-    progress: &mut dyn FnMut(Preparing),
+    progress: &mut (dyn FnMut(Preparing) + Send),
 ) -> Result<Vec<(MsgBody, Option<LocalSource>)>> {
     let mut entries = scan_files(paths)?;
     let files_total = entries.len() as u64;
@@ -198,6 +205,7 @@ pub(crate) fn collect_files(
                 bytes_total,
             })
         })
+        .await
         .map_err(|e| Error::Io(format!("cannot read {}: {e}", source.path.display())))?;
         // The entry must describe exactly the bytes that were hashed.
         let meta = fs::metadata(&source.path).map_err(|_| changed())?;
@@ -221,7 +229,7 @@ fn scan_files(paths: &[PathBuf]) -> Result<Vec<(MsgBody, Option<LocalSource>)>> 
     let mut out = Vec::new();
     let mut metas = Vec::with_capacity(paths.len());
     for path in paths {
-        let abs = std::path::absolute(path)
+        let abs = fs::absolute(path)
             .map_err(|e| Error::InvalidArgument(format!("{}: {e}", path.display())))?;
         let meta = fs::metadata(&abs)
             .map_err(|e| Error::InvalidArgument(format!("cannot read {}: {e}", abs.display())))?;
@@ -454,10 +462,10 @@ async fn settled_hold(
     hold: &(dyn Fn(&PolicyWatch) -> Option<XferStatus> + Sync),
 ) -> Option<XferStatus> {
     hold(watch)?;
-    let deadline = tokio::time::Instant::now() + SENDER_SETTLE;
+    let deadline = time::Instant::now() + SENDER_SETTLE;
     loop {
         tokio::select! {
-            _ = tokio::time::sleep_until(deadline) => return hold(watch),
+            _ = time::sleep_until(deadline) => return hold(watch),
             _ = watch.changed() => {
                 hold(watch)?;
             }
@@ -568,7 +576,7 @@ async fn xfer_conn(inner: &Arc<Inner>, net: &Arc<Net>, peer: &DeviceId) -> Resul
         }
     }
     let addr = net.peer_addr(inner, peer)?;
-    let conn = tokio::time::timeout(
+    let conn = time::timeout(
         inner.cfg.tuning.dial_timeout,
         net.endpoint.connect(addr, ALPN_XFER),
     )
@@ -591,7 +599,7 @@ pub(crate) async fn idle_janitor(weak: Weak<Inner>, cancel: CancellationToken) {
     loop {
         tokio::select! {
             _ = cancel.cancelled() => return,
-            _ = tokio::time::sleep(XFER_IDLE / 2) => {}
+            _ = time::sleep(XFER_IDLE / 2) => {}
         }
         let Some(inner) = weak.upgrade() else {
             return;
@@ -831,7 +839,7 @@ async fn serve_stream(
         let _ = send.finish();
         return Ok(());
     }
-    let mut file = match tokio::fs::File::open(&path).await {
+    let mut file = match fs::File::open(&path).await {
         Ok(f) => f,
         Err(_) => {
             if row.state == FileState::Local {
@@ -877,7 +885,7 @@ async fn serve_stream(
             while end > limit.load(Ordering::Relaxed) && !upload.stopped() {
                 tokio::select! {
                     _ = inner.shutdown.cancelled() => return Err(Error::Shutdown),
-                    _ = tokio::time::sleep(Duration::from_millis(10)) => {}
+                    _ = time::sleep(Duration::from_millis(10)) => {}
                 }
             }
             if upload.stopped() {
@@ -900,7 +908,7 @@ async fn serve_stream(
         upload.progress(size - left, path_now);
         #[cfg(feature = "test-utils")]
         if let Some(delay) = inner.cfg.test.send_chunk_delay {
-            tokio::time::sleep(delay).await;
+            time::sleep(delay).await;
         }
     }
     send.write_all(&[0u8])
@@ -919,12 +927,12 @@ async fn serve_stream(
         )
         .await?;
         let _ = send.finish();
-        let _ = tokio::time::timeout(Duration::from_secs(5), send.stopped()).await;
+        let _ = time::timeout(Duration::from_secs(5), send.stopped()).await;
         return Ok(());
     }
     // The file must still be what was announced.
     let still_same = left == 0
-        && tokio::fs::metadata(&path)
+        && fs::metadata_async(&path)
             .await
             .is_ok_and(|m| m.len() == size && Some(mtime_ns(&m)) == row.src_mtime_ns);
     if !still_same {
@@ -945,7 +953,7 @@ async fn serve_stream(
     .await?;
     let _ = send.finish();
     // Keep the stream alive until the receiver has everything.
-    let _ = tokio::time::timeout(TRAILER_TIMEOUT, send.stopped()).await;
+    let _ = time::timeout(TRAILER_TIMEOUT, send.stopped()).await;
     upload.finish();
     drop(permit);
     Ok(())
@@ -1255,7 +1263,7 @@ pub(crate) fn start_download(inner: &Arc<Inner>, item: ItemId) -> Result<()> {
             ))
         }
         FileState::Done => {
-            let present = row.local_path.as_ref().is_some_and(|p| p.is_file());
+            let present = row.local_path.as_ref().is_some_and(fs::is_file);
             if present {
                 return Err(Error::InvalidState("the file is already downloaded".into()));
             }
@@ -1437,7 +1445,7 @@ pub(crate) fn sweep_stale_parts(inner: &Inner) {
             return;
         }
     };
-    let now = std::time::SystemTime::now();
+    let now = time::wall_now();
     for (item, part) in parts {
         let stale = match fs::symlink_metadata(&part) {
             Ok(m) => m
@@ -1571,8 +1579,8 @@ pub(crate) fn create_received_dirs(received_root: &Path, dir: &Path) -> Result<(
     for component in rel.components() {
         current.push(component);
         match fs::create_dir(&current) {
-            Ok(()) => crate::quarantine::mark(&current),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && current.is_dir() => {}
+            Ok(()) => quarantine::mark(&current),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && fs::is_dir(&current) => {}
             Err(e) => return Err(e.into()),
         }
     }
@@ -1592,16 +1600,12 @@ fn allocate_part(received_root: &Path, meta: &FileMeta) -> Result<PathBuf> {
     create_received_dirs(received_root, &dir)?;
     for index in 0..10_000u32 {
         let candidate = dir.join(sanitize::numbered_name(&name, index));
-        if candidate.symlink_metadata().is_ok() {
+        if fs::symlink_metadata(&candidate).is_ok() {
             continue;
         }
         let part = part_path_for(&candidate);
-        match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&part)
-        {
-            Ok(_) => return Ok(part),
+        match fs::create_new(&part) {
+            Ok(()) => return Ok(part),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e.into()),
         }
@@ -1624,19 +1628,14 @@ fn finalize_part(part: &Path) -> Result<PathBuf> {
         .to_string();
     for index in 0..10_000u32 {
         let candidate = dir.join(sanitize::numbered_name(&base, index));
-        match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&candidate)
-        {
-            Ok(placeholder) => {
-                drop(placeholder);
+        match fs::create_new(&candidate) {
+            Ok(()) => {
                 // Marked before the rename, so the final name never holds
                 // the content without the mark (macOS quarantine, Windows
                 // Zone.Identifier; a no-op elsewhere).
                 // The empty placeholder is marked too.
-                crate::quarantine::mark(&candidate);
-                crate::quarantine::mark(part);
+                quarantine::mark(&candidate);
+                quarantine::mark(part);
                 if let Err(e) = fs::rename(part, &candidate) {
                     let _ = fs::remove_file(&candidate);
                     return Err(e.into());
@@ -1883,7 +1882,7 @@ impl DownloadTask {
             .ok_or_else(|| Error::NotFound(format!("file item {}", self.item)))?;
         if let Some(part) = row.part_path {
             let usable = part.extension().is_some_and(|e| e == PART_EXTENSION)
-                && part.symlink_metadata().is_ok_and(|m| m.is_file());
+                && fs::symlink_metadata(&part).is_ok_and(|m| m.is_file());
             if usable {
                 return Ok(part);
             }
@@ -1920,7 +1919,7 @@ impl DownloadTask {
                 // The endpoint is restarting.
                 tokio::select! {
                     _ = self.cancel.cancelled() => return End::Stopped,
-                    _ = tokio::time::sleep(Duration::from_millis(300)) => continue,
+                    _ = time::sleep(Duration::from_millis(300)) => continue,
                 }
             };
             // Nobody left who could serve it (the author and the other
@@ -1958,7 +1957,7 @@ impl DownloadTask {
             let mut retry_now = false;
             for source in sources {
                 match self.fetch_from(&net, source, &part).await {
-                    Ok(()) => return self.complete(&part),
+                    Ok(()) => return self.complete(&part).await,
                     Err(FetchError::Cancelled) => return End::Stopped,
                     Err(FetchError::NotFound) => {}
                     Err(FetchError::SourceUnavailable) => {
@@ -2012,17 +2011,17 @@ impl DownloadTask {
                 _ = self.cancel.cancelled() => return End::Stopped,
                 _ = conn_gen.changed() => {
                     // Let the session settle (handshake, backlog) first.
-                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    time::sleep(Duration::from_millis(200)).await;
                     backoff = Duration::from_secs(1);
                 }
-                _ = tokio::time::sleep(backoff) => {
+                _ = time::sleep(backoff) => {
                     backoff = (backoff * 2).min(Duration::from_secs(30));
                 }
             }
         }
     }
 
-    fn complete(&self, part: &Path) -> End {
+    async fn complete(&self, part: &Path) -> End {
         let inner = &self.inner;
         let total = self.meta.size;
         let hash = match inner.store.file(&self.item) {
@@ -2036,6 +2035,8 @@ impl DownloadTask {
             Ok(p) => p,
             Err(e) => return Self::fail(e),
         };
+        // The file has its final name before the database says so.
+        fs::settle().await;
         let mtime = fs::metadata(&final_path).map(|m| mtime_ns(&m)).unwrap_or(0);
         if let Err(e) = inner.store.set_file_done(
             &self.item,
@@ -2138,7 +2139,7 @@ impl DownloadTask {
         tokio::select! {
             _ = self.cancel.cancelled() => FetchError::Cancelled,
             _ = watch.changed() => FetchError::Held,
-            _ = tokio::time::sleep(HOLD_RETRY) => FetchError::Held,
+            _ = time::sleep(HOLD_RETRY) => FetchError::Held,
         }
     }
 
@@ -2190,7 +2191,7 @@ impl DownloadTask {
                 tokio::select! {
                     _ = self.cancel.cancelled() => return Err(FetchError::Cancelled),
                     _ = watch.changed() => {}
-                    _ = tokio::time::sleep(notice - waited) => {}
+                    _ = time::sleep(notice - waited) => {}
                 }
                 continue;
             }
@@ -2233,7 +2234,7 @@ impl DownloadTask {
             tokio::select! {
                 _ = self.cancel.cancelled() => return Err(FetchError::Cancelled),
                 _ = watch.changed() => {}
-                _ = tokio::time::sleep(recheck.unwrap_or(Duration::MAX)), if recheck.is_some() => {}
+                _ = time::sleep(recheck.unwrap_or(Duration::MAX)), if recheck.is_some() => {}
             }
             if *watch.path.borrow() == ConnState::Offline {
                 return Err(FetchError::Transient(
@@ -2284,7 +2285,7 @@ impl DownloadTask {
 
         // What we already have decides the offset; it is hashed again so the
         // final check covers the whole file.
-        let mut file = tokio::fs::OpenOptions::new()
+        let mut file = fs::OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
@@ -2661,7 +2662,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn received_folders_are_marked_but_not_the_received_root() {
-        use crate::quarantine::read_mark;
+        use crate::sys::quarantine::read_mark;
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("received");
         fs::create_dir_all(root.join("existing")).unwrap();
@@ -2766,8 +2767,8 @@ mod tests {
         assert_eq!(part, root.join("photos").join("2024").join("c.bin.fbpart"));
     }
 
-    #[test]
-    fn collect_expands_folders_with_relative_paths() {
+    #[tokio::test]
+    async fn collect_expands_folders_with_relative_paths() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("album");
         fs::create_dir_all(root.join("sub/deep")).unwrap();
@@ -2778,7 +2779,9 @@ mod tests {
         let single = dir.path().join("single.pdf");
         fs::write(&single, b"dddd").unwrap();
 
-        let entries = collect_files(&[root.clone(), single.clone()], &mut |_| {}).unwrap();
+        let entries = collect_files(&[root.clone(), single.clone()], &mut |_| {})
+            .await
+            .unwrap();
         let mut seen: Vec<(String, u64, Option<String>, String)> = entries
             .iter()
             .map(|(body, _)| match body {
@@ -2834,7 +2837,7 @@ mod tests {
         }
 
         // A single file has neither batch nor relative path.
-        let one = collect_files(&[single], &mut |_| {}).unwrap();
+        let one = collect_files(&[single], &mut |_| {}).await.unwrap();
         assert!(matches!(
             &one[0].0,
             MsgBody::File {
@@ -2843,6 +2846,8 @@ mod tests {
                 ..
             }
         ));
-        assert!(collect_files(&[dir.path().join("missing")], &mut |_| {}).is_err());
+        assert!(collect_files(&[dir.path().join("missing")], &mut |_| {})
+            .await
+            .is_err());
     }
 }

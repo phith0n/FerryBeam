@@ -50,6 +50,7 @@ The crate also exposes lower-level modules. A front end normally needs none of t
 | `logfile` | Log masking (`mask`), a size-capped writer (`LogFile`, 2 MiB, one previous file kept) and `read_tail`, for host programs that keep a diagnostics log in `<data_dir>/logs/`. |
 | `ticket` | `PairingTicket::decode` (its `Debug` output hides the secret), `TicketKind`, `SECRET_TAIL_CHARS`. |
 | `envelope` | Sealing and opening mailbox envelopes; `open_key`. Used by the iOS notification extension's reference implementation. |
+| `web` | Browser builds only (`wasm32-unknown-unknown`, cfg `wasm_browser`, set by the crate's `build.rs`): what the host in a dedicated Web Worker does around a node. `mount(root)` makes an origin-private-file-system directory the core's file system and `install_database(dir)` sets up SQLite's store, both awaited once before `Node::start`; `import_blob(path, blob)` writes a file the user picked to a path outside the data directory, to be handed over with `send_files_moving`; `export_file(path)` returns a kept file as a browser `File`; `settle()` waits until queued file changes reached the file system; `remove(path)` deletes the host's own temporary files; `self_test()` checks the file system layer. See [2.6](#26-in-a-browser). |
 | `msg`, `roster`, `proto`, `hlc`, `store`, `sanitize` | Message and roster records, wire messages, the hybrid logical clock, storage, file-name sanitizing. Internal; public for tests and tools. See [protocol.md](../architecture/protocol.md). |
 
 Crate-root constants: `OFFICIAL_RELAY`, `OFFICIAL_SERVER` ([section 3](#3-configuration)), `MAX_FILES_PER_SEND`
@@ -137,6 +138,28 @@ dependency warns several times per second while a device has no network at all; 
   `debug_*` methods on `Node`.
 - Do not set `panic = "abort"` in any profile that builds the core: iroh's DNS fallback on Android relies on unwinding.
   The app's bridge crate sets `panic = "unwind"` explicitly.
+
+### 2.6 In a browser
+
+The browser module (`crates/ferrybeam-web`) runs the core in a dedicated Web Worker, on that worker's one thread
+([overview.md](../architecture/overview.md#the-platform-layer)). Its host code is the reference for using the core
+there. What differs from the sections above:
+
+- **Start.** Before `Node::start` the host awaits `web::mount` and `web::install_database`; `data_dir` is then a path
+  below the mounted root. `Node::start` is awaited on the worker's event loop; there is no Tokio runtime to enter and
+  none is needed. The platform is `Platform::Web`.
+- **One node.** The core's lock file does nothing in a browser. The host takes a Web Lock for the device before it
+  mounts anything and holds it for the worker's life, so one device never runs in two tabs.
+- **Absent.** `start_shared_blocking` and `block_on` (nothing may block the worker), `logfile::LogFile` and
+  `read_tail` (no log file), mDNS and port mapping (the host sets `enable_mdns` and `enable_portmapper` to `false`),
+  the Bluetooth driver (none is attached), push (no push token is registered, so the server cannot wake the device).
+  The endpoint has no sockets: every connection goes through the relay ([connectivity.md](../architecture/connectivity.md#a-device-in-a-browser)).
+- **Files.** The host copies the files the user picks into its storage with `web::import_blob` and hands them over
+  with `send_files_moving`, as phones do. It gives the user a kept file with `web::export_file` (a browser download)
+  and then calls `mark_exported`. `export` to a folder is not used. Free space is what the browser grants the origin
+  (`navigator.storage.estimate()`); received files get no operating-system mark.
+- **Key.** The host's `KeyProtector` seals the identity key with a key kept under a non-extractable `CryptoKey`
+  ([security.md](../architecture/security.md#device-keys-and-their-storage)).
 
 ## 3. Configuration
 
@@ -634,7 +657,7 @@ replaced: read, change fields, write back.
 |---|---|---|
 | `relay_policy` | `Default` (or `initial_relay_policy`) | `Offline` = never contact a server. |
 | `slow_files` | `AskAbove(10 MiB)` (or `initial_slow_files`) | Applies at once to waiting and running downloads. |
-| `auto_download_limit` | `None` on desktop and CLI, 20 MiB on phones | `Some(0)` = everything manual. `max_file_size` and the free-space check apply regardless. |
+| `auto_download_limit` | `None` on desktop and CLI, 20 MiB on phones and in a browser | `Some(0)` = everything manual. `max_file_size` and the free-space check apply regardless. |
 | `relay` | `Official` | Stored only when changed. |
 | `server_url` | `None` (official server) | `scheme://host[:port]`, no path. Changing it re-registers in the background. |
 

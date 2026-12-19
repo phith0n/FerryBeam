@@ -1,6 +1,6 @@
 # Platform notes
 
-What a developer needs to know before touching one of the four app platforms: build quirks, permissions and
+What a developer needs to know before touching one of the four app platforms or the web version: build quirks, permissions and
 manifest entries, entitlements, networking behaviour that differs per OS, where data lives, and pitfalls that
 have already cost time. Setting up a toolchain is covered in [getting-started.md](getting-started.md); the app's
 structure in [app.md](app.md); test scripts in [testing.md](testing.md); signing for release and store submission
@@ -350,3 +350,31 @@ Device and simulator pitfalls:
   `NSExtensionContext.open` as a second attempt), not through the responder chain.
 - The simulator runs debug builds only. Use the pasteboard (`xcrun simctl pbcopy`, with `LANG=en_US.UTF-8` for
   non-ASCII text) to enter pairing codes, because the simulator's default input method composes typed text.
+
+## Browser
+
+The web version ([web.md](web.md)) is a full device in a dedicated Web Worker. It is not a Flutter build; the
+"All platforms" notes above about app IDs and the bridge crate do not apply.
+
+- **Requirements.** A secure context (HTTPS, or `localhost` in development), WebAssembly in a module worker, the
+  origin private file system with synchronous access handles in workers, IndexedDB, Web Crypto, Web Locks,
+  WebSocket and `fetch`. The page checks all but the access handles before it starts (otherwise "update this
+  browser"); the worker checks those and fails with `unsupported`. Recent Chrome, Edge, Firefox and Safari have them.
+- **Storage and eviction.** Everything the device keeps (identity, database, received and sent files) is in the
+  site's storage: the origin private file system and one IndexedDB database. Clearing the site's data, or the
+  browser evicting it, loses the device: the next start creates a new one, which must be paired again, and the
+  other devices should remove the old one. The page asks for persistent storage (`navigator.storage.persist()`) once
+  the device has other devices; whether it is granted is the browser's decision (Chrome decides by itself, Firefox
+  may ask the user). The space a site may use is a share of the disk the browser chooses.
+- **Online only while open.** The device runs only while its page is open. A tab in the background keeps running,
+  but browsers may slow its timers or, to save memory, discard it; a discarded or closed tab is an offline device
+  until the page is opened again. The QR code is not shown, and no new one is made, while the page is hidden.
+  There are no notifications.
+- **One tab.** The worker holds a Web Lock for the device; a second tab says the device is open elsewhere and takes
+  over when the first one closes.
+- **Private windows.** The device and everything it received disappear when the private window closes. Some
+  browsers do not offer the storage the device needs in a private window at all; the page then says the browser is
+  not supported.
+- **Older builds.** Apps and CLIs built before the `web` platform existed show a web device as `cli`.
+- **Tested.** Chrome. Not yet checked: Safari and Firefox (their storage quotas, eviction and background-tab
+  behaviour differ most).

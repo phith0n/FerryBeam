@@ -248,11 +248,18 @@ pub fn random_nonce() -> [u8; NONCE_LEN] {
 }
 
 /// Current system time as Unix milliseconds.
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub fn unix_time_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
+}
+
+/// Current system time as Unix milliseconds (the browser's `Date.now()`).
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+pub fn unix_time_ms() -> u64 {
+    js_sys::Date::now().max(0.0) as u64
 }
 
 /// Raw auth header values as received by the server (`None` = header absent).

@@ -1,5 +1,8 @@
 //! Integration tests: file transfer, resume, source selection.
 
+// Tests use the system directly (see `clippy.toml`).
+#![allow(clippy::disallowed_methods, clippy::disallowed_types)]
+
 mod common;
 
 use std::{

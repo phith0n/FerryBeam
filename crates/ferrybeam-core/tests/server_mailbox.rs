@@ -1,6 +1,9 @@
 //! Integration tests of the built-in server client: an in-process
 //! `ferrybeam-server`, an in-process relay and several nodes.
 
+// Tests use the system directly (see `clippy.toml`).
+#![allow(clippy::disallowed_methods, clippy::disallowed_types)]
+
 mod common;
 
 use std::{

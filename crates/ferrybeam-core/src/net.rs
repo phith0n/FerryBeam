@@ -3,7 +3,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    net::{Ipv4Addr, SocketAddr},
+    net::SocketAddr,
     sync::{
         atomic::{AtomicU64, Ordering},
         Arc, Mutex, Weak,
@@ -16,7 +16,6 @@ use iroh::{
     protocol::{AcceptError, ProtocolHandler, Router},
     Endpoint, EndpointAddr, RelayMode, RelayUrl, TransportAddr, Watcher,
 };
-use iroh_mdns_address_lookup::{DiscoveryEvent, MdnsAddressLookup};
 use n0_future::StreamExt;
 use tokio::sync::{watch, Notify};
 use tokio_util::sync::CancellationToken;
@@ -27,13 +26,16 @@ use crate::{
     hlc,
     node::{lock, Inner},
     pair, sync,
+    sys::{task::Spawner, time},
     types::{ConnState, DeviceId, Event, RelayChoice, RelayPolicy},
     wire::{ALPN_PAIR, ALPN_SYNC, ALPN_XFER, CLOSE_OK, CLOSE_REMOVED},
     xfer::{self, XferConn},
 };
 
-/// mDNS service name: peers appear as `<id>._ferrybeam._udp.local`.
-const MDNS_SERVICE: &str = "ferrybeam";
+/// What exists only where the endpoint has sockets of its own: the ports
+/// it binds and discovery on the local network. A browser has neither.
+#[cfg_attr(wasm_browser, path = "net/local_web.rs")]
+mod local;
 
 /// The running network endpoint.
 pub(crate) struct Net {
@@ -50,7 +52,7 @@ pub(crate) struct Net {
     pub relay_urls: Vec<RelayUrl>,
     /// When this endpoint started looking for its home relay: its start,
     /// or the last `network_changed()`. See [`Net::wait_for_relay`].
-    relay_epoch: Mutex<tokio::time::Instant>,
+    relay_epoch: Mutex<time::Instant>,
 }
 
 impl std::fmt::Debug for Net {
@@ -88,7 +90,7 @@ pub(crate) struct PeerSlot {
     pub xfer: Arc<tokio::sync::Mutex<Option<XferConn>>>,
     /// Transfer connections accepted from this peer, with the time each
     /// was accepted.
-    pub incoming: Vec<(std::time::Instant, Connection)>,
+    pub incoming: Vec<(time::Instant, Connection)>,
 }
 
 impl PeerSlot {
@@ -146,7 +148,7 @@ impl PeerSlot {
     /// path at all, which this library has to treat as "not direct" for the
     /// relay policy. Closing the leftovers lets the next path event of the
     /// new connections select a path that exists.
-    pub(crate) fn close_leftovers(&mut self, since: std::time::Instant, code: u32) {
+    pub(crate) fn close_leftovers(&mut self, since: time::Instant, code: u32) {
         self.incoming.retain(|(accepted, conn)| {
             if *accepted < since && conn.close_reason().is_none() {
                 conn.close(code.into(), b"");
@@ -197,10 +199,7 @@ pub(crate) fn conn_kind(conn: &Connection) -> ConnState {
 
 /// Follows the path of a connection. The receiver yields `Offline` once the
 /// connection is closed.
-pub(crate) fn watch_paths(
-    rt: &tokio::runtime::Handle,
-    conn: &Connection,
-) -> watch::Receiver<ConnState> {
+pub(crate) fn watch_paths(rt: &Spawner, conn: &Connection) -> watch::Receiver<ConnState> {
     let mut events = conn.path_events();
     let weak = conn.weak_handle();
     let (tx, rx) = watch::channel(conn_kind(conn));
@@ -340,111 +339,22 @@ async fn start_locked(inner: &Arc<Inner>) -> Result<()> {
     let relay_urls: Vec<RelayUrl> = mode.relay_map().urls();
     let relay_only = relay_only(inner);
 
-    // Prefer the ports used last time (IPv4 and IPv6 have separate sockets),
-    // so addresses remembered by peers stay valid across restarts. It also
-    // lets a peer that was not restarted go on with the network path it had
-    // selected: with a new port that path is gone, and the peer finds a new
-    // one only with the next path event (see `PeerSlot::close_leftovers`).
-    let saved = |key: &str| -> Result<Option<u16>> {
-        Ok(inner
-            .store
-            .setting(key)?
-            .and_then(|p| p.parse::<u16>().ok())
-            .filter(|p| *p != 0))
-    };
-    let saved_port = saved("bind_port")?;
-    let saved_port6 = saved("bind_port6")?;
-    // An endpoint of this process that was just stopped may still be
-    // closing in the background and holding that port; wait for it.
-    if let Some(port) = saved_port {
-        wait_for_port_release(port).await;
-    }
-    let mut endpoint = None;
-    let mut last_err = String::new();
-    let attempts: &[Option<u16>] = match (saved_port, relay_only) {
-        (Some(_), false) => &[saved_port, None],
-        _ => &[None],
-    };
-    for port in attempts {
-        let mut b = builder(inner, &mode);
-        if let Some(port) = port {
-            b = match b.bind_addr((Ipv4Addr::UNSPECIFIED, *port)) {
-                Ok(b) => b,
-                Err(_) => continue,
-            };
-            // The IPv6 socket is optional (a host may have no IPv6): if
-            // its port is taken, iroh carries on without it.
-            if let Some(port6) = saved_port6 {
-                let opts = iroh::endpoint::BindOpts::default().set_is_required(false);
-                b = match b.bind_addr_with_opts((std::net::Ipv6Addr::UNSPECIFIED, port6), opts) {
-                    Ok(b) => b,
-                    Err(_) => continue,
-                };
-            }
-        }
-        match b.bind().await {
-            Ok(ep) => {
-                endpoint = Some(ep);
-                break;
-            }
-            Err(e) => last_err = e.to_string(),
-        }
-    }
-    let endpoint =
-        endpoint.ok_or_else(|| Error::Network(format!("cannot bind endpoint: {last_err}")))?;
-    if let Some(port) = endpoint
-        .bound_sockets()
-        .iter()
-        .find(|a| a.is_ipv4())
-        .map(|a| a.port())
-    {
-        if Some(port) != saved_port {
-            inner
-                .store
-                .set_setting("bind_port", Some(&port.to_string()))?;
-        }
-    }
-    if let Some(port6) = endpoint
-        .bound_sockets()
-        .iter()
-        .find(|a| a.is_ipv6())
-        .map(|a| a.port())
-    {
-        if Some(port6) != saved_port6 {
-            inner
-                .store
-                .set_setting("bind_port6", Some(&port6.to_string()))?;
-        }
-    }
+    let endpoint = local::bind(inner, &mode, relay_only).await?;
 
     let urls: Vec<String> = relay_urls.iter().map(|u| u.to_string()).collect();
     info!(
         relay = relay_setting,
         urls = %urls.join(" "),
         policy = inner.settings().relay_policy.as_str(),
-        sockets = ?endpoint.bound_sockets(),
+        sockets = ?local::sockets(&endpoint),
         "network started"
     );
 
     let cancel = inner.shutdown.child_token();
     let weak = Arc::downgrade(inner);
 
-    if inner.cfg.enable_mdns && !relay_only {
-        match MdnsAddressLookup::builder()
-            .service_name(MDNS_SERVICE)
-            .build(endpoint.id())
-        {
-            Ok(mdns) => match endpoint.address_lookup() {
-                Ok(services) => {
-                    services.add(mdns.clone());
-                    inner
-                        .rt
-                        .spawn(mdns_task(weak.clone(), mdns, cancel.clone()));
-                }
-                Err(e) => warn!("mDNS not registered: {e}"),
-            },
-            Err(e) => warn!("mDNS is not available on this network: {e}"),
-        }
+    if !relay_only {
+        local::discover(inner, &endpoint, &cancel);
     }
 
     let router = Router::builder(endpoint.clone())
@@ -459,7 +369,7 @@ async fn start_locked(inner: &Arc<Inner>) -> Result<()> {
         cancel: cancel.clone(),
         relay_enabled,
         relay_urls,
-        relay_epoch: Mutex::new(tokio::time::Instant::now()),
+        relay_epoch: Mutex::new(time::Instant::now()),
     });
     *inner.net.write().unwrap_or_else(|e| e.into_inner()) = Some(net.clone());
 
@@ -518,46 +428,17 @@ async fn stop_locked(inner: &Arc<Inner>, wait_for_close: bool) {
     } else {
         Duration::from_millis(150)
     };
-    let port = net
-        .endpoint
-        .bound_sockets()
-        .iter()
-        .find(|a| a.is_ipv4())
-        .map(|a| a.port());
-    let (released_tx, released_rx) = watch::channel(false);
-    if let Some(port) = port {
-        let mut closing = lock(&CLOSING_PORTS);
-        closing.retain(|(_, done)| !*done.borrow());
-        closing.push((port, released_rx));
-    }
+    let closing = local::Closing::of(&net.endpoint);
     let close = inner.rt.spawn(async move {
         if let Err(e) = net.router.shutdown().await {
             debug!("endpoint close failed: {e}");
         }
         // The sockets are closed when the last handle is dropped.
         drop(net);
-        let _ = released_tx.send(true);
+        closing.done();
     });
-    if tokio::time::timeout(limit, close).await.is_err() {
+    if time::timeout(limit, close).await.is_err() {
         debug!("endpoint close continues in the background");
-    }
-}
-
-/// UDP ports of endpoints of this process whose close is still running in
-/// the background, with a flag that turns true when the port is free.
-static CLOSING_PORTS: Mutex<Vec<(u16, watch::Receiver<bool>)>> = Mutex::new(Vec::new());
-
-/// Waits (bounded) until a previous endpoint of this process has let go of
-/// `port`, so a node restarted in the same process gets its old port back
-/// and the addresses its peers remember stay valid.
-async fn wait_for_port_release(port: u16) {
-    let waiting: Vec<watch::Receiver<bool>> = lock(&CLOSING_PORTS)
-        .iter()
-        .filter(|(p, done)| *p == port && !*done.borrow())
-        .map(|(_, done)| done.clone())
-        .collect();
-    for mut done in waiting {
-        let _ = tokio::time::timeout(Duration::from_secs(5), done.wait_for(|d| *d)).await;
     }
 }
 
@@ -605,7 +486,7 @@ pub(crate) fn reconcile_peers(inner: &Arc<Inner>) {
                 // Leave the session open for a moment so the operation that
                 // removed the member can still reach it, then close.
                 inner.rt.spawn(async move {
-                    tokio::time::sleep(Duration::from_millis(300)).await;
+                    time::sleep(Duration::from_millis(300)).await;
                     slot.close_all(CLOSE_REMOVED);
                 });
             }
@@ -701,7 +582,7 @@ impl Net {
 impl Net {
     /// The network changed: the home relay may have to be found again.
     pub fn restart_relay_epoch(&self) {
-        *lock(&self.relay_epoch) = tokio::time::Instant::now();
+        *lock(&self.relay_epoch) = time::Instant::now();
     }
 
     /// Whether the endpoint is connected to its home relay right now.
@@ -722,7 +603,7 @@ impl Net {
         if !self.relay_enabled || self.relay_connected() {
             return Duration::ZERO;
         }
-        (*lock(&self.relay_epoch) + wait).saturating_duration_since(tokio::time::Instant::now())
+        (*lock(&self.relay_epoch) + wait).saturating_duration_since(time::Instant::now())
     }
 
     /// Waits until the endpoint is connected to its home relay, but not
@@ -737,7 +618,7 @@ impl Net {
         let deadline = *lock(&self.relay_epoch) + wait;
         tokio::select! {
             _ = self.endpoint.online() => {}
-            _ = tokio::time::sleep_until(deadline) => {}
+            _ = time::sleep_until(deadline) => {}
             _ = self.cancel.cancelled() => {}
         }
     }
@@ -771,7 +652,7 @@ impl Net {
         timeout: Duration,
     ) -> std::result::Result<Connection, String> {
         const TIMED_OUT: &str = "connection attempt timed out";
-        let deadline = tokio::time::Instant::now() + timeout;
+        let deadline = time::Instant::now() + timeout;
         let direct_addr =
             EndpointAddr::from_parts(id, direct.iter().map(|a| TransportAddr::Ip(*a)));
         let relay_addr =
@@ -780,9 +661,7 @@ impl Net {
             (false, false) => direct_addr,
             (no_relay, _) => {
                 let addr = if no_relay { direct_addr } else { relay_addr };
-                return match tokio::time::timeout_at(deadline, self.endpoint.connect(addr, alpn))
-                    .await
-                {
+                return match time::timeout_at(deadline, self.endpoint.connect(addr, alpn)).await {
                     Ok(r) => r.map_err(|e| e.to_string()),
                     Err(_) => Err(TIMED_OUT.into()),
                 };
@@ -796,9 +675,9 @@ impl Net {
                 Ok(conn) => return Ok(conn),
                 Err(e) => relay_err = Some(e.to_string()),
             },
-            _ = tokio::time::sleep_until((tokio::time::Instant::now() + head_start).min(deadline)) => {}
+            _ = time::sleep_until((time::Instant::now() + head_start).min(deadline)) => {}
         }
-        if tokio::time::Instant::now() >= deadline {
+        if time::Instant::now() >= deadline {
             return Err(TIMED_OUT.into());
         }
         debug!(
@@ -818,7 +697,7 @@ impl Net {
                     Ok(conn) => return Ok(conn),
                     Err(e) => direct_err = Some(e.to_string()),
                 },
-                _ = tokio::time::sleep_until(deadline) => return Err(TIMED_OUT.into()),
+                _ = time::sleep_until(deadline) => return Err(TIMED_OUT.into()),
             }
             if let (Some(r), Some(d)) = (&relay_err, &direct_err) {
                 return Err(format!("{d} (over the relay: {r})"));
@@ -842,7 +721,7 @@ async fn peer_loop(
     // longer the pauses between attempts (it saves a phone's battery);
     // finding it on the local network, a push, or `network_changed()`
     // still dial at once.
-    let mut offline_since = tokio::time::Instant::now();
+    let mut offline_since = time::Instant::now();
     loop {
         if cancel.is_cancelled() {
             return;
@@ -851,12 +730,12 @@ async fn peer_loop(
             .get(&device)
             .is_some_and(|s| s.has_live_session());
         if live {
-            offline_since = tokio::time::Instant::now();
+            offline_since = time::Instant::now();
             delay = tuning.reconnect_min;
             tokio::select! {
                 _ = cancel.cancelled() => return,
                 _ = kick.notified() => {}
-                _ = tokio::time::sleep(Duration::from_secs(5)) => {}
+                _ = time::sleep(Duration::from_secs(5)) => {}
             }
             continue;
         }
@@ -866,7 +745,7 @@ async fn peer_loop(
         };
         match attempt {
             Ok(()) => {
-                offline_since = tokio::time::Instant::now();
+                offline_since = time::Instant::now();
                 delay = tuning.reconnect_min;
             }
             Err(e) => {
@@ -880,7 +759,7 @@ async fn peer_loop(
                 tokio::select! {
                     _ = cancel.cancelled() => return,
                     _ = kick.notified() => {}
-                    _ = tokio::time::sleep(wait) => {}
+                    _ = time::sleep(wait) => {}
                 }
                 delay = (delay * 2).min(cap);
             }
@@ -985,7 +864,7 @@ async fn relay_announce_task(weak: Weak<Inner>, net: Arc<Net>) {
         // Debounce: relay selection can flap briefly at start-up.
         tokio::select! {
             _ = net.cancel.cancelled() => return,
-            _ = tokio::time::sleep(Duration::from_secs(2)) => {}
+            _ = time::sleep(Duration::from_secs(2)) => {}
         }
         let Some(inner) = weak.upgrade() else {
             return;
@@ -1050,27 +929,6 @@ async fn relay_status_task(net: Arc<Net>) {
         tokio::select! {
             _ = net.cancel.cancelled() => return,
             r = watcher.updated() => if r.is_err() { return },
-        }
-    }
-}
-
-/// Redials a member as soon as mDNS sees it on the local network.
-async fn mdns_task(weak: Weak<Inner>, mdns: MdnsAddressLookup, cancel: CancellationToken) {
-    let mut events = mdns.subscribe().await;
-    loop {
-        let event = tokio::select! {
-            _ = cancel.cancelled() => return,
-            e = events.next() => e,
-        };
-        let Some(event) = event else {
-            return;
-        };
-        if let DiscoveryEvent::Discovered { endpoint_info, .. } = event {
-            let Some(inner) = weak.upgrade() else {
-                return;
-            };
-            let device = DeviceId::from(endpoint_info.endpoint_id);
-            kick(&inner, &device);
         }
     }
 }

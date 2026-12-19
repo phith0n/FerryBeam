@@ -99,6 +99,9 @@ pub struct ServerConfig {
     pub trusted_proxies: Vec<IpNet>,
     /// How long to wait for in-flight requests on shutdown.
     pub shutdown_grace_secs: u64,
+    /// Web origins (`https://web.example.com`, `http://localhost:5173`) whose
+    /// pages may call `/v1/*` from a browser (CORS). Empty = no CORS headers.
+    pub cors_allowed_origins: Vec<String>,
 }
 
 impl Default for ServerConfig {
@@ -110,6 +113,7 @@ impl Default for ServerConfig {
             trusted_proxy_header: String::new(),
             trusted_proxies: Vec::new(),
             shutdown_grace_secs: 10,
+            cors_allowed_origins: Vec::new(),
         }
     }
 }
@@ -527,6 +531,13 @@ impl Config {
                 return invalid("push.apns.bundle_ids must list at least one bundle identifier");
             }
         }
+        for origin in &self.server.cors_allowed_origins {
+            if !is_web_origin(origin) {
+                return Err(ConfigError::Invalid(format!(
+                    "server.cors_allowed_origins: `{origin}` is not an origin like `https://web.example.com` (lower case, no path, no trailing slash)"
+                )));
+            }
+        }
         if let Some(internal) = self.server.internal_listen {
             // Port 0 means "pick any free port", so two such listeners never clash.
             if internal == self.server.listen && internal.port() != 0 {
@@ -554,6 +565,23 @@ impl Config {
                 .saturating_mul(24 * 60 * 60 * 1000)
         })
     }
+}
+
+/// Whether `s` is a serialized web origin as browsers send it in `Origin`:
+/// `http(s)://host[:port]`, lower case, without path, query or user info.
+fn is_web_origin(s: &str) -> bool {
+    let Some(authority) = s
+        .strip_prefix("https://")
+        .or_else(|| s.strip_prefix("http://"))
+    else {
+        return false;
+    };
+    !authority.is_empty()
+        && authority.bytes().all(|b| {
+            b.is_ascii_lowercase()
+                || b.is_ascii_digit()
+                || matches!(b, b'.' | b'-' | b':' | b'[' | b']')
+        })
 }
 
 /// Applies one `FERRYBEAM__A__B=value` override to the table.
@@ -671,6 +699,10 @@ mod tests {
                     "/secrets/fcm.json",
                 ),
                 ("FERRYBEAM__LOG__FORMAT", "json"),
+                (
+                    "FERRYBEAM__SERVER__CORS_ALLOWED_ORIGINS",
+                    r#"["https://web.example.com", "http://localhost:5173"]"#,
+                ),
                 ("UNRELATED", "x"),
             ]),
         )
@@ -689,6 +721,10 @@ mod tests {
         assert_eq!(c.relay.auth_token, "123456");
         assert_eq!(c.push.fcm.service_account_file, "/secrets/fcm.json");
         assert_eq!(c.log.format, LogFormat::Json);
+        assert_eq!(
+            c.server.cors_allowed_origins,
+            ["https://web.example.com", "http://localhost:5173"]
+        );
     }
 
     #[test]
@@ -725,6 +761,12 @@ mod tests {
             "[server]\nlisten = \"127.0.0.1:1\"\ninternal_listen = \"127.0.0.1:1\"",
             "[push.apns]\nkey_file = \"k.p8\"\nkey_id = \"short\"",
             "[push.apns]\nkey_file = \"k.p8\"\nkey_id = \"ABCDE12345\"\nbundle_ids = []",
+            "[server]\ncors_allowed_origins = [\"*\"]",
+            "[server]\ncors_allowed_origins = [\"web.example.com\"]",
+            "[server]\ncors_allowed_origins = [\"https://web.example.com/\"]",
+            "[server]\ncors_allowed_origins = [\"https://Web.Example.com\"]",
+            "[server]\ncors_allowed_origins = [\"https://\"]",
+            "[server]\ncors_allowed_origins = [\"null\"]",
         ] {
             assert!(
                 matches!(Config::from_toml(text), Err(ConfigError::Invalid(_))),

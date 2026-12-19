@@ -10,7 +10,9 @@ file entries) are delivered is in [messaging.md](messaging.md); path selection a
 
 Code: `xfer.rs` (sending, serving, downloading, slow-link rules), `storage.rs` (files kept inside the data
 directory: export, cleanup, usage), `disk.rs` (free space), `sanitize.rs` (names from other devices),
-`quarantine.rs` (operating-system marks on received files), `config.rs` (`Tuning`).
+`config.rs` (`Tuning`), and in the platform layer (see [overview.md](overview.md#the-platform-layer))
+`sys/native/fs.rs` (file access), `sys/native/disk.rs` (asking the system for free space) and
+`sys/native/quarantine.rs` (operating-system marks on received files).
 
 ## Overview
 
@@ -53,7 +55,7 @@ described in [messaging.md](messaging.md).
 | Method | Used on | The file |
 |---|---|---|
 | `send_files` | Desktop | Is referenced at its current absolute path, not copied. Paths inside the data directory are refused, except files FerryBeam keeps under `files/` (forwarding a received file). A folder that contains the data directory is refused. |
-| `send_files_moving` | Phones | Is **moved** into `<data_dir>/files/sent/<16 random hex digits>/` (a rename on the same volume, otherwise copy then delete), then sent from there. The app passes temporary copies it made of what the user picked; the originals disappear. Paths inside the data directory, or containing it, are refused. |
+| `send_files_moving` | Phones, browser | Is **moved** into `<data_dir>/files/sent/<16 random hex digits>/` (a rename on the same volume, otherwise copy then delete), then sent from there. The app passes temporary copies it made of what the user picked; the originals disappear. Paths inside the data directory, or containing it, are refused. |
 
 The sender records the source's size and modification time. If the file is later changed or removed, the
 entry becomes `SourceUnavailable` the next time someone asks for it, and an `Error` event with code
@@ -64,7 +66,8 @@ entry becomes `SourceUnavailable` the next time someone asks for it, and an `Err
 ### Automatic download
 
 When a file entry arrives, the download starts by itself if the file's size is within the
-`auto_download_limit` setting (default: unlimited on desktop, 20 MiB on phones; `None` means no limit).
+`auto_download_limit` setting (default: unlimited on desktop, 20 MiB on phones and in a browser; `None` means no
+limit).
 Otherwise the entry stays `Remote` until the user calls `download(item)`. Starting a download also asks the
 server to wake the author if it is offline (see [messaging.md](messaging.md#wake-up)).
 
@@ -302,7 +305,7 @@ Names and paths announced by another device are untrusted (`sanitize.rs`):
 
 ### Operating-system marks
 
-Received files are marked the way browsers mark downloads (`quarantine.rs`), so the system checks them when
+Received files are marked the way browsers mark downloads (`sys/native/quarantine.rs`), so the system checks them when
 they are first opened:
 
 - **macOS:** the `com.apple.quarantine` extended attribute, value `0081;<hex Unix seconds>;FerryBeam;`
@@ -320,6 +323,24 @@ to files the core keeps.
 The app has further rules for opening untrusted files (in-app preview only for common image types, decoding
 limits, no in-app HTML rendering, single-file `FileProvider` grants on Android). See
 [app.md](../development/app.md).
+
+## In a browser
+
+A web device handles files like a phone, inside the browser's storage for its site (the origin private file
+system):
+
+- **Sending.** The page hands the browser's `File` objects to its worker, which copies each into its storage outside
+  the data directory and hands the copies over with `send_files_moving`. Files over 100 MiB are refused by the page
+  before that: they could not travel through the shared relay, the browser's only path.
+- **Receiving.** Every transfer is on the relay ([connectivity.md](connectivity.md#a-device-in-a-browser)), so the
+  slow-link rules always apply: files up to the `slow_files` limit (10 MiB) come by themselves within the automatic
+  download limit, larger ones wait until the user agrees, and files over 100 MiB cannot be downloaded at all.
+- **Saving.** There is no folder to export into. The page gets a kept file as a `File` (`ferrybeam_core::web::export_file`),
+  shows pictures from it, saves files as browser downloads under the sanitized name, and then calls `mark_exported`.
+  Received files carry no operating-system mark; the browser treats a saved file like any download.
+- **Space.** Free space is what the browser grants the site (`navigator.storage.estimate()`). The browser may evict
+  the site's storage under pressure unless it granted persistent storage, which the page requests once the device
+  has other devices; clearing the site's data removes the device's files together with its identity.
 
 ## Limits
 

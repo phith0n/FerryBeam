@@ -13,6 +13,9 @@
 
 #![warn(missing_docs)]
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+// Time, tasks and files go through `sys` (see `clippy.toml`); tests may use
+// the system directly to set up and inspect their fixtures.
+#![cfg_attr(test, allow(clippy::disallowed_methods, clippy::disallowed_types))]
 
 mod ble_link;
 mod ble_mgr;
@@ -20,10 +23,10 @@ mod disk;
 mod net;
 mod node;
 mod pair;
-mod quarantine;
 mod server_link;
 mod storage;
 mod sync;
+mod sys;
 mod wire;
 mod xfer;
 
@@ -69,3 +72,11 @@ pub use wire::{ALPN_PAIR, ALPN_SYNC, ALPN_XFER};
 /// `EnvFilter::new(format!("info,{}", ferrybeam_core::QUIET_LOG_DIRECTIVES))`.
 pub const QUIET_LOG_DIRECTIVES: &str = "swarm_discovery=error";
 pub use xfer::PART_EXTENSION;
+
+/// For the host of a node in a browser (a dedicated Web Worker): setting up
+/// the node's storage before it starts, and moving file bytes between the
+/// page and the files the node keeps.
+#[cfg(wasm_browser)]
+pub mod web {
+    pub use crate::sys::host::*;
+}

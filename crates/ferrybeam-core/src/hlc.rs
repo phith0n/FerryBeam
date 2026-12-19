@@ -6,7 +6,7 @@
 //! timestamp never produces a smaller one afterwards (within the allowed
 //! drift), so "happened after" is preserved without synchronized clocks.
 
-use std::time::{SystemTime, UNIX_EPOCH};
+use crate::sys::time::{self, UNIX_EPOCH};
 
 const COUNTER_BITS: u32 = 16;
 
@@ -16,7 +16,7 @@ pub const MAX_DRIFT_MS: u64 = 10 * 60 * 1000;
 
 /// Current wall clock in Unix milliseconds.
 pub fn wall_ms() -> u64 {
-    SystemTime::now()
+    time::wall_now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)

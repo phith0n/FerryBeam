@@ -2,6 +2,9 @@
 //! surviving side still holds the dead connection and must not let it keep
 //! the new one out.
 
+// Tests use the system directly (see `clippy.toml`).
+#![allow(clippy::disallowed_methods, clippy::disallowed_types)]
+
 mod common;
 
 use std::time::{Duration, Instant};

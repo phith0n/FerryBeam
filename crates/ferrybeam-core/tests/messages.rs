@@ -8,6 +8,9 @@
 //! them as well). File-specific properties are in `transfer.rs`
 //! (`p3_...`), the mailbox in `server_mailbox.rs` and `policy_security.rs`.
 
+// Tests use the system directly (see `clippy.toml`).
+#![allow(clippy::disallowed_methods, clippy::disallowed_types)]
+
 mod common;
 
 use std::time::Duration;

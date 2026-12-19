@@ -68,7 +68,8 @@ QUIC application close codes (`wire.rs`):
 - **Device ID**: 32 raw bytes in Protobuf `bytes` fields; 64 lowercase hex characters in text.
 - **Stamp**: a hybrid logical clock value, `u64` = Unix milliseconds `<< 16` | a 16-bit counter. Stamps of one device
   strictly increase. A message is identified by `(author, stamp)`.
-- **Platform**: one of `windows`, `android`, `linux`, `macos`, `ios`, `cli`; unknown names are read as `cli`.
+- **Platform**: one of `windows`, `android`, `linux`, `macos`, `ios`, `web` (a device in a browser), `cli`; unknown
+  names are read as `cli`, so a build that predates a platform shows it as `cli`.
 
 ## Signed objects
 

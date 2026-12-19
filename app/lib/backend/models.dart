@@ -15,7 +15,11 @@ enum DevicePlatform {
   linux,
   macos,
   ios,
-  cli;
+  cli,
+
+  /// The web version: the core in a browser tab. Online only while its page
+  /// is open, always through the relay, never woken by a push.
+  web;
 
   static DevicePlatform parse(String value) => DevicePlatform.values.firstWhere(
     (p) => p.name == value,

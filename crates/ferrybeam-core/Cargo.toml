@@ -10,6 +10,9 @@ default = []
 # Test helpers: in-process relay with self-signed TLS, relay-only endpoints,
 # path override. Never enable in release builds of the app.
 test-utils = ["iroh/test-utils"]
+# A check of the browser file system (`ferrybeam_core::web::self_test`), for a
+# test page. Only has an effect in a browser build; never in a shipped one.
+web-self-test = []
 
 [dependencies]
 # Pinned: the custom transport interface (Bluetooth, `src/ble*.rs`) is not
@@ -20,9 +23,10 @@ iroh = { version = "=1.4.1", default-features = false, features = ["tls-ring", "
 iroh-base = { version = "=1.4.1", default-features = false }
 noq-udp = { version = "1.4", default-features = false }
 n0-watcher = "1"
-iroh-mdns-address-lookup = "0.6"
 n0-future = "0.3"
-tokio = { version = "1.49", features = ["rt", "rt-multi-thread", "sync", "time", "fs", "io-util", "macros"] }
+# What every platform has; the native platform layer adds the runtime and
+# file features below (they do not build for a browser).
+tokio = { version = "1.49", features = ["rt", "sync", "time", "io-util", "macros"] }
 tokio-util = "0.7"
 rusqlite = { version = "0.42", features = ["bundled"] }
 prost = "0.14"
@@ -43,6 +47,40 @@ ferrybeam-api = { path = "../ferrybeam-api", features = ["client"] }
 [target.'cfg(unix)'.dependencies]
 # statvfs (free space of the download volume); already in the dependency tree.
 libc = "0.2"
+
+# Everything but a browser: the native platform layer (`src/sys/native`) and
+# discovery on the local network.
+[target.'cfg(not(all(target_family = "wasm", target_os = "unknown")))'.dependencies]
+tokio = { version = "1.49", features = ["rt-multi-thread", "fs"] }
+iroh-mdns-address-lookup = "0.6"
+
+# A browser (a dedicated Web Worker): the web platform layer (`src/sys/web`).
+[target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dependencies]
+# rusqlite's backend on this target; the `wasm-bindgen` feature supplies the
+# host functions SQLite links against.
+sqlite-wasm-rs = { version = "0.6", default-features = false, features = ["wasm-bindgen"] }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+send_wrapper = { version = "0.6", features = ["futures"] }
+# SQLite's store in the origin private file system.
+sqlite-wasm-vfs = { version = "0.3", features = ["sahpool"] }
+web-sys = { version = "0.3", features = [
+    "Blob",
+    "File",
+    "FileSystemDirectoryHandle",
+    "FileSystemFileHandle",
+    "FileSystemGetDirectoryOptions",
+    "FileSystemGetFileOptions",
+    "FileSystemHandle",
+    "FileSystemHandleKind",
+    "FileSystemReadWriteOptions",
+    "FileSystemRemoveOptions",
+    "FileSystemSyncAccessHandle",
+    "MessageChannel",
+    "MessageEvent",
+    "MessagePort",
+] }
 
 [dev-dependencies]
 ferrybeam-core = { path = ".", features = ["test-utils"] }
