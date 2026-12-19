@@ -383,8 +383,10 @@ Rules for phones, built into the scripts:
   is never touched on Android (its APK is only inspected statically). System settings are never changed.
 - The phone must be unlocked, awake, and (for LAN tests) on the same Wi-Fi as the computer. A locked iPhone
   stops `e2e_ios.py`; nothing is retried.
-- Scripts default to a particular test device; pass your own with `-Serial` / `--serial` (adb serial) or
-  `--udid` (iPhone).
+- Android scripts use the phone adb picks by itself (`ANDROID_SERIAL`, or the only one connected); choose one with
+  `-Serial` / `--serial` (adb serial). An iPhone is named with `--udid` (from `xcrun devicectl list devices`).
+- On Windows, LAN tests with a phone need the FerryBeam executables allowed through Windows Firewall for inbound
+  connections (answer the first-run prompt with Allow, or add an inbound rule for the private network).
 - Received files live inside the app's private storage, so the phone side is checked from the hooks' log
   lines (`FB_TEST download progress …`, `FB_TEST download done … sha256=…`); the computer side hashes the
   files itself.

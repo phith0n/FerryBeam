@@ -1,7 +1,7 @@
 ﻿# Phone tests that need an unlocked Pixel on the same Wi-Fi as this PC.
 # Runs unattended once the phone is awake and unlocked:
 #
-#   powershell -Command "& '.\tool\android_followup.ps1' [-Serial 41130DLJH001A7] [-Phases pair,speed,flap,p2w,resume,offline,cli]"
+#   powershell -Command "& '.\tool\android_followup.ps1' [-Serial <adb serial>] [-Phases pair,speed,flap,p2w,resume,offline,cli]"
 #
 # Build first: tool\build_test_hooks.ps1 [-WindowsRelease].
 #
@@ -43,7 +43,7 @@
 # At the end the dev app's data is cleared (its test files go with it); the dev
 # app itself stays installed.
 param(
-  [string]$Serial = '41130DLJH001A7',
+  [string]$Serial = '',   # adb serial; empty: ANDROID_SERIAL or the only connected device
   [string[]]$Phases = @('security', 'pair', 'speed', 'flap', 'p2w', 'resume', 'offline', 'cli'),
   [string]$DefaultApk = "$PSScriptRoot\..\build\hooks\app-release-default.apk",
   [string]$Exe = "$PSScriptRoot\..\build\hooks\windows\ferrybeam.exe",
@@ -77,7 +77,8 @@ $summary = "$Work\summary.txt"
 
 function Note([string]$s) { $line = "$(Get-Date -Format HH:mm:ss) $s"; Write-Host $line; Add-Content -Encoding utf8 $summary $line }
 function Q([string]$s) { '"' + $s + '"' }
-function Adb { & adb.exe -s $Serial @args }   # adb.exe: plain "adb" would call this function
+$SerialArgs = @(if ($Serial) { '-s', $Serial })   # empty: adb picks ANDROID_SERIAL or the only device
+function Adb { & adb.exe @SerialArgs @args }   # adb.exe: plain "adb" would call this function
 function AdbPkg([string]$Command) {
   # Every package-level command goes through here: the package is always $Pkg.
   if ($Pkg -ne 'app.ferrybeam.dev') { throw "refusing: $Command on $Pkg" }
@@ -136,7 +137,7 @@ function Start-PhoneLog([string]$File) {
   $uid = ((Adb shell pm list packages -U $Pkg) | Where-Object { $_ -match "^package:$([regex]::Escape($Pkg)) " }) -replace '.*uid:', ''
   if (-not $uid) { throw "$Pkg is not installed" }
   Adb logcat -c
-  $script:logcat = Start-Process adb.exe -PassThru -WindowStyle Hidden -ArgumentList @('-s', $Serial, 'logcat', '-v', 'time', "--uid=$($uid.Trim())") -RedirectStandardOutput $File
+  $script:logcat = Start-Process adb.exe -PassThru -WindowStyle Hidden -ArgumentList @($SerialArgs + @('logcat', '-v', 'time', "--uid=$($uid.Trim())")) -RedirectStandardOutput $File
   $script:phoneLog = $File
 }
 function Stop-PhoneLog { if ($script:logcat -and -not $script:logcat.HasExited) { Stop-Process -Id $script:logcat.Id -Force }; $script:logcat = $null }
@@ -225,7 +226,7 @@ Note "phone ready: $((($wifi -split "`n") | Select-String 'inet ').Line.Trim())"
 if (-not $SkipInstall) {
   # adb install blocks while Google Play Protect asks the phone's owner a
   # question; that answer is theirs to give. Time out and stop instead.
-  $inst = Start-Process adb.exe -PassThru -WindowStyle Hidden -ArgumentList @('-s', $Serial, 'install', '-r', (Q (Resolve-Path $Apk).Path)) `
+  $inst = Start-Process adb.exe -PassThru -WindowStyle Hidden -ArgumentList @($SerialArgs + @('install', '-r', (Q (Resolve-Path $Apk).Path))) `
     -RedirectStandardOutput "$Work\install.out" -RedirectStandardError "$Work\install.err"
   if (-not $inst.WaitForExit(180000)) {
     Stop-Process -Id $inst.Id -Force
