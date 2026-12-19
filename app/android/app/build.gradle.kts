@@ -96,6 +96,14 @@ android {
 
     buildTypes {
         release {
+            // ARM only, matching `--target-platform android-arm,android-arm64`. Without
+            // this, plugins' own x86_64 libraries (ML Kit) end up in lib/x86_64 next to no
+            // Flutter or Rust library, and an x86_64 device (Chromebook, emulator) would
+            // pick that ABI and crash at launch instead of running the ARM code.
+            ndk {
+                abiFilters.clear()
+                abiFilters += listOf("armeabi-v7a", "arm64-v8a")
+            }
             signingConfig = if (releaseKey.isEmpty) {
                 signingConfigs.getByName("debug")
             } else {

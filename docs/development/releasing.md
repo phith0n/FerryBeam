@@ -100,7 +100,10 @@ Checks before anything is published:
   release key (its SHA-256 digest is `ANDROID_CERT_SHA256` in the workflow). A build without the signing secrets
   is signed with a throwaway debug key, which is fine for a trial run and never published. The APK contains
   64-bit and 32-bit ARM code (`--target-platform android-arm,android-arm64`), which covers phones; x86
-  (emulators, some Chromebooks) is left out to keep the download smaller. The App Bundle is built from the same
+  (emulators, some Chromebooks) is left out to keep the download smaller. The release build type filters
+  native code to these two ABIs, plugins' own libraries included, and the check fails on any other ABI: a
+  partial `lib/x86_64` would make such a device pick it and crash for want of Flutter's library, instead of
+  running the ARM code. The App Bundle is built from the same
   configuration with the same flags and gets the same hook and certificate checks; its package name and
   versions are not read back (the bundle's manifest is in a format `aapt2` cannot dump) and follow from the APK
   check.

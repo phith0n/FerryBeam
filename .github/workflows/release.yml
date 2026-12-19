@@ -237,6 +237,11 @@ jobs:
           [[ "$badging" == "package: name='app.ferrybeam' "* ]] || { echo "::error::wrong package name"; exit 1; }
           [[ "$badging" == *"versionName='$VERSION'"* ]] || { echo "::error::versionName is not $VERSION"; exit 1; }
 
+          # ARM only: a partial lib/<other ABI> (plugin libraries without Flutter's) would make
+          # such a device pick it and crash at launch.
+          abis="$(unzip -Z1 "$apk" 'lib/*' | cut -d/ -f2 | sort -u | xargs)"
+          [ "$abis" = "arm64-v8a armeabi-v7a" ] || { echo "::error::native code for ABIs '$abis', expected only arm64-v8a armeabi-v7a"; exit 1; }
+
           # No test hooks (docs/development/releasing.md, "No test hooks in release builds").
           for abi in arm64-v8a armeabi-v7a; do
             unzip -p "$apk" "lib/$abi/libapp.so" > "$RUNNER_TEMP/libapp.so"
@@ -267,6 +272,9 @@ jobs:
         run: |
           set -euo pipefail
           aab=app/build/app/outputs/bundle/release/app-release.aab
+
+          abis="$(unzip -Z1 "$aab" 'base/lib/*' | cut -d/ -f3 | sort -u | xargs)"
+          [ "$abis" = "arm64-v8a armeabi-v7a" ] || { echo "::error::App Bundle has native code for ABIs '$abis', expected only arm64-v8a armeabi-v7a"; exit 1; }
 
           for abi in arm64-v8a armeabi-v7a; do
             unzip -p "$aab" "base/lib/$abi/libapp.so" > "$RUNNER_TEMP/libapp.so"
