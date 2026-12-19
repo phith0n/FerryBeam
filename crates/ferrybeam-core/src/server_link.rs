@@ -13,10 +13,13 @@
 //! * Registration is redone whenever the wanted state (members, push token)
 //!   differs from what the server last accepted, and after the server
 //!   answered `not_found` to a mailbox read.
-//! * Outgoing operations are queued in the database (`outbox` table), packed
-//!   per recipient into envelopes of at most 16 KB and posted. The queue
-//!   entry is removed when the post succeeded or when the recipient
-//!   confirmed the operation over a direct sync session.
+//! * Outgoing ledger operations are queued in the database (`outbox`
+//!   table); outgoing messages wait as `waiting` deliveries. Both are packed
+//!   per recipient into envelopes of at most 16 KB and posted. A queued
+//!   operation leaves the queue when the post succeeded or when the
+//!   recipient confirmed it over a direct session; a message becomes
+//!   `mailed` when the post succeeded (and `delivered` only when the
+//!   recipient confirms it over a direct connection).
 //! * `rate_limited` blocks every server request until `Retry-After` passed;
 //!   other transient failures back off exponentially.
 
@@ -46,11 +49,12 @@ use zeroize::Zeroizing;
 use crate::{
     envelope,
     error::{Error, ErrorCode, Result},
-    hlc, net,
+    hlc,
+    msg::{Msg, MsgBody},
+    net,
     node::{lock, Inner},
-    op::{Op, OpBody},
-    store::OutboxEntry,
-    types::{ConnState, DeviceId, ItemId, RelayPolicy, ServerStatus},
+    op::Op,
+    types::{ConnState, DeviceId, Event, ItemId, RelayPolicy, ServerStatus},
 };
 
 /// Settings key of the push token.
@@ -76,7 +80,8 @@ const REFUSED_RETRY_MAX: Duration = Duration::from_secs(300);
 const SHUTDOWN_REGISTER_TIMEOUT: Duration = Duration::from_secs(2);
 /// Used when a `rate_limited` answer has no `Retry-After`.
 const DEFAULT_RETRY_AFTER: Duration = Duration::from_secs(30);
-/// Queue entries older than the server's mailbox lifetime are dropped.
+/// Queued ledger operations older than the server's mailbox lifetime are
+/// dropped.
 const OUTBOX_MAX_AGE_MS: u64 = 7 * 24 * 3600 * 1000;
 /// Smallest envelope budget after `too_large` answers.
 const MIN_ENVELOPE: usize = 1024;
@@ -534,7 +539,45 @@ async fn fetch_and_note(inner: &Arc<Inner>, client: &Client) {
 
 // ------------------------------------------------------------------- outbox
 
-/// Queues locally created small operations for members that are not
+/// Something waiting to be mailed to one recipient.
+#[derive(Clone, Debug)]
+enum Item {
+    /// A ledger operation of this device (queued in `outbox`).
+    Op(Op),
+    /// A message of this device whose delivery is still `waiting`.
+    Msg(Msg),
+}
+
+impl Item {
+    /// The timeline item it concerns (messages only).
+    fn item_id(&self) -> Option<ItemId> {
+        match self {
+            Item::Msg(m) if matches!(m.body, MsgBody::Text { .. } | MsgBody::File { .. }) => {
+                Some(m.id())
+            }
+            _ => None,
+        }
+    }
+}
+
+fn sealed_len(items: &[Item]) -> usize {
+    let (ops, msgs) = split(items);
+    envelope::sealed_len(&ops, &msgs)
+}
+
+fn split(items: &[Item]) -> (Vec<Op>, Vec<Msg>) {
+    let mut ops = Vec::new();
+    let mut msgs = Vec::new();
+    for item in items {
+        match item {
+            Item::Op(op) => ops.push(op.clone()),
+            Item::Msg(msg) => msgs.push(msg.clone()),
+        }
+    }
+    (ops, msgs)
+}
+
+/// Queues ledger operations this device wrote for members that are not
 /// connected, and asks to wake members that need an operation too large for
 /// an envelope.
 pub(crate) fn enqueue(inner: &Arc<Inner>, ops: &[Op]) {
@@ -560,22 +603,14 @@ pub(crate) fn enqueue(inner: &Arc<Inner>, ops: &[Op]) {
         return;
     }
     let max = lock(&inner.server.state).max_envelope;
-    let (fit, big): (Vec<&Op>, Vec<&Op>) = own
-        .into_iter()
-        .partition(|op| envelope::sealed_len(std::slice::from_ref(*op)) <= max);
+    let (fit, big): (Vec<&Op>, Vec<&Op>) =
+        own.into_iter().partition(|op| envelope::op_fits(op, max));
     if !fit.is_empty() {
         let ids: Vec<ItemId> = fit.iter().map(|op| op.id()).collect();
         if let Err(e) = inner.store.outbox_add(&offline, &ids, hlc::wall_ms()) {
             warn!("cannot queue operations for offline delivery: {e}");
         } else {
-            let mut st = lock(&inner.server.state);
-            st.outbox_nonempty = true;
-            if st.outbox_failures == 0 {
-                let due = Instant::now() + BATCH_DELAY;
-                st.outbox_due = Some(st.outbox_due.map_or(due, |t| t.min(due)));
-            }
-            drop(st);
-            kick(inner);
+            schedule_flush(inner);
         }
     }
     if !big.is_empty() {
@@ -583,6 +618,47 @@ pub(crate) fn enqueue(inner: &Arc<Inner>, ops: &[Op]) {
             request_wake(inner, device);
         }
     }
+}
+
+/// Messages this device just wrote (their deliveries are `waiting`): those
+/// for recipients that are not connected go into their mailboxes soon;
+/// recipients of a message too large for an envelope are woken up instead.
+pub(crate) fn msgs_written(inner: &Arc<Inner>, msgs: &[Msg]) {
+    if !active(inner) {
+        return;
+    }
+    let max = lock(&inner.server.state).max_envelope;
+    let mut mail = false;
+    for msg in msgs {
+        let fits = envelope::msg_fits(msg, max);
+        for recipient in &msg.recipients {
+            if fits {
+                // Also for a recipient that is connected now: should the
+                // connection end before it confirms, the mailbox takes over.
+                mail = true;
+            } else {
+                // It waits for a direct connection (or expires).
+                let _ = inner.store.set_nomail(recipient, msg.stamp);
+                if inner.peer_state(recipient) == ConnState::Offline {
+                    request_wake(inner, *recipient);
+                }
+            }
+        }
+    }
+    if mail {
+        schedule_flush(inner);
+    }
+}
+
+fn schedule_flush(inner: &Inner) {
+    let mut st = lock(&inner.server.state);
+    st.outbox_nonempty = true;
+    if st.outbox_failures == 0 {
+        let due = Instant::now() + BATCH_DELAY;
+        st.outbox_due = Some(st.outbox_due.map_or(due, |t| t.min(due)));
+    }
+    drop(st);
+    kick(inner);
 }
 
 /// Mails this device's removal of itself to every member, once, without
@@ -605,7 +681,7 @@ pub(crate) fn deliver_farewell(inner: &Arc<Inner>, ops: &[Op]) {
         if device == inner.me {
             continue;
         }
-        let Ok(sealed) = envelope::seal_batch(ops, &device, max) else {
+        let Ok(sealed) = envelope::seal(ops, &[], &device, max) else {
             continue;
         };
         let client = client.clone();
@@ -626,16 +702,17 @@ fn acked(inner: &Inner, peer: &DeviceId, author: &DeviceId) -> u64 {
         .unwrap_or(0)
 }
 
-/// Splits `ops` into consecutive groups whose envelope fits in `max` bytes.
-fn pack(ops: Vec<Op>, max: usize) -> Vec<Vec<Op>> {
-    let mut out: Vec<Vec<Op>> = Vec::new();
-    let mut current: Vec<Op> = Vec::new();
-    for op in ops {
-        current.push(op);
-        if current.len() > 1 && envelope::sealed_len(&current) > max {
-            let op = current.pop();
+/// Splits `items` into consecutive groups whose envelope fits in `max`
+/// bytes (an item that does not fit alone stays alone).
+fn pack(items: Vec<Item>, max: usize) -> Vec<Vec<Item>> {
+    let mut out: Vec<Vec<Item>> = Vec::new();
+    let mut current: Vec<Item> = Vec::new();
+    for item in items {
+        current.push(item);
+        if current.len() > 1 && (sealed_len(&current) > max || current.len() > 1024) {
+            let item = current.pop();
             out.push(std::mem::take(&mut current));
-            current.extend(op);
+            current.extend(item);
         }
     }
     if !current.is_empty() {
@@ -645,30 +722,32 @@ fn pack(ops: Vec<Op>, max: usize) -> Vec<Vec<Op>> {
 }
 
 /// Reports a delivery problem once per recipient and kind until a delivery
-/// to that recipient succeeds again.
-fn notify_once(inner: &Inner, recipient: &DeviceId, code: ErrorCode, ops: &[Op], reason: &str) {
+/// to that recipient succeeds again. The event names the recipient and the
+/// first message concerned.
+fn notify_once(inner: &Inner, recipient: &DeviceId, code: ErrorCode, items: &[Item], reason: &str) {
     if !lock(&inner.server.state)
         .notified
         .insert((*recipient, code))
     {
         return;
     }
-    let item = ops
-        .iter()
-        .find(|op| matches!(op.body, OpBody::Text { .. } | OpBody::File { .. }))
-        .map(Op::id);
+    let item = items.iter().find_map(Item::item_id);
     warn!(peer = %recipient.short(), "offline delivery: {reason}");
-    inner.emit_error(
+    inner.emit(Event::Error {
         code,
-        format!("offline delivery to {}: {reason}", recipient.short()),
+        message: format!("offline delivery to {}: {reason}", recipient.short()),
         item,
-    );
+        device: Some(*recipient),
+    });
 }
 
-/// Removes queue entries that are no longer needed: delivered by direct
-/// sync, recipient no longer a member, or older than the mailbox lifetime.
-/// Returns the rest, grouped by recipient.
-fn prune(inner: &Inner) -> Result<BTreeMap<DeviceId, Vec<OutboxEntry>>> {
+/// Removes queued operations that are no longer needed (delivered by a
+/// direct session, recipient no longer a member, older than the mailbox
+/// lifetime) and collects what is left to mail, by recipient: queued
+/// operations first, then waiting messages. Messages to devices that are
+/// not members were cancelled when the membership changed; expired ones by
+/// the expiry sweep.
+fn prune(inner: &Inner) -> Result<BTreeMap<DeviceId, Vec<Item>>> {
     let entries = inner.store.outbox()?;
     let members: HashSet<DeviceId> = inner
         .store
@@ -677,23 +756,33 @@ fn prune(inner: &Inner) -> Result<BTreeMap<DeviceId, Vec<OutboxEntry>>> {
         .map(|m| m.device)
         .collect();
     let now_ms = hlc::wall_ms();
-    let mut keep: BTreeMap<DeviceId, Vec<OutboxEntry>> = BTreeMap::new();
+    let mut keep: BTreeMap<DeviceId, Vec<Item>> = BTreeMap::new();
     let mut gone: BTreeMap<DeviceId, Vec<ItemId>> = BTreeMap::new();
     for e in entries {
         let stale = e.recipient == inner.me
             || !members.contains(&e.recipient)
             || e.added_ms.saturating_add(OUTBOX_MAX_AGE_MS) < now_ms
             || acked(inner, &e.recipient, &e.author) >= e.seq;
-        if stale {
-            gone.entry(e.recipient)
-                .or_default()
-                .push(ItemId::new(e.author, e.seq));
+        let op = if stale {
+            None
         } else {
-            keep.entry(e.recipient).or_default().push(e);
+            inner.store.op_at(&e.author, e.seq).ok().flatten()
+        };
+        match op {
+            Some(op) => keep.entry(e.recipient).or_default().push(Item::Op(op)),
+            None => gone
+                .entry(e.recipient)
+                .or_default()
+                .push(ItemId::new(e.author, e.seq)),
         }
     }
     for (recipient, ids) in gone {
         inner.store.outbox_remove(&recipient, &ids)?;
+    }
+    for (recipient, msg) in inner.store.mailable()? {
+        if recipient != inner.me && members.contains(&recipient) {
+            keep.entry(recipient).or_default().push(Item::Msg(msg));
+        }
     }
     let mut st = lock(&inner.server.state);
     st.outbox_nonempty = !keep.is_empty();
@@ -703,7 +792,41 @@ fn prune(inner: &Inner) -> Result<BTreeMap<DeviceId, Vec<OutboxEntry>>> {
     Ok(keep)
 }
 
-/// Posts queued operations for offline recipients.
+/// Mailed (the server took it): queued operations leave the queue,
+/// messages become `mailed`.
+fn note_mailed(inner: &Inner, recipient: &DeviceId, batch: &[Item]) {
+    let (ops, msgs) = split(batch);
+    if !ops.is_empty() {
+        let ids: Vec<ItemId> = ops.iter().map(Op::id).collect();
+        if let Err(e) = inner.store.outbox_remove(recipient, &ids) {
+            warn!("cannot update the delivery queue: {e}");
+        }
+    }
+    if !msgs.is_empty() {
+        let stamps: Vec<u64> = msgs.iter().map(|m| m.stamp).collect();
+        match inner.store.mark_mailed(recipient, &stamps) {
+            Ok(changed) => inner.deliveries_changed(&changed),
+            Err(e) => warn!("cannot record a delivery: {e}"),
+        }
+    }
+}
+
+/// The server will never take this item for `recipient`: a queued
+/// operation leaves the queue; a message waits for a direct connection.
+fn give_up_mailing(inner: &Inner, recipient: &DeviceId, batch: &[Item]) {
+    for item in batch {
+        match item {
+            Item::Op(op) => {
+                let _ = inner.store.outbox_remove(recipient, &[op.id()]);
+            }
+            Item::Msg(msg) => {
+                let _ = inner.store.set_nomail(recipient, msg.stamp);
+            }
+        }
+    }
+}
+
+/// Posts queued operations and waiting messages for offline recipients.
 async fn flush(inner: &Arc<Inner>, client: &Client) {
     let queued = match prune(inner) {
         Ok(q) => q,
@@ -714,7 +837,7 @@ async fn flush(inner: &Arc<Inner>, client: &Client) {
     };
     let now = Instant::now();
     let stats = &inner.server.stats;
-    for (recipient, entries) in queued {
+    for (recipient, items) in queued {
         let paused = {
             let mut st = lock(&inner.server.state);
             match st.paused.get(&recipient) {
@@ -726,30 +849,22 @@ async fn flush(inner: &Arc<Inner>, client: &Client) {
                 None => false,
             }
         };
-        // Connected peers get the operations over the sync session; their
-        // entries go away once acknowledged.
+        // Connected peers get operations and messages over the session;
+        // they leave the queue once confirmed there.
         if paused || inner.peer_state(&recipient) != ConnState::Offline {
             continue;
         }
-        let mut ops = Vec::with_capacity(entries.len());
-        let mut missing = Vec::new();
-        for e in &entries {
-            match inner.store.op_at(&e.author, e.seq) {
-                Ok(Some(op)) => ops.push(op),
-                _ => missing.push(ItemId::new(e.author, e.seq)),
-            }
-        }
-        if !missing.is_empty() {
-            let _ = inner.store.outbox_remove(&recipient, &missing);
-        }
         let max = lock(&inner.server.state).max_envelope;
-        for batch in pack(ops, max) {
-            let ids: Vec<ItemId> = batch.iter().map(Op::id).collect();
-            let sealed = match envelope::seal_batch(&batch, &recipient, max) {
+        for batch in pack(items, max) {
+            let (ops, msgs) = split(&batch);
+            let sealed = match envelope::seal(&ops, &msgs, &recipient, max) {
                 Ok(s) => s,
                 Err(e) => {
+                    // Too large for the mailbox (the server's limit went
+                    // down): it waits for a direct connection.
                     debug!("cannot seal envelope: {e}");
-                    let _ = inner.store.outbox_remove(&recipient, &ids);
+                    give_up_mailing(inner, &recipient, &batch);
+                    request_wake(inner, recipient);
                     continue;
                 }
             };
@@ -759,9 +874,7 @@ async fn flush(inner: &Arc<Inner>, client: &Client) {
                     stats
                         .ops_sent
                         .fetch_add(batch.len() as u64, Ordering::Relaxed);
-                    if let Err(e) = inner.store.outbox_remove(&recipient, &ids) {
-                        warn!("cannot update the delivery queue: {e}");
-                    }
+                    note_mailed(inner, &recipient, &batch);
                     let mut st = lock(&inner.server.state);
                     st.outbox_failures = 0;
                     st.notified.retain(|(d, _)| *d != recipient);
@@ -790,10 +903,11 @@ async fn flush(inner: &Arc<Inner>, client: &Client) {
                         Some(ApiCode::Forbidden) | Some(ApiCode::NotFound) => {
                             // Usually the recipient has not re-registered
                             // since the membership changed (it just paired
-                            // and went to the background). Keep the queue
-                            // and retry with a long backoff; entries leave
-                            // it on success, direct sync, membership end or
-                            // age. Only persistent refusals are reported.
+                            // and went to the background). Keep everything
+                            // and retry with a long backoff; it leaves the
+                            // queue on success, direct delivery, membership
+                            // end or age. Only persistent refusals are
+                            // reported.
                             bump(&stats.deliveries_refused);
                             let tuning = &inner.cfg.tuning;
                             let report = {
@@ -831,7 +945,7 @@ async fn flush(inner: &Arc<Inner>, client: &Client) {
                             return;
                         }
                         Some(ApiCode::TooLarge) | Some(ApiCode::BadRequest) => {
-                            let _ = inner.store.outbox_remove(&recipient, &ids);
+                            give_up_mailing(inner, &recipient, &batch);
                             notify_once(
                                 inner,
                                 &recipient,
@@ -854,7 +968,7 @@ async fn flush(inner: &Arc<Inner>, client: &Client) {
         }
     }
     // Whatever is left waits for a paused recipient, a peer that is
-    // connected right now (pruned when it acknowledges), or the next nudge.
+    // connected right now (it leaves once confirmed), or the next nudge.
     let left = prune(inner).map(|q| !q.is_empty()).unwrap_or(true);
     let mut st = lock(&inner.server.state);
     let now = Instant::now();
@@ -1178,28 +1292,54 @@ mod tests {
     #[test]
     fn packing_respects_the_limit_and_order() {
         let author = SecretKey::generate();
-        let ops: Vec<Op> = (1..=40)
-            .map(|seq| {
-                let text = "x".repeat(900);
-                Op::create(
+        let to = DeviceId::from(SecretKey::generate().public());
+        let mut items: Vec<Item> = vec![Item::Op(
+            Op::create(
+                &author,
+                1,
+                1 << 16,
+                [0; 32],
+                crate::op::OpBody::DeviceInfo {
+                    name: "pc".into(),
+                    platform: crate::types::Platform::Cli,
+                    relay_url: None,
+                },
+            )
+            .unwrap(),
+        )];
+        items.extend((1..=40).map(|stamp| {
+            Item::Msg(
+                Msg::create(
                     &author,
-                    seq,
-                    seq << 16,
-                    if seq == 1 { [0; 32] } else { [7; 32] },
-                    OpBody::Text { text },
+                    crate::types::CircleId::from_bytes([1; 16]),
+                    stamp,
+                    vec![to],
+                    false,
+                    MsgBody::Text {
+                        text: "x".repeat(900),
+                    },
                 )
-                .unwrap()
-            })
-            .collect();
-        let batches = pack(ops.clone(), envelope::MAX_ENVELOPE_BYTES);
+                .unwrap(),
+            )
+        }));
+        let batches = pack(items.clone(), envelope::MAX_ENVELOPE_BYTES);
         assert!(batches.len() > 1);
         assert!(batches
             .iter()
-            .all(|b| envelope::sealed_len(b) <= envelope::MAX_ENVELOPE_BYTES));
-        let flat: Vec<Op> = batches.into_iter().flatten().collect();
-        assert_eq!(flat, ops);
-        // A single operation larger than the budget stays alone.
-        let batches = pack(ops[..3].to_vec(), 500);
+            .all(|b| sealed_len(b) <= envelope::MAX_ENVELOPE_BYTES));
+        let order = |items: &[Item]| -> Vec<String> {
+            items
+                .iter()
+                .map(|i| match i {
+                    Item::Op(op) => format!("op{}", op.seq),
+                    Item::Msg(m) => format!("msg{}", m.stamp),
+                })
+                .collect()
+        };
+        let flat: Vec<Item> = batches.into_iter().flatten().collect();
+        assert_eq!(order(&flat), order(&items));
+        // A single item larger than the budget stays alone.
+        let batches = pack(items[..3].to_vec(), 500);
         assert_eq!(batches.len(), 3);
     }
 }

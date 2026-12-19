@@ -3,6 +3,8 @@
 本文档描述核心库 `crates/ferrybeam-core` 对外的全部接口，目标是：只看这份文档就能写出命令行端和
 Dart（flutter_rust_bridge）绑定。规格见 `docs/design.md`；与规格不一致的地方集中列在第 14 节；
 成员模型（规则集 Ω：谁算成员、移除为什么是终局的、代价是什么）在第 13 节。
+**消息模型是点对点的**（`docs/p2p-design.md`，2026-11-18 起）：每条消息写明发给哪几台设备，只在作者与这些设备之间传递；
+设备圈的日志（成员账本）只记成员变更和设备信息。
 
 目录：1 概览 · 2 生命周期与线程 · 3 配置 · 4 数据类型 · 5 方法 · 6 事件 · 7 错误码 · 8 密钥保护器 ·
 9 离线投递（服务端客户端） · 10 线上协议 · 11 限制与行为细节 · 12 用法示例与绑定建议 · 13 成员模型 · 14 与规格的偏离 · 15 状态
@@ -23,7 +25,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
   `identity.key`（经密钥保护器包裹的设备私钥）、`ferrybeam.db`（SQLite）、`lock`、`files/`（FerryBeam 保管的文件：收到的文件、
   下载中的 `.fbpart`、手机交给核心库保管的待发送文件，见第 16 节）。数据目录可以在两次启动之间整体搬家（iOS 更新会这样），
   `files/` 下的文件在数据库里按相对数据目录的位置记录。
-- 数据库布局版本是 1。发布前不做任何迁移：布局不一致的数据库 `Node::start` 返回 `storage` 错误（文案提示删除数据目录）。
+- 数据库布局版本是 2（点对点消息，2026-11-18）。发布前不做任何迁移：布局不一致的数据库 `Node::start` 返回 `storage` 错误（文案提示删除数据目录）。
 - 不需要 `protoc`：线上消息用 prost 的派生宏手写，在 `ferrybeam_core::proto`。
 - `test-utils` 特性只给测试用（进程内中转的自签证书、仅中转端点、路径覆盖、限速），发布构建不得开启。
 
@@ -61,7 +63,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
   同步方法只做内存和 SQLite 操作，通常在毫秒级返回，但会短暂阻塞调用线程，不要在 UI 帧回调里批量调用。
 - **`async` 方法**需要在某个 Tokio 运行时里 await（FRB 的运行时即可），或者在无运行时的线程里用
   `node.block_on(node.join(ticket))`（`fn block_on<F: Future>(&self, f: F) -> F::Output`，同样不能在异步代码里调用）。
-- 事件流不重放历史（见第 6 节），所以**一切状态都可重读**：`device()`、`circle()`、`timeline()`、`item()`、
+- 事件流不重放历史（见第 6 节），所以**一切状态都可重读**：`device()`、`circle()`、`timeline()`、`item()`、`conversations()`、
   `settings()`、`pending_pairing_requests()`。界面晚于事件启动时，先订阅事件，再重读一遍状态。
 
 ### 2.3 关闭
@@ -119,6 +121,8 @@ pub const OFFICIAL_SERVER: &str = "https://api.ferrybeam.com";     // 官方服�
 `mailbox_poll_interval` 60 秒（运行期间定期读信箱的间隔，桌面端没有推送靠它）；`server_retry_min` 2 秒、`server_retry_max` 300 秒
 （登记、投递、读信箱失败后的指数退避）；`wake_interval` 120 秒（同一设备两次唤醒的最短间隔）；
 `mailbox_refused_report_after` 10 分钟（某成员持续拒收多久才发 `mailbox_forbidden` 事件）。
+消息（`docs/p2p-design.md` 6.4）：`delivery_ttl` 30 天（一直没能交出去——还是 `waiting`——的投递多久后标为 `expired`、不再重试；
+本机发出的文件在清理规则下最多受保护这么久）。
 
 中转的选择：策略为 `Offline` → 不配置任何中转；否则按 `relay` 设置：`Custom(url)` → 这一个地址；`IrohPublic` → iroh 公共中转
 （iroh 自己在它的几个中转里选最近的）；`Official`（没有选过）→ `OFFICIAL_RELAY`（`official_services` 为 false 时 iroh 公共中转）。
@@ -146,7 +150,10 @@ mDNS 和"上次直连地址"传播。
 |---|---|---|
 | `DeviceId` | 32 字节 Ed25519 公钥 = iroh `EndpointId` | 64 位小写十六进制；`FromStr`、`Display`、`short()`（前 10 位） |
 | `CircleId` | 16 字节随机数 | 32 位十六进制 |
-| `ItemId { author: DeviceId, seq: u64 }` | 一条操作 / 时间线条目的标识 | `<author 十六进制>:<seq>`；`FromStr`、`Display` |
+| `ItemId { author: DeviceId, seq: u64 }` | 一条消息（时间线条目）的标识：`seq` 是这条消息的 `stamp`（作者的混合逻辑时钟，约 18 位十进制），不是日志位置。同一条消息在所有当事设备上 ID 相同 | `<author 十六进制>:<stamp>`；`FromStr`、`Display` |
+| `SendTo` | 发给谁：`All`（发送那一刻的全部其他在册成员）或 `Devices(Vec<DeviceId>)` | `{"kind":"all"}` / `{"kind":"devices","devices":["…"]}` |
+| `Scope` | 时间线范围：`Everything`（全部）、`All`（"所有设备"对话）、`With(DeviceId)`（与某台设备的对话） | `{"kind":"everything"}` / `{"kind":"all"}` / `{"kind":"with","device":"…"}` |
+| `DeliveryState` | 见 4.1 | snake_case |
 | `Platform` | `Windows \| Android \| Linux \| Macos \| Ios \| Cli` | 小写：`windows` … `cli` |
 | `ConnState` | `Offline \| Relay \| Direct` | `offline` / `relay` / `direct` |
 | `RelayPolicy` | `Default \| DirectOnly \| Offline` | `default` / `direct_only` / `offline`；`FromStr` 也接受 `direct-only` |
@@ -168,20 +175,30 @@ pub struct ServerStatus { url: Option<String>,  // 在用的服务端：server_u
                           configured: bool,   // 有服务端可用（见上）且使用内置客户端
                           active: bool,       // configured 且策略不是 Offline
                           registered: bool,   // 服务端持有本机登记（就本机所知）
-                          pending_deliveries: u64 }  // 待投递队列长度（每个操作 × 每个接收方算一条）
+                          pending_deliveries: u64 }  // 待进信箱的：排队的账本操作 + 还是 waiting 的消息，每项 × 每个接收方算一条
 ```
 
-### 4.1 时间线条目
+### 4.1 时间线条目（消息）
+
+时间线上的每一条是一条**消息**（文字或文件），由作者签名、写明接收名单（`docs/p2p-design.md` 第 4 节）。
+本机只持有自己发出的和发给本机的消息。撤回（`Retract`）和本版本不认识的消息也是消息，但不出现在时间线上。
 
 ```rust
 pub struct TimelineItem {
-    pub id: ItemId,
-    pub timestamp_ms: u64,     // 混合逻辑时钟的毫秒部分（Unix 毫秒），用于显示
-    pub hlc: u64,              // 完整时间戳；排序键是 (hlc, id.author, id.seq)
-    pub author_name: String,   // 查询时作者的当前名字
+    pub id: ItemId,                 // (author, stamp)
+    pub timestamp_ms: u64,          // stamp 的毫秒部分（Unix 毫秒），用于显示
+    pub hlc: u64,                   // 完整 stamp；排序键是 (hlc, id.author)
+    pub author_name: String,        // 作者在册时取当前名字，否则取本机见过的最后一个名字（换圈、被移除后仍可显示）
     pub is_mine: bool,
-    pub content: ItemContent,  // JSON 中被展平
+    pub to_all: bool,               // 作者选的是"所有设备"（"所有设备"对话）
+    pub recipients: Vec<Recipient>, // 接收名单（本机是接收者时含本机），按设备 ID 排序，带名字
+    pub deliveries: Vec<Delivery>,  // 仅本机发出的：每个接收者的投递状态，与 recipients 同序；收到的消息为空
+    pub content: ItemContent,       // JSON 中被展平
 }
+pub struct Recipient { pub device: DeviceId, pub name: String, pub platform: Option<Platform>, pub is_self: bool }
+// name / platform：在册成员取当前值，否则取本机见过的最后一个（从没见过时 name 是 ID 前 8 位、platform 是 None）
+pub struct Delivery  { pub device: DeviceId, pub state: DeliveryState, pub updated_ms: u64 }
+pub enum DeliveryState { Waiting, Mailed, Delivered, Fetched, Expired, Cancelled, Refused }   // JSON：snake_case
 pub enum ItemContent { Text { text: String }, File(FileItem) }
 pub struct FileItem {
     pub name: String,              // 发送方给的原始文件名，仅用于显示（落盘用清洗后的名字）
@@ -199,18 +216,47 @@ pub struct FileItem {
     pub error_code: Option<ErrorCode>, // Failed / SourceUnavailable 的机器可读原因，界面据此本地化
     pub path: ConnState,           // 正在进行的下载当前走的路径；没有传输连接时为 Offline
     pub done_path: Option<ConnState>, // 仅本机下载完成的条目：完成时所走的路径（direct / relay），已持久化；其余为 None
-    pub recipients: Vec<DeviceId>,    // 发送方指定的接收设备（它们自动下载，其余设备只列出、点了才下）；空 = 所有设备
+}
+```
+
+`FileItem.recipients` 已删除（接收名单在 `TimelineItem.recipients`）。
+
+**投递状态**（作者对每条自己发出的消息、每台接收设备各记一个，只前进不后退：`waiting → mailed → delivered → fetched`；
+`waiting` 可以变为 `expired`；`waiting` / `mailed` 可以变为 `cancelled` / `refused`）：
+
+| 状态 | 含义 | 界面用词（建议） |
+|---|---|---|
+| `waiting` | 还没交给任何人 | 等待对方上线 |
+| `mailed` | 已存进对方的服务端信箱，对方还没确认（只走过信箱、双方还没同时在线过的消息一直停在这里） | 已发出 |
+| `delivered` | 对方设备确认收到 | 已送达 |
+| `fetched` | 仅文件：对方已完整拿到文件（从本机，或从别的接收设备拿到后向本机回报） | 已收到 |
+| `expired` | `Tuning::delivery_ttl`（30 天）一直是 `waiting`，不再重试 | 未送达 |
+| `cancelled` | 对方不再是成员、本机换圈 / 退出，或消息在送到前被本机删除 / 撤回 | 不显示，或"已取消" |
+| `refused` | 对方明确拒收（不应出现：有缺陷或对方不守规矩） | 发送失败 |
+
+```rust
+pub struct Conversation {           // conversations() 的一项
+    pub scope: Scope,               // All 或 With(设备)，直接传给 timeline()
+    pub name: String,               // 设备名；All 时为空，由界面给文案
+    pub platform: Option<Platform>, // 设备平台（在册成员取当前值，否则取见过的最后一个）；All 时为 None
+    pub is_member: bool,            // 该设备现在是否在册（All 恒为 true）
+    pub last: Option<TimelineItem>, // 最近一条
 }
 ```
 
 JSON 例：
 
 ```json
-{"id":"ab12…ef:7","timestamp_ms":1794730797073,"hlc":117619477516976129,"author_name":"电脑","is_mine":false,
+{"id":"ab12…ef:117632523434721280","timestamp_ms":1794730797073,"hlc":117632523434721280,"author_name":"电脑","is_mine":false,
+ "to_all":false,"recipients":[{"device":"cd34…","name":"手机","platform":"android","is_self":true}],"deliveries":[],
  "kind":"file","name":"a.bin","size":1234,"mime":"application/octet-stream","batch_id":null,"rel_path":null,
  "state":"downloading","bytes_done":512,"local_path":null,"internal":false,"stored_at_ms":null,"exported_at_ms":null,
- "error":null,"error_code":null,"path":"direct"}
-{"id":"ab12…ef:8", …, "kind":"text","text":"你好"}
+ "error":null,"error_code":null,"path":"direct","done_path":null}
+{"id":"cd34…:117632523434721281", …, "is_mine":true,"to_all":true,
+ "recipients":[{"device":"ab12…","name":"电脑","platform":"windows","is_self":false},{"device":"ef56…","name":"平板","platform":"ios","is_self":false}],
+ "deliveries":[{"device":"ab12…","state":"delivered","updated_ms":1794730797100},{"device":"ef56…","state":"waiting","updated_ms":1794730797073}],
+ "kind":"text","text":"你好"}
+{"scope":{"kind":"with","device":"ab12…"},"name":"电脑","platform":"windows","is_member":true,"last":{…}}
 ```
 
 ### 4.2 文件状态机（`FileState`）
@@ -223,10 +269,10 @@ JSON 例：
 | `Downloading` | 正在收字节 | `Done` / 各等待态 / `Failed` |
 | `WaitingDirect` | 策略要求等直连（`DirectOnly`，或用户选了"等直连"） | 路径变直连后自动 `Downloading` |
 | `NeedRelayConfirm` | 等用户回答"是否走中转"（同时有 `RelayConfirmNeeded` 事件） | `confirm_relay` 后 `Downloading` 或 `WaitingDirect` |
-| `WaitingPeer` | 没有任何在线成员持有该文件；自动重试 | 成员上线后自动继续 |
+| `WaitingPeer` | 作者和这条消息的其他接收设备都不在线；自动重试 | 它们上线后自动继续 |
 | `Done` | 完整收到且整文件 BLAKE3 校验通过，已改名到最终位置 | 文件不见了再被请求时、`delete_stored` / `cleanup` 后回到 `Remote` |
 | `Failed` | 失败（`error_code` 说明原因），可 `download()` 重试。磁盘相关：`too_large`（超过 `max_file_size`）、`insufficient_space`（空间不足，见 11.7） | `Queued` |
-| `SourceUnavailable` | 源文件在发送方被改动或删除；发送方自己的条目在 `delete_stored` / `cleanup` 删掉保管的副本后也是这个状态（`error_code` 为空） | `Queued`（`download()` 重试，其他成员可能有完整副本） |
+| `SourceUnavailable` | 源文件在发送方被改动或删除；或作者和其他接收设备都已不是成员（`error_code = not_member`，5.6）；发送方自己的条目在 `delete_stored` / `cleanup` 删掉保管的副本后也是这个状态（`error_code` 为空） | `Queued`（`download()` 重试，其他接收设备可能有完整副本） |
 
 `FileState::is_active()`：`Queued / Downloading / WaitingDirect / NeedRelayConfirm / WaitingPeer`，即后台有下载任务。
 
@@ -255,14 +301,15 @@ JSON 例：
 且对方已确认持有我的全部操作"。`rtt_ms` 是这条连接当前所选路径的往返时间（iroh 的估计值），给"连接诊断"页显示。
 
 `async fn wait_synced(&self, timeout: Duration) -> bool`
-等到"至少连上一个成员，且所有已连上的成员都 `in_sync`"，或超时返回 `false`。命令行的一次性命令（发完文字就退出）
-用它判断何时可以退出；没有其他成员或都离线时会等满超时。
+等到"至少连上一个成员，且所有已连上的成员都 `in_sync`"，或超时返回 `false`。**只表示成员账本已同步**，不表示任何消息已送达
+（等消息用 `wait_delivered`，5.5）；没有其他成员或都离线时会等满超时。
 
 `async fn remove_member(&self, id: DeviceId) -> Result<()>`
 把设备移出圈：为它每一个仍在册的标签各签一条 `MemberRemove`（通常只有一条），截止点是本机已核实的对方日志末尾。立即生效：本机关闭与它的
 全部连接并拒绝之后的连接；其他成员同步到后同样处理；被移除的设备得知后先把它所知的告诉一名成员（13.5，通常不到一秒），
 然后另起单人新圈并发 `Error{removed_from_circle}`。
-**移除是终局的，且永久有效**：被移除的设备回不来，它在截止点之后签的文字、文件、拉新设备一律不算数。
+**移除是终局的，且永久有效**：被移除的设备回不来，它在截止点之后签的成员操作一律不算数；它发来的消息一律不收；
+本机发给它、还没送到的消息全部取消（`cancelled`）。
 代价（第 13 节）：它**仍然可以移除别的设备**，直至把整个圈解散——受影响的设备收到 `removed_from_circle`，需要重新配对；
 任何设备上的内容都不会被删除。截止点之后由对方拉进来的设备会被一并截掉，所以若某个已连接的成员持有的对方日志比本机长，
 本方法先等它同步过来（最多 5 秒），然后**无论如何都按本机已核实的末尾签发**：移除永远不会被拒绝或卡住（上一版的 `NotSynced` 已删除）。
@@ -272,7 +319,8 @@ JSON 例：
 主动退出：签一条移除自己的操作，进入**离开中**状态（`circle().leaving == true`）。本机留在原来的圈里继续连接各成员，直到**有一名成员
 收下这条移除**——以该成员的拒绝帧里出现了这条移除为准（它随日志同步、进信箱，并在之后每次连接时出示）；那时才另起单人新圈，
 发 `circle_changed`，并把这条移除再直接投进各成员的信箱一次（换圈后发给旧成员的信箱队列被丢弃）。本方法最多等 4 秒就返回 `Ok`，
-没等到时离开在后台继续（重启后也继续）。离开中写的内容对原来的圈不算数。本机时间线上已有的内容**全部保留**。
+没等到时离开在后台继续（重启后也继续）。离开中写的成员操作对原来的圈不算数；离开中不能发送消息（`invalid_state`），也不收消息。
+本机已有的消息**全部保留**；本机发出、还没送到的投递在开始离开时全部取消。
 离开中可以调用 `join`：配对成功（发起方接受）时离开才结束；配对失败时离开照常继续。只有自己时是空操作。
 
 ### 5.3 配对
@@ -296,8 +344,9 @@ JSON 例：
 用票据加入对方的圈。连接对方 → 出示密钥和本机名字 / 平台 → **等待对方用户确认** → 收到圈快照 → 采用对方的圈。
 发起方在同一条配对连接上把各设备的日志发过来；本方法在本机**凭这些日志确认了自己的准入**之后才返回（准入只在签发者的日志上算数，
 见第 13 节），所以成功返回时成员名单已更新。日志没收全而对方已断开时，转由与对方的同步连接补取，`Tuning::join_sync_timeout`（30 秒）
-内仍不成则放弃本次加入：这次加入期间收下的别人的日志被删掉（其中已下载了文件的作者除外），回到单人圈并返回 `PairingInterrupted`。
-加入过程中进程被杀时，下次启动给同样长的时间，仍不成同样放弃。配对连接上收下的数据合计不超过 256 MiB。本机原有的单人圈被放弃，本机自己的时间线内容保留并同步到新圈。
+内仍不成则放弃本次加入：这次加入期间收下的别人的日志被删掉，回到单人圈并返回 `PairingInterrupted`。
+加入过程中进程被杀时，下次启动给同样长的时间，仍不成同样放弃。配对连接上收下的数据合计不超过 256 MiB。本机原有的单人圈被放弃；
+本机已有的消息留在本机，**不**发往新圈（新加入的设备也看不到圈里以前的消息）。加入中（`joining`）不能发送、不收消息。
 错误：
 
 | 错误 | 含义 |
@@ -327,56 +376,88 @@ JSON 例：
 
 **接受之后对方没确认会怎样**（`PairingInterrupted`，同时发 `error{pairing_interrupted}` 事件）：本机已经写入 `MemberAdd`，
 成员名单里有对方；对方并不知道，仍在自己原来的圈里。后果仅限于：本机把它显示为离线成员并周期性尝试连接（对方因圈不同而拒绝），
-时间线和其他成员不受影响，不会有任何内容发给它。恢复办法：再配对一次（新票据，对方 `join`）即可恢复正常；或 `remove_member` 撤销。
+其他成员不受影响；发给"所有设备"的消息会把它写进接收名单并停在 `waiting`，再配对一次之后送达。恢复办法：再配对一次（新票据，对方 `join`）
+即可恢复正常；或 `remove_member` 撤销（未送到的投递随之取消）。
 
 ### 5.4 发送
 
-`fn send_text(&self, text: &str) -> Result<ItemId>`
-错误：`InvalidArgument`（空）、`TooLarge`（超过 1 MiB）。超过约 16 KB 的文字不会进离线信箱，只走直连同步。
+所有发送方法都带 `to: SendTo`（`docs/p2p-design.md` 第 7 节）：
 
-`async fn send_files(&self, paths: Vec<PathBuf>) -> Result<Vec<ItemId>>`
-（`send_files_to(paths, recipients)` / `send_files_moving_to(paths, recipients)`：同上，但条目带 `recipients`——只有这些设备按
-自动下载设置自己下载，其余成员照常收到条目、需要时手动下载。**不是访问控制**：每个成员都能看到、能下载。每个接收方必须是另一台在册成员，
-否则 `InvalidArgument`；最多 64 个；空 = 所有设备，即 `send_files`。线上格式：`FileBody` 新增 `repeated bytes recipients = 7`
-（每个 32 字节），格式不对或超过 64 个的条目按 `Unknown` 处理。数据库布局不变：读条目时从 `ops.payload` 里的签名操作解析，不另存列。）
-每个文件产生一条 `File` 条目；目录递归展开（跳过符号链接和空目录），目录内文件带
-`rel_path = "<目录名>/<子路径>/<文件名>"`。一次调用涉及多个文件或任何目录时，所有条目共用一个 `batch_id`。
-**不复制文件**：只记录绝对路径、大小、修改时间，别的设备下载时才读取；届时文件若已改动或删除，条目变为 `SourceUnavailable`。
+- `SendTo::All`：在发送那一刻展开成本机认定的全部其他在册成员，写进接收名单，`to_all = true`。之后才加入的设备收不到。
+- `SendTo::Devices(列表)`：去重、去掉本机后必须非空；每一台都必须是本机认定的另一台在册成员。界面只用"某一台"或"所有设备"，
+  命令行可以选其中几台。
+
+共同的错误：`NoRecipients`（没有其他在册成员，或名单里只有本机）、`NotMember`（名单里有不是在册成员的设备）、`TooLarge`
+（接收者超过 64 台）、`InvalidState`（本机正在加入或离开设备圈）。消息、每台接收设备的 `waiting` 投递在同一个数据库事务里写入，
+然后发 `timeline_changed`，再交给直接连接（对方在线）或服务端信箱（对方不在线，见第 9 节）。
+
+`fn send_text(&self, text: &str, to: SendTo) -> Result<ItemId>`
+错误另有：`InvalidArgument`（空）、`TooLarge`（超过 1 MiB）。超过约 16 KB 的文字不会进离线信箱，只走直接连接（对方离线时唤醒它）。
+
+`async fn send_files(&self, paths: Vec<PathBuf>, to: SendTo) -> Result<Vec<ItemId>>`
+每个文件产生一条文件消息；目录递归展开（跳过符号链接和空目录），目录内文件带
+`rel_path = "<目录名>/<子路径>/<文件名>"`。一次调用涉及多个文件或任何目录时，所有消息共用一个 `batch_id`，每个文件各有自己的 `stamp`。
+**不复制文件**：只记录绝对路径、大小、修改时间，接收设备下载时才读取；届时文件若已改动或删除，条目变为 `SourceUnavailable`。
 数据目录里 `files/` 以外的路径（`identity.key`、数据库等）和包含数据目录的文件夹一律拒绝（`InvalidArgument`）；`files/` 下的（转发收到的文件）按相对位置记录，`internal = true`。
 手机上用 `send_files_moving`（16.3）。
-**会把每个文件完整读一遍**：内容的 BLAKE3 哈希写进签名的 `File` 操作，接收方不管从谁那里拿到字节都按它校验。所以本方法的耗时
-与文件总大小成正比（本机固态盘上，命令行冒烟里 150 MiB 的文件从调用到对方下载完成共 0.6 秒；慢速存储上的大文件会明显更久），
-期间条目还没有出现在时间线上；
-进度通过 `send_preparing` 事件报告（第 6 节）。哈希期间文件被改动，表现为之后下载时 `SourceUnavailable` 或 `hash_mismatch`。
+**会把每个文件完整读一遍**：内容的 BLAKE3 哈希写进签名的消息，接收方不管从谁那里拿到字节都按它校验。所以本方法的耗时
+与文件总大小成正比，期间条目还没有出现在时间线上；进度通过 `send_preparing` 事件报告（第 6 节）。接收名单在读文件之前先检查一次
+（名单不对时什么都不读），写入时再检查一次。哈希期间文件被改动，表现为之后下载时 `SourceUnavailable` 或 `hash_mismatch`。
 返回顺序：按参数顺序，目录内按深度优先（不保证稳定排序，请以 `rel_path` 为准）。
-错误：`InvalidArgument`（路径不存在、不是文件或目录、路径不是合法 Unicode、空列表、目录里没有文件）、
+错误另有：`InvalidArgument`（路径不存在、不是文件或目录、路径不是合法 Unicode、空列表、目录里没有文件）、
 `TooLarge`（一次超过 10 000 个文件）。
+
+`send_files_to` / `send_files_moving_to` 已删除（由 `to` 参数取代）。
 
 ### 5.5 时间线
 
-`fn timeline(&self, before: Option<ItemId>, limit: usize) -> Result<Vec<TimelineItem>>`
-分页读，**新的在前**。`before = None` 从最新开始；翻页时传上一页最后一条的 `id`（不含该条）。`limit` 被限制在 1–500。
-已删除的条目不返回。错误：`NotFound`（`before` 指向的条目不存在）。
+`fn timeline(&self, scope: Scope, before: Option<ItemId>, limit: usize) -> Result<Vec<TimelineItem>>`
+分页读，**新的在前**，按 `(stamp, author)` 排序（所有当事设备看到的顺序相同；离线期间别人发来的消息按它发出的时间插进去，
+不一定在最底下）。`scope`：`Everything` 本机持有的全部；`All` 发给"所有设备"的；`With(设备)` 不是发给所有设备、且该设备是作者或接收者的。
+`before = None` 从最新开始；翻页时传上一页最后一条的 `id`（不含该条）。`limit` 被限制在 1–500。
+撤回和不认识的消息不返回。错误：`NotFound`（`before` 指向的消息本机没有）。
 
 `fn item(&self, id: ItemId) -> Result<Option<TimelineItem>>`
-读单条；不存在或已删除返回 `None`。收到 `TimelineChanged { item: Some(id) }` 后用它刷新一条。
+读单条（签名不变）；本机没有（没发给本机、已删除）或不是文字 / 文件返回 `None`。收到 `TimelineChanged { item: Some(id) }` 后用它局部刷新一条。
+
+`fn conversations(&self) -> Result<Vec<Conversation>>`
+对话列表：先是"所有设备"（有发给所有设备的消息，或其他在册成员不少于两台时给出），再是每台现在在册、或与本机有过消息
+（不算发给所有设备的）的其他设备；按最近一条的时间倒序，没有消息的排在后面、按名字。已移除的设备 `is_member = false`。
 
 `fn delete(&self, item: ItemId) -> Result<()>`
-对全圈删除一条（墓碑操作）。任何成员可删任何条目。正在进行的下载被取消并清掉 `.fbpart`；没有任务在跑但留着 `.fbpart` 的
-（例如失败后保留的半截）同样清掉。**每台设备上 FerryBeam 保管的这份文件一并删除**（第十一次会话起；收到墓碑的设备也是）；
-导出过的副本、桌面端发送方的源文件不动。删除时文件正被占用（Windows）就留给下次启动的孤儿清理。
-错误：`NotFound`。
+**只删这台设备上的**。本机不再显示这条消息；正在进行的下载被取消并清掉 `.fbpart`（没有任务在跑但留着 `.fbpart` 的也清掉）；
+**FerryBeam 保管的这份文件一并删除**；导出过的副本、桌面端发送方的源文件不动；删除时文件正被占用（Windows）就留给下次启动的孤儿清理。
+记入本机的"已删除"记录：之后不论这条消息再怎么到达（作者重发、信箱与直连各到一次、服务端重放）都不会再出现。
+本机是作者时，还没送到的投递一律取消（不再发出）；已经收到的设备照常保留，它们之间仍可互相提供文件。其他设备不受影响。
+错误：`NotFound`（本机没有这条文字 / 文件消息）。
+
+`fn delete_everywhere(&self, item: ItemId) -> Result<()>`
+"从所有设备删除"：先在本机做一遍 `delete`，再给这条消息的其他当事设备（作者和接收者中本机认定仍在册的）发一条撤回
+（`Retract`，一条普通消息，走同样的投递、回执、信箱、过期规则，不出现在时间线上）。任何当事设备都可以这样做；撤回只对目标消息的
+当事设备发出的有效。收到撤回的设备若持有目标就照 `delete` 删掉；撤回先于消息到达时先保存（每个发出者最多 4096 条、60 天），
+消息到达时不保存、记入"已删除"。没有其他在册的当事设备时等同 `delete`。
+错误：`NotFound`、`InvalidState`（本机正在加入或离开设备圈，而还有别的设备要通知）。
+
+`async fn wait_delivered(&self, items: Vec<ItemId>, timeout: Duration) -> bool`
+等到这些消息（本机发出的）的每个投递都不再是 `waiting`（已送达、已进对方信箱，或已过期 / 取消），或超时返回 `false`。
+别的设备的消息、不存在的 ID 视为已完成。命令行的一次性命令（发完就退出）用它代替 `wait_synced`。
 
 ### 5.6 文件下载
 
 `fn download(&self, item: ItemId) -> Result<()>`
 开始或重试下载。立即返回，进度通过事件报告。已有任务在跑时是空操作。小于等于"自动下载上限"的文件在条目到达时已自动调用过。
-来源：先找条目作者，作者不在线时依次询问其他在线成员是否持有完整文件。无论来源是谁，收完后都按**条目作者签名的内容哈希**校验，
-不符即 `hash_mismatch`（转存方无法替换内容）。
-保存位置：`<data_dir>/files/received/<作者 ID 前 16 位>-<序号>/<清洗后的文件名>`（`rel_path` 的目录结构只在 `export` 时重建），
+来源：先找作者，作者不在线或回"来源不可用"时依次找**这条消息接收名单里**其他在线的在册成员（它们本来就该有这个文件）；
+不询问名单以外的设备。提供方只把文件给接收名单里的在册成员，对其他请求一律回 `NotFound`（与"没有这条消息"无法区分，10.4）。
+无论来源是谁，收完后都按**作者签名的内容哈希**校验，不符即 `hash_mismatch`（转存方无法替换内容）。下载完成后本机向作者回报
+（`file_done`；作者不在线就等下次连上时补发），作者据此把投递记为 `fetched`。
+所有收到的文件都是发给本机的，到达时一律按"自动下载上限"决定是否立即下载。
+**来源都不在了**：作者已不是在册成员（被移除、退出、本机换了圈），且接收名单里除本机外也没有在册成员时，这个文件再也拿不到：
+还没下完的条目变为 `SourceUnavailable`、`error_code = not_member`（不会停在 `WaitingPeer`），正在进行的下载停下、`.fbpart` 保留；
+`download()` 再试得到同样的结果（返回 `NotMember`，条目不变）。名单里还有别的在册成员时照常向它们要。成员变化、换圈后自动重新判断。
+保存位置：`<data_dir>/files/received/<作者 ID 前 16 位>-<stamp>/<清洗后的文件名>`（`rel_path` 的目录结构只在 `export` 时重建），
 绝不覆盖已有文件（同一目录里重名才加序号）。开始前（含续传）先检查文件大小和数据目录所在卷的可用空间（11.7）：不满足时条目变为 `Failed`，`error_code` 为 `too_large` 或
 `insufficient_space`，同时发一条带条目 ID 的 `error` 事件，并返回同一错误。自动下载走同一检查。
-错误：`NotFound`（不是文件条目 / 已删除）、`InvalidState`（本机就是发送方；或已下载且文件仍在）、`TooLarge`、`InsufficientSpace`。
+错误：`NotFound`（本机没有这条文件消息 / 已删除）、`InvalidState`（本机就是发送方；或已下载且文件仍在）、`NotMember`（来源都不在了，见上）、`TooLarge`、`InsufficientSpace`。
 
 `fn cancel(&self, item: ItemId) -> Result<()>`
 取消进行中或等待中的下载，删除 `.fbpart`，状态回到 `Remote`。没有任务在跑、但留有 `.fbpart` 的条目（例如 `Failed` /
@@ -435,7 +516,7 @@ pub enum UploadState { Sending, Done, Aborted }     // JSON：sending / done / a
 
 `async fn handle_push(&self, payload: &str) -> Result<()>`
 处理一条推送。`payload` 是 FCM `data` 映射转成的 JSON：`{"t":"mail"|"wake","from":"<64 位十六进制>","p":"<信封 Base64，可无>"}`
-（即 `ferrybeam_api::types::PushPayload`）。依次：有内嵌信封就立即解开并应用（新条目马上出现在时间线）→ 立即拨号发送方 →
+（即 `ferrybeam_api::types::PushPayload`）。依次：有内嵌信封就立即解开并应用（新消息马上出现在时间线）→ 立即拨号发送方 →
 读信箱直到读空并逐页确认（await 到读完为止，受请求超时约束）。读信箱失败不算错误（后台会重试），解不开的信封跳过。
 `Offline` 策略下只处理内嵌信封。错误：`InvalidArgument`（不是这个形状的 JSON）、`Unsupported`（没有配置服务端）。
 
@@ -443,10 +524,11 @@ pub enum UploadState { Sending, Done, Aborted }     // JSON：sending / done / a
 内置服务端客户端的状态，见第 4 节。可用于界面上的"已连接服务端 / 待投递 N 条"提示。
 
 `fn ingest_envelope(&self, envelope: &[u8]) -> Result<bool>`
-解开一个发给本机的信箱信封（单个操作的版本 1，或多个操作的版本 2）并应用其中的操作，返回其中是否有新操作。
-返回 `false` 也可能表示操作已收下、但还接不上作者的日志（等待前面的操作，见 11.3），补齐后自动生效并发事件。
-重复、乱序、与直连同步交叉都安全。内置客户端读信箱时用的就是它；一般不需要直接调用。
-错误：`Crypto`（不是发给本机的 / 被篡改 / 签名无效 / 版本未知）、`TooLarge`（超过 16 KB）、`NotMember`（没有一个操作能应用：作者不是成员，或作者已被移除且操作在截止点之后）。
+解开一个发给本机的信箱信封（版本 3，10.5），把里面的账本操作交给成员账本、把消息按接收规则（10.1a）处理，返回其中是否有**新的账本操作或新消息**。
+每一项各自验签，验不过的只丢弃那一项。账本操作接不上作者日志时先等待（11.3）；消息不需要按顺序，到了就显示。
+重复、乱序、与直接连接交叉到达都安全，每条消息只出现一次。信箱里不回执。内置客户端读信箱时用的就是它；一般不需要直接调用。
+错误：`Crypto`（不是发给本机的 / 被篡改 / 版本未知 / 里面没有一项验得过）、`TooLarge`（超过 16 KB）、
+`NotMember`（没有一项能收下，且是因为发送者：作者不是成员、不是本圈的、不是发给本机的，或作者已被移除且操作在截止点之后）。
 
 ## 6. 事件
 
@@ -463,15 +545,15 @@ events.into_stream() -> impl Stream<Item = Event> + Send + Unpin   // futures �
 
 | 事件（JSON `event` 字段） | 字段 | 触发时机 | 建议处理 |
 |---|---|---|---|
-| `timeline_changed` | `item: Option<ItemId>` | 条目新增（本机发的也触发）、被删除、文件状态变化。只涉及一条时带 `item`；批量变化（多条同时到达、换圈）为 `None`。 | 有 `item` → `item(id)`；否则重读 `timeline` |
+| `timeline_changed` | `item: Option<ItemId>` | 消息新增（本机发的也触发）、被删除或撤回、文件状态变化、**投递状态变化**（本机发出的消息）。只涉及一条时带 `item`（投递状态一次变化不超过 32 条时逐条发）；批量变化（多条同时到达、换圈）为 `None`。 | 有 `item` → `item(id)`（`None` 表示它已不在本机）；否则重读 `timeline` / `conversations` |
 | `circle_changed` | — | 成员加入、被移除、退出、改名、设备信息（平台 / 中转地址）更新；本机加入或离开某个圈。 | 重读 `circle()` 和 `device()` |
 | `peer_state` | `device, state` | 到某成员的同步连接建立、断开、路径在直连与中转之间切换。从直连掉到中转要持续 3 秒才上报（更短的抖动不报）；升回直连和断开立即上报。 | 更新该设备的连接标记 |
-| `send_preparing` | `send_id, files_done, files_total, bytes_done, bytes_total` | `send_files` 正在读文件算内容哈希（条目要等算完才出现）。每次调用：开始时一条，期间约每 0.2 秒一条，结束时一条（`bytes_done == bytes_total` 且 `files_done == files_total`）。`send_id` 区分并发的多次调用。调用失败时没有结束那一条。 | 显示"正在准备发送"进度；`send_files` 返回即结束 |
+| `send_preparing` | `send_id, files_done, files_total, bytes_done, bytes_total` | `send_files` / `send_files_moving` 正在读文件算内容哈希（条目要等算完才出现）。每次调用：开始时一条，期间约每 0.2 秒一条，结束时一条（`bytes_done == bytes_total` 且 `files_done == files_total`）。`send_id` 区分并发的多次调用。调用失败时没有结束那一条。 | 显示"正在准备发送"进度；`send_files` 返回即结束 |
 | `upload_progress` | `upload_id, item, peer, state, bytes_sent, total, path` | 本机向别的设备提供文件：开始时一条（`sending`），有字节流动时约每 0.5 秒一条，结束时一条（`done`：对方收完；`aborted`：连接中断、对方取消、源文件变了——对方可能稍后回来续传，届时是新的 `upload_id`）。 | 显示上传进度；配合 `uploads()` 决定是否保活 |
 | `pairing_request` | `request_id, device, name, platform` | 有设备出示了有效票据，等待用户确认。 | 弹确认框 → `respond_pairing` |
 | `transfer_progress` | `item, state, bytes_done, total, path` | 下载每次状态变化各一条；`Downloading` 期间约每 200 毫秒一条；完成时一条 `state = done`。`path` 是传输连接当前路径（`direct` / `relay`），没有连接时 `offline`；`done` 时是最后使用的路径。 | 更新进度条与"直连 / 中转"标记 |
 | `relay_confirm_needed` | `item, size` | `Default` 策略下，大于等于阈值的文件要走中转（依据是接收方**或发送方**任一侧看到的路径，见 11.4）。路径在中转上**连续停留** `relay_grace`（默认 15 秒）之后才发；在那之前条目先显示 `waiting_direct`（等待超过 1 秒才显示），期间不收文件字节。每次进入该等待状态发一次（传输中途路径从直连掉到中转并持续超过 `relay_grace` 也会发）。 | 询问用户 → `confirm_relay` |
-| `error` | `code, message, item: Option<ItemId>, device: Option<DeviceId>` | `device`（新增）：事件涉及的设备，`member_forked` / `not_recognized` / `sync_stalled` 时给出完整 ID，其余为 `None`（JSON 为 `null`）。后台失败：下载失败（带 `item`）、源文件不可用（发送方和接收方各自触发）、本机被移出设备圈（`removed_from_circle`）；本机接受的设备没有确认加入（`pairing_interrupted`，见 5.3）；离线投递被服务端拒绝（`mailbox_full`、`mailbox_forbidden`、`too_large`，`item` 是受影响的第一条文字 / 文件条目，`message` 里有接收方 ID 前 10 位；同一接收方同一原因只报一次，直到再次投递成功）。 | 按 `code` 显示本地化文案；`message` 是英文，仅供日志 |
+| `error` | `code, message, item: Option<ItemId>, device: Option<DeviceId>` | `device`（新增）：事件涉及的设备，`member_forked` / `not_recognized` / `sync_stalled` 时给出完整 ID，其余为 `None`（JSON 为 `null`）。后台失败：下载失败（带 `item`）、源文件不可用（发送方和接收方各自触发）、本机被移出设备圈（`removed_from_circle`）；本机接受的设备没有确认加入（`pairing_interrupted`，见 5.3）；离线投递被服务端拒绝（`mailbox_full`、`mailbox_forbidden`、`too_large`：`item` 是受影响的那条消息，`device` 是接收设备；同一接收方同一原因只报一次，直到再次投递成功）。 | 按 `code` 显示本地化文案；`message` 是英文，仅供日志 |
 | `storage_warning` | `total_bytes, volume_free, over_limit, low_space` | 每次下载完成、`delete_stored`、`cleanup` 之后检查；`over_limit`（占用超过 `storage_warn_used`）或 `low_space`（剩余少于 `storage_warn_free_percent`）从假变真时发一次，条件解除后再满足会再发。**启动时不发**（还没有订阅者）：界面启动时自己读 `storage_usage()`。 | 提醒用户清理（设置页"存储空间"） |
 | `lagged` | `missed` | 见上 | 重读全部状态 |
 
@@ -492,7 +574,8 @@ events.into_stream() -> impl Stream<Item = Event> + Send + Unpin   // futures �
 | `pairing_unreachable` | `join` | 连不上票据里的设备 |
 | `pairing_interrupted` | `join`、`respond_pairing_wait`、事件 | 已连上，但配对完成前连接中断；或（发起方）被接受的设备没有确认加入 |
 | `already_in_circle` | `join` | 本机已在多设备圈里 |
-| `not_member` | 多处 | 设备不是成员 |
+| `not_member` | 多处 | 设备不是成员（发送时：名单里有不是在册成员的设备） |
+| `no_recipients` | 发送 | 没有可发的设备：本机还没有其他在册成员，或名单里只有本机 |
 | `not_recognized` | 仅事件 | 一名在本机看来在册的成员拒绝了本机，而本机拿到的证明解释不了原因：两边的成员名单不一致（例如本机的准入挂在一个无法核实的截止点之下）。每 10 分钟最多报一次。恢复办法：退出后重新配对 |
 | `sync_stalled` | 仅事件 | 某成员的操作在本机应用不了：它点名了一条本机没有、向已连接的设备要过一次也没拿到的移除，或者它宣布了太多本机日志上没有的标签（累计 1024 个，第 13.3 节）。`device` 是该成员。每 10 分钟最多报一次。持续出现时应提示用户移除该成员 |
 | `log_rewound` | 仅事件 | 另一台设备持有的本机日志比本机自己的长：数据目录是从旧的副本恢复的。继续写会对已用过的位置签出不同的操作（被别人当成分叉，本机名下的准入随之作废）。应提示用户删除数据目录后重新配对。只报一次 |
@@ -500,7 +583,7 @@ events.into_stream() -> impl Stream<Item = Event> + Send + Unpin   // futures �
 | `not_found` | 多处 | 条目 / 请求不存在 |
 | `invalid_state` | 多处 | 当前状态不适用该操作 |
 | `data_dir_locked` | `start` | 数据目录被另一个运行中的实例占用 |
-| `too_large` | 发送 / `download` / 事件 / 条目 | 文字、名字、文件数量超限；文件超过 `Tuning::max_file_size`（条目 `Failed`）；事件里也表示服务端拒收了一个信封（该操作出队） |
+| `too_large` | 发送 / `download` / 事件 / 条目 | 文字、名字、文件数量、接收者数量（64）超限；文件超过 `Tuning::max_file_size`（条目 `Failed`）；事件里表示服务端拒收了一个信封（账本操作出队；消息改为只等直接连接） |
 | `source_unavailable` | 事件 / 条目 | 源文件被改动或删除 |
 | `hash_mismatch` | 事件 / 条目 | 收到的文件与条目作者签名的内容哈希不符（自动重试一次后仍失败）。来源可能是损坏的，也可能是恶意的 |
 | `insufficient_space` | `download`、`export`、事件 / 条目 | 数据目录（`export` 时是目标目录）所在卷的可用空间不够（要留出 11.7 的余量），或写入中途卷满了。`.fbpart` 已删除；腾出空间后 `download()` 重试 |
@@ -514,8 +597,8 @@ events.into_stream() -> impl Stream<Item = Event> + Send + Unpin   // futures �
 | `shutdown` | 任意 | 节点已关闭 |
 | `removed_from_circle` | 仅事件 | 本机被其他成员移出设备圈 |
 | `no_source` | 预留 | 暂未使用 |
-| `mailbox_full` | 仅事件 | 接收方的服务端信箱满了；这些操作留在队列里，10 分钟后再试（对方上线直连同步后自动出队） |
-| `mailbox_forbidden` | 仅事件 | 服务端**持续**拒绝向该成员投递超过 `mailbox_refused_report_after`（默认 10 分钟）：对方未登记，或对方的 `allow` 里没有本机（例如本机已被移除而自己还不知道）。只报一次；队列不清，继续按退避重试 |
+| `mailbox_full` | 仅事件 | 接收方的服务端信箱满了；这些消息 / 操作留在队列里，10 分钟后再试（对方上线后经直接连接送达） |
+| `mailbox_forbidden` | 仅事件 | 服务端**持续**拒绝向该成员投递超过 `mailbox_refused_report_after`（默认 10 分钟）：对方未登记，或对方的 `allow` 里没有本机（例如本机已被移除而自己还不知道）。只报一次；不清队列，继续按退避重试 |
 
 ## 8. 密钥保护器
 
@@ -551,26 +634,33 @@ pub trait KeyProtector: Send + Sync + 'static {
 退避（10 毫秒起，最长 16 秒，带抖动，无次数上限）重连，`network_change()` 不会打断这个等待，所以**登记成功到连上官方中转最多约 16 秒**；
 这段时间局域网直连照常。
 
-**投递**：本机**自己写的**操作，对每个当时未连上的在册成员，若单个操作封装后不超过服务端给的信封上限（默认 16 KB），先写入数据库里的待发队列
-（`outbox` 表），约 300 毫秒后把发给同一接收方的多个操作合并进尽量少的信封（每个不超过上限；单个操作用版本 1 信封，多个用版本 2，见 10.5）并投递。
-- 成功：出队。对方之后通过直连同步拿到同一操作也不会重复（按 `(作者, 序号)` 去重）。
-- 对方已经通过直连同步确认收到（会话里对方确认的版本向量覆盖了该操作）：出队，不再投递。对方当前连着时不投递，等确认。
+**投递**：只投递本机**自己写的**东西，有两种：
+
+- **消息**（`docs/p2p-design.md` 6.3）：每条消息对每台接收设备各有一个投递状态（4.1）。对方当时没有连接、消息封装后不超过服务端给的
+  信封上限（默认 16 KB）时，约 300 毫秒后把发给同一台设备的多条（连同排队的账本操作）合并成尽量少的信封投递；服务端收下（201）
+  → `mailed`。之后对方连上来，本机照常经直接连接重发仍未确认的消息，对方去重后回执 → `delivered`。所以"已送达"总是由对方设备亲自确认的。
+  装不进信封的（超过约 16 KB 的文字）不走信箱，改为唤醒对方，等直接连接（停在 `waiting`，可能过期）。
+  `waiting` 超过 `Tuning::delivery_ttl`（30 天）→ `expired`，不再重试；`mailed` 不过期。对方不再是成员 → `cancelled`。
+- **账本操作**（成员变更、设备信息）：同以前，对每个当时未连上的在册成员写入数据库里的待发队列（`outbox` 表）。对方经直连同步确认
+  收到（会话里对方确认的版本向量覆盖了该操作）、条目超过 7 天、接收方不再是成员时出队。
+
+两者共同的规则：
+- 成功：账本操作出队、消息变为 `mailed`。对方之后通过直接连接拿到同一操作 / 消息也不会重复。
+- 对方当前连着时不投递，经直接连接送达。
 - `rate_limited`：所有服务端请求暂停到 `Retry-After`（没有时 30 秒），之后继续。
 - 网络错误、5xx、超时：留在队列，按退避重试；`network_changed()` 立即重试。进程重启后队列还在。
-- `mailbox_full`：该接收方暂停 10 分钟，发一次 `mailbox_full` 事件。
+- `mailbox_full`：该接收方暂停 10 分钟，发一次 `mailbox_full` 事件（`item` 是受影响的消息，`device` 是接收方）。
 - `forbidden` / `not_found`（接收方）：最常见的原因是对方刚配对 / 成员刚变化、还没重新登记（例如手机配对完马上进了后台）。
   **不清队列**，对该接收方按 30 秒起、翻倍、封顶 5 分钟（同时不超过 `server_retry_max`）的退避持续重试，直到投递成功、对方直连确认、
-  对方不再是成员或条目超过 7 天。持续被拒超过 `mailbox_refused_report_after`（10 分钟）才发一次 `mailbox_forbidden` 事件，之后照样重试。
-- `too_large`：多操作的信封则把本地信封上限减半后重打包；单个操作则出队并发 `too_large` 事件。
-- 队列条目超过 7 天（服务端信箱的保存期）、接收方不再是成员时出队。
-- 不能装进信封的操作（例如超过约 16 KB 的文字）不走信箱，改为唤醒对方。
+  对方不再是成员或过期。持续被拒超过 `mailbox_refused_report_after`（10 分钟）才发一次 `mailbox_forbidden` 事件，之后照样重试。
+- `too_large`：多项的信封则把本地信封上限减半后重打包；单项则账本操作出队、消息改为只等直接连接，并发 `too_large` 事件。
 - 主动退出设备圈（`leave_circle`）时的那条退出操作直接投递一次，不进队列。
 
 **取信**：启动后（登记成功后立即）、`handle_push`、`network_changed()` 后，以及运行期间每 `mailbox_poll_interval`（默认 60 秒）读一次。
-每页 100 个，逐个 `ingest_envelope`，每页处理完 `ack` 到最后一个 id，`more` 为真就继续。解不开、验签失败、作者不是成员、Base64 错误的信封
+每页 100 个，逐个 `ingest_envelope`，每页处理完 `ack` 到最后一个 id，`more` 为真就继续。解不开、全部验签失败、发送者不是成员、Base64 错误的信封
 **跳过并一并确认掉**，不会卡住后面的；只有本地数据库 / 磁盘错误会停下（不确认，稍后重读）。
 
-**唤醒**（`POST /v1/wake/{对方}`）：本机开始下载一个文件而作者离线时（手动 `download` 或自动下载），以及有装不进信封的操作要给离线成员时。
+**唤醒**（`POST /v1/wake/{对方}`）：本机开始下载一个文件而作者离线时（手动 `download` 或自动下载），以及有装不进信封的消息 / 操作要给离线设备时。
 请求先等 5 秒，期间对方连上了就不唤醒；同一设备两次唤醒至少间隔 `wake_interval`（120 秒）；全局每分钟最多 5 次（服务端限 6 次）；
 唤醒被限速时只暂停唤醒，不影响信箱。唤醒只对登记了推送令牌的设备（Android）有实际效果。
 
@@ -588,23 +678,25 @@ pub trait OfflineDelivery: Send + Sync + Debug + 'static {
 }
 ```
 
-`NodeConfig::offline_delivery = Some(..)` 时内置客户端完全不启用，核心库只按第一阶段的方式调用 `deliver`（每个新操作对每个离线成员立即一次，
-30 秒超时，不重试，不合并）。这条路径只给测试和实验用；内置客户端没有通过这个接口实现，因为 `DeliveryError` 表达不了 `Retry-After`
+`NodeConfig::offline_delivery = Some(..)` 时内置客户端完全不启用，核心库只按第一阶段的方式调用 `deliver`（每个新的账本操作对每个离线成员、
+每条新消息对每个离线接收者立即一次，各装一个版本 3 信封，30 秒超时，不重试，不合并；消息投递成功记为 `mailed`）。这条路径只给测试和实验用；内置客户端没有通过这个接口实现，因为 `DeliveryError` 表达不了 `Retry-After`
 等信息，而改它会破坏现有接口。
 
 ## 10. 线上协议摘要（写协议测试工具时用）
 
-三个 ALPN，常量在 crate 根：`ALPN_PAIR = "ferrybeam/pair/1"`、`ALPN_SYNC = "ferrybeam/sync/1"`、`ALPN_XFER = "ferrybeam/xfer/1"`。
+三个 ALPN，常量在 crate 根：`ALPN_PAIR = "ferrybeam/pair/2"`、`ALPN_SYNC = "ferrybeam/sync/2"`、`ALPN_XFER = "ferrybeam/xfer/2"`
+（点对点消息起都是 `/2`：旧版本的设备连不上，而不是半通不通）。
 帧格式：4 字节大端长度 + 一条 Protobuf 消息（`ferrybeam_core::proto` 里的类型，字段号是线上契约，只增不改）。
 帧长上限：配对 256 KiB、同步 8 MiB、传输控制帧 4 KiB。
 
-### 10.1 操作
+### 10.1 操作（成员账本）
 
 `SignedOp { payload, signature }`，`payload` 是编码后的 `OpPayload { author(32), seq, timestamp, prev(32), body }`，
 签名是作者对 `"ferrybeam/op/2\0" || payload` 的 Ed25519 签名；操作的哈希是 `BLAKE3("ferrybeam/op-hash/1\0" || payload)`。
 `prev` 是同一作者上一条操作的哈希（`seq = 1` 时全零），所以每个作者的日志是一条哈希链。保存和转发时原样保留 `payload` 字节。
-`body` 六种：`Text`、`File{…, blake3(32)}`、`Delete`、`MemberAdd{circle_id, device, name, platform, auth(32)}`、
+`body` 三种：`MemberAdd{circle_id, device, name, platform, auth(32)}`、
 `MemberRemove{circle_id, device, auth(32), tags[](32，**恰好一个**), cutoff_seq, cutoff_hash(32)}`、`DeviceInfo{name, platform, relay_url}`。
+（字段号 10、11、12——原来的文字、文件、删除——保留不用，收到时按"不认识的 body"处理。）
 `OpPayload` 新增字段 5 `learned[](32)`（最多 128 个）：作者自上一条操作以来**新得知已被移除的标签**。没有 `body` 的操作是合法的
 （只携带 `learned`；本机一次要宣布的超过 128 个时先写这样的操作）。不认识或超限的 `body` 照常保存和转发，但没有本地效果。
 `MemberRemove` 的 `tags` 不是恰好一个时按"不认识的 body"处理（有多个标签的设备用多条移除）。
@@ -612,6 +704,31 @@ pub trait OfflineDelivery: Send + Sync + Debug + 'static {
 接收规则：一条操作只有**接在本机已核实的该作者日志末尾**（`seq = 已有长度 + 1` 且 `prev = 末尾哈希`），并且本机已经持有
 `learned` 里每个标签的一条有效移除，才生效；否则进等待区（没有任何效果，也不转发，上限见 11.1），条件满足后按顺序生效。
 对一个已经持有的位置收到另一条签名有效的不同操作，是"分叉证明"。已出圈作者的操作另有规则，见 13.4。
+
+### 10.1a 消息
+
+```
+SignedMsg { payload: bytes, signature: bytes(64) }
+签名 = Ed25519(作者私钥, "ferrybeam/msg/1\0" || payload)
+MsgPayload {
+  1  circle_id   bytes(16)            // 发出时所在的圈
+  2  author      bytes(32)
+  3  stamp       uint64               // 作者的混合逻辑时钟；(author, stamp) 是消息的身份
+  4  recipients  repeated bytes(32)   // 1–64 个，升序、无重复、不含 author
+  5  to_all      bool                 // 只影响显示和对话归属
+  10 Text    { text }                                      // 上限 1 MiB
+  11 File    { name, size, mime, batch_id, rel_path, blake3(32) }
+  12 Retract { target_author(32), target_stamp }
+}
+```
+
+保存和核对时原样保留 `payload` 字节。字段超限（名字过长、没有内容哈希……）或不认识的 `body`：照常收下并确认，但没有本地效果、不显示。
+
+**接收规则**（不论来自直接连接还是信箱，按顺序，任一步不过就丢弃）：1. 签名后的 `payload` 不超过上限（文字 1 MiB + 256 KiB，其余 64 KiB）、
+能解码、`recipients` 合规；2. 签名有效；3. `circle_id` 是本机当前的圈，且本机不在"加入中""离开中"；4. 作者是本机认定的在册成员、不是本机；
+5. 本机在 `recipients` 里；6. **直接连接上**作者必须是这条连接的对端（信箱没有这一条）；7. `(author, stamp)` 在本机的"已删除"记录里 →
+不保存，回"已收到"；8. 已经保存过：内容相同 → 回"已收到"，不同 → 忽略、记警告、回"拒收"；9. 保存并生效（撤回见 5.5 `delete_everywhere`）。
+第 1–6 步不过：直接连接上回"拒收"，信箱里跳过并确认掉。`recipients` 里有本机不认识或已移除的设备不影响接收。收到消息时本机时钟跟进对方的 `stamp`。
 
 ### 10.2 配对
 
@@ -664,6 +781,20 @@ pub trait OfflineDelivery: Send + Sync + Debug + 'static {
 3. 按第 2 条新连接本该被拒绝时，先在旧会话上发 `Ping{nonce}`：2 秒内旧会话上收到任何帧（对方应回 `Pong{nonce}`）才拒绝新连接
    （关闭码 2）；否则认定旧会话已死，换成新连接。这样对端崩溃重启或切换网络后不必等 QUIC 空闲超时（约 30 秒）。
 
+**消息**（`docs/p2p-design.md` 6.2、13.2）：双方都发出 `backlog_done` 之后，各自把本机发给对端、状态为 `waiting` / `mailed` 的消息按 `stamp`
+顺序发过去，连接保持期间新写的消息立即发：
+
+```
+Msgs    { repeated SignedMsg msgs }                         // SyncFrame 字段 8；一帧不超过 8 MiB、1024 条
+MsgAcks { repeated MsgAck { author(32), stamp, state } }    // SyncFrame 字段 9；state：received=1 / file_done=2 / refused=3；一帧最多 4096 条
+```
+
+对端每处理一条（落库之后）回一个回执，重复收到的同样回执。作者收到 `received` → `delivered`，`refused` → `refused`；连接断了就保持原状，
+下次连接重发（连接内不设重发定时器）。接收设备把一个文件完整下载并校验通过后（不论从谁那里下的）向作者发 `file_done`
+（作者当时不在线就记着——`files.done_told = 0`——下次连上补发）→ `fetched`；作者自己把文件完整发给了对方时直接记 `fetched`。
+只有回执者自己的投递、只有作者自己的消息会被改变。双方都发出 `backlog_done` 之前收到的 `Msgs` 按协议错误处理（关闭码 3）。
+**消息只在作者与接收者之间传递**：收到的消息从不转发给第三台设备。"只收不发"会话和被拒绝的连接上不传任何消息。
+
 收到 `Ping` 必须回 `Pong`；不认识的帧类型忽略。
 关闭码：`0` 正常、`1` 不是成员、`2` 重复连接、`3` 协议错误、`4` 已被移除、`6` 刚被承认为成员，请重连。
 
@@ -672,7 +803,7 @@ pub trait OfflineDelivery: Send + Sync + Debug + 'static {
 接收方每个文件开一条双向流：
 
 ```
-→ XferRequest{author, seq, offset, policy, relay_ok}
+→ XferRequest{author, seq, offset, policy, relay_ok}      // seq = 文件消息的 stamp
 ← XferHeader{status, size, path}
 ← 数据帧若干： 1 字节路径标记（1 = 直连，2 = 中转） + 4 字节大端长度 + 字节
 ← 1 字节 0（数据结束）
@@ -683,23 +814,27 @@ pub trait OfflineDelivery: Send + Sync + Debug + 'static {
 `XferHeader.status`：`Ok=1 / NotFound=2 / SourceUnavailable=3 / BadOffset=4 / Busy=5 / WaitDirect=6 / NeedConfirm=7`；
 `path` 是发送方作答时所在的路径（`Unknown=0 / Direct=1 / Relay=2`）。`WaitDirect` / `NeedConfirm` 表示发送方按中转策略不发（11.4），
 此时没有数据帧；传输中途停下时，数据以 0 字节结束，`XferTrailer.status` 给出同样两个原因之一（`blake3` 为空），接收方保留已收到的部分稍后再问。
-正常结束时 `XferTrailer.status = Ok`。没有内容哈希的文件条目（不合规的 `File` 操作）一律回 `NotFound`。
+正常结束时 `XferTrailer.status = Ok`。
+**提供方的检查**（每条请求流）：请求方是本机认定的在册成员；本机持有这条消息（没删）；请求方在这条消息的接收名单里；本机是作者且源文件有效，
+或本机持有完整、校验过、未被改动的副本。任何一条不满足都回 `NotFound`（不区分原因，不泄露这条消息是否存在；作者的源文件变了时，前三条都满足才回
+`SourceUnavailable`）。
 同一连接上可并发多条流（服务方每连接最多 16 条，超出回 `Busy`）。
 
 ### 10.5 信封
 
-`0x01 || 一次性 X25519 公钥(32) || ChaCha20-Poly1305 密文`；明文是 `SignedOp`。
-版本 2（一次装多个操作）：首字节 `0x02`，明文是 `OpBatch { repeated SignedOp ops = 1 }`，密钥派生上下文改为 `"ferrybeam envelope v2 key"`、
-附加数据前缀改为 `"ferrybeam envelope v2"`，其余相同；最多 1024 个操作，任一操作验签失败则整个信封作废。
-函数：`envelope::{seal, seal_batch, sealed_len, open, open_all}`（`open` 只认版本 1，`open_all` 两种都认）。
-接收方 X25519 公钥由其 Ed25519 公钥换算；密钥 = `BLAKE3-derive-key("ferrybeam envelope v1 key", 共享密钥 || 一次性公钥 || 接收方 Ed25519 公钥)`；
-nonce 全零（每个信封的密钥都是新的）；附加数据 = `"ferrybeam envelope v1" || 接收方 Ed25519 公钥`。总长不超过 16 384 字节。
+只有一种信封，版本 3：`0x03 || 一次性 X25519 公钥(32) || ChaCha20-Poly1305 密文`；明文是
+`Parcel { repeated SignedOp ops = 1; repeated SignedMsg msgs = 2 }`（合计 1–1024 项）。
+接收方 X25519 公钥由其 Ed25519 公钥换算；密钥 = `BLAKE3-derive-key("ferrybeam envelope v3 key", 共享密钥 || 一次性公钥 || 接收方 Ed25519 公钥)`；
+nonce 全零（每个信封的密钥都是新的）；附加数据 = `"ferrybeam envelope v3" || 接收方 Ed25519 公钥`。总长不超过 16 384 字节。
+里面任何一项验签失败只丢弃那一项，不作废整个信封（账本操作和消息互不牵连）。版本 1、2 已删除（收到按"版本未知"拒绝）。
+函数：`envelope::{seal(ops, msgs, 接收方, 上限), sealed_len, msg_fits, op_fits, open}`（`open` 只解密和解码，各项由调用方验签）。
 
 ## 11. 限制与行为细节
 
 ### 11.1 上限
 
-文字 1 MiB；文件名 1024 字节（落盘时截到 200 字节并保留扩展名）；相对路径 4096 字节、目录深度 32；设备名 128 字节；
+文字 1 MiB；一条消息的接收者 64 台（所以"所有设备"最多 65 台的圈）；`Msgs` 帧 1024 条、8 MiB；保存的、目标还没到的撤回每个发出者 4096 条、60 天；
+"已删除"记录（`gone`）长期保留（每行约 40 字节）；文件名 1024 字节（落盘时截到 200 字节并保留扩展名）；相对路径 4096 字节、目录深度 32；设备名 128 字节；
 一次发送 10 000 个文件；时间线一页 500 条；并发下载 4 个；未回答的加入请求 8 个；同时处理的配对连接 16 条；
 单个文件 `Tuning::max_file_size`（64 GiB）；准入链最长 128 级；每个标签最多记录 2 个截止点（各一个凭证，凭证最多 130 条操作），只为已核实日志上的标签（或某成员的操作正在等待的标签）记录；
 分叉证明每台设备 1 组；一条操作最多宣布 128 个标签；某个作者宣布的、本机日志上没有的标签累计 1024 个（超过后该作者的操作不再应用，
@@ -722,18 +857,21 @@ nonce 全零（每个信封的密钥都是新的）；附加数据 = `"ferrybeam
   这些日志不是核心库产生的，核心库改不了它们的级别；请在宿主的日志过滤里加上 `ferrybeam_core::QUIET_LOG_DIRECTIVES`
   （目前是 `"swarm_discovery=error"`，`tracing_subscriber::EnvFilter` 语法），例如 `EnvFilter::new(format!("info,{}", QUIET_LOG_DIRECTIVES))`。
 
-### 11.3 成员与时间线的一致性
+### 11.3 成员账本与消息的一致性
 
-- 操作可以重复、乱序到达（直连或信箱），结果相同。**接不上作者日志末尾的操作在补齐之前不可见**（10.1）：例如信箱里先到了第 7 条、
-  第 6 条还没到，第 7 条要等第 6 条（从信箱或同步）到了才出现在时间线上。这是为了让"作者日志的某个位置"能唯一确定它之前的全部内容（第 13 节）。
-- 同一毫秒内不同设备写的条目没有"天然顺序"，但所有设备看到的顺序一致（按 `(hlc, author, seq)`）。时间戳只用于排序，**不参与**成员判定。
+- 账本操作可以重复、乱序到达（直连或信箱），结果相同。**接不上作者日志末尾的账本操作在补齐之前不生效**（10.1）。
+  这是为了让"作者日志的某个位置"能唯一确定它之前的全部内容（第 13 节）。**消息不受此影响**：到了就显示，不等任何别的消息，
+  某个成员的日志接不上也不影响任何消息的显示。
+- 消息的顺序按 `(stamp, author)`，所有当事设备看到的顺序一致。时间戳只用于排序，**不参与**成员判定。
 - 成员名单是"已知的成员操作 + 已核实的日志"的纯函数（第 13 节），与到达顺序无关；`MemberAdd` / `MemberRemove` 绑定 `circle_id`，
-  别的圈的成员操作不会影响本圈。日志还没同步到位时，结论可能暂时是"待定"（对别的设备按非成员处理），同步后与其他设备一致。
+  别的圈的成员操作不会影响本圈。日志还没同步到位时，结论可能暂时是"待定"（对别的设备按非成员处理：发给它、还没送到的投递会被取消，
+  它的消息不收），同步后与其他设备一致。
 - 删除数据库但保留 `identity.key` 会导致本机序号从 1 重新开始、与其他设备手里的旧日志对不上（新操作在别的设备上永远接不上）——
   要重置请删除整个数据目录并重新配对。
 - **不要拷贝或还原数据目录**（从备份恢复、在两台机器上用同一份）。还原后本机的日志比别的设备手里的短，再写就会对已用过的位置签出
   不同的操作：别的设备据此得到本机的分叉证明（`member_forked`），本机一旦被移除，它名下的准入全部作废。本机从同步对方的版本向量里
-  发现这种情况时发 `log_rewound`，应提示用户删除数据目录后重新配对。整体搬移数据目录（第 16 节）不受影响。
+  发现这种情况时发 `log_rewound`，应提示用户删除数据目录后重新配对。还原后系统时间又倒退时，消息的 `stamp` 也可能与旧消息重复
+  （重复的会被对方当成"已收到"而丢掉）。整体搬移数据目录（第 16 节）不受影响。
 
 ### 11.4 中转策略的精确行为
 
@@ -756,7 +894,7 @@ nonce 全零（每个信封的密钥都是新的）；附加数据 = `"ferrybeam
 - 界面表现不变：等待超过 1 秒条目显示 `WaitingDirect`；`Default` 下大文件在中转上**连续**等了 `relay_grace`（默认 15 秒）才发
   `RelayConfirmNeeded`，用户同意后下一次请求带 `relay_ok`。不管是哪一侧看到中转，表现相同。
 - `TransferProgress.path` 现在取发送方随每块数据报告的路径（文件字节实际走的路径），不再是接收方自己的观察。
-- 文字和成员等小操作的同步在 `Default` / `DirectOnly` 下都可以走中转。
+- 消息和成员账本的同步在 `Default` / `DirectOnly` 下都可以走中转（策略只管文件字节）。
 - 这段等待不放宽任何策略：任一方是 `DirectOnly` 时，文件字节只在**发送方**选中的路径是直连时才发出，判断不做任何稳定化处理。
   上报给界面的连接状态（`peer_state` / `Member.state`）另有 3 秒的降级确认延迟，只影响显示。
 - 判断依据是 iroh `Connection::paths()` 里被选中的路径；没有选中路径时按中转处理（保守）。
@@ -850,7 +988,7 @@ SmartScreen、"打开文件 - 安全警告"、Office 受保护视图据此把它
 
 ```rust
 use std::time::Duration;
-use ferrybeam_core::{Event, Node, NodeConfig, Platform};
+use ferrybeam_core::{Event, Node, NodeConfig, Platform, SendTo};
 
 #[tokio::main]
 async fn main() -> ferrybeam_core::Result<()> {
@@ -862,7 +1000,7 @@ async fn main() -> ferrybeam_core::Result<()> {
     println!("{}", node.create_pairing_ticket().await?);
     // 作为加入方则是：node.join("ferrybeam:pair:…").await?;
 
-    let id = node.send_text("hello")?;
+    let id = node.send_text("hello", SendTo::All)?;   // 没有其他设备时是 Err(NoRecipients)
     println!("已发送 {id}");
 
     loop {
@@ -882,7 +1020,7 @@ async fn main() -> ferrybeam_core::Result<()> {
             _ = tokio::signal::ctrl_c() => break,
         }
     }
-    node.wait_synced(Duration::from_secs(5)).await;
+    node.wait_delivered(vec![id], Duration::from_secs(5)).await;
     node.shutdown().await;
     Ok(())
 }
@@ -898,10 +1036,11 @@ async fn main() -> ferrybeam_core::Result<()> {
 | `join <ticket>` | `join()`，成功后 `wait_synced` |
 | `confirm <id> [--reject]` | `pending_pairing_requests()` / `respond_pairing()`（只能在持有该节点的进程里，见下） |
 | `devices` | `circle()` |
-| `text <内容>` | `send_text()` 后 `wait_synced(几秒)` 再退出 |
-| `send <路径…>` | `send_files()`；发送方必须保持在线直到对方下载完，所以要么常驻，要么等待 |
-| `timeline [--limit] [--before]` | `timeline()` |
-| `download / cancel / delete / confirm-relay` | 同名方法；`download` 后等 `TransferProgress{state: done}` |
+| `text <内容> [--to <设备>…]` | `send_text(内容, SendTo)` 后 `wait_delivered(几秒)` 再退出 |
+| `send <路径…> [--to <设备>…]` | `send_files(路径, SendTo)`；发送方要保持在线直到各接收设备取走（投递到 `fetched`），所以要么常驻，要么等待 |
+| `timeline [--with <设备> \| --to-all] [--limit] [--before]` | `timeline(Scope, …)` |
+| `delete [--everywhere]` | `delete()` / `delete_everywhere()` |
+| `download / cancel / confirm-relay` | 同名方法；`download` 后等 `TransferProgress{state: done}` |
 | `policy <default\|direct-only\|offline>`、`set …` | `settings()` → 改 → `set_settings()` |
 | `rename / remove / leave` | 同名方法 |
 | `run` | 常驻：循环打印 `events()` |
@@ -946,7 +1085,7 @@ async fn main() -> ferrybeam_core::Result<()> {
    目标设备在截止点及之前的某个位置签过两条不同的操作（分叉证明）：**作废**，等同于截止在一切之前。作废之后不再接受该标签的任何截止点。
 4. **成员**。设备是成员，当且仅当它有一个在册的标签，并且沿准入链向上每一条 `MemberAdd` 都算数：签发它所凭的标签在册；
    或者该标签截止于 `(s, h)`，而这条 `MemberAdd` 的位置不超过 `s`，并且位于以 `h` 结尾的那条哈希链上。
-5. **内容**。成员写的操作全部接收（受原则三约束）。非成员：如果它有一个准入链成立、状态为"截止"的标签，接收到截止点为止、且只接收
+5. **内容**（账本里的成员操作和设备信息；消息不在账本里，规则见 10.1a）。成员写的操作全部接收（受原则三约束）。非成员：如果它有一个准入链成立、状态为"截止"的标签，接收到截止点为止、且只接收
    以截止点哈希结尾的那条链上的操作；否则不再接收它的任何操作。已经持有的内容从不删除。
 
 规则之间的依赖是单向的，没有"一个操作使某条移除失效"的规则，所以没有环。
@@ -963,6 +1102,8 @@ async fn main() -> ferrybeam_core::Result<()> {
 3. **内容与成员状态绑定。** 每条操作带 `learned`：作者自上一条操作以来新得知"已被移除"的标签。接收方持有其中每个标签的一条有效移除
    之前，不应用也不转发这条操作，只把它放进等待区并向对方要凭证。由于日志按顺序应用，接收方应用到作者的第 n 条时，
    已经知道作者写这一条时知道的全部移除。于是"已得知移除的设备之后写的内容"不会经由"尚未得知的设备"流到被移除的设备。
+   （消息搬出账本之后，这条保证对消息改由"作者只发给自己认定的在册成员""文件只提供给接收名单里的在册成员""消息从不转发"给出，
+   见 `docs/p2p-design.md` 3、7、9；`learned` 本身保持原样，是否还需要留给之后的审查。）
 
 ### 13.3 凭证
 
@@ -1037,8 +1178,8 @@ async fn main() -> ferrybeam_core::Result<()> {
 2. **截止点早于某些准入时，被那些准入拉进来的设备要重新配对。** 诚实成员取本机已核实的末尾为截止点（并先等一等同步，5.2），
    但本机落后时仍可能截掉后来者；两个成员几乎同时移除同一台设备、或设备退出的同时被别人移除，会出现两个不同的截止点而作废。
 3. **被恶意截断的设备的历史不再传给之后加入的设备**：截止点之后（或标签被作废后全部）的内容留在已经持有它的设备上，不再转发。
-4. **尚未得知移除的设备**在得知之前仍把被移除设备当成员，接受它签的操作，包括它拉进来的身份，并把自己的内容同步给它；
-   得知之后纠正。原则三只管"已得知者之后写的内容"。新配对的设备从发起方收到全部凭证，没有这个窗口。
+4. **尚未得知移除的设备**在得知之前仍把被移除设备当成员，接受它签的操作和发来的消息，包括它拉进来的身份，并把自己的账本同步给它、
+   把消息发给它、给它提供名单里有它的文件；得知之后纠正（未送到的投递取消）。原则三只管"已得知者之后写的内容"。新配对的设备从发起方收到全部凭证，没有这个窗口。
 5. **仍在册的设备被攻破**不在防护之内：它可以移除任何人、拉任何设备进来；它给不同成员看不同的日志时，各成员的名单会不一致，
    直到有人发现（`member_forked` 事件）并移除它——移除之后它名下的准入全部作废。它被移除**之前**在日志上拉进来的设备仍是成员，需逐个移除。
 6. **加入方信任发起方给出的圈 ID 和创始者**，其余自己核实。
@@ -1083,13 +1224,36 @@ async fn main() -> ferrybeam_core::Result<()> {
 | §6 `DirectOnly` | 任一方是 `DirectOnly`，发送方就只在自己的路径是直连时发 | 更严格，符合"文件字节必须等路径变为 Direct 才发送" |
 | §8 接口列表 | 新增：`start_shared`、`start_shared_blocking`、`block_on`、`is_initialized`、`item`、`leave_circle`、`pending_pairing_requests`、`network_changed`、`wait_synced`、`ingest_envelope`；事件新增 `CircleChanged`、`Lagged`、`SendPreparing`；`TransferProgress` 增加 `state` 和 `path` | 应用负责人真机验证后的要求，以及命令行端的需要 |
 | §8 `set_push_token` / `handle_push` | 没有配置服务端时返回 `unsupported`（令牌仍会保存） | 与第一阶段行为保持一致，界面可据此提示"未配置服务端" |
-| §4.3 一个信封一个操作 | 新增版本 2 信封，可装多个操作（见 10.5）；单个操作仍用版本 1 | 服务端文档建议合并小操作以减少请求和限速压力 |
+| §4.3 一个信封一个操作 | 只有版本 3 信封，装账本操作和消息（见 10.5） | 服务端文档建议合并小操作以减少请求和限速压力；点对点消息 |
+| §4 / §5 整个圈共用一条时间线 | 点对点消息：每条消息写明接收名单，只在作者与接收设备之间传递；账本只记成员变更和设备信息 | 老板 2026-11-18 确认，见 `docs/p2p-design.md` |
 | §4.3 投递 | 只投递本机自己写的操作（从信箱或直连收到的别人的操作不再转投） | 作者自己负责投递；避免把操作投回作者或重复投递 |
 | §7 / §8 新增接口 | `server_status()`、`ServerStatus`；错误码 `mailbox_full`、`mailbox_forbidden`；`Tuning` 新增 6 个服务端相关字段 | 界面需要知道投递失败和待投递数量 |
 | §2 Protobuf | 用 prost 派生宏手写消息，没有 `.proto` 文件 | 构建不依赖 `protoc`，Android 交叉编译更简单 |
 | §6 地址发现 | 不使用 n0 的 DNS / pkarr 发布（只用 `presets::Minimal`） | 规格要求"不依赖第三方地址查询服务" |
 
 ## 15. 状态
+
+**点对点消息（2026-11-18，`docs/p2p-design.md` 第 16 节步骤 1）——不兼容改动：线上格式、数据库布局、公开接口都变了，删数据目录后重新配对**
+
+- 成员账本：`OpBody` 只剩 `MemberAdd`、`MemberRemove`、`DeviceInfo`（字段号 10–12 保留不用，`OpKind` 1–3 退役）；规则集 Ω、凭证、分叉证明、
+  离开中、握手 / 拒绝帧不变。`join` 失败回滚不再为"已下载了文件的作者"保留日志。
+- 消息（10.1a）：新增 `MsgPayload` / `SignedMsg`（签名域 `ferrybeam/msg/1\0`）、`Parcel`、同步帧 `Msgs`（8）/ `MsgAcks`（9）。
+  `ItemId.seq` 现在是消息的 `stamp`。接收规则 10.1a；投递、回执、`file_done`（10.3）；撤回与"已删除"记录（5.5）。
+- ALPN 全部改为 `/2`；信封只有版本 3（`Parcel`）；`XferRequest.seq` = 消息的 `stamp`，提供方检查请求方在接收名单里（10.4）；
+  下载来源只有作者和其他接收设备（5.6）。
+- 数据库布局 2：删除 `items`、`tombstones`、`handed`；新增 `msgs`、`msg_rcpt`、`deliveries`、`gone`、`retracts`（先到的撤回）、`names`（见过的设备名，
+  由 `devinfo` 上的触发器维护）；`files` 新增 `done_told`，主键含义改为 `(作者, stamp)`；`outbox` 只排账本操作（消息的待发信箱队列由
+  `deliveries.state = waiting` 得出）。
+- 公开接口：`send_text` / `send_files` / `send_files_moving` 多一个 `to: SendTo`；删除 `send_files_to`、`send_files_moving_to`、`FileItem.recipients`；
+  `timeline` 多一个 `scope: Scope`；新增 `conversations()`、`delete_everywhere()`、`wait_delivered()`；`delete` 改为只删本机；
+  `TimelineItem` 新增 `to_all`、`recipients`、`deliveries`；新类型 `SendTo`、`Scope`、`Recipient`、`Delivery`、`DeliveryState`、`Conversation`
+  （`Recipient` / `Conversation` 带 `platform: Option<Platform>`）；`item()` 签名不变；"来源都不在了"时文件条目变为 `SourceUnavailable` / `not_member`；
+  新错误码 `no_recipients`；`Tuning::delivery_ttl`（30 天）；`mailbox_full` / `mailbox_forbidden` / `too_large` 事件带 `device`；
+  `timeline_changed` 也在投递状态变化时发；`CleanupReport.kept_for_peers` 按投递状态判断。测试钩子：`debug_message`、`debug_messages`、
+  `debug_receive_msgs`、`debug_request_file`、`debug_msg_count`、`debug_saved_retracts`。
+- 自行决定的细节（报告里逐条列出）：开始离开设备圈时就取消未送到的投递；`delete` 时本机发出的消息的投递记录随消息一起删除（等同取消）；
+  `outbox` 表保留给账本操作；`SendTo::Devices` 超过 64 台报 `too_large`、名单里有非成员报 `not_member`。
+- 未做：命令行端、应用桥接层跟进（编译不过，由各自负责人改）；独立安全审查（`docs/p2p-design.md` 14.3）。
 
 **中转固定选择、官方地址进核心库（2026-11-17）——公开接口有变化；数据库设置项取值变化；线上格式不变**
 
@@ -1366,7 +1530,7 @@ pub struct CleanupReport {
     pub files: u64,                     // 删除（dry_run 时：将删除）的文件数
     pub bytes: u64,                     // 释放（将释放）的字节数
     pub busy: u64,                      // 因正在传输而跳过的条目数
-    pub kept_for_peers: u64,            // 本机发出、还有成员没从本机取走而保留的条目数（delete_stored 恒为 0）
+    pub kept_for_peers: u64,            // 本机发出、还有接收者可能来取（有投递还是 waiting / mailed / delivered，且写入不超过 delivery_ttl）而保留的条目数（delete_stored 恒为 0）
 }
 
 pub struct StorageUsage {
@@ -1386,14 +1550,14 @@ JSON：`FileItem` 多 `"internal"`、`"stored_at_ms"`、`"exported_at_ms"` 三�
 
 ### 16.3 方法
 
-`async fn send_files_moving(&self, paths: Vec<PathBuf>) -> Result<Vec<ItemId>>`（手机用）
+`async fn send_files_moving(&self, paths: Vec<PathBuf>, to: SendTo) -> Result<Vec<ItemId>>`（手机用）
 先把每个路径（文件或文件夹）移进 `<data_dir>/files/sent/<16 位随机十六进制>/`（每次调用一个目录，同名的加序号；同一卷上是改名，
 跨卷时复制后删除原件），然后与 `send_files` 完全相同（读文件算哈希、`send_preparing` 事件、返回条目 ID，`rel_path` 以移进后的文件夹名为准）。
 条目的 `local_path` 指向内部副本，`internal = true`。**只能传应用自己复制出来的临时文件**——原件会消失。
 移交期间（直到条目写入）这个目录不受孤儿清理影响。失败时已移进内部的文件留在 `files/sent/` 下，之后被孤儿清理删除（它们保留原来的修改时间，所以通常是下一次清理；原件不恢复）。跨卷复制成功但原件删不掉（只读位置）时只记警告、照常发送。
-错误：同 `send_files`；另有 `InvalidArgument`（路径在数据目录内，或是包含数据目录的文件夹）。
+错误：同 `send_files`；另有 `InvalidArgument`（路径在数据目录内，或是包含数据目录的文件夹）。路径和接收名单都在移动任何文件之前检查。
 
-`async fn send_files(&self, paths)`：行为不变（桌面端，按原位置引用）。新增限制：路径在数据目录内但不在 `files/` 下 → `InvalidArgument`；
+`async fn send_files(&self, paths, to)`：行为不变（桌面端，按原位置引用）。新增限制：路径在数据目录内但不在 `files/` 下 → `InvalidArgument`；
 在 `files/` 下（转发收到的文件）→ 记相对位置，`internal = true`。
 
 `async fn export(&self, items: Vec<ItemId>, dest_dir: PathBuf) -> Result<Vec<PathBuf>>`
@@ -1434,7 +1598,7 @@ JSON：`FileItem` 多 `"internal"`、`"stored_at_ms"`、`"exported_at_ms"` 三�
 
 ### 16.6 数据库
 
-`files` 表的 `stored_ms` / `exported_ms` 列和 `handed` 表，见 `docs/design.md` 14.4。布局版本见第 2 节。
+`files` 表的 `stored_ms` / `exported_ms` 列，见 `docs/design.md` 14.4（`handed` 表已由 `deliveries` 取代）。布局版本见第 1 节。
 
 ### 16.7 给应用的说明（摘要）
 

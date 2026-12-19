@@ -105,7 +105,9 @@ async fn pairing_works_when_the_direct_address_is_one_way() {
         one_way.forwarded()
     );
     synced(&[&host, &joiner]).await;
-    joiner.send_text("over the relay").unwrap();
+    joiner
+        .send_text("over the relay", ferrybeam_core::SendTo::All)
+        .unwrap();
     let ok = wait_until(LONG, || host.texts() == ["over the relay"]).await;
     assert!(ok);
 }

@@ -1,30 +1,29 @@
-//! Sealed envelopes for the offline mailbox (design section 4.3).
+//! Sealed envelopes for the offline mailbox.
 //!
-//! An envelope carries one signed operation, encrypted so that only the
-//! recipient device can read it. The server that stores it learns nothing
-//! about the content and cannot forge one, because the operation inside is
-//! signed by its author.
+//! An envelope carries ledger operations and messages for one recipient
+//! device, encrypted so that only that device can read it. The server that
+//! stores it learns nothing about the content and cannot forge any of it,
+//! because every operation and message inside is signed by its author.
 //!
-//! Format (version 1):
+//! Format (version 3, the only one):
 //!
 //! ```text
-//! 0x01 || ephemeral X25519 public key (32) || ChaCha20-Poly1305(ciphertext || tag)
+//! 0x03 || ephemeral X25519 public key (32) || ChaCha20-Poly1305(ciphertext || tag)
 //! ```
 //!
+//! * The plaintext is a `proto::Parcel { ops, msgs }`.
 //! * The recipient's X25519 public key is derived from its Ed25519 device key
 //!   (Edwards to Montgomery map); the recipient derives the matching X25519
 //!   secret from its Ed25519 secret.
 //! * `shared = X25519(ephemeral secret, recipient public)`.
-//! * `key = BLAKE3-derive-key("ferrybeam envelope v1 key", shared || ephemeral public || recipient Ed25519 public)`.
+//! * `key = BLAKE3-derive-key("ferrybeam envelope v3 key", shared || ephemeral public || recipient Ed25519 public)`.
 //! * The nonce is all zero: every envelope uses a fresh ephemeral key, so a
 //!   key is never used twice.
-//! * Associated data: `"ferrybeam envelope v1" || recipient Ed25519 public`.
+//! * Associated data: `"ferrybeam envelope v3" || recipient Ed25519 public`.
 //!
-//! Version 2 is identical except for the version byte, the strings
-//! (`"ferrybeam envelope v2 key"`, `"ferrybeam envelope v2"`) and the
-//! plaintext, which is a `proto::OpBatch` holding several signed operations.
-//! It is used when several small operations go to the same recipient at
-//! once; a single operation is always sealed as version 1.
+//! Opening checks the envelope as a whole (decryption, form, size); the
+//! signatures of the items inside are checked one by one by the caller, and
+//! an item that fails is dropped alone.
 //!
 //! Known limitation (accepted by the design): the recipient key is static, so
 //! there is no forward secrecy.
@@ -40,6 +39,7 @@ use zeroize::Zeroizing;
 
 use crate::{
     error::{Error, Result},
+    msg::Msg,
     op::Op,
     proto,
     types::DeviceId,
@@ -47,45 +47,27 @@ use crate::{
 
 /// Largest envelope the mailbox accepts (design: 16 KB).
 pub const MAX_ENVELOPE_BYTES: usize = 16 * 1024;
-const VERSION: u8 = 1;
-const VERSION_BATCH: u8 = 2;
+const VERSION: u8 = 3;
 const HEADER_LEN: usize = 1 + 32;
 const TAG_LEN: usize = 16;
-const KEY_CONTEXT: &str = "ferrybeam envelope v1 key";
-const AAD_PREFIX: &[u8] = b"ferrybeam envelope v1";
-const KEY_CONTEXT_V2: &str = "ferrybeam envelope v2 key";
-const AAD_PREFIX_V2: &[u8] = b"ferrybeam envelope v2";
-/// Most operations accepted from one batch envelope.
-const MAX_BATCH_OPS: usize = 1024;
+const KEY_CONTEXT: &str = "ferrybeam envelope v3 key";
+const AAD_PREFIX: &[u8] = b"ferrybeam envelope v3";
+/// Most items (operations and messages together) accepted from one envelope.
+const MAX_ITEMS: usize = 1024;
 
-fn aad(version: u8, recipient: &DeviceId) -> Vec<u8> {
-    let prefix = if version == VERSION_BATCH {
-        AAD_PREFIX_V2
-    } else {
-        AAD_PREFIX
-    };
-    let mut v = Vec::with_capacity(prefix.len() + 32);
-    v.extend_from_slice(prefix);
+fn aad(recipient: &DeviceId) -> Vec<u8> {
+    let mut v = Vec::with_capacity(AAD_PREFIX.len() + 32);
+    v.extend_from_slice(AAD_PREFIX);
     v.extend_from_slice(recipient.as_bytes());
     v
 }
 
-fn derive_key(
-    version: u8,
-    shared: &[u8; 32],
-    eph_pub: &[u8; 32],
-    recipient: &DeviceId,
-) -> Zeroizing<[u8; 32]> {
-    let context = if version == VERSION_BATCH {
-        KEY_CONTEXT_V2
-    } else {
-        KEY_CONTEXT
-    };
+fn derive_key(shared: &[u8; 32], eph_pub: &[u8; 32], recipient: &DeviceId) -> Zeroizing<[u8; 32]> {
     let mut material = Zeroizing::new([0u8; 96]);
     material[..32].copy_from_slice(shared);
     material[32..64].copy_from_slice(eph_pub);
     material[64..].copy_from_slice(recipient.as_bytes());
-    Zeroizing::new(blake3::derive_key(context, material.as_slice()))
+    Zeroizing::new(blake3::derive_key(KEY_CONTEXT, material.as_slice()))
 }
 
 fn recipient_x25519(recipient: &DeviceId) -> Result<MontgomeryPoint> {
@@ -95,59 +77,43 @@ fn recipient_x25519(recipient: &DeviceId) -> Result<MontgomeryPoint> {
     Ok(key.as_verifying_key().to_montgomery())
 }
 
-/// Returns true when sealing `op` would stay within the mailbox limit.
-pub fn fits_in_envelope(op: &Op) -> bool {
-    HEADER_LEN + op.to_signed().encoded_len() + TAG_LEN <= MAX_ENVELOPE_BYTES
-}
-
-/// Encrypts a signed operation for `recipient`.
-///
-/// Fails with [`Error::TooLarge`] when the envelope would exceed
-/// [`MAX_ENVELOPE_BYTES`]; such operations wait for a direct sync instead.
-pub fn seal(op: &Op, recipient: &DeviceId) -> Result<Vec<u8>> {
-    let plain = op.to_signed().encode_to_vec();
-    seal_plain(VERSION, &plain, recipient, MAX_ENVELOPE_BYTES)
-}
-
-/// Size of the envelope [`seal_batch`] would produce for `ops`.
-pub fn sealed_len(ops: &[Op]) -> usize {
-    match ops {
-        [one] => HEADER_LEN + one.to_signed().encoded_len() + TAG_LEN,
-        _ => {
-            let batch = proto::OpBatch {
-                ops: ops.iter().map(Op::to_signed).collect(),
-            };
-            HEADER_LEN + batch.encoded_len() + TAG_LEN
-        }
+fn parcel(ops: &[Op], msgs: &[Msg]) -> proto::Parcel {
+    proto::Parcel {
+        ops: ops.iter().map(Op::to_signed).collect(),
+        msgs: msgs.iter().map(Msg::to_signed).collect(),
     }
 }
 
-/// Encrypts several operations for `recipient` into one envelope of at most
-/// `max_len` bytes (never more than [`MAX_ENVELOPE_BYTES`]). One operation
-/// gives a version 1 envelope, exactly like [`seal`]; more give version 2.
-pub fn seal_batch(ops: &[Op], recipient: &DeviceId, max_len: usize) -> Result<Vec<u8>> {
+/// Size of the envelope [`seal`] would produce for these items.
+pub fn sealed_len(ops: &[Op], msgs: &[Msg]) -> usize {
+    HEADER_LEN + parcel(ops, msgs).encoded_len() + TAG_LEN
+}
+
+/// True when one message alone fits into an envelope of `max_len` bytes.
+pub fn msg_fits(msg: &Msg, max_len: usize) -> bool {
+    sealed_len(&[], std::slice::from_ref(msg)) <= max_len.min(MAX_ENVELOPE_BYTES)
+}
+
+/// True when one operation alone fits into an envelope of `max_len` bytes.
+pub fn op_fits(op: &Op, max_len: usize) -> bool {
+    sealed_len(std::slice::from_ref(op), &[]) <= max_len.min(MAX_ENVELOPE_BYTES)
+}
+
+/// Encrypts operations and messages for `recipient` into one envelope of at
+/// most `max_len` bytes (never more than [`MAX_ENVELOPE_BYTES`]). Fails
+/// with [`Error::TooLarge`] when they do not fit.
+pub fn seal(ops: &[Op], msgs: &[Msg], recipient: &DeviceId, max_len: usize) -> Result<Vec<u8>> {
     let max_len = max_len.min(MAX_ENVELOPE_BYTES);
-    match ops {
-        [] => Err(Error::InvalidArgument("no operation to seal".into())),
-        [one] => seal_plain(
-            VERSION,
-            &one.to_signed().encode_to_vec(),
-            recipient,
-            max_len,
-        ),
-        _ => {
-            let batch = proto::OpBatch {
-                ops: ops.iter().map(Op::to_signed).collect(),
-            };
-            seal_plain(VERSION_BATCH, &batch.encode_to_vec(), recipient, max_len)
-        }
+    if ops.is_empty() && msgs.is_empty() {
+        return Err(Error::InvalidArgument("nothing to seal".into()));
     }
-}
-
-fn seal_plain(version: u8, plain: &[u8], recipient: &DeviceId, max_len: usize) -> Result<Vec<u8>> {
+    if ops.len() + msgs.len() > MAX_ITEMS {
+        return Err(Error::TooLarge("too many items for one envelope".into()));
+    }
+    let plain = Zeroizing::new(parcel(ops, msgs).encode_to_vec());
     if HEADER_LEN + plain.len() + TAG_LEN > max_len {
         return Err(Error::TooLarge(
-            "operation does not fit into a mailbox envelope".into(),
+            "the items do not fit into a mailbox envelope".into(),
         ));
     }
     let recipient_point = recipient_x25519(recipient)?;
@@ -157,62 +123,35 @@ fn seal_plain(version: u8, plain: &[u8], recipient: &DeviceId, max_len: usize) -
     if shared.iter().all(|b| *b == 0) {
         return Err(Error::Crypto("recipient key is a low order point".into()));
     }
-    let key = derive_key(version, &shared, &eph_pub, recipient);
+    let key = derive_key(&shared, &eph_pub, recipient);
     let cipher = ChaCha20Poly1305::new(Key::from_slice(key.as_slice()));
     let ct = cipher
         .encrypt(
             Nonce::from_slice(&[0u8; 12]),
             Payload {
-                msg: plain,
-                aad: &aad(version, recipient),
+                msg: plain.as_slice(),
+                aad: &aad(recipient),
             },
         )
         .map_err(|_| Error::Crypto("envelope encryption failed".into()))?;
     let mut out = Vec::with_capacity(HEADER_LEN + ct.len());
-    out.push(version);
+    out.push(VERSION);
     out.extend_from_slice(&eph_pub);
     out.extend_from_slice(&ct);
     Ok(out)
 }
 
-/// Decrypts an envelope addressed to the holder of `secret` and verifies the
-/// signature of the operation inside. Only accepts version 1 (one
-/// operation); [`open_all`] accepts both versions.
-pub fn open(envelope: &[u8], secret: &SecretKey) -> Result<Op> {
-    if envelope.len() <= MAX_ENVELOPE_BYTES
-        && envelope.len() >= HEADER_LEN + TAG_LEN
-        && envelope[0] != VERSION
-    {
-        return Err(Error::Crypto("unknown envelope version".into()));
-    }
-    let plain = decrypt(envelope, secret)?;
-    let signed = proto::SignedOp::decode(plain.as_slice())?;
-    Op::verify(&signed)
-}
-
-/// Decrypts an envelope of either version and verifies every operation
-/// inside. One invalid operation rejects the whole envelope.
-pub fn open_all(envelope: &[u8], secret: &SecretKey) -> Result<Vec<Op>> {
-    if envelope.first() != Some(&VERSION_BATCH) {
-        return open(envelope, secret).map(|op| vec![op]);
-    }
-    let plain = decrypt(envelope, secret)?;
-    let batch = proto::OpBatch::decode(plain.as_slice())?;
-    if batch.ops.is_empty() || batch.ops.len() > MAX_BATCH_OPS {
-        return Err(Error::Crypto("envelope batch is empty or too long".into()));
-    }
-    batch.ops.iter().map(Op::verify).collect()
-}
-
-fn decrypt(envelope: &[u8], secret: &SecretKey) -> Result<Zeroizing<Vec<u8>>> {
+/// Decrypts an envelope addressed to the holder of `secret`. The items are
+/// returned as they are: verify each one (an item that does not verify is
+/// dropped alone).
+pub fn open(envelope: &[u8], secret: &SecretKey) -> Result<proto::Parcel> {
     if envelope.len() > MAX_ENVELOPE_BYTES {
         return Err(Error::TooLarge("envelope exceeds the mailbox limit".into()));
     }
     if envelope.len() < HEADER_LEN + TAG_LEN {
         return Err(Error::Crypto("envelope is too short".into()));
     }
-    let version = envelope[0];
-    if version != VERSION && version != VERSION_BATCH {
+    if envelope[0] != VERSION {
         return Err(Error::Crypto("unknown envelope version".into()));
     }
     let mut eph_pub = [0u8; 32];
@@ -223,32 +162,59 @@ fn decrypt(envelope: &[u8], secret: &SecretKey) -> Result<Zeroizing<Vec<u8>>> {
     if shared.iter().all(|b| *b == 0) {
         return Err(Error::Crypto("envelope uses a low order point".into()));
     }
-    let key = derive_key(version, &shared, &eph_pub, &me);
+    let key = derive_key(&shared, &eph_pub, &me);
     let cipher = ChaCha20Poly1305::new(Key::from_slice(key.as_slice()));
-    cipher
+    let plain = cipher
         .decrypt(
             Nonce::from_slice(&[0u8; 12]),
             Payload {
                 msg: &envelope[HEADER_LEN..],
-                aad: &aad(version, &me),
+                aad: &aad(&me),
             },
         )
         .map(Zeroizing::new)
-        .map_err(|_| Error::Crypto("envelope cannot be decrypted".into()))
+        .map_err(|_| Error::Crypto("envelope cannot be decrypted".into()))?;
+    let parcel = proto::Parcel::decode(plain.as_slice())
+        .map_err(|_| Error::Crypto("envelope content is malformed".into()))?;
+    let items = parcel.ops.len() + parcel.msgs.len();
+    if items == 0 || items > MAX_ITEMS {
+        return Err(Error::Crypto("envelope is empty or holds too much".into()));
+    }
+    Ok(parcel)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::op::OpBody;
+    use crate::{
+        msg::MsgBody,
+        op::OpBody,
+        types::{CircleId, Platform},
+    };
 
-    fn text_op(author: &SecretKey, len: usize) -> Op {
+    fn op(author: &SecretKey, seq: u64, name: &str) -> Op {
         Op::create(
             author,
-            3,
+            seq,
             99 << 16,
-            [1; 32],
-            OpBody::Text {
+            if seq == 1 { [0; 32] } else { [1; 32] },
+            OpBody::DeviceInfo {
+                name: name.into(),
+                platform: Platform::Cli,
+                relay_url: None,
+            },
+        )
+        .unwrap()
+    }
+
+    fn text(author: &SecretKey, to: &DeviceId, stamp: u64, len: usize) -> Msg {
+        Msg::create(
+            author,
+            CircleId::from_bytes([3; 16]),
+            stamp,
+            vec![*to],
+            false,
+            MsgBody::Text {
                 text: "t".repeat(len),
             },
         )
@@ -259,11 +225,16 @@ mod tests {
     fn seal_open_roundtrip() {
         let author = SecretKey::generate();
         let recipient = SecretKey::generate();
-        let op = text_op(&author, 100);
-        let env = seal(&op, &DeviceId::from(recipient.public())).unwrap();
+        let rid = DeviceId::from(recipient.public());
+        let ops = vec![op(&author, 1, "pc")];
+        let msgs = vec![text(&author, &rid, 5, 100), text(&author, &rid, 6, 10)];
+        let env = seal(&ops, &msgs, &rid, MAX_ENVELOPE_BYTES).unwrap();
         assert_eq!(env[0], VERSION);
+        assert_eq!(env.len(), sealed_len(&ops, &msgs));
         let back = open(&env, &recipient).unwrap();
-        assert_eq!(back, op);
+        assert_eq!(back, parcel(&ops, &msgs));
+        assert_eq!(Msg::verify(&back.msgs[1]).unwrap(), msgs[1]);
+        assert_eq!(Op::verify(&back.ops[0]).unwrap(), ops[0]);
     }
 
     #[test]
@@ -271,18 +242,19 @@ mod tests {
         let author = SecretKey::generate();
         let recipient = SecretKey::generate();
         let rid = DeviceId::from(recipient.public());
-        let op = Op::create(
+        let msg = Msg::create(
             &author,
+            CircleId::random(),
             1,
-            1,
-            [0; 32],
-            OpBody::Text {
+            vec![rid],
+            false,
+            MsgBody::Text {
                 text: "a very secret sentence".into(),
             },
         )
         .unwrap();
-        let a = seal(&op, &rid).unwrap();
-        let b = seal(&op, &rid).unwrap();
+        let a = seal(&[], std::slice::from_ref(&msg), &rid, MAX_ENVELOPE_BYTES).unwrap();
+        let b = seal(&[], std::slice::from_ref(&msg), &rid, MAX_ENVELOPE_BYTES).unwrap();
         assert_ne!(a, b, "ephemeral keys must make envelopes unique");
         assert!(!a.windows(6).any(|w| w == b"secret"));
         // The author id is inside the ciphertext, not in the clear.
@@ -292,19 +264,15 @@ mod tests {
     }
 
     #[test]
-    fn wrong_recipient_cannot_open() {
+    fn wrong_recipient_cannot_open_and_tampering_is_detected() {
         let author = SecretKey::generate();
         let recipient = SecretKey::generate();
-        let other = SecretKey::generate();
-        let env = seal(&text_op(&author, 10), &DeviceId::from(recipient.public())).unwrap();
-        assert!(matches!(open(&env, &other), Err(Error::Crypto(_))));
-    }
-
-    #[test]
-    fn any_bit_flip_is_detected() {
-        let author = SecretKey::generate();
-        let recipient = SecretKey::generate();
-        let env = seal(&text_op(&author, 10), &DeviceId::from(recipient.public())).unwrap();
+        let rid = DeviceId::from(recipient.public());
+        let env = seal(&[], &[text(&author, &rid, 1, 10)], &rid, MAX_ENVELOPE_BYTES).unwrap();
+        assert!(matches!(
+            open(&env, &SecretKey::generate()),
+            Err(Error::Crypto(_))
+        ));
         for i in [0usize, 1, 20, HEADER_LEN, HEADER_LEN + 5, env.len() - 1] {
             let mut bad = env.clone();
             bad[i] ^= 0x01;
@@ -313,19 +281,46 @@ mod tests {
         assert!(open(&env[..env.len() - 1], &recipient).is_err());
         assert!(open(&[], &recipient).is_err());
         assert!(open(&[VERSION; 40], &recipient).is_err());
+        // The retired versions are unknown.
+        for old in [1u8, 2] {
+            let mut bad = env.clone();
+            bad[0] = old;
+            assert!(matches!(open(&bad, &recipient), Err(Error::Crypto(_))));
+        }
     }
 
     #[test]
-    fn server_cannot_forge_an_operation() {
-        // Anyone can encrypt to the recipient, but the inner operation must
-        // carry a valid author signature.
+    fn a_bad_item_does_not_spoil_the_others() {
+        // Anyone can encrypt to the recipient, but every item must carry a
+        // valid signature of its author; one that does not is dropped alone.
         let recipient = SecretKey::generate();
         let rid = DeviceId::from(recipient.public());
         let author = SecretKey::generate();
-        let mut op = text_op(&author, 10);
-        op.signature[0] ^= 1;
-        let env = seal(&op, &rid).unwrap();
-        assert!(matches!(open(&env, &recipient), Err(Error::Crypto(_))));
+        let good = text(&author, &rid, 1, 10);
+        let mut bad = text(&author, &rid, 2, 10);
+        bad.signature[0] ^= 1;
+        let mut bad_op = op(&author, 1, "x");
+        bad_op.signature[3] ^= 1;
+        let env = seal(
+            &[bad_op, op(&author, 2, "y")],
+            &[bad, good.clone()],
+            &rid,
+            MAX_ENVELOPE_BYTES,
+        )
+        .unwrap();
+        let parcel = open(&env, &recipient).unwrap();
+        let msgs: Vec<Msg> = parcel
+            .msgs
+            .iter()
+            .filter_map(|m| Msg::verify(m).ok())
+            .collect();
+        assert_eq!(msgs, vec![good]);
+        let ops: Vec<Op> = parcel
+            .ops
+            .iter()
+            .filter_map(|o| Op::verify(o).ok())
+            .collect();
+        assert_eq!(ops.len(), 1);
     }
 
     #[test]
@@ -333,83 +328,45 @@ mod tests {
         let author = SecretKey::generate();
         let recipient = SecretKey::generate();
         let rid = DeviceId::from(recipient.public());
-        let small = text_op(&author, 15 * 1024);
-        assert!(fits_in_envelope(&small));
-        let env = seal(&small, &rid).unwrap();
+        let small = text(&author, &rid, 1, 15 * 1024);
+        assert!(msg_fits(&small, MAX_ENVELOPE_BYTES));
+        let env = seal(&[], std::slice::from_ref(&small), &rid, MAX_ENVELOPE_BYTES).unwrap();
         assert!(env.len() <= MAX_ENVELOPE_BYTES);
         open(&env, &recipient).unwrap();
-
-        let big = text_op(&author, 17 * 1024);
-        assert!(!fits_in_envelope(&big));
-        assert!(matches!(seal(&big, &rid), Err(Error::TooLarge(_))));
+        let big = text(&author, &rid, 2, 17 * 1024);
+        assert!(!msg_fits(&big, MAX_ENVELOPE_BYTES));
+        assert!(matches!(
+            seal(&[], &[big], &rid, MAX_ENVELOPE_BYTES),
+            Err(Error::TooLarge(_))
+        ));
+        assert!(matches!(
+            seal(&[], &[small], &rid, 100),
+            Err(Error::TooLarge(_))
+        ));
         assert!(matches!(
             open(&vec![VERSION; MAX_ENVELOPE_BYTES + 1], &recipient),
             Err(Error::TooLarge(_))
         ));
-    }
-
-    #[test]
-    fn batch_roundtrip_and_versions() {
-        let author = SecretKey::generate();
-        let recipient = SecretKey::generate();
-        let rid = DeviceId::from(recipient.public());
-        let ops: Vec<Op> = (1..=5)
-            .map(|seq| {
-                let text = format!("m{seq}");
-                Op::create(
-                    &author,
-                    seq,
-                    seq << 16,
-                    if seq == 1 { [0; 32] } else { [7; 32] },
-                    OpBody::Text { text },
-                )
-                .unwrap()
-            })
-            .collect();
-        let env = seal_batch(&ops, &rid, MAX_ENVELOPE_BYTES).unwrap();
-        assert_eq!(env[0], VERSION_BATCH);
-        assert_eq!(env.len(), sealed_len(&ops));
-        assert_eq!(open_all(&env, &recipient).unwrap(), ops);
-        // `open` only knows version 1.
-        assert!(matches!(open(&env, &recipient), Err(Error::Crypto(_))));
-        // One operation is a plain version 1 envelope.
-        let single = seal_batch(&ops[..1], &rid, MAX_ENVELOPE_BYTES).unwrap();
-        assert_eq!(single[0], VERSION);
-        assert_eq!(single.len(), sealed_len(&ops[..1]));
-        assert_eq!(open(&single, &recipient).unwrap(), ops[0]);
-        assert_eq!(open_all(&single, &recipient).unwrap(), vec![ops[0].clone()]);
-        // Version swaps and tampering are detected.
-        let mut swapped = env.clone();
-        swapped[0] = VERSION;
-        assert!(open_all(&swapped, &recipient).is_err());
-        let mut flipped = env.clone();
-        let last = flipped.len() - 1;
-        flipped[last] ^= 1;
-        assert!(open_all(&flipped, &recipient).is_err());
-        assert!(open_all(&env, &SecretKey::generate()).is_err());
-        // A bad signature inside rejects the whole batch.
-        let mut bad = ops.clone();
-        bad[2].signature[0] ^= 1;
-        let env = seal_batch(&bad, &rid, MAX_ENVELOPE_BYTES).unwrap();
-        assert!(matches!(open_all(&env, &recipient), Err(Error::Crypto(_))));
-        // The size limit applies.
-        assert!(matches!(
-            seal_batch(&ops, &rid, 100),
-            Err(Error::TooLarge(_))
-        ));
+        assert!(seal(&[], &[], &rid, MAX_ENVELOPE_BYTES).is_err());
     }
 
     #[test]
     fn largest_fitting_text_is_just_under_16k() {
         let author = SecretKey::generate();
         let rid = DeviceId::from(SecretKey::generate().public());
-        // Find the boundary and make sure both sides agree with `seal`.
         let mut len = 16 * 1024;
-        while !fits_in_envelope(&text_op(&author, len)) {
+        while !msg_fits(&text(&author, &rid, 1, len), MAX_ENVELOPE_BYTES) {
             len -= 1;
         }
-        assert!(seal(&text_op(&author, len), &rid).unwrap().len() <= MAX_ENVELOPE_BYTES);
-        assert!(seal(&text_op(&author, len + 1), &rid).is_err());
+        let fits = text(&author, &rid, 1, len);
+        assert!(seal(&[], &[fits], &rid, MAX_ENVELOPE_BYTES).unwrap().len() <= MAX_ENVELOPE_BYTES);
+        assert!(seal(
+            &[],
+            &[text(&author, &rid, 1, len + 1)],
+            &rid,
+            MAX_ENVELOPE_BYTES
+        )
+        .is_err());
         assert!(len > 16 * 1024 - 300, "overhead should be small, got {len}");
     }
 }

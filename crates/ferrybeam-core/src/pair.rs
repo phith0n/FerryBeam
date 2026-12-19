@@ -1,4 +1,4 @@
-//! Pairing protocol (`ferrybeam/pair/1`).
+//! Pairing protocol (`ferrybeam/pair/2`).
 //!
 //! The joiner dials the host with the addresses from the ticket and sends
 //! the one-time secret together with its name and platform. The host checks
@@ -482,7 +482,7 @@ async fn admit(
         // Then the logs: the joiner is a member in its own view (and can
         // show its admission to others) once it holds them.
         let nothing = Arc::new(std::sync::Mutex::new(std::collections::BTreeMap::new()));
-        sent = crate::sync::send_backlog(inner, send, &nothing, true).await;
+        sent = crate::sync::send_backlog(inner, send, &nothing, true, None).await;
     }
     let _ = send.finish();
     // The joiner closes the connection with code 0 once it has stored

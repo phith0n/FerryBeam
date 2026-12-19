@@ -52,7 +52,10 @@ async fn default_policy_small_files_use_the_relay_large_ones_ask() {
     let small = a.outside().join("small.bin");
     make_file(&small, 300 * KB, 1);
     let mut b_events = b.events();
-    let small_id = a.send_files(vec![small.clone()]).await.unwrap()[0];
+    let small_id = a
+        .send_files(vec![small.clone()], ferrybeam_core::SendTo::All)
+        .await
+        .unwrap()[0];
     b.wait_file(small_id, FileState::Done).await;
     assert_eq!(hash(&b.file(small_id).local_path.unwrap()), hash(&small));
     while let Some(ev) = b_events.try_recv() {
@@ -65,7 +68,10 @@ async fn default_policy_small_files_use_the_relay_large_ones_ask() {
     // At or above the threshold: paused, the user is asked.
     let big = a.outside().join("big.bin");
     make_file(&big, THRESHOLD as usize + 200 * KB, 2);
-    let big_id = a.send_files(vec![big.clone()]).await.unwrap()[0];
+    let big_id = a
+        .send_files(vec![big.clone()], ferrybeam_core::SendTo::All)
+        .await
+        .unwrap()[0];
     let (asked, size) = wait_relay_confirm(&mut b_events).await;
     assert_eq!(asked, big_id);
     assert_eq!(size, THRESHOLD + 200 * KB as u64);
@@ -105,7 +111,10 @@ async fn default_policy_small_files_use_the_relay_large_ones_ask() {
     // Another large file: "wait for a direct connection."
     let big2 = a.outside().join("big2.bin");
     make_file(&big2, THRESHOLD as usize, 3);
-    let big2_id = a.send_files(vec![big2.clone()]).await.unwrap()[0];
+    let big2_id = a
+        .send_files(vec![big2.clone()], ferrybeam_core::SendTo::All)
+        .await
+        .unwrap()[0];
     let (asked, _) = wait_relay_confirm(&mut b_events).await;
     assert_eq!(asked, big2_id);
     b.confirm_relay(big2_id, false).unwrap();
@@ -139,16 +148,19 @@ async fn direct_only_holds_files_until_the_path_is_direct() {
     pair(&a, &b).await;
     assert_eq!(b.peer_state(&a), ConnState::Relay);
 
-    // Small operations still flow over the relay.
-    a.send_text("text is fine over the relay").unwrap();
-    synced(&[&a, &b]).await;
+    // Messages and small operations still flow over the relay.
+    let id = a.say("text is fine over the relay");
+    b.wait_holds(id).await;
     assert_eq!(b.texts(), vec!["text is fine over the relay"]);
 
     // Even a tiny file does not.
     let src = a.outside().join("tiny.bin");
     make_file(&src, 20 * KB, 1);
     let mut b_events = b.events();
-    let id = a.send_files(vec![src.clone()]).await.unwrap()[0];
+    let id = a
+        .send_files(vec![src.clone()], ferrybeam_core::SendTo::All)
+        .await
+        .unwrap()[0];
     b.wait_file(id, FileState::WaitingDirect).await;
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert_eq!(b.file_state(id), Some(FileState::WaitingDirect));
@@ -178,7 +190,10 @@ async fn direct_only_holds_files_until_the_path_is_direct() {
     b.debug_set_path_override(None);
     let src2 = a.outside().join("second.bin");
     make_file(&src2, 20 * KB, 2);
-    let id2 = a.send_files(vec![src2.clone()]).await.unwrap()[0];
+    let id2 = a
+        .send_files(vec![src2.clone()], ferrybeam_core::SendTo::All)
+        .await
+        .unwrap()[0];
     b.wait_file(id2, FileState::WaitingDirect).await;
     b.set_settings(Settings {
         relay_policy: RelayPolicy::Default,
@@ -202,7 +217,10 @@ async fn direct_only_sender_keeps_bytes_back_on_the_relay() {
 
     let src = a.outside().join("held.bin");
     make_file(&src, 600 * KB, 1);
-    let id = a.send_files(vec![src.clone()]).await.unwrap()[0];
+    let id = a
+        .send_files(vec![src.clone()], ferrybeam_core::SendTo::All)
+        .await
+        .unwrap()[0];
     // The sender tells the receiver why nothing comes.
     b.wait_file(id, FileState::WaitingDirect).await;
     tokio::time::sleep(Duration::from_secs(1)).await;
@@ -232,7 +250,10 @@ async fn path_change_mid_transfer_pauses_and_continues() {
     let src = a.outside().join("movie.mkv");
     make_file(&src, total, 9);
     let mut b_events = b.events();
-    let id = a.send_files(vec![src.clone()]).await.unwrap()[0];
+    let id = a
+        .send_files(vec![src.clone()], ferrybeam_core::SendTo::All)
+        .await
+        .unwrap()[0];
 
     // Starts on the direct path without asking.
     let started = wait_event(&mut b_events, LONG, |ev| match ev {
@@ -386,7 +407,10 @@ async fn strangers_and_removed_devices_are_refused_on_every_protocol() {
     synced(&[&a, &b, &c]).await;
     let src = a.outside().join("private.bin");
     make_file(&src, 50 * KB, 1);
-    let item = a.send_files(vec![src]).await.unwrap()[0];
+    let item = a
+        .send_files(vec![src], ferrybeam_core::SendTo::All)
+        .await
+        .unwrap()[0];
     b.wait_file(item, FileState::Done).await;
     c.wait_file(item, FileState::Done).await;
     let circle = a.circle().unwrap().id;
@@ -533,7 +557,8 @@ async fn mailbox_envelopes_and_direct_sync_give_the_same_result() {
     // Operations written while beta was still connecting (its own
     // `MemberAdd`, for one) may have been mailed; start from a clean slate.
     mailbox.take(&b_id);
-    a.send_text("while both are online").unwrap();
+    let online = a.say("while both are online");
+    b.wait_holds(online).await;
     synced(&[&a, &b]).await;
     assert!(
         mailbox.take(&b_id).is_empty(),
@@ -547,17 +572,31 @@ async fn mailbox_envelopes_and_direct_sync_give_the_same_result() {
     })
     .await;
     assert!(ok);
-    a.send_text("first offline message").unwrap();
+    let first = a.say("first offline message");
     let huge = "x".repeat(20 * KB);
-    a.send_text(&huge).unwrap();
-    a.send_text("second offline message").unwrap();
+    let big = a.say(&huge);
+    let second = a.say("second offline message");
     let ok = wait_until(LONG, || {
         mailbox.boxes.lock().unwrap().get(&b_id).map(Vec::len) == Some(2)
     })
     .await;
     assert!(
         ok,
-        "two small operations are sealed for beta; the 20 KB text is not"
+        "two small messages are sealed for beta; the 20 KB text is not"
+    );
+    // Handed to the mailbox: "sent", not yet "delivered"; the large one
+    // waits for beta.
+    let ok = wait_until(LONG, || {
+        [first, second].iter().all(|id| {
+            a.node.item(*id).unwrap().unwrap().deliveries[0].state
+                == ferrybeam_core::DeliveryState::Mailed
+        })
+    })
+    .await;
+    assert!(ok);
+    assert_eq!(
+        a.node.item(big).unwrap().unwrap().deliveries[0].state,
+        ferrybeam_core::DeliveryState::Waiting
     );
     let envelopes = mailbox.take(&b_id);
     for env in &envelopes {
@@ -569,13 +608,12 @@ async fn mailbox_envelopes_and_direct_sync_give_the_same_result() {
     }
     let a_stopped = a.stop().await;
 
-    // Beta wakes up alone and reads its mailbox, newest first and twice.
+    // Beta wakes up alone and reads its mailbox, in whatever order and
+    // twice. Each message shows at once, in the order it was written.
     let b = b_stopped.start().await;
     assert_eq!(b.texts(), vec!["while both are online"]);
-    // The newer one cannot be linked to alpha's log yet (the first message
-    // and the large one come before it): it waits, without effect.
-    assert!(!b.ingest_envelope(&envelopes[1]).unwrap());
-    assert_eq!(b.texts(), vec!["while both are online"]);
+    assert!(b.ingest_envelope(&envelopes[1]).unwrap());
+    assert_eq!(b.texts().len(), 2);
     assert!(b.ingest_envelope(&envelopes[0]).unwrap());
     assert!(
         !b.ingest_envelope(&envelopes[0]).unwrap(),
@@ -584,7 +622,11 @@ async fn mailbox_envelopes_and_direct_sync_give_the_same_result() {
     assert!(!b.ingest_envelope(&envelopes[1]).unwrap());
     assert_eq!(
         b.texts(),
-        vec!["while both are online", "first offline message"]
+        vec![
+            "while both are online",
+            "first offline message",
+            "second offline message"
+        ]
     );
     // Envelopes for somebody else or damaged ones are rejected.
     let mut damaged = envelopes[0].clone();
@@ -593,10 +635,16 @@ async fn mailbox_envelopes_and_direct_sync_give_the_same_result() {
     assert!(matches!(b.ingest_envelope(&damaged), Err(Error::Crypto(_))));
     assert!(matches!(b.ingest_envelope(b"junk"), Err(Error::Crypto(_))));
 
-    // Alpha returns: direct sync delivers the same operations again plus
-    // the large one. The result is one copy of each, in the same order.
+    // Alpha returns: the direct connection delivers the same messages again
+    // plus the large one. The result is one copy of each, in the same
+    // order, and each is confirmed now.
     let a = a_stopped.start().await;
     synced(&[&a, &b]).await;
+    b.wait_holds(big).await;
+    for id in [online, first, big, second] {
+        a.wait_delivery(id, &b, ferrybeam_core::DeliveryState::Delivered)
+            .await;
+    }
     assert_eq!(a.texts().len(), 4);
     assert_eq!(a.texts(), b.texts());
     assert_eq!(a.item_ids(), b.item_ids());
@@ -662,8 +710,8 @@ async fn settings_persist_and_switching_to_offline_rebinds() {
     .await;
     assert!(dropped.is_some(), "beta sees the connection drop");
     synced(&[&a, &b]).await;
-    a.send_text("still talking").unwrap();
-    synced(&[&a, &b]).await;
+    let id = a.say("still talking");
+    b.wait_holds(id).await;
     assert_eq!(b.texts(), vec!["still talking"]);
 
     // Everything is still there after a restart.
@@ -703,7 +751,10 @@ async fn sender_enforces_both_policies_when_the_path_views_differ() {
     let big = a.outside().join("big.bin");
     make_file(&big, THRESHOLD as usize + 300 * KB, 1);
     let mut b_events = b.events();
-    let big_id = a.send_files(vec![big.clone()]).await.unwrap()[0];
+    let big_id = a
+        .send_files(vec![big.clone()], ferrybeam_core::SendTo::All)
+        .await
+        .unwrap()[0];
     let (asked, _) = wait_relay_confirm(&mut b_events).await;
     assert_eq!(asked, big_id);
     b.wait_file(big_id, FileState::NeedRelayConfirm).await;
@@ -724,7 +775,10 @@ async fn sender_enforces_both_policies_when_the_path_views_differ() {
     // A small file needs no question.
     let small = a.outside().join("small.bin");
     make_file(&small, 100 * KB, 2);
-    let small_id = a.send_files(vec![small]).await.unwrap()[0];
+    let small_id = a
+        .send_files(vec![small], ferrybeam_core::SendTo::All)
+        .await
+        .unwrap()[0];
     b.wait_file(small_id, FileState::Done).await;
     assert_eq!(b.file(small_id).done_path, Some(ConnState::Relay));
 
@@ -740,7 +794,10 @@ async fn sender_enforces_both_policies_when_the_path_views_differ() {
     let served = a.debug_bytes_served();
     let tiny = a.outside().join("tiny.bin");
     make_file(&tiny, 10 * KB, 3);
-    let tiny_id = a.send_files(vec![tiny.clone()]).await.unwrap()[0];
+    let tiny_id = a
+        .send_files(vec![tiny.clone()], ferrybeam_core::SendTo::All)
+        .await
+        .unwrap()[0];
     b.wait_file(tiny_id, FileState::WaitingDirect).await;
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert_eq!(

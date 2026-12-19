@@ -44,6 +44,10 @@ pub enum Error {
     /// The referenced device is not a member of the circle.
     #[error("the device is not a member of this circle")]
     NotMember,
+    /// A message has nobody to go to: no other member (sending to all
+    /// devices), or only this device was named.
+    #[error("there is no other device to send to")]
+    NoRecipients,
     /// Another member refuses this device, and nothing it holds explains
     /// why (event only): the member lists of the two differ. Pairing again
     /// repairs it.
@@ -128,6 +132,7 @@ impl Error {
             Error::PairingInterrupted(_) => ErrorCode::PairingInterrupted,
             Error::AlreadyInCircle => ErrorCode::AlreadyInCircle,
             Error::NotMember => ErrorCode::NotMember,
+            Error::NoRecipients => ErrorCode::NoRecipients,
             Error::NotRecognized => ErrorCode::NotRecognized,
             Error::MemberForked => ErrorCode::MemberForked,
             Error::SyncStalled => ErrorCode::SyncStalled,
@@ -176,6 +181,8 @@ pub enum ErrorCode {
     AlreadyInCircle,
     /// See [`Error::NotMember`].
     NotMember,
+    /// See [`Error::NoRecipients`].
+    NoRecipients,
     /// See [`Error::NotRecognized`].
     NotRecognized,
     /// See [`Error::MemberForked`].
@@ -221,9 +228,9 @@ pub enum ErrorCode {
     /// The recipient's server mailbox is full; delivery is retried later
     /// (event only).
     MailboxFull,
-    /// The server refused delivery to a member: it is not registered or does
-    /// not allow this device (event only). Queued operations for it are
-    /// dropped; direct sync still delivers them later.
+    /// The server keeps refusing delivery to a member: it is not
+    /// registered or does not allow this device (event only). Delivery is
+    /// retried; a direct connection delivers as well.
     MailboxForbidden,
 }
 
@@ -241,6 +248,7 @@ impl ErrorCode {
             ErrorCode::PairingInterrupted => "pairing_interrupted",
             ErrorCode::AlreadyInCircle => "already_in_circle",
             ErrorCode::NotMember => "not_member",
+            ErrorCode::NoRecipients => "no_recipients",
             ErrorCode::NotRecognized => "not_recognized",
             ErrorCode::MemberForked => "member_forked",
             ErrorCode::SyncStalled => "sync_stalled",
@@ -282,6 +290,7 @@ impl ErrorCode {
             ErrorCode::PairingInterrupted,
             ErrorCode::AlreadyInCircle,
             ErrorCode::NotMember,
+            ErrorCode::NoRecipients,
             ErrorCode::NotRecognized,
             ErrorCode::MemberForked,
             ErrorCode::SyncStalled,

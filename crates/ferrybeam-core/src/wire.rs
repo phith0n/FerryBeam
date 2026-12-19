@@ -11,11 +11,11 @@ use prost::Message;
 use crate::error::{Error, Result};
 
 /// ALPN of the pairing protocol.
-pub const ALPN_PAIR: &[u8] = b"ferrybeam/pair/1";
+pub const ALPN_PAIR: &[u8] = b"ferrybeam/pair/2";
 /// ALPN of the sync protocol.
-pub const ALPN_SYNC: &[u8] = b"ferrybeam/sync/1";
+pub const ALPN_SYNC: &[u8] = b"ferrybeam/sync/2";
 /// ALPN of the file transfer protocol.
-pub const ALPN_XFER: &[u8] = b"ferrybeam/xfer/1";
+pub const ALPN_XFER: &[u8] = b"ferrybeam/xfer/2";
 
 /// Close code: normal shutdown.
 pub const CLOSE_OK: u32 = 0;

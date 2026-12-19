@@ -11,8 +11,8 @@ use std::{
 };
 
 use ferrybeam_core::{
-    ConnState, Event, EventStream, FileItem, FileState, ItemContent, ItemId, Node, NodeConfig,
-    OfflineDelivery, Platform, RelayPolicy, TestOptions,
+    ConnState, DeliveryState, DeviceId, Event, EventStream, FileItem, FileState, ItemContent,
+    ItemId, Node, NodeConfig, OfflineDelivery, Platform, RelayPolicy, Scope, SendTo, TestOptions,
 };
 use iroh::RelayMap;
 
@@ -74,6 +74,8 @@ pub struct Opts {
     pub storage_warn_used: Option<u64>,
     /// `Tuning::join_sync_timeout` (default: the library default).
     pub join_sync_timeout: Option<Duration>,
+    /// `Tuning::delivery_ttl` (default: the library default).
+    pub delivery_ttl: Option<Duration>,
 }
 
 impl Opts {
@@ -157,6 +159,9 @@ pub fn config(dir: &Path, name: &str, opts: &Opts) -> NodeConfig {
     }
     if let Some(timeout) = opts.join_sync_timeout {
         cfg.tuning.join_sync_timeout = timeout;
+    }
+    if let Some(ttl) = opts.delivery_ttl {
+        cfg.tuning.delivery_ttl = ttl;
     }
     cfg.test = TestOptions {
         relay_map: opts.relay.clone(),
@@ -263,9 +268,63 @@ impl Peer {
     }
 
     pub fn item_ids(&self) -> Vec<ItemId> {
-        let mut items = self.node.timeline(None, 500).expect("timeline");
+        let mut items = self
+            .node
+            .timeline(Scope::Everything, None, 500)
+            .expect("timeline");
         items.reverse();
         items.into_iter().map(|i| i.id).collect()
+    }
+
+    /// Whether this node holds the message `id` (text or file).
+    pub fn holds(&self, id: ItemId) -> bool {
+        self.node.item(id).expect("item query").is_some()
+    }
+
+    /// The state of the delivery of this node's message `id` to `to`.
+    pub fn delivery(&self, id: ItemId, to: &Peer) -> Option<DeliveryState> {
+        let to = to.id();
+        self.node
+            .item(id)
+            .ok()
+            .flatten()?
+            .deliveries
+            .into_iter()
+            .find(|d| d.device == to)
+            .map(|d| d.state)
+    }
+
+    /// Waits until the delivery of this node's message `id` to `to` is in
+    /// `state`.
+    pub async fn wait_delivery(&self, id: ItemId, to: &Peer, state: DeliveryState) {
+        let ok = wait_until(LONG, || self.delivery(id, to) == Some(state)).await;
+        assert!(
+            ok,
+            "{}: delivery of {id} to {} did not reach {state:?}, it is {:?}",
+            self.name,
+            to.name,
+            self.delivery(id, to)
+        );
+    }
+
+    /// Waits until this node holds the message `id`.
+    pub async fn wait_holds(&self, id: ItemId) {
+        let ok = wait_until(LONG, || self.holds(id)).await;
+        assert!(ok, "{}: message {id} did not arrive", self.name);
+    }
+
+    /// Sends a text to every other device.
+    pub fn say(&self, text: &str) -> ItemId {
+        self.node
+            .send_text(text, SendTo::All)
+            .unwrap_or_else(|e| panic!("{} cannot send: {e}", self.name))
+    }
+
+    /// Sends a text to the listed devices.
+    pub fn say_to(&self, to: &[&Peer], text: &str) -> ItemId {
+        self.node
+            .send_text(text, SendTo::Devices(to.iter().map(|p| p.id()).collect()))
+            .unwrap_or_else(|e| panic!("{} cannot send: {e}", self.name))
     }
 
     pub fn file(&self, id: ItemId) -> FileItem {
@@ -388,8 +447,15 @@ impl Stopped {
     }
 }
 
+/// The ids of devices.
+pub fn ids(peers: &[&Peer]) -> Vec<DeviceId> {
+    peers.iter().map(|p| p.id()).collect()
+}
+
 pub fn texts(node: &Node) -> Vec<String> {
-    let mut items = node.timeline(None, 500).expect("timeline");
+    let mut items = node
+        .timeline(Scope::Everything, None, 500)
+        .expect("timeline");
     items.reverse();
     items
         .into_iter()
@@ -398,6 +464,15 @@ pub fn texts(node: &Node) -> Vec<String> {
             _ => None,
         })
         .collect()
+}
+
+/// The device key of a node (plain key protector), read from its data
+/// directory: lets a test sign what a device that does not follow the rules
+/// (or a thief of its key) could send.
+pub fn key_of(dir: &Path) -> iroh::SecretKey {
+    let data = std::fs::read(dir.join("identity.key")).expect("key file");
+    let bytes: [u8; 32] = data[4..36].try_into().expect("plain key");
+    iroh::SecretKey::from_bytes(&bytes)
 }
 
 /// Polls `cond` until it holds or `timeout` passes.

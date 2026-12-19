@@ -20,41 +20,27 @@ use crate::{
 pub const OP_DOMAIN: &[u8] = b"ferrybeam/op/2\0";
 /// Domain separation prefix of operation hashes.
 const HASH_DOMAIN: &[u8] = b"ferrybeam/op-hash/1\0";
-/// Largest text (UTF-8 bytes) of one `Text` operation.
-pub const MAX_TEXT_BYTES: usize = 1024 * 1024;
-/// Largest encoded operation payload accepted from a peer.
-pub const MAX_OP_BYTES: usize = MAX_TEXT_BYTES + 8 * 1024;
-/// Largest announced file name (bytes).
-pub const MAX_NAME_BYTES: usize = 1024;
-/// Largest announced relative path (bytes).
-pub const MAX_REL_PATH_BYTES: usize = 4096;
+/// Largest encoded operation payload accepted from a peer. (Unchanged
+/// since operations carried text; the ledger now holds small operations
+/// only, but an operation of a newer version may be larger.)
+pub const MAX_OP_BYTES: usize = 1024 * 1024 + 8 * 1024;
 /// Largest device name (bytes).
 pub const MAX_DEVICE_NAME_BYTES: usize = 128;
 /// Largest relay url (bytes).
 pub const MAX_URL_BYTES: usize = 512;
-/// Largest MIME string (bytes).
-pub const MAX_MIME_BYTES: usize = 255;
-/// Largest batch id (bytes).
-pub const MAX_BATCH_ID_BYTES: usize = 32;
 /// Most admission tags one removal can revoke.
 pub const MAX_REMOVED_TAGS: usize = 1;
 /// Most tags one operation may announce as removed (see [`Op::learned`]).
 pub const MAX_LEARNED: usize = 128;
-/// Most devices one file entry may name as its recipients.
-pub const MAX_RECIPIENTS: usize = 64;
 
 /// Kind of an operation, as stored in the database.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(i64)]
 pub enum OpKind {
     /// Not understood by this version (kept and forwarded, no local effect).
+    /// Codes 1, 2 and 3 (text, file, tombstone) are retired: content
+    /// travels as messages (see [`crate::msg`]).
     Unknown = 0,
-    /// Text message.
-    Text = 1,
-    /// File entry.
-    File = 2,
-    /// Tombstone.
-    Delete = 3,
     /// Member added.
     MemberAdd = 4,
     /// Member removed.
@@ -63,39 +49,10 @@ pub enum OpKind {
     DeviceInfo = 6,
 }
 
-/// Decoded body of an operation.
+/// Decoded body of an operation. The ledger holds membership changes and
+/// device information only.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OpBody {
-    /// Text message.
-    Text {
-        /// The text.
-        text: String,
-    },
-    /// File entry (metadata only).
-    File {
-        /// File name as on the sender.
-        name: String,
-        /// Size in bytes.
-        size: u64,
-        /// MIME type.
-        mime: String,
-        /// Batch id shared by the files of one send action.
-        batch_id: Option<Vec<u8>>,
-        /// Relative path inside a folder, `/` separated, includes the name.
-        rel_path: Option<String>,
-        /// BLAKE3 hash of the file content. Signed with the entry, so the
-        /// content can be checked whoever serves it.
-        blake3: [u8; 32],
-        /// Devices the sender meant the file for: only they download it
-        /// automatically. Empty = every device. A hint, not access
-        /// control: every member sees the entry and may download it.
-        recipients: Vec<DeviceId>,
-    },
-    /// Deletes a timeline item.
-    Delete {
-        /// Item to delete.
-        target: ItemId,
-    },
     /// Admits a device to a circle.
     MemberAdd {
         /// Circle the op belongs to.
@@ -152,9 +109,6 @@ impl OpBody {
     /// Database kind code.
     pub fn kind(&self) -> OpKind {
         match self {
-            OpBody::Text { .. } => OpKind::Text,
-            OpBody::File { .. } => OpKind::File,
-            OpBody::Delete { .. } => OpKind::Delete,
             OpBody::MemberAdd { .. } => OpKind::MemberAdd,
             OpBody::MemberRemove { .. } => OpKind::MemberRemove,
             OpBody::DeviceInfo { .. } => OpKind::DeviceInfo,
@@ -164,28 +118,6 @@ impl OpBody {
 
     fn to_proto(&self) -> Option<Body> {
         Some(match self {
-            OpBody::Text { text } => Body::Text(proto::TextBody { text: text.clone() }),
-            OpBody::File {
-                name,
-                size,
-                mime,
-                batch_id,
-                rel_path,
-                blake3,
-                recipients,
-            } => Body::File(proto::FileBody {
-                name: name.clone(),
-                size: *size,
-                mime: mime.clone(),
-                batch_id: batch_id.clone().unwrap_or_default(),
-                rel_path: rel_path.clone().unwrap_or_default(),
-                blake3: blake3.to_vec(),
-                recipients: recipients.iter().map(|d| d.as_bytes().to_vec()).collect(),
-            }),
-            OpBody::Delete { target } => Body::Delete(proto::DeleteBody {
-                target_author: target.author.as_bytes().to_vec(),
-                target_seq: target.seq,
-            }),
             OpBody::MemberAdd {
                 circle,
                 device,
@@ -233,42 +165,6 @@ impl OpBody {
     fn from_proto(body: Option<Body>) -> OpBody {
         fn inner(body: Body) -> Option<OpBody> {
             Some(match body {
-                Body::Text(t) => {
-                    if t.text.len() > MAX_TEXT_BYTES {
-                        return None;
-                    }
-                    OpBody::Text { text: t.text }
-                }
-                Body::File(f) => {
-                    if f.name.is_empty()
-                        || f.name.len() > MAX_NAME_BYTES
-                        || f.mime.len() > MAX_MIME_BYTES
-                        || f.batch_id.len() > MAX_BATCH_ID_BYTES
-                        || f.rel_path.len() > MAX_REL_PATH_BYTES
-                        || f.recipients.len() > MAX_RECIPIENTS
-                    {
-                        return None;
-                    }
-                    let recipients = f
-                        .recipients
-                        .iter()
-                        .map(|d| DeviceId::from_slice(d).ok())
-                        .collect::<Option<Vec<_>>>()?;
-                    OpBody::File {
-                        name: f.name,
-                        size: f.size,
-                        mime: f.mime,
-                        batch_id: (!f.batch_id.is_empty()).then_some(f.batch_id),
-                        rel_path: (!f.rel_path.is_empty()).then_some(f.rel_path),
-                        // An entry without a content hash cannot be verified
-                        // and is not shown.
-                        blake3: tag_from(&f.blake3)?,
-                        recipients,
-                    }
-                }
-                Body::Delete(d) => OpBody::Delete {
-                    target: ItemId::new(DeviceId::from_slice(&d.target_author).ok()?, d.target_seq),
-                },
                 Body::MemberAdd(m) => {
                     if m.name.len() > MAX_DEVICE_NAME_BYTES {
                         return None;
@@ -318,50 +214,6 @@ impl OpBody {
     /// Checks the limits for a locally created body.
     fn validate_local(&self) -> Result<()> {
         match self {
-            OpBody::Text { text } => {
-                if text.is_empty() {
-                    return Err(Error::InvalidArgument("text is empty".into()));
-                }
-                if text.len() > MAX_TEXT_BYTES {
-                    return Err(Error::TooLarge(format!(
-                        "text is {} bytes, the limit is {MAX_TEXT_BYTES}",
-                        text.len()
-                    )));
-                }
-            }
-            OpBody::File {
-                name,
-                mime,
-                rel_path,
-                batch_id,
-                recipients,
-                ..
-            } => {
-                if recipients.len() > MAX_RECIPIENTS {
-                    return Err(Error::TooLarge("too many recipients".into()));
-                }
-                if name.is_empty() {
-                    return Err(Error::InvalidArgument("file name is empty".into()));
-                }
-                if name.len() > MAX_NAME_BYTES {
-                    return Err(Error::TooLarge("file name is too long".into()));
-                }
-                if mime.len() > MAX_MIME_BYTES {
-                    return Err(Error::TooLarge("mime type is too long".into()));
-                }
-                if rel_path
-                    .as_ref()
-                    .is_some_and(|p| p.len() > MAX_REL_PATH_BYTES)
-                {
-                    return Err(Error::TooLarge("relative path is too long".into()));
-                }
-                if batch_id
-                    .as_ref()
-                    .is_some_and(|b| b.len() > MAX_BATCH_ID_BYTES)
-                {
-                    return Err(Error::TooLarge("batch id is too long".into()));
-                }
-            }
             OpBody::MemberAdd { name, .. } | OpBody::DeviceInfo { name, .. } => {
                 if name.len() > MAX_DEVICE_NAME_BYTES {
                     return Err(Error::TooLarge("device name is too long".into()));
@@ -382,7 +234,6 @@ impl OpBody {
                     ));
                 }
             }
-            OpBody::Delete { .. } => {}
             OpBody::Unknown => {
                 return Err(Error::InvalidArgument(
                     "cannot create an unknown operation".into(),
@@ -434,19 +285,6 @@ pub fn op_hash(payload: &[u8]) -> Tag {
     h.update(HASH_DOMAIN);
     h.update(payload);
     *h.finalize().as_bytes()
-}
-
-/// Recipients of a stored file operation (`ops.payload`); empty for every
-/// device, and for anything that is not a file entry.
-pub fn file_recipients(payload: &[u8]) -> Vec<DeviceId> {
-    proto::OpPayload::decode(payload)
-        .ok()
-        .map(|p| OpBody::from_proto(p.body))
-        .and_then(|body| match body {
-            OpBody::File { recipients, .. } => Some(recipients),
-            _ => None,
-        })
-        .unwrap_or_default()
 }
 
 impl Op {
@@ -580,7 +418,8 @@ impl Op {
         }
     }
 
-    /// `(author, seq)`.
+    /// `(author, seq)`: the position in the author's log (not a timeline
+    /// item: timeline items are messages, see [`crate::msg`]).
     pub fn id(&self) -> ItemId {
         ItemId::new(self.author, self.seq)
     }
@@ -647,8 +486,18 @@ impl Op {
 mod tests {
     use super::*;
 
+    /// A ledger operation that only carries a name (what the tests use as
+    /// an ordinary entry of a log).
     fn text(secret: &SecretKey, seq: u64, prev: Tag, s: &str) -> Op {
-        Op::create(secret, seq, 1 << 16, prev, OpBody::Text { text: s.into() }).unwrap()
+        Op::create(secret, seq, 1 << 16, prev, info(s)).unwrap()
+    }
+
+    fn info(name: &str) -> OpBody {
+        OpBody::DeviceInfo {
+            name: name.into(),
+            platform: Platform::Cli,
+            relay_url: None,
+        }
     }
 
     #[test]
@@ -658,7 +507,7 @@ mod tests {
         let back = Op::verify(&op.to_signed()).unwrap();
         assert_eq!(back, op);
         assert_eq!(back.author, DeviceId::from(sk.public()));
-        assert_eq!(back.kind(), OpKind::Text);
+        assert_eq!(back.kind(), OpKind::DeviceInfo);
         assert_eq!(back.hash, op_hash(&op.payload));
     }
 
@@ -714,8 +563,10 @@ mod tests {
             seq: 1,
             timestamp: 5,
             prev: ZERO.to_vec(),
-            body: Some(Body::Text(proto::TextBody {
-                text: "evil".into(),
+            body: Some(Body::DeviceInfo(proto::DeviceInfoBody {
+                name: "evil".into(),
+                platform: "cli".into(),
+                relay_url: String::new(),
             })),
         }
         .encode_to_vec();
@@ -766,96 +617,47 @@ mod tests {
     #[test]
     fn local_limits_are_enforced() {
         let sk = SecretKey::generate();
-        let too_long = "x".repeat(MAX_TEXT_BYTES + 1);
+        let too_long = "x".repeat(MAX_DEVICE_NAME_BYTES + 1);
         assert!(matches!(
-            Op::create(&sk, 1, 1, ZERO, OpBody::Text { text: too_long }),
+            Op::create(&sk, 1, 1, ZERO, info(&too_long)),
             Err(Error::TooLarge(_))
         ));
         assert!(matches!(
-            Op::create(
-                &sk,
-                1,
-                1,
-                ZERO,
-                OpBody::Text {
-                    text: String::new()
-                }
-            ),
+            Op::create(&sk, 1, 1, ZERO, OpBody::Unknown),
             Err(Error::InvalidArgument(_))
         ));
     }
 
     #[test]
-    fn over_limit_or_incomplete_remote_body_becomes_unknown_but_verifies() {
+    fn over_limit_or_retired_remote_body_becomes_unknown_but_verifies() {
         let sk = SecretKey::generate();
-        let file = |name: String, hash: Vec<u8>| {
-            let payload = proto::OpPayload {
+        let signed = |body: Option<Body>, extra: &[u8]| {
+            let mut payload = proto::OpPayload {
                 learned: Vec::new(),
                 author: sk.public().as_bytes().to_vec(),
                 seq: 3,
                 timestamp: 5,
                 prev: [4u8; 32].to_vec(),
-                body: Some(Body::File(proto::FileBody {
-                    name,
-                    size: 1,
-                    mime: String::new(),
-                    batch_id: vec![],
-                    rel_path: String::new(),
-                    blake3: hash,
-                    recipients: vec![],
-                })),
+                body,
             }
             .encode_to_vec();
+            payload.extend_from_slice(extra);
             let signature = sk.sign(&signing_input(&payload)).to_bytes().to_vec();
             Op::verify(&proto::SignedOp { payload, signature }).unwrap()
         };
-        assert_eq!(
-            file("n".repeat(MAX_NAME_BYTES + 1), vec![1; 32]).body,
-            OpBody::Unknown
-        );
-        // A file entry without a content hash cannot be verified later.
-        assert_eq!(file("a.txt".into(), vec![]).body, OpBody::Unknown);
-        assert!(matches!(
-            file("a.txt".into(), vec![1; 32]).body,
-            OpBody::File { .. }
-        ));
-    }
-
-    #[test]
-    fn file_recipients_are_checked_and_read_back() {
-        let sk = SecretKey::generate();
-        let file = |recipients: Vec<Vec<u8>>| {
-            let payload = proto::OpPayload {
-                learned: Vec::new(),
-                author: sk.public().as_bytes().to_vec(),
-                seq: 1,
-                timestamp: 1,
-                prev: [0u8; 32].to_vec(),
-                body: Some(Body::File(proto::FileBody {
-                    name: "a.bin".into(),
-                    size: 1,
-                    mime: String::new(),
-                    batch_id: vec![],
-                    rel_path: String::new(),
-                    blake3: vec![1; 32],
-                    recipients,
-                })),
-            }
-            .encode_to_vec();
-            let signature = sk.sign(&signing_input(&payload)).to_bytes().to_vec();
-            Op::verify(&proto::SignedOp { payload, signature }).unwrap()
-        };
-        let mac = DeviceId::from(SecretKey::generate().public());
-        let op = file(vec![mac.as_bytes().to_vec()]);
-        assert!(matches!(&op.body, OpBody::File { recipients, .. } if recipients == &vec![mac]));
-        assert_eq!(file_recipients(&op.payload), vec![mac]);
-        // Not a device id, or too many: the entry has no effect.
-        assert_eq!(file(vec![vec![1; 5]]).body, OpBody::Unknown);
-        assert_eq!(
-            file(vec![mac.as_bytes().to_vec(); MAX_RECIPIENTS + 1]).body,
-            OpBody::Unknown
-        );
-        assert!(file_recipients(&file(vec![]).payload).is_empty());
+        let long_name = Body::DeviceInfo(proto::DeviceInfoBody {
+            name: "n".repeat(MAX_DEVICE_NAME_BYTES + 1),
+            platform: "cli".into(),
+            relay_url: String::new(),
+        });
+        assert_eq!(signed(Some(long_name), &[]).body, OpBody::Unknown);
+        // A retired text body (field 10, a length-delimited message holding
+        // field 1 "hi") is not understood any more: no effect, still a valid
+        // link of the author's log.
+        let retired = [0x52, 0x04, 0x0a, 0x02, b'h', b'i'];
+        let op = signed(None, &retired);
+        assert_eq!(op.body, OpBody::Unknown);
+        assert_eq!(op.kind(), OpKind::Unknown);
     }
 
     #[test]
@@ -864,18 +666,6 @@ mod tests {
         let other = DeviceId::from(SecretKey::generate().public());
         let circle = CircleId::random();
         let bodies = vec![
-            OpBody::File {
-                name: "a.txt".into(),
-                size: 9,
-                mime: "text/plain".into(),
-                batch_id: Some(vec![1, 2, 3]),
-                rel_path: Some("d/a.txt".into()),
-                blake3: [5; 32],
-                recipients: vec![other],
-            },
-            OpBody::Delete {
-                target: ItemId::new(other, 4),
-            },
             OpBody::MemberAdd {
                 circle,
                 device: other,

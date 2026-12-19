@@ -13,7 +13,9 @@ use std::{
 };
 
 use common::*;
-use ferrybeam_core::{CleanupRule, Error, Event, FileState, Settings};
+use ferrybeam_core::{
+    CleanupRule, DeliveryState, Error, Event, FileState, Scope, SendTo, Settings,
+};
 
 async fn no_auto_download(p: &Peer) {
     p.set_settings(Settings {
@@ -57,16 +59,22 @@ async fn everything_is_found_after_the_data_directory_moved() {
     make_file(&small, 50 * KB, 1);
     let big = a.outside().join("big.mov");
     make_file(&big, total, 2);
-    let ids = a.send_files(vec![small.clone()]).await.unwrap();
+    let ids = a
+        .send_files(vec![small.clone()], SendTo::All)
+        .await
+        .unwrap();
     let small_id = ids[0];
     b.wait_file(small_id, FileState::Done).await;
-    let big_id = a.send_files(vec![big.clone()]).await.unwrap()[0];
+    let big_id = a.send_files(vec![big.clone()], SendTo::All).await.unwrap()[0];
 
     // Beta hands a picked photo over for sending (phone).
     let photo = b.outside().join("picked").join("IMG_0001.jpg");
     make_file(&photo, 700 * KB, 3);
     let photo_hash = hash(&photo);
-    let photo_id = b.send_files_moving(vec![photo.clone()]).await.unwrap()[0];
+    let photo_id = b
+        .send_files_moving(vec![photo.clone()], SendTo::All)
+        .await
+        .unwrap()[0];
     assert!(!photo.exists(), "the temporary copy was moved in");
     let kept = b.file(photo_id);
     assert!(kept.internal);
@@ -136,7 +144,10 @@ async fn export_cleanup_and_delete_from_ferrybeam() {
     let f2 = a.outside().join("f2.bin");
     make_file(&f1, 100 * KB, 1);
     make_file(&f2, 200 * KB, 2);
-    let ids = a.send_files(vec![f1.clone(), f2.clone()]).await.unwrap();
+    let ids = a
+        .send_files(vec![f1.clone(), f2.clone()], SendTo::All)
+        .await
+        .unwrap();
     for id in &ids {
         b.wait_file(*id, FileState::Done).await;
     }
@@ -217,9 +228,10 @@ async fn export_cleanup_and_delete_from_ferrybeam() {
         Err(Error::InvalidState(_))
     ));
 
-    // Deleting the entry (from another device) deletes the kept copy.
+    // Deleting the entry everywhere (from another device) deletes the kept
+    // copy.
     let copy1 = b.file(id1).local_path.unwrap();
-    a.delete(id1).unwrap();
+    a.delete_everywhere(id1).unwrap();
     let ok = wait_until(LONG, || !copy1.exists()).await;
     assert!(ok, "the kept copy of a deleted entry is removed");
     // Files outside FerryBeam are never touched.
@@ -227,8 +239,9 @@ async fn export_cleanup_and_delete_from_ferrybeam() {
     assert!(out.join("f1.bin").is_file());
 }
 
-/// Phones hand picked files over; cleanup keeps them until every member
-/// fetched them, and never while they are being sent.
+/// Phones hand picked files over; cleanup keeps them while a recipient may
+/// still fetch them (a delivery not finished), and never while they are
+/// being sent.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn handed_over_files_are_kept_until_every_member_has_them() {
     let relay = relay().await;
@@ -240,11 +253,11 @@ async fn handed_over_files_are_kept_until_every_member_has_them() {
     // Refused: anything of the data directory outside `files/`.
     for inside in [a.dir().join("identity.key"), a.dir().join("ferrybeam.db")] {
         assert!(matches!(
-            a.send_files(vec![inside.clone()]).await,
+            a.send_files(vec![inside.clone()], SendTo::All).await,
             Err(Error::InvalidArgument(_))
         ));
         assert!(matches!(
-            a.send_files_moving(vec![inside.clone()]).await,
+            a.send_files_moving(vec![inside.clone()], SendTo::All).await,
             Err(Error::InvalidArgument(_))
         ));
         assert!(inside.is_file(), "nothing was moved");
@@ -260,7 +273,10 @@ async fn handed_over_files_are_kept_until_every_member_has_them() {
     make_file(&album.join("deep/y.jpg"), 40 * KB, 4);
     let video_hash = hash(&video);
     let ids = a
-        .send_files_moving(vec![video.clone(), note.clone(), album.clone()])
+        .send_files_moving(
+            vec![video.clone(), note.clone(), album.clone()],
+            SendTo::All,
+        )
         .await
         .unwrap();
     assert_eq!(ids.len(), 4);
@@ -291,7 +307,8 @@ async fn handed_over_files_are_kept_until_every_member_has_them() {
     let ok = wait_until(LONG, || a.uploads().is_empty()).await;
     assert!(ok);
 
-    // Fetched by every member: now it goes.
+    // Fetched by every recipient: now it goes.
+    a.wait_delivery(video_id, &b, DeliveryState::Fetched).await;
     let copy = a.file(video_id).local_path.unwrap();
     let report = a.cleanup(any_age(), false).unwrap();
     assert_eq!((report.files, report.kept_for_peers), (1, 3));
@@ -312,7 +329,10 @@ async fn handed_over_files_are_kept_until_every_member_has_them() {
 
     // Forwarding a received file refers to the kept copy.
     let received = b.file(video_id).local_path.unwrap();
-    let fwd = b.send_files(vec![received.clone()]).await.unwrap()[0];
+    let fwd = b
+        .send_files(vec![received.clone()], SendTo::All)
+        .await
+        .unwrap()[0];
     let item = b.file(fwd);
     assert!(item.internal);
     assert_eq!(item.local_path.unwrap(), received);
@@ -335,7 +355,7 @@ async fn orphans_are_swept_and_storage_warnings_are_sent_once() {
     let mut events = b.events();
     let f1 = a.outside().join("one.bin");
     make_file(&f1, 20 * KB, 1);
-    let id1 = a.send_files(vec![f1]).await.unwrap()[0];
+    let id1 = a.send_files(vec![f1], SendTo::All).await.unwrap()[0];
     b.wait_file(id1, FileState::Done).await;
     let warned = wait_event(&mut events, LONG, |ev| match ev {
         Event::StorageWarning { over_limit, .. } => Some(*over_limit),
@@ -345,7 +365,7 @@ async fn orphans_are_swept_and_storage_warnings_are_sent_once() {
     assert_eq!(warned, Some(true));
     let f2 = a.outside().join("two.bin");
     make_file(&f2, 20 * KB, 2);
-    let id2 = a.send_files(vec![f2]).await.unwrap()[0];
+    let id2 = a.send_files(vec![f2], SendTo::All).await.unwrap()[0];
     b.wait_file(id2, FileState::Done).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     let mut again = false;
@@ -377,17 +397,24 @@ async fn folders_containing_the_data_directory_are_refused() {
     let parent = a.dir().parent().unwrap().to_path_buf();
     for path in [parent.clone(), a.dir()] {
         assert!(matches!(
-            a.send_files(vec![path.clone()]).await,
+            a.send_files(vec![path.clone()], SendTo::All).await,
             Err(Error::InvalidArgument(_))
         ));
         assert!(matches!(
-            a.send_files_moving(vec![path.clone()]).await,
+            a.send_files_moving(vec![path.clone()], SendTo::All).await,
             Err(Error::InvalidArgument(_))
         ));
     }
     assert!(a.dir().join("identity.key").is_file());
     assert!(a.outside().join("x.txt").is_file(), "nothing was moved");
-    assert!(a.timeline(None, 10).unwrap().is_empty());
+    assert!(a.timeline(Scope::Everything, None, 10).unwrap().is_empty());
+    // Alone, there is nobody to send to: refused before anything moves.
+    assert!(matches!(
+        a.send_files_moving(vec![a.outside().join("x.txt")], SendTo::All)
+            .await,
+        Err(Error::NoRecipients)
+    ));
+    assert!(a.outside().join("x.txt").is_file());
 }
 
 /// Review finding: a handed-over file keeps its old modification time, so
@@ -398,6 +425,10 @@ async fn files_being_handed_over_survive_a_concurrent_cleanup() {
     let mut opts = Opts::offline();
     opts.orphan_grace = Some(Duration::ZERO);
     let a = Arc::new(Peer::start("alpha", opts).await);
+    // Somebody to send to (sending needs a recipient).
+    let b = Peer::start("beta", Opts::offline()).await;
+    no_auto_download(&b).await;
+    pair(&a, &b).await;
     let big = a.outside().join("video.mov");
     make_file(&big, 96 * MB, 7);
     let digest = hash(&big);
@@ -409,7 +440,7 @@ async fn files_being_handed_over_survive_a_concurrent_cleanup() {
         .set_modified(old)
         .unwrap();
     let a2 = a.clone();
-    let send = tokio::spawn(async move { a2.send_files_moving(vec![big]).await });
+    let send = tokio::spawn(async move { a2.send_files_moving(vec![big], SendTo::All).await });
     // Sweep over and over while the send runs (from the moment the file is
     // inside FerryBeam until its entry exists).
     let sent = a.dir().join("files").join("sent");

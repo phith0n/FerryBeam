@@ -1,8 +1,13 @@
-//! SQLite storage: the operation log and everything derived from it.
+//! SQLite storage: the ledger (membership log), the messages, the
+//! deliveries and the local state of files.
 //!
-//! All state lives in one database file. The log (`ops`) is the source of
-//! truth; `items`, `tombstones`, `members` and `vv` are derived from it and
-//! are updated in the same transaction as the insert that causes the change.
+//! All state lives in one database file. The ledger (`ops`) holds the
+//! membership changes and device information of every device; `members`
+//! and the membership index are derived from it and are updated in the
+//! same transaction as the insert that causes the change. Messages (texts,
+//! file entries, retractions) are not part of the ledger: they live in
+//! `msgs` and travel between their author and recipients only (see the
+//! `msgs` submodule and `docs/p2p-design.md`).
 //!
 //! Each device's log is a hash chain and is only ever extended at its end:
 //! an operation is committed when it links to the last committed operation
@@ -10,9 +15,6 @@
 //! effects of committed operations do not depend on the order in which the
 //! logs of different devices grow:
 //!
-//! * `Text` / `File` add a timeline item keyed by `(author, seq)`.
-//! * `Delete` adds a tombstone; it hides its target whether the target
-//!   arrives before or after it.
 //! * `DeviceInfo`: the author's latest one (by its own log order) wins.
 //! * Membership is a pure function of the set of membership operations
 //!   (see [`crate::membership`]).
@@ -45,7 +47,7 @@ use crate::{
 
 /// Layout of the database. A database with any other layout is refused
 /// (the user deletes the data directory).
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 
 const SCHEMA: &str = r#"
 CREATE TABLE meta (key TEXT PRIMARY KEY, value BLOB NOT NULL) WITHOUT ROWID;
@@ -136,6 +138,17 @@ CREATE TABLE devinfo (
     relay_url TEXT NOT NULL,
     seq INTEGER NOT NULL
 ) WITHOUT ROWID;
+-- The last name and platform seen for every device, kept across circles
+-- (messages of former members still show who wrote them).
+CREATE TABLE names (device BLOB PRIMARY KEY, name TEXT NOT NULL, platform TEXT NOT NULL) WITHOUT ROWID;
+CREATE TRIGGER names_ins AFTER INSERT ON devinfo WHEN NEW.name != '' BEGIN
+    INSERT INTO names (device, name, platform) VALUES (NEW.device, NEW.name, NEW.platform)
+        ON CONFLICT (device) DO UPDATE SET name = excluded.name, platform = excluded.platform;
+END;
+CREATE TRIGGER names_upd AFTER UPDATE ON devinfo WHEN NEW.name != '' BEGIN
+    INSERT INTO names (device, name, platform) VALUES (NEW.device, NEW.name, NEW.platform)
+        ON CONFLICT (device) DO UPDATE SET name = excluded.name, platform = excluded.platform;
+END;
 -- Result of the evaluation.
 CREATE TABLE members (
     device BLOB PRIMARY KEY,
@@ -143,11 +156,17 @@ CREATE TABLE members (
     cutoff_seq INTEGER,
     cutoff_hash BLOB
 ) WITHOUT ROWID;
-CREATE TABLE items (
+-- Every message this device holds (its own and those sent to it), with
+-- the signed bytes and the fields shown in the timeline.
+CREATE TABLE msgs (
     author BLOB NOT NULL,
-    seq INTEGER NOT NULL,
-    ts INTEGER NOT NULL,
+    stamp INTEGER NOT NULL,
+    circle BLOB NOT NULL,
     kind INTEGER NOT NULL,
+    to_all INTEGER NOT NULL,
+    payload BLOB NOT NULL,
+    sig BLOB NOT NULL,
+    received_ms INTEGER NOT NULL,
     text TEXT,
     name TEXT,
     size INTEGER,
@@ -155,16 +174,46 @@ CREATE TABLE items (
     batch_id BLOB,
     rel_path TEXT,
     hash BLOB,
-    PRIMARY KEY (author, seq)
+    target_author BLOB,
+    target_stamp INTEGER,
+    PRIMARY KEY (author, stamp)
 ) WITHOUT ROWID;
-CREATE INDEX items_ts ON items (ts, author, seq);
-CREATE TABLE tombstones (
+CREATE INDEX msgs_order ON msgs (stamp, author);
+CREATE INDEX msgs_to_all ON msgs (to_all, stamp, author);
+-- The recipients of every message held.
+CREATE TABLE msg_rcpt (
+    author BLOB NOT NULL,
+    stamp INTEGER NOT NULL,
+    device BLOB NOT NULL,
+    PRIMARY KEY (author, stamp, device)
+) WITHOUT ROWID;
+CREATE INDEX msg_rcpt_device ON msg_rcpt (device, stamp, author);
+-- This device's messages: how far each got to each recipient (see
+-- `DeliveryState`). `nomail`: does not fit into a mailbox envelope.
+CREATE TABLE deliveries (
+    stamp INTEGER NOT NULL,
+    recipient BLOB NOT NULL,
+    state INTEGER NOT NULL,
+    created_ms INTEGER NOT NULL,
+    updated_ms INTEGER NOT NULL,
+    nomail INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (stamp, recipient)
+) WITHOUT ROWID;
+CREATE INDEX deliveries_state ON deliveries (state, recipient, stamp);
+-- Messages deleted or withdrawn here: they never come back.
+CREATE TABLE gone (author BLOB NOT NULL, stamp INTEGER NOT NULL, PRIMARY KEY (author, stamp)) WITHOUT ROWID;
+-- Retractions that arrived before the message they withdraw.
+CREATE TABLE retracts (
     target_author BLOB NOT NULL,
-    target_seq INTEGER NOT NULL,
-    by_author BLOB NOT NULL,
-    by_seq INTEGER NOT NULL,
-    PRIMARY KEY (target_author, target_seq, by_author, by_seq)
+    target_stamp INTEGER NOT NULL,
+    sender BLOB NOT NULL,
+    received_ms INTEGER NOT NULL,
+    PRIMARY KEY (target_author, target_stamp, sender)
 ) WITHOUT ROWID;
+CREATE INDEX retracts_sender ON retracts (sender, received_ms);
+CREATE INDEX retracts_age ON retracts (received_ms);
+-- Local state of file messages, keyed by `(author, stamp)` (`seq` is the
+-- stamp). `done_told`: the author was told that the file is complete here.
 CREATE TABLE files (
     author BLOB NOT NULL,
     seq INTEGER NOT NULL,
@@ -181,14 +230,8 @@ CREATE TABLE files (
     done_path TEXT,
     stored_ms INTEGER,
     exported_ms INTEGER,
+    done_told INTEGER NOT NULL DEFAULT 1,
     PRIMARY KEY (author, seq)
-) WITHOUT ROWID;
--- Members that received a file this device sent, from this device.
-CREATE TABLE handed (
-    author BLOB NOT NULL,
-    seq INTEGER NOT NULL,
-    peer BLOB NOT NULL,
-    PRIMARY KEY (author, seq, peer)
 ) WITHOUT ROWID;
 CREATE TABLE peer_addrs (
     device BLOB NOT NULL,
@@ -196,6 +239,8 @@ CREATE TABLE peer_addrs (
     seen_ms INTEGER NOT NULL,
     PRIMARY KEY (device, addr)
 ) WITHOUT ROWID;
+-- Ledger operations of this device waiting to be mailed to a member
+-- (messages wait in `deliveries`).
 CREATE TABLE outbox (
     recipient BLOB NOT NULL,
     author BLOB NOT NULL,
@@ -298,7 +343,7 @@ fn is_internal_text(text: &str) -> bool {
     !Path::new(text).is_absolute()
 }
 
-/// One operation waiting to be mailed to a member.
+/// One ledger operation waiting to be mailed to a member.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OutboxEntry {
     /// Member the operation is for.
@@ -403,7 +448,8 @@ pub struct StoredFile {
     pub stored_ms: Option<u64>,
     /// When it was last exported.
     pub exported_ms: Option<u64>,
-    /// The item is deleted (tombstone).
+    /// The message was deleted here (the row of its file stays until the
+    /// copy is gone).
     pub deleted: bool,
 }
 
@@ -416,8 +462,6 @@ pub struct FileMeta {
     pub size: u64,
     /// Announced relative path.
     pub rel_path: Option<String>,
-    /// True when a tombstone hides the item.
-    pub deleted: bool,
     /// BLAKE3 hash of the content, signed by the author of the entry.
     pub blake3: Option<[u8; 32]>,
 }
@@ -438,14 +482,9 @@ pub struct LocalSource {
 pub struct Outcome {
     /// Operations that were new and are now stored (in application order).
     pub applied: Vec<Op>,
-    /// Timeline items that appeared.
-    pub new_items: Vec<ItemId>,
-    /// File items by other devices that appeared and are meant for this
-    /// device (no recipients named, or this device among them): the ones
-    /// to download automatically.
-    pub new_files: Vec<ItemId>,
-    /// Timeline items hidden by a tombstone.
-    pub deleted: Vec<ItemId>,
+    /// This device's messages whose deliveries were cancelled because the
+    /// recipient is no longer a member (or the circle changed).
+    pub cancelled: Vec<ItemId>,
     /// The member table changed (membership or device info).
     pub members_changed: bool,
     /// Devices that became active members.
@@ -481,9 +520,7 @@ impl Outcome {
     /// Adds what a later step of the same transaction changed.
     fn absorb(&mut self, other: Outcome) {
         self.applied.extend(other.applied);
-        self.new_items.extend(other.new_items);
-        self.new_files.extend(other.new_files);
-        self.deleted.extend(other.deleted);
+        self.cancelled.extend(other.cancelled);
         self.members_changed |= other.members_changed;
         self.added_members.extend(other.added_members);
         self.removed_members.extend(other.removed_members);
@@ -798,7 +835,8 @@ impl Store {
 
     /// Enters the circle described by `snapshot` through `host`, which
     /// signed `add_op` for this device. Nothing this device holds is
-    /// deleted; its own log continues and syncs into the new circle.
+    /// deleted (its messages stay here); deliveries to the old circle that
+    /// did not get through are cancelled. Its own log continues.
     ///
     /// The device is not a member in its own view yet: admissions count
     /// only on the verified logs of their signers, and it holds none of
@@ -816,7 +854,7 @@ impl Store {
         let before = Before::load(&tx)?;
         meta_set(&tx, "circle_id", snapshot.circle.as_bytes())?;
         meta_set(&tx, "founder", snapshot.founder.as_bytes())?;
-        clear_circle_state(&tx)?;
+        let cancelled = clear_circle_state(&tx, self.me)?;
         for (device, name, platform, relay_url) in &snapshot.names {
             if *device == self.me {
                 continue;
@@ -856,7 +894,10 @@ impl Store {
         // Whatever this device already holds of that circle counts.
         reindex_committed(&tx, &snapshot.circle)?;
         evaluate_members(&tx, self.me)?;
-        let mut outcome = Outcome::default();
+        let mut outcome = Outcome {
+            cancelled,
+            ..Outcome::default()
+        };
         settle(&tx, self.me, now_ms, &mut outcome)?;
         finish_outcome(&tx, self.me, &before, &mut outcome)?;
         outcome.members_changed = true;
@@ -866,59 +907,31 @@ impl Store {
     }
 
     /// Leaves the current circle: a fresh solo circle is created. Nothing
-    /// this device holds is deleted.
-    pub fn reset_to_solo(&self) -> Result<CircleId> {
+    /// this device holds is deleted; deliveries that did not get through
+    /// are cancelled (returned).
+    pub fn reset_to_solo(&self) -> Result<Vec<ItemId>> {
         let mut conn = self.lock()?;
         let tx = conn.transaction()?;
         let circle = CircleId::random();
         meta_set(&tx, "circle_id", circle.as_bytes())?;
         meta_set(&tx, "founder", self.me.as_bytes())?;
-        clear_circle_state(&tx)?;
+        let cancelled = clear_circle_state(&tx, self.me)?;
         evaluate_members(&tx, self.me)?;
         tx.commit()?;
-        Ok(circle)
+        Ok(cancelled)
     }
 
     // ------------------------------------------------------------ log
 
-    /// Appends a new local operation: assigns the next sequence number and a
-    /// fresh timestamp, links it to the previous one, signs, stores and
-    /// applies it.
-    pub fn append_local(
-        &self,
-        secret: &SecretKey,
-        body: OpBody,
-        source: Option<&LocalSource>,
-    ) -> Result<(Op, Outcome)> {
+    /// Appends a new local ledger operation: assigns the next sequence
+    /// number and a fresh timestamp, links it to the previous one, signs,
+    /// stores and applies it.
+    pub fn append_local(&self, secret: &SecretKey, body: OpBody) -> Result<(Op, Outcome)> {
         let mut conn = self.lock()?;
         let tx = conn.transaction()?;
-        let source = source.map(|s| self.encoded_source(s)).transpose()?;
-        let (op, outcome) = append_in_tx(&tx, self.me, secret, body, source.as_ref())?;
+        let (op, outcome) = append_in_tx(&tx, self.me, secret, body)?;
         tx.commit()?;
         Ok((op, outcome))
-    }
-
-    /// Appends several local operations atomically (one folder, one batch).
-    pub fn append_local_many(
-        &self,
-        secret: &SecretKey,
-        bodies: Vec<(OpBody, Option<LocalSource>)>,
-    ) -> Result<(Vec<Op>, Outcome)> {
-        let mut conn = self.lock()?;
-        let tx = conn.transaction()?;
-        let mut ops = Vec::with_capacity(bodies.len());
-        let mut total = Outcome::default();
-        for (body, source) in bodies {
-            let source = source.map(|s| self.encoded_source(&s)).transpose()?;
-            let (op, outcome) = append_in_tx(&tx, self.me, secret, body, source.as_ref())?;
-            ops.push(op);
-            total.applied.extend(outcome.applied);
-            total.new_items.extend(outcome.new_items);
-            total.deleted.extend(outcome.deleted);
-            total.members_changed |= outcome.members_changed;
-        }
-        tx.commit()?;
-        Ok((ops, total))
     }
 
     /// Admits `device` to the circle (this device must be a member).
@@ -950,7 +963,7 @@ impl Store {
             platform,
             auth,
         };
-        let (op, outcome) = append_in_tx(&tx, self.me, secret, body, None)?;
+        let (op, outcome) = append_in_tx(&tx, self.me, secret, body)?;
         tx.commit()?;
         Ok((op, outcome))
     }
@@ -977,14 +990,16 @@ impl Store {
     /// that operation itself) and enters the *leaving* state. The device
     /// stays in the old circle, and goes on connecting to its members,
     /// until one of them has the removal; then [`Store::reset_to_solo`]
-    /// ends it.
+    /// ends it. Deliveries that did not get through are cancelled: what is
+    /// left behind is the circle's no more.
     pub fn begin_leave(&self, secret: &SecretKey) -> Result<(Vec<Op>, Outcome)> {
         let mut conn = self.lock()?;
         let tx = conn.transaction()?;
         meta_set(&tx, "leaving", &[1])?;
-        let done = remove_in_tx(&tx, self.me, secret, self.me)?;
+        let (ops, mut outcome) = remove_in_tx(&tx, self.me, secret, self.me)?;
+        outcome.cancelled.extend(cancel_undelivered(&tx, self.me)?);
         tx.commit()?;
-        Ok(done)
+        Ok((ops, outcome))
     }
 
     /// This device's removals of itself in the current circle.
@@ -1057,9 +1072,9 @@ impl Store {
             .collect())
     }
 
-    /// Undoes what a join that failed brought in: the operations of other
-    /// devices received since [`Store::begin_join`] (they are not content
-    /// the user held before). This device's own log is untouched.
+    /// Undoes what a join that failed brought in: the ledger operations of
+    /// other devices received since [`Store::begin_join`]. This device's own
+    /// log is untouched. (Messages cannot arrive while joining.)
     pub fn rollback_join(&self) -> Result<()> {
         let mut conn = self.lock()?;
         let tx = conn.transaction()?;
@@ -1085,24 +1100,10 @@ impl Store {
                 continue;
             }
             let upto = keep.get(&author).copied().unwrap_or(0);
-            // A file of it that was (partly) downloaded meanwhile is kept,
-            // and so is everything of that author: nothing on disk is lost.
-            let fetched = tx
-                .prepare_cached(
-                    "SELECT 1 FROM files WHERE author = ?1 AND seq > ?2 AND (local_path IS NOT NULL OR part_path IS NOT NULL) LIMIT 1",
-                )?
-                .exists(params![author, upto])?;
-            if fetched {
-                continue;
-            }
-            for sql in [
+            tx.execute(
                 "DELETE FROM ops WHERE author = ?1 AND seq > ?2",
-                "DELETE FROM items WHERE author = ?1 AND seq > ?2",
-                "DELETE FROM files WHERE author = ?1 AND seq > ?2",
-                "DELETE FROM tombstones WHERE by_author = ?1 AND by_seq > ?2",
-            ] {
-                tx.execute(sql, params![author, upto])?;
-            }
+                params![author, upto],
+            )?;
             let tip: Option<Vec<u8>> = tx
                 .query_row(
                     "SELECT hash FROM ops WHERE author = ?1 AND seq = ?2",
@@ -1171,7 +1172,7 @@ impl Store {
                 cutoff_seq: 0,
                 cutoff_hash: ZERO,
             };
-            append_in_tx(&tx, self.me, secret, body, None)?;
+            append_in_tx(&tx, self.me, secret, body)?;
             contested = true;
         }
         evaluate_members(&tx, self.me)?;
@@ -1350,90 +1351,6 @@ impl Store {
         Ok(conn.query_row("SELECT COUNT(*) FROM ops", [], |r| r.get::<_, i64>(0))? as u64)
     }
 
-    // ------------------------------------------------------------ timeline
-
-    /// Reads one page of the timeline, newest first. `before` is exclusive.
-    pub fn timeline(&self, before: Option<&ItemId>, limit: usize) -> Result<Vec<TimelineItem>> {
-        let conn = self.lock()?;
-        let cursor = match before {
-            Some(id) => {
-                let ts: Option<i64> = conn
-                    .query_row(
-                        "SELECT ts FROM items WHERE author = ?1 AND seq = ?2",
-                        params![blob(&id.author), to_i64(id.seq)?],
-                        |r| r.get(0),
-                    )
-                    .optional()?;
-                match ts {
-                    Some(ts) => Some((ts, id.author, to_i64(id.seq)?)),
-                    None => return Err(Error::NotFound(format!("timeline item {id}"))),
-                }
-            }
-            None => None,
-        };
-        let names = member_names(&conn)?;
-        let sql = format!(
-            "{ITEM_SELECT} WHERE NOT EXISTS (SELECT 1 FROM tombstones t \
-               WHERE t.target_author = i.author AND t.target_seq = i.seq) \
-             {} ORDER BY i.ts DESC, i.author DESC, i.seq DESC LIMIT ?1",
-            if cursor.is_some() {
-                "AND (i.ts, i.author, i.seq) < (?2, ?3, ?4)"
-            } else {
-                ""
-            }
-        );
-        let mut stmt = conn.prepare(&sql)?;
-        let map = |r: &rusqlite::Row<'_>| item_from_row(r, &self.me, &names, &self.paths);
-        let rows = match cursor {
-            Some((ts, author, seq)) => stmt
-                .query_map(params![limit as i64, ts, blob(&author), seq], map)?
-                .collect::<rusqlite::Result<Vec<_>>>()?,
-            None => stmt
-                .query_map(params![limit as i64], map)?
-                .collect::<rusqlite::Result<Vec<_>>>()?,
-        };
-        Ok(rows)
-    }
-
-    /// Reads one timeline item (also when deleted: returns `None` then).
-    pub fn item(&self, id: &ItemId) -> Result<Option<TimelineItem>> {
-        let conn = self.lock()?;
-        let names = member_names(&conn)?;
-        let sql = format!(
-            "{ITEM_SELECT} WHERE i.author = ?1 AND i.seq = ?2 AND NOT EXISTS \
-             (SELECT 1 FROM tombstones t WHERE t.target_author = i.author AND t.target_seq = i.seq)"
-        );
-        conn.query_row(&sql, params![blob(&id.author), to_i64(id.seq)?], |r| {
-            item_from_row(r, &self.me, &names, &self.paths)
-        })
-        .optional()
-        .map_err(Into::into)
-    }
-
-    /// Announced metadata of a file item, deleted or not.
-    pub fn file_meta(&self, id: &ItemId) -> Result<Option<FileMeta>> {
-        let conn = self.lock()?;
-        conn.query_row(
-            "SELECT i.name, i.size, i.rel_path, EXISTS (SELECT 1 FROM tombstones t \
-               WHERE t.target_author = i.author AND t.target_seq = i.seq), i.hash \
-             FROM items i WHERE i.author = ?1 AND i.seq = ?2 AND i.kind = ?3",
-            params![blob(&id.author), to_i64(id.seq)?, OpKind::File as i64],
-            |r| {
-                Ok(FileMeta {
-                    name: r.get(0)?,
-                    size: r.get::<_, i64>(1)? as u64,
-                    rel_path: r.get(2)?,
-                    deleted: r.get(3)?,
-                    blake3: r
-                        .get::<_, Option<Vec<u8>>>(4)?
-                        .and_then(|h| h.try_into().ok()),
-                })
-            },
-        )
-        .optional()
-        .map_err(Into::into)
-    }
-
     // ------------------------------------------------------------ files
 
     /// Local state of a file item.
@@ -1453,8 +1370,9 @@ impl Store {
     pub fn active_files(&self) -> Result<Vec<ItemId>> {
         let conn = self.lock()?;
         let mut stmt = conn.prepare(
-            "SELECT author, seq FROM files WHERE state IN \
-             ('queued', 'downloading', 'waiting_direct', 'need_relay_confirm', 'waiting_peer')",
+            "SELECT f.author, f.seq FROM files f WHERE f.state IN \
+             ('queued', 'downloading', 'waiting_direct', 'need_relay_confirm', 'waiting_peer') \
+             AND EXISTS (SELECT 1 FROM msgs m WHERE m.author = f.author AND m.stamp = f.seq)",
         )?;
         let rows = stmt.query_map([], |r| {
             Ok(ItemId::new(
@@ -1530,7 +1448,8 @@ impl Store {
         Ok(())
     }
 
-    /// Marks a download complete.
+    /// Marks a download complete. The author is to be told (see
+    /// [`Store::file_done_untold`]).
     pub fn set_file_done(
         &self,
         id: &ItemId,
@@ -1546,7 +1465,7 @@ impl Store {
         conn.execute(
             "UPDATE files SET state = 'done', error = NULL, error_code = NULL, local_path = ?3, part_path = NULL, \
              bytes_done = ?4, src_size = ?4, src_mtime_ns = ?5, hash = ?6, done_path = ?7, \
-             stored_ms = ?8, exported_ms = NULL WHERE author = ?1 AND seq = ?2",
+             stored_ms = ?8, exported_ms = NULL, done_told = 0 WHERE author = ?1 AND seq = ?2",
             params![
                 blob(&id.author),
                 to_i64(id.seq)?,
@@ -1585,7 +1504,7 @@ impl Store {
 
     /// `source` with its path in the stored form (relative when inside
     /// `files/`).
-    fn encoded_source(&self, source: &LocalSource) -> Result<LocalSource> {
+    pub(crate) fn encoded_source(&self, source: &LocalSource) -> Result<LocalSource> {
         Ok(LocalSource {
             path: PathBuf::from(self.paths.encode(&source.path)?),
             size: source.size,
@@ -1626,33 +1545,12 @@ impl Store {
         Ok(())
     }
 
-    /// Notes that `peer` received the whole file `id` from this device.
-    pub fn record_handed(&self, id: &ItemId, peer: &DeviceId) -> Result<()> {
-        let conn = self.lock()?;
-        conn.execute(
-            "INSERT OR IGNORE INTO handed (author, seq, peer) VALUES (?1, ?2, ?3)",
-            params![blob(&id.author), to_i64(id.seq)?, blob(peer)],
-        )?;
-        Ok(())
-    }
-
-    /// Members that received the file `id` from this device.
-    pub fn handed(&self, id: &ItemId) -> Result<BTreeSet<DeviceId>> {
-        let conn = self.lock()?;
-        let mut stmt = conn.prepare("SELECT peer FROM handed WHERE author = ?1 AND seq = ?2")?;
-        let rows = stmt.query_map(params![blob(&id.author), to_i64(id.seq)?], |r| {
-            device_from_row(r.get(0)?)
-        })?;
-        rows.collect::<rusqlite::Result<BTreeSet<_>>>()
-            .map_err(Into::into)
-    }
-
     /// Every file item with a local copy (`Done` or `Local`), deleted or not.
     pub fn stored_files(&self) -> Result<Vec<StoredFile>> {
         let conn = self.lock()?;
         let mut stmt = conn.prepare(
             "SELECT f.author, f.seq, f.state, f.local_path, f.src_size, f.stored_ms, f.exported_ms, \
-             EXISTS (SELECT 1 FROM tombstones t WHERE t.target_author = f.author AND t.target_seq = f.seq) \
+             NOT EXISTS (SELECT 1 FROM msgs m WHERE m.author = f.author AND m.stamp = f.seq) \
              FROM files f WHERE f.local_path IS NOT NULL AND f.state IN ('done', 'local')",
         )?;
         let rows = stmt.query_map([], |r| {
@@ -1677,8 +1575,8 @@ impl Store {
     pub fn live_paths(&self) -> Result<Vec<PathBuf>> {
         let conn = self.lock()?;
         let mut stmt = conn.prepare(
-            "SELECT f.local_path, f.part_path FROM files f WHERE NOT EXISTS \
-             (SELECT 1 FROM tombstones t WHERE t.target_author = f.author AND t.target_seq = f.seq) \
+            "SELECT f.local_path, f.part_path FROM files f WHERE EXISTS \
+             (SELECT 1 FROM msgs m WHERE m.author = f.author AND m.stamp = f.seq) \
              AND (f.local_path IS NOT NULL OR f.part_path IS NOT NULL)",
         )?;
         let rows = stmt.query_map([], |r| {
@@ -1745,7 +1643,7 @@ impl Store {
 
     // ------------------------------------------------------------ outbox
 
-    /// Queues operations for offline delivery to `recipients`.
+    /// Queues ledger operations for offline delivery to `recipients`.
     pub fn outbox_add(&self, recipients: &[DeviceId], ops: &[ItemId], now_ms: u64) -> Result<()> {
         let mut conn = self.lock()?;
         let tx = conn.transaction()?;
@@ -1787,10 +1685,15 @@ impl Store {
             .map_err(Into::into)
     }
 
-    /// Number of queued entries.
+    /// Number of queued ledger operations plus messages still waiting to
+    /// be handed over (one per item and recipient).
     pub fn outbox_len(&self) -> Result<u64> {
         let conn = self.lock()?;
-        let n: i64 = conn.query_row("SELECT COUNT(*) FROM outbox", [], |r| r.get(0))?;
+        let n: i64 = conn.query_row(
+            "SELECT (SELECT COUNT(*) FROM outbox) + (SELECT COUNT(*) FROM deliveries WHERE state = 1)",
+            [],
+            |r| r.get(0),
+        )?;
         Ok(n as u64)
     }
 
@@ -1842,80 +1745,6 @@ impl Store {
 }
 
 // ---------------------------------------------------------------- helpers
-
-const ITEM_SELECT: &str = "SELECT i.author, i.seq, i.ts, i.kind, i.text, i.name, i.size, i.mime, \
-    i.batch_id, i.rel_path, f.state, f.local_path, f.bytes_done, f.error, f.error_code, f.done_path, \
-    f.stored_ms, f.exported_ms, o.payload \
-    FROM items i LEFT JOIN files f ON f.author = i.author AND f.seq = i.seq \
-    LEFT JOIN ops o ON o.author = i.author AND o.seq = i.seq";
-
-fn item_from_row(
-    r: &rusqlite::Row<'_>,
-    me: &DeviceId,
-    names: &BTreeMap<DeviceId, String>,
-    paths: &PathCodec,
-) -> rusqlite::Result<TimelineItem> {
-    let author = device_from_row(r.get(0)?)?;
-    let seq = r.get::<_, i64>(1)? as u64;
-    let ts = r.get::<_, i64>(2)? as u64;
-    let kind: i64 = r.get(3)?;
-    let content = if kind == OpKind::Text as i64 {
-        ItemContent::Text {
-            text: r.get::<_, Option<String>>(4)?.unwrap_or_default(),
-        }
-    } else {
-        let size = r.get::<_, Option<i64>>(6)?.unwrap_or(0) as u64;
-        let state = r
-            .get::<_, Option<String>>(10)?
-            .map(|s| FileState::parse(&s))
-            .unwrap_or(FileState::Remote);
-        let bytes_done = match state {
-            FileState::Local | FileState::Done => size,
-            _ => r.get::<_, Option<i64>>(12)?.unwrap_or(0) as u64,
-        };
-        let local: Option<String> = r.get(11)?;
-        ItemContent::File(FileItem {
-            name: r.get::<_, Option<String>>(5)?.unwrap_or_default(),
-            size,
-            mime: r.get::<_, Option<String>>(7)?.unwrap_or_default(),
-            batch_id: r
-                .get::<_, Option<Vec<u8>>>(8)?
-                .map(|b| data_encoding::HEXLOWER.encode(&b)),
-            rel_path: r.get(9)?,
-            state,
-            bytes_done,
-            local_path: local.as_deref().and_then(|t| paths.decode(t)),
-            internal: local.as_deref().is_some_and(is_internal_text),
-            stored_at_ms: r.get::<_, Option<i64>>(16)?.map(|v| v as u64),
-            exported_at_ms: r.get::<_, Option<i64>>(17)?.map(|v| v as u64),
-            error: r.get(13)?,
-            error_code: r
-                .get::<_, Option<String>>(14)?
-                .and_then(|c| ErrorCode::parse(&c)),
-            path: ConnState::Offline,
-            done_path: r
-                .get::<_, Option<String>>(15)?
-                .and_then(|p| ConnState::parse(&p)),
-            // Read from the signed operation rather than copied into
-            // `items`: only file entries need it, and only when listed.
-            recipients: r
-                .get::<_, Option<Vec<u8>>>(18)?
-                .map(|p| crate::op::file_recipients(&p))
-                .unwrap_or_default(),
-        })
-    };
-    Ok(TimelineItem {
-        id: ItemId::new(author, seq),
-        timestamp_ms: hlc::physical_ms(ts),
-        hlc: ts,
-        author_name: names
-            .get(&author)
-            .cloned()
-            .unwrap_or_else(|| author.short()),
-        is_mine: author == *me,
-        content,
-    })
-}
 
 fn file_from_row(
     r: &rusqlite::Row<'_>,
@@ -2075,18 +1904,25 @@ fn load_member(conn: &Connection, device: &DeviceId) -> Result<Option<MemberRow>
     .map_err(Into::into)
 }
 
-/// Display names of every device this store has heard of (also devices of
-/// circles this device was in before: their old items keep their names).
-fn member_names(conn: &Connection) -> Result<BTreeMap<DeviceId, String>> {
-    let mut stmt = conn.prepare("SELECT device, name FROM devinfo")?;
+/// Name and platform of every device this store has heard of, as last
+/// seen (also devices of circles this device was in before: their old
+/// messages keep their names). For members this is their current one.
+type Names = BTreeMap<DeviceId, (String, Platform)>;
+
+fn member_names(conn: &Connection) -> Result<Names> {
+    let mut stmt = conn.prepare("SELECT device, name, platform FROM names")?;
     let rows = stmt.query_map([], |r| {
-        Ok((device_from_row(r.get(0)?)?, r.get::<_, String>(1)?))
+        Ok((
+            device_from_row(r.get(0)?)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+        ))
     })?;
     let mut map = BTreeMap::new();
     for row in rows {
-        let (device, name) = row?;
+        let (device, name, platform) = row?;
         if !name.is_empty() {
-            map.insert(device, name);
+            map.insert(device, (name, Platform::parse_lossy(&platform)));
         }
     }
     Ok(map)
@@ -2192,7 +2028,7 @@ fn remove_in_tx(
             cutoff_seq,
             cutoff_hash,
         };
-        let (op, outcome) = append_in_tx(tx, me, secret, body, None)?;
+        let (op, outcome) = append_in_tx(tx, me, secret, body)?;
         ops.push(op);
         total.absorb(outcome);
     }
@@ -2209,8 +2045,10 @@ fn joining(conn: &Connection) -> Result<Option<DeviceId>> {
     Ok(meta_get(conn, "joining")?.and_then(|b| DeviceId::from_slice(&b).ok()))
 }
 
-/// Forgets everything that belongs to the circle being left (not the logs).
-fn clear_circle_state(tx: &Transaction<'_>) -> Result<()> {
+/// Forgets everything that belongs to the circle being left (not the logs,
+/// not the messages). Deliveries that did not get through are cancelled;
+/// returns their messages.
+fn clear_circle_state(tx: &Transaction<'_>, me: DeviceId) -> Result<Vec<ItemId>> {
     for table in [
         "mops",
         "cuts",
@@ -2228,7 +2066,17 @@ fn clear_circle_state(tx: &Transaction<'_>) -> Result<()> {
         "DELETE FROM meta WHERE key IN ('joining', 'join_tag', 'join_op', 'join_base', 'my_auth', 'leaving')",
         [],
     )?;
-    Ok(())
+    msgs::cancel_all_undelivered(tx, me)
+}
+
+/// Cancels this device's deliveries that can no longer get through: to
+/// devices that are not members (any, while this device is leaving or
+/// joining). Returns the messages concerned.
+fn cancel_undelivered(tx: &Transaction<'_>, me: DeviceId) -> Result<Vec<ItemId>> {
+    if meta_get(tx, "leaving")?.is_some() || joining(tx)?.is_some() {
+        return msgs::cancel_all_undelivered(tx, me);
+    }
+    msgs::cancel_undelivered_to_non_members(tx, me)
 }
 
 /// See [`Store::version_vector`].
@@ -2909,7 +2757,6 @@ fn append_in_tx(
     me: DeviceId,
     secret: &SecretKey,
     body: OpBody,
-    source: Option<&LocalSource>,
 ) -> Result<(Op, Outcome)> {
     let before = Before::load(tx)?;
     let mut clock = load_hlc(tx)?;
@@ -2948,15 +2795,7 @@ fn append_in_tx(
                 [tag.as_slice()],
             )?;
         }
-        commit_op(
-            tx,
-            me,
-            &circle,
-            &op,
-            if last { source } else { None },
-            &mut outcome,
-            &mut dirty,
-        )?;
+        commit_op(tx, me, &circle, &op, &mut outcome, &mut dirty)?;
         if last {
             break op;
         }
@@ -2977,7 +2816,6 @@ fn commit_op(
     me: DeviceId,
     circle: &CircleId,
     op: &Op,
-    source: Option<&LocalSource>,
     outcome: &mut Outcome,
     dirty: &mut bool,
 ) -> Result<()> {
@@ -3007,93 +2845,6 @@ fn commit_op(
         *dirty = true;
     }
     match &op.body {
-        OpBody::Text { text } => {
-            tx.execute(
-                "INSERT OR IGNORE INTO items (author, seq, ts, kind, text) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![
-                    blob(&op.author),
-                    to_i64(op.seq)?,
-                    to_i64(op.ts)?,
-                    OpKind::Text as i64,
-                    text
-                ],
-            )?;
-            outcome.new_items.push(op.id());
-        }
-        OpBody::File {
-            name,
-            size,
-            mime,
-            batch_id,
-            rel_path,
-            blake3,
-            recipients,
-        } => {
-            // Sizes beyond i64 cannot exist on any file system we support.
-            let size = i64::try_from(*size).unwrap_or(i64::MAX);
-            tx.execute(
-                "INSERT OR IGNORE INTO items (author, seq, ts, kind, name, size, mime, batch_id, rel_path, hash) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-                params![
-                    blob(&op.author),
-                    to_i64(op.seq)?,
-                    to_i64(op.ts)?,
-                    OpKind::File as i64,
-                    name,
-                    size,
-                    mime,
-                    batch_id,
-                    rel_path,
-                    blake3.as_slice()
-                ],
-            )?;
-            match source {
-                Some(src) => {
-                    tx.execute(
-                        "INSERT OR REPLACE INTO files (author, seq, state, local_path, bytes_done, src_size, src_mtime_ns, hash, stored_ms) \
-                         VALUES (?1, ?2, 'local', ?3, ?4, ?4, ?5, ?6, ?7)",
-                        params![
-                            blob(&op.author),
-                            to_i64(op.seq)?,
-                            path_to_text(&src.path)?,
-                            to_i64(src.size)?,
-                            src.mtime_ns,
-                            blake3.as_slice(),
-                            src.path
-                                .to_str()
-                                .is_some_and(is_internal_text)
-                                .then(|| hlc::wall_ms() as i64)
-                        ],
-                    )?;
-                }
-                None => {
-                    tx.execute(
-                        "INSERT OR IGNORE INTO files (author, seq, state) VALUES (?1, ?2, 'remote')",
-                        params![blob(&op.author), to_i64(op.seq)?],
-                    )?;
-                }
-            }
-            outcome.new_items.push(op.id());
-            // Only files meant for this device are downloaded on their own.
-            if op.author != me && (recipients.is_empty() || recipients.contains(&me)) {
-                outcome.new_files.push(op.id());
-            }
-        }
-        OpBody::Delete { target } => {
-            if let Ok(target_seq) = i64::try_from(target.seq) {
-                tx.execute(
-                    "INSERT OR IGNORE INTO tombstones (target_author, target_seq, by_author, by_seq) \
-                     VALUES (?1, ?2, ?3, ?4)",
-                    params![
-                        blob(&target.author),
-                        target_seq,
-                        blob(&op.author),
-                        to_i64(op.seq)?
-                    ],
-                )?;
-                outcome.deleted.push(*target);
-            }
-        }
         OpBody::MemberAdd {
             circle: c,
             device,
@@ -3300,7 +3051,7 @@ fn drain_active(
         if !gate(tx, &op)? {
             return Ok(any);
         }
-        commit_op(tx, me, circle, &op, None, outcome, dirty)?;
+        commit_op(tx, me, circle, &op, outcome, dirty)?;
         any = true;
     }
 }
@@ -3406,7 +3157,7 @@ fn commit_pinned(
         }
     }
     for op in chain.into_iter().rev() {
-        commit_op(tx, me, circle, &op, None, outcome, dirty)?;
+        commit_op(tx, me, circle, &op, outcome, dirty)?;
     }
     // The cut-off is confirmed now: whoever hangs below it may count.
     *dirty = true;
@@ -3442,7 +3193,7 @@ fn ingest_one(
         }
         Some(m) if m.active => {
             if op.seq == contig + 1 && op.prev == tip && gate(tx, op)? {
-                commit_op(tx, me, circle, op, None, outcome, dirty)?;
+                commit_op(tx, me, circle, op, outcome, dirty)?;
                 drain_active(tx, me, circle, &op.author, outcome, dirty)?;
             } else {
                 // A gap, or a removal its author knew of is not known
@@ -3520,6 +3271,11 @@ fn finish_outcome(
         meta_set(tx, "leaving", &[1])?;
         evaluate_members(tx, me)?;
     }
+    // Deliveries to devices that are out do not go on (all of them, once
+    // this device is out itself).
+    if after != before.active || outcome.removed_self {
+        outcome.cancelled.extend(cancel_undelivered(tx, me)?);
+    }
     outcome.tail_changed = meta_get(tx, "carry_digest")? != before.carry;
     outcome.gated = has_suspended(tx)?;
     // Whatever of a member is still first in line although it links to the
@@ -3540,6 +3296,10 @@ fn finish_outcome(
     }
     Ok(())
 }
+
+#[path = "store_msgs.rs"]
+mod msgs;
+pub use msgs::{MsgOutcome, Verdict};
 
 #[cfg(test)]
 #[path = "store_tests.rs"]

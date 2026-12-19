@@ -11,7 +11,7 @@ use std::{
 };
 
 use common::*;
-use ferrybeam_core::{ConnState, Error, Event, FileState, Settings};
+use ferrybeam_core::{ConnState, DeliveryState, Error, Event, FileState, SendTo, Settings};
 
 async fn no_auto_download(p: &Peer) {
     p.set_settings(Settings {
@@ -32,7 +32,7 @@ async fn files_arrive_intact_with_safe_unique_names() {
     let src = a.outside().join("outbox").join("report.bin");
     make_file(&src, 3 * MB + 12_345, 1);
     let mut b_events = b.events();
-    let ids = a.send_files(vec![src.clone()]).await.unwrap();
+    let ids = a.send_files(vec![src.clone()], SendTo::All).await.unwrap();
     assert_eq!(ids.len(), 1);
     let id = ids[0];
     // The sender only references the file.
@@ -78,7 +78,7 @@ async fn files_arrive_intact_with_safe_unique_names() {
     // The same name again does not overwrite: a number is appended.
     let src2 = a.outside().join("other").join("report.bin");
     make_file(&src2, 200 * KB, 2);
-    let id2 = a.send_files(vec![src2.clone()]).await.unwrap()[0];
+    let id2 = a.send_files(vec![src2.clone()], SendTo::All).await.unwrap()[0];
     b.wait_file(id2, FileState::Done).await;
     let saved2 = b.file(id2).local_path.unwrap();
     assert_eq!(saved2, b.received(id2).join("report.bin"));
@@ -88,7 +88,7 @@ async fn files_arrive_intact_with_safe_unique_names() {
     // Empty files work too.
     let empty = a.outside().join("empty.txt");
     make_file(&empty, 0, 3);
-    let id3 = a.send_files(vec![empty]).await.unwrap()[0];
+    let id3 = a.send_files(vec![empty], SendTo::All).await.unwrap()[0];
     b.wait_file(id3, FileState::Done).await;
     assert_eq!(
         std::fs::metadata(b.file(id3).local_path.unwrap())
@@ -100,16 +100,17 @@ async fn files_arrive_intact_with_safe_unique_names() {
     // And the other direction.
     let back = b.outside().join("from-beta.dat");
     make_file(&back, 500 * KB, 4);
-    let id4 = b.send_files(vec![back.clone()]).await.unwrap()[0];
+    let id4 = b.send_files(vec![back.clone()], SendTo::All).await.unwrap()[0];
     a.wait_file(id4, FileState::Done).await;
     assert_eq!(hash(&a.file(id4).local_path.unwrap()), hash(&back));
 
     assert!(matches!(
-        a.send_files(vec![a.outside().join("does-not-exist")]).await,
+        a.send_files(vec![a.outside().join("does-not-exist")], SendTo::All)
+            .await,
         Err(Error::InvalidArgument(_))
     ));
     assert!(matches!(
-        a.send_files(vec![]).await,
+        a.send_files(vec![], SendTo::All).await,
         Err(Error::InvalidArgument(_))
     ));
 }
@@ -144,7 +145,7 @@ async fn folders_and_many_files_transfer_concurrently() {
     paths.extend(loose.iter().cloned());
 
     let mut b_events = b.events();
-    let ids = a.send_files(paths).await.unwrap();
+    let ids = a.send_files(paths, SendTo::All).await.unwrap();
     assert_eq!(ids.len(), layout.len() + loose.len());
     for id in &ids {
         b.wait_file(*id, FileState::Done).await;
@@ -220,7 +221,10 @@ async fn manual_download_cancel_and_delete() {
     let big = a.outside().join("big.bin");
     make_file(&small, 50 * KB, 1);
     make_file(&big, 12 * MB, 2);
-    let ids = a.send_files(vec![small, big.clone()]).await.unwrap();
+    let ids = a
+        .send_files(vec![small, big.clone()], SendTo::All)
+        .await
+        .unwrap();
     b.wait_file(ids[0], FileState::Done).await;
     synced(&[&a, &b]).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
@@ -241,18 +245,23 @@ async fn manual_download_cancel_and_delete() {
     assert!(ok, "partial file removed after cancel");
     assert_eq!(b.file(ids[1]).bytes_done, 0);
 
-    // Download again, then delete the item while it is running.
+    // Download again, then delete it on beta only while it is running.
     b.download(ids[1]).unwrap();
     let ok = wait_until(LONG, || b.bytes_done(ids[1]) >= 256 * KB as u64).await;
     assert!(ok);
-    a.delete(ids[1]).unwrap();
-    let ok = wait_until(LONG, || b.item(ids[1]).unwrap().is_none()).await;
-    assert!(ok, "the item disappears for everyone");
+    b.delete(ids[1]).unwrap();
+    assert!(b.item(ids[1]).unwrap().is_none());
     let ok = wait_until(LONG, || part_files(&b.received_dir()).is_empty()).await;
     assert!(ok, "partial file removed after delete");
     assert!(matches!(b.download(ids[1]), Err(Error::NotFound(_))));
-    // The already saved small file is kept.
-    assert!(b.received(ids[0]).join("small.bin").is_file());
+    assert!(a.holds(ids[1]), "the sender keeps it");
+    // The small one is deleted everywhere by its author: beta's copy goes.
+    a.delete_everywhere(ids[0]).unwrap();
+    let ok = wait_until(LONG, || !b.holds(ids[0])).await;
+    assert!(ok, "the item disappears on the recipient");
+    let ok = wait_until(LONG, || !b.received(ids[0]).join("small.bin").exists()).await;
+    assert!(ok, "the kept copy goes with it");
+    assert!(!a.holds(ids[0]));
     // The source file is never touched.
     assert!(big.is_file());
 }
@@ -267,7 +276,7 @@ async fn download_resumes_after_the_receiver_restarts() {
     pair(&a, &b).await;
     let src = a.outside().join("video.mp4");
     make_file(&src, total, 42);
-    let id = a.send_files(vec![src.clone()]).await.unwrap()[0];
+    let id = a.send_files(vec![src.clone()], SendTo::All).await.unwrap()[0];
 
     let ok = wait_until(LONG, || b.bytes_done(id) >= 3 * MB as u64).await;
     assert!(ok, "download did not get going");
@@ -313,7 +322,7 @@ async fn download_resumes_after_the_sender_restarts() {
     pair(&a, &b).await;
     let src = a.outside().join("backup.tar");
     make_file(&src, total, 43);
-    let id = a.send_files(vec![src.clone()]).await.unwrap()[0];
+    let id = a.send_files(vec![src.clone()], SendTo::All).await.unwrap()[0];
 
     // The receiver records its progress only while bytes flow, so look at
     // the partial file itself.
@@ -342,8 +351,13 @@ async fn download_resumes_after_the_sender_restarts() {
     assert_eq!(a.file(id).state, FileState::Local);
 }
 
+/// Property 3 (`docs/p2p-design.md` 14.1) and section 9: a file sent to
+/// beta and gamma comes to gamma from beta when the author is away (and is
+/// checked against the author's hash); delta, which joined later and is
+/// not on the list, is refused by beta exactly as if the message did not
+/// exist.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn file_comes_from_another_member_when_the_author_is_away() {
+async fn p3_file_comes_from_another_recipient_when_the_author_is_away() {
     let relay = relay().await;
     let a = Peer::start("alpha", Opts::relay(&relay)).await;
     let b = Peer::start("beta", Opts::relay(&relay)).await;
@@ -356,19 +370,47 @@ async fn file_comes_from_another_member_when_the_author_is_away() {
     let src = a.outside().join("shared.zip");
     make_file(&src, MB, 5);
     let expected = hash(&src);
-    let id = a.send_files(vec![src]).await.unwrap()[0];
+    let id = a
+        .send_files(vec![src], SendTo::Devices(vec![b.id(), c.id()]))
+        .await
+        .unwrap()[0];
     b.wait_file(id, FileState::Done).await;
-    synced(&[&a, &b, &c]).await;
+    c.wait_holds(id).await;
     assert_eq!(c.file_state(id), Some(FileState::Remote));
+    // The author learns that beta has the whole file.
+    a.wait_delivery(id, &b, DeliveryState::Fetched).await;
+    a.wait_delivery(id, &c, DeliveryState::Delivered).await;
 
-    // The author leaves; gamma still gets the file, from beta.
-    let _a_stopped = a.stop().await;
+    // Delta joins later: not a recipient.
+    let d = Peer::start("delta", Opts::relay(&relay)).await;
+    pair(&a, &d).await;
+    synced(&[&a, &b, &d]).await;
+    assert!(!d.holds(id));
+    assert!(matches!(d.download(id), Err(Error::NotFound(_))));
+    // Asking beta (which holds it) and the author directly: the same answer
+    // as for a message that does not exist.
+    assert_eq!(d.debug_request_file(b.id(), id).await.unwrap(), "NotFound");
+    assert_eq!(d.debug_request_file(a.id(), id).await.unwrap(), "NotFound");
+    let made_up = ferrybeam_core::ItemId::new(a.id(), id.seq + 1);
+    assert_eq!(
+        d.debug_request_file(b.id(), made_up).await.unwrap(),
+        "NotFound"
+    );
+    // A recipient is served.
+    assert_eq!(c.debug_request_file(b.id(), id).await.unwrap(), "Ok");
+    let served = b.debug_bytes_served();
+
+    // The author leaves; gamma still gets the file, from beta, and tells
+    // the author once it is back.
+    let a_stopped = a.stop().await;
     let ok = wait_until(LONG, || c.peer_state(&b) != ConnState::Offline).await;
     assert!(ok);
     c.download(id).unwrap();
     c.wait_file(id, FileState::Done).await;
     assert_eq!(hash(&c.file(id).local_path.unwrap()), expected);
-    assert_eq!(b.debug_bytes_served(), MB as u64);
+    assert!(b.debug_bytes_served() - served >= MB as u64);
+    let a = a_stopped.start().await;
+    a.wait_delivery(id, &c, DeliveryState::Fetched).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -384,7 +426,7 @@ async fn changed_or_missing_source_is_reported() {
     make_file(&edited, 10 * KB, 1);
     make_file(&removed, 10 * KB, 2);
     let ids = a
-        .send_files(vec![edited.clone(), removed.clone()])
+        .send_files(vec![edited.clone(), removed.clone()], SendTo::All)
         .await
         .unwrap();
     synced(&[&a, &b]).await;
@@ -424,7 +466,7 @@ async fn changed_or_missing_source_is_reported() {
     assert_eq!(part_files(&b.received_dir()).len(), 2);
     b.cancel(ids[0]).unwrap();
     assert_eq!(b.file_state(ids[0]), Some(FileState::Remote));
-    a.delete(ids[1]).unwrap();
+    a.delete_everywhere(ids[1]).unwrap();
     let ok = wait_until(LONG, || part_files(&b.received_dir()).is_empty()).await;
     assert!(
         ok,
@@ -465,7 +507,7 @@ async fn downloads_respect_the_size_limit_and_the_free_space() {
     assert_eq!(b.settings().auto_download_limit, None);
     let huge = a.outside().join("huge.bin");
     make_file(&huge, 17 * MB, 1);
-    let huge_id = a.send_files(vec![huge]).await.unwrap()[0];
+    let huge_id = a.send_files(vec![huge], SendTo::All).await.unwrap()[0];
     b.wait_file(huge_id, FileState::Failed).await;
     assert_eq!(b.file(huge_id).error_code, Some(ErrorCode::TooLarge));
     assert!(matches!(b.download(huge_id), Err(Error::TooLarge(_))));
@@ -474,7 +516,7 @@ async fn downloads_respect_the_size_limit_and_the_free_space() {
     free.store(4 * MB as u64, Ordering::Relaxed);
     let big = a.outside().join("big.bin");
     make_file(&big, 15 * MB, 2);
-    let big_id = a.send_files(vec![big]).await.unwrap()[0];
+    let big_id = a.send_files(vec![big], SendTo::All).await.unwrap()[0];
     b.wait_file(big_id, FileState::Failed).await;
     assert_eq!(
         b.file(big_id).error_code,
@@ -521,7 +563,7 @@ async fn stale_partial_files_are_removed_at_start() {
     pair(&a, &b).await;
     let src = a.outside().join("old.bin");
     make_file(&src, total, 7);
-    let id = a.send_files(vec![src.clone()]).await.unwrap()[0];
+    let id = a.send_files(vec![src.clone()], SendTo::All).await.unwrap()[0];
     let ok = wait_until(LONG, || b.bytes_done(id) >= 2 * MB as u64).await;
     assert!(ok, "download did not get going");
     let mut b_stopped = b.stop().await;
@@ -541,7 +583,8 @@ async fn stale_partial_files_are_removed_at_start() {
     );
 }
 
-/// Review finding 5: a file entry carries the hash of its content, signed
+/// Property 4 of `docs/p2p-design.md` 14.1 (and review finding 5): a file
+/// message carries the hash of its content, signed
 /// by its author. A member that serves something else (here: a copy that
 /// was altered after it was downloaded, same size, same modification time)
 /// is found out, and the altered content is neither kept nor passed on.
@@ -559,7 +602,7 @@ async fn content_from_any_source_is_checked_against_the_signed_hash() {
     let src = a.outside().join("contract.pdf");
     make_file(&src, 400 * KB, 11);
     let mut a_events = a.events();
-    let id = a.send_files(vec![src.clone()]).await.unwrap()[0];
+    let id = a.send_files(vec![src.clone()], SendTo::All).await.unwrap()[0];
     // Hashing is reported while the entry is being prepared.
     let prepared = wait_event(&mut a_events, LONG, |ev| match ev {
         Event::SendPreparing {
@@ -589,7 +632,8 @@ async fn content_from_any_source_is_checked_against_the_signed_hash() {
         .set_modified(modified)
         .unwrap();
 
-    // The author goes away; gamma can only get the file from beta.
+    // The author goes away; gamma can only get the file from beta (the
+    // other recipient).
     let a_stopped = a.stop().await;
     c.download(id).unwrap();
     c.wait_file(id, FileState::Failed).await;
@@ -631,7 +675,7 @@ async fn received_files_are_quarantined_on_macos() {
     pair(&a, &b).await;
     let src = a.outside().join("Installer.pkg");
     make_file(&src, 300 * KB, 77);
-    let id = a.send_files(vec![src.clone()]).await.unwrap()[0];
+    let id = a.send_files(vec![src.clone()], SendTo::All).await.unwrap()[0];
     b.wait_file(id, FileState::Done).await;
     let got = b.file(id).local_path.unwrap();
     let mark = quarantine(&got).expect("received file is quarantined");
@@ -681,8 +725,11 @@ async fn received_files_carry_the_mark_of_the_web_on_windows() {
     make_file(&src, 300 * KB, 77);
     let folder = a.outside().join("album");
     make_file(&folder.join("deep").join("x.txt"), 10 * KB, 78);
-    let id = a.send_files(vec![src.clone()]).await.unwrap()[0];
-    let in_folder = a.send_files(vec![folder.clone()]).await.unwrap()[0];
+    let id = a.send_files(vec![src.clone()], SendTo::All).await.unwrap()[0];
+    let in_folder = a
+        .send_files(vec![folder.clone()], SendTo::All)
+        .await
+        .unwrap()[0];
     b.wait_file(id, FileState::Done).await;
     b.wait_file(in_folder, FileState::Done).await;
     let got = b.file(id).local_path.unwrap();
@@ -715,8 +762,10 @@ async fn received_files_carry_the_mark_of_the_web_on_windows() {
     assert_eq!(zone(&own), None);
 }
 
+/// A file sent to beta only: gamma never hears of it, cannot download it,
+/// and the author refuses gamma's request for it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn files_sent_to_one_device_download_only_there() {
+async fn p3_files_sent_to_one_device_reach_only_that_device() {
     let relay = relay().await;
     let a = Peer::start("alpha", Opts::relay(&relay)).await;
     let b = Peer::start("beta", Opts::relay(&relay)).await;
@@ -727,34 +776,107 @@ async fn files_sent_to_one_device_download_only_there() {
 
     let src = a.outside().join("movie.bin");
     make_file(&src, 200 * KB, 7);
-    // Recipients are other members of the circle.
+    // Only this device named: nobody to send to.
     assert!(matches!(
-        a.send_files_to(vec![src.clone()], vec![a.id()]).await,
-        Err(Error::InvalidArgument(_))
+        a.send_files(vec![src.clone()], SendTo::Devices(vec![a.id()]))
+            .await,
+        Err(Error::NoRecipients)
     ));
 
-    let ids = a.send_files_to(vec![src], vec![b.id()]).await.unwrap();
-    assert_eq!(a.file(ids[0]).recipients, vec![b.id()]);
+    let ids = a
+        .send_files(vec![src], SendTo::Devices(vec![b.id()]))
+        .await
+        .unwrap();
+    let mine = a.node.item(ids[0]).unwrap().unwrap();
+    assert!(!mine.to_all);
+    assert_eq!(mine.recipients.len(), 1);
+    assert_eq!(mine.recipients[0].device, b.id());
     b.wait_file(ids[0], FileState::Done).await;
+    a.wait_delivery(ids[0], &b, DeliveryState::Fetched).await;
     synced(&[&a, &b, &c]).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
-    let on_c = c.file(ids[0]);
+    assert!(!c.holds(ids[0]), "gamma never hears of it");
+    assert!(matches!(c.download(ids[0]), Err(Error::NotFound(_))));
     assert_eq!(
-        on_c.state,
-        FileState::Remote,
-        "not meant for gamma: listed, not downloaded"
+        c.debug_request_file(a.id(), ids[0]).await.unwrap(),
+        "NotFound"
     );
-    assert_eq!(on_c.recipients, vec![b.id()]);
+    assert_eq!(
+        c.debug_request_file(b.id(), ids[0]).await.unwrap(),
+        "NotFound"
+    );
 
-    // Gamma can still fetch it when asked.
-    c.download(ids[0]).unwrap();
-    c.wait_file(ids[0], FileState::Done).await;
-
-    // Without recipients every device downloads on its own.
+    // Sent to all devices, every device downloads on its own.
     let all = a.outside().join("all.bin");
     make_file(&all, 50 * KB, 8);
-    let ids = a.send_files(vec![all]).await.unwrap();
-    assert!(a.file(ids[0]).recipients.is_empty());
+    let ids = a.send_files(vec![all], SendTo::All).await.unwrap();
+    assert!(a.node.item(ids[0]).unwrap().unwrap().to_all);
     b.wait_file(ids[0], FileState::Done).await;
     c.wait_file(ids[0], FileState::Done).await;
+}
+
+/// `docs/p2p-design.md` 9, "来源都不在了": once neither the author nor
+/// another recipient is a member, a file that is not complete cannot be
+/// had any more: the download stops (the partial file stays), the entry is
+/// `SourceUnavailable` with `not_member`, and asking again gives the same.
+/// While another recipient is still a member, the file comes from it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_file_nobody_can_serve_any_more_becomes_unavailable() {
+    use ferrybeam_core::ErrorCode;
+    let relay = relay().await;
+    // Alpha serves the first megabyte only, then waits.
+    let limit = Arc::new(AtomicU64::new(MB as u64));
+    let a = Peer::start("alpha", Opts::relay(&relay).send_limit(&limit)).await;
+    let b = Peer::start("beta", Opts::relay(&relay)).await;
+    let c = Peer::start("gamma", Opts::relay(&relay)).await;
+    pair(&a, &b).await;
+    pair(&a, &c).await;
+    synced(&[&a, &b, &c]).await;
+    no_auto_download(&b).await;
+
+    let only_b = a.outside().join("only-beta.bin");
+    make_file(&only_b, 3 * MB, 21);
+    let shared = a.outside().join("shared.bin");
+    make_file(&shared, 200 * KB, 22);
+    let lone = a
+        .send_files(vec![only_b], SendTo::Devices(vec![b.id()]))
+        .await
+        .unwrap()[0];
+    let both = a
+        .send_files(vec![shared.clone()], SendTo::Devices(vec![b.id(), c.id()]))
+        .await
+        .unwrap()[0];
+    c.wait_file(both, FileState::Done).await;
+    b.wait_holds(lone).await;
+    b.wait_holds(both).await;
+
+    // Beta starts the big one; alpha stops after the first megabyte.
+    b.download(lone).unwrap();
+    let ok = wait_until(LONG, || {
+        part_files(&b.received_dir())
+            .first()
+            .and_then(|p| std::fs::metadata(p).ok())
+            .is_some_and(|m| m.len() >= 512 * KB as u64)
+    })
+    .await;
+    assert!(ok, "the download got going");
+
+    // Beta removes alpha: nobody else holds the big file.
+    b.remove_member(a.id()).await.unwrap();
+    b.wait_file(lone, FileState::SourceUnavailable).await;
+    assert_eq!(b.file(lone).error_code, Some(ErrorCode::NotMember));
+    assert_eq!(
+        part_files(&b.received_dir()).len(),
+        1,
+        "the partial file stays"
+    );
+    assert!(matches!(b.download(lone), Err(Error::NotMember)));
+    assert_eq!(b.file_state(lone), Some(FileState::SourceUnavailable));
+    assert_eq!(b.file(lone).error_code, Some(ErrorCode::NotMember));
+
+    // The shared one: gamma is still a member and has it.
+    b.download(both).unwrap();
+    b.wait_file(both, FileState::Done).await;
+    assert_eq!(hash(&b.file(both).local_path.unwrap()), hash(&shared));
+    limit.store(u64::MAX, Ordering::Relaxed);
 }

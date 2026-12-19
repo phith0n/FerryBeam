@@ -1,4 +1,4 @@
-//! File transfer (`ferrybeam/xfer/1`).
+//! File transfer (`ferrybeam/xfer/2`).
 //!
 //! The receiver pulls. For every file it opens one bidirectional stream on
 //! the transfer connection to a device that holds the file and sends
@@ -35,9 +35,9 @@ use tracing::{debug, info, warn};
 use crate::{
     disk,
     error::{Error, ErrorCode, Result},
+    msg::MsgBody,
     net::{self, Net},
     node::{lock, Inner, MAX_FILES_PER_SEND},
-    op::OpBody,
     pair::Busy,
     proto::{self, XferPolicy, XferStatus},
     sanitize,
@@ -91,7 +91,7 @@ fn file_entry(
     meta: &fs::Metadata,
     batch_id: Option<Vec<u8>>,
     rel_path: Option<String>,
-) -> Result<(OpBody, Option<LocalSource>)> {
+) -> Result<(MsgBody, Option<LocalSource>)> {
     let name = path
         .file_name()
         .and_then(|n| n.to_str())
@@ -112,7 +112,7 @@ fn file_entry(
         .first_or_octet_stream()
         .essence_str()
         .to_string();
-    let body = OpBody::File {
+    let body = MsgBody::File {
         name,
         size: meta.len(),
         mime,
@@ -120,8 +120,6 @@ fn file_entry(
         rel_path,
         // Filled in by `collect_files` once the file has been read.
         blake3: [0; 32],
-        // Set by `send_paths` for the whole send.
-        recipients: Vec::new(),
     };
     let source = LocalSource {
         path,
@@ -160,14 +158,14 @@ fn hash_file(path: &Path, seen: &mut dyn FnMut(u64)) -> std::io::Result<([u8; 32
     Ok((*hasher.finalize().as_bytes(), total))
 }
 
-/// Expands the paths given to `send_files` into file operations and reads
-/// every file once to compute its content hash (part of the signed entry).
+/// Expands the paths given to `send_files` into file messages and reads
+/// every file once to compute its content hash (part of the signed message).
 /// Folders are walked recursively (symbolic links are skipped); their files
 /// carry `rel_path = <folder name>/<sub dirs>/<file name>`.
 pub(crate) fn collect_files(
     paths: &[PathBuf],
     progress: &mut dyn FnMut(Preparing),
-) -> Result<Vec<(OpBody, Option<LocalSource>)>> {
+) -> Result<Vec<(MsgBody, Option<LocalSource>)>> {
     let mut entries = scan_files(paths)?;
     let files_total = entries.len() as u64;
     let bytes_total: u64 = entries
@@ -182,7 +180,7 @@ pub(crate) fn collect_files(
         bytes_total,
     });
     for (index, (body, source)) in entries.iter_mut().enumerate() {
-        let (Some(source), OpBody::File { blake3, .. }) = (source.as_ref(), body) else {
+        let (Some(source), MsgBody::File { blake3, .. }) = (source.as_ref(), body) else {
             continue;
         };
         let changed = || {
@@ -218,7 +216,7 @@ pub(crate) fn collect_files(
 }
 
 /// Lists the files `send_files` was asked to send (no content is read).
-fn scan_files(paths: &[PathBuf]) -> Result<Vec<(OpBody, Option<LocalSource>)>> {
+fn scan_files(paths: &[PathBuf]) -> Result<Vec<(MsgBody, Option<LocalSource>)>> {
     let mut out = Vec::new();
     let mut metas = Vec::with_capacity(paths.len());
     for path in paths {
@@ -540,6 +538,37 @@ pub(crate) async fn idle_janitor(weak: Weak<Inner>, cancel: CancellationToken) {
     }
 }
 
+/// Test hook: asks `source` for the file of `item` (from the start) and
+/// returns its answer, without downloading anything.
+#[cfg(feature = "test-utils")]
+pub(crate) async fn debug_request(
+    inner: &Arc<Inner>,
+    source: DeviceId,
+    item: ItemId,
+) -> Result<XferStatus> {
+    let net = inner.net().ok_or(Error::Shutdown)?;
+    let x = xfer_conn(inner, &net, &source).await?;
+    let _in_use = x.hold();
+    let (mut send, mut recv) = x
+        .conn
+        .open_bi()
+        .await
+        .map_err(|e| Error::Network(e.to_string()))?;
+    let request = proto::XferRequest {
+        author: item.author.as_bytes().to_vec(),
+        seq: item.seq,
+        offset: 0,
+        policy: XferPolicy::Default as i32,
+        relay_ok: true,
+    };
+    write_frame(&mut send, &request).await?;
+    let _ = send.finish();
+    let header: proto::XferHeader =
+        read_frame_timeout(&mut recv, MAX_XFER_FRAME, HEADER_TIMEOUT).await?;
+    let _ = recv.stop(0u32.into());
+    Ok(XferStatus::try_from(header.status).unwrap_or(XferStatus::Unspecified))
+}
+
 /// Accept side of a transfer connection: serves file requests of a member.
 pub(crate) async fn serve_connection(inner: Arc<Inner>, net: Arc<Net>, conn: Connection) {
     let remote = DeviceId::from(conn.remote_id());
@@ -583,15 +612,22 @@ pub(crate) async fn serve_connection(inner: Arc<Inner>, net: Arc<Net>, conn: Con
     }
 }
 
-/// Decides whether this device can serve `id` and from which file.
+/// Decides whether this device can serve `id` to `remote` (an active
+/// member), and from which file (`docs/p2p-design.md` 9): the message is
+/// held here (not deleted), `remote` is one of its recipients, and this
+/// device is its author with a valid source or holds a complete, verified,
+/// unchanged copy. Whatever fails, the answer is the same `NotFound`: a
+/// device that is not a recipient cannot tell whether the message exists.
 fn servable(
     inner: &Inner,
     id: &ItemId,
+    remote: &DeviceId,
 ) -> Result<std::result::Result<(PathBuf, FileRow, u64), XferStatus>> {
     let Some(meta) = inner.store.file_meta(id)? else {
         return Ok(Err(XferStatus::NotFound));
     };
-    if meta.deleted {
+    let recipients = inner.store.file_recipients(id)?.unwrap_or_default();
+    if !recipients.contains(remote) {
         return Ok(Err(XferStatus::NotFound));
     }
     let Some(row) = inner.store.file(id)? else {
@@ -680,7 +716,7 @@ async fn serve_stream(
             .map_err(|_| Error::Protocol("malformed item id".into()))?,
         request.seq,
     );
-    let (path, row, size) = match servable(inner, &id)? {
+    let (path, row, size) = match servable(inner, &id, &remote)? {
         Ok(found) => found,
         Err(status) => {
             write_frame(&mut send, &reply(status, 0)).await?;
@@ -929,14 +965,14 @@ impl Drop for UploadTracker {
             "transfer ended"
         );
         if self.finished && self.info.item.author == self.inner.me {
-            // Cleanup keeps files this device sent until every member
-            // fetched them (`docs/design.md` 14.7).
-            if let Err(e) = self
+            // The recipient has the whole file of this device's message.
+            match self
                 .inner
                 .store
-                .record_handed(&self.info.item, &self.info.peer)
+                .mark_fetched(&self.info.peer, self.info.item.seq)
             {
-                warn!("cannot record a delivered file: {e}");
+                Ok(changed) => self.inner.deliveries_changed(&changed),
+                Err(e) => warn!("cannot record a delivered file: {e}"),
             }
         }
         self.emit(if self.finished {
@@ -1012,6 +1048,74 @@ fn set_state(
     inner.emit(Event::TimelineChanged { item: Some(*item) });
 }
 
+/// Why a file cannot be had any more (`docs/p2p-design.md` 9).
+const NO_SOURCE: &str =
+    "neither the author nor another recipient of this file is a member any more";
+
+/// Whether a device that may serve `item` is still a member here: its
+/// author, or another of its recipients. When none is, the file can never
+/// be fetched.
+fn has_source(inner: &Inner, item: &ItemId) -> Result<bool> {
+    let Some(recipients) = inner.store.file_recipients(item)? else {
+        return Ok(false);
+    };
+    for device in std::iter::once(&item.author).chain(recipients.iter()) {
+        if *device != inner.me && inner.store.is_active_member(device)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// After the members changed (or this device changed circles): file
+/// downloads that nobody can serve any more become `SourceUnavailable`
+/// (`not_member`). Running tasks find out themselves on their next round;
+/// they are woken up. Partial files stay.
+pub(crate) fn recheck_sources(inner: &Arc<Inner>) {
+    let items = match inner.store.active_files() {
+        Ok(items) => items,
+        Err(e) => {
+            warn!("cannot list unfinished downloads: {e}");
+            return;
+        }
+    };
+    let mut running = false;
+    for item in items {
+        if lock(&inner.downloads).contains_key(&item) {
+            running = true;
+            continue;
+        }
+        if has_source(inner, &item).unwrap_or(true) {
+            continue;
+        }
+        let total = inner
+            .store
+            .file_meta(&item)
+            .ok()
+            .flatten()
+            .map(|m| m.size)
+            .unwrap_or(0);
+        let done = inner
+            .store
+            .file(&item)
+            .ok()
+            .flatten()
+            .map(|r| r.bytes_done)
+            .unwrap_or(0);
+        set_state(
+            inner,
+            &item,
+            FileState::SourceUnavailable,
+            Some((ErrorCode::NotMember, NO_SOURCE)),
+            done,
+            total,
+        );
+    }
+    if running {
+        inner.bump_conns();
+    }
+}
+
 /// Starts a download task for `item` unless one is already running.
 pub(crate) fn start_download(inner: &Arc<Inner>, item: ItemId) -> Result<()> {
     if inner.shutdown.is_cancelled() {
@@ -1020,7 +1124,6 @@ pub(crate) fn start_download(inner: &Arc<Inner>, item: ItemId) -> Result<()> {
     let meta = inner
         .store
         .file_meta(&item)?
-        .filter(|m| !m.deleted)
         .ok_or_else(|| Error::NotFound(format!("file item {item}")))?;
     let row = inner
         .store
@@ -1047,6 +1150,18 @@ pub(crate) fn start_download(inner: &Arc<Inner>, item: ItemId) -> Result<()> {
     }
     if lock(&inner.downloads).contains_key(&item) {
         return Ok(());
+    }
+    // Nobody left who could serve it: say so instead of waiting for ever.
+    if !has_source(inner, &item)? {
+        set_state(
+            inner,
+            &item,
+            FileState::SourceUnavailable,
+            Some((ErrorCode::NotMember, NO_SOURCE)),
+            row.bytes_done,
+            meta.size,
+        );
+        return Err(Error::NotMember);
     }
     if let Err(e) = check_limits(inner, &meta, &row) {
         set_state(
@@ -1250,8 +1365,12 @@ pub(crate) fn resume_downloads(inner: &Arc<Inner>) {
     for item in items {
         if let Err(e) = start_download(inner, item) {
             debug!(item = %item, "download not resumed: {e}");
-            if !matches!(e, Error::TooLarge(_) | Error::InsufficientSpace(_)) {
-                // (A limit failure has already recorded its own state.)
+            if !matches!(
+                e,
+                Error::TooLarge(_) | Error::InsufficientSpace(_) | Error::NotMember
+            ) {
+                // (A limit failure, or a file nobody can serve any more,
+                // has already recorded its own state.)
                 let _ = inner
                     .store
                     .set_file_state(&item, FileState::Remote, None, None);
@@ -1665,20 +1784,35 @@ impl DownloadTask {
                     _ = tokio::time::sleep(Duration::from_millis(300)) => continue,
                 }
             };
-            // The author first, then every other member that is connected
-            // and may hold a complete copy.
-            let members = match inner.store.active_members() {
-                Ok(m) => m,
+            // Nobody left who could serve it (the author and the other
+            // recipients are all out): stop, keeping the partial file.
+            match has_source(inner, &item) {
+                Ok(true) => {}
+                Ok(false) => {
+                    return End::Failed(
+                        FileState::SourceUnavailable,
+                        Some(NO_SOURCE.into()),
+                        ErrorCode::NotMember,
+                    )
+                }
+                Err(e) => return Self::fail(e),
+            }
+            // The author first, then the other recipients of the message
+            // that are members and connected (they are meant to hold it
+            // too); nobody else is asked.
+            let recipients = match inner.store.file_recipients(&item) {
+                Ok(Some(r)) => r,
+                Ok(None) => return End::Stopped,
                 Err(e) => return Self::fail(e),
             };
             let mut sources: Vec<DeviceId> = Vec::new();
-            for m in &members {
-                if m.device != inner.me && inner.peer_state(&m.device) != ConnState::Offline {
-                    if m.device == item.author {
-                        sources.insert(0, m.device);
-                    } else {
-                        sources.push(m.device);
-                    }
+            for device in std::iter::once(&item.author).chain(recipients.iter()) {
+                if *device != inner.me
+                    && !sources.contains(device)
+                    && inner.peer_state(device) != ConnState::Offline
+                    && inner.store.is_active_member(device).unwrap_or(false)
+                {
+                    sources.push(*device);
                 }
             }
             let mut author_unavailable = false;
@@ -1727,8 +1861,8 @@ impl DownloadTask {
                     ErrorCode::SourceUnavailable,
                 );
             }
-            // Nobody reachable holds the file: wait for a peer to change
-            // state, with a slow poll as a safety net.
+            // Neither the author nor another recipient is reachable: wait
+            // for a peer to change state, with a slow poll as a safety net.
             let done = fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
             if inner.store.file(&item).ok().flatten().map(|r| r.state)
                 != Some(FileState::WaitingPeer)
@@ -1775,6 +1909,7 @@ impl DownloadTask {
             return Self::fail(e);
         }
         info!(item = %self.item, "download complete");
+        inner.file_completed(self.item);
         crate::storage::check_warning(inner);
         inner.emit(Event::TransferProgress {
             item: self.item,
@@ -2315,7 +2450,6 @@ mod tests {
             name: name.into(),
             size: 3,
             rel_path: rel.map(str::to_owned),
-            deleted: false,
             blake3: None,
         }
     }
@@ -2403,7 +2537,7 @@ mod tests {
         let mut seen: Vec<(String, u64, Option<String>, String)> = entries
             .iter()
             .map(|(body, _)| match body {
-                OpBody::File {
+                MsgBody::File {
                     name,
                     size,
                     rel_path,
@@ -2442,7 +2576,7 @@ mod tests {
         let batches: std::collections::BTreeSet<_> = entries
             .iter()
             .map(|(body, _)| match body {
-                OpBody::File { batch_id, .. } => batch_id.clone(),
+                MsgBody::File { batch_id, .. } => batch_id.clone(),
                 _ => None,
             })
             .collect();
@@ -2458,7 +2592,7 @@ mod tests {
         let one = collect_files(&[single], &mut |_| {}).unwrap();
         assert!(matches!(
             &one[0].0,
-            OpBody::File {
+            MsgBody::File {
                 batch_id: None,
                 rel_path: None,
                 ..

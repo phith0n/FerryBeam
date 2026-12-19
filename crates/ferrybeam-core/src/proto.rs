@@ -28,19 +28,15 @@ pub struct OpPayload {
     /// knows a removal of each of them.
     #[prost(bytes = "vec", repeated, tag = "5")]
     pub learned: Vec<Vec<u8>>,
-    #[prost(oneof = "op_payload::Body", tags = "10, 11, 12, 13, 14, 15")]
+    /// Fields 10, 11 and 12 (text, file, tombstone) are retired: content
+    /// travels as messages ([`MsgPayload`]), not in the ledger.
+    #[prost(oneof = "op_payload::Body", tags = "13, 14, 15")]
     pub body: Option<op_payload::Body>,
 }
 
 pub mod op_payload {
     #[derive(Clone, PartialEq, prost::Oneof)]
     pub enum Body {
-        #[prost(message, tag = "10")]
-        Text(super::TextBody),
-        #[prost(message, tag = "11")]
-        File(super::FileBody),
-        #[prost(message, tag = "12")]
-        Delete(super::DeleteBody),
         #[prost(message, tag = "13")]
         MemberAdd(super::MemberAddBody),
         #[prost(message, tag = "14")]
@@ -73,20 +69,17 @@ pub struct FileBody {
     /// BLAKE3 hash of the file content (32 bytes).
     #[prost(bytes = "vec", tag = "6")]
     pub blake3: Vec<u8>,
-    /// Devices (32-byte ids) the sender meant the file for: they download
-    /// it on their own; the others list it and download it when asked.
-    /// Empty = every device. Not access control: every member can see and
-    /// download the entry.
-    #[prost(bytes = "vec", repeated, tag = "7")]
-    pub recipients: Vec<Vec<u8>>,
 }
 
+/// Withdraws a message from every device involved in it.
 #[derive(Clone, PartialEq, prost::Message)]
-pub struct DeleteBody {
+pub struct RetractBody {
+    /// Author of the message withdrawn (32 bytes).
     #[prost(bytes = "vec", tag = "1")]
     pub target_author: Vec<u8>,
+    /// Its stamp.
     #[prost(uint64, tag = "2")]
-    pub target_seq: u64,
+    pub target_stamp: u64,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -146,16 +139,78 @@ pub struct SignedOp {
     #[prost(bytes = "vec", tag = "1")]
     pub payload: Vec<u8>,
     /// Ed25519 signature (64 bytes) by the author over
-    /// `"ferrybeam/op/1\0" || payload`.
+    /// `"ferrybeam/op/2\0" || payload`.
     #[prost(bytes = "vec", tag = "2")]
     pub signature: Vec<u8>,
 }
 
-/// Several signed operations sealed into one mailbox envelope (version 2).
+/// A group of signed operations: a removal certificate or a proof of a
+/// fork.
 #[derive(Clone, PartialEq, prost::Message)]
 pub struct OpBatch {
     #[prost(message, repeated, tag = "1")]
     pub ops: Vec<SignedOp>,
+}
+
+// ---------------------------------------------------------------- messages
+
+/// The signed part of a message (text, file entry or retraction). Messages
+/// go to the devices named in `recipients` only; they are not part of any
+/// log. `SignedMsg.payload` holds these bytes.
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct MsgPayload {
+    /// Circle the message was sent in (16 bytes).
+    #[prost(bytes = "vec", tag = "1")]
+    pub circle_id: Vec<u8>,
+    /// Author device (32 bytes).
+    #[prost(bytes = "vec", tag = "2")]
+    pub author: Vec<u8>,
+    /// The author's hybrid logical clock when it sent the message; unique
+    /// per author, and the message's identity together with the author.
+    #[prost(uint64, tag = "3")]
+    pub stamp: u64,
+    /// Receiving devices (32 bytes each): 1 to 64, ascending, no
+    /// duplicates, never the author.
+    #[prost(bytes = "vec", repeated, tag = "4")]
+    pub recipients: Vec<Vec<u8>>,
+    /// The author chose "all devices" (display only).
+    #[prost(bool, tag = "5")]
+    pub to_all: bool,
+    #[prost(oneof = "msg_payload::Body", tags = "10, 11, 12")]
+    pub body: Option<msg_payload::Body>,
+}
+
+pub mod msg_payload {
+    #[derive(Clone, PartialEq, prost::Oneof)]
+    pub enum Body {
+        #[prost(message, tag = "10")]
+        Text(super::TextBody),
+        #[prost(message, tag = "11")]
+        File(super::FileBody),
+        #[prost(message, tag = "12")]
+        Retract(super::RetractBody),
+    }
+}
+
+/// A message with its signature: what is stored, sent and sealed.
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct SignedMsg {
+    /// Encoded [`MsgPayload`]. The signature covers exactly these bytes.
+    #[prost(bytes = "vec", tag = "1")]
+    pub payload: Vec<u8>,
+    /// Ed25519 signature (64 bytes) by the author over
+    /// `"ferrybeam/msg/1\0" || payload`.
+    #[prost(bytes = "vec", tag = "2")]
+    pub signature: Vec<u8>,
+}
+
+/// Plaintext of a mailbox envelope: ledger operations and messages.
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct Parcel {
+    #[prost(message, repeated, tag = "1")]
+    pub ops: Vec<SignedOp>,
+    #[prost(message, repeated, tag = "2")]
+    pub msgs: Vec<SignedMsg>,
 }
 
 // ---------------------------------------------------------------- pairing
@@ -325,9 +380,47 @@ pub struct SyncCerts {
     pub groups: Vec<OpBatch>,
 }
 
+/// Messages from their author, sent once both sides finished their
+/// backlog.
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct SyncMsgs {
+    #[prost(message, repeated, tag = "1")]
+    pub msgs: Vec<SignedMsg>,
+}
+
+/// What a receiver says about a message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, prost::Enumeration)]
+#[repr(i32)]
+pub enum MsgAckState {
+    Unspecified = 0,
+    /// Stored (or deleted here before, or a duplicate).
+    Received = 1,
+    /// The file of the message is complete and verified on this device.
+    FileDone = 2,
+    /// Not accepted.
+    Refused = 3,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct MsgAck {
+    /// Author of the message (32 bytes).
+    #[prost(bytes = "vec", tag = "1")]
+    pub author: Vec<u8>,
+    #[prost(uint64, tag = "2")]
+    pub stamp: u64,
+    #[prost(enumeration = "MsgAckState", tag = "3")]
+    pub state: i32,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct SyncMsgAcks {
+    #[prost(message, repeated, tag = "1")]
+    pub acks: Vec<MsgAck>,
+}
+
 #[derive(Clone, PartialEq, prost::Message)]
 pub struct SyncFrame {
-    #[prost(oneof = "sync_frame::Kind", tags = "1, 2, 3, 4, 5, 6, 7")]
+    #[prost(oneof = "sync_frame::Kind", tags = "1, 2, 3, 4, 5, 6, 7, 8, 9")]
     pub kind: Option<sync_frame::Kind>,
 }
 
@@ -348,6 +441,10 @@ pub mod sync_frame {
         Pong(super::SyncPing),
         #[prost(message, tag = "7")]
         Certs(super::SyncCerts),
+        #[prost(message, tag = "8")]
+        Msgs(super::SyncMsgs),
+        #[prost(message, tag = "9")]
+        MsgAcks(super::SyncMsgAcks),
     }
 }
 
@@ -357,6 +454,7 @@ pub mod sync_frame {
 pub struct XferRequest {
     #[prost(bytes = "vec", tag = "1")]
     pub author: Vec<u8>,
+    /// Stamp of the file message.
     #[prost(uint64, tag = "2")]
     pub seq: u64,
     #[prost(uint64, tag = "3")]

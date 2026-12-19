@@ -189,7 +189,6 @@ async fn unreachable_and_interrupted_pairings_are_told_apart() {
 async fn half_finished_pairing_is_reported_and_repaired_by_pairing_again() {
     let relay = relay().await;
     let a = Peer::start("alpha", Opts::relay(&relay)).await;
-    a.send_text("alpha was here first").unwrap();
     // The joiner's identity exists before its node ever runs, so the test
     // can speak for it by hand.
     let b_stopped = Stopped::new("beta", Opts::relay(&relay));
@@ -246,17 +245,25 @@ async fn half_finished_pairing_is_reported_and_repaired_by_pairing_again() {
     assert_eq!(b.id(), b_id);
     assert_eq!(b.member_count(), 1);
     // The host keeps trying; beta refuses (different circle). Nothing is
-    // shared, the host just shows the member as offline.
+    // shared, the host just shows the member as offline: a message for it
+    // waits.
+    let waiting = a.say("alpha, while beta does not know");
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert_eq!(a.peer_state(&b), ConnState::Offline);
     assert!(b.texts().is_empty());
-    assert_eq!(a.texts(), vec!["alpha was here first"]);
+    assert_eq!(
+        a.delivery(waiting, &b),
+        Some(ferrybeam_core::DeliveryState::Waiting)
+    );
 
-    // Pairing again with a new ticket repairs it.
+    // Pairing again with a new ticket repairs it, and what waited arrives.
     pair(&a, &b).await;
     assert_eq!(a.member_count(), 2);
     assert_eq!(b.member_count(), 2);
-    assert_eq!(b.texts(), vec!["alpha was here first"]);
+    b.wait_holds(waiting).await;
+    assert_eq!(b.texts(), vec!["alpha, while beta does not know"]);
+    a.wait_delivery(waiting, &b, ferrybeam_core::DeliveryState::Delivered)
+        .await;
     assert_ne!(a.peer_state(&b), ConnState::Offline);
 }
 
@@ -337,7 +344,10 @@ async fn shutdown_releases_every_file_in_the_data_directory() {
     let src = a.outside().join("big.bin");
     make_file(&src, 8 * MB, 3);
     let mut b_events = b.events();
-    let id = a.send_files(vec![src]).await.unwrap()[0];
+    let id = a
+        .send_files(vec![src], ferrybeam_core::SendTo::All)
+        .await
+        .unwrap()[0];
     wait_download_progress(&mut b_events, id, 512 * KB as u64).await;
 
     // Receiver: database, partial file and download directory are free.
@@ -345,7 +355,10 @@ async fn shutdown_releases_every_file_in_the_data_directory() {
     b.shutdown().await;
     std::fs::remove_dir_all(b.dir()).expect("receiver data directory can be deleted");
     assert!(matches!(b.device(), Err(Error::Shutdown)));
-    assert!(matches!(b.send_text("x"), Err(Error::Shutdown)));
+    assert!(matches!(
+        b.send_text("x", ferrybeam_core::SendTo::All),
+        Err(Error::Shutdown)
+    ));
 
     // Sender: database and the source file it was serving are free.
     a.shutdown().await;
@@ -357,14 +370,14 @@ async fn shutdown_releases_every_file_in_the_data_directory() {
     let shared = ferrybeam_core::Node::start_shared(config(dir.path(), "shared", &Opts::offline()))
         .await
         .unwrap();
-    shared.send_text("hello").unwrap();
+    shared.rename("renamed").unwrap();
     shared.shutdown().await;
     std::fs::remove_dir_all(dir.path()).expect("shared instance data directory can be deleted");
     // A fresh instance on the same path starts from scratch.
     let again = ferrybeam_core::Node::start_shared(config(dir.path(), "shared", &Opts::offline()))
         .await
         .unwrap();
-    assert!(again.timeline(None, 10).unwrap().is_empty());
+    assert_ne!(again.device().unwrap().name, "renamed");
     again.shutdown().await;
 }
 
@@ -385,7 +398,10 @@ async fn uploads_are_visible_on_the_sending_side() {
     let src = a.outside().join("clip.mov");
     make_file(&src, total as usize, 4);
     let mut a_events = a.events();
-    let id = a.send_files(vec![src]).await.unwrap()[0];
+    let id = a
+        .send_files(vec![src], ferrybeam_core::SendTo::All)
+        .await
+        .unwrap()[0];
 
     let upload = |ev: &Event| match ev {
         Event::UploadProgress {
@@ -450,7 +466,10 @@ async fn uploads_are_visible_on_the_sending_side() {
     let src2 = a.outside().join("clip2.mov");
     make_file(&src2, total as usize, 5);
     let mut b_events = b.events();
-    let id2 = a.send_files(vec![src2]).await.unwrap()[0];
+    let id2 = a
+        .send_files(vec![src2], ferrybeam_core::SendTo::All)
+        .await
+        .unwrap()[0];
     wait_download_progress(&mut b_events, id2, 512 * KB as u64).await;
     b.cancel(id2).unwrap();
     let ended = wait_event(&mut a_events, LONG, |ev| {
@@ -473,7 +492,10 @@ async fn finished_file_remembers_its_path() {
     pair(&a, &b).await;
     let src = a.outside().join("doc.pdf");
     make_file(&src, 300 * KB, 6);
-    let id = a.send_files(vec![src]).await.unwrap()[0];
+    let id = a
+        .send_files(vec![src], ferrybeam_core::SendTo::All)
+        .await
+        .unwrap()[0];
     assert_eq!(a.file(id).done_path, None, "not a download on the sender");
     b.wait_file(id, FileState::Done).await;
     let item = b.file(id);
@@ -513,7 +535,10 @@ async fn short_relay_episode_does_not_ask_the_user() {
     let src = a.outside().join("large.iso");
     make_file(&src, total as usize, 8);
     let mut b_events = b.events();
-    let id = a.send_files(vec![src.clone()]).await.unwrap()[0];
+    let id = a
+        .send_files(vec![src.clone()], ferrybeam_core::SendTo::All)
+        .await
+        .unwrap()[0];
     wait_download_progress(&mut b_events, id, 512 * KB as u64).await;
 
     // The path drops to the relay for two seconds.
@@ -541,7 +566,10 @@ async fn short_relay_episode_does_not_ask_the_user() {
     // When the relay does last, the question comes after the grace period.
     let src2 = a.outside().join("large2.iso");
     make_file(&src2, total as usize, 9);
-    let id2 = a.send_files(vec![src2]).await.unwrap()[0];
+    let id2 = a
+        .send_files(vec![src2], ferrybeam_core::SendTo::All)
+        .await
+        .unwrap()[0];
     wait_download_progress(&mut b_events, id2, 512 * KB as u64).await;
     let started = Instant::now();
     b.debug_set_path_override(Some(ConnState::Relay));

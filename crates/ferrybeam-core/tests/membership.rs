@@ -135,7 +135,8 @@ async fn leaving_with_a_member_online() {
     let a = Peer::start("alpha", Opts::relay(&relay)).await;
     let b = Peer::start("beta", Opts::relay(&relay)).await;
     pair(&a, &b).await;
-    b.send_text("before").unwrap();
+    let before = b.say("before");
+    a.wait_holds(before).await;
     synced(&[&a, &b]).await;
     b.leave_circle().await.unwrap();
     assert!(alone(&b), "{:?}", b.circle());
@@ -266,20 +267,32 @@ async fn waiting_for_a_removal_does_not_loop() {
         1,
         tip,
         vec![a.debug_tags(b.id())[0]],
-        Some(OpBody::Text {
-            text: "never applied".into(),
+        Some(OpBody::DeviceInfo {
+            name: "never applied".into(),
+            platform: ferrybeam_core::Platform::Cli,
+            relay_url: None,
         }),
     )
     .unwrap();
     let mut events = a.events();
     a.debug_ingest(&[op]).unwrap();
     let before = b.debug_backlogs_sent();
+    // b goes on writing to its log (renames: ledger operations).
     for i in 0..16 {
-        b.send_text(&format!("b {i}")).unwrap();
+        b.rename(&format!("b {i}")).unwrap();
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
-    let ok = wait_until(LONG, || a.texts().len() >= 16).await;
-    assert!(ok, "b's texts are applied all the same");
+    let b_id = b.id();
+    let name_of = |p: &Peer, id: ferrybeam_core::DeviceId| {
+        p.circle()
+            .unwrap()
+            .members
+            .into_iter()
+            .find(|m| m.id == id)
+            .map(|m| m.name)
+    };
+    let ok = wait_until(LONG, || name_of(&a, b_id).as_deref() == Some("b 15")).await;
+    assert!(ok, "b's operations are applied all the same");
     let resent = b.debug_backlogs_sent() - before;
     assert!(resent <= 2, "b sent its whole backlog {resent} times");
     let about = wait_event(&mut events, Duration::from_secs(5), |e| match e {
@@ -288,7 +301,7 @@ async fn waiting_for_a_removal_does_not_loop() {
     })
     .await;
     assert_eq!(about, Some(c_id));
-    assert!(!a.texts().contains(&"never applied".to_string()));
+    assert_ne!(name_of(&a, c_id).as_deref(), Some("never applied"));
 }
 
 /// A join interrupted by a restart is given up after the timeout: the
@@ -302,7 +315,8 @@ async fn a_join_interrupted_by_a_restart_is_given_up() {
         ..Opts::relay(&relay)
     };
     let j = Peer::start("joiner", opts).await;
-    j.send_text("mine").unwrap();
+    // Something of its own in its log.
+    j.rename("mine").unwrap();
     let before = j.circle().unwrap().id;
     // An admission that a never signed: the join cannot complete.
     let (j_key, _) = keystore::load_or_create(&j.dir(), &PlainKeyProtector).unwrap();
@@ -311,8 +325,10 @@ async fn a_join_interrupted_by_a_restart_is_given_up() {
         99,
         1,
         [1; 32],
-        OpBody::Text {
-            text: "not an admission".into(),
+        OpBody::DeviceInfo {
+            name: "not an admission".into(),
+            platform: ferrybeam_core::Platform::Cli,
+            relay_url: None,
         },
     )
     .unwrap();
@@ -324,5 +340,5 @@ async fn a_join_interrupted_by_a_restart_is_given_up() {
     })
     .await;
     assert!(ok, "{:?}", j.circle());
-    assert_eq!(j.texts(), vec!["mine"]);
+    assert_eq!(j.device().unwrap().name, "mine", "its own log is kept");
 }

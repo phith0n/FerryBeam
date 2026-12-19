@@ -63,10 +63,15 @@ fn shared_instance_is_idempotent_and_usable_without_a_runtime() {
     common::make_file(&src, 200 * common::KB, 5);
     let text_thread = {
         let a = a.clone();
-        std::thread::spawn(move || a.send_text("sent from a plain thread").unwrap())
+        std::thread::spawn(move || {
+            a.send_text("sent from a plain thread", ferrybeam_core::SendTo::All)
+                .unwrap()
+        })
     };
-    text_thread.join().unwrap();
-    let ids = a.block_on(a.send_files(vec![src.clone()])).unwrap();
+    let text_id = text_thread.join().unwrap();
+    let ids = a
+        .block_on(a.send_files(vec![src.clone()], ferrybeam_core::SendTo::All))
+        .unwrap();
     wait_for("text and file on beta", || {
         common::texts(&b) == vec!["sent from a plain thread"]
             && b.item(ids[0]).ok().flatten().is_some_and(|i| {
@@ -78,6 +83,9 @@ fn shared_instance_is_idempotent_and_usable_without_a_runtime() {
             })
     });
     assert!(a.block_on(a.wait_synced(Duration::from_secs(30))));
+    let mut mine = ids.clone();
+    mine.push(text_id);
+    assert!(a.block_on(a.wait_delivered(mine, Duration::from_secs(30))));
     let circle = a.circle().unwrap();
     assert_eq!(circle.members.len(), 2);
     assert_eq!(circle.members[1].state, ConnState::Direct);

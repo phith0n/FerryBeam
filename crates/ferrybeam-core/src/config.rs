@@ -184,6 +184,12 @@ pub struct Tuning {
     /// being handed over while their entry is not written yet). Default:
     /// 1 hour.
     pub orphan_grace: Duration,
+    /// A message that could not be handed to a recipient for this long
+    /// (still `waiting`: never reached it directly, never went into its
+    /// mailbox) is given up (`expired`). Also how long a file this device
+    /// sent is protected from the cleanup rules while a recipient may still
+    /// fetch it. Default: 30 days.
+    pub delivery_ttl: Duration,
 }
 
 impl Default for Tuning {
@@ -215,6 +221,7 @@ impl Default for Tuning {
             storage_warn_used: 5 * 1024 * 1024 * 1024,
             storage_warn_free_percent: 10,
             orphan_grace: Duration::from_secs(3600),
+            delivery_ttl: Duration::from_secs(30 * 24 * 3600),
         }
     }
 }

@@ -1,8 +1,12 @@
-//! Unit tests of the operation log: hash chains, merging, membership.
+//! Unit tests of the ledger (membership log): hash chains, merging,
+//! membership.
 //!
 //! The membership rules themselves are tested in `membership.rs`; here the
 //! same situations are played through real signed operations and the
-//! database, including the attacks found in review.
+//! database, including the attacks found in review. The ledger holds no
+//! content any more: where a test needs an ordinary entry in a log it
+//! writes a `DeviceInfo` operation (a "note", see `Dev::note`). Messages
+//! are tested in `store_msgs_tests.rs`.
 
 use super::*;
 
@@ -24,12 +28,43 @@ fn now() -> u64 {
     hlc::wall_ms()
 }
 
+/// An ordinary ledger entry: device information carrying `s` as the name.
+fn note_body(s: &str) -> OpBody {
+    OpBody::DeviceInfo {
+        name: s.into(),
+        platform: Platform::Cli,
+        relay_url: None,
+    }
+}
+
+/// An operation of `sk` at `seq` after `prev` whose payload is `size`
+/// bytes larger than an empty one (an unknown field: a body of a newer
+/// version), to fill the waiting area.
+fn big_op(sk: &SecretKey, seq: u64, prev: Tag, size: usize) -> Op {
+    use prost::Message;
+    let mut payload = proto::OpPayload {
+        author: sk.public().as_bytes().to_vec(),
+        seq,
+        timestamp: hlc::compose(1, 0),
+        prev: prev.to_vec(),
+        learned: Vec::new(),
+        body: None,
+    }
+    .encode_to_vec();
+    // Field 99, length delimited.
+    prost::encoding::encode_key(99, prost::encoding::WireType::LengthDelimited, &mut payload);
+    prost::encoding::encode_varint(size as u64, &mut payload);
+    payload.resize(payload.len() + size, b'x');
+    let mut input = crate::op::OP_DOMAIN.to_vec();
+    input.extend_from_slice(&payload);
+    let signature = sk.sign(&input).to_bytes().to_vec();
+    Op::verify(&proto::SignedOp { payload, signature }).unwrap()
+}
+
 impl Dev {
-    fn text(&self, s: &str) -> Op {
-        self.store
-            .append_local(&self.sk, OpBody::Text { text: s.into() }, None)
-            .unwrap()
-            .0
+    /// Appends an ordinary entry to this device's log.
+    fn note(&self, s: &str) -> Op {
+        self.store.append_local(&self.sk, note_body(s)).unwrap().0
     }
 
     fn add(&self, other: &Dev) -> Op {
@@ -87,17 +122,26 @@ impl Dev {
         self.groups(&tail);
     }
 
-    fn texts(&self) -> Vec<String> {
-        self.store
-            .timeline(None, 500)
-            .unwrap()
-            .into_iter()
-            .rev()
-            .filter_map(|i| match i.content {
-                ItemContent::Text { text } => Some(text),
-                _ => None,
+    /// The notes on the logs this device holds (committed operations
+    /// only), in timestamp order.
+    fn notes(&self) -> Vec<String> {
+        let conn = self.store.lock().unwrap();
+        let mut stmt = conn
+            .prepare("SELECT payload, sig FROM ops ORDER BY ts, author, seq")
+            .unwrap();
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?))
             })
-            .collect()
+            .unwrap();
+        rows.filter_map(|row| {
+            let (payload, sig) = row.unwrap();
+            match Op::from_stored(payload, sig).unwrap().body {
+                OpBody::DeviceInfo { name, .. } => Some(name),
+                _ => None,
+            }
+        })
+        .collect()
     }
 
     fn active(&self) -> BTreeSet<DeviceId> {
@@ -267,7 +311,7 @@ fn first_start_creates_a_solo_circle() {
 #[test]
 fn local_operations_form_a_hash_chain() {
     let a = dev("a");
-    let ops: Vec<Op> = (0..20).map(|i| a.text(&format!("m{i}"))).collect();
+    let ops: Vec<Op> = (0..20).map(|i| a.note(&format!("m{i}"))).collect();
     assert_eq!(ops[0].seq, 1);
     assert_eq!(ops[0].prev, ZERO);
     for pair in ops.windows(2) {
@@ -288,26 +332,15 @@ fn merge_is_independent_of_order_and_duplicates() {
     sync(&a, &b);
     c.join(&b);
     for i in 0..5 {
-        a.text(&format!("a{i}"));
-        b.text(&format!("b{i}"));
-        c.text(&format!("c{i}"));
+        a.note(&format!("a{i}"));
+        b.note(&format!("b{i}"));
+        c.note(&format!("c{i}"));
     }
-    let doomed = b.text("to be deleted");
     sync_all(&[&a, &b, &c]);
-    a.store
-        .append_local(
-            &a.sk,
-            OpBody::Delete {
-                target: doomed.id(),
-            },
-            None,
-        )
-        .unwrap();
-    sync_all(&[&a, &b, &c]);
-    let expected_texts = a.texts();
+    let expected_texts = a.notes();
     assert_eq!(expected_texts.len(), 15);
-    assert_eq!(b.texts(), expected_texts);
-    assert_eq!(c.texts(), expected_texts);
+    assert_eq!(b.notes(), expected_texts);
+    assert_eq!(c.notes(), expected_texts);
     assert_eq!(a.active(), BTreeSet::from([a.id, b.id, c.id]));
     assert_eq!(
         a.store.version_vector().unwrap(),
@@ -342,7 +375,7 @@ fn merge_is_independent_of_order_and_duplicates() {
             d.ingest(std::slice::from_ref(op));
         }
         d.ingest(&a.all_ops());
-        assert_eq!(d.texts(), expected_texts, "{label}: timeline differs");
+        assert_eq!(d.notes(), expected_texts, "{label}: logs differ");
         let mut members = d.active();
         for f in &fresh {
             members.remove(f);
@@ -364,14 +397,17 @@ fn duplicates_change_nothing() {
     let b = dev("b");
     b.join(&a);
     sync(&a, &b);
-    let op = a.text("once");
+    let op = a.note("once");
     let first = b.ingest(std::slice::from_ref(&op));
-    assert_eq!(first.new_items, vec![op.id()]);
+    assert_eq!(
+        first.applied.iter().map(Op::id).collect::<Vec<_>>(),
+        vec![op.id()]
+    );
     let count = b.store.op_count().unwrap();
     let second = b.ingest(&[op.clone(), op.clone()]);
     assert!(second.is_noop());
     assert_eq!(b.store.op_count().unwrap(), count);
-    assert_eq!(b.texts(), vec!["once"]);
+    assert_eq!(b.notes(), vec!["once"]);
 }
 
 #[test]
@@ -381,21 +417,21 @@ fn an_operation_waits_until_it_links_to_the_log() {
     b.join(&a);
     sync(&a, &b);
     let base = a.store.max_seq(&a.id).unwrap();
-    let o1 = a.text("one");
-    let o2 = a.text("two");
-    let o3 = a.text("three");
+    let o1 = a.note("one");
+    let o2 = a.note("two");
+    let o3 = a.note("three");
     // The newest arrives first (say, through the mailbox): it cannot be
     // verified against the log yet, so it has no effect.
     let out = b.ingest(std::slice::from_ref(&o3));
     assert!(out.is_noop());
-    assert!(b.texts().is_empty());
+    assert!(b.notes().is_empty());
     assert_eq!(b.store.version_vector().unwrap()[&a.id], base);
     b.ingest(std::slice::from_ref(&o2));
-    assert!(b.texts().is_empty());
+    assert!(b.notes().is_empty());
     // The missing link arrives: all three are applied, in order.
     let out = b.ingest(std::slice::from_ref(&o1));
     assert_eq!(out.applied.len(), 3);
-    assert_eq!(b.texts(), vec!["one", "two", "three"]);
+    assert_eq!(b.notes(), vec!["one", "two", "three"]);
     assert_eq!(b.store.version_vector().unwrap()[&a.id], o3.seq);
 }
 
@@ -407,68 +443,32 @@ fn operations_that_do_not_link_are_never_applied() {
     sync(&a, &b);
     let (seq, tip) = b.tip(&a.id);
     // Right position, wrong predecessor.
-    let unlinked = a.forge(seq + 1, [9; 32], OpBody::Text { text: "x".into() });
+    let unlinked = a.forge(seq + 1, [9; 32], note_body("x"));
     assert!(b.ingest(std::slice::from_ref(&unlinked)).is_noop());
     // The real next operation is not blocked by it.
-    let real = a.text("real");
+    let real = a.note("real");
     assert_eq!(real.prev, tip);
     assert_eq!(b.ingest(std::slice::from_ref(&real)).applied.len(), 1);
     // A second, different operation for a position already held changes
     // nothing either.
-    let rival = a.forge(
-        seq + 1,
-        tip,
-        OpBody::Text {
-            text: "rival".into(),
-        },
-    );
+    let rival = a.forge(seq + 1, tip, note_body("rival"));
     assert!(b.ingest(std::slice::from_ref(&rival)).is_noop());
-    assert_eq!(b.texts(), vec!["real"]);
-}
-
-#[test]
-fn delete_works_before_and_after_its_target() {
-    let a = dev("a");
-    let b = dev("b");
-    let c = dev("c");
-    b.join(&a);
-    sync(&a, &b);
-    c.join(&a);
-    sync_all(&[&a, &b, &c]);
-    let target = b.text("secret");
-    a.ingest(std::slice::from_ref(&target));
-    let (delete, out) = a
-        .store
-        .append_local(
-            &a.sk,
-            OpBody::Delete {
-                target: target.id(),
-            },
-            None,
-        )
-        .unwrap();
-    assert_eq!(out.deleted, vec![target.id()]);
-    assert!(a.texts().is_empty());
-    // On c the tombstone (a's log) arrives before the target (b's log).
-    c.ingest(std::slice::from_ref(&delete));
-    c.ingest(std::slice::from_ref(&target));
-    assert!(c.texts().is_empty());
-    assert!(c.store.item(&target.id()).unwrap().is_none());
+    assert_eq!(b.notes(), vec!["real"]);
 }
 
 #[test]
 fn operations_of_unknown_devices_wait_and_are_not_applied() {
     let a = dev("a");
     let stranger = dev("stranger");
-    let op = stranger.text("hello from outside");
+    let op = stranger.note("hello from outside");
     let out = a.ingest(std::slice::from_ref(&op));
     assert!(out.is_noop());
     assert_eq!(out.deferred.len(), 1);
-    assert!(a.texts().is_empty());
+    assert!(a.notes().is_empty());
     assert!(!a.store.version_vector().unwrap().contains_key(&stranger.id));
     // Once the device is admitted, what it wrote before flows in.
     stranger.join(&a);
-    assert_eq!(a.texts(), vec!["hello from outside"]);
+    assert_eq!(a.notes(), vec!["hello from outside"]);
 }
 
 #[test]
@@ -486,7 +486,6 @@ fn device_info_follows_the_authors_own_log_order() {
                     platform: Platform::Windows,
                     relay_url: relay.map(str::to_owned),
                 },
-                None,
             )
             .unwrap()
             .0
@@ -564,9 +563,9 @@ fn removal_cuts_at_the_verified_log_and_deletes_nothing() {
     b.join(&a);
     c.join(&a);
     sync_all(&[&a, &b, &c]);
-    let c1 = c.text("c1");
-    let c2 = c.text("c2");
-    let c3 = c.text("c3");
+    let c1 = c.note("c1");
+    let c2 = c.note("c2");
+    let c3 = c.note("c3");
     // a saw c1 only; b saw all three.
     a.ingest(std::slice::from_ref(&c1));
     b.ingest(&[c1.clone(), c2.clone(), c3.clone()]);
@@ -581,32 +580,26 @@ fn removal_cuts_at_the_verified_log_and_deletes_nothing() {
     let out = a.ingest(&[c2.clone(), c3.clone()]);
     assert!(out.is_noop());
     assert_eq!(out.refused, 2);
-    assert_eq!(a.texts(), vec!["c1"]);
+    assert_eq!(a.notes(), vec!["c1"]);
 
     // b learns of the removal: nothing it already holds is deleted, but it
     // neither advertises nor forwards the part beyond the cut-off.
     let out = b.ingest(std::slice::from_ref(&removal));
     assert_eq!(out.removed_members, vec![c.id]);
-    assert_eq!(b.texts(), vec!["c1", "c2", "c3"]);
+    assert_eq!(b.notes(), vec!["c1", "c2", "c3"]);
     assert_eq!(b.active(), a.active());
     assert_eq!(b.store.version_vector().unwrap()[&c.id], c1.seq);
     assert!(!b.all_ops().iter().any(|op| op.id() == c2.id()));
-    let c4 = c.text("c4");
+    let c4 = c.note("c4");
     assert_eq!(b.ingest(std::slice::from_ref(&c4)).refused, 1);
     // A device that joins later gets c's log up to the cut-off, verified
     // backwards from the cut-off hash; a forged operation below it never
     // enters.
     let late = dev("late");
-    let fake = c.forge(
-        c1.seq,
-        c1.prev,
-        OpBody::Text {
-            text: "fake".into(),
-        },
-    );
+    let fake = c.forge(c1.seq, c1.prev, note_body("fake"));
     late.join(&a);
     late.ingest(std::slice::from_ref(&fake));
-    assert_eq!(late.texts(), vec!["c1"]);
+    assert_eq!(late.notes(), vec!["c1"]);
 }
 
 /// Review 3, item 1: an admission that is not on its signer's log makes
@@ -705,7 +698,7 @@ fn n1b_an_old_removal_is_not_undone() {
     sync_all(&[&a, &b, &m, &x]);
     a.remove(&m.id);
     for i in 0..5 {
-        a.text(&format!("note {i}"));
+        a.note(&format!("note {i}"));
     }
     sync(&a, &b);
     a.remove(&x.id);
@@ -719,7 +712,7 @@ fn n1b_an_old_removal_is_not_undone() {
     for d in [&a, &b] {
         assert_eq!(d.view().members(), BTreeSet::from([b.id]));
     }
-    assert_eq!(b.texts().len(), 5, "nothing is erased");
+    assert_eq!(b.notes().len(), 5, "nothing is erased");
 }
 
 /// First review, finding 3: the removed device removes its remover, cut
@@ -733,7 +726,7 @@ fn a_counter_removal_takes_the_remover_out_and_brings_nobody_back() {
     sync(&a, &b);
     m.join(&b);
     sync_all(&[&a, &b, &m]);
-    a.text("a's history");
+    a.note("a's history");
     sync_all(&[&a, &b, &m]);
     let rm_m = a.remove(&m.id).remove(0);
     let (ms, mh) = m.tip(&m.id);
@@ -753,7 +746,7 @@ fn a_counter_removal_takes_the_remover_out_and_brings_nobody_back() {
     b.groups(&[vec![rm_m]]);
     assert_eq!(b.active(), BTreeSet::from([b.id]));
     assert!(a.groups(&[vec![rm_a]]).removed_self);
-    assert_eq!(b.texts(), vec!["a's history"]);
+    assert_eq!(b.notes(), vec!["a's history"]);
     // m signs on: it admits nobody, and its own log is closed.
     let x = dev("x");
     let add_x = m.forge_add(ms + 2, mh, m.tags(&m.id)[0], &x.id);
@@ -853,22 +846,22 @@ fn content_does_not_travel_past_what_its_author_knew() {
     sync_all(&[&a, &c, &d, &m]);
     a.remove(&m.id);
     sync(&a, &c);
-    let secret = c.text("not for m");
+    let secret = c.note("not for m");
     assert_eq!(secret.learned, a.tags(&m.id));
     // d gets c's text alone (as from the mailbox); it still takes m for a
     // member.
     let out = d.ingest(std::slice::from_ref(&secret));
     assert!(out.is_noop() && out.gated);
     assert!(d.active().contains(&m.id));
-    assert!(d.texts().is_empty());
+    assert!(d.notes().is_empty());
     m.pull(&d);
-    assert!(m.texts().is_empty(), "nothing to pass on");
+    assert!(m.notes().is_empty(), "nothing to pass on");
     // With the certificate (from anybody) the text is applied.
     let out = d.groups(&c.tail());
     assert_eq!(out.removed_members, vec![m.id]);
-    assert_eq!(d.texts(), vec!["not for m"]);
+    assert_eq!(d.notes(), vec!["not for m"]);
     // The next operation of c announces nothing again.
-    assert!(c.text("more").learned.is_empty());
+    assert!(c.note("more").learned.is_empty());
 }
 
 /// Review 3, item 9: a tag that is void takes no further cut-offs; nothing
@@ -980,10 +973,10 @@ fn a_cut_off_that_cannot_be_right_is_dead_not_pending() {
     m.join(&a);
     d.join(&a);
     sync_all(&[&a, &m, &d]);
-    let m1 = m.text("m1");
+    let m1 = m.note("m1");
     let z = dev("z");
     let add_z = z.join(&m);
-    let m2 = m.text("m2");
+    let m2 = m.note("m2");
     a.pull(&m);
     assert!(a.active().contains(&z.id));
     // a (by hand): "m's log counts up to m2's position", with the hash of
@@ -1033,7 +1026,7 @@ fn a_cut_log_arriving_out_of_order_costs_little() {
     d.join(&a);
     sync_all(&[&a, &m, &d]);
     const N: usize = 1500;
-    let texts: Vec<Op> = (0..N).map(|i| m.text(&format!("t{i}"))).collect();
+    let texts: Vec<Op> = (0..N).map(|i| m.note(&format!("t{i}"))).collect();
     a.ingest(&texts);
     let removal = a.remove(&m.id).remove(0);
     d.ingest(std::slice::from_ref(&removal));
@@ -1043,7 +1036,7 @@ fn a_cut_log_arriving_out_of_order_costs_little() {
         for op in texts[1..].iter().rev() {
             d.ingest(std::slice::from_ref(op));
         }
-        assert!(d.texts().is_empty(), "round {round}");
+        assert!(d.notes().is_empty(), "round {round}");
     }
     let elapsed = started.elapsed();
     eprintln!(
@@ -1060,16 +1053,7 @@ fn waiting_area_statistics_rows_do_not_pile_up() {
     let a = dev("a");
     for i in 0..300u32 {
         let sk = SecretKey::generate();
-        let op = Op::create(
-            &sk,
-            5,
-            1,
-            [7; 32],
-            OpBody::Text {
-                text: format!("{i}"),
-            },
-        )
-        .unwrap();
+        let op = Op::create(&sk, 5, 1, [7; 32], note_body(&format!("{i}"))).unwrap();
         assert_eq!(a.ingest(std::slice::from_ref(&op)).deferred.len(), 1);
     }
     let rows = |d: &Dev| -> i64 {
@@ -1106,13 +1090,7 @@ fn a_member_showing_different_logs_is_found_out() {
     let z = dev("z");
     let (ms, mh) = a.tip(&m.id);
     let to_a = m.forge_add(ms + 1, mh, m.tags(&m.id)[0], &z.id);
-    let to_b = m.forge(
-        ms + 1,
-        mh,
-        OpBody::Text {
-            text: "for b".into(),
-        },
-    );
+    let to_b = m.forge(ms + 1, mh, note_body("for b"));
     a.ingest(std::slice::from_ref(&to_a));
     b.ingest(std::slice::from_ref(&to_b));
     assert!(a.active().contains(&z.id) && !b.active().contains(&z.id));
@@ -1132,7 +1110,7 @@ fn a_member_showing_different_logs_is_found_out() {
     sync(&a, &b);
     assert_eq!(a.view().members(), BTreeSet::from([a.id, b.id]));
     assert_eq!(b.view().members(), a.view().members());
-    assert_eq!(b.texts(), vec!["for b"], "nothing is replaced");
+    assert_eq!(b.notes(), vec!["for b"], "nothing is replaced");
 }
 
 /// A cut-off that does not fit the log of the device it cuts (beyond its
@@ -1185,7 +1163,7 @@ fn leaving_lasts_until_a_member_knows() {
     let b = dev("b");
     b.join(&a);
     sync(&a, &b);
-    b.text("b's own");
+    b.note("b's own");
     let (ops, _) = b.store.begin_leave(&b.sk).unwrap();
     assert_eq!(ops.len(), 1);
     assert!(b.store.leaving().unwrap());
@@ -1200,7 +1178,7 @@ fn leaving_lasts_until_a_member_knows() {
     assert!(a.refuses(&b).is_some());
     b.store.reset_to_solo().unwrap();
     assert!(!b.store.leaving().unwrap());
-    assert_eq!(b.texts(), vec!["b's own"]);
+    assert_eq!(b.notes(), vec!["b's own"]);
 }
 
 /// Fourth review, item 1 (s1 / t7): a certificate is verified with the
@@ -1253,11 +1231,11 @@ fn a_certificate_is_passed_on_whole() {
     assert!(fresh.groups(std::slice::from_ref(&kept)).members_changed);
     // Everybody else can verify it too, and h's later operations (which
     // say that b's tag is removed) are applied everywhere.
-    h.text("after");
+    h.note("after");
     a.pull(&h);
     b.pull(&h);
     assert_eq!(a.view().members(), h.view().members());
-    assert!(a.texts().contains(&"after".to_string()));
+    assert!(a.notes().contains(&"after".to_string()));
     // The same aimed at h itself (s2): h shows the others why it is out,
     // and recognizes its removal in a refusal.
     let (ks, kh) = k.tip(&k.id);
@@ -1291,13 +1269,7 @@ fn a_refusal_carries_the_fork_and_the_certificates() {
     // m admits n at a position where it shows a something else.
     let n = dev("n");
     n.join(&m);
-    a.ingest(&[m.forge(
-        ms + 1,
-        mh,
-        OpBody::Text {
-            text: "to a".into(),
-        },
-    )]);
+    a.ingest(&[m.forge(ms + 1, mh, note_body("to a"))]);
     a.remove(&m.id);
     assert!(n.is_in());
     let proof = Op::verify(&n.store.membership_proof().unwrap().unwrap()).unwrap();
@@ -1344,9 +1316,7 @@ fn announced_tags_that_do_not_exist_are_bounded_and_not_echoed() {
             hlc::compose(1, 0),
             prev,
             learned,
-            Some(OpBody::Text {
-                text: format!("m{i}"),
-            }),
+            Some(note_body(&format!("m{i}"))),
         )
         .unwrap();
         seq += 1;
@@ -1369,7 +1339,7 @@ fn announced_tags_that_do_not_exist_are_bounded_and_not_echoed() {
     assert_eq!(rows("noted"), MAX_NOTED_PER_AUTHOR);
     assert_eq!(rows("cuts"), 0);
     assert_eq!(a.store.stalled_author().unwrap(), Some(m.id));
-    assert!(a.text("a goes on").learned.is_empty(), "nothing to pass on");
+    assert!(a.note("a goes on").learned.is_empty(), "nothing to pass on");
     assert!(a.is_in());
 }
 
@@ -1395,9 +1365,7 @@ fn an_announced_tag_does_not_count_before_its_removal_is_known() {
         hlc::compose(1, 0),
         ch,
         vec![add_z.hash],
-        Some(OpBody::Text {
-            text: "after z was removed".into(),
-        }),
+        Some(note_body("after z was removed")),
     )
     .unwrap();
     assert!(!a.ingest(std::slice::from_ref(&said)).is_noop());
@@ -1411,16 +1379,17 @@ fn an_announced_tag_does_not_count_before_its_removal_is_known() {
 }
 
 /// A join that does not complete leaves nothing behind of what it brought
-/// in, except what was already downloaded.
+/// in. (The exception for authors of files downloaded meanwhile is gone:
+/// the ledger holds no files, and nothing can be received while joining.)
 #[test]
 fn a_failed_join_is_undone() {
     let a = dev("a");
     let b = dev("b");
     b.join(&a);
-    b.text("b's text");
+    b.note("b's text");
     sync(&a, &b);
     let j = dev("j");
-    j.text("j's own");
+    j.note("j's own");
     let add = b.add(&j);
     j.store
         .begin_join(&b.store.snapshot().unwrap(), &add, b.id, now())
@@ -1437,30 +1406,8 @@ fn a_failed_join_is_undone() {
     j.store.rollback_join().unwrap();
     j.store.reset_to_solo().unwrap();
     assert_eq!(j.store.max_seq(&a.id).unwrap(), 0);
-    assert_eq!(j.texts(), vec!["j's own"]);
+    assert_eq!(j.notes(), vec!["j's own"]);
     assert_eq!(j.active(), BTreeSet::from([j.id]));
-
-    // The same, but a file of a's was downloaded meanwhile (it is in
-    // `files/`): a's log stays, so the file keeps its entry.
-    let k = dev("k");
-    let add = b.add(&k);
-    k.store
-        .begin_join(&b.store.snapshot().unwrap(), &add, b.id, now())
-        .unwrap();
-    k.ingest(&a_log);
-    let seq = k.store.max_seq(&a.id).unwrap();
-    k.store
-        .lock()
-        .unwrap()
-        .execute(
-            "INSERT INTO files (author, seq, state, local_path, src_size) VALUES (?1, ?2, 'done', 'files/x.bin', 4)",
-            params![blob(&a.id), to_i64(seq).unwrap()],
-        )
-        .unwrap();
-    k.store.rollback_join().unwrap();
-    k.store.reset_to_solo().unwrap();
-    assert_eq!(k.store.max_seq(&a.id).unwrap(), seq, "kept");
-    assert!(k.store.file(&ItemId::new(a.id, seq)).unwrap().is_some());
 }
 
 // ---------------------------------------------------------------- schedules
@@ -1504,20 +1451,8 @@ fn run_schedule(rng: &mut Rng) -> std::result::Result<(), String> {
     // -- from here on m does as it likes --
     let tm = m.tags(&m.id)[0];
     let (ms, mh) = m.tip(&m.id);
-    let fork_a = m.forge(
-        ms + 1,
-        mh,
-        OpBody::Text {
-            text: "fork a".into(),
-        },
-    );
-    let fork_b = m.forge(
-        ms + 1,
-        mh,
-        OpBody::Text {
-            text: "fork b".into(),
-        },
-    );
+    let fork_a = m.forge(ms + 1, mh, note_body("fork a"));
+    let fork_b = m.forge(ms + 1, mh, note_body("fork b"));
     let honest: Vec<&Dev> = vec![&a, &b, &c, &d, &x];
     x.join(&a);
     if rng.chance(70) {
@@ -1531,8 +1466,8 @@ fn run_schedule(rng: &mut Rng) -> std::result::Result<(), String> {
         a.ingest(std::slice::from_ref(&fork_a));
         let _ = a.store.append_member_remove(&a.sk, m.id);
     }
-    b.text("b writes");
-    c.text("c writes");
+    b.note("b writes");
+    c.note("c writes");
     if rng.chance(30) {
         let _ = c.store.append_member_remove(&c.sk, d.id);
     }
@@ -1746,84 +1681,6 @@ fn random_schedules_converge() {
 }
 
 #[test]
-fn timeline_is_paged_newest_first() {
-    let a = dev("a");
-    let ids: Vec<ItemId> = (0..25).map(|i| a.text(&format!("m{i:02}")).id()).collect();
-    let page1 = a.store.timeline(None, 10).unwrap();
-    assert_eq!(page1.len(), 10);
-    assert_eq!(page1[0].id, ids[24]);
-    let page2 = a.store.timeline(Some(&page1[9].id), 10).unwrap();
-    assert_eq!(page2[0].id, ids[14]);
-    let page3 = a.store.timeline(Some(&page2[9].id), 10).unwrap();
-    assert_eq!(page3.len(), 5);
-    assert!(a.store.timeline(Some(&page3[4].id), 10).unwrap().is_empty());
-    assert!(page1.iter().all(|i| i.is_mine && i.author_name == "a"));
-    let unknown = ItemId::new(a.id, 9999);
-    assert!(matches!(
-        a.store.timeline(Some(&unknown), 10),
-        Err(Error::NotFound(_))
-    ));
-}
-
-#[test]
-fn file_items_track_local_state_and_carry_the_content_hash() {
-    let a = dev("a");
-    let b = dev("b");
-    b.join(&a);
-    sync(&a, &b);
-    let source = LocalSource {
-        path: PathBuf::from(if cfg!(windows) {
-            "C:\\data\\a.bin"
-        } else {
-            "/data/a.bin"
-        }),
-        size: 1234,
-        mtime_ns: 99,
-    };
-    let (op, _) = a
-        .store
-        .append_local(
-            &a.sk,
-            OpBody::File {
-                name: "a.bin".into(),
-                size: 1234,
-                mime: "application/octet-stream".into(),
-                batch_id: None,
-                rel_path: None,
-                blake3: [3; 32],
-                recipients: vec![],
-            },
-            Some(&source),
-        )
-        .unwrap();
-    let row = a.store.file(&op.id()).unwrap().unwrap();
-    assert_eq!(row.state, FileState::Local);
-    assert_eq!(row.hash, Some([3; 32]));
-
-    let out = b.ingest(std::slice::from_ref(&op));
-    assert_eq!(out.new_files, vec![op.id()]);
-    assert_eq!(
-        b.store.file(&op.id()).unwrap().unwrap().state,
-        FileState::Remote
-    );
-    assert_eq!(
-        b.store.file_meta(&op.id()).unwrap().unwrap().blake3,
-        Some([3; 32])
-    );
-    b.store
-        .set_file_state(&op.id(), FileState::Downloading, None, None)
-        .unwrap();
-    assert_eq!(b.store.active_files().unwrap(), vec![op.id()]);
-    b.store
-        .set_relay_choice(&op.id(), RelayChoice::Wait)
-        .unwrap();
-    assert_eq!(
-        b.store.file(&op.id()).unwrap().unwrap().relay_choice,
-        RelayChoice::Wait
-    );
-}
-
-#[test]
 fn settings_and_peer_addresses_roundtrip() {
     let a = dev("a");
     a.store.set_setting("k", Some("v1")).unwrap();
@@ -1851,16 +1708,7 @@ fn database_survives_reopen_and_closes_cleanly() {
         let store = Store::open(&path, id).unwrap();
         store.ensure_circle("a", Platform::Cli).unwrap();
         circle = store.circle_id().unwrap();
-        first = store
-            .append_local(
-                &sk,
-                OpBody::Text {
-                    text: "persisted".into(),
-                },
-                None,
-            )
-            .unwrap()
-            .0;
+        first = store.append_local(&sk, note_body("persisted")).unwrap().0;
         store.close();
         assert!(matches!(store.circle_id(), Err(Error::Shutdown)));
         store.close(); // closing twice is fine
@@ -1869,15 +1717,7 @@ fn database_survives_reopen_and_closes_cleanly() {
     assert_eq!(store.circle_id().unwrap(), circle);
     assert_eq!(store.active_members().unwrap().len(), 1);
     // The log continues where it stopped.
-    let (op, _) = store
-        .append_local(
-            &sk,
-            OpBody::Text {
-                text: "next".into(),
-            },
-            None,
-        )
-        .unwrap();
+    let (op, _) = store.append_local(&sk, note_body("next")).unwrap();
     assert_eq!((op.seq, op.prev), (2, first.hash));
     assert!(op.ts > first.ts);
     store.close();
@@ -1926,11 +1766,11 @@ fn pending_of(d: &Dev, author: &DeviceId) -> i64 {
 #[test]
 fn waiting_area_is_bounded_in_bytes_and_drops_the_oldest_first() {
     let a = dev("a");
-    let big = "x".repeat(crate::op::MAX_TEXT_BYTES);
     let strangers: Vec<Dev> = (0..40).map(|i| dev(&format!("s{i}"))).collect();
     let mut stashed = 0u64;
     for (i, s) in strangers.iter().enumerate() {
-        let op = s.text(&big);
+        // About 1 MiB each (the most an operation may hold).
+        let op = big_op(&s.sk, 1, ZERO, 1024 * 1024);
         let out = a.store.ingest(&[op], 1_000 + i as u64).unwrap();
         assert!(out.is_noop());
         stashed += out.stashed_bytes;
@@ -1946,14 +1786,7 @@ fn waiting_area_is_bounded_in_bytes_and_drops_the_oldest_first() {
     assert_eq!(pending_of(&a, &strangers[0].id), 0);
     assert_eq!(pending_of(&a, &strangers[39].id), 1);
     // The same operation again is not counted twice.
-    let again = strangers[39]
-        .store
-        .op_at(
-            &strangers[39].id,
-            strangers[39].store.max_seq(&strangers[39].id).unwrap(),
-        )
-        .unwrap()
-        .unwrap();
+    let again = big_op(&strangers[39].sk, 1, ZERO, 1024 * 1024);
     let out = a.store.ingest(&[again], 2_000).unwrap();
     assert_eq!(out.stashed_bytes, 0);
 }
@@ -1973,7 +1806,7 @@ fn waiting_area_statistics_follow_commits_and_reopen() {
     };
     a.store.ensure_circle("a", Platform::Cli).unwrap();
     let stranger = dev("stranger");
-    let ops: Vec<Op> = (0..5).map(|i| stranger.text(&format!("t{i}"))).collect();
+    let ops: Vec<Op> = (0..5).map(|i| stranger.note(&format!("t{i}"))).collect();
     let out = a.ingest(&ops);
     assert!(out.stashed_bytes > 0);
     let (stats, real) = pending_totals(&a);
@@ -1990,7 +1823,7 @@ fn waiting_area_statistics_follow_commits_and_reopen() {
     assert_eq!(real.0, 5);
     // Admitted: the waiting operations are committed and leave the area.
     stranger.join(&a);
-    assert_eq!(a.texts().len(), 5);
+    assert_eq!(a.notes().len(), 5);
     let (stats, real) = pending_totals(&a);
     assert_eq!(stats, (0, 0));
     assert_eq!(real, (0, 0));
@@ -2061,7 +1894,7 @@ fn other_layouts_are_refused() {
         store.close();
     }
     assert!(Store::open(&path, id).is_ok());
-    for other in [2, 99] {
+    for other in [1, 99] {
         {
             let conn = Connection::open(&path).unwrap();
             conn.pragma_update(None, "user_version", other).unwrap();
@@ -2071,4 +1904,758 @@ fn other_layouts_are_refused() {
             result => panic!("layout {other}: {result:?}"),
         }
     }
+}
+
+// ---------------------------------------------------------------- messages
+//
+// `docs/p2p-design.md` 14.1 lists eight properties; the tests below that
+// cover one say so in their name (`p1_` ... `p8_`). The end-to-end tests in
+// `tests/messages.rs` cover them again over real connections.
+
+use super::msgs::{MAX_RETRACTS_PER_SENDER, RETRACT_TTL_MS};
+use crate::msg::{Msg, MsgBody};
+use crate::types::{DeliveryState, Scope, SendTo};
+
+impl Dev {
+    /// Sends a text (through the store, as `Node::send_text` does).
+    fn say(&self, to: SendTo, text: &str) -> Msg {
+        self.store
+            .send_msgs(
+                &self.sk,
+                &to,
+                vec![(MsgBody::Text { text: text.into() }, None)],
+            )
+            .unwrap()
+            .remove(0)
+    }
+
+    /// Takes in messages that came on a direct connection with `via`
+    /// (`None`: from the mailbox) and returns the answers.
+    fn hear(&self, msgs: &[Msg], via: Option<DeviceId>) -> Vec<Verdict> {
+        self.store
+            .receive_msgs(msgs, via, now())
+            .unwrap()
+            .verdicts
+            .into_iter()
+            .map(|(_, v)| v)
+            .collect()
+    }
+
+    fn says(&self, scope: Scope) -> Vec<String> {
+        self.store
+            .timeline(&scope, None, 500)
+            .unwrap()
+            .into_iter()
+            .rev()
+            .filter_map(|i| match i.content {
+                ItemContent::Text { text } => Some(text),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn holds(&self, id: &ItemId) -> bool {
+        self.store.item(id).unwrap().is_some()
+    }
+
+    fn delivery(&self, msg: &Msg, to: &DeviceId) -> DeliveryState {
+        self.store
+            .deliveries(msg.stamp)
+            .unwrap()
+            .into_iter()
+            .find(|d| d.device == *to)
+            .map(|d| d.state)
+            .expect("a delivery")
+    }
+
+    /// Signs a message by hand (what a device that does not follow the
+    /// rules can send).
+    fn forge_msg(&self, circle: CircleId, stamp: u64, to: Vec<DeviceId>, body: MsgBody) -> Msg {
+        let mut to = to;
+        to.sort();
+        Msg::create(&self.sk, circle, stamp, to, false, body).unwrap()
+    }
+}
+
+/// Three devices in one circle, with each other's logs.
+fn trio() -> (Dev, Dev, Dev) {
+    let a = dev("a");
+    let b = dev("b");
+    let c = dev("c");
+    b.join(&a);
+    c.join(&a);
+    // Each tells its name (pairing names it "joiner").
+    for (d, name) in [(&a, "a"), (&b, "b"), (&c, "c")] {
+        d.note(name);
+    }
+    sync_all(&[&a, &b, &c]);
+    (a, b, c)
+}
+
+#[test]
+fn sending_needs_somebody_to_send_to() {
+    let a = dev("a");
+    // Alone: nobody to send to (`docs/p2p-design.md` 15, item 5).
+    assert!(matches!(
+        a.store.send_msgs(
+            &a.sk,
+            &SendTo::All,
+            vec![(MsgBody::Text { text: "x".into() }, None)]
+        ),
+        Err(Error::NoRecipients)
+    ));
+    let b = dev("b");
+    b.join(&a);
+    sync(&a, &b);
+    let text = || vec![(MsgBody::Text { text: "x".into() }, None)];
+    // Only this device named: nobody.
+    assert!(matches!(
+        a.store
+            .send_msgs(&a.sk, &SendTo::Devices(vec![a.id]), text()),
+        Err(Error::NoRecipients)
+    ));
+    // A device that is not a member.
+    assert!(matches!(
+        a.store
+            .send_msgs(&a.sk, &SendTo::Devices(vec![dev("x").id]), text()),
+        Err(Error::NotMember)
+    ));
+    // Duplicates and this device itself are dropped.
+    let msg = a
+        .store
+        .send_msgs(&a.sk, &SendTo::Devices(vec![b.id, a.id, b.id]), text())
+        .unwrap()
+        .remove(0);
+    assert_eq!(msg.recipients, vec![b.id]);
+    assert!(!msg.to_all);
+    // While leaving nothing is sent.
+    a.store.begin_leave(&a.sk).unwrap();
+    assert!(matches!(
+        a.store.send_msgs(&a.sk, &SendTo::All, text()),
+        Err(Error::InvalidState(_))
+    ));
+}
+
+/// "All devices" is the members at the moment of sending; a device that
+/// joins later is not on the list.
+#[test]
+fn to_all_means_the_members_at_that_moment() {
+    let (a, b, c) = trio();
+    let first = a.say(SendTo::All, "before d");
+    let mut expected = vec![b.id, c.id];
+    expected.sort();
+    assert_eq!(first.recipients, expected);
+    assert!(first.to_all);
+    let d = dev("d");
+    d.join(&a);
+    let second = a.say(SendTo::All, "after d");
+    assert!(second.recipients.contains(&d.id));
+    assert!(!first.recipients.contains(&d.id));
+    // Both ends know the message by the same id, and stamps grow.
+    assert_eq!(
+        b.hear(std::slice::from_ref(&first), Some(a.id)),
+        vec![Verdict::Received]
+    );
+    assert_eq!(b.store.item(&first.id()).unwrap().unwrap().id, first.id());
+    assert!(second.stamp > first.stamp);
+}
+
+/// Property 1: only messages with a valid signature, from a member, for
+/// this device, of this circle are kept; on a direct connection the author
+/// has to be the device at the other end.
+#[test]
+fn p1_only_what_is_meant_for_this_device_is_kept() {
+    let (a, b, c) = trio();
+    let circle = a.circle();
+    // For c only: b refuses it.
+    let to_c = a.say(SendTo::Devices(vec![c.id]), "for c");
+    assert_eq!(
+        b.hear(std::slice::from_ref(&to_c), Some(a.id)),
+        vec![Verdict::Refused]
+    );
+    assert_eq!(
+        b.hear(std::slice::from_ref(&to_c), None),
+        vec![Verdict::Refused]
+    );
+    assert!(!b.holds(&to_c.id()));
+    // From a, but brought by c (no device passes on another's messages).
+    let to_b = a.say(SendTo::Devices(vec![b.id]), "for b");
+    assert_eq!(
+        b.hear(std::slice::from_ref(&to_b), Some(c.id)),
+        vec![Verdict::Refused]
+    );
+    assert!(!b.holds(&to_b.id()));
+    // The mailbox has no such check: signature and membership decide.
+    assert_eq!(
+        b.hear(std::slice::from_ref(&to_b), None),
+        vec![Verdict::Received]
+    );
+    assert!(b.holds(&to_b.id()));
+    // From a device that is not a member.
+    let x = dev("x");
+    let stranger = x.forge_msg(circle, 5, vec![b.id], MsgBody::Text { text: "hi".into() });
+    assert_eq!(
+        b.hear(std::slice::from_ref(&stranger), Some(x.id)),
+        vec![Verdict::Refused]
+    );
+    assert_eq!(b.hear(&[stranger], None), vec![Verdict::Refused]);
+    // "From" this device itself.
+    let own = b.forge_msg(circle, 6, vec![a.id], MsgBody::Text { text: "me".into() });
+    assert_eq!(b.hear(&[own], None), vec![Verdict::Refused]);
+    // A tampered signature does not even get this far.
+    let mut bad = a.say(SendTo::Devices(vec![b.id]), "x").to_signed();
+    bad.signature[1] ^= 1;
+    assert!(Msg::verify(&bad).is_err());
+    assert_eq!(b.says(Scope::Everything), vec!["for b"]);
+}
+
+/// Property 8: a message is bound to the circle it was sent in.
+#[test]
+fn p8_a_message_replayed_in_another_circle_does_nothing() {
+    let (a, b, _c) = trio();
+    let old = a.say(SendTo::Devices(vec![b.id]), "old circle");
+    // a and b end up in another circle together.
+    let e = dev("e");
+    b.store.reset_to_solo().unwrap();
+    a.store.reset_to_solo().unwrap();
+    b.join(&e);
+    a.join(&e);
+    sync_all(&[&a, &b, &e]);
+    assert!(b.active().contains(&a.id));
+    // The old message is replayed to b: it belongs to the other circle.
+    assert_eq!(
+        b.hear(std::slice::from_ref(&old), Some(a.id)),
+        vec![Verdict::Refused]
+    );
+    assert_eq!(
+        b.hear(std::slice::from_ref(&old), None),
+        vec![Verdict::Refused]
+    );
+    assert!(!b.holds(&old.id()));
+    // A message of the new circle goes through.
+    let new = a.say(SendTo::Devices(vec![b.id]), "new circle");
+    assert_eq!(new.circle, e.circle());
+    assert_eq!(b.hear(&[new], Some(a.id)), vec![Verdict::Received]);
+}
+
+/// Messages a device held when it changed circles stay; what was not
+/// delivered is cancelled.
+#[test]
+fn changing_circles_keeps_messages_and_cancels_deliveries() {
+    let (a, b, c) = trio();
+    let got = b.say(SendTo::Devices(vec![a.id]), "to a");
+    a.hear(std::slice::from_ref(&got), Some(b.id));
+    let mine = a.say(SendTo::All, "to everybody");
+    a.store
+        .apply_acks(&b.id, &[(mine.id(), proto::MsgAckState::Received)])
+        .unwrap();
+    assert_eq!(a.delivery(&mine, &b.id), DeliveryState::Delivered);
+    assert_eq!(a.delivery(&mine, &c.id), DeliveryState::Waiting);
+    let cancelled = a.store.reset_to_solo().unwrap();
+    assert_eq!(cancelled, vec![mine.id()]);
+    assert_eq!(
+        a.delivery(&mine, &b.id),
+        DeliveryState::Delivered,
+        "delivered stays"
+    );
+    assert_eq!(a.delivery(&mine, &c.id), DeliveryState::Cancelled);
+    assert!(a.store.outgoing_to(&c.id).unwrap().is_empty());
+    assert_eq!(a.says(Scope::Everything), vec!["to a", "to everybody"]);
+    // The names of the old circle are still known.
+    let item = a.store.item(&got.id()).unwrap().unwrap();
+    assert_eq!(item.author_name, "b");
+    assert_eq!(item.recipients[0].name, "a");
+}
+
+/// Properties 2 and 7: once a device knows another was removed, nothing
+/// more goes to it (undelivered messages are cancelled) and nothing it
+/// sends is taken in.
+#[test]
+fn p2_p7_a_removed_device_gets_nothing_and_is_not_heard() {
+    let (a, b, c) = trio();
+    let to_c = a.say(SendTo::All, "before");
+    let early = c.say(SendTo::Devices(vec![a.id]), "c wrote this before");
+    a.remove(&c.id);
+    assert_eq!(a.delivery(&to_c, &c.id), DeliveryState::Cancelled);
+    assert_eq!(a.delivery(&to_c, &b.id), DeliveryState::Waiting);
+    assert!(a.store.outgoing_to(&c.id).unwrap().is_empty());
+    // New messages to all do not name it.
+    assert_eq!(a.say(SendTo::All, "after").recipients, vec![b.id]);
+    assert!(matches!(
+        a.store.send_msgs(
+            &a.sk,
+            &SendTo::Devices(vec![c.id]),
+            vec![(MsgBody::Text { text: "x".into() }, None)]
+        ),
+        Err(Error::NotMember)
+    ));
+    // What c sends (before or after) is not taken in, directly or by mail.
+    let late = c.say(SendTo::Devices(vec![a.id]), "c after");
+    for msg in [early, late] {
+        assert_eq!(
+            a.hear(std::slice::from_ref(&msg), Some(c.id)),
+            vec![Verdict::Refused]
+        );
+        assert_eq!(
+            a.hear(std::slice::from_ref(&msg), None),
+            vec![Verdict::Refused]
+        );
+        assert!(!a.holds(&msg.id()));
+    }
+    // Nor are its retractions or answers.
+    let r = c.forge_msg(
+        a.circle(),
+        u64::MAX >> 2,
+        vec![a.id],
+        MsgBody::Retract { target: to_c.id() },
+    );
+    assert_eq!(a.hear(&[r], None), vec![Verdict::Refused]);
+    assert!(a.holds(&to_c.id()));
+    let changed = a
+        .store
+        .apply_acks(&c.id, &[(to_c.id(), proto::MsgAckState::Received)])
+        .unwrap();
+    assert!(changed.is_empty());
+    assert_eq!(a.delivery(&to_c, &c.id), DeliveryState::Cancelled);
+    // b, who has not learned of the removal yet, still hears c.
+    let to_b = c.say(SendTo::Devices(vec![b.id]), "for b");
+    assert_eq!(b.hear(&[to_b], Some(c.id)), vec![Verdict::Received]);
+}
+
+/// The state of a delivery only moves forward.
+#[test]
+fn deliveries_only_move_forward() {
+    let (a, b, c) = trio();
+    let text = a.say(SendTo::All, "t");
+    let ack =
+        |who: &Dev, msg: &Msg, state| a.store.apply_acks(&who.id, &[(msg.id(), state)]).unwrap();
+    use proto::MsgAckState::*;
+    assert_eq!(a.delivery(&text, &b.id), DeliveryState::Waiting);
+    assert_eq!(
+        a.store.mark_mailed(&b.id, &[text.stamp]).unwrap(),
+        vec![text.id()]
+    );
+    assert_eq!(a.delivery(&text, &b.id), DeliveryState::Mailed);
+    assert_eq!(ack(&b, &text, Received), vec![text.id()]);
+    assert_eq!(a.delivery(&text, &b.id), DeliveryState::Delivered);
+    // Not back to mailed, not on to fetched (it is no file), not refused.
+    assert!(a
+        .store
+        .mark_mailed(&b.id, &[text.stamp])
+        .unwrap()
+        .is_empty());
+    assert!(ack(&b, &text, FileDone).is_empty());
+    assert!(ack(&b, &text, Refused).is_empty());
+    assert_eq!(a.delivery(&text, &b.id), DeliveryState::Delivered);
+    // Only a recipient's own answer counts: b cannot answer for c.
+    assert!(a
+        .store
+        .apply_acks(&b.id, &[(ItemId::new(a.id, text.stamp), Received)])
+        .unwrap()
+        .is_empty());
+    assert_eq!(a.delivery(&text, &c.id), DeliveryState::Waiting);
+    // Answers about messages of others do nothing.
+    let other = b.say(SendTo::Devices(vec![c.id]), "b to c");
+    assert!(a
+        .store
+        .apply_acks(&c.id, &[(other.id(), Received)])
+        .unwrap()
+        .is_empty());
+    // A file goes on to fetched.
+    let source = LocalSource {
+        path: PathBuf::from(if cfg!(windows) {
+            "C:\\data\\f.bin"
+        } else {
+            "/data/f.bin"
+        }),
+        size: 3,
+        mtime_ns: 1,
+    };
+    let file = a
+        .store
+        .send_msgs(
+            &a.sk,
+            &SendTo::Devices(vec![b.id]),
+            vec![(
+                MsgBody::File {
+                    name: "f.bin".into(),
+                    size: 3,
+                    mime: "application/octet-stream".into(),
+                    batch_id: None,
+                    rel_path: None,
+                    blake3: [7; 32],
+                },
+                Some(source),
+            )],
+        )
+        .unwrap()
+        .remove(0);
+    assert_eq!(
+        a.store.file(&file.id()).unwrap().unwrap().state,
+        FileState::Local
+    );
+    assert_eq!(ack(&b, &file, FileDone), vec![file.id()]);
+    assert_eq!(a.delivery(&file, &b.id), DeliveryState::Fetched);
+    assert!(ack(&b, &file, Received).is_empty(), "no step back");
+    // Refused is final; expiring touches only what still waits.
+    let refused = a.say(SendTo::Devices(vec![c.id]), "r");
+    assert_eq!(ack(&c, &refused, Refused), vec![refused.id()]);
+    assert!(ack(&c, &refused, Received).is_empty());
+    let mailed = a.say(SendTo::Devices(vec![c.id]), "m");
+    a.store.mark_mailed(&c.id, &[mailed.stamp]).unwrap();
+    let waiting = a.say(SendTo::Devices(vec![c.id]), "w");
+    let expired = a
+        .store
+        .expire_deliveries(now() + 1000, std::time::Duration::from_millis(1))
+        .unwrap();
+    assert!(expired.contains(&waiting.id()) && expired.contains(&text.id()));
+    assert_eq!(a.delivery(&waiting, &c.id), DeliveryState::Expired);
+    assert_eq!(
+        a.delivery(&mailed, &c.id),
+        DeliveryState::Mailed,
+        "mailed never expires"
+    );
+    assert_eq!(a.delivery(&refused, &c.id), DeliveryState::Refused);
+    // Expired is final too.
+    assert!(ack(&c, &waiting, Received).is_empty());
+    assert!(!a.store.any_waiting(&[waiting.id(), mailed.id()]).unwrap());
+}
+
+/// Property 5: a message deleted here stays deleted, however often (and
+/// by whatever way) it arrives again.
+#[test]
+fn p5_a_deleted_message_does_not_come_back() {
+    let (a, b, _c) = trio();
+    let msg = a.say(SendTo::Devices(vec![b.id]), "once");
+    assert_eq!(
+        b.hear(std::slice::from_ref(&msg), Some(a.id)),
+        vec![Verdict::Received]
+    );
+    b.store.delete_msg(&msg.id()).unwrap();
+    assert!(!b.holds(&msg.id()));
+    assert!(b.store.is_gone(&msg.id()).unwrap());
+    // Again directly, again from the mailbox, twice in one batch: answered
+    // as received (the sender is done) but not stored.
+    assert_eq!(
+        b.hear(std::slice::from_ref(&msg), Some(a.id)),
+        vec![Verdict::Received]
+    );
+    assert_eq!(
+        b.hear(&[msg.clone(), msg.clone()], None),
+        vec![Verdict::Received, Verdict::Received]
+    );
+    assert!(!b.holds(&msg.id()));
+    assert!(b.says(Scope::Everything).is_empty());
+    assert!(matches!(
+        b.store.delete_msg(&msg.id()),
+        Err(Error::NotFound(_))
+    ));
+    // The author deletes its own copy: undelivered deliveries go with it.
+    let unsent = a.say(SendTo::All, "never sent");
+    a.store.delete_msg(&unsent.id()).unwrap();
+    assert!(a
+        .store
+        .outgoing_to(&b.id)
+        .unwrap()
+        .iter()
+        .all(|m| m.id() != unsent.id()));
+    assert!(!a.store.any_waiting(&[unsent.id()]).unwrap());
+}
+
+/// A message held twice under one id with different content: the second is
+/// refused and changes nothing.
+#[test]
+fn a_different_message_under_a_known_id_is_refused() {
+    let (a, b, _c) = trio();
+    let msg = a.say(SendTo::Devices(vec![b.id]), "first");
+    b.hear(std::slice::from_ref(&msg), Some(a.id));
+    let rival = a.forge_msg(
+        a.circle(),
+        msg.stamp,
+        vec![b.id],
+        MsgBody::Text {
+            text: "second".into(),
+        },
+    );
+    assert_eq!(b.hear(&[rival], Some(a.id)), vec![Verdict::Refused]);
+    assert_eq!(b.hear(&[msg], Some(a.id)), vec![Verdict::Received]);
+    assert_eq!(b.says(Scope::Everything), vec!["first"]);
+}
+
+/// "Delete from every device", and retractions arriving in every order.
+#[test]
+fn retractions_take_effect_in_any_order() {
+    let (a, b, c) = trio();
+    let msg = a.say(SendTo::Devices(vec![b.id, c.id]), "withdraw me");
+    b.hear(std::slice::from_ref(&msg), Some(a.id));
+    // b deletes it everywhere: the retraction goes to a and c.
+    let (_, retract) = b.store.delete_everywhere(&b.sk, &msg.id()).unwrap();
+    let retract = retract.expect("others to tell");
+    let mut others = vec![a.id, c.id];
+    others.sort();
+    assert_eq!(retract.recipients, others);
+    assert!(!b.holds(&msg.id()));
+    // It is not shown anywhere.
+    assert!(b.says(Scope::Everything).is_empty());
+    // a holds the message: it goes, and so do its undelivered deliveries.
+    assert_eq!(
+        a.hear(std::slice::from_ref(&retract), Some(b.id)),
+        vec![Verdict::Received]
+    );
+    assert!(!a.holds(&msg.id()));
+    assert!(a.store.outgoing_to(&c.id).unwrap().is_empty());
+    // c gets the retraction before the message: it is kept, and the message
+    // never appears.
+    assert_eq!(
+        c.hear(std::slice::from_ref(&retract), None),
+        vec![Verdict::Received]
+    );
+    assert_eq!(c.store.saved_retracts().unwrap(), 1);
+    assert_eq!(
+        c.hear(std::slice::from_ref(&msg), Some(a.id)),
+        vec![Verdict::Received]
+    );
+    assert!(!c.holds(&msg.id()));
+    assert_eq!(c.store.saved_retracts().unwrap(), 0);
+    assert!(c.store.is_gone(&msg.id()).unwrap());
+    // Duplicates of either change nothing.
+    assert_eq!(
+        c.hear(&[retract.clone(), msg.clone()], None),
+        vec![Verdict::Received; 2]
+    );
+    assert!(!c.holds(&msg.id()));
+    assert_eq!(c.store.saved_retracts().unwrap(), 0);
+    // A retraction of something deleted here already does nothing either.
+    assert_eq!(a.hear(&[retract], Some(b.id)), vec![Verdict::Received]);
+}
+
+/// Property 6: only a party to a message can withdraw it.
+#[test]
+fn p6_a_retraction_by_somebody_else_does_nothing() {
+    let (a, b, c) = trio();
+    let private = a.say(SendTo::Devices(vec![b.id]), "a and b only");
+    b.hear(std::slice::from_ref(&private), Some(a.id));
+    // c (a member, but not a party) tries to withdraw it from b.
+    let r = c.forge_msg(
+        c.circle(),
+        1 << 40,
+        vec![b.id],
+        MsgBody::Retract {
+            target: private.id(),
+        },
+    );
+    assert_eq!(
+        b.hear(std::slice::from_ref(&r), Some(c.id)),
+        vec![Verdict::Received]
+    );
+    assert!(b.holds(&private.id()));
+    // The same retraction arriving first is kept, but does not stop the
+    // message.
+    let later = a.say(SendTo::Devices(vec![b.id]), "later");
+    let r2 = c.forge_msg(
+        c.circle(),
+        1 << 41,
+        vec![b.id],
+        MsgBody::Retract { target: later.id() },
+    );
+    b.hear(&[r2], None);
+    assert_eq!(b.store.saved_retracts().unwrap(), 1);
+    b.hear(std::slice::from_ref(&later), Some(a.id));
+    assert!(b.holds(&later.id()));
+    // c cannot use "delete everywhere" on what it does not hold.
+    assert!(matches!(
+        c.store.delete_everywhere(&c.sk, &private.id()),
+        Err(Error::NotFound(_))
+    ));
+    // The recipient can withdraw the author's message from the author.
+    let (_, r) = b.store.delete_everywhere(&b.sk, &private.id()).unwrap();
+    assert_eq!(a.hear(&[r.unwrap()], Some(b.id)), vec![Verdict::Received]);
+    assert!(!a.holds(&private.id()));
+}
+
+/// Retractions kept for messages that did not arrive are limited per
+/// sender (oldest dropped) and in age.
+#[test]
+fn saved_retractions_are_bounded() {
+    let (a, b, _c) = trio();
+    let circle = a.circle();
+    let r = |i: u64| {
+        a.forge_msg(
+            circle,
+            1_000 + i,
+            vec![b.id],
+            MsgBody::Retract {
+                target: ItemId::new(a.id, 10_000_000 + i),
+            },
+        )
+    };
+    let n = MAX_RETRACTS_PER_SENDER as u64 + 10;
+    let batch: Vec<Msg> = (0..n).map(r).collect();
+    for chunk in batch.chunks(500) {
+        b.hear(chunk, None);
+    }
+    assert_eq!(
+        b.store.saved_retracts().unwrap(),
+        MAX_RETRACTS_PER_SENDER as u64
+    );
+    // The oldest were dropped (they arrived first; same millisecond is
+    // possible, so only the count is certain), and age ends the rest.
+    b.store.prune_retracts(now() + RETRACT_TTL_MS + 1).unwrap();
+    assert_eq!(b.store.saved_retracts().unwrap(), 0);
+}
+
+/// The timeline in its three scopes, paged newest first, and the
+/// conversation list.
+#[test]
+fn timeline_scopes_and_conversations() {
+    let (a, b, c) = trio();
+    let ids: Vec<ItemId> = (0..25)
+        .map(|i| a.say(SendTo::Devices(vec![b.id]), &format!("m{i:02}")).id())
+        .collect();
+    let page1 = a.store.timeline(&Scope::Everything, None, 10).unwrap();
+    assert_eq!(page1.len(), 10);
+    assert_eq!(page1[0].id, ids[24]);
+    let page2 = a
+        .store
+        .timeline(&Scope::Everything, Some(&page1[9].id), 10)
+        .unwrap();
+    assert_eq!(page2[0].id, ids[14]);
+    let page3 = a
+        .store
+        .timeline(&Scope::Everything, Some(&page2[9].id), 10)
+        .unwrap();
+    assert_eq!(page3.len(), 5);
+    assert!(a
+        .store
+        .timeline(&Scope::Everything, Some(&page3[4].id), 10)
+        .unwrap()
+        .is_empty());
+    assert!(page1
+        .iter()
+        .all(|i| i.is_mine && i.author_name == "a" && !i.to_all));
+    assert!(matches!(
+        a.store
+            .timeline(&Scope::Everything, Some(&ItemId::new(a.id, 9999)), 10),
+        Err(Error::NotFound(_))
+    ));
+    // Recipients and deliveries come with each item.
+    let item = &page1[0];
+    assert_eq!(item.recipients.len(), 1);
+    assert_eq!(item.recipients[0].device, b.id);
+    assert_eq!(item.recipients[0].name, "b");
+    assert!(!item.recipients[0].is_self);
+    assert_eq!(item.deliveries.len(), 1);
+    assert_eq!(item.deliveries[0].state, DeliveryState::Waiting);
+
+    let to_all = a.say(SendTo::All, "everybody");
+    // Gamma has seen it (its clock follows), so its reply sorts after.
+    c.hear(std::slice::from_ref(&to_all), Some(a.id));
+    let from_c = c.say(SendTo::Devices(vec![a.id]), "c to a");
+    a.hear(std::slice::from_ref(&from_c), Some(c.id));
+    assert_eq!(a.says(Scope::All), vec!["everybody"]);
+    assert_eq!(a.says(Scope::With(c.id)), vec!["c to a"]);
+    assert_eq!(a.says(Scope::With(b.id)).len(), 25);
+    assert_eq!(a.says(Scope::Everything).len(), 27);
+    let received = a.store.item(&from_c.id()).unwrap().unwrap();
+    assert!(!received.is_mine && received.deliveries.is_empty());
+    assert!(received.recipients[0].is_self);
+    // Conversations: "all devices" (two other members), then c and b, most
+    // recent first.
+    let list = a.store.conversations().unwrap();
+    let scopes: Vec<Scope> = list.iter().map(|c| c.scope).collect();
+    assert_eq!(
+        scopes,
+        vec![Scope::With(c.id), Scope::All, Scope::With(b.id)]
+    );
+    assert_eq!(list[0].last.as_ref().unwrap().id, from_c.id());
+    assert_eq!(list[1].last.as_ref().unwrap().id, to_all.id());
+    assert!(list.iter().all(|c| c.is_member));
+    assert_eq!(list[2].name, "b");
+    // A device that left keeps its conversation, marked as not a member;
+    // with one other member "all devices" stays while it has messages.
+    a.remove(&c.id);
+    let list = a.store.conversations().unwrap();
+    let gone = list.iter().find(|x| x.scope == Scope::With(c.id)).unwrap();
+    assert!(!gone.is_member);
+    assert_eq!(gone.name, "c");
+    assert_eq!(gone.platform, Some(Platform::Cli), "kept after the removal");
+    assert!(list.iter().any(|x| x.scope == Scope::All));
+}
+
+/// Receiving a message moves the clock: a reply sorts after it.
+#[test]
+fn a_reply_sorts_after_what_it_answers() {
+    let (a, b, _c) = trio();
+    // a's clock runs ahead (as if its clock were a few seconds fast).
+    let ahead = a.forge_msg(
+        a.circle(),
+        hlc::compose(now() + 5_000, 0),
+        vec![b.id],
+        MsgBody::Text { text: "q".into() },
+    );
+    b.hear(std::slice::from_ref(&ahead), Some(a.id));
+    let reply = b.say(SendTo::Devices(vec![a.id]), "a");
+    assert!(reply.stamp > ahead.stamp);
+    assert_eq!(b.says(Scope::Everything), vec!["q", "a"]);
+}
+
+/// A file message's recipients are what serving it checks.
+#[test]
+fn file_recipients_are_known_to_every_party() {
+    let (a, b, c) = trio();
+    let file = a
+        .store
+        .send_msgs(
+            &a.sk,
+            &SendTo::Devices(vec![b.id, c.id]),
+            vec![(
+                MsgBody::File {
+                    name: "f".into(),
+                    size: 1,
+                    mime: String::new(),
+                    batch_id: None,
+                    rel_path: None,
+                    blake3: [1; 32],
+                },
+                None,
+            )],
+        )
+        .unwrap()
+        .remove(0);
+    let out = b
+        .store
+        .receive_msgs(std::slice::from_ref(&file), Some(a.id), now())
+        .unwrap();
+    assert_eq!(out.files, vec![file.id()]);
+    assert_eq!(
+        b.store.file(&file.id()).unwrap().unwrap().state,
+        FileState::Remote
+    );
+    assert_eq!(
+        b.store.file_meta(&file.id()).unwrap().unwrap().blake3,
+        Some([1; 32])
+    );
+    let mut both = vec![b.id, c.id];
+    both.sort();
+    assert_eq!(b.store.file_recipients(&file.id()).unwrap(), Some(both));
+    assert_eq!(
+        c.store.file_recipients(&file.id()).unwrap(),
+        None,
+        "not held"
+    );
+    b.store
+        .set_file_state(&file.id(), FileState::Downloading, None, None)
+        .unwrap();
+    assert_eq!(b.store.active_files().unwrap(), vec![file.id()]);
+    b.store
+        .set_relay_choice(&file.id(), RelayChoice::Wait)
+        .unwrap();
+    assert_eq!(
+        b.store.file(&file.id()).unwrap().unwrap().relay_choice,
+        RelayChoice::Wait
+    );
+    // Deleted here: no longer listed as an active download.
+    b.store.delete_msg(&file.id()).unwrap();
+    assert!(b.store.active_files().unwrap().is_empty());
+    assert_eq!(b.store.file_recipients(&file.id()).unwrap(), None);
 }

@@ -58,7 +58,7 @@ fn crashed_peer_reconnects_at_once_whoever_dialed_the_old_session() {
         (y, rt_y, x, rt_x)
     };
     driver.block_on(pair(&survivor, &crasher));
-    survivor.send_text("before any crash").unwrap();
+    survivor.say("before any crash");
     driver.block_on(synced(&[&survivor, &crasher]));
     let limit = Duration::from_secs(8);
 
@@ -109,10 +109,11 @@ fn crashed_peer_reconnects_at_once_whoever_dialed_the_old_session() {
             "round {round}: no reconnect within {limit:?} after a crash (old session dialed by the crasher)"
         );
 
-        // And everything still syncs.
+        // And messages still get through.
         let text = format!("after crash round {round}");
-        crasher.send_text(&text).unwrap();
+        let id = crasher.say(&text);
         driver.block_on(synced(&[&survivor, &crasher]));
+        driver.block_on(survivor.wait_holds(id));
         assert_eq!(survivor.texts().last(), Some(&text));
     }
     rt_survivor.block_on(survivor.shutdown());

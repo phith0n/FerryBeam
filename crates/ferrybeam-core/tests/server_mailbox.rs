@@ -18,8 +18,8 @@ use ferrybeam_api::{
 };
 use ferrybeam_core::{
     envelope, hlc,
-    op::{Op, OpBody},
-    ErrorCode, Event, Node, RelayPolicy,
+    msg::{Msg, MsgBody},
+    CircleId, DeliveryState, DeviceId, ErrorCode, Event, Node, RelayPolicy,
 };
 use ferrybeam_server::{
     config::Config,
@@ -168,10 +168,34 @@ fn secret_of(dir: &Path) -> iroh::SecretKey {
     iroh::SecretKey::from_bytes(&bytes)
 }
 
-/// Signs the operation that follows `prev` in the log of `secret`.
-fn text_op(secret: &iroh::SecretKey, seq: u64, prev: [u8; 32], text: &str) -> Op {
-    let ts = hlc::compose(hlc::wall_ms(), 0);
-    Op::create(secret, seq, ts, prev, OpBody::Text { text: text.into() }).unwrap()
+/// A text of `secret` for `to`, signed by hand, with a fresh stamp.
+fn text_msg(secret: &iroh::SecretKey, circle: CircleId, to: DeviceId, text: &str) -> Msg {
+    static LAST: Mutex<u64> = Mutex::new(0);
+    let stamp = {
+        let mut last = LAST.lock().unwrap();
+        *last = hlc::compose(hlc::wall_ms(), 0).max(*last + 1);
+        *last
+    };
+    Msg::create(
+        secret,
+        circle,
+        stamp,
+        vec![to],
+        false,
+        MsgBody::Text { text: text.into() },
+    )
+    .unwrap()
+}
+
+/// Seals one message for `to`.
+fn seal(msg: &Msg, to: &DeviceId) -> Vec<u8> {
+    envelope::seal(
+        &[],
+        std::slice::from_ref(msg),
+        to,
+        envelope::MAX_ENVELOPE_BYTES,
+    )
+    .unwrap()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -187,16 +211,17 @@ async fn mailbox_carries_texts_to_an_offline_device_without_duplicates() {
     registered_after(&a, a_regs).await;
     registered_after(&b, b_regs).await;
 
-    a.send_text("while online").unwrap();
+    let online = a.say("while online");
+    b.wait_holds(online).await;
+    a.wait_delivery(online, &b, DeliveryState::Delivered).await;
     synced(&[&a, &b]).await;
     let b_id = b.id();
+    let b_peer = b.id();
     let b_stopped = b.stop().await;
     wait_offline(&a, b_id).await;
 
     // Three quick texts: one envelope.
-    for t in ["one", "two", "three"] {
-        a.send_text(t).unwrap();
-    }
+    let ids: Vec<_> = ["one", "two", "three"].iter().map(|t| a.say(t)).collect();
     let ok = wait_until(LONG, || {
         stat(&a, "ops_sent") >= 3 && a.server_status().pending_deliveries == 0
     })
@@ -204,9 +229,15 @@ async fn mailbox_carries_texts_to_an_offline_device_without_duplicates() {
     assert!(ok, "delivered: {:?}", a.debug_server_stats());
     assert!(
         stat(&a, "envelopes_sent") < stat(&a, "ops_sent"),
-        "operations were batched: {:?}",
+        "messages were batched: {:?}",
         a.debug_server_stats()
     );
+    // In beta's mailbox: "sent", not yet confirmed by beta.
+    for id in &ids {
+        let item = a.node.item(*id).unwrap().unwrap();
+        assert_eq!(item.deliveries[0].device, b_peer);
+        assert_eq!(item.deliveries[0].state, DeliveryState::Mailed);
+    }
     let a_stopped = a.stop().await;
 
     // Beta starts alone and finds the texts in its mailbox.
@@ -215,9 +246,13 @@ async fn mailbox_carries_texts_to_an_offline_device_without_duplicates() {
     assert_eq!(b.texts(), vec!["while online", "one", "two", "three"]);
     assert!(stat(&b, "envelopes_fetched") >= 1);
 
-    // Alpha returns: direct sync offers the same operations again.
+    // Alpha returns: the direct connection offers the same messages again;
+    // beta confirms them, nothing is doubled.
     let a = a_stopped.start().await;
     synced(&[&a, &b]).await;
+    for id in &ids {
+        a.wait_delivery(*id, &b, DeliveryState::Delivered).await;
+    }
     assert_eq!(b.texts(), vec!["while online", "one", "two", "three"]);
     assert_eq!(a.item_ids(), b.item_ids());
     assert_eq!(a.debug_op_count(), b.debug_op_count());
@@ -238,14 +273,13 @@ async fn push_payloads_apply_the_embedded_envelope_or_read_the_mailbox() {
     pair(&a, &b).await;
     registered_after(&b, b_regs).await;
     let a_id = a.id();
-    let (a_seq, a_tip) = a.debug_log_tip(a_id);
+    let circle = a.circle().unwrap().id;
     let a_stopped = a.stop().await;
     let a_secret = secret_of(&a_stopped.dir());
     let b_id = b.id();
 
     // 1. Embedded envelope: applied even though the server has nothing.
-    let op1 = text_op(&a_secret, a_seq + 1, a_tip, "embedded");
-    let env1 = envelope::seal(&op1, &b_id).unwrap();
+    let env1 = seal(&text_msg(&a_secret, circle, b_id, "embedded"), &b_id);
     let payload = PushPayload::mail(api::DeviceId::from_bytes(*a_id.as_bytes()), &env1);
     assert!(payload.p.is_some());
     b.handle_push(&serde_json::to_string(&payload).unwrap())
@@ -261,11 +295,10 @@ async fn push_payloads_apply_the_embedded_envelope_or_read_the_mailbox() {
         DeviceKey::from_secret_bytes(&a_secret.to_bytes()),
     )
     .unwrap();
-    let op2 = text_op(&a_secret, a_seq + 2, op1.hash, "fetched");
     client
         .post_envelope(
             api::DeviceId::from_bytes(*b_id.as_bytes()),
-            envelope::seal(&op2, &b_id).unwrap(),
+            seal(&text_msg(&a_secret, circle, b_id, "fetched"), &b_id),
         )
         .await
         .unwrap();
@@ -282,14 +315,9 @@ async fn push_payloads_apply_the_embedded_envelope_or_read_the_mailbox() {
     assert_eq!(stat(&b, "envelopes_fetched"), fetched + 1);
 
     // 3. Broken envelopes do not block the ones behind them.
-    let stranger = iroh::SecretKey::generate();
-    let not_for_beta = envelope::seal(
-        &text_op(&a_secret, a_seq + 3, op2.hash, "lost"),
-        &ferrybeam_core::DeviceId::from(stranger.public()),
-    )
-    .unwrap();
-    let mut flipped =
-        envelope::seal(&text_op(&a_secret, a_seq + 3, op2.hash, "lost"), &b_id).unwrap();
+    let stranger = DeviceId::from(iroh::SecretKey::generate().public());
+    let not_for_beta = seal(&text_msg(&a_secret, circle, stranger, "lost"), &stranger);
+    let mut flipped = seal(&text_msg(&a_secret, circle, b_id, "lost"), &b_id);
     flipped[40] ^= 1;
     let junk: Vec<Vec<u8>> = vec![b"garbage".to_vec(), not_for_beta, flipped];
     for env in junk {
@@ -298,12 +326,10 @@ async fn push_payloads_apply_the_embedded_envelope_or_read_the_mailbox() {
             .await
             .unwrap();
     }
-    // The junk never arrived, so this is the next operation of the log.
-    let op4 = text_op(&a_secret, a_seq + 3, op2.hash, "after junk");
     client
         .post_envelope(
             api::DeviceId::from_bytes(*b_id.as_bytes()),
-            envelope::seal(&op4, &b_id).unwrap(),
+            seal(&text_msg(&a_secret, circle, b_id, "after junk"), &b_id),
         )
         .await
         .unwrap();
@@ -360,7 +386,7 @@ async fn allow_list_follows_membership() {
     let b_id = b.id();
     let b_stopped = b.stop().await;
     wait_offline(&c, b_id).await;
-    c.send_text("gamma to beta").unwrap();
+    c.say("gamma to beta");
     let ok = wait_until(LONG, || stat(&c, "envelopes_sent") >= 1).await;
     assert!(ok, "gamma delivered to beta: {:?}", c.debug_server_stats());
     let b = b_stopped.start().await;
@@ -382,7 +408,7 @@ async fn allow_list_follows_membership() {
     // Gamma does not know yet; its deliveries are refused by the server.
     let c = c_stopped.start().await;
     let mut events = c.events();
-    c.send_text("from the removed device").unwrap();
+    c.say("from the removed device");
     let refused = wait_event(&mut events, LONG, |ev| match ev {
         Event::Error {
             code: ErrorCode::MailboxForbidden,
@@ -427,15 +453,15 @@ async fn unreachable_server_does_not_block_and_recovery_delivers() {
 
     // Everything that does not need the server keeps working.
     synced(&[&a, &b]).await;
-    a.send_text("server is down").unwrap();
-    synced(&[&a, &b]).await;
+    let down = a.say("server is down");
+    b.wait_holds(down).await;
     assert_eq!(b.texts(), vec!["server is down"]);
 
     // Beta leaves; alpha queues for it while the server is unreachable.
     let b_id = b.id();
     let b_stopped = b.stop().await;
     wait_offline(&a, b_id).await;
-    a.send_text("queued while down").unwrap();
+    let queued = a.say("queued while down");
     // (Device info updates may be queued as well.)
     let ok = wait_until(LONG, || a.server_status().pending_deliveries >= 1).await;
     assert!(ok, "{:?}", a.server_status());
@@ -452,6 +478,10 @@ async fn unreachable_server_does_not_block_and_recovery_delivers() {
     })
     .await;
     assert!(ok, "{:?} {:?}", a.server_status(), a.debug_server_stats());
+    assert_eq!(
+        a.node.item(queued).unwrap().unwrap().deliveries[0].state,
+        DeliveryState::Mailed
+    );
     let _a = a.stop().await;
     let b = b_stopped.start().await;
     wait_text(&b, "queued while down").await;
@@ -466,7 +496,8 @@ async fn offline_policy_never_contacts_the_server() {
         ..Opts::relay(&relay).policy(RelayPolicy::Offline)
     };
     let a = Peer::start("alpha", opts).await;
-    a.send_text("local only").unwrap();
+    // A ledger operation (a rename) would be mailed if the server were used.
+    a.rename("local only").unwrap();
     a.network_changed().await;
     tokio::time::sleep(Duration::from_secs(1)).await;
     let status = a.server_status();
@@ -507,7 +538,7 @@ async fn rate_limits_are_respected() {
     // Separate envelopes (slower than the batching window) beyond the burst.
     let sent: Vec<String> = (0..8).map(|i| format!("limited {i}")).collect();
     for t in &sent {
-        a.send_text(t).unwrap();
+        a.say(t);
         tokio::time::sleep(Duration::from_millis(450)).await;
     }
     let ok = wait_until(LONG, || a.server_status().pending_deliveries == 0).await;
@@ -546,8 +577,9 @@ async fn full_mailbox_is_reported_and_direct_sync_catches_up() {
 
     let mut events = a.events();
     let sent: Vec<String> = (0..4).map(|i| format!("{i}{}", "x".repeat(700))).collect();
+    let mut ids = Vec::new();
     for t in &sent {
-        a.send_text(t).unwrap();
+        ids.push(a.say(t));
         tokio::time::sleep(Duration::from_millis(450)).await;
     }
     let full = wait_event(&mut events, LONG, |ev| match ev {
@@ -560,6 +592,10 @@ async fn full_mailbox_is_reported_and_direct_sync_catches_up() {
     })
     .await;
     assert!(full.is_some(), "the full mailbox is reported");
+    assert!(
+        full.unwrap().is_some_and(|item| ids.contains(&item)),
+        "the event names a message"
+    );
     assert!(stat(&a, "envelopes_sent") >= 1);
     assert!(
         a.server_status().pending_deliveries >= 1,
@@ -570,6 +606,9 @@ async fn full_mailbox_is_reported_and_direct_sync_catches_up() {
     // deliver everything exactly once, and the queue empties.
     let b = b_stopped.start().await;
     synced(&[&a, &b]).await;
+    for id in &ids {
+        a.wait_delivery(*id, &b, DeliveryState::Delivered).await;
+    }
     assert_eq!(b.texts(), sent);
     let ok = wait_until(LONG, || a.server_status().pending_deliveries == 0).await;
     assert!(ok, "{:?}", a.server_status());
@@ -593,7 +632,7 @@ async fn offline_members_are_woken_with_restraint() {
     wait_offline(&a, b_id).await;
 
     // Too large for an envelope: beta is woken instead (after a short grace).
-    a.send_text(&"w".repeat(20 * KB)).unwrap();
+    let big = a.say(&"w".repeat(20 * KB));
     let ok = wait_until(LONG, || {
         srv.pushes
             .all()
@@ -603,9 +642,14 @@ async fn offline_members_are_woken_with_restraint() {
     .await;
     assert!(ok, "beta gets a wake push: {:?}", a.debug_server_stats());
     assert_eq!(stat(&a, "wakes_sent"), 1);
+    // It waits for beta itself.
+    assert_eq!(
+        a.node.item(big).unwrap().unwrap().deliveries[0].state,
+        DeliveryState::Waiting
+    );
 
     // More pending work right away does not wake beta again.
-    a.send_text(&"v".repeat(20 * KB)).unwrap();
+    a.say(&"v".repeat(20 * KB));
     tokio::time::sleep(Duration::from_secs(7)).await;
     assert_eq!(stat(&a, "wakes_sent"), 1);
 }
@@ -633,7 +677,7 @@ async fn late_registration_of_the_recipient_still_gets_the_mail() {
     b_client.register_device(&register(vec![])).await.unwrap();
 
     let mut events = a.events();
-    a.send_text("sent before beta registered").unwrap();
+    a.say("sent before beta registered");
     let ok = wait_until(LONG, || stat(&a, "deliveries_refused") >= 2).await;
     assert!(
         ok,
@@ -686,7 +730,7 @@ async fn shutdown_right_after_pairing_sends_the_registration() {
     let b_stopped = b.stop().await;
     wait_offline(&a, b_id).await;
     let mut events = a.events();
-    a.send_text("right after pairing").unwrap();
+    a.say("right after pairing");
     let ok = wait_until(LONG, || a.server_status().pending_deliveries == 0).await;
     assert!(ok, "{:?} {:?}", a.server_status(), a.debug_server_stats());
     assert_eq!(

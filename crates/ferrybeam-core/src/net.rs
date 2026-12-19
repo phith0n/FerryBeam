@@ -976,14 +976,11 @@ async fn relay_announce_task(weak: Weak<Inner>, net: Arc<Net>) {
             };
             if announce {
                 info!("announcing relay change");
-                if let Err(e) = inner.local_op(
-                    OpBody::DeviceInfo {
-                        name: row.name,
-                        platform: row.platform,
-                        relay_url: current,
-                    },
-                    None,
-                ) {
+                if let Err(e) = inner.local_op(OpBody::DeviceInfo {
+                    name: row.name,
+                    platform: row.platform,
+                    relay_url: current,
+                }) {
                     warn!("cannot announce relay: {e}");
                 }
             }

@@ -135,14 +135,17 @@ impl Serialize for CircleId {
     }
 }
 
-/// Identifies one operation, and therefore one timeline item: `(author, seq)`.
+/// Identifies one message, and therefore one timeline item:
+/// `(author, stamp)`. The same on every device involved.
 ///
-/// Text form: `<author hex>:<seq>`.
+/// Text form: `<author hex>:<stamp>`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 pub struct ItemId {
     /// Device that created the item.
     pub author: DeviceId,
-    /// Sequence number in the author's log, starting at 1.
+    /// The message's stamp (the author's hybrid logical clock when it sent
+    /// it; about 18 decimal digits). For ledger operations inside the core:
+    /// the position in the author's log.
     pub seq: u64,
 }
 
@@ -520,9 +523,6 @@ pub struct FileItem {
     /// on when it completed (`Direct` or `Relay`). Persisted. `None` for
     /// other states and for files this device sent.
     pub done_path: Option<ConnState>,
-    /// Devices the sender meant the file for (they download it on their
-    /// own; the others when asked). Empty = every device.
-    pub recipients: Vec<DeviceId>,
 }
 
 /// Content of a timeline item.
@@ -538,22 +538,176 @@ pub enum ItemContent {
     File(FileItem),
 }
 
-/// One entry of the shared timeline.
+/// One message on this device's timeline (a text or a file entry).
 #[derive(Clone, Debug, Serialize)]
 pub struct TimelineItem {
-    /// Item id.
+    /// `(author, stamp)`: the same on every device involved.
     pub id: ItemId,
-    /// Wall clock part of the hybrid logical timestamp, Unix milliseconds.
+    /// Wall clock part of the stamp, Unix milliseconds.
     pub timestamp_ms: u64,
-    /// Full hybrid logical timestamp (sort key together with `id`).
+    /// The full stamp (hybrid logical clock; sort key with the author).
     pub hlc: u64,
-    /// Display name of the author at the time of the query.
+    /// Display name of the author: its current name while it is a member,
+    /// otherwise the last name this device saw.
     pub author_name: String,
     /// True when this device created the item.
     pub is_mine: bool,
+    /// The author chose "all devices" (the "all devices" conversation).
+    pub to_all: bool,
+    /// The devices the message was sent to (this device among them when it
+    /// is not the author), with names.
+    pub recipients: Vec<Recipient>,
+    /// For this device's own messages: the delivery state per recipient,
+    /// in the order of `recipients`. Empty for received messages.
+    pub deliveries: Vec<Delivery>,
     /// Text or file.
     #[serde(flatten)]
     pub content: ItemContent,
+}
+
+/// A device a message was sent to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Recipient {
+    /// Device id.
+    pub device: DeviceId,
+    /// Its name: the current one while it is a member, otherwise the last
+    /// one this device saw.
+    pub name: String,
+    /// Its platform, the same way (`None` when never seen).
+    pub platform: Option<Platform>,
+    /// True for this device.
+    pub is_self: bool,
+}
+
+/// How far one of this device's messages got to one recipient.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeliveryState {
+    /// Not handed to anybody yet ("waiting for the device to come online").
+    Waiting,
+    /// Stored in the recipient's server mailbox; the recipient has not
+    /// confirmed it yet ("sent").
+    Mailed,
+    /// The recipient confirmed it ("delivered").
+    Delivered,
+    /// Files only: the recipient has the whole file ("received").
+    Fetched,
+    /// Could not be handed over for `Tuning::delivery_ttl` (30 days); no
+    /// longer tried ("not delivered").
+    Expired,
+    /// The recipient is no longer a member, or the message was deleted or
+    /// withdrawn here before it got there.
+    Cancelled,
+    /// The recipient refused it (a defect, or a device not following the
+    /// rules).
+    Refused,
+}
+
+impl DeliveryState {
+    /// Database code.
+    pub(crate) fn code(self) -> i64 {
+        match self {
+            DeliveryState::Waiting => 1,
+            DeliveryState::Mailed => 2,
+            DeliveryState::Delivered => 3,
+            DeliveryState::Fetched => 4,
+            DeliveryState::Expired => 5,
+            DeliveryState::Cancelled => 6,
+            DeliveryState::Refused => 7,
+        }
+    }
+
+    /// From the database code.
+    pub(crate) fn from_code(code: i64) -> DeliveryState {
+        match code {
+            1 => DeliveryState::Waiting,
+            2 => DeliveryState::Mailed,
+            3 => DeliveryState::Delivered,
+            4 => DeliveryState::Fetched,
+            5 => DeliveryState::Expired,
+            7 => DeliveryState::Refused,
+            _ => DeliveryState::Cancelled,
+        }
+    }
+
+    /// Stable snake_case name.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            DeliveryState::Waiting => "waiting",
+            DeliveryState::Mailed => "mailed",
+            DeliveryState::Delivered => "delivered",
+            DeliveryState::Fetched => "fetched",
+            DeliveryState::Expired => "expired",
+            DeliveryState::Cancelled => "cancelled",
+            DeliveryState::Refused => "refused",
+        }
+    }
+
+    /// Whether a delivery in this state may move on to `next` (states only
+    /// move forward: `waiting -> mailed -> delivered -> fetched`; `waiting`
+    /// may expire; `waiting` and `mailed` may be cancelled or refused).
+    pub fn may_become(self, next: DeliveryState) -> bool {
+        use DeliveryState::*;
+        matches!(
+            (self, next),
+            (
+                Waiting,
+                Mailed | Delivered | Fetched | Expired | Cancelled | Refused
+            ) | (Mailed, Delivered | Fetched | Cancelled | Refused)
+                | (Delivered, Fetched)
+        )
+    }
+}
+
+/// The delivery of one of this device's messages to one recipient.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Delivery {
+    /// The recipient.
+    pub device: DeviceId,
+    /// How far the message got.
+    pub state: DeliveryState,
+    /// When the state last changed, Unix milliseconds.
+    pub updated_ms: u64,
+}
+
+/// Whom a message goes to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", content = "devices", rename_all = "snake_case")]
+pub enum SendTo {
+    /// Every other member of the circle at the moment of sending (later
+    /// members do not get it).
+    All,
+    /// These devices (each another member; this device is ignored).
+    Devices(Vec<DeviceId>),
+}
+
+/// Which messages a timeline query returns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[serde(tag = "kind", content = "device", rename_all = "snake_case")]
+pub enum Scope {
+    /// Every message this device holds.
+    Everything,
+    /// The messages sent to "all devices" (the "all devices" conversation).
+    All,
+    /// The messages, not sent to "all devices", that `device` sent or
+    /// received (the conversation with it).
+    With(DeviceId),
+}
+
+/// An entry of the conversation list.
+#[derive(Clone, Debug, Serialize)]
+pub struct Conversation {
+    /// `All` or `With(device)`: pass it to `Node::timeline`.
+    pub scope: Scope,
+    /// The device's name; empty for `All` (the interface names it).
+    pub name: String,
+    /// The device's platform (its current one while it is a member,
+    /// otherwise the last one seen); `None` for `All`.
+    pub platform: Option<Platform>,
+    /// The device is a member now (always true for `All`).
+    pub is_member: bool,
+    /// The most recent message of the conversation.
+    pub last: Option<TimelineItem>,
 }
 
 /// User adjustable settings. All of them are stored locally.
@@ -602,8 +756,9 @@ pub struct CleanupReport {
     pub bytes: u64,
     /// Items skipped because they are being transferred.
     pub busy: u64,
-    /// Files this device sent that some member has not fetched from it
-    /// yet; kept (always 0 for `delete_stored`).
+    /// Files this device sent that some recipient may still fetch (a
+    /// delivery not finished, and younger than `Tuning::delivery_ttl`);
+    /// kept (always 0 for `delete_stored`).
     pub kept_for_peers: u64,
 }
 
@@ -650,7 +805,8 @@ pub struct ServerStatus {
     /// The server holds this device's registration (as far as this node
     /// knows).
     pub registered: bool,
-    /// Queued mailbox deliveries (one per operation and recipient).
+    /// What waits to go into mailboxes: queued ledger operations and
+    /// messages that are still `waiting`, one per item and recipient.
     pub pending_deliveries: u64,
 }
 
@@ -689,7 +845,8 @@ pub struct Upload {
 #[derive(Clone, Debug, Serialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum Event {
-    /// The timeline changed (item added, deleted, or file state changed).
+    /// The timeline changed: a message arrived, was sent, deleted or
+    /// withdrawn, its file state changed, or a delivery state of it changed.
     TimelineChanged {
         /// The item that changed, when a single item is concerned.
         item: Option<ItemId>,

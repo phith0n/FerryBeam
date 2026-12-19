@@ -1,9 +1,10 @@
 //! FerryBeam core library.
 //!
 //! Shares text and files between the devices of one person. This crate holds
-//! everything except the user interface: device identity, the device circle,
-//! the signed operation log and its sync protocol, file transfer with
-//! resume, connection state and relay policy, and local storage.
+//! everything except the user interface: device identity, the device circle
+//! (a signed ledger of membership changes and its sync protocol), messages
+//! sent from one device to the devices it names, file transfer with resume,
+//! connection state and relay policy, and local storage.
 //!
 //! The entry point is [`Node`]. A user interface (or the command line client)
 //! starts one node, calls its methods and listens to its [`Event`]s; it never
@@ -32,6 +33,7 @@ pub mod keystore;
 pub mod logfile;
 pub mod mailbox;
 pub mod membership;
+pub mod msg;
 pub mod op;
 pub mod proto;
 pub mod sanitize;
@@ -47,9 +49,10 @@ pub use keystore::{KeyProtector, PlainKeyProtector};
 pub use mailbox::{DeliveryError, MailboxMessage, NoDelivery, OfflineDelivery};
 pub use node::{EventStream, Node, PairingRequestInfo, MAX_FILES_PER_SEND, MAX_TIMELINE_PAGE};
 pub use types::{
-    Circle, CircleId, CleanupReport, CleanupRule, ConnState, DeviceId, DeviceInfo, Event, FileItem,
-    FileState, ItemContent, ItemId, Member, Platform, RelayChoice, RelayPolicy, ServerStatus,
-    Settings, StorageUsage, TimelineItem, Upload, UploadState,
+    Circle, CircleId, CleanupReport, CleanupRule, ConnState, Conversation, Delivery, DeliveryState,
+    DeviceId, DeviceInfo, Event, FileItem, FileState, ItemContent, ItemId, Member, Platform,
+    Recipient, RelayChoice, RelayPolicy, Scope, SendTo, ServerStatus, Settings, StorageUsage,
+    TimelineItem, Upload, UploadState,
 };
 pub use wire::{ALPN_PAIR, ALPN_SYNC, ALPN_XFER};
 

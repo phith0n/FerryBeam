@@ -25,16 +25,17 @@ use crate::{
     hlc,
     keystore::{self, DataDirLock},
     mailbox::{NoDelivery, OfflineDelivery},
+    msg::{Msg, MsgBody},
     net::{self, Net, PeerSlot},
     op::{Op, OpBody},
     pair::PairingState,
     server_link::{self, ServerLink},
-    store::{LocalSource, Outcome, Store},
+    store::{MsgOutcome, Outcome, Store},
     ticket::PairingTicket,
     types::{
-        Circle, CleanupReport, CleanupRule, ConnState, DeviceId, DeviceInfo, Event, FileState,
-        ItemContent, ItemId, Member, Platform, RelayChoice, RelayPolicy, ServerStatus, Settings,
-        StorageUsage, TimelineItem, Upload,
+        Circle, CleanupReport, CleanupRule, ConnState, Conversation, DeviceId, DeviceInfo, Event,
+        FileState, ItemContent, ItemId, Member, Platform, RelayChoice, RelayPolicy, Scope, SendTo,
+        ServerStatus, Settings, StorageUsage, TimelineItem, Upload,
     },
     xfer::{self, DownloadHandle},
 };
@@ -62,6 +63,14 @@ pub(crate) struct Inner {
     pub me: DeviceId,
     pub events: broadcast::Sender<Event>,
     pub new_ops: broadcast::Sender<Arc<Forward>>,
+    /// Messages this device just wrote, for the sessions with their
+    /// recipients.
+    pub new_msgs: broadcast::Sender<Arc<Msg>>,
+    /// Files of other devices' messages that just became complete here, for
+    /// the session with their author (`file_done`).
+    pub files_done: broadcast::Sender<ItemId>,
+    /// Bumped whenever a delivery state of this device's messages changed.
+    pub deliveries_gen: watch::Sender<u64>,
     /// Bumped when sessions should ask their peer for a re-send.
     pub resync: watch::Sender<u64>,
     /// Bumped when [`crate::store::Store::membership_tail`] changed.
@@ -252,15 +261,119 @@ impl Inner {
             .unwrap_or(ConnState::Offline)
     }
 
-    /// Creates, stores, applies and distributes a local operation.
-    pub fn local_op(self: &Arc<Self>, body: OpBody, source: Option<&LocalSource>) -> Result<Op> {
-        let (op, outcome) = self.store.append_local(&self.secret, body, source)?;
+    /// Creates, stores, applies and distributes a local ledger operation.
+    pub fn local_op(self: &Arc<Self>, body: OpBody) -> Result<Op> {
+        let (op, outcome) = self.store.append_local(&self.secret, body)?;
         self.after_ingest(outcome, None);
         Ok(op)
     }
 
+    /// Delivery states of these messages of this device changed: tell the
+    /// interface (one event per message, or one for all when there are many)
+    /// and whoever waits for deliveries.
+    pub fn deliveries_changed(&self, items: &[ItemId]) {
+        if items.is_empty() {
+            return;
+        }
+        if items.len() <= 32 {
+            for id in items {
+                self.emit(Event::TimelineChanged { item: Some(*id) });
+            }
+        } else {
+            self.emit(Event::TimelineChanged { item: None });
+        }
+        bump(&self.deliveries_gen);
+    }
+
+    /// Messages this device just wrote: shown, sent to the connected
+    /// recipients, queued for the mailboxes of the others.
+    pub fn after_send(self: &Arc<Self>, msgs: &[Msg]) {
+        let visible: Vec<ItemId> = msgs
+            .iter()
+            .filter(|m| matches!(m.body, MsgBody::Text { .. } | MsgBody::File { .. }))
+            .map(Msg::id)
+            .collect();
+        match visible.as_slice() {
+            [] => {}
+            [one] => self.emit(Event::TimelineChanged { item: Some(*one) }),
+            _ => self.emit(Event::TimelineChanged { item: None }),
+        }
+        for msg in msgs {
+            let _ = self.new_msgs.send(Arc::new(msg.clone()));
+        }
+        if self.has_delivery {
+            self.deliver_msgs_offline(msgs);
+        } else {
+            server_link::msgs_written(self, msgs);
+        }
+        bump(&self.deliveries_gen);
+    }
+
+    /// Messages were received (directly or from the mailbox): shown,
+    /// removed (retractions), downloaded.
+    pub fn after_msgs(self: &Arc<Self>, outcome: &MsgOutcome) {
+        self.forget_files(&outcome.deleted);
+        let changed: Vec<ItemId> = outcome
+            .stored
+            .iter()
+            .chain(outcome.deleted.iter())
+            .copied()
+            .collect();
+        match changed.as_slice() {
+            [] => {}
+            [one] => self.emit(Event::TimelineChanged { item: Some(*one) }),
+            _ => self.emit(Event::TimelineChanged { item: None }),
+        }
+        if !outcome.files.is_empty() {
+            // Every file that arrives was sent to this device: the automatic
+            // download limit alone decides.
+            let limit = self.settings().auto_download_limit;
+            for id in &outcome.files {
+                let size = match self.store.file_meta(id) {
+                    Ok(Some(meta)) => meta.size,
+                    _ => continue,
+                };
+                if limit.is_none_or(|l| size <= l) {
+                    match xfer::start_download(self, *id) {
+                        Ok(()) => server_link::wake_for_file(self, id),
+                        Err(e) => debug!(item = %id, "automatic download not started: {e}"),
+                    }
+                }
+            }
+        }
+    }
+
+    /// The messages were deleted here: their downloads stop, their partial
+    /// files and the copies FerryBeam keeps of their files go.
+    pub fn forget_files(&self, items: &[ItemId]) {
+        for id in items {
+            if !xfer::cancel_download(self, id) {
+                // No task running: a partial file may still be around.
+                xfer::discard_part(self, id);
+            }
+            crate::storage::drop_deleted(self, id);
+        }
+    }
+
+    /// A download of another device's file completed here: its author is
+    /// told (now if connected, otherwise on the next connection).
+    pub fn file_completed(&self, item: ItemId) {
+        let _ = self.files_done.send(item);
+    }
+
+    /// Takes in messages that were verified (form and signature).
+    pub fn receive_msgs(
+        self: &Arc<Self>,
+        msgs: &[Msg],
+        via: Option<DeviceId>,
+    ) -> Result<MsgOutcome> {
+        let outcome = self.store.receive_msgs(msgs, via, hlc::wall_ms())?;
+        self.after_msgs(&outcome);
+        Ok(outcome)
+    }
+
     /// Reacts to operations that were just stored: forwards them to peers,
-    /// emits events, starts automatic downloads, follows membership changes.
+    /// emits events, follows membership changes.
     pub fn after_ingest(self: &Arc<Self>, outcome: Outcome, origin: Option<DeviceId>) {
         for device in &outcome.forked {
             self.emit_error_about(
@@ -277,12 +390,15 @@ impl Inner {
             // with the logs: every session sends them again.
             bump(&self.tail);
         }
+        // Deliveries to devices that are out are cancelled.
+        self.deliveries_changed(&outcome.cancelled);
         if outcome.is_noop() {
             if outcome.removed_self {
                 self.handle_removed_self();
             } else if outcome.members_changed {
                 self.emit(Event::CircleChanged);
                 net::reconcile_peers(self);
+                xfer::recheck_sources(self);
             }
             return;
         }
@@ -299,20 +415,6 @@ impl Inner {
                 server_link::enqueue(self, &outcome.applied);
             }
         }
-        for id in &outcome.deleted {
-            if !xfer::cancel_download(self, id) {
-                // No task running: a partial file may still be around.
-                xfer::discard_part(self, id);
-            }
-            crate::storage::drop_deleted(self, id);
-        }
-        if !outcome.new_items.is_empty() || !outcome.deleted.is_empty() {
-            let single = match (outcome.new_items.as_slice(), outcome.deleted.as_slice()) {
-                ([one], []) | ([], [one]) => Some(*one),
-                _ => None,
-            };
-            self.emit(Event::TimelineChanged { item: single });
-        }
         if outcome.removed_self {
             self.handle_removed_self();
             return;
@@ -320,85 +422,135 @@ impl Inner {
         if outcome.members_changed {
             self.emit(Event::CircleChanged);
             net::reconcile_peers(self);
+            xfer::recheck_sources(self);
             if !outcome.added_members.is_empty() {
                 // Operations of the new member may have been refused before
                 // it was known; ask every peer to send again.
                 bump(&self.resync);
             }
         }
-        if !outcome.new_files.is_empty() {
-            let limit = self.settings().auto_download_limit;
-            for id in &outcome.new_files {
-                let size = match self.store.file_meta(id) {
-                    Ok(Some(meta)) if !meta.deleted => meta.size,
-                    _ => continue,
-                };
-                if limit.is_none_or(|l| size <= l) {
-                    match xfer::start_download(self, *id) {
-                        Ok(()) => server_link::wake_for_file(self, id),
-                        Err(e) => debug!(item = %id, "automatic download not started: {e}"),
+    }
+
+    /// Custom offline delivery (tests): seals one envelope per item and
+    /// offline recipient and hands it over once, without retries.
+    fn deliver_parcels(self: &Arc<Self>, items: Vec<(DeviceId, Vec<u8>, Option<u64>)>) {
+        for (recipient, sealed, stamp) in items {
+            let inner = self.clone();
+            self.rt.spawn(async move {
+                let fut = inner.delivery.deliver(recipient, sealed);
+                match tokio::time::timeout(Duration::from_secs(30), fut).await {
+                    Ok(Ok(())) => {
+                        if let Some(stamp) = stamp {
+                            if let Ok(changed) = inner.store.mark_mailed(&recipient, &[stamp]) {
+                                inner.deliveries_changed(&changed);
+                            }
+                        }
                     }
+                    Ok(Err(e)) => {
+                        debug!(peer = %recipient.short(), "offline delivery failed: {e}")
+                    }
+                    Err(_) => debug!(peer = %recipient.short(), "offline delivery timed out"),
+                }
+            });
+        }
+    }
+
+    /// Members that are not connected right now.
+    fn offline_members(&self) -> Vec<DeviceId> {
+        match self.store.active_members() {
+            Ok(m) => m
+                .into_iter()
+                .map(|m| m.device)
+                .filter(|d| *d != self.me && self.peer_state(d) == ConnState::Offline)
+                .collect(),
+            Err(e) => {
+                warn!("cannot list members for offline delivery: {e}");
+                Vec::new()
+            }
+        }
+    }
+
+    /// Custom offline delivery of ledger operations this device wrote.
+    fn deliver_offline(self: &Arc<Self>, ops: &[Op]) {
+        let offline = self.offline_members();
+        let mut items = Vec::new();
+        for op in ops {
+            for recipient in &offline {
+                match envelope::seal(
+                    std::slice::from_ref(op),
+                    &[],
+                    recipient,
+                    envelope::MAX_ENVELOPE_BYTES,
+                ) {
+                    Ok(sealed) => items.push((*recipient, sealed, None)),
+                    Err(e) => debug!("cannot seal envelope: {e}"),
                 }
             }
         }
+        self.deliver_parcels(items);
     }
 
-    /// Seals locally created small operations for members that are not
-    /// connected and hands them to the offline delivery implementation.
-    fn deliver_offline(self: &Arc<Self>, ops: &[Op]) {
-        let members = match self.store.active_members() {
-            Ok(m) => m,
-            Err(e) => {
-                warn!("cannot list members for offline delivery: {e}");
-                return;
-            }
-        };
-        let offline: Vec<DeviceId> = members
-            .into_iter()
-            .map(|m| m.device)
-            .filter(|d| *d != self.me && self.peer_state(d) == ConnState::Offline)
-            .collect();
-        if offline.is_empty() {
-            return;
-        }
-        for op in ops {
-            if !envelope::fits_in_envelope(op) {
-                continue;
-            }
-            for recipient in &offline {
-                let sealed = match envelope::seal(op, recipient) {
-                    Ok(s) => s,
-                    Err(e) => {
-                        debug!("cannot seal envelope: {e}");
-                        continue;
-                    }
-                };
-                let delivery = self.delivery.clone();
-                let recipient = *recipient;
-                self.rt.spawn(async move {
-                    let fut = delivery.deliver(recipient, sealed);
-                    match tokio::time::timeout(Duration::from_secs(30), fut).await {
-                        Ok(Ok(())) => {}
-                        Ok(Err(e)) => {
-                            debug!(peer = %recipient.short(), "offline delivery failed: {e}")
-                        }
-                        Err(_) => debug!(peer = %recipient.short(), "offline delivery timed out"),
-                    }
-                });
+    /// Custom offline delivery of messages this device wrote, to their
+    /// recipients that are not connected.
+    fn deliver_msgs_offline(self: &Arc<Self>, msgs: &[Msg]) {
+        let mut items = Vec::new();
+        for msg in msgs {
+            for recipient in &msg.recipients {
+                if self.peer_state(recipient) != ConnState::Offline {
+                    continue;
+                }
+                match envelope::seal(
+                    &[],
+                    std::slice::from_ref(msg),
+                    recipient,
+                    envelope::MAX_ENVELOPE_BYTES,
+                ) {
+                    Ok(sealed) => items.push((*recipient, sealed, Some(msg.stamp))),
+                    Err(e) => debug!("cannot seal envelope: {e}"),
+                }
             }
         }
+        self.deliver_parcels(items);
     }
 
-    /// Decrypts a mailbox envelope (one operation, or a batch) and applies
-    /// what is inside. See [`Node::ingest_envelope`].
+    /// Decrypts a mailbox envelope and takes in what is inside: ledger
+    /// operations and messages, each checked on its own (one that does not
+    /// verify is dropped alone). See [`Node::ingest_envelope`].
     pub fn ingest_envelope(self: &Arc<Self>, envelope: &[u8]) -> Result<bool> {
-        let ops = envelope::open_all(envelope, &self.secret)?;
-        let outcome = self.store.ingest(&ops, hlc::wall_ms())?;
-        if outcome.applied.is_empty() && (!outcome.deferred.is_empty() || outcome.refused > 0) {
+        let parcel = envelope::open(envelope, &self.secret)?;
+        let total = parcel.ops.len() + parcel.msgs.len();
+        let ops: Vec<Op> = parcel
+            .ops
+            .iter()
+            .filter_map(|s| Op::verify(s).ok())
+            .collect();
+        let msgs: Vec<Msg> = parcel
+            .msgs
+            .iter()
+            .filter_map(|s| Msg::verify(s).ok())
+            .collect();
+        if ops.is_empty() && msgs.is_empty() {
+            return Err(Error::Crypto(format!(
+                "none of the {total} items in the envelope verifies"
+            )));
+        }
+        let mut new = false;
+        let mut refused = false;
+        if !ops.is_empty() {
+            let outcome = self.store.ingest(&ops, hlc::wall_ms())?;
+            refused |=
+                outcome.applied.is_empty() && (!outcome.deferred.is_empty() || outcome.refused > 0);
+            new |= !outcome.is_noop();
+            self.after_ingest(outcome, None);
+        }
+        if !msgs.is_empty() {
+            let outcome = self.receive_msgs(&msgs, None)?;
+            refused |= outcome.accepted == 0 && outcome.refused > 0;
+            new |= outcome.accepted > 0;
+        }
+        if refused && !new {
             return Err(Error::NotMember);
         }
-        let new = !outcome.is_noop();
-        self.after_ingest(outcome, None);
         Ok(new)
     }
 
@@ -432,10 +584,12 @@ impl Inner {
         if let Ok(ops) = self.store.own_leave_ops() {
             server_link::deliver_farewell(self, &ops);
         }
-        if let Err(e) = self.store.reset_to_solo() {
-            warn!("cannot reset circle after leaving: {e}");
+        match self.store.reset_to_solo() {
+            Ok(cancelled) => self.deliveries_changed(&cancelled),
+            Err(e) => warn!("cannot reset circle after leaving: {e}"),
         }
         net::reconcile_peers(self);
+        xfer::recheck_sources(self);
         self.emit(Event::CircleChanged);
         self.emit(Event::TimelineChanged { item: None });
     }
@@ -446,10 +600,12 @@ impl Inner {
         if let Err(e) = self.store.rollback_join() {
             warn!("cannot undo a failed join: {e}");
         }
-        if let Err(e) = self.store.reset_to_solo() {
-            warn!("cannot reset circle after a failed join: {e}");
+        match self.store.reset_to_solo() {
+            Ok(cancelled) => self.deliveries_changed(&cancelled),
+            Err(e) => warn!("cannot reset circle after a failed join: {e}"),
         }
         net::reconcile_peers(self);
+        xfer::recheck_sources(self);
         self.emit(Event::CircleChanged);
     }
 
@@ -495,10 +651,12 @@ impl Inner {
             });
             return;
         }
-        if let Err(e) = self.store.reset_to_solo() {
-            warn!("cannot reset circle after removal: {e}");
+        match self.store.reset_to_solo() {
+            Ok(cancelled) => self.deliveries_changed(&cancelled),
+            Err(e) => warn!("cannot reset circle after removal: {e}"),
         }
         net::reconcile_peers(self);
+        xfer::recheck_sources(self);
         self.emit_error(
             ErrorCode::RemovedFromCircle,
             "this device was removed from the circle by another device",
@@ -507,6 +665,34 @@ impl Inner {
         self.emit(Event::CircleChanged);
         self.emit(Event::TimelineChanged { item: None });
     }
+}
+
+/// Gives up deliveries that waited longer than `Tuning::delivery_ttl` and
+/// drops old saved retractions, now and then while the node runs.
+fn spawn_expiry(inner: &Arc<Inner>) {
+    let ttl = inner.cfg.tuning.delivery_ttl;
+    let every = (ttl / 4).clamp(Duration::from_millis(100), Duration::from_secs(3600));
+    let weak = Arc::downgrade(inner);
+    let cancel = inner.shutdown.clone();
+    inner.rt.spawn(async move {
+        loop {
+            {
+                let Some(inner) = weak.upgrade() else {
+                    return;
+                };
+                let now = hlc::wall_ms();
+                match inner.store.expire_deliveries(now, ttl) {
+                    Ok(changed) => inner.deliveries_changed(&changed),
+                    Err(e) => debug!("cannot expire deliveries: {e}"),
+                }
+                let _ = inner.store.prune_retracts(now);
+            }
+            tokio::select! {
+                _ = cancel.cancelled() => return,
+                _ = tokio::time::sleep(every) => {}
+            }
+        }
+    });
 }
 
 fn load_settings(store: &Store, cfg: &NodeConfig) -> Result<Settings> {
@@ -681,6 +867,8 @@ impl Node {
         let settings = load_settings(&store, &config)?;
         let (events, _) = broadcast::channel(config.tuning.event_capacity.max(16));
         let (new_ops, _) = broadcast::channel(4096);
+        let (new_msgs, _) = broadcast::channel(1024);
+        let (files_done, _) = broadcast::channel(256);
         let delivery: Arc<dyn OfflineDelivery> = config
             .offline_delivery
             .clone()
@@ -698,6 +886,9 @@ impl Node {
             me,
             events,
             new_ops,
+            new_msgs,
+            files_done,
+            deliveries_gen: watch::channel(0).0,
             resync: watch::channel(0).0,
             tail: watch::channel(0).0,
             not_recognized_at: Mutex::new(None),
@@ -732,14 +923,11 @@ impl Node {
         });
         if new_circle {
             // First start: announce name and platform in the log.
-            inner.local_op(
-                OpBody::DeviceInfo {
-                    name,
-                    platform: inner.cfg.platform,
-                    relay_url: None,
-                },
-                None,
-            )?;
+            inner.local_op(OpBody::DeviceInfo {
+                name,
+                platform: inner.cfg.platform,
+                relay_url: None,
+            })?;
         }
         if server_link::active(&inner) {
             // The official relay refuses devices the server does not know,
@@ -754,6 +942,7 @@ impl Node {
         xfer::sweep_stale_parts(&inner);
         crate::storage::sweep_orphans(&inner);
         xfer::resume_downloads(&inner);
+        spawn_expiry(&inner);
         // A join that was in progress when the process ended: it gets the
         // same time as a fresh one, then it is given up.
         if let Ok(Some(host)) = inner.store.joining() {
@@ -934,8 +1123,8 @@ impl Node {
     ///
     /// Resolves once the other device's user accepted (or declined) the
     /// request. On success this device's previous single-device circle is
-    /// abandoned; its own timeline content is kept and synced to the new
-    /// circle.
+    /// abandoned; the messages it holds stay here (they are not sent to the
+    /// new circle).
     pub async fn join(&self, ticket: &str) -> Result<()> {
         info!("pairing: joining");
         let result = crate::pair::join(&self.inner, ticket).await;
@@ -1007,7 +1196,8 @@ impl Node {
     }
 
     /// Leaves the circle: tells the other members, then continues as a new
-    /// single-device circle. Own timeline content is kept.
+    /// single-device circle. The messages held here stay; what was not
+    /// delivered yet is not sent any more.
     pub async fn leave_circle(&self) -> Result<()> {
         let inner = &self.inner;
         let members = inner.store.active_members()?;
@@ -1050,74 +1240,66 @@ impl Node {
             .store
             .member(&inner.me)?
             .ok_or_else(|| Error::Storage("own member row is missing".into()))?;
-        inner.local_op(
-            OpBody::DeviceInfo {
-                name: name.to_string(),
-                platform: inner.cfg.platform,
-                relay_url: row.relay_url,
-            },
-            None,
-        )?;
+        inner.local_op(OpBody::DeviceInfo {
+            name: name.to_string(),
+            platform: inner.cfg.platform,
+            relay_url: row.relay_url,
+        })?;
         Ok(())
     }
 
-    /// Adds a text message to the timeline.
-    pub fn send_text(&self, text: &str) -> Result<ItemId> {
-        let op = self.inner.local_op(
-            OpBody::Text {
-                text: text.to_string(),
-            },
-            None,
+    /// Sends a text to `to` (`docs/p2p-design.md` 7). Errors:
+    /// `InvalidArgument` (empty), `TooLarge` (over 1 MiB, or more than 64
+    /// recipients), `NoRecipients` (nobody else to send to), `NotMember` (a
+    /// named device is not another member), `InvalidState` (joining or
+    /// leaving a circle).
+    pub fn send_text(&self, text: &str, to: SendTo) -> Result<ItemId> {
+        let inner = &self.inner;
+        let msgs = inner.store.send_msgs(
+            &inner.secret,
+            &to,
+            vec![(
+                MsgBody::Text {
+                    text: text.to_string(),
+                },
+                None,
+            )],
         )?;
-        Ok(op.id())
+        inner.after_send(&msgs);
+        msgs.first()
+            .map(Msg::id)
+            .ok_or_else(|| Error::Storage("the message was not written".into()))
     }
 
-    /// Adds files to the timeline. Directories are sent recursively; their
-    /// files share a batch id and carry their relative path. The files are
-    /// not copied: they are read from their current location when another
-    /// device downloads them (desktop). Paths inside the data directory are
+    /// Sends files to `to`. Directories are sent recursively; their files
+    /// share a batch id and carry their relative path. The files are not
+    /// copied: they are read from their current location when a recipient
+    /// downloads them (desktop). Paths inside the data directory are
     /// refused, except files FerryBeam keeps (forwarding a received file).
-    pub async fn send_files(&self, paths: Vec<PathBuf>) -> Result<Vec<ItemId>> {
-        self.send_files_to(paths, Vec::new()).await
-    }
-
-    /// `send_files` for some devices only: `recipients` download the files
-    /// on their own; the other members list them and download them when
-    /// asked. Empty = every device. Each recipient must be another active
-    /// member (`InvalidArgument` otherwise).
-    pub async fn send_files_to(
-        &self,
-        mut paths: Vec<PathBuf>,
-        recipients: Vec<DeviceId>,
-    ) -> Result<Vec<ItemId>> {
+    /// Errors: those of `send_text`, and the file errors of
+    /// `docs/core-api.md` 5.4.
+    pub async fn send_files(&self, mut paths: Vec<PathBuf>, to: SendTo) -> Result<Vec<ItemId>> {
         if paths.is_empty() {
             return Err(Error::InvalidArgument("no files given".into()));
         }
-        let recipients = self.check_recipients(recipients)?;
         crate::storage::check_send_paths(&self.inner, &mut paths)?;
-        self.send_paths(paths, recipients).await
+        self.check_send_to(&to)?;
+        self.send_paths(paths, to).await
     }
 
     /// Moves the files (or folders) into FerryBeam (`<data_dir>/files/sent/`)
-    /// and sends them from there (phones: the app passes the temporary
-    /// copies it made of what the user picked; the originals disappear).
-    /// The entries refer to the kept copies, recorded relative to the data
-    /// directory. Errors: those of `send_files`, and `InvalidArgument` for
-    /// paths inside the data directory.
-    pub async fn send_files_moving(&self, paths: Vec<PathBuf>) -> Result<Vec<ItemId>> {
-        self.send_files_moving_to(paths, Vec::new()).await
-    }
-
-    /// `send_files_moving` for some devices only (see `send_files_to`).
-    pub async fn send_files_moving_to(
-        &self,
-        paths: Vec<PathBuf>,
-        recipients: Vec<DeviceId>,
-    ) -> Result<Vec<ItemId>> {
-        let recipients = self.check_recipients(recipients)?;
+    /// and sends them from there to `to` (phones: the app passes the
+    /// temporary copies it made of what the user picked; the originals
+    /// disappear). The messages refer to the kept copies, recorded relative
+    /// to the data directory. Errors: those of `send_files`, and
+    /// `InvalidArgument` for paths inside the data directory.
+    pub async fn send_files_moving(&self, paths: Vec<PathBuf>, to: SendTo) -> Result<Vec<ItemId>> {
+        // Nothing is moved unless it can be sent.
+        crate::storage::check_hand_over(&self.inner, &paths)?;
+        self.check_send_to(&to)?;
         let inner = self.inner.clone();
         let dir = crate::storage::new_sent_dir(&inner);
-        // Held until the entries are written (or the send failed).
+        // Held until the messages are written (or the send failed).
         let _moving = crate::storage::MovingIn::new(&inner, dir.clone());
         let moved = self
             .inner
@@ -1125,40 +1307,54 @@ impl Node {
             .spawn_blocking(move || crate::storage::move_in(&inner, &paths, &dir))
             .await
             .map_err(|e| Error::Io(format!("moving files failed: {e}")))??;
-        self.send_paths(moved, recipients).await
+        self.send_paths(moved, to).await
     }
 
-    /// Recipients as written into file entries: no duplicates, each one
-    /// another active member.
-    fn check_recipients(&self, mut recipients: Vec<DeviceId>) -> Result<Vec<DeviceId>> {
-        recipients.sort();
-        recipients.dedup();
-        if recipients.len() > crate::op::MAX_RECIPIENTS {
-            return Err(Error::InvalidArgument("too many recipients".into()));
+    /// Checks the recipients before any file is read or moved (they are
+    /// checked again when the messages are written).
+    fn check_send_to(&self, to: &SendTo) -> Result<()> {
+        let inner = &self.inner;
+        if inner.store.leaving()? || inner.store.joining()?.is_some() {
+            return Err(Error::InvalidState(
+                "this device is joining or leaving a circle".into(),
+            ));
         }
-        if recipients.is_empty() {
-            return Ok(recipients);
-        }
-        let members = self.inner.store.active_members()?;
-        for device in &recipients {
-            if *device == self.inner.me || !members.iter().any(|m| m.device == *device) {
-                return Err(Error::InvalidArgument(format!(
-                    "{} is not another device of this circle",
-                    device.short()
-                )));
+        let others: Vec<DeviceId> = inner
+            .store
+            .active_members()?
+            .into_iter()
+            .map(|m| m.device)
+            .filter(|d| *d != inner.me)
+            .collect();
+        let named: Vec<DeviceId> = match to {
+            SendTo::All => others.clone(),
+            SendTo::Devices(list) => {
+                let mut list: Vec<DeviceId> =
+                    list.iter().copied().filter(|d| *d != inner.me).collect();
+                list.sort();
+                list.dedup();
+                if list.iter().any(|d| !others.contains(d)) {
+                    return Err(Error::NotMember);
+                }
+                list
             }
+        };
+        if named.is_empty() {
+            return Err(Error::NoRecipients);
         }
-        Ok(recipients)
+        if named.len() > crate::msg::MAX_RECIPIENTS {
+            return Err(Error::TooLarge(format!(
+                "a message goes to at most {} devices",
+                crate::msg::MAX_RECIPIENTS
+            )));
+        }
+        Ok(())
     }
 
-    async fn send_paths(
-        &self,
-        paths: Vec<PathBuf>,
-        recipients: Vec<DeviceId>,
-    ) -> Result<Vec<ItemId>> {
+    async fn send_paths(&self, paths: Vec<PathBuf>, to: SendTo) -> Result<Vec<ItemId>> {
         let inner = self.inner.clone();
-        // Every file is hashed before its entry is written: the hash is
-        // part of the signed entry, so receivers can verify the content
+        // Every file is hashed before its message is written: the hash is
+        // part of the signed message, so recipients can verify the content
         // whoever serves it. This reads each file once; progress is
         // reported with `SendPreparing` events.
         let send_id = inner.next_id();
@@ -1186,31 +1382,47 @@ impl Node {
             })
             .await
             .map_err(|e| Error::Io(format!("file scan failed: {e}")))??;
-        let mut bodies = bodies;
-        for (body, _) in &mut bodies {
-            if let OpBody::File { recipients: r, .. } = body {
-                r.clone_from(&recipients);
-            }
-        }
         if bodies.is_empty() {
             return Err(Error::InvalidArgument(
                 "nothing to send (empty folder)".into(),
             ));
         }
-        let (ops, outcome) = inner.store.append_local_many(&inner.secret, bodies)?;
-        inner.after_ingest(outcome, None);
-        Ok(ops.iter().map(Op::id).collect())
+        let msgs = inner.store.send_msgs(&inner.secret, &to, bodies)?;
+        inner.after_send(&msgs);
+        Ok(msgs.iter().map(Msg::id).collect())
     }
 
-    /// Reads a page of the timeline, newest first. `before` (exclusive) is
-    /// the oldest item of the previous page; `None` starts at the newest.
-    pub fn timeline(&self, before: Option<ItemId>, limit: usize) -> Result<Vec<TimelineItem>> {
-        let mut items = self
-            .inner
-            .store
-            .timeline(before.as_ref(), limit.clamp(1, MAX_TIMELINE_PAGE))?;
+    /// Reads a page of the timeline, newest first.    /// Reads a page of the timeline in `scope`, newest first. `before`
+    /// (exclusive) is the oldest item of the previous page; `None` starts
+    /// at the newest. Retractions and messages this version does not
+    /// understand are not listed. Errors: `NotFound` (`before` is not a
+    /// message held here).
+    pub fn timeline(
+        &self,
+        scope: Scope,
+        before: Option<ItemId>,
+        limit: usize,
+    ) -> Result<Vec<TimelineItem>> {
+        let mut items = self.inner.store.timeline(
+            &scope,
+            before.as_ref(),
+            limit.clamp(1, MAX_TIMELINE_PAGE),
+        )?;
         self.fill_paths(&mut items);
         Ok(items)
+    }
+
+    /// The conversation list: "all devices" (when there are messages to all
+    /// devices or at least two other members), then each other device that
+    /// is a member now or has messages with this one; most recent first.
+    pub fn conversations(&self) -> Result<Vec<Conversation>> {
+        let mut list = self.inner.store.conversations()?;
+        for conversation in &mut list {
+            if let Some(item) = conversation.last.as_mut() {
+                self.fill_paths(std::slice::from_mut(item));
+            }
+        }
+        Ok(list)
     }
 
     /// Reads one timeline item. `None` when unknown or deleted.
@@ -1283,16 +1495,57 @@ impl Node {
         xfer::confirm_relay(&self.inner, item, allow)
     }
 
-    /// Deletes a timeline item for the whole circle (tombstone). The copy
-    /// FerryBeam keeps of the file (if any) is deleted as well, on every
-    /// device; exported copies and files outside FerryBeam stay.
+    /// Deletes a message on this device only. Its download stops, its
+    /// partial file and the copy FerryBeam keeps of its file are deleted
+    /// (exported copies and files outside FerryBeam stay); it never comes
+    /// back here. When it is this device's message, what was not delivered
+    /// of it is not sent any more. Other devices keep it. Errors:
+    /// `NotFound`.
     pub fn delete(&self, item: ItemId) -> Result<()> {
         let inner = &self.inner;
-        if inner.store.item(&item)?.is_none() {
-            return Err(Error::NotFound(format!("timeline item {item}")));
-        }
-        inner.local_op(OpBody::Delete { target: item }, None)?;
+        inner.store.delete_msg(&item)?;
+        inner.forget_files(&[item]);
+        inner.emit(Event::TimelineChanged { item: Some(item) });
+        bump(&inner.deliveries_gen);
         Ok(())
+    }
+
+    /// Deletes a message here and on every other device involved in it
+    /// (its author and recipients that are members): deletes it as
+    /// [`Node::delete`] does, then sends them a retraction. Errors:
+    /// `NotFound`, `InvalidState` (joining or leaving a circle while others
+    /// would have to be told).
+    pub fn delete_everywhere(&self, item: ItemId) -> Result<()> {
+        let inner = &self.inner;
+        let (_, retract) = inner.store.delete_everywhere(&inner.secret, &item)?;
+        inner.forget_files(&[item]);
+        inner.emit(Event::TimelineChanged { item: Some(item) });
+        match retract {
+            Some(r) => inner.after_send(&[r]),
+            None => bump(&inner.deliveries_gen),
+        }
+        Ok(())
+    }
+
+    /// Waits until no delivery of these messages (this device's) is
+    /// `waiting` any more: each recipient confirmed it or it is in the
+    /// recipient's mailbox (or it was given up). Returns `false` when
+    /// `timeout` passes first. Messages of other devices count as done.
+    pub async fn wait_delivered(&self, items: Vec<ItemId>, timeout: Duration) -> bool {
+        let mut rx = self.inner.deliveries_gen.subscribe();
+        let deadline = tokio::time::Instant::now() + timeout;
+        loop {
+            match self.inner.store.any_waiting(&items) {
+                Ok(false) => return true,
+                Ok(true) => {}
+                Err(_) => return false,
+            }
+            tokio::select! {
+                _ = tokio::time::sleep_until(deadline) => return false,
+                _ = tokio::time::sleep(Duration::from_millis(200)) => {}
+                r = rx.changed() => if r.is_err() { return false },
+            }
+        }
     }
 
     /// Copies the local copies of `items` into `dest_dir` (folders of the
@@ -1438,11 +1691,14 @@ impl Node {
         server_link::status(&self.inner)
     }
 
-    /// Decrypts a mailbox envelope addressed to this device and applies the
-    /// operation(s) inside. Returns `true` when at least one operation was
-    /// new. Accepts both envelope versions (one operation, or a batch).
+    /// Decrypts a mailbox envelope addressed to this device and takes in
+    /// the ledger operations and messages inside. Returns `true` when at
+    /// least one of them was new. Errors: `Crypto` (not for this device,
+    /// damaged, unknown version, nothing inside verifies), `TooLarge`,
+    /// `NotMember` (nothing could be taken in because of who sent it).
     ///
-    /// Safe to call with duplicates and in any order relative to direct sync.
+    /// Safe to call with duplicates and in any order relative to direct
+    /// connections.
     pub fn ingest_envelope(&self, envelope: &[u8]) -> Result<bool> {
         self.inner.ingest_envelope(envelope)
     }
@@ -1464,10 +1720,11 @@ impl Node {
         server_link::network_changed(&self.inner);
     }
 
-    /// Waits until every connected peer has exchanged its backlog with this
-    /// device and acknowledged everything this device has, or until
-    /// `timeout` passes. Returns `true` when in sync with at least one peer
-    /// and with every connected peer.
+    /// Waits until every connected peer has exchanged its ledger backlog
+    /// with this device and acknowledged all of this device's ledger, or
+    /// until `timeout` passes. Returns `true` when in sync with at least one
+    /// peer and with every connected peer. Says nothing about messages (see
+    /// [`Node::wait_delivered`]).
     pub async fn wait_synced(&self, timeout: Duration) -> bool {
         let mut rx = self.inner.peer_gen.subscribe();
         let deadline = tokio::time::Instant::now() + timeout;
@@ -1553,6 +1810,52 @@ impl Node {
         self.inner
             .backlogs_sent
             .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Test hook: the signed message `id` as held here.
+    #[cfg(feature = "test-utils")]
+    pub fn debug_message(&self, id: ItemId) -> Option<Msg> {
+        self.inner.store.msg(&id).ok().flatten()
+    }
+
+    /// Test hook: takes in messages as if they had come from the mailbox
+    /// (`via = None`) or over a direct connection with `via`; returns the
+    /// answers that would be sent.
+    #[cfg(feature = "test-utils")]
+    pub fn debug_receive_msgs(
+        &self,
+        msgs: &[Msg],
+        via: Option<DeviceId>,
+    ) -> Result<Vec<crate::store::Verdict>> {
+        let outcome = self.inner.receive_msgs(msgs, via)?;
+        Ok(outcome.verdicts.into_iter().map(|(_, v)| v).collect())
+    }
+
+    /// Test hook: asks `source` for the file of `item` as a download would,
+    /// and returns the status it answers with (`"Ok"`, `"NotFound"`, ...).
+    #[cfg(feature = "test-utils")]
+    pub async fn debug_request_file(&self, source: DeviceId, item: ItemId) -> Result<String> {
+        let status = xfer::debug_request(&self.inner, source, item).await?;
+        Ok(format!("{status:?}"))
+    }
+
+    /// Test hook: every message held here (retractions included), oldest
+    /// first.
+    #[cfg(feature = "test-utils")]
+    pub fn debug_messages(&self) -> Vec<Msg> {
+        self.inner.store.all_msgs().unwrap_or_default()
+    }
+
+    /// Test hook: number of messages held here (any kind).
+    #[cfg(feature = "test-utils")]
+    pub fn debug_msg_count(&self) -> u64 {
+        self.inner.store.msg_count().unwrap_or(0)
+    }
+
+    /// Test hook: retractions kept for messages that did not arrive.
+    #[cfg(feature = "test-utils")]
+    pub fn debug_saved_retracts(&self) -> u64 {
+        self.inner.store.saved_retracts().unwrap_or(0)
     }
 
     /// Test hook: takes in operations as if a peer had sent them.

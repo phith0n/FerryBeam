@@ -1,12 +1,18 @@
-//! Sync protocol (`ferrybeam/sync/1`).
+//! Sync protocol (`ferrybeam/sync/2`).
 //!
 //! One bidirectional stream per connection, opened by the dialer. Both sides
 //! send a `Hello` with their circle id and version vector. Then each side
-//! sends what the other lacks (membership operations first, so every author
-//! is known before its operations arrive), marks the end of that backlog,
-//! and keeps forwarding new operations as they appear. The receiver answers
-//! every batch with `Have` (its version vector), which is how a sender knows
-//! what has really arrived.
+//! sends what the other lacks of the ledger (certificates first, so every
+//! removal is known before the operations that depend on it), marks the end
+//! of that backlog, and keeps forwarding new ledger operations as they
+//! appear. The receiver answers every batch with `Have` (its version
+//! vector), which is how a sender knows what has really arrived.
+//!
+//! Once both sides sent their backlog, each sends the other the messages it
+//! wrote for it that the other has not confirmed (`Msgs`), then new ones as
+//! they are written; the receiver answers each with `MsgAcks` after storing
+//! it (`docs/p2p-design.md` 6.2). Messages only ever go from their author
+//! to a recipient: nothing received is passed on.
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -18,19 +24,20 @@ use std::{
 };
 
 use iroh::endpoint::{Connection, RecvStream, SendStream};
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{broadcast, mpsc, Notify};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, warn};
 
 use crate::{
     error::{Error, Result},
     hlc,
+    msg::Msg,
     net::{self, Net, SessionHandle},
     node::{lock, Inner},
     op::{Op, OpBody},
-    proto::{self, sync_frame::Kind, RejectCode, SyncFrame},
-    store::Outcome,
-    types::{CircleId, ConnState, DeviceId},
+    proto::{self, sync_frame::Kind, MsgAckState, RejectCode, SyncFrame},
+    store::{self, Outcome},
+    types::{CircleId, ConnState, DeviceId, ItemId},
     wire::{
         read_frame, read_frame_timeout, write_frame, ALPN_SYNC, CLOSE_DUPLICATE, CLOSE_NOT_MEMBER,
         CLOSE_OK, CLOSE_PROTOCOL, CLOSE_RETRY, MAX_SYNC_FRAME,
@@ -43,6 +50,13 @@ const MAX_OPS_PER_FRAME: usize = 5_000;
 const SEND_BATCH_OPS: usize = 500;
 /// Approximate payload bytes per frame when sending.
 const SEND_BATCH_BYTES: usize = 1024 * 1024;
+/// Most messages in one `Msgs` frame (both ways).
+const MAX_MSGS_PER_FRAME: usize = 1024;
+/// Approximate bytes of messages per frame when sending (a text message
+/// is at most 1.25 MiB, the frame limit is 8 MiB).
+const SEND_MSG_BYTES: usize = 4 * 1024 * 1024;
+/// Most answers in one `MsgAcks` frame.
+const MAX_ACKS_PER_FRAME: usize = 4096;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 /// Largest hello accepted, read before the other side is authorized. The
 /// largest legitimate hello holds 2048 version vector entries (about 80
@@ -704,6 +718,8 @@ fn register(
     let cancel = net.cancel.child_token();
     let acked = Arc::new(Mutex::new(vv_from_proto(&candidate.hello.vv)));
     let peer_backlog_done = Arc::new(AtomicBool::new(false));
+    let peer_ready = Arc::new(Notify::new());
+    let own_backlog_done = Arc::new(AtomicBool::new(false));
     let (cmd_tx, cmd_rx) = mpsc::channel::<WriterCmd>(256);
     let liveness = Liveness {
         tx: cmd_tx.clone(),
@@ -768,6 +784,8 @@ fn register(
             cancel,
             acked,
             peer_backlog_done,
+            peer_ready,
+            own_backlog_done,
             cmd_tx,
             cmd_rx,
             frames: liveness.frames,
@@ -785,6 +803,10 @@ struct Session {
     cancel: CancellationToken,
     acked: Arc<Mutex<BTreeMap<DeviceId, u64>>>,
     peer_backlog_done: Arc<AtomicBool>,
+    /// Signalled when the peer's backlog is done (messages may go).
+    peer_ready: Arc<Notify>,
+    /// This side sent the frame that ends its backlog.
+    own_backlog_done: Arc<AtomicBool>,
     cmd_tx: mpsc::Sender<WriterCmd>,
     cmd_rx: mpsc::Receiver<WriterCmd>,
     frames: Arc<AtomicU64>,
@@ -851,6 +873,11 @@ async fn run_session(inner: Arc<Inner>, s: Session, send: SendStream, mut recv: 
         s.cmd_rx,
         s.acked.clone(),
         s.cancel.clone(),
+        MsgGate {
+            peer_backlog_done: s.peer_backlog_done.clone(),
+            peer_ready: s.peer_ready.clone(),
+            own_backlog_done: s.own_backlog_done.clone(),
+        },
     ));
 
     let mut deferred: Vec<Op> = Vec::new();
@@ -923,6 +950,7 @@ async fn run_session(inner: Arc<Inner>, s: Session, send: SendStream, mut recv: 
                 }
                 if backlog_done {
                     s.peer_backlog_done.store(true, Ordering::Relaxed);
+                    s.peer_ready.notify_one();
                 }
                 // An operation waits for a removal its author knew of: ask
                 // the peer to send again what it has (certificates first).
@@ -1017,6 +1045,53 @@ async fn run_session(inner: Arc<Inner>, s: Session, send: SendStream, mut recv: 
                 }
                 inner.bump_peers();
             }
+            Some(Kind::Msgs(msgs)) => {
+                // Messages come only after both backlogs, and in frames of
+                // limited size.
+                if !s.peer_backlog_done.load(Ordering::Relaxed)
+                    || !s.own_backlog_done.load(Ordering::Relaxed)
+                    || msgs.msgs.len() > MAX_MSGS_PER_FRAME
+                {
+                    warn!(peer = %peer.short(), "messages before the backlogs ended, or too many; dropping the session");
+                    close_code = CLOSE_PROTOCOL;
+                    break;
+                }
+                let acks = match take_msgs(&inner, peer, msgs.msgs).await {
+                    Ok(acks) => acks,
+                    Err(e) => {
+                        warn!(peer = %peer.short(), "cannot store messages: {e}");
+                        break;
+                    }
+                };
+                if !acks.is_empty() {
+                    let frame = frame(Kind::MsgAcks(proto::SyncMsgAcks { acks }));
+                    if cmd_tx.send(WriterCmd::Frame(frame)).await.is_err() {
+                        break;
+                    }
+                }
+            }
+            Some(Kind::MsgAcks(acks)) => {
+                if acks.acks.len() > MAX_ACKS_PER_FRAME {
+                    close_code = CLOSE_PROTOCOL;
+                    break;
+                }
+                let answers: Vec<(ItemId, MsgAckState)> = acks
+                    .acks
+                    .iter()
+                    .filter_map(|a| {
+                        let author = DeviceId::from_slice(&a.author).ok()?;
+                        let state = MsgAckState::try_from(a.state).ok()?;
+                        Some((ItemId::new(author, a.stamp), state))
+                    })
+                    .collect();
+                match inner.store.apply_acks(&peer, &answers) {
+                    Ok(changed) => inner.deliveries_changed(&changed),
+                    Err(e) => {
+                        warn!("cannot record delivery answers: {e}");
+                        break;
+                    }
+                }
+            }
             Some(Kind::Reject(reject)) => {
                 handle_reject(&inner, &peer, reject).await;
                 break;
@@ -1042,6 +1117,138 @@ async fn run_session(inner: Arc<Inner>, s: Session, send: SendStream, mut recv: 
     debug!(peer = %peer.short(), session = s.id, "sync session ended");
 }
 
+/// Verifies and stores messages that came on the session with `peer`;
+/// returns the answers to send back (after storing, as the design wants).
+async fn take_msgs(
+    inner: &Arc<Inner>,
+    peer: DeviceId,
+    signed: Vec<proto::SignedMsg>,
+) -> Result<Vec<proto::MsgAck>> {
+    let worker = inner.clone();
+    let rt = inner.rt.clone();
+    let (outcome, refused) = rt
+        .spawn_blocking(move || -> Result<_> {
+            let mut ok = Vec::with_capacity(signed.len());
+            let mut refused = Vec::new();
+            for s in &signed {
+                match Msg::verify(s) {
+                    Ok(msg) => ok.push(msg),
+                    Err(e) => {
+                        debug!(peer = %peer.short(), "message refused: {e}");
+                        // Answered when it can be named at all.
+                        refused.extend(Msg::peek_id(&s.payload));
+                    }
+                }
+            }
+            let outcome = worker.store.receive_msgs(&ok, Some(peer), hlc::wall_ms())?;
+            Ok((outcome, refused))
+        })
+        .await
+        .map_err(|e| Error::Storage(format!("message task failed: {e}")))??;
+    inner.after_msgs(&outcome);
+    let ack = |id: &ItemId, state: MsgAckState| proto::MsgAck {
+        author: id.author.as_bytes().to_vec(),
+        stamp: id.seq,
+        state: state as i32,
+    };
+    let mut acks: Vec<proto::MsgAck> = outcome
+        .verdicts
+        .iter()
+        .map(|(id, verdict)| {
+            ack(
+                id,
+                match verdict {
+                    store::Verdict::Received => MsgAckState::Received,
+                    store::Verdict::Refused => MsgAckState::Refused,
+                },
+            )
+        })
+        .collect();
+    acks.extend(refused.iter().map(|id| ack(id, MsgAckState::Refused)));
+    Ok(acks)
+}
+
+/// What the writer needs to know to start sending messages: both backlogs
+/// have to be done.
+struct MsgGate {
+    peer_backlog_done: Arc<AtomicBool>,
+    peer_ready: Arc<Notify>,
+    own_backlog_done: Arc<AtomicBool>,
+}
+
+/// Sends `peer` every message of this device it has not confirmed yet, and
+/// the `file_done` answers it is owed as the author of files completed
+/// here.
+async fn send_msg_backlog(
+    inner: &Arc<Inner>,
+    send: &mut SendStream,
+    peer: &DeviceId,
+) -> Result<()> {
+    // Given-up deliveries are not tried again.
+    if let Ok(changed) = inner
+        .store
+        .expire_deliveries(hlc::wall_ms(), inner.cfg.tuning.delivery_ttl)
+    {
+        inner.deliveries_changed(&changed);
+    }
+    let msgs = inner.store.outgoing_to(peer)?;
+    send_msgs(send, &msgs).await?;
+    let told = inner.store.file_done_untold(peer)?;
+    for chunk in told.chunks(MAX_ACKS_PER_FRAME) {
+        send_file_done(inner, send, peer, chunk).await?;
+    }
+    Ok(())
+}
+
+/// Sends messages in frames of limited size.
+async fn send_msgs(send: &mut SendStream, msgs: &[Msg]) -> Result<()> {
+    let mut batch: Vec<proto::SignedMsg> = Vec::new();
+    let mut bytes = 0usize;
+    for msg in msgs {
+        if !batch.is_empty()
+            && (batch.len() >= MAX_MSGS_PER_FRAME || bytes + msg.wire_len() > SEND_MSG_BYTES)
+        {
+            let frame = frame(Kind::Msgs(proto::SyncMsgs {
+                msgs: std::mem::take(&mut batch),
+            }));
+            write_frame(send, &frame).await?;
+            bytes = 0;
+        }
+        bytes += msg.wire_len();
+        batch.push(msg.to_signed());
+    }
+    if !batch.is_empty() {
+        write_frame(send, &frame(Kind::Msgs(proto::SyncMsgs { msgs: batch }))).await?;
+    }
+    Ok(())
+}
+
+/// Tells `author` that the files of its messages `stamps` are complete
+/// here, and notes that it was told.
+async fn send_file_done(
+    inner: &Arc<Inner>,
+    send: &mut SendStream,
+    author: &DeviceId,
+    stamps: &[u64],
+) -> Result<()> {
+    if stamps.is_empty() {
+        return Ok(());
+    }
+    let acks = stamps
+        .iter()
+        .map(|stamp| proto::MsgAck {
+            author: author.as_bytes().to_vec(),
+            stamp: *stamp,
+            state: MsgAckState::FileDone as i32,
+        })
+        .collect();
+    write_frame(send, &frame(Kind::MsgAcks(proto::SyncMsgAcks { acks }))).await?;
+    for stamp in stamps {
+        inner.store.set_done_told(&ItemId::new(*author, *stamp))?;
+    }
+    Ok(())
+}
+
 async fn writer_loop(
     inner: Arc<Inner>,
     mut send: SendStream,
@@ -1049,19 +1256,58 @@ async fn writer_loop(
     mut cmd_rx: mpsc::Receiver<WriterCmd>,
     acked: Arc<Mutex<BTreeMap<DeviceId, u64>>>,
     cancel: CancellationToken,
+    gate: MsgGate,
 ) {
     // Subscribe before reading the backlog so nothing falls in between.
     let mut forwards = inner.new_ops.subscribe();
     let mut resync = inner.resync.subscribe();
     let mut tail = inner.tail.subscribe();
+    let mut new_msgs = inner.new_msgs.subscribe();
+    let mut files_done = inner.files_done.subscribe();
+    // Messages go once both sides sent their backlog.
+    let mut msgs_on = false;
     let result: Result<()> = async {
-        send_backlog(&inner, &mut send, &acked, true).await?;
+        send_backlog(&inner, &mut send, &acked, true, Some(&gate.own_backlog_done)).await?;
         loop {
+            if !msgs_on && gate.peer_backlog_done.load(Ordering::Relaxed) {
+                msgs_on = true;
+                send_msg_backlog(&inner, &mut send, &peer).await?;
+            }
             tokio::select! {
                 _ = cancel.cancelled() => return Ok(()),
+                _ = gate.peer_ready.notified(), if !msgs_on => {}
+                msg = new_msgs.recv() => match msg {
+                    Ok(msg) => {
+                        if msgs_on && msg.recipients.contains(&peer) {
+                            send_msgs(&mut send, std::slice::from_ref(&*msg)).await?;
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                        if msgs_on {
+                            send_msg_backlog(&inner, &mut send, &peer).await?;
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Closed) => return Ok(()),
+                },
+                done = files_done.recv() => match done {
+                    Ok(item) => {
+                        if msgs_on && item.author == peer {
+                            send_file_done(&inner, &mut send, &peer, &[item.seq]).await?;
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                        if msgs_on {
+                            let told = inner.store.file_done_untold(&peer)?;
+                            for chunk in told.chunks(MAX_ACKS_PER_FRAME) {
+                                send_file_done(&inner, &mut send, &peer, chunk).await?;
+                            }
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Closed) => return Ok(()),
+                },
                 cmd = cmd_rx.recv() => match cmd {
                     Some(WriterCmd::Frame(f)) => write_frame(&mut send, &f).await?,
-                    Some(WriterCmd::Backlog) => send_backlog(&inner, &mut send, &acked, false).await?,
+                    Some(WriterCmd::Backlog) => send_backlog(&inner, &mut send, &acked, false, None).await?,
                     None => return Ok(()),
                 },
                 fwd = forwards.recv() => match fwd {
@@ -1081,7 +1327,7 @@ async fn writer_loop(
                         write_frame(&mut send, &frame(Kind::Ops(ops))).await?;
                     }
                     Err(broadcast::error::RecvError::Lagged(_)) => {
-                        send_backlog(&inner, &mut send, &acked, false).await?;
+                        send_backlog(&inner, &mut send, &acked, false, None).await?;
                     }
                     Err(broadcast::error::RecvError::Closed) => return Ok(()),
                 },
@@ -1159,11 +1405,14 @@ pub(crate) async fn receive_backlog(
 }
 
 /// Sends every stored operation above the peer's acknowledged vector.
+/// With `mark_done`, ends with the frame that ends the backlog; `done` is
+/// set just before that frame goes out.
 pub(crate) async fn send_backlog(
     inner: &Arc<Inner>,
     send: &mut SendStream,
     acked: &Arc<Mutex<BTreeMap<DeviceId, u64>>>,
     mark_done: bool,
+    done: Option<&AtomicBool>,
 ) -> Result<()> {
     inner.backlogs_sent.fetch_add(1, Ordering::Relaxed);
     let peer_vv = lock(acked).clone();
@@ -1217,6 +1466,9 @@ pub(crate) async fn send_backlog(
     }
     send_tail(inner, send).await?;
     if mark_done {
+        if let Some(done) = done {
+            done.store(true, Ordering::Relaxed);
+        }
         let ops = proto::SyncOps {
             ops: batch,
             backlog_done: mark_done,

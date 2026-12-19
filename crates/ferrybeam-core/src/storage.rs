@@ -1,7 +1,7 @@
 //! Files FerryBeam keeps inside the data directory (`docs/design.md` 14).
 //!
 //! ```text
-//! <data_dir>/files/received/<first 16 hex digits of the author>-<seq>/<name>   received files (+ .fbpart)
+//! <data_dir>/files/received/<first 16 hex digits of the author>-<stamp>/<name> received files (+ .fbpart)
 //! <data_dir>/files/sent/<16 random hex digits>/<name or folder>                files handed over for sending
 //! ```
 //!
@@ -130,6 +130,34 @@ fn is_moving_in(inner: &Inner, path: &Path) -> bool {
 /// rename where possible, otherwise copy and delete. Paths inside the data
 /// directory, or containing it, are refused.
 pub(crate) fn move_in(inner: &Inner, paths: &[PathBuf], dir: &Path) -> Result<Vec<PathBuf>> {
+    check_hand_over(inner, paths)?;
+    fs::create_dir_all(dir)?;
+    let mut out = Vec::with_capacity(paths.len());
+    for path in paths {
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("file")
+            .to_string();
+        let mut target = None;
+        for index in 0..10_000u32 {
+            let candidate = dir.join(sanitize::numbered_name(&name, index));
+            if candidate.symlink_metadata().is_err() {
+                target = Some(candidate);
+                break;
+            }
+        }
+        let target = target.ok_or_else(|| Error::Io("no free file name".into()))?;
+        move_path(path, &target)?;
+        out.push(target);
+    }
+    Ok(out)
+}
+
+/// Checks what `send_files_moving` was given, before anything is moved:
+/// existing files or folders, not inside the data directory and not
+/// containing it, with usable names.
+pub(crate) fn check_hand_over(inner: &Inner, paths: &[PathBuf]) -> Result<()> {
     if paths.is_empty() {
         return Err(Error::InvalidArgument("no files given".into()));
     }
@@ -158,27 +186,7 @@ pub(crate) fn move_in(inner: &Inner, paths: &[PathBuf], dir: &Path) -> Result<Ve
             )));
         }
     }
-    fs::create_dir_all(dir)?;
-    let mut out = Vec::with_capacity(paths.len());
-    for path in paths {
-        let name = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("file")
-            .to_string();
-        let mut target = None;
-        for index in 0..10_000u32 {
-            let candidate = dir.join(sanitize::numbered_name(&name, index));
-            if candidate.symlink_metadata().is_err() {
-                target = Some(candidate);
-                break;
-            }
-        }
-        let target = target.ok_or_else(|| Error::Io("no free file name".into()))?;
-        move_path(path, &target)?;
-        out.push(target);
-    }
-    Ok(out)
+    Ok(())
 }
 
 fn random_hex() -> String {
@@ -255,7 +263,6 @@ pub(crate) fn export(inner: &Inner, items: &[ItemId], dest_dir: &Path) -> Result
         let meta = inner
             .store
             .file_meta(id)?
-            .filter(|m| !m.deleted)
             .ok_or_else(|| Error::NotFound(format!("file item {id}")))?;
         let row = inner
             .store
@@ -476,13 +483,7 @@ pub(crate) fn cleanup(inner: &Inner, rule: CleanupRule, dry_run: bool) -> Result
     let now = hlc::wall_ms();
     let mut all = inner.store.stored_files()?;
     let busy = busy_items(inner);
-    let others: Vec<_> = inner
-        .store
-        .active_members()?
-        .into_iter()
-        .map(|m| m.device)
-        .filter(|d| *d != inner.me)
-        .collect();
+    let ttl = inner.cfg.tuning.delivery_ttl;
     let candidates: Vec<StoredFile> = all
         .iter()
         .filter(|f| f.internal && !f.deleted && f.path.is_some())
@@ -502,12 +503,12 @@ pub(crate) fn cleanup(inner: &Inner, rule: CleanupRule, dry_run: bool) -> Result
             report.busy += 1;
             continue;
         }
-        if file.id.author == inner.me {
-            let handed = inner.store.handed(&file.id)?;
-            if others.iter().any(|m| !handed.contains(m)) {
-                report.kept_for_peers += 1;
-                continue;
-            }
+        // A file this device sent stays while a recipient may still fetch
+        // it: a delivery is not finished and the message is younger than
+        // `Tuning::delivery_ttl`.
+        if file.id.author == inner.me && inner.store.file_still_wanted(file.id.seq, now, ttl)? {
+            report.kept_for_peers += 1;
+            continue;
         }
         report.files += 1;
         if dry_run {
@@ -530,8 +531,8 @@ pub(crate) fn cleanup(inner: &Inner, rule: CleanupRule, dry_run: bool) -> Result
     Ok(report)
 }
 
-/// The item was deleted from the timeline: its internal copy goes too
-/// (nobody could see or export it any more). Files outside FerryBeam stay.
+/// The message was deleted here: its internal copy goes too (nobody could
+/// see or export it any more). Files outside FerryBeam stay.
 pub(crate) fn drop_deleted(inner: &Inner, item: &ItemId) {
     let mut all = match inner.store.stored_files() {
         Ok(all) => all,
