@@ -1137,6 +1137,9 @@ class L10nEn extends L10n {
   String get showInFolder => 'Show in folder';
 
   @override
+  String get settingsAutostartMac => 'Open at login';
+
+  @override
   String get settingsAutostartHintMac =>
       'FerryBeam starts in the menu bar, so it can receive without a window open.';
 

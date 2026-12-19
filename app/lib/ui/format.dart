@@ -132,6 +132,10 @@ void showErrorSnackBar(
   messenger.showSnackBar(
     SnackBar(
       content: Text(localizedError(l, code) ?? fallback ?? l.errGeneric),
+      // Flutter keeps a snackbar with an action up until it is dismissed;
+      // on a phone that covers the composer and holds back later notices.
+      persist: false,
+      duration: const Duration(seconds: 6),
       action: SnackBarAction(
         label: l.errDetails,
         onPressed: () => showFbDialog<void>(

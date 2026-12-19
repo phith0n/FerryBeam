@@ -359,6 +359,7 @@
   "relayDownAction": "Check settings",
   "showInFolder": "Show in folder",
 
+  "settingsAutostartMac": "Open at login",
   "settingsAutostartHintMac": "FerryBeam starts in the menu bar, so it can receive without a window open.",
   "menuSettings": "Settings…",
   "menuFile": "File",

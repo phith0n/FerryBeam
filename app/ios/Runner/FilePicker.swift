@@ -17,7 +17,12 @@ final class FilePicker: NSObject, PHPickerViewControllerDelegate,
 {
   private var completion: (([String]) -> Void)?
 
-  func pick(from presenter: UIViewController, completion: @escaping ([String]) -> Void) {
+  /// [anchor]: the button that opened the menu, in [presenter]'s view. Since
+  /// iOS 26 the action sheet is a popover on iPhone too, with an arrow.
+  func pick(
+    from presenter: UIViewController, anchor: CGRect? = nil,
+    completion: @escaping ([String]) -> Void
+  ) {
     if self.completion != nil {
       // A picker is already open.
       completion([])
@@ -38,10 +43,11 @@ final class FilePicker: NSObject, PHPickerViewControllerDelegate,
         [weak self] _ in self?.finish([])
       })
     if let popover = menu.popoverPresentationController {
-      // iPad: anchor the menu somewhere sensible.
       popover.sourceView = presenter.view
-      popover.sourceRect = CGRect(
-        x: presenter.view.bounds.midX, y: presenter.view.bounds.maxY - 80, width: 1, height: 1)
+      popover.sourceRect =
+        anchor
+        ?? CGRect(
+          x: presenter.view.bounds.midX, y: presenter.view.bounds.maxY - 80, width: 1, height: 1)
       popover.permittedArrowDirections = .down
     }
     presenter.present(menu, animated: true)

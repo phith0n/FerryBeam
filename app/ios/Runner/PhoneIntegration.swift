@@ -74,7 +74,16 @@ final class PhoneIntegration: NSObject, FlutterPlugin {
         result([String]())
         return
       }
-      picker.pick(from: presenter) { paths in result(paths) }
+      // The "+" button's frame in the Flutter view (logical pixels are
+      // points), so the menu's arrow points at it.
+      let args = call.arguments as? [String: Any]
+      var anchor: CGRect?
+      if let x = args?["x"] as? Double, let y = args?["y"] as? Double,
+        let w = args?["w"] as? Double, let h = args?["h"] as? Double
+      {
+        anchor = CGRect(x: x, y: y, width: w, height: h)
+      }
+      picker.pick(from: presenter, anchor: anchor) { paths in result(paths) }
     case "notify":
       let args = call.arguments as? [String: Any] ?? [:]
       notify(

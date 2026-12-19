@@ -1885,6 +1885,12 @@ abstract class L10n {
   /// **'Show in folder'**
   String get showInFolder;
 
+  /// No description provided for @settingsAutostartMac.
+  ///
+  /// In en, this message translates to:
+  /// **'Open at login'**
+  String get settingsAutostartMac;
+
   /// No description provided for @settingsAutostartHintMac.
   ///
   /// In en, this message translates to:

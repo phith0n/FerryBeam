@@ -564,6 +564,7 @@ class _ComposerState extends State<Composer> {
   final _text = TextEditingController();
   late final _focus = FocusNode(onKeyEvent: _onKey);
   final List<String> _staged = [];
+  final _attachKey = GlobalKey();
   bool _sending = false;
 
   @override
@@ -675,12 +676,19 @@ class _ComposerState extends State<Composer> {
     }
     final paths = photos
         ? await platform.pickPhotos()
-        : await platform.pickFiles();
+        : await platform.pickFiles(anchor: _attachButtonRect());
     // Phones hand over copies in the app's own cache (iOS FilePicker.swift,
     // Android file_selector), which the core moves into its storage.
     if (paths.isNotEmpty) {
       await app.sendFiles(paths, appCopies: !platform.isDesktop);
     }
+  }
+
+  /// Where the "+" button is on screen (iOS points its menu at it).
+  Rect? _attachButtonRect() {
+    final box = _attachKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return null;
+    return box.localToGlobal(Offset.zero) & box.size;
   }
 
   /// Paste (Command-V on a Mac, Ctrl+V elsewhere): files copied in the
@@ -765,6 +773,7 @@ class _ComposerState extends State<Composer> {
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               IconButton(
+                key: _attachKey,
                 tooltip: l.attachFiles,
                 onPressed: _attach,
                 icon: const Icon(Icons.add_rounded, size: 22),

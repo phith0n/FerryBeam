@@ -2179,6 +2179,41 @@ void main() {
       }
     });
 
+    testWidgets('auto-download is a checkmark list, not a dropdown', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      try {
+        final h = await pumpApp(
+          tester,
+          size: const Size(390, 1600),
+          desktop: false,
+          ios: true,
+        );
+        await tester.tap(find.text('Settings'));
+        await tester.pump();
+        expect(find.byType(PopupMenuButton<int>), findsNothing);
+        await tester.tap(find.byKey(const ValueKey('auto-download-row')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('choice-check')), findsOneWidget);
+
+        final never = find.byKey(const ValueKey('auto-download-0'));
+        await tester.tap(never);
+        await tester.pumpAndSettle();
+        expect(h.controller.settings?.autoDownloadLimit, 0);
+        expect(
+          find.descendant(
+            of: never,
+            matching: find.byKey(const ValueKey('choice-check')),
+          ),
+          findsOneWidget,
+        );
+        await h.close(tester);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+
     testWidgets('Android keeps the Material look', (tester) async {
       final h = await pumpApp(
         tester,

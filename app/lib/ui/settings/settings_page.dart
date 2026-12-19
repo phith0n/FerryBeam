@@ -47,16 +47,12 @@ class _SettingsPageState extends State<SettingsPage> {
       children: [
         SectionLabel(l.settingsDownloadSection),
         PaperCard(
-          child: SettingRow(
-            title: l.settingsAutoDownload,
-            subtitle: l.settingsAutoDownloadHint,
-            trailing: _AutoDownloadMenu(
-              value: settings.autoDownloadLimit,
-              onChanged: (limit) => app.updateSettings(
-                limit == null
-                    ? settings.copyWith(clearAutoDownloadLimit: true)
-                    : settings.copyWith(autoDownloadLimit: limit),
-              ),
+          child: _AutoDownloadSetting(
+            value: settings.autoDownloadLimit,
+            onChanged: (limit) => app.updateSettings(
+              limit == null
+                  ? settings.copyWith(clearAutoDownloadLimit: true)
+                  : settings.copyWith(autoDownloadLimit: limit),
             ),
           ),
         ),
@@ -68,7 +64,9 @@ class _SettingsPageState extends State<SettingsPage> {
           SectionLabel(l.settingsComputerSection),
           PaperCard(
             child: SettingRow(
-              title: l.settingsAutostart,
+              title: platform.isMacOS
+                  ? l.settingsAutostartMac
+                  : l.settingsAutostart,
               // Where FerryBeam waits without a window: the menu bar on a
               // Mac, the tray (notification area) on Windows.
               subtitle: platform.isMacOS
@@ -135,6 +133,104 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 }
 
+const _mb = 1024 * 1024;
+const _unlimited = -1;
+const _autoDownloadChoices = [0, 20 * _mb, 100 * _mb, 1024 * _mb, _unlimited];
+
+String _autoDownloadLabel(L10n l, int choice) => switch (choice) {
+  0 => l.autoDownloadNever,
+  _unlimited => l.autoDownloadAlways,
+  _ => l.autoDownloadUpTo(formatBytes(choice)),
+};
+
+/// "Download automatically": a menu button on computers and Android; on
+/// iPhone, as in the phone's own Settings, the row shows the current value
+/// and opens a list with a checkmark.
+class _AutoDownloadSetting extends StatelessWidget {
+  const _AutoDownloadSetting({required this.value, required this.onChanged});
+
+  /// Bytes; null means no limit.
+  final int? value;
+  final ValueChanged<int?> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L10n.of(context);
+    if (!useCupertino(context)) {
+      return SettingRow(
+        title: l.settingsAutoDownload,
+        subtitle: l.settingsAutoDownloadHint,
+        trailing: _AutoDownloadMenu(value: value, onChanged: onChanged),
+      );
+    }
+    final c = context.fb;
+    return SettingRow(
+      key: const ValueKey('auto-download-row'),
+      title: l.settingsAutoDownload,
+      subtitle: l.settingsAutoDownloadHint,
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => _AutoDownloadPage(onChanged: onChanged),
+        ),
+      ),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            _autoDownloadLabel(l, value ?? _unlimited),
+            style: context.text.bodyMedium!.copyWith(color: c.inkSoft),
+          ),
+          Icon(Icons.chevron_right_rounded, color: c.inkFaint),
+        ],
+      ),
+    );
+  }
+}
+
+/// iPhone: the auto-download sizes as a checkmark list.
+class _AutoDownloadPage extends StatelessWidget {
+  const _AutoDownloadPage({required this.onChanged});
+
+  final ValueChanged<int?> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L10n.of(context);
+    // Read live, so the checkmark moves as soon as the setting is saved.
+    final current =
+        AppScope.of(context).settings?.autoDownloadLimit ?? _unlimited;
+    return SubPage(
+      title: l.settingsAutoDownload,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(2, 0, 2, 10),
+          child: Text(
+            l.settingsAutoDownloadHint,
+            style: context.text.bodySmall,
+          ),
+        ),
+        PaperCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final (i, choice) in _autoDownloadChoices.indexed) ...[
+                if (i > 0) const Divider(indent: 16),
+                ChoiceRow(
+                  key: ValueKey('auto-download-$choice'),
+                  title: _autoDownloadLabel(l, choice),
+                  selected: current == choice,
+                  enabled: true,
+                  onTap: () => onChanged(choice == _unlimited ? null : choice),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class _AutoDownloadMenu extends StatelessWidget {
   const _AutoDownloadMenu({required this.value, required this.onChanged});
 
@@ -142,15 +238,9 @@ class _AutoDownloadMenu extends StatelessWidget {
   final int? value;
   final ValueChanged<int?> onChanged;
 
-  static const _mb = 1024 * 1024;
-  static const _unlimited = -1;
-  static const _choices = [0, 20 * _mb, 100 * _mb, 1024 * _mb, _unlimited];
+  static const _choices = _autoDownloadChoices;
 
-  String _label(L10n l, int choice) => switch (choice) {
-    0 => l.autoDownloadNever,
-    _unlimited => l.autoDownloadAlways,
-    _ => l.autoDownloadUpTo(formatBytes(choice)),
-  };
+  String _label(L10n l, int choice) => _autoDownloadLabel(l, choice);
 
   @override
   Widget build(BuildContext context) {

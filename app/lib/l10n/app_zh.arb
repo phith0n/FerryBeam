@@ -316,6 +316,7 @@
   "relayDownAction": "查看设置",
   "showInFolder": "在文件夹中显示",
 
+  "settingsAutostartMac": "登录时打开",
   "settingsAutostartHintMac": "启动后停在菜单栏里，不打开窗口也能接收。",
   "menuSettings": "设置…",
   "menuFile": "文件",

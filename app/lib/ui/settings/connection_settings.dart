@@ -559,7 +559,7 @@ class ChoiceRow extends StatelessWidget {
   const ChoiceRow({
     super.key,
     required this.title,
-    required this.body,
+    this.body,
     required this.selected,
     required this.enabled,
     required this.onTap,
@@ -568,7 +568,9 @@ class ChoiceRow extends StatelessWidget {
   });
 
   final String title;
-  final String body;
+
+  /// One line of explanation; none for plain choices (sizes, for example).
+  final String? body;
   final bool selected;
   final bool enabled;
   final VoidCallback onTap;
@@ -634,8 +636,10 @@ class ChoiceRow extends StatelessWidget {
                           ),
                       ],
                     ),
-                    const SizedBox(height: 4),
-                    Text(body, style: context.text.bodySmall),
+                    if (body != null) ...[
+                      const SizedBox(height: 4),
+                      Text(body!, style: context.text.bodySmall),
+                    ],
                     if (detail != null) ...[
                       const SizedBox(height: 4),
                       Text(

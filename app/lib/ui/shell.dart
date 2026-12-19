@@ -232,6 +232,8 @@ class _AppShellState extends State<AppShell> {
           messenger.showSnackBar(
             SnackBar(
               content: Text(l.notifyRelayTitle),
+              persist: false, // see showErrorSnackBar
+              duration: const Duration(seconds: 6),
               action: SnackBarAction(
                 label: l.view,
                 onPressed: () => _go(_timeline),

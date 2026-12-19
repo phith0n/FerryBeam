@@ -125,7 +125,9 @@ abstract class PlatformServices {
   /// The share that launched the app, if any. Returns it once.
   Future<SharedPayload?> takeInitialShare();
 
-  Future<List<String>> pickFiles();
+  /// [anchor]: the button that asked, in global logical coordinates; iOS
+  /// points its Photos / Files menu at it.
+  Future<List<String>> pickFiles({Rect? anchor});
 
   /// Android: the system photo picker (images and videos), copied into the
   /// outbox. Other platforms return nothing (iOS offers photos inside
@@ -290,7 +292,7 @@ class NoopPlatformServices implements PlatformServices {
   Future<SharedPayload?> takeInitialShare() async => null;
 
   @override
-  Future<List<String>> pickFiles() async => filesToPick;
+  Future<List<String>> pickFiles({Rect? anchor}) async => filesToPick;
 
   @override
   Future<List<String>> pickPhotos() async => filesToPick;

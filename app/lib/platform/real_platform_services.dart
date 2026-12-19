@@ -176,9 +176,20 @@ class RealPlatformServices implements PlatformServices {
   }
 
   @override
-  Future<List<String>> pickFiles() async {
+  Future<List<String>> pickFiles({Rect? anchor}) async {
     if (Platform.isIOS) {
-      return await _ios.invokeListMethod<String>('pickFiles') ?? const [];
+      return await _ios.invokeListMethod<String>(
+            'pickFiles',
+            anchor == null
+                ? null
+                : {
+                    'x': anchor.left,
+                    'y': anchor.top,
+                    'w': anchor.width,
+                    'h': anchor.height,
+                  },
+          ) ??
+          const [];
     }
     final files = await openFiles();
     final paths = [for (final f in files) f.path];

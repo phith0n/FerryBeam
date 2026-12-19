@@ -1027,6 +1027,9 @@ class L10nZh extends L10n {
   String get showInFolder => '在文件夹中显示';
 
   @override
+  String get settingsAutostartMac => '登录时打开';
+
+  @override
   String get settingsAutostartHintMac => '启动后停在菜单栏里，不打开窗口也能接收。';
 
   @override
