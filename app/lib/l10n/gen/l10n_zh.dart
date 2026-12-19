@@ -483,7 +483,8 @@ class L10nZh extends L10n {
   String get errPairingInterrupted => '配对没有完成，连接中途断了。请在另一台设备上换一个新的配对码再试。';
 
   @override
-  String get errAlreadyPaired => '这台设备已经和其他设备配对过了，不能再加入另一组设备。';
+  String get errAlreadyPaired =>
+      '这台设备已经和其他设备连在一起了，不能再扫别人的码加入。请反过来：在这台设备上点「添加设备」→「从这台设备邀请」显示配对码，用新设备扫它。';
 
   @override
   String get errNotMember => '那台设备已经不在你的设备列表里了。';
@@ -580,7 +581,16 @@ class L10nZh extends L10n {
   }
 
   @override
-  String get pairJoinWaiting => '正在等另一台设备确认，最多需要半分钟。请在那台设备上点「允许」。';
+  String get pairJoinWaiting =>
+      '正在连接另一台设备并等它确认，最多需要半分钟。请在那台设备上点「允许」；如果那台一直没有弹出确认，说明两台设备之间连不上，请让它们连同一个 Wi-Fi。';
+
+  @override
+  String get pairNoNetwork =>
+      '这台设备没有连上任何网络（Wi-Fi 或移动数据），连不上另一台。请先打开网络：两台设备连同一个 Wi-Fi，或者都能上网。';
+
+  @override
+  String get pairInviteNoNetwork =>
+      '这台设备没有连上任何网络，别的设备扫了这个码也连不上。请先打开 Wi-Fi 或移动数据，再换一个新的配对码。';
 
   @override
   String get errRemoved => '这台设备已不再和你的其他设备连在一起。它上面已有的内容都还在；想继续用，就把它重新添加进来。';

@@ -928,7 +928,7 @@ abstract class L10n {
   /// No description provided for @errAlreadyPaired.
   ///
   /// In en, this message translates to:
-  /// **'This device is already paired with other devices and cannot join another set.'**
+  /// **'This device is already linked with other devices, so it can\'t join by scanning another code. Do it the other way round: on this device tap “Add a device” → “Invite from this device” to show its code, and scan that with the new device.'**
   String get errAlreadyPaired;
 
   /// No description provided for @errNotMember.
@@ -1102,8 +1102,20 @@ abstract class L10n {
   /// No description provided for @pairJoinWaiting.
   ///
   /// In en, this message translates to:
-  /// **'Waiting for the other device to confirm; this can take up to half a minute. Tap Allow on it.'**
+  /// **'Connecting to the other device and waiting for it to confirm; this can take up to half a minute. Tap Allow on it. If nothing appears there, the two devices can\'t reach each other: put them on the same Wi-Fi.'**
   String get pairJoinWaiting;
+
+  /// No description provided for @pairNoNetwork.
+  ///
+  /// In en, this message translates to:
+  /// **'This device isn\'t connected to any network (Wi-Fi or mobile data), so it can\'t reach the other one. Turn one on: the two devices need to be on the same Wi-Fi, or both online.'**
+  String get pairNoNetwork;
+
+  /// No description provided for @pairInviteNoNetwork.
+  ///
+  /// In en, this message translates to:
+  /// **'This device isn\'t connected to any network, so the other device can\'t reach it with this code. Turn on Wi-Fi or mobile data, then show a new code.'**
+  String get pairInviteNoNetwork;
 
   /// No description provided for @errRemoved.
   ///

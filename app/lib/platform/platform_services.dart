@@ -164,6 +164,11 @@ abstract class PlatformServices {
   /// it once.
   Future<String?> takeNotificationTap();
 
+  /// Whether this device has any network at all (an address on some
+  /// interface other than loopback / link-local). False means pairing
+  /// cannot work: there is no path to another device.
+  Future<bool> hasNetwork();
+
   /// Whether the app window is visible and focused; notifications are only
   /// worth showing when it is not.
   bool get appInForeground;
@@ -303,6 +308,12 @@ class NoopPlatformServices implements PlatformServices {
     initialNotificationTap = null;
     return tap;
   }
+
+  /// What [hasNetwork] answers.
+  bool network = true;
+
+  @override
+  Future<bool> hasNetwork() async => network;
 
   final List<TransferStatus?> transferStatuses = [];
   List<String> filesToPick = const [];

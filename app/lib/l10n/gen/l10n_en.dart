@@ -550,7 +550,7 @@ class L10nEn extends L10n {
 
   @override
   String get errAlreadyPaired =>
-      'This device is already paired with other devices and cannot join another set.';
+      'This device is already linked with other devices, so it can\'t join by scanning another code. Do it the other way round: on this device tap “Add a device” → “Invite from this device” to show its code, and scan that with the new device.';
 
   @override
   String get errNotMember =>
@@ -663,7 +663,15 @@ class L10nEn extends L10n {
 
   @override
   String get pairJoinWaiting =>
-      'Waiting for the other device to confirm; this can take up to half a minute. Tap Allow on it.';
+      'Connecting to the other device and waiting for it to confirm; this can take up to half a minute. Tap Allow on it. If nothing appears there, the two devices can\'t reach each other: put them on the same Wi-Fi.';
+
+  @override
+  String get pairNoNetwork =>
+      'This device isn\'t connected to any network (Wi-Fi or mobile data), so it can\'t reach the other one. Turn one on: the two devices need to be on the same Wi-Fi, or both online.';
+
+  @override
+  String get pairInviteNoNetwork =>
+      'This device isn\'t connected to any network, so the other device can\'t reach it with this code. Turn on Wi-Fi or mobile data, then show a new code.';
 
   @override
   String get errRemoved =>

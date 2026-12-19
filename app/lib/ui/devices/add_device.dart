@@ -178,6 +178,10 @@ class _InvitePaneState extends State<_InvitePane> {
   Timer? _clock;
   Object? _error;
 
+  /// This device had no network when the code was made: nobody can reach
+  /// it with the code.
+  bool _offline = false;
+
   @override
   void initState() {
     super.initState();
@@ -196,9 +200,12 @@ class _InvitePaneState extends State<_InvitePane> {
       _error = null;
     });
     try {
+      final platform = AppScope.platformOf(context);
       final ticket = await AppScope.read(context).createPairingTicket();
+      final offline = !await platform.hasNetwork();
       if (!mounted) return;
       setState(() {
+        _offline = offline;
         _ticket = ticket;
         _expires = DateTime.now().add(_validity);
       });
@@ -246,6 +253,18 @@ class _InvitePaneState extends State<_InvitePane> {
           l.pairInviteBody,
           style: context.text.bodyMedium!.copyWith(color: c.inkSoft),
         ),
+        if (_offline) ...[
+          const SizedBox(height: 12),
+          Text(
+            l.pairInviteNoNetwork,
+            key: const ValueKey('pair-invite-offline'),
+            style: context.text.bodyMedium!.copyWith(color: c.danger),
+          ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(onPressed: _create, child: Text(l.pairNewCode)),
+          ),
+        ],
         const SizedBox(height: 20),
         Center(
           child: Opacity(
@@ -335,6 +354,13 @@ class _JoinPaneState extends State<_JoinPane> {
     final l = L10n.of(context);
     final navigator = Navigator.of(context);
     final messenger = ScaffoldMessenger.of(context);
+    // Without any network there is no path to the other device: say so now
+    // rather than wait out the attempt as if it were asking the other side.
+    if (!await AppScope.platformOf(context).hasNetwork()) {
+      if (mounted) setState(() => _error = l.pairNoNetwork);
+      return;
+    }
+    if (!mounted) return;
     setState(() {
       _joining = true;
       _error = null;
@@ -411,6 +437,7 @@ class _JoinPaneState extends State<_JoinPane> {
           decoration: InputDecoration(
             hintText: 'ferrybeam:pair:…',
             errorText: _error,
+            errorMaxLines: 4,
             fillColor: c.fog,
           ),
           onChanged: (_) => setState(() => _error = null),

@@ -40,6 +40,20 @@ class RealPlatformServices implements PlatformServices {
   /// Android, macOS and iOS keep the tap that launched the app until this
   /// asks for it; from then on taps are pushed as `notificationTapped`.
   @override
+  Future<bool> hasNetwork() async {
+    try {
+      final interfaces = await NetworkInterface.list(
+        includeLoopback: false,
+        includeLinkLocal: false,
+      );
+      return interfaces.any((i) => i.addresses.isNotEmpty);
+    } on Object {
+      // Not knowing is not a reason to stop the user.
+      return true;
+    }
+  }
+
+  @override
   Future<String?> takeNotificationTap() async {
     final channel = Platform.isAndroid
         ? _android

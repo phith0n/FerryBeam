@@ -2887,6 +2887,47 @@ void main() {
       expect(find.text('Copy pairing code'), findsOneWidget);
       await h.close(tester);
     });
+
+    testWidgets('without any network, joining says so at once and a code '
+        'warns it cannot be reached', (tester) async {
+      final h = await pumpApp(
+        tester,
+        tab: 1,
+        size: const Size(420, 900),
+        desktop: false,
+      );
+      h.platform.network = false;
+      await tester.tap(find.text('Add a device'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byType(TextField),
+        'ferrybeam:pair:AAAAAAAAAAAAAAAAAAAAAAAA',
+      );
+      await tester.pump();
+      await tester.tap(find.text('Join'));
+      await tester.pump();
+      await tester.pump();
+      expect(
+        find.textContaining("isn't connected to any network"),
+        findsOneWidget,
+      );
+      // Not "waiting for the other device to confirm".
+      expect(find.byKey(const ValueKey('join-progress')), findsNothing);
+
+      await tester.tap(find.text('Invite from this device'));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(find.byKey(const ValueKey('pair-invite-offline')), findsOneWidget);
+      // With the network back, a new code drops the warning.
+      h.platform.network = true;
+      await tester.tap(find.text('Show a new code').first);
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(find.byKey(const ValueKey('pair-invite-offline')), findsNothing);
+      await h.close(tester);
+    });
   });
 
   group('Mac', () {
