@@ -171,7 +171,7 @@
   刚改完、待用户手点验证：Android 点"+"选"照片"；右键 / 长按菜单；看图单击关闭；电脑端手形光标；Shift+Enter 换行与拼音组字时的 Enter。
   macOS / iOS 上的同一批改动待在 Mac 上构建验证（右键菜单、Shift+Return、触控板双指点按、长按振动）。
 - Windows 正式版装在 `%LOCALAPPDATA%\Programs\FerryBeam`，防火墙放行规则还没加（需要管理员执行，命令见当时的对话：
-  `New-NetFirewallRule -DisplayName 'FerryBeam' -Direction Inbound -Action Allow -Program "$env:LOCALAPPDATA\Programs\FerryBeamerrybeam.exe" -Profile Any`）。
+  `New-NetFirewallRule -DisplayName 'FerryBeam' -Direction Inbound -Action Allow -Program "$env:LOCALAPPDATA\Programs\FerryBeam\ferrybeam.exe" -Profile Any`）。
 - 待用户决定：是否上 Google Play（决定 Android 正式签名采用"Play 应用签名"还是自管密钥）；正式签名密钥尚未生成，
   目前正式版用各台电脑自己的 debug 签名，换电脑构建的包不能覆盖安装。
 - 待确认：VPS 安全组是否放行 UDP 7842。
