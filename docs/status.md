@@ -291,6 +291,9 @@ Android 上蓝牙的分段扫描（省电）不起作用。Mac / iPhone 一侧�
 
 ## 6. 官方服务（2026-11-17 已部署）
 
+- 2026-11-20 升级到带 APNs 的服务端（main 8e38aa6，按 `deploy/README.md`"升级"用 git archive 上传）：APNs 密钥 Key ID 4N6CWCV5F6 已配置，日志 `push sender ready push="apns"`，
+  接口健康检查正常；旧镜像留作 `ferrybeam-server:prev`，`.env` 有备份。真实推送到 iPhone 还没验证。
+
 - VPS `129.226.210.158`（新加坡，2 核 / 1.9 GB），部署目录 `/opt/ferrybeam/deploy`，按 `deploy/README.md` 用 Docker Compose 运行。
 - `relay.ferrybeam.com`（中转，Let's Encrypt 正式证书）、`api.ferrybeam.com`（服务端，Caddy 签发的正式证书），证书联系邮箱 `root@ferrybeam.com`；
   DNS 在 Cloudflare，两条 A 记录为"仅 DNS"。中转限速 128 KiB/s、准入回调生效；`MAX_DEVICES=500`；未配置 FCM。
