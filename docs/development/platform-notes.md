@@ -12,9 +12,10 @@ in [releasing.md](releasing.md); Bluetooth specifics in [bluetooth.md](../archit
   "FerryBeam Dev", with their own data directory, keys, notification channels and (on Apple platforms) App Group.
   They can be installed next to the normal app. Never install, clear or launch the normal `app.ferrybeam` from
   test automation on a device someone uses daily.
-- **No migrations before release.** When the database layout or a stored format changes, delete the data
-  directory (or reinstall). The app's start page offers "Clear this device's data and start again" when the node
-  cannot open its data.
+- **Stored data outlives updates.** A change to the database layout or a stored format must keep an installed
+  user's data (see [getting-started.md](getting-started.md)). The app's start page offers "Clear this device's
+  data and start again" only as the last resort when the node cannot open its data (damage, or a database from a
+  newer version).
 - **The bridge crate builds per target.** cargokit compiles `app/rust` for every architecture the Flutter build
   asks for. Debug builds compile Rust without `--release` (slow transfers); measure speed with release or profile
   builds only.

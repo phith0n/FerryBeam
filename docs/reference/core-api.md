@@ -38,7 +38,8 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
   The directory can move between two starts (iOS app updates do this): files under `files/` are recorded relative to it.
   Host programs may add their own files (the app's `logs/`, the CLI's `cli-daemon.json`).
 - The database has a fixed layout version. There are no migrations: a database with another layout makes `Node::start`
-  fail with `storage` ("incompatible layout"); the remedy is to delete the data directory.
+  fail with `storage` ("incompatible layout"). A change to the layout therefore has to add a migration first: released
+  installs must keep their data.
 - Building the core does not need `protoc`: wire messages are declared by hand with `prost` derive macros.
 
 The crate also exposes lower-level modules. A front end normally needs none of them, with the exceptions noted:
