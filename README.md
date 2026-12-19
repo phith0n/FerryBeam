@@ -73,6 +73,9 @@ app downloads it and your phone asks to install it; the iPhone app updates throu
 on the [downloads page](https://ferrybeam.com/download/), and what changed in each version is in the
 [changelog](https://ferrybeam.com/changelog/).
 
+For scripts and servers there is also a command-line client, `ferrybeam`: see
+[how to set it up](https://ferrybeam.com/docs/cli/) and the [CLI reference](docs/reference/cli.md).
+
 ## Quick start
 
 1. Install FerryBeam on two of your devices.
@@ -131,6 +134,7 @@ Threat model and details: [docs/architecture/security.md](docs/architecture/secu
 | iOS (iPhone) | App | Share extension, push notifications; Bluetooth while the app is open; no automatic local discovery |
 | Android | App | Share sheet, background transfers, Bluetooth |
 | Web | [web.ferrybeam.com](https://web.ferrybeam.com) | Connects through the relay only, so files up to 100 MiB; online while its tab is open; no Bluetooth or notifications |
+| Command line | `ferrybeam` | Windows, macOS, Linux; for scripts and servers; everything except Bluetooth |
 
 The apps are built with Flutter on the shared Rust core; the web app runs the same core as WebAssembly.
 
