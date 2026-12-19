@@ -160,8 +160,8 @@
   DNS 在 Cloudflare，两条 A 记录为"仅 DNS"。中转限速 128 KiB/s、准入回调生效；`MAX_DEVICES=500`；未配置 FCM。
 - 已验证：中转配置被读到、两个正式证书、接口健康检查、按 SNI 分流、未知 SNI 被断开、服务端看到真实客户端 IP；
   命令行端用临时身份登记成功并连上官方中转。未验证：UDP 7842 上的地址发现（需从客户端看打洞效果）、两台设备经官方中转互传、限速实际效果。
-- 同机还有机主自用的服务，经 `EDGE_PASSTHROUGH_*` 与服务器本地的 `docker-compose.override.yml` 接入，不属于 FerryBeam；
-  迁移前的旧容器停着保留为 `v2ray-old-2026-11-17`。注意：同一 IP 上的服务被某些网络封锁时，官方中转在那些网络里也会不可用。
+- 同机还有机主自用的服务，独立于 FerryBeam 运行；它经 edge 的扩展点接入：服务器上的 `/opt/ferrybeam-local/edge-custom.conf`
+  （由 `.env` 的 `EDGE_CUSTOM_CONF` 引入，不在仓库里，更新不会覆盖）。注意：同一 IP 上的服务被某些网络封锁时，官方中转在那些网络里也会不可用。
 - 正式构建带 `--dart-define-from-file=config/official.json` 才会默认用官方服务（见 `docs/app.md`）。
 - 一个验证用的临时设备登记在服务端，会在 180 天不活跃后自动注销。
 
