@@ -27,17 +27,6 @@ std::wstring Wide(const std::string& utf8) {
   return wide;
 }
 
-std::string Narrow(const std::wstring& wide) {
-  if (wide.empty()) return std::string();
-  int length = ::WideCharToMultiByte(CP_UTF8, 0, wide.data(),
-                                     static_cast<int>(wide.size()), nullptr, 0,
-                                     nullptr, nullptr);
-  std::string utf8(length, '\0');
-  ::WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()),
-                        utf8.data(), length, nullptr, nullptr);
-  return utf8;
-}
-
 std::wstring Lower(std::wstring text) {
   std::transform(text.begin(), text.end(), text.begin(),
                  [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
@@ -131,14 +120,6 @@ bool ReceivedFiles::HandleMethodCall(
       if (!error) root_ = canonical;
     }
     result->Success();
-  } else if (method == "downloadsDirectory") {
-    PWSTR path = nullptr;
-    if (SUCCEEDED(::SHGetKnownFolderPath(FOLDERID_Downloads, 0, nullptr, &path))) {
-      result->Success(EncodableValue(Narrow(path)));
-    } else {
-      result->Success();
-    }
-    ::CoTaskMemFree(path);
   } else if (method == "previewFile" || method == "openWith") {
     const std::string* path = StringArg(args, "path");
     auto file = path ? Checked(*path) : std::nullopt;

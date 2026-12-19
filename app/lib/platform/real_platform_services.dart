@@ -487,11 +487,9 @@ class RealPlatformServices implements PlatformServices {
     if (kTestHooks && testDir != null) {
       return '$testDir${Platform.pathSeparator}$suggestedName';
     }
-    final downloads = await _desktop.invokeMethod<String>('downloadsDirectory');
-    final location = await getSaveLocation(
-      suggestedName: suggestedName,
-      initialDirectory: downloads,
-    );
+    // No start folder: the system dialog opens where this app last saved
+    // (Downloads or Documents the first time).
+    final location = await getSaveLocation(suggestedName: suggestedName);
     return location?.path;
   }
 

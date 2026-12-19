@@ -59,8 +59,6 @@ final class ReceivedFiles: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDel
     case "setFilesRoot":
       setRoot(args["root"] as? String ?? "")
       result(nil)
-    case "downloadsDirectory":
-      result(FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first?.path)
     case "previewFile":
       guard let url = checked(args["path"] as? String) else {
         result("failed")

@@ -20,7 +20,6 @@
 //    previewFile and openWith answer "dangerous" and the UI explains and
 //    offers "Show in folder".
 //  * openWith: the system "Open with" dialog.
-//  * downloadsDirectory: the Downloads known folder (start of "Save as").
 //  * copyOut: copy to the place picked in "Save as", off the UI thread; the
 //    copy gets the "from the Internet" mark (Zone.Identifier, ZoneId=3).
 //    Answers "marked", or "unmarked: error N" when the destination cannot
