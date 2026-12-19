@@ -1,5 +1,6 @@
 import Flutter
 import UIKit
+import UserNotifications
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
@@ -10,6 +11,9 @@ import UIKit
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
     networkWatcher.start()
+    // Set before launching finishes, so the tap that launched FerryBeam is
+    // delivered too (NotificationTaps in PhoneIntegration.swift).
+    UNUserNotificationCenter.current().delegate = self
     NotificationCenter.default.addObserver(
       forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main
     ) { [weak self] _ in self?.networkWatcher.poke() }
@@ -26,6 +30,25 @@ import UIKit
       ) { _ in UIApplication.shared.isIdleTimerDisabled = false }
     #endif
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+  }
+
+  // FerryBeam only notifies while it is not in front (Dart checks); one
+  // that lands just as it comes forward is not shown as a banner.
+  override func userNotificationCenter(
+    _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+    withCompletionHandler completionHandler:
+      @escaping (UNNotificationPresentationOptions) -> Void
+  ) {
+    completionHandler([])
+  }
+
+  override func userNotificationCenter(
+    _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+    withCompletionHandler completionHandler: @escaping () -> Void
+  ) {
+    let userInfo = response.notification.request.content.userInfo
+    DispatchQueue.main.async { NotificationTaps.shared.tapped(userInfo) }
+    completionHandler()
   }
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {

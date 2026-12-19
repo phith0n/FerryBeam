@@ -710,7 +710,11 @@ Android 截图用 `adb exec-out screencap -p`（只在 FerryBeam 处于前台时
   收到点击后打开那个对话。原生回传：Windows 托盘气泡被点（`NIN_BALLOONUSERCLICK`，`windows/runner/desktop_integration.cpp`）、
   Android 通知的 PendingIntent（`MainActivity.kt`：专用 action + 应用私有目录里的随机令牌，别的应用伪造的启动被忽略；应用被点开启动时由
   `takeNotificationTap` 补读）。目标只用来选对话，按不可信输入处理（`shell.dart` 的 `conversationFromTap`：只接受"所有设备"、
-  唯一对话，或本机认识的设备 ID）。**macOS / iOS 尚未回传**（通知代理里补 `notificationTapped`，留给 Mac 开发机），那里点通知只把应用调到前台。设备详情页有"发消息"，进入与它的对话。看图左右滑动限于当前对话的图片。
+  唯一对话，或本机认识的设备 ID）。macOS / iOS：发通知时把 `target` 放进 `userInfo`，点击由 `UNUserNotificationCenterDelegate` 的 `didReceive` 经 `app.ferrybeam/desktop`
+  （`macos/Runner/DesktopIntegration.swift`）/ `app.ferrybeam/ios`（`ios/Runner/AppDelegate.swift` 收、`PhoneIntegration.swift` 的
+  `NotificationTaps` 转交）回传 `notificationTapped`；点通知启动应用时先存着，由 `takeNotificationTap` 补读（iOS 的通知代理在
+  `didFinishLaunching` 里就设好，所以冷启动的点击也收得到）。只有本应用发的通知会到这个代理，所以不需要 Android 那样的令牌。
+  2026-11-18 在 macOS / iOS 上编译通过，**真机和模拟器上的点击都还没测**。设备详情页有"发消息"，进入与它的对话。看图左右滑动限于当前对话的图片。
 - **对话页的卡片**（2026-11-17 晚机主要求从聊天气泡改回，点对点改造保留）：所有设备都是用户自己的，所以不分左右，每条占满整行，
   长文字有足够宽度。收到的是实底卡片，本机发出的是描边卡片。宽屏左侧是 148 宽的"哪台设备 / 什么时间"栏，窄屏这一行在条目上方
   （本机写"这台设备"）。同一设备 5 分钟内连续的条目归为一组，只有第一条显示设备和时间。"…"在卡片里的最右侧；图片和网格靠左，

@@ -160,7 +160,8 @@ abstract class PlatformServices {
   /// knows.
   Stream<String> get notificationTaps;
 
-  /// The tap that launched the app (Android), if any. Returns it once.
+  /// The tap that launched the app (Android, macOS, iOS), if any. Returns
+  /// it once.
   Future<String?> takeNotificationTap();
 
   /// Whether the app window is visible and focused; notifications are only

@@ -23,6 +23,11 @@ final class DesktopIntegration: NSObject, UNUserNotificationCenterDelegate {
   private weak var fileMenuItem: NSMenuItem?
   private weak var closeWindowItem: NSMenuItem?
   private var notificationsAuthorized: Bool?
+  /// A notification tap that came before Dart asked (`takeNotificationTap`),
+  /// e.g. the one that launched FerryBeam.
+  private var pendingTap: String?
+  /// True once Dart has called `takeNotificationTap`; later taps are pushed.
+  private var tapListening = false
   /// Received files: Quick Look, open with, save as, drag out.
   let files: ReceivedFiles
 
@@ -214,8 +219,13 @@ final class DesktopIntegration: NSObject, UNUserNotificationCenterDelegate {
         id: args["id"] as? Int ?? 1,
         title: args["title"] as? String ?? "FerryBeam",
         body: args["body"] as? String ?? "",
-        important: args["important"] as? Bool ?? false)
+        important: args["important"] as? Bool ?? false,
+        target: args["target"] as? String)
       result(nil)
+    case "takeNotificationTap":
+      tapListening = true
+      result(pendingTap)
+      pendingTap = nil
     case "configureTray":
       let args = call.arguments as? [String: Any] ?? [:]
       showLabel = args["show"] as? String ?? showLabel
@@ -343,12 +353,14 @@ final class DesktopIntegration: NSObject, UNUserNotificationCenterDelegate {
 
   /// Asks for permission the first time there is something to show, not at
   /// first launch.
-  private func notify(id: Int, title: String, body: String, important: Bool) {
+  private func notify(id: Int, title: String, body: String, important: Bool, target: String?) {
     let center = UNUserNotificationCenter.current()
     let post = {
       let content = UNMutableNotificationContent()
       content.title = title
       content.body = body
+      // The conversation a tap opens (`didReceive` below).
+      if let target = target { content.userInfo = [Self.tapTargetKey: target] }
       if important { content.sound = .default }
       center.add(
         UNNotificationRequest(identifier: "fb-\(id)", content: content, trigger: nil)
@@ -368,11 +380,28 @@ final class DesktopIntegration: NSObject, UNUserNotificationCenterDelegate {
     }
   }
 
+  private static let tapTargetKey = "target"
+
+  /// A tap on one of FerryBeam's notifications (only the app's own reach
+  /// this delegate): brings the window forward and hands the conversation
+  /// to Dart, which opens it only if it is one it knows. A tap that launched
+  /// FerryBeam arrives before Dart listens and waits for
+  /// `takeNotificationTap`.
   func userNotificationCenter(
     _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
     withCompletionHandler completionHandler: @escaping () -> Void
   ) {
-    DispatchQueue.main.async { self.showWindow() }
+    let target =
+      response.notification.request.content.userInfo[Self.tapTargetKey] as? String
+    DispatchQueue.main.async {
+      self.showWindow()
+      guard let target = target, !target.isEmpty, target.count <= 80 else { return }
+      if self.tapListening {
+        self.channel.invokeMethod("notificationTapped", arguments: ["target": target])
+      } else {
+        self.pendingTap = target
+      }
+    }
     completionHandler()
   }
 }

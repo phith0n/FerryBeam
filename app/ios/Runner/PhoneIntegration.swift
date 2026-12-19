@@ -11,6 +11,8 @@ import UserNotifications
 /// * `pickFiles`: Photos or Files (`FilePicker.swift`).
 /// * `notify`: a local notification (only sent while FerryBeam is not in
 ///   front; permission is asked the first time, not at first launch).
+/// * `takeNotificationTap` / `notificationTapped`: a tap on one of them
+///   opens its conversation (`NotificationTaps`).
 /// * `setTransfersActive`: whether files are moving, which decides how long
 ///   FerryBeam asks iOS for time after going to the background
 ///   (`BackgroundTime`).
@@ -42,14 +44,23 @@ final class PhoneIntegration: NSObject, FlutterPlugin {
     hiddenPreviewsBodyPlaceholder: NSLocalizedString("notify.hidden", comment: ""),
     options: [])
 
+  private var channel: FlutterMethodChannel?
+
   static func register(with registrar: FlutterPluginRegistrar) {
     let channel = FlutterMethodChannel(
       name: "app.ferrybeam/ios", binaryMessenger: registrar.messenger())
-    registrar.addMethodCallDelegate(PhoneIntegration(registrar: registrar), channel: channel)
+    let instance = PhoneIntegration(registrar: registrar)
+    instance.channel = channel
+    registrar.addMethodCallDelegate(instance, channel: channel)
   }
 
   func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     switch call.method {
+    case "takeNotificationTap":
+      result(
+        NotificationTaps.shared.listen { [weak self] target in
+          self?.channel?.invokeMethod("notificationTapped", arguments: ["target": target])
+        })
     case "launchArgs":
       #if FB_DEV_FLAVOR
         // `xcrun devicectl device process launch ... app.ferrybeam.dev -- ARGS`
@@ -90,7 +101,8 @@ final class PhoneIntegration: NSObject, FlutterPlugin {
         id: args["id"] as? Int ?? 1,
         title: args["title"] as? String ?? "FerryBeam",
         body: args["body"] as? String ?? "",
-        important: args["important"] as? Bool ?? false)
+        important: args["important"] as? Bool ?? false,
+        target: args["target"] as? String)
       result(nil)
     case "setFilesRoot":
       files.setRoot((call.arguments as? [String: Any])?["root"] as? String ?? "")
@@ -193,12 +205,14 @@ final class PhoneIntegration: NSObject, FlutterPlugin {
 
   // MARK: Notifications
 
-  private func notify(id: Int, title: String, body: String, important: Bool) {
+  private func notify(id: Int, title: String, body: String, important: Bool, target: String?) {
     let center = UNUserNotificationCenter.current()
     let post = {
       let content = UNMutableNotificationContent()
       content.title = title
       content.body = body
+      // The conversation a tap opens (`NotificationTaps`).
+      if let target = target { content.userInfo = [NotificationTaps.targetKey: target] }
       content.categoryIdentifier = Self.itemCategory.identifier
       if important { content.sound = .default }
       center.add(
@@ -217,6 +231,37 @@ final class PhoneIntegration: NSObject, FlutterPlugin {
         if granted { post() }
       }
     }
+  }
+}
+
+/// Taps on FerryBeam's notifications. `AppDelegate` is the notification
+/// center's delegate from launch, so a tap that launched the app is caught
+/// before the Flutter engine and this channel exist; it waits here until
+/// Dart asks (`takeNotificationTap`), later taps are pushed to Dart as
+/// `notificationTapped`. Dart opens the conversation only if it knows it.
+final class NotificationTaps {
+  static let shared = NotificationTaps()
+  static let targetKey = "target"
+
+  private var pending: String?
+  private var deliver: ((String) -> Void)?
+
+  /// Main thread.
+  func tapped(_ userInfo: [AnyHashable: Any]) {
+    guard let target = userInfo[Self.targetKey] as? String, !target.isEmpty, target.count <= 80
+    else { return }
+    if let deliver = deliver {
+      deliver(target)
+    } else {
+      pending = target
+    }
+  }
+
+  /// Dart listens from now on; returns the tap that came before, once.
+  func listen(_ deliver: @escaping (String) -> Void) -> String? {
+    self.deliver = deliver
+    defer { pending = nil }
+    return pending
   }
 }
 
