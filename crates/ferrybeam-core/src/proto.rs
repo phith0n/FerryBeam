@@ -259,6 +259,11 @@ pub enum PairStatus {
     /// The receiver is in the middle of another pairing. Nothing changed;
     /// the ticket can be used again.
     Busy = 9,
+    /// Answer to a `grouped` request from a device on the receiver's list
+    /// of removed devices that does not know it yet: `removals` carries the
+    /// removal that took the sender out. Nothing else changed; the ticket
+    /// can be used again (the sender, now on its own, pairs again at once).
+    Removed = 10,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]

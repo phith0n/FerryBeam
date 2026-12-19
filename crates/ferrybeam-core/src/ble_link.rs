@@ -255,6 +255,10 @@ pub(crate) enum Recognized {
     Candidate,
     /// It introduced itself while this device had a pairing ticket out.
     Intro,
+    /// It is on this device's list of removed devices: recognized only so
+    /// that it can connect and be told it is out (it is refused like on
+    /// any other path, and learns from the refusal).
+    Former,
 }
 
 /// Keys of one link after the `HELLO`s.
@@ -274,6 +278,8 @@ pub(crate) struct Recognizer<'a> {
     pub join: Option<(DeviceId, &'a [u8; 32])>,
     /// Keys of this device's pairing tickets that have not expired.
     pub tickets: &'a [Zeroizing<[u8; 32]>],
+    /// Recently removed devices with their static keys.
+    pub formers: &'a [(DeviceId, Zeroizing<[u8; 32]>)],
 }
 
 /// One link, from this device's side: the handshake (3.3) and the channel
@@ -523,7 +529,9 @@ impl Handshake {
     ///   ticket's host-domain tag for its role;
     /// - a device that introduced itself, when the other side sent the
     ///   joiner-domain tag of one of this device's live tickets *and* the
-    ///   static-key tag for the id it introduced itself with.
+    ///   static-key tag for the id it introduced itself with;
+    /// - a recently removed device whose tag the other side sent (last, so
+    ///   a removed device that pairs anew is recognized as pairing).
     pub fn recognize(&mut self, r: &Recognizer<'_>) -> Option<(DeviceId, Recognized)> {
         if self.device.is_some() {
             return self.device;
@@ -556,6 +564,14 @@ impl Handshake {
                     }
                 }
             }
+        }
+        if found.is_none() {
+            found = r
+                .formers
+                .iter()
+                .filter(|(d, _)| *d != r.me)
+                .find(|(d, k)| self.peer_sent(&auth_tag(k, &th, theirs, d)))
+                .map(|(d, _)| (*d, Recognized::Former));
         }
         self.device = found;
         found
@@ -675,6 +691,7 @@ mod tests {
                 candidates: &self.candidates,
                 join: self.join.as_ref().map(|(h, k)| (*h, &**k)),
                 tickets: &self.tickets,
+                formers: &[],
             }
         }
 

@@ -733,3 +733,47 @@ async fn a_silent_peer_does_not_hold_the_device_that_reversed() {
     user.pair(&ticket).await.expect("pairs at once");
     synced(&[&shown, &user]).await;
 }
+
+// ---------------------------------------------------------------- a removed device that does not know it
+
+/// A device that was removed and does not know it yet (it learns that when
+/// it connects to a member; over Bluetooth it may not have) uses a code of
+/// the device that removed it: it is shown the removal that took it out,
+/// signed and about itself, instead of "both devices belong to other
+/// devices" or a pairing that leaves the two disagreeing. (The device then
+/// takes the removal in and pairs again at once; `tests/ble.rs`.)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_removed_device_that_uses_a_code_is_shown_its_removal() {
+    let relay = relay().await;
+    let a = Peer::start("alpha", Opts::relay(&relay)).await;
+    let b = Peer::start("beta", Opts::relay(&relay)).await;
+    pair(&a, &b).await;
+    let circle = circle_of(&a);
+    let stopped = b.stop().await;
+    let b_key = key_of(&stopped.dir());
+    let b_id = DeviceId::from(b_key.public());
+    a.remove_member(b_id).await.unwrap();
+    let ticket = a.create_pairing_ticket(TicketKind::Qr).await.unwrap();
+    let secret = PairingTicket::decode(&ticket).unwrap().secret;
+
+    // Beta, which still believes it is in the circle, played by hand.
+    let beta = raw_endpoint(&relay, b_key, vec![]).await;
+    let conn = dial(&beta, &a).await;
+    let (mut send, mut recv) = conn.open_bi().await.unwrap();
+    let request = proto::PairRequest {
+        secret: secret.to_vec(),
+        name: "beta".into(),
+        platform: "cli".into(),
+        invite: rand::random::<[u8; 16]>().to_vec(),
+        grouped: true,
+    };
+    send_frame(&mut send, &request).await;
+    let reply: proto::PairResponse = read_frame(&mut recv).await.expect("a reply");
+    conn.close(0u32.into(), b"");
+    assert_eq!(reply.status, proto::PairStatus::Removed as i32);
+    let removal = ferrybeam_core::op::Op::verify(&reply.removals[0]).expect("signed");
+    let m = removal.as_member_op(&circle).expect("of this circle");
+    assert!(m.removal && m.device == b_id && removal.author == a.id());
+    // Nothing else changed.
+    assert_eq!(a.member_count(), 1);
+}

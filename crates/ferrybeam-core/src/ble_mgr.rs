@@ -58,6 +58,11 @@ const RX_QUEUE: usize = 256;
 /// How often the candidates, the link timeouts and the on/off decision are
 /// checked.
 const TICK: Duration = Duration::from_secs(1);
+/// Removed devices recognized on links (the most recently removed ones).
+const MAX_FORMERS: usize = 8;
+/// How long the link of a removed device stays: time for it to connect
+/// and be refused, which tells it that it is out.
+const FORMER_GRACE: Duration = Duration::from_secs(30);
 /// Own ephemeral keys remembered to refuse them coming back in a `HELLO`
 /// (well above the links a device has at once).
 const OWN_EPHEMERALS: usize = 64;
@@ -338,6 +343,10 @@ struct State {
     /// join under way), each with the static key this device shares with
     /// it (computed once while it stays a candidate).
     candidates: Vec<(DeviceId, Zeroizing<[u8; 32]>)>,
+    /// The most recently removed devices (at most `MAX_FORMERS`), with
+    /// their static keys: recognized (and sent a tag, so that they
+    /// recognize this device) only so that they can be told they are out.
+    formers: Vec<(DeviceId, Zeroizing<[u8; 32]>)>,
     /// The join that is dialing right now (`pair::join`): host, ticket key.
     join: Option<(DeviceId, Zeroizing<[u8; 32]>)>,
     /// Keys of this device's pairing tickets that have not expired.
@@ -424,11 +433,17 @@ impl State {
     fn auth_content(
         me: &DeviceId,
         candidates: &[(DeviceId, Zeroizing<[u8; 32]>)],
+        formers: &[(DeviceId, Zeroizing<[u8; 32]>)],
         tickets: &[Zeroizing<[u8; 32]>],
         join: &Option<(DeviceId, Zeroizing<[u8; 32]>)>,
         hs: &Handshake,
     ) -> Option<Vec<u8>> {
-        let statics: Vec<&[u8; 32]> = candidates.iter().map(|(_, k)| &**k).collect();
+        // Members first: past `ble_link::MAX_TAGS` the last ones are left out.
+        let statics: Vec<&[u8; 32]> = candidates
+            .iter()
+            .chain(formers)
+            .map(|(_, k)| &**k)
+            .collect();
         let tickets: Vec<&[u8; 32]> = tickets.iter().map(|k| &**k).collect();
         hs.auth_content(me, &statics, &tickets, join.as_ref().map(|(_, k)| &**k))
     }
@@ -438,6 +453,7 @@ impl State {
         let State {
             links,
             candidates,
+            formers,
             join,
             tickets,
             ..
@@ -452,6 +468,7 @@ impl State {
             candidates,
             join: join.as_ref().map(|(h, k)| (*h, &**k)),
             tickets,
+            formers,
         };
         link.hs.recognize(&r).map(|(d, _)| d)
     }
@@ -524,6 +541,7 @@ impl State {
         let State {
             links,
             candidates,
+            formers,
             join,
             tickets,
             ..
@@ -532,7 +550,9 @@ impl State {
             if !link.hs.keyed() {
                 continue;
             }
-            if let Some(auth) = State::auth_content(me, candidates, tickets, join, &link.hs) {
+            if let Some(auth) =
+                State::auth_content(me, candidates, formers, tickets, join, &link.hs)
+            {
                 link.push_sealed(ble_link::I_AUTH, &auth);
                 link.pump(*id, cmds);
             }
@@ -738,14 +758,15 @@ pub(crate) fn event(inner: &Inner, event: BleEvent) {
                         let State {
                             links,
                             candidates,
+                            formers,
                             join,
                             tickets,
                             ..
                         } = &mut *st;
                         if let Some(l) = links.get_mut(&link) {
-                            if let Some(auth) =
-                                State::auth_content(&inner.me, candidates, tickets, join, &l.hs)
-                            {
+                            if let Some(auth) = State::auth_content(
+                                &inner.me, candidates, formers, tickets, join, &l.hs,
+                            ) {
                                 l.push_sealed(ble_link::I_AUTH, &auth);
                                 l.pump(link, &mut cmds);
                             }
@@ -797,10 +818,12 @@ pub(crate) fn refresh(inner: &Inner) {
     if !inner.ble.active() {
         return;
     }
-    let (join_host, known, intro_devices) = {
+    let (join_host, known, known_formers, intro_devices) = {
         let st = lock(&inner.ble.state);
         let known: HashMap<DeviceId, Zeroizing<[u8; 32]>> =
             st.candidates.iter().map(|(d, k)| (*d, k.clone())).collect();
+        let known_formers: HashMap<DeviceId, Zeroizing<[u8; 32]>> =
+            st.formers.iter().map(|(d, k)| (*d, k.clone())).collect();
         let intro: Vec<DeviceId> = st
             .links
             .values()
@@ -809,7 +832,12 @@ pub(crate) fn refresh(inner: &Inner) {
                 _ => None,
             })
             .collect();
-        (st.join.as_ref().map(|(h, _)| *h), known, intro)
+        (
+            st.join.as_ref().map(|(h, _)| *h),
+            known,
+            known_formers,
+            intro,
+        )
     };
     let ids = candidate_ids(inner, join_host);
     // Static keys: computed once per candidate, dropped with it.
@@ -823,17 +851,37 @@ pub(crate) fn refresh(inner: &Inner) {
             Some((*d, key))
         })
         .collect();
+    // The most recently removed devices: recognized so that they can be
+    // told they are out (`Recognized::Former`).
+    let formers: Vec<(DeviceId, Zeroizing<[u8; 32]>)> = inner
+        .store
+        .recently_removed(MAX_FORMERS)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|d| *d != inner.me && !ids.contains(d))
+        .filter_map(|d| {
+            let key = match known_formers.get(&d) {
+                Some(k) => k.clone(),
+                None => ble_link::static_key(&inner.secret, &d)?,
+            };
+            Some((d, key))
+        })
+        .collect();
     let tickets = ticket_keys(inner);
     // Devices that introduced themselves and were members until this
     // refresh (just removed): no grace for them, their links go at once.
     // A device removed before it introduced itself again is pairing anew
     // and gets the grace like any other.
-    let former: Vec<DeviceId> = intro_devices
+    let just_removed: Vec<DeviceId> = intro_devices
         .into_iter()
         .filter(|d| !ids.contains(d) && known.contains_key(d))
         .collect();
     let mut inputs = blake3::Hasher::new();
     for (d, _) in &cands {
+        inputs.update(d.as_bytes());
+    }
+    inputs.update(b"formers");
+    for (d, _) in &formers {
         inputs.update(d.as_bytes());
     }
     for k in &tickets {
@@ -862,13 +910,15 @@ pub(crate) fn refresh(inner: &Inner) {
             if ids.contains(&device) {
                 return None;
             }
+            let within = |grace: Duration| l.recognized_at.is_some_and(|t| t.elapsed() < grace);
             match how {
-                Recognized::Intro
-                    if !former.contains(&device)
-                        && l.recognized_at.is_some_and(|t| t.elapsed() < intro_grace) =>
-                {
-                    None
-                }
+                Recognized::Intro if !just_removed.contains(&device) && within(intro_grace) => None,
+                // A removed device that shows one of this device's codes is
+                // pairing anew (it may have learned that it is out on this
+                // very link): the time of a pairing, like an introduction.
+                Recognized::Former if within(intro_grace) && l.hs.shows_ticket(&tickets) => None,
+                // Otherwise the time to connect and be told it is out.
+                Recognized::Former if within(FORMER_GRACE) => None,
                 _ => Some(*id),
             }
         })
@@ -881,6 +931,7 @@ pub(crate) fn refresh(inner: &Inner) {
         st.drop_link(id, false, &mut cmds);
     }
     st.candidates = cands;
+    st.formers = formers;
     st.tickets = tickets;
     if st.auth_inputs != inputs {
         st.auth_inputs = inputs;

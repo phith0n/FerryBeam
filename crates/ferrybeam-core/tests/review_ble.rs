@@ -31,8 +31,6 @@ const T_SEALED: u8 = 0x20;
 const I_AUTH: u8 = 0x11;
 const VERSION: u8 = 2;
 const MAX_CHUNK: u16 = 244;
-/// A sealed `AUTH` with 8 tags: counter, type, tags, AEAD tag.
-const AUTH8_LEN: usize = 8 + 1 + 8 * 16 + 16;
 
 fn opts() -> Opts {
     Opts {
@@ -337,18 +335,6 @@ impl Hub {
         }
     }
 
-    /// Messages `side` sent on `link`: (type, body).
-    fn heard_on(&self, side: usize, link: u32) -> Vec<(u8, Vec<u8>)> {
-        self.st
-            .lock()
-            .unwrap()
-            .heard
-            .iter()
-            .filter(|(s, l, _, _)| *s == side && *l == link)
-            .map(|(_, _, k, b)| (*k, b.clone()))
-            .collect()
-    }
-
     fn heard_types(&self) -> HashSet<u8> {
         self.st.lock().unwrap().heard.iter().map(|h| h.2).collect()
     }
@@ -422,11 +408,13 @@ async fn a_relay_without_keys_sees_only_ciphertext() {
 }
 
 // --------------------------------------------------------------------------
-// 4. A removed device loses its link at once, and is not recognized on a
-//    new one.
+// 4. A removed device loses its link at once. On a new link it is
+//    recognized only so that it can be told that it is out (2026-11-23,
+//    as over a network): its connection is refused with the removal, it
+//    starts over on its own, and from then on it is not recognized.
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_removed_device_loses_its_link_and_does_not_get_one_back() {
+async fn a_removed_device_loses_its_link_and_is_told_on_a_new_one() {
     let hub = Arc::new(Hub::default());
     let host = start("host").await;
     let gone = start("gone").await;
@@ -443,24 +431,33 @@ async fn a_removed_device_loses_its_link_and_does_not_get_one_back() {
         .await,
         "the removed device's link stays"
     );
-    // It comes back in range and links again: neither recognizes the
-    // other, and whichever reaches the 10 s timeout first closes the link
-    // with a ban (the same code runs on both).
+    // It comes back in range and links again: the host recognizes it as a
+    // removed device, its connection is refused with the removal, and it
+    // learns that it is out.
     hub.link(sh, 500, false, sg, 600);
     assert!(
+        wait_until(Duration::from_secs(15), || gone.member_count() == 1).await,
+        "the removed device learns that it is out"
+    );
+    assert!(
+        wait_until(Duration::from_secs(35), || hub
+            .disconnected(sh, 500)
+            .is_some()
+            || hub.disconnected(sg, 600).is_some())
+        .await,
+        "the link closes"
+    );
+    // On its own now, it is not recognized on a further link: whichever
+    // reaches the 10 s timeout first closes it with a ban.
+    hub.link(sh, 700, false, sg, 800);
+    assert!(
         wait_until(Duration::from_secs(15), || {
-            hub.disconnected(sh, 500) == Some(true) || hub.disconnected(sg, 600) == Some(true)
+            hub.disconnected(sh, 700) == Some(true) || hub.disconnected(sg, 800) == Some(true)
         })
         .await,
-        "the removed device's new link is refused with a ban"
+        "a further link is refused with a ban"
     );
-    // The host sent it its HELLO and AUTH (8 tags: it is alone now), and
-    // nothing else: no packet.
-    let sent = hub.heard_on(sh, 500);
-    assert!(sent.iter().any(|(k, _)| *k == T_HELLO));
-    for (kind, body) in sent.iter().filter(|(k, _)| *k == T_SEALED) {
-        assert_eq!((*kind, body.len()), (T_SEALED, AUTH8_LEN), "more than AUTH");
-    }
+    assert_eq!(host.member_count(), 1);
 }
 
 // ==========================================================================

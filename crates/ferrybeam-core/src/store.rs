@@ -687,6 +687,20 @@ impl Store {
         removed_set(&conn)
     }
 
+    /// The devices on the list of removed devices, the most recently
+    /// removed first, at most `limit` of them.
+    pub fn recently_removed(&self, limit: usize) -> Result<Vec<DeviceId>> {
+        let conn = self.lock()?;
+        let mut stmt =
+            conn.prepare_cached("SELECT device FROM removed ORDER BY ts DESC LIMIT ?1")?;
+        let rows = stmt.query_map([limit as i64], |r| device_from_row(r.get(0)?))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
     /// The removal that put `device` on the list of removed devices.
     pub fn removal_of(&self, device: &DeviceId) -> Result<Option<Op>> {
         let conn = self.lock()?;

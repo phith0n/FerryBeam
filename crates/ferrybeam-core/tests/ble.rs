@@ -605,6 +605,58 @@ async fn a_removed_device_pairs_again_over_bluetooth() {
     a.wait_holds(hello).await;
 }
 
+/// A device removed while Bluetooth is the only way between the two learns
+/// that it is out, as it would over a network: the device that removed it
+/// recognizes it on a new link just so that its connection is refused with
+/// the removal. Nothing else reaches it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_device_removed_over_bluetooth_alone_learns_it() {
+    let (radio, a, b, sa, _) = paired_pair().await;
+    // Alpha keeps Bluetooth on after the removal: it has another device,
+    // which is away.
+    let omega = with_group(&radio, &a, sa).await;
+    synced(&[&a, &b]).await;
+    omega.node.shutdown().await;
+    let mut b_events = b.events();
+    a.remove_member(b.id()).await.unwrap();
+    assert!(wait_until(LONG, || a.member_count() == 2).await);
+    wait_event(&mut b_events, LONG, |e| match e {
+        Event::Error { code, .. } if *code == ErrorCode::RemovedFromCircle => Some(()),
+        _ => None,
+    })
+    .await
+    .expect("the removed device is told");
+    assert_eq!(b.member_count(), 1);
+    let after = a.say("not for beta any more");
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert!(!b.item_ids().contains(&after));
+}
+
+/// A removed device that does not know it yet (Bluetooth only) uses the
+/// code of the device that removed it, which has other devices: it is shown
+/// the removal, and pairs again at once as the device on its own it now is.
+/// (It once got "both devices belong to other devices", or a pairing that
+/// left the two disagreeing.)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_removed_device_that_does_not_know_it_pairs_again_over_bluetooth() {
+    let (radio, a, b, sa, _) = paired_pair().await;
+    let _omega = with_group(&radio, &a, sa).await;
+    synced(&[&a, &b]).await;
+    a.remove_member(b.id()).await.unwrap();
+    assert!(wait_until(LONG, || a.member_count() == 2).await);
+
+    let ticket = a.create_pairing_ticket(TicketKind::Qr).await.unwrap();
+    tokio::time::timeout(LONG, b.pair(&ticket))
+        .await
+        .expect("the pairing ends in time")
+        .expect("pairing succeeds");
+    synced(&[&a, &b]).await;
+    assert_eq!(a.member_count(), 3);
+    assert_eq!(b.member_count(), 3);
+    let hello = b.say("back over bluetooth");
+    a.wait_holds(hello).await;
+}
+
 /// Bluetooth is a slow line: a file at the confirmation threshold asks
 /// first (also under the `offline` policy these nodes run with), and goes
 /// once the user agrees.

@@ -108,12 +108,8 @@ pub(crate) struct Liveness {
 }
 
 impl Liveness {
-    /// Sends a ping and reports whether anything came back in time.
-    async fn probe(&self, conn: &Connection) -> bool {
-        self.probe_for(conn, PROBE_TIMEOUT).await
-    }
-
-    /// [`Liveness::probe`] with its own deadline.
+    /// Sends a ping and reports whether anything came back within
+    /// `timeout` (see [`probe_timeout`]).
     async fn probe_for(&self, conn: &Connection, timeout: Duration) -> bool {
         let before = self.frames.load(Ordering::Relaxed);
         let ping = frame(Kind::Ping(proto::SyncPing {
@@ -525,7 +521,9 @@ fn start_session(
     let inner = inner.clone();
     let net = net.clone();
     inner.rt.clone().spawn(async move {
-        if incumbent.liveness.probe(&incumbent.conn).await {
+        // As long as its path needs (seconds on a busy Bluetooth link).
+        let timeout = probe_timeout(&incumbent.conn);
+        if incumbent.liveness.probe_for(&incumbent.conn, timeout).await {
             candidate.conn.close(CLOSE_DUPLICATE.into(), b"");
             return;
         }

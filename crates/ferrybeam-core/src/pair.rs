@@ -603,6 +603,9 @@ fn status_error(status: PairStatus) -> Error {
         PairStatus::BothInCircles => Error::BothInCircles,
         PairStatus::SameCircle => Error::AlreadyPaired,
         PairStatus::Busy => Error::PairingBusy,
+        PairStatus::Removed => {
+            Error::Protocol("a removal answered a request it does not fit".into())
+        }
         PairStatus::Refused
         | PairStatus::Unspecified
         | PairStatus::Accepted
@@ -679,6 +682,24 @@ pub(crate) async fn serve(inner: &Arc<Inner>, conn: &Connection) -> Result<()> {
         inner.emit(Event::TicketSpent { kind });
         finish(&mut send, conn, PairStatus::Refused).await;
         return Err(Error::Protocol("malformed pairing request".into()));
+    }
+
+    // A device that was removed from this circle and does not know it yet
+    // (it learns that when it connects to a member, which over Bluetooth
+    // alone it may not have done): it is shown the removal, and the code
+    // stays usable for the pairing it goes on with at once, on its own now.
+    if request.grouped {
+        if let Ok(Some(removal)) = inner.store.removal_of(&remote) {
+            info!(peer = %remote.short(), "pairing: the device was removed and does not know it yet; showing it the removal");
+            lock(&inner.pairing).put_back(spent, hlc::wall_ms());
+            let mut told = response(PairStatus::Removed);
+            told.removals = vec![removal.to_signed()];
+            let _ = write_frame_timeout(&mut send, &told, STATUS_WRITE_TIMEOUT).await;
+            let _ = send.finish();
+            let _ = tokio::time::timeout(Duration::from_secs(3), conn.closed()).await;
+            conn.close(CLOSE_OK.into(), b"");
+            return Ok(());
+        }
     }
 
     // Who moves; then this device's turn for it, under which the question
@@ -919,6 +940,36 @@ async fn admit(
 /// circle is decided by the other device (see `plan`); this device says
 /// what it can do.
 pub(crate) async fn pair(inner: &Arc<Inner>, ticket: &str) -> Result<()> {
+    // Bluetooth: the host is recognized on a link by the key in the ticket,
+    // for both attempts (between them the link to it must stay).
+    let decoded = PairingTicket::decode(ticket)?;
+    let ble = inner.ble.active() && decoded.host != inner.me;
+    let _ble_join =
+        ble.then(|| crate::ble_mgr::JoinGuard::new(inner, decoded.host, &decoded.secret));
+    match pair_once(inner, ticket, ble).await? {
+        Paired::Done => Ok(()),
+        // It learned that it had been removed, and is on its own now: the
+        // same code again, as the device it is now (once).
+        Paired::LearnedRemoval => match pair_once(inner, ticket, ble).await? {
+            Paired::Done => Ok(()),
+            Paired::LearnedRemoval => Err(Error::Protocol(
+                "the other device showed a removal twice".into(),
+            )),
+        },
+    }
+}
+
+/// How one attempt of [`pair`] ended well.
+enum Paired {
+    Done,
+    /// The other device showed this one that it had been removed from its
+    /// circle; this device took that in and is on its own now.
+    LearnedRemoval,
+}
+
+/// One attempt of [`pair`]; `ble`: Bluetooth is in use (and `pair` holds
+/// the join's `JoinGuard`).
+async fn pair_once(inner: &Arc<Inner>, ticket: &str, ble: bool) -> Result<Paired> {
     let ticket = PairingTicket::decode(ticket)?;
     if ticket.is_expired(hlc::wall_ms().saturating_sub(LOCAL_EXPIRY_SLACK_MS)) {
         return Err(Error::TicketExpired);
@@ -951,14 +1002,11 @@ pub(crate) async fn pair(inner: &Arc<Inner>, ticket: &str) -> Result<()> {
         Some(url) if url.parse::<RelayUrl>().is_ok() => net.relays_for(Some(url)),
         _ => Vec::new(),
     };
-    // Bluetooth: the host is recognized on a link by the key in the ticket.
-    let ble = inner.ble.active();
     if relays.is_empty() && ticket.direct_addrs.is_empty() && !ble {
         return Err(Error::PairingUnreachable(
             "the ticket has no address usable with the current relay policy".into(),
         ));
     }
-    let _ble_join = ble.then(|| crate::ble_mgr::JoinGuard::new(inner, ticket.host, &ticket.secret));
     // Just back online, this device may not be on its own relay yet (iroh
     // can take tens of seconds to redial it): give the relay path that much
     // longer instead of failing as unreachable. Direct addresses are still
@@ -1041,7 +1089,7 @@ pub(crate) async fn pair(inner: &Arc<Inner>, ticket: &str) -> Result<()> {
     .await;
     match asked {
         // The other device takes this one in.
-        Ok((send, recv, Some(reply))) => {
+        Ok(Reply::Accepted(send, recv, reply)) => {
             if mine == Standing::Grouped {
                 // Never asked for: this device does not leave its group.
                 conn.close(CLOSE_PROTOCOL.into(), b"");
@@ -1049,10 +1097,37 @@ pub(crate) async fn pair(inner: &Arc<Inner>, ticket: &str) -> Result<()> {
                     "the other device answered a request it was not sent".into(),
                 ));
             }
-            finish_join(inner, ticket.host, &conn, send, recv, reply).await
+            finish_join(inner, ticket.host, &conn, send, recv, *reply)
+                .await
+                .map(|()| Paired::Done)
+        }
+        // This device was removed and did not know it: it takes that in
+        // the way it does from a refused sync (`sync::handle_reject`).
+        Ok(Reply::Removed(removal)) => {
+            conn.close(CLOSE_OK.into(), b"");
+            let circle = inner.store.circle_id()?;
+            let about_me = removal
+                .as_member_op(&circle)
+                .is_some_and(|m| m.removal && m.device == inner.me);
+            if mine != Standing::Grouped || !about_me {
+                return Err(Error::Protocol(
+                    "the other device showed a removal that does not fit".into(),
+                ));
+            }
+            let outcome = inner
+                .store
+                .accept_member_ops(std::slice::from_ref(&*removal))?;
+            inner.after_ingest(outcome, Some(ticket.host));
+            if standing(inner)? == Standing::Grouped {
+                return Err(Error::Protocol(
+                    "the removal the other device showed did not count".into(),
+                ));
+            }
+            info!(peer = %ticket.host.short(), "pairing: this device had been removed; pairing again on its own");
+            Ok(Paired::LearnedRemoval)
         }
         // The other device joins this one.
-        Ok((mut send, _recv, None)) => {
+        Ok(Reply::Reversed(mut send, _recv)) => {
             let _ = send.finish();
             let Some(invite) = invite else {
                 conn.close(CLOSE_PROTOCOL.into(), b"");
@@ -1064,7 +1139,7 @@ pub(crate) async fn pair(inner: &Arc<Inner>, ticket: &str) -> Result<()> {
             if result.is_err() {
                 conn.close(CLOSE_PROTOCOL.into(), b"");
             }
-            result
+            result.map(|()| Paired::Done)
         }
         Err(e) => {
             conn.close(CLOSE_PROTOCOL.into(), b"");
@@ -1145,10 +1220,14 @@ async fn join_reversed(
         Err(e) => Err(e),
     };
     match asked {
-        Ok((send, recv, Some(reply))) => finish_join(inner, host, conn, send, recv, reply).await,
-        Ok((.., None)) => {
+        Ok(Reply::Accepted(send, recv, reply)) => {
+            finish_join(inner, host, conn, send, recv, *reply).await
+        }
+        Ok(Reply::Reversed(..) | Reply::Removed(_)) => {
             conn.close(CLOSE_PROTOCOL.into(), b"");
-            Err(Error::Protocol("a pairing was reversed twice".into()))
+            Err(Error::Protocol(
+                "an answer that does not fit a reversed pairing".into(),
+            ))
         }
         Err(e) => {
             conn.close(CLOSE_PROTOCOL.into(), b"");
@@ -1216,16 +1295,30 @@ async fn first_connection(
     }
 }
 
+/// What the other device answered a request with (every other answer is an
+/// error of [`ask`]).
+enum Reply {
+    /// It takes this device in: `adopt` goes on from there.
+    Accepted(
+        iroh::endpoint::SendStream,
+        iroh::endpoint::RecvStream,
+        Box<proto::PairResponse>,
+    ),
+    /// It joins this device instead (see `PairStatus::Reversed`).
+    Reversed(iroh::endpoint::SendStream, iroh::endpoint::RecvStream),
+    /// This device was removed from the circle it believes it is in: the
+    /// removal that took it out (see `PairStatus::Removed`).
+    Removed(Box<Op>),
+}
+
 /// Opens a stream and sends a request: `secret` is what entitles this
 /// device to ask (the secret of the ticket it used; in a reversed exchange
 /// the invitation it was given). `invite` / `grouped`: see
-/// `proto::PairRequest`. Returns the stream and the reply when the other
-/// device accepted this one (`adopt` goes on from there), or no reply when
-/// it answered `Reversed`; every other answer is an error.
+/// `proto::PairRequest`. Returns the [`Reply`].
 ///
 /// The other device gets `REVERSE_WAIT` to take the request (a stream
 /// opened, the frame written) and `reply_wait` to answer it.
-#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 async fn ask(
     inner: &Inner,
     conn: &Connection,
@@ -1235,11 +1328,7 @@ async fn ask(
     name: String,
     platform: Platform,
     reply_wait: Duration,
-) -> Result<(
-    iroh::endpoint::SendStream,
-    iroh::endpoint::RecvStream,
-    Option<proto::PairResponse>,
-)> {
+) -> Result<Reply> {
     // The other device was reached; whatever fails from here on is an
     // interruption.
     let interrupted = |e: Error| Error::PairingInterrupted(e.to_string());
@@ -1273,8 +1362,16 @@ async fn ask(
         }
     };
     match PairStatus::try_from(reply.status).unwrap_or(PairStatus::Unspecified) {
-        PairStatus::Accepted => Ok((send, recv, Some(reply))),
-        PairStatus::Reversed => Ok((send, recv, None)),
+        PairStatus::Accepted => Ok(Reply::Accepted(send, recv, Box::new(reply))),
+        PairStatus::Reversed => Ok(Reply::Reversed(send, recv)),
+        PairStatus::Removed => {
+            let removal = reply
+                .removals
+                .first()
+                .and_then(|signed| Op::verify(signed).ok())
+                .ok_or_else(|| Error::Protocol("a removed status without its removal".into()))?;
+            Ok(Reply::Removed(Box::new(removal)))
+        }
         status => Err(status_error(status)),
     }
 }
