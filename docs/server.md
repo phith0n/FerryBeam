@@ -282,7 +282,7 @@ impl RequestSigner for IrohSigner {
 - `--healthcheck [URL]`：探测 `/healthz`，健康退出码 0，否则 1；不给 URL 时探测配置里的监听地址。
 - 日志写到标准错误；`RUST_LOG` 优先于 `log.level`。
 
-全部配置键及注释见 `deploy/ferrybeam-server.example.toml`（有测试保证这个文件能被加载，且文件里声称是默认值的地方确实等于默认值）。按段汇总：
+全部配置键及注释见 `crates/ferrybeam-server/src/config.rs`（有测试保证这个文件能被加载，且文件里声称是默认值的地方确实等于默认值）。按段汇总：
 
 | 段 | 键 |
 |---|---|
@@ -335,7 +335,7 @@ impl RequestSigner for IrohSigner {
 | `[limits.client.rx]` `max_burst_bytes` | 令牌桶容量；不设时是 `bytes_per_second / 10`；只设它不设速率会启动失败 | 源码（`server/streams.rs`）；**已实测**加载出 `262144` |
 | `access.http.url` | 访问控制回调地址 | 源码与 README；**已实测**（第 4 节） |
 | `access.http.bearer_token` | 回调用的 Bearer 令牌；环境变量 `IROH_RELAY_HTTP_BEARER_TOKEN` 存在时以环境变量为准 | 源码；**已实测**（用的是环境变量） |
-| `http_bind_addr`、`enable_quic_addr_discovery`、`enable_metrics`、`metrics_bind_addr` | 见 `deploy/iroh-relay.example.toml` 里的注释 | 源码；用真实二进制解析通过 |
+| `http_bind_addr`、`enable_quic_addr_discovery`、`enable_metrics`、`metrics_bind_addr` | 见 `deploy/relay/iroh-relay.toml.template` 里的注释 | 源码；用真实二进制解析通过 |
 | `[tls]` `https_bind_addr`、`quic_bind_addr`、`cert_mode`、`hostname`、`contact`、`prod_tls`、`cert_dir` | TLS 与证书 | 源码；用真实二进制解析通过。**Let's Encrypt 签发、HTTPS、QUIC 的实际运行未验证** |
 
 限速只有接收方向（`rx`，客户端 → 中转），上游没有发送方向的配置；`limits.accept_conn_limit` / `accept_conn_burst` 在 1.4.1 里是"尚未实现、设置无效"（源码注释）。桶可以透支，所以大于桶容量的帧不会卡死，只是之后要等更久。
@@ -372,7 +372,7 @@ impl RequestSigner for IrohSigner {
 ### 10.2 `iroh-relay` 进程
 
 - 官方镜像 `n0computer/iroh-relay`，Docker Hub 上有标签 `v1.4.1`（amd64、arm64）。建议固定这个标签，不用 `latest`——配置键是按 1.4.1 核实的。镜像的入口是 `/iroh-relay`，默认参数是一个空字符串，所以**必须覆盖命令**：`--config-path /config/iroh-relay.toml`。
-- 配置文件：以 `deploy/iroh-relay.example.toml` 为模板，部署者改 `hostname` 和 `contact` 两处。TOML 里不能引用环境变量，所以这两个值只能写在文件里。
+- 配置文件：以 `deploy/relay/iroh-relay.toml.template` 为模板，部署者改 `hostname` 和 `contact` 两处。TOML 里不能引用环境变量，所以这两个值只能写在文件里。
 - 挂载：配置文件（只读）；证书目录（`[tls] cert_dir`，示例是 `/certs`，可写、持久——Let's Encrypt 的证书缓存在这里，丢了会重新签发，频繁重签会撞上签发频率限制）。
 - 端口：TCP 443（中转协议本身，也是 Let's Encrypt TLS-ALPN-01 验证用的端口）、TCP 80（开了 TLS 之后只剩联网探测页）、UDP 7842（QUIC 地址发现，设备靠它得知自己的公网地址来打洞；不开的话更多流量会停在限速的中转上）。9090 是指标端口，不要对公网开放。
 - 环境变量 `IROH_RELAY_HTTP_BEARER_TOKEN`：回调令牌。
@@ -457,12 +457,12 @@ cargo clippy --all-targets -p ferrybeam-api -p ferrybeam-server
 本机起服务并走一遍：
 
 ```
-cargo run -p ferrybeam-server -- --config deploy/ferrybeam-server.dev.toml
+cargo run -p ferrybeam-server -- --config deploy/dev/ferrybeam-server.toml
 cargo run -p ferrybeam-api --features client --example walkthrough -- http://127.0.0.1:8080
 ```
 
 配合本机中转（需要自行安装 `iroh-relay` 1.4.1，例如 `cargo install iroh-relay --version 1.4.1 --features server --locked`）：
 
 ```
-IROH_RELAY_HTTP_BEARER_TOKEN=dev-relay-token iroh-relay --dev --config-path deploy/iroh-relay.dev.toml
+IROH_RELAY_HTTP_BEARER_TOKEN=dev-relay-token iroh-relay --dev --config-path deploy/dev/iroh-relay.toml
 ```

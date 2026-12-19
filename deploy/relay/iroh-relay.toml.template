@@ -8,8 +8,6 @@
 # then starts the relay with `--config-path` on the rendered file.
 #
 # Keys checked against iroh-relay 1.4.1 (src/main.rs, struct Config). The
-# commented reference copy for non-Docker use is deploy/iroh-relay.example.toml;
-# keep the two in step.
 #
 # Do NOT put the callback token here (access.http.bearer_token): it comes
 # from IROH_RELAY_HTTP_BEARER_TOKEN, and the checker refuses the key.

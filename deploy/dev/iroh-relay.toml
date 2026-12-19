@@ -1,9 +1,9 @@
 # iroh-relay configuration for local development (no TLS, no QUIC).
 #
-#   iroh-relay --dev --config-path deploy/iroh-relay.dev.toml
+#   iroh-relay --dev --config-path deploy/dev/iroh-relay.toml
 #
 # `--dev` serves plain HTTP on port 3340. Start ferrybeam-server with
-# `deploy/ferrybeam-server.dev.toml` first and give the relay the same token:
+# `deploy/dev/ferrybeam-server.toml` first and give the relay the same token:
 #
 #   IROH_RELAY_HTTP_BEARER_TOKEN=dev-relay-token
 

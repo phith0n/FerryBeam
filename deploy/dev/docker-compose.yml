@@ -2,20 +2,20 @@
 # callback on a developer machine. No TLS, no QUIC, no edge, no Caddy, no .env.
 # NOT for production: the relay token is the public dev token.
 #
-#   docker compose -f docker-compose.dev.yml up -d --build
+#   docker compose -f dev/docker-compose.yml up -d --build
 #   curl http://127.0.0.1:8080/healthz          # ferrybeam-server
 #   curl -i http://127.0.0.1:3340/generate_204  # iroh-relay --dev
-#   docker compose -f docker-compose.dev.yml down -v
+#   docker compose -f dev/docker-compose.yml down -v
 #
 # The relay shares the server container's network namespace, so the
-# unchanged deploy/iroh-relay.dev.toml (callback http://127.0.0.1:8081) works.
+# unchanged deploy/dev/iroh-relay.toml (callback http://127.0.0.1:8081) works.
 
 name: ferrybeam-dev
 
 services:
   server:
     build:
-      context: ..
+      context: ../..
       dockerfile: deploy/Dockerfile
     image: ferrybeam-server:local
     environment:
@@ -25,7 +25,7 @@ services:
       FERRYBEAM__SERVER__INTERNAL_LISTEN: 127.0.0.1:8081
       FERRYBEAM__SERVER__DATABASE: /data/ferrybeam-dev.sqlite
     volumes:
-      - ./ferrybeam-server.dev.toml:/etc/ferrybeam/server.toml:ro
+      - ./ferrybeam-server.toml:/etc/ferrybeam/server.toml:ro
       - dev-data:/data
     ports:
       - "127.0.0.1:8080:8080"   # API
@@ -35,12 +35,12 @@ services:
     image: n0computer/iroh-relay:v1.4.1
     network_mode: "service:server"
     stop_signal: SIGINT   # iroh-relay ignores SIGTERM as PID 1
-    command: ["--dev", "--config-path", "/config/iroh-relay.dev.toml"]
+    command: ["--dev", "--config-path", "/config/iroh-relay.toml"]
     environment:
       IROH_RELAY_HTTP_BEARER_TOKEN: dev-relay-token
       RUST_LOG: info
     volumes:
-      - ./iroh-relay.dev.toml:/config/iroh-relay.dev.toml:ro
+      - ./iroh-relay.toml:/config/iroh-relay.toml:ro
     depends_on:
       server:
         condition: service_healthy

@@ -17,14 +17,13 @@ UDP 7842 ──> relay:7842   QUIC 地址发现
 |---|---|
 | `Dockerfile` | 多阶段构建 `ferrybeam-server`；运行镜像为 distroless `cc-debian13:nonroot`（uid 65532，无 shell），自带 `HEALTHCHECK` |
 | `docker-compose.yml` | 生产编排：`server`、`relay`、`api-tls`、`edge` |
-| `docker-compose.dev.yml` | 本机明文开发编排（只有 `server` + `relay --dev`） |
-| `.env.example` | 域名、邮箱、共享秘密、限速等全部部署参数的模板 |
+| `.env.example` | **唯一需要手工复制并填写的文件**（复制为 `.env`）。其余文件原样上传，带 `template` 的由容器启动时用 `.env` 自动填 |
 | `relay/iroh-relay.toml.template` | 中转配置模板（`${变量}` 从 `.env` 填） |
 | `relay/entrypoint.sh` | 中转启动前的渲染与校验（见"三个坑"） |
 | `relay/healthcheck.sh` | 中转的健康检查 |
 | `edge/nginx.conf`、`edge/edge.conf.stream-template` | SNI 分流 |
 | `caddy/Caddyfile` | 接口域名的 TLS 与反向代理 |
-| `iroh-relay.example.toml`、`ferrybeam-server.example.toml` | 不用 Docker 时的带注释参考配置；compose 不读它们 |
+| `dev/` | 本机开发用的明文编排（`server` + `relay --dev`），上线不需要 |
 
 ## 1. 证书怎么签、80 端口给谁
 
@@ -186,7 +185,7 @@ docker compose logs server | tail
 
 ### 其他服务端参数
 
-`.env` 只暴露了常用的几个。其他键（见 `ferrybeam-server.example.toml`）可以在 `docker-compose.yml` 的 `server.environment` 里加 `FERRYBEAM__<段>__<键>: 值`，或者挂载一个 TOML 文件并设 `FERRYBEAM_CONFIG`（环境变量优先于文件）。检查最终配置（秘密已遮盖）：
+`.env` 只暴露了常用的几个。其他键（见 `crates/ferrybeam-server/src/config.rs`）可以在 `docker-compose.yml` 的 `server.environment` 里加 `FERRYBEAM__<段>__<键>: 值`，或者挂载一个 TOML 文件并设 `FERRYBEAM_CONFIG`（环境变量优先于文件）。检查最终配置（秘密已遮盖）：
 
 ```sh
 docker compose run --rm --no-deps server --check
@@ -266,14 +265,14 @@ docker compose up -d relay
 
 ```sh
 cd deploy
-docker compose -f docker-compose.dev.yml up -d --build
+docker compose -f dev/docker-compose.yml up -d --build
 curl http://127.0.0.1:8080/healthz
 curl -i http://127.0.0.1:3340/generate_204
-docker compose -f docker-compose.dev.yml logs
-docker compose -f docker-compose.dev.yml down -v
+docker compose -f dev/docker-compose.yml logs
+docker compose -f dev/docker-compose.yml down -v
 ```
 
-使用 `ferrybeam-server.dev.toml` 与 `iroh-relay.dev.toml`（明文、公开的开发令牌）。中转与服务端共用一个网络命名空间，所以开发配置里的 `http://127.0.0.1:8081` 回调地址不用改。开发编排**没有**第 5 节的校验。
+使用 `dev/ferrybeam-server.toml` 与 `dev/iroh-relay.toml`（明文、公开的开发令牌）。中转与服务端共用一个网络命名空间，所以开发配置里的 `http://127.0.0.1:8081` 回调地址不用改。开发编排**没有**第 5 节的校验。
 
 ## 9. 已在本机验证过的部分（Docker Desktop 29.8.2，2026-11-15）
 

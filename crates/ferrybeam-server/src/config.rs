@@ -669,47 +669,11 @@ mod tests {
         }
     }
 
-    /// The configuration files shipped in `deploy/` must stay loadable.
+    /// The development configuration shipped in `deploy/dev/` must stay loadable.
     #[test]
     fn shipped_config_files_are_valid() {
-        let deploy = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy");
-        for name in ["ferrybeam-server.example.toml", "ferrybeam-server.dev.toml"] {
-            let path = deploy.join(name);
-            Config::load_with_env(Some(&path), env(&[])).unwrap_or_else(|e| panic!("{name}: {e}"));
-        }
-
-        // Where the example claims to show defaults, it must really do so.
-        let example = Config::load_with_env(
-            Some(&deploy.join("ferrybeam-server.example.toml")),
-            env(&[]),
-        )
-        .unwrap();
-        let defaults = Config::default();
-        assert_eq!(
-            format!("{:?}", example.auth),
-            format!("{:?}", defaults.auth)
-        );
-        assert_eq!(
-            format!("{:?}", example.limits),
-            format!("{:?}", defaults.limits)
-        );
-        assert_eq!(
-            format!("{:?}", example.rate_limit),
-            format!("{:?}", defaults.rate_limit)
-        );
-        assert_eq!(
-            format!("{:?}", example.relay),
-            format!("{:?}", defaults.relay)
-        );
-        assert_eq!(
-            format!("{:?}", example.push),
-            format!("{:?}", defaults.push)
-        );
-        assert_eq!(format!("{:?}", example.log), format!("{:?}", defaults.log));
-        assert_eq!(
-            example.server.shutdown_grace_secs,
-            defaults.server.shutdown_grace_secs
-        );
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/dev/ferrybeam-server.toml");
+        Config::load_with_env(Some(&path), env(&[])).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     }
 
     #[test]

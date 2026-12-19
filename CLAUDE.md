@@ -88,7 +88,7 @@ flutter test
 flutter build windows | apk | ios | macos        # 能构建哪些取决于所在的系统
 
 # 服务端：本机开发用的容器（需要 Docker）
-docker compose -f deploy/docker-compose.dev.yml up --build
+docker compose -f deploy/dev/docker-compose.yml up --build
 ```
 
 只在特定平台上可用的脚本：
