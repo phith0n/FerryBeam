@@ -44,6 +44,11 @@ pub(crate) struct Net {
     pub cancel: CancellationToken,
     /// False under the `Offline` policy: no relay is configured at all.
     pub relay_enabled: bool,
+    /// Every relay this endpoint is configured with (empty when relays are
+    /// off). Members share the configuration, so whichever of these a
+    /// member picked as its home relay, it can be reached through it. See
+    /// [`Net::relays_for`].
+    pub relay_urls: Vec<RelayUrl>,
     /// When this endpoint started looking for its home relay: its start,
     /// or the last `network_changed()`. See [`Net::wait_for_relay`].
     relay_epoch: Mutex<tokio::time::Instant>,
@@ -306,6 +311,7 @@ async fn start_locked(inner: &Arc<Inner>) -> Result<()> {
     }
     let mode = relay_mode(inner)?;
     let relay_enabled = mode != RelayMode::Disabled;
+    let relay_urls: Vec<RelayUrl> = mode.relay_map().urls();
     let relay_only = relay_only(inner);
 
     // Prefer the ports used last time (IPv4 and IPv6 have separate sockets),
@@ -417,6 +423,7 @@ async fn start_locked(inner: &Arc<Inner>) -> Result<()> {
         router,
         cancel: cancel.clone(),
         relay_enabled,
+        relay_urls,
         relay_epoch: Mutex::new(tokio::time::Instant::now()),
     });
     *inner.net.write().unwrap_or_else(|e| e.into_inner()) = Some(net.clone());
@@ -600,20 +607,45 @@ pub(crate) fn kick(inner: &Inner, device: &DeviceId) {
 }
 
 impl Net {
+    /// The relays to dial a device through: the one it announced last
+    /// (`announced`), then every relay this endpoint is configured with.
+    /// Empty when relays are off.
+    ///
+    /// Why all of them: a device announces a change of its home relay only
+    /// over a connection. When both sides restart (or lose touch) and pick
+    /// different home relays, each would otherwise keep dialing the other's
+    /// old relay and neither finds the other until one of them happens to
+    /// return there (seen with the public relays, where the choice follows
+    /// the measured latency and changes between runs and even within one).
+    /// iroh sends the handshake through every relay it is given; the other
+    /// side answers through the one it was reached on. Costs a connection
+    /// to each configured relay while dialing (iroh closes unused ones after
+    /// a minute); with a single configured relay nothing changes.
+    pub fn relays_for(&self, announced: Option<&str>) -> Vec<RelayUrl> {
+        if !self.relay_enabled {
+            return Vec::new();
+        }
+        let mut out: Vec<RelayUrl> = announced
+            .and_then(|u| u.parse::<RelayUrl>().ok())
+            .into_iter()
+            .collect();
+        for url in &self.relay_urls {
+            if !out.contains(url) {
+                out.push(url.clone());
+            }
+        }
+        out
+    }
+
     /// Everything known about how to reach `device`.
     pub fn peer_addr(&self, inner: &Inner, device: &DeviceId) -> Result<EndpointAddr> {
         let key = device.to_public()?;
-        let mut addrs = Vec::new();
-        if self.relay_enabled {
-            if let Some(url) = inner
-                .store
-                .member(device)?
-                .and_then(|m| m.relay_url)
-                .and_then(|u| u.parse::<RelayUrl>().ok())
-            {
-                addrs.push(TransportAddr::Relay(url));
-            }
-        }
+        let announced = inner.store.member(device)?.and_then(|m| m.relay_url);
+        let mut addrs: Vec<TransportAddr> = self
+            .relays_for(announced.as_deref())
+            .into_iter()
+            .map(TransportAddr::Relay)
+            .collect();
         for addr in inner.store.peer_addrs(device)? {
             if let Ok(sa) = addr.parse::<SocketAddr>() {
                 addrs.push(TransportAddr::Ip(sa));
@@ -668,7 +700,7 @@ impl Net {
     pub async fn connect_relay_first(
         &self,
         id: iroh::PublicKey,
-        relay: Option<RelayUrl>,
+        relays: Vec<RelayUrl>,
         direct: Vec<SocketAddr>,
         alpn: &[u8],
         head_start: Duration,
@@ -678,13 +710,12 @@ impl Net {
         let deadline = tokio::time::Instant::now() + timeout;
         let direct_addr =
             EndpointAddr::from_parts(id, direct.iter().map(|a| TransportAddr::Ip(*a)));
-        let (url, direct_addr) = match (relay, direct.is_empty()) {
-            (Some(url), false) => (url, direct_addr),
-            (relay, _) => {
-                let addr = match relay {
-                    Some(url) => EndpointAddr::from_parts(id, [TransportAddr::Relay(url)]),
-                    None => direct_addr,
-                };
+        let relay_addr =
+            EndpointAddr::from_parts(id, relays.iter().cloned().map(TransportAddr::Relay));
+        let direct_addr = match (relays.is_empty(), direct.is_empty()) {
+            (false, false) => direct_addr,
+            (no_relay, _) => {
+                let addr = if no_relay { direct_addr } else { relay_addr };
                 return match tokio::time::timeout_at(deadline, self.endpoint.connect(addr, alpn))
                     .await
                 {
@@ -693,10 +724,7 @@ impl Net {
                 };
             }
         };
-        let relay_dial = self.endpoint.connect(
-            EndpointAddr::from_parts(id, [TransportAddr::Relay(url)]),
-            alpn,
-        );
+        let relay_dial = self.endpoint.connect(relay_addr, alpn);
         tokio::pin!(relay_dial);
         let mut relay_err: Option<String> = None;
         tokio::select! {

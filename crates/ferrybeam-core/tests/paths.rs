@@ -133,18 +133,28 @@ async fn pairing_works_when_the_direct_address_is_a_black_hole() {
 async fn pairing_falls_back_to_the_direct_address_when_the_relay_is_dead() {
     let relay = relay().await;
     let host = Peer::start("host", Opts::relay(&relay)).await;
-    let joiner = Peer::start("joiner", Opts::relay(&relay)).await;
+    // The joiner cannot reach any relay either (nothing listens there).
+    let dead: iroh::RelayUrl = "https://127.0.0.1:9/".parse().unwrap();
+    let joiner = Peer::start(
+        "joiner",
+        Opts {
+            relay: Some(iroh::RelayMap::from(dead.clone())),
+            ..Opts::default()
+        },
+    )
+    .await;
     host.wait_relay().await;
     let ticket = host.create_pairing_ticket().await.unwrap();
     let mut t = PairingTicket::decode(&ticket).unwrap();
-    // Nothing listens there.
-    t.relay_url = Some("https://127.0.0.1:9/".into());
+    t.relay_url = Some(dead.to_string());
     t.direct_addrs = vec![loopback_addr(&host)];
     let started = std::time::Instant::now();
     answering(&host.node, true, joiner.join(&t.encode()))
         .await
         .expect("join succeeds directly");
-    eprintln!("joined after {:?}", started.elapsed());
+    // The relay had its head start first.
+    let took = started.elapsed();
+    assert!(took >= std::time::Duration::from_secs(4), "{took:?}");
     synced(&[&host, &joiner]).await;
 }
 
@@ -253,4 +263,74 @@ async fn ticket_wait_for_an_unreachable_relay_is_bounded() {
         after_change.elapsed()
     );
     node.shutdown().await;
+}
+
+/// Both devices restart and pick a home relay the other one does not know
+/// about (they only learn each other's relay over a connection, and there is
+/// none). The field report: phone moved from usw1 to euc1, the Mac from euc1
+/// to aps1, and each kept dialing the other's old relay for minutes. Dialing
+/// every relay of the configured set finds the other device anyway.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn devices_find_each_other_after_both_changed_relays() {
+    let first = relay().await;
+    let second = relay().await;
+    // Relay only: no direct path can paper over the problem.
+    let a = Peer::start("alpha", Opts::relay(&first).relay_only()).await;
+    let b = Peer::start("beta", Opts::relay(&first).relay_only()).await;
+    pair(&a, &b).await;
+    let a_id = a.id();
+    let b_id = b.id();
+    let mut a = a.stop().await;
+    let mut b = b.stop().await;
+
+    // The first relay goes away; both devices are configured with the same
+    // two relays and end up on the second one, while each remembers the
+    // other on the first.
+    drop(first);
+    let both = iroh::RelayMap::from_iter(first_and_second_urls(&a.opts, &second));
+    a.opts.relay = Some(both.clone());
+    b.opts.relay = Some(both);
+    let a = a.start().await;
+    let b = b.start().await;
+    a.wait_relay().await;
+    b.wait_relay().await;
+    let second_url = second.map.urls::<Vec<_>>()[0].to_string();
+    assert_eq!(
+        a.device().unwrap().relay_url.as_deref(),
+        Some(second_url.as_str())
+    );
+    assert_eq!(
+        b.device().unwrap().relay_url.as_deref(),
+        Some(second_url.as_str())
+    );
+    let stale = |p: &Peer, other| {
+        p.circle()
+            .unwrap()
+            .members
+            .into_iter()
+            .find(|m| m.id == other)
+            .and_then(|m| m.relay_url)
+    };
+    assert_ne!(stale(&a, b_id).as_deref(), Some(second_url.as_str()));
+    assert_ne!(stale(&b, a_id).as_deref(), Some(second_url.as_str()));
+
+    let ok = wait_until(LONG, || {
+        a.peer_state(&b) != ConnState::Offline && b.peer_state(&a) != ConnState::Offline
+    })
+    .await;
+    assert!(ok, "the devices did not find each other");
+    // And they learn where the other one is now.
+    let ok = wait_until(LONG, || {
+        stale(&a, b_id).as_deref() == Some(second_url.as_str())
+            && stale(&b, a_id).as_deref() == Some(second_url.as_str())
+    })
+    .await;
+    assert!(ok, "relay change not announced");
+}
+
+/// The relay URLs of the first map in `opts` followed by `second`'s.
+fn first_and_second_urls(opts: &Opts, second: &Relay) -> Vec<iroh::RelayUrl> {
+    let mut urls: Vec<iroh::RelayUrl> = opts.relay.as_ref().unwrap().urls();
+    urls.extend(second.map.urls::<Vec<_>>());
+    urls
 }

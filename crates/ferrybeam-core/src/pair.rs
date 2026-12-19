@@ -530,15 +530,15 @@ pub(crate) async fn join(inner: &Arc<Inner>, ticket: &str) -> Result<()> {
         .member(&inner.me)?
         .ok_or_else(|| Error::Storage("own member row is missing".into()))?;
 
-    let relay = if net.relay_enabled {
-        ticket
-            .relay_url
-            .as_deref()
-            .and_then(|u| u.parse::<RelayUrl>().ok())
-    } else {
-        None
+    // A ticket without a relay comes from a device that had none (no
+    // internet access): only its direct addresses are worth trying. With
+    // one, the host may have moved to another of the configured relays
+    // since (see `Net::relays_for`).
+    let relays = match ticket.relay_url.as_deref() {
+        Some(url) if url.parse::<RelayUrl>().is_ok() => net.relays_for(Some(url)),
+        _ => Vec::new(),
     };
-    if relay.is_none() && ticket.direct_addrs.is_empty() {
+    if relays.is_empty() && ticket.direct_addrs.is_empty() {
         return Err(Error::PairingUnreachable(
             "the ticket has no address usable with the current relay policy".into(),
         ));
@@ -549,7 +549,7 @@ pub(crate) async fn join(inner: &Arc<Inner>, ticket: &str) -> Result<()> {
     let conn = net
         .connect_relay_first(
             ticket.host.to_public()?,
-            relay,
+            relays,
             ticket.direct_addrs.clone(),
             ALPN_PAIR,
             inner.cfg.tuning.pairing_relay_head_start,
