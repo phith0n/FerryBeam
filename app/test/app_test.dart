@@ -3589,6 +3589,17 @@ void main() {
           .data,
       'Connected, slower',
     );
+    // Drawn too: the relay's route, not just a coloured dot.
+    final statusRow = find
+        .ancestor(
+          of: find.byKey(const ValueKey('conversation-status')),
+          matching: find.byType(Row),
+        )
+        .first;
+    final glyph = tester.widget<RouteGlyph>(
+      find.descendant(of: statusRow, matching: find.byType(RouteGlyph)),
+    );
+    expect(glyph.connection, PeerConnection.relay);
     await tester.tap(find.byKey(const ValueKey('conversation-back')));
     await tester.pump();
     expect(find.byType(NavigationBar), findsOneWidget);
