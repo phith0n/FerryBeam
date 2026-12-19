@@ -1,6 +1,6 @@
 # iOS 端
 
-状态（2026-11-16，分支 `ios`）：第 1–3 步的前台部分已完成。应用能在 iPhone 上构建、安装、运行，
+状态（2026-11-16 完成并合入 `main`；2026-11-19 加了蓝牙，见文末）：第 1–3 步的前台部分已完成。应用能在 iPhone 上构建、安装、运行，
 与 Mac 的配对、双向文字、双向文件已在真机实测通过（哈希一致）。工程结构、构建命令和验证记录见 `docs/app.md` 第 10 节，
 工具链踩坑见 `docs/app-toolchain.md` 第 9 节。下面是计划、取舍和还没做的事。
 
@@ -50,8 +50,8 @@
   **清理**（`lib/state/outbox.dart`，安全审查后）：本机删除条目时立即删掉它的副本；"作为新设备重新开始"时清空 outbox；
   每次启动读完整时间线，删掉没有任何条目指向、且一小时内没改动过的副本（别的设备删掉的条目在这里清；一小时是给
   刚选好、还在准备发送的文件留的余量）。**不**在"现有成员都下载完"时删：以后加入的设备可能还要。
-  Android 有同样的问题（分享进来的文件在 `cache/outbox/<n>/`，用"+"选的文件被 file_selector 复制到 `cache/<uuid>/`，
-  都从不清理），没有改。
+  Android 后来（ea925c7）并入了同一套清理规则：分享进来的和用"+"选的文件都放在 `cache/outbox/<n>/`，由 `outbox.dart` 清理；
+  真机上的效果还没验证（见 `docs/app.md`"Android 发送文件副本的清理"）。
 - **后台**：进入后台时 `beginBackgroundTask` 申请时间（约 30 秒）；有传输时一直持有到传完或时间用完，
   没有传输时 5 秒后（让刚发的文字同步完）就交还。时间用完后系统挂起应用，`.fbpart` 留着，回到前台时
   `NetworkWatcher.poke()` 让核心库重查连接，下载自动续传。更长的后台传输需要别的机制（`BGContinuedProcessingTask` 等），没有做。
@@ -119,110 +119,70 @@ outbox 里的副本不被任何条目引用，只按时间清理。更新后路�
 - 不能上网、配对后对方地址没变：不受影响，设备记得上次的地址。
 - 不能上网、配对后对方地址变了：连不上。补救办法是提供"扫码重新连接"的入口，目前没有这个功能。
 
-## 蓝牙：在 Mac 开发机上要做的事
+## 蓝牙：现状与还没做的验证
 
-**2026-11-19 进展（Mac 开发机）**：下面 1–3 已做（两份 Swift 加进工程、注册通道、Info.plist / 本地化 / iOS 后台模式），
-iOS 与 macOS 正式包编译无警告。独立审查（Opus）对照契约查出 4 处并已改：中心侧意外断开不该退避 30 秒（改为立即重新扫描）、
-发起方名额只该数发起方链路、被连接方缺 8 条上限、重置后紧接 start 时旧的 `didAdd` 会被当成新的。
-真机：Mac（联网）↔ iPhone 16（飞行模式、开蓝牙）两个方向的链路都建起、块大小都是 509，iPhone 断网约 1 分钟后会话从中转换到蓝牙
-（`path=direct addr=ble`，RTT 约 224 ms），iPhone → Mac 的文字收到。装上审查修正后的包再测：iPhone → Mac 2.4 MB 照片 152 秒（约 16 KB/s），
-Mac → iPhone 文字和 1.8 MB 文件 107 秒（约 17 KB/s），都完整、没有中断。速度只有 Android ↔ Windows 那一对的三分之一左右，原因未查
-（iPhone 侧日志没看）。第 4 节其余各条（开关蓝牙、陌生设备、后台、与 Android / Windows 互连）还没做。
-另：装新包后 iPhone 上的应用没在运行时，Mac 每约 30 秒连上一个"有我们服务 UUID 的广播者"、却发现不到服务（`connection failed: no FerryBeam service`），
-疑为 macOS 缓存的旧广播，没查。开发签名的包装完第一次打开要联网核验证书，所以要先联网打开再开飞行模式。审查员另指出：iPhone 在后台时重扫等计时器不运行，被跳过的对端要到回到前台才会再连（第 5 节第 9 条）。
+契约见 `docs/ble-design.md` 第 3.1、6 节；行为对照 Android 的 `BleLink.kt` 和 Windows 的 `ble_link.cpp`。
 
-原状态（2026-11-18，分支 `ble`）：`ios/Runner/BleLink.swift` 和 `macos/Runner/BleLink.swift` 已写好（两份内容相同，
-平台差异只有 `import Flutter` / `import FlutterMacOS`），是在 Windows 上写的，**没有编译过**。契约见 `docs/ble-design.md`
-第 3.1、6 节；行为对照 Android 的 `BleLink.kt` 和 Windows 的 `ble_link.cpp`。下面的事都要在 Mac 上做，做完把结果补进本节。
+### 1. 已经做完的（2026-11-19，212ae33，Mac 开发机）
 
-### 1. 加进工程
+- `app/ios/Runner/BleLink.swift` 和 `app/macos/Runner/BleLink.swift` 已加进各自工程的 Runner target，通道 `app.ferrybeam/ble` 已注册
+  （iOS 在 `AppDelegate.swift`，macOS 在 `MainFlutterWindow.swift`）。注册本身不碰蓝牙、不弹框；只有 Dart 调 `requestPermission`
+  （或已授权后 `start`）时才创建 CoreBluetooth 对象。
+- 两份 Swift 文件内容完全相同（用 `#if os(iOS)` 区分 `import Flutter` / `import FlutterMacOS`）。**以后改一份就复制到另一份**，用 `cmp` 核对。
+- `Info.plist`：两个平台都加了 `NSBluetoothAlwaysUsageDescription`（中英文在各自的 `InfoPlist.strings`）；
+  iOS 另加了后台模式 `bluetooth-central`、`bluetooth-peripheral`。缺了这条说明，应用在第一次创建蓝牙对象时会被系统直接终止。
+  部署目标是 iOS 15，不需要旧的 `NSBluetoothPeripheralUsageDescription`。
+- iOS、macOS 正式包编译通过，`BleLink.swift` 没有警告（主管运行）。
+- 独立审查（Opus，没参与实现）对照契约查出 4 处并已改：发起方的链路意外断开不该退避 30 秒（改为立即重新扫描）、
+  发起方名额只该数发起方链路、被连接方缺 8 条上限、重置后紧接 `start` 时旧服务的 `didAdd` 会被当成新的。
+- `start` 的 `scan` 参数（只广播不扫描，省电用）已实现（e674896）；重新扫描的定时器在 `scan` 为 false 时不再开扫。真机上没测过。
 
-- `app/ios/Runner/BleLink.swift` 加进 iOS 工程（`ios/Runner.xcworkspace`）的 **Runner** target；
-  `app/macos/Runner/BleLink.swift` 加进 macOS 工程的 **Runner** target。只勾 Runner，不勾 RunnerTests。
-  dev 风味如果是同一 target 的不同构建配置就不用另加；如果是单独的 target，也要勾上。
-- 两份文件必须保持一致：以后改一份就复制到另一份（可以用 `cmp` 核对）。
+以后要记得的两点：
 
-### 2. 注册通道（各加一处）
+- macOS 端目前**没有开沙盒**（见两个 `.entitlements` 里的注释），所以不需要 `com.apple.security.device.bluetooth`；
+  以后若开沙盒，必须加上这一项，否则蓝牙不可用。Hardened Runtime 不需要为蓝牙加例外。
+- 上架时：声明了两个蓝牙后台模式，审核会问用途，回答是"无网络时在用户自己的设备之间传输"，并准备一段演示视频。
 
-iOS：`app/ios/Runner/AppDelegate.swift` 的 `didInitializeImplicitFlutterEngine` 里，`PhoneIntegration.register` 那段之后加：
+### 2. 真机上测过的（主管实测，Mac 联网 ↔ iPhone 16 飞行模式、开蓝牙，两台事先已配对）
 
-```swift
-if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "FerryBeamBle") {
-  BleLink.register(with: registrar.messenger())
-}
-```
+- 两个方向的链路都建起来，块大小都是 509。
+- iPhone 断网约 1 分钟后，会话从中转换到蓝牙（日志 `path=direct addr=ble`，往返时间约 224 ms；那时蓝牙还被算作直连，
+  96c3e95 之后会报成蓝牙），iPhone → Mac 的文字收到。
+- 装上审查修正后的包再测：iPhone → Mac 2.4 MB 照片用了 152 秒（约 16 KB/s）；
+  Mac → iPhone 文字和 1.8 MB 文件用了 107 秒（约 17 KB/s）。都完整，没有中断。
+- 速度只有 Android ↔ Windows 那一对的三分之一左右，**原因未查**（iPhone 侧日志没看）。可以先对照下面"没把握之处"第 4 条：
+  发送回调不来、一直走 0.5 秒兜底时就会很慢。这只是一个排查方向，没有证实。
 
-macOS：`app/macos/Runner/MainFlutterWindow.swift` 的 `awakeFromNib` 里，`RegisterGeneratedPlugins(registry: flutterViewController)` 之后加：
+过程中看到、没查的：
 
-```swift
-BleLink.register(with: flutterViewController.engine.binaryMessenger)
-```
+- 装新包后 iPhone 上的应用没在运行时，Mac 每约 30 秒连上一个"有我们服务 UUID 的广播者"、却发现不到服务
+  （`connection failed: no FerryBeam service`），疑为 macOS 缓存的旧广播。
+- 开发签名的包装完第一次打开要联网核验证书，所以要先联网打开一次，再开飞行模式。
+- 审查者指出：iPhone 在后台时重新扫描等计时器不运行，被跳过的对端要到回到前台才会再连（下面"没把握之处"第 9 条）。
 
-注册本身不碰蓝牙、不弹框；只有 Dart 调 `requestPermission`（或已授权后 `start`）时才创建 CoreBluetooth 对象。
-
-### 3. Info.plist、本地化文案、entitlements
-
-**缺了 `NSBluetoothAlwaysUsageDescription`，应用在第一次创建蓝牙对象时会被系统直接终止**（iOS 和 macOS 都是），所以这一条必须先加。
-
-iOS（`app/ios/Runner/Info.plist`）：
-
-```xml
-<key>NSBluetoothAlwaysUsageDescription</key>
-<string>FerryBeam uses Bluetooth to transfer content with your other devices when no network is available.</string>
-<key>UIBackgroundModes</key>
-<array>
-	<string>bluetooth-central</string>
-	<string>bluetooth-peripheral</string>
-</array>
-```
-
-部署目标是 iOS 15，不需要旧的 `NSBluetoothPeripheralUsageDescription`。
-
-macOS（`app/macos/Runner/Info.plist`）：只加 `NSBluetoothAlwaysUsageDescription`（同一句话）。macOS 端目前**没有开沙盒**
-（见两个 `.entitlements` 里的注释），所以不需要 `com.apple.security.device.bluetooth`；以后若开沙盒，必须加上这一项，
-否则蓝牙不可用。Hardened Runtime 不需要为蓝牙加例外。
-
-本地化（与现有写法一致，放进各自的 `InfoPlist.strings`；iOS 和 macOS 用同一句）：
-
-```
-// en.lproj/InfoPlist.strings
-/* Shown the first time FerryBeam asks to use Bluetooth. */
-"NSBluetoothAlwaysUsageDescription" = "FerryBeam uses Bluetooth to transfer content with your other devices when no network is available.";
-
-// zh-Hans.lproj/InfoPlist.strings
-/* 第一次请求蓝牙权限时显示。 */
-"NSBluetoothAlwaysUsageDescription" = "没有网络时，FerryBeam 通过蓝牙与你的其他设备传输内容。";
-```
-
-上架时要注意：声明了两个蓝牙后台模式，审核会问用途，回答就是"无网络时在用户自己的设备之间传输"，并准备一段演示视频。
-
-### 4. 编译后要验证的
+### 3. 还没做的验证
 
 日志都以 `FerryBeam: ble:` 开头，只记状态变化（链路编号、阶段、`maxChunk`），不记数据内容。
 iPhone 上用 Console.app 连手机看，Mac 上 `log stream --predicate 'eventMessage CONTAINS "FerryBeam: ble"'`。
 
-1. **编译没有警告**。特别是 "instance method ... nearly matches optional requirement ..."：CoreBluetooth 的委托方法都是可选的，
-   签名写错只出这条警告，回调永远不来。有这类警告就按提示改成精确签名。
-2. **权限**：新装后 `permission` 返回 `needed`，首次启动不弹框；打开"添加设备"页时弹系统框；允许后链路能起来，
-   拒绝后返回 `denied`、以后不再弹。iOS 上在系统设置里撤销蓝牙权限会让系统重启应用，重开后不弹框、蓝牙静默不可用。
-3. **与 Android（Pixel 8）互连，两个方向都要看到**：两边都关 Wi-Fi、开蓝牙。每台设备同时做两种角色，所以日志里应先后出现
-   `link N up (central, chunk …)`（iPhone 连 Pixel）和 `link M up (peripheral, chunk …)`（Pixel 连 iPhone）。
-   在这种状态下：扫码配对 → 双向各发一条文字 → 双向各发约 1 MB 的文件 → 关掉再打开一边的蓝牙后还能发。
-   记下两种角色的 `maxChunk` 和 1 MB 文件用时。
-   若只出现一个方向，把另一台的蓝牙临时关掉再开，看能否单独建起另一个方向；确认两个方向各自都能独立完成上述流程。
-4. **Mac 与 Android、Mac 与 iPhone、Mac 与 Windows**：同第 3 条，至少做"配对 + 双向文字 + 双向一个文件"。
-5. **蓝牙开关**：传输中关掉 iPhone / Mac 的蓝牙，日志里应先逐条 `lost (…, adapter)` 再 `adapter unavailable`；打开后自动
-   `adapter available`、重新广播和扫描，链路回来后续传完成。
-6. **陌生设备**：一台没配对过的 FerryBeam 在附近时，链路建起后约 10 秒被核心库断开，日志有 `disconnect requested (ban)`，
-   之后 10 分钟内不再反复连它（对方换地址的情况除外）。
-7. **后台（iPhone）**：
-   - 已和 Pixel 建好链路后锁屏 / 切到后台，从 Pixel 发文字，iPhone 应能收到（应用在后台被蓝牙事件唤醒）。
-   - 先让 iPhone 进后台、再让 Pixel 进入范围：iPhone 在后台的广播 Android 看不到（苹果把服务 UUID 放进只有苹果设备能看到的
-     "溢出区"），只能靠 iPhone 在后台扫描去连 Pixel，会比前台慢。记录能否连上、多久连上。
-   - iPhone 回到前台后链路与传输照常。
-8. **热重启 / 重新进入**：调试时 Dart 热重启会先调 `reset`，旧链路不应再出现在新节点里（日志有 `reset (N links … forgotten)`）。
+| # | 验证项 | 状态 |
+|---|---|---|
+| 1 | 编译没有警告（特别是 "nearly matches optional requirement"：委托方法签名写错只出这条警告，回调永远不来） | 做过，无警告 |
+| 2 | 权限：新装后 `permission` 返回 `needed`，首次启动不弹框；打开"添加设备"页时弹系统框；允许后链路能起来；拒绝后返回 `denied`、以后不再弹；iOS 上在系统设置里撤销权限后重开应用不弹框、蓝牙静默不可用 | 上面的实测里链路建起来了，可见"允许"这条路是通的；其余各点没有记录 |
+| 3 | **经蓝牙配对**（两边都没有网络时扫码配对） | 没做（上面的实测用的是事先配对好的设备） |
+| 4 | 与 Android（Pixel 8）互连，两个方向都要看到：两边都关 Wi-Fi、开蓝牙，日志里先后出现 `link N up (central, chunk …)` 和 `link M up (peripheral, chunk …)`；扫码配对 → 双向文字 → 双向约 1 MB 的文件 → 关掉再打开一边的蓝牙后还能发。记下两种角色的 `maxChunk` 和 1 MB 文件用时。只出现一个方向时，把另一台的蓝牙临时关掉再开，确认两个方向各自都能独立完成 | 没做 |
+| 5 | Mac 与 Android、Mac 与 Windows：至少"配对 + 双向文字 + 双向一个文件" | 没做 |
+| 6 | Mac 与 iPhone | 双向文字、双向文件做过（第 2 节）；配对没做 |
+| 7 | 蓝牙开关：传输中关掉 iPhone / Mac 的蓝牙，日志应先逐条 `lost (…, adapter)` 再 `adapter unavailable`；打开后自动 `adapter available`、重新广播和扫描，链路回来后续传完成 | 没做 |
+| 8 | 陌生设备：一台没配对过的 FerryBeam 在附近时，链路建起后约 10 秒被核心库断开，日志有 `disconnect requested (ban)`，之后 10 分钟内不再反复连它（对方换地址的情况除外） | 没做 |
+| 9 | 后台（iPhone）：已和 Pixel 建好链路后锁屏 / 切到后台，从 Pixel 发文字，iPhone 应能收到；先让 iPhone 进后台、再让 Pixel 进入范围（iPhone 在后台的广播 Android 看不到，只能靠 iPhone 在后台扫描去连，记录能否连上、多久连上）；回到前台后链路与传输照常 | 没做 |
+| 10 | 热重启：调试时 Dart 热重启会先调 `reset`，旧链路不应再出现在新节点里（日志有 `reset (N links … forgotten)`） | 没有记录 |
+| 11 | `scan:false`（只广播）在真机上：另一台按窗口扫描时能否找到它，省电效果 | 没做 |
 
-### 5. 没把握之处（逐条核对）
+### 4. 没把握之处（写代码时留下的，逐条核对）
+
+已有结论的：第 5、6 条在 Mac ↔ iPhone 上两个方向的块大小都是 509，苹果设备之间没有问题，对端是 Android / Windows 时还没看；
+第 2 条"允许"时能返回，"不允许"没试。其余都还没核对。
 
 1. **`CBPeripheralManagerOptionShowPowerAlertKey` 在 macOS 上是否可用**。我认为两个平台都有；若 macOS 报"不可用"，
    把 `makePeripheral()` 里的 options 改成 `nil`（macOS 本来也不弹"打开蓝牙"的提示）。

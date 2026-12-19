@@ -34,11 +34,13 @@
   不再弹窗；没有规则的程序被静默阻止局域网入站（回环地址不受影响）。三个工作树
   （`D:\pro\anysend`、`D:\pro\fb-win`、`D:\pro\fb-android`）里的 Windows 图形端与命令行端按固定路径放行，
   只放行本地子网。新增工作树或可执行文件位置时要改脚本里的列表并重新运行。恢复用 `-Revert`。
+  列表里目前没有带钩子的 Windows 正式构建 `app\build\hooks\windows-release\ferrybeam.exe`（蓝牙和测速脚本用它），要用局域网时先加上。
 - 多个 agent 并行编译时各用独立的 `CARGO_TARGET_DIR`（例如 `target-coreint`、`target-fix`），
   这些目录已在 `.gitignore` 里。
 
 测试手机：Pixel 8，Android 17，arm64，有 Google 服务，USB 连接，adb 序列号 `41130DLJH001A7`。
-这是用户本人的手机：只安装和操作 `app.ferrybeam`，不改系统设置，不尝试解锁，截图只在 FerryBeam 处于前台时进行。
+这是用户本人的手机：自动化脚本只安装和操作测试包 `app.ferrybeam.dev`（带测试钩子的独立包，与机主日常用的 `app.ferrybeam` 并存，见 `docs/app.md`），
+不改系统设置，不尝试解锁，截图只在 FerryBeam 处于前台时进行。
 手机需要与电脑在同一个 Wi-Fi 下才能测局域网直连。
 
 ## macOS 开发机（Apple Silicon，macOS 15.7）
@@ -65,5 +67,8 @@
   （`socketfilterfw --setglobalstate off`，需要管理员密码；恢复用 `on`）。
 - Flutter 由 brew 安装后带着 macOS 的下载隔离标记，cargokit 编译构建工具时会被系统拦下（弹"无法验证"框或卡住）。
   用户同意后已执行 `xattr -dr com.apple.quarantine /opt/homebrew/share/flutter`；升级 Flutter 后可能要再做一次。
+- 用自动化操作界面时（操作界面要"辅助功能"权限，看 Mac 窗口要"屏幕录制"权限）：Mac 窗口被遮挡时不重绘，截图前先把 FerryBeam 提到最前；
+  `pbcopy`、`xcrun simctl pbcopy` 要设 `LANG=en_US.UTF-8`，否则中文乱码；模拟器默认是拼音输入法，直接打字会被组字，用剪贴板粘贴更可靠
+  （模拟器里配对用"复制配对码 + `simctl pbcopy/pbpaste`"）。模拟器只能跑调试版。
 - 测试手机（Pixel 8）与 Windows 开发机是同一台，规矩相同。这台 Mac 在公司内网、手机在访客 Wi-Fi 时两者不在同一局域网，
   只能测经互联网的路径；同一局域网下的直连要两台设备在同一网络时再测。

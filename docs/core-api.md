@@ -1107,7 +1107,7 @@ async fn main() -> ferrybeam_core::Result<()> {
                 Some(Event::TimelineChanged { item: Some(id) }) => {
                     if let Some(item) = node.item(id)? { println!("{}", serde_json::to_string(&item).unwrap()); }
                 }
-                Some(Event::RelayConfirmNeeded { item, .. }) => node.confirm_relay(item, true)?,
+                Some(Event::RelayConfirmNeeded { item, path, .. }) => node.confirm_relay(item, true, path)?,
                 Some(other) => println!("{}", serde_json::to_string(&other).unwrap()),
                 None => break,
             },

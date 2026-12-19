@@ -1,6 +1,6 @@
 # 蓝牙连接（BLE）设计
 
-状态：2026-11-19，Android 与 Windows 已实现并在一对真机上验证（第 7 节）；iOS / macOS 的原生层 2026-11-19 已编译并在 Mac ↔ iPhone 上通过文字（见 `docs/ios.md` 末尾）；2026-11-19 已合入 `main`（分支 `ble`）。
+状态：2026-11-19，Android 与 Windows 已实现并在一对真机上验证（第 7 节）；iOS / macOS 的原生层 2026-11-19 已编译，并在 Mac ↔ iPhone 上通过双向文字和文件（7.8，细节见 `docs/ios.md` 末尾）；已合入 `main`。
 本文件是核心库、桥接层、各平台原生代码之间的契约；改契约先改这里。
 
 ## 1. 目标与范围
@@ -17,8 +17,8 @@
 - 不需要在系统蓝牙设置里配对：链路上跑的是我们自己的加密连接，蓝牙只负责搬运。
 - 有别的路可走时不用蓝牙：选路顺序是 局域网 / 打洞直连 > 中转 > 蓝牙。
 
-第一版不做：L2CAP、蓝牙牵线后自动建热点、界面上显示"正在用蓝牙"、按连接方式限制文件大小、
-Android 11 及以下（扫描需要定位权限，不值得为它向用户要定位）。
+第一版不做：L2CAP、蓝牙牵线后自动建热点、Android 11 及以下（扫描需要定位权限，不值得为它向用户要定位）。
+（原来还列着"界面上显示正在用蓝牙"和"按连接方式限制文件大小"，2026-11-19 已做：蓝牙有自己的连接图形，并按慢速线路的规则处理，见上。）
 
 ## 2. 总体结构
 
@@ -346,12 +346,12 @@ Dart → 原生：
 |---|---|---|
 | Android | `app/android/.../BleLink.kt`，清单里加 `BLUETOOTH_SCAN`（`neverForLocation`）、`BLUETOOTH_ADVERTISE`、`BLUETOOTH_CONNECT` | 只支持 Android 12（API 31）及以上，更低版本 `permission` 返回 `unsupported`。发起方请求 MTU 517；被连接方订阅到来即上报 `linkUp`，不等 MTU |
 | Windows | `app/windows/runner/ble_link.{h,cpp}`（C++/WinRT） | 发起方用 `BluetoothLEAdvertisementWatcher` + `BluetoothLEDevice`；被连接方用 `GattServiceProvider`。无权限概念。**还没实现 `start` 的 `scan` 参数**（忽略它、一直扫描） |
-| iOS / macOS | `app/ios/Runner/BleLink.swift`、`app/macos/Runner/BleLink.swift`（CoreBluetooth，两份内容相同） | **已起草，未编译**（在 Windows 上写的，没加进 Xcode 工程）。在 Mac 开发机上要做的事见 `docs/ios.md` 末尾 |
+| iOS / macOS | `app/ios/Runner/BleLink.swift`、`app/macos/Runner/BleLink.swift`（CoreBluetooth，两份内容相同） | 已加进两个 Xcode 工程，编译无警告，独立审查后按契约改了 4 处（212ae33）；`scan` 参数已实现（e674896）。真机只验证了一部分，见 7.8 和 `docs/ios.md` 末尾 |
 
 ## 7. 验证（2026-11-19，45c53c1）
 
 结论：Android 与 Windows 在**一对设备**上纯蓝牙配对、互发文字和文件都能用，速度每秒几十 KB、波动大；
-有几处做法只在这一对设备上成立，发布前必须换设备复测；iOS / macOS 没编译过。
+有几处做法只在这一对设备上成立，发布前必须换设备复测。iOS / macOS 是之后（212ae33）才编译和上真机的，只测了 Mac ↔ iPhone 的一部分，见 7.8。
 
 ### 7.1 验证范围
 
@@ -418,5 +418,13 @@ Dart → 原生：
 
 ### 7.8 iOS / macOS
 
-`BleLink.swift` 在 Windows 上起草、从未编译，见 `docs/ios.md` 末尾。握手等逻辑在核心库，Swift 代码不受这几轮改动影响，
-但第 6 节契约里 `reset` 等要求是否都满足，需要在 Mac 上核对；然后编译并和 Android 互测。
+`BleLink.swift` 最初是在 Windows 上起草的。2026-11-19（212ae33）在 Mac 开发机上加进 iOS、macOS 两个工程，正式包编译无警告；
+没参与实现的审查者对照第 6 节契约查出 4 处并已改（发起方意外断开不该退避、发起方名额只数发起方链路、被连接方缺 8 条上限、
+`reset` 后紧接 `start` 时旧服务的回调被当成新的）。
+
+真机（主管实测，Mac 联网 ↔ iPhone 16 飞行模式开蓝牙，两台已配对）：两个方向的链路都建起、块大小都是 509；
+iPhone 断网约 1 分钟后会话从中转换到蓝牙；双向文字、双向约 2 MB 的文件完整到达，约 16–17 KB/s，
+只有 Android ↔ Windows 那一对的三分之一左右，原因未查。
+
+还没做：经蓝牙配对、开关蓝牙后恢复、陌生设备被断开并禁连、iPhone 在后台、与 Android / Windows 互连、`scan:false` 在真机上的效果。
+逐条的清单和没把握之处在 `docs/ios.md` 末尾。
