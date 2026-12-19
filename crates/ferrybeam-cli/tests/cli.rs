@@ -375,7 +375,13 @@ fn json_shapes_one_shot() {
     let (_, v) = fb(&dir, &["settings"]);
     assert_eq!(
         keys(&v),
-        ["auto_download_limit", "relay", "relay_policy", "server_url"]
+        [
+            "auto_download_limit",
+            "relay",
+            "relay_policy",
+            "server_url",
+            "slow_files"
+        ]
     );
     assert_eq!(v["relay"], serde_json::json!({"mode": "official"}));
     assert!(v["server_url"].is_null(), "unset = the official server");
