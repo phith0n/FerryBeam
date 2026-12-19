@@ -235,6 +235,10 @@ Android 清单加了 `android:allowBackup="false"`：设备身份不应随备份
 
 - 文件不超过上限 → `confirm_relay(true)`，条目显示"当前线路较慢，预计还需 X。把两台设备连到同一个 Wi-Fi 会快很多。"预计时间用实测速度（2 秒窗口）粗粒度显示；速度低于 50 KB/s 或超过 48 小时就说"较长时间"。
 - 超过上限 → `confirm_relay(false)`，条目显示"这个文件太大，当前线路传不了。把两台设备连到同一个 Wi-Fi 就能传，到时会自动开始。"按 `docs/core-api.md` 5.6，`confirm_relay(false)` 后状态为 `WaitingDirect`，路径变直连后核心库自动开始（读文档得出；FakeBackend 组件测试模拟了这一点；**真实核心库上未实测**，同一台电脑上造不出中转路径）。
+- 官方服务地址：正式构建要带 `--dart-define-from-file=config/official.json`（`app/config/official.json` 里是
+  `FB_OFFICIAL_RELAY=https://relay.ferrybeam.com`、`FB_OFFICIAL_SERVER=https://api.ferrybeam.com`），这样"自动"才会用官方中转和服务端；
+  不带时"FerryBeam 官方中转"显示为"尚未开通"、自动模式用 iroh 公共中转。带测试钩子的构建**不要**带它，免得测试设备登记到正式服务端
+  （服务端有 `MAX_DEVICES` 上限）。
 - 上限取值：`backend/relay_limits.dart` 的 `relayFileLimit`（可替换的取值来源）；默认实现 `BuildRelayFileLimit` 读构建参数 `FB_RELAY_MAX_FILE_MB`（默认 100）。官方中转与 iroh 公共中转都按此上限（都是限速共享线路）；自定义中转不设上限。以后改由服务端下发时只换这个取值来源。提示文字的句子结构允许在末尾追加一个操作入口（以后的升级入口），本次没有任何付费相关文字。
 - "每次先问我"时才出现询问（文字含大小和预计时间：用最近一次中转传输的实测速度，没有就说"较长时间"）；"不允许"时条目显示"正在等待更快的线路……按你的设置，文件只在两台设备能直接连接时传"，并有"更改设置"一步跳到设置页。
 - 启动时补答：界面启动前核心库已经在等回答的文件，`AppController.init` 也会按同样规则代答。

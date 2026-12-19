@@ -153,10 +153,20 @@
 - 真实中转路径上的文件传输（同一 Wi-Fi 下做不出中转路径）；同一个设备圈里不同设备使用不同中转。
 - 策略为默认、但网络实际断开外网时的行为（真机上没有切断过外网）。
 
+## 官方服务（2026-11-17 已部署）
+
+- VPS `129.226.210.158`（新加坡，2 核 / 1.9 GB），部署目录 `/opt/ferrybeam/deploy`，按 `deploy/README.md` 用 Docker Compose 运行。
+- `relay.ferrybeam.com`（中转，Let's Encrypt 正式证书）、`api.ferrybeam.com`（服务端，Caddy 签发的正式证书），证书联系邮箱 `root@ferrybeam.com`；
+  DNS 在 Cloudflare，两条 A 记录为"仅 DNS"。中转限速 128 KiB/s、准入回调生效；`MAX_DEVICES=500`；未配置 FCM。
+- 已验证：中转配置被读到、两个正式证书、接口健康检查、按 SNI 分流、未知 SNI 被断开、服务端看到真实客户端 IP；
+  命令行端用临时身份登记成功并连上官方中转。未验证：UDP 7842 上的地址发现（需从客户端看打洞效果）、两台设备经官方中转互传、限速实际效果。
+- 同机还有机主自用的服务，经 `EDGE_PASSTHROUGH_*` 与服务器本地的 `docker-compose.override.yml` 接入，不属于 FerryBeam；
+  迁移前的旧容器停着保留为 `v2ray-old-2026-11-17`。注意：同一 IP 上的服务被某些网络封锁时，官方中转在那些网络里也会不可用。
+- 正式构建带 `--dart-define-from-file=config/official.json` 才会默认用官方服务（见 `docs/app.md`）。
+- 一个验证用的临时设备登记在服务端，会在 180 天不活跃后自动注销。
+
 ## 需要用户提供的资源
 
-- 有公网 IP 的云主机和两个域名或子域名：部署中转与服务端。在此之前默认中转是 iroh 的公共中转，
-  它限速、不保证可用性、仅适合开发测试，发布前必须换成自己的。
 - Firebase 项目：Android 的后台推送。
 - 代码签名证书（Windows）和应用商店账号：公开发布时需要。
 
