@@ -147,7 +147,11 @@ function Start-Phone([string]$FbArgs) {
 function Reset-Phone {
   AdbPkg 'am force-stop'
   AdbPkg 'pm clear'
-  Adb shell "pm grant $Pkg android.permission.POST_NOTIFICATIONS" | Out-Null
+  # Since Bluetooth was merged the app asks for the nearby-devices permissions at
+  # start; an unanswered dialog stays on top of the task and swallows `am start`.
+  foreach ($p in 'POST_NOTIFICATIONS', 'BLUETOOTH_SCAN', 'BLUETOOTH_ADVERTISE', 'BLUETOOTH_CONNECT') {
+    Adb shell "pm grant $Pkg android.permission.$p" | Out-Null
+  }
 }
 $script:procs = @()
 function Start-Pc([string]$Name, [string[]]$Extra, [string]$Program = $Exe, [string]$Log = $LogDirectives) {
