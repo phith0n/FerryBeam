@@ -67,14 +67,12 @@ Current version: **1.3.1**.
 | iPhone | [App Store](https://apps.apple.com/app/id6838398416) | iOS 15 or later |
 | Android | [FerryBeam.apk](https://dl.ferrybeam.com/android/FerryBeam.apk) | Android 7.0 or later; Bluetooth needs Android 12. Not on Google Play yet |
 | Web | [web.ferrybeam.com](https://web.ferrybeam.com) | A recent browser; nothing to install |
+| Command line | [macOS](https://dl.ferrybeam.com/cli/ferrybeam-macos-universal.tar.gz) · [Windows](https://dl.ferrybeam.com/cli/ferrybeam-windows-x64.zip) · [Linux x86-64](https://dl.ferrybeam.com/cli/ferrybeam-linux-x64.tar.gz) · [Linux ARM64](https://dl.ferrybeam.com/cli/ferrybeam-linux-arm64.tar.gz) | For scripts and servers; see the [CLI reference](docs/reference/cli.md) |
 
 The apps tell you when a new version is out. On Windows (installer) and Mac, one click installs it; on Android the
 app downloads it and your phone asks to install it; the iPhone app updates through the App Store. Everything is also
 on the [downloads page](https://ferrybeam.com/download/), and what changed in each version is in the
 [changelog](https://ferrybeam.com/changelog/).
-
-For scripts and servers there is also a command-line client, `ferrybeam`: see
-[how to set it up](https://ferrybeam.com/docs/cli/) and the [CLI reference](docs/reference/cli.md).
 
 ## Quick start
 
