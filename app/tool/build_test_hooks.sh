@@ -2,10 +2,13 @@
 # Builds the Android variants the end-to-end scripts need (macOS / Linux
 # counterpart of the Android part of build_test_hooks.ps1):
 #
-#   build/hooks/app-release-hooks.apk      Android release build WITH test hooks
+#   build/hooks/app-release-hooks.apk      Android release build WITH test hooks:
+#                                          the separate app app.ferrybeam.dev
+#                                          ("FerryBeam Dev"), installable next to
+#                                          the real FerryBeam
 #   build/hooks/app-release-default.apk    Android release build without hooks
-#                                          (e2e_mac_android.py checks that it
-#                                          ignores fb_args and file:// shares)
+#                                          (app.ferrybeam; e2e_mac_android.py only
+#                                          checks it statically, never installs it)
 #
 # Test hooks (lib/dev/flags.dart) are the debug launch options --data-dir,
 # --join, --send-file, --auto-accept, --shot ... They are compiled in only with
@@ -70,14 +73,23 @@ rm -rf "$probe"
 
 # Both variants write the same output file, so copy each one away right after
 # its build; a stale apk from an earlier run must never be copied by mistake.
-build() {  # build <dest name> [extra flutter args...]
-  local dest="$1"; shift
+# The package name each variant must have (android/app/build.gradle.kts).
+aapt2="$(ls -1 "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/build-tools/*/aapt2 2>/dev/null | sort | tail -1)"
+build() {  # build <dest name> <package> [extra flutter args...]
+  local dest="$1" want="$2"; shift 2
   rm -f "$apk"
   flutter build apk --release --target-platform android-arm64 "$@"
   [ -f "$apk" ] || { echo "build produced no $apk" >&2; exit 1; }
+  if [ -n "$aapt2" ]; then
+    local got
+    got="$("$aapt2" dump badging "$apk" | head -1 | sed -E "s/^package: name='([^']*)'.*/\1/")"
+    [ "$got" = "$want" ] || { echo "$dest is package '$got', expected $want" >&2; exit 1; }
+  else
+    echo "warning: aapt2 not found; package name of $dest not checked" >&2
+  fi
   cp -f "$apk" "$out/$dest"
   echo "Android: $out/$dest ($(du -h "$out/$dest" | cut -f1))"
 }
 
-if [ "$want_default" = 1 ]; then build app-release-default.apk; fi
-if [ "$want_hooks" = 1 ]; then build app-release-hooks.apk --dart-define=FB_TEST_HOOKS=true; fi
+if [ "$want_default" = 1 ]; then build app-release-default.apk app.ferrybeam; fi
+if [ "$want_hooks" = 1 ]; then build app-release-hooks.apk app.ferrybeam.dev --dart-define=FB_TEST_HOOKS=true; fi

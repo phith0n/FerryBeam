@@ -336,6 +336,18 @@ release 体积：arm64 单 ABI 的 release APK 52 MB；debug APK（三个 ABI、
 | 27 | `security` 阶段偶尔找不到 `ignoring launch options` | 手机日志环形缓冲在十几秒内就把启动日志冲掉；改为从清数据之后开始流式记录 |
 | 28 | `adb install` 卡住不返回 | 手机弹出 Google Play 保护机制"要发送应用以进行安全检查吗？"，需要用户本人选择；脚本不要替用户点 |
 
+### 7.4 Android 独立测试包 `app.ferrybeam.dev`（2026-11-16）
+
+| # | 现象 | 解决 |
+|---|---|---|
+| 58 | 手机上的 `app.ferrybeam` 是在另一台电脑上构建的（签名不同），从这台电脑装任何 `app.ferrybeam` 都得先卸载、丢掉它的数据 | 带钩子的构建改为独立应用 `app.ferrybeam.dev`：`build.gradle.kts` 按 dart-defines 里的 `FB_TEST_HOOKS` 决定 `applicationId`（没有用 Gradle 风味：有了 productFlavors 以后不带 `--flavor` 的 `flutter build apk` 找不到产物，会影响 macOS 上的脚本和平常的构建）。只改 `applicationId`，Kotlin 包名和 `namespace` 仍是 `app.ferrybeam` |
+| 59 | `am start -n app.ferrybeam.dev/.MainActivity` 报找不到 Activity | `.MainActivity` 按**应用 ID** 展开成 `app.ferrybeam.dev.MainActivity`，而类在 `app.ferrybeam` 包里。写全：`app.ferrybeam.dev/app.ferrybeam.MainActivity` |
+| 60 | `pm list packages -U app.ferrybeam` 同时列出 `app.ferrybeam` 和 `app.ferrybeam.dev`（按子串匹配） | 脚本取 uid 时按整行 `^package:<包名> uid:` 匹配 |
+| 61 | 想在 `res/` 里给 dev 包换名字和图标，同名资源放进第二个 `main` 资源目录报重复资源 | 只在带钩子时把 `src/hooks/res` 加到 `debug` / `profile` / `release` 这几个构建类型的资源目录：构建类型的资源优先于 `main`，可以覆盖同名的 `app_name`、`ic_launcher_background`、`ic_launcher_foreground` |
+| 62 | 怎么从正式 APK 静态确认 `BuildConfig.FB_TEST_HOOKS=false`：R8 把 `BuildConfig` 类整个去掉了 | 看被常量折叠后留下的分支：`MainActivity` 里只有不带钩子时才会打的 `ignoring launch options` 这句，正式包的 dex 里有、dev 包里没有（`android_followup.ps1 -Phases security` 自动检查） |
+| 63 | Windows 带钩子的 debug 包里 Rust 核心也是 debug 编译 | cargokit 只在 release / profile 构建时传 `--release`。要测速度时用 `build_test_hooks.ps1 -WindowsRelease` 的 release 包（实测本次 Windows ↔ Pixel 8 的速度两者差别不大，瓶颈不在电脑上，见 app.md） |
+| 64 | 新路径的 exe 第一次监听会弹防火墙框 | 测速时用已经有放行规则的路径（例如 `build\windows\x64\runner\Release\ferrybeam.exe`，就是 `-WindowsRelease` 复制前的同一个文件）；没有放行时手机发起的局域网连接进不来，可能走中转 |
+
 ## 8. macOS（2026-11-16）
 
 版本：macOS 15.6（Apple Silicon）、Xcode 26.3、Flutter 3.50.0、CocoaPods 1.17、Rust 1.100（rustup）。

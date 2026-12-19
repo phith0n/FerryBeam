@@ -61,6 +61,9 @@ class MainActivity : FlutterActivity() {
                             if (BuildConfig.FB_TEST_HOOKS) intent?.getStringExtra(EXTRA_ARGS) else null,
                         )
                     }
+                    // lib/main.dart checks that a test-hooks build runs as
+                    // app.ferrybeam.dev (FerryBeamApp has checked already).
+                    "packageName" -> result.success(packageName)
                     "nodeEnvironment" -> io.execute {
                         // Keystore calls can take a moment; keep them off
                         // the main thread.
@@ -155,6 +158,9 @@ class MainActivity : FlutterActivity() {
             "dataDir" to File(filesDir, "ferrybeam").absolutePath,
             "deviceName" to name,
             "keyEncryptionKey" to kek,
+            // Copies of shared and picked files waiting to be handed to the
+            // core (lib/state/outbox.dart cleans them up).
+            "outboxDir" to File(cacheDir, OUTBOX).absolutePath,
         )
     }
 
@@ -283,7 +289,7 @@ class MainActivity : FlutterActivity() {
 
     /** Copies a shared item to `cache/outbox/<n>/<display name>`; null on failure. */
     private fun copyToOutbox(uri: Uri): String? {
-        val dir = File(File(cacheDir, "outbox"), System.nanoTime().toString())
+        val dir = File(File(cacheDir, OUTBOX), System.nanoTime().toString())
         return try {
             val name = sanitize(displayName(uri) ?: uri.lastPathSegment ?: "file")
             dir.mkdirs()
@@ -315,6 +321,9 @@ class MainActivity : FlutterActivity() {
         private const val TAG = "FerryBeam"
         private const val CHANNEL = "app.ferrybeam/android"
         private const val REQUEST_NOTIFICATIONS = 41
+
+        /** `cache/outbox/<n>/<name>`, one folder per file (lib/state/outbox.dart). */
+        private const val OUTBOX = "outbox"
 
         /** Debug launch options, e.g. `--es fb_args "--open=probe"`. */
         private const val EXTRA_ARGS = "fb_args"

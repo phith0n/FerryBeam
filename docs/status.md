@@ -82,9 +82,15 @@
    **独立安全审查未完成**（审查中途因额度暂停），发布前补上。需人手验证的：拖出到桌面、系统保存对话框、
    存储页两个清理按钮、空间不足提醒。
 
-3. **Android 独立测试包 `app.ferrybeam.dev`**：进行中（分支 `android-verify`，工作树 `D:\pro\fb-android`）。
-   测试只装这个包，不碰机主日常用的 `app.ferrybeam`（两者签名不同：手机上的正式包是 Mac 构建的）。
-   端到端脚本改为从日志读校验值、发送副本清理、Windows ↔ Pixel 的真机回归可能留到下次。
+3. **Android 独立测试包 `app.ferrybeam.dev` 已并入 `main`**：带测试钩子的构建一律是 dev 包（构建期 Gradle 与运行期 Kotlin / Dart
+   两道检查），与机主日常用的 `app.ferrybeam` 并存；`android_followup.ps1` / `build_test_hooks.ps1` 只操作 dev 包，正式 APK 只做静态检查；
+   dev 包在日志里报告下载进度与收到文件的 SHA-256，脚本据此比对；Android 发送副本并入 iOS 的 outbox 清理规则。
+   真机（Windows ↔ Pixel 8，同一 Wi-Fi，直连，工程师报告）：13 项 12 项通过，两个方向约 24–26 MiB/s；`resume_p2w` 为脚本问题
+   （文件正常传完，但脚本没能在中途强杀 Windows 实例；应改为看 Windows 实例日志里的 `download progress`）。
+   未验证：正式包在真机上的行为（不能覆盖机主的包）；Dart 侧包名检查；"+"选文件移进 outbox 与启动清理；
+   macOS 上的 `build_test_hooks.sh`、`e2e_mac_android.py`、`e2e_ios.py`（Pixel 一侧）已改用 dev 包但未运行。
+   速度 32 / 15.5 / 25 MiB/s 的差异仍未查清；12 次测速中 1 次直连中途停顿约 15 秒，原因未查。
+   Windows 侧 `build\hooks\windows-release\` 是新的可执行文件位置，`scripts/dev-firewall.ps1` 还没有放行它。
 
 4. **合并后尚未统一跑全量测试**（按用户要求只在最后跑一次）：四个 crate 全量、命令行冒烟、Windows 三个端到端脚本。
 

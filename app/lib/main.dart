@@ -39,6 +39,14 @@ Future<void> main(List<String> args) async {
 
   final platform = RealPlatformServices();
   await platform.init();
+  // On Android the test-hooks build is the separate app app.ferrybeam.dev
+  // (android/app/build.gradle.kts); FerryBeamApp.kt has checked this already.
+  if (kTestHooks &&
+      Platform.isAndroid &&
+      await platform.androidPackageName() != 'app.ferrybeam.dev') {
+    debugPrint('FerryBeam: test hooks outside app.ferrybeam.dev; refusing');
+    exit(78);
+  }
   final options = LaunchOptions.parse(
     await platform.launchArgs(args),
     environment: Platform.environment,

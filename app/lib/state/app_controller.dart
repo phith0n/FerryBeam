@@ -81,7 +81,8 @@ class ErrorNotice extends Notice {
 /// [Notice]s. It talks only to [FerryBeamBackend], so it works unchanged
 /// over the fake and the real backend.
 class AppController extends ChangeNotifier {
-  /// [outboxDir]: where the platform keeps copies of picked files (iOS);
+  /// [outboxDir]: where the platform keeps copies of picked files (iOS,
+  /// Android);
   /// see [Outbox]. Null where there is none.
   AppController(this.backend, {String? outboxDir})
     : outbox = outboxDir == null ? null : Outbox(outboxDir);

@@ -16,6 +16,19 @@ val fbTestHooks: Boolean = (project.findProperty("dart-defines") as String?)
     ?.contains("FB_TEST_HOOKS=true")
     ?: false
 
+// The test-hooks build is a separate app: application ID app.ferrybeam.dev,
+// shown as "FerryBeam Dev" with an amber icon (src/hooks/res). It has its own
+// data directory, Keystore entries, notification channels and provider
+// authorities (all derived from the application ID), so it installs next to
+// the real FerryBeam and never touches it. Like the dev flavor on macOS and
+// iOS: a build with hooks is always app.ferrybeam.dev, and app.ferrybeam
+// never has hooks. The check at the end of this file refuses any other
+// combination; FerryBeamApp.kt and lib/main.dart check again at run time.
+// Only the application ID changes: the Kotlin package and `namespace` stay
+// app.ferrybeam.
+val fbApplicationId = "app.ferrybeam"
+val fbDevApplicationId = "app.ferrybeam.dev"
+
 android {
     namespace = "app.ferrybeam"
     compileSdk = flutter.compileSdkVersion
@@ -27,8 +40,7 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "app.ferrybeam"
+        applicationId = if (fbTestHooks) fbDevApplicationId else fbApplicationId
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
@@ -40,6 +52,16 @@ android {
         versionCode = flutter.versionCode
         versionName = flutter.versionName
         buildConfigField("boolean", "FB_TEST_HOOKS", fbTestHooks.toString())
+        buildConfigField("String", "FB_DEV_APPLICATION_ID", "\"$fbDevApplicationId\"")
+    }
+
+    // Name and icon of the test-hooks app. Build-type source sets win over
+    // `main`, so these replace app_name and the icon background without
+    // duplicate-resource errors; builds without hooks never see them.
+    if (fbTestHooks) {
+        sourceSets.matching { it.name in setOf("debug", "profile", "release") }.configureEach {
+            res.srcDir("src/hooks/res")
+        }
     }
 
     buildFeatures {
@@ -63,4 +85,19 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+// Build-time guard (see the top of this file): test hooks if and only if the
+// application ID is app.ferrybeam.dev.
+androidComponents {
+    onVariants { variant ->
+        val id = variant.applicationId.get()
+        if ((id == fbDevApplicationId) != fbTestHooks) {
+            throw GradleException(
+                "FerryBeam: application ID $id with FB_TEST_HOOKS=$fbTestHooks. " +
+                    "Test-hook builds must be $fbDevApplicationId and " +
+                    "$fbApplicationId must never carry test hooks.",
+            )
+        }
+    }
 }

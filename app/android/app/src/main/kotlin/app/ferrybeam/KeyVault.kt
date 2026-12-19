@@ -23,7 +23,10 @@ import javax.crypto.spec.GCMParameterSpec
  * File layout: 12-byte GCM IV, then ciphertext + 16-byte tag.
  */
 object KeyVault {
-    private const val ALIAS = "ferrybeam_kek_wrap"
+    // Keystore entries are per app already; the dev app (test hooks,
+    // app.ferrybeam.dev) also uses its own alias so nothing is ever shared.
+    private val ALIAS =
+        if (BuildConfig.FB_TEST_HOOKS) "ferrybeam_dev_kek_wrap" else "ferrybeam_kek_wrap"
     private const val FILE = "kek.bin"
     private const val IV_BYTES = 12
 

@@ -328,14 +328,19 @@ powershell -File tool\e2e_windows.ps1      # 两个实例互传 + 断点续传�
 flutter build apk --debug --target-platform android-arm64     # 约 2 分钟（Rust 已缓存时）
 flutter build apk --release --target-platform android-arm64   # 约 3.5 分钟，52 MB
 adb -s <序列号> install -r build\app\outputs\flutter-apk\app-debug.apk
-adb -s <序列号> shell am start -n app.ferrybeam/.MainActivity --es fb_args "--open=probe"   # 只对带钩子的包有效
+# 带钩子的包是独立应用 app.ferrybeam.dev；Kotlin 类仍在 app.ferrybeam 包里，要写全类名
+# （写 `.MainActivity` 会被展开成不存在的 app.ferrybeam.dev.MainActivity）
+adb -s <序列号> shell am start -n app.ferrybeam.dev/app.ferrybeam.MainActivity --es fb_args "--open=probe"
 ```
 
 ### 启动参数
 
 **只有"带测试钩子"的构建才认这些参数。** 开关是编译期的 `--dart-define=FB_TEST_HOOKS=true`（`lib/dev/flags.dart` 的 `kTestHooks`），
-默认关闭；`tool/build_test_hooks.ps1` 构建带钩子的 Windows debug 包（`build\hooks\windows\`）和 Android release 包
-（`build\hooks\app-release-hooks.apk`，另附一个不带钩子的 `app-release-default.apk` 供对照）。**带钩子的包不能发给用户。**
+默认关闭；`tool/build_test_hooks.ps1` 构建带钩子的 Windows debug 包（`build\hooks\windows\`；`-WindowsRelease` 另出 release 包
+`build\hooks\windows-release\`，测速用）和 Android release 包（`build\hooks\app-release-hooks.apk`，另附一个不带钩子的
+`app-release-default.apk` 供对照，真机脚本只对它做静态检查、不安装）。**带钩子的包不能发给用户。**
+**Android 上带钩子的包是独立应用 `app.ferrybeam.dev`**（"FerryBeam Dev"，琥珀色图标），见第 8 节"Android 测试包"。
+注意 Windows 的 **debug** 包里 Rust 核心也是 debug 编译（cargokit 只在 release / profile 时加 `--release`），搬数据比 release 包慢得多。
 
 - 不带钩子的构建：只认 `--minimized`（开机自启项用，只决定启动时是否显示窗口，不涉及数据和网络）。
   Dart 侧 `LaunchOptions.parse` 直接返回；`FakeBackend`、`TestHooks`、自截图的分支都由常量 `kTestHooks` 守护，被 AOT 编译整体去掉；
@@ -415,24 +420,37 @@ B 上线开始接收，`.fbpart` 超过 30% 时强杀 B、再启动 B，等它�
 
 ### 手机补测：`tool/android_followup.ps1`
 
-手机解锁、连上与电脑同一个 Wi-Fi 后一条命令跑完（约 25 分钟），也可用 `-Phases` 只跑其中几段：
+手机解锁、连上与电脑同一个 Wi-Fi 后一条命令跑完（约 25 分钟），也可用 `-Phases` 只跑其中几段
+（用 `powershell -Command "& '.\tool\android_followup.ps1' -Phases speed,p2w"`，见 app-toolchain #24）。
+
+**手机上只安装和操作 `app.ferrybeam.dev`**（带钩子的测试包，见第 8 节"Android 测试包"）：`pm clear` / `pm grant` / `am start` /
+`am force-stop` / logcat 都只对它，脚本开头检查包名不是它就退出，安装前用 `aapt2` 核对 APK 的包名，`adb install` 180 秒没返回
+（可能是 Google Play 保护机制的弹窗，只能由机主选择）就停下、不点任何东西。正式包 `app.ferrybeam` 从不安装、清除或启动。
+
+收到的文件在应用内部，电脑读不到（release 包不能 `run-as`），所以手机一侧以 dev 包测试钩子的日志为准：
+`FB_TEST download progress <名字> received=… total=… rate=… via=…`（每个文件在本进程的第一条带 `first`，之后最多每秒一条）
+和 `FB_TEST download done <名字> size=… elapsed_ms=… MiB/s=… via=… transfer_ms=… transfer_MiB/s=… verify_ms=… sha256=… saved=…`
+（`sha256` 由钩子在后台 isolate 里读文件算出；`transfer_*` 从本进程看到的第一个字节算起，不含等待开始下载的时间）。
+电脑一侧按 `saved=` 的路径自己算 SHA-256（不依赖钩子），续传时在 `<数据目录>\files` 下找 `.fbpart`。
 
 | 阶段 | 内容 |
 |---|---|
-| `pair` | 清空应用数据 → Windows 出票据 → 手机 `fb_args --join=` 加入 → 双向文字 |
-| `flap` | release 构建下 Windows → 手机 120 MiB 测速；然后空闲 330 秒后发 40 MiB，再每 60 秒发一次共 3 次；两端开 `iroh=debug,ferrybeam_core=debug` 日志，统计手机上"是否走中转"询问次数 |
-| `p2w` | 手机生成 110 MiB 确定性文件发给 Windows，电脑重新生成后比哈希 |
-| `resume` | Windows → 手机 300 MiB，`.fbpart` 过 90 MB 时 `am force-stop`，重启后续传完成；再反向，手机 → Windows 时强杀 Windows 实例 |
-| `offline` | 清空应用数据，两端 `--policy=offline` 全新配对（票据只带直连地址），双向文字和 30 MiB 文件 |
-| `cli` | 清空应用数据，命令行端常驻进程与手机配对，双向文字与 25 MiB 文件 |
+| `security` | 正式 APK 只做静态检查：包名是 `app.ferrybeam`、`libapp.so` 里没有钩子字符串、dex 里有只在 `FB_TEST_HOOKS=false` 时才编进去的 `ignoring launch options`（dev 包里没有）；**不装到手机上，正式包在真机上的行为不验证**（会覆盖机主的包）。分享入口在 dev 包上测（同一段代码）：`file://`、本应用的 `androidx-startup` 提供者、本应用的 FileProvider 三个都要被拒 |
+| `pair` | 清空 dev 包数据 → Windows 出票据 → 手机 `fb_args --join=` 加入 → 双向文字 |
+| `speed` | 两端都是普通日志级别；`-SpeedExes` 里每个 Windows 包各测：Windows → 手机、手机 → Windows 各 `-SpeedRuns` 次（默认 3，取中位数）、`-SpeedMiB`（默认 120）；记录路径、发送前算哈希的耗时 |
+| `flap` | 两端开 `iroh=debug,ferrybeam_core=debug`；空闲 330 秒后发 40 MiB，再每 60 秒发一次共 3 次，统计手机上"是否走中转"询问次数，核对 3 次哈希 |
+| `p2w` | 手机生成 110 MiB 确定性文件发给 Windows，电脑重新生成后比哈希；手机只在上传时前台服务仍在 |
+| `resume` | Windows → 手机 300 MiB，日志里收到过 90 MB 时 `am force-stop`，重启后续传完成（记录重启后第一条进度的字节数，判断是续传还是重来）；再反向，手机 → Windows 时强杀 Windows 实例 |
+| `offline` | 清空 dev 包数据，两端 `--policy=offline` 全新配对（票据只带直连地址），双向文字和 30 MiB 文件 |
+| `cli` | 清空 dev 包数据，命令行端常驻进程与手机配对，双向文字与 25 MiB 文件 |
 
 结果写在 `%TEMP%\fb-android-followup\summary.txt`（每项 `RESULT … PASS/FAIL`），筛过并给公网地址打码的日志复制到
-`app/docs/evidence/android-followup/`。结束时删除手机 `Download/FerryBeam` 里的测试文件、`pm clear app.ferrybeam` 并重新授予通知权限。
-**这个脚本还没有在真机上跑过**（写好时手机处于锁屏），第一次运行请留意输出。
+`app/docs/evidence/android-followup/`。结束时 `pm clear app.ferrybeam.dev`（收到的测试文件随之删除）并重新授予通知权限；dev 包留在手机上。
 
 ### macOS 上的端到端脚本：`tool/build_test_hooks.sh`、`tool/e2e_mac_android.py`
 
-在 macOS（以后 Linux 也可）上构建 Android 包，并让"电脑 ↔ Android 手机"互传。手机只通过 adb 操作 `app.ferrybeam`。
+在 macOS（以后 Linux 也可）上构建 Android 包，并让"电脑 ↔ Android 手机"互传。手机只通过 adb 操作 `app.ferrybeam.dev`
+（2026-11-16 改为 dev 测试包，同时改为从 dev 包的钩子日志取收到文件的大小和 SHA-256；`e2e_ios.py` 的 Pixel 一侧同样。**改后未在 Mac 上运行，未验证**）。
 
 ```bash
 app/tool/build_test_hooks.sh            # → build/hooks/app-release-default.apk、app-release-hooks.apk（约 1–2 分钟，Rust 已缓存时）
@@ -453,7 +471,7 @@ python3 app/tool/e2e_mac_android.py --stages files,resume_p2m                   
 | `resume_m2p` | 电脑 → 手机；手机收到 25% 时 `am force-stop`，重启后必须续传完成；检查重启后 `.fbpart` 是保留还是重来；SHA-256 |
 | `resume_p2m` | 手机 → 电脑；电脑收到 25% 时强杀（SIGKILL），重启后续传完成；同上 |
 | `pair_p2m` | 反方向配对：手机用独立 `--data-dir` + `--auto-accept` 出票据，新的电脑实例加入；双向文字 |
-| `security` | 默认 APK：`libapp.so` 无钩子字符串、忽略 `fb_args`、拒绝 `file://` 与本应用提供者的分享。放在最后，跑完手机上留的是正式包 |
+| `security` | 默认 APK 只做静态检查（包名、`libapp.so` 无钩子字符串、dex 里有 `ignoring launch options`），不安装；dev 包上检查拒绝 `file://` 与本应用的两个提供者的分享（与 `android_followup.ps1` 共用逻辑 `android_security`） |
 
 - 每次传输记录实际路径（钩子日志的 `via=direct|relay`、命令行端的 `done_path`）、速度和两端的连接状态变化；
   `summary.txt` 每段一行 `RESULT <阶段>: PASS|FAIL (用时; path …)`，另有 `summary.json`；筛过并打码公网地址的日志在 `<work>/evidence/`（`--evidence` 可改）。
@@ -462,7 +480,7 @@ python3 app/tool/e2e_mac_android.py --stages files,resume_p2m                   
   脚本默认（`--ticket-relay patch`）在缺中转地址的票据里补上出票方日志里报告的 home relay，并在结果里写明 `WORKAROUND`；
   修复之后票据应自带中转地址，补丁不再触发（以 `summary.txt` 里有没有 `WORKAROUND` 为准）；`--ticket-relay off` 原样使用。
   `--ticket-drop-direct` 是诊断开关：去掉票据里的直连地址，只走中转。
-- 结束时删除手机 `Download/FerryBeam` 里本次的测试文件、`pm clear` 并重新授予通知权限（`--keep` 保留）。
+- 结束时删除手机 `Download/FerryBeam` 里本次的票据文件、`pm clear app.ferrybeam.dev` 并重新授予通知权限（`--keep` 保留）。`--finish-with-default`（装回正式包）已删除。
 
 **实测（2026-11-16，Mac 在公司内网 10.22.x，手机 Pixel 8 在访客 Wi-Fi 192.168.243.x）**：两端始终只有中转路径，没有打洞成功的直连。
 
@@ -730,6 +748,43 @@ release 速度（Windows → 手机 120 MiB 15.5 MiB/s；手机 → Windows 110 
 `app/docs/evidence/android-followup/summary-run-0302.txt`（第一次完整运行）与 `summary.txt`（重跑）。
 
 另外观察到：手机上 iroh 报了 4 次 `The relay is rate-limiting this endpoint`（n0 公共中转对本端限速），都在大文件传完之后，不影响直连传输。
+
+### Android 测试包 `app.ferrybeam.dev`（2026-11-16，分支 `android-verify`）
+
+与 macOS / iOS 的 dev 风味同一思路：**带测试钩子的构建一律是独立应用 `app.ferrybeam.dev`**，显示名"FerryBeam Dev"，
+琥珀色图标底色、图形下多一道横线（主题图标下也能区分）。与正式包可以同时安装，数据目录、Keystore（另用别名
+`ferrybeam_dev_kek_wrap`）、通知渠道、提供者 authority（`${applicationId}.files`、`.androidx-startup`、`.mlkitinitprovider`）、
+`DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` 全部随应用 ID 变，没有任何共享；保存到相册的子文件夹是 `FerryBeam-dev`。
+
+| 位置 | 做法 |
+|---|---|
+| `android/app/build.gradle.kts` | `applicationId = if (fbTestHooks) "app.ferrybeam.dev" else "app.ferrybeam"`；`namespace` 和 Kotlin 包名不变。带钩子时把 `src/hooks/res`（名字、图标）加到构建类型的资源目录。**构建期防线**：`androidComponents.onVariants` 里"应用 ID 是 dev ⇔ 带钩子"不成立就 `GradleException` |
+| `FerryBeamApp.kt` | **运行期防线**：进程一启动就比较 `BuildConfig.FB_TEST_HOOKS` 与实际安装的 `packageName`，不一致就记一条日志并 `exitProcess(78)` |
+| `lib/main.dart` | 再一道：带钩子且在 Android 上时问 Kotlin 当前包名（通道方法 `packageName`），不是 `app.ferrybeam.dev` 就 `exit(78)`（不带钩子的构建里这段被编译掉） |
+| `MainActivity.kt` 分享入口 | 本来就按当前 `packageName` 判断"本应用的提供者"，dev 包拒绝 `app.ferrybeam.dev.*`，不用改 |
+| `tool/build_test_hooks.ps1`、`build_test_hooks.sh` | 构建后用 `aapt2` 核对包名（不带钩子必须是 `app.ferrybeam`，带钩子必须是 `app.ferrybeam.dev`） |
+| `tool/android_followup.ps1`、`e2e_mac_android.py`、`e2e_ios.py`（Pixel 一侧） | 只操作 `app.ferrybeam.dev`；正式 APK 只做静态检查、不安装 |
+
+验证（Windows 开发机，Pixel 8）：
+- 两个包同时在手机上：`pm list packages ferrybeam` → `app.ferrybeam`、`app.ferrybeam.dev`。
+- `aapt2 dump`：正式包 `app.ferrybeam` / "FerryBeam" / `app.ferrybeam.files`；dev 包 `app.ferrybeam.dev` / "FerryBeam Dev" / `app.ferrybeam.dev.files`、
+  `app.ferrybeam.dev.androidx-startup`、`app.ferrybeam.dev.mlkitinitprovider`。dex 里：正式包只有 `ferrybeam_kek_wrap`、有 `ignoring launch options`；
+  dev 包只有 `ferrybeam_dev_kek_wrap`、`FerryBeam-dev`，没有 `ignoring launch options`。
+- 构建期防线：临时把应用 ID 写死后，"带钩子 + `app.ferrybeam`"和"不带钩子 + `app.ferrybeam.dev`"两种构建都在 Gradle 配置阶段失败，报错写明原因（改动已还原）。
+- 运行期防线：临时关掉 Gradle 检查，做了一个"不带钩子 + `app.ferrybeam.dev`"的包装到手机上启动：logcat
+  `refusing to start: package app.ferrybeam.dev with test hooks false`、`System.exit called, status: 78`，进程没有被系统重新拉起；随后装回正常的 dev 包。
+  另一个方向（带钩子 + `app.ferrybeam`）不能在手机上试（会覆盖机主的包），Dart 侧那道检查也因此只做了代码审读，**未在真机触发**。
+
+### Android 发送文件副本的清理（2026-11-16，与 iOS 同一套规则）
+
+分享进来的文件由 `MainActivity.kt` 复制到 `cache/outbox/<n>/<名字>`；"+"选的文件由 file_selector 复制到 `cache/<uuid>/<名字>`，
+现在 `pickFiles`（`lib/platform/real_platform_services.dart`）再把它**移**进 `cache/outbox/p<微秒>/<名字>`（同一分区，是改名），
+删掉 file_selector 留下的空文件夹；移失败就原地发送。Kotlin 的 `nodeEnvironment` 返回 `outboxDir = cache/outbox`，
+于是 `AppController` 在 Android 上也有 `Outbox`（`lib/state/outbox.dart`，iOS 的那一套，没有另写）：
+发送时核心库 `send_files_moving` 把文件移进 `files/sent/`，outbox 里只剩空文件夹；每次启动清掉没有条目指向、一小时内没改动的文件夹
+（空文件夹、发送失败留下的副本、旧版本直接从这里发出且条目已删的副本）；本机删除条目时删它的副本；"重新开始"清空 outbox。
+旧版本留在 `cache/<uuid>/` 下的副本不在 outbox 里，不清（缓存目录，系统空间紧张时会清）。
+单元测试 `test/outbox_test.dart` 加了 Android 路径的用例；**真机上"+"选文件后移进 outbox、启动清理的效果未验证**（选文件要人点屏幕，release 包不能 `run-as` 看缓存目录）。
 
 ### 对外入口逐项检查（安全审查后）
 
@@ -1112,7 +1167,7 @@ xcrun devicectl device process launch --device $DEV --terminate-existing app.fer
 **隔离标记（macOS）实测**：给源文件打 `com.apple.quarantine = 0081;6755a1b2;FerryBeam;`，`FileManager.copyItem` 复制出的文件原值不变；
 `copyfile(COPYFILE_ALL)` 复制出的变成 `0281;<当前时间>;;`（仍有标记，但内容被改写），所以用前者。
 
-**Android FileProvider**：`app.ferrybeam.files`，`exported=false`、`grantUriPermissions=true`；`res/xml/file_paths.xml` 只开放
+**Android FileProvider**：`app.ferrybeam.files`（authority 是 `${applicationId}.files`，dev 测试包是 `app.ferrybeam.dev.files`），`exported=false`、`grantUriPermissions=true`；`res/xml/file_paths.xml` 只开放
 `ferrybeam/files/received/` 和 `ferrybeam/files/sent/`。每次只把一个文件的地址放进 intent（`data` + `ClipData`），只给
 `FLAG_GRANT_READ_URI_PERMISSION`。交给其他应用的类型按扩展名（`MimeTypeMap`）取。分享入口拒绝本应用自己的提供者（authority 以包名开头），
 所以这个提供者的地址分享回 FerryBeam 会被拒。带 `--data-dir` 的测试实例数据目录不在 `files/ferrybeam` 下，FileProvider 给不出地址，预览会失败（只影响测试）。

@@ -46,6 +46,27 @@ void main() {
     expect(updated.folderOf('$before/Documents/x.jpg'), isNull);
   });
 
+  test('Android: folders the core emptied, or a failed send left, are swept',
+      () async {
+    // MainActivity copies shares to cache/outbox/<nanoTime>/, pickFiles moves
+    // file_selector's copies to cache/outbox/p<micros>/.
+    const root = '/data/user/0/app.ferrybeam.dev/cache/outbox';
+    final android = Outbox(root);
+    expect(android.folderOf('$root/123456789/a.jpg'), '$root/123456789');
+    expect(android.folderOf('$root/p17000000/b.pdf'), '$root/p17000000');
+    // file_selector's own folder is not part of the outbox.
+    expect(
+      android.folderOf('/data/user/0/app.ferrybeam.dev/cache/3f2a/b.pdf'),
+      isNull,
+    );
+    // send_files_moving moved the file out: an empty folder is left.
+    Directory('${box.root}/123456789').createSync(recursive: true);
+    put('p17000000', 'failed-send.pdf');
+    final later = DateTime.now().add(const Duration(hours: 2));
+    expect(await box.sweep({}, now: later), 2);
+    expect(Directory(box.root).listSync(), isEmpty);
+  });
+
   test('remove deletes only the folder of that file', () async {
     final a = put('A', 'a.jpg');
     final b = put('B', 'b.jpg');

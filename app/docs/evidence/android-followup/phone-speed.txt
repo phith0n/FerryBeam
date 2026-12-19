@@ -1,0 +1,132 @@
+﻿11-16 21:51:17.804 I/FerryBeam( 6243): network changed (available), telling the core
+11-16 21:51:17.806 I/FerryBeam( 6243): network changed (link properties), telling the core
+11-16 21:51:18.025 I/flutter ( 6243): 2026-11-16T21:51:18.025028 FB_TEST ready id=3fc6b100b433dbb814bf4649c826a137c2114f129e9e93c6e24799d2bac2a519 name=Pixel 8 members=2
+11-16 21:51:18.509 I/flutter ( 6243): 2026-11-16T21:51:18.509069 FB_TEST peer e5743c5cd6 is direct
+11-16 21:51:19.046 I/flutter ( 6243): 2026-11-16T21:51:19.046034 FB_TEST timeline +file from peer: speed-W-1.bin size=125829120 state=remote path=null
+11-16 21:51:19.046 I/flutter ( 6243): 2026-11-16T21:51:19.046567 FB_TEST received file entry speed-W-1.bin size=125829120 state=remote
+11-16 21:51:19.050 I/flutter ( 6243): 2026-11-16T21:51:19.049886 FB_TEST download progress speed-W-1.bin received=0 total=125829120 rate=0.0MiB/s state=queued via=offline first
+11-16 21:51:19.059 I/flutter ( 6243): 2026-11-16T21:51:19.059902 FB_TEST download requested for speed-W-1.bin
+11-16 21:51:19.078 I/flutter ( 6243): 2026-11-16T21:51:19.078670 FB_TEST peer e5743c5cd6 is offline
+11-16 21:51:19.078 I/flutter ( 6243): 2026-11-16T21:51:19.078883 FB_TEST peer e5743c5cd6 is direct
+11-16 21:51:19.454 W/ferrybeam_bridge::diag( 6243): WARN iroh::socket::transports::relay::actor: The relay is rate-limiting this endpoint; outbound relay traffic is being throttled. Send less data over the relay, or, if you operate this relay, raise Limits::client_rx. Read more about rate limiting at https://docs.iroh.computer/relays/rate-limiting
+11-16 21:51:19.921 W/ferrybeam_bridge::diag( 6243): WARN iroh::socket::transports::relay::actor: The relay is rate-limiting this endpoint; outbound relay traffic is being throttled. Send less data over the relay, or, if you operate this relay, raise Limits::client_rx. Read more about rate limiting at https://docs.iroh.computer/relays/rate-limiting
+11-16 21:51:20.043 W/ferrybeam_bridge::diag( 6243): WARN iroh::socket::transports::relay::actor: The relay is rate-limiting this endpoint; outbound relay traffic is being throttled. Send less data over the relay, or, if you operate this relay, raise Limits::client_rx. Read more about rate limiting at https://docs.iroh.computer/relays/rate-limiting
+11-16 21:51:20.151 I/flutter ( 6243): 2026-11-16T21:51:20.151434 FB_TEST download progress speed-W-1.bin received=28311552 total=125829120 rate=25.5MiB/s state=transferring via=direct
+11-16 21:51:20.204 W/ferrybeam_bridge::diag( 6243): WARN iroh::socket::transports::relay::actor: The relay is rate-limiting this endpoint; outbound relay traffic is being throttled. Send less data over the relay, or, if you operate this relay, raise Limits::client_rx. Read more about rate limiting at https://docs.iroh.computer/relays/rate-limiting
+11-16 21:51:21.185 I/flutter ( 6243): 2026-11-16T21:51:21.185815 FB_TEST download progress speed-W-1.bin received=57409536 total=125829120 rate=27.3MiB/s state=transferring via=direct
+11-16 21:51:22.248 I/flutter ( 6243): 2026-11-16T21:51:22.248351 FB_TEST download progress speed-W-1.bin received=88080384 total=125829120 rate=27.1MiB/s state=transferring via=direct
+11-16 21:51:23.300 I/flutter ( 6243): 2026-11-16T21:51:23.300676 FB_TEST download progress speed-W-1.bin received=113770496 total=125829120 rate=25.5MiB/s state=transferring via=direct
+11-16 21:51:24.166 I/flutter ( 6243): 2026-11-16T21:51:24.166225 FB_TEST download progress speed-W-1.bin received=125829120 total=125829120 rate=0.0MiB/s state=done via=direct all-bytes-in
+11-16 21:51:26.310 I/flutter ( 6243): 2026-11-16T21:51:26.310871 FB_TEST download done speed-W-1.bin size=125829120 elapsed_ms=5119 MiB/s=23.4 transfer_ms=4869 transfer_MiB/s=24.0 verify_ms=0 via=direct sha256=bf10e63e3214e6aac7d55f6c6b6e39c1ca0edb74f6f670d7e71c63243d0a39c3 saved=/data/user/0/app.ferrybeam.dev/files/ferrybeam/files/received/e5743c5cd6b61af3-5/speed-W-1.bin
+11-16 21:51:39.858 I/flutter ( 6243): 2026-11-16T21:51:39.858168 FB_TEST timeline +file from peer: speed-W-2.bin size=125829120 state=remote path=null
+11-16 21:51:39.859 I/flutter ( 6243): 2026-11-16T21:51:39.859035 FB_TEST received file entry speed-W-2.bin size=125829120 state=remote
+11-16 21:51:39.863 I/flutter ( 6243): 2026-11-16T21:51:39.863076 FB_TEST download progress speed-W-2.bin received=0 total=125829120 rate=0.0MiB/s state=queued via=offline first
+11-16 21:51:39.869 I/flutter ( 6243): 2026-11-16T21:51:39.869744 FB_TEST download requested for speed-W-2.bin
+11-16 21:51:40.967 I/flutter ( 6243): 2026-11-16T21:51:40.967074 FB_TEST download progress speed-W-2.bin received=27000832 total=125829120 rate=24.4MiB/s state=transferring via=direct
+11-16 21:51:41.999 I/flutter ( 6243): 2026-11-16T21:51:41.999239 FB_TEST download progress speed-W-2.bin received=56360960 total=125829120 rate=27.1MiB/s state=transferring via=direct
+11-16 21:51:43.045 I/flutter ( 6243): 2026-11-16T21:51:43.045141 FB_TEST download progress speed-W-2.bin received=89391104 total=125829120 rate=28.1MiB/s state=transferring via=direct
+11-16 21:51:44.078 I/flutter ( 6243): 2026-11-16T21:51:44.078400 FB_TEST download progress speed-W-2.bin received=122159104 total=125829120 rate=30.2MiB/s state=transferring via=direct
+11-16 21:51:44.732 I/flutter ( 6243): 2026-11-16T21:51:44.732272 FB_TEST download progress speed-W-2.bin received=125829120 total=125829120 rate=0.0MiB/s state=done via=direct all-bytes-in
+11-16 21:51:46.855 I/flutter ( 6243): 2026-11-16T21:51:46.855567 FB_TEST download done speed-W-2.bin size=125829120 elapsed_ms=4873 MiB/s=24.6 transfer_ms=4587 transfer_MiB/s=25.4 verify_ms=0 via=direct sha256=bf10e63e3214e6aac7d55f6c6b6e39c1ca0edb74f6f670d7e71c63243d0a39c3 saved=/data/user/0/app.ferrybeam.dev/files/ferrybeam/files/received/e5743c5cd6b61af3-6/speed-W-2.bin
+11-16 21:51:48.901 I/flutter ( 6243): 2026-11-16T21:51:48.900873 FB_TEST timeline +file from peer: speed-W-3.bin size=125829120 state=remote path=null
+11-16 21:51:48.901 I/flutter ( 6243): 2026-11-16T21:51:48.901371 FB_TEST received file entry speed-W-3.bin size=125829120 state=remote
+11-16 21:51:48.906 I/flutter ( 6243): 2026-11-16T21:51:48.905917 FB_TEST download requested for speed-W-3.bin
+11-16 21:51:48.908 I/flutter ( 6243): 2026-11-16T21:51:48.908119 FB_TEST download progress speed-W-3.bin received=0 total=125829120 rate=0.0MiB/s state=queued via=offline first
+11-16 21:51:49.422 W/ferrybeam_bridge::diag( 6243): WARN iroh::protocol: Accepting incoming connection ended with error: timed out
+11-16 21:51:50.008 I/flutter ( 6243): 2026-11-16T21:51:50.007752 FB_TEST download progress speed-W-3.bin received=31457280 total=125829120 rate=28.3MiB/s state=transferring via=direct
+11-16 21:51:51.052 I/flutter ( 6243): 2026-11-16T21:51:51.052490 FB_TEST download progress speed-W-3.bin received=64749568 total=125829120 rate=30.6MiB/s state=transferring via=direct
+11-16 21:51:52.108 I/flutter ( 6243): 2026-11-16T21:51:52.108112 FB_TEST download progress speed-W-3.bin received=95420416 total=125829120 rate=28.7MiB/s state=transferring via=direct
+11-16 21:51:53.553 I/flutter ( 6243): 2026-11-16T21:51:53.552921 FB_TEST download progress speed-W-3.bin received=125829120 total=125829120 rate=0.0MiB/s state=done via=direct all-bytes-in
+11-16 21:51:55.707 I/flutter ( 6243): 2026-11-16T21:51:55.707042 FB_TEST download done speed-W-3.bin size=125829120 elapsed_ms=4651 MiB/s=25.8 transfer_ms=4394 transfer_MiB/s=26.5 verify_ms=0 via=direct sha256=bf10e63e3214e6aac7d55f6c6b6e39c1ca0edb74f6f670d7e71c63243d0a39c3 saved=/data/user/0/app.ferrybeam.dev/files/ferrybeam/files/received/e5743c5cd6b61af3-7/speed-W-3.bin
+11-16 21:51:57.740 I/FerryBeam( 6386): network changed (available), telling the core
+11-16 21:51:57.741 I/FerryBeam( 6386): network changed (link properties), telling the core
+11-16 21:51:57.918 I/flutter ( 6386): 2026-11-16T21:51:57.915702 FB_TEST ready id=3fc6b100b433dbb814bf4649c826a137c2114f129e9e93c6e24799d2bac2a519 name=Pixel 8 members=2
+11-16 21:51:58.121 I/flutter ( 6386): 2026-11-16T21:51:58.121571 FB_TEST peer e5743c5cd6 is direct
+11-16 21:51:58.245 I/flutter ( 6386): 2026-11-16T21:51:58.245584 FB_TEST generated /data/user/0/app.ferrybeam.dev/code_cache/speed-P-4.bin (120 MiB)
+11-16 21:51:58.245 I/flutter ( 6386): 2026-11-16T21:51:58.245660 FB_TEST peer PC-W connected via direct
+11-16 21:51:58.277 W/ferrybeam_bridge::diag( 6386): WARN iroh::socket::transports::relay::actor: The relay is rate-limiting this endpoint; outbound relay traffic is being throttled. Send less data over the relay, or, if you operate this relay, raise Limits::client_rx. Read more about rate limiting at https://docs.iroh.computer/relays/rate-limiting
+11-16 21:51:58.356 I/flutter ( 6386): 2026-11-16T21:51:58.356844 FB_TEST sent files /data/user/0/app.ferrybeam.dev/code_cache/speed-P-4.bin (round 1); prepared in 111 ms
+11-16 21:51:58.358 I/flutter ( 6386): 2026-11-16T21:51:58.358872 FB_TEST timeline +file from this device: speed-P-4.bin size=125829120 state=local path=/data/user/0/app.ferrybeam.dev/code_cache/speed-P-4.bin
+11-16 21:52:02.868 I/flutter ( 6386): 2026-11-16T21:52:02.868390 FB_TEST upload done item=3fc6b100#4 bytes=125829120/125829120 via=direct
+11-16 21:52:07.035 I/FerryBeam( 6494): network changed (available), telling the core
+11-16 21:52:07.038 I/FerryBeam( 6494): network changed (link properties), telling the core
+11-16 21:52:07.207 I/flutter ( 6494): 2026-11-16T21:52:07.207489 FB_TEST ready id=3fc6b100b433dbb814bf4649c826a137c2114f129e9e93c6e24799d2bac2a519 name=Pixel 8 members=2
+11-16 21:52:07.427 I/flutter ( 6494): 2026-11-16T21:52:07.427282 FB_TEST peer e5743c5cd6 is direct
+11-16 21:52:07.568 I/flutter ( 6494): 2026-11-16T21:52:07.568877 FB_TEST generated /data/user/0/app.ferrybeam.dev/code_cache/speed-P-5.bin (120 MiB)
+11-16 21:52:07.568 I/flutter ( 6494): 2026-11-16T21:52:07.568959 FB_TEST peer PC-W connected via direct
+11-16 21:52:07.596 W/ferrybeam_bridge::diag( 6494): WARN iroh::socket::transports::relay::actor: The relay is rate-limiting this endpoint; outbound relay traffic is being throttled. Send less data over the relay, or, if you operate this relay, raise Limits::client_rx. Read more about rate limiting at https://docs.iroh.computer/relays/rate-limiting
+11-16 21:52:07.680 I/flutter ( 6494): 2026-11-16T21:52:07.680924 FB_TEST sent files /data/user/0/app.ferrybeam.dev/code_cache/speed-P-5.bin (round 1); prepared in 111 ms
+11-16 21:52:07.683 I/flutter ( 6494): 2026-11-16T21:52:07.683035 FB_TEST timeline +file from this device: speed-P-5.bin size=125829120 state=local path=/data/user/0/app.ferrybeam.dev/code_cache/speed-P-5.bin
+11-16 21:52:12.376 I/flutter ( 6494): 2026-11-16T21:52:12.376348 FB_TEST upload done item=3fc6b100#5 bytes=125829120/125829120 via=direct
+11-16 21:52:15.987 I/FerryBeam( 6642): network changed (available), telling the core
+11-16 21:52:15.989 I/FerryBeam( 6642): network changed (link properties), telling the core
+11-16 21:52:16.186 I/flutter ( 6642): 2026-11-16T21:52:16.185813 FB_TEST ready id=3fc6b100b433dbb814bf4649c826a137c2114f129e9e93c6e24799d2bac2a519 name=Pixel 8 members=2
+11-16 21:52:16.384 I/flutter ( 6642): 2026-11-16T21:52:16.384859 FB_TEST peer e5743c5cd6 is direct
+11-16 21:52:16.574 W/ferrybeam_bridge::diag( 6642): WARN iroh::socket::transports::relay::actor: The relay is rate-limiting this endpoint; outbound relay traffic is being throttled. Send less data over the relay, or, if you operate this relay, raise Limits::client_rx. Read more about rate limiting at https://docs.iroh.computer/relays/rate-limiting
+11-16 21:52:16.660 I/flutter ( 6642): 2026-11-16T21:52:16.660003 FB_TEST generated /data/user/0/app.ferrybeam.dev/code_cache/speed-P-6.bin (120 MiB)
+11-16 21:52:16.660 I/flutter ( 6642): 2026-11-16T21:52:16.660126 FB_TEST peer PC-W connected via direct
+11-16 21:52:16.770 I/flutter ( 6642): 2026-11-16T21:52:16.770121 FB_TEST sent files /data/user/0/app.ferrybeam.dev/code_cache/speed-P-6.bin (round 1); prepared in 109 ms
+11-16 21:52:16.772 I/flutter ( 6642): 2026-11-16T21:52:16.772246 FB_TEST timeline +file from this device: speed-P-6.bin size=125829120 state=local path=/data/user/0/app.ferrybeam.dev/code_cache/speed-P-6.bin
+11-16 21:52:23.543 I/flutter ( 6642): 2026-11-16T21:52:23.543090 FB_TEST upload done item=3fc6b100#6 bytes=125829120/125829120 via=direct
+11-16 21:52:28.956 I/flutter ( 6642): 2026-11-16T21:52:28.956117 FB_TEST timeline +file from peer: speed-W-7.bin size=125829120 state=remote path=null
+11-16 21:52:28.956 I/flutter ( 6642): 2026-11-16T21:52:28.956725 FB_TEST received file entry speed-W-7.bin size=125829120 state=remote
+11-16 21:52:28.962 I/flutter ( 6642): 2026-11-16T21:52:28.962115 FB_TEST download progress speed-W-7.bin received=0 total=125829120 rate=0.0MiB/s state=queued via=offline first
+11-16 21:52:28.962 I/flutter ( 6642): 2026-11-16T21:52:28.962600 FB_TEST download requested for speed-W-7.bin
+11-16 21:52:30.049 I/flutter ( 6642): 2026-11-16T21:52:30.049573 FB_TEST download progress speed-W-7.bin received=26738688 total=125829120 rate=24.5MiB/s state=transferring via=direct
+11-16 21:52:31.072 I/flutter ( 6642): 2026-11-16T21:52:31.072384 FB_TEST download progress speed-W-7.bin received=57409536 total=125829120 rate=27.8MiB/s state=transferring via=direct
+11-16 21:52:32.109 I/flutter ( 6642): 2026-11-16T21:52:32.109192 FB_TEST download progress speed-W-7.bin received=88604672 total=125829120 rate=28.8MiB/s state=transferring via=direct
+11-16 21:52:33.175 I/flutter ( 6642): 2026-11-16T21:52:33.175586 FB_TEST download progress speed-W-7.bin received=119537664 total=125829120 rate=27.9MiB/s state=transferring via=direct
+11-16 21:52:33.960 I/flutter ( 6642): 2026-11-16T21:52:33.960040 FB_TEST download progress speed-W-7.bin received=125829120 total=125829120 rate=0.0MiB/s state=done via=direct all-bytes-in
+11-16 21:52:36.126 I/flutter ( 6642): 2026-11-16T21:52:36.126687 FB_TEST download done speed-W-7.bin size=125829120 elapsed_ms=5003 MiB/s=24.0 transfer_ms=4743 transfer_MiB/s=24.6 verify_ms=0 via=direct sha256=bf10e63e3214e6aac7d55f6c6b6e39c1ca0edb74f6f670d7e71c63243d0a39c3 saved=/data/user/0/app.ferrybeam.dev/files/ferrybeam/files/received/e5743c5cd6b61af3-8/speed-W-7.bin
+11-16 21:52:38.346 I/flutter ( 6642): 2026-11-16T21:52:38.346201 FB_TEST timeline +file from peer: speed-W-8.bin size=125829120 state=remote path=null
+11-16 21:52:38.346 I/flutter ( 6642): 2026-11-16T21:52:38.346730 FB_TEST received file entry speed-W-8.bin size=125829120 state=remote
+11-16 21:52:38.351 I/flutter ( 6642): 2026-11-16T21:52:38.351719 FB_TEST download progress speed-W-8.bin received=0 total=125829120 rate=0.0MiB/s state=queued via=offline first
+11-16 21:52:38.364 I/flutter ( 6642): 2026-11-16T21:52:38.364715 FB_TEST download requested for speed-W-8.bin
+11-16 21:52:39.431 I/flutter ( 6642): 2026-11-16T21:52:39.431617 FB_TEST download progress speed-W-8.bin received=28573696 total=125829120 rate=26.4MiB/s state=transferring via=direct
+11-16 21:52:40.459 I/flutter ( 6642): 2026-11-16T21:52:40.459030 FB_TEST download progress speed-W-8.bin received=62652416 total=125829120 rate=30.7MiB/s state=transferring via=direct
+11-16 21:52:41.496 I/flutter ( 6642): 2026-11-16T21:52:41.495981 FB_TEST download progress speed-W-8.bin received=94633984 total=125829120 rate=30.4MiB/s state=transferring via=direct
+11-16 21:52:43.024 I/flutter ( 6642): 2026-11-16T21:52:43.024613 FB_TEST download progress speed-W-8.bin received=125829120 total=125829120 rate=0.0MiB/s state=done via=direct all-bytes-in
+11-16 21:52:45.147 I/flutter ( 6642): 2026-11-16T21:52:45.147127 FB_TEST download done speed-W-8.bin size=125829120 elapsed_ms=4678 MiB/s=25.7 transfer_ms=4428 transfer_MiB/s=26.5 verify_ms=0 via=direct sha256=bf10e63e3214e6aac7d55f6c6b6e39c1ca0edb74f6f670d7e71c63243d0a39c3 saved=/data/user/0/app.ferrybeam.dev/files/ferrybeam/files/received/e5743c5cd6b61af3-9/speed-W-8.bin
+11-16 21:52:46.549 I/flutter ( 6642): 2026-11-16T21:52:46.548725 FB_TEST peer e5743c5cd6 is relay
+11-16 21:53:02.695 I/flutter ( 6642): 2026-11-16T21:53:02.695083 FB_TEST peer e5743c5cd6 is direct
+11-16 21:53:03.308 I/flutter ( 6642): 2026-11-16T21:53:03.308081 FB_TEST timeline +file from peer: speed-W-9.bin size=125829120 state=remote path=null
+11-16 21:53:03.308 I/flutter ( 6642): 2026-11-16T21:53:03.308538 FB_TEST received file entry speed-W-9.bin size=125829120 state=remote
+11-16 21:53:03.312 I/flutter ( 6642): 2026-11-16T21:53:03.312746 FB_TEST download requested for speed-W-9.bin
+11-16 21:53:03.313 I/flutter ( 6642): 2026-11-16T21:53:03.313765 FB_TEST download progress speed-W-9.bin received=0 total=125829120 rate=0.0MiB/s state=queued via=offline first
+11-16 21:53:04.396 I/flutter ( 6642): 2026-11-16T21:53:04.396322 FB_TEST download progress speed-W-9.bin received=22282240 total=125829120 rate=20.6MiB/s state=transferring via=direct
+11-16 21:53:05.441 I/flutter ( 6642): 2026-11-16T21:53:05.441450 FB_TEST download progress speed-W-9.bin received=49283072 total=125829120 rate=24.3MiB/s state=transferring via=direct
+11-16 21:53:06.478 I/flutter ( 6642): 2026-11-16T21:53:06.478157 FB_TEST download progress speed-W-9.bin received=80216064 total=125829120 rate=26.3MiB/s state=transferring via=direct
+11-16 21:53:07.506 I/flutter ( 6642): 2026-11-16T21:53:07.506363 FB_TEST download progress speed-W-9.bin received=109576192 total=125829120 rate=27.4MiB/s state=transferring via=direct
+11-16 21:53:08.742 I/flutter ( 6642): 2026-11-16T21:53:08.742546 FB_TEST download progress speed-W-9.bin received=125829120 total=125829120 rate=0.0MiB/s state=done via=direct all-bytes-in
+11-16 21:53:10.899 I/flutter ( 6642): 2026-11-16T21:53:10.899110 FB_TEST download done speed-W-9.bin size=125829120 elapsed_ms=5434 MiB/s=22.1 transfer_ms=5175 transfer_MiB/s=22.9 verify_ms=0 via=direct sha256=bf10e63e3214e6aac7d55f6c6b6e39c1ca0edb74f6f670d7e71c63243d0a39c3 saved=/data/user/0/app.ferrybeam.dev/files/ferrybeam/files/received/e5743c5cd6b61af3-10/speed-W-9.bin
+11-16 21:53:12.706 I/FerryBeam( 6810): network changed (available), telling the core
+11-16 21:53:12.709 I/FerryBeam( 6810): network changed (link properties), telling the core
+11-16 21:53:12.906 I/flutter ( 6810): 2026-11-16T21:53:12.903728 FB_TEST ready id=3fc6b100b433dbb814bf4649c826a137c2114f129e9e93c6e24799d2bac2a519 name=Pixel 8 members=2
+11-16 21:53:13.002 W/ferrybeam_bridge::diag( 6810): WARN iroh::socket::transports::relay::actor: The relay is rate-limiting this endpoint; outbound relay traffic is being throttled. Send less data over the relay, or, if you operate this relay, raise Limits::client_rx. Read more about rate limiting at https://docs.iroh.computer/relays/rate-limiting
+11-16 21:53:13.111 I/flutter ( 6810): 2026-11-16T21:53:13.111501 FB_TEST peer e5743c5cd6 is direct
+11-16 21:53:13.229 I/flutter ( 6810): 2026-11-16T21:53:13.229162 FB_TEST generated /data/user/0/app.ferrybeam.dev/code_cache/speed-P-10.bin (120 MiB)
+11-16 21:53:13.229 I/flutter ( 6810): 2026-11-16T21:53:13.229267 FB_TEST peer PC-W connected via direct
+11-16 21:53:13.327 I/flutter ( 6810): 2026-11-16T21:53:13.327399 FB_TEST sent files /data/user/0/app.ferrybeam.dev/code_cache/speed-P-10.bin (round 1); prepared in 98 ms
+11-16 21:53:13.329 I/flutter ( 6810): 2026-11-16T21:53:13.329307 FB_TEST timeline +file from this device: speed-P-10.bin size=125829120 state=local path=/data/user/0/app.ferrybeam.dev/code_cache/speed-P-10.bin
+11-16 21:53:18.088 I/flutter ( 6810): 2026-11-16T21:53:18.088167 FB_TEST upload done item=3fc6b100#7 bytes=125829120/125829120 via=direct
+11-16 21:53:22.216 I/FerryBeam( 6942): network changed (available), telling the core
+11-16 21:53:22.375 I/flutter ( 6942): 2026-11-16T21:53:22.375251 FB_TEST ready id=3fc6b100b433dbb814bf4649c826a137c2114f129e9e93c6e24799d2bac2a519 name=Pixel 8 members=2
+11-16 21:53:22.571 I/flutter ( 6942): 2026-11-16T21:53:22.571231 FB_TEST peer e5743c5cd6 is direct
+11-16 21:53:22.753 W/ferrybeam_bridge::diag( 6942): WARN iroh::socket::transports::relay::actor: The relay is rate-limiting this endpoint; outbound relay traffic is being throttled. Send less data over the relay, or, if you operate this relay, raise Limits::client_rx. Read more about rate limiting at https://docs.iroh.computer/relays/rate-limiting
+11-16 21:53:22.767 I/flutter ( 6942): 2026-11-16T21:53:22.767847 FB_TEST generated /data/user/0/app.ferrybeam.dev/code_cache/speed-P-11.bin (120 MiB)
+11-16 21:53:22.767 I/flutter ( 6942): 2026-11-16T21:53:22.767920 FB_TEST peer PC-W connected via direct
+11-16 21:53:22.875 I/flutter ( 6942): 2026-11-16T21:53:22.875705 FB_TEST sent files /data/user/0/app.ferrybeam.dev/code_cache/speed-P-11.bin (round 1); prepared in 107 ms
+11-16 21:53:22.877 I/flutter ( 6942): 2026-11-16T21:53:22.877540 FB_TEST timeline +file from this device: speed-P-11.bin size=125829120 state=local path=/data/user/0/app.ferrybeam.dev/code_cache/speed-P-11.bin
+11-16 21:53:28.044 I/flutter ( 6942): 2026-11-16T21:53:28.044168 FB_TEST upload done item=3fc6b100#8 bytes=125829120/125829120 via=direct
+11-16 21:53:33.216 I/FerryBeam( 7059): network changed (available), telling the core
+11-16 21:53:33.218 I/FerryBeam( 7059): network changed (link properties), telling the core
+11-16 21:53:33.372 I/flutter ( 7059): 2026-11-16T21:53:33.372221 FB_TEST ready id=3fc6b100b433dbb814bf4649c826a137c2114f129e9e93c6e24799d2bac2a519 name=Pixel 8 members=2
+11-16 21:53:33.573 I/flutter ( 7059): 2026-11-16T21:53:33.573638 FB_TEST peer e5743c5cd6 is direct
+11-16 21:53:33.692 I/flutter ( 7059): 2026-11-16T21:53:33.691961 FB_TEST generated /data/user/0/app.ferrybeam.dev/code_cache/speed-P-12.bin (120 MiB)
+11-16 21:53:33.692 I/flutter ( 7059): 2026-11-16T21:53:33.692130 FB_TEST peer PC-W connected via direct
+11-16 21:53:33.763 W/ferrybeam_bridge::diag( 7059): WARN iroh::socket::transports::relay::actor: The relay is rate-limiting this endpoint; outbound relay traffic is being throttled. Send less data over the relay, or, if you operate this relay, raise Limits::client_rx. Read more about rate limiting at https://docs.iroh.computer/relays/rate-limiting
+11-16 21:53:33.813 I/flutter ( 7059): 2026-11-16T21:53:33.813227 FB_TEST sent files /data/user/0/app.ferrybeam.dev/code_cache/speed-P-12.bin (round 1); prepared in 121 ms
+11-16 21:53:33.815 I/flutter ( 7059): 2026-11-16T21:53:33.815210 FB_TEST timeline +file from this device: speed-P-12.bin size=125829120 state=local path=/data/user/0/app.ferrybeam.dev/code_cache/speed-P-12.bin
+11-16 21:53:39.446 W/ferrybeam_bridge::diag( 7059): WARN iroh::socket::transports::relay::actor: The relay is rate-limiting this endpoint; outbound relay traffic is being throttled. Send less data over the relay, or, if you operate this relay, raise Limits::client_rx. Read more about rate limiting at https://docs.iroh.computer/relays/rate-limiting
+11-16 21:53:41.813 I/flutter ( 7059): 2026-11-16T21:53:41.813831 FB_TEST upload aborted item=3fc6b100#9 bytes=108265472/125829120 via=direct
+11-16 21:53:55.537 I/flutter ( 7059): 2026-11-16T21:53:55.537713 FB_TEST upload done item=3fc6b100#9 bytes=125829120/125829120 via=direct
