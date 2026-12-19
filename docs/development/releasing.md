@@ -66,8 +66,13 @@ described below until their signing is set up in the workflow.
   version in `app/pubspec.yaml` and that `CHANGELOG.md` has a dated `## X.Y.Z - YYYY-MM-DD` entry.
 - **Running it by hand** (Actions > Release > Run workflow, or `gh workflow run release.yml -f ref=main`) builds
   any branch or tag and keeps the packages as a workflow artifact for 30 days. It publishes only when `publish`
-  is ticked and the ref is a `vX.Y.Z` tag; this is how a platform added later is published for a tag that
-  already exists.
+  is ticked and the ref is a `vX.Y.Z` tag.
+- **Republishing** is a manual run with `publish` ticked for a version that is already on the download site
+  (`gh workflow run release.yml -f ref=vX.Y.Z -f publish=true`). It rebuilds the tagged commit and replaces that
+  version's files. Use it after a failed or partial run, after a fix to the workflow, or to publish a platform
+  added to the workflow later. The stable addresses and `latest.json` only move forward: republishing an older
+  version replaces its own files and leaves them on the newest version. A change to the app itself is a new
+  patch version, not a republish, so that one version number always means one content.
 
 Every Android build is checked before anything is uploaded: package name `app.ferrybeam`, `versionName` equal
 to the version, no test-hook strings in the Dart snapshot of either ABI, Kotlin compiled without hooks, and
@@ -85,9 +90,12 @@ Packages are served from the Cloudflare R2 bucket `ferrybeam-downloads` on the c
 
 | Key | Contents | Cache |
 |---|---|---|
-| `releases/X.Y.Z/FerryBeam-X.Y.Z.apk` and `.apk.sha256` | The package of that version and its SHA-256 sum; never changed afterwards | one year, immutable |
+| `releases/X.Y.Z/FerryBeam-X.Y.Z.apk` and `.apk.sha256` | The package of that version and its SHA-256 sum; replaced only by republishing | 5 minutes |
 | `android/FerryBeam.apk` | The newest Android package, downloaded as `FerryBeam-X.Y.Z.apk`. The website's download button links here, so it needs no change per release | 5 minutes |
 | `latest.json` | The newest version per platform: `{"android": {"version", "url", "sha256", "size"}}` | 5 minutes |
+
+Everything is cached for five minutes so that a republish reaches every visitor quickly; the files are small in
+number and R2 does not charge for downloads.
 
 The bucket holds only release packages; no user content ever goes there.
 

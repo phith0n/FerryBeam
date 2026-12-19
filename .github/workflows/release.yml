@@ -4,6 +4,8 @@
 # - Pushing a tag vX.Y.Z builds that tag and publishes it.
 # - Running the workflow by hand builds any branch or tag and keeps the packages as a
 #   workflow artifact; it publishes only when `publish` is ticked and the ref is a vX.Y.Z tag.
+#   Publishing a version that is already on the download site replaces its files
+#   (republishing, e.g. after a failed run or a fix to this workflow).
 #
 # Platforms: Android (direct-download APK). The others are added here as their
 # signing is set up.
@@ -89,6 +91,15 @@ jobs:
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
     steps:
+      - name: Free disk space
+        # The runner image has ~20 GB of tools this build never uses; the Rust and
+        # Gradle builds need the room.
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost \
+            /usr/share/swift /usr/local/share/powershell /opt/hostedtoolcache/CodeQL
+          df -h /
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.prepare.outputs.ref }}
@@ -111,10 +122,6 @@ jobs:
           rustup toolchain install "$RUST_VERSION" --profile minimal \
             --target aarch64-linux-android --target armv7-linux-androideabi
           rustup default "$RUST_VERSION"
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: app/rust -> target
 
       - name: Signing key
         env:
@@ -213,22 +220,42 @@ jobs:
           name="FerryBeam-$VERSION.apk"
           type=application/vnd.android.package-archive
 
-          # 1. The versioned file, never changed afterwards.
-          s3 cp "dist/$name" "s3://$R2_BUCKET/releases/$VERSION/$name" \
-            --content-type "$type" --cache-control 'public, max-age=31536000, immutable'
-          s3 cp "dist/$name.sha256" "s3://$R2_BUCKET/releases/$VERSION/$name.sha256" \
-            --content-type text/plain --cache-control 'public, max-age=31536000, immutable'
+          sha="$(cut -d' ' -f1 "dist/$name.sha256")"
+          if s3api head-object --bucket "$R2_BUCKET" --key "releases/$VERSION/$name" >/dev/null 2>&1; then
+            echo "::notice::$VERSION is already on the download site: republishing, its Android files are replaced"
+          fi
 
-          # 2. The stable address the website links to, now this version.
+          # 1. The files of this version. Cached briefly so that a republish shows within minutes.
+          s3 cp "dist/$name" "s3://$R2_BUCKET/releases/$VERSION/$name" \
+            --content-type "$type" --cache-control 'public, max-age=300'
+          s3 cp "dist/$name.sha256" "s3://$R2_BUCKET/releases/$VERSION/$name.sha256" \
+            --content-type text/plain --cache-control 'public, max-age=300'
+
+          # 2. latest.json: the newest version per platform, for update checks later.
+          #    A missing file starts empty; any other read error stops, so other
+          #    platforms' entries are never lost.
+          if out="$(s3api head-object --bucket "$R2_BUCKET" --key latest.json 2>&1)"; then
+            s3 cp "s3://$R2_BUCKET/latest.json" latest.json
+          elif grep -qE '404|Not Found' <<<"$out"; then
+            echo '{}' > latest.json
+          else
+            echo "$out"; exit 1
+          fi
+          current="$(jq -r '.android.version // ""' latest.json)"
+
+          # 3. The stable address and latest.json only move forward: republishing an older
+          #    version replaces its own files above and nothing else.
+          if [ "$(printf '%s\n%s\n' "$current" "$VERSION" | sort -V | tail -1)" != "$VERSION" ]; then
+            echo "::notice::the newest Android version on the site is $current; $DOWNLOAD_BASE_URL/android/FerryBeam.apk stays there"
+            echo "Republished $VERSION; the stable link stays on $current" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           s3 cp "dist/$name" "s3://$R2_BUCKET/android/FerryBeam.apk" \
             --content-type "$type" --cache-control 'public, max-age=300' \
             --content-disposition "attachment; filename=\"$name\""
-
-          # 3. latest.json: the newest version per platform, for update checks later.
-          if ! s3 cp "s3://$R2_BUCKET/latest.json" latest.json 2>/dev/null; then echo '{}' > latest.json; fi
           jq --arg v "$VERSION" \
              --arg url "$DOWNLOAD_BASE_URL/releases/$VERSION/$name" \
-             --arg sha "$(cut -d' ' -f1 "dist/$name.sha256")" \
+             --arg sha "$sha" \
              --argjson size "$(stat -c %s "dist/$name")" \
              '.android = {version: $v, url: $url, sha256: $sha, size: $size}' latest.json > latest.new.json
           s3 cp latest.new.json "s3://$R2_BUCKET/latest.json" \
