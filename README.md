@@ -84,8 +84,6 @@ on the [downloads page](https://ferrybeam.com/download/), and what changed in ea
 To add a third device, pair it with any device you already have. To use a computer where you can't install anything,
 open [web.ferrybeam.com](https://web.ferrybeam.com) and scan its code with your phone.
 
-A command-line client for scripts and servers is also available: [docs/reference/cli.md](docs/reference/cli.md).
-
 ## How it works
 
 ```mermaid
@@ -116,7 +114,7 @@ flowchart LR
 | Live traffic | QUIC with TLS 1.3 between the two devices, on every path. Over Bluetooth the same QUIC connection runs inside an extra link encryption (X25519, ChaCha20-Poly1305) |
 | Files | BLAKE3 hash signed by the sender; the receiver checks the file against it before it appears |
 | Offline text | Sealed to the recipient's key with X25519 and ChaCha20-Poly1305; the server deletes it on delivery or after seven days |
-| Keys at rest | Protected by the system: DPAPI on Windows, the Keystore on Android, the Keychain on macOS and iOS; on Linux and in the CLI, a file only the owner can read |
+| Keys at rest | Protected by the system: DPAPI on Windows, the Keystore on Android, the Keychain on macOS and iOS; on Linux, a file only the owner can read |
 
 A relay can see device IDs, IP addresses, timing and traffic volume. It can't read your messages or file names.
 Threat model and details: [docs/architecture/security.md](docs/architecture/security.md) and the
@@ -133,9 +131,8 @@ Threat model and details: [docs/architecture/security.md](docs/architecture/secu
 | iOS (iPhone) | App | Share extension, push notifications; Bluetooth while the app is open; no automatic local discovery |
 | Android | App | Share sheet, background transfers, Bluetooth |
 | Web | [web.ferrybeam.com](https://web.ferrybeam.com) | Connects through the relay only, so files up to 100 MiB; online while its tab is open; no Bluetooth or notifications |
-| Command line | `ferrybeam` | Windows, macOS, Linux; all features except Bluetooth |
 
-The apps are built with Flutter on the shared Rust core; the command-line client and the web app use the same core.
+The apps are built with Flutter on the shared Rust core; the web app runs the same core as WebAssembly.
 
 ## Self-hosting
 
