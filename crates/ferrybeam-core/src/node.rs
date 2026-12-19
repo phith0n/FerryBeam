@@ -400,10 +400,10 @@ impl Inner {
             return;
         }
         // Custom offline delivery (tests): one envelope each, once.
-        let hello = self.store.roster_hello();
         let items = recipients
             .into_iter()
             .filter_map(|recipient| {
+                let hello = self.store.roster_for_mail(&recipient);
                 envelope::seal_roster(&hello, &recipient, envelope::MAX_ENVELOPE_BYTES)
                     .map_err(|e| debug!("cannot seal envelope: {e}"))
                     .ok()

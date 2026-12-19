@@ -129,6 +129,17 @@ fn pairing_removal_and_leaving_go_through_the_database() {
     assert_eq!(a.store.verdict(&c.id), roster::Verdict::Removed);
     assert_eq!(a.store.known_devices(), vec![b.id, c.id]);
     assert_eq!(a.store.all_members().unwrap().len(), 3);
+    // By mail a member gets the roster, the removed device only the record
+    // that says so (alone it is enough for C: it knows A).
+    assert_eq!(a.store.roster_for_mail(&b.id), a.store.roster_hello());
+    let for_c = a.store.roster_for_mail(&c.id);
+    assert!(for_c.profiles.is_empty());
+    assert_eq!(for_c.records.len(), 1);
+    assert_eq!(
+        (for_c.records[0].subject, for_c.records[0].status),
+        (c.id, Status::Removed)
+    );
+    assert!(a.store.roster_for_mail(&dev("x").id).is_empty());
     // C hears of it and is on its own; hearing it again says nothing.
     let outcome = c.pull(&a);
     assert!(outcome.changed && outcome.left_group);

@@ -115,9 +115,7 @@ pub fn describe(code: ErrorCode) -> &'static str {
         ErrorCode::PairingRejected => "对方拒绝了加入请求",
         ErrorCode::PairingTimeout => "对方没有及时回应加入请求",
         ErrorCode::PairingUnreachable => "连不上票据里的设备",
-        ErrorCode::PairingBusy => {
-            "有一台设备正忙（正在进行另一次配对）；请稍后再试"
-        }
+        ErrorCode::PairingBusy => "有一台设备正忙（正在进行另一次配对）；请稍后再试",
         ErrorCode::NotMember => "该设备不是设备圈成员",
         ErrorCode::NoRecipients => "没有可发的设备：本机还没有配对其他设备，或接收名单里只有本机",
         ErrorCode::NotFound => "找不到该条目或请求",

@@ -424,7 +424,13 @@ async fn allow_list_follows_membership() {
         _ => None,
     })
     .await;
-    assert!(refused.is_some(), "gamma is told the server refused");
+    assert!(
+        refused.is_some(),
+        "gamma is told the server refused: {:?}, {} members, status {:?}",
+        c.debug_server_stats(),
+        c.circle().unwrap().members.len(),
+        c.server_status()
+    );
     assert!(refused.unwrap().is_some(), "the event names the text item");
     assert!(
         c.server_status().pending_deliveries >= 1,

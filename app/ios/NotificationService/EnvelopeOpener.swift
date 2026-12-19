@@ -3,19 +3,19 @@ import Foundation
 
 /// Opens a mailbox envelope embedded in a push and picks out what a
 /// notification may show. A second implementation of the core's
-/// `crates/ferrybeam-core/src/envelope.rs` (format version 3) and of the
+/// `crates/ferrybeam-core/src/envelope.rs` (format version 4) and of the
 /// message signature check in `msg.rs`, kept small for the notification
 /// service extension (about 24 MB of memory, no Rust core in there).
 ///
-/// Format: `0x03 || ephemeral X25519 public (32) || ChaCha20-Poly1305(parcel)`,
+/// Format: `0x04 || ephemeral X25519 public (32) || ChaCha20-Poly1305(parcel)`,
 /// `shared = X25519(open key, ephemeral)`, `key = BLAKE3-derive-key("ferrybeam
-/// envelope v3 key", shared || ephemeral || recipient Ed25519 public)`, nonce
-/// all zero, associated data `"ferrybeam envelope v3" || recipient`. The
+/// envelope v4 key", shared || ephemeral || recipient Ed25519 public)`, nonce
+/// all zero, associated data `"ferrybeam envelope v4" || recipient`. The
 /// plaintext is the protobuf `Parcel { repeated SignedOp ops = 1; repeated
 /// SignedMsg msgs = 2 }`; a message counts only when its Ed25519 signature
 /// over `"ferrybeam/msg/1\0" || payload` verifies.
 ///
-/// `crates/ferrybeam-core/tests/data/envelope-v3.json` is a fixture written
+/// `crates/ferrybeam-core/tests/data/envelope-v4.json` is a fixture written
 /// by the core; `check_opener.sh` runs this file against it on a Mac. The
 /// core's test `envelope_fixture_still_opens` fails when the format changes,
 /// and then this file has to change too.
@@ -40,12 +40,12 @@ enum EnvelopeOpener {
     case crypto
   }
 
-  private static let version: UInt8 = 3
+  private static let version: UInt8 = 4
   private static let headerLength = 33
   private static let tagLength = 16
   private static let maxEnvelope = 16 * 1024
-  private static let keyContext = "ferrybeam envelope v3 key"
-  private static let aadPrefix = Data("ferrybeam envelope v3".utf8)
+  private static let keyContext = "ferrybeam envelope v4 key"
+  private static let aadPrefix = Data("ferrybeam envelope v4".utf8)
   private static let msgDomain = Data("ferrybeam/msg/1\0".utf8)
 
   /// Decrypts `envelope` for the device `me` (32-byte Ed25519 public key)
