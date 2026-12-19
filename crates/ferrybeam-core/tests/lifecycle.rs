@@ -584,7 +584,7 @@ async fn short_relay_episode_does_not_ask_the_user() {
         waited >= Duration::from_millis(3500) && waited < Duration::from_secs(8),
         "asked after {waited:?}"
     );
-    b.confirm_relay(id2, true).unwrap();
+    b.confirm_relay(id2, true, ConnState::Relay).unwrap();
     b.wait_file(id2, FileState::Done).await;
     // What is recorded is the path the sender reported for the data, which
     // stayed direct here (only the receiver's own view was on the relay).

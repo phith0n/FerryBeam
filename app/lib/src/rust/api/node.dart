@@ -64,7 +64,13 @@ abstract class FbNode implements RustOpaqueInterface {
     required bool dryRun,
   });
 
-  Future<void> confirmRelay({required FbItemId id, required bool allow});
+  /// `path`: the slow line the user was asked about (`relay` /
+  /// `bluetooth`), see `Node::confirm_relay`.
+  Future<void> confirmRelay({
+    required FbItemId id,
+    required bool allow,
+    required String path,
+  });
 
   /// The conversation list, most recent first.
   Future<List<FbConversation>> conversations();

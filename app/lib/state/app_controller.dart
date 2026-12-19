@@ -893,8 +893,21 @@ class AppController extends ChangeNotifier {
 
   Future<void> cancel(ItemId id) => backend.cancel(id);
 
-  Future<void> confirmRelay(ItemId id, {required bool allow}) =>
-      backend.confirmRelay(id, allow: allow);
+  /// Answers "send over the slow line [via]?" for a file. If the file is
+  /// not held on that line any more (the connection changed while the
+  /// question was on screen) the answer is dropped: the core has asked
+  /// again by then, and the entry shows the new question.
+  Future<void> confirmRelay(
+    ItemId id, {
+    required bool allow,
+    required PeerConnection via,
+  }) async {
+    try {
+      await backend.confirmRelay(id, allow: allow, via: via);
+    } on BackendException catch (e) {
+      if (e.code != 'invalid_state') rethrow;
+    }
+  }
 
   /// Deletes the message on this device only.
   Future<void> delete(ItemId id) => backend.delete(id);
@@ -987,7 +1000,9 @@ class AppController extends ChangeNotifier {
     final limit = slowFileLimitBytes(via);
     final allow = limit == null || size <= limit;
     unawaited(
-      backend.confirmRelay(item, allow: allow).catchError((Object _) {}),
+      backend
+          .confirmRelay(item, allow: allow, via: via)
+          .catchError((Object _) {}),
     );
   }
 

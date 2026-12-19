@@ -609,7 +609,16 @@ pub async fn execute(node: &Node, cmd: Command, ctx: &Ctx) -> R {
         }
         Command::ConfirmRelay { id, deny } => {
             let id = resolve_item(node, &id)?;
-            node.confirm_relay(id, !deny)?;
+            // The answer is for the slow line the file is held on now, the
+            // one `timeline` / `download` show.
+            let line = node
+                .item(id)?
+                .as_ref()
+                .and_then(file_of)
+                .map(|f| f.path)
+                .filter(ConnState::is_slow)
+                .unwrap_or(ConnState::Relay);
+            node.confirm_relay(id, !deny, line)?;
             Ok(Output::new(
                 json!({ "id": id, "allow": !deny }),
                 if deny {
@@ -1285,7 +1294,17 @@ async fn download(
             }
             FileState::NeedRelayConfirm => {
                 if allow_relay {
-                    node.confirm_relay(id, true)?;
+                    // The line may change between the look and the answer;
+                    // the next round of this loop answers again.
+                    let line = if f.path.is_slow() {
+                        f.path
+                    } else {
+                        ConnState::Relay
+                    };
+                    match node.confirm_relay(id, true, line) {
+                        Err(e) if e.code() == ErrorCode::InvalidState => {}
+                        other => other?,
+                    }
                 } else if !ctx.daemon {
                     return Err(CliError::new(
                         "relay_confirm_needed",

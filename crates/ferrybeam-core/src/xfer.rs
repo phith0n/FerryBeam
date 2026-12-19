@@ -396,11 +396,13 @@ fn path_tag(path: ConnState) -> u8 {
     }
 }
 
-/// The slow line a sender that holds a file back says it is on.
-fn slow_path_from_code(code: i32) -> ConnState {
+/// The slow line a sender that holds a file back says it is on, if it
+/// names one.
+fn slow_path_from_code(code: i32) -> Option<ConnState> {
     match proto::XferPath::try_from(code) {
-        Ok(proto::XferPath::Bluetooth) => ConnState::Bluetooth,
-        _ => ConnState::Relay,
+        Ok(proto::XferPath::Relay) => Some(ConnState::Relay),
+        Ok(proto::XferPath::Bluetooth) => Some(ConnState::Bluetooth),
+        _ => None,
     }
 }
 
@@ -1464,21 +1466,37 @@ pub(crate) fn resume_downloads(inner: &Arc<Inner>) {
 }
 
 /// Records the answer to a relay confirmation and wakes the download.
-pub(crate) fn confirm_relay(inner: &Inner, item: ItemId, allow: bool) -> Result<()> {
-    if inner.store.file(&item)?.is_none() {
+/// `line` is the slow line the user was asked about; a yes is recorded for
+/// that line only, and only while the download is held on it.
+pub(crate) fn confirm_relay(
+    inner: &Inner,
+    item: ItemId,
+    allow: bool,
+    line: ConnState,
+) -> Result<()> {
+    let Some(row) = inner.store.file(&item)? else {
         return Err(Error::NotFound(format!("file item {item}")));
-    }
+    };
     let choice = if allow {
-        // A yes is for the slow line the download is held on, and for that
-        // line only. Without one (no download running, or it was never
-        // held) there is nothing to agree to: the question comes again
-        // when the file is held.
+        let Some(choice) = row.relay_choice.with_yes(line) else {
+            return Err(Error::InvalidArgument(format!(
+                "{} is not a slow line",
+                line.as_str()
+            )));
+        };
+        // The question may have changed since the user saw it (the path
+        // moved to the other slow line), or there is none (no download
+        // running, or it was never held): then this yes answers nothing.
+        // The download asks again when it is held.
         let held_on = lock(&inner.downloads)
             .get(&item)
             .map(|h| path_from_atom(h.held_on.load(Ordering::Relaxed)));
-        let Some(choice) = held_on.and_then(RelayChoice::allow) else {
-            return Ok(());
-        };
+        if held_on != Some(line) {
+            return Err(Error::InvalidState(format!(
+                "file item {item} is not held on {}",
+                line.as_str()
+            )));
+        }
         choice
     } else {
         RelayChoice::Wait
@@ -2051,14 +2069,16 @@ impl DownloadTask {
         let inner = &self.inner;
         let total = self.meta.size;
         permit.take();
-        // The line this device sees itself on if that is a slow one; the
-        // sender's word only when it is not (the two ends can differ).
+        // The sender holds the file back on the line it is on, and wants
+        // the yes for that line, so that is the line to ask about (the two
+        // ends can be on different lines). This device's own view only
+        // when the sender names no slow line.
         let own = watch.path(inner);
-        let line = if own.is_slow() {
+        let line = slow_path_from_code(sender_path).unwrap_or(if own.is_slow() {
             own
         } else {
-            slow_path_from_code(sender_path)
-        };
+            ConnState::Relay
+        });
         self.hold_on(line);
         let since = *lock(&self.held_since).get_or_insert_with(Instant::now);
         let held = since.elapsed();
@@ -2291,9 +2311,9 @@ impl DownloadTask {
                 RelayPolicy::Offline => XferPolicy::NoRelay,
             } as i32,
             relay_ok: own_policy == RelayPolicy::Default
-                && self.relay_choice() == RelayChoice::AllowRelay,
+                && self.relay_choice().allows(ConnState::Relay),
             bt_ok: own_policy != RelayPolicy::DirectOnly
-                && self.relay_choice() == RelayChoice::AllowBluetooth,
+                && self.relay_choice().allows(ConnState::Bluetooth),
         };
         write_frame(&mut send, &request).await.map_err(transient)?;
         let _ = send.finish();

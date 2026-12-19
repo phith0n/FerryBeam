@@ -1000,8 +1000,13 @@ impl FbNode {
         Ok(self.node.cancel(parse_item(&id)?)?)
     }
 
-    pub fn confirm_relay(&self, id: FbItemId, allow: bool) -> Result<(), FbError> {
-        Ok(self.node.confirm_relay(parse_item(&id)?, allow)?)
+    /// `path`: the slow line the user was asked about (`relay` /
+    /// `bluetooth`), see `Node::confirm_relay`.
+    pub fn confirm_relay(&self, id: FbItemId, allow: bool, path: String) -> Result<(), FbError> {
+        let line = core::ConnState::parse(&path).ok_or_else(|| {
+            core::Error::InvalidArgument(format!("unknown connection kind {path:?}"))
+        })?;
+        Ok(self.node.confirm_relay(parse_item(&id)?, allow, line)?)
     }
 
     /// Removes the message from this device only.

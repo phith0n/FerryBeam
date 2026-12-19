@@ -66,9 +66,10 @@ class FakeBackend implements FerryBeamBackend {
   /// `(author, stamp)` of messages deleted here (the core's `gone`).
   final _gone = <ItemId>{};
   final _transfers = <ItemId, Timer>{};
+
   /// The slow line the user agreed to for a file (as in the core, a yes
   /// holds for that line only).
-  final _relayAllowed = <ItemId, PeerConnection>{};
+  final _relayAllowed = <ItemId, Set<PeerConnection>>{};
   final _pending = <String, PairingRequest>{};
   final _timers = <Timer>[];
   final _random = Random(7);
@@ -414,23 +415,29 @@ class FakeBackend implements FerryBeamBackend {
   }
 
   @override
-  Future<void> confirmRelay(ItemId item, {required bool allow}) async {
+  Future<void> confirmRelay(
+    ItemId item, {
+    required bool allow,
+    required PeerConnection via,
+  }) async {
     final file = _file(item);
     if (file == null) return;
-    // As in the core, a "wait" can still be turned into a "go".
-    if (allow && file.state == FileState.awaitingDirect) {
-      _relayAllowed[item] = file.via ?? PeerConnection.relay;
+    final held =
+        file.state == FileState.awaitingRelayConfirm ||
+        file.state == FileState.awaitingDirect;
+    if (allow) {
+      // As in the core: a yes is for the line the file is held on now (a
+      // "wait" can still be turned into a "go").
+      if (!held || file.via != via) {
+        throw BackendException('invalid_state', 'not held on ${via.name}');
+      }
+      (_relayAllowed[item] ??= {}).add(via);
       _reevaluate(item);
       return;
     }
     if (file.state != FileState.awaitingRelayConfirm) return;
-    if (allow) {
-      _relayAllowed[item] = file.via ?? PeerConnection.relay;
-      _reevaluate(item);
-    } else {
-      _replace(file.copyWith(state: FileState.awaitingDirect));
-      _changed(item);
-    }
+    _replace(file.copyWith(state: FileState.awaitingDirect));
+    _changed(item);
   }
 
   @override
@@ -1116,7 +1123,7 @@ class FakeBackend implements FerryBeamBackend {
         if (refused) {
           next = FileState.awaitingDirect;
         } else if (file.size < relayConfirmThresholdBytes ||
-            _relayAllowed[id] == path) {
+            (_relayAllowed[id]?.contains(path) ?? false)) {
           next = FileState.transferring;
         } else if (file.state == FileState.awaitingDirect) {
           // The user already said "wait for direct" for this file.

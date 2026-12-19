@@ -95,7 +95,7 @@ cargo build --release -p ferrybeam-cli      # → target/release/ferrybeam(.exe)
 | `cleanup (--older-than-days N \| --exported \| --all) [--dry-run]` | 删除 FerryBeam 保管的文件，时间线条目保留（收到的可以再下载）。`--older-than-days` 与 `--exported` 可同时给（同时满足才删）；不给条件时必须写 `--all`。正在传输的不删；本机发出、还有投递是 `waiting` / `mailed` / `delivered` 且不超过 30 天的不删（`docs/p2p-design.md` 第 9 节）。`--dry-run` 只统计。 |
 | `delete-stored <ID…>` | 删除这些条目在 FerryBeam 里保管的文件（条目保留，收到的可以再下载）；不受"还有设备没取走"的保护，正在传输的跳过。原名 `delete-local`，改名是为了不与"只删本机的消息"混淆。 |
 | `cancel <ID>` | 取消下载（删除 `.fbpart`）。 |
-| `confirm-relay <ID> [--deny]` | 同意走中转；`--deny` 改为等直连。 |
+| `confirm-relay <ID> [--deny]` | 同意走中转；`--deny` 改为等直连。同意的是该文件此刻被挡住的那条慢速线路；文件没有在等待确认时报 `invalid_state`（没有常驻进程在下载它时也是）。 |
 | `delete <ID> [--everywhere]` | 默认**只删本机**：本机不再有这条消息（下载取消、FerryBeam 保管的这份文件删除），之后再到达也不会出现；本机是作者时还没送到的投递取消；其他设备不受影响。`--everywhere`：再给这条消息的其他当事设备（作者和接收者中仍在册的）发撤回，它们收到后同样删除；当时离线的设备上线后收到。任何当事设备都可以这样做。 |
 | `settings` | 查看设置。 |
 | `set [--relay-policy P] [--auto-download-limit SIZE] [--relay R] [--server-url URL]` | 修改设置。`P`：`default` / `direct-only` / `offline`。`SIZE`：字节数，可带 `K`/`M`/`G`（1024 进制），`none` = 不限，`0` = 全部手动。`R`：`official`（官方中转，即没有选过；不存）/ `iroh-public`（iroh 公共中转）/ 自建中转地址 `https://…`。选了哪个就用哪个，没有回落。`--server-url`：服务端地址 `scheme://host[:port]`，`official` 或空 = 官方服务端（即没有设置；不存）。`info` 的 `server.url` 显示实际在用的服务端。 |

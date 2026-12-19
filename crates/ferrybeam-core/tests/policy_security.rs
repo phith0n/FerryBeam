@@ -84,7 +84,7 @@ async fn default_policy_small_files_use_the_relay_large_ones_ask() {
     assert_eq!(a.debug_bytes_served(), 300 * KB as u64);
 
     // "Continue over the relay."
-    b.confirm_relay(big_id, true).unwrap();
+    b.confirm_relay(big_id, true, ConnState::Relay).unwrap();
     b.wait_file(big_id, FileState::Done).await;
     let via = wait_event(&mut b_events, LONG, |ev| match ev {
         Event::TransferProgress {
@@ -117,7 +117,7 @@ async fn default_policy_small_files_use_the_relay_large_ones_ask() {
         .unwrap()[0];
     let (asked, _) = wait_relay_confirm(&mut b_events).await;
     assert_eq!(asked, big2_id);
-    b.confirm_relay(big2_id, false).unwrap();
+    b.confirm_relay(big2_id, false, ConnState::Relay).unwrap();
     b.wait_file(big2_id, FileState::WaitingDirect).await;
     tokio::time::sleep(Duration::from_millis(700)).await;
     assert_eq!(b.bytes_done(big2_id), 0);
@@ -127,7 +127,11 @@ async fn default_policy_small_files_use_the_relay_large_ones_ask() {
     b.wait_file(big2_id, FileState::Done).await;
     assert_eq!(hash(&b.file(big2_id).local_path.unwrap()), hash(&big2));
     assert!(matches!(
-        b.confirm_relay(ferrybeam_core::ItemId::new(a.id(), 9999), true),
+        b.confirm_relay(
+            ferrybeam_core::ItemId::new(a.id(), 9999),
+            true,
+            ConnState::Relay
+        ),
         Err(Error::NotFound(_))
     ));
 }
@@ -174,7 +178,7 @@ async fn direct_only_holds_files_until_the_path_is_direct() {
         assert!(!matches!(ev, Event::RelayConfirmNeeded { .. }));
     }
     // Answering "continue over relay" does not override DirectOnly.
-    b.confirm_relay(id, true).unwrap();
+    b.confirm_relay(id, true, ConnState::Relay).unwrap();
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(b.file_state(id), Some(FileState::WaitingDirect));
 
@@ -765,7 +769,7 @@ async fn sender_enforces_both_policies_when_the_path_views_differ() {
         "nothing was sent over the relay unasked"
     );
     assert_eq!(b.file(big_id).path, ConnState::Relay);
-    b.confirm_relay(big_id, true).unwrap();
+    b.confirm_relay(big_id, true, ConnState::Relay).unwrap();
     b.wait_file(big_id, FileState::Done).await;
     assert_eq!(hash(&b.file(big_id).local_path.unwrap()), hash(&big));
     // The receiver records the path the data really took.
@@ -807,7 +811,7 @@ async fn sender_enforces_both_policies_when_the_path_views_differ() {
         "DirectOnly: not one byte over the relay"
     );
     // Consent given earlier or now does not override `DirectOnly`.
-    b.confirm_relay(tiny_id, true).unwrap();
+    b.confirm_relay(tiny_id, true, ConnState::Relay).unwrap();
     tokio::time::sleep(Duration::from_millis(600)).await;
     assert_eq!(a.debug_bytes_served(), served);
     // Alpha's path becomes direct: it starts by itself.

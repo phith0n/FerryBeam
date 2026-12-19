@@ -232,8 +232,17 @@ class RustBackend implements FerryBeamBackend {
       _call((n) => n.cancel(id: itemIdToCore(item)));
 
   @override
-  Future<void> confirmRelay(ItemId item, {required bool allow}) =>
-      _call((n) => n.confirmRelay(id: itemIdToCore(item), allow: allow));
+  Future<void> confirmRelay(
+    ItemId item, {
+    required bool allow,
+    required PeerConnection via,
+  }) => _call(
+    (n) => n.confirmRelay(
+      id: itemIdToCore(item),
+      allow: allow,
+      path: connectionToCore(via),
+    ),
+  );
 
   @override
   Future<void> delete(ItemId item) =>

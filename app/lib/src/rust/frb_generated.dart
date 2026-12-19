@@ -126,6 +126,7 @@ abstract class RustLibApi extends BaseApi {
     required FbNode that,
     required FbItemId id,
     required bool allow,
+    required String path,
   });
 
   Future<List<FbConversation>> crateApiNodeFbNodeConversations({
@@ -623,6 +624,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required FbNode that,
     required FbItemId id,
     required bool allow,
+    required String path,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -634,6 +636,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
           sse_encode_box_autoadd_fb_item_id(id, serializer);
           sse_encode_bool(allow, serializer);
+          sse_encode_String(path, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -646,7 +649,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_fb_error,
         ),
         constMeta: kCrateApiNodeFbNodeConfirmRelayConstMeta,
-        argValues: [that, id, allow],
+        argValues: [that, id, allow, path],
         apiImpl: this,
       ),
     );
@@ -655,7 +658,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiNodeFbNodeConfirmRelayConstMeta =>
       const TaskConstMeta(
         debugName: "FbNode_confirm_relay",
-        argNames: ["that", "id", "allow"],
+        argNames: ["that", "id", "allow", "path"],
       );
 
   @override
@@ -4227,12 +4230,18 @@ class FbNodeImpl extends RustOpaque implements FbNode {
     dryRun: dryRun,
   );
 
-  Future<void> confirmRelay({required FbItemId id, required bool allow}) =>
-      RustLib.instance.api.crateApiNodeFbNodeConfirmRelay(
-        that: this,
-        id: id,
-        allow: allow,
-      );
+  /// `path`: the slow line the user was asked about (`relay` /
+  /// `bluetooth`), see `Node::confirm_relay`.
+  Future<void> confirmRelay({
+    required FbItemId id,
+    required bool allow,
+    required String path,
+  }) => RustLib.instance.api.crateApiNodeFbNodeConfirmRelay(
+    that: this,
+    id: id,
+    allow: allow,
+    path: path,
+  );
 
   /// The conversation list, most recent first.
   Future<List<FbConversation>> conversations() =>

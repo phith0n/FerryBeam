@@ -484,11 +484,20 @@ pub enum UploadState { Sending, Done, Aborted }     // JSON：sending / done / a
 
 `bytes_sent` 是文件内的位置（续传时从对方请求的偏移开始，不是本次发送的字节数）。
 
-`fn confirm_relay(&self, item: ItemId, allow: bool) -> Result<()>`
-回答 `RelayConfirmNeeded`。`true`：这个文件继续走**被问到的那条**慢速线路（下载当前被挡在哪条慢速线路上，就是同意哪条：中转或蓝牙）。同意只对那一条有效：
-同意了蓝牙之后连接换到中转，会重新发 `RelayConfirmNeeded`（`path = relay`），不会自动走中转，反过来也一样；后一次回答覆盖前一次。
-下载没有被挡在慢速线路上时（没有在下载、还没被挡过）`true` 不记录任何东西，返回 `Ok`，等被挡住时会再问。`false`：等直连（状态变 `WaitingDirect`，路径变直连后自动开始）。
-答过 `false` 之后还可以再答 `true`。
+`fn confirm_relay(&self, item: ItemId, allow: bool, line: ConnState) -> Result<()>`
+
+`confirm_relay(item, allow, line)`（2026-11-19 起多了 `line`，公开接口变更）回答 `RelayConfirmNeeded`。`line` 是用户被问到的那条慢速线路
+（事件的 `path`，或条目当时显示的 `path`）。
+
+- `allow = true`：这个文件继续走 `line` 这条慢速线路，只对这一条有效。同意了蓝牙之后连接换到中转，会重新发 `RelayConfirmNeeded`
+  （`path = relay`），不会自动走中转，反过来也一样。两条线路的同意分别记录、互不覆盖（连接两端可能各在一条线路上，各问各的）。
+  答过 `false` 之后还可以再答 `true`。
+- `allow = false`：等直连（状态变 `WaitingDirect`，路径变直连后自动开始），不区分线路，并清掉此前的同意；`line` 不使用。
+- `allow = true` 的错误：`line` 不是慢速线路 → `InvalidArgument`；下载此刻没有被挡在 `line` 上（没有在下载、还没被挡过，或已经换到另一条慢速线路——
+  用户看到问题之后线路变了）→ `InvalidState`，什么都不记录。被挡住时核心库会再问一次，调用方忽略这个错误、等下一次询问即可
+  （应用的 `AppController.confirmRelay` 和命令行端的 `download --allow-relay` 都是这样处理的）。
+- 发送方因为**自己**所在的线路挡住文件时，询问的是发送方报告的那条线路（它要的就是那条线路的同意），即使接收方自己看到的是另一条。
+
 回答按条目保存；取消下载会清除它。`DirectOnly` 策略下回答无效（始终等直连）；发送方是 `DirectOnly` 时回答同样无效（见 11.4）。错误：`NotFound`。
 
 ### 5.7 设置
@@ -933,7 +942,8 @@ nonce 全零（每个信封的密钥都是新的）；附加数据 = `"ferrybeam
 `XferTrailer` 增加 `path`（发送方中途停下时所在的慢速线路）；`XferRequest` 增加 `bt_ok`（用户同意走蓝牙；`relay_ok` 只表示同意走中转，发送方按自己所在的线路看对应的那一个）；
 `XferPolicy` 增加 `NO_RELAY = 2`（`Offline` 策略的接收方发这个值：中转上一律不发，蓝牙按 `Default`；不认识的值仍按 `DirectOnly`）。
 `Offline` 策略遇到中转路径（改设置后网络重启前的短暂窗口里可能还在）一律等待，接收方和发送方都不放行。
-接收方显示和询问的线路以**自己看到的**慢速线路为准，自己看到的是直连时才用发送方报的；数据帧里不认识的路径标记按中转处理。
+发送方挡住文件时，接收方显示和询问的是**发送方报告的**那条慢速线路（发送方按线路检查同意，问别的线路会一直等下去）；发送方没报出慢速线路时才用自己看到的。
+接收方自己的门（`wait_for_gate`）按自己看到的线路问。数据帧里不认识的路径标记按中转处理。
 `conn_kind` 只把 IP 路径算作直连，既不是 IP 也不是蓝牙的路径（中转、以后新增的传输）一律算 `Relay`。
 
 发送方的判定（路径是中转时；路径是直连时永远放行）：

@@ -1499,10 +1499,18 @@ impl Node {
         Ok(())
     }
 
-    /// Answers a [`Event::RelayConfirmNeeded`]: `allow = true` continues over
-    /// the relay, `false` waits for a direct path.
-    pub fn confirm_relay(&self, item: ItemId, allow: bool) -> Result<()> {
-        xfer::confirm_relay(&self.inner, item, allow)
+    /// Answers a [`Event::RelayConfirmNeeded`]. `line` is the slow line the
+    /// user was asked about (the event's `path`). `allow = true` continues
+    /// over that line, and that line only; `false` waits for a direct path
+    /// (`line` is not used).
+    ///
+    /// Errors for `allow = true`: `InvalidArgument` when `line` is not a
+    /// slow line; `InvalidState` when the download is not held on `line`
+    /// right now (not running, never held, or held on the other slow line
+    /// by now). Nothing is recorded then; the download asks again when it
+    /// is held.
+    pub fn confirm_relay(&self, item: ItemId, allow: bool, line: ConnState) -> Result<()> {
+        xfer::confirm_relay(&self.inner, item, allow, line)
     }
 
     /// Deletes a message on this device only. Its download stops, its

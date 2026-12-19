@@ -399,21 +399,37 @@ pub enum RelayChoice {
     Wait = 2,
     /// Continue over Bluetooth.
     AllowBluetooth = 3,
+    /// Asked about each slow line, the user agreed to both.
+    AllowBoth = 4,
 }
 
 impl RelayChoice {
-    /// The yes for the slow line `path`, if it is one.
-    pub fn allow(path: ConnState) -> Option<RelayChoice> {
-        match path {
-            ConnState::Relay => Some(RelayChoice::AllowRelay),
-            ConnState::Bluetooth => Some(RelayChoice::AllowBluetooth),
-            _ => None,
-        }
+    /// This answer plus a yes for the slow line `path`; `None` when `path`
+    /// is not a slow line. A yes for one line leaves the answer for the
+    /// other as it was (the two ends of a connection can be on different
+    /// lines, and each asks about its own).
+    pub fn with_yes(self, path: ConnState) -> Option<RelayChoice> {
+        let (relay, bluetooth) = match path {
+            ConnState::Relay => (true, self.allows(ConnState::Bluetooth)),
+            ConnState::Bluetooth => (self.allows(ConnState::Relay), true),
+            _ => return None,
+        };
+        Some(match (relay, bluetooth) {
+            (true, true) => RelayChoice::AllowBoth,
+            (true, false) => RelayChoice::AllowRelay,
+            _ => RelayChoice::AllowBluetooth,
+        })
     }
 
     /// The user agreed to this file travelling over `path`.
     pub fn allows(self, path: ConnState) -> bool {
-        RelayChoice::allow(path) == Some(self)
+        match path {
+            ConnState::Relay => matches!(self, RelayChoice::AllowRelay | RelayChoice::AllowBoth),
+            ConnState::Bluetooth => {
+                matches!(self, RelayChoice::AllowBluetooth | RelayChoice::AllowBoth)
+            }
+            _ => false,
+        }
     }
 
     /// The user still has to be asked about `path`: no answer yet, or a
@@ -1830,6 +1846,7 @@ fn file_from_row(
             1 => RelayChoice::AllowRelay,
             2 => RelayChoice::Wait,
             3 => RelayChoice::AllowBluetooth,
+            4 => RelayChoice::AllowBoth,
             _ => RelayChoice::Unset,
         },
         error: r.get(8)?,

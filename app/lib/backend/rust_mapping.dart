@@ -15,6 +15,9 @@ import 'models.dart';
 
 DevicePlatform platformFromCore(String value) => DevicePlatform.parse(value);
 
+/// The core's name of a connection kind (`ConnState::as_str`).
+String connectionToCore(PeerConnection value) => value.name;
+
 PeerConnection connectionFromCore(String value) => switch (value) {
   'direct' => PeerConnection.direct,
   'relay' => PeerConnection.relay,

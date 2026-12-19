@@ -343,7 +343,11 @@ class TestHooks {
       case RelayConfirmNotice(:final item):
         log('relay confirmation asked for ${item.name}');
         if (options.autoDownload) {
-          await controller.confirmRelay(item.id, allow: true);
+          await controller.confirmRelay(
+            item.id,
+            allow: true,
+            via: item.via ?? PeerConnection.relay,
+          );
           log('relay allowed for ${item.name}');
         }
       case DownloadedNotice():

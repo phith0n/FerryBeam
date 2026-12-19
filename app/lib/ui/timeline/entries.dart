@@ -1009,12 +1009,14 @@ class _FileStatus extends StatelessWidget {
                     foregroundColor: c.paper,
                   ),
                 ),
-                onPressed: () => app.confirmRelay(item.id, allow: true),
+                onPressed: () =>
+                    app.confirmRelay(item.id, allow: true, via: via),
                 child: Text(l.useRelay),
               ),
               OutlinedButton(
                 style: compact(null),
-                onPressed: () => app.confirmRelay(item.id, allow: false),
+                onPressed: () =>
+                    app.confirmRelay(item.id, allow: false, via: via),
                 child: Text(l.waitForDirect),
               ),
               TextButton(
@@ -1048,7 +1050,8 @@ class _FileStatus extends StatelessWidget {
                   app.connection?.effectiveRule != SlowLineRule.directOnly)
                 TextButton(
                   style: compact(null),
-                  onPressed: () => app.confirmRelay(item.id, allow: true),
+                  onPressed: () =>
+                      app.confirmRelay(item.id, allow: true, via: via),
                   child: Text(l.useRelay),
                 ),
               TextButton(
@@ -1224,8 +1227,7 @@ String _waitingText(L10n l, AppController app, FileItem item) {
 }
 
 /// The slow line a held file is on (the relay unless it says Bluetooth).
-PeerConnection _slowLine(FileItem item) =>
-    item.via == PeerConnection.bluetooth
+PeerConnection _slowLine(FileItem item) => item.via == PeerConnection.bluetooth
     ? PeerConnection.bluetooth
     : PeerConnection.relay;
 

@@ -588,6 +588,7 @@ fn wire__crate__api__node__FbNode_confirm_relay_impl(
             >>::sse_decode(&mut deserializer);
             let api_id = <crate::api::node::FbItemId>::sse_decode(&mut deserializer);
             let api_allow = <bool>::sse_decode(&mut deserializer);
+            let api_path = <String>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, crate::api::node::FbError>((move || {
@@ -609,6 +610,7 @@ fn wire__crate__api__node__FbNode_confirm_relay_impl(
                         &*api_that_guard,
                         api_id,
                         api_allow,
+                        api_path,
                     )?;
                     std::result::Result::Ok(output_ok)
                 })())

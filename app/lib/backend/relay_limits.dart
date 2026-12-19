@@ -43,7 +43,5 @@ RelayFileLimit relayFileLimit = const BuildRelayFileLimit();
 /// so it uses the shared relay's figure whatever [server] is selected. Over
 /// the relay a larger file cannot go at all; over Bluetooth it waits and the
 /// user may start it anyway.
-int? slowFileLimit(PeerConnection via, ServerMode server) =>
-    relayFileLimit.maxBytes(
-      via == PeerConnection.bluetooth ? ServerMode.official : server,
-    );
+int? slowFileLimit(PeerConnection via, ServerMode server) => relayFileLimit
+    .maxBytes(via == PeerConnection.bluetooth ? ServerMode.official : server);

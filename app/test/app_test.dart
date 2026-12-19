@@ -78,8 +78,7 @@ Future<Harness> pumpApp(
   addTearDown(tester.view.reset);
 
   final backend = FakeBackend(autoSimulate: false, otherDevices: others);
-  final controller = AppController(backend, ble: ble)
-    ..connectionPrefs = prefs;
+  final controller = AppController(backend, ble: ble)..connectionPrefs = prefs;
   final platform = NoopPlatformServices(
     isDesktop: desktop,
     isAndroid: !desktop && !ios,
@@ -679,6 +678,36 @@ void main() {
       await tester.pump();
       expect(_file(h, big.id).state, FileState.transferring);
       expect(_file(h, big.id).via, PeerConnection.bluetooth);
+
+      await h.close(tester);
+    });
+
+    testWidgets('a yes is for the line that was shown, not the one after', (
+      tester,
+    ) async {
+      final h = await pumpApp(tester, open: _laptop);
+      final big = h.controller.items.whereType<FileItem>().firstWhere(
+        (f) => f.size > 1000000000 && f.state == FileState.awaitingDirect,
+      );
+      h.backend.simulatePeerState(
+        FakeBackend.laptopId,
+        PeerConnection.bluetooth,
+      );
+      await tester.pump();
+      await tester.pump();
+      // The connection moves to the relay just before the answer arrives:
+      // the yes for Bluetooth is dropped, the file keeps waiting.
+      h.backend.simulatePeerState(FakeBackend.laptopId, PeerConnection.relay);
+      await h.controller.confirmRelay(
+        big.id,
+        allow: true,
+        via: PeerConnection.bluetooth,
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(_file(h, big.id).state, FileState.awaitingDirect);
+      expect(_file(h, big.id).via, PeerConnection.relay);
+      expect(find.text('Send now (slower)'), findsNothing);
 
       await h.close(tester);
     });
@@ -3141,10 +3170,7 @@ void main() {
       await tester.tap(find.text('Join'));
       await tester.pump();
       await tester.pump();
-      expect(
-        find.textContaining('isn’t connected to a network'),
-        findsNothing,
-      );
+      expect(find.textContaining('isn’t connected to a network'), findsNothing);
       expect(find.byKey(const ValueKey('join-progress')), findsOneWidget);
       await tester.pump(const Duration(seconds: 1));
       await h.close(tester);
