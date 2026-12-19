@@ -11,7 +11,7 @@ use prost::Message;
 
 use crate::{
     error::{Error, Result},
-    membership::{Held, MKind, MOp, Tag, ZERO},
+    membership::{Add, Removal, Tag, ZERO},
     proto::{self, op_payload::Body},
     types::{CircleId, DeviceId, ItemId, Platform},
 };
@@ -37,7 +37,9 @@ pub const MAX_MIME_BYTES: usize = 255;
 /// Largest batch id (bytes).
 pub const MAX_BATCH_ID_BYTES: usize = 32;
 /// Most admission tags one removal can revoke.
-pub const MAX_REMOVED_TAGS: usize = 64;
+pub const MAX_REMOVED_TAGS: usize = 1;
+/// Most tags one operation may announce as removed (see [`Op::learned`]).
+pub const MAX_LEARNED: usize = 128;
 
 /// Kind of an operation, as stored in the database.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -131,6 +133,13 @@ pub enum OpBody {
 
 fn tag_from(bytes: &[u8]) -> Option<Tag> {
     bytes.try_into().ok()
+}
+
+fn learned_from(tags: &[Vec<u8>]) -> Option<Vec<Tag>> {
+    if tags.len() > MAX_LEARNED {
+        return None;
+    }
+    tags.iter().map(|t| tag_from(t)).collect()
 }
 
 impl OpBody {
@@ -260,7 +269,7 @@ impl OpBody {
                     }
                 }
                 Body::MemberRemove(m) => {
-                    if m.tags.len() > MAX_REMOVED_TAGS {
+                    if m.tags.len() != MAX_REMOVED_TAGS {
                         return None;
                     }
                     OpBody::MemberRemove {
@@ -348,8 +357,10 @@ impl OpBody {
                 }
             }
             OpBody::MemberRemove { tags, .. } => {
-                if tags.len() > MAX_REMOVED_TAGS {
-                    return Err(Error::TooLarge("too many admissions to revoke".into()));
+                if tags.len() != MAX_REMOVED_TAGS {
+                    return Err(Error::InvalidArgument(
+                        "a removal revokes exactly one admission".into(),
+                    ));
                 }
             }
             OpBody::Delete { .. } => {}
@@ -378,6 +389,11 @@ pub struct Op {
     pub prev: Tag,
     /// Hash of this operation.
     pub hash: Tag,
+    /// Tags the author learned to be removed since its previous operation.
+    /// The operation is applied only by a device that knows a removal of
+    /// each of them: content does not travel past what its author knew
+    /// about who is out.
+    pub learned: Vec<Tag>,
     /// Decoded body.
     pub body: OpBody,
     /// Exact signed bytes.
@@ -405,16 +421,36 @@ impl Op {
     /// Creates and signs a new local operation that follows the operation
     /// with hash `prev` (zero for the first one).
     pub fn create(secret: &SecretKey, seq: u64, ts: u64, prev: Tag, body: OpBody) -> Result<Op> {
-        body.validate_local()?;
+        Self::create_with(secret, seq, ts, prev, Vec::new(), Some(body))
+    }
+
+    /// Like [`Op::create`], announcing `learned`. Without a body the
+    /// operation only carries the announcement.
+    pub fn create_with(
+        secret: &SecretKey,
+        seq: u64,
+        ts: u64,
+        prev: Tag,
+        learned: Vec<Tag>,
+        body: Option<OpBody>,
+    ) -> Result<Op> {
+        if let Some(body) = &body {
+            body.validate_local()?;
+        }
+        if learned.len() > MAX_LEARNED {
+            return Err(Error::TooLarge("too many announcements".into()));
+        }
         let author = DeviceId::from(secret.public());
         let payload = proto::OpPayload {
             author: author.as_bytes().to_vec(),
             seq,
             timestamp: ts,
             prev: prev.to_vec(),
-            body: body.to_proto(),
+            learned: learned.iter().map(|t| t.to_vec()).collect(),
+            body: body.as_ref().and_then(OpBody::to_proto),
         }
         .encode_to_vec();
+        let body = body.unwrap_or(OpBody::Unknown);
         if payload.len() > MAX_OP_BYTES {
             return Err(Error::TooLarge("operation is too large".into()));
         }
@@ -425,6 +461,7 @@ impl Op {
             ts,
             prev,
             hash: op_hash(&payload),
+            learned,
             body,
             payload,
             signature,
@@ -473,6 +510,8 @@ impl Op {
             ts: payload.timestamp,
             prev,
             hash: op_hash(&signed.payload),
+            learned: learned_from(&payload.learned)
+                .ok_or_else(|| Error::Protocol("malformed announcement".into()))?,
             body: OpBody::from_proto(payload.body),
             payload: signed.payload.clone(),
             signature: signed.signature.clone(),
@@ -493,6 +532,8 @@ impl Op {
             ts: p.timestamp,
             prev,
             hash: op_hash(&payload),
+            learned: learned_from(&p.learned)
+                .ok_or_else(|| Error::Storage("corrupt stored announcement".into()))?,
             body: OpBody::from_proto(p.body),
             payload,
             signature,
@@ -522,16 +563,28 @@ impl Op {
         self.payload.len() + self.signature.len() + 8
     }
 
-    /// The membership view of this operation, if it is a membership
-    /// operation of `circle`.
-    pub fn membership(&self, circle: &CircleId) -> Option<MOp> {
-        let (auth, kind) = match &self.body {
+    /// This operation as an admission of `circle`.
+    pub fn as_add(&self, circle: &CircleId) -> Option<Add> {
+        match &self.body {
             OpBody::MemberAdd {
                 circle: c,
                 device,
                 auth,
                 ..
-            } if c == circle => (*auth, MKind::Add { device: *device }),
+            } if c == circle => Some(Add {
+                author: self.author,
+                seq: self.seq,
+                hash: self.hash,
+                auth: *auth,
+                device: *device,
+            }),
+            _ => None,
+        }
+    }
+
+    /// This operation as a removal of `circle`.
+    pub fn as_removal(&self, circle: &CircleId) -> Option<Removal> {
+        match &self.body {
             OpBody::MemberRemove {
                 circle: c,
                 device,
@@ -539,25 +592,22 @@ impl Op {
                 tags,
                 cutoff_seq,
                 cutoff_hash,
-            } if c == circle => (
-                *auth,
-                MKind::Remove {
-                    device: *device,
-                    tags: tags.clone(),
-                    cutoff_seq: *cutoff_seq,
-                    cutoff_hash: *cutoff_hash,
+            } if c == circle && tags.len() == 1 => Some(Removal {
+                author: self.author,
+                auth: *auth,
+                device: *device,
+                tag: tags[0],
+                // Leaving: the removal itself is the last thing that counts.
+                cut: if *device == self.author {
+                    (self.seq, self.hash)
+                } else if *cutoff_seq == 0 {
+                    (0, ZERO)
+                } else {
+                    (*cutoff_seq, *cutoff_hash)
                 },
-            ),
-            _ => return None,
-        };
-        Some(MOp {
-            author: self.author,
-            seq: self.seq,
-            hash: self.hash,
-            auth,
-            kind,
-            held: Held::Loose,
-        })
+            }),
+            _ => None,
+        }
     }
 }
 
@@ -627,6 +677,7 @@ mod tests {
         let victim = SecretKey::generate();
         let attacker = SecretKey::generate();
         let payload = proto::OpPayload {
+            learned: Vec::new(),
             author: victim.public().as_bytes().to_vec(),
             seq: 1,
             timestamp: 5,
@@ -659,6 +710,7 @@ mod tests {
         let sk = SecretKey::generate();
         for (seq, ts) in [(0u64, 5u64), (u64::MAX, 5), (1, u64::MAX)] {
             let payload = proto::OpPayload {
+                learned: Vec::new(),
                 author: sk.public().as_bytes().to_vec(),
                 seq,
                 timestamp: ts,
@@ -706,6 +758,7 @@ mod tests {
         let sk = SecretKey::generate();
         let file = |name: String, hash: Vec<u8>| {
             let payload = proto::OpPayload {
+                learned: Vec::new(),
                 author: sk.public().as_bytes().to_vec(),
                 seq: 3,
                 timestamp: 5,
@@ -763,7 +816,7 @@ mod tests {
                 circle,
                 device: other,
                 auth: [6; 32],
-                tags: vec![[7; 32], [8; 32]],
+                tags: vec![[7; 32]],
                 cutoff_seq: 17,
                 cutoff_hash: [9; 32],
             },
@@ -784,8 +837,12 @@ mod tests {
             // the membership evaluation.
             let is_membership =
                 matches!(body, OpBody::MemberAdd { .. } | OpBody::MemberRemove { .. });
-            assert_eq!(op.membership(&circle).is_some(), is_membership);
-            assert!(op.membership(&CircleId::random()).is_none());
+            assert_eq!(
+                op.as_add(&circle).is_some() || op.as_removal(&circle).is_some(),
+                is_membership
+            );
+            let other = CircleId::random();
+            assert!(op.as_add(&other).is_none() && op.as_removal(&other).is_none());
             prev = op.hash;
         }
     }

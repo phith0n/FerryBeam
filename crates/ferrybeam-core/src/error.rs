@@ -44,11 +44,16 @@ pub enum Error {
     /// The referenced device is not a member of the circle.
     #[error("the device is not a member of this circle")]
     NotMember,
-    /// The log of the other device is not held far enough for this yet
-    /// (removing it now would cut off devices it admitted). Try again once
-    /// this device has synced.
-    #[error("not synced with that device yet")]
-    NotSynced,
+    /// Another member refuses this device, and nothing it holds explains
+    /// why (event only): the member lists of the two differ. Pairing again
+    /// repairs it.
+    #[error("another member does not recognize this device")]
+    NotRecognized,
+    /// A member signed two different operations for one position of its
+    /// log (event only): it does not follow the rules and should be
+    /// removed.
+    #[error("a member showed different logs to different devices")]
+    MemberForked,
     /// The referenced timeline item, request or device does not exist.
     #[error("not found: {0}")]
     NotFound(String),
@@ -111,7 +116,8 @@ impl Error {
             Error::PairingInterrupted(_) => ErrorCode::PairingInterrupted,
             Error::AlreadyInCircle => ErrorCode::AlreadyInCircle,
             Error::NotMember => ErrorCode::NotMember,
-            Error::NotSynced => ErrorCode::NotSynced,
+            Error::NotRecognized => ErrorCode::NotRecognized,
+            Error::MemberForked => ErrorCode::MemberForked,
             Error::NotFound(_) => ErrorCode::NotFound,
             Error::InvalidState(_) => ErrorCode::InvalidState,
             Error::DataDirLocked => ErrorCode::DataDirLocked,
@@ -156,8 +162,10 @@ pub enum ErrorCode {
     AlreadyInCircle,
     /// See [`Error::NotMember`].
     NotMember,
-    /// See [`Error::NotSynced`].
-    NotSynced,
+    /// See [`Error::NotRecognized`].
+    NotRecognized,
+    /// See [`Error::MemberForked`].
+    MemberForked,
     /// See [`Error::NotFound`].
     NotFound,
     /// See [`Error::InvalidState`].
@@ -215,7 +223,8 @@ impl ErrorCode {
             ErrorCode::PairingInterrupted => "pairing_interrupted",
             ErrorCode::AlreadyInCircle => "already_in_circle",
             ErrorCode::NotMember => "not_member",
-            ErrorCode::NotSynced => "not_synced",
+            ErrorCode::NotRecognized => "not_recognized",
+            ErrorCode::MemberForked => "member_forked",
             ErrorCode::NotFound => "not_found",
             ErrorCode::InvalidState => "invalid_state",
             ErrorCode::DataDirLocked => "data_dir_locked",
@@ -253,7 +262,8 @@ impl ErrorCode {
             ErrorCode::PairingInterrupted,
             ErrorCode::AlreadyInCircle,
             ErrorCode::NotMember,
-            ErrorCode::NotSynced,
+            ErrorCode::NotRecognized,
+            ErrorCode::MemberForked,
             ErrorCode::NotFound,
             ErrorCode::InvalidState,
             ErrorCode::DataDirLocked,

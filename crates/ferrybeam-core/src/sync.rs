@@ -33,7 +33,7 @@ use crate::{
     types::{CircleId, ConnState, DeviceId},
     wire::{
         read_frame, read_frame_timeout, write_frame, ALPN_SYNC, CLOSE_DUPLICATE, CLOSE_NOT_MEMBER,
-        CLOSE_OK, CLOSE_PROTOCOL, MAX_SYNC_FRAME,
+        CLOSE_OK, CLOSE_PROTOCOL, CLOSE_RETRY, MAX_SYNC_FRAME,
     },
 };
 
@@ -105,35 +105,106 @@ fn frame(kind: Kind) -> SyncFrame {
     SyncFrame { kind: Some(kind) }
 }
 
-fn vv_to_proto(vv: &BTreeMap<DeviceId, u64>) -> Vec<proto::VvEntry> {
-    vv.iter()
-        .map(|(author, seq)| proto::VvEntry {
+/// This device's version vector, with the hash each log has there.
+fn my_vv(inner: &Inner) -> Result<Vec<proto::VvEntry>> {
+    Ok(inner
+        .store
+        .version_tips()?
+        .into_iter()
+        .map(|(author, seq, tip)| proto::VvEntry {
             author: author.as_bytes().to_vec(),
-            seq: *seq,
+            seq,
+            tip: if seq == 0 { Vec::new() } else { tip.to_vec() },
         })
-        .collect()
+        .collect())
 }
+
+/// Most entries taken from a peer's version vector.
+const MAX_VV_ENTRIES: usize = 2048;
 
 fn vv_from_proto(entries: &[proto::VvEntry]) -> BTreeMap<DeviceId, u64> {
     entries
         .iter()
-        .take(4096)
+        .take(MAX_VV_ENTRIES)
         .filter_map(|e| Some((DeviceId::from_slice(&e.author).ok()?, e.seq)))
         .collect()
+}
+
+/// The peer told us what its logs look like at their ends. Where this
+/// device holds another operation at such a position, the author signed
+/// two: the peer is sent ours (it then holds the proof; so do we once it
+/// sends its own). Once per position and session.
+fn tip_conflicts(
+    inner: &Inner,
+    entries: &[proto::VvEntry],
+    sent: &mut std::collections::HashSet<(DeviceId, u64)>,
+) -> Vec<proto::SignedOp> {
+    let mut out = Vec::new();
+    for e in entries.iter().take(MAX_VV_ENTRIES) {
+        let (Ok(author), Ok(tip)) = (
+            DeviceId::from_slice(&e.author),
+            <[u8; 32]>::try_from(e.tip.as_slice()),
+        ) else {
+            continue;
+        };
+        if sent.contains(&(author, e.seq)) {
+            continue;
+        }
+        if let Ok(Some(op)) = inner.store.tip_conflict(&author, e.seq, &tip) {
+            sent.insert((author, e.seq));
+            out.push(op.to_signed());
+        }
+    }
+    out
+}
+
+fn groups_to_proto(groups: &[Vec<Op>]) -> Vec<proto::OpBatch> {
+    groups
+        .iter()
+        .map(|g| proto::OpBatch {
+            ops: g.iter().map(Op::to_signed).collect(),
+        })
+        .collect()
+}
+
+/// Most groups (certificates, fork proofs) taken from one frame, and most
+/// operations in one group (a certificate: the admissions that root the
+/// signer, the admission of the removed tag, the removal).
+const MAX_GROUPS: usize = 4096;
+const MAX_GROUP_OPS: usize = crate::membership::MAX_DEPTH + 2;
+
+/// Verifies and takes in certificates and fork proofs.
+async fn verify_and_ingest_groups(
+    inner: &Arc<Inner>,
+    groups: Vec<proto::OpBatch>,
+) -> Result<Outcome> {
+    let inner = inner.clone();
+    let rt = inner.rt.clone();
+    rt.spawn_blocking(move || {
+        let mut verified = Vec::with_capacity(groups.len().min(MAX_GROUPS));
+        for group in groups.into_iter().take(MAX_GROUPS) {
+            if group.ops.len() > MAX_GROUP_OPS {
+                continue;
+            }
+            let mut ops = Vec::with_capacity(group.ops.len());
+            for signed in &group.ops {
+                ops.push(Op::verify(signed)?);
+            }
+            verified.push(ops);
+        }
+        inner.store.ingest_groups(&verified, hlc::wall_ms())
+    })
+    .await
+    .map_err(|e| Error::Storage(format!("ingest task failed: {e}")))?
 }
 
 fn my_hello(inner: &Inner) -> Result<proto::SyncHello> {
     Ok(proto::SyncHello {
         circle_id: inner.store.circle_id()?.as_bytes().to_vec(),
-        vv: vv_to_proto(&inner.store.version_vector()?),
+        vv: my_vv(inner)?,
         proof: inner.store.membership_proof()?,
         instance: inner.instance.to_vec(),
-        removals: inner
-            .store
-            .own_removals()?
-            .iter()
-            .map(Op::to_signed)
-            .collect(),
+        removals: groups_to_proto(&inner.store.own_removals()?),
     })
 }
 
@@ -213,8 +284,10 @@ pub(crate) async fn dial(inner: &Arc<Inner>, net: &Arc<Net>, device: DeviceId) -
             .await
             .map_err(|e| Error::Network(e.to_string()))?;
         write_frame(&mut send, &frame(Kind::Hello(my_hello(inner)?))).await?;
+        // The answer comes from a device this one chose to dial. A refusal
+        // carries whole certificates, so it may be larger than a hello.
         let reply: SyncFrame =
-            read_frame_timeout(&mut recv, MAX_HELLO_FRAME, HANDSHAKE_TIMEOUT).await?;
+            read_frame_timeout(&mut recv, MAX_SYNC_FRAME, HANDSHAKE_TIMEOUT).await?;
         match reply.kind {
             Some(Kind::Hello(hello)) => {
                 let theirs = CircleId::from_slice(&hello.circle_id)?;
@@ -247,32 +320,49 @@ pub(crate) async fn dial(inner: &Arc<Inner>, net: &Arc<Net>, device: DeviceId) -
     }
 }
 
-/// A peer refused us and may have attached the operations that explain
-/// why: removals of our tags or of tags our admission depends on (with the
-/// admissions that root their signers), or its own leaving. They go
-/// through the same rules as everything else; if they put this device out
-/// of the circle, `after_ingest` acts on it.
+/// A peer refused us and may have attached what explains it: certificates
+/// of removals of our tags or of tags our admission depends on, proofs of
+/// forks, or its own leaving. They go through the same rules as everything
+/// else; if they put this device out of the circle, `after_ingest` acts on
+/// it. If they do not, and the peer is a member in our view, the two
+/// disagree and this device cannot tell why: the user is told.
 async fn handle_reject(inner: &Arc<Inner>, peer: &DeviceId, reject: proto::SyncReject) {
     debug!(peer = %peer.short(), code = reject.code, "sync rejected by peer");
-    let proofs: Vec<proto::SignedOp> = reject.proofs.into_iter().take(MAX_PROOFS).collect();
-    if proofs.is_empty() {
+    let circle = inner.store.circle_id().ok();
+    if !reject.proofs.is_empty() {
+        match verify_and_ingest_groups(inner, reject.proofs).await {
+            Ok(outcome) => inner.after_ingest(outcome, Some(*peer)),
+            Err(e) => debug!(peer = %peer.short(), "rejection proof not usable: {e}"),
+        }
+    }
+    if reject.code == RejectCode::NotMember as i32
+        && inner.store.circle_id().ok() == circle
+        && inner.store.leaving().unwrap_or(false)
+        && inner.store.is_active_member(peer).unwrap_or(false)
+    {
+        // A member took what this device presented (its own removal) and
+        // refuses it: the leave is delivered.
+        inner.finish_leave();
         return;
     }
-    match verify_and_ingest(inner, proofs, Vec::new()).await {
-        Ok(outcome) => inner.after_ingest(outcome, Some(*peer)),
-        Err(e) => debug!(peer = %peer.short(), "rejection proof not usable: {e}"),
+    let still_in = inner.store.circle_id().ok() == circle
+        && inner.store.joining().ok().flatten().is_none()
+        && inner.store.is_active_member(&inner.me).unwrap_or(false)
+        && inner.store.is_active_member(peer).unwrap_or(false);
+    if still_in && reject.code == RejectCode::NotMember as i32 {
+        inner.not_recognized(peer);
     }
 }
-
-/// Most operations taken from a rejection, or from the hello of a device
-/// that is not a member.
-const MAX_PROOFS: usize = 64;
 
 enum Verdict {
     /// A member: full session.
     Accept,
-    /// Refused, with the operations that explain it.
-    Reject(RejectCode, Vec<Op>),
+    /// Not a member in our view, but it presents an admission signed by a
+    /// member whose log we have not caught up with: listen (send nothing)
+    /// so it can hand us that log.
+    Listen,
+    /// Refused, with what explains it (one group each).
+    Reject(RejectCode, Vec<Vec<Op>>),
 }
 
 /// Handles an incoming sync connection: authorizes the remote device, then
@@ -296,10 +386,23 @@ pub(crate) async fn accept(inner: &Arc<Inner>, net: &Arc<Net>, conn: Connection)
             write_frame(&mut send, &frame(Kind::Hello(my_hello(inner)?))).await?;
             start_session(inner, net, conn, send, recv, remote, hello, remote, started)
         }
+        Verdict::Listen => {
+            write_frame(&mut send, &frame(Kind::Hello(my_hello(inner)?))).await?;
+            listen(inner, &conn, &mut send, &mut recv, remote).await
+        }
         Verdict::Reject(code, proofs) => {
+            // Whole groups only, as many as fit into one frame.
+            let mut bytes = 0usize;
+            let fitting: Vec<Vec<Op>> = proofs
+                .into_iter()
+                .take_while(|g| {
+                    bytes += g.iter().map(Op::wire_len).sum::<usize>();
+                    bytes <= MAX_SYNC_FRAME / 2
+                })
+                .collect();
             let reject = proto::SyncReject {
                 code: code as i32,
-                proofs: proofs.iter().map(Op::to_signed).collect(),
+                proofs: groups_to_proto(&fitting),
             };
             let _ = write_frame(&mut send, &frame(Kind::Reject(reject))).await;
             let _ = send.finish();
@@ -309,6 +412,68 @@ pub(crate) async fn accept(inner: &Arc<Inner>, net: &Arc<Net>, conn: Connection)
             Err(Error::NotMember)
         }
     }
+}
+
+/// How long, and how much, we listen to a device that presents an
+/// admission we cannot check yet.
+const LISTEN_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Receives from a device that is not a member in our view yet, but says
+/// it was admitted by one whose log we do not hold far enough to see it.
+/// Admissions count only on the verified log of their signer, so the
+/// device hands us that log (it got it when it joined); operations are
+/// signed and chained, so taking them from anybody is safe. Nothing is
+/// sent. Ends as soon as the device turns out to be a member (it connects
+/// again for a full session), or after a while if it does not.
+async fn listen(
+    inner: &Arc<Inner>,
+    conn: &Connection,
+    send: &mut SendStream,
+    recv: &mut RecvStream,
+    remote: DeviceId,
+) -> Result<()> {
+    let deadline = tokio::time::Instant::now() + LISTEN_TIMEOUT;
+    loop {
+        if inner.store.is_active_member(&remote)? {
+            conn.close(CLOSE_RETRY.into(), b"");
+            return Ok(());
+        }
+        let next = tokio::select! {
+            _ = tokio::time::sleep_until(deadline) => break,
+            _ = inner.shutdown.cancelled() => break,
+            f = read_frame::<SyncFrame>(recv, MAX_SYNC_FRAME) => f,
+        };
+        let outcome = match next {
+            Ok(Some(SyncFrame {
+                kind: Some(Kind::Ops(ops)),
+            })) => {
+                if ops.ops.len() > MAX_OPS_PER_FRAME {
+                    break;
+                }
+                verify_and_ingest(inner, ops.ops, Vec::new()).await
+            }
+            Ok(Some(SyncFrame {
+                kind: Some(Kind::Certs(certs)),
+            })) => verify_and_ingest_groups(inner, certs.groups).await,
+            Ok(Some(_)) => continue,
+            _ => break,
+        };
+        let Ok(outcome) = outcome else {
+            break;
+        };
+        let stashed = outcome.stashed_bytes;
+        inner.after_ingest(outcome, Some(remote));
+        if !charge_stash(inner, &remote, stashed) {
+            break;
+        }
+        let have = proto::SyncHave {
+            vv: my_vv(inner)?,
+            resync: false,
+        };
+        write_frame(send, &frame(Kind::Have(have))).await?;
+    }
+    conn.close(CLOSE_NOT_MEMBER.into(), b"");
+    Err(Error::NotMember)
 }
 
 /// Decides whether `remote` may sync with us.
@@ -324,49 +489,44 @@ async fn authorize(inner: &Arc<Inner>, remote: &DeviceId, hello: &proto::SyncHel
         // If this device left their circle, tell them with the signed
         // removal so they stop considering it a member.
         let proof = inner.store.own_leave_op(&theirs).ok().flatten();
-        return Verdict::Reject(RejectCode::CircleMismatch, proof.into_iter().collect());
+        return Verdict::Reject(
+            RejectCode::CircleMismatch,
+            proof.into_iter().map(|op| vec![op]).collect(),
+        );
     }
     if inner.store.is_active_member(remote).unwrap_or(false) {
         return Verdict::Accept;
     }
-    // Not a member in our view. What it brings may change that, or may
-    // change the view otherwise:
-    // * its admission, if we have not seen it yet (it counts when it was
-    //   signed under a tag that is live);
-    // * removals it signed itself: they count whatever its own standing
-    //   (the other half of a mutual removal, for example), and every
-    //   device has to see them to arrive at the same member list.
-    let mut brought: Vec<proto::SignedOp> = hello
-        .removals
-        .iter()
-        .take(32)
-        .filter(|signed| {
-            Op::verify(signed).is_ok_and(|op| {
-                op.author == *remote && matches!(op.body, OpBody::MemberRemove { .. })
-            })
-        })
-        .cloned()
-        .collect();
-    if let Some(proof) = &hello.proof {
-        let admits_remote = Op::verify(proof).is_ok_and(|op| {
-            matches!(&op.body, OpBody::MemberAdd { circle, device, .. } if *circle == mine && device == remote)
-        });
-        if admits_remote {
-            brought.push(proof.clone());
-        }
-    }
-    // The explanation for the remote is collected first: taking in its
-    // removals may put this device itself out of the circle.
-    let proofs = inner.store.rejection_proofs(remote).unwrap_or_default();
-    if !brought.is_empty() {
-        if let Ok(outcome) = verify_and_ingest(inner, brought, Vec::new()).await {
+    // Not a member in our view. The explanation for it is collected first:
+    // taking in what it brings may put this device itself out.
+    let proof = hello.proof.as_ref().and_then(|p| Op::verify(p).ok()).filter(|op| {
+        matches!(&op.body, OpBody::MemberAdd { circle, device, .. } if *circle == mine && device == remote)
+    });
+    let proofs = inner
+        .store
+        .rejection_proofs(remote, proof.as_ref())
+        .unwrap_or_default();
+    // The certificates of removals it signed itself: they count whatever
+    // its own standing (the other half of a mutual removal, for example),
+    // and every device has to see them to arrive at the same member list.
+    // They enter neither a log nor the waiting area.
+    if !hello.removals.is_empty() {
+        let groups: Vec<proto::OpBatch> = hello.removals.iter().take(64).cloned().collect();
+        if let Ok(outcome) = verify_and_ingest_groups(inner, groups).await {
             inner.after_ingest(outcome, Some(*remote));
         }
         if inner.store.circle_id().ok() != Some(mine) {
             return Verdict::Reject(RejectCode::NotMember, proofs);
         }
-        if inner.store.is_active_member(remote).unwrap_or(false) {
-            return Verdict::Accept;
+    }
+    // Its admission counts only on the log of the device that signed it.
+    // If that device is a member and we hold less of its log, the remote
+    // may hand us the rest.
+    if let Some(op) = &proof {
+        let behind = inner.store.is_active_member(&op.author).unwrap_or(false)
+            && inner.store.max_seq(&op.author).unwrap_or(u64::MAX) < op.seq;
+        if behind {
+            return Verdict::Listen;
         }
     }
     Verdict::Reject(RejectCode::NotMember, proofs)
@@ -604,6 +764,7 @@ async fn run_session(inner: Arc<Inner>, s: Session, send: SendStream, mut recv: 
 
     let mut deferred: Vec<Op> = Vec::new();
     let mut close_code = CLOSE_OK;
+    let mut forks_told = std::collections::HashSet::new();
     loop {
         // Not cancel safe, which is fine: the session ends on cancellation.
         let next = tokio::select! {
@@ -630,6 +791,8 @@ async fn run_session(inner: Arc<Inner>, s: Session, send: SendStream, mut recv: 
                 }
                 let backlog_done = ops.backlog_done;
                 let sender_vv = vv_from_proto(&ops.vv);
+                let conflicts = tip_conflicts(&inner, &ops.vv, &mut forks_told);
+                let mut gated = false;
                 if !ops.ops.is_empty() || !deferred.is_empty() {
                     let carry = std::mem::take(&mut deferred);
                     match verify_and_ingest(&inner, ops.ops, carry).await {
@@ -637,6 +800,7 @@ async fn run_session(inner: Arc<Inner>, s: Session, send: SendStream, mut recv: 
                             // Operations that cannot be applied yet wait
                             // in the store; nothing to carry here.
                             outcome.deferred.clear();
+                            gated = outcome.gated;
                             let stashed = outcome.stashed_bytes;
                             inner.after_ingest(outcome, Some(peer));
                             if !charge_stash(&inner, &peer, stashed) {
@@ -663,16 +827,29 @@ async fn run_session(inner: Arc<Inner>, s: Session, send: SendStream, mut recv: 
                 if backlog_done {
                     s.peer_backlog_done.store(true, Ordering::Relaxed);
                 }
-                let have = match inner.store.version_vector() {
-                    Ok(vv) => proto::SyncHave {
-                        vv: vv_to_proto(&vv),
-                        resync: false,
-                    },
+                // An operation waits for a removal its author knew of: ask
+                // the peer to send again what it has (certificates first).
+                let have = match my_vv(&inner) {
+                    Ok(vv) => proto::SyncHave { vv, resync: gated },
                     Err(e) => {
                         warn!("cannot read version vector: {e}");
                         break;
                     }
                 };
+                if !conflicts.is_empty() {
+                    let ops = proto::SyncOps {
+                        ops: conflicts,
+                        backlog_done: false,
+                        vv: Vec::new(),
+                    };
+                    if cmd_tx
+                        .send(WriterCmd::Frame(frame(Kind::Ops(ops))))
+                        .await
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
                 if cmd_tx
                     .send(WriterCmd::Frame(frame(Kind::Have(have))))
                     .await
@@ -682,7 +859,32 @@ async fn run_session(inner: Arc<Inner>, s: Session, send: SendStream, mut recv: 
                 }
                 inner.bump_peers();
             }
+            Some(Kind::Certs(certs)) => {
+                match verify_and_ingest_groups(&inner, certs.groups).await {
+                    Ok(outcome) => inner.after_ingest(outcome, Some(peer)),
+                    Err(e) => {
+                        warn!(peer = %peer.short(), "dropping sync session: {e}");
+                        close_code = CLOSE_PROTOCOL;
+                        break;
+                    }
+                }
+            }
             Some(Kind::Have(have)) => {
+                let conflicts = tip_conflicts(&inner, &have.vv, &mut forks_told);
+                if !conflicts.is_empty() {
+                    let ops = proto::SyncOps {
+                        ops: conflicts,
+                        backlog_done: false,
+                        vv: Vec::new(),
+                    };
+                    if cmd_tx
+                        .send(WriterCmd::Frame(frame(Kind::Ops(ops))))
+                        .await
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
                 {
                     let mut acked = lock(&s.acked);
                     for (author, seq) in vv_from_proto(&have.vv) {
@@ -754,7 +956,7 @@ async fn writer_loop(
                         let ops = proto::SyncOps {
                             ops: vec![fwd.op.to_signed()],
                             backlog_done: false,
-                            vv: vv_to_proto(&inner.store.version_vector()?),
+                            vv: my_vv(&inner)?,
                         };
                         write_frame(&mut send, &frame(Kind::Ops(ops))).await?;
                     }
@@ -774,7 +976,7 @@ async fn writer_loop(
                         return Ok(());
                     }
                     let have = proto::SyncHave {
-                        vv: vv_to_proto(&inner.store.version_vector()?),
+                        vv: my_vv(&inner)?,
                         resync: true,
                     };
                     write_frame(&mut send, &frame(Kind::Have(have))).await?;
@@ -790,8 +992,42 @@ async fn writer_loop(
     let _ = send.finish();
 }
 
+/// Takes in what [`send_backlog`] sends, up to its last frame. Used by a
+/// joining device on the pairing connection: it is a member in its own
+/// view only once it holds the logs that show its admission.
+pub(crate) async fn receive_backlog(
+    inner: &Arc<Inner>,
+    recv: &mut RecvStream,
+    from: DeviceId,
+    timeout: Duration,
+) -> Result<()> {
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let frame: SyncFrame = read_frame_timeout(recv, MAX_SYNC_FRAME, left).await?;
+        match frame.kind {
+            Some(Kind::Certs(certs)) => {
+                let outcome = verify_and_ingest_groups(inner, certs.groups).await?;
+                inner.after_ingest(outcome, Some(from));
+            }
+            Some(Kind::Ops(ops)) => {
+                if ops.ops.len() > MAX_OPS_PER_FRAME {
+                    return Err(Error::Protocol("too many operations in one frame".into()));
+                }
+                let done = ops.backlog_done;
+                let outcome = verify_and_ingest(inner, ops.ops, Vec::new()).await?;
+                inner.after_ingest(outcome, Some(from));
+                if done {
+                    return Ok(());
+                }
+            }
+            _ => return Err(Error::Protocol("unexpected frame".into())),
+        }
+    }
+}
+
 /// Sends every stored operation above the peer's acknowledged vector.
-async fn send_backlog(
+pub(crate) async fn send_backlog(
     inner: &Arc<Inner>,
     send: &mut SendStream,
     acked: &Arc<Mutex<BTreeMap<DeviceId, u64>>>,
@@ -817,6 +1053,9 @@ async fn send_backlog(
         }};
     }
 
+    // Who is out comes before what anybody wrote: an operation is applied
+    // only by a device that knows the removals its author knew.
+    send_tail(inner, send).await?;
     // Each log in order (the receiver verifies the hash chain as it goes).
     // For devices that are out, only up to their cut-off.
     for (author, limit) in inner.store.authors()? {
@@ -848,33 +1087,46 @@ async fn send_backlog(
         let ops = proto::SyncOps {
             ops: batch,
             backlog_done: mark_done,
-            vv: vv_to_proto(&inner.store.version_vector()?),
+            vv: my_vv(inner)?,
         };
         write_frame(send, &frame(Kind::Ops(ops))).await?;
     }
     Ok(())
 }
 
-/// Sends the operations that decide membership but do not travel with the
-/// logs (see `Store::membership_tail`). They are evaluated together, so
-/// they go in one frame.
+/// Sends the certificates of the removals that decide membership, and the
+/// proofs of forks (see `Store::membership_tail`). A group is never split;
+/// frames are filled with whole groups.
 async fn send_tail(inner: &Arc<Inner>, send: &mut SendStream) -> Result<()> {
-    let tail = inner.store.membership_tail()?;
-    if tail.is_empty() {
-        return Ok(());
+    let mut frame_groups: Vec<proto::OpBatch> = Vec::new();
+    let mut bytes = 0usize;
+    for group in inner.store.membership_tail()? {
+        let size: usize = group.iter().map(Op::wire_len).sum();
+        if !frame_groups.is_empty() && bytes + size > SEND_BATCH_BYTES {
+            let certs = proto::SyncCerts {
+                groups: std::mem::take(&mut frame_groups),
+            };
+            write_frame(send, &frame(Kind::Certs(certs))).await?;
+            bytes = 0;
+        }
+        bytes += size;
+        frame_groups.push(proto::OpBatch {
+            ops: group.iter().map(Op::to_signed).collect(),
+        });
     }
-    let ops = proto::SyncOps {
-        ops: tail.iter().map(Op::to_signed).collect(),
-        backlog_done: false,
-        vv: Vec::new(),
-    };
-    write_frame(send, &frame(Kind::Ops(ops))).await
+    if !frame_groups.is_empty() {
+        let certs = proto::SyncCerts {
+            groups: frame_groups,
+        };
+        write_frame(send, &frame(Kind::Certs(certs))).await?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::op::{OpBody, MAX_DEVICE_NAME_BYTES, MAX_REMOVED_TAGS};
+    use crate::op::{OpBody, MAX_DEVICE_NAME_BYTES};
     use crate::types::Platform;
     use iroh::SecretKey;
     use prost::Message;
@@ -886,23 +1138,6 @@ mod tests {
         let secret = SecretKey::generate();
         let circle = CircleId::random();
         let device = DeviceId::from_bytes([7; 32]);
-        let removal = |i: u64| {
-            Op::create(
-                &secret,
-                u64::MAX - i,
-                u64::MAX,
-                [0xff; 32],
-                OpBody::MemberRemove {
-                    circle,
-                    device,
-                    auth: [0xff; 32],
-                    tags: vec![[0xff; 32]; MAX_REMOVED_TAGS],
-                    cutoff_seq: u64::MAX,
-                    cutoff_hash: [0xff; 32],
-                },
-            )
-            .unwrap()
-        };
         let admission = Op::create(
             &secret,
             u64::MAX,
@@ -917,28 +1152,34 @@ mod tests {
             },
         )
         .unwrap();
+        // Own removals are limited by size (128 KiB of payload).
+        let mut removals = Vec::new();
+        let mut bytes = 0;
+        while bytes + admission.wire_len() <= 128 * 1024 {
+            bytes += admission.wire_len();
+            removals.push(proto::OpBatch {
+                ops: vec![admission.to_signed()],
+            });
+        }
         let hello = proto::SyncHello {
             circle_id: circle.as_bytes().to_vec(),
-            vv: (0..4096u32)
+            vv: (0..MAX_VV_ENTRIES as u32)
                 .map(|i| {
                     let mut id = [0xffu8; 32];
                     id[..4].copy_from_slice(&i.to_be_bytes());
                     proto::VvEntry {
                         author: id.to_vec(),
                         seq: u64::MAX,
+                        tip: vec![0xff; 32],
                     }
                 })
                 .collect(),
             proof: Some(admission.to_signed()),
             instance: vec![0xff; 16],
-            removals: (0..32).map(|i| removal(i).to_signed()).collect(),
+            removals,
         };
-        let size = frame(Kind::Hello(hello)).encoded_len();
-        assert!(
-            size < MAX_HELLO_FRAME,
-            "largest hello is {size} bytes, limit {MAX_HELLO_FRAME}"
-        );
-        const { assert!(MAX_HELLO_FRAME * 16 < MAX_SYNC_FRAME) };
+        let len = frame(Kind::Hello(hello)).encode_to_vec().len();
+        assert!(len <= MAX_HELLO_FRAME, "{len}");
     }
 
     /// Review finding B: one peer can only put a bounded amount into the

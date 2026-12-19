@@ -35,9 +35,28 @@ const MAX_ACTIVE_TICKETS: usize = 8;
 const MAX_PENDING_REQUESTS: usize = 8;
 /// Members accepted in a snapshot.
 const MAX_SNAPSHOT_MEMBERS: usize = 256;
-/// Membership operations accepted in a snapshot.
-const MAX_SNAPSHOT_OPS: usize = 4096;
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long a pairing connection may take to send its request.
+const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(5);
+/// Pairing connections one device may hold at a time.
+const MAX_PAIR_PER_SOURCE: u32 = 2;
+
+/// Gives a device's pairing slot back when its connection is done.
+struct SourceSlot(Arc<Inner>, DeviceId);
+
+impl Drop for SourceSlot {
+    fn drop(&mut self) {
+        let mut held = lock(&self.0.pair_sources);
+        if let Some(count) = held.get_mut(&self.1) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                held.remove(&self.1);
+            }
+        }
+    }
+}
+
+/// How long a joining device waits for the logs that show its admission.
+const JOIN_SYNC_TIMEOUT: Duration = Duration::from_secs(30);
 /// Pairing connections handled at the same time; more are closed at once.
 /// (At most `MAX_PENDING_REQUESTS` of them can be waiting for the user.)
 pub(crate) const MAX_PAIR_CONNECTIONS: usize = 16;
@@ -312,9 +331,6 @@ fn response(status: PairStatus) -> proto::PairResponse {
         members: Vec::new(),
         add_op: None,
         founder: Vec::new(),
-        membership: Vec::new(),
-        vouched: Vec::new(),
-        forks: Vec::new(),
     }
 }
 
@@ -329,17 +345,34 @@ async fn finish(send: &mut iroh::endpoint::SendStream, conn: &Connection, status
 /// Host side: handles one pairing connection.
 pub(crate) async fn serve(inner: &Arc<Inner>, conn: &Connection) -> Result<()> {
     let remote = DeviceId::from(conn.remote_id());
+    // One device holds at most `MAX_PAIR_PER_SOURCE` of the slots, and a
+    // connection that says nothing gives its slot back after
+    // `FIRST_FRAME_TIMEOUT`: the slots cannot be kept busy by one device
+    // opening connections and staying silent.
+    let source = DeviceId::from(conn.remote_id());
+    let _source_slot = {
+        let mut held = lock(&inner.pair_sources);
+        let count = held.entry(source).or_insert(0);
+        if *count >= MAX_PAIR_PER_SOURCE {
+            conn.close(CLOSE_PROTOCOL.into(), b"");
+            return Err(Error::InvalidState(
+                "too many pairing connections from one device".into(),
+            ));
+        }
+        *count += 1;
+        SourceSlot(inner.clone(), source)
+    };
     let Ok(_slot) = inner.pair_slots.clone().try_acquire_owned() else {
         debug!(peer = %remote.short(), "too many pairing connections; refusing one");
         conn.close(CLOSE_PROTOCOL.into(), b"busy");
         return Err(Error::InvalidState("too many pairing connections".into()));
     };
-    let (mut send, mut recv) = tokio::time::timeout(REQUEST_TIMEOUT, conn.accept_bi())
+    let (mut send, mut recv) = tokio::time::timeout(FIRST_FRAME_TIMEOUT, conn.accept_bi())
         .await
         .map_err(|_| Error::Network("no stream opened".into()))?
         .map_err(|e| Error::Network(e.to_string()))?;
     let request: proto::PairRequest =
-        read_frame_timeout(&mut recv, MAX_PAIR_REQUEST_FRAME, REQUEST_TIMEOUT).await?;
+        read_frame_timeout(&mut recv, MAX_PAIR_REQUEST_FRAME, FIRST_FRAME_TIMEOUT).await?;
 
     let check = lock(&inner.pairing).check_secret(&request.secret, hlc::wall_ms(), &remote);
     match check {
@@ -426,8 +459,8 @@ async fn admit(
             .store
             .append_member_add(&inner.secret, remote, &name, platform)?;
     inner.after_ingest(outcome, None);
-    // The joiner gets every membership operation we know and computes the
-    // member list itself.
+    // The joiner is told the circle and its founder. Who is a member it
+    // works out itself, from the logs it syncs right after.
     let snapshot = inner.store.snapshot()?;
     let reply = proto::PairResponse {
         status: PairStatus::Accepted as i32,
@@ -444,21 +477,20 @@ async fn admit(
             .collect(),
         add_op: Some(add_op.to_signed()),
         founder: snapshot.founder.as_bytes().to_vec(),
-        membership: snapshot.membership.iter().map(Op::to_signed).collect(),
-        vouched: snapshot.vouched.iter().map(|t| t.to_vec()).collect(),
-        forks: snapshot
-            .forks
-            .iter()
-            .flat_map(|(a, b)| [a.to_signed(), b.to_signed()])
-            .collect(),
     };
-    let sent = write_frame(send, &reply).await;
+    let mut sent = write_frame(send, &reply).await;
+    if sent.is_ok() {
+        // Then the logs: the joiner is a member in its own view (and can
+        // show its admission to others) once it holds them.
+        let nothing = Arc::new(std::sync::Mutex::new(std::collections::BTreeMap::new()));
+        sent = crate::sync::send_backlog(inner, send, &nothing, true).await;
+    }
     let _ = send.finish();
-    // The joiner closes the connection with code 0 once it has stored the
-    // snapshot; that is its confirmation.
+    // The joiner closes the connection with code 0 once it has stored
+    // what it was sent; that is its confirmation.
     let confirmed = sent.is_ok()
         && matches!(
-            tokio::time::timeout(Duration::from_secs(10), conn.closed()).await,
+            tokio::time::timeout(JOIN_SYNC_TIMEOUT, conn.closed()).await,
             Ok(ConnectionError::ApplicationClosed(close))
                 if close.error_code.into_inner() == u64::from(CLOSE_OK)
         );
@@ -487,6 +519,8 @@ pub(crate) async fn join(inner: &Arc<Inner>, ticket: &str) -> Result<()> {
             "this ticket was created by this device".into(),
         ));
     }
+    // Joining ends a leave that no member has confirmed yet.
+    inner.finish_leave();
     if inner.store.active_members()?.len() > 1 {
         return Err(Error::AlreadyInCircle);
     }
@@ -532,7 +566,28 @@ pub(crate) async fn join(inner: &Arc<Inner>, ticket: &str) -> Result<()> {
         CLOSE_PROTOCOL
     };
     conn.close(code.into(), b"");
-    result
+    result?;
+    // Admissions count only on the logs of their signers: this device is a
+    // member in its own view once it has fetched the logs that show its
+    // admission (from the host, which it treats as connected meanwhile).
+    let deadline = tokio::time::Instant::now() + JOIN_SYNC_TIMEOUT;
+    let mut changed = inner.peer_gen.subscribe();
+    loop {
+        if inner.store.joining()?.is_none() {
+            return Ok(());
+        }
+        if inner.store.circle_id().ok().is_none() || tokio::time::Instant::now() >= deadline {
+            break;
+        }
+        net::kick(inner, &ticket.host);
+        let _ = tokio::time::timeout(Duration::from_millis(300), changed.changed()).await;
+    }
+    // The host went away before the logs arrived: back to a circle of one.
+    warn!("joined, but could not fetch the logs of the circle; giving up the join");
+    inner.handle_join_failed();
+    Err(Error::PairingInterrupted(
+        "the other device went away before the circle could be fetched".into(),
+    ))
 }
 
 async fn join_on(
@@ -613,46 +668,19 @@ async fn join_on(
     if !members.iter().any(|(d, ..)| *d == ticket.host) {
         return Err(Error::Protocol("snapshot does not list the host".into()));
     }
-    if reply.membership.len() > MAX_SNAPSHOT_OPS || reply.vouched.len() > MAX_SNAPSHOT_OPS {
-        return Err(Error::Protocol("snapshot is too large".into()));
-    }
-    // Every membership operation is checked (signature) and then evaluated
-    // locally. The host is trusted for one thing: which admissions it has
-    // verified on their authors' logs (`vouched`); this device relies on
-    // that until it holds those logs itself.
-    let mut membership = Vec::with_capacity(reply.membership.len() + 1);
-    for signed in &reply.membership {
-        membership.push(Op::verify(signed)?);
-    }
-    if !membership.iter().any(|op| op.hash == add_op.hash) {
-        membership.push(add_op.clone());
-    }
-    let vouched = reply
-        .vouched
-        .iter()
-        .map(|t| <[u8; 32]>::try_from(t.as_slice()))
-        .collect::<std::result::Result<Vec<_>, _>>()
-        .map_err(|_| Error::Protocol("snapshot hash is malformed".into()))?;
-    if reply.forks.len() > 2 * MAX_SNAPSHOT_MEMBERS {
-        return Err(Error::Protocol("snapshot is too large".into()));
-    }
-    let mut forks = Vec::with_capacity(reply.forks.len() / 2);
-    for [a, b] in reply.forks.as_chunks::<2>().0 {
-        forks.push((Op::verify(a)?, Op::verify(b)?));
-    }
     let snapshot = Snapshot {
         circle,
         founder: DeviceId::from_slice(&reply.founder)
             .map_err(|_| Error::Protocol("snapshot lacks the founder".into()))?,
-        membership,
-        vouched,
-        forks,
         names: members.clone(),
     };
 
-    // Running downloads belong to the circle that is being left.
-    crate::xfer::cancel_all_downloads(inner);
-    let outcome = inner.store.adopt_circle(&snapshot, hlc::wall_ms())?;
+    // Running downloads belong to the circle that is being left; what
+    // they fetched so far stays on disk.
+    crate::xfer::stop_all_downloads(inner);
+    let outcome = inner
+        .store
+        .begin_join(&snapshot, &add_op, ticket.host, hlc::wall_ms())?;
     let now = hlc::wall_ms();
     for addr in net::direct_remote_addrs(conn) {
         let _ = inner
@@ -670,8 +698,14 @@ async fn join_on(
     );
     inner.emit(Event::CircleChanged);
     inner.emit(Event::TimelineChanged { item: None });
-    // Forwards the membership operation and starts the dial loops.
     inner.after_ingest(outcome, Some(ticket.host));
+    // The host sends its logs on this connection. If that breaks off, the
+    // sync session with the host has to bring them (see `join`).
+    if let Err(e) =
+        crate::sync::receive_backlog(inner, &mut recv, ticket.host, JOIN_SYNC_TIMEOUT).await
+    {
+        debug!("logs not received on the pairing connection: {e}");
+    }
     net::reconcile_peers(inner);
     Ok(())
 }

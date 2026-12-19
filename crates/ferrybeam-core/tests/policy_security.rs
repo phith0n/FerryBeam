@@ -433,9 +433,10 @@ async fn strangers_and_removed_devices_are_refused_on_every_protocol() {
             .await
             .expect("a reject frame");
         assert_eq!(reject.code, proto::RejectCode::NotMember as i32);
-        // The rejection carries the signed removal, so the device can learn it.
+        // The rejection carries the certificate of the removal (the removal
+        // is its last operation), so the device can learn it.
         let proof = reject.proofs.first().cloned().expect("removal proof");
-        let op = ferrybeam_core::op::Op::verify(&proof).unwrap();
+        let op = ferrybeam_core::op::Op::verify(proof.ops.last().expect("a removal")).unwrap();
         assert!(matches!(
             op.body,
             ferrybeam_core::op::OpBody::MemberRemove { device, .. } if device == c_id

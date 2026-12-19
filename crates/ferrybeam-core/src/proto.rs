@@ -23,6 +23,11 @@ pub struct OpPayload {
     /// Hash of the author's previous operation (32 bytes; zero for seq 1).
     #[prost(bytes = "vec", tag = "4")]
     pub prev: Vec<u8>,
+    /// Tags (32 bytes each) the author has learned to be removed since its
+    /// previous operation. A receiver applies this operation only once it
+    /// knows a removal of each of them.
+    #[prost(bytes = "vec", repeated, tag = "5")]
+    pub learned: Vec<Vec<u8>>,
     #[prost(oneof = "op_payload::Body", tags = "10, 11, 12, 13, 14, 15")]
     pub body: Option<op_payload::Body>,
 }
@@ -103,7 +108,8 @@ pub struct MemberRemoveBody {
     /// Admission tag the author acts under (32 bytes).
     #[prost(bytes = "vec", tag = "4")]
     pub auth: Vec<u8>,
-    /// Admission tags of `device` that are revoked (32 bytes each).
+    /// The admission tag of `device` that is revoked (32 bytes; exactly
+    /// one: a device with several tags is removed with several operations).
     #[prost(bytes = "vec", repeated, tag = "5")]
     pub tags: Vec<Vec<u8>>,
     /// Last operation of `device` the author had verified; everything the
@@ -214,22 +220,10 @@ pub struct PairResponse {
     /// The `MemberAdd` operation for the joiner: its proof of membership.
     #[prost(message, optional, tag = "4")]
     pub add_op: Option<SignedOp>,
-    /// Founder of the circle (32 bytes).
+    /// Founder of the circle (32 bytes). The joiner computes the member
+    /// list itself, from the logs it then syncs, starting at the founder's.
     #[prost(bytes = "vec", tag = "5")]
     pub founder: Vec<u8>,
-    /// Every membership operation the host knows. The joiner evaluates
-    /// them itself and arrives at the host's member list.
-    #[prost(message, repeated, tag = "6")]
-    pub membership: Vec<SignedOp>,
-    /// Hashes of the admissions the host has verified on their authors'
-    /// logs (32 bytes each). The joiner relies on them until it holds
-    /// those logs itself.
-    #[prost(bytes = "vec", repeated, tag = "8")]
-    pub vouched: Vec<Vec<u8>>,
-    /// Proofs of forks the host knows: pairs of operations one device
-    /// signed for the same position.
-    #[prost(message, repeated, tag = "9")]
-    pub forks: Vec<SignedOp>,
 }
 
 // ---------------------------------------------------------------- sync
@@ -241,6 +235,10 @@ pub struct VvEntry {
     /// Highest sequence number received without gaps.
     #[prost(uint64, tag = "2")]
     pub seq: u64,
+    /// Hash of the operation at `seq` (32 bytes; empty when `seq` is 0).
+    /// Two devices that hold different logs of one author find out here.
+    #[prost(bytes = "vec", tag = "3")]
+    pub tip: Vec<u8>,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -260,7 +258,7 @@ pub struct SyncHello {
     /// Removals the sender signed itself. A receiver that considers the
     /// sender removed needs them to see a mutual removal.
     #[prost(message, repeated, tag = "5")]
-    pub removals: Vec<SignedOp>,
+    pub removals: Vec<OpBatch>,
 }
 
 /// Liveness probe on an established sync session; answered with `Pong`.
@@ -306,14 +304,24 @@ pub enum RejectCode {
 pub struct SyncReject {
     #[prost(enumeration = "RejectCode", tag = "1")]
     pub code: i32,
-    /// `MemberRemove` operations explaining the rejection.
+    /// What explains the rejection: removal certificates and proofs of
+    /// forks, one group each.
     #[prost(message, repeated, tag = "2")]
-    pub proofs: Vec<SignedOp>,
+    pub proofs: Vec<OpBatch>,
+}
+
+/// Removal certificates (a removal preceded by the admissions that root
+/// its signer) and proofs of forks (two operations), one group each. A
+/// group is never split over frames.
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct SyncCerts {
+    #[prost(message, repeated, tag = "1")]
+    pub groups: Vec<OpBatch>,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
 pub struct SyncFrame {
-    #[prost(oneof = "sync_frame::Kind", tags = "1, 2, 3, 4, 5, 6")]
+    #[prost(oneof = "sync_frame::Kind", tags = "1, 2, 3, 4, 5, 6, 7")]
     pub kind: Option<sync_frame::Kind>,
 }
 
@@ -332,6 +340,8 @@ pub mod sync_frame {
         Ping(super::SyncPing),
         #[prost(message, tag = "6")]
         Pong(super::SyncPing),
+        #[prost(message, tag = "7")]
+        Certs(super::SyncCerts),
     }
 }
 

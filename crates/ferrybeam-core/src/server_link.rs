@@ -584,34 +584,6 @@ pub(crate) fn enqueue(inner: &Arc<Inner>, ops: &[Op]) {
     }
 }
 
-/// Mails one operation to every member that is not connected, once, without
-/// queueing (used when leaving the circle: the queue is emptied right after).
-pub(crate) fn deliver_now(inner: &Arc<Inner>, op: &Op) {
-    let Some(client) = client(inner) else {
-        return;
-    };
-    let max = lock(&inner.server.state).max_envelope;
-    let members = match inner.store.active_members() {
-        Ok(m) => m,
-        Err(_) => return,
-    };
-    for member in members {
-        let device = member.device;
-        if device == inner.me || inner.peer_state(&device) != ConnState::Offline {
-            continue;
-        }
-        let Ok(sealed) = envelope::seal_batch(std::slice::from_ref(op), &device, max) else {
-            continue;
-        };
-        let client = client.clone();
-        inner.rt.spawn(async move {
-            if let Err(e) = client.post_envelope(to_api(&device), sealed).await {
-                debug!(peer = %device.short(), "offline delivery failed: {e}");
-            }
-        });
-    }
-}
-
 /// What the peer confirmed to hold of `author`'s log on its live session.
 fn acked(inner: &Inner, peer: &DeviceId, author: &DeviceId) -> u64 {
     lock(&inner.peers)

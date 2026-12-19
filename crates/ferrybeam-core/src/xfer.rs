@@ -1178,14 +1178,6 @@ pub(crate) fn cancel_download(inner: &Inner, item: &ItemId) -> bool {
     }
 }
 
-/// Discards every running download (the circle changed).
-pub(crate) fn cancel_all_downloads(inner: &Inner) {
-    for (_, handle) in lock(&inner.downloads).drain() {
-        handle.discard.store(true, Ordering::Relaxed);
-        handle.cancel.cancel();
-    }
-}
-
 /// Stops every download task but keeps partial files and states, so the
 /// downloads continue at the next start.
 pub(crate) fn stop_all_downloads(inner: &Inner) {

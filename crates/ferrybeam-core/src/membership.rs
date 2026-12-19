@@ -1,5 +1,5 @@
-//! The membership model: who is a member of the circle, decided from signed
-//! membership operations and the verified logs alone.
+//! The membership model: who is a member of the circle, decided from the
+//! admissions on the verified logs and from removals.
 //!
 //! # Rules
 //!
@@ -14,46 +14,34 @@
 //!    tag), at most [`MAX_DEPTH`] long. Nothing else is looked at: no
 //!    removal and no cut-off can make a rooted tag unrooted.
 //! 2. **Removals.** A `MemberRemove` counts when its author acts under a
-//!    rooted tag of its own. It counts for good; nothing that happens to its
-//!    author later (or earlier) changes that. It names tags of one device
-//!    and a **cut-off** `(seq, hash)`: a position in that device's
+//!    rooted tag of its own. It counts for good. It names one tag of one
+//!    device and a **cut-off** `(seq, hash)`: a position in that device's
 //!    hash-chained log. A device that leaves removes itself; the cut-off is
 //!    that operation.
-//! 3. **State of a tag.** No removal: *live*. Exactly one cut-off among
-//!    all its removals: *cut* there. Two different cut-offs, a cut-off at
-//!    position 0, or proof that the device signed two different operations
-//!    for a position up to the cut-off: *void*, which is a cut-off before
-//!    everything.
+//! 3. **State of a tag.** No removal: *live*. One cut-off: *cut* there. Two
+//!    different cut-offs, a cut-off at position 0, or proof that the device
+//!    signed two different operations for a position up to the cut-off:
+//!    *void*, which is a cut-off before everything.
 //! 4. **Members.** A device is a member when it has a live tag whose whole
 //!    admission chain holds: every `MemberAdd` on the way up was signed
 //!    under a tag that is live, or lies on the signer's log within the
-//!    cut-off of that tag (at a position up to the cut-off, on the chain
-//!    of operations that ends in the cut-off hash).
+//!    cut-off of that tag.
 //!
-//! There is no rule by which one operation makes a *removal* invalid, so
-//! there are no cycles to resolve: rule 1 only grows with more operations,
-//! rule 2 depends on rule 1 only, rule 3 on rule 2, rule 4 on all three.
+//! # Two kinds of evidence
 //!
-//! # What follows
+//! * **Admissions count only on the verified log of their signer.** The
+//!   evaluation is given the admissions a device has committed to the
+//!   hash-chained logs it holds, and nothing else: an admission that is
+//!   merely signed makes nobody a member. (Rule 1 alone is weaker on
+//!   purpose: it is what makes a *removal* count, see below.)
+//! * **Removals travel on their own**, as certificates: the removal with
+//!   the admissions that root its signer ([`verify_certificate`]). A
+//!   removal signed beyond its signer's cut-off, or by a device that never
+//!   was a member in good standing, counts all the same; that is the price
+//!   of "a removed device never comes back".
 //!
-//! * A removed tag never becomes live again. Whatever the removed device
-//!   signs afterwards lies beyond the cut-off (or on another chain than the
-//!   one the cut-off pins), so nobody it admits is a member.
-//! * A second removal with another cut-off cannot move the cut-off to a
-//!   chain of the remover's choosing; it can only void the tag (which every
-//!   rooted device may do anyway, with a cut-off at 0).
-//! * Every device that was ever admitted can remove any other device, for
-//!   good, and so dissolve the circle. This is the price of the first
-//!   point: "signed after it was removed" and "signed concurrently" cannot
-//!   be told apart, and here the removal always wins.
-//!
-//! # Evaluation
-//!
-//! [`evaluate`] is a function of the *set* of operations and of what the
-//! verified logs say about each cut-off ([`Logs`]); the order in which
-//! anything arrived plays no part. Where a log is not held far enough to
-//! decide, the answer is *pending*, which counts as "not a member" for
-//! everybody else.
+//! [`evaluate`] is a function of the admissions held, the cut-offs known
+//! per tag and what the logs say about each cut-off ([`Logs`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -68,56 +56,34 @@ pub const ZERO: Tag = [0u8; 32];
 /// Longest admission chain (founder → … → device) that is recognised.
 pub const MAX_DEPTH: usize = 128;
 
-/// What a membership operation does.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum MKind {
-    /// Admits `device`.
-    Add {
-        /// Device being admitted.
-        device: DeviceId,
-    },
-    /// Removes `device` (the author itself when leaving).
-    Remove {
-        /// Device being removed.
-        device: DeviceId,
-        /// Admissions of `device` that are revoked.
-        tags: Vec<Tag>,
-        /// Last sequence number of `device` that counts.
-        cutoff_seq: u64,
-        /// Hash of `device`'s operation at `cutoff_seq` (zero for 0).
-        cutoff_hash: Tag,
-    },
-}
-
-/// How an operation relates to the verified log held for its author.
+/// An admission (`MemberAdd`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Held {
-    /// It is the operation held at its position.
-    Attached,
-    /// Another operation is held at its position.
-    Conflict,
-    /// The log is not held that far, but the device this one joined
-    /// through has verified it.
-    Vouched,
-    /// The log is not held that far.
-    Loose,
-}
-
-/// A membership operation as the evaluation sees it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MOp {
+pub struct Add {
     /// Signer.
     pub author: DeviceId,
     /// Position in the signer's log.
     pub seq: u64,
-    /// Hash of the operation.
+    /// Hash of the operation: the tag it creates.
     pub hash: Tag,
     /// Tag the signer acts under.
     pub auth: Tag,
-    /// Add or remove.
-    pub kind: MKind,
-    /// Relation to the held log of the signer.
-    pub held: Held,
+    /// Device being admitted.
+    pub device: DeviceId,
+}
+
+/// A removal (`MemberRemove`) as the rules see it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Removal {
+    /// Signer.
+    pub author: DeviceId,
+    /// Tag the signer acts under.
+    pub auth: Tag,
+    /// Device being removed.
+    pub device: DeviceId,
+    /// The tag of `device` that is revoked.
+    pub tag: Tag,
+    /// The cut-off (for a device that leaves: the removal itself).
+    pub cut: (u64, Tag),
 }
 
 /// How the verified log held for a device relates to a cut-off.
@@ -125,7 +91,7 @@ pub struct MOp {
 pub enum Pin {
     /// The log reaches the position and has that hash there.
     Confirmed,
-    /// The log reaches the position and has another hash there.
+    /// The log has another hash there, or cannot lead to it.
     Contradicted,
     /// The log does not reach the position yet.
     Open,
@@ -161,13 +127,13 @@ pub enum TagState {
 pub enum Chain {
     /// Every admission on the way up counts.
     Valid,
-    /// Undecided: a log is not held far enough.
+    /// Undecided: a log is not held up to a cut-off yet.
     Pending,
     /// Some admission on the way up does not count, for good.
     Broken,
 }
 
-/// A rooted tag.
+/// A rooted tag whose admission is on a held log.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TagInfo {
     /// Device the tag admits.
@@ -180,7 +146,7 @@ pub struct TagInfo {
     pub chain: Chain,
 }
 
-/// Membership status of a device that has (or may have) been a member.
+/// Membership status of a device.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Status {
     /// Member. `tags` are its live tags with a valid chain.
@@ -192,7 +158,7 @@ pub enum Status {
     Out {
         /// Its log counts up to here (nothing when `None`).
         limit: Option<(u64, Tag)>,
-        /// It has a live tag whose chain is undecided.
+        /// A live tag of it whose chain is undecided.
         pending: Option<Tag>,
     },
 }
@@ -202,20 +168,8 @@ pub enum Status {
 pub struct View {
     /// Every device with a tag whose chain is not broken.
     pub devices: BTreeMap<DeviceId, Status>,
-    /// Every rooted tag.
+    /// Every rooted tag whose admission is held.
     pub tags: BTreeMap<Tag, TagInfo>,
-    /// Hashes of the removals that count (rule 2).
-    pub removals: BTreeSet<Tag>,
-    /// For every tag whose chain is not broken: the removals that set its
-    /// state (one per cut-off, at most two).
-    pub cuts: BTreeMap<Tag, Vec<Tag>>,
-    /// Operations that decide the result and may not reach other devices
-    /// through the logs: for every tag that matters the removals that set
-    /// its state (at most two) and the admissions that root their signers.
-    pub carry: BTreeSet<Tag>,
-    /// Operations worth keeping although they are not part of a held log:
-    /// `carry`, admissions signed under a live tag, vouched admissions.
-    pub keep: BTreeSet<Tag>,
 }
 
 impl View {
@@ -241,8 +195,8 @@ impl View {
         }
     }
 
-    /// The live tags of `device` whose chain is not broken: what a removal
-    /// of it has to list. (Tags that are already removed are left alone: a
+    /// The live tags of `device` whose chain is not broken: what removing
+    /// it has to revoke. (Tags that are removed already are left alone: a
     /// second, different cut-off would void them.)
     pub fn live_tags(&self, device: &DeviceId) -> Vec<Tag> {
         self.tags
@@ -264,204 +218,132 @@ pub fn genesis_tag(circle: &CircleId, founder: &DeviceId) -> Tag {
     *h.finalize().as_bytes()
 }
 
-/// The cut-off a removal sets.
-pub fn cutoff_of(op: &MOp) -> Option<(u64, Tag)> {
-    match &op.kind {
-        MKind::Remove {
-            device,
-            cutoff_seq,
-            cutoff_hash,
-            ..
-        } => Some(if *device == op.author {
-            // Leaving: the removal itself is the last thing that counts.
-            (op.seq, op.hash)
-        } else if *cutoff_seq == 0 {
-            (0, ZERO)
-        } else {
-            (*cutoff_seq, *cutoff_hash)
-        }),
-        MKind::Add { .. } => None,
-    }
-}
-
-struct Eval<'a> {
-    founder: DeviceId,
-    genesis: Tag,
-    adds: BTreeMap<Tag, &'a MOp>,
-    /// Rule 1, memoized: device and depth of a rooted tag.
-    rooted: BTreeMap<Tag, Option<(DeviceId, usize)>>,
-}
-
-impl<'a> Eval<'a> {
-    /// Rule 1.
-    fn root(&mut self, tag: &Tag) -> Option<(DeviceId, usize)> {
-        if let Some(known) = self.rooted.get(tag) {
-            return *known;
-        }
-        // Walk up until something known; never further than a chain may be
-        // long.
-        let mut path: Vec<&'a MOp> = Vec::new();
-        let mut at = *tag;
-        let mut base = None;
-        while path.len() <= MAX_DEPTH {
-            if at == self.genesis {
-                base = Some((self.founder, 0));
-                break;
-            }
-            if let Some(known) = self.rooted.get(&at) {
-                base = *known;
-                break;
-            }
-            let Some(add) = self.adds.get(&at) else {
-                break;
-            };
-            path.push(add);
-            at = add.auth;
-        }
-        if base.is_none() && path.len() > MAX_DEPTH {
-            // Too deep to tell from here; only the start is certainly out.
-            self.rooted.insert(*tag, None);
+/// Rule 1: the device `tag` admits and the length of its admission chain,
+/// if the chain leads to the founder. `lookup` finds an admission by hash.
+pub fn rooted(
+    founder: &DeviceId,
+    genesis: &Tag,
+    tag: &Tag,
+    lookup: &dyn Fn(&Tag) -> Option<Add>,
+) -> Option<(DeviceId, usize)> {
+    let mut path: Vec<Add> = Vec::new();
+    let mut at = *tag;
+    while at != *genesis {
+        if path.len() >= MAX_DEPTH {
             return None;
         }
-        // Unwind: each admission must be signed by the device its `auth`
-        // names.
-        let mut below = base;
-        for add in path.iter().rev() {
-            let MKind::Add { device } = &add.kind else {
-                below = None;
-                self.rooted.insert(add.hash, None);
-                continue;
-            };
-            below = match below {
-                Some((signer, depth)) if signer == add.author && depth < MAX_DEPTH => {
-                    Some((*device, depth + 1))
-                }
-                _ => None,
-            };
-            self.rooted.insert(add.hash, below);
-        }
-        if path.is_empty() {
-            self.rooted.insert(*tag, base);
-        }
-        self.rooted.get(tag).copied().flatten()
+        let add = lookup(&at).filter(|a| a.hash == at && a.device != a.author)?;
+        at = add.auth;
+        path.push(add);
     }
+    // From the founder downwards: each admission is signed by the device
+    // the one above admitted.
+    let mut device = *founder;
+    for add in path.iter().rev() {
+        if add.author != device {
+            return None;
+        }
+        device = add.device;
+    }
+    Some((device, path.len()))
+}
+
+/// Rule 2 for a removal that arrives on its own: it counts when the
+/// admissions in `chain` (together with those `held` on logs) root the tag
+/// its signer acts under, and that tag is the signer's.
+pub fn verify_certificate(
+    founder: &DeviceId,
+    genesis: &Tag,
+    removal: &Removal,
+    chain: &[Add],
+    held: &dyn Fn(&Tag) -> Option<Add>,
+) -> bool {
+    let lookup = |tag: &Tag| {
+        chain
+            .iter()
+            .find(|a| a.hash == *tag)
+            .copied()
+            .or_else(|| held(tag))
+    };
+    rooted(founder, genesis, &removal.auth, &lookup).is_some_and(|(d, _)| d == removal.author)
 }
 
 /// Computes the member list.
 ///
-/// * `ops`: the membership operations of this circle that are known, with
-///   their relation to the held logs. Duplicates (same hash) are ignored.
+/// * `adds`: the admissions of this circle on the verified logs held.
+/// * `cuts`: per tag, the cut-offs of the removals that count (rule 2),
+///   each with the device the removal names.
 /// * `logs`: what the verified logs say about cut-offs.
-pub fn evaluate(founder: &DeviceId, genesis: &Tag, ops: &[MOp], logs: &dyn Logs) -> View {
-    let mut by_hash: BTreeMap<Tag, &MOp> = BTreeMap::new();
-    for op in ops {
-        by_hash.entry(op.hash).or_insert(op);
-    }
-    let adds: BTreeMap<Tag, &MOp> = by_hash
+pub fn evaluate(
+    founder: &DeviceId,
+    genesis: &Tag,
+    adds: &[Add],
+    cuts: &BTreeMap<Tag, Vec<(DeviceId, u64, Tag)>>,
+    logs: &dyn Logs,
+) -> View {
+    let by_hash: BTreeMap<Tag, Add> = adds
         .iter()
-        // Nobody admits itself.
-        .filter(|(_, o)| matches!(&o.kind, MKind::Add { device } if *device != o.author))
-        .map(|(h, o)| (*h, *o))
+        .filter(|a| a.device != a.author)
+        .map(|a| (a.hash, *a))
         .collect();
-    let mut ev = Eval {
-        founder: *founder,
-        genesis: *genesis,
-        adds,
-        rooted: BTreeMap::new(),
-    };
-
-    // Rule 1 for every admission.
-    let add_tags: Vec<Tag> = ev.adds.keys().copied().collect();
-    for tag in &add_tags {
-        ev.root(tag);
-    }
+    // Rule 1, memoized: shallow tags first so every lookup is one step.
     let mut device_of: BTreeMap<Tag, (DeviceId, usize)> = BTreeMap::new();
     device_of.insert(*genesis, (*founder, 0));
-    for tag in &add_tags {
-        if let Some(found) = ev.root(tag) {
-            device_of.insert(*tag, found);
-        }
-    }
-
-    // Rule 2: the removals that count and, per tag, the (at most two)
-    // lowest cut-offs with one removal each that carries them.
-    let mut view = View::default();
-    let mut cuts: BTreeMap<Tag, BTreeMap<(u64, Tag), Tag>> = BTreeMap::new();
-    for (hash, op) in &by_hash {
-        let MKind::Remove { device, tags, .. } = &op.kind else {
-            continue;
-        };
-        let signer_ok = device_of
-            .get(&op.auth)
-            .is_some_and(|(signer, _)| *signer == op.author);
-        let Some(cut) = cutoff_of(op).filter(|_| signer_ok) else {
-            continue;
-        };
-        view.removals.insert(*hash);
-        for tag in tags {
-            if device_of.get(tag).is_some_and(|(d, _)| d == device) {
-                let entry = cuts.entry(*tag).or_default();
-                entry.entry(cut).or_insert(*hash);
-                while entry.len() > 2 {
-                    entry.pop_last();
-                }
+    let mut unresolved: Vec<&Add> = by_hash.values().collect();
+    loop {
+        let before = unresolved.len();
+        unresolved.retain(|add| match device_of.get(&add.auth) {
+            Some((signer, depth)) if *signer == add.author && *depth < MAX_DEPTH => {
+                device_of.insert(add.hash, (add.device, depth + 1));
+                false
             }
+            Some(_) => false,
+            None => true,
+        });
+        if unresolved.len() == before {
+            break;
         }
     }
 
     // Rule 3.
-    let state_of = |tag: &Tag| -> TagState {
-        let Some(found) = cuts.get(tag) else {
-            return TagState::Live;
-        };
-        let Some(((seq, hash), _)) = found.first_key_value() else {
-            return TagState::Live;
-        };
-        if found.len() > 1 || *seq == 0 {
-            return TagState::Void;
+    let state_of = |tag: &Tag, device: &DeviceId| -> TagState {
+        let mut found: BTreeSet<(u64, Tag)> = BTreeSet::new();
+        for (named, seq, hash) in cuts.get(tag).into_iter().flatten() {
+            if named == device {
+                found.insert(if *seq == 0 { (0, ZERO) } else { (*seq, *hash) });
+            }
         }
-        let forked = device_of
-            .get(tag)
-            .and_then(|(device, _)| logs.fork(device))
-            .is_some_and(|at| at <= *seq);
-        if forked {
+        let Some((seq, hash)) = found.first().copied() else {
+            return TagState::Live;
+        };
+        if found.len() > 1 || seq == 0 || logs.fork(device).is_some_and(|at| at <= seq) {
             TagState::Void
         } else {
-            TagState::Cut {
-                seq: *seq,
-                hash: *hash,
-            }
+            TagState::Cut { seq, hash }
         }
     };
 
-    // Rule 4, from the founder downwards (shallow tags first).
+    // Rule 4, from the founder downwards.
+    let mut view = View::default();
     let mut order: Vec<(usize, Tag)> = device_of.iter().map(|(t, (_, d))| (*d, *t)).collect();
     order.sort();
     for (depth, tag) in order {
         let device = device_of[&tag].0;
-        let state = state_of(&tag);
+        let state = state_of(&tag, &device);
         let chain = if tag == *genesis {
             Chain::Valid
         } else {
-            let add = ev.adds[&tag];
+            let add = by_hash[&tag];
             let above = view.tags.get(&add.auth).copied();
             let link = match above.map(|a| a.state) {
-                None => Chain::Broken,
+                None | Some(TagState::Void) => Chain::Broken,
                 Some(TagState::Live) => Chain::Valid,
-                Some(TagState::Void) => Chain::Broken,
-                Some(TagState::Cut { seq, hash }) => {
-                    if add.seq > seq {
-                        Chain::Broken
-                    } else {
-                        match (add.held, logs.pin(&add.author, seq, &hash)) {
-                            (Held::Conflict, _) | (_, Pin::Contradicted) => Chain::Broken,
-                            (Held::Attached, Pin::Confirmed) => Chain::Valid,
-                            (Held::Loose, Pin::Confirmed) => Chain::Broken,
-                            (Held::Vouched, _) => Chain::Valid,
-                            (_, Pin::Open) => Chain::Pending,
-                        }
-                    }
-                }
+                Some(TagState::Cut { seq, .. }) if add.seq > seq => Chain::Broken,
+                Some(TagState::Cut { seq, hash }) => match logs.pin(&add.author, seq, &hash) {
+                    Pin::Confirmed => Chain::Valid,
+                    Pin::Contradicted => Chain::Broken,
+                    Pin::Open => Chain::Pending,
+                },
             };
             match (above.map(|a| a.chain), link) {
                 (Some(Chain::Valid), link) => link,
@@ -480,7 +362,6 @@ pub fn evaluate(founder: &DeviceId, genesis: &Tag, ops: &[MOp], logs: &dyn Logs)
         );
     }
 
-    // The devices.
     for (tag, info) in &view.tags {
         if info.chain == Chain::Broken {
             continue;
@@ -503,96 +384,31 @@ pub fn evaluate(founder: &DeviceId, genesis: &Tag, ops: &[MOp], logs: &dyn Logs)
             _ => {}
         }
     }
-
-    // What has to be kept and passed on.
-    for (tag, info) in &view.tags {
-        if info.chain == Chain::Broken {
-            continue;
-        }
-        if let Some(found) = cuts.get(tag) {
-            view.cuts.insert(*tag, found.values().copied().collect());
-        }
-        for removal in cuts.get(tag).into_iter().flat_map(|c| c.values()) {
-            view.carry.insert(*removal);
-            let mut at = by_hash[removal].auth;
-            while let Some(add) = ev.adds.get(&at) {
-                if !view.carry.insert(add.hash) {
-                    break;
-                }
-                at = add.auth;
-            }
-        }
-    }
-    view.keep = view.carry.clone();
-    for (tag, add) in &ev.adds {
-        let Some(info) = view.tags.get(tag) else {
-            continue;
-        };
-        let under_live = view
-            .tags
-            .get(&add.auth)
-            .is_some_and(|a| a.state == TagState::Live && a.chain != Chain::Broken);
-        if under_live || (add.held == Held::Vouched && info.chain != Chain::Broken) {
-            view.keep.insert(*tag);
-        }
-    }
     view
-}
-
-/// The operations that show why `device` is not a member: the removals of
-/// its tags and of the tags above them, with the admissions that root their
-/// signers.
-pub fn explain(view: &View, ops: &[MOp], device: &DeviceId) -> BTreeSet<Tag> {
-    let by_hash: BTreeMap<Tag, &MOp> = ops.iter().map(|o| (o.hash, o)).collect();
-    let mut out = BTreeSet::new();
-    for (tag, info) in &view.tags {
-        if info.device != *device {
-            continue;
-        }
-        let mut at = *tag;
-        for _ in 0..=MAX_DEPTH {
-            for removal in view.cuts.get(&at).into_iter().flatten() {
-                out.insert(*removal);
-                let mut up = by_hash.get(removal).map(|o| o.auth);
-                for _ in 0..=MAX_DEPTH {
-                    let Some(add) = up.and_then(|t| by_hash.get(&t)) else {
-                        break;
-                    };
-                    out.insert(add.hash);
-                    up = Some(add.auth);
-                }
-            }
-            let Some(add) = by_hash.get(&at) else {
-                break;
-            };
-            at = add.auth;
-        }
-    }
-    out
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
 
-    pub(crate) const A: u8 = 1;
-    pub(crate) const B: u8 = 2;
-    pub(crate) const C: u8 = 3;
-    pub(crate) const M: u8 = 4;
-    pub(crate) const X: u8 = 5;
-    pub(crate) const M2: u8 = 6;
+    const A: u8 = 1;
+    const B: u8 = 2;
+    const C: u8 = 3;
+    const M: u8 = 4;
+    const X: u8 = 5;
+    const M2: u8 = 6;
 
-    pub(crate) fn dev(n: u8) -> DeviceId {
+    fn dev(n: u8) -> DeviceId {
         DeviceId::from_bytes([n; 32])
     }
 
-    /// The honest log of every device: position → hash. An operation is
-    /// "attached" when it is the one at its position.
+    /// Held logs (position → hash), held admissions, known cut-offs.
     #[derive(Default)]
-    pub(crate) struct World {
+    struct World {
         founder: Option<DeviceId>,
-        pub genesis: Tag,
-        pub ops: Vec<MOp>,
+        genesis: Tag,
+        adds: Vec<Add>,
+        cuts: BTreeMap<Tag, Vec<(DeviceId, u64, Tag)>>,
         logs: BTreeMap<DeviceId, BTreeMap<u64, Tag>>,
         forks: BTreeMap<DeviceId, u64>,
         next: u8,
@@ -612,7 +428,7 @@ pub(crate) mod tests {
     }
 
     impl World {
-        pub fn new(founder: DeviceId) -> Self {
+        fn new(founder: DeviceId) -> Self {
             let circle = CircleId::from_bytes([9; 16]);
             Self {
                 founder: Some(founder),
@@ -626,131 +442,71 @@ pub(crate) mod tests {
             [self.next; 32]
         }
 
-        /// An operation on the honest log of `author`.
-        fn put(&mut self, author: DeviceId, seq: u64, auth: Tag, kind: MKind) -> Tag {
+        /// An admission on the held log of `by`.
+        fn add(&mut self, by: DeviceId, seq: u64, auth: Tag, device: DeviceId) -> Tag {
             let hash = self.fresh();
-            self.logs.entry(author).or_default().insert(seq, hash);
-            self.ops.push(MOp {
-                author,
+            self.logs.entry(by).or_default().insert(seq, hash);
+            self.adds.push(Add {
+                author: by,
                 seq,
                 hash,
                 auth,
-                kind,
-                held: Held::Attached,
+                device,
             });
             hash
         }
 
-        /// An operation that is not on the honest log (signed later, on a
-        /// fork or beyond what anybody holds).
-        fn forge(&mut self, author: DeviceId, seq: u64, auth: Tag, kind: MKind) -> Tag {
+        /// Any other operation on the held log of `by`.
+        fn other(&mut self, by: DeviceId, seq: u64) -> Tag {
             let hash = self.fresh();
-            let held = if self.logs.get(&author).is_some_and(|l| l.contains_key(&seq)) {
-                Held::Conflict
+            self.logs.entry(by).or_default().insert(seq, hash);
+            hash
+        }
+
+        /// A removal that counts: cuts `tag` of `device` at the held
+        /// position `at`.
+        fn cut(&mut self, tag: Tag, device: DeviceId, at: u64) {
+            let hash = if at == 0 {
+                ZERO
             } else {
-                Held::Loose
+                self.logs[&device][&at]
             };
-            self.ops.push(MOp {
-                author,
-                seq,
-                hash,
-                auth,
-                kind,
-                held,
-            });
-            hash
+            self.cut_at(tag, device, (at, hash));
         }
 
-        pub fn add(&mut self, by: DeviceId, seq: u64, auth: Tag, device: DeviceId) -> Tag {
-            self.put(by, seq, auth, MKind::Add { device })
+        fn cut_at(&mut self, tag: Tag, device: DeviceId, cut: (u64, Tag)) {
+            self.cuts
+                .entry(tag)
+                .or_default()
+                .push((device, cut.0, cut.1));
         }
 
-        /// Removal on the honest log of `by`, cutting `device` at the
-        /// honest position `cut`.
-        pub fn remove(
-            &mut self,
-            by: DeviceId,
-            seq: u64,
-            auth: Tag,
-            device: DeviceId,
-            tags: &[Tag],
-            cut: u64,
-        ) -> Tag {
-            let cutoff_hash = self.hash_at(&device, cut);
-            self.put(
-                by,
-                seq,
-                auth,
-                MKind::Remove {
-                    device,
-                    tags: tags.to_vec(),
-                    cutoff_seq: cut,
-                    cutoff_hash,
-                },
-            )
-        }
-
-        /// Removal signed off the honest log of `by` with any cut-off.
-        pub fn forge_remove(
-            &mut self,
-            by: DeviceId,
-            seq: u64,
-            auth: Tag,
-            device: DeviceId,
-            tags: &[Tag],
-            cut: (u64, Tag),
-        ) -> Tag {
-            self.forge(
-                by,
-                seq,
-                auth,
-                MKind::Remove {
-                    device,
-                    tags: tags.to_vec(),
-                    cutoff_seq: cut.0,
-                    cutoff_hash: cut.1,
-                },
-            )
-        }
-
-        pub fn hash_at(&self, device: &DeviceId, seq: u64) -> Tag {
-            if seq == 0 {
-                return ZERO;
+        fn view(&self) -> View {
+            let view = evaluate(
+                &self.founder.unwrap(),
+                &self.genesis,
+                &self.adds,
+                &self.cuts,
+                self,
+            );
+            // The order of the input plays no part.
+            let mut adds = self.adds.clone();
+            adds.reverse();
+            let mut cuts = self.cuts.clone();
+            for list in cuts.values_mut() {
+                list.reverse();
+                let twice = list.clone();
+                list.extend(twice);
             }
-            self.logs[device][&seq]
+            assert_eq!(
+                evaluate(&self.founder.unwrap(), &self.genesis, &adds, &cuts, self),
+                view
+            );
+            view
         }
 
-        pub fn view(&self) -> View {
-            evaluate(&self.founder.unwrap(), &self.genesis, &self.ops, self)
-        }
-
-        pub fn members(&self) -> Vec<DeviceId> {
+        fn members(&self) -> Vec<DeviceId> {
             self.view().members().into_iter().collect()
-        }
-
-        /// The result may not depend on the order of the operations.
-        pub fn assert_order_independent(&self) {
-            let expected = self.view();
-            let mut ops = self.ops.clone();
-            let n = ops.len();
-            let mut state = 0x9e37_79b9_7f4a_7c15_u64;
-            for _ in 0..40 {
-                for i in (1..n).rev() {
-                    state ^= state << 13;
-                    state ^= state >> 7;
-                    state ^= state << 17;
-                    ops.swap(i, (state % (i as u64 + 1)) as usize);
-                }
-                let view = evaluate(&self.founder.unwrap(), &self.genesis, &ops, self);
-                assert_eq!(view, expected);
-                // Duplicates change nothing either.
-                let mut twice = ops.clone();
-                twice.extend(ops.iter().take(n / 2).cloned());
-                assert_eq!(
-                    evaluate(&self.founder.unwrap(), &self.genesis, &twice, self),
-                    expected
-                );
-            }
         }
     }
 
@@ -762,226 +518,121 @@ pub(crate) mod tests {
         let tb = w.add(dev(A), 1, g, dev(B));
         w.add(dev(B), 1, tb, dev(C));
         assert_eq!(w.members(), vec![dev(A), dev(B), dev(C)]);
-        w.assert_order_independent();
     }
 
     #[test]
-    fn strangers_and_self_admission_do_nothing() {
+    fn admissions_that_do_not_chain_to_the_founder_do_nothing() {
         let mut w = World::new(dev(A));
         let g = w.genesis;
-        // A stranger admits itself, admits others, removes the founder.
-        w.forge(dev(X), 1, g, MKind::Add { device: dev(X) });
-        let fake = w.forge(dev(X), 2, g, MKind::Add { device: dev(M) });
-        w.forge_remove(dev(M), 1, fake, dev(A), &[g], (0, ZERO));
-        w.forge_remove(dev(X), 3, g, dev(A), &[g], (0, ZERO));
+        // Self-admission, an admission under somebody else's tag, one under
+        // a tag that does not exist.
+        w.add(dev(X), 1, g, dev(X));
+        w.add(dev(X), 2, g, dev(M));
+        let tb = w.add(dev(A), 1, g, dev(B));
+        w.add(dev(C), 1, tb, dev(M2));
+        w.add(dev(B), 1, [0xee; 32], dev(M2));
         let v = w.view();
-        assert_eq!(v.members(), BTreeSet::from([dev(A)]));
-        assert!(v.removals.is_empty());
-        assert!(v.keep.is_empty(), "nothing of it is worth keeping");
+        assert_eq!(v.members(), BTreeSet::from([dev(A), dev(B)]));
+        assert_eq!(v.tags.len(), 2);
     }
 
     #[test]
-    fn removal_cuts_what_the_removed_device_signs_afterwards() {
+    fn a_cut_off_keeps_what_was_admitted_before_it() {
         let mut w = World::new(dev(A));
         let g = w.genesis;
         let tm = w.add(dev(A), 1, g, dev(M));
         let tb = w.add(dev(M), 1, tm, dev(B));
-        // A has seen M's log up to 1 and removes it.
-        w.remove(dev(A), 2, g, dev(M), &[tm], 1);
-        // Afterwards M admits a fresh identity: beyond the cut-off, on a
-        // fork below it, and under a made-up position.
-        let t2 = w.forge(dev(M), 2, tm, MKind::Add { device: dev(M2) });
-        w.forge(dev(M), 1, tm, MKind::Add { device: dev(X) });
+        // M's log held here goes on: position 2 is an admission M signed
+        // while this device still took it for a member.
+        let t2 = w.add(dev(M), 2, tm, dev(M2));
+        w.cut(tm, dev(M), 1);
         let v = w.view();
         assert_eq!(v.members(), BTreeSet::from([dev(A), dev(B)]));
         assert_eq!(v.tags[&tb].chain, Chain::Valid);
         assert_eq!(v.tags[&t2].chain, Chain::Broken);
-        assert!(!v.devices.contains_key(&dev(M2)));
-        w.assert_order_independent();
-    }
-
-    #[test]
-    fn leaving_cuts_at_the_removal_itself() {
-        let mut w = World::new(dev(A));
-        let g = w.genesis;
-        let tb = w.add(dev(A), 1, g, dev(B));
-        let tc = w.add(dev(B), 1, tb, dev(C));
-        // B leaves with its operation 2.
-        w.put(
-            dev(B),
-            2,
-            tb,
-            MKind::Remove {
-                device: dev(B),
-                tags: vec![tb],
-                cutoff_seq: 0,
-                cutoff_hash: ZERO,
-            },
+        assert_eq!(
+            v.devices[&dev(M)],
+            Status::Out {
+                limit: Some((1, tb)),
+                pending: None
+            }
         );
-        w.forge(dev(B), 3, tb, MKind::Add { device: dev(X) });
-        let v = w.view();
-        assert_eq!(v.members(), BTreeSet::from([dev(A), dev(C)]));
-        assert_eq!(v.tags[&tc].chain, Chain::Valid);
-        w.assert_order_independent();
+        assert!(!v.devices.contains_key(&dev(M2)));
     }
 
-    /// Review N1: the stolen device removes a bystander below the admission
-    /// of the device that removed it. Both removals stand.
+    /// Review N1: the stolen device cuts a bystander (the founder) below
+    /// the admission of the device that removed it. Both removals stand.
     #[test]
-    fn n1_removing_a_bystander_does_not_keep_the_attacker_in() {
+    fn n1_cutting_a_bystander_does_not_keep_the_attacker_in() {
         let mut w = World::new(dev(A));
         let g = w.genesis;
-        let _tc = w.add(dev(A), 1, g, dev(C));
+        w.add(dev(A), 1, g, dev(C));
         let tm = w.add(dev(A), 2, g, dev(M));
         let tx = w.add(dev(A), 3, g, dev(X));
-        w.remove(dev(X), 1, tx, dev(M), &[tm], 0);
-        // M cuts A right after its own admission, before X's.
-        let cut = (2, w.hash_at(&dev(A), 2));
-        w.forge_remove(dev(M), 1, tm, dev(A), &[g], cut);
+        w.cut(tm, dev(M), 0); // signed by X
+        w.cut(g, dev(A), 2); // signed by M
         let v = w.view();
         assert_eq!(v.members(), BTreeSet::from([dev(C)]));
-        assert_eq!(v.tags[&tm].state, TagState::Void, "cut at 0 by X");
         assert_eq!(v.tags[&tx].chain, Chain::Broken);
-        w.assert_order_independent();
     }
 
-    /// Review N1b: a removal made long ago is not undone by cutting its
-    /// author below it.
+    /// Two different cut-offs void the tag: a second removal cannot move
+    /// the cut-off onto a chain of its signer's choosing.
     #[test]
-    fn n1b_an_old_removal_stays() {
+    fn two_different_cut_offs_void_the_tag() {
         let mut w = World::new(dev(A));
         let g = w.genesis;
-        let tb = w.add(dev(A), 1, g, dev(B));
-        let tm = w.add(dev(A), 2, g, dev(M));
-        let tx = w.add(dev(A), 3, g, dev(X));
-        w.remove(dev(A), 4, g, dev(M), &[tm], 0);
-        w.remove(dev(A), 5, g, dev(X), &[tx], 0);
-        let cut = (3, w.hash_at(&dev(A), 3));
-        w.forge_remove(dev(X), 1, tx, dev(A), &[g], cut);
+        let tm = w.add(dev(A), 1, g, dev(M));
+        let tb = w.add(dev(M), 1, tm, dev(B));
+        w.other(dev(M), 2);
+        w.other(dev(M), 3);
+        w.cut(tm, dev(M), 3);
+        assert_eq!(w.members(), vec![dev(A), dev(B)]);
+        // The same cut-off again changes nothing.
+        w.cut(tm, dev(M), 3);
+        assert_eq!(w.members(), vec![dev(A), dev(B)]);
+        // A lower one "on a fork": void.
+        w.cut_at(tm, dev(M), (2, [0x77; 32]));
         let v = w.view();
-        assert_eq!(v.members(), BTreeSet::from([dev(B)]));
-        assert_ne!(v.tags[&tm].state, TagState::Live);
-        assert_eq!(v.tags[&tb].chain, Chain::Valid);
-        w.assert_order_independent();
+        assert_eq!(v.tags[&tm].state, TagState::Void);
+        assert_eq!(v.tags[&tb].chain, Chain::Broken);
+        assert_eq!(v.members(), BTreeSet::from([dev(A)]));
     }
 
     #[test]
-    fn mutual_removal_takes_both_out() {
+    fn a_removal_touches_only_the_tag_of_the_device_it_names() {
         let mut w = World::new(dev(A));
         let g = w.genesis;
         let tb = w.add(dev(A), 1, g, dev(B));
         let tc = w.add(dev(A), 2, g, dev(C));
-        w.remove(dev(A), 3, g, dev(B), &[tb], 0);
-        let cut = (2, w.hash_at(&dev(A), 2));
-        w.put(
-            dev(B),
-            1,
-            tb,
-            MKind::Remove {
-                device: dev(A),
-                tags: vec![g],
-                cutoff_seq: cut.0,
-                cutoff_hash: cut.1,
-            },
-        );
+        // "Remove B", naming C's tag; and a tag that does not exist.
+        w.cut(tc, dev(B), 0);
+        w.cut([0xee; 32], dev(B), 0);
         let v = w.view();
-        assert_eq!(v.members(), BTreeSet::from([dev(C)]));
-        assert_eq!(v.tags[&tc].chain, Chain::Valid);
-        w.assert_order_independent();
+        assert_eq!(v.members(), BTreeSet::from([dev(A), dev(B), dev(C)]));
+        assert_eq!(v.tags[&tb].state, TagState::Live);
+        assert_eq!(v.tags[&tc].state, TagState::Live);
     }
 
-    /// An identity forged after the removal can sign removals (it is
-    /// rooted) but is never a member, and gives its maker nothing new.
     #[test]
-    fn forged_accomplice_is_rooted_but_never_a_member() {
+    fn a_cut_off_that_matches_nothing_voids_what_hangs_below() {
         let mut w = World::new(dev(A));
         let g = w.genesis;
         let tb = w.add(dev(A), 1, g, dev(B));
-        let tm = w.add(dev(A), 2, g, dev(M));
-        w.remove(dev(A), 3, g, dev(M), &[tm], 0);
-        let t2 = w.forge(dev(M), 1, tm, MKind::Add { device: dev(M2) });
-        // M2 "re-admits" M and removes B.
-        let again = w.forge(dev(M2), 1, t2, MKind::Add { device: dev(M) });
-        let r = w.forge_remove(dev(M2), 2, t2, dev(B), &[tb], (0, ZERO));
+        w.other(dev(A), 2);
+        w.cut_at(g, dev(A), (2, [0x42; 32]));
         let v = w.view();
-        assert!(v.removals.contains(&r));
-        assert_eq!(v.members(), BTreeSet::from([dev(A)]));
-        assert_eq!(v.tags[&again].chain, Chain::Broken);
-        // The removal and the admission that roots its signer travel on.
-        assert!(v.carry.contains(&r) && v.carry.contains(&t2));
-        w.assert_order_independent();
-    }
-
-    /// The reason for "two different cut-offs void the tag": a lower
-    /// cut-off pinned to a fork that contains a fresh admission must not
-    /// replace the honest one.
-    #[test]
-    fn a_lower_cut_off_on_a_fork_admits_nobody() {
-        let mut w = World::new(dev(A));
-        let g = w.genesis;
-        let tm = w.add(dev(A), 1, g, dev(M));
-        let tb = w.add(dev(M), 1, tm, dev(B));
-        // M's honest log: positions 1 (admits B), 2, 3.
-        w.logs.get_mut(&dev(M)).unwrap().insert(2, [0xa2; 32]);
-        w.logs.get_mut(&dev(M)).unwrap().insert(3, [0xa3; 32]);
-        w.remove(dev(A), 2, g, dev(M), &[tm], 3);
-        assert_eq!(w.members(), vec![dev(A), dev(B)]);
-        // The thief forks M's log at 2 with an admission and "leaves" with
-        // a cut-off on that fork, lower than the honest one.
-        let t2 = w.forge(dev(M), 2, tm, MKind::Add { device: dev(M2) });
-        w.forge_remove(dev(M2), 1, t2, dev(M), &[tm], (2, t2));
-        let v = w.view();
-        assert_eq!(v.tags[&tm].state, TagState::Void);
-        assert_eq!(v.members(), BTreeSet::from([dev(A)]));
-        assert_eq!(
-            v.tags[&tb].chain,
-            Chain::Broken,
-            "the price: B has to pair again"
-        );
-        // Even a device whose copy of M's log is the fork sees it that way.
-        let mut poisoned = World::new(dev(A));
-        poisoned.ops = w.ops.clone();
-        for op in &mut poisoned.ops {
-            if op.hash == t2 {
-                op.held = Held::Attached;
-            }
-        }
-        poisoned
-            .logs
-            .insert(dev(M), BTreeMap::from([(1, tb), (2, t2)]));
-        assert_eq!(poisoned.view().members(), BTreeSet::from([dev(A)]));
-        w.assert_order_independent();
-    }
-
-    #[test]
-    fn a_bogus_cut_off_hash_voids_what_hangs_below_but_keeps_the_removal() {
-        let mut w = World::new(dev(A));
-        let g = w.genesis;
-        let tb = w.add(dev(A), 1, g, dev(B));
-        let tm = w.add(dev(A), 2, g, dev(M));
-        w.remove(dev(A), 3, g, dev(M), &[tm], 0);
-        w.forge_remove(dev(M), 1, tm, dev(A), &[g], (2, [0x42; 32]));
-        let v = w.view();
-        assert_eq!(
-            v.tags[&g].state,
-            TagState::Cut {
-                seq: 2,
-                hash: [0x42; 32]
-            }
-        );
-        assert!(v.members().is_empty(), "A is out; B cannot be verified");
+        assert!(v.members().is_empty());
         assert_eq!(v.tags[&tb].chain, Chain::Broken);
-        w.assert_order_independent();
     }
 
     #[test]
-    fn an_undecided_cut_off_is_pending_not_broken() {
+    fn a_cut_off_beyond_the_held_log_is_pending() {
         let mut w = World::new(dev(A));
         let g = w.genesis;
         let tm = w.add(dev(A), 1, g, dev(M));
         let tb = w.add(dev(M), 1, tm, dev(B));
-        // The removal cuts M at 5; this device holds M's log up to 1 only.
-        w.forge_remove(dev(A), 2, g, dev(M), &[tm], (5, [0x55; 32]));
+        w.cut_at(tm, dev(M), (5, [0x55; 32]));
         let v = w.view();
         assert_eq!(v.tags[&tb].chain, Chain::Pending);
         assert_eq!(
@@ -991,35 +642,26 @@ pub(crate) mod tests {
                 pending: Some(tb)
             }
         );
-        // Once the log is there and matches, B is a member again.
         for s in 2..5 {
-            w.logs.get_mut(&dev(M)).unwrap().insert(s, [s as u8; 32]);
+            w.other(dev(M), s);
         }
         w.logs.get_mut(&dev(M)).unwrap().insert(5, [0x55; 32]);
-        assert!(w.view().is_member(&dev(B)));
-        // A vouched admission counts before the log is there.
-        w.logs.get_mut(&dev(M)).unwrap().retain(|s, _| *s < 1);
-        for op in &mut w.ops {
-            if op.hash == tb {
-                op.held = Held::Vouched;
-            }
-        }
         assert!(w.view().is_member(&dev(B)));
     }
 
     #[test]
-    fn a_known_fork_below_the_cut_off_voids_the_tag() {
+    fn a_known_fork_up_to_the_cut_off_voids_the_tag() {
         let mut w = World::new(dev(A));
         let g = w.genesis;
         let tm = w.add(dev(A), 1, g, dev(M));
         let tb = w.add(dev(M), 1, tm, dev(B));
-        w.logs.get_mut(&dev(M)).unwrap().insert(2, [0xa2; 32]);
-        w.remove(dev(A), 2, g, dev(M), &[tm], 2);
+        w.other(dev(M), 2);
+        w.cut(tm, dev(M), 2);
         assert!(w.view().is_member(&dev(B)));
         w.forks.insert(dev(M), 3);
         assert!(
             w.view().is_member(&dev(B)),
-            "a fork beyond the cut-off is irrelevant"
+            "beyond the cut-off: irrelevant"
         );
         w.forks.insert(dev(M), 2);
         let v = w.view();
@@ -1028,19 +670,17 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn readmission_is_a_new_tag_and_old_signatures_stay_void() {
+    fn readmission_is_a_new_tag() {
         let mut w = World::new(dev(A));
         let g = w.genesis;
         let tb = w.add(dev(A), 1, g, dev(B));
-        w.remove(dev(A), 2, g, dev(B), &[tb], 0);
-        // While out, B signs an admission under its old tag.
-        w.forge(dev(B), 1, tb, MKind::Add { device: dev(X) });
-        let tb2 = w.add(dev(A), 3, g, dev(B));
+        w.cut(tb, dev(B), 0);
+        assert_eq!(w.members(), vec![dev(A)]);
+        let tb2 = w.add(dev(A), 2, g, dev(B));
         let v = w.view();
         assert_eq!(v.members(), BTreeSet::from([dev(A), dev(B)]));
         assert_eq!(v.auth_tag(&dev(B)), Some(tb2));
         assert_eq!(v.live_tags(&dev(B)), vec![tb2]);
-        w.assert_order_independent();
     }
 
     #[test]
@@ -1050,25 +690,19 @@ pub(crate) mod tests {
         let mut signer = dev(A);
         let mut last = dev(A);
         for i in 0..(MAX_DEPTH + 5) {
-            let next = DeviceId::from_bytes({
-                let mut b = [0x80u8; 32];
-                b[0] = (i % 251) as u8;
-                b[1] = (i / 251) as u8;
-                b
-            });
-            let hash = {
-                let mut h = [0x70u8; 32];
-                h[0] = (i % 251) as u8;
-                h[1] = (i / 251) as u8;
-                h
-            };
-            w.ops.push(MOp {
+            let mut b = [0x80u8; 32];
+            b[0] = (i % 251) as u8;
+            b[1] = (i / 251) as u8;
+            let next = DeviceId::from_bytes(b);
+            let mut hash = [0x70u8; 32];
+            hash[0] = (i % 251) as u8;
+            hash[1] = (i / 251) as u8;
+            w.adds.push(Add {
                 author: signer,
                 seq: 1,
                 hash,
                 auth: tag,
-                kind: MKind::Add { device: next },
-                held: Held::Loose,
+                device: next,
             });
             tag = hash;
             signer = next;
@@ -1077,26 +711,75 @@ pub(crate) mod tests {
         let v = w.view();
         assert_eq!(v.members().len(), MAX_DEPTH + 1);
         assert!(!v.is_member(&last));
-        w.assert_order_independent();
+        // The same limit for certificates.
+        let lookup = |t: &Tag| w.adds.iter().find(|a| a.hash == *t).copied();
+        assert!(rooted(&dev(A), &w.genesis, &w.adds[MAX_DEPTH - 1].hash, &lookup).is_some());
+        assert!(rooted(&dev(A), &w.genesis, &w.adds[MAX_DEPTH].hash, &lookup).is_none());
     }
 
-    /// Second review, N7: a removal touches the tags it names, if they are
-    /// tags of the device it names, and nothing else.
     #[test]
-    fn a_removal_touches_only_the_named_tags_of_the_named_device() {
-        let mut w = World::new(dev(A));
+    fn certificates_root_their_signer_by_signatures_alone() {
+        let w = World::new(dev(A));
         let g = w.genesis;
-        let tb = w.add(dev(A), 1, g, dev(B));
-        let tc = w.add(dev(A), 2, g, dev(C));
-        // "Remove B", naming C's tag, a made-up tag, and nothing.
-        w.remove(dev(A), 3, g, dev(B), &[tc], 0);
-        w.remove(dev(A), 4, g, dev(B), &[[0xee; 32]], 0);
-        w.remove(dev(A), 5, g, dev(B), &[], 0);
-        let v = w.view();
-        assert_eq!(v.members(), BTreeSet::from([dev(A), dev(B), dev(C)]));
-        assert_eq!(v.tags[&tb].state, TagState::Live);
-        assert!(v.carry.is_empty());
-        w.assert_order_independent();
+        // M was admitted by A; after it was removed it mints M2.
+        let add_m = Add {
+            author: dev(A),
+            seq: 2,
+            hash: [1; 32],
+            auth: g,
+            device: dev(M),
+        };
+        let mint = Add {
+            author: dev(M),
+            seq: 99,
+            hash: [2; 32],
+            auth: add_m.hash,
+            device: dev(M2),
+        };
+        let removal = Removal {
+            author: dev(M2),
+            auth: mint.hash,
+            device: dev(B),
+            tag: [3; 32],
+            cut: (0, ZERO),
+        };
+        let nothing = |_: &Tag| None;
+        let held = |t: &Tag| (*t == add_m.hash).then_some(add_m);
+        assert!(verify_certificate(
+            &dev(A),
+            &g,
+            &removal,
+            &[add_m, mint],
+            &nothing
+        ));
+        assert!(verify_certificate(&dev(A), &g, &removal, &[mint], &held));
+        // Without the admission that roots the signer, or under a tag that
+        // belongs to another device: no.
+        assert!(!verify_certificate(
+            &dev(A),
+            &g,
+            &removal,
+            &[mint],
+            &nothing
+        ));
+        let stolen = Removal {
+            author: dev(X),
+            ..removal
+        };
+        assert!(!verify_certificate(
+            &dev(A),
+            &g,
+            &stolen,
+            &[add_m, mint],
+            &nothing
+        ));
+        // The founder acts under the genesis tag.
+        let by_founder = Removal {
+            author: dev(A),
+            auth: g,
+            ..removal
+        };
+        assert!(verify_certificate(&dev(A), &g, &by_founder, &[], &nothing));
     }
 
     #[test]
