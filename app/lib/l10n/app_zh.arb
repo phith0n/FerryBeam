@@ -374,5 +374,6 @@
   "dropToSendHintChoose": "松开后选择发给哪台设备",
   "noOtherDevice": "还没有其他设备。先添加一台设备，再发送。",
   "sendMessage": "发消息",
-  "unreadCount": "{count} 条未读"
+  "unreadCount": "{count} 条未读",
+  "fileSourcesLeft": "「{device}」已不在你的设备里，这个文件无法再下载。"
 }

@@ -204,9 +204,10 @@ class _DeliveryRows extends StatelessWidget {
             child: Row(
               children: [
                 Icon(
-                  app.deviceOf(r.device) == null
-                      ? Icons.devices_other_rounded
-                      : platformIconData(app.deviceOf(r.device)!.platform),
+                  switch (app.deviceOf(r.device)?.platform ?? r.platform) {
+                    final p? => platformIconData(p),
+                    null => Icons.devices_other_rounded,
+                  },
                   size: 18,
                   color: c.inkSoft,
                 ),

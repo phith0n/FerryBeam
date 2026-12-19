@@ -75,7 +75,7 @@ app/
     main.cpp, flutter_window.*   接入上面的类；--minimized、--window=WxH；带 --data-dir 时跳过单实例
   test/app_test.dart         FakeBackend 上的组件测试
   test/rust_mapping_test.dart  RustBackend 数据映射的单元测试（20 个用例，不需要原生库）
-  test/rust_backend_e2e_test.dart  两个真实节点同进程端到端（配对 / 文字 / 120 MB 文件 / 设置 / 删除）；需 FB_BRIDGE_LIB
+  test/rust_backend_e2e_test.dart  两个真实节点同进程端到端（配对 / 文字 / 定向消息的接收名单、投递状态和对话 / 120 MB 文件 / 设置 / 只删本机 / 从所有设备删除）；需 FB_BRIDGE_LIB
   docs/evidence/             Windows / Android 自检的日志节选
   tool/
     link_windows_plugins.ps1 没开"开发者模式"时用目录联接代替符号链接（见 app-toolchain.md）
@@ -141,11 +141,22 @@ app/
 
 消息模型（`models.dart`，`docs/p2p-design.md` 11.1）：`TimelineItem` 带 `isMine`、`authorName`、`toAll`、`recipients`（`Recipient`：设备、名字、是否本机）、
 `deliveries`（仅本机发出的；`Delivery`：设备、`DeliveryState`〔waiting / mailed / delivered / fetched / expired / cancelled / refused〕、更新时间）；
-`FileItem.recipients` 已删除。`Conversation`：范围、名字、是否在册、最近一条。
+`FileItem.recipients` 已删除。`Recipient` 和 `Conversation` 带平台（已移除的设备取最后见到的，从没见过为 null）。`Conversation`：范围、名字、平台、是否在册、最近一条。
 
-**接真实核心库之前（步骤 4）的临时状态**：`rust_backend.dart` / `rust_mapping.dart` 仍用旧绑定，按新接口做了最小适配，每处标 `TODO(p2p-step4)`：
-文字不论 `to` 都发给所有设备；文件只把 `to` 当作旧的 `recipients`；旧时间线里每条都当作"发给所有设备"（没有接收名单和投递状态）；
-`conversations()` 由成员和旧时间线拼出；`delete`（只删本机）抛 `unsupported`，`deleteEverywhere` 用旧的 `delete`。
+**桥接层（2026-11-18，接核心 9e8db8b，`docs/p2p-design.md` 16 步骤 4）**：`rust/src/api/node.rs` 新增 `FbSendTo`（`All` / `Devices{devices}`）、
+`FbScope`（`Everything` / `All` / `With{device}`）、`FbRecipient`、`FbDelivery`、`FbConversation`；`FbItem` 加 `hlc`、`to_all`、`recipients`、
+`deliveries`，`FbFile.recipients` 删除；`FbEvent::Error` 加 `device`。方法：`send_text(text, to)`、`send_files(paths, to)`、
+`send_files_moving(paths, to)`、`timeline(scope, before, limit)`、`conversations()`、`item(id)`、`delete`（只删本机）、`delete_everywhere`。
+`wait_delivered` 没有暴露（只给命令行端的一次性命令用）。投递状态在 Dart 侧映射（`rust_mapping.dart` 的 `deliveryStateFromCore`，
+不认识的状态当作 `cancelled`，即不显示）。`member_forked` 的提示改用事件里的完整设备 ID（没有时仍从 message 里取前 10 位）。
+**来源都不在了**的文件（`source_unavailable` + `error_code = not_member`）显示"「X」已不在你的设备里，这个文件无法再下载。"，不再显示"等待「X」上线"。
+
+验证（2026-11-18，Windows 开发机）：桥接层 `cargo check` / `cargo clippy --all-targets`（无警告）/ `cargo test --lib`（3 个通过）/ `cargo fmt --check`；
+`flutter_rust_bridge_codegen generate`（2.13.0）重新生成绑定；`flutter analyze`、`flutter test`（加 `--no-pub`）全部通过；
+进程内端到端 `test/rust_backend_e2e_test.dart`（release DLL）10 个用例全部通过（120 MB 220 MiB/s）；`flutter build windows`（release）
+和 `flutter build apk --release --target-platform android-arm64` 编译通过，两者的 Dart 产物里没有测试钩子的字符串。
+**没有在真机或窗口里实际操作过**；端到端脚本（`tool/e2e_*`）没有跑。
+注意：`build/windows/x64` 里若残留旧仓库路径（`D:/pro/anysend`）生成的 CMake 缓存，`flutter build windows` 报"Unable to generate build files"，删掉该目录即可。
 
 事件（`sealed class BackendEvent`）：`TimelineChanged`（带可空的条目 ID）、`TransferProgress`、`PeerStateChanged`、
 `PairingRequested`、`RelayConfirmNeeded`、`BackendError`，**外加规格里没有的 `CircleChanged`**（见下）。
@@ -696,8 +707,10 @@ Android 截图用 `adb exec-out screencap -p`（只在 FerryBeam 处于前台时
 - **没有明确目标的入口**（系统分享进来、拖到窗口）：只有一台其他设备时拖放直接发给它，分享仍先确认（"发给「X」？"）；
   否则弹单选列表（"所有设备" + 每台设备及其连接状态），默认选中上次用的（跨重启保留）。粘贴的文件进当前对话的发送框，目标就是这个对话。
 - **通知**：按对话各发一条（同一对话的相互替换），标题是发送设备名；`AppNotification.target` 带对话范围，`PlatformServices.notificationTaps`
-  收到点击后打开那个对话。**原生侧尚未回传点击**（Android PendingIntent、Windows 托盘气泡、macOS / iOS 通知代理都要补 `notificationTapped`），
-  现在点通知只会把应用调到前台。设备详情页有"发消息"，进入与它的对话。看图左右滑动限于当前对话的图片。
+  收到点击后打开那个对话。原生回传：Windows 托盘气泡被点（`NIN_BALLOONUSERCLICK`，`windows/runner/desktop_integration.cpp`）、
+  Android 通知的 PendingIntent（`MainActivity.kt`：专用 action + 应用私有目录里的随机令牌，别的应用伪造的启动被忽略；应用被点开启动时由
+  `takeNotificationTap` 补读）。目标只用来选对话，按不可信输入处理（`shell.dart` 的 `conversationFromTap`：只接受"所有设备"、
+  唯一对话，或本机认识的设备 ID）。**macOS / iOS 尚未回传**（通知代理里补 `notificationTapped`，留给 Mac 开发机），那里点通知只把应用调到前台。设备详情页有"发消息"，进入与它的对话。看图左右滑动限于当前对话的图片。
 - **对话页的卡片**（2026-11-17 晚机主要求从聊天气泡改回，点对点改造保留）：所有设备都是用户自己的，所以不分左右，每条占满整行，
   长文字有足够宽度。收到的是实底卡片，本机发出的是描边卡片。宽屏左侧是 148 宽的"哪台设备 / 什么时间"栏，窄屏这一行在条目上方
   （本机写"这台设备"）。同一设备 5 分钟内连续的条目归为一组，只有第一条显示设备和时间。"…"在卡片里的最右侧；图片和网格靠左，

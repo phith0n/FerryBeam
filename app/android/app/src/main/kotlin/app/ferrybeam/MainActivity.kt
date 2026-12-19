@@ -21,6 +21,7 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.security.SecureRandom
 import java.util.concurrent.Executors
 
 /**
@@ -38,6 +39,12 @@ class MainActivity : FlutterActivity() {
 
     /** True once Dart has called `takeInitialShare`; later shares are pushed. */
     private var dartListening = false
+
+    /** The conversation of a notification tapped before Dart asked for it. */
+    private var pendingTap: String? = null
+
+    /** True once Dart has called `takeNotificationTap`; later taps are pushed. */
+    private var tapListening = false
 
     /** The Dart call waiting for the notification permission dialog. */
     private var permissionResult: MethodChannel.Result? = null
@@ -94,8 +101,14 @@ class MainActivity : FlutterActivity() {
                             call.argument<String>("title") ?: getString(R.string.app_name),
                             call.argument<String>("body") ?: "",
                             call.argument<Boolean>("important") ?: false,
+                            call.argument<String>("target"),
                         )
                         result.success(null)
+                    }
+                    "takeNotificationTap" -> {
+                        tapListening = true
+                        result.success(pendingTap)
+                        pendingTap = null
                     }
                     "setFilesRoot" -> {
                         files.setRoot(call.argument<String>("root"))
@@ -122,7 +135,10 @@ class MainActivity : FlutterActivity() {
         super.onCreate(savedInstanceState)
         // Only a fresh launch carries a share; a recreated activity (rotation,
         // process restore) would otherwise send the same thing twice.
-        if (savedInstanceState == null) handleShare(intent)
+        if (savedInstanceState == null) {
+            handleShare(intent)
+            handleNotificationTap(intent)
+        }
         if (!BuildConfig.FB_TEST_HOOKS && intent?.hasExtra(EXTRA_ARGS) == true) {
             Log.w(TAG, "ignoring launch options: this build has no test hooks")
         }
@@ -132,6 +148,7 @@ class MainActivity : FlutterActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleShare(intent)
+        handleNotificationTap(intent)
     }
 
     @Deprecated("Deprecated in Java")
@@ -201,13 +218,30 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun showNotification(id: Int, title: String, body: String, important: Boolean) {
+    private fun showNotification(
+        id: Int,
+        title: String,
+        body: String,
+        important: Boolean,
+        target: String?,
+    ) {
         val manager = getSystemService(NotificationManager::class.java)
         if (!manager.areNotificationsEnabled()) return
+        val launch = Intent(this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        if (target != null && target.length <= MAX_TARGET) {
+            // A tap opens the conversation. The token is FerryBeam's own
+            // secret, so another app starting this activity with the same
+            // extras is not taken for a tap.
+            launch.action = ACTION_OPEN_CONVERSATION
+            launch.putExtra(EXTRA_TARGET, target)
+            launch.putExtra(EXTRA_TAP_TOKEN, tapToken())
+        }
         val open = PendingIntent.getActivity(
             this,
-            0,
-            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            // One per notification id, so each keeps its own conversation.
+            id,
+            launch,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val channel =
@@ -332,6 +366,53 @@ class MainActivity : FlutterActivity() {
         return provider.packageName != packageName
     }
 
+    /**
+     * A tap on one of FerryBeam's notifications: hands its conversation to
+     * Dart, which opens it only if it is one it knows. Anything else that
+     * starts the activity with these extras (no or a wrong token) is ignored.
+     */
+    private fun handleNotificationTap(intent: Intent?) {
+        if (intent?.action != ACTION_OPEN_CONVERSATION) return
+        val target = intent.getStringExtra(EXTRA_TARGET)
+        val token = intent.getStringExtra(EXTRA_TAP_TOKEN)
+        // Consume it so a recreated activity does not open it again.
+        intent.action = Intent.ACTION_MAIN
+        intent.removeExtra(EXTRA_TARGET)
+        intent.removeExtra(EXTRA_TAP_TOKEN)
+        if (target == null || target.length > MAX_TARGET || token == null || token != tapToken()) {
+            Log.w(TAG, "ignoring a notification tap that FerryBeam did not create")
+            return
+        }
+        val channel = channel
+        if (tapListening && channel != null) {
+            channel.invokeMethod("notificationTapped", mapOf("target" to target))
+        } else {
+            pendingTap = target
+        }
+    }
+
+    /**
+     * A random secret kept in app-private storage (so it survives a restart
+     * of the process, when the notification may still be on screen).
+     */
+    private fun tapToken(): String {
+        val file = File(filesDir, TAP_TOKEN_FILE)
+        try {
+            val existing = file.takeIf { it.isFile }?.readText()?.trim()
+            if (existing != null && existing.length == 32) return existing
+        } catch (e: Exception) {
+            Log.w(TAG, "notification token unreadable: ${e.message}")
+        }
+        val bytes = ByteArray(16).also { SecureRandom().nextBytes(it) }
+        val token = bytes.joinToString("") { "%02x".format(it) }
+        try {
+            file.writeText(token)
+        } catch (e: Exception) {
+            Log.w(TAG, "notification token not saved: ${e.message}")
+        }
+        return token
+    }
+
     private fun deliver(share: Map<String, Any?>) {
         val channel = channel
         if (dartListening && channel != null) {
@@ -382,5 +463,14 @@ class MainActivity : FlutterActivity() {
 
         /** Debug launch options, e.g. `--es fb_args "--open=probe"`. */
         private const val EXTRA_ARGS = "fb_args"
+
+        /** A notification tap: open the conversation in [EXTRA_TARGET]. */
+        private const val ACTION_OPEN_CONVERSATION = "app.ferrybeam.OPEN_CONVERSATION"
+        private const val EXTRA_TARGET = "app.ferrybeam.target"
+        private const val EXTRA_TAP_TOKEN = "app.ferrybeam.tap_token"
+        private const val TAP_TOKEN_FILE = "notification-token"
+
+        /** `with:` and a 64-character device id fit with room to spare. */
+        private const val MAX_TARGET = 80
     }
 }

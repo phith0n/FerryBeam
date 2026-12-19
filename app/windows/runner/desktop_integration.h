@@ -53,7 +53,10 @@ class DesktopIntegration {
   void AddTrayIcon();
   void RemoveTrayIcon();
   void ShowTrayMenu();
-  void Notify(const std::wstring& title, const std::wstring& body);
+  // Shows a notification. `target` (a conversation, from Dart) is handed
+  // back to Dart when the user clicks it; empty for none.
+  void Notify(const std::wstring& title, const std::wstring& body,
+              const std::string& target);
   void Quit();
 
   static std::optional<bool> ReadAutostart();
@@ -71,6 +74,9 @@ class DesktopIntegration {
   UINT taskbar_created_message_ = 0;
   std::wstring show_label_ = L"Open FerryBeam";
   std::wstring quit_label_ = L"Quit";
+  // What the notification on screen opens when clicked (only one balloon
+  // shows at a time; a new one replaces it).
+  std::string balloon_target_;
   ReceivedFiles files_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> channel_;
 };

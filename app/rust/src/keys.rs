@@ -37,6 +37,8 @@ impl Protector {
         }
     }
 
+    // Windows seals with DPAPI instead (only the unit tests use this there).
+    #[cfg_attr(windows, allow(dead_code))]
     fn sealed(sealed: sealed::Sealed) -> Self {
         let sealed = Arc::new(sealed);
         Protector {

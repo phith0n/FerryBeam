@@ -1356,4 +1356,9 @@ class L10nEn extends L10n {
   String unreadCount(int count) {
     return '$count unread';
   }
+
+  @override
+  String fileSourcesLeft(String device) {
+    return '$device is no longer one of your devices, so this file can\'t be downloaded any more.';
+  }
 }

@@ -92,14 +92,11 @@ void main() {
         isA<BackendException>().having((e) => e.code, 'code', 'invalid_ticket'),
       ),
     );
+    // Alone: nobody to send to.
     await expectLater(
-      a.sendText('', SendTo.all),
+      a.sendText('hello', SendTo.all),
       throwsA(
-        isA<BackendException>().having(
-          (e) => e.code,
-          'code',
-          'invalid_argument',
-        ),
+        isA<BackendException>().having((e) => e.code, 'code', 'no_recipients'),
       ),
     );
   });
@@ -130,6 +127,16 @@ void main() {
   });
 
   test('text both ways', () async {
+    await expectLater(
+      a.sendText('', SendTo.all),
+      throwsA(
+        isA<BackendException>().having(
+          (e) => e.code,
+          'code',
+          'invalid_argument',
+        ),
+      ),
+    );
     await a.sendText('浣犲ソ from A', SendTo.all);
     await b.sendText('hello from B', SendTo.all);
     for (final node in [a, b]) {
@@ -141,6 +148,55 @@ void main() {
       expect(texts, {'浣犲ソ from A', 'hello from B'});
     }
     expect(eventsB.whereType<TimelineChanged>(), isNotEmpty);
+  });
+
+  test('a message names its recipient and reports delivery', () async {
+    final aId = (await a.device()).id;
+    final bId = (await b.device()).id;
+    final id = await a.sendText('just for B', SendTo.devices([bId]));
+    // Delivered: B is online and confirms it.
+    final sent = await _waitFor(() async {
+      final item = await a.item(id);
+      final states = item?.deliveries.map((d) => d.state).toList();
+      return states != null &&
+              states.length == 1 &&
+              states.single == DeliveryState.delivered
+          ? item
+          : null;
+    }, what: 'delivered to B');
+    expect(sent.isMine, isTrue);
+    expect(sent.toAll, isFalse);
+    expect(sent.otherRecipients.single.device, bId);
+    expect(sent.otherRecipients.single.name, 'Node B');
+    expect(sent.otherRecipients.single.platform, DevicePlatform.android);
+    // The same id on B, from A, for B.
+    final got = await _waitFor(() => b.item(id), what: 'the text on B');
+    expect(got.isMine, isFalse);
+    expect(got.authorName, 'Node A');
+    expect(got.recipients.single.isSelf, isTrue);
+    expect(got.deliveries, isEmpty);
+    // In B's conversation with A, not among the ones to all devices.
+    expect(
+      (await b.timeline(Scope.withDevice(aId))).any((i) => i.id == id),
+      isTrue,
+    );
+    expect(
+      (await b.timeline(Scope.allDevices)).any((i) => i.id == id),
+      isFalse,
+    );
+    final list = await b.conversations();
+    final withA = list.firstWhere((c) => c.scope == Scope.withDevice(aId));
+    expect(withA.name, 'Node A');
+    expect(withA.platform, DevicePlatform.windows);
+    expect(withA.isMember, isTrue);
+    expect(withA.last?.id, id);
+    // A device that is not a member is refused.
+    await expectLater(
+      a.sendText('nobody', SendTo.devices(['ab' * 32])),
+      throwsA(
+        isA<BackendException>().having((e) => e.code, 'code', 'not_member'),
+      ),
+    );
   });
 
   test('files both ways, including one over 100 MB', () async {
@@ -266,8 +322,6 @@ void main() {
     print('FB_E2E back from local-only; B reachable via ${path.name}');
   });
 
-  // TODO(p2p-step4): "Delete" on one device only needs the point-to-point
-  // core; with the current bindings RustBackend.delete refuses.
   test('delete takes a message off this device only', () async {
     final id = await b.sendText('only gone on A', SendTo.all);
     await _waitFor(() async {

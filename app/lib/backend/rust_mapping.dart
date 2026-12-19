@@ -135,16 +135,66 @@ PairingRequest pairingFromCore(FbPairingRequest r, {DateTime? now}) =>
       expiresAt: (now ?? DateTime.now()).add(pairingResponseTimeout),
     );
 
+DeliveryState deliveryStateFromCore(String value) => switch (value) {
+  'waiting' => DeliveryState.waiting,
+  'mailed' => DeliveryState.mailed,
+  'delivered' => DeliveryState.delivered,
+  'fetched' => DeliveryState.fetched,
+  'expired' => DeliveryState.expired,
+  'refused' => DeliveryState.refused,
+  // Unknown states (a newer core) count as nothing to show.
+  _ => DeliveryState.cancelled,
+};
+
+DevicePlatform? _platformOrNull(String? value) =>
+    value == null ? null : platformFromCore(value);
+
+FbScope scopeToCore(Scope scope) => scope.isEverything
+    ? const FbScope.everything()
+    : scope.isAllDevices
+    ? const FbScope.all()
+    : FbScope.with_(device: scope.deviceId!);
+
+Scope scopeFromCore(FbScope scope) => switch (scope) {
+  FbScope_Everything() => Scope.everything,
+  FbScope_All() => Scope.allDevices,
+  FbScope_With(:final device) => Scope.withDevice(device),
+};
+
+FbSendTo sendToCore(SendTo to) =>
+    to.isAll ? const FbSendTo.all() : FbSendTo.devices(devices: to.devices!);
+
+Recipient recipientFromCore(FbRecipient r) => Recipient(
+  device: r.device,
+  name: r.name,
+  platform: _platformOrNull(r.platform),
+  isSelf: r.isSelf,
+);
+
+Delivery deliveryFromCore(FbDelivery d) => Delivery(
+  device: d.device,
+  state: deliveryStateFromCore(d.state),
+  updatedAt: DateTime.fromMillisecondsSinceEpoch(d.updatedMs.toInt()),
+);
+
+Conversation conversationFromCore(
+  FbConversation c, {
+  TimelineItem Function(FbItem item)? item,
+}) => Conversation(
+  scope: scopeFromCore(c.scope),
+  name: c.name,
+  platform: _platformOrNull(c.platform),
+  isMember: c.isMember,
+  last: c.last == null ? null : (item ?? itemFromCore)(c.last!),
+);
+
 /// [bytesPerSecond] comes from the progress events. A finished download
 /// shows the path its bytes came over (`done_path`, persisted by the core).
-///
-/// TODO(p2p-step4): the bindings still describe the shared timeline, where
-/// every entry went to every device: entries map as "to all devices" with
-/// no recipient list and no delivery states. Map `to_all`, `recipients`
-/// and `deliveries` once the bridge exposes them (docs/p2p-design.md 11.1).
 TimelineItem itemFromCore(FbItem i, {int bytesPerSecond = 0}) {
   final id = itemIdFromCore(i.id);
   final timestamp = DateTime.fromMillisecondsSinceEpoch(i.timestampMs.toInt());
+  final recipients = [for (final r in i.recipients) recipientFromCore(r)];
+  final deliveries = [for (final d in i.deliveries) deliveryFromCore(d)];
   final f = i.file;
   if (f == null) {
     return TextItem(
@@ -153,7 +203,9 @@ TimelineItem itemFromCore(FbItem i, {int bytesPerSecond = 0}) {
       text: i.text ?? '',
       isMine: i.isMine,
       authorName: i.authorName,
-      toAll: true,
+      toAll: i.toAll,
+      recipients: recipients,
+      deliveries: deliveries,
     );
   }
   final state = fileStateFromCore(f.state);
@@ -163,7 +215,9 @@ TimelineItem itemFromCore(FbItem i, {int bytesPerSecond = 0}) {
     timestamp: timestamp,
     isMine: i.isMine,
     authorName: i.authorName,
-    toAll: true,
+    toAll: i.toAll,
+    recipients: recipients,
+    deliveries: deliveries,
     name: f.name,
     size: f.size.toInt(),
     mime: f.mime,
@@ -211,96 +265,96 @@ CleanupReport cleanupFromCore(FbCleanupReport r) => CleanupReport(
 /// Turns one bridge event into app events. `Subscribed` is handled by
 /// `RustBackend` itself and maps to nothing here. A lag or being removed
 /// from the circle invalidates everything, so both ask for a full re-read.
-List<BackendEvent> eventsFromCore(FbEvent e, {int bytesPerSecond = 0}) =>
-    switch (e) {
-      FbEvent_Subscribed() => const [],
-      FbEvent_TimelineChanged(:final item) => [
-        TimelineChanged(item: item == null ? null : itemIdFromCore(item)),
-      ],
-      FbEvent_CircleChanged() => const [CircleChanged()],
-      FbEvent_StorageWarning(:final overLimit, :final lowSpace) => [
-        StorageWarning(overLimit: overLimit, lowSpace: lowSpace),
-      ],
-      FbEvent_SendPreparing(
-        :final sendId,
-        :final filesDone,
-        :final filesTotal,
-        :final bytesDone,
-        :final bytesTotal,
-      ) =>
-        [
-          SendPreparing(
-            sendId: sendId.toInt(),
-            filesDone: filesDone.toInt(),
-            filesTotal: filesTotal.toInt(),
-            bytesDone: bytesDone.toInt(),
-            bytesTotal: bytesTotal.toInt(),
-          ),
-        ],
-      FbEvent_TransferProgress(
-        :final item,
-        :final state,
-        :final bytesDone,
-        :final total,
-        :final path,
-      ) =>
-        [
-          TransferProgress(
-            item: itemIdFromCore(item),
-            received: bytesDone.toInt(),
-            total: total.toInt(),
-            bytesPerSecond: bytesPerSecond,
-            via: connectionFromCore(path),
-            state: fileStateFromCore(state),
-          ),
-        ],
-      FbEvent_PeerState(:final device, :final state) => [
-        PeerStateChanged(
-          deviceId: device,
-          connection: connectionFromCore(state),
+List<BackendEvent> eventsFromCore(
+  FbEvent e, {
+  int bytesPerSecond = 0,
+}) => switch (e) {
+  FbEvent_Subscribed() => const [],
+  FbEvent_TimelineChanged(:final item) => [
+    TimelineChanged(item: item == null ? null : itemIdFromCore(item)),
+  ],
+  FbEvent_CircleChanged() => const [CircleChanged()],
+  FbEvent_StorageWarning(:final overLimit, :final lowSpace) => [
+    StorageWarning(overLimit: overLimit, lowSpace: lowSpace),
+  ],
+  FbEvent_SendPreparing(
+    :final sendId,
+    :final filesDone,
+    :final filesTotal,
+    :final bytesDone,
+    :final bytesTotal,
+  ) =>
+    [
+      SendPreparing(
+        sendId: sendId.toInt(),
+        filesDone: filesDone.toInt(),
+        filesTotal: filesTotal.toInt(),
+        bytesDone: bytesDone.toInt(),
+        bytesTotal: bytesTotal.toInt(),
+      ),
+    ],
+  FbEvent_TransferProgress(
+    :final item,
+    :final state,
+    :final bytesDone,
+    :final total,
+    :final path,
+  ) =>
+    [
+      TransferProgress(
+        item: itemIdFromCore(item),
+        received: bytesDone.toInt(),
+        total: total.toInt(),
+        bytesPerSecond: bytesPerSecond,
+        via: connectionFromCore(path),
+        state: fileStateFromCore(state),
+      ),
+    ],
+  FbEvent_PeerState(:final device, :final state) => [
+    PeerStateChanged(deviceId: device, connection: connectionFromCore(state)),
+  ],
+  FbEvent_PairingRequest(:final request) => [
+    PairingRequested(pairingFromCore(request)),
+  ],
+  FbEvent_RelayConfirmNeeded(:final item, :final size) => [
+    RelayConfirmNeeded(item: itemIdFromCore(item), size: size.toInt()),
+  ],
+  FbEvent_UploadProgress(
+    :final uploadId,
+    :final item,
+    :final peer,
+    :final state,
+    :final bytesSent,
+    :final total,
+    :final path,
+  ) =>
+    [
+      UploadProgress(
+        Upload(
+          uploadId: uploadId.toInt(),
+          item: itemIdFromCore(item),
+          peer: peer,
+          bytesSent: bytesSent.toInt(),
+          total: total.toInt(),
+          via: connectionFromCore(path),
         ),
-      ],
-      FbEvent_PairingRequest(:final request) => [
-        PairingRequested(pairingFromCore(request)),
-      ],
-      FbEvent_RelayConfirmNeeded(:final item, :final size) => [
-        RelayConfirmNeeded(item: itemIdFromCore(item), size: size.toInt()),
-      ],
-      FbEvent_UploadProgress(
-        :final uploadId,
-        :final item,
-        :final peer,
-        :final state,
-        :final bytesSent,
-        :final total,
-        :final path,
-      ) =>
-        [
-          UploadProgress(
-            Upload(
-              uploadId: uploadId.toInt(),
-              item: itemIdFromCore(item),
-              peer: peer,
-              bytesSent: bytesSent.toInt(),
-              total: total.toInt(),
-              via: connectionFromCore(path),
-            ),
-            uploadStateFromCore(state),
-          ),
-        ],
-      FbEvent_Error(:final code, :final message, :final item) => [
-        BackendError(
-          code: code,
-          message: message,
-          item: item == null ? null : itemIdFromCore(item),
-        ),
-        if (code == 'removed_from_circle') ...const [
-          CircleChanged(),
-          TimelineChanged(),
-        ],
-      ],
-      FbEvent_Lagged() => const [CircleChanged(), TimelineChanged()],
-    };
+        uploadStateFromCore(state),
+      ),
+    ],
+  FbEvent_Error(:final code, :final message, :final item, :final device) => [
+    BackendError(
+      code: code,
+      message: message,
+      item: item == null ? null : itemIdFromCore(item),
+      device: device,
+    ),
+    if (code == 'removed_from_circle') ...const [
+      CircleChanged(),
+      TimelineChanged(),
+    ],
+  ],
+  FbEvent_Lagged() => const [CircleChanged(), TimelineChanged()],
+};
 
 BackendException exceptionFromCore(FbError e) =>
     BackendException(e.code, e.message);

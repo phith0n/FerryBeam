@@ -150,7 +150,7 @@ return lagged(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  subscribed,TResult Function( FbItemId? item)?  timelineChanged,TResult Function()?  circleChanged,TResult Function( PlatformInt64 sendId,  PlatformInt64 filesDone,  PlatformInt64 filesTotal,  PlatformInt64 bytesDone,  PlatformInt64 bytesTotal)?  sendPreparing,TResult Function( FbItemId item,  String state,  PlatformInt64 bytesDone,  PlatformInt64 total,  String path)?  transferProgress,TResult Function( String device,  String state)?  peerState,TResult Function( FbPairingRequest request)?  pairingRequest,TResult Function( FbItemId item,  PlatformInt64 size)?  relayConfirmNeeded,TResult Function( PlatformInt64 uploadId,  FbItemId item,  String peer,  String state,  PlatformInt64 bytesSent,  PlatformInt64 total,  String path)?  uploadProgress,TResult Function( String code,  String message,  FbItemId? item)?  error,TResult Function( PlatformInt64 totalBytes,  PlatformInt64? volumeFree,  bool overLimit,  bool lowSpace)?  storageWarning,TResult Function( PlatformInt64 missed)?  lagged,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  subscribed,TResult Function( FbItemId? item)?  timelineChanged,TResult Function()?  circleChanged,TResult Function( PlatformInt64 sendId,  PlatformInt64 filesDone,  PlatformInt64 filesTotal,  PlatformInt64 bytesDone,  PlatformInt64 bytesTotal)?  sendPreparing,TResult Function( FbItemId item,  String state,  PlatformInt64 bytesDone,  PlatformInt64 total,  String path)?  transferProgress,TResult Function( String device,  String state)?  peerState,TResult Function( FbPairingRequest request)?  pairingRequest,TResult Function( FbItemId item,  PlatformInt64 size)?  relayConfirmNeeded,TResult Function( PlatformInt64 uploadId,  FbItemId item,  String peer,  String state,  PlatformInt64 bytesSent,  PlatformInt64 total,  String path)?  uploadProgress,TResult Function( String code,  String message,  FbItemId? item,  String? device)?  error,TResult Function( PlatformInt64 totalBytes,  PlatformInt64? volumeFree,  bool overLimit,  bool lowSpace)?  storageWarning,TResult Function( PlatformInt64 missed)?  lagged,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case FbEvent_Subscribed() when subscribed != null:
 return subscribed();case FbEvent_TimelineChanged() when timelineChanged != null:
@@ -162,7 +162,7 @@ return peerState(_that.device,_that.state);case FbEvent_PairingRequest() when pa
 return pairingRequest(_that.request);case FbEvent_RelayConfirmNeeded() when relayConfirmNeeded != null:
 return relayConfirmNeeded(_that.item,_that.size);case FbEvent_UploadProgress() when uploadProgress != null:
 return uploadProgress(_that.uploadId,_that.item,_that.peer,_that.state,_that.bytesSent,_that.total,_that.path);case FbEvent_Error() when error != null:
-return error(_that.code,_that.message,_that.item);case FbEvent_StorageWarning() when storageWarning != null:
+return error(_that.code,_that.message,_that.item,_that.device);case FbEvent_StorageWarning() when storageWarning != null:
 return storageWarning(_that.totalBytes,_that.volumeFree,_that.overLimit,_that.lowSpace);case FbEvent_Lagged() when lagged != null:
 return lagged(_that.missed);case _:
   return orElse();
@@ -182,7 +182,7 @@ return lagged(_that.missed);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  subscribed,required TResult Function( FbItemId? item)  timelineChanged,required TResult Function()  circleChanged,required TResult Function( PlatformInt64 sendId,  PlatformInt64 filesDone,  PlatformInt64 filesTotal,  PlatformInt64 bytesDone,  PlatformInt64 bytesTotal)  sendPreparing,required TResult Function( FbItemId item,  String state,  PlatformInt64 bytesDone,  PlatformInt64 total,  String path)  transferProgress,required TResult Function( String device,  String state)  peerState,required TResult Function( FbPairingRequest request)  pairingRequest,required TResult Function( FbItemId item,  PlatformInt64 size)  relayConfirmNeeded,required TResult Function( PlatformInt64 uploadId,  FbItemId item,  String peer,  String state,  PlatformInt64 bytesSent,  PlatformInt64 total,  String path)  uploadProgress,required TResult Function( String code,  String message,  FbItemId? item)  error,required TResult Function( PlatformInt64 totalBytes,  PlatformInt64? volumeFree,  bool overLimit,  bool lowSpace)  storageWarning,required TResult Function( PlatformInt64 missed)  lagged,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  subscribed,required TResult Function( FbItemId? item)  timelineChanged,required TResult Function()  circleChanged,required TResult Function( PlatformInt64 sendId,  PlatformInt64 filesDone,  PlatformInt64 filesTotal,  PlatformInt64 bytesDone,  PlatformInt64 bytesTotal)  sendPreparing,required TResult Function( FbItemId item,  String state,  PlatformInt64 bytesDone,  PlatformInt64 total,  String path)  transferProgress,required TResult Function( String device,  String state)  peerState,required TResult Function( FbPairingRequest request)  pairingRequest,required TResult Function( FbItemId item,  PlatformInt64 size)  relayConfirmNeeded,required TResult Function( PlatformInt64 uploadId,  FbItemId item,  String peer,  String state,  PlatformInt64 bytesSent,  PlatformInt64 total,  String path)  uploadProgress,required TResult Function( String code,  String message,  FbItemId? item,  String? device)  error,required TResult Function( PlatformInt64 totalBytes,  PlatformInt64? volumeFree,  bool overLimit,  bool lowSpace)  storageWarning,required TResult Function( PlatformInt64 missed)  lagged,}) {final _that = this;
 switch (_that) {
 case FbEvent_Subscribed():
 return subscribed();case FbEvent_TimelineChanged():
@@ -194,7 +194,7 @@ return peerState(_that.device,_that.state);case FbEvent_PairingRequest():
 return pairingRequest(_that.request);case FbEvent_RelayConfirmNeeded():
 return relayConfirmNeeded(_that.item,_that.size);case FbEvent_UploadProgress():
 return uploadProgress(_that.uploadId,_that.item,_that.peer,_that.state,_that.bytesSent,_that.total,_that.path);case FbEvent_Error():
-return error(_that.code,_that.message,_that.item);case FbEvent_StorageWarning():
+return error(_that.code,_that.message,_that.item,_that.device);case FbEvent_StorageWarning():
 return storageWarning(_that.totalBytes,_that.volumeFree,_that.overLimit,_that.lowSpace);case FbEvent_Lagged():
 return lagged(_that.missed);}
 }
@@ -210,7 +210,7 @@ return lagged(_that.missed);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  subscribed,TResult? Function( FbItemId? item)?  timelineChanged,TResult? Function()?  circleChanged,TResult? Function( PlatformInt64 sendId,  PlatformInt64 filesDone,  PlatformInt64 filesTotal,  PlatformInt64 bytesDone,  PlatformInt64 bytesTotal)?  sendPreparing,TResult? Function( FbItemId item,  String state,  PlatformInt64 bytesDone,  PlatformInt64 total,  String path)?  transferProgress,TResult? Function( String device,  String state)?  peerState,TResult? Function( FbPairingRequest request)?  pairingRequest,TResult? Function( FbItemId item,  PlatformInt64 size)?  relayConfirmNeeded,TResult? Function( PlatformInt64 uploadId,  FbItemId item,  String peer,  String state,  PlatformInt64 bytesSent,  PlatformInt64 total,  String path)?  uploadProgress,TResult? Function( String code,  String message,  FbItemId? item)?  error,TResult? Function( PlatformInt64 totalBytes,  PlatformInt64? volumeFree,  bool overLimit,  bool lowSpace)?  storageWarning,TResult? Function( PlatformInt64 missed)?  lagged,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  subscribed,TResult? Function( FbItemId? item)?  timelineChanged,TResult? Function()?  circleChanged,TResult? Function( PlatformInt64 sendId,  PlatformInt64 filesDone,  PlatformInt64 filesTotal,  PlatformInt64 bytesDone,  PlatformInt64 bytesTotal)?  sendPreparing,TResult? Function( FbItemId item,  String state,  PlatformInt64 bytesDone,  PlatformInt64 total,  String path)?  transferProgress,TResult? Function( String device,  String state)?  peerState,TResult? Function( FbPairingRequest request)?  pairingRequest,TResult? Function( FbItemId item,  PlatformInt64 size)?  relayConfirmNeeded,TResult? Function( PlatformInt64 uploadId,  FbItemId item,  String peer,  String state,  PlatformInt64 bytesSent,  PlatformInt64 total,  String path)?  uploadProgress,TResult? Function( String code,  String message,  FbItemId? item,  String? device)?  error,TResult? Function( PlatformInt64 totalBytes,  PlatformInt64? volumeFree,  bool overLimit,  bool lowSpace)?  storageWarning,TResult? Function( PlatformInt64 missed)?  lagged,}) {final _that = this;
 switch (_that) {
 case FbEvent_Subscribed() when subscribed != null:
 return subscribed();case FbEvent_TimelineChanged() when timelineChanged != null:
@@ -222,7 +222,7 @@ return peerState(_that.device,_that.state);case FbEvent_PairingRequest() when pa
 return pairingRequest(_that.request);case FbEvent_RelayConfirmNeeded() when relayConfirmNeeded != null:
 return relayConfirmNeeded(_that.item,_that.size);case FbEvent_UploadProgress() when uploadProgress != null:
 return uploadProgress(_that.uploadId,_that.item,_that.peer,_that.state,_that.bytesSent,_that.total,_that.path);case FbEvent_Error() when error != null:
-return error(_that.code,_that.message,_that.item);case FbEvent_StorageWarning() when storageWarning != null:
+return error(_that.code,_that.message,_that.item,_that.device);case FbEvent_StorageWarning() when storageWarning != null:
 return storageWarning(_that.totalBytes,_that.volumeFree,_that.overLimit,_that.lowSpace);case FbEvent_Lagged() when lagged != null:
 return lagged(_that.missed);case _:
   return null;
@@ -808,12 +808,15 @@ as String,
 
 
 class FbEvent_Error extends FbEvent {
-  const FbEvent_Error({required this.code, required this.message, this.item}): super._();
+  const FbEvent_Error({required this.code, required this.message, this.item, this.device}): super._();
   
 
  final  String code;
  final  String message;
  final  FbItemId? item;
+/// The device it is about (`member_forked`, `not_recognized`,
+/// `sync_stalled`; the recipient for mailbox errors).
+ final  String? device;
 
 /// Create a copy of FbEvent
 /// with the given fields replaced by the non-null parameter values.
@@ -825,18 +828,18 @@ $FbEvent_ErrorCopyWith<FbEvent_Error> get copyWith => _$FbEvent_ErrorCopyWithImp
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is FbEvent_Error&&(identical(other.code, code) || other.code == code)&&(identical(other.message, message) || other.message == message)&&(identical(other.item, item) || other.item == item));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is FbEvent_Error&&(identical(other.code, code) || other.code == code)&&(identical(other.message, message) || other.message == message)&&(identical(other.item, item) || other.item == item)&&(identical(other.device, device) || other.device == device));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,code,message,item);
+    return Object.hash(runtimeType,code,message,item,device);
 }
 
 @override
 String toString() {
-    return 'FbEvent.error(code: $code, message: $message, item: $item)';
+    return 'FbEvent.error(code: $code, message: $message, item: $item, device: $device)';
 }
 
 
@@ -847,7 +850,7 @@ abstract mixin class $FbEvent_ErrorCopyWith<$Res> implements $FbEventCopyWith<$R
   factory $FbEvent_ErrorCopyWith(FbEvent_Error value, $Res Function(FbEvent_Error) _then) = _$FbEvent_ErrorCopyWithImpl;
 @useResult
 $Res call({
- String code, String message, FbItemId? item
+ String code, String message, FbItemId? item, String? device
 });
 
 
@@ -864,12 +867,13 @@ class _$FbEvent_ErrorCopyWithImpl<$Res>
 
 /// Create a copy of FbEvent
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? code = null,Object? message = null,Object? item = freezed,}) {
+@pragma('vm:prefer-inline') $Res call({Object? code = null,Object? message = null,Object? item = freezed,Object? device = freezed,}) {
   return _then(FbEvent_Error(
 code: null == code ? _self.code : code // ignore: cast_nullable_to_non_nullable
 as String,message: null == message ? _self.message : message // ignore: cast_nullable_to_non_nullable
 as String,item: freezed == item ? _self.item : item // ignore: cast_nullable_to_non_nullable
-as FbItemId?,
+as FbItemId?,device: freezed == device ? _self.device : device // ignore: cast_nullable_to_non_nullable
+as String?,
   ));
 }
 
@@ -1012,6 +1016,570 @@ class _$FbEvent_LaggedCopyWithImpl<$Res>
   return _then(FbEvent_Lagged(
 missed: null == missed ? _self.missed : missed // ignore: cast_nullable_to_non_nullable
 as PlatformInt64,
+  ));
+}
+
+
+}
+
+/// @nodoc
+mixin _$FbScope {
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is FbScope);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'FbScope()';
+}
+
+
+}
+
+/// @nodoc
+class $FbScopeCopyWith<$Res>  {
+$FbScopeCopyWith(FbScope _, $Res Function(FbScope) __);
+}
+
+
+/// Adds pattern-matching-related methods to [FbScope].
+extension FbScopePatterns on FbScope {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( FbScope_Everything value)?  everything,TResult Function( FbScope_All value)?  all,TResult Function( FbScope_With value)?  with_,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case FbScope_Everything() when everything != null:
+return everything(_that);case FbScope_All() when all != null:
+return all(_that);case FbScope_With() when with_ != null:
+return with_(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( FbScope_Everything value)  everything,required TResult Function( FbScope_All value)  all,required TResult Function( FbScope_With value)  with_,}){
+final _that = this;
+switch (_that) {
+case FbScope_Everything():
+return everything(_that);case FbScope_All():
+return all(_that);case FbScope_With():
+return with_(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( FbScope_Everything value)?  everything,TResult? Function( FbScope_All value)?  all,TResult? Function( FbScope_With value)?  with_,}){
+final _that = this;
+switch (_that) {
+case FbScope_Everything() when everything != null:
+return everything(_that);case FbScope_All() when all != null:
+return all(_that);case FbScope_With() when with_ != null:
+return with_(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  everything,TResult Function()?  all,TResult Function( String device)?  with_,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case FbScope_Everything() when everything != null:
+return everything();case FbScope_All() when all != null:
+return all();case FbScope_With() when with_ != null:
+return with_(_that.device);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  everything,required TResult Function()  all,required TResult Function( String device)  with_,}) {final _that = this;
+switch (_that) {
+case FbScope_Everything():
+return everything();case FbScope_All():
+return all();case FbScope_With():
+return with_(_that.device);}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  everything,TResult? Function()?  all,TResult? Function( String device)?  with_,}) {final _that = this;
+switch (_that) {
+case FbScope_Everything() when everything != null:
+return everything();case FbScope_All() when all != null:
+return all();case FbScope_With() when with_ != null:
+return with_(_that.device);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class FbScope_Everything extends FbScope {
+  const FbScope_Everything(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is FbScope_Everything);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'FbScope.everything()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class FbScope_All extends FbScope {
+  const FbScope_All(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is FbScope_All);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'FbScope.all()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class FbScope_With extends FbScope {
+  const FbScope_With({required this.device}): super._();
+  
+
+ final  String device;
+
+/// Create a copy of FbScope
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$FbScope_WithCopyWith<FbScope_With> get copyWith => _$FbScope_WithCopyWithImpl<FbScope_With>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is FbScope_With&&(identical(other.device, device) || other.device == device));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,device);
+}
+
+@override
+String toString() {
+    return 'FbScope.with_(device: $device)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $FbScope_WithCopyWith<$Res> implements $FbScopeCopyWith<$Res> {
+  factory $FbScope_WithCopyWith(FbScope_With value, $Res Function(FbScope_With) _then) = _$FbScope_WithCopyWithImpl;
+@useResult
+$Res call({
+ String device
+});
+
+
+
+
+}
+/// @nodoc
+class _$FbScope_WithCopyWithImpl<$Res>
+    implements $FbScope_WithCopyWith<$Res> {
+  _$FbScope_WithCopyWithImpl(this._self, this._then);
+
+  final FbScope_With _self;
+  final $Res Function(FbScope_With) _then;
+
+/// Create a copy of FbScope
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? device = null,}) {
+  return _then(FbScope_With(
+device: null == device ? _self.device : device // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+mixin _$FbSendTo {
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is FbSendTo);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'FbSendTo()';
+}
+
+
+}
+
+/// @nodoc
+class $FbSendToCopyWith<$Res>  {
+$FbSendToCopyWith(FbSendTo _, $Res Function(FbSendTo) __);
+}
+
+
+/// Adds pattern-matching-related methods to [FbSendTo].
+extension FbSendToPatterns on FbSendTo {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( FbSendTo_All value)?  all,TResult Function( FbSendTo_Devices value)?  devices,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case FbSendTo_All() when all != null:
+return all(_that);case FbSendTo_Devices() when devices != null:
+return devices(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( FbSendTo_All value)  all,required TResult Function( FbSendTo_Devices value)  devices,}){
+final _that = this;
+switch (_that) {
+case FbSendTo_All():
+return all(_that);case FbSendTo_Devices():
+return devices(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( FbSendTo_All value)?  all,TResult? Function( FbSendTo_Devices value)?  devices,}){
+final _that = this;
+switch (_that) {
+case FbSendTo_All() when all != null:
+return all(_that);case FbSendTo_Devices() when devices != null:
+return devices(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  all,TResult Function( List<String> devices)?  devices,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case FbSendTo_All() when all != null:
+return all();case FbSendTo_Devices() when devices != null:
+return devices(_that.devices);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  all,required TResult Function( List<String> devices)  devices,}) {final _that = this;
+switch (_that) {
+case FbSendTo_All():
+return all();case FbSendTo_Devices():
+return devices(_that.devices);}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  all,TResult? Function( List<String> devices)?  devices,}) {final _that = this;
+switch (_that) {
+case FbSendTo_All() when all != null:
+return all();case FbSendTo_Devices() when devices != null:
+return devices(_that.devices);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class FbSendTo_All extends FbSendTo {
+  const FbSendTo_All(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is FbSendTo_All);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'FbSendTo.all()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class FbSendTo_Devices extends FbSendTo {
+  const FbSendTo_Devices({required  List<String> devices}): _devices = devices,super._();
+  
+
+ final  List<String> _devices;
+ List<String> get devices {
+  if (_devices is EqualUnmodifiableListView) return _devices;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_devices);
+}
+
+
+/// Create a copy of FbSendTo
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$FbSendTo_DevicesCopyWith<FbSendTo_Devices> get copyWith => _$FbSendTo_DevicesCopyWithImpl<FbSendTo_Devices>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is FbSendTo_Devices&&const DeepCollectionEquality().equals(other.devices, _devices));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,const DeepCollectionEquality().hash(_devices));
+}
+
+@override
+String toString() {
+    return 'FbSendTo.devices(devices: $devices)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $FbSendTo_DevicesCopyWith<$Res> implements $FbSendToCopyWith<$Res> {
+  factory $FbSendTo_DevicesCopyWith(FbSendTo_Devices value, $Res Function(FbSendTo_Devices) _then) = _$FbSendTo_DevicesCopyWithImpl;
+@useResult
+$Res call({
+ List<String> devices
+});
+
+
+
+
+}
+/// @nodoc
+class _$FbSendTo_DevicesCopyWithImpl<$Res>
+    implements $FbSendTo_DevicesCopyWith<$Res> {
+  _$FbSendTo_DevicesCopyWithImpl(this._self, this._then);
+
+  final FbSendTo_Devices _self;
+  final $Res Function(FbSendTo_Devices) _then;
+
+/// Create a copy of FbSendTo
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? devices = null,}) {
+  return _then(FbSendTo_Devices(
+devices: null == devices ? _self._devices : devices // ignore: cast_nullable_to_non_nullable
+as List<String>,
   ));
 }
 

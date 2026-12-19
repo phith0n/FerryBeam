@@ -29,16 +29,31 @@ class RealPlatformServices implements PlatformServices {
   final _settingsRequests = StreamController<void>.broadcast();
   final _notificationTaps = StreamController<String>.broadcast();
 
-  /// TODO(p2p-native): no native side sends `notificationTapped` yet (the
-  /// Android notification's PendingIntent, the Windows tray balloon click,
-  /// the macOS / iOS notification delegate). Until then a tap only brings
-  /// FerryBeam to the front, as before.
+  /// Sent by the Windows runner (a click on the tray balloon,
+  /// `desktop_integration.cpp`) and Android (`MainActivity.kt`, only for a
+  /// PendingIntent carrying FerryBeam's own token).
+  ///
+  /// TODO(p2p-native): macOS and iOS do not send `notificationTapped` yet
+  /// (their notification delegates); there a tap only brings FerryBeam to
+  /// the front.
   @override
   Stream<String> get notificationTaps => _notificationTaps.stream;
 
+  @override
+  Future<String?> takeNotificationTap() async {
+    if (!Platform.isAndroid) return null;
+    try {
+      return await _android.invokeMethod<String>('takeNotificationTap');
+    } on PlatformException {
+      return null;
+    }
+  }
+
   void _onNotificationTapped(Object? arguments) {
     final target = arguments is Map ? arguments['target'] : null;
-    if (target is String && target.isNotEmpty) _notificationTaps.add(target);
+    if (target is String && target.isNotEmpty && target.length <= 80) {
+      _notificationTaps.add(target);
+    }
   }
 
   @override

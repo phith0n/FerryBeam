@@ -433,5 +433,7 @@
   "noOtherDevice": "There's no other device yet. Add one first, then send.",
   "sendMessage": "Send a message",
   "unreadCount": "{count} unread",
-  "@unreadCount": {"placeholders": {"count": {"type": "int"}}}
+  "@unreadCount": {"placeholders": {"count": {"type": "int"}}},
+  "fileSourcesLeft": "{device} is no longer one of your devices, so this file can't be downloaded any more.",
+  "@fileSourcesLeft": {"placeholders": {"device": {"type": "String"}}}
 }

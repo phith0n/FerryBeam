@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'node.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `circle`, `device`, `event`, `item_id`, `item`, `live_nodes`, `new`, `on_rt`, `pairing`, `parse_item`, `parse_items`, `path_string`, `register`, `registry`, `report`, `settings`, `to_i64`, `upload_state`
+// These functions are ignored because they are not marked as `pub`: `circle`, `conversation`, `device`, `event`, `item_id`, `item`, `live_nodes`, `new`, `on_rt`, `pairing`, `parse_device`, `parse_item`, `parse_items`, `path_string`, `register`, `registry`, `report`, `scope_in`, `scope_out`, `send_to`, `settings`, `to_i64`, `upload_state`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `fmt`, `fmt`, `from`
 
 /// Files at least this large ask before travelling over a relay under the
@@ -43,12 +43,20 @@ abstract class FbNode implements RustOpaqueInterface {
 
   Future<void> confirmRelay({required FbItemId id, required bool allow});
 
+  /// The conversation list, most recent first.
+  Future<List<FbConversation>> conversations();
+
   /// Runs on a flutter_rust_bridge worker thread (not inside a runtime),
   /// so blocking is fine; it waits a few seconds at most for the relay
   /// right after start-up (see `Node::create_pairing_ticket`).
   Future<String> createPairingTicket();
 
+  /// Removes the message from this device only.
   Future<void> delete({required FbItemId id});
+
+  /// "Delete from all devices": here, then a withdrawal to every other
+  /// device the message was between.
+  Future<void> deleteEverywhere({required FbItemId id});
 
   /// "Delete from FerryBeam": removes the kept copies; entries stay.
   Future<FbCleanupReport> deleteStored({required List<FbItemId> ids});
@@ -99,11 +107,10 @@ abstract class FbNode implements RustOpaqueInterface {
     required bool accept,
   });
 
-  /// `recipients`: device ids that download the files on their own (the
-  /// others list them); empty = every device.
+  /// Desktop: the files are referenced where they are.
   Future<List<FbItemId>> sendFiles({
     required List<String> paths,
-    required List<String> recipients,
+    required FbSendTo to,
   });
 
   /// Phones: moves the files (the app's temporary copies of what the user
@@ -111,10 +118,10 @@ abstract class FbNode implements RustOpaqueInterface {
   /// gone afterwards. Desktop: use `send_files`.
   Future<List<FbItemId>> sendFilesMoving({
     required List<String> paths,
-    required List<String> recipients,
+    required FbSendTo to,
   });
 
-  Future<FbItemId> sendText({required String text});
+  Future<FbItemId> sendText({required String text, required FbSendTo to});
 
   Future<void> setPushToken({String? token});
 
@@ -131,7 +138,12 @@ abstract class FbNode implements RustOpaqueInterface {
   /// Space used by FerryBeam (walks the data directory; not per frame).
   Future<FbStorageUsage> storageUsage();
 
-  Future<List<FbItem>> timeline({FbItemId? before, required int limit});
+  /// Newest first; strictly older than `before` when given.
+  Future<List<FbItem>> timeline({
+    required FbScope scope,
+    FbItemId? before,
+    required int limit,
+  });
 
   /// Files this device is serving right now (re-readable upload state).
   Future<List<FbUpload>> uploads();
@@ -254,6 +266,79 @@ class FbConfig {
           enableMdns == other.enableMdns &&
           logDirectives == other.logDirectives &&
           officialServices == other.officialServices;
+}
+
+/// An entry of the conversation list (`Conversation`).
+class FbConversation {
+  /// `All` or `With`.
+  final FbScope scope;
+
+  /// The device's name; empty for `All`.
+  final String name;
+
+  /// The device's platform; `None` for `All`.
+  final String? platform;
+
+  /// The device is a member now (always true for `All`).
+  final bool isMember;
+  final FbItem? last;
+
+  const FbConversation({
+    required this.scope,
+    required this.name,
+    this.platform,
+    required this.isMember,
+    this.last,
+  });
+
+  @override
+  int get hashCode =>
+      scope.hashCode ^
+      name.hashCode ^
+      platform.hashCode ^
+      isMember.hashCode ^
+      last.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FbConversation &&
+          runtimeType == other.runtimeType &&
+          scope == other.scope &&
+          name == other.name &&
+          platform == other.platform &&
+          isMember == other.isMember &&
+          last == other.last;
+}
+
+/// How far one of this device's messages got to one recipient (`Delivery`).
+class FbDelivery {
+  final String device;
+
+  /// `waiting` / `mailed` / `delivered` / `fetched` / `expired` /
+  /// `cancelled` / `refused`.
+  final String state;
+
+  /// Unix ms of the last change.
+  final PlatformInt64 updatedMs;
+
+  const FbDelivery({
+    required this.device,
+    required this.state,
+    required this.updatedMs,
+  });
+
+  @override
+  int get hashCode => device.hashCode ^ state.hashCode ^ updatedMs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FbDelivery &&
+          runtimeType == other.runtimeType &&
+          device == other.device &&
+          state == other.state &&
+          updatedMs == other.updatedMs;
 }
 
 class FbDevice {
@@ -380,6 +465,10 @@ sealed class FbEvent with _$FbEvent {
     required String code,
     required String message,
     FbItemId? item,
+
+    /// The device it is about (`member_forked`, `not_recognized`,
+    /// `sync_stalled`; the recipient for mailbox errors).
+    String? device,
   }) = FbEvent_Error;
 
   /// FerryBeam uses more than 5 GB, or the device has less than 10% free
@@ -428,10 +517,6 @@ class FbFile {
   /// (`direct` / `relay`), persisted by the core. `None` otherwise.
   final String? donePath;
 
-  /// Device ids the sender meant the file for (they download it on their
-  /// own; the others when asked). Empty = every device.
-  final List<String> recipients;
-
   const FbFile({
     required this.name,
     required this.size,
@@ -448,7 +533,6 @@ class FbFile {
     this.errorCode,
     required this.path,
     this.donePath,
-    required this.recipients,
   });
 
   @override
@@ -467,8 +551,7 @@ class FbFile {
       error.hashCode ^
       errorCode.hashCode ^
       path.hashCode ^
-      donePath.hashCode ^
-      recipients.hashCode;
+      donePath.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -489,24 +572,40 @@ class FbFile {
           error == other.error &&
           errorCode == other.errorCode &&
           path == other.path &&
-          donePath == other.donePath &&
-          recipients == other.recipients;
+          donePath == other.donePath;
 }
 
-/// A timeline entry; exactly one of `text` and `file` is set.
+/// A message; exactly one of `text` and `file` is set.
 class FbItem {
   final FbItemId id;
   final PlatformInt64 timestampMs;
+
+  /// The full stamp (sort key with the author).
+  final PlatformInt64 hlc;
   final String authorName;
   final bool isMine;
+
+  /// The author chose "all devices".
+  final bool toAll;
+
+  /// Every device it was sent to (this one included when it was).
+  final List<FbRecipient> recipients;
+
+  /// This device's own messages: the state per recipient, in the order of
+  /// `recipients`. Empty for received ones.
+  final List<FbDelivery> deliveries;
   final String? text;
   final FbFile? file;
 
   const FbItem({
     required this.id,
     required this.timestampMs,
+    required this.hlc,
     required this.authorName,
     required this.isMine,
+    required this.toAll,
+    required this.recipients,
+    required this.deliveries,
     this.text,
     this.file,
   });
@@ -515,8 +614,12 @@ class FbItem {
   int get hashCode =>
       id.hashCode ^
       timestampMs.hashCode ^
+      hlc.hashCode ^
       authorName.hashCode ^
       isMine.hashCode ^
+      toAll.hashCode ^
+      recipients.hashCode ^
+      deliveries.hashCode ^
       text.hashCode ^
       file.hashCode;
 
@@ -527,8 +630,12 @@ class FbItem {
           runtimeType == other.runtimeType &&
           id == other.id &&
           timestampMs == other.timestampMs &&
+          hlc == other.hlc &&
           authorName == other.authorName &&
           isMine == other.isMine &&
+          toAll == other.toAll &&
+          recipients == other.recipients &&
+          deliveries == other.deliveries &&
           text == other.text &&
           file == other.file;
 }
@@ -629,6 +736,65 @@ class FbPairingRequest {
           device == other.device &&
           name == other.name &&
           platform == other.platform;
+}
+
+/// A device a message was sent to (`Recipient`).
+class FbRecipient {
+  final String device;
+
+  /// Current name while a member, otherwise the last one seen.
+  final String name;
+
+  /// `windows` / `android` / ...; `None` when never seen.
+  final String? platform;
+  final bool isSelf;
+
+  const FbRecipient({
+    required this.device,
+    required this.name,
+    this.platform,
+    required this.isSelf,
+  });
+
+  @override
+  int get hashCode =>
+      device.hashCode ^ name.hashCode ^ platform.hashCode ^ isSelf.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FbRecipient &&
+          runtimeType == other.runtimeType &&
+          device == other.device &&
+          name == other.name &&
+          platform == other.platform &&
+          isSelf == other.isSelf;
+}
+
+@freezed
+sealed class FbScope with _$FbScope {
+  const FbScope._();
+
+  /// Every message this device holds.
+  const factory FbScope.everything() = FbScope_Everything;
+
+  /// The "all devices" conversation.
+  const factory FbScope.all() = FbScope_All;
+
+  /// The conversation with `device`.
+  const factory FbScope.with_({required String device}) = FbScope_With;
+}
+
+@freezed
+sealed class FbSendTo with _$FbSendTo {
+  const FbSendTo._();
+
+  /// Every other member at the moment of sending.
+  const factory FbSendTo.all() = FbSendTo_All;
+
+  /// These devices (ids), each another member.
+  const factory FbSendTo.devices({required List<String> devices}) =
+      FbSendTo_Devices;
 }
 
 class FbSettings {

@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 const _a = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const _b = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+const _c = 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc';
 
 FbFile _file({
   String state = 'downloading',
@@ -20,7 +21,6 @@ FbFile _file({
   bool internal = false,
   int? storedAtMs,
   int? exportedAtMs,
-  List<String> recipients = const [],
 }) => FbFile(
   name: 'a.bin',
   size: 1024,
@@ -37,14 +37,19 @@ FbFile _file({
   internal: internal,
   storedAtMs: storedAtMs,
   exportedAtMs: exportedAtMs,
-  recipients: recipients,
 );
 
 FbItem _fileItem(FbFile file) => FbItem(
   id: const FbItemId(author: _a, seq: 7),
   timestampMs: 1794730797073,
+  hlc: 7,
   authorName: 'PC',
   isMine: false,
+  toAll: false,
+  recipients: const [
+    FbRecipient(device: _b, name: 'Phone', platform: 'android', isSelf: true),
+  ],
+  deliveries: const [],
   file: file,
 );
 
@@ -173,8 +178,20 @@ void main() {
         const FbItem(
           id: FbItemId(author: _b, seq: 3),
           timestampMs: 1000,
+          hlc: 3,
           authorName: 'Phone',
           isMine: false,
+          toAll: true,
+          recipients: [
+            FbRecipient(
+              device: _a,
+              name: 'PC',
+              platform: 'windows',
+              isSelf: true,
+            ),
+            FbRecipient(device: _c, name: 'Tablet', isSelf: false),
+          ],
+          deliveries: [],
           text: '你好',
         ),
       );
@@ -182,13 +199,135 @@ void main() {
       expect((item as TextItem).text, '你好');
       expect(item.timestamp.millisecondsSinceEpoch, 1000);
       expect(item.id, const ItemId(_b, 3));
-      // No longer dropped: who sent it and whether it was this device.
+      // Who sent it, whether it was this device, and whom it was for.
       expect(item.authorName, 'Phone');
       expect(item.isMine, isFalse);
-      // TODO(p2p-step4): the current bindings have no recipient list; an
-      // entry of the shared timeline counts as sent to all devices.
       expect(item.toAll, isTrue);
+      expect(item.recipients, const [
+        Recipient(
+          device: _a,
+          name: 'PC',
+          platform: DevicePlatform.windows,
+          isSelf: true,
+        ),
+        Recipient(device: _c, name: 'Tablet'),
+      ]);
+      expect(item.otherRecipients.single.device, _c);
       expect(item.deliveries, isEmpty);
+    });
+
+    test('a message sent from here carries a state per recipient', () {
+      final item = itemFromCore(
+        const FbItem(
+          id: FbItemId(author: _a, seq: 117632523434721281),
+          timestampMs: 1794730797073,
+          hlc: 117632523434721281,
+          authorName: 'PC',
+          isMine: true,
+          toAll: false,
+          recipients: [
+            FbRecipient(
+              device: _b,
+              name: 'Phone',
+              platform: 'android',
+              isSelf: false,
+            ),
+          ],
+          deliveries: [
+            FbDelivery(device: _b, state: 'mailed', updatedMs: 1794730797100),
+          ],
+          text: 'hi',
+        ),
+      );
+      // The stamp is used whole: it is the message's id on every device.
+      expect(item.id.seq, 117632523434721281);
+      expect(item.isMine, isTrue);
+      expect(item.deliveries.single.device, _b);
+      expect(item.deliveries.single.state, DeliveryState.mailed);
+      expect(
+        item.deliveries.single.updatedAt.millisecondsSinceEpoch,
+        1794730797100,
+      );
+    });
+
+    test('delivery states cover every core state', () {
+      const expected = {
+        'waiting': DeliveryState.waiting,
+        'mailed': DeliveryState.mailed,
+        'delivered': DeliveryState.delivered,
+        'fetched': DeliveryState.fetched,
+        'expired': DeliveryState.expired,
+        'cancelled': DeliveryState.cancelled,
+        'refused': DeliveryState.refused,
+      };
+      expected.forEach((core, app) {
+        expect(deliveryStateFromCore(core), app, reason: core);
+      });
+      // Something a newer core knows: not shown.
+      expect(deliveryStateFromCore('something_new'), DeliveryState.cancelled);
+    });
+
+    test('scopes and targets both ways', () {
+      expect(scopeToCore(Scope.everything), const FbScope.everything());
+      expect(scopeToCore(Scope.allDevices), const FbScope.all());
+      expect(
+        scopeToCore(const Scope.withDevice(_b)),
+        const FbScope.with_(device: _b),
+      );
+      for (final scope in [
+        Scope.everything,
+        Scope.allDevices,
+        const Scope.withDevice(_b),
+      ]) {
+        expect(scopeFromCore(scopeToCore(scope)), scope);
+      }
+      expect(sendToCore(SendTo.all), const FbSendTo.all());
+      expect(
+        sendToCore(const SendTo.devices([_b])),
+        const FbSendTo.devices(devices: [_b]),
+      );
+    });
+
+    test('a conversation keeps the platform of a device that left', () {
+      final c = conversationFromCore(
+        const FbConversation(
+          scope: FbScope.with_(device: _b),
+          name: 'Old phone',
+          platform: 'android',
+          isMember: false,
+        ),
+      );
+      expect(c.scope, const Scope.withDevice(_b));
+      expect(c.name, 'Old phone');
+      expect(c.platform, DevicePlatform.android);
+      expect(c.isMember, isFalse);
+      expect(c.last, isNull);
+      final all = conversationFromCore(
+        FbConversation(
+          scope: const FbScope.all(),
+          name: '',
+          isMember: true,
+          last: _fileItem(_file()),
+        ),
+      );
+      expect(all.scope, Scope.allDevices);
+      expect(all.platform, isNull);
+      expect(all.last, isA<FileItem>());
+    });
+
+    test('a file whose sources are all gone says why', () {
+      final item = itemFromCore(
+        _fileItem(
+          _file(
+            state: 'source_unavailable',
+            path: 'offline',
+            errorCode: 'not_member',
+            error: 'no member holds this file any more',
+          ),
+        ),
+      ) as FileItem;
+      expect(item.state, FileState.sourceUnavailable);
+      expect(item.error, 'not_member');
     });
 
     test('downloading file carries path and rate', () {
@@ -352,6 +491,19 @@ void main() {
       final err = plain.single as BackendError;
       expect(err.code, 'source_unavailable');
       expect(err.item, const ItemId(_a, 7));
+      expect(err.device, isNull);
+
+      // The device an error is about is passed on.
+      final forked =
+          eventsFromCore(
+                const FbEvent.error(
+                  code: 'member_forked',
+                  message: 'member bbbbbbbbbb signed two operations',
+                  device: _b,
+                ),
+              ).single
+              as BackendError;
+      expect(forked.device, _b);
 
       final removed = eventsFromCore(
         const FbEvent.error(code: 'removed_from_circle', message: 'removed'),

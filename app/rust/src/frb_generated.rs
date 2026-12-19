@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1220180578;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 2003598507;
 
 // Section: executor
 
@@ -259,6 +259,55 @@ fn wire__crate__api__node__FbNode_confirm_relay_impl(
         },
     )
 }
+fn wire__crate__api__node__FbNode_conversations_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "FbNode_conversations",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FbNode>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::node::FbError>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = crate::api::node::FbNode::conversations(&*api_that_guard)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__node__FbNode_create_pairing_ticket_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -353,6 +402,57 @@ fn wire__crate__api__node__FbNode_delete_impl(
                     }
                     let api_that_guard = api_that_guard.unwrap();
                     let output_ok = crate::api::node::FbNode::delete(&*api_that_guard, api_id)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__node__FbNode_delete_everywhere_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "FbNode_delete_everywhere",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FbNode>,
+            >>::sse_decode(&mut deserializer);
+            let api_id = <crate::api::node::FbItemId>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::node::FbError>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok =
+                        crate::api::node::FbNode::delete_everywhere(&*api_that_guard, api_id)?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -1253,7 +1353,7 @@ fn wire__crate__api__node__FbNode_send_files_impl(
                 flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FbNode>,
             >>::sse_decode(&mut deserializer);
             let api_paths = <Vec<String>>::sse_decode(&mut deserializer);
-            let api_recipients = <Vec<String>>::sse_decode(&mut deserializer);
+            let api_to = <crate::api::node::FbSendTo>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, crate::api::node::FbError>(
@@ -1278,7 +1378,7 @@ fn wire__crate__api__node__FbNode_send_files_impl(
                         let output_ok = crate::api::node::FbNode::send_files(
                             &*api_that_guard,
                             api_paths,
-                            api_recipients,
+                            api_to,
                         )
                         .await?;
                         std::result::Result::Ok(output_ok)
@@ -1315,7 +1415,7 @@ fn wire__crate__api__node__FbNode_send_files_moving_impl(
                 flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FbNode>,
             >>::sse_decode(&mut deserializer);
             let api_paths = <Vec<String>>::sse_decode(&mut deserializer);
-            let api_recipients = <Vec<String>>::sse_decode(&mut deserializer);
+            let api_to = <crate::api::node::FbSendTo>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, crate::api::node::FbError>(
@@ -1340,7 +1440,7 @@ fn wire__crate__api__node__FbNode_send_files_moving_impl(
                         let output_ok = crate::api::node::FbNode::send_files_moving(
                             &*api_that_guard,
                             api_paths,
-                            api_recipients,
+                            api_to,
                         )
                         .await?;
                         std::result::Result::Ok(output_ok)
@@ -1377,6 +1477,7 @@ fn wire__crate__api__node__FbNode_send_text_impl(
                 flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FbNode>,
             >>::sse_decode(&mut deserializer);
             let api_text = <String>::sse_decode(&mut deserializer);
+            let api_to = <crate::api::node::FbSendTo>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, crate::api::node::FbError>((move || {
@@ -1395,7 +1496,7 @@ fn wire__crate__api__node__FbNode_send_text_impl(
                     }
                     let api_that_guard = api_that_guard.unwrap();
                     let output_ok =
-                        crate::api::node::FbNode::send_text(&*api_that_guard, api_text)?;
+                        crate::api::node::FbNode::send_text(&*api_that_guard, api_text, api_to)?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -1734,6 +1835,7 @@ fn wire__crate__api__node__FbNode_timeline_impl(
             let api_that = <RustOpaqueMoi<
                 flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FbNode>,
             >>::sse_decode(&mut deserializer);
+            let api_scope = <crate::api::node::FbScope>::sse_decode(&mut deserializer);
             let api_before = <Option<crate::api::node::FbItemId>>::sse_decode(&mut deserializer);
             let api_limit = <i32>::sse_decode(&mut deserializer);
             deserializer.end();
@@ -1755,6 +1857,7 @@ fn wire__crate__api__node__FbNode_timeline_impl(
                     let api_that_guard = api_that_guard.unwrap();
                     let output_ok = crate::api::node::FbNode::timeline(
                         &*api_that_guard,
+                        api_scope,
                         api_before,
                         api_limit,
                     )?;
@@ -2054,6 +2157,38 @@ impl SseDecode for crate::api::node::FbConfig {
     }
 }
 
+impl SseDecode for crate::api::node::FbConversation {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_scope = <crate::api::node::FbScope>::sse_decode(deserializer);
+        let mut var_name = <String>::sse_decode(deserializer);
+        let mut var_platform = <Option<String>>::sse_decode(deserializer);
+        let mut var_isMember = <bool>::sse_decode(deserializer);
+        let mut var_last = <Option<crate::api::node::FbItem>>::sse_decode(deserializer);
+        return crate::api::node::FbConversation {
+            scope: var_scope,
+            name: var_name,
+            platform: var_platform,
+            is_member: var_isMember,
+            last: var_last,
+        };
+    }
+}
+
+impl SseDecode for crate::api::node::FbDelivery {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_device = <String>::sse_decode(deserializer);
+        let mut var_state = <String>::sse_decode(deserializer);
+        let mut var_updatedMs = <i64>::sse_decode(deserializer);
+        return crate::api::node::FbDelivery {
+            device: var_device,
+            state: var_state,
+            updated_ms: var_updatedMs,
+        };
+    }
+}
+
 impl SseDecode for crate::api::node::FbDevice {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -2182,10 +2317,12 @@ impl SseDecode for crate::api::node::FbEvent {
                 let mut var_code = <String>::sse_decode(deserializer);
                 let mut var_message = <String>::sse_decode(deserializer);
                 let mut var_item = <Option<crate::api::node::FbItemId>>::sse_decode(deserializer);
+                let mut var_device = <Option<String>>::sse_decode(deserializer);
                 return crate::api::node::FbEvent::Error {
                     code: var_code,
                     message: var_message,
                     item: var_item,
+                    device: var_device,
                 };
             }
             10 => {
@@ -2229,7 +2366,6 @@ impl SseDecode for crate::api::node::FbFile {
         let mut var_errorCode = <Option<String>>::sse_decode(deserializer);
         let mut var_path = <String>::sse_decode(deserializer);
         let mut var_donePath = <Option<String>>::sse_decode(deserializer);
-        let mut var_recipients = <Vec<String>>::sse_decode(deserializer);
         return crate::api::node::FbFile {
             name: var_name,
             size: var_size,
@@ -2246,7 +2382,6 @@ impl SseDecode for crate::api::node::FbFile {
             error_code: var_errorCode,
             path: var_path,
             done_path: var_donePath,
-            recipients: var_recipients,
         };
     }
 }
@@ -2256,15 +2391,23 @@ impl SseDecode for crate::api::node::FbItem {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_id = <crate::api::node::FbItemId>::sse_decode(deserializer);
         let mut var_timestampMs = <i64>::sse_decode(deserializer);
+        let mut var_hlc = <i64>::sse_decode(deserializer);
         let mut var_authorName = <String>::sse_decode(deserializer);
         let mut var_isMine = <bool>::sse_decode(deserializer);
+        let mut var_toAll = <bool>::sse_decode(deserializer);
+        let mut var_recipients = <Vec<crate::api::node::FbRecipient>>::sse_decode(deserializer);
+        let mut var_deliveries = <Vec<crate::api::node::FbDelivery>>::sse_decode(deserializer);
         let mut var_text = <Option<String>>::sse_decode(deserializer);
         let mut var_file = <Option<crate::api::node::FbFile>>::sse_decode(deserializer);
         return crate::api::node::FbItem {
             id: var_id,
             timestamp_ms: var_timestampMs,
+            hlc: var_hlc,
             author_name: var_authorName,
             is_mine: var_isMine,
+            to_all: var_toAll,
+            recipients: var_recipients,
+            deliveries: var_deliveries,
             text: var_text,
             file: var_file,
         };
@@ -2320,6 +2463,65 @@ impl SseDecode for crate::api::node::FbPairingRequest {
             name: var_name,
             platform: var_platform,
         };
+    }
+}
+
+impl SseDecode for crate::api::node::FbRecipient {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_device = <String>::sse_decode(deserializer);
+        let mut var_name = <String>::sse_decode(deserializer);
+        let mut var_platform = <Option<String>>::sse_decode(deserializer);
+        let mut var_isSelf = <bool>::sse_decode(deserializer);
+        return crate::api::node::FbRecipient {
+            device: var_device,
+            name: var_name,
+            platform: var_platform,
+            is_self: var_isSelf,
+        };
+    }
+}
+
+impl SseDecode for crate::api::node::FbScope {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut tag_ = <i32>::sse_decode(deserializer);
+        match tag_ {
+            0 => {
+                return crate::api::node::FbScope::Everything;
+            }
+            1 => {
+                return crate::api::node::FbScope::All;
+            }
+            2 => {
+                let mut var_device = <String>::sse_decode(deserializer);
+                return crate::api::node::FbScope::With { device: var_device };
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
+    }
+}
+
+impl SseDecode for crate::api::node::FbSendTo {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut tag_ = <i32>::sse_decode(deserializer);
+        match tag_ {
+            0 => {
+                return crate::api::node::FbSendTo::All;
+            }
+            1 => {
+                let mut var_devices = <Vec<String>>::sse_decode(deserializer);
+                return crate::api::node::FbSendTo::Devices {
+                    devices: var_devices,
+                };
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
     }
 }
 
@@ -2419,6 +2621,30 @@ impl SseDecode for Vec<String> {
     }
 }
 
+impl SseDecode for Vec<crate::api::node::FbConversation> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::node::FbConversation>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::node::FbDelivery> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::node::FbDelivery>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::api::node::FbItem> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -2464,6 +2690,18 @@ impl SseDecode for Vec<crate::api::node::FbPairingRequest> {
             ans_.push(<crate::api::node::FbPairingRequest>::sse_decode(
                 deserializer,
             ));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::node::FbRecipient> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::node::FbRecipient>::sse_decode(deserializer));
         }
         return ans_;
     }
@@ -2609,56 +2847,60 @@ fn pde_ffi_dispatcher_primary_impl(
         2 => wire__crate__api__node__FbNode_circle_impl(port, ptr, rust_vec_len, data_len),
         3 => wire__crate__api__node__FbNode_cleanup_impl(port, ptr, rust_vec_len, data_len),
         4 => wire__crate__api__node__FbNode_confirm_relay_impl(port, ptr, rust_vec_len, data_len),
-        5 => wire__crate__api__node__FbNode_create_pairing_ticket_impl(
+        5 => wire__crate__api__node__FbNode_conversations_impl(port, ptr, rust_vec_len, data_len),
+        6 => wire__crate__api__node__FbNode_create_pairing_ticket_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        6 => wire__crate__api__node__FbNode_delete_impl(port, ptr, rust_vec_len, data_len),
-        7 => wire__crate__api__node__FbNode_delete_stored_impl(port, ptr, rust_vec_len, data_len),
-        8 => wire__crate__api__node__FbNode_device_impl(port, ptr, rust_vec_len, data_len),
-        9 => wire__crate__api__node__FbNode_download_impl(port, ptr, rust_vec_len, data_len),
-        10 => wire__crate__api__node__FbNode_events_impl(port, ptr, rust_vec_len, data_len),
-        11 => wire__crate__api__node__FbNode_export_impl(port, ptr, rust_vec_len, data_len),
-        12 => wire__crate__api__node__FbNode_handle_push_impl(port, ptr, rust_vec_len, data_len),
-        13 => wire__crate__api__node__FbNode_item_impl(port, ptr, rust_vec_len, data_len),
-        14 => wire__crate__api__node__FbNode_join_impl(port, ptr, rust_vec_len, data_len),
-        15 => wire__crate__api__node__FbNode_leave_circle_impl(port, ptr, rust_vec_len, data_len),
-        16 => wire__crate__api__node__FbNode_mark_exported_impl(port, ptr, rust_vec_len, data_len),
-        17 => {
+        7 => wire__crate__api__node__FbNode_delete_impl(port, ptr, rust_vec_len, data_len),
+        8 => {
+            wire__crate__api__node__FbNode_delete_everywhere_impl(port, ptr, rust_vec_len, data_len)
+        }
+        9 => wire__crate__api__node__FbNode_delete_stored_impl(port, ptr, rust_vec_len, data_len),
+        10 => wire__crate__api__node__FbNode_device_impl(port, ptr, rust_vec_len, data_len),
+        11 => wire__crate__api__node__FbNode_download_impl(port, ptr, rust_vec_len, data_len),
+        12 => wire__crate__api__node__FbNode_events_impl(port, ptr, rust_vec_len, data_len),
+        13 => wire__crate__api__node__FbNode_export_impl(port, ptr, rust_vec_len, data_len),
+        14 => wire__crate__api__node__FbNode_handle_push_impl(port, ptr, rust_vec_len, data_len),
+        15 => wire__crate__api__node__FbNode_item_impl(port, ptr, rust_vec_len, data_len),
+        16 => wire__crate__api__node__FbNode_join_impl(port, ptr, rust_vec_len, data_len),
+        17 => wire__crate__api__node__FbNode_leave_circle_impl(port, ptr, rust_vec_len, data_len),
+        18 => wire__crate__api__node__FbNode_mark_exported_impl(port, ptr, rust_vec_len, data_len),
+        19 => {
             wire__crate__api__node__FbNode_network_changed_impl(port, ptr, rust_vec_len, data_len)
         }
-        18 => wire__crate__api__node__FbNode_pending_pairing_requests_impl(
+        20 => wire__crate__api__node__FbNode_pending_pairing_requests_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        19 => {
+        21 => {
             wire__crate__api__node__FbNode_relay_connected_impl(port, ptr, rust_vec_len, data_len)
         }
-        20 => wire__crate__api__node__FbNode_remove_member_impl(port, ptr, rust_vec_len, data_len),
-        21 => wire__crate__api__node__FbNode_rename_impl(port, ptr, rust_vec_len, data_len),
-        22 => {
+        22 => wire__crate__api__node__FbNode_remove_member_impl(port, ptr, rust_vec_len, data_len),
+        23 => wire__crate__api__node__FbNode_rename_impl(port, ptr, rust_vec_len, data_len),
+        24 => {
             wire__crate__api__node__FbNode_respond_pairing_impl(port, ptr, rust_vec_len, data_len)
         }
-        23 => wire__crate__api__node__FbNode_send_files_impl(port, ptr, rust_vec_len, data_len),
-        24 => {
+        25 => wire__crate__api__node__FbNode_send_files_impl(port, ptr, rust_vec_len, data_len),
+        26 => {
             wire__crate__api__node__FbNode_send_files_moving_impl(port, ptr, rust_vec_len, data_len)
         }
-        25 => wire__crate__api__node__FbNode_send_text_impl(port, ptr, rust_vec_len, data_len),
-        26 => wire__crate__api__node__FbNode_set_push_token_impl(port, ptr, rust_vec_len, data_len),
-        27 => wire__crate__api__node__FbNode_set_settings_impl(port, ptr, rust_vec_len, data_len),
-        28 => wire__crate__api__node__FbNode_settings_impl(port, ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__node__FbNode_shutdown_impl(port, ptr, rust_vec_len, data_len),
-        30 => wire__crate__api__node__FbNode_start_impl(port, ptr, rust_vec_len, data_len),
-        31 => wire__crate__api__node__FbNode_storage_usage_impl(port, ptr, rust_vec_len, data_len),
-        32 => wire__crate__api__node__FbNode_timeline_impl(port, ptr, rust_vec_len, data_len),
-        33 => wire__crate__api__node__FbNode_uploads_impl(port, ptr, rust_vec_len, data_len),
-        34 => wire__crate__api__node__default_dirs_impl(port, ptr, rust_vec_len, data_len),
-        35 => wire__crate__api__node__init_app_impl(port, ptr, rust_vec_len, data_len),
-        36 => wire__crate__api__node__read_log_impl(port, ptr, rust_vec_len, data_len),
+        27 => wire__crate__api__node__FbNode_send_text_impl(port, ptr, rust_vec_len, data_len),
+        28 => wire__crate__api__node__FbNode_set_push_token_impl(port, ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__node__FbNode_set_settings_impl(port, ptr, rust_vec_len, data_len),
+        30 => wire__crate__api__node__FbNode_settings_impl(port, ptr, rust_vec_len, data_len),
+        31 => wire__crate__api__node__FbNode_shutdown_impl(port, ptr, rust_vec_len, data_len),
+        32 => wire__crate__api__node__FbNode_start_impl(port, ptr, rust_vec_len, data_len),
+        33 => wire__crate__api__node__FbNode_storage_usage_impl(port, ptr, rust_vec_len, data_len),
+        34 => wire__crate__api__node__FbNode_timeline_impl(port, ptr, rust_vec_len, data_len),
+        35 => wire__crate__api__node__FbNode_uploads_impl(port, ptr, rust_vec_len, data_len),
+        36 => wire__crate__api__node__default_dirs_impl(port, ptr, rust_vec_len, data_len),
+        37 => wire__crate__api__node__init_app_impl(port, ptr, rust_vec_len, data_len),
+        38 => wire__crate__api__node__read_log_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -2671,7 +2913,7 @@ fn pde_ffi_dispatcher_sync_impl(
 ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
-        37 => wire__crate__api__node__relay_confirm_threshold_impl(ptr, rust_vec_len, data_len),
+        39 => wire__crate__api__node__relay_confirm_threshold_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -2751,6 +2993,49 @@ impl flutter_rust_bridge::IntoDart for crate::api::node::FbConfig {
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::node::FbConfig {}
 impl flutter_rust_bridge::IntoIntoDart<crate::api::node::FbConfig> for crate::api::node::FbConfig {
     fn into_into_dart(self) -> crate::api::node::FbConfig {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::node::FbConversation {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.scope.into_into_dart().into_dart(),
+            self.name.into_into_dart().into_dart(),
+            self.platform.into_into_dart().into_dart(),
+            self.is_member.into_into_dart().into_dart(),
+            self.last.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::node::FbConversation
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::node::FbConversation>
+    for crate::api::node::FbConversation
+{
+    fn into_into_dart(self) -> crate::api::node::FbConversation {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::node::FbDelivery {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.device.into_into_dart().into_dart(),
+            self.state.into_into_dart().into_dart(),
+            self.updated_ms.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::node::FbDelivery {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::node::FbDelivery>
+    for crate::api::node::FbDelivery
+{
+    fn into_into_dart(self) -> crate::api::node::FbDelivery {
         self
     }
 }
@@ -2878,11 +3163,13 @@ impl flutter_rust_bridge::IntoDart for crate::api::node::FbEvent {
                 code,
                 message,
                 item,
+                device,
             } => [
                 9.into_dart(),
                 code.into_into_dart().into_dart(),
                 message.into_into_dart().into_dart(),
                 item.into_into_dart().into_dart(),
+                device.into_into_dart().into_dart(),
             ]
             .into_dart(),
             crate::api::node::FbEvent::StorageWarning {
@@ -2932,7 +3219,6 @@ impl flutter_rust_bridge::IntoDart for crate::api::node::FbFile {
             self.error_code.into_into_dart().into_dart(),
             self.path.into_into_dart().into_dart(),
             self.done_path.into_into_dart().into_dart(),
-            self.recipients.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -2949,8 +3235,12 @@ impl flutter_rust_bridge::IntoDart for crate::api::node::FbItem {
         [
             self.id.into_into_dart().into_dart(),
             self.timestamp_ms.into_into_dart().into_dart(),
+            self.hlc.into_into_dart().into_dart(),
             self.author_name.into_into_dart().into_dart(),
             self.is_mine.into_into_dart().into_dart(),
+            self.to_all.into_into_dart().into_dart(),
+            self.recipients.into_into_dart().into_dart(),
+            self.deliveries.into_into_dart().into_dart(),
             self.text.into_into_dart().into_dart(),
             self.file.into_into_dart().into_dart(),
         ]
@@ -3021,6 +3311,67 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::node::FbPairingRequest>
     for crate::api::node::FbPairingRequest
 {
     fn into_into_dart(self) -> crate::api::node::FbPairingRequest {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::node::FbRecipient {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.device.into_into_dart().into_dart(),
+            self.name.into_into_dart().into_dart(),
+            self.platform.into_into_dart().into_dart(),
+            self.is_self.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::node::FbRecipient {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::node::FbRecipient>
+    for crate::api::node::FbRecipient
+{
+    fn into_into_dart(self) -> crate::api::node::FbRecipient {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::node::FbScope {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            crate::api::node::FbScope::Everything => [0.into_dart()].into_dart(),
+            crate::api::node::FbScope::All => [1.into_dart()].into_dart(),
+            crate::api::node::FbScope::With { device } => {
+                [2.into_dart(), device.into_into_dart().into_dart()].into_dart()
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::node::FbScope {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::node::FbScope> for crate::api::node::FbScope {
+    fn into_into_dart(self) -> crate::api::node::FbScope {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::node::FbSendTo {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            crate::api::node::FbSendTo::All => [0.into_dart()].into_dart(),
+            crate::api::node::FbSendTo::Devices { devices } => {
+                [1.into_dart(), devices.into_into_dart().into_dart()].into_dart()
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::node::FbSendTo {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::node::FbSendTo> for crate::api::node::FbSendTo {
+    fn into_into_dart(self) -> crate::api::node::FbSendTo {
         self
     }
 }
@@ -3175,6 +3526,26 @@ impl SseEncode for crate::api::node::FbConfig {
     }
 }
 
+impl SseEncode for crate::api::node::FbConversation {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <crate::api::node::FbScope>::sse_encode(self.scope, serializer);
+        <String>::sse_encode(self.name, serializer);
+        <Option<String>>::sse_encode(self.platform, serializer);
+        <bool>::sse_encode(self.is_member, serializer);
+        <Option<crate::api::node::FbItem>>::sse_encode(self.last, serializer);
+    }
+}
+
+impl SseEncode for crate::api::node::FbDelivery {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.device, serializer);
+        <String>::sse_encode(self.state, serializer);
+        <i64>::sse_encode(self.updated_ms, serializer);
+    }
+}
+
 impl SseEncode for crate::api::node::FbDevice {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -3279,11 +3650,13 @@ impl SseEncode for crate::api::node::FbEvent {
                 code,
                 message,
                 item,
+                device,
             } => {
                 <i32>::sse_encode(9, serializer);
                 <String>::sse_encode(code, serializer);
                 <String>::sse_encode(message, serializer);
                 <Option<crate::api::node::FbItemId>>::sse_encode(item, serializer);
+                <Option<String>>::sse_encode(device, serializer);
             }
             crate::api::node::FbEvent::StorageWarning {
                 total_bytes,
@@ -3326,7 +3699,6 @@ impl SseEncode for crate::api::node::FbFile {
         <Option<String>>::sse_encode(self.error_code, serializer);
         <String>::sse_encode(self.path, serializer);
         <Option<String>>::sse_encode(self.done_path, serializer);
-        <Vec<String>>::sse_encode(self.recipients, serializer);
     }
 }
 
@@ -3335,8 +3707,12 @@ impl SseEncode for crate::api::node::FbItem {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <crate::api::node::FbItemId>::sse_encode(self.id, serializer);
         <i64>::sse_encode(self.timestamp_ms, serializer);
+        <i64>::sse_encode(self.hlc, serializer);
         <String>::sse_encode(self.author_name, serializer);
         <bool>::sse_encode(self.is_mine, serializer);
+        <bool>::sse_encode(self.to_all, serializer);
+        <Vec<crate::api::node::FbRecipient>>::sse_encode(self.recipients, serializer);
+        <Vec<crate::api::node::FbDelivery>>::sse_encode(self.deliveries, serializer);
         <Option<String>>::sse_encode(self.text, serializer);
         <Option<crate::api::node::FbFile>>::sse_encode(self.file, serializer);
     }
@@ -3371,6 +3747,55 @@ impl SseEncode for crate::api::node::FbPairingRequest {
         <String>::sse_encode(self.device, serializer);
         <String>::sse_encode(self.name, serializer);
         <String>::sse_encode(self.platform, serializer);
+    }
+}
+
+impl SseEncode for crate::api::node::FbRecipient {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.device, serializer);
+        <String>::sse_encode(self.name, serializer);
+        <Option<String>>::sse_encode(self.platform, serializer);
+        <bool>::sse_encode(self.is_self, serializer);
+    }
+}
+
+impl SseEncode for crate::api::node::FbScope {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        match self {
+            crate::api::node::FbScope::Everything => {
+                <i32>::sse_encode(0, serializer);
+            }
+            crate::api::node::FbScope::All => {
+                <i32>::sse_encode(1, serializer);
+            }
+            crate::api::node::FbScope::With { device } => {
+                <i32>::sse_encode(2, serializer);
+                <String>::sse_encode(device, serializer);
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
+    }
+}
+
+impl SseEncode for crate::api::node::FbSendTo {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        match self {
+            crate::api::node::FbSendTo::All => {
+                <i32>::sse_encode(0, serializer);
+            }
+            crate::api::node::FbSendTo::Devices { devices } => {
+                <i32>::sse_encode(1, serializer);
+                <Vec<String>>::sse_encode(devices, serializer);
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
     }
 }
 
@@ -3439,6 +3864,26 @@ impl SseEncode for Vec<String> {
     }
 }
 
+impl SseEncode for Vec<crate::api::node::FbConversation> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::node::FbConversation>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::node::FbDelivery> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::node::FbDelivery>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::api::node::FbItem> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -3475,6 +3920,16 @@ impl SseEncode for Vec<crate::api::node::FbPairingRequest> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <crate::api::node::FbPairingRequest>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::node::FbRecipient> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::node::FbRecipient>::sse_encode(item, serializer);
         }
     }
 }

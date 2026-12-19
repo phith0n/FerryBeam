@@ -108,12 +108,12 @@ class _AppShellState extends State<AppShell> {
       _settingsRequests = platform.settingsRequests.listen(
         (_) => _showSettings(),
       );
-      _notificationTaps = platform.notificationTaps.listen((target) {
-        final scope = Scope.parse(target);
-        if (scope != null) _openConversation(scope);
-      });
+      _notificationTaps = platform.notificationTaps.listen(_onNotificationTap);
       platform.takeInitialShare().then((share) {
         if (share != null) _onShare(share);
+      });
+      platform.takeNotificationTap().then((target) {
+        if (target != null) _onNotificationTap(target);
       });
     }
     final l = L10n.of(context);
@@ -150,6 +150,17 @@ class _AppShellState extends State<AppShell> {
     _index = index;
     if (index == _timeline) _unseenArrivals = false;
   });
+
+  /// A tapped notification. What it carries comes from outside: it only
+  /// ever opens a conversation this device has (or "All devices").
+  Future<void> _onNotificationTap(String target) async {
+    final controller = AppScope.read(context);
+    // A tap can launch the app: wait until the node is running.
+    await controller.whenReady;
+    if (!mounted) return;
+    final scope = conversationFromTap(controller, target);
+    if (scope != null) _openConversation(scope);
+  }
 
   void _openConversation(Scope scope) {
     if (!mounted) return;
@@ -661,6 +672,24 @@ class _RailItem extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The conversation a notification's [target] names, if it is one
+/// [controller] knows: "All devices", the one conversation of a device with
+/// at most one other device, or a device that is a member or has a
+/// conversation here. Anything else (malformed, or made up by someone else)
+/// is null.
+Scope? conversationFromTap(AppController controller, String target) {
+  if (target.length > 80) return null;
+  final scope = Scope.parse(target);
+  if (scope == null) return null;
+  if (scope.isAllDevices || scope.isEverything) return scope;
+  final id = scope.deviceId!;
+  if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(id)) return null;
+  final known =
+      controller.deviceOf(id) != null ||
+      controller.conversations.any((c) => c.scope == scope);
+  return known ? scope : null;
 }
 
 /// Notifications of one conversation replace each other; different

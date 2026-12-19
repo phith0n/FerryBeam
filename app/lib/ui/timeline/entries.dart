@@ -1081,7 +1081,15 @@ class _FileStatus extends StatelessWidget {
               child: Icon(Icons.link_off_rounded, size: 14, color: c.danger),
             ),
             const SizedBox(width: 5),
-            Expanded(child: line(l.fileSourceGone(authorName))),
+            Expanded(
+              child: line(
+                // The sender and every other device that had it are no
+                // longer the user's devices: it can never be fetched.
+                item.error == 'not_member'
+                    ? l.fileSourcesLeft(authorName)
+                    : l.fileSourceGone(authorName),
+              ),
+            ),
           ],
         );
 

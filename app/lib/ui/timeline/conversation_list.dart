@@ -90,6 +90,7 @@ List<Conversation> conversationRows(AppController app) {
         Conversation(
           scope: c.scope,
           name: c.name,
+          platform: c.platform,
           isMember: false,
           last: c.last,
         ),
@@ -219,9 +220,10 @@ class _ConversationRow extends StatelessWidget {
           child: Icon(
             all
                 ? Icons.devices_rounded
-                : member == null
-                ? Icons.devices_other_rounded
-                : platformIconData(member.device.platform),
+                : switch (member?.device.platform ?? conversation.platform) {
+                    final p? => platformIconData(p),
+                    null => Icons.devices_other_rounded,
+                  },
             size: 20,
             color: left ? c.inkFaint : c.inkSoft,
           ),

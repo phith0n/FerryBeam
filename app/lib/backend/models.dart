@@ -240,6 +240,7 @@ class Recipient {
   const Recipient({
     required this.device,
     required this.name,
+    this.platform,
     this.isSelf = false,
   });
 
@@ -248,6 +249,9 @@ class Recipient {
   /// The device's current name if it is still a member, otherwise the
   /// name it had when it was last seen.
   final String name;
+
+  /// The same way; null when this device never saw it.
+  final DevicePlatform? platform;
   final bool isSelf;
 
   @override
@@ -255,10 +259,11 @@ class Recipient {
       other is Recipient &&
       other.device == device &&
       other.name == name &&
+      other.platform == platform &&
       other.isSelf == isSelf;
 
   @override
-  int get hashCode => Object.hash(device, name, isSelf);
+  int get hashCode => Object.hash(device, name, platform, isSelf);
 }
 
 /// The state of one message for one of its recipients, on the device that
@@ -382,6 +387,7 @@ class Conversation {
   const Conversation({
     required this.scope,
     this.name = '',
+    this.platform,
     this.isMember = true,
     this.last,
   });
@@ -391,6 +397,10 @@ class Conversation {
 
   /// The device's name; empty for "All devices" (the UI has the words).
   final String name;
+
+  /// The device's platform (the last one seen for a device that left);
+  /// null for "All devices".
+  final DevicePlatform? platform;
 
   /// The device is one of the user's devices now (always true for "All
   /// devices"). A removed device's conversation is read-only.
@@ -896,13 +906,22 @@ class StorageWarning extends BackendEvent {
 }
 
 class BackendError extends BackendEvent {
-  const BackendError({required this.code, required this.message, this.item});
+  const BackendError({
+    required this.code,
+    required this.message,
+    this.item,
+    this.device,
+  });
 
   /// Machine-readable, stable across languages; the UI maps known codes to
   /// its own wording and falls back to [message].
   final String code;
   final String message;
   final ItemId? item;
+
+  /// The device it is about: the member in `member_forked`,
+  /// `not_recognized`, `sync_stalled`; the recipient in mailbox errors.
+  final String? device;
 }
 
 /// Thrown by backend calls that fail for a reason the user can act on.

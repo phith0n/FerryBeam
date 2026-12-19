@@ -11,6 +11,7 @@ import 'package:ferrybeam/platform/relay_probe.dart';
 import 'package:ferrybeam/state/app_controller.dart';
 import 'package:ferrybeam/theme/theme.dart';
 import 'package:ferrybeam/ui/devices/device_detail.dart';
+import 'package:ferrybeam/ui/shell.dart' show conversationFromTap;
 import 'package:ferrybeam/ui/settings/connection_settings.dart';
 import 'package:ferrybeam/ui/timeline/entries.dart';
 import 'package:ferrybeam/ui/timeline/full_text_page.dart';
@@ -2324,6 +2325,22 @@ void main() {
         'from the laptop',
       );
 
+      // A tap carries outside data: only conversations this device has.
+      for (final made in [
+        'with:${'ab' * 32}',
+        'with:../../etc',
+        'nonsense',
+        'with:${FakeBackend.phoneId.toUpperCase()}',
+      ]) {
+        expect(conversationFromTap(h.controller, made), isNull, reason: made);
+        h.platform.notificationTapController.add(made);
+        await tester.pump();
+        await tester.pump();
+        expect(h.controller.openScope, _laptop, reason: made);
+      }
+      expect(conversationFromTap(h.controller, 'all'), Scope.allDevices);
+      expect(conversationFromTap(h.controller, _phone.key), _phone);
+
       // What arrives in the open conversation is not unread.
       h.backend.simulateIncomingText(FakeBackend.laptopId, 'seen at once');
       await tester.pump();
@@ -3225,10 +3242,29 @@ void main() {
       );
       // What is here stays readable; nothing can be sent.
       expect(find.textContaining('Design review'), findsOneWidget);
+      // Its file that never came can no longer come, and says so instead of
+      // waiting for it.
+      final dataset = h.controller.openItems.whereType<FileItem>().firstWhere(
+        (f) => f.name == 'training-set.zip',
+      );
+      expect(dataset.state, FileState.sourceUnavailable);
+      expect(
+        find.text(
+          "Work laptop is no longer one of your devices, so this file can't "
+          'be downloaded any more.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Waiting for Work laptop'), findsNothing);
       expect(find.byKey(const ValueKey('composer-read-only')), findsOneWidget);
       expect(find.byType(TextField), findsNothing);
       expect(
-        find.textContaining('Work laptop is no longer one of your devices'),
+        find.descendant(
+          of: find.byKey(const ValueKey('composer-read-only')),
+          matching: find.textContaining(
+            'Work laptop is no longer one of your devices',
+          ),
+        ),
         findsOneWidget,
       );
       await h.close(tester);

@@ -14,6 +14,8 @@ constexpr UINT_PTR kMenuQuit = 2;
 constexpr wchar_t kRunKey[] =
     L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 constexpr wchar_t kRunValue[] = L"FerryBeam";
+// `with:` and a 64-character device id fit with room to spare.
+constexpr size_t kMaxTarget = 80;
 
 std::wstring Utf16FromUtf8(const std::string& utf8) {
   if (utf8.empty()) {
@@ -133,10 +135,12 @@ void DesktopIntegration::ShowTrayMenu() {
 }
 
 void DesktopIntegration::Notify(const std::wstring& title,
-                                const std::wstring& body) {
+                                const std::wstring& body,
+                                const std::string& target) {
   if (!tray_added_) {
     return;
   }
+  balloon_target_ = target.size() <= kMaxTarget ? target : std::string();
   NOTIFYICONDATAW data = tray_;
   data.uFlags |= NIF_INFO;
   data.dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON | NIIF_RESPECT_QUIET_TIME;
@@ -185,9 +189,24 @@ std::optional<LRESULT> DesktopIntegration::HandleMessage(HWND hwnd,
     case kTrayCallback:
       // With NOTIFYICON_VERSION_4 the event is in the low word of lparam.
       switch (LOWORD(lparam)) {
+        case NIN_BALLOONUSERCLICK:
+          ShowWindowToFront();
+          // The notification was about a conversation: Dart opens it (if
+          // it is one it knows).
+          if (!balloon_target_.empty() && channel_) {
+            channel_->InvokeMethod(
+                "notificationTapped",
+                std::make_unique<flutter::EncodableValue>(flutter::EncodableMap{
+                    {flutter::EncodableValue("target"),
+                     flutter::EncodableValue(balloon_target_)}}));
+          }
+          balloon_target_.clear();
+          break;
+        case NIN_BALLOONTIMEOUT:
+          balloon_target_.clear();
+          break;
         case NIN_SELECT:
         case NIN_KEYSELECT:
-        case NIN_BALLOONUSERCLICK:
         case WM_LBUTTONDBLCLK:
           ShowWindowToFront();
           break;
@@ -277,6 +296,7 @@ void DesktopIntegration::HandleMethodCall(
   } else if (method == "notify") {
     const auto* args = std::get_if<flutter::EncodableMap>(call.arguments());
     std::wstring title, body;
+    std::string target;
     if (args) {
       auto it = args->find(flutter::EncodableValue("title"));
       if (it != args->end()) {
@@ -290,8 +310,14 @@ void DesktopIntegration::HandleMethodCall(
           body = Utf16FromUtf8(*v);
         }
       }
+      it = args->find(flutter::EncodableValue("target"));
+      if (it != args->end()) {
+        if (const auto* v = std::get_if<std::string>(&it->second)) {
+          target = *v;
+        }
+      }
     }
-    Notify(title, body);
+    Notify(title, body, target);
     result->Success();
   } else if (method == "showWindow") {
     ShowWindowToFront();

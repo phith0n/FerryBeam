@@ -155,8 +155,13 @@ abstract class PlatformServices {
   Future<bool> requestNotificationPermission();
   Future<void> notify(AppNotification notification);
 
-  /// The [AppNotification.target] of a notification the user tapped.
+  /// The [AppNotification.target] of a notification the user tapped. It
+  /// comes from outside Dart: only use it to pick a conversation the app
+  /// knows.
   Stream<String> get notificationTaps;
+
+  /// The tap that launched the app (Android), if any. Returns it once.
+  Future<String?> takeNotificationTap();
 
   /// Whether the app window is visible and focused; notifications are only
   /// worth showing when it is not.
@@ -287,6 +292,17 @@ class NoopPlatformServices implements PlatformServices {
 
   @override
   Stream<String> get notificationTaps => notificationTapController.stream;
+
+  /// What [takeNotificationTap] returns (once).
+  String? initialNotificationTap;
+
+  @override
+  Future<String?> takeNotificationTap() async {
+    final tap = initialNotificationTap;
+    initialNotificationTap = null;
+    return tap;
+  }
+
   final List<TransferStatus?> transferStatuses = [];
   List<String> filesToPick = const [];
   String? directoryToPick;

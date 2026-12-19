@@ -408,14 +408,20 @@ class AppController extends ChangeNotifier {
       case BackendError(:final code) when code == 'not_recognized':
         alert = const NotRecognizedAlert();
         _notify();
-      case BackendError(:final code, :final message)
+      case BackendError(:final code, :final message, :final device)
           when code == 'member_forked':
-        final prefix = RegExp(r'[0-9a-f]{10}').firstMatch(message)?.group(0);
+        // The core names the device; older messages only carry the first
+        // ten hex characters.
+        final prefix =
+            device ?? RegExp(r'[0-9a-f]{10}').firstMatch(message)?.group(0);
         Member? member;
         for (final m in others) {
           if (prefix != null && m.device.id.startsWith(prefix)) member = m;
         }
-        alert = ForkedAlert(member, prefix);
+        alert = ForkedAlert(
+          member,
+          prefix?.substring(0, prefix.length < 10 ? prefix.length : 10),
+        );
         _notify();
       case BackendError(:final code, :final message):
         _emit(ErrorNotice(code, message));

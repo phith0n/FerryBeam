@@ -2232,6 +2232,12 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'{count} unread'**
   String unreadCount(int count);
+
+  /// No description provided for @fileSourcesLeft.
+  ///
+  /// In en, this message translates to:
+  /// **'{device} is no longer one of your devices, so this file can\'t be downloaded any more.'**
+  String fileSourcesLeft(String device);
 }
 
 class _L10nDelegate extends LocalizationsDelegate<L10n> {

@@ -73,6 +73,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FbPairingRequest dco_decode_box_autoadd_fb_pairing_request(dynamic raw);
 
   @protected
+  FbScope dco_decode_box_autoadd_fb_scope(dynamic raw);
+
+  @protected
+  FbSendTo dco_decode_box_autoadd_fb_send_to(dynamic raw);
+
+  @protected
   FbSettings dco_decode_box_autoadd_fb_settings(dynamic raw);
 
   @protected
@@ -89,6 +95,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   FbConfig dco_decode_fb_config(dynamic raw);
+
+  @protected
+  FbConversation dco_decode_fb_conversation(dynamic raw);
+
+  @protected
+  FbDelivery dco_decode_fb_delivery(dynamic raw);
 
   @protected
   FbDevice dco_decode_fb_device(dynamic raw);
@@ -118,6 +130,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FbPairingRequest dco_decode_fb_pairing_request(dynamic raw);
 
   @protected
+  FbRecipient dco_decode_fb_recipient(dynamic raw);
+
+  @protected
+  FbScope dco_decode_fb_scope(dynamic raw);
+
+  @protected
+  FbSendTo dco_decode_fb_send_to(dynamic raw);
+
+  @protected
   FbSettings dco_decode_fb_settings(dynamic raw);
 
   @protected
@@ -136,6 +157,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> dco_decode_list_String(dynamic raw);
 
   @protected
+  List<FbConversation> dco_decode_list_fb_conversation(dynamic raw);
+
+  @protected
+  List<FbDelivery> dco_decode_list_fb_delivery(dynamic raw);
+
+  @protected
   List<FbItem> dco_decode_list_fb_item(dynamic raw);
 
   @protected
@@ -146,6 +173,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<FbPairingRequest> dco_decode_list_fb_pairing_request(dynamic raw);
+
+  @protected
+  List<FbRecipient> dco_decode_list_fb_recipient(dynamic raw);
 
   @protected
   List<FbUpload> dco_decode_list_fb_upload(dynamic raw);
@@ -236,6 +266,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  FbScope sse_decode_box_autoadd_fb_scope(SseDeserializer deserializer);
+
+  @protected
+  FbSendTo sse_decode_box_autoadd_fb_send_to(SseDeserializer deserializer);
+
+  @protected
   FbSettings sse_decode_box_autoadd_fb_settings(SseDeserializer deserializer);
 
   @protected
@@ -252,6 +288,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   FbConfig sse_decode_fb_config(SseDeserializer deserializer);
+
+  @protected
+  FbConversation sse_decode_fb_conversation(SseDeserializer deserializer);
+
+  @protected
+  FbDelivery sse_decode_fb_delivery(SseDeserializer deserializer);
 
   @protected
   FbDevice sse_decode_fb_device(SseDeserializer deserializer);
@@ -281,6 +323,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FbPairingRequest sse_decode_fb_pairing_request(SseDeserializer deserializer);
 
   @protected
+  FbRecipient sse_decode_fb_recipient(SseDeserializer deserializer);
+
+  @protected
+  FbScope sse_decode_fb_scope(SseDeserializer deserializer);
+
+  @protected
+  FbSendTo sse_decode_fb_send_to(SseDeserializer deserializer);
+
+  @protected
   FbSettings sse_decode_fb_settings(SseDeserializer deserializer);
 
   @protected
@@ -299,6 +350,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> sse_decode_list_String(SseDeserializer deserializer);
 
   @protected
+  List<FbConversation> sse_decode_list_fb_conversation(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<FbDelivery> sse_decode_list_fb_delivery(SseDeserializer deserializer);
+
+  @protected
   List<FbItem> sse_decode_list_fb_item(SseDeserializer deserializer);
 
   @protected
@@ -311,6 +370,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<FbPairingRequest> sse_decode_list_fb_pairing_request(
     SseDeserializer deserializer,
   );
+
+  @protected
+  List<FbRecipient> sse_decode_list_fb_recipient(SseDeserializer deserializer);
 
   @protected
   List<FbUpload> sse_decode_list_fb_upload(SseDeserializer deserializer);
@@ -415,6 +477,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_fb_scope(FbScope self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_fb_send_to(
+    FbSendTo self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_fb_settings(
     FbSettings self,
     SseSerializer serializer,
@@ -440,6 +511,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_fb_config(FbConfig self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_fb_conversation(
+    FbConversation self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_fb_delivery(FbDelivery self, SseSerializer serializer);
 
   @protected
   void sse_encode_fb_device(FbDevice self, SseSerializer serializer);
@@ -472,6 +552,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_fb_recipient(FbRecipient self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_fb_scope(FbScope self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_fb_send_to(FbSendTo self, SseSerializer serializer);
+
+  @protected
   void sse_encode_fb_settings(FbSettings self, SseSerializer serializer);
 
   @protected
@@ -493,6 +582,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_fb_conversation(
+    List<FbConversation> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_fb_delivery(
+    List<FbDelivery> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_fb_item(List<FbItem> self, SseSerializer serializer);
 
   @protected
@@ -507,6 +608,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_fb_pairing_request(
     List<FbPairingRequest> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_fb_recipient(
+    List<FbRecipient> self,
     SseSerializer serializer,
   );
 

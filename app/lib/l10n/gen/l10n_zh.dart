@@ -1238,4 +1238,9 @@ class L10nZh extends L10n {
   String unreadCount(int count) {
     return '$count 条未读';
   }
+
+  @override
+  String fileSourcesLeft(String device) {
+    return '「$device」已不在你的设备里，这个文件无法再下载。';
+  }
 }

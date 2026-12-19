@@ -59,6 +59,7 @@ class FakeBackend implements FerryBeamBackend {
   /// Names of every device ever seen, kept after it leaves (the core's
   /// `names` table).
   final _names = <String, String>{};
+  final _platforms = <String, DevicePlatform>{};
   final _msgs = <_Msg>[];
 
   /// `(author, stamp)` of messages deleted here (the core's `gone`).
@@ -109,6 +110,7 @@ class FakeBackend implements FerryBeamBackend {
       isSelf: true,
     );
     _names[selfId] = _self.name;
+    _platforms[selfId] = _self.platform;
     final mobile =
         config.platform == DevicePlatform.android ||
         config.platform == DevicePlatform.ios;
@@ -363,6 +365,7 @@ class FakeBackend implements FerryBeamBackend {
         Conversation(
           scope: Scope.withDevice(d),
           name: _names[d] ?? '',
+          platform: _platforms[d],
           isMember: _members.containsKey(d),
           last: newest(Scope.withDevice(d)),
         ),
@@ -382,6 +385,12 @@ class FakeBackend implements FerryBeamBackend {
     if (file.state == FileState.done ||
         file.state == FileState.local ||
         file.state == FileState.sourceUnavailable) {
+      if (file.error == 'not_member') {
+        throw const BackendException(
+          'not_member',
+          'no member holds this file any more',
+        );
+      }
       return;
     }
     _replace(file.copyWith(state: FileState.queued, clearError: true));
@@ -848,6 +857,7 @@ class FakeBackend implements FerryBeamBackend {
       lastSeen: _clock(),
     );
     _names[device.id] = device.name;
+    _platforms[device.id] = device.platform;
   }
 
   /// [deviceId] is no longer a member: what was still on its way to it is
@@ -862,10 +872,34 @@ class FakeBackend implements FerryBeamBackend {
         _setDelivery(m, deviceId, DeliveryState.cancelled);
       }
     }
+    // Files nobody left can give this device: the core's "sources all
+    // gone" (`source_unavailable` with `not_member`).
+    for (final m in _msgs) {
+      final file = m.item;
+      if (file is! FileItem || file.isMine || _hasSource(m)) continue;
+      if (file.state == FileState.done ||
+          file.state == FileState.local ||
+          file.state == FileState.sourceUnavailable) {
+        continue;
+      }
+      _stopTransfer(file.id);
+      m.item = file.copyWith(
+        state: FileState.sourceUnavailable,
+        error: 'not_member',
+        bytesPerSecond: 0,
+        clearVia: true,
+      );
+      _changed(file.id);
+    }
     for (final item in _files.toList()) {
       if (item.id.author == deviceId && item.isActive) _reevaluate(item.id);
     }
   }
+
+  /// The author or another recipient of [m] is still a member.
+  bool _hasSource(_Msg m) =>
+      _members.containsKey(m.item.id.author) ||
+      m.recipients.any((r) => r != selfId && _members.containsKey(r));
 
   /// `SendTo` expanded the way the core does (docs/p2p-design.md 4.3, 7).
   List<String> _expand(SendTo to) {
@@ -967,7 +1001,12 @@ class FakeBackend implements FerryBeamBackend {
     final mine = author == selfId;
     final recipients = [
       for (final r in msg.recipients)
-        Recipient(device: r, name: _names[r] ?? '', isSelf: r == selfId),
+        Recipient(
+          device: r,
+          name: _names[r] ?? '',
+          platform: _platforms[r],
+          isSelf: r == selfId,
+        ),
     ];
     final deliveries = mine
         ? [for (final r in msg.recipients) ?msg.deliveries[r]]

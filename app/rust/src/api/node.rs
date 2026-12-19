@@ -17,8 +17,8 @@ use std::{
 };
 
 use ferrybeam_core::{
-    self as core, Event, ItemContent, ItemId, Node, NodeConfig, Platform, RelayChoice, RelayPolicy,
-    Settings,
+    self as core, DeviceId, Event, ItemContent, ItemId, Node, NodeConfig, Platform, RelayChoice,
+    RelayPolicy, Scope, SendTo, Settings,
 };
 use flutter_rust_bridge::frb;
 
@@ -154,9 +154,57 @@ pub struct FbFile {
     /// Downloads finished on this device: the path the bytes came over
     /// (`direct` / `relay`), persisted by the core. `None` otherwise.
     pub done_path: Option<String>,
-    /// Device ids the sender meant the file for (they download it on their
-    /// own; the others when asked). Empty = every device.
-    pub recipients: Vec<String>,
+}
+
+/// Whom a message goes to (`SendTo`).
+pub enum FbSendTo {
+    /// Every other member at the moment of sending.
+    All,
+    /// These devices (ids), each another member.
+    Devices { devices: Vec<String> },
+}
+
+/// Which messages `timeline` returns (`Scope`).
+pub enum FbScope {
+    /// Every message this device holds.
+    Everything,
+    /// The "all devices" conversation.
+    All,
+    /// The conversation with `device`.
+    With { device: String },
+}
+
+/// A device a message was sent to (`Recipient`).
+pub struct FbRecipient {
+    pub device: String,
+    /// Current name while a member, otherwise the last one seen.
+    pub name: String,
+    /// `windows` / `android` / ...; `None` when never seen.
+    pub platform: Option<String>,
+    pub is_self: bool,
+}
+
+/// How far one of this device's messages got to one recipient (`Delivery`).
+pub struct FbDelivery {
+    pub device: String,
+    /// `waiting` / `mailed` / `delivered` / `fetched` / `expired` /
+    /// `cancelled` / `refused`.
+    pub state: String,
+    /// Unix ms of the last change.
+    pub updated_ms: i64,
+}
+
+/// An entry of the conversation list (`Conversation`).
+pub struct FbConversation {
+    /// `All` or `With`.
+    pub scope: FbScope,
+    /// The device's name; empty for `All`.
+    pub name: String,
+    /// The device's platform; `None` for `All`.
+    pub platform: Option<String>,
+    /// The device is a member now (always true for `All`).
+    pub is_member: bool,
+    pub last: Option<FbItem>,
 }
 
 /// A file this device is serving to another device (`Node::uploads`).
@@ -169,12 +217,21 @@ pub struct FbUpload {
     pub path: String,
 }
 
-/// A timeline entry; exactly one of `text` and `file` is set.
+/// A message; exactly one of `text` and `file` is set.
 pub struct FbItem {
     pub id: FbItemId,
     pub timestamp_ms: i64,
+    /// The full stamp (sort key with the author).
+    pub hlc: i64,
     pub author_name: String,
     pub is_mine: bool,
+    /// The author chose "all devices".
+    pub to_all: bool,
+    /// Every device it was sent to (this one included when it was).
+    pub recipients: Vec<FbRecipient>,
+    /// This device's own messages: the state per recipient, in the order of
+    /// `recipients`. Empty for received ones.
+    pub deliveries: Vec<FbDelivery>,
     pub text: Option<String>,
     pub file: Option<FbFile>,
 }
@@ -227,6 +284,9 @@ pub enum FbEvent {
         code: String,
         message: String,
         item: Option<FbItemId>,
+        /// The device it is about (`member_forked`, `not_recognized`,
+        /// `sync_stalled`; the recipient for mailbox errors).
+        device: Option<String>,
     },
     /// FerryBeam uses more than 5 GB, or the device has less than 10% free
     /// (sent when a condition becomes true; read `storage_usage` at start).
@@ -373,6 +433,50 @@ fn pairing(r: core::PairingRequestInfo) -> FbPairingRequest {
     }
 }
 
+fn parse_device(id: &str) -> Result<DeviceId, FbError> {
+    Ok(id.parse()?)
+}
+
+fn send_to(to: FbSendTo) -> Result<SendTo, FbError> {
+    Ok(match to {
+        FbSendTo::All => SendTo::All,
+        FbSendTo::Devices { devices } => SendTo::Devices(
+            devices
+                .iter()
+                .map(|d| parse_device(d))
+                .collect::<Result<_, _>>()?,
+        ),
+    })
+}
+
+fn scope_in(scope: FbScope) -> Result<Scope, FbError> {
+    Ok(match scope {
+        FbScope::Everything => Scope::Everything,
+        FbScope::All => Scope::All,
+        FbScope::With { device } => Scope::With(parse_device(&device)?),
+    })
+}
+
+fn scope_out(scope: Scope) -> FbScope {
+    match scope {
+        Scope::Everything => FbScope::Everything,
+        Scope::All => FbScope::All,
+        Scope::With(device) => FbScope::With {
+            device: device.to_string(),
+        },
+    }
+}
+
+fn conversation(c: core::Conversation) -> FbConversation {
+    FbConversation {
+        scope: scope_out(c.scope),
+        name: c.name,
+        platform: c.platform.map(|p| p.as_str().to_string()),
+        is_member: c.is_member,
+        last: c.last.map(item),
+    }
+}
+
 fn item(i: core::TimelineItem) -> FbItem {
     let (text, file) = match i.content {
         ItemContent::Text { text } => (Some(text), None),
@@ -394,15 +498,35 @@ fn item(i: core::TimelineItem) -> FbItem {
                 error_code: f.error_code.map(|c| c.as_str().to_string()),
                 path: f.path.as_str().to_string(),
                 done_path: f.done_path.map(|p| p.as_str().to_string()),
-                recipients: f.recipients.iter().map(|d| d.to_hex()).collect(),
             }),
         ),
     };
     FbItem {
         id: item_id(i.id),
-        timestamp_ms: i.timestamp_ms as i64,
+        timestamp_ms: to_i64(i.timestamp_ms),
+        hlc: to_i64(i.hlc),
         author_name: i.author_name,
         is_mine: i.is_mine,
+        to_all: i.to_all,
+        recipients: i
+            .recipients
+            .into_iter()
+            .map(|r| FbRecipient {
+                device: r.device.to_string(),
+                name: r.name,
+                platform: r.platform.map(|p| p.as_str().to_string()),
+                is_self: r.is_self,
+            })
+            .collect(),
+        deliveries: i
+            .deliveries
+            .into_iter()
+            .map(|d| FbDelivery {
+                device: d.device.to_string(),
+                state: d.state.as_str().to_string(),
+                updated_ms: to_i64(d.updated_ms),
+            })
+            .collect(),
         text,
         file,
     }
@@ -482,11 +606,12 @@ fn event(e: Event) -> FbEvent {
             code,
             message,
             item,
-            ..
+            device,
         } => FbEvent::Error {
             code: code.as_str().to_string(),
             message,
             item: item.map(item_id),
+            device: device.map(|d| d.to_string()),
         },
         Event::StorageWarning {
             total_bytes,
@@ -672,25 +797,21 @@ impl FbNode {
         Ok(self.node.rename(&name)?)
     }
 
-    pub fn send_text(&self, text: String) -> Result<FbItemId, FbError> {
-        Ok(item_id(self.node.send_text(&text)?))
+    pub fn send_text(&self, text: String, to: FbSendTo) -> Result<FbItemId, FbError> {
+        Ok(item_id(self.node.send_text(&text, send_to(to)?)?))
     }
 
-    /// `recipients`: device ids that download the files on their own (the
-    /// others list them); empty = every device.
+    /// Desktop: the files are referenced where they are.
     pub async fn send_files(
         &self,
         paths: Vec<String>,
-        recipients: Vec<String>,
+        to: FbSendTo,
     ) -> Result<Vec<FbItemId>, FbError> {
+        let to = send_to(to)?;
         let node = self.node.clone();
         on_rt(async move {
-            let recipients = recipients
-                .iter()
-                .map(|d| d.parse())
-                .collect::<Result<Vec<_>, _>>()?;
             let ids = node
-                .send_files_to(paths.into_iter().map(PathBuf::from).collect(), recipients)
+                .send_files(paths.into_iter().map(PathBuf::from).collect(), to)
                 .await?;
             Ok(ids.into_iter().map(item_id).collect())
         })
@@ -703,16 +824,13 @@ impl FbNode {
     pub async fn send_files_moving(
         &self,
         paths: Vec<String>,
-        recipients: Vec<String>,
+        to: FbSendTo,
     ) -> Result<Vec<FbItemId>, FbError> {
+        let to = send_to(to)?;
         let node = self.node.clone();
         on_rt(async move {
-            let recipients = recipients
-                .iter()
-                .map(|d| d.parse())
-                .collect::<Result<Vec<_>, _>>()?;
             let ids = node
-                .send_files_moving_to(paths.into_iter().map(PathBuf::from).collect(), recipients)
+                .send_files_moving(paths.into_iter().map(PathBuf::from).collect(), to)
                 .await?;
             Ok(ids.into_iter().map(item_id).collect())
         })
@@ -780,10 +898,28 @@ impl FbNode {
         })
     }
 
-    pub fn timeline(&self, before: Option<FbItemId>, limit: i32) -> Result<Vec<FbItem>, FbError> {
+    /// Newest first; strictly older than `before` when given.
+    pub fn timeline(
+        &self,
+        scope: FbScope,
+        before: Option<FbItemId>,
+        limit: i32,
+    ) -> Result<Vec<FbItem>, FbError> {
         let before = before.as_ref().map(parse_item).transpose()?;
-        let items = self.node.timeline(before, limit.max(1) as usize)?;
+        let items = self
+            .node
+            .timeline(scope_in(scope)?, before, limit.max(1) as usize)?;
         Ok(items.into_iter().map(item).collect())
+    }
+
+    /// The conversation list, most recent first.
+    pub fn conversations(&self) -> Result<Vec<FbConversation>, FbError> {
+        Ok(self
+            .node
+            .conversations()?
+            .into_iter()
+            .map(conversation)
+            .collect())
     }
 
     pub fn item(&self, id: FbItemId) -> Result<Option<FbItem>, FbError> {
@@ -802,8 +938,15 @@ impl FbNode {
         Ok(self.node.confirm_relay(parse_item(&id)?, allow)?)
     }
 
+    /// Removes the message from this device only.
     pub fn delete(&self, id: FbItemId) -> Result<(), FbError> {
         Ok(self.node.delete(parse_item(&id)?)?)
+    }
+
+    /// "Delete from all devices": here, then a withdrawal to every other
+    /// device the message was between.
+    pub fn delete_everywhere(&self, id: FbItemId) -> Result<(), FbError> {
+        Ok(self.node.delete_everywhere(parse_item(&id)?)?)
     }
 
     pub fn settings(&self) -> FbSettings {
