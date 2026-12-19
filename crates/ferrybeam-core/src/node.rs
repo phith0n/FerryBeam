@@ -109,6 +109,9 @@ pub(crate) struct Inner {
     pub pair_sources: Mutex<std::collections::HashMap<DeviceId, u32>>,
     /// Storage warnings last reported: (over the limit, low on space).
     pub storage_warned: Mutex<(bool, bool)>,
+    /// Folders under `files/sent/` being filled by `send_files_moving`
+    /// (skipped by the orphan sweep until the entries exist).
+    pub moving_in: Mutex<std::collections::HashSet<PathBuf>>,
     data_lock: Mutex<Option<DataDirLock>>,
 }
 
@@ -648,6 +651,7 @@ impl Node {
             pair_slots: Arc::new(Semaphore::new(crate::pair::MAX_PAIR_CONNECTIONS)),
             pair_sources: Mutex::new(Default::default()),
             storage_warned: Mutex::new((false, false)),
+            moving_in: Mutex::new(Default::default()),
             data_lock: Mutex::new(Some(data_lock)),
         });
         if new_circle {
@@ -979,10 +983,13 @@ impl Node {
     /// paths inside the data directory.
     pub async fn send_files_moving(&self, paths: Vec<PathBuf>) -> Result<Vec<ItemId>> {
         let inner = self.inner.clone();
+        let dir = crate::storage::new_sent_dir(&inner);
+        // Held until the entries are written (or the send failed).
+        let _moving = crate::storage::MovingIn::new(&inner, dir.clone());
         let moved = self
             .inner
             .rt
-            .spawn_blocking(move || crate::storage::move_in(&inner, &paths))
+            .spawn_blocking(move || crate::storage::move_in(&inner, &paths, &dir))
             .await
             .map_err(|e| Error::Io(format!("moving files failed: {e}")))??;
         self.send_paths(moved).await

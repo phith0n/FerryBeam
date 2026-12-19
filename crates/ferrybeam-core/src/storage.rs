@@ -15,6 +15,7 @@ use std::{
     fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
+    sync::Arc,
     time::{Duration, SystemTime},
 };
 
@@ -68,6 +69,12 @@ pub(crate) fn check_send_paths(inner: &Inner, paths: &mut [PathBuf]) -> Result<(
             // Missing paths are reported by the scan.
             continue;
         };
+        if root.starts_with(&real) {
+            // A folder holding the data directory would send it along.
+            return Err(Error::InvalidArgument(
+                "a folder that contains the FerryBeam data directory cannot be sent".into(),
+            ));
+        }
         if !real.starts_with(&root) {
             continue;
         }
@@ -85,10 +92,44 @@ pub(crate) fn check_send_paths(inner: &Inner, paths: &mut [PathBuf]) -> Result<(
     Ok(())
 }
 
-/// Moves `paths` (files or folders) into a new folder under `files/sent/`
-/// and returns their new locations, in order. A rename where possible,
-/// otherwise copy and delete. Paths inside the data directory are refused.
-pub(crate) fn move_in(inner: &Inner, paths: &[PathBuf]) -> Result<Vec<PathBuf>> {
+/// A new, not yet created folder under `files/sent/` for one hand-over.
+pub(crate) fn new_sent_dir(inner: &Inner) -> PathBuf {
+    files_root(inner).join(SENT).join(random_hex())
+}
+
+/// Keeps the orphan sweep away from a folder while files are moved into it
+/// and their entries are not written yet (moved files keep their old
+/// modification time, so the grace period does not protect them).
+pub(crate) struct MovingIn {
+    inner: Arc<Inner>,
+    dir: PathBuf,
+}
+
+impl MovingIn {
+    pub(crate) fn new(inner: &Arc<Inner>, dir: PathBuf) -> Self {
+        lock(&inner.moving_in).insert(dir.clone());
+        Self {
+            inner: inner.clone(),
+            dir,
+        }
+    }
+}
+
+impl Drop for MovingIn {
+    fn drop(&mut self) {
+        lock(&self.inner.moving_in).remove(&self.dir);
+    }
+}
+
+fn is_moving_in(inner: &Inner, path: &Path) -> bool {
+    lock(&inner.moving_in).iter().any(|d| path.starts_with(d))
+}
+
+/// Moves `paths` (files or folders) into `dir` (from [`new_sent_dir`],
+/// guarded by [`MovingIn`]) and returns their new locations, in order. A
+/// rename where possible, otherwise copy and delete. Paths inside the data
+/// directory, or containing it, are refused.
+pub(crate) fn move_in(inner: &Inner, paths: &[PathBuf], dir: &Path) -> Result<Vec<PathBuf>> {
     if paths.is_empty() {
         return Err(Error::InvalidArgument("no files given".into()));
     }
@@ -104,7 +145,7 @@ pub(crate) fn move_in(inner: &Inner, paths: &[PathBuf]) -> Result<Vec<PathBuf>> 
             )));
         }
         if let (Some(root), Some(real)) = (&root, canonical(path)) {
-            if real.starts_with(root) {
+            if real.starts_with(root) || root.starts_with(&real) {
                 return Err(Error::InvalidArgument(
                     "files inside the FerryBeam data directory cannot be handed over".into(),
                 ));
@@ -117,8 +158,7 @@ pub(crate) fn move_in(inner: &Inner, paths: &[PathBuf]) -> Result<Vec<PathBuf>> 
             )));
         }
     }
-    let dir = files_root(inner).join(SENT).join(random_hex());
-    fs::create_dir_all(&dir)?;
+    fs::create_dir_all(dir)?;
     let mut out = Vec::with_capacity(paths.len());
     for path in paths {
         let name = path
@@ -532,7 +572,8 @@ pub(crate) fn sweep_orphans(inner: &Inner) {
     };
     let keep = [root.join(RECEIVED), root.join(SENT)];
     let mut removed = 0u64;
-    sweep_dir(&root, &live, &old, &keep, &mut removed);
+    let skip = |p: &Path| is_moving_in(inner, p);
+    sweep_dir(&root, &live, &old, &skip, &keep, &mut removed);
     if removed > 0 {
         info!(files = removed, "removed files no item refers to");
     }
@@ -543,6 +584,7 @@ fn sweep_dir(
     dir: &Path,
     live: &HashSet<PathBuf>,
     old: &dyn Fn(&fs::Metadata) -> bool,
+    skip: &dyn Fn(&Path) -> bool,
     keep: &[PathBuf],
     removed: &mut u64,
 ) -> bool {
@@ -552,12 +594,16 @@ fn sweep_dir(
     let mut empty = true;
     for entry in entries.flatten() {
         let path = entry.path();
+        if skip(&path) {
+            empty = false;
+            continue;
+        }
         let Ok(meta) = fs::symlink_metadata(&path) else {
             empty = false;
             continue;
         };
         if meta.is_dir() {
-            if sweep_dir(&path, live, old, keep, removed)
+            if sweep_dir(&path, live, old, skip, keep, removed)
                 && !keep.contains(&path)
                 && old(&meta)
                 && fs::remove_dir(&path).is_ok()

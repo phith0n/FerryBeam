@@ -364,3 +364,82 @@ async fn orphans_are_swept_and_storage_warnings_are_sent_once() {
     assert_eq!(b.file(id1).state, FileState::Done);
     assert!(b.downloads().is_dir());
 }
+
+/// Review finding: a folder that contains the data directory would send
+/// (or, handed over, move) the device key and the database along.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn folders_containing_the_data_directory_are_refused() {
+    let a = Peer::start("alpha", Opts::offline()).await;
+    make_file(&a.outside().join("x.txt"), 10, 1);
+    let parent = a.dir().parent().unwrap().to_path_buf();
+    for path in [parent.clone(), a.dir()] {
+        assert!(matches!(
+            a.send_files(vec![path.clone()]).await,
+            Err(Error::InvalidArgument(_))
+        ));
+        assert!(matches!(
+            a.send_files_moving(vec![path.clone()]).await,
+            Err(Error::InvalidArgument(_))
+        ));
+    }
+    assert!(a.dir().join("identity.key").is_file());
+    assert!(a.outside().join("x.txt").is_file(), "nothing was moved");
+    assert!(a.timeline(None, 10).unwrap().is_empty());
+}
+
+/// Review finding: a handed-over file keeps its old modification time, so
+/// the orphan sweep of a cleanup running while the file is still being
+/// hashed (no entry yet) must not take it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn files_being_handed_over_survive_a_concurrent_cleanup() {
+    let mut opts = Opts::offline();
+    opts.orphan_grace = Some(Duration::ZERO);
+    let a = Arc::new(Peer::start("alpha", opts).await);
+    let big = a.outside().join("video.mov");
+    make_file(&big, 96 * MB, 7);
+    let digest = hash(&big);
+    let old = std::time::SystemTime::now() - 3 * DAY;
+    std::fs::File::options()
+        .write(true)
+        .open(&big)
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+    let a2 = a.clone();
+    let send = tokio::spawn(async move { a2.send_files_moving(vec![big]).await });
+    // Sweep over and over while the send runs (from the moment the file is
+    // inside FerryBeam until its entry exists).
+    let sent = a.dir().join("files").join("sent");
+    let mut sweeps_while_moving = 0;
+    while !send.is_finished() {
+        let moved = std::fs::read_dir(&sent)
+            .map(|rd| rd.flatten().count() > 0)
+            .unwrap_or(false);
+        if moved {
+            a.cleanup(
+                CleanupRule {
+                    older_than: Some(365 * DAY),
+                    exported_only: false,
+                },
+                false,
+            )
+            .unwrap();
+            sweeps_while_moving += 1;
+        }
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    assert!(sweeps_while_moving > 0, "no sweep ran during the hand-over");
+    let id = send.await.unwrap().unwrap()[0];
+    let kept = a.file(id).local_path.unwrap();
+    assert_eq!(hash(&kept), digest);
+    // Afterwards the entry protects it.
+    a.cleanup(
+        CleanupRule {
+            older_than: Some(365 * DAY),
+            exported_only: false,
+        },
+        false,
+    )
+    .unwrap();
+    assert!(kept.is_file());
+}
