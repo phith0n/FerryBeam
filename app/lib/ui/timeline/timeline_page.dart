@@ -722,16 +722,19 @@ class _ComposerState extends State<Composer> {
     super.dispose();
   }
 
-  /// Computers: Enter sends, Shift+Enter starts a new line.
+  /// Computers: Enter sends and Shift+Enter starts a new line; with "Press
+  /// Enter to send" off in the settings, Enter starts a new line and
+  /// Ctrl+Enter (Command+Enter on a Mac) sends.
   ///
   /// The field is multiline with the "new line" action, so the system's
   /// text input inserts the line break for any Enter this lets through
   /// (Windows and macOS only do that for a field with that action; with no
-  /// action, Shift+Enter did nothing). A plain Enter is taken here first.
-  /// While an input method is composing (pinyin not yet turned into
+  /// action, Shift+Enter did nothing). The Enter that sends is taken here
+  /// first. While an input method is composing (pinyin not yet turned into
   /// characters), Enter belongs to it and is let through.
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
-    if (!AppScope.platformOf(context).isDesktop) return KeyEventResult.ignored;
+    final platform = AppScope.platformOf(context);
+    if (!platform.isDesktop) return KeyEventResult.ignored;
     final key = event.logicalKey;
     if (key != LogicalKeyboardKey.enter &&
         key != LogicalKeyboardKey.numpadEnter) {
@@ -739,12 +742,18 @@ class _ComposerState extends State<Composer> {
     }
     if (event is KeyUpEvent) return KeyEventResult.ignored;
     final keys = HardwareKeyboard.instance;
-    if (keys.isShiftPressed ||
-        keys.isControlPressed ||
+    final mac = platform.isMacOS;
+    // Ctrl, or Command on a Mac: the key that sends with the setting off.
+    final command = mac ? keys.isMetaPressed : keys.isControlPressed;
+    final otherModifier =
+        keys.isShiftPressed ||
         keys.isAltPressed ||
-        keys.isMetaPressed) {
-      return KeyEventResult.ignored;
-    }
+        (mac ? keys.isControlPressed : keys.isMetaPressed);
+    final enterSends = AppScope.read(context).uiPrefs.enterSends;
+    final sends = enterSends
+        ? !command && !otherModifier
+        : command && !otherModifier;
+    if (!sends) return KeyEventResult.ignored;
     final composing = _text.value.composing;
     if (composing.isValid && !composing.isCollapsed) {
       return KeyEventResult.ignored;

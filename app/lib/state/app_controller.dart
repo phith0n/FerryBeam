@@ -10,6 +10,9 @@ import '../backend/relay_limits.dart';
 import '../platform/app_log.dart';
 import '../platform/ble_bridge.dart';
 import 'outbox.dart';
+import 'ui_prefs.dart';
+
+export 'ui_prefs.dart';
 
 /// Something the shell should tell the user about, once.
 @immutable
@@ -118,10 +121,31 @@ class AppController extends ChangeNotifier {
     _notify();
   }
 
-  /// What the advanced connection settings need on top of the core's
-  /// settings (see `backend/connection_choice.dart`), kept in
-  /// `<data dir>/ui-prefs.json`.
+  /// What the connection settings need on top of the core's settings (see
+  /// `backend/connection_choice.dart`), kept in `<data dir>/ui-prefs.json`.
   ConnectionPrefs connectionPrefs = const ConnectionPrefs();
+
+  /// How the app behaves on this device (Enter to send, notifications,
+  /// theme, language), kept in `<data dir>/ui-prefs.json` too. Read before
+  /// the first frame ([loadPrefs]), so the app starts in the right theme and
+  /// language.
+  UiPrefs get uiPrefs => _uiPrefs.value;
+  final _uiPrefs = ValueNotifier<UiPrefs>(const UiPrefs());
+
+  /// [uiPrefs], for the widget that owns the theme and the language: it
+  /// rebuilds only when these change, not on every other update.
+  ValueListenable<UiPrefs> get uiPrefsListenable => _uiPrefs;
+
+  /// Changes the preferences of [uiPrefs] and keeps them.
+  void setUiPrefs(UiPrefs next) {
+    if (next == _uiPrefs.value) return;
+    _uiPrefs.value = next;
+    _writePrefs();
+    _notify();
+  }
+
+  /// The data directory the preferences were read from before [init].
+  String? _prefsDir;
 
   /// `send_files` calls still reading and hashing their files, by send id.
   /// Their entries are not on the timeline yet.
@@ -261,7 +285,7 @@ class AppController extends ChangeNotifier {
     self = await backend.device();
     circle = await backend.circle();
     settings = await backend.settings();
-    connectionPrefs = _readPrefs();
+    loadPrefs(config.dataDir);
     for (final u in await backend.uploads()) {
       uploads[u.uploadId] = u;
     }
@@ -447,6 +471,8 @@ class AppController extends ChangeNotifier {
     ble?.detach();
     _relayTimer?.cancel();
     _subscription?.cancel();
+    // _uiPrefs is not disposed: the app widget may still be listening to it
+    // while it is taken down, and it holds nothing.
     _notices.close();
     _ticketSpent.close();
     super.dispose();
@@ -982,11 +1008,30 @@ class AppController extends ChangeNotifier {
     );
   }
 
-  /// "Restore defaults" for the advanced connection settings.
-  Future<void> resetConnection() => updateConnection(
-    server: ServerMode.official,
-    slowFiles: SlowFiles.standard,
-  );
+  /// The advanced settings are as they come: FerryBeam's own connection
+  /// server and the default mailbox server. (The slow-connection rule is on
+  /// the main settings page and does not count.)
+  bool get advancedIsDefault {
+    final view = connection;
+    return view == null ||
+        (view.server == ServerMode.official && settings?.serverUrl == null);
+  }
+
+  /// "Restore defaults" on the advanced settings page: the connection
+  /// server and the mailbox server, in one change (one restart of the
+  /// network endpoint). The slow-connection rule stays.
+  Future<void> resetAdvanced() async {
+    final current = settings;
+    final view = connection;
+    if (current == null || view == null) return;
+    await updateSettings(
+      applyConnection(
+        current,
+        server: ServerMode.official,
+        slowFiles: view.slowFiles,
+      ).copyWith(clearServerUrl: true),
+    );
+  }
 
   /// Largest file that may use the relay in use at all, or null for no cap
   /// (a shared relay has one, see `backend/relay_limits.dart`).
@@ -999,29 +1044,26 @@ class AppController extends ChangeNotifier {
   /// estimate how long a file would take before it starts.
   final Map<PeerConnection, int> lastSlowRate = {};
 
-  File? get _prefsFile {
-    final dir = _config?.dataDir;
-    if (dir == null || dir.isEmpty) return null;
-    return File('$dir${Platform.pathSeparator}ui-prefs.json');
+  /// Reads [connectionPrefs] and [uiPrefs] from `ui-prefs.json` in
+  /// [dataDir]. `main` calls it before the first frame; [init] again. A
+  /// missing or malformed file means defaults; without a data directory
+  /// (the demo backend, tests) the current values stay.
+  void loadPrefs(String dataDir) {
+    _prefsDir = dataDir;
+    final json = readPrefsJson(dataDir);
+    if (json == null) return;
+    connectionPrefs = ConnectionPrefs.fromJson(json);
+    _uiPrefs.value = UiPrefs.fromJson(json);
   }
 
-  ConnectionPrefs _readPrefs() {
-    final file = _prefsFile;
-    if (file == null) return connectionPrefs;
-    try {
-      return ConnectionPrefs.fromJson(
-        jsonDecode(file.readAsStringSync()) as Map<String, Object?>,
-      );
-    } catch (_) {
-      return const ConnectionPrefs();
-    }
-  }
-
+  /// Both kinds of preferences go into the one file.
   void _writePrefs() {
-    final file = _prefsFile;
+    final file = prefsFileIn(_config?.dataDir ?? _prefsDir);
     if (file == null) return;
     try {
-      file.writeAsStringSync(jsonEncode(connectionPrefs.toJson()));
+      file.writeAsStringSync(
+        jsonEncode({...connectionPrefs.toJson(), ...uiPrefs.toJson()}),
+      );
     } catch (_) {
       // A preference that cannot be saved only means a default later.
     }

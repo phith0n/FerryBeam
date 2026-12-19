@@ -98,10 +98,26 @@ There is no state management library. Three layers:
 All host features (tray, sharing, clipboard, notifications, files) go through `PlatformServices`. Widget tests use
 `NoopPlatformServices` and `FakeBackend`, so they touch no method channel, plugin or network.
 
-The app's own small preferences are JSON files in the data directory: `ui-prefs.json` (slider position for the
-slow-link rule), `ui-last-target.json` (last choice in the send-to dialog), `ui-list-width.json` (conversation
-list width on wide screens), `ui-storage.json` (storage reminder shown), `ui-ble.json` (Bluetooth permission
-asked). Everything else is core state.
+The app's own small preferences are JSON files in the data directory: `ui-prefs.json`, `ui-last-target.json`
+(last choice in the send-to dialog), `ui-list-width.json` (conversation list width on wide screens),
+`ui-storage.json` (storage reminder shown), `ui-ble.json` (Bluetooth permission asked). Everything else is core
+state.
+
+`ui-prefs.json` is one JSON object (`ConnectionPrefs` in `backend/connection_choice.dart` and `UiPrefs` in
+`state/ui_prefs.dart`, written together by `AppController`):
+
+| Field | Meaning | Default |
+|---|---|---|
+| `slowLimit` | the last "ask above" size (bytes, or `"unlimited"`), shown again after "always wait" | none |
+| `enterSends` | computers: Enter sends (`false`: Ctrl+Enter / ⌘+Enter sends) | `true` |
+| `notifyMessages` | computers: notifications for new messages and finished downloads | `true` |
+| `notificationContent` | computers and Android: notifications show the text or file name | `true` |
+| `theme` | `system`, `light` or `dark` | `system` |
+| `language` | `system`, `zh` or `en` | `system` |
+
+A missing file, a malformed one or a field that is missing or of the wrong kind means that field's default, so a
+file from an older version loads as it is. `main` reads the file before `runApp` (`AppController.loadPrefs`), so
+the first frame already has the chosen theme and language.
 
 ## The backend interface
 
@@ -285,6 +301,10 @@ a wake push arrives. Windows relies on iroh's own route monitoring.
   switch has no effect on macOS 12). Started this way, the window stays hidden.
 - **Drag and drop, paste.** Files dropped on the window or pasted (Ctrl+V / ⌘V, read with `pasteboard`) go into
   the composer; dropping with only one other device sends immediately.
+- **Enter to send.** By default Enter sends and Shift+Enter starts a new line. With Settings > Messages > "Press
+  Enter to send" off, Enter starts a new line and Ctrl+Enter (⌘+Enter on a Mac) sends. The composer takes the
+  sending key in `_onKey` (`timeline_page.dart`) before the system's text input sees it and lets every other Enter
+  through, which inserts the line break; while an input method is composing, every Enter belongs to it.
 
 ### Notifications
 
@@ -292,6 +312,16 @@ Notifications are shown only when the app is not in the foreground, one per conv
 one for that conversation), titled with the sending device's name. Tapping opens that conversation; the target is
 treated as untrusted input (`conversationFromTap` in `shell.dart` accepts only "All devices", the single
 conversation, or a device ID this device knows).
+
+Two settings shape them (Settings > Messages; `_onNotice` in `shell.dart`):
+
+- **Notify about new messages** (computers, on by default): off, new messages and finished downloads notify
+  nothing. Pairing requests and "Added …" still do. Phones leave this to the system's own per-app switch.
+- **Show content in notifications** (computers and Android, on by default): off, the body is "New message" (or
+  "N new messages" for several at once) instead of the text or file name, and a finished download shows the
+  sending device instead of the file name; the title stays the device's name. Not on iPhone: the system's preview
+  setting does this there, and notifications written by the notification service extension while the app is not
+  running could not follow an app setting.
 
 | Platform | How | Permission |
 |---|---|---|
@@ -421,16 +451,26 @@ FerryBeam is for people who know nothing about networks. Every rule below follow
   settings and Connection diagnostics. Connection states are shown as "Connected", "Connected, slower" (relay and
   Bluetooth) and "Not connected"; a ticket is a "pairing code"; waiting files say they wait for "a faster
   connection" and offer "Send now (slower)".
-- **Advanced settings** (one row in Settings, marked "Custom" when changed) hold the technical options:
+- **The settings page** holds what decides how the app behaves on this device, in everyday words; no choice there
+  can stop things from arriving. In order: **This device** (the device name, which opens the rename dialog; on
+  computers "Start with Windows" / "Open at login"), **Files** ("Download automatically"; "When the connection is
+  slow": ask above 1–100 MB, default 10 MB, don't ask, or always wait for a faster connection, with the shared
+  relays' size cap stated in plain words), **Storage**, **Messages** (computers: "Press Enter to send" and "Notify
+  about new messages"; computers and Android: "Show content in notifications"; the group is hidden on iPhone),
+  **Appearance** (theme and language, each "Follow system" by default, applied at once), the **Advanced settings**
+  row, and **About** (version and licences). A choice from a few fixed answers is a menu button on computers and
+  Android and a row that opens a checkmark list on iPhone (`ChoiceSetting` in `settings_page.dart`).
+- **Advanced settings** (one row in Settings, marked "Custom" when the connection server or the mailbox server is
+  not the default) hold how devices connect and which servers they use, where a wrong choice can stop delivery:
   connection server (FerryBeam official relay, iroh public relay, custom relay with validation and "Test
-  connection", or none / local network only; no "automatic"), the slow-link file rule (ask above 1–100 MB,
-  default 10 MB, or never ask; or send files only over a direct connection), the mailbox and push server address,
-  Connection diagnostics, and "Restore defaults". Changing the server restarts the network endpoint (confirmed
-  first if transfers run); the slow-link rule applies immediately. `connection_choice.dart` maps these to the
-  core's settings and back, covering every combination the core can store.
+  connection", or none / local network only; no "automatic"), then the mailbox and push server address (a separate
+  server, said so on the page), one "Restore defaults" that resets both, and Connection diagnostics. Changing the
+  connection server or restoring the defaults restarts the network endpoint (confirmed first if transfers run).
+  `connection_choice.dart` maps the server and the slow-connection rule to the core's settings and back, covering
+  every combination the core can store.
 - **Slow links never pop up.** A file above the threshold is held by the core; its entry explains that the
   connection is slow, estimates the time from the last measured speed, and offers "Send now (slower)",
-  "Cancel" and "Change settings". On the shared relays, files above the cap (`FB_RELAY_MAX_FILE_MB`, default
+  "Cancel" and "Change setting" (which opens the settings page, where the rule is). On the shared relays, files above the cap (`FB_RELAY_MAX_FILE_MB`, default
   100 MB, enforced by the core) cannot be sent at all. When every device that could serve the file (its sender
   and the other recipients that are still members) is a web browser, no faster connection will come: the entry
   says the other device is a web browser instead of suggesting the same Wi-Fi, never promises an automatic
@@ -446,7 +486,10 @@ FerryBeam is for people who know nothing about networks. Every rule below follow
   computer, Android phone or tablet, iPhone or iPad, command-line program, web browser (a globe). A platform name
   the app does not know (from a newer peer) shows as a command-line program. A web device (the web version in a
   browser) has no local network or Bluetooth path and is online only while its page is open, so its device page
-  explains its slower connection and "not connected" without suggesting the same Wi-Fi or Bluetooth.
+  explains its slower connection and "not connected" without suggesting the same Wi-Fi or Bluetooth. This
+  device's name can be changed from a pencil on its card on the Devices page, from its device page and from the
+  settings page; all three open the same dialog, which quietly notes a name another device already has (it can
+  still be saved).
 - **Conversations.** With one other device, the home page is the conversation with it. With two or more, it is a
   list: "All devices" first, then each device by latest message, removed devices greyed out and read-only.
   Phones push the conversation full screen; wide layouts (≥ 760 logical pixels) show list and conversation side by
@@ -491,9 +534,10 @@ on Apple platforms, `strings.xml` on Android). When adding or changing text:
 `l10n.yaml` generates the class `L10n` into `lib/l10n/gen/` from `app_en.arb` (the template) and `app_zh.arb`.
 After editing an ARB file run `flutter gen-l10n` in `app/` (builds also regenerate it, since `generate: true` is
 set). Material's own strings come from `GlobalMaterialLocalizations.delegates` of the `material_ui` package, not
-from `flutter_localizations`. Locale follows the system; test builds accept `--locale=zh|en`. Native strings
-(permission texts, share extension, notification placeholder, Android notification channels) are localized in the
-platform resource files for English and Simplified Chinese.
+from `flutter_localizations`. The language follows the system unless one is chosen under Settings > Appearance
+(`UiPrefs.language`); test builds' `--locale=zh|en` overrides both. Native strings (permission texts, share
+extension, notification placeholder, Android notification channels) are localized in the platform resource files
+for English and Simplified Chinese and always follow the system language.
 
 ## Launch parameters and test hooks
 
@@ -513,7 +557,7 @@ Parameters are passed on the command line (Windows, macOS), as the intent extra 
 
 | Parameter | Effect |
 |---|---|
-| `--locale=zh\|en`, `--theme=light\|dark` | override system language / theme |
+| `--locale=zh\|en`, `--theme=light\|dark\|system` | override the language / theme chosen in Settings (or the system's) |
 | `--tab=0\|1\|2` | first page: messages / devices / settings |
 | `--open=diagnostics\|add` | open Connection diagnostics / Add a device after start |
 | `--backend=fake` (or `FERRYBEAM_BACKEND=fake`), `--script=off` | use FakeBackend; turn off its demo script |

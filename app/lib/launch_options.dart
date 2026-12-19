@@ -15,7 +15,7 @@ class LaunchOptions {
   const LaunchOptions({
     this.minimized = false,
     this.locale,
-    this.themeMode = ThemeMode.system,
+    this.themeMode,
     this.tab = 0,
     this.open,
     this.shotPath,
@@ -32,9 +32,10 @@ class LaunchOptions {
   /// Start hidden in the tray (set by the autostart registry entry).
   final bool minimized;
 
-  /// Overrides the system language.
+  /// Overrides the language and the theme chosen in the settings (or the
+  /// system's); null: as chosen there.
   final Locale? locale;
-  final ThemeMode themeMode;
+  final ThemeMode? themeMode;
 
   /// Page to show first: 0 timeline, 1 devices, 2 settings.
   final int tab;
@@ -114,7 +115,8 @@ class LaunchOptions {
       themeMode: switch (theme) {
         'dark' => ThemeMode.dark,
         'light' => ThemeMode.light,
-        _ => ThemeMode.system,
+        'system' => ThemeMode.system,
+        _ => null,
       },
       tab: (int.tryParse(value('tab') ?? '') ?? 0).clamp(0, 2),
       open: value('open'),

@@ -15,10 +15,13 @@ import 'package:ferrybeam/state/app_controller.dart';
 import 'package:ferrybeam/theme/theme.dart';
 import 'package:ferrybeam/ui/devices/add_device.dart';
 import 'package:ferrybeam/ui/devices/device_detail.dart';
+import 'package:ferrybeam/ui/widgets/adaptive.dart' show FbSwitch;
 import 'package:ferrybeam/ui/widgets/qr_view.dart';
 import 'package:ferrybeam/ui/widgets/route_glyph.dart';
 import 'package:ferrybeam/ui/shell.dart' show conversationFromTap;
 import 'package:ferrybeam/ui/settings/connection_settings.dart';
+import 'package:ferrybeam/ui/settings/settings_page.dart';
+import 'package:ferrybeam/version.dart';
 import 'package:ferrybeam/ui/timeline/conversation_list.dart';
 import 'package:ferrybeam/ui/timeline/entries.dart';
 import 'package:ferrybeam/ui/timeline/full_text_page.dart';
@@ -72,6 +75,8 @@ Future<Harness> pumpApp(
   bool mac = false,
   int tab = 0,
   ConnectionPrefs prefs = const ConnectionPrefs(),
+  UiPrefs uiPrefs = const UiPrefs(),
+  Locale? locale = const Locale('en'),
   int others = 3,
   Scope? open,
   BleBridge? ble,
@@ -81,7 +86,9 @@ Future<Harness> pumpApp(
   addTearDown(tester.view.reset);
 
   final backend = FakeBackend(autoSimulate: false, otherDevices: others);
-  final controller = AppController(backend, ble: ble)..connectionPrefs = prefs;
+  final controller = AppController(backend, ble: ble)
+    ..connectionPrefs = prefs
+    ..setUiPrefs(uiPrefs);
   final platform = NoopPlatformServices(
     isDesktop: desktop,
     isAndroid: !desktop && !ios,
@@ -92,7 +99,7 @@ Future<Harness> pumpApp(
     FerryBeamApp(
       controller: controller,
       platform: platform,
-      options: LaunchOptions(locale: const Locale('en'), tab: tab),
+      options: LaunchOptions(locale: locale, tab: tab),
     ),
   );
   // Started inside the test's fake-async zone (not runAsync), so the fake
@@ -956,84 +963,319 @@ void main() {
   });
 
   group('settings', () {
-    testWidgets('one line by default; advanced settings start closed', (
+    /// [finder] on the settings page (not the side rail or another tab).
+    Finder onPage(Finder finder) =>
+        find.descendant(of: find.byType(SettingsPage), matching: finder);
+
+    testWidgets('everyday settings in groups, in order; nothing technical', (
       tester,
     ) async {
-      final h = await pumpApp(tester, tab: 2, size: const Size(1200, 2600));
+      final h = await pumpApp(tester, tab: 2, size: const Size(1200, 3200));
 
-      // Nothing to choose on the settings page itself: one row leads to
-      // the advanced settings.
-      expect(find.text('Advanced settings'), findsOneWidget);
+      final labels = [
+        'This device',
+        'Files',
+        'Storage',
+        'Messages',
+        'Appearance',
+        'Advanced settings',
+        'About',
+      ];
+      final tops = [
+        for (final label in labels)
+          tester.getTopLeft(onPage(find.text(label))).dy,
+      ];
+      expect([...tops]..sort(), tops, reason: 'the groups in this order');
+
+      // This device: its name (a tap renames it) and starting with the
+      // computer.
+      final name = find.byKey(const ValueKey('device-name-row'));
+      expect(
+        find.descendant(of: name, matching: find.text('Test PC')),
+        findsOneWidget,
+      );
+      expect(onPage(find.text('Start with Windows')), findsOneWidget);
+      expect(onPage(find.text('This computer')), findsNothing);
+      // Files: the two rules, the slow one at its default.
+      expect(onPage(find.text('Download automatically')), findsOneWidget);
+      expect(onPage(find.text('When the connection is slow')), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('slow-files-menu')),
+          matching: find.text('Ask above 10 MB'),
+        ),
+        findsOneWidget,
+      );
+      // The largest file the official service carries, in plain words.
+      expect(
+        onPage(find.textContaining('Files larger than 100 MB always wait')),
+        findsOneWidget,
+      );
+      // Messages: all three on a computer.
+      expect(onPage(find.text('Press Enter to send')), findsOneWidget);
+      expect(onPage(find.text('Notify about new messages')), findsOneWidget);
+      expect(
+        onPage(find.text('Show content in notifications')),
+        findsOneWidget,
+      );
+      // Appearance: both follow the system.
+      expect(onPage(find.text('Follow system')), findsNWidgets(2));
+      // About: the version of this build.
+      expect(onPage(find.text('Version $appVersion')), findsOneWidget);
+      expect(appVersion, isNot('0.1.0'));
+
+      // Nothing can be set that stops things from arriving, and no
+      // technical words.
       expect(find.byKey(const ValueKey('advanced-custom')), findsNothing);
-      expect(find.text('Use default'), findsNothing);
-      expect(find.text('Connection server'), findsNothing);
-      // No technical words before the advanced settings are opened.
-      expect(find.textContaining('relay'), findsNothing);
+      expect(onPage(find.text('Connection server')), findsNothing);
+      for (final word in [
+        'relay',
+        'Relay',
+        'direct',
+        'Direct',
+        'Bluetooth',
+        'offline',
+        'Offline',
+        'ticket',
+      ]) {
+        expect(onPage(find.textContaining(word)), findsNothing, reason: word);
+      }
 
+      // The advanced settings: the servers, no file rule.
       await _openAdvanced(tester);
       expect(find.byType(AdvancedSettingsPage), findsOneWidget);
       ChoiceRow row(String key) => tester.widget(find.byKey(ValueKey(key)));
-      // The server list has four fixed choices with FerryBeam's relay
-      // selected; files over a slow line ask above 10 MB.
-      expect(
-        find.text('Ask before sending files larger than 10 MB'),
-        findsOneWidget,
-      );
-      expect(row('slow-ask').selected, isTrue);
-      expect(row('slow-never').selected, isFalse);
-      final slider = tester.widget<Slider>(
-        find.byKey(const ValueKey('slow-limit')),
-      );
-      expect(slider.divisions, 6);
-      expect(slider.value, 2);
-      // The shared relay's cap is stated, apart from the slider.
-      expect(
-        find.textContaining('can’t be larger than 100 MB'),
-        findsOneWidget,
-      );
-      expect(find.text('FerryBeam relay'), findsOneWidget);
       expect(h.controller.connection!.server, ServerMode.official);
       expect(row('server-official').selected, isTrue);
       expect(row('server-irohPublic').selected, isFalse);
+      expect(find.text('FerryBeam relay'), findsOneWidget);
       expect(find.text('iroh public relays'), findsOneWidget);
       expect(find.text('Your own relay'), findsOneWidget);
       expect(find.text('None, local network only'), findsOneWidget);
-      expect(find.text('Never, direct connection only'), findsOneWidget);
       // Option names only, no relay host names.
       expect(find.textContaining('iroh.link'), findsNothing);
+      expect(find.text('Mailbox and push server'), findsOneWidget);
+      expect(find.byKey(const ValueKey('mailbox-server')), findsOneWidget);
+      expect(find.text('When the connection is slow'), findsNothing);
+      expect(find.byKey(const ValueKey('advanced-reset')), findsNothing);
+      // The connection server first, then the mailbox server, then the
+      // diagnostics.
+      final server = tester.getTopLeft(find.text('Connection server')).dy;
+      final mailbox = tester
+          .getTopLeft(find.text('Mailbox and push server'))
+          .dy;
+      final diagnostics = tester
+          .getTopLeft(find.byKey(const ValueKey('open-diagnostics')))
+          .dy;
+      expect(server < mailbox && mailbox < diagnostics, isTrue);
 
       await h.close(tester);
     });
 
-    testWidgets('a changed advanced setting shows "Custom" and can be undone', (
+    testWidgets('iPhone: no "Messages" group, the rest the same', (
       tester,
     ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      try {
+        final h = await pumpApp(
+          tester,
+          size: const Size(390, 2400),
+          desktop: false,
+          ios: true,
+          tab: 2,
+        );
+        expect(onPage(find.text('Messages')), findsNothing);
+        expect(onPage(find.text('Press Enter to send')), findsNothing);
+        expect(
+          onPage(find.text('Show content in notifications')),
+          findsNothing,
+        );
+        expect(onPage(find.text('Start with Windows')), findsNothing);
+        expect(onPage(find.text('Appearance')), findsOneWidget);
+        await h.close(tester);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+
+    testWidgets('Android: only "Show content in notifications" under '
+        '"Messages"', (tester) async {
+      final h = await pumpApp(
+        tester,
+        size: const Size(420, 2400),
+        desktop: false,
+        tab: 2,
+      );
+      expect(onPage(find.text('Messages')), findsOneWidget);
+      expect(
+        onPage(find.text('Show content in notifications')),
+        findsOneWidget,
+      );
+      expect(onPage(find.text('Press Enter to send')), findsNothing);
+      expect(onPage(find.text('Notify about new messages')), findsNothing);
+      await h.close(tester);
+    });
+
+    testWidgets('the device name row renames this device', (tester) async {
       final h = await pumpApp(tester, tab: 2, size: const Size(1200, 2600));
-      await _openAdvanced(tester);
-
-      final never = find.text('Never, direct connection only');
-      await tester.ensureVisible(never);
-      await tester.tap(never);
-      await tester.pump();
-      await _confirmSwitchIfAsked(tester);
-      expect((await h.backend.settings()).slowFiles, const SlowFiles.never());
-      // The size slider belongs to the other answer.
-      expect(find.byKey(const ValueKey('slow-limit')), findsNothing);
-
-      // Back on the settings page the row says it was changed.
-      await tester.pageBack();
+      await tester.tap(find.byKey(const ValueKey('device-name-row')));
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('advanced-custom')), findsOneWidget);
-      expect(find.text('Custom'), findsOneWidget);
+      await tester.enterText(
+        find.byKey(const ValueKey('rename-field')),
+        'Studio PC',
+      );
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pumpAndSettle();
+      expect(h.controller.self!.name, 'Studio PC');
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('device-name-row')),
+          matching: find.text('Studio PC'),
+        ),
+        findsOneWidget,
+      );
+      await h.close(tester);
+    });
+
+    testWidgets('when the connection is slow: every size, "don\'t ask" and '
+        '"always wait" from one menu, saved in the settings', (tester) async {
+      final h = await pumpApp(tester, tab: 2, size: const Size(1200, 2600));
+      final menu = find.byKey(const ValueKey('slow-files-menu'));
+      Future<void> choose(String key) => _pick(tester, 'slow-files', key);
+
+      await tester.ensureVisible(menu);
+      await tester.tap(menu);
+      await tester.pumpAndSettle();
+      for (final mb in [1, 5, 10, 25, 50, 100]) {
+        expect(find.text('Ask above $mb MB'), findsWidgets, reason: '$mb MB');
+      }
+      expect(find.text('Don’t ask'), findsOneWidget);
+      expect(find.text('Always wait'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('slow-files-ask-52428800')));
+      await tester.pumpAndSettle();
+      expect(
+        (await h.backend.settings()).slowFiles,
+        const SlowFiles.askAbove(50 << 20),
+      );
+      expect(
+        find.descendant(of: menu, matching: find.text('Ask above 50 MB')),
+        findsOneWidget,
+      );
+      expect(onPage(find.textContaining('Smaller files')), findsOneWidget);
+
+      await choose('never');
+      expect((await h.backend.settings()).slowFiles, const SlowFiles.never());
+      expect(
+        onPage(find.textContaining('Files wait for a faster connection')),
+        findsOneWidget,
+      );
+      // Nothing goes then anyway: no word about the largest file.
+      expect(onPage(find.textContaining('Files larger than')), findsNothing);
+      // The rule is an everyday setting: the advanced row stays plain.
+      expect(find.byKey(const ValueKey('advanced-custom')), findsNothing);
+      // Remembered for when the user comes back from "always wait".
+      expect(h.controller.connection!.askAbove, SlowFiles.askAbove(50 << 20));
+
+      await choose('unlimited');
+      expect(
+        (await h.backend.settings()).slowFiles,
+        const SlowFiles.unlimited(),
+      );
+      expect(
+        onPage(find.textContaining('Files of any size are sent right away')),
+        findsOneWidget,
+      );
+      await h.close(tester);
+    });
+
+    testWidgets('a file waiting because of the rule links to the settings '
+        'page', (tester) async {
+      final h = await pumpApp(tester, open: _laptop);
+      final id = h.backend.simulateIncomingFile(
+        FakeBackend.laptopId,
+        'scan.pdf',
+        50 << 20,
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(_file(h, id).state, FileState.awaitingRelayConfirm);
+      final change = find.descendant(
+        of: _fileCard(id),
+        matching: find.text('Change setting'),
+      );
+      await tester.ensureVisible(change);
+      await tester.tap(change);
+      await tester.pumpAndSettle();
+      expect(find.byType(AdvancedSettingsPage), findsNothing);
+      expect(find.byKey(const ValueKey('slow-files-row')), findsOneWidget);
+      await h.close(tester);
+    });
+
+    testWidgets('advanced: "Custom" for the server or the mailbox server; '
+        'one "Restore defaults" for both', (tester) async {
+      final h = await pumpApp(tester, tab: 2, size: const Size(1200, 2600));
+      // The file rule does not count.
+      await h.controller.updateConnection(
+        server: ServerMode.official,
+        slowFiles: const SlowFiles.never(),
+      );
+      await tester.pump();
+      expect(find.byKey(const ValueKey('advanced-custom')), findsNothing);
 
       await _openAdvanced(tester);
       final reset = find.byKey(const ValueKey('advanced-reset'));
+      expect(reset, findsNothing);
+
+      // A mailbox server of one's own.
+      final change = find.descendant(
+        of: find.byKey(const ValueKey('mailbox-server')),
+        matching: find.text('Change'),
+      );
+      await tester.ensureVisible(change);
+      await tester.tap(change);
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byType(TextField),
+        ),
+        'https://mail.example.com',
+      );
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pumpAndSettle();
+      expect(
+        (await h.backend.settings()).serverUrl,
+        'https://mail.example.com',
+      );
+      expect(reset, findsOneWidget);
+      expect(find.text('Restore defaults'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('advanced-custom')), findsOneWidget);
+
+      // And another connection server.
+      await _openAdvanced(tester);
+      final iroh = find.byKey(const ValueKey('server-irohPublic'));
+      await tester.ensureVisible(iroh);
+      await tester.tap(iroh);
+      await tester.pump();
+      await _confirmSwitchIfAsked(tester);
+      expect(h.controller.connection!.server, ServerMode.irohPublic);
+
+      // One reset brings both back; the file rule stays as chosen.
       await tester.ensureVisible(reset);
       await tester.tap(reset);
       await tester.pump();
+      // Transfers are running in the fake: asked first.
+      expect(find.text('Switch relay now?'), findsOneWidget);
       await _confirmSwitchIfAsked(tester);
-      expect((await h.backend.settings()).slowFiles, SlowFiles.standard);
-      expect(h.controller.connection!.isDefault, isTrue);
+      final settings = await h.backend.settings();
+      expect(settings.serverUrl, isNull);
+      expect(settings.relayMode, RelayMode.official);
+      expect(settings.relayPolicy, RelayPolicy.standard);
+      expect(settings.slowFiles, const SlowFiles.never());
+      expect(h.controller.advancedIsDefault, isTrue);
       expect(reset, findsNothing);
       await tester.pageBack();
       await tester.pumpAndSettle();
@@ -1042,78 +1284,18 @@ void main() {
       await h.close(tester);
     });
 
-    testWidgets('the size slider: stops from 1 MB to no limit, saved in the '
-        'settings', (tester) async {
+    testWidgets('a new server alone shows "Custom"', (tester) async {
       final h = await pumpApp(tester, tab: 2, size: const Size(1200, 2600));
-      await _openAdvanced(tester);
-      final slider = find.byKey(const ValueKey('slow-limit'));
-      await tester.ensureVisible(slider);
+      await h.controller.updateConnection(server: ServerMode.lanOnly);
       await tester.pump();
-
-      // Each stop, as the title says it.
-      final titles = <String>[];
-      for (var i = 0; i <= 6; i++) {
-        final w = tester.widget<Slider>(slider);
-        w.onChanged!(i.toDouble());
-        await tester.pump();
-        titles.add(
-          tester
-              .widget<ChoiceRow>(find.byKey(const ValueKey('slow-ask')))
-              .title,
-        );
-      }
-      expect(titles, [
-        for (final mb in [1, 5, 10, 25, 50, 100])
-          'Ask before sending files larger than $mb MB',
-        'Send all files without asking',
-      ]);
-      // Nothing is saved before the slider is let go.
-      expect((await h.backend.settings()).slowFiles, SlowFiles.standard);
-
-      tester.widget<Slider>(slider).onChangeEnd!(4);
-      await tester.pump();
-      await tester.pump();
-      expect(
-        (await h.backend.settings()).slowFiles,
-        const SlowFiles.askAbove(50 << 20),
-      );
-      expect(
-        find.text('Ask before sending files larger than 50 MB'),
-        findsOneWidget,
-      );
-
-      // A tap at the far right end is "no limit".
-      final box = tester.getRect(slider);
-      await tester.tapAt(Offset(box.right - 2, box.center.dy));
-      await tester.pump();
-      await tester.pump();
-      expect(
-        (await h.backend.settings()).slowFiles,
-        const SlowFiles.unlimited(),
-      );
-      expect(find.text('Send all files without asking'), findsOneWidget);
-      expect(h.controller.connection!.isDefault, isFalse);
-
-      // "Never" and back: the slider is where it was.
-      final never = find.text('Never, direct connection only');
-      await tester.ensureVisible(never);
-      await tester.tap(never);
-      await tester.pump();
-      await tester.pump();
-      expect((await h.backend.settings()).slowFiles, const SlowFiles.never());
-      await tester.tap(find.byKey(const ValueKey('slow-ask')));
-      await tester.pump();
-      await tester.pump();
-      expect(
-        (await h.backend.settings()).slowFiles,
-        const SlowFiles.unlimited(),
-      );
-
+      expect(find.byKey(const ValueKey('advanced-custom')), findsOneWidget);
       await h.close(tester);
     });
 
-    testWidgets('local network only keeps the slow-line rule, and it can '
-        'be changed there (it applies to Bluetooth)', (tester) async {
+    testWidgets('local network only keeps the file rule, and it can be '
+        'changed on the settings page (it applies to Bluetooth)', (
+      tester,
+    ) async {
       final h = await pumpApp(tester, tab: 2, size: const Size(1200, 2600));
       await h.controller.updateConnection(
         server: ServerMode.official,
@@ -1129,20 +1311,23 @@ void main() {
       var settings = await h.backend.settings();
       expect(settings.relayPolicy, RelayPolicy.offline);
       expect(settings.slowFiles, const SlowFiles.askAbove(25 << 20));
-      // No relay in use, so no cap to mention.
-      expect(find.byKey(const ValueKey('slow-relay-cap')), findsNothing);
-      expect(find.byKey(const ValueKey('slow-limit')), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
 
-      final never = find.text('Never, direct connection only');
-      await tester.ensureVisible(never);
-      await tester.tap(never);
-      await tester.pump();
-      await tester.pump();
+      // No server in use, so no largest file to mention.
+      expect(onPage(find.textContaining('Files larger than')), findsNothing);
+      final menu = find.byKey(const ValueKey('slow-files-menu'));
+      expect(
+        find.descendant(of: menu, matching: find.text('Ask above 25 MB')),
+        findsOneWidget,
+      );
+      await _pick(tester, 'slow-files', 'never');
       settings = await h.backend.settings();
       expect(settings.relayPolicy, RelayPolicy.offline);
       expect(settings.slowFiles, const SlowFiles.never());
 
       // Back online: the rule is still the one chosen.
+      await _openAdvanced(tester);
       final official = find.byKey(const ValueKey('server-official'));
       await tester.ensureVisible(official);
       await tester.tap(official);
@@ -1154,6 +1339,76 @@ void main() {
       expect(h.controller.connection!.server, ServerMode.official);
 
       await h.close(tester);
+    });
+
+    testWidgets('theme and language apply at once and are kept', (
+      tester,
+    ) async {
+      final h = await pumpApp(
+        tester,
+        tab: 2,
+        size: const Size(1200, 2600),
+        locale: null,
+      );
+      MaterialApp app() => tester.widget(find.byType(MaterialApp));
+      expect(app().themeMode, ThemeMode.system);
+      expect(app().locale, isNull);
+
+      await _pick(tester, 'theme', 'dark');
+      expect(app().themeMode, ThemeMode.dark);
+      expect(h.controller.uiPrefs.theme, ThemeChoice.dark);
+      expect(
+        Theme.of(tester.element(find.byType(SettingsPage))).brightness,
+        Brightness.dark,
+      );
+
+      await _pick(tester, 'language', 'zh');
+      expect(app().locale, const Locale('zh'));
+      expect(h.controller.uiPrefs.language, LanguageChoice.zh);
+      expect(onPage(find.text('外观')), findsOneWidget);
+      expect(onPage(find.text('深色')), findsOneWidget);
+
+      await _pick(tester, 'language', 'system');
+      expect(app().locale, isNull);
+      expect(onPage(find.text('Appearance')), findsOneWidget);
+      await h.close(tester);
+    });
+
+    testWidgets('the test launch options win over the chosen theme and '
+        'language', (tester) async {
+      final backend = FakeBackend(autoSimulate: false);
+      final controller = AppController(backend)
+        ..setUiPrefs(
+          const UiPrefs(theme: ThemeChoice.dark, language: LanguageChoice.zh),
+        );
+      await tester.pumpWidget(
+        FerryBeamApp(
+          controller: controller,
+          platform: NoopPlatformServices(isDesktop: true),
+          options: const LaunchOptions(
+            locale: Locale('en'),
+            themeMode: ThemeMode.light,
+          ),
+        ),
+      );
+      final app = tester.widget<MaterialApp>(find.byType(MaterialApp));
+      expect(app.themeMode, ThemeMode.light);
+      expect(app.locale, const Locale('en'));
+
+      // Without them, the choice from the first frame on.
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(
+        FerryBeamApp(
+          controller: controller,
+          platform: NoopPlatformServices(isDesktop: true),
+        ),
+      );
+      final chosen = tester.widget<MaterialApp>(find.byType(MaterialApp));
+      expect(chosen.themeMode, ThemeMode.dark);
+      expect(chosen.locale, const Locale('zh'));
+      await tester.pumpWidget(const SizedBox());
+      controller.dispose();
+      await backend.shutdown();
     });
 
     testWidgets('a custom relay address is checked, tested, then applied', (
@@ -2539,6 +2794,218 @@ void main() {
       expect(tester.widget<TextField>(field).controller!.text, isEmpty);
       await h.close(tester);
     });
+
+    testWidgets('"Press Enter to send" can be turned off; the setting says '
+        'which keys send then', (tester) async {
+      final h = await pumpApp(tester, tab: 2, size: const Size(1200, 2600));
+      final row = find.byKey(const ValueKey('enter-sends-row'));
+      expect(
+        find.descendant(
+          of: row,
+          matching: find.text('Shift+Enter starts a new line.'),
+        ),
+        findsOneWidget,
+      );
+      await tester.ensureVisible(row);
+      await tester.tap(find.byKey(const ValueKey('enter-sends')));
+      await tester.pump();
+      expect(h.controller.uiPrefs.enterSends, isFalse);
+      expect(
+        find.descendant(
+          of: row,
+          matching: find.text('Enter starts a new line. Ctrl+Enter sends.'),
+        ),
+        findsOneWidget,
+      );
+
+      await h.close(tester);
+    });
+
+    testWidgets('"Press Enter to send" off: the keys in the send box', (
+      tester,
+    ) async {
+      final h = await pumpApp(
+        tester,
+        uiPrefs: const UiPrefs(enterSends: false),
+      );
+      final field = find.byType(TextField);
+      bool sent(String text) =>
+          h.controller.items.any((i) => i is TextItem && i.text == text);
+      await tester.enterText(field, 'first line');
+      await tester.pump();
+
+      // Enter is left to the text input, which starts a new line.
+      final enter = await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(enter, isFalse);
+      expect(sent('first line'), isFalse);
+
+      // Composing: Ctrl+Enter belongs to the input method too.
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: 'first line\nni',
+          selection: TextSelection.collapsed(offset: 13),
+          composing: TextRange(start: 11, end: 13),
+        ),
+      );
+      await tester.pump();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      final composing = await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+      expect(composing, isFalse);
+      expect(sent('first line\nni'), isFalse);
+
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: 'first line\n你',
+          selection: TextSelection.collapsed(offset: 12),
+        ),
+      );
+      await tester.pump();
+      // Shift+Enter is not a send either.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      final shiftEnter = await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      expect(shiftEnter, isFalse);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      final ctrlEnter = await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+      await tester.pump();
+      expect(ctrlEnter, isTrue);
+      expect(sent('first line\n你'), isTrue);
+      expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+      await h.close(tester);
+    });
+
+    testWidgets('Mac with "Press Enter to send" off: Command+Enter sends', (
+      tester,
+    ) async {
+      final h = await pumpApp(
+        tester,
+        mac: true,
+        uiPrefs: const UiPrefs(enterSends: false),
+      );
+      final field = find.byType(TextField);
+      bool sent(String text) =>
+          h.controller.items.any((i) => i is TextItem && i.text == text);
+      await tester.enterText(field, 'from the mac');
+      await tester.pump();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      final ctrlEnter = await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+      expect(ctrlEnter, isFalse);
+      expect(sent('from the mac'), isFalse);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      final cmdEnter = await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pump();
+      await tester.pump();
+      expect(cmdEnter, isTrue);
+      expect(sent('from the mac'), isTrue);
+      await h.close(tester);
+    });
+  });
+
+  group('notification settings', () {
+    testWidgets('"Notify about new messages" off: no notification for new '
+        'messages, still one for a pairing request', (tester) async {
+      final h = await pumpApp(tester, tab: 2, size: const Size(1200, 2600));
+      final content = find.byKey(const ValueKey('notification-content'));
+      expect(tester.widget<FbSwitch>(content).onChanged, isNotNull);
+      final notify = find.byKey(const ValueKey('notify-messages'));
+      await tester.ensureVisible(notify);
+      await tester.tap(notify);
+      await tester.pump();
+      expect(h.controller.uiPrefs.notifyMessages, isFalse);
+      expect(
+        find.text('Requests to add a device are still shown.'),
+        findsOneWidget,
+      );
+      // Nothing to show content in.
+      expect(tester.widget<FbSwitch>(content).onChanged, isNull);
+
+      h.platform.foreground = false;
+      final before = h.platform.notifications.length;
+      h.backend.simulateIncomingText(FakeBackend.laptopId, 'quiet please');
+      await tester.pump();
+      await tester.pump();
+      expect(h.platform.notifications.length, before);
+
+      h.backend.simulatePairingRequest(
+        name: 'New tablet',
+        platform: DevicePlatform.android,
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(h.platform.notifications.length, before + 1);
+      expect(h.platform.notifications.last.important, isTrue);
+      await h.close(tester);
+    });
+
+    testWidgets('"Show content" off: the device name and a count, not the '
+        'text or the file name', (tester) async {
+      final h = await pumpApp(
+        tester,
+        uiPrefs: const UiPrefs(notificationContent: false),
+      );
+      h.platform.foreground = false;
+      h.backend.simulateIncomingText(FakeBackend.laptopId, 'secret plans');
+      await tester.pump();
+      await tester.pump();
+      var shown = h.platform.notifications.last;
+      expect(shown.title, 'Work laptop');
+      expect(shown.body, 'New message');
+
+      h.backend.simulateIncomingFile(
+        FakeBackend.laptopId,
+        'secret.pdf',
+        2 << 30,
+      );
+      await tester.pump();
+      await tester.pump();
+      shown = h.platform.notifications.last;
+      expect(shown.title, 'Work laptop');
+      expect(shown.body, 'New message');
+
+      h.backend.simulateIncomingText(FakeBackend.laptopId, 'one');
+      h.backend.simulateIncomingText(FakeBackend.laptopId, 'two');
+      await tester.pump();
+      await tester.pump();
+      shown = h.platform.notifications.last;
+      expect(shown.body, 'New message');
+      expect(
+        h.platform.notifications.any(
+          (n) =>
+              n.body.contains('secret') || n.body == 'one' || n.body == 'two',
+        ),
+        isFalse,
+      );
+      await h.close(tester);
+    });
+
+    testWidgets('iPhone: the switches are not applied (the system decides)', (
+      tester,
+    ) async {
+      final h = await pumpApp(
+        tester,
+        size: const Size(390, 900),
+        desktop: false,
+        ios: true,
+        uiPrefs: const UiPrefs(
+          notifyMessages: false,
+          notificationContent: false,
+        ),
+      );
+      h.platform.foreground = false;
+      h.backend.simulateIncomingText(FakeBackend.laptopId, 'hello phone');
+      await tester.pump();
+      await tester.pump();
+      expect(h.platform.notifications.last.body, 'hello phone');
+      await h.close(tester);
+    });
   });
 
   group('conversation', () {
@@ -3376,6 +3843,54 @@ void main() {
       await h.close(tester);
     });
 
+    testWidgets('the pencil on "This device" renames it right away', (
+      tester,
+    ) async {
+      final h = await pumpApp(tester, tab: 1);
+      final pencil = find.byKey(const ValueKey('rename-self'));
+      expect(tester.widget<IconButton>(pencil).tooltip, 'Rename');
+      await tester.tap(pencil);
+      await tester.pumpAndSettle();
+      expect(find.byType(DeviceDetailPage), findsNothing);
+      await tester.enterText(
+        find.byKey(const ValueKey('rename-field')),
+        'Studio PC',
+      );
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pumpAndSettle();
+      expect(h.controller.self!.name, 'Studio PC');
+      await h.close(tester);
+    });
+
+    testWidgets('a name another device has gets a quiet hint; it can still '
+        'be saved', (tester) async {
+      final h = await pumpApp(tester, tab: 1);
+      await tester.tap(find.byKey(const ValueKey('rename-self')));
+      await tester.pumpAndSettle();
+      final field = find.byKey(const ValueKey('rename-field'));
+      final hint = find.byKey(const ValueKey('rename-duplicate'));
+      expect(hint, findsNothing);
+      await tester.enterText(field, ' work LAPTOP ');
+      await tester.pump();
+      expect(hint, findsOneWidget);
+      expect(find.text('Another device already has this name'), findsOneWidget);
+      await tester.enterText(field, 'Work laptop 2');
+      await tester.pump();
+      expect(hint, findsNothing);
+      // This device's own name is not another device's.
+      await tester.enterText(field, 'Test PC');
+      await tester.pump();
+      expect(hint, findsNothing);
+
+      await tester.enterText(field, 'Work laptop');
+      await tester.pump();
+      expect(hint, findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pumpAndSettle();
+      expect(h.controller.self!.name, 'Work laptop');
+      await h.close(tester);
+    });
+
     testWidgets('this device keeps its ID in view; its page renames it', (
       tester,
     ) async {
@@ -4027,8 +4542,8 @@ void main() {
         await tester.tap(find.text('Settings'));
         await tester.pump();
         await _openAdvanced(tester);
-        // A checkmark on the chosen option, no radio dots.
-        expect(find.byKey(const ValueKey('choice-check')), findsNWidgets(2));
+        // A checkmark on the chosen server, no radio dots.
+        expect(find.byKey(const ValueKey('choice-check')), findsOneWidget);
         await h.close(tester);
       } finally {
         debugDefaultTargetPlatformOverride = null;
@@ -4090,6 +4605,53 @@ void main() {
       } finally {
         debugDefaultTargetPlatformOverride = null;
         debugSafeToDecode = null;
+      }
+    });
+
+    testWidgets('the slow-connection rule and the theme are checkmark lists', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      try {
+        final h = await pumpApp(
+          tester,
+          size: const Size(390, 2400),
+          desktop: false,
+          ios: true,
+          tab: 2,
+        );
+        expect(find.byKey(const ValueKey('slow-files-menu')), findsNothing);
+        await tester.tap(find.byKey(const ValueKey('slow-files-row')));
+        await tester.pumpAndSettle();
+        // The largest file, under the list.
+        expect(
+          find.textContaining('Files larger than 100 MB always wait'),
+          findsOneWidget,
+        );
+        final never = find.byKey(const ValueKey('slow-files-never'));
+        await tester.tap(never);
+        await tester.pumpAndSettle();
+        expect(h.controller.settings?.slowFiles, const SlowFiles.never());
+        expect(
+          find.descendant(
+            of: never,
+            matching: find.byKey(const ValueKey('choice-check')),
+          ),
+          findsOneWidget,
+        );
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+
+        final theme = find.byKey(const ValueKey('theme-row'));
+        await tester.ensureVisible(theme);
+        await tester.tap(theme);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('theme-light')));
+        await tester.pumpAndSettle();
+        expect(h.controller.uiPrefs.theme, ThemeChoice.light);
+        await h.close(tester);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
       }
     });
 
@@ -4380,6 +4942,16 @@ void main() {
       await h.close(tester);
     });
   });
+}
+
+/// Settings page: chooses [key] from the menu of the setting [id] (`<id>-menu`).
+Future<void> _pick(WidgetTester tester, String id, String key) async {
+  final menu = find.byKey(ValueKey('$id-menu'));
+  await tester.ensureVisible(menu);
+  await tester.tap(menu);
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(ValueKey('$id-$key')).last);
+  await tester.pumpAndSettle();
 }
 
 /// Settings page: the "Advanced settings" row opens its own page.

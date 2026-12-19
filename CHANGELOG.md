@@ -10,6 +10,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Windows and Mac: a received file's menu has "Show in folder", which opens the folder with the file selected.
 - Windows: a black window no longer flashes when you open FerryBeam for the first time.
 - Windows: when you uninstall FerryBeam, you can choose to delete its data on the computer as well.
+- Settings are easier to find your way around: this device, files, storage, messages and appearance each have
+  their own group, and only the server choices are left under Advanced settings.
+- You can rename this device from Settings, or with the pencil next to its name on the Devices page.
+- You can choose a light or dark look and the language, instead of following the system.
+- Windows and Mac: you can make Enter start a new line and send with Ctrl+Enter (⌘+Enter on a Mac), and turn
+  off notifications about new messages.
+- Windows, Mac and Android: you can keep the text and file names out of notifications.
+- About now shows the right version number.
 - Android: FerryBeam no longer asks to show notifications the first time you open it, only once you've added
   another device.
 - Android: FerryBeam opens on Chromebooks and other devices with Intel or AMD processors; it used to close

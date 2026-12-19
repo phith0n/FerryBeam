@@ -1018,7 +1018,7 @@ class _FileStatus extends StatelessWidget {
               ),
               TextButton(
                 style: compact(null),
-                onPressed: () => AppShell.openAdvancedSettings(context),
+                onPressed: () => AppShell.openSettings(context),
                 child: Text(l.changeSetting),
               ),
             ]),
@@ -1060,7 +1060,7 @@ class _FileStatus extends StatelessWidget {
               ),
               TextButton(
                 style: compact(null),
-                onPressed: () => AppShell.openAdvancedSettings(context),
+                onPressed: () => AppShell.openSettings(context),
                 child: Text(l.changeSetting),
               ),
             ]),

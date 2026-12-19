@@ -11,6 +11,7 @@ import '../widgets/platform_icon.dart';
 import '../widgets/route_glyph.dart';
 import 'add_device.dart';
 import 'device_detail.dart';
+import 'remove_device.dart';
 
 class DevicesPage extends StatelessWidget {
   const DevicesPage({super.key});
@@ -69,8 +70,9 @@ class DevicesPage extends StatelessWidget {
   }
 }
 
-/// This device: its name (a tap opens its page, where it can be renamed)
-/// and its device ID, kept in view so two devices' IDs can be compared.
+/// This device: its name (a tap opens its page; the pencil renames it
+/// right away) and its device ID, kept in view so two devices' IDs can be
+/// compared.
 class _SelfCard extends StatelessWidget {
   const _SelfCard({required this.member});
 
@@ -102,6 +104,14 @@ class _SelfCard extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
+                  ),
+                  // Renaming is the one thing done here often enough to
+                  // skip the device's page.
+                  IconButton(
+                    key: const ValueKey('rename-self'),
+                    tooltip: l.rename,
+                    onPressed: () => renameThisDevice(context, member),
+                    icon: Icon(Icons.edit_outlined, size: 18, color: c.inkSoft),
                   ),
                   Icon(Icons.chevron_right_rounded, color: c.inkFaint),
                 ],

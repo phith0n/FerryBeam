@@ -541,66 +541,6 @@ abstract class L10n {
   /// **'Doesn’t connect to any server. Only devices on the same Wi-Fi or local network, or nearby devices with Bluetooth on, can exchange data.'**
   String get serverLanOnlyBody;
 
-  /// No description provided for @advancedSlowLine.
-  ///
-  /// In en, this message translates to:
-  /// **'Files over a slow connection (relay or Bluetooth)'**
-  String get advancedSlowLine;
-
-  /// No description provided for @slowLineIntro.
-  ///
-  /// In en, this message translates to:
-  /// **'When two devices can’t connect directly, data goes through a relay server or over Bluetooth, which is slower. The settings below apply to files only in that case. Text is not affected.'**
-  String get slowLineIntro;
-
-  /// No description provided for @slowAskAbove.
-  ///
-  /// In en, this message translates to:
-  /// **'Ask before sending files larger than {size}'**
-  String slowAskAbove(String size);
-
-  /// No description provided for @slowAskNone.
-  ///
-  /// In en, this message translates to:
-  /// **'Send all files without asking'**
-  String get slowAskNone;
-
-  /// No description provided for @slowAskAboveBody.
-  ///
-  /// In en, this message translates to:
-  /// **'Smaller files are sent automatically. Larger files wait for a faster connection, or you can select “Send now (slower)” on the file.'**
-  String get slowAskAboveBody;
-
-  /// No description provided for @slowNoLimit.
-  ///
-  /// In en, this message translates to:
-  /// **'No limit'**
-  String get slowNoLimit;
-
-  /// No description provided for @slowLimitSlider.
-  ///
-  /// In en, this message translates to:
-  /// **'File size'**
-  String get slowLimitSlider;
-
-  /// No description provided for @slowRelayCap.
-  ///
-  /// In en, this message translates to:
-  /// **'Files sent through the FerryBeam relay or the iroh public relays can’t be larger than {cap}. These settings don’t change that.'**
-  String slowRelayCap(String cap);
-
-  /// No description provided for @slowDirectOnly.
-  ///
-  /// In en, this message translates to:
-  /// **'Never, direct connection only'**
-  String get slowDirectOnly;
-
-  /// No description provided for @slowDirectOnlyBody.
-  ///
-  /// In en, this message translates to:
-  /// **'Files are sent only when the two devices are connected directly, for example on the same Wi-Fi network. Bluetooth counts as a slow connection.'**
-  String get slowDirectOnlyBody;
-
   /// No description provided for @diagTitle.
   ///
   /// In en, this message translates to:
@@ -1399,12 +1339,6 @@ abstract class L10n {
   /// **'Point the camera at the code shown on your other device'**
   String get scanHint;
 
-  /// No description provided for @settingsDownloadSection.
-  ///
-  /// In en, this message translates to:
-  /// **'Receiving files'**
-  String get settingsDownloadSection;
-
   /// No description provided for @settingsAutoDownload.
   ///
   /// In en, this message translates to:
@@ -1476,12 +1410,6 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'Enter an address that starts with https://'**
   String get settingsUrlInvalid;
-
-  /// No description provided for @settingsComputerSection.
-  ///
-  /// In en, this message translates to:
-  /// **'This computer'**
-  String get settingsComputerSection;
 
   /// No description provided for @settingsAutostart.
   ///
@@ -2238,6 +2166,192 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'{device} is no longer one of your devices, so this file can’t be downloaded.'**
   String fileSourcesLeft(String device);
+
+  /// No description provided for @settingsDeviceName.
+  ///
+  /// In en, this message translates to:
+  /// **'Device name'**
+  String get settingsDeviceName;
+
+  /// No description provided for @settingsFilesSection.
+  ///
+  /// In en, this message translates to:
+  /// **'Files'**
+  String get settingsFilesSection;
+
+  /// No description provided for @slowFilesTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'When the connection is slow'**
+  String get slowFilesTitle;
+
+  /// No description provided for @slowFilesAsk.
+  ///
+  /// In en, this message translates to:
+  /// **'Ask above {size}'**
+  String slowFilesAsk(String size);
+
+  /// No description provided for @slowFilesAlways.
+  ///
+  /// In en, this message translates to:
+  /// **'Don’t ask'**
+  String get slowFilesAlways;
+
+  /// No description provided for @slowFilesWait.
+  ///
+  /// In en, this message translates to:
+  /// **'Always wait'**
+  String get slowFilesWait;
+
+  /// No description provided for @slowFilesAskHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Smaller files are sent right away. Larger ones wait for a faster connection, or select “Send now (slower)” on the file.'**
+  String get slowFilesAskHint;
+
+  /// No description provided for @slowFilesAlwaysHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Files of any size are sent right away, only more slowly.'**
+  String get slowFilesAlwaysHint;
+
+  /// No description provided for @slowFilesWaitHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Files wait for a faster connection, for example on the same Wi-Fi. Text is always sent.'**
+  String get slowFilesWaitHint;
+
+  /// No description provided for @slowFilesCap.
+  ///
+  /// In en, this message translates to:
+  /// **'Files larger than {cap} always wait for a faster connection.'**
+  String slowFilesCap(String cap);
+
+  /// No description provided for @settingsMessagesSection.
+  ///
+  /// In en, this message translates to:
+  /// **'Messages'**
+  String get settingsMessagesSection;
+
+  /// No description provided for @settingsEnterSends.
+  ///
+  /// In en, this message translates to:
+  /// **'Press Enter to send'**
+  String get settingsEnterSends;
+
+  /// No description provided for @settingsEnterSendsOn.
+  ///
+  /// In en, this message translates to:
+  /// **'Shift+Enter starts a new line.'**
+  String get settingsEnterSendsOn;
+
+  /// No description provided for @settingsEnterSendsOff.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter starts a new line. {keys} sends.'**
+  String settingsEnterSendsOff(String keys);
+
+  /// No description provided for @settingsNotifyMessages.
+  ///
+  /// In en, this message translates to:
+  /// **'Notify about new messages'**
+  String get settingsNotifyMessages;
+
+  /// No description provided for @settingsNotifyMessagesOn.
+  ///
+  /// In en, this message translates to:
+  /// **'Shown when the FerryBeam window isn’t in front.'**
+  String get settingsNotifyMessagesOn;
+
+  /// No description provided for @settingsNotifyMessagesOff.
+  ///
+  /// In en, this message translates to:
+  /// **'Requests to add a device are still shown.'**
+  String get settingsNotifyMessagesOff;
+
+  /// No description provided for @settingsNotificationContent.
+  ///
+  /// In en, this message translates to:
+  /// **'Show content in notifications'**
+  String get settingsNotificationContent;
+
+  /// No description provided for @settingsNotificationContentOn.
+  ///
+  /// In en, this message translates to:
+  /// **'Notifications show the text or the file name.'**
+  String get settingsNotificationContentOn;
+
+  /// No description provided for @settingsNotificationContentOff.
+  ///
+  /// In en, this message translates to:
+  /// **'Notifications show only which device it came from.'**
+  String get settingsNotificationContentOff;
+
+  /// No description provided for @settingsAppearanceSection.
+  ///
+  /// In en, this message translates to:
+  /// **'Appearance'**
+  String get settingsAppearanceSection;
+
+  /// No description provided for @settingsTheme.
+  ///
+  /// In en, this message translates to:
+  /// **'Theme'**
+  String get settingsTheme;
+
+  /// No description provided for @settingsLanguage.
+  ///
+  /// In en, this message translates to:
+  /// **'Language'**
+  String get settingsLanguage;
+
+  /// No description provided for @followSystem.
+  ///
+  /// In en, this message translates to:
+  /// **'Follow system'**
+  String get followSystem;
+
+  /// No description provided for @themeLight.
+  ///
+  /// In en, this message translates to:
+  /// **'Light'**
+  String get themeLight;
+
+  /// No description provided for @themeDark.
+  ///
+  /// In en, this message translates to:
+  /// **'Dark'**
+  String get themeDark;
+
+  /// No description provided for @advancedRestoreDefaults.
+  ///
+  /// In en, this message translates to:
+  /// **'Restore defaults'**
+  String get advancedRestoreDefaults;
+
+  /// No description provided for @advancedMailboxIntro.
+  ///
+  /// In en, this message translates to:
+  /// **'Holds encrypted messages for devices that are offline and wakes phones up. This is a different server from the connection server.'**
+  String get advancedMailboxIntro;
+
+  /// No description provided for @advancedMailboxAddress.
+  ///
+  /// In en, this message translates to:
+  /// **'Address'**
+  String get advancedMailboxAddress;
+
+  /// No description provided for @renameDuplicate.
+  ///
+  /// In en, this message translates to:
+  /// **'Another device already has this name'**
+  String get renameDuplicate;
+
+  /// No description provided for @notifyNewMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'New message'**
+  String get notifyNewMessage;
 }
 
 class _L10nDelegate extends LocalizationsDelegate<L10n> {

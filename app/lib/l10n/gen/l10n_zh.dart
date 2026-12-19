@@ -274,42 +274,6 @@ class L10nZh extends L10n {
       '不连接任何服务器，仅可与同一 Wi-Fi 或局域网中的设备，以及附近已打开蓝牙的设备互传。';
 
   @override
-  String get advancedSlowLine => '通过慢速线路（中转或蓝牙）传输文件';
-
-  @override
-  String get slowLineIntro =>
-      '两台设备无法直接连接时，数据经中转服务器或蓝牙传输，速度较慢。以下设置仅在此情况下对文件生效，文字不受影响。';
-
-  @override
-  String slowAskAbove(String size) {
-    return '超过 $size 的文件先询问';
-  }
-
-  @override
-  String get slowAskNone => '所有文件直接传输，不询问';
-
-  @override
-  String get slowAskAboveBody =>
-      '不超过此大小的文件自动传输。更大的文件将等待更快的线路，也可在该文件上选择“立即传输（较慢）”。';
-
-  @override
-  String get slowNoLimit => '不限';
-
-  @override
-  String get slowLimitSlider => '文件大小';
-
-  @override
-  String slowRelayCap(String cap) {
-    return '通过 FerryBeam 官方中转或 iroh 公共中转传输的文件不能超过 $cap，此限制不随以上设置改变。';
-  }
-
-  @override
-  String get slowDirectOnly => '不允许，仅在直连时传输';
-
-  @override
-  String get slowDirectOnlyBody => '文件仅在两台设备直接连接时传输，例如连接到同一 Wi-Fi。蓝牙属于慢速线路。';
-
-  @override
   String get diagTitle => '连接诊断';
 
   @override
@@ -752,9 +716,6 @@ class L10nZh extends L10n {
   String get scanHint => '将摄像头对准另一台设备上显示的二维码';
 
   @override
-  String get settingsDownloadSection => '接收文件';
-
-  @override
   String get settingsAutoDownload => '自动下载';
 
   @override
@@ -791,9 +752,6 @@ class L10nZh extends L10n {
 
   @override
   String get settingsUrlInvalid => '请输入以 https:// 开头的地址';
-
-  @override
-  String get settingsComputerSection => '此电脑';
 
   @override
   String get settingsAutostart => '开机时启动';
@@ -1245,4 +1203,103 @@ class L10nZh extends L10n {
   String fileSourcesLeft(String device) {
     return '“$device”已不在你的设备中，无法再下载此文件。';
   }
+
+  @override
+  String get settingsDeviceName => '设备名称';
+
+  @override
+  String get settingsFilesSection => '文件';
+
+  @override
+  String get slowFilesTitle => '连接较慢时';
+
+  @override
+  String slowFilesAsk(String size) {
+    return '超过 $size 时询问';
+  }
+
+  @override
+  String get slowFilesAlways => '不询问';
+
+  @override
+  String get slowFilesWait => '一律等待';
+
+  @override
+  String get slowFilesAskHint => '较小的文件立即传输；更大的文件等待更快的连接，也可在文件上选择“立即传输（较慢）”。';
+
+  @override
+  String get slowFilesAlwaysHint => '所有文件立即传输，只是速度较慢。';
+
+  @override
+  String get slowFilesWaitHint => '文件等到连接变快再传输，例如连上同一 Wi-Fi 时。文字不受影响。';
+
+  @override
+  String slowFilesCap(String cap) {
+    return '超过 $cap 的文件始终等待更快的连接。';
+  }
+
+  @override
+  String get settingsMessagesSection => '消息';
+
+  @override
+  String get settingsEnterSends => '按 Enter 发送';
+
+  @override
+  String get settingsEnterSendsOn => 'Shift+Enter 换行。';
+
+  @override
+  String settingsEnterSendsOff(String keys) {
+    return 'Enter 换行，$keys 发送。';
+  }
+
+  @override
+  String get settingsNotifyMessages => '新消息通知';
+
+  @override
+  String get settingsNotifyMessagesOn => 'FerryBeam 窗口不在前台时显示。';
+
+  @override
+  String get settingsNotifyMessagesOff => '添加设备的请求仍会通知。';
+
+  @override
+  String get settingsNotificationContent => '通知中显示内容';
+
+  @override
+  String get settingsNotificationContentOn => '通知显示文字内容或文件名。';
+
+  @override
+  String get settingsNotificationContentOff => '通知只显示来自哪台设备。';
+
+  @override
+  String get settingsAppearanceSection => '外观';
+
+  @override
+  String get settingsTheme => '主题';
+
+  @override
+  String get settingsLanguage => '语言';
+
+  @override
+  String get followSystem => '跟随系统';
+
+  @override
+  String get themeLight => '浅色';
+
+  @override
+  String get themeDark => '深色';
+
+  @override
+  String get advancedRestoreDefaults => '恢复默认';
+
+  @override
+  String get advancedMailboxIntro => '为暂时离线的设备保存加密消息，并唤醒手机。它与连接服务器是两个不同的服务器。';
+
+  @override
+  String get advancedMailboxAddress => '地址';
+
+  @override
+  String get renameDuplicate => '已有设备使用这个名字';
+
+  @override
+  String get notifyNewMessage => '新消息';
 }

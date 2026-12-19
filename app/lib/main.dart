@@ -60,9 +60,6 @@ Future<void> main(List<String> args) async {
     return;
   }
 
-  final language =
-      options.locale?.languageCode ??
-      PlatformDispatcher.instance.locale.languageCode;
   final devicePlatform = Platform.isAndroid
       ? DevicePlatform.android
       : Platform.isMacOS
@@ -79,6 +76,9 @@ Future<void> main(List<String> args) async {
   String? outboxDir;
   BleBridge? ble;
   if (kTestHooks && options.fakeBackend) {
+    final language =
+        options.locale?.languageCode ??
+        PlatformDispatcher.instance.locale.languageCode;
     backend = FakeBackend(
       selfPlatform: devicePlatform,
       chinese: language == 'zh',
@@ -125,6 +125,9 @@ Future<void> main(List<String> args) async {
     );
   }
   final controller = AppController(backend, outboxDir: outboxDir, ble: ble);
+  // The chosen theme and language are known before the first frame, so the
+  // app never shows itself in the wrong ones first.
+  controller.loadPrefs(config.dataDir);
 
   runApp(
     FerryBeamApp(controller: controller, platform: platform, options: options),

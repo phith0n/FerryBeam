@@ -1,0 +1,114 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:ferrybeam/backend/backend.dart';
+import 'package:ferrybeam/backend/fake_backend.dart';
+import 'package:ferrybeam/state/app_controller.dart';
+import 'package:ferrybeam/version.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  late Directory dir;
+  File prefs() => File('${dir.path}${Platform.pathSeparator}ui-prefs.json');
+
+  setUp(() async {
+    dir = await Directory.systemTemp.createTemp('fb-ui-prefs-');
+  });
+  tearDown(() async {
+    if (await dir.exists()) await dir.delete(recursive: true);
+  });
+
+  test('defaults: the best behaviour without opening the settings', () {
+    const p = UiPrefs();
+    expect(p.enterSends, isTrue);
+    expect(p.notifyMessages, isTrue);
+    expect(p.notificationContent, isTrue);
+    expect(p.theme, ThemeChoice.system);
+    expect(p.language, LanguageChoice.system);
+  });
+
+  test('a file written by 1.0.0 (only the slow-connection size) loads: the '
+      'size as it was, everything new at its default', () {
+    prefs().writeAsStringSync(jsonEncode({'slowLimit': 25 << 20}));
+    final controller = AppController(FakeBackend(autoSimulate: false));
+    controller.loadPrefs(dir.path);
+    expect(
+      controller.connectionPrefs.askAbove,
+      const SlowFiles.askAbove(25 << 20),
+    );
+    expect(controller.uiPrefs, const UiPrefs());
+
+    // Saving a choice keeps the old field and its meaning.
+    controller.setUiPrefs(
+      const UiPrefs(theme: ThemeChoice.dark, language: LanguageChoice.zh),
+    );
+    final json = jsonDecode(prefs().readAsStringSync()) as Map;
+    expect(json['slowLimit'], 25 << 20);
+    expect(json['theme'], 'dark');
+    expect(json['language'], 'zh');
+
+    final again = AppController(FakeBackend(autoSimulate: false))
+      ..loadPrefs(dir.path);
+    expect(again.uiPrefs.theme, ThemeChoice.dark);
+    expect(again.uiPrefs.language, LanguageChoice.zh);
+    expect(again.uiPrefs.enterSends, isTrue);
+    expect(again.connectionPrefs.askAbove, const SlowFiles.askAbove(25 << 20));
+  });
+
+  test('every preference survives the file', () {
+    const chosen = UiPrefs(
+      enterSends: false,
+      notifyMessages: false,
+      notificationContent: false,
+      theme: ThemeChoice.light,
+      language: LanguageChoice.en,
+    );
+    AppController(FakeBackend(autoSimulate: false))
+      ..loadPrefs(dir.path)
+      ..setUiPrefs(chosen);
+    final read = AppController(FakeBackend(autoSimulate: false))
+      ..loadPrefs(dir.path);
+    expect(read.uiPrefs, chosen);
+  });
+
+  test('a malformed file, or fields of the wrong kind, load as defaults', () {
+    for (final content in [
+      'not json',
+      '[1, 2]',
+      '',
+      jsonEncode({
+        'enterSends': 'no',
+        'notifyMessages': 0,
+        'theme': 'purple',
+        'language': 7,
+        'slowLimit': 'lots',
+      }),
+    ]) {
+      prefs().writeAsStringSync(content);
+      final controller = AppController(FakeBackend(autoSimulate: false))
+        ..loadPrefs(dir.path);
+      expect(controller.uiPrefs, const UiPrefs(), reason: content);
+      expect(controller.connectionPrefs.askAbove, isNull, reason: content);
+    }
+  });
+
+  test('no data directory: the values in memory stay', () {
+    final controller = AppController(FakeBackend(autoSimulate: false))
+      ..setUiPrefs(const UiPrefs(enterSends: false))
+      ..loadPrefs('');
+    expect(controller.uiPrefs.enterSends, isFalse);
+  });
+
+  test('the version shown without the release workflow is the one in '
+      'pubspec.yaml', () {
+    final pubspec = File('pubspec.yaml').readAsStringSync();
+    final match = RegExp(
+      r'^version:\s*([0-9]+\.[0-9]+\.[0-9]+)',
+      multiLine: true,
+    ).firstMatch(pubspec);
+    expect(match, isNotNull);
+    expect(appVersionFallback, match!.group(1));
+    // `flutter test` passes no FERRYBEAM_VERSION.
+    expect(appVersion, appVersionFallback);
+  });
+}

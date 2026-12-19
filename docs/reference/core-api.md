@@ -927,6 +927,7 @@ async fn main() -> ferrybeam_core::Result<()> {
 - **iOS.** Register the APNs token with `set_push_token` on every launch. Mailbox pushes are shown by the notification
   service extension using `envelope_open_key`; the app does not call `handle_push` while suspended and syncs when it
   returns to the foreground.
-- **Product rules.** One good default everywhere; never ask on first launch; technical options (relay, server, policy,
-  slow-link rule) belong under "Advanced settings". See [app.md](../development/app.md) and
+- **Product rules.** One good default everywhere; never ask on first launch; technical options (relay, server, policy)
+  belong under "Advanced settings"; the slow-link rule is on the settings page in plain words ("When the connection
+  is slow"). See [app.md](../development/app.md) and
   [platform-notes.md](../development/platform-notes.md).

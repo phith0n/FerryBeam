@@ -159,7 +159,8 @@ use any link; the rules below apply to file bytes only.
 
 ### The setting
 
-`slow_files` (`SlowFiles`) is a setting of the **receiving** device, under "Advanced settings" in the app:
+`slow_files` (`SlowFiles`) is a setting of the **receiving** device, on the app's settings page as "When the connection is
+slow" (ask above a size, don't ask, always wait):
 
 | Value | File on a slow link |
 |---|---|

@@ -1,7 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../backend/backend.dart';
+import '../../backend/connection_choice.dart';
 import '../../l10n/gen/l10n.dart';
+import '../../state/app_controller.dart';
 import '../../theme/theme.dart';
+import '../../version.dart';
+import '../devices/remove_device.dart';
 import '../format.dart';
 import '../scope.dart';
 import '../widgets/adaptive.dart';
@@ -9,8 +14,9 @@ import '../widgets/page_frame.dart';
 import 'connection_settings.dart';
 import 'storage_section.dart';
 
-const appVersion = '0.1.0';
-
+/// The settings page: how the app behaves on this device, in everyday
+/// words. Nothing here can stop things from arriving; how devices connect
+/// and which servers they use is one row away, under "Advanced settings".
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
 
@@ -40,50 +46,144 @@ class _SettingsPageState extends State<SettingsPage> {
     final platform = AppScope.platformOf(context);
     final settings = app.settings;
     if (settings == null) return const SizedBox.shrink();
+    final self = app.circle?.self;
+    final prefs = app.uiPrefs;
 
-    final view = app.connection;
+    // "Messages": Enter and the notification switch on computers (a phone
+    // has the system's own switch for notifications), the content of
+    // notifications on computers and Android (on iPhone the system's
+    // preview setting does this).
+    final messageRows = <Widget>[
+      if (platform.isDesktop)
+        SettingRow(
+          key: const ValueKey('enter-sends-row'),
+          title: l.settingsEnterSends,
+          subtitle: prefs.enterSends
+              ? l.settingsEnterSendsOn
+              : l.settingsEnterSendsOff(
+                  platform.isMacOS ? '⌘+Enter' : 'Ctrl+Enter',
+                ),
+          trailing: FbSwitch(
+            key: const ValueKey('enter-sends'),
+            value: prefs.enterSends,
+            onChanged: (value) =>
+                app.setUiPrefs(prefs.copyWith(enterSends: value)),
+          ),
+        ),
+      if (platform.isDesktop)
+        SettingRow(
+          key: const ValueKey('notify-messages-row'),
+          title: l.settingsNotifyMessages,
+          subtitle: prefs.notifyMessages
+              ? l.settingsNotifyMessagesOn
+              : l.settingsNotifyMessagesOff,
+          trailing: FbSwitch(
+            key: const ValueKey('notify-messages'),
+            value: prefs.notifyMessages,
+            onChanged: (value) =>
+                app.setUiPrefs(prefs.copyWith(notifyMessages: value)),
+          ),
+        ),
+      if (platform.isDesktop || platform.isAndroid)
+        SettingRow(
+          key: const ValueKey('notification-content-row'),
+          title: l.settingsNotificationContent,
+          subtitle: prefs.notificationContent
+              ? l.settingsNotificationContentOn
+              : l.settingsNotificationContentOff,
+          trailing: FbSwitch(
+            key: const ValueKey('notification-content'),
+            value: prefs.notificationContent,
+            // Nothing to show content in while there are no notifications.
+            onChanged: platform.isDesktop && !prefs.notifyMessages
+                ? null
+                : (value) => app.setUiPrefs(
+                    prefs.copyWith(notificationContent: value),
+                  ),
+          ),
+        ),
+    ];
+
     return PageFrame(
       title: l.navSettings,
       children: [
-        SectionLabel(l.settingsDownloadSection),
+        SectionLabel(l.thisDevice),
         PaperCard(
-          child: _AutoDownloadSetting(
-            value: settings.autoDownloadLimit,
-            onChanged: (limit) => app.updateSettings(
-              limit == null
-                  ? settings.copyWith(clearAutoDownloadLimit: true)
-                  : settings.copyWith(autoDownloadLimit: limit),
-            ),
+          child: Column(
+            children: [
+              SettingRow(
+                key: const ValueKey('device-name-row'),
+                title: l.settingsDeviceName,
+                subtitle: self?.device.name ?? '',
+                onTap: self == null
+                    ? null
+                    : () => renameThisDevice(context, self),
+                trailing: Icon(Icons.chevron_right_rounded, color: c.inkFaint),
+              ),
+              if (platform.isDesktop) ...[
+                const Divider(indent: 16),
+                SettingRow(
+                  title: platform.isMacOS
+                      ? l.settingsAutostartMac
+                      : l.settingsAutostart,
+                  // Where FerryBeam waits without a window: the menu bar on
+                  // a Mac, the tray (notification area) on Windows.
+                  subtitle: platform.isMacOS
+                      ? l.settingsAutostartHintMac
+                      : l.settingsAutostartHint,
+                  trailing: FbSwitch(
+                    value: _autostart ?? false,
+                    onChanged: _autostart == null
+                        ? null
+                        : (value) async {
+                            setState(() => _autostart = value);
+                            await platform.setAutostart(value);
+                          },
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 24),
+        SectionLabel(l.settingsFilesSection),
+        PaperCard(
+          child: Column(
+            children: [
+              _autoDownloadSetting(),
+              const Divider(indent: 16),
+              _slowFilesSetting(),
+            ],
           ),
         ),
         const SizedBox(height: 24),
         SectionLabel(l.settingsStorageSection),
         const StorageSection(),
-        if (platform.isDesktop) ...[
+        if (messageRows.isNotEmpty) ...[
           const SizedBox(height: 24),
-          SectionLabel(l.settingsComputerSection),
+          SectionLabel(l.settingsMessagesSection),
           PaperCard(
-            child: SettingRow(
-              title: platform.isMacOS
-                  ? l.settingsAutostartMac
-                  : l.settingsAutostart,
-              // Where FerryBeam waits without a window: the menu bar on a
-              // Mac, the tray (notification area) on Windows.
-              subtitle: platform.isMacOS
-                  ? l.settingsAutostartHintMac
-                  : l.settingsAutostartHint,
-              trailing: FbSwitch(
-                value: _autostart ?? false,
-                onChanged: _autostart == null
-                    ? null
-                    : (value) async {
-                        setState(() => _autostart = value);
-                        await platform.setAutostart(value);
-                      },
-              ),
+            child: Column(
+              children: [
+                for (final (i, row) in messageRows.indexed) ...[
+                  if (i > 0) const Divider(indent: 16),
+                  row,
+                ],
+              ],
             ),
           ),
         ],
+        const SizedBox(height: 24),
+        SectionLabel(l.settingsAppearanceSection),
+        PaperCard(
+          child: Column(
+            children: [
+              _themeSetting(),
+              const Divider(indent: 16),
+              _languageSetting(),
+            ],
+          ),
+        ),
         // Everything technical is one row away, on its own page; the
         // default needs nothing from the user.
         const SizedBox(height: 24),
@@ -95,7 +195,7 @@ class _SettingsPageState extends State<SettingsPage> {
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (view != null && !view.isDefault)
+                if (!app.advancedIsDefault)
                   Text(
                     l.connectionCustom,
                     key: const ValueKey('advanced-custom'),
@@ -112,6 +212,7 @@ class _SettingsPageState extends State<SettingsPage> {
           child: Column(
             children: [
               SettingRow(
+                key: const ValueKey('about-version'),
                 title: 'FerryBeam',
                 subtitle: l.settingsVersion(appVersion),
               ),
@@ -133,58 +234,186 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 }
 
+// ------------------------------------------------------------------- files
+
 const _mb = 1024 * 1024;
 const _unlimited = -1;
 const _autoDownloadChoices = [0, 20 * _mb, 100 * _mb, 1024 * _mb, _unlimited];
 
-String _autoDownloadLabel(L10n l, int choice) => switch (choice) {
-  0 => l.autoDownloadNever,
-  _unlimited => l.autoDownloadAlways,
-  _ => l.autoDownloadUpTo(formatBytes(choice)),
-};
+/// "Download automatically": up to which size files download by
+/// themselves.
+Widget _autoDownloadSetting() => ChoiceSetting<int>(
+  id: 'auto-download',
+  title: (l) => l.settingsAutoDownload,
+  choices: _autoDownloadChoices,
+  // Bytes; null in the settings means no limit.
+  current: (app) => app.settings?.autoDownloadLimit ?? _unlimited,
+  label: (l, choice) => switch (choice) {
+    0 => l.autoDownloadNever,
+    _unlimited => l.autoDownloadAlways,
+    _ => l.autoDownloadUpTo(formatBytes(choice)),
+  },
+  keyOf: (choice) => '$choice',
+  hint: (l, app, choice) => switch (choice) {
+    0 => l.settingsAutoDownloadHintNever,
+    _unlimited => l.settingsAutoDownloadHintAll,
+    _ => l.settingsAutoDownloadHint,
+  },
+  onChanged: (app, choice) {
+    final settings = app.settings;
+    if (settings == null) return;
+    app.updateSettings(
+      choice == _unlimited
+          ? settings.copyWith(clearAutoDownloadLimit: true)
+          : settings.copyWith(autoDownloadLimit: choice),
+    );
+  },
+);
 
-/// What the current choice means for an incoming file.
-String _autoDownloadHint(L10n l, int choice) => switch (choice) {
-  0 => l.settingsAutoDownloadHintNever,
-  _unlimited => l.settingsAutoDownloadHintAll,
-  _ => l.settingsAutoDownloadHint,
-};
+/// A size as the user picks it: whole megabytes without decimals ("10 MB",
+/// not "10.0 MB").
+String _roundSize(int bytes) =>
+    bytes % _mb == 0 ? '${bytes ~/ _mb} MB' : formatBytes(bytes);
 
-/// "Download automatically": a menu button on computers and Android; on
-/// iPhone, as in the phone's own Settings, the row shows the current value
-/// and opens a list with a checkmark.
-class _AutoDownloadSetting extends StatelessWidget {
-  const _AutoDownloadSetting({required this.value, required this.onChanged});
+/// "When the connection is slow" (the core's `slow_files`, a rule of the
+/// receiving device): ask above a size (10 MB by default), never ask, or
+/// always wait for a fast connection. A slow connection is the relay or
+/// Bluetooth, which this page does not name.
+Widget _slowFilesSetting() => ChoiceSetting<SlowFiles>(
+  id: 'slow-files',
+  title: (l) => l.slowFilesTitle,
+  choices: [
+    for (final stop in slowLimitStops)
+      stop == null ? const SlowFiles.unlimited() : SlowFiles.askAbove(stop),
+    const SlowFiles.never(),
+  ],
+  current: (app) => app.connection?.slowFiles ?? SlowFiles.standard,
+  label: (l, rule) => rule.never
+      ? l.slowFilesWait
+      : rule.limit == null
+      ? l.slowFilesAlways
+      : l.slowFilesAsk(_roundSize(rule.limit!)),
+  keyOf: (rule) => rule.never
+      ? 'never'
+      : rule.limit == null
+      ? 'unlimited'
+      : 'ask-${rule.limit}',
+  hint: (l, app, rule) => rule.never
+      ? l.slowFilesWaitHint
+      : rule.limit == null
+      ? l.slowFilesAlwaysHint
+      : l.slowFilesAskHint,
+  // The largest file a shared relay carries at all, whatever the rule.
+  note: (l, app, rule) {
+    final cap = app.relayCapBytes;
+    return cap == null || rule.never ? null : l.slowFilesCap(_roundSize(cap));
+  },
+  onChanged: (app, rule) {
+    final view = app.connection;
+    if (view == null || rule == view.slowFiles) return;
+    app.updateConnection(server: view.server, slowFiles: rule);
+  },
+);
 
-  /// Bytes; null means no limit.
-  final int? value;
-  final ValueChanged<int?> onChanged;
+// -------------------------------------------------------------- appearance
+
+Widget _themeSetting() => ChoiceSetting<ThemeChoice>(
+  id: 'theme',
+  title: (l) => l.settingsTheme,
+  choices: ThemeChoice.values,
+  current: (app) => app.uiPrefs.theme,
+  label: (l, choice) => switch (choice) {
+    ThemeChoice.system => l.followSystem,
+    ThemeChoice.light => l.themeLight,
+    ThemeChoice.dark => l.themeDark,
+  },
+  keyOf: (choice) => choice.name,
+  onChanged: (app, choice) =>
+      app.setUiPrefs(app.uiPrefs.copyWith(theme: choice)),
+);
+
+Widget _languageSetting() => ChoiceSetting<LanguageChoice>(
+  id: 'language',
+  title: (l) => l.settingsLanguage,
+  choices: LanguageChoice.values,
+  current: (app) => app.uiPrefs.language,
+  // Each language in its own words.
+  label: (l, choice) => switch (choice) {
+    LanguageChoice.system => l.followSystem,
+    LanguageChoice.zh => '中文',
+    LanguageChoice.en => 'English',
+  },
+  keyOf: (choice) => choice.name,
+  onChanged: (app, choice) =>
+      app.setUiPrefs(app.uiPrefs.copyWith(language: choice)),
+);
+
+// ------------------------------------------------------------ choice rows
+
+/// A setting with a few fixed answers: a menu button on computers and
+/// Android; on iPhone, as in the phone's own Settings, the row shows the
+/// current answer and opens a list with a checkmark.
+///
+/// Its texts are functions of [L10n] and its value is read from the
+/// [AppController] each time, so the list page follows a change of language
+/// or of the value at once. Keys: `<id>-row`, `<id>-menu` (the button) and
+/// `<id>-<keyOf(choice)>` (an answer, in the menu or the list).
+class ChoiceSetting<T> extends StatelessWidget {
+  const ChoiceSetting({
+    super.key,
+    required this.id,
+    required this.title,
+    required this.choices,
+    required this.current,
+    required this.label,
+    required this.keyOf,
+    required this.onChanged,
+    this.hint,
+    this.note,
+  });
+
+  final String id;
+  final String Function(L10n l) title;
+  final List<T> choices;
+  final T Function(AppController app) current;
+  final String Function(L10n l, T choice) label;
+  final String Function(T choice) keyOf;
+  final void Function(AppController app, T choice) onChanged;
+
+  /// What the current answer means, under the title.
+  final String? Function(L10n l, AppController app, T choice)? hint;
+
+  /// A line that holds whatever the answer (under the list on iPhone).
+  final String? Function(L10n l, AppController app, T choice)? note;
 
   @override
   Widget build(BuildContext context) {
     final l = L10n.of(context);
+    final c = context.fb;
+    final app = AppScope.of(context);
+    final value = current(app);
+    final explain = hint?.call(l, app, value);
     if (!useCupertino(context)) {
+      final extra = note?.call(l, app, value);
       return SettingRow(
-        title: l.settingsAutoDownload,
-        subtitle: _autoDownloadHint(l, value ?? _unlimited),
-        trailing: _AutoDownloadMenu(value: value, onChanged: onChanged),
+        key: ValueKey('$id-row'),
+        title: title(l),
+        subtitle: [?explain, ?extra].join('\n').nullIfEmpty,
+        trailing: _ChoiceMenu<T>(setting: this, value: value),
       );
     }
-    final c = context.fb;
     return SettingRow(
-      key: const ValueKey('auto-download-row'),
-      title: l.settingsAutoDownload,
-      subtitle: _autoDownloadHint(l, value ?? _unlimited),
+      key: ValueKey('$id-row'),
+      title: title(l),
+      subtitle: explain,
       onTap: () => Navigator.of(context).push(
-        MaterialPageRoute<void>(
-          builder: (_) => _AutoDownloadPage(onChanged: onChanged),
-        ),
+        MaterialPageRoute<void>(builder: (_) => _ChoicePage<T>(setting: this)),
       ),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(
-            _autoDownloadLabel(l, value ?? _unlimited),
+            label(l, value),
             style: context.text.bodyMedium!.copyWith(color: c.inkSoft),
           ),
           Icon(Icons.chevron_right_rounded, color: c.inkFaint),
@@ -194,76 +423,83 @@ class _AutoDownloadSetting extends StatelessWidget {
   }
 }
 
-/// iPhone: the auto-download sizes as a checkmark list.
-class _AutoDownloadPage extends StatelessWidget {
-  const _AutoDownloadPage({required this.onChanged});
+extension on String {
+  String? get nullIfEmpty => isEmpty ? null : this;
+}
 
-  final ValueChanged<int?> onChanged;
+/// iPhone: the answers as a checkmark list.
+class _ChoicePage<T> extends StatelessWidget {
+  const _ChoicePage({required this.setting});
+
+  final ChoiceSetting<T> setting;
 
   @override
   Widget build(BuildContext context) {
     final l = L10n.of(context);
-    // Read live, so the checkmark moves as soon as the setting is saved.
-    final current =
-        AppScope.of(context).settings?.autoDownloadLimit ?? _unlimited;
+    final app = AppScope.of(context);
+    final s = setting;
+    final value = s.current(app);
+    final explain = s.hint?.call(l, app, value);
+    final extra = s.note?.call(l, app, value);
     return SubPage(
-      title: l.settingsAutoDownload,
+      title: s.title(l),
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(2, 0, 2, 10),
-          child: Text(
-            _autoDownloadHint(l, current),
-            style: context.text.bodySmall,
+        if (explain != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(2, 0, 2, 10),
+            child: Text(explain, style: context.text.bodySmall),
           ),
-        ),
         PaperCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              for (final (i, choice) in _autoDownloadChoices.indexed) ...[
+              for (final (i, choice) in s.choices.indexed) ...[
                 if (i > 0) const Divider(indent: 16),
                 ChoiceRow(
-                  key: ValueKey('auto-download-$choice'),
-                  title: _autoDownloadLabel(l, choice),
-                  selected: current == choice,
+                  key: ValueKey('${s.id}-${s.keyOf(choice)}'),
+                  title: s.label(l, choice),
+                  selected: value == choice,
                   enabled: true,
-                  onTap: () => onChanged(choice == _unlimited ? null : choice),
+                  onTap: () => s.onChanged(app, choice),
                 ),
               ],
             ],
           ),
         ),
+        if (extra != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8, left: 2),
+            child: Text(extra, style: context.text.bodySmall),
+          ),
       ],
     );
   }
 }
 
-class _AutoDownloadMenu extends StatelessWidget {
-  const _AutoDownloadMenu({required this.value, required this.onChanged});
+class _ChoiceMenu<T> extends StatelessWidget {
+  const _ChoiceMenu({required this.setting, required this.value});
 
-  /// Bytes; null means no limit.
-  final int? value;
-  final ValueChanged<int?> onChanged;
-
-  static const _choices = _autoDownloadChoices;
-
-  String _label(L10n l, int choice) => _autoDownloadLabel(l, choice);
+  final ChoiceSetting<T> setting;
+  final T value;
 
   @override
   Widget build(BuildContext context) {
     final l = L10n.of(context);
     final c = context.fb;
-    final current = value ?? _unlimited;
-    return PopupMenuButton<int>(
-      tooltip: l.settingsAutoDownload,
+    final s = setting;
+    final app = AppScope.read(context);
+    return PopupMenuButton<T>(
+      key: ValueKey('${s.id}-menu'),
+      tooltip: s.title(l),
       popUpAnimationStyle: AnimationStyle.noAnimation,
-      onSelected: (choice) => onChanged(choice == _unlimited ? null : choice),
+      onSelected: (choice) => s.onChanged(app, choice),
       itemBuilder: (context) => [
-        for (final choice in _choices)
+        for (final choice in s.choices)
           PopupMenuItem(
+            key: ValueKey('${s.id}-${s.keyOf(choice)}'),
             value: choice,
             height: 40,
-            child: Text(_label(l, choice)),
+            child: Text(s.label(l, choice)),
           ),
       ],
       // The menu button's own InkWell has no cursor setting.
@@ -278,12 +514,7 @@ class _AutoDownloadMenu extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(
-                _choices.contains(current)
-                    ? _label(l, current)
-                    : l.autoDownloadUpTo(formatBytes(current)),
-                style: context.text.labelMedium,
-              ),
+              Text(s.label(l, value), style: context.text.labelMedium),
               const SizedBox(width: 2),
               Icon(Icons.arrow_drop_down_rounded, color: c.inkSoft),
             ],

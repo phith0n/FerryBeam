@@ -36,6 +36,19 @@ class FerryBeamApp extends StatefulWidget {
   State<FerryBeamApp> createState() => _FerryBeamAppState();
 }
 
+ThemeMode themeModeOf(ThemeChoice choice) => switch (choice) {
+  ThemeChoice.system => ThemeMode.system,
+  ThemeChoice.light => ThemeMode.light,
+  ThemeChoice.dark => ThemeMode.dark,
+};
+
+/// Null: the system's language.
+Locale? localeOf(LanguageChoice choice) => switch (choice) {
+  LanguageChoice.system => null,
+  LanguageChoice.zh => const Locale('zh'),
+  LanguageChoice.en => const Locale('en'),
+};
+
 /// The app's navigator. Test hooks (`dev/test_hooks.dart`) use its context
 /// to run the same file actions a tap runs.
 final appNavigatorKey = GlobalKey<NavigatorState>();
@@ -119,6 +132,14 @@ class _FerryBeamAppState extends State<FerryBeamApp> {
 
   @override
   Widget build(BuildContext context) {
+    // Only a change of theme or language rebuilds the app from here.
+    return ValueListenableBuilder<UiPrefs>(
+      valueListenable: widget.controller.uiPrefsListenable,
+      builder: (context, prefs, _) => _build(prefs),
+    );
+  }
+
+  Widget _build(UiPrefs prefs) {
     return RepaintBoundary(
       key: _boundary,
       child: MaterialApp(
@@ -127,8 +148,9 @@ class _FerryBeamAppState extends State<FerryBeamApp> {
         debugShowCheckedModeBanner: false,
         theme: buildTheme(Brightness.light),
         darkTheme: buildTheme(Brightness.dark),
-        themeMode: widget.options.themeMode,
-        locale: widget.options.locale,
+        // Launch options of test builds (`--theme`, `--locale`) come first.
+        themeMode: widget.options.themeMode ?? themeModeOf(prefs.theme),
+        locale: widget.options.locale ?? localeOf(prefs.language),
         // material_ui ships its own localisation delegates; the ones gen-l10n
         // lists (from flutter_localizations) serve the legacy
         // `package:flutter/material.dart` widgets and are not enough here.

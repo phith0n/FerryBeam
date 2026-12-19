@@ -308,44 +308,6 @@ class L10nEn extends L10n {
       'Doesn’t connect to any server. Only devices on the same Wi-Fi or local network, or nearby devices with Bluetooth on, can exchange data.';
 
   @override
-  String get advancedSlowLine =>
-      'Files over a slow connection (relay or Bluetooth)';
-
-  @override
-  String get slowLineIntro =>
-      'When two devices can’t connect directly, data goes through a relay server or over Bluetooth, which is slower. The settings below apply to files only in that case. Text is not affected.';
-
-  @override
-  String slowAskAbove(String size) {
-    return 'Ask before sending files larger than $size';
-  }
-
-  @override
-  String get slowAskNone => 'Send all files without asking';
-
-  @override
-  String get slowAskAboveBody =>
-      'Smaller files are sent automatically. Larger files wait for a faster connection, or you can select “Send now (slower)” on the file.';
-
-  @override
-  String get slowNoLimit => 'No limit';
-
-  @override
-  String get slowLimitSlider => 'File size';
-
-  @override
-  String slowRelayCap(String cap) {
-    return 'Files sent through the FerryBeam relay or the iroh public relays can’t be larger than $cap. These settings don’t change that.';
-  }
-
-  @override
-  String get slowDirectOnly => 'Never, direct connection only';
-
-  @override
-  String get slowDirectOnlyBody =>
-      'Files are sent only when the two devices are connected directly, for example on the same Wi-Fi network. Bluetooth counts as a slow connection.';
-
-  @override
   String get diagTitle => 'Connection diagnostics';
 
   @override
@@ -848,9 +810,6 @@ class L10nEn extends L10n {
       'Point the camera at the code shown on your other device';
 
   @override
-  String get settingsDownloadSection => 'Receiving files';
-
-  @override
   String get settingsAutoDownload => 'Download automatically';
 
   @override
@@ -891,9 +850,6 @@ class L10nEn extends L10n {
 
   @override
   String get settingsUrlInvalid => 'Enter an address that starts with https://';
-
-  @override
-  String get settingsComputerSection => 'This computer';
 
   @override
   String get settingsAutostart => 'Start with Windows';
@@ -1361,4 +1317,111 @@ class L10nEn extends L10n {
   String fileSourcesLeft(String device) {
     return '$device is no longer one of your devices, so this file can’t be downloaded.';
   }
+
+  @override
+  String get settingsDeviceName => 'Device name';
+
+  @override
+  String get settingsFilesSection => 'Files';
+
+  @override
+  String get slowFilesTitle => 'When the connection is slow';
+
+  @override
+  String slowFilesAsk(String size) {
+    return 'Ask above $size';
+  }
+
+  @override
+  String get slowFilesAlways => 'Don’t ask';
+
+  @override
+  String get slowFilesWait => 'Always wait';
+
+  @override
+  String get slowFilesAskHint =>
+      'Smaller files are sent right away. Larger ones wait for a faster connection, or select “Send now (slower)” on the file.';
+
+  @override
+  String get slowFilesAlwaysHint =>
+      'Files of any size are sent right away, only more slowly.';
+
+  @override
+  String get slowFilesWaitHint =>
+      'Files wait for a faster connection, for example on the same Wi-Fi. Text is always sent.';
+
+  @override
+  String slowFilesCap(String cap) {
+    return 'Files larger than $cap always wait for a faster connection.';
+  }
+
+  @override
+  String get settingsMessagesSection => 'Messages';
+
+  @override
+  String get settingsEnterSends => 'Press Enter to send';
+
+  @override
+  String get settingsEnterSendsOn => 'Shift+Enter starts a new line.';
+
+  @override
+  String settingsEnterSendsOff(String keys) {
+    return 'Enter starts a new line. $keys sends.';
+  }
+
+  @override
+  String get settingsNotifyMessages => 'Notify about new messages';
+
+  @override
+  String get settingsNotifyMessagesOn =>
+      'Shown when the FerryBeam window isn’t in front.';
+
+  @override
+  String get settingsNotifyMessagesOff =>
+      'Requests to add a device are still shown.';
+
+  @override
+  String get settingsNotificationContent => 'Show content in notifications';
+
+  @override
+  String get settingsNotificationContentOn =>
+      'Notifications show the text or the file name.';
+
+  @override
+  String get settingsNotificationContentOff =>
+      'Notifications show only which device it came from.';
+
+  @override
+  String get settingsAppearanceSection => 'Appearance';
+
+  @override
+  String get settingsTheme => 'Theme';
+
+  @override
+  String get settingsLanguage => 'Language';
+
+  @override
+  String get followSystem => 'Follow system';
+
+  @override
+  String get themeLight => 'Light';
+
+  @override
+  String get themeDark => 'Dark';
+
+  @override
+  String get advancedRestoreDefaults => 'Restore defaults';
+
+  @override
+  String get advancedMailboxIntro =>
+      'Holds encrypted messages for devices that are offline and wakes phones up. This is a different server from the connection server.';
+
+  @override
+  String get advancedMailboxAddress => 'Address';
+
+  @override
+  String get renameDuplicate => 'Another device already has this name';
+
+  @override
+  String get notifyNewMessage => 'New message';
 }

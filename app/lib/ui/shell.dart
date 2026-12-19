@@ -24,13 +24,15 @@ import 'widgets/platform_icon.dart';
 /// side rail on wide windows. Also the one place that turns [Notice]s into
 /// snackbars, dialogs and system notifications.
 class AppShell extends StatefulWidget {
-  /// Switches to the settings page (from a file entry whose state comes
-  /// from a setting).
-  static void openSettings(BuildContext context) => _shellOf(context)?._go(2);
+  /// The settings page, in front of whatever page was open (from a file
+  /// waiting because of the slow-connection rule, which is there, or from
+  /// the storage reminder).
+  static void openSettings(BuildContext context) =>
+      _shellOf(context)?._showSettings();
 
-  /// The settings page with its advanced settings open on top (from a
-  /// file waiting because of the slow-line rule, or from the notice that
-  /// the server is out of reach): the connection choices are there.
+  /// The settings page with its advanced settings open on top (from the
+  /// notice that the server is out of reach): the connection server is
+  /// chosen there.
   static void openAdvancedSettings(BuildContext context) {
     final shell = _shellOf(context);
     if (shell == null) return;
@@ -218,11 +220,19 @@ class _AppShellState extends State<AppShell> {
     final l = L10n.of(context);
     final platform = AppScope.platformOf(context);
     final background = !platform.appInForeground;
+    // The settings for notifications, where the settings page offers them:
+    // "Notify about new messages" on computers (a phone has the system's
+    // own switch), "Show content" on computers and Android (on iPhone the
+    // system's preview setting does this, also for what the notification
+    // service extension shows).
+    final prefs = AppScope.read(context).uiPrefs;
+    final notifyMessages = !platform.isDesktop || prefs.notifyMessages;
+    final showContent = platform.isIOS || prefs.notificationContent;
 
     switch (notice) {
       case IncomingNotice(:final items, :final scope):
         if (_index != _timeline) setState(() => _unseenArrivals = true);
-        if (background) {
+        if (background && notifyMessages) {
           // One notification per conversation, titled with the device
           // that sent it; a tap opens that conversation.
           final last = items.last;
@@ -232,6 +242,7 @@ class _AppShellState extends State<AppShell> {
               id: notificationIdFor(scope),
               title: sender.isEmpty ? 'FerryBeam' : sender,
               body: switch (last) {
+                _ when !showContent && items.length == 1 => l.notifyNewMessage,
                 TextItem(:final text) when items.length == 1 => text,
                 final FileItem file when items.length == 1 => file.displayName,
                 _ => l.notifyItems(items.length),
@@ -241,12 +252,15 @@ class _AppShellState extends State<AppShell> {
           );
         }
       case DownloadedNotice(:final item):
-        if (background) {
+        if (background && notifyMessages) {
           platform.notify(
             AppNotification(
               id: 2,
               title: l.notifySaved,
-              body: item.displayName,
+              // Without content: the device it came from, not the name.
+              body: showContent
+                  ? item.displayName
+                  : (item.authorName.isEmpty ? 'FerryBeam' : item.authorName),
             ),
           );
         }

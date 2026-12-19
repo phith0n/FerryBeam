@@ -119,7 +119,7 @@ void main() {
     expect(offline.relay, RelayMode.custom, reason: 'address kept');
   });
 
-  test('the slider stops; other sizes snap to the nearest', () {
+  test('the sizes on offer', () {
     expect(slowLimitStops.map((b) => b == null ? null : b >> 20), [
       1,
       5,
@@ -129,11 +129,6 @@ void main() {
       100,
       null,
     ]);
-    expect(slowLimitStopIndex(SlowFiles.standard), 2);
-    expect(slowLimitStopIndex(const SlowFiles.unlimited()), 6);
-    expect(slowLimitStopIndex(const SlowFiles.askAbove(20 << 20)), 3);
-    expect(slowLimitStopIndex(const SlowFiles.askAbove(0)), 0);
-    expect(slowLimitStopIndex(const SlowFiles.askAbove(1 << 40)), 5);
   });
 
   test('the slow-line rule decides by size', () {

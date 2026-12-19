@@ -116,10 +116,15 @@ Future<bool> confirmAndRemoveDevice(BuildContext context, Member member) async {
   return true;
 }
 
-/// Asks for a new name for this device and saves it.
+/// Asks for a new name for this device and saves it. A name another device
+/// already has gets a quiet hint (two devices of the same name are hard to
+/// tell apart); it can still be saved.
 Future<void> renameThisDevice(BuildContext context, Member self) async {
   final l = L10n.of(context);
   final app = AppScope.read(context);
+  final taken = {
+    for (final m in app.others) m.device.name.trim().toLowerCase(),
+  };
   final controller = TextEditingController(text: self.device.name);
   final name = await showFbDialog<String>(
     context: context,
@@ -130,17 +135,40 @@ Future<void> renameThisDevice(BuildContext context, Member self) async {
         padding: EdgeInsets.only(top: useCupertino(context) ? 12 : 0),
         child: SizedBox(
           width: 360,
-          child: TextField(
-            key: const ValueKey('rename-field'),
-            controller: controller,
-            autofocus: true,
-            maxLength: 40,
-            decoration: InputDecoration(
-              hintText: l.renameHint,
-              fillColor: context.fb.fog,
-              counterText: '',
-            ),
-            onSubmitted: (value) => Navigator.pop(context, value),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                key: const ValueKey('rename-field'),
+                controller: controller,
+                autofocus: true,
+                maxLength: 40,
+                decoration: InputDecoration(
+                  hintText: l.renameHint,
+                  fillColor: context.fb.fog,
+                  counterText: '',
+                ),
+                onSubmitted: (value) => Navigator.pop(context, value),
+              ),
+              ValueListenableBuilder<TextEditingValue>(
+                valueListenable: controller,
+                builder: (context, value, _) {
+                  final typed = value.text.trim().toLowerCase();
+                  if (typed.isEmpty || !taken.contains(typed)) {
+                    return const SizedBox.shrink();
+                  }
+                  return Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(
+                      l.renameDuplicate,
+                      key: const ValueKey('rename-duplicate'),
+                      style: context.text.bodySmall,
+                    ),
+                  );
+                },
+              ),
+            ],
           ),
         ),
       ),

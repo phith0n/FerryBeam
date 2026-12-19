@@ -6,7 +6,6 @@ import '../../backend/relay_choice.dart';
 import '../../l10n/gen/l10n.dart';
 import '../../platform/relay_probe.dart';
 import '../../theme/theme.dart';
-import '../format.dart';
 import '../scope.dart';
 import '../widgets/adaptive.dart';
 import '../widgets/page_frame.dart';
@@ -46,9 +45,10 @@ Future<bool> _confirmIfBusy(BuildContext context) async {
 }
 
 /// "Advanced settings", a page of its own (opened from a row on the
-/// settings page): which server connects devices that are not on the same
-/// network, what may go over the slow line, the mailbox server, and the
-/// connection diagnostics. "Use default" undoes the connection choices.
+/// settings page): how devices connect and which servers they use, where a
+/// wrong choice can stop things from arriving. The connection server
+/// (devices that are not on the same network), the mailbox server, one
+/// "Restore defaults" for both, and the connection diagnostics.
 class AdvancedSettingsPage extends StatelessWidget {
   const AdvancedSettingsPage({super.key});
 
@@ -61,35 +61,24 @@ class AdvancedSettingsPage extends StatelessWidget {
     final l = L10n.of(context);
     final c = context.fb;
     final app = AppScope.of(context);
-    final view = app.connection;
     final settings = app.settings;
     return SubPage(
       title: l.advancedSettings,
       children: [
         SectionLabel(l.advancedServer),
         const ServerChoice(),
-        const SizedBox(height: 24),
-        SectionLabel(l.advancedSlowLine),
-        const SlowLineChoice(),
-        if (view != null && !view.isDefault) ...[
-          const SizedBox(height: 12),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton(
-              key: const ValueKey('advanced-reset'),
-              onPressed: () async {
-                if (!await _confirmIfBusy(context)) return;
-                await app.resetConnection();
-              },
-              child: Text(l.settingsUseDefault),
-            ),
-          ),
-        ],
         if (settings != null) ...[
           const SizedBox(height: 24),
+          // A different server from the one above, and said so.
+          SectionLabel(l.settingsServerUrl),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(2, 0, 2, 10),
+            child: Text(l.advancedMailboxIntro, style: context.text.bodySmall),
+          ),
           PaperCard(
             child: SettingRow(
-              title: l.settingsServerUrl,
+              key: const ValueKey('mailbox-server'),
+              title: l.advancedMailboxAddress,
               subtitle: settings.serverUrl ?? l.settingsDefault,
               subtitleMono: settings.serverUrl != null,
               trailing: TextButton(
@@ -112,6 +101,21 @@ class AdvancedSettingsPage extends StatelessWidget {
                 },
                 child: Text(l.change),
               ),
+            ),
+          ),
+        ],
+        // Both servers back as they come; the network restarts once.
+        if (!app.advancedIsDefault) ...[
+          const SizedBox(height: 12),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              key: const ValueKey('advanced-reset'),
+              onPressed: () async {
+                if (!await _confirmIfBusy(context)) return;
+                await app.resetAdvanced();
+              },
+              child: Text(l.advancedRestoreDefaults),
             ),
           ),
         ],
@@ -464,142 +468,6 @@ class _ServerChoiceState extends State<ServerChoice> {
           padding: const EdgeInsets.only(top: 8, left: 2),
           child: Text(l.relaySwitchNote, style: context.text.bodySmall),
         ),
-      ],
-    );
-  }
-}
-
-/// A size limit as the user picks it: whole megabytes without decimals
-/// ("10 MB", not "10.0 MB").
-String _roundSize(int bytes) {
-  const mb = 1024 * 1024;
-  return bytes % mb == 0 ? '${bytes ~/ mb} MB' : formatBytes(bytes);
-}
-
-/// "Files over a slow line (relay or Bluetooth)" (advanced): ask above a
-/// size picked on a slider (the default, 10 MB; the last stop is "no
-/// limit"), or never. Applies with "local network only" too, where
-/// Bluetooth is the slow line.
-class SlowLineChoice extends StatefulWidget {
-  const SlowLineChoice({super.key});
-
-  @override
-  State<SlowLineChoice> createState() => _SlowLineChoiceState();
-}
-
-class _SlowLineChoiceState extends State<SlowLineChoice> {
-  /// Slider position while it is being dragged; saved on release.
-  double? _dragging;
-
-  @override
-  Widget build(BuildContext context) {
-    final l = L10n.of(context);
-    final c = context.fb;
-    final app = AppScope.of(context);
-    final view = app.connection;
-    if (view == null) return const SizedBox.shrink();
-    final never = view.slowFiles.never;
-    final cap = app.relayCapBytes;
-    final last = slowLimitStops.length - 1;
-    final index = _dragging?.round() ?? slowLimitStopIndex(view.askAbove);
-    final stop = slowLimitStops[index];
-    String stopLabel(int? bytes) =>
-        bytes == null ? l.slowNoLimit : _roundSize(bytes);
-
-    Future<void> save(SlowFiles rule) async {
-      if (rule != view.slowFiles) {
-        await app.updateConnection(server: view.server, slowFiles: rule);
-      }
-      if (mounted) setState(() => _dragging = null);
-    }
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(2, 0, 2, 10),
-          child: Text(l.slowLineIntro, style: context.text.bodySmall),
-        ),
-        PaperCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              ChoiceRow(
-                key: const ValueKey('slow-ask'),
-                title: stop == null
-                    ? l.slowAskNone
-                    : l.slowAskAbove(_roundSize(stop)),
-                body: l.slowAskAboveBody,
-                selected: !never,
-                enabled: true,
-                onTap: () => save(view.askAbove),
-              ),
-              if (!never)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(8, 0, 8, 10),
-                  child: Column(
-                    children: [
-                      Slider(
-                        key: const ValueKey('slow-limit'),
-                        min: 0,
-                        max: last.toDouble(),
-                        divisions: last,
-                        value: index.toDouble(),
-                        label: stopLabel(stop),
-                        semanticFormatterCallback: (v) =>
-                            stopLabel(slowLimitStops[v.round()]),
-                        activeColor: c.ink,
-                        onChanged: (v) => setState(() => _dragging = v),
-                        onChangeEnd: (v) {
-                          final bytes = slowLimitStops[v.round()];
-                          save(
-                            bytes == null
-                                ? const SlowFiles.unlimited()
-                                : SlowFiles.askAbove(bytes),
-                          );
-                        },
-                      ),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(
-                              stopLabel(slowLimitStops.first),
-                              style: context.text.bodySmall,
-                            ),
-                            Text(
-                              stopLabel(null),
-                              style: context.text.bodySmall,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              Divider(indent: useCupertino(context) ? 16 : 52),
-              ChoiceRow(
-                key: const ValueKey('slow-never'),
-                title: l.slowDirectOnly,
-                body: l.slowDirectOnlyBody,
-                route: PeerConnection.direct,
-                selected: never,
-                enabled: true,
-                onTap: () => save(const SlowFiles.never()),
-              ),
-            ],
-          ),
-        ),
-        if (cap != null)
-          Padding(
-            padding: const EdgeInsets.only(top: 8, left: 2),
-            child: Text(
-              l.slowRelayCap(_roundSize(cap)),
-              key: const ValueKey('slow-relay-cap'),
-              style: context.text.bodySmall,
-            ),
-          ),
       ],
     );
   }

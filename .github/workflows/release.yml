@@ -209,7 +209,7 @@ jobs:
           flutter pub get
           # Phones only: 64-bit and 32-bit ARM. Plain release build, never FB_TEST_HOOKS.
           flutter build apk --release --target-platform android-arm,android-arm64 \
-            --build-name "$VERSION" --build-number "$code"
+            --build-name "$VERSION" --dart-define=FERRYBEAM_VERSION="$VERSION" --build-number "$code"
 
       # The same app for Google Play, signed with the same release key (Play keeps it as the
       # app signing key), with the same version, ABIs and flags as the APK. Gradle reuses the
@@ -219,7 +219,7 @@ jobs:
         run: |
           set -euo pipefail
           flutter build appbundle --release --target-platform android-arm,android-arm64 \
-            --build-name "$VERSION" --build-number "$VERSION_CODE"
+            --build-name "$VERSION" --dart-define=FERRYBEAM_VERSION="$VERSION" --build-number "$VERSION_CODE"
 
       - name: Remove signing key
         if: always()
@@ -389,10 +389,10 @@ jobs:
           flutter pub get
           # Plain release build, never FB_TEST_HOOKS.
           if [ "$SIGNED" = true ]; then
-            flutter build ipa --release --build-name "$VERSION" --build-number "$BUILD" \
+            flutter build ipa --release --build-name "$VERSION" --dart-define=FERRYBEAM_VERSION="$VERSION" --build-number "$BUILD" \
               --export-options-plist "$HOME/export_options.plist"
           else
-            flutter build ipa --release --build-name "$VERSION" --build-number "$BUILD" --no-codesign
+            flutter build ipa --release --build-name "$VERSION" --dart-define=FERRYBEAM_VERSION="$VERSION" --build-number "$BUILD" --no-codesign
           fi
 
       - name: Check build
@@ -522,7 +522,7 @@ jobs:
           # Built with an ad-hoc signature and signed with Developer ID in the next step: an
           # identity forced on the build reaches the plugins' Swift package targets, which Xcode
           # signs automatically, and the two clash. Plain release build, never FB_TEST_HOOKS.
-          FLUTTER_XCODE_CODE_SIGN_IDENTITY=- flutter build macos --release --build-name "$VERSION" --build-number "$code"
+          FLUTTER_XCODE_CODE_SIGN_IDENTITY=- flutter build macos --release --build-name "$VERSION" --dart-define=FERRYBEAM_VERSION="$VERSION" --build-number "$code"
 
       # Inside out, as codesign requires: nested code first, then the app with its entitlements
       # (app/macos/Runner/Release.entitlements). Hardened Runtime and a secure timestamp are
@@ -728,7 +728,7 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           # Plain release build, never FB_TEST_HOOKS. The parts of a Windows file version are
           # 16-bit, so the build number stays 0; the installer carries the version for users.
-          flutter build windows --release --build-name $env:VERSION --build-number 0
+          flutter build windows --release --build-name $env:VERSION "--dart-define=FERRYBEAM_VERSION=$env:VERSION" --build-number 0
           if ($LASTEXITCODE) { exit 1 }
 
       # Flutter and the Rust bridge link the Visual C++ runtime dynamically; a fresh Windows

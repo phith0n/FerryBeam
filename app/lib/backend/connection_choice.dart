@@ -1,5 +1,7 @@
-/// The advanced connection settings and how they map onto the core's
-/// settings. Two independent answers:
+/// The connection settings and how they map onto the core's settings. Two
+/// independent answers: the server (under "Advanced settings") and what to
+/// do with files on a slow connection (on the settings page itself, "When
+/// the connection is slow"):
 ///
 /// | Server (UI)          | core `relay_policy` | core `relay`               |
 /// |----------------------|---------------------|----------------------------|
@@ -8,16 +10,16 @@
 /// | custom               | `default`           | custom: the user's address |
 /// | local network only   | `offline`           | kept as it was             |
 ///
-/// | Files over a slow line (UI)            | core `slow_files`     |
+/// | When the connection is slow (UI)       | core `slow_files`     |
 /// |----------------------------------------|-----------------------|
-/// | ask above N (default 10 MB) / no limit | N bytes / `unlimited` |
-/// | never, direct connection only          | `never`               |
+/// | ask above N (default 10 MB) / don't ask | N bytes / `unlimited` |
+/// | always wait                            | `never`               |
 ///
 /// A slow line is the relay or Bluetooth; the rule also holds with "local
 /// network only", where Bluetooth is the only slow line. Whatever is
 /// selected is used; nothing falls back to another choice. The core holds
-/// both answers. The app only remembers where the size slider stood while
-/// "never" is selected ([ConnectionPrefs]).
+/// both answers. The app only remembers the last "ask above" answer while
+/// "always wait" is selected ([ConnectionPrefs]).
 library;
 
 import 'models.dart';
@@ -27,7 +29,8 @@ enum ServerMode { official, irohPublic, custom, lanOnly }
 
 const int _mb = 1024 * 1024;
 
-/// The stops of the size slider, in bytes; `null` is "no limit".
+/// The sizes "When the connection is slow" offers, in bytes; `null` is
+/// "don't ask".
 const List<int?> slowLimitStops = [
   1 * _mb,
   5 * _mb,
@@ -37,22 +40,6 @@ const List<int?> slowLimitStops = [
   100 * _mb,
   null,
 ];
-
-/// The slider stop for [rule]: its own when it is one, otherwise the
-/// nearest (a value set elsewhere, with the command line client for
-/// example).
-int slowLimitStopIndex(SlowFiles rule) {
-  final limit = rule.limit;
-  if (limit == null) return slowLimitStops.length - 1;
-  var best = 0;
-  for (var i = 0; i < slowLimitStops.length - 1; i++) {
-    if ((slowLimitStops[i]! - limit).abs() <
-        (slowLimitStops[best]! - limit).abs()) {
-      best = i;
-    }
-  }
-  return best;
-}
 
 /// What the app remembers on top of the core's settings.
 class ConnectionPrefs {
@@ -90,8 +77,8 @@ class ConnectionView {
   /// The rule in force.
   final SlowFiles slowFiles;
 
-  /// Where the size slider stands: [slowFiles] itself unless that is
-  /// "never", then the remembered answer.
+  /// The "ask above" answer: [slowFiles] itself unless that is "never",
+  /// then the remembered answer.
   final SlowFiles askAbove;
 
   /// The relay the relay setting points at, also while [server] is
