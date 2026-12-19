@@ -2,6 +2,17 @@
 
 最后更新：2026-11-17（macOS 开发机）。每完成一个阶段更新本文件；只写现状，历史过程看 git 提交记录。
 
+## 交接（2026-11-17 下午，主管换到 Claude 桌面端继续）
+
+- **正在做：统一实测**。日志功能（81f8a55）、看图 / 菜单 / 复制图片（4c64c1e）、界面改造（36e882b、d562fdc）合并后一起测一轮，
+  清单见下面"进行中"里的"给主管的单轮实测清单"。真 iPhone 被机主拿走，iPhone 一侧用模拟器（iPhone 17 Pro，iOS 26.3）。
+- 已就绪：`main`（d562fdc）的 macOS 正式版已装在 `/Applications/FerryBeam.app`（走官方中转，日志在
+  `~/Library/Application Support/FerryBeam/logs/`，仍与机主的真 iPhone 配对）；模拟器已启动并装了调试版（`flutter build ios --simulator --debug`，
+  中文、浅色），还没配对，配对用"复制配对码 + `xcrun simctl pbcopy/pbpaste`"。模拟器只能跑调试版，看图手感在 Mac 正式版上判断。
+- 已确认：手机上"添加设备"默认打开"加入另一台设备"。
+- 需要的权限：操作界面要"辅助功能"，看 Mac 窗口要"屏幕录制"。
+- Mac 防火墙目前被机主关着，测完提醒打开（`socketfilterfw --setglobalstate on`）。
+
 ## 已完成并提交
 
 - **四个 Rust crate 的功能**：核心库（配对、日志同步、文件传输与续传、连接策略、服务端对接）、命令行端、
