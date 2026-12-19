@@ -228,3 +228,7 @@ Every release adds an entry at the top of `CHANGELOG.md`: the version, the date,
 in plain words for users — what they can now do, what works better, what was fixed. Leave out internal
 changes (refactoring, tests, build scripts) and technical vocabulary that the app itself avoids. Note
 anything users must do, such as pairing their devices again after an incompatible change.
+
+The website (a separate repository, `FerryBeam-Website`) shows the same entries on its "What's new" page and
+lists the download links. After a release, copy the new entry into its `src/content/pages/en/changelog.md`, and set
+the download `url` of any newly published platform in its `src/data/platforms.ts`.
