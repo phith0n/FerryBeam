@@ -349,9 +349,17 @@ async fn orphans_are_swept_and_storage_warnings_are_sent_once() {
     let mut opts = Opts::relay(&relay);
     opts.orphan_grace = Some(Duration::ZERO);
     opts.storage_warn_used = Some(1);
+    // The free space is the test's, not the host volume's: with the real
+    // one, a volume near `storage_warn_free_percent` (10 %) could cross it
+    // between two downloads, and that warning would be a new one.
+    // (`volume_space` reports a total of u64::MAX under this override: all
+    // of it free is plenty; a twentieth of it is "low".)
+    let free = Arc::new(AtomicU64::new(u64::MAX));
+    opts.free_space = Some(free.clone());
     let b = Peer::start("beta", opts).await;
     pair(&a, &b).await;
-    assert!(b.storage_usage().unwrap().over_limit);
+    let usage = b.storage_usage().unwrap();
+    assert!(usage.over_limit && !usage.low_space);
 
     let mut events = b.events();
     let f1 = a.outside().join("one.bin");
@@ -359,11 +367,15 @@ async fn orphans_are_swept_and_storage_warnings_are_sent_once() {
     let id1 = a.send_files(vec![f1], SendTo::All).await.unwrap()[0];
     b.wait_file(id1, FileState::Done).await;
     let warned = wait_event(&mut events, LONG, |ev| match ev {
-        Event::StorageWarning { over_limit, .. } => Some(*over_limit),
+        Event::StorageWarning {
+            over_limit,
+            low_space,
+            ..
+        } => Some((*over_limit, *low_space)),
         _ => None,
     })
     .await;
-    assert_eq!(warned, Some(true));
+    assert_eq!(warned, Some((true, false)));
     let f2 = a.outside().join("two.bin");
     make_file(&f2, 20 * KB, 2);
     let id2 = a.send_files(vec![f2], SendTo::All).await.unwrap()[0];
@@ -374,6 +386,34 @@ async fn orphans_are_swept_and_storage_warnings_are_sent_once() {
         again |= matches!(ev, Event::StorageWarning { .. });
     }
     assert!(!again, "the warning is not repeated while it holds");
+
+    // Free space runs low as well: that is a new reason, so a new warning
+    // (with both conditions), and again only once.
+    free.store(u64::MAX / 20, Ordering::Relaxed);
+    let f3 = a.outside().join("three.bin");
+    make_file(&f3, 20 * KB, 3);
+    let id3 = a.send_files(vec![f3], SendTo::All).await.unwrap()[0];
+    b.wait_file(id3, FileState::Done).await;
+    let warned = wait_event(&mut events, LONG, |ev| match ev {
+        Event::StorageWarning {
+            over_limit,
+            low_space,
+            ..
+        } => Some((*over_limit, *low_space)),
+        _ => None,
+    })
+    .await;
+    assert_eq!(warned, Some((true, true)));
+    let f4 = a.outside().join("four.bin");
+    make_file(&f4, 20 * KB, 4);
+    let id4 = a.send_files(vec![f4], SendTo::All).await.unwrap()[0];
+    b.wait_file(id4, FileState::Done).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let mut again = false;
+    while let Some(ev) = events.try_recv() {
+        again |= matches!(ev, Event::StorageWarning { .. });
+    }
+    assert!(!again, "nor is the new one");
 
     // Stray files under files/ (a crash, a file that could not be deleted)
     // go at the next start; kept files stay.

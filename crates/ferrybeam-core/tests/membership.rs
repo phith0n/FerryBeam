@@ -114,6 +114,9 @@ async fn a_removed_device_learns_it_from_a_refusal_and_leaves() {
     let c_id = c.id();
     let c = c.stop().await;
     a.remove_member(c_id).await.unwrap();
+    // c dials a and b at once and is refused by both; whichever refusal
+    // ends the leave first, c ends up on its own (see
+    // `store::tests::a_farewell_after_the_leave_already_ended_changes_nothing`).
     let c = c.start().await;
     let mut events = c.events();
     let ok = wait_until(LONG, || alone(&c)).await;
