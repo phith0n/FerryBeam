@@ -204,3 +204,40 @@ Pixel 也跟着把 Mac 从名单里去掉。
 2. **两台各有设备组时配对 = 两组合并**（以前报错，要先退出一台）。
 3. 文字配对码在出码方有别的设备时**仍然先问一次**（防止文字码被别人拿去用），二维码不问。保持现状。
 4. 被移除的设备永远留一行"已移除"在名单里，不清理。
+
+## 14. 名单模块的接口约定（实现与模拟器共用）
+
+机主 2026-11-24 确认本文（含第 9、13 节）。实现分两人并行：一人改造核心库，一人写第 11 节的测试程序。为了让模拟器测到的就是
+应用实际运行的判断，**所有成员判断都集中在一个不做任何读写和网络的模块里**，配对、连接、信箱的代码只负责搬运并调用它：
+
+```rust
+// crates/ferrybeam-core/src/roster.rs —— pub mod roster；没有 IO、没有 async、不读系统时钟（时间都由参数传入）
+pub enum Status { Present, Removed }
+pub struct Record  { /* subject, status, stamp, writer, 签名；可编码 / 解码、可验签 */ }
+pub struct Profile { /* subject, name, platform, relay_url, stamp, 签名 */ }
+pub struct Hello   { pub records: Vec<Record>, pub profiles: Vec<Profile> }   // 整张名单
+pub enum Verdict   { Member, Removed, Unknown }
+pub struct Merge   { pub changed: bool, pub removed_self: bool /* 合并后本机出组（已执行 reset） */ }
+
+pub struct Roster { /* me + 记录 + 资料 + Hlc */ }
+impl Roster {
+    pub fn new(me: DeviceId, hlc_last: u64) -> Self;
+    pub fn members(&self) -> Vec<DeviceId>;          // 成员，不含本机，按 ID 排序
+    pub fn verdict(&self, peer: &DeviceId) -> Verdict;
+    pub fn hello(&self) -> Hello;
+    pub fn merge(&mut self, hello: &Hello, now_ms: u64) -> Merge;               // 第 3 节
+    pub fn set_profile(&mut self, key: &SecretKey, name, platform, relay_url, now_ms: u64) -> Profile;
+    pub fn remove(&mut self, key: &SecretKey, subject: &DeviceId, now_ms: u64) -> Option<Record>; // 4.2；非成员 → None
+    pub fn leave(&mut self, key: &SecretKey, now_ms: u64) -> Record;           // 4.3：写"我已移除"后 reset
+    pub fn reset(&mut self);                                                    // 出组：只留自己的资料
+    // 配对（4.1），三步，出码方第 3 步不改变自己：
+    pub fn pair_host_accept(&self, key: &SecretKey, joiner: &DeviceId, req: &Hello, now_ms: u64) -> (Hello /*出码方名单*/, Record /*E1*/);
+    pub fn pair_joiner_commit(&mut self, key: &SecretKey, host: &DeviceId, accept: &Hello, e1: &Record, now_ms: u64) -> Record /*E2*/;
+    pub fn pair_host_commit(&mut self, req: &Hello, e1: &Record, e2: &Record, now_ms: u64) -> Merge;
+}
+```
+
+- 名字可以微调，但改了要同步改本节，并告知另一方。
+- `SecretKey` / `DeviceId` 用现有的类型（`iroh::SecretKey`、`types::DeviceId`）。时钟用现有的 `hlc::Hlc`，墙上时间只从参数 `now_ms` 来，模拟器可以给每台设备不同的时钟偏差。
+- 持久化：`store.rs` 负责把 `Roster` 的记录和资料存进 `roster` / `profiles` 表、启动时读回；模块本身不碰数据库。
+- 会话（第 5 节）的判断 = `merge(对方的 Hello)` 后看 `verdict(对方)`；`sync.rs` 只按结果发 `Hello` 或关闭。
