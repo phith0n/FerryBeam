@@ -1,11 +1,28 @@
-# FerryBeam
+<p align="center">
+  <img src="docs/images/logo.svg" alt="FerryBeam logo" width="96" height="96">
+</p>
 
-**Send text, photos and files between your own devices — on the same Wi-Fi, across the internet, or over Bluetooth when there is no network at all.**
+<h1 align="center">FerryBeam</h1>
 
-FerryBeam is for one person and their devices: your phone, your laptop, your desktop. Pair a new device once with a
-code, then type or drop something in and it arrives on the device you chose. You never pick a network mode, a server
-or a protocol: FerryBeam tries the fastest way to reach each device and falls back on its own. Everything is
-end-to-end encrypted, and FerryBeam's servers never store your files.
+<p align="center"><strong>Your devices. Near or far.</strong></p>
+
+<p align="center">
+  Send text, photos and files between your own phones and computers.<br>
+  Pair once, and FerryBeam connects them by itself over Wi-Fi, the internet or Bluetooth.
+</p>
+
+<p align="center">
+  <a href="https://ferrybeam.com">Website</a> ·
+  <a href="https://ferrybeam.com/download/">Download</a> ·
+  <a href="https://web.ferrybeam.com">Web app</a> ·
+  <a href="https://ferrybeam.com/security/">Security</a> ·
+  <a href="docs/README.md">Docs</a>
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img alt="License" src="https://img.shields.io/github/license/phith0n/FerryBeam"></a>
+  <img alt="Platforms: macOS, Windows, Linux, iOS, Android, Web" src="https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20iOS%20%7C%20Android%20%7C%20Web-informational">
+</p>
 
 <p align="center">
   <img src="docs/images/screenshot-macos-window.png" alt="FerryBeam on macOS" width="68%">
@@ -13,23 +30,59 @@ end-to-end encrypted, and FerryBeam's servers never store your files.
   <img src="docs/images/screenshot-ios-1.png" alt="FerryBeam on iPhone" width="22%">
 </p>
 
-## Features
+## Why FerryBeam
 
-- **Text, photos and files** to one device or to all of them at once, with per-device delivery status
-  (waiting, sent, delivered).
-- **One pairing code to add a device.** Scan the QR code, or paste the text code on a device without a camera.
-- **Works anywhere your devices are.** Same Wi-Fi, different networks, or no network at all with Bluetooth Low Energy
-  when the two devices are close together.
-- **Interrupted transfers resume** from where they stopped, after a network change, a restart or a crash.
-- **Text reaches devices that are offline.** It is held, encrypted, in a mailbox on the server and delivered when the
-  device comes back; on iPhone a push notification shows it even when the app is closed.
-- **Files stay inside FerryBeam** until you save them where you want them. Storage settings show the space used and
-  clear old or already-saved files.
-- **Delete from all devices** removes an item, and its file, from every device that received it.
-- **Fits each platform.** Share sheet on Android and iOS, tray icon and "Start with Windows" on Windows, menu bar and
-  "Open at login" on macOS, drag and drop and paste on desktops, system notifications everywhere.
-- **No setup.** One good default for everything and no choices on first launch. Technical options (your own relay or
-  server, local-network-only mode, slow-connection rules for files) live under *Advanced settings*.
+- **Text, photos and files, in one place.** Paste a link or a note, share photos from other apps, drag in files.
+  Each device has one conversation with everything you sent it, like a chat with yourself. Send to one device or to
+  all of them, and see when each one has received it.
+- **Any network, or none at all.** Same Wi-Fi, across the internet, or Bluetooth LE when there is no network. FerryBeam
+  picks the path for each device and switches as things change. If the network goes away mid-transfer, two nearby
+  devices carry on over Bluetooth from where they stopped.
+- **Nothing to set up.** No account, no sign-up, no IP addresses, no connection modes. Scan a QR code once to pair a
+  device. Every setting has one good default.
+- **End-to-end encrypted. No files on servers.** Files travel from device to device. FerryBeam's servers only pass on
+  ciphertext and never store a file.
+- **Reaches devices that are offline.** A text for an offline device waits, encrypted, and arrives when the
+  device comes back. On iPhone a notification shows it even when the app is closed.
+- **On every device you own.** Apps for Mac, Windows and Linux, for iPhone and Android, and a web app for computers
+  where you can't install anything.
+- **Works without us.** On a local network FerryBeam needs no server at all. To reach across networks with your own
+  infrastructure, the server in this repository and the stock iroh relay run from one Docker Compose file.
+- **One Rust core.** Every app and the web app (as WebAssembly) run the same library, built on
+  [iroh](https://iroh.computer)'s QUIC.
+
+Also: interrupted transfers resume after a network change, a restart or a crash; delete an item from every device at once; received files stay inside FerryBeam
+until you save them. On each platform FerryBeam fits in: share sheet on phones, tray or menu bar icon and start at
+login on computers, drag and drop, paste, and system notifications.
+
+## Download
+
+Current version: **1.3.1**.
+
+| Platform | Download | Notes |
+|---|---|---|
+| Mac | [FerryBeam.dmg](https://dl.ferrybeam.com/macos/FerryBeam.dmg) | macOS 12 or later, Apple silicon and Intel |
+| Windows | [Installer](https://dl.ferrybeam.com/windows/FerryBeam-Setup.exe) · [Portable .zip](https://dl.ferrybeam.com/windows/FerryBeam-portable.zip) | Windows 10 or later |
+| Linux | [.deb](https://dl.ferrybeam.com/linux/FerryBeam.deb) · [.rpm](https://dl.ferrybeam.com/linux/FerryBeam.rpm) · [.tar.gz](https://dl.ferrybeam.com/linux/FerryBeam-linux-x64.tar.gz) | x86-64 |
+| iPhone | [App Store](https://apps.apple.com/app/id6838398416) | iOS 15 or later |
+| Android | [FerryBeam.apk](https://dl.ferrybeam.com/android/FerryBeam.apk) | Android 7.0 or later; Bluetooth needs Android 12. Not on Google Play yet |
+| Web | [web.ferrybeam.com](https://web.ferrybeam.com) | A recent browser; nothing to install |
+
+The apps tell you when a new version is out. On Windows (installer) and Mac, one click installs it; on Android the
+app downloads it and your phone asks to install it; the iPhone app updates through the App Store. Everything is also
+on the [downloads page](https://ferrybeam.com/download/), and what changed in each version is in the
+[changelog](https://ferrybeam.com/changelog/).
+
+## Quick start
+
+1. Install FerryBeam on two of your devices.
+2. On both, open **Add device**. Scan the code shown on one device with the other, or copy the pairing code and paste
+   it on a device without a camera.
+3. Done. Pick the device, type a message or drop in a file, and press Send. **All Devices** sends to every device at
+   once.
+
+To add a third device, pair it with any device you already have. To use a computer where you can't install anything,
+open [web.ferrybeam.com](https://web.ferrybeam.com) and scan its code with your phone.
 
 ## How it works
 
@@ -44,64 +97,56 @@ flowchart LR
     S -.->|"push / wake"| B
 ```
 
-- **Every device has a key pair; its public key is its device ID.** Devices dial each other by device ID over QUIC
-  using [iroh](https://github.com/n0-computer/iroh), so the connection itself proves who is on the other end.
-- **Pairing** exchanges one short-lived code (a QR code or a text code). The two devices then share a signed
-  **roster** — the list of devices in your circle — and keep it in step whenever they meet. Removing a lost device is
-  one signed entry in that roster: your other devices stop sending to it and stop accepting content from it.
-- **Connection choice is automatic.** Devices on the same local network find each other and connect directly. Across
-  networks, iroh punches a direct path through NATs when it can. When it can't, traffic goes through a **relay** that
-  only forwards encrypted bytes and is rate-limited on the official service. With no network at all, two nearby
-  devices connect over **Bluetooth LE**. Relay and Bluetooth are "slow links": large files ask before using them,
-  direct connections are unlimited.
-- **End-to-end encryption.** Live traffic is QUIC/TLS between the two devices' keys, whichever path it takes. Text for
-  an offline device is sealed to that device's key (X25519 + ChaCha20-Poly1305) before it is put in the mailbox.
-- **The server is a light intermediary.** The official service is two programs: an [`iroh-relay`](https://github.com/n0-computer/iroh)
-  and `ferrybeam-server`, which registers devices, holds encrypted text in a small mailbox, sends push notifications
-  and wake-ups, and admits devices to the relay. It never sees content and never stores files. Without it, FerryBeam
-  still works on the local network and over Bluetooth.
+- **A device's public key is its ID.** Devices dial each other by key over QUIC with
+  [iroh](https://iroh.computer), so the connection itself proves who is on the other end.
+- **Pairing** uses a one-time code (a QR code valid for 60 seconds, or a text code valid for 10 minutes). Paired
+  devices share a signed **roster**, the list of your devices. Removing a lost device is one signed entry in it.
+- **The path is chosen automatically:** the local network first, then a hole-punched connection across the internet,
+  then a relay that only forwards encrypted packets, then Bluetooth LE. Between the local network, the hole-punched
+  path and the relay, a connection switches without being interrupted; when it falls back to Bluetooth, transfers
+  pick up where they stopped. On the relay and Bluetooth, files above 10 MiB ask before they go; the free official relay is
+  speed-limited and takes files up to 100 MiB. Direct connections are never limited.
+- **Offline text** is sealed to the recipient's key and left in the server's mailbox. Files never go through the server.
 
-The full design is in [docs/architecture/overview.md](docs/architecture/overview.md).
+| What | How |
+|---|---|
+| Device identity | Ed25519 key pair made on the device; the public key is the device ID, and both ends of every connection check it |
+| Live traffic | QUIC with TLS 1.3 between the two devices, on every path. Over Bluetooth the same QUIC connection runs inside an extra link encryption (X25519, ChaCha20-Poly1305) |
+| Files | BLAKE3 hash signed by the sender; the receiver checks the file against it before it appears |
+| Offline text | Sealed to the recipient's key with X25519 and ChaCha20-Poly1305; the server deletes it on delivery or after seven days |
+| Keys at rest | Protected by the system: DPAPI on Windows, the Keystore on Android, the Keychain on macOS and iOS; on Linux, a file only the owner can read |
 
-## What makes it different
-
-- **Your devices only.** No contacts, no accounts, no sharing with strangers. Pairing is the only way in.
-- **It keeps working when the network doesn't.** LAN, internet and Bluetooth are one product, not three modes.
-- **Messages go only where you send them.** Each item is delivered point to point to the devices you chose, not
-  broadcast to a shared log.
-- **The server can't read, and doesn't hold, your files.** Files travel device to device; the mailbox only ever holds
-  small encrypted text.
-- **Self-hostable.** The relay and server are a Docker Compose file away, and the app can point at them under
-  *Advanced settings*.
+A relay can see device IDs, IP addresses, timing and traffic volume. It can't read your messages or file names.
+Threat model and details: [docs/architecture/security.md](docs/architecture/security.md) and the
+[security page](https://ferrybeam.com/security/). The full design starts at
+[docs/architecture/overview.md](docs/architecture/overview.md).
 
 ## Platforms
 
 | Platform | Status | Notes |
 |---|---|---|
-| Windows | App | Tray icon, start with Windows, drag and drop, Bluetooth |
-| Android | App | Share sheet, background transfers, Bluetooth |
 | macOS | App | Menu bar, open at login, drag and drop, Bluetooth |
-| iOS (iPhone) | App | Share extension, push notifications; Bluetooth while the app is open; no automatic local discovery |
+| Windows | App | Tray icon, start with Windows, drag and drop, Bluetooth |
 | Linux | App | Tray icon, start at login, drag and drop, Bluetooth; `.deb`, `.rpm` and `.tar.gz` packages for x86-64 |
-| Command line | `ferrybeam` | Windows, macOS, Linux; all features except Bluetooth |
+| iOS (iPhone) | App | Share extension, push notifications; Bluetooth while the app is open; no automatic local discovery |
+| Android | App | Share sheet, background transfers, Bluetooth |
+| Web | [web.ferrybeam.com](https://web.ferrybeam.com) | Connects through the relay only, so files up to 100 MiB; online while its tab is open; no Bluetooth or notifications |
 
-The apps are built with Flutter on a shared Rust core; the command-line client uses the same core.
+The apps are built with Flutter on the shared Rust core; the web app runs the same core as WebAssembly.
 
-## Quick start
+## Self-hosting
 
-### Using FerryBeam
+The official service is two programs: an [`iroh-relay`](https://github.com/n0-computer/iroh) and `ferrybeam-server`,
+which registers devices, keeps the encrypted text mailbox, sends push notifications and admits devices to the relay.
+Run your own with the Docker Compose stack in [`deploy/`](deploy/) on a Linux host with two DNS names; see
+[docs/operations/deployment.md](docs/operations/deployment.md). Then point each app at it under *Advanced settings*.
+Your own relay has no file-size cap, and you choose its speed limit.
 
-1. Install FerryBeam on two of your devices.
-2. On both, open **Add device**. Scan the code shown on one device with the other (or copy the pairing code and paste
-   it).
-3. Done. Type a message or drop a file into the conversation with that device, or into **All Devices**.
+## Building from source
 
-To add a third device, pair it with any device you already have.
-
-### Building from source
-
-You need a Rust toolchain; the apps also need Flutter and the platform SDKs (Visual Studio, Android NDK, Xcode).
-See [docs/development/getting-started.md](docs/development/getting-started.md) for the full setup.
+You need a Rust toolchain; the apps also need Flutter and the platform SDKs (Visual Studio, Android NDK, Xcode), and
+the web app Node 20 or later. See [docs/development/getting-started.md](docs/development/getting-started.md) for the
+full setup.
 
 ```sh
 # Rust crates: test and run the command-line client
@@ -109,12 +154,19 @@ cargo test -p ferrybeam-core -p ferrybeam-cli -p ferrybeam-api -p ferrybeam-serv
 cargo build --release -p ferrybeam-cli
 ./target/release/ferrybeam --help
 
-# Apps (from app/)
+# Apps
 cd app
 flutter test
-flutter build windows   # or: apk, macos, ios, linux — depending on your OS
+flutter build windows   # or: apk, macos, ios, linux, depending on your OS
+
+# Web app
+cd ../web
+npm ci
+npm run dev                            # the page with a simulated backend
+npm run build:core && npm run build    # the real thing; needs the WebAssembly toolchain
 
 # Local server + relay for development (needs Docker)
+cd ..
 docker compose -f deploy/dev/docker-compose.yml up --build
 ```
 
@@ -125,23 +177,32 @@ crates/ferrybeam-core     Core library: identity, roster, pairing, messages, fil
 crates/ferrybeam-cli      Command-line client `ferrybeam`
 crates/ferrybeam-api      Server HTTP types, request signing, async client
 crates/ferrybeam-server   Server: device registration, mailbox, push, wake, relay admission
-app/                      Flutter app (Windows, Android, macOS, iOS, Linux); app/rust is the bridge to the core
+crates/ferrybeam-web      The core as WebAssembly for the web app's worker
+web/                      Web app (Vite, TypeScript, Preact)
+app/                      Flutter app (iOS, Android, macOS, Windows, Linux); app/rust is the bridge to the core
 deploy/                   Dockerfile and Docker Compose for the relay and server
+docs/                     Architecture, reference and development documentation
 ```
 
 ## Documentation
 
 Start at [docs/README.md](docs/README.md). Highlights:
 
-- [Architecture overview](docs/architecture/overview.md)
+- [Architecture overview](docs/architecture/overview.md) and [security](docs/architecture/security.md)
 - [Core API](docs/reference/core-api.md) and [CLI reference](docs/reference/cli.md)
 - [Server API](docs/reference/server-api.md) and [deploying your own server](docs/operations/deployment.md)
 - [Getting started as a developer](docs/development/getting-started.md)
 
+## Contributing
+
+Issues and pull requests are welcome. For a larger change, please open an issue first so we can agree on the approach
+before you write the code. Write commit messages and pull requests in English. The conventions every change follows
+are in [docs/development/getting-started.md](docs/development/getting-started.md#conventions).
+
 ## Project status
 
-Version **1.0.0**, the first release. Planned work and known issues are in [TODO.md](TODO.md); user-facing
-changes are in [CHANGELOG.md](CHANGELOG.md).
+Version **1.3.1**. What changed in each release is in [CHANGELOG.md](CHANGELOG.md); planned work and known issues are
+in [TODO.md](TODO.md).
 
 ## License
 
