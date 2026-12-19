@@ -549,7 +549,7 @@ pub fn info(node: &Node, ctx: &Ctx, init: bool) -> R {
 
 async fn ticket(node: &Node, ctx: &Ctx, yes: bool, timeout: u64) -> R {
     let mut events = node.events();
-    let ticket = node.create_pairing_ticket()?;
+    let ticket = node.create_pairing_ticket().await?;
     if ctx.daemon {
         return Ok(Output::new(
             json!({ "ticket": ticket, "expires_in_secs": 600 }),

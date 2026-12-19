@@ -16,7 +16,7 @@ async fn pairing_and_text_sync_both_ways() {
     let solo_circle = b.circle().unwrap().id;
 
     let mut a_events = a.events();
-    let ticket = a.create_pairing_ticket().unwrap();
+    let ticket = a.create_pairing_ticket().await.unwrap();
     assert!(ticket.starts_with("ferrybeam:pair:"));
     // The host is asked before anything is shared.
     let b_id = b.id();
@@ -117,7 +117,7 @@ async fn declined_expired_reused_and_malformed_tickets() {
     let b = Peer::start("beta", Opts::relay(&relay)).await;
 
     // Declined by the host's user.
-    let ticket = a.create_pairing_ticket().unwrap();
+    let ticket = a.create_pairing_ticket().await.unwrap();
     let declined = answering(&a.node, false, b.join(&ticket)).await;
     assert!(
         matches!(declined, Err(Error::PairingRejected)),
@@ -136,7 +136,7 @@ async fn declined_expired_reused_and_malformed_tickets() {
         b.join("ferrybeam:pair:AAAA").await,
         Err(Error::InvalidTicket)
     ));
-    let own = b.create_pairing_ticket().unwrap();
+    let own = b.create_pairing_ticket().await.unwrap();
     assert!(matches!(b.join(&own).await, Err(Error::InvalidArgument(_))));
 
     // A forged secret is refused. Guesses aimed at a ticket (they share
@@ -144,7 +144,7 @@ async fn declined_expired_reused_and_malformed_tickets() {
     // that ticket after five; a device that keeps guessing is refused for
     // a while. (Review finding D.)
     let guesser = Peer::start("epsilon", Opts::relay(&relay)).await;
-    let good = a.create_pairing_ticket().unwrap();
+    let good = a.create_pairing_ticket().await.unwrap();
     let mut aimed = ferrybeam_core::ticket::PairingTicket::decode(&good).unwrap();
     for byte in &mut aimed.secret[4..] {
         *byte ^= 0x5A;
@@ -158,7 +158,7 @@ async fn declined_expired_reused_and_malformed_tickets() {
     assert!(matches!(voided, Err(Error::TicketRefused)), "{voided:?}");
     assert_eq!(a.member_count(), 1);
     // Random guesses (a stranger without the ticket) void nothing.
-    let kept = a.create_pairing_ticket().unwrap();
+    let kept = a.create_pairing_ticket().await.unwrap();
     let mut random = ferrybeam_core::ticket::PairingTicket::decode(&kept).unwrap();
     random.secret = [0xEE; 16];
     let random = random.encode();
@@ -167,7 +167,7 @@ async fn declined_expired_reused_and_malformed_tickets() {
         assert!(matches!(r, Err(Error::TicketRefused)), "{r:?}");
     }
     // The guesser is now refused even with a real ticket.
-    let real = a.create_pairing_ticket().unwrap();
+    let real = a.create_pairing_ticket().await.unwrap();
     let blocked = answering(&a.node, true, guesser.join(&real)).await;
     assert!(matches!(blocked, Err(Error::TicketRefused)), "{blocked:?}");
     assert_eq!(a.member_count(), 1);
@@ -181,7 +181,7 @@ async fn declined_expired_reused_and_malformed_tickets() {
         },
     )
     .await;
-    let ticket = c.create_pairing_ticket().unwrap();
+    let ticket = c.create_pairing_ticket().await.unwrap();
     let ignored = b.join(&ticket).await;
     assert!(matches!(ignored, Err(Error::PairingTimeout)), "{ignored:?}");
     assert!(c.pending_pairing_requests().is_empty());
@@ -195,7 +195,7 @@ async fn declined_expired_reused_and_malformed_tickets() {
         },
     )
     .await;
-    let expired = d.create_pairing_ticket().unwrap();
+    let expired = d.create_pairing_ticket().await.unwrap();
     assert!(matches!(b.join(&expired).await, Err(Error::TicketExpired)));
 
     // After all that, a normal pairing still works, with the ticket the
@@ -204,7 +204,7 @@ async fn declined_expired_reused_and_malformed_tickets() {
     synced(&[&a, &b]).await;
     assert_eq!(a.member_count(), 2);
     // A device that already shares a circle must leave it first.
-    let other = c.create_pairing_ticket().unwrap();
+    let other = c.create_pairing_ticket().await.unwrap();
     assert!(matches!(b.join(&other).await, Err(Error::AlreadyInCircle)));
 }
 
@@ -346,7 +346,7 @@ async fn offline_policy_needs_no_server_at_all() {
     let a = Peer::start("alpha", Opts::offline()).await;
     let b = Peer::start("beta", Opts::offline()).await;
     assert_eq!(a.settings().relay_policy, RelayPolicy::Offline);
-    let ticket = a.create_pairing_ticket().unwrap();
+    let ticket = a.create_pairing_ticket().await.unwrap();
     let decoded = ferrybeam_core::ticket::PairingTicket::decode(&ticket).unwrap();
     assert!(decoded.relay_url.is_none());
     assert!(!decoded.direct_addrs.is_empty());

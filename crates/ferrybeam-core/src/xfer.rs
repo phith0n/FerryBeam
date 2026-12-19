@@ -753,6 +753,16 @@ async fn serve_stream(
             }
         }
         let want = left.min(CHUNK as u64) as usize;
+        #[cfg(feature = "test-utils")]
+        if let Some(limit) = &inner.cfg.test.send_limit {
+            let end = size - left + want as u64;
+            while end > limit.load(Ordering::Relaxed) {
+                tokio::select! {
+                    _ = inner.shutdown.cancelled() => return Err(Error::Shutdown),
+                    _ = tokio::time::sleep(Duration::from_millis(10)) => {}
+                }
+            }
+        }
         let n = file.read(&mut buf[..want]).await?;
         if n == 0 {
             break;
@@ -1290,6 +1300,8 @@ fn allocate_part(download_dir: &Path, meta: &FileMeta) -> Result<PathBuf> {
 
 /// Moves a verified partial file to its final name without ever replacing
 /// an existing file: the final name is claimed with `create_new` first.
+/// On macOS the file is marked for the system's check of downloaded files
+/// on the way (see `quarantine`).
 fn finalize_part(part: &Path) -> Result<PathBuf> {
     let dir = part
         .parent()
@@ -1308,6 +1320,11 @@ fn finalize_part(part: &Path) -> Result<PathBuf> {
         {
             Ok(placeholder) => {
                 drop(placeholder);
+                // Marked before the rename, so the final name never holds
+                // the content without the mark (macOS; a no-op elsewhere).
+                // The empty placeholder is marked too.
+                crate::quarantine::mark(&candidate);
+                crate::quarantine::mark(part);
                 if let Err(e) = fs::rename(part, &candidate) {
                     let _ = fs::remove_file(&candidate);
                     return Err(e.into());

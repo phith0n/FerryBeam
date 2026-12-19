@@ -511,8 +511,11 @@ impl FbNode {
         Ok(circle(self.node.circle()?))
     }
 
+    /// Runs on a flutter_rust_bridge worker thread (not inside a runtime),
+    /// so blocking is fine; it waits a few seconds at most for the relay
+    /// right after start-up (see `Node::create_pairing_ticket`).
     pub fn create_pairing_ticket(&self) -> Result<String, FbError> {
-        Ok(self.node.create_pairing_ticket()?)
+        Ok(self.node.block_on(self.node.create_pairing_ticket())?)
     }
 
     pub async fn join(&self, ticket: String) -> Result<(), FbError> {

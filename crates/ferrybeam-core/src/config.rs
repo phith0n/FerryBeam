@@ -101,6 +101,17 @@ pub struct Tuning {
     pub pairing_max_failures: u32,
     /// Deadline for establishing a connection to a peer.
     pub dial_timeout: Duration,
+    /// How long `create_pairing_ticket` waits, counted from the moment the
+    /// network started (node start, policy change or `network_changed`),
+    /// for the connection to the home relay, so the ticket can name the
+    /// relay. Past that moment a ticket is made at once with what is known.
+    /// Default: 5 seconds.
+    pub ticket_relay_wait: Duration,
+    /// When joining with a ticket that names a relay and direct addresses,
+    /// the connection is first tried over the relay alone, and only after
+    /// this long also over the direct addresses (see `docs/core-api.md`
+    /// 11.5 for why). Default: 5 seconds.
+    pub pairing_relay_head_start: Duration,
     /// First delay before redialing a peer.
     pub reconnect_min: Duration,
     /// Longest delay between redials.
@@ -161,6 +172,8 @@ impl Default for Tuning {
             pairing_response_timeout: Duration::from_secs(120),
             pairing_max_failures: 5,
             dial_timeout: Duration::from_secs(20),
+            ticket_relay_wait: Duration::from_secs(5),
+            pairing_relay_head_start: Duration::from_secs(5),
             reconnect_min: Duration::from_millis(500),
             reconnect_max: Duration::from_secs(30),
             relay_grace: Duration::from_secs(15),
@@ -193,6 +206,11 @@ pub struct TestOptions {
     /// Pause this long after every chunk a file is served in, so tests can
     /// interrupt a transfer half way.
     pub send_chunk_delay: Option<Duration>,
+    /// Serve no byte of a file at or past this offset: the sender waits
+    /// before the chunk that would cross it until the value is raised (or
+    /// the node shuts down). Lets tests stop a transfer at a known point
+    /// regardless of machine speed. Can be changed while the node runs.
+    pub send_limit: Option<Arc<std::sync::atomic::AtomicU64>>,
     /// Pretend the volume of the download directory has this many free
     /// bytes (on a volume so large that `min_free_space` applies as is)
     /// instead of asking the system.

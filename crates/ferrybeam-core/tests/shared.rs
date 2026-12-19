@@ -38,7 +38,8 @@ fn shared_instance_is_idempotent_and_usable_without_a_runtime() {
     // Pairing driven from two plain threads. The host does not listen to
     // events at all: it polls the pending requests, as a UI that starts late
     // would.
-    let ticket = a.create_pairing_ticket().unwrap();
+    // From a plain thread, the way the app's bridge calls it.
+    let ticket = a.block_on(a.create_pairing_ticket()).unwrap();
     let joiner = {
         let b = b.clone();
         std::thread::spawn(move || b.block_on(b.join(&ticket)))

@@ -9,7 +9,7 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use iroh::{
     endpoint::{Connection, ConnectionError},
-    EndpointAddr, RelayUrl, TransportAddr,
+    RelayUrl,
 };
 use tokio::sync::{oneshot, watch};
 use tracing::{debug, info, warn};
@@ -530,33 +530,33 @@ pub(crate) async fn join(inner: &Arc<Inner>, ticket: &str) -> Result<()> {
         .member(&inner.me)?
         .ok_or_else(|| Error::Storage("own member row is missing".into()))?;
 
-    let mut addrs: Vec<TransportAddr> = ticket
-        .direct_addrs
-        .iter()
-        .map(|a| TransportAddr::Ip(*a))
-        .collect();
-    if net.relay_enabled {
-        if let Some(url) = ticket
+    let relay = if net.relay_enabled {
+        ticket
             .relay_url
             .as_deref()
             .and_then(|u| u.parse::<RelayUrl>().ok())
-        {
-            addrs.push(TransportAddr::Relay(url));
-        }
-    }
-    if addrs.is_empty() {
+    } else {
+        None
+    };
+    if relay.is_none() && ticket.direct_addrs.is_empty() {
         return Err(Error::PairingUnreachable(
             "the ticket has no address usable with the current relay policy".into(),
         ));
     }
-    let addr = EndpointAddr::from_parts(ticket.host.to_public()?, addrs);
-    let conn = tokio::time::timeout(
-        inner.cfg.tuning.dial_timeout,
-        net.endpoint.connect(addr, ALPN_PAIR),
-    )
-    .await
-    .map_err(|_| Error::PairingUnreachable("connection attempt timed out".into()))?
-    .map_err(|e| Error::PairingUnreachable(e.to_string()))?;
+    // The relay goes first: a direct address that reaches the host but
+    // cannot be answered on would otherwise hold the handshake until the
+    // timeout (see `Net::connect_relay_first`).
+    let conn = net
+        .connect_relay_first(
+            ticket.host.to_public()?,
+            relay,
+            ticket.direct_addrs.clone(),
+            ALPN_PAIR,
+            inner.cfg.tuning.pairing_relay_head_start,
+            inner.cfg.tuning.dial_timeout,
+        )
+        .await
+        .map_err(Error::PairingUnreachable)?;
 
     let result = join_on(inner, &ticket, &conn, me.name, me.platform).await;
     // Code 0 tells the host that the circle was adopted.
@@ -687,11 +687,10 @@ async fn join_on(
             .store
             .remember_peer_addr(&ticket.host, &addr.to_string(), now);
     }
-    for addr in &ticket.direct_addrs {
-        let _ = inner
-            .store
-            .remember_peer_addr(&ticket.host, &addr.to_string(), now);
-    }
+    // The ticket's direct addresses are not remembered: only addresses
+    // of paths that worked both ways are. One that merely reaches the host
+    // would stall every later dial that offers it to iroh (see
+    // `Net::connect_relay_first`).
     debug!(
         members = members.len(),
         "adopted circle from pairing snapshot"

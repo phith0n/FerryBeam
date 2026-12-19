@@ -803,9 +803,21 @@ impl Node {
 
     /// Creates a single-use pairing ticket (`ferrybeam:pair:...`), valid for
     /// ten minutes. Show it as text and as a QR code.
-    pub fn create_pairing_ticket(&self) -> Result<String> {
+    ///
+    /// Shortly after the node started (or the network changed) the device
+    /// may not be connected to its relay yet, and a ticket without the
+    /// relay only works on the same network. So this waits for the relay,
+    /// but at most until `Tuning::ticket_relay_wait` after the network
+    /// started; afterwards it returns at once (without a relay when there
+    /// is none, e.g. no internet access). Never waits under the `Offline`
+    /// policy.
+    pub async fn create_pairing_ticket(&self) -> Result<String> {
         let inner = &self.inner;
         let net = inner.net().ok_or(Error::Shutdown)?;
+        net.wait_for_relay(inner.cfg.tuning.ticket_relay_wait).await;
+        if inner.shutdown.is_cancelled() {
+            return Err(Error::Shutdown);
+        }
         let addr = net.endpoint.addr();
         let secret: [u8; crate::ticket::SECRET_LEN] = rand::random();
         let expires_at_ms = hlc::wall_ms() + inner.cfg.tuning.ticket_ttl.as_millis() as u64;
@@ -1231,6 +1243,7 @@ impl Node {
     /// detect this natively). Also retries all peers immediately.
     pub async fn network_changed(&self) {
         if let Some(net) = self.inner.net() {
+            net.restart_relay_epoch();
             net.endpoint.network_change().await;
         }
         net::kick_all(&self.inner);

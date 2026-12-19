@@ -45,6 +45,9 @@ pub struct Opts {
     pub relay_only: bool,
     pub policy: Option<RelayPolicy>,
     pub send_chunk_delay: Option<Duration>,
+    /// `TestOptions::send_limit`: the sender serves no byte at or past this
+    /// offset until the value is raised.
+    pub send_limit: Option<Arc<std::sync::atomic::AtomicU64>>,
     pub delivery: Option<Arc<dyn OfflineDelivery>>,
     pub ticket_ttl: Option<Duration>,
     pub pairing_response_timeout: Option<Duration>,
@@ -97,6 +100,12 @@ impl Opts {
         self.send_chunk_delay = Some(Duration::from_millis(delay_ms));
         self
     }
+
+    /// Serve files only up to the offset in `limit` (raise it to go on).
+    pub fn send_limit(mut self, limit: &Arc<std::sync::atomic::AtomicU64>) -> Self {
+        self.send_limit = Some(limit.clone());
+        self
+    }
 }
 
 pub fn config(dir: &Path, name: &str, opts: &Opts) -> NodeConfig {
@@ -137,6 +146,7 @@ pub fn config(dir: &Path, name: &str, opts: &Opts) -> NodeConfig {
         relay_map: opts.relay.clone(),
         relay_only: opts.relay_only,
         send_chunk_delay: opts.send_chunk_delay,
+        send_limit: opts.send_limit.clone(),
         free_space: opts.free_space.clone(),
     };
     cfg
@@ -396,7 +406,7 @@ pub async fn pair(host: &Peer, joiner: &Peer) {
         host.wait_relay().await;
         joiner.wait_relay().await;
     }
-    let ticket = host.create_pairing_ticket().expect("ticket");
+    let ticket = host.create_pairing_ticket().await.expect("ticket");
     answering(&host.node, true, joiner.join(&ticket))
         .await
         .unwrap_or_else(|e| panic!("{} could not join {}: {e}", joiner.name, host.name));

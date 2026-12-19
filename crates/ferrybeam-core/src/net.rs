@@ -44,6 +44,9 @@ pub(crate) struct Net {
     pub cancel: CancellationToken,
     /// False under the `Offline` policy: no relay is configured at all.
     pub relay_enabled: bool,
+    /// When this endpoint started looking for its home relay: its start,
+    /// or the last `network_changed()`. See [`Net::wait_for_relay`].
+    relay_epoch: Mutex<tokio::time::Instant>,
 }
 
 impl std::fmt::Debug for Net {
@@ -414,6 +417,7 @@ async fn start_locked(inner: &Arc<Inner>) -> Result<()> {
         router,
         cancel: cancel.clone(),
         relay_enabled,
+        relay_epoch: Mutex::new(tokio::time::Instant::now()),
     });
     *inner.net.write().unwrap_or_else(|e| e.into_inner()) = Some(net.clone());
 
@@ -616,6 +620,118 @@ impl Net {
             }
         }
         Ok(EndpointAddr::from_parts(key, addrs))
+    }
+}
+
+impl Net {
+    /// The network changed: the home relay may have to be found again.
+    pub fn restart_relay_epoch(&self) {
+        *lock(&self.relay_epoch) = tokio::time::Instant::now();
+    }
+
+    /// Waits until the endpoint is connected to its home relay, but not
+    /// past `wait` after the network started (see `relay_epoch`). Returns
+    /// at once when relays are off, or when that moment has passed: a
+    /// device without internet access must not be held up on every
+    /// ticket, and one that is merely slow still gets tickets.
+    pub async fn wait_for_relay(&self, wait: Duration) {
+        if !self.relay_enabled {
+            return;
+        }
+        let deadline = *lock(&self.relay_epoch) + wait;
+        tokio::select! {
+            _ = self.endpoint.online() => {}
+            _ = tokio::time::sleep_until(deadline) => {}
+            _ = self.cancel.cancelled() => {}
+        }
+    }
+
+    /// Connects to `id` for `alpn` using `relay` and `direct` addresses,
+    /// giving the relay a head start.
+    ///
+    /// Why: iroh sends the QUIC handshake to every address it knows for a
+    /// device, and the other side answers on the path its *first* packet
+    /// came in on (noq discards handshake packets from any other address
+    /// until the handshake is confirmed). Direct packets usually win that
+    /// race. If they reach the other device but its answers cannot come
+    /// back (one-way reachability: e.g. office network to guest Wi-Fi),
+    /// the handshake never completes, although the relay works. iroh
+    /// remembers every address it was given for a device (shared by all
+    /// connections to it), so "relay only" works only if the relay is
+    /// tried *before* the direct addresses are handed over.
+    ///
+    /// So: dial with the relay alone; if that has not succeeded after
+    /// `head_start` (or failed outright), dial the direct addresses as
+    /// well; the first connection wins. Without a relay or without direct
+    /// addresses this is a plain dial. A relay path is upgraded to a
+    /// direct one by iroh afterwards when a direct path works both ways.
+    pub async fn connect_relay_first(
+        &self,
+        id: iroh::PublicKey,
+        relay: Option<RelayUrl>,
+        direct: Vec<SocketAddr>,
+        alpn: &[u8],
+        head_start: Duration,
+        timeout: Duration,
+    ) -> std::result::Result<Connection, String> {
+        const TIMED_OUT: &str = "connection attempt timed out";
+        let deadline = tokio::time::Instant::now() + timeout;
+        let direct_addr =
+            EndpointAddr::from_parts(id, direct.iter().map(|a| TransportAddr::Ip(*a)));
+        let (url, direct_addr) = match (relay, direct.is_empty()) {
+            (Some(url), false) => (url, direct_addr),
+            (relay, _) => {
+                let addr = match relay {
+                    Some(url) => EndpointAddr::from_parts(id, [TransportAddr::Relay(url)]),
+                    None => direct_addr,
+                };
+                return match tokio::time::timeout_at(deadline, self.endpoint.connect(addr, alpn))
+                    .await
+                {
+                    Ok(r) => r.map_err(|e| e.to_string()),
+                    Err(_) => Err(TIMED_OUT.into()),
+                };
+            }
+        };
+        let relay_dial = self.endpoint.connect(
+            EndpointAddr::from_parts(id, [TransportAddr::Relay(url)]),
+            alpn,
+        );
+        tokio::pin!(relay_dial);
+        let mut relay_err: Option<String> = None;
+        tokio::select! {
+            r = &mut relay_dial => match r {
+                Ok(conn) => return Ok(conn),
+                Err(e) => relay_err = Some(e.to_string()),
+            },
+            _ = tokio::time::sleep_until((tokio::time::Instant::now() + head_start).min(deadline)) => {}
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Err(TIMED_OUT.into());
+        }
+        debug!(
+            relay_failed = relay_err.is_some(),
+            "dialing the direct addresses too"
+        );
+        let direct_dial = self.endpoint.connect(direct_addr, alpn);
+        tokio::pin!(direct_dial);
+        let mut direct_err: Option<String> = None;
+        loop {
+            tokio::select! {
+                r = &mut relay_dial, if relay_err.is_none() => match r {
+                    Ok(conn) => return Ok(conn),
+                    Err(e) => relay_err = Some(e.to_string()),
+                },
+                r = &mut direct_dial, if direct_err.is_none() => match r {
+                    Ok(conn) => return Ok(conn),
+                    Err(e) => direct_err = Some(e.to_string()),
+                },
+                _ = tokio::time::sleep_until(deadline) => return Err(TIMED_OUT.into()),
+            }
+            if let (Some(r), Some(d)) = (&relay_err, &direct_err) {
+                return Err(format!("{d} (over the relay: {r})"));
+            }
+        }
     }
 }
 
