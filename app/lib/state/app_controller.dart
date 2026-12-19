@@ -310,6 +310,10 @@ class AppController extends ChangeNotifier {
   bool _bluetoothAgain = false;
   bool _bluetoothAskAgain = false;
 
+  /// Bluetooth is handed to the core (permitted and attached): devices
+  /// nearby can pair and talk without any network.
+  bool get bluetoothAttached => ble?.attached ?? false;
+
   /// Starts using Bluetooth. `main` calls it once, after its own start-up
   /// permission questions, so two system dialogs never compete.
   ///

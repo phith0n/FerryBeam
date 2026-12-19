@@ -203,8 +203,11 @@ class _InvitePaneState extends State<_InvitePane> {
     });
     try {
       final platform = AppScope.platformOf(context);
-      final ticket = await AppScope.read(context).createPairingTicket();
-      final offline = !await platform.hasNetwork();
+      final controller = AppScope.read(context);
+      final ticket = await controller.createPairingTicket();
+      // With Bluetooth a device nearby can join without any network.
+      final offline =
+          !await platform.hasNetwork() && !controller.bluetoothAttached;
       if (!mounted) return;
       setState(() {
         _offline = offline;
@@ -356,9 +359,11 @@ class _JoinPaneState extends State<_JoinPane> {
     final l = L10n.of(context);
     final navigator = Navigator.of(context);
     final messenger = ScaffoldMessenger.of(context);
-    // Without any network there is no path to the other device: say so now
-    // rather than wait out the attempt as if it were asking the other side.
-    if (!await AppScope.platformOf(context).hasNetwork()) {
+    // Without any network and without Bluetooth there is no path to the
+    // other device: say so now rather than wait out the attempt as if it
+    // were asking the other side.
+    final bluetooth = AppScope.read(context).bluetoothAttached;
+    if (!bluetooth && !await AppScope.platformOf(context).hasNetwork()) {
       if (mounted) setState(() => _error = l.pairNoNetwork);
       return;
     }
