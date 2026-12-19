@@ -38,6 +38,8 @@ Checks:
 Store and distribution:
 
 - [ ] App Store: export compliance (`ITSAppUsesNonExemptEncryption`), privacy questionnaire, privacy policy and support URLs, review notes
+- [ ] Download site: create the R2 bucket and its domain, add the workflow secrets, publish the Android APK for v1.0.0 and link it on the website (docs/development/releasing.md, "Automated release")
+- [ ] Release workflow: add macOS, Windows, iOS and the CLI
 - [ ] Android: keep an offline backup of the release signing key (losing it means existing installs can never be updated)
 - [ ] Android: decide on Google Play; decide whether Android needs background push (FCM client + Firebase project; the server side exists but has never run against real Google)
 - [ ] Windows: code-signing certificate and an installer or MSIX package

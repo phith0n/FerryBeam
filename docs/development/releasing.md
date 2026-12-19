@@ -56,6 +56,62 @@ changes fundamentally.
 5. Release packages are built **without** test hooks and checked (next section).
 6. If the server changed, it is deployed before the apps that need it ([deployment.md](../operations/deployment.md)).
 
+## Automated release
+
+The GitHub Actions workflow `.github/workflows/release.yml` builds the release packages and publishes them on
+the download site. It covers Android (the direct-download APK); the other platforms are built by hand as
+described below until their signing is set up in the workflow.
+
+- **Pushing a tag `vX.Y.Z`** builds that tag and publishes it. Before building it checks that the tag equals the
+  version in `app/pubspec.yaml` and that `CHANGELOG.md` has a dated `## X.Y.Z - YYYY-MM-DD` entry.
+- **Running it by hand** (Actions > Release > Run workflow, or `gh workflow run release.yml -f ref=main`) builds
+  any branch or tag and keeps the packages as a workflow artifact for 30 days. It publishes only when `publish`
+  is ticked and the ref is a `vX.Y.Z` tag; this is how a platform added later is published for a tag that
+  already exists.
+
+Every Android build is checked before anything is uploaded: package name `app.ferrybeam`, `versionName` equal
+to the version, no test-hook strings in the Dart snapshot of either ABI, Kotlin compiled without hooks, and
+the signing certificate equal to the FerryBeam release key (its SHA-256 digest is `ANDROID_CERT_SHA256` in the
+workflow). A build without the signing secrets is signed with a throwaway debug key, which is fine for a trial
+run and refused for publishing.
+
+The APK contains 64-bit and 32-bit ARM code (`--target-platform android-arm,android-arm64`), which covers
+phones; x86 (emulators, some Chromebooks) is left out to keep the download smaller.
+
+### Download site
+
+Packages are served from the Cloudflare R2 bucket `ferrybeam-downloads` on the custom domain
+`https://download.ferrybeam.com`. The workflow writes:
+
+| Key | Contents | Cache |
+|---|---|---|
+| `releases/X.Y.Z/FerryBeam-X.Y.Z.apk` and `.apk.sha256` | The package of that version and its SHA-256 sum; never changed afterwards | one year, immutable |
+| `android/FerryBeam.apk` | The newest Android package, downloaded as `FerryBeam-X.Y.Z.apk`. The website's download button links here, so it needs no change per release | 5 minutes |
+| `latest.json` | The newest version per platform: `{"android": {"version", "url", "sha256", "size"}}` | 5 minutes |
+
+The bucket holds only release packages; no user content ever goes there.
+
+One-time setup, in the Cloudflare dashboard of the account that hosts `ferrybeam.com`:
+
+1. R2 > Create bucket `ferrybeam-downloads`.
+2. The bucket > Settings > Custom Domains > Connect Domain: `download.ferrybeam.com`.
+3. R2 > Manage API tokens > Create API token with **Object Read & Write**, limited to that bucket. Note the
+   Access Key ID and Secret Access Key (shown once) and the account ID.
+
+### Secrets
+
+The workflow reads these repository secrets (Settings > Secrets and variables > Actions):
+
+| Secret | Contents |
+|---|---|
+| `ANDROID_KEYSTORE_BASE64` | The release keystore (`.jks`), base64 |
+| `ANDROID_STORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` | The values from `key.properties` |
+| `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | The Cloudflare account ID and the R2 API token |
+
+Enter them on that page with "New repository secret". The keystore is binary; copy it as base64 with
+`base64 -i <keystore>.jks | pbcopy` (macOS) and paste. The workflow writes the keystore to the runner's
+temporary directory only for the build step and deletes it afterwards.
+
 ## No test hooks in release builds
 
 Release packages are built with plain `flutter build …` commands and **never** with
@@ -256,4 +312,5 @@ anything users must do, such as pairing their devices again after an incompatibl
 
 The website (a separate repository, `FerryBeam-Website`) shows the same entries on its "What's new" page and
 lists the download links. After a release, copy the new entry into its `src/content/pages/en/changelog.md`, and set
-the download `url` of any newly published platform in its `src/data/platforms.ts`.
+the download `url` of any newly published platform in its `src/data/platforms.ts` (for a platform on the download
+site, its stable address such as `https://download.ferrybeam.com/android/FerryBeam.apk`, set once).
