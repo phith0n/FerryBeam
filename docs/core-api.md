@@ -1195,3 +1195,113 @@ async fn main() -> ferrybeam_core::Result<()> {
 - mDNS 测试依赖本机允许组播；在禁用组播的 CI 上会失败。
 
 **不在本模块范围**：`ferrybeam-cli`、应用绑定、服务端本身（`ferrybeam-server` / `ferrybeam-api`）。
+
+## 16. 收到的文件存应用内部（草案，第十一次会话；实现完成后并入第 3–7 节）
+
+产品行为和布局见 `docs/design.md` 第 14 节。本节是接口草案，实现时若有出入以本节最终版为准。
+
+### 16.1 删除的接口
+
+- `Settings.download_dir`（以及数据库设置项 `download_dir`）、`NodeConfig::default_download_dir`。收到的文件一律存到
+  `<data_dir>/files/received/`，不可配置。桥接层 `FbSettings.download_dir`、`FbNodeConfig.download_dir` 同时删除。
+
+### 16.2 数据类型
+
+```rust
+pub struct FileItem {
+    …                                   // 原有字段不变
+    pub local_path: Option<PathBuf>,    // 含义不变（Local：源文件；Done：本机这份文件），内部文件给按当前 data_dir 解析的绝对路径
+    pub internal: bool,                 // 新：local_path 在 FerryBeam 内部（data_dir/files/ 下）
+    pub stored_at_ms: Option<u64>,      // 新：内部副本出现的时间（下载完成 / 移进内部）；外部文件为 None
+    pub exported_at_ms: Option<u64>,    // 新：最近一次 export / mark_exported 的时间
+}
+
+pub struct CleanupRule {
+    pub older_than: Option<Duration>,   // 只清理 stored_at 早于 (现在 - older_than) 的
+    pub exported_only: bool,            // 只清理保存过的（exported_at_ms 非空）
+}                                       // 两个条件同时给 = 同时满足；都不给 = 全部内部文件（仍受 14.7 的保护）
+
+pub struct CleanupReport {
+    pub files: u64,                     // 删除（dry_run 时：将删除）的文件数
+    pub bytes: u64,                     // 释放（将释放）的字节数
+    pub busy: u64,                      // 因正在传输而跳过的条目数
+    pub kept_for_peers: u64,            // 本机发出、还有成员没从本机取走而保留的条目数（delete_stored 恒为 0）
+}
+
+pub struct StorageUsage {
+    pub received_files: u64, pub received_bytes: u64,   // 收到的、已完成的内部文件
+    pub sent_files: u64,     pub sent_bytes: u64,       // 交给核心库保管的发送文件（手机）
+    pub exported_files: u64, pub exported_bytes: u64,   // 上面两类中保存过的（清理"已保存过"可释放的上限）
+    pub partial_bytes: u64,                             // 下载中的 .fbpart
+    pub total_bytes: u64,                               // FerryBeam 占用：整个数据目录（含数据库、孤儿文件）
+    pub volume_free: Option<u64>,                       // 数据目录所在卷的可用空间；查不到为 None
+    pub volume_total: Option<u64>,
+    pub over_limit: bool,                               // total_bytes > Tuning::storage_warn_used（5 GiB）
+    pub low_space: bool,                                // volume_free < volume_total × Tuning::storage_warn_free_percent / 100（10%）
+}
+```
+
+JSON：`FileItem` 多 `"internal"`、`"stored_at_ms"`、`"exported_at_ms"` 三个键；其余类型字段名即 JSON 键（`older_than` 以秒为单位的整数）。
+
+### 16.3 方法
+
+`async fn send_files_moving(&self, paths: Vec<PathBuf>) -> Result<Vec<ItemId>>`（手机用）
+先把每个路径（文件或文件夹）移进 `<data_dir>/files/sent/<16 位随机十六进制>/`（每次调用一个目录，同名的加序号；同一卷上是改名，
+跨卷时复制后删除原件），然后与 `send_files` 完全相同（读文件算哈希、`send_preparing` 事件、返回条目 ID，`rel_path` 以移进后的文件夹名为准）。
+条目的 `local_path` 指向内部副本，`internal = true`。**只能传应用自己复制出来的临时文件**——原件会消失。
+失败时已移进内部的文件留在 `files/sent/` 下，一小时后被孤儿清理删除（原件不恢复）。
+错误：同 `send_files`；另有 `InvalidArgument`（路径在数据目录内）。
+
+`async fn send_files(&self, paths)`：行为不变（桌面端，按原位置引用）。新增限制：路径在数据目录内但不在 `files/` 下 → `InvalidArgument`；
+在 `files/` 下（转发收到的文件）→ 记相对位置，`internal = true`。
+
+`async fn export(&self, items: Vec<ItemId>, dest_dir: PathBuf) -> Result<Vec<PathBuf>>`
+把每个条目在本机的这份文件（`Done` 或 `Local`，内部外部都行）复制到 `dest_dir/<rel_path 的各级目录>/<清洗后的文件名>`，返回目标路径（与 `items` 同序）。
+文件夹已存在就合并进去；文件**绝不覆盖**，重名加序号（`a (1).txt`）。macOS 上复制出的文件和本次新建的文件夹打隔离标记（11.5a）。
+复制前后核对源文件大小和修改时间与记录一致，复制中途失败删除不完整的目标文件。成功的条目记 `exported_at_ms`，发 `timeline_changed`。
+在后台线程复制，耗时与文件大小成正比；不报告进度。任一条目失败即返回错误，之前已成功的保留（并已记录）。
+错误：`InvalidArgument`（`dest_dir` 不是绝对路径、`items` 为空）、`NotFound`（条目不存在 / 已删除 / 不是文件）、`InvalidState`（本机没有这份文件或文件已变）、`Io`、`InsufficientSpace`。
+
+`fn mark_exported(&self, items: Vec<ItemId>) -> Result<()>`
+应用自己完成了保存（Android 写入 MediaStore / SAF、iOS 导出面板或存到"照片"）后调用，记录 `exported_at_ms`、发 `timeline_changed`。
+本机没有这份文件的条目忽略。错误：`NotFound`。
+
+`fn delete_stored(&self, items: Vec<ItemId>) -> Result<CleanupReport>`
+"从 FerryBeam 删除"：删除这些条目的内部副本，条目留在时间线上。收到的条目回到 `Remote`（可再 `download`，不会自动重新下载）；
+本机发出的条目变为 `SourceUnavailable`（`error_code` 为空，不发 `error` 事件）。外部文件（`internal = false`）不动、不计数；
+正在传输的跳过并计入 `busy`。发 `timeline_changed`。
+
+`fn cleanup(&self, rule: CleanupRule, dry_run: bool) -> Result<CleanupReport>`
+按规则批量删除内部副本（规则和保护见 `docs/design.md` 14.7）。`dry_run = true` 只统计不删除。之后顺带清理孤儿文件。
+界面的两个按钮：`CleanupRule { older_than: Some(30 天), exported_only: false }`、`CleanupRule { older_than: None, exported_only: true }`。
+
+`fn storage_usage(&self) -> Result<StorageUsage>`
+遍历数据目录计算，文件很多时可能要几十毫秒，不要在每帧调用。
+
+### 16.4 事件
+
+| 事件 | 字段 | 触发 |
+|---|---|---|
+| `storage_warning` | `total_bytes, volume_free: Option<u64>, over_limit, low_space` | 启动时和每次下载完成后检查；`over_limit` 或 `low_space` 从假变真时发一次（同一次运行内不重复，条件解除后再满足会再发） |
+
+`timeline_changed`：`export`、`mark_exported`、`delete_stored`、`cleanup` 涉及一条时带 `item`，多条时为 `None`。
+
+### 16.5 `Tuning` 新增
+
+`storage_warn_used` 5 GiB；`storage_warn_free_percent` 10；`orphan_grace` 1 小时（孤儿文件多久没改动才删）。
+`min_free_space` 的检查对象改为数据目录所在的卷。
+
+### 16.6 数据库
+
+布局版本 5，打开布局 4 时自动升级，见 `docs/design.md` 14.4。
+
+### 16.7 给应用的说明（摘要）
+
+- 预览：用 `FileItem.local_path`（只对 `Done` / `Local` 有值）。
+- 手机发送：保持现在"先复制到应用自己的临时目录"的做法，然后调 `send_files_moving` 代替 `send_files`；
+  iOS 的 `Library/Caches/outbox` 清理逻辑（`lib/state/outbox.dart`）可以删除，删除条目时也不需要再删副本（核心库做）。
+- 桌面发送：仍用 `send_files`。
+- "保存"：桌面端用 `export(items, 用户选的目录)`；Android（MediaStore）/ iOS（导出面板、"照片"）由应用自己写出，成功后 `mark_exported`。
+- 设置页：去掉"文件保存位置"；加"存储空间"（`storage_usage`、`cleanup`）。
+- "作为新设备重新开始"会删掉收到的文件，确认框里要说明。
+- 约束（预览不受信文件、macOS 隔离标记、Android `FileProvider`）见 `docs/design.md` 14.8。
