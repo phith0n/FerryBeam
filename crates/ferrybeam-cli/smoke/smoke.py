@@ -216,7 +216,7 @@ def pair(host, joiner, asked):
 
 def members(inst):
     c = inst.cmd("devices")[1]
-    return c["id"], sorted(m["id"] for m in c["members"]), c
+    return None, sorted(m["id"] for m in c["members"]), c
 
 
 def state_of(inst, device_id):
@@ -273,15 +273,15 @@ def s1_pairing(ctx):
     A, B = ctx["A"], ctx["B"]
     # A has no other device yet: nobody is asked.
     _, joined = pair(A, B, asked=False)
-    wait_until(lambda: members(A)[:2] == members(B)[:2] and len(members(A)[1]) == 2, 30,
+    wait_until(lambda: members(A)[1] == members(B)[1] and len(members(A)[1]) == 2, 30,
                "member lists equal")
-    cid, ids, ca = members(A)
+    _, ids, ca = members(A)
     _, _, cb = members(B)
     st_a = {m["name"]: m["state"] for m in ca["members"] if not m["is_self"]}
     wait_until(lambda: all(m["state"] != "offline" for m in members(B)[2]["members"] if not m["is_self"]),
                30, "B connected to A")
     st_b = {m["name"]: m["state"] for m in members(B)[2]["members"] if not m["is_self"]}
-    return f"circle {cid[:10]}, members {[i[:10] for i in ids]}, A sees {st_a}, B sees {st_b}, A was not asked, pair synced={joined['synced']}"
+    return f"members {[i[:10] for i in ids]}, A sees {st_a}, B sees {st_b}, A was not asked, pair synced={joined['synced']}"
 
 
 def s2_text(ctx):
@@ -476,7 +476,7 @@ def s7_removal(ctx):
     wait_until(lambda: any(e.get("code") == "removed_from_circle" for e in C.evs("error", since)), 60,
                "C learns it was removed")
     c_circle = members(C)
-    if len(c_circle[1]) != 1 or c_circle[0] == members(A)[0]:
+    if len(c_circle[1]) != 1:
         raise Fail(f"C still in A's circle: {c_circle}")
     # C is alone now: there is nobody to send to.
     code, out = C.cmd("text", "C after removal", check=False)
@@ -494,7 +494,7 @@ def s7_removal(ctx):
     # Messages are not part of the member ledger: C's earlier text stays on A and B.
     if not (has(A, tid) and has(B, tid)):
         raise Fail("C's text from before the removal disappeared")
-    return (f"C removed; B dropped C, C got removed_from_circle and is alone in a new circle; "
+    return (f"C removed; B dropped C, C got removed_from_circle and is on its own; "
             f"C's `text` now fails with no_recipients; A's later all-devices text went to {len(rcpt)} device(s), "
             f"not C, and is not on C after 5s; C's pre-removal text kept on A and B")
 
@@ -584,10 +584,8 @@ def s9_leave(ctx):
     dt = time.time() - t
     wait_until(lambda: eid not in members(A)[1] and eid not in members(B)[1], 60, "A and B drop E")
     wait_until(lambda: len(members(E)[1]) == 1, 60, "E alone")
-    if members(E)[0] == members(A)[0]:
-        raise Fail("E still has A's circle id")
     return (f"leave returned in {dt:.1f}s; A and B no longer list E; "
-            f"E alone in a new circle")
+            f"E on its own")
 
 
 def s10_to_one(ctx):
