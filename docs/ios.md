@@ -26,8 +26,7 @@
   端口映射（`PortmapperConfig::Enabled`，UPnP / PCP / NAT-PMP），端点一绑定就去探测局域网网关，这就是"访问本地网络"。
   核心库没有暴露关掉它的配置（`crates/ferrybeam-core/src/net.rs` 用的是 iroh 默认值），所以应用层做不到"在真正要用局域网的
   时刻先解释、再弹框"。方案和待决定的事见下文"本地网络权限的说明时机"。
-- **设置页的"文件保存位置"**在 iOS 上显示为"“文件” › 我的 iPhone › FerryBeam"（dev 风味是"FerryBeam Dev"），不显示容器路径；
-  下载目录不是 `Documents`（测试用的 `--data-dir`）时照常显示路径。
+- **设置页的"文件保存位置"**已去掉（2026-11-16，收到的文件存应用内部），改为"存储空间"，见 `docs/app.md` 第 11 节。
 - **启动画面**跟随系统深浅色（`LaunchBackground` 颜色资源，浅色 `#EEF1F4`、深色 `#0E141A`，与应用背景 `fog` 一致），深色模式下不闪白。
 - **私钥**：数据保护钥匙串，随机 32 字节 KEK，`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`，不同步 iCloud，
   显式指定本应用的访问组 `<团队 ID>.<Bundle ID>`。与 macOS 不共用代码，理由写在 `ios/Runner/KeyVault.swift` 开头：
@@ -35,9 +34,15 @@
   应用之间的隔离由系统按访问组强制，项上没有访问列表和分区可查。拿不到 KEK 时拒绝启动（`keychain_unavailable`），
   KEK 打不开身份文件时报 `identity_key_mismatch`，启动页行为与 macOS 相同，文案换成"这台 iPhone"。
 - **数据目录不进备份**（`isExcludedFromBackup`）：KEK 是 `…ThisDeviceOnly`，不会跟着备份到新手机；如果身份文件进了备份，
-  换新手机后会落到 `identity_key_mismatch` 启动页。不备份时新手机直接作为新设备开始。收到的文件（`Documents`）照常备份。
-- **收到的文件**直接放在 `Documents`，"文件"App 里显示为"我的 iPhone › FerryBeam"（`UIFileSharingEnabled` +
-  `LSSupportsOpeningDocumentsInPlace`）。正在下载的 `.fbpart` 也会出现在这里，下载完成后改名。
+  换新手机后会落到 `identity_key_mismatch` 启动页。不备份时新手机直接作为新设备开始。
+  收到的文件现在在数据目录里（`files/received/`），**同样不进备份**；要长期保留的由用户存到"照片"或"文件"（design.md 14.2）。
+- **收到的文件**（2026-11-16 起）存在应用内部 `Library/Application Support/FerryBeam/files/received/`，"文件"App 看不到。
+  点文件：图片在应用内看，其他用 Quick Look（`QLPreviewController`，关闭 Markup）；"保存"把图片 / 视频存到"照片"
+  （只写入权限 `NSPhotoLibraryAddUsageDescription`），其他文件弹"存储到文件"；"用其他应用打开"是系统分享菜单。
+  `UIFileSharingEnabled` 和 `LSSupportsOpeningDocumentsInPlace` 已去掉（主管决定，2026-11-16）："文件"App 里不再有 FerryBeam 文件夹，
+  暴露面更小；旧版本放在 `Documents` 里的文件不管（没有真实用户）。导出走"存储到文件"，不受影响。
+- **发送的文件**：选好的文件仍先复制到 `Library/Caches/outbox/<n>/`，然后交给核心库 `send_files_moving` 移进
+  `files/sent/`，按相对位置记录；Caches 被系统清理不再影响已发出的文件。`lib/state/outbox.dart` 仍保留，用来清掉空目录和旧版本留下的副本。
 - **发送文件**：点"+"弹出系统菜单"照片 / 文件"，分别打开 `PHPickerViewController`（不需要相册权限）和
   `UIDocumentPickerViewController`。选中的文件复制到 `Library/Caches/outbox/<n>/`（与 Android 的 `cache/outbox` 同一做法），
   因为核心库要按路径在对方下载完之前一直提供这个文件。**已知限制**：存储紧张时 iOS 可能在应用没运行时清理 Caches，
@@ -86,6 +91,8 @@ iOS 每次更新应用都可能这样，苹果也说明不要保存容器内的�
 
 **决定（2026-11-16）**：上面的改写前缀方案暂不做。这个问题将由"收到的文件存应用内部"这项新工作一并解决
 （核心库改为按相对数据目录的位置记录路径），暂不单独修补。
+**现状**：核心库按相对位置记录内部文件（design.md 14.3），应用已改为把收到和要发的文件都放进内部；
+更新后路径是否仍然正确需要在真机上再做一次"装新包覆盖旧包"验证（由主管安排）。
 
 ## 本地网络权限的说明时机（待主管决定）
 
@@ -105,8 +112,8 @@ iOS 每次更新应用都可能这样，苹果也说明不要保存容器内的�
 
 ## 待办（主管决定暂不做）
 
-- 文件条目上"在'文件'中显示"的按钮（可以用 `shareddocuments://` 打开"文件"App 到对应位置）。
-- 下载中的 `.fbpart` 在"文件"App 里不显示（需要核心库把未完成的文件放到别处，或用隐藏文件名）。
+- ~~文件条目上"在'文件'中显示"的按钮~~：收到的文件不再放在"文件"App 里，改为"保存"。
+- ~~下载中的 `.fbpart` 在"文件"App 里不显示~~：已随内部存储解决。
 
 ## 下一步（按原顺序）
 

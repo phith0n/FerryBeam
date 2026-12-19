@@ -38,7 +38,7 @@ std::wstring AutostartCommand() {
 
 DesktopIntegration::DesktopIntegration(HWND window,
                                        flutter::BinaryMessenger* messenger)
-    : window_(window) {
+    : window_(window), files_(window) {
   show_message_ = ::RegisterWindowMessageW(kShowMessage);
   // Sent by the shell when the taskbar is recreated (Explorer restart); tray
   // icons have to be added again.
@@ -161,6 +161,9 @@ std::optional<LRESULT> DesktopIntegration::HandleMessage(HWND hwnd,
                                                          UINT message,
                                                          WPARAM wparam,
                                                          LPARAM lparam) {
+  if (files_.HandleMessage(message, wparam, lparam)) {
+    return 0;
+  }
   if (message == show_message_ && show_message_ != 0) {
     ShowWindowToFront();
     return 0;
@@ -237,6 +240,9 @@ void DesktopIntegration::HandleMethodCall(
     std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
   const std::string& method = call.method_name();
 
+  if (files_.HandleMethodCall(call, result)) {
+    return;
+  }
   if (method == "getAutostart") {
     result->Success(flutter::EncodableValue(ReadAutostart().value_or(false)));
   } else if (method == "setAutostart") {

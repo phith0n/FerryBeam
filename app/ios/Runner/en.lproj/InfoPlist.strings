@@ -2,3 +2,5 @@
 "NSLocalNetworkUsageDescription" = "FerryBeam sends things straight to your other devices on the same network. It is faster, and nothing goes out over the internet.";
 /* Shown by iOS the first time you scan a pairing code. */
 "NSCameraUsageDescription" = "FerryBeam uses the camera only to scan the code shown on your other device when you add it.";
+/* Shown by iOS the first time you save a received picture or video. */
+"NSPhotoLibraryAddUsageDescription" = "FerryBeam saves pictures and videos you received to Photos when you tap Save.";

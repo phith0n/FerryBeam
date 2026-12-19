@@ -17,8 +17,7 @@ use std::{
 };
 
 use ferrybeam_core::{
-    self as core, Event, ItemContent, ItemId, Node, NodeConfig, Platform, RelayPolicy,
-    Settings,
+    self as core, Event, ItemContent, ItemId, Node, NodeConfig, Platform, RelayPolicy, Settings,
 };
 use flutter_rust_bridge::frb;
 
@@ -59,8 +58,6 @@ pub struct FbConfig {
     pub device_name: String,
     /// `windows` / `android` / ...
     pub platform: String,
-    /// Initial download directory; `None` = `<data_dir>/downloads`.
-    pub download_dir: Option<String>,
     /// Android: 32-byte key-encryption key unwrapped from the Keystore by
     /// Kotlin. Ignored on Windows (DPAPI is used there). `None` elsewhere
     /// falls back to the core's plain, permission-protected key file.
@@ -111,7 +108,6 @@ pub struct FbSettings {
     /// `default` / `direct_only` / `offline`.
     pub relay_policy: String,
     pub auto_download_limit: Option<i64>,
-    pub download_dir: String,
     pub relay_url: Option<String>,
     pub server_url: Option<String>,
 }
@@ -132,7 +128,16 @@ pub struct FbFile {
     /// `FileState::as_str()`.
     pub state: String,
     pub bytes_done: i64,
+    /// `Local`: the source; `Done`: this device's copy. Files FerryBeam
+    /// keeps are resolved against the current data directory: preview this.
     pub local_path: Option<String>,
+    /// `local_path` is kept by FerryBeam (inside the data directory): it can
+    /// be exported and cleaned up. `false`: a desktop file sent in place.
+    pub internal: bool,
+    /// When the kept copy appeared (Unix ms).
+    pub stored_at_ms: Option<i64>,
+    /// When the file was last exported (Unix ms).
+    pub exported_at_ms: Option<i64>,
     pub error: Option<String>,
     pub error_code: Option<String>,
     /// `offline` / `relay` / `direct`.
@@ -211,15 +216,55 @@ pub enum FbEvent {
         message: String,
         item: Option<FbItemId>,
     },
+    /// FerryBeam uses more than 5 GB, or the device has less than 10% free
+    /// (sent when a condition becomes true; read `storage_usage` at start).
+    StorageWarning {
+        total_bytes: i64,
+        volume_free: Option<i64>,
+        over_limit: bool,
+        low_space: bool,
+    },
     Lagged {
         missed: i64,
     },
+}
+
+/// `Node::storage_usage`.
+pub struct FbStorageUsage {
+    pub received_files: i64,
+    pub received_bytes: i64,
+    pub sent_files: i64,
+    pub sent_bytes: i64,
+    /// Of the two kinds above, the files that were exported.
+    pub exported_files: i64,
+    pub exported_bytes: i64,
+    pub partial_bytes: i64,
+    /// Everything in the data directory (database included).
+    pub total_bytes: i64,
+    pub volume_free: Option<i64>,
+    pub volume_total: Option<i64>,
+    /// Above 5 GB.
+    pub over_limit: bool,
+    /// Less than 10% of the volume free.
+    pub low_space: bool,
+}
+
+/// Result of `delete_stored` / `cleanup`.
+pub struct FbCleanupReport {
+    pub files: i64,
+    pub bytes: i64,
+    /// Skipped: being transferred.
+    pub busy: i64,
+    /// Skipped: sent by this device and not fetched by every member yet.
+    pub kept_for_peers: i64,
 }
 
 /// Platform default directories. `None` where the platform layer decides
 /// (Android: Kotlin knows `filesDir` and the public Downloads directory).
 pub struct FbDirs {
     pub data_dir: Option<String>,
+    /// Windows: `Downloads\FerryBeam`, a sensible default destination for
+    /// "save" (export). The core no longer downloads into it.
     pub download_dir: Option<String>,
 }
 
@@ -238,6 +283,23 @@ fn parse_item(id: &FbItemId) -> Result<ItemId, FbError> {
         seq: u64::try_from(id.seq)
             .map_err(|_| FbError::new("invalid_argument", "negative sequence number"))?,
     })
+}
+
+fn to_i64(v: u64) -> i64 {
+    v.min(i64::MAX as u64) as i64
+}
+
+fn report(r: core::CleanupReport) -> FbCleanupReport {
+    FbCleanupReport {
+        files: to_i64(r.files),
+        bytes: to_i64(r.bytes),
+        busy: to_i64(r.busy),
+        kept_for_peers: to_i64(r.kept_for_peers),
+    }
+}
+
+fn parse_items(ids: &[FbItemId]) -> Result<Vec<ItemId>, FbError> {
+    ids.iter().map(parse_item).collect()
 }
 
 fn path_string(p: &std::path::Path) -> String {
@@ -278,7 +340,6 @@ fn settings(s: Settings) -> FbSettings {
     FbSettings {
         relay_policy: s.relay_policy.as_str().to_string(),
         auto_download_limit: s.auto_download_limit.map(|v| v.min(i64::MAX as u64) as i64),
-        download_dir: path_string(&s.download_dir),
         relay_url: s.relay_url,
         server_url: s.server_url,
     }
@@ -307,6 +368,9 @@ fn item(i: core::TimelineItem) -> FbItem {
                 state: f.state.as_str().to_string(),
                 bytes_done: f.bytes_done as i64,
                 local_path: f.local_path.as_deref().map(path_string),
+                internal: f.internal,
+                stored_at_ms: f.stored_at_ms.map(to_i64),
+                exported_at_ms: f.exported_at_ms.map(to_i64),
                 error: f.error,
                 error_code: f.error_code.map(|c| c.as_str().to_string()),
                 path: f.path.as_str().to_string(),
@@ -403,6 +467,17 @@ fn event(e: Event) -> FbEvent {
             message,
             item: item.map(item_id),
         },
+        Event::StorageWarning {
+            total_bytes,
+            volume_free,
+            over_limit,
+            low_space,
+        } => FbEvent::StorageWarning {
+            total_bytes: to_i64(total_bytes),
+            volume_free: volume_free.map(to_i64),
+            over_limit,
+            low_space,
+        },
         Event::Lagged { missed } => FbEvent::Lagged {
             missed: missed as i64,
         },
@@ -429,7 +504,10 @@ fn registry() -> &'static Mutex<Vec<Weak<Node>>> {
 fn register(node: &Arc<Node>) {
     if let Ok(mut nodes) = registry().lock() {
         nodes.retain(|w| w.strong_count() > 0);
-        if !nodes.iter().any(|w| std::ptr::eq(w.as_ptr(), Arc::as_ptr(node))) {
+        if !nodes
+            .iter()
+            .any(|w| std::ptr::eq(w.as_ptr(), Arc::as_ptr(node)))
+        {
             nodes.push(Arc::downgrade(node));
         }
     }
@@ -475,7 +553,6 @@ impl FbNode {
             config.device_name,
             Platform::parse_lossy(&config.platform),
         );
-        cfg.default_download_dir = config.download_dir.map(PathBuf::from);
         let protector = keys::protector(config.key_encryption_key)?;
         cfg.key_protector = protector.inner.clone();
         cfg.enable_mdns = config.enable_mdns;
@@ -583,6 +660,81 @@ impl FbNode {
         .await
     }
 
+    /// Phones: moves the files (the app's temporary copies of what the user
+    /// picked) into FerryBeam and sends them from there. The originals are
+    /// gone afterwards. Desktop: use `send_files`.
+    pub async fn send_files_moving(&self, paths: Vec<String>) -> Result<Vec<FbItemId>, FbError> {
+        let node = self.node.clone();
+        on_rt(async move {
+            let ids = node
+                .send_files_moving(paths.into_iter().map(PathBuf::from).collect())
+                .await?;
+            Ok(ids.into_iter().map(item_id).collect())
+        })
+        .await
+    }
+
+    /// Copies the files into `dest_dir` (never replacing anything) and
+    /// records the export; returns the new paths in order.
+    pub async fn export(
+        &self,
+        ids: Vec<FbItemId>,
+        dest_dir: String,
+    ) -> Result<Vec<String>, FbError> {
+        let ids = parse_items(&ids)?;
+        let node = self.node.clone();
+        on_rt(async move {
+            let paths = node.export(ids, PathBuf::from(dest_dir)).await?;
+            Ok(paths.iter().map(|p| path_string(p)).collect())
+        })
+        .await
+    }
+
+    /// The app saved these files elsewhere itself (MediaStore, the iOS
+    /// export sheet, Photos).
+    pub fn mark_exported(&self, ids: Vec<FbItemId>) -> Result<(), FbError> {
+        Ok(self.node.mark_exported(parse_items(&ids)?)?)
+    }
+
+    /// "Delete from FerryBeam": removes the kept copies; entries stay.
+    pub fn delete_stored(&self, ids: Vec<FbItemId>) -> Result<FbCleanupReport, FbError> {
+        Ok(report(self.node.delete_stored(parse_items(&ids)?)?))
+    }
+
+    /// Cleanup by rule: `older_than_secs` (kept for at least that long) and
+    /// / or `exported_only`. `dry_run` only counts.
+    pub fn cleanup(
+        &self,
+        older_than_secs: Option<i64>,
+        exported_only: bool,
+        dry_run: bool,
+    ) -> Result<FbCleanupReport, FbError> {
+        let rule = core::CleanupRule {
+            older_than: older_than_secs.map(|s| std::time::Duration::from_secs(s.max(0) as u64)),
+            exported_only,
+        };
+        Ok(report(self.node.cleanup(rule, dry_run)?))
+    }
+
+    /// Space used by FerryBeam (walks the data directory; not per frame).
+    pub fn storage_usage(&self) -> Result<FbStorageUsage, FbError> {
+        let u = self.node.storage_usage()?;
+        Ok(FbStorageUsage {
+            received_files: to_i64(u.received_files),
+            received_bytes: to_i64(u.received_bytes),
+            sent_files: to_i64(u.sent_files),
+            sent_bytes: to_i64(u.sent_bytes),
+            exported_files: to_i64(u.exported_files),
+            exported_bytes: to_i64(u.exported_bytes),
+            partial_bytes: to_i64(u.partial_bytes),
+            total_bytes: to_i64(u.total_bytes),
+            volume_free: u.volume_free.map(to_i64),
+            volume_total: u.volume_total.map(to_i64),
+            over_limit: u.over_limit,
+            low_space: u.low_space,
+        })
+    }
+
     pub fn timeline(&self, before: Option<FbItemId>, limit: i32) -> Result<Vec<FbItem>, FbError> {
         let before = before.as_ref().map(parse_item).transpose()?;
         let items = self.node.timeline(before, limit.max(1) as usize)?;
@@ -618,7 +770,6 @@ impl FbNode {
         let next = Settings {
             relay_policy,
             auto_download_limit: settings.auto_download_limit.map(|v| v.max(0) as u64),
-            download_dir: PathBuf::from(settings.download_dir),
             relay_url: settings.relay_url,
             server_url: settings.server_url,
         };

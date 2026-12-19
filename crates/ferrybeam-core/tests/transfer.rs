@@ -29,7 +29,7 @@ async fn files_arrive_intact_with_safe_unique_names() {
     let b = Peer::start("beta", Opts::relay(&relay)).await;
     pair(&a, &b).await;
 
-    let src = a.dir().join("outbox").join("report.bin");
+    let src = a.outside().join("outbox").join("report.bin");
     make_file(&src, 3 * MB + 12_345, 1);
     let mut b_events = b.events();
     let ids = a.send_files(vec![src.clone()]).await.unwrap();
@@ -64,7 +64,11 @@ async fn files_arrive_intact_with_safe_unique_names() {
     );
     let got = b.file(id);
     let saved = got.local_path.clone().unwrap();
-    assert_eq!(saved, b.downloads().join("report.bin"));
+    assert_eq!(saved, b.received(id).join("report.bin"));
+    assert!(got.internal);
+    assert!(got.stored_at_ms.is_some());
+    assert_eq!(got.exported_at_ms, None);
+    assert!(!mine.internal, "a file sent by reference stays outside");
     assert_eq!(hash(&saved), hash(&src));
     assert_eq!(got.bytes_done, got.size);
     assert!(part_files(&b.downloads()).is_empty());
@@ -72,17 +76,17 @@ async fn files_arrive_intact_with_safe_unique_names() {
     assert!(matches!(a.download(id), Err(Error::InvalidState(_))));
 
     // The same name again does not overwrite: a number is appended.
-    let src2 = a.dir().join("other").join("report.bin");
+    let src2 = a.outside().join("other").join("report.bin");
     make_file(&src2, 200 * KB, 2);
     let id2 = a.send_files(vec![src2.clone()]).await.unwrap()[0];
     b.wait_file(id2, FileState::Done).await;
     let saved2 = b.file(id2).local_path.unwrap();
-    assert_eq!(saved2, b.downloads().join("report (1).bin"));
+    assert_eq!(saved2, b.received(id2).join("report.bin"));
     assert_eq!(hash(&saved2), hash(&src2));
     assert_eq!(hash(&saved), hash(&src), "the first file is untouched");
 
     // Empty files work too.
-    let empty = a.dir().join("empty.txt");
+    let empty = a.outside().join("empty.txt");
     make_file(&empty, 0, 3);
     let id3 = a.send_files(vec![empty]).await.unwrap()[0];
     b.wait_file(id3, FileState::Done).await;
@@ -94,14 +98,14 @@ async fn files_arrive_intact_with_safe_unique_names() {
     );
 
     // And the other direction.
-    let back = b.dir().join("from-beta.dat");
+    let back = b.outside().join("from-beta.dat");
     make_file(&back, 500 * KB, 4);
     let id4 = b.send_files(vec![back.clone()]).await.unwrap()[0];
     a.wait_file(id4, FileState::Done).await;
     assert_eq!(hash(&a.file(id4).local_path.unwrap()), hash(&back));
 
     assert!(matches!(
-        a.send_files(vec![a.dir().join("does-not-exist")]).await,
+        a.send_files(vec![a.outside().join("does-not-exist")]).await,
         Err(Error::InvalidArgument(_))
     ));
     assert!(matches!(
@@ -117,7 +121,7 @@ async fn folders_and_many_files_transfer_concurrently() {
     let b = Peer::start("beta", Opts::relay(&relay)).await;
     pair(&a, &b).await;
 
-    let root = a.dir().join("album");
+    let root = a.outside().join("album");
     let layout = [
         ("cover.jpg", 40 * KB),
         ("2024/a.png", 300 * KB),
@@ -131,7 +135,7 @@ async fn folders_and_many_files_transfer_concurrently() {
     }
     let loose: Vec<_> = (0..6)
         .map(|i| {
-            let p = a.dir().join(format!("loose-{i}.bin"));
+            let p = a.outside().join(format!("loose-{i}.bin"));
             make_file(&p, 400 * KB, 200 + i);
             p
         })
@@ -164,14 +168,23 @@ async fn folders_and_many_files_transfer_concurrently() {
     }
     assert!(peak >= 2, "expected concurrent downloads, peak was {peak}");
 
-    // The folder structure is rebuilt below the download directory.
+    // Kept inside one folder per item; the folder structure is rebuilt
+    // on export.
+    let out = b.outside().join("exported");
+    let exported = b.export(ids.clone(), out.clone()).await.unwrap();
+    assert_eq!(exported.len(), ids.len());
     for (rel, _) in &layout {
-        let saved = b.downloads().join("album").join(rel);
+        let saved = out.join("album").join(rel);
         assert_eq!(hash(&saved), hash(&root.join(rel)), "{rel}");
     }
     for p in &loose {
-        let saved = b.downloads().join(p.file_name().unwrap());
+        let saved = out.join(p.file_name().unwrap());
         assert_eq!(hash(&saved), hash(p));
+    }
+    for id in &ids {
+        let f = b.file(*id);
+        assert!(f.exported_at_ms.is_some());
+        assert!(f.local_path.unwrap().starts_with(b.received(*id)));
     }
     // One batch id for the whole send; folder files carry their path.
     let batch = b.file(ids[0]).batch_id;
@@ -203,8 +216,8 @@ async fn manual_download_cancel_and_delete() {
     .await
     .unwrap();
 
-    let small = a.dir().join("small.bin");
-    let big = a.dir().join("big.bin");
+    let small = a.outside().join("small.bin");
+    let big = a.outside().join("big.bin");
     make_file(&small, 50 * KB, 1);
     make_file(&big, 12 * MB, 2);
     let ids = a.send_files(vec![small, big.clone()]).await.unwrap();
@@ -239,7 +252,7 @@ async fn manual_download_cancel_and_delete() {
     assert!(ok, "partial file removed after delete");
     assert!(matches!(b.download(ids[1]), Err(Error::NotFound(_))));
     // The already saved small file is kept.
-    assert!(b.downloads().join("small.bin").is_file());
+    assert!(b.received(ids[0]).join("small.bin").is_file());
     // The source file is never touched.
     assert!(big.is_file());
 }
@@ -252,7 +265,7 @@ async fn download_resumes_after_the_receiver_restarts() {
     let a = Peer::start("alpha", Opts::relay(&relay).slow_send(40)).await;
     let b = Peer::start("beta", Opts::relay(&relay)).await;
     pair(&a, &b).await;
-    let src = a.dir().join("video.mp4");
+    let src = a.outside().join("video.mp4");
     make_file(&src, total, 42);
     let id = a.send_files(vec![src.clone()]).await.unwrap()[0];
 
@@ -260,12 +273,12 @@ async fn download_resumes_after_the_receiver_restarts() {
     assert!(ok, "download did not get going");
     // The receiving process dies.
     let b_stopped = b.stop().await;
-    let parts = part_files(&b_stopped.dir().join("downloads"));
+    let parts = part_files(&b_stopped.dir().join("files"));
     assert_eq!(parts.len(), 1, "partial file is kept: {parts:?}");
     assert!(parts[0].ends_with("video.mp4.fbpart"));
     let kept = std::fs::metadata(&parts[0]).unwrap().len();
     assert!(kept >= 3 * MB as u64 && kept < total as u64, "kept {kept}");
-    assert!(!b_stopped.dir().join("downloads").join("video.mp4").exists());
+    assert!(!parts[0].with_extension("").exists());
     let served_before = a.debug_bytes_served();
 
     // It comes back and continues without being asked.
@@ -275,7 +288,7 @@ async fn download_resumes_after_the_receiver_restarts() {
     assert!(item.bytes_done > 0);
     b.wait_file(id, FileState::Done).await;
     let saved = b.file(id).local_path.unwrap();
-    assert_eq!(saved, b.downloads().join("video.mp4"));
+    assert_eq!(saved, b.received(id).join("video.mp4"));
     assert_eq!(hash(&saved), hash(&src));
     assert!(part_files(&b.downloads()).is_empty());
 
@@ -298,7 +311,7 @@ async fn download_resumes_after_the_sender_restarts() {
     let a = Peer::start("alpha", Opts::relay(&relay).send_limit(&limit)).await;
     let b = Peer::start("beta", Opts::relay(&relay)).await;
     pair(&a, &b).await;
-    let src = a.dir().join("backup.tar");
+    let src = a.outside().join("backup.tar");
     make_file(&src, total, 43);
     let id = a.send_files(vec![src.clone()]).await.unwrap()[0];
 
@@ -340,7 +353,7 @@ async fn file_comes_from_another_member_when_the_author_is_away() {
     synced(&[&a, &b, &c]).await;
     no_auto_download(&c).await;
 
-    let src = a.dir().join("shared.zip");
+    let src = a.outside().join("shared.zip");
     make_file(&src, MB, 5);
     let expected = hash(&src);
     let id = a.send_files(vec![src]).await.unwrap()[0];
@@ -366,8 +379,8 @@ async fn changed_or_missing_source_is_reported() {
     pair(&a, &b).await;
     no_auto_download(&b).await;
 
-    let edited = a.dir().join("edited.txt");
-    let removed = a.dir().join("removed.txt");
+    let edited = a.outside().join("edited.txt");
+    let removed = a.outside().join("removed.txt");
     make_file(&edited, 10 * KB, 1);
     make_file(&removed, 10 * KB, 2);
     let ids = a
@@ -403,8 +416,8 @@ async fn changed_or_missing_source_is_reported() {
     .await;
     assert!(told.is_some());
     // Nothing half-written is left behind as a finished file.
-    assert!(!b.downloads().join("edited.txt").exists());
-    assert!(!b.downloads().join("removed.txt").exists());
+    assert!(!b.received(ids[0]).join("edited.txt").exists());
+    assert!(!b.received(ids[1]).join("removed.txt").exists());
 
     // The failed downloads kept their (empty) partial files. Cancelling one
     // and deleting the other removes them although no task is running.
@@ -446,7 +459,7 @@ async fn downloads_respect_the_size_limit_and_the_free_space() {
     // Above the size limit: refused, even though automatic downloads have
     // no size limit on this (desktop) device.
     assert_eq!(b.settings().auto_download_limit, None);
-    let huge = a.dir().join("huge.bin");
+    let huge = a.outside().join("huge.bin");
     make_file(&huge, 17 * MB, 1);
     let huge_id = a.send_files(vec![huge]).await.unwrap()[0];
     b.wait_file(huge_id, FileState::Failed).await;
@@ -455,7 +468,7 @@ async fn downloads_respect_the_size_limit_and_the_free_space() {
 
     // Not enough room (15 MB needed + 1 MB reserve, 4 MB free).
     free.store(4 * MB as u64, Ordering::Relaxed);
-    let big = a.dir().join("big.bin");
+    let big = a.outside().join("big.bin");
     make_file(&big, 15 * MB, 2);
     let big_id = a.send_files(vec![big]).await.unwrap()[0];
     b.wait_file(big_id, FileState::Failed).await;
@@ -502,13 +515,13 @@ async fn stale_partial_files_are_removed_at_start() {
     let a = Peer::start("alpha", Opts::relay(&relay).slow_send(40)).await;
     let b = Peer::start("beta", Opts::relay(&relay)).await;
     pair(&a, &b).await;
-    let src = a.dir().join("old.bin");
+    let src = a.outside().join("old.bin");
     make_file(&src, total, 7);
     let id = a.send_files(vec![src.clone()]).await.unwrap()[0];
     let ok = wait_until(LONG, || b.bytes_done(id) >= 2 * MB as u64).await;
     assert!(ok, "download did not get going");
     let mut b_stopped = b.stop().await;
-    assert_eq!(part_files(&b_stopped.dir().join("downloads")).len(), 1);
+    assert_eq!(part_files(&b_stopped.dir().join("files")).len(), 1);
     let served_before = a.debug_bytes_served();
 
     // Every partial file counts as stale now.
@@ -539,7 +552,7 @@ async fn content_from_any_source_is_checked_against_the_signed_hash() {
     synced(&[&a, &b, &c]).await;
     no_auto_download(&c).await;
 
-    let src = a.dir().join("contract.pdf");
+    let src = a.outside().join("contract.pdf");
     make_file(&src, 400 * KB, 11);
     let mut a_events = a.events();
     let id = a.send_files(vec![src.clone()]).await.unwrap()[0];
@@ -582,7 +595,7 @@ async fn content_from_any_source_is_checked_against_the_signed_hash() {
         Some(ferrybeam_core::ErrorCode::HashMismatch)
     );
     assert!(item.local_path.is_none());
-    assert!(!c.downloads().join("contract.pdf").exists());
+    assert!(!c.received(id).join("contract.pdf").exists());
 
     // With the author back, a retry gets the real content.
     let a = a_stopped.start().await;
@@ -612,7 +625,7 @@ async fn received_files_are_quarantined_on_macos() {
     let a = Peer::start("alpha", Opts::relay(&relay)).await;
     let b = Peer::start("beta", Opts::relay(&relay)).await;
     pair(&a, &b).await;
-    let src = a.dir().join("Installer.pkg");
+    let src = a.outside().join("Installer.pkg");
     make_file(&src, 300 * KB, 77);
     let id = a.send_files(vec![src.clone()]).await.unwrap()[0];
     b.wait_file(id, FileState::Done).await;
@@ -625,4 +638,20 @@ async fn received_files_are_quarantined_on_macos() {
     assert_eq!(fields[2], "FerryBeam");
     assert_eq!(quarantine(&src), None, "the sender's file is left alone");
     assert_eq!(quarantine(&b.dir().join("ferrybeam.db")), None);
+    // An exported copy carries the mark too; the sender exporting its own
+    // file does not add one.
+    let out = b.outside().join("saved");
+    let copy = b.export(vec![id], out.clone()).await.unwrap().remove(0);
+    assert_eq!(copy, out.join("Installer.pkg"));
+    let mark = quarantine(&copy).expect("exported copy is quarantined");
+    assert!(
+        mark.starts_with("0081;") && mark.ends_with(";FerryBeam;"),
+        "{mark}"
+    );
+    let own = a
+        .export(vec![id], a.outside().join("mine"))
+        .await
+        .unwrap()
+        .remove(0);
+    assert_eq!(quarantine(&own), None);
 }

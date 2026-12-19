@@ -6,6 +6,7 @@ import '../../l10n/gen/l10n.dart';
 import '../../theme/theme.dart';
 import '../format.dart';
 import '../scope.dart';
+import '../shell.dart';
 import '../devices/remove_device.dart';
 import '../../state/app_controller.dart';
 import '../widgets/platform_icon.dart';
@@ -40,6 +41,7 @@ class _TimelinePageState extends State<TimelinePage> {
       children: [
         DeviceStrip(onAddDevice: widget.onAddDevice),
         _CircleBanner(onAddDevice: widget.onAddDevice),
+        const _StorageBanner(),
         Expanded(child: _TimelineList(onAddDevice: widget.onAddDevice)),
         const _PreparingBar(),
         const Composer(),
@@ -454,8 +456,13 @@ class _ComposerState extends State<Composer> {
   Future<void> _attach() async {
     if (_refuseWhileLeaving()) return;
     final app = AppScope.read(context);
-    final paths = await AppScope.platformOf(context).pickFiles();
-    if (paths.isNotEmpty) await app.sendFiles(paths);
+    final platform = AppScope.platformOf(context);
+    final paths = await platform.pickFiles();
+    // Phones hand over copies in the app's own cache (iOS FilePicker.swift,
+    // Android file_selector), which the core moves into its storage.
+    if (paths.isNotEmpty) {
+      await app.sendFiles(paths, appCopies: !platform.isDesktop);
+    }
   }
 
   /// Paste: files copied in the file manager are staged (a paste is not as
@@ -782,6 +789,65 @@ class _CircleBanner extends StatelessWidget {
             Wrap(alignment: WrapAlignment.end, children: actions)
           else
             const SizedBox(height: 6),
+        ],
+      ),
+    );
+  }
+}
+
+/// Shown once when received files take a lot of space (over 5 GB) or the
+/// device is running out of room: where to clean up. Never deletes
+/// anything by itself.
+class _StorageBanner extends StatelessWidget {
+  const _StorageBanner();
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L10n.of(context);
+    final c = context.fb;
+    final app = AppScope.of(context);
+    if (!app.storageReminder) return const SizedBox.shrink();
+    final usage = app.storage?.totalBytes ?? 0;
+    final lowDisk = app.storage?.lowSpace ?? false;
+    final text = lowDisk
+        ? l.storageReminderLowDisk
+        : l.storageReminder(formatBytes(usage));
+    return Container(
+      key: const ValueKey('storage-banner'),
+      margin: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+      padding: const EdgeInsets.fromLTRB(14, 10, 8, 4),
+      decoration: BoxDecoration(
+        color: c.paper,
+        borderRadius: BorderRadius.circular(FbShape.control),
+        border: Border.all(color: c.inkFaint),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.inventory_2_outlined, size: 18, color: c.inkSoft),
+              const SizedBox(width: 10),
+              Expanded(child: Text(text, style: context.text.bodyMedium)),
+            ],
+          ),
+          Wrap(
+            alignment: WrapAlignment.end,
+            children: [
+              TextButton(
+                onPressed: () {
+                  app.dismissStorageReminder();
+                  AppShell.openSettings(context);
+                },
+                child: Text(l.storageReminderAction),
+              ),
+              TextButton(
+                onPressed: app.dismissStorageReminder,
+                child: Text(l.gotIt),
+              ),
+            ],
+          ),
         ],
       ),
     );

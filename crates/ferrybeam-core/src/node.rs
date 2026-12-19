@@ -32,8 +32,9 @@ use crate::{
     store::{LocalSource, Outcome, Store},
     ticket::PairingTicket,
     types::{
-        Circle, ConnState, DeviceId, DeviceInfo, Event, FileState, ItemContent, ItemId, Member,
-        Platform, RelayPolicy, ServerStatus, Settings, TimelineItem, Upload,
+        Circle, CleanupReport, CleanupRule, ConnState, DeviceId, DeviceInfo, Event, FileState,
+        ItemContent, ItemId, Member, Platform, RelayPolicy, ServerStatus, Settings, StorageUsage,
+        TimelineItem, Upload,
     },
     xfer::{self, DownloadHandle},
 };
@@ -106,6 +107,11 @@ pub(crate) struct Inner {
     pub pair_slots: Arc<Semaphore>,
     /// Pairing connections in progress per remote device.
     pub pair_sources: Mutex<std::collections::HashMap<DeviceId, u32>>,
+    /// Storage warnings last reported: (over the limit, low on space).
+    pub storage_warned: Mutex<(bool, bool)>,
+    /// Folders under `files/sent/` being filled by `send_files_moving`
+    /// (skipped by the orphan sweep until the entries exist).
+    pub moving_in: Mutex<std::collections::HashSet<PathBuf>>,
     data_lock: Mutex<Option<DataDirLock>>,
 }
 
@@ -232,6 +238,7 @@ impl Inner {
                 // No task running: a partial file may still be around.
                 xfer::discard_part(self, id);
             }
+            crate::storage::drop_deleted(self, id);
         }
         if !outcome.new_items.is_empty() || !outcome.deleted.is_empty() {
             let single = match (outcome.new_items.as_slice(), outcome.deleted.as_slice()) {
@@ -438,13 +445,6 @@ fn load_settings(store: &Store, cfg: &NodeConfig) -> Result<Settings> {
         None if cfg.platform.is_mobile() => Some(20 * 1024 * 1024),
         None => None,
     };
-    let download_dir = match store.setting("download_dir")? {
-        Some(v) => PathBuf::from(v),
-        None => cfg
-            .default_download_dir
-            .clone()
-            .unwrap_or_else(|| cfg.data_dir.join("downloads")),
-    };
     let relay_url = store.setting("relay_url")?;
     let server_url = match store.setting("server_url")? {
         Some(v) if v.is_empty() => None,
@@ -454,7 +454,6 @@ fn load_settings(store: &Store, cfg: &NodeConfig) -> Result<Settings> {
     Ok(Settings {
         relay_policy,
         auto_download_limit,
-        download_dir,
         relay_url,
         server_url,
     })
@@ -467,11 +466,6 @@ fn save_settings(store: &Store, s: &Settings) -> Result<()> {
         .map(|l| l.to_string())
         .unwrap_or_else(|| "none".to_string());
     store.set_setting("auto_download_limit", Some(&limit))?;
-    let dir = s
-        .download_dir
-        .to_str()
-        .ok_or_else(|| Error::InvalidArgument("download directory is not valid Unicode".into()))?;
-    store.set_setting("download_dir", Some(dir))?;
     store.set_setting("relay_url", s.relay_url.as_deref())?;
     store.set_setting("server_url", Some(s.server_url.as_deref().unwrap_or("")))?;
     Ok(())
@@ -613,9 +607,6 @@ impl Node {
             ));
         }
         let settings = load_settings(&store, &config)?;
-        if let Err(e) = std::fs::create_dir_all(&settings.download_dir) {
-            warn!("cannot create download directory: {e}");
-        }
         let (events, _) = broadcast::channel(config.tuning.event_capacity.max(16));
         let (new_ops, _) = broadcast::channel(4096);
         let delivery: Arc<dyn OfflineDelivery> = config
@@ -659,6 +650,8 @@ impl Node {
             stash_budget: Mutex::new(HashMap::new()),
             pair_slots: Arc::new(Semaphore::new(crate::pair::MAX_PAIR_CONNECTIONS)),
             pair_sources: Mutex::new(Default::default()),
+            storage_warned: Mutex::new((false, false)),
+            moving_in: Mutex::new(Default::default()),
             data_lock: Mutex::new(Some(data_lock)),
         });
         if new_circle {
@@ -683,6 +676,7 @@ impl Node {
         net::start(&inner).await?;
         server_link::spawn(&inner);
         xfer::sweep_stale_parts(&inner);
+        crate::storage::sweep_orphans(&inner);
         xfer::resume_downloads(&inner);
         info!(device = %me.short(), "node started");
         Ok(Node { inner })
@@ -971,11 +965,37 @@ impl Node {
     /// Adds files to the timeline. Directories are sent recursively; their
     /// files share a batch id and carry their relative path. The files are
     /// not copied: they are read from their current location when another
-    /// device downloads them.
-    pub async fn send_files(&self, paths: Vec<PathBuf>) -> Result<Vec<ItemId>> {
+    /// device downloads them (desktop). Paths inside the data directory are
+    /// refused, except files FerryBeam keeps (forwarding a received file).
+    pub async fn send_files(&self, mut paths: Vec<PathBuf>) -> Result<Vec<ItemId>> {
         if paths.is_empty() {
             return Err(Error::InvalidArgument("no files given".into()));
         }
+        crate::storage::check_send_paths(&self.inner, &mut paths)?;
+        self.send_paths(paths).await
+    }
+
+    /// Moves the files (or folders) into FerryBeam (`<data_dir>/files/sent/`)
+    /// and sends them from there (phones: the app passes the temporary
+    /// copies it made of what the user picked; the originals disappear).
+    /// The entries refer to the kept copies, recorded relative to the data
+    /// directory. Errors: those of `send_files`, and `InvalidArgument` for
+    /// paths inside the data directory.
+    pub async fn send_files_moving(&self, paths: Vec<PathBuf>) -> Result<Vec<ItemId>> {
+        let inner = self.inner.clone();
+        let dir = crate::storage::new_sent_dir(&inner);
+        // Held until the entries are written (or the send failed).
+        let _moving = crate::storage::MovingIn::new(&inner, dir.clone());
+        let moved = self
+            .inner
+            .rt
+            .spawn_blocking(move || crate::storage::move_in(&inner, &paths, &dir))
+            .await
+            .map_err(|e| Error::Io(format!("moving files failed: {e}")))??;
+        self.send_paths(moved).await
+    }
+
+    async fn send_paths(&self, paths: Vec<PathBuf>) -> Result<Vec<ItemId>> {
         let inner = self.inner.clone();
         // Every file is hashed before its entry is written: the hash is
         // part of the signed entry, so receivers can verify the content
@@ -1097,8 +1117,9 @@ impl Node {
         xfer::confirm_relay(&self.inner, item, allow)
     }
 
-    /// Deletes a timeline item for the whole circle (tombstone). Files that
-    /// were already saved stay on disk.
+    /// Deletes a timeline item for the whole circle (tombstone). The copy
+    /// FerryBeam keeps of the file (if any) is deleted as well, on every
+    /// device; exported copies and files outside FerryBeam stay.
     pub fn delete(&self, item: ItemId) -> Result<()> {
         let inner = &self.inner;
         if inner.store.item(&item)?.is_none() {
@@ -1106,6 +1127,43 @@ impl Node {
         }
         inner.local_op(OpBody::Delete { target: item }, None)?;
         Ok(())
+    }
+
+    /// Copies the local copies of `items` into `dest_dir` (folders of the
+    /// items' relative paths recreated, existing files never replaced) and
+    /// records the export. Returns the new paths in the order of `items`.
+    /// See `docs/core-api.md` 16.3.
+    pub async fn export(&self, items: Vec<ItemId>, dest_dir: PathBuf) -> Result<Vec<PathBuf>> {
+        let inner = self.inner.clone();
+        self.inner
+            .rt
+            .spawn_blocking(move || crate::storage::export(&inner, &items, &dest_dir))
+            .await
+            .map_err(|e| Error::Io(format!("export failed: {e}")))?
+    }
+
+    /// Records that the application saved these files elsewhere itself.
+    pub fn mark_exported(&self, items: Vec<ItemId>) -> Result<()> {
+        crate::storage::mark_exported(&self.inner, &items)
+    }
+
+    /// "Delete from FerryBeam": deletes the copies FerryBeam keeps of these
+    /// items; the timeline entries stay (received files can be downloaded
+    /// again). Items being transferred are skipped (`busy`).
+    pub fn delete_stored(&self, items: Vec<ItemId>) -> Result<CleanupReport> {
+        crate::storage::delete_stored(&self.inner, &items)
+    }
+
+    /// Deletes kept files by rule; `dry_run` only counts. See
+    /// `docs/design.md` 14.7 for what is protected.
+    pub fn cleanup(&self, rule: CleanupRule, dry_run: bool) -> Result<CleanupReport> {
+        crate::storage::cleanup(&self.inner, rule, dry_run)
+    }
+
+    /// Space used by FerryBeam and the two warning conditions. Walks the
+    /// data directory: do not call it on every frame.
+    pub fn storage_usage(&self) -> Result<StorageUsage> {
+        crate::storage::usage(&self.inner)
     }
 
     /// Current settings.
@@ -1138,13 +1196,6 @@ impl Node {
                 new.server_url = Some(url.to_string());
             }
         }
-        if !new.download_dir.is_absolute() {
-            return Err(Error::InvalidArgument(
-                "download directory must be an absolute path".into(),
-            ));
-        }
-        std::fs::create_dir_all(&new.download_dir)
-            .map_err(|e| Error::Io(format!("cannot create download directory: {e}")))?;
         let old = inner.settings();
         if old == new {
             return Ok(());

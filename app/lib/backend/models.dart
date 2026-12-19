@@ -225,11 +225,22 @@ class FileItem extends TimelineItem {
     this.via,
     this.localPath,
     this.error,
+    this.internal = false,
+    this.storedAt,
+    this.exportedAt,
   });
 
+  /// The name the sending device gave the file. It comes from another
+  /// device and is shown, never used as a path: show [displayName]; files on
+  /// disk carry the core's cleaned name (see `LocalFile.name`).
   final String name;
   final int size;
   final String mime;
+
+  /// [name] without the invisible characters that change text direction
+  /// (U+202A–202E, U+2066–2069, U+200E/200F), which could make
+  /// "photo\u202Egpj.exe" read as "photoexe.jpg".
+  String get displayName => withoutBidiControls(name);
 
   /// Files sent together (a folder, a multi-select) share a batch.
   final String? batchId;
@@ -251,6 +262,18 @@ class FileItem extends TimelineItem {
   final String? localPath;
   final String? error;
 
+  /// [localPath] is inside FerryBeam's own storage (`<data dir>/files`):
+  /// it can be previewed, saved elsewhere and cleaned up. False for a file
+  /// sent from a computer (the user's original) and for files an older
+  /// version saved to the Downloads folder.
+  final bool internal;
+
+  /// When FerryBeam's copy appeared (download finished, or moved in).
+  final DateTime? storedAt;
+
+  /// Last time it was saved somewhere else; null if never.
+  final DateTime? exportedAt;
+
   double get progress => size == 0 ? 1 : (received / size).clamp(0.0, 1.0);
 
   bool get isActive =>
@@ -266,8 +289,12 @@ class FileItem extends TimelineItem {
     PeerConnection? via,
     bool clearVia = false,
     String? localPath,
+    bool clearLocalPath = false,
     String? error,
     bool clearError = false,
+    bool? internal,
+    DateTime? storedAt,
+    DateTime? exportedAt,
   }) => FileItem(
     id: id,
     timestamp: timestamp,
@@ -280,9 +307,81 @@ class FileItem extends TimelineItem {
     received: received ?? this.received,
     bytesPerSecond: bytesPerSecond ?? this.bytesPerSecond,
     via: clearVia ? null : (via ?? this.via),
-    localPath: localPath ?? this.localPath,
+    localPath: clearLocalPath ? null : (localPath ?? this.localPath),
     error: clearError ? null : (error ?? this.error),
+    internal: internal ?? this.internal,
+    storedAt: storedAt ?? this.storedAt,
+    exportedAt: exportedAt ?? this.exportedAt,
   );
+}
+
+/// Space FerryBeam takes (`StorageUsage` in docs/core-api.md 16.2).
+@immutable
+class StorageUsage {
+  const StorageUsage({
+    required this.totalBytes,
+    this.receivedFiles = 0,
+    this.receivedBytes = 0,
+    this.sentFiles = 0,
+    this.sentBytes = 0,
+    this.exportedFiles = 0,
+    this.exportedBytes = 0,
+    this.partialBytes = 0,
+    this.volumeFree,
+    this.volumeTotal,
+    this.overLimit = false,
+    this.lowSpace = false,
+  });
+
+  /// Everything FerryBeam keeps: the whole data directory.
+  final int totalBytes;
+
+  /// Finished received files kept inside FerryBeam.
+  final int receivedFiles;
+  final int receivedBytes;
+
+  /// Files a phone handed to FerryBeam to send.
+  final int sentFiles;
+  final int sentBytes;
+
+  /// Of the two above, the ones saved somewhere else at least once.
+  final int exportedFiles;
+  final int exportedBytes;
+
+  /// Downloads in progress.
+  final int partialBytes;
+
+  /// Free and total space of the device's volume, when known.
+  final int? volumeFree;
+  final int? volumeTotal;
+
+  /// Over 5 GiB.
+  final bool overLimit;
+
+  /// Less than 10 % of the volume free.
+  final bool lowSpace;
+
+  int get fileCount => receivedFiles + sentFiles;
+}
+
+/// What a clean-up deleted, or (dry run) would delete.
+@immutable
+class CleanupReport {
+  const CleanupReport({
+    required this.files,
+    required this.bytes,
+    this.busy = 0,
+    this.keptForPeers = 0,
+  });
+
+  final int files;
+  final int bytes;
+
+  /// Skipped because they are being transferred.
+  final int busy;
+
+  /// Sent from here and not yet fetched by every other device: kept.
+  final int keptForPeers;
 }
 
 @immutable
@@ -290,7 +389,6 @@ class NodeSettings {
   const NodeSettings({
     required this.relayPolicy,
     required this.autoDownloadLimit,
-    required this.downloadDir,
     this.relayUrl,
     this.serverUrl,
   });
@@ -300,7 +398,6 @@ class NodeSettings {
   /// Files up to this many bytes download on their own. `null` means no
   /// limit; `0` means never download automatically.
   final int? autoDownloadLimit;
-  final String downloadDir;
 
   /// Self-hosted relay. `null` uses the default relay.
   final String? relayUrl;
@@ -312,7 +409,6 @@ class NodeSettings {
     RelayPolicy? relayPolicy,
     int? autoDownloadLimit,
     bool clearAutoDownloadLimit = false,
-    String? downloadDir,
     String? relayUrl,
     bool clearRelayUrl = false,
     String? serverUrl,
@@ -322,7 +418,6 @@ class NodeSettings {
     autoDownloadLimit: clearAutoDownloadLimit
         ? null
         : (autoDownloadLimit ?? this.autoDownloadLimit),
-    downloadDir: downloadDir ?? this.downloadDir,
     relayUrl: clearRelayUrl ? null : (relayUrl ?? this.relayUrl),
     serverUrl: clearServerUrl ? null : (serverUrl ?? this.serverUrl),
   );
@@ -340,7 +435,6 @@ class NodeConfig {
     required this.platform,
     this.serverUrl,
     this.relayUrl,
-    this.downloadDir,
   });
 
   final String dataDir;
@@ -348,10 +442,6 @@ class NodeConfig {
   final DevicePlatform platform;
   final String? serverUrl;
   final String? relayUrl;
-
-  /// Initial download directory (the user can change it in settings).
-  /// `null` lets the backend choose.
-  final String? downloadDir;
 }
 
 /// A device asking to join through a pairing ticket (design.md 3.3).
@@ -484,6 +574,15 @@ class RelayConfirmNeeded extends BackendEvent {
   final int size;
 }
 
+/// Space got tight: over 5 GiB used, or under 10 % of the device free
+/// (`storage_warning`). Re-read with `storageUsage`.
+class StorageWarning extends BackendEvent {
+  const StorageWarning({required this.overLimit, required this.lowSpace});
+
+  final bool overLimit;
+  final bool lowSpace;
+}
+
 class BackendError extends BackendEvent {
   const BackendError({required this.code, required this.message, this.item});
 
@@ -504,3 +603,9 @@ class BackendException implements Exception {
   @override
   String toString() => 'BackendException($code): $message';
 }
+
+final _bidiControls = RegExp('[\u200E\u200F\u202A-\u202E\u2066-\u2069]');
+
+/// [text] without the characters that change text direction
+/// (U+202A–202E, U+2066–2069, U+200E/200F).
+String withoutBidiControls(String text) => text.replaceAll(_bidiControls, '');

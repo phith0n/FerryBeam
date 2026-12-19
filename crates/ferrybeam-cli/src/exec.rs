@@ -180,17 +180,60 @@ fn to_value<T: serde::Serialize>(v: &T) -> Value {
 /// Human description of the settings.
 fn settings_human(s: &ferrybeam_core::Settings) -> String {
     format!(
-        "中转策略：{}\n自动下载上限：{}\n下载目录：{}\n中转地址：{}\n服务器地址：{}",
+        "中转策略：{}\n自动下载上限：{}\n中转地址：{}\n服务器地址：{}",
         enum_str(&s.relay_policy),
         match s.auto_download_limit {
             None => "不限".to_string(),
             Some(0) => "0（全部手动下载）".to_string(),
             Some(n) => human_size(n),
         },
-        s.download_dir.display(),
         s.relay_url.as_deref().unwrap_or("（默认）"),
         s.server_url.as_deref().unwrap_or("（无）"),
     )
+}
+
+/// Human description of the storage usage.
+fn storage_human(u: &ferrybeam_core::StorageUsage) -> String {
+    let mut s = format!(
+        "FerryBeam 占用：{}\n  收到的文件：{} 个，{}\n  保管的待发送文件：{} 个，{}\n  其中导出过的：{} 个，{}\n  下载中的临时文件：{}",
+        human_size(u.total_bytes),
+        u.received_files,
+        human_size(u.received_bytes),
+        u.sent_files,
+        human_size(u.sent_bytes),
+        u.exported_files,
+        human_size(u.exported_bytes),
+        human_size(u.partial_bytes),
+    );
+    if let (Some(free), Some(total)) = (u.volume_free, u.volume_total) {
+        s.push_str(&format!(
+            "\n磁盘剩余：{} / {}",
+            human_size(free),
+            human_size(total)
+        ));
+    }
+    if u.over_limit {
+        s.push_str("\n提醒：FerryBeam 占用较多空间，可用 cleanup 清理");
+    }
+    if u.low_space {
+        s.push_str("\n提醒：磁盘剩余空间不足");
+    }
+    s
+}
+
+/// Human description of a cleanup result.
+fn cleanup_human(verb: &str, r: &ferrybeam_core::CleanupReport) -> String {
+    let mut s = format!("{verb} {} 个文件，{}", r.files, human_size(r.bytes));
+    if r.busy > 0 {
+        s.push_str(&format!("；{} 个正在传输，跳过", r.busy));
+    }
+    if r.kept_for_peers > 0 {
+        s.push_str(&format!(
+            "；{} 个本机发出的文件还有设备没取走，保留",
+            r.kept_for_peers
+        ));
+    }
+    s
 }
 
 /// Human description of the circle.
@@ -366,9 +409,10 @@ pub async fn execute(node: &Node, cmd: Command, ctx: &Ctx) -> R {
             no_wait,
             allow_relay,
             timeout,
+            to,
         } => {
             let id = resolve_item(node, &id)?;
-            download(
+            let mut out = download(
                 node,
                 ctx,
                 id,
@@ -376,7 +420,72 @@ pub async fn execute(node: &Node, cmd: Command, ctx: &Ctx) -> R {
                 allow_relay,
                 timeout.map(Duration::from_secs),
             )
-            .await
+            .await?;
+            if let Some(dir) = to {
+                let path = node.export(vec![id], dir).await?.remove(0);
+                if let Some(obj) = out.data.as_object_mut() {
+                    obj.insert("exported".into(), json!(path));
+                }
+                out.human
+                    .push_str(&format!("\n已复制到 {}", path.display()));
+            }
+            Ok(out)
+        }
+        Command::Export { ids, to } => {
+            let ids = ids
+                .iter()
+                .map(|i| resolve_item(node, i))
+                .collect::<Result<Vec<_>, _>>()?;
+            let paths = node.export(ids.clone(), to).await?;
+            let human = ids
+                .iter()
+                .zip(&paths)
+                .map(|(id, p)| format!("[{}] → {}", short_item(id), p.display()))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let list: Vec<Value> = ids
+                .iter()
+                .zip(&paths)
+                .map(|(id, p)| json!({ "id": id, "path": p }))
+                .collect();
+            Ok(Output::new(json!({ "exported": list }), human))
+        }
+        Command::Storage => {
+            let u = node.storage_usage()?;
+            Ok(Output::new(to_value(&u), storage_human(&u)))
+        }
+        Command::Cleanup {
+            older_than_days,
+            exported,
+            all,
+            dry_run,
+        } => {
+            if older_than_days.is_none() && !exported && !all {
+                return Err(CliError::usage(
+                    "请给出清理条件：--older-than-days N、--exported，或 --all",
+                ));
+            }
+            let rule = ferrybeam_core::CleanupRule {
+                older_than: older_than_days.map(|d| Duration::from_secs(d * 24 * 3600)),
+                exported_only: exported,
+            };
+            let r = node.cleanup(rule, dry_run)?;
+            let verb = if dry_run { "将删除" } else { "已删除" };
+            Ok(Output::new(
+                json!({ "dry_run": dry_run, "report": to_value(&r) }),
+                cleanup_human(verb, &r),
+            ))
+        }
+        Command::DeleteLocal { ids } => {
+            let ids = ids
+                .iter()
+                .map(|i| resolve_item(node, i))
+                .collect::<Result<Vec<_>, _>>()?;
+            let r = node.delete_stored(ids)?;
+            Ok(Output::new(
+                json!({ "report": to_value(&r) }),
+                cleanup_human("已删除", &r),
+            ))
         }
         Command::Cancel { id } => {
             let id = resolve_item(node, &id)?;
@@ -414,7 +523,6 @@ pub async fn execute(node: &Node, cmd: Command, ctx: &Ctx) -> R {
         Command::Set {
             relay_policy,
             auto_download_limit,
-            download_dir,
             relay_url,
             server_url,
         } => {
@@ -424,9 +532,6 @@ pub async fn execute(node: &Node, cmd: Command, ctx: &Ctx) -> R {
             }
             if let Some(l) = auto_download_limit {
                 s.auto_download_limit = parse_limit(&l).map_err(CliError::usage)?;
-            }
-            if let Some(d) = download_dir {
-                s.download_dir = d;
             }
             if let Some(u) = relay_url {
                 s.relay_url = optional_url(&u);

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What the FileProvider in AndroidManifest.xml may hand out: files FerryBeam
+     keeps in <data dir>/files (the data dir is filesDir/ferrybeam). Never the
+     data directory itself: it holds the identity key and the database.
+     See docs/design.md 14.8. -->
+<paths>
+    <files-path name="received" path="ferrybeam/files/received/" />
+    <files-path name="sent" path="ferrybeam/files/sent/" />
+</paths>

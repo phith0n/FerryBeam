@@ -57,7 +57,9 @@ fn shared_instance_is_idempotent_and_usable_without_a_runtime() {
 
     // Synchronous calls from threads without a runtime start background
     // work (sync, downloads) on the node's own runtime.
-    let src = dir_a.path().join("from-a-thread.bin");
+    // (Outside the data directory: nothing in it can be sent.)
+    let outside = tempfile::tempdir().unwrap();
+    let src = outside.path().join("from-a-thread.bin");
     common::make_file(&src, 200 * common::KB, 5);
     let text_thread = {
         let a = a.clone();

@@ -64,6 +64,21 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- Hands one received file at a time to another app as a read-only
+             content:// address (ReceivedFiles.kt). Not exported: other apps
+             reach a file only through the grant on the intent that carries
+             it. file_paths.xml exposes received and sent files only, never
+             the rest of the data directory. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

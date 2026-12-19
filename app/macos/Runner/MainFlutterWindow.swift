@@ -1,5 +1,6 @@
 import Cocoa
 import FlutterMacOS
+import Quartz
 
 class MainFlutterWindow: NSWindow {
   private(set) var desktop: DesktopIntegration?
@@ -33,6 +34,21 @@ class MainFlutterWindow: NSWindow {
       window: self, messenger: flutterViewController.engine.binaryMessenger, startHidden: hidden)
 
     super.awakeFromNib()
+  }
+
+  // Quick Look looks for a controller along the responder chain; the
+  // window takes it while FerryBeam is showing one of its files.
+
+  override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool {
+    desktop?.files.previewURL != nil
+  }
+
+  override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
+    desktop?.files.beginPreview(panel)
+  }
+
+  override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
+    desktop?.files.endPreview(panel)
   }
 
   private static func launchedAsLoginItem() -> Bool {

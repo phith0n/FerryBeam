@@ -66,6 +66,7 @@ class RustBackend implements FerryBeamBackend {
   Future<void> start(NodeConfig config) => _starting ??= _start(config);
 
   Future<void> _start(NodeConfig config) async {
+    _dataDir = config.dataDir;
     final FbNode node;
     try {
       node = await FbNode.start(
@@ -73,7 +74,6 @@ class RustBackend implements FerryBeamBackend {
           dataDir: config.dataDir,
           deviceName: config.deviceName,
           platform: platformToCore(config.platform),
-          downloadDir: config.downloadDir,
           keyEncryptionKey: keyEncryptionKey,
           enableMdns: enableMdns,
           logDirectives: logDirectives,
@@ -198,6 +198,54 @@ class RustBackend implements FerryBeamBackend {
   @override
   Future<void> delete(ItemId item) =>
       _call((n) => n.delete(id: itemIdToCore(item)));
+
+  // Internal storage (docs/core-api.md 16) --------------------------------
+
+  String? _dataDir;
+
+  /// `<data dir>/files`, written with the data directory's own separator.
+  @override
+  String? get filesRoot {
+    final dir = _dataDir;
+    if (dir == null || dir.isEmpty || _node == null) return null;
+    final sep = dir.contains('\\') && !dir.contains('/') ? '\\' : '/';
+    return dir.endsWith(sep) ? '${dir}files' : '$dir${sep}files';
+  }
+
+  @override
+  Future<void> sendFilesMoving(List<String> paths) =>
+      _call((n) => n.sendFilesMoving(paths: paths));
+
+  @override
+  Future<void> markExported(List<ItemId> items) => _call(
+    (n) => n.markExported(ids: [for (final i in items) itemIdToCore(i)]),
+  );
+
+  @override
+  Future<CleanupReport> deleteStored(List<ItemId> items) => _call(
+    (n) async => cleanupFromCore(
+      await n.deleteStored(ids: [for (final i in items) itemIdToCore(i)]),
+    ),
+  );
+
+  @override
+  Future<CleanupReport> cleanup({
+    Duration? olderThan,
+    bool exportedOnly = false,
+    bool dryRun = false,
+  }) => _call(
+    (n) async => cleanupFromCore(
+      await n.cleanup(
+        olderThanSecs: olderThan?.inSeconds,
+        exportedOnly: exportedOnly,
+        dryRun: dryRun,
+      ),
+    ),
+  );
+
+  @override
+  Future<StorageUsage> storageUsage() =>
+      _call((n) async => storageFromCore(await n.storageUsage()));
 
   @override
   Future<NodeSettings> settings() =>

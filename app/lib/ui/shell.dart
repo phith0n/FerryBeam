@@ -123,7 +123,10 @@ class _AppShellState extends State<AppShell> {
       return;
     }
     try {
-      if (share.paths.isNotEmpty) await controller.sendFiles(share.paths);
+      if (share.paths.isNotEmpty) {
+        // Android copied them into the app's cache (MainActivity.kt).
+        await controller.sendFiles(share.paths, appCopies: true);
+      }
       final text = share.text?.trim();
       if (text != null && text.isNotEmpty) await controller.sendText(text);
     } on BackendException catch (e) {
@@ -171,7 +174,7 @@ class _AppShellState extends State<AppShell> {
               title: from?.name ?? 'FerryBeam',
               body: switch (last) {
                 TextItem(:final text) when items.length == 1 => text,
-                FileItem(:final name) when items.length == 1 => name,
+                final FileItem file when items.length == 1 => file.displayName,
                 _ => l.notifyItems(items.length),
               },
             ),
@@ -180,7 +183,11 @@ class _AppShellState extends State<AppShell> {
       case DownloadedNotice(:final item):
         if (background) {
           platform.notify(
-            AppNotification(id: 2, title: l.notifySaved, body: item.name),
+            AppNotification(
+              id: 2,
+              title: l.notifySaved,
+              body: item.displayName,
+            ),
           );
         }
       case RelayConfirmNotice(:final item):
@@ -189,7 +196,7 @@ class _AppShellState extends State<AppShell> {
             AppNotification(
               id: 3,
               title: l.notifyRelayTitle,
-              body: l.notifyRelayBody(item.name, formatBytes(item.size)),
+              body: l.notifyRelayBody(item.displayName, formatBytes(item.size)),
               important: true,
             ),
           );
@@ -290,7 +297,7 @@ class _AppShellState extends State<AppShell> {
       final received = active.fold<int>(0, (sum, f) => sum + f.received);
       status = TransferStatus(
         title: active.length == 1
-            ? active.first.name
+            ? active.first.displayName
             : l.transferCount(active.length),
         text: moving.isEmpty
             ? l.transferWaiting
@@ -701,19 +708,17 @@ class _StartFailedState extends State<_StartFailed> {
   Future<void> _reset() async {
     final l = L10n.of(context);
     final controller = AppScope.read(context);
-    final phone = AppScope.platformOf(context).isIOS;
+    final danger = context.fb.danger;
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(
           widget.asNewDevice ? l.resetAsNewDeviceTitle : l.resetDataTitle,
         ),
+        // The same on every platform: received files are deleted along
+        // with everything else in the data directory, and that is final.
         content: Text(
-          !widget.asNewDevice
-              ? l.resetDataBody
-              : phone
-              ? l.resetAsNewDeviceBodyPhone
-              : l.resetAsNewDeviceBody,
+          widget.asNewDevice ? l.resetAsNewDeviceBody : l.resetDataBody,
         ),
         actions: [
           TextButton(
@@ -721,6 +726,11 @@ class _StartFailedState extends State<_StartFailed> {
             child: Text(l.cancel),
           ),
           FilledButton(
+            key: const ValueKey('reset-confirm'),
+            style: FilledButton.styleFrom(
+              backgroundColor: danger,
+              foregroundColor: Colors.white,
+            ),
             onPressed: () => Navigator.of(context).pop(true),
             child: Text(
               widget.asNewDevice ? l.resetAsNewDeviceConfirm : l.clear,

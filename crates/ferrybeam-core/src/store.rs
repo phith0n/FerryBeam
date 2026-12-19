@@ -43,7 +43,7 @@ use crate::{
     },
 };
 
-const SCHEMA_VERSION: i64 = 4;
+const SCHEMA_VERSION: i64 = 5;
 
 const SCHEMA: &str = r#"
 CREATE TABLE meta (key TEXT PRIMARY KEY, value BLOB NOT NULL) WITHOUT ROWID;
@@ -168,7 +168,16 @@ CREATE TABLE files (
     error TEXT,
     error_code TEXT,
     done_path TEXT,
+    stored_ms INTEGER,
+    exported_ms INTEGER,
     PRIMARY KEY (author, seq)
+) WITHOUT ROWID;
+-- Members that received a file this device sent, from this device.
+CREATE TABLE handed (
+    author BLOB NOT NULL,
+    seq INTEGER NOT NULL,
+    peer BLOB NOT NULL,
+    PRIMARY KEY (author, seq, peer)
 ) WITHOUT ROWID;
 CREATE TABLE peer_addrs (
     device BLOB NOT NULL,
@@ -211,6 +220,93 @@ CREATE TRIGGER IF NOT EXISTS pending_stats_del AFTER DELETE ON pending BEGIN
     DELETE FROM pending_stats WHERE author = OLD.author AND author != x'' AND n <= 0;
 END;
 "#;
+
+/// Layout 4 to 5: received files are kept inside the data directory
+/// (`docs/design.md` 14.4). Partial downloads of layout 4 live in the old
+/// download directory; they are discarded by `migrate_from_4`.
+const MIGRATE_4_TO_5: &str = r#"
+ALTER TABLE files ADD COLUMN stored_ms INTEGER;
+ALTER TABLE files ADD COLUMN exported_ms INTEGER;
+CREATE TABLE handed (
+    author BLOB NOT NULL,
+    seq INTEGER NOT NULL,
+    peer BLOB NOT NULL,
+    PRIMARY KEY (author, seq, peer)
+) WITHOUT ROWID;
+DELETE FROM settings WHERE key = 'download_dir';
+"#;
+
+/// Folder of the data directory that holds the files FerryBeam keeps
+/// (received files, partial downloads, files handed over for sending).
+pub const FILES_DIR: &str = "files";
+
+/// Translates between the paths the node works with (absolute) and what the
+/// database stores: files under `<data_dir>/files/` are stored relative to
+/// the data directory with `/` separators, so they are found again when the
+/// whole data directory moves (an iOS update moves the app container);
+/// anything else is stored as the absolute path it is.
+#[derive(Clone, Debug)]
+pub(crate) struct PathCodec {
+    root: PathBuf,
+}
+
+impl PathCodec {
+    pub(crate) fn new(root: PathBuf) -> Self {
+        Self { root }
+    }
+
+    /// Text stored for `path`.
+    pub(crate) fn encode(&self, path: &Path) -> Result<String> {
+        if let Some(rel) = self.relative(path) {
+            return Ok(rel);
+        }
+        path_to_text(path)
+    }
+
+    /// `path` relative to the data directory, when it is inside `files/`.
+    fn relative(&self, path: &Path) -> Option<String> {
+        let rel = path.strip_prefix(&self.root).ok()?;
+        let mut parts = Vec::new();
+        for c in rel.components() {
+            match c {
+                std::path::Component::Normal(part) => parts.push(part.to_str()?),
+                _ => return None,
+            }
+        }
+        (parts.len() >= 2 && parts[0] == FILES_DIR && parts.iter().all(|p| valid_part(p)))
+            .then(|| parts.join("/"))
+    }
+
+    /// Path for stored text. `None` when relative text is malformed (such a
+    /// file counts as missing; nothing outside the data directory is ever
+    /// derived from relative text).
+    pub(crate) fn decode(&self, text: &str) -> Option<PathBuf> {
+        if Path::new(text).is_absolute() {
+            return Some(PathBuf::from(text));
+        }
+        let mut path = self.root.clone();
+        let mut count = 0;
+        for part in text.split('/') {
+            if !valid_part(part) || (count == 0 && part != FILES_DIR) {
+                return None;
+            }
+            count += 1;
+            path.push(part);
+        }
+        // `files/<something>`: never the data directory or `files/` itself.
+        (count >= 2).then_some(path)
+    }
+}
+
+/// One segment of a stored relative path.
+fn valid_part(part: &str) -> bool {
+    !part.is_empty() && part != "." && part != ".." && !part.contains(['/', '\\', ':', '\0'])
+}
+
+/// True when stored path text is relative to the data directory.
+fn is_internal_text(text: &str) -> bool {
+    !Path::new(text).is_absolute()
+}
 
 /// Recomputes `pending_stats` from `pending` (at open: a database written by
 /// an older build has no statistics, or stale ones).
@@ -288,6 +384,8 @@ pub struct FileRow {
     pub state: FileState,
     /// Source path (sender) or saved path (receiver, when done).
     pub local_path: Option<PathBuf>,
+    /// `local_path` is a file FerryBeam keeps (under `<data_dir>/files/`).
+    pub internal: bool,
     /// Partial download path.
     pub part_path: Option<PathBuf>,
     /// Bytes received so far.
@@ -302,6 +400,31 @@ pub struct FileRow {
     pub relay_choice: RelayChoice,
     /// Failure reason.
     pub error: Option<String>,
+    /// When the internal copy appeared (Unix milliseconds).
+    pub stored_ms: Option<u64>,
+    /// When the file was last exported (Unix milliseconds).
+    pub exported_ms: Option<u64>,
+}
+
+/// A file item with a local copy, see [`Store::stored_files`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoredFile {
+    /// Item id.
+    pub id: ItemId,
+    /// `Done` or `Local`.
+    pub state: FileState,
+    /// The local copy (`None` when the stored text is malformed).
+    pub path: Option<PathBuf>,
+    /// The copy is kept by FerryBeam (under `files/`).
+    pub internal: bool,
+    /// Size recorded for the copy.
+    pub size: u64,
+    /// When the internal copy appeared.
+    pub stored_ms: Option<u64>,
+    /// When it was last exported.
+    pub exported_ms: Option<u64>,
+    /// The item is deleted (tombstone).
+    pub deleted: bool,
 }
 
 /// Announced metadata of a file item.
@@ -396,6 +519,34 @@ fn to_i64(v: u64) -> Result<i64> {
     i64::try_from(v).map_err(|_| Error::Protocol("number out of range".into()))
 }
 
+/// Upgrades a layout 4 database (see `MIGRATE_4_TO_5`). Partial downloads
+/// recorded by layout 4 are in the old download directory: they are deleted
+/// and those downloads start over inside the data directory. Completed
+/// files stay where they are and count as files outside FerryBeam.
+fn migrate_from_4(conn: &mut Connection) -> Result<()> {
+    let parts: Vec<String> = {
+        let mut stmt = conn.prepare("SELECT part_path FROM files WHERE part_path IS NOT NULL")?;
+        let rows = stmt.query_map([], |r| r.get(0))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    let tx = conn.transaction()?;
+    tx.execute_batch(MIGRATE_4_TO_5)?;
+    tx.execute(
+        "UPDATE files SET part_path = NULL, bytes_done = 0 WHERE part_path IS NOT NULL",
+        [],
+    )?;
+    tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+    tx.commit()?;
+    for part in parts {
+        let part = Path::new(&part);
+        if part.is_absolute() && part.extension().is_some_and(|e| e == "fbpart") {
+            let _ = std::fs::remove_file(part);
+        }
+    }
+    tracing::info!("database upgraded from layout 4 to 5");
+    Ok(())
+}
+
 fn path_to_text(p: &Path) -> Result<String> {
     p.to_str()
         .map(str::to_owned)
@@ -439,6 +590,7 @@ impl std::ops::DerefMut for ConnGuard<'_> {
 pub struct Store {
     conn: Mutex<Option<Connection>>,
     me: DeviceId,
+    paths: PathCodec,
 }
 
 impl std::fmt::Debug for Store {
@@ -449,17 +601,24 @@ impl std::fmt::Debug for Store {
 
 impl Store {
     /// Opens (creating if needed) the database at `path` for device `me`.
+    /// The directory holding the database is the data directory: stored
+    /// paths under its `files/` folder are relative to it.
     pub fn open(path: &Path, me: DeviceId) -> Result<Self> {
         let conn = Connection::open(path)?;
-        Self::init(conn, me)
+        let root = path
+            .parent()
+            .map(std::path::absolute)
+            .transpose()?
+            .unwrap_or_default();
+        Self::init(conn, me, root)
     }
 
     /// In-memory database, for tests.
     pub fn open_in_memory(me: DeviceId) -> Result<Self> {
-        Self::init(Connection::open_in_memory()?, me)
+        Self::init(Connection::open_in_memory()?, me, std::env::temp_dir())
     }
 
-    fn init(mut conn: Connection, me: DeviceId) -> Result<Self> {
+    fn init(mut conn: Connection, me: DeviceId, root: PathBuf) -> Result<Self> {
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
@@ -470,6 +629,8 @@ impl Store {
             tx.execute_batch(SCHEMA)?;
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             tx.commit()?;
+        } else if version == 4 {
+            migrate_from_4(&mut conn)?;
         } else if version != SCHEMA_VERSION {
             // Not released yet: no migration from earlier layouts.
             return Err(Error::Storage(format!(
@@ -486,7 +647,13 @@ impl Store {
         Ok(Self {
             conn: Mutex::new(Some(conn)),
             me,
+            paths: PathCodec::new(root),
         })
+    }
+
+    /// The data directory (absolute).
+    pub fn root(&self) -> &Path {
+        &self.paths.root
     }
 
     fn lock(&self) -> Result<ConnGuard<'_>> {
@@ -763,7 +930,8 @@ impl Store {
     ) -> Result<(Op, Outcome)> {
         let mut conn = self.lock()?;
         let tx = conn.transaction()?;
-        let (op, outcome) = append_in_tx(&tx, self.me, secret, body, source)?;
+        let source = source.map(|s| self.encoded_source(s)).transpose()?;
+        let (op, outcome) = append_in_tx(&tx, self.me, secret, body, source.as_ref())?;
         tx.commit()?;
         Ok((op, outcome))
     }
@@ -779,6 +947,7 @@ impl Store {
         let mut ops = Vec::with_capacity(bodies.len());
         let mut total = Outcome::default();
         for (body, source) in bodies {
+            let source = source.map(|s| self.encoded_source(&s)).transpose()?;
             let (op, outcome) = append_in_tx(&tx, self.me, secret, body, source.as_ref())?;
             ops.push(op);
             total.applied.extend(outcome.applied);
@@ -1111,7 +1280,7 @@ impl Store {
             }
         );
         let mut stmt = conn.prepare(&sql)?;
-        let map = |r: &rusqlite::Row<'_>| item_from_row(r, &self.me, &names);
+        let map = |r: &rusqlite::Row<'_>| item_from_row(r, &self.me, &names, &self.paths);
         let rows = match cursor {
             Some((ts, author, seq)) => stmt
                 .query_map(params![limit as i64, ts, blob(&author), seq], map)?
@@ -1132,7 +1301,7 @@ impl Store {
              (SELECT 1 FROM tombstones t WHERE t.target_author = i.author AND t.target_seq = i.seq)"
         );
         conn.query_row(&sql, params![blob(&id.author), to_i64(id.seq)?], |r| {
-            item_from_row(r, &self.me, &names)
+            item_from_row(r, &self.me, &names, &self.paths)
         })
         .optional()
         .map_err(Into::into)
@@ -1169,9 +1338,9 @@ impl Store {
         let conn = self.lock()?;
         conn.query_row(
             "SELECT state, local_path, part_path, bytes_done, src_size, src_mtime_ns, hash, \
-             relay_choice, error FROM files WHERE author = ?1 AND seq = ?2",
+             relay_choice, error, stored_ms, exported_ms FROM files WHERE author = ?1 AND seq = ?2",
             params![blob(&id.author), to_i64(id.seq)?],
-            |r| file_from_row(r, *id),
+            |r| file_from_row(r, *id, &self.paths),
         )
         .optional()
         .map_err(Into::into)
@@ -1202,11 +1371,17 @@ impl Store {
         let rows = stmt.query_map([], |r| {
             Ok((
                 ItemId::new(device_from_row(r.get(0)?)?, r.get::<_, i64>(1)? as u64),
-                PathBuf::from(r.get::<_, String>(2)?),
+                r.get::<_, String>(2)?,
             ))
         })?;
-        rows.collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(Into::into)
+        let rows = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, text)| {
+                let path = self.paths.decode(&text).unwrap_or_default();
+                (id, path)
+            })
+            .collect())
     }
 
     /// Sets state, error code and error text of a file item.
@@ -1233,7 +1408,7 @@ impl Store {
 
     /// Records the partial file path and the bytes present in it.
     pub fn set_file_part(&self, id: &ItemId, part: Option<&Path>, bytes_done: u64) -> Result<()> {
-        let part = part.map(path_to_text).transpose()?;
+        let part = part.map(|p| self.paths.encode(p)).transpose()?;
         let conn = self.lock()?;
         conn.execute(
             "UPDATE files SET part_path = ?3, bytes_done = ?4 WHERE author = ?1 AND seq = ?2",
@@ -1262,12 +1437,13 @@ impl Store {
         hash: &[u8; 32],
         via: ConnState,
     ) -> Result<()> {
-        let path = path_to_text(path)?;
+        let path = self.paths.encode(path)?;
+        let stored = is_internal_text(&path).then(|| hlc::wall_ms() as i64);
         let conn = self.lock()?;
         conn.execute(
             "UPDATE files SET state = 'done', error = NULL, error_code = NULL, local_path = ?3, part_path = NULL, \
-             bytes_done = ?4, src_size = ?4, src_mtime_ns = ?5, hash = ?6, done_path = ?7 \
-             WHERE author = ?1 AND seq = ?2",
+             bytes_done = ?4, src_size = ?4, src_mtime_ns = ?5, hash = ?6, done_path = ?7, \
+             stored_ms = ?8, exported_ms = NULL WHERE author = ?1 AND seq = ?2",
             params![
                 blob(&id.author),
                 to_i64(id.seq)?,
@@ -1275,7 +1451,8 @@ impl Store {
                 to_i64(size)?,
                 mtime_ns,
                 hash.as_slice(),
-                (via != ConnState::Offline).then(|| via.as_str())
+                (via != ConnState::Offline).then(|| via.as_str()),
+                stored
             ],
         )?;
         Ok(())
@@ -1299,6 +1476,124 @@ impl Store {
             params![blob(&id.author), to_i64(id.seq)?, choice as i64],
         )?;
         Ok(())
+    }
+
+    // ------------------------------------------------------------ stored files
+
+    /// `source` with its path in the stored form (relative when inside
+    /// `files/`).
+    fn encoded_source(&self, source: &LocalSource) -> Result<LocalSource> {
+        Ok(LocalSource {
+            path: PathBuf::from(self.paths.encode(&source.path)?),
+            size: source.size,
+            mtime_ns: source.mtime_ns,
+        })
+    }
+
+    /// Records an export of the local copies of `ids` (items without a local
+    /// copy are skipped). Returns the items that were updated.
+    pub fn set_exported(&self, ids: &[ItemId], now_ms: u64) -> Result<Vec<ItemId>> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
+        let mut done = Vec::new();
+        for id in ids {
+            let n = tx.execute(
+                "UPDATE files SET exported_ms = ?3 WHERE author = ?1 AND seq = ?2 \
+                 AND state IN ('done', 'local') AND local_path IS NOT NULL",
+                params![blob(&id.author), to_i64(id.seq)?, to_i64(now_ms)?],
+            )?;
+            if n > 0 {
+                done.push(*id);
+            }
+        }
+        tx.commit()?;
+        Ok(done)
+    }
+
+    /// Forgets the local copy of an item and sets its state (`Remote` for a
+    /// received file, `SourceUnavailable` for one this device sent).
+    pub fn clear_local_copy(&self, id: &ItemId, state: FileState) -> Result<()> {
+        let conn = self.lock()?;
+        conn.execute(
+            "UPDATE files SET state = ?3, local_path = NULL, stored_ms = NULL, exported_ms = NULL, \
+             error = NULL, error_code = NULL, done_path = NULL, bytes_done = 0 \
+             WHERE author = ?1 AND seq = ?2",
+            params![blob(&id.author), to_i64(id.seq)?, state.as_str()],
+        )?;
+        Ok(())
+    }
+
+    /// Notes that `peer` received the whole file `id` from this device.
+    pub fn record_handed(&self, id: &ItemId, peer: &DeviceId) -> Result<()> {
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT OR IGNORE INTO handed (author, seq, peer) VALUES (?1, ?2, ?3)",
+            params![blob(&id.author), to_i64(id.seq)?, blob(peer)],
+        )?;
+        Ok(())
+    }
+
+    /// Members that received the file `id` from this device.
+    pub fn handed(&self, id: &ItemId) -> Result<BTreeSet<DeviceId>> {
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare("SELECT peer FROM handed WHERE author = ?1 AND seq = ?2")?;
+        let rows = stmt.query_map(params![blob(&id.author), to_i64(id.seq)?], |r| {
+            device_from_row(r.get(0)?)
+        })?;
+        rows.collect::<rusqlite::Result<BTreeSet<_>>>()
+            .map_err(Into::into)
+    }
+
+    /// Every file item with a local copy (`Done` or `Local`), deleted or not.
+    pub fn stored_files(&self) -> Result<Vec<StoredFile>> {
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare(
+            "SELECT f.author, f.seq, f.state, f.local_path, f.src_size, f.stored_ms, f.exported_ms, \
+             EXISTS (SELECT 1 FROM tombstones t WHERE t.target_author = f.author AND t.target_seq = f.seq) \
+             FROM files f WHERE f.local_path IS NOT NULL AND f.state IN ('done', 'local')",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            let text: String = r.get(3)?;
+            Ok(StoredFile {
+                id: ItemId::new(device_from_row(r.get(0)?)?, r.get::<_, i64>(1)? as u64),
+                state: FileState::parse(&r.get::<_, String>(2)?),
+                path: self.paths.decode(&text),
+                internal: is_internal_text(&text),
+                size: r.get::<_, Option<i64>>(4)?.unwrap_or(0) as u64,
+                stored_ms: r.get::<_, Option<i64>>(5)?.map(|v| v as u64),
+                exported_ms: r.get::<_, Option<i64>>(6)?.map(|v| v as u64),
+                deleted: r.get(7)?,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(Into::into)
+    }
+
+    /// Paths of every local copy and partial download of items that are not
+    /// deleted (what the orphan sweep must keep).
+    pub fn live_paths(&self) -> Result<Vec<PathBuf>> {
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare(
+            "SELECT f.local_path, f.part_path FROM files f WHERE NOT EXISTS \
+             (SELECT 1 FROM tombstones t WHERE t.target_author = f.author AND t.target_seq = f.seq) \
+             AND (f.local_path IS NOT NULL OR f.part_path IS NOT NULL)",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, Option<String>>(0)?,
+                r.get::<_, Option<String>>(1)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (a, b) = row?;
+            out.extend(
+                a.iter()
+                    .chain(b.iter())
+                    .filter_map(|t| self.paths.decode(t)),
+            );
+        }
+        Ok(out)
     }
 
     // ------------------------------------------------------------ settings
@@ -1446,13 +1741,15 @@ impl Store {
 // ---------------------------------------------------------------- helpers
 
 const ITEM_SELECT: &str = "SELECT i.author, i.seq, i.ts, i.kind, i.text, i.name, i.size, i.mime, \
-    i.batch_id, i.rel_path, f.state, f.local_path, f.bytes_done, f.error, f.error_code, f.done_path \
+    i.batch_id, i.rel_path, f.state, f.local_path, f.bytes_done, f.error, f.error_code, f.done_path, \
+    f.stored_ms, f.exported_ms \
     FROM items i LEFT JOIN files f ON f.author = i.author AND f.seq = i.seq";
 
 fn item_from_row(
     r: &rusqlite::Row<'_>,
     me: &DeviceId,
     names: &BTreeMap<DeviceId, String>,
+    paths: &PathCodec,
 ) -> rusqlite::Result<TimelineItem> {
     let author = device_from_row(r.get(0)?)?;
     let seq = r.get::<_, i64>(1)? as u64;
@@ -1472,6 +1769,7 @@ fn item_from_row(
             FileState::Local | FileState::Done => size,
             _ => r.get::<_, Option<i64>>(12)?.unwrap_or(0) as u64,
         };
+        let local: Option<String> = r.get(11)?;
         ItemContent::File(FileItem {
             name: r.get::<_, Option<String>>(5)?.unwrap_or_default(),
             size,
@@ -1482,7 +1780,10 @@ fn item_from_row(
             rel_path: r.get(9)?,
             state,
             bytes_done,
-            local_path: r.get::<_, Option<String>>(11)?.map(PathBuf::from),
+            local_path: local.as_deref().and_then(|t| paths.decode(t)),
+            internal: local.as_deref().is_some_and(is_internal_text),
+            stored_at_ms: r.get::<_, Option<i64>>(16)?.map(|v| v as u64),
+            exported_at_ms: r.get::<_, Option<i64>>(17)?.map(|v| v as u64),
             error: r.get(13)?,
             error_code: r
                 .get::<_, Option<String>>(14)?
@@ -1506,13 +1807,21 @@ fn item_from_row(
     })
 }
 
-fn file_from_row(r: &rusqlite::Row<'_>, id: ItemId) -> rusqlite::Result<FileRow> {
+fn file_from_row(
+    r: &rusqlite::Row<'_>,
+    id: ItemId,
+    paths: &PathCodec,
+) -> rusqlite::Result<FileRow> {
     let hash: Option<Vec<u8>> = r.get(6)?;
+    let local: Option<String> = r.get(1)?;
     Ok(FileRow {
         id,
         state: FileState::parse(&r.get::<_, String>(0)?),
-        local_path: r.get::<_, Option<String>>(1)?.map(PathBuf::from),
-        part_path: r.get::<_, Option<String>>(2)?.map(PathBuf::from),
+        local_path: local.as_deref().and_then(|t| paths.decode(t)),
+        internal: local.as_deref().is_some_and(is_internal_text),
+        part_path: r
+            .get::<_, Option<String>>(2)?
+            .and_then(|t| paths.decode(&t)),
         bytes_done: r.get::<_, i64>(3)? as u64,
         src_size: r.get::<_, Option<i64>>(4)?.map(|v| v as u64),
         src_mtime_ns: r.get(5)?,
@@ -1523,6 +1832,8 @@ fn file_from_row(r: &rusqlite::Row<'_>, id: ItemId) -> rusqlite::Result<FileRow>
             _ => RelayChoice::Unset,
         },
         error: r.get(8)?,
+        stored_ms: r.get::<_, Option<i64>>(9)?.map(|v| v as u64),
+        exported_ms: r.get::<_, Option<i64>>(10)?.map(|v| v as u64),
     })
 }
 
@@ -2608,15 +2919,19 @@ fn commit_op(
             match source {
                 Some(src) => {
                     tx.execute(
-                        "INSERT OR REPLACE INTO files (author, seq, state, local_path, bytes_done, src_size, src_mtime_ns, hash) \
-                         VALUES (?1, ?2, 'local', ?3, ?4, ?4, ?5, ?6)",
+                        "INSERT OR REPLACE INTO files (author, seq, state, local_path, bytes_done, src_size, src_mtime_ns, hash, stored_ms) \
+                         VALUES (?1, ?2, 'local', ?3, ?4, ?4, ?5, ?6, ?7)",
                         params![
                             blob(&op.author),
                             to_i64(op.seq)?,
                             path_to_text(&src.path)?,
                             to_i64(src.size)?,
                             src.mtime_ns,
-                            blake3.as_slice()
+                            blake3.as_slice(),
+                            src.path
+                                .to_str()
+                                .is_some_and(is_internal_text)
+                                .then(|| hlc::wall_ms() as i64)
                         ],
                     )?;
                 }

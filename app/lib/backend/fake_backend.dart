@@ -87,12 +87,12 @@ class FakeBackend implements FerryBeamBackend {
     _settings = NodeSettings(
       relayPolicy: RelayPolicy.standard,
       autoDownloadLimit: mobile ? relayConfirmThresholdBytes : null,
-      downloadDir: mobile
-          ? '/storage/emulated/0/Download/FerryBeam'
-          : r'C:\Users\me\Downloads\FerryBeam',
       relayUrl: config.relayUrl,
       serverUrl: config.serverUrl,
     );
+    _root = mobile
+        ? '/data/user/0/app.ferrybeam/files/ferrybeam/files'
+        : r'C:\Users\me\AppData\Local\FerryBeam\files';
     if (seed) _seedCircle();
     if (autoSimulate) _startScript();
   }
@@ -307,6 +307,127 @@ class FakeBackend implements FerryBeamBackend {
     _events.add(const TimelineChanged());
   }
 
+  /// Pretend `<data dir>/files`.
+  String _root = '';
+
+  @override
+  String? get filesRoot => _started ? _root : null;
+
+  /// Free and total space the fake reports; tests change it.
+  int? volumeFree;
+  int? volumeTotal;
+
+  @override
+  Future<void> sendFilesMoving(List<String> paths) async {
+    movedPaths.addAll(paths);
+    await sendFiles(paths);
+  }
+
+  /// Everything handed to [sendFilesMoving].
+  final movedPaths = <String>[];
+
+  @override
+  Future<void> markExported(List<ItemId> items) async {
+    for (final id in items) {
+      final file = _file(id);
+      if (file == null || file.localPath == null) continue;
+      _replace(file.copyWith(exportedAt: _clock()));
+    }
+    _events.add(const TimelineChanged());
+  }
+
+  bool _stored(FileItem f) =>
+      f.internal &&
+      f.localPath != null &&
+      (f.state == FileState.done || f.state == FileState.local);
+
+  CleanupReport _drop(Iterable<FileItem> files, {required bool dryRun}) {
+    var count = 0, bytes = 0, busy = 0;
+    for (final f in files.toList()) {
+      if (!_stored(f)) {
+        if (f.isActive) busy++;
+        continue;
+      }
+      count++;
+      bytes += f.size;
+      if (dryRun) continue;
+      _replace(
+        f.state == FileState.local
+            ? f.copyWith(
+                state: FileState.sourceUnavailable,
+                clearLocalPath: true,
+              )
+            : f.copyWith(
+                state: FileState.remote,
+                received: 0,
+                clearLocalPath: true,
+              ),
+      );
+    }
+    if (!dryRun && count > 0) _events.add(const TimelineChanged());
+    return CleanupReport(files: count, bytes: bytes, busy: busy);
+  }
+
+  @override
+  Future<CleanupReport> deleteStored(List<ItemId> items) async =>
+      _drop([for (final id in items) ?_file(id)], dryRun: false);
+
+  @override
+  Future<CleanupReport> cleanup({
+    Duration? olderThan,
+    bool exportedOnly = false,
+    bool dryRun = false,
+  }) async {
+    final cutoff = olderThan == null ? null : _clock().subtract(olderThan);
+    return _drop(
+      _items.whereType<FileItem>().where((f) {
+        if (cutoff != null && !(f.storedAt ?? f.timestamp).isBefore(cutoff)) {
+          return false;
+        }
+        return !exportedOnly || f.exportedAt != null;
+      }),
+      dryRun: dryRun,
+    );
+  }
+
+  @override
+  Future<StorageUsage> storageUsage() async {
+    var received = 0, receivedBytes = 0, sent = 0, sentBytes = 0;
+    var exported = 0, exportedBytes = 0;
+    for (final f in _items.whereType<FileItem>().where(_stored)) {
+      if (f.state == FileState.done) {
+        received++;
+        receivedBytes += f.size;
+      } else {
+        sent++;
+        sentBytes += f.size;
+      }
+      if (f.exportedAt != null) {
+        exported++;
+        exportedBytes += f.size;
+      }
+    }
+    final total = receivedBytes + sentBytes;
+    final free = volumeFree, all = volumeTotal;
+    return StorageUsage(
+      totalBytes: total,
+      receivedFiles: received,
+      receivedBytes: receivedBytes,
+      sentFiles: sent,
+      sentBytes: sentBytes,
+      exportedFiles: exported,
+      exportedBytes: exportedBytes,
+      volumeFree: free,
+      volumeTotal: all,
+      overLimit: total > 5 * 1024 * 1024 * 1024,
+      lowSpace: free != null && all != null && free * 10 < all,
+    );
+  }
+
+  /// Raises `storage_warning` as the core does.
+  void simulateStorageWarning({bool overLimit = false, bool lowSpace = true}) =>
+      _events.add(StorageWarning(overLimit: overLimit, lowSpace: lowSpace));
+
   @override
   Future<NodeSettings> settings() async => _settings;
 
@@ -379,6 +500,41 @@ class FakeBackend implements FerryBeamBackend {
 
   /// A file entry from a peer. Starts downloading by itself when it is within
   /// the automatic download limit.
+  /// A file from [fromId] that has already been downloaded, received at
+  /// [at] (default now). For tests of what can be done with received files.
+  ItemId simulateReceivedFile(
+    String fromId,
+    String name,
+    int size, {
+    DateTime? at,
+  }) {
+    final id = _nextId(fromId);
+    final separator = _root.contains('\\') ? '\\' : '/';
+    _append(
+      FileItem(
+        id: id,
+        timestamp: at ?? _clock(),
+        name: name,
+        size: size,
+        mime: _mimeFor(name),
+        state: FileState.done,
+        received: size,
+        localPath: '$_root$separator$name',
+        internal: true,
+        storedAt: at ?? _clock(),
+      ),
+    );
+    return id;
+  }
+
+  /// Points a file entry at [path] (tests: what the core wrote to disk).
+  void simulateLocalPath(ItemId id, String path) {
+    final file = _file(id);
+    if (file == null) return;
+    _replace(file.copyWith(localPath: path));
+    _events.add(const TimelineChanged());
+  }
+
   ItemId simulateIncomingFile(String fromId, String name, int size) {
     final id = _nextId(fromId);
     _append(
@@ -517,14 +673,16 @@ class FakeBackend implements FerryBeamBackend {
     if (received >= file.size) {
       _stopTransfer(id);
       _relayAllowed.remove(id);
-      final separator = _settings.downloadDir.contains('\\') ? '\\' : '/';
+      final separator = _root.contains('\\') ? '\\' : '/';
       _replace(
         file.copyWith(
           state: FileState.done,
           received: file.size,
           bytesPerSecond: 0,
           clearVia: true,
-          localPath: '${_settings.downloadDir}$separator${file.name}',
+          localPath: '$_root$separator${file.name}',
+          internal: true,
+          storedAt: _clock(),
         ),
       );
       _events.add(const TimelineChanged());
@@ -627,7 +785,7 @@ class FakeBackend implements FerryBeamBackend {
       PeerConnection? via,
       String? batch,
     }) {
-      final separator = _settings.downloadDir.contains('\\') ? '\\' : '/';
+      final separator = _root.contains('\\') ? '\\' : '/';
       final item = FileItem(
         id: _nextId(author),
         timestamp: at,
@@ -639,8 +797,10 @@ class FakeBackend implements FerryBeamBackend {
         via: via,
         batchId: batch,
         localPath: state == FileState.done || state == FileState.local
-            ? '${_settings.downloadDir}$separator$name'
+            ? '$_root$separator$name'
             : null,
+        internal: state == FileState.done,
+        storedAt: state == FileState.done ? at : null,
       );
       _items.add(item);
       return item;

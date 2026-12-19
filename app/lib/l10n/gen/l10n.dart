@@ -316,7 +316,7 @@ abstract class L10n {
   /// No description provided for @resetDataBody.
   ///
   /// In en, this message translates to:
-  /// **'This removes this device\'s identity, timeline and settings. You will pair it with your other devices again. Files you already downloaded are not touched.'**
+  /// **'Everything FerryBeam keeps on this device will be deleted: its history, settings and the files it has received. This cannot be undone. Files you already saved somewhere else are not affected. You will then need to pair it with your other devices again.'**
   String get resetDataBody;
 
   /// No description provided for @resetAsNewDevice.
@@ -340,14 +340,8 @@ abstract class L10n {
   /// No description provided for @resetAsNewDeviceBody.
   ///
   /// In en, this message translates to:
-  /// **'Everything FerryBeam keeps on this Mac will be cleared: its history and settings. Your other devices will then see this Mac as a new device, and you will need to pair it with them again. We suggest removing this Mac from the device list on one of your other devices first. Files you already downloaded stay where they are.'**
+  /// **'Everything FerryBeam keeps on this device will be deleted: its history, settings and the files it has received. This cannot be undone. Files you already saved somewhere else are not affected. You will then need to pair it with your other devices again. We suggest removing this device from the device list on one of your other devices first.'**
   String get resetAsNewDeviceBody;
-
-  /// No description provided for @resetAsNewDeviceBodyPhone.
-  ///
-  /// In en, this message translates to:
-  /// **'Everything FerryBeam keeps on this iPhone will be cleared: its history and settings. Your other devices will then see this iPhone as a new device, and you will need to pair it with them again. We suggest removing this iPhone from the device list on one of your other devices first. Files you already received stay where they are.'**
-  String get resetAsNewDeviceBodyPhone;
 
   /// No description provided for @resetAsNewDeviceConfirm.
   ///
@@ -1240,7 +1234,7 @@ abstract class L10n {
   /// No description provided for @deleteBody.
   ///
   /// In en, this message translates to:
-  /// **'It disappears from the timeline on all your devices. Files already saved stay where they are.'**
+  /// **'It disappears from the timeline on all your devices, and FerryBeam\'s copy of the file is deleted too. Copies you saved somewhere else stay where they are.'**
   String get deleteBody;
 
   /// No description provided for @download.
@@ -1254,12 +1248,6 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'Resume'**
   String get resume;
-
-  /// No description provided for @showInFolder.
-  ///
-  /// In en, this message translates to:
-  /// **'Show in folder'**
-  String get showInFolder;
 
   /// No description provided for @filePartial.
   ///
@@ -1276,7 +1264,7 @@ abstract class L10n {
   /// No description provided for @fileSaved.
   ///
   /// In en, this message translates to:
-  /// **'{size}, saved'**
+  /// **'{size}, received'**
   String fileSaved(String size);
 
   /// No description provided for @fileSentFromHere.
@@ -1464,18 +1452,6 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'Up to {size}'**
   String autoDownloadUpTo(String size);
-
-  /// No description provided for @settingsDownloadDir.
-  ///
-  /// In en, this message translates to:
-  /// **'Save files to'**
-  String get settingsDownloadDir;
-
-  /// Where received files are on iPhone, as the Files app shows it; app is the app name.
-  ///
-  /// In en, this message translates to:
-  /// **'Files › On My iPhone › {app}'**
-  String settingsDownloadDirIos(String app);
 
   /// No description provided for @settingsServerUrl.
   ///
@@ -1668,6 +1644,264 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'The network layer did not start'**
   String get probeFailed;
+
+  /// No description provided for @fileSaveAs.
+  ///
+  /// In en, this message translates to:
+  /// **'Save as…'**
+  String get fileSaveAs;
+
+  /// No description provided for @fileSave.
+  ///
+  /// In en, this message translates to:
+  /// **'Save'**
+  String get fileSave;
+
+  /// No description provided for @fileOpenWith.
+  ///
+  /// In en, this message translates to:
+  /// **'Open with another app'**
+  String get fileOpenWith;
+
+  /// No description provided for @fileOpenFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'The file couldn\'t be opened.'**
+  String get fileOpenFailed;
+
+  /// No description provided for @fileNoAppTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Can\'t open this file here'**
+  String get fileNoAppTitle;
+
+  /// No description provided for @fileNoAppBody.
+  ///
+  /// In en, this message translates to:
+  /// **'This device has no app that shows this kind of file. You can try another app, or save the file.'**
+  String get fileNoAppBody;
+
+  /// No description provided for @fileProgramTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'This file is a program'**
+  String get fileProgramTitle;
+
+  /// No description provided for @fileProgramBody.
+  ///
+  /// In en, this message translates to:
+  /// **'To keep your computer safe, FerryBeam doesn\'t open programs directly. If you trust where it came from, save it first and open it from there.'**
+  String get fileProgramBody;
+
+  /// No description provided for @fileSavedDone.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved'**
+  String get fileSavedDone;
+
+  /// No description provided for @fileSavedToPhotos.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved to Photos'**
+  String get fileSavedToPhotos;
+
+  /// No description provided for @fileSaveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'The file couldn\'t be saved.'**
+  String get fileSaveFailed;
+
+  /// No description provided for @exportFreeSpace.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved. Delete this file from FerryBeam to free up {size}?'**
+  String exportFreeSpace(String size);
+
+  /// No description provided for @keepInFerryBeam.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep'**
+  String get keepInFerryBeam;
+
+  /// No description provided for @deleteFromFerryBeam.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete from FerryBeam'**
+  String get deleteFromFerryBeam;
+
+  /// No description provided for @fileRemovedLocal.
+  ///
+  /// In en, this message translates to:
+  /// **'Deleted from FerryBeam'**
+  String get fileRemovedLocal;
+
+  /// No description provided for @fileRemoveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'The file couldn\'t be deleted. Please try again later.'**
+  String get fileRemoveFailed;
+
+  /// No description provided for @imageCounter.
+  ///
+  /// In en, this message translates to:
+  /// **'{index} of {count}'**
+  String imageCounter(int index, int count);
+
+  /// No description provided for @imagePrevious.
+  ///
+  /// In en, this message translates to:
+  /// **'Previous'**
+  String get imagePrevious;
+
+  /// No description provided for @imageNext.
+  ///
+  /// In en, this message translates to:
+  /// **'Next'**
+  String get imageNext;
+
+  /// No description provided for @imageUnreadable.
+  ///
+  /// In en, this message translates to:
+  /// **'This picture can\'t be shown here.'**
+  String get imageUnreadable;
+
+  /// No description provided for @imageOpenInSystem.
+  ///
+  /// In en, this message translates to:
+  /// **'Open with the system viewer'**
+  String get imageOpenInSystem;
+
+  /// No description provided for @settingsStorageSection.
+  ///
+  /// In en, this message translates to:
+  /// **'Storage'**
+  String get settingsStorageSection;
+
+  /// No description provided for @storageUsed.
+  ///
+  /// In en, this message translates to:
+  /// **'FerryBeam is using {size}'**
+  String storageUsed(String size);
+
+  /// No description provided for @storageUnknown.
+  ///
+  /// In en, this message translates to:
+  /// **'Can\'t tell how much space FerryBeam is using right now.'**
+  String get storageUnknown;
+
+  /// No description provided for @storageFileCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 file} other{{count} files}}'**
+  String storageFileCount(int count);
+
+  /// No description provided for @storageDeviceFree.
+  ///
+  /// In en, this message translates to:
+  /// **'{size} free on this device'**
+  String storageDeviceFree(String size);
+
+  /// No description provided for @storageExplain.
+  ///
+  /// In en, this message translates to:
+  /// **'Files you receive are kept inside FerryBeam. To keep one somewhere else, tap Save on it.'**
+  String get storageExplain;
+
+  /// No description provided for @storageExplainDesktop.
+  ///
+  /// In en, this message translates to:
+  /// **'Files you receive are kept inside FerryBeam. To keep one somewhere else, choose Save as on it, or drag it to your desktop or a folder.'**
+  String get storageExplainDesktop;
+
+  /// No description provided for @storageClearOld.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear files older than 30 days'**
+  String get storageClearOld;
+
+  /// No description provided for @storageClearSaved.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear all files you\'ve already saved'**
+  String get storageClearSaved;
+
+  /// No description provided for @storageClearOldTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear files older than 30 days?'**
+  String get storageClearOldTitle;
+
+  /// No description provided for @storageClearOldBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Files received more than 30 days ago will be deleted from FerryBeam on this device. Copies you saved somewhere else stay where they are.'**
+  String get storageClearOldBody;
+
+  /// No description provided for @storageClearSavedTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear files you\'ve already saved?'**
+  String get storageClearSavedTitle;
+
+  /// No description provided for @storageClearSavedBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Files you\'ve already saved somewhere else will be deleted from FerryBeam on this device. The copies you saved stay where they are.'**
+  String get storageClearSavedBody;
+
+  /// No description provided for @storageFrees.
+  ///
+  /// In en, this message translates to:
+  /// **'This frees up {size}.'**
+  String storageFrees(String size);
+
+  /// No description provided for @storageClear.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear'**
+  String get storageClear;
+
+  /// No description provided for @storageCleared.
+  ///
+  /// In en, this message translates to:
+  /// **'Freed up {size}'**
+  String storageCleared(String size);
+
+  /// No description provided for @storageNothing.
+  ///
+  /// In en, this message translates to:
+  /// **'There\'s nothing to clear.'**
+  String get storageNothing;
+
+  /// No description provided for @storageClearFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t clear the files. Please try again later.'**
+  String get storageClearFailed;
+
+  /// No description provided for @storageReminder.
+  ///
+  /// In en, this message translates to:
+  /// **'FerryBeam is using {size}. You can clear older files in Settings.'**
+  String storageReminder(String size);
+
+  /// No description provided for @storageReminderLowDisk.
+  ///
+  /// In en, this message translates to:
+  /// **'This device is running out of space. You can clear files FerryBeam has received in Settings.'**
+  String get storageReminderLowDisk;
+
+  /// No description provided for @storageReminderAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear up space'**
+  String get storageReminderAction;
+
+  /// No description provided for @showInFolder.
+  ///
+  /// In en, this message translates to:
+  /// **'Show in folder'**
+  String get showInFolder;
 }
 
 class _L10nDelegate extends LocalizationsDelegate<L10n> {

@@ -209,7 +209,7 @@ async fn silent_session_is_replaced_but_a_live_one_is_kept() {
     assert!(ok, "relay of the other device is known");
     let other_stopped = other.stop().await;
     let (key, _) =
-        ferrybeam_core::keystore::load_or_create(other_stopped.dir(), &PlainKeyProtector).unwrap();
+        ferrybeam_core::keystore::load_or_create(&other_stopped.dir(), &PlainKeyProtector).unwrap();
     assert_eq!(DeviceId::from(key.public()), other_id);
     let raw = Endpoint::builder(presets::Minimal)
         .secret_key(key)

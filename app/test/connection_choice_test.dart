@@ -11,7 +11,6 @@ const _custom = 'https://my.relay.example';
 const _base = NodeSettings(
   relayPolicy: RelayPolicy.standard,
   autoDownloadLimit: null,
-  downloadDir: '/d',
 );
 
 void main() {

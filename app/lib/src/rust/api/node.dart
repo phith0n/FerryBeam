@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'node.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `circle`, `device`, `event`, `item_id`, `item`, `live_nodes`, `new`, `on_rt`, `pairing`, `parse_item`, `path_string`, `register`, `registry`, `settings`, `upload_state`
+// These functions are ignored because they are not marked as `pub`: `circle`, `device`, `event`, `item_id`, `item`, `live_nodes`, `new`, `on_rt`, `pairing`, `parse_item`, `parse_items`, `path_string`, `register`, `registry`, `report`, `settings`, `to_i64`, `upload_state`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `fmt`, `fmt`, `from`
 
 /// Files at least this large ask before travelling over a relay under the
@@ -27,11 +27,25 @@ abstract class FbNode implements RustOpaqueInterface {
 
   Future<FbCircle> circle();
 
+  /// Cleanup by rule: `older_than_secs` (kept for at least that long) and
+  /// / or `exported_only`. `dry_run` only counts.
+  Future<FbCleanupReport> cleanup({
+    PlatformInt64? olderThanSecs,
+    required bool exportedOnly,
+    required bool dryRun,
+  });
+
   Future<void> confirmRelay({required FbItemId id, required bool allow});
 
+  /// Runs on a flutter_rust_bridge worker thread (not inside a runtime),
+  /// so blocking is fine; it waits a few seconds at most for the relay
+  /// right after start-up (see `Node::create_pairing_ticket`).
   Future<String> createPairingTicket();
 
   Future<void> delete({required FbItemId id});
+
+  /// "Delete from FerryBeam": removes the kept copies; entries stay.
+  Future<FbCleanupReport> deleteStored({required List<FbItemId> ids});
 
   Future<FbDevice> device();
 
@@ -42,6 +56,13 @@ abstract class FbNode implements RustOpaqueInterface {
   /// down or Dart stops listening.
   Stream<FbEvent> events();
 
+  /// Copies the files into `dest_dir` (never replacing anything) and
+  /// records the export; returns the new paths in order.
+  Future<List<String>> export_({
+    required List<FbItemId> ids,
+    required String destDir,
+  });
+
   Future<void> handlePush({required String payload});
 
   Future<FbItem?> item({required FbItemId id});
@@ -49,6 +70,10 @@ abstract class FbNode implements RustOpaqueInterface {
   Future<void> join({required String ticket});
 
   Future<void> leaveCircle();
+
+  /// The app saved these files elsewhere itself (MediaStore, the iOS
+  /// export sheet, Photos).
+  Future<void> markExported({required List<FbItemId> ids});
 
   Future<void> networkChanged();
 
@@ -67,6 +92,11 @@ abstract class FbNode implements RustOpaqueInterface {
 
   Future<List<FbItemId>> sendFiles({required List<String> paths});
 
+  /// Phones: moves the files (the app's temporary copies of what the user
+  /// picked) into FerryBeam and sends them from there. The originals are
+  /// gone afterwards. Desktop: use `send_files`.
+  Future<List<FbItemId>> sendFilesMoving({required List<String> paths});
+
   Future<FbItemId> sendText({required String text});
 
   Future<void> setPushToken({String? token});
@@ -80,6 +110,9 @@ abstract class FbNode implements RustOpaqueInterface {
   /// `Node::start_shared`: idempotent per data directory.
   static Future<FbNode> start({required FbConfig config}) =>
       RustLib.instance.api.crateApiNodeFbNodeStart(config: config);
+
+  /// Space used by FerryBeam (walks the data directory; not per frame).
+  Future<FbStorageUsage> storageUsage();
 
   Future<List<FbItem>> timeline({FbItemId? before, required int limit});
 
@@ -114,6 +147,39 @@ class FbCircle {
           leaving == other.leaving;
 }
 
+/// Result of `delete_stored` / `cleanup`.
+class FbCleanupReport {
+  final PlatformInt64 files;
+  final PlatformInt64 bytes;
+
+  /// Skipped: being transferred.
+  final PlatformInt64 busy;
+
+  /// Skipped: sent by this device and not fetched by every member yet.
+  final PlatformInt64 keptForPeers;
+
+  const FbCleanupReport({
+    required this.files,
+    required this.bytes,
+    required this.busy,
+    required this.keptForPeers,
+  });
+
+  @override
+  int get hashCode =>
+      files.hashCode ^ bytes.hashCode ^ busy.hashCode ^ keptForPeers.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FbCleanupReport &&
+          runtimeType == other.runtimeType &&
+          files == other.files &&
+          bytes == other.bytes &&
+          busy == other.busy &&
+          keptForPeers == other.keptForPeers;
+}
+
 /// Arguments of `FbNode.start`.
 class FbConfig {
   final String dataDir;
@@ -123,9 +189,6 @@ class FbConfig {
 
   /// `windows` / `android` / ...
   final String platform;
-
-  /// Initial download directory; `None` = `<data_dir>/downloads`.
-  final String? downloadDir;
 
   /// Android: 32-byte key-encryption key unwrapped from the Keystore by
   /// Kotlin. Ignored on Windows (DPAPI is used there). `None` elsewhere
@@ -144,7 +207,6 @@ class FbConfig {
     required this.dataDir,
     required this.deviceName,
     required this.platform,
-    this.downloadDir,
     this.keyEncryptionKey,
     required this.enableMdns,
     this.logDirectives,
@@ -156,7 +218,6 @@ class FbConfig {
       dataDir.hashCode ^
       deviceName.hashCode ^
       platform.hashCode ^
-      downloadDir.hashCode ^
       keyEncryptionKey.hashCode ^
       enableMdns.hashCode ^
       logDirectives.hashCode ^
@@ -170,7 +231,6 @@ class FbConfig {
           dataDir == other.dataDir &&
           deviceName == other.deviceName &&
           platform == other.platform &&
-          downloadDir == other.downloadDir &&
           keyEncryptionKey == other.keyEncryptionKey &&
           enableMdns == other.enableMdns &&
           logDirectives == other.logDirectives &&
@@ -216,6 +276,9 @@ class FbDevice {
 /// (Android: Kotlin knows `filesDir` and the public Downloads directory).
 class FbDirs {
   final String? dataDir;
+
+  /// Windows: `Downloads\FerryBeam`, a sensible default destination for
+  /// "save" (export). The core no longer downloads into it.
   final String? downloadDir;
 
   const FbDirs({this.dataDir, this.downloadDir});
@@ -304,6 +367,15 @@ sealed class FbEvent with _$FbEvent {
     required String message,
     FbItemId? item,
   }) = FbEvent_Error;
+
+  /// FerryBeam uses more than 5 GB, or the device has less than 10% free
+  /// (sent when a condition becomes true; read `storage_usage` at start).
+  const factory FbEvent.storageWarning({
+    required PlatformInt64 totalBytes,
+    PlatformInt64? volumeFree,
+    required bool overLimit,
+    required bool lowSpace,
+  }) = FbEvent_StorageWarning;
   const factory FbEvent.lagged({required PlatformInt64 missed}) =
       FbEvent_Lagged;
 }
@@ -318,7 +390,20 @@ class FbFile {
   /// `FileState::as_str()`.
   final String state;
   final PlatformInt64 bytesDone;
+
+  /// `Local`: the source; `Done`: this device's copy. Files FerryBeam
+  /// keeps are resolved against the current data directory: preview this.
   final String? localPath;
+
+  /// `local_path` is kept by FerryBeam (inside the data directory): it can
+  /// be exported and cleaned up. `false`: a desktop file sent in place.
+  final bool internal;
+
+  /// When the kept copy appeared (Unix ms).
+  final PlatformInt64? storedAtMs;
+
+  /// When the file was last exported (Unix ms).
+  final PlatformInt64? exportedAtMs;
   final String? error;
   final String? errorCode;
 
@@ -338,6 +423,9 @@ class FbFile {
     required this.state,
     required this.bytesDone,
     this.localPath,
+    required this.internal,
+    this.storedAtMs,
+    this.exportedAtMs,
     this.error,
     this.errorCode,
     required this.path,
@@ -354,6 +442,9 @@ class FbFile {
       state.hashCode ^
       bytesDone.hashCode ^
       localPath.hashCode ^
+      internal.hashCode ^
+      storedAtMs.hashCode ^
+      exportedAtMs.hashCode ^
       error.hashCode ^
       errorCode.hashCode ^
       path.hashCode ^
@@ -372,6 +463,9 @@ class FbFile {
           state == other.state &&
           bytesDone == other.bytesDone &&
           localPath == other.localPath &&
+          internal == other.internal &&
+          storedAtMs == other.storedAtMs &&
+          exportedAtMs == other.exportedAtMs &&
           error == other.error &&
           errorCode == other.errorCode &&
           path == other.path &&
@@ -514,14 +608,12 @@ class FbSettings {
   /// `default` / `direct_only` / `offline`.
   final String relayPolicy;
   final PlatformInt64? autoDownloadLimit;
-  final String downloadDir;
   final String? relayUrl;
   final String? serverUrl;
 
   const FbSettings({
     required this.relayPolicy,
     this.autoDownloadLimit,
-    required this.downloadDir,
     this.relayUrl,
     this.serverUrl,
   });
@@ -530,7 +622,6 @@ class FbSettings {
   int get hashCode =>
       relayPolicy.hashCode ^
       autoDownloadLimit.hashCode ^
-      downloadDir.hashCode ^
       relayUrl.hashCode ^
       serverUrl.hashCode;
 
@@ -541,9 +632,80 @@ class FbSettings {
           runtimeType == other.runtimeType &&
           relayPolicy == other.relayPolicy &&
           autoDownloadLimit == other.autoDownloadLimit &&
-          downloadDir == other.downloadDir &&
           relayUrl == other.relayUrl &&
           serverUrl == other.serverUrl;
+}
+
+/// `Node::storage_usage`.
+class FbStorageUsage {
+  final PlatformInt64 receivedFiles;
+  final PlatformInt64 receivedBytes;
+  final PlatformInt64 sentFiles;
+  final PlatformInt64 sentBytes;
+
+  /// Of the two kinds above, the files that were exported.
+  final PlatformInt64 exportedFiles;
+  final PlatformInt64 exportedBytes;
+  final PlatformInt64 partialBytes;
+
+  /// Everything in the data directory (database included).
+  final PlatformInt64 totalBytes;
+  final PlatformInt64? volumeFree;
+  final PlatformInt64? volumeTotal;
+
+  /// Above 5 GB.
+  final bool overLimit;
+
+  /// Less than 10% of the volume free.
+  final bool lowSpace;
+
+  const FbStorageUsage({
+    required this.receivedFiles,
+    required this.receivedBytes,
+    required this.sentFiles,
+    required this.sentBytes,
+    required this.exportedFiles,
+    required this.exportedBytes,
+    required this.partialBytes,
+    required this.totalBytes,
+    this.volumeFree,
+    this.volumeTotal,
+    required this.overLimit,
+    required this.lowSpace,
+  });
+
+  @override
+  int get hashCode =>
+      receivedFiles.hashCode ^
+      receivedBytes.hashCode ^
+      sentFiles.hashCode ^
+      sentBytes.hashCode ^
+      exportedFiles.hashCode ^
+      exportedBytes.hashCode ^
+      partialBytes.hashCode ^
+      totalBytes.hashCode ^
+      volumeFree.hashCode ^
+      volumeTotal.hashCode ^
+      overLimit.hashCode ^
+      lowSpace.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FbStorageUsage &&
+          runtimeType == other.runtimeType &&
+          receivedFiles == other.receivedFiles &&
+          receivedBytes == other.receivedBytes &&
+          sentFiles == other.sentFiles &&
+          sentBytes == other.sentBytes &&
+          exportedFiles == other.exportedFiles &&
+          exportedBytes == other.exportedBytes &&
+          partialBytes == other.partialBytes &&
+          totalBytes == other.totalBytes &&
+          volumeFree == other.volumeFree &&
+          volumeTotal == other.volumeTotal &&
+          overLimit == other.overLimit &&
+          lowSpace == other.lowSpace;
 }
 
 /// A file this device is serving to another device (`Node::uploads`).

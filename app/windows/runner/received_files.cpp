@@ -1,0 +1,237 @@
+#include "received_files.h"
+
+#include <shellapi.h>
+#include <shlguid.h>
+#include <shlobj.h>
+#include <shobjidl.h>
+
+#include <algorithm>
+#include <cwctype>
+#include <thread>
+
+namespace {
+
+using flutter::EncodableMap;
+using flutter::EncodableValue;
+
+std::wstring Wide(const std::string& utf8) {
+  if (utf8.empty()) return std::wstring();
+  int length = ::MultiByteToWideChar(CP_UTF8, 0, utf8.data(),
+                                     static_cast<int>(utf8.size()), nullptr, 0);
+  std::wstring wide(length, L'\0');
+  ::MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()),
+                        wide.data(), length);
+  return wide;
+}
+
+std::string Narrow(const std::wstring& wide) {
+  if (wide.empty()) return std::string();
+  int length = ::WideCharToMultiByte(CP_UTF8, 0, wide.data(),
+                                     static_cast<int>(wide.size()), nullptr, 0,
+                                     nullptr, nullptr);
+  std::string utf8(length, '\0');
+  ::WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()),
+                        utf8.data(), length, nullptr, nullptr);
+  return utf8;
+}
+
+std::wstring Lower(std::wstring text) {
+  std::transform(text.begin(), text.end(), text.begin(),
+                 [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
+  return text;
+}
+
+const std::string* StringArg(const EncodableMap* args, const char* key) {
+  if (!args) return nullptr;
+  auto it = args->find(EncodableValue(key));
+  if (it == args->end()) return nullptr;
+  return std::get_if<std::string>(&it->second);
+}
+
+// Kinds of file Windows would run rather than show (the same list as
+// isProgramFile in lib/ui/files/file_kind.dart).
+bool IsProgram(const std::filesystem::path& file) {
+  static const wchar_t* kPrograms[] = {
+      L".exe", L".msi", L".msix", L".msixbundle", L".appx", L".appxbundle",
+      L".bat", L".cmd", L".com", L".scr", L".pif", L".cpl", L".msc", L".ps1",
+      L".psm1", L".vbs", L".vbe", L".js", L".jse", L".wsf", L".wsh", L".hta",
+      L".lnk", L".url", L".reg", L".inf", L".jar", L".appref-ms",
+      L".application", L".gadget", L".scf", L".settingcontent-ms",
+      L".library-ms", L".search-ms", L".chm", L".diagcab", L".xll", L".iso",
+      L".img", L".vhd", L".vhdx"};
+  const std::wstring ext = Lower(file.extension().wstring());
+  for (const wchar_t* program : kPrograms) {
+    if (ext == program) return true;
+  }
+  return false;
+}
+
+// A background copy's outcome, handed to the UI thread through kCopyDone.
+struct CopyDone {
+  std::unique_ptr<flutter::MethodResult<EncodableValue>> result;
+  DWORD error = ERROR_SUCCESS;
+};
+
+}  // namespace
+
+ReceivedFiles::ReceivedFiles(HWND window) : window_(window) {}
+
+std::optional<std::filesystem::path> ReceivedFiles::Checked(
+    const std::string& utf8) const {
+  if (!root_ || utf8.empty()) return std::nullopt;
+  std::error_code error;
+  const std::filesystem::path file =
+      std::filesystem::canonical(std::filesystem::path(Wide(utf8)), error);
+  if (error || !std::filesystem::is_regular_file(file, error) || error) {
+    return std::nullopt;
+  }
+  const std::wstring base = Lower(root_->wstring()) + L"\\";
+  const std::wstring path = Lower(file.wstring());
+  if (path.compare(0, base.size(), base) != 0 ||
+      Lower(file.extension().wstring()) == L".fbpart") {
+    return std::nullopt;
+  }
+  return file;
+}
+
+bool ReceivedFiles::HandleMethodCall(
+    const flutter::MethodCall<EncodableValue>& call,
+    std::unique_ptr<flutter::MethodResult<EncodableValue>>& result) {
+  const std::string& method = call.method_name();
+  const auto* args = std::get_if<EncodableMap>(call.arguments());
+
+  if (method == "setFilesRoot") {
+    if (const std::string* root = StringArg(args, "root"); root && !root_) {
+      std::error_code error;
+      std::filesystem::path dir = std::filesystem::path(Wide(*root));
+      // The directory may not exist before the first download.
+      std::filesystem::create_directories(dir, error);
+      auto canonical = std::filesystem::canonical(dir, error);
+      if (!error) root_ = canonical;
+    }
+    result->Success();
+  } else if (method == "downloadsDirectory") {
+    PWSTR path = nullptr;
+    if (SUCCEEDED(::SHGetKnownFolderPath(FOLDERID_Downloads, 0, nullptr, &path))) {
+      result->Success(EncodableValue(Narrow(path)));
+    } else {
+      result->Success();
+    }
+    ::CoTaskMemFree(path);
+  } else if (method == "previewFile" || method == "openWith") {
+    const std::string* path = StringArg(args, "path");
+    auto file = path ? Checked(*path) : std::nullopt;
+    if (!file || IsProgram(*file)) {
+      result->Success(EncodableValue("failed"));
+    } else if (method == "previewFile") {
+      result->Success(EncodableValue(Preview(*file)));
+    } else {
+      result->Success(EncodableValue(OpenWith(*file)));
+    }
+  } else if (method == "copyOut") {
+    const std::string* source = StringArg(args, "source");
+    const std::string* destination = StringArg(args, "destination");
+    auto file = source ? Checked(*source) : std::nullopt;
+    if (!file || !destination || destination->empty()) {
+      result->Error("refused", "not a received file");
+    } else {
+      CopyOut(*file, Wide(*destination), std::move(result));
+    }
+  } else if (method == "dragOut") {
+    const std::string* path = StringArg(args, "path");
+    auto file = path ? Checked(*path) : std::nullopt;
+    result->Success(EncodableValue(file ? DragOut(*file) : false));
+  } else {
+    return false;
+  }
+  return true;
+}
+
+std::string ReceivedFiles::Preview(const std::filesystem::path& file) const {
+  const std::wstring path = file.wstring();
+  SHELLEXECUTEINFOW info = {sizeof(info)};
+  // No "How do you want to open this?" box from here: without a program the
+  // UI offers "Open with" itself.
+  info.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+  info.hwnd = window_;
+  info.lpVerb = L"open";
+  info.lpFile = path.c_str();
+  info.nShow = SW_SHOWNORMAL;
+  if (::ShellExecuteExW(&info)) return "opened";
+  const DWORD error = ::GetLastError();
+  return error == ERROR_NO_ASSOCIATION ? "noApp" : "failed";
+}
+
+std::string ReceivedFiles::OpenWith(const std::filesystem::path& file) const {
+  const std::wstring path = file.wstring();
+  OPENASINFO info = {};
+  info.pcszFile = path.c_str();
+  info.oaifInFlags = OAIF_ALLOW_REGISTRATION | OAIF_EXEC;
+  const HRESULT hr = ::SHOpenWithDialog(window_, &info);
+  if (SUCCEEDED(hr)) return "opened";
+  return hr == HRESULT_FROM_WIN32(ERROR_CANCELLED) ? "cancelled" : "failed";
+}
+
+void ReceivedFiles::CopyOut(
+    const std::filesystem::path& source, const std::wstring& destination,
+    std::unique_ptr<flutter::MethodResult<EncodableValue>> result) {
+  auto done = new CopyDone{std::move(result)};
+  HWND window = window_;
+  std::thread([source, destination, done, window]() {
+    // Copy next to the destination first, then put it in place, so an
+    // existing file (the user agreed to replace it) is only replaced by a
+    // complete copy.
+    const std::wstring temp = destination + L".ferrybeam-partial";
+    if (!::CopyFileW(source.wstring().c_str(), temp.c_str(), FALSE) ||
+        !::MoveFileExW(temp.c_str(), destination.c_str(),
+                       MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+      done->error = ::GetLastError();
+      ::DeleteFileW(temp.c_str());
+    }
+    if (!::PostMessageW(window, ReceivedFiles::kCopyDone, 0,
+                        reinterpret_cast<LPARAM>(done))) {
+      // The window is gone; nobody is waiting any more.
+      delete done;
+    }
+  }).detach();
+}
+
+bool ReceivedFiles::HandleMessage(UINT message, WPARAM, LPARAM lparam) {
+  if (message != kCopyDone) return false;
+  std::unique_ptr<CopyDone> done(reinterpret_cast<CopyDone*>(lparam));
+  if (done->error == ERROR_SUCCESS) {
+    done->result->Success();
+  } else {
+    done->result->Error("copy_failed",
+                        "CopyFile failed: " + std::to_string(done->error));
+  }
+  return true;
+}
+
+bool ReceivedFiles::DragOut(const std::filesystem::path& file) {
+  // Only while the left button is still down (the drag started in Flutter).
+  if ((::GetKeyState(VK_LBUTTON) & 0x8000) == 0) return false;
+  IShellItem* item = nullptr;
+  if (FAILED(::SHCreateItemFromParsingName(file.wstring().c_str(), nullptr,
+                                           IID_PPV_ARGS(&item)))) {
+    return false;
+  }
+  IDataObject* data = nullptr;
+  HRESULT hr = item->BindToHandler(nullptr, BHID_DataObject, IID_PPV_ARGS(&data));
+  item->Release();
+  if (FAILED(hr)) return false;
+  DWORD effect = DROPEFFECT_NONE;
+  // Copy only: FerryBeam keeps its own. Runs a modal loop until the drop.
+  hr = ::SHDoDragDrop(window_, data, nullptr, DROPEFFECT_COPY, &effect);
+  data->Release();
+
+  // OLE swallowed the button-up; tell the Flutter view the button is up so
+  // it does not think it is still being dragged.
+  if (HWND view = ::GetWindow(window_, GW_CHILD)) {
+    POINT at;
+    ::GetCursorPos(&at);
+    ::ScreenToClient(view, &at);
+    ::PostMessageW(view, WM_LBUTTONUP, 0, MAKELPARAM(at.x, at.y));
+  }
+  return hr == DRAGDROP_S_DROP && (effect & DROPEFFECT_COPY) != 0;
+}

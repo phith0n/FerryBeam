@@ -56,7 +56,7 @@ extension FbEventPatterns on FbEvent {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( FbEvent_Subscribed value)?  subscribed,TResult Function( FbEvent_TimelineChanged value)?  timelineChanged,TResult Function( FbEvent_CircleChanged value)?  circleChanged,TResult Function( FbEvent_SendPreparing value)?  sendPreparing,TResult Function( FbEvent_TransferProgress value)?  transferProgress,TResult Function( FbEvent_PeerState value)?  peerState,TResult Function( FbEvent_PairingRequest value)?  pairingRequest,TResult Function( FbEvent_RelayConfirmNeeded value)?  relayConfirmNeeded,TResult Function( FbEvent_UploadProgress value)?  uploadProgress,TResult Function( FbEvent_Error value)?  error,TResult Function( FbEvent_Lagged value)?  lagged,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( FbEvent_Subscribed value)?  subscribed,TResult Function( FbEvent_TimelineChanged value)?  timelineChanged,TResult Function( FbEvent_CircleChanged value)?  circleChanged,TResult Function( FbEvent_SendPreparing value)?  sendPreparing,TResult Function( FbEvent_TransferProgress value)?  transferProgress,TResult Function( FbEvent_PeerState value)?  peerState,TResult Function( FbEvent_PairingRequest value)?  pairingRequest,TResult Function( FbEvent_RelayConfirmNeeded value)?  relayConfirmNeeded,TResult Function( FbEvent_UploadProgress value)?  uploadProgress,TResult Function( FbEvent_Error value)?  error,TResult Function( FbEvent_StorageWarning value)?  storageWarning,TResult Function( FbEvent_Lagged value)?  lagged,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case FbEvent_Subscribed() when subscribed != null:
@@ -69,7 +69,8 @@ return peerState(_that);case FbEvent_PairingRequest() when pairingRequest != nul
 return pairingRequest(_that);case FbEvent_RelayConfirmNeeded() when relayConfirmNeeded != null:
 return relayConfirmNeeded(_that);case FbEvent_UploadProgress() when uploadProgress != null:
 return uploadProgress(_that);case FbEvent_Error() when error != null:
-return error(_that);case FbEvent_Lagged() when lagged != null:
+return error(_that);case FbEvent_StorageWarning() when storageWarning != null:
+return storageWarning(_that);case FbEvent_Lagged() when lagged != null:
 return lagged(_that);case _:
   return orElse();
 
@@ -88,7 +89,7 @@ return lagged(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( FbEvent_Subscribed value)  subscribed,required TResult Function( FbEvent_TimelineChanged value)  timelineChanged,required TResult Function( FbEvent_CircleChanged value)  circleChanged,required TResult Function( FbEvent_SendPreparing value)  sendPreparing,required TResult Function( FbEvent_TransferProgress value)  transferProgress,required TResult Function( FbEvent_PeerState value)  peerState,required TResult Function( FbEvent_PairingRequest value)  pairingRequest,required TResult Function( FbEvent_RelayConfirmNeeded value)  relayConfirmNeeded,required TResult Function( FbEvent_UploadProgress value)  uploadProgress,required TResult Function( FbEvent_Error value)  error,required TResult Function( FbEvent_Lagged value)  lagged,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( FbEvent_Subscribed value)  subscribed,required TResult Function( FbEvent_TimelineChanged value)  timelineChanged,required TResult Function( FbEvent_CircleChanged value)  circleChanged,required TResult Function( FbEvent_SendPreparing value)  sendPreparing,required TResult Function( FbEvent_TransferProgress value)  transferProgress,required TResult Function( FbEvent_PeerState value)  peerState,required TResult Function( FbEvent_PairingRequest value)  pairingRequest,required TResult Function( FbEvent_RelayConfirmNeeded value)  relayConfirmNeeded,required TResult Function( FbEvent_UploadProgress value)  uploadProgress,required TResult Function( FbEvent_Error value)  error,required TResult Function( FbEvent_StorageWarning value)  storageWarning,required TResult Function( FbEvent_Lagged value)  lagged,}){
 final _that = this;
 switch (_that) {
 case FbEvent_Subscribed():
@@ -101,7 +102,8 @@ return peerState(_that);case FbEvent_PairingRequest():
 return pairingRequest(_that);case FbEvent_RelayConfirmNeeded():
 return relayConfirmNeeded(_that);case FbEvent_UploadProgress():
 return uploadProgress(_that);case FbEvent_Error():
-return error(_that);case FbEvent_Lagged():
+return error(_that);case FbEvent_StorageWarning():
+return storageWarning(_that);case FbEvent_Lagged():
 return lagged(_that);}
 }
 /// A variant of `map` that fallback to returning `null`.
@@ -116,7 +118,7 @@ return lagged(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( FbEvent_Subscribed value)?  subscribed,TResult? Function( FbEvent_TimelineChanged value)?  timelineChanged,TResult? Function( FbEvent_CircleChanged value)?  circleChanged,TResult? Function( FbEvent_SendPreparing value)?  sendPreparing,TResult? Function( FbEvent_TransferProgress value)?  transferProgress,TResult? Function( FbEvent_PeerState value)?  peerState,TResult? Function( FbEvent_PairingRequest value)?  pairingRequest,TResult? Function( FbEvent_RelayConfirmNeeded value)?  relayConfirmNeeded,TResult? Function( FbEvent_UploadProgress value)?  uploadProgress,TResult? Function( FbEvent_Error value)?  error,TResult? Function( FbEvent_Lagged value)?  lagged,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( FbEvent_Subscribed value)?  subscribed,TResult? Function( FbEvent_TimelineChanged value)?  timelineChanged,TResult? Function( FbEvent_CircleChanged value)?  circleChanged,TResult? Function( FbEvent_SendPreparing value)?  sendPreparing,TResult? Function( FbEvent_TransferProgress value)?  transferProgress,TResult? Function( FbEvent_PeerState value)?  peerState,TResult? Function( FbEvent_PairingRequest value)?  pairingRequest,TResult? Function( FbEvent_RelayConfirmNeeded value)?  relayConfirmNeeded,TResult? Function( FbEvent_UploadProgress value)?  uploadProgress,TResult? Function( FbEvent_Error value)?  error,TResult? Function( FbEvent_StorageWarning value)?  storageWarning,TResult? Function( FbEvent_Lagged value)?  lagged,}){
 final _that = this;
 switch (_that) {
 case FbEvent_Subscribed() when subscribed != null:
@@ -129,7 +131,8 @@ return peerState(_that);case FbEvent_PairingRequest() when pairingRequest != nul
 return pairingRequest(_that);case FbEvent_RelayConfirmNeeded() when relayConfirmNeeded != null:
 return relayConfirmNeeded(_that);case FbEvent_UploadProgress() when uploadProgress != null:
 return uploadProgress(_that);case FbEvent_Error() when error != null:
-return error(_that);case FbEvent_Lagged() when lagged != null:
+return error(_that);case FbEvent_StorageWarning() when storageWarning != null:
+return storageWarning(_that);case FbEvent_Lagged() when lagged != null:
 return lagged(_that);case _:
   return null;
 
@@ -147,7 +150,7 @@ return lagged(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  subscribed,TResult Function( FbItemId? item)?  timelineChanged,TResult Function()?  circleChanged,TResult Function( PlatformInt64 sendId,  PlatformInt64 filesDone,  PlatformInt64 filesTotal,  PlatformInt64 bytesDone,  PlatformInt64 bytesTotal)?  sendPreparing,TResult Function( FbItemId item,  String state,  PlatformInt64 bytesDone,  PlatformInt64 total,  String path)?  transferProgress,TResult Function( String device,  String state)?  peerState,TResult Function( FbPairingRequest request)?  pairingRequest,TResult Function( FbItemId item,  PlatformInt64 size)?  relayConfirmNeeded,TResult Function( PlatformInt64 uploadId,  FbItemId item,  String peer,  String state,  PlatformInt64 bytesSent,  PlatformInt64 total,  String path)?  uploadProgress,TResult Function( String code,  String message,  FbItemId? item)?  error,TResult Function( PlatformInt64 missed)?  lagged,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  subscribed,TResult Function( FbItemId? item)?  timelineChanged,TResult Function()?  circleChanged,TResult Function( PlatformInt64 sendId,  PlatformInt64 filesDone,  PlatformInt64 filesTotal,  PlatformInt64 bytesDone,  PlatformInt64 bytesTotal)?  sendPreparing,TResult Function( FbItemId item,  String state,  PlatformInt64 bytesDone,  PlatformInt64 total,  String path)?  transferProgress,TResult Function( String device,  String state)?  peerState,TResult Function( FbPairingRequest request)?  pairingRequest,TResult Function( FbItemId item,  PlatformInt64 size)?  relayConfirmNeeded,TResult Function( PlatformInt64 uploadId,  FbItemId item,  String peer,  String state,  PlatformInt64 bytesSent,  PlatformInt64 total,  String path)?  uploadProgress,TResult Function( String code,  String message,  FbItemId? item)?  error,TResult Function( PlatformInt64 totalBytes,  PlatformInt64? volumeFree,  bool overLimit,  bool lowSpace)?  storageWarning,TResult Function( PlatformInt64 missed)?  lagged,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case FbEvent_Subscribed() when subscribed != null:
 return subscribed();case FbEvent_TimelineChanged() when timelineChanged != null:
@@ -159,7 +162,8 @@ return peerState(_that.device,_that.state);case FbEvent_PairingRequest() when pa
 return pairingRequest(_that.request);case FbEvent_RelayConfirmNeeded() when relayConfirmNeeded != null:
 return relayConfirmNeeded(_that.item,_that.size);case FbEvent_UploadProgress() when uploadProgress != null:
 return uploadProgress(_that.uploadId,_that.item,_that.peer,_that.state,_that.bytesSent,_that.total,_that.path);case FbEvent_Error() when error != null:
-return error(_that.code,_that.message,_that.item);case FbEvent_Lagged() when lagged != null:
+return error(_that.code,_that.message,_that.item);case FbEvent_StorageWarning() when storageWarning != null:
+return storageWarning(_that.totalBytes,_that.volumeFree,_that.overLimit,_that.lowSpace);case FbEvent_Lagged() when lagged != null:
 return lagged(_that.missed);case _:
   return orElse();
 
@@ -178,7 +182,7 @@ return lagged(_that.missed);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  subscribed,required TResult Function( FbItemId? item)  timelineChanged,required TResult Function()  circleChanged,required TResult Function( PlatformInt64 sendId,  PlatformInt64 filesDone,  PlatformInt64 filesTotal,  PlatformInt64 bytesDone,  PlatformInt64 bytesTotal)  sendPreparing,required TResult Function( FbItemId item,  String state,  PlatformInt64 bytesDone,  PlatformInt64 total,  String path)  transferProgress,required TResult Function( String device,  String state)  peerState,required TResult Function( FbPairingRequest request)  pairingRequest,required TResult Function( FbItemId item,  PlatformInt64 size)  relayConfirmNeeded,required TResult Function( PlatformInt64 uploadId,  FbItemId item,  String peer,  String state,  PlatformInt64 bytesSent,  PlatformInt64 total,  String path)  uploadProgress,required TResult Function( String code,  String message,  FbItemId? item)  error,required TResult Function( PlatformInt64 missed)  lagged,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  subscribed,required TResult Function( FbItemId? item)  timelineChanged,required TResult Function()  circleChanged,required TResult Function( PlatformInt64 sendId,  PlatformInt64 filesDone,  PlatformInt64 filesTotal,  PlatformInt64 bytesDone,  PlatformInt64 bytesTotal)  sendPreparing,required TResult Function( FbItemId item,  String state,  PlatformInt64 bytesDone,  PlatformInt64 total,  String path)  transferProgress,required TResult Function( String device,  String state)  peerState,required TResult Function( FbPairingRequest request)  pairingRequest,required TResult Function( FbItemId item,  PlatformInt64 size)  relayConfirmNeeded,required TResult Function( PlatformInt64 uploadId,  FbItemId item,  String peer,  String state,  PlatformInt64 bytesSent,  PlatformInt64 total,  String path)  uploadProgress,required TResult Function( String code,  String message,  FbItemId? item)  error,required TResult Function( PlatformInt64 totalBytes,  PlatformInt64? volumeFree,  bool overLimit,  bool lowSpace)  storageWarning,required TResult Function( PlatformInt64 missed)  lagged,}) {final _that = this;
 switch (_that) {
 case FbEvent_Subscribed():
 return subscribed();case FbEvent_TimelineChanged():
@@ -190,7 +194,8 @@ return peerState(_that.device,_that.state);case FbEvent_PairingRequest():
 return pairingRequest(_that.request);case FbEvent_RelayConfirmNeeded():
 return relayConfirmNeeded(_that.item,_that.size);case FbEvent_UploadProgress():
 return uploadProgress(_that.uploadId,_that.item,_that.peer,_that.state,_that.bytesSent,_that.total,_that.path);case FbEvent_Error():
-return error(_that.code,_that.message,_that.item);case FbEvent_Lagged():
+return error(_that.code,_that.message,_that.item);case FbEvent_StorageWarning():
+return storageWarning(_that.totalBytes,_that.volumeFree,_that.overLimit,_that.lowSpace);case FbEvent_Lagged():
 return lagged(_that.missed);}
 }
 /// A variant of `when` that fallback to returning `null`
@@ -205,7 +210,7 @@ return lagged(_that.missed);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  subscribed,TResult? Function( FbItemId? item)?  timelineChanged,TResult? Function()?  circleChanged,TResult? Function( PlatformInt64 sendId,  PlatformInt64 filesDone,  PlatformInt64 filesTotal,  PlatformInt64 bytesDone,  PlatformInt64 bytesTotal)?  sendPreparing,TResult? Function( FbItemId item,  String state,  PlatformInt64 bytesDone,  PlatformInt64 total,  String path)?  transferProgress,TResult? Function( String device,  String state)?  peerState,TResult? Function( FbPairingRequest request)?  pairingRequest,TResult? Function( FbItemId item,  PlatformInt64 size)?  relayConfirmNeeded,TResult? Function( PlatformInt64 uploadId,  FbItemId item,  String peer,  String state,  PlatformInt64 bytesSent,  PlatformInt64 total,  String path)?  uploadProgress,TResult? Function( String code,  String message,  FbItemId? item)?  error,TResult? Function( PlatformInt64 missed)?  lagged,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  subscribed,TResult? Function( FbItemId? item)?  timelineChanged,TResult? Function()?  circleChanged,TResult? Function( PlatformInt64 sendId,  PlatformInt64 filesDone,  PlatformInt64 filesTotal,  PlatformInt64 bytesDone,  PlatformInt64 bytesTotal)?  sendPreparing,TResult? Function( FbItemId item,  String state,  PlatformInt64 bytesDone,  PlatformInt64 total,  String path)?  transferProgress,TResult? Function( String device,  String state)?  peerState,TResult? Function( FbPairingRequest request)?  pairingRequest,TResult? Function( FbItemId item,  PlatformInt64 size)?  relayConfirmNeeded,TResult? Function( PlatformInt64 uploadId,  FbItemId item,  String peer,  String state,  PlatformInt64 bytesSent,  PlatformInt64 total,  String path)?  uploadProgress,TResult? Function( String code,  String message,  FbItemId? item)?  error,TResult? Function( PlatformInt64 totalBytes,  PlatformInt64? volumeFree,  bool overLimit,  bool lowSpace)?  storageWarning,TResult? Function( PlatformInt64 missed)?  lagged,}) {final _that = this;
 switch (_that) {
 case FbEvent_Subscribed() when subscribed != null:
 return subscribed();case FbEvent_TimelineChanged() when timelineChanged != null:
@@ -217,7 +222,8 @@ return peerState(_that.device,_that.state);case FbEvent_PairingRequest() when pa
 return pairingRequest(_that.request);case FbEvent_RelayConfirmNeeded() when relayConfirmNeeded != null:
 return relayConfirmNeeded(_that.item,_that.size);case FbEvent_UploadProgress() when uploadProgress != null:
 return uploadProgress(_that.uploadId,_that.item,_that.peer,_that.state,_that.bytesSent,_that.total,_that.path);case FbEvent_Error() when error != null:
-return error(_that.code,_that.message,_that.item);case FbEvent_Lagged() when lagged != null:
+return error(_that.code,_that.message,_that.item);case FbEvent_StorageWarning() when storageWarning != null:
+return storageWarning(_that.totalBytes,_that.volumeFree,_that.overLimit,_that.lowSpace);case FbEvent_Lagged() when lagged != null:
 return lagged(_that.missed);case _:
   return null;
 
@@ -864,6 +870,80 @@ code: null == code ? _self.code : code // ignore: cast_nullable_to_non_nullable
 as String,message: null == message ? _self.message : message // ignore: cast_nullable_to_non_nullable
 as String,item: freezed == item ? _self.item : item // ignore: cast_nullable_to_non_nullable
 as FbItemId?,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class FbEvent_StorageWarning extends FbEvent {
+  const FbEvent_StorageWarning({required this.totalBytes, this.volumeFree, required this.overLimit, required this.lowSpace}): super._();
+  
+
+ final  PlatformInt64 totalBytes;
+ final  PlatformInt64? volumeFree;
+ final  bool overLimit;
+ final  bool lowSpace;
+
+/// Create a copy of FbEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$FbEvent_StorageWarningCopyWith<FbEvent_StorageWarning> get copyWith => _$FbEvent_StorageWarningCopyWithImpl<FbEvent_StorageWarning>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is FbEvent_StorageWarning&&(identical(other.totalBytes, totalBytes) || other.totalBytes == totalBytes)&&(identical(other.volumeFree, volumeFree) || other.volumeFree == volumeFree)&&(identical(other.overLimit, overLimit) || other.overLimit == overLimit)&&(identical(other.lowSpace, lowSpace) || other.lowSpace == lowSpace));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,totalBytes,volumeFree,overLimit,lowSpace);
+}
+
+@override
+String toString() {
+    return 'FbEvent.storageWarning(totalBytes: $totalBytes, volumeFree: $volumeFree, overLimit: $overLimit, lowSpace: $lowSpace)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $FbEvent_StorageWarningCopyWith<$Res> implements $FbEventCopyWith<$Res> {
+  factory $FbEvent_StorageWarningCopyWith(FbEvent_StorageWarning value, $Res Function(FbEvent_StorageWarning) _then) = _$FbEvent_StorageWarningCopyWithImpl;
+@useResult
+$Res call({
+ PlatformInt64 totalBytes, PlatformInt64? volumeFree, bool overLimit, bool lowSpace
+});
+
+
+
+
+}
+/// @nodoc
+class _$FbEvent_StorageWarningCopyWithImpl<$Res>
+    implements $FbEvent_StorageWarningCopyWith<$Res> {
+  _$FbEvent_StorageWarningCopyWithImpl(this._self, this._then);
+
+  final FbEvent_StorageWarning _self;
+  final $Res Function(FbEvent_StorageWarning) _then;
+
+/// Create a copy of FbEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? totalBytes = null,Object? volumeFree = freezed,Object? overLimit = null,Object? lowSpace = null,}) {
+  return _then(FbEvent_StorageWarning(
+totalBytes: null == totalBytes ? _self.totalBytes : totalBytes // ignore: cast_nullable_to_non_nullable
+as PlatformInt64,volumeFree: freezed == volumeFree ? _self.volumeFree : volumeFree // ignore: cast_nullable_to_non_nullable
+as PlatformInt64?,overLimit: null == overLimit ? _self.overLimit : overLimit // ignore: cast_nullable_to_non_nullable
+as bool,lowSpace: null == lowSpace ? _self.lowSpace : lowSpace // ignore: cast_nullable_to_non_nullable
+as bool,
   ));
 }
 

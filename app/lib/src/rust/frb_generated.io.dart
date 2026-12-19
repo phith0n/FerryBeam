@@ -80,6 +80,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FbCircle dco_decode_fb_circle(dynamic raw);
 
   @protected
+  FbCleanupReport dco_decode_fb_cleanup_report(dynamic raw);
+
+  @protected
   FbConfig dco_decode_fb_config(dynamic raw);
 
   @protected
@@ -111,6 +114,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   FbSettings dco_decode_fb_settings(dynamic raw);
+
+  @protected
+  FbStorageUsage dco_decode_fb_storage_usage(dynamic raw);
 
   @protected
   FbUpload dco_decode_fb_upload(dynamic raw);
@@ -228,6 +234,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FbCircle sse_decode_fb_circle(SseDeserializer deserializer);
 
   @protected
+  FbCleanupReport sse_decode_fb_cleanup_report(SseDeserializer deserializer);
+
+  @protected
   FbConfig sse_decode_fb_config(SseDeserializer deserializer);
 
   @protected
@@ -259,6 +268,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   FbSettings sse_decode_fb_settings(SseDeserializer deserializer);
+
+  @protected
+  FbStorageUsage sse_decode_fb_storage_usage(SseDeserializer deserializer);
 
   @protected
   FbUpload sse_decode_fb_upload(SseDeserializer deserializer);
@@ -398,6 +410,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_fb_circle(FbCircle self, SseSerializer serializer);
 
   @protected
+  void sse_encode_fb_cleanup_report(
+    FbCleanupReport self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_fb_config(FbConfig self, SseSerializer serializer);
 
   @protected
@@ -432,6 +450,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_fb_settings(FbSettings self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_fb_storage_usage(
+    FbStorageUsage self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_fb_upload(FbUpload self, SseSerializer serializer);

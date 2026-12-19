@@ -8,6 +8,7 @@ import 'package:flutter/widgets.dart';
 import 'package:pasteboard/pasteboard.dart';
 
 import '../dev/flags.dart';
+import '../ui/files/file_kind.dart';
 import 'platform_services.dart';
 
 /// [PlatformServices] for the real Windows, macOS, Android and iOS apps.
@@ -117,7 +118,6 @@ class RealPlatformServices implements PlatformServices {
     }
     return NativeNodeEnvironment(
       dataDir: raw['dataDir']! as String,
-      downloadDir: raw['downloadDir'] as String?,
       deviceName:
           raw['deviceName'] as String? ??
           (Platform.isAndroid
@@ -211,6 +211,119 @@ class RealPlatformServices implements PlatformServices {
     } else if (Platform.isMacOS) {
       await Process.start('/usr/bin/open', ['-R', path]);
     }
+  }
+
+  // ------------------------------------------------------- received files
+
+  /// The channel that owns file handling on this platform.
+  MethodChannel? get _files => Platform.isAndroid
+      ? _android
+      : Platform.isIOS
+      ? _ios
+      : _desktopOs
+      ? _desktop
+      : null;
+
+  Map<String, Object?> _fileArgs(LocalFile file) => {
+    'path': file.path,
+    'name': file.name,
+    'mime': file.mime,
+    'kind': isImageFile(file.name, file.mime)
+        ? 'image'
+        : isVideoFile(file.name, file.mime)
+        ? 'video'
+        : 'file',
+  };
+
+  static OpenResult _openResult(String? raw) => switch (raw) {
+    // A cancelled app picker is not a failure worth a message.
+    'opened' || 'cancelled' => OpenResult.opened,
+    'noApp' => OpenResult.noApp,
+    _ => OpenResult.failed,
+  };
+
+  @override
+  Future<void> setFilesRoot(String root) async {
+    await _files?.invokeMethod<void>('setFilesRoot', {'root': root});
+  }
+
+  @override
+  Future<OpenResult> preview(LocalFile file) async {
+    final channel = _files;
+    if (channel == null) return OpenResult.failed;
+    return _openResult(
+      await channel.invokeMethod<String>('previewFile', _fileArgs(file)),
+    );
+  }
+
+  @override
+  Future<OpenResult> openWith(LocalFile file) async {
+    final channel = _files;
+    if (channel == null) return OpenResult.failed;
+    final chinese =
+        WidgetsBinding.instance.platformDispatcher.locale.languageCode == 'zh';
+    return _openResult(
+      await channel.invokeMethod<String>('openWith', {
+        ..._fileArgs(file),
+        // macOS: the last entry of the app menu.
+        'other': chinese ? '其他…' : 'Other…',
+      }),
+    );
+  }
+
+  @override
+  Future<PhoneSave> saveToPhone(LocalFile file) async {
+    final channel = Platform.isAndroid
+        ? _android
+        : Platform.isIOS
+        ? _ios
+        : null;
+    if (channel == null) {
+      throw UnsupportedError('saveToPhone is for Android and iOS');
+    }
+    final where = await channel.invokeMethod<String>(
+      'saveToPhone',
+      _fileArgs(file),
+    );
+    return PhoneSave(switch (where) {
+      'photos' => SavedTo.photos,
+      'files' => SavedTo.files,
+      _ => null,
+    });
+  }
+
+  @override
+  Future<String?> pickSaveLocation(String suggestedName) async {
+    if (!_desktopOs) return null;
+    final downloads = await _desktop.invokeMethod<String>('downloadsDirectory');
+    final location = await getSaveLocation(
+      suggestedName: suggestedName,
+      initialDirectory: downloads,
+    );
+    return location?.path;
+  }
+
+  /// Native on both computers: on macOS `FileManager.copyItem` keeps the
+  /// quarantine mark unchanged (measured; `copyfile(COPYFILE_ALL)` rewrites
+  /// it), and the copy is checked and re-marked if it went missing; on
+  /// Windows `CopyFileW` keeps alternate data streams.
+  @override
+  Future<void> copyOut(String source, String destination) async {
+    if (!_desktopOs) throw UnsupportedError('copyOut is for computers');
+    await _desktop.invokeMethod<void>('copyOut', {
+      'source': source,
+      'destination': destination,
+    });
+  }
+
+  @override
+  bool get canDragOut => _desktopOs;
+
+  @override
+  Future<bool> dragOut(LocalFile file) async {
+    if (!_desktopOs) return false;
+    return await _desktop.invokeMethod<bool>('dragOut', _fileArgs(file)) ??
+        false;
   }
 
   @override
@@ -332,14 +445,12 @@ class NativeNodeEnvironment {
   const NativeNodeEnvironment({
     required this.dataDir,
     required this.deviceName,
-    this.downloadDir,
     this.keyEncryptionKey,
     this.outboxDir,
   });
 
   final String dataDir;
   final String deviceName;
-  final String? downloadDir;
 
   /// iOS: where copies of picked files are kept (`lib/state/outbox.dart`).
   final String? outboxDir;

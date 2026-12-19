@@ -7,6 +7,9 @@
 /// (docs/core-api.md sections 4 and 7).
 library;
 
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
+    show PlatformInt64;
+
 import '../src/rust/api/node.dart';
 import 'models.dart';
 
@@ -92,7 +95,6 @@ Circle circleFromCore(FbCircle c) => Circle(
 NodeSettings settingsFromCore(FbSettings s) => NodeSettings(
   relayPolicy: relayPolicyFromCore(s.relayPolicy),
   autoDownloadLimit: s.autoDownloadLimit?.toInt(),
-  downloadDir: s.downloadDir,
   relayUrl: s.relayUrl,
   serverUrl: s.serverUrl,
 );
@@ -100,7 +102,6 @@ NodeSettings settingsFromCore(FbSettings s) => NodeSettings(
 FbSettings settingsToCore(NodeSettings s) => FbSettings(
   relayPolicy: relayPolicyToCore(s.relayPolicy),
   autoDownloadLimit: s.autoDownloadLimit,
-  downloadDir: s.downloadDir,
   relayUrl: s.relayUrl,
   serverUrl: s.serverUrl,
 );
@@ -147,8 +148,36 @@ TimelineItem itemFromCore(FbItem i, {int bytesPerSecond = 0}) {
         : (f.donePath == null ? null : connectionFromCore(f.donePath!)),
     localPath: f.localPath,
     error: f.errorCode ?? f.error,
+    internal: f.internal,
+    storedAt: _time(f.storedAtMs),
+    exportedAt: _time(f.exportedAtMs),
   );
 }
+
+DateTime? _time(PlatformInt64? ms) =>
+    ms == null ? null : DateTime.fromMillisecondsSinceEpoch(ms.toInt());
+
+StorageUsage storageFromCore(FbStorageUsage u) => StorageUsage(
+  totalBytes: u.totalBytes.toInt(),
+  receivedFiles: u.receivedFiles.toInt(),
+  receivedBytes: u.receivedBytes.toInt(),
+  sentFiles: u.sentFiles.toInt(),
+  sentBytes: u.sentBytes.toInt(),
+  exportedFiles: u.exportedFiles.toInt(),
+  exportedBytes: u.exportedBytes.toInt(),
+  partialBytes: u.partialBytes.toInt(),
+  volumeFree: u.volumeFree?.toInt(),
+  volumeTotal: u.volumeTotal?.toInt(),
+  overLimit: u.overLimit,
+  lowSpace: u.lowSpace,
+);
+
+CleanupReport cleanupFromCore(FbCleanupReport r) => CleanupReport(
+  files: r.files.toInt(),
+  bytes: r.bytes.toInt(),
+  busy: r.busy.toInt(),
+  keptForPeers: r.keptForPeers.toInt(),
+);
 
 /// Turns one bridge event into app events. `Subscribed` is handled by
 /// `RustBackend` itself and maps to nothing here. A lag or being removed
@@ -158,6 +187,9 @@ List<BackendEvent> eventsFromCore(FbEvent e, {int bytesPerSecond = 0}) =>
       FbEvent_Subscribed() => const [],
       FbEvent_TimelineChanged() => const [TimelineChanged()],
       FbEvent_CircleChanged() => const [CircleChanged()],
+      FbEvent_StorageWarning(:final overLimit, :final lowSpace) => [
+        StorageWarning(overLimit: overLimit, lowSpace: lowSpace),
+      ],
       FbEvent_SendPreparing(
         :final sendId,
         :final filesDone,

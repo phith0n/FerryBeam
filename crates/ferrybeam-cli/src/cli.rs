@@ -137,6 +137,41 @@ pub enum Command {
         /// 最长等待秒数（默认不限）
         #[arg(long, value_name = "SECS")]
         timeout: Option<u64>,
+        /// 下载完成后复制一份到这个目录（同 export；不能与 --no-wait 同用）
+        #[arg(long, value_name = "DIR", conflicts_with = "no_wait")]
+        to: Option<PathBuf>,
+    },
+    /// 把收到的文件复制出来（文件夹条目按相对路径重建目录；不覆盖已有文件）
+    Export {
+        /// 条目 ID（可多个）
+        #[arg(required = true, num_args = 1..)]
+        ids: Vec<String>,
+        /// 目标目录
+        #[arg(long, value_name = "DIR")]
+        to: PathBuf,
+    },
+    /// 查看 FerryBeam 占用的空间
+    Storage,
+    /// 清理 FerryBeam 保管的文件（时间线条目保留，可再下载）
+    Cleanup {
+        /// 只清理多少天以前存入的
+        #[arg(long, value_name = "DAYS")]
+        older_than_days: Option<u64>,
+        /// 只清理导出（保存）过的
+        #[arg(long)]
+        exported: bool,
+        /// 不加条件时必须给出：清理全部（仍不删正在传输、本机发出且还有设备没取走的）
+        #[arg(long, conflicts_with_all = ["older_than_days", "exported"])]
+        all: bool,
+        /// 只统计，不删除
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// 从 FerryBeam 删除这些条目保管的文件（条目保留）
+    DeleteLocal {
+        /// 条目 ID（可多个）
+        #[arg(required = true, num_args = 1..)]
+        ids: Vec<String>,
     },
     /// 取消下载
     Cancel {
@@ -166,9 +201,6 @@ pub enum Command {
         /// 自动下载上限：字节数，可带 K/M/G 后缀；none = 不限；0 = 全部手动
         #[arg(long, value_parser = check_limit, value_name = "SIZE")]
         auto_download_limit: Option<String>,
-        /// 下载目录
-        #[arg(long, value_name = "DIR")]
-        download_dir: Option<PathBuf>,
         /// 自建中转地址；none = 用默认中转
         #[arg(long, value_name = "URL")]
         relay_url: Option<String>,
@@ -225,10 +257,8 @@ impl Command {
                     *p = std::path::absolute(&*p)?;
                 }
             }
-            Command::Set {
-                download_dir: Some(d),
-                ..
-            } => *d = std::path::absolute(&*d)?,
+            Command::Export { to, .. } => *to = std::path::absolute(&*to)?,
+            Command::Download { to: Some(d), .. } => *d = std::path::absolute(&*d)?,
             Command::Text { text } if text.len() == 1 && text[0] == "-" => {
                 let mut s = String::new();
                 std::io::Read::read_to_string(&mut std::io::stdin(), &mut s)?;

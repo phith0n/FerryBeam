@@ -111,10 +111,12 @@ app/
 | `join(ticket)` | `join(ticket)` | 对方确认后才完成 |
 | `respondPairing(id, accept:)` | `respond_pairing` | |
 | `removeMember(id)` / `rename(name)` | 同名 | |
-| `sendText(text)` / `sendFiles(paths)` | 同名 | 只引用路径 |
+| `sendText(text)` / `sendFiles(paths)` | 同名 | 只引用路径（电脑） |
+| `sendFilesMoving(paths)` | `send_files_moving` | 手机：把应用自己的缓存副本移进 `<数据目录>/files/sent/` 再发送 |
+| `markExported` / `deleteStored` / `cleanup(dryRun)` / `storageUsage` | 同名（core-api 第 16 节） | 收到的文件存应用内部，见第 11 节；`filesRoot` = `<数据目录>/files` |
 | `timeline({before, limit})` | `timeline(before, limit)` | 新的在前；`before` 是 `ItemId(author, seq)` |
 | `download` / `cancel` / `confirmRelay(item, allow:)` / `delete` | 同名 | |
-| `settings()` / `setSettings()` | 同名 | `NodeSettings`：中转策略、自动下载上限、下载目录、中转与服务端地址 |
+| `settings()` / `setSettings()` | 同名 | `NodeSettings`：中转策略、自动下载上限、中转与服务端地址（下载目录已删除，2026-11-16） |
 | `setPushToken(token)` / `handlePush(payload)` | 同名 | `payload` 是 FCM data（`t` / `from` / `p`） |
 | `events()` | `events()` | 广播流，不重放 |
 | `shutdown()` | 同名 | |
@@ -128,7 +130,8 @@ awaitingDirect / done / local / sourceUnavailable / failed`。界面对每一种
 
 另外几处为接真实核心库而加的接口变化（`FakeBackend` 同步实现）：
 `pendingPairingRequests()`（界面晚于事件出现时补读配对请求，`AppController.init` 会调用）；
-`TransferProgress.state`（核心库的进度事件带状态，例如最后一条是 `done`）；`NodeConfig.downloadDir`（初始下载目录）。
+`TransferProgress.state`（核心库的进度事件带状态，例如最后一条是 `done`）。`NodeConfig.downloadDir` 已随内部存储删除；
+事件新增 `StorageWarning`（核心库 `storage_warning`，启动时不发，应用启动时自己读 `storageUsage`）。
 
 ### RustBackend（`lib/backend/rust_backend.dart`）
 
@@ -168,7 +171,9 @@ awaitingDirect / done / local / sourceUnavailable / failed`。界面对每一种
 
 ### 数据目录、下载目录、密钥
 
-| | 数据目录 | 下载目录（初始值，用户可在设置里改，Android 只读） | 设备私钥保护 |
+**2026-11-16 起收到的文件存在应用内部**（`<数据目录>/files/`，见第 11 节），下表"下载目录"一列只对旧版本收到的文件有意义。
+
+| | 数据目录 | 下载目录（旧版本；已取消） | 设备私钥保护 |
 |---|---|---|---|
 | Windows | `%LOCALAPPDATA%\FerryBeam`（已知文件夹 API） | 用户"下载"已知文件夹 `\FerryBeam` | DPAPI（当前用户，附加熵 `ferrybeam identity key v1`），`rust/src/keys.rs` |
 | Android | `files/ferrybeam`（应用私有） | `/storage/emulated/0/Download/FerryBeam` | Keystore：`KeyVault.kt` 在 Keystore 里生成 AES-256-GCM 包裹密钥，用它加密一个随机 32 字节 KEK 存在 `files/kek.bin`；启动时 Kotlin 解出 KEK 经通道交给 Rust，Rust 用 ChaCha20-Poly1305 封装身份密钥（`identity.key` = `FBK1` + `FBS1` + nonce + 密文）。Keystore 不可用时退回核心库的 `PlainKeyProtector`（日志里有告警） |
@@ -947,7 +952,7 @@ ios/
     NetworkWatcher.swift        NWPathMonitor → 桥接库的 ferrybeam_network_changed（与 macOS 同一份代码，多一个 poke）
     FilePicker.swift            "照片 / 文件"菜单，PHPicker 与文档选择器，选中的文件移进 Library/Caches/outbox
     Info.plist                  显示名 $(FB_DISPLAY_NAME)、FBKeychainAccessGroup、本地网络与相机用途说明、Bonjour 服务类型、
-                                UIFileSharingEnabled + LSSupportsOpeningDocumentsInPlace
+                                （UIFileSharingEnabled / LSSupportsOpeningDocumentsInPlace 已于 2026-11-16 去掉，见第 11 节）
     en.lproj / zh-Hans.lproj    InfoPlist.strings（权限说明）、Localizable.strings（"照片 / 文件 / 取消"）
 lib/main.dart                   iOS 的平台枚举、桥接库路径、节点环境；iOS 上 enableMdns = false；带钩子必须是 dev 风味
 lib/platform/                   isIOS；app.ferrybeam/ios 通道；iosTestPaths（测试路径解析到数据容器）
@@ -970,7 +975,7 @@ test/outbox_test.dart、test/app_controller_test.dart   Outbox 单元测试、�
 | 项 | iOS 上 |
 |---|---|
 | 数据目录 | `Library/Application Support/FerryBeam`（0700，不进备份），"文件"App 看不到 |
-| 下载目录 | `Documents`，"文件"App 里是"我的 iPhone › FerryBeam"（dev 风味是"FerryBeam Dev"），设置页也这样显示；下载中的 `.fbpart` 也在这里 |
+| 下载目录 | （已取消，2026-11-16 起收到的文件存在数据目录的 `files/received/`，见第 11 节）原为 `Documents`，"文件"App 里是"我的 iPhone › FerryBeam" |
 | 发出的文件 | 从照片或"文件"选中后移进 `Library/Caches/outbox/<n>/<原文件名>`；删除条目、重新开始、启动时清理（见 docs/ios.md） |
 | 身份私钥 | `identity.key` 68 字节 `FBK1FBS1…`，KEK 在钥匙串（服务名 `<Bundle ID>.identity-kek`，账户 `v1`，访问组 `365SB2575S.<Bundle ID>`） |
 | 设备名 | `UIDevice.current.name`，iOS 16 起即"iPhone" |
@@ -1036,3 +1041,94 @@ xcrun devicectl device process launch --device $DEV --terminate-existing app.fer
 （相机权限框文字）；"+" 弹出"照片 / 文件"，各发一个；在"文件"App → 我的 iPhone → FerryBeam 里看到收到的文件；
 传一个大文件时按 Home 键回到桌面，半分钟内传完的应该完成，传不完的回到 FerryBeam 后接着传；FerryBeam 在后台时另一台设备发文字，
 应该有通知（第一次会先问通知权限）；切换 Wi-Fi / 蜂窝后两边仍能互发。
+
+## 11. 收到的文件存在应用内部（2026-11-16，分支 `internal-storage`）
+
+产品决定和核心库接口见 `docs/design.md` 第 14 节、`docs/core-api.md` 第 16 节。本节是应用层的做法。
+
+### 11.1 界面
+
+| 位置 | 行为 |
+|---|---|
+| 时间线文件卡片（`ui/timeline/entries.dart`） | 图片（按扩展名判断：jpg/jpeg/png/gif/webp/bmp/wbmp/heic/heif，不看对方声明的 mime）显示缩略图（280×180 裁切）；其他显示图标、文件名、大小。整张卡片可点 |
+| 点击 | 图片 → 应用内查看器（`ui/files/image_viewer.dart`：双指/滚轮缩放、双击放大、左右滑或箭头/方向键切换同一时间线里的图片、Esc 关闭）；其他已收到的文件 → 系统预览；系统没有能打开的应用 → "这里打不开这个文件"对话框：用其他应用打开 / 保存 |
+| 图片太大 | 先只读图片头（`ui/files/safe_image.dart`，`ImageDescriptor`，不解码像素）：超过 50 MB 或 1 亿像素不在应用内解码，改走系统预览；缩略图不显示 |
+| Windows 上的程序类文件 | exe、msi、bat、cmd、ps1、vbs、js、lnk、url、reg、iso 等（`ui/files/file_kind.dart` 的 `isProgramFile`，原生侧同一份列表）**不一键打开**，提示"为了电脑的安全……请先保存，再从保存的位置打开" |
+| 已完成文件下方 | "保存"（手机）/"另存为…"（电脑）按钮 |
+| 更多菜单 | 保存 / 另存为…、用其他应用打开、删除。删除仍是"从所有设备删除这条"（核心库会一并删掉内部文件），文案已说明 |
+| 拖出（电脑） | 用鼠标按住已收到的文件卡片拖动超过 8 像素，交给系统拖放：拖到桌面 / 文件夹即复制一份，内部保留 |
+| 导出后 | 保存 / 另存为 / 拖出成功后调 `mark_exported`；文件超过 100 MB 时弹"已保存。要从 FerryBeam 里删除这个文件，腾出 X 空间吗？"（保留 / 从 FerryBeam 删除 → `delete_stored`） |
+| 设置 › 存储空间（`ui/settings/storage_section.dart`） | "FerryBeam 占用了 X"、文件数、设备剩余空间；说明"收到的文件保存在 FerryBeam 里……"；两个按钮"清理 30 天前的文件""清理所有已保存过的文件"：先 `cleanup(dry_run)` 算出"可以腾出 X"，二次确认后才清理；没有可清理的直接提示。原来的"文件保存位置"一行去掉 |
+| 提醒 | `storage_usage` 的 `over_limit`（5 GiB）或 `low_space`（剩余不足 10%）为真时，时间线顶部出现一次提示（去清理 / 知道了）。"只提醒一次"记在 `<数据目录>/ui-storage.json`，条件解除后清掉记录，再次满足会再提醒一次。核心库的 `storage_warning` 事件只用来触发重读 |
+| 旧版本存到"下载"目录的文件（`internal = false`） | 电脑上保留"在文件夹中显示"；不走系统预览、不能另存为 / 拖出（不在内部目录） |
+| 手机发送 | "+"选的文件、Android 分享进来的文件都是应用自己的缓存副本，改用 `send_files_moving`（核心库移进内部）；电脑和测试钩子 `--send-file` 仍用 `send_files` |
+
+### 11.2 平台能力（`PlatformServices` 新增，输入是一个本地文件路径）
+
+| 方法 | iOS（`ios/Runner/ReceivedFiles.swift`） | macOS（`macos/Runner/ReceivedFiles.swift`） | Android（`ReceivedFiles.kt`） | Windows（`runner/received_files.cpp`） |
+|---|---|---|---|---|
+| `setFilesRoot` | 记下 `<数据目录>/files`，只认第一次 | 同左 | 同左 | 同左 |
+| `preview` | `QLPreviewController`（关闭 Markup 编辑）；`canPreview` 为否回 `noApp` | `QLPreviewPanel`（窗口接管面板），**显示的是 APFS 克隆副本**（见下） | `ACTION_VIEW` + FileProvider 地址；没有应用回 `noApp` | `ShellExecuteEx`（不弹系统的选程序框，没有关联回 `noApp`）；程序类拒绝 |
+| `openWith` | 系统分享菜单 | 能打开此类文件的应用菜单 +"其他…"（`NSOpenPanel` 选应用） | 系统选择器（`createChooser`） | `SHOpenWithDialog` |
+| `saveToPhone` | 图片 / 视频：`PHPhotoLibrary` 只写入权限存"照片"；其他或"照片"不收：`UIDocumentPickerViewController(forExporting:asCopy:)`（存储到文件） | — | Android 10+ 图片 / 视频写 MediaStore（`Pictures/FerryBeam`、`Movies/FerryBeam`，无需权限）；其他或旧系统：`ACTION_CREATE_DOCUMENT` | — |
+| `pickSaveLocation` | — | `file_selector` 的保存对话框，起始目录"下载"（`downloadsDirectory`） | — | 同左（`FOLDERID_Downloads`） |
+| `copyOut` | — | `FileManager.copyItem` 到临时文件再替换；核对隔离标记，缺了按原值补 | — | 后台线程 `CopyFileW` 到临时文件再 `MoveFileEx` 替换（保留备用数据流） |
+| `dragOut` | — | `NSFilePromiseProvider`：落点给出目录，我们自己复制（同 `copyOut` 的隔离标记处理，重名加"(1)"），只允许复制；结束后给 Flutter 补一个 mouseUp | — | `SHDoDragDrop`（外壳数据对象，只允许复制）；结束后补 `WM_LBUTTONUP`。COM 初始化改为 `OleInitialize` |
+
+**文件名**：另存为的建议名、拖出后的文件名一律用内部文件的名字（路径最后一段，核心库清洗过的），
+不用对方声明的 `FileItem.name`（可能含 `/`、`..`、双向文字控制符）；Windows 拖出用的是外壳对象，名字本来就是磁盘上的。
+界面上显示文件名（时间线、查看器、通知、Android 前台服务标题）一律用 `FileItem.displayName`：去掉 U+202A–202E、U+2066–2069、U+200E/200F，
+防止"invoice<U+202E>fdp.exe"显示成"invoiceexe.pdf"这类伪装。
+
+**macOS Quick Look 的 Markup**：macOS SDK 的 QuickLookUI 头文件里没有 `editingModeFor` 之类的开关（iOS 有，已设 `.disabled`），
+而 Markup 会直接存回它显示的文件。所以预览前先在 `$TMPDIR/FerryBeam-preview/<随机>/` 里做一个 `clonefile` 克隆（APFS 上不占空间；
+不支持克隆的卷上退回复制），面板显示克隆；预览结束和下次启动时删掉这个目录。实测 `clonefile` 原样保留 `com.apple.quarantine`。
+
+所有原生实现都再核对一次路径：规范化（解开符号链接）后必须在 `<数据目录>/files/` 下、是普通文件、不是 `.fbpart`，否则拒绝。
+
+**隔离标记（macOS）实测**：给源文件打 `com.apple.quarantine = 0081;6755a1b2;FerryBeam;`，`FileManager.copyItem` 复制出的文件原值不变；
+`copyfile(COPYFILE_ALL)` 复制出的变成 `0281;<当前时间>;;`（仍有标记，但内容被改写），所以用前者。
+
+**Android FileProvider**：`app.ferrybeam.files`，`exported=false`、`grantUriPermissions=true`；`res/xml/file_paths.xml` 只开放
+`ferrybeam/files/received/` 和 `ferrybeam/files/sent/`。每次只把一个文件的地址放进 intent（`data` + `ClipData`），只给
+`FLAG_GRANT_READ_URI_PERMISSION`。交给其他应用的类型按扩展名（`MimeTypeMap`）取。分享入口拒绝本应用自己的提供者（authority 以包名开头），
+所以这个提供者的地址分享回 FerryBeam 会被拒。带 `--data-dir` 的测试实例数据目录不在 `files/ferrybeam` 下，FileProvider 给不出地址，预览会失败（只影响测试）。
+
+**iOS 权限**：新增 `NSPhotoLibraryAddUsageDescription`（只写入，中英文）。`UIFileSharingEnabled` / `LSSupportsOpeningDocumentsInPlace`
+**已去掉**（主管决定）："文件"App 里不再出现 FerryBeam 文件夹，暴露面更小；旧版本留在 `Documents` 里的文件不管；导出走"存储到文件"不受影响。
+
+**"清除本机数据 / 作为新设备重新开始"**（老板决定，所有平台一致）：收到的文件随数据目录一起删除，不移动、不保留。
+确认框统一文案"这台设备上 FerryBeam 保存的记录、设置和收到的文件都会被删除，无法恢复。已经保存到其他地方的文件不受影响。
+之后需要和其他设备重新配对。"（"重新开始"再加一句"建议先在另一台设备的设备列表里移除这台设备"），确认按钮是危险色。
+原来区分 Mac / iPhone 的 `resetAsNewDeviceBodyPhone` 删除。
+
+### 11.3 测试
+
+`test/app_test.dart` 组 'received files'、'storage'（FakeBackend）：点文档走系统预览、没有应用时提供"用其他应用打开"、
+图片查看器切换与关闭、超限图片走系统预览、电脑另存为（复制 + 记录导出）、取消不动、手机保存大文件后询问并删除 / 保留、
+Windows 程序文件不打开、未下载的文件点了不动、手机发送走 `sendFilesMoving` / 电脑不走、存储空间显示、清理 30 天前（dry run 数字、取消、确认）、
+没有已保存过的文件时直接提示、只清理已保存过的、5 GB 提醒只出现一次、核心库 `storage_warning` 触发重读、剩余空间不足的提醒和"去清理"。
+`test/safe_image_test.dart`：用真实 PNG 文件验证图片头检查。
+
+### 11.3a 已定的取舍与待办
+
+- 文件菜单的"删除"仍是"从所有设备删除这条"（核心库一并删除内部文件）；"只删本机这份"只出现在导出后的询问和存储清理里（主管同意）。
+- 电脑"另存为"用系统保存对话框（可改名、可确认覆盖）+ 原生复制 + `mark_exported`，不用核心库的 `export`（主管同意）。
+- **待办（主管决定本轮不做）**：多个文件一次保存 / 按文件夹（`rel_path`）整体导出；导出大文件的进度；iPad 上把文件拖出；
+  iOS 分享菜单里"存储到文件"不记为"已保存过"；Windows 打开内部文件时没有"来自网络"标记（Mark of the Web）；
+  Android 旧版本存在 `Download/FerryBeam` 的外部文件在手机上不能预览、没有操作按钮；
+  Windows 原生代码未编译、拖出后补发 `WM_LBUTTONUP` 的效果未验证。
+
+### 11.4 构建与本机验证（2026-11-16，接上 core-storage 的桥接层之后）
+
+| 项 | 结果 |
+|---|---|
+| `flutter analyze` / `flutter test` | 无问题；96 通过、1 跳过（Windows 专用端到端） |
+| `flutter build macos --release` / `flutter build ios --release` / `flutter build apk --release --target-platform android-arm64` | 都成功（2 分 43 秒 / 1 分 18 秒 / 2 分 33 秒） |
+| `tool/build_test_hooks_macos.sh` / `tool/build_test_hooks_ios.sh` | 都成功；正式包钩子字符串 0 / 7，dev 包 7 / 7；iOS dev 包签名团队 365SB2575S |
+| release APK 里的 FileProvider | `aapt2 dump`：`exported=false`、`grantUriPermissions=true`、`app.ferrybeam.files`；路径表只有 `ferrybeam/files/received/` 和 `ferrybeam/files/sent/` |
+| iOS 包的 `NSPhotoLibraryAddUsageDescription` | 在 `Info.plist` 里，中英文 `InfoPlist.strings` 都打进包 |
+| Mac 双实例（dev 包，`--data-dir`） | A 发 3 MB → B 收到，落在 `B/files/received/<作者前 16 位>-<序号>/small-A.bin`，SHA-256 一致，带 `com.apple.quarantine = 0081;…;FerryBeam;`，直连 |
+| 预览、用其他应用打开、保存、拖出、存储空间页、提醒的实际界面操作 | **未验证**：需要人点屏幕（Mac / iPhone 由主管安排）；Android / Windows 本轮不测 |
+| Windows 原生代码 | **未编译验证**（这台 Mac 编不了） |
+

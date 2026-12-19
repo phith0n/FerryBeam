@@ -97,7 +97,6 @@ Future<void> main(List<String> args) async {
       dataDir: env.dataDir,
       deviceName: options.deviceName ?? env.deviceName,
       platform: devicePlatform,
-      downloadDir: env.downloadDir,
     );
   }
   final controller = AppController(backend, outboxDir: outboxDir);
@@ -122,6 +121,10 @@ Future<void> main(List<String> args) async {
       !File('${config.dataDir}${Platform.pathSeparator}identity.key')
           .existsSync();
   await controller.init(config);
+  // Previews and exports only ever reach files below this directory; the
+  // native side refuses anything else.
+  final filesRoot = backend.filesRoot;
+  if (filesRoot != null) await platform.setFilesRoot(filesRoot);
   if (freshInstall && kOfficialRelay.isNotEmpty) {
     // "Automatic" means the official relay in builds that have one.
     await controller.updateConnection(
@@ -151,14 +154,12 @@ class _NodeEnvironment {
   const _NodeEnvironment({
     required this.dataDir,
     required this.deviceName,
-    this.downloadDir,
     this.keyEncryptionKey,
     this.outboxDir,
   });
 
   final String dataDir;
   final String deviceName;
-  final String? downloadDir;
   final Uint8List? keyEncryptionKey;
   final String? outboxDir;
 }
@@ -228,11 +229,6 @@ Future<_NodeEnvironment> _nodeEnvironment(
     return _NodeEnvironment(
       dataDir: override ?? env.dataDir,
       deviceName: env.deviceName,
-      // On macOS and iOS a data-dir override keeps test downloads out of the
-      // user's folders, as on Windows (core default `<data_dir>/downloads`).
-      downloadDir: (Platform.isMacOS || Platform.isIOS) && override != null
-          ? null
-          : env.downloadDir,
       keyEncryptionKey: env.keyEncryptionKey,
       outboxDir: env.outboxDir,
     );
@@ -247,8 +243,5 @@ Future<_NodeEnvironment> _nodeEnvironment(
         '${Platform.environment['LOCALAPPDATA'] ?? Directory.systemTemp.path}'
             '${sep}FerryBeam',
     deviceName: Platform.localHostname,
-    // With a data-dir override, keep test downloads out of the user's
-    // Downloads folder: the core's default is `<data_dir>/downloads`.
-    downloadDir: override != null ? null : dirs.downloadDir,
   );
 }

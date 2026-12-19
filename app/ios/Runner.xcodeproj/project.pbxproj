@@ -10,6 +10,7 @@
 		1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */ = {isa = PBXBuildFile; fileRef = 1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */; };
 		203B4B076D784EDCEDDD8BFF /* Pods_RunnerTests.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4B4D48EA9594494D7D8060B7 /* Pods_RunnerTests.framework */; };
 		31480AC6C477118B0A4E5D88 /* FilePicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 133BF9C3F614C1D9FC4C097B /* FilePicker.swift */; };
+		A1F0C0DE5EC1E1FE5A000001 /* ReceivedFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F0C0DE5EC1E1FE5A000002 /* ReceivedFiles.swift */; };
 		331C808B294A63AB00263BE5 /* RunnerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 331C807B294A618700263BE5 /* RunnerTests.swift */; };
 		3B3967161E833CAA004F5970 /* AppFrameworkInfo.plist in Resources */ = {isa = PBXBuildFile; fileRef = 3B3967151E833CAA004F5970 /* AppFrameworkInfo.plist */; };
 		74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74858FAE1ED2DC5600515810 /* AppDelegate.swift */; };
@@ -53,6 +54,7 @@
 		0915DF585712EFCF360639D8 /* Pods-RunnerTests.release-dev.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-RunnerTests.release-dev.xcconfig"; path = "Target Support Files/Pods-RunnerTests/Pods-RunnerTests.release-dev.xcconfig"; sourceTree = "<group>"; };
 		0A1A001C6528F35035306982 /* Pods_Runner.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_Runner.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		133BF9C3F614C1D9FC4C097B /* FilePicker.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FilePicker.swift; sourceTree = "<group>"; };
+		A1F0C0DE5EC1E1FE5A000002 /* ReceivedFiles.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ReceivedFiles.swift; sourceTree = "<group>"; };
 		1498D2321E8E86230040F4C2 /* GeneratedPluginRegistrant.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = GeneratedPluginRegistrant.h; sourceTree = "<group>"; };
 		1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = GeneratedPluginRegistrant.m; sourceTree = "<group>"; };
 		1B12724A8277E0A6686AFE18 /* en */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
@@ -202,6 +204,7 @@
 				C5CD66A2A39C9C1C647BD5C0 /* NetworkWatcher.swift */,
 				8ED84250AEE67D9FC471D157 /* PhoneIntegration.swift */,
 				133BF9C3F614C1D9FC4C097B /* FilePicker.swift */,
+				A1F0C0DE5EC1E1FE5A000002 /* ReceivedFiles.swift */,
 				A036A55DAE5647C171506725 /* InfoPlist.strings */,
 				3583EE645DBF5D8C5DBA0D51 /* Localizable.strings */,
 			);
@@ -436,6 +439,7 @@
 				9A82F583F812767614DF2AC4 /* NetworkWatcher.swift in Sources */,
 				E13E48A270058A172C771C7F /* PhoneIntegration.swift in Sources */,
 				31480AC6C477118B0A4E5D88 /* FilePicker.swift in Sources */,
+				A1F0C0DE5EC1E1FE5A000001 /* ReceivedFiles.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

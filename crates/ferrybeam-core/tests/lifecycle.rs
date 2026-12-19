@@ -194,7 +194,7 @@ async fn half_finished_pairing_is_reported_and_repaired_by_pairing_again() {
     // can speak for it by hand.
     let b_stopped = Stopped::new("beta", Opts::relay(&relay));
     let (b_key, created) =
-        ferrybeam_core::keystore::load_or_create(b_stopped.dir(), &PlainKeyProtector).unwrap();
+        ferrybeam_core::keystore::load_or_create(&b_stopped.dir(), &PlainKeyProtector).unwrap();
     assert!(created);
     let b_id = DeviceId::from(b_key.public());
 
@@ -334,7 +334,7 @@ async fn shutdown_releases_every_file_in_the_data_directory() {
     let a = Peer::start("alpha", Opts::relay(&relay).slow_send(40)).await;
     let b = Peer::start("beta", Opts::relay(&relay)).await;
     pair(&a, &b).await;
-    let src = a.dir().join("big.bin");
+    let src = a.outside().join("big.bin");
     make_file(&src, 8 * MB, 3);
     let mut b_events = b.events();
     let id = a.send_files(vec![src]).await.unwrap()[0];
@@ -382,7 +382,7 @@ async fn uploads_are_visible_on_the_sending_side() {
     let b = Peer::start("beta", Opts::relay(&relay)).await;
     pair(&a, &b).await;
     assert!(a.uploads().is_empty());
-    let src = a.dir().join("clip.mov");
+    let src = a.outside().join("clip.mov");
     make_file(&src, total as usize, 4);
     let mut a_events = a.events();
     let id = a.send_files(vec![src]).await.unwrap()[0];
@@ -447,7 +447,7 @@ async fn uploads_are_visible_on_the_sending_side() {
     b.wait_file(id, FileState::Done).await;
 
     // A receiver that gives up half way shows as an aborted upload.
-    let src2 = a.dir().join("clip2.mov");
+    let src2 = a.outside().join("clip2.mov");
     make_file(&src2, total as usize, 5);
     let mut b_events = b.events();
     let id2 = a.send_files(vec![src2]).await.unwrap()[0];
@@ -471,7 +471,7 @@ async fn finished_file_remembers_its_path() {
     let a = Peer::start("alpha", Opts::relay(&relay)).await;
     let b = Peer::start("beta", Opts::relay(&relay)).await;
     pair(&a, &b).await;
-    let src = a.dir().join("doc.pdf");
+    let src = a.outside().join("doc.pdf");
     make_file(&src, 300 * KB, 6);
     let id = a.send_files(vec![src]).await.unwrap()[0];
     assert_eq!(a.file(id).done_path, None, "not a download on the sender");
@@ -510,7 +510,7 @@ async fn short_relay_episode_does_not_ask_the_user() {
     )
     .await;
     pair(&a, &b).await;
-    let src = a.dir().join("large.iso");
+    let src = a.outside().join("large.iso");
     make_file(&src, total as usize, 8);
     let mut b_events = b.events();
     let id = a.send_files(vec![src.clone()]).await.unwrap()[0];
@@ -539,7 +539,7 @@ async fn short_relay_episode_does_not_ask_the_user() {
     }
 
     // When the relay does last, the question comes after the grace period.
-    let src2 = a.dir().join("large2.iso");
+    let src2 = a.outside().join("large2.iso");
     make_file(&src2, total as usize, 9);
     let id2 = a.send_files(vec![src2]).await.unwrap()[0];
     wait_download_progress(&mut b_events, id2, 512 * KB as u64).await;
