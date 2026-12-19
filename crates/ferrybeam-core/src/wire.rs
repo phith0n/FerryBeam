@@ -11,15 +11,15 @@ use prost::Message;
 use crate::error::{Error, Result};
 
 /// ALPN of the pairing protocol.
-pub const ALPN_PAIR: &[u8] = b"ferrybeam/pair/5";
+pub const ALPN_PAIR: &[u8] = b"ferrybeam/pair/6";
 /// ALPN of the sync protocol.
-pub const ALPN_SYNC: &[u8] = b"ferrybeam/sync/4";
+pub const ALPN_SYNC: &[u8] = b"ferrybeam/sync/5";
 /// ALPN of the file transfer protocol.
 pub const ALPN_XFER: &[u8] = b"ferrybeam/xfer/3";
 
 /// Close code: normal shutdown.
 pub const CLOSE_OK: u32 = 0;
-/// Close code: the remote is not a member of this circle.
+/// Close code: the remote is not a member (removed, or not known).
 pub const CLOSE_NOT_MEMBER: u32 = 1;
 /// Close code: a newer connection to the same peer replaced this one.
 pub const CLOSE_DUPLICATE: u32 = 2;
@@ -37,8 +37,9 @@ pub const MAX_SYNC_FRAME: usize = 8 * 1024 * 1024;
 pub const MAX_PAIR_FRAME: usize = 256 * 1024;
 /// Largest transfer control frame accepted.
 pub const MAX_XFER_FRAME: usize = 4 * 1024;
-/// Largest join request a host reads from a device that has not shown a
-/// valid ticket yet (secret, name, platform: a few hundred bytes).
+/// Largest first frame a host reads from a device that has not shown a
+/// valid ticket yet (the secret). Also the limit of the last frame (one
+/// roster record).
 pub const MAX_PAIR_REQUEST_FRAME: usize = 4 * 1024;
 /// Frame bodies are read in steps of this size.
 const GROW_STEP: usize = 64 * 1024;

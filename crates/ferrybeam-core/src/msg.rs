@@ -14,7 +14,7 @@ use prost::Message;
 use crate::{
     error::{Error, Result},
     proto::{self, msg_payload::Body},
-    types::{CircleId, DeviceId, ItemId},
+    types::{DeviceId, ItemId},
 };
 
 /// Domain separation prefix of message signatures.
@@ -26,7 +26,7 @@ pub const MAX_TEXT_MSG_BYTES: usize = MAX_TEXT_BYTES + 256 * 1024;
 /// Largest signed payload of any other message.
 pub const MAX_MSG_BYTES: usize = 64 * 1024;
 /// Most recipients of one message (and so, in practice, most other
-/// devices in a circle a message can go to at once).
+/// devices of a group a message can go to at once).
 pub const MAX_RECIPIENTS: usize = 64;
 /// Largest announced file name (bytes).
 pub const MAX_NAME_BYTES: usize = 1024;
@@ -243,8 +243,6 @@ impl MsgBody {
 /// from the local database, which only holds checked messages).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Msg {
-    /// Circle the message was sent in.
-    pub circle: CircleId,
     /// Author device.
     pub author: DeviceId,
     /// The author's hybrid logical clock when it sent the message.
@@ -291,7 +289,6 @@ impl Msg {
     /// devices"); 1 to 64 of them.
     pub fn create(
         secret: &SecretKey,
-        circle: CircleId,
         stamp: u64,
         recipients: Vec<DeviceId>,
         to_all: bool,
@@ -309,7 +306,6 @@ impl Msg {
             return Err(Error::InvalidArgument("stamp is out of range".into()));
         }
         let payload = proto::MsgPayload {
-            circle_id: circle.as_bytes().to_vec(),
             author: author.as_bytes().to_vec(),
             stamp,
             recipients: raw,
@@ -327,7 +323,6 @@ impl Msg {
         }
         let signature = secret.sign(&signing_input(&payload)).to_bytes().to_vec();
         Ok(Msg {
-            circle,
             author,
             stamp,
             recipients,
@@ -354,7 +349,6 @@ impl Msg {
         let p = proto::MsgPayload::decode(signed.payload.as_slice())?;
         let author = DeviceId::from_slice(&p.author)
             .map_err(|_| Error::Protocol("message author must be 32 bytes".into()))?;
-        let circle = CircleId::from_slice(&p.circle_id)?;
         if p.stamp == 0 || i64::try_from(p.stamp).is_err() {
             return Err(Error::Protocol("message stamp is out of range".into()));
         }
@@ -373,7 +367,6 @@ impl Msg {
         )
         .map_err(|_| Error::Crypto("message signature does not verify".into()))?;
         Ok(Msg {
-            circle,
             author,
             stamp: p.stamp,
             recipients,
@@ -393,7 +386,6 @@ impl Msg {
         let corrupt = |what: &str| Error::Storage(format!("corrupt stored message: {what}"));
         let p = proto::MsgPayload::decode(payload.as_slice()).map_err(|_| corrupt("payload"))?;
         let author = DeviceId::from_slice(&p.author).map_err(|_| corrupt("author"))?;
-        let circle = CircleId::from_slice(&p.circle_id).map_err(|_| corrupt("circle"))?;
         let recipients = p
             .recipients
             .iter()
@@ -401,7 +393,6 @@ impl Msg {
             .collect::<Result<Vec<_>>>()
             .map_err(|_| corrupt("recipients"))?;
         Ok(Msg {
-            circle,
             author,
             stamp: p.stamp,
             recipients,
@@ -466,15 +457,7 @@ mod tests {
     }
 
     fn text(sk: &SecretKey, to: Vec<DeviceId>, s: &str) -> Msg {
-        Msg::create(
-            sk,
-            CircleId::from_bytes([1; 16]),
-            7 << 16,
-            to,
-            false,
-            MsgBody::Text { text: s.into() },
-        )
-        .unwrap()
+        Msg::create(sk, 7 << 16, to, false, MsgBody::Text { text: s.into() }).unwrap()
     }
 
     /// Signs a payload by hand (what a device that does not follow the
@@ -487,7 +470,6 @@ mod tests {
 
     fn payload(sk: &SecretKey, recipients: Vec<Vec<u8>>, body: Option<Body>) -> proto::MsgPayload {
         proto::MsgPayload {
-            circle_id: vec![1; 16],
             author: sk.public().as_bytes().to_vec(),
             stamp: 5,
             recipients,
@@ -532,8 +514,7 @@ mod tests {
                 target: ItemId::new(to[0], 99),
             },
         ] {
-            let msg =
-                Msg::create(&sk, CircleId::random(), 3, to.clone(), true, body.clone()).unwrap();
+            let msg = Msg::create(&sk, 3, to.clone(), true, body.clone()).unwrap();
             let back = Msg::verify(&msg.to_signed()).unwrap();
             assert_eq!(back.body, body);
             assert!(back.to_all);
@@ -550,8 +531,8 @@ mod tests {
             signature: sk.sign(&msg.payload).to_bytes().to_vec(),
         };
         assert!(matches!(Msg::verify(&bare), Err(Error::Crypto(_))));
-        // Nor does an operation signature over the same bytes.
-        let mut op_input = crate::op::OP_DOMAIN.to_vec();
+        // Nor does a signature made for another purpose over the same bytes.
+        let mut op_input = b"ferrybeam/roster-record/1\0".to_vec();
         op_input.extend_from_slice(&msg.payload);
         let as_op = proto::SignedMsg {
             payload: msg.payload.clone(),
@@ -592,11 +573,10 @@ mod tests {
         assert!(ok(raw(&with_me)).is_err(), "the author");
         assert!(ok(vec![vec![1; 5]]).is_err(), "not an id");
         // Creating one locally checks the same.
-        let circle = CircleId::random();
         let body = MsgBody::Text { text: "x".into() };
-        assert!(Msg::create(&sk, circle, 1, Vec::new(), false, body.clone()).is_err());
-        assert!(Msg::create(&sk, circle, 1, to.clone(), false, body.clone()).is_err());
-        assert!(Msg::create(&sk, circle, 1, vec![to[1], to[0]], false, body).is_err());
+        assert!(Msg::create(&sk, 1, Vec::new(), false, body.clone()).is_err());
+        assert!(Msg::create(&sk, 1, to.clone(), false, body.clone()).is_err());
+        assert!(Msg::create(&sk, 1, vec![to[1], to[0]], false, body).is_err());
     }
 
     #[test]
@@ -608,18 +588,17 @@ mod tests {
         let big = MsgBody::Text {
             text: "x".repeat(MAX_TEXT_BYTES),
         };
-        let msg = Msg::create(&sk, CircleId::random(), 1, to.clone(), false, big).unwrap();
+        let msg = Msg::create(&sk, 1, to.clone(), false, big).unwrap();
         assert!(Msg::verify(&msg.to_signed()).is_ok());
         let too_big = MsgBody::Text {
             text: "x".repeat(MAX_TEXT_BYTES + 1),
         };
         assert!(matches!(
-            Msg::create(&sk, CircleId::random(), 1, to.clone(), false, too_big),
+            Msg::create(&sk, 1, to.clone(), false, too_big),
             Err(Error::TooLarge(_))
         ));
         // Anything else is limited to 64 KiB.
-        let mut p = payload(&sk, raw.clone(), None);
-        p.circle_id = vec![1; 16];
+        let p = payload(&sk, raw.clone(), None);
         let mut signed = forge(&sk, p);
         assert!(Msg::verify(&signed).is_ok(), "an empty body is fine");
         let file = Body::File(proto::FileBody {

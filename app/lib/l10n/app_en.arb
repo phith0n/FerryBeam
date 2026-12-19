@@ -169,8 +169,6 @@
   "errPairingTimeout": "The other device didn’t respond. Select Allow on it, then try again.",
   "errPairingInterrupted": "The connection to the other device was lost, so pairing wasn’t completed. Keep the other device on the Add device page and try again.",
   "errPairingInterruptedBluetooth": "The Bluetooth connection to the other device was lost, so pairing wasn’t completed. Bring the two devices closer together and try again.",
-  "errAlreadyPaired": "These two devices are already paired.",
-  "errBothPaired": "Both devices are already paired with other devices. Remove one of them first, then add it.",
   "errPairingBusy": "Another attempt to add a device is still in progress. Wait a few seconds, then try again.",
   "errNotMember": "That device is no longer in your device list.",
   "errNotFound": "This item can’t be found. It may have been deleted.",

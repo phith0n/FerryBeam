@@ -251,14 +251,11 @@ pub(crate) fn hello_ephemeral(body: &[u8]) -> Option<[u8; 32]> {
 /// How the device on the other end of a link was recognized.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Recognized {
-    /// It is one of the candidates (members, the host of a join).
+    /// It is one of the candidates (the devices of the roster, the host
+    /// of a join).
     Candidate,
     /// It introduced itself while this device had a pairing ticket out.
     Intro,
-    /// It is on this device's list of removed devices: recognized only so
-    /// that it can connect and be told it is out (it is refused like on
-    /// any other path, and learns from the refusal).
-    Former,
 }
 
 /// Keys of one link after the `HELLO`s.
@@ -272,14 +269,13 @@ struct Keys {
 pub(crate) struct Recognizer<'a> {
     pub me: DeviceId,
     pub secret: &'a SecretKey,
-    /// Members (and the host of a join under way) with their static keys.
+    /// The devices of the roster (and the host of a join under way) with
+    /// their static keys.
     pub candidates: &'a [(DeviceId, Zeroizing<[u8; 32]>)],
     /// The join under way: its host and the ticket key.
     pub join: Option<(DeviceId, &'a [u8; 32])>,
     /// Keys of this device's pairing tickets that have not expired.
     pub tickets: &'a [Zeroizing<[u8; 32]>],
-    /// Recently removed devices with their static keys.
-    pub formers: &'a [(DeviceId, Zeroizing<[u8; 32]>)],
 }
 
 /// One link, from this device's side: the handshake (3.3) and the channel
@@ -530,8 +526,6 @@ impl Handshake {
     /// - a device that introduced itself, when the other side sent the
     ///   joiner-domain tag of one of this device's live tickets *and* the
     ///   static-key tag for the id it introduced itself with;
-    /// - a recently removed device whose tag the other side sent (last, so
-    ///   a removed device that pairs anew is recognized as pairing).
     pub fn recognize(&mut self, r: &Recognizer<'_>) -> Option<(DeviceId, Recognized)> {
         if self.device.is_some() {
             return self.device;
@@ -564,14 +558,6 @@ impl Handshake {
                     }
                 }
             }
-        }
-        if found.is_none() {
-            found = r
-                .formers
-                .iter()
-                .filter(|(d, _)| *d != r.me)
-                .find(|(d, k)| self.peer_sent(&auth_tag(k, &th, theirs, d)))
-                .map(|(d, _)| (*d, Recognized::Former));
         }
         self.device = found;
         found
@@ -691,7 +677,6 @@ mod tests {
                 candidates: &self.candidates,
                 join: self.join.as_ref().map(|(h, k)| (*h, &**k)),
                 tickets: &self.tickets,
-                formers: &[],
             }
         }
 

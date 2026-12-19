@@ -150,8 +150,6 @@
   "errPairingTimeout": "另一台设备未响应。请在该设备上选择“允许”，然后重试。",
   "errPairingInterrupted": "和另一台设备的连接断开了，配对没有完成。请让另一台设备停留在“添加设备”页面，再试一次。",
   "errPairingInterruptedBluetooth": "和另一台设备的蓝牙连接断开了，配对没有完成。请让两台设备靠近一些，再试一次。",
-  "errAlreadyPaired": "这两台设备已配对。",
-  "errBothPaired": "两台设备已分别与其他设备配对。请先移除其中一台，再添加。",
   "errPairingBusy": "还有一次添加设备在进行中，请等几秒再试。",
   "errNotMember": "该设备已不在你的设备列表中。",
   "errNotFound": "找不到此内容，可能已被删除。",

@@ -3566,8 +3566,8 @@ void main() {
       await h.close(tester);
     });
 
-    testWidgets('two devices that each have devices already, and two that '
-        'are together already, get a short explanation', (tester) async {
+    testWidgets('a device that is busy with another pairing gets a short '
+        'explanation', (tester) async {
       final h = await pumpApp(tester, tab: 1);
       await openAddDevice(tester);
       Future<void> tryToAdd(String code) async {
@@ -3585,32 +3585,14 @@ void main() {
         await tester.pump();
       }
 
-      await tryToAdd('both_in_circles');
-      expect(
-        find.textContaining(
-          'Both devices are already paired with other devices.',
-        ),
-        findsOneWidget,
-      );
-      // Still on the page, ready for another try.
-      expect(find.text('Copy pairing code'), findsOneWidget);
-      expect(find.text('Add'), findsOneWidget);
-
-      await tryToAdd('already_paired');
-      expect(
-        find.text('These two devices are already paired.'),
-        findsOneWidget,
-      );
-      expect(
-        find.textContaining('Both devices are already paired'),
-        findsNothing,
-      );
-
       await tryToAdd('pairing_busy');
       expect(
         find.textContaining('Another attempt to add a device is still'),
         findsOneWidget,
       );
+      // Still on the page, ready for another try.
+      expect(find.text('Copy pairing code'), findsOneWidget);
+      expect(find.text('Add'), findsOneWidget);
       await h.close(tester);
     });
 

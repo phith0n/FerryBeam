@@ -2676,10 +2676,8 @@ impl SseDecode for crate::api::node::FbBleCommand {
 impl SseDecode for crate::api::node::FbCircle {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_id = <String>::sse_decode(deserializer);
         let mut var_members = <Vec<crate::api::node::FbMember>>::sse_decode(deserializer);
         return crate::api::node::FbCircle {
-            id: var_id,
             members: var_members,
         };
     }
@@ -3583,11 +3581,7 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::node::FbBleCommand>
 // Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::node::FbCircle {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
-        [
-            self.id.into_into_dart().into_dart(),
-            self.members.into_into_dart().into_dart(),
-        ]
-        .into_dart()
+        [self.members.into_into_dart().into_dart()].into_dart()
     }
 }
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::node::FbCircle {}
@@ -4191,7 +4185,6 @@ impl SseEncode for crate::api::node::FbBleCommand {
 impl SseEncode for crate::api::node::FbCircle {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <String>::sse_encode(self.id, serializer);
         <Vec<crate::api::node::FbMember>>::sse_encode(self.members, serializer);
     }
 }

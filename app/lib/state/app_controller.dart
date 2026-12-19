@@ -526,7 +526,6 @@ class AppController extends ChangeNotifier {
     final current = circle;
     if (current == null) return;
     circle = Circle(
-      id: current.id,
       members: [
         for (final m in current.members)
           if (m.device.id == event.deviceId)

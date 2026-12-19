@@ -13,23 +13,17 @@ async fn pairing_and_text_sync_both_ways() {
     let a = Peer::start("alpha", Opts::relay(&relay)).await;
     let b = Peer::start("beta", Opts::relay(&relay)).await;
     assert_eq!(a.member_count(), 1);
-    let solo_circle = b.circle().unwrap().id;
 
     let ticket = a.create_pairing_ticket(TicketKind::Text).await.unwrap();
     assert!(ticket.starts_with("ferrybeam:pair:"));
     // Two devices that are each on their own: nobody is asked. (When the
-    // user is asked: see `tests/pair_direction.rs`.)
+    // user is asked: see `pair::needs_confirmation`.)
     b.pair(&ticket).await.expect("pairing succeeds");
     assert!(a.pending_pairing_requests().is_empty());
 
     synced(&[&a, &b]).await;
     let circle_a = a.circle().unwrap();
     let circle_b = b.circle().unwrap();
-    assert_eq!(circle_a.id, circle_b.id);
-    assert_ne!(
-        circle_b.id, solo_circle,
-        "the joiner adopted the host's circle"
-    );
     assert_eq!(circle_a.members.len(), 2);
     assert!(circle_a.members[0].is_self && circle_a.members[0].name == "alpha");
     assert_eq!(circle_a.members[1].name, "beta");
@@ -79,7 +73,7 @@ async fn pairing_and_text_sync_both_ways() {
     assert!(!item.is_mine);
     assert!(matches!(item.content, ItemContent::Text { .. }));
 
-    // A rename propagates (ledger), and so does "delete everywhere".
+    // A rename propagates (roster), and so does "delete everywhere".
     a.rename("alpha-renamed").unwrap();
     b.delete_everywhere(id1).unwrap();
     let ok = wait_until(LONG, || {
@@ -192,9 +186,6 @@ async fn declined_expired_reused_and_malformed_tickets() {
     answering(&a.node, true, b.pair(&kept)).await.unwrap();
     synced(&[&a, &b]).await;
     assert_eq!(a.member_count(), 3);
-    // Two devices that each have a group already cannot be paired.
-    let other = c.create_pairing_ticket(TicketKind::Text).await.unwrap();
-    assert!(matches!(b.pair(&other).await, Err(Error::BothInCircles)));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -237,7 +228,6 @@ async fn messages_for_a_device_that_is_away_arrive_after_its_restart() {
     let b = b_stopped.start().await;
     // State survived the restart.
     assert_eq!(b.member_count(), 2);
-    assert_eq!(b.circle().unwrap().id, a.circle().unwrap().id);
     let last = b.say("beta, right after restart");
     for id in away {
         b.wait_holds(id).await;
@@ -249,8 +239,7 @@ async fn messages_for_a_device_that_is_away_arrive_after_its_restart() {
     assert_eq!(a.texts().len(), 4);
     assert_eq!(a.texts(), b.texts());
     assert_eq!(a.item_ids(), b.item_ids());
-    assert_eq!(a.debug_version_vector(), b.debug_version_vector());
-    assert_eq!(a.debug_op_count(), b.debug_op_count());
+    assert!(wait_until(LONG, || a.debug_roster() == b.debug_roster()).await);
 
     // Only one node per data directory.
     let second = Node::start(config(&b.dir(), "beta", &b.opts)).await;
@@ -283,7 +272,7 @@ async fn three_devices_converge_and_events_reach_all_subscribers() {
     assert!(ok, "every device has all 30 texts");
     assert_eq!(a.item_ids(), b.item_ids());
     assert_eq!(a.item_ids(), c.item_ids());
-    assert_eq!(a.debug_version_vector(), c.debug_version_vector());
+    assert!(wait_until(LONG, || a.debug_roster() == c.debug_roster()).await);
 
     // Two independent subscribers both saw timeline events.
     for events in [&mut first, &mut second] {
@@ -313,13 +302,14 @@ async fn removed_member_is_refused_and_starts_over() {
     let mut c_events = c.events();
     let c_id = c.id();
     a.remove_member(c_id).await.unwrap();
-    assert!(matches!(a.remove_member(c_id).await, Err(Error::NotMember)));
+    // A second time: not a member any more, nothing happens.
+    a.remove_member(c_id).await.unwrap();
 
     // Everyone agrees that gamma is out, including beta who only heard of it.
     let ok = wait_until(LONG, || a.member_count() == 2 && b.member_count() == 2).await;
     assert!(ok);
     assert!(a.circle().unwrap().members.iter().all(|m| m.id != c_id));
-    // Gamma learns it and continues alone, in a new circle.
+    // Gamma learns it and continues alone.
     let told = wait_event(&mut c_events, LONG, |ev| match ev {
         Event::Error { code, .. } if *code == ErrorCode::RemovedFromCircle => Some(()),
         _ => None,
@@ -328,7 +318,6 @@ async fn removed_member_is_refused_and_starts_over() {
     assert!(told.is_some(), "gamma is told that it was removed");
     let ok = wait_until(LONG, || c.member_count() == 1).await;
     assert!(ok);
-    assert_ne!(c.circle().unwrap().id, a.circle().unwrap().id);
     // It keeps what it has.
     assert_eq!(c.texts(), vec!["gamma was here"]);
 
@@ -441,72 +430,13 @@ async fn mdns_finds_peers_again_on_the_local_network() {
     drop(blockers);
 }
 
-/// Two members remove each other while they cannot hear one another. The
-/// one that meets a device knowing of its removal first is out (it is
-/// refused and shown the removal); nothing it signed afterwards is taken
-/// any more, so its own removal of the other one goes nowhere. Nobody
-/// loses anything.
+/// A newly paired device meets a member that has not heard of the pairing
+/// (the device that paired it is gone). The roster it shows when it
+/// connects holds "gamma is present" written by alpha, a device beta
+/// knows: it counts at once and the two sync. Messages are not passed on: what the
+/// absent device wrote for beta waits for it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn mutual_removal_the_first_to_be_told_is_out() {
-    let relay = relay().await;
-    let a = Peer::start("alpha", Opts::relay(&relay)).await;
-    let b = Peer::start("beta", Opts::relay(&relay)).await;
-    let c = Peer::start("gamma", Opts::relay(&relay)).await;
-    pair(&a, &b).await;
-    pair(&a, &c).await;
-    synced(&[&a, &b, &c]).await;
-    let before = a.say("before the quarrel");
-    b.wait_holds(before).await;
-    c.wait_holds(before).await;
-    let circle = c.circle().unwrap().id;
-    let (a_id, b_id) = (a.id(), b.id());
-
-    // Alpha is away while beta removes it; gamma hears of it.
-    let a_stopped = a.stop().await;
-    b.remove_member(a_id).await.unwrap();
-    let ok = wait_until(LONG, || c.member_count() == 2).await;
-    assert!(ok);
-    // Then beta and gamma are away while alpha, unaware, removes beta.
-    let b_stopped = b.stop().await;
-    let c_stopped = c.stop().await;
-    let a = a_stopped.start().await;
-    assert_eq!(a.member_count(), 3);
-    a.remove_member(b_id).await.unwrap();
-    assert_eq!(a.member_count(), 2);
-
-    // Everybody comes back.
-    let b = b_stopped.start().await;
-    let c = c_stopped.start().await;
-    let ok = wait_until(LONG, || {
-        a.member_count() == 1 && b.member_count() == 2 && c.member_count() == 2
-    })
-    .await;
-    assert!(
-        ok,
-        "alpha {:?} beta {:?} gamma {:?}",
-        a.circle(),
-        b.circle(),
-        c.circle()
-    );
-    // Beta and gamma stay in the circle; alpha starts over.
-    assert_eq!(c.circle().unwrap().id, circle);
-    assert_eq!(b.circle().unwrap().id, circle);
-    assert_ne!(a.circle().unwrap().id, circle);
-    synced(&[&b, &c]).await;
-    // Nobody lost what they had.
-    for p in [&a, &b, &c] {
-        assert_eq!(p.texts(), vec!["before the quarrel"], "{}", p.name);
-    }
-}
-
-/// A newly admitted device meets a member that has not heard of the
-/// admission (the device that admitted it is gone). It presents the signed
-/// admission when it connects: signed under a tag that is live, it counts
-/// at once, and the two sync (including the log of the absent device).
-/// Messages are not passed on: what the absent device wrote for beta waits
-/// for it.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn new_member_is_recognized_by_the_admission_it_presents() {
+async fn new_member_is_recognized_by_the_roster_it_presents() {
     let relay = relay().await;
     let a = Peer::start("alpha", Opts::relay(&relay)).await;
     let b = Peer::start("beta", Opts::relay(&relay)).await;

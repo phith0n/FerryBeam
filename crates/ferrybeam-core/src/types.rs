@@ -83,58 +83,6 @@ impl Serialize for DeviceId {
     }
 }
 
-/// Random 16 byte identifier of a device circle.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub struct CircleId([u8; 16]);
-
-impl CircleId {
-    /// Generates a fresh random circle id.
-    pub fn random() -> Self {
-        Self(rand::random())
-    }
-
-    /// Wraps raw bytes.
-    pub fn from_bytes(bytes: [u8; 16]) -> Self {
-        Self(bytes)
-    }
-
-    /// Parses a byte slice of length 16.
-    pub fn from_slice(bytes: &[u8]) -> Result<Self> {
-        let arr: [u8; 16] = bytes
-            .try_into()
-            .map_err(|_| Error::Protocol("circle id must be 16 bytes".into()))?;
-        Ok(Self(arr))
-    }
-
-    /// Raw bytes.
-    pub fn as_bytes(&self) -> &[u8; 16] {
-        &self.0
-    }
-
-    /// 32 character lowercase hex form.
-    pub fn to_hex(&self) -> String {
-        HEXLOWER.encode(&self.0)
-    }
-}
-
-impl fmt::Display for CircleId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.to_hex())
-    }
-}
-
-impl fmt::Debug for CircleId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "CircleId({})", self.to_hex())
-    }
-}
-
-impl Serialize for CircleId {
-    fn serialize<S: Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
-        s.serialize_str(&self.to_hex())
-    }
-}
-
 /// Identifies one message, and therefore one timeline item:
 /// `(author, stamp)`. The same on every device involved.
 ///
@@ -462,20 +410,18 @@ pub struct Member {
     pub is_self: bool,
     /// Connection state. Always `Direct` is never reported for self; self is `Offline`.
     pub state: ConnState,
-    /// True once the initial backlog exchange with this peer has completed on
-    /// the current connection and the peer acknowledged everything we have.
+    /// True while a session with this peer is up and it was sent this
+    /// device's current roster.
     pub in_sync: bool,
     /// Round-trip time of the path the connection uses now, in
     /// milliseconds; `None` while offline (and for self).
     pub rtt_ms: Option<u32>,
 }
 
-/// The circle this device belongs to.
+/// The group of devices this device belongs to.
 #[derive(Clone, Debug, Serialize)]
 pub struct Circle {
-    /// Circle id.
-    pub id: CircleId,
-    /// Active members, self first, then by name.
+    /// The members, self first, then by name.
     pub members: Vec<Member>,
 }
 
@@ -941,9 +887,9 @@ pub enum Event {
         state: ConnState,
     },
     /// A pairing this device took part in is complete: `device` and this
-    /// device are in one circle now (whichever of the two moved, and
-    /// whichever of them showed the code). Sent once on each of the two
-    /// devices; other members of the circle only get `CircleChanged`.
+    /// device are in one group now (whichever of them showed the code).
+    /// Sent once on each of the two devices; other members only get
+    /// `CircleChanged`.
     Paired {
         /// The other device.
         device: DeviceId,

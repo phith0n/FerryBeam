@@ -1,5 +1,5 @@
 //! Pairing answers versus shutdown, half-finished pairings, shutdown speed,
-//! and what a restart writes to the log.
+//! and what a restart writes to the roster.
 
 mod common;
 
@@ -159,7 +159,7 @@ async fn unreachable_and_interrupted_pairings_are_told_apart() {
         let conn = host.accept().await.unwrap().await.unwrap();
         let (_send, mut recv) = conn.accept_bi().await.unwrap();
         let request: proto::PairRequest = read_frame(&mut recv).await.expect("request");
-        assert_eq!(request.name, "beta");
+        assert_eq!(request.secret, vec![9; 16]);
         conn.close(0u32.into(), b"");
     };
     let reachable = ticket(local);
@@ -219,12 +219,10 @@ async fn unconfirmed_pairing_leaves_both_sides_unchanged() {
     let (mut send, mut recv) = conn.open_bi().await.unwrap();
     let request = proto::PairRequest {
         secret: ticket.secret.to_vec(),
-        name: "beta".into(),
-        platform: "cli".into(),
-        invite: Vec::new(),
-        grouped: false,
     };
     send_frame(&mut send, &request).await;
+    // Its roster (empty: a device on its own without a profile yet).
+    send_frame(&mut send, &proto::RosterHello::default()).await;
     let request_id = next_request(&mut a_events).await;
     let host = a.respond_pairing_wait(request_id, true);
     let joiner = async {
@@ -279,10 +277,10 @@ async fn shutdown_is_quick_with_an_offline_member() {
     assert_eq!(a.member_count(), 2);
 }
 
-/// Restarting a node must not append anything to its log: an unchanged name
-/// and relay are not announced again.
+/// Restarting a node must not change its roster: an unchanged name and
+/// relay are not announced again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn restart_writes_no_operation() {
+async fn restart_writes_nothing_to_the_roster() {
     let relay = relay().await;
     let a = Peer::start("alpha", Opts::relay(&relay)).await;
     a.wait_relay().await;
@@ -292,13 +290,13 @@ async fn restart_writes_no_operation() {
     })
     .await;
     assert!(ok, "relay announced after the first start");
-    let ops = a.debug_op_count();
+    let roster = a.debug_roster();
     let mut a = a;
     for _ in 0..2 {
         a = a.stop().await.start().await;
         a.wait_relay().await;
         tokio::time::sleep(Duration::from_secs(3)).await;
-        assert_eq!(a.debug_op_count(), ops, "a restart appended to the log");
+        assert_eq!(a.debug_roster(), roster, "a restart changed the roster");
     }
 }
 

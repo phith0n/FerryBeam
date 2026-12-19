@@ -19,7 +19,7 @@ use ferrybeam_api::{
 use ferrybeam_core::{
     envelope, hlc,
     msg::{Msg, MsgBody},
-    CircleId, DeliveryState, DeviceId, ErrorCode, Event, Node, RelayPolicy,
+    DeliveryState, DeviceId, ErrorCode, Event, Node, RelayPolicy,
 };
 use ferrybeam_server::{
     config::Config,
@@ -169,7 +169,7 @@ fn secret_of(dir: &Path) -> iroh::SecretKey {
 }
 
 /// A text of `secret` for `to`, signed by hand, with a fresh stamp.
-fn text_msg(secret: &iroh::SecretKey, circle: CircleId, to: DeviceId, text: &str) -> Msg {
+fn text_msg(secret: &iroh::SecretKey, to: DeviceId, text: &str) -> Msg {
     static LAST: Mutex<u64> = Mutex::new(0);
     let stamp = {
         let mut last = LAST.lock().unwrap();
@@ -178,7 +178,6 @@ fn text_msg(secret: &iroh::SecretKey, circle: CircleId, to: DeviceId, text: &str
     };
     Msg::create(
         secret,
-        circle,
         stamp,
         vec![to],
         false,
@@ -190,7 +189,7 @@ fn text_msg(secret: &iroh::SecretKey, circle: CircleId, to: DeviceId, text: &str
 /// Seals one message for `to`.
 fn seal(msg: &Msg, to: &DeviceId) -> Vec<u8> {
     envelope::seal(
-        &[],
+        None,
         std::slice::from_ref(msg),
         to,
         envelope::MAX_ENVELOPE_BYTES,
@@ -255,7 +254,7 @@ async fn mailbox_carries_texts_to_an_offline_device_without_duplicates() {
     }
     assert_eq!(b.texts(), vec!["while online", "one", "two", "three"]);
     assert_eq!(a.item_ids(), b.item_ids());
-    assert_eq!(a.debug_op_count(), b.debug_op_count());
+    assert!(wait_until(LONG, || a.debug_roster() == b.debug_roster()).await);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -273,13 +272,12 @@ async fn push_payloads_apply_the_embedded_envelope_or_read_the_mailbox() {
     pair(&a, &b).await;
     registered_after(&b, b_regs).await;
     let a_id = a.id();
-    let circle = a.circle().unwrap().id;
     let a_stopped = a.stop().await;
     let a_secret = secret_of(&a_stopped.dir());
     let b_id = b.id();
 
     // 1. Embedded envelope: applied even though the server has nothing.
-    let env1 = seal(&text_msg(&a_secret, circle, b_id, "embedded"), &b_id);
+    let env1 = seal(&text_msg(&a_secret, b_id, "embedded"), &b_id);
     let payload = PushPayload::mail(api::DeviceId::from_bytes(*a_id.as_bytes()), &env1);
     assert!(payload.p.is_some());
     b.handle_push(&serde_json::to_string(&payload).unwrap())
@@ -298,7 +296,7 @@ async fn push_payloads_apply_the_embedded_envelope_or_read_the_mailbox() {
     client
         .post_envelope(
             api::DeviceId::from_bytes(*b_id.as_bytes()),
-            seal(&text_msg(&a_secret, circle, b_id, "fetched"), &b_id),
+            seal(&text_msg(&a_secret, b_id, "fetched"), &b_id),
         )
         .await
         .unwrap();
@@ -316,8 +314,8 @@ async fn push_payloads_apply_the_embedded_envelope_or_read_the_mailbox() {
 
     // 3. Broken envelopes do not block the ones behind them.
     let stranger = DeviceId::from(iroh::SecretKey::generate().public());
-    let not_for_beta = seal(&text_msg(&a_secret, circle, stranger, "lost"), &stranger);
-    let mut flipped = seal(&text_msg(&a_secret, circle, b_id, "lost"), &b_id);
+    let not_for_beta = seal(&text_msg(&a_secret, stranger, "lost"), &stranger);
+    let mut flipped = seal(&text_msg(&a_secret, b_id, "lost"), &b_id);
     flipped[40] ^= 1;
     let junk: Vec<Vec<u8>> = vec![b"garbage".to_vec(), not_for_beta, flipped];
     for env in junk {
@@ -329,7 +327,7 @@ async fn push_payloads_apply_the_embedded_envelope_or_read_the_mailbox() {
     client
         .post_envelope(
             api::DeviceId::from_bytes(*b_id.as_bytes()),
-            seal(&text_msg(&a_secret, circle, b_id, "after junk"), &b_id),
+            seal(&text_msg(&a_secret, b_id, "after junk"), &b_id),
         )
         .await
         .unwrap();
@@ -404,6 +402,14 @@ async fn allow_list_follows_membership() {
     registered_after(&b, b_regs).await;
     let _a = a.stop().await;
     let _b = b.stop().await;
+    // Alpha also put the removal into gamma's mailbox; take it out, as if
+    // it had not arrived yet.
+    let c_key = secret_of(&c_stopped.dir());
+    let c_client = Client::new(srv.url(), DeviceKey::from_secret_bytes(&c_key.to_bytes())).unwrap();
+    let page = c_client.fetch_mailbox(None).await.unwrap();
+    if let Some(last) = page.messages.last() {
+        c_client.ack_mailbox(last.id).await.unwrap();
+    }
 
     // Gamma does not know yet; its deliveries are refused by the server.
     let c = c_stopped.start().await;
@@ -496,7 +502,7 @@ async fn offline_policy_never_contacts_the_server() {
         ..Opts::relay(&relay).policy(RelayPolicy::Offline)
     };
     let a = Peer::start("alpha", opts).await;
-    // A ledger operation (a rename) would be mailed if the server were used.
+    // A roster change (a rename) would be mailed if the server were used.
     a.rename("local only").unwrap();
     a.network_changed().await;
     tokio::time::sleep(Duration::from_secs(1)).await;
@@ -650,6 +656,8 @@ async fn offline_members_are_woken_with_restraint() {
     })
     .await;
     assert!(ok, "beta gets a wake push: {:?}", a.debug_server_stats());
+    // (The server pushes before it answers the request.)
+    assert!(wait_until(LONG, || stat(&a, "wakes_sent") >= 1).await);
     let wake = srv.pushes.all().into_iter().last().unwrap();
     assert_eq!(wake.provider, api::PushProvider::ApnsSandbox);
     assert_eq!(

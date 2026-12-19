@@ -339,7 +339,7 @@ fn cleanup_human(verb: &str, r: &ferrybeam_core::CleanupReport) -> String {
 
 /// Human description of the circle.
 pub fn circle_human(c: &ferrybeam_core::Circle) -> String {
-    let mut s = format!("设备圈 {}（{} 台设备）", c.id, c.members.len());
+    let mut s = format!("设备圈（{} 台设备）", c.members.len());
     for m in &c.members {
         let state = if m.is_self {
             "本机".to_string()
@@ -440,8 +440,8 @@ pub async fn execute(node: &Node, cmd: Command, ctx: &Ctx) -> R {
             node.leave_circle().await?;
             let circle = node.circle()?;
             Ok(Output::new(
-                json!({ "circle_id": circle.id }),
-                format!("已退出设备圈，本机现在独自在新圈 {}", circle.id),
+                json!({ "member_count": circle.members.len() }),
+                "已退出设备圈，本机现在不和任何设备相连".to_string(),
             ))
         }
         Command::Text { text, to } => {
@@ -729,7 +729,6 @@ pub fn info(node: &Node, ctx: &Ctx, init: bool) -> R {
     let mut data = json!({
         "device": to_value(&device),
         "server": to_value(&server),
-        "circle_id": circle.id,
         "member_count": circle.members.len(),
         "settings": to_value(&settings),
         "data_dir": ctx.data_dir,
@@ -743,7 +742,7 @@ pub fn info(node: &Node, ctx: &Ctx, init: bool) -> R {
         human.push_str("已初始化过，以下是本机信息\n");
     }
     human.push_str(&format!(
-        "设备：{}（{}）\nID：{}\n中转：{}\n直连地址：{}\n设备圈：{}（{}）\n数据目录：{}\n常驻进程：{}\n服务端：{}\n{}",
+        "设备：{}（{}）\nID：{}\n中转：{}\n直连地址：{}\n设备圈：{} 台设备\n数据目录：{}\n常驻进程：{}\n服务端：{}\n{}",
         device.name,
         platform_str(device.platform),
         device.id,
@@ -753,7 +752,6 @@ pub fn info(node: &Node, ctx: &Ctx, init: bool) -> R {
         } else {
             device.direct_addrs.join(", ")
         },
-        circle.id,
         circle.members.len(),
         ctx.data_dir.display(),
         if ctx.daemon { "运行中" } else { "未运行" },
