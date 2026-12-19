@@ -371,11 +371,14 @@ impl Hub {
 /// Pairs `joiner` into `host`'s circle over a link the hub carries (links
 /// 100 on the host as peripheral, 200 on the joiner as central).
 async fn pair_over(hub: &Arc<Hub>, host: &Arc<Peer>, sh: usize, joiner: &Arc<Peer>, sj: usize) {
-    let ticket = host.create_pairing_ticket().await.expect("ticket");
+    let ticket = host
+        .create_pairing_ticket(TicketKind::Text)
+        .await
+        .expect("ticket");
     // The link comes up while the ticket is out (as when the joiner's
     // phone finds the host after scanning the code).
     hub.link(sh, 100, false, sj, 200);
-    answering(&host.node, true, joiner.join(&ticket))
+    answering(&host.node, true, joiner.pair(&ticket))
         .await
         .expect("joins over bluetooth");
     synced(&[host, joiner]).await;

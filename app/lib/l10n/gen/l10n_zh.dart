@@ -278,7 +278,7 @@ class L10nZh extends L10n {
 
   @override
   String get slowLineIntro =>
-      '两台设备无法通过网络直接连接时，数据需经中转服务器转发，或通过蓝牙传输，速度明显较慢。文字消息体积小，始终可以通过慢速线路传输。直接连接时不受以下设置限制。';
+      '两台设备无法直接连接时，数据经中转服务器或蓝牙传输，速度较慢。以下设置仅在此情况下对文件生效，文字不受影响。';
 
   @override
   String slowAskAbove(String size) {
@@ -307,8 +307,7 @@ class L10nZh extends L10n {
   String get slowDirectOnly => '不允许，仅在直连时传输';
 
   @override
-  String get slowDirectOnlyBody =>
-      '文件将等到两台设备可以通过网络直接连接时再传输，例如连接到同一 Wi-Fi 时。蓝牙也属于慢速线路。';
+  String get slowDirectOnlyBody => '文件仅在两台设备直接连接时传输，例如连接到同一 Wi-Fi。蓝牙属于慢速线路。';
 
   @override
   String get diagTitle => '连接诊断';
@@ -377,14 +376,13 @@ class L10nZh extends L10n {
   String get routeDirectDetail => '两台设备已直接连接，全速传输。';
 
   @override
-  String get routeRelayDetail => '通过服务器连接，速度较慢。两台设备连接到同一 Wi-Fi 时更快。';
+  String get routeRelayDetail => '通过服务器连接，速度较慢。连接到同一 Wi-Fi 后更快。';
 
   @override
-  String get routeBluetoothDetail => '通过蓝牙连接，该设备就在附近，速度较慢。两台设备连接到同一 Wi-Fi 时更快。';
+  String get routeBluetoothDetail => '通过蓝牙连接，速度较慢。连接到同一 Wi-Fi 后更快。';
 
   @override
-  String get routeOfflineDetail =>
-      '目前无法连接。请确认该设备已打开 FerryBeam，并且已联网，或位于附近且已打开蓝牙。';
+  String get routeOfflineDetail => '无法连接。请确认该设备已打开 FerryBeam 并已联网，或在附近且已打开蓝牙。';
 
   @override
   String get useRelay => '立即传输（较慢）';
@@ -398,8 +396,7 @@ class L10nZh extends L10n {
   String get fileWaitingFaster => '正在等待更快的线路，连接后将自动继续。';
 
   @override
-  String get fileWaitingFasterSetting =>
-      '正在等待更快的线路。根据你的设置，文件仅在两台设备可以通过网络直接连接时传输，例如连接到同一 Wi-Fi 时。';
+  String get fileWaitingFasterSetting => '正在等待直接连接。按当前设置，文件仅在两台设备直接连接时传输。';
 
   @override
   String get fileTooLargeForSlowLine =>
@@ -407,11 +404,11 @@ class L10nZh extends L10n {
 
   @override
   String fileSlowEta(String eta) {
-    return '当前线路较慢，预计还需 $eta。将两台设备连接到同一 Wi-Fi 可明显加快速度。';
+    return '当前线路较慢，预计还需 $eta。连接到同一 Wi-Fi 可加快速度。';
   }
 
   @override
-  String get fileSlowLong => '当前线路较慢，可能需要较长时间。将两台设备连接到同一 Wi-Fi 可明显加快速度。';
+  String get fileSlowLong => '当前线路较慢，可能需要较长时间。连接到同一 Wi-Fi 可加快速度。';
 
   @override
   String get etaUnderMinute => '不到 1 分钟';
@@ -430,11 +427,24 @@ class L10nZh extends L10n {
   String get etaLong => '较长时间';
 
   @override
-  String get pairInviteBody =>
-      '在另一台设备上打开 FerryBeam，选择“加入另一台设备”，然后扫描此二维码，或将下方的配对码复制到该设备。';
+  String get pairCopyTicket => '复制配对码';
 
   @override
-  String get pairCopyTicket => '复制配对码';
+  String get pairHowTo => '在两台设备上打开“添加设备”，用一台扫描另一台的二维码，或粘贴其配对码。';
+
+  @override
+  String get pairCodeHidden => '配对码，已隐藏一部分';
+
+  @override
+  String get pairAdd => '添加';
+
+  @override
+  String get pairAdding => '正在添加';
+
+  @override
+  String pairAdded(String device) {
+    return '已添加“$device”';
+  }
 
   @override
   String get pairTicketCopied => '配对码已复制';
@@ -443,23 +453,17 @@ class L10nZh extends L10n {
   String get pairTicketFailed => '无法生成配对码。请重试。';
 
   @override
-  String get pairNewCode => '更换配对码';
-
-  @override
-  String get pairJoinBody => '此设备将与另一台设备配对。此设备上已有的内容仍保留在此设备上。';
-
-  @override
-  String get pairOrPaste => '或粘贴配对码';
+  String get pairOrPaste => '粘贴另一台设备的配对码';
 
   @override
   String get pairInvalidTicket => '这不是 FerryBeam 配对码。请在另一台设备上重新复制。';
 
   @override
   String get pairJoinFailed =>
-      '无法连接到另一台设备。请确认该设备已打开 FerryBeam，且二维码仍显示在屏幕上。两台设备连接到同一 Wi-Fi，或彼此靠近并打开蓝牙时，最容易成功。';
+      '无法连接另一台设备。请确认该设备仍停留在“添加设备”页面，并将两台设备连接到同一 Wi-Fi，或靠近并打开蓝牙。';
 
   @override
-  String get pairRequestBody => '仅当你刚刚在该设备上扫描了二维码或粘贴了配对码时，才选择“允许”。';
+  String get pairRequestBody => '仅当你刚刚在该设备上粘贴了此设备的配对码时，才选择“允许”。';
 
   @override
   String get scanNoPermission => '扫描二维码需要使用摄像头。请在系统设置中允许访问，或改为粘贴配对码。';
@@ -477,10 +481,10 @@ class L10nZh extends L10n {
   String get errInvalidArgument => '操作未完成：部分内容不符合要求。请检查后重试。';
 
   @override
-  String get errTicketExpired => '此配对码已过期。请在另一台设备上更换配对码。';
+  String get errTicketExpired => '配对码已过期。请重新扫描或复制。';
 
   @override
-  String get errTicketRefused => '另一台设备未接受此配对码，配对码可能已被使用。请更换配对码后重试。';
+  String get errTicketRefused => '配对码无效，可能已使用或已失效。请重新扫描或复制。';
 
   @override
   String get errPairingRejected => '另一台设备拒绝了加入请求。';
@@ -489,11 +493,16 @@ class L10nZh extends L10n {
   String get errPairingTimeout => '另一台设备未响应。请在该设备上选择“允许”，然后重试。';
 
   @override
-  String get errPairingInterrupted => '连接中断，配对未完成。请在另一台设备上更换配对码后重试。';
+  String get errPairingInterrupted => '连接中断，配对未完成。请重试。';
 
   @override
-  String get errAlreadyPaired =>
-      '此设备已与其他设备配对，无法再通过扫描其他设备的二维码加入。请改为在此设备上选择“添加设备”>“从此设备邀请”以显示配对码，然后用新设备扫描。';
+  String get errAlreadyPaired => '这两台设备已配对。';
+
+  @override
+  String get errBothPaired => '两台设备已分别与其他设备配对。请先移除其中一台，再添加。';
+
+  @override
+  String get errPairingBusy => '设备正忙，请稍后重试。';
 
   @override
   String get errNotMember => '该设备已不在你的设备列表中。';
@@ -592,15 +601,14 @@ class L10nZh extends L10n {
 
   @override
   String get pairJoinWaiting =>
-      '正在连接另一台设备并等待确认，最长需要 1 分钟。请在另一台设备上选择“允许”。如果该设备始终未显示确认提示，则表示两台设备无法连接，请将它们连接到同一 Wi-Fi，或让它们彼此靠近并打开蓝牙。';
+      '正在连接另一台设备，最长需 1 分钟。如该设备询问，请选择“允许”。若长时间无响应，请将两台设备连接到同一 Wi-Fi，或靠近并打开蓝牙。';
 
   @override
-  String get pairNoNetwork =>
-      '此设备未连接到任何网络，也无法使用蓝牙，因此无法连接到另一台设备。请连接 Wi-Fi 或移动数据；或者打开蓝牙并允许 FerryBeam 使用，然后将两台设备彼此靠近。';
+  String get pairNoNetwork => '此设备未联网，蓝牙也不可用，无法连接另一台设备。请连接网络，或打开蓝牙并将两台设备靠近。';
 
   @override
   String get pairInviteNoNetwork =>
-      '此设备未连接到任何网络，也无法使用蓝牙，其他设备扫描此二维码后无法连接。请连接 Wi-Fi 或移动数据后更换配对码，或者打开蓝牙并允许 FerryBeam 使用。';
+      '此设备未联网，蓝牙也不可用，其他设备无法通过此处的二维码或配对码连接。请连接网络，或打开蓝牙。';
 
   @override
   String get errRemoved => '此设备已不再与你的其他设备配对。设备上已有的内容仍然保留。如需继续使用，请重新添加此设备。';
@@ -730,30 +738,7 @@ class L10nZh extends L10n {
       '该设备将不再接收新内容，也无法再与你的其他设备同步。该设备上已保存的内容不会被删除。在极少数情况下，此设备之后可能需要重新配对。';
 
   @override
-  String get pairInviteTab => '从此设备邀请';
-
-  @override
-  String get pairJoinTab => '加入另一台设备';
-
-  @override
-  String get pairInviteFootnote => '新设备加入前，需要在此设备上确认。';
-
-  @override
-  String pairExpiresIn(String time) {
-    return '$time 内有效';
-  }
-
-  @override
   String get pairScan => '扫描二维码';
-
-  @override
-  String get pairJoin => '加入';
-
-  @override
-  String get pairJoining => '正在加入';
-
-  @override
-  String get pairJoined => '已加入，设备正在同步。';
 
   @override
   String pairRequestTitle(String device) {

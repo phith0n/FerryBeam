@@ -482,6 +482,24 @@ void main() {
       expect(e.request.requestId, '12');
     });
 
+    test('ticket spent', () {
+      for (final (qr, kind) in [
+        (true, TicketKind.qr),
+        (false, TicketKind.text),
+      ]) {
+        final e = eventsFromCore(FbEvent.ticketSpent(qr: qr)).single;
+        expect((e as TicketSpent).kind, kind);
+      }
+    });
+
+    test('paired', () {
+      final e =
+          eventsFromCore(const FbEvent.paired(device: _b, name: 'Pixel 8')).single
+              as Paired;
+      expect(e.deviceId, _b);
+      expect(e.name, 'Pixel 8');
+    });
+
     test('relay confirmation', () {
       final e =
           eventsFromCore(

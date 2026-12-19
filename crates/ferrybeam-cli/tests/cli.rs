@@ -500,7 +500,7 @@ fn json_shapes_one_shot() {
     assert_eq!((code, v["error"]["code"].as_str()), (2, Some("usage")));
     let (code, v) = fb(&dir, &["download", &missing]);
     assert_eq!((code, v["error"]["code"].as_str()), (1, Some("not_found")));
-    let (code, v) = fb(&dir, &["join", "ferrybeam:pair:garbage"]);
+    let (code, v) = fb(&dir, &["pair", "ferrybeam:pair:garbage"]);
     assert_eq!(
         (code, v["error"]["code"].as_str()),
         (2, Some("invalid_ticket"))
@@ -680,23 +680,27 @@ fn other_database_layout_gets_a_clear_message() {
 
 // ------------------------------------------------------ two paired devices
 
-/// Pairs `joiner` (one-shot `join`) into the circle of the running `host`.
+/// Pairs `joiner` (one-shot `pair`, on its own) with the running `host`.
+/// The host is asked only when it has other devices already; then the
+/// request is accepted here.
 fn pair(host: &Path, joiner: &Path) {
     let (code, v) = fb(host, &["ticket"]);
     assert_eq!(code, 0, "{v}");
     let ticket = v["ticket"].as_str().unwrap().to_string();
-    let join = fb_cmd(joiner, &["--sync-timeout", "20", "join", &ticket])
+    let mut pairing = fb_cmd(joiner, &["--sync-timeout", "20", "pair", &ticket])
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
-    let id = wait_for("pairing request", || {
+    wait_for("the pairing to end", || {
         let (_, v) = fb(host, &["requests"]);
-        v["requests"][0]["request_id"].as_u64()
+        if let Some(id) = v["requests"][0]["request_id"].as_u64() {
+            let (code, v) = fb(host, &["accept", &id.to_string()]);
+            assert_eq!(code, 0, "{v}");
+        }
+        pairing.try_wait().unwrap()
     });
-    let (code, v) = fb(host, &["accept", &id.to_string()]);
-    assert_eq!(code, 0, "{v}");
-    let out = join.wait_with_output().unwrap();
+    let out = pairing.wait_with_output().unwrap();
     assert_eq!(
         out.status.code(),
         Some(0),

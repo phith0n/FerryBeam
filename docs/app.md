@@ -45,7 +45,7 @@ app/
       timeline/entry_actions.dart  条目"…"菜单的动作（单条 entryActions；图片网格 pictureGroupActions）
       devices/devices_page.dart    设备页：本机（含设备 ID）、成员列表（点开详情）、配对请求卡片与对话框
       devices/device_detail.dart   设备详情页：类型、连接状态、上次在线、设备 ID；本机改名 / 其他设备移除
-      devices/add_device.dart      添加设备：邀请（二维码 + 票据）/ 加入（扫码或粘贴）
+      devices/add_device.dart      添加设备：一个页面，本机的二维码和配对码 + 扫描 / 粘贴对方的（见第 5 节“添加设备”）
       devices/scan_page.dart       扫码页（mobile_scanner）
       settings/settings_page.dart  设置页（接收文件、存储空间、这台电脑、"高级设置"一行、关于）
       settings/connection_settings.dart  高级设置页 AdvancedSettingsPage：连接服务器、慢速线路、信箱与推送服务器、连接诊断入口、恢复默认
@@ -122,9 +122,10 @@ app/
 |---|---|---|
 | `start(NodeConfig)` | `Node::start(config)` | 必须幂等：Android 上节点可能已被推送先启动 |
 | `device()` / `circle()` | `node.device()` / `node.circle()` | `Circle.members` 含每个成员的 `PeerConnection` |
-| `createPairingTicket()` | `create_pairing_ticket()` | 返回 `ferrybeam:pair:<base64url>` |
-| `join(ticket)` | `join(ticket)` | 对方确认后才完成 |
-| `respondPairing(id, accept:)` | `respond_pairing` | |
+| `createPairingTicket(kind)` | `create_pairing_ticket(kind)` | 返回 `ferrybeam:pair:<base64url>`；`TicketKind.qr`（60 秒）和 `TicketKind.text`（10 分钟）是两张不同的票据 |
+| `voidPairingTickets()` | `void_pairing_tickets()` | 离开“添加设备”页时调用：没用过的票据全部作废 |
+| `pair(ticket)` | `pair(ticket)` | 取代 `join`。谁加入谁由核心库决定；成功后两台设备各收到一条 `Paired` 事件 |
+| `respondPairing(id, accept:)` | `respond_pairing` | 只有“别的设备用了本机的文字配对码、而本机已有其他设备”时才有请求要回答 |
 | `removeMember(id)` / `rename(name)` | 同名 | |
 | `sendText(text, to)` / `sendFiles(paths, to)` | 同名 | `to` 是 `SendTo.all` 或 `SendTo.devices([...])`；返回条目 ID。文件只引用路径（电脑） |
 | `sendFilesMoving(paths, to)` | `send_files_moving` | 手机：把应用自己的缓存副本移进 `<数据目录>/files/sent/` 再发送 |
@@ -484,9 +485,9 @@ adb -s <序列号> shell am start -n app.ferrybeam.dev/app.ferrybeam.MainActivit
 
 | 参数 | 作用 |
 |---|---|
-| `--ticket-out=PATH` | 启动后生成一张配对票据写到文件 |
-| `--join=TICKET` / `--join=@PATH` | 启动后用票据加入 |
-| `--auto-accept` | 配对请求弹框 1.5 秒后自动允许。**只在同时给了 `--data-dir` 时生效**，正常安装永远不会自动允许 |
+| `--ticket-out=PATH` | 启动后生成一张配对票据（文字票据，10 分钟）写到文件 |
+| `--join=TICKET` / `--join=@PATH` | 启动后用票据配对（调 `pair`；参数名和日志里的 `joining` / `joined in N ms` / `join failed` 没有改，脚本在等这些行） |
+| `--auto-accept` | 配对请求弹框 1.5 秒后自动允许。**只在同时给了 `--data-dir` 时生效**，正常安装永远不会自动允许。2026-11-19 起只有“文字票据 + 本机已有其他设备”才会有请求；不管有没有问过，出票据的一方配对完成时都会记一行 `pairing accepted`（另有 `paired with <名字>`），脚本照旧等这一行 |
 | `--auto-download` | 收到的文件若停在"未下载"就自动 `download`；被问"是否走中转"时回答"是" |
 | `--send-text=TEXT`、`--send-file=PATH`（可多次） | 等到有成员连上后发送；默认发给所有设备 |
 | `--send-to=NAME\|ID` | 上面几项（含 `--send-generated`）只发给这一台设备（设备名，或设备 ID / ID 前缀）；找不到就不发并记一行 |
@@ -625,7 +626,7 @@ python3 app/tool/e2e_mac_android.py --stages files,resume_p2m                   
    节点启动后约 0.5–3 秒才连上 home relay。现在 `create_pairing_ticket` 是 async：先等连上自己的中转，最多等到网络开始工作
    （节点启动 / 策略变更 / `network_changed`）后 `Tuning::ticket_relay_wait`（5 秒）；过了这个时刻立即返回；`Offline` 策略不等。
    桥接层用 `node.block_on(...)` 调它（在 flutter_rust_bridge 的工作线程上，不阻塞界面）；命令行端 `ticket` 同样等待。
-   **待做（可选改进，未实现）**：显示二维码期间如果 `relay_url` 从无变有（例如 5 秒内仍没连上中转、之后才连上），自动刷新票据和二维码。
+   ~~待做：显示二维码期间如果 `relay_url` 从无变有，自动刷新票据和二维码。~~（2026-11-19 起二维码每 30 秒自动换一张，新票据带上当时的中转地址，不再需要。）
 2. **反方向配对在"单向可达"的网络里失败**（**已修复，3fc34c9**）：电脑（公司网）发往手机局域网地址的 UDP 能到达手机，回程不通。
    根因在 iroh 1.4.1：没有选中路径时握手包发往所有已知地址，对方只在第一个到达的包所在路径上应答，握手卡在这条路径上直到拨号超时。
    现在 `join` 先只用中转拨号，`Tuning::pairing_relay_head_start`（5 秒）后再加直连地址，先连上的为准；加入方不再记住票据里的直连地址，
@@ -775,7 +776,34 @@ Android 截图用 `adb exec-out screencap -p`（只在 FerryBeam 处于前台时
 - 宽窄布局分界 760 逻辑像素（`FbShape.wideBreakpoint`）。
 - **设备页**：每行点开设备详情页（iOS 设置二级页的样式）：名称、类型、连接状态及其白话说明、上次在线、设备 ID；
   本机可改名，其他设备可移除（原确认框）。行上不再有"…"。本机卡片保留设备 ID 显示（用户要求）。
-  配对请求不再显示设备指纹。"添加设备"在手机上默认打开"加入另一台设备"（手机扫电脑的码，像微信电脑版登录），电脑上默认显示二维码。
+  配对请求不再显示设备指纹。
+- **添加设备（2026-11-19 重做：用户不选方向）**。一个页面，手机和电脑相同，不再有“从此设备邀请 / 加入另一台设备”两个标签，也没有按平台不同的默认项。
+  自上而下：一句说明（`pairHowTo`：在两台设备上都打开“添加设备”，用其中一台扫描另一台的二维码，或复制配对码后粘贴到另一台）→
+  本机的二维码 → 本机的文字配对码（只显示开头，后面是 `…••••••••`）和“复制配对码”→ 分隔线 →“扫描二维码”（有摄像头的平台）→
+  粘贴框和“添加”。谁加入谁由核心库按两台设备的状态决定（`docs/core-api.md` 5.3），界面只调用 `pair(ticket)`。
+  - **二维码和文字配对码是两张票据。** 二维码：页面开着时每 30 秒换一张（`AddDeviceView.qrEvery`），换下来的那张还能用约 30 秒（核心库给每张 60 秒）。
+    文字配对码：页面打开时生成，10 分钟有效，9 分 30 秒时自动换新（`textEvery`）。没有倒计时，没有“更换配对码”按钮。
+  - **文字配对码只显示一部分**：`visibleTicketPart` 只取前缀 `ferrybeam:pair:` 加其后最多 16 个字符，而且永远不取末尾 48 个字符——
+    票据的一次性密钥在末尾 48 个字符之内（核心库 `ticket::SECRET_TAIL_CHARS`，`ticket.rs` 有单元测试）。完整的配对码从不渲染成界面文字
+    （不是 `SelectableText`，也没有被遮住的隐藏文本），只在点“复制配对码”时进剪贴板。同一台设备先后两张配对码露出的部分是一样的（都是设备公钥的开头）。
+  - **码只在用户眼前有效**：页面销毁时调用 `voidPairingTickets()`；应用离开前台（生命周期 `hidden` / `paused` / `detached`：手机进后台、
+    桌面窗口被隐藏或最小化）时同样作废并停掉两个定时器，回到前台（`resumed`）且页面还在时重新出码；`inactive`（窗口失去焦点、下拉通知栏）不动。
+    已经在进行的配对不受影响。Windows 点关闭按钮收进托盘（`ShowWindow(SW_HIDE)`）时，runner 把 `WM_SHOWWINDOW` 交给了 Flutter
+    （`flutter_window.cpp` 的 `HandleTopLevelWindowProc`），按引擎的行为应当报 `hidden`——**这一点没有在真实窗口上确认**；
+    Dart 侧另留了一个入口：原生经 `app.ferrybeam/desktop` 调 `windowHidden` 时页面直接关闭（`PlatformServices.windowHidden`，目前没有原生代码发它）。
+  - **码被用掉就换新的**：核心库发 `TicketSpent(kind)`（对方用了码但没配成，例如两台都有设备组；或码被错误密钥作废）时，页面立刻换一张那一类的码。
+  - **待办（L4，未做）**：“复制配对码”用的是普通剪贴板。Android 13+ 的剪贴板预览会把完整的码显示出来，Windows 的剪贴板历史 / 云剪贴板会保存它；
+    要给这一处加“敏感内容”标记（Android `EXTRA_IS_SENSITIVE`、Windows 的三个排除格式、苹果平台的 localOnly / 过期），需要改原生代码。
+  - **确认**：用码的一方从不询问。出码的一方只有在“对方用的是文字配对码，且本机已有其他设备”时弹“允许 / 拒绝”（原来的配对请求框）；
+    二维码一律不问（核心库决定，应用不代答）。
+  - **完成提示**：两台设备都会收到 `Paired` 事件（`PairedNotice`），外壳显示“已添加‘某设备’”（`pairAdded`），“添加设备”页自己关掉——
+    不管是本机扫了别人还是别人扫了本机（以前对方加入后页面不会自动关闭）。
+  - **错误文案**（`ui/format.dart` 按错误码取）：`both_in_circles` → `errBothPaired`；`already_paired` → `errAlreadyPaired`（“这两台设备已经连在一起了。”）；
+    `pairing_busy` → `errPairingBusy`；原 `already_in_circle` 的文案已删。**注意**：机主拟的 `errBothPaired` 文案是“请先在其中一台的设置里选择
+    ‘作为新设备重新开始’”，但设置里目前**没有**这一项（只有启动失败页有“清除此设备的数据，作为新设备重新开始”），所以现在写的是界面里已有的做法：
+    在与其中一台相连的设备上把它移除，再添加。设置里加上入口之后改这一句即可。
+  - `FakeBackend`：`pair` 在有其他设备时让对方加入本机、没有时本机搬去对方那里，都发 `Paired`；`pairError` 可指定失败的错误码；
+    `simulatePaired` 模拟“别人用了本机的码”；`liveTickets` / `ticketsVoided` 供测试核对票据的生成、轮换和作废。
 - **iPhone 外观**（`widgets/adaptive.dart`）：主题平台为 iOS 时，确认框是 iOS 警告框，开关是 iOS 开关，转圈是 iOS 菊花，选择列表用右侧对勾，
   配对请求是 iOS 警告框（标题、设备图标、说明、拒绝 / 允许）。Flutter 自带的 `.adaptive` 在 macOS 上也会变 iOS 样式，所以不用它们。
 - **macOS 菜单**：应用菜单的"设置…"（⌘,）打开设置页（先关掉上面打开的页面和对话框）；新增"文件"菜单"关闭窗口"（⌘W），
@@ -1468,8 +1496,8 @@ If you're sure it's safe, find it in its folder and open it yourself. Windows ma
 - **句式**：先说状态或结果，再说该做什么，各成一句："无法连接到另一台设备。请确认……"。错误用"无法……""……失败"；确认框标题用问句（"移除“书房台式机”？"），正文写明后果（删除什么、能否恢复、另一台设备会怎样），这些信息不得为了简短而删掉。
 - **称呼与指代**：称"你"，能省则省。本机一律"此设备"（特定平台可写"此 Mac""此 iPhone""此电脑"），对端"另一台设备"，再次提到时用"该设备"；不写"这台""那台""本机"。对别的设备做的操作不用"此设备"（按钮写"移除设备"）。
 - **操作动词**：中文用"选择"，英文用 select，不写"点""单击"/ tap、click，各平台通用。
-- **标点与空格**：界面元素名和设备名用中文引号“”，不用「」；菜单路径用 >（“添加设备”>“从此设备邀请”）。中文与英文、数字之间加一个半角空格（FerryBeam 已占用 2 GB、30 秒），引号和标点旁不加。省略号用 …。
-- **按钮**：2–6 字的动词或动宾短语（允许、拒绝、重试、更换配对码）。按钮、标签、列表副标题这类窄位置的文案改写时不得变长。
+- **标点与空格**：界面元素名和设备名用中文引号“”，不用「」；菜单路径用 >（“设备”>“移除设备”）。中文与英文、数字之间加一个半角空格（FerryBeam 已占用 2 GB、30 秒），引号和标点旁不加。省略号用 …。
+- **按钮**：2–6 字的动词或动宾短语（允许、拒绝、重试、复制配对码）。按钮、标签、列表副标题这类窄位置的文案改写时不得变长。
 - **中文术语**（不要引入新的技术词）：设备、配对、配对码、二维码、添加设备、移除、消息、所有设备、发送给、接收的文件、保存 / 另存为、清理、释放（空间）、存储空间、同步、上线 / 在线、密钥（钥匙串里的）、高级设置。
   "中转""直连""局域网"只出现在高级设置和连接诊断里，主界面说"较慢的线路""更快的线路""同一 Wi-Fi"。
 - **英文**：Apple HIG 的语气，美式拼写（recognize、canceled、licenses）。句首大写其余小写（专名 All Devices、Photos、Settings 除外）；短的陈述句，不用分号串句；

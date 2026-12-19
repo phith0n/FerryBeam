@@ -11,7 +11,7 @@ use prost::Message;
 use crate::error::{Error, Result};
 
 /// ALPN of the pairing protocol.
-pub const ALPN_PAIR: &[u8] = b"ferrybeam/pair/3";
+pub const ALPN_PAIR: &[u8] = b"ferrybeam/pair/4";
 /// ALPN of the sync protocol.
 pub const ALPN_SYNC: &[u8] = b"ferrybeam/sync/3";
 /// ALPN of the file transfer protocol.
@@ -58,6 +58,19 @@ pub async fn write_frame<M: Message>(send: &mut SendStream, msg: &M) -> Result<(
     send.write_all(&len.to_be_bytes()).await.map_err(net)?;
     send.write_all(&body).await.map_err(net)?;
     Ok(())
+}
+
+/// Writes one frame, with a deadline: a peer that does not read (its flow
+/// control window stays closed) does not hold the writer for ever.
+pub async fn write_frame_timeout<M: Message>(
+    send: &mut SendStream,
+    msg: &M,
+    timeout: Duration,
+) -> Result<()> {
+    match tokio::time::timeout(timeout, write_frame(send, msg)).await {
+        Ok(done) => done,
+        Err(_) => Err(Error::Network("timed out sending to the peer".into())),
+    }
 }
 
 /// Reads one frame. Returns `Ok(None)` when the peer finished the stream

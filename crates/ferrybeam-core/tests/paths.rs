@@ -92,11 +92,11 @@ async fn pairing_works_when_the_direct_address_is_one_way() {
     host.wait_relay().await;
     joiner.wait_relay().await;
     let one_way = OneWay::start(loopback_addr(&host), true).await;
-    let ticket = host.create_pairing_ticket().await.unwrap();
+    let ticket = host.create_pairing_ticket(TicketKind::Text).await.unwrap();
     let ticket = with_addrs(&ticket, vec![one_way.addr]);
 
     let started = std::time::Instant::now();
-    answering(&host.node, true, joiner.join(&ticket))
+    answering(&host.node, true, joiner.pair(&ticket))
         .await
         .expect("join succeeds over the relay");
     eprintln!(
@@ -121,9 +121,9 @@ async fn pairing_works_when_the_direct_address_is_a_black_hole() {
     host.wait_relay().await;
     joiner.wait_relay().await;
     let hole = OneWay::start(loopback_addr(&host), false).await;
-    let ticket = host.create_pairing_ticket().await.unwrap();
+    let ticket = host.create_pairing_ticket(TicketKind::Text).await.unwrap();
     let ticket = with_addrs(&ticket, vec![hole.addr]);
-    answering(&host.node, true, joiner.join(&ticket))
+    answering(&host.node, true, joiner.pair(&ticket))
         .await
         .expect("join succeeds over the relay");
     synced(&[&host, &joiner]).await;
@@ -146,12 +146,12 @@ async fn pairing_falls_back_to_the_direct_address_when_the_relay_is_dead() {
     )
     .await;
     host.wait_relay().await;
-    let ticket = host.create_pairing_ticket().await.unwrap();
+    let ticket = host.create_pairing_ticket(TicketKind::Text).await.unwrap();
     let mut t = PairingTicket::decode(&ticket).unwrap();
     t.relay_url = Some(dead.to_string());
     t.direct_addrs = vec![loopback_addr(&host)];
     let started = std::time::Instant::now();
-    answering(&host.node, true, joiner.join(&t.encode()))
+    answering(&host.node, true, joiner.pair(&t.encode()))
         .await
         .expect("join succeeds directly");
     // The relay had its head start first.
@@ -171,9 +171,9 @@ async fn one_way_ticket_address_is_not_remembered() {
     host.wait_relay().await;
     joiner.wait_relay().await;
     let one_way = OneWay::start(loopback_addr(&host), true).await;
-    let ticket = host.create_pairing_ticket().await.unwrap();
+    let ticket = host.create_pairing_ticket(TicketKind::Text).await.unwrap();
     let ticket = with_addrs(&ticket, vec![one_way.addr]);
-    answering(&host.node, true, joiner.join(&ticket))
+    answering(&host.node, true, joiner.pair(&ticket))
         .await
         .expect("join succeeds");
     synced(&[&host, &joiner]).await;
@@ -201,13 +201,15 @@ async fn ticket_made_right_after_start_names_the_relay() {
     let relay = relay().await;
     let host = Peer::start("host", Opts::relay(&relay)).await;
     let known_at_start = host.device().unwrap().relay_url.is_some();
-    let ticket = PairingTicket::decode(&host.create_pairing_ticket().await.unwrap()).unwrap();
+    let ticket =
+        PairingTicket::decode(&host.create_pairing_ticket(TicketKind::Text).await.unwrap())
+            .unwrap();
     eprintln!("relay known right after start: {known_at_start}");
     assert!(ticket.relay_url.is_some(), "{ticket:?}");
     // A device that has no direct path at all pairs over that relay.
     let joiner = Peer::start("joiner", Opts::relay(&relay).relay_only()).await;
     joiner.wait_relay().await;
-    answering(&host.node, true, joiner.join(&ticket.encode()))
+    answering(&host.node, true, joiner.pair(&ticket.encode()))
         .await
         .expect("join over the relay");
 }
@@ -217,7 +219,9 @@ async fn ticket_made_right_after_start_names_the_relay() {
 async fn ticket_does_not_wait_without_relays() {
     let host = Peer::start("host", Opts::offline()).await;
     let started = std::time::Instant::now();
-    let ticket = PairingTicket::decode(&host.create_pairing_ticket().await.unwrap()).unwrap();
+    let ticket =
+        PairingTicket::decode(&host.create_pairing_ticket(TicketKind::Text).await.unwrap())
+            .unwrap();
     assert!(started.elapsed() < std::time::Duration::from_millis(500));
     assert!(ticket.relay_url.is_none());
     assert!(!ticket.direct_addrs.is_empty());
@@ -239,7 +243,9 @@ async fn ticket_wait_for_an_unreachable_relay_is_bounded() {
     cfg.tuning.ticket_relay_wait = Duration::from_millis(1500);
     let started = Instant::now();
     let node = Node::start(cfg).await.unwrap();
-    let ticket = PairingTicket::decode(&node.create_pairing_ticket().await.unwrap()).unwrap();
+    let ticket =
+        PairingTicket::decode(&node.create_pairing_ticket(TicketKind::Text).await.unwrap())
+            .unwrap();
     let first = started.elapsed();
     assert!(
         first >= Duration::from_millis(1400) && first < Duration::from_secs(4),
@@ -248,7 +254,7 @@ async fn ticket_wait_for_an_unreachable_relay_is_bounded() {
     assert!(!ticket.direct_addrs.is_empty());
 
     let again = Instant::now();
-    node.create_pairing_ticket().await.unwrap();
+    node.create_pairing_ticket(TicketKind::Text).await.unwrap();
     assert!(
         again.elapsed() < Duration::from_millis(300),
         "{:?}",
@@ -258,7 +264,7 @@ async fn ticket_wait_for_an_unreachable_relay_is_bounded() {
     // A network change starts the wait again.
     node.network_changed().await;
     let after_change = Instant::now();
-    node.create_pairing_ticket().await.unwrap();
+    node.create_pairing_ticket(TicketKind::Text).await.unwrap();
     assert!(
         after_change.elapsed() >= Duration::from_millis(1000),
         "{:?}",

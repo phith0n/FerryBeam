@@ -1,9 +1,22 @@
-//! Pairing protocol (`ferrybeam/pair/3`).
+//! Pairing protocol (`ferrybeam/pair/4`).
 //!
-//! The joiner dials the host with the addresses from the ticket and sends
-//! the one-time secret together with its name and platform. The host checks
-//! the secret, asks its user, and on acceptance writes the `MemberAdd`
-//! operation and returns the circle snapshot.
+//! One device shows a code (a ticket), the other one uses it (scans or
+//! pastes it, [`pair`]). The device that used the code dials the one that
+//! showed it and presents the ticket's one time secret, together with its
+//! name, its platform and what it can do: join, take the other device in,
+//! or both. Which of the two moves into the other's circle is decided by
+//! the device that showed the code, from the standing of both ([`plan`]):
+//!
+//! * it takes the other device in ([`admit`]): after asking its user where
+//!   [`needs_confirmation`] says so, it writes the `MemberAdd` operation
+//!   and sends the circle snapshot and its logs; or
+//! * it answers `Reversed` and joins the other device itself: on a second
+//!   stream of the same connection it sends the very request a joining
+//!   device sends, with the one time invitation it was just given as the
+//!   secret, and the device that used the code runs [`admit`].
+//!
+//! Either way the same two pieces of code run: the joining side is
+//! [`ask`] + [`adopt`], the admitting side is [`admit`].
 
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
@@ -21,16 +34,31 @@ use crate::{
     op::{Op, OpBody, MAX_DEVICE_NAME_BYTES},
     proto::{self, PairStatus},
     store::Snapshot,
-    ticket::{PairingTicket, SECRET_LEN},
+    ticket::{PairingTicket, TicketKind, SECRET_LEN},
     types::{CircleId, DeviceId, Event, Platform},
     wire::{
-        read_frame_timeout, write_frame, ALPN_PAIR, CLOSE_OK, CLOSE_PROTOCOL, MAX_PAIR_FRAME,
-        MAX_PAIR_REQUEST_FRAME,
+        read_frame_timeout, write_frame, write_frame_timeout, ALPN_PAIR, CLOSE_OK, CLOSE_PROTOCOL,
+        MAX_PAIR_FRAME, MAX_PAIR_REQUEST_FRAME,
     },
 };
 
-/// Tickets that can be outstanding at once; older ones are dropped.
+/// Tickets of one kind that can be outstanding at once; older ones of that
+/// kind are dropped. (Counted per kind: the QR code is replaced every half
+/// minute and must not push out the text code, which lives ten minutes.)
 const MAX_ACTIVE_TICKETS: usize = 8;
+/// A ticket is refused without dialing only when it is this far past its
+/// expiry by the clock of this device. Whether it has expired is for the
+/// device that made it to say (by its own clock): QR tickets live for a
+/// minute, less than the clocks of two devices may differ.
+const LOCAL_EXPIRY_SLACK_MS: u64 = 10 * 60 * 1000;
+/// In a reversed exchange: how long the device that used the code waits
+/// for the other one to open its stream and send its request (this is also
+/// how long the invitation lives), and how long the other one waits for
+/// the answer to that request. Also the time a device gives the other one
+/// to take a request it sends (open a stream, write the frame).
+const REVERSE_WAIT: Duration = Duration::from_secs(10);
+/// How long a final status may take to be written.
+const STATUS_WRITE_TIMEOUT: Duration = Duration::from_secs(3);
 /// Join requests that can wait for an answer at once.
 const MAX_PENDING_REQUESTS: usize = 8;
 /// Members accepted in a snapshot.
@@ -77,8 +105,32 @@ const REFUSE_DELAY: Duration = Duration::from_millis(500);
 
 struct TicketEntry {
     secret: [u8; SECRET_LEN],
+    kind: TicketKind,
     expires_at_ms: u64,
     failures: u32,
+}
+
+/// A ticket that a matching secret took out of the list.
+pub(crate) struct Spent {
+    entry: TicketEntry,
+    /// `PairingState::epoch` when it was taken.
+    epoch: u64,
+}
+
+impl Spent {
+    /// Which of this device's codes was used.
+    pub fn kind(&self) -> TicketKind {
+        self.entry.kind
+    }
+}
+
+// The secret must never end up in logs.
+impl std::fmt::Debug for Spent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Spent")
+            .field("kind", &self.entry.kind)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Counts a pairing answer as "in flight" for as long as it is alive.
@@ -113,23 +165,165 @@ struct PendingRequest {
 }
 
 /// Result of presenting a secret.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub(crate) enum SecretCheck {
     /// The secret matched a live ticket, which is now consumed.
-    Ok,
+    Ok(Spent),
     /// The secret matched a ticket that is past its expiry.
     Expired,
     /// No ticket matches (wrong secret, used ticket, voided ticket).
     Refused,
 }
 
-/// Outstanding tickets and join requests of a host.
+/// Outstanding tickets and join requests of a device, and the pairing
+/// exchanges it is in.
 pub(crate) struct PairingState {
     tickets: Vec<TicketEntry>,
+    /// Raised whenever all tickets are voided: a ticket taken before is
+    /// not put back afterwards.
+    epoch: u64,
     pending: HashMap<u64, PendingRequest>,
     max_failures: u32,
     /// Wrong secrets per remote device: (start of the window, count).
     source_failures: HashMap<DeviceId, (u64, u32)>,
+    /// Exchanges under way in which this device takes another one in.
+    admitting: u32,
+    /// An exchange is under way in which this device may move to another
+    /// circle.
+    moving: bool,
+    /// Kinds of the tickets that were voided by wrong secrets and not yet
+    /// reported (`take_voided`).
+    voided: Vec<TicketKind>,
+}
+
+/// This device's part in one pairing exchange, from the moment it is
+/// decided to the end. A device that may move to another circle takes part
+/// in nothing else meanwhile, and a device that takes others in does not
+/// move: two devices that use each other's codes at the same moment would
+/// otherwise each move into the circle the other one is leaving.
+pub(crate) struct Turn {
+    inner: Arc<Inner>,
+    moving: bool,
+}
+
+impl Turn {
+    /// `None` when another exchange is in the way.
+    fn take(inner: &Arc<Inner>, moving: bool) -> Option<Turn> {
+        let mut state = lock(&inner.pairing);
+        if state.moving || (moving && state.admitting > 0) {
+            return None;
+        }
+        if moving {
+            state.moving = true;
+        } else {
+            state.admitting += 1;
+        }
+        Some(Turn {
+            inner: inner.clone(),
+            moving,
+        })
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        let mut state = lock(&self.inner.pairing);
+        if self.moving {
+            state.moving = false;
+        } else {
+            state.admitting = state.admitting.saturating_sub(1);
+        }
+    }
+}
+
+/// How another device came to ask for admission to this device's circle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Via {
+    /// This device used the other one's code: its user opened "add a
+    /// device" and scanned or pasted it.
+    OwnScan,
+    /// The other device used a code this device showed, of this kind.
+    Code(TicketKind),
+}
+
+/// Whether the user of this device is asked ([`Event::PairingRequest`])
+/// before another device is admitted to its circle. **This is the only
+/// place that decides it**; where the answer is no, the core admits the
+/// device by itself (the application is never asked to answer for the
+/// user).
+///
+/// `alone`: this device shares its circle with nobody yet.
+///
+/// The rule (owner's decision of 2026-11-19): only a text code that lets a
+/// new device into an existing group is confirmed, on the device that
+/// showed it. A QR code is never confirmed: it is on screen for a minute
+/// at most and has to be scanned from there. The device that used a code
+/// is never asked either: using it was its user's consent.
+///
+/// A device that *moves* into another circle is not asked in any case (it
+/// can only move while it has no other device with it).
+pub(crate) fn needs_confirmation(via: Via, alone: bool) -> bool {
+    match via {
+        Via::OwnScan => false,
+        Via::Code(TicketKind::Qr) => false,
+        Via::Code(TicketKind::Text) => !alone,
+    }
+}
+
+/// Where a device stands when a pairing starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Standing {
+    /// No other device in its circle: it can join and it can take in.
+    Alone,
+    /// Shares its circle with other devices: it can only take in.
+    Grouped,
+    /// Leaving a circle (no member has confirmed it yet): it can only
+    /// join; what it signs does not count in the circle it leaves.
+    Leaving,
+    /// Has not yet fetched the logs of the circle it is joining: neither.
+    Joining,
+}
+
+fn standing(inner: &Inner) -> Result<Standing> {
+    if inner.store.joining()?.is_some() {
+        return Ok(Standing::Joining);
+    }
+    if inner.store.leaving()? {
+        return Ok(Standing::Leaving);
+    }
+    Ok(if inner.store.active_members()?.len() > 1 {
+        Standing::Grouped
+    } else {
+        Standing::Alone
+    })
+}
+
+/// What the device that showed a code does with a request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Plan {
+    /// Take the other device into this device's circle.
+    Admit,
+    /// Join the other device's circle (the reversed exchange).
+    Join,
+    /// Neither; nothing changes on either device.
+    Refuse(PairStatus),
+}
+
+/// Decides who moves. `mine`: where this device (which showed the code)
+/// stands. `grouped`: the other device shares a circle with other devices
+/// (it cannot join). `invites`: the other device can take this one in.
+/// `member`: the other device is a member of this device's circle.
+fn plan(mine: Standing, grouped: bool, invites: bool, member: bool) -> Plan {
+    match mine {
+        Standing::Joining => Plan::Refuse(PairStatus::Busy),
+        Standing::Alone if !grouped => Plan::Admit,
+        Standing::Alone => Plan::Join,
+        Standing::Grouped if !grouped => Plan::Admit,
+        Standing::Grouped if member => Plan::Refuse(PairStatus::SameCircle),
+        Standing::Grouped => Plan::Refuse(PairStatus::BothInCircles),
+        Standing::Leaving if invites => Plan::Join,
+        Standing::Leaving => Plan::Refuse(PairStatus::Busy),
+    }
 }
 
 fn ct_eq(a: &[u8], b: &[u8]) -> bool {
@@ -143,21 +337,62 @@ impl PairingState {
     pub fn new(max_failures: u32) -> Self {
         Self {
             tickets: Vec::new(),
+            epoch: 0,
             pending: HashMap::new(),
             max_failures: max_failures.max(1),
             source_failures: HashMap::new(),
+            admitting: 0,
+            moving: false,
+            voided: Vec::new(),
         }
     }
 
-    pub fn add_ticket(&mut self, secret: [u8; SECRET_LEN], expires_at_ms: u64) {
-        if self.tickets.len() >= MAX_ACTIVE_TICKETS {
-            self.tickets.remove(0);
-        }
-        self.tickets.push(TicketEntry {
+    /// The kinds of the tickets voided by wrong secrets since the last
+    /// call.
+    pub fn take_voided(&mut self) -> Vec<TicketKind> {
+        std::mem::take(&mut self.voided)
+    }
+
+    pub fn add_ticket(&mut self, secret: [u8; SECRET_LEN], kind: TicketKind, expires_at_ms: u64) {
+        self.insert(TicketEntry {
             secret,
+            kind,
             expires_at_ms,
             failures: 0,
         });
+    }
+
+    /// Adds a ticket; the oldest of its kind makes room when there are
+    /// `MAX_ACTIVE_TICKETS` of that kind already.
+    fn insert(&mut self, entry: TicketEntry) {
+        let same_kind = self.tickets.iter().filter(|t| t.kind == entry.kind).count();
+        if same_kind >= MAX_ACTIVE_TICKETS {
+            if let Some(oldest) = self.tickets.iter().position(|t| t.kind == entry.kind) {
+                self.tickets.remove(oldest);
+            }
+        }
+        self.tickets.push(entry);
+    }
+
+    /// Voids every ticket that was not used (the page that showed them was
+    /// closed). Requests that wait for an answer and exchanges under way
+    /// are not touched: their tickets were taken already.
+    pub fn void_all(&mut self) {
+        self.tickets.clear();
+        self.epoch += 1;
+    }
+
+    /// Makes a ticket usable again: it was presented correctly, but this
+    /// device was busy for the moment (another pairing under way, joining
+    /// a circle) and nothing changed. Only for that: an answer that says
+    /// something about this device's circle ("both have a group", "same
+    /// circle") uses the ticket up, or its holder could ask again and
+    /// again until the answer changes. Not after the tickets were voided
+    /// in between, and not once it has expired.
+    pub fn put_back(&mut self, spent: Spent, now_ms: u64) {
+        if spent.epoch == self.epoch && now_ms < spent.entry.expires_at_ms {
+            self.insert(spent.entry);
+        }
     }
 
     /// Whether a ticket that has not expired is out (Bluetooth accepts a
@@ -232,11 +467,14 @@ impl PairingState {
             }
         }
         if let Some(i) = matched {
-            let ticket = self.tickets.remove(i);
-            return if now_ms >= ticket.expires_at_ms {
+            let entry = self.tickets.remove(i);
+            return if now_ms >= entry.expires_at_ms {
                 SecretCheck::Expired
             } else {
-                SecretCheck::Ok
+                SecretCheck::Ok(Spent {
+                    entry,
+                    epoch: self.epoch,
+                })
             };
         }
         let tag = (presented.len() == SECRET_LEN).then(|| &presented[..TAG_LEN]);
@@ -250,7 +488,13 @@ impl PairingState {
         if attributed {
             let max = self.max_failures;
             let before = self.tickets.len();
-            self.tickets.retain(|t| t.failures < max);
+            let voided = &mut self.voided;
+            self.tickets.retain(|t| {
+                if t.failures >= max {
+                    voided.push(t.kind);
+                }
+                t.failures < max
+            });
             if self.tickets.len() != before {
                 warn!("pairing ticket voided after repeated wrong secrets");
             }
@@ -351,15 +595,31 @@ fn response(status: PairStatus) -> proto::PairResponse {
     }
 }
 
+/// The error a final status stands for.
+fn status_error(status: PairStatus) -> Error {
+    match status {
+        PairStatus::Rejected => Error::PairingRejected,
+        PairStatus::Expired => Error::TicketExpired,
+        PairStatus::Timeout => Error::PairingTimeout,
+        PairStatus::BothInCircles => Error::BothInCircles,
+        PairStatus::SameCircle => Error::AlreadyPaired,
+        PairStatus::Busy => Error::PairingBusy,
+        PairStatus::Refused
+        | PairStatus::Unspecified
+        | PairStatus::Accepted
+        | PairStatus::Reversed => Error::TicketRefused,
+    }
+}
+
 /// Sends a final status, waits briefly for the joiner to read it, closes.
 async fn finish(send: &mut iroh::endpoint::SendStream, conn: &Connection, status: PairStatus) {
-    let _ = write_frame(send, &response(status)).await;
+    let _ = write_frame_timeout(send, &response(status), STATUS_WRITE_TIMEOUT).await;
     let _ = send.finish();
     let _ = tokio::time::timeout(Duration::from_secs(3), conn.closed()).await;
     conn.close(CLOSE_OK.into(), b"");
 }
 
-/// Host side: handles one pairing connection.
+/// The side that showed a code: handles one pairing connection.
 pub(crate) async fn serve(inner: &Arc<Inner>, conn: &Connection) -> Result<()> {
     let remote = DeviceId::from(conn.remote_id());
     // One device holds at most `MAX_PAIR_PER_SOURCE` of the slots, and a
@@ -391,9 +651,17 @@ pub(crate) async fn serve(inner: &Arc<Inner>, conn: &Connection) -> Result<()> {
     let request: proto::PairRequest =
         read_frame_timeout(&mut recv, MAX_PAIR_REQUEST_FRAME, FIRST_FRAME_TIMEOUT).await?;
 
-    let check = lock(&inner.pairing).check_secret(&request.secret, hlc::wall_ms(), &remote);
-    match check {
-        SecretCheck::Ok => {}
+    let (check, voided) = {
+        let mut state = lock(&inner.pairing);
+        let check = state.check_secret(&request.secret, hlc::wall_ms(), &remote);
+        (check, state.take_voided())
+    };
+    // A code on screen that wrong secrets just voided: the page replaces it.
+    for kind in voided {
+        inner.emit(Event::TicketSpent { kind });
+    }
+    let spent = match check {
+        SecretCheck::Ok(spent) => spent,
         SecretCheck::Expired => {
             finish(&mut send, conn, PairStatus::Expired).await;
             return Err(Error::TicketExpired);
@@ -404,14 +672,120 @@ pub(crate) async fn serve(inner: &Arc<Inner>, conn: &Connection) -> Result<()> {
             finish(&mut send, conn, PairStatus::Refused).await;
             return Err(Error::TicketRefused);
         }
+    };
+    // From here on the other device has shown that it holds the code.
+    let kind = spent.kind();
+    let invite: Option<[u8; SECRET_LEN]> = request.invite.as_slice().try_into().ok();
+    if (invite.is_none() && !request.invite.is_empty()) || (request.grouped && invite.is_none()) {
+        inner.emit(Event::TicketSpent { kind });
+        finish(&mut send, conn, PairStatus::Refused).await;
+        return Err(Error::Protocol("malformed pairing request".into()));
     }
 
+    // Who moves; then this device's turn for it, under which the question
+    // is asked once more (a pairing that just ended may have changed the
+    // answer). Only "busy for the moment" leaves the ticket usable; every
+    // other outcome uses it up (see `PairingState::put_back`).
+    let decide = || -> Result<(Plan, Standing)> {
+        let mine = standing(inner)?;
+        let member = inner.store.is_active_member(&remote)?;
+        Ok((plan(mine, request.grouped, invite.is_some(), member), mine))
+    };
+    let busy = (Plan::Refuse(PairStatus::Busy), Standing::Joining, None);
+    let (planned, mine, _turn) = match decide() {
+        Ok((Plan::Refuse(status), mine)) => (Plan::Refuse(status), mine, None),
+        Ok((planned, _)) => {
+            let turn = Turn::take(inner, planned == Plan::Join);
+            match (turn, decide()) {
+                (Some(turn), Ok((again, mine))) if again == planned => (planned, mine, Some(turn)),
+                _ => busy,
+            }
+        }
+        Err(e) => {
+            warn!("cannot read the state of the circle for a pairing: {e}");
+            busy
+        }
+    };
+    if planned != Plan::Refuse(PairStatus::Busy) {
+        // The code is used up, whatever comes of it: the page that shows
+        // it gets a new one.
+        inner.emit(Event::TicketSpent { kind });
+    }
+    match planned {
+        Plan::Refuse(status) => {
+            info!(peer = %remote.short(), ?status, "pairing: not possible");
+            // Answered no faster than a wrong secret: these answers cannot
+            // be asked for at a high rate either.
+            tokio::time::sleep(REFUSE_DELAY).await;
+            if status == PairStatus::Busy {
+                lock(&inner.pairing).put_back(spent, hlc::wall_ms());
+            }
+            finish(&mut send, conn, status).await;
+            Err(status_error(status))
+        }
+        Plan::Admit => {
+            let alone = mine == Standing::Alone;
+            admit_checked(
+                inner,
+                conn,
+                &mut send,
+                &mut recv,
+                remote,
+                &request,
+                Via::Code(kind),
+                alone,
+            )
+            .await
+        }
+        Plan::Join => {
+            // `plan` chose this only with an invitation.
+            let Some(invite) = invite else {
+                finish(&mut send, conn, PairStatus::Refused).await;
+                return Err(Error::Protocol("malformed pairing request".into()));
+            };
+            info!(peer = %remote.short(), "pairing: joining the device that used the code");
+            let told = write_frame_timeout(
+                &mut send,
+                &response(PairStatus::Reversed),
+                STATUS_WRITE_TIMEOUT,
+            )
+            .await;
+            let _ = send.finish();
+            if let Err(e) = told {
+                conn.close(CLOSE_PROTOCOL.into(), b"");
+                return Err(Error::PairingInterrupted(e.to_string()));
+            }
+            join_reversed(inner, conn, remote, invite).await
+        }
+    }
+}
+
+/// The admitting side, once the other device has shown the secret it was
+/// to show: asks the user where [`needs_confirmation`] says so, then
+/// admits the device.
+#[allow(clippy::too_many_arguments)]
+async fn admit_checked(
+    inner: &Arc<Inner>,
+    conn: &Connection,
+    send: &mut iroh::endpoint::SendStream,
+    recv: &mut iroh::endpoint::RecvStream,
+    remote: DeviceId,
+    request: &proto::PairRequest,
+    via: Via,
+    alone: bool,
+) -> Result<()> {
     let name = clean_name(&request.name, &remote);
     let platform = Platform::parse_lossy(&request.platform);
+    if !needs_confirmation(via, alone) {
+        info!(peer = %remote.short(), name = %name, ?via, "pairing: admitting without asking");
+        // Like an answered request, this is waited for by `Node::shutdown`.
+        let _busy = Busy::new(&inner.pairing_busy);
+        return admit(inner, conn, send, recv, remote, name, platform).await;
+    }
     let request_id = inner.next_id();
     let answer = lock(&inner.pairing).add_request(request_id, remote, name.clone(), platform);
     let Some(answer) = answer else {
-        finish(&mut send, conn, PairStatus::Refused).await;
+        finish(send, conn, PairStatus::Refused).await;
         return Err(Error::InvalidState(
             "too many pending pairing requests".into(),
         ));
@@ -437,15 +811,15 @@ pub(crate) async fn serve(inner: &Arc<Inner>, conn: &Connection) -> Result<()> {
     };
     lock(&inner.pairing).drop_request(request_id);
     let Some(answer) = answer else {
-        finish(&mut send, conn, PairStatus::Timeout).await;
+        finish(send, conn, PairStatus::Timeout).await;
         return Err(Error::PairingTimeout);
     };
     // `answer` (and with it the in-flight marker `Node::shutdown` waits
     // for) stays alive until the reply has been dealt with.
     let result = if answer.accept {
-        admit(inner, conn, &mut send, &mut recv, remote, name, platform).await
+        admit(inner, conn, send, recv, remote, name, platform).await
     } else {
-        finish(&mut send, conn, PairStatus::Rejected).await;
+        finish(send, conn, PairStatus::Rejected).await;
         Ok(())
     };
     if let Some(done) = answer.done {
@@ -458,9 +832,9 @@ pub(crate) async fn serve(inner: &Arc<Inner>, conn: &Connection) -> Result<()> {
     }
 }
 
-/// Host side, after the user accepted: records the new member and hands it
-/// the circle snapshot. `Ok` means the joiner confirmed that it adopted the
-/// circle.
+/// The admitting side, after the decision: records the new member and
+/// hands it the circle snapshot. `Ok` means the joiner confirmed that it
+/// adopted the circle.
 async fn admit(
     inner: &Arc<Inner>,
     conn: &Connection,
@@ -497,13 +871,19 @@ async fn admit(
         add_op: Some(add_op.to_signed()),
         founder: snapshot.founder.as_bytes().to_vec(),
     };
-    let mut sent = write_frame(send, &reply).await;
-    if sent.is_ok() {
+    // Sending has a deadline: a joiner that stops reading does not hold
+    // this device's pairing slot (and its turn) for ever.
+    let sending = async {
+        write_frame(send, &reply).await?;
         // Then the logs: the joiner is a member in its own view (and can
         // show its admission to others) once it holds them.
         let nothing = Arc::new(std::sync::Mutex::new(std::collections::BTreeMap::new()));
-        sent = crate::sync::send_backlog(inner, send, &nothing, true, None).await;
-    }
+        crate::sync::send_backlog(inner, send, &nothing, true, None).await
+    };
+    let sent = match tokio::time::timeout(inner.cfg.tuning.join_sync_timeout, sending).await {
+        Ok(sent) => sent,
+        Err(_) => Err(Error::Network("timed out sending to the joiner".into())),
+    };
     let _ = send.finish();
     // The joiner ends its side of the stream once it has stored what it
     // was sent; that is its confirmation. It travels as stream data, which
@@ -530,6 +910,10 @@ async fn admit(
     conn.close(CLOSE_OK.into(), b"");
     if confirmed {
         info!(peer = %remote.short(), "pairing: device joined the circle");
+        inner.emit(Event::Paired {
+            device: remote,
+            name,
+        });
         return Ok(());
     }
     // The member was recorded but may not know it. Pairing it again or
@@ -541,10 +925,13 @@ async fn admit(
     Err(error)
 }
 
-/// Joiner side.
-pub(crate) async fn join(inner: &Arc<Inner>, ticket: &str) -> Result<()> {
+/// The side that used a code (scanned or pasted it): pairs this device
+/// with the one that showed it. Which of the two moves into the other's
+/// circle is decided by the other device (see `plan`); this device says
+/// what it can do.
+pub(crate) async fn pair(inner: &Arc<Inner>, ticket: &str) -> Result<()> {
     let ticket = PairingTicket::decode(ticket)?;
-    if ticket.is_expired(hlc::wall_ms()) {
+    if ticket.is_expired(hlc::wall_ms().saturating_sub(LOCAL_EXPIRY_SLACK_MS)) {
         return Err(Error::TicketExpired);
     }
     if ticket.host == inner.me {
@@ -552,11 +939,20 @@ pub(crate) async fn join(inner: &Arc<Inner>, ticket: &str) -> Result<()> {
             "this ticket was created by this device".into(),
         ));
     }
-    // A leave that no member has confirmed yet goes on until the host has
-    // accepted this device (see `join_on`): a pairing that fails must not
-    // cost the undelivered removal.
-    if !inner.store.leaving()? && inner.store.active_members()?.len() > 1 {
-        return Err(Error::AlreadyInCircle);
+    // What this device can do. With other devices in its circle it never
+    // moves: it can only take the other device in. While it leaves a
+    // circle it can only join; the leave goes on until the other device
+    // has accepted it (see `adopt`): a pairing that fails must not cost
+    // the undelivered removal.
+    let read = || match standing(inner) {
+        Ok(Standing::Joining) => Err(Error::PairingBusy),
+        other => other,
+    };
+    let mine = read()?;
+    let _turn = Turn::take(inner, mine != Standing::Grouped).ok_or(Error::PairingBusy)?;
+    if read()? != mine {
+        // A pairing that just ended changed it.
+        return Err(Error::PairingBusy);
     }
     let net = inner.net().ok_or(Error::Shutdown)?;
     let me = inner
@@ -634,8 +1030,159 @@ pub(crate) async fn join(inner: &Arc<Inner>, ticket: &str) -> Result<()> {
     let conn = first_connection(network, bluetooth)
         .await
         .map_err(Error::PairingUnreachable)?;
+    // The connection is to the key in the ticket (that is what was
+    // dialed); everything below relies on it.
+    if DeviceId::from(conn.remote_id()) != ticket.host {
+        conn.close(CLOSE_PROTOCOL.into(), b"");
+        return Err(Error::Protocol(
+            "connected to another device than the ticket names".into(),
+        ));
+    }
 
-    let result = join_on(inner, &ticket, &conn, me.name, me.platform).await;
+    // An invitation for the other device to join this one instead: one
+    // time, for this connection only, never shown or stored.
+    let invite: Option<[u8; SECRET_LEN]> = (mine != Standing::Leaving).then(rand::random);
+    // The other device may wait for its user; allow a little more than it
+    // does.
+    let reply_wait = inner.cfg.tuning.pairing_response_timeout + Duration::from_secs(20);
+    let asked = ask(
+        &conn,
+        &ticket.secret,
+        invite.as_ref(),
+        mine == Standing::Grouped,
+        me.name,
+        me.platform,
+        reply_wait,
+    )
+    .await;
+    match asked {
+        // The other device takes this one in.
+        Ok((send, recv, Some(reply))) => {
+            if mine == Standing::Grouped {
+                // Never asked for: this device does not leave its group.
+                conn.close(CLOSE_PROTOCOL.into(), b"");
+                return Err(Error::Protocol(
+                    "the other device answered a request it was not sent".into(),
+                ));
+            }
+            finish_join(inner, ticket.host, &conn, send, recv, reply).await
+        }
+        // The other device joins this one.
+        Ok((mut send, _recv, None)) => {
+            let _ = send.finish();
+            let Some(invite) = invite else {
+                conn.close(CLOSE_PROTOCOL.into(), b"");
+                return Err(Error::Protocol(
+                    "the other device answered a request it was not sent".into(),
+                ));
+            };
+            let result = admit_reversed(inner, &conn, &invite, mine == Standing::Alone).await;
+            if result.is_err() {
+                conn.close(CLOSE_PROTOCOL.into(), b"");
+            }
+            result
+        }
+        Err(e) => {
+            conn.close(CLOSE_PROTOCOL.into(), b"");
+            Err(e)
+        }
+    }
+}
+
+/// The side that used a code, after the other device answered `Reversed`:
+/// waits for its request on a new stream of the same connection and admits
+/// it. The request must present the invitation this device sent it a
+/// moment ago, on this connection.
+async fn admit_reversed(
+    inner: &Arc<Inner>,
+    conn: &Connection,
+    invite: &[u8; SECRET_LEN],
+    alone: bool,
+) -> Result<()> {
+    let remote = DeviceId::from(conn.remote_id());
+    let interrupted = |e: String| Error::PairingInterrupted(e);
+    let deadline = tokio::time::Instant::now() + REVERSE_WAIT;
+    let (mut send, mut recv) = tokio::time::timeout_at(deadline, conn.accept_bi())
+        .await
+        .map_err(|_| interrupted("the other device did not go on".into()))?
+        .map_err(|e| interrupted(e.to_string()))?;
+    let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+    let request: proto::PairRequest = read_frame_timeout(&mut recv, MAX_PAIR_REQUEST_FRAME, left)
+        .await
+        .map_err(|e| interrupted(e.to_string()))?;
+    // The invitation, and nothing but a plain request to join.
+    if !ct_eq(&request.secret, invite) || request.grouped || !request.invite.is_empty() {
+        warn!(peer = %remote.short(), "pairing: the other device did not present the invitation");
+        finish(&mut send, conn, PairStatus::Refused).await;
+        return Err(Error::Protocol(
+            "the other device did not present the invitation it was given".into(),
+        ));
+    }
+    admit_checked(
+        inner,
+        conn,
+        &mut send,
+        &mut recv,
+        remote,
+        &request,
+        Via::OwnScan,
+        alone,
+    )
+    .await
+}
+
+/// The side that showed a code, after it answered `Reversed`: joins the
+/// device that used the code, with the invitation as the secret, the way
+/// any device joins.
+async fn join_reversed(
+    inner: &Arc<Inner>,
+    conn: &Connection,
+    host: DeviceId,
+    invite: [u8; SECRET_LEN],
+) -> Result<()> {
+    // The device that used the code answers by itself (it asks nobody):
+    // a short wait is enough, and a device that keeps silent does not hold
+    // this one's pairing slot and turn.
+    let asked = match inner.store.member(&inner.me) {
+        Ok(Some(me)) => {
+            ask(
+                conn,
+                &invite,
+                None,
+                false,
+                me.name,
+                me.platform,
+                REVERSE_WAIT,
+            )
+            .await
+        }
+        Ok(None) => Err(Error::Storage("own member row is missing".into())),
+        Err(e) => Err(e),
+    };
+    match asked {
+        Ok((send, recv, Some(reply))) => finish_join(inner, host, conn, send, recv, reply).await,
+        Ok((.., None)) => {
+            conn.close(CLOSE_PROTOCOL.into(), b"");
+            Err(Error::Protocol("a pairing was reversed twice".into()))
+        }
+        Err(e) => {
+            conn.close(CLOSE_PROTOCOL.into(), b"");
+            Err(e)
+        }
+    }
+}
+
+/// The joining side, from the accepting reply on: adopts the circle, then
+/// waits until this device is a member in its own view.
+async fn finish_join(
+    inner: &Arc<Inner>,
+    host: DeviceId,
+    conn: &Connection,
+    send: iroh::endpoint::SendStream,
+    recv: iroh::endpoint::RecvStream,
+    reply: proto::PairResponse,
+) -> Result<()> {
+    let result = adopt(inner, host, conn, send, recv, reply).await;
     // Code 0 tells the host that the circle was adopted.
     let code = if result.is_ok() {
         CLOSE_OK
@@ -644,7 +1191,13 @@ pub(crate) async fn join(inner: &Arc<Inner>, ticket: &str) -> Result<()> {
     };
     conn.close(code.into(), b"");
     result?;
-    watch_join(inner, ticket.host).await
+    watch_join(inner, host).await?;
+    let name = match inner.store.member(&host) {
+        Ok(Some(member)) => member.name,
+        _ => host.short(),
+    };
+    inner.emit(Event::Paired { device: host, name });
+    Ok(())
 }
 
 /// Bluetooth needs longer than a network to find the other device (scan,
@@ -709,47 +1262,76 @@ pub(crate) async fn watch_join(inner: &Arc<Inner>, host: DeviceId) -> Result<()>
     ))
 }
 
-async fn join_on(
-    inner: &Arc<Inner>,
-    ticket: &PairingTicket,
+/// Opens a stream and sends a request: `secret` is what entitles this
+/// device to ask (the secret of the ticket it used; in a reversed exchange
+/// the invitation it was given). `invite` / `grouped`: see
+/// `proto::PairRequest`. Returns the stream and the reply when the other
+/// device accepted this one (`adopt` goes on from there), or no reply when
+/// it answered `Reversed`; every other answer is an error.
+///
+/// The other device gets `REVERSE_WAIT` to take the request (a stream
+/// opened, the frame written) and `reply_wait` to answer it.
+#[allow(clippy::type_complexity)]
+async fn ask(
     conn: &Connection,
+    secret: &[u8; SECRET_LEN],
+    invite: Option<&[u8; SECRET_LEN]>,
+    grouped: bool,
     name: String,
     platform: Platform,
-) -> Result<()> {
-    // The host was reached; whatever fails from here on is an interruption.
+    reply_wait: Duration,
+) -> Result<(
+    iroh::endpoint::SendStream,
+    iroh::endpoint::RecvStream,
+    Option<proto::PairResponse>,
+)> {
+    // The other device was reached; whatever fails from here on is an
+    // interruption.
     let interrupted = |e: Error| Error::PairingInterrupted(e.to_string());
-    let (mut send, mut recv) = conn
-        .open_bi()
+    let taken = tokio::time::Instant::now() + REVERSE_WAIT;
+    let (mut send, mut recv) = tokio::time::timeout_at(taken, conn.open_bi())
         .await
+        .map_err(|_| Error::PairingInterrupted("the other device took no request".into()))?
         .map_err(|e| Error::PairingInterrupted(e.to_string()))?;
     let request = proto::PairRequest {
-        secret: ticket.secret.to_vec(),
+        secret: secret.to_vec(),
         name,
         platform: platform.as_str().to_string(),
+        invite: invite.map(|i| i.to_vec()).unwrap_or_default(),
+        grouped,
     };
-    write_frame(&mut send, &request)
+    let left = taken.saturating_duration_since(tokio::time::Instant::now());
+    write_frame_timeout(&mut send, &request, left)
         .await
         .map_err(interrupted)?;
-    // The stream stays open: its end is the confirmation (see below).
+    // The stream stays open: its end is the confirmation (see `adopt`).
 
-    // The host waits for its user; allow a little more than it does.
-    let wait = inner.cfg.tuning.pairing_response_timeout + Duration::from_secs(20);
-    let reply: proto::PairResponse = match read_frame_timeout(&mut recv, MAX_PAIR_FRAME, wait).await
-    {
-        Ok(r) => r,
-        Err(Error::Network(m)) if m.contains("timed out") => return Err(Error::PairingTimeout),
-        Err(e) => return Err(interrupted(e)),
-    };
+    let reply: proto::PairResponse =
+        match read_frame_timeout(&mut recv, MAX_PAIR_FRAME, reply_wait).await {
+            Ok(r) => r,
+            Err(Error::Network(m)) if m.contains("timed out") => return Err(Error::PairingTimeout),
+            Err(e) => return Err(interrupted(e)),
+        };
     match PairStatus::try_from(reply.status).unwrap_or(PairStatus::Unspecified) {
-        PairStatus::Accepted => {}
-        PairStatus::Rejected => return Err(Error::PairingRejected),
-        PairStatus::Expired => return Err(Error::TicketExpired),
-        PairStatus::Timeout => return Err(Error::PairingTimeout),
-        PairStatus::Refused | PairStatus::Unspecified => return Err(Error::TicketRefused),
+        PairStatus::Accepted => Ok((send, recv, Some(reply))),
+        PairStatus::Reversed => Ok((send, recv, None)),
+        status => Err(status_error(status)),
     }
+}
 
+/// The joining side, after the device `host` accepted: checks what it sent
+/// and adopts its circle.
+async fn adopt(
+    inner: &Arc<Inner>,
+    host: DeviceId,
+    conn: &Connection,
+    mut send: iroh::endpoint::SendStream,
+    mut recv: iroh::endpoint::RecvStream,
+    reply: proto::PairResponse,
+) -> Result<()> {
     // Everything below comes from the host we authenticated by its key (the
-    // one in the ticket), but is still validated.
+    // one in the ticket; in a reversed exchange the device that used this
+    // device's code), but is still validated.
     let circle = CircleId::from_slice(&reply.circle_id)?;
     let add_op = Op::verify(
         reply
@@ -761,7 +1343,7 @@ async fn join_on(
         &add_op.body,
         OpBody::MemberAdd { circle: c, device, .. } if *c == circle && *device == inner.me
     );
-    if !proves_us || add_op.author != ticket.host {
+    if !proves_us || add_op.author != host {
         return Err(Error::Protocol(
             "snapshot membership operation does not match".into(),
         ));
@@ -784,7 +1366,7 @@ async fn join_on(
                 .then(|| m.relay_url.clone()),
         ));
     }
-    if !members.iter().any(|(d, ..)| *d == ticket.host) {
+    if !members.iter().any(|(d, ..)| *d == host) {
         return Err(Error::Protocol("snapshot does not list the host".into()));
     }
     let snapshot = Snapshot {
@@ -801,12 +1383,12 @@ async fn join_on(
     crate::xfer::stop_all_downloads(inner);
     let outcome = inner
         .store
-        .begin_join(&snapshot, &add_op, ticket.host, hlc::wall_ms())?;
+        .begin_join(&snapshot, &add_op, host, hlc::wall_ms())?;
     let now = hlc::wall_ms();
     for addr in net::direct_remote_addrs(conn) {
         let _ = inner
             .store
-            .remember_peer_addr(&ticket.host, &addr.to_string(), now);
+            .remember_peer_addr(&host, &addr.to_string(), now);
     }
     // The ticket's direct addresses are not remembered: only addresses
     // of paths that worked both ways are. One that merely reaches the host
@@ -818,16 +1400,12 @@ async fn join_on(
     );
     inner.emit(Event::CircleChanged);
     inner.emit(Event::TimelineChanged { item: None });
-    inner.after_ingest(outcome, Some(ticket.host));
+    inner.after_ingest(outcome, Some(host));
     // The host sends its logs on this connection. If that breaks off, the
-    // sync session with the host has to bring them (see `join`).
-    if let Err(e) = crate::sync::receive_backlog(
-        inner,
-        &mut recv,
-        ticket.host,
-        inner.cfg.tuning.join_sync_timeout,
-    )
-    .await
+    // sync session with the host has to bring them (see `watch_join`).
+    if let Err(e) =
+        crate::sync::receive_backlog(inner, &mut recv, host, inner.cfg.tuning.join_sync_timeout)
+            .await
     {
         debug!("logs not received on the pairing connection: {e}");
     }
@@ -847,6 +1425,9 @@ async fn join_on(
 mod tests {
     use super::*;
 
+    const QR: TicketKind = TicketKind::Qr;
+    const TEXT: TicketKind = TicketKind::Text;
+
     fn src(n: u8) -> DeviceId {
         DeviceId::from_bytes([n; 32])
     }
@@ -858,61 +1439,52 @@ mod tests {
         s
     }
 
+    fn ok(check: SecretCheck) -> bool {
+        matches!(check, SecretCheck::Ok(_))
+    }
+
+    fn refused(check: SecretCheck) -> bool {
+        matches!(check, SecretCheck::Refused)
+    }
+
     #[test]
     fn ticket_is_single_use() {
         let mut state = PairingState::new(5);
-        state.add_ticket([1; SECRET_LEN], 1000);
-        assert_eq!(
-            state.check_secret(&[1; SECRET_LEN], 10, &src(1)),
-            SecretCheck::Ok
-        );
-        assert_eq!(
-            state.check_secret(&[1; SECRET_LEN], 11, &src(1)),
-            SecretCheck::Refused
-        );
+        state.add_ticket([1; SECRET_LEN], TEXT, 1000);
+        assert!(ok(state.check_secret(&[1; SECRET_LEN], 10, &src(1))));
+        assert!(refused(state.check_secret(&[1; SECRET_LEN], 11, &src(1))));
     }
 
     #[test]
     fn expired_ticket_is_reported_and_consumed() {
         let mut state = PairingState::new(5);
-        state.add_ticket([1; SECRET_LEN], 1000);
-        assert_eq!(
+        state.add_ticket([1; SECRET_LEN], TEXT, 1000);
+        assert!(matches!(
             state.check_secret(&[1; SECRET_LEN], 1000, &src(1)),
             SecretCheck::Expired
-        );
+        ));
         assert_eq!(state.ticket_count(), 0);
     }
 
     #[test]
     fn wrong_secrets_void_the_ticket() {
         let mut state = PairingState::new(3);
-        state.add_ticket([1; SECRET_LEN], 1000);
-        state.add_ticket([2; SECRET_LEN], 1000);
+        state.add_ticket([1; SECRET_LEN], TEXT, 1000);
+        state.add_ticket([2; SECRET_LEN], TEXT, 1000);
         // Misses aimed at ticket 1 (same tag), from different devices.
-        assert_eq!(
-            state.check_secret(&same_tag(1, 9), 10, &src(9)),
-            SecretCheck::Refused
-        );
-        assert_eq!(
-            state.check_secret(&same_tag(1, 8), 10, &src(8)),
-            SecretCheck::Refused
-        );
+        assert!(refused(state.check_secret(&same_tag(1, 9), 10, &src(9))));
+        assert!(refused(state.check_secret(&same_tag(1, 8), 10, &src(8))));
         assert_eq!(state.ticket_count(), 2);
-        assert_eq!(
-            state.check_secret(&same_tag(1, 7), 10, &src(7)),
-            SecretCheck::Refused
-        );
+        assert!(state.take_voided().is_empty());
+        assert!(refused(state.check_secret(&same_tag(1, 7), 10, &src(7))));
         assert_eq!(state.ticket_count(), 1);
+        // The page that shows it is told which code to replace, once.
+        assert_eq!(state.take_voided(), vec![TEXT]);
+        assert!(state.take_voided().is_empty());
         // The right secret no longer works ...
-        assert_eq!(
-            state.check_secret(&[1; SECRET_LEN], 10, &src(1)),
-            SecretCheck::Refused
-        );
+        assert!(refused(state.check_secret(&[1; SECRET_LEN], 10, &src(1))));
         // ... but the other ticket is untouched.
-        assert_eq!(
-            state.check_secret(&[2; SECRET_LEN], 10, &src(2)),
-            SecretCheck::Ok
-        );
+        assert!(ok(state.check_secret(&[2; SECRET_LEN], 10, &src(2))));
     }
 
     /// Review finding D: wrong secrets that belong to no ticket (a stranger
@@ -920,14 +1492,15 @@ mod tests {
     #[test]
     fn unattributable_misses_void_nothing_and_block_the_source() {
         let mut state = PairingState::new(3);
-        state.add_ticket([1; SECRET_LEN], 1_000_000);
+        state.add_ticket([1; SECRET_LEN], TEXT, 1_000_000);
         // Many strangers, a few guesses each.
         for n in 10..60u8 {
             for g in 0..3u8 {
-                assert_eq!(
-                    state.check_secret(&[n.wrapping_add(g); SECRET_LEN], 10, &src(n)),
-                    SecretCheck::Refused
-                );
+                assert!(refused(state.check_secret(
+                    &[n.wrapping_add(g); SECRET_LEN],
+                    10,
+                    &src(n)
+                )));
             }
         }
         assert_eq!(state.ticket_count(), 1, "no ticket voided");
@@ -937,22 +1510,17 @@ mod tests {
         for g in 0..SOURCE_MAX_FAILURES as u8 {
             state.check_secret(&[100 + g; SECRET_LEN], 10, &pest);
         }
-        assert_eq!(
-            state.check_secret(&[1; SECRET_LEN], 11, &pest),
-            SecretCheck::Refused
-        );
+        assert!(refused(state.check_secret(&[1; SECRET_LEN], 11, &pest)));
         assert_eq!(state.ticket_count(), 1);
         // Everybody else can still pair.
-        assert_eq!(
-            state.check_secret(&[1; SECRET_LEN], 12, &src(3)),
-            SecretCheck::Ok
-        );
+        assert!(ok(state.check_secret(&[1; SECRET_LEN], 12, &src(3))));
         // After the window the blocked device may try again.
-        state.add_ticket([5; SECRET_LEN], 10 * SOURCE_WINDOW_MS);
-        assert_eq!(
-            state.check_secret(&[5; SECRET_LEN], 11 + SOURCE_WINDOW_MS, &pest),
-            SecretCheck::Ok
-        );
+        state.add_ticket([5; SECRET_LEN], TEXT, 10 * SOURCE_WINDOW_MS);
+        assert!(ok(state.check_secret(
+            &[5; SECRET_LEN],
+            11 + SOURCE_WINDOW_MS,
+            &pest
+        )));
     }
 
     #[test]
@@ -969,12 +1537,9 @@ mod tests {
     #[test]
     fn wrong_length_secret_is_refused() {
         let mut state = PairingState::new(5);
-        state.add_ticket([1; SECRET_LEN], 1000);
-        assert_eq!(
-            state.check_secret(&[1; 4], 10, &src(1)),
-            SecretCheck::Refused
-        );
-        assert_eq!(state.check_secret(&[], 10, &src(2)), SecretCheck::Refused);
+        state.add_ticket([1; SECRET_LEN], TEXT, 1000);
+        assert!(refused(state.check_secret(&[1; 4], 10, &src(1))));
+        assert!(refused(state.check_secret(&[], 10, &src(2))));
         assert_eq!(state.ticket_count(), 1);
     }
 
@@ -982,13 +1547,164 @@ mod tests {
     fn old_tickets_are_dropped_when_too_many() {
         let mut state = PairingState::new(5);
         for i in 0..(MAX_ACTIVE_TICKETS as u8 + 2) {
-            state.add_ticket([i; SECRET_LEN], 1000);
+            state.add_ticket([i; SECRET_LEN], TEXT, 1000);
         }
         assert_eq!(state.ticket_count(), MAX_ACTIVE_TICKETS);
+        assert!(refused(state.check_secret(&[0; SECRET_LEN], 10, &src(1))));
+    }
+
+    /// The QR code is replaced every half minute; however many of them
+    /// come and go, the text code made before them stays (and the other
+    /// way round).
+    #[test]
+    fn each_kind_has_its_own_share_of_the_tickets() {
+        let mut state = PairingState::new(5);
+        state.add_ticket([200; SECRET_LEN], TEXT, 600_000);
+        for i in 0..40u8 {
+            state.add_ticket([i; SECRET_LEN], QR, 60_000);
+        }
+        assert_eq!(state.ticket_count(), MAX_ACTIVE_TICKETS + 1);
+        // The oldest QR codes made room for the newer ones ...
+        assert!(refused(state.check_secret(&[0; SECRET_LEN], 10, &src(1))));
+        assert!(ok(state.check_secret(&[39; SECRET_LEN], 10, &src(1))));
+        // ... and the text code is still there, and known as one.
+        match state.check_secret(&[200; SECRET_LEN], 10, &src(2)) {
+            SecretCheck::Ok(spent) => assert_eq!(spent.kind(), TEXT),
+            other => panic!("{other:?}"),
+        }
+        // Text codes do not push out QR codes either.
+        state.add_ticket([100; SECRET_LEN], QR, 60_000);
+        for i in 0..40u8 {
+            state.add_ticket([101 + i; SECRET_LEN], TEXT, 600_000);
+        }
+        match state.check_secret(&[100; SECRET_LEN], 10, &src(3)) {
+            SecretCheck::Ok(spent) => assert_eq!(spent.kind(), QR),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// A QR code that was replaced is good until its own time is up, and
+    /// not a moment longer; the text code made at the same time outlives
+    /// both.
+    #[test]
+    fn a_replaced_qr_code_lives_out_its_time() {
+        let mut state = PairingState::new(5);
+        // Made at 0, each QR code for 60 s; replaced after 30 s.
+        state.add_ticket([9; SECRET_LEN], TEXT, 600_000);
+        state.add_ticket([1; SECRET_LEN], QR, 60_000);
+        state.add_ticket([2; SECRET_LEN], QR, 90_000);
+        state.add_ticket([3; SECRET_LEN], QR, 120_000);
+        // 45 s: the first one was replaced 15 s ago and still works.
+        assert!(ok(state.check_secret(&[1; SECRET_LEN], 45_000, &src(1))));
+        // 90 s: the second one has run out; the third has not.
+        assert!(matches!(
+            state.check_secret(&[2; SECRET_LEN], 90_000, &src(2)),
+            SecretCheck::Expired
+        ));
+        assert!(ok(state.check_secret(&[3; SECRET_LEN], 119_999, &src(3))));
+        // The text code: fine after all of them, gone after ten minutes.
+        assert!(state.has_live_ticket(599_999));
+        assert!(!state.has_live_ticket(600_000));
+        assert!(matches!(
+            state.check_secret(&[9; SECRET_LEN], 600_000, &src(4)),
+            SecretCheck::Expired
+        ));
+    }
+
+    #[test]
+    fn voiding_drops_every_unused_ticket_of_both_kinds() {
+        let mut state = PairingState::new(5);
+        state.add_ticket([1; SECRET_LEN], QR, 60_000);
+        state.add_ticket([2; SECRET_LEN], TEXT, 600_000);
+        let _waiting = state
+            .add_request(7, src(7), "phone".into(), Platform::Android)
+            .unwrap();
+        state.void_all();
+        assert_eq!(state.ticket_count(), 0);
+        assert!(!state.has_live_ticket(10));
+        assert!(refused(state.check_secret(&[1; SECRET_LEN], 10, &src(1))));
+        assert!(refused(state.check_secret(&[2; SECRET_LEN], 10, &src(2))));
+        // A request that already waits for its answer is not affected.
+        assert_eq!(state.pending().len(), 1);
+        // New tickets work as before.
+        state.add_ticket([3; SECRET_LEN], QR, 60_000);
+        assert!(ok(state.check_secret(&[3; SECRET_LEN], 10, &src(3))));
+    }
+
+    #[test]
+    fn a_ticket_put_back_works_once_more_unless_voided_or_expired() {
+        let mut state = PairingState::new(5);
+        let take = |state: &mut PairingState, now| match state.check_secret(
+            &[1; SECRET_LEN],
+            now,
+            &src(1),
+        ) {
+            SecretCheck::Ok(spent) => spent,
+            other => panic!("{other:?}"),
+        };
+        state.add_ticket([1; SECRET_LEN], QR, 60_000);
+        let spent = take(&mut state, 10);
+        assert_eq!(state.ticket_count(), 0);
+        state.put_back(spent, 20);
+        // Usable again, once.
+        let spent = take(&mut state, 30);
+        assert!(refused(state.check_secret(&[1; SECRET_LEN], 31, &src(2))));
+        // Not once it has expired ...
+        state.put_back(spent, 60_000);
+        assert_eq!(state.ticket_count(), 0);
+        // ... and not after the page was closed in between.
+        state.add_ticket([1; SECRET_LEN], QR, 60_000);
+        let spent = take(&mut state, 40);
+        state.void_all();
+        state.put_back(spent, 41);
+        assert_eq!(state.ticket_count(), 0);
+        assert!(refused(state.check_secret(&[1; SECRET_LEN], 42, &src(3))));
+    }
+
+    /// The whole rule, every case: only a text code that lets a new device
+    /// into an existing group is confirmed.
+    #[test]
+    fn when_the_user_is_asked() {
+        for alone in [true, false] {
+            assert!(!needs_confirmation(Via::OwnScan, alone));
+            assert!(!needs_confirmation(Via::Code(QR), alone));
+        }
+        assert!(!needs_confirmation(Via::Code(TEXT), true));
+        assert!(needs_confirmation(Via::Code(TEXT), false));
+    }
+
+    /// Who moves, for every standing of the two devices.
+    #[test]
+    fn who_moves() {
+        use Standing::*;
+        let refuse = |s| Plan::Refuse(s);
+        // (shown by, used by: grouped, invites, member) -> plan
+        // The device that used the code is on its own.
+        assert_eq!(plan(Alone, false, true, false), Plan::Admit);
+        assert_eq!(plan(Grouped, false, true, false), Plan::Admit);
+        assert_eq!(plan(Leaving, false, true, false), Plan::Join);
+        // It has a group: it never moves.
+        assert_eq!(plan(Alone, true, true, false), Plan::Join);
+        assert_eq!(plan(Leaving, true, true, false), Plan::Join);
         assert_eq!(
-            state.check_secret(&[0; SECRET_LEN], 10, &src(1)),
-            SecretCheck::Refused
+            plan(Grouped, true, true, false),
+            refuse(PairStatus::BothInCircles)
         );
+        assert_eq!(
+            plan(Grouped, true, true, true),
+            refuse(PairStatus::SameCircle)
+        );
+        // It is leaving a circle: it can only join.
+        assert_eq!(plan(Alone, false, false, false), Plan::Admit);
+        assert_eq!(plan(Grouped, false, false, false), Plan::Admit);
+        assert_eq!(plan(Leaving, false, false, false), refuse(PairStatus::Busy));
+        // A device that is joining a circle takes part in nothing.
+        for (grouped, invites) in [(false, false), (false, true), (true, true)] {
+            assert_eq!(
+                plan(Joining, grouped, invites, false),
+                refuse(PairStatus::Busy)
+            );
+        }
     }
 
     #[test]

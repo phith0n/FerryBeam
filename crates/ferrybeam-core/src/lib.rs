@@ -52,6 +52,7 @@ pub use error::{Error, ErrorCode, Result};
 pub use keystore::{KeyProtector, PlainKeyProtector};
 pub use mailbox::{DeliveryError, MailboxMessage, NoDelivery, OfflineDelivery};
 pub use node::{EventStream, Node, PairingRequestInfo, MAX_FILES_PER_SEND, MAX_TIMELINE_PAGE};
+pub use ticket::TicketKind;
 pub use types::{
     Circle, CircleId, CleanupReport, CleanupRule, ConnState, Conversation, Delivery, DeliveryState,
     DeviceId, DeviceInfo, Event, FileItem, FileState, ItemContent, ItemId, Member, Platform,

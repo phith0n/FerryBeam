@@ -35,13 +35,19 @@ abstract interface class FerryBeamBackend {
   /// `node.circle()`: members and each member's connection state.
   Future<Circle> circle();
 
-  /// `node.create_pairing_ticket()`: a `ferrybeam:pair:<base64url>` string,
-  /// valid for ten minutes and for one use.
-  Future<String> createPairingTicket();
+  /// `node.create_pairing_ticket(kind)`: a `ferrybeam:pair:<base64url>`
+  /// string for one use. The QR code and the text code are different
+  /// tickets (see [TicketKind]).
+  Future<String> createPairingTicket(TicketKind kind);
 
-  /// `node.join(ticket)`: leave the current single-device circle and join
-  /// the ticket issuer's. Completes when the issuer has accepted.
-  Future<void> join(String ticket);
+  /// `node.void_pairing_tickets()`: the tickets that were not used stop
+  /// working (the page that showed them was closed).
+  Future<void> voidPairingTickets();
+
+  /// `node.pair(ticket)`: pair with the device whose code was scanned or
+  /// pasted. Which of the two moves to the other's devices is worked out
+  /// by the core; a [Paired] event follows on both.
+  Future<void> pair(String ticket);
 
   /// `node.pending_pairing_requests()`: join requests still waiting for an
   /// answer, for a UI that appears after the [PairingRequested] event.

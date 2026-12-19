@@ -810,7 +810,19 @@ class NodeConfig {
   final DevicePlatform platform;
 }
 
-/// A device asking to join through a pairing ticket (design.md 3.3).
+/// Which of this device's pairing codes a ticket is. They are different
+/// tickets with different lifetimes (docs/core-api.md 5.3).
+enum TicketKind {
+  /// Shown as a QR code: lives a minute, replaced on screen every half
+  /// minute.
+  qr,
+
+  /// Passed on as text ("Copy pairing code"): lives ten minutes.
+  text,
+}
+
+/// A device asking to join through a text pairing code, when this device
+/// already has other devices (docs/core-api.md 5.3).
 @immutable
 class PairingRequest {
   const PairingRequest({
@@ -934,6 +946,24 @@ class PairingRequested extends BackendEvent {
   const PairingRequested(this.request);
 
   final PairingRequest request;
+}
+
+/// A code this device showed was used up (whatever came of it) or voided
+/// after wrong guesses: the page that shows it makes a new one.
+class TicketSpent extends BackendEvent {
+  const TicketSpent(this.kind);
+
+  final TicketKind kind;
+}
+
+/// A pairing this device took part in is complete: the device [name] and
+/// this one are together now. Sent on both devices, whichever of them used
+/// the other's code.
+class Paired extends BackendEvent {
+  const Paired({required this.deviceId, required this.name});
+
+  final String deviceId;
+  final String name;
 }
 
 /// A file at or above the threshold is about to travel over a slow line.

@@ -87,7 +87,7 @@ void main() {
 
   test('errors carry the core error code', () async {
     await expectLater(
-      b.join('ferrybeam:pair:garbage'),
+      b.pair('ferrybeam:pair:garbage'),
       throwsA(
         isA<BackendException>().having((e) => e.code, 'code', 'invalid_ticket'),
       ),
@@ -101,19 +101,28 @@ void main() {
     );
   });
 
-  test('pairing through a ticket', () async {
-    final ticket = await a.createPairingTicket();
+  test('pairing through a code', () async {
+    final text = await a.createPairingTicket(TicketKind.text);
+    final ticket = await a.createPairingTicket(TicketKind.qr);
     expect(ticket, startsWith('ferrybeam:pair:'));
-    final joined = b.join(ticket);
-    final request = await _waitFor(() async {
-      final pending = await a.pendingPairingRequests();
-      return pending.isEmpty ? null : pending.first;
-    }, what: 'pairing request on A');
-    expect(request.device.name, 'Node B');
-    expect(request.device.platform, DevicePlatform.android);
-    expect(eventsA.whereType<PairingRequested>(), isNotEmpty);
-    await a.respondPairing(request.requestId, accept: true);
-    await joined;
+    expect(text, isNot(ticket));
+    // Two devices that are each on their own: nobody is asked, and both
+    // are told whom they were paired with.
+    await b.pair(ticket);
+    expect(await a.pendingPairingRequests(), isEmpty);
+    expect(eventsA.whereType<PairingRequested>(), isEmpty);
+    final onA = await _waitFor(() async {
+      final paired = eventsA.whereType<Paired>();
+      return paired.isEmpty ? null : paired.first;
+    }, what: 'the paired event on A');
+    expect(onA.name, 'Node B');
+    final onB = await _waitFor(() async {
+      final paired = eventsB.whereType<Paired>();
+      return paired.isEmpty ? null : paired.first;
+    }, what: 'the paired event on B');
+    expect(onB.name, 'Node A');
+    // The page closes: the code that was not used stops working.
+    await a.voidPairingTickets();
 
     expect((await a.circle()).members, hasLength(2));
     expect((await b.circle()).members, hasLength(2));

@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use ferrybeam_core::{
     ConnState, DeliveryState, DeviceId, ErrorCode, Event, FileState, ItemContent, ItemId, Node,
-    RelayChoice, RelayPolicy, Scope, SendTo, SlowFiles, TimelineItem, UploadState,
+    RelayChoice, RelayPolicy, Scope, SendTo, SlowFiles, TicketKind, TimelineItem, UploadState,
 };
 use serde_json::{json, Value};
 use tokio::sync::Notify;
@@ -371,16 +371,12 @@ pub async fn execute(node: &Node, cmd: Command, ctx: &Ctx) -> R {
             info(node, ctx, matches!(cmd, Command::Init { .. }))
         }
         Command::Ticket { yes, timeout } => ticket(node, ctx, yes, timeout).await,
-        Command::Join { ticket } => {
-            ctx.progress("正在连接对方并等待对方确认…");
-            node.join(&ticket).await?;
+        Command::Pair { ticket } => {
+            ctx.progress("正在连接对方…（对方已有其他设备时，要等它确认）");
+            node.pair(&ticket).await?;
             let synced = ledger_sync(node, ctx).await?;
             let circle = node.circle()?;
-            let human = format!(
-                "已加入设备圈{}\n{}",
-                synced_note(synced),
-                circle_human(&circle)
-            );
+            let human = format!("已配对{}\n{}", synced_note(synced), circle_human(&circle));
             Ok(Output::new(
                 json!({ "circle": to_value(&circle), "synced": synced }),
                 human,
@@ -796,17 +792,18 @@ pub fn info(node: &Node, ctx: &Ctx, init: bool) -> R {
 
 async fn ticket(node: &Node, ctx: &Ctx, yes: bool, timeout: u64) -> R {
     let mut events = node.events();
-    let ticket = node.create_pairing_ticket().await?;
+    // The command line passes its code on as text.
+    let ticket = node.create_pairing_ticket(TicketKind::Text).await?;
     if ctx.daemon {
         return Ok(Output::new(
             json!({ "ticket": ticket, "expires_in_secs": 600 }),
             format!(
-                "{ticket}\n票据 10 分钟内有效、只能用一次。对方运行 `ferrybeam join <票据>` 后，\n用 `ferrybeam requests` 查看请求，`ferrybeam accept <编号>` 接受。"
+                "{ticket}\n票据 10 分钟内有效、只能用一次。在另一台设备上运行 `ferrybeam pair <票据>`。\n本机已有其他设备时需要确认：用 `ferrybeam requests` 查看请求，`ferrybeam accept <编号>` 接受。"
             ),
         ));
     }
     ctx.out(
-        format!("{ticket}\n（在另一台设备上运行 ferrybeam join <票据>；等待加入请求…）"),
+        format!("{ticket}\n（在另一台设备上运行 ferrybeam pair <票据>；等待配对…）"),
         Some(json!({ "ticket": ticket, "expires_in_secs": 600 })),
     );
     let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout);
@@ -814,9 +811,25 @@ async fn ticket(node: &Node, ctx: &Ctx, yes: bool, timeout: u64) -> R {
         let ev = tokio::select! {
             ev = events.recv() => ev,
             _ = tokio::time::sleep_until(deadline) => {
-                return Err(CliError::new("timeout", "等待加入请求超时", exit::TIMEOUT));
+                return Err(CliError::new("timeout", "等待配对超时", exit::TIMEOUT));
             }
         };
+        // Paired without a question (this device has no other device yet,
+        // or it was the one that moved).
+        if let Some(Event::Paired { device, name }) = &ev {
+            let synced = node.wait_synced(ctx.sync_timeout).await;
+            let circle = node.circle()?;
+            return Ok(Output::new(
+                json!({
+                    "ticket": ticket,
+                    "request": null,
+                    "accepted": true,
+                    "synced": synced,
+                    "paired": { "device": device, "name": name },
+                }),
+                format!("已与 {name} 配对\n{}", circle_human(&circle)),
+            ));
+        }
         let Some(Event::PairingRequest {
             request_id,
             device,
@@ -844,14 +857,26 @@ async fn ticket(node: &Node, ctx: &Ctx, yes: bool, timeout: u64) -> R {
         let req = json!({ "request_id": request_id, "device": device, "name": name, "platform": platform });
         if !accept {
             return Ok(Output::new(
-                json!({ "ticket": ticket, "request": req, "accepted": false, "synced": null }),
+                json!({
+                    "ticket": ticket,
+                    "request": req,
+                    "accepted": false,
+                    "synced": null,
+                    "paired": null,
+                }),
                 format!("已拒绝 {name}"),
             ));
         }
         let synced = node.wait_synced(ctx.sync_timeout).await;
         let circle = node.circle()?;
         return Ok(Output::new(
-            json!({ "ticket": ticket, "request": req, "accepted": true, "synced": synced }),
+            json!({
+                "ticket": ticket,
+                "request": req,
+                "accepted": true,
+                "synced": synced,
+                "paired": { "device": device, "name": name },
+            }),
             format!("已接受 {name}\n{}", circle_human(&circle)),
         ));
     }

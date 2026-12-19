@@ -117,11 +117,15 @@ pub struct Tuning {
     /// the user answers. `None` = no cap. 100 MiB unless the embedding
     /// program says otherwise: a program that forgets it is still capped.
     pub shared_relay_file_cap: Option<u64>,
-    /// Lifetime of a pairing ticket. Design: 10 minutes.
+    /// Lifetime of a text pairing ticket (`TicketKind::Text`). 10 minutes.
     pub ticket_ttl: Duration,
-    /// How long the host waits for the user to answer a join request.
+    /// Lifetime of a QR pairing ticket (`TicketKind::Qr`). 60 seconds: the
+    /// application shows a new one every half of this, so a code that was
+    /// just replaced on screen still works for the other half.
+    pub qr_ticket_ttl: Duration,
+    /// How long a device waits for its user to answer a join request.
     pub pairing_response_timeout: Duration,
-    /// Wrong secrets tolerated before every outstanding ticket is voided.
+    /// Wrong secrets aimed at one ticket before that ticket is voided.
     pub pairing_max_failures: u32,
     /// Deadline for establishing a connection to a peer.
     pub dial_timeout: Duration,
@@ -238,6 +242,7 @@ impl Default for Tuning {
             default_slow_file_limit: 10 * 1024 * 1024,
             shared_relay_file_cap: Some(100 * 1024 * 1024),
             ticket_ttl: Duration::from_secs(600),
+            qr_ticket_ttl: Duration::from_secs(60),
             pairing_response_timeout: Duration::from_secs(120),
             pairing_max_failures: 5,
             dial_timeout: Duration::from_secs(20),

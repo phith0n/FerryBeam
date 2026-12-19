@@ -502,6 +502,18 @@ async fn start(name: &str) -> Arc<Peer> {
     Arc::new(Peer::start(name, opts()).await)
 }
 
+/// Gives `host` (side `at`) a second device over the same radio, which
+/// stays in range of `host` only: `host` has a group, so it asks its user
+/// before a text code lets another device in. Keep the returned device
+/// alive.
+async fn with_group(radio: &Arc<Radio>, host: &Arc<Peer>, at: usize) -> Arc<Peer> {
+    let other = Arc::new(Peer::start("omega", host.opts.clone()).await);
+    let side = radio.attach(&other);
+    radio.set_range(at, side, true);
+    pair(host, &other).await;
+    other
+}
+
 /// Two nodes in range of each other, paired over Bluetooth.
 async fn paired_pair() -> (Arc<Radio>, Arc<Peer>, Arc<Peer>, usize, usize) {
     paired_pair_with(opts()).await
@@ -540,6 +552,27 @@ async fn pairing_texts_and_a_file_over_bluetooth_alone() {
     let got = a.file(ids[0]).local_path.unwrap();
     assert_eq!(hash(&got), hash(&src));
     assert_eq!(a.file(ids[0]).done_path, Some(ConnState::Bluetooth));
+}
+
+/// The reversed exchange over Bluetooth alone: a device that has a group
+/// uses the code of one that is on its own, and that one joins the group
+/// over the very connection the code was presented on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_device_with_a_group_takes_in_the_one_whose_code_it_used_over_bluetooth() {
+    let (radio, a, _b, sa, _) = paired_pair().await;
+    let lonely = start("gamma").await;
+    let sl = radio.attach(&lonely);
+    radio.set_range(sa, sl, true);
+    let circle = a.circle().unwrap().id;
+
+    let ticket = lonely.create_pairing_ticket(TicketKind::Qr).await.unwrap();
+    a.pair(&ticket).await.expect("pairing succeeds");
+    synced(&[&a, &lonely]).await;
+    assert_eq!(lonely.circle().unwrap().id, circle);
+    assert_eq!(lonely.member_count(), 3);
+    assert!(wait_until(LONG, || lonely.peer_state(&a) == ConnState::Bluetooth).await);
+    let hello = lonely.say("hello from the new one");
+    a.wait_holds(hello).await;
 }
 
 /// Bluetooth is a slow line: a file at the confirmation threshold asks
@@ -719,17 +752,19 @@ async fn a_transfer_resumes_after_the_link_was_cut() {
 async fn pairing_and_the_first_session_need_no_more_than_two_links() {
     let radio = Arc::new(Radio::default());
     radio.new_address_on_start();
-    // Slow enough that the first session comes up a second or so after the
-    // pairing, as on real devices.
-    radio.set_rate(5_000.0);
     let a = start("alpha").await;
     let b = start("beta").await;
     let sa = radio.attach(&a);
     let sb = radio.attach(&b);
+    // The host has a device already, so its user is asked.
+    let _omega = with_group(&radio, &a, sa).await;
+    // Slow enough that the first session comes up a second or so after the
+    // pairing, as on real devices.
+    radio.set_rate(5_000.0);
     radio.set_range(sa, sb, true);
     // The user takes two seconds to accept: the ticket is used up meanwhile
     // and the joiner is not a member yet.
-    let ticket = a.create_pairing_ticket().await.unwrap();
+    let ticket = a.create_pairing_ticket(TicketKind::Text).await.unwrap();
     let mut events = a.events();
     let host = async {
         let id = wait_event(&mut events, LONG, |e| match e {
@@ -741,7 +776,7 @@ async fn pairing_and_the_first_session_need_no_more_than_two_links() {
         tokio::time::sleep(Duration::from_secs(2)).await;
         a.respond_pairing_wait(id, true).await
     };
-    let (joined, answered) = tokio::join!(b.join(&ticket), host);
+    let (joined, answered) = tokio::join!(b.pair(&ticket), host);
     joined.expect("joins");
     answered.expect("confirmed");
     synced(&[&a, &b]).await;
@@ -814,7 +849,10 @@ async fn a_stranger_is_disconnected_with_a_ban() {
     radio.set_range(sa, sb, false);
     let stranger = start("stranger").await;
     let ss = radio.attach(&stranger);
-    let _ticket = stranger.create_pairing_ticket().await.unwrap();
+    let _ticket = stranger
+        .create_pairing_ticket(TicketKind::Text)
+        .await
+        .unwrap();
     radio.set_range(sa, ss, true);
 
     assert!(
@@ -844,7 +882,7 @@ async fn join_with_addrs(
     joiner: &Peer,
     addrs: Vec<std::net::SocketAddr>,
 ) -> ferrybeam_core::Result<()> {
-    let ticket = host.create_pairing_ticket().await.unwrap();
+    let ticket = host.create_pairing_ticket(TicketKind::Text).await.unwrap();
     let mut t = ferrybeam_core::ticket::PairingTicket::decode(&ticket).unwrap();
     t.direct_addrs = addrs;
     let ticket = t.encode();
@@ -858,7 +896,7 @@ async fn join_with_addrs(
             }
         }
     };
-    let (joined, answered) = tokio::join!(joiner.join(&ticket), answer);
+    let (joined, answered) = tokio::join!(joiner.pair(&ticket), answer);
     joined.expect("joins");
     answered
 }
@@ -874,6 +912,9 @@ async fn pairing_over_bluetooth_is_confirmed_when_ip_works_too() {
     let b = Arc::new(Peer::start("beta", opts).await);
     let sa = radio.attach(&a);
     let sb = radio.attach(&b);
+    // The host has a device already, so its user is asked (and the answer
+    // tells how the pairing went).
+    let _omega = with_group(&radio, &a, sa).await;
     radio.set_range(sa, sb, true);
     // The ticket's address cannot be reached: Bluetooth connects first,
     // and iroh then finds the IP path by itself.
@@ -898,8 +939,10 @@ async fn pairing_is_confirmed_although_the_joiners_packets_were_lost_for_a_while
     let b = Arc::new(Peer::start("beta", opts).await);
     let sa = radio.attach(&a);
     let sb = radio.attach(&b);
+    // The host has a device already, so its user is asked.
+    let _omega = with_group(&radio, &a, sa).await;
     radio.set_range(sa, sb, true);
-    let ticket = a.create_pairing_ticket().await.unwrap();
+    let ticket = a.create_pairing_ticket(TicketKind::Text).await.unwrap();
     let mut a_events = a.events();
     let mut b_events = b.events();
     let host = async {
@@ -921,7 +964,7 @@ async fn pairing_is_confirmed_although_the_joiners_packets_were_lost_for_a_while
         tokio::time::sleep(Duration::from_secs(2)).await;
         radio.set_muted(sb, sa, false);
     };
-    let (joined, answered, ()) = tokio::join!(b.join(&ticket), host, unmute);
+    let (joined, answered, ()) = tokio::join!(b.pair(&ticket), host, unmute);
     joined.expect("joins");
     answered.expect("the host sees the join confirmed");
     synced(&[&a, &b]).await;
@@ -992,7 +1035,10 @@ async fn while_a_member_is_away_a_device_advertises_and_scans_in_windows() {
     // stranger with a ticket of its own.
     let stranger = Arc::new(Peer::start("stranger", opts).await);
     let ss = radio.attach(&stranger);
-    let _ticket = stranger.create_pairing_ticket().await.unwrap();
+    let _ticket = stranger
+        .create_pairing_ticket(TicketKind::Text)
+        .await
+        .unwrap();
     assert!(
         wait_until(Duration::from_secs(10), || radio
             .set_range_while_not_scanning(sa, ss))
@@ -1002,7 +1048,7 @@ async fn while_a_member_is_away_a_device_advertises_and_scans_in_windows() {
     assert_eq!(radio.centrals(sa, ss), vec![ss]);
 
     // A ticket: scanning without a break.
-    let _ticket = a.create_pairing_ticket().await.unwrap();
+    let _ticket = a.create_pairing_ticket(TicketKind::Text).await.unwrap();
     assert!(
         wait_until(Duration::from_secs(1), || radio.switches(sa).last()
             == Some(&Some(true)))

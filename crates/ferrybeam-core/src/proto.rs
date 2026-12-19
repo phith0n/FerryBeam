@@ -229,6 +229,9 @@ pub struct PairTicket {
     pub expires_at_ms: u64,
 }
 
+/// What a device sends to the device whose pairing code it used, and (in
+/// the reversed exchange, see [`PairStatus::Reversed`]) what the device
+/// that showed the code sends back to join the other one.
 #[derive(Clone, PartialEq, prost::Message)]
 pub struct PairRequest {
     #[prost(bytes = "vec", tag = "1")]
@@ -237,6 +240,19 @@ pub struct PairRequest {
     pub name: String,
     #[prost(string, tag = "3")]
     pub platform: String,
+    /// 16 bytes: the sender can take the receiver into its own circle. They
+    /// are a one time secret the receiver presents (as `secret`) in the
+    /// `PairRequest` it sends back, on a stream it opens on this same
+    /// connection, when it answers [`PairStatus::Reversed`].
+    ///
+    /// Empty: the sender can only join (it is leaving a circle, or this is
+    /// the request sent back in a reversed exchange).
+    #[prost(bytes = "vec", tag = "4")]
+    pub invite: Vec<u8>,
+    /// The sender shares a circle with other devices: it does not join the
+    /// receiver, it can only take the receiver in (`invite` is set).
+    #[prost(bool, tag = "5")]
+    pub grouped: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, prost::Enumeration)]
@@ -251,6 +267,22 @@ pub enum PairStatus {
     Expired = 4,
     /// Nobody answered in time.
     Timeout = 5,
+    /// Answer to a request with an `invite`: the receiver joins the sender
+    /// instead. It opens a stream on this connection and sends a
+    /// `PairRequest` whose `secret` is the invite.
+    Reversed = 6,
+    /// Answer to a `grouped` request: the receiver shares a circle with
+    /// other devices too, and the sender is not one of them. Nothing
+    /// changed; the ticket can be used again.
+    BothInCircles = 7,
+    /// Answer to a `grouped` request: the two devices are in the same
+    /// circle already. Nothing changed; the ticket can be used again.
+    SameCircle = 8,
+    /// The receiver is in the middle of another pairing, or cannot take
+    /// part right now (it is joining a circle; or leaving one while the
+    /// sender cannot take it in). Nothing changed; the ticket can be used
+    /// again.
+    Busy = 9,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]

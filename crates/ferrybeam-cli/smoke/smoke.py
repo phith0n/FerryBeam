@@ -9,14 +9,14 @@ Usage (from the repository root, after `cargo build --release -p ferrybeam-cli`)
 Each instance is a separate `--data-dir` with its own `ferrybeam run` process;
 the scenarios drive them with one-shot commands over the local channel.
 Scenarios (messages go to "all devices" unless a scenario says otherwise):
-  1 pairing           A creates a ticket, B joins, A accepts; member lists match
+  1 pairing           A creates a ticket, B uses it (A has no other device: nobody is asked); member lists match
   2 text              text both ways; timelines identical
   3 big file          > 100 MB random file, hash compare, time and throughput
   4 resume            kill the receiver mid-transfer, restart, transfer resumes
   5 directory         nested directory kept inside the data dir; export rebuilds structure, hashes compare
   6 policies          Offline / DirectOnly behaviour (as far as testable locally)
   7 removal           C joins, A removes C; C cannot send any more, A's later "all devices" text skips C
-  8 one-shot          A without `run`: text / send (exits after B fetched) / ticket --yes + join
+  8 one-shot          A without `run`: text / send (exits after B has the file) / ticket --yes + pair
   9 leave             E joins, E leaves; A and B stop listing E, E ends up alone
  10 to one device     A sends text and a file to B only; F (third member) has neither, `download` is not_found
  11 from a recipient  A sends a file to B and F; B downloads, A stops, F gets it from B; hashes equal
@@ -108,7 +108,7 @@ class Instance:
         lines = [l for l in p.stdout.splitlines() if l.strip()]
         data = json.loads(lines[-1]) if lines else None
         if check and p.returncode != 0:
-            shown = args[0] if args and args[0] == "join" else " ".join(map(str, args))
+            shown = args[0] if args and args[0] == "pair" else " ".join(map(str, args))
             raise Fail(f"{self.name}: `{shown}` exited {p.returncode}: {data} {p.stderr.strip()}")
         return p.returncode, data
 
@@ -191,17 +191,27 @@ def wait_done(inst, item_id, timeout):
     return wait_until(check, timeout, f"{inst.name} download {item_id}", interval=0.5)
 
 
-def pair(host, joiner):
+def pair(host, joiner, asked):
+    """`joiner` (on its own) uses a ticket of `host`. `asked`: whether `host` has to
+    confirm (it does when it has other devices already: the ticket is a text code)."""
     t = host.cmd("ticket")[1]["ticket"]
-    log(f"{joiner.name} joins {host.name}")
-    p = joiner.popen_cmd("join", t)
-    req = wait_until(lambda: [r for r in host.cmd("requests")[1]["requests"]], 60,
-                     f"pairing request on {host.name}")[0]
-    host.cmd("accept", req["request_id"])
-    out, err = p.communicate(timeout=180)
+    log(f"{joiner.name} pairs with {host.name}")
+    p = joiner.popen_cmd("pair", t)
+    seen = []
+
+    def step():
+        for r in host.cmd("requests")[1]["requests"]:
+            seen.append(r)
+            host.cmd("accept", r["request_id"])
+        return p.poll() is not None
+
+    wait_until(step, 180, f"pairing of {joiner.name} with {host.name}", interval=0.3)
+    out, err = p.communicate(timeout=30)
     if p.returncode != 0:
-        raise Fail(f"join failed ({p.returncode}): {out.strip()} (stderr in work dir)")
-    return req, json.loads(out.strip().splitlines()[-1])
+        raise Fail(f"pair failed ({p.returncode}): {out.strip()} (stderr in work dir)")
+    if bool(seen) != asked:
+        raise Fail(f"{host.name} was {'asked' if seen else 'not asked'} to confirm {joiner.name}; expected asked={asked}")
+    return (seen[0] if seen else None), json.loads(out.strip().splitlines()[-1])
 
 
 def members(inst):
@@ -240,7 +250,7 @@ def third(ctx):
         F.start()
     fid = F.device_id()
     if fid not in members(A)[1]:
-        pair(A, F)
+        pair(A, F, asked=True)
         ctx["f_paired"] = True
     bid = B.device_id()
     wait_until(lambda: fid in members(B)[1], 60, "B lists F")
@@ -261,8 +271,8 @@ def paths_seen(inst, since):
 
 def s1_pairing(ctx):
     A, B = ctx["A"], ctx["B"]
-    req, joined = pair(A, B)
-    assert req["name"] == "smoke-B", req
+    # A has no other device yet: nobody is asked.
+    _, joined = pair(A, B, asked=False)
     wait_until(lambda: members(A)[:2] == members(B)[:2] and len(members(A)[1]) == 2, 30,
                "member lists equal")
     cid, ids, ca = members(A)
@@ -271,7 +281,7 @@ def s1_pairing(ctx):
     wait_until(lambda: all(m["state"] != "offline" for m in members(B)[2]["members"] if not m["is_self"]),
                30, "B connected to A")
     st_b = {m["name"]: m["state"] for m in members(B)[2]["members"] if not m["is_self"]}
-    return f"circle {cid[:10]}, members {[i[:10] for i in ids]}, A sees {st_a}, B sees {st_b}, join synced={joined['synced']}"
+    return f"circle {cid[:10]}, members {[i[:10] for i in ids]}, A sees {st_a}, B sees {st_b}, A was not asked, pair synced={joined['synced']}"
 
 
 def s2_text(ctx):
@@ -451,7 +461,8 @@ def s6_policies(ctx):
 def s7_removal(ctx):
     A, B, C = ctx["A"], ctx["B"], ctx["C"]
     C.start()
-    pair(A, C)
+    req, _ = pair(A, C, asked=True)
+    assert req["name"] == "smoke-C", req
     wait_until(lambda: len(members(B)[1]) == 3 and len(members(C)[1]) == 3, 60, "3 members everywhere")
     cid = C.device_id()
     tid = C.cmd("text", "C before removal")[1]["id"]
@@ -530,20 +541,20 @@ def s8_oneshot(ctx):
     if p.returncode != 0 or res["delivered"] is not True or res["all_downloaded"] is not True:
         raise Fail(f"one-shot send exited {p.returncode}: {out}")
     states = [d["state"] for d in res["items"][0]["deliveries"]]
-    if states != ["fetched"]:
-        raise Fail(f"one-shot send: delivery states {states}, expected ['fetched'] (B only)")
+    if states != ["delivered"]:
+        raise Fail(f"one-shot send: delivery states {states}, expected ['delivered'] (B only)")
     if t_exit - t_done > 10:
         raise Fail(f"one-shot send exited {t_exit - t_done:.1f}s after B finished")
     notes.append(f"send (default): 40 MiB downloaded by B, sender exited on its own {time.time() - t:.1f}s after start "
                  f"(≤{t_exit - t_done:.1f}s after B done), all_downloaded=true, deliveries {states}")
-    # One-shot pairing on both sides: A `ticket --yes`, D `join`.
+    # One-shot pairing on both sides: A `ticket --yes`, D `pair`.
     tp = A.popen_cmd("ticket", "--yes", "--timeout", "60")
     try:
         first = json.loads(tp.stdout.readline())
-        code, joined = D.cmd("join", first["ticket"], timeout=120, check=False)
+        code, joined = D.cmd("pair", first["ticket"], timeout=120, check=False)
         out, err = tp.communicate(timeout=60)
         if code != 0:
-            raise Fail(f"D join exited {code}: {joined}; A ticket exited {tp.returncode}: {out.strip()}")
+            raise Fail(f"D pair exited {code}: {joined}; A ticket exited {tp.returncode}: {out.strip()}")
     finally:
         if tp.poll() is None:
             tp.kill()
@@ -553,7 +564,7 @@ def s8_oneshot(ctx):
         raise Fail(f"one-shot ticket: {tp.returncode} {out}")
     if len(joined["circle"]["members"]) != 3:
         raise Fail(f"D sees {len(joined['circle']['members'])} members")
-    notes.append(f"ticket --yes / join (both one-shot): accepted, D sees 3 members, join synced={joined['synced']}, "
+    notes.append(f"ticket --yes / pair (both one-shot): accepted, D sees 3 members, pair synced={joined['synced']}, "
                  f"ticket synced={final['synced']}")
     t = time.time()
     A.cmd("devices")
@@ -565,7 +576,7 @@ def s8_oneshot(ctx):
 def s9_leave(ctx):
     A, B, E = ctx["A"], ctx["B"], ctx["E"]
     E.start()
-    pair(A, E)
+    pair(A, E, asked=True)
     eid = E.device_id()
     wait_until(lambda: eid in members(A)[1] and eid in members(B)[1], 60, "A and B list E")
     t = time.time()
@@ -595,8 +606,8 @@ def s10_to_one(ctx):
         mine = A.item(x)
         if mine["to_all"] or [r["device"] for r in mine["recipients"]] != [bid]:
             raise Fail(f"A's message {x} is not to B only: {mine}")
-    wait_until(lambda: delivery(A, tid, bid) == "delivered" and delivery(A, mid, bid) == "fetched", 30,
-               "A sees text delivered and file fetched")
+    wait_until(lambda: delivery(A, tid, bid) == "delivered" and delivery(A, mid, bid) == "delivered", 30,
+               "A sees text and file delivered")
     time.sleep(3)
     for x in (tid, mid):
         if not lacks(F, x):
@@ -613,7 +624,7 @@ def s10_to_one(ctx):
     if not {tid, mid} <= with_b or {tid, mid} & (with_f | to_all):
         raise Fail(f"scopes on A: with B {len(with_b)}, with F {len(with_f)}, to-all {len(to_all)}")
     return ("text + 1 MiB file to B only (`--to` by name and by id prefix): B has both (hash equal), "
-            "A shows delivered / fetched for B; F has neither, `item` and `download` give not_found; "
+            "A shows both delivered for B; F has neither, `item` and `download` give not_found; "
             "A's `timeline --with smoke-B` lists them, `--with smoke-F` and `--to-all` do not")
 
 
@@ -631,8 +642,9 @@ def s11_from_recipient(ctx):
         if sha256(it["local_path"]) != digest:
             raise Fail("hash mismatch on B")
         wait_until(lambda: has(F, mid) and F.item(mid)["state"] == "remote", 30, "F has the file message, not downloaded")
-        wait_until(lambda: delivery(A, mid, bid) == "fetched" and delivery(A, mid, fid) == "delivered", 30,
-                   "A: B fetched, F delivered")
+        # A file counts as delivered once the recipient has all of it; until then it is "sent".
+        wait_until(lambda: delivery(A, mid, bid) == "delivered" and delivery(A, mid, fid) == "sent", 30,
+                   "A: delivered to B, sent to F")
         aid = A.device_id()
         A.stop()
         wait_until(lambda: state_of(F, aid) == "offline", 30, "F sees A offline")
@@ -651,9 +663,9 @@ def s11_from_recipient(ctx):
             A.start()
         F.cmd("set", "--auto-download-limit", "none", check=False)
     # F tells the author once they are connected again.
-    wait_until(lambda: delivery(A, mid, fid) == "fetched", 60, "A learns that F fetched the file")
+    wait_until(lambda: delivery(A, mid, fid) == "delivered", 60, "A learns that F has the file")
     return (f"20 MiB to B and F; B downloaded from A; A stopped; F downloaded from B in {dt:.1f}s "
-            f"(B reported the upload to F), hash equal; after A restarted its delivery to F became fetched")
+            f"(B reported the upload to F), hash equal; after A restarted its delivery to F became delivered")
 
 
 def s12_offline_recipient(ctx):

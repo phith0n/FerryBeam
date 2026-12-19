@@ -466,7 +466,9 @@ if ($Phases -contains 'cli') {
   $null = Wait-Until { Test-Path "$Work\C\cli-daemon.json" } 30
   $ticket = (CliJson ticket).ticket
   Start-Phone "--join=$ticket --auto-download --log-timeline --send-text=hello_CLI_from_Pixel --send-generated=to-cli-25M.bin:25:14"
-  $acc = Wait-Until { $r = CliJson requests; if ($r.requests.Count -gt 0) { $null = CliJson accept $r.requests[0].request_id; $true } else { $false } } 90
+  # The command line end is asked only when it has other devices already; here it has none,
+  # so the pairing normally completes without a request (the phone then logs 'joined in').
+  $acc = Wait-Until { $r = CliJson requests; if ($r.requests.Count -gt 0) { $null = CliJson accept $r.requests[0].request_id; $true } else { Has $script:phoneLog 'joined in' } } 90
   $null = Wait-Until { Has $script:phoneLog 'joined in' } 60
   $null = CliJson text 'hello Pixel, this is the CLI'
   $null = CliJson send $f.FullName

@@ -331,6 +331,12 @@ List<BackendEvent> eventsFromCore(
   FbEvent_PeerState(:final device, :final state) => [
     PeerStateChanged(deviceId: device, connection: connectionFromCore(state)),
   ],
+  FbEvent_Paired(:final device, :final name) => [
+    Paired(deviceId: device, name: name),
+  ],
+  FbEvent_TicketSpent(:final qr) => [
+    TicketSpent(qr ? TicketKind.qr : TicketKind.text),
+  ],
   FbEvent_PairingRequest(:final request) => [
     PairingRequested(pairingFromCore(request)),
   ],

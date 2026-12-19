@@ -46,6 +46,14 @@ class PairingNotice extends Notice {
   final PairingRequest request;
 }
 
+/// This device and the device [name] were just paired (on both of them,
+/// whichever used the other's code): "Added ...".
+class PairedNotice extends Notice {
+  const PairedNotice(this.name);
+
+  final String name;
+}
+
 /// Something about this device's place among the user's devices that stays
 /// on screen until dealt with (a banner on the timeline).
 sealed class CircleAlert {
@@ -177,6 +185,11 @@ class AppController extends ChangeNotifier {
 
   final _notices = StreamController<Notice>.broadcast();
   Stream<Notice> get notices => _notices.stream;
+
+  /// A code the add-device page shows was used up or voided: it makes a
+  /// new one of that kind.
+  final _ticketSpent = StreamController<TicketKind>.broadcast();
+  Stream<TicketKind> get ticketSpent => _ticketSpent.stream;
 
   StreamSubscription<BackendEvent>? _subscription;
 
@@ -435,6 +448,7 @@ class AppController extends ChangeNotifier {
     _relayTimer?.cancel();
     _subscription?.cancel();
     _notices.close();
+    _ticketSpent.close();
     super.dispose();
   }
 
@@ -479,6 +493,11 @@ class AppController extends ChangeNotifier {
         pairingRequests.add(request);
         _emit(PairingNotice(request));
         _notify();
+      case Paired(:final name):
+        _emit(PairedNotice(name));
+        unawaited(_reloadCircle());
+      case TicketSpent(:final kind):
+        if (!_ticketSpent.isClosed) _ticketSpent.add(kind);
       case RelayConfirmNeeded():
         // Nothing pops up: the file's entry shows the question and the
         // "send now (slower)" button (its state is `awaitingRelayConfirm`).
@@ -900,10 +919,16 @@ class AppController extends ChangeNotifier {
 
   Future<void> removeMember(String deviceId) => backend.removeMember(deviceId);
 
-  Future<String> createPairingTicket() => backend.createPairingTicket();
+  Future<String> createPairingTicket(TicketKind kind) =>
+      backend.createPairingTicket(kind);
 
-  Future<void> join(String ticket) async {
-    await backend.join(ticket);
+  /// The add-device page closed: the codes it showed stop working.
+  Future<void> voidPairingTickets() => backend.voidPairingTickets();
+
+  /// Pairs with the device whose code was scanned or pasted. Which of the
+  /// two moves to the other's devices is the core's business.
+  Future<void> pair(String ticket) async {
+    await backend.pair(ticket);
     await _reloadCircle();
     await _reloadAll(announce: false);
   }

@@ -62,7 +62,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 - **同步方法**（非 `async`）不需要运行时上下文，普通线程可直接调用；它们触发的后台工作跑在节点自己的运行时上。
   同步方法只做内存和 SQLite 操作，通常在毫秒级返回，但会短暂阻塞调用线程，不要在 UI 帧回调里批量调用。
 - **`async` 方法**需要在某个 Tokio 运行时里 await（FRB 的运行时即可），或者在无运行时的线程里用
-  `node.block_on(node.join(ticket))`（`fn block_on<F: Future>(&self, f: F) -> F::Output`，同样不能在异步代码里调用）。
+  `node.block_on(node.pair(ticket))`（`fn block_on<F: Future>(&self, f: F) -> F::Output`，同样不能在异步代码里调用）。
 - 事件流不重放历史（见第 6 节），所以**一切状态都可重读**：`device()`、`circle()`、`timeline()`、`item()`、`conversations()`、
   `settings()`、`pending_pairing_requests()`。界面晚于事件启动时，先订阅事件，再重读一遍状态。
 
@@ -112,7 +112,7 @@ pub const OFFICIAL_SERVER: &str = "https://api.ferrybeam.com";     // 官方服�
 一律把 `official_services` 设为 false，不碰官方服务（服务端每台最多登记 500 台设备）。
 测试专用的 `TestOptions::server_url`（特性 `test-utils`）在服务端地址未设置时代替官方服务端。
 
-`Tuning` 的默认值：`default_slow_file_limit` 10 MiB（设置 `slow_files` 没存过时的"超过多大先问"，见 11.4）；`shared_relay_file_cap` 100 MiB（共享中转的硬上限，嵌入程序可改；默认就有上限，忘了设置的程序也受限，见 11.4）；`ticket_ttl` 10 分钟；`pairing_response_timeout` 120 秒；
+`Tuning` 的默认值：`default_slow_file_limit` 10 MiB（设置 `slow_files` 没存过时的"超过多大先问"，见 11.4）；`shared_relay_file_cap` 100 MiB（共享中转的硬上限，嵌入程序可改；默认就有上限，忘了设置的程序也受限，见 11.4）；`ticket_ttl` 10 分钟（文字票据）；`qr_ticket_ttl` 60 秒（二维码票据，见 5.3）；`pairing_response_timeout` 120 秒；
 `pairing_max_failures` 5；`dial_timeout` 20 秒；`ticket_relay_wait` 5 秒（出票据时等中转的上限，见 5.3）；`pairing_relay_head_start` 5 秒（加入时先只走中转的时长，见 11.5）；`pairing_relay_wait` 30 秒（加入时本机还没连上自己的中转——刚恢复网络，iroh 重拨中转可能要几十秒——就把这次拨号的超时延长到网络开始工作后这么久，直连照常在先行时间后尝试）；`reconnect_min` 0.5 秒、`reconnect_max` 30 秒（指数退避；成员离线超过 10 分钟后上限放宽到 4 倍、超过 1 小时放宽到 10 倍，见 11.5）；
 `join_sync_timeout` 30 秒（加入方等待显示自己准入的日志的时限，重启后同样适用，见 5.3）；`relay_grace` 15 秒（见 11.4）；`max_concurrent_downloads` 4；`event_capacity` 1024。
 磁盘保护（见 11.7）：`max_file_size` 64 GiB（单个文件的硬上限，超过的一律不下载，手动也不行）；`min_free_space` 1 GiB
@@ -330,46 +330,104 @@ JSON 例：
 发 `circle_changed`，并把这条移除再直接投进各成员的信箱一次（换圈后发给旧成员的信箱队列被丢弃）。本方法最多等 4 秒就返回 `Ok`，
 没等到时离开在后台继续（重启后也继续）。离开中写的成员操作对原来的圈不算数；离开中不能发送消息（`invalid_state`），也不收消息。
 本机已有的消息**全部保留**；本机发出、还没送到的投递在开始离开时全部取消。
-离开中可以调用 `join`：配对成功（发起方接受）时离开才结束；配对失败时离开照常继续。只有自己时是空操作。
+离开中可以配对（`pair`，或别的设备用本机的票据）：离开中的设备只能加入对方，配对成功（对方接纳本机）时离开才结束；配对失败时离开照常继续（5.3）。只有自己时是空操作。
 
 ### 5.3 配对
 
-`async fn create_pairing_ticket(&self) -> Result<String>`（**第九次会话由同步改为 `async`**）
-生成票据 `ferrybeam:pair:<base64url>`，内含本机 ID、当前中转地址、最多 8 个直连地址（局域网地址优先）、16 字节一次性密钥、
-过期时间（10 分钟）。同时作为文字和二维码展示。
+**2026-11-19 改：用户不选方向，只有一个入口 `pair`；二维码和文字配对码是两张票据；确认规则见下表。原来的 `join` 已删除。**
 
-**会等中转，但有上限**：节点启动后要 0.5–3 秒才选定并连上自己的中转；在那之前出的票据只有局域网地址，跨网络加入必然
+一台设备**显示码**（票据），另一台**用码**（扫二维码或粘贴文字配对码，调 `pair`）。票据只负责让两台设备找到对方并证明"用码的那台看到了这个码"；
+谁搬进谁的圈由两台设备按各自的状态决定：
+
+| 用码的设备 | 显示码的设备 | 结果 |
+|---|---|---|
+| 只有自己 | 只有自己 | 用码的加入显示码的 |
+| 只有自己 | 已有设备组 | 用码的加入显示码的 |
+| 已有设备组 | 只有自己 | **显示码的加入用码的**（反向；用码的那一组其他设备只是多了一名成员） |
+| 已有设备组 | 已有另一个设备组 | 不合并。两边都不变，`pair` 返回 `BothInCircles` |
+| 两台已在同一组 | | 两边都不变，`pair` 返回 `AlreadyPaired` |
+
+"已有设备组" = 本机的在册成员多于一个。另外两种状态：
+
+- **离开中**（`leave_circle` 之后还没有成员确认）的设备**只能加入对方**（与以前"离开中可以 `join`"一致）：它用别人的码时照常加入；
+  它显示码、对方已有设备组时走反向流程加入对方；它显示码、对方只有自己时也是它加入对方（由对方接纳）；两台都在离开中则回 `PairingBusy`。
+- **加入中**（还没取到显示自己准入的日志）的设备不参与任何配对：本机调 `pair` 返回 `PairingBusy`，别人用它的码也得到 `PairingBusy`。
+- 一台设备同一时刻只参与一次"自己可能搬家"的配对，搬家期间也不接纳别人，否则回 `PairingBusy`（两台设备同时互扫对方的码时，
+  至多一边成功，另一边得到 `PairingBusy` 或 `AlreadyPaired`，不会出现"各自搬进对方刚离开的圈"）。`PairingBusy` 都可以稍后原样重试，票据不作废。
+- **只有 `PairingBusy` 不消耗票据。** `BothInCircles` / `AlreadyPaired` 的应答会把这张票据用掉（否则持码的人可以反复试探，等出码方变成"只有自己"）；
+  出码方同时发 `TicketSpent`，页面立刻换一张新码。这几种拒绝都和密钥错误一样先停 0.5 秒再回。
+
+**设计后果（机主知情）**：只有自己的设备一旦显示码，拿到码的人可以自称已有设备组、不经确认把它拉进自己的组（二维码和文字码都行，
+因为搬家的一方不问）。它原有的消息留在本机，不会被带进新组；它会收到 `Paired`（界面提示"已添加某设备"）。
+
+**什么时候问用户（机主 2026-11-19 定稿）。** 判断只在一处：`pair.rs` 的 `needs_confirmation(via, alone)`，输入是"对方怎么来的"
+（本机用了对方的码 / 对方用了本机的二维码 / 对方用了本机的文字码）和本机是否只有自己。不需要确认的由核心库自己接纳，应用不代答。
+
+| 票据 | 显示码的只有自己 | 显示码的已有设备组（对方作为新成员加入） | 反向流程 |
+|---|---|---|---|
+| 二维码 | 不问 | 不问 | 不问 |
+| 文字配对码 | 不问 | **在显示码的那台上问一次**（`PairingRequest` → `respond_pairing`） | 不问 |
+
+用码的一方永远不问（在应用里点进"添加设备"再扫 / 粘贴就是同意）；搬家的一方永远不问（只有没有别的设备的才会搬）。
+
+二维码路径上没有人工确认，靠的是：票据一次性、约 60 秒存活、页面关闭即作废、错误计数与来源限额（10.2）、成功后两台设备各一条 `Paired` 事件（界面提示"已添加某设备"）。
+
+`async fn create_pairing_ticket(&self, kind: TicketKind) -> Result<String>`（**2026-11-19 增加参数 `kind`**）
+生成票据 `ferrybeam:pair:<base64url>`，内含本机 ID、当前中转地址、最多 8 个直连地址（局域网地址优先）、16 字节一次性密钥、过期时间。
+票据的文本格式没有变；**种类只记在出票据的设备上，不在票据里**（用码的一方无从谎报），用于上面的确认规则。
+
+| `TicketKind` | 有效期 | 用法 |
+|---|---|---|
+| `Qr` | `Tuning::qr_ticket_ttl`（60 秒） | 显示成二维码。页面开着时应用每 30 秒（有效期的一半）换一张；换下来的那张到自己的期限才失效，所以刚换掉的码还能用约 30 秒 |
+| `Text` | `Tuning::ticket_ttl`（10 分钟） | "复制配对码"。应用在页面打开时生成，快到期时换新；界面只显示它的开头，末尾（含密钥）不显示（见下） |
+
+两类分开计数，各自最多保留最近 8 张（二维码轮换不会把还有效的文字票据挤掉）；用对一次即作废（即使随后被拒绝或对方中途断开）；
+针对某张票据的错误密钥满 5 次，这张票据作废（10.2）。票据只在内存里，进程退出即失效。
+
+**密钥在票据文本的末尾**：密钥和过期时间是编码里最后两个字段，落在最后 `ticket::SECRET_TAIL_CHARS`（48）个字符之内（`ticket.rs` 有单元测试钉住这一点）。
+应用显示文字配对码时只渲染开头一小段，末尾至少 48 个字符从不上屏，所以只凭屏幕上露出的部分拼不出可用的票据。
+
+**会等中转，但有上限**：节点启动后要 0.5–3 秒才选定并连上自己的中转；在那之前出的票据只有局域网地址，跨网络配对必然
 `pairing_unreachable`。所以本方法先等"已连上中转"，但最多等到**网络开始工作后** `ticket_relay_wait`（默认 5 秒）为止——
 "网络开始工作"指节点启动、中转策略变更（端点重建）或最近一次 `network_changed()`。过了这个时刻就立即返回、用当时已知的信息出票据
-（没网时票据里就没有中转地址，只能同网配对）。所以：刚启动就点"添加设备"最多多等几秒；没网的设备只有启动后的头几秒会等，之后每次都立即返回；
-`Offline` 策略下从不等待。已经选定但还没连上的中转也会写进票据。
-从没有异步运行时的线程调用用 `node.block_on(node.create_pairing_ticket())`（应用桥接层就是这样做的）。
-界面不需要为此做任何事。可选的改进：显示票据期间若收到 `circle_changed` 且 `device().relay_url` 从无变有（启动时没网、后来连上了），
-可以重新调用本方法刷新二维码（旧票据仍然有效，直到过期或被用掉）。票据只在内存里，进程退出即失效；一次只保留最近 8 张；
-用对一次即作废（即使随后被拒绝）；密钥连续错 5 次，所有未用票据作废。
+（没网时票据里就没有中转地址，只能同网配对）。`Offline` 策略下从不等待。已经选定但还没连上的中转也会写进票据。
+从没有异步运行时的线程调用用 `node.block_on(node.create_pairing_ticket(kind))`（应用桥接层就是这样做的）。
 **票据是机密，不要写日志。** 可用 `ferrybeam_core::ticket::PairingTicket::decode` 解析查看（其 `Debug` 输出已隐去密钥）。
 
-`async fn join(&self, ticket: &str) -> Result<()>`
-用票据加入对方的圈。连接对方 → 出示密钥和本机名字 / 平台 → **等待对方用户确认** → 收到圈快照 → 采用对方的圈。
-发起方在同一条配对连接上把各设备的日志发过来；本方法在本机**凭这些日志确认了自己的准入**之后才返回（准入只在签发者的日志上算数，
-见第 13 节），所以成功返回时成员名单已更新。日志没收全而对方已断开时，转由与对方的同步连接补取，`Tuning::join_sync_timeout`（30 秒）
-内仍不成则放弃本次加入：这次加入期间收下的别人的日志被删掉，回到单人圈并返回 `PairingInterrupted`。
-加入过程中进程被杀时，下次启动给同样长的时间，仍不成同样放弃。配对连接上收下的数据合计不超过 256 MiB。本机原有的单人圈被放弃；
-本机已有的消息留在本机，**不**发往新圈（新加入的设备也看不到圈里以前的消息）。加入中（`joining`）不能发送、不收消息。
+`fn void_pairing_tickets(&self)`（**新增**）
+作废本机全部**未使用**的票据（两类都算）。应用在"添加设备"页关闭、**应用离开前台或窗口被隐藏**（进后台、收进托盘 / 菜单栏）时调用，并同时停止轮换；
+回到前台且页面还在时重新出码。屏幕上显示过的码不会在没人看着的时候继续有效。
+已经出示过票据、正在进行的配对（包括等待用户确认的请求）不受影响。
+
+`async fn pair(&self, ticket: &str) -> Result<()>`（**取代 `join`**）
+用对方的票据配对。连接对方 → 出示密钥、本机名字 / 平台、本机能做什么（能加入、能接纳，见 10.2）→ 对方决定谁搬家 →
+
+- 本机加入对方：等对方接纳（文字票据且对方已有设备组时，对方要先问它的用户）→ 收到圈快照和日志 → 采用对方的圈。
+  本方法在本机**凭这些日志确认了自己的准入**之后才返回（准入只在签发者的日志上算数，见第 13 节），所以成功返回时成员名单已更新。
+  日志没收全而对方已断开时，转由与对方的同步连接补取，`Tuning::join_sync_timeout`（30 秒）内仍不成则放弃：这次加入期间收下的别人的日志被删掉，
+  回到单人圈并返回 `PairingInterrupted`。加入过程中进程被杀时，下次启动给同样长的时间，仍不成同样放弃。本机原有的单人圈被放弃；
+  本机已有的消息留在本机，**不**发往新圈（新加入的设备也看不到圈里以前的消息）。加入中（`joining`）不能发送、不收消息。
+- 对方加入本机（反向）：对方在同一条连接上向本机发来加入请求，本机不问用户直接接纳（写入 `MemberAdd`、发快照和日志），
+  对方确认已采用本圈后返回 `Ok`。对方没确认时返回 `PairingInterrupted`，后果与恢复办法同下面"接受之后对方没确认会怎样"。
+
+票据是否过期由**出票据的设备**按自己的时钟判断（二维码票据只活 60 秒，短于两台设备时钟可能相差的量）；本机只在票据按本机时钟已过期 10 分钟以上时不拨号直接返回 `TicketExpired`。
+成功后两台设备各发一条 `Paired { device, name }`。
 错误：
 
 | 错误 | 含义 |
 |---|---|
 | `InvalidTicket` | 字符串不是票据 |
-| `TicketExpired` | 已过期（本地判断，或对方判断） |
+| `TicketExpired` | 已过期（对方判断；过期很久的由本机判断） |
 | `InvalidArgument` | 这是本机自己生成的票据 |
-| `AlreadyInCircle` | 本机已和别的设备同圈，需先 `leave_circle()` |
+| `BothInCircles` | 两台设备各自已有设备组，且不是同一组。两边都没有改变；这张票据已被用掉 |
+| `AlreadyPaired` | 两台设备已在同一组。两边都没有改变；这张票据已被用掉 |
+| `PairingBusy` | 有一台设备正在进行另一次配对，或正在加入 / 离开某个圈而无法参与。两边都没有改变；稍后重试，票据没有被用掉 |
 | `PairingUnreachable(原因)` | 用票据里的地址**连不上**对方（`Offline` 策略下票据的中转地址不会被使用） |
-| `PairingInterrupted(原因)` | **已经连上**对方，但在配对完成前连接中断（对方退出、断网等）。本机没有任何改变，换一张新票据重试即可 |
-| `TicketRefused` | 对方不认这张票据（密钥错、已用过、已作废） |
-| `PairingRejected` | 对方用户点了拒绝 |
-| `PairingTimeout` | 对方在 `pairing_response_timeout` 内没有回应 |
-| `Protocol` | 对方返回的快照不合法（签名不对，或按快照里的成员操作求值后本机并不是成员） |
+| `PairingInterrupted(原因)` | **已经连上**对方，但在配对完成前连接中断（对方退出、断网等）；或反向流程里对方没有确认加入 |
+| `TicketRefused` | 对方不认这张票据（密钥错、已用过、已作废——包括对方已关掉"添加设备"页） |
+| `PairingRejected` | 对方用户点了拒绝（只可能出现在"文字票据 + 对方已有设备组"） |
+| `PairingTimeout` | 对方在 `pairing_response_timeout` 内没有回应（同上） |
+| `Protocol` | 对方发来的数据不合法：快照签名不对；或对方的应答与本机的请求不符（例如要求已有设备组的本机搬家——本机拒绝并保持不变） |
 
 `fn pending_pairing_requests(&self) -> Vec<PairingRequestInfo>`
 当前等待回答的加入请求（按 `request_id` 升序）。界面启动晚于 `PairingRequest` 事件时用它补读。
@@ -377,15 +435,15 @@ JSON 例：
 `fn respond_pairing(&self, request_id: u64, accept: bool) -> Result<()>`
 回答加入请求。`accept = true`：写入 `MemberAdd` 操作并把快照（创始者、本圈全部成员操作、名字）发给对方，随后发 `CircleChanged`。
 错误：`NotFound`（请求不存在、已回答、已超时或对方已断开）。
-本方法在应答**发出之前**就返回；应答在后台送达，`shutdown()` 会等它（见 2.3）。
+本方法在应答**发出之前**就返回；应答在后台送达，`shutdown()` 会等它（见 2.3）。不需要确认的接纳同样会被 `shutdown()` 等待。
 
 `async fn respond_pairing_wait(&self, request_id: u64, accept: bool) -> Result<()>`
 同上，但等到应答的结果明确后才返回。`accept = true`：对方确认已采用本圈后返回 `Ok`（此时对方的成员名单已更新）；
 对方断开或 30 秒内没有确认（它要先收完日志）则返回 `PairingInterrupted`。`accept = false`：拒绝发出后返回 `Ok`。错误另有 `NotFound`。
 
-**接受之后对方没确认会怎样**（`PairingInterrupted`，同时发 `error{pairing_interrupted}` 事件）：本机已经写入 `MemberAdd`，
+**接纳之后对方没确认会怎样**（`PairingInterrupted`，同时发 `error{pairing_interrupted}` 事件；不需要确认的接纳只有这条事件）：本机已经写入 `MemberAdd`，
 成员名单里有对方；对方并不知道，仍在自己原来的圈里。后果仅限于：本机把它显示为离线成员并周期性尝试连接（对方因圈不同而拒绝），
-其他成员不受影响；发给"所有设备"的消息会把它写进接收名单并停在 `waiting`，再配对一次之后送达。恢复办法：再配对一次（新票据，对方 `join`）
+其他成员不受影响；发给"所有设备"的消息会把它写进接收名单并停在 `waiting`，再配对一次之后送达。恢复办法：再配对一次（新票据）
 即可恢复正常；或 `remove_member` 撤销（未送到的投递随之取消）。
 
 ### 5.4 发送
@@ -602,7 +660,9 @@ events.into_stream() -> impl Stream<Item = Event> + Send + Unpin   // futures �
 | `peer_state` | `device, state` | 到某成员的同步连接建立、断开、路径在直连、中转、蓝牙之间切换。从直连掉到慢速线路（中转或蓝牙）要持续 3 秒才上报（更短的抖动不报）；升回直连和断开立即上报。 | 更新该设备的连接标记 |
 | `send_preparing` | `send_id, files_done, files_total, bytes_done, bytes_total` | `send_files` / `send_files_moving` 正在读文件算内容哈希（条目要等算完才出现）。每次调用：开始时一条，期间约每 0.2 秒一条，结束时一条（`bytes_done == bytes_total` 且 `files_done == files_total`）。`send_id` 区分并发的多次调用。调用失败时没有结束那一条。 | 显示"正在准备发送"进度；`send_files` 返回即结束 |
 | `upload_progress` | `upload_id, item, peer, state, bytes_sent, total, path` | 本机向别的设备提供文件：开始时一条（`sending`），有字节流动时约每 0.5 秒一条，结束时一条（`done`：对方收完；`aborted`：连接中断、对方取消、源文件变了——对方可能稍后回来续传，届时是新的 `upload_id`）。 | 显示上传进度；配合 `uploads()` 决定是否保活 |
-| `pairing_request` | `request_id, device, name, platform` | 有设备出示了有效票据，等待用户确认。 | 弹确认框 → `respond_pairing` |
+| `paired` | `device, name` | **2026-11-19 新增**。本机参与的一次配对完成了：`device` 与本机已在同一个圈里（无论谁用了谁的码、谁搬的家）。两台设备各发一次；圈里其他成员只收到 `circle_changed`。接纳了对方但对方没确认时不发（发 `error{pairing_interrupted}`）。 | 提示"已添加某设备"；"添加设备"页可以关掉 |
+| `ticket_spent` | `kind`（`qr` / `text`） | **2026-11-19 新增**。本机显示的一张码提前失效了：被用掉（无论结果是配对成功、被拒绝还是在等确认），或因错误密钥被作废。到期和 `void_pairing_tickets` 不发。 | "添加设备"页换一张这一类的新码 |
+| `pairing_request` | `request_id, device, name, platform` | 有设备出示了本机的**文字**票据，而本机已有设备组：等待用户确认（其余情况核心库自己接纳，不发本事件，见 5.3）。 | 弹确认框 → `respond_pairing` |
 | `transfer_progress` | `item, state, bytes_done, total, path` | 下载每次状态变化各一条；`Downloading` 期间约每 200 毫秒一条；完成时一条 `state = done`。`path` 是传输连接当前路径（`direct` / `relay` / `bluetooth`），没有连接时 `offline`；`done` 时是最后使用的路径。 | 更新进度条与"直连 / 中转"标记 |
 | `relay_confirm_needed` | `item, size, path` | `path` 是哪条慢速线路（`relay` / `bluetooth`，2026-11-19 新增字段）；等待期间慢速线路换了一条（中转换成蓝牙或反过来）会再发一次。`Default` 策略下（蓝牙在 `Offline` 策略下也一样），大于等于阈值的文件要走慢速线路（下文说"中转"的地方对蓝牙同样成立）（依据是接收方**或发送方**任一侧看到的路径，见 11.4）。路径在中转上**连续停留** `relay_grace`（默认 15 秒）之后才发；在那之前条目先显示 `waiting_direct`（等待超过 1 秒才显示），期间不收文件字节。每次进入该等待状态发一次（传输中途路径从直连掉到中转并持续超过 `relay_grace` 也会发）。 | 询问用户 → `confirm_relay` |
 | `error` | `code, message, item: Option<ItemId>, device: Option<DeviceId>` | `device`（新增）：事件涉及的设备，`member_forked` / `not_recognized` 时给出完整 ID，其余为 `None`（JSON 为 `null`）。后台失败：下载失败（带 `item`）、源文件不可用（发送方和接收方各自触发）、本机被移出设备圈（`removed_from_circle`）；本机接受的设备没有确认加入（`pairing_interrupted`，见 5.3）；离线投递被服务端拒绝（`mailbox_full`、`mailbox_forbidden`、`too_large`：`item` 是受影响的那条消息，`device` 是接收设备；同一接收方同一原因只报一次，直到再次投递成功）。 | 按 `code` 显示本地化文案；`message` 是英文，仅供日志 |
@@ -618,14 +678,16 @@ events.into_stream() -> impl Stream<Item = Event> + Send + Unpin   // futures �
 | code | 来源 | 含义 |
 |---|---|---|
 | `invalid_argument` | 调用 | 参数不合法（括号里带说明） |
-| `invalid_ticket` | `join` | 票据字符串无法解析 |
-| `ticket_expired` | `join` | 票据过期 |
-| `ticket_refused` | `join` | 对方不认票据（密钥错 / 已用 / 已作废） |
-| `pairing_rejected` | `join` | 对方用户拒绝 |
-| `pairing_timeout` | `join` | 对方未在时限内回应 |
-| `pairing_unreachable` | `join` | 连不上票据里的设备 |
-| `pairing_interrupted` | `join`、`respond_pairing_wait`、事件 | 已连上，但配对完成前连接中断；或（发起方）被接受的设备没有确认加入 |
-| `already_in_circle` | `join` | 本机已在多设备圈里 |
+| `invalid_ticket` | `pair` | 票据字符串无法解析 |
+| `ticket_expired` | `pair` | 票据过期 |
+| `ticket_refused` | `pair` | 对方不认票据（密钥错 / 已用 / 已作废，含对方关掉了"添加设备"页） |
+| `pairing_rejected` | `pair` | 对方用户拒绝 |
+| `pairing_timeout` | `pair` | 对方未在时限内回应 |
+| `pairing_unreachable` | `pair` | 连不上票据里的设备 |
+| `pairing_interrupted` | `pair`、`respond_pairing_wait`、事件 | 已连上，但配对完成前连接中断；或（接纳的一方）被接纳的设备没有确认加入 |
+| `both_in_circles` | `pair` | **2026-11-19 新增**（取代 `already_in_circle`，后者已删除）。两台设备各自已有设备组，无法配对；两边都没有改变 |
+| `already_paired` | `pair` | **2026-11-19 新增**。两台设备已在同一组 |
+| `pairing_busy` | `pair` | **2026-11-19 新增**。有一台设备正在进行另一次配对，或正在加入 / 离开某个圈；稍后重试 |
 | `not_member` | 多处 | 设备不是成员（发送时：名单里有不是在册成员的设备） |
 | `no_recipients` | 发送 | 没有可发的设备：本机还没有其他在册成员，或名单里只有本机 |
 | `not_recognized` | 仅事件 | 一名在本机看来在册的成员拒绝了本机，而本机拿到的证明解释不了原因：两边的成员名单不一致（例如本机的准入挂在一个无法核实的截止点之下）。每 10 分钟最多报一次。恢复办法：退出后重新配对 |
@@ -736,8 +798,8 @@ pub trait OfflineDelivery: Send + Sync + Debug + 'static {
 
 ## 10. 线上协议摘要（写协议测试工具时用）
 
-三个 ALPN，常量在 crate 根：`ALPN_PAIR = "ferrybeam/pair/3"`、`ALPN_SYNC = "ferrybeam/sync/3"`、`ALPN_XFER = "ferrybeam/xfer/3"`
-（去掉 `learned` 起都是 `/3`：旧版本的设备连不上，而不是半通不通）。
+三个 ALPN，常量在 crate 根：`ALPN_PAIR = "ferrybeam/pair/4"`、`ALPN_SYNC = "ferrybeam/sync/3"`、`ALPN_XFER = "ferrybeam/xfer/3"`
+（去掉 `learned` 起都是 `/3`；配对在 2026-11-19 改为 `/4`，见 10.2：旧版本的设备连不上，而不是半通不通）。
 帧格式：4 字节大端长度 + 一条 Protobuf 消息（`ferrybeam_core::proto` 里的类型，字段号是线上契约，只增不改）。
 帧长上限：配对 256 KiB、同步 8 MiB、传输控制帧 4 KiB。
 
@@ -786,20 +848,54 @@ MsgPayload {
 
 ### 10.2 配对
 
-加入方开一条双向流，发 `PairRequest{secret, name, platform}`（发起方最多读 4 KiB）；发起方回
-`PairResponse{status, circle_id, members[], add_op, founder(32)}`，随后在同一条流上按 10.3 的补发格式发送全部日志和凭证（`SyncFrame`，以 `backlog_done = true` 的 `Ops` 帧结束）。
-**确认（2026-11-18 起）**：加入方发完请求后不结束自己这一侧的流；存好圈子和日志后才结束它（FIN，不带数据），等发起方确认收到
-（流数据全部被确认）后再以代码 0 关闭连接。发起方读到这个 FIN 即算加入方已确认（代码 0 的关闭也算）。
-以前只靠代码 0 的关闭：那是一个不会重发的包，配对连接走蓝牙、又被 iroh 补上一条单向不通的 IP 路径时会丢，主机就报 `pairing_interrupted`。
-与旧版本不兼容（发布前不做兼容）。
-`status`：`Accepted=1 / Rejected=2 / Refused=3 / Expired=4 / Timeout=5`。
-发起方的防护：同时处理的配对连接最多 16 条，多出的直接关闭。错的密钥按票据计数：密钥前 4 字节与某张票据相同（针对这张票据的猜测）
-才计入该票据，满 `pairing_max_failures`（5）次作废；与任何票据都对不上的猜测不作废任何票据，而记在来源设备上，
-同一设备 10 分钟内 5 次后在窗口剩余时间内一律回 `Refused`（即使密钥正确）。回 `Refused` 前停 0.5 秒。
-加入方只从应答里取圈 ID、创始者和显示用的名字，**成员名单完全由自己从日志求值**：从创始者的日志开始，日志上的准入使被加入者的日志
-可以接着核实，逐层展开；`add_op` 只有出现在发起方的日志里才使本机成为成员。在此之前本机处于"加入中"：只把自己和发起方当作可连接的对象，
-不能签发准入。（上一版的 `membership` / `vouched` / `forks` 字段已删除：不再有任何"担保"。）
-发起方的防护另加：每台设备同时最多占 2 条配对连接；连接建立后 5 秒内没有发来请求帧就释放。
+**2026-11-19 改（ALPN `ferrybeam/pair/4`，与旧版本不兼容，发布前不做兼容）：`PairRequest` 增加 `invite`、`grouped`；`PairStatus` 增加 `Reversed`、
+`BothInCircles`、`SameCircle`、`Busy`。票据（`PairTicket`）的格式没有变。** 下文"用码方"= 扫 / 粘贴了票据、发起连接的设备，"出码方"= 生成票据的设备。
+
+用码方按票据拨号（连接按设备公钥建立，对端就是票据里的那台），开一条双向流，发
+`PairRequest{secret(16), name, platform, invite, grouped}`（出码方最多读 4 KiB）：
+
+- `secret`：票据的一次性密钥。
+- `invite`（16 字节，或空）：用码方**能接纳对方**时给出的一次性邀请密钥（每次 `pair` 新生成，只在内存里、只对这一条连接有效）；
+  用码方正在离开某个圈时为空（它只能加入）。
+- `grouped`：用码方已有设备组——它不搬家，只能接纳（此时 `invite` 必有）。
+
+出码方先验密钥（规则见下），再按双方状态决定（`pair.rs` 的 `plan`）：
+
+| 出码方 \ 用码方 | 只有自己（`invite` 有，`grouped` 否） | 已有设备组（`grouped`） | 离开中（`invite` 空） |
+|---|---|---|---|
+| 只有自己 | 接纳对方 | 回 `Reversed`，加入对方 | 接纳对方 |
+| 已有设备组 | 接纳对方（按 5.3 的规则决定是否先问用户） | `SameCircle`（对方是本圈在册成员）或 `BothInCircles` | 接纳对方（同左） |
+| 离开中 | 回 `Reversed`，加入对方 | 回 `Reversed`，加入对方 | `Busy` |
+| 加入中 | `Busy` | `Busy` | `Busy` |
+
+- **接纳对方**：与以前相同。出码方回 `PairResponse{status=Accepted, circle_id, members[], add_op, founder(32)}`，随后在同一条流上按 10.3 的补发格式
+  发送全部日志和凭证（`SyncFrame`，以 `backlog_done = true` 的 `Ops` 帧结束）。用码方发完请求后不结束自己这一侧的流；存好圈子和日志后才结束它
+  （FIN，不带数据），等对方确认收到（流数据全部被确认）后再以代码 0 关闭连接。接纳方读到这个 FIN 即算对方已确认（代码 0 的关闭也算）。
+- **反向（`Reversed`）**：出码方在第一条流上回 `PairResponse{status=Reversed}` 并结束这条流，然后在**同一条连接**上自己开第二条双向流，
+  发 `PairRequest{secret = 刚收到的 invite, name, platform, invite 空, grouped 否}`——就是一台设备加入另一台时发的那个请求，
+  只是密钥换成邀请。用码方在这条流上按"接纳对方"的流程应答（`Accepted` + 日志），出码方按加入方的流程采用、确认。
+  两边跑的是同一份加入 / 接纳代码（`ask` + `adopt` / `admit`），`MemberAdd` 的写入、日志传输、确认都没有第二套实现。
+- 其余状态（`BothInCircles=7 / SameCircle=8 / Busy=9`）：什么都不改。**只有 `Busy` 把票据放回可以再用**（暂时的忙；若其间页面关闭作废过票据、
+  或票据已到期，则不放回）；`BothInCircles` / `SameCircle` 把票据用掉——它们透露了出码方的状态，放回就能被反复试探。三种都先停 0.5 秒再回。
+- **时限**（持码的对端不能长期占住本机的配对名额）：发请求（开流 + 写帧）10 秒；反向流程里出码方等接纳应答 10 秒（用码方不问用户，立即回）；
+  接纳方发送快照和日志合计 `join_sync_timeout`（30 秒）；写终态帧 3 秒。超时即关闭连接、释放名额，返回 `PairingInterrupted` / `PairingTimeout`（可重试）。
+
+**用码方对应答的检查**：已有设备组的用码方收到 `Accepted`（要它搬家）→ 视为协议错误，关闭连接，本机不变；没给邀请的用码方收到 `Reversed` → 同样。
+反向流程里用码方接纳对方的条件是全部满足：请求来自**它自己拨出的、对端公钥等于票据里设备 ID 的那条连接**上对方新开的流；
+在用码方收到 `Reversed` 之后 10 秒内到达（邀请因此最多存活到那时：等第一条应答最多 `pairing_response_timeout` + 20 秒，再加这 10 秒）；`secret` 与这次 `pair` 生成的邀请逐字节相等（常数时间比较）；请求不带 `invite`、`grouped` 为否。
+不满足就回 `Refused` 并以 `Protocol` 结束。邀请不进入本机的票据表：别的设备、或同一设备经另一条连接出示它，走的是普通的验密钥流程，按"密钥不对"被拒。
+
+`status`：`Accepted=1 / Rejected=2 / Refused=3 / Expired=4 / Timeout=5 / Reversed=6 / BothInCircles=7 / SameCircle=8 / Busy=9`。
+
+**出码方验密钥的规则（两类票据、正向反向都一样）**：同时处理的配对连接最多 16 条，多出的直接关闭；每台设备同时最多占 2 条配对连接；
+连接建立后 5 秒内没有发来请求帧就释放。票据一次性：密钥对上即从票据表里取走。过期的票据回 `Expired`（过期 10 分钟内还认得出，之后按不存在回 `Refused`）。
+错的密钥按票据计数：密钥前 4 字节与某张票据相同（针对这张票据的猜测）才计入该票据，满 `pairing_max_failures`（5）次这张票据作废；
+与任何票据都对不上的猜测不作废任何票据，而记在来源设备上，同一设备 10 分钟内 5 次后在窗口剩余时间内一律回 `Refused`（即使密钥正确）。
+回 `Refused` 前停 0.5 秒。票据按种类各留最近 8 张；`void_pairing_tickets` 清空全部未用票据。
+
+加入的一方只从应答里取圈 ID、创始者和显示用的名字，**成员名单完全由自己从日志求值**：从创始者的日志开始，日志上的准入使被加入者的日志
+可以接着核实，逐层展开；`add_op` 只有出现在接纳方的日志里才使本机成为成员。在此之前本机处于"加入中"：只把自己和接纳方当作可连接的对象，
+不能签发准入。（上一版的 `membership` / `vouched` / `forks` 字段已删除：不再有任何"担保"。）成员模型（第 13 节）没有任何改动。
 
 ### 10.3 同步
 
@@ -1002,8 +1098,8 @@ nonce 全零（每个信封的密钥都是新的）；附加数据 = `"ferrybeam
   不再只用宣告的那一个。原因：设备只在**已有连接上**宣告自己换了中转；双方都重启（或失联期间）各自换了 home relay 时，
   每一方都拨对方的旧中转，谁也找不到谁，直到某一方偶然回到对方记得的中转（真机实测：手机重启后从 usw1 换到 euc1，Mac 重启后从 euc1
   换到 aps1 / usw1，双方各拨了 5 分钟的旧中转，直到手机的 home relay 偶然切回 usw1 才连上）。iroh 会把握手同时经过给它的每个中转发出，
-  对方从哪个中转收到就从哪个回。加入时（`join`）票据带中转的话也一样：票据里的中转 + 本机配置的全部中转；票据不带中转则只拨直连地址。
-- **加入时先走中转（第九次会话）**：票据既有中转地址又有直连地址时，`join` 先只用中转拨号；`pairing_relay_head_start`（默认 5 秒）内没连上
+  对方从哪个中转收到就从哪个回。配对时（`pair`）票据带中转的话也一样：票据里的中转 + 本机配置的全部中转；票据不带中转则只拨直连地址。
+- **配对时先走中转（第九次会话）**：票据既有中转地址又有直连地址时，`pair` 先只用中转拨号；`pairing_relay_head_start`（默认 5 秒）内没连上
   （或中转那一路直接失败）才同时拨直连地址，先连上的为准。总时限仍是 `dial_timeout`。用中转连上后，iroh 会自己打洞，
   直连路径真正双向可用时自动升级为直连。票据里只有一种地址时照旧直接拨。
   原因（iroh 1.4.1 / noq-proto 1.4.0 的行为）：iroh 把 QUIC 握手包同时发往它知道的对方的**所有**地址；对方的 QUIC 只在**第一个到达的握手包**
@@ -1090,9 +1186,9 @@ async fn main() -> ferrybeam_core::Result<()> {
     let mut events = node.events();           // 先订阅，再读状态
     println!("我是 {}", node.device()?.id);
 
-    // 作为发起方：生成票据并自动接受第一个请求
-    println!("{}", node.create_pairing_ticket().await?);
-    // 作为加入方则是：node.join("ferrybeam:pair:…").await?;
+    // 出一张文字票据给另一台设备用；本机已有其他设备时才会收到 PairingRequest（见 5.3）
+    println!("{}", node.create_pairing_ticket(TicketKind::Text).await?);
+    // 用另一台设备的票据则是：node.pair("ferrybeam:pair:…").await?;
 
     let id = node.send_text("hello", SendTo::All)?;   // 没有其他设备时是 Err(NoRecipients)
     println!("已发送 {id}");
@@ -1104,6 +1200,7 @@ async fn main() -> ferrybeam_core::Result<()> {
                     println!("{name} 请求加入");
                     node.respond_pairing(request_id, true)?;
                 }
+                Some(Event::Paired { name, .. }) => println!("已与 {name} 配对"),
                 Some(Event::TimelineChanged { item: Some(id) }) => {
                     if let Some(item) = node.item(id)? { println!("{}", serde_json::to_string(&item).unwrap()); }
                 }
@@ -1126,8 +1223,8 @@ async fn main() -> ferrybeam_core::Result<()> {
 |---|---|
 | `init [--name]` | `Node::is_initialized` 检查后 `Node::start`，打印 `device()` |
 | `info` | `device()` + `circle().id` + `settings()` |
-| `ticket` / `pair` | `create_pairing_ticket().await`（刚启动时最多等几秒中转，见 5.3），然后保持运行等 `PairingRequest`（票据只在本进程存活期间有效） |
-| `join <ticket>` | `join()`，成功后 `wait_synced` |
+| `ticket` | `create_pairing_ticket(TicketKind::Text).await`（刚启动时最多等几秒中转，见 5.3），然后保持运行等 `Paired` 或 `PairingRequest`（票据只在本进程存活期间有效） |
+| `pair <ticket>` | `pair()`，成功后 `wait_synced` |
 | `confirm <id> [--reject]` | `pending_pairing_requests()` / `respond_pairing()`（只能在持有该节点的进程里，见下） |
 | `devices` | `circle()` |
 | `text <内容> [--to <设备>…]` | `send_text(内容, SendTo)` 后 `wait_delivered(几秒)` 再退出 |
@@ -1250,6 +1347,8 @@ async fn main() -> ferrybeam_core::Result<()> {
 攻击者持有**已被移除（或已退出）设备**的私钥，可以签任意操作、分叉该设备的日志、凭它铸造任意多的新身份。对每一台已得知该移除的诚实设备：
 
 - 该设备的标签不再在册，没有任何操作能使它恢复；它在截止点之后签的准入、以及铸造出的身份签的准入，不使任何设备成为成员。
+  （同一个设备 ID 可以经一次**新的配对**重新成为成员：由一名在册成员签发新的准入、得到新的标签，旧标签和它截止点之后的内容照旧作废。
+  这是规则允许的一次新配对，不属于"回来"。）
 - 它在截止点之后签的内容不被接收，也不被转发。
 - 没有任何操作会使诚实设备删除已持有的内容；被移出时进行中的下载只是停下，`.fbpart` 保留。
 - 持有相同日志、相同凭证和相同分叉证明的诚实设备算出相同的成员名单；到达顺序、成组与否不影响结果。
@@ -1277,6 +1376,8 @@ async fn main() -> ferrybeam_core::Result<()> {
 5. **仍在册的设备被攻破**不在防护之内：它可以移除任何人、拉任何设备进来；它给不同成员看不同的日志时，各成员的名单会不一致，
    直到有人发现（`member_forked` 事件）并移除它——移除之后它名下的准入全部作废。它被移除**之前**在日志上拉进来的设备仍是成员，需逐个移除。
 6. **加入方信任发起方给出的圈 ID 和创始者**，其余自己核实。
+6a. **被移除过的设备重新配对时没有额外的询问**（机主 2026-11-19 决定不做）：它和任何新设备一样，经二维码配对无需任何人确认，
+   经文字码也只在出码方已有设备组时确认。只有自己的设备显示码时，可以被持码者不经确认地拉进别人的组（5.3 的"设计后果"）。
 7. 一个无法核实的截止点（位置超过任何人持有的日志）之下的设备停在"待定"：别人把它们当非成员，它们自己继续运行并收到
    `not_recognized` 事件。被截的那台设备在线时会按 13.5 把它了结；它不在线（或不诚实）时一直如此，需要用户退出后重新配对。
 8. 离开中的设备若始终联系不上任何成员，就一直停在离开中（`circle().leaving`）；它的移除也在信箱里，但本机不以信箱为准结束离开。
@@ -1307,7 +1408,7 @@ async fn main() -> ferrybeam_core::Result<()> {
 
 | 规格 | 实际 | 原因 |
 |---|---|---|
-| §3.2 一台设备只属于一个圈，加入时放弃原来的单人圈 | 已在多设备圈里的设备调 `join` 返回 `already_in_circle`，需先 `leave_circle()`（新增方法） | 避免误扫票据就丢掉现有的圈 |
+| §3.2 一台设备只属于一个圈，加入时放弃原来的单人圈 | 已有设备组的设备从不搬家：它用别人的码时，对方（只有自己的话）加入它；两台都有设备组则 `both_in_circles`，需先让其中一台 `leave_circle()` 或被移除（2026-11-19 起；之前是 `join` 返回 `already_in_circle`） | 避免误扫票据就丢掉现有的圈 |
 | §4.1 操作 | 每条操作带 `prev`（作者上一条操作的哈希）；签名域改为 `ferrybeam/op/2` | 作者日志成为哈希链，移除的截止点才能钉住被移除设备的全部过去（第 13 节） |
 | §4.1 `MemberAdd { device }`、`MemberRemove { device }` | 两者都带 `circle_id` 和 `auth`；`MemberAdd` 带名字和平台；`MemberRemove` 带被撤销的标签和截止点 `(seq, hash)` | 安全审查：按时间戳折叠的成员名单可以被已移除的设备倒填操作改写。现在的判定不使用时间戳，规则见第 13 节（两轮审查后定为规则集 Ω） |
 | §4.1 `File` | 带内容的 BLAKE3 哈希；`send_files` 因此要先把文件读一遍 | 安全审查：从非作者的成员处下载时，内容此前没有任何签名可核对 |
@@ -1328,6 +1429,22 @@ async fn main() -> ferrybeam_core::Result<()> {
 | §6 地址发现 | 不使用 n0 的 DNS / pkarr 发布（只用 `presets::Minimal`） | 规格要求"不依赖第三方地址查询服务" |
 
 ## 15. 状态
+
+**配对不分方向、两类票据、确认规则（2026-11-19）——不兼容改动：配对的线上格式变了（ALPN `ferrybeam/pair/4`）；数据库布局不变；成员模型（第 13 节）不变**
+
+- 公开接口：`Node::join` 删除，改为 `Node::pair(ticket)`（谁加入谁由两台设备决定，5.3）；`Node::create_pairing_ticket(kind: TicketKind)`
+  （`TicketKind::{Qr, Text}`，各有有效期）；新增 `Node::void_pairing_tickets()`；新增事件 `Event::Paired { device, name }`；
+  `Error` / `ErrorCode` 删除 `AlreadyInCircle`（`already_in_circle`），新增 `BothInCircles`（`both_in_circles`）、`AlreadyPaired`（`already_paired`）、
+  `PairingBusy`（`pairing_busy`）；`Tuning` 新增 `qr_ticket_ttl`（60 秒）。桥接层要重新生成绑定。
+- 线上格式：`PairRequest` 新增字段 4 `invite`、5 `grouped`；`PairStatus` 新增 6–9；票据格式不变（10.2）。
+- 行为：只有"文字票据 + 出码方已有设备组"才发 `PairingRequest`，其余由核心库自己接纳；票据是否过期由出票据的设备判断；
+  出码方暂时忙（`Busy`）时票据不被用掉。
+- 审查后的修正（同日）：只有 `Busy` 放回票据，`BothInCircles` / `SameCircle` 用掉票据并发 `Event::TicketSpent { kind }`（新增）；
+  配对里的开流、写帧、发送日志都有时限（10.2）；应用在离开前台时也作废票据。
+- 测试：`tests/pair_direction.rs`（14 个：五种状态组合、离开中的设备、互扫、确认规则的每一格、两类票据的有效期 / 名额 / 页面关闭作废、
+  反向流程里对端不回应时 10 秒放手；另有
+  反向流程拒绝错误密钥 / 用过的票据 / 邀请被别的设备或别的连接出示）；`pair.rs` 单元测试（票据表、`plan`、`needs_confirmation` 的全表）；
+  `ticket.rs`（密钥在文本末尾 48 个字符内）；`tests/ble.rs` 增加反向流程走纯蓝牙。原有测试里需要"主机询问用户"的，改为先给主机配一台设备。
 
 **去掉 `learned`（2026-11-18，`docs/p2p-design.md` 18.2）——不兼容改动：线上格式和数据库布局都变了（布局 4、ALPN `/3`），删数据目录后重新配对**
 

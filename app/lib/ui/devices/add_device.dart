@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
 import '../../backend/backend.dart';
 import '../../l10n/gen/l10n.dart';
+import '../../state/app_controller.dart';
 import '../../theme/theme.dart';
 import '../format.dart';
 import '../scope.dart';
@@ -20,7 +22,7 @@ Future<void> showAddDevice(BuildContext context) {
       context: context,
       builder: (context) => Dialog(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 480, maxHeight: 680),
+          constraints: const BoxConstraints(maxWidth: 480, maxHeight: 720),
           child: const AddDeviceView(inDialog: true),
         ),
       ),
@@ -35,57 +37,309 @@ Future<void> showAddDevice(BuildContext context) {
   );
 }
 
-enum _Mode { invite, join }
+/// How much of a pairing code is put on screen: the text prefix and the
+/// first characters after it, never the end. A ticket ends with its
+/// one-time secret (the last `SECRET_TAIL_CHARS` = 48 characters, see
+/// `crates/ferrybeam-core/src/ticket.rs`), so what is shown is not enough
+/// to pair; the whole code only leaves this device through "Copy pairing
+/// code" (and, in another ticket, through the QR code).
+String visibleTicketPart(String ticket) {
+  const prefix = 'ferrybeam:pair:';
+  const hiddenTail = 48;
+  const atMost = 16;
+  if (!ticket.startsWith(prefix)) return '';
+  final body = ticket.length - prefix.length;
+  final shown = math.max(
+    0,
+    math.min(atMost, math.min(body ~/ 2, body - hiddenTail)),
+  );
+  return ticket.substring(0, prefix.length + shown);
+}
 
+/// One page for both devices of a pairing: it shows this device's codes
+/// and takes the other device's code (scanned or pasted). Which of the two
+/// devices joins the other is worked out by the core; nothing here asks.
+///
+/// The codes work only while they are in front of the user: they are
+/// voided when the page closes, when the app goes to the background and
+/// when its window is hidden to the tray (then the page closes too).
 class AddDeviceView extends StatefulWidget {
   const AddDeviceView({super.key, required this.inDialog});
 
   final bool inDialog;
 
+  /// A new QR code this often. The one before stays valid for as long
+  /// again (the core gives each a life of twice this).
+  static const qrEvery = Duration(seconds: 30);
+
+  /// A new text code this often: a little before the ten minutes of the
+  /// one on screen are up.
+  static const textEvery = Duration(minutes: 9, seconds: 30);
+
   @override
   State<AddDeviceView> createState() => _AddDeviceViewState();
 }
 
-class _AddDeviceViewState extends State<AddDeviceView> {
-  /// Where it starts: a computer shows its code, a phone opens on joining
-  /// (it scans the computer's code), like signing in to a chat app's
-  /// desktop version. Both can switch.
-  late _Mode _mode = AppScope.platformOf(context).isDesktop
-      ? _Mode.invite
-      : _Mode.join;
+class _AddDeviceViewState extends State<AddDeviceView>
+    with WidgetsBindingObserver {
+  late AppController _app;
+  StreamSubscription<Notice>? _notices;
+  StreamSubscription<TicketKind>? _spent;
+  StreamSubscription<void>? _windowHidden;
+
+  /// The app is not in front of the user (in the background, minimised):
+  /// no codes are out, and none are made.
+  bool _away = false;
+
+  // ---- this device's codes
+  String? _qr;
+  String? _text;
+  Timer? _qrTimer;
+  Timer? _textTimer;
+  Object? _codeError;
+
+  /// This device had no network when the code was made: without Bluetooth
+  /// nobody can reach it with the code.
+  bool _noNetwork = false;
+
+  // ---- the other device's code
+  final _field = TextEditingController();
+  bool _pairing = false;
+  String? _error;
+  bool _closed = false;
+
+  /// Pairing waits for the other device (which may ask its user) and for
+  /// this one to be brought up to date; the core gives up after this long.
+  static const _pairLimit = Duration(seconds: 60);
+  DateTime? _pairStarted;
+  Timer? _tick;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      // Whichever device used the other's code: once the two are together
+      // this page has done its job. (The shell says "Added ...".)
+      _notices = _app.notices.listen((notice) {
+        if (notice is PairedNotice) _close();
+      });
+      // A code on screen that was used up (or voided): show a new one.
+      _spent = _app.ticketSpent.listen((kind) {
+        if (mounted && !_away && !_closed && _codeError == null) {
+          unawaited(_newCode(kind));
+        }
+      });
+      // Hidden to the tray: nobody is looking at this page any more. The
+      // lifecycle may or may not say "hidden" for that (it depends on the
+      // platform and how the window was hidden), so the native side says
+      // it outright, and the page simply closes: its codes go with it.
+      _windowHidden = AppScope.platformOf(context).windowHidden.listen((_) {
+        _leaveForeground();
+        _close();
+      });
+      _startCodes();
+    });
+  }
+
+  /// The app left the foreground or came back to it.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    switch (state) {
+      case AppLifecycleState.hidden:
+      case AppLifecycleState.paused:
+      case AppLifecycleState.detached:
+        _leaveForeground();
+      case AppLifecycleState.resumed:
+        if (_away && mounted && !_closed) {
+          _away = false;
+          unawaited(_startCodes());
+        }
+      case AppLifecycleState.inactive:
+        // Still on screen (another window has the focus, the notification
+        // shade is down): the codes stay.
+        break;
+    }
+  }
+
+  /// The codes are no longer in front of the user: they stop working now,
+  /// and no new ones are made until the app is back.
+  void _leaveForeground() {
+    if (_away) return;
+    _away = true;
+    _qrTimer?.cancel();
+    _textTimer?.cancel();
+    unawaited(_app.voidPairingTickets().catchError((Object _) {}));
+    if (mounted) {
+      setState(() {
+        _qr = null;
+        _text = null;
+      });
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _app = AppScope.read(context);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _notices?.cancel();
+    _spent?.cancel();
+    _windowHidden?.cancel();
+    _qrTimer?.cancel();
+    _textTimer?.cancel();
+    _tick?.cancel();
+    _field.dispose();
+    // The codes this page showed stop working with it. A pairing that is
+    // already under way goes on.
+    unawaited(_app.voidPairingTickets().catchError((Object _) {}));
+    super.dispose();
+  }
+
+  void _close() {
+    if (_closed || !mounted) return;
+    final route = ModalRoute.of(context);
+    if (route == null) return;
+    _closed = true;
+    final navigator = Navigator.of(context);
+    // The scanner may be open on top of this page.
+    navigator.popUntil((r) => r == route || r.isFirst);
+    if (route.isCurrent) navigator.pop();
+  }
+
+  // ------------------------------------------------------------ own codes
+
+  Future<void> _startCodes() async {
+    _qrTimer?.cancel();
+    _textTimer?.cancel();
+    setState(() => _codeError = null);
+    await Future.wait([_newCode(TicketKind.qr), _newCode(TicketKind.text)]);
+    if (!mounted || _codeError != null || _away) return;
+    _qrTimer = Timer.periodic(
+      AddDeviceView.qrEvery,
+      (_) => _newCode(TicketKind.qr),
+    );
+    _textTimer = Timer.periodic(
+      AddDeviceView.textEvery,
+      (_) => _newCode(TicketKind.text),
+    );
+  }
+
+  Future<void> _newCode(TicketKind kind) async {
+    try {
+      final platform = AppScope.platformOf(context);
+      final ticket = await _app.createPairingTicket(kind);
+      final noNetwork = !await platform.hasNetwork();
+      if (!mounted) return;
+      if (_away) {
+        // Made while the app was on its way out: not shown, not kept.
+        unawaited(_app.voidPairingTickets().catchError((Object _) {}));
+        return;
+      }
+      setState(() {
+        _noNetwork = noNetwork;
+        if (kind == TicketKind.qr) {
+          _qr = ticket;
+        } else {
+          _text = ticket;
+        }
+      });
+    } catch (e) {
+      // A code that could not be replaced: the one on screen stays (until
+      // it runs out); with none at all, say so.
+      if (mounted && (_qr == null || _text == null)) {
+        setState(() => _codeError = e);
+      }
+    }
+  }
+
+  Future<void> _copy() async {
+    final ticket = _text;
+    if (ticket == null) return;
+    final l = L10n.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    await AppScope.platformOf(context).copyText(ticket);
+    messenger.showSnackBar(SnackBar(content: Text(l.pairTicketCopied)));
+  }
+
+  // ------------------------------------------------- the other one's code
+
+  Future<void> _pair(String ticket) async {
+    final l = L10n.of(context);
+    // Without any network and without Bluetooth there is no path to the
+    // other device: say so now rather than wait out the attempt.
+    final bluetooth = _app.bluetoothAttached;
+    if (!bluetooth && !await AppScope.platformOf(context).hasNetwork()) {
+      if (mounted) setState(() => _error = l.pairNoNetwork);
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _pairing = true;
+      _error = null;
+      _pairStarted = DateTime.now();
+    });
+    _tick?.cancel();
+    _tick = Timer.periodic(const Duration(milliseconds: 250), (_) {
+      if (mounted) setState(() {});
+    });
+    try {
+      await _app.pair(ticket);
+      _tick?.cancel();
+      _close();
+    } on BackendException catch (e) {
+      _tick?.cancel();
+      if (!mounted) return;
+      setState(() {
+        _pairing = false;
+        _error = errorText(l, e.code);
+      });
+    } catch (e) {
+      _tick?.cancel();
+      if (!mounted) return;
+      setState(() {
+        _pairing = false;
+        _error = l.pairJoinFailed;
+      });
+    }
+  }
+
+  Future<void> _scan() async {
+    final ticket = await Navigator.of(
+      context,
+    ).push<String>(MaterialPageRoute(builder: (context) => const ScanPage()));
+    if (ticket != null && mounted) {
+      _field.text = ticket;
+      await _pair(ticket);
+    }
+  }
+
+  // ---------------------------------------------------------------- build
 
   @override
   Widget build(BuildContext context) {
     final l = L10n.of(context);
     final c = context.fb;
 
-    final switcher = Container(
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-        color: c.fog,
-        borderRadius: BorderRadius.circular(FbShape.control + 3),
-      ),
-      child: Row(
-        children: [
-          for (final mode in _Mode.values)
-            Expanded(
-              child: _Segment(
-                label: mode == _Mode.invite ? l.pairInviteTab : l.pairJoinTab,
-                selected: _mode == mode,
-                onTap: () => setState(() => _mode = mode),
-              ),
-            ),
-        ],
-      ),
-    );
-
     final body = ListView(
       shrinkWrap: widget.inDialog,
       padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
       children: [
-        switcher,
+        Text(
+          l.pairHowTo,
+          style: context.text.bodyMedium!.copyWith(color: c.inkSoft),
+        ),
+        const SizedBox(height: 16),
+        _ownCodes(context),
         const SizedBox(height: 20),
-        if (_mode == _Mode.invite) const _InvitePane() else const _JoinPane(),
+        Divider(height: 1, color: c.line),
+        const SizedBox(height: 20),
+        _otherCode(context),
       ],
     );
 
@@ -119,177 +373,49 @@ class _AddDeviceViewState extends State<AddDeviceView> {
       body: SafeArea(child: body),
     );
   }
-}
 
-class _Segment extends StatelessWidget {
-  const _Segment({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.fb;
-    return Semantics(
-      button: true,
-      selected: selected,
-      child: InkWell(
-        onTap: onTap,
-        mouseCursor: fbClickCursor,
-        borderRadius: BorderRadius.circular(FbShape.control),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 140),
-          padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 8),
-          decoration: BoxDecoration(
-            color: selected ? c.paper : Colors.transparent,
-            borderRadius: BorderRadius.circular(FbShape.control),
-            border: Border.all(color: selected ? c.line : Colors.transparent),
-          ),
-          alignment: Alignment.center,
-          child: Text(
-            label,
-            textAlign: TextAlign.center,
-            style: context.text.labelMedium!.copyWith(
-              color: selected ? c.ink : c.inkSoft,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// This device is already in the circle and lets a new one in.
-class _InvitePane extends StatefulWidget {
-  const _InvitePane();
-
-  @override
-  State<_InvitePane> createState() => _InvitePaneState();
-}
-
-class _InvitePaneState extends State<_InvitePane> {
-  static const _validity = Duration(minutes: 10);
-
-  String? _ticket;
-  DateTime? _expires;
-  Timer? _clock;
-  Object? _error;
-
-  /// This device had no network when the code was made: without Bluetooth
-  /// nobody can reach it with the code.
-  bool _noNetwork = false;
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _create());
-  }
-
-  @override
-  void dispose() {
-    _clock?.cancel();
-    super.dispose();
-  }
-
-  Future<void> _create() async {
-    setState(() {
-      _ticket = null;
-      _error = null;
-    });
-    try {
-      final platform = AppScope.platformOf(context);
-      final ticket = await AppScope.read(context).createPairingTicket();
-      final noNetwork = !await platform.hasNetwork();
-      if (!mounted) return;
-      setState(() {
-        _noNetwork = noNetwork;
-        _ticket = ticket;
-        _expires = DateTime.now().add(_validity);
-      });
-      _clock?.cancel();
-      _clock = Timer.periodic(const Duration(seconds: 1), (_) {
-        if (mounted) setState(() {});
-      });
-    } catch (e) {
-      if (mounted) setState(() => _error = e);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
+  /// This device's QR code and (partly hidden) text code.
+  Widget _ownCodes(BuildContext context) {
     final l = L10n.of(context);
     final c = context.fb;
-    final ticket = _ticket;
-    // With Bluetooth a device nearby can join without any network. Checked
-    // on every build: the permission dialog of the first visit may still be
-    // open when the code is made.
-    final unreachable = _noNetwork && !AppScope.of(context).bluetoothAttached;
+    final qr = _qr;
+    final text = _text;
 
-    if (_error != null) {
+    if (_codeError != null) {
       return Column(
         children: [
           Text(l.pairTicketFailed, style: context.text.bodyMedium),
           const SizedBox(height: 12),
-          OutlinedButton(onPressed: _create, child: Text(l.retry)),
+          OutlinedButton(onPressed: _startCodes, child: Text(l.retry)),
         ],
       );
     }
-    if (ticket == null) {
+    if (qr == null || text == null) {
       return const Padding(
         padding: EdgeInsets.all(48),
         child: Center(child: FbSpinner(size: 22)),
       );
     }
-
-    final left = _expires!.difference(DateTime.now());
-    final expired = left.isNegative;
-    if (expired) _clock?.cancel();
-    final mm = left.inMinutes.remainder(60).toString();
-    final ss = left.inSeconds.remainder(60).toString().padLeft(2, '0');
+    // With Bluetooth a device nearby can pair without any network. Checked
+    // on every build: the permission dialog of the first visit may still be
+    // open when the code is made.
+    final unreachable = _noNetwork && !AppScope.of(context).bluetoothAttached;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          l.pairInviteBody,
-          style: context.text.bodyMedium!.copyWith(color: c.inkSoft),
-        ),
         if (unreachable) ...[
-          const SizedBox(height: 12),
           Text(
             l.pairInviteNoNetwork,
             key: const ValueKey('pair-invite-offline'),
             style: context.text.bodyMedium!.copyWith(color: c.danger),
           ),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton(onPressed: _create, child: Text(l.pairNewCode)),
-          ),
+          const SizedBox(height: 12),
         ],
-        const SizedBox(height: 20),
         Center(
-          child: Opacity(
-            opacity: expired ? 0.15 : 1,
-            child: QrView(data: ticket, size: 216),
-          ),
+          child: QrView(key: const ValueKey('pair-qr'), data: qr, size: 216),
         ),
-        const SizedBox(height: 12),
-        Center(
-          child: expired
-              ? OutlinedButton(onPressed: _create, child: Text(l.pairNewCode))
-              : Text(
-                  l.pairExpiresIn('$mm:$ss'),
-                  style: context.text.bodySmall!.copyWith(
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-        ),
-        const SizedBox(height: 20),
+        const SizedBox(height: 16),
         Container(
           padding: const EdgeInsets.fromLTRB(12, 10, 6, 10),
           decoration: BoxDecoration(
@@ -299,142 +425,51 @@ class _InvitePaneState extends State<_InvitePane> {
           child: Row(
             children: [
               Expanded(
+                // Only the visible part is ever rendered: there is nothing
+                // here to select or read out that completes the code.
                 child: Text(
-                  ticket,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
+                  '${visibleTicketPart(text)}…••••••••',
+                  key: const ValueKey('pair-code'),
+                  maxLines: 1,
+                  overflow: TextOverflow.fade,
+                  softWrap: false,
+                  semanticsLabel: l.pairCodeHidden,
                   style: FbType.monoStyle(12, color: c.inkSoft),
                 ),
               ),
               const SizedBox(width: 8),
               TextButton.icon(
-                onPressed: expired
-                    ? null
-                    : () async {
-                        final messenger = ScaffoldMessenger.of(context);
-                        await AppScope.platformOf(context).copyText(ticket);
-                        messenger.showSnackBar(
-                          SnackBar(content: Text(l.pairTicketCopied)),
-                        );
-                      },
+                onPressed: _copy,
                 icon: const Icon(Icons.copy_rounded, size: 16),
                 label: Text(l.pairCopyTicket),
               ),
             ],
           ),
         ),
-        const SizedBox(height: 12),
-        Text(l.pairInviteFootnote, style: context.text.bodySmall),
       ],
     );
   }
-}
 
-/// This device leaves its own circle and joins another device's.
-class _JoinPane extends StatefulWidget {
-  const _JoinPane();
-
-  @override
-  State<_JoinPane> createState() => _JoinPaneState();
-}
-
-class _JoinPaneState extends State<_JoinPane> {
-  final _field = TextEditingController();
-  bool _joining = false;
-  String? _error;
-
-  /// Joining waits for the other device to confirm and to bring this one
-  /// up to date; the core gives up after this long.
-  static const _joinLimit = Duration(seconds: 60);
-  DateTime? _joinStarted;
-  Timer? _tick;
-
-  @override
-  void dispose() {
-    _tick?.cancel();
-    _field.dispose();
-    super.dispose();
-  }
-
-  Future<void> _join(String ticket) async {
-    final l = L10n.of(context);
-    final navigator = Navigator.of(context);
-    final messenger = ScaffoldMessenger.of(context);
-    // Without any network and without Bluetooth there is no path to the
-    // other device: say so now rather than wait out the attempt as if it
-    // were asking the other side.
-    final bluetooth = AppScope.read(context).bluetoothAttached;
-    if (!bluetooth && !await AppScope.platformOf(context).hasNetwork()) {
-      if (mounted) setState(() => _error = l.pairNoNetwork);
-      return;
-    }
-    if (!mounted) return;
-    setState(() {
-      _joining = true;
-      _error = null;
-      _joinStarted = DateTime.now();
-    });
-    _tick?.cancel();
-    _tick = Timer.periodic(const Duration(milliseconds: 250), (_) {
-      if (mounted) setState(() {});
-    });
-    try {
-      await AppScope.read(context).join(ticket);
-      _tick?.cancel();
-      if (!mounted) return;
-      navigator.pop();
-      messenger.showSnackBar(SnackBar(content: Text(l.pairJoined)));
-    } on BackendException catch (e) {
-      _tick?.cancel();
-      if (!mounted) return;
-      setState(() {
-        _joining = false;
-        _error = errorText(l, e.code);
-      });
-    } catch (e) {
-      _tick?.cancel();
-      if (!mounted) return;
-      setState(() {
-        _joining = false;
-        _error = l.pairJoinFailed;
-      });
-    }
-  }
-
-  Future<void> _scan() async {
-    final ticket = await Navigator.of(
-      context,
-    ).push<String>(MaterialPageRoute(builder: (context) => const ScanPage()));
-    if (ticket != null && mounted) {
-      _field.text = ticket;
-      await _join(ticket);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
+  /// Scan (where there is a camera) or paste the other device's code.
+  Widget _otherCode(BuildContext context) {
     final l = L10n.of(context);
     final c = context.fb;
     final canScan = AppScope.platformOf(context).canScan;
+    final canAdd = !_pairing && _field.text.trim().isNotEmpty;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          l.pairJoinBody,
-          style: context.text.bodyMedium!.copyWith(color: c.inkSoft),
-        ),
-        const SizedBox(height: 20),
         if (canScan) ...[
           FilledButton.icon(
-            onPressed: _joining ? null : _scan,
+            onPressed: _pairing ? null : _scan,
             icon: const Icon(Icons.qr_code_scanner_rounded, size: 18),
             label: Text(l.pairScan),
           ),
           const SizedBox(height: 20),
-          Text(l.pairOrPaste, style: context.text.labelMedium),
-          const SizedBox(height: 8),
         ],
+        Text(l.pairOrPaste, style: context.text.labelMedium),
+        const SizedBox(height: 8),
         TextField(
           controller: _field,
           minLines: 2,
@@ -445,18 +480,18 @@ class _JoinPaneState extends State<_JoinPane> {
           decoration: InputDecoration(
             hintText: 'ferrybeam:pair:…',
             errorText: _error,
-            errorMaxLines: 4,
+            errorMaxLines: 5,
             fillColor: c.fog,
           ),
           onChanged: (_) => setState(() => _error = null),
         ),
-        if (_joining) ...[
+        if (_pairing) ...[
           const SizedBox(height: 12),
           LinearProgressIndicator(
             key: const ValueKey('join-progress'),
             value:
-                (DateTime.now().difference(_joinStarted!).inMilliseconds /
-                        _joinLimit.inMilliseconds)
+                (DateTime.now().difference(_pairStarted!).inMilliseconds /
+                        _pairLimit.inMilliseconds)
                     .clamp(0.0, 1.0),
           ),
           const SizedBox(height: 6),
@@ -467,16 +502,12 @@ class _JoinPaneState extends State<_JoinPane> {
           alignment: Alignment.centerRight,
           child: canScan
               ? OutlinedButton(
-                  onPressed: _joining || _field.text.trim().isEmpty
-                      ? null
-                      : () => _join(_field.text),
-                  child: Text(_joining ? l.pairJoining : l.pairJoin),
+                  onPressed: canAdd ? () => _pair(_field.text) : null,
+                  child: Text(_pairing ? l.pairAdding : l.pairAdd),
                 )
               : FilledButton(
-                  onPressed: _joining || _field.text.trim().isEmpty
-                      ? null
-                      : () => _join(_field.text),
-                  child: Text(_joining ? l.pairJoining : l.pairJoin),
+                  onPressed: canAdd ? () => _pair(_field.text) : null,
+                  child: Text(_pairing ? l.pairAdding : l.pairAdd),
                 ),
         ),
       ],

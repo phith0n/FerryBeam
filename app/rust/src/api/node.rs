@@ -273,6 +273,17 @@ pub enum FbEvent {
         device: String,
         state: String,
     },
+    /// A pairing this device took part in is complete (sent on both
+    /// devices, whichever of them used the other's code).
+    Paired {
+        device: String,
+        name: String,
+    },
+    /// A code this device showed was used up (or voided after wrong
+    /// secrets): the page that shows it makes a new one. `qr`: which code.
+    TicketSpent {
+        qr: bool,
+    },
     PairingRequest {
         request: FbPairingRequest,
     },
@@ -595,6 +606,13 @@ fn event(e: Event) -> FbEvent {
             device: device.to_string(),
             state: state.as_str().to_string(),
         },
+        Event::Paired { device, name } => FbEvent::Paired {
+            device: device.to_string(),
+            name,
+        },
+        Event::TicketSpent { kind } => FbEvent::TicketSpent {
+            qr: kind == core::TicketKind::Qr,
+        },
         Event::PairingRequest {
             request_id,
             device,
@@ -818,16 +836,33 @@ impl FbNode {
         Ok(circle(self.node.circle()?))
     }
 
+    /// A new pairing ticket: `qr` for the one shown as a QR code (lives a
+    /// minute, the page replaces it every half minute), otherwise the one
+    /// passed on as text (ten minutes).
+    ///
     /// Runs on a flutter_rust_bridge worker thread (not inside a runtime),
     /// so blocking is fine; it waits a few seconds at most for the relay
     /// right after start-up (see `Node::create_pairing_ticket`).
-    pub fn create_pairing_ticket(&self) -> Result<String, FbError> {
-        Ok(self.node.block_on(self.node.create_pairing_ticket())?)
+    pub fn create_pairing_ticket(&self, qr: bool) -> Result<String, FbError> {
+        let kind = if qr {
+            core::TicketKind::Qr
+        } else {
+            core::TicketKind::Text
+        };
+        Ok(self.node.block_on(self.node.create_pairing_ticket(kind))?)
     }
 
-    pub async fn join(&self, ticket: String) -> Result<(), FbError> {
+    /// Voids the tickets that were not used (the page that showed them was
+    /// closed).
+    pub fn void_pairing_tickets(&self) {
+        self.node.void_pairing_tickets();
+    }
+
+    /// Pairs with the device whose code was scanned or pasted. Which of the
+    /// two moves to the other's devices is worked out by the core.
+    pub async fn pair(&self, ticket: String) -> Result<(), FbError> {
         let node = self.node.clone();
-        on_rt(async move { Ok(node.join(&ticket).await?) }).await
+        on_rt(async move { Ok(node.pair(&ticket).await?) }).await
     }
 
     pub fn pending_pairing_requests(&self) -> Vec<FbPairingRequest> {

@@ -12,13 +12,13 @@ cargo build --release -p ferrybeam-cli      # → target/release/ferrybeam(.exe)
 | 方式 | 说明 |
 |---|---|
 | 常驻 | `ferrybeam run`：保持在线，实时打印事件。期间在其他终端执行的命令自动经本机通道交给它执行。 |
-| 临时 | 没有常驻进程时，每条命令自己启动节点 → 执行 → 等送达（最多 `--sync-timeout` 秒）→ 优雅关闭。消息（`text`、`send`、`delete --everywhere`）等的是"交给了每台接收设备"（核心库 `wait_delivered`）；成员变更（`join`、`rename`、`remove`、`ticket`）等的是在线设备的账本同步（`wait_synced`）。 |
+| 临时 | 没有常驻进程时，每条命令自己启动节点 → 执行 → 等送达（最多 `--sync-timeout` 秒）→ 优雅关闭。消息（`text`、`send`、`delete --everywhere`）等的是"交给了每台接收设备"（核心库 `wait_delivered`）；成员变更（`pair`、`rename`、`remove`、`ticket`）等的是在线设备的账本同步（`wait_synced`）。 |
 
 一个数据目录同一时刻只能有一个进程持有节点。命令先找常驻进程，找不到才临时启动节点；若此时恰好有 `run` 正在启动
 （数据目录被锁），会再等它的通道最多 5 秒；反过来，`run` 启动时若目录正被某个临时命令占用，最多重试 10 秒。
 
 **只能在常驻模式下用的**：`requests`、`accept`、`reject`（加入请求只存在于持有节点的进程内存里）。
-临时模式下的 `ticket` 会自己一直等加入请求（`--yes` 自动接受，否则在终端询问）。
+临时模式下的 `ticket` 会自己一直等到配对完成；只有本机已有其他设备时才会有加入请求要回答（`--yes` 自动接受，否则在终端询问）。
 
 **发送方要在线**：文件不复制，对方下载时才从本机读取。临时模式的 `send` 送达后默认继续在线，
 等到**这批消息的每个接收设备都取走了每个文件**再退出：以核心库的投递状态为准，每个投递都到了 `delivered`（文件的 `delivered` 即对方有完整文件；对方从本机下完，
@@ -77,9 +77,9 @@ cargo build --release -p ferrybeam-cli      # → target/release/ferrybeam(.exe)
 |---|---|
 | `init [--name N] [--policy P]` | 初始化本机身份（名字默认取计算机名；`--policy` 设初始中转策略）。已初始化时只显示信息、忽略参数。 |
 | `info` | 本机 ID、名字、中转地址、直连地址、设备圈、服务端状态（`server_status()`：是否配置 / 启用 / 已登记、待投递条数）、设置、是否有常驻进程。 |
-| `ticket [--yes] [--timeout S]` | 生成配对票据（10 分钟有效、一次性）。常驻模式：立即返回票据，用 `requests` / `accept` 回答。临时模式：打印票据后等待加入请求，接受后等新设备连上并同步。 |
-| `join <票据>` | 加入对方的设备圈；对方确认后返回。 |
-| `requests` | 等待回答的加入请求（常驻）。 |
+| `ticket [--yes] [--timeout S]` | 生成配对票据（文字票据：10 分钟有效、一次性）。常驻模式：立即返回票据；本机已有其他设备时用 `requests` / `accept` 回答，本机只有自己时不需要回答。临时模式：打印票据后等到配对完成（需要确认时询问或 `--yes`），再等对方连上并同步。 |
+| `pair <票据>` | 用另一台设备的票据与它配对（2026-11-19 起取代 `join`）。**谁加入谁的设备圈由两台设备自己决定**：本机只有自己时加入对方；本机已有其他设备、对方只有自己时对方加入本机；两台都已有其他设备时失败（`both_in_circles`，先在其中一台 `leave`）；已在同一个圈时 `already_paired`。对方已有其他设备时要等对方确认。 |
+| `requests` | 等待回答的加入请求（常驻）。只有别的设备用了本机的票据、而本机已有其他设备时才会有。 |
 | `accept <编号>` / `reject <编号>` | 回答加入请求（常驻）。 |
 | `devices` | 成员及到每台的连接状态：直连 / 中转 / 离线（JSON 里是核心库的 `ConnState`：`direct` / `relay` / `offline`，另有 `bluetooth`"蓝牙"，命令行端不启用蓝牙所以不会出现），是否已同步；本机处于"离开中"时标出。 |
 | `rename <名字>` | 改本机名。 |
@@ -127,7 +127,7 @@ cargo build --release -p ferrybeam-cli      # → target/release/ferrybeam(.exe)
 - 成功：stdout 恰好一行 JSON 对象（形状见下表），退出码 0。
 - 失败：stdout 一行 `{"error":{"code":"…","message":"…"}}`，退出码非 0。`code` 是稳定的 snake_case；
   `message` 是给人看的说明（中文概括 + 核心库英文细节），不要解析。
-- 例外（多行，每行一个对象，最后一行是结果）：`run`；临时模式的 `ticket`（先一行 `{"ticket","expires_in_secs"}`，接受或拒绝后再一行最终结果）；
+- 例外（多行，每行一个对象，最后一行是结果）：`run`；临时模式的 `ticket`（先一行 `{"ticket","expires_in_secs"}`，配对完成或拒绝后再一行最终结果）；
   `send`（先输出准备阶段的核心库事件 `{"event":"send_preparing","send_id","files_done","files_total","bytes_done","bytes_total"}`，
   开始和结束各一行、期间约每 0.5 秒一行；人类模式下显示为"正在准备发送（计算校验值）"进度写到 stderr）。
 - 进度信息只在人类模式下写到 stderr。
@@ -139,7 +139,7 @@ cargo build --release -p ferrybeam-cli      # → target/release/ferrybeam(.exe)
 - `delivered`（消息：`text`、`send`、`delete`）：`true` 每个投递都已不是 `waiting`（对方确认收到，或已进对方的服务端信箱）；
   `false` 超时还有没送出的（消息已保存，本机下次在线时继续投递）；`null` 没有等待（常驻模式由常驻进程继续投递；只删本机的 `delete`；
   `delete --everywhere` 没有其他在册当事设备，或无法确认撤回，见第 7 节）。
-- `synced`（成员变更：`join`、`ticket`、`rename`、`remove`）：`true` 在线成员都已同步本机账本；`false` 超时未确认（已保存，下次连上自动同步）；
+- `synced`（成员变更：`pair`、`ticket`、`rename`、`remove`）：`true` 在线成员都已同步本机账本；`false` 超时未确认（已保存，下次连上自动同步）；
   `null` 没有等待（常驻模式，或圈里没有其他成员）。只表示账本，与消息无关。
 
 | 命令 | 成功时的 JSON |
@@ -147,8 +147,8 @@ cargo build --release -p ferrybeam-cli      # → target/release/ferrybeam(.exe)
 | `init` | 同 `info`，另加 `"created": bool`（本次是否新建身份） |
 | `info` | `{"device": DeviceInfo, "circle_id", "member_count", "leaving": bool, "server": ServerStatus, "settings": Settings, "data_dir", "daemon": bool}` |
 | `ticket`（常驻） | `{"ticket", "expires_in_secs"}` |
-| `ticket`（临时，最后一行） | `{"ticket", "request": PairingRequestInfo, "accepted": bool, "synced": bool\|null}` |
-| `join` | `{"circle": Circle, "synced"}` |
+| `ticket`（临时，最后一行） | `{"ticket", "request": PairingRequestInfo\|null, "accepted": bool, "synced": bool\|null, "paired": {"device", "name"}\|null}`。`request` 为 `null` 表示没有问过（本机只有自己，或是本机加入了对方）；`paired` 是配对上的那台设备，拒绝时为 `null` |
+| `pair` | `{"circle": Circle, "synced"}` |
 | `requests` | `{"requests": [PairingRequestInfo]}` |
 | `accept` / `reject` | `{"request_id", "accepted": bool}`（用 `respond_pairing_wait`：接受时等到对方确认加入才返回；对方中途断开为 `pairing_interrupted`） |
 | `devices` | `Circle`：`{"id", "members": [Member], "leaving": bool}`（`leaving` 见 `leave`；成员的 `rtt_ms` 是当前路径的往返毫秒数，离线为 `null`） |
@@ -185,7 +185,7 @@ cargo build --release -p ferrybeam-cli      # → target/release/ferrybeam(.exe)
 | `already_running` | 再次 `run` 同一目录 | 5 |
 | `unauthorized` | 本机通道令牌不对 | 5 |
 | `channel` | 本机通道通信失败 / 建不起来 | 5 |
-| `timeout` | `ticket` 等请求或 `download --timeout` 超时 | 3 |
+| `timeout` | `ticket` 等配对或 `download --timeout` 超时 | 3 |
 | `relay_confirm_needed` | 临时模式 `download` 需要确认走中转 | 6 |
 | `canceled` | 等待中的下载被取消 | 1 |
 | `failed` | 下载失败但没有更具体的码 | 1 |
@@ -210,8 +210,8 @@ ferrybeam --data-dir ./a init --name 电脑
 ferrybeam --data-dir ./b init --name 笔记本
 ferrybeam --data-dir ./a run                    # 终端 1
 ferrybeam --data-dir ./a ticket                 # 终端 2：拿到票据
-ferrybeam --data-dir ./b join 'ferrybeam:pair:…' # 终端 3：等待确认
-ferrybeam --data-dir ./a requests               # 终端 2
+ferrybeam --data-dir ./b pair 'ferrybeam:pair:…' # 终端 3：a 只有自己时直接完成
+ferrybeam --data-dir ./a requests               # 终端 2：a 已有其他设备时才有请求
 ferrybeam --data-dir ./a accept 1
 ferrybeam --data-dir ./b text 你好               # 临时模式：发给所有设备，等送达后退出
 ferrybeam --data-dir ./b text --to 电脑 只给电脑    # 只发给"电脑"
@@ -239,9 +239,9 @@ python crates/ferrybeam-cli/smoke/smoke.py [--bin 可执行文件] [--big-mb 150
 
 ### 等待时间
 
-`join`、`accept`、`remove`、`leave` 在命令行端没有自己的超时，等多久完全由核心库决定（`join` 确认准入最多 30 秒；
+`pair`、`accept`、`remove`、`leave` 在命令行端没有自己的超时，等多久完全由核心库决定（`pair` 确认准入最多 30 秒，对方要问用户时另加最多约 2 分钟；
 `accept` 用 `respond_pairing_wait`，最多 30 秒；`remove` 最多约 5 秒；`leave` 最多约 4 秒），之后临时模式再按 `--sync-timeout` 等送达。
-临时模式 `ticket --timeout` 只限制"等加入请求"这一段。
+临时模式 `ticket --timeout` 只限制"等配对"这一段。
 
 ### 数据库布局不一致的数据目录
 

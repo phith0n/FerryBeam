@@ -80,6 +80,11 @@ class RealPlatformServices implements PlatformServices {
   @override
   Stream<void> get settingsRequests => _settingsRequests.stream;
 
+  final _windowHidden = StreamController<void>.broadcast();
+
+  @override
+  Stream<void> get windowHidden => _windowHidden.stream;
+
   @override
   bool get isMacOS => Platform.isMacOS;
 
@@ -103,6 +108,9 @@ class RealPlatformServices implements PlatformServices {
       // The app menu's "Settings…" (DesktopIntegration.swift).
       _desktop.setMethodCallHandler((call) async {
         if (call.method == 'openSettings') _settingsRequests.add(null);
+        // desktop_integration.cpp (close button with the tray icon) and
+        // MainFlutterWindow.swift (the window was closed).
+        if (call.method == 'windowHidden') _windowHidden.add(null);
         if (call.method == 'notificationTapped') {
           _onNotificationTapped(call.arguments);
         }

@@ -63,11 +63,14 @@ $guiArgs = @((Q "--data-dir=$Work\G"), '--device-name=GUI-PC', '--auto-download'
 if ($Policy) { $guiArgs += "--policy=$Policy" }
 $gui = Start-Process $Exe -PassThru -ArgumentList $guiArgs
 
+# The command line end is asked only when it has other devices already; here it has none,
+# so the pairing normally completes without a request (the GUI then logs 'joined in').
 $accepted = Wait-Until {
   $r = CliJson requests
-  if ($r.requests.Count -gt 0) { $null = CliJson accept $r.requests[0].request_id; $true } else { $false }
+  if ($r.requests.Count -gt 0) { $null = CliJson accept $r.requests[0].request_id; $true }
+  else { (Test-Path "$Work\G.log") -and ((Get-Content -Raw -Encoding UTF8 "$Work\G.log") -match 'joined in') }
 } 60
-Write-Host "CLI accepted the GUI: $accepted"
+Write-Host "CLI paired with the GUI (accepted where asked): $accepted"
 $joined = Wait-Until { (Test-Path "$Work\G.log") -and ((Get-Content -Raw -Encoding UTF8 "$Work\G.log") -match 'joined in') } 60
 Write-Host "GUI joined: $joined"
 

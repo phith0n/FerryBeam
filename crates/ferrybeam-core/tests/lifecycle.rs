@@ -33,8 +33,10 @@ async fn accepting_and_shutting_down_at_once_completes_the_pairing() {
     for round in 0..3 {
         let a = Peer::start("alpha", Opts::relay(&relay)).await;
         let b = Peer::start("beta", Opts::relay(&relay)).await;
+        // With a device of its own already, the host asks.
+        let _a2 = grouped(&a).await;
         let mut a_events = a.events();
-        let ticket = a.create_pairing_ticket().await.unwrap();
+        let ticket = a.create_pairing_ticket(TicketKind::Text).await.unwrap();
         let host = async {
             let request = next_request(&mut a_events).await;
             a.respond_pairing(request, true).unwrap();
@@ -42,16 +44,16 @@ async fn accepting_and_shutting_down_at_once_completes_the_pairing() {
             a.shutdown().await;
             started.elapsed()
         };
-        let (joined, shutdown_took) = tokio::join!(b.join(&ticket), host);
+        let (joined, shutdown_took) = tokio::join!(b.pair(&ticket), host);
         joined.unwrap_or_else(|e| panic!("round {round}: join failed: {e}"));
-        assert_eq!(b.member_count(), 2);
+        assert_eq!(b.member_count(), 3);
         assert!(
             shutdown_took < Duration::from_secs(4),
             "shutdown waited {shutdown_took:?}"
         );
         // The host really recorded it too.
         let a = a.stop().await.start().await;
-        assert_eq!(a.member_count(), 2);
+        assert_eq!(a.member_count(), 3);
         synced(&[&a, &b]).await;
     }
 }
@@ -61,32 +63,34 @@ async fn respond_pairing_wait_reports_how_the_answer_fared() {
     let relay = relay().await;
     let a = Peer::start("alpha", Opts::relay(&relay)).await;
     let b = Peer::start("beta", Opts::relay(&relay)).await;
+    // With a device of its own already, the host asks.
+    let _a2 = grouped(&a).await;
     let mut a_events = a.events();
 
     // Refusal: resolves once it was sent; the joiner sees the refusal.
-    let ticket = a.create_pairing_ticket().await.unwrap();
+    let ticket = a.create_pairing_ticket(TicketKind::Text).await.unwrap();
     let host = async {
         let request = next_request(&mut a_events).await;
         a.respond_pairing_wait(request, false).await
     };
-    let (joined, answered) = tokio::join!(b.join(&ticket), host);
+    let (joined, answered) = tokio::join!(b.pair(&ticket), host);
     assert!(matches!(joined, Err(Error::PairingRejected)), "{joined:?}");
     answered.expect("the refusal was delivered");
-    assert_eq!(a.member_count(), 1);
+    assert_eq!(a.member_count(), 2);
 
     // Acceptance: resolves after the joiner confirmed, i.e. the joiner has
     // already adopted the circle when the host's call returns.
-    let ticket = a.create_pairing_ticket().await.unwrap();
+    let ticket = a.create_pairing_ticket(TicketKind::Text).await.unwrap();
     let host = async {
         let request = next_request(&mut a_events).await;
         let result = a.respond_pairing_wait(request, true).await;
         (result, b.member_count())
     };
-    let (joined, (answered, joiner_members)) = tokio::join!(b.join(&ticket), host);
+    let (joined, (answered, joiner_members)) = tokio::join!(b.pair(&ticket), host);
     joined.expect("join succeeds");
     answered.expect("the joiner confirmed");
     assert_eq!(
-        joiner_members, 2,
+        joiner_members, 3,
         "the joiner had adopted the circle already"
     );
     assert!(matches!(
@@ -159,7 +163,7 @@ async fn unreachable_and_interrupted_pairings_are_told_apart() {
         conn.close(0u32.into(), b"");
     };
     let reachable = ticket(local);
-    let (joined, ()) = tokio::join!(b.join(&reachable), serve);
+    let (joined, ()) = tokio::join!(b.pair(&reachable), serve);
     match joined {
         Err(e @ Error::PairingInterrupted(_)) => {
             assert_eq!(e.code(), ErrorCode::PairingInterrupted);
@@ -173,7 +177,7 @@ async fn unreachable_and_interrupted_pairings_are_told_apart() {
 
     // Nobody listens at the address in the ticket.
     let nowhere = ticket(vec!["127.0.0.1:9".parse().unwrap()]);
-    let joined = b.join(&nowhere).await;
+    let joined = b.pair(&nowhere).await;
     match joined {
         Err(e @ Error::PairingUnreachable(_)) => {
             assert_eq!(e.code(), ErrorCode::PairingUnreachable)
@@ -189,6 +193,9 @@ async fn unreachable_and_interrupted_pairings_are_told_apart() {
 async fn half_finished_pairing_is_reported_and_repaired_by_pairing_again() {
     let relay = relay().await;
     let a = Peer::start("alpha", Opts::relay(&relay)).await;
+    // With a device of its own already, the host asks (and the answer can
+    // be waited for).
+    let _a2 = grouped(&a).await;
     // The joiner's identity exists before its node ever runs, so the test
     // can speak for it by hand.
     let b_stopped = Stopped::new("beta", Opts::relay(&relay));
@@ -198,7 +205,8 @@ async fn half_finished_pairing_is_reported_and_repaired_by_pairing_again() {
     let b_id = DeviceId::from(b_key.public());
 
     let mut a_events = a.events();
-    let ticket = PairingTicket::decode(&a.create_pairing_ticket().await.unwrap()).unwrap();
+    let ticket =
+        PairingTicket::decode(&a.create_pairing_ticket(TicketKind::Text).await.unwrap()).unwrap();
     let raw = raw_endpoint(&relay, b_key, Vec::new()).await;
     let addrs = ticket.direct_addrs.iter().copied().map(TransportAddr::Ip);
     let conn = raw
@@ -213,6 +221,8 @@ async fn half_finished_pairing_is_reported_and_repaired_by_pairing_again() {
         secret: ticket.secret.to_vec(),
         name: "beta".into(),
         platform: "cli".into(),
+        invite: Vec::new(),
+        grouped: false,
     };
     send_frame(&mut send, &request).await;
     let request_id = next_request(&mut a_events).await;
@@ -240,7 +250,7 @@ async fn half_finished_pairing_is_reported_and_repaired_by_pairing_again() {
     );
 
     // The actual consequence: the host lists beta, beta knows nothing.
-    assert_eq!(a.member_count(), 2);
+    assert_eq!(a.member_count(), 3);
     let b = b_stopped.start().await;
     assert_eq!(b.id(), b_id);
     assert_eq!(b.member_count(), 1);
@@ -258,8 +268,8 @@ async fn half_finished_pairing_is_reported_and_repaired_by_pairing_again() {
 
     // Pairing again with a new ticket repairs it, and what waited arrives.
     pair(&a, &b).await;
-    assert_eq!(a.member_count(), 2);
-    assert_eq!(b.member_count(), 2);
+    assert_eq!(a.member_count(), 3);
+    assert_eq!(b.member_count(), 3);
     b.wait_holds(waiting).await;
     assert_eq!(b.texts(), vec!["alpha, while beta does not know"]);
     a.wait_delivery(waiting, &b, ferrybeam_core::DeliveryState::Delivered)
