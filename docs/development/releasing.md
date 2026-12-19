@@ -60,6 +60,10 @@ only; `X` stays 1 unless the product changes fundamentally.
    new" page gets the entry.
 4. Release packages are built **without** test hooks and checked (next section); the release workflow does both.
 5. If the server changed, it is deployed before the apps that need it ([deployment.md](../operations/deployment.md)).
+6. The [releases](https://github.com/n0-computer/iroh/releases) and
+   [security advisories](https://github.com/n0-computer/iroh/security/advisories) of iroh since the pinned version have
+   been looked at; a fix that concerns FerryBeam is taken in before the release. Only the newest minor version of iroh
+   gets fixes.
 
 ## Automated release
 

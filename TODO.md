@@ -199,6 +199,11 @@ Confirmed in the code; each is a small change unless noted.
 
 - [ ] App Store builds must use the iOS 27 SDK from April 2027
 - [ ] When targeting Android SDK 37, check whether `ACCESS_LOCAL_NETWORK` is required
+- [ ] Official relay: accept relay protocol v3 only (`min_protocol_version` in `iroh-relay.toml`, plus the key list in
+  `relay/entrypoint.sh`) once few devices run a version before 1.3.1, or iroh drops v2. Until then
+  GHSA-6c8f-xpqm-ff3v (a device can be cut off from the relay) is not fully closed; after it, older versions cannot
+  use the relay at all. Count the versions in use first, from the user agent (`ferrybeam-api/X.Y.Z`) in the access log
+  of `api-tls`, which keeps the last 50 MB. Versions before 1.3.0 do not understand "must update"
 
 ### Ideas
 

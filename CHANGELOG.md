@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+## 1.3.1 - 2026-12-18
+
 - If you leave FerryBeam open for days, it now tells you about a new version sooner: it also looks for one when you
   come back to it, not just once a day.
 - Updated the part of FerryBeam that connects your devices. It brings security fixes and steadier connections
