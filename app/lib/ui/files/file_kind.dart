@@ -130,10 +130,32 @@ LocalFile? receivedFile(FileItem item) {
   );
 }
 
+/// A file in FerryBeam's own storage that can be saved elsewhere, dragged
+/// out, opened with another app or shown in its folder: a received file
+/// ([receivedFile]) or, on a computer ([desktop]), one this computer sent
+/// whose only copy FerryBeam keeps (a pasted picture, handed over when it
+/// was sent). A phone's own sends are left out: the user has the original
+/// in their photos or files.
+LocalFile? keptFile(FileItem item, {required bool desktop}) {
+  final received = receivedFile(item);
+  if (received != null || !desktop) return received;
+  final path = item.localPath;
+  if (item.state != FileState.local || !item.internal || path == null) {
+    return null;
+  }
+  return LocalFile(
+    path: path,
+    name: fileNameOf(path),
+    mime: item.mime,
+    size: item.size,
+  );
+}
+
 /// The file of [item] that a tap opens in the system's viewer: a received
 /// file, or one sent from this device. On a phone that is the copy
 /// FerryBeam keeps; on a computer it is the user's own file where they
-/// keep it ([LocalFile.own]). Null when this device has no bytes for it.
+/// keep it ([LocalFile.own]), or FerryBeam's copy of a pasted picture.
+/// Null when this device has no bytes for it.
 LocalFile? openableFile(FileItem item) {
   final received = receivedFile(item);
   if (received != null) return received;

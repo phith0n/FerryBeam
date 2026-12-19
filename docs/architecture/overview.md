@@ -227,7 +227,7 @@ Everything a device keeps lives in its data directory:
 | `identity.key` | The device's Ed25519 secret key, wrapped by the platform's `KeyProtector` (see [security.md](security.md#device-keys-and-their-storage)). |
 | `ferrybeam.db` | SQLite database: roster records and profiles, messages and their deliveries, file state and progress, remembered peer addresses, settings, the mailbox outbox. |
 | `files/received/<author>-<stamp>/` | Received files, one folder per file message (partial downloads end in `.fbpart`). |
-| `files/sent/<random>/` | Files handed over for sending on platforms where the app cannot keep a path to the original (phones). |
+| `files/sent/<random>/` | Files handed over for sending where the app cannot keep a path to the original (phones, the browser) or there is none (a picture pasted from the clipboard on a computer). |
 | `logs/` | The diagnostics log the host writes, with public IP addresses masked. |
 
 File paths in the database are stored relative to the data directory, so the directory can move between starts (as it

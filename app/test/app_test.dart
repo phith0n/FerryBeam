@@ -5017,6 +5017,116 @@ void main() {
       expect(find.text('notes.pdf'), findsOneWidget);
       await h.close(tester);
     });
+
+    // What readClipboard answers for a copied picture: a PNG file the app
+    // wrote and owns.
+    const picture =
+        r'C:\Users\me\AppData\Local\Temp\ferrybeam-paste\k3j9\'
+        'image-20261212-101500.png';
+    const pastedPicture = SharedPayload(paths: [picture], copies: true);
+
+    testWidgets('a copied picture is staged, then handed over when sent, and '
+        'can be saved and found like a received one', (tester) async {
+      final h = await pumpApp(tester, size: const Size(1200, 2400));
+      h.platform.clipboard = pastedPicture;
+      await tester.tap(find.byType(TextField));
+      await tester.pump();
+      await paste(tester, mac: false);
+      expect(find.text('image-20261212-101500.png'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pump();
+      await tester.pump();
+      expect(h.backend.movedPaths, [picture]);
+      expect(h.platform.discarded, isEmpty);
+      expect(find.byKey(const ValueKey('staged-files')), findsNothing);
+
+      // FerryBeam keeps the only copy: Save as and Show in folder.
+      final sent = h.controller.openItems.whereType<FileItem>().last;
+      expect(sent.localPath, picture);
+      expect(sent.state, FileState.local);
+      await _openEntryMenu(tester, sent.id);
+      expect(_menuActions(tester), [
+        'copyImage',
+        'save',
+        'openWith',
+        'reveal',
+        'delete',
+        'deleteEverywhere',
+      ]);
+      await _chooseFromMenu(tester, 'reveal');
+      expect(h.platform.revealed, [picture]);
+      await h.close(tester);
+    });
+
+    testWidgets('a pasted file and a pasted picture go out together, each '
+        'its own way', (tester) async {
+      final h = await pumpApp(tester);
+      const document = r'C:\Users\me\Desktop\notes.pdf';
+      h.platform.clipboard = const SharedPayload(paths: [document]);
+      await tester.tap(find.byType(TextField));
+      await tester.pump();
+      await paste(tester, mac: false);
+      h.platform.clipboard = pastedPicture;
+      await paste(tester, mac: false);
+      expect(find.byTooltip('Remove'), findsNWidgets(2));
+
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pump();
+      await tester.pump();
+      // The file is referenced where it is; the picture is handed over.
+      expect(h.backend.movedPaths, [picture]);
+      final paths = [
+        for (final f in h.controller.items.whereType<FileItem>()) f.localPath,
+      ];
+      expect(paths, containsAll([document, picture]));
+      expect(h.platform.discarded, isEmpty);
+      await h.close(tester);
+    });
+
+    testWidgets('removing a pasted picture from the box deletes it; a pasted '
+        'file stays where it is', (tester) async {
+      final h = await pumpApp(tester);
+      h.platform.clipboard = const SharedPayload(
+        paths: [r'C:\Users\me\Desktop\notes.pdf'],
+      );
+      await tester.tap(find.byType(TextField));
+      await tester.pump();
+      await paste(tester, mac: false);
+      h.platform.clipboard = pastedPicture;
+      await paste(tester, mac: false);
+
+      await tester.tap(find.byTooltip('Remove').first);
+      await tester.pump();
+      expect(find.text('notes.pdf'), findsNothing);
+      expect(h.platform.discarded, isEmpty);
+
+      await tester.tap(find.byTooltip('Remove'));
+      await tester.pump();
+      expect(find.byTooltip('Remove'), findsNothing);
+      expect(h.platform.discarded, [
+        [picture],
+      ]);
+      expect(h.backend.movedPaths, isEmpty);
+      await h.close(tester);
+    });
+
+    testWidgets('a picture left in the box is deleted when another '
+        'conversation opens', (tester) async {
+      final h = await pumpApp(tester);
+      h.platform.clipboard = pastedPicture;
+      await tester.tap(find.byType(TextField));
+      await tester.pump();
+      await paste(tester, mac: false);
+      expect(find.text('image-20261212-101500.png'), findsOneWidget);
+
+      await h.open(tester, _phone);
+      expect(find.text('image-20261212-101500.png'), findsNothing);
+      expect(h.platform.discarded, [
+        [picture],
+      ]);
+      await h.close(tester);
+    });
   });
 
   group('iPhone look', () {

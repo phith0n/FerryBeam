@@ -201,7 +201,8 @@ class _ImageViewerState extends State<ImageViewer>
       });
     }
     final item = images[index];
-    final received = receivedFile(item) != null;
+    // Received, or a pasted picture sent from this computer ([keptFile]).
+    final received = keptFile(item, desktop: desktop) != null;
     final height = MediaQuery.sizeOf(context).height;
     // 0 at rest, 1 when the picture has been dragged half the screen away.
     final away = (_drag.abs() / (height / 2)).clamp(0.0, 1.0);

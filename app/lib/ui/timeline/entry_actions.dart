@@ -40,8 +40,9 @@ List<MenuAction> entryActions(BuildContext context, TimelineItem item) {
           label: l.imageCopy,
           run: () => FileActions.copyImage(context, item),
         ),
-      // Received into FerryBeam's storage.
-      if (receivedFile(item) != null) ...[
+      // Received into FerryBeam's storage, or a pasted picture sent from
+      // this computer ([keptFile]).
+      if (keptFile(item, desktop: desktop) != null) ...[
         MenuAction(
           id: 'save',
           icon: desktop ? Icons.save_alt_rounded : Icons.download_rounded,

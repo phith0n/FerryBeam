@@ -33,7 +33,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
   | `ferrybeam.db` | SQLite database (WAL mode): roster, messages, deliveries, file states, settings. |
   | `lock` | The lock file. |
   | `files/received/` | Received files, one folder per item: `<first 16 hex of the author>-<stamp>/<sanitized name>`. Partial downloads sit next to them with the extension `PART_EXTENSION` (`fbpart`). |
-  | `files/sent/` | Files handed over by `send_files_moving` (phones). |
+  | `files/sent/` | Files handed over by `send_files_moving` (phones, the browser, pictures pasted on computers). |
 
   The directory can move between two starts (iOS app updates do this): files under `files/` are recorded relative to it.
   Host programs may add their own files (the app's `logs/`, the CLI's `cli-daemon.json`).
@@ -418,7 +418,7 @@ pub struct CleanupReport {
 
 pub struct StorageUsage {
     pub received_files: u64, pub received_bytes: u64,   // received files kept inside FerryBeam
-    pub sent_files: u64,     pub sent_bytes: u64,       // files handed over for sending (phones)
+    pub sent_files: u64,     pub sent_bytes: u64,       // files handed over for sending (send_files_moving)
     pub exported_files: u64, pub exported_bytes: u64,   // of the above, those exported
     pub partial_bytes: u64,                             // partial downloads
     pub total_bytes: u64,                               // the whole data directory, database included
@@ -564,7 +564,8 @@ done. Recipients are checked before any file is read. Paths inside the data dire
 first. Errors also `invalid_argument` (empty list, missing path, not a file or folder, not valid Unicode, nothing to
 send) and `too_large` (more than `MAX_FILES_PER_SEND` files).
 
-`async fn send_files_moving(&self, paths: Vec<PathBuf>, to: SendTo) -> Result<Vec<ItemId>>` — for phones: first
+`async fn send_files_moving(&self, paths: Vec<PathBuf>, to: SendTo) -> Result<Vec<ItemId>>` — for copies the app made
+(phones, the browser, a picture pasted from the clipboard on a computer): first
 **moves** the files or folders into `<data_dir>/files/sent/<random>/` (renamed on the same volume, copied and deleted
 across volumes), then behaves like `send_files`. The items refer to the kept copies (`internal = true`). Pass only
 temporary copies the app made itself: the originals disappear. Paths and recipients are checked before anything is

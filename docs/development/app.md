@@ -35,7 +35,7 @@ app/
       relay_limits.dart        shared-relay file size cap (build define FB_RELAY_MAX_FILE_MB, default 100)
     state/
       app_controller.dart      AppController: mirrors the backend, turns events into notices
-      outbox.dart              cleanup of copies made for sending on phones
+      outbox.dart              cleanup of copies made for sending (phones; pasted pictures on computers)
     platform/                  everything that talks to the host OS
       platform_services.dart   PlatformServices interface (+ NoopPlatformServices for tests)
       real_platform_services.dart  implementation over method channels and plugins
@@ -43,7 +43,7 @@ app/
       ios_push.dart            APNs token and notification-extension keys (iOS)
       notification_permission.dart  asks for notification permission once another device is paired
       app_log.dart             Dart side of the persistent log
-      clipboard_image.dart     image encoding for the clipboard
+      clipboard_image.dart     image encoding for the clipboard; pasted pictures as PNG files
       relay_probe.dart         "Test connection" for a custom relay
     ui/
       shell.dart               AppShell: navigation, notices, shares, notification taps
@@ -140,7 +140,8 @@ the first frame already has the chosen theme and language.
 Things the app adds or decides on its side:
 
 - Phones send files with `sendFilesMoving` (the core moves the app's own cached copy into its storage); desktops
-  send with `sendFiles` (the core reads the user's file in place).
+  send with `sendFiles` (the core reads the user's file in place), except a picture pasted from the clipboard,
+  which only exists as the app's own copy and goes with `sendFilesMoving`.
 - `checkPresence()` is called whenever the app returns to the foreground, so stale online states are corrected
   within seconds.
 - `relayConnected()` is polled every 5 seconds; after 30 seconds without the relay (unless the user chose LAN
@@ -312,7 +313,21 @@ a wake push arrives. Windows and Linux rely on iroh's own route monitoring.
   the program with `--minimized`). Started this way, the window stays hidden; on Linux without a tray host it
   starts minimized instead.
 - **Drag and drop, paste.** Files dropped on the window or pasted (Ctrl+V / ⌘V, read with `pasteboard`) go into
-  the composer; dropping with only one other device sends immediately.
+  the composer; dropping with only one other device sends immediately. A paste takes, in this order: files copied
+  in the file manager; text that is not blank (a spreadsheet puts a picture of copied cells on the clipboard
+  too); a picture (a screenshot, "Copy image"). The picture is written to
+  `<system temp>/ferrybeam-paste/<random>/image-YYYYMMDD-HHMMSS.png` (local time; on Linux under
+  `$XDG_RUNTIME_DIR` when it is set, because `/tmp` is shared between users). On macOS and Linux `pasteboard`
+  answers PNG, which is written as it is. On Windows the runner's `clipboardPng` first reads the registered `PNG`
+  clipboard format (browsers, most current apps and FerryBeam's own "Copy image" put it there), which is written
+  as it is and keeps transparency; without it, `pasteboard` answers a bitmap made from `CF_DIB`, converted to an
+  opaque PNG (`pngFromBmp` in `clipboard_image.dart`). A picture that cannot be read counts as none. The staged
+  picture is the app's copy (`SharedPayload.copies`): Send hands it over with `sendFilesMoving`, while files pasted from the
+  file manager are still referenced; "Remove", or leaving the box with it (opening another conversation,
+  switching between the wide and the narrow layout), deletes its folder (`PlatformServices.discardCopies`, which
+  deletes nothing outside the paste folder); what a closed or crashed app left there is swept at the next start
+  like the phones' outbox. The kept copy of a sent picture can be saved, dragged out, opened with another app and
+  shown in its folder like a received file (`keptFile` in `ui/files/file_kind.dart`).
 - **Enter to send.** By default Enter sends and Shift+Enter starts a new line. With Settings > Messages > "Press
   Enter to send" off, Enter starts a new line and Ctrl+Enter (⌘+Enter on a Mac) sends. The composer takes the
   sending key in `_onKey` (`timeline_page.dart`) before the system's text input sees it and lets every other Enter
@@ -373,7 +388,8 @@ A tap that launches the app is stored natively and read with `takeNotificationTa
   photos are among the files, the dialog has the "Send photos as originals" switch and the photos are prepared
   before sending (see "Preparing photos" below).
 
-**Outbox cleanup** (`lib/state/outbox.dart`, phones only): copies made for sending live in the outbox until the
+**Outbox cleanup** (`lib/state/outbox.dart`; on computers the same sweep at start covers the folder of pasted
+pictures): copies made for sending live in the outbox until the
 core moves them into its storage on send. A copy is deleted when its item is deleted locally; "start again" clears
 the outbox; at each start, folders that no item references and that have not changed for an hour are removed (the
 hour protects copies still being prepared). Copies are not deleted when current members have downloaded them, as
@@ -745,7 +761,7 @@ always contain all source. The build and test scripts that use these hooks are d
 | `mobile_scanner` | QR scanning on Android and iOS | actively maintained, bundled ML Kit model works offline |
 | `file_selector` | pick files, folders, save location | maintained by the Flutter team, all platforms |
 | `desktop_drop` 0.8.x | drag and drop on desktops | 0.9 needs `cross_file ^0.4`, which conflicts with `file_selector` |
-| `pasteboard` | file lists from the desktop clipboard | Flutter's `Clipboard` handles text only |
+| `pasteboard` | file lists and pictures from the desktop clipboard | Flutter's `Clipboard` handles text only |
 | `crypto` | SHA-256 in test-hook logs | compiled out of normal builds |
 
 Written natively instead of using plugins:

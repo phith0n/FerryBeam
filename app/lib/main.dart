@@ -17,6 +17,7 @@ import 'dev/test_hooks.dart';
 import 'launch_options.dart';
 import 'platform/app_log.dart';
 import 'platform/ble_bridge.dart';
+import 'platform/clipboard_image.dart' show pasteDirectory;
 import 'platform/ios_push.dart';
 import 'platform/notification_permission.dart';
 import 'platform/real_platform_services.dart';
@@ -122,7 +123,8 @@ Future<void> main(List<String> args) async {
     );
     backend = rust;
     ble = BleBridge(RustBleNode(rust));
-    outboxDir = env.outboxDir;
+    // Computers: pictures pasted into the send box, swept the same way.
+    outboxDir = env.outboxDir ?? (platform.isDesktop ? pasteDirectory() : null);
     updates = _updateController(platform, options, env.updateDir);
     config = NodeConfig(
       dataDir: env.dataDir,

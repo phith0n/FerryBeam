@@ -4,7 +4,9 @@ import 'dart:io';
 /// `Library/Caches/outbox/<n>/<name>`, written by
 /// `ios/Runner/FilePicker.swift`; Android: `cache/outbox/<n>/<name>`, written
 /// by `MainActivity.kt` for the share sheet and by `pickFiles` in
-/// `real_platform_services.dart` for "+"; one folder per file). The core
+/// `real_platform_services.dart` for "+"; computers: pictures pasted into
+/// the send box, `<pasteDirectory>/<random>/<name>.png`; one folder per
+/// file). The core
 /// moves them into its own storage when they are sent (`send_files_moving`),
 /// so what is left here is empty folders and copies of a send that failed.
 ///

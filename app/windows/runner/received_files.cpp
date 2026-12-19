@@ -160,6 +160,9 @@ bool ReceivedFiles::HandleMethodCall(
     const std::vector<uint8_t>* png = BytesArg(args, "png");
     const std::vector<uint8_t>* dib = BytesArg(args, "dib");
     result->Success(EncodableValue(png && dib && CopyImage(*png, *dib)));
+  } else if (method == "clipboardPng") {
+    auto png = ClipboardPng();
+    result->Success(png ? EncodableValue(std::move(*png)) : EncodableValue());
   } else {
     return false;
   }
@@ -179,6 +182,30 @@ bool ReceivedFiles::CopyImage(const std::vector<uint8_t>& png,
   }
   ::CloseClipboard();
   return copied;
+}
+
+std::optional<std::vector<uint8_t>> ReceivedFiles::ClipboardPng() const {
+  // Larger than any real picture; the caller falls back to CF_DIB.
+  constexpr SIZE_T kMaxBytes = 64 * 1024 * 1024;
+  static const UINT png_format = ::RegisterClipboardFormatW(L"PNG");
+  if (!png_format || !::IsClipboardFormatAvailable(png_format)) {
+    return std::nullopt;
+  }
+  if (!::OpenClipboard(window_)) return std::nullopt;
+  std::optional<std::vector<uint8_t>> png;
+  // The clipboard keeps owning the handle: read it, never free or empty.
+  if (HANDLE handle = ::GetClipboardData(png_format)) {
+    const SIZE_T size = ::GlobalSize(handle);
+    if (size > 0 && size <= kMaxBytes) {
+      if (const void* data = ::GlobalLock(handle)) {
+        const auto* bytes = static_cast<const uint8_t*>(data);
+        png.emplace(bytes, bytes + size);
+        ::GlobalUnlock(handle);
+      }
+    }
+  }
+  ::CloseClipboard();
+  return png;
 }
 
 std::string ReceivedFiles::Preview(const std::filesystem::path& file) const {

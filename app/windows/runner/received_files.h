@@ -29,6 +29,12 @@
 //  * copyImage: "Copy image". Dart decodes the picture and sends it as a
 //    CF_DIB bitmap (laid on white) and as PNG ("PNG" clipboard format);
 //    both go on the clipboard. No path: nothing here reads a file.
+//  * clipboardPng: pasting a picture. The bytes on the clipboard under the
+//    "PNG" format (browsers, most current apps and copyImage put it there;
+//    it keeps transparency), or null when there is none, the clipboard
+//    cannot be opened or it is over 64 MiB; Dart then falls back to the
+//    clipboard plugin's CF_DIB. Only reads: never writes or empties the
+//    clipboard.
 //
 // Every path must be a finished regular file inside `<data dir>\files`
 // (setFilesRoot, first call wins), never a partial download (.fbpart).
@@ -59,6 +65,7 @@ class ReceivedFiles {
   bool DragOut(const std::filesystem::path& file);
   bool CopyImage(const std::vector<uint8_t>& png,
                  const std::vector<uint8_t>& dib) const;
+  std::optional<std::vector<uint8_t>> ClipboardPng() const;
 
   HWND window_;
   std::optional<std::filesystem::path> root_;

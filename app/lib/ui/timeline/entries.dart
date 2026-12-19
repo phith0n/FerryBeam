@@ -640,7 +640,7 @@ class FileEntryCard extends StatelessWidget {
         item.state == FileState.failed;
     final image = isImageFile(item.name, item.mime);
     final path = viewablePath(item);
-    final received = receivedFile(item) != null;
+    final kept = FileActions.kept(context, item) != null;
     // Pictures open in FerryBeam's viewer, other files in the system's
     // viewer; received ones and ones sent from here alike.
     final openable = (image && path != null) || openableFile(item) != null;
@@ -710,7 +710,7 @@ class FileEntryCard extends StatelessWidget {
         ),
       ),
     );
-    if (received && platform.canDragOut) {
+    if (kept && platform.canDragOut) {
       card = _DragOutSource(item: item, child: card);
     }
     return card;
@@ -799,7 +799,8 @@ class _PictureTap extends StatelessWidget {
       onTap: () => FileActions.open(context, item),
       child: MouseRegion(cursor: SystemMouseCursors.click, child: child),
     );
-    if (receivedFile(item) != null && AppScope.platformOf(context).canDragOut) {
+    if (FileActions.kept(context, item) != null &&
+        AppScope.platformOf(context).canDragOut) {
       tap = _DragOutSource(item: item, child: tap);
     }
     if (useCupertino(context)) {

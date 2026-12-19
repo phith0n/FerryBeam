@@ -29,7 +29,7 @@ in [releasing.md](releasing.md); Bluetooth specifics in [bluetooth.md](../archit
 | Data directory | `%LOCALAPPDATA%\FerryBeam` (known-folder API; `FerryBeam-dev` for test-hook builds, which are the separate app "FerryBeam Dev"); received files under `files\received\` |
 | Identity key | DPAPI, current user |
 | Runner | `windows/runner/` (C++, compiled with `/W4 /WX`) |
-| Native code | `desktop_integration.cpp` (tray, single instance, autostart, notifications, channel `app.ferrybeam/desktop`), `received_files.cpp` (preview, open with, copy out, drag out), `file_safety.cpp` (dangerous types, Mark of the Web), `ble_link.cpp` (Bluetooth) |
+| Native code | `desktop_integration.cpp` (tray, single instance, autostart, notifications, channel `app.ferrybeam/desktop`), `received_files.cpp` (preview, open with, copy out, drag out, copy image, read a pasted PNG), `file_safety.cpp` (dangerous types, Mark of the Web), `ble_link.cpp` (Bluetooth) |
 
 Build quirks:
 

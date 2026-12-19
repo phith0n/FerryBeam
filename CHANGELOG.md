@@ -7,6 +7,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- On a computer, a copied picture, such as a screenshot or an image copied in a browser or chat app, can be pasted
+  into the message box with Ctrl+V (⌘V on a Mac) and sent like a file.
+
 ## 1.2.0 - 2026-12-08
 
 - FerryBeam tells you when a new version is out. On Windows and on a Mac, one click on "Update" installs it and

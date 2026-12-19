@@ -83,8 +83,8 @@ class ErrorNotice extends Notice {
 /// over the fake and the real backend.
 class AppController extends ChangeNotifier {
   /// [outboxDir]: where the platform keeps copies of picked files (iOS,
-  /// Android);
-  /// see [Outbox]. Null where there is none.
+  /// Android), or of pictures pasted into the send box (computers,
+  /// `pasteDirectory`); see [Outbox]. Null where there is none.
   ///
   /// [updates]: the update check (see [UpdateController]); null where the
   /// app does not look for updates (demo backend, tests that do not ask

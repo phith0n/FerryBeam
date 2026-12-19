@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_selector/file_selector.dart';
@@ -353,7 +354,71 @@ class RealPlatformServices implements PlatformServices {
       if (files.isNotEmpty) return SharedPayload(paths: files);
     }
     final data = await Clipboard.getData(Clipboard.kTextPlain);
-    return SharedPayload(text: data?.text);
+    final text = data?.text;
+    if (_desktopOs && (text == null || text.trim().isEmpty)) {
+      final picture = await _pastedPicture();
+      if (picture != null) return SharedPayload(paths: [picture], copies: true);
+    }
+    return SharedPayload(text: text);
+  }
+
+  /// The clipboard's picture as a new PNG file in [pasteDirectory], or null
+  /// when there is none or it cannot be read. On Windows the runner's
+  /// `clipboardPng` (the "PNG" clipboard format, transparency kept) comes
+  /// first. `Pasteboard.image` answers PNG on macOS and Linux (GTK's pixbuf
+  /// saved as PNG) and the bytes of a `.bmp` file made from CF_DIB on
+  /// Windows, which is converted off the UI thread into an opaque PNG.
+  static Future<String?> _pastedPicture() async {
+    try {
+      final bytes = await _windowsClipboardPng() ?? await Pasteboard.image;
+      if (bytes == null || bytes.isEmpty) return null;
+      final png = isPng(bytes)
+          ? bytes
+          : await Isolate.run(() => pngFromBmp(bytes));
+      if (png == null) {
+        AppLog.warn('clipboard picture not pasted: unknown format');
+        return null;
+      }
+      return await writePastedPicture(
+        png,
+        root: pasteDirectory(),
+        now: DateTime.now(),
+      );
+    } on Object catch (e) {
+      AppLog.warn('clipboard picture not pasted: ${e.runtimeType}');
+      return null;
+    }
+  }
+
+  /// The clipboard's "PNG" format as the Windows runner reads it, or null
+  /// off Windows, when it is absent or not PNG, or when the runner cannot
+  /// answer; the caller then falls back to `Pasteboard.image`.
+  static Future<Uint8List?> _windowsClipboardPng() async {
+    if (!Platform.isWindows) return null;
+    try {
+      final bytes = await _desktop.invokeMethod<Uint8List>('clipboardPng');
+      return bytes != null && isPng(bytes) ? bytes : null;
+    } on MissingPluginException {
+      return null;
+    } on PlatformException catch (e) {
+      AppLog.warn('clipboard PNG not read: ${e.code}');
+      return null;
+    }
+  }
+
+  /// Only folders of pasted pictures ([pasteFolderOf]) are deleted.
+  @override
+  Future<void> discardCopies(List<String> paths) async {
+    final root = pasteDirectory();
+    for (final path in paths) {
+      final folder = pasteFolderOf(path, root);
+      if (folder == null) continue;
+      try {
+        await Directory(folder).delete(recursive: true);
+      } on FileSystemException {
+        // Already gone, or in use; the next start sweeps it.
+      }
+    }
   }
 
   @override

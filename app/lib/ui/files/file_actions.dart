@@ -87,12 +87,16 @@ abstract final class FileActions {
     }
   }
 
+  /// The file of [item] FerryBeam keeps and can hand out ([keptFile]).
+  static LocalFile? kept(BuildContext context, FileItem item) =>
+      keptFile(item, desktop: AppScope.platformOf(context).isDesktop);
+
   /// "Show in folder" (computers): the file FerryBeam keeps, selected in
   /// Explorer, Finder or the Linux file manager. Only for that file: a copy
   /// saved elsewhere may have been moved or deleted since, and FerryBeam
   /// does not track it.
   static Future<void> reveal(BuildContext context, FileItem item) async {
-    final file = receivedFile(item);
+    final file = kept(context, item);
     if (file == null) return;
     final platform = AppScope.platformOf(context);
     await _guard(() => platform.reveal(file.path));
@@ -131,7 +135,7 @@ abstract final class FileActions {
   /// Save a copy outside FerryBeam: the photo library or Files on a phone,
   /// a "Save as" dialog (starting in Downloads) on a computer.
   static Future<void> save(BuildContext context, FileItem item) async {
-    final file = receivedFile(item);
+    final file = kept(context, item);
     if (file == null) return;
     final l = L10n.of(context);
     final platform = AppScope.platformOf(context);
@@ -170,7 +174,7 @@ abstract final class FileActions {
   /// folder). Called when a mouse drag starts on the file.
   static Future<void> dragOut(BuildContext context, FileItem item) async {
     final platform = AppScope.platformOf(context);
-    final file = receivedFile(item);
+    final file = kept(context, item);
     if (file == null || !platform.canDragOut) return;
     final copied = await _guard(() => platform.dragOut(file));
     if (copied != true || !context.mounted) return;
@@ -247,8 +251,9 @@ abstract final class FileActions {
             label: l.cancel,
             onPressed: () => Navigator.pop(context),
           ),
-          // Not for a file sent from here: the user has it already.
-          if (receivedFile(item) != null)
+          // Not for a file sent from where the user keeps it: they have
+          // it already.
+          if (kept(context, item) != null)
             FbDialogAction(
               label: l.fileSave,
               onPressed: () => Navigator.pop(context, 'save'),
@@ -297,7 +302,7 @@ abstract final class FileActions {
             label: l.cancel,
             onPressed: () => Navigator.pop(context),
           ),
-          if (receivedFile(item) != null)
+          if (kept(context, item) != null)
             FbDialogAction(
               label: l.fileSaveAs,
               onPressed: () => Navigator.pop(context, 'save'),

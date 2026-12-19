@@ -54,8 +54,8 @@ described in [messaging.md](messaging.md).
 
 | Method | Used on | The file |
 |---|---|---|
-| `send_files` | Desktop | Is referenced at its current absolute path, not copied. Paths inside the data directory are refused, except files FerryBeam keeps under `files/` (forwarding a received file). A folder that contains the data directory is refused. |
-| `send_files_moving` | Phones, browser | Is **moved** into `<data_dir>/files/sent/<16 random hex digits>/` (a rename on the same volume, otherwise copy then delete), then sent from there. The app passes temporary copies it made of what the user picked; the originals disappear. Paths inside the data directory, or containing it, are refused. |
+| `send_files` | Desktop (files the user picked, dropped or pasted) | Is referenced at its current absolute path, not copied. Paths inside the data directory are refused, except files FerryBeam keeps under `files/` (forwarding a received file). A folder that contains the data directory is refused. |
+| `send_files_moving` | Phones, browser; on desktop, pictures pasted from the clipboard | Is **moved** into `<data_dir>/files/sent/<16 random hex digits>/` (a rename on the same volume, otherwise copy then delete), then sent from there. The app passes temporary copies it made of what the user picked; the originals disappear. Paths inside the data directory, or containing it, are refused. |
 
 The sender records the source's size and modification time. If the file is later changed or removed, the
 entry becomes `SourceUnavailable` the next time someone asks for it, and an `Error` event with code
@@ -210,7 +210,7 @@ A receiver could claim agreement it did not get; the data stays end-to-end encry
 <data_dir>/
   files/                                   written only by the core
     received/<first 16 hex digits of author>-<stamp>/<sanitized name>      received files (and .fbpart while downloading)
-    sent/<16 random hex digits>/<name or folder>                           files handed over for sending (phones)
+    sent/<16 random hex digits>/<name or folder>                           files handed over for sending (phones, browser, pictures pasted on desktop)
 ```
 
 - Each received item has its own folder, so the stored name is simply the sanitized original name. A folder's

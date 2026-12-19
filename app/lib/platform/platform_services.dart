@@ -5,12 +5,18 @@ import 'package:flutter/widgets.dart';
 /// Text and files handed to the app from outside: the share sheet (Android,
 /// and the iOS share extension), or the clipboard.
 class SharedPayload {
-  const SharedPayload({this.text, this.paths = const []});
+  const SharedPayload({this.text, this.paths = const [], this.copies = false});
 
   final String? text;
 
   /// Absolute paths the backend can read.
   final List<String> paths;
+
+  /// The [paths] are copies the app made and owns, e.g. a picture pasted
+  /// from the clipboard: sending hands them over
+  /// (`AppController.sendFiles(appCopies: true)`), dropping them deletes
+  /// them ([PlatformServices.discardCopies]).
+  final bool copies;
 
   bool get isEmpty => (text == null || text!.trim().isEmpty) && paths.isEmpty;
 }
@@ -218,8 +224,17 @@ abstract class PlatformServices {
   Future<List<String>> preparePhotos(List<String> paths);
   Future<String?> pickDirectory();
 
-  /// Clipboard contents: text, or files copied in the file manager.
+  /// Clipboard contents. Computers, in this order: files copied in the file
+  /// manager; text that is not blank (copying cells in a spreadsheet puts
+  /// a picture of them there too); a picture (a screenshot, "Copy image"),
+  /// written to a new PNG file the app owns ([SharedPayload.copies]). A
+  /// picture that cannot be read counts as none. Phones: text.
   Future<SharedPayload> readClipboard();
+
+  /// Deletes copies the app made ([SharedPayload.copies]) that will not be
+  /// sent after all. Best effort; never touches anything else.
+  Future<void> discardCopies(List<String> paths);
+
   Future<void> copyText(String text);
 
   /// Puts the picture at [path] on the clipboard as a picture, for pasting
@@ -578,6 +593,13 @@ class NoopPlatformServices implements PlatformServices {
 
   @override
   Future<SharedPayload> readClipboard() async => clipboard;
+
+  /// Every list passed to [discardCopies].
+  final List<List<String>> discarded = [];
+
+  @override
+  Future<void> discardCopies(List<String> paths) async =>
+      discarded.add([...paths]);
 
   @override
   Future<void> copyText(String text) async => copied = text;

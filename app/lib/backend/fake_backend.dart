@@ -525,6 +525,13 @@ class FakeBackend implements FerryBeamBackend {
   Future<List<ItemId>> sendFilesMoving(List<String> paths, SendTo to) async {
     final ids = await sendFiles(paths, to);
     movedPaths.addAll(paths);
+    // The core keeps what it was handed in its own storage.
+    for (final id in ids) {
+      final file = _file(id);
+      if (file == null) continue;
+      _replace(file.copyWith(internal: true));
+      _changed(id);
+    }
     return ids;
   }
 

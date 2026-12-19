@@ -1,10 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../backend/backend.dart';
 import '../../l10n/gen/l10n.dart';
 import '../../platform/photo_log.dart';
-import '../../platform/platform_services.dart' show UpdateMode;
+import '../../platform/platform_services.dart'
+    show PlatformServices, UpdateMode;
 import '../../theme/theme.dart';
 import '../devices/device_detail.dart';
 import '../format.dart';
@@ -711,7 +714,15 @@ class _ComposerState extends State<Composer> {
   final _text = TextEditingController();
   late final _focus = FocusNode(onKeyEvent: _onKey);
   final List<String> _staged = [];
+
+  /// The staged files that are copies the app made (a pasted picture,
+  /// [SharedPayload.copies]): handed over when sent, deleted when removed
+  /// from the box or left in it when the box goes away.
+  final Set<String> _copies = {};
   final _stagedScroll = ScrollController();
+
+  /// Kept for [dispose], where the widget tree can no longer be asked.
+  late PlatformServices _platform;
 
   /// Room for the staged files above the text field: two and a half rows
   /// of them (a row is 34 high, 6 apart, under 6 of padding).
@@ -725,11 +736,32 @@ class _ComposerState extends State<Composer> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _platform = AppScope.platformOf(context);
+  }
+
+  /// The box goes away with its conversation (another one is opened, or
+  /// the window switches between the wide and the narrow layout): pasted
+  /// pictures still in it are deleted, like other staged files are
+  /// forgotten.
+  @override
   void dispose() {
+    final copies = [
+      for (final path in _staged)
+        if (_copies.contains(path)) path,
+    ];
+    if (copies.isNotEmpty) unawaited(_platform.discardCopies(copies));
     _text.dispose();
     _focus.dispose();
     _stagedScroll.dispose();
     super.dispose();
+  }
+
+  /// "Remove" on a staged file; a pasted picture is deleted as well.
+  void _unstage(String path) {
+    setState(() => _staged.remove(path));
+    if (_copies.remove(path)) unawaited(_platform.discardCopies([path]));
   }
 
   /// Computers: Enter sends and Shift+Enter starts a new line; with "Press
@@ -782,24 +814,54 @@ class _ComposerState extends State<Composer> {
     if (to == null) return;
     final text = _text.text.trim();
     final files = [..._staged];
+    final copies = {..._copies};
     setState(() {
       _sending = true;
       _text.clear();
       _staged.clear();
+      _copies.clear();
     });
+    // Files referenced where they are, and copies the app made (pasted
+    // pictures), which the core takes over.
+    final referenced = [
+      for (final f in files)
+        if (!copies.contains(f)) f,
+    ];
+    final handedOver = [
+      for (final f in files)
+        if (copies.contains(f)) f,
+    ];
     // What has not gone out yet goes back into the box when a send fails,
-    // so nothing the user typed or staged is lost.
-    var filesSent = files.isEmpty;
+    // so nothing the user typed or staged is lost. The core checks a
+    // hand-over before it moves anything, so a copy that goes back is
+    // normally still where it was.
+    final unsent = [...files];
     try {
-      if (files.isNotEmpty) {
-        await app.sendFiles(files, to, from: widget.scope);
-        filesSent = true;
+      if (referenced.isNotEmpty) {
+        await app.sendFiles(referenced, to, from: widget.scope);
+        unsent.removeWhere(referenced.contains);
+      }
+      if (handedOver.isNotEmpty) {
+        await app.sendFiles(
+          handedOver,
+          to,
+          appCopies: true,
+          from: widget.scope,
+        );
+        unsent.removeWhere(handedOver.contains);
       }
       if (text.isNotEmpty) await app.sendText(text, to, from: widget.scope);
     } on BackendException catch (e) {
       if (mounted) {
-        _restoreUnsent(text, filesSent ? const [] : files);
+        _restoreUnsent(text, unsent, copies);
         showErrorSnackBar(context, e.code, e.message);
+      } else {
+        // The box is gone; nothing will send these any more.
+        final left = [
+          for (final f in unsent)
+            if (copies.contains(f)) f,
+        ];
+        if (left.isNotEmpty) unawaited(_platform.discardCopies(left));
       }
     } finally {
       if (mounted) setState(() => _sending = false);
@@ -807,9 +869,11 @@ class _ComposerState extends State<Composer> {
     }
   }
 
-  /// Puts unsent text and files back, ahead of anything typed meanwhile.
-  void _restoreUnsent(String text, List<String> files) {
+  /// Puts unsent text and files back, ahead of anything typed meanwhile;
+  /// those among [copies] stay marked as copies.
+  void _restoreUnsent(String text, List<String> files, Set<String> copies) {
     setState(() {
+      _copies.addAll(files.where(copies.contains));
       if (text.isNotEmpty) {
         final typed = _text.text;
         final restored = typed.isEmpty ? text : '$text\n$typed';
@@ -912,15 +976,22 @@ class _ComposerState extends State<Composer> {
   }
 
   /// Paste (Command-V on a Mac, Ctrl+V elsewhere): files copied in the
-  /// file manager (Finder, Explorer) are staged (a paste is not as
-  /// explicit as a drop, so it waits for Send); text goes into the field.
+  /// file manager (Finder, Explorer) and a copied picture (a screenshot,
+  /// "Copy image") are staged (a paste is not as explicit as a drop, so it
+  /// waits for Send); text goes into the field.
   Future<void> _paste() async {
-    final payload = await AppScope.platformOf(context).readClipboard();
-    if (!mounted) return;
+    final platform = AppScope.platformOf(context);
+    final payload = await platform.readClipboard();
+    if (!mounted) {
+      if (payload.copies) unawaited(platform.discardCopies(payload.paths));
+      return;
+    }
     if (payload.paths.isNotEmpty) {
       setState(() {
         for (final p in payload.paths) {
-          if (!_staged.contains(p)) _staged.add(p);
+          if (_staged.contains(p)) continue;
+          _staged.add(p);
+          if (payload.copies) _copies.add(p);
         }
       });
       return;
@@ -1023,10 +1094,7 @@ class _ComposerState extends State<Composer> {
                     runSpacing: 6,
                     children: [
                       for (final path in _staged)
-                        _StagedFile(
-                          path: path,
-                          onRemove: () => setState(() => _staged.remove(path)),
-                        ),
+                        _StagedFile(path: path, onRemove: () => _unstage(path)),
                     ],
                   ),
                 ),
