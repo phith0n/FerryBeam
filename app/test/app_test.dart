@@ -13,8 +13,10 @@ import 'package:ferrybeam/theme/theme.dart';
 import 'package:ferrybeam/ui/devices/device_detail.dart';
 import 'package:ferrybeam/ui/shell.dart' show conversationFromTap;
 import 'package:ferrybeam/ui/settings/connection_settings.dart';
+import 'package:ferrybeam/ui/timeline/conversation_list.dart';
 import 'package:ferrybeam/ui/timeline/entries.dart';
 import 'package:ferrybeam/ui/timeline/full_text_page.dart';
+import 'package:ferrybeam/ui/timeline/home_page.dart';
 import 'package:ferrybeam/ui/timeline/timeline_page.dart';
 import 'package:ferrybeam/ui/files/file_actions.dart';
 import 'package:ferrybeam/ui/files/safe_image.dart';
@@ -234,6 +236,33 @@ void main() {
       expect(find.textContaining('Design review'), findsOneWidget);
       // The list stays.
       expect(find.byKey(const ValueKey('conversation-all')), findsOneWidget);
+
+      await h.close(tester);
+    });
+
+    testWidgets('a wide window: the list can be dragged wider and narrower, '
+        'and a double-click puts it back', (tester) async {
+      final h = await pumpApp(tester);
+      final list = find.byType(ConversationList);
+      final handle = find.byKey(const ValueKey('list-resize-handle'));
+      expect(tester.getSize(list).width, HomePage.listWidth);
+
+      await tester.drag(handle, const Offset(60, 0));
+      await tester.pump();
+      expect(tester.getSize(list).width, greaterThan(HomePage.listWidth + 30));
+      expect(h.controller.listWidth, tester.getSize(list).width);
+
+      // Never narrower than the least, however far it is dragged.
+      await tester.drag(handle, const Offset(-600, 0));
+      await tester.pump();
+      expect(tester.getSize(list).width, HomePage.minListWidth);
+
+      await tester.tap(handle);
+      await tester.pump(kDoubleTapMinTime);
+      await tester.tap(handle);
+      await tester.pumpAndSettle();
+      expect(h.controller.listWidth, isNull);
+      expect(tester.getSize(list).width, HomePage.listWidth);
 
       await h.close(tester);
     });

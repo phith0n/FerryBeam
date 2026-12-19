@@ -164,10 +164,14 @@ class _ListHeader extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(width: 6),
-                      Text(
-                        status,
-                        key: const ValueKey('home-status'),
-                        style: context.text.bodySmall,
+                      Flexible(
+                        child: Text(
+                          status,
+                          key: const ValueKey('home-status'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: context.text.bodySmall,
+                        ),
                       ),
                     ],
                   ),
@@ -265,8 +269,12 @@ class _ConversationRow extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Expanded(
+                        // Every part gives way on a narrow list: nothing
+                        // here has a width it insists on.
+                        Flexible(
+                          flex: 3,
                           child: Text(
                             name,
                             maxLines: 1,
@@ -280,27 +288,36 @@ class _ConversationRow extends StatelessWidget {
                         ),
                         if (left) ...[
                           const SizedBox(width: 8),
-                          Text(
-                            l.conversationRemoved,
-                            style: context.text.labelSmall!.copyWith(
-                              color: c.inkFaint,
+                          Flexible(
+                            child: Text(
+                              l.conversationRemoved,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: context.text.labelSmall!.copyWith(
+                                color: c.inkFaint,
+                              ),
                             ),
                           ),
                         ],
                         if (last != null) ...[
                           const SizedBox(width: 8),
-                          Text(
-                            formatListTime(
-                              l,
-                              last.timestamp,
-                              DateTime.now(),
-                              locale,
-                            ),
-                            style: context.text.labelSmall!.copyWith(
-                              color: c.inkFaint,
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
-                              ],
+                          Flexible(
+                            flex: 2,
+                            child: Text(
+                              formatListTime(
+                                l,
+                                last.timestamp,
+                                DateTime.now(),
+                                locale,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: context.text.labelSmall!.copyWith(
+                                color: c.inkFaint,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
                             ),
                           ),
                         ],
@@ -388,10 +405,15 @@ class _ConversationRow extends StatelessWidget {
     final from = fromOther ? l.summaryFrom(last.authorName, '') : '';
     return Row(
       children: [
-        if (from.isNotEmpty) Text(from),
+        if (from.isNotEmpty)
+          Flexible(
+            child: Text(from, maxLines: 1, overflow: TextOverflow.ellipsis),
+          ),
         Icon(icon, size: 14, color: context.fb.inkFaint),
         const SizedBox(width: 4),
-        Flexible(child: Text(text)),
+        Flexible(
+          child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis),
+        ),
       ],
     );
   }

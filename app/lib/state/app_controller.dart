@@ -281,6 +281,7 @@ class AppController extends ChangeNotifier {
       }
     }
     lastTarget = _readLastTarget();
+    listWidth = _readListWidth();
     _wasList = listMode;
     await _reloadAll(announce: false);
     // Questions the core asked before this UI existed.
@@ -906,6 +907,47 @@ class AppController extends ChangeNotifier {
       file.writeAsStringSync(jsonEncode(connectionPrefs.toJson()));
     } catch (_) {
       // A preference that cannot be saved only means a default later.
+    }
+  }
+
+  /// Width the user gave the conversation list on a wide window by
+  /// dragging its edge; null = the usual width. Kept in
+  /// `<data dir>/ui-list-width.json`.
+  double? listWidth;
+
+  File? get _listWidthFile {
+    final dir = _config?.dataDir;
+    if (dir == null || dir.isEmpty) return null;
+    return File('$dir${Platform.pathSeparator}ui-list-width.json');
+  }
+
+  double? _readListWidth() {
+    final file = _listWidthFile;
+    if (file == null) return listWidth;
+    try {
+      final json = jsonDecode(file.readAsStringSync()) as Map<String, Object?>;
+      final w = json['width'];
+      return w is num && w.isFinite && w > 0 ? w.toDouble() : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Keeps the list's width (null = back to the usual one).
+  void setListWidth(double? width) {
+    if (width == listWidth) return;
+    listWidth = width;
+    _notify();
+    final file = _listWidthFile;
+    if (file == null) return;
+    try {
+      if (width == null) {
+        if (file.existsSync()) file.deleteSync();
+      } else {
+        file.writeAsStringSync(jsonEncode({'width': width}));
+      }
+    } catch (_) {
+      // Only the usual width next time.
     }
   }
 
