@@ -173,6 +173,7 @@ Future<_H> _pump(
   int tab = 0,
   int others = 3,
   String? sparkleFeedUrl,
+  DateTime Function()? clock,
   Locale locale = const Locale('en'),
   ThemeMode? themeMode,
 }) async {
@@ -195,6 +196,7 @@ Future<_H> _pump(
     currentVersion: '1.1.0',
     downloadRoot: _downloads.path,
     sparkleFeedUrl: sparkleFeedUrl,
+    clock: clock,
   );
   final controller = AppController(backend, updates: updates)
     ..setUiPrefs(uiPrefs);
@@ -226,6 +228,14 @@ Future<_H> _pump(
 /// Past the first automatic check (15 seconds after start).
 Future<void> _firstCheck(WidgetTester tester) async {
   await tester.pump(const Duration(seconds: 16));
+  await tester.pump();
+  await tester.pump();
+}
+
+/// The window loses the focus and gets it back.
+Future<void> _refocus(WidgetTester tester) async {
+  tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+  tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
   await tester.pump();
   await tester.pump();
 }
@@ -617,6 +627,50 @@ void main() {
     expect(_key('update-banner'), findsNothing);
     expect(h.updates.lastCheck, UpdateCheckResult.none);
     expect(h.updates.phase, UpdatePhase.idle);
+    await h.close(tester);
+  });
+
+  testWidgets('back in front: checks again once the last check is 4 hours '
+      'old', (tester) async {
+    var now = DateTime(2026, 12, 16, 9);
+    final h = await _pump(
+      tester,
+      mode: UpdateMode.download,
+      mac: true,
+      clock: () => now,
+    );
+    // Before the first check of the run: it comes by itself.
+    await _refocus(tester);
+    expect(h.service.checks, isEmpty);
+    await _firstCheck(tester);
+    expect(h.service.checks, hasLength(1));
+
+    now = now.add(const Duration(hours: 3, minutes: 59));
+    await _refocus(tester);
+    expect(h.service.checks, hasLength(1));
+
+    // Published meanwhile: the banner shows without waiting for the next
+    // daily check.
+    h.service.answer = _dmg120;
+    now = now.add(const Duration(minutes: 1));
+    await _refocus(tester);
+    expect(h.service.checks, hasLength(2));
+    expect(_key('update-banner'), findsOneWidget);
+
+    // Counted from that check, and a failed one counts too.
+    await _refocus(tester);
+    expect(h.service.checks, hasLength(2));
+    h.service.checkError = const UpdateFailure('network', 'offline');
+    now = now.add(const Duration(hours: 4));
+    await _refocus(tester);
+    await _refocus(tester);
+    expect(h.service.checks, hasLength(3));
+    expect(_key('update-banner'), findsOneWidget);
+
+    // The clock was set back: the age is unknown, so it checks.
+    now = now.subtract(const Duration(days: 2));
+    await _refocus(tester);
+    expect(h.service.checks, hasLength(4));
     await h.close(tester);
   });
 

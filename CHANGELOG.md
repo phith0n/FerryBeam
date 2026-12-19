@@ -7,6 +7,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- If you leave FerryBeam open for days, it now tells you about a new version sooner: it also looks for one when you
+  come back to it, not just once a day.
+
 ## 1.3.0 - 2026-12-16
 
 - On a computer, a copied picture, such as a screenshot or an image copied in a browser or chat app, can be pasted

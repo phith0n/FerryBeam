@@ -47,7 +47,9 @@ enum UpdateCheckResult {
 /// the node runs and forwards its changes to the widgets.
 ///
 /// * Automatic checks: [firstCheckDelay] after [start], then every
-///   [checkInterval] while the app runs. With "Check for updates
+///   [checkInterval] while the app runs, and when the app comes to the front
+///   [resumeCheckAfter] or more after the last one ([onResumed]), so an app
+///   that is never closed hears of an update sooner. With "Check for updates
 ///   automatically" (`UiPrefs.autoUpdateCheck`) off they run all the same,
 ///   but an ordinary update they find is not shown ([offered]); an
 ///   important or required one is. A failed check says nothing and changes
@@ -80,9 +82,12 @@ class UpdateController extends ChangeNotifier {
     String? downloadRoot,
     this.firstCheckDelay = const Duration(seconds: 15),
     this.checkInterval = const Duration(hours: 24),
+    this.resumeCheckAfter = const Duration(hours: 4),
     this.installTimeout = const Duration(minutes: 2),
     this.sparkleFeedUrl,
-  }) : downloadRoot =
+    DateTime Function()? clock,
+  }) : _clock = clock ?? DateTime.now,
+       downloadRoot =
            downloadRoot ??
            '${Directory.systemTemp.path}${Platform.pathSeparator}'
                'FerryBeam-update';
@@ -102,6 +107,11 @@ class UpdateController extends ChangeNotifier {
 
   final Duration firstCheckDelay;
   final Duration checkInterval;
+
+  /// How old the last check must be for [onResumed] to check again.
+  final Duration resumeCheckAfter;
+
+  final DateTime Function() _clock;
 
   /// How long the installer gets to close FerryBeam before the update counts
   /// as failed.
@@ -242,6 +252,11 @@ class UpdateController extends ChangeNotifier {
   Timer? _installWatch;
   Future<bool>? _running;
 
+  /// When the last check of this run began, whatever came of it (a failed
+  /// one counts too, so without a network not every switch to the app asks
+  /// again). Not stored: every start checks anyway.
+  DateTime? _lastCheckAt;
+
   /// [UpdateMode.systemInstall]: the APK downloaded and verified in this
   /// run, and where it is. Another "Update" hands the same file over again
   /// as long as it is still there.
@@ -336,6 +351,19 @@ class UpdateController extends ChangeNotifier {
     }
   }
 
+  /// The app came to the front (a desktop window got the focus, a phone
+  /// app was opened again): checks if the last check is [resumeCheckAfter]
+  /// old. Before the first check of this run there is nothing to do, it
+  /// comes by itself.
+  void onResumed() {
+    final last = _lastCheckAt;
+    if (last == null || _disposed) return;
+    final age = _clock().difference(last);
+    // Negative: the computer's clock was set back, the age is unknown.
+    if (!age.isNegative && age < resumeCheckAfter) return;
+    unawaited(_check(manual: false));
+  }
+
   /// "Check for updates" under About.
   Future<void> checkNow() => _check(manual: true);
 
@@ -367,6 +395,7 @@ class UpdateController extends ChangeNotifier {
   Future<bool> _fetch() async {
     final name = _platformName;
     if (name == null) return false;
+    _lastCheckAt = _clock();
     try {
       final found = await service.check(name, currentVersion);
       if (_disposed) return true;

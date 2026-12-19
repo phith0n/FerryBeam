@@ -74,12 +74,14 @@ Future<void> captureApp(String path) async {
 
 class _FerryBeamAppState extends State<FerryBeamApp> {
   /// Back in the foreground: who is really still there is asked at once
-  /// (a device may have vanished unseen meanwhile).
+  /// (a device may have vanished unseen meanwhile), and whether there is an
+  /// update if that was not asked for hours.
   late final AppLifecycleListener _lifecycle = AppLifecycleListener(
     onResume: () {
       if (widget.controller.ready) {
         unawaited(widget.controller.backend.checkPresence().catchError((_) {}));
       }
+      widget.controller.updates?.onResumed();
     },
     onStateChange: _logLifecycle,
   );

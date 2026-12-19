@@ -531,12 +531,13 @@ user's own file where they keep it, so preview and "open with" accept it outside
 ### Updates
 
 The apps look for a newer version themselves (`state/update_controller.dart`, owned by `AppController` as
-`updates`): 15 seconds after the node has started, then every 24 hours while the app runs (on an iPhone that is
-in practice each time the app is opened, since timers stop while iOS has it suspended). A check that fails says
-nothing and changes nothing, so no network and local-network-only use are unaffected. "Check for updates
-automatically" in Advanced settings (`autoUpdateCheck`, on by default, never asked at first launch) decides
-whether an ordinary update found by these checks is shown: with it off the checks still run, but only an
-important or required update appears. An update found by "Check for updates" under Settings > About always shows.
+`updates`): 15 seconds after the node has started, then every 24 hours while the app runs, and when the app comes
+to the front (a desktop window gets the focus, a phone app is opened again) and the last check is at least 4 hours
+old. A check that fails says nothing and changes nothing, so no network and local-network-only use are unaffected.
+"Check for updates automatically" in Advanced settings (`autoUpdateCheck`, on by default, never asked at first
+launch) decides whether an ordinary update found by these checks is shown: with it off the checks still run, but
+only an important or required update appears. An update found by "Check for updates" under Settings > About always
+shows.
 
 The check itself is in Rust (`ferrybeam_api::update`, reached through the bridge's free functions `check_update`,
 `download_update` and `update_download_progress` in `app/rust/src/api/update.rs`; Dart sees them as
