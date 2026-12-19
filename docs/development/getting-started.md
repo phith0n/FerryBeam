@@ -67,9 +67,32 @@ SDK) for the current shell. Source one before running any command in this guide:
 | Script | Shell | Notes |
 |---|---|---|
 | `scripts/env-macos.sh` | zsh / bash on macOS | Assumes the Homebrew layout: `android-commandlinetools` cask as the SDK root, rustup in `~/.cargo`, a JDK 21 found by `/usr/libexec/java_home -v 21`. Puts the SDK's `adb` ahead of any other copy. The macOS build scripts in `app/tool/` source it themselves. |
-| `scripts/env.sh` | Git Bash on Windows | Tool locations are hard-coded for one Windows machine layout; edit the paths for yours. |
+| `scripts/env.sh` | Git Bash on Windows | See below for tool locations. |
 | `scripts/env.ps1` | PowerShell on Windows | Same as `env.sh`. Dot-source it: `. scripts\env.ps1`. |
 | `scripts/dev-firewall.ps1` | PowerShell, as administrator | Optional, Windows only. `-Apply` turns off the "a new app was blocked" prompt (every freshly compiled test binary would trigger it), allows LAN-only inbound traffic for the FerryBeam GUI and CLI executables at fixed paths under a list of checkout directories, and removes allow rules left behind by earlier prompts. `-Revert` undoes it. Edit the list of checkout roots in the script to match where your clones live, then re-run `-Apply`. Loopback traffic is never blocked, so same-machine tests work without it; LAN tests against a phone need it. |
+
+On Windows the scripts find the tools in this order: `scripts/env.local.ps1` (PowerShell) or `scripts/env.local.sh`
+(Git Bash) if it exists, then variables already set in the environment, then default locations (Android Studio's
+SDK in `%LOCALAPPDATA%\Android\Sdk`, rustup in `~/.cargo`). The local files are git-ignored and hold one
+computer's paths:
+
+```powershell
+# scripts/env.local.ps1
+$env:ANDROID_HOME = 'D:\tools\android-sdk'
+$env:JAVA_HOME = 'C:\Program Files\Zulu\zulu-21'
+$env:FLUTTER_ROOT = 'D:\tools\flutter'                # its bin directory goes on PATH
+$env:PROTOC = 'D:\tools\protobuf\bin\protoc.exe'
+$FbExtraPaths = @('D:\tools\adb\platform-tools')     # optional; put ahead of everything else
+```
+
+```bash
+# scripts/env.local.sh
+export ANDROID_HOME='D:/tools/android-sdk'
+export JAVA_HOME='C:/Program Files/Zulu/zulu-21'
+export FLUTTER_ROOT='D:/tools/flutter'
+export PROTOC='D:/tools/protobuf/bin/protoc.exe'
+FB_EXTRA_PATHS='/d/tools/adb/platform-tools'          # optional, colon-separated
+```
 
 ## First-time setup notes
 
