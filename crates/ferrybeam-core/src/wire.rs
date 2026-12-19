@@ -30,6 +30,9 @@ pub const CLOSE_REMOVED: u32 = 4;
 /// Close code: the remote has just been recognized as a member; it should
 /// connect again for a full session.
 pub const CLOSE_RETRY: u32 = 6;
+/// Close code: the remote did not answer a liveness check in time (it is
+/// gone; a new connection is dialed as usual).
+pub const CLOSE_UNRESPONSIVE: u32 = 7;
 
 /// Largest sync frame accepted.
 pub const MAX_SYNC_FRAME: usize = 8 * 1024 * 1024;

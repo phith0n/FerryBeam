@@ -48,6 +48,10 @@ abstract class FbNode implements RustOpaqueInterface {
 
   Future<void> cancel({required FbItemId id});
 
+  /// `Node::check_presence`: every connected device is asked to answer
+  /// now; silent ones go offline within seconds.
+  Future<void> checkPresence();
+
   Future<FbCircle> circle();
 
   /// Cleanup by rule: `older_than_secs` (kept for at least that long) and
@@ -286,8 +290,8 @@ class FbConfig {
   final bool enableBle;
 
   /// `Tuning::shared_relay_file_cap`: the largest file that may travel
-  /// over a shared relay (official / iroh public), in bytes. `None` = no
-  /// cap.
+  /// over a shared relay (official / iroh public), in bytes. `None` keeps
+  /// the core's default (100 MiB).
   final PlatformInt64? sharedRelayFileCap;
 
   const FbConfig({

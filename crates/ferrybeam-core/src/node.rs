@@ -1754,6 +1754,18 @@ impl Node {
         net::kick_all(&self.inner);
         server_link::network_changed(&self.inner);
         crate::ble_mgr::network_changed(&self.inner);
+        // A session that rode on the old network may be dead without QUIC
+        // knowing yet.
+        crate::sync::request_check_all(&self.inner, "network changed");
+    }
+
+    /// Checks now whether every connected device still answers; those that
+    /// do not are reported offline within seconds instead of after QUIC's
+    /// idle timeout (about 30 s). For moments when presence may have
+    /// changed unseen, e.g. the app returning to the foreground. Returns at
+    /// once; the outcome arrives as `Event::PeerState`.
+    pub fn check_presence(&self) {
+        crate::sync::request_check_all(&self.inner, "asked");
     }
 
     /// Attaches the platform's Bluetooth driver. Does nothing unless

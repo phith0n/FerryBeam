@@ -313,6 +313,9 @@ class RustBackend implements FerryBeamBackend {
       _call((n) => n.setPushToken(token: token));
 
   @override
+  Future<void> checkPresence() => _call((n) => n.checkPresence());
+
+  @override
   Future<void> handlePush(Map<String, String> payload) =>
       _call((n) => n.handlePush(payload: jsonEncode(payload)));
 

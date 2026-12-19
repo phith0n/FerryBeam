@@ -610,6 +610,12 @@ class FakeBackend implements FerryBeamBackend {
   @override
   Future<void> setPushToken(String? token) async => pushToken = token;
 
+  /// How often [checkPresence] was called.
+  int presenceChecks = 0;
+
+  @override
+  Future<void> checkPresence() async => presenceChecks++;
+
   @override
   Future<void> handlePush(Map<String, String> payload) async {
     handledPushes.add(payload);

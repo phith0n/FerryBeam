@@ -1071,6 +1071,17 @@ impl FbNode {
         on_rt(async move { Ok(node.handle_push(&payload).await?) }).await
     }
 
+    /// `Node::check_presence`: every connected device is asked to answer
+    /// now; silent ones go offline within seconds.
+    pub async fn check_presence(&self) -> Result<(), FbError> {
+        let node = self.node.clone();
+        on_rt(async move {
+            node.check_presence();
+            Ok(())
+        })
+        .await
+    }
+
     pub async fn network_changed(&self) -> Result<(), FbError> {
         let node = self.node.clone();
         on_rt(async move {

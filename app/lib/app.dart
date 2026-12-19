@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -58,9 +59,20 @@ Future<void> captureApp(String path) async {
 }
 
 class _FerryBeamAppState extends State<FerryBeamApp> {
+  /// Back in the foreground: who is really still there is asked at once
+  /// (a device may have vanished unseen meanwhile).
+  late final AppLifecycleListener _lifecycle = AppLifecycleListener(
+    onResume: () {
+      if (widget.controller.ready) {
+        unawaited(widget.controller.backend.checkPresence().catchError((_) {}));
+      }
+    },
+  );
+
   @override
   void initState() {
     super.initState();
+    _lifecycle;
     final path = widget.options.shotPath;
     if (kTestHooks && path != null) {
       Future<void>.delayed(widget.options.shotDelay, () async {
@@ -68,6 +80,12 @@ class _FerryBeamAppState extends State<FerryBeamApp> {
         if (widget.options.quitAfterShot) await widget.platform.quit();
       });
     }
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    super.dispose();
   }
 
   @override

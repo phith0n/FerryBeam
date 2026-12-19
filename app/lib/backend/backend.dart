@@ -153,6 +153,11 @@ abstract interface class FerryBeamBackend {
   /// `node.set_push_token(token)`; `null` unregisters.
   Future<void> setPushToken(String? token);
 
+  /// `node.check_presence()`: asks every connected device to answer now;
+  /// silent ones are reported offline within seconds (the app calls it
+  /// when it returns to the foreground).
+  Future<void> checkPresence();
+
   /// `node.handle_push(payload)`: called when a push wakes the app. The
   /// payload is the FCM data map (`t`, `from`, `p`).
   Future<void> handlePush(Map<String, String> payload);

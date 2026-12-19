@@ -26,7 +26,7 @@ use std::{
 use iroh::endpoint::{Connection, RecvStream, SendStream};
 use tokio::sync::{broadcast, mpsc, Notify};
 use tokio_util::sync::CancellationToken;
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
 
 use crate::{
     error::{Error, Result},
@@ -40,7 +40,7 @@ use crate::{
     types::{CircleId, ConnState, DeviceId, ItemId},
     wire::{
         read_frame, read_frame_timeout, write_frame, ALPN_SYNC, CLOSE_DUPLICATE, CLOSE_NOT_MEMBER,
-        CLOSE_OK, CLOSE_PROTOCOL, CLOSE_RETRY, MAX_SYNC_FRAME,
+        CLOSE_OK, CLOSE_PROTOCOL, CLOSE_RETRY, CLOSE_UNRESPONSIVE, MAX_SYNC_FRAME,
     },
 };
 
@@ -73,21 +73,51 @@ const STASH_WINDOW: Duration = Duration::from_secs(600);
 /// this long; shorter drops from a direct path are not reported at all.
 const RELAY_SETTLE: Duration = Duration::from_secs(3);
 
-/// How long an established session may take to answer a liveness probe
-/// before a newer connection from the same peer replaces it.
+/// Shortest time a session may take to answer a liveness probe. Slow
+/// paths get longer: see [`probe_timeout`].
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 
+/// Longest wait for a probe's answer, whatever the path's round trip.
+const PROBE_TIMEOUT_MAX: Duration = Duration::from_secs(15);
+
+/// A message sent on a session that brought nothing back from the peer in
+/// this long asks for a liveness check.
+const UNANSWERED_CHECK: Duration = Duration::from_secs(4);
+
+/// How long to wait for a probe's answer on `conn`: four round trips of
+/// its current path (a busy Bluetooth link can take seconds), at least
+/// [`PROBE_TIMEOUT`].
+fn probe_timeout(conn: &Connection) -> Duration {
+    let rtt = crate::net::selected_path(conn)
+        .map(|(_, rtt)| rtt)
+        .unwrap_or_default();
+    (rtt * 4).clamp(PROBE_TIMEOUT, PROBE_TIMEOUT_MAX)
+}
+
 /// Handle to check whether an established session still answers.
+///
+/// Presence has one authority: whether the session answers. A probe that
+/// gets no answer closes the connection, which reports the peer offline
+/// (and the dial loop tries again). Events that make it worth asking (a
+/// message nobody answered, a network change, the app coming back) only
+/// request a check ([`request_check`]); they decide nothing themselves.
 #[derive(Clone)]
 pub(crate) struct Liveness {
     tx: mpsc::Sender<WriterCmd>,
     /// Counts frames received on the session.
     frames: Arc<AtomicU64>,
+    /// A check is running: further requests join it.
+    checking: Arc<AtomicBool>,
 }
 
 impl Liveness {
     /// Sends a ping and reports whether anything came back in time.
     async fn probe(&self, conn: &Connection) -> bool {
+        self.probe_for(conn, PROBE_TIMEOUT).await
+    }
+
+    /// [`Liveness::probe`] with its own deadline.
+    async fn probe_for(&self, conn: &Connection, timeout: Duration) -> bool {
         let before = self.frames.load(Ordering::Relaxed);
         let ping = frame(Kind::Ping(proto::SyncPing {
             nonce: rand::random(),
@@ -95,7 +125,7 @@ impl Liveness {
         if self.tx.send(WriterCmd::Frame(ping)).await.is_err() {
             return false;
         }
-        let deadline = tokio::time::Instant::now() + PROBE_TIMEOUT;
+        let deadline = tokio::time::Instant::now() + timeout;
         loop {
             if self.frames.load(Ordering::Relaxed) != before {
                 return true;
@@ -106,6 +136,78 @@ impl Liveness {
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
     }
+}
+
+/// Checks now whether `peer`'s session still answers; one that does not is
+/// closed (the peer goes offline, the dial loop takes over). A check
+/// already running for that session is joined. No session: nothing to do.
+pub(crate) fn request_check(inner: &Arc<Inner>, peer: &DeviceId, why: &'static str) {
+    let session = {
+        let peers = lock(&inner.peers);
+        peers
+            .get(peer)
+            .and_then(|s| s.session.as_ref())
+            .filter(|s| s.conn.close_reason().is_none())
+            .map(|s| (s.conn.clone(), s.liveness.clone()))
+    };
+    let Some((conn, liveness)) = session else {
+        return;
+    };
+    if liveness.checking.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let peer = *peer;
+    inner.rt.spawn(async move {
+        let timeout = probe_timeout(&conn);
+        let alive = liveness.probe_for(&conn, timeout).await;
+        liveness.checking.store(false, Ordering::Release);
+        if !alive && conn.close_reason().is_none() {
+            info!(
+                peer = %peer.short(),
+                why,
+                timeout_ms = timeout.as_millis() as u64,
+                "session did not answer a liveness check; closing it"
+            );
+            conn.close(CLOSE_UNRESPONSIVE.into(), b"");
+        }
+    });
+}
+
+/// [`request_check`] for every peer with a session.
+pub(crate) fn request_check_all(inner: &Arc<Inner>, why: &'static str) {
+    let peers: Vec<DeviceId> = lock(&inner.peers)
+        .iter()
+        .filter(|(_, s)| s.session.is_some())
+        .map(|(d, _)| *d)
+        .collect();
+    for peer in peers {
+        request_check(inner, &peer, why);
+    }
+}
+
+/// After messages went to `peer`: if nothing at all comes back from it
+/// within [`UNANSWERED_CHECK`] (not even the acknowledgement), ask for a
+/// liveness check.
+fn check_if_unanswered(inner: &Arc<Inner>, peer: &DeviceId) {
+    let frames = {
+        let peers = lock(&inner.peers);
+        peers
+            .get(peer)
+            .and_then(|s| s.session.as_ref())
+            .map(|s| s.liveness.frames.clone())
+    };
+    let Some(frames) = frames else {
+        return;
+    };
+    let before = frames.load(Ordering::Relaxed);
+    let inner = inner.clone();
+    let peer = *peer;
+    inner.rt.clone().spawn(async move {
+        tokio::time::sleep(UNANSWERED_CHECK).await;
+        if frames.load(Ordering::Relaxed) == before {
+            request_check(&inner, &peer, "message unanswered");
+        }
+    });
 }
 
 enum WriterCmd {
@@ -729,6 +831,7 @@ fn register(
     let liveness = Liveness {
         tx: cmd_tx.clone(),
         frames: Arc::new(AtomicU64::new(0)),
+        checking: Arc::new(AtomicBool::new(false)),
     };
     {
         let mut peers = lock(&inner.peers);
@@ -1200,6 +1303,7 @@ async fn send_msgs(
         }
         if !owed.is_empty() {
             write_frame(send, &frame(Kind::Msgs(proto::SyncMsgs { msgs: owed }))).await?;
+            check_if_unanswered(inner, peer);
         }
     }
     Ok(())
