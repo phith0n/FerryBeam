@@ -18,10 +18,7 @@ export type DeviceId = string;
 /** `ItemId`: `"<author hex>:<stamp>"`. */
 export type ItemId = string;
 
-/**
- * `Platform` (`#[serde(rename_all = "lowercase")]`). `web` is not in the core
- * yet (web shape): the web device needs a platform of its own.
- */
+/** `Platform` (`#[serde(rename_all = "lowercase")]`). `web` is this page's own. */
 export type Platform = 'windows' | 'android' | 'linux' | 'macos' | 'ios' | 'cli' | 'web';
 
 /** `ConnState`. `relay` and `bluetooth` are slow links. */

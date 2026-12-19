@@ -11,20 +11,21 @@ crate-type = ["cdylib", "rlib"]
 
 [features]
 default = []
-# The surface the test page (`www/`) drives: a node behind a handful of
-# calls, and the file system self-test. Not for a shipped build.
-test-page = [
-    "ferrybeam-core/web-self-test",
-    "dep:serde",
-    "dep:serde_json",
-    "dep:tracing",
-    "dep:tracing-subscriber",
-]
+# For development builds of the page, never for a shipped one: the core's
+# log in the worker's console and the file system self-test.
+dev-tools = ["ferrybeam-core/web-self-test", "dep:tracing", "dep:tracing-subscriber"]
 
-# Everything is for the browser; on other targets the crate is empty, so
-# workspace-wide native builds and tests pass over it.
-[target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dependencies]
+[dependencies]
+# What also builds (and is tested) outside a browser: the key protector and
+# the reading of the page's JSON.
 ferrybeam-core = { path = "../ferrybeam-core" }
+chacha20poly1305 = "0.10"
+rand = "0.10"
+serde_json = "1"
+zeroize = "1.9"
+
+# The module itself: only for the browser.
+[target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dependencies]
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
@@ -33,13 +34,14 @@ web-sys = { version = "0.3", features = [
     "File",
     "FileSystemDirectoryHandle",
     "FileSystemGetDirectoryOptions",
+    "FileSystemGetFileOptions",
+    "FileSystemRemoveOptions",
     "StorageManager",
     "WorkerGlobalScope",
     "WorkerNavigator",
     "console",
 ] }
+serde = "1"
 tokio = { version = "1.49", features = ["sync"] }
-serde = { version = "1", optional = true }
-serde_json = { version = "1", optional = true }
 tracing = { version = "0.1", optional = true }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"], optional = true }

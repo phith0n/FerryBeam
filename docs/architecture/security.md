@@ -65,6 +65,17 @@ written. A protector that fails to round-trip the key is never trusted with it.
 | macOS | Sealed the same way; the KEK is kept in the user's login keychain with checks on its access list. Without the KEK the app does not start; it never falls back to an unprotected key and never replaces a key it could not open. |
 | iOS | Sealed the same way; the KEK is in the data-protection keychain in FerryBeam's own access group, accessible after first unlock, this device only (not synced to iCloud, not restored onto another phone). No fallback, as on macOS. |
 | CLI | Stored as is in a file only the owner can read (mode `0600` on Unix, an owner-only ACL on Windows). If the permissions cannot be set, no key is written. |
+| Browser (web page) | Sealed the same way, in the page's origin private file system. The KEK is stored in IndexedDB encrypted with AES-256-GCM under a `CryptoKey` the browser generated as non-extractable. Without the KEK the device does not start; no fallback, and a key that does not open is never replaced. |
+
+A browser offers a page no keychain, so the browser row is weaker than the others. It keeps the identity key from
+being read as plain bytes out of the origin's stored files, and no script can export the key that wraps the KEK.
+It does not protect against script that runs in the page's origin (the page as served, anything injected into it,
+an extension with access to the page): such script can have the browser decrypt the KEK, or simply use the running
+device. Nor against someone who can read the browser's profile on disk: browsers do not keep non-extractable keys in
+the operating system's key store. What protects a web device is therefore the integrity of the page itself: it loads
+no code from other origins, runs under a Content-Security-Policy without inline script or `eval`, and connects only
+to the relay and the server (see [web/README.md](../../web/README.md)). A user of the web page trusts the host that
+serves it in a way a user of the apps does not.
 
 On iOS, the notification service extension decrypts mailbox envelopes in pushes while the app is not running. It holds
 the envelope-opening key (the X25519 form of the device's secret scalar, which can also sign as the device) in a

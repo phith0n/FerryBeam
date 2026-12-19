@@ -1,32 +1,64 @@
 // What the browser must offer, and the rule that only one tab runs the device.
 
-/** The browser has what the web device needs. */
+import { DEVICE_LOCK } from './backend/config';
+
+/**
+ * The browser has what the web device needs: a secure context, WebAssembly
+ * in a module worker, the origin private file system, IndexedDB and Web
+ * Crypto for the device's key, Web Locks for "one tab", WebSocket and
+ * `fetch` to reach the other devices. (Whether workers get synchronous file
+ * access, which only a worker can tell, is checked by the worker itself:
+ * the device then fails to start with `unsupported`.)
+ */
 export function browserSupported(): boolean {
-  const g = globalThis as typeof globalThis & { WebAssembly?: unknown };
+  const g = globalThis as typeof globalThis & { WebAssembly?: { instantiate?: unknown } };
   return (
+    g.isSecureContext === true &&
     typeof g.WebAssembly === 'object' &&
+    typeof g.WebAssembly.instantiate === 'function' &&
     typeof Worker === 'function' &&
+    typeof WebSocket === 'function' &&
+    typeof fetch === 'function' &&
     typeof indexedDB === 'object' &&
     indexedDB !== null &&
+    typeof crypto?.subtle?.generateKey === 'function' &&
     typeof navigator !== 'undefined' &&
-    'locks' in navigator &&
-    typeof navigator.storage?.getDirectory === 'function' &&
-    globalThis.isSecureContext === true &&
-    typeof crypto?.subtle === 'object'
+    typeof navigator.locks?.request === 'function' &&
+    typeof navigator.locks.query === 'function' &&
+    typeof navigator.storage?.getDirectory === 'function'
   );
 }
 
-const LOCK = 'ferrybeam-device';
+/**
+ * Whoever runs the device holds its Web Lock (`DEVICE_LOCK`): the worker of
+ * the real backend for as long as it lives, the page itself for the
+ * development fake (`holdDeviceLock`). So "another tab runs the device" has
+ * one meaning for the page and the core.
+ *
+ * Resolves true when no tab runs the device right now, false when one does.
+ * With `wait`, resolves (true) only once that tab has let go. The lock is
+ * not kept: starting the backend takes it.
+ */
+export async function deviceFree(wait: boolean): Promise<boolean> {
+  if (wait) {
+    await navigator.locks.request(DEVICE_LOCK, () => undefined);
+    return true;
+  }
+  const { held } = await navigator.locks.query();
+  return !(held ?? []).some((lock) => lock.name === DEVICE_LOCK);
+}
 
 /**
- * Takes the device lock for the life of this page. Resolves true when this
- * tab holds it; false at once when another tab does. With `wait`, resolves
- * (true) only once the other tab has let go.
+ * For a backend that runs in the page (the development fake): takes the
+ * device's lock for the life of the page. False when another tab has it.
+ * Asking again in a page that holds it is true.
  */
-export function takeTabLock(wait: boolean): Promise<boolean> {
-  return new Promise((resolve) => {
-    void navigator.locks.request(LOCK, { ifAvailable: !wait }, (lock) => {
+let holding: Promise<boolean> | null = null;
+export function holdDeviceLock(): Promise<boolean> {
+  holding ??= new Promise<boolean>((resolve) => {
+    void navigator.locks.request(DEVICE_LOCK, { ifAvailable: true }, (lock) => {
       if (!lock) {
+        holding = null;
         resolve(false);
         return undefined;
       }
@@ -35,6 +67,7 @@ export function takeTabLock(wait: boolean): Promise<boolean> {
       return new Promise<void>(() => {});
     });
   });
+  return holding;
 }
 
 /** A name for this browser device the first time it starts: "Chrome on Mac". */

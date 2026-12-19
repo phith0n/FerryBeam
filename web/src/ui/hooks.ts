@@ -9,7 +9,13 @@ export function useStore(): AppStore {
   const store = useContext(StoreContext);
   if (!store) throw new Error('no store');
   const [, setVersion] = useState(0);
-  useEffect(() => store.subscribe(() => setVersion((n) => n + 1)), [store]);
+  useEffect(() => {
+    const unsubscribe = store.subscribe(() => setVersion((n) => n + 1));
+    // The store may have changed between this render and now (effects run
+    // after paint, later still in a tab that is not shown): render once more.
+    setVersion((n) => n + 1);
+    return unsubscribe;
+  }, [store]);
   return store;
 }
 

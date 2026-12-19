@@ -25,7 +25,8 @@ encrypted; the official services only pass on ciphertext.
 | Command line client `ferrybeam` | `crates/ferrybeam-cli` | A full FerryBeam device for technical users and scripts, built on the same `Node`. `ferrybeam run` keeps a node online and serves one-shot commands from other terminals over a local, token-protected channel. See [cli.md](../reference/cli.md). |
 | Flutter app | `app/` | The graphical app for Windows, Android, macOS and iOS. The Dart UI calls the core through a thin bridge. Platform code (Kotlin, Swift, C++) provides key storage, push notifications and the Bluetooth radio. See [app.md](../development/app.md). |
 | Bridge `ferrybeam_bridge` | `app/rust` | flutter_rust_bridge glue between Dart and the core, plus the platform key protectors. Built separately from the Rust workspace. |
-| Browser module `ferrybeam-web` | `crates/ferrybeam-web` | The core built as WebAssembly for a dedicated Web Worker, with the worker's start-up (single-instance lock, storage) and a test page that drives a node. On other targets the crate is empty. |
+| Browser module `ferrybeam-web` | `crates/ferrybeam-web` | The core built as WebAssembly for a dedicated Web Worker: the worker's start-up (single-instance lock, storage), the key protector for a browser, and the node behind calls that take and return JSON. |
+| Web page | `web/` | The page for browsers (Vite, TypeScript, Preact). Its backend posts each call to the worker that runs the browser module. See [web/README.md](../../web/README.md). |
 | API crate `ferrybeam-api` | `crates/ferrybeam-api` | The contract between devices and the server: JSON types, error codes, limits, the `FB1` request signature, and an async client. It does not depend on iroh. |
 | Server `ferrybeam-server` | `crates/ferrybeam-server` | A lightweight intermediary (axum + SQLite): device registration, the text **mailbox** for offline devices, **push / wake** notifications, and the admission callback for the relay. See [server-api.md](../reference/server-api.md). |
 | Relay `iroh-relay` | `deploy/` | The official, unmodified iroh relay. Forwards encrypted QUIC packets between devices that cannot reach each other directly, at a limited rate. See [deployment.md](../operations/deployment.md). |
@@ -138,6 +139,18 @@ which exists in dedicated workers only, reads and writes without waiting. `sys/w
 The browser gives the endpoint no sockets: a node there reaches other devices through its relay only, without mDNS,
 port mapping or Bluetooth, and its host holds a Web Lock so that the same device never runs in two tabs.
 
+#### The device's key in a browser
+
+A browser has no keychain a page can use. The identity key is sealed like on Android and macOS (ChaCha20-Poly1305
+under a 32 byte key-encryption key, format `FBS1`), and the key-encryption key is kept in IndexedDB encrypted by an
+AES-GCM `CryptoKey` that the browser generated as non-extractable: script can use that key but never read it. Without
+the key-encryption key the node does not start; an identity that does not open is never replaced by a new one. What
+this does and does not protect against is in [security.md](security.md#device-keys-and-their-storage).
+
+Giving a device up ("sign out of this device") removes everything of it. The worker that runs the device has its
+files open, so it only writes a mark; the page ends it, and the next worker removes the key, the files and the
+database before it opens anything. A removal that is interrupted is finished by the next start.
+
 ## Main data flows
 
 ### Pairing
@@ -226,7 +239,8 @@ rules and storage warnings. See [file-transfer.md](file-transfer.md).
 ```
 crates/ferrybeam-core     core library (Node facade, roster, messages, transfers, networking, storage);
                           src/sys is its platform layer
-crates/ferrybeam-web      the core as a WebAssembly module for a browser worker; build.sh, test page in www/
+crates/ferrybeam-web      the core as a WebAssembly module for a browser worker; build.sh
+web/                      the web page (Vite + TypeScript + Preact) and the page's side of its backend
 crates/ferrybeam-cli      command line client `ferrybeam`; smoke/ holds the end-to-end smoke script
 crates/ferrybeam-api      server API types, request signing, async client (no iroh dependency)
 crates/ferrybeam-server   server: registration, mailbox, push, relay admission (axum + SQLite)

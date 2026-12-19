@@ -1,6 +1,6 @@
 import { render } from 'preact';
 import { createBackend, devForcesUnsupported } from './app-entry';
-import { browserSupported, defaultDeviceName, takeTabLock } from './env';
+import { browserSupported, defaultDeviceName, deviceFree } from './env';
 import { lang, t } from './i18n';
 import { AppStore } from './state/store';
 import { App, type Boot } from './ui/App';
@@ -35,7 +35,7 @@ async function start(): Promise<void> {
 /** Another tab runs the device: say so, and continue here once it lets go. */
 async function waitForTab(): Promise<void> {
   show({ kind: 'other_tab' });
-  await takeTabLock(true);
+  await deviceFree(true);
   await start();
 }
 
@@ -45,7 +45,7 @@ async function boot(): Promise<void> {
     show({ kind: 'unsupported' });
     return;
   }
-  if (!(await takeTabLock(false))) {
+  if (!(await deviceFree(false))) {
     await waitForTab();
     return;
   }
