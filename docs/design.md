@@ -413,7 +413,9 @@ node.shutdown()
   - 其他格式交给系统：iOS 用 `QLPreviewController`（系统在独立进程里渲染）；macOS / Windows 用系统默认程序打开；Android 见下。
 - **导出时 macOS 保留 `com.apple.quarantine`**（应用层约束）：核心库的 `export` 已为复制出的文件和新建的文件夹打标记；内部文件在下载完成时
   已带标记，所以系统默认程序打开内部文件时同样经过 Gatekeeper。应用若自己复制（例如 `NSSavePanel` 后用 `FileManager.copyItem`），
-  必须保证标记还在（`copyItem` 会复制扩展属性，需实测确认），否则改为调用核心库的 `export`。
+  必须保证标记还在，否则改为调用核心库的 `export`。实测（应用工程师，macOS 15.6）：`FileManager.copyItem` 原样保留标记值；
+  `copyfile(COPYFILE_ALL)` 留下标记但把值改写成 `0281;<当前时间>;;`（标志位变了、来源名被清空）。所以应用的"另存为"和拖出用 `copyItem`，
+  复制后检查，缺失时按源文件的值补上（`docs/app.md` 11.2）。
 - **Android 用 `FileProvider` 只授权单个文件**（应用层约束）：交给其他应用打开 / 分享时用 `content://` 地址，
   只授予读权限（`FLAG_GRANT_READ_URI_PERMISSION`，不给写），一次一个文件；`file_paths.xml` 只开放
   `ferrybeam/files/received/` 和 `ferrybeam/files/sent/`，**不得开放整个数据目录**（里面有 `identity.key` 和数据库）。
