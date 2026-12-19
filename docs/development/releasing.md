@@ -32,7 +32,8 @@ only; `X` stays 1 unless the product changes fundamentally.
   a republish.
 - **Build numbers** are separate from the version: they count uploads to the stores, only ever increase, and never
   appear in the changelog. The release workflow derives Android's `versionCode` from the version
-  (`X*1000000 + Y*1000 + Z`), which keeps it increasing.
+  (`X*1000000 + Y*1000 + Z`), which keeps it increasing. For iPhone it uses the workflow's run number, since App
+  Store Connect needs a new build number for every upload, including another build of the same version.
 
 | What | Where | Rule |
 |---|---|---|
@@ -58,21 +59,21 @@ only; `X` stays 1 unless the product changes fundamentally.
 
 ## Automated release
 
-The GitHub Actions workflow `.github/workflows/release.yml` builds release packages and publishes them. It covers
-Android (the direct-download APK), Windows (an installer), the CLI and the web version; iPhone and Mac are built by
-hand as described below until their signing is set up in the workflow.
+The GitHub Actions workflow `.github/workflows/release.yml` builds release packages and publishes them: Android
+(the direct-download APK), iPhone (uploaded to App Store Connect), Mac (a notarized disk image), Windows (an
+installer), the CLI and the web version.
 
 It runs only by hand: Actions > Release > Run workflow, or
 
 ```sh
-gh workflow run release.yml -f version=1.0.2 -f ref=main -f android=true -f windows=true -f cli=true -f web=true -f publish=true
+gh workflow run release.yml -f version=1.0.2 -f ref=main -f android=true -f ios=true -f macos=true -f windows=true -f cli=true -f web=true -f publish=true
 ```
 
 | Input | Meaning |
 |---|---|
 | `version` | The version to release, `X.Y.Z`; written into the packages |
 | `ref` | Branch, tag or commit to build (default `main`); resolved to one commit for the whole run |
-| `android`, `windows`, `cli`, `web` | The platforms to build; any combination |
+| `android`, `ios`, `macos`, `windows`, `cli`, `web` | The platforms to build; any combination |
 | `publish` | Publish what built. Without it the run only builds, and the packages stay available as workflow artifacts for 30 days |
 
 Before building, a publishing run checks that `CHANGELOG.md` at that commit has a dated `## X.Y.Z - YYYY-MM-DD`
@@ -86,6 +87,8 @@ does not hold back the others; the run still ends in failure and names it. Publi
 | Platform | Built on | Published as |
 |---|---|---|
 | Android | Ubuntu | `FerryBeam-X.Y.Z.apk` on the download site |
+| iPhone | macOS | Uploaded to App Store Connect with the run number as build number; it appears in TestFlight, and submitting it for review stays manual ([iOS](#ios)) |
+| Mac | macOS | `FerryBeam-X.Y.Z.dmg` on the download site: one app for Apple silicon and Intel, signed with Developer ID and notarized ([macOS](#macos)) |
 | Windows | Windows (x64), on a Dev Drive | `FerryBeam-X.Y.Z-Setup.exe` and `FerryBeam-X.Y.Z-portable.zip` on the download site ([Windows](#windows)) |
 | CLI | Ubuntu (Linux x64 and arm64, static musl binaries cross-built with `cargo zigbuild`), macOS (one universal binary for Apple silicon and Intel, macOS 12 or later), Windows (x64, C runtime linked in) | `ferrybeam-X.Y.Z-<platform>.tar.gz` (`.zip` on Windows) on the download site |
 | Web | Ubuntu | Deployed to Cloudflare as the Worker `ferrybeam-web` ([deployment.md](../operations/deployment.md#the-web-version)) |
@@ -98,6 +101,15 @@ Checks before anything is published:
   is signed with a throwaway debug key, which is fine for a trial run and never published. The APK contains
   64-bit and 32-bit ARM code (`--target-platform android-arm,android-arm64`), which covers phones; x86
   (emulators, some Chromebooks) is left out to keep the download smaller.
+- **iPhone:** bundle identifier `app.ferrybeam`, version and build number, both extensions present, no
+  test-hook strings in `App.framework`; then the signed package: the app and both extensions signed for
+  distribution by the FerryBeam team with the release App Group, and push set to production. A build without the
+  App Store secrets is not signed, which is fine for a trial run and never uploaded.
+- **Mac:** bundle identifier `app.ferrybeam` and version, every binary built for both `arm64` and `x86_64`, no
+  test-hook strings in `App.framework`; signed with the FerryBeam team's Developer ID with a secure timestamp,
+  Hardened Runtime and no `get-task-allow`; the app and then the disk image notarized and stapled, and Gatekeeper
+  (`spctl`) accepting both. A build without the Developer ID secrets gets an ad-hoc signature and is never
+  published.
 - **Windows:** `ferrybeam.exe` carries the version, no test-hook strings in `data\app.so`, every Visual C++ runtime
   DLL that the program or a DLL next to it imports is bundled, and the installer is tried on the runner: a silent
   install into a scratch folder (files, Start menu shortcut, the version in the Apps list), then a silent uninstall
@@ -128,8 +140,9 @@ Packages are served from the Cloudflare R2 bucket `ferrybeam-downloads` on the c
 | `releases/X.Y.Z/<platform>.json` | The publish record: platform, version, source commit, time and the workflow run (also written for the web version) |
 | `android/FerryBeam.apk` | The newest Android package, downloaded as `FerryBeam-X.Y.Z.apk`. The website's download button links here, so it needs no change per release |
 | `windows/FerryBeam-Setup.exe`, `windows/FerryBeam-portable.zip` | The newest Windows installer and portable zip, downloaded as `FerryBeam-X.Y.Z-Setup.exe` and `FerryBeam-X.Y.Z-portable.zip`. The website's two Windows buttons link here |
+| `macos/FerryBeam.dmg` | The newest Mac disk image, downloaded as `FerryBeam-X.Y.Z.dmg` |
 | `cli/ferrybeam-<platform>.tar.gz` (`.zip` for `windows-x64`) | The newest CLI for `linux-x64`, `linux-arm64`, `macos-universal` and `windows-x64`, downloaded under its versioned name |
-| `latest.json` | The published version per platform with its record: `{"android": {"version", "commit", "published", "run", "url", "sha256", "size"}, "windows": {…same keys for the installer, "portable": {"url", "sha256", "size"}}, "cli": {…, "files": {"<platform>": {"url", "sha256", "size"}}}, "web": {…, "url"}}` |
+| `latest.json` | The published version per platform with its record: `{"android": {"version", "commit", "published", "run", "url", "sha256", "size"}, "ios": {…, "build"}, "macos": {…same keys as android}, "windows": {…same keys for the installer, "portable": {"url", "sha256", "size"}}, "cli": {…, "files": {"<platform>": {"url", "sha256", "size"}}}, "web": {…, "url"}}` |
 
 Everything is cached for five minutes so that a republish reaches every visitor quickly; the files are few and
 R2 does not charge for downloads. The bucket holds only release packages; no user content ever goes there.
@@ -151,10 +164,13 @@ The workflow reads these repository secrets (Settings > Secrets and variables > 
 | `ANDROID_STORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` | The values from `key.properties` |
 | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | The Cloudflare account ID and the R2 API token |
 | `CLOUDFLARE_API_TOKEN` | A Cloudflare account API token with **Workers Scripts: Edit**, for deploying the web version |
+| `APP_STORE_CONNECT_ISSUER_ID`, `APP_STORE_CONNECT_KEY_ID`, `APP_STORE_CONNECT_PRIVATE_KEY` | An App Store Connect API key with the **App Manager** role (App Store Connect > Users and Access > Integrations > App Store Connect API > Team Keys): the issuer ID, the key ID and the whole downloaded `AuthKey_<key ID>.p8` file as text. Used for iPhone signing files and the upload, and to notarize the Mac app |
+| `APPLE_DISTRIBUTION_CERT_KEY` | An RSA private key for the iPhone distribution certificate, as text: `ssh-keygen -t rsa -b 2048 -m PEM -N '' -f ferrybeam-distribution.key`. The first run creates an Apple Distribution certificate for it; later runs find that certificate again. A new key means a new certificate (a team may have only a few) |
+| `MACOS_DEVELOPER_ID_P12_BASE64`, `MACOS_DEVELOPER_ID_P12_PASSWORD` | The **Developer ID Application** certificate with its private key, exported from Keychain Access as `.p12` with a password, base64; and that password. Only the Account Holder can create one (Xcode > Settings > Accounts > Manage Certificates > + > Developer ID Application). It must stay the same once a Mac version is public ([macOS](#macos)) |
 
-Enter them on that page with "New repository secret". The keystore is binary; copy it as base64 with
-`base64 -i <keystore>.jks | pbcopy` (macOS) and paste. The workflow writes the keystore to the runner's
-temporary directory only for the build step and deletes it afterwards.
+Enter them on that page with "New repository secret". The keystore and the `.p12` are binary; copy them as
+base64 with `base64 -i <file> | pbcopy` (macOS) and paste. The workflow writes key files to the runner's
+temporary directory only for the steps that need them and deletes them afterwards.
 
 ## No test hooks in release builds
 
@@ -270,7 +286,10 @@ Before submitting:
   production (`aps-environment` becomes `production` in the distribution profile). The official server must
   hold an APNs key that can send to production (see [Push credentials](#push-credentials)).
 
-Build and upload:
+Build and upload: the release workflow does both (`ios`, see [Automated release](#automated-release)). It uses
+the Codemagic CLI tools, as Flutter's iOS deployment guide does: they fetch or create the App Store profiles of the
+app and both extensions through the App Store Connect API, switch the Xcode project to them for that build, and
+upload the package. By hand:
 
 ```sh
 cd app
@@ -303,7 +322,9 @@ flutter build macos --release     # build/macos/Build/Products/Release/FerryBeam
 ```
 
 Public builds are signed with a **Developer ID Application** certificate and notarized
-(`xcrun notarytool submit … --wait`, then `xcrun stapler staple`). Sign the first public release with
+(`xcrun notarytool submit … --wait`, then `xcrun stapler staple`). The release workflow (`macos`) does this and
+packages the app as a disk image with a link to Applications; it notarizes and staples the app first, so the copy
+a user drags out carries its own ticket, then the disk image. Sign the first public release with
 Developer ID and never change the signing identity afterwards: the identity key-encryption key is kept in the
 login keychain with an access list that trusts exactly the app's designated requirement, which includes the
 certificate name. An app signed by a different certificate cannot read the item and stops with

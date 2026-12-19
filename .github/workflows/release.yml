@@ -8,6 +8,8 @@
 #
 # Every platform builds in its own job; the `publish` job then publishes whatever built:
 #   Android  APK on the download site
+#   iPhone   uploaded to App Store Connect (submitting it for review stays manual)
+#   Mac      signed and notarized disk image on the download site
 #   Windows  installer and portable zip on the download site
 #   CLI      archives for Linux, macOS and Windows on the download site
 #   Web      the web version, deployed to Cloudflare
@@ -27,6 +29,14 @@ on:
         default: main
       android:
         description: Android
+        type: boolean
+        default: false
+      ios:
+        description: iPhone
+        type: boolean
+        default: false
+      macos:
+        description: Mac
         type: boolean
         default: false
       windows:
@@ -58,6 +68,11 @@ env:
   # A published APK must carry exactly this certificate; a debug-signed one could never
   # be updated by a correctly signed one.
   ANDROID_CERT_SHA256: d0d246085961e919c606ec6b066aa089389317b00e88402316e7ef0be164306c
+  # The FerryBeam Apple developer team; the iPhone and Mac apps are signed only by it.
+  APPLE_TEAM_ID: 365SB2575S
+  # Codemagic CLI tools (the tools Flutter's iOS deployment guide uses for CI): keychain,
+  # App Store signing files, App Store Connect upload.
+  CODEMAGIC_CLI_TOOLS_VERSION: 0.72.0
   # The download site: a Cloudflare R2 bucket served on this domain.
   R2_BUCKET: ferrybeam-downloads
   DOWNLOAD_BASE_URL: https://dl.ferrybeam.com
@@ -78,6 +93,8 @@ jobs:
         env:
           REF: ${{ inputs.ref }}
           ANDROID: ${{ inputs.android }}
+          IOS: ${{ inputs.ios }}
+          MACOS: ${{ inputs.macos }}
           WINDOWS: ${{ inputs.windows }}
           CLI: ${{ inputs.cli }}
           WEB: ${{ inputs.web }}
@@ -87,6 +104,8 @@ jobs:
           [[ "$VERSION" =~ ^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$ ]] || { echo "::error::version must be X.Y.Z with numbers below 1000, got '$VERSION'"; exit 1; }
           platforms=()
           [ "$ANDROID" = true ] && platforms+=(android)
+          [ "$IOS" = true ] && platforms+=(ios)
+          [ "$MACOS" = true ] && platforms+=(macos)
           [ "$WINDOWS" = true ] && platforms+=(windows)
           [ "$CLI" = true ] && platforms+=(cli)
           [ "$WEB" = true ] && platforms+=(web)
@@ -228,6 +247,306 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android
+          path: dist/
+          retention-days: 30
+
+  ios:
+    name: iOS
+    needs: prepare
+    if: inputs.ios
+    runs-on: macos-26
+    timeout-minutes: 90
+    outputs:
+      uploaded: ${{ steps.upload.outputs.uploaded }}
+      build: ${{ steps.build.outputs.build }}
+    env:
+      ARCHIVE_APP: app/build/ios/archive/Runner.xcarchive/Products/Applications/Runner.app
+      # App Store Connect API key (App Manager): signing files and the upload.
+      APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+      APP_STORE_CONNECT_KEY_IDENTIFIER: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+      APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Rust and tools
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target aarch64-apple-ios
+          rustup default "$RUST_VERSION"
+          python3 -m venv "$RUNNER_TEMP/codemagic"
+          "$RUNNER_TEMP/codemagic/bin/pip" install -q --disable-pip-version-check "codemagic-cli-tools==$CODEMAGIC_CLI_TOOLS_VERSION"
+          echo "$RUNNER_TEMP/codemagic/bin" >> "$GITHUB_PATH"
+
+      # App Store signing for the app and its two extensions: the distribution certificate
+      # belongs to APPLE_DISTRIBUTION_CERT_KEY (made on the first run), the App Store profiles
+      # are made or fetched through the API, and the Xcode project is switched to them.
+      - name: Signing
+        id: signing
+        env:
+          CERTIFICATE_PRIVATE_KEY: ${{ secrets.APPLE_DISTRIBUTION_CERT_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$CERTIFICATE_PRIVATE_KEY" ] || [ -z "$APP_STORE_CONNECT_PRIVATE_KEY" ]; then
+            echo "::warning::No App Store signing secrets: built without signing, nothing can be uploaded."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          keychain initialize
+          for id in app.ferrybeam app.ferrybeam.ShareExtension app.ferrybeam.NotificationService; do
+            app-store-connect fetch-signing-files "$id" --type IOS_APP_STORE --strict-match-identifier --create
+          done
+          keychain add-certificates
+          xcode-project use-profiles --project app/ios/Runner.xcodeproj
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Build
+        id: build
+        working-directory: app
+        env:
+          SIGNED: ${{ steps.signing.outputs.signed }}
+          # App Store Connect takes each build number once; the run number only goes up.
+          BUILD: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          echo "build=$BUILD" >> "$GITHUB_OUTPUT"
+          flutter pub get
+          # Plain release build, never FB_TEST_HOOKS.
+          if [ "$SIGNED" = true ]; then
+            flutter build ipa --release --build-name "$VERSION" --build-number "$BUILD" \
+              --export-options-plist "$HOME/export_options.plist"
+          else
+            flutter build ipa --release --build-name "$VERSION" --build-number "$BUILD" --no-codesign
+          fi
+
+      - name: Check build
+        env:
+          SIGNED: ${{ steps.signing.outputs.signed }}
+          BUILD: ${{ steps.build.outputs.build }}
+        run: |
+          set -euo pipefail
+          plist="$ARCHIVE_APP/Info.plist"
+          [ "$(plutil -extract CFBundleIdentifier raw "$plist")" = app.ferrybeam ] || { echo "::error::wrong bundle identifier"; exit 1; }
+          [ "$(plutil -extract CFBundleShortVersionString raw "$plist")" = "$VERSION" ] || { echo "::error::version is not $VERSION"; exit 1; }
+          [ "$(plutil -extract CFBundleVersion raw "$plist")" = "$BUILD" ] || { echo "::error::build number is not $BUILD"; exit 1; }
+          for x in ShareExtension NotificationService; do
+            [ -d "$ARCHIVE_APP/PlugIns/$x.appex" ] || { echo "::error::$x.appex is missing"; exit 1; }
+          done
+          # No test hooks (docs/development/releasing.md, "No test hooks in release builds").
+          for s in FB_TEST auto-accept send-generated ticket-out test-log TestHooks FakeBackend; do
+            if grep -aqF -- "$s" "$ARCHIVE_APP/Frameworks/App.framework/App"; then echo "::error::hook string '$s' in App.framework"; exit 1; fi
+          done
+          mkdir -p dist
+          if [ "$SIGNED" != true ]; then
+            echo "iPhone: $VERSION ($BUILD), not signed" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          # The signed package: App Store signing, production push, the release App Group.
+          ipa="$(ls app/build/ios/ipa/*.ipa)"
+          unzip -q "$ipa" -d "$RUNNER_TEMP/ipa"
+          for b in "$RUNNER_TEMP"/ipa/Payload/Runner.app "$RUNNER_TEMP"/ipa/Payload/Runner.app/PlugIns/*.appex; do
+            codesign --verify --strict "$b"
+            info="$(codesign -dvv "$b" 2>&1)"
+            grep -q '^Authority=Apple Distribution' <<<"$info" || { echo "::error::$(basename "$b") is not signed for distribution"; exit 1; }
+            grep -q "^TeamIdentifier=$APPLE_TEAM_ID\$" <<<"$info" || { echo "::error::$(basename "$b") is signed by another team"; exit 1; }
+            codesign -d --entitlements - --xml "$b" 2>/dev/null > "$RUNNER_TEMP/ent.plist"
+            groups="$(plutil -extract com.apple.security.application-groups xml1 -o - "$RUNNER_TEMP/ent.plist")"
+            grep -q '<string>group.app.ferrybeam</string>' <<<"$groups" || { echo "::error::$(basename "$b") lacks the App Group"; exit 1; }
+          done
+          codesign -d --entitlements - --xml "$RUNNER_TEMP/ipa/Payload/Runner.app" 2>/dev/null > "$RUNNER_TEMP/app-ent.plist"
+          [ "$(plutil -extract aps-environment raw "$RUNNER_TEMP/app-ent.plist")" = production ] || { echo "::error::push is not set to production"; exit 1; }
+          name="FerryBeam-$VERSION-$BUILD.ipa"
+          cp "$ipa" "dist/$name"
+          (cd dist && shasum -a 256 "$name" > "$name.sha256")
+          echo "iPhone: $VERSION ($BUILD), $(du -h "dist/$name" | cut -f1), App Store signed" >> "$GITHUB_STEP_SUMMARY"
+
+      # Uploading makes the build appear in App Store Connect and TestFlight; it reaches
+      # users only once it is submitted for review there and released, which stays manual.
+      - name: Upload to App Store Connect
+        id: upload
+        if: inputs.publish && steps.signing.outputs.signed == 'true'
+        run: |
+          set -euo pipefail
+          app-store-connect publish --path "dist/FerryBeam-$VERSION-${{ steps.build.outputs.build }}.ipa"
+          echo "uploaded=true" >> "$GITHUB_OUTPUT"
+          echo "iPhone: uploaded to App Store Connect; submit it for review there" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.signing.outputs.signed == 'true'
+        with:
+          name: ios
+          path: dist/
+          retention-days: 30
+
+  macos:
+    name: macOS
+    needs: prepare
+    if: inputs.macos
+    runs-on: macos-26
+    timeout-minutes: 90
+    outputs:
+      signed: ${{ steps.notarize.outputs.signed }}
+    env:
+      APP: app/build/macos/Build/Products/Release/FerryBeam.app
+      DMG_NAME: FerryBeam-${{ inputs.version }}.dmg
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Rust and tools
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target aarch64-apple-darwin --target x86_64-apple-darwin
+          rustup default "$RUST_VERSION"
+          python3 -m venv "$RUNNER_TEMP/codemagic"
+          "$RUNNER_TEMP/codemagic/bin/pip" install -q --disable-pip-version-check "codemagic-cli-tools==$CODEMAGIC_CLI_TOOLS_VERSION"
+          echo "$RUNNER_TEMP/codemagic/bin" >> "$GITHUB_PATH"
+
+      # The Developer ID Application certificate. It must never change once a Mac version is
+      # public: the app's key in the login keychain trusts exactly this signer
+      # (docs/development/releasing.md, macOS).
+      - name: Signing
+        id: signing
+        env:
+          P12_BASE64: ${{ secrets.MACOS_DEVELOPER_ID_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.MACOS_DEVELOPER_ID_P12_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$P12_BASE64" ]; then
+            echo "::warning::No Developer ID certificate: built with an ad-hoc signature, which cannot be published."
+            echo "IDENTITY=-" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          keychain initialize
+          printf '%s' "$P12_BASE64" | base64 --decode > "$RUNNER_TEMP/developer-id.p12"
+          keychain add-certificates --certificate "$RUNNER_TEMP/developer-id.p12" --certificate-password @env:P12_PASSWORD
+          rm -f "$RUNNER_TEMP/developer-id.p12"
+          identity="$(security find-identity -v -p codesigning | sed -n "s/.*\"\(Developer ID Application: .* ($APPLE_TEAM_ID)\)\"$/\1/p" | head -1)"
+          [ -n "$identity" ] || { echo "::error::the certificate is not a Developer ID Application certificate of team $APPLE_TEAM_ID"; exit 1; }
+          echo "IDENTITY=$identity" >> "$GITHUB_ENV"
+
+      - name: Build
+        working-directory: app
+        run: |
+          set -euo pipefail
+          IFS=. read -r x y z <<<"$VERSION"
+          code=$((10#$x * 1000000 + 10#$y * 1000 + 10#$z))
+          flutter pub get
+          # Signed straight with the Developer ID identity (the project signs by hand, with no
+          # profile); notarization needs a secure timestamp. Plain release build, never FB_TEST_HOOKS.
+          export FLUTTER_XCODE_CODE_SIGN_IDENTITY="$IDENTITY"
+          [ "$IDENTITY" = - ] || export FLUTTER_XCODE_OTHER_CODE_SIGN_FLAGS=--timestamp
+          flutter build macos --release --build-name "$VERSION" --build-number "$code"
+
+      - name: Check build
+        run: |
+          set -euo pipefail
+          plist="$APP/Contents/Info.plist"
+          [ "$(plutil -extract CFBundleIdentifier raw "$plist")" = app.ferrybeam ] || { echo "::error::wrong bundle identifier"; exit 1; }
+          [ "$(plutil -extract CFBundleShortVersionString raw "$plist")" = "$VERSION" ] || { echo "::error::version is not $VERSION"; exit 1; }
+          # One app for Apple silicon and Intel: every binary carries both.
+          while IFS= read -r f; do
+            archs="$(lipo -archs "$f")"
+            [[ " $archs " == *" arm64 "* && " $archs " == *" x86_64 "* ]] || { echo "::error::$f is only $archs"; exit 1; }
+          done < <(find "$APP" -type f -perm -u+x -exec sh -c 'file -b "$1" | grep -q Mach-O' _ {} \; -print)
+          # No test hooks (docs/development/releasing.md, "No test hooks in release builds").
+          for s in FB_TEST auto-accept send-generated ticket-out test-log TestHooks FakeBackend; do
+            if grep -aqF -- "$s" "$APP/Contents/Frameworks/App.framework/App"; then echo "::error::hook string '$s' in App.framework"; exit 1; fi
+          done
+          [ "$IDENTITY" != - ] || exit 0
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          info="$(codesign -dvv "$APP" 2>&1)"
+          echo "$info"
+          grep -q '^Authority=Developer ID Application' <<<"$info" || { echo "::error::not signed with Developer ID"; exit 1; }
+          grep -q "^TeamIdentifier=$APPLE_TEAM_ID\$" <<<"$info" || { echo "::error::signed by another team"; exit 1; }
+          grep -q '^Timestamp=' <<<"$info" || { echo "::error::signature has no secure timestamp"; exit 1; }
+          grep -qE '^CodeDirectory .*flags=.*runtime' <<<"$info" || { echo "::error::Hardened Runtime is off"; exit 1; }
+          if codesign -d --entitlements - --xml "$APP" 2>/dev/null | grep -q get-task-allow; then echo "::error::get-task-allow in the entitlements"; exit 1; fi
+
+      # Notarized twice: the app, so it carries its own ticket once copied out, then the
+      # disk image it ships in.
+      - name: Notarize and package
+        id: notarize
+        env:
+          ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          signed=false
+          if [ "$IDENTITY" != - ]; then
+            [ -n "$ASC_PRIVATE_KEY" ] || { echo "::error::APP_STORE_CONNECT_PRIVATE_KEY is not configured: cannot notarize"; exit 1; }
+            key="$RUNNER_TEMP/AuthKey.p8"
+            printf '%s\n' "$ASC_PRIVATE_KEY" > "$key"
+            notarize() {
+              xcrun notarytool submit "$1" --key "$key" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" \
+                --wait --timeout 1h --output-format json > "$RUNNER_TEMP/notary.json" || true
+              cat "$RUNNER_TEMP/notary.json"; echo
+              if [ "$(jq -r '.status // ""' "$RUNNER_TEMP/notary.json")" != Accepted ]; then
+                id="$(jq -r '.id // ""' "$RUNNER_TEMP/notary.json")"
+                [ -z "$id" ] || xcrun notarytool log "$id" --key "$key" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" || true
+                echo "::error::notarization of $(basename "$1") failed"; exit 1
+              fi
+            }
+            ditto -c -k --keepParent "$APP" "$RUNNER_TEMP/FerryBeam.zip"
+            notarize "$RUNNER_TEMP/FerryBeam.zip"
+            xcrun stapler staple "$APP"
+          fi
+
+          # The disk image: the app and a link to Applications to drag it onto.
+          stage="$RUNNER_TEMP/dmg"
+          mkdir -p "$stage" dist
+          ditto "$APP" "$stage/FerryBeam.app"
+          ln -s /Applications "$stage/Applications"
+          # hdiutil now and then fails with "Resource busy" on the runners; a retry gets through.
+          for i in 1 2 3; do
+            hdiutil create -volname FerryBeam -srcfolder "$stage" -fs HFS+ -format UDZO -ov "dist/$DMG_NAME" && break
+            [ "$i" -lt 3 ] || exit 1
+            sleep 10
+          done
+
+          if [ "$IDENTITY" != - ]; then
+            codesign --sign "$IDENTITY" --timestamp "dist/$DMG_NAME"
+            notarize "dist/$DMG_NAME"
+            xcrun stapler staple "dist/$DMG_NAME"
+            xcrun stapler validate "dist/$DMG_NAME"
+            # What Gatekeeper decides for a user who downloads them.
+            spctl --assess --type open --context context:primary-signature -v "dist/$DMG_NAME"
+            spctl --assess --type execute -v "$APP"
+            signed=true
+          fi
+          rm -f "$RUNNER_TEMP/AuthKey.p8"
+          (cd dist && shasum -a 256 "$DMG_NAME" > "$DMG_NAME.sha256")
+          cat "dist/$DMG_NAME.sha256"
+          echo "Mac: $DMG_NAME, $(du -h "dist/$DMG_NAME" | cut -f1), Developer ID signed and notarized: $signed" >> "$GITHUB_STEP_SUMMARY"
+          echo "signed=$signed" >> "$GITHUB_OUTPUT"
+
+      - name: Remove keys
+        if: always()
+        run: rm -f "$RUNNER_TEMP/AuthKey.p8" "$RUNNER_TEMP/developer-id.p12"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos
           path: dist/
           retention-days: 30
 
@@ -580,7 +899,7 @@ jobs:
 
   publish:
     name: Publish
-    needs: [prepare, android, windows, cli, web]
+    needs: [prepare, android, ios, macos, windows, cli, web]
     # Publish whatever built; a failed platform is left out and can be republished once fixed.
     if: always() && inputs.publish && needs.prepare.result == 'success'
     runs-on: ubuntu-24.04
@@ -592,6 +911,10 @@ jobs:
       SHA: ${{ needs.prepare.outputs.sha }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       ANDROID_OK: ${{ needs.android.result == 'success' && needs.android.outputs.signed == 'true' }}
+      # The iPhone build was uploaded by its own job; here it is only recorded.
+      IOS_OK: ${{ needs.ios.result == 'success' && needs.ios.outputs.uploaded == 'true' }}
+      IOS_BUILD: ${{ needs.ios.outputs.build }}
+      MACOS_OK: ${{ needs.macos.result == 'success' && needs.macos.outputs.signed == 'true' }}
       WINDOWS_OK: ${{ needs.windows.result == 'success' }}
       CLI_OK: ${{ needs.cli.result == 'success' }}
       WEB_BUILT: ${{ needs.web.result == 'success' }}
@@ -606,6 +929,11 @@ jobs:
         with:
           name: android
           path: artifacts/android
+      - if: env.MACOS_OK == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos
+          path: artifacts/macos
       - if: env.WINDOWS_OK == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -685,8 +1013,8 @@ jobs:
         run: |
           set -euo pipefail
           . "$RUNNER_TEMP/lib.sh"
-          echo "Android: $ANDROID_OK, Windows: $WINDOWS_OK, CLI: $CLI_OK" >> "$GITHUB_STEP_SUMMARY"
-          [ "$ANDROID_OK" = true ] || [ "$WINDOWS_OK" = true ] || [ "$CLI_OK" = true ] || exit 0
+          echo "Android: $ANDROID_OK, iPhone: $IOS_OK, Mac: $MACOS_OK, Windows: $WINDOWS_OK, CLI: $CLI_OK" >> "$GITHUB_STEP_SUMMARY"
+          [ "$ANDROID_OK" = true ] || [ "$IOS_OK" = true ] || [ "$MACOS_OK" = true ] || [ "$WINDOWS_OK" = true ] || [ "$CLI_OK" = true ] || exit 0
           get_latest
 
           if [ "$ANDROID_OK" = true ] && allowed android; then
@@ -698,6 +1026,22 @@ jobs:
             put "$f" android/FerryBeam.apk "$type" --content-disposition "attachment; filename=\"$name\""
             record android "$(entry "$f")"
             echo "Android: $DOWNLOAD_BASE_URL/android/FerryBeam.apk" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          # The version and build number that went to App Store Connect.
+          if [ "$IOS_OK" = true ] && allowed ios; then
+            record ios "$(jq -n --argjson b "$IOS_BUILD" '{build: $b}')"
+          fi
+
+          if [ "$MACOS_OK" = true ] && allowed macos; then
+            name="FerryBeam-$VERSION.dmg"
+            f="artifacts/macos/$name"
+            type=application/x-apple-diskimage
+            put "$f" "releases/$VERSION/$name" "$type"
+            put "$f.sha256" "releases/$VERSION/$name.sha256" text/plain
+            put "$f" macos/FerryBeam.dmg "$type" --content-disposition "attachment; filename=\"$name\""
+            record macos "$(entry "$f")"
+            echo "Mac: $DOWNLOAD_BASE_URL/macos/FerryBeam.dmg" >> "$GITHUB_STEP_SUMMARY"
           fi
 
           if [ "$WINDOWS_OK" = true ] && allowed windows; then
@@ -782,6 +1126,8 @@ jobs:
       - name: Result
         env:
           WANT_ANDROID: ${{ inputs.android }}
+          WANT_IOS: ${{ inputs.ios }}
+          WANT_MACOS: ${{ inputs.macos }}
           WANT_WINDOWS: ${{ inputs.windows }}
           WANT_CLI: ${{ inputs.cli }}
           WANT_WEB: ${{ inputs.web }}
@@ -794,7 +1140,7 @@ jobs:
           get_latest
           failed=()
           tags=()
-          for p in android windows cli web; do
+          for p in android ios macos windows cli web; do
             want="WANT_${p^^}"
             [ "${!want}" = true ] || continue
             if [ "$(jq -r --arg p "$p" '.[$p].version // ""' latest.json)" = "$VERSION" ] && [ "$(jq -r --arg p "$p" '.[$p].commit // ""' latest.json)" = "$SHA" ]; then

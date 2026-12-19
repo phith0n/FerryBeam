@@ -25,7 +25,7 @@ Released changes are listed in [CHANGELOG.md](CHANGELOG.md).
 - [x] Test hooks compiled in only with `FB_TEST_HOOKS`
 - [x] Version 1.0.0 uploaded to App Store Connect
 - [x] Web version: a full device in a browser worker, through the relay only; live at `https://web.ferrybeam.com`, checked with a phone in Chrome and Safari
-- [x] Release workflow (`.github/workflows/release.yml`): Android APK, Windows installer and the CLI on the download site `dl.ferrybeam.com`, the web version on Cloudflare; run by hand with a version per platform
+- [x] Release workflow (`.github/workflows/release.yml`): Android APK, Mac disk image, Windows installer and the CLI on the download site `dl.ferrybeam.com`, iPhone uploaded to App Store Connect, the web version on Cloudflare; run by hand with a version per platform
 - [x] Windows installer (Inno Setup, per user, no questions) and portable zip, and the CLI on the website's download page; the CLI speaks English. Installer checked on a real PC: first install, install over the running app, uninstall
 
 ## Next
@@ -40,11 +40,11 @@ Checks:
 Store and distribution:
 
 - [ ] App Store: export compliance (`ITSAppUsesNonExemptEncryption`), privacy questionnaire, privacy policy and support URLs, review notes
-- [ ] Release workflow: add macOS and iOS
+- [ ] Release workflow, iPhone and Mac: add the Apple secrets (docs/development/releasing.md, "Secrets") and make the first signed run; then link the website's Mac button to `https://dl.ferrybeam.com/macos/FerryBeam.dmg`
 - [ ] Android: keep an offline backup of the release signing key (losing it means existing installs can never be updated)
 - [ ] Android: decide on Google Play; decide whether Android needs background push (FCM client + Firebase project; the server side exists but has never run against real Google)
 - [ ] Windows: code-signing certificate for the app and its installer (until then SmartScreen warns on download)
-- [ ] macOS: Developer ID signing and notarization for distribution outside the App Store; decide on the Mac App Store, which requires App Sandbox (the app is not sandboxed today)
+- [ ] macOS: decide on the Mac App Store, which requires App Sandbox (the app is not sandboxed today)
 
 Housekeeping:
 
