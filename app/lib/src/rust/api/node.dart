@@ -92,6 +92,11 @@ abstract class FbNode implements RustOpaqueInterface {
 
   Future<void> download({required FbItemId id});
 
+  /// `Node::envelope_open_key`: the 32-byte secret that opens mailbox
+  /// envelopes for this device, for the iOS notification service
+  /// extension (handed straight to the keychain, never stored by Dart).
+  Uint8List envelopeOpenKey();
+
   /// Subscribes to `node.events()`. The first item is always
   /// `FbEvent::Subscribed`; the forwarding task ends when the node shuts
   /// down or Dart stops listening.
@@ -152,7 +157,14 @@ abstract class FbNode implements RustOpaqueInterface {
 
   Future<FbItemId> sendText({required String text, required FbSendTo to});
 
-  Future<void> setPushToken({String? token});
+  /// `Node::set_push_token`. `provider`: `fcm`, `apns` or `apns-sandbox`;
+  /// `topic`: the app's bundle identifier (APNs only). `token: None`
+  /// clears the registration.
+  Future<void> setPushToken({
+    required String provider,
+    String? token,
+    String? topic,
+  });
 
   Future<void> setSettings({required FbSettings settings});
 

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'backend.dart';
 import 'connection_choice.dart';
@@ -98,7 +99,8 @@ class FakeBackend implements FerryBeamBackend {
   /// When set, [pair] fails with this error code (tests).
   String? pairError;
 
-  /// Last value passed to [setPushToken]; lets tests assert the wiring.
+  /// Last registration passed to [setPushToken] (`<provider>:<token>`);
+  /// lets tests assert the wiring.
   String? pushToken;
 
   /// Payloads passed to [handlePush].
@@ -630,7 +632,14 @@ class FakeBackend implements FerryBeamBackend {
   }
 
   @override
-  Future<void> setPushToken(String? token) async => pushToken = token;
+  Future<void> setPushToken({
+    required String provider,
+    String? token,
+    String? topic,
+  }) async => pushToken = token == null ? null : '$provider:$token';
+
+  @override
+  Uint8List envelopeOpenKey() => Uint8List(32);
 
   /// How often [checkPresence] was called.
   int presenceChecks = 0;

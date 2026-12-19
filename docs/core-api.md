@@ -599,10 +599,17 @@ pub enum UploadState { Sending, Done, Aborted }     // JSON：sending / done / a
 
 ### 5.9 服务端：推送与信箱
 
-`async fn set_push_token(&self, token: Option<String>) -> Result<()>`
-保存（`None` 或空串 = 清除）本机推送令牌，并在后台重新登记（`PUT /v1/device` 带完整状态）。令牌**总是**被保存；
+`async fn set_push_token(&self, push: Option<PushRegistration>) -> Result<()>`（2026-11-20 起参数从 `Option<String>` 改为 `Option<PushRegistration>`）
+保存（`None` 或空令牌 = 清除）本机推送登记，并在后台重新登记（`PUT /v1/device` 带完整状态）。`PushRegistration`（`ferrybeam_api` 的类型，核心库重新导出，连同 `PushProvider`）：
+`PushRegistration::fcm(令牌)`，或 `PushRegistration::apns(十六进制设备令牌, Bundle ID, 是否开发环境)`（provider 为 `apns` / `apns-sandbox`，`topic` 是 Bundle ID）。登记**总是**被保存（设置项 `push_token` 存它的 JSON）；
 没有配置服务端（或用了自定义 `offline_delivery`）时返回 `Unsupported`，之后一旦设了 `server_url` 就会用上已保存的令牌。
-`Offline` 策略下只保存，等策略允许访问服务端时再登记。错误：`InvalidArgument`（超过 4096 字节或含空白字符）、`Storage`、`Unsupported`。
+`Offline` 策略下只保存，等策略允许访问服务端时再登记。错误：`InvalidArgument`（超过 4096 字节或含空白字符；APNs 令牌不是十六进制或缺 Bundle ID）、`Storage`、`Unsupported`。
+
+`fn envelope_open_key(&self) -> Zeroizing<[u8; 32]>`（2026-11-20 新增）
+开信箱信封用的 X25519 私钥（Ed25519 种子 SHA-512 的前 32 字节，X25519 自己做 clamp）。只能解密发给本设备的信封，不能以本设备的名义签名。
+给不启动节点的小程序用：iOS 的通知服务扩展拿它解开推送里内嵌的信封，显示"发送设备名：文字开头"（`docs/ios.md` 第 4 步）。
+按设备私钥的级别保管（iOS 上放在与扩展共享的钥匙串里）。信封格式的固定样本在 `crates/ferrybeam-core/tests/data/envelope-v3.json`，
+格式一变，核心库测试 `envelope_fixture_still_opens` 就会失败，提醒同步改 Swift 实现 `app/ios/NotificationService/EnvelopeOpener.swift`。
 
 `async fn handle_push(&self, payload: &str) -> Result<()>`
 处理一条推送。`payload` 是 FCM `data` 映射转成的 JSON：`{"t":"mail"|"wake","from":"<64 位十六进制>","p":"<信封 Base64，可无>"}`
@@ -1210,7 +1217,9 @@ async fn main() -> ferrybeam_core::Result<()> {
   `create_pairing_ticket` 是 `async`：桥接层可以保持普通函数、内部 `node.block_on(node.create_pairing_ticket())`（FRB 线程池的线程不在运行时里，可以阻塞），也可以改成 `async` 后重新生成绑定；Dart 侧本来就是 `Future`，不用改。
 - 本地化：`Error::code().as_str()`、`Event::Error.code`、`FileItem.error_code` 都是同一套稳定的码。
 - Android：网络切换回调里调 `network_changed()`；申请组播锁后 mDNS 才能工作。收到的文件在数据目录内，保存到"下载"由应用自己写 MediaStore 后 `mark_exported`（第 16 节）。
-- Android 推送：拿到 FCM 令牌时（首次启动、`onNewToken`）调 `set_push_token(Some(令牌))`；用户关闭推送或注销时调 `set_push_token(None)`。
+- Android 推送：拿到 FCM 令牌时（首次启动、`onNewToken`）调 `set_push_token(Some(PushRegistration::fcm(令牌)))`；用户关闭推送或注销时调 `set_push_token(None)`。
+- iOS 推送：每次启动拿到 APNs 令牌后调 `set_push_token(Some(PushRegistration::apns(令牌, Bundle ID, 是否开发环境)))`；`mail` 推送由通知服务扩展显示，
+  应用不调 `handle_push`（被挂起或没运行时调不到），回到前台后照常同步。见 `docs/ios.md` 第 4 步。
   `onMessageReceived` 里先 `start_shared_blocking` 拿到节点，再把 `RemoteMessage.data`（字符串映射）转成 JSON 对象原样传给 `handle_push`，
   在 FCM 给的约 10 秒处理时间内 `block_on` 等它返回（或交给前台服务 / WorkManager）。`handle_push` 不需要应用先判断 `t`。
 - 服务端地址写进 `NodeConfig::server_url`（首次启动的默认值）或通过 `set_settings` 改；应用自己不需要碰 `ferrybeam-api`。

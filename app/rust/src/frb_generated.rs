@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 617980304;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1455000586;
 
 // Section: executor
 
@@ -1023,6 +1023,54 @@ fn wire__crate__api__node__FbNode_download_impl(
         },
     )
 }
+fn wire__crate__api__node__FbNode_envelope_open_key_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "FbNode_envelope_open_key",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FbNode>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let mut api_that_guard = None;
+                let decode_indices_ =
+                    flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                        flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                            &api_that, 0, false,
+                        ),
+                    ]);
+                for i in decode_indices_ {
+                    match i {
+                        0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                        _ => unreachable!(),
+                    }
+                }
+                let api_that_guard = api_that_guard.unwrap();
+                let output_ok = Ok::<_, ()>(crate::api::node::FbNode::envelope_open_key(
+                    &*api_that_guard,
+                ))?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
 fn wire__crate__api__node__FbNode_events_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -1942,7 +1990,9 @@ fn wire__crate__api__node__FbNode_set_push_token_impl(
             let api_that = <RustOpaqueMoi<
                 flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FbNode>,
             >>::sse_decode(&mut deserializer);
+            let api_provider = <String>::sse_decode(&mut deserializer);
             let api_token = <Option<String>>::sse_decode(&mut deserializer);
+            let api_topic = <Option<String>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, crate::api::node::FbError>(
@@ -1964,9 +2014,13 @@ fn wire__crate__api__node__FbNode_set_push_token_impl(
                             }
                         }
                         let api_that_guard = api_that_guard.unwrap();
-                        let output_ok =
-                            crate::api::node::FbNode::set_push_token(&*api_that_guard, api_token)
-                                .await?;
+                        let output_ok = crate::api::node::FbNode::set_push_token(
+                            &*api_that_guard,
+                            api_provider,
+                            api_token,
+                            api_topic,
+                        )
+                        .await?;
                         std::result::Result::Ok(output_ok)
                     })()
                     .await,
@@ -3369,52 +3423,52 @@ fn pde_ffi_dispatcher_primary_impl(
         17 => wire__crate__api__node__FbNode_delete_stored_impl(port, ptr, rust_vec_len, data_len),
         18 => wire__crate__api__node__FbNode_device_impl(port, ptr, rust_vec_len, data_len),
         19 => wire__crate__api__node__FbNode_download_impl(port, ptr, rust_vec_len, data_len),
-        20 => wire__crate__api__node__FbNode_events_impl(port, ptr, rust_vec_len, data_len),
-        21 => wire__crate__api__node__FbNode_export_impl(port, ptr, rust_vec_len, data_len),
-        22 => wire__crate__api__node__FbNode_handle_push_impl(port, ptr, rust_vec_len, data_len),
-        23 => wire__crate__api__node__FbNode_item_impl(port, ptr, rust_vec_len, data_len),
-        24 => wire__crate__api__node__FbNode_leave_circle_impl(port, ptr, rust_vec_len, data_len),
-        25 => wire__crate__api__node__FbNode_mark_exported_impl(port, ptr, rust_vec_len, data_len),
-        26 => {
+        21 => wire__crate__api__node__FbNode_events_impl(port, ptr, rust_vec_len, data_len),
+        22 => wire__crate__api__node__FbNode_export_impl(port, ptr, rust_vec_len, data_len),
+        23 => wire__crate__api__node__FbNode_handle_push_impl(port, ptr, rust_vec_len, data_len),
+        24 => wire__crate__api__node__FbNode_item_impl(port, ptr, rust_vec_len, data_len),
+        25 => wire__crate__api__node__FbNode_leave_circle_impl(port, ptr, rust_vec_len, data_len),
+        26 => wire__crate__api__node__FbNode_mark_exported_impl(port, ptr, rust_vec_len, data_len),
+        27 => {
             wire__crate__api__node__FbNode_network_changed_impl(port, ptr, rust_vec_len, data_len)
         }
-        27 => wire__crate__api__node__FbNode_pair_impl(port, ptr, rust_vec_len, data_len),
-        28 => wire__crate__api__node__FbNode_pending_pairing_requests_impl(
+        28 => wire__crate__api__node__FbNode_pair_impl(port, ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__node__FbNode_pending_pairing_requests_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        29 => {
+        30 => {
             wire__crate__api__node__FbNode_relay_connected_impl(port, ptr, rust_vec_len, data_len)
         }
-        30 => wire__crate__api__node__FbNode_remove_member_impl(port, ptr, rust_vec_len, data_len),
-        31 => wire__crate__api__node__FbNode_rename_impl(port, ptr, rust_vec_len, data_len),
-        32 => {
+        31 => wire__crate__api__node__FbNode_remove_member_impl(port, ptr, rust_vec_len, data_len),
+        32 => wire__crate__api__node__FbNode_rename_impl(port, ptr, rust_vec_len, data_len),
+        33 => {
             wire__crate__api__node__FbNode_respond_pairing_impl(port, ptr, rust_vec_len, data_len)
         }
-        33 => wire__crate__api__node__FbNode_send_files_impl(port, ptr, rust_vec_len, data_len),
-        34 => {
+        34 => wire__crate__api__node__FbNode_send_files_impl(port, ptr, rust_vec_len, data_len),
+        35 => {
             wire__crate__api__node__FbNode_send_files_moving_impl(port, ptr, rust_vec_len, data_len)
         }
-        35 => wire__crate__api__node__FbNode_send_text_impl(port, ptr, rust_vec_len, data_len),
-        36 => wire__crate__api__node__FbNode_set_push_token_impl(port, ptr, rust_vec_len, data_len),
-        37 => wire__crate__api__node__FbNode_set_settings_impl(port, ptr, rust_vec_len, data_len),
-        38 => wire__crate__api__node__FbNode_settings_impl(port, ptr, rust_vec_len, data_len),
-        39 => wire__crate__api__node__FbNode_shutdown_impl(port, ptr, rust_vec_len, data_len),
-        40 => wire__crate__api__node__FbNode_start_impl(port, ptr, rust_vec_len, data_len),
-        41 => wire__crate__api__node__FbNode_storage_usage_impl(port, ptr, rust_vec_len, data_len),
-        42 => wire__crate__api__node__FbNode_timeline_impl(port, ptr, rust_vec_len, data_len),
-        43 => wire__crate__api__node__FbNode_uploads_impl(port, ptr, rust_vec_len, data_len),
-        44 => wire__crate__api__node__FbNode_void_pairing_tickets_impl(
+        36 => wire__crate__api__node__FbNode_send_text_impl(port, ptr, rust_vec_len, data_len),
+        37 => wire__crate__api__node__FbNode_set_push_token_impl(port, ptr, rust_vec_len, data_len),
+        38 => wire__crate__api__node__FbNode_set_settings_impl(port, ptr, rust_vec_len, data_len),
+        39 => wire__crate__api__node__FbNode_settings_impl(port, ptr, rust_vec_len, data_len),
+        40 => wire__crate__api__node__FbNode_shutdown_impl(port, ptr, rust_vec_len, data_len),
+        41 => wire__crate__api__node__FbNode_start_impl(port, ptr, rust_vec_len, data_len),
+        42 => wire__crate__api__node__FbNode_storage_usage_impl(port, ptr, rust_vec_len, data_len),
+        43 => wire__crate__api__node__FbNode_timeline_impl(port, ptr, rust_vec_len, data_len),
+        44 => wire__crate__api__node__FbNode_uploads_impl(port, ptr, rust_vec_len, data_len),
+        45 => wire__crate__api__node__FbNode_void_pairing_tickets_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        45 => wire__crate__api__node__default_dirs_impl(port, ptr, rust_vec_len, data_len),
-        46 => wire__crate__api__node__init_app_impl(port, ptr, rust_vec_len, data_len),
-        47 => wire__crate__api__node__read_log_impl(port, ptr, rust_vec_len, data_len),
+        46 => wire__crate__api__node__default_dirs_impl(port, ptr, rust_vec_len, data_len),
+        47 => wire__crate__api__node__init_app_impl(port, ptr, rust_vec_len, data_len),
+        48 => wire__crate__api__node__read_log_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -3433,6 +3487,7 @@ fn pde_ffi_dispatcher_sync_impl(
         5 => wire__crate__api__node__FbNode_ble_link_down_impl(ptr, rust_vec_len, data_len),
         6 => wire__crate__api__node__FbNode_ble_link_up_impl(ptr, rust_vec_len, data_len),
         7 => wire__crate__api__node__FbNode_ble_sent_impl(ptr, rust_vec_len, data_len),
+        20 => wire__crate__api__node__FbNode_envelope_open_key_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }

@@ -1088,9 +1088,40 @@ impl FbNode {
         on_rt(async move { Ok(node.set_settings(next).await?) }).await
     }
 
-    pub async fn set_push_token(&self, token: Option<String>) -> Result<(), FbError> {
+    /// `Node::set_push_token`. `provider`: `fcm`, `apns` or `apns-sandbox`;
+    /// `topic`: the app's bundle identifier (APNs only). `token: None`
+    /// clears the registration.
+    pub async fn set_push_token(
+        &self,
+        provider: String,
+        token: Option<String>,
+        topic: Option<String>,
+    ) -> Result<(), FbError> {
+        let push = match token {
+            None => None,
+            Some(token) => {
+                let provider = ferrybeam_core::PushProvider::parse(&provider).ok_or_else(|| {
+                    FbError::from(ferrybeam_core::Error::InvalidArgument(format!(
+                        "unknown push provider {provider:?}"
+                    )))
+                })?;
+                Some(ferrybeam_core::PushRegistration {
+                    provider,
+                    token,
+                    topic: topic.filter(|_| provider.is_apns()),
+                })
+            }
+        };
         let node = self.node.clone();
-        on_rt(async move { Ok(node.set_push_token(token).await?) }).await
+        on_rt(async move { Ok(node.set_push_token(push).await?) }).await
+    }
+
+    /// `Node::envelope_open_key`: the 32-byte secret that opens mailbox
+    /// envelopes for this device, for the iOS notification service
+    /// extension (handed straight to the keychain, never stored by Dart).
+    #[frb(sync)]
+    pub fn envelope_open_key(&self) -> Vec<u8> {
+        self.node.envelope_open_key().to_vec()
     }
 
     pub async fn handle_push(&self, payload: String) -> Result<(), FbError> {

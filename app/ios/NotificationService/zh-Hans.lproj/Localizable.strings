@@ -1,0 +1,4 @@
+/* 推送内容无法详细显示时的通用文字（系统设置为不显示预览时锁屏上也显示这句）。与应用的 notify.hidden 相同。 */
+"notify.hidden" = "收到新内容";
+/* 一次推送里有几条消息。与 lib/l10n/app_zh.arb 的 notifyItems 相同。 */
+"notify.items" = "%d 条新消息";

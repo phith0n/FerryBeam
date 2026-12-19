@@ -29,6 +29,8 @@
 	<string>????</string>
 	<key>CFBundleVersion</key>
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
+	<key>FBAppGroup</key>
+	<string>$(FB_APP_GROUP)</string>
 	<key>FBKeychainAccessGroup</key>
 	<string>$(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 	<key>LSRequiresIPhoneOS</key>
@@ -47,6 +49,7 @@
 	<array>
 		<string>bluetooth-central</string>
 		<string>bluetooth-peripheral</string>
+		<string>remote-notification</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>FerryBeam sends content directly to your other devices on the same network. This is faster, and nothing is sent over the internet.</string>

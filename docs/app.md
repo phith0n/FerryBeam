@@ -136,7 +136,8 @@ app/
 | `delete(item)` / `deleteEverywhere(item)` | `delete` / `delete_everywhere` | 只删本机 / 从所有当事设备删除 |
 | `settings()` / `setSettings()` | 同名 | `NodeSettings`：中转策略、自动下载上限、中转设置（`relayMode`：官方（= 没有选过）/ iroh 公共 / 自定义 + `relayUrl`）、服务端地址（`null` = 官方服务端） |
 | `relayConnected()` | `relay_connected()` | 此刻是否连着所选的中转；`AppController` 每 5 秒查一次 |
-| `setPushToken(token)` / `handlePush(payload)` | 同名 | `payload` 是 FCM data（`t` / `from` / `p`） |
+| `setPushToken(provider:, token:, topic:)` / `handlePush(payload)` | `set_push_token` / `handle_push` | `provider` 为 `fcm` / `apns` / `apns-sandbox`，`topic` 是 APNs 的 Bundle ID；`payload` 是 FCM data（`t` / `from` / `p`） |
+| `envelopeOpenKey()` | `envelope_open_key` | 只给 iOS 通知服务扩展（`lib/platform/ios_push.dart` 直接交给钥匙串） |
 | `events()` | `events()` | 广播流，不重放 |
 | `shutdown()` | 同名 | |
 
