@@ -61,7 +61,7 @@ pub(crate) fn not_initialized(data_dir: &Path) -> CliError {
     CliError::new(
         "not_initialized",
         format!(
-            "数据目录 {} 尚未初始化：先运行 `ferrybeam init`",
+            "data directory {} is not initialized: run `ferrybeam init` first",
             data_dir.display()
         ),
         exit::NOT_INITIALIZED,
@@ -73,7 +73,7 @@ pub(crate) fn start_error(e: ferrybeam_core::Error, data_dir: &Path) -> CliError
         return CliError::new(
             ErrorCode::Storage.as_str(),
             format!(
-                "数据目录 {} 的数据库格式与当前版本不一致，无法打开。请删除整个目录后重新 `ferrybeam init`，并与其他设备重新配对。（{e}）",
+                "the database in data directory {} has a layout this version cannot open. Delete the whole directory, run `ferrybeam init` again and pair with your other devices again. ({e})",
                 data_dir.display()
             ),
             exit::FAILED,
@@ -82,7 +82,7 @@ pub(crate) fn start_error(e: ferrybeam_core::Error, data_dir: &Path) -> CliError
     let mut err: CliError = e.into();
     if err.code == ErrorCode::DataDirLocked.as_str() {
         err.message
-            .push_str("；如果有 `ferrybeam run` 在运行，请稍候再试，或用 --data-dir 指定其他目录");
+            .push_str("; if `ferrybeam run` is running, try again shortly, or use --data-dir for another directory");
     }
     err
 }
@@ -113,7 +113,7 @@ pub async fn run_cli(cli: Cli) -> i32 {
     let data_dir = std::path::absolute(&data_dir).unwrap_or(data_dir);
     let mut cmd = cli.command;
     let res = match cmd.resolve_local() {
-        Err(e) => Err(CliError::usage(format!("无法读取参数：{e}"))),
+        Err(e) => Err(CliError::usage(format!("cannot read arguments: {e}"))),
         Ok(()) => {
             if cmd == Command::Run {
                 daemon::run(&data_dir, json).await.map(|()| None)
@@ -138,7 +138,7 @@ pub async fn run_cli(cli: Cli) -> i32 {
             if json {
                 println!("{}", e.to_json());
             } else {
-                eprintln!("错误：{}", e.message);
+                eprintln!("error: {}", e.message);
             }
             e.exit
         }
@@ -168,7 +168,7 @@ async fn try_remote(
         Ok(Reply::Err { error }) => Some(Err(error)),
         Ok(_) => Some(Err(CliError::new(
             "channel",
-            "常驻进程的回复不完整",
+            "incomplete reply from the daemon",
             exit::CHANNEL,
         ))),
         Err(CallError::Unreachable(_)) => None,
@@ -181,7 +181,7 @@ async fn try_remote(
         }
         Err(CallError::Broken(m)) => Some(Err(CliError::new(
             "channel",
-            format!("与常驻进程通信失败：{m}"),
+            format!("communication with the daemon failed: {m}"),
             exit::CHANNEL,
         ))),
     }
@@ -203,7 +203,7 @@ pub async fn dispatch(
     if cmd == Command::Stop {
         return Err(CliError::new(
             "not_running",
-            "这个数据目录没有常驻进程在运行",
+            "no daemon is running for this data directory",
             exit::FAILED,
         ));
     }
@@ -252,11 +252,11 @@ async fn init_new(node: &Node, ctx: &Ctx, policy: Option<String>) -> Result<Outp
         let mut s = node.settings();
         s.relay_policy = p
             .parse()
-            .map_err(|_| CliError::usage(format!("未知的中转策略：{p}")))?;
+            .map_err(|_| CliError::usage(format!("unknown relay policy: {p}")))?;
         node.set_settings(s).await?;
     }
     let mut out = exec::info(node, ctx, false)?;
     out.data["created"] = serde_json::json!(true);
-    out.human = format!("已初始化\n{}", out.human);
+    out.human = format!("Initialized\n{}", out.human);
     Ok(out)
 }

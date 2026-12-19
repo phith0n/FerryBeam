@@ -27,7 +27,10 @@ pub async fn run(data_dir: &Path, json: bool) -> Result<(), CliError> {
             Ok(()) => {
                 return Err(CliError::new(
                     "already_running",
-                    format!("这个数据目录已有常驻进程在运行（pid {}）", info.pid),
+                    format!(
+                        "a daemon is already running for this data directory (pid {})",
+                        info.pid
+                    ),
                     exit::CHANNEL,
                 ));
             }
@@ -55,7 +58,11 @@ pub async fn run(data_dir: &Path, json: bool) -> Result<(), CliError> {
     };
     let mut events = node.events();
     let channel_err = |e: std::io::Error| {
-        CliError::new("channel", format!("无法建立本机通道：{e}"), exit::CHANNEL)
+        CliError::new(
+            "channel",
+            format!("cannot set up the local channel: {e}"),
+            exit::CHANNEL,
+        )
     };
     let listener = ipc::bind().await.map_err(channel_err)?;
     let port = listener.local_addr().map_err(channel_err)?.port();
@@ -110,13 +117,13 @@ pub async fn run(data_dir: &Path, json: bool) -> Result<(), CliError> {
         );
     } else {
         println!(
-            "FerryBeam 常驻模式：{}（{}）已在线，本机通道 127.0.0.1:{port}。按 Ctrl-C 或运行 `ferrybeam stop` 退出。",
+            "FerryBeam daemon: {} ({}) is online, local channel 127.0.0.1:{port}. Press Ctrl-C or run `ferrybeam stop` to exit.",
             device.name,
             device.id.short()
         );
         for r in node.pending_pairing_requests() {
             println!(
-                "待回答的加入请求 #{}：{}（{}）",
+                "Join request #{} waiting for an answer: {} ({})",
                 r.request_id,
                 r.name,
                 platform_str(r.platform)
@@ -145,7 +152,7 @@ pub async fn run(data_dir: &Path, json: bool) -> Result<(), CliError> {
     if json {
         println!("{}", json!({ "event": "stopped" }));
     } else {
-        println!("已退出");
+        println!("Exited");
     }
     Ok(())
 }
@@ -184,7 +191,7 @@ impl Printer {
                         it.deliveries.iter().map(|d| (d.device, d.state)).collect();
                     let before = self.deliveries.insert(*id, states.clone());
                     if self.seen.insert(*id) {
-                        println!("{now} 新条目 {}", format_item(&it));
+                        println!("{now} new item {}", format_item(&it));
                     } else if it.is_mine {
                         // Delivery states of this device's message moved.
                         for (device, state) in &states {
@@ -200,7 +207,7 @@ impl Printer {
                                     .map(|r| r.name.clone())
                                     .unwrap_or_else(|| device.short());
                                 println!(
-                                    "{now} 投递 [{}] → {name}：{}",
+                                    "{now} delivery [{}] → {name}: {}",
                                     short_item(id),
                                     delivery_label(*state)
                                 );
@@ -210,27 +217,27 @@ impl Printer {
                 }
                 Ok(None) => {
                     if self.deleted.insert(*id) {
-                        println!("{now} 条目 [{}] 已删除", short_item(id));
+                        println!("{now} item [{}] deleted", short_item(id));
                     }
                 }
                 Err(_) => {}
             },
             Event::TimelineChanged { item: None } => {
-                println!("{now} 时间线有批量更新（用 ferrybeam timeline 查看）")
+                println!("{now} timeline updated in bulk (see ferrybeam timeline)")
             }
             Event::CircleChanged => {
                 if let Ok(c) = node.circle() {
-                    println!("{now} 设备圈已变化：{}", circle_human(&c));
+                    println!("{now} circle changed: {}", circle_human(&c));
                 }
             }
             Event::PeerState { device, state } => {
-                println!("{now} 设备 {}：{}", name_of(device), conn_label(*state));
+                println!("{now} device {}: {}", name_of(device), conn_label(*state));
             }
             Event::Paired { device, name } => {
-                println!("{now} 已与 {name}（{}）配对", device.short());
+                println!("{now} paired with {name} ({})", device.short());
             }
             Event::TicketSpent { .. } => {
-                println!("{now} 一张配对票据已被用掉或作废（需要的话用 `ferrybeam ticket` 再出一张）");
+                println!("{now} a pairing ticket was used or revoked (create another with `ferrybeam ticket` if needed)");
             }
             Event::PairingRequest {
                 request_id,
@@ -238,7 +245,7 @@ impl Printer {
                 name,
                 platform,
             } => println!(
-                "{now} {name}（{}，{}）请求加入。用 `ferrybeam accept {request_id}` 接受，`ferrybeam reject {request_id}` 拒绝",
+                "{now} {name} ({}, {}) asks to join. Accept with `ferrybeam accept {request_id}`, reject with `ferrybeam reject {request_id}`",
                 platform_str(*platform),
                 device.short()
             ),
@@ -260,7 +267,7 @@ impl Printer {
                     Some((FileState::Downloading, at, b)) if *bytes_done > b => {
                         let secs = t.duration_since(at).as_secs_f64();
                         if secs > 0.0 {
-                            format!("，{}/s", human_size(((*bytes_done - b) as f64 / secs) as u64))
+                            format!(", {}/s", human_size(((*bytes_done - b) as f64 / secs) as u64))
                         } else {
                             String::new()
                         }
@@ -274,7 +281,7 @@ impl Printer {
                     100.0
                 };
                 println!(
-                    "{now} 下载 [{}] {}：{pct:.1}%（{} / {}，{}{rate}）",
+                    "{now} download [{}] {}: {pct:.1}% ({} / {}, {}{rate})",
                     short_item(item),
                     state_label(*state),
                     human_size(*bytes_done),
@@ -286,7 +293,7 @@ impl Printer {
                 }
             }
             Event::RelayConfirmNeeded { item, size, path } => println!(
-                "{now} 文件 [{}]（{}）需要通过{}传输：`ferrybeam confirm-relay {}` 同意，加 --deny 等直连",
+                "{now} file [{}] ({}) needs to transfer over {}: agree with `ferrybeam confirm-relay {}`, add --deny to wait for a direct connection",
                 short_item(item),
                 human_size(*size),
                 conn_label(*path),
@@ -302,12 +309,12 @@ impl Printer {
                     .map(|i| format!(" [{}]", short_item(&i)))
                     .unwrap_or_default();
                 println!(
-                    "{now} 错误{at} {}：{}（{message}）",
+                    "{now} error{at} {}: {} ({message})",
                     code.as_str(),
                     describe(*code)
                 );
                 if let Some(d) = device {
-                    println!("{now} 相关设备：{}", d.short());
+                    println!("{now} device involved: {}", d.short());
                 }
             }
             Event::SendPreparing {
@@ -331,13 +338,13 @@ impl Printer {
                     self.preparing.insert(*send_id, Instant::now());
                 }
                 println!(
-                    "{now} 正在准备发送（计算校验值）：{files_done}/{files_total} 个文件，{} / {}",
+                    "{now} preparing to send (computing checksums): {files_done}/{files_total} files, {} / {}",
                     human_size(*bytes_done),
                     human_size(*bytes_total)
                 );
             }
             Event::Lagged { missed } => {
-                println!("{now} 事件过多，跳过了 {missed} 条；用 ferrybeam timeline / devices 查看最新状态")
+                println!("{now} too many events, skipped {missed}; see ferrybeam timeline / devices for the latest state")
             }
             Event::UploadProgress {
                 upload_id,

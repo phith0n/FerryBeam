@@ -12,7 +12,7 @@ fn main() {
     {
         Ok(rt) => rt,
         Err(e) => {
-            eprintln!("错误：无法启动运行时：{e}");
+            eprintln!("error: cannot start the runtime: {e}");
             std::process::exit(1);
         }
     };

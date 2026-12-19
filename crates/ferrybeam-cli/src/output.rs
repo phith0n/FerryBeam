@@ -53,7 +53,7 @@ pub struct CliError {
     /// `not_running`, `already_running`, `needs_daemon`,
     /// `relay_confirm_needed`, `canceled`).
     pub code: String,
-    /// Human readable explanation (Chinese summary, English detail).
+    /// Human readable explanation (summary, then the detail).
     pub message: String,
     /// Process exit code.
     pub exit: i32,
@@ -99,73 +99,73 @@ impl From<ferrybeam_core::Error> for CliError {
         let message = if summary.is_empty() {
             detail
         } else {
-            format!("{summary}（{detail}）")
+            format!("{summary} ({detail})")
         };
         Self::new(code.as_str(), message, exit)
     }
 }
 
-/// Chinese one-line explanation of a core error code.
+/// One-line explanation of a core error code.
 pub fn describe(code: ErrorCode) -> &'static str {
     match code {
-        ErrorCode::InvalidArgument => "参数不合法",
-        ErrorCode::InvalidTicket => "这不是有效的配对票据",
-        ErrorCode::TicketExpired => "票据已过期，请在对方设备上重新生成",
-        ErrorCode::TicketRefused => "对方不认这张票据（已用过、已作废或密钥不对）",
-        ErrorCode::PairingRejected => "对方拒绝了加入请求",
-        ErrorCode::PairingTimeout => "对方没有及时回应加入请求",
-        ErrorCode::PairingUnreachable => "连不上票据里的设备",
-        ErrorCode::PairingBusy => "有一台设备正忙（正在进行另一次配对）；请稍后再试",
-        ErrorCode::NotMember => "该设备不是设备圈成员",
-        ErrorCode::NoRecipients => "没有可发的设备：本机还没有配对其他设备，或接收名单里只有本机",
-        ErrorCode::NotFound => "找不到该条目或请求",
-        ErrorCode::InvalidState => "当前状态不能执行这个操作",
-        ErrorCode::DataDirLocked => "数据目录正被另一个进程使用",
-        ErrorCode::TooLarge => "超出大小或数量上限",
-        ErrorCode::SourceUnavailable => "源文件已被改动或删除",
-        ErrorCode::HashMismatch => "收到的文件校验失败",
-        ErrorCode::InsufficientSpace => "磁盘可用空间不足，已停止下载",
-        ErrorCode::KeyProtector => "无法读取设备密钥",
-        ErrorCode::Storage => "数据库错误",
-        ErrorCode::Io => "文件系统错误",
-        ErrorCode::Network => "网络错误",
-        ErrorCode::Protocol => "对端发来了不合法的数据",
-        ErrorCode::Crypto => "解密或签名校验失败",
-        ErrorCode::Unsupported => "暂不支持",
-        ErrorCode::Shutdown => "节点已关闭",
-        ErrorCode::RemovedFromCircle => "本机已被移出设备圈",
+        ErrorCode::InvalidArgument => "invalid argument",
+        ErrorCode::InvalidTicket => "this is not a valid pairing ticket",
+        ErrorCode::TicketExpired => "the ticket has expired; create a new one on the other device",
+        ErrorCode::TicketRefused => "the other device does not accept this ticket (already used, revoked, or wrong key)",
+        ErrorCode::PairingRejected => "the other device rejected the join request",
+        ErrorCode::PairingTimeout => "the other device did not answer the join request in time",
+        ErrorCode::PairingUnreachable => "cannot reach the device in the ticket",
+        ErrorCode::PairingBusy => "a device is busy (another pairing is in progress); try again later",
+        ErrorCode::NotMember => "the device is not a member of the circle",
+        ErrorCode::NoRecipients => "no device to send to: this device has not paired with any other device yet, or the recipient list holds only this device",
+        ErrorCode::NotFound => "item or request not found",
+        ErrorCode::InvalidState => "this operation is not possible in the current state",
+        ErrorCode::DataDirLocked => "the data directory is in use by another process",
+        ErrorCode::TooLarge => "size or count limit exceeded",
+        ErrorCode::SourceUnavailable => "the source file was changed or deleted",
+        ErrorCode::HashMismatch => "the received file failed verification",
+        ErrorCode::InsufficientSpace => "not enough free disk space; the download stopped",
+        ErrorCode::KeyProtector => "cannot read the device key",
+        ErrorCode::Storage => "database error",
+        ErrorCode::Io => "file system error",
+        ErrorCode::Network => "network error",
+        ErrorCode::Protocol => "the peer sent invalid data",
+        ErrorCode::Crypto => "decryption or signature verification failed",
+        ErrorCode::Unsupported => "not supported yet",
+        ErrorCode::Shutdown => "the node has shut down",
+        ErrorCode::RemovedFromCircle => "this device was removed from the circle",
         ErrorCode::PairingInterrupted => {
-            "配对在完成前中断，两边都没有改变；请重新生成票据再配对一次"
+            "pairing was interrupted before it finished and neither side changed; create a new ticket and pair again"
         }
-        ErrorCode::MailboxFull => "对方的服务端信箱已满，稍后自动重试",
-        ErrorCode::MailboxForbidden => "服务端拒绝向该设备投递（对方未登记或已不在圈内）",
+        ErrorCode::MailboxFull => "the other device's server mailbox is full; retrying automatically later",
+        ErrorCode::MailboxForbidden => "the server refused delivery to this device (it is not registered or no longer in the circle)",
         _ => "",
     }
 }
 
-/// `direct` → 直连 etc.
+/// Label of a connection state.
 pub fn conn_label(s: ConnState) -> &'static str {
     match s {
-        ConnState::Direct => "直连",
-        ConnState::Bluetooth => "蓝牙",
-        ConnState::Relay => "中转",
-        ConnState::Offline => "离线",
+        ConnState::Direct => "direct",
+        ConnState::Bluetooth => "Bluetooth",
+        ConnState::Relay => "relay",
+        ConnState::Offline => "offline",
     }
 }
 
-/// Chinese label of a file state.
+/// Label of a file state.
 pub fn state_label(s: FileState) -> &'static str {
     match s {
-        FileState::Local => "本机发送",
-        FileState::Remote => "未下载",
-        FileState::Queued => "排队中",
-        FileState::Downloading => "下载中",
-        FileState::WaitingDirect => "等待更快的线路",
-        FileState::NeedRelayConfirm => "待确认走慢速线路",
-        FileState::WaitingPeer => "等待对方上线",
-        FileState::Done => "已下载",
-        FileState::Failed => "失败",
-        FileState::SourceUnavailable => "源文件不可用",
+        FileState::Local => "sent from this device",
+        FileState::Remote => "not downloaded",
+        FileState::Queued => "queued",
+        FileState::Downloading => "downloading",
+        FileState::WaitingDirect => "waiting for a faster link",
+        FileState::NeedRelayConfirm => "waiting for confirmation to use a slow link",
+        FileState::WaitingPeer => "waiting for the other device to come online",
+        FileState::Done => "downloaded",
+        FileState::Failed => "failed",
+        FileState::SourceUnavailable => "source file unavailable",
     }
 }
 
@@ -298,48 +298,46 @@ impl ShortItem {
     }
 }
 
-/// Chinese label of a delivery state (the CLI keeps the technical terms).
+/// Label of a delivery state (the CLI keeps the technical terms).
 pub fn delivery_label(s: DeliveryState) -> &'static str {
     match s {
-        DeliveryState::Waiting => "等待（对方不在线，未送出）",
-        DeliveryState::Sent => "已发出（在对方信箱里，或文件还在传）",
-        DeliveryState::Delivered => "已送达",
-        DeliveryState::Expired => "已过期，未送达",
-        DeliveryState::Cancelled => "已取消",
-        DeliveryState::Refused => "被拒收",
+        DeliveryState::Waiting => "waiting (recipient offline, not sent yet)",
+        DeliveryState::Sent => {
+            "sent (in the recipient's mailbox, or the file is still transferring)"
+        }
+        DeliveryState::Delivered => "delivered",
+        DeliveryState::Expired => "expired, not delivered",
+        DeliveryState::Cancelled => "cancelled",
+        DeliveryState::Refused => "refused",
     }
 }
 
 /// Who a message went to and, for this device's messages, how far it got
-/// to each recipient: `发给所有设备：B（已送达）、C（等待…）`.
+/// to each recipient: `to all devices: B (delivered), C (waiting…)`.
 pub fn recipients_human(item: &TimelineItem) -> String {
     let parts: Vec<String> = item
         .recipients
         .iter()
         .map(|r| {
             let name = if r.is_self {
-                "本机".to_string()
+                "this device".to_string()
             } else {
                 r.name.clone()
             };
             match item.deliveries.iter().find(|d| d.device == r.device) {
-                Some(d) => format!("{name}（{}）", delivery_label(d.state)),
+                Some(d) => format!("{name} ({})", delivery_label(d.state)),
                 None => name,
             }
         })
         .collect();
-    let to = if item.to_all {
-        "发给所有设备"
-    } else {
-        "发给"
-    };
-    format!("{to}：{}", parts.join("、"))
+    let to = if item.to_all { "to all devices" } else { "to" };
+    format!("{to}: {}", parts.join(", "))
 }
 
 /// One timeline line for humans.
 pub fn format_item(item: &TimelineItem) -> String {
     let who = if item.is_mine {
-        format!("{}（本机）", item.author_name)
+        format!("{} (this device)", item.author_name)
     } else {
         item.author_name.clone()
     };
@@ -351,11 +349,11 @@ pub fn format_item(item: &TimelineItem) -> String {
     );
     let to = recipients_human(item);
     match &item.content {
-        ItemContent::Text { text } => format!("{head}：{text}\n    {to}"),
+        ItemContent::Text { text } => format!("{head}: {text}\n    {to}"),
         ItemContent::File(f) => {
             let name = f.rel_path.as_deref().unwrap_or(&f.name);
             let mut s = format!(
-                "{head}：文件 {name}（{}）[{}",
+                "{head}: file {name} ({}) [{}",
                 human_size(f.size),
                 state_label(f.state)
             );
@@ -366,7 +364,7 @@ pub fn format_item(item: &TimelineItem) -> String {
                 ));
             }
             if f.state.is_active() && f.path != ConnState::Offline {
-                s.push_str(&format!("，{}", conn_label(f.path)));
+                s.push_str(&format!(", {}", conn_label(f.path)));
             }
             s.push(']');
             if let Some(p) = &f.local_path {
@@ -375,10 +373,10 @@ pub fn format_item(item: &TimelineItem) -> String {
                 }
             }
             if let Some(dp) = f.done_path {
-                s.push_str(&format!("（经{}）", conn_label(dp)));
+                s.push_str(&format!(" (via {})", conn_label(dp)));
             }
             if let Some(code) = f.error_code {
-                s.push_str(&format!("（{}：{}）", code.as_str(), describe(code)));
+                s.push_str(&format!(" ({}: {})", code.as_str(), describe(code)));
             }
             s.push_str(&format!("\n    {to}"));
             s
@@ -456,7 +454,7 @@ mod tests {
         assert_eq!(e.exit, exit::FAILED);
         let v = e.to_json();
         assert_eq!(v["error"]["code"], "pairing_rejected");
-        assert!(v["error"]["message"].as_str().unwrap().contains("拒绝"));
+        assert!(v["error"]["message"].as_str().unwrap().contains("rejected"));
         assert_eq!(v.as_object().unwrap().len(), 1);
     }
 }

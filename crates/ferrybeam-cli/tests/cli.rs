@@ -670,7 +670,7 @@ fn other_database_layout_gets_a_clear_message() {
     assert_eq!(code, 1, "{v}");
     assert_eq!(v["error"]["code"], "storage");
     let msg = v["error"]["message"].as_str().unwrap();
-    assert!(msg.contains("删除整个目录"), "{msg}");
+    assert!(msg.contains("Delete the whole directory"), "{msg}");
     assert!(msg.contains(dir.to_str().unwrap()), "{msg}");
 }
 

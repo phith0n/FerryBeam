@@ -55,10 +55,19 @@ impl Ctx {
 
 type R = Result<Output, CliError>;
 
+/// `1 file`, `2 files`.
+fn count(n: u64, one: &str, many: &str) -> String {
+    if n == 1 {
+        format!("{n} {one}")
+    } else {
+        format!("{n} {many}")
+    }
+}
+
 fn needs_daemon(what: &str) -> CliError {
     CliError::new(
         "needs_daemon",
-        format!("{what}需要常驻进程：先在另一个终端运行 `ferrybeam run`"),
+        format!("{what} needs the daemon: run `ferrybeam run` in another terminal first"),
         exit::USAGE,
     )
 }
@@ -73,11 +82,11 @@ async fn ledger_sync(node: &Node, ctx: &Ctx) -> Result<Option<bool>, CliError> {
     if node.circle()?.members.len() <= 1 {
         return Ok(None);
     }
-    ctx.progress("等待在线设备同步…");
+    ctx.progress("Waiting for online devices to sync…");
     let ok = node.wait_synced(ctx.sync_timeout).await;
     if !ok {
         ctx.progress(format!(
-            "提示：{} 秒内未能确认同步（对端可能离线）；已保存，下次连上时自动同步",
+            "Note: could not confirm the sync within {} seconds (peers may be offline); saved, it syncs automatically on the next connection",
             ctx.sync_timeout.as_secs()
         ));
     }
@@ -86,8 +95,8 @@ async fn ledger_sync(node: &Node, ctx: &Ctx) -> Result<Option<bool>, CliError> {
 
 fn synced_note(s: Option<bool>) -> &'static str {
     match s {
-        Some(true) => "，已同步到在线设备",
-        Some(false) => "，尚未确认同步",
+        Some(true) => ", synced to online devices",
+        Some(false) => ", sync not confirmed yet",
         None => "",
     }
 }
@@ -99,11 +108,11 @@ async fn wait_delivery(node: &Node, ctx: &Ctx, ids: &[ItemId]) -> Option<bool> {
     if ctx.daemon || ids.is_empty() {
         return None;
     }
-    ctx.progress("等待送达接收设备…");
+    ctx.progress("Waiting for delivery to the receiving devices…");
     let ok = node.wait_delivered(ids.to_vec(), ctx.sync_timeout).await;
     if !ok {
         ctx.progress(format!(
-            "提示：{} 秒内没能交给每台接收设备（对方可能离线）；消息已保存，本机下次在线时继续投递",
+            "Note: could not hand it to every receiving device within {} seconds (they may be offline); the message is saved and delivery continues the next time this device is online",
             ctx.sync_timeout.as_secs()
         ));
     }
@@ -112,8 +121,8 @@ async fn wait_delivery(node: &Node, ctx: &Ctx, ids: &[ItemId]) -> Option<bool> {
 
 fn delivered_note(s: Option<bool>) -> &'static str {
     match s {
-        Some(true) => "，已交给每台接收设备",
-        Some(false) => "，尚未交给每台接收设备",
+        Some(true) => ", handed to every receiving device",
+        Some(false) => ", not yet handed to every receiving device",
         None => "",
     }
 }
@@ -127,7 +136,7 @@ pub fn resolve_item(node: &Node, s: &str) -> Result<ItemId, CliError> {
     }
     let short = ShortItem::parse(s).ok_or_else(|| {
         CliError::usage(format!(
-            "条目 ID 应为完整形式 <设备 ID>:<序号>，或短形式 <设备 ID 前缀>:<短码>（timeline 里显示的那种）：{s}"
+            "an item ID is either the full form <device ID>:<sequence> or the short form <device ID prefix>:<short code> (as shown by timeline): {s}"
         ))
     })?;
     let mut found: Vec<ItemId> = Vec::new();
@@ -145,7 +154,7 @@ pub fn resolve_item(node: &Node, s: &str) -> Result<ItemId, CliError> {
         1 => Ok(found[0]),
         0 => Err(CliError::new(
             ErrorCode::NotFound.as_str(),
-            format!("时间线里没有条目 {s}"),
+            format!("no item {s} in the timeline"),
             exit::FAILED,
         )),
         n => {
@@ -155,12 +164,12 @@ pub fn resolve_item(node: &Node, s: &str) -> Result<ItemId, CliError> {
                 .map(|id| format!("\n  {id}"))
                 .collect::<String>();
             let more = if n > 10 {
-                format!("\n  …共 {n} 条")
+                format!("\n  …{n} in total")
             } else {
                 String::new()
             };
             Err(CliError::usage(format!(
-                "条目 ID {s} 有歧义，可能是：{list}{more}\n请写完整 ID，或更长的前缀 / 短码"
+                "item ID {s} is ambiguous, it could be:{list}{more}\nuse the full ID, or a longer prefix / short code"
             )))
         }
     }
@@ -191,22 +200,22 @@ pub fn pick_device(known: &[(DeviceId, String)], s: &str) -> Result<DeviceId, Cl
     candidates.dedup_by_key(|(id, _)| *id);
     let list = |devs: &[&(DeviceId, String)]| {
         devs.iter()
-            .map(|(id, name)| format!("{name}（{}）", id.short()))
+            .map(|(id, name)| format!("{name} ({})", id.short()))
             .collect::<Vec<_>>()
-            .join("、")
+            .join(", ")
     };
     match candidates.len() {
         1 => Ok(candidates[0].0),
         0 => Err(CliError::new(
             ErrorCode::NotMember.as_str(),
             format!(
-                "没有设备 {s}；已知的设备：{}",
+                "no device {s}; known devices: {}",
                 list(&known.iter().collect::<Vec<_>>())
             ),
             exit::FAILED,
         )),
         _ => Err(CliError::usage(format!(
-            "设备 {s} 有歧义：{}；请写 ID 或更长的 ID 前缀",
+            "device {s} is ambiguous: {}; use the ID or a longer ID prefix",
             list(&candidates)
         ))),
     }
@@ -262,7 +271,7 @@ fn send_to(node: &Node, to: &[String]) -> Result<SendTo, CliError> {
 }
 
 fn parse_policy(s: &str) -> Result<RelayPolicy, CliError> {
-    RelayPolicy::from_str(s).map_err(|_| CliError::usage(format!("未知的中转策略：{s}")))
+    RelayPolicy::from_str(s).map_err(|_| CliError::usage(format!("unknown relay policy: {s}")))
 }
 
 fn to_value<T: serde::Serialize>(v: &T) -> Value {
@@ -272,31 +281,31 @@ fn to_value<T: serde::Serialize>(v: &T) -> Value {
 /// Human description of the settings.
 fn settings_human(s: &ferrybeam_core::Settings) -> String {
     format!(
-        "中转策略：{}\n文件经慢速线路：{}\n自动下载上限：{}\n中转地址：{}\n服务器地址：{}",
+        "Relay policy: {}\nFiles over slow links: {}\nAuto download limit: {}\nRelay: {}\nServer: {}",
         enum_str(&s.relay_policy),
         match s.slow_files {
-            SlowFiles::AskAbove(n) => format!("超过 {} 先询问", human_size(n)),
-            SlowFiles::Unlimited => "不询问".to_string(),
-            SlowFiles::Never => "不允许，只在直连时传".to_string(),
+            SlowFiles::AskAbove(n) => format!("ask above {}", human_size(n)),
+            SlowFiles::Unlimited => "never ask".to_string(),
+            SlowFiles::Never => "not allowed, direct connection only".to_string(),
         },
         match s.auto_download_limit {
-            None => "不限".to_string(),
-            Some(0) => "0（全部手动下载）".to_string(),
+            None => "no limit".to_string(),
+            Some(0) => "0 (all downloads manual)".to_string(),
             Some(n) => human_size(n),
         },
         match &s.relay {
-            RelayChoice::Official => "官方中转",
-            RelayChoice::IrohPublic => "iroh 公共中转",
+            RelayChoice::Official => "official relay",
+            RelayChoice::IrohPublic => "iroh public relays",
             RelayChoice::Custom(url) => url,
         },
-        s.server_url.as_deref().unwrap_or("官方服务端"),
+        s.server_url.as_deref().unwrap_or("official server"),
     )
 }
 
 /// Human description of the storage usage.
 fn storage_human(u: &ferrybeam_core::StorageUsage) -> String {
     let mut s = format!(
-        "FerryBeam 占用：{}\n  收到的文件：{} 个，{}\n  保管的待发送文件：{} 个，{}\n  其中导出过的：{} 个，{}\n  下载中的临时文件：{}",
+        "FerryBeam uses: {}\n  Received files: {}, {}\n  Files kept for sending: {}, {}\n  Of these, exported: {}, {}\n  Partial downloads: {}",
         human_size(u.total_bytes),
         u.received_files,
         human_size(u.received_bytes),
@@ -308,29 +317,33 @@ fn storage_human(u: &ferrybeam_core::StorageUsage) -> String {
     );
     if let (Some(free), Some(total)) = (u.volume_free, u.volume_total) {
         s.push_str(&format!(
-            "\n磁盘剩余：{} / {}",
+            "\nDisk free: {} / {}",
             human_size(free),
             human_size(total)
         ));
     }
     if u.over_limit {
-        s.push_str("\n提醒：FerryBeam 占用较多空间，可用 cleanup 清理");
+        s.push_str("\nNote: FerryBeam uses a lot of space; free some with cleanup");
     }
     if u.low_space {
-        s.push_str("\n提醒：磁盘剩余空间不足");
+        s.push_str("\nNote: the disk is low on free space");
     }
     s
 }
 
 /// Human description of a cleanup result.
 fn cleanup_human(verb: &str, r: &ferrybeam_core::CleanupReport) -> String {
-    let mut s = format!("{verb} {} 个文件，{}", r.files, human_size(r.bytes));
+    let mut s = format!(
+        "{verb} {}, {}",
+        count(r.files, "file", "files"),
+        human_size(r.bytes)
+    );
     if r.busy > 0 {
-        s.push_str(&format!("；{} 个正在传输，跳过", r.busy));
+        s.push_str(&format!("; skipped {} in transfer", r.busy));
     }
     if r.kept_for_peers > 0 {
         s.push_str(&format!(
-            "；{} 个本机发出的文件还有设备没取走，保留",
+            "; kept {} sent from this device that a device has not fetched yet",
             r.kept_for_peers
         ));
     }
@@ -339,14 +352,17 @@ fn cleanup_human(verb: &str, r: &ferrybeam_core::CleanupReport) -> String {
 
 /// Human description of the circle.
 pub fn circle_human(c: &ferrybeam_core::Circle) -> String {
-    let mut s = format!("设备圈（{} 台设备）", c.members.len());
+    let mut s = format!(
+        "Circle ({})",
+        count(c.members.len() as u64, "device", "devices")
+    );
     for m in &c.members {
         let state = if m.is_self {
-            "本机".to_string()
+            "this device".to_string()
         } else {
             let mut st = conn_label(m.state).to_string();
             if m.in_sync {
-                st.push_str("，已同步");
+                st.push_str(", synced");
             }
             st
         };
@@ -369,11 +385,11 @@ pub async fn execute(node: &Node, cmd: Command, ctx: &Ctx) -> R {
         }
         Command::Ticket { yes, timeout } => ticket(node, ctx, yes, timeout).await,
         Command::Pair { ticket } => {
-            ctx.progress("正在连接对方…（对方已有其他设备时，要等它确认）");
+            ctx.progress("Connecting to the other device… (if it already has other devices, waiting for its confirmation)");
             node.pair(&ticket).await?;
             let synced = ledger_sync(node, ctx).await?;
             let circle = node.circle()?;
-            let human = format!("已配对{}\n{}", synced_note(synced), circle_human(&circle));
+            let human = format!("Paired{}\n{}", synced_note(synced), circle_human(&circle));
             Ok(Output::new(
                 json!({ "circle": to_value(&circle), "synced": synced }),
                 human,
@@ -381,17 +397,17 @@ pub async fn execute(node: &Node, cmd: Command, ctx: &Ctx) -> R {
         }
         Command::Requests => {
             if !ctx.daemon {
-                return Err(needs_daemon("查看加入请求"));
+                return Err(needs_daemon("Listing join requests"));
             }
             let reqs = node.pending_pairing_requests();
             let mut human = if reqs.is_empty() {
-                "没有等待回答的加入请求".to_string()
+                "No join requests waiting for an answer".to_string()
             } else {
-                "等待回答的加入请求：".to_string()
+                "Join requests waiting for an answer:".to_string()
             };
             for r in &reqs {
                 human.push_str(&format!(
-                    "\n  #{}  {}（{}，{}）",
+                    "\n  #{}  {} ({}, {})",
                     r.request_id,
                     r.name,
                     platform_str(r.platform),
@@ -403,15 +419,15 @@ pub async fn execute(node: &Node, cmd: Command, ctx: &Ctx) -> R {
         Command::Accept { request_id } | Command::Reject { request_id } => {
             let accept = matches!(cmd, Command::Accept { .. });
             if !ctx.daemon {
-                return Err(needs_daemon("回答加入请求"));
+                return Err(needs_daemon("Answering join requests"));
             }
             node.respond_pairing_wait(request_id, accept).await?;
             Ok(Output::new(
                 json!({ "request_id": request_id, "accepted": accept }),
                 if accept {
-                    format!("已接受请求 #{request_id}")
+                    format!("Accepted request #{request_id}")
                 } else {
-                    format!("已拒绝请求 #{request_id}")
+                    format!("Rejected request #{request_id}")
                 },
             ))
         }
@@ -424,7 +440,7 @@ pub async fn execute(node: &Node, cmd: Command, ctx: &Ctx) -> R {
             let synced = ledger_sync(node, ctx).await?;
             Ok(Output::new(
                 json!({ "name": name, "synced": synced }),
-                format!("本机已改名为 {name}{}", synced_note(synced)),
+                format!("This device is now named {name}{}", synced_note(synced)),
             ))
         }
         Command::Remove { device } => {
@@ -433,7 +449,7 @@ pub async fn execute(node: &Node, cmd: Command, ctx: &Ctx) -> R {
             let synced = ledger_sync(node, ctx).await?;
             Ok(Output::new(
                 json!({ "removed": id, "synced": synced }),
-                format!("已移除设备 {}{}", id.short(), synced_note(synced)),
+                format!("Removed device {}{}", id.short(), synced_note(synced)),
             ))
         }
         Command::Leave => {
@@ -441,7 +457,7 @@ pub async fn execute(node: &Node, cmd: Command, ctx: &Ctx) -> R {
             let circle = node.circle()?;
             Ok(Output::new(
                 json!({ "member_count": circle.members.len() }),
-                "已退出设备圈，本机现在不和任何设备相连".to_string(),
+                "Left the circle; this device is now connected to no other device".to_string(),
             ))
         }
         Command::Text { text, to } => {
@@ -449,7 +465,7 @@ pub async fn execute(node: &Node, cmd: Command, ctx: &Ctx) -> R {
             let to = send_to(node, &to)?;
             let id = node.send_text(&text, to)?;
             let delivered = wait_delivery(node, ctx, &[id]).await;
-            let mut human = format!("已发送 [{}]{}", short_item(&id), delivered_note(delivered));
+            let mut human = format!("Sent [{}]{}", short_item(&id), delivered_note(delivered));
             if let Some(item) = node.item(id)? {
                 human.push_str(&format!("\n    {}", recipients_human(&item)));
             }
@@ -483,7 +499,7 @@ pub async fn execute(node: &Node, cmd: Command, ctx: &Ctx) -> R {
                 None
             };
             let mut human = if items.is_empty() {
-                "时间线为空".to_string()
+                "The timeline is empty".to_string()
             } else {
                 String::new()
             };
@@ -526,7 +542,7 @@ pub async fn execute(node: &Node, cmd: Command, ctx: &Ctx) -> R {
                     obj.insert("exported".into(), json!(path));
                 }
                 out.human
-                    .push_str(&format!("\n已复制到 {}", path.display()));
+                    .push_str(&format!("\nCopied to {}", path.display()));
             }
             Ok(out)
         }
@@ -561,7 +577,7 @@ pub async fn execute(node: &Node, cmd: Command, ctx: &Ctx) -> R {
         } => {
             if older_than_days.is_none() && !exported && !all {
                 return Err(CliError::usage(
-                    "请给出清理条件：--older-than-days N、--exported，或 --all",
+                    "give a cleanup condition: --older-than-days N, --exported, or --all",
                 ));
             }
             let rule = ferrybeam_core::CleanupRule {
@@ -569,7 +585,7 @@ pub async fn execute(node: &Node, cmd: Command, ctx: &Ctx) -> R {
                 exported_only: exported,
             };
             let r = node.cleanup(rule, dry_run)?;
-            let verb = if dry_run { "将删除" } else { "已删除" };
+            let verb = if dry_run { "Would delete" } else { "Deleted" };
             Ok(Output::new(
                 json!({ "dry_run": dry_run, "report": to_value(&r) }),
                 cleanup_human(verb, &r),
@@ -583,7 +599,7 @@ pub async fn execute(node: &Node, cmd: Command, ctx: &Ctx) -> R {
             let r = node.delete_stored(ids)?;
             Ok(Output::new(
                 json!({ "report": to_value(&r) }),
-                cleanup_human("已删除", &r),
+                cleanup_human("Deleted", &r),
             ))
         }
         Command::Cancel { id } => {
@@ -591,7 +607,7 @@ pub async fn execute(node: &Node, cmd: Command, ctx: &Ctx) -> R {
             node.cancel(id)?;
             Ok(Output::new(
                 json!({ "id": id }),
-                format!("已取消下载 [{}]", short_item(&id)),
+                format!("Cancelled download [{}]", short_item(&id)),
             ))
         }
         Command::ConfirmRelay { id, deny } => {
@@ -601,9 +617,12 @@ pub async fn execute(node: &Node, cmd: Command, ctx: &Ctx) -> R {
             Ok(Output::new(
                 json!({ "id": id, "allow": !deny }),
                 if deny {
-                    format!("[{}] 将等待直连", short_item(&id))
+                    format!("[{}] will wait for a direct connection", short_item(&id))
                 } else {
-                    format!("[{}] 将通过慢速线路（中转或蓝牙）继续", short_item(&id))
+                    format!(
+                        "[{}] will continue over a slow link (relay or Bluetooth)",
+                        short_item(&id)
+                    )
                 },
             ))
         }
@@ -613,7 +632,10 @@ pub async fn execute(node: &Node, cmd: Command, ctx: &Ctx) -> R {
                 node.delete(id)?;
                 return Ok(Output::new(
                     json!({ "id": id, "everywhere": false, "delivered": null }),
-                    format!("已从本机删除 [{}]（其他设备上的不受影响）", short_item(&id)),
+                    format!(
+                        "Deleted [{}] from this device (other devices are not affected)",
+                        short_item(&id)
+                    ),
                 ));
             }
             delete_everywhere(node, ctx, id).await
@@ -649,22 +671,25 @@ pub async fn execute(node: &Node, cmd: Command, ctx: &Ctx) -> R {
             let s = node.settings();
             Ok(Output::new(
                 to_value(&s),
-                format!("设置已保存\n{}", settings_human(&s)),
+                format!("Settings saved\n{}", settings_human(&s)),
             ))
         }
         Command::Run => Err(CliError::new(
             "already_running",
-            "这个数据目录已经有常驻进程在运行",
+            "a daemon is already running for this data directory",
             exit::CHANNEL,
         )),
         Command::Stop => match &ctx.stop {
             Some(n) => {
                 n.notify_one();
-                Ok(Output::new(json!({ "stopped": true }), "常驻进程正在退出"))
+                Ok(Output::new(
+                    json!({ "stopped": true }),
+                    "The daemon is exiting",
+                ))
             }
             None => Err(CliError::new(
                 "not_running",
-                "这个数据目录没有常驻进程在运行",
+                "no daemon is running for this data directory",
                 exit::FAILED,
             )),
         },
@@ -694,19 +719,19 @@ fn optional_url(u: &str) -> Option<String> {
 /// Human description of the server client state.
 fn server_human(st: &ferrybeam_core::ServerStatus) -> String {
     if !st.configured {
-        return "未配置".to_string();
+        return "not configured".to_string();
     }
     format!(
-        "{}，{}，待投递 {} 条",
+        "{}, {}, {} pending deliveries",
         if st.active {
-            "启用"
+            "enabled"
         } else {
-            "已配置但未启用（Offline 策略）"
+            "configured but not enabled (offline policy)"
         },
         if st.registered {
-            "已登记"
+            "registered"
         } else {
-            "未登记"
+            "not registered"
         },
         st.pending_deliveries
     )
@@ -715,7 +740,7 @@ fn server_human(st: &ferrybeam_core::ServerStatus) -> String {
 fn not_found(id: &ItemId) -> CliError {
     CliError::new(
         ErrorCode::NotFound.as_str(),
-        format!("找不到条目 {}", short_item(id)),
+        format!("item {} not found", short_item(id)),
         exit::FAILED,
     )
 }
@@ -739,22 +764,22 @@ pub fn info(node: &Node, ctx: &Ctx, init: bool) -> R {
     }
     let mut human = String::new();
     if init {
-        human.push_str("已初始化过，以下是本机信息\n");
+        human.push_str("Already initialized; this device's info follows\n");
     }
     human.push_str(&format!(
-        "设备：{}（{}）\nID：{}\n中转：{}\n直连地址：{}\n设备圈：{} 台设备\n数据目录：{}\n常驻进程：{}\n服务端：{}\n{}",
+        "Device: {} ({})\nID: {}\nConnected relay: {}\nDirect addresses: {}\nCircle: {}\nData directory: {}\nDaemon: {}\nServer status: {}\n{}",
         device.name,
         platform_str(device.platform),
         device.id,
-        device.relay_url.as_deref().unwrap_or("（未连接）"),
+        device.relay_url.as_deref().unwrap_or("(not connected)"),
         if device.direct_addrs.is_empty() {
-            "（无）".to_string()
+            "(none)".to_string()
         } else {
             device.direct_addrs.join(", ")
         },
-        circle.members.len(),
+        count(circle.members.len() as u64, "device", "devices"),
         ctx.data_dir.display(),
-        if ctx.daemon { "运行中" } else { "未运行" },
+        if ctx.daemon { "running" } else { "not running" },
         server_human(&server),
         settings_human(&settings),
     ));
@@ -769,12 +794,14 @@ async fn ticket(node: &Node, ctx: &Ctx, yes: bool, timeout: u64) -> R {
         return Ok(Output::new(
             json!({ "ticket": ticket, "expires_in_secs": 600 }),
             format!(
-                "{ticket}\n票据 10 分钟内有效、只能用一次。在另一台设备上运行 `ferrybeam pair <票据>`。\n本机已有其他设备时需要确认：用 `ferrybeam requests` 查看请求，`ferrybeam accept <编号>` 接受。"
+                "{ticket}\nThe ticket is valid for 10 minutes and works once. Run `ferrybeam pair <ticket>` on the other device.\nIf this device already has other devices, confirmation is needed: list requests with `ferrybeam requests`, accept with `ferrybeam accept <number>`."
             ),
         ));
     }
     ctx.out(
-        format!("{ticket}\n（在另一台设备上运行 ferrybeam pair <票据>；等待配对…）"),
+        format!(
+            "{ticket}\n(run ferrybeam pair <ticket> on the other device; waiting for pairing…)"
+        ),
         Some(json!({ "ticket": ticket, "expires_in_secs": 600 })),
     );
     let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout);
@@ -782,7 +809,7 @@ async fn ticket(node: &Node, ctx: &Ctx, yes: bool, timeout: u64) -> R {
         let ev = tokio::select! {
             ev = events.recv() => ev,
             _ = tokio::time::sleep_until(deadline) => {
-                return Err(CliError::new("timeout", "等待配对超时", exit::TIMEOUT));
+                return Err(CliError::new("timeout", "timed out waiting for pairing", exit::TIMEOUT));
             }
         };
         // Paired without a question (this device has no other device yet,
@@ -798,7 +825,7 @@ async fn ticket(node: &Node, ctx: &Ctx, yes: bool, timeout: u64) -> R {
                     "synced": synced,
                     "paired": { "device": device, "name": name },
                 }),
-                format!("已与 {name} 配对\n{}", circle_human(&circle)),
+                format!("Paired with {name}\n{}", circle_human(&circle)),
             ));
         }
         let Some(Event::PairingRequest {
@@ -817,7 +844,7 @@ async fn ticket(node: &Node, ctx: &Ctx, yes: bool, timeout: u64) -> R {
             true
         } else {
             let q = format!(
-                "{name}（{}，{}）请求加入，是否接受？[y/N] ",
+                "{name} ({}, {}) asks to join. Accept? [y/N] ",
                 platform_str(platform),
                 device.short()
             );
@@ -835,7 +862,7 @@ async fn ticket(node: &Node, ctx: &Ctx, yes: bool, timeout: u64) -> R {
                     "synced": null,
                     "paired": null,
                 }),
-                format!("已拒绝 {name}"),
+                format!("Rejected {name}"),
             ));
         }
         let synced = node.wait_synced(ctx.sync_timeout).await;
@@ -848,7 +875,7 @@ async fn ticket(node: &Node, ctx: &Ctx, yes: bool, timeout: u64) -> R {
                 "synced": synced,
                 "paired": { "device": device, "name": name },
             }),
-            format!("已接受 {name}\n{}", circle_human(&circle)),
+            format!("Accepted {name}\n{}", circle_human(&circle)),
         ));
     }
 }
@@ -890,7 +917,9 @@ async fn send(
         match linger {
             Some(0) => {}
             Some(secs) => {
-                ctx.progress(format!("保持在线以便对方下载，{secs} 秒后退出…"));
+                ctx.progress(format!(
+                    "Staying online so the recipients can download; exiting in {secs} seconds…"
+                ));
                 tokio::select! {
                     _ = tokio::time::sleep(Duration::from_secs(secs)) => {}
                     _ = tokio::signal::ctrl_c() => {}
@@ -919,14 +948,14 @@ async fn send(
     }
     let total: u64 = items.iter().filter_map(file_of).map(|f| f.size).sum();
     let mut human = format!(
-        "已发送 {} 个文件，共 {}{}",
-        ids.len(),
+        "Sent {}, {} in total{}",
+        count(ids.len() as u64, "file", "files"),
         human_size(total),
         delivered_note(delivered)
     );
     match all_downloaded {
-        Some(true) => human.push_str("，接收设备均已取走文件"),
-        Some(false) => human.push_str("，还有接收设备没取走文件"),
+        Some(true) => human.push_str(", every receiving device has fetched the files"),
+        Some(false) => human.push_str(", some receiving devices have not fetched the files"),
         None => {}
     }
     for it in &items {
@@ -954,11 +983,11 @@ async fn delete_everywhere(node: &Node, ctx: &Ctx, id: ItemId) -> R {
     let retraction = node.delete_everywhere(id)?;
     let mut delivered = None;
     if let (false, Some(r)) = (ctx.daemon, retraction) {
-        ctx.progress("等待撤回送达其他当事设备…");
+        ctx.progress("Waiting for the retraction to reach the other devices involved…");
         let ok = node.wait_delivered(vec![r], ctx.sync_timeout).await;
         if !ok {
             ctx.progress(format!(
-                "提示：{} 秒内没能把撤回交给每台当事设备（对方可能离线）；撤回已保存，本机下次在线时继续投递",
+                "Note: could not hand the retraction to every device involved within {} seconds (they may be offline); the retraction is saved and delivery continues the next time this device is online",
                 ctx.sync_timeout.as_secs()
             ));
         }
@@ -966,14 +995,14 @@ async fn delete_everywhere(node: &Node, ctx: &Ctx, id: ItemId) -> R {
     }
     let human = if others.is_empty() {
         format!(
-            "已删除 [{}]（没有其他在册的当事设备需要通知）",
+            "Deleted [{}] (no other device involved is still a member, so there is nobody to tell)",
             short_item(&id)
         )
     } else {
         format!(
-            "已删除 [{}]，并向 {} 发出撤回{}",
+            "Deleted [{}] and sent a retraction to {}{}",
             short_item(&id),
-            others.join("、"),
+            others.join(", "),
             delivered_note(delivered)
         )
     };
@@ -1023,7 +1052,7 @@ async fn prepare_send(
             100.0
         };
         let human = format!(
-            "正在准备发送（计算校验值）：{files_done}/{files_total} 个文件，{pct:.1}%（{} / {}）",
+            "Preparing to send (computing checksums): {files_done}/{files_total} files, {pct:.1}% ({} / {})",
             human_size(bytes_done),
             human_size(bytes_total)
         );
@@ -1141,8 +1170,8 @@ async fn wait_fetched(
         return Ok(status.all_fetched);
     }
     ctx.progress(format!(
-        "保持在线，等接收设备取走文件：{}（Ctrl-C 退出）…",
-        status.waiting_for.join("、")
+        "Staying online until the receiving devices fetch the files: {} (Ctrl-C to exit)…",
+        status.waiting_for.join(", ")
     ));
     let mut last_activity = Instant::now();
     let mut last_print: HashMap<u64, Instant> = HashMap::new();
@@ -1160,9 +1189,9 @@ async fn wait_fetched(
             last_activity = Instant::now();
         } else if last_activity.elapsed() >= idle {
             ctx.progress(format!(
-                "{} 秒内没有设备在下载，退出（尚未取走：{}）",
+                "No device downloaded for {} seconds, exiting (not fetched yet: {})",
                 idle.as_secs(),
-                status.waiting_for.join("、")
+                status.waiting_for.join(", ")
             ));
             return Ok(false);
         }
@@ -1205,12 +1234,12 @@ pub fn upload_line(
         100.0
     };
     let st = match state {
-        UploadState::Sending => "上传中",
-        UploadState::Done => "上传完成",
-        UploadState::Aborted => "上传中断",
+        UploadState::Sending => "Uploading",
+        UploadState::Done => "Upload done",
+        UploadState::Aborted => "Upload aborted",
     };
     format!(
-        "{st} {name} → {to}：{pct:.1}%（{} / {}，{}）",
+        "{st} {name} → {to}: {pct:.1}% ({} / {}, {})",
         human_size(sent),
         human_size(total),
         conn_label(path)
@@ -1237,14 +1266,14 @@ async fn download(
     let f = file_of(&item).ok_or_else(|| {
         CliError::new(
             ErrorCode::NotFound.as_str(),
-            "这个条目不是文件",
+            "this item is not a file",
             exit::FAILED,
         )
     })?;
     if f.state == FileState::Local {
         return Err(CliError::new(
             ErrorCode::InvalidState.as_str(),
-            "本机就是这个文件的发送方",
+            "this device is the sender of this file",
             exit::FAILED,
         ));
     }
@@ -1287,7 +1316,7 @@ async fn download(
                 return Err(CliError::new(
                     &code,
                     format!(
-                        "下载失败：{}（{}）",
+                        "download failed: {} ({})",
                         state_label(f.state),
                         f.error.unwrap_or_default()
                     ),
@@ -1295,7 +1324,11 @@ async fn download(
                 ));
             }
             FileState::Remote if was_active => {
-                return Err(CliError::new("canceled", "下载已被取消", exit::FAILED));
+                return Err(CliError::new(
+                    "canceled",
+                    "the download was cancelled",
+                    exit::FAILED,
+                ));
             }
             FileState::NeedRelayConfirm => {
                 if allow_relay {
@@ -1304,7 +1337,7 @@ async fn download(
                     return Err(CliError::new(
                         "relay_confirm_needed",
                         format!(
-                            "文件 {}（{}）需要通过中转传输。用 --allow-relay 同意，或改为等待直连",
+                            "file {} ({}) needs to transfer over the relay. Agree with --allow-relay, or wait for a direct connection instead",
                             f.name,
                             human_size(f.size)
                         ),
@@ -1313,7 +1346,7 @@ async fn download(
                 } else if !asked_relay {
                     asked_relay = true;
                     ctx.progress(format!(
-                        "需要确认走中转：运行 `ferrybeam confirm-relay {}`（或加 --deny 等直连）",
+                        "Relay confirmation needed: run `ferrybeam confirm-relay {}` (or add --deny to wait for a direct connection)",
                         short_item(&id)
                     ));
                 }
@@ -1334,10 +1367,10 @@ async fn download(
             let path = if f.path == ConnState::Offline {
                 String::new()
             } else {
-                format!("，{}", conn_label(f.path))
+                format!(", {}", conn_label(f.path))
             };
             ctx.progress(format!(
-                "{} {}：{:.1}%（{} / {}）{}",
+                "{} {}: {:.1}% ({} / {}){}",
                 state_label(f.state),
                 f.name,
                 pct,
@@ -1359,7 +1392,7 @@ async fn download(
             _ = async { match deadline { Some(d) => tokio::time::sleep_until(d).await, None => std::future::pending().await } } => {
                 return Err(CliError::new(
                     "timeout",
-                    format!("等待下载超时（当前：{}，{}）", state_label(f.state), human_size(f.bytes_done)),
+                    format!("timed out waiting for the download (now: {}, {})", state_label(f.state), human_size(f.bytes_done)),
                     exit::TIMEOUT,
                 ));
             }

@@ -13,7 +13,7 @@ cargo build --release -p ferrybeam-cli      # → target/release/ferrybeam (ferr
 
 The CLI registers as platform `cli`, stores its device key with `PlainKeyProtector` (unencrypted, protected by file
 permissions; see [core-api.md §8](core-api.md#8-keyprotector)), enables mDNS and never uses Bluetooth. Human-readable
-output and messages are in Chinese; scripts should use `--json`, whose keys and codes are stable.
+output and messages are in English and may change; scripts should use `--json`, whose keys and codes are stable.
 
 ## 1. Run modes
 
@@ -192,7 +192,7 @@ accepted back by every command that takes an item ID:
 
 - **Success:** stdout carries exactly one JSON object (shapes below), exit code 0.
 - **Failure:** stdout carries `{"error":{"code":"…","message":"…"}}` and the exit code is non-zero. `code` is stable
-  snake_case; `message` is for people (a summary plus the core's English detail) — do not parse it.
+  snake_case; `message` is for people (a summary plus the core's detail) — do not parse it.
 - **Multi-line commands** (one object per line, the result last): `run`; one-shot `ticket` (first
   `{"ticket","expires_in_secs"}`, then the result); `send` (first the core's `send_preparing` events, at the start, at
   most every 0.5 s, and at the end, then the result).

@@ -229,7 +229,7 @@ async fn serve_one(stream: TcpStream, token: &str, handler: Handler) -> std::io:
             let error = if tok_ok {
                 CliError::new(
                     "channel",
-                    format!("常驻进程无法理解该请求（版本不一致？）：{e}"),
+                    format!("the daemon cannot understand the request (version mismatch?): {e}"),
                     exit::CHANNEL,
                 )
             } else {
@@ -280,7 +280,7 @@ async fn serve_one(stream: TcpStream, token: &str, handler: Handler) -> std::io:
 fn unauthorized() -> CliError {
     CliError::new(
         "unauthorized",
-        "本机通道拒绝了请求：令牌不正确",
+        "the local channel refused the request: wrong token",
         exit::CHANNEL,
     )
 }
@@ -364,9 +364,9 @@ pub async fn call(
             .next_line()
             .await
             .map_err(|e| CallError::Broken(e.to_string()))?
-            .ok_or_else(|| CallError::Broken("常驻进程提前关闭了连接".into()))?;
+            .ok_or_else(|| CallError::Broken("the daemon closed the connection early".into()))?;
         let reply: Reply = serde_json::from_str(&l)
-            .map_err(|e| CallError::Broken(format!("无法解析回复：{e}")))?;
+            .map_err(|e| CallError::Broken(format!("cannot parse the reply: {e}")))?;
         on_reply(&reply);
         if matches!(reply, Reply::Ok { .. } | Reply::Err { .. }) {
             return Ok(reply);
