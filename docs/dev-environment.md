@@ -39,6 +39,30 @@
 这是用户本人的手机：只安装和操作 `app.ferrybeam`，不改系统设置，不尝试解锁，截图只在 FerryBeam 处于前台时进行。
 手机需要与电脑在同一个 Wi-Fi 下才能测局域网直连。
 
-## macOS 开发机
+## macOS 开发机（Apple Silicon，macOS 15.7）
 
-尚未配置。配置后在这里记录工具的安装方式、iOS 测试设备和签名配置的位置（不要把证书或密钥写进仓库）。
+每条命令前先加载环境：`source scripts/env-macos.sh`（加载 cargo、JDK 21、Android SDK/NDK）。
+
+| 工具 | 安装方式与位置 |
+|---|---|
+| Rust 1.100（stable） | 官方脚本安装的 rustup，`~/.cargo`、`~/.rustup`；已加 Android 的四个 target |
+| cargo-ndk 4.1.2、flutter_rust_bridge_codegen 2.13.0 | `cargo install`（codegen 用 `--version 2.13.0 --locked`） |
+| Flutter 3.50（stable，含 Dart） | `brew install --cask flutter`，位于 `/opt/homebrew/share/flutter` |
+| CocoaPods 1.17、protoc | `brew install cocoapods protobuf` |
+| Xcode 26.3 | App Store |
+| JDK 21 | Zulu 21，`/usr/libexec/java_home -v 21`（系统默认 java 是 17，所以脚本里显式设 `JAVA_HOME`） |
+| Android SDK | `brew install --cask android-commandlinetools`，SDK 根目录 `/opt/homebrew/share/android-commandlinetools`；用其中的 `sdkmanager` 装了 `platforms;android-36`、`build-tools;36.1.0`、`ndk;28.2.13676358`、`platform-tools` |
+| Docker、Python 3 | 已有 |
+
+注意事项：
+
+- brew 另装过一份 adb（`/opt/homebrew/bin/adb`），`flutter doctor` 会提示有多份 adb。环境脚本把 SDK 里的 adb 放在 PATH 前面。
+- 代码签名用钥匙串里的 "Apple Development" 证书（团队 ID 在 Xcode 工程里）。证书和私钥只在钥匙串里，不进仓库。
+  用固定证书签名后，macOS 防火墙、本地网络权限、钥匙串授权在重新编译后仍然有效；没签名的程序每次编译都会重新询问。
+- macOS 防火墙开启时，每个新编译的、会监听端口的测试程序都会弹出"是否接受传入连接"。开发期间防火墙已由用户关闭
+  （`socketfilterfw --setglobalstate off`，需要管理员密码；恢复用 `on`）。
+- 两个核心库测试在这台机器上稳定失败，原因是机器太快，测试的时序假设不成立，功能本身没错：
+  `lifecycle.rs` 的 `uploads_are_visible_on_the_sending_side`（6 MB 传完前收不到两次进度事件）、
+  `transfer.rs` 的 `download_resumes_after_the_sender_restarts`（发送方停下之前文件已传完）。待核心负责人调整测试。
+- 测试手机（Pixel 8）与 Windows 开发机是同一台，规矩相同。这台 Mac 在公司内网、手机在访客 Wi-Fi 时两者不在同一局域网，
+  只能测经互联网的路径；同一局域网下的直连要两台设备在同一网络时再测。
