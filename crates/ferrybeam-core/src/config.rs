@@ -119,6 +119,13 @@ pub struct Tuning {
     /// this long also over the direct addresses (see `docs/core-api.md`
     /// 11.5 for why). Default: 5 seconds.
     pub pairing_relay_head_start: Duration,
+    /// When joining while this device is not yet connected to its own home
+    /// relay (it has just come online: iroh may take tens of seconds to
+    /// redial a relay after the network returns), the join's dial timeout
+    /// is extended until this long after the network started, so a relay
+    /// path still has a chance. Direct addresses are tried as usual.
+    /// Default: 30 seconds.
+    pub pairing_relay_wait: Duration,
     /// First delay before redialing a peer.
     pub reconnect_min: Duration,
     /// Longest delay between redials.
@@ -202,6 +209,7 @@ impl Default for Tuning {
             dial_timeout: Duration::from_secs(20),
             ticket_relay_wait: Duration::from_secs(5),
             pairing_relay_head_start: Duration::from_secs(5),
+            pairing_relay_wait: Duration::from_secs(30),
             reconnect_min: Duration::from_millis(500),
             reconnect_max: Duration::from_secs(30),
             relay_grace: Duration::from_secs(15),

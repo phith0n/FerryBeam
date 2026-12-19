@@ -195,7 +195,7 @@
   "@removing": {"placeholders": {"device": {"type": "String"}}},
   "removedDone": "{device} removed",
   "@removedDone": {"placeholders": {"device": {"type": "String"}}},
-  "pairJoinWaiting": "Connecting to the other device and waiting for confirmation. This can take up to 30 seconds. Select Allow on the other device. If no prompt appears there, the two devices can’t connect. Connect both to the same Wi-Fi network.",
+  "pairJoinWaiting": "Connecting to the other device and waiting for confirmation. This can take up to a minute. Select Allow on the other device. If no prompt appears there, the two devices can’t connect. Connect both to the same Wi-Fi network.",
   "pairNoNetwork": "This device isn’t connected to a network (Wi-Fi or mobile data) and can’t reach the other device. Connect to a network first: put both devices on the same Wi-Fi network, or make sure both are online.",
   "pairInviteNoNetwork": "This device isn’t connected to a network, so other devices can’t connect with this code. Turn on Wi-Fi or mobile data, then show a new code.",
   "errRemoved": "This device is no longer paired with your other devices. Content already on it is kept. To keep using it, add it again.",

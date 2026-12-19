@@ -699,6 +699,16 @@ impl Net {
                 .any(|s| s.is_connected())
     }
 
+    /// How much of `wait` (counted from when the network started, see
+    /// `relay_epoch`) is left while the home relay is still not connected.
+    /// Zero when relays are off, the relay is connected, or that time is up.
+    pub fn relay_wait_left(&self, wait: Duration) -> Duration {
+        if !self.relay_enabled || self.relay_connected() {
+            return Duration::ZERO;
+        }
+        (*lock(&self.relay_epoch) + wait).saturating_duration_since(tokio::time::Instant::now())
+    }
+
     /// Waits until the endpoint is connected to its home relay, but not
     /// past `wait` after the network started (see `relay_epoch`). Returns
     /// at once when relays are off, or when that moment has passed: a

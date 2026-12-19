@@ -112,7 +112,7 @@ pub const OFFICIAL_SERVER: &str = "https://api.ferrybeam.com";     // 官方服�
 测试专用的 `TestOptions::server_url`（特性 `test-utils`）在服务端地址未设置时代替官方服务端。
 
 `Tuning` 的默认值：`relay_confirm_threshold` 20 MiB；`ticket_ttl` 10 分钟；`pairing_response_timeout` 120 秒；
-`pairing_max_failures` 5；`dial_timeout` 20 秒；`ticket_relay_wait` 5 秒（出票据时等中转的上限，见 5.3）；`pairing_relay_head_start` 5 秒（加入时先只走中转的时长，见 11.5）；`reconnect_min` 0.5 秒、`reconnect_max` 30 秒（指数退避；成员离线超过 10 分钟后上限放宽到 4 倍、超过 1 小时放宽到 10 倍，见 11.5）；
+`pairing_max_failures` 5；`dial_timeout` 20 秒；`ticket_relay_wait` 5 秒（出票据时等中转的上限，见 5.3）；`pairing_relay_head_start` 5 秒（加入时先只走中转的时长，见 11.5）；`pairing_relay_wait` 30 秒（加入时本机还没连上自己的中转——刚恢复网络，iroh 重拨中转可能要几十秒——就把这次拨号的超时延长到网络开始工作后这么久，直连照常在先行时间后尝试）；`reconnect_min` 0.5 秒、`reconnect_max` 30 秒（指数退避；成员离线超过 10 分钟后上限放宽到 4 倍、超过 1 小时放宽到 10 倍，见 11.5）；
 `join_sync_timeout` 30 秒（加入方等待显示自己准入的日志的时限，重启后同样适用，见 5.3）；`relay_grace` 15 秒（见 11.4）；`max_concurrent_downloads` 4；`event_capacity` 1024。
 磁盘保护（见 11.7）：`max_file_size` 64 GiB（单个文件的硬上限，超过的一律不下载，手动也不行）；`min_free_space` 1 GiB
 （下载完成后数据目录所在卷必须仍留出的空间，实际取它与卷容量 1/10 中较小者）；`stale_part_after` 7 天（启动时清理多久没变化的 `.fbpart`）。

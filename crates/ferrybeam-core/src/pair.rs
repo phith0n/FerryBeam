@@ -543,6 +543,16 @@ pub(crate) async fn join(inner: &Arc<Inner>, ticket: &str) -> Result<()> {
             "the ticket has no address usable with the current relay policy".into(),
         ));
     }
+    // Just back online, this device may not be on its own relay yet (iroh
+    // can take tens of seconds to redial it): give the relay path that much
+    // longer instead of failing as unreachable. Direct addresses are still
+    // tried after the head start, so the same network is not slowed down.
+    let dial_timeout = inner.cfg.tuning.dial_timeout
+        + if relays.is_empty() {
+            Duration::ZERO
+        } else {
+            net.relay_wait_left(inner.cfg.tuning.pairing_relay_wait)
+        };
     // The relay goes first: a direct address that reaches the host but
     // cannot be answered on would otherwise hold the handshake until the
     // timeout (see `Net::connect_relay_first`).
@@ -553,7 +563,7 @@ pub(crate) async fn join(inner: &Arc<Inner>, ticket: &str) -> Result<()> {
             ticket.direct_addrs.clone(),
             ALPN_PAIR,
             inner.cfg.tuning.pairing_relay_head_start,
-            inner.cfg.tuning.dial_timeout,
+            dial_timeout,
         )
         .await
         .map_err(Error::PairingUnreachable)?;

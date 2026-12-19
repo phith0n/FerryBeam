@@ -339,7 +339,7 @@ class _JoinPaneState extends State<_JoinPane> {
 
   /// Joining waits for the other device to confirm and to bring this one
   /// up to date; the core gives up after this long.
-  static const _joinLimit = Duration(seconds: 30);
+  static const _joinLimit = Duration(seconds: 60);
   DateTime? _joinStarted;
   Timer? _tick;
 

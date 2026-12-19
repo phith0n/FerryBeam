@@ -584,7 +584,7 @@ class L10nZh extends L10n {
 
   @override
   String get pairJoinWaiting =>
-      '正在连接另一台设备并等待确认，最长需要 30 秒。请在另一台设备上选择“允许”。如果该设备始终未显示确认提示，则表示两台设备无法连接，请将它们连接到同一 Wi-Fi。';
+      '正在连接另一台设备并等待确认，最长需要 1 分钟。请在另一台设备上选择“允许”。如果该设备始终未显示确认提示，则表示两台设备无法连接，请将它们连接到同一 Wi-Fi。';
 
   @override
   String get pairNoNetwork =>

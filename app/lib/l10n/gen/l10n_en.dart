@@ -663,7 +663,7 @@ class L10nEn extends L10n {
 
   @override
   String get pairJoinWaiting =>
-      'Connecting to the other device and waiting for confirmation. This can take up to 30 seconds. Select Allow on the other device. If no prompt appears there, the two devices can’t connect. Connect both to the same Wi-Fi network.';
+      'Connecting to the other device and waiting for confirmation. This can take up to a minute. Select Allow on the other device. If no prompt appears there, the two devices can’t connect. Connect both to the same Wi-Fi network.';
 
   @override
   String get pairNoNetwork =>
