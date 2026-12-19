@@ -80,14 +80,22 @@ cargo build --release -p ferrybeam-cli      # → target/release/ferrybeam(.exe)
 | `send <路径…> [--linger S] [--idle-timeout S]` | 发文件或目录（目录递归，保留结构）。临时模式的等待规则见第 1 节。 |
 | `timeline [--limit N] [--before ID]` | 时间线，新的在前；人类输出按时间正序显示。 |
 | `item <ID>` | 单个条目。 |
-| `download <ID> [--no-wait] [--allow-relay] [--timeout S]` | 下载并等到完成（显示进度）。需要确认走中转时：`--allow-relay` 自动同意；否则常驻模式提示你另开终端 `confirm-relay`，临时模式以退出码 6 结束。 |
+| `download <ID> [--no-wait] [--allow-relay] [--timeout S] [--to DIR]` | 下载并等到完成（显示进度）。收到的文件存在数据目录的 `files/received/` 下（见下）；`--to DIR`：完成后再复制一份到 `DIR`（等于接着 `export`，不能与 `--no-wait` 同用）。需要确认走中转时：`--allow-relay` 自动同意；否则常驻模式提示你另开终端 `confirm-relay`，临时模式以退出码 6 结束。 |
+| `export <ID…> --to DIR` | 把本机持有的文件复制到 `DIR`：文件夹条目按 `rel_path` 重建目录，已有文件不覆盖（重名加序号）；macOS 上收到的文件的副本带隔离标记。FerryBeam 里的那份保留。 |
+| `storage` | FerryBeam 占用的空间：收到的文件、保管的待发送文件、其中导出过的、下载中的临时文件、整个数据目录、磁盘剩余；超过 5 GB 或磁盘剩余不足 10% 时提醒。 |
+| `cleanup (--older-than-days N \| --exported \| --all) [--dry-run]` | 删除 FerryBeam 保管的文件，时间线条目保留（收到的可以再下载）。`--older-than-days` 与 `--exported` 可同时给（同时满足才删）；不给条件时必须写 `--all`。正在传输的、本机发出且还有成员没取走的不删（规则见 `design.md` 14.7）。`--dry-run` 只统计。 |
+| `delete-local <ID…>` | 删除这些条目在 FerryBeam 里保管的文件（条目保留）；不受"还有成员没取走"的保护，正在传输的跳过。 |
 | `cancel <ID>` | 取消下载（删除 `.fbpart`）。 |
 | `confirm-relay <ID> [--deny]` | 同意走中转；`--deny` 改为等直连。 |
 | `delete <ID>` | 对全圈删除条目。 |
 | `settings` | 查看设置。 |
-| `set [--relay-policy P] [--auto-download-limit SIZE] [--download-dir DIR] [--relay-url URL] [--server-url URL]` | 修改设置。`P`：`default` / `direct-only` / `offline`。`SIZE`：字节数，可带 `K`/`M`/`G`（1024 进制），`none` = 不限，`0` = 全部手动。`--relay-url none` = 用默认中转。`--server-url`：服务端地址 `scheme://host[:port]`，`none` = 不使用服务端。 |
+| `set [--relay-policy P] [--auto-download-limit SIZE] [--relay-url URL] [--server-url URL]` | 修改设置。`P`：`default` / `direct-only` / `offline`。`SIZE`：字节数，可带 `K`/`M`/`G`（1024 进制），`none` = 不限，`0` = 全部手动。`--relay-url none` = 用默认中转。`--server-url`：服务端地址 `scheme://host[:port]`，`none` = 不使用服务端。 |
 | `run` | 常驻模式。 |
 | `stop` | 让常驻进程优雅退出。 |
+
+**收到的文件放在哪里**（第十一次会话起）：不再有下载目录设置（`set --download-dir` 已删除）。收到的文件存在
+`<数据目录>/files/received/<作者 ID 前 16 位>-<序号>/<文件名>`，`item` / `timeline` 输出的 `local_path` 就是它，`internal: true`。
+要放到别处用 `export` 或 `download --to`。命令行端发送的文件仍按原位置引用、不复制。
 
 ## 4. JSON 输出
 
@@ -121,7 +129,11 @@ cargo build --release -p ferrybeam-cli      # → target/release/ferrybeam(.exe)
 | `send` | `{"ids": [条目 ID], "items": [TimelineItem], "total_bytes", "synced", "all_downloaded": bool\|null}`（`all_downloaded`：`true` 送达时在线的每台设备都确实下载完了每个文件（以发送方的上传完成为准）；`false` 因空闲超时（包括有设备掉线没回来）或 Ctrl-C 提前退出、或送达时没有在线设备；`null` 没有等待——常驻模式、`--linger`、圈里没有其他成员） |
 | `timeline` | `{"items": [TimelineItem], "next_before": 条目 ID\|null}`（`next_before` 非空表示可能还有更早的，传给 `--before`） |
 | `item` | `TimelineItem` |
-| `download` | `{"item": TimelineItem, "elapsed_secs", "resumed_from": 字节}`（`resumed_from`：本次开始时已有的字节数，近似值） |
+| `download` | `{"item": TimelineItem, "elapsed_secs", "resumed_from": 字节}`（`resumed_from`：本次开始时已有的字节数，近似值）；带 `--to` 时另有 `"exported": 路径` |
+| `export` | `{"exported": [{"id", "path"}]}`（与参数同序） |
+| `storage` | `StorageUsage`（`core-api.md` 第 4 节） |
+| `cleanup` | `{"dry_run": bool, "report": CleanupReport}`（`{files, bytes, busy, kept_for_peers}`） |
+| `delete-local` | `{"report": CleanupReport}` |
 | `cancel` | `{"id"}` |
 | `confirm-relay` | `{"id", "allow": bool}` |
 | `delete` | `{"id", "synced"}` |
@@ -132,7 +144,7 @@ cargo build --release -p ferrybeam-cli      # → target/release/ferrybeam(.exe)
 ### 错误码
 
 核心库的全部错误码（`core-api.md` 第 7 节）原样透传（例如下载时的 `too_large`：文件超过单文件上限；`insufficient_space`：
-下载目录所在磁盘的可用空间不足，见 `core-api.md` 11.7），另有命令行端自己的：
+数据目录所在磁盘的可用空间不足，见 `core-api.md` 11.7），另有命令行端自己的：
 
 | code | 含义 | 退出码 |
 |---|---|---|
@@ -180,7 +192,8 @@ ferrybeam --data-dir ./a --json timeline --limit 5
 ## 6. 冒烟测试
 
 `crates/ferrybeam-cli/smoke/smoke.py`（只用 Python 标准库）在本机起多个数据目录的实例，覆盖配对、双向文字、
-大文件哈希与吞吐、杀进程续传、目录发送、`DirectOnly` / `Offline` 策略、成员移除、临时模式。
+大文件哈希与吞吐、杀进程续传、目录发送（收到后在数据目录内、`export` 重建目录结构、`storage` / `cleanup --dry-run`）、
+`DirectOnly` / `Offline` 策略、成员移除、临时模式、退出。
 
 ```sh
 cargo build --release -p ferrybeam-cli
@@ -195,7 +208,9 @@ python crates/ferrybeam-cli/smoke/smoke.py [--big-mb 150] [--only 1,3,4] [--keep
 
 ### 旧数据目录
 
-数据库布局与旧版本不兼容时（核心库不做迁移），任何命令都返回 `storage` 错误，`message` 说明需要删除整个数据目录、重新 `init` 并重新配对，并给出目录路径。
+布局 4 的数据库（上一版）在第一次打开时自动升级到布局 5：以前设的下载目录被忽略，那里已下载的文件留在原处（作为"外部文件"照常显示），
+下载中的 `.fbpart` 被删除、改在数据目录内从头下载。更早的布局与本版本不兼容，任何命令都返回 `storage` 错误，`message` 说明需要删除整个数据目录、
+重新 `init` 并重新配对，并给出目录路径。
 
 ## 7. 已知限制
 

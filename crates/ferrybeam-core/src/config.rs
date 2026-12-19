@@ -11,8 +11,11 @@ use crate::{
 /// Everything a node needs to start.
 #[derive(Clone)]
 pub struct NodeConfig {
-    /// Directory holding the database, the key file and (by default) the
-    /// downloads. Created if missing. One running node per directory.
+    /// Directory holding the database, the key file and the files FerryBeam
+    /// keeps (`files/`: received files, partial downloads, files handed over
+    /// for sending). Created if missing. One running node per directory.
+    /// It may move between starts (iOS app updates): files inside it are
+    /// recorded relative to it.
     pub data_dir: PathBuf,
     /// Device name used when the identity is first created. Later starts
     /// ignore it; use `Node::rename` to change the name.
@@ -33,8 +36,6 @@ pub struct NodeConfig {
     /// setting is set. When this is `Some`, the built-in client is not used
     /// and the node only calls `deliver` (phase one behaviour).
     pub offline_delivery: Option<Arc<dyn OfflineDelivery>>,
-    /// Initial download directory. `None` = `<data_dir>/downloads`.
-    pub default_download_dir: Option<PathBuf>,
     /// Relay policy used until the user changes the setting. `None` =
     /// `RelayPolicy::Default`. Only consulted while no policy is stored.
     pub initial_relay_policy: Option<RelayPolicy>,
@@ -63,7 +64,6 @@ impl NodeConfig {
             default_relays: Vec::new(),
             key_protector: Arc::new(PlainKeyProtector),
             offline_delivery: None,
-            default_download_dir: None,
             initial_relay_policy: None,
             enable_mdns: true,
             tuning: Tuning::default(),
@@ -129,7 +129,7 @@ pub struct Tuning {
     /// asked). Larger announced files end in `Failed` with the error code
     /// `too_large`. Default: 64 GiB.
     pub max_file_size: u64,
-    /// Free space a download must leave on the volume of the download
+    /// Free space a download must leave on the volume of the data
     /// directory. The reserve actually used is the smaller of this value and
     /// a tenth of the volume's capacity, so small volumes are not locked
     /// out. A download that would eat into it does not start (`Failed`,
@@ -162,6 +162,17 @@ pub struct Tuning {
     /// `not_found`) is reported with a `mailbox_forbidden` event only after
     /// the refusals lasted this long. Retries continue regardless.
     pub mailbox_refused_report_after: Duration,
+    /// FerryBeam warns (`StorageUsage::over_limit`, `storage_warning`
+    /// event) when its data directory holds more than this. Default: 5 GiB.
+    pub storage_warn_used: u64,
+    /// ... or when less than this percentage of the volume is free.
+    /// Default: 10.
+    pub storage_warn_free_percent: u8,
+    /// Files under `<data_dir>/files/` that no item refers to are deleted
+    /// once they did not change for this long (the margin covers files
+    /// being handed over while their entry is not written yet). Default:
+    /// 1 hour.
+    pub orphan_grace: Duration,
 }
 
 impl Default for Tuning {
@@ -189,6 +200,9 @@ impl Default for Tuning {
             server_retry_max: Duration::from_secs(300),
             wake_interval: Duration::from_secs(120),
             mailbox_refused_report_after: Duration::from_secs(600),
+            storage_warn_used: 5 * 1024 * 1024 * 1024,
+            storage_warn_free_percent: 10,
+            orphan_grace: Duration::from_secs(3600),
         }
     }
 }
@@ -211,7 +225,7 @@ pub struct TestOptions {
     /// the node shuts down). Lets tests stop a transfer at a known point
     /// regardless of machine speed. Can be changed while the node runs.
     pub send_limit: Option<Arc<std::sync::atomic::AtomicU64>>,
-    /// Pretend the volume of the download directory has this many free
+    /// Pretend the volume of the data directory has this many free
     /// bytes (on a volume so large that `min_free_space` applies as is)
     /// instead of asking the system.
     /// Can be changed while the node runs.

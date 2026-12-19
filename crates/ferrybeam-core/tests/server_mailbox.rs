@@ -240,7 +240,7 @@ async fn push_payloads_apply_the_embedded_envelope_or_read_the_mailbox() {
     let a_id = a.id();
     let (a_seq, a_tip) = a.debug_log_tip(a_id);
     let a_stopped = a.stop().await;
-    let a_secret = secret_of(a_stopped.dir());
+    let a_secret = secret_of(&a_stopped.dir());
     let b_id = b.id();
 
     // 1. Embedded envelope: applied even though the server has nothing.
@@ -622,7 +622,7 @@ async fn late_registration_of_the_recipient_still_gets_the_mail() {
     let (a_id, b_id) = (a.id(), b.id());
     let b_stopped = b.stop().await;
     wait_offline(&a, b_id).await;
-    let b_key = secret_of(b_stopped.dir());
+    let b_key = secret_of(&b_stopped.dir());
     let b_client = Client::new(srv.url(), DeviceKey::from_secret_bytes(&b_key.to_bytes())).unwrap();
     let register = |allow: Vec<api::DeviceId>| api::RegisterDeviceRequest {
         platform: api::Platform::Cli,

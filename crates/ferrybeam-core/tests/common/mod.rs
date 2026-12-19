@@ -68,6 +68,10 @@ pub struct Opts {
     pub max_file_size: Option<u64>,
     /// `Tuning::stale_part_after` (default: the library default).
     pub stale_part_after: Option<Duration>,
+    /// `Tuning::orphan_grace` (default: the library default).
+    pub orphan_grace: Option<Duration>,
+    /// `Tuning::storage_warn_used` (default: the library default).
+    pub storage_warn_used: Option<u64>,
 }
 
 impl Opts {
@@ -142,6 +146,12 @@ pub fn config(dir: &Path, name: &str, opts: &Opts) -> NodeConfig {
     if let Some(after) = opts.stale_part_after {
         cfg.tuning.stale_part_after = after;
     }
+    if let Some(grace) = opts.orphan_grace {
+        cfg.tuning.orphan_grace = grace;
+    }
+    if let Some(used) = opts.storage_warn_used {
+        cfg.tuning.storage_warn_used = used;
+    }
     cfg.test = TestOptions {
         relay_map: opts.relay.clone(),
         relay_only: opts.relay_only,
@@ -158,6 +168,7 @@ pub struct Peer {
     pub name: String,
     pub opts: Opts,
     dir: Arc<tempfile::TempDir>,
+    data: PathBuf,
 }
 
 impl std::ops::Deref for Peer {
@@ -170,7 +181,8 @@ impl std::ops::Deref for Peer {
 impl Peer {
     pub async fn start(name: &str, opts: Opts) -> Peer {
         let dir = Arc::new(tempfile::tempdir().expect("temp dir"));
-        let node = Node::start(config(dir.path(), name, &opts))
+        let data = data_dir(&dir);
+        let node = Node::start(config(&data, name, &opts))
             .await
             .expect("node starts");
         Peer {
@@ -178,15 +190,28 @@ impl Peer {
             name: name.to_string(),
             opts,
             dir,
+            data,
         }
     }
 
-    pub fn dir(&self) -> &Path {
-        self.dir.path()
+    /// The data directory.
+    pub fn dir(&self) -> PathBuf {
+        self.data.clone()
     }
 
+    /// A folder outside the data directory for files to send.
+    pub fn outside(&self) -> PathBuf {
+        self.dir.path().join("outside")
+    }
+
+    /// Where received files are kept (`<data_dir>/files/received`).
     pub fn downloads(&self) -> PathBuf {
-        self.node.settings().download_dir
+        self.dir().join("files").join("received")
+    }
+
+    /// Folder the received file `id` is kept in.
+    pub fn received(&self, id: ItemId) -> PathBuf {
+        self.downloads().join(received_folder(id))
     }
 
     /// Shuts the node down and returns what is needed to start it again on
@@ -197,6 +222,7 @@ impl Peer {
             name: self.name,
             opts: self.opts,
             dir: self.dir,
+            data: self.data,
         }
     }
 
@@ -210,9 +236,15 @@ impl Peer {
             name,
             opts,
             dir,
+            data,
         } = self;
         drop(node);
-        Stopped { name, opts, dir }
+        Stopped {
+            name,
+            opts,
+            dir,
+            data,
+        }
     }
 
     pub fn id(&self) -> ferrybeam_core::DeviceId {
@@ -293,20 +325,35 @@ pub struct Stopped {
     pub name: String,
     pub opts: Opts,
     dir: Arc<tempfile::TempDir>,
+    data: PathBuf,
 }
 
 impl Stopped {
     /// A data directory for a node that has not been started yet.
     pub fn new(name: &str, opts: Opts) -> Stopped {
+        let dir = Arc::new(tempfile::tempdir().expect("temp dir"));
+        let data = data_dir(&dir);
+        std::fs::create_dir_all(&data).expect("data dir");
         Stopped {
             name: name.to_string(),
             opts,
-            dir: Arc::new(tempfile::tempdir().expect("temp dir")),
+            dir,
+            data,
         }
     }
 
-    pub fn dir(&self) -> &Path {
-        self.dir.path()
+    /// Moves the whole data directory to `<temp>/<name>` (what an iOS
+    /// update does to the app container); the next start uses the new place.
+    pub fn relocate(mut self, name: &str) -> Stopped {
+        let to = self.dir.path().join(name);
+        std::fs::rename(&self.data, &to).expect("move data directory");
+        self.data = to;
+        self
+    }
+
+    /// The data directory.
+    pub fn dir(&self) -> PathBuf {
+        self.data.clone()
     }
 
     pub async fn start(self) -> Peer {
@@ -314,7 +361,7 @@ impl Stopped {
         // its tasks (and with them the data directory lock).
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         let node = loop {
-            match Node::start(config(self.dir.path(), &self.name, &self.opts)).await {
+            match Node::start(config(&self.data, &self.name, &self.opts)).await {
                 Ok(node) => break node,
                 Err(ferrybeam_core::Error::DataDirLocked)
                     if std::time::Instant::now() < deadline =>
@@ -329,6 +376,7 @@ impl Stopped {
             name: self.name,
             opts: self.opts,
             dir: self.dir,
+            data: self.data,
         }
     }
 }
@@ -460,6 +508,18 @@ pub fn hash(path: &Path) -> String {
 }
 
 /// All `*.fbpart` files below `dir`.
+/// The data directory inside a test's temporary folder (files to send go
+/// next to it, see `Peer::outside`: nothing inside the data directory can be
+/// sent).
+pub fn data_dir(tmp: &tempfile::TempDir) -> PathBuf {
+    tmp.path().join("data")
+}
+
+/// Name of the folder a received item is kept in.
+pub fn received_folder(id: ItemId) -> String {
+    format!("{}-{}", &id.author.to_string()[..16], id.seq)
+}
+
 pub fn part_files(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let mut stack = vec![dir.to_path_buf()];

@@ -49,7 +49,7 @@ async fn default_policy_small_files_use_the_relay_large_ones_ask() {
     assert_eq!(a.peer_state(&b), ConnState::Relay);
 
     // Below the threshold: transferred over the relay without asking.
-    let small = a.dir().join("small.bin");
+    let small = a.outside().join("small.bin");
     make_file(&small, 300 * KB, 1);
     let mut b_events = b.events();
     let small_id = a.send_files(vec![small.clone()]).await.unwrap()[0];
@@ -63,7 +63,7 @@ async fn default_policy_small_files_use_the_relay_large_ones_ask() {
     }
 
     // At or above the threshold: paused, the user is asked.
-    let big = a.dir().join("big.bin");
+    let big = a.outside().join("big.bin");
     make_file(&big, THRESHOLD as usize + 200 * KB, 2);
     let big_id = a.send_files(vec![big.clone()]).await.unwrap()[0];
     let (asked, size) = wait_relay_confirm(&mut b_events).await;
@@ -103,7 +103,7 @@ async fn default_policy_small_files_use_the_relay_large_ones_ask() {
     assert_eq!(hash(&b.file(big_id).local_path.unwrap()), hash(&big));
 
     // Another large file: "wait for a direct connection."
-    let big2 = a.dir().join("big2.bin");
+    let big2 = a.outside().join("big2.bin");
     make_file(&big2, THRESHOLD as usize, 3);
     let big2_id = a.send_files(vec![big2.clone()]).await.unwrap()[0];
     let (asked, _) = wait_relay_confirm(&mut b_events).await;
@@ -145,7 +145,7 @@ async fn direct_only_holds_files_until_the_path_is_direct() {
     assert_eq!(b.texts(), vec!["text is fine over the relay"]);
 
     // Even a tiny file does not.
-    let src = a.dir().join("tiny.bin");
+    let src = a.outside().join("tiny.bin");
     make_file(&src, 20 * KB, 1);
     let mut b_events = b.events();
     let id = a.send_files(vec![src.clone()]).await.unwrap()[0];
@@ -176,7 +176,7 @@ async fn direct_only_holds_files_until_the_path_is_direct() {
     // Switching the policy at run time takes effect for waiting downloads.
     a.debug_set_path_override(None);
     b.debug_set_path_override(None);
-    let src2 = a.dir().join("second.bin");
+    let src2 = a.outside().join("second.bin");
     make_file(&src2, 20 * KB, 2);
     let id2 = a.send_files(vec![src2.clone()]).await.unwrap()[0];
     b.wait_file(id2, FileState::WaitingDirect).await;
@@ -200,7 +200,7 @@ async fn direct_only_sender_keeps_bytes_back_on_the_relay() {
     pair(&a, &b).await;
     a.debug_set_path_override(Some(ConnState::Relay));
 
-    let src = a.dir().join("held.bin");
+    let src = a.outside().join("held.bin");
     make_file(&src, 600 * KB, 1);
     let id = a.send_files(vec![src.clone()]).await.unwrap()[0];
     // The sender tells the receiver why nothing comes.
@@ -229,7 +229,7 @@ async fn path_change_mid_transfer_pauses_and_continues() {
     let a = Peer::start("alpha", Opts::relay(&relay).slow_send(40)).await;
     let b = Peer::start("beta", Opts::relay(&relay)).await;
     pair(&a, &b).await;
-    let src = a.dir().join("movie.mkv");
+    let src = a.outside().join("movie.mkv");
     make_file(&src, total, 9);
     let mut b_events = b.events();
     let id = a.send_files(vec![src.clone()]).await.unwrap()[0];
@@ -384,7 +384,7 @@ async fn strangers_and_removed_devices_are_refused_on_every_protocol() {
     pair(&a, &b).await;
     pair(&a, &c).await;
     synced(&[&a, &b, &c]).await;
-    let src = a.dir().join("private.bin");
+    let src = a.outside().join("private.bin");
     make_file(&src, 50 * KB, 1);
     let item = a.send_files(vec![src]).await.unwrap()[0];
     b.wait_file(item, FileState::Done).await;
@@ -423,7 +423,7 @@ async fn strangers_and_removed_devices_are_refused_on_every_protocol() {
     assert!(ok);
     // Somebody uses gamma's key (the device itself, or a thief).
     let (c_key, created) =
-        ferrybeam_core::keystore::load_or_create(c_stopped.dir(), &PlainKeyProtector).unwrap();
+        ferrybeam_core::keystore::load_or_create(&c_stopped.dir(), &PlainKeyProtector).unwrap();
     assert!(!created);
     assert_eq!(DeviceId::from(c_key.public()), c_id);
     let removed = raw_endpoint(&relay, c_key).await;
@@ -628,7 +628,6 @@ async fn settings_persist_and_switching_to_offline_rebinds() {
         defaults.auto_download_limit, None,
         "desktop default: no limit"
     );
-    assert_eq!(defaults.download_dir, a.dir().join("downloads"));
     assert!(matches!(
         a.set_settings(Settings {
             relay_url: Some("not a url".into()),
@@ -637,27 +636,15 @@ async fn settings_persist_and_switching_to_offline_rebinds() {
         .await,
         Err(Error::InvalidArgument(_))
     ));
-    assert!(matches!(
-        a.set_settings(Settings {
-            download_dir: "relative/dir".into(),
-            ..defaults.clone()
-        })
-        .await,
-        Err(Error::InvalidArgument(_))
-    ));
-
-    let new_dir = a.dir().join("elsewhere");
     let wanted = Settings {
         relay_policy: RelayPolicy::Offline,
         auto_download_limit: Some(5 * MB as u64),
-        download_dir: new_dir.clone(),
         relay_url: None,
         server_url: Some("https://fb.example".into()),
     };
     let mut b_events = b.events();
     a.set_settings(wanted.clone()).await.unwrap();
     assert_eq!(a.settings(), wanted);
-    assert!(new_dir.is_dir());
     // The endpoint was rebound without a relay; the peers find each other
     // again directly (the port is kept, so the remembered address works).
     assert!(a.device().unwrap().relay_url.is_none());
@@ -698,7 +685,7 @@ async fn sender_enforces_both_policies_when_the_path_views_differ() {
 
     // 1. Both `Default`, large file: beta's own view would not ask, but
     //    nothing leaves alpha until beta's user agrees.
-    let big = a.dir().join("big.bin");
+    let big = a.outside().join("big.bin");
     make_file(&big, THRESHOLD as usize + 300 * KB, 1);
     let mut b_events = b.events();
     let big_id = a.send_files(vec![big.clone()]).await.unwrap()[0];
@@ -720,7 +707,7 @@ async fn sender_enforces_both_policies_when_the_path_views_differ() {
     assert_eq!(served, THRESHOLD + 300 * KB as u64);
 
     // A small file needs no question.
-    let small = a.dir().join("small.bin");
+    let small = a.outside().join("small.bin");
     make_file(&small, 100 * KB, 2);
     let small_id = a.send_files(vec![small]).await.unwrap()[0];
     b.wait_file(small_id, FileState::Done).await;
@@ -736,7 +723,7 @@ async fn sender_enforces_both_policies_when_the_path_views_differ() {
     .await
     .unwrap();
     let served = a.debug_bytes_served();
-    let tiny = a.dir().join("tiny.bin");
+    let tiny = a.outside().join("tiny.bin");
     make_file(&tiny, 10 * KB, 3);
     let tiny_id = a.send_files(vec![tiny.clone()]).await.unwrap()[0];
     b.wait_file(tiny_id, FileState::WaitingDirect).await;

@@ -458,7 +458,18 @@ pub struct FileItem {
     /// Bytes present locally (equals `size` for `Local` and `Done`).
     pub bytes_done: u64,
     /// Local path: the source file for `Local`, the saved file for `Done`.
+    /// Files kept inside FerryBeam are resolved against the current data
+    /// directory; use this path to preview the file.
     pub local_path: Option<PathBuf>,
+    /// `local_path` is a file FerryBeam keeps (inside the data directory):
+    /// it can be exported and cleaned up. `false` for a file sent by
+    /// reference (desktop) and for files saved by older versions.
+    pub internal: bool,
+    /// When the internal copy appeared (download completed / file handed
+    /// over for sending), Unix milliseconds.
+    pub stored_at_ms: Option<u64>,
+    /// When the file was last exported / saved elsewhere, Unix milliseconds.
+    pub exported_at_ms: Option<u64>,
     /// Failure reason for `Failed` (English, for logs).
     pub error: Option<String>,
     /// Machine readable failure reason for `Failed` / `SourceUnavailable`;
@@ -512,12 +523,75 @@ pub struct Settings {
     pub relay_policy: RelayPolicy,
     /// Files up to this size are downloaded automatically. `None` = no limit.
     pub auto_download_limit: Option<u64>,
-    /// Directory downloads are saved into.
-    pub download_dir: PathBuf,
     /// Self hosted relay url. `None` = use the configured default relays.
     pub relay_url: Option<String>,
     /// FerryBeam server url (mailbox / push). `None` = no server.
     pub server_url: Option<String>,
+}
+
+/// What `Node::cleanup` removes. Both conditions must hold when both are
+/// given; with neither, every file FerryBeam keeps qualifies (still subject
+/// to the protections in `docs/design.md` 14.7).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct CleanupRule {
+    /// Only files whose internal copy is older than this.
+    #[serde(serialize_with = "secs_opt")]
+    pub older_than: Option<std::time::Duration>,
+    /// Only files that were exported at least once.
+    pub exported_only: bool,
+}
+
+fn secs_opt<S: serde::Serializer>(
+    v: &Option<std::time::Duration>,
+    s: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    match v {
+        Some(d) => s.serialize_some(&d.as_secs()),
+        None => s.serialize_none(),
+    }
+}
+
+/// Result of `Node::cleanup` / `Node::delete_stored`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct CleanupReport {
+    /// Files deleted (with `dry_run`: that would be deleted).
+    pub files: u64,
+    /// Bytes freed (would be freed).
+    pub bytes: u64,
+    /// Items skipped because they are being transferred.
+    pub busy: u64,
+    /// Files this device sent that some member has not fetched from it
+    /// yet; kept (always 0 for `delete_stored`).
+    pub kept_for_peers: u64,
+}
+
+/// Space used by FerryBeam, see `Node::storage_usage`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct StorageUsage {
+    /// Received files kept inside FerryBeam.
+    pub received_files: u64,
+    /// Their size.
+    pub received_bytes: u64,
+    /// Files handed over to FerryBeam for sending (phones).
+    pub sent_files: u64,
+    /// Their size.
+    pub sent_bytes: u64,
+    /// Of the two kinds above, the files that were exported.
+    pub exported_files: u64,
+    /// Their size.
+    pub exported_bytes: u64,
+    /// Partial downloads.
+    pub partial_bytes: u64,
+    /// Everything in the data directory (database included).
+    pub total_bytes: u64,
+    /// Free space of the volume holding the data directory, if known.
+    pub volume_free: Option<u64>,
+    /// Capacity of that volume, if known.
+    pub volume_total: Option<u64>,
+    /// `total_bytes` is above `Tuning::storage_warn_used`.
+    pub over_limit: bool,
+    /// Free space is below `Tuning::storage_warn_free_percent` of the volume.
+    pub low_space: bool,
 }
 
 /// State of the built-in server client, see `Node::server_status`.
@@ -661,6 +735,19 @@ pub enum Event {
         message: String,
         /// Related item, if any.
         item: Option<ItemId>,
+    },
+    /// FerryBeam uses a lot of space or the device runs out of it (checked
+    /// after each completed download and each cleanup). Sent when one of
+    /// the two conditions becomes true; again only after it was false.
+    StorageWarning {
+        /// Space used by FerryBeam.
+        total_bytes: u64,
+        /// Free space of the volume, if known.
+        volume_free: Option<u64>,
+        /// Above `Tuning::storage_warn_used`.
+        over_limit: bool,
+        /// Below `Tuning::storage_warn_free_percent` free.
+        low_space: bool,
     },
     /// The subscriber was too slow and missed this many events; it should
     /// re-read the state it displays.

@@ -88,7 +88,8 @@ fn parses_subcommands() {
             id: "ab:3".into(),
             no_wait: true,
             allow_relay: false,
-            timeout: Some(5)
+            timeout: Some(5),
+            to: None
         }
     );
     assert_eq!(
@@ -110,9 +111,27 @@ fn parses_subcommands() {
         Command::Set {
             relay_policy: Some("direct-only".into()),
             auto_download_limit: Some("20M".into()),
-            download_dir: None,
             relay_url: None,
             server_url: None
+        }
+    );
+    assert_eq!(
+        p(&["export", "a:1", "b:2", "--to", "out"]).unwrap(),
+        Command::Export {
+            ids: vec!["a:1".into(), "b:2".into()],
+            to: "out".into()
+        }
+    );
+    assert!(p(&["export", "a:1"]).is_err(), "--to is required");
+    assert!(p(&["download", "a:1", "--no-wait", "--to", "x"]).is_err());
+    assert!(p(&["cleanup", "--all", "--exported"]).is_err());
+    assert_eq!(
+        p(&["cleanup", "--older-than-days", "30", "--dry-run"]).unwrap(),
+        Command::Cleanup {
+            older_than_days: Some(30),
+            exported: false,
+            all: false,
+            dry_run: true
         }
     );
     assert_eq!(
@@ -164,6 +183,7 @@ fn command_wire_shape_is_stable() {
         no_wait: false,
         allow_relay: true,
         timeout: None,
+        to: Some("/tmp/out".into()),
     })
     .unwrap();
     assert_eq!(v["cmd"], "download");
@@ -243,12 +263,25 @@ fn json_shapes_one_shot() {
         keys(&v),
         [
             "auto_download_limit",
-            "download_dir",
             "relay_policy",
             "relay_url",
             "server_url"
         ]
     );
+
+    // Storage: nothing kept yet; cleanup needs a condition.
+    let (code, v) = fb(&dir, &["storage"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["received_files"], 0);
+    assert!(
+        v["total_bytes"].as_u64().unwrap() > 0,
+        "the database counts"
+    );
+    let (code, _) = fb(&dir, &["cleanup"]);
+    assert_eq!(code, 2);
+    let (code, v) = fb(&dir, &["cleanup", "--exported", "--dry-run"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["report"]["files"], 0);
 
     let (code, v) = fb(
         &dir,

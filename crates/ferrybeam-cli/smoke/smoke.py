@@ -13,7 +13,7 @@ Scenarios:
   2 text              text both ways; timelines identical
   3 big file          > 100 MB random file, hash compare, time and throughput
   4 resume            kill the receiver mid-transfer, restart, transfer resumes
-  5 directory         nested directory, structure and hashes compare
+  5 directory         nested directory kept inside the data dir; export rebuilds structure, hashes compare
   6 policies          Offline / DirectOnly behaviour (as far as testable locally)
   7 removal           C joins, A removes C, C can no longer sync
   8 one-shot          A without `run`: text / send (exits after B downloaded) / ticket --yes + join
@@ -272,13 +272,13 @@ def s4_resume(ctx):
             if e["item"] == item_id and e["state"] == "downloading" and e["bytes_done"] >= size // 10:
                 return e
         return None
-    dl_dir = Path(B.cmd("settings")[1]["download_dir"])
+    dl_dir = B.dir / "files" / "received"   # received files are kept inside the data directory
     ev = wait_until(progressed, 300, "B to receive 10%", interval=0.02)
     B.kill()
     log(f"killed B at event bytes_done={ev['bytes_done']}")
-    parts = list(dl_dir.glob("resume.bin*.fbpart"))
+    parts = list(dl_dir.rglob("resume.bin*.fbpart"))
     if not parts:
-        raise Fail(f"no .fbpart in {dl_dir}: {list(dl_dir.iterdir())}")
+        raise Fail(f"no .fbpart under {dl_dir}: {list(dl_dir.rglob('*'))}")
     part_size = parts[0].stat().st_size
     if part_size >= size:
         raise Fail(".fbpart already complete; cannot verify resume")
@@ -318,14 +318,29 @@ def s5_dir(ctx):
         raise Fail(f"expected {len(files)} items, got {len(ids)}")
     for i in ids:
         wait_done(B, i, 120)
-    base = Path(B.cmd("settings")[1]["download_dir"]) / "tree"
+    # Kept inside B's data directory, one folder per item; `export` rebuilds
+    # the folder structure.
+    for i in ids:
+        it = B.cmd("item", i)[1]
+        if not it.get("internal") or not Path(it["local_path"]).resolve().is_relative_to((B.dir / "files").resolve()):
+            raise Fail(f"{i} is not kept inside the data directory: {it.get('local_path')}")
+    out = work / "exported"
+    B.cmd("export", *ids, "--to", str(out))
+    base = out / "tree"
     got = {}
     for p in base.rglob("*"):
         if p.is_file():
             got[p.relative_to(base).as_posix()] = sha256(p)
     if got != want:
         raise Fail(f"structure differs: want {sorted(want)} got {sorted(got)}")
-    return f"{len(files)} files in nested dirs, structure and hashes identical under downloads/tree"
+    usage = B.cmd("storage")[1]
+    if usage["received_files"] < len(files) or usage["exported_files"] < len(files):
+        raise Fail(f"storage usage does not count the files: {usage}")
+    dry = B.cmd("cleanup", "--exported", "--dry-run")[1]["report"]
+    if dry["files"] < len(files):
+        raise Fail(f"cleanup --exported --dry-run counts {dry}")
+    return (f"{len(files)} files in nested dirs kept inside B's data directory; export rebuilt the structure, "
+            f"hashes identical; storage counts them; cleanup dry run {dry['files']} files")
 
 
 def s6_policies(ctx):

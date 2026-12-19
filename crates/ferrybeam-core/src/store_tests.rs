@@ -1731,3 +1731,122 @@ fn waiting_area_statistics_follow_commits_and_reopen() {
     assert_eq!(stats, (0, 0));
     assert_eq!(real, (0, 0));
 }
+
+// ---------------------------------------------------------------- stored paths
+
+#[test]
+fn kept_files_are_stored_relative_to_the_data_directory() {
+    let root = std::env::temp_dir().join("fb-codec").join("data");
+    let codec = PathCodec::new(root.clone());
+    let inside = root
+        .join("files")
+        .join("received")
+        .join("ab-1")
+        .join("照片.jpg");
+    let text = codec.encode(&inside).unwrap();
+    assert_eq!(text, "files/received/ab-1/照片.jpg");
+    assert_eq!(codec.decode(&text), Some(inside.clone()));
+    // The same text resolves under a moved data directory.
+    let moved = PathCodec::new(std::env::temp_dir().join("elsewhere"));
+    assert_eq!(
+        moved.decode(&text),
+        Some(
+            std::env::temp_dir()
+                .join("elsewhere")
+                .join("files/received/ab-1/照片.jpg")
+        )
+    );
+    // Outside `files/` (or the data directory) stays absolute.
+    for outside in [
+        root.join("identity.key"),
+        root.join("files"),
+        std::env::temp_dir().join("desktop").join("a.txt"),
+        root.join("files").join("..").join("identity.key"),
+    ] {
+        let text = codec.encode(&outside).unwrap();
+        assert!(Path::new(&text).is_absolute(), "{outside:?} -> {text}");
+        assert_eq!(codec.decode(&text), Some(outside));
+    }
+    // Malformed relative text never leaves the data directory.
+    for bad in [
+        "",
+        "files",
+        "identity.key",
+        "files/../identity.key",
+        "files/./x",
+        "files//x",
+        "files/a\\..\\..\\x",
+        "files/C:x",
+        "other/x",
+        "../files/x",
+    ] {
+        assert_eq!(codec.decode(bad), None, "{bad:?}");
+    }
+}
+
+/// A layout 4 database is upgraded in place: the download directory
+/// setting goes, partial downloads in the old download directory are
+/// deleted and start over, completed files stay where they are (outside).
+#[test]
+fn layout_4_is_upgraded() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    let old_downloads = dir.path().join("Downloads");
+    std::fs::create_dir_all(&old_downloads).unwrap();
+    let part = old_downloads.join("movie.mkv.fbpart");
+    std::fs::write(&part, b"half").unwrap();
+    let done = old_downloads.join("doc.pdf");
+    std::fs::write(&done, b"done").unwrap();
+    let path = data.join("ferrybeam.db");
+    let sk = SecretKey::generate();
+    let id = DeviceId::from(sk.public());
+    let other = DeviceId::from(SecretKey::generate().public());
+    {
+        let store = Store::open(&path, id).unwrap();
+        store.ensure_circle("a", Platform::Cli).unwrap();
+        let conn = store.lock().unwrap();
+        // What layout 4 held: absolute paths in the download directory.
+        conn.execute(
+            "INSERT INTO files (author, seq, state, part_path, bytes_done) VALUES (?1, 1, 'downloading', ?2, 4)",
+            params![blob(&other), part.to_str().unwrap()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO files (author, seq, state, local_path, src_size) VALUES (?1, 2, 'done', ?2, 4)",
+            params![blob(&other), done.to_str().unwrap()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('download_dir', ?1)",
+            [old_downloads.to_str().unwrap()],
+        )
+        .unwrap();
+        // Back to layout 4.
+        conn.execute_batch(
+            "ALTER TABLE files DROP COLUMN stored_ms; ALTER TABLE files DROP COLUMN exported_ms; \
+             DROP TABLE handed; PRAGMA user_version = 4;",
+        )
+        .unwrap();
+        drop(conn);
+        store.close();
+    }
+    let store = Store::open(&path, id).unwrap();
+    assert_eq!(store.setting("download_dir").unwrap(), None);
+    let downloading = store.file(&ItemId::new(other, 1)).unwrap().unwrap();
+    assert_eq!(downloading.part_path, None);
+    assert_eq!(downloading.bytes_done, 0);
+    assert!(!part.exists(), "the old partial file is deleted");
+    let finished = store.file(&ItemId::new(other, 2)).unwrap().unwrap();
+    assert_eq!(finished.local_path.as_deref(), Some(done.as_path()));
+    assert!(!finished.internal);
+    assert!(done.is_file(), "completed files are left alone");
+    store.record_handed(&ItemId::new(other, 2), &id).unwrap();
+    store.close();
+    // Layouts older than 4 are still refused.
+    {
+        let conn = Connection::open(&path).unwrap();
+        conn.pragma_update(None, "user_version", 3).unwrap();
+    }
+    assert!(matches!(Store::open(&path, id), Err(Error::Storage(_))));
+}

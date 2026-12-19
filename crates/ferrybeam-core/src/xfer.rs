@@ -76,7 +76,7 @@ const RESET_SOURCE_CHANGED: u32 = 1;
 
 // ---------------------------------------------------------------- sending
 
-fn mtime_ns(meta: &fs::Metadata) -> i64 {
+pub(crate) fn mtime_ns(meta: &fs::Metadata) -> i64 {
     match meta.modified() {
         Ok(t) => match t.duration_since(UNIX_EPOCH) {
             Ok(d) => i64::try_from(d.as_nanos()).unwrap_or(i64::MAX),
@@ -899,6 +899,17 @@ impl UploadTracker {
 impl Drop for UploadTracker {
     fn drop(&mut self) {
         lock(&self.inner.uploads).remove(&self.info.upload_id);
+        if self.finished && self.info.item.author == self.inner.me {
+            // Cleanup keeps files this device sent until every member
+            // fetched them (`docs/design.md` 14.7).
+            if let Err(e) = self
+                .inner
+                .store
+                .record_handed(&self.info.item, &self.info.peer)
+            {
+                warn!("cannot record a delivered file: {e}");
+            }
+        }
         self.emit(if self.finished {
             UploadState::Done
         } else {
@@ -1075,11 +1086,11 @@ fn check_limits(inner: &Inner, meta: &FileMeta, row: &FileRow) -> Result<()> {
         .map(|m| m.len())
         .unwrap_or(0)
         .min(meta.size);
-    ensure_space(inner, &inner.settings().download_dir, meta.size - have)
+    ensure_space(inner, inner.store.root(), meta.size - have)
 }
 
 /// Free space of the volume holding `dir` (test override first).
-fn volume_space(inner: &Inner, dir: &Path) -> Option<disk::Space> {
+pub(crate) fn volume_space(inner: &Inner, dir: &Path) -> Option<disk::Space> {
     #[cfg(feature = "test-utils")]
     if let Some(free) = &inner.cfg.test.free_space {
         let free = free.load(Ordering::Relaxed);
@@ -1272,7 +1283,7 @@ fn part_path_for(target: &Path) -> PathBuf {
 /// `quarantine`; a no-op elsewhere): a received folder gets the same system
 /// check as the files in it. Folders that already exist and the download
 /// directory itself are never marked. Marking failures are only logged.
-fn create_received_dirs(download_dir: &Path, dir: &Path) -> Result<()> {
+pub(crate) fn create_received_dirs(download_dir: &Path, dir: &Path) -> Result<()> {
     fs::create_dir_all(download_dir)?;
     let rel = dir
         .strip_prefix(download_dir)
@@ -1475,9 +1486,15 @@ impl DownloadTask {
                 return Ok(part);
             }
         }
-        let download_dir = inner.settings().download_dir;
-        fs::create_dir_all(&download_dir)?;
-        let part = allocate_part(&download_dir, &self.meta)?;
+        // Inside FerryBeam: one folder per item, the sanitized name inside
+        // it (the folder structure of `rel_path` is only rebuilt on export).
+        let dir = crate::storage::received_dir(inner, &self.item);
+        fs::create_dir_all(&dir)?;
+        let meta = FileMeta {
+            rel_path: None,
+            ..self.meta.clone()
+        };
+        let part = allocate_part(&dir, &meta)?;
         inner.store.set_file_part(&self.item, Some(&part), 0)?;
         Ok(part)
     }
@@ -1614,6 +1631,7 @@ impl DownloadTask {
             return Self::fail(e);
         }
         info!(item = %self.item, "download complete");
+        crate::storage::check_warning(inner);
         inner.emit(Event::TransferProgress {
             item: self.item,
             state: FileState::Done,

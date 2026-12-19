@@ -244,7 +244,7 @@ async fn joiner_keeps_its_content_and_backlog_syncs_after_restart() {
     assert_eq!(a.debug_op_count(), b.debug_op_count());
 
     // Only one node per data directory.
-    let second = Node::start(config(b.dir(), "beta", &b.opts)).await;
+    let second = Node::start(config(&b.dir(), "beta", &b.opts)).await;
     assert!(matches!(second, Err(Error::DataDirLocked)));
 }
 
@@ -358,7 +358,7 @@ async fn offline_policy_needs_no_server_at_all() {
     synced(&[&a, &b]).await;
     assert_eq!(b.texts(), vec!["no internet needed"]);
 
-    let src = a.dir().join("lan.bin");
+    let src = a.outside().join("lan.bin");
     make_file(&src, 300 * KB, 7);
     let ids = a.send_files(vec![src.clone()]).await.unwrap();
     b.wait_file(ids[0], ferrybeam_core::FileState::Done).await;

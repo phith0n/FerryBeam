@@ -20,9 +20,11 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 - 入口类型是 `ferrybeam_core::Node`。界面层和命令行端不接触 iroh、SQLite。
 - 所有公开数据类型都实现了 `Clone + Debug + serde::Serialize`（JSON 形状见第 4 节），可直接用于 `--json` 输出。
 - 一个数据目录同一时刻只能有一个运行中的 `Node`（文件锁）。数据目录里有：
-  `identity.key`（经密钥保护器包裹的设备私钥）、`ferrybeam.db`（SQLite）、`lock`、默认下载目录 `downloads/`。
-- 数据库布局版本是 4（第八次会话再次改动）。打开旧布局的数据库时 `Node::start` 返回 `storage` 错误（文案提示删除数据目录），**不做迁移**：
-  产品尚未发布，线上格式和数据库在安全修复时一并改了，旧数据目录需要整个删除后重新配对。
+  `identity.key`（经密钥保护器包裹的设备私钥）、`ferrybeam.db`（SQLite）、`lock`、`files/`（FerryBeam 保管的文件：收到的文件、
+  下载中的 `.fbpart`、手机交给核心库保管的待发送文件，见第 16 节）。数据目录可以在两次启动之间整体搬家（iOS 更新会这样），
+  `files/` 下的文件在数据库里按相对数据目录的位置记录。
+- 数据库布局版本是 5（第十一次会话）。打开布局 4 的数据库时**自动升级**（`docs/design.md` 14.4）；更早的布局 `Node::start` 返回 `storage` 错误
+  （文案提示删除数据目录），不做迁移。
 - 不需要 `protoc`：线上消息用 prost 的派生宏手写，在 `ferrybeam_core::proto`。
 - `test-utils` 特性只给测试用（进程内中转的自签证书、仅中转端点、路径覆盖、限速），发布构建不得开启。
 
@@ -93,7 +95,6 @@ pub struct NodeConfig {
     pub default_relays: Vec<String>,       // 官方中转地址；空 = iroh 公共中转（开发阶段默认）
     pub key_protector: Arc<dyn KeyProtector>,          // 默认 PlainKeyProtector，见第 8 节
     pub offline_delivery: Option<Arc<dyn OfflineDelivery>>, // 默认 None = 内置服务端客户端；Some = 只调它的 deliver，见第 9 节
-    pub default_download_dir: Option<PathBuf>,         // 默认 <data_dir>/downloads
     pub initial_relay_policy: Option<RelayPolicy>,     // 尚未保存过策略时使用；默认 Default
     pub enable_mdns: bool,                 // 默认 true
     pub tuning: Tuning,                    // 超时与上限，默认值即规格值
@@ -105,7 +106,8 @@ impl NodeConfig { pub fn new(data_dir, device_name, platform) -> Self }   // 其
 `pairing_max_failures` 5；`dial_timeout` 20 秒；`ticket_relay_wait` 5 秒（出票据时等中转的上限，见 5.3）；`pairing_relay_head_start` 5 秒（加入时先只走中转的时长，见 11.5）；`reconnect_min` 0.5 秒、`reconnect_max` 30 秒（指数退避）；
 `relay_grace` 15 秒（见 11.4）；`max_concurrent_downloads` 4；`event_capacity` 1024。
 磁盘保护（见 11.7）：`max_file_size` 64 GiB（单个文件的硬上限，超过的一律不下载，手动也不行）；`min_free_space` 1 GiB
-（下载完成后必须仍留出的空间，实际取它与所在卷容量 1/10 中较小者）；`stale_part_after` 7 天（启动时清理多久没变化的 `.fbpart`）。
+（下载完成后数据目录所在卷必须仍留出的空间，实际取它与卷容量 1/10 中较小者）；`stale_part_after` 7 天（启动时清理多久没变化的 `.fbpart`）。
+存储空间（第 16 节）：`storage_warn_used` 5 GiB、`storage_warn_free_percent` 10（两条提醒条件）；`orphan_grace` 1 小时（没有条目引用的文件多久没改动才删）。
 服务端相关（第 9 节）：`server_register_timeout` 3 秒（启动时等登记的上限）；`server_request_timeout` 15 秒（其余每个请求）；
 `mailbox_poll_interval` 60 秒（运行期间定期读信箱的间隔，桌面端没有推送靠它）；`server_retry_min` 2 秒、`server_retry_max` 300 秒
 （登记、投递、读信箱失败后的指数退避）；`wake_interval` 120 秒（同一设备两次唤醒的最短间隔）；
@@ -148,8 +150,8 @@ pub struct Member { id, name, platform, relay_url: Option<String>, is_self: bool
                     state: ConnState,   // 自己恒为 Offline
                     in_sync: bool }     // 见 5.2
 pub struct Circle { id: CircleId, members: Vec<Member>, leaving: bool }   // 只含在册成员；自己排第一，其余按名字；leaving 见 13.5
-pub struct Settings { relay_policy, auto_download_limit: Option<u64>, download_dir: PathBuf,
-                      relay_url: Option<String>, server_url: Option<String> }
+pub struct Settings { relay_policy, auto_download_limit: Option<u64>,
+                      relay_url: Option<String>, server_url: Option<String> }   // download_dir 已删除（第十一次会话）
 pub struct PairingRequestInfo { request_id: u64, device: DeviceId, name: String, platform: Platform }
 pub struct ServerStatus { configured: bool,   // 设了 server_url 且使用内置客户端
                           active: bool,       // configured 且策略不是 Offline
@@ -177,7 +179,10 @@ pub struct FileItem {
     pub rel_path: Option<String>,  // 文件夹内相对路径 "目录名/子目录/文件名"，用 / 分隔；非文件夹为 None
     pub state: FileState,
     pub bytes_done: u64,           // Local / Done 时等于 size；下载中每秒落库一次（实时进度看事件）
-    pub local_path: Option<PathBuf>, // Local：源文件；Done：保存位置
+    pub local_path: Option<PathBuf>, // Local：源文件；Done：本机这份文件。FerryBeam 保管的文件按当前 data_dir 解析成绝对路径，预览就用它
+    pub internal: bool,            // local_path 在 FerryBeam 内部（data_dir/files/ 下）：可导出、可清理；false = 桌面端按原位置引用的文件、旧版本存到下载目录的文件
+    pub stored_at_ms: Option<u64>, // 内部副本出现的时间（下载完成 / 移进内部）
+    pub exported_at_ms: Option<u64>, // 最近一次 export / mark_exported 的时间
     pub error: Option<String>,     // 英文说明，仅供日志
     pub error_code: Option<ErrorCode>, // Failed / SourceUnavailable 的机器可读原因，界面据此本地化
     pub path: ConnState,           // 正在进行的下载当前走的路径；没有传输连接时为 Offline
@@ -190,7 +195,8 @@ JSON 例：
 ```json
 {"id":"ab12…ef:7","timestamp_ms":1794730797073,"hlc":117619477516976129,"author_name":"电脑","is_mine":false,
  "kind":"file","name":"a.bin","size":1234,"mime":"application/octet-stream","batch_id":null,"rel_path":null,
- "state":"downloading","bytes_done":512,"local_path":null,"error":null,"error_code":null,"path":"direct"}
+ "state":"downloading","bytes_done":512,"local_path":null,"internal":false,"stored_at_ms":null,"exported_at_ms":null,
+ "error":null,"error_code":null,"path":"direct"}
 {"id":"ab12…ef:8", …, "kind":"text","text":"你好"}
 ```
 
@@ -205,9 +211,9 @@ JSON 例：
 | `WaitingDirect` | 策略要求等直连（`DirectOnly`，或用户选了"等直连"） | 路径变直连后自动 `Downloading` |
 | `NeedRelayConfirm` | 等用户回答"是否走中转"（同时有 `RelayConfirmNeeded` 事件） | `confirm_relay` 后 `Downloading` 或 `WaitingDirect` |
 | `WaitingPeer` | 没有任何在线成员持有该文件；自动重试 | 成员上线后自动继续 |
-| `Done` | 完整收到且整文件 BLAKE3 校验通过，已改名到最终位置 | 文件被用户移走后再被请求时回到 `Remote` |
+| `Done` | 完整收到且整文件 BLAKE3 校验通过，已改名到最终位置 | 文件不见了再被请求时、`delete_stored` / `cleanup` 后回到 `Remote` |
 | `Failed` | 失败（`error_code` 说明原因），可 `download()` 重试。磁盘相关：`too_large`（超过 `max_file_size`）、`insufficient_space`（空间不足，见 11.7） | `Queued` |
-| `SourceUnavailable` | 源文件在发送方被改动或删除 | `Queued`（`download()` 重试，其他成员可能有完整副本） |
+| `SourceUnavailable` | 源文件在发送方被改动或删除；发送方自己的条目在 `delete_stored` / `cleanup` 删掉保管的副本后也是这个状态（`error_code` 为空） | `Queued`（`download()` 重试，其他成员可能有完整副本） |
 
 `FileState::is_active()`：`Queued / Downloading / WaitingDirect / NeedRelayConfirm / WaitingPeer`，即后台有下载任务。
 
@@ -313,6 +319,8 @@ JSON 例：
 每个文件产生一条 `File` 条目；目录递归展开（跳过符号链接和空目录），目录内文件带
 `rel_path = "<目录名>/<子路径>/<文件名>"`。一次调用涉及多个文件或任何目录时，所有条目共用一个 `batch_id`。
 **不复制文件**：只记录绝对路径、大小、修改时间，别的设备下载时才读取；届时文件若已改动或删除，条目变为 `SourceUnavailable`。
+数据目录里 `files/` 以外的路径（`identity.key`、数据库等）一律拒绝（`InvalidArgument`）；`files/` 下的（转发收到的文件）按相对位置记录，`internal = true`。
+手机上用 `send_files_moving`（16.3）。
 **会把每个文件完整读一遍**：内容的 BLAKE3 哈希写进签名的 `File` 操作，接收方不管从谁那里拿到字节都按它校验。所以本方法的耗时
 与文件总大小成正比（本机固态盘上，命令行冒烟里 150 MiB 的文件从调用到对方下载完成共 0.6 秒；慢速存储上的大文件会明显更久），
 期间条目还没有出现在时间线上；
@@ -332,7 +340,8 @@ JSON 例：
 
 `fn delete(&self, item: ItemId) -> Result<()>`
 对全圈删除一条（墓碑操作）。任何成员可删任何条目。正在进行的下载被取消并清掉 `.fbpart`；没有任务在跑但留着 `.fbpart` 的
-（例如失败后保留的半截）同样清掉。已保存的文件和发送方的源文件不动。
+（例如失败后保留的半截）同样清掉。**每台设备上 FerryBeam 保管的这份文件一并删除**（第十一次会话起；收到墓碑的设备也是）；
+导出过的副本、桌面端发送方的源文件、旧版本存到下载目录的文件不动。删除时文件正被占用（Windows）就留给下次启动的孤儿清理。
 错误：`NotFound`。
 
 ### 5.6 文件下载
@@ -341,8 +350,8 @@ JSON 例：
 开始或重试下载。立即返回，进度通过事件报告。已有任务在跑时是空操作。小于等于"自动下载上限"的文件在条目到达时已自动调用过。
 来源：先找条目作者，作者不在线时依次询问其他在线成员是否持有完整文件。无论来源是谁，收完后都按**条目作者签名的内容哈希**校验，
 不符即 `hash_mismatch`（转存方无法替换内容）。
-保存位置：`<下载目录>/<rel_path 的各级目录>/<清洗后的文件名>`，重名自动加序号（`a (1).txt`），绝不覆盖已有文件。
-开始前（含续传）先检查文件大小和下载目录所在卷的可用空间（11.7）：不满足时条目变为 `Failed`，`error_code` 为 `too_large` 或
+保存位置：`<data_dir>/files/received/<作者 ID 前 16 位>-<序号>/<清洗后的文件名>`（`rel_path` 的目录结构只在 `export` 时重建），
+绝不覆盖已有文件（同一目录里重名才加序号）。开始前（含续传）先检查文件大小和数据目录所在卷的可用空间（11.7）：不满足时条目变为 `Failed`，`error_code` 为 `too_large` 或
 `insufficient_space`，同时发一条带条目 ID 的 `error` 事件，并返回同一错误。自动下载走同一检查。
 错误：`NotFound`（不是文件条目 / 已删除）、`InvalidState`（本机就是发送方；或已下载且文件仍在）、`TooLarge`、`InsufficientSpace`。
 
@@ -374,13 +383,12 @@ pub enum UploadState { Sending, Done, Aborted }     // JSON：sending / done / a
 |---|---|---|
 | `relay_policy` | `Default` | 见 11.4。立即作用于等待中和进行中的下载。 |
 | `auto_download_limit` | 桌面 / 命令行 `None`（不限），手机 20 MiB | `Some(0)` = 全部手动。不论取值，`Tuning::max_file_size` 和可用空间检查（11.7）始终生效 |
-| `download_dir` | `<data_dir>/downloads` | 必须是绝对路径，会被创建。只影响之后开始的下载。Android 传"下载/FerryBeam"的实际路径。 |
 | `relay_url` | `None` | 自建中转地址；`None` 用默认中转 |
 | `server_url` | 取自配置 | `ferrybeam-server` 地址（只写 `scheme://host[:port]`，不带路径）。`None` = 不使用服务端。改动后后台自动重新登记 |
 
 改 `relay_url`，或在 `Offline` 与其他策略之间切换，会**重启网络端点**：所有连接断开后自动重连（会看到 `PeerState` 先 `offline`），
 进行中的下载自动续传。从 `Offline` 切出且配置了服务端时，重启前先登记（最多等 `server_register_timeout`）。
-错误：`InvalidArgument`（中转地址或服务端地址不合法、下载目录不是绝对路径）、`Io`（目录建不出来）、`Network`（重新绑定失败）。
+错误：`InvalidArgument`（中转地址或服务端地址不合法）、`Network`（重新绑定失败）。
 
 ### 5.8 事件与网络
 
@@ -438,6 +446,7 @@ events.into_stream() -> impl Stream<Item = Event> + Send + Unpin   // futures �
 | `transfer_progress` | `item, state, bytes_done, total, path` | 下载每次状态变化各一条；`Downloading` 期间约每 200 毫秒一条；完成时一条 `state = done`。`path` 是传输连接当前路径（`direct` / `relay`），没有连接时 `offline`；`done` 时是最后使用的路径。 | 更新进度条与"直连 / 中转"标记 |
 | `relay_confirm_needed` | `item, size` | `Default` 策略下，大于等于阈值的文件要走中转（依据是接收方**或发送方**任一侧看到的路径，见 11.4）。路径在中转上**连续停留** `relay_grace`（默认 15 秒）之后才发；在那之前条目先显示 `waiting_direct`（等待超过 1 秒才显示），期间不收文件字节。每次进入该等待状态发一次（传输中途路径从直连掉到中转并持续超过 `relay_grace` 也会发）。 | 询问用户 → `confirm_relay` |
 | `error` | `code, message, item: Option<ItemId>` | 后台失败：下载失败（带 `item`）、源文件不可用（发送方和接收方各自触发）、本机被移出设备圈（`removed_from_circle`）；本机接受的设备没有确认加入（`pairing_interrupted`，见 5.3）；离线投递被服务端拒绝（`mailbox_full`、`mailbox_forbidden`、`too_large`，`item` 是受影响的第一条文字 / 文件条目，`message` 里有接收方 ID 前 10 位；同一接收方同一原因只报一次，直到再次投递成功）。 | 按 `code` 显示本地化文案；`message` 是英文，仅供日志 |
+| `storage_warning` | `total_bytes, volume_free, over_limit, low_space` | 每次下载完成、`delete_stored`、`cleanup` 之后检查；`over_limit`（占用超过 `storage_warn_used`）或 `low_space`（剩余少于 `storage_warn_free_percent`）从假变真时发一次，条件解除后再满足会再发。**启动时不发**（还没有订阅者）：界面启动时自己读 `storage_usage()`。 | 提醒用户清理（设置页"存储空间"） |
 | `lagged` | `missed` | 见上 | 重读全部状态 |
 
 发送方的进度见 `upload_progress` 和 `uploads()`（接收方拉取，发送方被动提供字节，所以它是按"每条传输流"而不是按条目报告的）。
@@ -466,10 +475,10 @@ events.into_stream() -> impl Stream<Item = Event> + Send + Unpin   // futures �
 | `too_large` | 发送 / `download` / 事件 / 条目 | 文字、名字、文件数量超限；文件超过 `Tuning::max_file_size`（条目 `Failed`）；事件里也表示服务端拒收了一个信封（该操作出队） |
 | `source_unavailable` | 事件 / 条目 | 源文件被改动或删除 |
 | `hash_mismatch` | 事件 / 条目 | 收到的文件与条目作者签名的内容哈希不符（自动重试一次后仍失败）。来源可能是损坏的，也可能是恶意的 |
-| `insufficient_space` | `download`、事件 / 条目 | 下载目录所在卷的可用空间不够（要留出 11.7 的余量），或写入中途卷满了。`.fbpart` 已删除；腾出空间后 `download()` 重试 |
+| `insufficient_space` | `download`、`export`、事件 / 条目 | 数据目录（`export` 时是目标目录）所在卷的可用空间不够（要留出 11.7 的余量），或写入中途卷满了。`.fbpart` 已删除；腾出空间后 `download()` 重试 |
 | `key_protector` | `start` | 密钥保护器包裹 / 解包失败，或密钥文件损坏 |
 | `storage` | 任意 | 数据库错误；`start` 时也表示数据库是旧布局（需删除数据目录） |
-| `io` | 任意 | 文件系统错误（无权限、下载目录不可写）；下载时磁盘满报 `insufficient_space` |
+| `io` | 任意 | 文件系统错误（无权限、数据目录或导出目标不可写）；下载时磁盘满报 `insufficient_space` |
 | `network` | 多处 | 绑定端口失败、连接失败 |
 | `protocol` | 多处 | 对端发来不合法的数据 |
 | `crypto` | 信封 | 解密或签名校验失败 |
@@ -670,7 +679,8 @@ nonce 全零（每个信封的密钥都是新的）；附加数据 = `"ferrybeam
 
 - 文件名：去掉路径部分，替换控制字符和 `< > : " / \ | ? *` 以及 Unicode 方向控制符 / 斜杠形近字符，去掉首尾空格和结尾的点，
   `.` `..` 和空名变成 `file`，Windows 保留名（`CON`、`NUL`、`COM1`…、带上标数字的 `COM¹`–`COM³`、`LPT¹`–`LPT³`，含带扩展名的）加前缀 `_`。
-- `rel_path`：丢弃空段、`.` 和 `..`，每一段按文件名规则清洗；写入前再做一次"必须在下载目录内"的检查。
+- `rel_path`：丢弃空段、`.` 和 `..`，每一段按文件名规则清洗；只在 `export` 时用来建目录，写入前再做一次"必须在目标目录内"的检查。
+  收到的文件本身落在条目自己的目录里，与 `rel_path` 无关。
 - 所有帧先检查长度，并随实际到达的字节分段分配（每段 64 KiB），不按对端声明的长度预分配；操作先验签名、再看能否接上作者的日志、作者是否成员（被移除作者只认能从截止点哈希倒推核实的部分）。
 - 日志（`tracing`）里只出现设备 ID 前 10 位、条目 ID、状态和错误原因；不含私钥、票据密钥、消息正文、文件内容。
   文件名和路径只会出现在返回给调用者的错误里。核心库不安装日志订阅者，由宿主程序决定输出到哪里。
@@ -750,14 +760,14 @@ nonce 全零（每个信封的密钥都是新的）；附加数据 = `"ferrybeam
 
 ### 11.5a 收到的文件在 macOS 上带隔离标记（第九次会话）
 
-macOS 上，下载完成、校验通过的文件在改名到最终文件名**之前**被加上扩展属性 `com.apple.quarantine`，值为
+macOS 上，下载完成、校验通过的文件（在 FerryBeam 内部）在改名到最终文件名**之前**被加上扩展属性 `com.apple.quarantine`，值为
 `0081;<十六进制 Unix 秒>;FerryBeam;`（扩展属性跟着文件走，改名后仍在，所以最终文件名从出现起就带标记；
 改名前先占位的空文件也带标记）。效果与浏览器下载相同：用户第一次打开收到的 `.pkg` / `.dmg` / 应用 / 宏文档时由系统（Gatekeeper）检查并询问。
-带文件夹的条目（`rel_path` 里有目录）：为它在下载目录里**新建**的每一层文件夹，建好后立即打同样的标记
-（`xfer::create_received_dirs`）；已经存在的文件夹和下载目录本身不标。这样收到的整个文件夹（例如里面是一个 `.app` 包）
+`export` 复制出的收到的文件也打标记（本机自己发出的文件导出时不打）；带文件夹的条目（`rel_path` 里有目录）导出时，为它在目标目录里**新建**的每一层文件夹，
+建好后立即打同样的标记（`xfer::create_received_dirs`）；已经存在的文件夹和目标目录本身不标。这样收到的整个文件夹（例如里面是一个 `.app` 包）
 与里面的文件一样经过系统检查。
-只标收到的文件和为它们新建的文件夹（下载目录里），发送方的源文件、数据库等内部文件不标。其他平台什么也不做（iOS 另议）。
-**打标失败**（例如下载目录在不支持扩展属性的文件系统上）只记一条警告日志，文件**照常落地**、条目照常 `done`——
+只标收到的文件、它们导出的副本和导出时新建的文件夹，发送方的源文件、数据库不标。其他平台什么也不做（iOS 另议）。
+**打标失败**（例如导出目标在不支持扩展属性的文件系统上）只记一条警告日志，文件**照常落地**、条目照常 `done`——
 和浏览器的做法一致：标记是给系统检查用的提示，不是下载成功的条件。
 **标记值 `0081` 的含义**（标志位按十六进制）：`0x0001` = 这是下载来的文件；`0x0080` = Foundation 自己写隔离标记时也带的位
 （苹果没有公开文档，这里照 Foundation 的实际写法）。两者合起来 `0x0081`。其余三段：十六进制 Unix 秒（打标时间）、
@@ -769,14 +779,14 @@ Foundation 自己写的是 0x0281（多出的 0x0200 对应它记在用户隔离
 
 ### 11.6 续传
 
-`.fbpart` 与最终文件同目录同名加后缀。续传偏移取 `.fbpart` 的实际长度（不依赖数据库里的进度），已有部分会重新参与整文件哈希。
+`.fbpart` 与最终文件同目录（`files/received/<条目>/`）同名加后缀；按相对数据目录的位置记录，数据目录整体搬家后照样续传（`tests/storage.rs`）。续传偏移取 `.fbpart` 的实际长度（不依赖数据库里的进度），已有部分会重新参与整文件哈希。
 校验失败：清空重下一次，再失败则 `Failed{hash_mismatch}`。
 
 ### 11.7 磁盘空间
 
 - 单个文件超过 `Tuning::max_file_size`（默认 64 GiB）：不下载，条目 `Failed{too_large}`。
-- 开始下载（含续传、含自动下载）前：需要的字节数（文件大小减去已有的 `.fbpart`）加上余量必须不超过下载目录所在卷的可用空间。
-  余量 = `min(Tuning::min_free_space, 卷容量 / 10)`，即默认 1 GiB，小卷（如 8 GB 的存储卡）按 1/10。不满足时
+- 开始下载（含续传、含自动下载）前：需要的字节数（文件大小减去已有的 `.fbpart`）加上余量必须不超过可用空间。
+  检查的是**数据目录所在的卷**。余量 = `min(Tuning::min_free_space, 卷容量 / 10)`，即默认 1 GiB，小卷（如 8 GB 的存储卡）按 1/10。不满足时
   `Failed{insufficient_space}`，已有的 `.fbpart` 保留（腾出空间后可续传）。每次真正开始收数据前再查一次。
 - 写入过程中每秒查一次：可用空间低于余量的一半（别的程序或别的下载也在写）就停下；写入时系统报磁盘满（`ENOSPC` / `EDQUOT` /
   `ERROR_DISK_FULL`）同样停下。这两种情况条目 `Failed{insufficient_space}`，**删除 `.fbpart`** 把空间还回去。
@@ -862,7 +872,7 @@ async fn main() -> ferrybeam_core::Result<()> {
 - `FerryBeamBackend` 的方法与第 5 节一一对应；同步方法在 FRB 里声明成普通（会在 FRB 线程池执行）或 `async` 都可以。
   `create_pairing_ticket` 是 `async`：桥接层可以保持普通函数、内部 `node.block_on(node.create_pairing_ticket())`（FRB 线程池的线程不在运行时里，可以阻塞），也可以改成 `async` 后重新生成绑定；Dart 侧本来就是 `Future`，不用改。
 - 本地化：`Error::code().as_str()`、`Event::Error.code`、`FileItem.error_code` 都是同一套稳定的码。
-- Android：网络切换回调里调 `network_changed()`；申请组播锁后 mDNS 才能工作；`download_dir` 设为公共下载目录下的 `FerryBeam`。
+- Android：网络切换回调里调 `network_changed()`；申请组播锁后 mDNS 才能工作。收到的文件在数据目录内，保存到"下载"由应用自己写 MediaStore 后 `mark_exported`（第 16 节）。
 - Android 推送：拿到 FCM 令牌时（首次启动、`onNewToken`）调 `set_push_token(Some(令牌))`；用户关闭推送或注销时调 `set_push_token(None)`。
   `onMessageReceived` 里先 `start_shared_blocking` 拿到节点，再把 `RemoteMessage.data`（字符串映射）转成 JSON 对象原样传给 `handle_push`，
   在 FCM 给的约 10 秒处理时间内 `block_on` 等它返回（或交给前台服务 / WorkManager）。`handle_push` 不需要应用先判断 `t`。
@@ -1196,9 +1206,9 @@ async fn main() -> ferrybeam_core::Result<()> {
 
 **不在本模块范围**：`ferrybeam-cli`、应用绑定、服务端本身（`ferrybeam-server` / `ferrybeam-api`）。
 
-## 16. 收到的文件存应用内部（草案，第十一次会话；实现完成后并入第 3–7 节）
+## 16. 收到的文件存应用内部（第十一次会话，已实现）
 
-产品行为和布局见 `docs/design.md` 第 14 节。本节是接口草案，实现时若有出入以本节最终版为准。
+产品行为、布局、清理规则见 `docs/design.md` 第 14 节。第 1–11 节里相关的地方已同步修改，本节集中说明新增的接口。
 
 ### 16.1 删除的接口
 
@@ -1249,7 +1259,7 @@ JSON：`FileItem` 多 `"internal"`、`"stored_at_ms"`、`"exported_at_ms"` 三�
 先把每个路径（文件或文件夹）移进 `<data_dir>/files/sent/<16 位随机十六进制>/`（每次调用一个目录，同名的加序号；同一卷上是改名，
 跨卷时复制后删除原件），然后与 `send_files` 完全相同（读文件算哈希、`send_preparing` 事件、返回条目 ID，`rel_path` 以移进后的文件夹名为准）。
 条目的 `local_path` 指向内部副本，`internal = true`。**只能传应用自己复制出来的临时文件**——原件会消失。
-失败时已移进内部的文件留在 `files/sent/` 下，一小时后被孤儿清理删除（原件不恢复）。
+失败时已移进内部的文件留在 `files/sent/` 下，一小时后被孤儿清理删除（原件不恢复）。跨卷复制成功但原件删不掉（只读位置）时只记警告、照常发送。
 错误：同 `send_files`；另有 `InvalidArgument`（路径在数据目录内）。
 
 `async fn send_files(&self, paths)`：行为不变（桌面端，按原位置引用）。新增限制：路径在数据目录内但不在 `files/` 下 → `InvalidArgument`；
@@ -1260,16 +1270,16 @@ JSON：`FileItem` 多 `"internal"`、`"stored_at_ms"`、`"exported_at_ms"` 三�
 文件夹已存在就合并进去；文件**绝不覆盖**，重名加序号（`a (1).txt`）。macOS 上复制出的文件和本次新建的文件夹打隔离标记（11.5a）。
 复制前后核对源文件大小和修改时间与记录一致，复制中途失败删除不完整的目标文件。成功的条目记 `exported_at_ms`，发 `timeline_changed`。
 在后台线程复制，耗时与文件大小成正比；不报告进度。任一条目失败即返回错误，之前已成功的保留（并已记录）。
-错误：`InvalidArgument`（`dest_dir` 不是绝对路径、`items` 为空）、`NotFound`（条目不存在 / 已删除 / 不是文件）、`InvalidState`（本机没有这份文件或文件已变）、`Io`、`InsufficientSpace`。
+错误：`InvalidArgument`（`dest_dir` 不是绝对路径、`items` 为空）、`NotFound`（条目不存在 / 已删除 / 不是文件）、`InvalidState`（本机没有这份文件或文件已变）、`Io`、`InsufficientSpace`（目标卷剩余空间小于文件大小，或写入中途满了）。
 
 `fn mark_exported(&self, items: Vec<ItemId>) -> Result<()>`
 应用自己完成了保存（Android 写入 MediaStore / SAF、iOS 导出面板或存到"照片"）后调用，记录 `exported_at_ms`、发 `timeline_changed`。
-本机没有这份文件的条目忽略。错误：`NotFound`。
+本机没有这份文件的条目忽略。错误：`NotFound`（条目不存在或已删除）。
 
 `fn delete_stored(&self, items: Vec<ItemId>) -> Result<CleanupReport>`
 "从 FerryBeam 删除"：删除这些条目的内部副本，条目留在时间线上。收到的条目回到 `Remote`（可再 `download`，不会自动重新下载）；
 本机发出的条目变为 `SourceUnavailable`（`error_code` 为空，不发 `error` 事件）。外部文件（`internal = false`）不动、不计数；
-正在传输的跳过并计入 `busy`。发 `timeline_changed`。
+正在传输的跳过并计入 `busy`。同一个文件还被别的条目引用时（转发）只清记录不删文件。发 `timeline_changed`。错误：`NotFound`（任一条目不存在或已删除，此时什么都不做）。
 
 `fn cleanup(&self, rule: CleanupRule, dry_run: bool) -> Result<CleanupReport>`
 按规则批量删除内部副本（规则和保护见 `docs/design.md` 14.7）。`dry_run = true` 只统计不删除。之后顺带清理孤儿文件。
@@ -1282,7 +1292,7 @@ JSON：`FileItem` 多 `"internal"`、`"stored_at_ms"`、`"exported_at_ms"` 三�
 
 | 事件 | 字段 | 触发 |
 |---|---|---|
-| `storage_warning` | `total_bytes, volume_free: Option<u64>, over_limit, low_space` | 启动时和每次下载完成后检查；`over_limit` 或 `low_space` 从假变真时发一次（同一次运行内不重复，条件解除后再满足会再发） |
+| `storage_warning` | `total_bytes, volume_free: Option<u64>, over_limit, low_space` | 每次下载完成、`delete_stored`、`cleanup` 之后检查；`over_limit` 或 `low_space` 从假变真时发一次（条件解除后再满足会再发）。启动时不发（还没有订阅者），界面启动时读 `storage_usage()` |
 
 `timeline_changed`：`export`、`mark_exported`、`delete_stored`、`cleanup` 涉及一条时带 `item`，多条时为 `None`。
 
