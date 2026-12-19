@@ -1,30 +1,38 @@
 //! Security review of the Bluetooth transport (docs/ble-design.md 3.3):
-//! reproductions written by a reviewer who did not take part in the
-//! implementation. Each test drives real nodes through `Node::ble_event`
-//! with a driver the test controls, i.e. it plays the part of somebody in
-//! radio range who owns no key of the circle.
+//! the reviewer's reproductions, turned into regression tests for the
+//! version 2 handshake. Each test drives real nodes through
+//! `Node::ble_event` with a driver the test controls, i.e. it plays the
+//! part of somebody in radio range who owns no key of the circle.
 //!
 //! The nodes have no IP transports and no relay: Bluetooth is the only way.
 
 mod common;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
     time::Duration,
 };
 
+use chacha20poly1305::{
+    aead::{Aead, KeyInit, Payload},
+    ChaCha20Poly1305, Key, Nonce,
+};
 use common::*;
+use curve25519_dalek::montgomery::MontgomeryPoint;
 use ferrybeam_core::{BleCommand, BleDriver, BleEvent};
 use tokio::sync::mpsc;
 
-const PREFIX: &[u8] = b"ferrybeam/ble-link-proof/1\0";
-const T_PACKET: u8 = 0x01;
+// The wire format of docs/ble-design.md 3.2 / 3.3, written out again here
+// on purpose: these tests check what goes over the air.
 const T_CONT: u8 = 0x02;
 const T_HELLO: u8 = 0x10;
-const T_PROOF: u8 = 0x11;
-const T_INTRO: u8 = 0x12;
+const T_SEALED: u8 = 0x20;
+const I_AUTH: u8 = 0x11;
+const VERSION: u8 = 2;
 const MAX_CHUNK: u16 = 244;
+/// A sealed `AUTH` with 8 tags: counter, type, tags, AEAD tag.
+const AUTH8_LEN: usize = 8 + 1 + 8 * 16 + 16;
 
 fn opts() -> Opts {
     Opts {
@@ -85,75 +93,142 @@ impl Sniff {
     }
 }
 
-// --------------------------------------------------------------------------
-// 1. Anyone who knows a device id can tell that the device is in range.
+/// The stranger's side of a link: its ephemeral key and, once the other
+/// HELLO is in, the key that opens what the other side seals.
+struct Stranger {
+    secret: [u8; 32],
+    public: [u8; 32],
+}
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn anyone_who_knows_the_device_id_can_confirm_the_device_is_near() {
-    // `alpha` has no ticket out and the "attacker" is no member: a total
-    // stranger in radio range that merely knows alpha's device id (from
-    // mDNS on a shared Wi-Fi, a pairing QR code, the server, a sniffed
-    // QUIC handshake or INTRO, ...).
-    let a = start("alpha").await;
-    let (tx, mut cmds) = mpsc::unbounded_channel();
-    a.ble_attach(Arc::new(Tap(tx)));
+impl Stranger {
+    fn new() -> Self {
+        let secret: [u8; 32] = rand::random();
+        let public = MontgomeryPoint::mul_base_clamped(secret).to_bytes();
+        Self { secret, public }
+    }
 
-    // The stranger connects to alpha's GATT server (alpha is peripheral).
+    fn hello(&self) -> Vec<u8> {
+        let mut h = vec![VERSION];
+        h.extend_from_slice(&self.public);
+        h.extend_from_slice(&MAX_CHUNK.to_be_bytes());
+        h
+    }
+
+    /// Opens a message the other side (the peripheral, this side being the
+    /// central) sealed, given its HELLO.
+    fn open(&self, their_hello: &[u8], sealed: &[u8]) -> (u8, Vec<u8>) {
+        let theirs: [u8; 32] = their_hello[1..33].try_into().unwrap();
+        let shared = MontgomeryPoint(theirs).mul_clamped(self.secret).to_bytes();
+        let th = blake3::derive_key(
+            "ferrybeam ble link v2 transcript",
+            &[self.public, theirs].concat(),
+        );
+        let key = blake3::derive_key(
+            "ferrybeam ble link v2 key peripheral-to-central",
+            &[shared, th].concat(),
+        );
+        let mut nonce = [0u8; 12];
+        nonce[4..].copy_from_slice(&sealed[..8]);
+        let plain = ChaCha20Poly1305::new(Key::from_slice(&key))
+            .decrypt(
+                Nonce::from_slice(&nonce),
+                Payload {
+                    msg: &sealed[8..],
+                    aad: &th,
+                },
+            )
+            .expect("the stranger did the key exchange, so it can open this");
+        (plain[0], plain[1..].to_vec())
+    }
+}
+
+/// Connects a stranger to `a` (as central) on `link` and returns `a`'s
+/// HELLO and the content of its `AUTH`.
+async fn stranger_link(
+    a: &Peer,
+    cmds: &mut mpsc::UnboundedReceiver<BleCommand>,
+    link: u32,
+) -> (Vec<u8>, Vec<u8>, Vec<Vec<u8>>) {
+    let me = Stranger::new();
     a.ble_event(BleEvent::LinkUp {
-        link: 7,
+        link,
         central: false,
         max_chunk: MAX_CHUNK,
     });
-    let my_nonce = [0x5a_u8; 16];
-    let mut hello = vec![1u8];
-    hello.extend_from_slice(&my_nonce);
     a.ble_event(BleEvent::Chunk {
-        link: 7,
-        data: frame(T_HELLO, &hello),
+        link,
+        data: frame(T_HELLO, &me.hello()),
     });
-
-    // Collect alpha's HELLO and PROOF.
     let mut sniff = Sniff::default();
-    let (mut alpha_nonce, mut proof) = (None, None);
+    let mut everything = Vec::new();
+    let (mut hello, mut auth) = (None, None);
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    while proof.is_none() {
+    while auth.is_none() {
         let cmd = tokio::time::timeout_at(deadline, cmds.recv())
             .await
             .expect("alpha answers")
             .expect("driver alive");
-        if let BleCommand::Send { link: 7, data } = cmd {
-            a.ble_event(BleEvent::Sent { link: 7, count: 1 });
+        if let BleCommand::Send { link: l, data } = cmd {
+            if l != link {
+                continue;
+            }
+            a.ble_event(BleEvent::Sent { link, count: 1 });
+            everything.push(data.clone());
             match sniff.push(&data) {
-                Some((T_HELLO, body)) => alpha_nonce = Some(body[1..17].to_vec()),
-                Some((T_PROOF, body)) => proof = Some(body),
+                Some((T_HELLO, body)) => hello = Some(body),
+                Some((T_SEALED, body)) => {
+                    let hello = hello.as_ref().expect("hello first");
+                    let (kind, content) = me.open(hello, &body);
+                    assert_eq!(kind, I_AUTH, "nothing but AUTH before recognition");
+                    auth = Some(content);
+                }
                 _ => {}
             }
         }
     }
-    let (alpha_nonce, proof) = (alpha_nonce.expect("hello first"), proof.unwrap());
-    let sig = iroh::Signature::from_bytes(&proof.try_into().expect("64 bytes"));
+    (hello.unwrap(), auth.unwrap(), everything)
+}
 
-    // The stranger checks the proof against the id it knows: it verifies.
-    let mut payload = PREFIX.to_vec();
-    payload.extend_from_slice(&my_nonce);
-    payload.extend_from_slice(&alpha_nonce);
-    payload.push(2); // alpha is the peripheral on this link
-    let alpha_key = a.id().to_public().unwrap();
-    assert!(
-        alpha_key.verify(&payload, &sig).is_ok(),
-        "a stranger without any ticket or membership gets a proof that \
-         identifies alpha"
-    );
-    // ...and it does not verify for any other device: a positive
-    // identification, not just "some FerryBeam device".
-    let other = start("other").await;
-    assert!(other
-        .id()
-        .to_public()
-        .unwrap()
-        .verify(&payload, &sig)
-        .is_err());
-    assert_eq!(a.member_count(), 1);
+// --------------------------------------------------------------------------
+// 1. Knowing a device id does not let anyone confirm the device is near.
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn knowing_the_device_id_confirms_nothing() {
+    // `alpha` has a member (so its AUTH carries a real tag) and no ticket
+    // out; the stranger knows alpha's id.
+    let a = start("alpha").await;
+    let member = start("member").await;
+    {
+        // Pair over a hub that is dropped afterwards.
+        let hub = Arc::new(Hub::default());
+        let sa = hub.attach(&a);
+        let sm = hub.attach(&member);
+        pair_over(&hub, &a, sa, &member, sm).await;
+    }
+    let (tx, mut cmds) = mpsc::unbounded_channel();
+    a.ble_attach(Arc::new(Tap(tx)));
+
+    let (hello1, auth1, air1) = stranger_link(&a, &mut cmds, 7).await;
+    let (_, auth2, air2) = stranger_link(&a, &mut cmds, 8).await;
+    assert_eq!(hello1.len(), 35);
+    // A fixed number of tags, whatever the circle (one member here).
+    assert_eq!(auth1.len(), 8 * 16);
+    assert_eq!(auth2.len(), 8 * 16);
+    // Nothing on the air or inside carries alpha's id ...
+    let alpha = a.id();
+    for bytes in air1.iter().chain(&air2).chain([&auth1, &auth2]) {
+        assert!(
+            !bytes.windows(32).any(|w| w == alpha.as_bytes()),
+            "alpha's id travels"
+        );
+    }
+    // ... and nothing stays the same from one link to the next: the tags
+    // cannot be tied to alpha or to each other.
+    let tags = |b: &[u8]| -> HashSet<Vec<u8>> { b.chunks(16).map(|c| c.to_vec()).collect() };
+    assert!(tags(&auth1).is_disjoint(&tags(&auth2)));
+    // alpha recognized neither link.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(a.member_count(), 2);
 }
 
 // --------------------------------------------------------------------------
@@ -175,9 +250,9 @@ struct HubState {
     mode: HashMap<(usize, u32), Mode>,
     /// Messages each (side, link) sent, reassembled.
     heard: Vec<(usize, u32, u8, Vec<u8>)>,
+    /// Every chunk sent.
+    air: Vec<Vec<u8>>,
     sniff: HashMap<(usize, u32), Sniff>,
-    /// Chunks of QUIC packets each (side, link) was handed.
-    packet_chunks: HashMap<(usize, u32), usize>,
     /// Disconnects the cores asked for: (side, link, ban).
     disconnects: Vec<(usize, u32, bool)>,
 }
@@ -235,29 +310,12 @@ impl Hub {
         self.st.lock().unwrap().mode.insert((side, link), mode);
     }
 
-    fn cut(&self, side: usize, link: u32) {
-        let other = {
-            let mut st = self.st.lock().unwrap();
-            let other = st.routes.remove(&(side, link));
-            if let Some(o) = other {
-                st.routes.remove(&o);
-            }
-            other
-        };
-        self.peer(side).ble_event(BleEvent::LinkDown { link });
-        if let Some((os, ol)) = other {
-            self.peer(os).ble_event(BleEvent::LinkDown { link: ol });
-        }
-    }
-
     fn command(&self, side: usize, cmd: BleCommand) {
         match cmd {
             BleCommand::Send { link, data } => {
                 let (route, mode) = {
                     let mut st = self.st.lock().unwrap();
-                    if data.first() == Some(&T_PACKET) {
-                        *st.packet_chunks.entry((side, link)).or_default() += 1;
-                    }
+                    st.air.push(data.clone());
                     if let Some((kind, body)) =
                         st.sniff.entry((side, link)).or_default().push(&data)
                     {
@@ -296,25 +354,24 @@ impl Hub {
         }
     }
 
-    fn heard(&self, side: usize, kind: u8) -> Vec<Vec<u8>> {
+    /// Messages `side` sent on `link`: (type, body).
+    fn heard_on(&self, side: usize, link: u32) -> Vec<(u8, Vec<u8>)> {
         self.st
             .lock()
             .unwrap()
             .heard
             .iter()
-            .filter(|(s, _, k, _)| *s == side && *k == kind)
-            .map(|(_, _, _, b)| b.clone())
+            .filter(|(s, l, _, _)| *s == side && *l == link)
+            .map(|(_, _, k, b)| (*k, b.clone()))
             .collect()
     }
 
-    fn packet_chunks(&self, side: usize, link: u32) -> usize {
-        self.st
-            .lock()
-            .unwrap()
-            .packet_chunks
-            .get(&(side, link))
-            .copied()
-            .unwrap_or(0)
+    fn heard_types(&self) -> HashSet<u8> {
+        self.st.lock().unwrap().heard.iter().map(|h| h.2).collect()
+    }
+
+    fn air(&self) -> Vec<Vec<u8>> {
+        self.st.lock().unwrap().air.clone()
     }
 
     fn disconnected(&self, side: usize, link: u32) -> Option<bool> {
@@ -342,54 +399,53 @@ async fn pair_over(hub: &Arc<Hub>, host: &Arc<Peer>, sh: usize, joiner: &Arc<Pee
 }
 
 // --------------------------------------------------------------------------
-// 2. A third party that holds no key relays the handshake and becomes the
-//    Bluetooth path between two devices; a passive listener learns the
-//    joiner's device id from INTRO.
+// 2. A relay that holds no key and copies chunks unchanged can still carry
+//    the traffic (it is a stretch of untrusted cable), but whoever listens
+//    sees only HELLOs and ciphertext: no INTRO, no device id.
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_relay_without_keys_carries_the_traffic_and_hears_the_joiner_id() {
+async fn a_relay_without_keys_sees_only_ciphertext() {
     let hub = Arc::new(Hub::default());
     let host = start("host").await;
     let joiner = start("joiner").await;
     let sh = hub.attach(&host);
     let sj = hub.attach(&joiner);
-
-    // The "link" is in fact two: host <-> mallory (mallory as central) and
-    // mallory (as peripheral, advertising the FerryBeam service) <-> joiner.
-    // Mallory copies chunks across and holds no key; roles line up so the
-    // role byte in the proofs does not stop it.
     pair_over(&hub, &host, sh, &joiner, sj).await;
-
-    // INTRO went over the air in the clear: anyone listening now knows the
-    // new device's id, and with it can recognize the device later
-    // (test 1).
-    let intros = hub.heard(sj, T_INTRO);
-    assert_eq!(intros, vec![joiner.id().as_bytes().to_vec()]);
-
-    // Member traffic keeps flowing through mallory: the links were
-    // recognized as each other's, though neither end talks to the other
-    // directly. (Contents stay protected by QUIC.)
-    let text = host.say("through mallory");
+    let text = host.say("through the relay");
     joiner.wait_holds(text).await;
-    assert!(hub.packet_chunks(sh, 100) > 0);
-    assert_eq!(hub.disconnected(sh, 100), None);
-    assert_eq!(hub.disconnected(sj, 200), None);
+
+    // Only two kinds of messages ever went over the air ...
+    let types = hub.heard_types();
+    assert!(
+        types.is_subset(&HashSet::from([T_HELLO, T_SEALED])),
+        "{types:?}"
+    );
+    // ... and neither device id appears in any chunk (the joiner's INTRO
+    // and the server name in QUIC's first packet are sealed).
+    for id in [host.id(), joiner.id()] {
+        assert!(
+            !hub.air()
+                .iter()
+                .any(|c| c.windows(32).any(|w| w == id.as_bytes())),
+            "a device id went over the air in the clear"
+        );
+    }
+    // (A relay that swaps in ephemeral keys of its own is recognized by
+    // nobody: `ble_link` unit test
+    // `a_relay_that_swaps_the_ephemeral_keys_recognizes_nobody_for_anyone`.)
 }
 
 // --------------------------------------------------------------------------
-// 3. A recognized link that silently drops everything is never noticed:
-//    while it exists it draws the packets, and a good link next to it sits
-//    idle.
+// 3. A recognized link that silently drops everything is noticed within a
+//    few seconds, and traffic moves to the good link next to it.
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_relay_that_stops_forwarding_keeps_the_path_dead() {
+async fn a_relay_that_stops_forwarding_is_dropped_and_traffic_moves() {
     let hub = Arc::new(Hub::default());
     let host = start("host").await;
     let joiner = start("joiner").await;
     let sh = hub.attach(&host);
     let sj = hub.attach(&joiner);
-    // Mallory's relayed links (100 / 200) come first: pairing runs over
-    // them as in test 2.
     pair_over(&hub, &host, sh, &joiner, sj).await;
 
     // Now the two devices also find each other directly: a good link.
@@ -398,41 +454,35 @@ async fn a_relay_that_stops_forwarding_keeps_the_path_dead() {
     let text = host.say("both links up");
     joiner.wait_holds(text).await;
 
-    // Mallory stops forwarding (in both directions) but stays connected.
+    // The relayed link stops forwarding (both ways) but stays connected.
     hub.set_mode(sh, 100, Mode::Drop);
     hub.set_mode(sj, 200, Mode::Drop);
-    let before_bad = hub.packet_chunks(sh, 100);
-    let before_good = hub.packet_chunks(sh, 300);
-
-    let lost = host.say("this one should arrive over the good link");
-    let arrived = wait_until(Duration::from_secs(20), || joiner.holds(lost)).await;
-    let bad = hub.packet_chunks(sh, 100) - before_bad;
-    let good = hub.packet_chunks(sh, 300) - before_good;
-    eprintln!("packet chunks host sent: into mallory's link {bad}, into the good link {good}");
-    // The black hole is never dropped (it was recognized; there is no
-    // check that a recognized link delivers anything), and it takes the
-    // traffic: nothing arrives although a working link is right there.
-    assert_eq!(hub.disconnected(sh, 100), None, "black hole link closed");
-    assert_eq!(hub.disconnected(sj, 200), None, "black hole link closed");
-    assert!(bad > 0);
+    let lost = host.say("this one arrives over the good link");
     assert!(
-        !arrived,
-        "text arrived over the good link ({bad} vs {good})"
+        wait_until(Duration::from_secs(10), || joiner.holds(lost)).await,
+        "the text did not arrive over the good link"
     );
-
-    // Once mallory lets go, the good link carries it.
-    hub.cut(sh, 100);
-    joiner.wait_holds(lost).await;
+    assert!(
+        wait_until(Duration::from_secs(6), || {
+            hub.disconnected(sh, 100).is_some() || hub.disconnected(sj, 200).is_some()
+        })
+        .await,
+        "the silent link was not closed"
+    );
+    assert_ne!(
+        hub.disconnected(sh, 100),
+        Some(true),
+        "closed without a ban"
+    );
+    assert_eq!(hub.disconnected(sh, 300), None, "the good link stays");
 }
 
 // --------------------------------------------------------------------------
-// 4. A removed device is not recognized again on a new link (property
-//    holds). But a link recognized through INTRO survives the removal of
-//    its device for the rest of the INTRO grace period (minor: QUIC and
-//    the upper layer still refuse it).
+// 4. A removed device loses its link at once, and is not recognized on a
+//    new one.
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_removed_device_does_not_get_its_link_back() {
+async fn a_removed_device_loses_its_link_and_does_not_get_one_back() {
     let hub = Arc::new(Hub::default());
     let host = start("host").await;
     let gone = start("gone").await;
@@ -441,15 +491,14 @@ async fn a_removed_device_does_not_get_its_link_back() {
     pair_over(&hub, &host, sh, &gone, sg).await;
 
     host.remove_member(gone.id()).await.expect("remove");
-    // The link it paired over was recognized through INTRO: it is kept
-    // (as "a device still pairing") although the device was just removed.
-    tokio::time::sleep(Duration::from_secs(5)).await;
-    assert_eq!(
-        hub.disconnected(sh, 100),
-        None,
-        "the INTRO link of the removed device was closed right away"
+    // The link it paired over (recognized through INTRO) goes right away,
+    // without the grace a device still pairing would get.
+    assert!(
+        wait_until(Duration::from_secs(3), || hub.disconnected(sh, 100)
+            == Some(false))
+        .await,
+        "the removed device's link stays"
     );
-    hub.cut(sh, 100);
     // It comes back in range and links again: refused, with a ban.
     hub.link(sh, 500, false, sg, 600);
     assert!(
@@ -458,5 +507,11 @@ async fn a_removed_device_does_not_get_its_link_back() {
         .await,
         "the removed device's new link is refused with a ban"
     );
-    assert_eq!(hub.packet_chunks(sh, 500), 0, "host sent it packets");
+    // The host sent it its HELLO and AUTH (8 tags: it is alone now), and
+    // nothing else: no packet, no probe.
+    let sent = hub.heard_on(sh, 500);
+    assert!(sent.iter().any(|(k, _)| *k == T_HELLO));
+    for (kind, body) in sent.iter().filter(|(k, _)| *k == T_SEALED) {
+        assert_eq!((*kind, body.len()), (T_SEALED, AUTH8_LEN), "more than AUTH");
+    }
 }

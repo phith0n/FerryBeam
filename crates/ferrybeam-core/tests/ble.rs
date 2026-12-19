@@ -6,7 +6,7 @@
 mod common;
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
@@ -53,6 +53,11 @@ struct State {
     /// Directions `(from, to)` whose chunks are lost on every link.
     muted: HashSet<(usize, usize)>,
     next_link: u32,
+    /// What the platform tells the peripheral side of a new link its
+    /// largest chunk is (Android as peripheral says 20 whatever the MTU).
+    peripheral_reports: Option<u16>,
+    /// Largest chunk each side handed over.
+    largest_sent: HashMap<usize, usize>,
 }
 
 #[derive(Default)]
@@ -176,6 +181,22 @@ impl Radio {
         Self::link(&mut st, central, peripheral);
     }
 
+    /// From now on the peripheral side of new links is told this chunk
+    /// size.
+    fn peripheral_reports(&self, max_chunk: u16) {
+        self.st.lock().unwrap().peripheral_reports = Some(max_chunk);
+    }
+
+    fn largest_sent(&self, side: usize) -> usize {
+        self.st
+            .lock()
+            .unwrap()
+            .largest_sent
+            .get(&side)
+            .copied()
+            .unwrap_or(0)
+    }
+
     fn link_count(&self, a: usize, b: usize) -> usize {
         let key = (a.min(b), a.max(b));
         let st = self.st.lock().unwrap();
@@ -192,6 +213,8 @@ impl Radio {
             BleCommand::Stop => st.sides[side].started = false,
             BleCommand::Send { link, data } => {
                 assert!(data.len() <= MAX_CHUNK as usize, "chunk too large");
+                let largest = st.largest_sent.entry(side).or_default();
+                *largest = (*largest).max(data.len());
                 for l in &st.links {
                     if l.sides.0 == side && l.ids.0 == link {
                         let _ = l.pipes.0.send(data);
@@ -269,7 +292,7 @@ impl Radio {
         let _ = eb.send(BleEvent::LinkUp {
             link: idb,
             central: false,
-            max_chunk: MAX_CHUNK,
+            max_chunk: st.peripheral_reports.unwrap_or(MAX_CHUNK),
         });
         let ab = pipe(
             alive.clone(),
@@ -443,6 +466,23 @@ async fn traffic_leaves_a_link_that_went_silent() {
     a.wait_file(id, FileState::Done).await;
     assert_eq!(hash(&a.file(id).local_path.unwrap()), hash(&src));
     assert_eq!(radio.link_count(sa, sb), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_side_told_a_small_chunk_size_uses_the_one_its_peer_reports() {
+    let radio = Arc::new(Radio::default());
+    radio.peripheral_reports(20);
+    let a = start("alpha").await;
+    let b = start("beta").await;
+    let sa = radio.attach(&a);
+    let sb = radio.attach(&b);
+    radio.set_range(sa, sb, true);
+    pair(&a, &b).await;
+    // `beta` is the peripheral (told 20); after the HELLOs it sends chunks
+    // of the size `alpha` reported.
+    let text = b.say("large chunks");
+    a.wait_holds(text).await;
+    assert_eq!(radio.largest_sent(sb), MAX_CHUNK as usize);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

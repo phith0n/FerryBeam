@@ -166,6 +166,16 @@ impl PairingState {
         self.tickets.iter().any(|t| now_ms < t.expires_at_ms)
     }
 
+    /// The secrets of the tickets that have not expired (Bluetooth links
+    /// show a tag derived from them, see `docs/ble-design.md` 3.3).
+    pub fn live_secrets(&self, now_ms: u64) -> Vec<[u8; SECRET_LEN]> {
+        self.tickets
+            .iter()
+            .filter(|t| now_ms < t.expires_at_ms)
+            .map(|t| t.secret)
+            .collect()
+    }
+
     /// Whether `source` presented too many secrets that matched no ticket
     /// recently.
     fn source_blocked(&self, source: &DeviceId, now_ms: u64) -> bool {
@@ -569,7 +579,7 @@ pub(crate) async fn join(inner: &Arc<Inner>, ticket: &str) -> Result<()> {
             "the ticket has no address usable with the current relay policy".into(),
         ));
     }
-    let _ble_join = ble.then(|| crate::ble_mgr::JoinGuard::new(inner, ticket.host));
+    let _ble_join = ble.then(|| crate::ble_mgr::JoinGuard::new(inner, ticket.host, &ticket.secret));
     // Just back online, this device may not be on its own relay yet (iroh
     // can take tens of seconds to redial it): give the relay path that much
     // longer instead of failing as unreachable. Direct addresses are still
