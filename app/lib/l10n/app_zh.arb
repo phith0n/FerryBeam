@@ -184,6 +184,8 @@
   "composerHint": "发给你的所有设备",
   "composerHintDesktop": "发给你的所有设备。Enter 发送，Shift+Enter 换行",
   "attachFiles": "发送文件",
+  "pickPhotos": "照片",
+  "pickFiles": "文件",
   "send": "发送",
   "removeAttachment": "移除",
   "sentText": "已发送",

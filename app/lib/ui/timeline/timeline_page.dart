@@ -457,7 +457,35 @@ class _ComposerState extends State<Composer> {
     if (_refuseWhileLeaving()) return;
     final app = AppScope.read(context);
     final platform = AppScope.platformOf(context);
-    final paths = await platform.pickFiles();
+    // Android: ask Photos or Files first, like the native menu on iOS.
+    var photos = false;
+    if (platform.isAndroid) {
+      final l = L10n.of(context);
+      final choice = await showModalBottomSheet<bool>(
+        context: context,
+        builder: (context) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: const Icon(Icons.photo_library_outlined),
+                title: Text(l.pickPhotos),
+                onTap: () => Navigator.pop(context, true),
+              ),
+              ListTile(
+                leading: const Icon(Icons.folder_outlined),
+                title: Text(l.pickFiles),
+                onTap: () => Navigator.pop(context, false),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (choice == null) return;
+      photos = choice;
+    }
+    final paths =
+        photos ? await platform.pickPhotos() : await platform.pickFiles();
     // Phones hand over copies in the app's own cache (iOS FilePicker.swift,
     // Android file_selector), which the core moves into its storage.
     if (paths.isNotEmpty) {

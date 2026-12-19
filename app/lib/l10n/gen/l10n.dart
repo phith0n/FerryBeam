@@ -1159,6 +1159,18 @@ abstract class L10n {
   /// **'Send files'**
   String get attachFiles;
 
+  /// No description provided for @pickPhotos.
+  ///
+  /// In en, this message translates to:
+  /// **'Photos'**
+  String get pickPhotos;
+
+  /// No description provided for @pickFiles.
+  ///
+  /// In en, this message translates to:
+  /// **'Files'**
+  String get pickFiles;
+
   /// No description provided for @send.
   ///
   /// In en, this message translates to:

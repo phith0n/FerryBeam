@@ -612,6 +612,12 @@ class L10nZh extends L10n {
   String get attachFiles => '发送文件';
 
   @override
+  String get pickPhotos => '照片';
+
+  @override
+  String get pickFiles => '文件';
+
+  @override
   String get send => '发送';
 
   @override

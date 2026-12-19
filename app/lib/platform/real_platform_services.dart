@@ -156,6 +156,12 @@ class RealPlatformServices implements PlatformServices {
   /// `cache/<uuid>/<name>`; it is moved on into the outbox, where share-sheet
   /// copies already are, so one set of cleanup rules covers both.
   @override
+  Future<List<String>> pickPhotos() async {
+    if (!Platform.isAndroid) return const [];
+    return await _android.invokeListMethod<String>('pickPhotos') ?? const [];
+  }
+
+  @override
   Future<List<String>> pickFiles() async {
     if (Platform.isIOS) {
       return await _ios.invokeListMethod<String>('pickFiles') ?? const [];

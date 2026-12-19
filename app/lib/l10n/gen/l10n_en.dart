@@ -703,6 +703,12 @@ class L10nEn extends L10n {
   String get attachFiles => 'Send files';
 
   @override
+  String get pickPhotos => 'Photos';
+
+  @override
+  String get pickFiles => 'Files';
+
+  @override
   String get send => 'Send';
 
   @override

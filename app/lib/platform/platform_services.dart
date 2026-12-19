@@ -122,6 +122,11 @@ abstract class PlatformServices {
   Future<SharedPayload?> takeInitialShare();
 
   Future<List<String>> pickFiles();
+
+  /// Android: the system photo picker (images and videos), copied into the
+  /// outbox. Other platforms return nothing (iOS offers photos inside
+  /// [pickFiles]).
+  Future<List<String>> pickPhotos();
   Future<String?> pickDirectory();
 
   /// Clipboard contents: text, or files copied in the file manager.
@@ -253,6 +258,9 @@ class NoopPlatformServices implements PlatformServices {
 
   @override
   Future<List<String>> pickFiles() async => filesToPick;
+
+  @override
+  Future<List<String>> pickPhotos() async => filesToPick;
 
   @override
   Future<String?> pickDirectory() async => directoryToPick;

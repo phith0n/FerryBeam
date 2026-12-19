@@ -206,6 +206,8 @@
   "composerHint": "Send to your devices",
   "composerHintDesktop": "Send to your devices. Enter sends, Shift+Enter adds a line",
   "attachFiles": "Send files",
+  "pickPhotos": "Photos",
+  "pickFiles": "Files",
   "send": "Send",
   "removeAttachment": "Remove",
   "sentText": "Sent",

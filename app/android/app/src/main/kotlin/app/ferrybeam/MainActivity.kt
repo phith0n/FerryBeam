@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.Log
@@ -40,6 +41,9 @@ class MainActivity : FlutterActivity() {
 
     /** The Dart call waiting for the notification permission dialog. */
     private var permissionResult: MethodChannel.Result? = null
+
+    /** The Dart call waiting for the photo picker. */
+    private var photoResult: MethodChannel.Result? = null
 
     /** Opening, sharing and saving files FerryBeam keeps. */
     private val files by lazy { ReceivedFiles(this, io) }
@@ -101,6 +105,7 @@ class MainActivity : FlutterActivity() {
                     "openWith" -> result.success(files.openWith(call.argument<String>("path")))
                     "saveToPhone" ->
                         files.save(call.argument<String>("path"), call.argument<String>("kind"), result)
+                    "pickPhotos" -> pickPhotos(result)
                     "setMulticastLock" -> {
                         MulticastLock.set(this, call.arguments as? Boolean ?: false)
                         Log.i(TAG, "multicast lock held=${MulticastLock.isHeld()}")
@@ -131,6 +136,10 @@ class MainActivity : FlutterActivity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (files.onActivityResult(requestCode, resultCode, data)) return
+        if (requestCode == REQUEST_PHOTOS) {
+            onPhotosPicked(resultCode, data)
+            return
+        }
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
     }
@@ -246,6 +255,50 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    /**
+     * The system photo picker (Android 13+; no storage permission needed),
+     * or the document picker limited to images and videos before that.
+     * Picked items are copied into the outbox like shared ones.
+     */
+    private fun pickPhotos(result: MethodChannel.Result) {
+        if (photoResult != null) {
+            result.error("busy", "a photo picker is already open", null)
+            return
+        }
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Intent(MediaStore.ACTION_PICK_IMAGES)
+                .putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, MediaStore.getPickImagesMaxLimit())
+        } else {
+            Intent(Intent.ACTION_GET_CONTENT)
+                .setType("*/*")
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*"))
+                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        }
+        photoResult = result
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQUEST_PHOTOS)
+        } catch (e: Exception) {
+            photoResult = null
+            result.error("unavailable", e.message, null)
+        }
+    }
+
+    private fun onPhotosPicked(resultCode: Int, data: Intent?) {
+        val result = photoResult ?: return
+        photoResult = null
+        val uris = if (resultCode == RESULT_OK && data != null) {
+            collectUris(data).ifEmpty { listOfNotNull(data.data) }
+        } else {
+            emptyList()
+        }
+        io.execute {
+            val paths = uris.filter(::acceptableShareUri).mapNotNull(::copyToOutbox)
+            main.post { result.success(paths) }
+        }
+    }
+
     private fun collectUris(intent: Intent): List<Uri> {
         val uris = LinkedHashSet<Uri>()
         val clip: ClipData? = intent.clipData
@@ -324,6 +377,7 @@ class MainActivity : FlutterActivity() {
 
         /** `cache/outbox/<n>/<name>`, one folder per file (lib/state/outbox.dart). */
         private const val OUTBOX = "outbox"
+        private const val REQUEST_PHOTOS = 7301
 
         /** Debug launch options, e.g. `--es fb_args "--open=probe"`. */
         private const val EXTRA_ARGS = "fb_args"

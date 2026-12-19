@@ -836,8 +836,13 @@ void main() {
       );
       h.platform.filesToPick = ['/cache/abc/photo.jpg'];
       await tester.tap(find.byTooltip('Send files'));
-      await tester.pump();
-      await tester.pump();
+      await tester.pumpAndSettle();
+      if (h.platform.isAndroid) {
+        // Android asks Photos or Files first.
+        expect(find.text('Photos'), findsOneWidget);
+        await tester.tap(find.text('Files'));
+        await tester.pumpAndSettle();
+      }
       expect(h.backend.movedPaths, ['/cache/abc/photo.jpg']);
       await h.close(tester);
     });
