@@ -249,16 +249,21 @@ async fn direct_only_sender_keeps_bytes_back_on_the_relay() {
         .send_files(vec![src.clone()], ferrybeam_core::SendTo::All)
         .await
         .unwrap()[0];
-    // The sender tells the receiver why nothing comes.
+    // The sender tells the receiver why nothing comes. The receiver asks
+    // again every 1.5 s; the whole time (also while it asks) it shows the
+    // line the sender holds the file on.
     b.wait_file(id, FileState::WaitingDirect).await;
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    let until = std::time::Instant::now() + Duration::from_secs(4);
+    while std::time::Instant::now() < until {
+        assert_eq!(
+            b.file(id).path,
+            ConnState::Relay,
+            "the receiver shows the sender's path"
+        );
+        tokio::task::yield_now().await;
+    }
     assert_eq!(a.debug_bytes_served(), 0);
     assert_eq!(b.bytes_done(id), 0);
-    assert_eq!(
-        b.file(id).path,
-        ConnState::Relay,
-        "the receiver shows the sender's path"
-    );
 
     a.debug_set_path_override(None);
     b.wait_file(id, FileState::Done).await;

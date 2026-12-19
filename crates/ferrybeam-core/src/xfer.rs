@@ -2287,7 +2287,12 @@ impl DownloadTask {
         };
         let _in_use = x.hold();
         let mut watch = PolicyWatch::new(inner, x.path.clone());
-        self.set_path(watch.path(inner));
+        // While the sender holds the file back, the line it holds it on
+        // stays the path shown until it answers this request (asking again
+        // does not make the path this device sees the one the bytes take).
+        if lock(&self.held_since).is_none() {
+            self.set_path(watch.path(inner));
+        }
 
         // What we already have decides the offset; it is hashed again so the
         // final check covers the whole file.
