@@ -115,6 +115,10 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
 
+      # No cache of Rust build output, on purpose: a release is built from clean sources
+      # (another run could write a cache that ends up in a published package), and the
+      # multi-GB target directories would crowd the repository's 10 GB cache out of the
+      # small Flutter and Gradle caches that do hit.
       - name: Rust
         run: |
           rustup toolchain install "$RUST_VERSION" --profile minimal \
