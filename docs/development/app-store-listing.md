@@ -85,25 +85,26 @@ file transfer,send files,share,clipboard,photos,p2p,bluetooth,wifi,offline,encry
 |---|---|
 | Sign-in required | **No** (untick; FerryBeam has no accounts) |
 | Contact | The account holder's name, phone and email |
-| Attachment | The demo video (pairing, then sending both ways between an iPhone and a second device) |
+| Attachment | The demo video (pairing, then sending both ways between an iPhone and the web version) |
 
 **Notes** (4,000):
 
 ```
 FerryBeam sends text, photos and files between a person's own devices. There is no account and no sign-in.
 
-FerryBeam needs a second device to do anything useful: a device can only send to other devices it has been paired with. The attached video shows the full flow on an iPhone and a Mac: pairing with a QR code, then sending text, a photo and a file in both directions.
+FerryBeam needs a second device to do anything useful: a device can only send to other devices it has been paired with. The attached video shows the full flow on an iPhone and the web version in a browser: pairing with a QR code, then sending text, a photo and a file in both directions.
 
-To try it yourself you need two devices with FerryBeam installed, for example two iPhones, or an iPhone and a Mac, Windows PC or Android phone:
-1. Open FerryBeam on both devices and choose "Add device" on each.
-2. On the iPhone, choose "Scan code" and scan the QR code shown on the other device (or copy the pairing code on one device and paste it on the other).
-3. Choose "Allow" on the device that shows the request.
-4. Type a message or choose + to send a photo or file. It appears on the other device, with "Delivered" under it on the sender.
+The easiest way to try it needs only the iPhone and any computer with a web browser (nothing to install, no sign-in):
+1. On the computer, open https://web.ferrybeam.com in Safari, Chrome or Edge. The page shows a QR code.
+2. On the iPhone, open FerryBeam, choose "Add device", then "Scan code", and scan the QR code on the computer's screen. The two devices are now paired.
+3. On the iPhone, type a message or choose + to send a photo or file. It appears on the web page, with "Delivered" under it on the iPhone. Messages and files sent from the web page appear on the iPhone the same way.
+
+Two iPhones work as well: open FerryBeam on both, choose "Add device" on each, then on one of them choose "Scan code" and scan the QR code shown on the other.
 
 Permissions:
 - Camera: scanning the pairing QR code; asked when the user chooses "Scan code".
 - Bluetooth: transferring between nearby devices when there is no network.
-- Local network: connecting directly to the user's other devices on the same Wi-Fi; asked when FerryBeam first reaches another device on the same network.
+- Local network: connecting directly to the user's other devices on the same Wi-Fi; iOS may ask when the app starts.
 - Notifications: telling the user that something arrived from another of their devices; asked after the first device is paired.
 - Photos (add only): saving a received photo or video; asked when the user chooses "Save to Photos".
 
