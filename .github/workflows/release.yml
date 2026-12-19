@@ -663,8 +663,8 @@ jobs:
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
         run: |
+          # Writes its own line in the summary: answered, or to be answered by hand.
           python3 .github/scripts/appstoreconnect.py export-compliance app.ferrybeam "$VERSION" "$BUILD"
-          echo "iPhone: export compliance answered for $VERSION ($BUILD)" >> "$GITHUB_STEP_SUMMARY"
 
   windows:
     name: Windows

@@ -8,7 +8,10 @@ what it costs on a macOS runner (docs/development/releasing.md, "Automated relea
   appstoreconnect.py export-compliance <bundle id> <version> <build number>
       Waits, at most an hour, until App Store Connect has processed an uploaded iPhone build, then answers its
       export-compliance question the way docs/development/releasing.md ("iOS") gives it: the app uses standard
-      encryption algorithms of its own, no proprietary ones, and is not offered on the French store.
+      encryption algorithms of its own, no proprietary ones, and is not offered on the French store. That answer
+      needs no encryption declaration (Apple accepts one only for proprietary cryptography or the French store),
+      so the build is only marked as using encryption. If App Store Connect refuses, the run is not failed: a
+      warning says to answer the question by hand.
 
 The API key comes from APP_STORE_CONNECT_ISSUER_ID, APP_STORE_CONNECT_KEY_ID and APP_STORE_CONNECT_PRIVATE_KEY.
 Only the standard library and the openssl command are used. Any failure exits non-zero with a "::error::" line.
@@ -27,17 +30,26 @@ import urllib.request
 API = "https://api.appstoreconnect.apple.com/v1"
 NOTARY = "https://appstoreconnect.apple.com/notary/v2/submissions/"
 
-# What the export-compliance declaration says about FerryBeam (docs/architecture/security.md).
-DESCRIPTION = (
-    "FerryBeam shares text and files between one person's own devices. It encrypts its connections (QUIC with "
-    "TLS 1.3) and the content end to end, using only standard algorithms (X25519, Ed25519, ChaCha20-Poly1305, "
-    "AES-256-GCM, SHA-256, BLAKE3) from open-source libraries. It contains no proprietary cryptography."
-)
-
 
 def fail(message):
     print(f"::error::{message}", flush=True)
     sys.exit(1)
+
+
+def summary(line):
+    """A line in the run's summary page, when running in GitHub Actions."""
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if path:
+        with open(path, "a") as f:
+            f.write(line + "\n")
+
+
+class Refused(Exception):
+    """App Store Connect answered a request with a 4xx error (asked for with refusal_ok)."""
+
+    def __init__(self, code, detail):
+        super().__init__(f"HTTP {code} {detail}")
+        self.code = code
 
 
 def b64(data):
@@ -74,9 +86,9 @@ class Client:
             i += 2 + n
         return f"{head}.{body}.{b64(b''.join(parts))}"
 
-    def call(self, method, url, body=None, missing_ok=False):
+    def call(self, method, url, body=None, missing_ok=False, refusal_ok=False):
         """The JSON answer, or None for a network error or a server error (worth asking again).
-        With missing_ok, a 404 answers {} instead of failing."""
+        With missing_ok, a 404 answers {} instead of failing; with refusal_ok, a 4xx raises Refused."""
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(url, data=data, method=method,
                                      headers={"Authorization": "Bearer " + self.token(),
@@ -90,6 +102,8 @@ class Client:
             if missing_ok and e.code == 404:
                 print(f"{method} {url}: HTTP 404, going on without it", flush=True)
                 return {}
+            if refusal_ok and e.code < 500:
+                raise Refused(e.code, detail)
             if e.code >= 500:
                 print(f"{method} {url}: HTTP {e.code}, trying again later", flush=True)
                 return None
@@ -98,9 +112,9 @@ class Client:
             print(f"{method} {url}: no answer ({e}), trying again later", flush=True)
             return None
 
-    def must(self, method, url, body=None, missing_ok=False):
+    def must(self, method, url, body=None, missing_ok=False, refusal_ok=False):
         for _ in range(5):
-            answer = self.call(method, url, body, missing_ok)
+            answer = self.call(method, url, body, missing_ok, refusal_ok)
             if answer is not None:
                 return answer
             time.sleep(10)
@@ -160,39 +174,29 @@ def export_compliance(asc, bundle, version, number):
     build = wait("build processing", processed, 60)
     if build["attributes"].get("usesNonExemptEncryption") is not None:
         print("export compliance is already answered for this build")
+        summary(f"iPhone: export compliance was already answered for {version} ({number})")
         return
 
-    # Reuse a declaration with the same answers; make one the first time. (The app's own
-    # /apps/{id}/appEncryptionDeclarations answers 404 although it is documented.)
-    declarations = asc.must("GET", f"{API}/appEncryptionDeclarations?filter[app]={app}&filter[platform]=IOS&limit=200",
-                            missing_ok=True).get("data", [])
-    same = [d for d in declarations
-            if d["attributes"].get("containsProprietaryCryptography") is False
-            and d["attributes"].get("containsThirdPartyCryptography") is True
-            and d["attributes"].get("availableOnFrenchStore") is False
-            and d["attributes"].get("appEncryptionDeclarationState") in ("APPROVED", "IN_REVIEW", "CREATED")]
-    same.sort(key=lambda d: d["attributes"]["appEncryptionDeclarationState"] != "APPROVED")
-    if same:
-        declaration = same[0]["id"]
-        print("using declaration", declaration, same[0]["attributes"]["appEncryptionDeclarationState"])
-    else:
-        made = asc.must("POST", f"{API}/appEncryptionDeclarations", {"data": {
-            "type": "appEncryptionDeclarations",
-            "attributes": {"appDescription": DESCRIPTION, "availableOnFrenchStore": False,
-                           "containsProprietaryCryptography": False, "containsThirdPartyCryptography": True},
-            "relationships": {"app": {"data": {"type": "apps", "id": app}}}}})
-        declaration = made["data"]["id"]
-        print("made declaration", declaration, made["data"]["attributes"].get("appEncryptionDeclarationState"))
-
-    asc.must("PATCH", f"{API}/builds/{build['id']}", {"data": {
-        "type": "builds", "id": build["id"],
-        "attributes": {"usesNonExemptEncryption": True},
-        "relationships": {"appEncryptionDeclaration": {"data": {"type": "appEncryptionDeclarations",
-                                                                "id": declaration}}}}})
+    # Standard algorithms, not on the French store: no encryption declaration to attach.
+    manual = (f"answer export compliance for {version} ({number}) by hand in App Store Connect (TestFlight, the "
+              "build, Manage): standard encryption algorithms, not available in France")
+    try:
+        asc.must("PATCH", f"{API}/builds/{build['id']}", {"data": {
+            "type": "builds", "id": build["id"], "attributes": {"usesNonExemptEncryption": True}}},
+            refusal_ok=True)
+    except Refused as e:
+        print(f"App Store Connect refused the answer: {e}", flush=True)
+        print(f"::warning::{manual}", flush=True)
+        summary(f"iPhone: **{manual}** (App Store Connect refused the automatic answer)")
+        return
     after = asc.must("GET", f"{API}/builds/{build['id']}")["data"]["attributes"]
     if after.get("usesNonExemptEncryption") is not True:
-        fail(f"the build still shows usesNonExemptEncryption={after.get('usesNonExemptEncryption')}")
+        print(f"the build shows usesNonExemptEncryption={after.get('usesNonExemptEncryption')}", flush=True)
+        print(f"::warning::{manual}", flush=True)
+        summary(f"iPhone: **{manual}** (the automatic answer did not stick)")
+        return
     print(f"export compliance answered for {version} ({number})")
+    summary(f"iPhone: export compliance answered for {version} ({number})")
 
 
 def main():
