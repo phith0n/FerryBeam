@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:ferrybeam/app.dart';
 import 'package:ferrybeam/backend/backend.dart';
@@ -436,6 +437,43 @@ void main() {
         ),
       );
       await tester.pump();
+
+      await h.close(tester);
+    });
+
+    testWidgets('iPhone: files shared from another app are shown first; '
+        'refusing them deletes their outbox copies', (tester) async {
+      // ios/Runner/SharedItems.swift moves what the share extension left
+      // into Library/Caches/outbox/<n>/<name> before Dart sees it.
+      final root = Directory.systemTemp.createTempSync('fb-share-');
+      addTearDown(() => root.deleteSync(recursive: true));
+      final copy = File('${root.path}/outbox/a1/IMG_0001.HEIC')
+        ..createSync(recursive: true)
+        ..writeAsBytesSync(List.filled(2048, 7));
+      final h = await pumpApp(
+        tester,
+        desktop: false,
+        ios: true,
+        size: const Size(420, 860),
+      );
+      final before = h.controller.items.length;
+
+      h.platform.shareController.add(SharedPayload(paths: [copy.path]));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Send to which device?'), findsOneWidget);
+      expect(find.textContaining('IMG_0001.HEIC'), findsOneWidget);
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('Cancel'),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(h.controller.items.length, before);
+      expect(copy.parent.existsSync(), isFalse);
+      expect(Directory('${root.path}/outbox').existsSync(), isTrue);
 
       await h.close(tester);
     });

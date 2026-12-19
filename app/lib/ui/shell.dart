@@ -190,15 +190,17 @@ class _AppShellState extends State<AppShell> {
     final sent = await sendFromOutside(
       context,
       share: share,
-      // Android copied them into the app's cache (MainActivity.kt).
+      // Android copied them into the app's cache (MainActivity.kt), iOS
+      // moved them there from the share extension (SharedItems.swift).
       appCopies: true,
       confirm: true,
     );
     if (!sent) _discardShareCopies(share);
   }
 
-  /// Android copies shared files into `cache/outbox/` before Dart sees
-  /// them; a refused share leaves nothing behind.
+  /// Shared files are in the outbox before Dart sees them (Android
+  /// `cache/outbox/`, iOS `Library/Caches/outbox/`); a refused share leaves
+  /// nothing behind.
   void _discardShareCopies(SharedPayload share) {
     final marker = '${Platform.pathSeparator}outbox${Platform.pathSeparator}';
     for (final path in share.paths) {

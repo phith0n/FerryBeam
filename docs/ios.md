@@ -52,6 +52,7 @@
   刚选好、还在准备发送的文件留的余量）。**不**在"现有成员都下载完"时删：以后加入的设备可能还要。
   Android 后来（ea925c7）并入了同一套清理规则：分享进来的和用"+"选的文件都放在 `cache/outbox/<n>/`，由 `outbox.dart` 清理；
   真机上的效果还没验证（见 `docs/app.md`"Android 发送文件副本的清理"）。
+  从别的应用分享进来的文件（第 5 步的分享扩展）也由主应用移进同一个 `Library/Caches/outbox/<n>/`，走同一套清理规则，见下文"分享扩展"。
 - **后台**：进入后台时 `beginBackgroundTask` 申请时间（约 30 秒）；有传输时一直持有到传完或时间用完，
   没有传输时 5 秒后（让刚发的文字同步完）就交还。时间用完后系统挂起应用，`.fbpart` 留着，回到前台时
   `NetworkWatcher.poke()` 让核心库重查连接，下载自动续传。更长的后台传输需要别的机制（`BGContinuedProcessingTask` 等），没有做。
@@ -62,6 +63,7 @@
 - **设备名**：`UIDevice.current.name`。iOS 16 起没有特殊权限时只返回"iPhone"，所以默认设备名就是"iPhone"。
 - **签名**：自动签名，团队 365SB2575S，Xcode 选用现有的"iOS Team Provisioning Profile: *"。开发描述文件签的包一定带
   `get-task-allow`（允许挂调试器），Xcode 不允许在开发描述文件下去掉它；真正分发时用的分发描述文件本身不带。
+  **2026-11-20 起（分享扩展）需要显式 App ID 和 App Group**，通配描述文件不再够用，见下文"分享扩展 · 签名"。
 - **带测试钩子的包是 `dev` 风味**：Bundle ID `app.ferrybeam.dev`、显示名"FerryBeam Dev"，独立的数据容器和钥匙串访问组；
   带钩子却不是 `dev` 风味的包一启动就退出。`dev` 风味在前台时关掉自动锁屏（`isIdleTimerDisabled`），免得慢速测试传输中途被挂起；正式包不这样做。
 
@@ -109,8 +111,85 @@ outbox 里的副本不被任何条目引用，只按时间清理。更新后路�
 2. ~~前台功能~~：配对、收发文字和文件、与 Mac 互通已实测；与 Android / Windows / 命令行端互通由测试工程师的脚本验收。
 3. 局域网发现接入 Bonjour 或申请组播权限；"本地网络"权限的说明时机（见上文，需要核心库配合）。
 4. 后台推送与通知服务扩展；服务端增加 APNs。
-5. 分享扩展（需要 App Group，现有的通配描述文件不支持，要建显式 App ID）。
+5. ~~分享扩展~~（2026-11-20 写完，模拟器上实测通过；真机签名要机主先建 App ID / App Group，见下文"分享扩展"）。
 6. 上架所需的隐私说明与审核材料（包括出口合规声明 `ITSAppUsesNonExemptEncryption`，没有替公司填）。
+
+## 分享扩展（第 5 步，2026-11-20）
+
+结论：在任何应用里点"分享 → FerryBeam"，FerryBeam 自己打开，弹出和 Android 上一样的"发送给 Mac？"（多台设备时是选设备），
+点"发送"就发出。照片 / 视频（可多张）、任意文件、文字、网址都支持。iOS 26.3 模拟器上从"照片""文件"、Safari 和一个分享文字的应用
+实测通过，对端是命令行端，文件哈希一致。真机还没装过（签名见下）。
+
+### 用户看到的流程
+
+1. 在"照片"里选一张或几张，点分享，在应用一栏点 FerryBeam（第一次可能要在"更多"里找到它）。
+2. 分享面板上出现一张小卡片"正在准备…"（复制通常不到一秒，大视频从"照片"导出时会久一些，可以点"取消"）。
+3. FerryBeam 打开，弹出"发送给"Mac"？"并列出要发的内容；有多台设备时是选择"所有设备"或其中一台（默认上次选的）。点"发送"。
+4. 点"取消"就什么都不发，复制的副本随即删掉。
+
+如果 FerryBeam 没能被自动打开（见下文"打开主应用"），卡片改为"已准备好 · 打开 FerryBeam 就能发送。"，点"好"关掉；
+之后用户自己打开 FerryBeam 时同样弹出第 3 步的对话框。还没配对过任何设备时，FerryBeam 打开后提示"还没有其他设备"，副本删掉。
+
+### 技术方案
+
+```
+ios/ShareExtension/
+  ShareViewController.swift   扩展的全部界面和逻辑（UIKit，无故事板）：取内容 → 写进共享容器 → 打开主应用
+  ShareBox.swift              共享容器的布局和清单格式；同时编进扩展和 Runner
+  Info.plist                  激活规则、FBAppGroup、FBURLScheme
+  ShareExtension.entitlements App Group
+  en.lproj / zh-Hans.lproj    Localizable.strings（卡片上的几句话）
+ios/Runner/SharedItems.swift  主应用：从共享容器取走内容，文件移进 outbox，交给 Dart
+ios/Runner/Runner.entitlements  App Group（推送那边会在同一文件加 aps-environment）
+```
+
+- **扩展里不加载 Rust 核心库**，只做交接：扩展内存上限约 120 MB、启动要快，而且文件要由主应用在对方下载完之前一直提供。
+  实测 1 GB 文件：扩展从启动到打开主应用约 6 秒（含点选），`phys_footprint` 峰值 45 MB。
+- **共享容器**（App Group `group.app.ferrybeam`，dev 风味 `group.app.ferrybeam.dev`）里的布局：
+  `ShareInbox/pending/<id>/` 是扩展正在写的，`ShareInbox/ready/<id>/` 是写完的（`share.json` 清单 + 每个文件一个子目录 `<n>/<原名>`）。
+  写完后整个目录一次改名进 `ready/`，主应用永远看不到写了一半的分享。
+- **取内容**（每个附件按这个顺序）：图片 / 视频 → 原始文件（HEIC 仍是 HEIC）；文件网址 → 文件；网页网址 → 网址文字；
+  纯文字 → 文字（但带文件名的纯文字，例如"文件"里的 .txt，当作文件）；其他 → 文件。
+  有文件时文字丢掉（多半是配文），与 Android 相同。只在内存里的图片（如编辑过的截图）取其数据写成文件。
+- **大文件**：`FileManager.copyItem`，在 APFS 上是克隆（不读数据、几乎瞬间），跨卷时分块复制，不整个读进内存。
+- **主应用取走**：FerryBeam 每次回到前台（`didBecomeActive`）和 Dart 第一次问（`takeInitialShare`）时看 `ready/`：
+  文件移进 `Library/Caches/outbox/<n>/<原名>`（同一卷，是改名），然后删掉条目。之后与 Android 的分享完全同一条路：
+  `shell.dart` 的 `_onShare` → `sendFromOutside(confirm: true)`，用户取消时 `_discardShareCopies` 删掉副本，
+  发出后核心库把文件移进 `files/sent/`，剩下的空目录由 `outbox.dart` 在下次启动时清掉（一小时规则）。
+  主应用还删掉 `pending/` 里一小时以上没动过的条目（扩展复制到一半被系统结束时留下的）。共享容器里不长期留任何东西。
+- **打开主应用**：扩展先在自己窗口的场景上调 `UIWindowScene.open(url)`（`ferrybeam://share`，dev 风味 `ferrybeam-dev://share`）。
+  依据：本机 iOS 26.2 SDK 头文件里 `UIScene.openURL:options:completionHandler:` 没有标"扩展不可用"（`UIApplication.sharedApplication`
+  标了 `NS_EXTENSION_UNAVAILABLE_IOS`）；iOS 26.3 模拟器上实测它返回成功并打开了 FerryBeam。苹果文档写明的
+  `NSExtensionContext.open` 只给 Today 小组件等用，实测在分享扩展里返回失败，保留为第二次尝试。
+  **没有用**沿响应链找 `UIApplication` 再 `open` 的做法：那是绕过限制，审核有被拒的风险。两次都失败就显示"已准备好"卡片。
+  网址不带任何数据（内容都在共享容器里），所以别的应用或网页用这个网址打开 FerryBeam 也只是打开它；
+  `Info.plist` 设了 `FlutterDeepLinkingEnabled = false`，Flutter 不会把网址当成页面路由。
+- **为什么不在扩展里选设备**：那要把设备列表同步进共享容器，扩展里另做一套选择界面；既然能打开主应用，就复用现有的确认对话框，
+  与 Android 一致，也只有一处要维护。
+
+### 没把握 / 没做
+
+- **真机上 `UIWindowScene.open` 能否打开主应用没验证**（只在模拟器上）。不能时用户会看到"已准备好"卡片，流程仍走得通，只是多一步。
+  也没有更早的 iOS 版本（部署目标是 15）的模拟器可测。审核是否接受这个调用没有把握，属于公开接口，风险比响应链低。
+- 一次分享多于 100 个附件时系统不显示 FerryBeam（激活规则上限 100）。
+- 分享进来的文件在 FerryBeam 打开前不受大小限制（以后的免费档文件大小限制由发送流程执行，不在扩展里）。
+- 用户从没打开过 FerryBeam、或者 FerryBeam 没被打开时，`ready/` 里的内容一直留着，等下次打开 FerryBeam 时弹出。没有过期删除。
+
+### 签名（需要机主做）
+
+加了 App Group 之后，现有通配描述文件"iOS Team Provisioning Profile: *"不够用，**真机包在机主做完下面的事之前签不了名**
+（模拟器不受影响）。本机 `flutter build ios --release` 报 "No Accounts"：这台 Mac 的 Xcode 没登录 Apple 账号，自动签名没法替我们注册。
+任选一种：
+
+1. 在 Xcode → Settings → Accounts 登录团队 365SB2575S 的 Apple 账号，然后在 `app/` 下运行一次
+   `flutter build ios --release` 和 `flutter build ios --release --flavor dev`（或在 Xcode 里各构建一次 Runner / dev 方案），
+   自动签名会注册下面的 App ID 和 App Group 并生成描述文件；
+2. 或在 developer.apple.com 手动建：App ID `app.ferrybeam`、`app.ferrybeam.ShareExtension`、`app.ferrybeam.dev`、
+   `app.ferrybeam.dev.ShareExtension`（都勾 App Groups），App Group `group.app.ferrybeam`、`group.app.ferrybeam.dev`，
+   把正式的两个 App ID 关联到 `group.app.ferrybeam`、dev 的两个关联到 `group.app.ferrybeam.dev`；再把 iPhone 加进描述文件。
+   推送那边的 `app.ferrybeam.NotificationService` / `app.ferrybeam.dev.NotificationService` 可以同时建。
+
+改用显式 App ID 后，钥匙串访问组 `365SB2575S.app.ferrybeam` 不变，已有数据不受影响（发布前也不做兼容）。
 
 ## 没有局域网自动发现时的影响（供取舍时参考）
 
