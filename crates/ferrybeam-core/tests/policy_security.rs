@@ -265,7 +265,9 @@ async fn direct_only_sender_keeps_bytes_back_on_the_relay() {
     assert_eq!(a.debug_bytes_served(), 0);
     assert_eq!(b.bytes_done(id), 0);
 
-    a.debug_set_path_override(None);
+    // The sender's path becomes direct. (Set, not the real one: under load
+    // iroh may stay on the relay for longer than the test waits.)
+    a.debug_set_path_override(Some(ConnState::Direct));
     b.wait_file(id, FileState::Done).await;
     assert_eq!(hash(&b.file(id).local_path.unwrap()), hash(&src));
     assert_eq!(a.debug_bytes_served(), 600 * KB as u64);
@@ -280,6 +282,11 @@ async fn path_change_mid_transfer_pauses_and_continues() {
     let a = Peer::start("alpha", Opts::relay(&relay).slow_send(40)).await;
     let b = Peer::start("beta", Opts::relay(&relay)).await;
     pair(&a, &b).await;
+    // Both sides on a direct path. Set, not the real one: right after
+    // pairing, and under load for longer, iroh may still (or again) be on
+    // the relay.
+    a.debug_set_path_override(Some(ConnState::Direct));
+    b.debug_set_path_override(Some(ConnState::Direct));
     let src = a.outside().join("movie.mkv");
     make_file(&src, total, 9);
     let mut b_events = b.events();
@@ -322,7 +329,7 @@ async fn path_change_mid_transfer_pauses_and_continues() {
     );
 
     // Direct again: continues where it stopped, on the same stream.
-    b.debug_set_path_override(None);
+    b.debug_set_path_override(Some(ConnState::Direct));
     b.wait_file(id, FileState::Done).await;
     assert_eq!(hash(&b.file(id).local_path.unwrap()), hash(&src));
     assert_eq!(
@@ -519,9 +526,10 @@ async fn strangers_and_removed_devices_are_refused_on_every_protocol() {
     assert!(ok, "gamma: {:?}", c.circle());
     assert_ne!(c.circle().unwrap().id, circle);
     assert_eq!(a.member_count(), 2);
-    assert_eq!(
-        a.peer_state(&b),
-        ConnState::Direct,
+    // a and b are (still, or again) connected. On which path is up to
+    // iroh: under load it can be the relay for a while.
+    assert!(
+        wait_until(LONG, || a.peer_state(&b) != ConnState::Offline).await,
         "the circle itself is unaffected"
     );
 }
@@ -776,15 +784,12 @@ async fn sender_enforces_both_policies_when_the_path_views_differ() {
     let a = Peer::start("alpha", Opts::relay(&relay)).await;
     let b = Peer::start("beta", Opts::relay(&relay)).await;
     pair(&a, &b).await;
-    // From here on alpha (the sender) is on the relay while beta still
-    // sees a direct path.
+    // From here on alpha (the sender) is on the relay while beta sees a
+    // direct path. Both are set: the real paths are whatever iroh chose,
+    // and under load they go back and forth between the two (logged:
+    // direct, then relay for more than 30 s).
     a.debug_set_path_override(Some(ConnState::Relay));
-    // Right after pairing beta's session may still be choosing its path
-    // (under load it briefly reports the relay): wait for the direct one.
-    assert!(
-        wait_until(LONG, || b.peer_state(&a) == ConnState::Direct).await,
-        "beta sees a direct path"
-    );
+    b.debug_set_path_override(Some(ConnState::Direct));
 
     // 1. Both `Default`, large file: beta's own view would not ask, but
     //    nothing leaves alpha until beta's user agrees.
@@ -850,7 +855,7 @@ async fn sender_enforces_both_policies_when_the_path_views_differ() {
     tokio::time::sleep(Duration::from_millis(600)).await;
     assert_eq!(a.debug_bytes_served(), served);
     // Alpha's path becomes direct: it starts by itself.
-    a.debug_set_path_override(None);
+    a.debug_set_path_override(Some(ConnState::Direct));
     b.wait_file(tiny_id, FileState::Done).await;
     assert_eq!(hash(&b.file(tiny_id).local_path.unwrap()), hash(&tiny));
     assert_eq!(b.file(tiny_id).done_path, Some(ConnState::Direct));
