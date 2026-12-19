@@ -1075,7 +1075,6 @@ jobs:
       cancel-in-progress: false
     env:
       SHA: ${{ needs.prepare.outputs.sha }}
-      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       ANDROID_OK: ${{ needs.android.result == 'success' && needs.android.outputs.signed == 'true' && needs.android.outputs.artifact != '' }}
       # The iPhone build was uploaded by its own job; here it is only recorded.
       IOS_OK: ${{ needs.ios.result == 'success' && needs.ios.outputs.uploaded == 'true' }}
@@ -1194,12 +1193,13 @@ jobs:
               '{url: $url, sha256: $sha, size: $size}'
           }
           # record <platform> <entry json>: the publish record, and the platform's entry in
-          # latest.json (uploaded by the caller).
+          # latest.json (uploaded by the caller). The download site is public and the source
+          # is not: a record says which commit and when, never where the source or this run is.
           record() {
             local rec
-            rec="$(jq -n --arg p "$1" --arg v "$VERSION" --arg c "$SHA" --arg r "$RUN_URL" \
+            rec="$(jq -n --arg p "$1" --arg v "$VERSION" --arg c "$SHA" \
               --arg d "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson e "$2" \
-              '{platform: $p, version: $v, commit: $c, published: $d, run: $r} + $e')"
+              '{platform: $p, version: $v, commit: $c, published: $d} + $e')"
             printf '%s\n' "$rec" > "record-$1.json"
             put "record-$1.json" "releases/$VERSION/$1.json" application/json
             jq --arg p "$1" --argjson rec "$rec" '.[$p] = ($rec | del(.platform))' latest.json > latest.new.json
@@ -1211,6 +1211,10 @@ jobs:
           # signature is checked against the public key the apps carry before the upload.
           publish_latest() {
             local key sig misplaced
+            # The entries of platforms this run does not publish come from the site as they
+            # are; none may carry the address of a workflow run (see record).
+            jq 'map_values(if type == "object" then del(.run) else . end)' latest.json > latest.new.json || return 1
+            mv latest.new.json latest.json
             misplaced="$(jq -r --arg base "$DOWNLOAD_BASE_URL" '
               to_entries[] | .key as $platform | .value as $e
               | [$e, $e.portable, (($e.files // {}) | .[])][]

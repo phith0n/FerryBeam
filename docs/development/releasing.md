@@ -156,12 +156,12 @@ Packages are served from the Cloudflare R2 bucket `ferrybeam-downloads` on the c
 | Key | Contents |
 |---|---|
 | `releases/X.Y.Z/<file>` and `<file>.sha256` | Every package of that version and its SHA-256 sum; replaced only by republishing |
-| `releases/X.Y.Z/<platform>.json` | The publish record: platform, version, source commit, time and the workflow run (also written for the web version) |
+| `releases/X.Y.Z/<platform>.json` | The publish record: platform, version, source commit and time (also written for the web version). The site is public and the source is not, so a record names neither the repository nor the workflow run; the run is found from the commit and the time |
 | `android/FerryBeam.apk` | The newest Android package, downloaded as `FerryBeam-X.Y.Z.apk`. The website's download button links here, so it needs no change per release |
 | `windows/FerryBeam-Setup.exe`, `windows/FerryBeam-portable.zip` | The newest Windows installer and portable zip, downloaded as `FerryBeam-X.Y.Z-Setup.exe` and `FerryBeam-X.Y.Z-portable.zip`. The website's two Windows buttons link here |
 | `macos/FerryBeam.dmg` | The newest Mac disk image, downloaded as `FerryBeam-X.Y.Z.dmg` |
 | `cli/ferrybeam-<platform>.tar.gz` (`.zip` for `windows-x64`) | The newest CLI for `linux-x64`, `linux-arm64`, `macos-universal` and `windows-x64`, downloaded under its versioned name |
-| `latest.json` | The published version per platform with its record, signed ([Update manifest](#update-manifest)): `{"signed": "<text>", "signature": "<base64>"}`, where the text is `{"android": {"version", "commit", "published", "run", "url", "sha256", "size"}, "ios": {…, "build"}, "macos": {…same keys as android}, "windows": {…same keys for the installer, "portable": {"url", "sha256", "size"}}, "cli": {…, "files": {"<platform>": {"url", "sha256", "size"}}}, "web": {…, "url"}}` |
+| `latest.json` | The published version per platform with its record, signed ([Update manifest](#update-manifest)): `{"signed": "<text>", "signature": "<base64>"}`, where the text is `{"android": {"version", "commit", "published", "url", "sha256", "size"}, "ios": {…, "build"}, "macos": {…same keys as android}, "windows": {…same keys for the installer, "portable": {"url", "sha256", "size"}}, "cli": {…, "files": {"<platform>": {"url", "sha256", "size"}}}, "web": {…, "url"}}` |
 
 Everything is cached for five minutes so that a republish reaches every visitor quickly; the files are few and
 R2 does not charge for downloads. The bucket holds only release packages; no user content ever goes there.
