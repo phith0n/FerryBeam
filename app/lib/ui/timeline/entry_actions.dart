@@ -15,6 +15,12 @@ import '../widgets/adaptive.dart';
 List<MenuAction> entryActions(BuildContext context, TimelineItem item) {
   final l = L10n.of(context);
   final desktop = AppScope.platformOf(context).isDesktop;
+  if (item is FileItem &&
+      useCupertino(context) &&
+      isImageFile(item.name, item.mime) &&
+      viewablePath(item) != null) {
+    return _iPhonePictureActions(context, item);
+  }
   return [
     if (item is TextItem)
       MenuAction(
@@ -53,6 +59,45 @@ List<MenuAction> entryActions(BuildContext context, TimelineItem item) {
       id: 'delete',
       icon: Icons.delete_outline_rounded,
       label: l.delete,
+      destructive: true,
+      run: () => _delete(context, item),
+    ),
+  ];
+}
+
+/// A picture on iPhone, in the words and order of the photo apps people
+/// know (Messages, WhatsApp, Telegram): Copy, Share, Save to Photos,
+/// Delete. Share and Save need the received file in FerryBeam's storage;
+/// a picture sent from this phone is already in its photo library.
+List<MenuAction> _iPhonePictureActions(BuildContext context, FileItem item) {
+  final l = L10n.of(context);
+  final received = receivedFile(item) != null;
+  return [
+    MenuAction(
+      id: 'copyImage',
+      icon: Icons.copy_rounded,
+      label: l.copy,
+      run: () => FileActions.copyImage(context, item),
+    ),
+    if (received) ...[
+      MenuAction(
+        id: 'openWith',
+        icon: Icons.ios_share_rounded,
+        label: l.share,
+        run: () => FileActions.openWith(context, item),
+      ),
+      MenuAction(
+        id: 'save',
+        icon: Icons.download_rounded,
+        label: l.saveToPhotos,
+        run: () => FileActions.save(context, item),
+      ),
+    ],
+    MenuAction(
+      id: 'delete',
+      icon: Icons.delete_outline_rounded,
+      label: l.delete,
+      destructive: true,
       run: () => _delete(context, item),
     ),
   ];
@@ -70,6 +115,7 @@ List<MenuAction> pictureGroupActions(
       id: 'deleteAll',
       icon: Icons.delete_outline_rounded,
       label: l.picturesDelete(items.length),
+      destructive: true,
       run: () => _deleteAll(context, items),
     ),
   ];

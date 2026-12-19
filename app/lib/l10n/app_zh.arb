@@ -288,6 +288,8 @@
   "imageNext": "下一张",
   "imageUnreadable": "这张图片无法在这里显示。",
   "imageOpenInSystem": "用系统查看",
+  "share": "共享",
+  "saveToPhotos": "存储到“照片”",
   "imageCopy": "复制图片",
   "imageCopied": "已复制图片",
   "imageCopyFailed": "这张图片没能复制。",

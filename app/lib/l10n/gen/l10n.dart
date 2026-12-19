@@ -1723,6 +1723,18 @@ abstract class L10n {
   /// **'Open with the system viewer'**
   String get imageOpenInSystem;
 
+  /// No description provided for @share.
+  ///
+  /// In en, this message translates to:
+  /// **'Share'**
+  String get share;
+
+  /// No description provided for @saveToPhotos.
+  ///
+  /// In en, this message translates to:
+  /// **'Save to Photos'**
+  String get saveToPhotos;
+
   /// No description provided for @imageCopy.
   ///
   /// In en, this message translates to:

@@ -1030,6 +1030,12 @@ class L10nEn extends L10n {
   String get imageOpenInSystem => 'Open with the system viewer';
 
   @override
+  String get share => 'Share';
+
+  @override
+  String get saveToPhotos => 'Save to Photos';
+
+  @override
   String get imageCopy => 'Copy image';
 
   @override

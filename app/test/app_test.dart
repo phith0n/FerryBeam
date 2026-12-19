@@ -21,7 +21,11 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:cupertino_ui/cupertino_ui.dart'
-    show CupertinoAlertDialog, CupertinoDialogAction;
+    show
+        CupertinoActionSheet,
+        CupertinoAlertDialog,
+        CupertinoContextMenuAction,
+        CupertinoDialogAction;
 import 'package:material_ui/material_ui.dart';
 
 /// Everything a test needs to drive the app over the fake backend.
@@ -2176,6 +2180,62 @@ void main() {
         await h.close(tester);
       } finally {
         debugDefaultTargetPlatformOverride = null;
+      }
+    });
+
+    testWidgets('a long press lifts a picture with Copy, Share, Save, Delete', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      debugSafeToDecode = (_) async => true;
+      try {
+        final h = await pumpApp(
+          tester,
+          size: const Size(390, 2400),
+          desktop: false,
+          ios: true,
+        );
+        final photo = _file(h, await _singlePicture(tester, h));
+        final lift = find.byKey(
+          ValueKey('lift-${photo.id.author}-${photo.id.seq}'),
+        );
+        expect(lift, findsOneWidget);
+        await tester.ensureVisible(lift);
+        await tester.pump();
+        // Held until the picture has lifted, as a finger would.
+        final press = await tester.startGesture(tester.getCenter(lift));
+        await tester.pump(const Duration(milliseconds: 600));
+        await tester.pumpAndSettle();
+        await press.up();
+        await tester.pumpAndSettle();
+        expect(find.byType(CupertinoContextMenuAction), findsNWidgets(4));
+        expect(_menuActions(tester), [
+          'copyImage',
+          'openWith',
+          'save',
+          'delete',
+        ]);
+        expect(find.text('Share'), findsOneWidget);
+        expect(find.text('Save to Photos'), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('menu-openWith')));
+        await tester.pumpAndSettle();
+        expect(h.platform.openedWith, [photo.localPath]);
+        expect(find.byType(CupertinoContextMenuAction), findsNothing);
+
+        // The "…" beside it: the iOS action sheet with the same choices.
+        await _openEntryMenu(tester, photo.id);
+        expect(find.byType(CupertinoActionSheet), findsOneWidget);
+        expect(_menuActions(tester), [
+          'copyImage',
+          'openWith',
+          'save',
+          'delete',
+        ]);
+        await _closeMenu(tester, desktop: false);
+        await h.close(tester);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+        debugSafeToDecode = null;
       }
     });
 

@@ -1,3 +1,4 @@
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoContextMenu;
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -14,6 +15,7 @@ import '../format.dart';
 import '../scope.dart';
 import '../shell.dart';
 import '../widgets/action_menu.dart';
+import '../widgets/adaptive.dart';
 import '../widgets/platform_icon.dart';
 import '../widgets/route_glyph.dart';
 import 'entry_actions.dart';
@@ -452,7 +454,8 @@ class PictureBubble extends StatelessWidget {
 }
 
 /// Tap to open in the viewer; on a computer, drag a received picture out
-/// of the window.
+/// of the window. On iPhone a long press lifts the picture with its menu
+/// under it, as in Messages, WhatsApp and Telegram.
 class _PictureTap extends StatelessWidget {
   const _PictureTap({required this.item, required this.child});
 
@@ -470,7 +473,57 @@ class _PictureTap extends StatelessWidget {
     if (receivedFile(item) != null && AppScope.platformOf(context).canDragOut) {
       tap = _DragOutSource(item: item, child: tap);
     }
+    if (useCupertino(context)) {
+      final shown = tap;
+      tap = CupertinoContextMenu.builder(
+        key: ValueKey('lift-${item.id.author}-${item.id.seq}'),
+        enableHapticFeedback: true,
+        actions: contextMenuActions(context, entryActions(context, item)),
+        // In place: the picture as it is. Lifted: the whole picture (a grid
+        // tile is a cropped square), from the thumbnail already decoded.
+        // The lifted copy has no Hero: only the timeline's picture flies to
+        // the viewer.
+        builder: (context, animation) =>
+            animation.value == 0 ? shown : _LiftedPicture(item: item),
+      );
+    }
     return tap;
+  }
+}
+
+/// The picture lifted by a long press (iPhone): whole, rounded, at most
+/// [_maxSize]; the thumbnail keeps the picture's proportions.
+class _LiftedPicture extends StatelessWidget {
+  const _LiftedPicture({required this.item});
+
+  final FileItem item;
+
+  static const _maxSize = Size(300, 420);
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.fb;
+    final path = viewablePath(item)!;
+    final blank = Container(
+      width: _maxSize.width,
+      height: _maxSize.width * 0.75,
+      color: c.paper,
+    );
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(
+        CupertinoContextMenu.kOpenBorderRadius,
+      ),
+      child: ConstrainedBox(
+        constraints: BoxConstraints.loose(_maxSize),
+        child: SafeImage(
+          path: path,
+          image: thumbnailImage(path, MediaQuery.devicePixelRatioOf(context)),
+          semanticLabel: item.displayName,
+          placeholder: blank,
+          fallback: blank,
+        ),
+      ),
+    );
   }
 }
 

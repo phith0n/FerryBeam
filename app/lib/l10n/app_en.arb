@@ -325,6 +325,8 @@
   "imageNext": "Next",
   "imageUnreadable": "This picture can't be shown here.",
   "imageOpenInSystem": "Open with the system viewer",
+  "share": "Share",
+  "saveToPhotos": "Save to Photos",
   "imageCopy": "Copy image",
   "imageCopied": "Image copied",
   "imageCopyFailed": "This picture couldn't be copied.",
