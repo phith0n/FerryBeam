@@ -24,7 +24,7 @@ Released changes are listed in [CHANGELOG.md](CHANGELOG.md).
 - [x] One pairing flow for QR code and text pairing code, over network or Bluetooth
 - [x] Test hooks compiled in only with `FB_TEST_HOOKS`
 - [x] Version 1.0.0 uploaded to App Store Connect
-- [x] Web version (branch `web`): a full device in a browser worker, through the relay only; hosting for `web.ferrybeam.com` in `deploy/`
+- [x] Web version: a full device in a browser worker, through the relay only; live at `https://web.ferrybeam.com`, checked with a phone in Chrome and Safari
 
 ## Next
 
@@ -51,9 +51,8 @@ Housekeeping:
 
 ### Web version
 
-- [ ] Check in Safari and Firefox (storage quota and eviction, background tabs, private windows)
+- [ ] Check in Firefox; in Safari beyond the main flow (storage quota and eviction, background tabs, private windows)
 - [ ] Build on Windows: the core code that moved into the platform layer (`sys/native`) has not been compiled there
-- [ ] Deploy to `web.ferrybeam.com`: production build into `WEB_ROOT`, `WEB_HOSTNAME` and DNS, then the `web` service
 - [ ] Settings page (device name, storage, sign out)
 - [ ] Browser notifications when something arrives
 
