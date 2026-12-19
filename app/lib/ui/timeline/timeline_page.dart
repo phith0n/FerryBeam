@@ -683,7 +683,8 @@ class _ComposerState extends State<Composer> {
     }
   }
 
-  /// Paste: files copied in the file manager are staged (a paste is not as
+  /// Paste (Command-V on a Mac, Ctrl+V elsewhere): files copied in the
+  /// file manager (Finder, Explorer) are staged (a paste is not as
   /// explicit as a drop, so it waits for Send); text goes into the field.
   Future<void> _paste() async {
     final payload = await AppScope.platformOf(context).readClipboard();
@@ -817,10 +818,12 @@ class _ComposerState extends State<Composer> {
                 child: CallbackShortcuts(
                   bindings: {
                     // Enter and Shift+Enter: _onKey.
+                    // Paste: Command-V on a Mac, Ctrl+V elsewhere.
                     if (desktop) ...{
-                      const SingleActivator(
+                      SingleActivator(
                         LogicalKeyboardKey.keyV,
-                        control: true,
+                        control: !platform.isMacOS,
+                        meta: platform.isMacOS,
                       ): _paste,
                     },
                   },

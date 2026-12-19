@@ -2097,6 +2097,57 @@ void main() {
     });
   });
 
+  group('paste into the send box', () {
+    Future<void> paste(WidgetTester tester, {required bool mac}) async {
+      final modifier = mac
+          ? LogicalKeyboardKey.metaLeft
+          : LogicalKeyboardKey.controlLeft;
+      await tester.sendKeyDownEvent(modifier);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+      await tester.sendKeyUpEvent(modifier);
+      await tester.pump();
+      await tester.pump();
+    }
+
+    testWidgets('Mac: Command-V stages files copied in Finder', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      try {
+        final h = await pumpApp(tester, mac: true);
+        h.platform.clipboard = const SharedPayload(
+          paths: ['/Users/me/Desktop/notes.pdf'],
+        );
+        await tester.tap(find.byType(TextField));
+        await tester.pump();
+        await paste(tester, mac: true);
+        expect(find.text('notes.pdf'), findsOneWidget);
+        expect(find.byTooltip('Remove'), findsOneWidget);
+
+        // Text still pastes into the field.
+        h.platform.clipboard = const SharedPayload(text: 'hello');
+        await paste(tester, mac: true);
+        expect(
+          tester.widget<TextField>(find.byType(TextField)).controller!.text,
+          'hello',
+        );
+        await h.close(tester);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+
+    testWidgets('Windows: Ctrl+V stages files', (tester) async {
+      final h = await pumpApp(tester);
+      h.platform.clipboard = const SharedPayload(
+        paths: [r'C:\Users\me\Desktop\notes.pdf'],
+      );
+      await tester.tap(find.byType(TextField));
+      await tester.pump();
+      await paste(tester, mac: false);
+      expect(find.text('notes.pdf'), findsOneWidget);
+      await h.close(tester);
+    });
+  });
+
   group('iPhone look', () {
     testWidgets('alerts, switches and choice lists look like iOS', (
       tester,

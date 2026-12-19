@@ -685,7 +685,7 @@ Android 截图用 `adb exec-out screencap -p`（只在 FerryBeam 处于前台时
   效果同窗口关闭按钮：窗口隐藏，FerryBeam 留在菜单栏。这三项的文字由 Dart 经 `configureTray` 传给原生（`DesktopIntegration.swift`
   的 `installAppMenuItems`）；"关于 / 隐藏 / 退出"等其余菜单项仍是 MainMenu.xib 里的英文，没有本地化。
   自启动说明在 macOS 上说"菜单栏"，Windows 上说"托盘"（`PlatformServices.isMacOS`）。
-- 交互约定：拖放、分享菜单、附件按钮选择的文件**立即发送**；粘贴（Ctrl+V）的文件先放进发送框，
+- 交互约定：拖放、分享菜单、附件按钮选择的文件**立即发送**；粘贴（Mac 上 ⌘V，其他电脑 Ctrl+V）的文件先放进发送框，
   按发送才发（粘贴不如前几种明确）。时间线条目可删除，所以误发可撤回。
 
 ## 6. 依赖与选型理由
