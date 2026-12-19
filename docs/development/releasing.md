@@ -81,7 +81,7 @@ phones; x86 (emulators, some Chromebooks) is left out to keep the download small
 ### Download site
 
 Packages are served from the Cloudflare R2 bucket `ferrybeam-downloads` on the custom domain
-`https://download.ferrybeam.com`. The workflow writes:
+`https://dl.ferrybeam.com`. The workflow writes:
 
 | Key | Contents | Cache |
 |---|---|---|
@@ -94,7 +94,7 @@ The bucket holds only release packages; no user content ever goes there.
 One-time setup, in the Cloudflare dashboard of the account that hosts `ferrybeam.com`:
 
 1. R2 > Create bucket `ferrybeam-downloads`.
-2. The bucket > Settings > Custom Domains > Connect Domain: `download.ferrybeam.com`.
+2. The bucket > Settings > Custom Domains > Connect Domain: `dl.ferrybeam.com`.
 3. R2 > Manage API tokens > Create API token with **Object Read & Write**, limited to that bucket. Note the
    Access Key ID and Secret Access Key (shown once) and the account ID.
 
@@ -313,4 +313,4 @@ anything users must do, such as pairing their devices again after an incompatibl
 The website (a separate repository, `FerryBeam-Website`) shows the same entries on its "What's new" page and
 lists the download links. After a release, copy the new entry into its `src/content/pages/en/changelog.md`, and set
 the download `url` of any newly published platform in its `src/data/platforms.ts` (for a platform on the download
-site, its stable address such as `https://download.ferrybeam.com/android/FerryBeam.apk`, set once).
+site, its stable address such as `https://dl.ferrybeam.com/android/FerryBeam.apk`, set once).

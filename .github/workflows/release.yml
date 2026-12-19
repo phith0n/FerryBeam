@@ -40,7 +40,7 @@ env:
   ANDROID_CERT_SHA256: d0d246085961e919c606ec6b066aa089389317b00e88402316e7ef0be164306c
   # The download site: a Cloudflare R2 bucket served on this domain.
   R2_BUCKET: ferrybeam-downloads
-  DOWNLOAD_BASE_URL: https://download.ferrybeam.com
+  DOWNLOAD_BASE_URL: https://dl.ferrybeam.com
 
 jobs:
   prepare:
