@@ -9,6 +9,7 @@
 #include <winrt/Windows.Devices.Bluetooth.h>
 #include <winrt/Windows.Devices.Radios.h>
 #include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.Foundation.Metadata.h>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Storage.Streams.h>
 #include <winrt/Windows.System.Threading.h>
@@ -100,6 +101,10 @@ constexpr int64_t kMaxChunk = 509;
 constexpr int64_t kMinChunk = 20;
 constexpr size_t kMaxEarlyChunks = 64;
 constexpr size_t kMaxQueuedChunks = 1024;
+// Chunks per link handed to the stack and not yet completed. One at a time
+// gives one chunk per connection interval (~18 KB/s); several let the stack
+// fill each connection event.
+constexpr int kMaxInFlight = 6;
 
 // State changes only; never data.
 void Log(const wchar_t* format, ...) {
@@ -165,7 +170,8 @@ struct Link {
   bool central = false;
   bool up = false;    // linkUp reported
   bool dead = false;  // gone; linkDown reported if it was up
-  bool sending = false;
+  bool issuing = false;  // a thread is starting sends (IssueChunks)
+  int in_flight = 0;     // started, not yet completed
   bool send_error_logged = false;
   uint64_t address = 0;  // central: the peripheral's Bluetooth address
   std::wstring key;      // peripheral: the client's device id
@@ -177,6 +183,9 @@ struct Link {
   gatt::GattDeviceService service{nullptr};
   gatt::GattCharacteristic rx{nullptr};
   gatt::GattCharacteristic tx{nullptr};
+  // Throughput-optimized connection parameters (Windows 11); in force until
+  // closed, so kept for the life of the link.
+  bt::BluetoothLEPreferredConnectionParametersRequest parameters{nullptr};
   winrt::event_token value_token{};
   winrt::event_token connection_token{};
   // Both: the GATT session (central: ours; peripheral: the client's).
@@ -186,6 +195,30 @@ struct Link {
   gatt::GattSubscribedClient client{nullptr};
   gatt::GattLocalCharacteristic local_tx{nullptr};
 };
+
+// Asks for throughput-optimized connection parameters (shorter connection
+// interval) on Windows 11 and later; skipped where the API does not exist.
+void RequestThroughput(Link& link) {
+  static const bool supported = [] {
+    try {
+      return winrt::Windows::Foundation::Metadata::ApiInformation::
+          IsMethodPresent(L"Windows.Devices.Bluetooth.BluetoothLEDevice",
+                          L"RequestPreferredConnectionParameters");
+    } catch (...) {
+      return false;
+    }
+  }();
+  if (!supported || !link.device) return;
+  try {
+    link.parameters = link.device.RequestPreferredConnectionParameters(
+        bt::BluetoothLEPreferredConnectionParameters::ThroughputOptimized());
+    Log(L"connection parameters requested (status %d)",
+        static_cast<int>(link.parameters.Status()));
+  } catch (winrt::hresult_error const& e) {
+    Log(L"connection parameters not set (0x%08X)",
+        static_cast<unsigned>(e.code().value));
+  }
+}
 
 // A central connection attempt; the timeout cancels whatever it waits for.
 struct Attempt {
@@ -360,12 +393,12 @@ struct BleLink::Core : std::enable_shared_from_this<BleLink::Core> {
       link = it->second;
       if (link->queue.size() >= kMaxQueuedChunks) return;
       link->queue.push_back(std::move(data));
-      if (!link->sending) {
-        link->sending = true;
+      if (!link->issuing && link->in_flight < kMaxInFlight) {
+        link->issuing = true;
         spawn = true;
       }
     }
-    if (spawn) RunPump(shared_from_this(), link);
+    if (spawn) RunIssue(shared_from_this(), link);
   }
 
   void Disconnect(int64_t id, bool ban) {
@@ -687,7 +720,9 @@ struct BleLink::Core : std::enable_shared_from_this<BleLink::Core> {
                                             std::shared_ptr<Link> link);
   static winrt::fire_and_forget RunWrite(
       std::shared_ptr<Core> self, gatt::GattWriteRequestedEventArgs args);
-  static winrt::fire_and_forget RunPump(std::shared_ptr<Core> self,
+  void IssueChunks(const std::shared_ptr<Link>& link);
+  void OnChunkDone(const std::shared_ptr<Link>& link, bool ok);
+  static winrt::fire_and_forget RunIssue(std::shared_ptr<Core> self,
                                         std::shared_ptr<Link> link);
   static winrt::fire_and_forget RunRelease(std::shared_ptr<Core> self,
                                            std::shared_ptr<Link> link);
@@ -1277,6 +1312,7 @@ winrt::fire_and_forget BleLink::Core::RunConnect(
       throw winrt::hresult_error(E_FAIL);
     }
     ok = true;
+    RequestThroughput(*link);
   } catch (winrt::hresult_error const& e) {
     error = e.code().value;
   } catch (...) {
@@ -1754,64 +1790,113 @@ void BleLink::Core::DeliverWriteLocked(const std::wstring& key, uint64_t seq,
 // ---------------------------------------------------------------------------
 // Sending and releasing
 
-winrt::fire_and_forget BleLink::Core::RunPump(std::shared_ptr<Core> self,
-                                              std::shared_ptr<Link> link) {
+winrt::fire_and_forget BleLink::Core::RunIssue(std::shared_ptr<Core> self,
+                                               std::shared_ptr<Link> link) {
   Activity activity(self);
   co_await winrt::resume_background();
+  self->IssueChunks(link);
+}
+
+// Starts writes / notifications in queue order without waiting for earlier
+// ones, up to kMaxInFlight per link. Only the holder of `link->issuing` runs
+// this, so calls are made one after another, in queue order; Windows queues
+// writes without response / notifications for a characteristic in call order.
+void BleLink::Core::IssueChunks(const std::shared_ptr<Link>& link) {
+  std::weak_ptr<Core> weak = weak_from_this();
   while (true) {
     Bytes chunk;
     gatt::GattCharacteristic rx{nullptr};
     gatt::GattLocalCharacteristic tx{nullptr};
     gatt::GattSubscribedClient client{nullptr};
-    bool more = false;
     {
-      std::lock_guard<std::mutex> lock(self->mu);
-      if (!self->shutdown && !link->dead && !link->queue.empty()) {
-        chunk = std::move(link->queue.front());
-        link->queue.pop_front();
-        rx = link->rx;
-        tx = link->local_tx;
-        client = link->client;
-        more = true;
-      } else {
-        link->sending = false;
-        link->queue.clear();
+      std::lock_guard<std::mutex> lock(mu);
+      if (shutdown || link->dead || link->queue.empty() ||
+          link->in_flight >= kMaxInFlight) {
+        link->issuing = false;
+        if (link->dead) link->queue.clear();
+        return;
       }
+      chunk = std::move(link->queue.front());
+      link->queue.pop_front();
+      ++link->in_flight;
+      rx = link->rx;
+      tx = link->local_tx;
+      client = link->client;
     }
-    if (!more) break;
 
-    bool ok = false;
+    // The completion can run on this thread before the call returns; it
+    // then only counts the chunk, since this thread holds `issuing`.
+    bool started = false;
     try {
       streams::Buffer buffer = MakeBuffer(chunk);
       if (link->central) {
         if (rx) {
-          gatt::GattWriteResult result = co_await rx.WriteValueWithResultAsync(
+          auto op = rx.WriteValueWithResultAsync(
               buffer, gatt::GattWriteOption::WriteWithoutResponse);
-          ok = result.Status() == gatt::GattCommunicationStatus::Success;
+          started = true;
+          op.Completed(
+              [weak, link](
+                  wf::IAsyncOperation<gatt::GattWriteResult> const& done,
+                  wf::AsyncStatus status) {
+                bool ok = false;
+                try {
+                  ok = status == wf::AsyncStatus::Completed &&
+                       done.GetResults().Status() ==
+                           gatt::GattCommunicationStatus::Success;
+                } catch (...) {
+                }
+                if (auto core = weak.lock()) core->OnChunkDone(link, ok);
+              });
         }
       } else if (tx && client) {
-        gatt::GattClientNotificationResult result =
-            co_await tx.NotifyValueAsync(buffer, client);
-        ok = result.Status() == gatt::GattCommunicationStatus::Success;
+        auto op = tx.NotifyValueAsync(buffer, client);
+        started = true;
+        op.Completed(
+            [weak, link](
+                wf::IAsyncOperation<gatt::GattClientNotificationResult> const&
+                    done,
+                wf::AsyncStatus status) {
+              bool ok = false;
+              try {
+                ok = status == wf::AsyncStatus::Completed &&
+                     done.GetResults().Status() ==
+                         gatt::GattCommunicationStatus::Success;
+              } catch (...) {
+              }
+              if (auto core = weak.lock()) core->OnChunkDone(link, ok);
+            });
       }
     } catch (...) {
+      // Started but the handler could not be attached: the chunk is still
+      // counted below so the window does not shrink for good.
+      started = false;
     }
+    if (!started) OnChunkDone(link, false);
+  }
+}
 
-    bool log_error = false;
-    {
-      std::lock_guard<std::mutex> lock(self->mu);
-      if (!link->dead) {
-        // Counted as handed over even when the stack refused it: the core
-        // must not wait for it, and QUIC resends what was lost.
-        self->PushSentLocked(link->id);
-        if (!ok && !link->send_error_logged) {
-          link->send_error_logged = true;
-          log_error = true;
-        }
+void BleLink::Core::OnChunkDone(const std::shared_ptr<Link>& link, bool ok) {
+  bool log_error = false;
+  bool take_over = false;
+  {
+    std::lock_guard<std::mutex> lock(mu);
+    if (link->in_flight > 0) --link->in_flight;
+    if (!link->dead) {
+      // Counted as handed over even when the stack refused it: the core
+      // must not wait for it, and QUIC resends what was lost.
+      PushSentLocked(link->id);
+      if (!ok && !link->send_error_logged) {
+        link->send_error_logged = true;
+        log_error = true;
+      }
+      if (!shutdown && !link->issuing && !link->queue.empty()) {
+        link->issuing = true;
+        take_over = true;
       }
     }
-    if (log_error) Log(L"link %lld: a chunk could not be sent", link->id);
   }
+  if (log_error) Log(L"link %lld: a chunk could not be sent", link->id);
+  if (take_over) IssueChunks(link);
 }
 
 winrt::fire_and_forget BleLink::Core::RunRelease(std::shared_ptr<Core> self,
@@ -1828,6 +1913,7 @@ void BleLink::Core::ReleaseLinkObjects(Link& link) {
   gatt::GattCharacteristic rx{nullptr}, tx{nullptr};
   gatt::GattSession session{nullptr};
   winrt::event_token value_token{}, connection_token{}, session_token{};
+  bt::BluetoothLEPreferredConnectionParametersRequest parameters{nullptr};
   {
     std::lock_guard<std::mutex> lock(mu);
     std::swap(device, link.device);
@@ -1838,6 +1924,7 @@ void BleLink::Core::ReleaseLinkObjects(Link& link) {
     std::swap(value_token, link.value_token);
     std::swap(connection_token, link.connection_token);
     std::swap(session_token, link.session_token);
+    std::swap(parameters, link.parameters);
     link.client = nullptr;
     link.local_tx = nullptr;
   }
@@ -1858,6 +1945,10 @@ void BleLink::Core::ReleaseLinkObjects(Link& link) {
   } catch (...) {
   }
   if (!link.central) return;  // the client's session is not ours to close
+  try {
+    if (parameters) parameters.Close();
+  } catch (...) {
+  }
   try {
     if (session) {
       if (session.CanMaintainConnection()) session.MaintainConnection(false);
