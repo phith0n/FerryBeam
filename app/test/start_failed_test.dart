@@ -101,8 +101,8 @@ void main() {
 
   group('identity_key_mismatch', () {
     for (final (locale, text, button) in [
-      ('en', 'keychain was reset', 'start over as a new device'),
-      ('zh', '重置过这台 Mac 的钥匙串', '作为新设备重新开始'),
+      ('en', 'keychain is reset', 'start over as a new device'),
+      ('zh', '重置此 Mac 的钥匙串', '作为新设备重新开始'),
     ]) {
       testWidgets('explains and offers to start over ($locale)', (
         tester,
@@ -131,17 +131,15 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Start over as a new device?'), findsOneWidget);
       expect(
-        find.textContaining('pair it with your other devices again'),
+        find.textContaining('pair this device with your other devices again'),
         findsOneWidget,
       );
       expect(
-        find.textContaining(
-          'the files it has received. This cannot be undone.',
-        ),
+        find.textContaining('and received files. This can’t be undone.'),
         findsOneWidget,
       );
       expect(
-        find.textContaining('removing this device from the device list'),
+        find.textContaining('remove this device from the device list'),
         findsOneWidget,
       );
       await tester.tap(find.text('Cancel'));
@@ -186,19 +184,19 @@ void main() {
     expect(
       find.widgetWithText(
         FilledButton,
-        'Clear this device\'s data and start over',
+        'Clear this device’s data and start over',
       ),
       findsOneWidget,
     );
     await tester.tap(find.byType(FilledButton));
     await tester.pumpAndSettle();
-    expect(find.text('Clear this device\'s data?'), findsOneWidget);
+    expect(find.text('Clear this device’s data?'), findsOneWidget);
     // Says plainly that received files go too, for good; the same wording on
     // every platform, with a danger-coloured confirm button.
     expect(
       find.textContaining(
-        'the files it has received. This cannot be undone. Files you already '
-        'saved somewhere else are not affected.',
+        'and received files. This can’t be undone. Files you '
+        'saved elsewhere aren’t affected.',
       ),
       findsOneWidget,
     );

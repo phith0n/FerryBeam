@@ -232,7 +232,7 @@ abstract class L10n {
   /// No description provided for @startFailed.
   ///
   /// In en, this message translates to:
-  /// **'FerryBeam could not start.'**
+  /// **'FerryBeam couldn’t start.'**
   String get startFailed;
 
   /// No description provided for @uploadCount.
@@ -262,49 +262,49 @@ abstract class L10n {
   /// No description provided for @startFailedStorage.
   ///
   /// In en, this message translates to:
-  /// **'The data saved on this device can\'t be read by this version of FerryBeam, or it is damaged, so it cannot be opened.'**
+  /// **'The data saved on this device is damaged or can’t be read by this version of FerryBeam, so it can’t be opened.'**
   String get startFailedStorage;
 
   /// No description provided for @startFailedKeychain.
   ///
   /// In en, this message translates to:
-  /// **'FerryBeam could not get the key that protects this device’s identity from this Mac’s keychain. Make sure you are signed in to this Mac and it is unlocked, then open FerryBeam again.'**
+  /// **'FerryBeam couldn’t get the key that protects this device’s identity from this Mac’s keychain. Make sure you’re signed in to this Mac and it’s unlocked, then open FerryBeam again.'**
   String get startFailedKeychain;
 
   /// No description provided for @startFailedIdentityKey.
   ///
   /// In en, this message translates to:
-  /// **'This device’s identity does not match the key saved in this Mac’s keychain, so FerryBeam cannot open it. This can happen after the Mac’s keychain was reset. You can start over on this Mac as a new device.'**
+  /// **'This device’s identity doesn’t match the key saved in this Mac’s keychain, so FerryBeam can’t open it. This can happen after the Mac’s keychain is reset. You can start over on this Mac as a new device.'**
   String get startFailedIdentityKey;
 
   /// No description provided for @startFailedKeychainPhone.
   ///
   /// In en, this message translates to:
-  /// **'FerryBeam could not get the key that protects this device’s identity from this iPhone’s keychain. If the iPhone has just restarted, unlock it once, then open FerryBeam again.'**
+  /// **'FerryBeam couldn’t get the key that protects this device’s identity from this iPhone’s keychain. If the iPhone was just restarted, unlock it once, then open FerryBeam again.'**
   String get startFailedKeychainPhone;
 
   /// No description provided for @startFailedIdentityKeyPhone.
   ///
   /// In en, this message translates to:
-  /// **'This device’s identity does not match the key saved in this iPhone’s keychain, so FerryBeam cannot open it. This can happen after moving to a new iPhone or restoring one from a backup. You can start over on this iPhone as a new device.'**
+  /// **'This device’s identity doesn’t match the key saved in this iPhone’s keychain, so FerryBeam can’t open it. This can happen after moving to a new iPhone or restoring from a backup. You can start over on this iPhone as a new device.'**
   String get startFailedIdentityKeyPhone;
 
   /// No description provided for @resetData.
   ///
   /// In en, this message translates to:
-  /// **'Clear this device\'s data and start over'**
+  /// **'Clear this device’s data and start over'**
   String get resetData;
 
   /// No description provided for @resetDataTitle.
   ///
   /// In en, this message translates to:
-  /// **'Clear this device\'s data?'**
+  /// **'Clear this device’s data?'**
   String get resetDataTitle;
 
   /// No description provided for @resetDataBody.
   ///
   /// In en, this message translates to:
-  /// **'Everything FerryBeam keeps on this device will be deleted: its history, settings and the files it has received. This cannot be undone. Files you already saved somewhere else are not affected. You will then need to pair it with your other devices again.'**
+  /// **'Everything FerryBeam keeps on this device will be deleted: history, settings, and received files. This can’t be undone. Files you saved elsewhere aren’t affected. You’ll need to pair this device with your other devices again.'**
   String get resetDataBody;
 
   /// No description provided for @resetAsNewDevice.
@@ -328,7 +328,7 @@ abstract class L10n {
   /// No description provided for @resetAsNewDeviceBody.
   ///
   /// In en, this message translates to:
-  /// **'Everything FerryBeam keeps on this device will be deleted: its history, settings and the files it has received. This cannot be undone. Files you already saved somewhere else are not affected. You will then need to pair it with your other devices again. We suggest removing this device from the device list on one of your other devices first.'**
+  /// **'Everything FerryBeam keeps on this device will be deleted: history, settings, and received files. This can’t be undone. Files you saved elsewhere aren’t affected. You’ll need to pair this device with your other devices again. It’s best to first remove this device from the device list on one of your other devices.'**
   String get resetAsNewDeviceBody;
 
   /// No description provided for @resetAsNewDeviceConfirm.
@@ -358,7 +358,7 @@ abstract class L10n {
   /// No description provided for @relayIrohBody.
   ///
   /// In en, this message translates to:
-  /// **'Free relays from the makers of iroh, the networking library FerryBeam is built on. Speed-limited and not guaranteed to stay up. Fine for trying FerryBeam out.'**
+  /// **'Free relays provided by the makers of iroh, the networking library FerryBeam uses. Speed is limited and availability isn’t guaranteed. Suitable for trying FerryBeam.'**
   String get relayIrohBody;
 
   /// No description provided for @relayCustom.
@@ -394,19 +394,19 @@ abstract class L10n {
   /// No description provided for @relayUrlNotHttps.
   ///
   /// In en, this message translates to:
-  /// **'The address has to start with https://, for example https://relay.example.com'**
+  /// **'The address must start with https://, for example https://relay.example.com'**
   String get relayUrlNotHttps;
 
   /// No description provided for @relayUrlInvalid.
   ///
   /// In en, this message translates to:
-  /// **'This is not a valid web address.'**
+  /// **'This isn’t a valid web address.'**
   String get relayUrlInvalid;
 
   /// No description provided for @relayUrlHasQuery.
   ///
   /// In en, this message translates to:
-  /// **'Leave out anything from ? or # onwards.'**
+  /// **'Remove ? or # and everything after it.'**
   String get relayUrlHasQuery;
 
   /// No description provided for @relayTesting.
@@ -418,43 +418,43 @@ abstract class L10n {
   /// No description provided for @relayTestOk.
   ///
   /// In en, this message translates to:
-  /// **'Reachable. It answered in {ms} ms.'**
+  /// **'Connected. Responded in {ms} ms.'**
   String relayTestOk(int ms);
 
   /// No description provided for @relayTestNotFound.
   ///
   /// In en, this message translates to:
-  /// **'This domain name does not exist.'**
+  /// **'This domain name can’t be found.'**
   String get relayTestNotFound;
 
   /// No description provided for @relayTestTimeout.
   ///
   /// In en, this message translates to:
-  /// **'No answer within 6 seconds.'**
+  /// **'No response within 6 seconds.'**
   String get relayTestTimeout;
 
   /// No description provided for @relayTestCertificate.
   ///
   /// In en, this message translates to:
-  /// **'Its certificate is not valid, so a secure connection is not possible.'**
+  /// **'The certificate isn’t valid, so a secure connection can’t be established.'**
   String get relayTestCertificate;
 
   /// No description provided for @relayTestStatus.
   ///
   /// In en, this message translates to:
-  /// **'A server answered ({status}), but it does not behave like a relay.'**
+  /// **'The server responded ({status}), but it doesn’t appear to be a relay.'**
   String relayTestStatus(int status);
 
   /// No description provided for @relayTestUnreachable.
   ///
   /// In en, this message translates to:
-  /// **'Could not reach this server.'**
+  /// **'Couldn’t reach this server.'**
   String get relayTestUnreachable;
 
   /// No description provided for @relaySwitchNote.
   ///
   /// In en, this message translates to:
-  /// **'Switching drops every connection for a few seconds; they come back on their own.'**
+  /// **'Switching interrupts all connections for a few seconds. They reconnect automatically.'**
   String get relaySwitchNote;
 
   /// No description provided for @relaySwitchTitle.
@@ -466,7 +466,7 @@ abstract class L10n {
   /// No description provided for @relaySwitchBusy.
   ///
   /// In en, this message translates to:
-  /// **'Files are on their way. Switching drops the connections for a few seconds; the transfers pause and then continue where they stopped.'**
+  /// **'Files are being transferred. Switching interrupts the connections for a few seconds. Transfers pause, then resume where they stopped.'**
   String get relaySwitchBusy;
 
   /// No description provided for @relaySwitchConfirm.
@@ -478,19 +478,19 @@ abstract class L10n {
   /// No description provided for @errInsufficientSpace.
   ///
   /// In en, this message translates to:
-  /// **'Not enough disk space. Free up some space and tap Try again; it picks up where it stopped.'**
+  /// **'Not enough disk space. Free up space, then select Try again. The transfer resumes where it stopped.'**
   String get errInsufficientSpace;
 
   /// No description provided for @errTooLarge.
   ///
   /// In en, this message translates to:
-  /// **'This file is larger than 64 GiB, the most FerryBeam can send in one file.'**
+  /// **'This file is larger than 64 GiB, the maximum size for a single file, and can’t be sent.'**
   String get errTooLarge;
 
   /// No description provided for @fileHashMismatch.
   ///
   /// In en, this message translates to:
-  /// **'What arrived did not match the original, so it was thrown away. Try again.'**
+  /// **'The received content didn’t match the original file and was discarded. You can try again.'**
   String get fileHashMismatch;
 
   /// No description provided for @changeSetting.
@@ -520,13 +520,13 @@ abstract class L10n {
   /// No description provided for @advancedServerIntro.
   ///
   /// In en, this message translates to:
-  /// **'When two devices are not on the same network, they find each other and exchange data through this server (a relay). It only passes on encrypted data and cannot read it.'**
+  /// **'When two devices aren’t on the same network, they find each other and exchange data through this server (a relay). It only forwards encrypted data and can’t read it.'**
   String get advancedServerIntro;
 
   /// No description provided for @relayOfficialBody.
   ///
   /// In en, this message translates to:
-  /// **'Run by FerryBeam, with a speed limit. It only passes on encrypted data.'**
+  /// **'Operated by FerryBeam. Speed is limited. It only forwards encrypted data.'**
   String get relayOfficialBody;
 
   /// No description provided for @serverLanOnly.
@@ -538,19 +538,19 @@ abstract class L10n {
   /// No description provided for @serverLanOnlyBody.
   ///
   /// In en, this message translates to:
-  /// **'No servers at all. Only devices on the same Wi-Fi or local network can reach each other.'**
+  /// **'Doesn’t connect to any server. Only devices on the same Wi-Fi or local network can exchange data.'**
   String get serverLanOnlyBody;
 
   /// No description provided for @advancedSlowLine.
   ///
   /// In en, this message translates to:
-  /// **'Files over a slow line (relay)'**
+  /// **'Files over a slow connection (relay)'**
   String get advancedSlowLine;
 
   /// No description provided for @slowLineIntro.
   ///
   /// In en, this message translates to:
-  /// **'When two devices cannot connect directly, data takes the long way through the relay, which is much slower. Text messages are small and always may.'**
+  /// **'When two devices can’t connect directly, data goes through the relay, which is much slower. Text messages are small and can always be sent this way.'**
   String get slowLineIntro;
 
   /// No description provided for @slowAuto.
@@ -562,37 +562,37 @@ abstract class L10n {
   /// No description provided for @slowAutoBody.
   ///
   /// In en, this message translates to:
-  /// **'Files up to {limit} go through the relay by themselves; larger ones wait for a faster line. No size limit on your own relay server.'**
+  /// **'Files up to {limit} are sent through the relay automatically. Larger files wait for a faster connection. There’s no size limit on your own relay server.'**
   String slowAutoBody(String limit);
 
   /// No description provided for @slowAsk.
   ///
   /// In en, this message translates to:
-  /// **'Ask me each time'**
+  /// **'Ask each time'**
   String get slowAsk;
 
   /// No description provided for @slowAskBody.
   ///
   /// In en, this message translates to:
-  /// **'Before a file over {size} goes through the relay, you decide.'**
+  /// **'You’re asked before a file larger than {size} is sent through the relay.'**
   String slowAskBody(String size);
 
   /// No description provided for @slowDirectOnly.
   ///
   /// In en, this message translates to:
-  /// **'Never, only over a direct connection'**
+  /// **'Never, direct connection only'**
   String get slowDirectOnly;
 
   /// No description provided for @slowDirectOnlyBody.
   ///
   /// In en, this message translates to:
-  /// **'Files wait until the two devices can connect directly, for example on the same Wi-Fi.'**
+  /// **'Files wait until the two devices can connect directly, for example on the same Wi-Fi network.'**
   String get slowDirectOnlyBody;
 
   /// No description provided for @slowLanOnly.
   ///
   /// In en, this message translates to:
-  /// **'Not used while “None, local network only” is selected.'**
+  /// **'Not used when “None, local network only” is selected.'**
   String get slowLanOnly;
 
   /// No description provided for @diagTitle.
@@ -652,7 +652,7 @@ abstract class L10n {
   /// No description provided for @diagNoDevices.
   ///
   /// In en, this message translates to:
-  /// **'No other devices yet'**
+  /// **'No other devices'**
   String get diagNoDevices;
 
   /// No description provided for @diagPeerOffline.
@@ -688,7 +688,7 @@ abstract class L10n {
   /// No description provided for @diagLogEmpty.
   ///
   /// In en, this message translates to:
-  /// **'No log yet.'**
+  /// **'No log entries.'**
   String get diagLogEmpty;
 
   /// No description provided for @routeDirect.
@@ -718,13 +718,13 @@ abstract class L10n {
   /// No description provided for @routeRelayDetail.
   ///
   /// In en, this message translates to:
-  /// **'Works, but slower. Both devices on the same Wi-Fi is much faster.'**
+  /// **'Transfers are slower. Both devices on the same Wi-Fi is much faster.'**
   String get routeRelayDetail;
 
   /// No description provided for @routeOfflineDetail.
   ///
   /// In en, this message translates to:
-  /// **'Can’t reach it now. Check that FerryBeam is open on it and it is online.'**
+  /// **'Can’t connect right now. Make sure FerryBeam is open on it and it’s online.'**
   String get routeOfflineDetail;
 
   /// No description provided for @useRelay.
@@ -736,43 +736,43 @@ abstract class L10n {
   /// No description provided for @waitForDirect.
   ///
   /// In en, this message translates to:
-  /// **'Wait for a faster line'**
+  /// **'Wait'**
   String get waitForDirect;
 
   /// No description provided for @fileSlowQuestion.
   ///
   /// In en, this message translates to:
-  /// **'{device} can only be reached over a slow line right now. This file is {size}; expect about {eta}. Send it now?'**
+  /// **'{device} can only be reached over a slow connection. This file is {size} and will take about {eta}. Send it now?'**
   String fileSlowQuestion(String device, String size, String eta);
 
   /// No description provided for @fileWaitingFaster.
   ///
   /// In en, this message translates to:
-  /// **'Waiting for a faster line; it continues by itself.'**
+  /// **'Waiting for a faster connection. The transfer continues automatically.'**
   String get fileWaitingFaster;
 
   /// No description provided for @fileWaitingFasterSetting.
   ///
   /// In en, this message translates to:
-  /// **'Waiting for a faster line. Your setting sends files only when the two devices can connect directly, for example on the same Wi-Fi.'**
+  /// **'Waiting for a faster connection. Based on your settings, files are sent only when the two devices can connect directly, for example on the same Wi-Fi network.'**
   String get fileWaitingFasterSetting;
 
   /// No description provided for @fileTooLargeForSlowLine.
   ///
   /// In en, this message translates to:
-  /// **'This file is too large for the current line. Put both devices on the same Wi-Fi and it starts by itself.'**
+  /// **'This file is too large for the current connection. Connect both devices to the same Wi-Fi network and the transfer starts automatically.'**
   String get fileTooLargeForSlowLine;
 
   /// No description provided for @fileSlowEta.
   ///
   /// In en, this message translates to:
-  /// **'The line is slow right now; about {eta} to go. Both devices on the same Wi-Fi is much faster.'**
+  /// **'The connection is slow. About {eta} remaining. Connecting both devices to the same Wi-Fi network is much faster.'**
   String fileSlowEta(String eta);
 
   /// No description provided for @fileSlowLong.
   ///
   /// In en, this message translates to:
-  /// **'The line is slow right now, so this may take a while. Both devices on the same Wi-Fi is much faster.'**
+  /// **'The connection is slow, so this may take a long time. Connecting both devices to the same Wi-Fi network is much faster.'**
   String get fileSlowLong;
 
   /// No description provided for @etaUnderMinute.
@@ -802,13 +802,13 @@ abstract class L10n {
   /// No description provided for @notifyRelayBody.
   ///
   /// In en, this message translates to:
-  /// **'{name} ({size}) can only come over a slow line right now.'**
+  /// **'{name} ({size}) can only be transferred over a slow connection.'**
   String notifyRelayBody(Object name, Object size);
 
   /// No description provided for @pairInviteBody.
   ///
   /// In en, this message translates to:
-  /// **'Open FerryBeam on your other device, tap “Join another device” and scan this code, or copy the pairing code below over to it.'**
+  /// **'Open FerryBeam on your other device, select “Join another device”, then scan this code or copy the pairing code below to that device.'**
   String get pairInviteBody;
 
   /// No description provided for @pairCopyTicket.
@@ -826,19 +826,19 @@ abstract class L10n {
   /// No description provided for @pairTicketFailed.
   ///
   /// In en, this message translates to:
-  /// **'Could not create a pairing code. Try again.'**
+  /// **'Couldn’t create a pairing code. Try again.'**
   String get pairTicketFailed;
 
   /// No description provided for @pairNewCode.
   ///
   /// In en, this message translates to:
-  /// **'Show a new code'**
+  /// **'Show new code'**
   String get pairNewCode;
 
   /// No description provided for @pairJoinBody.
   ///
   /// In en, this message translates to:
-  /// **'This device will be linked with the other one. What is already on it stays on it.'**
+  /// **'This device will be paired with the other device. Content already on this device stays on it.'**
   String get pairJoinBody;
 
   /// No description provided for @pairOrPaste.
@@ -850,31 +850,31 @@ abstract class L10n {
   /// No description provided for @pairInvalidTicket.
   ///
   /// In en, this message translates to:
-  /// **'This is not a FerryBeam pairing code. Copy it again from the other device.'**
+  /// **'This isn’t a FerryBeam pairing code. Copy it again from the other device.'**
   String get pairInvalidTicket;
 
   /// No description provided for @pairJoinFailed.
   ///
   /// In en, this message translates to:
-  /// **'Could not reach the other device. Check that FerryBeam is open on it and the code is still on screen; it works most easily with both on the same Wi-Fi.'**
+  /// **'Couldn’t connect to the other device. Make sure FerryBeam is open on it and the code is still on screen. Pairing works best when both devices are on the same Wi-Fi network.'**
   String get pairJoinFailed;
 
   /// No description provided for @pairRequestBody.
   ///
   /// In en, this message translates to:
-  /// **'Only allow it if you just scanned or pasted the code on that device yourself.'**
+  /// **'Allow only if you just scanned or pasted the pairing code on that device yourself.'**
   String get pairRequestBody;
 
   /// No description provided for @scanNoPermission.
   ///
   /// In en, this message translates to:
-  /// **'Scanning needs the camera. Allow it in system settings, or paste the pairing code instead.'**
+  /// **'Scanning requires camera access. Allow it in system settings, or paste the pairing code instead.'**
   String get scanNoPermission;
 
   /// No description provided for @scanUnavailable.
   ///
   /// In en, this message translates to:
-  /// **'The camera is not available. Paste the pairing code instead.'**
+  /// **'The camera isn’t available. Paste the pairing code instead.'**
   String get scanUnavailable;
 
   /// No description provided for @errDetails.
@@ -886,67 +886,67 @@ abstract class L10n {
   /// No description provided for @errGeneric.
   ///
   /// In en, this message translates to:
-  /// **'Something went wrong and it did not finish. Try again in a moment.'**
+  /// **'Something went wrong and the action wasn’t completed. Try again later.'**
   String get errGeneric;
 
   /// No description provided for @errInvalidArgument.
   ///
   /// In en, this message translates to:
-  /// **'That did not work: something in it is not accepted. Check it and try again.'**
+  /// **'The action wasn’t completed because some content isn’t valid. Check it and try again.'**
   String get errInvalidArgument;
 
   /// No description provided for @errTicketExpired.
   ///
   /// In en, this message translates to:
-  /// **'This pairing code has expired. Show a new one on the other device.'**
+  /// **'This pairing code has expired. Show a new code on the other device.'**
   String get errTicketExpired;
 
   /// No description provided for @errTicketRefused.
   ///
   /// In en, this message translates to:
-  /// **'The other device did not accept this pairing code; it may have been used already. Show a new code and try again.'**
+  /// **'The other device didn’t accept this pairing code. It may already have been used. Show a new code and try again.'**
   String get errTicketRefused;
 
   /// No description provided for @errPairingRejected.
   ///
   /// In en, this message translates to:
-  /// **'The other device said no.'**
+  /// **'The other device declined the request to join.'**
   String get errPairingRejected;
 
   /// No description provided for @errPairingTimeout.
   ///
   /// In en, this message translates to:
-  /// **'The other device did not answer. Tap Allow on it and try again.'**
+  /// **'The other device didn’t respond. Select Allow on it, then try again.'**
   String get errPairingTimeout;
 
   /// No description provided for @errPairingInterrupted.
   ///
   /// In en, this message translates to:
-  /// **'Pairing did not finish because the connection dropped. Show a new code on the other device and try again.'**
+  /// **'Pairing wasn’t completed because the connection was lost. Show a new code on the other device and try again.'**
   String get errPairingInterrupted;
 
   /// No description provided for @errAlreadyPaired.
   ///
   /// In en, this message translates to:
-  /// **'This device is already linked with other devices, so it can\'t join by scanning another code. Do it the other way round: on this device tap “Add a device” → “Invite from this device” to show its code, and scan that with the new device.'**
+  /// **'This device is already paired with other devices, so it can’t join by scanning another device’s code. Instead, on this device select Add device > Invite from this device to show a pairing code, then scan it with the new device.'**
   String get errAlreadyPaired;
 
   /// No description provided for @errNotMember.
   ///
   /// In en, this message translates to:
-  /// **'That device is no longer in your list of devices.'**
+  /// **'That device is no longer in your device list.'**
   String get errNotMember;
 
   /// No description provided for @errNotFound.
   ///
   /// In en, this message translates to:
-  /// **'This entry is gone; it may have been deleted.'**
+  /// **'This item can’t be found. It may have been deleted.'**
   String get errNotFound;
 
   /// No description provided for @errInvalidState.
   ///
   /// In en, this message translates to:
-  /// **'That is not possible right now. Try again in a moment.'**
+  /// **'This action isn’t available right now. Try again later.'**
   String get errInvalidState;
 
   /// No description provided for @errAlreadyRunning.
@@ -958,67 +958,67 @@ abstract class L10n {
   /// No description provided for @errTooLargeGeneric.
   ///
   /// In en, this message translates to:
-  /// **'This is too large to send.'**
+  /// **'This content is too large to send.'**
   String get errTooLargeGeneric;
 
   /// No description provided for @errSourceGone.
   ///
   /// In en, this message translates to:
-  /// **'The original file was moved or deleted, so it cannot be sent.'**
+  /// **'The original file was moved or deleted and can’t be sent.'**
   String get errSourceGone;
 
   /// No description provided for @errIdentity.
   ///
   /// In en, this message translates to:
-  /// **'This device’s identity could not be read.'**
+  /// **'Couldn’t read this device’s identity.'**
   String get errIdentity;
 
   /// No description provided for @errKeychainUnavailable.
   ///
   /// In en, this message translates to:
-  /// **'The key that protects this device’s identity could not be taken from the keychain.'**
+  /// **'Couldn’t get the key that protects this device’s identity from the keychain.'**
   String get errKeychainUnavailable;
 
   /// No description provided for @errIdentityKeyMismatch.
   ///
   /// In en, this message translates to:
-  /// **'This device’s identity does not match the key saved in the keychain.'**
+  /// **'This device’s identity doesn’t match the key saved in the keychain.'**
   String get errIdentityKeyMismatch;
 
   /// No description provided for @errStorage.
   ///
   /// In en, this message translates to:
-  /// **'The data saved on this device could not be read.'**
+  /// **'Couldn’t read the data saved on this device.'**
   String get errStorage;
 
   /// No description provided for @errIo.
   ///
   /// In en, this message translates to:
-  /// **'Reading or writing a file failed. Check that there is enough space and the save location is writable.'**
+  /// **'Couldn’t read or write a file. Make sure there’s enough space and the save location is writable.'**
   String get errIo;
 
   /// No description provided for @errNetwork.
   ///
   /// In en, this message translates to:
-  /// **'There was a network problem. Check the connection and try again.'**
+  /// **'A network error occurred. Check your connection and try again.'**
   String get errNetwork;
 
   /// No description provided for @errProtocol.
   ///
   /// In en, this message translates to:
-  /// **'The other device sent something this one does not understand; their FerryBeam versions may differ. Update both to the latest version.'**
+  /// **'The other device sent data this device can’t read. The two devices may be running different versions of FerryBeam. Update both to the latest version.'**
   String get errProtocol;
 
   /// No description provided for @errCrypto.
   ///
   /// In en, this message translates to:
-  /// **'Something that arrived could not be verified and was ignored.'**
+  /// **'A received item couldn’t be verified and was ignored.'**
   String get errCrypto;
 
   /// No description provided for @errUnsupported.
   ///
   /// In en, this message translates to:
-  /// **'This is not available yet.'**
+  /// **'This feature isn’t available yet.'**
   String get errUnsupported;
 
   /// No description provided for @errShutdown.
@@ -1030,49 +1030,49 @@ abstract class L10n {
   /// No description provided for @errNoSource.
   ///
   /// In en, this message translates to:
-  /// **'No device can provide this file right now. It continues once the device that sent it is online.'**
+  /// **'No device can provide this file right now. The download continues when the device that sent it is online.'**
   String get errNoSource;
 
   /// No description provided for @errMailboxFull.
   ///
   /// In en, this message translates to:
-  /// **'One of your devices has been away for a long time and cannot hold more for now. It catches up by itself once it is back.'**
+  /// **'One of your devices has been offline for a long time, and no more content can be held for it right now. It syncs automatically when it’s back online. No action is needed.'**
   String get errMailboxFull;
 
   /// No description provided for @errMailboxForbidden.
   ///
   /// In en, this message translates to:
-  /// **'One of your devices cannot receive new items for now. It catches up once it connects to this one; if it was removed, ignore this.'**
+  /// **'One of your devices can’t receive new content right now. It syncs automatically once it connects to this device. If it was removed, you can ignore this message.'**
   String get errMailboxForbidden;
 
   /// No description provided for @leavingBanner.
   ///
   /// In en, this message translates to:
-  /// **'This device is being disconnected from your other devices. It finishes once they have heard about it; until then nothing new can be sent.'**
+  /// **'This device is being disconnected from your other devices. This completes once they’ve been notified. Until then, nothing new can be sent.'**
   String get leavingBanner;
 
   /// No description provided for @composerLeaving.
   ///
   /// In en, this message translates to:
-  /// **'Disconnecting, so nothing can be sent right now.'**
+  /// **'Disconnecting. Sending is unavailable.'**
   String get composerLeaving;
 
   /// No description provided for @removedBanner.
   ///
   /// In en, this message translates to:
-  /// **'This device is no longer linked with your other devices. Everything already on it is still here. To keep using it, add it again from one of your other devices.'**
+  /// **'This device is no longer paired with your other devices. Content already on it is kept. To keep using it, add it again from one of your other devices.'**
   String get removedBanner;
 
   /// No description provided for @notRecognizedBanner.
   ///
   /// In en, this message translates to:
-  /// **'Your other devices no longer recognise this one. Add it again: tap “Add a device” on one of your other devices.'**
+  /// **'Your other devices no longer recognize this device. To add it again, select Add device on one of your other devices.'**
   String get notRecognizedBanner;
 
   /// No description provided for @forkedBanner.
   ///
   /// In en, this message translates to:
-  /// **'The records of {device} do not match what your other devices have. To be safe, remove it and add it again.'**
+  /// **'The records on {device} don’t match your other devices. For security, remove it and add it again.'**
   String forkedBanner(String device);
 
   /// No description provided for @forkedRemove.
@@ -1084,7 +1084,7 @@ abstract class L10n {
   /// No description provided for @gotIt.
   ///
   /// In en, this message translates to:
-  /// **'Got it'**
+  /// **'OK'**
   String get gotIt;
 
   /// No description provided for @removing.
@@ -1102,49 +1102,49 @@ abstract class L10n {
   /// No description provided for @pairJoinWaiting.
   ///
   /// In en, this message translates to:
-  /// **'Connecting to the other device and waiting for it to confirm; this can take up to half a minute. Tap Allow on it. If nothing appears there, the two devices can\'t reach each other: put them on the same Wi-Fi.'**
+  /// **'Connecting to the other device and waiting for confirmation. This can take up to 30 seconds. Select Allow on the other device. If no prompt appears there, the two devices can’t connect. Connect both to the same Wi-Fi network.'**
   String get pairJoinWaiting;
 
   /// No description provided for @pairNoNetwork.
   ///
   /// In en, this message translates to:
-  /// **'This device isn\'t connected to any network (Wi-Fi or mobile data), so it can\'t reach the other one. Turn one on: the two devices need to be on the same Wi-Fi, or both online.'**
+  /// **'This device isn’t connected to a network (Wi-Fi or mobile data) and can’t reach the other device. Connect to a network first: put both devices on the same Wi-Fi network, or make sure both are online.'**
   String get pairNoNetwork;
 
   /// No description provided for @pairInviteNoNetwork.
   ///
   /// In en, this message translates to:
-  /// **'This device isn\'t connected to any network, so the other device can\'t reach it with this code. Turn on Wi-Fi or mobile data, then show a new code.'**
+  /// **'This device isn’t connected to a network, so other devices can’t connect with this code. Turn on Wi-Fi or mobile data, then show a new code.'**
   String get pairInviteNoNetwork;
 
   /// No description provided for @errRemoved.
   ///
   /// In en, this message translates to:
-  /// **'This device is no longer linked with your other devices. Everything on it is still here; add it again to keep using it.'**
+  /// **'This device is no longer paired with your other devices. Content already on it is kept. To keep using it, add it again.'**
   String get errRemoved;
 
   /// No description provided for @errNotRecognized.
   ///
   /// In en, this message translates to:
-  /// **'Your other devices no longer recognise this one. Add it again.'**
+  /// **'Your other devices no longer recognize this device. Add it again.'**
   String get errNotRecognized;
 
   /// No description provided for @errMemberForked.
   ///
   /// In en, this message translates to:
-  /// **'One device’s records do not match the others. To be safe, remove it under Devices and add it again.'**
+  /// **'One device’s records don’t match the others. For security, remove it in Devices and add it again.'**
   String get errMemberForked;
 
   /// No description provided for @errLogRewound.
   ///
   /// In en, this message translates to:
-  /// **'This device has fewer records than your other devices remember. It may have been restored from an old backup. To avoid problems, start over as a new device in Settings, then add it again.'**
+  /// **'This device has fewer records than your other devices expect. It may have been restored from an old backup. To avoid errors, start over as a new device in Settings, then add it again.'**
   String get errLogRewound;
 
   /// No description provided for @errRemoveFailed.
   ///
   /// In en, this message translates to:
-  /// **'That device could not be removed. Try again in a moment.'**
+  /// **'Couldn’t remove the device. Try again later.'**
   String get errRemoveFailed;
 
   /// No description provided for @retry.
@@ -1216,25 +1216,25 @@ abstract class L10n {
   /// No description provided for @loadingOlder.
   ///
   /// In en, this message translates to:
-  /// **'Loading earlier entries'**
+  /// **'Loading earlier messages'**
   String get loadingOlder;
 
   /// No description provided for @addDevice.
   ///
   /// In en, this message translates to:
-  /// **'Add a device'**
+  /// **'Add device'**
   String get addDevice;
 
   /// No description provided for @emptyAloneTitle.
   ///
   /// In en, this message translates to:
-  /// **'Add your second device'**
+  /// **'Add a second device'**
   String get emptyAloneTitle;
 
   /// No description provided for @emptyAloneBody.
   ///
   /// In en, this message translates to:
-  /// **'FerryBeam moves text and files between your own devices. It needs at least two.'**
+  /// **'FerryBeam transfers text and files between your own devices. At least two devices are required.'**
   String get emptyAloneBody;
 
   /// No description provided for @download.
@@ -1282,19 +1282,19 @@ abstract class L10n {
   /// No description provided for @fileFailed.
   ///
   /// In en, this message translates to:
-  /// **'The download stopped'**
+  /// **'Download interrupted'**
   String get fileFailed;
 
   /// No description provided for @devicesEmpty.
   ///
   /// In en, this message translates to:
-  /// **'Only this device so far.'**
+  /// **'This is your only device.'**
   String get devicesEmpty;
 
   /// No description provided for @devicesFootnote.
   ///
   /// In en, this message translates to:
-  /// **'Messages only go to the devices you send them to, never anywhere else.'**
+  /// **'Messages are sent only to the devices you choose.'**
   String get devicesFootnote;
 
   /// No description provided for @deviceId.
@@ -1336,7 +1336,7 @@ abstract class L10n {
   /// No description provided for @removeBody.
   ///
   /// In en, this message translates to:
-  /// **'It stops receiving anything new and can no longer sync with your other devices. What it has already saved stays on it. In rare cases this device may need to be paired again afterwards.'**
+  /// **'It will no longer receive new content or sync with your other devices. Content already saved on it isn’t deleted. In rare cases, this device may need to be paired again afterward.'**
   String get removeBody;
 
   /// No description provided for @pairInviteTab.
@@ -1354,7 +1354,7 @@ abstract class L10n {
   /// No description provided for @pairInviteFootnote.
   ///
   /// In en, this message translates to:
-  /// **'You will be asked to confirm here before the new device is let in.'**
+  /// **'You’ll be asked to confirm on this device before a new device joins.'**
   String get pairInviteFootnote;
 
   /// No description provided for @pairExpiresIn.
@@ -1366,7 +1366,7 @@ abstract class L10n {
   /// No description provided for @pairScan.
   ///
   /// In en, this message translates to:
-  /// **'Scan the code'**
+  /// **'Scan code'**
   String get pairScan;
 
   /// No description provided for @pairJoin.
@@ -1402,7 +1402,7 @@ abstract class L10n {
   /// No description provided for @pairReject.
   ///
   /// In en, this message translates to:
-  /// **'Refuse'**
+  /// **'Decline'**
   String get pairReject;
 
   /// No description provided for @scanHint.
@@ -1426,7 +1426,7 @@ abstract class L10n {
   /// No description provided for @settingsAutoDownloadHint.
   ///
   /// In en, this message translates to:
-  /// **'Larger files wait until you tap Download.'**
+  /// **'Larger files download when you select Download.'**
   String get settingsAutoDownloadHint;
 
   /// No description provided for @autoDownloadNever.
@@ -1456,7 +1456,7 @@ abstract class L10n {
   /// No description provided for @settingsServerUrlHint.
   ///
   /// In en, this message translates to:
-  /// **'Address of your own ferrybeam-server. Leave empty to use the default one.'**
+  /// **'The address of your own ferrybeam-server. Leave empty to use the default server.'**
   String get settingsServerUrlHint;
 
   /// No description provided for @settingsDefault.
@@ -1492,7 +1492,7 @@ abstract class L10n {
   /// No description provided for @settingsAutostartHint.
   ///
   /// In en, this message translates to:
-  /// **'FerryBeam starts in the tray, so it can receive without a window open.'**
+  /// **'FerryBeam starts in the system tray and can receive without an open window.'**
   String get settingsAutostartHint;
 
   /// No description provided for @settingsAboutSection.
@@ -1510,7 +1510,7 @@ abstract class L10n {
   /// No description provided for @settingsLicenses.
   ///
   /// In en, this message translates to:
-  /// **'Open-source licences'**
+  /// **'Open-source licenses'**
   String get settingsLicenses;
 
   /// No description provided for @trayShow.
@@ -1540,7 +1540,7 @@ abstract class L10n {
   /// No description provided for @notifyRelayTitle.
   ///
   /// In en, this message translates to:
-  /// **'A large file is waiting for your answer'**
+  /// **'A large file is waiting for your decision'**
   String get notifyRelayTitle;
 
   /// No description provided for @transferCount.
@@ -1576,19 +1576,19 @@ abstract class L10n {
   /// No description provided for @fileOpenFailed.
   ///
   /// In en, this message translates to:
-  /// **'The file couldn\'t be opened.'**
+  /// **'The file couldn’t be opened.'**
   String get fileOpenFailed;
 
   /// No description provided for @fileNoAppTitle.
   ///
   /// In en, this message translates to:
-  /// **'Can\'t open this file here'**
+  /// **'Can’t open this file on this device'**
   String get fileNoAppTitle;
 
   /// No description provided for @fileNoAppBody.
   ///
   /// In en, this message translates to:
-  /// **'This device has no app that shows this kind of file. You can try another app, or save the file.'**
+  /// **'No app on this device can display this type of file. Try opening it with another app, or save the file.'**
   String get fileNoAppBody;
 
   /// No description provided for @fileProgramTitle.
@@ -1600,7 +1600,7 @@ abstract class L10n {
   /// No description provided for @fileProgramBody.
   ///
   /// In en, this message translates to:
-  /// **'Opening it would run something on your computer, so FerryBeam won\'t open it for you. If you\'re sure it\'s safe, find it in its folder and open it yourself. Windows may check it with you once more.'**
+  /// **'Opening it would run a program on your computer, so FerryBeam won’t open it. If you’re sure it’s safe, find it in its folder and open it yourself. Windows may ask you to confirm again.'**
   String get fileProgramBody;
 
   /// No description provided for @fileSavedDone.
@@ -1618,7 +1618,7 @@ abstract class L10n {
   /// No description provided for @fileSaveFailed.
   ///
   /// In en, this message translates to:
-  /// **'The file couldn\'t be saved.'**
+  /// **'The file couldn’t be saved.'**
   String get fileSaveFailed;
 
   /// No description provided for @exportFreeSpace.
@@ -1648,7 +1648,7 @@ abstract class L10n {
   /// No description provided for @fileRemoveFailed.
   ///
   /// In en, this message translates to:
-  /// **'The file couldn\'t be deleted. Please try again later.'**
+  /// **'The file couldn’t be deleted. Try again later.'**
   String get fileRemoveFailed;
 
   /// No description provided for @imageCounter.
@@ -1672,13 +1672,13 @@ abstract class L10n {
   /// No description provided for @imageUnreadable.
   ///
   /// In en, this message translates to:
-  /// **'This picture can\'t be shown here.'**
+  /// **'This image can’t be displayed here.'**
   String get imageUnreadable;
 
   /// No description provided for @imageOpenInSystem.
   ///
   /// In en, this message translates to:
-  /// **'Open with the system viewer'**
+  /// **'Open in system viewer'**
   String get imageOpenInSystem;
 
   /// No description provided for @share.
@@ -1708,7 +1708,7 @@ abstract class L10n {
   /// No description provided for @imageCopyFailed.
   ///
   /// In en, this message translates to:
-  /// **'This picture couldn\'t be copied.'**
+  /// **'This image couldn’t be copied.'**
   String get imageCopyFailed;
 
   /// No description provided for @settingsStorageSection.
@@ -1726,7 +1726,7 @@ abstract class L10n {
   /// No description provided for @storageUnknown.
   ///
   /// In en, this message translates to:
-  /// **'Can\'t tell how much space FerryBeam is using right now.'**
+  /// **'Can’t determine how much space FerryBeam is using.'**
   String get storageUnknown;
 
   /// No description provided for @storageFileCount.
@@ -1744,13 +1744,13 @@ abstract class L10n {
   /// No description provided for @storageExplain.
   ///
   /// In en, this message translates to:
-  /// **'Files you receive are kept inside FerryBeam. To keep one somewhere else, tap Save on it.'**
+  /// **'Received files are kept in FerryBeam. To keep a file elsewhere, select Save on it.'**
   String get storageExplain;
 
   /// No description provided for @storageExplainDesktop.
   ///
   /// In en, this message translates to:
-  /// **'Files you receive are kept inside FerryBeam. To keep one somewhere else, choose Save as on it, or drag it to your desktop or a folder.'**
+  /// **'Received files are kept in FerryBeam. To keep a file elsewhere, select Save as on it, or drag it to the desktop or a folder.'**
   String get storageExplainDesktop;
 
   /// No description provided for @storageClearOld.
@@ -1762,7 +1762,7 @@ abstract class L10n {
   /// No description provided for @storageClearSaved.
   ///
   /// In en, this message translates to:
-  /// **'Clear all files you\'ve already saved'**
+  /// **'Clear all files you’ve already saved'**
   String get storageClearSaved;
 
   /// No description provided for @storageClearOldTitle.
@@ -1774,19 +1774,19 @@ abstract class L10n {
   /// No description provided for @storageClearOldBody.
   ///
   /// In en, this message translates to:
-  /// **'Files received more than 30 days ago will be deleted from FerryBeam on this device. Copies you saved somewhere else stay where they are.'**
+  /// **'Files received more than 30 days ago will be deleted from FerryBeam on this device. Copies you saved elsewhere aren’t affected.'**
   String get storageClearOldBody;
 
   /// No description provided for @storageClearSavedTitle.
   ///
   /// In en, this message translates to:
-  /// **'Clear files you\'ve already saved?'**
+  /// **'Clear all files you’ve already saved?'**
   String get storageClearSavedTitle;
 
   /// No description provided for @storageClearSavedBody.
   ///
   /// In en, this message translates to:
-  /// **'Files you\'ve already saved somewhere else will be deleted from FerryBeam on this device. The copies you saved stay where they are.'**
+  /// **'Files you’ve already saved elsewhere will be deleted from FerryBeam on this device. The copies you saved aren’t affected.'**
   String get storageClearSavedBody;
 
   /// No description provided for @storageFrees.
@@ -1810,13 +1810,13 @@ abstract class L10n {
   /// No description provided for @storageNothing.
   ///
   /// In en, this message translates to:
-  /// **'There\'s nothing to clear.'**
+  /// **'No files to clear.'**
   String get storageNothing;
 
   /// No description provided for @storageClearFailed.
   ///
   /// In en, this message translates to:
-  /// **'Couldn\'t clear the files. Please try again later.'**
+  /// **'Couldn’t clear the files. Try again later.'**
   String get storageClearFailed;
 
   /// No description provided for @storageReminder.
@@ -1828,19 +1828,19 @@ abstract class L10n {
   /// No description provided for @storageReminderLowDisk.
   ///
   /// In en, this message translates to:
-  /// **'This device is running out of space. You can clear files FerryBeam has received in Settings.'**
+  /// **'This device is running low on space. You can clear files received by FerryBeam in Settings.'**
   String get storageReminderLowDisk;
 
   /// No description provided for @storageReminderAction.
   ///
   /// In en, this message translates to:
-  /// **'Clear up space'**
+  /// **'Free up space'**
   String get storageReminderAction;
 
   /// No description provided for @relayDownNotice.
   ///
   /// In en, this message translates to:
-  /// **'Can\'t reach the server. For now you can only share with devices on the same Wi-Fi.'**
+  /// **'Can’t reach the server. You can only share with devices on the same Wi-Fi network.'**
   String get relayDownNotice;
 
   /// No description provided for @relayDownAction.
@@ -1864,7 +1864,7 @@ abstract class L10n {
   /// No description provided for @settingsAutostartHintMac.
   ///
   /// In en, this message translates to:
-  /// **'FerryBeam starts in the menu bar, so it can receive without a window open.'**
+  /// **'FerryBeam starts in the menu bar and can receive without an open window.'**
   String get settingsAutostartHintMac;
 
   /// No description provided for @menuSettings.
@@ -1900,7 +1900,7 @@ abstract class L10n {
   /// No description provided for @timelineNoDevices.
   ///
   /// In en, this message translates to:
-  /// **'No other devices yet'**
+  /// **'No other devices'**
   String get timelineNoDevices;
 
   /// No description provided for @newEntries.
@@ -1918,7 +1918,7 @@ abstract class L10n {
   /// No description provided for @picturesDelete.
   ///
   /// In en, this message translates to:
-  /// **'Delete these {count} pictures'**
+  /// **'Delete these {count} images'**
   String picturesDelete(int count);
 
   /// No description provided for @platformWindows.
@@ -2014,7 +2014,7 @@ abstract class L10n {
   /// No description provided for @allDevices.
   ///
   /// In en, this message translates to:
-  /// **'All devices'**
+  /// **'All Devices'**
   String get allDevices;
 
   /// No description provided for @allDevicesHint.
@@ -2044,7 +2044,7 @@ abstract class L10n {
   /// No description provided for @summaryPicture.
   ///
   /// In en, this message translates to:
-  /// **'Picture'**
+  /// **'Image'**
   String get summaryPicture;
 
   /// No description provided for @composerHintTo.
@@ -2068,7 +2068,7 @@ abstract class L10n {
   /// No description provided for @composerReadOnly.
   ///
   /// In en, this message translates to:
-  /// **'{device} is no longer one of your devices, so nothing can be sent to it. What is here can still be read and deleted.'**
+  /// **'{device} is no longer one of your devices, so nothing can be sent to it. Existing content can still be viewed and deleted.'**
   String composerReadOnly(String device);
 
   /// No description provided for @headerRemoved.
@@ -2080,19 +2080,19 @@ abstract class L10n {
   /// No description provided for @conversationEmptyTitle.
   ///
   /// In en, this message translates to:
-  /// **'Nothing here yet'**
+  /// **'No messages here yet'**
   String get conversationEmptyTitle;
 
   /// No description provided for @conversationEmptyDevice.
   ///
   /// In en, this message translates to:
-  /// **'What you send here goes to {device} only.'**
+  /// **'Text and files you send here go only to {device}.'**
   String conversationEmptyDevice(String device);
 
   /// No description provided for @conversationEmptyAll.
   ///
   /// In en, this message translates to:
-  /// **'What you send here goes to all your devices at once.'**
+  /// **'Text and files you send here go to all your devices at once.'**
   String get conversationEmptyAll;
 
   /// No description provided for @deliveryWaiting.
@@ -2128,13 +2128,13 @@ abstract class L10n {
   /// No description provided for @deliveryRefused.
   ///
   /// In en, this message translates to:
-  /// **'Couldn\'t be sent'**
+  /// **'Couldn’t be sent'**
   String get deliveryRefused;
 
   /// No description provided for @deliveryCancelled.
   ///
   /// In en, this message translates to:
-  /// **'Cancelled'**
+  /// **'Canceled'**
   String get deliveryCancelled;
 
   /// No description provided for @deliveryCount.
@@ -2152,7 +2152,7 @@ abstract class L10n {
   /// No description provided for @deliveryDetailsTitle.
   ///
   /// In en, this message translates to:
-  /// **'Who has it'**
+  /// **'Delivery status'**
   String get deliveryDetailsTitle;
 
   /// No description provided for @deleteEverywhere.
@@ -2170,25 +2170,25 @@ abstract class L10n {
   /// No description provided for @deleteEverywhereBody.
   ///
   /// In en, this message translates to:
-  /// **'It disappears from this device and from the devices it was sent to, and FerryBeam\'s copy of the file goes too. A device that has not received it yet will not get it. Copies you saved somewhere else stay where they are.'**
+  /// **'It will be deleted from this device and from the devices that received it, along with the file kept in FerryBeam. Devices that haven’t received it yet won’t get it. Copies you saved elsewhere aren’t affected.'**
   String get deleteEverywhereBody;
 
   /// No description provided for @picturesDeleteEverywhere.
   ///
   /// In en, this message translates to:
-  /// **'Delete these {count} pictures from all devices'**
+  /// **'Delete these {count} images from all devices'**
   String picturesDeleteEverywhere(int count);
 
   /// No description provided for @picturesDeleteEverywhereTitle.
   ///
   /// In en, this message translates to:
-  /// **'Delete these {count} pictures from all devices?'**
+  /// **'Delete these {count} images from all devices?'**
   String picturesDeleteEverywhereTitle(int count);
 
   /// No description provided for @picturesDeleteEverywhereBody.
   ///
   /// In en, this message translates to:
-  /// **'They disappear from this device and from the devices they were sent to, and FerryBeam\'s copies of the files go too. Copies you saved somewhere else stay where they are.'**
+  /// **'They will be deleted from this device and from the devices that received them, along with the files kept in FerryBeam. Copies you saved elsewhere aren’t affected.'**
   String get picturesDeleteEverywhereBody;
 
   /// No description provided for @targetTitle.
@@ -2212,25 +2212,25 @@ abstract class L10n {
   /// No description provided for @dropToSendHintTo.
   ///
   /// In en, this message translates to:
-  /// **'The files go to {device}'**
+  /// **'Files will be sent to {device}'**
   String dropToSendHintTo(String device);
 
   /// No description provided for @dropToSendHintChoose.
   ///
   /// In en, this message translates to:
-  /// **'You\'ll choose which device next'**
+  /// **'Choose a device after dropping'**
   String get dropToSendHintChoose;
 
   /// No description provided for @noOtherDevice.
   ///
   /// In en, this message translates to:
-  /// **'There\'s no other device yet. Add one first, then send.'**
+  /// **'No other devices yet. Add a device, then send.'**
   String get noOtherDevice;
 
   /// No description provided for @sendMessage.
   ///
   /// In en, this message translates to:
-  /// **'Send a message'**
+  /// **'Send message'**
   String get sendMessage;
 
   /// No description provided for @unreadCount.
@@ -2242,7 +2242,7 @@ abstract class L10n {
   /// No description provided for @fileSourcesLeft.
   ///
   /// In en, this message translates to:
-  /// **'{device} is no longer one of your devices, so this file can\'t be downloaded any more.'**
+  /// **'{device} is no longer one of your devices, so this file can’t be downloaded.'**
   String fileSourcesLeft(String device);
 }
 

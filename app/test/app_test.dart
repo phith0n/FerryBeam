@@ -147,7 +147,7 @@ void main() {
       ];
       expect(ys, orderedEquals([...ys]..sort()));
       // Each row: the name and the newest message.
-      expect(find.text('All devices'), findsOneWidget);
+      expect(find.text('All Devices'), findsOneWidget);
       expect(find.text('Taking the 18:40 ferry home tonight.'), findsOneWidget);
       expect(find.textContaining('480 216'), findsOneWidget);
       expect(find.text('training-set.zip'), findsOneWidget);
@@ -266,7 +266,7 @@ void main() {
 
       // "All devices" is open beside the list to begin with.
       expect(h.controller.openScope, Scope.allDevices);
-      expect(tester.widget<Text>(title).data, 'All devices');
+      expect(tester.widget<Text>(title).data, 'All Devices');
       expect(
         tester.getTopLeft(title).dx,
         greaterThan(
@@ -488,7 +488,7 @@ void main() {
     testWidgets('shows a pairing code for a new device', (tester) async {
       final h = await pumpApp(tester, tab: 1);
 
-      await tester.tap(find.text('Add a device'));
+      await tester.tap(find.text('Add device'));
       await tester.pump();
       await tester.pump();
       await tester.pump();
@@ -516,7 +516,9 @@ void main() {
       expect(find.text('Send now (slower)'), findsNothing);
       expect(_file(h, big.id).state, FileState.awaitingDirect);
       expect(
-        find.textContaining('This file is too large for the current line'),
+        find.textContaining(
+          'This file is too large for the current connection',
+        ),
         findsOneWidget,
       );
 
@@ -545,7 +547,7 @@ void main() {
       expect(find.text('Send now (slower)'), findsNothing);
       expect(_file(h, id).state, FileState.transferring);
       expect(_file(h, id).via, PeerConnection.relay);
-      expect(find.textContaining('The line is slow right now'), findsWidgets);
+      expect(find.textContaining('The connection is slow'), findsWidgets);
 
       await h.close(tester);
     });
@@ -598,7 +600,7 @@ void main() {
       );
       expect(find.text('Send now (slower)'), findsOneWidget);
 
-      await tester.tap(find.text('Wait for a faster line'));
+      await tester.tap(find.text('Wait'));
       await tester.pump();
       await tester.pump();
       expect(_file(h, asking.id).state, FileState.awaitingDirect);
@@ -641,8 +643,8 @@ void main() {
       expect(find.text('iroh public relays'), findsOneWidget);
       expect(find.text('Your own relay'), findsOneWidget);
       expect(find.text('None, local network only'), findsOneWidget);
-      expect(find.text('Ask me each time'), findsOneWidget);
-      expect(find.text('Never, only over a direct connection'), findsOneWidget);
+      expect(find.text('Ask each time'), findsOneWidget);
+      expect(find.text('Never, direct connection only'), findsOneWidget);
       // Option names only, no relay host names.
       expect(find.textContaining('iroh.link'), findsNothing);
 
@@ -655,7 +657,7 @@ void main() {
       final h = await pumpApp(tester, tab: 2, size: const Size(1200, 2600));
       await _openAdvanced(tester);
 
-      final never = find.text('Never, only over a direct connection');
+      final never = find.text('Never, direct connection only');
       await tester.ensureVisible(never);
       await tester.tap(never);
       await tester.pump();
@@ -702,7 +704,7 @@ void main() {
       expect(find.textContaining('is selected.'), findsOneWidget);
 
       // The rule cannot be changed while local only.
-      final never = find.text('Never, only over a direct connection');
+      final never = find.text('Never, direct connection only');
       await tester.ensureVisible(never);
       await tester.tap(never);
       await tester.pump();
@@ -740,14 +742,14 @@ void main() {
       await tester.ensureVisible(find.text('Use this address'));
       await tester.tap(find.text('Use this address'));
       await tester.pump();
-      expect(find.textContaining('has to start with https://'), findsOneWidget);
+      expect(find.textContaining('must start with https://'), findsOneWidget);
       expect((await h.backend.settings()).relayUrl, isNull);
 
       await tester.enterText(field, 'https://relay.example.com');
       await tester.tap(find.text('Test connection'));
       await tester.pump();
       await tester.pump();
-      expect(find.text('Reachable. It answered in 42 ms.'), findsOneWidget);
+      expect(find.text('Connected. Responded in 42 ms.'), findsOneWidget);
 
       await tester.tap(find.text('Use this address'));
       await tester.pump();
@@ -1381,7 +1383,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('storage-clear-saved')));
       await tester.pump();
       expect(find.byKey(const ValueKey('storage-confirm')), findsNothing);
-      expect(find.text("There's nothing to clear."), findsOneWidget);
+      expect(find.text('No files to clear.'), findsOneWidget);
       await h.close(tester);
     });
 
@@ -1425,7 +1427,7 @@ void main() {
       expect(find.byKey(const ValueKey('storage-banner')), findsOneWidget);
       expect(find.textContaining('FerryBeam is using 6'), findsOneWidget);
 
-      await tester.tap(find.text('Got it'));
+      await tester.tap(find.text('OK'));
       await tester.pump();
       expect(find.byKey(const ValueKey('storage-banner')), findsNothing);
 
@@ -1457,10 +1459,10 @@ void main() {
       await tester.pump();
       expect(find.byKey(const ValueKey('storage-banner')), findsOneWidget);
       expect(
-        find.textContaining('This device is running out of space'),
+        find.textContaining('This device is running low on space'),
         findsOneWidget,
       );
-      await tester.tap(find.text('Clear up space'));
+      await tester.tap(find.text('Free up space'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.text('Storage'), findsOneWidget);
@@ -1487,8 +1489,8 @@ void main() {
       expect(banner, findsOneWidget);
       expect(
         find.text(
-          "Can't reach the server. For now you can only share with "
-          'devices on the same Wi-Fi.',
+          'Can’t reach the server. You can only share with '
+          'devices on the same Wi-Fi network.',
         ),
         findsOneWidget,
       );
@@ -1532,7 +1534,7 @@ void main() {
       await tester.pump();
 
       expect(
-        find.textContaining('no longer linked with your other devices'),
+        find.textContaining('no longer paired with your other devices'),
         findsOneWidget,
       );
       expect(h.controller.items.length, before, reason: 'content kept');
@@ -1541,11 +1543,11 @@ void main() {
       expect(
         find.descendant(
           of: find.byKey(const ValueKey('circle-banner')),
-          matching: find.text('Add a device'),
+          matching: find.text('Add device'),
         ),
         findsOneWidget,
       );
-      await tester.tap(find.text('Got it'));
+      await tester.tap(find.text('OK'));
       await tester.pump();
       expect(find.byKey(const ValueKey('circle-banner')), findsNothing);
 
@@ -1558,7 +1560,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(
-        find.textContaining('no longer recognise this one'),
+        find.textContaining('no longer recognize this device'),
         findsOneWidget,
       );
       await h.close(tester);
@@ -1573,7 +1575,7 @@ void main() {
       );
       await tester.pump();
       await tester.pump();
-      expect(find.textContaining('do not match'), findsOneWidget);
+      expect(find.textContaining('don’t match'), findsOneWidget);
       final remove = find.textContaining('Remove Work laptop');
       expect(remove, findsOneWidget);
 
@@ -1606,7 +1608,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(h.controller.items.length, before);
-      expect(find.textContaining('nothing can be sent'), findsWidgets);
+      expect(find.textContaining('Sending is unavailable'), findsWidgets);
 
       await h.close(tester);
     });
@@ -1699,9 +1701,9 @@ void main() {
       final first = fileNamed(h, 'IMG_20261114_164502.jpg');
       await _openGridMenu(tester, first.id);
       expect(_menuActions(tester), ['deleteAll', 'deleteAllEverywhere']);
-      expect(find.text('Delete these 2 pictures'), findsOneWidget);
+      expect(find.text('Delete these 2 images'), findsOneWidget);
       expect(
-        find.text('Delete these 2 pictures from all devices'),
+        find.text('Delete these 2 images from all devices'),
         findsOneWidget,
       );
       await _closeMenu(tester, desktop: true);
@@ -1815,7 +1817,7 @@ void main() {
       h.platform.copyImageResult = false;
       await _openEntryMenu(tester, photo.id);
       await _chooseFromMenu(tester, 'copyImage');
-      expect(find.text("This picture couldn't be copied."), findsOneWidget);
+      expect(find.text('This image couldn’t be copied.'), findsOneWidget);
 
       // Too big to decode here: not even tried on a computer.
       safe = false;
@@ -1823,7 +1825,7 @@ void main() {
       await _openEntryMenu(tester, photo.id);
       await _chooseFromMenu(tester, 'copyImage');
       expect(h.platform.copiedImages, isEmpty);
-      expect(find.text("This picture couldn't be copied."), findsOneWidget);
+      expect(find.text('This image couldn’t be copied.'), findsOneWidget);
       await h.close(tester);
     });
 
@@ -2229,7 +2231,7 @@ void main() {
       h.backend.simulateDelivery(id, FakeBackend.nasId, DeliveryState.refused);
       await tester.pump();
       await tester.pump();
-      expect(statusOf(tester, id), "Couldn't be sent");
+      expect(statusOf(tester, id), 'Couldn’t be sent');
 
       // A file the other device has whole: "Received". Nothing under what
       // arrived from it.
@@ -2582,7 +2584,7 @@ void main() {
       await _openGridMenu(tester, walk.first);
       await _chooseFromMenu(tester, 'deleteAllEverywhere');
       expect(
-        find.text('Delete these 3 pictures from all devices?'),
+        find.text('Delete these 3 images from all devices?'),
         findsOneWidget,
       );
       await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
@@ -2855,14 +2857,14 @@ void main() {
       expect(find.text('New tablet wants to join'), findsWidgets);
       expect(find.text(request.device.shortId), findsNothing);
       expect(find.text('Allow'), findsWidgets);
-      expect(find.text('Refuse'), findsWidgets);
+      expect(find.text('Decline'), findsWidgets);
       await h.close(tester);
     });
 
     testWidgets('"add a device": a computer shows its code, a phone opens on '
         'joining', (tester) async {
       var h = await pumpApp(tester, tab: 1);
-      await tester.tap(find.text('Add a device'));
+      await tester.tap(find.text('Add device'));
       await tester.pump();
       await tester.pump();
       await tester.pump();
@@ -2875,7 +2877,7 @@ void main() {
         size: const Size(420, 900),
         desktop: false,
       );
-      await tester.tap(find.text('Add a device'));
+      await tester.tap(find.text('Add device'));
       await tester.pumpAndSettle();
       expect(find.text('Copy pairing code'), findsNothing);
       expect(find.text('Join'), findsOneWidget);
@@ -2897,7 +2899,7 @@ void main() {
         desktop: false,
       );
       h.platform.network = false;
-      await tester.tap(find.text('Add a device'));
+      await tester.tap(find.text('Add device'));
       await tester.pumpAndSettle();
       await tester.enterText(
         find.byType(TextField),
@@ -2908,7 +2910,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(
-        find.textContaining("isn't connected to any network"),
+        find.textContaining('isn’t connected to a network'),
         findsOneWidget,
       );
       // Not "waiting for the other device to confirm".
@@ -2921,7 +2923,7 @@ void main() {
       expect(find.byKey(const ValueKey('pair-invite-offline')), findsOneWidget);
       // With the network back, a new code drops the warning.
       h.platform.network = true;
-      await tester.tap(find.text('Show a new code').first);
+      await tester.tap(find.text('Show new code').first);
       await tester.pump();
       await tester.pump();
       await tester.pump();
@@ -3190,7 +3192,7 @@ void main() {
 
     await tester.tap(find.text('Devices'));
     await tester.pump();
-    expect(find.text('Add a device'), findsOneWidget);
+    expect(find.text('Add device'), findsOneWidget);
 
     await h.close(tester);
   });
@@ -3299,7 +3301,7 @@ void main() {
         size: const Size(420, 900),
         desktop: false,
       );
-      expect(find.text('Add your second device'), findsOneWidget);
+      expect(find.text('Add a second device'), findsOneWidget);
       expect(tester.widget<TextField>(find.byType(TextField)).enabled, isFalse);
       expect(find.text('Add a device to start sending'), findsOneWidget);
       expect(find.byTooltip('Send'), findsNothing);
@@ -3368,8 +3370,8 @@ void main() {
       expect(dataset.state, FileState.sourceUnavailable);
       expect(
         find.text(
-          "Work laptop is no longer one of your devices, so this file can't "
-          'be downloaded any more.',
+          'Work laptop is no longer one of your devices, so this file can’t '
+          'be downloaded.',
         ),
         findsOneWidget,
       );

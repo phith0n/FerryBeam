@@ -9,7 +9,7 @@
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.utilities</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>FerryBeam sends things straight to your other devices on the same network. It is faster, and nothing goes out over the internet.</string>
+	<string>FerryBeam sends content directly to your other devices on the same network. This is faster, and nothing is sent over the internet.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_ferrybeam._udp</string>

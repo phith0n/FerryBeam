@@ -38,11 +38,11 @@
 		<string>_ferrybeam._udp</string>
 	</array>
 	<key>NSCameraUsageDescription</key>
-	<string>FerryBeam uses the camera only to scan the code shown on your other device when you add it.</string>
+	<string>FerryBeam uses the camera only to scan the code shown on your other device when you add a device.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>FerryBeam saves pictures and videos you received to Photos when you tap Save.</string>
+	<string>FerryBeam saves received photos and videos to Photos when you select Save.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>FerryBeam sends things straight to your other devices on the same network. It is faster, and nothing goes out over the internet.</string>
+	<string>FerryBeam sends content directly to your other devices on the same network. This is faster, and nothing is sent over the internet.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
