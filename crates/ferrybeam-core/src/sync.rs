@@ -1438,8 +1438,8 @@ pub(crate) async fn send_backlog(
         }};
     }
 
-    // Who is out comes before what anybody wrote: an operation is applied
-    // only by a device that knows the removals its author knew.
+    // Who is out comes before what anybody wrote, so the peer learns of
+    // removals as early as possible in the session.
     send_tail(inner, send).await?;
     // Each log in order (the receiver verifies the hash chain as it goes).
     // For devices that are out, only up to their cut-off.
