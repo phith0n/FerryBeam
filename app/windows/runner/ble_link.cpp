@@ -81,10 +81,6 @@ constexpr UINT kDrainMessage = WM_APP + 0x40;
 // connecting out.
 constexpr size_t kMaxCentralLinks = 4;
 constexpr size_t kMaxPeripheralLinks = 8;
-// One client (device id) gets at most this many peripheral links per window;
-// more (subscribing over and over) is treated as a ban.
-constexpr size_t kMaxLinksPerClient = 3;
-constexpr auto kClientWindow = std::chrono::minutes(10);
 constexpr auto kConnectTimeout = std::chrono::seconds(10);
 constexpr auto kRetryAfterFailure = std::chrono::seconds(30);
 constexpr auto kBanTime = std::chrono::minutes(10);
@@ -468,7 +464,6 @@ struct BleLink::Core : std::enable_shared_from_this<BleLink::Core> {
       backoff.clear();
       banned_addresses.clear();
       banned_clients.clear();
-      client_history.clear();
       old_watcher = TakeWatcherLocked();
       old_provider = TakeProviderLocked();
       // Link events Dart has not had yet belong to the previous node.
@@ -636,15 +631,9 @@ struct BleLink::Core : std::enable_shared_from_this<BleLink::Core> {
   }
 
   void PurgeLocked(Clock::time_point now) {
-    if (backoff.size() + banned_addresses.size() + banned_clients.size() +
-            client_history.size() <
+    if (backoff.size() + banned_addresses.size() + banned_clients.size() <
         64) {
       return;
-    }
-    for (auto it = client_history.begin(); it != client_history.end();) {
-      const bool expired =
-          it->second.empty() || it->second.back() + kClientWindow <= now;
-      it = expired ? client_history.erase(it) : std::next(it);
     }
     auto purge = [now](auto& map) {
       for (auto it = map.begin(); it != map.end();) {
@@ -791,8 +780,6 @@ struct BleLink::Core : std::enable_shared_from_this<BleLink::Core> {
   // Subscribed clients that are not links (abandoned or banned).
   std::set<std::wstring> ignored_clients;
   std::map<std::wstring, Clock::time_point> banned_clients;
-  // When each client's recent peripheral links were made (kClientWindow).
-  std::map<std::wstring, std::deque<Clock::time_point>> client_history;
   std::map<std::wstring, RxOrder> rx_order;
 
   int64_t next_link = 1;
@@ -1615,18 +1602,6 @@ void BleLink::Core::OnSubscribers(gatt::GattLocalCharacteristic const& sender) {
         Log(L"subscriber ignored (peripheral links full)");
         continue;
       }
-      auto& history = client_history[key];
-      while (!history.empty() && history.front() + kClientWindow <= now) {
-        history.pop_front();
-      }
-      if (history.size() >= kMaxLinksPerClient) {
-        banned_clients[key] = now + kBanTime;
-        ignored_clients.insert(key);
-        history.clear();
-        Log(L"subscriber banned (too many links)");
-        continue;
-      }
-      history.push_back(now);
       auto link = std::make_shared<Link>();
       link->central = false;
       link->key = key;
