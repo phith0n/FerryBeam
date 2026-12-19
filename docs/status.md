@@ -6,7 +6,7 @@
 
 - **正在做：统一实测**。日志功能（81f8a55）、看图 / 菜单 / 复制图片（4c64c1e）、界面改造（36e882b、d562fdc）合并后一起测一轮，
   清单见下面"进行中"里的"给主管的单轮实测清单"。真 iPhone 被机主拿走，iPhone 一侧用模拟器（iPhone 17 Pro，iOS 26.3）。
-- 已就绪：`main`（8acbf56）的 macOS 正式版已装在 `/Applications/FerryBeam.app`（走官方中转，日志在
+- 已就绪（2026-11-17 下班前）：`main`（1a0c830）的正式版已装到机主的 Mac 和 iPhone 16，模拟器装了同版本的调试版；机主正在试"文件发到哪些设备"。macOS 正式版在 `/Applications/FerryBeam.app`（走官方中转，日志在
   `~/Library/Application Support/FerryBeam/logs/`，仍与机主的真 iPhone 配对）；模拟器已启动并装了调试版（`flutter build ios --simulator --debug`，
   中文、浅色），还没配对，配对用"复制配对码 + `xcrun simctl pbcopy/pbpaste`"。模拟器只能跑调试版，看图手感在 Mac 正式版上判断。
 - 已确认：手机上"添加设备"默认打开"加入另一台设备"。
@@ -36,7 +36,7 @@
     发送框上方"文件发到：所有设备 ▾"（其他设备 ≥ 2 台才出现）；选中的设备自动下载，其余设备只列出、点了才下；文字始终发给所有设备。
     核心库：`FileBody.recipients`（线上格式 tag 7）、`send_files_to` / `send_files_moving_to`、`FileItem.recipients`，自动下载只对
     "没指定接收方或本机在其中"的文件生效；数据库布局不变。新增 Rust 测试（格式校验、三台设备端到端）和组件测试。
-    **下一步**：装到模拟器、Mac、iPhone 上实测；旧版本的设备不认识这个字段，会照常自动下载（发布前不考虑兼容）。
+    **下一步**：已装到模拟器、Mac、iPhone（1a0c830），等机主实测反馈；旧版本的设备不认识这个字段，会照常自动下载（发布前不考虑兼容）。
     另：`pairing_sync` 的 `mdns_finds_peers_again_on_the_local_network` 在 Mac 上偶发失败一次，重跑通过。
   - **已修**（机主发现，模拟器上录屏确认）：从前面快速滑回最新（尤其点"回到最新"）时，文字在自己的卡片里从上往下滑。
     原因：可选择的文字自带一个小滚动区，和时间线列表共用了同一个页面存储位置，新建的卡片读到列表保存的偏移（实测 2381 像素）后弹回 0。
