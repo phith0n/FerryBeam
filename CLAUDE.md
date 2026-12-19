@@ -35,7 +35,7 @@ crates/ferrybeam-server   server: device registration, text mailbox, push, wake,
 crates/ferrybeam-web      the core as WebAssembly for a browser worker (web device: relay only); build.sh -> web/core-pkg
 web/                      the web version's page (Vite + TypeScript + Preact) and the page's side of its backend
 app/                      Flutter app; app/rust is the flutter_rust_bridge layer and is NOT in the root workspace
-deploy/                   Dockerfile, docker-compose (iroh-relay + ferrybeam-server + web page hosting + domain-routing front proxy)
+deploy/                   Dockerfile, docker-compose (iroh-relay + ferrybeam-server + domain-routing front proxy); web-cloudflare/ hosts the web version
 scripts/                  environment loading scripts for dev machines
 ```
 

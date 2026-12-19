@@ -1,4 +1,4 @@
-# FerryBeam server stack: single host, single IPv4 address, three host names
+# FerryBeam server stack: single host, single IPv4 address, two host names
 # sharing TCP 443. Run from this directory (it reads ./.env):
 #
 #   cp .env.example .env   # fill it in
@@ -8,10 +8,8 @@
 #   ─────────────────────────────  ───────────────────────────────────────────
 #   TCP 443 ──> edge (nginx, SNI passthrough, 172.30.0.10)
 #                 ├─ SNI = RELAY_HOSTNAME ──(raw TLS)──────────> relay:443
-#                 ├─ SNI = API_HOSTNAME ──(PROXY + raw TLS)────> api-tls:443
-#                 │                   api-tls (Caddy, 172.30.0.11) ──> server:8080
-#                 └─ SNI = WEB_HOSTNAME ──(PROXY + raw TLS)────> web:443
-#                                     web (Caddy) serves WEB_ROOT (the built web page)
+#                 └─ SNI = API_HOSTNAME ──(PROXY + raw TLS)────> api-tls:443
+#                                     api-tls (Caddy, 172.30.0.11) ──> server:8080
 #   TCP 80  ──> relay:80   (captive-portal probe; no ACME needs port 80)
 #   UDP 7842 ─> relay:7842 (QUIC address discovery)
 #               relay ──> server:8081 /internal/relay-auth (never published)
@@ -149,47 +147,12 @@ services:
         condition: service_started
     logging: *logging
 
-  web:
-    # The web version: static files of the built page (web/dist), with the
-    # page's Content-Security-Policy as a header on every response.
-    # web/entrypoint.sh reads the policy from the build's index.html, refuses
-    # a missing or non-production build, then runs Caddy (web/Caddyfile).
-    image: caddy:2.11.9-alpine
-    restart: unless-stopped
-    entrypoint: ["/bin/sh", "/etc/ferrybeam-web/entrypoint.sh"]
-    command: []
-    environment:
-      WEB_HOSTNAME: ${WEB_HOSTNAME:?set WEB_HOSTNAME in .env}
-      ACME_CONTACT: ${ACME_CONTACT:?set ACME_CONTACT in .env}
-      # Only to warn when the page talks to other hosts than this stack's.
-      RELAY_HOSTNAME: ${RELAY_HOSTNAME:?set RELAY_HOSTNAME in .env}
-      API_HOSTNAME: ${API_HOSTNAME:?set API_HOSTNAME in .env}
-    volumes:
-      - ./web:/etc/ferrybeam-web:ro
-      # The built page; see WEB_ROOT in .env.example.
-      - ${WEB_ROOT:-../web/dist}:/srv/web:ro
-      - web-caddy-data:/data   # certificate and ACME account
-      - web-caddy-config:/config
-    expose:
-      - "443"    # reached only through edge, PROXY protocol required
-    networks:
-      - ferrybeam
-    depends_on:
-      # The ACME TLS-ALPN-01 check arrives through edge; start it first.
-      edge:
-        condition: service_started
-    cap_drop: [ALL]
-    cap_add: [NET_BIND_SERVICE]
-    security_opt: ["no-new-privileges:true"]
-    logging: *logging
-
   edge:
     image: nginx:1.30.6-alpine
     restart: unless-stopped
     environment:
       RELAY_HOSTNAME: ${RELAY_HOSTNAME:?set RELAY_HOSTNAME in .env}
       API_HOSTNAME: ${API_HOSTNAME:?set API_HOSTNAME in .env}
-      WEB_HOSTNAME: ${WEB_HOSTNAME:?set WEB_HOSTNAME in .env}
     volumes:
       - ./edge/nginx.conf:/etc/nginx/nginx.conf:ro
       - ./edge/edge.conf.stream-template:/etc/nginx/templates/edge.conf.stream-template:ro
@@ -201,7 +164,7 @@ services:
       ferrybeam:
         ipv4_address: 172.30.0.10   # = Caddy's proxy_protocol allow
     # No depends_on: upstream names are resolved per connection, so edge
-    # starts before relay, api-tls and web and is ready for their ACME checks.
+    # starts before relay and api-tls and is ready for their ACME checks.
     logging: *logging
 
 networks:
@@ -215,5 +178,3 @@ volumes:
   relay-certs:
   caddy-data:
   caddy-config:
-  web-caddy-data:
-  web-caddy-config:

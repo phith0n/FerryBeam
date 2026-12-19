@@ -2,7 +2,7 @@
 # Checks a production build of the web version and writes its `_headers`, the
 # response headers for the official hosting on Cloudflare Workers static assets
 # (docs/operations/deployment.md, "The web version"). Run by the release workflow
-# before deploying; the counterpart of deploy/web/entrypoint.sh for that host.
+# before deploying.
 #
 #   deploy/web-cloudflare/make-headers.sh <web/dist>
 #
