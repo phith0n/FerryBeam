@@ -87,7 +87,7 @@ does not hold back the others; the run still ends in failure and names it. Publi
 | Platform | Built on | Published as |
 |---|---|---|
 | Android | Ubuntu | `FerryBeam-X.Y.Z.apk` on the download site |
-| iPhone | macOS | Uploaded to App Store Connect with the run number as build number; it appears in TestFlight, and submitting it for review stays manual ([iOS](#ios)) |
+| iPhone | macOS | Uploaded to App Store Connect with the run number as build number; it appears in TestFlight, and a Linux job answers its export-compliance question once it is processed. Submitting it for review stays manual ([iOS](#ios)) |
 | Mac | macOS | `FerryBeam-X.Y.Z.dmg` on the download site: one app for Apple silicon and Intel, signed with Developer ID and notarized ([macOS](#macos)) |
 | Windows | Windows (x64), on a Dev Drive | `FerryBeam-X.Y.Z-Setup.exe` and `FerryBeam-X.Y.Z-portable.zip` on the download site ([Windows](#windows)) |
 | CLI | Ubuntu (Linux x64 and arm64, static musl binaries cross-built with `cargo zigbuild`), macOS (one universal binary for Apple silicon and Intel, macOS 12 or later), Windows (x64, C runtime linked in) | `ferrybeam-X.Y.Z-<platform>.tar.gz` (`.zip` on Windows) on the download site |
@@ -278,9 +278,14 @@ Before submitting:
   the system's, using standard algorithms only. In App Store Connect the answer is "Standard encryption
   algorithms instead of, or in addition to, using or accessing the encryption within Apple's operating system",
   and the app is not distributed in France, so France stays unticked under Pricing and Availability (France
-  requires its own encryption declaration). `Info.plist` sets `ITSAppUsesNonExemptEncryption` to `true`;
-  App Store Connect gives no compliance code for this answer, so it may still show the questionnaire for a new
-  build. Answer it the same way.
+  requires its own encryption declaration). `Info.plist` does not set `ITSAppUsesNonExemptEncryption`: set to
+  `true` it must come with `ITSEncryptionExportComplianceCode`, a code App Store Connect gives only for an
+  uploaded export document, and an upload without one is rejected (error 90592). So every build needs the
+  answer instead. The release workflow gives it (job `ios-compliance`, on a Linux runner): once App Store Connect
+  has processed the build, `.github/scripts/appstoreconnect.py` sets the build's `usesNonExemptEncryption` and
+  assigns it an app encryption declaration with these answers (no proprietary cryptography, standard
+  third-party cryptography, not on the French store), made through the API the first time and reused after
+  that. For a build uploaded by hand, answer the questionnaire in App Store Connect the same way.
 - **Push environment.** Development-signed builds register for the APNs sandbox; App Store builds register for
   production (`aps-environment` becomes `production` in the distribution profile). The official server must
   hold an APNs key that can send to production (see [Push credentials](#push-credentials)).
