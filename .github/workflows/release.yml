@@ -454,8 +454,13 @@ jobs:
           flutter pub get
           # Signed straight with the Developer ID identity (the project signs by hand, with no
           # profile); notarization needs a secure timestamp. Plain release build, never FB_TEST_HOOKS.
+          # The settings reach every target, including the plugins' Swift package bundles,
+          # which then need the team as well.
           export FLUTTER_XCODE_CODE_SIGN_IDENTITY="$IDENTITY"
-          [ "$IDENTITY" = - ] || export FLUTTER_XCODE_OTHER_CODE_SIGN_FLAGS=--timestamp
+          if [ "$IDENTITY" != - ]; then
+            export FLUTTER_XCODE_DEVELOPMENT_TEAM="$APPLE_TEAM_ID"
+            export FLUTTER_XCODE_OTHER_CODE_SIGN_FLAGS=--timestamp
+          fi
           flutter build macos --release --build-name "$VERSION" --build-number "$code"
 
       - name: Check build
