@@ -708,16 +708,29 @@ tool/make_icons_macos.swift     按 macOS 图标网格画应用图标（与 Wind
     `app.ferrybeam.dev.identity-kek`，见下）。
   - 拿不到 KEK：节点不启动，错误码 `keychain_unavailable`；KEK 打不开已有的身份私钥：错误码 `identity_key_mismatch`
     （桥接层在 macOS / iOS 上把核心库的 `key_protector` 改报为它，仅限"用这个 KEK 解封失败"，其他格式问题仍是 `key_protector`）。
-    这两种情况启动页都显示中英文说明、**不**给"清除本机数据并重新开始"：钥匙串出问题时不能诱导用户替换设备身份。
+    两种情况启动页都显示中英文说明。`keychain_unavailable` **不**给清除按钮（钥匙串本身不可用，清了也没用）；
+    `identity_key_mismatch`（常见原因：用户重置了登录钥匙串）给"清除本机数据，作为新设备重新开始"，二次确认的文字说明
+    这台 Mac 上的记录会清空、需要重新和其他设备配对、建议先在其他设备上移除这台 Mac。因为 KEK 只可能来自 FerryBeam
+    自己建的钥匙串项，清除重来不会让别人的密钥被用上。
     **比 Android 严**（Android 拿不到 KEK 时退回明文文件）。
   - 被别的程序在登录钥匙串里抢先放了同名项（分区不是本团队），FerryBeam 会拒绝并且无法启动，直到那一项被删掉——
     这是拒绝服务，不会泄露密钥；同一用户的恶意程序本来也能删数据目录。
-  - **换签名证书的影响**（更正：之前写"会失败而不是弹框"只有在关掉交互后才成立）：访问列表绑定的是证书，
-    换成 Developer ID 证书签名后，新版本既不在访问列表里、指定要求也不同，按上面的规则读取会失败
-    （`keychain_unavailable`，不弹框）。那次发布要做迁移：例如先发一个用旧证书签名的过渡版，把访问列表改为
-    同时信任新证书的指定要求（改访问列表需要用户输入钥匙串密码，必须由用户确认），或者改用数据保护钥匙串 +
-    Developer ID 描述文件，由旧版本把 KEK 搬过去。
+  - **逐字节比较指定要求的含义**：FerryBeam 的指定要求是
+    `identifier "app.ferrybeam" and anchor apple generic and certificate leaf[subject.CN] = "<证书名>" and certificate 1[…] /* exists */`。
+    只要签名人或证书类型变了（例如从 Apple Development 换成 Developer ID Application，证书名不同），新版本的指定要求就和
+    钥匙串项访问列表里记录的不一样，读取会被拒绝（`keychain_unavailable`，不弹框），应用起不来。
+    同一张证书正常续期、名称（CN）和团队（OU）都不变时指定要求不变，不受影响——这一点是**推断**，没有经历过续期来验证。
+  - **换证书时怎么办**：
+    - **首选：第一个公开发布的版本就用 Developer ID 证书签名，不做迁移。** 现在只有开发机上有用开发证书建的项；
+      切换时在开发机上手工删掉旧项（钥匙串访问里删 `app.ferrybeam.identity-kek`，同时删数据目录，重新配对）。
+    - 如果将来真有已发布的用户要迁移：发一个仍用**旧证书**签名的过渡版，它照常读出 KEK 后**另建一项**
+      （例如账户名 `v2`），这一项的访问列表**只**信任 Developer ID 版本的指定要求（`SecTrustedApplicationCreateFromRequirement`
+      或等价做法），新版本只读 `v2`。不能让同一项同时信任新旧两个程序：现在的检查要求"恰好一个受信程序且就是自己"，
+      两个受信程序会被拒绝，新旧版本都会起不来。过渡版写入的新项分区是旧版本自己的团队；团队不变时满足检查，
+      团队也变了则需要另想办法（例如改用数据保护钥匙串）。
   - **长期方案**：有 Developer ID 描述文件后改用数据保护钥匙串（访问组隔离、`…ThisDeviceOnly`），并按上一条迁移。现在不做。
+  - **进程级开关**：`SecKeychainSetUserInteractionAllowed` 作用于整个进程。以后加入别的钥匙串使用者（插件、登录功能）时，
+    它们在 FerryBeam 启动取 KEK 的那一刻可能失败而不是弹框，需要与 `KeyVault` 的锁协调或保证不需要界面。
 - **单实例**（与 Windows 一致）：第二个 FerryBeam 进程把第一个的窗口叫出来然后退出；只有带钩子的构建里、
   带 `--data-dir`（或 `FERRYBEAM_DATA_DIR`）的实例可以和别的实例同时运行。判断在 Dart 里做
   （`kTestHooks && options.dataDir != null`，正式构建里是常量 false），在启动节点之前经 `claimInstance` 告诉 Swift；
@@ -725,6 +738,9 @@ tool/make_icons_macos.swift     按 macOS 图标网格画应用图标（与 Wind
   （`SecCodeCopyGuestWithAttributes`），用本进程的指定要求 `SecCodeCheckValidity`；只是 Bundle ID 相同的冒牌程序
   不算，FerryBeam 照常启动（选签名检查而不是只靠数据目录锁：保留"把已运行的窗口叫出来"的体验，锁仍兜底）。
   有别的实例在运行时，新进程的窗口先不显示，等 Dart 认领成功才显示，所以交接时不会闪一下。
+- **"显示窗口"的分布式通知**名为 `<Bundle ID>.show-window`，正式版和 `dev` 版互不唤起。
+- **目录名**：`Info.plist` 的 `FBDirectoryName` 缺失或不是单纯的名字（空、以 `.` 开头、含 `/` 或 `..`）时，正式版回落为
+  `FerryBeam`，其他 Bundle ID 回落为 `FerryBeam-<Bundle ID>`，不会落到正式版的目录。
 - **带钩子的构建是单独的 `dev` 风味**：Xcode 方案 `dev`、配置 `Debug-dev / Release-dev / Profile-dev`，
   Bundle ID `app.ferrybeam.dev`、显示名 "FerryBeam Dev"、文件夹名 `FerryBeam-dev`（数据目录与下载目录），
   钥匙串服务名随 Bundle ID 变。所以带钩子的包读不到正式版的 KEK（访问列表只信任 `app.ferrybeam` 的指定要求），
@@ -830,7 +846,9 @@ open -n build/hooks/macos/FerryBeam.app --args --data-dir=$W/A ...
 | 正式版读取已存在的 `app.ferrybeam.identity-kek`（已安装用户升级后） | **未测**：按要求不碰这一项 |
 | 冒牌程序（ad-hoc 签名、`CFBundleIdentifier` 写成本应用的 ID）在运行时启动 FerryBeam | FerryBeam 照常启动节点，没有退出 |
 | 真正的第二个实例 | 1 秒内交接并退出，第一个仍在 |
-| `identity_key_mismatch` / `keychain_unavailable` 的启动页 | 临时组件测试（中英文）：显示说明，没有"清除"按钮；`key_protector` 仍有按钮。桥接层单元测试：错 KEK → `identity_key_mismatch`，其他格式 → `key_protector` |
+| 启动页（`test/start_failed_test.dart`，7 个组件测试） | `keychain_unavailable`：中英文说明、没有清除按钮；`identity_key_mismatch`：中英文说明 + "清除本机数据，作为新设备重新开始"，确认框写明后果，取消则数据不动，确认后数据目录被删、节点作为新设备启动；`key_protector` 仍是原来的清除。桥接层单元测试：错 KEK → `identity_key_mismatch`，其他格式 → `key_protector`。真实 `dev` 包：放一个用别的 KEK 封装的 `identity.key`，启动报 `identity_key_mismatch`，数据目录未被改动 |
+| "显示窗口"通知按 Bundle ID 区分 | `dev` 包隐藏启动后，发 `app.ferrybeam.show-window` 窗口仍为 0 个，发 `app.ferrybeam.dev.show-window` 后为 1 个 |
+| 目录名校验 | `FerryBeam`、`FerryBeam-dev`、`FerryBeam-app.ferrybeam.dev` 接受；空、`.`、`..`、`../x`、`a/b`、`a..b`、`.hidden` 拒绝 |
 | `dev` 风味的两个实例端到端 | 配对、双向文字、3 / 120 / 2 MB 哈希一致，直连 |
 | 带钩子但不是 `dev` 风味 | 退出码 78，没有建任何目录或文件 |
 | 钩子字符串 | 正式包 0 / 7，`dev` 包 7 / 7 |

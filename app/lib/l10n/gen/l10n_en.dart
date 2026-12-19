@@ -158,7 +158,7 @@ class L10nEn extends L10n {
 
   @override
   String get startFailedIdentityKey =>
-      'This device’s identity does not match the key saved in this Mac’s keychain, so FerryBeam cannot open it. To keep you safe, FerryBeam will not delete or replace it on its own.';
+      'This device’s identity does not match the key saved in this Mac’s keychain, so FerryBeam cannot open it. This can happen after the Mac’s keychain was reset. You can start over on this Mac as a new device.';
 
   @override
   String get resetData => 'Clear this device\'s data and start over';
@@ -169,6 +169,20 @@ class L10nEn extends L10n {
   @override
   String get resetDataBody =>
       'This removes this device\'s identity, timeline and settings. You will pair it with your other devices again. Files you already downloaded are not touched.';
+
+  @override
+  String get resetAsNewDevice =>
+      'Clear this Mac’s data and start over as a new device';
+
+  @override
+  String get resetAsNewDeviceTitle => 'Start over as a new device?';
+
+  @override
+  String get resetAsNewDeviceBody =>
+      'Everything FerryBeam keeps on this Mac will be cleared: its history and settings. Your other devices will then see this Mac as a new device, and you will need to pair it with them again. We suggest removing this Mac from the device list on one of your other devices first. Files you already downloaded stay where they are.';
+
+  @override
+  String get resetAsNewDeviceConfirm => 'Clear and start over';
 
   @override
   String get clear => 'Clear';

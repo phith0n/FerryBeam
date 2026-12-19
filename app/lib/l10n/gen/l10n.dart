@@ -286,7 +286,7 @@ abstract class L10n {
   /// No description provided for @startFailedIdentityKey.
   ///
   /// In en, this message translates to:
-  /// **'This device’s identity does not match the key saved in this Mac’s keychain, so FerryBeam cannot open it. To keep you safe, FerryBeam will not delete or replace it on its own.'**
+  /// **'This device’s identity does not match the key saved in this Mac’s keychain, so FerryBeam cannot open it. This can happen after the Mac’s keychain was reset. You can start over on this Mac as a new device.'**
   String get startFailedIdentityKey;
 
   /// No description provided for @resetData.
@@ -306,6 +306,30 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'This removes this device\'s identity, timeline and settings. You will pair it with your other devices again. Files you already downloaded are not touched.'**
   String get resetDataBody;
+
+  /// No description provided for @resetAsNewDevice.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear this Mac’s data and start over as a new device'**
+  String get resetAsNewDevice;
+
+  /// No description provided for @resetAsNewDeviceTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Start over as a new device?'**
+  String get resetAsNewDeviceTitle;
+
+  /// No description provided for @resetAsNewDeviceBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Everything FerryBeam keeps on this Mac will be cleared: its history and settings. Your other devices will then see this Mac as a new device, and you will need to pair it with them again. We suggest removing this Mac from the device list on one of your other devices first. Files you already downloaded stay where they are.'**
+  String get resetAsNewDeviceBody;
+
+  /// No description provided for @resetAsNewDeviceConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear and start over'**
+  String get resetAsNewDeviceConfirm;
 
   /// No description provided for @clear.
   ///

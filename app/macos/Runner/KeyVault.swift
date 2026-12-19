@@ -259,8 +259,16 @@ enum KeyVault {
     return dict["Partitions"] as? [String]
   }
 
-  /// Runs [body] with keychain UI switched off for the process (and
-  /// restores the previous setting).
+  /// Runs [body] with keychain UI switched off (and restores the previous
+  /// setting).
+  ///
+  /// `SecKeychainSetUserInteractionAllowed` is a process-wide switch, not a
+  /// per-call option: while it is off, every keychain call in FerryBeam's
+  /// process, from any thread, fails instead of asking the user. Today
+  /// KeyVault is the only keychain user and holds `lock` for the whole
+  /// stretch. Anything added later that uses the keychain (a plugin, a
+  /// sign-in feature) must either never need UI or coordinate with this
+  /// lock, or it may fail intermittently while FerryBeam starts.
   @available(macOS, deprecated: 10.10)
   private static func withoutKeychainUI<T>(_ body: () throws -> T) throws -> T {
     var previous: DarwinBoolean = true

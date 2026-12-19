@@ -324,13 +324,19 @@ class _AppShellState extends State<AppShell> {
           child: error != null
               ? _StartFailed(
                   error: error,
-                  // Only these may offer to clear the data directory. The
-                  // macOS keychain codes (keychain_unavailable,
-                  // identity_key_mismatch) never do: a keychain problem
-                  // must not talk the user into replacing the identity.
+                  // Only these may offer to clear the data directory.
+                  // macOS: identity_key_mismatch (the keychain's key no
+                  // longer opens the identity, e.g. after the user reset
+                  // the keychain) offers it as "start over as a new
+                  // device"; the key can only come from FerryBeam's own
+                  // keychain item (KeyVault.swift), so this is safe.
+                  // keychain_unavailable never does: the keychain itself
+                  // is unusable and clearing would not help.
                   recoverable:
                       app.startErrorCode == 'storage' ||
-                      app.startErrorCode == 'key_protector',
+                      app.startErrorCode == 'key_protector' ||
+                      app.startErrorCode == 'identity_key_mismatch',
+                  asNewDevice: app.startErrorCode == 'identity_key_mismatch',
                   explanation: switch (app.startErrorCode) {
                     'keychain_unavailable' => L10n.of(
                       context,
@@ -666,11 +672,16 @@ class _StartFailed extends StatefulWidget {
   const _StartFailed({
     required this.error,
     required this.recoverable,
+    this.asNewDevice = false,
     this.explanation,
   });
 
   final String error;
   final bool recoverable;
+
+  /// Word the reset as "start over as a new device" (the identity itself is
+  /// lost, not just damaged data).
+  final bool asNewDevice;
 
   /// What happened and what to do, in the user's words, when known.
   final String? explanation;
@@ -689,8 +700,12 @@ class _StartFailedState extends State<_StartFailed> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text(l.resetDataTitle),
-        content: Text(l.resetDataBody),
+        title: Text(
+          widget.asNewDevice ? l.resetAsNewDeviceTitle : l.resetDataTitle,
+        ),
+        content: Text(
+          widget.asNewDevice ? l.resetAsNewDeviceBody : l.resetDataBody,
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
@@ -698,7 +713,9 @@ class _StartFailedState extends State<_StartFailed> {
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: Text(l.clear),
+            child: Text(
+              widget.asNewDevice ? l.resetAsNewDeviceConfirm : l.clear,
+            ),
           ),
         ],
       ),
@@ -724,7 +741,9 @@ class _StartFailedState extends State<_StartFailed> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
-              widget.recoverable ? l.startFailedStorage : l.startFailed,
+              widget.recoverable && !widget.asNewDevice
+                  ? l.startFailedStorage
+                  : l.startFailed,
               textAlign: TextAlign.center,
               style: context.text.titleSmall,
             ),
@@ -753,7 +772,9 @@ class _StartFailedState extends State<_StartFailed> {
               const SizedBox(height: 20),
               FilledButton(
                 onPressed: _busy ? null : _reset,
-                child: Text(l.resetData),
+                child: Text(
+                  widget.asNewDevice ? l.resetAsNewDevice : l.resetData,
+                ),
               ),
             ],
           ],

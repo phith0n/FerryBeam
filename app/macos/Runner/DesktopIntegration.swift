@@ -47,7 +47,10 @@ final class DesktopIntegration: NSObject, UNUserNotificationCenterDelegate {
       self, selector: #selector(showRequested), name: Self.showRequest, object: nil)
   }
 
-  private static let showRequest = Notification.Name("app.ferrybeam.show-window")
+  /// Per bundle identifier, so the real app and the test-hooks build
+  /// (app.ferrybeam.dev) never bring each other's window forward.
+  private static let showRequest = Notification.Name(
+    (Bundle.main.bundleIdentifier ?? "app.ferrybeam") + ".show-window")
 
   /// A running process only counts as "another FerryBeam" when its code
   /// satisfies this build's own designated requirement (same identifier,
@@ -225,10 +228,7 @@ final class DesktopIntegration: NSObject, UNUserNotificationCenterDelegate {
     let fm = FileManager.default
     let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
     let downloads = fm.urls(for: .downloadsDirectory, in: .userDomainMask).first
-    // "FerryBeam"; "FerryBeam-dev" in the test-hooks build (dev flavor), so
-    // it never shares a directory with the real app.
-    let name = Bundle.main.object(forInfoDictionaryKey: "FBDirectoryName") as? String ?? ""
-    let folder = name.isEmpty || name.contains("/") ? "FerryBeam" : name
+    let folder = directoryName()
     var env: [String: Any?] = [
       "dataDir": support.appendingPathComponent(folder, isDirectory: true).path,
       "downloadDir": downloads?.appendingPathComponent(folder, isDirectory: true).path,
@@ -241,6 +241,27 @@ final class DesktopIntegration: NSObject, UNUserNotificationCenterDelegate {
       env["keychainError"] = "\(error)"
     }
     return env
+  }
+
+  /// The folder name under Application Support and Downloads: "FerryBeam",
+  /// "FerryBeam-dev" in the test-hooks build (FBDirectoryName in
+  /// Info.plist). When that is missing or not a plain name, it is derived
+  /// from the bundle identifier, so a misconfigured build of anything but
+  /// the real app never lands in the real app's folders.
+  private static func directoryName() -> String {
+    let bundleID = Bundle.main.bundleIdentifier ?? ""
+    let configured = Bundle.main.object(forInfoDictionaryKey: "FBDirectoryName") as? String ?? ""
+    if isPlainName(configured) { return configured }
+    if bundleID == "app.ferrybeam" { return "FerryBeam" }
+    let derived = "FerryBeam-" + (bundleID.isEmpty ? "unknown" : bundleID)
+    return isPlainName(derived) ? derived : "FerryBeam-unknown"
+  }
+
+  /// One path component: not empty, not "." or "..", no "/" or NUL, not
+  /// starting with "." (no hidden or relative names).
+  private static func isPlainName(_ name: String) -> Bool {
+    !name.isEmpty && !name.hasPrefix(".") && !name.contains("/") && !name.contains("\u{0}")
+      && !name.contains("..")
   }
 
   // MARK: Login item
