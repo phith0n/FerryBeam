@@ -770,6 +770,67 @@ void main() {
     await h.close(tester);
   });
 
+  group('file names from other devices', () {
+    test('direction controls are not shown', () {
+      const name = 'invoice\u202Efdp.exe';
+      expect(withoutBidiControls(name), 'invoicefdp.exe');
+      expect(
+        withoutBidiControls(
+          'a\u200Eb\u200Fc\u202Ad\u202Be\u202Cf\u202Dg'
+          '\u2066h\u2067i\u2068j\u2069k',
+        ),
+        'abcdefghijk',
+      );
+      expect(withoutBidiControls('照片 2026.jpg'), '照片 2026.jpg');
+    });
+
+    testWidgets('the timeline shows the name without direction controls', (
+      tester,
+    ) async {
+      final h = await pumpApp(tester, size: const Size(1200, 2400));
+      h.backend.simulateReceivedFile(
+        FakeBackend.laptopId,
+        'invoice\u202Efdp.exe',
+        1000,
+        at: DateTime.now().subtract(const Duration(hours: 3)),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('invoicefdp.exe'), findsOneWidget);
+      expect(find.textContaining('\u202E'), findsNothing);
+      await h.close(tester);
+    });
+
+    testWidgets('save as suggests the cleaned name of the file on disk', (
+      tester,
+    ) async {
+      final h = await pumpApp(tester, size: const Size(1200, 2400));
+      final id = h.backend.simulateReceivedFile(
+        FakeBackend.laptopId,
+        '../report\u202Efdp.exe',
+        1000,
+        at: DateTime.now().subtract(const Duration(hours: 3)),
+      );
+      // What the core would have written to disk for that name.
+      h.backend.simulateLocalPath(
+        id,
+        '/data/files/received/abc-9/report_fdp.exe',
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(ValueKey('file-${id.author}-${id.seq}')),
+          matching: find.text('Save as…'),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(h.platform.suggestedNames, ['report_fdp.exe']);
+      await h.close(tester);
+    });
+  });
+
   group('storage', () {
     testWidgets('settings show the space used, no download folder', (
       tester,

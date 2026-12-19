@@ -7,6 +7,9 @@ import UniformTypeIdentifiers
 /// Quick Look, "open with" another app, copy it out after a "Save as"
 /// dialog, and drag it out of the window to the desktop or a folder.
 ///
+/// Quick Look always shows an APFS clone, never FerryBeam's own copy (see
+/// `previewCopy`): macOS has no switch to turn Markup off.
+///
 /// Every path is checked against `<data dir>/files` (`setFilesRoot`, first
 /// call wins): it must be a finished regular file below it, never a partial
 /// download (`.fbpart`).
@@ -30,6 +33,8 @@ final class ReceivedFiles: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDel
   init(window: NSWindow) {
     self.window = window
     super.init()
+    // Left over from a run that ended while a preview was open.
+    Self.clearPreviewCopies()
     // A drag out of the window has to start from a real mouse event; Dart
     // asks for it a moment after the mouse started moving.
     monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged]) {
@@ -89,7 +94,9 @@ final class ReceivedFiles: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDel
         result(false)
         return true
       }
-      dragOut(url, name: args["name"] as? String ?? url.lastPathComponent, result: result)
+      // The core's cleaned name of the file on disk, never the name the
+      // other device declared (it may hold "/", ".." or direction controls).
+      dragOut(url, name: url.lastPathComponent, result: result)
     default:
       return false
     }
@@ -122,9 +129,49 @@ final class ReceivedFiles: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDel
 
   // MARK: Quick Look
 
+  /// Where Quick Look's copies live: a folder of FerryBeam's own in the
+  /// user's temporary directory, emptied when a preview ends and at launch.
+  private static let previewDirectory = FileManager.default.temporaryDirectory
+    .appendingPathComponent("FerryBeam-preview", isDirectory: true)
+
+  /// Quick Look shows a clone of the file, not the file itself. On macOS
+  /// there is no way to switch Markup off for `QLPreviewPanel` (iOS has
+  /// `editingModeFor`; the macOS SDK's QuickLookUI headers have nothing
+  /// similar), and Markup saves into the file it shows. Changing FerryBeam's
+  /// copy would make it fail the hash check when another device fetches it,
+  /// and change the user's file behind their back. An APFS clone
+  /// (`clonefile`) costs no space and keeps the extended attributes, so the
+  /// quarantine mark is there too; on a volume without clones it is copied.
+  private func previewCopy(of url: URL) -> URL? {
+    let fm = FileManager.default
+    let dir = Self.previewDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    do {
+      try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+      let copy = dir.appendingPathComponent(url.lastPathComponent)
+      if clonefile(url.path, copy.path, 0) != 0 {
+        try Self.copyKeepingQuarantine(url, to: copy, replace: false)
+      }
+      return copy
+    } catch {
+      NSLog("FerryBeam: could not prepare a preview copy: %@", "\(error)")
+      try? fm.removeItem(at: dir)
+      return nil
+    }
+  }
+
+  /// Deletes every preview copy.
+  private static func clearPreviewCopies() {
+    try? FileManager.default.removeItem(at: previewDirectory)
+  }
+
   private func preview(_ url: URL) -> String {
-    guard let panel = QLPreviewPanel.shared() else { return "failed" }
-    previewURL = url
+    guard let panel = QLPreviewPanel.shared(), let copy = previewCopy(of: url) else {
+      return "failed"
+    }
+    if let previous = previewURL, previous != copy {
+      try? FileManager.default.removeItem(at: previous.deletingLastPathComponent())
+    }
+    previewURL = copy
     if QLPreviewPanel.sharedPreviewPanelExists() && panel.isVisible {
       panel.reloadData()
     } else {
@@ -145,6 +192,7 @@ final class ReceivedFiles: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDel
     panel.dataSource = nil
     panel.delegate = nil
     previewURL = nil
+    Self.clearPreviewCopies()
   }
 
   func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int {

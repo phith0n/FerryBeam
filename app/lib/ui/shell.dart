@@ -174,7 +174,7 @@ class _AppShellState extends State<AppShell> {
               title: from?.name ?? 'FerryBeam',
               body: switch (last) {
                 TextItem(:final text) when items.length == 1 => text,
-                FileItem(:final name) when items.length == 1 => name,
+                final FileItem file when items.length == 1 => file.displayName,
                 _ => l.notifyItems(items.length),
               },
             ),
@@ -183,7 +183,11 @@ class _AppShellState extends State<AppShell> {
       case DownloadedNotice(:final item):
         if (background) {
           platform.notify(
-            AppNotification(id: 2, title: l.notifySaved, body: item.name),
+            AppNotification(
+              id: 2,
+              title: l.notifySaved,
+              body: item.displayName,
+            ),
           );
         }
       case RelayConfirmNotice(:final item):
@@ -192,7 +196,7 @@ class _AppShellState extends State<AppShell> {
             AppNotification(
               id: 3,
               title: l.notifyRelayTitle,
-              body: l.notifyRelayBody(item.name, formatBytes(item.size)),
+              body: l.notifyRelayBody(item.displayName, formatBytes(item.size)),
               important: true,
             ),
           );
@@ -293,7 +297,7 @@ class _AppShellState extends State<AppShell> {
       final received = active.fold<int>(0, (sum, f) => sum + f.received);
       status = TransferStatus(
         title: active.length == 1
-            ? active.first.name
+            ? active.first.displayName
             : l.transferCount(active.length),
         text: moving.isEmpty
             ? l.transferWaiting

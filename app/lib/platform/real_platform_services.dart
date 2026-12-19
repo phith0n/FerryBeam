@@ -303,9 +303,10 @@ class RealPlatformServices implements PlatformServices {
     return location?.path;
   }
 
-  /// Native on both computers: on macOS `copyfile` keeps the quarantine
-  /// mark (and every other extended attribute); on Windows `CopyFileW`
-  /// keeps alternate data streams such as the mark of the web.
+  /// Native on both computers: on macOS `FileManager.copyItem` keeps the
+  /// quarantine mark unchanged (measured; `copyfile(COPYFILE_ALL)` rewrites
+  /// it), and the copy is checked and re-marked if it went missing; on
+  /// Windows `CopyFileW` keeps alternate data streams.
   @override
   Future<void> copyOut(String source, String destination) async {
     if (!_desktopOs) throw UnsupportedError('copyOut is for computers');

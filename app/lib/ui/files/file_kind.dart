@@ -92,10 +92,19 @@ LocalFile? receivedFile(FileItem item) {
   }
   return LocalFile(
     path: path,
-    name: item.name,
+    // The core's cleaned name of the file on disk, not the name the other
+    // device declared (which may contain "/", ".." or direction controls).
+    // It is what "Save as" suggests and what a dragged-out copy is called.
+    name: fileNameOf(path),
     mime: item.mime,
     size: item.size,
   );
+}
+
+/// Last component of [path], for either separator.
+String fileNameOf(String path) {
+  final cut = path.lastIndexOf(RegExp(r'[\\/]'));
+  return cut < 0 ? path : path.substring(cut + 1);
 }
 
 /// A file this device has bytes for: received, or sent from here (the

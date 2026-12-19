@@ -117,7 +117,7 @@ class _ImageViewerState extends State<ImageViewer> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      item.name,
+                      item.displayName,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: context.text.titleSmall!.copyWith(
@@ -337,7 +337,7 @@ class _ZoomableImageState extends State<_ZoomableImage>
             path: path,
             fit: BoxFit.contain,
             cacheWidth: decodeWidth,
-            semanticLabel: widget.item.name,
+            semanticLabel: widget.item.displayName,
             fallback: _Unreadable(item: widget.item),
           ),
         ),

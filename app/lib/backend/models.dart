@@ -230,9 +230,17 @@ class FileItem extends TimelineItem {
     this.exportedAt,
   });
 
+  /// The name the sending device gave the file. It comes from another
+  /// device and is shown, never used as a path: show [displayName]; files on
+  /// disk carry the core's cleaned name (see `LocalFile.name`).
   final String name;
   final int size;
   final String mime;
+
+  /// [name] without the invisible characters that change text direction
+  /// (U+202A–202E, U+2066–2069, U+200E/200F), which could make
+  /// "photo\u202Egpj.exe" read as "photoexe.jpg".
+  String get displayName => withoutBidiControls(name);
 
   /// Files sent together (a folder, a multi-select) share a batch.
   final String? batchId;
@@ -595,3 +603,9 @@ class BackendException implements Exception {
   @override
   String toString() => 'BackendException($code): $message';
 }
+
+final _bidiControls = RegExp('[\u200E\u200F\u202A-\u202E\u2066-\u2069]');
+
+/// [text] without the characters that change text direction
+/// (U+202A–202E, U+2066–2069, U+200E/200F).
+String withoutBidiControls(String text) => text.replaceAll(_bidiControls, '');

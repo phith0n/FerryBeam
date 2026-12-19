@@ -320,7 +320,7 @@ class FileEntryCard extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(top: 1),
                 child: Text(
-                  item.name,
+                  item.displayName,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: context.text.titleSmall!.copyWith(
@@ -356,7 +356,7 @@ class FileEntryCard extends StatelessWidget {
                     children: [
                       Padding(
                         padding: const EdgeInsets.only(right: 8, bottom: 10),
-                        child: _Thumbnail(path: path, name: item.name),
+                        child: _Thumbnail(path: path, name: item.displayName),
                       ),
                       row,
                     ],

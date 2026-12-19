@@ -1068,12 +1068,21 @@ xcrun devicectl device process launch --device $DEV --terminate-existing app.fer
 | 方法 | iOS（`ios/Runner/ReceivedFiles.swift`） | macOS（`macos/Runner/ReceivedFiles.swift`） | Android（`ReceivedFiles.kt`） | Windows（`runner/received_files.cpp`） |
 |---|---|---|---|---|
 | `setFilesRoot` | 记下 `<数据目录>/files`，只认第一次 | 同左 | 同左 | 同左 |
-| `preview` | `QLPreviewController`（关闭 Markup 编辑）；`canPreview` 为否回 `noApp` | `QLPreviewPanel`（窗口接管面板） | `ACTION_VIEW` + FileProvider 地址；没有应用回 `noApp` | `ShellExecuteEx`（不弹系统的选程序框，没有关联回 `noApp`）；程序类拒绝 |
+| `preview` | `QLPreviewController`（关闭 Markup 编辑）；`canPreview` 为否回 `noApp` | `QLPreviewPanel`（窗口接管面板），**显示的是 APFS 克隆副本**（见下） | `ACTION_VIEW` + FileProvider 地址；没有应用回 `noApp` | `ShellExecuteEx`（不弹系统的选程序框，没有关联回 `noApp`）；程序类拒绝 |
 | `openWith` | 系统分享菜单 | 能打开此类文件的应用菜单 +"其他…"（`NSOpenPanel` 选应用） | 系统选择器（`createChooser`） | `SHOpenWithDialog` |
 | `saveToPhone` | 图片 / 视频：`PHPhotoLibrary` 只写入权限存"照片"；其他或"照片"不收：`UIDocumentPickerViewController(forExporting:asCopy:)`（存储到文件） | — | Android 10+ 图片 / 视频写 MediaStore（`Pictures/FerryBeam`、`Movies/FerryBeam`，无需权限）；其他或旧系统：`ACTION_CREATE_DOCUMENT` | — |
 | `pickSaveLocation` | — | `file_selector` 的保存对话框，起始目录"下载"（`downloadsDirectory`） | — | 同左（`FOLDERID_Downloads`） |
 | `copyOut` | — | `FileManager.copyItem` 到临时文件再替换；核对隔离标记，缺了按原值补 | — | 后台线程 `CopyFileW` 到临时文件再 `MoveFileEx` 替换（保留备用数据流） |
 | `dragOut` | — | `NSFilePromiseProvider`：落点给出目录，我们自己复制（同 `copyOut` 的隔离标记处理，重名加"(1)"），只允许复制；结束后给 Flutter 补一个 mouseUp | — | `SHDoDragDrop`（外壳数据对象，只允许复制）；结束后补 `WM_LBUTTONUP`。COM 初始化改为 `OleInitialize` |
+
+**文件名**：另存为的建议名、拖出后的文件名一律用内部文件的名字（路径最后一段，核心库清洗过的），
+不用对方声明的 `FileItem.name`（可能含 `/`、`..`、双向文字控制符）；Windows 拖出用的是外壳对象，名字本来就是磁盘上的。
+界面上显示文件名（时间线、查看器、通知、Android 前台服务标题）一律用 `FileItem.displayName`：去掉 U+202A–202E、U+2066–2069、U+200E/200F，
+防止"invoice<U+202E>fdp.exe"显示成"invoiceexe.pdf"这类伪装。
+
+**macOS Quick Look 的 Markup**：macOS SDK 的 QuickLookUI 头文件里没有 `editingModeFor` 之类的开关（iOS 有，已设 `.disabled`），
+而 Markup 会直接存回它显示的文件。所以预览前先在 `$TMPDIR/FerryBeam-preview/<随机>/` 里做一个 `clonefile` 克隆（APFS 上不占空间；
+不支持克隆的卷上退回复制），面板显示克隆；预览结束和下次启动时删掉这个目录。实测 `clonefile` 原样保留 `com.apple.quarantine`。
 
 所有原生实现都再核对一次路径：规范化（解开符号链接）后必须在 `<数据目录>/files/` 下、是普通文件、不是 `.fbpart`，否则拒绝。
 
@@ -1107,7 +1116,7 @@ Windows 程序文件不打开、未下载的文件点了不动、手机发送走
 - 电脑"另存为"用系统保存对话框（可改名、可确认覆盖）+ 原生复制 + `mark_exported`，不用核心库的 `export`（主管同意）。
 - **待办（主管决定本轮不做）**：多个文件一次保存 / 按文件夹（`rel_path`）整体导出；导出大文件的进度；iPad 上把文件拖出；
   iOS 分享菜单里"存储到文件"不记为"已保存过"；Windows 打开内部文件时没有"来自网络"标记（Mark of the Web）；
-  Android 旧版本存在 `Download/FerryBeam` 的外部文件在手机上不能预览、没有操作按钮；macOS `QLPreviewPanel` 的 Markup 是否会改到内部文件未核实；
+  Android 旧版本存在 `Download/FerryBeam` 的外部文件在手机上不能预览、没有操作按钮；
   Windows 原生代码未编译、拖出后补发 `WM_LBUTTONUP` 的效果未验证。
 
 ### 11.4 构建与本机验证（2026-11-16，接上 core-storage 的桥接层之后）

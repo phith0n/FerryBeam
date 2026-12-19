@@ -312,8 +312,14 @@ class NoopPlatformServices implements PlatformServices {
     return phoneSaveResult;
   }
 
+  /// Names offered in "Save as" dialogs.
+  final List<String> suggestedNames = [];
+
   @override
-  Future<String?> pickSaveLocation(String suggestedName) async => saveLocation;
+  Future<String?> pickSaveLocation(String suggestedName) async {
+    suggestedNames.add(suggestedName);
+    return saveLocation;
+  }
 
   @override
   Future<void> copyOut(String source, String destination) async =>

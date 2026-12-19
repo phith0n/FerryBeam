@@ -527,6 +527,14 @@ class FakeBackend implements FerryBeamBackend {
     return id;
   }
 
+  /// Points a file entry at [path] (tests: what the core wrote to disk).
+  void simulateLocalPath(ItemId id, String path) {
+    final file = _file(id);
+    if (file == null) return;
+    _replace(file.copyWith(localPath: path));
+    _events.add(const TimelineChanged());
+  }
+
   ItemId simulateIncomingFile(String fromId, String name, int size) {
     final id = _nextId(fromId);
     _append(
