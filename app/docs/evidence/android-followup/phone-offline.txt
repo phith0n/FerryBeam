@@ -1,0 +1,23 @@
+﻿11-16 02:14:52.317 I/FerryBeam(10346): network changed (available), telling the core
+11-16 02:14:52.320 I/FerryBeam(10346): network changed (link properties), telling the core
+11-16 02:14:52.566 I/flutter (10346): 2026-11-16T02:14:52.566045 FB_TEST ready id=0da2cafa337e4a946798b5c511b27711f6b165d01508b8f946b1b1d940331e10 name=Pixel 8 members=1
+11-16 02:14:52.569 E/ferrybeam_bridge::diag(10346): ERROR iroh::socket::transports::relay: relay_recv_channel closed
+11-16 02:14:52.620 I/flutter (10346): 2026-11-16T02:14:52.620225 FB_TEST relay policy set to offline; relay in use: none
+11-16 02:14:52.620 I/flutter (10346): 2026-11-16T02:14:52.620316 FB_TEST joining
+11-16 02:14:54.180 I/flutter (10346): 2026-11-16T02:14:54.180326 FB_TEST peer 565b203c18 is direct
+11-16 02:14:54.188 I/flutter (10346): 2026-11-16T02:14:54.188212 FB_TEST joined in 1567 ms; members=2
+11-16 02:14:54.193 I/flutter (10346): 2026-11-16T02:14:54.193896 FB_TEST peer 565b203c18 is offline
+11-16 02:14:54.194 I/flutter (10346): 2026-11-16T02:14:54.194106 FB_TEST peer 565b203c18 is direct
+11-16 02:14:54.574 I/flutter (10346): 2026-11-16T02:14:54.574416 FB_TEST timeline +text from peer: "offline 你好"
+11-16 02:14:54.575 I/flutter (10346): 2026-11-16T02:14:54.575104 FB_TEST received text from PC-O: "offline 你好"
+11-16 02:14:54.607 I/flutter (10346): 2026-11-16T02:14:54.607046 FB_TEST timeline +file from peer: offline-W-30M.bin size=31457280 state=remote path=null
+11-16 02:14:54.607 I/flutter (10346): 2026-11-16T02:14:54.607141 FB_TEST received file entry offline-W-30M.bin size=31457280 state=remote
+11-16 02:14:54.609 I/flutter (10346): 2026-11-16T02:14:54.609045 FB_TEST download requested for offline-W-30M.bin
+11-16 02:14:56.370 I/flutter (10346): 2026-11-16T02:14:56.370389 FB_TEST generated /data/user/0/app.ferrybeam/code_cache/offline-P-30M.bin (30 MiB)
+11-16 02:14:56.370 I/flutter (10346): 2026-11-16T02:14:56.370578 FB_TEST peer PC-O connected via direct
+11-16 02:14:56.374 I/flutter (10346): 2026-11-16T02:14:56.374804 FB_TEST sent text "offline_hello_from_Pixel"
+11-16 02:14:56.382 I/flutter (10346): 2026-11-16T02:14:56.382555 FB_TEST timeline +text from this device: "offline_hello_from_Pixel"
+11-16 02:14:56.437 I/flutter (10346): 2026-11-16T02:14:56.437036 FB_TEST sent files /data/user/0/app.ferrybeam/code_cache/offline-P-30M.bin (round 1); prepared in 62 ms
+11-16 02:14:56.441 I/flutter (10346): 2026-11-16T02:14:56.441378 FB_TEST timeline +file from this device: offline-P-30M.bin size=31457280 state=local path=/data/user/0/app.ferrybeam/code_cache/offline-P-30M.bin
+11-16 02:14:56.553 I/flutter (10346): 2026-11-16T02:14:56.553224 FB_TEST download done offline-W-30M.bin size=31457280 elapsed_ms=945 MiB/s=31.7 via=direct saved=/storage/emulated/0/Download/FerryBeam/offline-W-30M.bin
+11-16 02:14:57.287 I/flutter (10346): 2026-11-16T02:14:57.287778 FB_TEST upload done item=0da2cafa#4 bytes=31457280/31457280 via=direct

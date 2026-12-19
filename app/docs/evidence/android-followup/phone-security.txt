@@ -1,0 +1,2 @@
+﻿11-16 02:05:56.836  8166  8189 I FerryBeam: network changed (available), telling the core
+11-16 02:05:56.838  8166  8189 I FerryBeam: network changed (link properties), telling the core

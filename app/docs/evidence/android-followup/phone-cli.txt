@@ -1,0 +1,20 @@
+﻿11-16 02:15:03.168 I/FerryBeam(10693): network changed (available), telling the core
+11-16 02:15:03.170 I/FerryBeam(10693): network changed (link properties), telling the core
+11-16 02:15:03.408 I/flutter (10693): 2026-11-16T02:15:03.407778 FB_TEST ready id=831605f289a03a4835731cba27106981872c53d68f5f126587391aec5893b6f7 name=Pixel 8 members=1
+11-16 02:15:03.408 I/flutter (10693): 2026-11-16T02:15:03.408176 FB_TEST joining
+11-16 02:15:03.777 I/flutter (10693): 2026-11-16T02:15:03.777118 FB_TEST joined in 368 ms; members=2
+11-16 02:15:03.781 I/flutter (10693): 2026-11-16T02:15:03.781431 FB_TEST peer dbe8ddb074 is direct
+11-16 02:15:04.343 I/flutter (10693): 2026-11-16T02:15:04.342871 FB_TEST timeline +text from peer: "hello Pixel, this is the CLI"
+11-16 02:15:04.343 I/flutter (10693): 2026-11-16T02:15:04.343580 FB_TEST received text from CLI-PC: "hello Pixel, this is the CLI"
+11-16 02:15:04.376 I/flutter (10693): 2026-11-16T02:15:04.376814 FB_TEST timeline +file from peer: from-cli-25M.bin size=26214400 state=remote path=null
+11-16 02:15:04.377 I/flutter (10693): 2026-11-16T02:15:04.377112 FB_TEST received file entry from-cli-25M.bin size=26214400 state=remote
+11-16 02:15:04.382 I/flutter (10693): 2026-11-16T02:15:04.382776 FB_TEST download requested for from-cli-25M.bin
+11-16 02:15:05.937 I/flutter (10693): 2026-11-16T02:15:05.937659 FB_TEST generated /data/user/0/app.ferrybeam/code_cache/to-cli-25M.bin (25 MiB)
+11-16 02:15:05.937 I/flutter (10693): 2026-11-16T02:15:05.937946 FB_TEST peer CLI-PC connected via direct
+11-16 02:15:05.942 I/flutter (10693): 2026-11-16T02:15:05.942237 FB_TEST sent text "hello_CLI_from_Pixel"
+11-16 02:15:05.944 I/flutter (10693): 2026-11-16T02:15:05.944487 FB_TEST timeline +text from this device: "hello_CLI_from_Pixel"
+11-16 02:15:05.996 I/flutter (10693): 2026-11-16T02:15:05.996820 FB_TEST sent files /data/user/0/app.ferrybeam/code_cache/to-cli-25M.bin (round 1); prepared in 54 ms
+11-16 02:15:06.001 I/flutter (10693): 2026-11-16T02:15:06.001344 FB_TEST timeline +file from this device: to-cli-25M.bin size=26214400 state=local path=/data/user/0/app.ferrybeam/code_cache/to-cli-25M.bin
+11-16 02:15:06.343 I/flutter (10693): 2026-11-16T02:15:06.343268 FB_TEST download done from-cli-25M.bin size=26214400 elapsed_ms=965 MiB/s=25.9 via=direct saved=/storage/emulated/0/Download/FerryBeam/from-cli-25M.bin
+11-16 02:15:07.033 I/flutter (10693): 2026-11-16T02:15:07.033796 FB_TEST upload done item=831605f2#4 bytes=26214400/26214400 via=direct
+11-16 02:15:09.545 I/flutter (10693): 2026-11-16T02:15:09.544844 FB_TEST peer dbe8ddb074 is offline

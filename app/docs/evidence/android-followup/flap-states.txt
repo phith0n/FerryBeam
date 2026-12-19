@@ -1,0 +1,17 @@
+﻿11-16 02:06:22.481 I/flutter ( 8561): 2026-11-16T02:06:22.481730 FB_TEST peer 1c730de9b4 is direct
+11-16 02:06:24.482 I/flutter ( 8561): 2026-11-16T02:06:24.482666 FB_TEST peer PC-W connected via direct
+11-16 02:06:31.325 I/flutter ( 8561): 2026-11-16T02:06:31.325616 FB_TEST download done speed-120M.bin size=125829120 elapsed_ms=3716 MiB/s=32.3 via=direct saved=/storage/emulated/0/Download/FerryBeam/speed-120M.bin
+11-16 02:12:06.423 I/flutter ( 8561): 2026-11-16T02:12:06.423478 FB_TEST download done idle-40M.bin size=41943040 elapsed_ms=1733 MiB/s=23.1 via=direct saved=/storage/emulated/0/Download/FerryBeam/idle-40M.bin
+11-16 02:13:06.250 I/flutter ( 8561): 2026-11-16T02:13:06.249651 FB_TEST download done idle-40M.bin size=41943040 elapsed_ms=1471 MiB/s=27.2 via=direct saved=/storage/emulated/0/Download/FerryBeam/idle-40M (1).bin
+11-16 02:14:06.402 I/flutter ( 8561): 2026-11-16T02:14:06.402559 FB_TEST download done idle-40M.bin size=41943040 elapsed_ms=1585 MiB/s=25.2 via=direct saved=/storage/emulated/0/Download/FerryBeam/idle-40M (2).bin
+2026-11-16T02:06:21.694553 FB_TEST peer 632c9b446e is direct
+2026-11-16T02:06:21.776345 FB_TEST peer Pixel 8 connected via direct
+2026-11-16T02:06:25.738595 FB_TEST peer Pixel 8 connected via direct
+2026-11-16T02:06:28.952376 FB_TEST upload done item=1c730de9#5 bytes=125829120/125829120 via=direct
+2026-11-16T02:06:32.809860 FB_TEST peer Pixel 8 connected via direct
+2026-11-16T02:12:02.815970 FB_TEST before send: Pixel 8 is direct
+2026-11-16T02:12:04.360671 FB_TEST upload done item=1c730de9#8 bytes=41943040/41943040 via=direct
+2026-11-16T02:13:02.852770 FB_TEST before send: Pixel 8 is direct
+2026-11-16T02:13:04.218114 FB_TEST upload done item=1c730de9#9 bytes=41943040/41943040 via=direct
+2026-11-16T02:14:02.901801 FB_TEST before send: Pixel 8 is direct
+2026-11-16T02:14:04.355835 FB_TEST upload done item=1c730de9#10 bytes=41943040/41943040 via=direct

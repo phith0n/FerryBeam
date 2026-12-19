@@ -1,0 +1,121 @@
+﻿1794765980129 DEBUG iroh::_events::conn::incoming:  remote_addr=Ip(192.168.1.111:40045)
+1794765980140 DEBUG iroh::_events::conn::connected:  conn_id=1509454867056 side=Server remote_id=632c9b446e alpn=ferrybeam/pair/1
+1794765980140 DEBUG iroh::_events::path::open:  remote=632c9b446e conn_id=1509454867056 path_id=0 network_path=Ip(192.168.1.103->192.168.1.111:40045)
+1794765980140 DEBUG iroh::_events::path::set_status:  remote=632c9b446e conn_id=1509454867056 path_id=0 network_path=Ip(192.168.1.103->192.168.1.111:40045) status=Backup prev_status=Available
+1794765980140 DEBUG iroh::_events::path::selected:  remote=632c9b446e network_path=Ip(192.168.1.103->192.168.1.111:40045) prev_network_path=None
+1794765980140 DEBUG iroh::_events::path::set_status:  remote=632c9b446e conn_id=1509454867056 path_id=0 network_path=Ip(192.168.1.103->192.168.1.111:40045) status=Available prev_status=Backup
+1794765980142 DEBUG iroh::socket::remote_map::remote_state: connections are not good enough, triggering holepunching
+1794765981651 DEBUG iroh::_events::conn::connecting:  remote_id=632c9b446e alpn=ferrybeam/sync/1
+1794765981663 DEBUG iroh::_events::conn::connected:  conn_id=1509454866640 side=Client remote_id=632c9b446e alpn=ferrybeam/sync/1
+1794765981663 DEBUG iroh::_events::path::open:  remote=632c9b446e conn_id=1509454866640 path_id=0 network_path=Ip(192.168.1.103->192.168.1.111:40045)
+1794765981667 DEBUG iroh::_events::conn::closed:  conn_id=1509454867056 remote_id=632c9b446e reason=ApplicationClosed(ApplicationClose { error_code: 0, reason: b"" })
+1794765981670 DEBUG iroh::_events::conn::incoming:  remote_addr=Ip(192.168.1.111:40045)
+1794765981682 DEBUG iroh::_events::conn::connected:  conn_id=1509470483328 side=Server remote_id=632c9b446e alpn=ferrybeam/sync/1
+1794765981682 DEBUG iroh::_events::path::open:  remote=632c9b446e conn_id=1509470483328 path_id=0 network_path=Ip(192.168.1.103->192.168.1.111:40045)
+1794765981708 DEBUG iroh::_events::conn::closed:  conn_id=1509470483328 remote_id=632c9b446e reason=LocallyClosed
+1794765982450 DEBUG iroh::_events::conn::incoming:  remote_addr=Relay { url: RelayUrl("https://usw1-1.relay.n0.iroh.link./"), endpoint_id: PublicKey(632c9b446ec42b57a36adcb2a459fa87bb1661611cce6cb155f1b921902978be) }
+1794765985545 DEBUG iroh::_events::conn::connecting:  remote_id=632c9b446e alpn=ferrybeam/sync/1
+1794765985559 DEBUG iroh::_events::conn::connected:  conn_id=2625810338832 side=Client remote_id=632c9b446e alpn=ferrybeam/sync/1
+1794765985559 DEBUG iroh::_events::path::open:  remote=632c9b446e conn_id=2625810338832 path_id=0 network_path=Ip(192.168.1.103->192.168.1.111:40045)
+1794765985559 DEBUG iroh::_events::path::set_status:  remote=632c9b446e conn_id=2625810338832 path_id=0 network_path=Ip(192.168.1.103->192.168.1.111:40045) status=Backup prev_status=Available
+1794765985559 DEBUG iroh::_events::path::selected:  remote=632c9b446e network_path=Ip(192.168.1.103->192.168.1.111:40045) prev_network_path=None
+1794765985559 DEBUG iroh::_events::path::set_status:  remote=632c9b446e conn_id=2625810338832 path_id=0 network_path=Ip(192.168.1.103->192.168.1.111:40045) status=Available prev_status=Backup
+1794765985874 DEBUG iroh::_events::conn::incoming:  remote_addr=Ip(192.168.1.111:40045)
+1794765985883 DEBUG iroh::_events::conn::connected:  conn_id=2625811915232 side=Server remote_id=632c9b446e alpn=ferrybeam/xfer/1
+1794765985883 DEBUG iroh::_events::path::open:  remote=632c9b446e conn_id=2625811915232 path_id=0 network_path=Ip(192.168.1.103->192.168.1.111:40045)
+1794765992613 DEBUG iroh::_events::conn::connecting:  remote_id=632c9b446e alpn=ferrybeam/sync/1
+1794765992627 DEBUG iroh::_events::conn::connected:  conn_id=2355551191968 side=Client remote_id=632c9b446e alpn=ferrybeam/sync/1
+1794765992627 DEBUG iroh::_events::path::open:  remote=632c9b446e conn_id=2355551191968 path_id=0 network_path=Ip(192.168.1.103->192.168.1.111:40045)
+1794765992627 DEBUG iroh::_events::path::set_status:  remote=632c9b446e conn_id=2355551191968 path_id=0 network_path=Ip(192.168.1.103->192.168.1.111:40045) status=Backup prev_status=Available
+1794765992627 DEBUG iroh::_events::path::selected:  remote=632c9b446e network_path=Ip(192.168.1.103->192.168.1.111:40045) prev_network_path=None
+1794765992627 DEBUG iroh::_events::path::set_status:  remote=632c9b446e conn_id=2355551191968 path_id=0 network_path=Ip(192.168.1.103->192.168.1.111:40045) status=Available prev_status=Backup
+1794765992983 DEBUG iroh::_events::path::open:  remote=632c9b446e conn_id=2355551191968 path_id=1 network_path=Relay(https://aps1-1.relay.n0.iroh.link./, 632c9b446e)
+1794765992994 WARN iroh::socket::transports::relay::actor: The relay is rate-limiting this endpoint; outbound relay traffic is being throttled. Send less data over the relay, or, if you operate this relay, raise Limits::client_rx. Read more about rate limiting at https://docs.iroh.computer/relays/rate-limiting
+1794766172623 DEBUG iroh::socket::remote_map::remote_state: connections are not good enough, triggering holepunching
+1794766232618 DEBUG iroh::socket::remote_map::remote_state: connections are not good enough, triggering holepunching
+1794766292627 DEBUG iroh::socket::remote_map::remote_state: connections are not good enough, triggering holepunching
+1794766322925 DEBUG iroh::_events::conn::incoming:  remote_addr=Ip(192.168.1.111:40045)
+1794766322938 DEBUG iroh::_events::conn::connected:  conn_id=2355715372704 side=Server remote_id=632c9b446e alpn=ferrybeam/xfer/1
+1794766322938 DEBUG iroh::_events::path::open:  remote=632c9b446e conn_id=2355715372704 path_id=0 network_path=Ip(192.168.1.103->192.168.1.111:40045)
+1794766326408 DEBUG iroh::_events::path::open:  remote=632c9b446e conn_id=2355715372704 path_id=1 network_path=Relay(https://aps1-1.relay.n0.iroh.link./, 632c9b446e)
+1794766326408 DEBUG iroh::_events::path::set_status:  remote=632c9b446e conn_id=2355715372704 path_id=1 network_path=Relay(https://aps1-1.relay.n0.iroh.link./, 632c9b446e) status=Backup prev_status=Available
+1794766326409 DEBUG iroh::_events::path::open:  remote=632c9b446e conn_id=2355715372704 path_id=2 network_path=Relay(https://aps1-1.relay.n0.iroh.link./, 632c9b446e)
+1794766326409 DEBUG iroh::_events::path::set_status:  remote=632c9b446e conn_id=2355715372704 path_id=2 network_path=Relay(https://aps1-1.relay.n0.iroh.link./, 632c9b446e) status=Backup prev_status=Available
+1794766352617 DEBUG iroh::socket::remote_map::remote_state: connections are not good enough, triggering holepunching
+1794766355149 DEBUG iroh::_events::conn::closed:  conn_id=2355715372704 remote_id=632c9b446e reason=ApplicationClosed(ApplicationClose { error_code: 0, reason: b"idle" })
+1794766383011 DEBUG iroh::_events::conn::incoming:  remote_addr=Ip(192.168.1.111:40045)
+1794766383018 DEBUG iroh::_events::conn::connected:  conn_id=2353649039616 side=Server remote_id=632c9b446e alpn=ferrybeam/xfer/1
+1794766383018 DEBUG iroh::_events::path::open:  remote=632c9b446e conn_id=2353649039616 path_id=0 network_path=Ip(192.168.1.103->192.168.1.111:40045)
+1794766383379 DEBUG iroh::_events::path::open:  remote=632c9b446e conn_id=2353649039616 path_id=1 network_path=Relay(https://aps1-1.relay.n0.iroh.link./, 632c9b446e)
+1794766383379 DEBUG iroh::_events::path::set_status:  remote=632c9b446e conn_id=2353649039616 path_id=1 network_path=Relay(https://aps1-1.relay.n0.iroh.link./, 632c9b446e) status=Backup prev_status=Available
+1794766383379 DEBUG iroh::_events::path::open:  remote=632c9b446e conn_id=2353649039616 path_id=2 network_path=Relay(https://aps1-1.relay.n0.iroh.link./, 632c9b446e)
+1794766383379 DEBUG iroh::_events::path::set_status:  remote=632c9b446e conn_id=2353649039616 path_id=2 network_path=Relay(https://aps1-1.relay.n0.iroh.link./, 632c9b446e) status=Backup prev_status=Available
+1794766412615 DEBUG iroh::socket::remote_map::remote_state: connections are not good enough, triggering holepunching
+1794766415150 DEBUG iroh::_events::conn::closed:  conn_id=2353649039616 remote_id=632c9b446e reason=ApplicationClosed(ApplicationClose { error_code: 0, reason: b"idle" })
+1794766443034 DEBUG iroh::_events::conn::incoming:  remote_addr=Ip(192.168.1.111:40045)
+1794766443043 DEBUG iroh::_events::conn::connected:  conn_id=2355716961728 side=Server remote_id=632c9b446e alpn=ferrybeam/xfer/1
+1794766443044 DEBUG iroh::_events::path::open:  remote=632c9b446e conn_id=2355716961728 path_id=0 network_path=Ip(192.168.1.103->192.168.1.111:40045)
+1794766444403 DEBUG iroh::_events::path::open:  remote=632c9b446e conn_id=2355716961728 path_id=1 network_path=Relay(https://aps1-1.relay.n0.iroh.link./, 632c9b446e)
+1794766444403 DEBUG iroh::_events::path::set_status:  remote=632c9b446e conn_id=2355716961728 path_id=1 network_path=Relay(https://aps1-1.relay.n0.iroh.link./, 632c9b446e) status=Backup prev_status=Available
+1794766444403 DEBUG iroh::_events::path::open:  remote=632c9b446e conn_id=2355716961728 path_id=2 network_path=Relay(https://aps1-1.relay.n0.iroh.link./, 632c9b446e)
+1794766444403 DEBUG iroh::_events::path::set_status:  remote=632c9b446e conn_id=2355716961728 path_id=2 network_path=Relay(https://aps1-1.relay.n0.iroh.link./, 632c9b446e) status=Backup prev_status=Available
+1794766446216 DEBUG iroh::_events::conn::incoming:  remote_addr=Ip(192.168.1.111:40045)
+1794766446233 DEBUG iroh::_events::conn::connected:  conn_id=2353643389920 side=Server remote_id=632c9b446e alpn=ferrybeam/sync/1
+1794766446233 DEBUG iroh::_events::path::open:  remote=632c9b446e conn_id=2353643389920 path_id=0 network_path=Ip(192.168.1.103->192.168.1.111:40045)
+1794766446235 DEBUG ferrybeam_core::sync: sync read ended: network error: connection lost peer=632c9b446e
+1794766446235 DEBUG iroh::_events::conn::closed:  conn_id=2355551191968 remote_id=632c9b446e reason=LocallyClosed
+1794766446605 DEBUG iroh::_events::conn::connecting:  remote_id=632c9b446e alpn=ferrybeam/xfer/1
+1794766446614 DEBUG iroh::_events::conn::connected:  conn_id=2355716962048 side=Client remote_id=632c9b446e alpn=ferrybeam/xfer/1
+1794766446614 DEBUG iroh::_events::path::open:  remote=632c9b446e conn_id=2355716962048 path_id=0 network_path=Ip(192.168.1.103->192.168.1.111:40045)
+1794766447349 DEBUG iroh::_events::path::open:  remote=632c9b446e conn_id=2353643389920 path_id=1 network_path=Relay(https://usw1-1.relay.n0.iroh.link./, 632c9b446e)
+1794766447349 DEBUG iroh::_events::path::set_status:  remote=632c9b446e conn_id=2353643389920 path_id=1 network_path=Relay(https://usw1-1.relay.n0.iroh.link./, 632c9b446e) status=Backup prev_status=Available
+1794766449968 DEBUG iroh::_events::path::open:  remote=632c9b446e conn_id=2355716962048 path_id=1 network_path=Relay(https://aps1-1.relay.n0.iroh.link./, 632c9b446e)
+1794766454824 DEBUG iroh::_events::conn::connecting:  remote_id=632c9b446e alpn=ferrybeam/sync/1
+1794766454845 DEBUG iroh::_events::conn::connected:  conn_id=2501710149520 side=Client remote_id=632c9b446e alpn=ferrybeam/sync/1
+1794766454845 DEBUG iroh::_events::path::open:  remote=632c9b446e conn_id=2501710149520 path_id=0 network_path=Ip(192.168.1.103->192.168.1.111:40045)
+1794766454845 DEBUG iroh::_events::path::set_status:  remote=632c9b446e conn_id=2501710149520 path_id=0 network_path=Ip(192.168.1.103->192.168.1.111:40045) status=Backup prev_status=Available
+1794766454845 DEBUG iroh::_events::path::selected:  remote=632c9b446e network_path=Ip(192.168.1.103->192.168.1.111:40045) prev_network_path=None
+1794766454845 DEBUG iroh::_events::path::set_status:  remote=632c9b446e conn_id=2501710149520 path_id=0 network_path=Ip(192.168.1.103->192.168.1.111:40045) status=Available prev_status=Backup
+1794766455193 DEBUG iroh::_events::path::open:  remote=632c9b446e conn_id=2501710149520 path_id=1 network_path=Relay(https://aps1-1.relay.n0.iroh.link./, 632c9b446e)
+1794766455205 WARN iroh::socket::transports::relay::actor: The relay is rate-limiting this endpoint; outbound relay traffic is being throttled. Send less data over the relay, or, if you operate this relay, raise Limits::client_rx. Read more about rate limiting at https://docs.iroh.computer/relays/rate-limiting
+1794766455211 DEBUG iroh::_events::conn::incoming:  remote_addr=Ip(192.168.1.111:40045)
+1794766455217 DEBUG iroh::_events::conn::connected:  conn_id=2501546668528 side=Server remote_id=632c9b446e alpn=ferrybeam/xfer/1
+1794766455218 DEBUG iroh::_events::path::open:  remote=632c9b446e conn_id=2501546668528 path_id=0 network_path=Ip(192.168.1.103->192.168.1.111:40045)
+1794766455577 DEBUG iroh::_events::path::open:  remote=632c9b446e conn_id=2501546668528 path_id=2 network_path=Relay(https://aps1-1.relay.n0.iroh.link./, 632c9b446e)
+1794766455577 DEBUG iroh::_events::path::set_status:  remote=632c9b446e conn_id=2501546668528 path_id=2 network_path=Relay(https://aps1-1.relay.n0.iroh.link./, 632c9b446e) status=Backup prev_status=Available
+1794766462631 DEBUG iroh::_events::conn::incoming:  remote_addr=Ip(192.168.1.111:40045)
+1794766462640 DEBUG iroh::_events::conn::connected:  conn_id=2501721923568 side=Server remote_id=632c9b446e alpn=ferrybeam/sync/1
+1794766462640 DEBUG iroh::_events::path::open:  remote=632c9b446e conn_id=2501721923568 path_id=0 network_path=Ip(192.168.1.103->192.168.1.111:40045)
+1794766462640 DEBUG ferrybeam_core::sync: sync read ended: network error: connection lost peer=632c9b446e
+1794766462640 DEBUG iroh::_events::conn::closed:  conn_id=2501710149520 remote_id=632c9b446e reason=LocallyClosed
+1794766462856 DEBUG iroh::_events::conn::incoming:  remote_addr=Ip(192.168.1.111:40045)
+1794766462862 DEBUG iroh::_events::conn::connected:  conn_id=2501773923968 side=Server remote_id=632c9b446e alpn=ferrybeam/xfer/1
+1794766462862 DEBUG iroh::_events::path::open:  remote=632c9b446e conn_id=2501773923968 path_id=0 network_path=Ip(192.168.1.103->192.168.1.111:40045)
+1794766463729 DEBUG iroh::_events::path::open:  remote=632c9b446e conn_id=2501721923568 path_id=1 network_path=Relay(https://euc1-1.relay.n0.iroh.link./, 632c9b446e)
+1794766463729 DEBUG iroh::_events::path::set_status:  remote=632c9b446e conn_id=2501721923568 path_id=1 network_path=Relay(https://euc1-1.relay.n0.iroh.link./, 632c9b446e) status=Backup prev_status=Available
+1794766463729 DEBUG iroh::_events::path::open:  remote=632c9b446e conn_id=2501773923968 path_id=1 network_path=Relay(https://euc1-1.relay.n0.iroh.link./, 632c9b446e)
+1794766463729 DEBUG iroh::_events::path::set_status:  remote=632c9b446e conn_id=2501773923968 path_id=1 network_path=Relay(https://euc1-1.relay.n0.iroh.link./, 632c9b446e) status=Backup prev_status=Available
+1794766470978 DEBUG iroh::_events::conn::incoming:  remote_addr=Ip(192.168.1.111:40045)
+1794766471006 DEBUG iroh::_events::conn::connected:  conn_id=2500808650992 side=Server remote_id=632c9b446e alpn=ferrybeam/sync/1
+1794766471006 DEBUG iroh::_events::path::open:  remote=632c9b446e conn_id=2500808650992 path_id=0 network_path=Ip(192.168.1.103->192.168.1.111:40045)
+1794766471006 DEBUG iroh::_events::conn::closed:  conn_id=2501721923568 remote_id=632c9b446e reason=LocallyClosed
+1794766472014 DEBUG iroh::_events::path::open:  remote=632c9b446e conn_id=2500808650992 path_id=1 network_path=Relay(https://euc1-1.relay.n0.iroh.link./, 632c9b446e)
+1794766472014 DEBUG iroh::_events::path::set_status:  remote=632c9b446e conn_id=2500808650992 path_id=1 network_path=Relay(https://euc1-1.relay.n0.iroh.link./, 632c9b446e) status=Backup prev_status=Available
+1794766472072 DEBUG iroh::_events::conn::connecting:  remote_id=632c9b446e alpn=ferrybeam/xfer/1
+1794766472081 DEBUG iroh::_events::conn::connected:  conn_id=2501718279744 side=Client remote_id=632c9b446e alpn=ferrybeam/xfer/1
+1794766472081 DEBUG iroh::_events::path::open:  remote=632c9b446e conn_id=2501718279744 path_id=0 network_path=Ip(192.168.1.103->192.168.1.111:40045)
+1794766472775 DEBUG iroh::_events::path::open:  remote=632c9b446e conn_id=2501718279744 path_id=2 network_path=Relay(https://euc1-1.relay.n0.iroh.link./, 632c9b446e)
+1794766474010 DEBUG iroh::_events::path::abandoned:  remote=632c9b446e conn_id=2501546668528 path_id=0 network_path=Ip(192.168.1.103->192.168.1.111:40045) reason=TimedOut
+1794766475448 DEBUG iroh::_events::path::open:  remote=632c9b446e conn_id=2501718279744 path_id=1 network_path=Relay(https://aps1-1.relay.n0.iroh.link./, 632c9b446e)
+1794766477797 DEBUG iroh::_events::conn::connecting:  remote_id=632c9b446e alpn=ferrybeam/sync/1
+1794766477809 DEBUG iroh::_events::conn::connected:  conn_id=2603841948592 side=Client remote_id=632c9b446e alpn=ferrybeam/sync/1
+1794766477809 DEBUG iroh::_events::path::open:  remote=632c9b446e conn_id=2603841948592 path_id=0 network_path=Ip(192.168.1.103->192.168.1.111:40045)
+1794766477809 DEBUG iroh::_events::path::set_status:  remote=632c9b446e conn_id=2603841948592 path_id=0 network_path=Ip(192.168.1.103->192.168.1.111:40045) status=Backup prev_status=Available
+1794766477809 DEBUG iroh::_events::path::selected:  remote=632c9b446e network_path=Ip(192.168.1.103->192.168.1.111:40045) prev_network_path=None
+1794766477809 DEBUG iroh::_events::path::set_status:  remote=632c9b446e conn_id=2603841948592 path_id=0 network_path=Ip(192.168.1.103->192.168.1.111:40045) status=Available prev_status=Backup
+1794766478031 DEBUG iroh::_events::conn::connecting:  remote_id=632c9b446e alpn=ferrybeam/xfer/1
+1794766478041 DEBUG iroh::_events::conn::connected:  conn_id=2603836232400 side=Client remote_id=632c9b446e alpn=ferrybeam/xfer/1
+1794766478041 DEBUG iroh::_events::path::open:  remote=632c9b446e conn_id=2603836232400 path_id=0 network_path=Ip(192.168.1.103->192.168.1.111:40045)
+1794766478396 DEBUG iroh::_events::path::open:  remote=632c9b446e conn_id=2603841948592 path_id=1 network_path=Relay(https://aps1-1.relay.n0.iroh.link./, 632c9b446e)
+1794766478398 DEBUG iroh::_events::path::open:  remote=632c9b446e conn_id=2603836232400 path_id=1 network_path=Relay(https://aps1-1.relay.n0.iroh.link./, 632c9b446e)
+1794766478404 WARN iroh::socket::transports::relay::actor: The relay is rate-limiting this endpoint; outbound relay traffic is being throttled. Send less data over the relay, or, if you operate this relay, raise Limits::client_rx. Read more about rate limiting at https://docs.iroh.computer/relays/rate-limiting

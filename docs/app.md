@@ -179,7 +179,7 @@ Android 清单加了 `android:allowBackup="false"`：设备身份不应随备份
 |---|---|---|
 | 1 | 共享实例 `shutdown()` 后数据库文件仍被占用 | **已修复并验证**：端到端测试关闭两个节点后直接 `tmp.delete(recursive: true)` 成功 |
 | 2 | 对端被强杀后约 30 秒才重连 | **已修复并验证**：`e2e_windows.ps1` 第二阶段 B 重启后 4 秒内续传完成 1 GB（之前 31 秒才重连） |
-| 3 | 同一局域网的成员路径在直连 / 中转之间跳变 | 核心库只加了防护（中转需连续 15 秒才询问、降级需持续 3 秒才上报）。Windows 双实例空闲 8 分钟**未再观察到跳变**（见 4.x 节"路径观察"）；但"强杀并重启接收方"那一轮里，发送方 A 在续传完成时报告 `upload … via=relay`，随后 `peer … is relay`，接收方同时报告 `via=direct`——两端对同一条连接的路径判断不一致，仍值得核心负责人看。手机上的观察待补（`android_followup.ps1 -Phases pair,flap`） |
+| 3 | 同一局域网的成员路径在直连 / 中转之间跳变 | 核心库只加了防护（中转需连续 15 秒才询问、降级需持续 3 秒才上报）。Windows 双实例空闲 8 分钟**未再观察到跳变**（见 4.x 节"路径观察"）；但"强杀并重启接收方"那一轮里，发送方 A 在续传完成时报告 `upload … via=relay`，随后 `peer … is relay`，接收方同时报告 `via=direct`——两端对同一条连接的路径判断不一致，仍值得核心负责人看。手机与 Windows 之间（2026-11-16，手机保持唤醒）空闲 5.5 分钟也未复现，见第 8 节 Android 补测 |
 | 4 | 完成的文件不带"最后走的路径" | 已提供 `done_path`，桥接层的临时记忆已删除 |
 | 5 | 无网络时 mDNS 告警刷屏 | 应用已在日志过滤里加 `QUIET_LOG_DIRECTIVES`；手机无网络时的效果未实测（手机锁屏期间没有断网条件） |
 | 8 | 安全重做后强杀续传变慢（观察） | `e2e_windows.ps1` 第二阶段两次都通过，但 B 重启后续传要 16–17 秒（重做前 4 秒）：发送方 A 在 B 被强杀后把旧连接报告为 `relay`（`upload aborted … via=relay`、`peer … is relay`），约 9 秒后才回到 `direct`，期间按发送方执行的中转策略不发字节。同一台电脑上不可能真的走中转，和第 3 项的线索一致，转核心负责人 |
@@ -437,18 +437,29 @@ Android 截图用 `adb exec-out screencap -p`（只在 FerryBeam 处于前台时
 
 真机测试时手机已解锁、连在 192.168.1.111；电脑 192.168.1.103，同一网段。电脑上 `ferrybeam.exe`（debug 路径）已有入站放行规则，本次没有出现防火墙提示。
 
-### Android 补测（手机锁屏，以下均**未验证**，用 `tool/android_followup.ps1` 一条命令补）
+### Android 补测（2026-11-16 真机，`tool/android_followup.ps1` 全部阶段 PASS）
 
-| 项 | 对应阶段 |
-|---|---|
-| release 构建下的传输速度 | `flap`（前半） |
-| 手机与 Windows 同一 Wi-Fi 空闲 ≥ 5 分钟的路径观察、空闲后发 ≥ 20 MiB 不弹"是否走中转" | `flap` |
-| 上传进行时前台服务保持（手机作发送方） | `p2w`（脚本在上传期间查 `dumpsys activity services`） |
-| 手机上的续传：Windows → 手机中途 `am force-stop`；手机 → Windows 中途强杀 Windows | `resume` |
-| 两端 `Offline` 策略的全新配对与互传 | `offline` |
-| 命令行端 ↔ 手机 | `cli` |
-| 手机发送大文件（≥ 300 MB）时准备阶段的耗时、准备期间前台服务是否保持 | `p2w` / `resume` 里手机发送 110 MB / 300 MB 时，看 Windows 日志与手机 `FB_TEST … prepared in … ms`；前台服务用 `dumpsys activity services` 查看 |
-| 无网络时 mDNS 告警是否已被压掉 | 不在脚本里；需要手机断网，不能由我们改网络设置 |
+手机 Pixel 8（192.168.1.111）与电脑（192.168.1.103）同一 Wi-Fi；用的是 60a7c33 之后构建的产物（带钩子 / 默认 release APK、
+带钩子的 Windows 包、命令行端 22:45 版）。手机屏幕由主管的后台循环保持唤醒（每 45 秒发唤醒键），所以**手机休眠 / Wi-Fi 省电下的行为不在本次范围内**。
+证据：`app/docs/evidence/android-followup/`（`summary.txt` 是脚本原始结论，`flap-analysis.txt` 是路径观察的整理，其余为筛过并打码的日志）。
+
+| 项 | 结果 | 关键数据 |
+|---|---|---|
+| 默认 APK 的安全检查（`security`） | PASS | 默认 APK 无钩子字符串；`fb_args` 被忽略；`file://` 与本应用提供者的分享 2/2 被拒 |
+| 配对、双向文字（`pair`） | PASS | 用 `fb_args --join=` 加入，4 秒内双向文字到达 |
+| release 速度 Windows → 手机 | PASS | 120 MiB 直连，核心库计 3.7 秒（32 MiB/s），从条目出现到完成约 5.5 秒；哈希一致 |
+| release 速度 手机 → Windows | PASS | 110 MiB 直连 3.0 秒（37 MiB/s）；续传那次 300 MiB 剩余部分 59.5 MiB/s；哈希一致 |
+| 空闲路径观察（`flap`） | PASS，**未复现跳变** | 空闲 330 秒后每 60 秒发 40 MiB，共 3 次：两端只报告过 `direct`，发送方每次 `upload … via=direct`，手机上 0 次"是否走中转"询问；iroh 路径事件在空闲期间 0 次变化 |
+| 手机只在上传时前台服务保持 | PASS（人工采样） | 手机发 300 MiB 期间 `isForeground=true`，上传结束后 4 秒内服务停止（`foreground-service-upload.txt`）。脚本的自动检查原来可能被前面下载留下的服务误判，已改为在条目出现后才检查 |
+| 手机发大文件的准备耗时 | 已测 | 110 MiB 98 ms，300 MiB 294 ms（文件刚生成，在页缓存里；冷文件未测）。准备太快，没观察到准备期间的前台服务 |
+| 续传 Windows → 手机，中途 `am force-stop` | PASS | 300 MiB 收到 114 MB 时强杀，重启后约 1 秒重新直连，7 秒完成；哈希一致 |
+| 续传 手机 → Windows，中途强杀 Windows | PASS | 300 MiB 收到 102 MB 时强杀，重启 6 秒后完成；哈希一致 |
+| 两端 `Offline` 策略全新配对与互传 | PASS | 两端 `relay in use: none`；双向文字、30 MiB 双向文件哈希一致 |
+| 命令行端 ↔ 手机 | PASS | 命令行端常驻 `accept` 手机的加入请求；双向文字、25 MiB 双向文件哈希一致 |
+| 无网络时 mDNS 告警是否已被压掉 | 未验证 | 需要手机断网，不能由我们改网络设置 |
+| 分享菜单的 `content://` 路径、多文件分享、确认框外观、扫码 | 未验证 | 需要人手操作（手工检查清单） |
+
+另外观察到：手机上 iroh 报了 4 次 `The relay is rate-limiting this endpoint`（n0 公共中转对本端限速），都在大文件传完之后，不影响直连传输。
 
 ### 对外入口逐项检查（安全审查后）
 

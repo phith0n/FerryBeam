@@ -1,0 +1,12 @@
+﻿Manual sampling of the phone's foreground service during resume P->W (phone-300M.bin, the phone only uploading;
+its own downloads had finished at 02:14:28). Sampled once per second with
+adb shell dumpsys activity services app.ferrybeam | grep -c isForeground=true
+
+02:14:32 .. 02:14:47  isForeground=true   (upload running; Windows instance killed at 02:14:37 and restarted)
+02:14:44              phone log: upload done item=632c9b44#10 bytes=314572800/314572800 via=direct
+02:14:48 ..           isForeground=false  (service stopped after the upload ended)
+(later samples belong to the next phases)
+
+Preparing on the phone (hashing before the entry appears; files had just been written, so they were in the page cache):
+phone-110M.bin  prepared in 98 ms
+phone-300M.bin  prepared in 294 ms

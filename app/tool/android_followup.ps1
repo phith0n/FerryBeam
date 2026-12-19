@@ -195,7 +195,11 @@ if ($Phases -contains 'flap') {
 if ($Phases -contains 'p2w') {
   Start-Phone '--auto-download --log-timeline --send-generated=phone-110M.bin:110:11'
   # The phone only uploads here: its foreground service must still be up.
-  $fgs = Wait-Until { (Adb shell dumpsys activity services $Pkg) -match 'isForeground=true' } 120
+  # Look only after the entry exists (hashing done, upload starting), so a
+  # service left over from earlier downloads cannot count.
+  $null = Wait-Until { Has "$Work\phone-main.log" 'sent files .*phone-110M' } 120
+  $fgs = Wait-Until { -not (Has "$Work\W.log" 'download done phone-110M.bin') -and
+    ((Adb shell dumpsys activity services $Pkg) -match 'isForeground=true') } 30
   Note "p2w: foreground service seen while the phone was only uploading: $fgs"
   $results.upload_service = $fgs
   $ok = Wait-Until { Has "$Work\W.log" 'download done phone-110M.bin' } 300

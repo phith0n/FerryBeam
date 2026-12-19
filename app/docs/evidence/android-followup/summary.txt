@@ -1,3 +1,33 @@
-﻿22:44:13 security: hook strings in the normal APK: []; in the hooks APK: [FB_TEST, auto-accept, send-generated, ticket-out, test-log, TestHooks, FakeBackend]
-22:44:37 security: fb_args ignored=True, no ticket file=True, shares refused=2 of 2
-22:44:38 RESULT security: PASS
+﻿02:05:50 security: hook strings in the normal APK: []; in the hooks APK: [FB_TEST, auto-accept, send-generated, ticket-out, test-log, TestHooks, FakeBackend]
+02:06:14 security: fb_args ignored=True, no ticket file=True, shares refused=2 of 2
+02:06:15 phone ready: inet 192.168.1.111/24 brd 192.168.1.255 scope global dynamic wlan0
+02:06:18 test-hook release APK installed
+02:06:23 pair: paired=True texts both ways=True (4 s)
+02:06:30 release speed W->P 120 MiB: 11-16 02:06:31.325 I/flutter ( 8561): 2026-11-16T02:06:31.325616 FB_TEST download done speed-120M.bin size=125829120 elapsed_ms=3716 MiB/s=32.3 via=direct saved=/storage/emulated/0/Download/FerryBeam/speed-120M.bin
+02:06:31 hash speed-120M: 672f64c3d19bfdd17ac64c0c5535cdf00e4bb39eb0c9274ed1eac6fe3eda62ee vs 672f64c3d19bfdd17ac64c0c5535cdf00e4bb39eb0c9274ed1eac6fe3eda62ee OK
+02:14:05 flap: 3 idle rounds done=True; relay confirmations asked on the phone: 0
+02:14:06 p2w: foreground service seen while the phone was only uploading: True
+02:14:10 p2w: 2026-11-16T02:14:10.610007 FB_TEST download done phone-110M.bin size=115343360 elapsed_ms=2991 MiB/s=36.8 via=direct saved=C:\Users\anywhere\AppData\Local\Temp\fb-android-followup\W\downloads\phone-110M.bin
+02:14:12 hash phone-110M: 5507b128e4cdb19c936ca903e7438194c7181a5b500db3812f1796d75538fecf vs 5507b128e4cdb19c936ca903e7438194c7181a5b500db3812f1796d75538fecf OK
+02:14:22 resume W->P: force-stopped the app with 114032640 bytes in resume-300M.bin.fbpart
+02:14:28 resume W->P: finished=True 7 s after restart
+02:14:30 hash resume-300M: 21243eee6b27159b0a2ace36bde67262d8de143bc9b5f9db8c1f1f3d28bb73b9 vs 21243eee6b27159b0a2ace36bde67262d8de143bc9b5f9db8c1f1f3d28bb73b9 OK
+02:14:37 resume P->W: killed the Windows instance with 102498304 bytes
+02:14:43 resume P->W: finished=True 6 s after restart
+02:14:46 hash phone-300M: 7f6b643bc0928f336a175b216cf31451d85db6b5028562381cfedbdae66d7f28 vs 7f6b643bc0928f336a175b216cf31451d85db6b5028562381cfedbdae66d7f28 OK
+02:14:57 offline: files=True texts=True no relay on either side=True
+02:14:57 hash offline-W: 8c6ca132ccd0856014f5b97a94f0252847d489e8a44bf13382f8bd9f8e8ec57c vs 8c6ca132ccd0856014f5b97a94f0252847d489e8a44bf13382f8bd9f8e8ec57c OK
+02:14:59 hash offline-P: ef7dda0f8e09acd5f948a13b96f4928e716e6d3511890e405bd23170eb868aa3 vs ef7dda0f8e09acd5f948a13b96f4928e716e6d3511890e405bd23170eb868aa3 OK
+02:15:06 cli: accepted=True phone got file=True cli got file=True texts=True
+02:15:07 hash cli->phone: 7f3e47821263b30ff2a774c186f696bc258e0242d291e9cd163f0f866925832d vs 7f3e47821263b30ff2a774c186f696bc258e0242d291e9cd163f0f866925832d OK
+02:15:08 hash phone->cli: 3da329a1a7a2182ac0f313d315e1d35ac7145f4715d4ce56c286738030dd168a vs 3da329a1a7a2182ac0f313d315e1d35ac7145f4715d4ce56c286738030dd168a OK
+02:15:10 RESULT security: PASS
+02:15:10 RESULT pair: PASS
+02:15:10 RESULT flap: PASS
+02:15:10 RESULT speed: PASS
+02:15:10 RESULT upload_service: PASS
+02:15:10 RESULT p2w: PASS
+02:15:10 RESULT resume_w2p: PASS
+02:15:10 RESULT resume_p2w: PASS
+02:15:10 RESULT offline: PASS
+02:15:10 RESULT cli: PASS
