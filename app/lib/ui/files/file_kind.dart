@@ -14,14 +14,11 @@ const _imageExtensions = {
   'jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'wbmp', 'heic', 'heif', //
 };
 
-bool isImageFile(String name, String mime) {
-  final ext = _extension(name);
-  if (_imageExtensions.contains(ext)) return true;
-  return mime.startsWith('image/') &&
-      !mime.contains('svg') &&
-      !mime.contains('tiff') &&
-      ext.isEmpty;
-}
+///
+/// Decided by the (core-cleaned) file name only, never by the type the
+/// sending device claimed ([mime] is ignored on purpose).
+bool isImageFile(String name, String mime) =>
+    _imageExtensions.contains(_extension(name));
 
 bool isVideoFile(String name, String mime) =>
     mime.startsWith('video/') ||
@@ -34,10 +31,6 @@ bool isVideoFile(String name, String mime) =>
       'mkv',
       'avi',
     }.contains(_extension(name));
-
-/// Larger pictures get no thumbnail (decoding them in the list would cost
-/// too much memory); they still open in the viewer.
-const thumbnailMaxBytes = 60 * 1024 * 1024;
 
 /// Kinds of file that Windows would *run* rather than show when opened with
 /// the default program. FerryBeam never opens these with one click; the

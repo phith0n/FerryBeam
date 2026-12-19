@@ -9,6 +9,7 @@ import 'package:ferrybeam/launch_options.dart';
 import 'package:ferrybeam/platform/platform_services.dart';
 import 'package:ferrybeam/platform/relay_probe.dart';
 import 'package:ferrybeam/state/app_controller.dart';
+import 'package:ferrybeam/ui/files/safe_image.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -519,6 +520,8 @@ void main() {
     testWidgets('a picture opens in the viewer; arrows move between them', (
       tester,
     ) async {
+      debugSafeToDecode = (_) async => true;
+      addTearDown(() => debugSafeToDecode = null);
       final h = await pumpApp(tester, size: const Size(1200, 2400));
       await tapFile(tester, h, 'IMG_20261114_164502.jpg');
       await tester.pump(const Duration(milliseconds: 300));
@@ -746,6 +749,25 @@ void main() {
       );
       await h.close(tester);
     });
+  });
+
+  testWidgets('a picture too big to decode goes to the system viewer', (
+    tester,
+  ) async {
+    debugSafeToDecode = (_) async => false;
+    addTearDown(() => debugSafeToDecode = null);
+    final h = await pumpApp(tester, size: const Size(1200, 2400));
+    final photo = h.controller.items.whereType<FileItem>().firstWhere(
+      (f) => f.name == 'IMG_20261114_164502.jpg',
+    );
+    await tester.tap(
+      find.byKey(ValueKey('file-${photo.id.author}-${photo.id.seq}')),
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(const ValueKey('image-viewer')), findsNothing);
+    expect(h.platform.previewed, [photo.localPath]);
+    await h.close(tester);
   });
 
   group('storage', () {

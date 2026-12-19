@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
@@ -11,6 +10,7 @@ import '../format.dart';
 import '../scope.dart';
 import 'file_actions.dart';
 import 'file_kind.dart';
+import 'safe_image.dart';
 
 /// Full-screen picture viewer: pinch or scroll to zoom, double-tap to zoom
 /// in and out, swipe (or the arrow buttons and keys on a computer) to move
@@ -333,14 +333,12 @@ class _ZoomableImageState extends State<_ZoomableImage>
         minScale: 1,
         maxScale: 8,
         child: SizedBox.expand(
-          child: Image.file(
-            File(path),
+          child: SafeImage(
+            path: path,
             fit: BoxFit.contain,
             cacheWidth: decodeWidth,
-            filterQuality: FilterQuality.medium,
-            gaplessPlayback: true,
             semanticLabel: widget.item.name,
-            errorBuilder: (context, error, _) => _Unreadable(item: widget.item),
+            fallback: _Unreadable(item: widget.item),
           ),
         ),
       ),

@@ -9,6 +9,7 @@ import '../format.dart';
 import '../scope.dart';
 import 'file_kind.dart';
 import 'image_viewer.dart';
+import 'safe_image.dart';
 
 /// After saving a file larger than this outside FerryBeam, the user is
 /// offered to delete FerryBeam's own copy.
@@ -24,11 +25,18 @@ abstract final class FileActions {
   /// the system's viewer (Quick Look on iPhone and Mac, the default app on
   /// Android and Windows).
   static Future<void> open(BuildContext context, FileItem item) async {
-    if (isImageFile(item.name, item.mime) && viewablePath(item) != null) {
-      await ImageViewer.show(context, item);
+    final file = receivedFile(item);
+    final path = viewablePath(item);
+    if (isImageFile(item.name, item.mime) && path != null) {
+      // Too big (or too many pixels) to decode here: the system's viewer
+      // renders it in its own process instead.
+      if (file != null && !await safeToDecode(path)) {
+        if (context.mounted) await preview(context, item, file);
+        return;
+      }
+      if (context.mounted) await ImageViewer.show(context, item);
       return;
     }
-    final file = receivedFile(item);
     if (file == null) return;
     await preview(context, item, file);
   }

@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -10,6 +8,7 @@ import '../../state/app_controller.dart';
 import '../../theme/theme.dart';
 import '../files/file_actions.dart';
 import '../files/file_kind.dart';
+import '../files/safe_image.dart';
 import '../format.dart';
 import '../scope.dart';
 import '../shell.dart';
@@ -295,7 +294,7 @@ class FileEntryCard extends StatelessWidget {
     // Pictures open in FerryBeam's viewer (also ones sent from here);
     // other files only when received, in the system's viewer.
     final openable = (image && path != null) || received;
-    final thumbnail = image && path != null && item.size <= thumbnailMaxBytes;
+    final thumbnail = image && path != null && item.size <= maxDecodeBytes;
 
     final row = Row(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -392,16 +391,15 @@ class _Thumbnail extends StatelessWidget {
       borderRadius: BorderRadius.circular(FbShape.control),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: _width, maxHeight: _height),
-        child: Image.file(
-          File(path),
+        child: SafeImage(
           key: const ValueKey('thumbnail'),
+          path: path,
           width: _width,
           height: _height,
           fit: BoxFit.cover,
           cacheWidth: (_width * ratio * 1.5).round(),
-          filterQuality: FilterQuality.medium,
           semanticLabel: name,
-          errorBuilder: (context, error, _) => const SizedBox.shrink(),
+          fallback: const SizedBox.shrink(),
         ),
       ),
     );
