@@ -85,14 +85,20 @@
 3. **Android 独立测试包 `app.ferrybeam.dev` 已并入 `main`**：带测试钩子的构建一律是 dev 包（构建期 Gradle 与运行期 Kotlin / Dart
    两道检查），与机主日常用的 `app.ferrybeam` 并存；`android_followup.ps1` / `build_test_hooks.ps1` 只操作 dev 包，正式 APK 只做静态检查；
    dev 包在日志里报告下载进度与收到文件的 SHA-256，脚本据此比对；Android 发送副本并入 iOS 的 outbox 清理规则。
-   真机（Windows ↔ Pixel 8，同一 Wi-Fi，直连，工程师报告）：13 项 12 项通过，两个方向约 24–26 MiB/s；`resume_p2w` 为脚本问题
-   （文件正常传完，但脚本没能在中途强杀 Windows 实例；应改为看 Windows 实例日志里的 `download progress`）。
+   真机（Windows ↔ Pixel 8，同一 Wi-Fi，直连）：全部阶段通过。`resume_p2w` 已改为按 Windows 实例钩子日志里的进度决定何时强杀，
+   并新增 `resume_w2p` / `resume_p2w` 两个阶段名；修好后 105 MB / 300 MB 时强杀、重启后从 111 MB 续传、哈希一致。
    未验证：正式包在真机上的行为（不能覆盖机主的包）；Dart 侧包名检查；"+"选文件移进 outbox 与启动清理；
    macOS 上的 `build_test_hooks.sh`、`e2e_mac_android.py`、`e2e_ios.py`（Pixel 一侧）已改用 dev 包但未运行。
-   速度 32 / 15.5 / 25 MiB/s 的差异仍未查清；12 次测速中 1 次直连中途停顿约 15 秒，原因未查。
+   **速度波动的来源已定位**（2026-11-17，测试工程师）：数据流动时两个方向都是约 25–35 MiB/s；慢的那几次都是 **Windows → 手机方向
+   传输中途发送被中断（Windows 日志 `upload aborted … via=direct`），手机侧转为"等待直连"，10–15 秒后才恢复直连续传**。
+   这次 W→P 三次为 27.8 / 5.8 / 7.3 MiB/s，P→W 三次都约 25 MiB/s 且没有中断。之前的 32 / 15.5 / 25 MiB/s 差异最可能由此造成。
+   中断原因在普通日志级别下看不到（直连路径超时、某端主动关闭或 Wi-Fi 省电都有可能），可能与之前观察到的"直连 / 中转跳变"同源。
+   下次在 `speed` 阶段给两端加 `--log=iroh=debug,ferrybeam_core=debug` 跑 W→P 查清。另外两端日志反复出现 iroh 公共中转的限速提示。
    Windows 侧 `build\hooks\windows-release\` 是新的可执行文件位置，`scripts/dev-firewall.ps1` 还没有放行它。
 
-4. **合并后尚未统一跑全量测试**（按用户要求只在最后跑一次）：四个 crate 全量、命令行冒烟、Windows 三个端到端脚本。
+4. **合并后的统一测试已完成（2026-11-17，main 88ed91f）**：四个 crate 341 个测试通过（1 个忽略），clippy 0 警告，fmt 通过；
+   命令行冒烟 9/9；flutter analyze 无问题，102 个组件测试通过（主管复跑）。Windows 端到端：`e2e_windows.ps1`（1 GB 强杀后 39 秒续传完成，
+   与构建同时进行、CPU 有竞争）、`-Policy offline`、`e2e_cli_gui.ps1`、`e2e_windows_files.ps1`（41 项）全部通过（测试工程师报告）。
 
 ## 待做
 

@@ -32,6 +32,8 @@
 #            (--send-generated) and sends it; the PC regenerates it and compares
 #   resume   Windows -> phone 300 MiB, `am force-stop` mid-way, restart, must finish;
 #            then phone -> Windows 300 MiB with the Windows instance killed mid-way
+#            (when to kill is read from the Windows hooks' `download progress` lines).
+#            `resume_w2p` / `resume_p2w` run one direction only.
 #   offline  fresh pairing with both sides on the Offline policy (LAN only), text and
 #            files both ways
 #   cli      the command-line end pairs with the phone; text and files both ways
@@ -108,11 +110,12 @@ function PhoneSha([string]$Name) {
   $l = DoneLine $script:phoneLog $Name
   if ($l -match 'sha256=([0-9a-f]{64})') { $Matches[1] } else { 'missing' }
 }
-# Bytes of a download in progress on the phone, from the hooks' progress lines.
-function PhoneReceived([string]$Name) {
-  $l = LastLine $script:phoneLog "FB_TEST download progress $([regex]::Escape($Name)) "
+# Bytes of a download in progress, from the hooks' progress lines (once a second).
+function Received([string]$Log, [string]$Name) {
+  $l = LastLine $Log "FB_TEST download progress $([regex]::Escape($Name)) "
   if ($l -match 'received=(\d+)') { [long]$Matches[1] } else { 0 }
 }
+function PhoneReceived([string]$Name) { Received $script:phoneLog $Name }
 # Where a Windows instance saved a file (`saved=` in its hooks log).
 function PcSaved([string]$Log, [string]$Name) {
   $l = DoneLine $Log $Name
@@ -253,7 +256,7 @@ if (-not ($Phases | Where-Object { $_ -ne 'security' })) {
 
 # --------------------------------------------------------------- pair
 $w = $null
-if ($Phases | Where-Object { $_ -in @('pair', 'speed', 'flap', 'p2w', 'resume') }) {
+if ($Phases | Where-Object { $_ -in @('pair', 'speed', 'flap', 'p2w', 'resume', 'resume_w2p', 'resume_p2w') }) {
   Reset-Phone
   Start-PhoneLog "$Work\phone-main.log"
   $w = Start-Pc 'W' @('--auto-accept', (Q "--ticket-out=$Work\ticket.txt"), (Q '--send-text=你好，来自 Windows'))
@@ -360,7 +363,9 @@ if ($Phases -contains 'p2w') {
 }
 
 # --------------------------------------------------------------- resume both ways
-if ($Phases -contains 'resume') {
+$doW2P = ($Phases -contains 'resume') -or ($Phases -contains 'resume_w2p')
+$doP2W = ($Phases -contains 'resume') -or ($Phases -contains 'resume_p2w')
+if ($doW2P) {
   Stop-Pc $w
   $huge = New-RandomFile "$Work\src\resume-300M.bin" 300
   $w = Start-Pc 'W' @((Q "--send-file=$($huge.FullName)"))
@@ -379,21 +384,41 @@ if ($Phases -contains 'resume') {
     Note "resume W->P: $(DoneLine $script:phoneLog $name)"
     $results.resume_w2p = $ok -and (Compare-Hash $name (Sha $huge.FullName) (PhoneSha $name))
   } else { Note 'resume W->P: no progress past 90 MB'; $results.resume_w2p = $false }
-
-  Start-Phone '--auto-download --log-timeline --send-generated=phone-300M.bin:300:12'
-  $part = { Get-ChildItem "$Work\W\files" -Recurse -Filter 'phone-300M.bin.fbpart' -ErrorAction SilentlyContinue | Select-Object -First 1 }
-  if (Wait-Until { $p = & $part; $p -and $p.Length -gt 90MB } 300) {
+  Stop-Pc $w; $w = $null
+}
+if ($doP2W) {
+  if (-not $w -or $w.HasExited) { $w = Start-Pc 'W' @() }
+  $name = 'phone-300M.bin'
+  Start-Phone "--auto-download --log-timeline --send-generated=${name}:300:12"
+  # When to kill: the Windows hooks' progress lines (once a second). The size
+  # of the .fbpart is no good here: Windows reports the old size of a file
+  # that is still being written, and the transfer was over before it moved.
+  if (Wait-Until { (Received "$Work\W.log" $name) -gt 90MB } 300) {
     Stop-Pc $w
-    Note "resume P->W: killed the Windows instance with $((& $part).Length) bytes in the .fbpart"
+    $at = Received "$Work\W.log" $name
+    $total = Field (LastLine "$Work\W.log" "FB_TEST download progress $([regex]::Escape($name)) ") 'total'
+    $doneBefore = [bool](DoneLine "$Work\W.log" $name)
+    Note "resume P->W: killed the Windows instance with $at of $total bytes received (last progress line); done before kill: $doneBefore"
+    $part = Get-ChildItem "$Work\W\files" -Recurse -Filter "$name.fbpart" -ErrorAction SilentlyContinue | Select-Object -First 1
+    Note "resume P->W: .fbpart after the kill: $(if ($part) { $part.Length } else { 'none' }) bytes"
+    $logLinesBefore = @(Get-Content -Encoding UTF8 "$Work\W.log").Count
     $t0 = Get-Date
     $w = Start-Pc 'W' @()
-    $ok = Wait-Until { DoneLine "$Work\W.log" 'phone-300M.bin' } 300
+    $ok = Wait-Until { DoneLine "$Work\W.log" $name } 300
     $secs = [math]::Round(((Get-Date) - $t0).TotalSeconds, 1)
-    $first = LastLine "$Work\W.log" 'download progress phone-300M.bin .* first'
-    Note "resume P->W: finished=$ok $secs s after restart (incl. app start); first progress after restart: received=$(Field $first 'received')"
-    Note "resume P->W: $(DoneLine "$Work\W.log" 'phone-300M.bin')"
-    $results.resume_p2w = $ok -and (Compare-Hash 'phone-300M' (Generated "$Work\src\phone-300M.bin" 300 12) (Sha (PcSaved "$Work\W.log" 'phone-300M.bin')))
-  } else { Note 'resume P->W: no partial file appeared'; $results.resume_p2w = $false }
+    # First progress line this new process wrote for the file.
+    $first = @(Get-Content -Encoding UTF8 "$Work\W.log" | Select-Object -Skip $logLinesBefore |
+        Where-Object { $_ -match "download progress $([regex]::Escape($name)) .* first" }) | Select-Object -First 1
+    if (-not $first) { $first = LastLine "$Work\W.log" "download progress $([regex]::Escape($name)) .* first" }
+    $resumedAt = Field $first 'received'
+    Note "resume P->W: finished=$ok $secs s after restart (incl. app start); first progress after restart: received=$resumedAt"
+    Note "resume P->W: $(DoneLine "$Work\W.log" $name)"
+    $midway = (-not $doneBefore) -and $total -ne '?' -and $at -lt [long]$total
+    $resumed = $resumedAt -ne '?' -and [long]$resumedAt -gt 0
+    Note "resume P->W: killed mid-way=$midway resumed (not from zero)=$resumed"
+    $results.resume_p2w = $ok -and $midway -and $resumed -and
+      (Compare-Hash 'phone-300M' (Generated "$Work\src\$name" 300 12) (Sha (PcSaved "$Work\W.log" $name)))
+  } else { Note 'resume P->W: no progress past 90 MB on Windows'; $results.resume_p2w = $false }
   Stop-Pc $w
 }
 

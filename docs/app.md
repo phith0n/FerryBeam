@@ -431,7 +431,8 @@ B 上线开始接收，`.fbpart` 超过 30% 时强杀 B、再启动 B，等它�
 `FB_TEST download progress <名字> received=… total=… rate=… via=…`（每个文件在本进程的第一条带 `first`，之后最多每秒一条）
 和 `FB_TEST download done <名字> size=… elapsed_ms=… MiB/s=… via=… transfer_ms=… transfer_MiB/s=… verify_ms=… sha256=… saved=…`
 （`sha256` 由钩子在后台 isolate 里读文件算出；`transfer_*` 从本进程看到的第一个字节算起，不含等待开始下载的时间）。
-电脑一侧按 `saved=` 的路径自己算 SHA-256（不依赖钩子），续传时在 `<数据目录>\files` 下找 `.fbpart`。
+电脑一侧按 `saved=` 的路径自己算 SHA-256（不依赖钩子）；续传时何时强杀 Windows 实例也看它自己钩子日志里的 `download progress`
+（`.fbpart` 的大小不可靠：Windows 枚举写入中的文件时给的是旧大小，曾因此等到传完都没强杀）。
 
 | 阶段 | 内容 |
 |---|---|
@@ -440,7 +441,7 @@ B 上线开始接收，`.fbpart` 超过 30% 时强杀 B、再启动 B，等它�
 | `speed` | 两端都是普通日志级别；`-SpeedExes` 里每个 Windows 包各测：Windows → 手机、手机 → Windows 各 `-SpeedRuns` 次（默认 3，取中位数）、`-SpeedMiB`（默认 120）；记录路径、发送前算哈希的耗时 |
 | `flap` | 两端开 `iroh=debug,ferrybeam_core=debug`；空闲 330 秒后发 40 MiB，再每 60 秒发一次共 3 次，统计手机上"是否走中转"询问次数，核对 3 次哈希 |
 | `p2w` | 手机生成 110 MiB 确定性文件发给 Windows，电脑重新生成后比哈希；手机只在上传时前台服务仍在 |
-| `resume` | Windows → 手机 300 MiB，日志里收到过 90 MB 时 `am force-stop`，重启后续传完成（记录重启后第一条进度的字节数，判断是续传还是重来）；再反向，手机 → Windows 时强杀 Windows 实例 |
+| `resume` | Windows → 手机 300 MiB，日志里收到过 90 MB 时 `am force-stop`，重启后续传完成（记录重启后第一条进度的字节数，判断是续传还是重来）；再反向，手机 → Windows 300 MiB，Windows 日志里收到过 90 MB 时强杀 Windows 实例，要求强杀时未传完、重启后第一条进度字节数大于 0、哈希一致。`resume_w2p` / `resume_p2w` 只跑一个方向 |
 | `offline` | 清空 dev 包数据，两端 `--policy=offline` 全新配对（票据只带直连地址），双向文字和 30 MiB 文件 |
 | `cli` | 清空 dev 包数据，命令行端常驻进程与手机配对，双向文字与 25 MiB 文件 |
 
