@@ -69,7 +69,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 1447975097;
+  int get rustContentHash => -943088844;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -88,6 +88,13 @@ abstract class RustLibApi extends BaseApi {
 
   Future<FbCircle> crateApiNodeFbNodeCircle({required FbNode that});
 
+  Future<FbCleanupReport> crateApiNodeFbNodeCleanup({
+    required FbNode that,
+    PlatformInt64? olderThanSecs,
+    required bool exportedOnly,
+    required bool dryRun,
+  });
+
   Future<void> crateApiNodeFbNodeConfirmRelay({
     required FbNode that,
     required FbItemId id,
@@ -101,6 +108,11 @@ abstract class RustLibApi extends BaseApi {
     required FbItemId id,
   });
 
+  Future<FbCleanupReport> crateApiNodeFbNodeDeleteStored({
+    required FbNode that,
+    required List<FbItemId> ids,
+  });
+
   Future<FbDevice> crateApiNodeFbNodeDevice({required FbNode that});
 
   Future<void> crateApiNodeFbNodeDownload({
@@ -109,6 +121,12 @@ abstract class RustLibApi extends BaseApi {
   });
 
   Stream<FbEvent> crateApiNodeFbNodeEvents({required FbNode that});
+
+  Future<List<String>> crateApiNodeFbNodeExport({
+    required FbNode that,
+    required List<FbItemId> ids,
+    required String destDir,
+  });
 
   Future<void> crateApiNodeFbNodeHandlePush({
     required FbNode that,
@@ -126,6 +144,11 @@ abstract class RustLibApi extends BaseApi {
   });
 
   Future<void> crateApiNodeFbNodeLeaveCircle({required FbNode that});
+
+  Future<void> crateApiNodeFbNodeMarkExported({
+    required FbNode that,
+    required List<FbItemId> ids,
+  });
 
   Future<void> crateApiNodeFbNodeNetworkChanged({required FbNode that});
 
@@ -154,6 +177,11 @@ abstract class RustLibApi extends BaseApi {
     required List<String> paths,
   });
 
+  Future<List<FbItemId>> crateApiNodeFbNodeSendFilesMoving({
+    required FbNode that,
+    required List<String> paths,
+  });
+
   Future<FbItemId> crateApiNodeFbNodeSendText({
     required FbNode that,
     required String text,
@@ -174,6 +202,8 @@ abstract class RustLibApi extends BaseApi {
   Future<void> crateApiNodeFbNodeShutdown({required FbNode that});
 
   Future<FbNode> crateApiNodeFbNodeStart({required FbConfig config});
+
+  Future<FbStorageUsage> crateApiNodeFbNodeStorageUsage({required FbNode that});
 
   Future<List<FbItem>> crateApiNodeFbNodeTimeline({
     required FbNode that,
@@ -271,6 +301,47 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "FbNode_circle", argNames: ["that"]);
 
   @override
+  Future<FbCleanupReport> crateApiNodeFbNodeCleanup({
+    required FbNode that,
+    PlatformInt64? olderThanSecs,
+    required bool exportedOnly,
+    required bool dryRun,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+            that,
+            serializer,
+          );
+          sse_encode_opt_box_autoadd_i_64(olderThanSecs, serializer);
+          sse_encode_bool(exportedOnly, serializer);
+          sse_encode_bool(dryRun, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 3,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_fb_cleanup_report,
+          decodeErrorData: sse_decode_fb_error,
+        ),
+        constMeta: kCrateApiNodeFbNodeCleanupConstMeta,
+        argValues: [that, olderThanSecs, exportedOnly, dryRun],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiNodeFbNodeCleanupConstMeta => const TaskConstMeta(
+    debugName: "FbNode_cleanup",
+    argNames: ["that", "olderThanSecs", "exportedOnly", "dryRun"],
+  );
+
+  @override
   Future<void> crateApiNodeFbNodeConfirmRelay({
     required FbNode that,
     required FbItemId id,
@@ -289,7 +360,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 3,
+            funcId: 4,
             port: port_,
           );
         },
@@ -323,7 +394,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 4,
+            funcId: 5,
             port: port_,
           );
         },
@@ -361,7 +432,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 5,
+            funcId: 6,
             port: port_,
           );
         },
@@ -380,6 +451,44 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "FbNode_delete", argNames: ["that", "id"]);
 
   @override
+  Future<FbCleanupReport> crateApiNodeFbNodeDeleteStored({
+    required FbNode that,
+    required List<FbItemId> ids,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+            that,
+            serializer,
+          );
+          sse_encode_list_fb_item_id(ids, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 7,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_fb_cleanup_report,
+          decodeErrorData: sse_decode_fb_error,
+        ),
+        constMeta: kCrateApiNodeFbNodeDeleteStoredConstMeta,
+        argValues: [that, ids],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiNodeFbNodeDeleteStoredConstMeta =>
+      const TaskConstMeta(
+        debugName: "FbNode_delete_stored",
+        argNames: ["that", "ids"],
+      );
+
+  @override
   Future<FbDevice> crateApiNodeFbNodeDevice({required FbNode that}) {
     return handler.executeNormal(
       NormalTask(
@@ -392,7 +501,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 6,
+            funcId: 8,
             port: port_,
           );
         },
@@ -427,7 +536,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 7,
+            funcId: 9,
             port: port_,
           );
         },
@@ -463,7 +572,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 8,
+              funcId: 10,
               port: port_,
             );
           },
@@ -486,6 +595,45 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
+  Future<List<String>> crateApiNodeFbNodeExport({
+    required FbNode that,
+    required List<FbItemId> ids,
+    required String destDir,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+            that,
+            serializer,
+          );
+          sse_encode_list_fb_item_id(ids, serializer);
+          sse_encode_String(destDir, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 11,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_String,
+          decodeErrorData: sse_decode_fb_error,
+        ),
+        constMeta: kCrateApiNodeFbNodeExportConstMeta,
+        argValues: [that, ids, destDir],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiNodeFbNodeExportConstMeta => const TaskConstMeta(
+    debugName: "FbNode_export",
+    argNames: ["that", "ids", "destDir"],
+  );
+
+  @override
   Future<void> crateApiNodeFbNodeHandlePush({
     required FbNode that,
     required String payload,
@@ -502,7 +650,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 9,
+            funcId: 12,
             port: port_,
           );
         },
@@ -540,7 +688,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 10,
+            funcId: 13,
             port: port_,
           );
         },
@@ -575,7 +723,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 11,
+            funcId: 14,
             port: port_,
           );
         },
@@ -608,7 +756,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 12,
+            funcId: 15,
             port: port_,
           );
         },
@@ -627,6 +775,44 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "FbNode_leave_circle", argNames: ["that"]);
 
   @override
+  Future<void> crateApiNodeFbNodeMarkExported({
+    required FbNode that,
+    required List<FbItemId> ids,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+            that,
+            serializer,
+          );
+          sse_encode_list_fb_item_id(ids, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 16,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_fb_error,
+        ),
+        constMeta: kCrateApiNodeFbNodeMarkExportedConstMeta,
+        argValues: [that, ids],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiNodeFbNodeMarkExportedConstMeta =>
+      const TaskConstMeta(
+        debugName: "FbNode_mark_exported",
+        argNames: ["that", "ids"],
+      );
+
+  @override
   Future<void> crateApiNodeFbNodeNetworkChanged({required FbNode that}) {
     return handler.executeNormal(
       NormalTask(
@@ -639,7 +825,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 13,
+            funcId: 17,
             port: port_,
           );
         },
@@ -675,7 +861,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 14,
+            funcId: 18,
             port: port_,
           );
         },
@@ -713,7 +899,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 15,
+            funcId: 19,
             port: port_,
           );
         },
@@ -751,7 +937,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 16,
+            funcId: 20,
             port: port_,
           );
         },
@@ -790,7 +976,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 17,
+            funcId: 21,
             port: port_,
           );
         },
@@ -828,7 +1014,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 18,
+            funcId: 22,
             port: port_,
           );
         },
@@ -850,6 +1036,44 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<List<FbItemId>> crateApiNodeFbNodeSendFilesMoving({
+    required FbNode that,
+    required List<String> paths,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+            that,
+            serializer,
+          );
+          sse_encode_list_String(paths, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 23,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_fb_item_id,
+          decodeErrorData: sse_decode_fb_error,
+        ),
+        constMeta: kCrateApiNodeFbNodeSendFilesMovingConstMeta,
+        argValues: [that, paths],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiNodeFbNodeSendFilesMovingConstMeta =>
+      const TaskConstMeta(
+        debugName: "FbNode_send_files_moving",
+        argNames: ["that", "paths"],
+      );
+
+  @override
   Future<FbItemId> crateApiNodeFbNodeSendText({
     required FbNode that,
     required String text,
@@ -866,7 +1090,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 19,
+            funcId: 24,
             port: port_,
           );
         },
@@ -903,7 +1127,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 20,
+            funcId: 25,
             port: port_,
           );
         },
@@ -941,7 +1165,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 21,
+            funcId: 26,
             port: port_,
           );
         },
@@ -975,7 +1199,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 22,
+            funcId: 27,
             port: port_,
           );
         },
@@ -1006,7 +1230,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 23,
+            funcId: 28,
             port: port_,
           );
         },
@@ -1034,7 +1258,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 24,
+            funcId: 29,
             port: port_,
           );
         },
@@ -1052,6 +1276,42 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiNodeFbNodeStartConstMeta =>
       const TaskConstMeta(debugName: "FbNode_start", argNames: ["config"]);
+
+  @override
+  Future<FbStorageUsage> crateApiNodeFbNodeStorageUsage({
+    required FbNode that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 30,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_fb_storage_usage,
+          decodeErrorData: sse_decode_fb_error,
+        ),
+        constMeta: kCrateApiNodeFbNodeStorageUsageConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiNodeFbNodeStorageUsageConstMeta =>
+      const TaskConstMeta(
+        debugName: "FbNode_storage_usage",
+        argNames: ["that"],
+      );
 
   @override
   Future<List<FbItem>> crateApiNodeFbNodeTimeline({
@@ -1072,7 +1332,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 25,
+            funcId: 31,
             port: port_,
           );
         },
@@ -1105,7 +1365,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 26,
+            funcId: 32,
             port: port_,
           );
         },
@@ -1132,7 +1392,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 27,
+            funcId: 33,
             port: port_,
           );
         },
@@ -1159,7 +1419,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 28,
+            funcId: 34,
             port: port_,
           );
         },
@@ -1183,7 +1443,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 29)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 35)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_i_64,
@@ -1314,20 +1574,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  FbCleanupReport dco_decode_fb_cleanup_report(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return FbCleanupReport(
+      files: dco_decode_i_64(arr[0]),
+      bytes: dco_decode_i_64(arr[1]),
+      busy: dco_decode_i_64(arr[2]),
+      keptForPeers: dco_decode_i_64(arr[3]),
+    );
+  }
+
+  @protected
   FbConfig dco_decode_fb_config(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 8)
-      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
     return FbConfig(
       dataDir: dco_decode_String(arr[0]),
       deviceName: dco_decode_String(arr[1]),
       platform: dco_decode_String(arr[2]),
-      downloadDir: dco_decode_opt_String(arr[3]),
-      keyEncryptionKey: dco_decode_opt_list_prim_u_8_strict(arr[4]),
-      enableMdns: dco_decode_bool(arr[5]),
-      logDirectives: dco_decode_opt_String(arr[6]),
-      logFile: dco_decode_opt_String(arr[7]),
+      keyEncryptionKey: dco_decode_opt_list_prim_u_8_strict(arr[3]),
+      enableMdns: dco_decode_bool(arr[4]),
+      logDirectives: dco_decode_opt_String(arr[5]),
+      logFile: dco_decode_opt_String(arr[6]),
     );
   }
 
@@ -1429,6 +1702,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           item: dco_decode_opt_box_autoadd_fb_item_id(raw[3]),
         );
       case 10:
+        return FbEvent_StorageWarning(
+          totalBytes: dco_decode_i_64(raw[1]),
+          volumeFree: dco_decode_opt_box_autoadd_i_64(raw[2]),
+          overLimit: dco_decode_bool(raw[3]),
+          lowSpace: dco_decode_bool(raw[4]),
+        );
+      case 11:
         return FbEvent_Lagged(missed: dco_decode_i_64(raw[1]));
       default:
         throw Exception("unreachable");
@@ -1439,8 +1719,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   FbFile dco_decode_fb_file(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 12)
-      throw Exception('unexpected arr length: expect 12 but see ${arr.length}');
+    if (arr.length != 15)
+      throw Exception('unexpected arr length: expect 15 but see ${arr.length}');
     return FbFile(
       name: dco_decode_String(arr[0]),
       size: dco_decode_i_64(arr[1]),
@@ -1450,10 +1730,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       state: dco_decode_String(arr[5]),
       bytesDone: dco_decode_i_64(arr[6]),
       localPath: dco_decode_opt_String(arr[7]),
-      error: dco_decode_opt_String(arr[8]),
-      errorCode: dco_decode_opt_String(arr[9]),
-      path: dco_decode_String(arr[10]),
-      donePath: dco_decode_opt_String(arr[11]),
+      internal: dco_decode_bool(arr[8]),
+      storedAtMs: dco_decode_opt_box_autoadd_i_64(arr[9]),
+      exportedAtMs: dco_decode_opt_box_autoadd_i_64(arr[10]),
+      error: dco_decode_opt_String(arr[11]),
+      errorCode: dco_decode_opt_String(arr[12]),
+      path: dco_decode_String(arr[13]),
+      donePath: dco_decode_opt_String(arr[14]),
     );
   }
 
@@ -1520,14 +1803,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   FbSettings dco_decode_fb_settings(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
     return FbSettings(
       relayPolicy: dco_decode_String(arr[0]),
       autoDownloadLimit: dco_decode_opt_box_autoadd_i_64(arr[1]),
-      downloadDir: dco_decode_String(arr[2]),
-      relayUrl: dco_decode_opt_String(arr[3]),
-      serverUrl: dco_decode_opt_String(arr[4]),
+      relayUrl: dco_decode_opt_String(arr[2]),
+      serverUrl: dco_decode_opt_String(arr[3]),
+    );
+  }
+
+  @protected
+  FbStorageUsage dco_decode_fb_storage_usage(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 12)
+      throw Exception('unexpected arr length: expect 12 but see ${arr.length}');
+    return FbStorageUsage(
+      receivedFiles: dco_decode_i_64(arr[0]),
+      receivedBytes: dco_decode_i_64(arr[1]),
+      sentFiles: dco_decode_i_64(arr[2]),
+      sentBytes: dco_decode_i_64(arr[3]),
+      exportedFiles: dco_decode_i_64(arr[4]),
+      exportedBytes: dco_decode_i_64(arr[5]),
+      partialBytes: dco_decode_i_64(arr[6]),
+      totalBytes: dco_decode_i_64(arr[7]),
+      volumeFree: dco_decode_opt_box_autoadd_i_64(arr[8]),
+      volumeTotal: dco_decode_opt_box_autoadd_i_64(arr[9]),
+      overLimit: dco_decode_bool(arr[10]),
+      lowSpace: dco_decode_bool(arr[11]),
     );
   }
 
@@ -1773,12 +2077,26 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  FbCleanupReport sse_decode_fb_cleanup_report(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_files = sse_decode_i_64(deserializer);
+    var var_bytes = sse_decode_i_64(deserializer);
+    var var_busy = sse_decode_i_64(deserializer);
+    var var_keptForPeers = sse_decode_i_64(deserializer);
+    return FbCleanupReport(
+      files: var_files,
+      bytes: var_bytes,
+      busy: var_busy,
+      keptForPeers: var_keptForPeers,
+    );
+  }
+
+  @protected
   FbConfig sse_decode_fb_config(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_dataDir = sse_decode_String(deserializer);
     var var_deviceName = sse_decode_String(deserializer);
     var var_platform = sse_decode_String(deserializer);
-    var var_downloadDir = sse_decode_opt_String(deserializer);
     var var_keyEncryptionKey = sse_decode_opt_list_prim_u_8_strict(
       deserializer,
     );
@@ -1789,7 +2107,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       dataDir: var_dataDir,
       deviceName: var_deviceName,
       platform: var_platform,
-      downloadDir: var_downloadDir,
       keyEncryptionKey: var_keyEncryptionKey,
       enableMdns: var_enableMdns,
       logDirectives: var_logDirectives,
@@ -1909,6 +2226,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           item: var_item,
         );
       case 10:
+        var var_totalBytes = sse_decode_i_64(deserializer);
+        var var_volumeFree = sse_decode_opt_box_autoadd_i_64(deserializer);
+        var var_overLimit = sse_decode_bool(deserializer);
+        var var_lowSpace = sse_decode_bool(deserializer);
+        return FbEvent_StorageWarning(
+          totalBytes: var_totalBytes,
+          volumeFree: var_volumeFree,
+          overLimit: var_overLimit,
+          lowSpace: var_lowSpace,
+        );
+      case 11:
         var var_missed = sse_decode_i_64(deserializer);
         return FbEvent_Lagged(missed: var_missed);
       default:
@@ -1927,6 +2255,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_state = sse_decode_String(deserializer);
     var var_bytesDone = sse_decode_i_64(deserializer);
     var var_localPath = sse_decode_opt_String(deserializer);
+    var var_internal = sse_decode_bool(deserializer);
+    var var_storedAtMs = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_exportedAtMs = sse_decode_opt_box_autoadd_i_64(deserializer);
     var var_error = sse_decode_opt_String(deserializer);
     var var_errorCode = sse_decode_opt_String(deserializer);
     var var_path = sse_decode_String(deserializer);
@@ -1940,6 +2271,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       state: var_state,
       bytesDone: var_bytesDone,
       localPath: var_localPath,
+      internal: var_internal,
+      storedAtMs: var_storedAtMs,
+      exportedAtMs: var_exportedAtMs,
       error: var_error,
       errorCode: var_errorCode,
       path: var_path,
@@ -2015,15 +2349,44 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_relayPolicy = sse_decode_String(deserializer);
     var var_autoDownloadLimit = sse_decode_opt_box_autoadd_i_64(deserializer);
-    var var_downloadDir = sse_decode_String(deserializer);
     var var_relayUrl = sse_decode_opt_String(deserializer);
     var var_serverUrl = sse_decode_opt_String(deserializer);
     return FbSettings(
       relayPolicy: var_relayPolicy,
       autoDownloadLimit: var_autoDownloadLimit,
-      downloadDir: var_downloadDir,
       relayUrl: var_relayUrl,
       serverUrl: var_serverUrl,
+    );
+  }
+
+  @protected
+  FbStorageUsage sse_decode_fb_storage_usage(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_receivedFiles = sse_decode_i_64(deserializer);
+    var var_receivedBytes = sse_decode_i_64(deserializer);
+    var var_sentFiles = sse_decode_i_64(deserializer);
+    var var_sentBytes = sse_decode_i_64(deserializer);
+    var var_exportedFiles = sse_decode_i_64(deserializer);
+    var var_exportedBytes = sse_decode_i_64(deserializer);
+    var var_partialBytes = sse_decode_i_64(deserializer);
+    var var_totalBytes = sse_decode_i_64(deserializer);
+    var var_volumeFree = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_volumeTotal = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_overLimit = sse_decode_bool(deserializer);
+    var var_lowSpace = sse_decode_bool(deserializer);
+    return FbStorageUsage(
+      receivedFiles: var_receivedFiles,
+      receivedBytes: var_receivedBytes,
+      sentFiles: var_sentFiles,
+      sentBytes: var_sentBytes,
+      exportedFiles: var_exportedFiles,
+      exportedBytes: var_exportedBytes,
+      partialBytes: var_partialBytes,
+      totalBytes: var_totalBytes,
+      volumeFree: var_volumeFree,
+      volumeTotal: var_volumeTotal,
+      overLimit: var_overLimit,
+      lowSpace: var_lowSpace,
     );
   }
 
@@ -2367,12 +2730,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_fb_cleanup_report(
+    FbCleanupReport self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_64(self.files, serializer);
+    sse_encode_i_64(self.bytes, serializer);
+    sse_encode_i_64(self.busy, serializer);
+    sse_encode_i_64(self.keptForPeers, serializer);
+  }
+
+  @protected
   void sse_encode_fb_config(FbConfig self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.dataDir, serializer);
     sse_encode_String(self.deviceName, serializer);
     sse_encode_String(self.platform, serializer);
-    sse_encode_opt_String(self.downloadDir, serializer);
     sse_encode_opt_list_prim_u_8_strict(self.keyEncryptionKey, serializer);
     sse_encode_bool(self.enableMdns, serializer);
     sse_encode_opt_String(self.logDirectives, serializer);
@@ -2477,8 +2851,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_String(code, serializer);
         sse_encode_String(message, serializer);
         sse_encode_opt_box_autoadd_fb_item_id(item, serializer);
-      case FbEvent_Lagged(missed: final missed):
+      case FbEvent_StorageWarning(
+        totalBytes: final totalBytes,
+        volumeFree: final volumeFree,
+        overLimit: final overLimit,
+        lowSpace: final lowSpace,
+      ):
         sse_encode_i_32(10, serializer);
+        sse_encode_i_64(totalBytes, serializer);
+        sse_encode_opt_box_autoadd_i_64(volumeFree, serializer);
+        sse_encode_bool(overLimit, serializer);
+        sse_encode_bool(lowSpace, serializer);
+      case FbEvent_Lagged(missed: final missed):
+        sse_encode_i_32(11, serializer);
         sse_encode_i_64(missed, serializer);
     }
   }
@@ -2494,6 +2879,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.state, serializer);
     sse_encode_i_64(self.bytesDone, serializer);
     sse_encode_opt_String(self.localPath, serializer);
+    sse_encode_bool(self.internal, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.storedAtMs, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.exportedAtMs, serializer);
     sse_encode_opt_String(self.error, serializer);
     sse_encode_opt_String(self.errorCode, serializer);
     sse_encode_String(self.path, serializer);
@@ -2547,9 +2935,28 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.relayPolicy, serializer);
     sse_encode_opt_box_autoadd_i_64(self.autoDownloadLimit, serializer);
-    sse_encode_String(self.downloadDir, serializer);
     sse_encode_opt_String(self.relayUrl, serializer);
     sse_encode_opt_String(self.serverUrl, serializer);
+  }
+
+  @protected
+  void sse_encode_fb_storage_usage(
+    FbStorageUsage self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_64(self.receivedFiles, serializer);
+    sse_encode_i_64(self.receivedBytes, serializer);
+    sse_encode_i_64(self.sentFiles, serializer);
+    sse_encode_i_64(self.sentBytes, serializer);
+    sse_encode_i_64(self.exportedFiles, serializer);
+    sse_encode_i_64(self.exportedBytes, serializer);
+    sse_encode_i_64(self.partialBytes, serializer);
+    sse_encode_i_64(self.totalBytes, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.volumeFree, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.volumeTotal, serializer);
+    sse_encode_bool(self.overLimit, serializer);
+    sse_encode_bool(self.lowSpace, serializer);
   }
 
   @protected
@@ -2769,6 +3176,19 @@ class FbNodeImpl extends RustOpaque implements FbNode {
   Future<FbCircle> circle() =>
       RustLib.instance.api.crateApiNodeFbNodeCircle(that: this);
 
+  /// Cleanup by rule: `older_than_secs` (kept for at least that long) and
+  /// / or `exported_only`. `dry_run` only counts.
+  Future<FbCleanupReport> cleanup({
+    PlatformInt64? olderThanSecs,
+    required bool exportedOnly,
+    required bool dryRun,
+  }) => RustLib.instance.api.crateApiNodeFbNodeCleanup(
+    that: this,
+    olderThanSecs: olderThanSecs,
+    exportedOnly: exportedOnly,
+    dryRun: dryRun,
+  );
+
   Future<void> confirmRelay({required FbItemId id, required bool allow}) =>
       RustLib.instance.api.crateApiNodeFbNodeConfirmRelay(
         that: this,
@@ -2776,11 +3196,18 @@ class FbNodeImpl extends RustOpaque implements FbNode {
         allow: allow,
       );
 
+  /// Runs on a flutter_rust_bridge worker thread (not inside a runtime),
+  /// so blocking is fine; it waits a few seconds at most for the relay
+  /// right after start-up (see `Node::create_pairing_ticket`).
   Future<String> createPairingTicket() =>
       RustLib.instance.api.crateApiNodeFbNodeCreatePairingTicket(that: this);
 
   Future<void> delete({required FbItemId id}) =>
       RustLib.instance.api.crateApiNodeFbNodeDelete(that: this, id: id);
+
+  /// "Delete from FerryBeam": removes the kept copies; entries stay.
+  Future<FbCleanupReport> deleteStored({required List<FbItemId> ids}) =>
+      RustLib.instance.api.crateApiNodeFbNodeDeleteStored(that: this, ids: ids);
 
   Future<FbDevice> device() =>
       RustLib.instance.api.crateApiNodeFbNodeDevice(that: this);
@@ -2794,6 +3221,17 @@ class FbNodeImpl extends RustOpaque implements FbNode {
   Stream<FbEvent> events() =>
       RustLib.instance.api.crateApiNodeFbNodeEvents(that: this);
 
+  /// Copies the files into `dest_dir` (never replacing anything) and
+  /// records the export; returns the new paths in order.
+  Future<List<String>> export_({
+    required List<FbItemId> ids,
+    required String destDir,
+  }) => RustLib.instance.api.crateApiNodeFbNodeExport(
+    that: this,
+    ids: ids,
+    destDir: destDir,
+  );
+
   Future<void> handlePush({required String payload}) => RustLib.instance.api
       .crateApiNodeFbNodeHandlePush(that: this, payload: payload);
 
@@ -2805,6 +3243,11 @@ class FbNodeImpl extends RustOpaque implements FbNode {
 
   Future<void> leaveCircle() =>
       RustLib.instance.api.crateApiNodeFbNodeLeaveCircle(that: this);
+
+  /// The app saved these files elsewhere itself (MediaStore, the iOS
+  /// export sheet, Photos).
+  Future<void> markExported({required List<FbItemId> ids}) =>
+      RustLib.instance.api.crateApiNodeFbNodeMarkExported(that: this, ids: ids);
 
   Future<void> networkChanged() =>
       RustLib.instance.api.crateApiNodeFbNodeNetworkChanged(that: this);
@@ -2834,6 +3277,15 @@ class FbNodeImpl extends RustOpaque implements FbNode {
       .api
       .crateApiNodeFbNodeSendFiles(that: this, paths: paths);
 
+  /// Phones: moves the files (the app's temporary copies of what the user
+  /// picked) into FerryBeam and sends them from there. The originals are
+  /// gone afterwards. Desktop: use `send_files`.
+  Future<List<FbItemId>> sendFilesMoving({required List<String> paths}) =>
+      RustLib.instance.api.crateApiNodeFbNodeSendFilesMoving(
+        that: this,
+        paths: paths,
+      );
+
   Future<FbItemId> sendText({required String text}) =>
       RustLib.instance.api.crateApiNodeFbNodeSendText(that: this, text: text);
 
@@ -2850,6 +3302,10 @@ class FbNodeImpl extends RustOpaque implements FbNode {
 
   Future<void> shutdown() =>
       RustLib.instance.api.crateApiNodeFbNodeShutdown(that: this);
+
+  /// Space used by FerryBeam (walks the data directory; not per frame).
+  Future<FbStorageUsage> storageUsage() =>
+      RustLib.instance.api.crateApiNodeFbNodeStorageUsage(that: this);
 
   Future<List<FbItem>> timeline({FbItemId? before, required int limit}) =>
       RustLib.instance.api.crateApiNodeFbNodeTimeline(

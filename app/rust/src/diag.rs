@@ -57,7 +57,11 @@ pub(crate) fn configure(extra: Option<&str>, file: Option<&str>) {
         *d = list;
     }
     if let Some(path) = file {
-        if let Ok(f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        if let Ok(f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
             if let Ok(mut sink) = file_sink().lock() {
                 *sink = Some(f);
             }
@@ -83,7 +87,10 @@ fn allowed(meta: &Metadata<'_>) -> bool {
 /// Warnings and errors seen so far, oldest first.
 #[allow(dead_code)]
 pub(crate) fn captured() -> Vec<String> {
-    buffer().lock().map(|b| b.iter().cloned().collect()).unwrap_or_default()
+    buffer()
+        .lock()
+        .map(|b| b.iter().cloned().collect())
+        .unwrap_or_default()
 }
 
 #[allow(dead_code)]
