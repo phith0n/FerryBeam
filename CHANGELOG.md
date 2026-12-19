@@ -7,10 +7,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+## 1.1.0 - 2026-12-04
+
 - iPhone and Android: photos you send with "+" > "Photos", or share to FerryBeam from your photo app, now arrive
-  as ordinary JPEG pictures that open on any computer and website, and they are smaller, so they send faster. The
-  place where a photo was taken is no longer sent along. To send photos exactly as they are, turn on "Send photos
-  as originals" where you send them; it stays on until you turn it off.
+  as ordinary JPEG pictures that open on any computer and website, and they are smaller, so they send faster. To
+  send photos exactly as they are, turn on "Send photos as originals" where you send them; it stays on until you
+  turn it off.
 - Adding a device with no network: if FerryBeam isn't allowed to use Bluetooth, it asks again, and the message
   says to allow it in Settings.
 - After you remove a device and only one other device is left, your messages with the removed device no longer
