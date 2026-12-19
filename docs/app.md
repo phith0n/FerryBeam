@@ -466,6 +466,64 @@ python3 app/tool/e2e_mac_android.py --stages files,resume_p2m                   
 3. Flutter SDK（Homebrew cask）带 `com.apple.quarantine` 时 `dart compile kernel` 被系统拒绝（"library load disallowed by system policy"），
    cargokit 无法构建 Rust 库；用户同意后已去掉该标记。`build_test_hooks.sh` 会先检查并给出提示。
 
+### iOS 端到端脚本：`tool/e2e_ios.py`
+
+两台真机 / 实例之间的端到端，至少一方是 iPhone。只用 Python 标准库；工具函数（票据解析、确定性文件、打码、Android 的 `Phone`）
+从 `e2e_mac_android.py` 导入，那个脚本没有改，Mac ↔ Android 仍用它。
+
+```bash
+app/tool/build_test_hooks_ios.sh                          # → build/hooks/ios/Runner.app（dev 风味，带钩子）、build/hooks/ios-default/Runner.app（正式）
+python3 app/tool/e2e_ios.py --combo mac-ios               # Mac dev 包 ↔ iPhone dev 包（默认）
+python3 app/tool/e2e_ios.py --combo ios-android           # iPhone ↔ Pixel（还没实跑）
+python3 app/tool/e2e_ios.py --combo mac-ios --stages files,resume_ba --skip-install
+python3 app/tool/e2e_ios.py --combo mac-mac               # 本机两个 Mac 实例，只用来检查脚本的阶段逻辑
+```
+
+- `--combo A-B`：A 先出票据。各方向都用 `--send-generated` 发确定性文件，接收方的文件取回后与本地重新生成的比 SHA-256。
+- 阶段：`pair_ab`（A 出票据 + `--auto-accept`，B 加入，双向文字）、`files`（双向 2 MiB）、`resume_ab` / `resume_ba`（4 MiB，
+  接收方收到 25% 时强杀、重启后续传完成，并检查 `.fbpart` 是保留还是重来）、`pair_ba`（B 用新实例出票据，新的 A 实例加入）、
+  `security`（手机一方的正式包：钩子字符串、忽略启动参数；放在最后，跑完手机上留着正式包）。
+- iPhone 一方用 `xcrun devicectl`：`device install app`、`device process launch <bundle> -- <参数>`、`device process terminate`、
+  `device copy from`（测试日志、票据、收到的文件）、`device info files`（`.fbpart` 大小）、`device info lockState`。
+  每个实例用容器里独立的数据目录 `Library/e2e-<时间>-<角色>-<实例>`（不在"文件"App 里可见；iOS 没有 `pm clear`，
+  卸载又可能连带去掉对开发者的信任，所以不靠清数据）；路径都写成容器内相对路径，由 dev 包按 `NSHomeDirectory()` 解析。
+- 结果：`<work>/summary.txt`（每段 `RESULT <阶段>: PASS|FAIL (用时; path …)`）、`summary.json`；
+  筛过并打码公网地址的日志在 `<work>/evidence/`（含 iPhone 的测试日志和核心库日志）。
+- 默认 2 MiB / 续传 4 MiB；传输步骤上限 420 秒（中转下实测 60–160 秒），加入和文字 120 秒。
+
+**踩过的坑（iPhone 16，iOS 27.2.1，devicectl 506.7）**
+
+1. **不要用 `process launch --console`**：dev 包（release 构建）启动约 1 秒后被 SIGKILL（"App terminated due to signal 9"，2/2 复现），
+   不带 `--console` 一直正常运行；而且 `FB_TEST` / `debugPrint` 的输出不进 `--console` 的 stdout（在设备 syslog）。脚本只读 `--test-log` 文件。
+2. **不要用 `--terminate-existing`**：它在结束上一轮留下的实例时卡住过（iOS 工程师发现；不带这个参数重试立即成功）；
+   同一时间段里，测试脚本对该应用数据容器的 `info files` / `copy from` 从某一刻起全部超时（16:56:41 起连续 14 次，每次 60 秒），
+   而应用本身照常收发、`lockState` 秒回。脚本现在：启动前按进程列表结束这个应用的所有实例（自己的按 PID，别人的也结束并在日志里写明），
+   先 SIGTERM、10 秒不退再 SIGKILL，确认进程列表里没有了再不带 `--terminate-existing` 启动；收尾时一定结束自己启动的实例。
+   iOS 上一个应用同时只能有一个进程：对一个还在运行的应用再 `launch` 只会把它调到前台，**新参数不生效**，所以必须先确认旧实例已结束。
+3. **每个 devicectl 调用都要有超时**，并且卡住就早失败：脚本里单个调用 15–90 秒（安装 240 秒），**连续 3 次超时整轮中止**（`DeviceUnresponsive`），
+   调用之间至少隔 0.5 秒。iOS 工程师还遇到过正式包首次启动时 `launch` 超过 5 分钟不返回。
+4. **锁屏**：`device info lockState` 的 `passcodeRequired=true` 就是锁着；锁屏时安装 / 启动失败，脚本以 "iPhone is locked" 停下，不重试。
+   dev 风味在前台时关掉了自动锁屏（`isIdleTimerDisabled`，正式包不关）。
+5. **devicectl 参数位置**：`-d`、`-j` 等选项要放在 `process launch <bundle>` 前面，`--` 之后的所有词都会传给应用。
+6. **`copy to` 新建的目录应用写不进去**（Permission denied，iOS 工程师实测）：要推文件就放进应用自己建过的目录；本脚本不推文件，只用 `--send-generated`。
+7. 同一部手机同一时间只能由一个人跑：两个人的 `launch` 会互相结束对方的实例。用之前先说一声。
+
+**实测（2026-11-16，`--combo mac-ios`；Mac 在公司内网 10.22.x，iPhone 在访客 Wi-Fi 192.168.243.x，另有蜂窝接口）**：
+iroh 在 iPhone 上报 "IPv4 address detected by QAD varies by destination"（出口地址随目的地变，打洞基本不可能），全程走 iroh 公共中转。
+第一轮（16:47，b65e707 的 dev / 正式包；Mac 端是 `build/hooks/macos/FerryBeam.app`）6 个阶段全部 PASS，哈希全部一致：
+
+| 阶段 | 结果 | 用时 | 路径与速度 |
+|---|---|---|---|
+| `pair_ab` | PASS | 11 秒 | Mac 出票据（带中转地址）、iPhone 加入 1.7 秒；双向文字（含中文）；两端都是 relay |
+| `files` 2 MiB | PASS | 89 秒 | Mac→iPhone relay 26 KiB/s，iPhone→Mac relay 40 KiB/s |
+| `resume_ab` 4 MiB | PASS | 121 秒 | 强杀 iPhone 时已收 1.25 MiB，`.fbpart` 保留（续传），重启后 69 秒完成；relay |
+| `resume_ba` 4 MiB | PASS | 108 秒 | 强杀 Mac 时已收 1.25 MiB，`.fbpart` 保留，重启后 68 秒完成；relay |
+| `pair_ba` | PASS | 14 秒 | iPhone 出票据（6 个直连地址，其中 2 个公网）、新的 Mac 实例加入 1.8 秒；relay |
+| `security` | PASS | 20 秒 | 正式包 `App.framework/App` 钩子字符串 0/7（dev 包 7/7）；正式包带 `--data-dir --auto-accept --ticket-out --test-log --send-generated` 启动 15 秒后仍在运行，容器 `Documents` / `tmp` / `Library` 里没有这些参数产生的任何文件 |
+
+第二轮（16:54，7b8529c 的 dev 包）`pair_ab`、`files` PASS 后在 `resume_ab` 卡住（上面第 2 条），已强停，结果作废，待重跑。
+`--combo ios-android`（iPhone ↔ Pixel）还没实跑。
+
 ### 路径观察（Windows 双实例，核心库路径防护之后）
 
 两个实例（同一台电脑，`iroh=debug,ferrybeam_core=debug`）配对后空闲 330 秒，再每 60 秒发一个 40 MiB 文件、共 3 次：

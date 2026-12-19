@@ -14,8 +14,9 @@ The combo names the two sides A-B. A is the first issuer of a pairing ticket.
 
   * iPhone: the `dev` flavour with test hooks (bundle app.ferrybeam.dev), driven
     with `xcrun devicectl`: `device install app`, `device process launch
-    --terminate-existing ... -- <args>` (launch options as argv; not
-    --console, which gets the release build killed),
+    ... -- <args>` (launch options as argv; the previous instance is ended
+    by PID first, neither --terminate-existing nor --console is used, see
+    IosSide._launch),
     `device process terminate --kill`, `device copy from` /
     `device info files` on the app data container (test log, ticket,
     received files, `.fbpart` sizes).
@@ -571,7 +572,8 @@ class IosSide(Side):
         self.bundle = IOS_DEV_ID
         self.installed: set[str] = set()
         self.cur_pid: int | None = None
-        self.app_url: str | None = None
+        self.cur_bundle: str | None = None
+        self._urls: dict[str, str | None] = {}
         self.home: str | None = None if ctx.args.ios_home == "relative" else ctx.args.ios_home
         self.logs: list[tuple[str, Path]] = []    # (container path, local copy)
         self._copied: dict[str, float] = {}
@@ -621,49 +623,82 @@ class IosSide(Side):
                 raise Fail(f"iOS app not found: {path}")
             self.dev.install(path)
             note(f"iPhone: installed {path.name} ({bundle})")
-        app = self.dev.app(bundle)
-        if bundle == self.bundle and app:
-            self.app_url = app.get("url")
+        self._urls.pop(bundle, None)   # an install moves the app to a new path
         self.installed.add(bundle)
 
     def _launch(self, args: list[str], bundle: str | None = None) -> None:
-        """`devicectl device process launch` WITHOUT --console: with --console
-        devicectl attaches to the app, and iOS kills the release build with
-        SIGKILL about a second after launch (seen twice on iOS 27.2.1). The app's
-        output therefore comes only from its --test-log file."""
+        """Ends any running instance first (ours by PID, with a timeout, and
+        checks the process list), then `devicectl device process launch`
+        WITHOUT --terminate-existing and WITHOUT --console:
+        * --terminate-existing hung while ending an instance left from an
+          earlier run (seen by the iOS engineer; the same launch without it
+          returned at once), and after such a state every call on the app's
+          data container timed out;
+        * with --console devicectl attaches to the app and iOS kills the
+          release build with SIGKILL about a second after launch.
+        Launching an app that is still running would only bring it to the
+        front with the OLD arguments, hence the check. The app's output comes
+        only from its --test-log file."""
         bundle = bundle or self.bundle
-        r = self.dev.run("device", "process", "launch", "--terminate-existing", bundle, "--", *args, timeout=60)
+        self.end_all(bundle)
+        r = self.dev.run("device", "process", "launch", bundle, "--", *args, timeout=60)
         self.cur_pid = (r.get("process") or {}).get("processIdentifier")
+        self.cur_bundle = bundle
+
+    def url(self, bundle: str) -> str | None:
+        if bundle not in self._urls:
+            self._urls[bundle] = (self.dev.app(bundle) or {}).get("url")
+        return self._urls[bundle]
+
+    def running(self, bundle: str | None = None) -> list[int]:
+        """PIDs of `bundle` (default the dev app) in the device's process list."""
+        url = (self.url(bundle or self.bundle) or "").rstrip("/")
+        if not url:
+            return []
+        return [p["processIdentifier"] for p in self.dev.processes()
+                if (p.get("executable") or "").startswith(url + "/") and "processIdentifier" in p]
+
+    def _end(self, pids: list[int], bundle: str) -> None:
+        for pid in pids:
+            self.dev.terminate(pid, kill=False)
+        if wait_until(lambda: not set(pids) & set(self.running(bundle)), 10, 1) is not None:
+            return
+        for pid in set(pids) & set(self.running(bundle)):
+            self.dev.terminate(pid, kill=True)
+        if wait_until(lambda: not set(pids) & set(self.running(bundle)), 10, 1) is None:
+            raise Fail(f"could not end {bundle} (pid {pids}) on the iPhone")
+
+    def end_all(self, bundle: str) -> None:
+        """No instance of `bundle` may run before a launch: ours is ended by
+        its PID; one we did not start (left from an earlier run, or started
+        by hand) is ended too, and said so."""
+        pids = self.running(bundle)
+        foreign = [p for p in pids if p != self.cur_pid]
+        if foreign:
+            note(f"iPhone: ending {bundle} instance(s) {foreign} that this run did not start")
+        if pids:
+            self._end(pids, bundle)
 
     def pid(self, bundle: str | None = None) -> int | None:
-        """The process this script launched last, if it still runs. Never
-        another one: someone else may be running the same app by hand (iOS
-        allows one process per app, so a launch of ours ends theirs anyway,
-        but a stop of ours does not)."""
-        if not self.cur_pid:
-            return None
+        """The process this script launched last, if it still runs."""
         bundle = bundle or self.bundle
-        url = self.app_url if bundle == self.bundle else (self.dev.app(bundle) or {}).get("url")
-        for p in self.dev.processes():
-            if p.get("processIdentifier") == self.cur_pid:
-                exe = p.get("executable") or ""
-                return self.cur_pid if not url or exe.startswith(url.rstrip("/")) else None
-        return None
+        if not self.cur_pid or self.cur_bundle != bundle:
+            return None
+        return self.cur_pid if self.cur_pid in self.running(bundle) else None
 
     def kill(self) -> None:
+        """Hard kill (SIGKILL) of our instance, as a crash or iOS would."""
         pid = self.pid()
         if pid:
             self.dev.terminate(pid, kill=True)
+            if wait_until(lambda: pid not in self.running(), 10, 1) is None:
+                raise Fail(f"iPhone: pid {pid} still runs after SIGKILL")
         self._refresh(force=True)
 
     def stop(self) -> None:
         pid = self.pid() if self.launches else None
         if pid:
-            self.dev.terminate(pid, kill=False)
-            if wait_until(lambda: self.pid() is None, 10, 1) is None:
-                pid = self.pid()
-                if pid:
-                    self.dev.terminate(pid, kill=True)
+            self._end([pid], self.bundle)
         self._refresh(force=True)
 
     # --- logs: the --test-log file in the container, copied out (throttled)
@@ -752,7 +787,7 @@ class IosSide(Side):
                     found.append(_file_name(f))
         pid = self.pid(IOS_PROD_ID)
         if pid:
-            self.dev.terminate(pid, kill=False)
+            self._end([pid], IOS_PROD_ID)
         # The normal app has no launch-argument channel at all (the Swift side
         # exists only in the dev flavor), so there is no "ignoring" line to
         # look for; relative paths are the same input the dev app honours.
