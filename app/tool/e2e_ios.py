@@ -14,7 +14,8 @@ The combo names the two sides A-B. A is the first issuer of a pairing ticket.
 
   * iPhone: the `dev` flavour with test hooks (bundle app.ferrybeam.dev), driven
     with `xcrun devicectl`: `device install app`, `device process launch
-    --terminate-existing --console ... -- <args>` (launch options as argv),
+    --terminate-existing ... -- <args>` (launch options as argv; not
+    --console, which gets the release build killed),
     `device process terminate --kill`, `device copy from` /
     `device info files` on the app data container (test log, ticket,
     received files, `.fbpart` sizes).
@@ -81,6 +82,12 @@ COMBOS = ["mac-ios", "ios-mac", "ios-android", "android-ios", "mac-android", "an
 
 class DeviceLocked(Fail):
     """The iPhone is locked: launch / install fail until its owner unlocks it."""
+
+
+class DeviceUnresponsive(Fail):
+    """devicectl calls keep timing out (seen: the app-container file service
+    stopped answering while the app itself kept working). Waiting longer does
+    not help; the run stops instead of sitting out every step's limit."""
 
 
 # ----------------------------------------------------------------- common side
@@ -423,25 +430,53 @@ class IosDevice:
         self.udid = udid
         self.work = work
         self._n = 0
+        self.timeouts = 0          # consecutive devicectl timeouts
+        self.unresponsive = False
+        self._last = 0.0
 
-    def run(self, *args: str, timeout: float = 120, check: bool = True) -> dict:
+    MAX_TIMEOUTS = 3
+    GAP = 0.5                      # seconds between devicectl calls
+
+    def run(self, *args: str, timeout: float = 30, check: bool = True) -> dict:
+        if self.unresponsive:
+            raise DeviceUnresponsive("devicectl is not answering (see earlier timeouts)")
+        wait = self._last + self.GAP - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
         self._n += 1
         j = self.work / "devicectl" / f"{self._n:04d}.json"
         j.parent.mkdir(parents=True, exist_ok=True)
-        argv = ["xcrun", "devicectl", *args, "-d", self.udid, "-j", str(j), "-q", "-t", str(int(timeout))]
+        # Options right after the subcommand words: for `process launch` every
+        # word after `--` goes to the app.
+        argv = ["xcrun", "devicectl", *args[:3], "-d", self.udid, "-j", str(j), "-q", "-t", str(int(timeout)),
+                *args[3:]]
+        what = " ".join(args[1:3])
         try:
             r = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                               timeout=timeout + 15)
+                               timeout=timeout + 10)
         except subprocess.TimeoutExpired:
-            raise Fail(f"devicectl {' '.join(args[:3])} did not finish in {timeout:.0f} s")
+            r = None
+        finally:
+            self._last = time.monotonic()
         out = {}
         if j.exists():
             try:
                 out = json.loads(j.read_text(encoding="utf-8"))
             except ValueError:
                 pass
-        err = (r.stderr + r.stdout).strip()
         info = out.get("info", {})
+        if r is None or info.get("outcome") == "timeout":
+            self.timeouts += 1
+            note(f"iPhone: devicectl {what} timed out after {timeout:.0f} s ({self.timeouts} in a row)")
+            if self.timeouts >= self.MAX_TIMEOUTS:
+                self.unresponsive = True
+                raise DeviceUnresponsive(f"devicectl timed out {self.timeouts} times in a row (last: {what}); "
+                                         "stopping instead of waiting out the step limit")
+            if check:
+                raise Fail(f"devicectl {what} timed out after {timeout:.0f} s")
+            return {"error": "timeout"}
+        self.timeouts = 0
+        err = (r.stderr + r.stdout).strip()
         if r.returncode != 0 or info.get("outcome") == "failed":
             msg = json.dumps(out.get("error", {}), ensure_ascii=False) + " " + err
             if re.search(r"\block(ed)?\b|passcode", msg, re.I) and "lockState" not in args:
@@ -452,27 +487,27 @@ class IosDevice:
         return out.get("result", {})
 
     def locked(self) -> bool:
-        r = self.run("device", "info", "lockState", timeout=30)
+        r = self.run("device", "info", "lockState", timeout=15)
         return bool(r.get("passcodeRequired"))
 
     def app(self, bundle: str) -> dict | None:
-        apps = self.run("device", "info", "apps", "--bundle-id", bundle, timeout=60).get("apps", [])
+        apps = self.run("device", "info", "apps", "--bundle-id", bundle, timeout=30).get("apps", [])
         return apps[0] if apps else None
 
     def install(self, path: Path) -> dict:
-        return self.run("device", "install", "app", str(path), timeout=600)
+        return self.run("device", "install", "app", str(path), timeout=240)
 
     def uninstall(self, bundle: str) -> None:
-        self.run("device", "uninstall", "app", bundle, timeout=120)
+        self.run("device", "uninstall", "app", bundle, timeout=60)
 
     def processes(self) -> list[dict]:
-        return self.run("device", "info", "processes", timeout=60).get("runningProcesses", [])
+        return self.run("device", "info", "processes", timeout=20).get("runningProcesses", [])
 
     def terminate(self, pid: int, kill: bool) -> None:
-        self.run("device", "process", "terminate", "--pid", str(pid), *(["--kill"] if kill else []), timeout=30,
+        self.run("device", "process", "terminate", "--pid", str(pid), *(["--kill"] if kill else []), timeout=20,
                  check=False)
 
-    def copy_from(self, bundle: str, source: str, dest: Path, timeout: float = 120) -> bool:
+    def copy_from(self, bundle: str, source: str, dest: Path, timeout: float = 30) -> bool:
         """Copies a file (or directory) out of the app's data container.
         `source` is relative to the container root ("Documents/x")."""
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -491,7 +526,7 @@ class IosDevice:
         if subdir:
             args += ["--subdirectory", subdir]
         args.append("--recurse" if recurse else "--no-recurse")
-        r = self.run(*args, timeout=60, check=False)
+        r = self.run(*args, timeout=20, check=False)
         return r.get("files", []) if isinstance(r, dict) else []
 
 
@@ -517,15 +552,15 @@ def _file_size(f: dict) -> int:
 
 class IosSide(Side):
     """The iPhone. Every instance runs from its own data directory inside the
-    app container (`Documents/e2e-<run>-<role>-<inst>`): there is no `pm clear`
+    app container (`Library/e2e-<run>-<role>-<inst>`, not shown in the Files app): there is no `pm clear`
     on iOS, and uninstalling would also drop the developer trust if no other
     app of this developer is installed.
 
-    Paths for the app are given as `<home>/<relative>`; `home` is the
-    container root as the app sees it (`--ios-home`, or learnt from the first
-    run: the app logs the path of the files it generates / receives). With
-    `--ios-home relative` the paths stay relative (the app then has to resolve
-    them against its container)."""
+    Paths are passed relative to the container root ("Documents/x",
+    "tmp/x.log"): the dev app resolves --data-dir, --test-log, --ticket-out,
+    --log-file ... against NSHomeDirectory() (`iosTestPaths` in
+    lib/platform/real_platform_services.dart). `--ios-home /abs/path` passes
+    absolute paths instead."""
 
     kind = "ios"
     label = "iPhone"
@@ -535,12 +570,11 @@ class IosSide(Side):
         self.dev = IosDevice(ctx.args.udid, ctx.work)
         self.bundle = IOS_DEV_ID
         self.installed: set[str] = set()
-        self.console: subprocess.Popen | None = None
+        self.cur_pid: int | None = None
         self.app_url: str | None = None
-        self.home: str | None = None if ctx.args.ios_home in (None, "relative", "auto") else ctx.args.ios_home
+        self.home: str | None = None if ctx.args.ios_home == "relative" else ctx.args.ios_home
         self.logs: list[tuple[str, Path]] = []    # (container path, local copy)
         self._copied: dict[str, float] = {}
-        self.consoles: list[Path] = []
         self.tag = f"e2e-{ctx.run_id}-{role}"
 
     # --- paths
@@ -553,7 +587,7 @@ class IosSide(Side):
         return f"{self.home.rstrip('/')}/{rel}"
 
     def data_rel(self, inst: str) -> str:
-        return f"Documents/{self.tag}-{inst}"
+        return f"Library/{self.tag}-{inst}"
 
     def data_dir(self, inst: str) -> str:
         return self.abs(self.data_rel(inst))
@@ -575,8 +609,6 @@ class IosSide(Side):
         if not self.ctx.args.no_preflight and self.dev.locked():
             raise DeviceLocked("iPhone is locked (lockState passcodeRequired=true); its owner has to unlock it")
         self.ensure_installed(self.bundle, self.ctx.args.ios_hooks_app)
-        if self.home is None and self.ctx.args.ios_home in (None, "auto"):
-            self.learn_home()
 
     def ensure_installed(self, bundle: str, path: Path) -> None:
         if bundle in self.installed:
@@ -594,85 +626,44 @@ class IosSide(Side):
             self.app_url = app.get("url")
         self.installed.add(bundle)
 
-    def learn_home(self) -> None:
-        """Starts the app once with a generated (unsent) 1 MiB file: the hook
-        logs its absolute path in the container's tmp directory."""
-        probe = f"probe-{self.ctx.run_id}.bin"
-        self.launches += 1
-        rel = f"tmp/{self.tag}-probe.log"
-        self.logs.append((rel, self.ctx.work / f"ios-{self.role}-probe.log"))
-        # No --data-dir: a relative one may not resolve yet; the dev app's
-        # default data directory holds test data only.
-        self._launch(["--test-log=" + rel, f"--send-generated={probe}:1:1"])
-        m = wait_until(lambda: re.search(r"FB_TEST generated (/\S+)/tmp/" + re.escape(probe), self._console_text()
-                                         + self.all_log()), 60, 1)
-        self.stop()
-        if not m:
-            note("iPhone: could not learn the container path; passing relative paths")
-            self.home = None
-            return
-        self.home = m.group(1)
-        note(f"iPhone: app container is {re.sub(r'[0-9A-F-]{36}', '<uuid>', self.home)}")
-
     def _launch(self, args: list[str], bundle: str | None = None) -> None:
+        """`devicectl device process launch` WITHOUT --console: with --console
+        devicectl attaches to the app, and iOS kills the release build with
+        SIGKILL about a second after launch (seen twice on iOS 27.2.1). The app's
+        output therefore comes only from its --test-log file."""
         bundle = bundle or self.bundle
-        con = self.ctx.work / f"ios-{self.role}-console-{self.launches}.log"
-        self.consoles.append(con)
-        out = open(con, "a", encoding="utf-8")
-        argv = ["xcrun", "devicectl", "device", "process", "launch", "-d", self.dev.udid, "--terminate-existing",
-                "--console", bundle, "--", *args]
-        self.console = subprocess.Popen(argv, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
-        out.close()
-        # A launch that fails (locked phone, not installed) ends devicectl at once.
-        time.sleep(3)
-        if self.console.poll() is not None and self.console.returncode != 0:
-            text = con.read_text(encoding="utf-8", errors="replace")
-            if re.search(r"\block(ed)?\b|passcode", text, re.I):
-                raise DeviceLocked(f"iPhone is locked: {text.strip()[-300:]}")
-            raise Fail(f"iPhone launch failed: {text.strip()[-400:]}")
-
-    def _console_text(self) -> str:
-        return "".join(p.read_text(encoding="utf-8", errors="replace") for p in self.consoles if p.exists())
+        r = self.dev.run("device", "process", "launch", "--terminate-existing", bundle, "--", *args, timeout=60)
+        self.cur_pid = (r.get("process") or {}).get("processIdentifier")
 
     def pid(self, bundle: str | None = None) -> int | None:
+        """The process this script launched last, if it still runs. Never
+        another one: someone else may be running the same app by hand (iOS
+        allows one process per app, so a launch of ours ends theirs anyway,
+        but a stop of ours does not)."""
+        if not self.cur_pid:
+            return None
         bundle = bundle or self.bundle
         url = self.app_url if bundle == self.bundle else (self.dev.app(bundle) or {}).get("url")
-        if not url:
-            return None
         for p in self.dev.processes():
-            exe = p.get("executable") or ""
-            if exe.startswith(url.rstrip("/")) or exe.startswith(url):
-                return p.get("processIdentifier")
+            if p.get("processIdentifier") == self.cur_pid:
+                exe = p.get("executable") or ""
+                return self.cur_pid if not url or exe.startswith(url.rstrip("/")) else None
         return None
-
-    def _end_console(self) -> None:
-        if self.console and self.console.poll() is None:
-            try:
-                self.console.wait(10)
-            except subprocess.TimeoutExpired:
-                self.console.terminate()
-                try:
-                    self.console.wait(5)
-                except subprocess.TimeoutExpired:
-                    self.console.kill()
-        self.console = None
 
     def kill(self) -> None:
         pid = self.pid()
         if pid:
             self.dev.terminate(pid, kill=True)
-        self._end_console()
         self._refresh(force=True)
 
     def stop(self) -> None:
-        pid = self.pid() if (self.console or self.launches) else None
+        pid = self.pid() if self.launches else None
         if pid:
             self.dev.terminate(pid, kill=False)
             if wait_until(lambda: self.pid() is None, 10, 1) is None:
                 pid = self.pid()
                 if pid:
                     self.dev.terminate(pid, kill=True)
-        self._end_console()
         self._refresh(force=True)
 
     # --- logs: the --test-log file in the container, copied out (throttled)
@@ -685,7 +676,7 @@ class IosSide(Side):
             return
         self._copied[rel] = now
         tmp = local.with_suffix(".tmp")
-        if self.dev.copy_from(self.bundle, rel, tmp, timeout=60):
+        if self.dev.copy_from(self.bundle, rel, tmp, timeout=30):
             tmp.replace(local)
 
     def all_log(self) -> str:
@@ -694,12 +685,12 @@ class IosSide(Side):
 
     def core_log(self) -> str:
         local = self.ctx.work / f"ios-{self.role}-{self.inst}-core.log"
-        self.dev.copy_from(self.bundle, f"tmp/{self.tag}-{self.inst}-core.log", local, timeout=120)
+        self.dev.copy_from(self.bundle, f"tmp/{self.tag}-{self.inst}-core.log", local, timeout=60)
         return local.read_text(encoding="utf-8", errors="replace") if local.exists() else ""
 
     def read_ticket(self) -> str | None:
         local = self.ctx.work / f"ticket-ios-{self.role}-{self.inst}.txt"
-        if self.dev.copy_from(self.bundle, self._ticket_rel(self.inst), local, timeout=60):
+        if self.dev.copy_from(self.bundle, self._ticket_rel(self.inst), local, timeout=20):
             return local.read_text(encoding="utf-8").strip() or None
         return None
 
@@ -708,8 +699,9 @@ class IosSide(Side):
         saved = self.saved_path(name)
         if saved and self.home and saved.startswith(self.home):
             return saved[len(self.home):].lstrip("/")
-        if saved and "/Documents/" in saved:
-            return "Documents/" + saved.split("/Documents/", 1)[1]
+        m = re.match(r"(?:/private)?/var/mobile/Containers/Data/Application/[0-9A-Fa-f-]{36}/(.+)", saved or "")
+        if m:
+            return m.group(1)
         return f"{self.data_rel(self.inst)}/downloads/{name}"
 
     def _sizes(self, subdir: str) -> dict[str, int]:
@@ -726,7 +718,7 @@ class IosSide(Side):
 
     def file_sha(self, name: str) -> str:
         local = self.ctx.work / "ios-received" / f"{self.role}-{name}"
-        if not self.dev.copy_from(self.bundle, self._dl_rel(name), local, timeout=300):
+        if not self.dev.copy_from(self.bundle, self._dl_rel(name), local, timeout=90):
             return "missing"
         return sha256(local)
 
@@ -749,13 +741,11 @@ class IosSide(Side):
         evil = f"e2e-evil-{self.ctx.run_id}"
         args = [f"--data-dir=Documents/{evil}", "--auto-accept", "--log-timeline", f"--ticket-out=tmp/{evil}.txt",
                 f"--test-log=tmp/{evil}.log", "--send-generated=evil.bin:1:1"]
-        self.launches += 1
         self._launch(args, bundle=IOS_PROD_ID)
         time.sleep(15)
         running = self.pid(IOS_PROD_ID) is not None
-        con = self.consoles[-1].read_text(encoding="utf-8", errors="replace") if self.consoles else ""
         found = []
-        for sub in ("Documents", "tmp"):
+        for sub in ("Documents", "tmp", "Library"):
             for f in self.dev.files(IOS_PROD_ID, sub, recurse=True):
                 n = json.dumps(f)
                 if evil in n or "evil.bin" in n:
@@ -763,20 +753,24 @@ class IosSide(Side):
         pid = self.pid(IOS_PROD_ID)
         if pid:
             self.dev.terminate(pid, kill=False)
-        self._end_console()
-        ignored_line = "ignoring launch options" in con
-        details.append(f"iPhone normal app: running after 15 s={running}, FB_TEST in console={'FB_TEST' in con}, "
-                       f"'ignoring launch options' logged={ignored_line}, files from the options={found or 'none'}")
-        ok = (in_default == [] and bool(in_hooks) and running and "FB_TEST" not in con and not found)
+        # The normal app has no launch-argument channel at all (the Swift side
+        # exists only in the dev flavor), so there is no "ignoring" line to
+        # look for; relative paths are the same input the dev app honours.
+        details.append(f"iPhone normal app: running after 15 s={running}, files from the launch options="
+                       f"{found or 'none'}")
+        ok = in_default == [] and bool(in_hooks) and running and not found
         return ok, details
 
     def evidence(self) -> list[Path]:
-        out = [p for _, p in self.logs] + list(self.consoles)
+        out = [p for _, p in self.logs]
         out += list(self.ctx.work.glob(f"ios-{self.role}-*-core.log"))
         return out
 
     def cleanup(self) -> None:
         # Test data stays in the dev app's own container (it holds nothing else).
+        if self.dev.unresponsive:
+            note("iPhone: devicectl not answering; the app instance this run started may still be running")
+            return
         try:
             self.stop()
         except Fail as e:
@@ -785,9 +779,11 @@ class IosSide(Side):
     def evidence_core(self) -> None:
         """Copies each instance's core log out for the evidence."""
         for inst in ("main", "host2", "join2"):
+            if self.dev.unresponsive:
+                return
             local = self.ctx.work / f"ios-{self.role}-{inst}-core.log"
             try:
-                self.dev.copy_from(self.bundle, f"tmp/{self.tag}-{inst}-core.log", local, timeout=120)
+                self.dev.copy_from(self.bundle, f"tmp/{self.tag}-{inst}-core.log", local, timeout=60)
             except Fail:
                 pass
 
@@ -876,7 +872,7 @@ def pair(ctx: Ctx, stage: str, host: Side, joiner: Side, host_inst: str, join_in
     ticket = usable_ticket(ctx, ticket, host, details)
     t_join = time.monotonic()
     joiner.launch(join_inst, fresh=True, join=ticket, send_text=join_text)
-    wait_until(lambda: joiner.joined() or joiner.join_error(), ctx.args.timeout, 1)
+    wait_until(lambda: joiner.joined() or joiner.join_error(), ctx.args.short_timeout, 1)
     ms = joiner.joined()
     paired = ms is not None and wait_until(host.accepted, 60, 1)
     details.append(f"paired={bool(paired)} {joiner.label} joined={ms is not None} "
@@ -884,7 +880,7 @@ def pair(ctx: Ctx, stage: str, host: Side, joiner: Side, host_inst: str, join_in
     if joiner.join_error():
         details.append(f"{joiner.label} join failed: {joiner.join_error()}")
     texts = paired and wait_until(lambda: host.got_text(join_text) and joiner.got_text(host_text),
-                                  ctx.args.timeout, 1)
+                                  ctx.args.short_timeout, 1)
     details.append(f"text both ways={bool(texts)}")
     record(ctx, stage, bool(paired and texts), t0, state_paths(ctx), details)
 
@@ -996,9 +992,9 @@ def main() -> int:
                     help="iOS dev app with test hooks (.app)")
     ap.add_argument("--ios-default-app", type=Path, default=hooks / "ios-default" / "Runner.app",
                     help="normal iOS app (.app), for `security`")
-    ap.add_argument("--ios-home", default="auto",
-                    help="container root as the app sees it: auto (learn it from a probe launch), relative (pass "
-                         "container-relative paths), or an absolute path")
+    ap.add_argument("--ios-home", default="relative",
+                    help="relative (default: the dev app resolves test paths against its container) or the container's "
+                         "absolute path")
     ap.add_argument("--ios-poll", type=float, default=3.0, help="seconds between copies of the iPhone test log")
     ap.add_argument("--serial", default="41130DLJH001A7", help="Pixel (adb serial)")
     ap.add_argument("--adb", default=shutil.which("adb") or "adb")
@@ -1011,7 +1007,10 @@ def main() -> int:
     ap.add_argument("--file-mb", type=int, default=2, help="size of the files in `files` (MiB)")
     ap.add_argument("--resume-mb", type=int, default=4, help="size of the files in the resume stages (MiB)")
     ap.add_argument("--kill-at", type=float, default=0.25, help="interrupt when this share has arrived")
-    ap.add_argument("--timeout", type=float, default=900, help="seconds to wait for each step")
+    ap.add_argument("--timeout", type=float, default=420,
+                    help="seconds to wait for a transfer step (relay: 2-4 MiB take 60-160 s)")
+    ap.add_argument("--short-timeout", type=float, default=120,
+                    help="seconds to wait for joining and for texts (normally a few seconds)")
     ap.add_argument("--log-directives", default=DEFAULT_LOG)
     ap.add_argument("--ticket-relay", choices=["patch", "off"], default="patch")
     ap.add_argument("--ticket-drop-direct", action="store_true")
@@ -1048,7 +1047,7 @@ def main() -> int:
                 continue
             try:
                 STAGES[s](ctx)
-            except (InstallFail, DeviceLocked) as e:
+            except (InstallFail, DeviceLocked, DeviceUnresponsive) as e:
                 record(ctx, s, False, t0, [], [f"aborted: {e}"])
                 aborted = str(e)
                 break
