@@ -153,10 +153,12 @@ pub enum Platform {
     Ios,
     /// Command line client.
     Cli,
+    /// Web app (the core in a browser).
+    Web,
 }
 
 impl Platform {
-    /// Wire/string name (`windows|android|linux|macos|ios|cli`).
+    /// Wire/string name (`windows|android|linux|macos|ios|cli|web`).
     pub fn as_str(&self) -> &'static str {
         match self {
             Platform::Windows => "windows",
@@ -165,6 +167,7 @@ impl Platform {
             Platform::Macos => "macos",
             Platform::Ios => "ios",
             Platform::Cli => "cli",
+            Platform::Web => "web",
         }
     }
 
@@ -173,9 +176,15 @@ impl Platform {
         s.parse().unwrap_or(Platform::Cli)
     }
 
-    /// Phones default to a 20 MB auto download limit.
+    /// Phones.
     pub fn is_mobile(&self) -> bool {
         matches!(self, Platform::Android | Platform::Ios)
+    }
+
+    /// Phones and browsers have little room of their own: they download
+    /// files up to 20 MB by themselves unless the user chose otherwise.
+    pub fn limits_auto_download(&self) -> bool {
+        self.is_mobile() || *self == Platform::Web
     }
 }
 
@@ -189,6 +198,7 @@ impl FromStr for Platform {
             "macos" => Platform::Macos,
             "ios" => Platform::Ios,
             "cli" => Platform::Cli,
+            "web" => Platform::Web,
             other => {
                 return Err(Error::InvalidArgument(format!(
                     "unknown platform {other:?}"

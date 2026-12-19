@@ -13,6 +13,9 @@
 //!   platform integration, so it works unchanged on Android. To trust a
 //!   private CA, build your own `reqwest::Client` and pass it to
 //!   [`ClientBuilder::http_client`].
+//! * In a browser (`wasm32-unknown-unknown`) requests are sent with `fetch`:
+//!   TLS, certificates and proxies are the browser's, the connect timeout
+//!   does not apply, and the server must allow the page's origin (CORS).
 //!
 //! # Example
 //!
@@ -169,6 +172,7 @@ impl ClientError {
 ///
 /// Redirects are disabled because a redirected request would carry a
 /// signature for a different path.
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 pub fn default_http_client(
     timeout: Duration,
     connect_timeout: Duration,
@@ -190,6 +194,33 @@ pub fn default_http_client(
         .connect_timeout(connect_timeout)
         .user_agent(concat!("ferrybeam-api/", env!("CARGO_PKG_VERSION")))
         .build()
+}
+
+/// Builds the default HTTP client of a browser: `fetch`. The timeouts are
+/// not properties of this client there: [`Client`] applies its request
+/// timeout to every request itself, and `fetch` has no connect timeout.
+///
+/// `fetch` follows redirects; a redirected request carries a signature for
+/// a different path and is refused by the server.
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+pub fn default_http_client(
+    _timeout: Duration,
+    _connect_timeout: Duration,
+) -> Result<reqwest::Client, reqwest::Error> {
+    reqwest::Client::builder().build()
+}
+
+/// Lets a future that holds the browser's (not `Send`) request state be
+/// awaited from tasks that must be `Send`. A browser runs it on the one
+/// thread it was created on; elsewhere nothing is wrapped.
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+fn on_thread<F: std::future::Future>(future: F) -> F {
+    future
+}
+
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+fn on_thread<F: std::future::Future>(future: F) -> send_wrapper::SendWrapper<F> {
+    send_wrapper::SendWrapper::new(future)
 }
 
 /// Configures and builds a [`Client`].
@@ -236,6 +267,11 @@ impl ClientBuilder {
     /// Builds the client.
     pub fn build(self) -> Result<Client, ClientError> {
         let base = normalize_base_url(&self.base_url)?;
+        // Where the HTTP client cannot carry the timeout (a browser), every
+        // request gets it.
+        let request_timeout = (self.http.is_none()
+            && cfg!(all(target_family = "wasm", target_os = "unknown")))
+        .then_some(self.timeout);
         let http = match self.http {
             Some(http) => http,
             None => default_http_client(self.timeout, self.connect_timeout)?,
@@ -243,6 +279,7 @@ impl ClientBuilder {
         Ok(Client {
             inner: Arc::new(Inner {
                 http,
+                request_timeout,
                 base,
                 device: self.signer.device_id(),
                 signer: self.signer,
@@ -287,6 +324,8 @@ fn normalize_base_url(input: &str) -> Result<String, ClientError> {
 
 struct Inner {
     http: reqwest::Client,
+    /// Set when `http` has no timeout of its own.
+    request_timeout: Option<Duration>,
     base: String,
     device: DeviceId,
     signer: Arc<dyn RequestSigner>,
@@ -354,14 +393,21 @@ impl Client {
 
     /// `GET /healthz` – unauthenticated liveness check.
     pub async fn health(&self) -> Result<(), ClientError> {
-        let url = format!("{}{}", self.inner.base, paths::HEALTHZ);
-        let response = self.inner.http.get(url).send().await?;
-        self.learn_server_time(&response);
-        if response.status().is_success() {
-            Ok(())
-        } else {
-            Err(api_error(response).await)
-        }
+        on_thread(async {
+            let url = format!("{}{}", self.inner.base, paths::HEALTHZ);
+            let mut request = self.inner.http.get(url);
+            if let Some(timeout) = self.inner.request_timeout {
+                request = request.timeout(timeout);
+            }
+            let response = request.send().await?;
+            self.learn_server_time(&response);
+            if response.status().is_success() {
+                Ok(())
+            } else {
+                Err(api_error(response).await)
+            }
+        })
+        .await
     }
 
     /// `PUT /v1/device` – registers this device or replaces its registration.
@@ -381,7 +427,7 @@ impl Client {
         let response = self
             .send(Method::PUT, paths::DEVICE, body.into(), Some(JSON))
             .await?;
-        read_json(response).await
+        read_json(response)
     }
 
     /// `DELETE /v1/device` – removes this device's registration and empties
@@ -413,7 +459,7 @@ impl Client {
                 Some(OCTET_STREAM),
             )
             .await?;
-        let parsed: PostEnvelopeResponse = read_json(response).await?;
+        let parsed: PostEnvelopeResponse = read_json(response)?;
         Ok(parsed.id)
     }
 
@@ -430,7 +476,7 @@ impl Client {
         let response = self
             .send(Method::GET, &paths::mailbox_get(limit), Bytes::new(), None)
             .await?;
-        read_json(response).await
+        read_json(response)
     }
 
     /// `POST /v1/mailbox/ack` – deletes every envelope in this device's
@@ -442,7 +488,7 @@ impl Client {
         let response = self
             .send(Method::POST, paths::MAILBOX_ACK, body.into(), Some(JSON))
             .await?;
-        read_json(response).await
+        read_json(response)
     }
 
     /// `POST /v1/wake/{recipient}` – asks the server to send a wake push to
@@ -457,7 +503,7 @@ impl Client {
         let response = self
             .send(Method::POST, &paths::wake(&recipient), Bytes::new(), None)
             .await?;
-        read_json(response).await
+        read_json(response)
     }
 
     fn now_ms(&self) -> u64 {
@@ -495,15 +541,25 @@ impl Client {
         new != current
     }
 
-    /// Signs and sends one request; returns the response when the status is a
-    /// success, otherwise the mapped error.
+    /// Signs and sends one request; returns the status and the body when the
+    /// status is a success, otherwise the mapped error.
     async fn send(
         &self,
         method: Method,
         path_and_query: &str,
         body: Bytes,
         content_type: Option<&'static str>,
-    ) -> Result<reqwest::Response, ClientError> {
+    ) -> Result<(StatusCode, Bytes), ClientError> {
+        on_thread(self.exchange(method, path_and_query, body, content_type)).await
+    }
+
+    async fn exchange(
+        &self,
+        method: Method,
+        path_and_query: &str,
+        body: Bytes,
+        content_type: Option<&'static str>,
+    ) -> Result<(StatusCode, Bytes), ClientError> {
         let url = format!("{}{}", self.inner.base, path_and_query);
         let mut attempt = 0;
         loop {
@@ -523,11 +579,15 @@ impl Client {
             if let Some(content_type) = content_type {
                 request = request.header(header::CONTENT_TYPE, content_type);
             }
+            if let Some(timeout) = self.inner.request_timeout {
+                request = request.timeout(timeout);
+            }
             let response = request.body(body.clone()).send().await?;
 
             let clock_changed = self.learn_server_time(&response);
             if response.status().is_success() {
-                return Ok(response);
+                let status = response.status();
+                return Ok((status, response.bytes().await?));
             }
             // A request rejected only because our clock is wrong is worth
             // exactly one more try with the corrected clock.
@@ -542,9 +602,7 @@ impl Client {
 const JSON: &str = "application/json";
 const OCTET_STREAM: &str = "application/octet-stream";
 
-async fn read_json<T: DeserializeOwned>(response: reqwest::Response) -> Result<T, ClientError> {
-    let status = response.status();
-    let bytes = response.bytes().await?;
+fn read_json<T: DeserializeOwned>((status, bytes): (StatusCode, Bytes)) -> Result<T, ClientError> {
     serde_json::from_slice(&bytes).map_err(|e| {
         ClientError::UnexpectedResponse(format!("status {status}, undecodable body: {e}"))
     })

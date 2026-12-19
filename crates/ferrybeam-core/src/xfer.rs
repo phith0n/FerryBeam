@@ -44,7 +44,7 @@ use crate::{
     store::{FileMeta, FileRow, LocalSource, RelayChoice},
     sys::{
         fs, quarantine, task,
-        time::{self, Instant, UNIX_EPOCH},
+        time::{self, Instant},
     },
     types::{ConnState, DeviceId, Event, FileState, ItemId, RelayPolicy, Upload, UploadState},
     wire::{
@@ -80,14 +80,10 @@ const RESET_SOURCE_CHANGED: u32 = 1;
 
 // ---------------------------------------------------------------- sending
 
+/// What the core records of a file to tell later whether it changed: its
+/// modification time where the system keeps one worth comparing.
 pub(crate) fn mtime_ns(meta: &fs::Metadata) -> i64 {
-    match meta.modified() {
-        Ok(t) => match t.duration_since(UNIX_EPOCH) {
-            Ok(d) => i64::try_from(d.as_nanos()).unwrap_or(i64::MAX),
-            Err(e) => -i64::try_from(e.duration().as_nanos()).unwrap_or(i64::MAX),
-        },
-        Err(_) => 0,
-    }
+    fs::change_stamp(meta)
 }
 
 fn file_entry(
@@ -1961,7 +1957,7 @@ impl DownloadTask {
             let mut retry_now = false;
             for source in sources {
                 match self.fetch_from(&net, source, &part).await {
-                    Ok(()) => return self.complete(&part),
+                    Ok(()) => return self.complete(&part).await,
                     Err(FetchError::Cancelled) => return End::Stopped,
                     Err(FetchError::NotFound) => {}
                     Err(FetchError::SourceUnavailable) => {
@@ -2025,7 +2021,7 @@ impl DownloadTask {
         }
     }
 
-    fn complete(&self, part: &Path) -> End {
+    async fn complete(&self, part: &Path) -> End {
         let inner = &self.inner;
         let total = self.meta.size;
         let hash = match inner.store.file(&self.item) {
@@ -2039,6 +2035,8 @@ impl DownloadTask {
             Ok(p) => p,
             Err(e) => return Self::fail(e),
         };
+        // The file has its final name before the database says so.
+        fs::settle().await;
         let mtime = fs::metadata(&final_path).map(|m| mtime_ns(&m)).unwrap_or(0);
         if let Err(e) = inner.store.set_file_done(
             &self.item,

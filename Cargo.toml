@@ -13,3 +13,13 @@ repository = "https://github.com/ferrybeam/ferrybeam"
 lto = "thin"
 codegen-units = 16
 strip = "debuginfo"
+
+# The browser build (crates/ferrybeam-web/build.sh): size first, it is
+# downloaded by every visitor.
+[profile.web-release]
+inherits = "release"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+# Not `true`: wasm-bindgen reads a custom section that it would remove.
+strip = "debuginfo"

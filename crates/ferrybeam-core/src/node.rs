@@ -580,7 +580,7 @@ fn load_settings(store: &Store, cfg: &NodeConfig) -> Result<Settings> {
     let auto_download_limit = match store.setting("auto_download_limit")? {
         Some(v) if v == "none" => None,
         Some(v) => v.parse().ok(),
-        None if cfg.platform.is_mobile() => Some(20 * 1024 * 1024),
+        None if cfg.platform.limits_auto_download() => Some(20 * 1024 * 1024),
         None => None,
     };
     let relay = RelayChoice::from_stored(store.setting("relay")?.as_deref());
@@ -716,12 +716,16 @@ impl Node {
         // left behind (a partial delete). Clearing the data always means a
         // new device: other devices may still hold the old identity's
         // history, which a fresh database would contradict.
-        if !fs::exists(&db_path) && keystore::identity_exists(&config.data_dir) {
+        if !crate::sys::db::exists(&db_path) && keystore::identity_exists(&config.data_dir) {
             info!("the database is gone; starting over with a new device identity");
             keystore::remove_identity(&config.data_dir)?;
         }
         let (secret, created) =
             keystore::load_or_create(&config.data_dir, config.key_protector.as_ref())?;
+        if created {
+            // The key must be in place before a database refers to it.
+            fs::settle().await;
+        }
         let me = DeviceId::from(secret.public());
         let store = Store::open(&db_path, me)?;
         let name = if config.device_name.trim().is_empty() {
@@ -845,6 +849,8 @@ impl Node {
     /// Blocking form of [`Node::start_shared`] for threads that are not
     /// inside an async runtime (JNI, plain threads). Must not be called from
     /// async code: it would block the executor (Tokio panics in that case).
+    /// Not in a browser, where nothing may block.
+    #[cfg(not(wasm_browser))]
     pub fn start_shared_blocking(config: NodeConfig) -> Result<Arc<Node>> {
         shared_runtime()?.block_on(Self::start_shared(config))
     }
@@ -852,7 +858,9 @@ impl Node {
     /// Runs one of this node's `async` methods to completion from a thread
     /// that is not inside an async runtime, e.g.
     /// `node.block_on(node.pair(ticket))`. Must not be called from async
-    /// code (Tokio panics in that case).
+    /// code (Tokio panics in that case). Not in a browser, where nothing
+    /// may block.
+    #[cfg(not(wasm_browser))]
     pub fn block_on<F: std::future::Future>(&self, future: F) -> F::Output {
         self.inner.rt.block_on(future)
     }
@@ -1767,6 +1775,8 @@ impl Node {
         {
             warn!("transfer tasks did not stop in time; files may still be open");
         }
+        // What was renamed or removed last has reached the file system.
+        fs::settle().await;
         inner.store.close();
         // Allow a new node on the same data directory right away.
         lock(&inner.data_lock).take();

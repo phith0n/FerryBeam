@@ -435,7 +435,7 @@ impl Store {
     /// The directory holding the database is the data directory: stored
     /// paths under its `files/` folder are relative to it.
     pub fn open(path: &Path, me: DeviceId) -> Result<Self> {
-        let conn = Connection::open(path)?;
+        let conn = crate::sys::db::open(path)?;
         let root = path
             .parent()
             .map(crate::sys::fs::absolute)

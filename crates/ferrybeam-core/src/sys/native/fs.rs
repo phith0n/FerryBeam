@@ -31,6 +31,23 @@ pub(crate) type OpenOptions = tokio::fs::OpenOptions;
 /// `Write`, `Seek`).
 pub(crate) type BlockingFile = std::fs::File;
 
+/// A value that differs whenever the content of a file may differ from
+/// what it was when the value was last taken: the modification time in
+/// nanoseconds since 1970 (negative before; 0 when the system has none).
+pub(crate) fn change_stamp(meta: &Metadata) -> i64 {
+    match meta.modified() {
+        Ok(t) => match t.duration_since(std::time::UNIX_EPOCH) {
+            Ok(d) => i64::try_from(d.as_nanos()).unwrap_or(i64::MAX),
+            Err(e) => -i64::try_from(e.duration().as_nanos()).unwrap_or(i64::MAX),
+        },
+        Err(_) => 0,
+    }
+}
+
+/// Waits until every change made through this module has reached the file
+/// system. They reach it at once here.
+pub(crate) async fn settle() {}
+
 // ------------------------------------------- names, metadata, directories
 
 /// Metadata of `path`, following symbolic links.
@@ -46,11 +63,6 @@ pub(crate) fn symlink_metadata(path: impl AsRef<Path>) -> io::Result<Metadata> {
 /// [`metadata`] for an async task that must not wait for a slow volume.
 pub(crate) async fn metadata_async(path: impl AsRef<Path>) -> io::Result<Metadata> {
     tokio::fs::metadata(path).await
-}
-
-/// Whether `path` exists (following symbolic links).
-pub(crate) fn exists(path: impl AsRef<Path>) -> bool {
-    path.as_ref().exists()
 }
 
 /// Whether `path` is a regular file (following symbolic links).

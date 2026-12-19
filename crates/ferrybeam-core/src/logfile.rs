@@ -6,10 +6,11 @@
 //! The core only provides these pieces; the host installs the `tracing`
 //! subscriber that feeds them (the app's bridge does, the command line client
 //! logs to stderr). The writer and the reader are part of the platform
-//! layer (`sys`).
+//! layer (`sys`); a browser has no log file.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
+#[cfg(not(wasm_browser))]
 pub use crate::sys::logfile::{read_tail, LogFile};
 use crate::sys::time::{SystemTime, UNIX_EPOCH};
 

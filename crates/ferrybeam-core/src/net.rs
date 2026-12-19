@@ -3,7 +3,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    net::{Ipv4Addr, SocketAddr},
+    net::SocketAddr,
     sync::{
         atomic::{AtomicU64, Ordering},
         Arc, Mutex, Weak,
@@ -16,7 +16,6 @@ use iroh::{
     protocol::{AcceptError, ProtocolHandler, Router},
     Endpoint, EndpointAddr, RelayMode, RelayUrl, TransportAddr, Watcher,
 };
-use iroh_mdns_address_lookup::{DiscoveryEvent, MdnsAddressLookup};
 use n0_future::StreamExt;
 use tokio::sync::{watch, Notify};
 use tokio_util::sync::CancellationToken;
@@ -33,8 +32,10 @@ use crate::{
     xfer::{self, XferConn},
 };
 
-/// mDNS service name: peers appear as `<id>._ferrybeam._udp.local`.
-const MDNS_SERVICE: &str = "ferrybeam";
+/// What exists only where the endpoint has sockets of its own: the ports
+/// it binds and discovery on the local network. A browser has neither.
+#[cfg_attr(wasm_browser, path = "net/local_web.rs")]
+mod local;
 
 /// The running network endpoint.
 pub(crate) struct Net {
@@ -338,111 +339,22 @@ async fn start_locked(inner: &Arc<Inner>) -> Result<()> {
     let relay_urls: Vec<RelayUrl> = mode.relay_map().urls();
     let relay_only = relay_only(inner);
 
-    // Prefer the ports used last time (IPv4 and IPv6 have separate sockets),
-    // so addresses remembered by peers stay valid across restarts. It also
-    // lets a peer that was not restarted go on with the network path it had
-    // selected: with a new port that path is gone, and the peer finds a new
-    // one only with the next path event (see `PeerSlot::close_leftovers`).
-    let saved = |key: &str| -> Result<Option<u16>> {
-        Ok(inner
-            .store
-            .setting(key)?
-            .and_then(|p| p.parse::<u16>().ok())
-            .filter(|p| *p != 0))
-    };
-    let saved_port = saved("bind_port")?;
-    let saved_port6 = saved("bind_port6")?;
-    // An endpoint of this process that was just stopped may still be
-    // closing in the background and holding that port; wait for it.
-    if let Some(port) = saved_port {
-        wait_for_port_release(port).await;
-    }
-    let mut endpoint = None;
-    let mut last_err = String::new();
-    let attempts: &[Option<u16>] = match (saved_port, relay_only) {
-        (Some(_), false) => &[saved_port, None],
-        _ => &[None],
-    };
-    for port in attempts {
-        let mut b = builder(inner, &mode);
-        if let Some(port) = port {
-            b = match b.bind_addr((Ipv4Addr::UNSPECIFIED, *port)) {
-                Ok(b) => b,
-                Err(_) => continue,
-            };
-            // The IPv6 socket is optional (a host may have no IPv6): if
-            // its port is taken, iroh carries on without it.
-            if let Some(port6) = saved_port6 {
-                let opts = iroh::endpoint::BindOpts::default().set_is_required(false);
-                b = match b.bind_addr_with_opts((std::net::Ipv6Addr::UNSPECIFIED, port6), opts) {
-                    Ok(b) => b,
-                    Err(_) => continue,
-                };
-            }
-        }
-        match b.bind().await {
-            Ok(ep) => {
-                endpoint = Some(ep);
-                break;
-            }
-            Err(e) => last_err = e.to_string(),
-        }
-    }
-    let endpoint =
-        endpoint.ok_or_else(|| Error::Network(format!("cannot bind endpoint: {last_err}")))?;
-    if let Some(port) = endpoint
-        .bound_sockets()
-        .iter()
-        .find(|a| a.is_ipv4())
-        .map(|a| a.port())
-    {
-        if Some(port) != saved_port {
-            inner
-                .store
-                .set_setting("bind_port", Some(&port.to_string()))?;
-        }
-    }
-    if let Some(port6) = endpoint
-        .bound_sockets()
-        .iter()
-        .find(|a| a.is_ipv6())
-        .map(|a| a.port())
-    {
-        if Some(port6) != saved_port6 {
-            inner
-                .store
-                .set_setting("bind_port6", Some(&port6.to_string()))?;
-        }
-    }
+    let endpoint = local::bind(inner, &mode, relay_only).await?;
 
     let urls: Vec<String> = relay_urls.iter().map(|u| u.to_string()).collect();
     info!(
         relay = relay_setting,
         urls = %urls.join(" "),
         policy = inner.settings().relay_policy.as_str(),
-        sockets = ?endpoint.bound_sockets(),
+        sockets = ?local::sockets(&endpoint),
         "network started"
     );
 
     let cancel = inner.shutdown.child_token();
     let weak = Arc::downgrade(inner);
 
-    if inner.cfg.enable_mdns && !relay_only {
-        match MdnsAddressLookup::builder()
-            .service_name(MDNS_SERVICE)
-            .build(endpoint.id())
-        {
-            Ok(mdns) => match endpoint.address_lookup() {
-                Ok(services) => {
-                    services.add(mdns.clone());
-                    inner
-                        .rt
-                        .spawn(mdns_task(weak.clone(), mdns, cancel.clone()));
-                }
-                Err(e) => warn!("mDNS not registered: {e}"),
-            },
-            Err(e) => warn!("mDNS is not available on this network: {e}"),
-        }
+    if !relay_only {
+        local::discover(inner, &endpoint, &cancel);
     }
 
     let router = Router::builder(endpoint.clone())
@@ -516,46 +428,17 @@ async fn stop_locked(inner: &Arc<Inner>, wait_for_close: bool) {
     } else {
         Duration::from_millis(150)
     };
-    let port = net
-        .endpoint
-        .bound_sockets()
-        .iter()
-        .find(|a| a.is_ipv4())
-        .map(|a| a.port());
-    let (released_tx, released_rx) = watch::channel(false);
-    if let Some(port) = port {
-        let mut closing = lock(&CLOSING_PORTS);
-        closing.retain(|(_, done)| !*done.borrow());
-        closing.push((port, released_rx));
-    }
+    let closing = local::Closing::of(&net.endpoint);
     let close = inner.rt.spawn(async move {
         if let Err(e) = net.router.shutdown().await {
             debug!("endpoint close failed: {e}");
         }
         // The sockets are closed when the last handle is dropped.
         drop(net);
-        let _ = released_tx.send(true);
+        closing.done();
     });
     if time::timeout(limit, close).await.is_err() {
         debug!("endpoint close continues in the background");
-    }
-}
-
-/// UDP ports of endpoints of this process whose close is still running in
-/// the background, with a flag that turns true when the port is free.
-static CLOSING_PORTS: Mutex<Vec<(u16, watch::Receiver<bool>)>> = Mutex::new(Vec::new());
-
-/// Waits (bounded) until a previous endpoint of this process has let go of
-/// `port`, so a node restarted in the same process gets its old port back
-/// and the addresses its peers remember stay valid.
-async fn wait_for_port_release(port: u16) {
-    let waiting: Vec<watch::Receiver<bool>> = lock(&CLOSING_PORTS)
-        .iter()
-        .filter(|(p, done)| *p == port && !*done.borrow())
-        .map(|(_, done)| done.clone())
-        .collect();
-    for mut done in waiting {
-        let _ = time::timeout(Duration::from_secs(5), done.wait_for(|d| *d)).await;
     }
 }
 
@@ -1046,27 +929,6 @@ async fn relay_status_task(net: Arc<Net>) {
         tokio::select! {
             _ = net.cancel.cancelled() => return,
             r = watcher.updated() => if r.is_err() { return },
-        }
-    }
-}
-
-/// Redials a member as soon as mDNS sees it on the local network.
-async fn mdns_task(weak: Weak<Inner>, mdns: MdnsAddressLookup, cancel: CancellationToken) {
-    let mut events = mdns.subscribe().await;
-    loop {
-        let event = tokio::select! {
-            _ = cancel.cancelled() => return,
-            e = events.next() => e,
-        };
-        let Some(event) = event else {
-            return;
-        };
-        if let DiscoveryEvent::Discovered { endpoint_info, .. } = event {
-            let Some(inner) = weak.upgrade() else {
-                return;
-            };
-            let device = DeviceId::from(endpoint_info.endpoint_id);
-            kick(&inner, &device);
         }
     }
 }

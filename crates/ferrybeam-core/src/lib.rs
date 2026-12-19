@@ -72,3 +72,11 @@ pub use wire::{ALPN_PAIR, ALPN_SYNC, ALPN_XFER};
 /// `EnvFilter::new(format!("info,{}", ferrybeam_core::QUIET_LOG_DIRECTIVES))`.
 pub const QUIET_LOG_DIRECTIVES: &str = "swarm_discovery=error";
 pub use xfer::PART_EXTENSION;
+
+/// For the host of a node in a browser (a dedicated Web Worker): setting up
+/// the node's storage before it starts, and moving file bytes between the
+/// page and the files the node keeps.
+#[cfg(wasm_browser)]
+pub mod web {
+    pub use crate::sys::host::*;
+}
