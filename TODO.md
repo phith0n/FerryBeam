@@ -32,10 +32,7 @@ Released changes are listed in [CHANGELOG.md](CHANGELOG.md).
 Checks:
 
 - [ ] Build the Windows app from current `main` on Windows: the Bluetooth `scan` option in `app/windows/runner/ble_link.cpp` has never been compiled
-- [ ] Three-device check on real devices (Mac, iPhone, Android; Windows if it ships): pair all three, text and files both ways, pair over Bluetooth only, remove and re-pair, remove each other and re-pair, clear data and re-pair
-- [ ] Manual UI pass on each platform, main paths once: scan to pair, drag and drop, tray / menu bar, paste, share from other apps (iOS extension and Android `content://` shares on real devices), notifications and tapping them, image viewer, storage page, slow-link file prompt
 - [ ] On the official service: send a file through the official relay and confirm the speed limit holds
-- [ ] On a real iPhone, fresh install: no local network prompt at first launch; it appears when FerryBeam first reaches another device on the same Wi-Fi (port mapping is off on iOS)
 
 Store and distribution:
 
@@ -74,6 +71,7 @@ Confirmed in the code; each is a small change unless noted.
 - [ ] Paste screenshots and images from the clipboard (Mac ⌘V with image data, iOS)
 - [ ] Make QR codes the main pairing path; move the text code to a secondary entry
 - [ ] While waiting for approval, say "Select Allow on <device>"
+- [ ] iPhone: the first pairing shows four system prompts in a row (Bluetooth on "Add device", camera on "Scan code", then local network and notifications); Bluetooth could wait until it is actually needed
 - [ ] Clickable links in messages; one-tap copy for verification codes
 - [ ] Mac menu bar and Dock: unread badge, "Send clipboard", drop files on the menu bar icon
 - [ ] Desktop quick send: global shortcut to send the clipboard; "Send to FerryBeam" in Finder and Explorer context menus

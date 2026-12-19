@@ -2,7 +2,7 @@
 
 This document is for contributors: how FerryBeam is tested, what each automated suite covers, how to run
 the roster simulator, the CLI smoke test, the Flutter tests and the end-to-end scripts that drive real
-builds on PCs and phones, and the manual checklist for real devices before a release. Setting up the
+builds on PCs and phones, and the checklist of manual checks on real devices. Setting up the
 toolchain is covered in [getting-started.md](getting-started.md).
 
 ## Strategy
@@ -17,15 +17,17 @@ the problem:
 | Roster simulator | Random user-action sequences against real roster code on an in-memory network | seconds by default; scalable |
 | CLI smoke test | Several `ferrybeam` processes on one machine over real sockets | a few minutes |
 | End-to-end scripts | Real app builds on a PC and phones, driven by test hooks | 10–25 minutes per script |
-| Manual checklist | Real devices in a person's hands | about 15 minutes per device set |
+| Manual checks | Real devices in a person's hands, only for what a change touched | minutes |
 
 Guidelines:
 
-- Keep regression runs narrow: cover the main paths, one pass each. A full end-to-end round is for releases
-  and for changes to connectivity, pairing or transfer.
-- Each change gets the narrowest test that would have caught it; do not add end-to-end runs by default.
-- A flaky failure that does not reproduce is not a release blocker once the real-device checklist passes;
-  investigate it if it comes back.
+- Test what a change touched, plus the automated suites that run unattended. There is no full regression
+  round, by people or by agents, neither per change nor per release.
+- Each change gets the narrowest test that would have caught it; do not add end-to-end runs by default. An
+  end-to-end script is for a change to connectivity, pairing or transfer that nothing narrower covers.
+- A person checks on a real device only behaviour that the change touched and no automated test can see
+  (for example a system permission prompt), and only those steps.
+- A flaky failure that does not reproduce is not a release blocker; investigate it if it comes back.
 - **No automated test touches the official relay or server.** The CLI tests, the smoke test and the
   end-to-end scripts set `FERRYBEAM_NO_OFFICIAL_SERVICES=1` (or use the `offline` relay policy); app builds
   with test hooks start the core with official services off, so they use iroh's public relays and no server.
@@ -266,9 +268,8 @@ speed, and each side's connection-state changes.
 
 ## Manual checklist for real devices
 
-Run before each release on the release builds (not hooks builds), with at least one computer and one phone
-of each platform being shipped, after wiping app data on every device. One pass per item; stop and file an
-issue on the first failure.
+A menu of manual checks, not a routine: pick only the items a change touched and that no automated test
+covers. Use release builds (not hooks builds); wipe app data first when the item is about a first launch.
 
 **Pairing and membership** (three devices, for example Mac, iPhone and an Android phone; about 15 minutes)
 

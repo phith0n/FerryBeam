@@ -83,7 +83,9 @@ library is shared by every platform and the CLI. The app works on a LAN without 
   time, deleted when the phase ends, together with end-to-end test working directories.
 - Sporadic failures seen in the past are not release blockers: a passing real-device regression is a pass. Don't
   chase an old failure that didn't reproduce unless it happens again.
-- Regression testing stays lean: main paths, one pass each, no full regression.
+- Test only what a change touched, plus the automated tests that run by themselves. No full regression by
+  people or agents, not even per release; ask the owner for a real-device check only for the one or two steps
+  a change touched that no automated test can see.
 - Don't write iroh code from memory: the API changed a lot after 1.0. Check docs.rs and the sources in the cargo
   registry.
 - User-facing builds must not contain externally triggerable debug entry points. Test hooks and debug launch
