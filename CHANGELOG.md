@@ -5,13 +5,7 @@ All notable changes to FerryBeam are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## 1.1.0 - 2026-11-26
-
-- Use FerryBeam in a web browser on a computer where you can't install anything: open web.ferrybeam.com and scan the code with your phone.
-- Browsers you add show in your device list with their own icon and name.
-- When a file comes from a browser, FerryBeam tells you and lets you start it right away.
-
-## 1.0.0
+## 1.0.0 - 2026-11-26
 
 The first release of FerryBeam.
 
@@ -26,3 +20,4 @@ The first release of FerryBeam.
 - Delete an item from all your devices at once.
 - Received files are kept in FerryBeam until you save them, with easy ways to free up space.
 - Share to FerryBeam from other apps, drag and drop files on your computer, and get notified when something arrives.
+- On a computer where you can't install anything, use FerryBeam in a web browser: open web.ferrybeam.com and scan the code with your phone.

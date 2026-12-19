@@ -13,6 +13,25 @@ copy them onto build machines and the server only where the steps below say.
 
 ## Versions
 
+FerryBeam has **one product version**, `X.Y.Z` ([Semantic Versioning](https://semver.org)): the same number in
+every app store, in the desktop downloads, in the web version, in `CHANGELOG.md`, on the website's "What's new"
+page and in the git tag. Raise `Y` for new features and `Z` for fixes only; `X` stays 1 unless the product
+changes fundamentally.
+
+- **Released** means the version has reached users on at least one platform: a store build approved and
+  published, a download on the website, or the web version deployed. Until then the version is still being
+  prepared and may change.
+- **Unreleased changes** go under `## Unreleased` at the top of `CHANGELOG.md`. On release day that heading
+  becomes `## X.Y.Z - YYYY-MM-DD`, the entry is copied to the website, and the released commit gets the tag
+  `vX.Y.Z`. Every platform's package for that version is built from the tagged commit.
+- **Platforms may ship on different days** under the same version (for example while a store review is
+  pending). A fix needed on one platform only gets a new patch version that ships on that platform; the others
+  skip it.
+- **Build numbers** are separate from the version: they count uploads to the stores, only ever increase, and
+  never appear in the changelog.
+- **The Rust crates and the server** keep their own workspace version; it is not shown to users and does not
+  follow the product version.
+
 | What | Where | Rule |
 |---|---|---|
 | App version and build number | `version: X.Y.Z+N` in `app/pubspec.yaml` | `X.Y.Z` becomes the user-visible version (iOS / macOS `CFBundleShortVersionString`, Android `versionName`, Windows file and product version). `N` becomes the build number (`CFBundleVersion`, Android `versionCode`). |
@@ -30,7 +49,8 @@ copy them onto build machines and the server only where the steps below say.
    `flutter analyze` and `flutter test`, and the CLI smoke test ([testing.md](testing.md)).
 2. The real-device checklist in [testing.md](testing.md#manual-checklist-for-real-devices) passes on the
    release builds.
-3. `CHANGELOG.md` has an entry for the version (see [Changelog](#changelog)).
+3. `CHANGELOG.md` has an entry for the version (see [Changelog](#changelog)); on release day it gets its date,
+   the commit gets the tag `vX.Y.Z`, and the website's "What's new" page gets the entry.
 4. The version and build number are bumped in `app/pubspec.yaml` (and the workspace version, if the CLI or
    server is released).
 5. Release packages are built **without** test hooks and checked (next section).
@@ -224,8 +244,9 @@ server skips that kind of push and everything else keeps working. Details are in
 
 ## Changelog
 
-Every release adds an entry at the top of `CHANGELOG.md`: the version, the date, and a few short bullet points
-in plain words for users — what they can now do, what works better, what was fixed. Leave out internal
+Changes collect under `## Unreleased` at the top of `CHANGELOG.md`; on release day that becomes the version and
+the date (see [Versions](#versions)). An entry is a few short bullet points in plain words for users — what they
+can now do, what works better, what was fixed. Leave out internal
 changes (refactoring, tests, build scripts) and technical vocabulary that the app itself avoids. Note
 anything users must do, such as pairing their devices again after an incompatible change.
 
