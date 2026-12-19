@@ -40,6 +40,7 @@ $relative = @(
     'app\build\windows\x64\runner\Debug\ferrybeam.exe',
     'app\build\windows\x64\runner\Release\ferrybeam.exe',
     'app\build\hooks\windows\ferrybeam.exe',
+    'app\build\hooks\windows-release\ferrybeam.exe',
     'target\release\ferrybeam.exe',
     'target\debug\ferrybeam.exe'
 )
