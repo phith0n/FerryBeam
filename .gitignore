@@ -26,3 +26,7 @@ app/rust/target/
 app/android/.kotlin/
 
 /.claude/worktrees/
+
+# Python 字节码缓存
+__pycache__/
+*.pyc
