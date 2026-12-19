@@ -1113,7 +1113,7 @@ impl Node {
         let expires_at_ms = hlc::wall_ms() + inner.cfg.tuning.ticket_ttl.as_millis() as u64;
         lock(&inner.pairing).add_ticket(secret, expires_at_ms);
         // A ticket is out: Bluetooth may be needed for the joiner.
-        crate::ble_mgr::evaluate(inner);
+        crate::ble_mgr::tickets_changed(inner);
         let ticket = PairingTicket {
             host: inner.me,
             relay_url: addr.relay_urls().next().map(|u| u.to_string()),

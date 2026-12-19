@@ -23,15 +23,16 @@ use iroh::{
         },
         Connection,
     },
-    PublicKey, TransportAddr,
+    SecretKey, TransportAddr,
 };
 use iroh_base::CustomAddr;
 use tokio::sync::{mpsc, watch};
 use tracing::{debug, info};
+use zeroize::Zeroizing;
 
 use crate::{
     ble::{BleCommand, BleDriver, BleEvent, BLE_MAX_CHUNK, BLE_MIN_CHUNK},
-    ble_link::{self, Handshake, Reassembler, Recognized},
+    ble_link::{self, Handshake, Reassembler, Recognized, Recognizer},
     hlc,
     node::{lock, Inner},
     types::DeviceId,
@@ -93,10 +94,25 @@ fn on_ble(conn: &Connection) -> Option<bool> {
 /// One message waiting to go out on a link, already cut into chunks.
 #[derive(Debug)]
 struct Out {
+    msg: OutMsg,
+    /// The message cut into chunks; filled when its first chunk goes out
+    /// (a sealed message gets its counter then, so counters follow the
+    /// order in which messages leave).
     chunks: VecDeque<Vec<u8>>,
-    packet: bool,
     /// Some chunks of it went out already: nothing may be put before it.
     started: bool,
+}
+
+#[derive(Debug)]
+enum OutMsg {
+    Hello(Vec<u8>),
+    Sealed(u8, Vec<u8>),
+}
+
+impl Out {
+    fn packet(&self) -> bool {
+        matches!(self.msg, OutMsg::Sealed(ble_link::I_PACKET, _))
+    }
 }
 
 #[derive(Debug)]
@@ -125,30 +141,36 @@ impl Link {
 
     /// Queues a control message: after other control messages and after a
     /// message that is half sent, before every packet not started yet.
-    fn push_control(&mut self, kind: u8, body: &[u8]) {
+    fn push_control(&mut self, msg: OutMsg) {
         let at = self
             .out
             .iter()
-            .position(|o| o.packet && !o.started)
+            .position(|o| o.packet() && !o.started)
             .unwrap_or(self.out.len());
         self.out.insert(
             at,
             Out {
-                chunks: ble_link::split(kind, body, self.max_chunk).into(),
-                packet: false,
+                msg,
+                chunks: VecDeque::new(),
                 started: false,
             },
         );
     }
 
+    fn push_sealed(&mut self, inner: u8, content: &[u8]) {
+        self.push_control(OutMsg::Sealed(inner, content.to_vec()));
+    }
+
     fn push_packet(&mut self, data: &[u8]) -> bool {
-        if self.queued_packets >= MAX_QUEUED_PACKETS || data.len() > u16::MAX as usize {
+        if self.queued_packets >= MAX_QUEUED_PACKETS
+            || data.len() + ble_link::SEAL_OVERHEAD > u16::MAX as usize
+        {
             return false;
         }
         self.queued_packets += 1;
         self.out.push_back(Out {
-            chunks: ble_link::split(ble_link::T_PACKET, data, self.max_chunk).into(),
-            packet: true,
+            msg: OutMsg::Sealed(ble_link::I_PACKET, data.to_vec()),
+            chunks: VecDeque::new(),
             started: false,
         });
         true
@@ -160,14 +182,36 @@ impl Link {
             let Some(front) = self.out.front_mut() else {
                 return;
             };
+            if !front.started {
+                let body = match &front.msg {
+                    OutMsg::Hello(body) => Some((ble_link::T_HELLO, body.clone())),
+                    OutMsg::Sealed(inner, content) => self
+                        .hs
+                        .seal(*inner, content)
+                        .map(|b| (ble_link::T_SEALED, b)),
+                };
+                match body {
+                    Some((kind, body)) => {
+                        front.chunks = ble_link::split(kind, &body, self.max_chunk).into();
+                        front.started = true;
+                    }
+                    None => {
+                        // Not sealable (no keys yet): never queued in
+                        // practice; dropped.
+                        if self.out.pop_front().is_some_and(|o| o.packet()) {
+                            self.queued_packets -= 1;
+                        }
+                        continue;
+                    }
+                }
+            }
             let Some(chunk) = front.chunks.pop_front() else {
-                if self.out.pop_front().is_some_and(|o| o.packet) {
+                if self.out.pop_front().is_some_and(|o| o.packet()) {
                     self.queued_packets -= 1;
                 }
                 continue;
             };
-            front.started = true;
-            if front.chunks.is_empty() && self.out.pop_front().is_some_and(|o| o.packet) {
+            if front.chunks.is_empty() && self.out.pop_front().is_some_and(|o| o.packet()) {
                 self.queued_packets -= 1;
             }
             self.in_flight += 1;
@@ -192,10 +236,17 @@ struct State {
     links: BTreeMap<u32, Link>,
     /// Where received packets go (the endpoint bound last).
     rx: Option<mpsc::Sender<(DeviceId, Vec<u8>)>>,
-    /// Devices whose links are recognized by key: members, join hosts.
-    candidates: Vec<(DeviceId, PublicKey)>,
-    /// Host of the join that is dialing right now (`pair::join`).
-    join_host: Option<DeviceId>,
+    /// Devices whose links are recognized by key (members, the host of a
+    /// join under way), each with the static key this device shares with
+    /// it (computed once while it stays a candidate).
+    candidates: Vec<(DeviceId, Zeroizing<[u8; 32]>)>,
+    /// The join that is dialing right now (`pair::join`): host, ticket key.
+    join: Option<(DeviceId, Zeroizing<[u8; 32]>)>,
+    /// Keys of this device's pairing tickets that have not expired.
+    tickets: Vec<Zeroizing<[u8; 32]>>,
+    /// What this device's `AUTH` was last made of; when it changes, every
+    /// keyed link gets a new one.
+    auth_inputs: [u8; 32],
     /// Since when a device's session has used a path other than Bluetooth.
     off_ble_since: HashMap<DeviceId, Instant>,
     /// The link packets to a device go on while it stays fine.
@@ -280,18 +331,52 @@ impl State {
         }
     }
 
+    /// The `AUTH` content for a link.
+    fn auth_content(
+        candidates: &[(DeviceId, Zeroizing<[u8; 32]>)],
+        tickets: &[Zeroizing<[u8; 32]>],
+        join: &Option<(DeviceId, Zeroizing<[u8; 32]>)>,
+        hs: &Handshake,
+    ) -> Option<Vec<u8>> {
+        let statics: Vec<&[u8; 32]> = candidates.iter().map(|(_, k)| &**k).collect();
+        let tickets: Vec<&[u8; 32]> = tickets
+            .iter()
+            .map(|k| &**k)
+            .chain(join.as_ref().map(|(_, k)| &**k))
+            .collect();
+        hs.auth_content(&statics, &tickets)
+    }
+
+    /// Tries to recognize the device on one link.
+    fn recognize(&mut self, id: u32, secret: &SecretKey) -> Option<DeviceId> {
+        let State {
+            links,
+            candidates,
+            join,
+            tickets,
+            ..
+        } = self;
+        let link = links.get_mut(&id)?;
+        if link.hs.device.is_some() || !link.hs.has_auth() {
+            return None;
+        }
+        let r = Recognizer {
+            me: DeviceId::from(secret.public()),
+            secret,
+            candidates,
+            join: join.as_ref().map(|(h, k)| (*h, &**k)),
+            tickets,
+        };
+        link.hs.recognize(&r).map(|(d, _)| d)
+    }
+
     /// Checks unrecognized links against the current candidates. Returns
     /// the devices recognized.
-    fn recognize_all(&mut self, me: &DeviceId, intro_allowed: bool) -> Vec<(u32, DeviceId)> {
-        let mut found = Vec::new();
-        for (id, link) in self.links.iter_mut() {
-            if link.hs.device.is_none() && link.hs.has_proof() {
-                if let Some((device, _)) = link.hs.recognize(&self.candidates, intro_allowed, me) {
-                    found.push((*id, device));
-                }
-            }
-        }
-        found
+    fn recognize_all(&mut self, secret: &SecretKey) -> Vec<(u32, DeviceId)> {
+        let ids: Vec<u32> = self.links.keys().copied().collect();
+        ids.into_iter()
+            .filter_map(|id| Some((id, self.recognize(id, secret)?)))
+            .collect()
     }
 
     /// Bookkeeping for links that were just recognized: the joiner
@@ -303,8 +388,8 @@ impl State {
         cmds: &mut Vec<BleCommand>,
     ) {
         let now = Instant::now();
+        let join_host = self.join.as_ref().map(|(h, _)| *h);
         for (id, device) in found {
-            let join_host = self.join_host;
             let Some(link) = self.links.get_mut(id) else {
                 continue;
             };
@@ -313,9 +398,30 @@ impl State {
             info!(peer = %device.short(), link = id, how = ?how, "bluetooth link recognized");
             if join_host == Some(*device) && !link.hs.intro_sent {
                 link.hs.intro_sent = true;
-                link.push_control(ble_link::T_INTRO, me.as_bytes());
+                link.push_sealed(ble_link::I_INTRO, me.as_bytes());
             }
             link.pump(*id, cmds);
+        }
+    }
+
+    /// Sends a fresh `AUTH` on every keyed link (what it is made of
+    /// changed).
+    fn resend_auth(&mut self, cmds: &mut Vec<BleCommand>) {
+        let State {
+            links,
+            candidates,
+            join,
+            tickets,
+            ..
+        } = self;
+        for (id, link) in links.iter_mut() {
+            if !link.hs.keyed() {
+                continue;
+            }
+            if let Some(auth) = State::auth_content(candidates, tickets, join, &link.hs) {
+                link.push_sealed(ble_link::I_AUTH, &auth);
+                link.pump(*id, cmds);
+            }
         }
     }
 }
@@ -404,7 +510,7 @@ fn check_liveness(inner: &Inner) {
                     .is_none_or(|t| now.saturating_duration_since(t) >= PING_EVERY);
                 if due && (h == Health::Suspect || (several && quiet)) {
                     l.last_ping = Some(now);
-                    l.push_control(ble_link::T_PING, &[]);
+                    l.push_sealed(ble_link::I_PING, &[]);
                     l.pump(id, &mut cmds);
                 }
             }
@@ -417,9 +523,9 @@ fn check_liveness(inner: &Inner) {
     st.send(cmds);
 }
 
-/// Keys of the devices a link may belong to: the other active members and
-/// the host of a join under way.
-fn candidates(inner: &Inner, join_host: Option<DeviceId>) -> Vec<(DeviceId, PublicKey)> {
+/// The devices a link may belong to: the other active members and the host
+/// of a join under way.
+fn candidate_ids(inner: &Inner, join_host: Option<DeviceId>) -> Vec<DeviceId> {
     let mut devices: Vec<DeviceId> = inner
         .store
         .active_members()
@@ -429,10 +535,16 @@ fn candidates(inner: &Inner, join_host: Option<DeviceId>) -> Vec<(DeviceId, Publ
     devices.extend(join_host);
     devices.sort();
     devices.dedup();
+    devices.retain(|d| *d != inner.me);
     devices
-        .into_iter()
-        .filter(|d| *d != inner.me)
-        .filter_map(|d| Some((d, d.to_public().ok()?)))
+}
+
+/// Keys of this device's live pairing tickets.
+fn ticket_keys(inner: &Inner) -> Vec<Zeroizing<[u8; 32]>> {
+    lock(&inner.pairing)
+        .live_secrets(hlc::wall_ms())
+        .iter()
+        .map(|s| ble_link::ticket_key(s))
         .collect()
 }
 
@@ -472,6 +584,7 @@ pub(crate) fn attach(inner: &Inner, driver: Arc<dyn BleDriver>) {
         st.driver = Some(Driver { tx });
     }
     info!("bluetooth driver attached");
+    refresh(inner);
     evaluate(inner);
 }
 
@@ -512,9 +625,10 @@ pub(crate) fn event(inner: &Inner, event: BleEvent) {
             if max_chunk < BLE_MIN_CHUNK {
                 cmds.push(BleCommand::Disconnect { link, ban: false });
             } else {
-                let (hs, hello) = Handshake::new(central, rand::random());
+                let max_chunk = max_chunk.min(BLE_MAX_CHUNK);
+                let (hs, hello) = Handshake::new(central, max_chunk);
                 let mut l = Link {
-                    max_chunk: max_chunk.min(BLE_MAX_CHUNK) as usize,
+                    max_chunk: max_chunk as usize,
                     created: Instant::now(),
                     hs,
                     asm: Reassembler::default(),
@@ -526,7 +640,7 @@ pub(crate) fn event(inner: &Inner, event: BleEvent) {
                     waiting_since: None,
                     last_ping: None,
                 };
-                l.push_control(ble_link::T_HELLO, &hello);
+                l.push_control(OutMsg::Hello(hello));
                 l.pump(link, &mut cmds);
                 debug!(link, central, max_chunk, "bluetooth link up");
                 st.links.insert(link, l);
@@ -554,43 +668,70 @@ pub(crate) fn event(inner: &Inner, event: BleEvent) {
                 return;
             };
             match kind {
-                ble_link::T_PACKET => {
-                    // Packets from a device not recognized yet are dropped
-                    // (QUIC sends them again).
-                    if let (Some(device), Some(rx)) = (l.device(), rx) {
-                        let _ = rx.try_send((device, body));
-                    }
-                }
-                ble_link::T_PING => {
-                    if l.device().is_some() {
-                        l.push_control(ble_link::T_PONG, &[]);
-                        l.pump(link, &mut cmds);
-                    }
-                }
                 ble_link::T_HELLO => {
-                    if let Some(proof) = l.hs.on_hello(&body, &inner.secret) {
-                        l.push_control(ble_link::T_PROOF, &proof);
-                        l.pump(link, &mut cmds);
-                    }
-                }
-                ble_link::T_PROOF | ble_link::T_INTRO => {
-                    let unrecognized = l.hs.device.is_none();
-                    if kind == ble_link::T_PROOF {
-                        l.hs.on_proof(&body);
-                    } else {
-                        l.hs.on_intro(&body);
-                    }
-                    if unrecognized && l.hs.has_proof() {
-                        let intro_allowed = ticket_out(inner);
-                        let me = inner.me;
-                        let cands = std::mem::take(&mut st.candidates);
-                        if let Some(l) = st.links.get_mut(&link) {
-                            if let Some((device, _)) = l.hs.recognize(&cands, intro_allowed, &me) {
-                                found.push((link, device));
+                    if let Some(theirs) = l.hs.on_hello(&body) {
+                        // The ATT MTU is one value for the whole connection,
+                        // but some platforms do not tell the app (Android as
+                        // peripheral reports 20). The larger of the two
+                        // reports is used for everything after the HELLOs;
+                        // a side that overstates it only breaks this link.
+                        let chunk = (theirs.min(BLE_MAX_CHUNK) as usize).max(l.max_chunk);
+                        if chunk != l.max_chunk {
+                            debug!(
+                                link,
+                                from = l.max_chunk,
+                                to = chunk,
+                                "bluetooth link chunk size"
+                            );
+                            l.max_chunk = chunk;
+                        }
+                        let State {
+                            links,
+                            candidates,
+                            join,
+                            tickets,
+                            ..
+                        } = &mut *st;
+                        if let Some(l) = links.get_mut(&link) {
+                            if let Some(auth) =
+                                State::auth_content(candidates, tickets, join, &l.hs)
+                            {
+                                l.push_sealed(ble_link::I_AUTH, &auth);
+                                l.pump(link, &mut cmds);
                             }
                         }
-                        st.candidates = cands;
-                        st.after_recognized(&found, &me, &mut cmds);
+                    }
+                }
+                ble_link::T_SEALED => {
+                    let Some((inner_kind, content)) = l.hs.open(&body) else {
+                        return;
+                    };
+                    match inner_kind {
+                        ble_link::I_PACKET => {
+                            // Packets from a device not recognized yet are
+                            // dropped (QUIC sends them again).
+                            if let (Some(device), Some(rx)) = (l.device(), rx) {
+                                let _ = rx.try_send((device, content));
+                            }
+                        }
+                        ble_link::I_PING => {
+                            if l.device().is_some() {
+                                l.push_sealed(ble_link::I_PONG, &[]);
+                                l.pump(link, &mut cmds);
+                            }
+                        }
+                        ble_link::I_AUTH | ble_link::I_INTRO => {
+                            if inner_kind == ble_link::I_AUTH {
+                                l.hs.on_auth(&content);
+                            } else {
+                                l.hs.on_intro(&content);
+                            }
+                            if let Some(device) = st.recognize(link, &inner.secret) {
+                                found.push((link, device));
+                                st.after_recognized(&found, &inner.me, &mut cmds);
+                            }
+                        }
+                        _ => {}
                     }
                 }
                 _ => {}
@@ -608,16 +749,61 @@ pub(crate) fn membership_changed(inner: &Inner) {
     refresh(inner);
 }
 
-fn refresh(inner: &Inner) {
+pub(crate) fn refresh(inner: &Inner) {
     if !inner.ble.active() {
         return;
     }
-    let join_host = lock(&inner.ble.state).join_host;
-    let cands = candidates(inner, join_host);
+    let (join_host, known, intro_devices) = {
+        let st = lock(&inner.ble.state);
+        let known: HashMap<DeviceId, Zeroizing<[u8; 32]>> =
+            st.candidates.iter().map(|(d, k)| (*d, k.clone())).collect();
+        let intro: Vec<DeviceId> = st
+            .links
+            .values()
+            .filter_map(|l| match l.hs.device {
+                Some((d, Recognized::Intro)) => Some(d),
+                _ => None,
+            })
+            .collect();
+        (st.join.as_ref().map(|(h, _)| *h), known, intro)
+    };
+    let ids = candidate_ids(inner, join_host);
+    // Static keys: computed once per candidate, dropped with it.
+    let cands: Vec<(DeviceId, Zeroizing<[u8; 32]>)> = ids
+        .iter()
+        .filter_map(|d| {
+            let key = match known.get(d) {
+                Some(k) => k.clone(),
+                None => ble_link::static_key(&inner.secret, d)?,
+            };
+            Some((*d, key))
+        })
+        .collect();
+    let tickets = ticket_keys(inner);
+    // Devices that introduced themselves and were members once (removed
+    // since): no grace for them.
+    let former: Vec<DeviceId> = intro_devices
+        .into_iter()
+        .filter(|d| !ids.contains(d))
+        .filter(|d| inner.store.member(d).ok().flatten().is_some())
+        .collect();
+    let mut inputs = blake3::Hasher::new();
+    for (d, _) in &cands {
+        inputs.update(d.as_bytes());
+    }
+    for k in &tickets {
+        inputs.update(&**k);
+    }
     let mut cmds = Vec::new();
     let mut st = lock(&inner.ble.state);
+    if let Some((h, k)) = &st.join {
+        inputs.update(h.as_bytes());
+        inputs.update(&**k);
+    }
+    let inputs: [u8; 32] = *inputs.finalize().as_bytes();
     // A device recognized through its introduction stays until it is a
-    // member or the pairing has had all the time it can take.
+    // member or the pairing has had all the time it can take, unless it
+    // was a member already (it has been removed).
     let intro_grace = inner.cfg.tuning.pairing_response_timeout
         + inner.cfg.tuning.join_sync_timeout
         + Duration::from_secs(30);
@@ -626,11 +812,14 @@ fn refresh(inner: &Inner) {
         .iter()
         .filter_map(|(id, l)| {
             let (device, how) = l.hs.device?;
-            if cands.iter().any(|(d, _)| *d == device) {
+            if ids.contains(&device) {
                 return None;
             }
             match how {
-                Recognized::Intro if l.recognized_at.is_some_and(|t| t.elapsed() < intro_grace) => {
+                Recognized::Intro
+                    if !former.contains(&device)
+                        && l.recognized_at.is_some_and(|t| t.elapsed() < intro_grace) =>
+                {
                     None
                 }
                 _ => Some(*id),
@@ -645,9 +834,13 @@ fn refresh(inner: &Inner) {
         st.drop_link(id, false, &mut cmds);
     }
     st.candidates = cands;
-    let me = inner.me;
-    let found = st.recognize_all(&me, false);
-    st.after_recognized(&found, &me, &mut cmds);
+    st.tickets = tickets;
+    if st.auth_inputs != inputs {
+        st.auth_inputs = inputs;
+        st.resend_auth(&mut cmds);
+    }
+    let found = st.recognize_all(&inner.secret);
+    st.after_recognized(&found, &inner.me, &mut cmds);
     st.send(cmds);
     drop(st);
     announce(inner, &found);
@@ -658,7 +851,7 @@ pub(crate) fn evaluate(inner: &Inner) {
     if !inner.ble.active() {
         return;
     }
-    let join_host = lock(&inner.ble.state).join_host;
+    let join_host = lock(&inner.ble.state).join.as_ref().map(|(h, _)| *h);
     // Per member other than this device: its session's path (`None`: no
     // live session; `Some(None)`: no path selected yet).
     let members: Vec<DeviceId> = inner
@@ -685,16 +878,30 @@ pub(crate) fn evaluate(inner: &Inner) {
             })
             .collect()
     };
-    let joining = join_host.is_some() || inner.store.joining().ok().flatten().is_some();
-    let mut want = ticket_out(inner) || joining || sessions.iter().any(|(_, s)| s.is_none());
+    let join_host = join_host.or_else(|| inner.store.joining().ok().flatten());
+    let ticket = ticket_out(inner);
 
     let mut cmds = Vec::new();
     let mut st = lock(&inner.ble.state);
-    // A session that runs over Bluetooth and lost its link wants it back
-    // (its connection lives on while the link is replaced).
-    want |= sessions
-        .iter()
-        .any(|(d, s)| *s == Some(Some(true)) && !st.links.values().any(|l| l.device() == Some(*d)));
+    // Bluetooth runs while some device needs it and has no link yet: a
+    // member without a live session, the host of a join under way, and a
+    // session that runs over Bluetooth and lost its link (its connection
+    // lives on while the link is replaced). A device that has a recognized
+    // link that is not dead needs no more scanning or advertising: every
+    // restart makes some platforms advertise under a new address, and the
+    // other side then links a second and third time. While a ticket is
+    // out it runs regardless: the host does not know who will come.
+    let now = Instant::now();
+    let linked = |d: &DeviceId| {
+        st.links
+            .values()
+            .any(|l| l.device() == Some(*d) && health(l.waiting_since, now) != Health::Dead)
+    };
+    let want = ticket
+        || join_host.is_some_and(|h| !linked(&h))
+        || sessions
+            .iter()
+            .any(|(d, s)| (s.is_none() || *s == Some(Some(true))) && !linked(d));
     if st.started != Some(want) {
         info!(
             on = want,
@@ -776,12 +983,13 @@ pub(crate) fn spawn_tick(inner: &Arc<Inner>) {
     });
 }
 
-/// Marks `host` as the host of the join that is dialing; undone on drop.
+/// Marks `host` as the host of the join that is dialing, with the secret
+/// of its ticket (links recognize the host by it); undone on drop.
 pub(crate) struct JoinGuard<'a>(&'a Inner);
 
 impl<'a> JoinGuard<'a> {
-    pub fn new(inner: &'a Inner, host: DeviceId) -> Self {
-        lock(&inner.ble.state).join_host = Some(host);
+    pub fn new(inner: &'a Inner, host: DeviceId, ticket_secret: &[u8]) -> Self {
+        lock(&inner.ble.state).join = Some((host, ble_link::ticket_key(ticket_secret)));
         refresh(inner);
         evaluate(inner);
         Self(inner)
@@ -790,9 +998,17 @@ impl<'a> JoinGuard<'a> {
 
 impl Drop for JoinGuard<'_> {
     fn drop(&mut self) {
-        lock(&self.0.ble.state).join_host = None;
+        lock(&self.0.ble.state).join = None;
+        refresh(self.0);
         evaluate(self.0);
     }
+}
+
+/// A pairing ticket was made: links get this device's new `AUTH`, and
+/// Bluetooth starts if needed.
+pub(crate) fn tickets_changed(inner: &Inner) {
+    refresh(inner);
+    evaluate(inner);
 }
 
 /// Waits until a recognized link to `device` exists.

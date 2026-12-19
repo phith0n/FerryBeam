@@ -6,7 +6,7 @@
 mod common;
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
@@ -18,7 +18,8 @@ use common::*;
 use ferrybeam_core::{BleCommand, BleDriver, BleEvent, ConnState, FileState, SendTo};
 use tokio::sync::mpsc;
 
-/// Bytes per second a link carries in each direction.
+/// Bytes per second a link carries in each direction (unless the test sets
+/// another rate).
 const RATE: f64 = 100_000.0;
 const MAX_CHUNK: u16 = 244;
 /// How far behind its clock a link may fall and catch up at full speed.
@@ -53,6 +54,19 @@ struct State {
     /// Directions `(from, to)` whose chunks are lost on every link.
     muted: HashSet<(usize, usize)>,
     next_link: u32,
+    /// What the platform tells the peripheral side of a new link its
+    /// largest chunk is (Android as peripheral says 20 whatever the MTU).
+    peripheral_reports: Option<u16>,
+    /// Largest chunk each side handed over.
+    largest_sent: HashMap<usize, usize>,
+    /// A side that starts again advertises under a new address, so a side
+    /// already linked to it that is scanning links to it once more (what
+    /// Windows and the phones do).
+    new_address_on_start: bool,
+    /// Links made per pair of sides (smaller side first).
+    links_made: HashMap<(usize, usize), usize>,
+    /// Bytes per second of new links (`None`: `RATE`).
+    rate: Option<f64>,
 }
 
 #[derive(Default)]
@@ -176,6 +190,40 @@ impl Radio {
         Self::link(&mut st, central, peripheral);
     }
 
+    /// See `State::new_address_on_start`.
+    fn new_address_on_start(&self) {
+        self.st.lock().unwrap().new_address_on_start = true;
+    }
+
+    /// New links carry this many bytes per second.
+    fn set_rate(&self, rate: f64) {
+        self.st.lock().unwrap().rate = Some(rate);
+    }
+
+    fn links_made(&self, a: usize, b: usize) -> usize {
+        let st = self.st.lock().unwrap();
+        st.links_made
+            .get(&(a.min(b), a.max(b)))
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// From now on the peripheral side of new links is told this chunk
+    /// size.
+    fn peripheral_reports(&self, max_chunk: u16) {
+        self.st.lock().unwrap().peripheral_reports = Some(max_chunk);
+    }
+
+    fn largest_sent(&self, side: usize) -> usize {
+        self.st
+            .lock()
+            .unwrap()
+            .largest_sent
+            .get(&side)
+            .copied()
+            .unwrap_or(0)
+    }
+
     fn link_count(&self, a: usize, b: usize) -> usize {
         let key = (a.min(b), a.max(b));
         let st = self.st.lock().unwrap();
@@ -188,10 +236,31 @@ impl Radio {
     fn command(&self, side: usize, cmd: BleCommand) {
         let mut st = self.st.lock().unwrap();
         match cmd {
-            BleCommand::Start => st.sides[side].started = true,
+            BleCommand::Start => {
+                let was = st.sides[side].started;
+                st.sides[side].started = true;
+                if !was && st.new_address_on_start {
+                    let others: Vec<usize> = (0..st.sides.len())
+                        .filter(|o| {
+                            *o != side
+                                && st.sides[*o].started
+                                && st.in_range.contains(&(side.min(*o), side.max(*o)))
+                                && st
+                                    .links
+                                    .iter()
+                                    .any(|l| l.sides == (side, *o) || l.sides == (*o, side))
+                        })
+                        .collect();
+                    for o in others {
+                        Self::link(&mut st, o, side);
+                    }
+                }
+            }
             BleCommand::Stop => st.sides[side].started = false,
             BleCommand::Send { link, data } => {
                 assert!(data.len() <= MAX_CHUNK as usize, "chunk too large");
+                let largest = st.largest_sent.entry(side).or_default();
+                *largest = (*largest).max(data.len());
                 for l in &st.links {
                     if l.sides.0 == side && l.ids.0 == link {
                         let _ = l.pipes.0.send(data);
@@ -246,10 +315,15 @@ impl Radio {
                 continue;
             }
             Self::link(st, a, b);
+            if st.new_address_on_start {
+                // Both scan and advertise: each connects to the other.
+                Self::link(st, b, a);
+            }
         }
     }
 
     fn link(st: &mut State, a: usize, b: usize) {
+        *st.links_made.entry((a.min(b), a.max(b))).or_default() += 1;
         let (ida, idb) = (st.next_link, st.next_link + 1);
         st.next_link += 2;
         let alive = Arc::new(AtomicBool::new(true));
@@ -269,9 +343,11 @@ impl Radio {
         let _ = eb.send(BleEvent::LinkUp {
             link: idb,
             central: false,
-            max_chunk: MAX_CHUNK,
+            max_chunk: st.peripheral_reports.unwrap_or(MAX_CHUNK),
         });
+        let rate = st.rate.unwrap_or(RATE);
         let ab = pipe(
+            rate,
             alive.clone(),
             mute.0.clone(),
             ea.clone(),
@@ -279,7 +355,7 @@ impl Radio {
             eb.clone(),
             idb,
         );
-        let ba = pipe(alive.clone(), mute.1.clone(), eb, idb, ea, ida);
+        let ba = pipe(rate, alive.clone(), mute.1.clone(), eb, idb, ea, ida);
         st.links.push(Active {
             sides: (a, b),
             ids: (ida, idb),
@@ -290,9 +366,10 @@ impl Radio {
     }
 }
 
-/// One direction of a link: delivers chunks at `RATE` and confirms them to
+/// One direction of a link: delivers chunks at `rate` and confirms them to
 /// the sender.
 fn pipe(
+    rate: f64,
     alive: Arc<AtomicBool>,
     mute: Arc<AtomicBool>,
     from: mpsc::UnboundedSender<BleEvent>,
@@ -318,7 +395,7 @@ fn pipe(
                 },
                 Err(mpsc::error::TryRecvError::Disconnected) => return,
             };
-            next += Duration::from_secs_f64(data.len() as f64 / RATE);
+            next += Duration::from_secs_f64(data.len() as f64 / rate);
             if next > tokio::time::Instant::now() + Duration::from_millis(5) {
                 tokio::time::sleep_until(next).await;
             }
@@ -443,6 +520,61 @@ async fn traffic_leaves_a_link_that_went_silent() {
     a.wait_file(id, FileState::Done).await;
     assert_eq!(hash(&a.file(id).local_path.unwrap()), hash(&src));
     assert_eq!(radio.link_count(sa, sb), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn pairing_and_the_first_session_need_no_more_than_two_links() {
+    let radio = Arc::new(Radio::default());
+    radio.new_address_on_start();
+    // Slow enough that the first session comes up a second or so after the
+    // pairing, as on real devices.
+    radio.set_rate(5_000.0);
+    let a = start("alpha").await;
+    let b = start("beta").await;
+    let sa = radio.attach(&a);
+    let sb = radio.attach(&b);
+    radio.set_range(sa, sb, true);
+    // The user takes two seconds to accept: the ticket is used up meanwhile
+    // and the joiner is not a member yet.
+    let ticket = a.create_pairing_ticket().await.unwrap();
+    let mut events = a.events();
+    let host = async {
+        let id = wait_event(&mut events, LONG, |e| match e {
+            ferrybeam_core::Event::PairingRequest { request_id, .. } => Some(*request_id),
+            _ => None,
+        })
+        .await
+        .expect("a request");
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        a.respond_pairing_wait(id, true).await
+    };
+    let (joined, answered) = tokio::join!(b.join(&ticket), host);
+    joined.expect("joins");
+    answered.expect("confirmed");
+    synced(&[&a, &b]).await;
+    let text = a.say("settled");
+    b.wait_holds(text).await;
+    // Give a late stop / start a chance to show.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let made = radio.links_made(sa, sb);
+    assert!(made <= 2, "{made} links made");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_side_told_a_small_chunk_size_uses_the_one_its_peer_reports() {
+    let radio = Arc::new(Radio::default());
+    radio.peripheral_reports(20);
+    let a = start("alpha").await;
+    let b = start("beta").await;
+    let sa = radio.attach(&a);
+    let sb = radio.attach(&b);
+    radio.set_range(sa, sb, true);
+    pair(&a, &b).await;
+    // `beta` is the peripheral (told 20); after the HELLOs it sends chunks
+    // of the size `alpha` reported.
+    let text = b.say("large chunks");
+    a.wait_holds(text).await;
+    assert_eq!(radio.largest_sent(sb), MAX_CHUNK as usize);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
