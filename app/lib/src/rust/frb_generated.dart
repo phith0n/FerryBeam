@@ -1358,6 +1358,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 2:
         return FbEvent_CircleChanged();
       case 3:
+        return FbEvent_SendPreparing(
+          sendId: dco_decode_i_64(raw[1]),
+          filesDone: dco_decode_i_64(raw[2]),
+          filesTotal: dco_decode_i_64(raw[3]),
+          bytesDone: dco_decode_i_64(raw[4]),
+          bytesTotal: dco_decode_i_64(raw[5]),
+        );
+      case 4:
         return FbEvent_TransferProgress(
           item: dco_decode_box_autoadd_fb_item_id(raw[1]),
           state: dco_decode_String(raw[2]),
@@ -1365,21 +1373,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           total: dco_decode_i_64(raw[4]),
           path: dco_decode_String(raw[5]),
         );
-      case 4:
+      case 5:
         return FbEvent_PeerState(
           device: dco_decode_String(raw[1]),
           state: dco_decode_String(raw[2]),
         );
-      case 5:
+      case 6:
         return FbEvent_PairingRequest(
           request: dco_decode_box_autoadd_fb_pairing_request(raw[1]),
         );
-      case 6:
+      case 7:
         return FbEvent_RelayConfirmNeeded(
           item: dco_decode_box_autoadd_fb_item_id(raw[1]),
           size: dco_decode_i_64(raw[2]),
         );
-      case 7:
+      case 8:
         return FbEvent_UploadProgress(
           uploadId: dco_decode_i_64(raw[1]),
           item: dco_decode_box_autoadd_fb_item_id(raw[2]),
@@ -1389,13 +1397,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           total: dco_decode_i_64(raw[6]),
           path: dco_decode_String(raw[7]),
         );
-      case 8:
+      case 9:
         return FbEvent_Error(
           code: dco_decode_String(raw[1]),
           message: dco_decode_String(raw[2]),
           item: dco_decode_opt_box_autoadd_fb_item_id(raw[3]),
         );
-      case 9:
+      case 10:
         return FbEvent_Lagged(missed: dco_decode_i_64(raw[1]));
       default:
         throw Exception("unreachable");
@@ -1810,6 +1818,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 2:
         return FbEvent_CircleChanged();
       case 3:
+        var var_sendId = sse_decode_i_64(deserializer);
+        var var_filesDone = sse_decode_i_64(deserializer);
+        var var_filesTotal = sse_decode_i_64(deserializer);
+        var var_bytesDone = sse_decode_i_64(deserializer);
+        var var_bytesTotal = sse_decode_i_64(deserializer);
+        return FbEvent_SendPreparing(
+          sendId: var_sendId,
+          filesDone: var_filesDone,
+          filesTotal: var_filesTotal,
+          bytesDone: var_bytesDone,
+          bytesTotal: var_bytesTotal,
+        );
+      case 4:
         var var_item = sse_decode_box_autoadd_fb_item_id(deserializer);
         var var_state = sse_decode_String(deserializer);
         var var_bytesDone = sse_decode_i_64(deserializer);
@@ -1822,20 +1843,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           total: var_total,
           path: var_path,
         );
-      case 4:
+      case 5:
         var var_device = sse_decode_String(deserializer);
         var var_state = sse_decode_String(deserializer);
         return FbEvent_PeerState(device: var_device, state: var_state);
-      case 5:
+      case 6:
         var var_request = sse_decode_box_autoadd_fb_pairing_request(
           deserializer,
         );
         return FbEvent_PairingRequest(request: var_request);
-      case 6:
+      case 7:
         var var_item = sse_decode_box_autoadd_fb_item_id(deserializer);
         var var_size = sse_decode_i_64(deserializer);
         return FbEvent_RelayConfirmNeeded(item: var_item, size: var_size);
-      case 7:
+      case 8:
         var var_uploadId = sse_decode_i_64(deserializer);
         var var_item = sse_decode_box_autoadd_fb_item_id(deserializer);
         var var_peer = sse_decode_String(deserializer);
@@ -1852,7 +1873,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           total: var_total,
           path: var_path,
         );
-      case 8:
+      case 9:
         var var_code = sse_decode_String(deserializer);
         var var_message = sse_decode_String(deserializer);
         var var_item = sse_decode_opt_box_autoadd_fb_item_id(deserializer);
@@ -1861,7 +1882,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           message: var_message,
           item: var_item,
         );
-      case 9:
+      case 10:
         var var_missed = sse_decode_i_64(deserializer);
         return FbEvent_Lagged(missed: var_missed);
       default:
@@ -2366,6 +2387,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_opt_box_autoadd_fb_item_id(item, serializer);
       case FbEvent_CircleChanged():
         sse_encode_i_32(2, serializer);
+      case FbEvent_SendPreparing(
+        sendId: final sendId,
+        filesDone: final filesDone,
+        filesTotal: final filesTotal,
+        bytesDone: final bytesDone,
+        bytesTotal: final bytesTotal,
+      ):
+        sse_encode_i_32(3, serializer);
+        sse_encode_i_64(sendId, serializer);
+        sse_encode_i_64(filesDone, serializer);
+        sse_encode_i_64(filesTotal, serializer);
+        sse_encode_i_64(bytesDone, serializer);
+        sse_encode_i_64(bytesTotal, serializer);
       case FbEvent_TransferProgress(
         item: final item,
         state: final state,
@@ -2373,21 +2407,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         total: final total,
         path: final path,
       ):
-        sse_encode_i_32(3, serializer);
+        sse_encode_i_32(4, serializer);
         sse_encode_box_autoadd_fb_item_id(item, serializer);
         sse_encode_String(state, serializer);
         sse_encode_i_64(bytesDone, serializer);
         sse_encode_i_64(total, serializer);
         sse_encode_String(path, serializer);
       case FbEvent_PeerState(device: final device, state: final state):
-        sse_encode_i_32(4, serializer);
+        sse_encode_i_32(5, serializer);
         sse_encode_String(device, serializer);
         sse_encode_String(state, serializer);
       case FbEvent_PairingRequest(request: final request):
-        sse_encode_i_32(5, serializer);
+        sse_encode_i_32(6, serializer);
         sse_encode_box_autoadd_fb_pairing_request(request, serializer);
       case FbEvent_RelayConfirmNeeded(item: final item, size: final size):
-        sse_encode_i_32(6, serializer);
+        sse_encode_i_32(7, serializer);
         sse_encode_box_autoadd_fb_item_id(item, serializer);
         sse_encode_i_64(size, serializer);
       case FbEvent_UploadProgress(
@@ -2399,7 +2433,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         total: final total,
         path: final path,
       ):
-        sse_encode_i_32(7, serializer);
+        sse_encode_i_32(8, serializer);
         sse_encode_i_64(uploadId, serializer);
         sse_encode_box_autoadd_fb_item_id(item, serializer);
         sse_encode_String(peer, serializer);
@@ -2412,12 +2446,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         message: final message,
         item: final item,
       ):
-        sse_encode_i_32(8, serializer);
+        sse_encode_i_32(9, serializer);
         sse_encode_String(code, serializer);
         sse_encode_String(message, serializer);
         sse_encode_opt_box_autoadd_fb_item_id(item, serializer);
       case FbEvent_Lagged(missed: final missed):
-        sse_encode_i_32(9, serializer);
+        sse_encode_i_32(10, serializer);
         sse_encode_i_64(missed, serializer);
     }
   }

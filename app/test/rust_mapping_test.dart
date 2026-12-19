@@ -323,6 +323,36 @@ void main() {
       ]);
     });
 
+    test('send preparing', () {
+      final e =
+          eventsFromCore(
+                const FbEvent.sendPreparing(
+                  sendId: 2,
+                  filesDone: 1,
+                  filesTotal: 3,
+                  bytesDone: 10,
+                  bytesTotal: 30,
+                ),
+              ).single
+              as SendPreparing;
+      expect(e.sendId, 2);
+      expect(e.filesDone, 1);
+      expect(e.filesTotal, 3);
+      expect(e.bytesDone, 10);
+      expect(e.bytesTotal, 30);
+      expect(e.finished, isFalse);
+      expect(
+        const SendPreparing(
+          sendId: 2,
+          filesDone: 3,
+          filesTotal: 3,
+          bytesDone: 30,
+          bytesTotal: 30,
+        ).finished,
+        isTrue,
+      );
+    });
+
     test('upload progress', () {
       final e =
           eventsFromCore(

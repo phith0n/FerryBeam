@@ -256,8 +256,19 @@ class _AppShellState extends State<AppShell> {
     final l = L10n.of(context);
     final active = controller.activeTransfers;
     final sending = controller.uploads.values.toList();
+    final preparing = controller.preparing.values.toList();
     TransferStatus? status;
-    if (active.isEmpty && sending.isNotEmpty) {
+    if (active.isEmpty && preparing.isNotEmpty) {
+      // Hashing a large file before it can be offered: the process has to
+      // survive this too, or the send is lost half-way.
+      final total = preparing.fold<int>(0, (sum, p) => sum + p.bytesTotal);
+      final done = preparing.fold<int>(0, (sum, p) => sum + p.bytesDone);
+      status = TransferStatus(
+        title: l.preparingTitle,
+        text: formatProgressBytes(done, total),
+        progress: total == 0 ? null : done / total,
+      );
+    } else if (active.isEmpty && sending.isNotEmpty) {
       // Only uploads: another device is downloading from this one. The
       // process must stay alive until it has everything.
       final total = sending.fold<int>(0, (sum, u) => sum + u.total);
@@ -308,12 +319,11 @@ class _AppShellState extends State<AppShell> {
       return Scaffold(
         body: Center(
           child: error != null
-              ? Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: SelectableText(
-                    '${l.startFailed}\n\n$error',
-                    textAlign: TextAlign.center,
-                  ),
+              ? _StartFailed(
+                  error: error,
+                  recoverable:
+                      app.startErrorCode == 'storage' ||
+                      app.startErrorCode == 'key_protector',
                 )
               : SizedBox(
                   width: 22,
@@ -631,5 +641,85 @@ class ShareConfirmDialog extends StatelessWidget {
     } on FileSystemException {
       return 0;
     }
+  }
+}
+
+/// The node could not start. For a data directory it cannot open (from an
+/// incompatible version, or damaged) it offers to clear it and start over.
+class _StartFailed extends StatefulWidget {
+  const _StartFailed({required this.error, required this.recoverable});
+
+  final String error;
+  final bool recoverable;
+
+  @override
+  State<_StartFailed> createState() => _StartFailedState();
+}
+
+class _StartFailedState extends State<_StartFailed> {
+  bool _busy = false;
+
+  Future<void> _reset() async {
+    final l = L10n.of(context);
+    final controller = AppScope.read(context);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(l.resetDataTitle),
+        content: Text(l.resetDataBody),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: Text(l.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: Text(l.clear),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      await controller.resetDataAndRestart();
+    } catch (_) {
+      // init() recorded the new error; the shell shows it.
+    }
+    if (mounted) setState(() => _busy = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L10n.of(context);
+    return Padding(
+      padding: const EdgeInsets.all(24),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 520),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              widget.recoverable ? l.startFailedStorage : l.startFailed,
+              textAlign: TextAlign.center,
+              style: context.text.titleSmall,
+            ),
+            const SizedBox(height: 12),
+            SelectableText(
+              widget.error,
+              textAlign: TextAlign.center,
+              style: context.text.bodySmall,
+            ),
+            if (widget.recoverable) ...[
+              const SizedBox(height: 20),
+              FilledButton(
+                onPressed: _busy ? null : _reset,
+                child: Text(l.resetData),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
   }
 }

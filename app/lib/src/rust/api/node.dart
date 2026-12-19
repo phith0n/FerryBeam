@@ -247,6 +247,15 @@ sealed class FbEvent with _$FbEvent {
   const factory FbEvent.timelineChanged({FbItemId? item}) =
       FbEvent_TimelineChanged;
   const factory FbEvent.circleChanged() = FbEvent_CircleChanged;
+
+  /// `send_files` is hashing its files; the entries appear when it is done.
+  const factory FbEvent.sendPreparing({
+    required PlatformInt64 sendId,
+    required PlatformInt64 filesDone,
+    required PlatformInt64 filesTotal,
+    required PlatformInt64 bytesDone,
+    required PlatformInt64 bytesTotal,
+  }) = FbEvent_SendPreparing;
   const factory FbEvent.transferProgress({
     required FbItemId item,
     required String state,

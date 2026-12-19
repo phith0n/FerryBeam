@@ -307,6 +307,54 @@ abstract class L10n {
   /// **'Send to all your devices?'**
   String get shareConfirmTitle;
 
+  /// No description provided for @preparingSend.
+  ///
+  /// In en, this message translates to:
+  /// **'Preparing to send {done} of {total} · {percent}%'**
+  String preparingSend(int done, int total, int percent);
+
+  /// No description provided for @preparingSendOne.
+  ///
+  /// In en, this message translates to:
+  /// **'Preparing to send · {percent}%'**
+  String preparingSendOne(int percent);
+
+  /// No description provided for @preparingTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Preparing to send'**
+  String get preparingTitle;
+
+  /// No description provided for @startFailedStorage.
+  ///
+  /// In en, this message translates to:
+  /// **'The data saved on this device is from an older, incompatible version of FerryBeam, or it is damaged, so it cannot be opened.'**
+  String get startFailedStorage;
+
+  /// No description provided for @resetData.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear this device\'s data and start over'**
+  String get resetData;
+
+  /// No description provided for @resetDataTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear this device\'s data?'**
+  String get resetDataTitle;
+
+  /// No description provided for @resetDataBody.
+  ///
+  /// In en, this message translates to:
+  /// **'This removes this device\'s identity, timeline and settings. You will pair it with your other devices again. Files you already downloaded are not touched.'**
+  String get resetDataBody;
+
+  /// No description provided for @clear.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear'**
+  String get clear;
+
   /// No description provided for @retry.
   ///
   /// In en, this message translates to:
@@ -568,7 +616,7 @@ abstract class L10n {
   /// No description provided for @removeBody.
   ///
   /// In en, this message translates to:
-  /// **'It stops receiving anything new and can no longer connect to your other devices. What it has already saved stays on it.'**
+  /// **'It stops receiving anything new and can no longer sync with your other devices. What it has already saved stays on it. In rare cases this device may need to be paired again afterwards.'**
   String get removeBody;
 
   /// No description provided for @pairInviteTab.

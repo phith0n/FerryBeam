@@ -2,75 +2,79 @@
 elapsed: 9 s
 
 --- A.log
-2026-11-15T21:07:10.578757 FB_TEST ready id=8d4ed39e788bfdda234f5c7884bf5d7def2cd7156ad4b67a164e5984771d9f83 name=PC-A members=1
-2026-11-15T21:07:10.834328 FB_TEST ticket written to C:\Users\anywhere\AppData\Local\Temp\fb-e2e-windows\ticket.txt
-2026-11-15T21:07:11.765895 FB_TEST pairing request from PC-B (windows)
-2026-11-15T21:07:13.299193 FB_TEST shot C:\Users\anywhere\AppData\Local\Temp\fb-e2e-windows\shots\A\01-pairing-request.png
-2026-11-15T21:07:13.302700 FB_TEST pairing accepted
-2026-11-15T21:07:13.303700 FB_TEST peer bb321d0183 is direct
-2026-11-15T21:07:13.342183 FB_TEST peer PC-B connected via direct
-2026-11-15T21:07:13.343183 FB_TEST sent text "hello from A"
-2026-11-15T21:07:13.345691 FB_TEST sent files C:\Users\anywhere\AppData\Local\Temp\fb-e2e-windows\src\small-A.bin, C:\Users\anywhere\AppData\Local\Temp\fb-e2e-windows\src\big-A.bin
-2026-11-15T21:07:13.398818 FB_TEST upload done item=8d4ed39e#5 bytes=3145728/3145728 via=direct
-2026-11-15T21:07:13.742807 FB_TEST upload done item=8d4ed39e#6 bytes=125829120/125829120 via=direct
-2026-11-15T21:07:15.335953 FB_TEST received text from PC-B: "hello from B"
-2026-11-15T21:07:15.337954 FB_TEST received file entry from-B.bin size=2109497 state=queued
-2026-11-15T21:07:16.332925 FB_TEST shot C:\Users\anywhere\AppData\Local\Temp\fb-e2e-windows\shots\A\02-paired.png
-2026-11-15T21:07:16.360966 FB_TEST shot C:\Users\anywhere\AppData\Local\Temp\fb-e2e-windows\shots\A\03-incoming.png
-2026-11-15T21:07:16.383116 FB_TEST shot C:\Users\anywhere\AppData\Local\Temp\fb-e2e-windows\shots\A\04-incoming.png
-2026-11-15T21:07:16.399908 FB_TEST shot C:\Users\anywhere\AppData\Local\Temp\fb-e2e-windows\shots\A\05-sent.png
-2026-11-15T21:07:16.403908 FB_TEST download done from-B.bin size=2109497 elapsed_ms=65 MiB/s=31.0 via=direct saved=C:\Users\anywhere\AppData\Local\Temp\fb-e2e-windows\A\downloads\from-B.bin
-2026-11-15T21:07:16.428397 FB_TEST shot C:\Users\anywhere\AppData\Local\Temp\fb-e2e-windows\shots\A\06-downloaded.png
+2026-11-15T22:46:17.248938 FB_TEST ready id=2e146c577f0c19500b40d810fdf6c2e36e36125208f4c1ff8b7ea69a16501b37 name=PC-A members=1
+2026-11-15T22:46:17.259186 FB_TEST ticket written to C:\Users\anywhere\AppData\Local\Temp\fb-e2e-windows\ticket.txt
+2026-11-15T22:46:17.913761 FB_TEST pairing request from PC-B (windows)
+2026-11-15T22:46:19.441385 FB_TEST shot C:\Users\anywhere\AppData\Local\Temp\fb-e2e-windows\shots\A\01-pairing-request.png
+2026-11-15T22:46:19.444387 FB_TEST pairing accepted
+2026-11-15T22:46:19.446386 FB_TEST peer eb910640c4 is direct
+2026-11-15T22:46:19.766723 FB_TEST peer PC-B connected via direct
+2026-11-15T22:46:19.767713 FB_TEST sent text "hello from A"
+2026-11-15T22:46:19.822700 FB_TEST sent files C:\Users\anywhere\AppData\Local\Temp\fb-e2e-windows\src\small-A.bin, C:\Users\anywhere\AppData\Local\Temp\fb-e2e-windows\src\big-A.bin (round 1); prepared in 55 ms
+2026-11-15T22:46:19.832707 FB_TEST upload done item=2e146c57#5 bytes=3145728/3145728 via=direct
+2026-11-15T22:46:20.195766 FB_TEST upload done item=2e146c57#6 bytes=125829120/125829120 via=direct
+2026-11-15T22:46:21.477349 FB_TEST received text from PC-B: "hello from B"
+2026-11-15T22:46:21.479348 FB_TEST received file entry from-B.bin size=2109497 state=queued
+2026-11-15T22:46:22.470345 FB_TEST shot C:\Users\anywhere\AppData\Local\Temp\fb-e2e-windows\shots\A\02-paired.png
+2026-11-15T22:46:22.508600 FB_TEST shot C:\Users\anywhere\AppData\Local\Temp\fb-e2e-windows\shots\A\03-incoming.png
+2026-11-15T22:46:22.521621 FB_TEST shot C:\Users\anywhere\AppData\Local\Temp\fb-e2e-windows\shots\A\04-incoming.png
+2026-11-15T22:46:22.532193 FB_TEST download done from-B.bin size=2109497 elapsed_ms=51 MiB/s=39.4 via=direct saved=C:\Users\anywhere\AppData\Local\Temp\fb-e2e-windows\A\downloads\from-B.bin
+2026-11-15T22:46:22.557263 FB_TEST shot C:\Users\anywhere\AppData\Local\Temp\fb-e2e-windows\shots\A\05-downloaded.png
+2026-11-15T22:46:22.847493 FB_TEST shot C:\Users\anywhere\AppData\Local\Temp\fb-e2e-windows\shots\A\06-sent.png
 
 --- B.log
-2026-11-15T21:07:11.510965 FB_TEST ready id=bb321d01832794561c093b6764c856ad0be0e1d445bc97b5d27d6234de224d10 name=PC-B members=1
-2026-11-15T21:07:11.756389 FB_TEST joining
-2026-11-15T21:07:13.303700 FB_TEST peer 8d4ed39e78 is direct
-2026-11-15T21:07:13.305700 FB_TEST joined in 1548 ms; members=2
-2026-11-15T21:07:13.345691 FB_TEST received text from PC-A: "hello from A"
-2026-11-15T21:07:13.347700 FB_TEST received file entry small-A.bin size=3145728 state=queued
-2026-11-15T21:07:13.348700 FB_TEST received file entry big-A.bin size=125829120 state=queued
-2026-11-15T21:07:14.385421 FB_TEST shot C:\Users\anywhere\AppData\Local\Temp\fb-e2e-windows\shots\B\01-incoming.png
-2026-11-15T21:07:14.397810 FB_TEST shot C:\Users\anywhere\AppData\Local\Temp\fb-e2e-windows\shots\B\02-incoming.png
-2026-11-15T21:07:14.410885 FB_TEST download done small-A.bin size=3145728 elapsed_ms=62 MiB/s=48.4 via=direct saved=C:\Users\anywhere\AppData\Local\Temp\fb-e2e-windows\B\downloads\small-A.bin
-2026-11-15T21:07:14.432889 FB_TEST shot C:\Users\anywhere\AppData\Local\Temp\fb-e2e-windows\shots\B\03-downloaded.png
-2026-11-15T21:07:14.859284 FB_TEST download done big-A.bin size=125829120 elapsed_ms=511 MiB/s=234.8 via=direct saved=C:\Users\anywhere\AppData\Local\Temp\fb-e2e-windows\B\downloads\big-A.bin
-2026-11-15T21:07:14.886548 FB_TEST shot C:\Users\anywhere\AppData\Local\Temp\fb-e2e-windows\shots\B\04-downloaded.png
-2026-11-15T21:07:15.333953 FB_TEST shot C:\Users\anywhere\AppData\Local\Temp\fb-e2e-windows\shots\B\05-joined.png
-2026-11-15T21:07:15.333953 FB_TEST peer PC-A connected via direct
-2026-11-15T21:07:15.334952 FB_TEST sent text "hello from B"
-2026-11-15T21:07:15.335953 FB_TEST sent files C:\Users\anywhere\AppData\Local\Temp\fb-e2e-windows\src\from-B.bin
-2026-11-15T21:07:15.396011 FB_TEST upload done item=bb321d01#4 bytes=2109497/2109497 via=direct
-2026-11-15T21:07:18.360990 FB_TEST shot C:\Users\anywhere\AppData\Local\Temp\fb-e2e-windows\shots\B\06-sent.png
+2026-11-15T22:46:17.899035 FB_TEST ready id=eb910640c4f5bf8d0575b9f5d2f70a34db72e98cc9e7ab29f6e57d1548934413 name=PC-B members=1
+2026-11-15T22:46:17.904541 FB_TEST joining
+2026-11-15T22:46:19.446386 FB_TEST peer 2e146c577f is direct
+2026-11-15T22:46:19.447389 FB_TEST joined in 1542 ms; members=2
+2026-11-15T22:46:19.770713 FB_TEST received text from PC-A: "hello from A"
+2026-11-15T22:46:19.816694 FB_TEST received file entry small-A.bin size=3145728 state=transferring
+2026-11-15T22:46:19.816694 FB_TEST received file entry big-A.bin size=125829120 state=transferring
+2026-11-15T22:46:20.805597 FB_TEST shot C:\Users\anywhere\AppData\Local\Temp\fb-e2e-windows\shots\B\01-incoming.png
+2026-11-15T22:46:20.842940 FB_TEST shot C:\Users\anywhere\AppData\Local\Temp\fb-e2e-windows\shots\B\02-incoming.png
+2026-11-15T22:46:20.870154 FB_TEST download done small-A.bin size=3145728 elapsed_ms=52 MiB/s=57.7 via=direct saved=C:\Users\anywhere\AppData\Local\Temp\fb-e2e-windows\B\downloads\small-A.bin
+2026-11-15T22:46:20.893745 FB_TEST shot C:\Users\anywhere\AppData\Local\Temp\fb-e2e-windows\shots\B\03-downloaded.png
+2026-11-15T22:46:21.273020 FB_TEST download done big-A.bin size=125829120 elapsed_ms=455 MiB/s=263.7 via=direct saved=C:\Users\anywhere\AppData\Local\Temp\fb-e2e-windows\B\downloads\big-A.bin
+2026-11-15T22:46:21.299692 FB_TEST shot C:\Users\anywhere\AppData\Local\Temp\fb-e2e-windows\shots\B\04-downloaded.png
+2026-11-15T22:46:21.474344 FB_TEST shot C:\Users\anywhere\AppData\Local\Temp\fb-e2e-windows\shots\B\05-joined.png
+2026-11-15T22:46:21.474344 FB_TEST peer PC-A connected via direct
+2026-11-15T22:46:21.475348 FB_TEST sent text "hello from B"
+2026-11-15T22:46:21.478348 FB_TEST sent files C:\Users\anywhere\AppData\Local\Temp\fb-e2e-windows\src\from-B.bin (round 1); prepared in 2 ms
+2026-11-15T22:46:21.486856 FB_TEST upload done item=eb910640#5 bytes=2109497/2109497 via=direct
+2026-11-15T22:46:24.515822 FB_TEST shot C:\Users\anywhere\AppData\Local\Temp\fb-e2e-windows\shots\B\06-sent.png
 
 --- SHA-256
-small-A.bin    0F185821D7DEBC50C6F2385900DECD42417C89E2A64EFF94E6940BF71C7D3E9B 0F185821D7DEBC50C6F2385900DECD42417C89E2A64EFF94E6940BF71C7D3E9B OK
-big-A.bin      68B1CF8E8A6BFCAC2488877CA8B2A88E1619F57A5F56C5D3F8C7EEFE83A25630 68B1CF8E8A6BFCAC2488877CA8B2A88E1619F57A5F56C5D3F8C7EEFE83A25630 OK
-from-B.bin     5CC3F0E96CFBA464A67CC02769F3E3F0F2E183441478D23C481418FEC4DAE8AB 5CC3F0E96CFBA464A67CC02769F3E3F0F2E183441478D23C481418FEC4DAE8AB OK
+small-A.bin    70F2A10361C7386029026EB89606CBFCF9668B0D20470BFFAA99561300C9BE3A 70F2A10361C7386029026EB89606CBFCF9668B0D20470BFFAA99561300C9BE3A OK
+big-A.bin      2E67DCC2FDB5642E314FADB2548C5B3BECEB6A8FC6AFF0666932A3F8217B58AE 2E67DCC2FDB5642E314FADB2548C5B3BECEB6A8FC6AFF0666932A3F8217B58AE OK
+from-B.bin     E8BE4E27E3D16C43EB94F73E70A2CA8F268D0AFEB04A79EF1DA09FEE9DC0FB87 E8BE4E27E3D16C43EB94F73E70A2CA8F268D0AFEB04A79EF1DA09FEE9DC0FB87 OK
 
 === phase 2: B offline at send time, killed mid-transfer, restarted
-killed B with 332852962 of 1073741824 bytes in C:\Users\anywhere\AppData\Local\Temp\fb-e2e-windows\B\downloads\huge-A.bin.fbpart
-resumed download finished: True after 5 s
+killed B with 359661568 of 1073741824 bytes in C:\Users\anywhere\AppData\Local\Temp\fb-e2e-windows\B\downloads\huge-A.bin.fbpart
+resumed download finished: True after 16 s
 
 --- A2.log
-2026-11-15T21:07:23.570531 FB_TEST ready id=8d4ed39e788bfdda234f5c7884bf5d7def2cd7156ad4b67a164e5984771d9f83 name=PC-A members=2
-2026-11-15T21:07:29.519244 FB_TEST peer bb321d0183 is direct
-2026-11-15T21:07:29.590476 FB_TEST peer PC-B connected via direct
-2026-11-15T21:07:29.592468 FB_TEST sent files C:\Users\anywhere\AppData\Local\Temp\fb-e2e-windows\src\huge-A.bin
-2026-11-15T21:07:32.636293 FB_TEST shot C:\Users\anywhere\AppData\Local\Temp\fb-e2e-windows\shots\A2\01-sent.png
-2026-11-15T21:07:35.964655 FB_TEST upload done item=8d4ed39e#7 bytes=1073741824/1073741824 via=relay
-2026-11-15T21:07:36.746306 FB_TEST peer bb321d0183 is relay
+2026-11-15T22:46:30.472140 FB_TEST ready id=2e146c577f0c19500b40d810fdf6c2e36e36125208f4c1ff8b7ea69a16501b37 name=PC-A members=2
+2026-11-15T22:46:35.300857 FB_TEST peer eb910640c4 is direct
+2026-11-15T22:46:35.491192 FB_TEST peer PC-B connected via direct
+2026-11-15T22:46:35.853296 FB_TEST sent files C:\Users\anywhere\AppData\Local\Temp\fb-e2e-windows\src\huge-A.bin (round 1); prepared in 361 ms
+2026-11-15T22:46:36.342476 FB_TEST peer eb910640c4 is offline
+2026-11-15T22:46:36.343530 FB_TEST peer eb910640c4 is direct
+2026-11-15T22:46:38.885439 FB_TEST shot C:\Users\anywhere\AppData\Local\Temp\fb-e2e-windows\shots\A2\01-sent.png
+2026-11-15T22:46:41.798353 FB_TEST upload aborted item=2e146c57#7 bytes=409468928/1073741824 via=relay
+2026-11-15T22:46:42.767801 FB_TEST peer eb910640c4 is relay
+2026-11-15T22:46:51.822236 FB_TEST peer eb910640c4 is direct
+2026-11-15T22:46:53.636348 FB_TEST upload done item=2e146c57#7 bytes=1073741824/1073741824 via=direct
 
 --- B2.log
-2026-11-15T21:07:29.524245 FB_TEST ready id=bb321d01832794561c093b6764c856ad0be0e1d445bc97b5d27d6234de224d10 name=PC-B members=2
-2026-11-15T21:07:29.831162 FB_TEST timeline +file from peer: huge-A.bin size=1073741824 state=transferring path=null
-2026-11-15T21:07:29.832665 FB_TEST received file entry huge-A.bin size=1073741824 state=transferring
+2026-11-15T22:46:35.489688 FB_TEST ready id=eb910640c4f5bf8d0575b9f5d2f70a34db72e98cc9e7ab29f6e57d1548934413 name=PC-B members=2
+2026-11-15T22:46:35.872095 FB_TEST timeline +file from peer: huge-A.bin size=1073741824 state=transferring path=null
+2026-11-15T22:46:35.874099 FB_TEST received file entry huge-A.bin size=1073741824 state=transferring
 
 --- B3.log
-2026-11-15T21:07:33.389824 FB_TEST ready id=bb321d01832794561c093b6764c856ad0be0e1d445bc97b5d27d6234de224d10 name=PC-B members=2
-2026-11-15T21:07:37.417376 FB_TEST download done huge-A.bin size=1073741824 elapsed_ms=2660 MiB/s=385.0 via=direct saved=C:\Users\anywhere\AppData\Local\Temp\fb-e2e-windows\B\downloads\huge-A.bin
-2026-11-15T21:07:37.450371 FB_TEST shot C:\Users\anywhere\AppData\Local\Temp\fb-e2e-windows\shots\B3\01-downloaded.png
-huge-A.bin     B6377E8D4702CA22283980C1DE43958127D4205894ADF1D2C58AACAAADC8B57F B6377E8D4702CA22283980C1DE43958127D4205894ADF1D2C58AACAAADC8B57F OK
+2026-11-15T22:46:39.411966 FB_TEST ready id=eb910640c4f5bf8d0575b9f5d2f70a34db72e98cc9e7ab29f6e57d1548934413 name=PC-B members=2
+2026-11-15T22:46:54.876554 FB_TEST download done huge-A.bin size=1073741824 elapsed_ms=14108 MiB/s=72.6 via=direct saved=C:\Users\anywhere\AppData\Local\Temp\fb-e2e-windows\B\downloads\huge-A.bin
+2026-11-15T22:46:54.911400 FB_TEST shot C:\Users\anywhere\AppData\Local\Temp\fb-e2e-windows\shots\B3\01-downloaded.png
+huge-A.bin     46D22220D3859E523E67ABBE87A01E949EE9501BDDD8CFB3911A28E454C41395 46D22220D3859E523E67ABBE87A01E949EE9501BDDD8CFB3911A28E454C41395 OK
 
 screenshots: C:\Users\anywhere\AppData\Local\Temp\fb-e2e-windows\shots
 RESULT: PASS

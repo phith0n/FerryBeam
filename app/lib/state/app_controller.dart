@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
@@ -64,6 +65,17 @@ class AppController extends ChangeNotifier {
   /// Why [init] failed (the node could not start); shown instead of the
   /// spinner.
   String? startError;
+
+  /// The core's error code for [startError], when it has one (`storage`:
+  /// the data directory is from an incompatible version or damaged).
+  String? startErrorCode;
+
+  NodeConfig? _config;
+
+  /// `send_files` calls still reading and hashing their files, by send id.
+  /// Their entries are not on the timeline yet.
+  final Map<int, SendPreparing> preparing = {};
+  int _sendsInFlight = 0;
   DeviceInfo? self;
   Circle? circle;
   NodeSettings? settings;
@@ -93,10 +105,12 @@ class AppController extends ChangeNotifier {
   bool isSelf(String deviceId) => self?.id == deviceId;
 
   Future<void> init(NodeConfig config) async {
+    _config = config;
     try {
       await backend.start(config);
     } catch (e) {
-      startError = e.toString();
+      startError = e is BackendException ? e.message : e.toString();
+      startErrorCode = e is BackendException ? e.code : null;
       _notify();
       rethrow;
     }
@@ -148,6 +162,13 @@ class AppController extends ChangeNotifier {
         _applyProgress(event);
       case PeerStateChanged():
         _applyPeerState(event);
+      case SendPreparing():
+        if (event.finished) {
+          preparing.remove(event.sendId);
+        } else {
+          preparing[event.sendId] = event;
+        }
+        _notify();
       case UploadProgress(:final upload, :final state):
         if (state == UploadState.sending) {
           uploads[upload.uploadId] = upload;
@@ -291,7 +312,40 @@ class AppController extends ChangeNotifier {
 
   Future<void> sendText(String text) => backend.sendText(text);
 
-  Future<void> sendFiles(List<String> paths) => backend.sendFiles(paths);
+  Future<void> sendFiles(List<String> paths) async {
+    _sendsInFlight++;
+    try {
+      await backend.sendFiles(paths);
+    } finally {
+      // A failed call sends no final `SendPreparing`; once nothing is in
+      // flight, whatever is left is stale.
+      if (--_sendsInFlight == 0 && preparing.isNotEmpty) {
+        preparing.clear();
+        _notify();
+      }
+    }
+  }
+
+  /// Recovery when the node cannot open its data directory (a database from
+  /// an incompatible version, or damage): shut down, delete the directory
+  /// (identity, timeline, settings; downloaded files elsewhere stay) and
+  /// start again as a new device. The core releases every file handle in
+  /// `shutdown()`, so the directory can be deleted right away.
+  Future<void> resetDataAndRestart() async {
+    final config = _config;
+    if (config == null || config.dataDir.isEmpty) return;
+    try {
+      await backend.shutdown();
+    } catch (_) {
+      // The node never started; nothing to close.
+    }
+    final dir = Directory(config.dataDir);
+    if (await dir.exists()) await dir.delete(recursive: true);
+    startError = null;
+    startErrorCode = null;
+    _notify();
+    await init(config);
+  }
 
   Future<void> download(ItemId id) => backend.download(id);
 

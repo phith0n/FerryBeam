@@ -397,6 +397,26 @@ class TransferProgress extends BackendEvent {
   final FileState state;
 }
 
+/// `send_files` is reading and hashing its files; their entries appear on
+/// the timeline when it is done. One `sendId` per call.
+class SendPreparing extends BackendEvent {
+  const SendPreparing({
+    required this.sendId,
+    required this.filesDone,
+    required this.filesTotal,
+    required this.bytesDone,
+    required this.bytesTotal,
+  });
+
+  final int sendId;
+  final int filesDone;
+  final int filesTotal;
+  final int bytesDone;
+  final int bytesTotal;
+
+  bool get finished => filesDone >= filesTotal && bytesDone >= bytesTotal;
+}
+
 /// Phase of a file this device serves to another device.
 enum UploadState { sending, done, aborted }
 

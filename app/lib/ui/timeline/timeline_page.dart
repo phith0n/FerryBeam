@@ -38,6 +38,7 @@ class _TimelinePageState extends State<TimelinePage> {
       children: [
         DeviceStrip(onAddDevice: widget.onAddDevice),
         Expanded(child: _TimelineList(onAddDevice: widget.onAddDevice)),
+        const _PreparingBar(),
         const Composer(),
       ],
     );
@@ -636,6 +637,45 @@ class _StagedFile extends StatelessWidget {
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Files being read and hashed before their entries can appear. The rest of
+/// the screen stays usable meanwhile.
+class _PreparingBar extends StatelessWidget {
+  const _PreparingBar();
+
+  @override
+  Widget build(BuildContext context) {
+    final preparing = AppScope.of(context).preparing.values.toList();
+    if (preparing.isEmpty) return const SizedBox.shrink();
+    final l = L10n.of(context);
+    final filesTotal = preparing.fold<int>(0, (s, p) => s + p.filesTotal);
+    final filesDone = preparing.fold<int>(0, (s, p) => s + p.filesDone);
+    final bytesTotal = preparing.fold<int>(0, (s, p) => s + p.bytesTotal);
+    final bytesDone = preparing.fold<int>(0, (s, p) => s + p.bytesDone);
+    final fraction = bytesTotal == 0 ? 0.0 : bytesDone / bytesTotal;
+    final percent = (fraction * 100).floor();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            filesTotal > 1
+                ? l.preparingSend(
+                    (filesDone + 1).clamp(1, filesTotal),
+                    filesTotal,
+                    percent,
+                  )
+                : l.preparingSendOne(percent),
+            style: context.text.bodySmall,
+          ),
+          const SizedBox(height: 4),
+          LinearProgressIndicator(value: fraction),
         ],
       ),
     );

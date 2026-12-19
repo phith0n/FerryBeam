@@ -851,6 +851,7 @@ dependencies = [
  "ferrybeam-api",
  "iroh",
  "iroh-mdns-address-lookup",
+ "libc",
  "mime_guess",
  "n0-future",
  "prost",

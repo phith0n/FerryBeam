@@ -167,6 +167,14 @@ pub enum FbEvent {
         item: Option<FbItemId>,
     },
     CircleChanged,
+    /// `send_files` is hashing its files; the entries appear when it is done.
+    SendPreparing {
+        send_id: i64,
+        files_done: i64,
+        files_total: i64,
+        bytes_done: i64,
+        bytes_total: i64,
+    },
     TransferProgress {
         item: FbItemId,
         state: String,
@@ -318,6 +326,19 @@ fn event(e: Event) -> FbEvent {
             item: item.map(item_id),
         },
         Event::CircleChanged => FbEvent::CircleChanged,
+        Event::SendPreparing {
+            send_id,
+            files_done,
+            files_total,
+            bytes_done,
+            bytes_total,
+        } => FbEvent::SendPreparing {
+            send_id: send_id as i64,
+            files_done: files_done as i64,
+            files_total: files_total as i64,
+            bytes_done: bytes_done as i64,
+            bytes_total: bytes_total as i64,
+        },
         Event::TransferProgress {
             item,
             state,

@@ -144,6 +144,14 @@ awaitingDirect / done / local / sourceUnavailable / failed`。界面对每一种
 - 吞吐（`bytesPerSecond`）由 `RustBackend` 按进度事件 2 秒滑动窗口计算；已完成下载的路径取核心库持久化的 `done_path`。
 - 发送方进度：`UploadProgress` 事件与可重读的 `uploads()`（`AppController.uploads`）。Android 上只有上传在进行时，前台服务也会保持
   （通知标题"正在发送 N 个文件"）。界面上的文件条目目前**不显示**上传进度。
+- 发送前的准备：核心库的 `send_files` 先把每个文件完整读一遍算内容哈希，条目算完才出现。`SendPreparing` 事件
+  （`send_id`、第几个 / 共几个文件、已读 / 总字节）进 `AppController.preparing`，时间线发送框上方显示"正在准备发送"进度条
+  （多文件时显示"第 N 个，共 M 个"），界面其余部分照常可用；Android 上准备阶段也启动前台服务（通知标题"正在准备发送"）。
+  调用失败时核心库不发结束事件，所以 `AppController.sendFiles` 在没有进行中的调用时清空残留项。
+- 数据目录打不开（`storage`，例如核心库升级后数据库格式不兼容、不迁移；或 `key_protector`）：启动页显示说明和
+  "清除本机数据并重新开始"按钮，确认后 `shutdown()` → 删除数据目录 → 重新 `start`，本机成为新设备、需要重新配对；
+  已下载的文件不在数据目录里，不受影响（带钩子的 `--data-dir` 测试实例除外，它的下载目录在数据目录里）。
+- 准备耗时（Windows，本机 SSD，文件刚写完、在系统缓存里）：1 GB 361–569 ms，120 MB 约 50 ms；冷缓存和手机上的耗时未测。
 - 回答配对请求用 `respond_pairing_wait`：对方确认采用本圈后才返回；中途断开得到 `pairing_interrupted`。
 - 日志：桥接层的 tracing 过滤默认 `info` 加核心库的 `QUIET_LOG_DIRECTIVES`（压掉无网络时的 mDNS 告警）；
   `--log=iroh=debug,ferrybeam_core=debug` 追加指令（路径选择日志在 `iroh::_events::path::*`），`--log-file=` 另写一份到文件（桌面上看日志用）。
@@ -174,6 +182,8 @@ Android 清单加了 `android:allowBackup="false"`：设备身份不应随备份
 | 3 | 同一局域网的成员路径在直连 / 中转之间跳变 | 核心库只加了防护（中转需连续 15 秒才询问、降级需持续 3 秒才上报）。Windows 双实例空闲 8 分钟**未再观察到跳变**（见 4.x 节"路径观察"）；但"强杀并重启接收方"那一轮里，发送方 A 在续传完成时报告 `upload … via=relay`，随后 `peer … is relay`，接收方同时报告 `via=direct`——两端对同一条连接的路径判断不一致，仍值得核心负责人看。手机上的观察待补（`android_followup.ps1 -Phases pair,flap`） |
 | 4 | 完成的文件不带"最后走的路径" | 已提供 `done_path`，桥接层的临时记忆已删除 |
 | 5 | 无网络时 mDNS 告警刷屏 | 应用已在日志过滤里加 `QUIET_LOG_DIRECTIVES`；手机无网络时的效果未实测（手机锁屏期间没有断网条件） |
+| 8 | 安全重做后强杀续传变慢（观察） | `e2e_windows.ps1` 第二阶段两次都通过，但 B 重启后续传要 16–17 秒（重做前 4 秒）：发送方 A 在 B 被强杀后把旧连接报告为 `relay`（`upload aborted … via=relay`、`peer … is relay`），约 9 秒后才回到 `direct`，期间按发送方执行的中转策略不发字节。同一台电脑上不可能真的走中转，和第 3 项的线索一致，转核心负责人 |
+| 7 | 核心库安全重做（60a7c33）之后 | 桥接层补 `SendPreparing`；旧数据目录不兼容（见上）；`leave_circle` / 被移除后时间线保留；中转策略改由发送方执行（条目的"等待直连 / 需要确认"可能来自发送方的判定）；移除设备在极少数情况下会让本机也需要重新配对（确认框文案已说明） |
 | 6 | 发送方没有上传进度 | 已提供 `UploadProgress` / `uploads()`，应用已接上（前台服务）；Android 上的效果未实测 |
 
 ## 4. 运行、测试、截图
@@ -437,6 +447,7 @@ Android 截图用 `adb exec-out screencap -p`（只在 FerryBeam 处于前台时
 | 手机上的续传：Windows → 手机中途 `am force-stop`；手机 → Windows 中途强杀 Windows | `resume` |
 | 两端 `Offline` 策略的全新配对与互传 | `offline` |
 | 命令行端 ↔ 手机 | `cli` |
+| 手机发送大文件（≥ 300 MB）时准备阶段的耗时、准备期间前台服务是否保持 | `p2w` / `resume` 里手机发送 110 MB / 300 MB 时，看 Windows 日志与手机 `FB_TEST … prepared in … ms`；前台服务用 `dumpsys activity services` 查看 |
 | 无网络时 mDNS 告警是否已被压掉 | 不在脚本里；需要手机断网，不能由我们改网络设置 |
 
 ### 对外入口逐项检查（安全审查后）

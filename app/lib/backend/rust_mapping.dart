@@ -157,6 +157,22 @@ List<BackendEvent> eventsFromCore(FbEvent e, {int bytesPerSecond = 0}) =>
       FbEvent_Subscribed() => const [],
       FbEvent_TimelineChanged() => const [TimelineChanged()],
       FbEvent_CircleChanged() => const [CircleChanged()],
+      FbEvent_SendPreparing(
+        :final sendId,
+        :final filesDone,
+        :final filesTotal,
+        :final bytesDone,
+        :final bytesTotal,
+      ) =>
+        [
+          SendPreparing(
+            sendId: sendId.toInt(),
+            filesDone: filesDone.toInt(),
+            filesTotal: filesTotal.toInt(),
+            bytesDone: bytesDone.toInt(),
+            bytesTotal: bytesTotal.toInt(),
+          ),
+        ],
       FbEvent_TransferProgress(
         :final item,
         :final state,

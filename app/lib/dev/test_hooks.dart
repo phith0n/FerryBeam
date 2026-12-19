@@ -184,8 +184,14 @@ class TestHooks {
           }
         }
         if (files.isNotEmpty) {
+          final watch = Stopwatch()..start();
           await controller.sendFiles(files);
-          log('sent files ${files.join(', ')} (round ${round + 1})');
+          // send_files returns once every file is read and hashed, i.e.
+          // when the entries appear on the timeline.
+          log(
+            'sent files ${files.join(', ')} (round ${round + 1}); '
+            'prepared in ${watch.elapsedMilliseconds} ms',
+          );
         }
       }
       await Future<void>.delayed(const Duration(seconds: 3));

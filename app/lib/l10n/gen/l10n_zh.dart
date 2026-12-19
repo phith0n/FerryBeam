@@ -139,6 +139,34 @@ class L10nZh extends L10n {
   String get shareConfirmTitle => '发送到你的所有设备？';
 
   @override
+  String preparingSend(int done, int total, int percent) {
+    return '正在准备发送：第 $done 个，共 $total 个 · $percent%';
+  }
+
+  @override
+  String preparingSendOne(int percent) {
+    return '正在准备发送 · $percent%';
+  }
+
+  @override
+  String get preparingTitle => '正在准备发送';
+
+  @override
+  String get startFailedStorage => '这台设备上保存的数据来自不兼容的旧版本，或者已经损坏，无法打开。';
+
+  @override
+  String get resetData => '清除本机数据并重新开始';
+
+  @override
+  String get resetDataTitle => '清除这台设备的数据？';
+
+  @override
+  String get resetDataBody => '这会删除这台设备的身份、时间线和设置，之后需要和你的其他设备重新配对。已经下载的文件不受影响。';
+
+  @override
+  String get clear => '清除';
+
+  @override
   String get retry => '重试';
 
   @override
@@ -286,7 +314,8 @@ class L10nZh extends L10n {
   }
 
   @override
-  String get removeBody => '它不会再收到新内容，也无法再连接你的其他设备。它上面已经保存的内容不会被删除。';
+  String get removeBody =>
+      '它不会再收到新内容，也无法再和你的其他设备同步。它上面已经保存的内容不会被删除。极少数情况下，这台设备之后可能需要重新配对一次。';
 
   @override
   String get pairInviteTab => '从这台设备邀请';

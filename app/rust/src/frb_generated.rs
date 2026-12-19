@@ -1648,6 +1648,20 @@ impl SseDecode for crate::api::node::FbEvent {
                 return crate::api::node::FbEvent::CircleChanged;
             }
             3 => {
+                let mut var_sendId = <i64>::sse_decode(deserializer);
+                let mut var_filesDone = <i64>::sse_decode(deserializer);
+                let mut var_filesTotal = <i64>::sse_decode(deserializer);
+                let mut var_bytesDone = <i64>::sse_decode(deserializer);
+                let mut var_bytesTotal = <i64>::sse_decode(deserializer);
+                return crate::api::node::FbEvent::SendPreparing {
+                    send_id: var_sendId,
+                    files_done: var_filesDone,
+                    files_total: var_filesTotal,
+                    bytes_done: var_bytesDone,
+                    bytes_total: var_bytesTotal,
+                };
+            }
+            4 => {
                 let mut var_item = <crate::api::node::FbItemId>::sse_decode(deserializer);
                 let mut var_state = <String>::sse_decode(deserializer);
                 let mut var_bytesDone = <i64>::sse_decode(deserializer);
@@ -1661,7 +1675,7 @@ impl SseDecode for crate::api::node::FbEvent {
                     path: var_path,
                 };
             }
-            4 => {
+            5 => {
                 let mut var_device = <String>::sse_decode(deserializer);
                 let mut var_state = <String>::sse_decode(deserializer);
                 return crate::api::node::FbEvent::PeerState {
@@ -1669,14 +1683,14 @@ impl SseDecode for crate::api::node::FbEvent {
                     state: var_state,
                 };
             }
-            5 => {
+            6 => {
                 let mut var_request =
                     <crate::api::node::FbPairingRequest>::sse_decode(deserializer);
                 return crate::api::node::FbEvent::PairingRequest {
                     request: var_request,
                 };
             }
-            6 => {
+            7 => {
                 let mut var_item = <crate::api::node::FbItemId>::sse_decode(deserializer);
                 let mut var_size = <i64>::sse_decode(deserializer);
                 return crate::api::node::FbEvent::RelayConfirmNeeded {
@@ -1684,7 +1698,7 @@ impl SseDecode for crate::api::node::FbEvent {
                     size: var_size,
                 };
             }
-            7 => {
+            8 => {
                 let mut var_uploadId = <i64>::sse_decode(deserializer);
                 let mut var_item = <crate::api::node::FbItemId>::sse_decode(deserializer);
                 let mut var_peer = <String>::sse_decode(deserializer);
@@ -1702,7 +1716,7 @@ impl SseDecode for crate::api::node::FbEvent {
                     path: var_path,
                 };
             }
-            8 => {
+            9 => {
                 let mut var_code = <String>::sse_decode(deserializer);
                 let mut var_message = <String>::sse_decode(deserializer);
                 let mut var_item = <Option<crate::api::node::FbItemId>>::sse_decode(deserializer);
@@ -1712,7 +1726,7 @@ impl SseDecode for crate::api::node::FbEvent {
                     item: var_item,
                 };
             }
-            9 => {
+            10 => {
                 let mut var_missed = <i64>::sse_decode(deserializer);
                 return crate::api::node::FbEvent::Lagged { missed: var_missed };
             }
@@ -2230,6 +2244,21 @@ impl flutter_rust_bridge::IntoDart for crate::api::node::FbEvent {
                 [1.into_dart(), item.into_into_dart().into_dart()].into_dart()
             }
             crate::api::node::FbEvent::CircleChanged => [2.into_dart()].into_dart(),
+            crate::api::node::FbEvent::SendPreparing {
+                send_id,
+                files_done,
+                files_total,
+                bytes_done,
+                bytes_total,
+            } => [
+                3.into_dart(),
+                send_id.into_into_dart().into_dart(),
+                files_done.into_into_dart().into_dart(),
+                files_total.into_into_dart().into_dart(),
+                bytes_done.into_into_dart().into_dart(),
+                bytes_total.into_into_dart().into_dart(),
+            ]
+            .into_dart(),
             crate::api::node::FbEvent::TransferProgress {
                 item,
                 state,
@@ -2237,7 +2266,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::node::FbEvent {
                 total,
                 path,
             } => [
-                3.into_dart(),
+                4.into_dart(),
                 item.into_into_dart().into_dart(),
                 state.into_into_dart().into_dart(),
                 bytes_done.into_into_dart().into_dart(),
@@ -2246,16 +2275,16 @@ impl flutter_rust_bridge::IntoDart for crate::api::node::FbEvent {
             ]
             .into_dart(),
             crate::api::node::FbEvent::PeerState { device, state } => [
-                4.into_dart(),
+                5.into_dart(),
                 device.into_into_dart().into_dart(),
                 state.into_into_dart().into_dart(),
             ]
             .into_dart(),
             crate::api::node::FbEvent::PairingRequest { request } => {
-                [5.into_dart(), request.into_into_dart().into_dart()].into_dart()
+                [6.into_dart(), request.into_into_dart().into_dart()].into_dart()
             }
             crate::api::node::FbEvent::RelayConfirmNeeded { item, size } => [
-                6.into_dart(),
+                7.into_dart(),
                 item.into_into_dart().into_dart(),
                 size.into_into_dart().into_dart(),
             ]
@@ -2269,7 +2298,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::node::FbEvent {
                 total,
                 path,
             } => [
-                7.into_dart(),
+                8.into_dart(),
                 upload_id.into_into_dart().into_dart(),
                 item.into_into_dart().into_dart(),
                 peer.into_into_dart().into_dart(),
@@ -2284,14 +2313,14 @@ impl flutter_rust_bridge::IntoDart for crate::api::node::FbEvent {
                 message,
                 item,
             } => [
-                8.into_dart(),
+                9.into_dart(),
                 code.into_into_dart().into_dart(),
                 message.into_into_dart().into_dart(),
                 item.into_into_dart().into_dart(),
             ]
             .into_dart(),
             crate::api::node::FbEvent::Lagged { missed } => {
-                [9.into_dart(), missed.into_into_dart().into_dart()].into_dart()
+                [10.into_dart(), missed.into_into_dart().into_dart()].into_dart()
             }
             _ => {
                 unimplemented!("");
@@ -2562,6 +2591,20 @@ impl SseEncode for crate::api::node::FbEvent {
             crate::api::node::FbEvent::CircleChanged => {
                 <i32>::sse_encode(2, serializer);
             }
+            crate::api::node::FbEvent::SendPreparing {
+                send_id,
+                files_done,
+                files_total,
+                bytes_done,
+                bytes_total,
+            } => {
+                <i32>::sse_encode(3, serializer);
+                <i64>::sse_encode(send_id, serializer);
+                <i64>::sse_encode(files_done, serializer);
+                <i64>::sse_encode(files_total, serializer);
+                <i64>::sse_encode(bytes_done, serializer);
+                <i64>::sse_encode(bytes_total, serializer);
+            }
             crate::api::node::FbEvent::TransferProgress {
                 item,
                 state,
@@ -2569,7 +2612,7 @@ impl SseEncode for crate::api::node::FbEvent {
                 total,
                 path,
             } => {
-                <i32>::sse_encode(3, serializer);
+                <i32>::sse_encode(4, serializer);
                 <crate::api::node::FbItemId>::sse_encode(item, serializer);
                 <String>::sse_encode(state, serializer);
                 <i64>::sse_encode(bytes_done, serializer);
@@ -2577,16 +2620,16 @@ impl SseEncode for crate::api::node::FbEvent {
                 <String>::sse_encode(path, serializer);
             }
             crate::api::node::FbEvent::PeerState { device, state } => {
-                <i32>::sse_encode(4, serializer);
+                <i32>::sse_encode(5, serializer);
                 <String>::sse_encode(device, serializer);
                 <String>::sse_encode(state, serializer);
             }
             crate::api::node::FbEvent::PairingRequest { request } => {
-                <i32>::sse_encode(5, serializer);
+                <i32>::sse_encode(6, serializer);
                 <crate::api::node::FbPairingRequest>::sse_encode(request, serializer);
             }
             crate::api::node::FbEvent::RelayConfirmNeeded { item, size } => {
-                <i32>::sse_encode(6, serializer);
+                <i32>::sse_encode(7, serializer);
                 <crate::api::node::FbItemId>::sse_encode(item, serializer);
                 <i64>::sse_encode(size, serializer);
             }
@@ -2599,7 +2642,7 @@ impl SseEncode for crate::api::node::FbEvent {
                 total,
                 path,
             } => {
-                <i32>::sse_encode(7, serializer);
+                <i32>::sse_encode(8, serializer);
                 <i64>::sse_encode(upload_id, serializer);
                 <crate::api::node::FbItemId>::sse_encode(item, serializer);
                 <String>::sse_encode(peer, serializer);
@@ -2613,13 +2656,13 @@ impl SseEncode for crate::api::node::FbEvent {
                 message,
                 item,
             } => {
-                <i32>::sse_encode(8, serializer);
+                <i32>::sse_encode(9, serializer);
                 <String>::sse_encode(code, serializer);
                 <String>::sse_encode(message, serializer);
                 <Option<crate::api::node::FbItemId>>::sse_encode(item, serializer);
             }
             crate::api::node::FbEvent::Lagged { missed } => {
-                <i32>::sse_encode(9, serializer);
+                <i32>::sse_encode(10, serializer);
                 <i64>::sse_encode(missed, serializer);
             }
             _ => {

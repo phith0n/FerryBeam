@@ -166,6 +166,36 @@ class L10nEn extends L10n {
   String get shareConfirmTitle => 'Send to all your devices?';
 
   @override
+  String preparingSend(int done, int total, int percent) {
+    return 'Preparing to send $done of $total · $percent%';
+  }
+
+  @override
+  String preparingSendOne(int percent) {
+    return 'Preparing to send · $percent%';
+  }
+
+  @override
+  String get preparingTitle => 'Preparing to send';
+
+  @override
+  String get startFailedStorage =>
+      'The data saved on this device is from an older, incompatible version of FerryBeam, or it is damaged, so it cannot be opened.';
+
+  @override
+  String get resetData => 'Clear this device\'s data and start over';
+
+  @override
+  String get resetDataTitle => 'Clear this device\'s data?';
+
+  @override
+  String get resetDataBody =>
+      'This removes this device\'s identity, timeline and settings. You will pair it with your other devices again. Files you already downloaded are not touched.';
+
+  @override
+  String get clear => 'Clear';
+
+  @override
   String get retry => 'Try again';
 
   @override
@@ -326,7 +356,7 @@ class L10nEn extends L10n {
 
   @override
   String get removeBody =>
-      'It stops receiving anything new and can no longer connect to your other devices. What it has already saved stays on it.';
+      'It stops receiving anything new and can no longer sync with your other devices. What it has already saved stays on it. In rare cases this device may need to be paired again afterwards.';
 
   @override
   String get pairInviteTab => 'Invite from this device';
