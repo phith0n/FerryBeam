@@ -28,9 +28,7 @@ class _TimelinePageState extends State<TimelinePage> {
     final l = L10n.of(context);
     final messenger = ScaffoldMessenger.of(context);
     await AppScope.read(context).sendFiles(paths);
-    messenger.showSnackBar(
-      SnackBar(content: Text(l.sentFiles(paths.length))),
-    );
+    messenger.showSnackBar(SnackBar(content: Text(l.sentFiles(paths.length))));
   }
 
   @override
@@ -118,10 +116,7 @@ class DeviceStrip extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 12),
-          OutlinedButton(
-            onPressed: onAddDevice,
-            child: Text(l.addDevice),
-          ),
+          OutlinedButton(onPressed: onAddDevice, child: Text(l.addDevice)),
         ],
       );
     } else {
@@ -383,10 +378,7 @@ class _EmptyTimeline extends StatelessWidget {
               ),
               if (alone) ...[
                 const SizedBox(height: 20),
-                FilledButton(
-                  onPressed: onAddDevice,
-                  child: Text(l.addDevice),
-                ),
+                FilledButton(onPressed: onAddDevice, child: Text(l.addDevice)),
               ],
             ],
           ),

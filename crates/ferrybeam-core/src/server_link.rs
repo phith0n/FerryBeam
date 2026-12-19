@@ -1,0 +1,1156 @@
+//! Built-in offline delivery through `ferrybeam-server` (design 4.3 and 7).
+//!
+//! Active only when the `server_url` setting is set, no custom
+//! [`crate::OfflineDelivery`] was configured and the relay policy is not
+//! `Offline`. Without a server url nothing in here sends a request.
+//!
+//! One background task per node does all the scheduled work, one step at a
+//! time: registration (`PUT /v1/device` with the full state), reading the
+//! mailbox, mailing queued operations, and wake requests. `handle_push` and
+//! the start-up registration run the same functions directly.
+//!
+//! * Registration is redone whenever the wanted state (members, push token)
+//!   differs from what the server last accepted, and after the server
+//!   answered `not_found` to a mailbox read.
+//! * Outgoing operations are queued in the database (`outbox` table), packed
+//!   per recipient into envelopes of at most 16 KB and posted. The queue
+//!   entry is removed when the post succeeded or when the recipient
+//!   confirmed the operation over a direct sync session.
+//! * `rate_limited` blocks every server request until `Retry-After` passed;
+//!   other transient failures back off exponentially.
+
+use std::{
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex, Weak,
+    },
+    time::Duration,
+};
+
+use ferrybeam_api::{
+    auth::DeviceKey,
+    client::{Client, ClientError},
+    types::{self as api, PushPayload, PushRegistration, RegisterDeviceRequest},
+    ErrorCode as ApiCode,
+};
+use tokio::{
+    sync::{watch, Notify},
+    time::Instant,
+};
+use tokio_util::sync::CancellationToken;
+use tracing::{debug, info, warn};
+use zeroize::Zeroizing;
+
+use crate::{
+    envelope,
+    error::{Error, ErrorCode, Result},
+    hlc, net,
+    node::{lock, Inner},
+    op::{Op, OpBody},
+    store::OutboxEntry,
+    types::{ConnState, DeviceId, ItemId, RelayPolicy, ServerStatus},
+};
+
+/// Settings key of the push token.
+pub(crate) const PUSH_TOKEN_KEY: &str = "push_token";
+/// Envelopes requested per mailbox page.
+const FETCH_PAGE: u32 = 100;
+/// Operations created within this window go out in one envelope.
+const BATCH_DELAY: Duration = Duration::from_millis(300);
+/// A wake request waits this long first; a peer that connects in the
+/// meantime is not woken.
+const WAKE_GRACE: Duration = Duration::from_secs(5);
+/// Wake requests sent per minute at most (the server allows 6).
+const WAKES_PER_MINUTE: usize = 5;
+/// A recipient whose mailbox is full is retried after this long.
+const MAILBOX_FULL_PAUSE: Duration = Duration::from_secs(600);
+/// A recipient that refused a delivery is tried once more after this long
+/// (capped by `Tuning::server_retry_max`).
+const FORBIDDEN_RETRY: Duration = Duration::from_secs(30);
+/// Used when a `rate_limited` answer has no `Retry-After`.
+const DEFAULT_RETRY_AFTER: Duration = Duration::from_secs(30);
+/// Queue entries older than the server's mailbox lifetime are dropped.
+const OUTBOX_MAX_AGE_MS: u64 = 7 * 24 * 3600 * 1000;
+/// Smallest envelope budget after `too_large` answers.
+const MIN_ENVELOPE: usize = 1024;
+const IDLE: Duration = Duration::from_secs(3600);
+
+/// What the server last accepted for this device.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Registration {
+    allow: Vec<DeviceId>,
+    token: Option<String>,
+}
+
+struct LinkState {
+    client: Option<(String, Client)>,
+    /// `None` = not registered (with the current client).
+    registered: Option<Registration>,
+    /// Members or push token may have changed.
+    dirty: bool,
+    register_failures: u32,
+    register_retry_at: Option<Instant>,
+    /// A registration failed while the endpoint was running, so the relay
+    /// may have refused us; reconnect once registration succeeds.
+    relay_kick: bool,
+    need_fetch: bool,
+    next_poll: Option<Instant>,
+    fetch_failures: u32,
+    blocked_until: Option<Instant>,
+    outbox_nonempty: bool,
+    outbox_due: Option<Instant>,
+    outbox_failures: u32,
+    paused: HashMap<DeviceId, Instant>,
+    /// Recipients that refused one delivery (`forbidden` / `not_found`).
+    refused: HashSet<DeviceId>,
+    notified: HashSet<(DeviceId, ErrorCode)>,
+    wake_pending: HashMap<DeviceId, Instant>,
+    wake_last: HashMap<DeviceId, Instant>,
+    wake_log: VecDeque<Instant>,
+    wake_blocked_until: Option<Instant>,
+    max_envelope: usize,
+}
+
+impl Default for LinkState {
+    fn default() -> Self {
+        Self {
+            client: None,
+            registered: None,
+            dirty: true,
+            register_failures: 0,
+            register_retry_at: None,
+            relay_kick: false,
+            need_fetch: true,
+            next_poll: None,
+            fetch_failures: 0,
+            blocked_until: None,
+            outbox_nonempty: false,
+            outbox_due: None,
+            outbox_failures: 0,
+            paused: HashMap::new(),
+            refused: HashSet::new(),
+            notified: HashSet::new(),
+            wake_pending: HashMap::new(),
+            wake_last: HashMap::new(),
+            wake_log: VecDeque::new(),
+            wake_blocked_until: None,
+            max_envelope: envelope::MAX_ENVELOPE_BYTES,
+        }
+    }
+}
+
+/// Counters for tests and diagnostics.
+#[derive(Default)]
+pub(crate) struct Stats {
+    pub registrations: AtomicU64,
+    pub envelopes_sent: AtomicU64,
+    pub ops_sent: AtomicU64,
+    pub rate_limited: AtomicU64,
+    pub envelopes_fetched: AtomicU64,
+    pub envelopes_skipped: AtomicU64,
+    pub wakes_sent: AtomicU64,
+}
+
+/// Per-node state of the server client.
+pub(crate) struct ServerLink {
+    state: Mutex<LinkState>,
+    kick: Arc<Notify>,
+    fetch_lock: tokio::sync::Mutex<()>,
+    pub stats: Stats,
+}
+
+impl ServerLink {
+    pub fn new() -> Self {
+        Self {
+            state: Mutex::new(LinkState::default()),
+            kick: Arc::new(Notify::new()),
+            fetch_lock: tokio::sync::Mutex::new(()),
+            stats: Stats::default(),
+        }
+    }
+}
+
+fn bump(counter: &AtomicU64) {
+    counter.fetch_add(1, Ordering::Relaxed);
+}
+
+fn to_api(id: &DeviceId) -> api::DeviceId {
+    api::DeviceId::from_bytes(*id.as_bytes())
+}
+
+fn backoff(inner: &Inner, failures: u32) -> Duration {
+    let t = &inner.cfg.tuning;
+    let factor = 1u32 << failures.saturating_sub(1).min(16);
+    t.server_retry_min
+        .saturating_mul(factor)
+        .min(t.server_retry_max)
+}
+
+/// A server url is set and the built-in client is in use.
+pub(crate) fn configured(inner: &Inner) -> bool {
+    !inner.has_delivery && inner.settings().server_url.is_some()
+}
+
+/// Configured, and the relay policy allows talking to the server.
+pub(crate) fn active(inner: &Inner) -> bool {
+    configured(inner)
+        && inner.settings().relay_policy != RelayPolicy::Offline
+        && !inner.shutdown.is_cancelled()
+}
+
+/// Checks that `url` can be used as a server url.
+pub(crate) fn validate_url(url: &str) -> Result<()> {
+    Client::new(url, DeviceKey::generate())
+        .map(|_| ())
+        .map_err(|e| Error::InvalidArgument(format!("server url: {e}")))
+}
+
+/// The client for the current settings, built on first use. `None` when
+/// the server must not be contacted.
+fn client(inner: &Inner) -> Option<Client> {
+    if !active(inner) {
+        return None;
+    }
+    let url = inner.settings().server_url?;
+    let mut st = lock(&inner.server.state);
+    if let Some((current, client)) = &st.client {
+        if *current == url {
+            return Some(client.clone());
+        }
+    }
+    let seed = Zeroizing::new(inner.secret.to_bytes());
+    let timeout = inner.cfg.tuning.server_request_timeout;
+    let built = Client::builder(url.clone(), DeviceKey::from_secret_bytes(&seed))
+        .timeout(timeout)
+        .connect_timeout(timeout.min(Duration::from_secs(8)))
+        .build();
+    match built {
+        Ok(client) => {
+            let had_client = st.client.is_some();
+            st.client = Some((url, client.clone()));
+            st.registered = None;
+            st.dirty = true;
+            st.register_failures = 0;
+            st.register_retry_at = None;
+            st.need_fetch = true;
+            st.blocked_until = None;
+            st.relay_kick |= had_client;
+            Some(client)
+        }
+        Err(e) => {
+            warn!("server url is unusable: {e}");
+            st.client = None;
+            None
+        }
+    }
+}
+
+fn kick(inner: &Inner) {
+    inner.server.kick.notify_one();
+}
+
+/// The registration this device wants the server to hold.
+fn wanted(inner: &Inner) -> Result<Registration> {
+    let mut allow: Vec<DeviceId> = inner
+        .store
+        .active_members()?
+        .into_iter()
+        .map(|m| m.device)
+        .filter(|d| *d != inner.me)
+        .collect();
+    allow.sort();
+    let token = inner.store.setting(PUSH_TOKEN_KEY)?;
+    Ok(Registration { allow, token })
+}
+
+/// Why a server interaction failed.
+#[derive(Debug)]
+enum Failure {
+    Server(ClientError),
+    Local(Error),
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Failure::Server(e) => write!(f, "{e}"),
+            Failure::Local(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl Failure {
+    fn code(&self) -> Option<ApiCode> {
+        match self {
+            Failure::Server(e) => e.code(),
+            Failure::Local(_) => None,
+        }
+    }
+}
+
+/// Records a `rate_limited` answer; returns true when it was one.
+fn note_rate_limit(inner: &Inner, error: &ClientError) -> bool {
+    if error.code() != Some(ApiCode::RateLimited) {
+        return false;
+    }
+    bump(&inner.server.stats.rate_limited);
+    let wait = error
+        .retry_after()
+        .unwrap_or(DEFAULT_RETRY_AFTER)
+        .max(Duration::from_millis(500));
+    debug!("server rate limited this device for {wait:?}");
+    let until = Instant::now() + wait;
+    let mut st = lock(&inner.server.state);
+    st.blocked_until = Some(st.blocked_until.map_or(until, |t| t.max(until)));
+    true
+}
+
+async fn register_now(inner: &Arc<Inner>, client: &Client) -> std::result::Result<(), Failure> {
+    let want = wanted(inner).map_err(Failure::Local)?;
+    let request = RegisterDeviceRequest {
+        platform: api::Platform::parse(inner.cfg.platform.as_str()),
+        push: want.token.clone().map(PushRegistration::fcm),
+        allow: want.allow.iter().map(to_api).collect(),
+    };
+    let response = client
+        .register_device(&request)
+        .await
+        .map_err(Failure::Server)?;
+    bump(&inner.server.stats.registrations);
+    let limit = usize::try_from(response.limits.max_envelope_bytes).unwrap_or(usize::MAX);
+    let kick_relay = {
+        let mut st = lock(&inner.server.state);
+        st.registered = Some(want);
+        st.dirty = false;
+        st.register_failures = 0;
+        st.register_retry_at = None;
+        st.need_fetch = true;
+        st.max_envelope = limit.clamp(MIN_ENVELOPE, envelope::MAX_ENVELOPE_BYTES);
+        std::mem::take(&mut st.relay_kick)
+    };
+    debug!(members = request.allow.len(), "registered with the server");
+    if kick_relay {
+        // The relay refuses unregistered devices; iroh keeps redialing it
+        // with its own backoff (at most 16 s). Nudge the endpoint and the
+        // dial loops so connections come back as soon as possible.
+        let node = inner.clone();
+        inner.rt.spawn(async move {
+            if let Some(net) = node.net() {
+                if net.relay_enabled {
+                    net.endpoint.network_change().await;
+                }
+            }
+            net::kick_all(&node);
+        });
+    }
+    Ok(())
+}
+
+fn note_register_failure(inner: &Inner, failure: &Failure, net_running: bool) {
+    if let Failure::Server(e) = failure {
+        note_rate_limit(inner, e);
+    }
+    let mut st = lock(&inner.server.state);
+    st.register_failures += 1;
+    let wait = backoff(inner, st.register_failures);
+    st.register_retry_at = Some(Instant::now() + wait);
+    if net_running || st.registered.is_none() {
+        st.relay_kick = true;
+    }
+    if st.register_failures <= 3 {
+        info!("server registration failed (retry in {wait:?}): {failure}");
+    } else {
+        debug!("server registration failed (retry in {wait:?}): {failure}");
+    }
+}
+
+/// Registers now unless the server already holds the wanted state. Waits at
+/// most `timeout`. Returns whether the device is registered afterwards.
+pub(crate) async fn ensure_registered(inner: &Arc<Inner>, timeout: Duration) -> bool {
+    let Some(client) = client(inner) else {
+        return false;
+    };
+    let current = lock(&inner.server.state).registered.clone();
+    if current.is_some() && current == wanted(inner).ok() {
+        return true;
+    }
+    let net_running = inner.net().is_some();
+    match tokio::time::timeout(timeout, register_now(inner, &client)).await {
+        Ok(Ok(())) => true,
+        Ok(Err(failure)) => {
+            note_register_failure(inner, &failure, net_running);
+            false
+        }
+        Err(_) => {
+            let failure = Failure::Local(Error::Network("registration timed out".into()));
+            note_register_failure(inner, &failure, net_running);
+            false
+        }
+    }
+}
+
+/// Members or the push token changed: register again soon.
+pub(crate) fn request_register(inner: &Inner) {
+    if !configured(inner) {
+        return;
+    }
+    lock(&inner.server.state).dirty = true;
+    kick(inner);
+}
+
+/// Settings changed: the loop picks up a new url or policy by itself.
+pub(crate) fn settings_changed(inner: &Inner) {
+    let mut st = lock(&inner.server.state);
+    st.dirty = true;
+    st.need_fetch = true;
+    drop(st);
+    kick(inner);
+}
+
+/// The device's network changed: retry everything now.
+pub(crate) fn network_changed(inner: &Inner) {
+    if !configured(inner) {
+        return;
+    }
+    let mut st = lock(&inner.server.state);
+    st.need_fetch = true;
+    st.register_retry_at = None;
+    if st.outbox_nonempty {
+        st.outbox_due = Some(Instant::now());
+    }
+    drop(st);
+    kick(inner);
+}
+
+// ------------------------------------------------------------------ mailbox
+
+/// Reads the whole mailbox, applies every envelope and acknowledges them.
+/// Envelopes that cannot be opened are skipped (and acknowledged).
+async fn fetch_now(inner: &Arc<Inner>, client: &Client) -> std::result::Result<u64, Failure> {
+    let _guard = inner.server.fetch_lock.lock().await;
+    let stats = &inner.server.stats;
+    let mut total = 0;
+    loop {
+        let page = client
+            .fetch_mailbox(Some(FETCH_PAGE))
+            .await
+            .map_err(Failure::Server)?;
+        let mut done_upto = None;
+        let mut local_error = None;
+        for message in &page.messages {
+            match message.payload() {
+                Ok(bytes) => match inner.ingest_envelope(&bytes) {
+                    Ok(_) => bump(&stats.envelopes_fetched),
+                    Err(e @ (Error::Storage(_) | Error::Io(_) | Error::Shutdown)) => {
+                        local_error = Some(e);
+                        break;
+                    }
+                    Err(e) => {
+                        debug!(id = message.id, "skipping mailbox envelope: {e}");
+                        bump(&stats.envelopes_skipped);
+                    }
+                },
+                Err(_) => {
+                    debug!(id = message.id, "skipping undecodable mailbox envelope");
+                    bump(&stats.envelopes_skipped);
+                }
+            }
+            done_upto = Some(message.id);
+            total += 1;
+        }
+        if let Some(id) = done_upto {
+            client.ack_mailbox(id).await.map_err(Failure::Server)?;
+        }
+        if let Some(e) = local_error {
+            return Err(Failure::Local(e));
+        }
+        if !page.more || page.messages.is_empty() {
+            return Ok(total);
+        }
+    }
+}
+
+/// Runs [`fetch_now`] and folds the outcome into the schedule.
+async fn fetch_and_note(inner: &Arc<Inner>, client: &Client) {
+    let result = fetch_now(inner, client).await;
+    let poll = inner.cfg.tuning.mailbox_poll_interval;
+    if let Err(Failure::Server(e)) = &result {
+        note_rate_limit(inner, e);
+    }
+    let mut st = lock(&inner.server.state);
+    match &result {
+        Ok(n) => {
+            st.fetch_failures = 0;
+            if *n > 0 {
+                debug!(envelopes = n, "mailbox read");
+            }
+        }
+        Err(failure) => {
+            if failure.code() == Some(ApiCode::NotFound) {
+                // The server lost our registration (database reset,
+                // inactivity): register again, then read again.
+                st.registered = None;
+                st.register_retry_at = None;
+                st.need_fetch = true;
+            } else if failure.code() != Some(ApiCode::RateLimited) {
+                st.fetch_failures += 1;
+                let wait = backoff(inner, st.fetch_failures).min(poll);
+                st.next_poll = Some(Instant::now() + wait);
+            } else {
+                st.need_fetch = true;
+            }
+            debug!("mailbox read failed: {failure}");
+        }
+    }
+}
+
+// ------------------------------------------------------------------- outbox
+
+/// Queues locally created small operations for members that are not
+/// connected, and asks to wake members that need an operation too large for
+/// an envelope.
+pub(crate) fn enqueue(inner: &Arc<Inner>, ops: &[Op]) {
+    if !active(inner) {
+        return;
+    }
+    let own: Vec<&Op> = ops.iter().filter(|op| op.author == inner.me).collect();
+    if own.is_empty() {
+        return;
+    }
+    let offline: Vec<DeviceId> = match inner.store.active_members() {
+        Ok(members) => members
+            .into_iter()
+            .map(|m| m.device)
+            .filter(|d| *d != inner.me && inner.peer_state(d) == ConnState::Offline)
+            .collect(),
+        Err(e) => {
+            warn!("cannot list members for offline delivery: {e}");
+            return;
+        }
+    };
+    if offline.is_empty() {
+        return;
+    }
+    let max = lock(&inner.server.state).max_envelope;
+    let (fit, big): (Vec<&Op>, Vec<&Op>) = own
+        .into_iter()
+        .partition(|op| envelope::sealed_len(std::slice::from_ref(*op)) <= max);
+    if !fit.is_empty() {
+        let ids: Vec<ItemId> = fit.iter().map(|op| op.id()).collect();
+        if let Err(e) = inner.store.outbox_add(&offline, &ids, hlc::wall_ms()) {
+            warn!("cannot queue operations for offline delivery: {e}");
+        } else {
+            let mut st = lock(&inner.server.state);
+            st.outbox_nonempty = true;
+            if st.outbox_failures == 0 {
+                let due = Instant::now() + BATCH_DELAY;
+                st.outbox_due = Some(st.outbox_due.map_or(due, |t| t.min(due)));
+            }
+            drop(st);
+            kick(inner);
+        }
+    }
+    if !big.is_empty() {
+        for device in offline {
+            request_wake(inner, device);
+        }
+    }
+}
+
+/// Mails one operation to every member that is not connected, once, without
+/// queueing (used when leaving the circle: the queue is emptied right after).
+pub(crate) fn deliver_now(inner: &Arc<Inner>, op: &Op) {
+    let Some(client) = client(inner) else {
+        return;
+    };
+    let max = lock(&inner.server.state).max_envelope;
+    let members = match inner.store.active_members() {
+        Ok(m) => m,
+        Err(_) => return,
+    };
+    for member in members {
+        let device = member.device;
+        if device == inner.me || inner.peer_state(&device) != ConnState::Offline {
+            continue;
+        }
+        let Ok(sealed) = envelope::seal_batch(std::slice::from_ref(op), &device, max) else {
+            continue;
+        };
+        let client = client.clone();
+        inner.rt.spawn(async move {
+            if let Err(e) = client.post_envelope(to_api(&device), sealed).await {
+                debug!(peer = %device.short(), "offline delivery failed: {e}");
+            }
+        });
+    }
+}
+
+/// What the peer confirmed to hold of `author`'s log on its live session.
+fn acked(inner: &Inner, peer: &DeviceId, author: &DeviceId) -> u64 {
+    lock(&inner.peers)
+        .get(peer)
+        .and_then(|slot| slot.session.as_ref())
+        .map(|s| lock(&s.acked).get(author).copied().unwrap_or(0))
+        .unwrap_or(0)
+}
+
+/// Splits `ops` into consecutive groups whose envelope fits in `max` bytes.
+fn pack(ops: Vec<Op>, max: usize) -> Vec<Vec<Op>> {
+    let mut out: Vec<Vec<Op>> = Vec::new();
+    let mut current: Vec<Op> = Vec::new();
+    for op in ops {
+        current.push(op);
+        if current.len() > 1 && envelope::sealed_len(&current) > max {
+            let op = current.pop();
+            out.push(std::mem::take(&mut current));
+            current.extend(op);
+        }
+    }
+    if !current.is_empty() {
+        out.push(current);
+    }
+    out
+}
+
+/// Reports a delivery problem once per recipient and kind until a delivery
+/// to that recipient succeeds again.
+fn notify_once(inner: &Inner, recipient: &DeviceId, code: ErrorCode, ops: &[Op], reason: &str) {
+    if !lock(&inner.server.state)
+        .notified
+        .insert((*recipient, code))
+    {
+        return;
+    }
+    let item = ops
+        .iter()
+        .find(|op| matches!(op.body, OpBody::Text { .. } | OpBody::File { .. }))
+        .map(Op::id);
+    warn!(peer = %recipient.short(), "offline delivery: {reason}");
+    inner.emit_error(
+        code,
+        format!("offline delivery to {}: {reason}", recipient.short()),
+        item,
+    );
+}
+
+/// Removes queue entries that are no longer needed: delivered by direct
+/// sync, recipient no longer a member, or older than the mailbox lifetime.
+/// Returns the rest, grouped by recipient.
+fn prune(inner: &Inner) -> Result<BTreeMap<DeviceId, Vec<OutboxEntry>>> {
+    let entries = inner.store.outbox()?;
+    let members: HashSet<DeviceId> = inner
+        .store
+        .active_members()?
+        .into_iter()
+        .map(|m| m.device)
+        .collect();
+    let now_ms = hlc::wall_ms();
+    let mut keep: BTreeMap<DeviceId, Vec<OutboxEntry>> = BTreeMap::new();
+    let mut gone: BTreeMap<DeviceId, Vec<ItemId>> = BTreeMap::new();
+    for e in entries {
+        let stale = e.recipient == inner.me
+            || !members.contains(&e.recipient)
+            || e.added_ms.saturating_add(OUTBOX_MAX_AGE_MS) < now_ms
+            || acked(inner, &e.recipient, &e.author) >= e.seq;
+        if stale {
+            gone.entry(e.recipient)
+                .or_default()
+                .push(ItemId::new(e.author, e.seq));
+        } else {
+            keep.entry(e.recipient).or_default().push(e);
+        }
+    }
+    for (recipient, ids) in gone {
+        inner.store.outbox_remove(&recipient, &ids)?;
+    }
+    lock(&inner.server.state).outbox_nonempty = !keep.is_empty();
+    Ok(keep)
+}
+
+/// Posts queued operations for offline recipients.
+async fn flush(inner: &Arc<Inner>, client: &Client) {
+    let queued = match prune(inner) {
+        Ok(q) => q,
+        Err(e) => {
+            warn!("cannot read the delivery queue: {e}");
+            return;
+        }
+    };
+    let now = Instant::now();
+    let stats = &inner.server.stats;
+    for (recipient, entries) in queued {
+        let paused = {
+            let mut st = lock(&inner.server.state);
+            match st.paused.get(&recipient) {
+                Some(t) if *t > now => true,
+                Some(_) => {
+                    st.paused.remove(&recipient);
+                    false
+                }
+                None => false,
+            }
+        };
+        // Connected peers get the operations over the sync session; their
+        // entries go away once acknowledged.
+        if paused || inner.peer_state(&recipient) != ConnState::Offline {
+            continue;
+        }
+        let mut ops = Vec::with_capacity(entries.len());
+        let mut missing = Vec::new();
+        for e in &entries {
+            match inner.store.op_at(&e.author, e.seq) {
+                Ok(Some(op)) => ops.push(op),
+                _ => missing.push(ItemId::new(e.author, e.seq)),
+            }
+        }
+        if !missing.is_empty() {
+            let _ = inner.store.outbox_remove(&recipient, &missing);
+        }
+        let max = lock(&inner.server.state).max_envelope;
+        for batch in pack(ops, max) {
+            let ids: Vec<ItemId> = batch.iter().map(Op::id).collect();
+            let sealed = match envelope::seal_batch(&batch, &recipient, max) {
+                Ok(s) => s,
+                Err(e) => {
+                    debug!("cannot seal envelope: {e}");
+                    let _ = inner.store.outbox_remove(&recipient, &ids);
+                    continue;
+                }
+            };
+            match client.post_envelope(to_api(&recipient), sealed).await {
+                Ok(_) => {
+                    bump(&stats.envelopes_sent);
+                    stats
+                        .ops_sent
+                        .fetch_add(batch.len() as u64, Ordering::Relaxed);
+                    if let Err(e) = inner.store.outbox_remove(&recipient, &ids) {
+                        warn!("cannot update the delivery queue: {e}");
+                    }
+                    let mut st = lock(&inner.server.state);
+                    st.outbox_failures = 0;
+                    st.notified.retain(|(d, _)| *d != recipient);
+                    st.refused.remove(&recipient);
+                }
+                Err(e) => {
+                    if note_rate_limit(inner, &e) {
+                        let mut st = lock(&inner.server.state);
+                        st.outbox_due = st.blocked_until;
+                        return;
+                    }
+                    match e.code() {
+                        Some(ApiCode::MailboxFull) => {
+                            lock(&inner.server.state)
+                                .paused
+                                .insert(recipient, now + MAILBOX_FULL_PAUSE);
+                            notify_once(
+                                inner,
+                                &recipient,
+                                ErrorCode::MailboxFull,
+                                &batch,
+                                "the recipient's mailbox is full; retrying later",
+                            );
+                            break;
+                        }
+                        Some(ApiCode::Forbidden) | Some(ApiCode::NotFound) => {
+                            // Right after a membership change the recipient
+                            // may not have re-registered yet: try once more
+                            // after a pause before giving up.
+                            let first = {
+                                let mut st = lock(&inner.server.state);
+                                let first = st.refused.insert(recipient);
+                                if first {
+                                    let pause =
+                                        inner.cfg.tuning.server_retry_max.min(FORBIDDEN_RETRY);
+                                    st.paused.insert(recipient, now + pause);
+                                }
+                                first
+                            };
+                            if first {
+                                break;
+                            }
+                            let _ = inner.store.outbox_clear(&recipient);
+                            lock(&inner.server.state).refused.remove(&recipient);
+                            notify_once(
+                                inner,
+                                &recipient,
+                                ErrorCode::MailboxForbidden,
+                                &batch,
+                                "the server refused delivery to this member \
+                                 (not registered or not allowed)",
+                            );
+                            break;
+                        }
+                        Some(ApiCode::TooLarge) if batch.len() > 1 => {
+                            // The server's limit is lower than we thought:
+                            // pack smaller envelopes and try again.
+                            let mut st = lock(&inner.server.state);
+                            st.max_envelope = (max / 2).max(MIN_ENVELOPE);
+                            st.outbox_due = Some(Instant::now());
+                            return;
+                        }
+                        Some(ApiCode::TooLarge) | Some(ApiCode::BadRequest) => {
+                            let _ = inner.store.outbox_remove(&recipient, &ids);
+                            notify_once(
+                                inner,
+                                &recipient,
+                                ErrorCode::TooLarge,
+                                &batch,
+                                &format!("the server refused the envelope: {e}"),
+                            );
+                        }
+                        _ => {
+                            let mut st = lock(&inner.server.state);
+                            st.outbox_failures += 1;
+                            let wait = backoff(inner, st.outbox_failures);
+                            st.outbox_due = Some(Instant::now() + wait);
+                            debug!("offline delivery failed (retry in {wait:?}): {e}");
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // Whatever is left waits for a paused recipient, a peer that is
+    // connected right now (pruned when it acknowledges), or the next nudge.
+    let left = prune(inner).map(|q| !q.is_empty()).unwrap_or(true);
+    let mut st = lock(&inner.server.state);
+    let now = Instant::now();
+    st.paused.retain(|_, t| *t > now);
+    st.outbox_nonempty = left;
+    st.outbox_due = if left {
+        st.paused.values().min().copied()
+    } else {
+        None
+    };
+}
+
+// --------------------------------------------------------------------- wake
+
+/// Asks the server (soon, rate limited) to wake `device` so it comes online.
+pub(crate) fn request_wake(inner: &Inner, device: DeviceId) {
+    if device == inner.me || !active(inner) {
+        return;
+    }
+    let now = Instant::now();
+    let interval = inner.cfg.tuning.wake_interval;
+    let mut st = lock(&inner.server.state);
+    if st
+        .wake_last
+        .get(&device)
+        .is_some_and(|t| now < *t + interval)
+    {
+        return;
+    }
+    st.wake_pending.entry(device).or_insert(now + WAKE_GRACE);
+    drop(st);
+    kick(inner);
+}
+
+/// Wakes `device` when this device wants one of its files.
+pub(crate) fn wake_for_file(inner: &Inner, item: &ItemId) {
+    if inner.peer_state(&item.author) == ConnState::Offline {
+        request_wake(inner, item.author);
+    }
+}
+
+/// Sends due wake requests. Returns when the next one is due.
+async fn process_wakes(inner: &Arc<Inner>, client: &Client) -> Option<Instant> {
+    loop {
+        let now = Instant::now();
+        let device = {
+            let mut st = lock(&inner.server.state);
+            if st.wake_pending.is_empty() {
+                return None;
+            }
+            if let Some(t) = st.wake_blocked_until.filter(|t| *t > now) {
+                return Some(t);
+            }
+            while st
+                .wake_log
+                .front()
+                .is_some_and(|t| now >= *t + Duration::from_secs(60))
+            {
+                st.wake_log.pop_front();
+            }
+            let next_due = st.wake_pending.values().min().copied()?;
+            if next_due > now {
+                return Some(next_due);
+            }
+            if st.wake_log.len() >= WAKES_PER_MINUTE {
+                return st.wake_log.front().map(|t| *t + Duration::from_secs(60));
+            }
+            let device = st
+                .wake_pending
+                .iter()
+                .find(|(_, t)| **t <= now)
+                .map(|(d, _)| *d)?;
+            st.wake_pending.remove(&device);
+            let member = inner.store.is_active_member(&device).unwrap_or(false);
+            if !member || inner.peer_state(&device) != ConnState::Offline {
+                continue;
+            }
+            st.wake_log.push_back(now);
+            st.wake_last.insert(device, now);
+            device
+        };
+        match client.wake(to_api(&device)).await {
+            Ok(r) => {
+                bump(&inner.server.stats.wakes_sent);
+                debug!(peer = %device.short(), queued = r.queued, "wake requested");
+            }
+            Err(e) if e.code() == Some(ApiCode::RateLimited) => {
+                bump(&inner.server.stats.rate_limited);
+                let wait = e.retry_after().unwrap_or(DEFAULT_RETRY_AFTER);
+                lock(&inner.server.state).wake_blocked_until = Some(Instant::now() + wait);
+            }
+            Err(e) => debug!(peer = %device.short(), "wake request failed: {e}"),
+        }
+    }
+}
+
+// ------------------------------------------------------------------- push
+
+/// Handles a push payload: applies the embedded envelope, reads the
+/// mailbox, and dials the sender.
+pub(crate) async fn handle_push(inner: &Arc<Inner>, payload: &str) -> Result<()> {
+    if !configured(inner) {
+        return Err(Error::Unsupported(
+            "no server is configured, so there are no pushes".into(),
+        ));
+    }
+    let push: PushPayload = serde_json::from_str(payload)
+        .map_err(|e| Error::InvalidArgument(format!("push payload: {e}")))?;
+    if let Some(envelope) = push.envelope() {
+        match envelope {
+            Ok(bytes) => {
+                if let Err(e) = inner.ingest_envelope(&bytes) {
+                    debug!("embedded envelope skipped: {e}");
+                }
+            }
+            Err(_) => debug!("embedded envelope is not valid base64"),
+        }
+    }
+    if let Ok(from) = DeviceId::from_slice(push.from.as_bytes()) {
+        net::kick(inner, &from);
+    }
+    if !active(inner) {
+        return Ok(());
+    }
+    // HTTP must run on the node's own runtime (pooled connections belong to
+    // the runtime that opened them).
+    let node = inner.clone();
+    let _ = inner
+        .rt
+        .spawn(async move {
+            let Some(client) = client(&node) else {
+                return;
+            };
+            let blocked = lock(&node.server.state)
+                .blocked_until
+                .is_some_and(|t| t > Instant::now());
+            if blocked {
+                lock(&node.server.state).need_fetch = true;
+                return;
+            }
+            if lock(&node.server.state).registered.is_none()
+                && !ensure_registered(&node, node.cfg.tuning.server_register_timeout).await
+            {
+                lock(&node.server.state).need_fetch = true;
+                return;
+            }
+            fetch_and_note(&node, &client).await;
+            let poll = node.cfg.tuning.mailbox_poll_interval;
+            lock(&node.server.state).next_poll = Some(Instant::now() + poll);
+        })
+        .await;
+    kick(inner);
+    Ok(())
+}
+
+// ------------------------------------------------------------------- loop
+
+/// Starts the background task of the server client.
+pub(crate) fn spawn(inner: &Arc<Inner>) {
+    if inner.store.outbox_len().unwrap_or(0) > 0 {
+        let mut st = lock(&inner.server.state);
+        st.outbox_nonempty = true;
+        st.outbox_due = Some(Instant::now());
+    }
+    let weak = Arc::downgrade(inner);
+    let kick = inner.server.kick.clone();
+    let cancel = inner.shutdown.clone();
+    let peers = inner.peer_gen.subscribe();
+    inner.rt.spawn(run(weak, kick, cancel, peers));
+}
+
+async fn run(
+    weak: Weak<Inner>,
+    kick: Arc<Notify>,
+    cancel: CancellationToken,
+    mut peers: watch::Receiver<u64>,
+) {
+    loop {
+        let next = {
+            let Some(inner) = weak.upgrade() else {
+                return;
+            };
+            tokio::select! {
+                _ = cancel.cancelled() => return,
+                next = step(&inner) => next,
+            }
+        };
+        tokio::select! {
+            _ = cancel.cancelled() => return,
+            _ = kick.notified() => {}
+            _ = tokio::time::sleep_until(next) => {}
+            changed = peers.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+                // A peer connected, disconnected or acknowledged operations:
+                // the queue may shrink or need sending. Coalesce bursts.
+                tokio::time::sleep(BATCH_DELAY).await;
+                if let Some(inner) = weak.upgrade() {
+                    let mut st = lock(&inner.server.state);
+                    if st.outbox_nonempty && st.outbox_failures == 0 {
+                        let now = Instant::now();
+                        st.outbox_due = Some(st.outbox_due.map_or(now, |t| t.min(now)));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Does whatever is due. Returns when to look again.
+async fn step(inner: &Arc<Inner>) -> Instant {
+    let now = Instant::now();
+    let far = now + IDLE;
+    let Some(client) = client(inner) else {
+        return far;
+    };
+    if let Some(t) = lock(&inner.server.state).blocked_until.filter(|t| *t > now) {
+        return t;
+    }
+
+    // 1. Registration.
+    let (registered, dirty, retry_at) = {
+        let st = lock(&inner.server.state);
+        (st.registered.clone(), st.dirty, st.register_retry_at)
+    };
+    if registered.is_none() || dirty {
+        let want = wanted(inner).ok();
+        if registered.is_some() && registered == want {
+            lock(&inner.server.state).dirty = false;
+        } else if retry_at.is_none_or(|t| now >= t) {
+            if let Err(failure) = register_now(inner, &client).await {
+                note_register_failure(inner, &failure, inner.net().is_some());
+            }
+        }
+    }
+    let (registered, retry_at, blocked) = {
+        let st = lock(&inner.server.state);
+        (
+            st.registered.is_some(),
+            st.register_retry_at,
+            st.blocked_until.filter(|t| *t > Instant::now()),
+        )
+    };
+    if let Some(t) = blocked {
+        return t;
+    }
+    if !registered {
+        return retry_at.unwrap_or(far);
+    }
+
+    // 2. Mailbox.
+    let poll = inner.cfg.tuning.mailbox_poll_interval;
+    let fetch_due = {
+        let mut st = lock(&inner.server.state);
+        let due = st.need_fetch || st.next_poll.is_none_or(|t| now >= t);
+        if due {
+            st.need_fetch = false;
+            st.next_poll = Some(now + poll);
+        }
+        due
+    };
+    if fetch_due {
+        fetch_and_note(inner, &client).await;
+    }
+
+    // 3. Queued operations.
+    let flush_due = {
+        let st = lock(&inner.server.state);
+        st.outbox_nonempty
+            && st.outbox_due.is_some_and(|t| Instant::now() >= t)
+            && st.blocked_until.is_none_or(|t| t <= Instant::now())
+    };
+    if flush_due {
+        flush(inner, &client).await;
+    }
+
+    // 4. Wake requests.
+    let wake_next = process_wakes(inner, &client).await;
+
+    let st = lock(&inner.server.state);
+    let mut next = far;
+    for t in [
+        st.next_poll,
+        st.register_retry_at
+            .filter(|_| st.dirty || st.registered.is_none()),
+        st.outbox_due.filter(|_| st.outbox_nonempty),
+        st.blocked_until,
+        wake_next,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        next = next.min(t);
+    }
+    next.max(Instant::now() + Duration::from_millis(10))
+}
+
+/// What [`crate::Node::server_status`] reports.
+pub(crate) fn status(inner: &Inner) -> ServerStatus {
+    let configured = configured(inner);
+    let st = lock(&inner.server.state);
+    ServerStatus {
+        configured,
+        active: active(inner),
+        registered: configured && st.registered.is_some() && st.client.is_some(),
+        pending_deliveries: if configured {
+            inner.store.outbox_len().unwrap_or(0)
+        } else {
+            0
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iroh::SecretKey;
+
+    #[test]
+    fn packing_respects_the_limit_and_order() {
+        let author = SecretKey::generate();
+        let ops: Vec<Op> = (1..=40)
+            .map(|seq| {
+                let text = "x".repeat(900);
+                Op::create(&author, seq, seq << 16, OpBody::Text { text }).unwrap()
+            })
+            .collect();
+        let batches = pack(ops.clone(), envelope::MAX_ENVELOPE_BYTES);
+        assert!(batches.len() > 1);
+        assert!(batches
+            .iter()
+            .all(|b| envelope::sealed_len(b) <= envelope::MAX_ENVELOPE_BYTES));
+        let flat: Vec<Op> = batches.into_iter().flatten().collect();
+        assert_eq!(flat, ops);
+        // A single operation larger than the budget stays alone.
+        let batches = pack(ops[..3].to_vec(), 500);
+        assert_eq!(batches.len(), 3);
+    }
+}

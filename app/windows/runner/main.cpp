@@ -2,6 +2,8 @@
 #include <flutter/flutter_view_controller.h>
 #include <windows.h>
 
+#include <cwchar>
+
 #include "desktop_integration.h"
 #include "flutter_window.h"
 #include "utils.h"
@@ -9,7 +11,14 @@
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
   // Single instance: a second launch only brings the first one forward.
-  if (DesktopIntegration::HandOverToRunningInstance()) {
+  // Exception: `--data-dir=PATH` (or FERRYBEAM_DATA_DIR) runs a separate node
+  // from its own directory, so two instances can pair with each other on one
+  // PC for testing. The core's directory lock still stops two processes
+  // from sharing one data directory.
+  const bool separate_node =
+      wcsstr(::GetCommandLineW(), L"--data-dir=") != nullptr ||
+      ::GetEnvironmentVariableW(L"FERRYBEAM_DATA_DIR", nullptr, 0) > 0;
+  if (!separate_node && DesktopIntegration::HandOverToRunningInstance()) {
     return EXIT_SUCCESS;
   }
 

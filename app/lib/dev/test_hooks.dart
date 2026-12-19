@@ -1,0 +1,247 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+
+import '../app.dart';
+import '../backend/backend.dart';
+import '../launch_options.dart';
+import '../platform/platform_services.dart';
+import '../state/app_controller.dart';
+
+/// Unattended steps for end-to-end runs, switched on by launch options
+/// (`--join=`, `--send-file=`, `--auto-accept` ...; see [TestHooksOptions]).
+///
+/// Everything goes through [AppController], i.e. the same calls the widgets
+/// make, and every step is logged as an `FB_TEST` line (debug console /
+/// logcat, plus `--test-log=PATH`) so a script can follow the run.
+class TestHooks {
+  TestHooks(
+    this.options,
+    this.controller,
+    this.platform, {
+    required this.allowAutoAccept,
+  });
+
+  final TestHooksOptions options;
+  final AppController controller;
+  final PlatformServices platform;
+
+  /// `--auto-accept` is ignored unless the app runs from a `--data-dir`.
+  final bool allowAutoAccept;
+
+  int _shots = 0;
+  final _started = <ItemId, DateTime>{};
+  final _via = <ItemId, PeerConnection>{};
+  final _logged = <ItemId>{};
+  IOSink? _logSink;
+
+  void log(String line) {
+    final stamped = '${DateTime.now().toIso8601String()} FB_TEST $line';
+    debugPrint(stamped);
+    _logSink?.writeln(stamped);
+  }
+
+  Future<void> _shot(String name) async {
+    final dir = options.shotDir;
+    if (dir == null) return;
+    _shots++;
+    final path =
+        '$dir${Platform.pathSeparator}${_shots.toString().padLeft(2, '0')}-$name.png';
+    await captureApp(path);
+    log('shot $path');
+  }
+
+  Future<void> run() async {
+    if (options.log != null) {
+      final file = File(options.log!);
+      await file.parent.create(recursive: true);
+      _logSink = file.openWrite(mode: FileMode.append);
+    }
+    final self = controller.self;
+    log(
+      'ready id=${self?.id} name=${self?.name} '
+      'members=${controller.circle?.members.length}',
+    );
+    controller.notices.listen(_onNotice);
+    if (options.logTimeline) {
+      final seen = {for (final i in controller.items) i.id};
+      controller.addListener(() {
+        for (final item in controller.items) {
+          if (!seen.add(item.id)) continue;
+          final who = controller.isSelf(item.id.author)
+              ? 'this device'
+              : 'peer';
+          switch (item) {
+            case TextItem(:final text):
+              log('timeline +text from $who: "$text"');
+            case FileItem(
+              :final name,
+              :final size,
+              :final state,
+              :final localPath,
+            ):
+              log(
+                'timeline +file from $who: $name size=$size '
+                'state=${state.name} path=$localPath',
+              );
+          }
+        }
+      });
+    }
+    controller.backend.events().listen(_onEvent);
+
+    final autostart = options.autostart;
+    if (autostart != null) {
+      await platform.setAutostart(autostart == 'on');
+      log(
+        'autostart set $autostart; reads back '
+        '${await platform.autostartEnabled()}',
+      );
+    }
+
+    if (options.ticketOut != null) {
+      final ticket = await controller.createPairingTicket();
+      final file = File(options.ticketOut!);
+      await file.parent.create(recursive: true);
+      await file.writeAsString(ticket, flush: true);
+      log('ticket written to ${options.ticketOut}');
+    }
+
+    final join = options.join;
+    if (join != null) {
+      final ticket = join.startsWith('@')
+          ? (await File(join.substring(1)).readAsString()).trim()
+          : join;
+      final t0 = DateTime.now();
+      log('joining');
+      try {
+        await controller.join(ticket);
+        log(
+          'joined in ${DateTime.now().difference(t0).inMilliseconds} ms; '
+          'members=${controller.circle?.members.length}',
+        );
+        await Future<void>.delayed(const Duration(seconds: 2));
+        await _shot('joined');
+      } on BackendException catch (e) {
+        log('join failed code=${e.code} message=${e.message}');
+      }
+    }
+
+    if (options.sendText != null || options.sendFiles.isNotEmpty) {
+      final peer = await _waitForPeer();
+      if (peer == null) {
+        log('no connected member after 180 s; not sending');
+        return;
+      }
+      log('peer ${peer.device.name} connected via ${peer.connection.name}');
+      if (options.sendText != null) {
+        await controller.sendText(options.sendText!);
+        log('sent text "${options.sendText}"');
+      }
+      if (options.sendFiles.isNotEmpty) {
+        await controller.sendFiles(options.sendFiles);
+        log('sent files ${options.sendFiles.join(', ')}');
+      }
+      await Future<void>.delayed(const Duration(seconds: 3));
+      await _shot('sent');
+    }
+  }
+
+  Future<Member?> _waitForPeer() async {
+    final deadline = DateTime.now().add(const Duration(seconds: 180));
+    while (DateTime.now().isBefore(deadline)) {
+      for (final m in controller.others) {
+        if (m.connection != PeerConnection.offline) return m;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    }
+    return null;
+  }
+
+  Future<void> _onNotice(Notice notice) async {
+    switch (notice) {
+      case PairingNotice(:final request):
+        log(
+          'pairing request from ${request.device.name} '
+          '(${request.device.platform.name})',
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 1500));
+        await _shot('pairing-request');
+        if (options.autoAccept && allowAutoAccept) {
+          await controller.respondPairing(request, accept: true);
+          log('pairing accepted');
+          await Future<void>.delayed(const Duration(seconds: 3));
+          await _shot('paired');
+        }
+      case IncomingNotice(:final items, :final from):
+        for (final item in items) {
+          switch (item) {
+            case TextItem(:final text):
+              log('received text from ${from?.name}: "$text"');
+            case FileItem(:final name, :final size, :final state):
+              log('received file entry $name size=$size state=${state.name}');
+              // Time downloads from the moment the entry arrived.
+              _started.putIfAbsent(item.id, DateTime.now);
+              if (options.autoDownload &&
+                  (state == FileState.remote || state == FileState.failed)) {
+                await controller.download(item.id);
+                log('download requested for $name');
+              }
+          }
+        }
+        await Future<void>.delayed(const Duration(seconds: 1));
+        await _shot('incoming');
+      case RelayConfirmNotice(:final item):
+        log('relay confirmation asked for ${item.name}');
+        if (options.autoDownload) {
+          await controller.confirmRelay(item.id, allow: true);
+          log('relay allowed for ${item.name}');
+        }
+      case DownloadedNotice():
+        break;
+      case ErrorNotice(:final code, :final message):
+        log('error code=$code message=$message');
+    }
+  }
+
+  void _onEvent(BackendEvent event) {
+    switch (event) {
+      case TransferProgress(:final item, :final via, :final state):
+        _started.putIfAbsent(item, DateTime.now);
+        if (via != PeerConnection.offline) _via[item] = via;
+        if (state == FileState.done && _logged.add(item)) {
+          unawaited(_logDone(item, event.total));
+        }
+      case PeerStateChanged(:final deviceId, :final connection):
+        log('peer ${deviceId.substring(0, 10)} is ${connection.name}');
+      default:
+        break;
+    }
+  }
+
+  Future<void> _logDone(ItemId id, int size) async {
+    final started = _started[id];
+    final ms = started == null
+        ? null
+        : DateTime.now().difference(started).inMilliseconds;
+    // Let the timeline reload pick up the saved path.
+    await Future<void>.delayed(const Duration(seconds: 1));
+    String? name;
+    String? path;
+    for (final item in controller.items) {
+      if (item is FileItem && item.id == id) {
+        name = item.name;
+        path = item.localPath;
+      }
+    }
+    final rate = ms == null || ms == 0
+        ? '?'
+        : (size / 1048576 / (ms / 1000)).toStringAsFixed(1);
+    log(
+      'download done $name size=$size elapsed_ms=$ms MiB/s=$rate '
+      'via=${_via[id]?.name} saved=$path',
+    );
+    await _shot('downloaded');
+  }
+}

@@ -19,10 +19,12 @@ fn buffer() -> &'static Mutex<VecDeque<String>> {
 }
 
 /// Warnings and errors seen so far, oldest first.
+#[allow(dead_code)]
 pub(crate) fn captured() -> Vec<String> {
     buffer().lock().map(|b| b.iter().cloned().collect()).unwrap_or_default()
 }
 
+#[allow(dead_code)]
 pub(crate) fn note(line: impl Into<String>) {
     let line = line.into();
     log::info!(target: "ferrybeam", "{line}");

@@ -6,7 +6,7 @@
 // Static analysis wrongly picks the IO variant, thus ignore this
 // ignore_for_file: argument_type_not_assignable
 
-import 'api/probe.dart';
+import 'api/node.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -23,11 +23,33 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     required super.portManager,
   });
 
+  CrossPlatformFinalizerArg
+  get rust_arc_decrement_strong_count_FbNodePtr => wire
+      .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode;
+
   @protected
   AnyhowException dco_decode_AnyhowException(dynamic raw);
 
   @protected
-  RustStreamSink<ProbeEvent> dco_decode_StreamSink_probe_event_Sse(dynamic raw);
+  FbNode
+  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+    dynamic raw,
+  );
+
+  @protected
+  FbNode
+  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+    dynamic raw,
+  );
+
+  @protected
+  FbNode
+  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+    dynamic raw,
+  );
+
+  @protected
+  RustStreamSink<FbEvent> dco_decode_StreamSink_fb_event_Sse(dynamic raw);
 
   @protected
   String dco_decode_String(dynamic raw);
@@ -36,10 +58,82 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool dco_decode_bool(dynamic raw);
 
   @protected
-  IrohProbe dco_decode_iroh_probe(dynamic raw);
+  FbConfig dco_decode_box_autoadd_fb_config(dynamic raw);
+
+  @protected
+  FbFile dco_decode_box_autoadd_fb_file(dynamic raw);
+
+  @protected
+  FbItem dco_decode_box_autoadd_fb_item(dynamic raw);
+
+  @protected
+  FbItemId dco_decode_box_autoadd_fb_item_id(dynamic raw);
+
+  @protected
+  FbPairingRequest dco_decode_box_autoadd_fb_pairing_request(dynamic raw);
+
+  @protected
+  FbSettings dco_decode_box_autoadd_fb_settings(dynamic raw);
+
+  @protected
+  PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
+
+  @protected
+  FbCircle dco_decode_fb_circle(dynamic raw);
+
+  @protected
+  FbConfig dco_decode_fb_config(dynamic raw);
+
+  @protected
+  FbDevice dco_decode_fb_device(dynamic raw);
+
+  @protected
+  FbDirs dco_decode_fb_dirs(dynamic raw);
+
+  @protected
+  FbError dco_decode_fb_error(dynamic raw);
+
+  @protected
+  FbEvent dco_decode_fb_event(dynamic raw);
+
+  @protected
+  FbFile dco_decode_fb_file(dynamic raw);
+
+  @protected
+  FbItem dco_decode_fb_item(dynamic raw);
+
+  @protected
+  FbItemId dco_decode_fb_item_id(dynamic raw);
+
+  @protected
+  FbMember dco_decode_fb_member(dynamic raw);
+
+  @protected
+  FbPairingRequest dco_decode_fb_pairing_request(dynamic raw);
+
+  @protected
+  FbSettings dco_decode_fb_settings(dynamic raw);
+
+  @protected
+  int dco_decode_i_32(dynamic raw);
+
+  @protected
+  PlatformInt64 dco_decode_i_64(dynamic raw);
 
   @protected
   List<String> dco_decode_list_String(dynamic raw);
+
+  @protected
+  List<FbItem> dco_decode_list_fb_item(dynamic raw);
+
+  @protected
+  List<FbItemId> dco_decode_list_fb_item_id(dynamic raw);
+
+  @protected
+  List<FbMember> dco_decode_list_fb_member(dynamic raw);
+
+  @protected
+  List<FbPairingRequest> dco_decode_list_fb_pairing_request(dynamic raw);
 
   @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
@@ -48,13 +142,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
-  ProbeEvent dco_decode_probe_event(dynamic raw);
+  FbFile? dco_decode_opt_box_autoadd_fb_file(dynamic raw);
 
   @protected
-  int dco_decode_u_32(dynamic raw);
+  FbItem? dco_decode_opt_box_autoadd_fb_item(dynamic raw);
 
   @protected
-  BigInt dco_decode_u_64(dynamic raw);
+  FbItemId? dco_decode_opt_box_autoadd_fb_item_id(dynamic raw);
+
+  @protected
+  PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
+
+  @protected
+  Uint8List? dco_decode_opt_list_prim_u_8_strict(dynamic raw);
 
   @protected
   int dco_decode_u_8(dynamic raw);
@@ -63,10 +163,31 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void dco_decode_unit(dynamic raw);
 
   @protected
+  BigInt dco_decode_usize(dynamic raw);
+
+  @protected
   AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
 
   @protected
-  RustStreamSink<ProbeEvent> sse_decode_StreamSink_probe_event_Sse(
+  FbNode
+  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  FbNode
+  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  FbNode
+  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RustStreamSink<FbEvent> sse_decode_StreamSink_fb_event_Sse(
     SseDeserializer deserializer,
   );
 
@@ -77,10 +198,86 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
-  IrohProbe sse_decode_iroh_probe(SseDeserializer deserializer);
+  FbConfig sse_decode_box_autoadd_fb_config(SseDeserializer deserializer);
+
+  @protected
+  FbFile sse_decode_box_autoadd_fb_file(SseDeserializer deserializer);
+
+  @protected
+  FbItem sse_decode_box_autoadd_fb_item(SseDeserializer deserializer);
+
+  @protected
+  FbItemId sse_decode_box_autoadd_fb_item_id(SseDeserializer deserializer);
+
+  @protected
+  FbPairingRequest sse_decode_box_autoadd_fb_pairing_request(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  FbSettings sse_decode_box_autoadd_fb_settings(SseDeserializer deserializer);
+
+  @protected
+  PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
+
+  @protected
+  FbCircle sse_decode_fb_circle(SseDeserializer deserializer);
+
+  @protected
+  FbConfig sse_decode_fb_config(SseDeserializer deserializer);
+
+  @protected
+  FbDevice sse_decode_fb_device(SseDeserializer deserializer);
+
+  @protected
+  FbDirs sse_decode_fb_dirs(SseDeserializer deserializer);
+
+  @protected
+  FbError sse_decode_fb_error(SseDeserializer deserializer);
+
+  @protected
+  FbEvent sse_decode_fb_event(SseDeserializer deserializer);
+
+  @protected
+  FbFile sse_decode_fb_file(SseDeserializer deserializer);
+
+  @protected
+  FbItem sse_decode_fb_item(SseDeserializer deserializer);
+
+  @protected
+  FbItemId sse_decode_fb_item_id(SseDeserializer deserializer);
+
+  @protected
+  FbMember sse_decode_fb_member(SseDeserializer deserializer);
+
+  @protected
+  FbPairingRequest sse_decode_fb_pairing_request(SseDeserializer deserializer);
+
+  @protected
+  FbSettings sse_decode_fb_settings(SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_i_32(SseDeserializer deserializer);
+
+  @protected
+  PlatformInt64 sse_decode_i_64(SseDeserializer deserializer);
 
   @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
+
+  @protected
+  List<FbItem> sse_decode_list_fb_item(SseDeserializer deserializer);
+
+  @protected
+  List<FbItemId> sse_decode_list_fb_item_id(SseDeserializer deserializer);
+
+  @protected
+  List<FbMember> sse_decode_list_fb_member(SseDeserializer deserializer);
+
+  @protected
+  List<FbPairingRequest> sse_decode_list_fb_pairing_request(
+    SseDeserializer deserializer,
+  );
 
   @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
@@ -89,13 +286,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
-  ProbeEvent sse_decode_probe_event(SseDeserializer deserializer);
+  FbFile? sse_decode_opt_box_autoadd_fb_file(SseDeserializer deserializer);
 
   @protected
-  int sse_decode_u_32(SseDeserializer deserializer);
+  FbItem? sse_decode_opt_box_autoadd_fb_item(SseDeserializer deserializer);
 
   @protected
-  BigInt sse_decode_u_64(SseDeserializer deserializer);
+  FbItemId? sse_decode_opt_box_autoadd_fb_item_id(SseDeserializer deserializer);
+
+  @protected
+  PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
+
+  @protected
+  Uint8List? sse_decode_opt_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
   int sse_decode_u_8(SseDeserializer deserializer);
@@ -104,7 +307,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_decode_unit(SseDeserializer deserializer);
 
   @protected
-  int sse_decode_i_32(SseDeserializer deserializer);
+  BigInt sse_decode_usize(SseDeserializer deserializer);
 
   @protected
   void sse_encode_AnyhowException(
@@ -113,8 +316,29 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_StreamSink_probe_event_Sse(
-    RustStreamSink<ProbeEvent> self,
+  void
+  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+    FbNode self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+    FbNode self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+    FbNode self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_StreamSink_fb_event_Sse(
+    RustStreamSink<FbEvent> self,
     SseSerializer serializer,
   );
 
@@ -125,10 +349,106 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
-  void sse_encode_iroh_probe(IrohProbe self, SseSerializer serializer);
+  void sse_encode_box_autoadd_fb_config(
+    FbConfig self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_fb_file(FbFile self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_fb_item(FbItem self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_fb_item_id(
+    FbItemId self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_fb_pairing_request(
+    FbPairingRequest self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_fb_settings(
+    FbSettings self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_i_64(
+    PlatformInt64 self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_fb_circle(FbCircle self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_fb_config(FbConfig self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_fb_device(FbDevice self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_fb_dirs(FbDirs self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_fb_error(FbError self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_fb_event(FbEvent self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_fb_file(FbFile self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_fb_item(FbItem self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_fb_item_id(FbItemId self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_fb_member(FbMember self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_fb_pairing_request(
+    FbPairingRequest self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_fb_settings(FbSettings self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_i_32(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_fb_item(List<FbItem> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_fb_item_id(
+    List<FbItemId> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_fb_member(List<FbMember> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_fb_pairing_request(
+    List<FbPairingRequest> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_prim_u_8_strict(
@@ -140,13 +460,34 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_String(String? self, SseSerializer serializer);
 
   @protected
-  void sse_encode_probe_event(ProbeEvent self, SseSerializer serializer);
+  void sse_encode_opt_box_autoadd_fb_file(
+    FbFile? self,
+    SseSerializer serializer,
+  );
 
   @protected
-  void sse_encode_u_32(int self, SseSerializer serializer);
+  void sse_encode_opt_box_autoadd_fb_item(
+    FbItem? self,
+    SseSerializer serializer,
+  );
 
   @protected
-  void sse_encode_u_64(BigInt self, SseSerializer serializer);
+  void sse_encode_opt_box_autoadd_fb_item_id(
+    FbItemId? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_i_64(
+    PlatformInt64? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_list_prim_u_8_strict(
+    Uint8List? self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_u_8(int self, SseSerializer serializer);
@@ -155,13 +496,29 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_unit(void self, SseSerializer serializer);
 
   @protected
-  void sse_encode_i_32(int self, SseSerializer serializer);
+  void sse_encode_usize(BigInt self, SseSerializer serializer);
 }
 
 // Section: wire_class
 
 class RustLibWire implements BaseWire {
   RustLibWire.fromExternalLibrary(ExternalLibrary lib);
+
+  void
+  rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+    int ptr,
+  ) => wasmModule
+      .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+        ptr,
+      );
+
+  void
+  rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+    int ptr,
+  ) => wasmModule
+      .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+        ptr,
+      );
 }
 
 @JS('wasm_bindgen')
@@ -169,4 +526,14 @@ external RustLibWasmModule get wasmModule;
 
 @JS()
 @anonymous
-extension type RustLibWasmModule._(JSObject _) implements JSObject {}
+extension type RustLibWasmModule._(JSObject _) implements JSObject {
+  external void
+  rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+    int ptr,
+  );
+
+  external void
+  rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+    int ptr,
+  );
+}

@@ -1,0 +1,579 @@
+//! The `Node` facade of `ferrybeam-core`, as Dart sees it.
+//!
+//! Everything here is a thin mapping: core types become plain structs whose
+//! enum-like fields are the core's stable snake_case names (`"direct"`,
+//! `"need_relay_confirm"`, `"invalid_ticket"` ...), so the Dart side maps
+//! them with a `switch` and can be unit-tested without the native library.
+//! See docs/core-api.md for the semantics of each call.
+//!
+//! The node is the process-wide shared instance (`Node::start_shared`): the
+//! Dart UI, and later the Android foreground service / push handler, all get
+//! the same `Arc<Node>` for the same data directory.
+
+use std::{
+    future::Future,
+    path::PathBuf,
+    sync::{Arc, Mutex, Weak},
+};
+
+use ferrybeam_core::{
+    self as core, Event, ItemContent, ItemId, Node, NodeConfig, Platform, RelayPolicy,
+    Settings,
+};
+use flutter_rust_bridge::frb;
+
+use crate::{diag, frb_generated::StreamSink, keys, runtime::runtime};
+
+// ------------------------------------------------------------------- types
+
+/// Error of any call. `code` is the core's stable error code
+/// (docs/core-api.md section 7); `message` is English, for logs only.
+#[derive(Debug, Clone)]
+pub struct FbError {
+    pub code: String,
+    pub message: String,
+}
+
+impl From<core::Error> for FbError {
+    fn from(e: core::Error) -> Self {
+        FbError {
+            code: e.code().as_str().to_string(),
+            message: e.to_string(),
+        }
+    }
+}
+
+impl FbError {
+    fn new(code: &str, message: impl Into<String>) -> Self {
+        FbError {
+            code: code.to_string(),
+            message: message.into(),
+        }
+    }
+}
+
+/// Arguments of `FbNode.start`.
+pub struct FbConfig {
+    pub data_dir: String,
+    /// Used on first start only.
+    pub device_name: String,
+    /// `windows` / `android` / ...
+    pub platform: String,
+    /// Initial download directory; `None` = `<data_dir>/downloads`.
+    pub download_dir: Option<String>,
+    /// Android: 32-byte key-encryption key unwrapped from the Keystore by
+    /// Kotlin. Ignored on Windows (DPAPI is used there). `None` elsewhere
+    /// falls back to the core's plain, permission-protected key file.
+    pub key_encryption_key: Option<Vec<u8>>,
+    pub enable_mdns: bool,
+}
+
+/// `ItemId { author, seq }`.
+#[derive(Debug, Clone)]
+pub struct FbItemId {
+    pub author: String,
+    pub seq: i64,
+}
+
+pub struct FbDevice {
+    pub id: String,
+    pub name: String,
+    pub platform: String,
+    pub relay_url: Option<String>,
+    pub direct_addrs: Vec<String>,
+}
+
+pub struct FbMember {
+    pub id: String,
+    pub name: String,
+    pub platform: String,
+    pub relay_url: Option<String>,
+    pub is_self: bool,
+    /// `offline` / `relay` / `direct`.
+    pub state: String,
+    pub in_sync: bool,
+}
+
+pub struct FbCircle {
+    pub id: String,
+    pub members: Vec<FbMember>,
+}
+
+pub struct FbSettings {
+    /// `default` / `direct_only` / `offline`.
+    pub relay_policy: String,
+    pub auto_download_limit: Option<i64>,
+    pub download_dir: String,
+    pub relay_url: Option<String>,
+    pub server_url: Option<String>,
+}
+
+pub struct FbPairingRequest {
+    pub request_id: i64,
+    pub device: String,
+    pub name: String,
+    pub platform: String,
+}
+
+pub struct FbFile {
+    pub name: String,
+    pub size: i64,
+    pub mime: String,
+    pub batch_id: Option<String>,
+    pub rel_path: Option<String>,
+    /// `FileState::as_str()`.
+    pub state: String,
+    pub bytes_done: i64,
+    pub local_path: Option<String>,
+    pub error: Option<String>,
+    pub error_code: Option<String>,
+    /// `offline` / `relay` / `direct`.
+    pub path: String,
+}
+
+/// A timeline entry; exactly one of `text` and `file` is set.
+pub struct FbItem {
+    pub id: FbItemId,
+    pub timestamp_ms: i64,
+    pub author_name: String,
+    pub is_mine: bool,
+    pub text: Option<String>,
+    pub file: Option<FbFile>,
+}
+
+pub enum FbEvent {
+    /// First item of every event stream: the subscription exists, so state
+    /// read from now on cannot miss a change.
+    Subscribed,
+    TimelineChanged {
+        item: Option<FbItemId>,
+    },
+    CircleChanged,
+    TransferProgress {
+        item: FbItemId,
+        state: String,
+        bytes_done: i64,
+        total: i64,
+        path: String,
+    },
+    PeerState {
+        device: String,
+        state: String,
+    },
+    PairingRequest {
+        request: FbPairingRequest,
+    },
+    RelayConfirmNeeded {
+        item: FbItemId,
+        size: i64,
+    },
+    Error {
+        code: String,
+        message: String,
+        item: Option<FbItemId>,
+    },
+    Lagged {
+        missed: i64,
+    },
+}
+
+/// Platform default directories. `None` where the platform layer decides
+/// (Android: Kotlin knows `filesDir` and the public Downloads directory).
+pub struct FbDirs {
+    pub data_dir: Option<String>,
+    pub download_dir: Option<String>,
+}
+
+// ------------------------------------------------------------- conversions
+
+fn item_id(id: ItemId) -> FbItemId {
+    FbItemId {
+        author: id.author.to_string(),
+        seq: id.seq as i64,
+    }
+}
+
+fn parse_item(id: &FbItemId) -> Result<ItemId, FbError> {
+    Ok(ItemId {
+        author: id.author.parse()?,
+        seq: u64::try_from(id.seq)
+            .map_err(|_| FbError::new("invalid_argument", "negative sequence number"))?,
+    })
+}
+
+fn path_string(p: &std::path::Path) -> String {
+    p.to_string_lossy().into_owned()
+}
+
+fn device(d: core::DeviceInfo) -> FbDevice {
+    FbDevice {
+        id: d.id.to_string(),
+        name: d.name,
+        platform: d.platform.as_str().to_string(),
+        relay_url: d.relay_url,
+        direct_addrs: d.direct_addrs,
+    }
+}
+
+fn circle(c: core::Circle) -> FbCircle {
+    FbCircle {
+        id: c.id.to_string(),
+        members: c
+            .members
+            .into_iter()
+            .map(|m| FbMember {
+                id: m.id.to_string(),
+                name: m.name,
+                platform: m.platform.as_str().to_string(),
+                relay_url: m.relay_url,
+                is_self: m.is_self,
+                state: m.state.as_str().to_string(),
+                in_sync: m.in_sync,
+            })
+            .collect(),
+    }
+}
+
+fn settings(s: Settings) -> FbSettings {
+    FbSettings {
+        relay_policy: s.relay_policy.as_str().to_string(),
+        auto_download_limit: s.auto_download_limit.map(|v| v.min(i64::MAX as u64) as i64),
+        download_dir: path_string(&s.download_dir),
+        relay_url: s.relay_url,
+        server_url: s.server_url,
+    }
+}
+
+fn pairing(r: core::PairingRequestInfo) -> FbPairingRequest {
+    FbPairingRequest {
+        request_id: r.request_id as i64,
+        device: r.device.to_string(),
+        name: r.name,
+        platform: r.platform.as_str().to_string(),
+    }
+}
+
+fn item(i: core::TimelineItem) -> FbItem {
+    let (text, file) = match i.content {
+        ItemContent::Text { text } => (Some(text), None),
+        ItemContent::File(f) => (
+            None,
+            Some(FbFile {
+                name: f.name,
+                size: f.size as i64,
+                mime: f.mime,
+                batch_id: f.batch_id,
+                rel_path: f.rel_path,
+                state: f.state.as_str().to_string(),
+                bytes_done: f.bytes_done as i64,
+                local_path: f.local_path.as_deref().map(path_string),
+                error: f.error,
+                error_code: f.error_code.map(|c| c.as_str().to_string()),
+                path: f.path.as_str().to_string(),
+            }),
+        ),
+    };
+    FbItem {
+        id: item_id(i.id),
+        timestamp_ms: i.timestamp_ms as i64,
+        author_name: i.author_name,
+        is_mine: i.is_mine,
+        text,
+        file,
+    }
+}
+
+fn event(e: Event) -> FbEvent {
+    match e {
+        Event::TimelineChanged { item } => FbEvent::TimelineChanged {
+            item: item.map(item_id),
+        },
+        Event::CircleChanged => FbEvent::CircleChanged,
+        Event::TransferProgress {
+            item,
+            state,
+            bytes_done,
+            total,
+            path,
+        } => FbEvent::TransferProgress {
+            item: item_id(item),
+            state: state.as_str().to_string(),
+            bytes_done: bytes_done as i64,
+            total: total as i64,
+            path: path.as_str().to_string(),
+        },
+        Event::PeerState { device, state } => FbEvent::PeerState {
+            device: device.to_string(),
+            state: state.as_str().to_string(),
+        },
+        Event::PairingRequest {
+            request_id,
+            device,
+            name,
+            platform,
+        } => FbEvent::PairingRequest {
+            request: FbPairingRequest {
+                request_id: request_id as i64,
+                device: device.to_string(),
+                name,
+                platform: platform.as_str().to_string(),
+            },
+        },
+        Event::RelayConfirmNeeded { item, size } => FbEvent::RelayConfirmNeeded {
+            item: item_id(item),
+            size: size as i64,
+        },
+        Event::Error {
+            code,
+            message,
+            item,
+        } => FbEvent::Error {
+            code: code.as_str().to_string(),
+            message,
+            item: item.map(item_id),
+        },
+        Event::Lagged { missed } => FbEvent::Lagged {
+            missed: missed as i64,
+        },
+    }
+}
+
+// ---------------------------------------------------------------- registry
+
+/// Every node started through the bridge, so JNI callbacks
+/// (`networkChanged`) can reach them without a handle.
+fn registry() -> &'static Mutex<Vec<Weak<Node>>> {
+    static NODES: Mutex<Vec<Weak<Node>>> = Mutex::new(Vec::new());
+    &NODES
+}
+
+fn register(node: &Arc<Node>) {
+    if let Ok(mut nodes) = registry().lock() {
+        nodes.retain(|w| w.strong_count() > 0);
+        if !nodes.iter().any(|w| std::ptr::eq(w.as_ptr(), Arc::as_ptr(node))) {
+            nodes.push(Arc::downgrade(node));
+        }
+    }
+}
+
+/// Nodes started in this process that are still alive.
+#[allow(dead_code)]
+pub(crate) fn live_nodes() -> Vec<Arc<Node>> {
+    registry()
+        .lock()
+        .map(|nodes| nodes.iter().filter_map(Weak::upgrade).collect())
+        .unwrap_or_default()
+}
+
+/// Runs a future on the bridge's own runtime (see runtime.rs): the core's
+/// async methods expect a Tokio context, which FRB's executor need not be.
+async fn on_rt<F, T>(future: F) -> Result<T, FbError>
+where
+    F: Future<Output = Result<T, FbError>> + Send + 'static,
+    T: Send + 'static,
+{
+    runtime()
+        .spawn(future)
+        .await
+        .map_err(|e| FbError::new("invalid_state", format!("bridge task failed: {e}")))?
+}
+
+// -------------------------------------------------------------------- node
+
+/// Handle to the shared `Node`.
+#[frb(opaque)]
+pub struct FbNode {
+    node: Arc<Node>,
+}
+
+impl FbNode {
+    /// `Node::start_shared`: idempotent per data directory.
+    pub async fn start(config: FbConfig) -> Result<FbNode, FbError> {
+        diag::install();
+        let mut cfg = NodeConfig::new(
+            &config.data_dir,
+            config.device_name,
+            Platform::parse_lossy(&config.platform),
+        );
+        cfg.default_download_dir = config.download_dir.map(PathBuf::from);
+        cfg.key_protector = keys::protector(config.key_encryption_key)?;
+        cfg.enable_mdns = config.enable_mdns;
+        let node = Node::start_shared(cfg).await?;
+        register(&node);
+        Ok(FbNode { node })
+    }
+
+    /// Subscribes to `node.events()`. The first item is always
+    /// `FbEvent::Subscribed`; the forwarding task ends when the node shuts
+    /// down or Dart stops listening.
+    pub fn events(&self, sink: StreamSink<FbEvent>) {
+        let mut events = self.node.events();
+        if sink.add(FbEvent::Subscribed).is_err() {
+            return;
+        }
+        runtime().spawn(async move {
+            while let Some(e) = events.recv().await {
+                if sink.add(event(e)).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+
+    pub fn device(&self) -> Result<FbDevice, FbError> {
+        Ok(device(self.node.device()?))
+    }
+
+    pub fn circle(&self) -> Result<FbCircle, FbError> {
+        Ok(circle(self.node.circle()?))
+    }
+
+    pub fn create_pairing_ticket(&self) -> Result<String, FbError> {
+        Ok(self.node.create_pairing_ticket()?)
+    }
+
+    pub async fn join(&self, ticket: String) -> Result<(), FbError> {
+        let node = self.node.clone();
+        on_rt(async move { Ok(node.join(&ticket).await?) }).await
+    }
+
+    pub fn pending_pairing_requests(&self) -> Vec<FbPairingRequest> {
+        self.node
+            .pending_pairing_requests()
+            .into_iter()
+            .map(pairing)
+            .collect()
+    }
+
+    pub fn respond_pairing(&self, request_id: i64, accept: bool) -> Result<(), FbError> {
+        Ok(self.node.respond_pairing(request_id as u64, accept)?)
+    }
+
+    pub async fn remove_member(&self, device_id: String) -> Result<(), FbError> {
+        let node = self.node.clone();
+        on_rt(async move { Ok(node.remove_member(device_id.parse()?).await?) }).await
+    }
+
+    pub async fn leave_circle(&self) -> Result<(), FbError> {
+        let node = self.node.clone();
+        on_rt(async move { Ok(node.leave_circle().await?) }).await
+    }
+
+    pub fn rename(&self, name: String) -> Result<(), FbError> {
+        Ok(self.node.rename(&name)?)
+    }
+
+    pub fn send_text(&self, text: String) -> Result<FbItemId, FbError> {
+        Ok(item_id(self.node.send_text(&text)?))
+    }
+
+    pub async fn send_files(&self, paths: Vec<String>) -> Result<Vec<FbItemId>, FbError> {
+        let node = self.node.clone();
+        on_rt(async move {
+            let ids = node
+                .send_files(paths.into_iter().map(PathBuf::from).collect())
+                .await?;
+            Ok(ids.into_iter().map(item_id).collect())
+        })
+        .await
+    }
+
+    pub fn timeline(&self, before: Option<FbItemId>, limit: i32) -> Result<Vec<FbItem>, FbError> {
+        let before = before.as_ref().map(parse_item).transpose()?;
+        let items = self.node.timeline(before, limit.max(1) as usize)?;
+        Ok(items.into_iter().map(item).collect())
+    }
+
+    pub fn item(&self, id: FbItemId) -> Result<Option<FbItem>, FbError> {
+        Ok(self.node.item(parse_item(&id)?)?.map(item))
+    }
+
+    pub fn download(&self, id: FbItemId) -> Result<(), FbError> {
+        Ok(self.node.download(parse_item(&id)?)?)
+    }
+
+    pub fn cancel(&self, id: FbItemId) -> Result<(), FbError> {
+        Ok(self.node.cancel(parse_item(&id)?)?)
+    }
+
+    pub fn confirm_relay(&self, id: FbItemId, allow: bool) -> Result<(), FbError> {
+        Ok(self.node.confirm_relay(parse_item(&id)?, allow)?)
+    }
+
+    pub fn delete(&self, id: FbItemId) -> Result<(), FbError> {
+        Ok(self.node.delete(parse_item(&id)?)?)
+    }
+
+    pub fn settings(&self) -> FbSettings {
+        settings(self.node.settings())
+    }
+
+    pub async fn set_settings(&self, settings: FbSettings) -> Result<(), FbError> {
+        let relay_policy: RelayPolicy = settings.relay_policy.parse()?;
+        let next = Settings {
+            relay_policy,
+            auto_download_limit: settings.auto_download_limit.map(|v| v.max(0) as u64),
+            download_dir: PathBuf::from(settings.download_dir),
+            relay_url: settings.relay_url,
+            server_url: settings.server_url,
+        };
+        let node = self.node.clone();
+        on_rt(async move { Ok(node.set_settings(next).await?) }).await
+    }
+
+    pub async fn set_push_token(&self, token: Option<String>) -> Result<(), FbError> {
+        let node = self.node.clone();
+        on_rt(async move { Ok(node.set_push_token(token).await?) }).await
+    }
+
+    pub async fn handle_push(&self, payload: String) -> Result<(), FbError> {
+        let node = self.node.clone();
+        on_rt(async move { Ok(node.handle_push(&payload).await?) }).await
+    }
+
+    pub async fn network_changed(&self) -> Result<(), FbError> {
+        let node = self.node.clone();
+        on_rt(async move {
+            node.network_changed().await;
+            Ok(())
+        })
+        .await
+    }
+
+    pub async fn shutdown(&self) -> Result<(), FbError> {
+        let node = self.node.clone();
+        on_rt(async move {
+            node.shutdown().await;
+            Ok(())
+        })
+        .await
+    }
+}
+
+/// Default data and download directories for this platform.
+pub fn default_dirs() -> FbDirs {
+    #[cfg(windows)]
+    {
+        FbDirs {
+            data_dir: crate::keys::known_folder_local_app_data()
+                .map(|p| path_string(&p.join("FerryBeam"))),
+            download_dir: crate::keys::known_folder_downloads()
+                .map(|p| path_string(&p.join("FerryBeam"))),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        FbDirs {
+            data_dir: None,
+            download_dir: None,
+        }
+    }
+}
+
+#[flutter_rust_bridge::frb(init)]
+pub fn init_app() {
+    flutter_rust_bridge::setup_default_user_utils();
+    // The default logger passes everything through; the `jni` crate alone
+    // writes several trace lines per JNI call (DNS lookups on Android).
+    log::set_max_level(log::LevelFilter::Info);
+}

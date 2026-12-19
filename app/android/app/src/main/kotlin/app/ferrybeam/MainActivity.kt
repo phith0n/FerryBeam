@@ -10,9 +10,11 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
+import android.provider.Settings
 import android.util.Log
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -50,6 +52,12 @@ class MainActivity : FlutterActivity() {
                         pendingShare = null
                     }
                     "launchArgs" -> result.success(intent?.getStringExtra(EXTRA_ARGS))
+                    "nodeEnvironment" -> io.execute {
+                        // Keystore calls can take a moment; keep them off
+                        // the main thread.
+                        val env = nodeEnvironment()
+                        main.post { result.success(env) }
+                    }
                     "updateTransferService" -> {
                         TransferService.update(
                             this,
@@ -100,6 +108,30 @@ class MainActivity : FlutterActivity() {
     override fun onDestroy() {
         io.shutdown()
         super.onDestroy()
+    }
+
+    /**
+     * Where the core keeps its data (app-private), where downloads go (the
+     * public Download/FerryBeam directory, writable without a permission on
+     * API 29+), the device name, and the key-encryption key that seals the
+     * identity key (see KeyVault).
+     */
+    private fun nodeEnvironment(): Map<String, Any?> {
+        val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        val kek = try {
+            KeyVault.keyEncryptionKey(this)
+        } catch (e: Exception) {
+            Log.e(TAG, "Keystore unavailable; identity key will not be sealed", e)
+            null
+        }
+        val name = Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME)
+            ?.takeIf { it.isNotBlank() } ?: Build.MODEL
+        return mapOf(
+            "dataDir" to File(filesDir, "ferrybeam").absolutePath,
+            "downloadDir" to File(downloads, "FerryBeam").absolutePath,
+            "deviceName" to name,
+            "keyEncryptionKey" to kek,
+        )
     }
 
     private fun requestNotificationPermission(result: MethodChannel.Result) {
@@ -205,9 +237,9 @@ class MainActivity : FlutterActivity() {
 
     /** Copies a shared item to `cache/outbox/<n>/<display name>`; null on failure. */
     private fun copyToOutbox(uri: Uri): String? {
+        val dir = File(File(cacheDir, "outbox"), System.nanoTime().toString())
         return try {
             val name = sanitize(displayName(uri) ?: uri.lastPathSegment ?: "file")
-            val dir = File(File(cacheDir, "outbox"), System.nanoTime().toString())
             dir.mkdirs()
             val target = File(dir, name)
             contentResolver.openInputStream(uri)?.use { input ->
@@ -216,6 +248,7 @@ class MainActivity : FlutterActivity() {
             target.absolutePath
         } catch (e: Exception) {
             Log.w(TAG, "could not read a shared item", e)
+            dir.deleteRecursively()
             null
         }
     }

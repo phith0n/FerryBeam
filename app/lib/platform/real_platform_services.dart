@@ -56,7 +56,9 @@ class RealPlatformServices implements PlatformServices {
   @override
   Future<SharedPayload?> takeInitialShare() async {
     if (!Platform.isAndroid) return null;
-    return _decodeShare(await _android.invokeMethod<Object?>('takeInitialShare'));
+    return _decodeShare(
+      await _android.invokeMethod<Object?>('takeInitialShare'),
+    );
   }
 
   /// Launch arguments: `main`'s args on Windows, the `fb_args` intent extra
@@ -66,6 +68,24 @@ class RealPlatformServices implements PlatformServices {
     final extra = await _android.invokeMethod<String>('launchArgs');
     if (extra == null || extra.trim().isEmpty) return mainArgs;
     return extra.trim().split(RegExp(r'\s+'));
+  }
+
+  /// Android only: where the node lives, the device name, and the
+  /// key-encryption key unwrapped from the Android Keystore
+  /// (`KeyVault.kt`). See `rust/src/keys.rs`.
+  Future<AndroidNodeEnvironment> androidNodeEnvironment() async {
+    final raw = await _android.invokeMapMethod<String, Object?>(
+      'nodeEnvironment',
+    );
+    if (raw == null) {
+      throw StateError('nodeEnvironment returned nothing');
+    }
+    return AndroidNodeEnvironment(
+      dataDir: raw['dataDir']! as String,
+      downloadDir: raw['downloadDir'] as String?,
+      deviceName: raw['deviceName'] as String? ?? 'Android',
+      keyEncryptionKey: raw['keyEncryptionKey'] as Uint8List?,
+    );
   }
 
   @override
@@ -204,4 +224,21 @@ class RealPlatformServices implements PlatformServices {
     if (!Platform.isAndroid) return;
     await _android.invokeMethod<void>('setMulticastLock', held);
   }
+}
+
+class AndroidNodeEnvironment {
+  const AndroidNodeEnvironment({
+    required this.dataDir,
+    required this.deviceName,
+    this.downloadDir,
+    this.keyEncryptionKey,
+  });
+
+  final String dataDir;
+  final String deviceName;
+  final String? downloadDir;
+
+  /// `null` when the Keystore was unusable; the core then falls back to a
+  /// plain key file in app-private storage.
+  final Uint8List? keyEncryptionKey;
 }

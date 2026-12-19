@@ -307,6 +307,8 @@ class PairingRequestCard extends StatelessWidget {
       ),
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
       child: Column(
+        // Inside a dialog the card must not stretch to the full height.
+        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(

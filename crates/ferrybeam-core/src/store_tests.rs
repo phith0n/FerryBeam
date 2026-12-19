@@ -772,3 +772,58 @@ fn database_survives_reopen() {
     assert_eq!(op.seq, 2);
     assert!(op.ts > first_ts);
 }
+
+#[test]
+fn closing_releases_the_database_and_later_calls_fail_cleanly() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("t.db");
+    let sk = SecretKey::generate();
+    let id = DeviceId::from(sk.public());
+    let store = Store::open(&path, id).unwrap();
+    store.ensure_circle("a", Platform::Cli).unwrap();
+    store
+        .append_local(&sk, OpBody::Text { text: "x".into() }, None)
+        .unwrap();
+    store.close();
+    assert!(matches!(store.circle_id(), Err(Error::Shutdown)));
+    assert!(matches!(store.timeline(None, 10), Err(Error::Shutdown)));
+    store.close(); // closing twice is fine
+                   // No handle is left: the file and its companions can be removed.
+    std::fs::remove_file(&path).unwrap();
+    assert!(!dir.path().join("t.db-wal").exists());
+    std::fs::remove_dir(dir.path()).unwrap();
+}
+
+#[test]
+fn database_from_before_the_done_path_column_is_upgraded() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("old.db");
+    let sk = SecretKey::generate();
+    let id = DeviceId::from(sk.public());
+    {
+        let store = Store::open(&path, id).unwrap();
+        store.ensure_circle("a", Platform::Cli).unwrap();
+        store
+            .append_local(
+                &sk,
+                OpBody::Text {
+                    text: "kept".into(),
+                },
+                None,
+            )
+            .unwrap();
+        store.close();
+    }
+    // Turn it into the older layout.
+    {
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch("ALTER TABLE files DROP COLUMN done_path")
+            .unwrap();
+    }
+    let store = Store::open(&path, id).unwrap();
+    let items = store.timeline(None, 10).unwrap();
+    assert_eq!(items.len(), 1);
+    // Opening again does not try to add the column twice.
+    store.close();
+    Store::open(&path, id).unwrap();
+}

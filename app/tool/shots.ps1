@@ -23,7 +23,7 @@ $shots = @(
 )
 foreach ($shot in $shots) {
   $png = Join-Path $out "$($shot.name).png"
-  $all = $shot.args + @("--shot=$png", '--shot-delay-ms=2500', '--quit-after-shot', '--script=off')
+  $all = $shot.args + @("--shot=$png", '--shot-delay-ms=2500', '--quit-after-shot', '--script=off', '--backend=fake')
   $p = Start-Process -FilePath $exe -ArgumentList $all -PassThru
   if (-not $p.WaitForExit(30000)) { $p.Kill(); Write-Warning "$($shot.name): timed out" }
   if (Test-Path $png) { Write-Host "ok  $png" } else { Write-Warning "missing $png" }

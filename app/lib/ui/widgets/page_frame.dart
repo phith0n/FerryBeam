@@ -30,9 +30,7 @@ class PageFrame extends StatelessWidget {
             padding: EdgeInsets.fromLTRB(side, wide ? 12 : 14, side, 8),
             child: Row(
               children: [
-                Expanded(
-                  child: Text(title, style: context.text.titleLarge),
-                ),
+                Expanded(child: Text(title, style: context.text.titleLarge)),
                 ?action,
               ],
             ),

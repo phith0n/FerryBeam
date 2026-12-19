@@ -37,7 +37,10 @@ Future<Harness> pumpApp(
 
   final backend = FakeBackend(autoSimulate: false);
   final controller = AppController(backend);
-  final platform = NoopPlatformServices(isDesktop: desktop, isAndroid: !desktop);
+  final platform = NoopPlatformServices(
+    isDesktop: desktop,
+    isAndroid: !desktop,
+  );
   await tester.pumpWidget(
     FerryBeamApp(
       controller: controller,

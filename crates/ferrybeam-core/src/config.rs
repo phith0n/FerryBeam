@@ -20,15 +20,18 @@ pub struct NodeConfig {
     /// Platform of this device.
     pub platform: Platform,
     /// FerryBeam server url (mailbox / push); only used as the initial value
-    /// of the `server_url` setting.
+    /// of the `server_url` setting. Without a server url the node never
+    /// talks to a server.
     pub server_url: Option<String>,
     /// Default ("official") relay urls. Empty = iroh public relays, which is
     /// the development default. A `relay_url` in the settings overrides this.
     pub default_relays: Vec<String>,
     /// Protects the device secret key at rest.
     pub key_protector: Arc<dyn KeyProtector>,
-    /// Offline delivery (mailbox) implementation. `None` = nothing is
-    /// delivered while a peer is offline (phase one behaviour).
+    /// Custom offline delivery implementation (tests, experiments). `None`
+    /// = the built-in server client, active whenever the `server_url`
+    /// setting is set. When this is `Some`, the built-in client is not used
+    /// and the node only calls `deliver` (phase one behaviour).
     pub offline_delivery: Option<Arc<dyn OfflineDelivery>>,
     /// Initial download directory. `None` = `<data_dir>/downloads`.
     pub default_download_dir: Option<PathBuf>,
@@ -102,14 +105,32 @@ pub struct Tuning {
     pub reconnect_min: Duration,
     /// Longest delay between redials.
     pub reconnect_max: Duration,
-    /// After a transfer connection is opened it usually starts on the relay
-    /// and upgrades to a direct path within moments. Policy decisions that
-    /// would bother the user wait this long for the upgrade.
+    /// How long a transfer waits on a relay path before the user is asked
+    /// whether a large file may use the relay (`Default` policy). A fresh
+    /// connection usually starts on the relay and upgrades to a direct path
+    /// within moments, and an established one can drop to the relay for a
+    /// while when it was idle; during this time the transfer simply waits
+    /// (state `WaitingDirect`, no file bytes over the relay).
     pub relay_grace: Duration,
     /// Downloads running at the same time.
     pub max_concurrent_downloads: usize,
     /// Capacity of the event channel per subscriber.
     pub event_capacity: usize,
+    /// When a server is configured, how long `Node::start` waits for the
+    /// registration before connecting to the relay. Failure (or timeout)
+    /// does not stop the start: registration continues in the background.
+    pub server_register_timeout: Duration,
+    /// Timeout of every other request to the server.
+    pub server_request_timeout: Duration,
+    /// How often the mailbox is read while running (desktop devices have
+    /// no push). Design: about a minute.
+    pub mailbox_poll_interval: Duration,
+    /// First delay before retrying a failed registration or delivery.
+    pub server_retry_min: Duration,
+    /// Longest delay between retries (exponential backoff).
+    pub server_retry_max: Duration,
+    /// Shortest time between two wake requests for the same device.
+    pub wake_interval: Duration,
 }
 
 impl Default for Tuning {
@@ -122,9 +143,15 @@ impl Default for Tuning {
             dial_timeout: Duration::from_secs(20),
             reconnect_min: Duration::from_millis(500),
             reconnect_max: Duration::from_secs(30),
-            relay_grace: Duration::from_secs(3),
+            relay_grace: Duration::from_secs(15),
             max_concurrent_downloads: 4,
             event_capacity: 1024,
+            server_register_timeout: Duration::from_secs(3),
+            server_request_timeout: Duration::from_secs(15),
+            mailbox_poll_interval: Duration::from_secs(60),
+            server_retry_min: Duration::from_secs(2),
+            server_retry_max: Duration::from_secs(300),
+            wake_interval: Duration::from_secs(120),
         }
     }
 }

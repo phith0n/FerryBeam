@@ -122,6 +122,13 @@ pub struct SignedOp {
     pub signature: Vec<u8>,
 }
 
+/// Several signed operations sealed into one mailbox envelope (version 2).
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct OpBatch {
+    #[prost(message, repeated, tag = "1")]
+    pub ops: Vec<SignedOp>,
+}
+
 // ---------------------------------------------------------------- pairing
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -212,6 +219,18 @@ pub struct SyncHello {
     /// `MemberAdd` naming the sender, for peers that have not synced it yet.
     #[prost(message, optional, tag = "3")]
     pub proof: Option<SignedOp>,
+    /// Random value chosen each time the sender's node starts. A different
+    /// value on a new connection means the peer restarted, so any older
+    /// connection to it is dead. Empty = unknown.
+    #[prost(bytes = "vec", tag = "4")]
+    pub instance: Vec<u8>,
+}
+
+/// Liveness probe on an established sync session; answered with `Pong`.
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct SyncPing {
+    #[prost(uint64, tag = "1")]
+    pub nonce: u64,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -257,7 +276,7 @@ pub struct SyncReject {
 
 #[derive(Clone, PartialEq, prost::Message)]
 pub struct SyncFrame {
-    #[prost(oneof = "sync_frame::Kind", tags = "1, 2, 3, 4")]
+    #[prost(oneof = "sync_frame::Kind", tags = "1, 2, 3, 4, 5, 6")]
     pub kind: Option<sync_frame::Kind>,
 }
 
@@ -272,6 +291,10 @@ pub mod sync_frame {
         Have(super::SyncHave),
         #[prost(message, tag = "4")]
         Reject(super::SyncReject),
+        #[prost(message, tag = "5")]
+        Ping(super::SyncPing),
+        #[prost(message, tag = "6")]
+        Pong(super::SyncPing),
     }
 }
 

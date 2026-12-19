@@ -1,0 +1,192 @@
+/// Pure conversions between the flutter_rust_bridge types of
+/// `rust/src/api/node.rs` and the app's own models.
+///
+/// Kept apart from `RustBackend` so they can be unit-tested without loading
+/// the native library: the generated `Fb*` classes are plain Dart values.
+/// Enum-like fields arrive as the core's stable snake_case names
+/// (docs/core-api.md sections 4 and 7).
+library;
+
+import '../src/rust/api/node.dart';
+import 'models.dart';
+
+DevicePlatform platformFromCore(String value) => DevicePlatform.parse(value);
+
+PeerConnection connectionFromCore(String value) => switch (value) {
+  'direct' => PeerConnection.direct,
+  'relay' => PeerConnection.relay,
+  _ => PeerConnection.offline,
+};
+
+/// The core's `FileState` has two waiting states the UI does not separate:
+/// `waiting_peer` (no member holding the file is online) shows as
+/// [FileState.queued], like a download waiting for a slot.
+FileState fileStateFromCore(String value) => switch (value) {
+  'local' => FileState.local,
+  'remote' => FileState.remote,
+  'queued' || 'waiting_peer' => FileState.queued,
+  'downloading' => FileState.transferring,
+  'waiting_direct' => FileState.awaitingDirect,
+  'need_relay_confirm' => FileState.awaitingRelayConfirm,
+  'done' => FileState.done,
+  'source_unavailable' => FileState.sourceUnavailable,
+  _ => FileState.failed,
+};
+
+RelayPolicy relayPolicyFromCore(String value) => switch (value) {
+  'direct_only' => RelayPolicy.directOnly,
+  'offline' => RelayPolicy.offline,
+  _ => RelayPolicy.standard,
+};
+
+String relayPolicyToCore(RelayPolicy value) => switch (value) {
+  RelayPolicy.standard => 'default',
+  RelayPolicy.directOnly => 'direct_only',
+  RelayPolicy.offline => 'offline',
+};
+
+String platformToCore(DevicePlatform value) => value.name;
+
+ItemId itemIdFromCore(FbItemId id) => ItemId(id.author, id.seq.toInt());
+
+FbItemId itemIdToCore(ItemId id) => FbItemId(author: id.author, seq: id.seq);
+
+DeviceInfo deviceFromCore(FbDevice d) =>
+    DeviceInfo(id: d.id, name: d.name, platform: platformFromCore(d.platform));
+
+Circle circleFromCore(FbCircle c) => Circle(
+  id: c.id,
+  members: [
+    for (final m in c.members)
+      Member(
+        device: DeviceInfo(
+          id: m.id,
+          name: m.name,
+          platform: platformFromCore(m.platform),
+        ),
+        connection: m.isSelf
+            ? PeerConnection.offline
+            : connectionFromCore(m.state),
+        isSelf: m.isSelf,
+        relayUrl: m.relayUrl,
+      ),
+  ],
+);
+
+NodeSettings settingsFromCore(FbSettings s) => NodeSettings(
+  relayPolicy: relayPolicyFromCore(s.relayPolicy),
+  autoDownloadLimit: s.autoDownloadLimit?.toInt(),
+  downloadDir: s.downloadDir,
+  relayUrl: s.relayUrl,
+  serverUrl: s.serverUrl,
+);
+
+FbSettings settingsToCore(NodeSettings s) => FbSettings(
+  relayPolicy: relayPolicyToCore(s.relayPolicy),
+  autoDownloadLimit: s.autoDownloadLimit,
+  downloadDir: s.downloadDir,
+  relayUrl: s.relayUrl,
+  serverUrl: s.serverUrl,
+);
+
+/// How long the UI assumes a join request stays answerable (the core's
+/// `pairing_response_timeout`, docs/core-api.md section 3).
+const pairingResponseTimeout = Duration(seconds: 120);
+
+PairingRequest pairingFromCore(FbPairingRequest r, {DateTime? now}) =>
+    PairingRequest(
+      requestId: r.requestId.toString(),
+      device: DeviceInfo(
+        id: r.device,
+        name: r.name,
+        platform: platformFromCore(r.platform),
+      ),
+      expiresAt: (now ?? DateTime.now()).add(pairingResponseTimeout),
+    );
+
+/// [via] is the path to show for a file whose own `path` is `offline`
+/// (finished downloads keep the path their last bytes used, which only the
+/// progress events carry). [bytesPerSecond] comes from the progress events.
+TimelineItem itemFromCore(
+  FbItem i, {
+  PeerConnection? via,
+  int bytesPerSecond = 0,
+}) {
+  final id = itemIdFromCore(i.id);
+  final timestamp = DateTime.fromMillisecondsSinceEpoch(i.timestampMs.toInt());
+  final f = i.file;
+  if (f == null) {
+    return TextItem(id: id, timestamp: timestamp, text: i.text ?? '');
+  }
+  final state = fileStateFromCore(f.state);
+  final path = connectionFromCore(f.path);
+  return FileItem(
+    id: id,
+    timestamp: timestamp,
+    name: f.name,
+    size: f.size.toInt(),
+    mime: f.mime,
+    batchId: f.batchId,
+    relPath: f.relPath,
+    state: state,
+    received: f.bytesDone.toInt(),
+    bytesPerSecond: state == FileState.transferring ? bytesPerSecond : 0,
+    via: path != PeerConnection.offline ? path : via,
+    localPath: f.localPath,
+    error: f.errorCode ?? f.error,
+  );
+}
+
+/// Turns one bridge event into app events. `Subscribed` is handled by
+/// `RustBackend` itself and maps to nothing here. A lag or being removed
+/// from the circle invalidates everything, so both ask for a full re-read.
+List<BackendEvent> eventsFromCore(FbEvent e, {int bytesPerSecond = 0}) =>
+    switch (e) {
+      FbEvent_Subscribed() => const [],
+      FbEvent_TimelineChanged() => const [TimelineChanged()],
+      FbEvent_CircleChanged() => const [CircleChanged()],
+      FbEvent_TransferProgress(
+        :final item,
+        :final state,
+        :final bytesDone,
+        :final total,
+        :final path,
+      ) =>
+        [
+          TransferProgress(
+            item: itemIdFromCore(item),
+            received: bytesDone.toInt(),
+            total: total.toInt(),
+            bytesPerSecond: bytesPerSecond,
+            via: connectionFromCore(path),
+            state: fileStateFromCore(state),
+          ),
+        ],
+      FbEvent_PeerState(:final device, :final state) => [
+        PeerStateChanged(
+          deviceId: device,
+          connection: connectionFromCore(state),
+        ),
+      ],
+      FbEvent_PairingRequest(:final request) => [
+        PairingRequested(pairingFromCore(request)),
+      ],
+      FbEvent_RelayConfirmNeeded(:final item, :final size) => [
+        RelayConfirmNeeded(item: itemIdFromCore(item), size: size.toInt()),
+      ],
+      FbEvent_Error(:final code, :final message, :final item) => [
+        BackendError(
+          code: code,
+          message: message,
+          item: item == null ? null : itemIdFromCore(item),
+        ),
+        if (code == 'removed_from_circle') ...const [
+          CircleChanged(),
+          TimelineChanged(),
+        ],
+      ],
+      FbEvent_Lagged() => const [CircleChanged(), TimelineChanged()],
+    };
+
+BackendException exceptionFromCore(FbError e) =>
+    BackendException(e.code, e.message);

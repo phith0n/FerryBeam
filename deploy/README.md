@@ -61,7 +61,7 @@ edge 只读 ClientHello 里的 SNI，不终结 TLS，所以 Let's Encrypt 发来
 
 ```sh
 git clone <仓库地址> ferrybeam && cd ferrybeam
-# 仓库根目录要有 .dockerignore（内容见第 9 节），否则构建上下文会带上 target/ 和 app/。
+# 仓库根目录要有 .dockerignore（内容见第 10 节），否则构建上下文会带上 target/ 和 app/。
 cd deploy
 cp .env.example .env
 chmod 600 .env
@@ -80,7 +80,9 @@ docker compose up -d --build
 docker compose ps
 ```
 
-启动顺序由 compose 保证：`server` 健康 → `relay`、`api-tls` → `edge`。首次构建 Rust 需要几分钟。
+启动顺序由 compose 保证：`server` 健康、`edge` 已启动 → `relay`、`api-tls`。edge 必须先起来，因为两边的 TLS-ALPN-01 验证连接都要经过它（edge 按连接解析后端名字，所以不依赖后端先启动）；反过来的话 Caddy 第一次签发会失败并退避一分钟左右。首次构建 Rust 约 1～2 分钟（本机实测 75 秒，镜像 41 MB）。
+
+`relay` 的停止信号是 SIGINT：iroh-relay 1.4.1 只处理 Ctrl+C，作为 1 号进程会忽略 Docker 默认的 SIGTERM，最后被强杀（实测退出码 137；改成 SIGINT 后 0.7 秒正常退出）。
 
 ### 3.5 验证
 
@@ -251,7 +253,16 @@ docker compose -f docker-compose.dev.yml down -v
 
 使用 `ferrybeam-server.dev.toml` 与 `iroh-relay.dev.toml`（明文、公开的开发令牌）。中转与服务端共用一个网络命名空间，所以开发配置里的 `http://127.0.0.1:8081` 回调地址不用改。开发编排**没有**第 5 节的校验。
 
-## 9. 仓库根目录的 `.dockerignore`（需要另外添加）
+## 9. 已在本机验证过的部分（Docker Desktop 29.8.2，2026-11-15）
+
+- 镜像构建（`--locked`）成功；`server` 在只读根文件系统、去掉全部权限、uid 65532 下正常运行并 healthy；SIGTERM 后正常退出（退出码 0）。
+- 开发编排：未登记的设备连中转被拒（`The relay denied our authentication`，server 日志 `registered=false`），用 `ferrybeam-api` 的 `register` 示例登记后再连被放行（`registered=true`）。
+- 容器里（busybox）的 `relay/entrypoint.sh`、`relay/healthcheck.sh`：正常配置启动并 healthy；拼错段名、模板限速与 `.env` 不符、缺环境变量都拒绝启动；健康检查能发现限速值变化和配置文件被改；日志里不出现令牌。
+- 生产编排：用本地 ACME 测试服务器 Pebble 代替 Let's Encrypt（Pebble 的 TLS-ALPN-01 验证连到 edge 的 443），**中转和 Caddy 都通过 SNI 透传签到了证书**；中转重启后用缓存证书不重签；接口经 edge → Caddy → server，server 日志里的客户端 IP 是 edge 看到的真实源地址（从 172.30.0.50 发请求，日志就是 `ip=172.30.0.50`），客户端伪造的 `X-Forwarded-For` 被忽略；未知 SNI 握手失败；8080 / 8081 / 9090 没有映射到宿主机；中转容器能用服务别名访问回调（正确令牌返回 `false`/`true`，错误令牌 401）；`nginx -t`、`caddy validate` 通过；第 6 节的备份命令和 `--check` 可用。
+
+没有验证的：真实 Let's Encrypt 与公网 DNS；经 edge 的 TLS 中转连接上的回调（开发编排里验证的是明文中转）；UDP 7842 的 QUIC 地址发现；IPv6；限速的实际效果。
+
+## 10. 仓库根目录的 `.dockerignore`（需要另外添加）
 
 构建上下文是仓库根目录。建议内容：
 

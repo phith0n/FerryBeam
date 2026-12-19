@@ -1,0 +1,239 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import '../src/rust/api/node.dart';
+import 'backend.dart';
+import 'rust_mapping.dart';
+
+/// [FerryBeamBackend] over `ferrybeam-core`, through flutter_rust_bridge
+/// (`rust/src/api/node.rs`).
+///
+/// The node is the process-wide shared instance (`Node::start_shared`), so
+/// starting twice, or starting after a foreground service already did, hands
+/// back the same node. One bridge event stream is opened in [start] and fanned
+/// out to [events] listeners; [start] returns only after that subscription
+/// exists, so a caller that subscribes and then re-reads state cannot miss a
+/// change in between.
+class RustBackend implements FerryBeamBackend {
+  RustBackend({this.keyEncryptionKey, this.enableMdns = true});
+
+  /// Android: the Keystore-unwrapped key that seals the identity key.
+  final Uint8List? keyEncryptionKey;
+  final bool enableMdns;
+
+  FbNode? _node;
+  Future<void>? _starting;
+  StreamSubscription<FbEvent>? _bridgeEvents;
+  final _events = StreamController<BackendEvent>.broadcast();
+
+  /// Path last reported by progress events, per file; finished items keep
+  /// showing how their bytes travelled.
+  final _via = <ItemId, PeerConnection>{};
+  final _rate = <ItemId, _Rate>{};
+
+  FbNode get _n {
+    final node = _node;
+    if (node == null) {
+      throw const BackendException('invalid_state', 'node not started');
+    }
+    return node;
+  }
+
+  /// Runs a bridge call, turning the bridge's error into [BackendException].
+  Future<T> _call<T>(Future<T> Function(FbNode node) body) async {
+    try {
+      return await body(_n);
+    } on FbError catch (e) {
+      throw exceptionFromCore(e);
+    }
+  }
+
+  @override
+  Future<void> start(NodeConfig config) => _starting ??= _start(config);
+
+  Future<void> _start(NodeConfig config) async {
+    final FbNode node;
+    try {
+      node = await FbNode.start(
+        config: FbConfig(
+          dataDir: config.dataDir,
+          deviceName: config.deviceName,
+          platform: platformToCore(config.platform),
+          downloadDir: config.downloadDir,
+          keyEncryptionKey: keyEncryptionKey,
+          enableMdns: enableMdns,
+        ),
+      );
+    } on FbError catch (e) {
+      _starting = null;
+      throw exceptionFromCore(e);
+    }
+    _node = node;
+    final subscribed = Completer<void>();
+    _bridgeEvents = node.events().listen(
+      (event) {
+        if (event is FbEvent_Subscribed) {
+          if (!subscribed.isCompleted) subscribed.complete();
+          return;
+        }
+        for (final e in eventsFromCore(event, bytesPerSecond: _track(event))) {
+          _events.add(e);
+        }
+      },
+      onError: (Object e) => _events.add(
+        BackendError(code: 'bridge', message: 'event stream failed: $e'),
+      ),
+    );
+    await subscribed.future;
+  }
+
+  /// Remembers path and throughput from progress events; returns the
+  /// current bytes per second for [event] (0 for other events).
+  int _track(FbEvent event) {
+    if (event is! FbEvent_TransferProgress) return 0;
+    final id = itemIdFromCore(event.item);
+    final via = connectionFromCore(event.path);
+    if (via != PeerConnection.offline) _via[id] = via;
+    if (event.state != 'downloading') {
+      _rate.remove(id);
+      return 0;
+    }
+    final rate = _rate.putIfAbsent(id, _Rate.new);
+    return rate.update(event.bytesDone.toInt(), DateTime.now());
+  }
+
+  TimelineItem _item(FbItem raw) {
+    final id = itemIdFromCore(raw.id);
+    return itemFromCore(
+      raw,
+      via: _via[id],
+      bytesPerSecond: _rate[id]?.perSecond ?? 0,
+    );
+  }
+
+  @override
+  Future<DeviceInfo> device() =>
+      _call((n) async => deviceFromCore(await n.device()));
+
+  @override
+  Future<Circle> circle() =>
+      _call((n) async => circleFromCore(await n.circle()));
+
+  @override
+  Future<String> createPairingTicket() => _call((n) => n.createPairingTicket());
+
+  @override
+  Future<void> join(String ticket) =>
+      _call((n) => n.join(ticket: ticket.trim()));
+
+  @override
+  Future<List<PairingRequest>> pendingPairingRequests() => _call(
+    (n) async => [
+      for (final r in await n.pendingPairingRequests()) pairingFromCore(r),
+    ],
+  );
+
+  @override
+  Future<void> respondPairing(String requestId, {required bool accept}) {
+    final id = int.tryParse(requestId);
+    if (id == null) {
+      throw BackendException('not_found', 'unknown request $requestId');
+    }
+    return _call((n) => n.respondPairing(requestId: id, accept: accept));
+  }
+
+  @override
+  Future<void> removeMember(String deviceId) =>
+      _call((n) => n.removeMember(deviceId: deviceId));
+
+  @override
+  Future<void> rename(String name) => _call((n) => n.rename(name: name));
+
+  @override
+  Future<void> sendText(String text) => _call((n) => n.sendText(text: text));
+
+  @override
+  Future<void> sendFiles(List<String> paths) =>
+      _call((n) => n.sendFiles(paths: paths));
+
+  @override
+  Future<List<TimelineItem>> timeline({ItemId? before, int limit = 50}) =>
+      _call(
+        (n) async => [
+          for (final raw in await n.timeline(
+            before: before == null ? null : itemIdToCore(before),
+            limit: limit,
+          ))
+            _item(raw),
+        ],
+      );
+
+  @override
+  Future<void> download(ItemId item) =>
+      _call((n) => n.download(id: itemIdToCore(item)));
+
+  @override
+  Future<void> cancel(ItemId item) =>
+      _call((n) => n.cancel(id: itemIdToCore(item)));
+
+  @override
+  Future<void> confirmRelay(ItemId item, {required bool allow}) =>
+      _call((n) => n.confirmRelay(id: itemIdToCore(item), allow: allow));
+
+  @override
+  Future<void> delete(ItemId item) =>
+      _call((n) => n.delete(id: itemIdToCore(item)));
+
+  @override
+  Future<NodeSettings> settings() =>
+      _call((n) async => settingsFromCore(await n.settings()));
+
+  @override
+  Future<void> setSettings(NodeSettings settings) =>
+      _call((n) => n.setSettings(settings: settingsToCore(settings)));
+
+  @override
+  Future<void> setPushToken(String? token) =>
+      _call((n) => n.setPushToken(token: token));
+
+  @override
+  Future<void> handlePush(Map<String, String> payload) =>
+      _call((n) => n.handlePush(payload: jsonEncode(payload)));
+
+  /// Diagnostics: this device's relay and direct addresses.
+  Future<FbDevice> rawDevice() => _call((n) => n.device());
+
+  @override
+  Stream<BackendEvent> events() => _events.stream;
+
+  @override
+  Future<void> shutdown() async {
+    if (_node == null) return;
+    await _call((n) => n.shutdown());
+    // The bridge stream ends by itself once the node is gone; cancelling the
+    // Dart side is enough (awaiting the cancel can wait on the native port).
+    unawaited(_bridgeEvents?.cancel());
+    _bridgeEvents = null;
+    _node = null;
+    _starting = null;
+  }
+}
+
+/// Throughput over a sliding window of about two seconds.
+class _Rate {
+  final _samples = <(DateTime, int)>[];
+  int perSecond = 0;
+
+  int update(int bytes, DateTime now) {
+    _samples.add((now, bytes));
+    while (_samples.length > 2 &&
+        now.difference(_samples.first.$1) > const Duration(seconds: 2)) {
+      _samples.removeAt(0);
+    }
+    final (t0, b0) = _samples.first;
+    final ms = now.difference(t0).inMilliseconds;
+    if (ms > 0) perSecond = ((bytes - b0) * 1000 / ms).round();
+    return perSecond;
+  }
+}

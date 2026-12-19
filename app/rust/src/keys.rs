@@ -1,0 +1,232 @@
+//! Key protectors for the device identity key (docs/core-api.md section 8)
+//! and, on Windows, the known-folder lookups.
+//!
+//! * Windows: DPAPI (`CryptProtectData`, current user scope).
+//! * Android: the key is sealed with ChaCha20-Poly1305 under a 32-byte
+//!   key-encryption key (KEK). Kotlin keeps the KEK wrapped by an AES key
+//!   that lives in the Android Keystore (`KeyVault.kt`) and hands the
+//!   unwrapped KEK over before the node starts. Doing the Keystore call in
+//!   Kotlin avoids calling back into Java from Tokio threads.
+//! * Anything else (or Android without a KEK): the core's
+//!   `PlainKeyProtector`.
+
+use std::sync::Arc;
+
+use ferrybeam_core::KeyProtector;
+
+use crate::api::node::FbError;
+
+pub(crate) fn protector(
+    key_encryption_key: Option<Vec<u8>>,
+) -> Result<Arc<dyn KeyProtector>, FbError> {
+    #[cfg(windows)]
+    {
+        let _ = key_encryption_key;
+        Ok(Arc::new(dpapi::Dpapi))
+    }
+    #[cfg(not(windows))]
+    {
+        match key_encryption_key {
+            Some(kek) => Ok(Arc::new(sealed::Sealed::new(&kek)?)),
+            None => {
+                log::warn!(target: "ferrybeam", "no key-encryption key; identity key is stored unencrypted");
+                Ok(Arc::new(ferrybeam_core::PlainKeyProtector))
+            }
+        }
+    }
+}
+
+#[cfg_attr(windows, allow(dead_code))]
+mod sealed {
+    use chacha20poly1305::{
+        aead::{Aead, AeadCore, KeyInit, OsRng},
+        ChaCha20Poly1305, Key, Nonce,
+    };
+    use ferrybeam_core::KeyProtector;
+
+    use crate::api::node::FbError;
+
+    const MAGIC: &[u8; 4] = b"FBS1";
+    const NONCE_LEN: usize = 12;
+
+    pub(crate) struct Sealed(ChaCha20Poly1305);
+
+    impl Sealed {
+        pub(crate) fn new(kek: &[u8]) -> Result<Self, FbError> {
+            if kek.len() != 32 {
+                return Err(FbError {
+                    code: "key_protector".into(),
+                    message: format!("key-encryption key must be 32 bytes, got {}", kek.len()),
+                });
+            }
+            Ok(Sealed(ChaCha20Poly1305::new(Key::from_slice(kek))))
+        }
+    }
+
+    impl KeyProtector for Sealed {
+        fn wrap(&self, plain: &[u8]) -> Result<Vec<u8>, String> {
+            let nonce = ChaCha20Poly1305::generate_nonce(&mut OsRng);
+            let sealed = self
+                .0
+                .encrypt(&nonce, plain)
+                .map_err(|_| "sealing the identity key failed".to_string())?;
+            let mut out = Vec::with_capacity(MAGIC.len() + NONCE_LEN + sealed.len());
+            out.extend_from_slice(MAGIC);
+            out.extend_from_slice(&nonce);
+            out.extend_from_slice(&sealed);
+            Ok(out)
+        }
+
+        fn unwrap(&self, wrapped: &[u8]) -> Result<Vec<u8>, String> {
+            if wrapped.len() < MAGIC.len() + NONCE_LEN || &wrapped[..MAGIC.len()] != MAGIC {
+                return Err("identity key is not sealed with a key-encryption key".into());
+            }
+            let (nonce, sealed) = wrapped[MAGIC.len()..].split_at(NONCE_LEN);
+            self.0
+                .decrypt(Nonce::from_slice(nonce), sealed)
+                .map_err(|_| "identity key cannot be unsealed (wrong key-encryption key?)".into())
+        }
+    }
+}
+
+#[cfg(windows)]
+mod dpapi {
+    use std::ptr;
+
+    use ferrybeam_core::KeyProtector;
+    use windows_sys::Win32::{
+        Foundation::LocalFree,
+        Security::Cryptography::{
+            CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
+        },
+    };
+
+    /// Separates FerryBeam's blobs from other DPAPI users of the account.
+    const ENTROPY: &[u8] = b"ferrybeam identity key v1";
+
+    pub(crate) struct Dpapi;
+
+    fn run(input: &[u8], protect: bool) -> Result<Vec<u8>, String> {
+        let data_in = CRYPT_INTEGER_BLOB {
+            cbData: input.len() as u32,
+            pbData: input.as_ptr() as *mut u8,
+        };
+        let entropy = CRYPT_INTEGER_BLOB {
+            cbData: ENTROPY.len() as u32,
+            pbData: ENTROPY.as_ptr() as *mut u8,
+        };
+        let mut out = CRYPT_INTEGER_BLOB {
+            cbData: 0,
+            pbData: ptr::null_mut(),
+        };
+        // SAFETY: all pointers are valid for the duration of the call; the
+        // output buffer is allocated by DPAPI and released with LocalFree.
+        let ok = unsafe {
+            if protect {
+                CryptProtectData(
+                    &data_in,
+                    ptr::null(),
+                    &entropy,
+                    ptr::null(),
+                    ptr::null(),
+                    CRYPTPROTECT_UI_FORBIDDEN,
+                    &mut out,
+                )
+            } else {
+                CryptUnprotectData(
+                    &data_in,
+                    ptr::null_mut(),
+                    &entropy,
+                    ptr::null(),
+                    ptr::null(),
+                    CRYPTPROTECT_UI_FORBIDDEN,
+                    &mut out,
+                )
+            }
+        };
+        if ok == 0 {
+            return Err(format!("DPAPI failed: {}", std::io::Error::last_os_error()));
+        }
+        // SAFETY: DPAPI returned `cbData` bytes at `pbData`.
+        unsafe {
+            let bytes = std::slice::from_raw_parts(out.pbData, out.cbData as usize).to_vec();
+            ptr::write_bytes(out.pbData, 0, out.cbData as usize);
+            LocalFree(out.pbData.cast());
+            Ok(bytes)
+        }
+    }
+
+    impl KeyProtector for Dpapi {
+        fn wrap(&self, plain: &[u8]) -> Result<Vec<u8>, String> {
+            run(plain, true)
+        }
+
+        fn unwrap(&self, wrapped: &[u8]) -> Result<Vec<u8>, String> {
+            run(wrapped, false)
+        }
+    }
+}
+
+#[cfg(windows)]
+fn known_folder(id: &windows_sys::core::GUID) -> Option<std::path::PathBuf> {
+    use windows_sys::Win32::{System::Com::CoTaskMemFree, UI::Shell::SHGetKnownFolderPath};
+    let mut raw: windows_sys::core::PWSTR = std::ptr::null_mut();
+    // SAFETY: on success `raw` is a NUL-terminated string we must free.
+    unsafe {
+        let hr = SHGetKnownFolderPath(id, 0, std::ptr::null_mut(), &mut raw);
+        if hr < 0 || raw.is_null() {
+            if !raw.is_null() {
+                CoTaskMemFree(raw.cast());
+            }
+            return None;
+        }
+        let mut len = 0;
+        while *raw.add(len) != 0 {
+            len += 1;
+        }
+        let path = String::from_utf16_lossy(std::slice::from_raw_parts(raw, len));
+        CoTaskMemFree(raw.cast());
+        Some(path.into())
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn known_folder_downloads() -> Option<std::path::PathBuf> {
+    known_folder(&windows_sys::Win32::UI::Shell::FOLDERID_Downloads)
+}
+
+#[cfg(windows)]
+pub(crate) fn known_folder_local_app_data() -> Option<std::path::PathBuf> {
+    known_folder(&windows_sys::Win32::UI::Shell::FOLDERID_LocalAppData)
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use ferrybeam_core::KeyProtector;
+
+    #[test]
+    fn dpapi_round_trip() {
+        let plain = [7u8; 32];
+        let p = super::dpapi::Dpapi;
+        let wrapped = p.wrap(&plain).unwrap();
+        assert_ne!(&wrapped[..], &plain[..]);
+        assert_eq!(p.unwrap(&wrapped).unwrap(), plain);
+    }
+
+    #[test]
+    fn sealed_round_trip_and_wrong_key() {
+        let plain = [9u8; 32];
+        let p = super::sealed::Sealed::new(&[1u8; 32]).unwrap();
+        let wrapped = p.wrap(&plain).unwrap();
+        assert_eq!(p.unwrap(&wrapped).unwrap(), plain);
+        let other = super::sealed::Sealed::new(&[2u8; 32]).unwrap();
+        assert!(other.unwrap(&wrapped).is_err());
+        assert!(super::sealed::Sealed::new(&[0u8; 16]).is_err());
+    }
+
+    #[test]
+    fn known_folders_resolve() {
+        assert!(super::known_folder_downloads().is_some());
+        assert!(super::known_folder_local_app_data().is_some());
+    }
+}

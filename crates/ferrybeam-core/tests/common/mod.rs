@@ -49,6 +49,11 @@ pub struct Opts {
     pub ticket_ttl: Option<Duration>,
     pub pairing_response_timeout: Option<Duration>,
     pub mdns: bool,
+    pub relay_grace: Option<Duration>,
+    /// `ferrybeam-server` url (initial `server_url` setting).
+    pub server: Option<String>,
+    /// Mailbox poll interval (default: the library default).
+    pub poll: Option<Duration>,
 }
 
 impl Opts {
@@ -92,13 +97,19 @@ pub fn config(dir: &Path, name: &str, opts: &Opts) -> NodeConfig {
     cfg.tuning.reconnect_min = Duration::from_millis(100);
     cfg.tuning.reconnect_max = Duration::from_secs(1);
     cfg.tuning.dial_timeout = Duration::from_secs(8);
-    cfg.tuning.relay_grace = Duration::from_millis(300);
+    cfg.tuning.relay_grace = opts.relay_grace.unwrap_or(Duration::from_millis(300));
     cfg.tuning.pairing_response_timeout = opts
         .pairing_response_timeout
         .unwrap_or(Duration::from_secs(10));
     if let Some(ttl) = opts.ticket_ttl {
         cfg.tuning.ticket_ttl = ttl;
     }
+    cfg.server_url = opts.server.clone();
+    if let Some(poll) = opts.poll {
+        cfg.tuning.mailbox_poll_interval = poll;
+    }
+    cfg.tuning.server_retry_min = Duration::from_millis(200);
+    cfg.tuning.server_retry_max = Duration::from_secs(1);
     cfg.test = TestOptions {
         relay_map: opts.relay.clone(),
         relay_only: opts.relay_only,
@@ -153,6 +164,21 @@ impl Peer {
             opts: self.opts,
             dir: self.dir,
         }
+    }
+
+    /// Simulates a crash of the process this node lives in: the runtime
+    /// that drives it is torn down without closing any connection, so peers
+    /// are not told. `runtime` must be the runtime the node was started on.
+    pub fn crash(self, runtime: tokio::runtime::Runtime) -> Stopped {
+        runtime.shutdown_background();
+        let Peer {
+            node,
+            name,
+            opts,
+            dir,
+        } = self;
+        drop(node);
+        Stopped { name, opts, dir }
     }
 
     pub fn id(&self) -> ferrybeam_core::DeviceId {
@@ -236,14 +262,34 @@ pub struct Stopped {
 }
 
 impl Stopped {
+    /// A data directory for a node that has not been started yet.
+    pub fn new(name: &str, opts: Opts) -> Stopped {
+        Stopped {
+            name: name.to_string(),
+            opts,
+            dir: Arc::new(tempfile::tempdir().expect("temp dir")),
+        }
+    }
+
     pub fn dir(&self) -> &Path {
         self.dir.path()
     }
 
     pub async fn start(self) -> Peer {
-        let node = Node::start(config(self.dir.path(), &self.name, &self.opts))
-            .await
-            .expect("node restarts");
+        // After a simulated crash the old runtime may need a moment to drop
+        // its tasks (and with them the data directory lock).
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let node = loop {
+            match Node::start(config(self.dir.path(), &self.name, &self.opts)).await {
+                Ok(node) => break node,
+                Err(ferrybeam_core::Error::DataDirLocked)
+                    if std::time::Instant::now() < deadline =>
+                {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                Err(e) => panic!("node restarts: {e}"),
+            }
+        };
         Peer {
             node,
             name: self.name,

@@ -15,6 +15,7 @@ use jni::{
 
 static CONTEXT_INSTALLED: AtomicBool = AtomicBool::new(false);
 
+#[allow(dead_code)]
 pub(crate) fn context_installed() -> bool {
     CONTEXT_INSTALLED.load(Ordering::SeqCst)
 }
@@ -59,9 +60,11 @@ pub extern "system" fn Java_app_ferrybeam_NativeBridge_networkChanged<'caller>(
 ) {
     // Never block the caller: this runs on a binder thread.
     crate::runtime::runtime().spawn(async {
-        if let Some(endpoint) = crate::api::probe::current_endpoint() {
-            endpoint.network_change().await;
-            log::info!(target: "ferrybeam", "network change forwarded to iroh");
+        let nodes = crate::api::node::live_nodes();
+        let count = nodes.len();
+        for node in nodes {
+            node.network_changed().await;
         }
+        log::info!(target: "ferrybeam", "network change forwarded to {count} node(s)");
     });
 }

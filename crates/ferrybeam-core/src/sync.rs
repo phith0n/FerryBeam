@@ -11,7 +11,7 @@
 use std::{
     collections::BTreeMap,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex,
     },
     time::Duration,
@@ -47,6 +47,45 @@ const SEND_BATCH_BYTES: usize = 1024 * 1024;
 const MAX_DEFERRED: usize = 5_000;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 
+/// A peer is reported as "relay" only after its path has stayed on the relay
+/// this long; shorter drops from a direct path are not reported at all.
+const RELAY_SETTLE: Duration = Duration::from_secs(3);
+
+/// How long an established session may take to answer a liveness probe
+/// before a newer connection from the same peer replaces it.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Handle to check whether an established session still answers.
+#[derive(Clone)]
+pub(crate) struct Liveness {
+    tx: mpsc::Sender<WriterCmd>,
+    /// Counts frames received on the session.
+    frames: Arc<AtomicU64>,
+}
+
+impl Liveness {
+    /// Sends a ping and reports whether anything came back in time.
+    async fn probe(&self, conn: &Connection) -> bool {
+        let before = self.frames.load(Ordering::Relaxed);
+        let ping = frame(Kind::Ping(proto::SyncPing {
+            nonce: rand::random(),
+        }));
+        if self.tx.send(WriterCmd::Frame(ping)).await.is_err() {
+            return false;
+        }
+        let deadline = tokio::time::Instant::now() + PROBE_TIMEOUT;
+        loop {
+            if self.frames.load(Ordering::Relaxed) != before {
+                return true;
+            }
+            if conn.close_reason().is_some() || tokio::time::Instant::now() >= deadline {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    }
+}
+
 enum WriterCmd {
     Frame(SyncFrame),
     /// Send everything the peer lacks according to its acknowledged vector.
@@ -79,6 +118,7 @@ fn my_hello(inner: &Inner) -> Result<proto::SyncHello> {
         circle_id: inner.store.circle_id()?.as_bytes().to_vec(),
         vv: vv_to_proto(&inner.store.version_vector()?),
         proof: inner.store.membership_proof()?,
+        instance: inner.instance.to_vec(),
     })
 }
 
@@ -242,6 +282,24 @@ async fn authorize(
     Err((RejectCode::NotMember, proof.map(Box::new)))
 }
 
+/// A handshaken connection that is about to become the session with `peer`.
+struct Candidate {
+    conn: Connection,
+    send: SendStream,
+    recv: RecvStream,
+    peer: DeviceId,
+    hello: proto::SyncHello,
+    dialer: DeviceId,
+}
+
+/// An existing session that has to prove it is alive before a candidate is
+/// turned away in its favour.
+struct Incumbent {
+    id: u64,
+    conn: Connection,
+    liveness: Liveness,
+}
+
 /// Registers a session for `peer`, resolving duplicates, and spawns its
 /// tasks.
 #[allow(clippy::too_many_arguments)]
@@ -255,53 +313,115 @@ fn start_session(
     hello: proto::SyncHello,
     dialer: DeviceId,
 ) -> Result<()> {
+    let candidate = Candidate {
+        conn,
+        send,
+        recv,
+        peer,
+        hello,
+        dialer,
+    };
+    let Some((candidate, incumbent)) = register(inner, net, candidate, None)? else {
+        return Ok(());
+    };
+    // The existing session would win the tie. That is only right if it is
+    // still alive: after a crash or a network switch on the peer's side this
+    // device may be holding a dead connection without knowing it yet (QUIC
+    // notices only after its idle timeout). Ask the old session to answer;
+    // if it does not, the new connection takes over.
+    let inner = inner.clone();
+    let net = net.clone();
+    inner.rt.clone().spawn(async move {
+        if incumbent.liveness.probe(&incumbent.conn).await {
+            candidate.conn.close(CLOSE_DUPLICATE.into(), b"");
+            return;
+        }
+        debug!(peer = %candidate.peer.short(), "replacing an unresponsive sync session");
+        // If yet another session appeared meanwhile and wins, give up.
+        if let Ok(Some((candidate, _))) = register(&inner, &net, candidate, Some(incumbent.id)) {
+            candidate.conn.close(CLOSE_DUPLICATE.into(), b"");
+        }
+    });
+    Ok(())
+}
+
+/// Makes `candidate` the session of its peer, unless a live session has
+/// precedence; in that case the candidate is handed back together with the
+/// session that must be probed. `dead` names a session known to be
+/// unresponsive.
+fn register(
+    inner: &Arc<Inner>,
+    net: &Arc<Net>,
+    candidate: Candidate,
+    dead: Option<u64>,
+) -> Result<Option<(Candidate, Incumbent)>> {
     let id = inner.next_id();
     let cancel = net.cancel.child_token();
-    let acked = Arc::new(Mutex::new(vv_from_proto(&hello.vv)));
+    let acked = Arc::new(Mutex::new(vv_from_proto(&candidate.hello.vv)));
     let peer_backlog_done = Arc::new(AtomicBool::new(false));
+    let (cmd_tx, cmd_rx) = mpsc::channel::<WriterCmd>(256);
+    let liveness = Liveness {
+        tx: cmd_tx.clone(),
+        frames: Arc::new(AtomicU64::new(0)),
+    };
     {
         let mut peers = lock(&inner.peers);
-        let Some(slot) = peers.get_mut(&peer) else {
-            conn.close(CLOSE_NOT_MEMBER.into(), b"");
+        let Some(slot) = peers.get_mut(&candidate.peer) else {
+            candidate.conn.close(CLOSE_NOT_MEMBER.into(), b"");
             return Err(Error::NotMember);
         };
         if let Some(existing) = &slot.session {
-            if existing.conn.close_reason().is_none() {
-                // Two connections between the same pair (both dialed at
-                // once): both sides keep the one dialed by the smaller id.
-                // With the same dialer the newer one wins (the old one is
-                // most likely dead on the dialer's side).
-                if dialer > existing.dialer {
-                    conn.close(CLOSE_DUPLICATE.into(), b"");
-                    return Ok(());
+            if existing.conn.close_reason().is_none() && dead != Some(existing.id) {
+                // A different instance value means the peer's node was
+                // restarted: whatever we still hold is a leftover.
+                let restarted = !candidate.hello.instance.is_empty()
+                    && !existing.peer_instance.is_empty()
+                    && candidate.hello.instance != existing.peer_instance;
+                // Otherwise two connections between the same pair (both
+                // dialed at once): both sides keep the one dialed by the
+                // smaller id. With the same dialer the newer one wins.
+                if !restarted && candidate.dialer > existing.dialer {
+                    let incumbent = Incumbent {
+                        id: existing.id,
+                        conn: existing.conn.clone(),
+                        liveness: existing.liveness.clone(),
+                    };
+                    return Ok(Some((candidate, incumbent)));
                 }
+            }
+            if existing.conn.close_reason().is_none() {
                 existing.cancel.cancel();
                 existing.conn.close(CLOSE_DUPLICATE.into(), b"");
             }
         }
         slot.session = Some(SessionHandle {
             id,
-            conn: conn.clone(),
-            dialer,
+            conn: candidate.conn.clone(),
+            dialer: candidate.dialer,
             cancel: cancel.clone(),
             acked: acked.clone(),
             peer_backlog_done: peer_backlog_done.clone(),
+            peer_instance: candidate.hello.instance.clone(),
+            liveness: liveness.clone(),
         });
     }
     inner.rt.spawn(run_session(
         inner.clone(),
         Session {
             id,
-            conn,
-            peer,
+            conn: candidate.conn,
+            peer: candidate.peer,
             cancel,
             acked,
             peer_backlog_done,
+            cmd_tx,
+            cmd_rx,
+            frames: liveness.frames,
         },
-        send,
-        recv,
+        candidate.send,
+        candidate.recv,
     ));
-    Ok(())
+    Ok(None)
 }
 
 struct Session {
@@ -311,6 +431,9 @@ struct Session {
     cancel: CancellationToken,
     acked: Arc<Mutex<BTreeMap<DeviceId, u64>>>,
     peer_backlog_done: Arc<AtomicBool>,
+    cmd_tx: mpsc::Sender<WriterCmd>,
+    cmd_rx: mpsc::Receiver<WriterCmd>,
+    frames: Arc<AtomicU64>,
 }
 
 async fn run_session(inner: Arc<Inner>, s: Session, send: SendStream, mut recv: RecvStream) {
@@ -320,7 +443,8 @@ async fn run_session(inner: Arc<Inner>, s: Session, send: SendStream, mut recv: 
     // Path monitor: reports Relay/Direct and ends the session when the
     // connection dies.
     let mut path_rx = net::watch_paths(&inner.rt, &s.conn);
-    net::set_peer_state(&inner, &peer, s.id, *path_rx.borrow());
+    let mut reported = *path_rx.borrow();
+    net::set_peer_state(&inner, &peer, s.id, reported);
     net::remember_addrs(&inner, &peer, &s.conn);
     let monitor = {
         let inner = inner.clone();
@@ -334,10 +458,26 @@ async fn run_session(inner: Arc<Inner>, s: Session, send: SendStream, mut recv: 
                     _ = cancel.cancelled() => return,
                     r = path_rx.changed() => if r.is_err() { break },
                 }
-                let state = *path_rx.borrow_and_update();
+                let mut state = *path_rx.borrow_and_update();
+                // A drop from direct to the relay is often over within a
+                // moment (path re-selection); report it only if it lasts.
+                while state == ConnState::Relay && reported == ConnState::Direct {
+                    tokio::select! {
+                        _ = cancel.cancelled() => return,
+                        _ = tokio::time::sleep(RELAY_SETTLE) => break,
+                        r = path_rx.changed() => {
+                            if r.is_err() {
+                                state = ConnState::Offline;
+                            } else {
+                                state = *path_rx.borrow_and_update();
+                            }
+                        }
+                    }
+                }
                 if state == ConnState::Offline {
                     break;
                 }
+                reported = state;
                 net::set_peer_state(&inner, &peer, id, state);
                 if state == ConnState::Direct {
                     if let Some(conn) = weak.upgrade() {
@@ -349,12 +489,12 @@ async fn run_session(inner: Arc<Inner>, s: Session, send: SendStream, mut recv: 
         })
     };
 
-    let (cmd_tx, cmd_rx) = mpsc::channel::<WriterCmd>(256);
+    let cmd_tx = s.cmd_tx;
     let writer = inner.rt.spawn(writer_loop(
         inner.clone(),
         send,
         peer,
-        cmd_rx,
+        s.cmd_rx,
         s.acked.clone(),
         s.cancel.clone(),
     ));
@@ -368,7 +508,11 @@ async fn run_session(inner: Arc<Inner>, s: Session, send: SendStream, mut recv: 
             f = read_frame::<SyncFrame>(&mut recv, MAX_SYNC_FRAME) => f,
         };
         let kind = match next {
-            Ok(Some(f)) => f.kind,
+            Ok(Some(f)) => {
+                // Any frame proves that the peer is still there.
+                s.frames.fetch_add(1, Ordering::Relaxed);
+                f.kind
+            }
             Ok(None) => break,
             Err(e) => {
                 debug!(peer = %peer.short(), "sync read ended: {e}");
@@ -446,8 +590,15 @@ async fn run_session(inner: Arc<Inner>, s: Session, send: SendStream, mut recv: 
                 handle_reject(&inner, &peer, reject).await;
                 break;
             }
-            // A second hello or a frame from a newer version: ignore.
-            Some(Kind::Hello(_)) | None => {}
+            Some(Kind::Ping(ping)) => {
+                let pong = frame(Kind::Pong(ping));
+                if cmd_tx.send(WriterCmd::Frame(pong)).await.is_err() {
+                    break;
+                }
+            }
+            // A pong was already counted above. A second hello or a frame
+            // from a newer version is ignored.
+            Some(Kind::Pong(_)) | Some(Kind::Hello(_)) | None => {}
         }
     }
 

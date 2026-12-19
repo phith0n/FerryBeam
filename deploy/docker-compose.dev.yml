@@ -34,6 +34,7 @@ services:
   relay:
     image: n0computer/iroh-relay:v1.4.1
     network_mode: "service:server"
+    stop_signal: SIGINT   # iroh-relay ignores SIGTERM as PID 1
     command: ["--dev", "--config-path", "/config/iroh-relay.dev.toml"]
     environment:
       IROH_RELAY_HTTP_BEARER_TOKEN: dev-relay-token

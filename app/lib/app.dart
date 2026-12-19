@@ -35,34 +35,36 @@ class FerryBeamApp extends StatefulWidget {
   State<FerryBeamApp> createState() => _FerryBeamAppState();
 }
 
-class _FerryBeamAppState extends State<FerryBeamApp> {
-  final _boundary = GlobalKey();
+/// Wraps the whole app; [captureApp] renders it to a PNG.
+final _boundary = GlobalKey();
 
+/// Writes the app's current frame to [path] as PNG. Captures only
+/// FerryBeam's own pixels, never the screen.
+Future<void> captureApp(String path) async {
+  final render = _boundary.currentContext?.findRenderObject();
+  if (render is! RenderRepaintBoundary) return;
+  final ratio = View.of(_boundary.currentContext!).devicePixelRatio;
+  final image = await render.toImage(pixelRatio: ratio);
+  final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+  image.dispose();
+  if (bytes == null) return;
+  final file = File(path);
+  await file.parent.create(recursive: true);
+  await file.writeAsBytes(bytes.buffer.asUint8List(), flush: true);
+  debugPrint('FB_SHOT wrote $path');
+}
+
+class _FerryBeamAppState extends State<FerryBeamApp> {
   @override
   void initState() {
     super.initState();
     final path = widget.options.shotPath;
     if (path != null) {
       Future<void>.delayed(widget.options.shotDelay, () async {
-        await _capture(path);
+        await captureApp(path);
         if (widget.options.quitAfterShot) await widget.platform.quit();
       });
     }
-  }
-
-  /// Writes the app's current frame to [path] as PNG.
-  Future<void> _capture(String path) async {
-    final render = _boundary.currentContext?.findRenderObject();
-    if (render is! RenderRepaintBoundary) return;
-    final ratio = View.of(_boundary.currentContext!).devicePixelRatio;
-    final image = await render.toImage(pixelRatio: ratio);
-    final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-    image.dispose();
-    if (bytes == null) return;
-    final file = File(path);
-    await file.parent.create(recursive: true);
-    await file.writeAsBytes(bytes.buffer.asUint8List(), flush: true);
-    debugPrint('FB_SHOT wrote $path');
   }
 
   @override

@@ -3,7 +3,7 @@
 
 // ignore_for_file: unused_import, unused_element, unnecessary_import, duplicate_ignore, invalid_use_of_internal_member, annotate_overrides, non_constant_identifier_names, curly_braces_in_flow_control_structures, prefer_const_literals_to_create_immutables, unused_field
 
-import 'api/probe.dart';
+import 'api/node.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -58,7 +58,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
 
   @override
   Future<void> executeRustInitializers() async {
-    await api.crateApiProbeInitApp();
+    await api.crateApiNodeInitApp();
   }
 
   @override
@@ -69,7 +69,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 1981342506;
+  int get rustContentHash => 1347291637;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -81,13 +81,115 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
 }
 
 abstract class RustLibApi extends BaseApi {
-  Future<void> crateApiProbeInitApp();
+  Future<void> crateApiNodeFbNodeCancel({
+    required FbNode that,
+    required FbItemId id,
+  });
 
-  Future<String> crateApiProbeProbeDownloadDir({required String dir});
+  Future<FbCircle> crateApiNodeFbNodeCircle({required FbNode that});
 
-  Future<IrohProbe> crateApiProbeProbeIroh({required int waitRelaySecs});
+  Future<void> crateApiNodeFbNodeConfirmRelay({
+    required FbNode that,
+    required FbItemId id,
+    required bool allow,
+  });
 
-  Stream<ProbeEvent> crateApiProbeWatchProbe({required int ticks});
+  Future<String> crateApiNodeFbNodeCreatePairingTicket({required FbNode that});
+
+  Future<void> crateApiNodeFbNodeDelete({
+    required FbNode that,
+    required FbItemId id,
+  });
+
+  Future<FbDevice> crateApiNodeFbNodeDevice({required FbNode that});
+
+  Future<void> crateApiNodeFbNodeDownload({
+    required FbNode that,
+    required FbItemId id,
+  });
+
+  Stream<FbEvent> crateApiNodeFbNodeEvents({required FbNode that});
+
+  Future<void> crateApiNodeFbNodeHandlePush({
+    required FbNode that,
+    required String payload,
+  });
+
+  Future<FbItem?> crateApiNodeFbNodeItem({
+    required FbNode that,
+    required FbItemId id,
+  });
+
+  Future<void> crateApiNodeFbNodeJoin({
+    required FbNode that,
+    required String ticket,
+  });
+
+  Future<void> crateApiNodeFbNodeLeaveCircle({required FbNode that});
+
+  Future<void> crateApiNodeFbNodeNetworkChanged({required FbNode that});
+
+  Future<List<FbPairingRequest>> crateApiNodeFbNodePendingPairingRequests({
+    required FbNode that,
+  });
+
+  Future<void> crateApiNodeFbNodeRemoveMember({
+    required FbNode that,
+    required String deviceId,
+  });
+
+  Future<void> crateApiNodeFbNodeRename({
+    required FbNode that,
+    required String name,
+  });
+
+  Future<void> crateApiNodeFbNodeRespondPairing({
+    required FbNode that,
+    required PlatformInt64 requestId,
+    required bool accept,
+  });
+
+  Future<List<FbItemId>> crateApiNodeFbNodeSendFiles({
+    required FbNode that,
+    required List<String> paths,
+  });
+
+  Future<FbItemId> crateApiNodeFbNodeSendText({
+    required FbNode that,
+    required String text,
+  });
+
+  Future<void> crateApiNodeFbNodeSetPushToken({
+    required FbNode that,
+    String? token,
+  });
+
+  Future<void> crateApiNodeFbNodeSetSettings({
+    required FbNode that,
+    required FbSettings settings,
+  });
+
+  Future<FbSettings> crateApiNodeFbNodeSettings({required FbNode that});
+
+  Future<void> crateApiNodeFbNodeShutdown({required FbNode that});
+
+  Future<FbNode> crateApiNodeFbNodeStart({required FbConfig config});
+
+  Future<List<FbItem>> crateApiNodeFbNodeTimeline({
+    required FbNode that,
+    FbItemId? before,
+    required int limit,
+  });
+
+  Future<FbDirs> crateApiNodeDefaultDirs();
+
+  Future<void> crateApiNodeInitApp();
+
+  RustArcIncrementStrongCountFnType get rust_arc_increment_strong_count_FbNode;
+
+  RustArcDecrementStrongCountFnType get rust_arc_decrement_strong_count_FbNode;
+
+  CrossPlatformFinalizerArg get rust_arc_decrement_strong_count_FbNodePtr;
 }
 
 class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
@@ -99,11 +201,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   });
 
   @override
-  Future<void> crateApiProbeInitApp() {
+  Future<void> crateApiNodeFbNodeCancel({
+    required FbNode that,
+    required FbItemId id,
+  }) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+            that,
+            serializer,
+          );
+          sse_encode_box_autoadd_fb_item_id(id, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -113,25 +223,28 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
-          decodeErrorData: null,
+          decodeErrorData: sse_decode_fb_error,
         ),
-        constMeta: kCrateApiProbeInitAppConstMeta,
-        argValues: [],
+        constMeta: kCrateApiNodeFbNodeCancelConstMeta,
+        argValues: [that, id],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiProbeInitAppConstMeta =>
-      const TaskConstMeta(debugName: "init_app", argNames: []);
+  TaskConstMeta get kCrateApiNodeFbNodeCancelConstMeta =>
+      const TaskConstMeta(debugName: "FbNode_cancel", argNames: ["that", "id"]);
 
   @override
-  Future<String> crateApiProbeProbeDownloadDir({required String dir}) {
+  Future<FbCircle> crateApiNodeFbNodeCircle({required FbNode that}) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          sse_encode_String(dir, serializer);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+            that,
+            serializer,
+          );
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -140,26 +253,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
         },
         codec: SseCodec(
-          decodeSuccessData: sse_decode_String,
-          decodeErrorData: sse_decode_String,
+          decodeSuccessData: sse_decode_fb_circle,
+          decodeErrorData: sse_decode_fb_error,
         ),
-        constMeta: kCrateApiProbeProbeDownloadDirConstMeta,
-        argValues: [dir],
+        constMeta: kCrateApiNodeFbNodeCircleConstMeta,
+        argValues: [that],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiProbeProbeDownloadDirConstMeta =>
-      const TaskConstMeta(debugName: "probe_download_dir", argNames: ["dir"]);
+  TaskConstMeta get kCrateApiNodeFbNodeCircleConstMeta =>
+      const TaskConstMeta(debugName: "FbNode_circle", argNames: ["that"]);
 
   @override
-  Future<IrohProbe> crateApiProbeProbeIroh({required int waitRelaySecs}) {
+  Future<void> crateApiNodeFbNodeConfirmRelay({
+    required FbNode that,
+    required FbItemId id,
+    required bool allow,
+  }) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          sse_encode_u_32(waitRelaySecs, serializer);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+            that,
+            serializer,
+          );
+          sse_encode_box_autoadd_fb_item_id(id, serializer);
+          sse_encode_bool(allow, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -168,42 +290,185 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
         },
         codec: SseCodec(
-          decodeSuccessData: sse_decode_iroh_probe,
-          decodeErrorData: sse_decode_String,
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_fb_error,
         ),
-        constMeta: kCrateApiProbeProbeIrohConstMeta,
-        argValues: [waitRelaySecs],
+        constMeta: kCrateApiNodeFbNodeConfirmRelayConstMeta,
+        argValues: [that, id, allow],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiProbeProbeIrohConstMeta =>
-      const TaskConstMeta(debugName: "probe_iroh", argNames: ["waitRelaySecs"]);
+  TaskConstMeta get kCrateApiNodeFbNodeConfirmRelayConstMeta =>
+      const TaskConstMeta(
+        debugName: "FbNode_confirm_relay",
+        argNames: ["that", "id", "allow"],
+      );
 
   @override
-  Stream<ProbeEvent> crateApiProbeWatchProbe({required int ticks}) {
-    final sink = RustStreamSink<ProbeEvent>();
+  Future<String> crateApiNodeFbNodeCreatePairingTicket({required FbNode that}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 4,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: sse_decode_fb_error,
+        ),
+        constMeta: kCrateApiNodeFbNodeCreatePairingTicketConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiNodeFbNodeCreatePairingTicketConstMeta =>
+      const TaskConstMeta(
+        debugName: "FbNode_create_pairing_ticket",
+        argNames: ["that"],
+      );
+
+  @override
+  Future<void> crateApiNodeFbNodeDelete({
+    required FbNode that,
+    required FbItemId id,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+            that,
+            serializer,
+          );
+          sse_encode_box_autoadd_fb_item_id(id, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 5,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_fb_error,
+        ),
+        constMeta: kCrateApiNodeFbNodeDeleteConstMeta,
+        argValues: [that, id],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiNodeFbNodeDeleteConstMeta =>
+      const TaskConstMeta(debugName: "FbNode_delete", argNames: ["that", "id"]);
+
+  @override
+  Future<FbDevice> crateApiNodeFbNodeDevice({required FbNode that}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 6,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_fb_device,
+          decodeErrorData: sse_decode_fb_error,
+        ),
+        constMeta: kCrateApiNodeFbNodeDeviceConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiNodeFbNodeDeviceConstMeta =>
+      const TaskConstMeta(debugName: "FbNode_device", argNames: ["that"]);
+
+  @override
+  Future<void> crateApiNodeFbNodeDownload({
+    required FbNode that,
+    required FbItemId id,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+            that,
+            serializer,
+          );
+          sse_encode_box_autoadd_fb_item_id(id, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 7,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_fb_error,
+        ),
+        constMeta: kCrateApiNodeFbNodeDownloadConstMeta,
+        argValues: [that, id],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiNodeFbNodeDownloadConstMeta => const TaskConstMeta(
+    debugName: "FbNode_download",
+    argNames: ["that", "id"],
+  );
+
+  @override
+  Stream<FbEvent> crateApiNodeFbNodeEvents({required FbNode that}) {
+    final sink = RustStreamSink<FbEvent>();
     unawaited(
       handler.executeNormal(
         NormalTask(
           callFfi: (port_) {
             final serializer = SseSerializer(generalizedFrbRustBinding);
-            sse_encode_StreamSink_probe_event_Sse(sink, serializer);
-            sse_encode_u_32(ticks, serializer);
+            sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+              that,
+              serializer,
+            );
+            sse_encode_StreamSink_fb_event_Sse(sink, serializer);
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 4,
+              funcId: 8,
               port: port_,
             );
           },
           codec: SseCodec(
             decodeSuccessData: sse_decode_unit,
-            decodeErrorData: sse_decode_String,
+            decodeErrorData: null,
           ),
-          constMeta: kCrateApiProbeWatchProbeConstMeta,
-          argValues: [sink, ticks],
+          constMeta: kCrateApiNodeFbNodeEventsConstMeta,
+          argValues: [that, sink],
           apiImpl: this,
         ),
       ),
@@ -211,10 +476,679 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     return sink.stream;
   }
 
-  TaskConstMeta get kCrateApiProbeWatchProbeConstMeta => const TaskConstMeta(
-    debugName: "watch_probe",
-    argNames: ["sink", "ticks"],
+  TaskConstMeta get kCrateApiNodeFbNodeEventsConstMeta => const TaskConstMeta(
+    debugName: "FbNode_events",
+    argNames: ["that", "sink"],
   );
+
+  @override
+  Future<void> crateApiNodeFbNodeHandlePush({
+    required FbNode that,
+    required String payload,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+            that,
+            serializer,
+          );
+          sse_encode_String(payload, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 9,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_fb_error,
+        ),
+        constMeta: kCrateApiNodeFbNodeHandlePushConstMeta,
+        argValues: [that, payload],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiNodeFbNodeHandlePushConstMeta =>
+      const TaskConstMeta(
+        debugName: "FbNode_handle_push",
+        argNames: ["that", "payload"],
+      );
+
+  @override
+  Future<FbItem?> crateApiNodeFbNodeItem({
+    required FbNode that,
+    required FbItemId id,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+            that,
+            serializer,
+          );
+          sse_encode_box_autoadd_fb_item_id(id, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 10,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_box_autoadd_fb_item,
+          decodeErrorData: sse_decode_fb_error,
+        ),
+        constMeta: kCrateApiNodeFbNodeItemConstMeta,
+        argValues: [that, id],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiNodeFbNodeItemConstMeta =>
+      const TaskConstMeta(debugName: "FbNode_item", argNames: ["that", "id"]);
+
+  @override
+  Future<void> crateApiNodeFbNodeJoin({
+    required FbNode that,
+    required String ticket,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+            that,
+            serializer,
+          );
+          sse_encode_String(ticket, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 11,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_fb_error,
+        ),
+        constMeta: kCrateApiNodeFbNodeJoinConstMeta,
+        argValues: [that, ticket],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiNodeFbNodeJoinConstMeta => const TaskConstMeta(
+    debugName: "FbNode_join",
+    argNames: ["that", "ticket"],
+  );
+
+  @override
+  Future<void> crateApiNodeFbNodeLeaveCircle({required FbNode that}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 12,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_fb_error,
+        ),
+        constMeta: kCrateApiNodeFbNodeLeaveCircleConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiNodeFbNodeLeaveCircleConstMeta =>
+      const TaskConstMeta(debugName: "FbNode_leave_circle", argNames: ["that"]);
+
+  @override
+  Future<void> crateApiNodeFbNodeNetworkChanged({required FbNode that}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 13,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_fb_error,
+        ),
+        constMeta: kCrateApiNodeFbNodeNetworkChangedConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiNodeFbNodeNetworkChangedConstMeta =>
+      const TaskConstMeta(
+        debugName: "FbNode_network_changed",
+        argNames: ["that"],
+      );
+
+  @override
+  Future<List<FbPairingRequest>> crateApiNodeFbNodePendingPairingRequests({
+    required FbNode that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 14,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_fb_pairing_request,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiNodeFbNodePendingPairingRequestsConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiNodeFbNodePendingPairingRequestsConstMeta =>
+      const TaskConstMeta(
+        debugName: "FbNode_pending_pairing_requests",
+        argNames: ["that"],
+      );
+
+  @override
+  Future<void> crateApiNodeFbNodeRemoveMember({
+    required FbNode that,
+    required String deviceId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+            that,
+            serializer,
+          );
+          sse_encode_String(deviceId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 15,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_fb_error,
+        ),
+        constMeta: kCrateApiNodeFbNodeRemoveMemberConstMeta,
+        argValues: [that, deviceId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiNodeFbNodeRemoveMemberConstMeta =>
+      const TaskConstMeta(
+        debugName: "FbNode_remove_member",
+        argNames: ["that", "deviceId"],
+      );
+
+  @override
+  Future<void> crateApiNodeFbNodeRename({
+    required FbNode that,
+    required String name,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+            that,
+            serializer,
+          );
+          sse_encode_String(name, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 16,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_fb_error,
+        ),
+        constMeta: kCrateApiNodeFbNodeRenameConstMeta,
+        argValues: [that, name],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiNodeFbNodeRenameConstMeta => const TaskConstMeta(
+    debugName: "FbNode_rename",
+    argNames: ["that", "name"],
+  );
+
+  @override
+  Future<void> crateApiNodeFbNodeRespondPairing({
+    required FbNode that,
+    required PlatformInt64 requestId,
+    required bool accept,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+            that,
+            serializer,
+          );
+          sse_encode_i_64(requestId, serializer);
+          sse_encode_bool(accept, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 17,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_fb_error,
+        ),
+        constMeta: kCrateApiNodeFbNodeRespondPairingConstMeta,
+        argValues: [that, requestId, accept],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiNodeFbNodeRespondPairingConstMeta =>
+      const TaskConstMeta(
+        debugName: "FbNode_respond_pairing",
+        argNames: ["that", "requestId", "accept"],
+      );
+
+  @override
+  Future<List<FbItemId>> crateApiNodeFbNodeSendFiles({
+    required FbNode that,
+    required List<String> paths,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+            that,
+            serializer,
+          );
+          sse_encode_list_String(paths, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 18,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_fb_item_id,
+          decodeErrorData: sse_decode_fb_error,
+        ),
+        constMeta: kCrateApiNodeFbNodeSendFilesConstMeta,
+        argValues: [that, paths],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiNodeFbNodeSendFilesConstMeta =>
+      const TaskConstMeta(
+        debugName: "FbNode_send_files",
+        argNames: ["that", "paths"],
+      );
+
+  @override
+  Future<FbItemId> crateApiNodeFbNodeSendText({
+    required FbNode that,
+    required String text,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+            that,
+            serializer,
+          );
+          sse_encode_String(text, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 19,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_fb_item_id,
+          decodeErrorData: sse_decode_fb_error,
+        ),
+        constMeta: kCrateApiNodeFbNodeSendTextConstMeta,
+        argValues: [that, text],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiNodeFbNodeSendTextConstMeta => const TaskConstMeta(
+    debugName: "FbNode_send_text",
+    argNames: ["that", "text"],
+  );
+
+  @override
+  Future<void> crateApiNodeFbNodeSetPushToken({
+    required FbNode that,
+    String? token,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+            that,
+            serializer,
+          );
+          sse_encode_opt_String(token, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 20,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_fb_error,
+        ),
+        constMeta: kCrateApiNodeFbNodeSetPushTokenConstMeta,
+        argValues: [that, token],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiNodeFbNodeSetPushTokenConstMeta =>
+      const TaskConstMeta(
+        debugName: "FbNode_set_push_token",
+        argNames: ["that", "token"],
+      );
+
+  @override
+  Future<void> crateApiNodeFbNodeSetSettings({
+    required FbNode that,
+    required FbSettings settings,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+            that,
+            serializer,
+          );
+          sse_encode_box_autoadd_fb_settings(settings, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 21,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_fb_error,
+        ),
+        constMeta: kCrateApiNodeFbNodeSetSettingsConstMeta,
+        argValues: [that, settings],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiNodeFbNodeSetSettingsConstMeta =>
+      const TaskConstMeta(
+        debugName: "FbNode_set_settings",
+        argNames: ["that", "settings"],
+      );
+
+  @override
+  Future<FbSettings> crateApiNodeFbNodeSettings({required FbNode that}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 22,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_fb_settings,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiNodeFbNodeSettingsConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiNodeFbNodeSettingsConstMeta =>
+      const TaskConstMeta(debugName: "FbNode_settings", argNames: ["that"]);
+
+  @override
+  Future<void> crateApiNodeFbNodeShutdown({required FbNode that}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 23,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_fb_error,
+        ),
+        constMeta: kCrateApiNodeFbNodeShutdownConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiNodeFbNodeShutdownConstMeta =>
+      const TaskConstMeta(debugName: "FbNode_shutdown", argNames: ["that"]);
+
+  @override
+  Future<FbNode> crateApiNodeFbNodeStart({required FbConfig config}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_box_autoadd_fb_config(config, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 24,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData:
+              sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode,
+          decodeErrorData: sse_decode_fb_error,
+        ),
+        constMeta: kCrateApiNodeFbNodeStartConstMeta,
+        argValues: [config],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiNodeFbNodeStartConstMeta =>
+      const TaskConstMeta(debugName: "FbNode_start", argNames: ["config"]);
+
+  @override
+  Future<List<FbItem>> crateApiNodeFbNodeTimeline({
+    required FbNode that,
+    FbItemId? before,
+    required int limit,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+            that,
+            serializer,
+          );
+          sse_encode_opt_box_autoadd_fb_item_id(before, serializer);
+          sse_encode_i_32(limit, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 25,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_fb_item,
+          decodeErrorData: sse_decode_fb_error,
+        ),
+        constMeta: kCrateApiNodeFbNodeTimelineConstMeta,
+        argValues: [that, before, limit],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiNodeFbNodeTimelineConstMeta => const TaskConstMeta(
+    debugName: "FbNode_timeline",
+    argNames: ["that", "before", "limit"],
+  );
+
+  @override
+  Future<FbDirs> crateApiNodeDefaultDirs() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 26,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_fb_dirs,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiNodeDefaultDirsConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiNodeDefaultDirsConstMeta =>
+      const TaskConstMeta(debugName: "default_dirs", argNames: []);
+
+  @override
+  Future<void> crateApiNodeInitApp() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 27,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiNodeInitAppConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiNodeInitAppConstMeta =>
+      const TaskConstMeta(debugName: "init_app", argNames: []);
+
+  RustArcIncrementStrongCountFnType
+  get rust_arc_increment_strong_count_FbNode => wire
+      .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode;
+
+  RustArcDecrementStrongCountFnType
+  get rust_arc_decrement_strong_count_FbNode => wire
+      .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode;
 
   @protected
   AnyhowException dco_decode_AnyhowException(dynamic raw) {
@@ -223,9 +1157,34 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  RustStreamSink<ProbeEvent> dco_decode_StreamSink_probe_event_Sse(
+  FbNode
+  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
     dynamic raw,
   ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return FbNodeImpl.frbInternalDcoDecode(raw as List<dynamic>);
+  }
+
+  @protected
+  FbNode
+  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return FbNodeImpl.frbInternalDcoDecode(raw as List<dynamic>);
+  }
+
+  @protected
+  FbNode
+  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return FbNodeImpl.frbInternalDcoDecode(raw as List<dynamic>);
+  }
+
+  @protected
+  RustStreamSink<FbEvent> dco_decode_StreamSink_fb_event_Sse(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     throw UnimplementedError();
   }
@@ -243,28 +1202,296 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  IrohProbe dco_decode_iroh_probe(dynamic raw) {
+  FbConfig dco_decode_box_autoadd_fb_config(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_fb_config(raw);
+  }
+
+  @protected
+  FbFile dco_decode_box_autoadd_fb_file(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_fb_file(raw);
+  }
+
+  @protected
+  FbItem dco_decode_box_autoadd_fb_item(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_fb_item(raw);
+  }
+
+  @protected
+  FbItemId dco_decode_box_autoadd_fb_item_id(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_fb_item_id(raw);
+  }
+
+  @protected
+  FbPairingRequest dco_decode_box_autoadd_fb_pairing_request(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_fb_pairing_request(raw);
+  }
+
+  @protected
+  FbSettings dco_decode_box_autoadd_fb_settings(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_fb_settings(raw);
+  }
+
+  @protected
+  PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_i_64(raw);
+  }
+
+  @protected
+  FbCircle dco_decode_fb_circle(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 9)
-      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
-    return IrohProbe(
-      endpointId: dco_decode_String(arr[0]),
-      relayUrl: dco_decode_opt_String(arr[1]),
-      relayConnected: dco_decode_bool(arr[2]),
-      directAddrs: dco_decode_list_String(arr[3]),
-      boundSockets: dco_decode_list_String(arr[4]),
-      elapsedMs: dco_decode_u_64(arr[5]),
-      callCount: dco_decode_u_32(arr[6]),
-      androidContextInstalled: dco_decode_bool(arr[7]),
-      diagnostics: dco_decode_list_String(arr[8]),
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return FbCircle(
+      id: dco_decode_String(arr[0]),
+      members: dco_decode_list_fb_member(arr[1]),
     );
+  }
+
+  @protected
+  FbConfig dco_decode_fb_config(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    return FbConfig(
+      dataDir: dco_decode_String(arr[0]),
+      deviceName: dco_decode_String(arr[1]),
+      platform: dco_decode_String(arr[2]),
+      downloadDir: dco_decode_opt_String(arr[3]),
+      keyEncryptionKey: dco_decode_opt_list_prim_u_8_strict(arr[4]),
+      enableMdns: dco_decode_bool(arr[5]),
+    );
+  }
+
+  @protected
+  FbDevice dco_decode_fb_device(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return FbDevice(
+      id: dco_decode_String(arr[0]),
+      name: dco_decode_String(arr[1]),
+      platform: dco_decode_String(arr[2]),
+      relayUrl: dco_decode_opt_String(arr[3]),
+      directAddrs: dco_decode_list_String(arr[4]),
+    );
+  }
+
+  @protected
+  FbDirs dco_decode_fb_dirs(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return FbDirs(
+      dataDir: dco_decode_opt_String(arr[0]),
+      downloadDir: dco_decode_opt_String(arr[1]),
+    );
+  }
+
+  @protected
+  FbError dco_decode_fb_error(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return FbError(
+      code: dco_decode_String(arr[0]),
+      message: dco_decode_String(arr[1]),
+    );
+  }
+
+  @protected
+  FbEvent dco_decode_fb_event(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    switch (raw[0]) {
+      case 0:
+        return FbEvent_Subscribed();
+      case 1:
+        return FbEvent_TimelineChanged(
+          item: dco_decode_opt_box_autoadd_fb_item_id(raw[1]),
+        );
+      case 2:
+        return FbEvent_CircleChanged();
+      case 3:
+        return FbEvent_TransferProgress(
+          item: dco_decode_box_autoadd_fb_item_id(raw[1]),
+          state: dco_decode_String(raw[2]),
+          bytesDone: dco_decode_i_64(raw[3]),
+          total: dco_decode_i_64(raw[4]),
+          path: dco_decode_String(raw[5]),
+        );
+      case 4:
+        return FbEvent_PeerState(
+          device: dco_decode_String(raw[1]),
+          state: dco_decode_String(raw[2]),
+        );
+      case 5:
+        return FbEvent_PairingRequest(
+          request: dco_decode_box_autoadd_fb_pairing_request(raw[1]),
+        );
+      case 6:
+        return FbEvent_RelayConfirmNeeded(
+          item: dco_decode_box_autoadd_fb_item_id(raw[1]),
+          size: dco_decode_i_64(raw[2]),
+        );
+      case 7:
+        return FbEvent_Error(
+          code: dco_decode_String(raw[1]),
+          message: dco_decode_String(raw[2]),
+          item: dco_decode_opt_box_autoadd_fb_item_id(raw[3]),
+        );
+      case 8:
+        return FbEvent_Lagged(missed: dco_decode_i_64(raw[1]));
+      default:
+        throw Exception("unreachable");
+    }
+  }
+
+  @protected
+  FbFile dco_decode_fb_file(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 11)
+      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
+    return FbFile(
+      name: dco_decode_String(arr[0]),
+      size: dco_decode_i_64(arr[1]),
+      mime: dco_decode_String(arr[2]),
+      batchId: dco_decode_opt_String(arr[3]),
+      relPath: dco_decode_opt_String(arr[4]),
+      state: dco_decode_String(arr[5]),
+      bytesDone: dco_decode_i_64(arr[6]),
+      localPath: dco_decode_opt_String(arr[7]),
+      error: dco_decode_opt_String(arr[8]),
+      errorCode: dco_decode_opt_String(arr[9]),
+      path: dco_decode_String(arr[10]),
+    );
+  }
+
+  @protected
+  FbItem dco_decode_fb_item(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    return FbItem(
+      id: dco_decode_fb_item_id(arr[0]),
+      timestampMs: dco_decode_i_64(arr[1]),
+      authorName: dco_decode_String(arr[2]),
+      isMine: dco_decode_bool(arr[3]),
+      text: dco_decode_opt_String(arr[4]),
+      file: dco_decode_opt_box_autoadd_fb_file(arr[5]),
+    );
+  }
+
+  @protected
+  FbItemId dco_decode_fb_item_id(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return FbItemId(
+      author: dco_decode_String(arr[0]),
+      seq: dco_decode_i_64(arr[1]),
+    );
+  }
+
+  @protected
+  FbMember dco_decode_fb_member(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    return FbMember(
+      id: dco_decode_String(arr[0]),
+      name: dco_decode_String(arr[1]),
+      platform: dco_decode_String(arr[2]),
+      relayUrl: dco_decode_opt_String(arr[3]),
+      isSelf: dco_decode_bool(arr[4]),
+      state: dco_decode_String(arr[5]),
+      inSync: dco_decode_bool(arr[6]),
+    );
+  }
+
+  @protected
+  FbPairingRequest dco_decode_fb_pairing_request(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return FbPairingRequest(
+      requestId: dco_decode_i_64(arr[0]),
+      device: dco_decode_String(arr[1]),
+      name: dco_decode_String(arr[2]),
+      platform: dco_decode_String(arr[3]),
+    );
+  }
+
+  @protected
+  FbSettings dco_decode_fb_settings(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return FbSettings(
+      relayPolicy: dco_decode_String(arr[0]),
+      autoDownloadLimit: dco_decode_opt_box_autoadd_i_64(arr[1]),
+      downloadDir: dco_decode_String(arr[2]),
+      relayUrl: dco_decode_opt_String(arr[3]),
+      serverUrl: dco_decode_opt_String(arr[4]),
+    );
+  }
+
+  @protected
+  int dco_decode_i_32(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as int;
+  }
+
+  @protected
+  PlatformInt64 dco_decode_i_64(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dcoDecodeI64(raw);
   }
 
   @protected
   List<String> dco_decode_list_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_String).toList();
+  }
+
+  @protected
+  List<FbItem> dco_decode_list_fb_item(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_fb_item).toList();
+  }
+
+  @protected
+  List<FbItemId> dco_decode_list_fb_item_id(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_fb_item_id).toList();
+  }
+
+  @protected
+  List<FbMember> dco_decode_list_fb_member(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_fb_member).toList();
+  }
+
+  @protected
+  List<FbPairingRequest> dco_decode_list_fb_pairing_request(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_fb_pairing_request).toList();
   }
 
   @protected
@@ -280,38 +1507,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  ProbeEvent dco_decode_probe_event(dynamic raw) {
+  FbFile? dco_decode_opt_box_autoadd_fb_file(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
-    switch (raw[0]) {
-      case 0:
-        return ProbeEvent_Tick(
-          seq: dco_decode_u_32(raw[1]),
-          uptimeMs: dco_decode_u_64(raw[2]),
-        );
-      case 1:
-        return ProbeEvent_Relay(
-          url: dco_decode_opt_String(raw[1]),
-          connected: dco_decode_bool(raw[2]),
-        );
-      case 2:
-        return ProbeEvent_DirectAddrs(addrs: dco_decode_list_String(raw[1]));
-      case 3:
-        return ProbeEvent_Done();
-      default:
-        throw Exception("unreachable");
-    }
+    return raw == null ? null : dco_decode_box_autoadd_fb_file(raw);
   }
 
   @protected
-  int dco_decode_u_32(dynamic raw) {
+  FbItem? dco_decode_opt_box_autoadd_fb_item(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
-    return raw as int;
+    return raw == null ? null : dco_decode_box_autoadd_fb_item(raw);
   }
 
   @protected
-  BigInt dco_decode_u_64(dynamic raw) {
+  FbItemId? dco_decode_opt_box_autoadd_fb_item_id(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
-    return dcoDecodeU64(raw);
+    return raw == null ? null : dco_decode_box_autoadd_fb_item_id(raw);
+  }
+
+  @protected
+  PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_i_64(raw);
+  }
+
+  @protected
+  Uint8List? dco_decode_opt_list_prim_u_8_strict(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_list_prim_u_8_strict(raw);
   }
 
   @protected
@@ -327,6 +1549,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  BigInt dco_decode_usize(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dcoDecodeU64(raw);
+  }
+
+  @protected
   AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var inner = sse_decode_String(deserializer);
@@ -334,7 +1562,43 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  RustStreamSink<ProbeEvent> sse_decode_StreamSink_probe_event_Sse(
+  FbNode
+  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return FbNodeImpl.frbInternalSseDecode(
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
+  }
+
+  @protected
+  FbNode
+  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return FbNodeImpl.frbInternalSseDecode(
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
+  }
+
+  @protected
+  FbNode
+  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return FbNodeImpl.frbInternalSseDecode(
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
+  }
+
+  @protected
+  RustStreamSink<FbEvent> sse_decode_StreamSink_fb_event_Sse(
     SseDeserializer deserializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
@@ -355,28 +1619,286 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  IrohProbe sse_decode_iroh_probe(SseDeserializer deserializer) {
+  FbConfig sse_decode_box_autoadd_fb_config(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    var var_endpointId = sse_decode_String(deserializer);
-    var var_relayUrl = sse_decode_opt_String(deserializer);
-    var var_relayConnected = sse_decode_bool(deserializer);
-    var var_directAddrs = sse_decode_list_String(deserializer);
-    var var_boundSockets = sse_decode_list_String(deserializer);
-    var var_elapsedMs = sse_decode_u_64(deserializer);
-    var var_callCount = sse_decode_u_32(deserializer);
-    var var_androidContextInstalled = sse_decode_bool(deserializer);
-    var var_diagnostics = sse_decode_list_String(deserializer);
-    return IrohProbe(
-      endpointId: var_endpointId,
-      relayUrl: var_relayUrl,
-      relayConnected: var_relayConnected,
-      directAddrs: var_directAddrs,
-      boundSockets: var_boundSockets,
-      elapsedMs: var_elapsedMs,
-      callCount: var_callCount,
-      androidContextInstalled: var_androidContextInstalled,
-      diagnostics: var_diagnostics,
+    return (sse_decode_fb_config(deserializer));
+  }
+
+  @protected
+  FbFile sse_decode_box_autoadd_fb_file(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_fb_file(deserializer));
+  }
+
+  @protected
+  FbItem sse_decode_box_autoadd_fb_item(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_fb_item(deserializer));
+  }
+
+  @protected
+  FbItemId sse_decode_box_autoadd_fb_item_id(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_fb_item_id(deserializer));
+  }
+
+  @protected
+  FbPairingRequest sse_decode_box_autoadd_fb_pairing_request(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_fb_pairing_request(deserializer));
+  }
+
+  @protected
+  FbSettings sse_decode_box_autoadd_fb_settings(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_fb_settings(deserializer));
+  }
+
+  @protected
+  PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_i_64(deserializer));
+  }
+
+  @protected
+  FbCircle sse_decode_fb_circle(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_String(deserializer);
+    var var_members = sse_decode_list_fb_member(deserializer);
+    return FbCircle(id: var_id, members: var_members);
+  }
+
+  @protected
+  FbConfig sse_decode_fb_config(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_dataDir = sse_decode_String(deserializer);
+    var var_deviceName = sse_decode_String(deserializer);
+    var var_platform = sse_decode_String(deserializer);
+    var var_downloadDir = sse_decode_opt_String(deserializer);
+    var var_keyEncryptionKey = sse_decode_opt_list_prim_u_8_strict(
+      deserializer,
     );
+    var var_enableMdns = sse_decode_bool(deserializer);
+    return FbConfig(
+      dataDir: var_dataDir,
+      deviceName: var_deviceName,
+      platform: var_platform,
+      downloadDir: var_downloadDir,
+      keyEncryptionKey: var_keyEncryptionKey,
+      enableMdns: var_enableMdns,
+    );
+  }
+
+  @protected
+  FbDevice sse_decode_fb_device(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_String(deserializer);
+    var var_name = sse_decode_String(deserializer);
+    var var_platform = sse_decode_String(deserializer);
+    var var_relayUrl = sse_decode_opt_String(deserializer);
+    var var_directAddrs = sse_decode_list_String(deserializer);
+    return FbDevice(
+      id: var_id,
+      name: var_name,
+      platform: var_platform,
+      relayUrl: var_relayUrl,
+      directAddrs: var_directAddrs,
+    );
+  }
+
+  @protected
+  FbDirs sse_decode_fb_dirs(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_dataDir = sse_decode_opt_String(deserializer);
+    var var_downloadDir = sse_decode_opt_String(deserializer);
+    return FbDirs(dataDir: var_dataDir, downloadDir: var_downloadDir);
+  }
+
+  @protected
+  FbError sse_decode_fb_error(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_code = sse_decode_String(deserializer);
+    var var_message = sse_decode_String(deserializer);
+    return FbError(code: var_code, message: var_message);
+  }
+
+  @protected
+  FbEvent sse_decode_fb_event(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var tag_ = sse_decode_i_32(deserializer);
+    switch (tag_) {
+      case 0:
+        return FbEvent_Subscribed();
+      case 1:
+        var var_item = sse_decode_opt_box_autoadd_fb_item_id(deserializer);
+        return FbEvent_TimelineChanged(item: var_item);
+      case 2:
+        return FbEvent_CircleChanged();
+      case 3:
+        var var_item = sse_decode_box_autoadd_fb_item_id(deserializer);
+        var var_state = sse_decode_String(deserializer);
+        var var_bytesDone = sse_decode_i_64(deserializer);
+        var var_total = sse_decode_i_64(deserializer);
+        var var_path = sse_decode_String(deserializer);
+        return FbEvent_TransferProgress(
+          item: var_item,
+          state: var_state,
+          bytesDone: var_bytesDone,
+          total: var_total,
+          path: var_path,
+        );
+      case 4:
+        var var_device = sse_decode_String(deserializer);
+        var var_state = sse_decode_String(deserializer);
+        return FbEvent_PeerState(device: var_device, state: var_state);
+      case 5:
+        var var_request = sse_decode_box_autoadd_fb_pairing_request(
+          deserializer,
+        );
+        return FbEvent_PairingRequest(request: var_request);
+      case 6:
+        var var_item = sse_decode_box_autoadd_fb_item_id(deserializer);
+        var var_size = sse_decode_i_64(deserializer);
+        return FbEvent_RelayConfirmNeeded(item: var_item, size: var_size);
+      case 7:
+        var var_code = sse_decode_String(deserializer);
+        var var_message = sse_decode_String(deserializer);
+        var var_item = sse_decode_opt_box_autoadd_fb_item_id(deserializer);
+        return FbEvent_Error(
+          code: var_code,
+          message: var_message,
+          item: var_item,
+        );
+      case 8:
+        var var_missed = sse_decode_i_64(deserializer);
+        return FbEvent_Lagged(missed: var_missed);
+      default:
+        throw UnimplementedError('');
+    }
+  }
+
+  @protected
+  FbFile sse_decode_fb_file(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_name = sse_decode_String(deserializer);
+    var var_size = sse_decode_i_64(deserializer);
+    var var_mime = sse_decode_String(deserializer);
+    var var_batchId = sse_decode_opt_String(deserializer);
+    var var_relPath = sse_decode_opt_String(deserializer);
+    var var_state = sse_decode_String(deserializer);
+    var var_bytesDone = sse_decode_i_64(deserializer);
+    var var_localPath = sse_decode_opt_String(deserializer);
+    var var_error = sse_decode_opt_String(deserializer);
+    var var_errorCode = sse_decode_opt_String(deserializer);
+    var var_path = sse_decode_String(deserializer);
+    return FbFile(
+      name: var_name,
+      size: var_size,
+      mime: var_mime,
+      batchId: var_batchId,
+      relPath: var_relPath,
+      state: var_state,
+      bytesDone: var_bytesDone,
+      localPath: var_localPath,
+      error: var_error,
+      errorCode: var_errorCode,
+      path: var_path,
+    );
+  }
+
+  @protected
+  FbItem sse_decode_fb_item(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_fb_item_id(deserializer);
+    var var_timestampMs = sse_decode_i_64(deserializer);
+    var var_authorName = sse_decode_String(deserializer);
+    var var_isMine = sse_decode_bool(deserializer);
+    var var_text = sse_decode_opt_String(deserializer);
+    var var_file = sse_decode_opt_box_autoadd_fb_file(deserializer);
+    return FbItem(
+      id: var_id,
+      timestampMs: var_timestampMs,
+      authorName: var_authorName,
+      isMine: var_isMine,
+      text: var_text,
+      file: var_file,
+    );
+  }
+
+  @protected
+  FbItemId sse_decode_fb_item_id(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_author = sse_decode_String(deserializer);
+    var var_seq = sse_decode_i_64(deserializer);
+    return FbItemId(author: var_author, seq: var_seq);
+  }
+
+  @protected
+  FbMember sse_decode_fb_member(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_String(deserializer);
+    var var_name = sse_decode_String(deserializer);
+    var var_platform = sse_decode_String(deserializer);
+    var var_relayUrl = sse_decode_opt_String(deserializer);
+    var var_isSelf = sse_decode_bool(deserializer);
+    var var_state = sse_decode_String(deserializer);
+    var var_inSync = sse_decode_bool(deserializer);
+    return FbMember(
+      id: var_id,
+      name: var_name,
+      platform: var_platform,
+      relayUrl: var_relayUrl,
+      isSelf: var_isSelf,
+      state: var_state,
+      inSync: var_inSync,
+    );
+  }
+
+  @protected
+  FbPairingRequest sse_decode_fb_pairing_request(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_requestId = sse_decode_i_64(deserializer);
+    var var_device = sse_decode_String(deserializer);
+    var var_name = sse_decode_String(deserializer);
+    var var_platform = sse_decode_String(deserializer);
+    return FbPairingRequest(
+      requestId: var_requestId,
+      device: var_device,
+      name: var_name,
+      platform: var_platform,
+    );
+  }
+
+  @protected
+  FbSettings sse_decode_fb_settings(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_relayPolicy = sse_decode_String(deserializer);
+    var var_autoDownloadLimit = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_downloadDir = sse_decode_String(deserializer);
+    var var_relayUrl = sse_decode_opt_String(deserializer);
+    var var_serverUrl = sse_decode_opt_String(deserializer);
+    return FbSettings(
+      relayPolicy: var_relayPolicy,
+      autoDownloadLimit: var_autoDownloadLimit,
+      downloadDir: var_downloadDir,
+      relayUrl: var_relayUrl,
+      serverUrl: var_serverUrl,
+    );
+  }
+
+  @protected
+  int sse_decode_i_32(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getInt32();
+  }
+
+  @protected
+  PlatformInt64 sse_decode_i_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getPlatformInt64();
   }
 
   @protected
@@ -387,6 +1909,56 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var ans_ = <String>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
       ans_.add(sse_decode_String(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<FbItem> sse_decode_list_fb_item(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <FbItem>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_fb_item(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<FbItemId> sse_decode_list_fb_item_id(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <FbItemId>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_fb_item_id(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<FbMember> sse_decode_list_fb_member(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <FbMember>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_fb_member(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<FbPairingRequest> sse_decode_list_fb_pairing_request(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <FbPairingRequest>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_fb_pairing_request(deserializer));
     }
     return ans_;
   }
@@ -410,39 +1982,60 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  ProbeEvent sse_decode_probe_event(SseDeserializer deserializer) {
+  FbFile? sse_decode_opt_box_autoadd_fb_file(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
-    var tag_ = sse_decode_i_32(deserializer);
-    switch (tag_) {
-      case 0:
-        var var_seq = sse_decode_u_32(deserializer);
-        var var_uptimeMs = sse_decode_u_64(deserializer);
-        return ProbeEvent_Tick(seq: var_seq, uptimeMs: var_uptimeMs);
-      case 1:
-        var var_url = sse_decode_opt_String(deserializer);
-        var var_connected = sse_decode_bool(deserializer);
-        return ProbeEvent_Relay(url: var_url, connected: var_connected);
-      case 2:
-        var var_addrs = sse_decode_list_String(deserializer);
-        return ProbeEvent_DirectAddrs(addrs: var_addrs);
-      case 3:
-        return ProbeEvent_Done();
-      default:
-        throw UnimplementedError('');
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_fb_file(deserializer));
+    } else {
+      return null;
     }
   }
 
   @protected
-  int sse_decode_u_32(SseDeserializer deserializer) {
+  FbItem? sse_decode_opt_box_autoadd_fb_item(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    return deserializer.buffer.getUint32();
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_fb_item(deserializer));
+    } else {
+      return null;
+    }
   }
 
   @protected
-  BigInt sse_decode_u_64(SseDeserializer deserializer) {
+  FbItemId? sse_decode_opt_box_autoadd_fb_item_id(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    return deserializer.buffer.getBigUint64();
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_fb_item_id(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_i_64(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  Uint8List? sse_decode_opt_list_prim_u_8_strict(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_list_prim_u_8_strict(deserializer));
+    } else {
+      return null;
+    }
   }
 
   @protected
@@ -457,9 +2050,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  int sse_decode_i_32(SseDeserializer deserializer) {
+  BigInt sse_decode_usize(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    return deserializer.buffer.getInt32();
+    return deserializer.buffer.getBigUint64();
   }
 
   @protected
@@ -472,15 +2065,54 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  void sse_encode_StreamSink_probe_event_Sse(
-    RustStreamSink<ProbeEvent> self,
+  void
+  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+    FbNode self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_usize(
+      (self as FbNodeImpl).frbInternalSseEncode(move: true),
+      serializer,
+    );
+  }
+
+  @protected
+  void
+  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+    FbNode self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_usize(
+      (self as FbNodeImpl).frbInternalSseEncode(move: false),
+      serializer,
+    );
+  }
+
+  @protected
+  void
+  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+    FbNode self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_usize(
+      (self as FbNodeImpl).frbInternalSseEncode(move: null),
+      serializer,
+    );
+  }
+
+  @protected
+  void sse_encode_StreamSink_fb_event_Sse(
+    RustStreamSink<FbEvent> self,
     SseSerializer serializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(
       self.setupAndSerialize(
         codec: SseCodec(
-          decodeSuccessData: sse_decode_probe_event,
+          decodeSuccessData: sse_decode_fb_event,
           decodeErrorData: sse_decode_AnyhowException,
         ),
       ),
@@ -501,17 +2133,232 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  void sse_encode_iroh_probe(IrohProbe self, SseSerializer serializer) {
+  void sse_encode_box_autoadd_fb_config(
+    FbConfig self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    sse_encode_String(self.endpointId, serializer);
+    sse_encode_fb_config(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_fb_file(FbFile self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_fb_file(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_fb_item(FbItem self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_fb_item(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_fb_item_id(
+    FbItemId self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_fb_item_id(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_fb_pairing_request(
+    FbPairingRequest self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_fb_pairing_request(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_fb_settings(
+    FbSettings self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_fb_settings(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_i_64(
+    PlatformInt64 self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_64(self, serializer);
+  }
+
+  @protected
+  void sse_encode_fb_circle(FbCircle self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.id, serializer);
+    sse_encode_list_fb_member(self.members, serializer);
+  }
+
+  @protected
+  void sse_encode_fb_config(FbConfig self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.dataDir, serializer);
+    sse_encode_String(self.deviceName, serializer);
+    sse_encode_String(self.platform, serializer);
+    sse_encode_opt_String(self.downloadDir, serializer);
+    sse_encode_opt_list_prim_u_8_strict(self.keyEncryptionKey, serializer);
+    sse_encode_bool(self.enableMdns, serializer);
+  }
+
+  @protected
+  void sse_encode_fb_device(FbDevice self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.id, serializer);
+    sse_encode_String(self.name, serializer);
+    sse_encode_String(self.platform, serializer);
     sse_encode_opt_String(self.relayUrl, serializer);
-    sse_encode_bool(self.relayConnected, serializer);
     sse_encode_list_String(self.directAddrs, serializer);
-    sse_encode_list_String(self.boundSockets, serializer);
-    sse_encode_u_64(self.elapsedMs, serializer);
-    sse_encode_u_32(self.callCount, serializer);
-    sse_encode_bool(self.androidContextInstalled, serializer);
-    sse_encode_list_String(self.diagnostics, serializer);
+  }
+
+  @protected
+  void sse_encode_fb_dirs(FbDirs self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_opt_String(self.dataDir, serializer);
+    sse_encode_opt_String(self.downloadDir, serializer);
+  }
+
+  @protected
+  void sse_encode_fb_error(FbError self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.code, serializer);
+    sse_encode_String(self.message, serializer);
+  }
+
+  @protected
+  void sse_encode_fb_event(FbEvent self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    switch (self) {
+      case FbEvent_Subscribed():
+        sse_encode_i_32(0, serializer);
+      case FbEvent_TimelineChanged(item: final item):
+        sse_encode_i_32(1, serializer);
+        sse_encode_opt_box_autoadd_fb_item_id(item, serializer);
+      case FbEvent_CircleChanged():
+        sse_encode_i_32(2, serializer);
+      case FbEvent_TransferProgress(
+        item: final item,
+        state: final state,
+        bytesDone: final bytesDone,
+        total: final total,
+        path: final path,
+      ):
+        sse_encode_i_32(3, serializer);
+        sse_encode_box_autoadd_fb_item_id(item, serializer);
+        sse_encode_String(state, serializer);
+        sse_encode_i_64(bytesDone, serializer);
+        sse_encode_i_64(total, serializer);
+        sse_encode_String(path, serializer);
+      case FbEvent_PeerState(device: final device, state: final state):
+        sse_encode_i_32(4, serializer);
+        sse_encode_String(device, serializer);
+        sse_encode_String(state, serializer);
+      case FbEvent_PairingRequest(request: final request):
+        sse_encode_i_32(5, serializer);
+        sse_encode_box_autoadd_fb_pairing_request(request, serializer);
+      case FbEvent_RelayConfirmNeeded(item: final item, size: final size):
+        sse_encode_i_32(6, serializer);
+        sse_encode_box_autoadd_fb_item_id(item, serializer);
+        sse_encode_i_64(size, serializer);
+      case FbEvent_Error(
+        code: final code,
+        message: final message,
+        item: final item,
+      ):
+        sse_encode_i_32(7, serializer);
+        sse_encode_String(code, serializer);
+        sse_encode_String(message, serializer);
+        sse_encode_opt_box_autoadd_fb_item_id(item, serializer);
+      case FbEvent_Lagged(missed: final missed):
+        sse_encode_i_32(8, serializer);
+        sse_encode_i_64(missed, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_fb_file(FbFile self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.name, serializer);
+    sse_encode_i_64(self.size, serializer);
+    sse_encode_String(self.mime, serializer);
+    sse_encode_opt_String(self.batchId, serializer);
+    sse_encode_opt_String(self.relPath, serializer);
+    sse_encode_String(self.state, serializer);
+    sse_encode_i_64(self.bytesDone, serializer);
+    sse_encode_opt_String(self.localPath, serializer);
+    sse_encode_opt_String(self.error, serializer);
+    sse_encode_opt_String(self.errorCode, serializer);
+    sse_encode_String(self.path, serializer);
+  }
+
+  @protected
+  void sse_encode_fb_item(FbItem self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_fb_item_id(self.id, serializer);
+    sse_encode_i_64(self.timestampMs, serializer);
+    sse_encode_String(self.authorName, serializer);
+    sse_encode_bool(self.isMine, serializer);
+    sse_encode_opt_String(self.text, serializer);
+    sse_encode_opt_box_autoadd_fb_file(self.file, serializer);
+  }
+
+  @protected
+  void sse_encode_fb_item_id(FbItemId self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.author, serializer);
+    sse_encode_i_64(self.seq, serializer);
+  }
+
+  @protected
+  void sse_encode_fb_member(FbMember self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.id, serializer);
+    sse_encode_String(self.name, serializer);
+    sse_encode_String(self.platform, serializer);
+    sse_encode_opt_String(self.relayUrl, serializer);
+    sse_encode_bool(self.isSelf, serializer);
+    sse_encode_String(self.state, serializer);
+    sse_encode_bool(self.inSync, serializer);
+  }
+
+  @protected
+  void sse_encode_fb_pairing_request(
+    FbPairingRequest self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_64(self.requestId, serializer);
+    sse_encode_String(self.device, serializer);
+    sse_encode_String(self.name, serializer);
+    sse_encode_String(self.platform, serializer);
+  }
+
+  @protected
+  void sse_encode_fb_settings(FbSettings self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.relayPolicy, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.autoDownloadLimit, serializer);
+    sse_encode_String(self.downloadDir, serializer);
+    sse_encode_opt_String(self.relayUrl, serializer);
+    sse_encode_opt_String(self.serverUrl, serializer);
+  }
+
+  @protected
+  void sse_encode_i_32(int self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putInt32(self);
+  }
+
+  @protected
+  void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putPlatformInt64(self);
   }
 
   @protected
@@ -520,6 +2367,51 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_String(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_fb_item(List<FbItem> self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_fb_item(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_fb_item_id(
+    List<FbItemId> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_fb_item_id(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_fb_member(
+    List<FbMember> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_fb_member(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_fb_pairing_request(
+    List<FbPairingRequest> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_fb_pairing_request(item, serializer);
     }
   }
 
@@ -544,35 +2436,68 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  void sse_encode_probe_event(ProbeEvent self, SseSerializer serializer) {
+  void sse_encode_opt_box_autoadd_fb_file(
+    FbFile? self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    switch (self) {
-      case ProbeEvent_Tick(seq: final seq, uptimeMs: final uptimeMs):
-        sse_encode_i_32(0, serializer);
-        sse_encode_u_32(seq, serializer);
-        sse_encode_u_64(uptimeMs, serializer);
-      case ProbeEvent_Relay(url: final url, connected: final connected):
-        sse_encode_i_32(1, serializer);
-        sse_encode_opt_String(url, serializer);
-        sse_encode_bool(connected, serializer);
-      case ProbeEvent_DirectAddrs(addrs: final addrs):
-        sse_encode_i_32(2, serializer);
-        sse_encode_list_String(addrs, serializer);
-      case ProbeEvent_Done():
-        sse_encode_i_32(3, serializer);
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_fb_file(self, serializer);
     }
   }
 
   @protected
-  void sse_encode_u_32(int self, SseSerializer serializer) {
+  void sse_encode_opt_box_autoadd_fb_item(
+    FbItem? self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    serializer.buffer.putUint32(self);
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_fb_item(self, serializer);
+    }
   }
 
   @protected
-  void sse_encode_u_64(BigInt self, SseSerializer serializer) {
+  void sse_encode_opt_box_autoadd_fb_item_id(
+    FbItemId? self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    serializer.buffer.putBigUint64(self);
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_fb_item_id(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_i_64(
+    PlatformInt64? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_i_64(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_list_prim_u_8_strict(
+    Uint8List? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_list_prim_u_8_strict(self, serializer);
+    }
   }
 
   @protected
@@ -587,8 +2512,121 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  void sse_encode_i_32(int self, SseSerializer serializer) {
+  void sse_encode_usize(BigInt self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    serializer.buffer.putInt32(self);
+    serializer.buffer.putBigUint64(self);
   }
+}
+
+@sealed
+class FbNodeImpl extends RustOpaque implements FbNode {
+  // Not to be used by end users
+  FbNodeImpl.frbInternalDcoDecode(List<dynamic> wire)
+    : super.frbInternalDcoDecode(wire, _kStaticData);
+
+  // Not to be used by end users
+  FbNodeImpl.frbInternalSseDecode(BigInt ptr, int externalSizeOnNative)
+    : super.frbInternalSseDecode(ptr, externalSizeOnNative, _kStaticData);
+
+  static final _kStaticData = RustArcStaticData(
+    rustArcIncrementStrongCount:
+        RustLib.instance.api.rust_arc_increment_strong_count_FbNode,
+    rustArcDecrementStrongCount:
+        RustLib.instance.api.rust_arc_decrement_strong_count_FbNode,
+    rustArcDecrementStrongCountPtr:
+        RustLib.instance.api.rust_arc_decrement_strong_count_FbNodePtr,
+  );
+
+  Future<void> cancel({required FbItemId id}) =>
+      RustLib.instance.api.crateApiNodeFbNodeCancel(that: this, id: id);
+
+  Future<FbCircle> circle() =>
+      RustLib.instance.api.crateApiNodeFbNodeCircle(that: this);
+
+  Future<void> confirmRelay({required FbItemId id, required bool allow}) =>
+      RustLib.instance.api.crateApiNodeFbNodeConfirmRelay(
+        that: this,
+        id: id,
+        allow: allow,
+      );
+
+  Future<String> createPairingTicket() =>
+      RustLib.instance.api.crateApiNodeFbNodeCreatePairingTicket(that: this);
+
+  Future<void> delete({required FbItemId id}) =>
+      RustLib.instance.api.crateApiNodeFbNodeDelete(that: this, id: id);
+
+  Future<FbDevice> device() =>
+      RustLib.instance.api.crateApiNodeFbNodeDevice(that: this);
+
+  Future<void> download({required FbItemId id}) =>
+      RustLib.instance.api.crateApiNodeFbNodeDownload(that: this, id: id);
+
+  /// Subscribes to `node.events()`. The first item is always
+  /// `FbEvent::Subscribed`; the forwarding task ends when the node shuts
+  /// down or Dart stops listening.
+  Stream<FbEvent> events() =>
+      RustLib.instance.api.crateApiNodeFbNodeEvents(that: this);
+
+  Future<void> handlePush({required String payload}) => RustLib.instance.api
+      .crateApiNodeFbNodeHandlePush(that: this, payload: payload);
+
+  Future<FbItem?> item({required FbItemId id}) =>
+      RustLib.instance.api.crateApiNodeFbNodeItem(that: this, id: id);
+
+  Future<void> join({required String ticket}) =>
+      RustLib.instance.api.crateApiNodeFbNodeJoin(that: this, ticket: ticket);
+
+  Future<void> leaveCircle() =>
+      RustLib.instance.api.crateApiNodeFbNodeLeaveCircle(that: this);
+
+  Future<void> networkChanged() =>
+      RustLib.instance.api.crateApiNodeFbNodeNetworkChanged(that: this);
+
+  Future<List<FbPairingRequest>> pendingPairingRequests() =>
+      RustLib.instance.api.crateApiNodeFbNodePendingPairingRequests(that: this);
+
+  Future<void> removeMember({required String deviceId}) => RustLib.instance.api
+      .crateApiNodeFbNodeRemoveMember(that: this, deviceId: deviceId);
+
+  Future<void> rename({required String name}) =>
+      RustLib.instance.api.crateApiNodeFbNodeRename(that: this, name: name);
+
+  Future<void> respondPairing({
+    required PlatformInt64 requestId,
+    required bool accept,
+  }) => RustLib.instance.api.crateApiNodeFbNodeRespondPairing(
+    that: this,
+    requestId: requestId,
+    accept: accept,
+  );
+
+  Future<List<FbItemId>> sendFiles({required List<String> paths}) => RustLib
+      .instance
+      .api
+      .crateApiNodeFbNodeSendFiles(that: this, paths: paths);
+
+  Future<FbItemId> sendText({required String text}) =>
+      RustLib.instance.api.crateApiNodeFbNodeSendText(that: this, text: text);
+
+  Future<void> setPushToken({String? token}) => RustLib.instance.api
+      .crateApiNodeFbNodeSetPushToken(that: this, token: token);
+
+  Future<void> setSettings({required FbSettings settings}) => RustLib
+      .instance
+      .api
+      .crateApiNodeFbNodeSetSettings(that: this, settings: settings);
+
+  Future<FbSettings> settings() =>
+      RustLib.instance.api.crateApiNodeFbNodeSettings(that: this);
+
+  Future<void> shutdown() =>
+      RustLib.instance.api.crateApiNodeFbNodeShutdown(that: this);
+
+  Future<List<FbItem>> timeline({FbItemId? before, required int limit}) =>
+      RustLib.instance.api.crateApiNodeFbNodeTimeline(
+        that: this,
+        before: before,
+        limit: limit,
+      );
 }

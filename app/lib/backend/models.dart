@@ -56,8 +56,9 @@ class DeviceInfo {
   final DevicePlatform platform;
 
   /// First and last four hex characters, for comparing by eye.
-  String get shortId =>
-      id.length <= 12 ? id : '${id.substring(0, 6)}…${id.substring(id.length - 6)}';
+  String get shortId => id.length <= 12
+      ? id
+      : '${id.substring(0, 6)}…${id.substring(id.length - 6)}';
 
   DeviceInfo copyWith({String? name}) =>
       DeviceInfo(id: id, name: name ?? this.name, platform: platform);
@@ -335,6 +336,7 @@ class NodeConfig {
     required this.platform,
     this.serverUrl,
     this.relayUrl,
+    this.downloadDir,
   });
 
   final String dataDir;
@@ -342,6 +344,10 @@ class NodeConfig {
   final DevicePlatform platform;
   final String? serverUrl;
   final String? relayUrl;
+
+  /// Initial download directory (the user can change it in settings).
+  /// `null` lets the backend choose.
+  final String? downloadDir;
 }
 
 /// A device asking to join through a pairing ticket (design.md 3.3).
@@ -377,6 +383,7 @@ class TransferProgress extends BackendEvent {
     required this.total,
     required this.bytesPerSecond,
     required this.via,
+    this.state = FileState.transferring,
   });
 
   final ItemId item;
@@ -384,6 +391,10 @@ class TransferProgress extends BackendEvent {
   final int total;
   final int bytesPerSecond;
   final PeerConnection via;
+
+  /// The file's state after this step (a final `done` progress event, a
+  /// pause for relay confirmation ...).
+  final FileState state;
 }
 
 /// A peer moved between offline, relay and direct.

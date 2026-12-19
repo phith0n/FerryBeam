@@ -37,10 +37,11 @@ use crate::{
     net::{self, Net},
     node::{lock, Inner, MAX_FILES_PER_SEND},
     op::OpBody,
+    pair::Busy,
     proto::{self, XferStatus},
     sanitize,
     store::{FileMeta, FileRow, LocalSource, RelayChoice},
-    types::{ConnState, DeviceId, Event, FileState, ItemId, RelayPolicy},
+    types::{ConnState, DeviceId, Event, FileState, ItemId, RelayPolicy, Upload, UploadState},
     wire::{
         read_frame_timeout, write_frame, ALPN_XFER, CLOSE_NOT_MEMBER, CLOSE_OK, MAX_XFER_FRAME,
     },
@@ -56,6 +57,10 @@ const HEADER_TIMEOUT: Duration = Duration::from_secs(30);
 const TRAILER_TIMEOUT: Duration = Duration::from_secs(60);
 const PROGRESS_EVENT_INTERVAL: Duration = Duration::from_millis(200);
 const PROGRESS_SAVE_INTERVAL: Duration = Duration::from_secs(1);
+const UPLOAD_EVENT_INTERVAL: Duration = Duration::from_millis(500);
+/// A download that has to wait for a direct path says so only after this
+/// long, so a short hiccup does not flash a waiting state.
+const WAIT_NOTICE: Duration = Duration::from_secs(1);
 /// Idle transfer connections are closed after this long.
 const XFER_IDLE: Duration = Duration::from_secs(30);
 /// Stream reset code used when the source changed mid-transfer.
@@ -249,6 +254,9 @@ struct PolicyWatch {
     path: watch::Receiver<ConnState>,
     policy: watch::Receiver<u64>,
     path_override: watch::Receiver<Option<ConnState>>,
+    /// Since when the path has been the relay without interruption, as seen
+    /// by [`PolicyWatch::observe`].
+    relay_since: Option<Instant>,
 }
 
 impl PolicyWatch {
@@ -257,11 +265,29 @@ impl PolicyWatch {
             path,
             policy: inner.policy_gen.subscribe(),
             path_override: inner.path_override.subscribe(),
+            relay_since: None,
         }
     }
 
     fn path(&self, inner: &Inner) -> ConnState {
         effective_path(inner, *self.path.borrow())
+    }
+
+    /// Like [`PolicyWatch::path`], and keeps track of how long the path has
+    /// been the relay.
+    fn observe(&mut self, inner: &Inner) -> ConnState {
+        let path = self.path(inner);
+        if path == ConnState::Relay {
+            self.relay_since.get_or_insert_with(Instant::now);
+        } else {
+            self.relay_since = None;
+        }
+        path
+    }
+
+    /// How long the path has been the relay without interruption.
+    fn on_relay_for(&self) -> Duration {
+        self.relay_since.map(|t| t.elapsed()).unwrap_or_default()
     }
 
     /// Resolves when the path, the settings, a relay answer or the test
@@ -287,7 +313,6 @@ impl PolicyWatch {
 pub(crate) struct XferConn {
     pub conn: Connection,
     path: watch::Receiver<ConnState>,
-    opened: Instant,
     users: Arc<AtomicUsize>,
     last_used: Arc<Mutex<Instant>>,
 }
@@ -337,7 +362,6 @@ async fn xfer_conn(inner: &Arc<Inner>, net: &Arc<Net>, peer: &DeviceId) -> Resul
     let x = XferConn {
         path: net::watch_paths(&inner.rt, &conn),
         conn,
-        opened: Instant::now(),
         users: Arc::new(AtomicUsize::new(0)),
         last_used: Arc::new(Mutex::new(Instant::now())),
     };
@@ -489,6 +513,8 @@ async fn serve_stream(
     path_rx: watch::Receiver<ConnState>,
     permit: Option<OwnedSemaphorePermit>,
 ) -> Result<()> {
+    // Counted until this task has let go of the file (see shutdown).
+    let _io = Busy::new(&inner.io_busy);
     let request: proto::XferRequest =
         read_frame_timeout(&mut recv, MAX_XFER_FRAME, REQUEST_TIMEOUT).await?;
     let reply = |status: XferStatus, size: u64| proto::XferHeader {
@@ -569,6 +595,8 @@ async fn serve_stream(
 
     let mut watch = PolicyWatch::new(inner, path_rx);
     let mut left = size - request.offset;
+    let mut upload =
+        UploadTracker::start(inner, id, remote, request.offset, size, watch.path(inner));
     while left > 0 {
         // Policy is checked for every chunk, so a path change mid-transfer
         // pauses or resumes the stream without breaking it.
@@ -595,6 +623,7 @@ async fn serve_stream(
             .map_err(|e| Error::Network(e.to_string()))?;
         left -= n as u64;
         inner.bytes_served.fetch_add(n as u64, Ordering::Relaxed);
+        upload.progress(size - left, watch.path(inner));
         #[cfg(feature = "test-utils")]
         if let Some(delay) = inner.cfg.test.send_chunk_delay {
             tokio::time::sleep(delay).await;
@@ -633,8 +662,88 @@ async fn serve_stream(
     let _ = send.finish();
     // Keep the stream alive until the receiver has everything.
     let _ = tokio::time::timeout(TRAILER_TIMEOUT, send.stopped()).await;
+    upload.finish();
     drop(permit);
     Ok(())
+}
+
+/// Publishes one running upload: keeps `Inner::uploads` current and emits
+/// [`Event::UploadProgress`]. Dropping it without `finish` reports the
+/// upload as aborted.
+struct UploadTracker {
+    inner: Arc<Inner>,
+    info: Upload,
+    last_event: Instant,
+    finished: bool,
+}
+
+impl UploadTracker {
+    fn start(
+        inner: &Arc<Inner>,
+        item: ItemId,
+        peer: DeviceId,
+        offset: u64,
+        total: u64,
+        path: ConnState,
+    ) -> Self {
+        let info = Upload {
+            upload_id: inner.next_id(),
+            item,
+            peer,
+            bytes_sent: offset,
+            total,
+            path,
+        };
+        lock(&inner.uploads).insert(info.upload_id, info.clone());
+        let tracker = Self {
+            inner: inner.clone(),
+            info,
+            last_event: Instant::now(),
+            finished: false,
+        };
+        tracker.emit(UploadState::Sending);
+        tracker
+    }
+
+    fn emit(&self, state: UploadState) {
+        self.inner.emit(Event::UploadProgress {
+            upload_id: self.info.upload_id,
+            item: self.info.item,
+            peer: self.info.peer,
+            state,
+            bytes_sent: self.info.bytes_sent,
+            total: self.info.total,
+            path: self.info.path,
+        });
+    }
+
+    fn progress(&mut self, bytes_sent: u64, path: ConnState) {
+        self.info.bytes_sent = bytes_sent;
+        self.info.path = path;
+        if let Some(entry) = lock(&self.inner.uploads).get_mut(&self.info.upload_id) {
+            entry.bytes_sent = bytes_sent;
+            entry.path = path;
+        }
+        if self.last_event.elapsed() >= UPLOAD_EVENT_INTERVAL {
+            self.last_event = Instant::now();
+            self.emit(UploadState::Sending);
+        }
+    }
+
+    fn finish(mut self) {
+        self.finished = true;
+    }
+}
+
+impl Drop for UploadTracker {
+    fn drop(&mut self) {
+        lock(&self.inner.uploads).remove(&self.info.upload_id);
+        self.emit(if self.finished {
+            UploadState::Done
+        } else {
+            UploadState::Aborted
+        });
+    }
 }
 
 // ---------------------------------------------------------------- receiving
@@ -948,6 +1057,8 @@ enum End {
 
 impl DownloadTask {
     async fn run(self) {
+        // Counted until the task has let go of its files (see shutdown).
+        let _io = Busy::new(&self.inner.io_busy);
         let end = self.drive().await;
         let inner = &self.inner;
         let total = self.meta.size;
@@ -1154,10 +1265,14 @@ impl DownloadTask {
             Err(e) => return Self::fail(e),
         };
         let mtime = fs::metadata(&final_path).map(|m| mtime_ns(&m)).unwrap_or(0);
-        if let Err(e) = inner
-            .store
-            .set_file_done(&self.item, &final_path, total, mtime, &hash)
-        {
+        if let Err(e) = inner.store.set_file_done(
+            &self.item,
+            &final_path,
+            total,
+            mtime,
+            &hash,
+            self.current_path(),
+        ) {
             return Self::fail(e);
         }
         info!(item = %self.item, "download complete");
@@ -1184,12 +1299,13 @@ impl DownloadTask {
             .unwrap_or(RelayChoice::Unset)
     }
 
-    fn gate(&self, watch: &PolicyWatch) -> Gate {
+    fn gate(&self, watch: &mut PolicyWatch) -> Gate {
         let inner = &self.inner;
-        self.set_path(watch.path(inner));
+        let path = watch.observe(inner);
+        self.set_path(path);
         receiver_gate(
             inner.settings().relay_policy,
-            watch.path(inner),
+            path,
             self.meta.size,
             inner.cfg.tuning.relay_confirm_threshold,
             self.relay_choice(),
@@ -1198,40 +1314,49 @@ impl DownloadTask {
 
     /// Blocks until the policy allows pulling bytes. Releases the download
     /// slot while waiting so other downloads are not held up.
+    ///
+    /// The relay is often a passing state: a fresh connection starts on it
+    /// and upgrades within moments, and an established one can drop to it
+    /// briefly. While waiting nothing is read, so no file byte crosses the
+    /// relay; the user is only asked once the path has stayed on the relay
+    /// for `relay_grace`, and a waiting state is only shown once the wait
+    /// becomes noticeable.
     async fn wait_for_gate(
         &self,
         watch: &mut PolicyWatch,
         permit: &mut Option<OwnedSemaphorePermit>,
-        opened: Instant,
         done: u64,
     ) -> std::result::Result<(), FetchError> {
         let inner = &self.inner;
         let total = self.meta.size;
+        let grace = inner.cfg.tuning.relay_grace;
         let mut shown: Option<Gate> = None;
         loop {
             let gate = self.gate(watch);
             if gate == Gate::Open {
                 break;
             }
-            // A fresh connection usually starts on the relay and upgrades
-            // within moments; do not bother the user before that.
-            let grace = inner
-                .cfg
-                .tuning
-                .relay_grace
-                .saturating_sub(opened.elapsed());
-            if shown.is_none() && !grace.is_zero() {
+            let waited = watch.on_relay_for();
+            // What to show now, and when to look again at the latest.
+            let (show, recheck) = if gate == Gate::NeedConfirm && waited < grace {
+                (Gate::WaitDirect, Some(grace - waited))
+            } else {
+                (gate, None)
+            };
+            let notice = WAIT_NOTICE.min(grace);
+            if show == Gate::WaitDirect && shown.is_none() && waited < notice {
+                // Too short to mention yet.
                 tokio::select! {
                     _ = self.cancel.cancelled() => return Err(FetchError::Cancelled),
                     _ = watch.changed() => {}
-                    _ = tokio::time::sleep(grace) => {}
+                    _ = tokio::time::sleep(notice - waited) => {}
                 }
                 continue;
             }
-            if shown != Some(gate) {
-                shown = Some(gate);
+            if shown != Some(show) {
+                shown = Some(show);
                 permit.take();
-                match gate {
+                match show {
                     Gate::NeedConfirm => {
                         set_state(
                             inner,
@@ -1259,6 +1384,7 @@ impl DownloadTask {
             tokio::select! {
                 _ = self.cancel.cancelled() => return Err(FetchError::Cancelled),
                 _ = watch.changed() => {}
+                _ = tokio::time::sleep(recheck.unwrap_or(Duration::MAX)), if recheck.is_some() => {}
             }
             if *watch.path.borrow() == ConnState::Offline {
                 return Err(FetchError::Transient(
@@ -1335,8 +1461,7 @@ impl DownloadTask {
         }
         let mut done = offset;
 
-        self.wait_for_gate(&mut watch, &mut permit, x.opened, done)
-            .await?;
+        self.wait_for_gate(&mut watch, &mut permit, done).await?;
 
         let (mut send, mut recv) = x
             .conn
@@ -1376,12 +1501,11 @@ impl DownloadTask {
         let mut last_save = Instant::now();
         let mut left = total - offset;
         while left > 0 {
-            if self.gate(&watch) != Gate::Open {
+            if self.gate(&mut watch) != Gate::Open {
                 // Stop reading: flow control pauses the sender. The stream
                 // stays open and continues when the gate opens again.
                 let _ = inner.store.set_file_progress(&item, done);
-                self.wait_for_gate(&mut watch, &mut permit, x.opened, done)
-                    .await?;
+                self.wait_for_gate(&mut watch, &mut permit, done).await?;
                 set_state(inner, &item, FileState::Downloading, None, done, total);
             }
             let want = left.min(CHUNK as u64) as usize;

@@ -259,6 +259,16 @@ pub enum ConnState {
 }
 
 impl ConnState {
+    /// Parses a name produced by [`ConnState::as_str`].
+    pub fn parse(s: &str) -> Option<ConnState> {
+        match s {
+            "offline" => Some(ConnState::Offline),
+            "relay" => Some(ConnState::Relay),
+            "direct" => Some(ConnState::Direct),
+            _ => None,
+        }
+    }
+
     /// Lowercase name.
     pub fn as_str(&self) -> &'static str {
         match self {
@@ -452,6 +462,11 @@ pub struct FileItem {
     /// Path the running download currently uses: `Direct` or `Relay`.
     /// `Offline` when no transfer connection is in use for this item.
     pub path: ConnState,
+    /// For `Done` items downloaded by this device: the path the transfer was
+    /// on when it completed (`Direct` or `Relay`). Persisted. `None` for
+    /// other states, for files this device sent, and for files completed by
+    /// an older version.
+    pub done_path: Option<ConnState>,
 }
 
 /// Content of a timeline item.
@@ -500,6 +515,52 @@ pub struct Settings {
     pub server_url: Option<String>,
 }
 
+/// State of the built-in server client, see `Node::server_status`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ServerStatus {
+    /// A server url is set and the built-in client is in use (no custom
+    /// `offline_delivery`).
+    pub configured: bool,
+    /// Configured, and the relay policy is not `Offline`.
+    pub active: bool,
+    /// The server holds this device's registration (as far as this node
+    /// knows).
+    pub registered: bool,
+    /// Queued mailbox deliveries (one per operation and recipient).
+    pub pending_deliveries: u64,
+}
+
+/// Phase of an upload, see [`Event::UploadProgress`].
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UploadState {
+    /// Another device is downloading the file from this one.
+    Sending,
+    /// The other device received everything it asked for.
+    Done,
+    /// The stream ended early (connection lost, cancelled by the receiver,
+    /// source file changed). The receiver may come back for the rest.
+    Aborted,
+}
+
+/// A file this device is currently serving to another device.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Upload {
+    /// Identifies this upload stream (unique while the node runs).
+    pub upload_id: u64,
+    /// The file item.
+    pub item: ItemId,
+    /// Device that is downloading it.
+    pub peer: DeviceId,
+    /// Position in the file reached so far (starts at the offset the
+    /// receiver resumed from).
+    pub bytes_sent: u64,
+    /// File size.
+    pub total: u64,
+    /// Path the transfer connection currently uses.
+    pub path: ConnState,
+}
+
 /// Events emitted by a node. Delivered to every subscriber.
 #[derive(Clone, Debug, Serialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
@@ -524,6 +585,25 @@ pub enum Event {
         /// Path the transfer connection uses right now (`Direct` / `Relay`);
         /// `Offline` while no connection is in use (queued, waiting for a
         /// peer). For `Done` it is the path the last bytes travelled on.
+        path: ConnState,
+    },
+    /// Progress of a file this device serves to another device. One event
+    /// when the upload starts, about two per second while bytes flow, one
+    /// when it ends. The same data can be read with `Node::uploads`.
+    UploadProgress {
+        /// Identifies the upload stream.
+        upload_id: u64,
+        /// File item.
+        item: ItemId,
+        /// Device that is downloading it.
+        peer: DeviceId,
+        /// Phase.
+        state: UploadState,
+        /// Position in the file reached so far.
+        bytes_sent: u64,
+        /// File size.
+        total: u64,
+        /// Path the transfer connection uses.
         path: ConnState,
     },
     /// Connection state of a peer changed.

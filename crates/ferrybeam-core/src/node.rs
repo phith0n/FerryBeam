@@ -28,11 +28,12 @@ use crate::{
     net::{self, Net, PeerSlot},
     op::{Op, OpBody},
     pair::PairingState,
+    server_link::{self, ServerLink},
     store::{LocalSource, Outcome, Store},
     ticket::PairingTicket,
     types::{
         Circle, ConnState, DeviceId, DeviceInfo, Event, FileState, ItemContent, ItemId, Member,
-        Platform, RelayPolicy, Settings, TimelineItem,
+        Platform, RelayPolicy, ServerStatus, Settings, TimelineItem, Upload,
     },
     xfer::{self, DownloadHandle},
 };
@@ -80,8 +81,18 @@ pub(crate) struct Inner {
     pub download_slots: Arc<Semaphore>,
     pub delivery: Arc<dyn OfflineDelivery>,
     pub has_delivery: bool,
+    /// Built-in server client (registration, mailbox, wake).
+    pub server: ServerLink,
     pub shutdown: CancellationToken,
     pub next_id: AtomicU64,
+    /// Random value identifying this run of the node (see `SyncHello`).
+    pub instance: [u8; 16],
+    /// Number of answered pairing requests whose reply is still on its way.
+    pub pairing_busy: watch::Sender<usize>,
+    /// Number of running tasks that hold files open (downloads, uploads).
+    pub io_busy: watch::Sender<usize>,
+    /// Files currently being served to other devices, by upload id.
+    pub uploads: Mutex<HashMap<u64, Upload>>,
     /// File bytes written to transfer streams since start (diagnostics).
     pub bytes_served: AtomicU64,
     data_lock: Mutex<Option<DataDirLock>>,
@@ -165,8 +176,12 @@ impl Inner {
                 origin,
             }));
         }
-        if origin.is_none() && self.has_delivery {
-            self.deliver_offline(&outcome.applied);
+        if origin.is_none() {
+            if self.has_delivery {
+                self.deliver_offline(&outcome.applied);
+            } else {
+                server_link::enqueue(self, &outcome.applied);
+            }
         }
         for id in &outcome.deleted {
             xfer::cancel_download(self, id);
@@ -199,8 +214,9 @@ impl Inner {
                     _ => continue,
                 };
                 if limit.is_none_or(|l| size <= l) {
-                    if let Err(e) = xfer::start_download(self, *id) {
-                        debug!(item = %id, "automatic download not started: {e}");
+                    match xfer::start_download(self, *id) {
+                        Ok(()) => server_link::wake_for_file(self, id),
+                        Err(e) => debug!(item = %id, "automatic download not started: {e}"),
                     }
                 }
             }
@@ -251,6 +267,19 @@ impl Inner {
                 });
             }
         }
+    }
+
+    /// Decrypts a mailbox envelope (one operation, or a batch) and applies
+    /// what is inside. See [`Node::ingest_envelope`].
+    pub fn ingest_envelope(self: &Arc<Self>, envelope: &[u8]) -> Result<bool> {
+        let ops = envelope::open_all(envelope, &self.secret)?;
+        let outcome = self.store.ingest(&ops, hlc::wall_ms())?;
+        if outcome.applied.is_empty() && (!outcome.deferred.is_empty() || outcome.refused > 0) {
+            return Err(Error::NotMember);
+        }
+        let new = !outcome.is_noop();
+        self.after_ingest(outcome, None);
+        Ok(new)
     }
 
     /// This device learned (from a valid operation) that it was removed.
@@ -490,8 +519,13 @@ impl Node {
             conn_gen: watch::channel(0).0,
             downloads: Mutex::new(HashMap::new()),
             delivery,
+            server: ServerLink::new(),
             shutdown: CancellationToken::new(),
             next_id: AtomicU64::new(1),
+            instance: rand::random(),
+            pairing_busy: watch::channel(0).0,
+            io_busy: watch::channel(0).0,
+            uploads: Mutex::new(HashMap::new()),
             bytes_served: AtomicU64::new(0),
             data_lock: Mutex::new(Some(data_lock)),
         });
@@ -506,7 +540,16 @@ impl Node {
                 None,
             )?;
         }
+        if server_link::active(&inner) {
+            // The official relay refuses devices the server does not know,
+            // so try to register first; never wait long for it.
+            let timeout = inner.cfg.tuning.server_register_timeout;
+            if !server_link::ensure_registered(&inner, timeout).await {
+                info!("server not reachable at start; continuing, registration retries in the background");
+            }
+        }
         net::start(&inner).await?;
+        server_link::spawn(&inner);
         xfer::resume_downloads(&inner);
         info!(device = %me.short(), "node started");
         Ok(Node { inner })
@@ -655,7 +698,30 @@ impl Node {
 
     /// Answers a [`Event::PairingRequest`].
     pub fn respond_pairing(&self, request_id: u64, accept: bool) -> Result<()> {
-        lock(&self.inner.pairing).respond(request_id, accept)
+        lock(&self.inner.pairing).respond(request_id, accept, &self.inner.pairing_busy, None)
+    }
+
+    /// Answers a [`Event::PairingRequest`] and waits until the other device
+    /// has received the answer.
+    ///
+    /// With `accept = true` this resolves to `Ok` once the joining device
+    /// confirmed that it adopted the circle, and to
+    /// [`Error::PairingInterrupted`] if it disconnected or did not confirm
+    /// within ten seconds. In the latter case the device is listed as a
+    /// member here but may not know it; pairing it again with a new ticket
+    /// repairs that, `remove_member` undoes it. With `accept = false` it
+    /// resolves once the refusal was sent.
+    pub async fn respond_pairing_wait(&self, request_id: u64, accept: bool) -> Result<()> {
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+        lock(&self.inner.pairing).respond(
+            request_id,
+            accept,
+            &self.inner.pairing_busy,
+            Some(done_tx),
+        )?;
+        done_rx
+            .await
+            .map_err(|_| Error::PairingInterrupted("the node stopped".into()))?
     }
 
     /// Join requests that are still waiting for an answer.
@@ -713,6 +779,8 @@ impl Node {
         }));
         if inner.has_delivery {
             inner.deliver_offline(std::slice::from_ref(&op));
+        } else {
+            server_link::deliver_now(inner, &op);
         }
         // Give connected peers a moment to receive the operation before the
         // connections are torn down.
@@ -813,9 +881,22 @@ impl Node {
         }
     }
 
+    /// Files this device is serving to other devices right now (one entry
+    /// per running upload stream), in the order they started. Use it to
+    /// decide whether the app must stay alive (Android foreground service)
+    /// and to show upload progress; changes are announced by
+    /// [`Event::UploadProgress`].
+    pub fn uploads(&self) -> Vec<Upload> {
+        let mut list: Vec<Upload> = lock(&self.inner.uploads).values().cloned().collect();
+        list.sort_by_key(|u| u.upload_id);
+        list
+    }
+
     /// Starts (or retries) downloading a file item.
     pub fn download(&self, item: ItemId) -> Result<()> {
-        xfer::start_download(&self.inner, item)
+        xfer::start_download(&self.inner, item)?;
+        server_link::wake_for_file(&self.inner, &item);
+        Ok(())
     }
 
     /// Cancels a running or waiting download and discards the partial file.
@@ -878,8 +959,12 @@ impl Node {
             }
         }
         if let Some(url) = &new.server_url {
-            if url.trim().is_empty() {
+            let url = url.trim();
+            if url.is_empty() {
                 new.server_url = None;
+            } else {
+                server_link::validate_url(url)?;
+                new.server_url = Some(url.to_string());
             }
         }
         if !new.download_dir.is_absolute() {
@@ -896,6 +981,7 @@ impl Node {
         save_settings(&inner.store, &new)?;
         *inner.settings.write().unwrap_or_else(|e| e.into_inner()) = new.clone();
         inner.bump_policy();
+        server_link::settings_changed(inner);
         let offline_changed = (old.relay_policy == RelayPolicy::Offline)
             != (new.relay_policy == RelayPolicy::Offline);
         if offline_changed || old.relay_url != new.relay_url {
@@ -904,49 +990,77 @@ impl Node {
             let node = inner.clone();
             inner
                 .rt
-                .spawn(async move { net::restart(&node).await })
+                .spawn(async move {
+                    // Leaving `Offline` with a server: register before the
+                    // relay is dialed (no-op otherwise).
+                    let timeout = node.cfg.tuning.server_register_timeout;
+                    server_link::ensure_registered(&node, timeout).await;
+                    net::restart(&node).await
+                })
                 .await
                 .map_err(|e| Error::Network(format!("endpoint restart failed: {e}")))??;
         }
         Ok(())
     }
 
-    /// Registers the push token of this device with the server.
+    /// Sets (or clears, with `None`) the push token of this device and
+    /// registers it with the server.
     ///
-    /// Reserved for phase two (server mailbox and push); returns
-    /// [`Error::Unsupported`] for now.
-    pub async fn set_push_token(&self, _token: Option<String>) -> Result<()> {
-        Err(Error::Unsupported(
-            "push tokens need the server client (phase two)".into(),
-        ))
+    /// The token is saved in any case. Without a configured server (or with
+    /// a custom `offline_delivery`) the call returns [`Error::Unsupported`];
+    /// the saved token is used once a server url is set. With a server the
+    /// registration happens in the background (also under the `Offline`
+    /// policy it waits until the policy allows the server).
+    /// Errors: `InvalidArgument` (token longer than 4096 bytes or with
+    /// whitespace), `Storage`, `Unsupported`.
+    pub async fn set_push_token(&self, token: Option<String>) -> Result<()> {
+        let inner = &self.inner;
+        let token = token
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty());
+        if let Some(t) = &token {
+            if t.len() > 4096 || t.chars().any(char::is_whitespace) {
+                return Err(Error::InvalidArgument(
+                    "push token must be 1-4096 bytes without whitespace".into(),
+                ));
+            }
+        }
+        inner
+            .store
+            .set_setting(server_link::PUSH_TOKEN_KEY, token.as_deref())?;
+        if !server_link::configured(inner) {
+            return Err(Error::Unsupported(
+                "no server is configured; the token was saved for later".into(),
+            ));
+        }
+        server_link::request_register(inner);
+        Ok(())
     }
 
-    /// Handles a push payload after the app was woken up.
+    /// Handles a push payload after the app was woken up: the JSON form of
+    /// the FCM `data` map, `{"t": "mail"|"wake", "from": "<hex>", "p": "<base64>"}`.
     ///
-    /// Reserved for phase two; returns [`Error::Unsupported`] for now. The
-    /// envelope part already works through [`Node::ingest_envelope`].
-    pub async fn handle_push(&self, _payload: &str) -> Result<()> {
-        Err(Error::Unsupported(
-            "push handling needs the server client (phase two)".into(),
-        ))
+    /// Applies the embedded envelope (if any) right away, then reads the
+    /// mailbox (waits for it, bounded by the request timeout) and dials the
+    /// sender. A failing mailbox read is not an error: it is retried in the
+    /// background. Errors: `InvalidArgument` (payload is not valid JSON of
+    /// that shape), `Unsupported` (no server configured).
+    pub async fn handle_push(&self, payload: &str) -> Result<()> {
+        server_link::handle_push(&self.inner, payload).await
+    }
+
+    /// State of the built-in server client.
+    pub fn server_status(&self) -> ServerStatus {
+        server_link::status(&self.inner)
     }
 
     /// Decrypts a mailbox envelope addressed to this device and applies the
-    /// operation inside. Returns `true` when the operation was new.
+    /// operation(s) inside. Returns `true` when at least one operation was
+    /// new. Accepts both envelope versions (one operation, or a batch).
     ///
     /// Safe to call with duplicates and in any order relative to direct sync.
     pub fn ingest_envelope(&self, envelope: &[u8]) -> Result<bool> {
-        let inner = &self.inner;
-        let op = envelope::open(envelope, &inner.secret)?;
-        let outcome = inner
-            .store
-            .ingest(std::slice::from_ref(&op), hlc::wall_ms())?;
-        if !outcome.deferred.is_empty() || outcome.refused > 0 {
-            return Err(Error::NotMember);
-        }
-        let new = !outcome.is_noop();
-        inner.after_ingest(outcome, None);
-        Ok(new)
+        self.inner.ingest_envelope(envelope)
     }
 
     /// Subscribes to events. Each call returns an independent stream.
@@ -961,6 +1075,7 @@ impl Node {
             net.endpoint.network_change().await;
         }
         net::kick_all(&self.inner);
+        server_link::network_changed(&self.inner);
     }
 
     /// Waits until every connected peer has exchanged its backlog with this
@@ -997,9 +1112,25 @@ impl Node {
         if inner.shutdown.is_cancelled() {
             return;
         }
+        // A pairing request that was just answered must reach the other
+        // device first; otherwise it would see the pairing fail although
+        // this device already recorded it as a member.
+        let mut busy = inner.pairing_busy.subscribe();
+        let _ = tokio::time::timeout(Duration::from_secs(5), busy.wait_for(|n| *n == 0)).await;
         inner.shutdown.cancel();
         xfer::stop_all_downloads(inner);
         net::stop(inner).await;
+        // Let transfer tasks notice the cancellation and close their files,
+        // then close the database, so that nothing in the data directory is
+        // held open when this returns (it can be deleted right away).
+        let mut io = inner.io_busy.subscribe();
+        if tokio::time::timeout(Duration::from_secs(3), io.wait_for(|n| *n == 0))
+            .await
+            .is_err()
+        {
+            warn!("transfer tasks did not stop in time; files may still be open");
+        }
+        inner.store.close();
         // Allow a new node on the same data directory right away.
         lock(&inner.data_lock).take();
         info!(device = %inner.me.short(), "node stopped");
@@ -1012,6 +1143,15 @@ impl Node {
         self.inner.path_override.send_replace(state);
     }
 
+    /// Test hook: which device dialed the current sync session with `peer`.
+    #[cfg(feature = "test-utils")]
+    pub fn debug_session_dialer(&self, peer: DeviceId) -> Option<DeviceId> {
+        lock(&self.inner.peers)
+            .get(&peer)
+            .and_then(|slot| slot.session.as_ref())
+            .map(|session| session.dialer)
+    }
+
     /// Test hook: the version vector of the local log.
     #[cfg(feature = "test-utils")]
     pub fn debug_version_vector(&self) -> std::collections::BTreeMap<DeviceId, u64> {
@@ -1022,6 +1162,24 @@ impl Node {
     #[cfg(feature = "test-utils")]
     pub fn debug_bytes_served(&self) -> u64 {
         self.inner.bytes_served.load(Ordering::Relaxed)
+    }
+
+    /// Test hook: counters of the built-in server client.
+    #[cfg(feature = "test-utils")]
+    pub fn debug_server_stats(&self) -> std::collections::BTreeMap<&'static str, u64> {
+        let s = &self.inner.server.stats;
+        let get = |c: &AtomicU64| c.load(Ordering::Relaxed);
+        [
+            ("registrations", get(&s.registrations)),
+            ("envelopes_sent", get(&s.envelopes_sent)),
+            ("ops_sent", get(&s.ops_sent)),
+            ("rate_limited", get(&s.rate_limited)),
+            ("envelopes_fetched", get(&s.envelopes_fetched)),
+            ("envelopes_skipped", get(&s.envelopes_skipped)),
+            ("wakes_sent", get(&s.wakes_sent)),
+        ]
+        .into_iter()
+        .collect()
     }
 
     /// Test hook: number of stored operations.

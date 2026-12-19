@@ -103,10 +103,7 @@ class FakeBackend implements FerryBeamBackend {
   @override
   Future<Circle> circle() async => Circle(
     id: _circleId,
-    members: [
-      _members[selfId]!,
-      ..._members.values.where((m) => !m.isSelf),
-    ],
+    members: [_members[selfId]!, ..._members.values.where((m) => !m.isSelf)],
   );
 
   @override
@@ -167,6 +164,11 @@ class FakeBackend implements FerryBeamBackend {
   }
 
   @override
+  Future<List<PairingRequest>> pendingPairingRequests() async => [
+    ..._pending.values,
+  ];
+
+  @override
   Future<void> respondPairing(String requestId, {required bool accept}) async {
     final request = _pending.remove(requestId);
     if (request == null) {
@@ -215,15 +217,15 @@ class FakeBackend implements FerryBeamBackend {
   @override
   Future<void> sendText(String text) async {
     if (text.trim().isEmpty) return;
-    _append(
-      TextItem(id: _nextId(selfId), timestamp: _clock(), text: text),
-    );
+    _append(TextItem(id: _nextId(selfId), timestamp: _clock(), text: text));
   }
 
   @override
   Future<void> sendFiles(List<String> paths) async {
     if (paths.isEmpty) return;
-    final batch = paths.length > 1 ? 'batch-${_clock().microsecondsSinceEpoch}' : null;
+    final batch = paths.length > 1
+        ? 'batch-${_clock().microsecondsSinceEpoch}'
+        : null;
     for (final path in paths) {
       final name = path.split(RegExp(r'[\\/]')).last;
       _items.add(
@@ -395,7 +397,8 @@ class FakeBackend implements FerryBeamBackend {
     required String name,
     required DevicePlatform platform,
   }) {
-    final requestId = 'req-${_pending.length + 1}-${_clock().millisecondsSinceEpoch}';
+    final requestId =
+        'req-${_pending.length + 1}-${_clock().millisecondsSinceEpoch}';
     final id = List.generate(
       32,
       (_) => _random.nextInt(256).toRadixString(16).padLeft(2, '0'),
@@ -521,7 +524,9 @@ class FakeBackend implements FerryBeamBackend {
       _events.add(const TimelineChanged());
       return;
     }
-    _replace(file.copyWith(received: received, bytesPerSecond: rate, via: path));
+    _replace(
+      file.copyWith(received: received, bytesPerSecond: rate, via: path),
+    );
     _events.add(
       TransferProgress(
         item: id,
@@ -556,8 +561,7 @@ class FakeBackend implements FerryBeamBackend {
       'txt' || 'md' => 'text/plain',
       'xlsx' =>
         'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      'docx' =>
-        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      'docx' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
       'apk' => 'application/vnd.android.package-archive',
       _ => 'application/octet-stream',
     };
@@ -570,9 +574,7 @@ class FakeBackend implements FerryBeamBackend {
     _members[phoneId] = Member(
       device: DeviceInfo(
         id: phoneId,
-        name: selfIsPhone
-            ? (chinese ? '书房台式机' : 'Study desktop')
-            : 'Pixel 8',
+        name: selfIsPhone ? (chinese ? '书房台式机' : 'Study desktop') : 'Pixel 8',
         platform: selfIsPhone ? DevicePlatform.windows : DevicePlatform.android,
       ),
       connection: PeerConnection.direct,
@@ -604,12 +606,11 @@ class FakeBackend implements FerryBeamBackend {
       lastSeen: now.subtract(const Duration(hours: 3, minutes: 12)),
     );
 
-    DateTime ago({int days = 0, int hours = 0, int minutes = 0}) => now
-        .subtract(Duration(days: days, hours: hours, minutes: minutes));
+    DateTime ago({int days = 0, int hours = 0, int minutes = 0}) =>
+        now.subtract(Duration(days: days, hours: hours, minutes: minutes));
 
-    void text(String author, DateTime at, String body) => _items.add(
-      TextItem(id: _nextId(author), timestamp: at, text: body),
-    );
+    void text(String author, DateTime at, String body) =>
+        _items.add(TextItem(id: _nextId(author), timestamp: at, text: body));
     FileItem file(
       String author,
       DateTime at,
@@ -663,7 +664,11 @@ class FakeBackend implements FerryBeamBackend {
       482 * 1024,
       FileState.local,
     );
-    text(phoneId, ago(hours: 5, minutes: 22), 'https://docs.rs/iroh/latest/iroh/');
+    text(
+      phoneId,
+      ago(hours: 5, minutes: 22),
+      'https://docs.rs/iroh/latest/iroh/',
+    );
     text(
       selfId,
       ago(hours: 5, minutes: 20),
@@ -710,7 +715,9 @@ class FakeBackend implements FerryBeamBackend {
     text(
       phoneId,
       ago(minutes: 2),
-      zh ? '验证码 480 216，10 分钟内有效' : 'Your code is 480 216. It expires in 10 minutes.',
+      zh
+          ? '验证码 480 216，10 分钟内有效'
+          : 'Your code is 480 216. It expires in 10 minutes.',
     );
 
     // Put the two large files into the states the UI most needs to show: one

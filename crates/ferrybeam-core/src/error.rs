@@ -33,6 +33,11 @@ pub enum Error {
     /// The host could not be reached with the addresses in the ticket.
     #[error("could not reach the other device: {0}")]
     PairingUnreachable(String),
+    /// The other device was reached, but the connection broke before the
+    /// pairing finished (it shut down, lost its network, ...). Nothing was
+    /// changed on this device; try again with a new ticket.
+    #[error("the pairing was interrupted: {0}")]
+    PairingInterrupted(String),
     /// This device already shares a circle with other devices.
     #[error("this device already belongs to a circle with other devices; leave it first")]
     AlreadyInCircle,
@@ -94,6 +99,7 @@ impl Error {
             Error::PairingRejected => ErrorCode::PairingRejected,
             Error::PairingTimeout => ErrorCode::PairingTimeout,
             Error::PairingUnreachable(_) => ErrorCode::PairingUnreachable,
+            Error::PairingInterrupted(_) => ErrorCode::PairingInterrupted,
             Error::AlreadyInCircle => ErrorCode::AlreadyInCircle,
             Error::NotMember => ErrorCode::NotMember,
             Error::NotFound(_) => ErrorCode::NotFound,
@@ -132,6 +138,9 @@ pub enum ErrorCode {
     PairingTimeout,
     /// See [`Error::PairingUnreachable`].
     PairingUnreachable,
+    /// See [`Error::PairingInterrupted`]. Also sent as an event on the host
+    /// when a device it accepted did not confirm that it joined.
+    PairingInterrupted,
     /// See [`Error::AlreadyInCircle`].
     AlreadyInCircle,
     /// See [`Error::NotMember`].
@@ -168,6 +177,13 @@ pub enum ErrorCode {
     RemovedFromCircle,
     /// No member that holds the file is reachable right now (event only).
     NoSource,
+    /// The recipient's server mailbox is full; delivery is retried later
+    /// (event only).
+    MailboxFull,
+    /// The server refused delivery to a member: it is not registered or does
+    /// not allow this device (event only). Queued operations for it are
+    /// dropped; direct sync still delivers them later.
+    MailboxForbidden,
 }
 
 impl ErrorCode {
@@ -181,6 +197,7 @@ impl ErrorCode {
             ErrorCode::PairingRejected => "pairing_rejected",
             ErrorCode::PairingTimeout => "pairing_timeout",
             ErrorCode::PairingUnreachable => "pairing_unreachable",
+            ErrorCode::PairingInterrupted => "pairing_interrupted",
             ErrorCode::AlreadyInCircle => "already_in_circle",
             ErrorCode::NotMember => "not_member",
             ErrorCode::NotFound => "not_found",
@@ -199,6 +216,8 @@ impl ErrorCode {
             ErrorCode::Shutdown => "shutdown",
             ErrorCode::RemovedFromCircle => "removed_from_circle",
             ErrorCode::NoSource => "no_source",
+            ErrorCode::MailboxFull => "mailbox_full",
+            ErrorCode::MailboxForbidden => "mailbox_forbidden",
         }
     }
 }
@@ -214,6 +233,7 @@ impl ErrorCode {
             ErrorCode::PairingRejected,
             ErrorCode::PairingTimeout,
             ErrorCode::PairingUnreachable,
+            ErrorCode::PairingInterrupted,
             ErrorCode::AlreadyInCircle,
             ErrorCode::NotMember,
             ErrorCode::NotFound,
@@ -232,6 +252,8 @@ impl ErrorCode {
             ErrorCode::Shutdown,
             ErrorCode::RemovedFromCircle,
             ErrorCode::NoSource,
+            ErrorCode::MailboxFull,
+            ErrorCode::MailboxForbidden,
         ];
         ALL.iter().copied().find(|c| c.as_str() == s)
     }

@@ -65,6 +65,10 @@ pub(crate) struct SessionHandle {
     pub acked: Arc<Mutex<BTreeMap<DeviceId, u64>>>,
     /// The peer finished sending its backlog on this session.
     pub peer_backlog_done: Arc<AtomicBool>,
+    /// The peer's instance value from its hello (empty = unknown).
+    pub peer_instance: Vec<u8>,
+    /// Lets a newer connection check whether this session still answers.
+    pub liveness: sync::Liveness,
 }
 
 /// Per-member connection bookkeeping.
@@ -282,6 +286,11 @@ async fn start_locked(inner: &Arc<Inner>) -> Result<()> {
         .setting("bind_port")?
         .and_then(|p| p.parse::<u16>().ok())
         .filter(|p| *p != 0);
+    // An endpoint of this process that was just stopped may still be
+    // closing in the background and holding that port; wait for it.
+    if let Some(port) = saved_port {
+        wait_for_port_release(port).await;
+    }
     let mut endpoint = None;
     let mut last_err = String::new();
     let attempts: &[Option<u16>] = match (saved_port, relay_only) {
@@ -365,22 +374,24 @@ async fn start_locked(inner: &Arc<Inner>) -> Result<()> {
 /// Stops the endpoint and every session.
 pub(crate) async fn stop(inner: &Arc<Inner>) {
     let _guard = inner.net_lock.lock().await;
-    stop_locked(inner).await;
+    stop_locked(inner, false).await;
 }
 
-async fn stop_locked(inner: &Arc<Inner>) {
+async fn stop_locked(inner: &Arc<Inner>, wait_for_close: bool) {
     let net = inner.net.write().unwrap_or_else(|e| e.into_inner()).take();
     let Some(net) = net else {
         return;
     };
     net.cancel.cancel();
     let mut went_offline = Vec::new();
+    let mut had_connections = false;
     {
         let mut peers = lock(&inner.peers);
         for (device, mut slot) in peers.drain() {
             if slot.state != ConnState::Offline {
                 went_offline.push(device);
             }
+            had_connections |= slot.session.is_some() || !slot.incoming.is_empty();
             slot.close_all(CLOSE_OK);
         }
     }
@@ -391,24 +402,73 @@ async fn stop_locked(inner: &Arc<Inner>) {
         });
     }
     inner.bump_peers();
-    // Closes the endpoint; bounded so a dead network cannot stall shutdown.
-    if tokio::time::timeout(Duration::from_secs(5), net.router.shutdown())
-        .await
-        .is_err()
-    {
-        debug!("endpoint close timed out");
+    // Closing the endpoint tells connected peers that we are leaving, which
+    // takes a round trip. It also waits (about three seconds) for dial
+    // attempts to unreachable peers to drain, which nobody benefits from. So
+    // the close runs in the background and is only awaited as long as it is
+    // useful: fully when the endpoint is about to be rebound (the port must
+    // be free), briefly otherwise.
+    let limit = if wait_for_close {
+        Duration::from_secs(5)
+    } else if had_connections {
+        Duration::from_secs(1)
+    } else {
+        Duration::from_millis(150)
+    };
+    let port = net
+        .endpoint
+        .bound_sockets()
+        .iter()
+        .find(|a| a.is_ipv4())
+        .map(|a| a.port());
+    let (released_tx, released_rx) = watch::channel(false);
+    if let Some(port) = port {
+        let mut closing = lock(&CLOSING_PORTS);
+        closing.retain(|(_, done)| !*done.borrow());
+        closing.push((port, released_rx));
+    }
+    let close = inner.rt.spawn(async move {
+        if let Err(e) = net.router.shutdown().await {
+            debug!("endpoint close failed: {e}");
+        }
+        // The sockets are closed when the last handle is dropped.
+        drop(net);
+        let _ = released_tx.send(true);
+    });
+    if tokio::time::timeout(limit, close).await.is_err() {
+        debug!("endpoint close continues in the background");
+    }
+}
+
+/// UDP ports of endpoints of this process whose close is still running in
+/// the background, with a flag that turns true when the port is free.
+static CLOSING_PORTS: Mutex<Vec<(u16, watch::Receiver<bool>)>> = Mutex::new(Vec::new());
+
+/// Waits (bounded) until a previous endpoint of this process has let go of
+/// `port`, so a node restarted in the same process gets its old port back
+/// and the addresses its peers remember stay valid.
+async fn wait_for_port_release(port: u16) {
+    let waiting: Vec<watch::Receiver<bool>> = lock(&CLOSING_PORTS)
+        .iter()
+        .filter(|(p, done)| *p == port && !*done.borrow())
+        .map(|(_, done)| done.clone())
+        .collect();
+    for mut done in waiting {
+        let _ = tokio::time::timeout(Duration::from_secs(5), done.wait_for(|d| *d)).await;
     }
 }
 
 /// Rebinds the endpoint with the current settings.
 pub(crate) async fn restart(inner: &Arc<Inner>) -> Result<()> {
     let _guard = inner.net_lock.lock().await;
-    stop_locked(inner).await;
+    stop_locked(inner, true).await;
     start_locked(inner).await
 }
 
 /// Makes the set of dial loops match the set of active members.
 pub(crate) fn reconcile_peers(inner: &Arc<Inner>) {
+    // Membership may have changed: the server's `allow` list follows.
+    crate::server_link::request_register(inner);
     let Some(net) = inner.net() else {
         return;
     };
@@ -475,7 +535,7 @@ pub(crate) fn kick_all(inner: &Inner) {
     }
 }
 
-fn kick(inner: &Inner, device: &DeviceId) {
+pub(crate) fn kick(inner: &Inner, device: &DeviceId) {
     if let Some(slot) = lock(&inner.peers).get(device) {
         slot.kick.notify_one();
     }

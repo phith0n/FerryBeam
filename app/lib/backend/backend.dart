@@ -39,6 +39,10 @@ abstract interface class FerryBeamBackend {
   /// the ticket issuer's. Completes when the issuer has accepted.
   Future<void> join(String ticket);
 
+  /// `node.pending_pairing_requests()`: join requests still waiting for an
+  /// answer, for a UI that appears after the [PairingRequested] event.
+  Future<List<PairingRequest>> pendingPairingRequests();
+
   /// `node.respond_pairing(request_id, accept)`.
   Future<void> respondPairing(String requestId, {required bool accept});
 

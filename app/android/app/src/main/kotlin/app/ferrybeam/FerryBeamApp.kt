@@ -59,12 +59,12 @@ class FerryBeamApp : Application() {
         val connectivity = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         connectivity.registerDefaultNetworkCallback(
             object : ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: Network) = NativeBridge.notifyNetworkChanged()
+                override fun onAvailable(network: Network) = NativeBridge.notifyNetworkChanged("available")
 
-                override fun onLost(network: Network) = NativeBridge.notifyNetworkChanged()
+                override fun onLost(network: Network) = NativeBridge.notifyNetworkChanged("lost")
 
                 override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) =
-                    NativeBridge.notifyNetworkChanged()
+                    NativeBridge.notifyNetworkChanged("link properties")
             },
         )
     }

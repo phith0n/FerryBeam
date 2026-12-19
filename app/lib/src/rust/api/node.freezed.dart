@@ -1,0 +1,773 @@
+// GENERATED CODE - DO NOT MODIFY BY HAND
+// coverage:ignore-file
+// ignore_for_file: type=lint, type=warning, deprecated_member_use, deprecated_member_use_from_same_package
+// ignore_for_file: unused_element, deprecated_member_use, deprecated_member_use_from_same_package, use_function_type_syntax_for_parameters, unnecessary_const, avoid_init_to_null, invalid_override_different_default_values_named, prefer_expression_function_bodies, annotate_overrides, invalid_annotation_target, unnecessary_question_mark
+
+part of 'node.dart';
+
+// **************************************************************************
+// FreezedGenerator
+// **************************************************************************
+
+// GENERATED CODE - DO NOT MODIFY BY HAND
+// dart format off
+T _$identity<T>(T value) => value;
+/// @nodoc
+mixin _$FbEvent {
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is FbEvent);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'FbEvent()';
+}
+
+
+}
+
+/// @nodoc
+class $FbEventCopyWith<$Res>  {
+$FbEventCopyWith(FbEvent _, $Res Function(FbEvent) __);
+}
+
+
+/// Adds pattern-matching-related methods to [FbEvent].
+extension FbEventPatterns on FbEvent {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( FbEvent_Subscribed value)?  subscribed,TResult Function( FbEvent_TimelineChanged value)?  timelineChanged,TResult Function( FbEvent_CircleChanged value)?  circleChanged,TResult Function( FbEvent_TransferProgress value)?  transferProgress,TResult Function( FbEvent_PeerState value)?  peerState,TResult Function( FbEvent_PairingRequest value)?  pairingRequest,TResult Function( FbEvent_RelayConfirmNeeded value)?  relayConfirmNeeded,TResult Function( FbEvent_Error value)?  error,TResult Function( FbEvent_Lagged value)?  lagged,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case FbEvent_Subscribed() when subscribed != null:
+return subscribed(_that);case FbEvent_TimelineChanged() when timelineChanged != null:
+return timelineChanged(_that);case FbEvent_CircleChanged() when circleChanged != null:
+return circleChanged(_that);case FbEvent_TransferProgress() when transferProgress != null:
+return transferProgress(_that);case FbEvent_PeerState() when peerState != null:
+return peerState(_that);case FbEvent_PairingRequest() when pairingRequest != null:
+return pairingRequest(_that);case FbEvent_RelayConfirmNeeded() when relayConfirmNeeded != null:
+return relayConfirmNeeded(_that);case FbEvent_Error() when error != null:
+return error(_that);case FbEvent_Lagged() when lagged != null:
+return lagged(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( FbEvent_Subscribed value)  subscribed,required TResult Function( FbEvent_TimelineChanged value)  timelineChanged,required TResult Function( FbEvent_CircleChanged value)  circleChanged,required TResult Function( FbEvent_TransferProgress value)  transferProgress,required TResult Function( FbEvent_PeerState value)  peerState,required TResult Function( FbEvent_PairingRequest value)  pairingRequest,required TResult Function( FbEvent_RelayConfirmNeeded value)  relayConfirmNeeded,required TResult Function( FbEvent_Error value)  error,required TResult Function( FbEvent_Lagged value)  lagged,}){
+final _that = this;
+switch (_that) {
+case FbEvent_Subscribed():
+return subscribed(_that);case FbEvent_TimelineChanged():
+return timelineChanged(_that);case FbEvent_CircleChanged():
+return circleChanged(_that);case FbEvent_TransferProgress():
+return transferProgress(_that);case FbEvent_PeerState():
+return peerState(_that);case FbEvent_PairingRequest():
+return pairingRequest(_that);case FbEvent_RelayConfirmNeeded():
+return relayConfirmNeeded(_that);case FbEvent_Error():
+return error(_that);case FbEvent_Lagged():
+return lagged(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( FbEvent_Subscribed value)?  subscribed,TResult? Function( FbEvent_TimelineChanged value)?  timelineChanged,TResult? Function( FbEvent_CircleChanged value)?  circleChanged,TResult? Function( FbEvent_TransferProgress value)?  transferProgress,TResult? Function( FbEvent_PeerState value)?  peerState,TResult? Function( FbEvent_PairingRequest value)?  pairingRequest,TResult? Function( FbEvent_RelayConfirmNeeded value)?  relayConfirmNeeded,TResult? Function( FbEvent_Error value)?  error,TResult? Function( FbEvent_Lagged value)?  lagged,}){
+final _that = this;
+switch (_that) {
+case FbEvent_Subscribed() when subscribed != null:
+return subscribed(_that);case FbEvent_TimelineChanged() when timelineChanged != null:
+return timelineChanged(_that);case FbEvent_CircleChanged() when circleChanged != null:
+return circleChanged(_that);case FbEvent_TransferProgress() when transferProgress != null:
+return transferProgress(_that);case FbEvent_PeerState() when peerState != null:
+return peerState(_that);case FbEvent_PairingRequest() when pairingRequest != null:
+return pairingRequest(_that);case FbEvent_RelayConfirmNeeded() when relayConfirmNeeded != null:
+return relayConfirmNeeded(_that);case FbEvent_Error() when error != null:
+return error(_that);case FbEvent_Lagged() when lagged != null:
+return lagged(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  subscribed,TResult Function( FbItemId? item)?  timelineChanged,TResult Function()?  circleChanged,TResult Function( FbItemId item,  String state,  PlatformInt64 bytesDone,  PlatformInt64 total,  String path)?  transferProgress,TResult Function( String device,  String state)?  peerState,TResult Function( FbPairingRequest request)?  pairingRequest,TResult Function( FbItemId item,  PlatformInt64 size)?  relayConfirmNeeded,TResult Function( String code,  String message,  FbItemId? item)?  error,TResult Function( PlatformInt64 missed)?  lagged,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case FbEvent_Subscribed() when subscribed != null:
+return subscribed();case FbEvent_TimelineChanged() when timelineChanged != null:
+return timelineChanged(_that.item);case FbEvent_CircleChanged() when circleChanged != null:
+return circleChanged();case FbEvent_TransferProgress() when transferProgress != null:
+return transferProgress(_that.item,_that.state,_that.bytesDone,_that.total,_that.path);case FbEvent_PeerState() when peerState != null:
+return peerState(_that.device,_that.state);case FbEvent_PairingRequest() when pairingRequest != null:
+return pairingRequest(_that.request);case FbEvent_RelayConfirmNeeded() when relayConfirmNeeded != null:
+return relayConfirmNeeded(_that.item,_that.size);case FbEvent_Error() when error != null:
+return error(_that.code,_that.message,_that.item);case FbEvent_Lagged() when lagged != null:
+return lagged(_that.missed);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  subscribed,required TResult Function( FbItemId? item)  timelineChanged,required TResult Function()  circleChanged,required TResult Function( FbItemId item,  String state,  PlatformInt64 bytesDone,  PlatformInt64 total,  String path)  transferProgress,required TResult Function( String device,  String state)  peerState,required TResult Function( FbPairingRequest request)  pairingRequest,required TResult Function( FbItemId item,  PlatformInt64 size)  relayConfirmNeeded,required TResult Function( String code,  String message,  FbItemId? item)  error,required TResult Function( PlatformInt64 missed)  lagged,}) {final _that = this;
+switch (_that) {
+case FbEvent_Subscribed():
+return subscribed();case FbEvent_TimelineChanged():
+return timelineChanged(_that.item);case FbEvent_CircleChanged():
+return circleChanged();case FbEvent_TransferProgress():
+return transferProgress(_that.item,_that.state,_that.bytesDone,_that.total,_that.path);case FbEvent_PeerState():
+return peerState(_that.device,_that.state);case FbEvent_PairingRequest():
+return pairingRequest(_that.request);case FbEvent_RelayConfirmNeeded():
+return relayConfirmNeeded(_that.item,_that.size);case FbEvent_Error():
+return error(_that.code,_that.message,_that.item);case FbEvent_Lagged():
+return lagged(_that.missed);}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  subscribed,TResult? Function( FbItemId? item)?  timelineChanged,TResult? Function()?  circleChanged,TResult? Function( FbItemId item,  String state,  PlatformInt64 bytesDone,  PlatformInt64 total,  String path)?  transferProgress,TResult? Function( String device,  String state)?  peerState,TResult? Function( FbPairingRequest request)?  pairingRequest,TResult? Function( FbItemId item,  PlatformInt64 size)?  relayConfirmNeeded,TResult? Function( String code,  String message,  FbItemId? item)?  error,TResult? Function( PlatformInt64 missed)?  lagged,}) {final _that = this;
+switch (_that) {
+case FbEvent_Subscribed() when subscribed != null:
+return subscribed();case FbEvent_TimelineChanged() when timelineChanged != null:
+return timelineChanged(_that.item);case FbEvent_CircleChanged() when circleChanged != null:
+return circleChanged();case FbEvent_TransferProgress() when transferProgress != null:
+return transferProgress(_that.item,_that.state,_that.bytesDone,_that.total,_that.path);case FbEvent_PeerState() when peerState != null:
+return peerState(_that.device,_that.state);case FbEvent_PairingRequest() when pairingRequest != null:
+return pairingRequest(_that.request);case FbEvent_RelayConfirmNeeded() when relayConfirmNeeded != null:
+return relayConfirmNeeded(_that.item,_that.size);case FbEvent_Error() when error != null:
+return error(_that.code,_that.message,_that.item);case FbEvent_Lagged() when lagged != null:
+return lagged(_that.missed);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class FbEvent_Subscribed extends FbEvent {
+  const FbEvent_Subscribed(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is FbEvent_Subscribed);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'FbEvent.subscribed()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class FbEvent_TimelineChanged extends FbEvent {
+  const FbEvent_TimelineChanged({this.item}): super._();
+  
+
+ final  FbItemId? item;
+
+/// Create a copy of FbEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$FbEvent_TimelineChangedCopyWith<FbEvent_TimelineChanged> get copyWith => _$FbEvent_TimelineChangedCopyWithImpl<FbEvent_TimelineChanged>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is FbEvent_TimelineChanged&&(identical(other.item, item) || other.item == item));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,item);
+}
+
+@override
+String toString() {
+    return 'FbEvent.timelineChanged(item: $item)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $FbEvent_TimelineChangedCopyWith<$Res> implements $FbEventCopyWith<$Res> {
+  factory $FbEvent_TimelineChangedCopyWith(FbEvent_TimelineChanged value, $Res Function(FbEvent_TimelineChanged) _then) = _$FbEvent_TimelineChangedCopyWithImpl;
+@useResult
+$Res call({
+ FbItemId? item
+});
+
+
+
+
+}
+/// @nodoc
+class _$FbEvent_TimelineChangedCopyWithImpl<$Res>
+    implements $FbEvent_TimelineChangedCopyWith<$Res> {
+  _$FbEvent_TimelineChangedCopyWithImpl(this._self, this._then);
+
+  final FbEvent_TimelineChanged _self;
+  final $Res Function(FbEvent_TimelineChanged) _then;
+
+/// Create a copy of FbEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? item = freezed,}) {
+  return _then(FbEvent_TimelineChanged(
+item: freezed == item ? _self.item : item // ignore: cast_nullable_to_non_nullable
+as FbItemId?,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class FbEvent_CircleChanged extends FbEvent {
+  const FbEvent_CircleChanged(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is FbEvent_CircleChanged);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'FbEvent.circleChanged()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class FbEvent_TransferProgress extends FbEvent {
+  const FbEvent_TransferProgress({required this.item, required this.state, required this.bytesDone, required this.total, required this.path}): super._();
+  
+
+ final  FbItemId item;
+ final  String state;
+ final  PlatformInt64 bytesDone;
+ final  PlatformInt64 total;
+ final  String path;
+
+/// Create a copy of FbEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$FbEvent_TransferProgressCopyWith<FbEvent_TransferProgress> get copyWith => _$FbEvent_TransferProgressCopyWithImpl<FbEvent_TransferProgress>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is FbEvent_TransferProgress&&(identical(other.item, item) || other.item == item)&&(identical(other.state, state) || other.state == state)&&(identical(other.bytesDone, bytesDone) || other.bytesDone == bytesDone)&&(identical(other.total, total) || other.total == total)&&(identical(other.path, path) || other.path == path));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,item,state,bytesDone,total,path);
+}
+
+@override
+String toString() {
+    return 'FbEvent.transferProgress(item: $item, state: $state, bytesDone: $bytesDone, total: $total, path: $path)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $FbEvent_TransferProgressCopyWith<$Res> implements $FbEventCopyWith<$Res> {
+  factory $FbEvent_TransferProgressCopyWith(FbEvent_TransferProgress value, $Res Function(FbEvent_TransferProgress) _then) = _$FbEvent_TransferProgressCopyWithImpl;
+@useResult
+$Res call({
+ FbItemId item, String state, PlatformInt64 bytesDone, PlatformInt64 total, String path
+});
+
+
+
+
+}
+/// @nodoc
+class _$FbEvent_TransferProgressCopyWithImpl<$Res>
+    implements $FbEvent_TransferProgressCopyWith<$Res> {
+  _$FbEvent_TransferProgressCopyWithImpl(this._self, this._then);
+
+  final FbEvent_TransferProgress _self;
+  final $Res Function(FbEvent_TransferProgress) _then;
+
+/// Create a copy of FbEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? item = null,Object? state = null,Object? bytesDone = null,Object? total = null,Object? path = null,}) {
+  return _then(FbEvent_TransferProgress(
+item: null == item ? _self.item : item // ignore: cast_nullable_to_non_nullable
+as FbItemId,state: null == state ? _self.state : state // ignore: cast_nullable_to_non_nullable
+as String,bytesDone: null == bytesDone ? _self.bytesDone : bytesDone // ignore: cast_nullable_to_non_nullable
+as PlatformInt64,total: null == total ? _self.total : total // ignore: cast_nullable_to_non_nullable
+as PlatformInt64,path: null == path ? _self.path : path // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class FbEvent_PeerState extends FbEvent {
+  const FbEvent_PeerState({required this.device, required this.state}): super._();
+  
+
+ final  String device;
+ final  String state;
+
+/// Create a copy of FbEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$FbEvent_PeerStateCopyWith<FbEvent_PeerState> get copyWith => _$FbEvent_PeerStateCopyWithImpl<FbEvent_PeerState>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is FbEvent_PeerState&&(identical(other.device, device) || other.device == device)&&(identical(other.state, state) || other.state == state));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,device,state);
+}
+
+@override
+String toString() {
+    return 'FbEvent.peerState(device: $device, state: $state)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $FbEvent_PeerStateCopyWith<$Res> implements $FbEventCopyWith<$Res> {
+  factory $FbEvent_PeerStateCopyWith(FbEvent_PeerState value, $Res Function(FbEvent_PeerState) _then) = _$FbEvent_PeerStateCopyWithImpl;
+@useResult
+$Res call({
+ String device, String state
+});
+
+
+
+
+}
+/// @nodoc
+class _$FbEvent_PeerStateCopyWithImpl<$Res>
+    implements $FbEvent_PeerStateCopyWith<$Res> {
+  _$FbEvent_PeerStateCopyWithImpl(this._self, this._then);
+
+  final FbEvent_PeerState _self;
+  final $Res Function(FbEvent_PeerState) _then;
+
+/// Create a copy of FbEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? device = null,Object? state = null,}) {
+  return _then(FbEvent_PeerState(
+device: null == device ? _self.device : device // ignore: cast_nullable_to_non_nullable
+as String,state: null == state ? _self.state : state // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class FbEvent_PairingRequest extends FbEvent {
+  const FbEvent_PairingRequest({required this.request}): super._();
+  
+
+ final  FbPairingRequest request;
+
+/// Create a copy of FbEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$FbEvent_PairingRequestCopyWith<FbEvent_PairingRequest> get copyWith => _$FbEvent_PairingRequestCopyWithImpl<FbEvent_PairingRequest>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is FbEvent_PairingRequest&&(identical(other.request, request) || other.request == request));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,request);
+}
+
+@override
+String toString() {
+    return 'FbEvent.pairingRequest(request: $request)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $FbEvent_PairingRequestCopyWith<$Res> implements $FbEventCopyWith<$Res> {
+  factory $FbEvent_PairingRequestCopyWith(FbEvent_PairingRequest value, $Res Function(FbEvent_PairingRequest) _then) = _$FbEvent_PairingRequestCopyWithImpl;
+@useResult
+$Res call({
+ FbPairingRequest request
+});
+
+
+
+
+}
+/// @nodoc
+class _$FbEvent_PairingRequestCopyWithImpl<$Res>
+    implements $FbEvent_PairingRequestCopyWith<$Res> {
+  _$FbEvent_PairingRequestCopyWithImpl(this._self, this._then);
+
+  final FbEvent_PairingRequest _self;
+  final $Res Function(FbEvent_PairingRequest) _then;
+
+/// Create a copy of FbEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? request = null,}) {
+  return _then(FbEvent_PairingRequest(
+request: null == request ? _self.request : request // ignore: cast_nullable_to_non_nullable
+as FbPairingRequest,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class FbEvent_RelayConfirmNeeded extends FbEvent {
+  const FbEvent_RelayConfirmNeeded({required this.item, required this.size}): super._();
+  
+
+ final  FbItemId item;
+ final  PlatformInt64 size;
+
+/// Create a copy of FbEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$FbEvent_RelayConfirmNeededCopyWith<FbEvent_RelayConfirmNeeded> get copyWith => _$FbEvent_RelayConfirmNeededCopyWithImpl<FbEvent_RelayConfirmNeeded>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is FbEvent_RelayConfirmNeeded&&(identical(other.item, item) || other.item == item)&&(identical(other.size, size) || other.size == size));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,item,size);
+}
+
+@override
+String toString() {
+    return 'FbEvent.relayConfirmNeeded(item: $item, size: $size)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $FbEvent_RelayConfirmNeededCopyWith<$Res> implements $FbEventCopyWith<$Res> {
+  factory $FbEvent_RelayConfirmNeededCopyWith(FbEvent_RelayConfirmNeeded value, $Res Function(FbEvent_RelayConfirmNeeded) _then) = _$FbEvent_RelayConfirmNeededCopyWithImpl;
+@useResult
+$Res call({
+ FbItemId item, PlatformInt64 size
+});
+
+
+
+
+}
+/// @nodoc
+class _$FbEvent_RelayConfirmNeededCopyWithImpl<$Res>
+    implements $FbEvent_RelayConfirmNeededCopyWith<$Res> {
+  _$FbEvent_RelayConfirmNeededCopyWithImpl(this._self, this._then);
+
+  final FbEvent_RelayConfirmNeeded _self;
+  final $Res Function(FbEvent_RelayConfirmNeeded) _then;
+
+/// Create a copy of FbEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? item = null,Object? size = null,}) {
+  return _then(FbEvent_RelayConfirmNeeded(
+item: null == item ? _self.item : item // ignore: cast_nullable_to_non_nullable
+as FbItemId,size: null == size ? _self.size : size // ignore: cast_nullable_to_non_nullable
+as PlatformInt64,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class FbEvent_Error extends FbEvent {
+  const FbEvent_Error({required this.code, required this.message, this.item}): super._();
+  
+
+ final  String code;
+ final  String message;
+ final  FbItemId? item;
+
+/// Create a copy of FbEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$FbEvent_ErrorCopyWith<FbEvent_Error> get copyWith => _$FbEvent_ErrorCopyWithImpl<FbEvent_Error>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is FbEvent_Error&&(identical(other.code, code) || other.code == code)&&(identical(other.message, message) || other.message == message)&&(identical(other.item, item) || other.item == item));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,code,message,item);
+}
+
+@override
+String toString() {
+    return 'FbEvent.error(code: $code, message: $message, item: $item)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $FbEvent_ErrorCopyWith<$Res> implements $FbEventCopyWith<$Res> {
+  factory $FbEvent_ErrorCopyWith(FbEvent_Error value, $Res Function(FbEvent_Error) _then) = _$FbEvent_ErrorCopyWithImpl;
+@useResult
+$Res call({
+ String code, String message, FbItemId? item
+});
+
+
+
+
+}
+/// @nodoc
+class _$FbEvent_ErrorCopyWithImpl<$Res>
+    implements $FbEvent_ErrorCopyWith<$Res> {
+  _$FbEvent_ErrorCopyWithImpl(this._self, this._then);
+
+  final FbEvent_Error _self;
+  final $Res Function(FbEvent_Error) _then;
+
+/// Create a copy of FbEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? code = null,Object? message = null,Object? item = freezed,}) {
+  return _then(FbEvent_Error(
+code: null == code ? _self.code : code // ignore: cast_nullable_to_non_nullable
+as String,message: null == message ? _self.message : message // ignore: cast_nullable_to_non_nullable
+as String,item: freezed == item ? _self.item : item // ignore: cast_nullable_to_non_nullable
+as FbItemId?,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class FbEvent_Lagged extends FbEvent {
+  const FbEvent_Lagged({required this.missed}): super._();
+  
+
+ final  PlatformInt64 missed;
+
+/// Create a copy of FbEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$FbEvent_LaggedCopyWith<FbEvent_Lagged> get copyWith => _$FbEvent_LaggedCopyWithImpl<FbEvent_Lagged>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is FbEvent_Lagged&&(identical(other.missed, missed) || other.missed == missed));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,missed);
+}
+
+@override
+String toString() {
+    return 'FbEvent.lagged(missed: $missed)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $FbEvent_LaggedCopyWith<$Res> implements $FbEventCopyWith<$Res> {
+  factory $FbEvent_LaggedCopyWith(FbEvent_Lagged value, $Res Function(FbEvent_Lagged) _then) = _$FbEvent_LaggedCopyWithImpl;
+@useResult
+$Res call({
+ PlatformInt64 missed
+});
+
+
+
+
+}
+/// @nodoc
+class _$FbEvent_LaggedCopyWithImpl<$Res>
+    implements $FbEvent_LaggedCopyWith<$Res> {
+  _$FbEvent_LaggedCopyWithImpl(this._self, this._then);
+
+  final FbEvent_Lagged _self;
+  final $Res Function(FbEvent_Lagged) _then;
+
+/// Create a copy of FbEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? missed = null,}) {
+  return _then(FbEvent_Lagged(
+missed: null == missed ? _self.missed : missed // ignore: cast_nullable_to_non_nullable
+as PlatformInt64,
+  ));
+}
+
+
+}
+
+// dart format on

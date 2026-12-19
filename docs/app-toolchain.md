@@ -281,3 +281,25 @@ MainActivity / Flutter（可有可无）
 4. **Doze / 应用待机下的网络**：前台服务期间 iroh 的 UDP 直连与中转是否稳定；资料里提到 iroh 在蜂窝网络下有直连掉线的未关闭 issue（**未证实**）。
 5. **厂商机型**：以上都是 Pixel 的行为，国产定制系统对后台和推送另有限制，不在第一期验证范围。
 6. 先把 1.3 的补测做掉：Android 上连中转、读系统 DNS、接口枚举、网络变化通知，这四项现在都还是未验证。
+
+## 7. 第二阶段（接入核心库）遇到的坑
+
+| # | 现象 | 原因 | 解决 |
+|---|---|---|---|
+| 1 | 端到端测试全部通过后 `flutter test` 进程卡住不退出 | `RustBackend.shutdown` 里 `await` 了 FRB 事件流订阅的 `cancel()`，它在原生端口上一直等 | 先 `node.shutdown()`，再不等待地取消订阅（Rust 侧的转发任务在节点关闭后自行结束） |
+| 2 | 冷启动分享（`ACTION_SEND` 拉起应用）报 `node not started`，分享内容丢失 | `AppShell` 在节点启动完成前就处理了初始分享 | `AppController.whenReady`；`_onShare` 先等它 |
+| 3 | `Start-Process … -ArgumentList` 传的 `--send-text=hello from A` 只剩 `hello` | Windows PowerShell 5 把数组用空格拼接、不加引号 | 含空格的参数自己加双引号（见 `tool/e2e_windows.ps1` 的 `Q`） |
+| 4 | `adb shell input text <票据>` 输进去的票据是错的 | 手机上的中文输入法把 `:` 换成全角、吞掉重复字母 | 加入改用 `fb_args --join=`；粘贴路径留给人工检查 |
+| 5 | shell 发的 `ACTION_SEND` 带 `content://media/…` 或 `content://com.android.externalstorage.documents/…`，应用读时 `SecurityException` | shell 不能替这些 provider 授权 | 自动化只能用 `file://` 指向应用私有目录（debug 构建用 `run-as` 放文件）；`content://` 路径人工测 |
+| 6 | `am start` 无法发多文件分享 | `am` 没有 `Uri` 列表类型的 extra 参数 | 人工测 |
+| 7 | `adb push` 到 `/sdcard/Android/data/app.ferrybeam/files/` 的文件应用读不了（EACCES） | FUSE 下文件归 shell 所有 | 同第 5 条 |
+| 8 | logcat 被 `jni` crate 的 trace 日志刷屏（每次 JNI 调用多行） | FRB 默认 logger 不限级别 | `init_app` 里 `log::set_max_level(Info)` |
+| 9 | `networkChanged` 在应用启动时被调用，但 Rust 侧的日志看不到 | 那时 FRB 的 logger 还没装上（Dart 尚未初始化） | Kotlin 侧也打一行 `network changed (…)` |
+| 10 | 分享读失败时 `cache/outbox/` 下留下空目录 | 先建目录再读 | 失败时删除该目录 |
+| 11 | PowerShell 5 用 `>` 保存 `adb exec-out screencap -p` 得到坏 PNG | `>` 按 UTF-16 文本写 | 用 bash 重定向 |
+
+补测结果（第一阶段 1.3 节的未验证项）：手机连上 Wi-Fi 后，核心库端点不到 1 秒连上 `https://aps1-1.relay.n0.iroh.link./`；
+直连地址包含 wlan0 的 `192.168.1.111`、公网 IPv4 与两个 IPv6；日志里**没有** `failed to read system DNS configuration`
+（经 JNI 读系统 DNS 成功）。网络切换后的效果仍未验证（不能改手机网络设置）。
+
+release 体积：arm64 单 ABI 的 release APK 52 MB；debug APK（三个 ABI、未优化）约 250 MB。

@@ -1,0 +1,178 @@
+# ferrybeam 命令行端
+
+`crates/ferrybeam-cli`，可执行文件 `ferrybeam`。建立在核心库 `Node` 门面之上（见 `core-api.md`），
+平台标识为 `cli`，设备密钥用 `PlainKeyProtector`（不加密，靠文件权限保护）。
+
+```
+cargo build --release -p ferrybeam-cli      # → target/release/ferrybeam(.exe)
+```
+
+## 1. 两种运行方式
+
+| 方式 | 说明 |
+|---|---|
+| 常驻 | `ferrybeam run`：保持在线，实时打印事件。期间在其他终端执行的命令自动经本机通道交给它执行。 |
+| 临时 | 没有常驻进程时，每条命令自己启动节点 → 执行 → 等操作送达在线设备（最多 `--sync-timeout` 秒）→ 优雅关闭。 |
+
+一个数据目录同一时刻只能有一个进程持有节点。命令先找常驻进程，找不到才临时启动节点；若此时恰好有 `run` 正在启动
+（数据目录被锁），会再等它的通道最多 5 秒；反过来，`run` 启动时若目录正被某个临时命令占用，最多重试 10 秒。
+
+**只能在常驻模式下用的**：`requests`、`accept`、`reject`（加入请求只存在于持有节点的进程内存里）。
+临时模式下的 `ticket` 会自己一直等加入请求（`--yes` 自动接受，否则在终端询问）。
+
+**发送方要在线**：文件不复制，对方下载时才从本机读取。临时模式的 `send` 送达后默认继续在线直到 Ctrl-C，
+`--linger <秒>` 限定时长，`--linger 0` 送达即退出（对方之后要等本机再上线）。
+
+### 本机通道
+
+- `run` 监听 `127.0.0.1` 的随机端口，把 `{"port","token","pid"}` 写进 `<数据目录>/cli-daemon.json`。
+  该文件先收紧权限再写入令牌：Unix 为 `0600`；Windows 用 `icacls` 去掉继承、只授予当前用户完全控制。
+  令牌是 256 位随机数，每次启动重新生成；进程退出时删除文件。
+- 协议：客户端发一行 JSON `{"token":…, "command":{"cmd":"text","text":["hi"]}, "sync_timeout":10}`；
+  服务端按行回复 `{"type":"out"|"progress"|"ok"|"err", …}`，最后一行是 `ok` 或 `err`。
+- 令牌按常数时间比较；不对（或缺失、请求不是合法 JSON）时回 `{"type":"err","error":{"code":"unauthorized",…}}`
+  并关闭连接，不执行任何操作。只接受回环地址来的连接。
+- 客户端断开（例如 `download` 等待时按 Ctrl-C）时，常驻进程中止为它执行的命令（下载本身不受影响，仍在后台继续）。
+- 发现文件存在但端口连不上：视为残留，改用临时节点（拿到目录锁后删除残留文件）。
+
+## 2. 全局参数
+
+| 参数 | 说明 |
+|---|---|
+| `--data-dir <DIR>` | 数据目录；也可用环境变量 `FERRYBEAM_DATA_DIR`。默认 Windows `%APPDATA%\FerryBeam\cli`，其他系统 `$XDG_DATA_HOME/ferrybeam` 或 `~/.local/share/ferrybeam`。同机多实例各用一个目录。 |
+| `--json` | 机器可读输出，见第 4 节。 |
+| `--sync-timeout <SECS>` | 临时模式下等待操作送达在线设备的最长时间，默认 10。 |
+
+日志：设置 `RUST_LOG`（例如 `RUST_LOG=ferrybeam_core=debug`）后输出到 stderr；`run` 默认输出核心库的警告。
+
+## 3. 命令
+
+条目 ID 可写完整形式 `<64 位十六进制>:<序号>`，也可写人类输出里显示的短形式 `<ID 前缀>:<序号>`（在最近的时间线里匹配）。
+设备可写完整 ID、至少 4 位的 ID 前缀或设备名。
+
+| 命令 | 作用 |
+|---|---|
+| `init [--name N] [--policy P]` | 初始化本机身份（名字默认取计算机名；`--policy` 设初始中转策略）。已初始化时只显示信息、忽略参数。 |
+| `info` | 本机 ID、名字、中转地址、直连地址、设备圈、设置、是否有常驻进程。 |
+| `ticket [--yes] [--timeout S]` | 生成配对票据（10 分钟有效、一次性）。常驻模式：立即返回票据，用 `requests` / `accept` 回答。临时模式：打印票据后等待加入请求，接受后等新设备连上并同步。 |
+| `join <票据>` | 加入对方的设备圈；对方确认后返回。 |
+| `requests` | 等待回答的加入请求（常驻）。 |
+| `accept <编号>` / `reject <编号>` | 回答加入请求（常驻）。 |
+| `devices` | 成员及到每台的连接状态：直连 / 中转 / 离线，是否已同步。 |
+| `rename <名字>` | 改本机名。 |
+| `remove <设备>` | 把设备移出设备圈。 |
+| `leave` | 退出设备圈，本机另起单人圈。 |
+| `text <文字…>` | 发文字（多个参数用空格连接；单独的 `-` 从标准输入读）。 |
+| `send <路径…> [--linger S]` | 发文件或目录（目录递归，保留结构）。 |
+| `timeline [--limit N] [--before ID]` | 时间线，新的在前；人类输出按时间正序显示。 |
+| `item <ID>` | 单个条目。 |
+| `download <ID> [--no-wait] [--allow-relay] [--timeout S]` | 下载并等到完成（显示进度）。需要确认走中转时：`--allow-relay` 自动同意；否则常驻模式提示你另开终端 `confirm-relay`，临时模式以退出码 6 结束。 |
+| `cancel <ID>` | 取消下载（删除 `.fbpart`）。 |
+| `confirm-relay <ID> [--deny]` | 同意走中转；`--deny` 改为等直连。 |
+| `delete <ID>` | 对全圈删除条目。 |
+| `settings` | 查看设置。 |
+| `set [--relay-policy P] [--auto-download-limit SIZE] [--download-dir DIR] [--relay-url URL]` | 修改设置。`P`：`default` / `direct-only` / `offline`。`SIZE`：字节数，可带 `K`/`M`/`G`（1024 进制），`none` = 不限，`0` = 全部手动。`URL`：`none` = 用默认中转。 |
+| `run` | 常驻模式。 |
+| `stop` | 让常驻进程优雅退出。 |
+
+## 4. JSON 输出
+
+- 成功：stdout 恰好一行 JSON 对象（形状见下表），退出码 0。
+- 失败：stdout 一行 `{"error":{"code":"…","message":"…"}}`，退出码非 0。`code` 是稳定的 snake_case；
+  `message` 是给人看的说明（中文概括 + 核心库英文细节），不要解析。
+- 例外（多行，每行一个对象）：`run`；临时模式的 `ticket`（先一行 `{"ticket","expires_in_secs"}`，接受或拒绝后再一行最终结果）。
+- 进度信息只在人类模式下写到 stderr。
+- 嵌套的核心类型（`DeviceInfo`、`Circle`、`Member`、`Settings`、`TimelineItem`、`PairingRequestInfo`、`Event`）
+  直接用核心库的 JSON 形状，见 `core-api.md` 第 4、6 节。
+- `synced`：`true` 已确认送达所有在线成员；`false` 超时未确认（内容已保存，下次连上自动同步）；
+  `null` 没有等待（常驻模式由常驻进程继续同步，或圈里没有其他成员）。
+
+| 命令 | 成功时的 JSON |
+|---|---|
+| `init` | 同 `info`，另加 `"created": bool`（本次是否新建身份） |
+| `info` | `{"device": DeviceInfo, "circle_id", "member_count", "settings": Settings, "data_dir", "daemon": bool}` |
+| `ticket`（常驻） | `{"ticket", "expires_in_secs"}` |
+| `ticket`（临时，最后一行） | `{"ticket", "request": PairingRequestInfo, "accepted": bool, "synced": bool\|null}` |
+| `join` | `{"circle": Circle, "synced"}` |
+| `requests` | `{"requests": [PairingRequestInfo]}` |
+| `accept` / `reject` | `{"request_id", "accepted": bool}` |
+| `devices` | `Circle`：`{"id", "members": [Member]}` |
+| `rename` | `{"name", "synced"}` |
+| `remove` | `{"removed": 设备 ID, "synced"}` |
+| `leave` | `{"circle_id": 新圈 ID}` |
+| `text` | `{"id": 条目 ID, "synced"}` |
+| `send` | `{"ids": [条目 ID], "items": [TimelineItem], "total_bytes", "synced"}` |
+| `timeline` | `{"items": [TimelineItem], "next_before": 条目 ID\|null}`（`next_before` 非空表示可能还有更早的，传给 `--before`） |
+| `item` | `TimelineItem` |
+| `download` | `{"item": TimelineItem, "elapsed_secs", "resumed_from": 字节}`（`resumed_from`：本次开始时已有的字节数，近似值） |
+| `cancel` | `{"id"}` |
+| `confirm-relay` | `{"id", "allow": bool}` |
+| `delete` | `{"id", "synced"}` |
+| `settings` / `set` | `Settings`（`set` 返回保存后的值） |
+| `stop` | `{"stopped": true}` |
+| `run` | 第一行 `{"event":"started","device": DeviceInfo,"port","pid"}`；之后每行一个核心库 `Event`（`{"event":"timeline_changed",…}` 等）；退出时 `{"event":"stopped"}` |
+
+### 错误码
+
+核心库的全部错误码（`core-api.md` 第 7 节）原样透传，另有命令行端自己的：
+
+| code | 含义 | 退出码 |
+|---|---|---|
+| `usage` | 参数格式不对（条目 ID、大小、策略等） | 2 |
+| `not_initialized` | 数据目录还没有身份，先 `init` | 4 |
+| `needs_daemon` | `requests` / `accept` / `reject` 需要常驻进程 | 2 |
+| `not_running` | `stop`：没有常驻进程 | 1 |
+| `already_running` | 再次 `run` 同一目录 | 5 |
+| `unauthorized` | 本机通道令牌不对 | 5 |
+| `channel` | 本机通道通信失败 / 建不起来 | 5 |
+| `timeout` | `ticket` 等请求或 `download --timeout` 超时 | 3 |
+| `relay_confirm_needed` | 临时模式 `download` 需要确认走中转 | 6 |
+| `canceled` | 等待中的下载被取消 | 1 |
+| `failed` | 下载失败但没有更具体的码 | 1 |
+
+### 退出码
+
+| 码 | 含义 |
+|---|---|
+| 0 | 成功 |
+| 1 | 操作失败（核心库错误等） |
+| 2 | 用法或参数错误（含 clap 的解析错误、`invalid_argument`、`invalid_ticket`） |
+| 3 | 等待超时 |
+| 4 | 尚未初始化 |
+| 5 | 本机通道问题、数据目录被占用（`data_dir_locked`） |
+| 6 | 需要用户处理（例如需确认走中转） |
+
+## 5. 例子
+
+```sh
+# 两台设备（同机测试时用两个数据目录）
+ferrybeam --data-dir ./a init --name 电脑
+ferrybeam --data-dir ./b init --name 笔记本
+ferrybeam --data-dir ./a run                    # 终端 1
+ferrybeam --data-dir ./a ticket                 # 终端 2：拿到票据
+ferrybeam --data-dir ./b join 'ferrybeam:pair:…' # 终端 3：等待确认
+ferrybeam --data-dir ./a requests               # 终端 2
+ferrybeam --data-dir ./a accept 1
+ferrybeam --data-dir ./b text 你好               # 临时模式：等送达后退出
+ferrybeam --data-dir ./a timeline
+ferrybeam --data-dir ./b send ./照片 --linger 60
+ferrybeam --data-dir ./a --json timeline --limit 5
+```
+
+## 6. 冒烟测试
+
+`crates/ferrybeam-cli/smoke/smoke.py`（只用 Python 标准库）在本机起多个数据目录的实例，覆盖配对、双向文字、
+大文件哈希与吞吐、杀进程续传、目录发送、`DirectOnly` / `Offline` 策略、成员移除、临时模式。
+
+```sh
+cargo build --release -p ferrybeam-cli
+python crates/ferrybeam-cli/smoke/smoke.py [--big-mb 150] [--only 1,3,4] [--keep]
+```
+
+## 7. 已知限制
+
+- 临时模式下关闭节点：圈里有离线成员时约 3 秒（核心库关闭端点时等待未完成的拨号），所以临时命令此时至少耗时约 3 秒。
+- 发送方没有上传进度（核心库不提供），临时模式 `send` 无法知道对方何时下载完，只能靠 `--linger` 或 Ctrl-C。
+- `download` 输出里的 `resumed_from` 取第一条"下载中"进度事件或数据库里的进度，是近似值。
+- 本机通道没有命令级的并发限制；同一时刻多个客户端的命令在常驻进程里并发执行。
+- 时间线里的短 ID 只在最近 10 000 条里匹配。

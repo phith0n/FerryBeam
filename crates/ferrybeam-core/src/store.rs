@@ -102,6 +102,7 @@ CREATE TABLE files (
     relay_choice INTEGER NOT NULL DEFAULT 0,
     error TEXT,
     error_code TEXT,
+    done_path TEXT,
     PRIMARY KEY (author, seq)
 ) WITHOUT ROWID;
 CREATE TABLE peer_addrs (
@@ -111,6 +112,32 @@ CREATE TABLE peer_addrs (
     PRIMARY KEY (device, addr)
 ) WITHOUT ROWID;
 "#;
+
+/// Tables added after schema version 1. Created with `IF NOT EXISTS` on
+/// every open instead of bumping `user_version`, so older builds of the
+/// library can still open the same database (they simply ignore the table).
+const SCHEMA_EXTRA: &str = r#"
+CREATE TABLE IF NOT EXISTS outbox (
+    recipient BLOB NOT NULL,
+    author BLOB NOT NULL,
+    seq INTEGER NOT NULL,
+    added_ms INTEGER NOT NULL,
+    PRIMARY KEY (recipient, author, seq)
+) WITHOUT ROWID;
+"#;
+
+/// One operation waiting to be mailed to a member.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OutboxEntry {
+    /// Member the operation is for.
+    pub recipient: DeviceId,
+    /// Author of the operation.
+    pub author: DeviceId,
+    /// Sequence number of the operation.
+    pub seq: u64,
+    /// When it was queued (Unix milliseconds).
+    pub added_ms: u64,
+}
 
 /// Most direct addresses remembered per peer.
 const MAX_PEER_ADDRS: usize = 8;
@@ -250,9 +277,32 @@ fn device_from_row(bytes: Vec<u8>) -> rusqlite::Result<DeviceId> {
     })
 }
 
+/// Exclusive access to the open database connection.
+struct ConnGuard<'a>(MutexGuard<'a, Option<Connection>>);
+
+impl std::ops::Deref for ConnGuard<'_> {
+    type Target = Connection;
+    fn deref(&self) -> &Connection {
+        match self.0.as_ref() {
+            Some(conn) => conn,
+            // `Store::lock` only hands out guards over an open connection.
+            None => unreachable!("guard over a closed database"),
+        }
+    }
+}
+
+impl std::ops::DerefMut for ConnGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Connection {
+        match self.0.as_mut() {
+            Some(conn) => conn,
+            None => unreachable!("guard over a closed database"),
+        }
+    }
+}
+
 /// The database of one node.
 pub struct Store {
-    conn: Mutex<Connection>,
+    conn: Mutex<Option<Connection>>,
     me: DeviceId,
 }
 
@@ -290,16 +340,43 @@ impl Store {
                 "database was created by a newer version (schema {version})"
             )));
         }
+        conn.execute_batch(SCHEMA_EXTRA)?;
+        // Columns added after the first release; `ADD COLUMN` is not
+        // idempotent, so look first.
+        let has_done_path: bool = conn.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('files') WHERE name = 'done_path'",
+            [],
+            |r| r.get::<_, i64>(0),
+        )? > 0;
+        if !has_done_path {
+            conn.execute_batch("ALTER TABLE files ADD COLUMN done_path TEXT")?;
+        }
         Ok(Self {
-            conn: Mutex::new(conn),
+            conn: Mutex::new(Some(conn)),
             me,
         })
     }
 
-    fn lock(&self) -> MutexGuard<'_, Connection> {
+    fn lock(&self) -> Result<ConnGuard<'_>> {
         // A panic while holding the lock cannot leave SQLite in a torn state
         // (transactions roll back), so a poisoned lock is still usable.
-        self.conn.lock().unwrap_or_else(|e| e.into_inner())
+        let guard = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.is_none() {
+            return Err(Error::Shutdown);
+        }
+        Ok(ConnGuard(guard))
+    }
+
+    /// Closes the database: the connection is dropped, which releases the
+    /// database file and its `-wal` / `-shm` companions. Every later call
+    /// fails with [`Error::Shutdown`].
+    pub fn close(&self) {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(conn) = conn {
+            if let Err((_conn, e)) = conn.close() {
+                tracing::warn!("database did not close cleanly: {e}");
+            }
+        }
     }
 
     /// The local device id.
@@ -311,7 +388,7 @@ impl Store {
 
     /// Creates the solo circle on first start. Returns true when created.
     pub fn ensure_circle(&self, name: &str, platform: Platform) -> Result<bool> {
-        let mut conn = self.lock();
+        let mut conn = self.lock()?;
         let tx = conn.transaction()?;
         if meta_get(&tx, "circle_id")?.is_some() {
             return Ok(false);
@@ -329,13 +406,13 @@ impl Store {
 
     /// Current circle id.
     pub fn circle_id(&self) -> Result<CircleId> {
-        let conn = self.lock();
+        let conn = self.lock()?;
         circle_id(&conn)
     }
 
     /// All known devices of the circle, active and removed.
     pub fn all_members(&self) -> Result<Vec<MemberRow>> {
-        let conn = self.lock();
+        let conn = self.lock()?;
         load_members(&conn)
     }
 
@@ -350,7 +427,7 @@ impl Store {
 
     /// One member row.
     pub fn member(&self, device: &DeviceId) -> Result<Option<MemberRow>> {
-        let conn = self.lock();
+        let conn = self.lock()?;
         load_member(&conn, device)
     }
 
@@ -363,7 +440,7 @@ impl Store {
     /// through pairing.
     pub fn membership_proof(&self) -> Result<Option<proto::SignedOp>> {
         use prost::Message;
-        let conn = self.lock();
+        let conn = self.lock()?;
         match meta_get(&conn, "membership_proof")? {
             Some(bytes) => Ok(proto::SignedOp::decode(bytes.as_slice()).ok()),
             None => Ok(None),
@@ -373,7 +450,7 @@ impl Store {
     /// Finds this device's own `MemberRemove` for `circle` (written when it
     /// left that circle), to explain a rejection to a former peer.
     pub fn own_leave_op(&self, circle: &CircleId) -> Result<Option<Op>> {
-        let conn = self.lock();
+        let conn = self.lock()?;
         let mut stmt = conn.prepare(
             "SELECT payload, sig FROM ops WHERE author = ?1 AND kind = ?2 ORDER BY seq DESC LIMIT 64",
         )?;
@@ -398,7 +475,7 @@ impl Store {
     /// Finds the newest stored `MemberRemove` that names `device` in the
     /// current circle.
     pub fn removal_op_for(&self, device: &DeviceId) -> Result<Option<Op>> {
-        let conn = self.lock();
+        let conn = self.lock()?;
         let circle = circle_id(&conn)?;
         let mut stmt = conn.prepare(
             "SELECT payload, sig FROM ops WHERE kind = ?1 ORDER BY ts DESC, author DESC, seq DESC",
@@ -434,7 +511,7 @@ impl Store {
         now_ms: u64,
     ) -> Result<Outcome> {
         use prost::Message;
-        let mut conn = self.lock();
+        let mut conn = self.lock()?;
         let tx = conn.transaction()?;
         let before = active_set(&tx)?;
         let own = load_member(&tx, &self.me)?;
@@ -483,7 +560,7 @@ impl Store {
     /// Leaves the current circle: a fresh solo circle is created, operations
     /// of other authors are dropped, this device's own log is kept.
     pub fn reset_to_solo(&self) -> Result<CircleId> {
-        let mut conn = self.lock();
+        let mut conn = self.lock()?;
         let tx = conn.transaction()?;
         let own = load_member(&tx, &self.me)?;
         purge_foreign(&tx, self.me)?;
@@ -514,7 +591,7 @@ impl Store {
         body: OpBody,
         source: Option<&LocalSource>,
     ) -> Result<(Op, Outcome)> {
-        let mut conn = self.lock();
+        let mut conn = self.lock()?;
         let tx = conn.transaction()?;
         let (op, outcome) = append_in_tx(&tx, self.me, secret, body, source)?;
         tx.commit()?;
@@ -527,7 +604,7 @@ impl Store {
         secret: &SecretKey,
         bodies: Vec<(OpBody, Option<LocalSource>)>,
     ) -> Result<(Vec<Op>, Outcome)> {
-        let mut conn = self.lock();
+        let mut conn = self.lock()?;
         let tx = conn.transaction()?;
         let mut ops = Vec::with_capacity(bodies.len());
         let mut total = Outcome::default();
@@ -546,7 +623,7 @@ impl Store {
     /// Stores and applies verified operations received from a peer or the
     /// mailbox. Duplicates are ignored; order does not matter.
     pub fn ingest(&self, ops: &[Op], now_ms: u64) -> Result<Outcome> {
-        let mut conn = self.lock();
+        let mut conn = self.lock()?;
         let tx = conn.transaction()?;
         let before = active_set(&tx)?;
         let mut outcome = Outcome::default();
@@ -559,7 +636,7 @@ impl Store {
     /// Version vector: for every author the highest sequence number held
     /// without gaps.
     pub fn version_vector(&self) -> Result<BTreeMap<DeviceId, u64>> {
-        let conn = self.lock();
+        let conn = self.lock()?;
         let mut stmt = conn.prepare("SELECT author, contig FROM vv")?;
         let rows = stmt.query_map([], |r| {
             Ok((device_from_row(r.get(0)?)?, r.get::<_, i64>(1)? as u64))
@@ -574,14 +651,14 @@ impl Store {
 
     /// Highest sequence number held for `author` (gaps allowed below it).
     pub fn max_seq(&self, author: &DeviceId) -> Result<u64> {
-        let conn = self.lock();
+        let conn = self.lock()?;
         max_seq(&conn, author)
     }
 
     /// Every author with at least one stored operation and its highest
     /// sequence number.
     pub fn authors(&self) -> Result<Vec<(DeviceId, u64)>> {
-        let conn = self.lock();
+        let conn = self.lock()?;
         let mut stmt = conn.prepare("SELECT author, MAX(seq) FROM ops GROUP BY author")?;
         let rows = stmt.query_map([], |r| {
             Ok((device_from_row(r.get(0)?)?, r.get::<_, i64>(1)? as u64))
@@ -600,7 +677,7 @@ impl Store {
         limit: usize,
         max_bytes: usize,
     ) -> Result<Vec<Op>> {
-        let conn = self.lock();
+        let conn = self.lock()?;
         let mut stmt = conn.prepare(
             "SELECT payload, sig FROM ops WHERE author = ?1 AND seq > ?2 ORDER BY seq LIMIT ?3",
         )?;
@@ -622,7 +699,7 @@ impl Store {
     /// All membership and device info operations in timestamp order. Sent
     /// first during catch-up so the receiver knows every author.
     pub fn membership_ops(&self) -> Result<Vec<Op>> {
-        let conn = self.lock();
+        let conn = self.lock()?;
         let mut stmt = conn.prepare(
             "SELECT payload, sig FROM ops WHERE kind IN (?1, ?2, ?3) ORDER BY ts, author, seq",
         )?;
@@ -644,7 +721,7 @@ impl Store {
 
     /// Number of stored operations (diagnostics and tests).
     pub fn op_count(&self) -> Result<u64> {
-        let conn = self.lock();
+        let conn = self.lock()?;
         Ok(conn.query_row("SELECT COUNT(*) FROM ops", [], |r| r.get::<_, i64>(0))? as u64)
     }
 
@@ -652,7 +729,7 @@ impl Store {
 
     /// Reads one page of the timeline, newest first. `before` is exclusive.
     pub fn timeline(&self, before: Option<&ItemId>, limit: usize) -> Result<Vec<TimelineItem>> {
-        let conn = self.lock();
+        let conn = self.lock()?;
         let cursor = match before {
             Some(id) => {
                 let ts: Option<i64> = conn
@@ -695,7 +772,7 @@ impl Store {
 
     /// Reads one timeline item (also when deleted: returns `None` then).
     pub fn item(&self, id: &ItemId) -> Result<Option<TimelineItem>> {
-        let conn = self.lock();
+        let conn = self.lock()?;
         let names = member_names(&conn)?;
         let sql = format!(
             "{ITEM_SELECT} WHERE i.author = ?1 AND i.seq = ?2 AND NOT EXISTS \
@@ -710,7 +787,7 @@ impl Store {
 
     /// Announced metadata of a file item, deleted or not.
     pub fn file_meta(&self, id: &ItemId) -> Result<Option<FileMeta>> {
-        let conn = self.lock();
+        let conn = self.lock()?;
         conn.query_row(
             "SELECT i.name, i.size, i.rel_path, EXISTS (SELECT 1 FROM tombstones t \
                WHERE t.target_author = i.author AND t.target_seq = i.seq) \
@@ -733,7 +810,7 @@ impl Store {
 
     /// Local state of a file item.
     pub fn file(&self, id: &ItemId) -> Result<Option<FileRow>> {
-        let conn = self.lock();
+        let conn = self.lock()?;
         conn.query_row(
             "SELECT state, local_path, part_path, bytes_done, src_size, src_mtime_ns, hash, \
              relay_choice, error FROM files WHERE author = ?1 AND seq = ?2",
@@ -746,7 +823,7 @@ impl Store {
 
     /// File items whose download should be running (used at start-up).
     pub fn active_files(&self) -> Result<Vec<ItemId>> {
-        let conn = self.lock();
+        let conn = self.lock()?;
         let mut stmt = conn.prepare(
             "SELECT author, seq FROM files WHERE state IN \
              ('queued', 'downloading', 'waiting_direct', 'need_relay_confirm', 'waiting_peer')",
@@ -769,7 +846,7 @@ impl Store {
         code: Option<ErrorCode>,
         error: Option<&str>,
     ) -> Result<()> {
-        let conn = self.lock();
+        let conn = self.lock()?;
         conn.execute(
             "UPDATE files SET state = ?3, error = ?4, error_code = ?5 WHERE author = ?1 AND seq = ?2",
             params![
@@ -786,7 +863,7 @@ impl Store {
     /// Records the partial file path and the bytes present in it.
     pub fn set_file_part(&self, id: &ItemId, part: Option<&Path>, bytes_done: u64) -> Result<()> {
         let part = part.map(path_to_text).transpose()?;
-        let conn = self.lock();
+        let conn = self.lock()?;
         conn.execute(
             "UPDATE files SET part_path = ?3, bytes_done = ?4 WHERE author = ?1 AND seq = ?2",
             params![blob(&id.author), to_i64(id.seq)?, part, to_i64(bytes_done)?],
@@ -796,7 +873,7 @@ impl Store {
 
     /// Records download progress.
     pub fn set_file_progress(&self, id: &ItemId, bytes_done: u64) -> Result<()> {
-        let conn = self.lock();
+        let conn = self.lock()?;
         conn.execute(
             "UPDATE files SET bytes_done = ?3 WHERE author = ?1 AND seq = ?2",
             params![blob(&id.author), to_i64(id.seq)?, to_i64(bytes_done)?],
@@ -812,12 +889,13 @@ impl Store {
         size: u64,
         mtime_ns: i64,
         hash: &[u8; 32],
+        via: ConnState,
     ) -> Result<()> {
         let path = path_to_text(path)?;
-        let conn = self.lock();
+        let conn = self.lock()?;
         conn.execute(
             "UPDATE files SET state = 'done', error = NULL, error_code = NULL, local_path = ?3, part_path = NULL, \
-             bytes_done = ?4, src_size = ?4, src_mtime_ns = ?5, hash = ?6 \
+             bytes_done = ?4, src_size = ?4, src_mtime_ns = ?5, hash = ?6, done_path = ?7 \
              WHERE author = ?1 AND seq = ?2",
             params![
                 blob(&id.author),
@@ -825,7 +903,8 @@ impl Store {
                 path,
                 to_i64(size)?,
                 mtime_ns,
-                hash.as_slice()
+                hash.as_slice(),
+                (via != ConnState::Offline).then(|| via.as_str())
             ],
         )?;
         Ok(())
@@ -833,7 +912,7 @@ impl Store {
 
     /// Caches the whole-file hash of a local file.
     pub fn set_file_hash(&self, id: &ItemId, hash: &[u8; 32]) -> Result<()> {
-        let conn = self.lock();
+        let conn = self.lock()?;
         conn.execute(
             "UPDATE files SET hash = ?3 WHERE author = ?1 AND seq = ?2",
             params![blob(&id.author), to_i64(id.seq)?, hash.as_slice()],
@@ -843,7 +922,7 @@ impl Store {
 
     /// Stores the user's relay confirmation answer.
     pub fn set_relay_choice(&self, id: &ItemId, choice: RelayChoice) -> Result<()> {
-        let conn = self.lock();
+        let conn = self.lock()?;
         conn.execute(
             "UPDATE files SET relay_choice = ?3 WHERE author = ?1 AND seq = ?2",
             params![blob(&id.author), to_i64(id.seq)?, choice as i64],
@@ -855,7 +934,7 @@ impl Store {
 
     /// Reads a setting.
     pub fn setting(&self, key: &str) -> Result<Option<String>> {
-        let conn = self.lock();
+        let conn = self.lock()?;
         conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| {
             r.get(0)
         })
@@ -865,7 +944,7 @@ impl Store {
 
     /// Writes (`Some`) or clears (`None`) a setting.
     pub fn set_setting(&self, key: &str, value: Option<&str>) -> Result<()> {
-        let conn = self.lock();
+        let conn = self.lock()?;
         match value {
             Some(v) => conn.execute(
                 "INSERT INTO settings (key, value) VALUES (?1, ?2) \
@@ -881,7 +960,7 @@ impl Store {
 
     /// Remembers a direct address a peer was reached at.
     pub fn remember_peer_addr(&self, device: &DeviceId, addr: &str, now_ms: u64) -> Result<()> {
-        let conn = self.lock();
+        let conn = self.lock()?;
         conn.execute(
             "INSERT INTO peer_addrs (device, addr, seen_ms) VALUES (?1, ?2, ?3) \
              ON CONFLICT (device, addr) DO UPDATE SET seen_ms = excluded.seen_ms",
@@ -895,9 +974,96 @@ impl Store {
         Ok(())
     }
 
+    // ------------------------------------------------------------ outbox
+
+    /// Queues operations for offline delivery to `recipients`.
+    pub fn outbox_add(&self, recipients: &[DeviceId], ops: &[ItemId], now_ms: u64) -> Result<()> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
+        {
+            let mut stmt = tx.prepare(
+                "INSERT OR IGNORE INTO outbox (recipient, author, seq, added_ms) \
+                 VALUES (?1, ?2, ?3, ?4)",
+            )?;
+            for r in recipients {
+                for op in ops {
+                    stmt.execute(params![
+                        blob(r),
+                        blob(&op.author),
+                        to_i64(op.seq)?,
+                        to_i64(now_ms)?
+                    ])?;
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Every queued entry, by recipient, author and sequence.
+    pub fn outbox(&self) -> Result<Vec<OutboxEntry>> {
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare(
+            "SELECT recipient, author, seq, added_ms FROM outbox ORDER BY recipient, author, seq",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(OutboxEntry {
+                recipient: device_from_row(r.get(0)?)?,
+                author: device_from_row(r.get(1)?)?,
+                seq: r.get::<_, i64>(2)? as u64,
+                added_ms: r.get::<_, i64>(3)? as u64,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(Into::into)
+    }
+
+    /// Number of queued entries.
+    pub fn outbox_len(&self) -> Result<u64> {
+        let conn = self.lock()?;
+        let n: i64 = conn.query_row("SELECT COUNT(*) FROM outbox", [], |r| r.get(0))?;
+        Ok(n as u64)
+    }
+
+    /// Removes the given operations from the queue of `recipient`.
+    pub fn outbox_remove(&self, recipient: &DeviceId, ops: &[ItemId]) -> Result<()> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
+        {
+            let mut stmt =
+                tx.prepare("DELETE FROM outbox WHERE recipient = ?1 AND author = ?2 AND seq = ?3")?;
+            for op in ops {
+                stmt.execute(params![blob(recipient), blob(&op.author), to_i64(op.seq)?])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Removes everything queued for `recipient`.
+    pub fn outbox_clear(&self, recipient: &DeviceId) -> Result<()> {
+        let conn = self.lock()?;
+        conn.execute("DELETE FROM outbox WHERE recipient = ?1", [blob(recipient)])?;
+        Ok(())
+    }
+
+    /// Loads one stored operation.
+    pub fn op_at(&self, author: &DeviceId, seq: u64) -> Result<Option<Op>> {
+        let conn = self.lock()?;
+        let row: Option<(Vec<u8>, Vec<u8>)> = conn
+            .query_row(
+                "SELECT payload, sig FROM ops WHERE author = ?1 AND seq = ?2",
+                params![blob(author), to_i64(seq)?],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        row.map(|(payload, sig)| Op::from_stored(payload, sig))
+            .transpose()
+    }
+
     /// Direct addresses remembered for a peer, most recent first.
     pub fn peer_addrs(&self, device: &DeviceId) -> Result<Vec<String>> {
-        let conn = self.lock();
+        let conn = self.lock()?;
         let mut stmt =
             conn.prepare("SELECT addr FROM peer_addrs WHERE device = ?1 ORDER BY seen_ms DESC")?;
         let rows = stmt.query_map([blob(device)], |r| r.get(0))?;
@@ -909,7 +1075,7 @@ impl Store {
 // ---------------------------------------------------------------- helpers
 
 const ITEM_SELECT: &str = "SELECT i.author, i.seq, i.ts, i.kind, i.text, i.name, i.size, i.mime, \
-    i.batch_id, i.rel_path, f.state, f.local_path, f.bytes_done, f.error, f.error_code \
+    i.batch_id, i.rel_path, f.state, f.local_path, f.bytes_done, f.error, f.error_code, f.done_path \
     FROM items i LEFT JOIN files f ON f.author = i.author AND f.seq = i.seq";
 
 fn item_from_row(
@@ -951,6 +1117,9 @@ fn item_from_row(
                 .get::<_, Option<String>>(14)?
                 .and_then(|c| ErrorCode::parse(&c)),
             path: ConnState::Offline,
+            done_path: r
+                .get::<_, Option<String>>(15)?
+                .and_then(|p| ConnState::parse(&p)),
         })
     };
     Ok(TimelineItem {

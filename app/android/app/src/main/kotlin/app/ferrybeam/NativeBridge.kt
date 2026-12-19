@@ -37,8 +37,10 @@ object NativeBridge {
     }
 
     /** Tells iroh the network may have changed; safe to call at any time. */
-    fun notifyNetworkChanged() {
-        if (ready) networkChanged()
+    fun notifyNetworkChanged(reason: String) {
+        if (!ready) return
+        Log.i(TAG, "network changed ($reason), telling the core")
+        networkChanged()
     }
 
     @JvmStatic

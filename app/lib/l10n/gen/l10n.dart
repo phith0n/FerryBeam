@@ -271,6 +271,12 @@ abstract class L10n {
   /// **'Delete'**
   String get delete;
 
+  /// No description provided for @startFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'FerryBeam could not start.'**
+  String get startFailed;
+
   /// No description provided for @retry.
   ///
   /// In en, this message translates to:

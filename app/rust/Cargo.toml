@@ -15,14 +15,23 @@ crate-type = ["cdylib", "staticlib"]
 
 [dependencies]
 flutter_rust_bridge = "=2.13.0"
-# TLS backend: ring. `default-features = false` drops nothing we need except
-# that it lets us name the backend explicitly; aws-lc-rs would pull in a
-# CMake/NASM build on Windows and a much slower NDK build.
+# The core library. It lives in the repository workspace; this crate stays
+# outside it (see above) and refers to it by path.
+ferrybeam-core = { path = "../../crates/ferrybeam-core" }
+# Only for `iroh::dns::install_android_jni_context` (src/android.rs). Same
+# version and features as the core, so no second copy is built.
 iroh = { version = "1.4", default-features = false, features = ["tls-ring", "portmapper"] }
 tokio = { version = "1", features = ["rt-multi-thread", "time", "macros", "sync"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["registry", "std"] }
 log = "0.4"
+# Android key protector: the identity key is sealed with a key-encryption key
+# that Kotlin unwraps from the Android Keystore. Same version as the core.
+chacha20poly1305 = "0.10"
+
+[target.'cfg(windows)'.dependencies]
+# DPAPI key protector and the Downloads / LocalAppData known folders.
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_UI_Shell", "Win32_System_Com"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 # Same major version iroh's DNS resolver uses, so only one copy is built.

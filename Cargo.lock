@@ -930,6 +930,17 @@ dependencies = [
 [[package]]
 name = "ferrybeam-cli"
 version = "0.1.0"
+dependencies = [
+ "chrono",
+ "clap",
+ "ferrybeam-core",
+ "getrandom 0.2.17",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing-subscriber",
+]
 
 [[package]]
 name = "ferrybeam-core"
@@ -940,7 +951,9 @@ dependencies = [
  "curve25519-dalek",
  "data-encoding",
  "ed25519-dalek",
+ "ferrybeam-api",
  "ferrybeam-core",
+ "ferrybeam-server",
  "iroh",
  "iroh-mdns-address-lookup",
  "mime_guess",

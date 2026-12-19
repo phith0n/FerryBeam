@@ -11,7 +11,6 @@
 #     which gives Caddy the real client address. Caddy then sends that
 #     address in X-Forwarded-For; since no proxies are trusted here, any
 #     X-Forwarded-For sent by the client is replaced, not appended to.
-
 {
 	email {$ACME_CONTACT}
 	auto_https disable_redirects

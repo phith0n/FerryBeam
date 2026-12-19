@@ -35,6 +35,5 @@ class AppScope extends InheritedNotifier<AppController> {
 
 extension LayoutContext on BuildContext {
   /// Desktop-style layout: side rail and a two-column timeline.
-  bool get isWide =>
-      MediaQuery.sizeOf(this).width >= FbShape.wideBreakpoint;
+  bool get isWide => MediaQuery.sizeOf(this).width >= FbShape.wideBreakpoint;
 }

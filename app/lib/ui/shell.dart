@@ -102,9 +102,16 @@ class _AppShellState extends State<AppShell> {
     final messenger = ScaffoldMessenger.of(context);
     final controller = AppScope.read(context);
     _go(_timeline);
-    if (share.paths.isNotEmpty) await controller.sendFiles(share.paths);
-    final text = share.text?.trim();
-    if (text != null && text.isNotEmpty) await controller.sendText(text);
+    // A share can launch the app: wait until the node is running.
+    await controller.whenReady;
+    try {
+      if (share.paths.isNotEmpty) await controller.sendFiles(share.paths);
+      final text = share.text?.trim();
+      if (text != null && text.isNotEmpty) await controller.sendText(text);
+    } on BackendException catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(e.message)));
+      return;
+    }
     messenger.showSnackBar(
       SnackBar(
         content: Text(
@@ -141,11 +148,7 @@ class _AppShellState extends State<AppShell> {
       case DownloadedNotice(:final item):
         if (background) {
           platform.notify(
-            AppNotification(
-              id: 2,
-              title: l.notifySaved,
-              body: item.name,
-            ),
+            AppNotification(id: 2, title: l.notifySaved, body: item.name),
           );
         }
       case RelayConfirmNotice(:final item):
@@ -193,9 +196,8 @@ class _AppShellState extends State<AppShell> {
       context: context,
       builder: (dialogContext) {
         // Close by itself once the request is answered from anywhere.
-        final pending = AppScope.of(dialogContext).pairingRequests.any(
-          (r) => r.requestId == request.requestId,
-        );
+        final pending = AppScope.of(dialogContext).pairingRequests
+            .any((r) => r.requestId == request.requestId);
         if (!pending) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (dialogContext.mounted &&
@@ -262,13 +264,25 @@ class _AppShellState extends State<AppShell> {
     final c = context.fb;
 
     if (!app.ready) {
+      final error = app.startError;
       return Scaffold(
         body: Center(
-          child: SizedBox(
-            width: 22,
-            height: 22,
-            child: CircularProgressIndicator(strokeWidth: 2, color: c.inkSoft),
-          ),
+          child: error != null
+              ? Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: SelectableText(
+                    '${l.startFailed}\n\n$error',
+                    textAlign: TextAlign.center,
+                  ),
+                )
+              : SizedBox(
+                  width: 22,
+                  height: 22,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: c.inkSoft,
+                  ),
+                ),
         ),
       );
     }
@@ -279,9 +293,9 @@ class _AppShellState extends State<AppShell> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         if (open == 'probe' && widget.diagnosticsBuilder != null) {
-          Navigator.of(context).push(
-            MaterialPageRoute<void>(builder: widget.diagnosticsBuilder!),
-          );
+          Navigator.of(
+            context,
+          ).push(MaterialPageRoute<void>(builder: widget.diagnosticsBuilder!));
         } else if (open == 'add') {
           _addDevice();
         }
@@ -317,11 +331,7 @@ class _AppShellState extends State<AppShell> {
       return Scaffold(
         body: Row(
           children: [
-            _SideRail(
-              destinations: destinations,
-              index: _index,
-              onSelect: _go,
-            ),
+            _SideRail(destinations: destinations, index: _index, onSelect: _go),
             VerticalDivider(width: 1, color: c.line),
             Expanded(child: pages),
           ],
@@ -426,7 +436,12 @@ class _SideRail extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(10, 2, 8, 18),
               child: Text(
                 'FerryBeam',
-                style: FbType.style(17, weight: 700, spacing: -0.2, color: c.ink),
+                style: FbType.style(
+                  17,
+                  weight: 700,
+                  spacing: -0.2,
+                  color: c.ink,
+                ),
               ),
             ),
             for (final (i, d) in destinations.indexed)

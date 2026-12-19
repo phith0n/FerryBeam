@@ -318,6 +318,7 @@ async fn try_sync(
             circle_id: circle.to_vec(),
             vv: Vec::new(),
             proof,
+            instance: Vec::new(),
         })),
     };
     send_frame(&mut send, &hello).await;

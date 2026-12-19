@@ -184,7 +184,13 @@ abstract final class FbType {
 
   /// A 1.2 scale from a 14 px body: 12 · 14 · 17 · 20 · 24.
   static TextTheme textTheme(Color ink, Color soft) => TextTheme(
-    headlineSmall: style(24, weight: 650, height: 1.2, spacing: -0.2, color: ink),
+    headlineSmall: style(
+      24,
+      weight: 650,
+      height: 1.2,
+      spacing: -0.2,
+      color: ink,
+    ),
     titleLarge: style(20, weight: 650, height: 1.25, spacing: -0.1, color: ink),
     titleMedium: style(17, weight: 600, height: 1.3, color: ink),
     titleSmall: style(14, weight: 600, height: 1.35, color: ink),

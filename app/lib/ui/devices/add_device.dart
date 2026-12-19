@@ -350,9 +350,9 @@ class _JoinPaneState extends State<_JoinPane> {
   }
 
   Future<void> _scan() async {
-    final ticket = await Navigator.of(context).push<String>(
-      MaterialPageRoute(builder: (context) => const ScanPage()),
-    );
+    final ticket = await Navigator.of(
+      context,
+    ).push<String>(MaterialPageRoute(builder: (context) => const ScanPage()));
     if (ticket != null && mounted) {
       _field.text = ticket;
       await _join(ticket);

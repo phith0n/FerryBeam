@@ -7,8 +7,11 @@
 
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
-use iroh::{endpoint::Connection, EndpointAddr, RelayUrl, TransportAddr};
-use tokio::sync::oneshot;
+use iroh::{
+    endpoint::{Connection, ConnectionError},
+    EndpointAddr, RelayUrl, TransportAddr,
+};
+use tokio::sync::{oneshot, watch};
 use tracing::{debug, info, warn};
 
 use crate::{
@@ -19,7 +22,7 @@ use crate::{
     proto::{self, PairStatus},
     ticket::{PairingTicket, SECRET_LEN},
     types::{CircleId, DeviceId, Event, Platform},
-    wire::{read_frame_timeout, write_frame, ALPN_PAIR, CLOSE_OK, MAX_PAIR_FRAME},
+    wire::{read_frame_timeout, write_frame, ALPN_PAIR, CLOSE_OK, CLOSE_PROTOCOL, MAX_PAIR_FRAME},
 };
 
 /// Tickets that can be outstanding at once; older ones are dropped.
@@ -36,11 +39,35 @@ struct TicketEntry {
     failures: u32,
 }
 
+/// Counts a pairing answer as "in flight" for as long as it is alive.
+pub(crate) struct Busy(watch::Sender<usize>);
+
+impl Busy {
+    pub(crate) fn new(counter: &watch::Sender<usize>) -> Self {
+        counter.send_modify(|n| *n += 1);
+        Self(counter.clone())
+    }
+}
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        self.0.send_modify(|n| *n = n.saturating_sub(1));
+    }
+}
+
+/// The user's answer to a join request.
+struct Answer {
+    accept: bool,
+    /// Told how delivering the answer went, if somebody waits for it.
+    done: Option<oneshot::Sender<Result<()>>>,
+    _busy: Busy,
+}
+
 struct PendingRequest {
     device: DeviceId,
     name: String,
     platform: Platform,
-    answer: oneshot::Sender<bool>,
+    answer: oneshot::Sender<Answer>,
 }
 
 /// Result of presenting a secret.
@@ -131,7 +158,7 @@ impl PairingState {
         device: DeviceId,
         name: String,
         platform: Platform,
-    ) -> Option<oneshot::Receiver<bool>> {
+    ) -> Option<oneshot::Receiver<Answer>> {
         if self.pending.len() >= MAX_PENDING_REQUESTS {
             return None;
         }
@@ -152,14 +179,24 @@ impl PairingState {
         self.pending.remove(&id);
     }
 
-    pub fn respond(&mut self, id: u64, accept: bool) -> Result<()> {
+    pub fn respond(
+        &mut self,
+        id: u64,
+        accept: bool,
+        busy: &watch::Sender<usize>,
+        done: Option<oneshot::Sender<Result<()>>>,
+    ) -> Result<()> {
         let request = self
             .pending
             .remove(&id)
             .ok_or_else(|| Error::NotFound(format!("pairing request {id}")))?;
         request
             .answer
-            .send(accept)
+            .send(Answer {
+                accept,
+                done,
+                _busy: Busy::new(busy),
+            })
             .map_err(|_| Error::NotFound(format!("pairing request {id} is no longer waiting")))
     }
 
@@ -255,28 +292,51 @@ pub(crate) async fn serve(inner: &Arc<Inner>, conn: &Connection) -> Result<()> {
         platform,
     });
 
-    let decision = tokio::select! {
+    let answer = tokio::select! {
+        // An answer that was already given always wins over a shutdown.
+        biased;
         a = answer => a.ok(),
-        _ = tokio::time::sleep(inner.cfg.tuning.pairing_response_timeout) => None,
         _ = conn.closed() => {
             lock(&inner.pairing).drop_request(request_id);
             return Err(Error::Network("joiner disconnected".into()));
         }
+        _ = tokio::time::sleep(inner.cfg.tuning.pairing_response_timeout) => None,
         _ = inner.shutdown.cancelled() => None,
     };
     lock(&inner.pairing).drop_request(request_id);
-    match decision {
-        Some(true) => {}
-        Some(false) => {
-            finish(&mut send, conn, PairStatus::Rejected).await;
-            return Err(Error::PairingRejected);
-        }
-        None => {
-            finish(&mut send, conn, PairStatus::Timeout).await;
-            return Err(Error::PairingTimeout);
-        }
+    let Some(answer) = answer else {
+        finish(&mut send, conn, PairStatus::Timeout).await;
+        return Err(Error::PairingTimeout);
+    };
+    // `answer` (and with it the in-flight marker `Node::shutdown` waits
+    // for) stays alive until the reply has been dealt with.
+    let result = if answer.accept {
+        admit(inner, conn, &mut send, remote, name, platform).await
+    } else {
+        finish(&mut send, conn, PairStatus::Rejected).await;
+        Ok(())
+    };
+    if let Some(done) = answer.done {
+        let _ = done.send(result.clone());
     }
+    match (answer.accept, result) {
+        (true, Ok(())) => Ok(()),
+        (false, Ok(())) => Err(Error::PairingRejected),
+        (_, Err(e)) => Err(e),
+    }
+}
 
+/// Host side, after the user accepted: records the new member and hands it
+/// the circle snapshot. `Ok` means the joiner confirmed that it adopted the
+/// circle.
+async fn admit(
+    inner: &Arc<Inner>,
+    conn: &Connection,
+    send: &mut iroh::endpoint::SendStream,
+    remote: DeviceId,
+    name: String,
+    platform: Platform,
+) -> Result<()> {
     // Remember how to reach the new member before it becomes one, so the
     // dial loop started by the membership change has an address to try.
     net::remember_addrs(inner, &remote, conn);
@@ -307,13 +367,28 @@ pub(crate) async fn serve(inner: &Arc<Inner>, conn: &Connection) -> Result<()> {
         members,
         add_op: Some(add_op.to_signed()),
     };
-    write_frame(&mut send, &reply).await?;
+    let sent = write_frame(send, &reply).await;
     let _ = send.finish();
-    info!(peer = %remote.short(), "device joined the circle");
-    // The joiner closes once it has stored the snapshot.
-    let _ = tokio::time::timeout(Duration::from_secs(10), conn.closed()).await;
+    // The joiner closes the connection with code 0 once it has stored the
+    // snapshot; that is its confirmation.
+    let confirmed = sent.is_ok()
+        && matches!(
+            tokio::time::timeout(Duration::from_secs(10), conn.closed()).await,
+            Ok(ConnectionError::ApplicationClosed(close))
+                if close.error_code.into_inner() == u64::from(CLOSE_OK)
+        );
     conn.close(CLOSE_OK.into(), b"");
-    Ok(())
+    if confirmed {
+        info!(peer = %remote.short(), "device joined the circle");
+        return Ok(());
+    }
+    // The member was recorded but may not know it. Pairing it again or
+    // removing it puts things right; tell the user.
+    warn!(peer = %remote.short(), "accepted device did not confirm that it joined");
+    let error =
+        Error::PairingInterrupted("the accepted device did not confirm that it joined".into());
+    inner.emit_error(error.code(), error.to_string(), None);
+    Err(error)
 }
 
 /// Joiner side.
@@ -365,7 +440,13 @@ pub(crate) async fn join(inner: &Arc<Inner>, ticket: &str) -> Result<()> {
     .map_err(|e| Error::PairingUnreachable(e.to_string()))?;
 
     let result = join_on(inner, &ticket, &conn, me.name, me.platform).await;
-    conn.close(CLOSE_OK.into(), b"");
+    // Code 0 tells the host that the circle was adopted.
+    let code = if result.is_ok() {
+        CLOSE_OK
+    } else {
+        CLOSE_PROTOCOL
+    };
+    conn.close(code.into(), b"");
     result
 }
 
@@ -376,11 +457,12 @@ async fn join_on(
     name: String,
     platform: Platform,
 ) -> Result<()> {
-    let unreachable = |e: Error| Error::PairingUnreachable(e.to_string());
+    // The host was reached; whatever fails from here on is an interruption.
+    let interrupted = |e: Error| Error::PairingInterrupted(e.to_string());
     let (mut send, mut recv) = conn
         .open_bi()
         .await
-        .map_err(|e| Error::PairingUnreachable(e.to_string()))?;
+        .map_err(|e| Error::PairingInterrupted(e.to_string()))?;
     let request = proto::PairRequest {
         secret: ticket.secret.to_vec(),
         name,
@@ -388,7 +470,7 @@ async fn join_on(
     };
     write_frame(&mut send, &request)
         .await
-        .map_err(unreachable)?;
+        .map_err(interrupted)?;
     let _ = send.finish();
 
     // The host waits for its user; allow a little more than it does.
@@ -397,7 +479,7 @@ async fn join_on(
     {
         Ok(r) => r,
         Err(Error::Network(m)) if m.contains("timed out") => return Err(Error::PairingTimeout),
-        Err(e) => return Err(unreachable(e)),
+        Err(e) => return Err(interrupted(e)),
     };
     match PairStatus::try_from(reply.status).unwrap_or(PairStatus::Unspecified) {
         PairStatus::Accepted => {}
@@ -556,9 +638,18 @@ mod tests {
             .add_request(7, device, "phone".into(), Platform::Android)
             .unwrap();
         assert_eq!(state.pending().len(), 1);
-        state.respond(7, true).unwrap();
-        assert!(rx.try_recv().unwrap());
-        assert!(matches!(state.respond(7, true), Err(Error::NotFound(_))));
+        let busy = watch::channel(0usize).0;
+        state.respond(7, true, &busy, None).unwrap();
+        // The answer counts as in flight until the serving task is done.
+        assert_eq!(*busy.borrow(), 1);
+        let answer = rx.try_recv().unwrap();
+        assert!(answer.accept);
+        drop(answer);
+        assert_eq!(*busy.borrow(), 0);
+        assert!(matches!(
+            state.respond(7, true, &busy, None),
+            Err(Error::NotFound(_))
+        ));
         assert!(state.pending().is_empty());
     }
 

@@ -137,6 +137,9 @@ class L10nEn extends L10n {
   String get delete => 'Delete';
 
   @override
+  String get startFailed => 'FerryBeam could not start.';
+
+  @override
   String get retry => 'Try again';
 
   @override

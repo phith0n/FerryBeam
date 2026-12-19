@@ -119,6 +119,9 @@ class L10nZh extends L10n {
   String get delete => '删除';
 
   @override
+  String get startFailed => 'FerryBeam 无法启动。';
+
+  @override
   String get retry => '重试';
 
   @override

@@ -55,6 +55,15 @@ class AppController extends ChangeNotifier {
   static const _pageSize = 60;
 
   bool ready = false;
+  final _ready = Completer<void>();
+
+  /// Completes once [init] has started the node and read its state. Work
+  /// that can arrive before that (a share that launched the app) waits here.
+  Future<void> get whenReady => _ready.future;
+
+  /// Why [init] failed (the node could not start); shown instead of the
+  /// spinner.
+  String? startError;
   DeviceInfo? self;
   Circle? circle;
   NodeSettings? settings;
@@ -80,15 +89,29 @@ class AppController extends ChangeNotifier {
   bool isSelf(String deviceId) => self?.id == deviceId;
 
   Future<void> init(NodeConfig config) async {
-    await backend.start(config);
+    try {
+      await backend.start(config);
+    } catch (e) {
+      startError = e.toString();
+      _notify();
+      rethrow;
+    }
     // Subscribe before the first read so nothing that happens in between is
     // missed; reads are idempotent, so a duplicate refresh is harmless.
     _subscription = backend.events().listen(_onEvent);
     self = await backend.device();
     circle = await backend.circle();
     settings = await backend.settings();
+    // Requests that arrived before this UI existed (events do not replay).
+    for (final request in await backend.pendingPairingRequests()) {
+      if (!pairingRequests.any((r) => r.requestId == request.requestId)) {
+        pairingRequests.add(request);
+        _emit(PairingNotice(request));
+      }
+    }
     await _reloadTimeline(announce: false);
     ready = true;
+    if (!_ready.isCompleted) _ready.complete();
     _notify();
   }
 
@@ -121,6 +144,9 @@ class AppController extends ChangeNotifier {
       case CircleChanged():
         unawaited(_reloadCircle());
       case PairingRequested(:final request):
+        if (pairingRequests.any((r) => r.requestId == request.requestId)) {
+          return;
+        }
         pairingRequests.add(request);
         _emit(PairingNotice(request));
         _notify();
@@ -150,7 +176,7 @@ class AppController extends ChangeNotifier {
     if (current is! FileItem) return;
     final next = [...items];
     next[index] = current.copyWith(
-      state: FileState.transferring,
+      state: event.state,
       received: event.received,
       bytesPerSecond: event.bytesPerSecond,
       via: event.via,
@@ -204,9 +230,7 @@ class AppController extends ChangeNotifier {
         _known
           ..clear()
           ..addEntries(
-            fresh.map(
-              (i) => MapEntry(i.id, i is FileItem ? i.state : null),
-            ),
+            fresh.map((i) => MapEntry(i.id, i is FileItem ? i.state : null)),
           );
         items = fresh;
         _notify();

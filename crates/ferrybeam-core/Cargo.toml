@@ -30,6 +30,8 @@ tracing = "0.1"
 serde = { version = "1", features = ["derive"] }
 mime_guess = "2"
 zeroize = "1.9"
+serde_json = "1"
+ferrybeam-api = { path = "../ferrybeam-api", features = ["client"] }
 
 [dev-dependencies]
 ferrybeam-core = { path = ".", features = ["test-utils"] }
@@ -38,3 +40,4 @@ tokio = { version = "1.49", features = ["rt-multi-thread", "macros", "time", "fs
 tempfile = "3"
 serde_json = "1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+ferrybeam-server = { path = "../ferrybeam-server" }

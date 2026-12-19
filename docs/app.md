@@ -1,6 +1,6 @@
 # FerryBeam 应用（Flutter）说明与交接
 
-本文描述 `app/` 的现状（第一期第一阶段：界面外壳 + 假后端 + 平台集成骨架 + 工具链验证）。
+本文描述 `app/` 的现状（第一期第二阶段：应用已接到真实核心库 `ferrybeam-core`；第一阶段的界面外壳、假后端、平台集成保留）。
 工具链的坑、iroh 在两个平台上的验证证据、第二阶段 FCM 方案见 `docs/app-toolchain.md`。
 
 文末的"交接清单"逐项标明了：**已完成并验证 / 已写未验证 / 未开始**。接手的人请先看那一节。
@@ -15,13 +15,16 @@ app/
   analysis_options.yaml      排除生成代码与 cargokit
   assets/fonts/              Atkinson Hyperlegible Next / Mono（OFL，附许可文本）
   lib/
-    main.dart                入口：建 RealPlatformServices、RustLib.init、FakeBackend、runApp
-    app.dart                 FerryBeamApp：MaterialApp、主题、语言、AppScope、自截图
-    launch_options.dart      启动参数（调试 / 截图 / --minimized）
+    main.dart                入口：选后端（默认 RustBackend）、定数据目录 / 下载目录 / 密钥、runApp、测试钩子
+    app.dart                 FerryBeamApp：MaterialApp、主题、语言、AppScope；captureApp() 自截图
+    launch_options.dart      启动参数（调试 / 截图 / --minimized / --data-dir / --backend / 测试钩子）
+    dev/test_hooks.dart      无人值守测试步骤（--join、--send-file、--auto-accept …），见第 4 节
     backend/
       models.dart            数据类型与事件（对应规格 3–6、8 节）
       backend.dart           抽象接口 FerryBeamBackend（对应规格第 8 节 Node 门面）
-      fake_backend.dart      FakeBackend：内存假数据 + 可驱动的模拟
+      fake_backend.dart      FakeBackend：内存假数据 + 可驱动的模拟（演示 / 组件测试）
+      rust_backend.dart      RustBackend：经 FRB 调核心库 Node 门面（应用默认）
+      rust_mapping.dart      FRB 类型 ↔ models.dart 的纯映射函数（单元测试覆盖）
     state/app_controller.dart  AppController：镜像后端状态、把事件变成 Notice
     platform/
       platform_services.dart       抽象接口 PlatformServices + 测试用 NoopPlatformServices
@@ -38,32 +41,37 @@ app/
       devices/add_device.dart      添加设备：邀请（二维码 + 票据）/ 加入（扫码或粘贴）
       devices/scan_page.dart       扫码页（mobile_scanner）
       settings/settings_page.dart  设置页
-      settings/probe_page.dart     "连接自检"页（第一阶段工具链验证用，调 Rust）
+      settings/probe_page.dart     "连接诊断"页：本机 ID、中转、直连地址、各成员路径（读真实节点，每 2 秒刷新）
       widgets/route_glyph.dart     连接状态图形 RouteGlyph / RouteBadge
       widgets/qr_view.dart, platform_icon.dart, page_frame.dart
     src/rust/                FRB 生成的 Dart 绑定（不要手改）
-  rust/                      桥接 crate ferrybeam_bridge（不属于根工作区）
-    src/api/probe.rs         暴露给 Dart 的接口（第一阶段只有自检）
-    src/runtime.rs           进程级 tokio 运行时
-    src/diag.rs              捕获 iroh 的 WARN/ERROR
-    src/android.rs           JNI 入口（installContext / networkChanged）
+  rust/                      桥接 crate ferrybeam_bridge（不属于根工作区；路径依赖 ../../crates/ferrybeam-core）
+    src/api/node.rs          暴露给 Dart 的接口：不透明句柄 FbNode（= 共享的 Arc<Node>）+ 普通结构体 / 事件枚举
+    src/keys.rs              密钥保护器：Windows DPAPI；Android 用 Kotlin 交来的 KEK 做 ChaCha20-Poly1305 封装；已知文件夹
+    src/runtime.rs           桥接层自己的 tokio 运行时（核心库的 async 方法在这里跑）
+    src/diag.rs              把 tracing（核心库、iroh）INFO 以上转到 log（logcat / stdout）
+    src/android.rs           JNI 入口（installContext / networkChanged → 所有活着的 Node.network_changed()）
   rust_builder/              FRB 生成的 cargokit 构建插件（Gradle / CMake 调 cargo）
   android/app/src/main/
     AndroidManifest.xml
     kotlin/app/ferrybeam/FerryBeamApp.kt     Application：通知渠道、加载 .so、网络变化回调
     kotlin/app/ferrybeam/NativeBridge.kt     JNI 声明
-    kotlin/app/ferrybeam/MainActivity.kt     app.ferrybeam/android 通道：分享、通知、服务、组播锁
+    kotlin/app/ferrybeam/MainActivity.kt     app.ferrybeam/android 通道：分享、通知、服务、组播锁、nodeEnvironment
+    kotlin/app/ferrybeam/KeyVault.kt         Android Keystore 包裹的 KEK（files/kek.bin）
     kotlin/app/ferrybeam/TransferService.kt  前台服务骨架 + MulticastLock
     res/                                     图标、字符串（中英）、启动背景
   windows/runner/
     desktop_integration.h/.cpp   托盘、关闭到托盘、单实例、开机自启、通知、app.ferrybeam/desktop 通道
-    main.cpp, flutter_window.*   接入上面的类；--minimized、--window=WxH
+    main.cpp, flutter_window.*   接入上面的类；--minimized、--window=WxH；带 --data-dir 时跳过单实例
   test/app_test.dart         FakeBackend 上的组件测试（9 个用例）
+  test/rust_mapping_test.dart  RustBackend 数据映射的单元测试（20 个用例，不需要原生库）
+  test/rust_backend_e2e_test.dart  两个真实节点同进程端到端（配对 / 文字 / 120 MB 文件 / 设置 / 删除）；需 FB_BRIDGE_LIB
   docs/evidence/             Windows / Android 自检的日志节选
   tool/
     link_windows_plugins.ps1 没开"开发者模式"时用目录联接代替符号链接（见 app-toolchain.md）
     make_icons.ps1           生成 Windows .ico 与 Android 旧式启动图标
-    shots.ps1                批量启动 Windows 应用并自截图
+    shots.ps1                批量启动 Windows 应用并自截图（用 --backend=fake）
+    e2e_windows.ps1          本机两个实例互相配对、互发文字、双向传文件（含 120 MB）、核对 SHA-256
   docs/screenshots/          截图
 ```
 
@@ -115,29 +123,51 @@ app/
 awaitingDirect / done / local / sourceUnavailable / failed`。界面对每一种都有对应呈现
 （`ui/timeline/entries.dart` 的 `_FileStatus`）。
 
-### 对核心库的要求（请转核心负责人）
+另外几处为接真实核心库而加的接口变化（`FakeBackend` 同步实现）：
+`pendingPairingRequests()`（界面晚于事件出现时补读配对请求，`AppController.init` 会调用）；
+`TransferProgress.state`（核心库的进度事件带状态，例如最后一条是 `done`）；`NodeConfig.downloadDir`（初始下载目录）。
 
-1. **需要一个"成员变化"事件**。规格的事件列表里没有成员加入 / 移除 / 改名的通知，界面无法知道何时
-   重读 `circle()`。Dart 侧已按 `CircleChanged` 处理；也可以并入 `PeerState`，但要能表达"新增 / 消失"。
-2. **事件流不重放，状态必须随时可重读**。界面可能在节点运行很久之后才出现（推送唤醒、前台服务），
-   所以 `circle() / timeline() / settings()` 以及"待处理的配对请求""待确认中转的条目"都要能查询到，
-   不能只靠事件。目前接口里**没有查询待处理配对请求的方法**，建议加 `pending_pairing_requests()`，
-   或保证 `events()` 新订阅者能收到仍未处理的请求。
-3. **`TimelineItem` 需要带的字段**：`(author, seq)`、时间戳、文件的 `state / received / size /
-   bytes_per_second / via(当前路径) / local_path / error`。`TransferProgress` 需要带 `via`
-   （进度条颜色按路径着色）。
-4. **`Node` 应是进程级单例并自带 tokio 运行时**，`start` 幂等，可从 FRB（Dart）和 JNI（Kotlin）两侧
-   拿到同一个实例。理由见 `app-toolchain.md` 第 6 节。
-5. **需要 `node.network_changed()`**：Android 上 iroh 无法自己感知网络变化，必须由应用通知
-   （对应 `Endpoint::network_change()`）。
-6. **FRB 绑定友好**：公开类型尽量是普通结构体 / 枚举（带数据的枚举可以，Dart 侧生成 freezed 类）；
-   `events()` 用 `StreamSink<Event>` 形态；错误用带稳定 `code` 的类型，界面按 `code` 本地化。
-   不要在接口上暴露 iroh / rusqlite 类型。
-7. **密钥保护器**：Android 上若由 Rust 回调 Kotlin（Keystore），回调会发生在 tokio 线程上，需要预先缓存
-   ClassLoader / 类引用（见 `app-toolchain.md`）。更简单的替代：由平台层在 `start` 前解包好密钥传入。
-8. **Android 发送文件**：分享菜单给的是 `content://`，授权只在 Activity 存活期间有效，所以应用层会先把内容
-   **复制**到 `cache/outbox/` 再把路径交给 `send_files`。这与规格第 5 节"只引用不复制"在 Android 上有出入
-   （偏离，原因是平台限制）；核心库需要一个"此文件由应用托管、条目删除后可清理"的约定，或由应用层自己清理。
+### RustBackend（`lib/backend/rust_backend.dart`）
+
+- 桥接层 `rust/src/api/node.rs` 暴露不透明句柄 `FbNode`（内部是 `Node::start_shared` 返回的进程级共享 `Arc<Node>`），
+  方法与 `docs/core-api.md` 第 5 节一一对应；数据是普通结构体，枚举类字段用核心库稳定的 snake_case 字符串
+  （`"direct"`、`"need_relay_confirm"`、`"invalid_ticket"` …），Dart 侧在 `rust_mapping.dart` 里用 `switch` 映射，
+  所以映射逻辑可以脱离原生库做单元测试（`test/rust_mapping_test.dart`）。
+- 核心库的 async 方法（`join`、`send_files`、`set_settings`、`shutdown` …）在桥接层自己的 tokio 运行时上执行（`on_rt`）。
+- **事件"先订阅再重读"**：`RustBackend.start` 打开唯一一条 FRB 事件流，Rust 侧订阅 `node.events()` 后先发一条
+  `FbEvent::Subscribed`，`start` 等到它才返回；之后 `AppController.init` 才去读 `device / circle / settings /
+  pendingPairingRequests / timeline`。`Lagged` 和 `removed_from_circle` 映射为"全量重读"（`CircleChanged + TimelineChanged`）。
+- 错误：桥接层返回 `FbError{code, message}`，`RustBackend` 统一转成 `BackendException(code, message)`；`code` 即核心库错误码。
+- 吞吐（`bytesPerSecond`）由 `RustBackend` 按进度事件 2 秒滑动窗口计算；文件"最后走的路径"也由它记住
+  （核心库对完成的条目报告 `path=offline`，只有进度事件带最后路径）。
+- 核心库的 `waiting_peer` 在界面上显示为 `queued`（界面没有单独的"等成员上线"状态）。
+- `start` 幂等；同一数据目录第二次 `start_shared` 拿到同一个节点。
+
+### 数据目录、下载目录、密钥
+
+| | 数据目录 | 下载目录（初始值，用户可在设置里改，Android 只读） | 设备私钥保护 |
+|---|---|---|---|
+| Windows | `%LOCALAPPDATA%\FerryBeam`（已知文件夹 API） | 用户"下载"已知文件夹 `\FerryBeam` | DPAPI（当前用户，附加熵 `ferrybeam identity key v1`），`rust/src/keys.rs` |
+| Android | `files/ferrybeam`（应用私有） | `/storage/emulated/0/Download/FerryBeam` | Keystore：`KeyVault.kt` 在 Keystore 里生成 AES-256-GCM 包裹密钥，用它加密一个随机 32 字节 KEK 存在 `files/kek.bin`；启动时 Kotlin 解出 KEK 经通道交给 Rust，Rust 用 ChaCha20-Poly1305 封装身份密钥（`identity.key` = `FBK1` + `FBS1` + nonce + 密文）。Keystore 不可用时退回核心库的 `PlainKeyProtector`（日志里有告警） |
+| `--data-dir=PATH` | `PATH` | `PATH\downloads`（不污染用户的下载目录） | 同平台 |
+
+Android 清单加了 `android:allowBackup="false"`：设备身份不应随备份恢复到别的设备（`kek.bin` 离开 Keystore 也解不开）。
+
+### 发现的核心库问题与接口缺口（已转核心负责人；应用层没有改核心库）
+
+1. **共享实例 `shutdown()` 后数据库文件仍被占用**。复现：`test/rust_backend_e2e_test.dart` 的 `tearDownAll`（两个节点 `shutdown()` 后删除数据目录）
+   → Windows 上 `ferrybeam.db`、`-wal`、`-shm` 删不掉（"另一个程序正在使用"），进程退出后才释放。推测是共享表仍持有 `Arc<Node>`，
+   连带 SQLite 连接。影响：应用"退出登录 / 重置"时不能在进程内删除数据目录。桥接层未绕过（测试里只记录哪些文件被占用）。
+2. **对端进程被强杀后重连要约 30 秒**。复现：`tool/e2e_windows.ps1` 第二阶段——B 被 `Stop-Process -Force` 后立即重启，
+   B 17:25:10.9 就绪，直到 17:25:42 才出现 `peer … is direct`（A 侧同时刻）。推测 A 仍持有到旧 B 的连接，要等 QUIC 空闲超时；
+   B 的拨号被"保留 ID 较小一方拨出的连接"规则或旧连接挡住。另一次（Windows 重启、手机在线）则是立即重连，所以与方向 / ID 大小有关。
+3. **同一局域网 / 同一台电脑上的成员，同步连接的路径会在直连与中转之间来回切换**。日志：B 在 6 秒内报告 5 次 `direct ↔ relay`；
+   手机与电脑空闲 1–2 分钟后报 `relay`，14 秒后回到 `direct`。界面顶部因此会显示"中转"（截图 `windows-e2e-B-resumed-1GB.png`），
+   若此时开始 ≥ 20 MiB 的文件可能被暂停询问。文件传输本身全程都是直连。
+4. **接口缺口：完成的文件条目不带"最后走的路径"**。`FileItem.path` 在没有传输连接时为 `offline`，只有进度事件带 `done` 时的路径；
+   界面晚于事件启动就无从得知。桥接层绕过：`RustBackend` 记住进度事件里的路径（进程内有效）。建议条目加 `last_path`。
+5. **无网络时 mDNS 告警刷屏**：Android 无网络时 `swarm_discovery` 每约 0.4 秒一条 `error sending mDNS: Network is unreachable`（WARN）。
+6. 发送方没有上传进度（文档已说明），所以 Android 发送大文件时不会启动前台服务；发送方在对方下载完之前被系统杀掉会中断传输。
 
 ## 4. 运行、测试、截图
 
@@ -149,7 +179,13 @@ flutter pub get
 powershell -File tool\link_windows_plugins.ps1
 
 flutter analyze
-flutter test
+flutter test                       # 组件测试 + 映射单元测试；端到端测试在没有 FB_BRIDGE_LIB 时跳过
+
+# 端到端（两个真实节点在同一进程里，约 2 秒）：
+cd rust; cargo build --release; cd ..
+$env:FB_BRIDGE_LIB = "$PWD\rust\target\release\ferrybeam_bridge.dll"
+flutter test test\rust_backend_e2e_test.dart
+cd rust; cargo test --lib          # 桥接层：DPAPI / KEK 封装往返、已知文件夹
 
 # 改了 rust/src/api 下的接口后重新生成绑定（codegen 版本必须与 pubspec 中一致：2.13.0）
 flutter_rust_bridge_codegen generate
@@ -159,27 +195,55 @@ flutter gen-l10n
 # Windows
 flutter build windows --debug
 build\windows\x64\runner\Debug\ferrybeam.exe [启动参数]
+powershell -File tool\e2e_windows.ps1      # 两个实例互传 + 断点续传，见下
 
 # Android（arm64；cargokit 在 debug 下还会顺带编 x86 / x86_64）
-flutter build apk --debug --target-platform android-arm64
+flutter build apk --debug --target-platform android-arm64     # 约 2 分钟（Rust 已缓存时）
+flutter build apk --release --target-platform android-arm64   # 约 3.5 分钟，52 MB
 adb -s <序列号> install -r build\app\outputs\flutter-apk\app-debug.apk
 adb -s <序列号> shell am start -n app.ferrybeam/.MainActivity --es fb_args "--open=probe"
 ```
 
-启动参数（`lib/launch_options.dart`；Windows 走命令行，Android 走 intent extra `fb_args`）：
+### 启动参数
+
+`lib/launch_options.dart`；Windows 走命令行，Android 走 intent extra `fb_args`（按空白分割，所以 Android 上的参数值不能含空格）。
+**release 构建同样接收 `fb_args` 和外部 `ACTION_SEND`**（Kotlin 直接读 Intent，不受 Flutter 3.50 入口 Intent 校验影响，已实测）。
 
 | 参数 | 作用 |
 |---|---|
 | `--minimized` | 启动后不显示窗口，只在托盘（开机自启项使用） |
 | `--locale=zh\|en`、`--theme=light\|dark` | 覆盖系统语言 / 主题 |
 | `--tab=0\|1\|2` | 首屏：时间线 / 设备 / 设置 |
-| `--open=probe\|add` | 启动后打开连接自检页 / 添加设备 |
+| `--open=probe\|add` | 启动后打开连接诊断页 / 添加设备 |
+| `--backend=fake`（或环境变量 `FERRYBEAM_BACKEND=fake`） | 用 FakeBackend 做演示 / 截图；默认是真实核心库 |
 | `--script=off` | 关闭 FakeBackend 的自动演示脚本 |
-| `--shot=<png 路径>`、`--shot-delay-ms=N`、`--quit-after-shot` | 应用把**自己渲染的画面**写成 PNG（不截屏幕），然后可退出 |
-| `--window=WxH` | 仅 Windows：窗口逻辑尺寸（看窄屏布局） |
+| `--data-dir=PATH`（或 `FERRYBEAM_DATA_DIR`） | 用另一个数据目录跑独立节点，下载默认到 `PATH\downloads`；Windows 上同时**跳过单实例**（`main.cpp`），所以同一台电脑可以开两个实例互相配对 |
+| `--device-name=NAME` | 首次启动时的设备名 |
+| `--shot=<png>`、`--shot-delay-ms=N`、`--quit-after-shot` | 应用把**自己渲染的画面**写成 PNG（不截屏幕） |
+| `--window=WxH` | 仅 Windows：窗口逻辑尺寸 |
 
-批量截图：`powershell -File tool\shots.ps1`，输出到 `docs/screenshots/`。
-Android 截图用 `adb exec-out screencap -p`（只在 FerryBeam 处于前台时）。
+测试钩子（`lib/dev/test_hooks.dart`，每一步打印 `FB_TEST …` 行到调试输出 / logcat，`--test-log=PATH` 另写一份）：
+
+| 参数 | 作用 |
+|---|---|
+| `--ticket-out=PATH` | 启动后生成一张配对票据写到文件 |
+| `--join=TICKET` / `--join=@PATH` | 启动后用票据加入 |
+| `--auto-accept` | 配对请求弹框 1.5 秒后自动允许。**只在同时给了 `--data-dir` 时生效**，正常安装永远不会自动允许 |
+| `--auto-download` | 收到的文件若停在"未下载"就自动 `download`；被问"是否走中转"时回答"是" |
+| `--send-text=TEXT`、`--send-file=PATH`（可多次） | 等到有成员连上后发送 |
+| `--log-timeline` | 每出现一条新的时间线条目打一行日志（含本机经分享菜单发出的） |
+| `--shot-dir=DIR` | 在里程碑（收到配对请求、已配对、收到内容、下载完成、已发送）自截图 |
+| `--autostart=on\|off` | 像设置页开关一样写 / 删自启注册表项，并打印读回结果 |
+
+### 本机双实例端到端：`tool/e2e_windows.ps1`
+
+两个实例各用 `%TEMP%\fb-e2e-windows\A|B` 作数据目录：A 写票据并自动允许、发文字和两个文件（3 MB、120 MB）；
+B 用票据加入、发文字和一个 2 MB 文件；双方 `--auto-download`。第二阶段：先关掉两个实例，A 重启并发一个 1 GB 文件，
+B 上线开始接收，`.fbpart` 超过 30% 时强杀 B、再启动 B，等它续传完成。最后对全部文件比 SHA-256，打印 `RESULT: PASS/FAIL`。
+`-SkipResume` 跳过第二阶段，`-Keep` 保留测试数据。截图在 `%TEMP%\fb-e2e-windows\shots`。
+
+Android 截图用 `adb exec-out screencap -p`（只在 FerryBeam 处于前台时；存进仓库前裁掉状态栏）。
+诊断页会把公网 IPv4 后两段、全局 IPv6 后六组打码。
 
 注意：Windows 版是**单实例 + 关闭到托盘**。窗口关掉后进程还在，此时再启动只会把旧窗口唤出；
 要真正退出用托盘菜单"退出"。调试时如果发现"启动没反应"，先看托盘 / 任务管理器里有没有旧进程。
@@ -224,76 +288,84 @@ Android 截图用 `adb exec-out screencap -p`（只在 FerryBeam 处于前台时
 
 ## 7. 与规格的偏离
 
-1. 事件多了 `CircleChanged`（规格未列，理由见第 3 节）。
-2. Android 上分享进来的文件先复制到应用私有目录再发送（规格第 5 节是"只引用不复制"）。
-3. 第一阶段桥接 crate 直接依赖 iroh、不依赖 `ferrybeam-core`（主管要求）。
-4. 设置页"下载目录"在 Android 上只读（固定 `Download/FerryBeam`，规格即如此）；Windows 可改。
+1. 事件多了 `CircleChanged`（规格未列；核心库已提供）。
+2. Android 上分享进来的文件先复制到 `cache/outbox/` 再发送（规格第 5 节是"只引用不复制"），原因是 `content://` 授权只在 Activity 存活期间有效。outbox **没有清理**（待办）。
+3. 设置页"下载目录"在 Android 上只读（固定 `Download/FerryBeam`，规格即如此）；Windows 可改。
+4. 规格要求"Android 用 Keystore 保护密钥"：做法是 Keystore 包裹一个 KEK，KEK 由 Kotlin 解出后交给 Rust 封装身份密钥（见第 3 节），
+   不是由 Rust 回调 Kotlin。效果等价（离开这台设备的 Keystore 就解不开），且避免在 tokio 线程上调 JNI。
+5. `handle_push` 的 `payload` 由 `RustBackend` 编成 JSON 字符串交给核心库（核心库目前返回 `unsupported`，界面也未调用）。
 
 ## 8. 交接清单
 
-状态含义：**已验证** = 实际运行并看到结果；**已写未验证** = 代码已写且能编译 / 构建，但没有实际操作确认；
-**未开始** = 没有代码。
+状态含义：**已验证** = 实际运行并看到结果（注明方式）；**已写未验证** = 代码已写且能编译 / 构建，但没有实际操作确认；
+**未开始** = 没有代码。更新于第二阶段（接入核心库）。证据文件在 `app/docs/evidence/`，截图在 `app/docs/screenshots/`。
+
+### A. 接入核心库
+
+| 项 | 状态 | 说明 / 证据 |
+|---|---|---|
+| 桥接 crate 依赖 `ferrybeam-core`，FRB 暴露 `Node` 门面 | 已验证 | `rust/src/api/node.rs`；`cargo check` 无警告 |
+| `RustBackend`（含事件流、"先订阅再重读"、错误码） | 已验证 | `test/rust_backend_e2e_test.dart` 7 个用例（两个真实节点：配对、补读待处理配对请求、双向文字、3 MB + 120 MB + 1 MB 双向文件逐字节比对、设置往返、删除同步、错误码）全过 |
+| 数据映射单元测试 | 已验证 | `test/rust_mapping_test.dart` 20 个用例 |
+| 应用默认用 `RustBackend`，`--backend=fake` 切回演示 | 已验证 | 组件测试仍用 FakeBackend |
+| Windows：DPAPI 密钥保护 | 已验证 | `identity.key` 内容为 `FBK1` + DPAPI 头 `01000000d08c9ddf…`；重启后同一身份；`cargo test` 往返 |
+| Windows：数据目录 / 下载目录 | 已验证 | `%LOCALAPPDATA%\FerryBeam`；设置页显示 `C:\Users\…\Downloads\FerryBeam`（截图未入库，测试后已删除该目录） |
+| Android：Keystore 包裹的 KEK | 已验证 | `files/kek.bin`（60 字节）+ `identity.key` = `FBK1FBS1…`；冷启动多次身份不变 |
+| Android：下载到 `Download/FerryBeam` | 已验证 | 三个文件落在 `/sdcard/Download/FerryBeam/` 且哈希一致 |
 
 ### B. 界面外壳
 
 | 项 | 状态 | 说明 |
 |---|---|---|
-| `FerryBeamBackend` 抽象接口 | 已验证 | 被 FakeBackend 实现并经组件测试使用 |
-| `FakeBackend`（设备状态变化、收发文字、文件与进度、配对请求、需确认中转） | 已验证 | 组件测试覆盖：进度推进、中转确认 → 等直连 → 变直连后自动开始、配对请求接受、拖放发送。`join()`、`removeMember()`、`delete()`、自动演示脚本没有测试覆盖 |
-| 时间线页（宽 / 窄） | 已验证（Windows 截图 + 测试） | 截图 `windows-timeline-*.png`、`windows-narrow-timeline-zh.png` |
-| 设备页 | 已验证（Windows 截图 + 测试） | 改名、移除对话框**已写未验证**（无测试、未手点） |
-| 添加设备（二维码 / 票据 / 粘贴加入） | 部分验证 | 测试确认票据显示；截图 `windows-pairing-zh-light.png` 已生成但**我没有逐张检查**；粘贴加入流程已写未验证 |
-| 设置页 | 部分验证 | 测试确认切换中转策略写入后端；自动下载上限菜单、改目录、改服务器地址对话框已写未验证；截图已生成未逐张检查 |
-| 中英文案、跟随系统 | 已验证（中、英截图各看过） | `--locale` 可强制 |
-| 浅色 / 深色 | 已验证（各看过截图） | |
-| 组件测试覆盖三个页面主要交互 | 已验证 | `test/app_test.dart` 9 个用例全过；覆盖面见上，**不算充分**：扫码页、改名、移除、删除条目、粘贴暂存、分享入口、通知分发都没有测试 |
-| 未检查的截图 | — | `windows-settings-*`、`windows-devices-zh-light`、`windows-timeline-en-dark`、`windows-pairing-zh-light`、`windows-narrow-devices-en-dark` 已生成，我只看了 `timeline-zh-light`、`narrow-timeline-zh`、`devices-en-dark`、`probe` 四张 |
+| 时间线 / 设备 / 设置三页 | 已验证 | Windows 实机截图 `windows-e2e-*.png`、Android `android-e2e-timeline-transfer.png` |
+| 配对请求对话框 | 已验证（本次修了布局） | 之前在对话框里被拉伸成整屏高的白板（`PairingRequestCard` 的 `Column` 缺 `mainAxisSize.min`），截图 `windows-e2e-A-pairing-request.png` |
+| 粘贴票据加入 | 部分验证 | 错误票据 → "这不是 FerryBeam 的票据" 已在真机上看到；正确票据的**粘贴**没走通，原因是 `adb shell input text` 经过手机上的中文输入法，`:` 被换成全角、重复字母被吞。真正加入用的是 `fb_args --join=` |
+| 扫码配对 | 已写未验证 | 相机页从未在真机上打开 |
+| 改名、移除、删除条目、改下载目录、改服务器地址 | 已写未验证（删除经核心库端到端测试） | 需手点 |
+| 组件测试 | 已验证 | `test/app_test.dart` 9 个用例 |
 
-已知的小问题（未修）：
-- 窄窗口下的 Windows 仍显示桌面版输入提示（"Enter 发送…"），文字换行，略挤。
-- 文字条目里的链接不可点（没有引入 `url_launcher`）。
-- "在文件夹中显示"按钮对 FakeBackend 的假路径无意义。
+已知的小问题（未修）：窄窗口桌面版输入提示略挤；文字链接不可点；添加设备对话框在对方加入后不会自动关闭（Windows 截图里可见）；
+诊断页标题仍是"连接自检"。
 
 ### C. 平台集成 — Windows
 
-代码都在 `windows/runner/desktop_integration.cpp` 与 `lib/platform/real_platform_services.dart`，
-应用已构建并多次运行（截图脚本每次都经 `quit` 通道方法退出，所以**通道本身是通的**）。
-
-| 项 | 状态 | 原本的打算 / 如何验证 |
+| 项 | 状态 | 说明 / 证据 |
 |---|---|---|
-| 托盘常驻（图标、左键唤出、右键菜单"打开 / 退出"、关闭窗口 = 隐藏） | 已写未验证 | 手动：启动后看托盘图标；点关闭按钮确认进程仍在；右键菜单两项；Explorer 重启后图标是否恢复（`TaskbarCreated`） |
-| 单实例 | 已写未验证 | 手动：运行中再启动一次，应唤出旧窗口且不出现第二个进程。实现：命名互斥量 + 注册窗口消息 |
-| 开机自启开关 | 已写未验证 | 设置页开关 → `HKCU\...\Run\FerryBeam = "<exe>" --minimized`。验证：切换后查注册表；重启 / 注销后确认以托盘方式启动。注意调试版路径会被写进注册表，测完记得关掉 |
-| 拖放文件到窗口 | 已写未验证（逻辑有测试） | `desktop_drop` 的 `DropTarget` 包在时间线页外层，松开即 `sendFiles`。测试只覆盖了回调之后的逻辑，真实拖放没试 |
-| 粘贴剪贴板（文字与文件） | 已写未验证 | 发送框 Ctrl+V：有文件则暂存为附件，否则插入文字（`timeline_page.dart` 的 `_paste`）。需手动验证；另外只在发送框有焦点时生效，全局粘贴没做 |
-| 系统通知 | 已写未验证 | 托盘气泡（`Notify`），窗口不在前台时由 `AppShell._onNotice` 触发。验证：最小化后等 FakeBackend 脚本 12 秒时的来信 |
+| 两个实例互相配对、互发文字、双向传文件 | 已验证（全自动） | `tool/e2e_windows.ps1` 多次 `RESULT: PASS`：3 MB / 120 MB / 2 MB 哈希一致，均为直连；日志 `evidence/windows-e2e-run.txt` |
+| 接收方离线时发送、传输中被强杀、重启后续传 | 已验证 | 同上第二阶段：1 GB 文件在 B 收到 340 MB 时强杀，重启后续传完成，SHA-256 一致；截图 `windows-e2e-B-resumed-1GB.png` |
+| 单实例 | 已验证 | 无参数第二次启动 → 进程立即以 0 退出，`ferrybeam` 进程数仍为 1 |
+| `--data-dir` 绕过单实例 | 已验证 | 双实例脚本 |
+| 开机自启开关 | 已验证（注册表） | `--autostart=on` 后 `HKCU\…\Run\FerryBeam = "…\ferrybeam.exe" --minimized`，`off` 后该值消失（测完已关）。**重启后是否以托盘方式启动未验证**；设置页上的开关本身没手点 |
+| `--minimized` 启动不显示窗口 | 已验证 | `MainWindowHandle = 0` |
+| 托盘图标存在 | 间接验证 | Win11 的 `HKCU\Control Panel\NotifyIconSettings` 里有本 exe、提示文字 `FerryBeam` 的条目；UI 自动化在任务栏里没枚举到托盘按钮（图标在折叠区）。左键 / 右键菜单 / 关闭到托盘需手点 |
+| 拖放、粘贴、系统通知（托盘气泡） | 已写未验证 | 需手动 |
 
-### C. 平台集成 — Android
+### C. 平台集成 — Android（Pixel 8，Android 17）
 
-代码在 `android/app/src/main/kotlin/app/ferrybeam/` 与 `AndroidManifest.xml`。APK 已构建、已装到 Pixel 8（Android 17）并运行。
-手机测试时**没有网络**，且大部分时间处于锁屏，所以下面多数入口没有机会实际操作。
-
-| 项 | 状态 | 说明 / 原本的打算 / 如何验证 |
+| 项 | 状态 | 说明 / 证据 |
 |---|---|---|
-| 应用能安装、启动、渲染界面 | 已验证 | 截图 `android-probe-no-network.png`（自检页，中文、深色）。**时间线 / 设备 / 设置三页在真机上没有截图**（手机又锁屏了），窄屏布局只在 Windows 窄窗口和组件测试里看过 |
-| 系统分享菜单接收文字 / 单个文件 / 多个文件 | 已写未验证 | 清单里三个 intent-filter；`MainActivity.handleShare` 读 `EXTRA_TEXT` 与 `ClipData` / `EXTRA_STREAM`，在后台线程把内容复制到 `cache/outbox/<n>/<文件名>`，再经 `onShare`（应用已在运行）或 `takeInitialShare`（冷启动）交给 Dart；`AppShell._onShare` 立即发送并提示。验证：从相册 / 文件管理器 / 浏览器分别分享 1 个、多个文件和一段文字，冷启动和热启动各一次。**务必用 release 构建再测一次**（见 `app-toolchain.md` 4.8 的 Intent 校验告警）。没做：outbox 清理、超大文件复制时的进度提示 |
-| 二维码显示 | 已验证（Windows） | `QrView`；组件测试确认票据生成。真机上没看过 |
-| 扫码配对 | 已写未验证 | `ScanPage`（`mobile_scanner`）；只接受 `ferrybeam:pair:` 开头的码，其余忽略。从未在真机上打开过相机页，相机权限弹窗、识别、返回后自动 `join` 都没验证。注意 `mobile_scanner` 内部仍引用旧的 `flutter/material.dart`；`material_ui` 提供的 `MaterialUiCompatibilityBridge` 已标记弃用，我没有加，若扫码页报找不到 Theme / Localizations，先从这里查 |
-| 通知权限 | 已写未验证 | `MainActivity.requestNotificationPermission`（`main.dart` 启动时调用）。这次测试前我用 `adb shell pm grant app.ferrybeam android.permission.POST_NOTIFICATIONS` 直接授了权，所以**系统权限弹窗这条路径没走过**。打算：改成第一次真正需要发通知时再请求，而不是一启动就弹 |
-| 发通知 | 已验证（经 dumpsys） | 应用在后台时假后端来了一条文字，`dumpsys notification` 里有 `pkg=app.ferrybeam id=1 channel=arrivals`。通知的外观、点击后回到应用没有肉眼确认 |
-| 前台服务骨架 + 进度通知 | 已验证（经 dumpsys） | `TransferService`（`dataSync`）；`AppShell._syncTransferStatus` 把进行中的传输汇总后经 `updateTransferService` 推给它。`dumpsys activity services` 显示 `isForeground=true types=0x00000001`，通知 id=100、渠道 `transfers`、`ONGOING_EVENT`。应用在后台（锁屏）时启动被系统拒绝（`ForegroundServiceStartNotAllowedException`），已被捕获不崩。进度条外观没有肉眼确认；`onTimeout` 没触发过 |
-| mDNS 组播锁 | 已验证（拿到锁） | `MulticastLock`；日志 `multicast lock held=true`。现在是启动即持有、从不释放；打算改为"节点运行期间持有"。mDNS 发现本身不在本阶段 |
-| 文件保存到"下载/FerryBeam" | 已验证（路径可写） | Rust 用普通路径在该目录写、改名、读、删成功，无需权限。真正的保存逻辑在核心库 |
-| 网络变化通知给 iroh | 已写未验证 | `FerryBeamApp.watchNetwork` → JNI `networkChanged`。测试时没有网络可切换 |
-| 应用图标、通知小图标、中英文渠道名与分享菜单名 | 已写未验证 | 资源已打进 APK；启动器图标、分享面板里的名称没有肉眼确认 |
-| FCM 唤醒 | 未开始（按计划） | 方案见 `app-toolchain.md` 第 6 节 |
+| 与 Windows 配对、双向文字 | 已验证 | Windows 显示二维码和票据（`windows-add-device-qr.png`），手机用 `fb_args --join=<票据>` 加入，1.8 秒；"你好，来自 Windows" / `hello_Windows_from_Pixel` 双向到达 |
+| Windows → 手机 文件 | 已验证 | 120 MB（11.7 秒，约 10 MiB/s）、200 MB（约 20 秒）、300 MB（约 30 秒），均直连，SHA-256 一致。手机是 **debug 构建**（Rust 未优化），吞吐偏低 |
+| 手机 → Windows 文件 | 已验证 | 110 MB 随机文件经分享 intent 发出（outbox 复制 < 1 秒），8.3 秒到达（约 13 MiB/s），直连，SHA-256 一致 |
+| 连上中转、拿到中转地址 | 已验证 | `home is now relay https://aps1-1.relay.n0.iroh.link./`，启动后不到 1 秒；诊断页截图 `android-diagnostics-relay.png`（含 wlan0 地址 192.168.1.111）；**有网络时没有再出现** `failed to read system DNS configuration` |
+| 前台服务 + 进度通知 | 已验证（dumpsys） | 300 MB 下载期间 `TransferService isForeground=true types=0x1`，通知 id=100、渠道 `transfers`、`ONGOING_EVENT`，标题 `big3-W.bin`、文字 `10.0 / 300 MB`、进度递增；下载完成后服务停止。`evidence/android-foreground-service-dumpsys.txt`、截图 `android-e2e-timeline-transfer.png` |
+| 应用在后台时收到内容发通知 | 已验证（dumpsys） | 按 Home 后 Windows 发文字 + 文件 → `id=1 channel=arrivals`，标题 `Windows-PC`、内容"2 条新内容" |
+| 后台时开始下载能否启动前台服务 | 未验证 | 预期被系统拒绝（第一阶段已观察到异常被捕获） |
+| 通知权限弹窗 | 已验证 | `pm revoke` 后启动 → 系统弹窗"允许 FerryBeam 向您发送通知吗？"→ 点"允许"→ `granted=true` |
+| 组播锁 | 已验证（拿到锁） | `multicast lock held=true`；手机与电脑之间 mDNS 发现本身没单独验证 |
+| 网络变化通知核心库 | 部分验证 | 回调确实触发（`network changed (available)` / `(link properties)`，Kotlin 日志）；**切换网络后的效果未验证**（不能动手机的网络设置） |
+| 分享菜单：文字（冷 / 热启动） | 已验证（debug 与 release） | `am start -a SEND -t text/plain …`；修了一个冷启动缺陷：分享先于节点启动到达时报 `node not started` 且内容丢失（`AppShell._onShare` 现在先 `await controller.whenReady`） |
+| 分享菜单：单个文件（冷 / 热启动） | 已验证（debug 与 release），有限制 | 用 `file://` 指向应用私有目录的文件。**`content://` 授权路径没验证**：shell 无法替 MediaStore / ExternalStorageProvider 的 URI 授权（SecurityException） |
+| 分享菜单：多个文件 | 未验证 | `am start` 无法构造 `Uri` 列表的 `EXTRA_STREAM`；需手动从相册 / 文件应用分享 |
+| release 构建下外部 intent 是否被接收 | 已验证 | release APK：外部 `ACTION_SEND`（冷 / 热）与 `fb_args` 都生效；Flutter 的 "will be IGNORED in release builds" 告警只针对它自己的入口处理，不影响我们在 Kotlin 里读 Intent |
+| 返回键 | 已验证 | 诊断页按返回回到三页外壳，前任记录的"离开前台"没有复现 |
+| 扫码 | 已写未验证 | 需人拿手机 |
+| FCM 唤醒 | 未开始（按计划） | |
 
-真机上遇到、没查清的一件事：在自检页按返回键（`adb shell input keyevent 4`）后 FerryBeam 离开了前台，
-没有回到三页外壳。可能是当时手机状态变化，也可能是返回手势处理有问题，**原因未查**。
+真机测试时手机已解锁、连在 192.168.1.111；电脑 192.168.1.103，同一网段。电脑上 `ferrybeam.exe`（debug 路径）已有入站放行规则，本次没有出现防火墙提示。
 
-### 第二阶段接手顺序建议
+### 第三阶段接手建议
 
-1. 核心库就绪后，在 `app/rust/Cargo.toml` 加 `ferrybeam-core` 路径依赖，按 `backend.dart` 写 `RustBackend`，
-   `main.dart` 里把 `FakeBackend` 换掉（界面层不用动）。
-2. 删除 `probe.rs` / `probe_page.dart`（或保留为诊断页，改为读真实 `Node` 的端点）。
-3. Android：按 `app-toolchain.md` 第 6 节做 JNI 面、`FirebaseMessagingService`、前台服务承载核心库。
+1. outbox 清理、Android 冷启动分享的多文件 / `content://` 实测、粘贴路径用真实剪贴板实测（手工清单见交付报告）。
+2. 前台服务在后台启动被拒时的处理（第二阶段 FCM 方案见 `app-toolchain.md` 第 6 节）。
+3. 界面层对 `BackendException` 的统一本地化（目前只有加入页按错误码本地化，其余直接显示英文 `message`）。

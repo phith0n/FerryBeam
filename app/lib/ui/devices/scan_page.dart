@@ -66,9 +66,7 @@ class _ScanPageState extends State<ScanPage> {
                       ? l.scanNoPermission
                       : l.scanUnavailable,
                   textAlign: TextAlign.center,
-                  style: context.text.bodyMedium!.copyWith(
-                    color: Colors.white,
-                  ),
+                  style: context.text.bodyMedium!.copyWith(color: Colors.white),
                 ),
               ),
             ),

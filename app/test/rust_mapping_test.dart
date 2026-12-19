@@ -1,0 +1,340 @@
+// Unit tests for the bridge <-> app model mapping (lib/backend/rust_mapping.dart).
+// The generated Fb* classes are plain Dart values, so no native library is
+// needed here.
+import 'package:ferrybeam/backend/models.dart';
+import 'package:ferrybeam/backend/rust_mapping.dart';
+import 'package:ferrybeam/src/rust/api/node.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+const _a = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+const _b = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+
+FbFile _file({
+  String state = 'downloading',
+  String path = 'relay',
+  int done = 512,
+  String? errorCode,
+  String? error,
+  String? localPath,
+}) => FbFile(
+  name: 'a.bin',
+  size: 1024,
+  mime: 'application/octet-stream',
+  batchId: 'batch',
+  relPath: 'dir/a.bin',
+  state: state,
+  bytesDone: done,
+  localPath: localPath,
+  error: error,
+  errorCode: errorCode,
+  path: path,
+);
+
+FbItem _fileItem(FbFile file) => FbItem(
+  id: const FbItemId(author: _a, seq: 7),
+  timestampMs: 1794730797073,
+  authorName: 'PC',
+  isMine: false,
+  file: file,
+);
+
+void main() {
+  group('enums', () {
+    test('file states cover every core state', () {
+      const expected = {
+        'local': FileState.local,
+        'remote': FileState.remote,
+        'queued': FileState.queued,
+        'waiting_peer': FileState.queued,
+        'downloading': FileState.transferring,
+        'waiting_direct': FileState.awaitingDirect,
+        'need_relay_confirm': FileState.awaitingRelayConfirm,
+        'done': FileState.done,
+        'failed': FileState.failed,
+        'source_unavailable': FileState.sourceUnavailable,
+      };
+      expected.forEach((core, app) {
+        expect(fileStateFromCore(core), app, reason: core);
+      });
+      expect(fileStateFromCore('something_new'), FileState.failed);
+    });
+
+    test('connection states', () {
+      expect(connectionFromCore('direct'), PeerConnection.direct);
+      expect(connectionFromCore('relay'), PeerConnection.relay);
+      expect(connectionFromCore('offline'), PeerConnection.offline);
+    });
+
+    test('relay policy round trips', () {
+      for (final p in RelayPolicy.values) {
+        expect(relayPolicyFromCore(relayPolicyToCore(p)), p);
+      }
+      expect(relayPolicyToCore(RelayPolicy.standard), 'default');
+      expect(relayPolicyToCore(RelayPolicy.directOnly), 'direct_only');
+    });
+
+    test('platforms', () {
+      expect(platformFromCore('android'), DevicePlatform.android);
+      expect(platformFromCore('windows'), DevicePlatform.windows);
+      expect(platformFromCore('unknown'), DevicePlatform.cli);
+      expect(platformToCore(DevicePlatform.windows), 'windows');
+    });
+  });
+
+  test('item ids round trip', () {
+    final id = itemIdFromCore(const FbItemId(author: _a, seq: 42));
+    expect(id, const ItemId(_a, 42));
+    final back = itemIdToCore(id);
+    expect(back.author, _a);
+    expect(back.seq, 42);
+  });
+
+  test('circle: self first, own state ignored', () {
+    final circle = circleFromCore(
+      const FbCircle(
+        id: '0123',
+        members: [
+          FbMember(
+            id: _a,
+            name: 'PC',
+            platform: 'windows',
+            isSelf: true,
+            state: 'offline',
+            inSync: false,
+          ),
+          FbMember(
+            id: _b,
+            name: 'Phone',
+            platform: 'android',
+            relayUrl: 'https://relay.example/',
+            isSelf: false,
+            state: 'direct',
+            inSync: true,
+          ),
+        ],
+      ),
+    );
+    expect(circle.self.device.id, _a);
+    expect(circle.others.single.device.name, 'Phone');
+    expect(circle.others.single.connection, PeerConnection.direct);
+    expect(circle.others.single.relayUrl, 'https://relay.example/');
+  });
+
+  test('settings round trip', () {
+    const raw = FbSettings(
+      relayPolicy: 'direct_only',
+      autoDownloadLimit: 20971520,
+      downloadDir: r'C:\Users\x\Downloads\FerryBeam',
+      relayUrl: 'https://r.example/',
+    );
+    final s = settingsFromCore(raw);
+    expect(s.relayPolicy, RelayPolicy.directOnly);
+    expect(s.autoDownloadLimit, 20971520);
+    expect(s.serverUrl, isNull);
+    final back = settingsToCore(s);
+    expect(back.relayPolicy, 'direct_only');
+    expect(back.autoDownloadLimit, 20971520);
+    expect(back.downloadDir, raw.downloadDir);
+    expect(back.relayUrl, raw.relayUrl);
+    expect(
+      settingsToCore(s.copyWith(clearAutoDownloadLimit: true))
+          .autoDownloadLimit,
+      isNull,
+    );
+  });
+
+  group('timeline items', () {
+    test('text', () {
+      final item = itemFromCore(
+        const FbItem(
+          id: FbItemId(author: _b, seq: 3),
+          timestampMs: 1000,
+          authorName: 'Phone',
+          isMine: false,
+          text: '你好',
+        ),
+      );
+      expect(item, isA<TextItem>());
+      expect((item as TextItem).text, '你好');
+      expect(item.timestamp.millisecondsSinceEpoch, 1000);
+      expect(item.id, const ItemId(_b, 3));
+    });
+
+    test('downloading file carries path and rate', () {
+      final item =
+          itemFromCore(_fileItem(_file()), bytesPerSecond: 99) as FileItem;
+      expect(item.state, FileState.transferring);
+      expect(item.received, 512);
+      expect(item.size, 1024);
+      expect(item.progress, 0.5);
+      expect(item.via, PeerConnection.relay);
+      expect(item.bytesPerSecond, 99);
+      expect(item.batchId, 'batch');
+      expect(item.relPath, 'dir/a.bin');
+    });
+
+    test('finished file keeps the remembered path, no rate', () {
+      final item = itemFromCore(
+        _fileItem(
+          _file(
+            state: 'done',
+            path: 'offline',
+            done: 1024,
+            localPath: r'C:\d\a.bin',
+          ),
+        ),
+        via: PeerConnection.direct,
+        bytesPerSecond: 99,
+      ) as FileItem;
+      expect(item.state, FileState.done);
+      expect(item.via, PeerConnection.direct);
+      expect(item.bytesPerSecond, 0);
+      expect(item.localPath, r'C:\d\a.bin');
+    });
+
+    test('failure prefers the stable error code', () {
+      final item = itemFromCore(
+        _fileItem(
+          _file(
+            state: 'failed',
+            path: 'offline',
+            errorCode: 'hash_mismatch',
+            error: 'hash mismatch after retry',
+          ),
+        ),
+      ) as FileItem;
+      expect(item.state, FileState.failed);
+      expect(item.via, isNull);
+      expect(item.error, 'hash_mismatch');
+    });
+  });
+
+  group('events', () {
+    test('subscribed marker maps to nothing', () {
+      expect(eventsFromCore(const FbEvent.subscribed()), isEmpty);
+    });
+
+    test('timeline and circle', () {
+      expect(
+        eventsFromCore(const FbEvent.timelineChanged()).single,
+        isA<TimelineChanged>(),
+      );
+      expect(
+        eventsFromCore(const FbEvent.circleChanged()).single,
+        isA<CircleChanged>(),
+      );
+    });
+
+    test('transfer progress keeps state, path and rate', () {
+      final e =
+          eventsFromCore(
+                const FbEvent.transferProgress(
+                  item: FbItemId(author: _a, seq: 7),
+                  state: 'done',
+                  bytesDone: 1024,
+                  total: 1024,
+                  path: 'direct',
+                ),
+                bytesPerSecond: 5,
+              ).single
+              as TransferProgress;
+      expect(e.item, const ItemId(_a, 7));
+      expect(e.state, FileState.done);
+      expect(e.received, 1024);
+      expect(e.total, 1024);
+      expect(e.via, PeerConnection.direct);
+      expect(e.bytesPerSecond, 5);
+    });
+
+    test('peer state', () {
+      final e =
+          eventsFromCore(const FbEvent.peerState(device: _b, state: 'relay'))
+                  .single
+              as PeerStateChanged;
+      expect(e.deviceId, _b);
+      expect(e.connection, PeerConnection.relay);
+    });
+
+    test('pairing request', () {
+      final now = DateTime(2026, 11, 15, 12);
+      final r = pairingFromCore(
+        const FbPairingRequest(
+          requestId: 12,
+          device: _b,
+          name: 'Pixel 8',
+          platform: 'android',
+        ),
+        now: now,
+      );
+      expect(r.requestId, '12');
+      expect(r.device.name, 'Pixel 8');
+      expect(r.device.platform, DevicePlatform.android);
+      expect(r.expiresAt, now.add(pairingResponseTimeout));
+      final e =
+          eventsFromCore(
+                const FbEvent.pairingRequest(
+                  request: FbPairingRequest(
+                    requestId: 12,
+                    device: _b,
+                    name: 'Pixel 8',
+                    platform: 'android',
+                  ),
+                ),
+              ).single
+              as PairingRequested;
+      expect(e.request.requestId, '12');
+    });
+
+    test('relay confirmation', () {
+      final e =
+          eventsFromCore(
+                const FbEvent.relayConfirmNeeded(
+                  item: FbItemId(author: _a, seq: 7),
+                  size: 30000000,
+                ),
+              ).single
+              as RelayConfirmNeeded;
+      expect(e.item, const ItemId(_a, 7));
+      expect(e.size, 30000000);
+    });
+
+    test('errors; removal from the circle also forces a re-read', () {
+      final plain = eventsFromCore(
+        const FbEvent.error(
+          code: 'source_unavailable',
+          message: 'gone',
+          item: FbItemId(author: _a, seq: 7),
+        ),
+      );
+      expect(plain, hasLength(1));
+      final err = plain.single as BackendError;
+      expect(err.code, 'source_unavailable');
+      expect(err.item, const ItemId(_a, 7));
+
+      final removed = eventsFromCore(
+        const FbEvent.error(code: 'removed_from_circle', message: 'removed'),
+      );
+      expect(removed.map((e) => e.runtimeType), [
+        BackendError,
+        CircleChanged,
+        TimelineChanged,
+      ]);
+    });
+
+    test('lag forces a full re-read', () {
+      expect(
+        eventsFromCore(const FbEvent.lagged(missed: 3))
+            .map((e) => e.runtimeType),
+        [CircleChanged, TimelineChanged],
+      );
+    });
+  });
+
+  test('bridge errors become BackendException with the same code', () {
+    final e = exceptionFromCore(
+      const FbError(code: 'ticket_expired', message: 'the ticket expired'),
+    );
+    expect(e.code, 'ticket_expired');
+    expect(e.message, 'the ticket expired');
+  });
+}

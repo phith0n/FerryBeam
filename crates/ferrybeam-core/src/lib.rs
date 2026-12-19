@@ -16,6 +16,7 @@
 mod net;
 mod node;
 mod pair;
+mod server_link;
 mod sync;
 mod wire;
 mod xfer;
@@ -42,7 +43,16 @@ pub use mailbox::{DeliveryError, MailboxMessage, NoDelivery, OfflineDelivery};
 pub use node::{EventStream, Node, PairingRequestInfo, MAX_FILES_PER_SEND, MAX_TIMELINE_PAGE};
 pub use types::{
     Circle, CircleId, ConnState, DeviceId, DeviceInfo, Event, FileItem, FileState, ItemContent,
-    ItemId, Member, Platform, RelayPolicy, Settings, TimelineItem,
+    ItemId, Member, Platform, RelayPolicy, ServerStatus, Settings, TimelineItem, Upload,
+    UploadState,
 };
 pub use wire::{ALPN_PAIR, ALPN_SYNC, ALPN_XFER};
+
+/// Log filter directives (in `tracing_subscriber::EnvFilter` syntax) that
+/// silence dependencies known to flood the log. The mDNS implementation
+/// warns on every announcement it cannot send, i.e. several times per second
+/// while a device has no network at all. The core does not install a log
+/// subscriber, so the host application applies these, for example
+/// `EnvFilter::new(format!("info,{}", ferrybeam_core::QUIET_LOG_DIRECTIVES))`.
+pub const QUIET_LOG_DIRECTIVES: &str = "swarm_discovery=error";
 pub use xfer::PART_EXTENSION;

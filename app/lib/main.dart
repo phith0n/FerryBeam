@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 import 'dart:ui';
 
 import 'package:flutter/widgets.dart';
@@ -7,8 +8,11 @@ import 'package:flutter/widgets.dart';
 import 'app.dart';
 import 'backend/backend.dart';
 import 'backend/fake_backend.dart';
+import 'backend/rust_backend.dart';
+import 'dev/test_hooks.dart';
 import 'launch_options.dart';
 import 'platform/real_platform_services.dart';
+import 'src/rust/api/node.dart' show defaultDirs;
 import 'src/rust/frb_generated.dart';
 import 'state/app_controller.dart';
 import 'ui/settings/probe_page.dart';
@@ -18,21 +22,10 @@ Future<void> main(List<String> args) async {
 
   final platform = RealPlatformServices();
   await platform.init();
-  final options = LaunchOptions.parse(await platform.launchArgs(args));
-
-  // Loads the Rust library. Phase one only uses it for the connection
-  // self-check; the app itself still runs on the fake backend.
-  var rustAvailable = true;
-  try {
-    await RustLib.init();
-  } catch (e) {
-    rustAvailable = false;
-    debugPrint('FB_PROBE rust library unavailable: $e');
-  }
-
-  if (rustAvailable && options.open == 'probe') {
-    unawaited(runHeadlessProbe());
-  }
+  final options = LaunchOptions.parse(
+    await platform.launchArgs(args),
+    environment: Platform.environment,
+  );
 
   final language =
       options.locale?.languageCode ??
@@ -41,12 +34,32 @@ Future<void> main(List<String> args) async {
       ? DevicePlatform.android
       : DevicePlatform.windows;
 
-  // Phase two: replace with RustBackend(). Nothing else in the app changes.
-  final FerryBeamBackend backend = FakeBackend(
-    selfPlatform: devicePlatform,
-    chinese: language == 'zh',
-    autoSimulate: options.script,
-  );
+  // The real core by default; `--backend=fake` (or FERRYBEAM_BACKEND=fake)
+  // runs the in-memory demo backend instead.
+  final FerryBeamBackend backend;
+  NodeConfig config;
+  if (options.fakeBackend) {
+    backend = FakeBackend(
+      selfPlatform: devicePlatform,
+      chinese: language == 'zh',
+      autoSimulate: options.script,
+    );
+    config = NodeConfig(
+      dataDir: '',
+      deviceName: Platform.isAndroid ? 'Pixel 8' : Platform.localHostname,
+      platform: devicePlatform,
+    );
+  } else {
+    await RustLib.init();
+    final env = await _nodeEnvironment(platform, options);
+    backend = RustBackend(keyEncryptionKey: env.keyEncryptionKey);
+    config = NodeConfig(
+      dataDir: env.dataDir,
+      deviceName: options.deviceName ?? env.deviceName,
+      platform: devicePlatform,
+      downloadDir: env.downloadDir,
+    );
+  }
   final controller = AppController(backend);
 
   runApp(
@@ -54,22 +67,79 @@ Future<void> main(List<String> args) async {
       controller: controller,
       platform: platform,
       options: options,
-      diagnosticsBuilder: rustAvailable
-          ? (context) => const ProbePage()
-          : null,
+      diagnosticsBuilder: switch (backend) {
+        final RustBackend rust => (context) => ProbePage(backend: rust),
+        _ => null,
+      },
     ),
   );
 
-  await controller.init(
-    NodeConfig(
-      dataDir: '',
-      deviceName: Platform.isAndroid ? 'Pixel 8' : Platform.localHostname,
-      platform: devicePlatform,
-    ),
-  );
+  await controller.init(config);
+
+  if (options.hooks.any) {
+    unawaited(
+      TestHooks(
+        options.hooks,
+        controller,
+        platform,
+        allowAutoAccept: options.dataDir != null,
+      ).run(),
+    );
+  }
 
   if (Platform.isAndroid) {
     await platform.requestNotificationPermission();
     await platform.setMulticastLock(true);
   }
+}
+
+class _NodeEnvironment {
+  const _NodeEnvironment({
+    required this.dataDir,
+    required this.deviceName,
+    this.downloadDir,
+    this.keyEncryptionKey,
+  });
+
+  final String dataDir;
+  final String deviceName;
+  final String? downloadDir;
+  final Uint8List? keyEncryptionKey;
+}
+
+/// Where the node keeps its data and saves downloads, and how the identity
+/// key is protected:
+///
+/// * Windows: `%LOCALAPPDATA%\FerryBeam`, downloads to the user's
+///   Downloads\FerryBeam (known folders, resolved in Rust); DPAPI in Rust.
+/// * Android: app-private `files/ferrybeam`, public `Download/FerryBeam`, and
+///   a Keystore-wrapped key-encryption key, all from Kotlin.
+/// * `--data-dir=PATH`: that directory, downloads to `PATH/downloads`.
+Future<_NodeEnvironment> _nodeEnvironment(
+  RealPlatformServices platform,
+  LaunchOptions options,
+) async {
+  if (Platform.isAndroid) {
+    final env = await platform.androidNodeEnvironment();
+    return _NodeEnvironment(
+      dataDir: options.dataDir ?? env.dataDir,
+      deviceName: env.deviceName,
+      downloadDir: env.downloadDir,
+      keyEncryptionKey: env.keyEncryptionKey,
+    );
+  }
+  final dirs = await defaultDirs();
+  final override = options.dataDir;
+  final sep = Platform.pathSeparator;
+  return _NodeEnvironment(
+    dataDir:
+        override ??
+        dirs.dataDir ??
+        '${Platform.environment['LOCALAPPDATA'] ?? Directory.systemTemp.path}'
+            '${sep}FerryBeam',
+    deviceName: Platform.localHostname,
+    // With a data-dir override, keep test downloads out of the user's
+    // Downloads folder: the core's default is `<data_dir>/downloads`.
+    downloadDir: override != null ? null : dirs.downloadDir,
+  );
 }

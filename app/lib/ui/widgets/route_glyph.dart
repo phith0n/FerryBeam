@@ -23,10 +23,7 @@ class RouteGlyph extends StatelessWidget {
   Widget build(BuildContext context) {
     return CustomPaint(
       size: Size(width, 12),
-      painter: _RoutePainter(
-        connection,
-        color ?? context.fb.route(connection),
-      ),
+      painter: _RoutePainter(connection, color ?? context.fb.route(connection)),
     );
   }
 }
@@ -57,8 +54,18 @@ class _RoutePainter extends CustomPainter {
         canvas.drawCircle(b, r, fill);
       case PeerConnection.relay:
         final mid = Offset(size.width / 2, y);
-        _dashed(canvas, Offset(a.dx + r + 1.5, y), Offset(mid.dx - 4.2, y), stroke);
-        _dashed(canvas, Offset(mid.dx + 4.2, y), Offset(b.dx - r - 1.5, y), stroke);
+        _dashed(
+          canvas,
+          Offset(a.dx + r + 1.5, y),
+          Offset(mid.dx - 4.2, y),
+          stroke,
+        );
+        _dashed(
+          canvas,
+          Offset(mid.dx + 4.2, y),
+          Offset(b.dx - r - 1.5, y),
+          stroke,
+        );
         canvas.drawCircle(mid, 2.4, stroke);
         canvas.drawCircle(b, r, fill);
       case PeerConnection.offline:

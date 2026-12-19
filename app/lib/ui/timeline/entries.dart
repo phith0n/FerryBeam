@@ -15,11 +15,7 @@ import '../widgets/route_glyph.dart';
 /// is the surface: things that *arrived* sit on paper, things sent from this
 /// device are outlined. Arrivals are what the user came to pick up.
 class TimelineEntry extends StatelessWidget {
-  const TimelineEntry({
-    super.key,
-    required this.item,
-    required this.showMeta,
-  });
+  const TimelineEntry({super.key, required this.item, required this.showMeta});
 
   final TimelineItem item;
 
@@ -127,7 +123,13 @@ class _Meta extends StatelessWidget {
         children: [who, const SizedBox(height: 3), when],
       );
     }
-    return Row(children: [Flexible(child: who), const SizedBox(width: 8), when]);
+    return Row(
+      children: [
+        Flexible(child: who),
+        const SizedBox(width: 8),
+        when,
+      ],
+    );
   }
 }
 
@@ -338,8 +340,8 @@ class _FileStatus extends StatelessWidget {
       child: Wrap(spacing: 8, runSpacing: 6, children: children),
     );
 
-    ButtonStyle compact(ButtonStyle? base) => (base ?? const ButtonStyle())
-        .copyWith(
+    ButtonStyle compact(ButtonStyle? base) =>
+        (base ?? const ButtonStyle()).copyWith(
           minimumSize: const WidgetStatePropertyAll(Size(0, 34)),
           padding: const WidgetStatePropertyAll(
             EdgeInsets.symmetric(horizontal: 12, vertical: 8),

@@ -42,6 +42,7 @@
   "copy": "Copy",
   "copied": "Copied",
   "delete": "Delete",
+  "startFailed": "FerryBeam could not start.",
   "retry": "Try again",
   "view": "View",
   "moreActions": "More",
