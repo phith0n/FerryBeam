@@ -47,30 +47,46 @@ use state::AppState;
 /// Builds an HTTP client that uses rustls with the *ring* provider and the
 /// bundled Mozilla roots, independent of any process-wide rustls provider.
 pub fn http_client(timeout: Duration) -> Result<reqwest::Client, reqwest::Error> {
+    http_client_builder(timeout, false).build()
+}
+
+/// Like [`http_client`], but speaks only HTTP/2 (APNs requires it): `h2` is
+/// offered in TLS ALPN, and plain `http://` origins (tests) get HTTP/2
+/// without upgrade.
+pub fn http2_client(timeout: Duration) -> Result<reqwest::Client, reqwest::Error> {
+    http_client_builder(timeout, true)
+        .http2_prior_knowledge()
+        .build()
+}
+
+fn http_client_builder(timeout: Duration, h2_only: bool) -> reqwest::ClientBuilder {
     let mut roots = rustls::RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let tls = rustls::ClientConfig::builder_with_provider(Arc::new(
+    let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(
         rustls::crypto::ring::default_provider(),
     ))
     .with_safe_default_protocol_versions()
     .expect("ring supports the default TLS protocol versions")
     .with_root_certificates(roots)
     .with_no_client_auth();
+    if h2_only {
+        // reqwest does not set ALPN on a preconfigured TLS config.
+        tls.alpn_protocols = vec![b"h2".to_vec()];
+    }
     reqwest::Client::builder()
         .tls_backend_preconfigured(tls)
         .redirect(reqwest::redirect::Policy::none())
         .timeout(timeout)
         .connect_timeout(timeout.min(Duration::from_secs(10)))
         .user_agent(concat!("ferrybeam-server/", env!("CARGO_PKG_VERSION")))
-        .build()
 }
 
 /// Dependencies that tests replace.
 pub struct Deps {
     /// Time source.
     pub clock: Arc<dyn Clock>,
-    /// Push sender; `None` = build from configuration (FCM when a service
-    /// account is configured, otherwise the no-op sender).
+    /// Push sender; `None` = build from configuration (FCM and / or APNs
+    /// when credentials are configured, otherwise the no-op sender).
     pub push_sender: Option<Arc<dyn PushSender>>,
 }
 
@@ -239,7 +255,7 @@ pub async fn start(config: Config, deps: Deps) -> Result<RunningServer, StartErr
     let db = Db::open(&config.server.database)?;
     let sender = match deps.push_sender {
         Some(sender) => sender,
-        None => push::fcm::sender_from_config(&config.push.fcm)?,
+        None => push::sender_from_config(&config.push)?,
     };
     info!(push = sender.name(), "push sender ready");
     if config.relay.auth_token.is_empty() {

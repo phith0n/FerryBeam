@@ -579,6 +579,30 @@ class RealPlatformServices implements PlatformServices {
   }
 
   @override
+  Future<ApnsToken?> apnsToken() async {
+    if (!Platform.isIOS) return null;
+    final raw = await _ios.invokeMapMethod<String, Object?>('apnsToken');
+    final token = raw?['token'];
+    final topic = raw?['topic'];
+    if (token is! String || topic is! String) return null;
+    return ApnsToken(
+      token: token,
+      sandbox: raw?['sandbox'] == true,
+      topic: topic,
+    );
+  }
+
+  @override
+  Future<void> setNotificationKeys(NotificationKeys keys) async {
+    if (!Platform.isIOS) return;
+    await _ios.invokeMethod<void>('setNotificationKeys', {
+      'me': keys.me,
+      'key': Uint8List.fromList(keys.openKey),
+      'names': keys.names,
+    });
+  }
+
+  @override
   Future<void> setTransferStatus(TransferStatus? status) async {
     if (Platform.isIOS) {
       await _ios.invokeMethod<void>('setTransfersActive', status != null);

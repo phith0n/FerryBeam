@@ -265,7 +265,7 @@ async fn push_payloads_apply_the_embedded_envelope_or_read_the_mailbox() {
     let a = Peer::start("alpha", opts(&relay, &srv)).await;
     let b = Peer::start("beta", opts(&relay, &srv)).await;
     let b_regs = stat(&b, "registrations");
-    b.set_push_token(Some("token-of-beta".into()))
+    b.set_push_token(Some(ferrybeam_core::PushRegistration::fcm("token-of-beta")))
         .await
         .unwrap();
     registered_after(&b, b_regs).await;
@@ -504,7 +504,9 @@ async fn offline_policy_never_contacts_the_server() {
     assert!(status.configured && !status.active && !status.registered);
     assert!(a.debug_server_stats().values().all(|v| *v == 0));
     // The token is saved and registration waits for a policy that allows it.
-    a.set_push_token(Some("tok".into())).await.unwrap();
+    a.set_push_token(Some(ferrybeam_core::PushRegistration::fcm("tok")))
+        .await
+        .unwrap();
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(stat(&a, "registrations"), 0);
     // Leaving `Offline` registers before the relay is used.
@@ -620,9 +622,16 @@ async fn offline_members_are_woken_with_restraint() {
     let srv = Srv::start(|_| {}).await;
     let a = Peer::start("alpha", opts(&relay, &srv)).await;
     let b = Peer::start("beta", opts(&relay, &srv)).await;
-    b.set_push_token(Some("token-of-beta".into()))
-        .await
-        .unwrap();
+    // Beta is an iPhone (APNs, development environment).
+    let bad = ferrybeam_core::PushRegistration::apns("not hex", "app.ferrybeam.dev", true);
+    assert!(b.set_push_token(Some(bad)).await.is_err());
+    b.set_push_token(Some(ferrybeam_core::PushRegistration::apns(
+        "ab01cd",
+        "app.ferrybeam.dev",
+        true,
+    )))
+    .await
+    .unwrap();
     pair(&a, &b).await;
     let b_regs = stat(&b, "registrations");
     tokio::time::sleep(Duration::from_millis(500)).await;
@@ -641,6 +650,12 @@ async fn offline_members_are_woken_with_restraint() {
     })
     .await;
     assert!(ok, "beta gets a wake push: {:?}", a.debug_server_stats());
+    let wake = srv.pushes.all().into_iter().last().unwrap();
+    assert_eq!(wake.provider, api::PushProvider::ApnsSandbox);
+    assert_eq!(
+        (wake.token.as_str(), wake.topic.as_deref()),
+        ("ab01cd", Some("app.ferrybeam.dev"))
+    );
     assert_eq!(stat(&a, "wakes_sent"), 1);
     // It waits for beta itself.
     assert_eq!(

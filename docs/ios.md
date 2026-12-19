@@ -58,8 +58,8 @@
   `NetworkWatcher.poke()` 让核心库重查连接，下载自动续传。更长的后台传输需要别的机制（`BGContinuedProcessingTask` 等），没有做。
 - **通知**：只在应用不在前台时发（与其他平台一致），第一次需要发时才请求权限。所有通知属于同一个类别，带
   `hiddenPreviewsBodyPlaceholder`（"收到新内容" / "New item"）：用户在系统里设了不显示预览时，锁屏上只显示这句，
-  不露出文件名或文字内容。不加应用自己的开关。应用被挂起后不会再有通知，
-  后台收文字要等第 4 步（APNs）。
+  不露出文件名或文字内容。不加应用自己的开关。应用被挂起或没运行时，别的设备经信箱发来的内容由 APNs 推送 +
+  通知服务扩展提醒（第 4 步，见下文"后台推送与通知服务扩展"）。
 - **设备名**：`UIDevice.current.name`。iOS 16 起没有特殊权限时只返回"iPhone"，所以默认设备名就是"iPhone"。
 - **签名**：自动签名，团队 365SB2575S，Xcode 选用现有的"iOS Team Provisioning Profile: *"。开发描述文件签的包一定带
   `get-task-allow`（允许挂调试器），Xcode 不允许在开发描述文件下去掉它；真正分发时用的分发描述文件本身不带。
@@ -110,7 +110,7 @@ outbox 里的副本不被任何条目引用，只按时间清理。更新后路�
 1. ~~工具链最小验证~~（完成）。局域网发现的格式：见上文，iOS 先关闭 mDNS。
 2. ~~前台功能~~：配对、收发文字和文件、与 Mac 互通已实测；与 Android / Windows / 命令行端互通由测试工程师的脚本验收。
 3. 局域网发现接入 Bonjour 或申请组播权限；"本地网络"权限的说明时机（见上文，需要核心库配合）。
-4. 后台推送与通知服务扩展；服务端增加 APNs。
+4. ~~后台推送与通知服务扩展；服务端增加 APNs~~（代码完成 2026-11-20，真实推送未验证，见下文"后台推送与通知服务扩展"）。
 5. ~~分享扩展~~（2026-11-20 写完，模拟器上实测通过；真机签名要机主先建 App ID / App Group，见下文"分享扩展"）。
 6. 上架所需的隐私说明与审核材料（包括出口合规声明 `ITSAppUsesNonExemptEncryption`，没有替公司填）。
 
@@ -190,6 +190,73 @@ ios/Runner/Runner.entitlements  App Group（推送那边会在同一文件加 ap
    推送那边的 `app.ferrybeam.NotificationService` / `app.ferrybeam.dev.NotificationService` 可以同时建。
 
 改用显式 App ID 后，钥匙串访问组 `365SB2575S.app.ferrybeam` 不变，已有数据不受影响（发布前也不做兼容）。
+
+## 后台推送与通知服务扩展（第 4 步，2026-11-20）
+
+目标：iPhone 上的 FerryBeam 被挂起或没在运行时，别的设备发来的内容也有通知，并尽量写明"设备名：文字开头"。
+
+### 怎么工作
+
+1. **登记**：节点启动后，`lib/platform/ios_push.dart` 向 Swift 要 APNs 令牌（`PushSupport.swift`，`registerForRemoteNotifications`，
+   不问用户），交给核心库 `set_push_token(PushRegistration::apns(令牌, Bundle ID, 是否开发环境))`，核心库随登记发给服务端。
+   开发 / 正式环境看包里 `embedded.mobileprovision` 的 `aps-environment`（App Store 包没有描述文件，算正式环境；模拟器算开发环境）。
+2. **服务端**：对方投递信封后，服务端给 APNs 发一条 `mail` 提醒推送（`mutable-content`，提示文字只是应用里的字符串键
+   `notify.hidden`，即"收到新内容"），信封不超过 2250 字节时原样内嵌在推送里（`p`）。唤醒请求发后台推送（`wake`）。见 `docs/server.md` 3.1。
+3. **通知服务扩展**（`ios/NotificationService/`）：收到 `mail` 推送后，用主应用存在共享钥匙串里的开信封密钥解开内嵌的信封，
+   逐条校验消息签名，只认发送方是已知成员的消息，按应用自己的通知的写法改成"标题 = 设备名，正文 = 文字（超过 300 字截断）/
+   文件名 / N 条新消息"，点通知打开对应的对话。其他情况一律保留通用的"收到新内容"：信封太大没内嵌、钥匙串读不到
+   （重启后还没解锁过、应用从没启动过）、发送方不认识、解不开、只有成员变更或撤回。从不显示错误或技术词。
+4. **回到应用**：推送只用于提醒和唤醒，扩展不保存任何东西；应用回到前台后照常同步（读信箱、直连），消息照常出现。
+   后台推送 `wake` 到达时（应用被挂起时会被短暂唤醒）调 `NetworkWatcher.poke()` 让核心库立即重查连接，20 秒后交还。
+
+### 方案取舍：扩展里不放 Rust 核心库
+
+扩展的内存上限约 24 MB、时限约 30 秒。完整的核心库（iroh、SQLite、tokio）放进扩展风险高，而且要么链接 Flutter 插件的动态框架
+（会连带 Flutter.framework），要么另起一套 cargo 构建（iOS 上要锁 libc，构建时间和磁盘再翻一倍）。扩展真正需要的只是
+"解一个信封 + 验签名"，所以用 CryptoKit 在 Swift 里重写了这一小块（`EnvelopeOpener.swift`，约 250 行，含一个只支持单块输入的
+BLAKE3 derive_key 和只读需要字段的 protobuf 解析）。两份实现靠固定样本保持一致：核心库测试写出并检查
+`crates/ferrybeam-core/tests/data/envelope-v3.json`（信封格式一变 `envelope_fixture_still_opens` 就失败），
+`ios/NotificationService/check/check_opener.sh` 在 Mac 上用同一个样本检查 Swift 实现（解密、伪造签名被丢弃、篡改被拒、措辞）。
+
+**扩展拿到的密钥**：不是设备私钥，而是核心库新增的 `envelope_open_key()`（X25519 私钥，只能解密发给本机的信封，不能以本机名义签名）。
+和其他成员的名字、本机 ID 一起放在一个钥匙串项里（`NotificationKeyStore.swift`，两个 target 共用）：访问组是 App Group
+（`group.app.ferrybeam` / `group.app.ferrybeam.dev`，App Group 本身就是钥匙串访问组，不需要另加 `keychain-access-groups`），
+`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`、不同步。主应用自己的身份 KEK 仍在原来的 `<团队>.<Bundle ID>` 访问组，没动。
+
+### 已知的不足（没做）
+
+- **大于 2250 字节的信封**（长文字、一次发很多条）不内嵌，扩展只显示"收到新内容"。要显示内容，扩展得自己签名请求去读信箱
+  （又一份签名代码，还要处理与主应用同时读信箱），没做。
+- **只有成员变更或撤回的信封**也会弹一条"收到新内容"：扩展不能把通知吞掉，除非向苹果申请
+  `com.apple.developer.usernotifications.filtering` 权限（要填申请表）。这类信封很少（配对、改名、移除、"从所有设备删除"时对离线的 iPhone）。
+  另一个办法是让服务端对这类信封不推送，但服务端看不到内容，要发送方在投递时标记，改协议，没做。
+- **通知权限的时机没改**：仍是第一次需要发本地通知时才问。从没问过权限的 iPhone 收不到推送的提醒（令牌照样登记，推送照样发，系统不显示）。
+  要不要在别的时机（例如第一次配对成功后）就问，请主管决定。
+- 应用被用户从多任务里划掉后，后台推送 `wake` 不会唤醒它（系统规定）；`mail` 提醒不受影响。
+
+### 验证情况
+
+| 项目 | 结果 |
+|---|---|
+| Swift 解密与措辞对照核心库样本（`check_opener.sh`，Mac） | 通过：3 条消息解开，伪造签名的被丢弃，篡改任一字节被拒，长文本截断、多条、对话目标都对 |
+| 模拟器（iOS 26.3，dev 风味带测试钩子）：主应用把密钥写进 App Group 钥匙串 | 通过：钥匙串里出现 `agrp=group.app.ferrybeam.dev` 的项，配对后名字更新 |
+| 模拟器：与命令行端配对后，用核心库给这台模拟器封装的真实信封，在应用进程里走"读钥匙串 → 解信封 → 措辞" | 通过：标题"MacCLI"、正文为发送的文字；没有 `p`、篡改、发送方不对三种都回落为通用文字（临时代码，测完已删） |
+| 模拟器拿到 APNs 令牌 | 通过：160 个十六进制字符，开发环境，topic `app.ferrybeam.dev` |
+| 模拟器上 `xcrun simctl push` 触发扩展 | **做不到**：Xcode 26 的 `simctl push` 由 CoreSimulatorBridge 直接把通知加进通知中心，不经过 apsd，扩展不会被调用（日志可见）。要在模拟器上看扩展真的改写通知，需要用 `.p8` 从 APNs 开发环境真推一条到模拟器的令牌 |
+| 真机 | **签不了名**：加了 App Group 和推送后，现有通配描述文件不够用，而这台 Mac 的 Xcode 没登录 Apple 账号，自动签名没法注册显式 App ID（`No Accounts`） |
+| 服务端对真实 APNs | 没有 `.p8`，只对模拟的 Apple HTTP/2 服务端测过 |
+
+### 机主要做的事
+
+1. **Xcode 登录开发者账号**：Xcode → Settings → Accounts → "+" → Apple Account，登录团队 365SB2575S 所在的账号。
+   之后用 `-allowProvisioningUpdates` 构建（或在 Xcode 里打开 `ios/Runner.xcworkspace` 构建一次），Xcode 会自动在开发者网站注册
+   `app.ferrybeam`、`app.ferrybeam.NotificationService`、`app.ferrybeam.dev`、`app.ferrybeam.dev.NotificationService` 四个显式 App ID、
+   两个 App Group（`group.app.ferrybeam`、`group.app.ferrybeam.dev`），打开 Push Notifications 能力并生成描述文件。
+   （不想让 Xcode 自动做，也可以在开发者网站手动建这些，再下载描述文件。）
+2. **创建 APNs 密钥 `.p8`** 并配置到服务端：步骤见 `docs/server.md` 3.1"机主要做的事"。
+3. 两件都做完后，真机验证（只装 dev 风味）：dev 包与 Mac 配对 → 关掉 iPhone 上的 FerryBeam（或锁屏等它被挂起）→
+   Mac 发一句话 → iPhone 应弹出"Mac 的名字：那句话"；发一个 3 KB 以上的长文字 → 应弹出"收到新内容"；打开应用后两条都在。
+   dev 包登记的是开发环境（`apns-sandbox`），服务端会发往 `api.sandbox.push.apple.com`。
 
 ## 没有局域网自动发现时的影响（供取舍时参考）
 

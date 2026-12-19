@@ -305,8 +305,16 @@ class RustBackend implements FerryBeamBackend {
       _call((n) => n.setSettings(settings: settingsToCore(settings)));
 
   @override
-  Future<void> setPushToken(String? token) =>
-      _call((n) => n.setPushToken(token: token));
+  Future<void> setPushToken({
+    required String provider,
+    String? token,
+    String? topic,
+  }) => _call(
+    (n) => n.setPushToken(provider: provider, token: token, topic: topic),
+  );
+
+  @override
+  Uint8List envelopeOpenKey() => _n.envelopeOpenKey();
 
   @override
   Future<void> checkPresence() => _call((n) => n.checkPresence());

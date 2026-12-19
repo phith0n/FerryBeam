@@ -10,6 +10,7 @@ use std::{
     time::Duration,
 };
 
+use ferrybeam_api::types::PushRegistration;
 use iroh::SecretKey;
 use tokio::{
     runtime::Handle,
@@ -1544,31 +1545,56 @@ impl Node {
         Ok(())
     }
 
-    /// Sets (or clears, with `None`) the push token of this device and
-    /// registers it with the server.
+    /// Sets (or clears, with `None`) the push registration of this device
+    /// and registers it with the server: an FCM token
+    /// ([`PushRegistration::fcm`]) or an APNs device token with the app's
+    /// bundle identifier and environment ([`PushRegistration::apns`]).
     ///
-    /// The token is saved in any case. Without a configured server (or with
-    /// a custom `offline_delivery`) the call returns [`Error::Unsupported`];
-    /// the saved token is used once a server url is set. With a server the
-    /// registration happens in the background (also under the `Offline`
-    /// policy it waits until the policy allows the server).
+    /// The registration is saved in any case. Without a configured server
+    /// (or with a custom `offline_delivery`) the call returns
+    /// [`Error::Unsupported`]; the saved registration is used once a server
+    /// url is set. With a server the registration happens in the background
+    /// (also under the `Offline` policy it waits until the policy allows the
+    /// server). An empty token counts as `None`.
     /// Errors: `InvalidArgument` (token longer than 4096 bytes or with
-    /// whitespace), `Storage`, `Unsupported`.
-    pub async fn set_push_token(&self, token: Option<String>) -> Result<()> {
+    /// whitespace; for APNs a token that is not hex or a missing topic),
+    /// `Storage`, `Unsupported`.
+    pub async fn set_push_token(&self, push: Option<PushRegistration>) -> Result<()> {
         let inner = &self.inner;
-        let token = token
-            .map(|t| t.trim().to_string())
-            .filter(|t| !t.is_empty());
-        if let Some(t) = &token {
-            if t.len() > 4096 || t.chars().any(char::is_whitespace) {
+        let push = push
+            .map(|mut p| {
+                p.token = p.token.trim().to_string();
+                p
+            })
+            .filter(|p| !p.token.is_empty());
+        if let Some(p) = &push {
+            if p.token.len() > 4096 || p.token.chars().any(char::is_whitespace) {
                 return Err(Error::InvalidArgument(
                     "push token must be 1-4096 bytes without whitespace".into(),
                 ));
             }
+            if p.provider.is_apns() {
+                let topic_ok = p.topic.as_deref().is_some_and(|t| {
+                    !t.is_empty()
+                        && t.len() <= 255
+                        && t.bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+                });
+                if !p.token.bytes().all(|b| b.is_ascii_hexdigit()) || !topic_ok {
+                    return Err(Error::InvalidArgument(
+                        "an APNs token must be hex and come with the bundle identifier".into(),
+                    ));
+                }
+            }
         }
+        let saved = push
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(|e| Error::InvalidArgument(format!("push registration: {e}")))?;
         inner
             .store
-            .set_setting(server_link::PUSH_TOKEN_KEY, token.as_deref())?;
+            .set_setting(server_link::PUSH_TOKEN_KEY, saved.as_deref())?;
         if !server_link::configured(inner) {
             return Err(Error::Unsupported(
                 "no server is configured; the token was saved for later".into(),
@@ -1588,6 +1614,16 @@ impl Node {
     /// that shape), `Unsupported` (no server configured).
     pub async fn handle_push(&self, payload: &str) -> Result<()> {
         server_link::handle_push(&self.inner, payload).await
+    }
+
+    /// The X25519 secret that opens mailbox envelopes addressed to this
+    /// device ([`envelope::open_key`]). For a separate, small program that
+    /// shows a notification for an envelope embedded in a push without
+    /// starting a node (the iOS notification service extension). It can
+    /// decrypt envelopes but cannot sign anything as this device. Treat it
+    /// like the device key: keep it in the platform's key store only.
+    pub fn envelope_open_key(&self) -> zeroize::Zeroizing<[u8; 32]> {
+        envelope::open_key(&self.inner.secret)
     }
 
     /// State of the built-in server client.

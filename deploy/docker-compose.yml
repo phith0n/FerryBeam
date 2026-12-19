@@ -40,6 +40,8 @@ services:
       FERRYBEAM__SERVER__TRUSTED_PROXY_HEADER: X-Forwarded-For
       FERRYBEAM__SERVER__TRUSTED_PROXIES: '["172.30.0.11/32"]'
       FERRYBEAM__PUSH__FCM__SERVICE_ACCOUNT_FILE: ${FCM_SERVICE_ACCOUNT_FILE:-}
+      FERRYBEAM__PUSH__APNS__KEY_FILE: ${APNS_KEY_FILE:-}
+      FERRYBEAM__PUSH__APNS__KEY_ID: ${APNS_KEY_ID:-}
       FERRYBEAM__LIMITS__MAX_DEVICES: ${MAX_DEVICES:-500}
       FERRYBEAM__LOG__LEVEL: ${SERVER_LOG_LEVEL:-info}
       FERRYBEAM__LOG__FORMAT: ${SERVER_LOG_FORMAT:-text}
@@ -47,7 +49,8 @@ services:
       # TOML file and set FERRYBEAM_CONFIG (see README.md).
     volumes:
       - server-data:/data
-      # Optional Firebase service account JSON (deploy/secrets/ is git-ignored).
+      # Optional Firebase service account JSON and APNs key (.p8)
+      # (deploy/secrets/ is git-ignored).
       - ./secrets:/secrets:ro
     expose:
       - "8080"   # public API, reached only through api-tls

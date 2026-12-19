@@ -21,6 +21,7 @@ import UserNotifications
 /// * `copyImage`: a picture (PNG bytes) onto the general pasteboard.
 /// * `takeInitialShare` / `onShare`: what was shared to FerryBeam from
 ///   another app through the share extension (`SharedItems.swift`).
+/// * `apnsToken`, `setNotificationKeys`: push (`PushSupport.swift`).
 /// * `launchArgs`: the process arguments, only in the `dev` flavor (test
 ///   hooks); compiled out of the real app.
 final class PhoneIntegration: NSObject, FlutterPlugin {
@@ -111,6 +112,25 @@ final class PhoneIntegration: NSObject, FlutterPlugin {
         important: args["important"] as? Bool ?? false,
         target: args["target"] as? String)
       result(nil)
+    case "apnsToken":
+      PushRegistrar.shared.token { result($0) }
+    case "setNotificationKeys":
+      let args = call.arguments as? [String: Any] ?? [:]
+      guard let me = args["me"] as? String,
+        let key = (args["key"] as? FlutterStandardTypedData)?.data,
+        let names = args["names"] as? [String: String]
+      else {
+        result(FlutterError(code: "invalid_argument", message: "bad keys", details: nil))
+        return
+      }
+      // Keychain calls can block; keep them off the main thread.
+      DispatchQueue.global(qos: .utility).async {
+        let error = NotificationKeyStore.save(me: me, openKey: key, names: names)
+        DispatchQueue.main.async {
+          result(
+            error.map { FlutterError(code: "keychain", message: $0, details: nil) })
+        }
+      }
     case "setFilesRoot":
       files.setRoot((call.arguments as? [String: Any])?["root"] as? String ?? "")
       result(nil)

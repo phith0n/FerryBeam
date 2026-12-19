@@ -10,7 +10,6 @@
 
 use std::{
     path::Path,
-    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -428,7 +427,7 @@ fn parse_rsa_private_key(pem: &str) -> Result<signature::RsaKeyPair, PushError> 
 }
 
 /// Decodes the first PEM block: returns its label and DER bytes.
-fn decode_pem(pem: &str) -> Option<(String, Vec<u8>)> {
+pub(super) fn decode_pem(pem: &str) -> Option<(String, Vec<u8>)> {
     let begin = pem.find("-----BEGIN ")?;
     let rest = &pem[begin + "-----BEGIN ".len()..];
     let label_end = rest.find("-----")?;
@@ -444,16 +443,6 @@ fn decode_pem(pem: &str) -> Option<(String, Vec<u8>)> {
         .decode(body)
         .ok()?;
     Some((label, der))
-}
-
-/// Builds the push sender described by the configuration: FCM when a service
-/// account file is configured, otherwise the no-op sender.
-pub fn sender_from_config(config: &FcmConfig) -> Result<Arc<dyn PushSender>, PushError> {
-    if config.service_account_file.trim().is_empty() {
-        Ok(Arc::new(super::NoopPushSender))
-    } else {
-        Ok(Arc::new(FcmPushSender::from_config(config)?))
-    }
 }
 
 #[cfg(test)]
