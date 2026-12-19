@@ -291,6 +291,7 @@ Android 上蓝牙的分段扫描（省电）不起作用。Mac / iPhone 一侧�
 
 ## 6. 官方服务（2026-11-17 已部署）
 
+- 2026-11-20 晚再次升级到 65ab4ee（补全日志：每条推送的结果、信箱存入时是否排了推送）；`ferrybeam-server:prev` 现在是上一版（带 APNs、未补日志）。
 - 2026-11-20 升级到带 APNs 的服务端（main 8e38aa6，按 `deploy/README.md`"升级"用 git archive 上传）：APNs 密钥 Key ID 4N6CWCV5F6 已配置，日志 `push sender ready push="apns"`，
   接口健康检查正常；旧镜像留作 `ferrybeam-server:prev`，`.env` 有备份。
   **真实推送在 iPhone 16 上验证通过**（主管与机主，f431a93）：FerryBeam 被划掉后，Mac 发的文字存入信箱（服务器日志 POST /v1/mailbox 201），
