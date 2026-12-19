@@ -60,9 +60,13 @@ String visibleTicketPart(String ticket) {
 /// and takes the other device's code (scanned or pasted). Which of the two
 /// devices joins the other is worked out by the core; nothing here asks.
 ///
-/// The codes work only while they are in front of the user: they are
-/// voided when the page closes, when the app goes to the background and
-/// when its window is hidden to the tray (then the page closes too).
+/// The codes stop working when the page closes (also when its window is
+/// hidden to the tray: then the page closes), after a pairing, or when
+/// they run out. Going to the background does not void them: the text
+/// code is copied to be sent from another app (a chat, mail), and must
+/// still work when it is pasted on the other device. The QR code is only
+/// taken off the screen while the app is away (nobody can scan it then)
+/// and a new one is shown as soon as the app is back on screen.
 class AddDeviceView extends StatefulWidget {
   const AddDeviceView({super.key, required this.inDialog});
 
@@ -87,8 +91,9 @@ class _AddDeviceViewState extends State<AddDeviceView>
   StreamSubscription<TicketKind>? _spent;
   StreamSubscription<void>? _windowHidden;
 
-  /// The app is not in front of the user (in the background, minimised):
-  /// no codes are out, and none are made.
+  /// The app is not on screen (in the background, minimised, its window
+  /// hidden or covered): no QR code is shown and none is made. The text
+  /// code stays as it is.
   bool _away = false;
 
   // ---- this device's codes
@@ -120,57 +125,68 @@ class _AddDeviceViewState extends State<AddDeviceView>
         if (notice is PairedNotice) _close();
       });
       // A code on screen that was used up (or voided): show a new one.
+      // (A QR code used up while the app is away is replaced on return.)
       _spent = _app.ticketSpent.listen((kind) {
-        if (mounted && !_away && !_closed && _codeError == null) {
-          unawaited(_newCode(kind));
-        }
+        if (!mounted || _closed || _codeError != null) return;
+        if (kind == TicketKind.qr && _away) return;
+        unawaited(_newCode(kind));
       });
       // Hidden to the tray: nobody is looking at this page any more. The
       // lifecycle may or may not say "hidden" for that (it depends on the
       // platform and how the window was hidden), so the native side says
       // it outright, and the page simply closes: its codes go with it.
       _windowHidden = AppScope.platformOf(context).windowHidden.listen((_) {
-        _leaveForeground();
+        _leaveScreen();
         _close();
       });
       _startCodes();
     });
   }
 
-  /// The app left the foreground or came back to it.
+  /// The app went off screen or came back on it.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     switch (state) {
       case AppLifecycleState.hidden:
       case AppLifecycleState.paused:
       case AppLifecycleState.detached:
-        _leaveForeground();
+        _leaveScreen();
       case AppLifecycleState.resumed:
+      case AppLifecycleState.inactive:
+        // On screen again. `inactive` counts too: a Mac window that was
+        // covered by another one comes back as `inactive` (visible, not
+        // focused), and must not wait for a click to show its QR code.
+        // Another window having the focus or the notification shade being
+        // down (`inactive` straight from `resumed`) changes nothing.
         if (_away && mounted && !_closed) {
           _away = false;
-          unawaited(_startCodes());
+          if (_codeError == null) unawaited(_newQrCode());
         }
-      case AppLifecycleState.inactive:
-        // Still on screen (another window has the focus, the notification
-        // shade is down): the codes stay.
-        break;
     }
   }
 
-  /// The codes are no longer in front of the user: they stop working now,
-  /// and no new ones are made until the app is back.
-  void _leaveForeground() {
+  /// The page is no longer on screen: its QR code is taken away and its
+  /// rotation stops. Nothing is voided (the core can only void all codes
+  /// at once, and the text code may be on its way to the other device in
+  /// a chat); the QR code that was shown runs out by itself within a
+  /// minute. The text code and its rotation are left alone.
+  void _leaveScreen() {
     if (_away) return;
     _away = true;
     _qrTimer?.cancel();
-    _textTimer?.cancel();
-    unawaited(_app.voidPairingTickets().catchError((Object _) {}));
-    if (mounted) {
-      setState(() {
-        _qr = null;
-        _text = null;
-      });
-    }
+    if (mounted) setState(() => _qr = null);
+  }
+
+  /// Back on screen: a new QR code at once, and its rotation again.
+  Future<void> _newQrCode() async {
+    _qrTimer?.cancel();
+    await _newCode(TicketKind.qr);
+    if (!mounted || _away || _closed) return;
+    _qrTimer?.cancel();
+    _qrTimer = Timer.periodic(
+      AddDeviceView.qrEvery,
+      (_) => _newCode(TicketKind.qr),
+    );
   }
 
   @override
@@ -212,11 +228,15 @@ class _AddDeviceViewState extends State<AddDeviceView>
     _textTimer?.cancel();
     setState(() => _codeError = null);
     await Future.wait([_newCode(TicketKind.qr), _newCode(TicketKind.text)]);
-    if (!mounted || _codeError != null || _away) return;
-    _qrTimer = Timer.periodic(
-      AddDeviceView.qrEvery,
-      (_) => _newCode(TicketKind.qr),
-    );
+    if (!mounted || _codeError != null || _closed) return;
+    if (!_away) {
+      _qrTimer?.cancel();
+      _qrTimer = Timer.periodic(
+        AddDeviceView.qrEvery,
+        (_) => _newCode(TicketKind.qr),
+      );
+    }
+    _textTimer?.cancel();
     _textTimer = Timer.periodic(
       AddDeviceView.textEvery,
       (_) => _newCode(TicketKind.text),
@@ -229,11 +249,9 @@ class _AddDeviceViewState extends State<AddDeviceView>
       final ticket = await _app.createPairingTicket(kind);
       final noNetwork = !await platform.hasNetwork();
       if (!mounted) return;
-      if (_away) {
-        // Made while the app was on its way out: not shown, not kept.
-        unawaited(_app.voidPairingTickets().catchError((Object _) {}));
-        return;
-      }
+      // A QR code made while the app was on its way out is not shown (it
+      // runs out by itself); the text code is kept as usual.
+      if (kind == TicketKind.qr && _away) return;
       setState(() {
         _noNetwork = noNetwork;
         if (kind == TicketKind.qr) {
@@ -244,8 +262,8 @@ class _AddDeviceViewState extends State<AddDeviceView>
       });
     } catch (e) {
       // A code that could not be replaced: the one on screen stays (until
-      // it runs out); with none at all, say so.
-      if (mounted && (_qr == null || _text == null)) {
+      // it runs out); with none of this kind, say so.
+      if (mounted && (kind == TicketKind.qr ? _qr : _text) == null) {
         setState(() => _codeError = e);
       }
     }
@@ -375,7 +393,7 @@ class _AddDeviceViewState extends State<AddDeviceView>
         ],
       );
     }
-    if (qr == null || text == null) {
+    if (text == null) {
       return const Padding(
         padding: EdgeInsets.all(48),
         child: Center(child: FbSpinner(size: 22)),
@@ -397,8 +415,17 @@ class _AddDeviceViewState extends State<AddDeviceView>
           ),
           const SizedBox(height: 12),
         ],
+        // The QR code is made again whenever the app comes back on screen:
+        // until it is there, its place waits (the text code stays usable).
         Center(
-          child: QrView(key: const ValueKey('pair-qr'), data: qr, size: 216),
+          child: qr == null
+              ? const SizedBox(
+                  key: ValueKey('pair-qr-waiting'),
+                  width: 216,
+                  height: 216,
+                  child: Center(child: FbSpinner(size: 22)),
+                )
+              : QrView(key: const ValueKey('pair-qr'), data: qr, size: 216),
         ),
         const SizedBox(height: 16),
         Container(

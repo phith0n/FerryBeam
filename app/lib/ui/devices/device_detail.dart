@@ -44,12 +44,29 @@ class DeviceDetailPage extends StatefulWidget {
 class _DeviceDetailPageState extends State<DeviceDetailPage> {
   bool _closing = false;
 
+  /// The device as it was last seen in the list: still drawn while the
+  /// page waits to close, rather than an empty page.
+  Member? _last;
+
   /// The device left the list (removed here or elsewhere): back to it.
-  void _closeSoon() {
-    if (_closing) return;
+  ///
+  /// Only once this page is on top. Removing it from here, the core says
+  /// "the devices changed" before the removal returns, while the
+  /// "Removing…" box (which cannot be closed) is still over this page:
+  /// popping then would do nothing, or take that box away. When the box
+  /// closes this page is current again, and [ModalRoute.of] (a dependency
+  /// of [build]) builds it again, which brings it back here.
+  void _closeSoon(ModalRoute<Object?>? route) {
+    if (_closing || route == null || !route.isCurrent) return;
     _closing = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) Navigator.of(context).maybePop();
+      if (!mounted) return;
+      if (route.isCurrent) {
+        Navigator.of(context).maybePop();
+      } else {
+        // Something was opened over it in the meantime: wait for it again.
+        _closing = false;
+      }
     });
   }
 
@@ -58,8 +75,11 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
     final l = L10n.of(context);
     final c = context.fb;
     final app = AppScope.of(context);
-    final member = app.circle?.member(widget.deviceId);
-    if (member == null) _closeSoon();
+    final route = ModalRoute.of(context);
+    final current = app.circle?.member(widget.deviceId);
+    if (current == null) _closeSoon(route);
+    if (current != null) _last = current;
+    final member = current ?? _last;
 
     final List<Widget> children;
     if (member == null) {

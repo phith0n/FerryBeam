@@ -19,34 +19,59 @@ Future<void> removeDeviceWithFeedback(
   final l = L10n.of(context);
   final app = AppScope.read(context);
   final messenger = ScaffoldMessenger.of(context);
-  final navigator = Navigator.of(context);
-  // Closed below with navigator.pop() once the core has answered.
+  // The box is closed by its own route, not by "pop whatever is on top":
+  // it goes to the root navigator while the page that asked may sit in a
+  // nested one (a conversation's device page on a phone), and that page
+  // may close itself before the removal returns (the core announces the
+  // change first).
+  Route<Object?>? box;
+  var answered = false;
+  void closeBox() {
+    answered = true;
+    final route = box;
+    // Not built yet: it closes itself as soon as it is (below).
+    if (route == null || !route.isActive) return;
+    final navigator = route.navigator!;
+    if (route.isCurrent) {
+      navigator.pop();
+    } else {
+      navigator.removeRoute(route);
+    }
+  }
+
   unawaited(
     showFbDialog<void>(
       context: context,
       barrierDismissible: false,
-      builder: (context) => PopScope(
-        canPop: false,
-        child: FbAlertDialog(
-          content: Row(
-            children: [
-              const FbSpinner(),
-              const SizedBox(width: 16),
-              Expanded(child: Text(l.removing(member.device.name))),
-            ],
+      builder: (context) {
+        box ??= ModalRoute.of(context);
+        if (answered) {
+          WidgetsBinding.instance.addPostFrameCallback((_) => closeBox());
+        }
+        return PopScope(
+          canPop: false,
+          child: FbAlertDialog(
+            key: const ValueKey('removing'),
+            content: Row(
+              children: [
+                const FbSpinner(),
+                const SizedBox(width: 16),
+                Expanded(child: Text(l.removing(member.device.name))),
+              ],
+            ),
           ),
-        ),
-      ),
+        );
+      },
     ),
   );
   try {
     await app.removeMember(member.device.id);
-    navigator.pop();
+    closeBox();
     messenger.showSnackBar(
       SnackBar(content: Text(l.removedDone(member.device.name))),
     );
   } on BackendException catch (e) {
-    navigator.pop();
+    closeBox();
     if (context.mounted) {
       showErrorSnackBar(
         context,
@@ -55,6 +80,9 @@ Future<void> removeDeviceWithFeedback(
         fallback: l.errRemoveFailed,
       );
     }
+  } catch (_) {
+    closeBox();
+    messenger.showSnackBar(SnackBar(content: Text(l.errRemoveFailed)));
   }
 }
 

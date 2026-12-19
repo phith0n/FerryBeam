@@ -3058,6 +3058,73 @@ void main() {
       await h.close(tester);
     });
 
+    // The core says "the devices changed" before the removal returns, so the
+    // device leaves the list while "Removing…" (which cannot be closed) is
+    // still over its page. The page used to try to go back right then, which
+    // did nothing, and stayed behind empty for good.
+    Future<void> removeFromItsPage(WidgetTester tester, Harness h) async {
+      h.backend.removeTakes = const Duration(seconds: 2);
+      await tester.tap(find.byKey(const ValueKey('detail-remove')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      // The device has left the list; the core has not answered yet.
+      expect(
+        h.controller.others.map((m) => m.device.id),
+        isNot(contains(FakeBackend.laptopId)),
+      );
+      expect(find.byKey(const ValueKey('removing')), findsOneWidget);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.byKey(const ValueKey('removing')), findsNothing);
+      expect(find.byType(DeviceDetailPage), findsNothing);
+      expect(find.text('Work laptop removed'), findsOneWidget);
+    }
+
+    testWidgets('removing a device from its page goes back to the list even '
+        'when the list changes before the removal returns', (tester) async {
+      final h = await pumpApp(
+        tester,
+        tab: 1,
+        size: const Size(420, 900),
+        desktop: false,
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('device-row-${FakeBackend.laptopId}')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(DeviceDetailPage), findsOneWidget);
+      await removeFromItsPage(tester, h);
+      expect(
+        find.byKey(const ValueKey('device-row-${FakeBackend.phoneId}')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('device-row-${FakeBackend.laptopId}')),
+        findsNothing,
+      );
+      await h.close(tester);
+    });
+
+    testWidgets('removing a device from the page opened from its '
+        'conversation on a phone closes "Removing…" too', (tester) async {
+      final h = await pumpApp(
+        tester,
+        size: const Size(420, 900),
+        desktop: false,
+      );
+      await h.controller.openConversation(_laptop);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('conversation-header')));
+      await tester.pumpAndSettle();
+      expect(find.byType(DeviceDetailPage), findsOneWidget);
+      await removeFromItsPage(tester, h);
+      await h.close(tester);
+    });
+
     testWidgets('each way of being connected has its own glyph and words', (
       tester,
     ) async {
@@ -3321,9 +3388,9 @@ void main() {
       await h.close(tester);
     });
 
-    testWidgets('the codes work only while the app is in front: in the '
-        'background they are voided and none are made, back in front new '
-        'ones appear', (tester) async {
+    testWidgets('leaving the app does not void the codes: the copied text '
+        'code still works; the QR code is off screen meanwhile and a new '
+        'one shows as soon as the app is back on screen', (tester) async {
       final h = await pumpApp(
         tester,
         tab: 1,
@@ -3334,50 +3401,71 @@ void main() {
       final tickets = h.backend.liveTickets;
       expect(tickets[TicketKind.qr], hasLength(1));
       expect(tickets[TicketKind.text], hasLength(1));
-      final before = tickets[TicketKind.qr]!.single;
+      final qrBefore = tickets[TicketKind.qr]!.single;
+      final text = tickets[TicketKind.text]!.single;
+
+      // Copied, to be sent from a chat app.
+      await tester.tap(find.text('Copy pairing code'));
+      await tester.pump();
+      expect(h.platform.copied, text);
 
       // Another window in front, the notification shade down: still on
       // screen, nothing changes.
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       await tester.pump();
-      expect(h.backend.ticketsVoided, 0);
       expect(find.byKey(const ValueKey('pair-qr')), findsOneWidget);
 
-      // To the background.
+      // To the chat app. Nothing is voided: the code on its way still
+      // works. Only the QR code is taken off the page, and no new one is
+      // made while the app is away.
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
       await tester.pump();
-      expect(h.backend.ticketsVoided, 1);
-      expect(tickets[TicketKind.qr], isEmpty);
-      expect(tickets[TicketKind.text], isEmpty);
-      // (Nothing is drawn while the app is in the background, so there is
-      // no screen to look at here.) The rotation is stopped: however long
-      // it stays away, no code is made behind the user's back.
-      await tester.pump(const Duration(minutes: 11));
-      expect(tickets[TicketKind.qr], isEmpty);
-      expect(tickets[TicketKind.text], isEmpty);
+      expect(h.backend.ticketsVoided, 0);
+      expect(tickets[TicketKind.text], contains(text));
+      expect(find.byKey(const ValueKey('pair-qr')), findsNothing);
+      await tester.pump(const Duration(minutes: 2));
+      expect(tickets[TicketKind.qr], [qrBefore]);
+      expect(tickets[TicketKind.text], [text]);
+      expect(h.backend.ticketsVoided, 0);
 
-      // Back in front, the page is still there: new codes.
+      // Back on screen. `inactive` is enough (a Mac window that was
+      // covered comes back like this, without the focus): a new QR code at
+      // once, no spinner waiting for a click.
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(tickets[TicketKind.qr], hasLength(2));
+      expect(find.byKey(const ValueKey('pair-qr-waiting')), findsNothing);
+      expect(
+        tester.widget<QrView>(find.byKey(const ValueKey('pair-qr'))).data,
+        tickets[TicketKind.qr]!.last,
+      );
+      expect(tickets[TicketKind.qr]!.last, isNot(qrBefore));
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pump();
       await tester.pump();
-      await tester.pump();
-      expect(tickets[TicketKind.qr], hasLength(1));
-      expect(tickets[TicketKind.text], hasLength(1));
-      expect(tickets[TicketKind.qr]!.single, isNot(before));
-      expect(
-        tester.widget<QrView>(find.byKey(const ValueKey('pair-qr'))).data,
-        tickets[TicketKind.qr]!.single,
-      );
+      expect(tickets[TicketKind.qr], hasLength(2));
+      // The text code is the same one, still not voided.
+      expect(tickets[TicketKind.text], [text]);
       await tester.tap(find.text('Copy pairing code'));
       await tester.pump();
-      expect(h.platform.copied, tickets[TicketKind.text]!.single);
-      // And they rotate again.
+      expect(h.platform.copied, text);
+      expect(h.backend.ticketsVoided, 0);
+      // The QR code rotates again.
       await tester.pump(const Duration(seconds: 31));
       await tester.pump();
-      expect(tickets[TicketKind.qr], hasLength(2));
+      expect(tickets[TicketKind.qr], hasLength(3));
+
+      // Leaving the page is what voids them.
+      await tester.pageBack();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Copy pairing code'), findsNothing);
+      expect(h.backend.ticketsVoided, 1);
+      expect(tickets[TicketKind.text], isEmpty);
       await h.close(tester);
     });
 
