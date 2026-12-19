@@ -148,7 +148,8 @@ class ConversationHeader extends StatelessWidget {
 
     final String title;
     final String status;
-    final Color? dot;
+    Color? dot;
+    PeerConnection? route;
     if (deviceId != null) {
       title = member?.device.name ?? app.nameOf(deviceId) ?? l.removedDevice;
       if (member == null) {
@@ -156,7 +157,9 @@ class ConversationHeader extends StatelessWidget {
         dot = null;
       } else {
         status = routeLabel(l, member.connection);
-        dot = c.route(member.connection);
+        // One device: how it is connected, drawn (direct, relay,
+        // Bluetooth, offline), as on the device page.
+        route = member.connection;
       }
     } else {
       title = scope.isAllDevices ? l.allDevices : l.navMessages;
@@ -174,7 +177,10 @@ class ConversationHeader extends StatelessWidget {
     final statusLine = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (dot != null) ...[
+        if (route != null) ...[
+          RouteGlyph(route, width: 24),
+          const SizedBox(width: 6),
+        ] else if (dot != null) ...[
           Container(
             width: 7,
             height: 7,
