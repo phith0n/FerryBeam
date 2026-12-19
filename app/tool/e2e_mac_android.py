@@ -86,6 +86,14 @@ NEEDS_PAIRING = {"files", "resume_m2p", "resume_p2m"}
 DEFAULT_LOG = "iroh::_events=debug,ferrybeam_core=debug"
 
 
+
+def received_path(data: Path, name: str) -> Path:
+    """Where a received file (or its .fbpart) lives: <data>/files/received/
+    <author>-<seq>/<name> (docs/design.md 14.2); falls back to the layout
+    before 14.2 (<data>/downloads/<name>)."""
+    hits = sorted((data / "files" / "received").glob(f"*/{name}"))
+    return hits[-1] if hits else data / "downloads" / name
+
 class Fail(Exception):
     pass
 
@@ -543,10 +551,10 @@ class GuiPeer:
         return hook_done(self.all_logs(), name)
 
     def downloaded(self, name: str) -> Path:
-        return self.data / "downloads" / name
+        return received_path(self.data, name)
 
     def part_size(self, name: str) -> int:
-        p = self.data / "downloads" / f"{name}.fbpart"
+        p = received_path(self.data, f"{name}.fbpart")
         return p.stat().st_size if p.exists() else -1
 
     def states(self) -> list[str]:
@@ -723,11 +731,10 @@ class CliPeer:
         item = self._item(name)
         if item and item.get("local_path"):
             return Path(item["local_path"])
-        return Path(self.cmd("settings").get("download_dir", self.data / "downloads")) / name
+        return received_path(self.data, name)
 
     def part_size(self, name: str) -> int:
-        d = Path(self.cmd("settings").get("download_dir", self.data / "downloads"))
-        p = d / f"{name}.fbpart"
+        p = received_path(self.data, f"{name}.fbpart")
         return p.stat().st_size if p.exists() else -1
 
     def states(self) -> list[str]:

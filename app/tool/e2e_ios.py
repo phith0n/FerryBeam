@@ -275,7 +275,13 @@ class MacSide(Side):
         return p.read_text(encoding="utf-8", errors="replace") if p.exists() else ""
 
     def _dl(self, name: str) -> Path:
-        return self.root / self.inst / "downloads" / name
+        # Received files live in <data dir>/files/received/<author>-<seq>/<name>
+        # (docs/design.md 14.2); the .fbpart sits next to the final name.
+        base = self.root / self.inst
+        hits = sorted((base / "files" / "received").glob(f"*/{name}"))
+        if hits:
+            return hits[-1]
+        return base / "downloads" / name  # layout before 14.2
 
     def file_size(self, name: str) -> int:
         p = self._dl(name)
@@ -737,19 +743,32 @@ class IosSide(Side):
         m = re.match(r"(?:/private)?/var/mobile/Containers/Data/Application/[0-9A-Fa-f-]{36}/(.+)", saved or "")
         if m:
             return m.group(1)
-        return f"{self.data_rel(self.inst)}/downloads/{name}"
+        found = self._find_received(name)
+        return found or f"{self.data_rel(self.inst)}/files/received/{name}"
+
+    def _received_dir(self) -> str:
+        # docs/design.md 14.2: <data dir>/files/received/<author>-<seq>/<name>
+        return f"{self.data_rel(self.inst)}/files/received"
+
+    def _find_received(self, name: str) -> str | None:
+        """Container-relative path of a received file (or its .fbpart), found
+        by name anywhere under files/received."""
+        for f in self.dev.files(self.bundle, self._received_dir(), recurse=True):
+            if _file_name(f) == name:
+                rel = f.get("relativePath") if isinstance(f.get("relativePath"), str) else None
+                if rel:
+                    rel = rel.lstrip("/")
+                    return rel if rel.startswith(self._received_dir()) else f"{self._received_dir()}/{rel}"
+        return None
 
     def _sizes(self, subdir: str) -> dict[str, int]:
-        return {_file_name(f): _file_size(f) for f in self.dev.files(self.bundle, subdir)}
+        return {_file_name(f): _file_size(f) for f in self.dev.files(self.bundle, subdir, recurse=True)}
 
     def file_size(self, name: str) -> int:
-        rel = self._dl_rel(name)
-        d, _, n = rel.rpartition("/")
-        return self._sizes(d).get(n, -1)
+        return self._sizes(self._received_dir()).get(name, -1)
 
     def part_size(self, name: str) -> int:
-        d = f"{self.data_rel(self.inst)}/downloads"
-        return self._sizes(d).get(f"{name}.fbpart", -1)
+        return self._sizes(self._received_dir()).get(f"{name}.fbpart", -1)
 
     def file_sha(self, name: str) -> str:
         local = self.ctx.work / "ios-received" / f"{self.role}-{name}"
