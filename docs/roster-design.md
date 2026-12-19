@@ -255,7 +255,7 @@ impl Roster {
     pub fn set_profile(&mut self, key: &SecretKey, name: &str, platform: Platform, relay_url: Option<&str>, now_ms: u64) -> Profile;
     pub fn remove(&mut self, key: &SecretKey, subject: &DeviceId, now_ms: u64) -> Option<Record>; // 4.2；非成员 → None
     pub fn leave(&mut self, key: &SecretKey, now_ms: u64) -> Record;           // 4.3：写"我已移除"后 reset
-    pub fn reset(&mut self, key: &SecretKey, now_ms: u64);                      // 出组：只留自己的资料和本机自签的"我已移除"，记下出组时刻
+    pub fn reset(&mut self, key: &SecretKey, now_ms: u64);                      // 出组：只留自己的资料和本机自签的"我已移除"
     // 配对（4.1），三步，出码方第 3 步只推进自己的时钟、不改名单：
     pub fn pair_host_accept(&mut self, key: &SecretKey, joiner: &DeviceId, req: &Hello, now_ms: u64) -> (Hello /*出码方名单*/, Record /*E1*/);
     pub fn pair_joiner_commit(&mut self, key: &SecretKey, host: &DeviceId, accept: &Hello, e1: &Record, now_ms: u64) -> Record /*E2*/;
