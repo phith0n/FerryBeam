@@ -798,6 +798,7 @@ class _ComposerState extends State<Composer> {
       final l = L10n.of(context);
       final choice = await showModalBottomSheet<bool>(
         context: context,
+        useRootNavigator: true,
         builder: (context) => SafeArea(
           child: Column(
             mainAxisSize: MainAxisSize.min,

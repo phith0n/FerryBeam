@@ -114,6 +114,7 @@ Future<void> showActionMenu(
   } else {
     chosen = await showModalBottomSheet<String>(
       context: context,
+      useRootNavigator: true,
       useSafeArea: true,
       showDragHandle: true,
       // Quick, like the share sheets people know; closing is quicker still.

@@ -14,9 +14,9 @@ import 'timeline_page.dart';
 /// * One other device (or none yet): the conversation with it, nothing to
 ///   choose.
 /// * Two or more: the list of conversations ("All devices" first, then one
-///   per device). On a phone a tap opens one in place of the list (back
-///   returns); on a wide window the list is on the left and the chosen
-///   conversation on the right.
+///   per device). On a phone a tap pushes the conversation over the list
+///   (back, or a swipe from the left edge on iOS, returns); on a wide window
+///   the list is on the left and the chosen conversation on the right.
 ///
 /// Files dropped on the window go to the only other device, or to the
 /// device the user picks ([sendFromOutside]).
@@ -50,6 +50,9 @@ class _HomePageState extends State<HomePage> {
 
   /// The list's width while the divider is being dragged.
   double? _dragWidth;
+
+  /// Phones: the list and, pushed over it, the open conversation.
+  final _phoneNavigator = GlobalKey<NavigatorState>();
 
   Future<void> _dropped(List<String> paths) async {
     if (paths.isEmpty) return;
@@ -145,22 +148,50 @@ class _HomePageState extends State<HomePage> {
           );
         },
       );
-    } else if (app.openScope case final open?) {
-      content = PopScope(
-        canPop: !widget.active,
-        onPopInvokedWithResult: (didPop, _) {
-          if (!didPop) app.closeConversation();
-        },
-        child: ConversationPage(
-          key: ValueKey(open),
-          scope: open,
-          onAddDevice: widget.onAddDevice,
-          showBack: true,
-          showBanners: false,
+    } else {
+      // Phone: the list, and the open conversation as a page pushed over it
+      // (its own navigator, so the tab bar stays). Being a real route gives
+      // the platform's back: swipe from the left edge on iOS, the system
+      // back (and its predictive animation) on Android.
+      final open = app.openScope;
+      final background = Theme.of(context).scaffoldBackgroundColor;
+      content = NavigatorPopHandler(
+        enabled: widget.active && open != null,
+        onPopWithResult: (_) => app.closeConversation(),
+        child: Navigator(
+          key: _phoneNavigator,
+          pages: [
+            MaterialPage<void>(
+              key: const ValueKey('conversation-list'),
+              child: ConversationList(onAddDevice: widget.onAddDevice),
+            ),
+            if (open != null)
+              MaterialPage<void>(
+                key: ValueKey(('conversation', open)),
+                arguments: open,
+                child: ColoredBox(
+                  color: background,
+                  child: ConversationPage(
+                    key: ValueKey(open),
+                    scope: open,
+                    onAddDevice: widget.onAddDevice,
+                    showBack: true,
+                    showBanners: false,
+                  ),
+                ),
+              ),
+          ],
+          // A swipe back (or any pop) has finished: the conversation is
+          // closed. Replacing one conversation with another also removes a
+          // page, so only the one still open counts.
+          onDidRemovePage: (page) {
+            final open = app.openScope;
+            if (open != null && page.arguments == open) {
+              app.closeConversation();
+            }
+          },
         ),
       );
-    } else {
-      content = ConversationList(onAddDevice: widget.onAddDevice);
     }
 
     final hint = app.listMode

@@ -46,6 +46,8 @@ class Harness {
     unawaited(controller.openConversation(scope));
     await tester.pump();
     await tester.pump();
+    // On a phone the conversation slides in as a page.
+    await tester.pump(const Duration(milliseconds: 600));
   }
 
   /// Stops the fake's timers; call at the end of every test.
@@ -175,6 +177,7 @@ void main() {
       );
       await tester.pump();
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
       expect(h.controller.openScope, _phone);
       expect(
         tester
@@ -197,18 +200,63 @@ void main() {
 
       await tester.tap(find.byKey(const ValueKey('conversation-back')));
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
       expect(h.controller.openScope, isNull);
       expect(find.byType(NavigationBar), findsOneWidget);
+      expect(find.byType(Composer), findsNothing);
 
       // The system's back does the same.
       await h.open(tester, _laptop);
       expect(find.byType(Composer), findsOneWidget);
       await tester.binding.handlePopRoute();
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
       expect(h.controller.openScope, isNull);
       expect(find.byType(Composer), findsNothing);
 
       await h.close(tester);
+    });
+
+    testWidgets('iPhone: a swipe from the left edge closes the conversation', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      try {
+        final h = await pumpApp(
+          tester,
+          size: const Size(390, 844),
+          desktop: false,
+        );
+        await h.open(tester, _phone);
+        expect(find.byType(Composer), findsOneWidget);
+
+        // Half way across is not enough to give up on it...
+        // From beside the messages, as a thumb would.
+        final edge = tester.getTopLeft(find.byType(Composer)).dy - 200;
+        final gesture = await tester.startGesture(Offset(4, edge));
+        for (var i = 0; i < 6; i++) {
+          await gesture.moveBy(const Offset(20, 0));
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        expect(h.controller.openScope, _phone);
+        // ...but carried on and let go, it goes back to the list.
+        for (var i = 0; i < 9; i++) {
+          await gesture.moveBy(const Offset(20, 0));
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        await gesture.up();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 600));
+        expect(h.controller.openScope, isNull);
+        expect(find.byType(Composer), findsNothing);
+        expect(
+          find.byKey(const ValueKey('conversation-${FakeBackend.phoneId}')),
+          findsOneWidget,
+        );
+        await h.close(tester);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
     });
 
     testWidgets('a wide window: the list on the left, the conversation on '

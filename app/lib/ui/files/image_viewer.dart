@@ -39,8 +39,10 @@ class ImageViewer extends StatefulWidget {
 
   final ItemId initial;
 
+  // The root navigator: on a phone the timeline sits in the conversations
+  // tab's own navigator, and the viewer covers the tab bar too.
   static Future<void> show(BuildContext context, FileItem item) =>
-      Navigator.of(context).push(
+      Navigator.of(context, rootNavigator: true).push(
         PageRouteBuilder<void>(
           // The timeline stays visible behind the black, which fades in
           // while the picture flies; a swipe away fades it out again.
