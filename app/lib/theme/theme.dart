@@ -5,6 +5,15 @@ import 'tokens.dart';
 
 export 'tokens.dart';
 
+/// The hand pointer over anything clickable, on every platform.
+///
+/// Flutter's own default (`WidgetStateMouseCursor.adaptiveClickable`) is
+/// the plain arrow on Windows, macOS and Linux and the hand only on the web;
+/// people expect the hand. Buttons, menus, list rows and switches get it
+/// from the theme below; [InkWell]s have no theme for it and pass this
+/// themselves.
+const WidgetStateMouseCursor fbClickCursor = WidgetStateMouseCursor.clickable;
+
 ThemeData buildTheme(Brightness brightness) {
   final c = brightness == Brightness.light ? FbColors.light : FbColors.dark;
   final text = FbType.textTheme(c.ink, c.inkSoft);
@@ -79,6 +88,7 @@ ThemeData buildTheme(Brightness brightness) {
         padding: buttonPadding,
         minimumSize: const Size(0, 40),
         shape: controlShape,
+        enabledMouseCursor: SystemMouseCursors.click,
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
@@ -89,6 +99,7 @@ ThemeData buildTheme(Brightness brightness) {
         padding: buttonPadding,
         minimumSize: const Size(0, 40),
         shape: controlShape,
+        enabledMouseCursor: SystemMouseCursors.click,
       ),
     ),
     textButtonTheme: TextButtonThemeData(
@@ -98,12 +109,14 @@ ThemeData buildTheme(Brightness brightness) {
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         minimumSize: const Size(0, 36),
         shape: controlShape,
+        enabledMouseCursor: SystemMouseCursors.click,
       ),
     ),
     iconButtonTheme: IconButtonThemeData(
       style: IconButton.styleFrom(
         foregroundColor: c.inkSoft,
         shape: controlShape,
+        enabledMouseCursor: SystemMouseCursors.click,
       ),
     ),
     inputDecorationTheme: InputDecorationThemeData(
@@ -154,7 +167,9 @@ ThemeData buildTheme(Brightness brightness) {
         borderRadius: BorderRadius.circular(FbShape.entry),
         side: BorderSide(color: c.line),
       ),
+      mouseCursor: fbClickCursor,
     ),
+    listTileTheme: const ListTileThemeData(mouseCursor: fbClickCursor),
     tooltipTheme: TooltipThemeData(
       waitDuration: const Duration(milliseconds: 500),
       decoration: BoxDecoration(
@@ -184,6 +199,7 @@ ThemeData buildTheme(Brightness brightness) {
       ),
     ),
     switchTheme: SwitchThemeData(
+      mouseCursor: fbClickCursor,
       thumbColor: WidgetStateProperty.resolveWith(
         (s) => s.contains(WidgetState.selected) ? c.paper : c.inkFaint,
       ),

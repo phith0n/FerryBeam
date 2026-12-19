@@ -404,7 +404,7 @@ class Composer extends StatefulWidget {
 
 class _ComposerState extends State<Composer> {
   final _text = TextEditingController();
-  final _focus = FocusNode();
+  late final _focus = FocusNode(onKeyEvent: _onKey);
   final List<String> _staged = [];
   bool _sending = false;
 
@@ -419,6 +419,37 @@ class _ComposerState extends State<Composer> {
     _text.dispose();
     _focus.dispose();
     super.dispose();
+  }
+
+  /// Computers: Enter sends, Shift+Enter starts a new line.
+  ///
+  /// The field is multiline with the "new line" action, so the system's
+  /// text input inserts the line break for any Enter this lets through
+  /// (Windows and macOS only do that for a field with that action; with no
+  /// action, Shift+Enter did nothing). A plain Enter is taken here first.
+  /// While an input method is composing (pinyin not yet turned into
+  /// characters), Enter belongs to it and is let through.
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (!AppScope.platformOf(context).isDesktop) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    if (key != LogicalKeyboardKey.enter &&
+        key != LogicalKeyboardKey.numpadEnter) {
+      return KeyEventResult.ignored;
+    }
+    if (event is KeyUpEvent) return KeyEventResult.ignored;
+    final keys = HardwareKeyboard.instance;
+    if (keys.isShiftPressed ||
+        keys.isControlPressed ||
+        keys.isAltPressed ||
+        keys.isMetaPressed) {
+      return KeyEventResult.ignored;
+    }
+    final composing = _text.value.composing;
+    if (composing.isValid && !composing.isCollapsed) {
+      return KeyEventResult.ignored;
+    }
+    if (event is KeyDownEvent) _send();
+    return KeyEventResult.handled;
   }
 
   bool get _canSend =>
@@ -484,8 +515,9 @@ class _ComposerState extends State<Composer> {
       if (choice == null) return;
       photos = choice;
     }
-    final paths =
-        photos ? await platform.pickPhotos() : await platform.pickFiles();
+    final paths = photos
+        ? await platform.pickPhotos()
+        : await platform.pickFiles();
     // Phones hand over copies in the app's own cache (iOS FilePicker.swift,
     // Android file_selector), which the core moves into its storage.
     if (paths.isNotEmpty) {
@@ -531,7 +563,8 @@ class _ComposerState extends State<Composer> {
       focusNode: _focus,
       minLines: 1,
       maxLines: 6,
-      textInputAction: desktop ? TextInputAction.none : TextInputAction.newline,
+      keyboardType: TextInputType.multiline,
+      textInputAction: TextInputAction.newline,
       style: context.text.bodyLarge!.copyWith(fontSize: 15),
       decoration: InputDecoration(
         hintText: desktop ? l.composerHintDesktop : l.composerHint,
@@ -625,10 +658,8 @@ class _ComposerState extends State<Composer> {
                 onFocusChange: (_) => setState(() {}),
                 child: CallbackShortcuts(
                   bindings: {
+                    // Enter and Shift+Enter: _onKey.
                     if (desktop) ...{
-                      const SingleActivator(LogicalKeyboardKey.enter): _send,
-                      const SingleActivator(LogicalKeyboardKey.numpadEnter):
-                          _send,
                       const SingleActivator(
                         LogicalKeyboardKey.keyV,
                         control: true,

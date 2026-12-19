@@ -14,7 +14,9 @@ import 'safe_image.dart';
 
 /// Full-screen picture viewer: pinch or scroll to zoom, double-tap to zoom
 /// in and out, swipe (or the arrow buttons and keys on a computer) to move
-/// between the pictures on the timeline.
+/// between the pictures on the timeline. A single tap on the picture closes
+/// it, unless it is zoomed in (then a tap is most likely the end of looking
+/// around, and closing would lose the place).
 ///
 /// Decoding uses Flutter's own image codecs only; a picture they cannot
 /// read offers the system's viewer instead.
@@ -175,6 +177,7 @@ class _ImageViewerState extends State<ImageViewer> {
         onZoomChanged: (zoomed) {
           if (zoomed != _zoomed) setState(() => _zoomed = zoomed);
         },
+        onClose: () => Navigator.of(context).maybePop(),
       ),
     );
 
@@ -252,10 +255,14 @@ class _ZoomableImage extends StatefulWidget {
     super.key,
     required this.item,
     required this.onZoomChanged,
+    required this.onClose,
   });
 
   final FileItem item;
   final ValueChanged<bool> onZoomChanged;
+
+  /// A single tap while not zoomed in.
+  final VoidCallback onClose;
 
   @override
   State<_ZoomableImage> createState() => _ZoomableImageState();
@@ -325,7 +332,14 @@ class _ZoomableImageState extends State<_ZoomableImage>
     final decodeWidth = math
         .min(4096, longSide * view.devicePixelRatio * 2)
         .round();
+    // A single tap waits out the double-tap window first, so a double tap
+    // only zooms and never closes. Drags (panning, swiping to the next
+    // picture) and pinches are not taps.
     return GestureDetector(
+      key: const ValueKey('image-viewer-picture'),
+      onTap: () {
+        if (!_zoomed && !_animation.isAnimating) widget.onClose();
+      },
       onDoubleTapDown: (details) => _doubleTap = details,
       onDoubleTap: _toggleZoom,
       child: InteractiveViewer(

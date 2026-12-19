@@ -131,6 +131,7 @@ class _Segment extends StatelessWidget {
       selected: selected,
       child: InkWell(
         onTap: onTap,
+        mouseCursor: fbClickCursor,
         borderRadius: BorderRadius.circular(FbShape.control),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 140),

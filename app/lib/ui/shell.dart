@@ -590,6 +590,7 @@ class _RailItem extends StatelessWidget {
         borderRadius: BorderRadius.circular(FbShape.control),
         child: InkWell(
           onTap: onTap,
+          mouseCursor: fbClickCursor,
           borderRadius: BorderRadius.circular(FbShape.control),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),

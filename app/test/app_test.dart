@@ -12,6 +12,8 @@ import 'package:ferrybeam/state/app_controller.dart';
 import 'package:ferrybeam/ui/files/file_actions.dart';
 import 'package:ferrybeam/ui/files/safe_image.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -557,15 +559,9 @@ void main() {
       final h = await pumpApp(tester, size: const Size(1200, 2400));
       h.platform.saveLocation = '/Users/me/Downloads/review-deck-v3.pdf';
       final file = byName(h, 'review-deck-v3.pdf');
-      await tester.ensureVisible(find.text('review-deck-v3.pdf'));
-      await tester.pump();
-      final button = find.descendant(
-        of: find.byKey(ValueKey('file-${file.id.author}-${file.id.seq}')),
-        matching: find.text('Save as…'),
-      );
-      await tester.tap(button);
-      await tester.pump();
-      await tester.pump();
+      await _openEntryMenu(tester, _fileCard(file.id), desktop: true);
+      expect(find.text('Save as…'), findsOneWidget);
+      await _chooseFromMenu(tester, 'save');
       expect(h.platform.copiedOut, [
         (file.localPath!, '/Users/me/Downloads/review-deck-v3.pdf'),
       ]);
@@ -580,16 +576,8 @@ void main() {
       final h = await pumpApp(tester, size: const Size(1200, 2400));
       h.platform.saveLocation = null;
       final file = byName(h, 'review-deck-v3.pdf');
-      await tester.ensureVisible(find.text('review-deck-v3.pdf'));
-      await tester.pump();
-      await tester.tap(
-        find.descendant(
-          of: find.byKey(ValueKey('file-${file.id.author}-${file.id.seq}')),
-          matching: find.text('Save as…'),
-        ),
-      );
-      await tester.pump();
-      await tester.pump();
+      await _openEntryMenu(tester, _fileCard(file.id), desktop: true);
+      await _chooseFromMenu(tester, 'save');
       expect(h.platform.copiedOut, isEmpty);
       expect(_file(h, file.id).exportedAt, isNull);
       await h.close(tester);
@@ -613,16 +601,9 @@ void main() {
       );
       await tester.pump();
       await tester.pump();
-      await tester.ensureVisible(find.text('holiday.mp4'));
-      await tester.pump();
-      await tester.tap(
-        find.descendant(
-          of: find.byKey(ValueKey('file-${id.author}-${id.seq}')),
-          matching: find.text('Save'),
-        ),
-      );
-      await tester.pump();
-      await tester.pump();
+      await _openEntryMenu(tester, _fileCard(id), desktop: false);
+      expect(find.text('Save'), findsOneWidget);
+      await _chooseFromMenu(tester, 'save');
       expect(h.platform.savedToPhone, hasLength(1));
       expect(_file(h, id).exportedAt, isNotNull);
       expect(find.byKey(const ValueKey('export-free-dialog')), findsOneWidget);
@@ -656,16 +637,8 @@ void main() {
       );
       await tester.pump();
       await tester.pump();
-      await tester.ensureVisible(find.text('big.zip'));
-      await tester.pump();
-      await tester.tap(
-        find.descendant(
-          of: find.byKey(ValueKey('file-${id.author}-${id.seq}')),
-          matching: find.text('Save'),
-        ),
-      );
-      await tester.pump();
-      await tester.pump();
+      await _openEntryMenu(tester, _fileCard(id), desktop: false);
+      await _chooseFromMenu(tester, 'save');
       await tester.tap(find.text('Keep'));
       await tester.pump();
       expect(_file(h, id).state, FileState.done);
@@ -931,14 +904,8 @@ void main() {
       );
       await tester.pump();
       await tester.pump();
-      await tester.tap(
-        find.descendant(
-          of: find.byKey(ValueKey('file-${id.author}-${id.seq}')),
-          matching: find.text('Save as…'),
-        ),
-      );
-      await tester.pump();
-      await tester.pump();
+      await _openEntryMenu(tester, _fileCard(id), desktop: true);
+      await _chooseFromMenu(tester, 'save');
       expect(h.platform.suggestedNames, ['report_fdp.exe']);
       await h.close(tester);
     });
@@ -1189,6 +1156,265 @@ void main() {
     });
   });
 
+  group('entry menus', () {
+    FileItem fileNamed(Harness h, String name) => h.controller.items
+        .whereType<FileItem>()
+        .singleWhere((f) => f.name == name);
+    TextItem firstText(Harness h) =>
+        h.controller.items.whereType<TextItem>().first;
+
+    testWidgets('computer: right-click opens the menu; entries have no '
+        'extra buttons', (tester) async {
+      final h = await pumpApp(tester, size: const Size(1200, 2400));
+      // The menu replaced the "..." button and the copy and save buttons.
+      expect(find.byTooltip('More'), findsNothing);
+      expect(find.byTooltip('Copy'), findsNothing);
+      final deck = fileNamed(h, 'review-deck-v3.pdf');
+      expect(
+        find.descendant(
+          of: _fileCard(deck.id),
+          matching: find.text('Save as…'),
+        ),
+        findsNothing,
+      );
+
+      final text = firstText(h);
+      await _openEntryMenu(tester, _textCard(text.id), desktop: true);
+      expect(_menuActions(tester), ['copy', 'delete']);
+      await _chooseFromMenu(tester, 'copy');
+      expect(h.platform.copied, text.text);
+
+      await _openEntryMenu(tester, _fileCard(deck.id), desktop: true);
+      expect(_menuActions(tester), ['save', 'openWith', 'delete']);
+      expect(find.text('Save as…'), findsOneWidget);
+      expect(find.text('Open with another app'), findsOneWidget);
+      await _chooseFromMenu(tester, 'openWith');
+      expect(h.platform.openedWith, [deck.localPath]);
+
+      // Sent from here: nothing to save.
+      final sent = fileNamed(h, 'quarterly-report.xlsx');
+      await _openEntryMenu(tester, _fileCard(sent.id), desktop: true);
+      expect(_menuActions(tester), ['delete']);
+      await _closeMenu(tester);
+
+      // Saved to Downloads by an older version: show it in its folder.
+      final old = h.backend.simulateReceivedFile(
+        FakeBackend.laptopId,
+        'old-notes.pdf',
+        1000,
+        internal: false,
+        at: DateTime.now().subtract(const Duration(hours: 3)),
+      );
+      await tester.pump();
+      await tester.pump();
+      await _openEntryMenu(tester, _fileCard(old), desktop: true);
+      expect(_menuActions(tester), ['reveal', 'delete']);
+      await _chooseFromMenu(tester, 'reveal');
+      expect(h.platform.revealed, [_file(h, old).localPath]);
+
+      // A left click still opens the file.
+      await tester.tap(_fileCard(deck.id));
+      await tester.pump();
+      await tester.pump();
+      expect(h.platform.previewed, [deck.localPath]);
+      await h.close(tester);
+    });
+
+    testWidgets('phone: long-press opens the menu', (tester) async {
+      final h = await pumpApp(
+        tester,
+        desktop: false,
+        size: const Size(420, 2400),
+      );
+      expect(find.byTooltip('More'), findsNothing);
+      expect(find.byTooltip('Copy'), findsNothing);
+
+      final text = firstText(h);
+      await _openEntryMenu(tester, _textCard(text.id), desktop: false);
+      expect(_menuActions(tester), ['copy', 'delete']);
+      await _chooseFromMenu(tester, 'copy');
+      expect(h.platform.copied, text.text);
+
+      final deck = fileNamed(h, 'review-deck-v3.pdf');
+      await _openEntryMenu(tester, _fileCard(deck.id), desktop: false);
+      expect(_menuActions(tester), ['save', 'openWith', 'delete']);
+      expect(find.text('Save'), findsOneWidget);
+      await _closeMenu(tester);
+
+      // No folders to show on a phone.
+      final old = h.backend.simulateReceivedFile(
+        FakeBackend.laptopId,
+        'old-notes.pdf',
+        1000,
+        internal: false,
+        at: DateTime.now().subtract(const Duration(hours: 3)),
+      );
+      await tester.pump();
+      await tester.pump();
+      await _openEntryMenu(tester, _fileCard(old), desktop: false);
+      expect(_menuActions(tester), ['delete']);
+
+      // Delete asks first, then removes the entry.
+      await _chooseFromMenu(tester, 'delete');
+      expect(find.byType(AlertDialog), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(h.controller.items.any((i) => i.id == old), isFalse);
+      await h.close(tester);
+    });
+
+    testWidgets('the hand pointer over clickable things on a computer', (
+      tester,
+    ) async {
+      final h = await pumpApp(tester, size: const Size(1200, 2400));
+      final mouse = await tester.createGesture(
+        kind: PointerDeviceKind.mouse,
+        pointer: 1,
+      );
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+      Future<MouseCursor?> cursorOver(Finder target) async {
+        await tester.ensureVisible(target);
+        await tester.pump();
+        await mouse.moveTo(tester.getCenter(target));
+        await tester.pump();
+        return RendererBinding.instance.mouseTracker.debugDeviceActiveCursor(1);
+      }
+
+      final deck = fileNamed(h, 'review-deck-v3.pdf');
+      expect(await cursorOver(_fileCard(deck.id)), SystemMouseCursors.click);
+      expect(
+        await cursorOver(find.byTooltip('Send files')),
+        SystemMouseCursors.click,
+      );
+      expect(
+        await cursorOver(find.text('Settings').first),
+        SystemMouseCursors.click,
+      );
+      await mouse.moveTo(Offset.zero);
+      await tester.pump();
+      await h.close(tester);
+    });
+  });
+
+  group('image viewer', () {
+    Future<void> openPicture(WidgetTester tester, Harness h) async {
+      final photo = h.controller.items.whereType<FileItem>().firstWhere(
+        (f) => f.name == 'IMG_20261114_164502.jpg',
+      );
+      await tester.ensureVisible(_fileCard(photo.id));
+      await tester.pump();
+      await tester.tap(_fileCard(photo.id));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byKey(const ValueKey('image-viewer')), findsOneWidget);
+    }
+
+    Future<void> settle(WidgetTester tester) async {
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 60));
+      }
+    }
+
+    Future<void> doubleTapAt(WidgetTester tester, Offset at) async {
+      await tester.tapAt(at);
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.tapAt(at);
+      await settle(tester);
+    }
+
+    testWidgets('a tap on the picture closes it, but not while zoomed in', (
+      tester,
+    ) async {
+      debugSafeToDecode = (_) async => true;
+      addTearDown(() => debugSafeToDecode = null);
+      final h = await pumpApp(tester, size: const Size(1200, 2400));
+      // Clear of the top bar and the arrows.
+      const spot = Offset(400, 1500);
+
+      await openPicture(tester, h);
+      await tester.tapAt(spot);
+      await settle(tester);
+      expect(find.byKey(const ValueKey('image-viewer')), findsNothing);
+
+      await openPicture(tester, h);
+      // A double tap zooms in and does not close.
+      await doubleTapAt(tester, spot);
+      expect(find.byKey(const ValueKey('image-viewer')), findsOneWidget);
+      // Zoomed in: a tap does nothing.
+      await tester.tapAt(spot);
+      await settle(tester);
+      expect(find.byKey(const ValueKey('image-viewer')), findsOneWidget);
+      // Back out: a tap closes again.
+      await doubleTapAt(tester, spot);
+      expect(find.byKey(const ValueKey('image-viewer')), findsOneWidget);
+      await tester.tapAt(spot);
+      await settle(tester);
+      expect(find.byKey(const ValueKey('image-viewer')), findsNothing);
+      await h.close(tester);
+    });
+  });
+
+  group('composer keys', () {
+    testWidgets('computer: Enter sends, Shift+Enter is a new line, Enter '
+        'while an input method is composing is not a send', (tester) async {
+      final h = await pumpApp(tester);
+      final field = find.byType(TextField);
+      bool sent(String text) =>
+          h.controller.items.any((i) => i is TextItem && i.text == text);
+
+      await tester.enterText(field, 'first line');
+      await tester.pump();
+      // The system's text input adds the line break for an Enter the app
+      // lets through, but only for a multiline field with this action.
+      final args = tester.testTextInput.setClientArgs!;
+      expect(args['inputAction'], 'TextInputAction.newline');
+      expect((args['inputType'] as Map)['name'], 'TextInputType.multiline');
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      final shiftEnter = await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.pump();
+      expect(shiftEnter, isFalse, reason: 'left to the text input');
+      expect(sent('first line'), isFalse);
+
+      // What the text input does with it.
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: 'first line\nni',
+          selection: TextSelection.collapsed(offset: 13),
+          composing: TextRange(start: 11, end: 13),
+        ),
+      );
+      await tester.pump();
+      // "ni" is still being composed: Enter belongs to the input method.
+      final composingEnter = await tester.sendKeyEvent(
+        LogicalKeyboardKey.enter,
+      );
+      await tester.pump();
+      expect(composingEnter, isFalse);
+      expect(sent('first line\nni'), isFalse);
+
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: 'first line\n你',
+          selection: TextSelection.collapsed(offset: 12),
+        ),
+      );
+      await tester.pump();
+      final enter = await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      await tester.pump();
+      expect(enter, isTrue);
+      expect(sent('first line\n你'), isTrue);
+      expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+      await h.close(tester);
+    });
+  });
+
   testWidgets('phone layout uses a bottom bar and still shows routes', (
     tester,
   ) async {
@@ -1213,6 +1439,63 @@ Future<void> _confirmSwitchIfAsked(WidgetTester tester) async {
     await tester.pump();
     await tester.pump();
   }
+}
+
+Finder _fileCard(ItemId id) =>
+    find.byKey(ValueKey('file-${id.author}-${id.seq}'));
+
+Finder _textCard(ItemId id) =>
+    find.byKey(ValueKey('text-${id.author}-${id.seq}'));
+
+/// Opens a timeline entry's menu the way people do: right-click on a
+/// computer, long-press on a phone.
+Future<void> _openEntryMenu(
+  WidgetTester tester,
+  Finder entry, {
+  required bool desktop,
+}) async {
+  await tester.ensureVisible(entry);
+  await tester.pump();
+  if (desktop) {
+    final gesture = await tester.startGesture(
+      tester.getCenter(entry),
+      kind: PointerDeviceKind.mouse,
+      buttons: kSecondaryMouseButton,
+    );
+    await gesture.up();
+    await gesture.removePointer();
+  } else {
+    await tester.longPress(entry);
+  }
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 400));
+}
+
+/// The actions in the open entry menu, in order.
+List<String> _menuActions(WidgetTester tester) => [
+  for (final element
+      in find
+          .byWidgetPredicate(
+            (w) =>
+                w.key is ValueKey<String> &&
+                (w.key! as ValueKey<String>).value.startsWith('entry-menu-'),
+          )
+          .evaluate())
+    (element.widget.key! as ValueKey<String>).value.substring(
+      'entry-menu-'.length,
+    ),
+];
+
+Future<void> _chooseFromMenu(WidgetTester tester, String action) async {
+  await tester.tap(find.byKey(ValueKey('entry-menu-$action')));
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 400));
+}
+
+Future<void> _closeMenu(WidgetTester tester) async {
+  await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 400));
 }
 
 FileItem _file(Harness h, ItemId id) =>

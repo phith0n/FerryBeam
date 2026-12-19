@@ -528,6 +528,7 @@ class ChoiceRow extends StatelessWidget {
       enabled: enabled,
       child: InkWell(
         onTap: enabled ? onTap : null,
+        mouseCursor: fbClickCursor,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
           child: Row(

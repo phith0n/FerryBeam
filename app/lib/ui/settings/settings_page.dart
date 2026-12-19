@@ -321,7 +321,9 @@ class _SettingRow extends StatelessWidget {
         ],
       ),
     );
-    return onTap == null ? row : InkWell(onTap: onTap, child: row);
+    return onTap == null
+        ? row
+        : InkWell(onTap: onTap, mouseCursor: fbClickCursor, child: row);
   }
 }
 
@@ -358,24 +360,28 @@ class _AutoDownloadMenu extends StatelessWidget {
             child: Text(_label(l, choice)),
           ),
       ],
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
-        decoration: BoxDecoration(
-          border: Border.all(color: c.line),
-          borderRadius: BorderRadius.circular(FbShape.control),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              _choices.contains(current)
-                  ? _label(l, current)
-                  : l.autoDownloadUpTo(formatBytes(current)),
-              style: context.text.labelMedium,
-            ),
-            const SizedBox(width: 2),
-            Icon(Icons.arrow_drop_down_rounded, color: c.inkSoft),
-          ],
+      // The menu button's own InkWell has no cursor setting.
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
+          decoration: BoxDecoration(
+            border: Border.all(color: c.line),
+            borderRadius: BorderRadius.circular(FbShape.control),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                _choices.contains(current)
+                    ? _label(l, current)
+                    : l.autoDownloadUpTo(formatBytes(current)),
+                style: context.text.labelMedium,
+              ),
+              const SizedBox(width: 2),
+              Icon(Icons.arrow_drop_down_rounded, color: c.inkSoft),
+            ],
+          ),
         ),
       ),
     );

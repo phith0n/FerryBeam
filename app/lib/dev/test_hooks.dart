@@ -432,7 +432,7 @@ class TestHooks {
   }
 
   /// `--save-received-to`, `--open-received`, `--reset-after-downloads`:
-  /// the same calls a tap on the file card or its "Save as..." button makes.
+  /// the same calls a tap on the file card or its "Save as..." menu item makes.
   Future<void> _afterDownload(ItemId id) async {
     try {
       FileItem? current() {

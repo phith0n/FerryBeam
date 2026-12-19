@@ -1,4 +1,5 @@
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../backend/backend.dart';
@@ -171,66 +172,213 @@ Future<bool> _confirmDelete(BuildContext context) async {
   return result ?? false;
 }
 
-class _EntryMenu extends StatelessWidget {
-  const _EntryMenu({required this.item, this.onCopy});
+/// What the context menu of an entry offers.
+enum _EntryAction { copy, save, openWith, reveal, delete }
+
+/// The context menu of a timeline entry: right-click with a mouse (any
+/// platform), long-press with a finger. It holds everything the entry can
+/// do besides its main action (a tap opens a file) and the answers a
+/// transfer is waiting for, which stay on the entry itself.
+class _EntryContextMenu extends StatefulWidget {
+  const _EntryContextMenu({
+    required this.item,
+    required this.child,
+    this.onCopy,
+    this.onSecondaryDown,
+  });
 
   final TimelineItem item;
+  final Widget child;
+
+  /// Texts: copy. Null for files.
   final VoidCallback? onCopy;
+
+  /// Called when the right button goes down, before anything under the
+  /// pointer reacts to the click.
+  final VoidCallback? onSecondaryDown;
+
+  @override
+  State<_EntryContextMenu> createState() => _EntryContextMenuState();
+}
+
+class _EntryContextMenuState extends State<_EntryContextMenu> {
+  Offset? _secondaryDown;
+  bool _open = false;
+
+  /// Received into FerryBeam's storage: save, open with.
+  bool get _received {
+    final item = widget.item;
+    return item is FileItem && receivedFile(item) != null;
+  }
+
+  /// A file an older version saved to the Downloads folder: it is the
+  /// user's already, so only point at it (computers).
+  String? _legacyPath(bool desktop) {
+    final item = widget.item;
+    if (!desktop || item is! FileItem) return null;
+    if (item.state != FileState.done || item.internal) return null;
+    return item.localPath;
+  }
+
+  List<PopupMenuEntry<_EntryAction>> _entries(BuildContext context) {
+    final l = L10n.of(context);
+    final desktop = AppScope.platformOf(context).isDesktop;
+    PopupMenuItem<_EntryAction> entry(
+      _EntryAction action,
+      IconData icon,
+      String label,
+    ) => PopupMenuItem(
+      key: ValueKey('entry-menu-${action.name}'),
+      value: action,
+      height: 44,
+      child: Row(
+        children: [
+          Icon(icon, size: 18),
+          const SizedBox(width: 12),
+          Flexible(child: Text(label)),
+        ],
+      ),
+    );
+    return [
+      if (widget.onCopy != null)
+        entry(_EntryAction.copy, Icons.copy_rounded, l.copy),
+      if (_received) ...[
+        entry(
+          _EntryAction.save,
+          desktop ? Icons.save_alt_rounded : Icons.download_rounded,
+          desktop ? l.fileSaveAs : l.fileSave,
+        ),
+        entry(_EntryAction.openWith, Icons.open_in_new_rounded, l.fileOpenWith),
+      ],
+      if (_legacyPath(desktop) != null)
+        entry(_EntryAction.reveal, Icons.folder_open_rounded, l.showInFolder),
+      entry(_EntryAction.delete, Icons.delete_outline_rounded, l.delete),
+    ];
+  }
+
+  Future<void> _show(Offset globalPosition) async {
+    if (_open) return;
+    final overlay =
+        Overlay.of(context).context.findRenderObject()! as RenderBox;
+    var at = globalPosition;
+    if (at == Offset.zero) {
+      // Opened by an accessibility action, which has no position: near the
+      // entry's top-left corner.
+      final box = context.findRenderObject()! as RenderBox;
+      at = box.localToGlobal(const Offset(24, 24));
+    }
+    final local = overlay.globalToLocal(at);
+    _open = true;
+    final action = await showMenu<_EntryAction>(
+      context: context,
+      position: RelativeRect.fromRect(
+        Rect.fromLTWH(local.dx, local.dy, 0, 0),
+        Offset.zero & overlay.size,
+      ),
+      items: _entries(context),
+    );
+    _open = false;
+    if (action == null || !mounted) return;
+    await _run(action);
+  }
+
+  Future<void> _run(_EntryAction action) async {
+    final item = widget.item;
+    final platform = AppScope.platformOf(context);
+    switch (action) {
+      case _EntryAction.copy:
+        widget.onCopy?.call();
+      case _EntryAction.save:
+        if (item is FileItem) await FileActions.save(context, item);
+      case _EntryAction.openWith:
+        if (item is FileItem) await FileActions.openWith(context, item);
+      case _EntryAction.reveal:
+        final path = _legacyPath(platform.isDesktop);
+        if (path != null) await platform.reveal(path);
+      case _EntryAction.delete:
+        final app = AppScope.read(context);
+        if (await _confirmDelete(context)) await app.delete(item.id);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final l = L10n.of(context);
-    final desktop = AppScope.platformOf(context).isDesktop;
-    final file = item;
-    final received = file is FileItem && receivedFile(file) != null;
-    return PopupMenuButton<String>(
-      tooltip: l.moreActions,
-      icon: const Icon(Icons.more_horiz, size: 18),
-      padding: EdgeInsets.zero,
-      style: IconButton.styleFrom(
-        minimumSize: const Size(32, 32),
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      ),
-      onSelected: (value) async {
-        switch (value) {
-          case 'copy':
-            onCopy?.call();
-          case 'save' when file is FileItem:
-            await FileActions.save(context, file);
-          case 'with' when file is FileItem:
-            await FileActions.openWith(context, file);
-          case 'delete':
-            final app = AppScope.read(context);
-            if (await _confirmDelete(context)) await app.delete(item.id);
+    final android = AppScope.platformOf(context).isAndroid;
+    return Listener(
+      // A raw listener, not a gesture: selectable text below also takes
+      // part in right-clicks and would win the gesture arena.
+      onPointerDown: (event) {
+        if (event.kind == PointerDeviceKind.mouse &&
+            event.buttons & kSecondaryMouseButton != 0) {
+          _secondaryDown = event.position;
+          widget.onSecondaryDown?.call();
+        } else {
+          _secondaryDown = null;
         }
       },
-      itemBuilder: (context) => [
-        if (onCopy != null)
-          PopupMenuItem(value: 'copy', height: 40, child: Text(l.copy)),
-        if (received) ...[
-          PopupMenuItem(
-            value: 'save',
-            height: 40,
-            child: Text(desktop ? l.fileSaveAs : l.fileSave),
-          ),
-          PopupMenuItem(value: 'with', height: 40, child: Text(l.fileOpenWith)),
-        ],
-        PopupMenuItem(value: 'delete', height: 40, child: Text(l.delete)),
-      ],
+      onPointerUp: (event) {
+        final down = _secondaryDown;
+        _secondaryDown = null;
+        if (down == null || (event.position - down).distance > kTouchSlop) {
+          return;
+        }
+        _show(event.position);
+      },
+      onPointerCancel: (_) => _secondaryDown = null,
+      child: GestureDetector(
+        // Long-press is the touch way in; a mouse right-clicks (and a held
+        // mouse button on a file starts dragging it out).
+        supportedDevices: const {
+          PointerDeviceKind.touch,
+          PointerDeviceKind.stylus,
+          PointerDeviceKind.invertedStylus,
+          PointerDeviceKind.unknown,
+        },
+        onLongPressStart: (details) {
+          if (android) {
+            HapticFeedback.vibrate();
+          } else {
+            HapticFeedback.mediumImpact();
+          }
+          _show(details.globalPosition);
+        },
+        child: widget.child,
+      ),
     );
   }
 }
 
-class TextEntryCard extends StatelessWidget {
+class TextEntryCard extends StatefulWidget {
   const TextEntryCard({super.key, required this.item, required this.mine});
 
   final TextItem item;
   final bool mine;
 
-  Future<void> _copy(BuildContext context) async {
+  @override
+  State<TextEntryCard> createState() => _TextEntryCardState();
+}
+
+class _TextEntryCardState extends State<TextEntryCard> {
+  /// What is selected in the text (computers), and what was selected when
+  /// the right button went down: "Copy" copies that part, or all of it.
+  TextSelection? _selection;
+  TextSelection? _selectionAtMenu;
+
+  String get _toCopy {
+    final text = widget.item.text;
+    final s = _selectionAtMenu;
+    if (s == null || !s.isValid || s.isCollapsed || s.end > text.length) {
+      return text;
+    }
+    return s.textInside(text);
+  }
+
+  Future<void> _copy() async {
     final l = L10n.of(context);
     final messenger = ScaffoldMessenger.of(context);
-    await AppScope.platformOf(context).copyText(item.text);
+    final text = _toCopy;
+    _selectionAtMenu = null;
+    await AppScope.platformOf(context).copyText(text);
     messenger
       ..hideCurrentSnackBar()
       ..showSnackBar(
@@ -243,32 +391,27 @@ class TextEntryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final l = L10n.of(context);
     final desktop = AppScope.platformOf(context).isDesktop;
     final style = context.text.bodyLarge!.copyWith(fontSize: 15, height: 1.5);
-    return Container(
-      decoration: _entryDecoration(context, mine: mine),
-      padding: const EdgeInsets.fromLTRB(14, 6, 4, 6),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              child: desktop
-                  ? SelectableText(item.text, style: style)
-                  : Text(item.text, style: style),
-            ),
-          ),
-          const SizedBox(width: 4),
-          IconButton(
-            tooltip: l.copy,
-            onPressed: () => _copy(context),
-            icon: const Icon(Icons.copy_rounded, size: 17),
-            style: IconButton.styleFrom(minimumSize: const Size(36, 36)),
-          ),
-          _EntryMenu(item: item, onCopy: () => _copy(context)),
-        ],
+    final item = widget.item;
+    return _EntryContextMenu(
+      item: item,
+      onCopy: _copy,
+      onSecondaryDown: () => _selectionAtMenu = _selection,
+      child: Container(
+        key: ValueKey('text-${item.id.author}-${item.id.seq}'),
+        width: double.infinity,
+        decoration: _entryDecoration(context, mine: widget.mine),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        child: desktop
+            ? SelectableText(
+                item.text,
+                style: style,
+                // The entry's own menu replaces the text's menu.
+                contextMenuBuilder: null,
+                onSelectionChanged: (selection, _) => _selection = selection,
+              )
+            : Text(item.text, style: style),
       ),
     );
   }
@@ -333,7 +476,6 @@ class FileEntryCard extends StatelessWidget {
             ],
           ),
         ),
-        _EntryMenu(item: item),
       ],
     );
 
@@ -348,14 +490,15 @@ class FileEntryCard extends StatelessWidget {
           key: ValueKey('file-${item.id.author}-${item.id.seq}'),
           borderRadius: radius,
           onTap: openable ? () => FileActions.open(context, item) : null,
+          mouseCursor: fbClickCursor,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
             child: thumbnail
                 ? Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Padding(
-                        padding: const EdgeInsets.only(right: 8, bottom: 10),
+                        padding: const EdgeInsets.only(bottom: 10),
                         child: _Thumbnail(path: path, name: item.displayName),
                       ),
                       row,
@@ -369,7 +512,7 @@ class FileEntryCard extends StatelessWidget {
     if (received && platform.canDragOut) {
       card = _DragOutSource(item: item, child: card);
     }
-    return card;
+    return _EntryContextMenu(item: item, child: card);
   }
 }
 
@@ -460,7 +603,6 @@ class _FileStatus extends StatelessWidget {
     final l = L10n.of(context);
     final c = context.fb;
     final app = AppScope.read(context);
-    final platform = AppScope.platformOf(context);
     final small = context.text.bodySmall!;
     final size = formatBytes(item.size);
     final author = AppScope.of(context).deviceOf(item.id.author);
@@ -690,6 +832,7 @@ class _FileStatus extends StatelessWidget {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            // Save, open with, show in folder: in the entry's menu.
             Row(
               children: [
                 Icon(Icons.check_rounded, size: 14, color: c.direct),
@@ -697,30 +840,6 @@ class _FileStatus extends StatelessWidget {
                 Flexible(child: line(l.fileSaved(size))),
               ],
             ),
-            // A file an older version saved to the Downloads folder: it is
-            // the user's already, so only point at it (computers).
-            if (!item.internal && item.localPath != null && platform.isDesktop)
-              actions([
-                TextButton(
-                  style: compact(null),
-                  onPressed: () => platform.reveal(item.localPath!),
-                  child: Text(l.showInFolder),
-                ),
-              ])
-            else if (item.internal && item.localPath != null)
-              actions([
-                OutlinedButton.icon(
-                  style: compact(null),
-                  onPressed: () => FileActions.save(context, item),
-                  icon: Icon(
-                    platform.isDesktop
-                        ? Icons.save_alt_rounded
-                        : Icons.download_rounded,
-                    size: 16,
-                  ),
-                  label: Text(platform.isDesktop ? l.fileSaveAs : l.fileSave),
-                ),
-              ]),
           ],
         );
 

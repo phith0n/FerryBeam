@@ -502,11 +502,13 @@ class FakeBackend implements FerryBeamBackend {
   /// the automatic download limit.
   /// A file from [fromId] that has already been downloaded, received at
   /// [at] (default now). For tests of what can be done with received files.
+  /// [internal] false: saved to the Downloads folder by an older version.
   ItemId simulateReceivedFile(
     String fromId,
     String name,
     int size, {
     DateTime? at,
+    bool internal = true,
   }) {
     final id = _nextId(fromId);
     final separator = _root.contains('\\') ? '\\' : '/';
@@ -520,8 +522,8 @@ class FakeBackend implements FerryBeamBackend {
         state: FileState.done,
         received: size,
         localPath: '$_root$separator$name',
-        internal: true,
-        storedAt: at ?? _clock(),
+        internal: internal,
+        storedAt: internal ? at ?? _clock() : null,
       ),
     );
     return id;
