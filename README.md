@@ -32,6 +32,9 @@
 
 ## Why FerryBeam
 
+- **Text, photos and files, in one place.** Paste a link or a note, share photos from other apps, drag in files.
+  Each device has one conversation with everything you sent it, like a chat with yourself. Send to one device or to
+  all of them, and see when each one has received it.
 - **Any network, or none at all.** Same Wi-Fi, across the internet, or Bluetooth LE when there is no network. FerryBeam
   picks the path for each device and switches as things change. If the network goes away mid-transfer, two nearby
   devices carry on over Bluetooth from where they stopped.
@@ -48,8 +51,7 @@
 - **One Rust core.** Every app, the CLI and the web app (as WebAssembly) run the same library, built on
   [iroh](https://iroh.computer)'s QUIC.
 
-Also: send to one device or to all of them and see when each one receives it; interrupted transfers resume after a
-network change, a restart or a crash; delete an item from every device at once; received files stay inside FerryBeam
+Also: interrupted transfers resume after a network change, a restart or a crash; delete an item from every device at once; received files stay inside FerryBeam
 until you save them. On each platform FerryBeam fits in: share sheet on phones, tray or menu bar icon and start at
 login on computers, drag and drop, paste, and system notifications.
 
