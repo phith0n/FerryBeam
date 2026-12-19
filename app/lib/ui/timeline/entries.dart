@@ -19,14 +19,18 @@ import '../widgets/adaptive.dart';
 import '../widgets/platform_icon.dart';
 import '../widgets/route_glyph.dart';
 import 'entry_actions.dart';
+import 'full_text_page.dart';
 
 /// Pictures shown on their own (no file card) are at most this large, so
 /// a tall photo does not fill the screen.
 const _pictureMaxWidth = 260.0;
 const _pictureMaxHeight = 320.0;
 
-/// File cards keep one width, wide enough for the transfer buttons.
-const _fileCardWidth = 360.0;
+/// Room kept beside a picture for its "…".
+const _moreRoom = 40.0;
+
+/// Width of the "who and when" column on a wide window.
+const _metaColumn = 148.0;
 
 /// A picture this device has the bytes for and may decode: shown as the
 /// picture itself. Anything else (still on its way, failed, too large) is a
@@ -37,18 +41,15 @@ bool showsAsPicture(TimelineItem item) =>
     viewablePath(item) != null &&
     item.size <= maxDecodeBytes;
 
-/// The widest a bubble may be in a row [width] wide, leaving room for the
-/// "…" button and some air on the other side, like chat apps.
-double _bubbleMax(double width) =>
-    (width * (width < 500 ? 0.78 : 0.7)).clamp(0.0, 560.0);
-
-/// One row of the timeline: what one device sent, as a bubble.
+/// One timeline entry with its "who and when" line.
 ///
-/// Like a chat with yourself: what this device sent is on the right on a
-/// blue tint; what the other devices sent is on the left on paper, under
-/// the device's name. Rows from one device a few minutes apart are grouped:
-/// only the first shows the name and time ([showMeta]). The "…" button
-/// sits beside the bubble, on the side facing the middle.
+/// The timeline is a ledger kept by the user's own devices, not a
+/// conversation, so entries are not split into left and right: every entry
+/// uses the full width, which long text needs. What differs is the
+/// surface: what *arrived* sits on paper, what this device sent is
+/// outlined. Entries from one device a few minutes apart are grouped: only
+/// the first shows the device and time ([showMeta]). On a wide window that
+/// line is a column on the left; on a phone it is above the entry.
 class TimelineEntry extends StatelessWidget {
   const TimelineEntry({super.key, required this.item, required this.showMeta});
 
@@ -60,24 +61,29 @@ class TimelineEntry extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final mine = AppScope.of(context).isSelf(item.id.author);
+    final more = _MoreButton(
+      key: ValueKey('more-${item.id.author}-${item.id.seq}'),
+      actions: () => entryActions(context, item),
+    );
     return _EntryRow(
       item: item,
       mine: mine,
       showMeta: showMeta,
-      more: _MoreButton(
-        key: ValueKey('more-${item.id.author}-${item.id.seq}'),
-        actions: () => entryActions(context, item),
-      ),
-      bubble: (maxWidth) => switch (item) {
-        TextItem() => TextEntryCard(item: item as TextItem, mine: mine),
-        final FileItem file when showsAsPicture(file) => PictureBubble(
-          item: file,
+      body: switch (item) {
+        TextItem() => TextEntryCard(
+          item: item as TextItem,
           mine: mine,
-          maxWidth: maxWidth,
+          more: more,
         ),
-        FileItem() => SizedBox(
-          width: maxWidth < _fileCardWidth ? maxWidth : _fileCardWidth,
-          child: FileEntryCard(item: item as FileItem, mine: mine),
+        final FileItem file when showsAsPicture(file) => _PictureRow(
+          more: more,
+          picture: (maxWidth) =>
+              SinglePicture(item: file, mine: mine, maxWidth: maxWidth),
+        ),
+        FileItem() => FileEntryCard(
+          item: item as FileItem,
+          mine: mine,
+          more: more,
         ),
       },
     );
@@ -102,17 +108,17 @@ class PictureGroupEntry extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final first = items.first;
-    final mine = AppScope.of(context).isSelf(first.id.author);
     return _EntryRow(
       item: first,
-      mine: mine,
+      mine: AppScope.of(context).isSelf(first.id.author),
       showMeta: showMeta,
-      more: _MoreButton(
-        key: ValueKey('more-grid-${first.id.author}-${first.id.seq}'),
-        actions: () => pictureGroupActions(context, items),
+      body: _PictureRow(
+        more: _MoreButton(
+          key: ValueKey('more-grid-${first.id.author}-${first.id.seq}'),
+          actions: () => pictureGroupActions(context, items),
+        ),
+        picture: (maxWidth) => PictureGrid(items: items, maxWidth: maxWidth),
       ),
-      bubble: (maxWidth) =>
-          PictureGrid(items: items, maxWidth: maxWidth, mine: mine),
     );
   }
 }
@@ -122,69 +128,120 @@ class _EntryRow extends StatelessWidget {
     required this.item,
     required this.mine,
     required this.showMeta,
-    required this.more,
-    required this.bubble,
+    required this.body,
   });
 
   final TimelineItem item;
   final bool mine;
   final bool showMeta;
-  final Widget more;
-  final Widget Function(double maxWidth) bubble;
+  final Widget body;
 
   @override
   Widget build(BuildContext context) {
+    if (context.isWide) {
+      return Padding(
+        padding: EdgeInsets.only(top: showMeta ? 14 : 6),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              width: _metaColumn,
+              child: showMeta
+                  ? Padding(
+                      padding: const EdgeInsets.only(top: 10, right: 16),
+                      child: _Meta(item: item, mine: mine, stacked: true),
+                    )
+                  : null,
+            ),
+            Expanded(child: body),
+          ],
+        ),
+      );
+    }
     return Padding(
-      padding: EdgeInsets.only(top: showMeta ? 14 : 4),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final maxWidth = _bubbleMax(constraints.maxWidth);
-          final body = ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: maxWidth),
-            child: bubble(maxWidth),
-          );
-          return Column(
-            crossAxisAlignment: mine
-                ? CrossAxisAlignment.end
-                : CrossAxisAlignment.start,
-            children: [
-              if (showMeta)
-                Padding(
-                  padding: EdgeInsets.only(
-                    left: mine ? 0 : 4,
-                    right: mine ? 4 : 0,
-                    bottom: 5,
-                  ),
-                  child: _Meta(item: item, mine: mine),
-                ),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: mine
-                    ? [more, const SizedBox(width: 2), Flexible(child: body)]
-                    : [Flexible(child: body), const SizedBox(width: 2), more],
-              ),
-            ],
-          );
-        },
+      padding: EdgeInsets.only(top: showMeta ? 16 : 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (showMeta)
+            Padding(
+              padding: const EdgeInsets.only(left: 2, bottom: 6),
+              child: _Meta(item: item, mine: mine, stacked: false),
+            ),
+          body,
+        ],
       ),
     );
   }
 }
 
-/// Above the first bubble of a group: the device and the time for what
-/// arrived; just the time for what this device sent.
+/// A picture or a grid at the start of the row and its "…" at the end,
+/// where the cards have theirs.
+class _PictureRow extends StatelessWidget {
+  const _PictureRow({required this.picture, required this.more});
+
+  final Widget Function(double maxWidth) picture;
+  final Widget more;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final room = constraints.maxWidth - _moreRoom;
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Align(
+                alignment: AlignmentDirectional.topStart,
+                child: picture(room > 0 ? room : 0),
+              ),
+            ),
+            Padding(padding: const EdgeInsets.only(right: 4), child: more),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// Who sent it and when: the device's icon and name ("This device" for
+/// what was sent from here) and the time; [stacked] puts the time under
+/// the name (the wide window's left column).
 class _Meta extends StatelessWidget {
-  const _Meta({required this.item, required this.mine});
+  const _Meta({required this.item, required this.mine, required this.stacked});
 
   final TimelineItem item;
   final bool mine;
+  final bool stacked;
 
   @override
   Widget build(BuildContext context) {
     final l = L10n.of(context);
     final app = AppScope.of(context);
     final c = context.fb;
-    final time = Text(
+    final device = app.deviceOf(item.id.author);
+    final name = mine ? l.thisDevice : (device?.name ?? l.removedDevice);
+    final who = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (device != null) ...[
+          PlatformIcon(device.platform, size: 14, color: c.inkSoft),
+          const SizedBox(width: 6),
+        ],
+        Flexible(
+          child: Text(
+            name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: context.text.labelMedium!.copyWith(
+              color: mine ? c.inkSoft : c.ink,
+            ),
+          ),
+        ),
+      ],
+    );
+    final when = Text(
       formatClock(
         item.timestamp,
         Localizations.localeOf(context).toLanguageTag(),
@@ -194,39 +251,33 @@ class _Meta extends StatelessWidget {
         fontFeatures: const [FontFeature.tabularFigures()],
       ),
     );
-    if (mine) return time;
-    final device = app.deviceOf(item.id.author);
+    if (stacked) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [who, const SizedBox(height: 3), when],
+      );
+    }
     return Row(
-      mainAxisSize: MainAxisSize.min,
       children: [
-        if (device != null) ...[
-          PlatformIcon(device.platform, size: 14, color: c.inkSoft),
-          const SizedBox(width: 5),
-        ],
-        Flexible(
-          child: Text(
-            device?.name ?? l.removedDevice,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: context.text.labelMedium!.copyWith(color: c.inkSoft),
-          ),
-        ),
+        Flexible(child: who),
         const SizedBox(width: 8),
-        time,
+        when,
       ],
     );
   }
 }
 
-BoxDecoration _bubbleDecoration(BuildContext context, {required bool mine}) {
+/// Arrived: on paper. Sent from this device: outlined.
+BoxDecoration _cardDecoration(BuildContext context, {required bool mine}) {
   final c = context.fb;
   return BoxDecoration(
-    color: mine ? c.mine : c.paper,
+    color: mine ? Colors.transparent : c.paper,
     borderRadius: BorderRadius.circular(FbShape.entry),
+    border: Border.all(color: mine ? c.line : c.paper),
   );
 }
 
-/// The "…" beside every bubble: copy, save, open with another app,
+/// The "…" at the end of every entry: copy, save, open with another app,
 /// delete, as the entry allows ([entryActions]). Right-click and
 /// long-press inside an entry are left to the text in it (select and
 /// copy); this is the one way into the entry's actions.
@@ -266,43 +317,123 @@ Widget _selectionMenu(BuildContext context, EditableTextState editable) {
   return AdaptiveTextSelectionToolbar.editableText(editableTextState: editable);
 }
 
+/// Text across the whole row, with its "…" on the right.
+///
+/// A long text is folded so it does not push everything else off the
+/// screen: past [foldAbove] lines only the first [foldedLines] show, with
+/// "Show all" under them; that (or a tap on the text) opens the whole text
+/// on its own page ([FullTextPage]).
 class TextEntryCard extends StatelessWidget {
-  const TextEntryCard({super.key, required this.item, required this.mine});
+  const TextEntryCard({
+    super.key,
+    required this.item,
+    required this.mine,
+    this.more,
+  });
 
   final TextItem item;
   final bool mine;
+  final Widget? more;
+
+  static const foldAbove = 12;
+  static const foldedLines = 8;
 
   @override
   Widget build(BuildContext context) {
-    final style = context.text.bodyLarge!.copyWith(fontSize: 15, height: 1.45);
+    final style = context.text.bodyLarge!.copyWith(fontSize: 15, height: 1.5);
     return Container(
       key: ValueKey('text-${item.id.author}-${item.id.seq}'),
-      decoration: _bubbleDecoration(context, mine: mine),
-      padding: const EdgeInsets.fromLTRB(13, 8, 13, 8),
-      child: SelectableText(
-        item.text,
-        style: style,
-        contextMenuBuilder: _selectionMenu,
+      width: double.infinity,
+      decoration: _cardDecoration(context, mine: mine),
+      padding: EdgeInsets.fromLTRB(14, 6, more == null ? 14 : 4, 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: LayoutBuilder(
+                builder: (context, constraints) =>
+                    _isLong(context, style, constraints.maxWidth)
+                    ? _folded(context, style)
+                    : SelectableText(
+                        item.text,
+                        style: style,
+                        contextMenuBuilder: _selectionMenu,
+                      ),
+              ),
+            ),
+          ),
+          if (more != null) ...[const SizedBox(width: 4), more!],
+        ],
       ),
+    );
+  }
+
+  bool _isLong(BuildContext context, TextStyle style, double width) {
+    final painter = TextPainter(
+      text: TextSpan(text: item.text, style: style),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: foldAbove,
+    )..layout(maxWidth: width);
+    final long = painter.didExceedMaxLines;
+    painter.dispose();
+    return long;
+  }
+
+  Widget _folded(BuildContext context, TextStyle style) {
+    final key = '${item.id.author}-${item.id.seq}';
+    void open() => FullTextPage.open(context, item);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        GestureDetector(
+          onTap: open,
+          child: MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: Text(
+              item.text,
+              key: ValueKey('folded-$key'),
+              style: style,
+              maxLines: foldedLines,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ),
+        const SizedBox(height: 2),
+        TextButton(
+          key: ValueKey('show-all-$key'),
+          onPressed: open,
+          style: TextButton.styleFrom(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            minimumSize: const Size(0, 32),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+          child: Text(L10n.of(context).showAll),
+        ),
+      ],
     );
   }
 }
 
-/// A file as a card: its kind, name, and state (with the transfer's
-/// progress and the answers it is waiting for). A tap opens a received
-/// file.
+/// A file as a card across the row: its kind, name, and state (with the
+/// transfer's progress and the answers it is waiting for), and its "…" on
+/// the right. A tap opens a received file.
 class FileEntryCard extends StatelessWidget {
   const FileEntryCard({
     super.key,
     required this.item,
     required this.mine,
+    this.more,
     this.tappable = true,
   });
 
   final FileItem item;
   final bool mine;
+  final Widget? more;
 
-  /// False inside a picture bubble, which handles the tap itself.
+  /// False inside [SinglePicture] (its fallback), which handles the tap.
   final bool tappable;
 
   @override
@@ -321,7 +452,7 @@ class FileEntryCard extends StatelessWidget {
     final openable = (image && path != null) || received;
 
     final content = Padding(
-      padding: const EdgeInsets.fromLTRB(12, 10, 14, 10),
+      padding: EdgeInsets.fromLTRB(12, 10, more == null ? 14 : 4, 10),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -329,7 +460,7 @@ class FileEntryCard extends StatelessWidget {
             width: 38,
             height: 38,
             decoration: BoxDecoration(
-              color: mine ? c.paper.withValues(alpha: 0.55) : c.fog,
+              color: c.fog,
               borderRadius: BorderRadius.circular(FbShape.control),
             ),
             child: Icon(
@@ -356,14 +487,16 @@ class FileEntryCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 3),
                 _FileStatus(item: item),
+                _SendProgress(item: item),
               ],
             ),
           ),
+          if (more != null) ...[const SizedBox(width: 4), more!],
         ],
       ),
     );
 
-    final decoration = _bubbleDecoration(
+    final decoration = _cardDecoration(
       context,
       mine: mine,
     ).copyWith(border: asking ? Border.all(color: c.relay, width: 1.2) : null);
@@ -396,8 +529,8 @@ class FileEntryCard extends StatelessWidget {
 /// picture out of this one ([pictureHeroTag]) and starts from the same
 /// decoded image. A picture that turns out not to be readable becomes a
 /// file card.
-class PictureBubble extends StatelessWidget {
-  const PictureBubble({
+class SinglePicture extends StatelessWidget {
+  const SinglePicture({
     super.key,
     required this.item,
     required this.mine,
@@ -416,12 +549,9 @@ class PictureBubble extends StatelessWidget {
     final placeholder = Container(
       width: width,
       height: width * 0.75,
-      color: mine ? c.mine : c.paper,
+      color: c.fog,
     );
-    final fallback = SizedBox(
-      width: maxWidth < _fileCardWidth ? maxWidth : _fileCardWidth,
-      child: FileEntryCard(item: item, mine: mine, tappable: false),
-    );
+    final fallback = FileEntryCard(item: item, mine: mine, tappable: false);
     return _PictureTap(
       item: item,
       child: ClipRRect(
@@ -431,21 +561,26 @@ class PictureBubble extends StatelessWidget {
             maxWidth: width,
             maxHeight: _pictureMaxHeight,
           ),
-          child: Hero(
-            tag: pictureHeroTag(item.id),
-            child: SafeImage(
-              key: const ValueKey('thumbnail'),
-              path: path,
-              image: thumbnailImage(
-                path,
-                MediaQuery.devicePixelRatioOf(context),
+          child: Stack(
+            children: [
+              Hero(
+                tag: pictureHeroTag(item.id),
+                child: SafeImage(
+                  key: const ValueKey('thumbnail'),
+                  path: path,
+                  image: thumbnailImage(
+                    path,
+                    MediaQuery.devicePixelRatioOf(context),
+                  ),
+                  semanticLabel: item.displayName,
+                  placeholder: placeholder,
+                  fallback: fallback,
+                  frameBuilder: (context, child, frame, synchronous) =>
+                      frame == null && !synchronous ? placeholder : child,
+                ),
               ),
-              semanticLabel: item.displayName,
-              placeholder: placeholder,
-              fallback: fallback,
-              frameBuilder: (context, child, frame, synchronous) =>
-                  frame == null && !synchronous ? placeholder : child,
-            ),
+              _PictureSendBar(item: item),
+            ],
           ),
         ),
       ),
@@ -529,16 +664,10 @@ class _LiftedPicture extends StatelessWidget {
 
 /// Up to nine pictures in a grid of two or three columns.
 class PictureGrid extends StatelessWidget {
-  const PictureGrid({
-    super.key,
-    required this.items,
-    required this.maxWidth,
-    required this.mine,
-  });
+  const PictureGrid({super.key, required this.items, required this.maxWidth});
 
   final List<FileItem> items;
   final double maxWidth;
-  final bool mine;
 
   static const _gap = 3.0;
   static const _maxTiles = 9;
@@ -560,7 +689,7 @@ class PictureGrid extends StatelessWidget {
     Widget tileFor(int index) {
       final item = shown[index];
       final path = viewablePath(item)!;
-      final blank = Container(color: mine ? c.mine : c.paper);
+      final blank = Container(color: c.fog);
       final more = hidden > 0 && index == shown.length - 1;
       return SizedBox(
         width: tile,
@@ -579,7 +708,7 @@ class PictureGrid extends StatelessWidget {
                   semanticLabel: item.displayName,
                   placeholder: blank,
                   fallback: Container(
-                    color: mine ? c.mine : c.paper,
+                    color: c.fog,
                     alignment: Alignment.center,
                     child: Icon(
                       Icons.image_outlined,
@@ -589,6 +718,7 @@ class PictureGrid extends StatelessWidget {
                   ),
                 ),
               ),
+              _PictureSendBar(item: item),
               if (more)
                 Container(
                   color: Colors.black.withValues(alpha: 0.45),
@@ -722,7 +852,11 @@ class _FileStatus extends StatelessWidget {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _Bar(item: item, color: c.offline, indeterminate: false),
+            _Bar(
+              progress: item.progress,
+              color: c.offline,
+              indeterminate: false,
+            ),
             const SizedBox(height: 6),
             Row(
               children: [
@@ -755,7 +889,7 @@ class _FileStatus extends StatelessWidget {
             Row(
               children: [
                 Expanded(
-                  child: _Bar(item: item, color: c.route(via)),
+                  child: _Bar(progress: item.progress, color: c.route(via)),
                 ),
                 const SizedBox(width: 4),
                 IconButton(
@@ -819,7 +953,7 @@ class _FileStatus extends StatelessWidget {
           children: [
             if (item.received > 0) ...[
               const SizedBox(height: 4),
-              _Bar(item: item, color: c.relay, paused: true),
+              _Bar(progress: item.progress, color: c.relay, paused: true),
               const SizedBox(height: 4),
             ],
             Row(
@@ -876,7 +1010,7 @@ class _FileStatus extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const SizedBox(height: 4),
-            _Bar(item: item, color: c.relay, paused: true),
+            _Bar(progress: item.progress, color: c.relay, paused: true),
             const SizedBox(height: 6),
             Row(
               children: [
@@ -951,6 +1085,110 @@ class _FileStatus extends StatelessWidget {
   }
 }
 
+/// The sender's side: another device downloading this file from this
+/// one, as a bar per device; once it has everything, "Received by …".
+class _SendProgress extends StatelessWidget {
+  const _SendProgress({required this.item});
+
+  final FileItem item;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L10n.of(context);
+    final c = context.fb;
+    final app = AppScope.of(context);
+    final small = context.text.bodySmall!;
+    final sending = app.uploadsOf(item.id);
+    final busy = {for (final u in sending) u.peer};
+    final got = [
+      for (final peer in app.delivered[item.id] ?? const <String>{})
+        if (!busy.contains(peer)) peer,
+    ];
+    if (sending.isEmpty && got.isEmpty) return const SizedBox.shrink();
+    String name(String peer) => app.deviceOf(peer)?.name ?? l.removedDevice;
+
+    return Column(
+      key: ValueKey('send-progress-${item.id.author}-${item.id.seq}'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final u in sending) ...[
+          const SizedBox(height: 8),
+          _Bar(
+            progress: u.total == 0 ? 1 : (u.bytesSent / u.total).clamp(0, 1),
+            color: c.route(u.via),
+          ),
+          const SizedBox(height: 4),
+          Wrap(
+            spacing: 12,
+            runSpacing: 2,
+            children: [
+              Text(
+                l.fileSendingTo(name(u.peer)),
+                style: small.copyWith(color: c.ink),
+              ),
+              Text(
+                formatProgressBytes(u.bytesSent, u.total),
+                style: small.copyWith(
+                  color: c.inkSoft,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
+          ),
+        ],
+        if (got.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 1),
+                child: Icon(Icons.check_rounded, size: 14, color: c.direct),
+              ),
+              const SizedBox(width: 4),
+              Expanded(
+                child: Text(
+                  l.fileReceivedBy(got.map(name).join(l.listSeparator)),
+                  style: small.copyWith(color: c.inkSoft),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// A thin bar along the bottom of a picture while another device downloads
+/// it from this one (the furthest-behind download when there are several).
+class _PictureSendBar extends StatelessWidget {
+  const _PictureSendBar({required this.item});
+
+  final FileItem item;
+
+  @override
+  Widget build(BuildContext context) {
+    final sending = AppScope.of(context).uploadsOf(item.id);
+    if (sending.isEmpty) return const SizedBox.shrink();
+    final slowest = sending.reduce(
+      (a, b) => a.bytesSent * b.total <= b.bytesSent * a.total ? a : b,
+    );
+    return Positioned(
+      key: ValueKey('picture-send-${item.id.author}-${item.id.seq}'),
+      left: 6,
+      right: 6,
+      bottom: 6,
+      child: _Bar(
+        progress: slowest.total == 0
+            ? 1
+            : (slowest.bytesSent / slowest.total).clamp(0, 1),
+        color: context.fb.route(slowest.via),
+      ),
+    );
+  }
+}
+
 /// Why a file waits for a faster line, in the user's terms: their own
 /// "never over the slow line" setting, the automatic size limit for the
 /// slow line, or a plain wait (their own one-off answer, or the sender's
@@ -968,13 +1206,13 @@ String _waitingText(L10n l, AppController app, FileItem item) {
 /// Progress bar whose colour is the path the bytes are on.
 class _Bar extends StatelessWidget {
   const _Bar({
-    required this.item,
+    required this.progress,
     required this.color,
     this.paused = false,
     this.indeterminate = false,
   });
 
-  final FileItem item;
+  final double progress;
   final Color color;
   final bool paused;
   final bool indeterminate;
@@ -983,7 +1221,7 @@ class _Bar extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.fb;
     return Semantics(
-      label: '${(item.progress * 100).round()}%',
+      label: '${(progress * 100).round()}%',
       child: ClipRRect(
         borderRadius: BorderRadius.circular(3),
         child: SizedBox(
@@ -994,7 +1232,7 @@ class _Bar extends StatelessWidget {
               ColoredBox(color: c.raised),
               FractionallySizedBox(
                 alignment: Alignment.centerLeft,
-                widthFactor: item.progress,
+                widthFactor: progress,
                 child: ColoredBox(
                   color: paused ? color.withValues(alpha: 0.45) : color,
                 ),

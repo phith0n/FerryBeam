@@ -12,6 +12,8 @@ import 'package:ferrybeam/state/app_controller.dart';
 import 'package:ferrybeam/theme/theme.dart';
 import 'package:ferrybeam/ui/devices/device_detail.dart';
 import 'package:ferrybeam/ui/settings/connection_settings.dart';
+import 'package:ferrybeam/ui/timeline/entries.dart';
+import 'package:ferrybeam/ui/timeline/full_text_page.dart';
 import 'package:ferrybeam/ui/timeline/timeline_page.dart';
 import 'package:ferrybeam/ui/files/file_actions.dart';
 import 'package:ferrybeam/ui/files/safe_image.dart';
@@ -1713,42 +1715,146 @@ void main() {
     });
   });
 
-  group('timeline as a chat with yourself', () {
+  group('timeline as a ledger', () {
     TextItem textBy(Harness h, String author) => h.controller.items
         .whereType<TextItem>()
         .lastWhere((t) => t.id.author == author);
 
-    testWidgets('this device on the right in blue, the others on the left', (
+    testWidgets('entries use the full width; this device outlined', (
       tester,
     ) async {
       for (final size in [const Size(1200, 2400), const Size(420, 2400)]) {
         final h = await pumpApp(tester, size: size, desktop: size.width > 700);
-        final mine = _textCard(textBy(h, FakeBackend.selfId).id);
+        final mineItem = textBy(h, FakeBackend.selfId);
+        final mine = _textCard(mineItem.id);
         final theirs = _textCard(textBy(h, FakeBackend.phoneId).id);
-        final width = size.width;
-        // Right edge of mine near the right, left edge of theirs near the
-        // left; neither spans the whole width.
-        expect(tester.getTopRight(mine).dx, greaterThan(width * 0.6));
-        expect(tester.getTopLeft(theirs).dx, lessThan(width * 0.4));
-        expect(tester.getTopLeft(mine).dx, greaterThan(width * 0.2));
-        expect(tester.getTopRight(theirs).dx, lessThan(width * 0.85));
+        // Not left and right: both start and end at the same place, and
+        // take most of the row.
+        expect(tester.getTopLeft(mine).dx, tester.getTopLeft(theirs).dx);
+        expect(tester.getTopRight(mine).dx, tester.getTopRight(theirs).dx);
+        final span = tester.getSize(mine).width;
+        expect(span, greaterThan(size.width > 700 ? 600 : size.width * 0.9));
         final context = tester.element(mine);
-        Color fill(Finder f) =>
-            (tester.widget<Container>(f).decoration! as BoxDecoration).color!;
-        expect(fill(mine), context.fb.mine);
-        expect(fill(theirs), context.fb.paper);
-        // The "…" sits on the inner side of the bubble.
+        BoxDecoration deco(Finder f) =>
+            tester.widget<Container>(f).decoration! as BoxDecoration;
+        expect(deco(mine).color, Colors.transparent);
+        expect((deco(mine).border! as Border).top.color, context.fb.line);
+        expect(deco(theirs).color, context.fb.paper);
+        // The "…" is inside the card, at its end.
         final mineMore = find.byKey(
-          ValueKey(
-            'more-${FakeBackend.selfId}-${textBy(h, FakeBackend.selfId).id.seq}',
-          ),
+          ValueKey('more-${FakeBackend.selfId}-${mineItem.id.seq}'),
         );
+        expect(find.descendant(of: mine, matching: mineMore), findsOneWidget);
         expect(
           tester.getCenter(mineMore).dx,
-          lessThan(tester.getTopLeft(mine).dx),
+          greaterThan(tester.getTopRight(mine).dx - 40),
         );
         await h.close(tester);
       }
+    });
+
+    testWidgets('long text is folded; "Show all" opens it whole', (
+      tester,
+    ) async {
+      final h = await pumpApp(tester, size: const Size(420, 2400));
+      final long = [for (var i = 1; i <= 30; i++) 'line $i'].join('\n');
+      h.backend.simulateIncomingText(FakeBackend.phoneId, long);
+      await tester.pump();
+      await tester.pump();
+      final item = textBy(h, FakeBackend.phoneId);
+      final key = '${item.id.author}-${item.id.seq}';
+      final folded = find.byKey(ValueKey('folded-$key'));
+      expect(folded, findsOneWidget);
+      expect(tester.widget<Text>(folded).maxLines, TextEntryCard.foldedLines);
+      // Short texts stay whole and selectable.
+      expect(
+        find.descendant(
+          of: _textCard(textBy(h, FakeBackend.selfId).id),
+          matching: find.byType(SelectableText),
+        ),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byKey(ValueKey('show-all-$key')));
+      await tester.pumpAndSettle();
+      expect(find.byType(FullTextPage), findsOneWidget);
+      expect(
+        tester
+            .widget<SelectableText>(find.byKey(const ValueKey('full-text')))
+            .data,
+        long,
+      );
+      await tester.tap(find.byKey(const ValueKey('full-text-copy')));
+      await tester.pump();
+      expect(h.platform.copied, long);
+      await h.close(tester);
+    });
+
+    testWidgets('the sender sees each download and who has the file', (
+      tester,
+    ) async {
+      final h = await pumpApp(tester, size: const Size(1200, 2400));
+      final file = h.controller.items.whereType<FileItem>().lastWhere(
+        (f) => f.id.author == FakeBackend.selfId && !showsAsPicture(f),
+      );
+      final card = _fileCard(file.id);
+      await tester.ensureVisible(card);
+      expect(find.textContaining('Sending to'), findsNothing);
+
+      h.backend.simulateUpload(
+        file.id,
+        FakeBackend.phoneId,
+        sent: 25 << 20,
+        total: 50 << 20,
+      );
+      await tester.pump();
+      await tester.pump();
+      final inCard = find.descendant(
+        of: card,
+        matching: find.text('Sending to Pixel 8'),
+      );
+      expect(inCard, findsOneWidget);
+      expect(find.text('25.0 / 50.0 MB'), findsOneWidget);
+
+      h.backend.simulateUpload(
+        file.id,
+        FakeBackend.phoneId,
+        sent: 50 << 20,
+        total: 50 << 20,
+        state: UploadState.done,
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Sending to Pixel 8'), findsNothing);
+      expect(
+        find.descendant(of: card, matching: find.text('Received by Pixel 8')),
+        findsOneWidget,
+      );
+
+      // Cut off midway: no bar and no "received".
+      h.backend.simulateUpload(
+        file.id,
+        FakeBackend.laptopId,
+        sent: 1 << 20,
+        total: 50 << 20,
+        uploadId: 2,
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Sending to Work laptop'), findsOneWidget);
+      h.backend.simulateUpload(
+        file.id,
+        FakeBackend.laptopId,
+        sent: 2 << 20,
+        total: 50 << 20,
+        uploadId: 2,
+        state: UploadState.aborted,
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Sending to Work laptop'), findsNothing);
+      expect(find.text('Received by Pixel 8'), findsOneWidget);
+      await h.close(tester);
     });
 
     testWidgets('entries from one device close together share one name', (
@@ -1838,8 +1944,8 @@ void main() {
         findsNWidgets(9),
       );
       expect(find.text('+2'), findsOneWidget);
-      // Sent from here: on the right.
-      expect(tester.getTopRight(tripGrid).dx, greaterThan(800));
+      // Sent from here: still at the start of the row, like everything else.
+      expect(tester.getTopLeft(tripGrid).dx, lessThan(400));
 
       // A tap on a tile opens that picture in the viewer.
       await tester.tap(_fileCard(trip.id));
@@ -2280,7 +2386,7 @@ void main() {
         size: const Size(420, 1600),
         desktop: false,
       );
-      final text = h.controller.items.whereType<TextItem>().first;
+      final text = h.controller.items.whereType<TextItem>().last;
       await _openEntryMenu(tester, text.id);
       await _chooseFromMenu(tester, 'delete');
       expect(find.byType(AlertDialog), findsOneWidget);

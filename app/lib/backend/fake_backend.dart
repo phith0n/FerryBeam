@@ -530,6 +530,30 @@ class FakeBackend implements FerryBeamBackend {
     }
   }
 
+  /// Another device downloading [item] from this one.
+  void simulateUpload(
+    ItemId item,
+    String peer, {
+    required int sent,
+    required int total,
+    UploadState state = UploadState.sending,
+    int uploadId = 1,
+  }) {
+    _events.add(
+      UploadProgress(
+        Upload(
+          uploadId: uploadId,
+          item: item,
+          peer: peer,
+          bytesSent: sent,
+          total: total,
+          via: PeerConnection.direct,
+        ),
+        state,
+      ),
+    );
+  }
+
   ItemId simulateIncomingText(String fromId, String text) {
     final id = _nextId(fromId);
     _append(TextItem(id: id, timestamp: _clock(), text: text));

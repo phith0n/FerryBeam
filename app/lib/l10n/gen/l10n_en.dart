@@ -1229,4 +1229,23 @@ class L10nEn extends L10n {
 
   @override
   String get removeDevice => 'Remove this device';
+
+  @override
+  String get showAll => 'Show all';
+
+  @override
+  String get fullText => 'Full text';
+
+  @override
+  String fileSendingTo(String device) {
+    return 'Sending to $device';
+  }
+
+  @override
+  String fileReceivedBy(String devices) {
+    return 'Received by $devices';
+  }
+
+  @override
+  String get listSeparator => ', ';
 }

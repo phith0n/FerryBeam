@@ -2028,6 +2028,36 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'Remove this device'**
   String get removeDevice;
+
+  /// No description provided for @showAll.
+  ///
+  /// In en, this message translates to:
+  /// **'Show all'**
+  String get showAll;
+
+  /// No description provided for @fullText.
+  ///
+  /// In en, this message translates to:
+  /// **'Full text'**
+  String get fullText;
+
+  /// No description provided for @fileSendingTo.
+  ///
+  /// In en, this message translates to:
+  /// **'Sending to {device}'**
+  String fileSendingTo(String device);
+
+  /// No description provided for @fileReceivedBy.
+  ///
+  /// In en, this message translates to:
+  /// **'Received by {devices}'**
+  String fileReceivedBy(String devices);
+
+  /// No description provided for @listSeparator.
+  ///
+  /// In en, this message translates to:
+  /// **', '**
+  String get listSeparator;
 }
 
 class _L10nDelegate extends LocalizationsDelegate<L10n> {

@@ -367,7 +367,7 @@ void main() {
         name: 'delete-alert-$tag-zh-light',
         look: look,
         act: (tester, backend) async {
-          await tester.tap(find.byTooltip('更多').last);
+          await tester.tap(find.byTooltip('更多').hitTestable().first);
           await _settle(tester);
           await tester.tap(find.byKey(const ValueKey('menu-delete')));
           await _settle(tester);

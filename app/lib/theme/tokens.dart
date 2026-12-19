@@ -8,8 +8,6 @@ import '../backend/models.dart';
 /// structural is ink on fog; green, amber and grey only ever mean direct,
 /// relay and offline (and the progress of bytes travelling on that path).
 /// That keeps the two things the user checks most often readable in a glance.
-/// The one exception is [mine], the soft blue behind what this device sent,
-/// as chat apps tint the user's own messages; it never means a state.
 @immutable
 class FbColors extends ThemeExtension<FbColors> {
   const FbColors({
@@ -27,7 +25,6 @@ class FbColors extends ThemeExtension<FbColors> {
     required this.offline,
     required this.offlineSoft,
     required this.danger,
-    required this.mine,
   });
 
   /// Page background.
@@ -52,9 +49,6 @@ class FbColors extends ThemeExtension<FbColors> {
   final Color offlineSoft;
   final Color danger;
 
-  /// Behind entries sent from this device (right-aligned on the timeline).
-  final Color mine;
-
   static const light = FbColors(
     fog: Color(0xFFEEF1F4),
     paper: Color(0xFFFFFFFF),
@@ -70,7 +64,6 @@ class FbColors extends ThemeExtension<FbColors> {
     offline: Color(0xFF7C8794),
     offlineSoft: Color(0xFFE4E8EC),
     danger: Color(0xFFB93A2B),
-    mine: Color(0xFFD5E5F8),
   );
 
   static const dark = FbColors(
@@ -88,7 +81,6 @@ class FbColors extends ThemeExtension<FbColors> {
     offline: Color(0xFF7D8996),
     offlineSoft: Color(0xFF1F2933),
     danger: Color(0xFFFF8272),
-    mine: Color(0xFF1C3352),
   );
 
   Color route(PeerConnection c) => switch (c) {
@@ -125,7 +117,6 @@ class FbColors extends ThemeExtension<FbColors> {
       offline: l(offline, other.offline),
       offlineSoft: l(offlineSoft, other.offlineSoft),
       danger: l(danger, other.danger),
-      mine: l(mine, other.mine),
     );
   }
 }

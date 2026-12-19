@@ -339,5 +339,10 @@
   "platformCli": "命令行程序",
   "detailStatus": "连接状态",
   "detailLastSeen": "上次在线",
-  "removeDevice": "移除这台设备"
+  "removeDevice": "移除这台设备",
+  "showAll": "显示全部",
+  "fullText": "全文",
+  "fileSendingTo": "正在发给{device}",
+  "fileReceivedBy": "{devices}已收到",
+  "listSeparator": "、"
 }

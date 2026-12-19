@@ -145,6 +145,16 @@ class AppController extends ChangeNotifier {
   /// foreground service up while another device downloads from this one.
   final Map<int, Upload> uploads = {};
 
+  /// Devices that got the whole of a file from this one since FerryBeam
+  /// started, by file: "Received by …" under it. Not kept across restarts.
+  final Map<ItemId, Set<String>> delivered = {};
+
+  /// Uploads of [item] running now, one per receiving device.
+  List<Upload> uploadsOf(ItemId item) => [
+    for (final u in uploads.values)
+      if (u.item == item) u,
+  ];
+
   final _notices = StreamController<Notice>.broadcast();
   Stream<Notice> get notices => _notices.stream;
 
@@ -282,6 +292,9 @@ class AppController extends ChangeNotifier {
           uploads[upload.uploadId] = upload;
         } else {
           uploads.remove(upload.uploadId);
+        }
+        if (state == UploadState.done) {
+          delivered.putIfAbsent(upload.item, () => {}).add(upload.peer);
         }
         _notify();
       case CircleChanged():

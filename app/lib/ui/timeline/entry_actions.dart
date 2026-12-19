@@ -27,7 +27,7 @@ List<MenuAction> entryActions(BuildContext context, TimelineItem item) {
         id: 'copy',
         icon: Icons.copy_rounded,
         label: l.copy,
-        run: () => _copyText(context, item),
+        run: () => copyEntryText(context, item),
       ),
     if (item is FileItem) ...[
       if (isImageFile(item.name, item.mime) && viewablePath(item) != null)
@@ -150,7 +150,8 @@ Future<void> _deleteAll(BuildContext context, List<FileItem> items) async {
   }
 }
 
-Future<void> _copyText(BuildContext context, TextItem item) async {
+/// Copies the whole text and says so.
+Future<void> copyEntryText(BuildContext context, TextItem item) async {
   final l = L10n.of(context);
   final messenger = ScaffoldMessenger.of(context);
   await AppScope.platformOf(context).copyText(item.text);

@@ -1111,4 +1111,23 @@ class L10nZh extends L10n {
 
   @override
   String get removeDevice => '移除这台设备';
+
+  @override
+  String get showAll => '显示全部';
+
+  @override
+  String get fullText => '全文';
+
+  @override
+  String fileSendingTo(String device) {
+    return '正在发给$device';
+  }
+
+  @override
+  String fileReceivedBy(String devices) {
+    return '$devices已收到';
+  }
+
+  @override
+  String get listSeparator => '、';
 }

@@ -386,5 +386,12 @@
   "platformCli": "Command-line program",
   "detailStatus": "Connection",
   "detailLastSeen": "Last seen",
-  "removeDevice": "Remove this device"
+  "removeDevice": "Remove this device",
+  "showAll": "Show all",
+  "fullText": "Full text",
+  "fileSendingTo": "Sending to {device}",
+  "@fileSendingTo": {"placeholders": {"device": {"type": "String"}}},
+  "fileReceivedBy": "Received by {devices}",
+  "@fileReceivedBy": {"placeholders": {"devices": {"type": "String"}}},
+  "listSeparator": ", "
 }

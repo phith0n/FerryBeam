@@ -188,8 +188,9 @@ class TimelineHeader extends StatelessWidget {
 }
 
 /// On a wide window the timeline and the composer keep to a column this
-/// wide, so "mine on the right" stays near the rest.
-const _contentMaxWidth = 820.0;
+/// wide (the "who and when" column plus about 800 for the entries), so
+/// lines of text stay readable on a large screen.
+const _contentMaxWidth = 960.0;
 
 double _sidePadding(BuildContext context, double width) {
   if (!context.isWide) return 12;
