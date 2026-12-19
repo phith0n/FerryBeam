@@ -291,9 +291,9 @@ class _UpdateRow extends StatelessWidget {
               child: Text(
                 phase == UpdatePhase.failed
                     ? l.retry
-                    : updates.mode == UpdateMode.install
-                    ? l.updateInstall
-                    : l.download,
+                    : updates.mode == UpdateMode.download
+                    ? l.download
+                    : l.updateInstall,
               ),
             ),
     );

@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
-/// A newer FerryBeam for this platform, from the signed update manifest.
+/// A newer FerryBeam for this platform, from the signed update manifest (on
+/// iOS from the App Store).
 @immutable
 class AppUpdate {
   const AppUpdate({
@@ -11,18 +12,18 @@ class AppUpdate {
     this.portableUrl,
   });
 
-  /// `X.Y.Z`.
+  /// `X.Y.Z`; on iOS the App Store's version, which may be `X.Y`.
   final String version;
 
   /// The package: the installer on Windows, the disk image on macOS, the
-  /// APK on Android. Always `https`.
+  /// APK on Android; on iOS the app's App Store page. Always `https`.
   final String url;
 
   /// Hex SHA-256 of the package at [url]; the download is checked against
-  /// it (in Rust) before it is used.
+  /// it (in Rust) before it is used. Empty on iOS.
   final String sha256;
 
-  /// Bytes of the package at [url].
+  /// Bytes of the package at [url]; 0 on iOS.
   final int size;
 
   /// Windows only: the portable zip, for a copy of FerryBeam that was not
@@ -73,9 +74,10 @@ class UpdateFailure implements Exception {
 /// The seam to the update check in the Rust bridge (`RustUpdateService` in
 /// `rust_update_service.dart`); tests use a fake.
 abstract interface class UpdateService {
-  /// The newer version for [platform] (`windows`, `macos`, `android`), or
-  /// null when [currentVersion] is the newest. Throws when the manifest
-  /// cannot be read or its signature does not verify.
+  /// The newer version for [platform] (`windows`, `macos`, `android`;
+  /// `ios` asks the App Store), or null when [currentVersion] is the
+  /// newest. Throws when the manifest (or the App Store's answer) cannot be
+  /// read or the manifest's signature does not verify.
   Future<AppUpdate?> check(String platform, String currentVersion);
 
   /// Downloads the package at [AppUpdate.url] into [dest] and checks its

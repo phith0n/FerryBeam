@@ -1397,10 +1397,10 @@ class _RelayDownBanner extends StatelessWidget {
 }
 
 /// A newer FerryBeam ([UpdateController.bannerVisible]): which version, the
-/// one button that gets it ("Update" where the app installs it itself,
-/// "Download" where the browser gets the package) and "Later", which hides
-/// it until a later version (Settings > About keeps it). While the update
-/// downloads and installs, how far it is.
+/// one button that gets it ("Update" where the app installs it itself or
+/// opens the App Store, "Download" where the browser gets the package) and
+/// "Later", which hides it until a later version (Settings > About keeps
+/// it). While the update downloads and installs, how far it is.
 class _UpdateBanner extends StatelessWidget {
   const _UpdateBanner();
 
@@ -1447,7 +1447,9 @@ class _UpdateBanner extends StatelessWidget {
             key: const ValueKey('update-banner-action'),
             onPressed: updates.startUpdate,
             child: Text(
-              updates.mode == UpdateMode.install ? l.updateInstall : l.download,
+              updates.mode == UpdateMode.download
+                  ? l.download
+                  : l.updateInstall,
             ),
           ),
           later,

@@ -108,8 +108,8 @@ class PhoneSave {
 /// How this copy of FerryBeam gets a newer version
 /// ([PlatformServices.updateMode]).
 enum UpdateMode {
-  /// A store updates it (App Store, Google Play), or there are no updates
-  /// for this platform: no checks and nothing on screen.
+  /// Google Play updates it, or there are no updates for this platform: no
+  /// checks and nothing on screen.
   none,
 
   /// Windows, installed with FerryBeam's installer: the app downloads the
@@ -119,6 +119,11 @@ enum UpdateMode {
   /// macOS, Android installed from the APK, and the Windows portable zip:
   /// the new package opens in the browser ([PlatformServices.openUrl]).
   download,
+
+  /// iOS: the App Store updates the app; the app only says that a newer
+  /// version is there and opens its App Store page
+  /// ([PlatformServices.openUrl]).
+  store,
 }
 
 /// Everything the UI needs from the host platform that is not the backend.
@@ -311,12 +316,13 @@ abstract class PlatformServices {
 
   /// How this copy of FerryBeam is updated: [UpdateMode.install] on Windows
   /// when the installer's `unins000.exe` is next to the program,
-  /// [UpdateMode.none] on iOS and for an Android app installed from Google
-  /// Play, otherwise [UpdateMode.download].
+  /// [UpdateMode.store] on iOS, [UpdateMode.none] for an Android app
+  /// installed from Google Play, otherwise [UpdateMode.download].
   Future<UpdateMode> updateMode();
 
-  /// Opens [url] in the default browser. Only `https` addresses; anything
-  /// else is refused (throws [ArgumentError]).
+  /// Opens [url] in the default browser; on iOS only App Store pages
+  /// (`https://apps.apple.com/...`), which open in the App Store. Only
+  /// `https` addresses; anything else is refused (throws [ArgumentError]).
   Future<void> openUrl(String url);
 
   /// Windows: starts the installer at [installerPath] silently and returns.

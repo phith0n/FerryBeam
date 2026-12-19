@@ -1,2 +1,4 @@
 *.sh text eol=lf
 *.isl -text
+# Compared byte for byte with what OpenSSL writes (release workflow) and read by include_str!.
+*.pem text eol=lf

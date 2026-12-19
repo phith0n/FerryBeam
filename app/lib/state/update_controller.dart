@@ -50,12 +50,13 @@ enum UpdateCheckResult {
 ///   nothing and changes nothing.
 /// * [checkNow]: the row under About; its outcome is [lastCheck].
 /// * [startUpdate]: Windows with the installer downloads the new installer
-///   and runs it ([UpdateMode.install]); elsewhere the package opens in the
-///   browser ([UpdateMode.download]).
+///   and runs it ([UpdateMode.install]); on iOS the App Store page opens
+///   ([UpdateMode.store]); elsewhere the package opens in the browser
+///   ([UpdateMode.download]).
 /// * [dismiss]: the banner (and the badge) go until a later version.
 ///
 /// Nothing runs and nothing shows where [PlatformServices.updateMode] is
-/// [UpdateMode.none] (iOS, Google Play).
+/// [UpdateMode.none] (Google Play).
 class UpdateController extends ChangeNotifier {
   UpdateController({
     required this.service,
@@ -114,10 +115,10 @@ class UpdateController extends ChangeNotifier {
         laterVersion(update.version, _prefs.dismissedUpdate);
   }
 
-  /// The name the update manifest uses for this platform; null where there
-  /// are no updates.
+  /// The name the update check uses for this platform (`ios` asks the App
+  /// Store); null where there are no updates.
   String? get _platformName => platform.isIOS
-      ? null
+      ? 'ios'
       : platform.isAndroid
       ? 'android'
       : platform.isMacOS
@@ -254,6 +255,13 @@ class UpdateController extends ChangeNotifier {
     switch (mode) {
       case UpdateMode.none:
         return;
+      case UpdateMode.store:
+        // The App Store page; the store installs the update.
+        try {
+          await platform.openUrl(update.url);
+        } catch (e) {
+          AppLog.warn('App Store page not opened: ${e.runtimeType}');
+        }
       case UpdateMode.download:
         // A copy from the Windows portable zip gets the zip again.
         final url = _platformName == 'windows'

@@ -36,6 +36,18 @@
 //! only drops the portable package ([`Release::portable`] is `None`): the
 //! installer is the package the app uses, the portable archive is offered
 //! only as a link, and one bad optional entry must not hide a good update.
+//!
+//! # iPhone: the App Store
+//!
+//! The manifest records an iPhone version when it is uploaded to the store,
+//! before users can get it, so the iPhone app asks the App Store instead:
+//! [`parse_app_store_lookup`] reads Apple's public lookup answer
+//! ([`APP_STORE_LOOKUP_URL`]) and [`is_newer_store_version`] compares the
+//! store's version, which may have two parts (`1.1`), with the app's own
+//! `X.Y.Z`; with feature `client`, `check_app_store` does both. That answer
+//! is not signed. It is only ever used to show that a newer version exists
+//! and to open the App Store page, whose address is built here from the
+//! app's numeric store id, never taken from the answer.
 
 use std::net::{Ipv4Addr, Ipv6Addr};
 
@@ -46,6 +58,10 @@ use url::{Host, Url};
 
 /// Where the official apps read the manifest.
 pub const OFFICIAL_MANIFEST_URL: &str = "https://dl.ferrybeam.com/latest.json";
+
+/// Where the iPhone app asks the App Store for its current version (Apple's
+/// public lookup; see the module documentation).
+pub const APP_STORE_LOOKUP_URL: &str = "https://itunes.apple.com/lookup?bundleId=app.ferrybeam";
 
 /// The official manifest signing key (SPKI PEM).
 const OFFICIAL_PUBLIC_KEY_PEM: &str = include_str!("../update-signing.pub.pem");
@@ -127,25 +143,7 @@ impl Source {
     /// `localhost` or `[::1]` (tests), and must not contain a user name or
     /// password.
     pub fn new(manifest_url: &str, public_key_pem: &str) -> Result<Source, UpdateError> {
-        let url = Url::parse(manifest_url.trim())
-            .map_err(|e| UpdateError::BadSource(format!("manifest url: {e}")))?;
-        let host = url
-            .host()
-            .ok_or_else(|| UpdateError::BadSource("manifest url has no host".into()))?;
-        match url.scheme() {
-            "https" => {}
-            "http" if is_loopback(&host) => {}
-            _ => {
-                return Err(UpdateError::BadSource(
-                    "manifest url must be https (http only on a loopback host)".into(),
-                ))
-            }
-        }
-        if !url.username().is_empty() || url.password().is_some() {
-            return Err(UpdateError::BadSource(
-                "manifest url must not contain credentials".into(),
-            ));
-        }
+        let url = fetch_url(manifest_url, "manifest url")?;
         let key = parse_public_key_pem(public_key_pem)?;
         Ok(Source {
             manifest_url: url,
@@ -173,6 +171,31 @@ impl Source {
         let no_credentials = url.username().is_empty() && url.password().is_none();
         (same_origin && no_credentials).then_some(url)
     }
+}
+
+/// Parses a URL this module fetches: `https`, or `http` with the host
+/// `127.0.0.1`, `localhost` or `[::1]` (tests); no user name or password.
+/// `what` names it in the error.
+fn fetch_url(raw: &str, what: &str) -> Result<Url, UpdateError> {
+    let url = Url::parse(raw.trim()).map_err(|e| UpdateError::BadSource(format!("{what}: {e}")))?;
+    let host = url
+        .host()
+        .ok_or_else(|| UpdateError::BadSource(format!("{what} has no host")))?;
+    match url.scheme() {
+        "https" => {}
+        "http" if is_loopback(&host) => {}
+        _ => {
+            return Err(UpdateError::BadSource(format!(
+                "{what} must be https (http only on a loopback host)"
+            )))
+        }
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(UpdateError::BadSource(format!(
+            "{what} must not contain credentials"
+        )));
+    }
+    Ok(url)
 }
 
 fn is_loopback(host: &Host<&str>) -> bool {
@@ -331,18 +354,99 @@ pub fn verify(envelope: &[u8], source: &Source) -> Result<Manifest, UpdateError>
 /// rejected).
 pub fn parse_version(version: &str) -> Option<(u64, u64, u64)> {
     let mut parts = version.split('.');
-    let mut next = || -> Option<u64> {
-        let part = parts.next()?;
-        let digits = !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
-        let no_leading_zero = part == "0" || !part.starts_with('0');
-        if digits && no_leading_zero {
-            part.parse().ok()
-        } else {
-            None
-        }
-    };
+    let mut next = || version_number(parts.next()?);
     let parsed = (next()?, next()?, next()?);
     parts.next().is_none().then_some(parsed)
+}
+
+/// One part of a version: decimal digits without sign or leading zeros.
+fn version_number(part: &str) -> Option<u64> {
+    let digits = !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    let no_leading_zero = part == "0" || !part.starts_with('0');
+    if digits && no_leading_zero {
+        part.parse().ok()
+    } else {
+        None
+    }
+}
+
+/// Parses an App Store version: `X.Y` or `X.Y.Z` with the same digit rules
+/// as [`parse_version`]; a missing third part is 0.
+fn parse_store_version(version: &str) -> Option<(u64, u64, u64)> {
+    let parts: Vec<&str> = version.split('.').collect();
+    if !(2..=3).contains(&parts.len()) {
+        return None;
+    }
+    let major = version_number(parts[0])?;
+    let minor = version_number(parts[1])?;
+    let patch = match parts.get(2) {
+        Some(part) => version_number(part)?,
+        None => 0,
+    };
+    Some((major, minor, patch))
+}
+
+/// Whether the App Store's version `store` (`X.Y` or `X.Y.Z`, so `1.1` is
+/// `1.1.0`) is newer than the app's own `current` (`X.Y.Z`). False when
+/// either does not parse.
+pub fn is_newer_store_version(store: &str, current: &str) -> bool {
+    match (parse_store_version(store), parse_version(current)) {
+        (Some(store), Some(current)) => store > current,
+        _ => false,
+    }
+}
+
+// --------------------------------------------------------------- app store
+
+/// The iPhone app's version in the App Store.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoreRelease {
+    /// As the store gives it: `X.Y` or `X.Y.Z`.
+    pub version: String,
+    /// The app's App Store page, `https://apps.apple.com/app/id<trackId>`.
+    pub url: String,
+}
+
+/// Reads the answer of Apple's lookup ([`APP_STORE_LOOKUP_URL`]): the entry
+/// of `results` whose `bundleId` is `bundle_id` (other entries are
+/// ignored), or `None` when there is none (`resultCount` 0: the app is not
+/// in that storefront).
+///
+/// The entry's `version` must be a store version (see
+/// [`is_newer_store_version`]) and its `trackId` a positive integer; the
+/// page's address is built from `trackId`, so `trackViewUrl` and every
+/// other field of the answer are never used. Malformed JSON, no `results`
+/// array, or a malformed matching entry is [`UpdateError::BadManifest`].
+pub fn parse_app_store_lookup(
+    body: &[u8],
+    bundle_id: &str,
+) -> Result<Option<StoreRelease>, UpdateError> {
+    let bad = |what: &str| UpdateError::BadManifest(format!("app store lookup: {what}"));
+    let answer: Value = serde_json::from_slice(body).map_err(|e| bad(&e.to_string()))?;
+    let results = answer
+        .get("results")
+        .and_then(Value::as_array)
+        .ok_or_else(|| bad("no results array"))?;
+    let Some(entry) = results
+        .iter()
+        .find(|r| r.get("bundleId").and_then(Value::as_str) == Some(bundle_id))
+    else {
+        return Ok(None);
+    };
+    let version = entry
+        .get("version")
+        .and_then(Value::as_str)
+        .filter(|v| parse_store_version(v).is_some())
+        .ok_or_else(|| bad("version is not X.Y or X.Y.Z"))?;
+    let track_id = entry
+        .get("trackId")
+        .and_then(Value::as_u64)
+        .filter(|id| *id > 0)
+        .ok_or_else(|| bad("trackId is not a positive integer"))?;
+    Ok(Some(StoreRelease {
+        version: version.to_string(),
+        url: format!("https://apps.apple.com/app/id{track_id}"),
+    }))
 }
 
 /// Whether `candidate` is a newer `X.Y.Z` than `current` (numeric, so
@@ -372,9 +476,11 @@ mod net {
     use reqwest::StatusCode;
     use sha2::{Digest as _, Sha256};
 
+    use url::Url;
+
     use super::{
-        is_newer, validate_package, verify, Package, Release, Source, UpdateError,
-        MAX_MANIFEST_BYTES,
+        fetch_url, is_newer, is_newer_store_version, parse_app_store_lookup, validate_package,
+        verify, Package, Release, Source, StoreRelease, UpdateError, MAX_MANIFEST_BYTES,
     };
     use crate::client::base_http_builder;
 
@@ -415,16 +521,48 @@ mod net {
         platform: &str,
         current_version: &str,
     ) -> Result<Option<Release>, UpdateError> {
+        let body = fetch_small(source.manifest_url.clone()).await?;
+        let manifest = verify(&body, source)?;
+        Ok(manifest
+            .release(source, platform)
+            .filter(|release| is_newer(&release.version, current_version)))
+    }
+
+    /// Asks the App Store (`lookup_url`, normally
+    /// [`APP_STORE_LOOKUP_URL`](super::APP_STORE_LOOKUP_URL)) for the app
+    /// `bundle_id` and returns its store version if it is newer than
+    /// `current_version` (`X.Y.Z`); see [`parse_app_store_lookup`].
+    ///
+    /// The answer carries no signature: whoever controls the connection can
+    /// announce a version or hide one. That is acceptable because the
+    /// result is only ever used to show a prompt and to open the App Store
+    /// page, whose address is built from the store id and always is
+    /// `https://apps.apple.com/...`; the App Store decides what is installed.
+    ///
+    /// `lookup_url` must be `https`, or `http` on a loopback host (tests).
+    /// One GET, redirects not followed, 15 s in total, at most
+    /// [`MAX_MANIFEST_BYTES`]; any status other than 200 is an error.
+    pub async fn check_app_store(
+        lookup_url: &str,
+        bundle_id: &str,
+        current_version: &str,
+    ) -> Result<Option<StoreRelease>, UpdateError> {
+        let url = fetch_url(lookup_url, "app store lookup url")?;
+        let body = fetch_small(url).await?;
+        Ok(parse_app_store_lookup(&body, bundle_id)?
+            .filter(|release| is_newer_store_version(&release.version, current_version)))
+    }
+
+    /// One GET of a small JSON document: redirects not followed, 15 s in
+    /// total, only status 200, at most [`MAX_MANIFEST_BYTES`] (checked
+    /// while reading, not only against `Content-Length`).
+    async fn fetch_small(url: Url) -> Result<Vec<u8>, UpdateError> {
         let http = base_http_builder()
             .timeout(CHECK_TIMEOUT)
             .connect_timeout(CONNECT_TIMEOUT)
             .build()
             .map_err(network)?;
-        let mut response = http
-            .get(source.manifest_url.clone())
-            .send()
-            .await
-            .map_err(network)?;
+        let mut response = http.get(url).send().await.map_err(network)?;
         expect_ok(response.status())?;
         let too_large = || UpdateError::BadManifest("larger than 256 KiB".into());
         if response
@@ -440,10 +578,7 @@ mod net {
             }
             body.extend_from_slice(&chunk);
         }
-        let manifest = verify(&body, source)?;
-        Ok(manifest
-            .release(source, platform)
-            .filter(|release| is_newer(&release.version, current_version)))
+        Ok(body)
     }
 
     /// Deletes the file when dropped, unless disarmed: covers errors and a
@@ -556,7 +691,7 @@ mod net {
     feature = "client",
     not(all(target_family = "wasm", target_os = "unknown"))
 ))]
-pub use net::{check, download};
+pub use net::{check, check_app_store, download};
 
 #[cfg(test)]
 mod tests {
@@ -628,7 +763,8 @@ MCowBQYDK2VwAyEAupsEXN1JmNzwCT7IJQEVZcc4m6eaVuskmTDwCYTHMBQ=
         assert_eq!(source.manifest_url(), OFFICIAL_MANIFEST_URL);
         assert_eq!(
             pem_of(source.public_key()).trim(),
-            OFFICIAL_PUBLIC_KEY_PEM.trim()
+            // A checkout may have given the file other line endings.
+            OFFICIAL_PUBLIC_KEY_PEM.replace('\r', "").trim()
         );
     }
 
@@ -873,5 +1009,206 @@ MCowBQYDK2VwAyEAupsEXN1JmNzwCT7IJQEVZcc4m6eaVuskmTDwCYTHMBQ=
         assert!(m.release(&source(), "ios").is_none());
         assert!(m.release(&source(), "web").is_none());
         assert!(m.release(&source(), "windows").is_some());
+    }
+
+    // ----------------------------------------------------------- app store
+
+    const BUNDLE: &str = "app.ferrybeam";
+
+    /// The relevant part of a real answer of the lookup.
+    const LOOKUP_SAMPLE: &str = r#"
+
+{"resultCount": 1, "results": [{"bundleId": "app.ferrybeam", "version": "1.1",
+"trackId": 6838398416, "trackViewUrl": "https://apps.apple.com/us/app/ferrybeam/id6838398416?uo=4",
+"kind": "software", "price": 0.0}]}
+"#;
+
+    fn lookup(entry: Value) -> Result<Option<StoreRelease>, UpdateError> {
+        let body = serde_json::json!({ "resultCount": 1, "results": [entry] });
+        parse_app_store_lookup(body.to_string().as_bytes(), BUNDLE)
+    }
+
+    fn store_entry() -> Value {
+        serde_json::json!({
+            "bundleId": BUNDLE,
+            "version": "1.2.3",
+            "trackId": 6838398416u64,
+            "trackViewUrl": "https://apps.apple.com/us/app/ferrybeam/id6838398416?uo=4",
+        })
+    }
+
+    fn store_with(key: &str, value: Value) -> Value {
+        let mut entry = store_entry();
+        entry[key] = value;
+        entry
+    }
+
+    #[test]
+    fn app_store_lookup_sample_parses() {
+        let release = parse_app_store_lookup(LOOKUP_SAMPLE.as_bytes(), BUNDLE)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            release,
+            StoreRelease {
+                version: "1.1".into(),
+                url: "https://apps.apple.com/app/id6838398416".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn app_store_lookup_without_our_app_is_none() {
+        let none = br#"{"resultCount": 0, "results": []}"#;
+        assert!(parse_app_store_lookup(none, BUNDLE).unwrap().is_none());
+
+        // Another app's entry is ignored, however malformed.
+        let other = serde_json::json!({
+            "resultCount": 2,
+            "results": [
+                { "bundleId": "com.example.other", "version": "junk", "trackId": -1 },
+                "not an object",
+            ],
+        });
+        assert!(parse_app_store_lookup(other.to_string().as_bytes(), BUNDLE)
+            .unwrap()
+            .is_none());
+
+        // Our entry after another app's.
+        let both = serde_json::json!({
+            "results": [
+                { "bundleId": "com.example.other", "version": "9.9", "trackId": 1 },
+                store_entry(),
+            ],
+        });
+        let release = parse_app_store_lookup(both.to_string().as_bytes(), BUNDLE)
+            .unwrap()
+            .unwrap();
+        assert_eq!(release.version, "1.2.3");
+
+        // The bundle id must match exactly.
+        let dev = lookup(store_with("bundleId", "app.ferrybeam.dev".into())).unwrap();
+        assert!(dev.is_none());
+        let upper = lookup(store_with("bundleId", "APP.FERRYBEAM".into())).unwrap();
+        assert!(upper.is_none());
+    }
+
+    #[test]
+    fn app_store_lookup_takes_two_and_three_part_versions() {
+        for version in ["1.1", "1.2.3", "0.0", "10.20.30"] {
+            let release = lookup(store_with("version", version.into()))
+                .unwrap()
+                .unwrap();
+            assert_eq!(release.version, version);
+        }
+    }
+
+    #[test]
+    fn app_store_lookup_rejects_malformed_entries() {
+        let cases = [
+            ("one part", store_with("version", "1".into())),
+            ("four parts", store_with("version", "1.2.3.4".into())),
+            ("prefix", store_with("version", "v1.2".into())),
+            ("suffix", store_with("version", "1.2-beta".into())),
+            ("build", store_with("version", "1.2.3+4".into())),
+            ("leading zero", store_with("version", "1.02".into())),
+            ("sign", store_with("version", "1.-2".into())),
+            ("space", store_with("version", " 1.2".into())),
+            ("empty part", store_with("version", "1..2".into())),
+            ("empty", store_with("version", "".into())),
+            ("numeric version", store_with("version", 1.1.into())),
+            ("zero trackId", store_with("trackId", 0.into())),
+            ("negative trackId", store_with("trackId", (-5).into())),
+            ("string trackId", store_with("trackId", "6838398416".into())),
+            ("float trackId", store_with("trackId", 6838398416.5.into())),
+        ];
+        for (name, entry) in cases {
+            let err = lookup(entry).unwrap_err();
+            assert_eq!(err.code(), "bad_manifest", "{name}");
+        }
+        for key in ["version", "trackId"] {
+            let mut entry = store_entry();
+            entry.as_object_mut().unwrap().remove(key);
+            assert_eq!(
+                lookup(entry).unwrap_err().code(),
+                "bad_manifest",
+                "missing {key}"
+            );
+        }
+        for body in [
+            &b"not json"[..],
+            b"",
+            b"[]",
+            b"{}",
+            br#"{"results": {}}"#,
+            br#"{"resultCount": 0}"#,
+        ] {
+            assert_eq!(
+                parse_app_store_lookup(body, BUNDLE).unwrap_err().code(),
+                "bad_manifest",
+                "{}",
+                String::from_utf8_lossy(body)
+            );
+        }
+    }
+
+    #[test]
+    fn app_store_page_is_never_taken_from_the_answer() {
+        for hostile in [
+            "https://evil.example/phish",
+            "javascript:alert(1)",
+            "itms-apps://evil.example/",
+        ] {
+            let release = lookup(store_with("trackViewUrl", hostile.into()))
+                .unwrap()
+                .unwrap();
+            assert_eq!(release.url, "https://apps.apple.com/app/id6838398416");
+        }
+        let mut entry = store_entry();
+        entry.as_object_mut().unwrap().remove("trackViewUrl");
+        let release = lookup(entry).unwrap().unwrap();
+        assert_eq!(release.url, "https://apps.apple.com/app/id6838398416");
+    }
+
+    #[test]
+    fn store_version_comparison() {
+        assert!(!is_newer_store_version("1.1", "1.1.0"));
+        assert!(is_newer_store_version("1.2", "1.1.0"));
+        assert!(is_newer_store_version("1.1.1", "1.1.0"));
+        assert!(is_newer_store_version("1.10", "1.9.3"));
+        assert!(is_newer_store_version("2.0", "1.99.99"));
+        assert!(!is_newer_store_version("1.1.0", "1.1.0"));
+        assert!(!is_newer_store_version("1.0", "1.0.1"));
+        assert!(!is_newer_store_version("1.0.9", "1.1.0"));
+        for bad in [
+            "1", "1.2.3.4", "v1.2", "1.2-rc1", "1.02", " 1.2", "1..2", "", "1.-2",
+        ] {
+            assert!(!is_newer_store_version(bad, "1.0.0"), "{bad}");
+        }
+        // The app's own version is always X.Y.Z.
+        for bad in ["1.0", "1", "1.0.0.0", "junk"] {
+            assert!(!is_newer_store_version("9.9", bad), "{bad}");
+        }
+        assert_eq!(parse_store_version("1.1"), Some((1, 1, 0)));
+        assert_eq!(parse_store_version("1.2.3"), Some((1, 2, 3)));
+    }
+
+    #[test]
+    fn lookup_url_rules_match_the_manifest_url() {
+        assert!(fetch_url(APP_STORE_LOOKUP_URL, "lookup").is_ok());
+        for bad in [
+            "http://itunes.apple.com/lookup",
+            "ftp://itunes.apple.com/lookup",
+            "http://127.0.0.2/lookup",
+            "https://u:p@itunes.apple.com/lookup",
+            "not a url",
+        ] {
+            assert_eq!(
+                fetch_url(bad, "lookup").unwrap_err().code(),
+                "bad_source",
+                "{bad}"
+            );
+        }
+        assert!(fetch_url("http://localhost:9/lookup", "lookup").is_ok());
     }
 }

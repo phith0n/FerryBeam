@@ -21,8 +21,9 @@
 //! * `client` (feature `client`) – `client::Client`, a typed async client
 //!   built on reqwest + rustls (ring).
 //! * [`update`] – the signed update manifest of the apps: verification,
-//!   release selection, version comparison; with feature `client` (not in a
-//!   browser) also fetching it and downloading a package.
+//!   release selection, version comparison, and the App Store lookup the
+//!   iPhone app uses instead; with feature `client` (not in a browser) also
+//!   fetching them and downloading a package.
 //!
 //! # Signing in one paragraph
 //!

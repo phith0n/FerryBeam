@@ -141,6 +141,7 @@ internal network between the relay and the server.
 | Relay | Device IDs and IP addresses of connected devices, which devices exchange packets, and how much and when. | Any content; QUIC is encrypted end to end. |
 | Server | Registered device IDs, platforms, push tokens, `allow` lists (so which devices form a circle), and the sender, recipient, size and time of each envelope. Client IP addresses. | Message text, file names, roster contents, files. Files never go through it. |
 | FCM / APNs | That a push was sent to a device, the sender's device ID, and the sealed envelope when one is embedded. | The content of the envelope. |
+| Apple's App Store lookup | The IP address and time of the iPhone app's update check, for the bundle identifier `app.ferrybeam`. | Which device or user asks; the request carries nothing else. |
 | Download site | The IP address and time of an app's update check and of a package download. | Which device or user asks: the requests carry no device ID, only the version of the app's library as the user agent. |
 
 The server keeps envelopes until they are acknowledged or expire (7 days by default).
@@ -204,6 +205,12 @@ installs it by itself, so the answer decides what code runs. It is trusted only 
   the user installs a disk image that Gatekeeper checks. On both, the app only opens the package's address in
   the browser. The same holds for the Windows copy from the portable zip, where nothing checks the downloaded
   zip: it is as trustworthy as a download from the website.
+
+- The iPhone app asks Apple's App Store lookup for the store's version, since only the store can update it.
+  That answer is not signed; it is used for nothing but showing that a newer version exists and opening the
+  app's App Store page, whose address the app builds from the numeric app ID in the answer and which the native
+  side opens only on `apps.apple.com`. A false answer can at most show a notice for a version the store does
+  not have.
 
 The format and the key's handling are in [releasing.md](../development/releasing.md#update-manifest).
 

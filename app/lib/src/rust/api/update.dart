@@ -8,15 +8,21 @@ import 'node.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `failed`, `on_rt`, `source_of`
+// These functions are ignored because they are not marked as `pub`: `check_app_store`, `failed`, `on_rt`, `source_of`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `fmt`, `fmt`
 
-/// The release of `platform` (`windows`, `macos` or `android`) if it is
-/// newer than `current_version` (`X.Y.Z`, no build suffix), else `None`.
+/// The release of `platform` (`windows`, `macos`, `android` or `ios`) if it
+/// is newer than `current_version` (`X.Y.Z`, no build suffix), else `None`.
 ///
 /// Fetches the signed manifest (15 s at most) and verifies its signature
 /// before reading it. `test_source` is `None` in user builds (FerryBeam's
 /// own manifest and key).
+///
+/// `ios` asks the App Store instead (Apple's lookup, 15 s at most; not
+/// signed, see `ferrybeam_api::update::check_app_store`): the result's `url`
+/// is the app's App Store page, `sha256` is empty and `size` 0, and it is
+/// never downloaded. A `test_source` gives the lookup address to ask; its
+/// key is not used.
 Future<FbUpdate?> checkUpdate({
   required String platform,
   required String currentVersion,
@@ -33,7 +39,8 @@ Future<FbUpdate?> checkUpdate({
 /// The data goes to `<dest>.part` first; an existing file at `dest` is
 /// replaced. When this returns an error, neither `dest` nor `<dest>.part`
 /// exists, so a file at `dest` is always a verified one. The URL must be on
-/// the manifest's own site (`test_source` as for [`check_update`]).
+/// the manifest's own site (`test_source` as for [`check_update`]). Not
+/// used on iPhone, where the App Store installs updates.
 Future<void> downloadUpdate({
   required FbUpdate update,
   required String dest,
@@ -51,17 +58,17 @@ BigInt updateDownloadProgress() =>
 
 /// A release newer than the running version.
 class FbUpdate {
-  /// `X.Y.Z`.
+  /// `X.Y.Z`; on iPhone the App Store's version, `X.Y` or `X.Y.Z`.
   final String version;
 
   /// The package the app downloads (the installer on Windows, the DMG on
-  /// macOS, the APK on Android).
+  /// macOS, the APK on Android); on iPhone the app's App Store page.
   final String url;
 
-  /// SHA-256 of the package, 64 lowercase hex digits.
+  /// SHA-256 of the package, 64 lowercase hex digits; empty on iPhone.
   final String sha256;
 
-  /// Size of the package in bytes.
+  /// Size of the package in bytes; 0 on iPhone.
   final BigInt size;
 
   /// The portable archive (Windows only), to offer as a link; `None` when
@@ -97,6 +104,8 @@ class FbUpdate {
 }
 
 /// Another manifest and signing key than FerryBeam's own: test builds only.
+/// On iPhone `manifest_url` is the App Store lookup address to ask instead
+/// and `public_key_pem` is not used.
 class FbUpdateSource {
   /// `https://...`, or `http://` on `127.0.0.1`, `localhost` or `[::1]`.
   final String manifestUrl;

@@ -477,9 +477,9 @@ that root and not a `.fbpart`.
 
 ### Updates
 
-The apps for Windows, macOS and Android look for a newer version themselves (`state/update_controller.dart`,
-owned by `AppController` as `updates`): 15 seconds after the node has started, then every 24 hours while the app
-runs. A check that fails says nothing and changes nothing, so no network and local-network-only use are
+The apps look for a newer version themselves (`state/update_controller.dart`, owned by `AppController` as
+`updates`): 15 seconds after the node has started, then every 24 hours while the app runs (on an iPhone that is
+in practice each time the app is opened, since timers stop while iOS has it suspended). A check that fails says nothing and changes nothing, so no network and local-network-only use are
 unaffected. "Check for updates automatically" in Advanced settings (`autoUpdateCheck`, on by default, never asked
 at first launch) turns the automatic checks off; "Check for updates" under Settings > About always works.
 
@@ -490,13 +490,20 @@ its signature with the public key compiled into the bridge and returns this plat
 is higher than the app's own ([releasing.md](releasing.md#update-manifest),
 [security.md](../architecture/security.md#app-updates)).
 
+The iPhone app asks the App Store instead (`check_app_store`, Apple's lookup at
+`https://itunes.apple.com/lookup?bundleId=app.ferrybeam`): `latest.json` records an iPhone version when it is
+uploaded to App Store Connect, which is days before the store has it. The store's version may have two parts
+(`1.1` for the app's `1.1.0`); a missing third part counts as 0. The page to open is built from the answer's
+numeric app ID as `https://apps.apple.com/app/id<ID>`, never taken from the answer as an address.
+
 How a copy is updated depends on how it was installed (`PlatformServices.updateMode`):
 
 | Mode | Where | "Update" does |
 |---|---|---|
 | `install` | Windows, installed with the installer (an `unins000.exe` next to `ferrybeam.exe`) | downloads the new installer to `<temp>/FerryBeam-update/` with its size and SHA-256 checked, then starts it with `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /RELAUNCH=1`; the installer stops the app, replaces it and opens it again. The folder is emptied at the next start |
 | `download` | macOS; Android installed from the APK; Windows from the portable zip | the button says "Download" and opens the package's address in the browser (`PlatformServices.openUrl`, `https` only): the disk image, the APK, or the portable zip |
-| `none` | iOS (the App Store updates it); Android installed by Google Play (installer package `com.android.vending`) | no check and nothing on screen |
+| `store` | iOS | the button says "Update" and opens the app's page in the App Store (`PlatformServices.openUrl`; the native side opens only `https://apps.apple.com/…`), where the user updates it. iOS lets no app install anything itself |
+| `none` | Android installed by Google Play (installer package `com.android.vending`) | no check and nothing on screen |
 
 A newer version shows as a banner on the main screen (with the other banners, `HomeBanners`) and as the dot on
 Settings. "Later" stores the version (`dismissedUpdate`); the banner and the dot return only for a later version,
@@ -505,7 +512,8 @@ show the download's progress, then "Installing"; a failure offers to try again. 
 the app two minutes after it was started, the update counts as failed.
 
 Builds with test hooks do not look for updates unless they are given `--update-url` and `--update-key-file`,
-and then only at that address with that key.
+and then only at that address with that key. On iOS the address stands in for Apple's lookup and the key is not
+used.
 
 ## UI principles
 

@@ -1,11 +1,11 @@
 //! Checking for a newer app version and downloading it, as Dart sees it.
 //!
-//! The manifest is fetched and its signature verified, and the package is
-//! downloaded and its size and SHA-256 checked, all in
-//! `ferrybeam_api::update`; this module only maps types. Errors carry the
-//! update module's stable codes: `bad_source`, `network`, `bad_manifest`,
-//! `bad_signature`, `bad_package`, `io` (and `invalid_state` when the bridge
-//! task itself failed).
+//! The manifest is fetched and its signature verified, the App Store is
+//! asked (iPhone), and the package is downloaded and its size and SHA-256
+//! checked, all in `ferrybeam_api::update`; this module only maps types.
+//! Errors carry the update module's stable codes: `bad_source`, `network`,
+//! `bad_manifest`, `bad_signature`, `bad_package`, `io` (and `invalid_state`
+//! when the bridge task itself failed).
 
 use std::{
     future::Future,
@@ -21,14 +21,14 @@ use crate::{api::node::FbError, runtime::runtime};
 /// A release newer than the running version.
 #[derive(Debug, Clone)]
 pub struct FbUpdate {
-    /// `X.Y.Z`.
+    /// `X.Y.Z`; on iPhone the App Store's version, `X.Y` or `X.Y.Z`.
     pub version: String,
     /// The package the app downloads (the installer on Windows, the DMG on
-    /// macOS, the APK on Android).
+    /// macOS, the APK on Android); on iPhone the app's App Store page.
     pub url: String,
-    /// SHA-256 of the package, 64 lowercase hex digits.
+    /// SHA-256 of the package, 64 lowercase hex digits; empty on iPhone.
     pub sha256: String,
-    /// Size of the package in bytes.
+    /// Size of the package in bytes; 0 on iPhone.
     pub size: u64,
     /// The portable archive (Windows only), to offer as a link; `None` when
     /// there is none.
@@ -36,6 +36,8 @@ pub struct FbUpdate {
 }
 
 /// Another manifest and signing key than FerryBeam's own: test builds only.
+/// On iPhone `manifest_url` is the App Store lookup address to ask instead
+/// and `public_key_pem` is not used.
 #[derive(Debug, Clone)]
 pub struct FbUpdateSource {
     /// `https://...`, or `http://` on `127.0.0.1`, `localhost` or `[::1]`.
@@ -43,6 +45,9 @@ pub struct FbUpdateSource {
     /// Ed25519 public key as SPKI PEM (`-----BEGIN PUBLIC KEY-----`).
     pub public_key_pem: String,
 }
+
+/// The iPhone app's bundle id, as the App Store knows it.
+const IOS_BUNDLE_ID: &str = "app.ferrybeam";
 
 /// Bytes received by the running (or last) download.
 static PROGRESS: AtomicU64 = AtomicU64::new(0);
@@ -80,17 +85,26 @@ where
     })?
 }
 
-/// The release of `platform` (`windows`, `macos` or `android`) if it is
-/// newer than `current_version` (`X.Y.Z`, no build suffix), else `None`.
+/// The release of `platform` (`windows`, `macos`, `android` or `ios`) if it
+/// is newer than `current_version` (`X.Y.Z`, no build suffix), else `None`.
 ///
 /// Fetches the signed manifest (15 s at most) and verifies its signature
 /// before reading it. `test_source` is `None` in user builds (FerryBeam's
 /// own manifest and key).
+///
+/// `ios` asks the App Store instead (Apple's lookup, 15 s at most; not
+/// signed, see `ferrybeam_api::update::check_app_store`): the result's `url`
+/// is the app's App Store page, `sha256` is empty and `size` 0, and it is
+/// never downloaded. A `test_source` gives the lookup address to ask; its
+/// key is not used.
 pub async fn check_update(
     platform: String,
     current_version: String,
     test_source: Option<FbUpdateSource>,
 ) -> Result<Option<FbUpdate>, FbError> {
+    if platform == "ios" {
+        return check_app_store(current_version, test_source).await;
+    }
     on_rt(async move {
         let source = source_of(test_source).map_err(|e| failed("update check", e))?;
         let release = updater::check(&source, &platform, &current_version)
@@ -110,13 +124,40 @@ pub async fn check_update(
     .await
 }
 
+/// The iPhone's part of [`check_update`].
+async fn check_app_store(
+    current_version: String,
+    test_source: Option<FbUpdateSource>,
+) -> Result<Option<FbUpdate>, FbError> {
+    on_rt(async move {
+        let lookup_url = test_source
+            .map(|s| s.manifest_url)
+            .unwrap_or_else(|| updater::APP_STORE_LOOKUP_URL.to_string());
+        let release = updater::check_app_store(&lookup_url, IOS_BUNDLE_ID, &current_version)
+            .await
+            .map_err(|e| failed("update check", e))?;
+        if let Some(release) = &release {
+            tracing::info!("update available in the App Store: {}", release.version);
+        }
+        Ok(release.map(|r| FbUpdate {
+            version: r.version,
+            url: r.url,
+            sha256: String::new(),
+            size: 0,
+            portable_url: None,
+        }))
+    })
+    .await
+}
+
 /// Downloads the main package of `update` to `dest` and verifies its size
 /// and SHA-256. Progress is read with [`update_download_progress`].
 ///
 /// The data goes to `<dest>.part` first; an existing file at `dest` is
 /// replaced. When this returns an error, neither `dest` nor `<dest>.part`
 /// exists, so a file at `dest` is always a verified one. The URL must be on
-/// the manifest's own site (`test_source` as for [`check_update`]).
+/// the manifest's own site (`test_source` as for [`check_update`]). Not
+/// used on iPhone, where the App Store installs updates.
 pub async fn download_update(
     update: FbUpdate,
     dest: String,

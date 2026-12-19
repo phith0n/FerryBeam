@@ -675,6 +675,7 @@ class RealPlatformServices implements PlatformServices {
           : UpdateMode.download;
     }
     if (Platform.isMacOS) return UpdateMode.download;
+    if (Platform.isIOS) return UpdateMode.store;
     if (Platform.isAndroid) {
       try {
         // MainActivity.kt: getInstallSourceInfo (API 30+) or
@@ -695,7 +696,8 @@ class RealPlatformServices implements PlatformServices {
 
   /// Windows: `rundll32 url.dll,FileProtocolHandler` hands the address to
   /// the default browser without a shell parsing it. macOS: `open`.
-  /// Android: `ACTION_VIEW` (`MainActivity.kt`).
+  /// Android: `ACTION_VIEW` (`MainActivity.kt`). iOS: `UIApplication.open`
+  /// (`PhoneIntegration.swift`), which opens App Store pages only.
   @override
   Future<void> openUrl(String url) async {
     if (!isHttpsUrl(url)) throw ArgumentError.value(url, 'url', 'not https');
@@ -714,6 +716,8 @@ class RealPlatformServices implements PlatformServices {
       ], mode: ProcessStartMode.detached);
     } else if (Platform.isAndroid) {
       await _android.invokeMethod<void>('openUrl', {'url': url});
+    } else if (Platform.isIOS) {
+      await _ios.invokeMethod<void>('openUrl', {'url': url});
     }
   }
 

@@ -1,5 +1,5 @@
-//! `update::check` and `update::download` against a tiny HTTP/1.1 server on
-//! a loopback port.
+//! `update::check`, `update::check_app_store` and `update::download` against
+//! a tiny HTTP/1.1 server on a loopback port.
 
 #![cfg(all(
     feature = "client",
@@ -219,6 +219,131 @@ async fn check_rejects_wrong_signature() {
         .await
         .unwrap_err();
     assert_eq!(err.code(), "bad_signature");
+}
+
+// --------------------------------------------------------------- app store
+
+fn lookup_body(version: &str) -> Vec<u8> {
+    serde_json::to_vec(&serde_json::json!({
+        "resultCount": 1,
+        "results": [{
+            "bundleId": "app.ferrybeam",
+            "version": version,
+            "trackId": 6838398416u64,
+            "trackViewUrl": "https://evil.example/not-the-store",
+        }],
+    }))
+    .unwrap()
+}
+
+/// Apple serves the lookup as `text/javascript` with leading blank lines.
+fn lookup_response(version: &str) -> Canned {
+    let mut body = b"\n\n\n".to_vec();
+    body.extend_from_slice(&lookup_body(version));
+    Canned {
+        head: "HTTP/1.1 200 OK\r\nContent-Type: text/javascript; charset=utf-8".into(),
+        body,
+    }
+}
+
+#[tokio::test]
+async fn app_store_finds_newer_version() {
+    let base = serve(vec![lookup_response("1.2")]);
+    let release = update::check_app_store(
+        &format!("{base}/lookup?bundleId=app.ferrybeam"),
+        "app.ferrybeam",
+        "1.1.0",
+    )
+    .await
+    .unwrap()
+    .expect("1.2 is newer than 1.1.0");
+    assert_eq!(release.version, "1.2");
+    assert_eq!(release.url, "https://apps.apple.com/app/id6838398416");
+}
+
+#[tokio::test]
+async fn app_store_same_or_older_or_absent_is_none() {
+    for (store, current) in [("1.1", "1.1.0"), ("1.1.0", "1.1.0"), ("1.0", "1.0.1")] {
+        let base = serve(vec![lookup_response(store)]);
+        let found = update::check_app_store(&format!("{base}/lookup"), "app.ferrybeam", current)
+            .await
+            .unwrap();
+        assert!(found.is_none(), "{store} vs {current}");
+    }
+    let base = serve(vec![Canned::ok(
+        br#"{"resultCount": 0, "results": []}"#.to_vec(),
+    )]);
+    assert!(
+        update::check_app_store(&format!("{base}/lookup"), "app.ferrybeam", "1.0.0")
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn app_store_refuses_redirect_and_errors() {
+    let target = serve(vec![lookup_response("9.0")]);
+    let base = serve(vec![Canned {
+        head: format!("HTTP/1.1 302 Found\r\nLocation: {target}/lookup"),
+        body: Vec::new(),
+    }]);
+    let err = update::check_app_store(&format!("{base}/lookup"), "app.ferrybeam", "1.0.0")
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), "network", "{err}");
+
+    for head in ["HTTP/1.1 404 Not Found", "HTTP/1.1 503 Service Unavailable"] {
+        let base = serve(vec![Canned {
+            head: head.into(),
+            body: lookup_body("9.0"),
+        }]);
+        let err = update::check_app_store(&format!("{base}/lookup"), "app.ferrybeam", "1.0.0")
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), "network", "{head}: {err}");
+    }
+
+    // Plain http off the loopback host is refused before any request.
+    let err = update::check_app_store(
+        "http://itunes.apple.com/lookup?bundleId=app.ferrybeam",
+        "app.ferrybeam",
+        "1.0.0",
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.code(), "bad_source", "{err}");
+}
+
+#[tokio::test]
+async fn app_store_refuses_oversized_answer() {
+    // Announced as too large.
+    let mut big = lookup_body("9.0");
+    big.resize(MAX_MANIFEST_BYTES + 1, b' ');
+    let base = serve(vec![Canned::ok(big.clone())]);
+    let err = update::check_app_store(&format!("{base}/lookup"), "app.ferrybeam", "1.0.0")
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), "bad_manifest", "{err}");
+
+    // No Content-Length: the cap is enforced while reading.
+    let base = serve(vec![Canned {
+        head: "HTTP/1.1 200 OK\r\nno-length".into(),
+        body: big,
+    }]);
+    let err = update::check_app_store(&format!("{base}/lookup"), "app.ferrybeam", "1.0.0")
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), "bad_manifest", "{err}");
+}
+
+#[tokio::test]
+async fn app_store_malformed_answer_is_bad_manifest() {
+    let base = serve(vec![Canned::ok(b"<html>not json</html>".to_vec())]);
+    let err = update::check_app_store(&format!("{base}/lookup"), "app.ferrybeam", "1.0.0")
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), "bad_manifest", "{err}");
 }
 
 // ---------------------------------------------------------------- download

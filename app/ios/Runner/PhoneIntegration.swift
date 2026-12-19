@@ -185,6 +185,18 @@ final class PhoneIntegration: NSObject, FlutterPlugin {
     case "setTransfersActive":
       background.setTransfersActive(call.arguments as? Bool ?? false)
       result(nil)
+    case "openUrl":
+      // "Update": the app's App Store page, nothing else.
+      guard let text = (call.arguments as? [String: Any])?["url"] as? String,
+        let url = URL(string: text), url.scheme == "https", url.host == "apps.apple.com"
+      else {
+        result(
+          FlutterError(code: "invalid_argument", message: "not an App Store page", details: nil))
+        return
+      }
+      UIApplication.shared.open(url, options: [:]) { ok in
+        result(ok ? nil : FlutterError(code: "open_failed", message: "not opened", details: nil))
+      }
     default:
       result(FlutterMethodNotImplemented)
     }

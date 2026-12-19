@@ -27,6 +27,14 @@ const _v130 = AppUpdate(
   size: 2000,
 );
 
+/// What the bridge answers on iPhone when the App Store has 1.2.
+const _store12 = AppUpdate(
+  version: '1.2',
+  url: 'https://apps.apple.com/app/id6838398416',
+  sha256: '',
+  size: 0,
+);
+
 /// Answers checks with [answer] (or throws [checkError]); a download waits
 /// for [downloadGate] when set, reports [progressSteps] and fails with
 /// [downloadError].
@@ -359,8 +367,9 @@ void main() {
     await h.close(tester);
   });
 
-  testWidgets('no updates here (iPhone, Google Play): no check, nothing '
-      'anywhere', (tester) async {
+  testWidgets('no updates here (Google Play): no check, nothing anywhere', (
+    tester,
+  ) async {
     final h = await _pump(
       tester,
       mode: UpdateMode.none,
@@ -387,18 +396,139 @@ void main() {
     await h.close(tester);
   });
 
-  testWidgets('iPhone: the platform is never even asked', (tester) async {
+  testWidgets('iPhone: the App Store has a newer version: banner, badge and '
+      'About say "Update", which opens the App Store page', (tester) async {
     final h = await _pump(
       tester,
-      mode: UpdateMode.download,
+      mode: UpdateMode.store,
       desktop: false,
       ios: true,
-      size: const Size(390, 844),
-      service: FakeUpdateService()..answer = _v120,
+      size: const Size(390, 2400),
+      service: FakeUpdateService()..answer = _store12,
+    );
+    expect(h.service.checks, isEmpty, reason: 'not before 15 seconds');
+    await _firstCheck(tester);
+    expect(h.service.checks, [('ios', '1.1.0')]);
+    expect(h.updates.supported, isTrue);
+    expect(_key('update-banner'), findsOneWidget);
+    expect(find.text('FerryBeam 1.2 is available.'), findsOneWidget);
+    expect(
+      find.descendant(of: _key('update-banner'), matching: find.text('Update')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: _key('update-banner'),
+        matching: find.text('Download'),
+      ),
+      findsNothing,
+    );
+    expect(_key('nav-badge-2'), findsWidgets);
+
+    await tester.tap(_key('update-banner-action'));
+    await tester.pump();
+    expect(h.platform.openedUrls, [_store12.url]);
+    expect(h.service.downloads, isEmpty);
+    expect(h.platform.installedUpdates, isEmpty);
+    // Nothing to wait for: the banner stays as it was.
+    expect(h.updates.phase, UpdatePhase.idle);
+    expect(_key('update-banner'), findsOneWidget);
+
+    await _openSettings(tester);
+    await _toAbout(tester, 'update-available-row');
+    expect(find.text('Version 1.2 is available'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: _key('update-about-action'),
+        matching: find.text('Update'),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(_key('update-about-action'));
+    await tester.pump();
+    expect(h.platform.openedUrls, [_store12.url, _store12.url]);
+    expect(h.service.downloads, isEmpty);
+    await h.close(tester);
+  });
+
+  testWidgets('iPhone: "Later" hides banner and badge until a later store '
+      'version; About keeps it; the switch is in Advanced settings', (
+    tester,
+  ) async {
+    final h = await _pump(
+      tester,
+      mode: UpdateMode.store,
+      desktop: false,
+      ios: true,
+      size: const Size(390, 2400),
+      service: FakeUpdateService()..answer = _store12,
     );
     await _firstCheck(tester);
-    expect(h.service.checks, isEmpty);
-    expect(h.updates.supported, isFalse);
+    await tester.tap(_key('update-banner-later'));
+    await tester.pump();
+    expect(_key('update-banner'), findsNothing);
+    expect(_key('nav-badge-2'), findsNothing);
+    expect(h.controller.uiPrefs.dismissedUpdate, '1.2');
+
+    // The store's 1.2.0 is the same version as 1.2: still closed.
+    h.service.answer = const AppUpdate(
+      version: '1.2.0',
+      url: 'https://apps.apple.com/app/id6838398416',
+      sha256: '',
+      size: 0,
+    );
+    await tester.pump(const Duration(hours: 24));
+    await tester.pump();
+    expect(h.service.checks, hasLength(2));
+    expect(h.updates.bannerVisible, isFalse);
+
+    // A later one shows again.
+    h.service.answer = const AppUpdate(
+      version: '1.3',
+      url: 'https://apps.apple.com/app/id6838398416',
+      sha256: '',
+      size: 0,
+    );
+    await tester.pump(const Duration(hours: 24));
+    await tester.pump();
+    expect(h.updates.bannerVisible, isTrue);
+    expect(_key('update-banner'), findsOneWidget);
+    expect(_key('nav-badge-2'), findsWidgets);
+
+    await _openSettings(tester);
+    await _toAbout(tester, 'update-available-row');
+    expect(find.text('Version 1.3 is available'), findsOneWidget);
+    await tester.ensureVisible(_key('open-advanced'));
+    await tester.tap(_key('open-advanced'));
+    await tester.pumpAndSettle();
+    expect(_key('auto-update-row'), findsOneWidget);
+    await h.close(tester);
+  });
+
+  testWidgets('iPhone: the newest version already: nothing on screen, About '
+      'can check', (tester) async {
+    final service = FakeUpdateService();
+    final h = await _pump(
+      tester,
+      mode: UpdateMode.store,
+      desktop: false,
+      ios: true,
+      size: const Size(390, 2400),
+      service: service,
+    );
+    await _firstCheck(tester);
+    expect(service.checks, [('ios', '1.1.0')]);
+    expect(_key('update-banner'), findsNothing);
+    expect(_key('nav-badge-2'), findsNothing);
+
+    await _openSettings(tester);
+    await _toAbout(tester, 'update-check-row');
+    await tester.tap(_key('update-check-row'));
+    await tester.pump();
+    await tester.pump();
+    expect(service.checks, hasLength(2));
+    expect(find.text('FerryBeam is up to date.'), findsOneWidget);
+    expect(h.platform.openedUrls, isEmpty);
     await h.close(tester);
   });
 
