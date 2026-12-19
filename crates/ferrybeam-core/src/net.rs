@@ -230,7 +230,7 @@ pub(crate) fn watch_paths(
 }
 
 /// The path a connection sends on now: `"relay"`, `"lan"` (a local
-/// address, see [`crate::logfile::is_local`]) or `"public"`, and its
+/// address, see [`crate::logfile::is_local`]), `"public"` or `"ble"`, and its
 /// round-trip time. `None` before a path is selected.
 pub(crate) fn selected_path(conn: &Connection) -> Option<(&'static str, Duration)> {
     let paths = conn.paths();
@@ -238,6 +238,7 @@ pub(crate) fn selected_path(conn: &Connection) -> Option<(&'static str, Duration
     let kind = match path.remote_addr() {
         TransportAddr::Ip(addr) if crate::logfile::is_local(addr.ip()) => "lan",
         TransportAddr::Ip(_) => "public",
+        a if crate::ble_mgr::is_ble(a) => "ble",
         _ => "relay",
     };
     Some((kind, path.rtt()))
@@ -285,7 +286,6 @@ fn relay_mode(inner: &Inner) -> Result<(RelayMode, &'static str)> {
 }
 
 fn builder(inner: &Inner, mode: &RelayMode) -> iroh::endpoint::Builder {
-    #[allow(unused_mut)]
     let mut b = Endpoint::builder(presets::Minimal)
         .secret_key(inner.secret.clone())
         .relay_mode(mode.clone());
@@ -294,17 +294,26 @@ fn builder(inner: &Inner, mode: &RelayMode) -> iroh::endpoint::Builder {
         if inner.cfg.test.relay_map.is_some() {
             b = b.ca_tls_config(iroh::tls::CaTlsConfig::insecure_skip_verify());
         }
-        if inner.cfg.test.relay_only {
+        if inner.cfg.test.relay_only || inner.cfg.test.no_ip {
             b = b.clear_ip_transports();
         }
+    }
+    if inner.cfg.enable_ble {
+        b = b
+            .add_custom_transport(Arc::new(crate::ble_mgr::BleTransport {
+                ble: inner.ble.clone(),
+                me: inner.me,
+            }))
+            .path_selector(Arc::new(crate::ble_mgr::TieredPathSelector));
     }
     b
 }
 
+/// Test switch: the endpoint has no IP transports.
 fn relay_only(inner: &Inner) -> bool {
     #[cfg(feature = "test-utils")]
     {
-        inner.cfg.test.relay_only
+        inner.cfg.test.relay_only || inner.cfg.test.no_ip
     }
     #[cfg(not(feature = "test-utils"))]
     {
@@ -559,8 +568,10 @@ pub(crate) async fn restart(inner: &Arc<Inner>) -> Result<()> {
 
 /// Makes the set of dial loops match the set of active members.
 pub(crate) fn reconcile_peers(inner: &Arc<Inner>) {
-    // Membership may have changed: the server's `allow` list follows.
+    // Membership may have changed: the server's `allow` list follows, and
+    // so do the devices Bluetooth links may belong to.
     crate::server_link::request_register(inner);
+    crate::ble_mgr::membership_changed(inner);
     let Some(net) = inner.net() else {
         return;
     };
@@ -677,6 +688,9 @@ impl Net {
             if let Ok(sa) = addr.parse::<SocketAddr>() {
                 addrs.push(TransportAddr::Ip(sa));
             }
+        }
+        if inner.ble.has_link(device) {
+            addrs.push(TransportAddr::Custom(crate::ble_mgr::ble_addr(device)));
         }
         Ok(EndpointAddr::from_parts(key, addrs))
     }

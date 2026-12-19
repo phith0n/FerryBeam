@@ -98,6 +98,7 @@ pub struct NodeConfig {
     pub offline_delivery: Option<Arc<dyn OfflineDelivery>>, // 默认 None = 内置服务端客户端；Some = 只调它的 deliver，见第 9 节
     pub initial_relay_policy: Option<RelayPolicy>,     // 尚未保存过策略时使用；默认 Default
     pub enable_mdns: bool,                 // 默认 true
+    pub enable_ble: bool,                  // 默认 false；应用打开，命令行端不开。见 5.8a
     pub tuning: Tuning,                    // 超时与上限，默认值即规格值
 }
 impl NodeConfig { pub fn new(data_dir, device_name, platform) -> Self }   // 其余取默认
@@ -508,6 +509,28 @@ pub enum UploadState { Sending, Done, Aborted }     // JSON：sending / done / a
 通知核心库"设备网络变了"。Android 上 iroh 无法自己感知网络切换，平台层应在连接变化回调里调用。
 内部调用 iroh 的 `Endpoint::network_change()` 重新探测网络，并立即重试所有离线成员；`create_pairing_ticket` 等中转的时间窗从此刻重新计算；配置了服务端时还会立即读一次信箱、
 立即重试未完成的登记和待投递队列（不等退避）。随时可调，多调无害。
+
+### 5.8a 蓝牙
+
+蓝牙（BLE）是又一条路：两台设备都没有网络但离得近时，配对、同步、文字和文件都能走它。完整契约见 `docs/ble-design.md`；
+平台只负责搬运数据块，认人、分片、流控、选路都在核心库。只在 `NodeConfig.enable_ble` 打开时生效。
+
+`fn ble_attach(&self, driver: Arc<dyn BleDriver>)`
+平台接上驱动。再次调用即替换，旧链路全部作废（核心库自己清空链路表，不等 `LinkDown`）。之后核心库按需发 `Start` / `Stop`。
+
+`fn ble_detach(&self)`
+摘掉驱动，链路全部作废；若正在运行先发 `Stop`。`shutdown` 会自动做这一步。
+
+`fn ble_event(&self, event: BleEvent)`
+平台上报事件，立即返回。对已不存在的链路的 `LinkDown` / `Chunk` / `Sent` 静默忽略。
+
+`BleDriver::command(BleCommand)` 不得阻塞；核心库从自己的任务里按顺序调用它，不持锁，驱动可以在里面同步回调 `ble_event`。
+
+行为：
+- 何时运行：已接驱动且（有未过期的配对票据 / 正在加入 / 有成员当前没有活的会话 / 有走蓝牙的会话丢了链路）时 `Start`，否则 `Stop`。
+- 选路：局域网 / 打洞直连 > 中转 > 蓝牙。走蓝牙时 `ConnState` 是 `Direct`（没经过服务器，中转的确认和限制不适用）；
+  日志里路径名为 `ble`。
+- 加入：票据没有可用地址但蓝牙可用时也可以加入；蓝牙和网络同时尝试，谁先连上用谁。蓝牙一侧多等 10 秒（扫描、连接、认人）。
 
 ### 5.9 服务端：推送与信箱
 

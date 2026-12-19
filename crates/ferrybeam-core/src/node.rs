@@ -131,6 +131,8 @@ pub(crate) struct Inner {
     /// Folders under `files/sent/` being filled by `send_files_moving`
     /// (skipped by the orphan sweep until the entries exist).
     pub moving_in: Mutex<std::collections::HashSet<PathBuf>>,
+    /// Bluetooth links and their state (kept across endpoint restarts).
+    pub ble: Arc<crate::ble_mgr::Ble>,
     data_lock: Mutex<Option<DataDirLock>>,
 }
 
@@ -921,6 +923,7 @@ impl Node {
             pair_sources: Mutex::new(Default::default()),
             storage_warned: Mutex::new((false, false)),
             moving_in: Mutex::new(Default::default()),
+            ble: Default::default(),
             data_lock: Mutex::new(Some(data_lock)),
         });
         if new_circle {
@@ -945,6 +948,9 @@ impl Node {
         crate::storage::sweep_orphans(&inner);
         xfer::resume_downloads(&inner);
         spawn_expiry(&inner);
+        if inner.cfg.enable_ble {
+            crate::ble_mgr::spawn_tick(&inner);
+        }
         // A join that was in progress when the process ended: it gets the
         // same time as a fresh one, then it is given up.
         if let Ok(Some(host)) = inner.store.joining() {
@@ -1106,6 +1112,8 @@ impl Node {
         let secret: [u8; crate::ticket::SECRET_LEN] = rand::random();
         let expires_at_ms = hlc::wall_ms() + inner.cfg.tuning.ticket_ttl.as_millis() as u64;
         lock(&inner.pairing).add_ticket(secret, expires_at_ms);
+        // A ticket is out: Bluetooth may be needed for the joiner.
+        crate::ble_mgr::evaluate(inner);
         let ticket = PairingTicket {
             host: inner.me,
             relay_url: addr.relay_urls().next().map(|u| u.to_string()),
@@ -1736,19 +1744,17 @@ impl Node {
     /// [`NodeConfig::enable_ble`] is set. A second call replaces the driver
     /// and forgets every link of the old one. See `docs/ble-design.md`.
     pub fn ble_attach(&self, driver: Arc<dyn crate::ble::BleDriver>) {
-        // TODO(ble): implemented by the core work package.
-        let _ = driver;
+        crate::ble_mgr::attach(&self.inner, driver);
     }
 
     /// Detaches the Bluetooth driver; every link is forgotten.
     pub fn ble_detach(&self) {
-        // TODO(ble)
+        crate::ble_mgr::detach(&self.inner);
     }
 
     /// Takes one event from the platform's Bluetooth side. Never blocks.
     pub fn ble_event(&self, event: crate::ble::BleEvent) {
-        // TODO(ble)
-        let _ = event;
+        crate::ble_mgr::event(&self.inner, event);
     }
 
     /// Waits until every connected peer has exchanged its ledger backlog
@@ -1797,6 +1803,8 @@ impl Node {
         inner.shutdown.cancel();
         xfer::stop_all_downloads(inner);
         net::stop(inner).await;
+        // After the endpoint: its goodbyes may still travel over Bluetooth.
+        crate::ble_mgr::detach(inner);
         // Let transfer tasks notice the cancellation and close their files,
         // then close the database, so that nothing in the data directory is
         // held open when this returns (it can be deleted right away).

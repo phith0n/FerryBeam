@@ -76,6 +76,10 @@ pub struct Opts {
     pub join_sync_timeout: Option<Duration>,
     /// `Tuning::delivery_ttl` (default: the library default).
     pub delivery_ttl: Option<Duration>,
+    /// `NodeConfig::enable_ble`.
+    pub ble: bool,
+    /// `TestOptions::no_ip`: no IP transports.
+    pub no_ip: bool,
 }
 
 impl Opts {
@@ -121,6 +125,7 @@ pub fn config(dir: &Path, name: &str, opts: &Opts) -> NodeConfig {
     // Tests never touch FerryBeam's official relay or server.
     cfg.official_services = false;
     cfg.enable_mdns = opts.mdns;
+    cfg.enable_ble = opts.ble;
     cfg.initial_relay_policy = opts.policy;
     cfg.offline_delivery = opts.delivery.clone();
     cfg.tuning.relay_confirm_threshold = THRESHOLD;
@@ -167,6 +172,7 @@ pub fn config(dir: &Path, name: &str, opts: &Opts) -> NodeConfig {
         relay_map: opts.relay.clone(),
         server_url: opts.server.clone(),
         relay_only: opts.relay_only,
+        no_ip: opts.no_ip,
         send_chunk_delay: opts.send_chunk_delay,
         send_limit: opts.send_limit.clone(),
         free_space: opts.free_space.clone(),

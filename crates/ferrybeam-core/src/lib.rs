@@ -14,6 +14,8 @@
 #![warn(missing_docs)]
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
+mod ble_link;
+mod ble_mgr;
 mod disk;
 mod net;
 mod node;
