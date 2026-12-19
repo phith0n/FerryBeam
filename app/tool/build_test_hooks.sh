@@ -85,7 +85,9 @@ build() {  # build <dest name> <package> [extra flutter args...]
   [ -f "$apk" ] || { echo "build produced no $apk" >&2; exit 1; }
   if [ -n "$aapt2" ]; then
     local got
-    got="$("$aapt2" dump badging "$apk" | head -1 | sed -E "s/^package: name='([^']*)'.*/\1/")"
+    # sed reads all of aapt2's output: stopping early (head -1) kills aapt2
+    # with SIGPIPE, which pipefail turns into a failed build.
+    got="$("$aapt2" dump badging "$apk" | sed -nE "1s/^package: name='([^']*)'.*/\1/p")"
     [ "$got" = "$want" ] || { echo "$dest is package '$got', expected $want" >&2; exit 1; }
   else
     echo "warning: aapt2 not found; package name of $dest not checked" >&2
