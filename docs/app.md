@@ -880,7 +880,7 @@ Android 截图用 `adb exec-out screencap -p`（只在 FerryBeam 处于前台时
     二维码一律不问（核心库决定，应用不代答）。
   - **完成提示**：两台设备都会收到 `Paired` 事件（`PairedNotice`），外壳显示“已添加‘某设备’”（`pairAdded`），“添加设备”页自己关掉——
     不管是本机扫了别人还是别人扫了本机（以前对方加入后页面不会自动关闭）。
-  - **错误文案**（`ui/format.dart` 按错误码取）：`both_in_circles` → `errBothPaired`；`already_paired` → `errAlreadyPaired`（“这两台设备已经连在一起了。”）；
+  - **错误文案**（`ui/format.dart` 按错误码取）：（`both_in_circles`、`already_paired` 已随成员模型第二版删除，2026-11-24）；
     `pairing_busy` → `errPairingBusy`；原 `already_in_circle` 的文案已删。**注意**：机主拟的 `errBothPaired` 文案是“请先在其中一台的设置里选择
     ‘作为新设备重新开始’”，但设置里目前**没有**这一项（只有启动失败页有“清除此设备的数据，作为新设备重新开始”），所以现在写的是界面里已有的做法：
     在与其中一台相连的设备上把它移除，再添加。设置里加上入口之后改这一句即可。

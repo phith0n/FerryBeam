@@ -78,7 +78,7 @@ cargo build --release -p ferrybeam-cli      # → target/release/ferrybeam(.exe)
 | `init [--name N] [--policy P]` | 初始化本机身份（名字默认取计算机名；`--policy` 设初始中转策略）。已初始化时只显示信息、忽略参数。 |
 | `info` | 本机 ID、名字、中转地址、直连地址、设备圈、服务端状态（`server_status()`：是否配置 / 启用 / 已登记、待投递条数）、设置、是否有常驻进程。 |
 | `ticket [--yes] [--timeout S]` | 生成配对票据（文字票据：10 分钟有效、一次性）。常驻模式：立即返回票据；本机已有其他设备时用 `requests` / `accept` 回答，本机只有自己时不需要回答。临时模式：打印票据后等到配对完成（需要确认时询问或 `--yes`），再等对方连上并同步。 |
-| `pair <票据>` | 用另一台设备的票据与它配对（2026-11-19 起取代 `join`）。**谁加入谁的设备圈由两台设备自己决定**：本机只有自己时加入对方；本机已有其他设备、对方只有自己时对方加入本机；两台都已有其他设备时失败（`both_in_circles`，先在其中一台 `leave`）；已在同一个圈时 `already_paired`。对方已有其他设备时要等对方确认。 |
+| `pair <票据>` | 用另一台设备的票据与它配对。总是成功：两台先交换设备名单再互相写"对方在"；两台各有设备组时两组合并（2026-11-24 起，`docs/roster-design.md`）。对方已有其他设备、且用的是文字配对码时要等对方确认。 |
 | `requests` | 等待回答的加入请求（常驻）。只有别的设备用了本机的票据、而本机已有其他设备时才会有。 |
 | `accept <编号>` / `reject <编号>` | 回答加入请求（常驻）。 |
 | `devices` | 成员及到每台的连接状态：直连 / 中转 / 离线（JSON 里是核心库的 `ConnState`：`direct` / `relay` / `offline`，另有 `bluetooth`"蓝牙"，命令行端不启用蓝牙所以不会出现），是否已同步。 |
@@ -145,7 +145,7 @@ cargo build --release -p ferrybeam-cli      # → target/release/ferrybeam(.exe)
 | 命令 | 成功时的 JSON |
 |---|---|
 | `init` | 同 `info`，另加 `"created": bool`（本次是否新建身份） |
-| `info` | `{"device": DeviceInfo, "circle_id", "member_count", "server": ServerStatus, "settings": Settings, "data_dir", "daemon": bool}` |
+| `info` | `{"device": DeviceInfo, "member_count", "server": ServerStatus, "settings": Settings, "data_dir", "daemon": bool}` |
 | `ticket`（常驻） | `{"ticket", "expires_in_secs"}` |
 | `ticket`（临时，最后一行） | `{"ticket", "request": PairingRequestInfo\|null, "accepted": bool, "synced": bool\|null, "paired": {"device", "name"}\|null}`。`request` 为 `null` 表示没有问过（本机只有自己，或是本机加入了对方）；`paired` 是配对上的那台设备，拒绝时为 `null` |
 | `pair` | `{"circle": Circle, "synced"}` |
@@ -154,7 +154,7 @@ cargo build --release -p ferrybeam-cli      # → target/release/ferrybeam(.exe)
 | `devices` | `Circle`：`{"id", "members": [Member]}`（成员的 `rtt_ms` 是当前路径的往返毫秒数，离线为 `null`） |
 | `rename` | `{"name", "synced"}` |
 | `remove` | `{"removed": 设备 ID, "synced"}` |
-| `leave` | `{"circle_id"}`（新的单人圈） |
+| `leave` | `{"member_count"}`（出组后只有自己） |
 | `text` | `{"id": 条目 ID, "delivered"}` |
 | `send` | `{"ids": [条目 ID], "items": [TimelineItem], "total_bytes", "delivered", "all_downloaded": bool\|null}`（`items` 在等待结束后读取，带最终的投递状态；`all_downloaded`：`true` 每个投递都到了 `delivered`；`false` 因空闲超时或 Ctrl-C 提前退出，或有投递变成 `expired` / `cancelled` / `refused`；`null` 没有等待——常驻模式、`--linger`） |
 | `timeline` | `{"items": [TimelineItem], "next_before": 条目 ID\|null}`（`next_before` 非空表示可能还有更早的，传给 `--before`） |
