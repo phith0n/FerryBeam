@@ -878,16 +878,30 @@ pub(crate) fn evaluate(inner: &Inner) {
             })
             .collect()
     };
-    let joining = join_host.is_some() || inner.store.joining().ok().flatten().is_some();
-    let mut want = ticket_out(inner) || joining || sessions.iter().any(|(_, s)| s.is_none());
+    let join_host = join_host.or_else(|| inner.store.joining().ok().flatten());
+    let ticket = ticket_out(inner);
 
     let mut cmds = Vec::new();
     let mut st = lock(&inner.ble.state);
-    // A session that runs over Bluetooth and lost its link wants it back
-    // (its connection lives on while the link is replaced).
-    want |= sessions
-        .iter()
-        .any(|(d, s)| *s == Some(Some(true)) && !st.links.values().any(|l| l.device() == Some(*d)));
+    // Bluetooth runs while some device needs it and has no link yet: a
+    // member without a live session, the host of a join under way, and a
+    // session that runs over Bluetooth and lost its link (its connection
+    // lives on while the link is replaced). A device that has a recognized
+    // link that is not dead needs no more scanning or advertising: every
+    // restart makes some platforms advertise under a new address, and the
+    // other side then links a second and third time. While a ticket is
+    // out it runs regardless: the host does not know who will come.
+    let now = Instant::now();
+    let linked = |d: &DeviceId| {
+        st.links
+            .values()
+            .any(|l| l.device() == Some(*d) && health(l.waiting_since, now) != Health::Dead)
+    };
+    let want = ticket
+        || join_host.is_some_and(|h| !linked(&h))
+        || sessions
+            .iter()
+            .any(|(d, s)| (s.is_none() || *s == Some(Some(true))) && !linked(d));
     if st.started != Some(want) {
         info!(
             on = want,
