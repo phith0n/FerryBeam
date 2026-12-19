@@ -176,12 +176,13 @@ pub(crate) fn conn_kind(conn: &Connection) -> ConnState {
     let paths = conn.paths();
     let mut any = [false; 3];
     for path in paths.iter() {
-        let kind = if path.is_relay() {
-            ConnState::Relay
-        } else if crate::ble_mgr::is_ble(path.remote_addr()) {
-            ConnState::Bluetooth
-        } else {
-            ConnState::Direct
+        // Only an IP path is direct. Anything that is neither that nor
+        // Bluetooth (the relay, a transport added later) counts as the
+        // relay, the strictest kind.
+        let kind = match path.remote_addr() {
+            TransportAddr::Ip(_) => ConnState::Direct,
+            a if crate::ble_mgr::is_ble(a) => ConnState::Bluetooth,
+            _ => ConnState::Relay,
         };
         if path.is_selected() {
             return kind;

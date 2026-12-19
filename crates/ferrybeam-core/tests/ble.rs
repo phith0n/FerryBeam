@@ -482,6 +482,52 @@ async fn a_large_file_over_bluetooth_asks_first() {
     assert_eq!(hash(&a.file(ids[0]).local_path.unwrap()), hash(&src));
 }
 
+/// The user's yes is for the slow line the question was about: agreeing to
+/// Bluetooth does not let the file go over a relay the connection moves to
+/// later (the app limits what may use the relay).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_yes_for_bluetooth_is_no_yes_for_the_relay() {
+    let (_radio, a, b, _, _) = paired_pair_with(Opts {
+        ble: true,
+        no_ip: true,
+        confirm_threshold: Some(256 * KB as u64),
+        // The `Default` policy, with no relay to talk to.
+        relay: Some(iroh::RelayMap::empty()),
+        ..Opts::default()
+    })
+    .await;
+    let src = b.outside().join("large.bin");
+    let size = 640 * KB;
+    make_file(&src, size, 12);
+    let id = b.send_files(vec![src.clone()], SendTo::All).await.unwrap()[0];
+    // (Before a path is selected the connection counts as the relay.)
+    assert!(
+        wait_until(LONG, || {
+            a.file_state(id) == Some(FileState::NeedRelayConfirm)
+                && a.file(id).path == ConnState::Bluetooth
+        })
+        .await
+    );
+    a.node.confirm_relay(id, true).unwrap();
+    assert!(wait_until(LONG, || a.bytes_done(id) > 0).await);
+
+    // The connection moves to the relay, as both ends see it.
+    a.debug_set_path_override(Some(ConnState::Relay));
+    b.debug_set_path_override(Some(ConnState::Relay));
+    a.wait_file(id, FileState::NeedRelayConfirm).await;
+    assert_eq!(a.file(id).path, ConnState::Relay);
+    let held_at = a.bytes_done(id);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(a.file_state(id), Some(FileState::NeedRelayConfirm));
+    assert_eq!(a.bytes_done(id), held_at);
+    assert!(held_at < size as u64);
+
+    // Asked about the relay, the user may agree to that too.
+    a.node.confirm_relay(id, true).unwrap();
+    a.wait_file(id, FileState::Done).await;
+    assert_eq!(hash(&a.file(id).local_path.unwrap()), hash(&src));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_transfer_resumes_after_the_link_was_cut() {
     let (radio, a, b, sa, sb) = paired_pair().await;

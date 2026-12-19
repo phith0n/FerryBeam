@@ -378,6 +378,7 @@ async fn try_xfer(endpoint: &Endpoint, target: EndpointAddr, item: ferrybeam_cor
         offset: 0,
         policy: 0,
         relay_ok: true,
+        bt_ok: true,
     };
     let body = request.encode_to_vec();
     if send

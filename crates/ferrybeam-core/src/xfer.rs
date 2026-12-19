@@ -318,19 +318,19 @@ fn receiver_gate(
     }
     match (policy, path) {
         (RelayPolicy::DirectOnly, _) => Gate::WaitDirect,
-        // No relay is configured under `Offline`; nothing to hold back.
-        (RelayPolicy::Offline, ConnState::Relay) => Gate::Open,
+        // `Offline` uses no relay. A relay path can still exist for a
+        // moment after the setting was saved: nothing goes over it.
+        (RelayPolicy::Offline, ConnState::Relay) => Gate::WaitDirect,
         // `Default` on either slow line, and `Offline` on Bluetooth (the
-        // only slow line it has): the size rule.
+        // only slow line it has): the size rule. A yes counts only for the
+        // slow line it was given on.
         _ => {
-            if size < threshold {
+            if size < threshold || choice.allows(path) {
                 Gate::Open
+            } else if choice == RelayChoice::Wait {
+                Gate::WaitDirect
             } else {
-                match choice {
-                    RelayChoice::Allow => Gate::Open,
-                    RelayChoice::Wait => Gate::WaitDirect,
-                    RelayChoice::Unset => Gate::NeedConfirm,
-                }
+                Gate::NeedConfirm
             }
         }
     }
@@ -344,6 +344,7 @@ fn sender_hold(
     own: RelayPolicy,
     peer: XferPolicy,
     relay_ok: bool,
+    bt_ok: bool,
     size: u64,
     threshold: u64,
     path: ConnState,
@@ -358,10 +359,20 @@ fn sender_hold(
         RelayPolicy::DirectOnly => true,
         RelayPolicy::Offline => path == ConnState::Relay,
     };
-    if own_refuses || peer != XferPolicy::Default {
+    let peer_refuses = match peer {
+        XferPolicy::Default => false,
+        XferPolicy::DirectOnly => true,
+        XferPolicy::NoRelay => path == ConnState::Relay,
+    };
+    if own_refuses || peer_refuses {
         return Some(XferStatus::WaitDirect);
     }
-    if size >= threshold && !relay_ok {
+    // The receiver's yes for the line this side is on.
+    let agreed = match path {
+        ConnState::Bluetooth => bt_ok,
+        _ => relay_ok,
+    };
+    if size >= threshold && !agreed {
         return Some(XferStatus::NeedConfirm);
     }
     None
@@ -393,11 +404,12 @@ fn slow_path_from_code(code: i32) -> ConnState {
     }
 }
 
+/// An unknown tag (a newer sender) counts as the relay, the stricter line.
 fn path_from_tag(tag: u8) -> ConnState {
     match tag {
-        2 => ConnState::Relay,
+        1 => ConnState::Direct,
         3 => ConnState::Bluetooth,
-        _ => ConnState::Direct,
+        _ => ConnState::Relay,
     }
 }
 
@@ -588,6 +600,7 @@ pub(crate) async fn debug_request(
         offset: 0,
         policy: XferPolicy::Default as i32,
         relay_ok: true,
+        bt_ok: true,
     };
     write_frame(&mut send, &request).await?;
     let _ = send.finish();
@@ -772,6 +785,7 @@ async fn serve_stream(
             inner.settings().relay_policy,
             peer_policy,
             request.relay_ok,
+            request.bt_ok,
             size,
             threshold,
             watch.path(inner),
@@ -1053,6 +1067,10 @@ pub(crate) struct DownloadHandle {
     discard: Arc<AtomicBool>,
     /// Current transfer path, see [`path_atom`].
     path: Arc<AtomicU8>,
+    /// The slow line the download was last held on (asked about, or shown
+    /// as waiting), see [`path_atom`]; 0 before the first hold. A yes from
+    /// the user is for this line.
+    held_on: Arc<AtomicU8>,
 }
 
 fn path_atom(state: ConnState) -> u8 {
@@ -1248,6 +1266,7 @@ pub(crate) fn start_download(inner: &Arc<Inner>, item: ItemId) -> Result<()> {
         cancel: inner.shutdown.child_token(),
         discard: Arc::new(AtomicBool::new(false)),
         path: Arc::new(AtomicU8::new(0)),
+        held_on: Arc::new(AtomicU8::new(0)),
     };
     let task = DownloadTask {
         inner: inner.clone(),
@@ -1257,6 +1276,7 @@ pub(crate) fn start_download(inner: &Arc<Inner>, item: ItemId) -> Result<()> {
         cancel: handle.cancel.clone(),
         discard: handle.discard.clone(),
         path: handle.path.clone(),
+        held_on: handle.held_on.clone(),
         held_since: Mutex::new(None),
         asked: AtomicBool::new(false),
         started: Instant::now(),
@@ -1449,7 +1469,17 @@ pub(crate) fn confirm_relay(inner: &Inner, item: ItemId, allow: bool) -> Result<
         return Err(Error::NotFound(format!("file item {item}")));
     }
     let choice = if allow {
-        RelayChoice::Allow
+        // A yes is for the slow line the download is held on, and for that
+        // line only. Without one (no download running, or it was never
+        // held) there is nothing to agree to: the question comes again
+        // when the file is held.
+        let held_on = lock(&inner.downloads)
+            .get(&item)
+            .map(|h| path_from_atom(h.held_on.load(Ordering::Relaxed)));
+        let Some(choice) = held_on.and_then(RelayChoice::allow) else {
+            return Ok(());
+        };
+        choice
     } else {
         RelayChoice::Wait
     };
@@ -1593,6 +1623,7 @@ struct DownloadTask {
     cancel: CancellationToken,
     discard: Arc<AtomicBool>,
     path: Arc<AtomicU8>,
+    held_on: Arc<AtomicU8>,
     /// Since when the sending side has been holding the file back because
     /// its path is the relay.
     held_since: Mutex<Option<Instant>>,
@@ -1790,6 +1821,13 @@ impl DownloadTask {
 
     fn set_path(&self, path: ConnState) {
         self.path.store(path_atom(path), Ordering::Relaxed);
+    }
+
+    /// The download is held on the slow line `line`: shown as its path,
+    /// and the line a yes from the user will be for.
+    fn hold_on(&self, line: ConnState) {
+        self.set_path(line);
+        self.held_on.store(path_atom(line), Ordering::Relaxed);
     }
 
     fn current_path(&self) -> ConnState {
@@ -2013,12 +2051,20 @@ impl DownloadTask {
         let inner = &self.inner;
         let total = self.meta.size;
         permit.take();
-        self.set_path(slow_path_from_code(sender_path));
+        // The line this device sees itself on if that is a slow one; the
+        // sender's word only when it is not (the two ends can differ).
+        let own = watch.path(inner);
+        let line = if own.is_slow() {
+            own
+        } else {
+            slow_path_from_code(sender_path)
+        };
+        self.hold_on(line);
         let since = *lock(&self.held_since).get_or_insert_with(Instant::now);
         let held = since.elapsed();
         let ask = status == XferStatus::NeedConfirm
             && inner.settings().relay_policy != RelayPolicy::DirectOnly
-            && self.relay_choice() == RelayChoice::Unset
+            && self.relay_choice().open_for(line)
             && held >= inner.cfg.tuning.relay_grace;
         let state = inner.store.file(&self.item).ok().flatten().map(|r| r.state);
         if ask {
@@ -2115,8 +2161,8 @@ impl DownloadTask {
             // gives way to Bluetooth, or the other way round): show again.
             let line = watch.path(inner);
             let moved = line.is_slow() && line != self.current_path();
-            if moved {
-                self.set_path(line);
+            if line.is_slow() {
+                self.hold_on(line);
             }
             if shown != Some(show) || moved {
                 shown = Some(show);
@@ -2239,13 +2285,15 @@ impl DownloadTask {
             author: item.author.as_bytes().to_vec(),
             seq: item.seq,
             offset,
-            policy: if own_policy == RelayPolicy::DirectOnly {
-                XferPolicy::DirectOnly
-            } else {
-                XferPolicy::Default
+            policy: match own_policy {
+                RelayPolicy::Default => XferPolicy::Default,
+                RelayPolicy::DirectOnly => XferPolicy::DirectOnly,
+                RelayPolicy::Offline => XferPolicy::NoRelay,
             } as i32,
-            relay_ok: own_policy != RelayPolicy::DirectOnly
-                && self.relay_choice() == RelayChoice::Allow,
+            relay_ok: own_policy == RelayPolicy::Default
+                && self.relay_choice() == RelayChoice::AllowRelay,
+            bt_ok: own_policy != RelayPolicy::DirectOnly
+                && self.relay_choice() == RelayChoice::AllowBluetooth,
         };
         write_frame(&mut send, &request).await.map_err(transient)?;
         let _ = send.finish();
@@ -2277,9 +2325,9 @@ impl DownloadTask {
         // From here on the path shown is the one the sender reports: that
         // is the path the bytes really travel on.
         self.set_path(match proto::XferPath::try_from(header.path) {
-            Ok(proto::XferPath::Relay) => ConnState::Relay,
+            Ok(proto::XferPath::Direct) => ConnState::Direct,
             Ok(proto::XferPath::Bluetooth) => ConnState::Bluetooth,
-            _ => ConnState::Direct,
+            _ => ConnState::Relay,
         });
         *lock(&self.held_since) = None;
         self.asked.store(false, Ordering::Relaxed);
@@ -2412,101 +2460,90 @@ mod tests {
 
     #[test]
     fn receiver_gate_follows_the_design_table() {
-        use ConnState::{Direct, Relay};
-        use RelayChoice::{Allow, Unset, Wait};
-        use RelayPolicy::{Default, DirectOnly};
+        use ConnState::{Bluetooth, Direct, Relay};
+        use RelayChoice::{AllowBluetooth, AllowRelay, Unset, Wait};
+        use RelayPolicy::{Default, DirectOnly, Offline};
         let t = 20 * MB;
+        let gate = receiver_gate;
         // A direct path is always fine.
-        for policy in [Default, DirectOnly, RelayPolicy::Offline] {
-            assert_eq!(
-                receiver_gate(policy, Direct, 100 * MB, t, Unset),
-                Gate::Open
-            );
+        for policy in [Default, DirectOnly, Offline] {
+            assert_eq!(gate(policy, Direct, 100 * MB, t, Unset), Gate::Open);
         }
-        // Default: small files use the relay, large ones ask first.
-        assert_eq!(receiver_gate(Default, Relay, t - 1, t, Unset), Gate::Open);
-        assert_eq!(
-            receiver_gate(Default, Relay, t, t, Unset),
-            Gate::NeedConfirm
-        );
-        assert_eq!(receiver_gate(Default, Relay, t, t, Allow), Gate::Open);
-        assert_eq!(receiver_gate(Default, Relay, t, t, Wait), Gate::WaitDirect);
-        // DirectOnly: never over the relay, whatever the size or answer.
-        assert_eq!(
-            receiver_gate(DirectOnly, Relay, 1, t, Unset),
-            Gate::WaitDirect
-        );
-        assert_eq!(
-            receiver_gate(DirectOnly, Relay, 1, t, Allow),
-            Gate::WaitDirect
-        );
-        // Bluetooth is a slow line too: the same rules as the relay.
-        let bt = ConnState::Bluetooth;
-        assert_eq!(receiver_gate(Default, bt, t - 1, t, Unset), Gate::Open);
-        assert_eq!(receiver_gate(Default, bt, t, t, Unset), Gate::NeedConfirm);
-        assert_eq!(receiver_gate(Default, bt, t, t, Allow), Gate::Open);
-        assert_eq!(receiver_gate(Default, bt, t, t, Wait), Gate::WaitDirect);
-        assert_eq!(receiver_gate(DirectOnly, bt, 1, t, Allow), Gate::WaitDirect);
-        // `Offline` has no relay but may have Bluetooth: the size rule.
-        let off = RelayPolicy::Offline;
-        assert_eq!(receiver_gate(off, bt, t - 1, t, Unset), Gate::Open);
-        assert_eq!(receiver_gate(off, bt, t, t, Unset), Gate::NeedConfirm);
-        assert_eq!(receiver_gate(off, bt, t, t, Allow), Gate::Open);
+        // Default: small files use the slow line, large ones ask first.
+        for (line, yes, other_yes) in [
+            (Relay, AllowRelay, AllowBluetooth),
+            (Bluetooth, AllowBluetooth, AllowRelay),
+        ] {
+            assert_eq!(gate(Default, line, t - 1, t, Unset), Gate::Open);
+            assert_eq!(gate(Default, line, t, t, Unset), Gate::NeedConfirm);
+            assert_eq!(gate(Default, line, t, t, yes), Gate::Open);
+            assert_eq!(gate(Default, line, t, t, Wait), Gate::WaitDirect);
+            // A yes for the other slow line is no yes for this one.
+            assert_eq!(gate(Default, line, t, t, other_yes), Gate::NeedConfirm);
+            // DirectOnly: never, whatever the size or answer.
+            assert_eq!(gate(DirectOnly, line, 1, t, Unset), Gate::WaitDirect);
+            assert_eq!(gate(DirectOnly, line, 1, t, yes), Gate::WaitDirect);
+        }
+        // `Offline`: nothing over a relay; Bluetooth by the size rule.
+        assert_eq!(gate(Offline, Relay, 1, t, AllowRelay), Gate::WaitDirect);
+        assert_eq!(gate(Offline, Bluetooth, t - 1, t, Unset), Gate::Open);
+        assert_eq!(gate(Offline, Bluetooth, t, t, Unset), Gate::NeedConfirm);
+        assert_eq!(gate(Offline, Bluetooth, t, t, AllowBluetooth), Gate::Open);
         // A lost connection is not held at the gate; the read fails instead.
         assert_eq!(
-            receiver_gate(DirectOnly, ConnState::Offline, t, t, Unset),
+            gate(DirectOnly, ConnState::Offline, t, t, Unset),
             Gate::Open
         );
     }
 
     #[test]
     fn sender_applies_the_stricter_policy_to_its_own_path() {
-        use ConnState::{Direct, Relay};
+        use ConnState::{Bluetooth, Direct, Relay};
         let t = 20 * MB;
         let d = RelayPolicy::Default;
         let o = RelayPolicy::DirectOnly;
+        let off = RelayPolicy::Offline;
         let pd = XferPolicy::Default;
         let po = XferPolicy::DirectOnly;
+        let pn = XferPolicy::NoRelay;
+        let wait = Some(XferStatus::WaitDirect);
+        let ask = Some(XferStatus::NeedConfirm);
         // A direct path never holds anything back.
-        for own in [d, o, RelayPolicy::Offline] {
-            for peer in [pd, po] {
-                assert_eq!(sender_hold(own, peer, false, 100 * MB, t, Direct), None);
+        for own in [d, o, off] {
+            for peer in [pd, po, pn] {
+                let held = sender_hold(own, peer, false, false, 100 * MB, t, Direct);
+                assert_eq!(held, None);
             }
         }
-        // On the relay: either side's DirectOnly wins, whatever was agreed.
-        assert_eq!(
-            sender_hold(o, pd, true, 1, t, Relay),
-            Some(XferStatus::WaitDirect)
-        );
-        assert_eq!(
-            sender_hold(d, po, true, 1, t, Relay),
-            Some(XferStatus::WaitDirect)
-        );
-        assert_eq!(
-            sender_hold(RelayPolicy::Offline, pd, true, 1, t, Relay),
-            Some(XferStatus::WaitDirect)
-        );
-        // Both Default: small files go, large ones need the receiver's
-        // user to agree.
-        assert_eq!(sender_hold(d, pd, false, t - 1, t, Relay), None);
-        assert_eq!(
-            sender_hold(d, pd, false, t, t, Relay),
-            Some(XferStatus::NeedConfirm)
-        );
-        assert_eq!(sender_hold(d, pd, true, t, t, Relay), None);
-        // Bluetooth: the same, and `Offline` follows the size rule on it.
-        let bt = ConnState::Bluetooth;
-        assert_eq!(
-            sender_hold(o, pd, true, 1, t, bt),
-            Some(XferStatus::WaitDirect)
-        );
-        for own in [d, RelayPolicy::Offline] {
-            assert_eq!(sender_hold(own, pd, false, t - 1, t, bt), None);
-            assert_eq!(
-                sender_hold(own, pd, false, t, t, bt),
-                Some(XferStatus::NeedConfirm)
-            );
-            assert_eq!(sender_hold(own, pd, true, t, t, bt), None);
+        // Either side's DirectOnly wins on both slow lines, whatever was
+        // agreed.
+        for line in [Relay, Bluetooth] {
+            assert_eq!(sender_hold(o, pd, true, true, 1, t, line), wait);
+            assert_eq!(sender_hold(d, po, true, true, 1, t, line), wait);
+        }
+        // Nothing over a relay when either side uses none.
+        assert_eq!(sender_hold(off, pd, true, true, 1, t, Relay), wait);
+        assert_eq!(sender_hold(d, pn, true, true, 1, t, Relay), wait);
+        // Otherwise small files go, large ones need the receiver's user to
+        // agree to the line the sender is on; a yes for the other slow
+        // line does not count.
+        assert_eq!(sender_hold(d, pd, false, false, t - 1, t, Relay), None);
+        assert_eq!(sender_hold(d, pd, false, true, t, t, Relay), ask);
+        assert_eq!(sender_hold(d, pd, true, false, t, t, Relay), None);
+        for (own, peer) in [(d, pd), (off, pd), (d, pn), (off, pn)] {
+            assert_eq!(sender_hold(own, peer, false, false, t - 1, t, Bluetooth), None);
+            assert_eq!(sender_hold(own, peer, true, false, t, t, Bluetooth), ask);
+            assert_eq!(sender_hold(own, peer, false, true, t, t, Bluetooth), None);
+        }
+    }
+
+    #[test]
+    fn an_unknown_path_tag_counts_as_the_relay() {
+        assert_eq!(path_from_tag(1), ConnState::Direct);
+        assert_eq!(path_from_tag(2), ConnState::Relay);
+        assert_eq!(path_from_tag(3), ConnState::Bluetooth);
+        for tag in [4u8, 200, 255] {
+            assert_eq!(path_from_tag(tag), ConnState::Relay);
         }
     }
 

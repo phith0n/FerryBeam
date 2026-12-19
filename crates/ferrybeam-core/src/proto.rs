@@ -462,6 +462,9 @@ pub struct XferRequest {
     /// The receiver's user agreed to this file travelling over the relay.
     #[prost(bool, tag = "5")]
     pub relay_ok: bool,
+    /// The receiver's user agreed to this file travelling over Bluetooth.
+    #[prost(bool, tag = "6")]
+    pub bt_ok: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, prost::Enumeration)]
@@ -469,6 +472,9 @@ pub struct XferRequest {
 pub enum XferPolicy {
     Default = 0,
     DirectOnly = 1,
+    /// Nothing over a relay; Bluetooth as under `Default` (the receiver's
+    /// policy is `Offline`).
+    NoRelay = 2,
 }
 
 /// Path a transfer travels on, as seen by the sending side.

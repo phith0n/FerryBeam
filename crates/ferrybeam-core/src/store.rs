@@ -387,15 +387,40 @@ pub struct Snapshot {
     pub names: Vec<(DeviceId, String, Platform, Option<String>)>,
 }
 
-/// The user's answer to "send this file over the relay?".
+/// The user's answer to "send this file over the slow line?". A yes holds
+/// for the slow line it was given on only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RelayChoice {
     /// Not asked or not answered yet.
     Unset = 0,
     /// Continue over the relay.
-    Allow = 1,
+    AllowRelay = 1,
     /// Wait for a direct path.
     Wait = 2,
+    /// Continue over Bluetooth.
+    AllowBluetooth = 3,
+}
+
+impl RelayChoice {
+    /// The yes for the slow line `path`, if it is one.
+    pub fn allow(path: ConnState) -> Option<RelayChoice> {
+        match path {
+            ConnState::Relay => Some(RelayChoice::AllowRelay),
+            ConnState::Bluetooth => Some(RelayChoice::AllowBluetooth),
+            _ => None,
+        }
+    }
+
+    /// The user agreed to this file travelling over `path`.
+    pub fn allows(self, path: ConnState) -> bool {
+        RelayChoice::allow(path) == Some(self)
+    }
+
+    /// The user still has to be asked about `path`: no answer yet, or a
+    /// yes that was given for the other slow line.
+    pub fn open_for(self, path: ConnState) -> bool {
+        self != RelayChoice::Wait && !self.allows(path)
+    }
 }
 
 /// Local state of a file item.
@@ -1802,8 +1827,9 @@ fn file_from_row(
         src_mtime_ns: r.get(5)?,
         hash: hash.and_then(|h| h.try_into().ok()),
         relay_choice: match r.get::<_, i64>(7)? {
-            1 => RelayChoice::Allow,
+            1 => RelayChoice::AllowRelay,
             2 => RelayChoice::Wait,
+            3 => RelayChoice::AllowBluetooth,
             _ => RelayChoice::Unset,
         },
         error: r.get(8)?,
