@@ -52,8 +52,23 @@ const REQUEST_WAIT: Duration = Duration::from_secs(10);
 const STATUS_WRITE_TIMEOUT: Duration = Duration::from_secs(3);
 /// Join requests that can wait for an answer at once.
 const MAX_PENDING_REQUESTS: usize = 8;
-/// How long a pairing connection may take to send its request.
-const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a pairing connection may take to send its request (and its
+/// roster after it).
+const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(10);
+/// The same over Bluetooth: a link that has just come up can take seconds
+/// per packet (2026-11-24, Pixel 8: the request did not arrive within 5 s
+/// and the pairing failed; the retry took under a second). Only a device
+/// that showed a valid code gets a Bluetooth connection this far.
+const FIRST_FRAME_TIMEOUT_BLE: Duration = Duration::from_secs(15);
+
+/// How long the host waits for each of the joiner's first frames.
+fn first_frame_timeout(conn: &Connection) -> Duration {
+    if crate::ble_mgr::uses_ble(conn) {
+        FIRST_FRAME_TIMEOUT_BLE
+    } else {
+        FIRST_FRAME_TIMEOUT
+    }
+}
 /// Pairing connections one device may hold at a time.
 const MAX_PAIR_PER_SOURCE: u32 = 2;
 /// While a device waits for the answer to its request: how long the other
@@ -540,7 +555,7 @@ pub(crate) async fn serve(inner: &Arc<Inner>, conn: &Connection) -> Result<()> {
     let remote = DeviceId::from(conn.remote_id());
     // One device holds at most `MAX_PAIR_PER_SOURCE` of the slots, and a
     // connection that says nothing gives its slot back after
-    // `FIRST_FRAME_TIMEOUT`: the slots cannot be kept busy by one device
+    // `first_frame_timeout`: the slots cannot be kept busy by one device
     // opening connections and staying silent.
     let _source_slot = {
         let mut held = lock(&inner.pair_sources);
@@ -559,12 +574,13 @@ pub(crate) async fn serve(inner: &Arc<Inner>, conn: &Connection) -> Result<()> {
         conn.close(CLOSE_PROTOCOL.into(), b"busy");
         return Err(Error::InvalidState("too many pairing connections".into()));
     };
-    let (mut send, mut recv) = tokio::time::timeout(FIRST_FRAME_TIMEOUT, conn.accept_bi())
+    let first_frame = first_frame_timeout(conn);
+    let (mut send, mut recv) = tokio::time::timeout(first_frame, conn.accept_bi())
         .await
         .map_err(|_| Error::Network("no stream opened".into()))?
         .map_err(|e| Error::Network(e.to_string()))?;
     let request: proto::PairRequest =
-        read_frame_timeout(&mut recv, MAX_PAIR_REQUEST_FRAME, FIRST_FRAME_TIMEOUT).await?;
+        read_frame_timeout(&mut recv, MAX_PAIR_REQUEST_FRAME, first_frame).await?;
 
     let (check, voided) = {
         let mut state = lock(&inner.pairing);
@@ -604,7 +620,7 @@ pub(crate) async fn serve(inner: &Arc<Inner>, conn: &Connection) -> Result<()> {
     // Its roster follows the secret (read only now that the secret was
     // right: a stranger cannot make this device read a large frame).
     let theirs: proto::RosterHello =
-        match read_frame_timeout(&mut recv, MAX_PAIR_FRAME, FIRST_FRAME_TIMEOUT).await {
+        match read_frame_timeout(&mut recv, MAX_PAIR_FRAME, first_frame).await {
             Ok(roster) => roster,
             Err(e) => {
                 conn.close(CLOSE_PROTOCOL.into(), b"");

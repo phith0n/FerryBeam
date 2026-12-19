@@ -179,6 +179,11 @@ fn on_ble(conn: &Connection) -> Option<bool> {
     Some(is_ble(path.remote_addr()))
 }
 
+/// Whether any of the connection's paths goes over Bluetooth.
+pub(crate) fn uses_ble(conn: &Connection) -> bool {
+    conn.paths().iter().any(|p| is_ble(p.remote_addr()))
+}
+
 /// Whether a connection can only go over Bluetooth and no link to the
 /// other device is up: nothing it sends gets there until a new link is
 /// made. (Also when it has no open path at all.)
