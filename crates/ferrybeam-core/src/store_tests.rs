@@ -47,7 +47,6 @@ fn big_op(sk: &SecretKey, seq: u64, prev: Tag, size: usize) -> Op {
         seq,
         timestamp: hlc::compose(1, 0),
         prev: prev.to_vec(),
-        learned: Vec::new(),
         body: None,
     }
     .encode_to_vec();
@@ -832,38 +831,6 @@ fn the_certificates_of_many_removals_all_travel() {
     assert!(a.refuses(&victims[7]).unwrap().removed_self);
 }
 
-/// Review 3, item 4: what a device writes after it learned of a removal
-/// is not applied (nor passed on) by a device that has not learned of it.
-#[test]
-fn content_does_not_travel_past_what_its_author_knew() {
-    let a = dev("a");
-    let c = dev("c");
-    let d = dev("d");
-    let m = dev("m");
-    c.join(&a);
-    d.join(&a);
-    m.join(&a);
-    sync_all(&[&a, &c, &d, &m]);
-    a.remove(&m.id);
-    sync(&a, &c);
-    let secret = c.note("not for m");
-    assert_eq!(secret.learned, a.tags(&m.id));
-    // d gets c's text alone (as from the mailbox); it still takes m for a
-    // member.
-    let out = d.ingest(std::slice::from_ref(&secret));
-    assert!(out.is_noop() && out.gated);
-    assert!(d.active().contains(&m.id));
-    assert!(d.notes().is_empty());
-    m.pull(&d);
-    assert!(m.notes().is_empty(), "nothing to pass on");
-    // With the certificate (from anybody) the text is applied.
-    let out = d.groups(&c.tail());
-    assert_eq!(out.removed_members, vec![m.id]);
-    assert_eq!(d.notes(), vec!["not for m"]);
-    // The next operation of c announces nothing again.
-    assert!(c.note("more").learned.is_empty());
-}
-
 /// Review 3, item 9: a tag that is void takes no further cut-offs; nothing
 /// is kept, nothing is sent again.
 #[test]
@@ -1281,101 +1248,6 @@ fn a_refusal_carries_the_fork_and_the_certificates() {
         .last()
         .is_some_and(|op| op.as_removal(&a.circle()).is_some())));
     assert!(a.refuses(&n).unwrap().removed_self);
-}
-
-/// Fourth review, item 4 (p4c): tags a member announces as removed that
-/// are on no log held here are noted (32 bytes each, limited per author),
-/// never turned into certificates, and never announced again by this
-/// device. An author beyond the limit is not applied any further.
-#[test]
-fn announced_tags_that_do_not_exist_are_bounded_and_not_echoed() {
-    let a = dev("a");
-    let m = dev("m");
-    m.join(&a);
-    sync(&a, &m);
-    let rows = |table: &str| -> i64 {
-        a.store
-            .lock()
-            .unwrap()
-            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
-            .unwrap()
-    };
-    let (mut seq, mut prev) = a.tip(&m.id);
-    let mut applied = 0;
-    for i in 0..12u32 {
-        let learned: Vec<Tag> = (0..128u32)
-            .map(|j| {
-                let mut t = [0x5a; 32];
-                t[..4].copy_from_slice(&(i * 128 + j).to_be_bytes());
-                t
-            })
-            .collect();
-        let op = Op::create_with(
-            &m.sk,
-            seq + 1,
-            hlc::compose(1, 0),
-            prev,
-            learned,
-            Some(note_body(&format!("m{i}"))),
-        )
-        .unwrap();
-        seq += 1;
-        prev = op.hash;
-        // With a "certificate" for one of them: not kept (not on a log).
-        let fake = m.forge_removal(
-            1_000_000 + u64::from(i),
-            [1; 32],
-            m.tags(&m.id)[0],
-            &a.id,
-            op.learned[0],
-            (0, ZERO),
-        );
-        a.groups(&[vec![fake]]);
-        if !a.ingest(std::slice::from_ref(&op)).is_noop() {
-            applied += 1;
-        }
-    }
-    assert_eq!(applied, 8, "1024 tags; then no more of this author");
-    assert_eq!(rows("noted"), MAX_NOTED_PER_AUTHOR);
-    assert_eq!(rows("cuts"), 0);
-    assert_eq!(a.store.stalled_author().unwrap(), Some(m.id));
-    assert!(a.note("a goes on").learned.is_empty(), "nothing to pass on");
-    assert!(a.is_in());
-}
-
-/// A tag announced as removed before its admission was held here does not
-/// count when the admission arrives without a removal: content must not
-/// reach a device its author knew to be out. It ends when the announcer
-/// is no longer a member (or a removal arrives).
-#[test]
-fn an_announced_tag_does_not_count_before_its_removal_is_known() {
-    let a = dev("a");
-    let b = dev("b");
-    let c = dev("c");
-    b.join(&a);
-    c.join(&a);
-    sync_all(&[&a, &b, &c]);
-    let z = dev("z");
-    let add_z = z.join(&b);
-    // c (by hand) announces z's tag as removed; a has not seen b's log.
-    let (cs, ch) = a.tip(&c.id);
-    let said = Op::create_with(
-        &c.sk,
-        cs + 1,
-        hlc::compose(1, 0),
-        ch,
-        vec![add_z.hash],
-        Some(note_body("after z was removed")),
-    )
-    .unwrap();
-    assert!(!a.ingest(std::slice::from_ref(&said)).is_noop());
-    // b's log arrives: the admission is there, no removal is known.
-    let out = a.ingest(&b.all_ops());
-    assert!(!a.active().contains(&z.id), "held back");
-    assert!(out.gated, "the certificate is asked for");
-    // c is removed: what it said no longer holds z back.
-    a.remove(&c.id);
-    assert!(a.active().contains(&z.id));
 }
 
 /// A join that does not complete leaves nothing behind of what it brought
@@ -3182,7 +3054,6 @@ fn b3_large_operations_are_refused() {
         seq: seq + 2,
         timestamp: 1,
         prev: [1; 32].to_vec(),
-        learned: Vec::new(),
         body: None,
     }
     .encode_to_vec();
@@ -3192,58 +3063,6 @@ fn b3_large_operations_are_refused() {
         signature: vec![0; 64],
     };
     assert!(matches!(Op::verify(&signed), Err(Error::Protocol(_))));
-}
-
-/// B4: every member that announced a tag as removed holds it back, so the
-/// order in which their operations arrived does not change the member list.
-#[test]
-fn b4_any_announcer_holds_a_tag_back_whatever_the_order() {
-    let f = dev("f");
-    let b = dev("b");
-    let c = dev("c");
-    let r = dev("r");
-    let x = dev("x");
-    let v1 = dev("v1");
-    let v2 = dev("v2");
-    for d in [&b, &c, &r, &x, &v1, &v2] {
-        d.join(&f);
-    }
-    sync_all(&[&f, &b, &c, &r, &x, &v1, &v2]);
-    let z = dev("z");
-    z.join(&x);
-    r.pull(&x);
-    r.remove(&z.id);
-    b.pull(&r);
-    c.pull(&r);
-    let nb = b.note("b, after z was removed");
-    let nc = c.note("c, after z was removed");
-    v1.ingest(std::slice::from_ref(&nc));
-    v1.ingest(std::slice::from_ref(&nb));
-    v2.ingest(std::slice::from_ref(&nb));
-    v2.ingest(std::slice::from_ref(&nc));
-    v1.ingest(&x.all_ops());
-    v2.ingest(&x.all_ops());
-    assert!(!v1.active().contains(&z.id) && !v2.active().contains(&z.id));
-    // f removes c (one of the two announcers): b still holds z back, on
-    // both devices.
-    f.remove(&c.id);
-    for v in [&v1, &v2] {
-        v.ingest(&f.all_ops());
-        v.groups(&f.tail());
-    }
-    assert!(!v1.active().contains(&z.id), "b still holds z back on v1");
-    assert!(!v2.active().contains(&z.id));
-    assert_eq!(v1.active(), v2.active());
-    // Both announcements are noted, per announcer.
-    let rows = |d: &Dev| -> i64 {
-        d.store
-            .lock()
-            .unwrap()
-            .query_row("SELECT COUNT(*) FROM noted", [], |r| r.get(0))
-            .unwrap()
-    };
-    assert_eq!(rows(&v1), 2);
-    assert_eq!(rows(&v2), 2);
 }
 
 /// B1 (a): a device that finds itself removed by a device the others

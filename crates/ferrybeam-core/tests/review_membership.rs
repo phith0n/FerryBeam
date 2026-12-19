@@ -249,7 +249,6 @@ fn big_signed(sk: &SecretKey, seq: u64, prev: Tag, size: usize) -> proto::Signed
         seq,
         timestamp: hlc::compose(1, 0),
         prev: prev.to_vec(),
-        learned: Vec::new(),
         body: None,
     }
     .encode_to_vec();
@@ -302,141 +301,6 @@ fn regression_item3_the_fork_comes_first_in_a_refusal() {
     let out = n.groups(&proofs);
     assert!(out.removed_self);
     assert!(out.forked.contains(&m.id) || n.store.leaving().unwrap());
-}
-
-// ================================================================ A. fourth round, item 4
-
-/// Item 4 (B4), the order of announcements. Before the fix `noted` kept
-/// **one** announcer per tag, so which member's announcement held a tag
-/// back depended on which operation was applied first, and two devices
-/// holding the same logs and certificates disagreed on whether the removed
-/// device `z` is a member (against 13.6, fourth bullet).
-///
-/// Fixed (18.2 B4): every (tag, announcer) pair is kept and the tag is held
-/// back while *any* announcer is a member, so v1 and v2 agree.
-#[test]
-fn fixed_noted_keeps_every_announcer_and_order_does_not_change_the_member_list() {
-    let f = dev("f");
-    let b = dev("b");
-    let c = dev("c");
-    let r = dev("r");
-    let x = dev("x");
-    let v1 = dev("v1");
-    let v2 = dev("v2");
-    for d in [&b, &c, &r, &x, &v1, &v2] {
-        d.join(&f);
-    }
-    sync_all(&[&f, &b, &c, &r, &x, &v1, &v2]);
-
-    // z joins through x; r removes it; b and c learn it from r and write
-    // on (their next operations announce z's tag as removed).
-    let z = dev("z");
-    let add_z = z.join(&x);
-    r.pull(&x);
-    r.remove(&z.id);
-    b.pull(&r);
-    c.pull(&r);
-    let nb = b.note("b, after z was removed");
-    let nc = c.note("c, after z was removed");
-    assert_eq!(nb.learned, vec![add_z.hash]);
-    assert_eq!(nc.learned, vec![add_z.hash]);
-
-    // v1 and v2 get the two operations (say, from the mailbox) in
-    // different orders; neither holds z's admission yet.
-    assert!(!v1.ingest(std::slice::from_ref(&nc)).is_noop());
-    assert!(!v1.ingest(std::slice::from_ref(&nb)).is_noop());
-    assert!(!v2.ingest(std::slice::from_ref(&nb)).is_noop());
-    assert!(!v2.ingest(std::slice::from_ref(&nc)).is_noop());
-    // x's log arrives (z's admission). Both hold z back: fine so far.
-    v1.ingest(&x.all_ops());
-    v2.ingest(&x.all_ops());
-    assert!(!v1.active().contains(&z.id));
-    assert!(!v2.active().contains(&z.id));
-
-    // f removes c, and both get exactly that.
-    f.remove(&c.id);
-    let f_ops = f.all_ops();
-    v1.ingest(&f_ops);
-    v2.ingest(&f_ops);
-    let f_tail = f.tail();
-    v1.groups(&f_tail);
-    v2.groups(&f_tail);
-
-    // Same logs (every log held, compared position and hash; the version
-    // vectors differ only in that it lists z on v1), same certificates ...
-    for d in [&f, &b, &c, &r, &x, &z, &v1, &v2] {
-        assert_eq!(v1.tip(&d.id), v2.tip(&d.id));
-    }
-    assert_eq!(v1.store.op_count().unwrap(), v2.store.op_count().unwrap());
-    let hashes = |d: &Dev| -> BTreeSet<Tag> {
-        d.tail()
-            .iter()
-            .filter_map(|g| g.last().map(|op| op.hash))
-            .collect()
-    };
-    assert_eq!(hashes(&v1), hashes(&v2));
-    assert!(!v1.active().contains(&c.id) && !v2.active().contains(&c.id));
-    // ... same member list: b (still a member) announced the tag on both,
-    // so z is held back on both, whatever came first.
-    assert!(!v1.active().contains(&z.id), "v1 holds z back");
-    assert!(!v2.active().contains(&z.id), "v2 holds z back");
-    assert_eq!(v1.active(), v2.active());
-
-    // Once the certificate arrives, both still agree.
-    v1.pull(&r);
-    v2.pull(&r);
-    assert!(!v1.active().contains(&z.id));
-    assert_eq!(v1.active(), v2.active());
-}
-
-/// Item 4, the other half: a tag on a log held here that a member
-/// announced is never "noted": the operation waits for the certificate
-/// (and is not applied in the meantime), however the announcer phrases it.
-/// A non-member cannot use announcements to hold anybody back.
-#[test]
-fn attempt_item4_announcements_by_removed_devices_hold_nobody_back() {
-    let f = dev("f");
-    let m = dev("m");
-    let x = dev("x");
-    let v = dev("v");
-    for d in [&m, &x, &v] {
-        d.join(&f);
-    }
-    sync_all(&[&f, &m, &x, &v]);
-    // m announces a tag that does not exist on v yet (in an operation
-    // within the log v accepts), then is removed with a cut-off after it.
-    let z = dev("z");
-    let add_z = z.join(&x);
-    let (ms, mh) = v.tip(&m.id);
-    let said = Op::create_with(
-        &m.sk,
-        ms + 1,
-        hlc::compose(1, 0),
-        mh,
-        vec![add_z.hash],
-        Some(note_body("m says z is out")),
-    )
-    .unwrap();
-    assert!(!v.ingest(std::slice::from_ref(&said)).is_noop());
-    f.ingest(std::slice::from_ref(&said));
-    f.remove(&m.id);
-    v.pull(&f);
-    assert!(!v.active().contains(&m.id));
-    // x's log with z's admission: m is out, so its word holds nobody back.
-    v.ingest(&x.all_ops());
-    assert!(v.active().contains(&z.id));
-    // And m signing more announcements after its cut-off is refused.
-    let later = Op::create_with(
-        &m.sk,
-        ms + 2,
-        hlc::compose(2, 0),
-        said.hash,
-        vec![v.tags(&x.id)[0]],
-        Some(note_body("m says x is out")),
-    )
-    .unwrap();
-    assert_eq!(v.ingest(std::slice::from_ref(&later)).refused, 1);
-    assert!(v.active().contains(&x.id));
 }
 
 // ================================================================ A. fourth round, item 7 (walked)
@@ -755,12 +619,14 @@ fn fixed_undecided_then_out_for_good_loses_its_deliveries() {
     assert_eq!(a.delivery(&msg, &d.id), DeliveryState::Cancelled);
 }
 
-/// B, `membership_views` did not change the evaluation: for the states a
-/// device goes through (member, held back by an announcement, undecided
-/// below a cut-off, out), `tags_of`/`active` and `not_out_for_good` agree
-/// with what the rules say. (Regression for the split in 28e5f9a.)
+/// B, after `learned` was taken out of the ledger (`docs/p2p-design.md`
+/// 18.2): an operation of a member that knew of a removal is applied at
+/// once by a device that does not know of it yet (nothing waits, nothing
+/// is held back), and `active` and `not_out_for_good` follow the rules in
+/// every state the removed device goes through. (Replaces the regression
+/// test for the `membership_views` split, which is gone.)
 #[test]
-fn regression_membership_views_split_keeps_the_member_list() {
+fn regression_without_learned_nothing_waits_and_the_member_list_follows_the_rules() {
     let a = dev("a");
     let b = dev("b");
     let c = dev("c");
@@ -768,25 +634,20 @@ fn regression_membership_views_split_keeps_the_member_list() {
     c.join(&a);
     sync_all(&[&a, &b, &c]);
     let z = dev("z");
-    let add_z = z.join(&b);
-    // c announces z as removed before a holds b's log.
-    let (cs, ch) = a.tip(&c.id);
-    let said = Op::create_with(
-        &c.sk,
-        cs + 1,
-        hlc::compose(1, 0),
-        ch,
-        vec![add_z.hash],
-        Some(note_body("z is out")),
-    )
-    .unwrap();
-    a.ingest(std::slice::from_ref(&said));
+    z.join(&b);
     a.ingest(&b.all_ops());
-    // Held back: not active, but not out for good either.
-    assert!(!a.active().contains(&z.id));
+    assert!(a.active().contains(&z.id));
     assert!(a.store.not_out_for_good().unwrap().contains(&z.id));
-    // The removal arrives (b removes z): out for good.
+    // b removes z; c learns it and writes on.
     b.remove(&z.id);
+    c.pull(&b);
+    assert!(!c.active().contains(&z.id));
+    let said = c.note("written after z was removed");
+    // a has not learned of the removal: c's operation is applied at once.
+    let out = a.ingest(std::slice::from_ref(&said));
+    assert_eq!(out.applied.len(), 1, "nothing waits for the removal");
+    assert!(a.active().contains(&z.id));
+    // The removal arrives: out for good.
     a.pull(&b);
     assert!(!a.active().contains(&z.id));
     assert!(!a.store.not_out_for_good().unwrap().contains(&z.id));
@@ -1323,7 +1184,6 @@ fn padded_add_signed(
         seq,
         timestamp: hlc::compose(1, 0),
         prev: [9; 32].to_vec(),
-        learned: Vec::new(),
         body: Some(proto::op_payload::Body::MemberAdd(proto::MemberAddBody {
             circle_id: circle.as_bytes().to_vec(),
             device: device.as_bytes().to_vec(),

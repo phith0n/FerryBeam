@@ -1,4 +1,4 @@
-//! Sync protocol (`ferrybeam/sync/2`).
+//! Sync protocol (`ferrybeam/sync/3`).
 //!
 //! One bidirectional stream per connection, opened by the dialer. Both sides
 //! send a `Hello` with their circle id and version vector. Then each side
@@ -131,12 +131,6 @@ fn my_vv(inner: &Inner) -> Result<Vec<proto::VvEntry>> {
         })
         .collect())
 }
-
-/// How long after asking a peer to send everything again (because an
-/// operation waits for a removal) it may be asked once more without
-/// anything having changed, and after how long of waiting the user is told.
-const RESYNC_RETRY: Duration = Duration::from_secs(600);
-const STALL_NOTICE: Duration = Duration::from_secs(5);
 
 /// True when the peer holds more of this device's own log than this device
 /// does: the data directory was restored from an older copy.
@@ -894,11 +888,6 @@ async fn run_session(inner: Arc<Inner>, s: Session, send: SendStream, mut recv: 
     let mut deferred: Vec<Op> = Vec::new();
     let mut close_code = CLOSE_OK;
     let mut forks_told = std::collections::HashSet::new();
-    // When the peer was last asked to send everything again because an
-    // operation waits for a removal (see `Op::learned`). It is asked once;
-    // again only when it sent certificates that changed something here, or
-    // after `RESYNC_RETRY`.
-    let mut asked_again: Option<tokio::time::Instant> = None;
     loop {
         // Not cancel safe, which is fine: the session ends on cancellation.
         let next = tokio::select! {
@@ -927,7 +916,6 @@ async fn run_session(inner: Arc<Inner>, s: Session, send: SendStream, mut recv: 
                 let sender_vv = vv_from_proto(&ops.vv);
                 let conflicts = tip_conflicts(&inner, &ops.vv, &mut forks_told);
                 let rewound = ops_vv_behind(&inner, &sender_vv);
-                let mut gated = false;
                 if !ops.ops.is_empty() || !deferred.is_empty() {
                     let carry = std::mem::take(&mut deferred);
                     match verify_and_ingest(&inner, ops.ops, carry).await {
@@ -935,7 +923,6 @@ async fn run_session(inner: Arc<Inner>, s: Session, send: SendStream, mut recv: 
                             // Operations that cannot be applied yet wait
                             // in the store; nothing to carry here.
                             outcome.deferred.clear();
-                            gated = outcome.gated;
                             let stashed = outcome.stashed_bytes;
                             inner.after_ingest(outcome, Some(peer));
                             if !charge_stash(&inner, &peer, stashed) {
@@ -963,26 +950,12 @@ async fn run_session(inner: Arc<Inner>, s: Session, send: SendStream, mut recv: 
                     s.peer_backlog_done.store(true, Ordering::Relaxed);
                     s.peer_ready.notify_one();
                 }
-                // An operation waits for a removal its author knew of: ask
-                // the peer to send again what it has (certificates first).
                 let have = match my_vv(&inner) {
                     Ok(vv) => {
-                        let ask =
-                            gated && asked_again.is_none_or(|at| at.elapsed() >= RESYNC_RETRY);
-                        if ask {
-                            asked_again = Some(tokio::time::Instant::now());
-                        } else if gated
-                            && asked_again.is_some_and(|at| at.elapsed() >= STALL_NOTICE)
-                        {
-                            // Asked, answered, still waiting: the peer
-                            // does not have it either.
-                            let about = inner.store.stalled_author().ok().flatten();
-                            inner.sync_stalled(about.unwrap_or(peer));
-                        }
                         if rewound {
                             inner.log_rewound();
                         }
-                        proto::SyncHave { vv, resync: ask }
+                        proto::SyncHave { vv, resync: false }
                     }
                     Err(e) => {
                         warn!("cannot read version vector: {e}");
@@ -1015,10 +988,6 @@ async fn run_session(inner: Arc<Inner>, s: Session, send: SendStream, mut recv: 
             Some(Kind::Certs(certs)) => {
                 match verify_and_ingest_groups(&inner, certs.groups).await {
                     Ok(outcome) => {
-                        if outcome.tail_changed || outcome.members_changed {
-                            // Something new: worth asking again if needed.
-                            asked_again = None;
-                        }
                         inner.after_ingest(outcome, Some(peer));
                     }
                     Err(e) => {

@@ -243,67 +243,6 @@ async fn leaving_does_not_end_on_a_refusal_that_shows_nothing() {
     let _ = e;
 }
 
-/// An operation waiting for a removal nobody can supply: the peer is asked
-/// once to send everything again, not over and over; the user is told
-/// which member it is about.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn waiting_for_a_removal_does_not_loop() {
-    let relay = relay().await;
-    let a = Peer::start("alpha", Opts::relay(&relay)).await;
-    let b = Peer::start("beta", Opts::relay(&relay)).await;
-    let c = Peer::start("gamma", Opts::relay(&relay)).await;
-    pair(&a, &b).await;
-    pair(&a, &c).await;
-    synced(&[&a, &b, &c]).await;
-    let c_id = c.id();
-    let c = c.stop().await;
-    // c's next operation (by hand) says b's tag is removed. No such
-    // removal exists anywhere.
-    let (c_key, _) = keystore::load_or_create(&c.dir(), &PlainKeyProtector).unwrap();
-    let (seq, tip) = a.debug_log_tip(c_id);
-    let op = Op::create_with(
-        &c_key,
-        seq + 1,
-        1,
-        tip,
-        vec![a.debug_tags(b.id())[0]],
-        Some(OpBody::DeviceInfo {
-            name: "never applied".into(),
-            platform: ferrybeam_core::Platform::Cli,
-            relay_url: None,
-        }),
-    )
-    .unwrap();
-    let mut events = a.events();
-    a.debug_ingest(&[op]).unwrap();
-    let before = b.debug_backlogs_sent();
-    // b goes on writing to its log (renames: ledger operations).
-    for i in 0..16 {
-        b.rename(&format!("b {i}")).unwrap();
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    }
-    let b_id = b.id();
-    let name_of = |p: &Peer, id: ferrybeam_core::DeviceId| {
-        p.circle()
-            .unwrap()
-            .members
-            .into_iter()
-            .find(|m| m.id == id)
-            .map(|m| m.name)
-    };
-    let ok = wait_until(LONG, || name_of(&a, b_id).as_deref() == Some("b 15")).await;
-    assert!(ok, "b's operations are applied all the same");
-    let resent = b.debug_backlogs_sent() - before;
-    assert!(resent <= 2, "b sent its whole backlog {resent} times");
-    let about = wait_event(&mut events, Duration::from_secs(5), |e| match e {
-        Event::Error { code, device, .. } if *code == ErrorCode::SyncStalled => *device,
-        _ => None,
-    })
-    .await;
-    assert_eq!(about, Some(c_id));
-    assert_ne!(name_of(&a, c_id).as_deref(), Some("never applied"));
-}
-
 /// A join interrupted by a restart is given up after the timeout: the
 /// device is on its own again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

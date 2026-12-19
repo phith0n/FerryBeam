@@ -1,4 +1,4 @@
-//! File transfer (`ferrybeam/xfer/2`).
+//! File transfer (`ferrybeam/xfer/3`).
 //!
 //! The receiver pulls. For every file it opens one bidirectional stream on
 //! the transfer connection to a device that holds the file and sends

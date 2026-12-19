@@ -23,13 +23,9 @@ pub struct OpPayload {
     /// Hash of the author's previous operation (32 bytes; zero for seq 1).
     #[prost(bytes = "vec", tag = "4")]
     pub prev: Vec<u8>,
-    /// Tags (32 bytes each) the author has learned to be removed since its
-    /// previous operation. A receiver applies this operation only once it
-    /// knows a removal of each of them.
-    #[prost(bytes = "vec", repeated, tag = "5")]
-    pub learned: Vec<Vec<u8>>,
-    /// Fields 10, 11 and 12 (text, file, tombstone) are retired: content
-    /// travels as messages ([`MsgPayload`]), not in the ledger.
+    /// Field 5 (`learned`, removals the author knew of) is retired: never
+    /// reuse it. Fields 10, 11 and 12 (text, file, tombstone) are retired:
+    /// content travels as messages ([`MsgPayload`]), not in the ledger.
     #[prost(oneof = "op_payload::Body", tags = "13, 14, 15")]
     pub body: Option<op_payload::Body>,
 }

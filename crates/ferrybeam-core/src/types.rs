@@ -937,8 +937,8 @@ pub enum Event {
         message: String,
         /// Related item, if any.
         item: Option<ItemId>,
-        /// Related device, if any: the member in `member_forked`,
-        /// `not_recognized` and `sync_stalled`.
+        /// Related device, if any: the member in `member_forked` and
+        /// `not_recognized`.
         device: Option<DeviceId>,
     },
     /// FerryBeam uses a lot of space or the device runs out of it (checked

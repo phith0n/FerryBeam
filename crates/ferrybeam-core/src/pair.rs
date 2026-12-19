@@ -1,4 +1,4 @@
-//! Pairing protocol (`ferrybeam/pair/2`).
+//! Pairing protocol (`ferrybeam/pair/3`).
 //!
 //! The joiner dials the host with the addresses from the ticket and sends
 //! the one-time secret together with its name and platform. The host checks

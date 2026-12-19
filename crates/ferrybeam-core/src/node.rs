@@ -77,8 +77,6 @@ pub(crate) struct Inner {
     pub tail: watch::Sender<u64>,
     /// When the user was last told that a member refuses this device.
     pub not_recognized_at: Mutex<Option<std::time::Instant>>,
-    /// When the user was last told that operations cannot be applied.
-    pub stalled_at: Mutex<Option<std::time::Instant>>,
     /// The user was told that this device's log was rolled back.
     pub log_rewound_told: std::sync::atomic::AtomicBool,
     /// Operations in certificates a device presented in hellos, per device
@@ -180,22 +178,6 @@ impl Inner {
             item: None,
             device: Some(device),
         });
-    }
-
-    /// Operations of `peer`'s circle cannot be applied here and asking
-    /// again does not help. Told to the user once in a while.
-    pub(crate) fn sync_stalled(&self, about: DeviceId) {
-        let now = std::time::Instant::now();
-        let mut last = lock(&self.stalled_at);
-        if last.is_some_and(|t| now.duration_since(t) < Duration::from_secs(600)) {
-            return;
-        }
-        *last = Some(now);
-        self.emit_error_about(
-            ErrorCode::SyncStalled,
-            format!("operations of member {} cannot be applied", about.short()),
-            about,
-        );
     }
 
     /// A peer holds more of this device's own log than this device does.
@@ -912,7 +894,6 @@ impl Node {
             resync: watch::channel(0).0,
             tail: watch::channel(0).0,
             not_recognized_at: Mutex::new(None),
-            stalled_at: Mutex::new(None),
             log_rewound_told: Default::default(),
             hello_budget: Mutex::new(Default::default()),
             backlogs_sent: Default::default(),

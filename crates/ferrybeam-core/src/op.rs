@@ -22,7 +22,7 @@ pub const OP_DOMAIN: &[u8] = b"ferrybeam/op/2\0";
 const HASH_DOMAIN: &[u8] = b"ferrybeam/op-hash/1\0";
 /// Largest encoded operation payload accepted from a peer. The ledger holds
 /// membership operations and device information only: the largest
-/// legitimate one (a removal announcing 128 tags) is under 5 KiB.
+/// legitimate one is well under 1 KiB.
 pub const MAX_OP_BYTES: usize = 16 * 1024;
 /// Largest device name (bytes).
 pub const MAX_DEVICE_NAME_BYTES: usize = 128;
@@ -30,8 +30,6 @@ pub const MAX_DEVICE_NAME_BYTES: usize = 128;
 pub const MAX_URL_BYTES: usize = 512;
 /// Most admission tags one removal can revoke.
 pub const MAX_REMOVED_TAGS: usize = 1;
-/// Most tags one operation may announce as removed (see [`Op::learned`]).
-pub const MAX_LEARNED: usize = 128;
 
 /// Kind of an operation, as stored in the database.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,13 +94,6 @@ pub enum OpBody {
 
 fn tag_from(bytes: &[u8]) -> Option<Tag> {
     bytes.try_into().ok()
-}
-
-fn learned_from(tags: &[Vec<u8>]) -> Option<Vec<Tag>> {
-    if tags.len() > MAX_LEARNED {
-        return None;
-    }
-    tags.iter().map(|t| tag_from(t)).collect()
 }
 
 impl OpBody {
@@ -259,11 +250,6 @@ pub struct Op {
     pub prev: Tag,
     /// Hash of this operation.
     pub hash: Tag,
-    /// Tags the author learned to be removed since its previous operation.
-    /// The operation is applied only by a device that knows a removal of
-    /// each of them: content does not travel past what its author knew
-    /// about who is out.
-    pub learned: Vec<Tag>,
     /// Decoded body.
     pub body: OpBody,
     /// Exact signed bytes.
@@ -291,36 +277,16 @@ impl Op {
     /// Creates and signs a new local operation that follows the operation
     /// with hash `prev` (zero for the first one).
     pub fn create(secret: &SecretKey, seq: u64, ts: u64, prev: Tag, body: OpBody) -> Result<Op> {
-        Self::create_with(secret, seq, ts, prev, Vec::new(), Some(body))
-    }
-
-    /// Like [`Op::create`], announcing `learned`. Without a body the
-    /// operation only carries the announcement.
-    pub fn create_with(
-        secret: &SecretKey,
-        seq: u64,
-        ts: u64,
-        prev: Tag,
-        learned: Vec<Tag>,
-        body: Option<OpBody>,
-    ) -> Result<Op> {
-        if let Some(body) = &body {
-            body.validate_local()?;
-        }
-        if learned.len() > MAX_LEARNED {
-            return Err(Error::TooLarge("too many announcements".into()));
-        }
+        body.validate_local()?;
         let author = DeviceId::from(secret.public());
         let payload = proto::OpPayload {
             author: author.as_bytes().to_vec(),
             seq,
             timestamp: ts,
             prev: prev.to_vec(),
-            learned: learned.iter().map(|t| t.to_vec()).collect(),
-            body: body.as_ref().and_then(OpBody::to_proto),
+            body: body.to_proto(),
         }
         .encode_to_vec();
-        let body = body.unwrap_or(OpBody::Unknown);
         if payload.len() > MAX_OP_BYTES {
             return Err(Error::TooLarge("operation is too large".into()));
         }
@@ -331,7 +297,6 @@ impl Op {
             ts,
             prev,
             hash: op_hash(&payload),
-            learned,
             body,
             payload,
             signature,
@@ -380,8 +345,6 @@ impl Op {
             ts: payload.timestamp,
             prev,
             hash: op_hash(&signed.payload),
-            learned: learned_from(&payload.learned)
-                .ok_or_else(|| Error::Protocol("malformed announcement".into()))?,
             body: OpBody::from_proto(payload.body),
             payload: signed.payload.clone(),
             signature: signed.signature.clone(),
@@ -402,8 +365,6 @@ impl Op {
             ts: p.timestamp,
             prev,
             hash: op_hash(&payload),
-            learned: learned_from(&p.learned)
-                .ok_or_else(|| Error::Storage("corrupt stored announcement".into()))?,
             body: OpBody::from_proto(p.body),
             payload,
             signature,
@@ -558,7 +519,6 @@ mod tests {
         let victim = SecretKey::generate();
         let attacker = SecretKey::generate();
         let payload = proto::OpPayload {
-            learned: Vec::new(),
             author: victim.public().as_bytes().to_vec(),
             seq: 1,
             timestamp: 5,
@@ -593,7 +553,6 @@ mod tests {
         let sk = SecretKey::generate();
         for (seq, ts) in [(0u64, 5u64), (u64::MAX, 5), (1, u64::MAX)] {
             let payload = proto::OpPayload {
-                learned: Vec::new(),
                 author: sk.public().as_bytes().to_vec(),
                 seq,
                 timestamp: ts,
@@ -633,7 +592,6 @@ mod tests {
         let sk = SecretKey::generate();
         let signed = |body: Option<Body>, extra: &[u8]| {
             let mut payload = proto::OpPayload {
-                learned: Vec::new(),
                 author: sk.public().as_bytes().to_vec(),
                 seq: 3,
                 timestamp: 5,

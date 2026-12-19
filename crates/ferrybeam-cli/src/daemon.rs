@@ -309,11 +309,6 @@ impl Printer {
                         let who = device.map(|d| d.short()).unwrap_or_else(|| "<设备>".into());
                         println!("{now} 建议：运行 `ferrybeam remove {who}` 把它移出设备圈");
                     }
-                    ErrorCode::SyncStalled => {
-                        if let Some(d) = device {
-                            println!("{now} 与设备 {} 的同步在等待它补发移除凭证", d.short());
-                        }
-                    }
                     _ => {}
                 }
             }

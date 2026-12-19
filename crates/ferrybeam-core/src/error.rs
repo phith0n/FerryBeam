@@ -53,12 +53,6 @@ pub enum Error {
     /// repairs it.
     #[error("another member does not recognize this device")]
     NotRecognized,
-    /// Operations of a member cannot be applied here: they wait for a
-    /// removal that no connected device could supply, or the member
-    /// announces removals of tags that do not exist (event only). If it
-    /// lasts, the member should be removed.
-    #[error("operations of a member cannot be applied")]
-    SyncStalled,
     /// Another device holds more of this device's own log than this device
     /// does (event only): the data directory was restored from a copy.
     /// Writing on would sign different operations for positions already
@@ -135,7 +129,6 @@ impl Error {
             Error::NoRecipients => ErrorCode::NoRecipients,
             Error::NotRecognized => ErrorCode::NotRecognized,
             Error::MemberForked => ErrorCode::MemberForked,
-            Error::SyncStalled => ErrorCode::SyncStalled,
             Error::LogRewound => ErrorCode::LogRewound,
             Error::NotFound(_) => ErrorCode::NotFound,
             Error::InvalidState(_) => ErrorCode::InvalidState,
@@ -187,8 +180,6 @@ pub enum ErrorCode {
     NotRecognized,
     /// See [`Error::MemberForked`].
     MemberForked,
-    /// See [`Error::SyncStalled`].
-    SyncStalled,
     /// See [`Error::LogRewound`].
     LogRewound,
     /// See [`Error::NotFound`].
@@ -251,7 +242,6 @@ impl ErrorCode {
             ErrorCode::NoRecipients => "no_recipients",
             ErrorCode::NotRecognized => "not_recognized",
             ErrorCode::MemberForked => "member_forked",
-            ErrorCode::SyncStalled => "sync_stalled",
             ErrorCode::LogRewound => "log_rewound",
             ErrorCode::NotFound => "not_found",
             ErrorCode::InvalidState => "invalid_state",
@@ -293,7 +283,6 @@ impl ErrorCode {
             ErrorCode::NoRecipients,
             ErrorCode::NotRecognized,
             ErrorCode::MemberForked,
-            ErrorCode::SyncStalled,
             ErrorCode::LogRewound,
             ErrorCode::NotFound,
             ErrorCode::InvalidState,

@@ -47,7 +47,7 @@ use crate::{
 
 /// Layout of the database. A database with any other layout is refused
 /// (the user deletes the data directory).
-const SCHEMA_VERSION: i64 = 3;
+const SCHEMA_VERSION: i64 = 4;
 
 const SCHEMA: &str = r#"
 CREATE TABLE meta (key TEXT PRIMARY KEY, value BLOB NOT NULL) WITHOUT ROWID;
@@ -103,14 +103,6 @@ CREATE TABLE cuts (
     unit BLOB,
     PRIMARY KEY (tag, cut_seq, cut_hash)
 ) WITHOUT ROWID;
--- Tags this device has announced as removed in its own operations.
-CREATE TABLE told (tag BLOB PRIMARY KEY) WITHOUT ROWID;
--- Tags a member announced as removed (see `Op::learned`) whose admission
--- is not on a held log here, with every member that announced them.
--- Should the admission arrive later, the tag does not count until a
--- removal of it is known, as long as any of its announcers is a member.
-CREATE TABLE noted (tag BLOB NOT NULL, author BLOB NOT NULL, PRIMARY KEY (tag, author)) WITHOUT ROWID;
-CREATE INDEX noted_author ON noted (author);
 -- Per author out of the circle: the state of the waiting area when the
 -- chain to its cut-off was last found incomplete (no use looking again
 -- before it changes).
@@ -512,9 +504,6 @@ pub struct Outcome {
     /// Members that were just found to have signed two different
     /// operations for one position.
     pub forked: Vec<DeviceId>,
-    /// An operation of a member waits for a removal its author knew of
-    /// (see `Op::learned`): the certificate has to be fetched.
-    pub gated: bool,
 }
 
 impl Outcome {
@@ -1106,31 +1095,6 @@ impl Store {
         Ok(false)
     }
 
-    /// A member whose next operation links to its log held here but
-    /// cannot be applied (it waits for a removal, or the member announced
-    /// too many tags that do not exist).
-    pub fn stalled_author(&self) -> Result<Option<DeviceId>> {
-        let conn = self.lock()?;
-        for m in load_members(&conn)? {
-            if m.active && m.device != self.me && has_pending(&conn, &m.device)? {
-                let (contig, tip) = chain_of(&conn, &m.device)?;
-                let waiting = conn
-                    .prepare_cached(
-                        "SELECT 1 FROM pending WHERE author = ?1 AND seq = ?2 AND prev = ?3",
-                    )?
-                    .exists(params![
-                        blob(&m.device),
-                        to_i64(contig + 1)?,
-                        tip.as_slice()
-                    ])?;
-                if waiting {
-                    return Ok(Some(m.device));
-                }
-            }
-        }
-        Ok(None)
-    }
-
     /// The tags of `device` on the held logs (the founder's: the genesis
     /// tag).
     pub fn tags_of(&self, device: &DeviceId) -> Result<Vec<Tag>> {
@@ -1270,7 +1234,7 @@ impl Store {
             }
         }
         for op in ops {
-            ingest_one(&tx, self.me, &circle, op, now_ms, &mut outcome, &mut dirty)?;
+            ingest_one(&tx, &circle, op, now_ms, &mut outcome, &mut dirty)?;
         }
         // A removal that is not on a held log counts if the batch brings
         // the admissions that root its signer (a certificate).
@@ -2178,8 +2142,6 @@ fn clear_circle_state(tx: &Transaction<'_>, me: DeviceId) -> Result<Vec<ItemId>>
     for table in [
         "mops",
         "cuts",
-        "told",
-        "noted",
         "walked",
         "forks",
         "dead_pins",
@@ -2469,12 +2431,6 @@ fn load_cut_rows(conn: &Connection) -> Result<Vec<CutRow>> {
     Ok(out)
 }
 
-fn has_cut(conn: &Connection, tag: &Tag) -> Result<bool> {
-    Ok(conn
-        .prepare_cached("SELECT 1 FROM cuts WHERE tag = ?1 LIMIT 1")?
-        .exists([tag.as_slice()])?)
-}
-
 /// The certificate of a recorded removal: the admissions that root its
 /// signer (founder's side first), the admission of the removed tag, the
 /// removal.
@@ -2662,8 +2618,6 @@ fn accept_cut(
             unit
         ],
     )?;
-    // The tag is no longer merely announced as removed.
-    tx.execute("DELETE FROM noted WHERE tag = ?1", [removal.tag.as_slice()])?;
     Ok(true)
 }
 
@@ -2724,13 +2678,6 @@ fn index_mop(tx: &Transaction<'_>, circle: &CircleId, op: &Op) -> Result<bool> {
 
 /// Evaluates the membership of `circle`.
 fn membership_state(conn: &Connection, circle: &CircleId) -> Result<View> {
-    Ok(membership_views(conn, circle)?.1)
-}
-
-/// The evaluation of `circle` from the logs and certificates alone, and
-/// the one that also holds back tags a member announced as removed (see
-/// below; the second is what counts).
-fn membership_views(conn: &Connection, circle: &CircleId) -> Result<(View, View)> {
     let founder = founder(conn)?;
     let genesis = membership::genesis_tag(circle, &founder);
     let adds = load_adds(conn)?;
@@ -2740,80 +2687,38 @@ fn membership_views(conn: &Connection, circle: &CircleId) -> Result<(View, View)
             .or_default()
             .push((row.device, row.cut.0, row.cut.1));
     }
-    let logs = StoreLogs(conn);
-    let view = membership::evaluate(&founder, &genesis, &adds, &cuts, &logs);
-    // Tags a member announced as removed before their admission was held
-    // here, and of which no removal is known (yet): they do not count
-    // while the announcer is a member. (A member can remove anybody, so
-    // this gives it nothing new; it ends when the removal arrives, or when
-    // the announcer is out.)
-    let mut suspended = false;
-    let mut held_back: BTreeSet<Tag> = BTreeSet::new();
-    {
-        let mut stmt = conn.prepare_cached(
-            "SELECT n.tag, n.author, m.device FROM noted n JOIN mops m ON m.hash = n.tag AND m.removal = 0",
-        )?;
-        let mut rows = stmt.query([])?;
-        while let Some(row) = rows.next()? {
-            let tag = to_tag(&row.get::<_, Vec<u8>>(0)?)?;
-            let author = DeviceId::from_slice(&row.get::<_, Vec<u8>>(1)?);
-            let device = DeviceId::from_slice(&row.get::<_, Vec<u8>>(2)?);
-            if let (Ok(author), Ok(device)) = (author, device) {
-                // Any announcer that is a member holds the tag back (every
-                // announcer is kept, so the order in which they arrived
-                // does not matter).
-                if view.is_member(&author) && !cuts.contains_key(&tag) && held_back.insert(tag) {
-                    cuts.entry(tag).or_default().push((device, 0, ZERO));
-                    suspended = true;
-                }
-            }
-        }
-    }
-    if !suspended {
-        return Ok((view.clone(), view));
-    }
-    let held_back = membership::evaluate(&founder, &genesis, &adds, &cuts, &logs);
-    Ok((view, held_back))
+    Ok(membership::evaluate(
+        &founder,
+        &genesis,
+        &adds,
+        &cuts,
+        &StoreLogs(conn),
+    ))
 }
 
 /// The devices that are not out for good in this device's view: members,
 /// and devices that are not members only for now. "For now" is what the
 /// evaluation leaves open: a live tag whose chain cannot be checked yet
 /// (`Status::Out { pending: Some(_) }`, e.g. below a cut-off beyond the
-/// log held here), or a tag held back only because a member announced its
-/// removal and no removal is known here yet (a member in the evaluation
-/// from logs and certificates alone). Everybody else who is not a member
-/// is out for good: removed, left, or its admission voided.
+/// log held here). Everybody else who is not a member is out for good:
+/// removed, left, or its admission voided.
 fn not_out_for_good(conn: &Connection) -> Result<BTreeSet<DeviceId>> {
     let circle = circle_id(conn)?;
-    let (plain, view) = membership_views(conn, &circle)?;
+    let view = membership_state(conn, &circle)?;
     let mut keep = active_set(conn)?;
-    for v in [&plain, &view] {
-        for (device, status) in &v.devices {
-            if matches!(
-                status,
-                Status::Member { .. }
-                    | Status::Out {
-                        pending: Some(_),
-                        ..
-                    }
-            ) {
-                keep.insert(*device);
-            }
+    for (device, status) in &view.devices {
+        if matches!(
+            status,
+            Status::Member { .. }
+                | Status::Out {
+                    pending: Some(_),
+                    ..
+                }
+        ) {
+            keep.insert(*device);
         }
     }
     Ok(keep)
-}
-
-/// True when a tag on a held log is held back because a member announced
-/// its removal and no removal of it is known here.
-fn has_suspended(conn: &Connection) -> Result<bool> {
-    Ok(conn
-        .prepare_cached(
-            "SELECT 1 FROM noted n JOIN mops m ON m.hash = n.tag AND m.removal = 0 \
-             WHERE NOT EXISTS (SELECT 1 FROM cuts c WHERE c.tag = n.tag) LIMIT 1",
-        )?
-        .exists([])?)
 }
 
 /// Recomputes the `members` table.
@@ -2936,20 +2841,6 @@ fn reindex_committed(tx: &Transaction<'_>, circle: &CircleId) -> Result<()> {
     Ok(())
 }
 
-/// The tags this device knows to be removed and has not announced in an
-/// operation of its own yet (see `Op::learned`).
-fn unannounced(tx: &Transaction<'_>) -> Result<Vec<Tag>> {
-    let mut stmt = tx.prepare_cached(
-        "SELECT DISTINCT tag FROM cuts WHERE tag NOT IN (SELECT tag FROM told) ORDER BY tag",
-    )?;
-    let rows = stmt.query_map([], |r| r.get::<_, Vec<u8>>(0))?;
-    let mut out = Vec::new();
-    for row in rows {
-        out.push(to_tag(&row?)?);
-    }
-    Ok(out)
-}
-
 fn append_in_tx(
     tx: &Transaction<'_>,
     me: DeviceId,
@@ -2962,42 +2853,15 @@ fn append_in_tx(
     let circle = circle_id(tx)?;
     let mut outcome = Outcome::default();
     let mut dirty = false;
-    // Every operation says which removals its author has learned of since
-    // its previous one; operations that only say that come first if there
-    // are too many for one.
-    let mut learned = unannounced(tx)?;
-    let mut body = Some(body);
-    let op = loop {
-        let now: Vec<Tag> = learned
-            .drain(..learned.len().min(crate::op::MAX_LEARNED))
-            .collect();
-        let last = learned.is_empty();
-        let ts = clock.tick(now_ms);
-        let (contig, tip) = chain_of(tx, &me)?;
-        let op = Op::create_with(
-            secret,
-            contig + 1,
-            ts,
-            tip,
-            now.clone(),
-            if last { body.take() } else { None },
-        )?;
-        if op.author != me {
-            return Err(Error::InvalidState(
-                "secret key does not belong to this store".into(),
-            ));
-        }
-        for tag in &now {
-            tx.execute(
-                "INSERT OR IGNORE INTO told (tag) VALUES (?1)",
-                [tag.as_slice()],
-            )?;
-        }
-        commit_op(tx, me, &circle, &op, &mut outcome, &mut dirty)?;
-        if last {
-            break op;
-        }
-    };
+    let ts = clock.tick(now_ms);
+    let (contig, tip) = chain_of(tx, &me)?;
+    let op = Op::create(secret, contig + 1, ts, tip, body)?;
+    if op.author != me {
+        return Err(Error::InvalidState(
+            "secret key does not belong to this store".into(),
+        ));
+    }
+    commit_op(tx, &circle, &op, &mut outcome, &mut dirty)?;
     save_hlc(tx, &clock)?;
     if dirty {
         evaluate_members(tx, me)?;
@@ -3011,7 +2875,6 @@ fn append_in_tx(
 /// caller has checked that it links to the current end of that log.
 fn commit_op(
     tx: &Transaction<'_>,
-    me: DeviceId,
     circle: &CircleId,
     op: &Op,
     outcome: &mut Outcome,
@@ -3038,10 +2901,6 @@ fn commit_op(
         "DELETE FROM pending WHERE author = ?1 AND seq <= ?2",
         params![blob(&op.author), to_i64(op.seq)?],
     )?;
-    if op.author != me && !op.learned.is_empty() {
-        note_learned(tx, op)?;
-        *dirty = true;
-    }
     match &op.body {
         OpBody::MemberAdd {
             circle: c,
@@ -3165,65 +3024,10 @@ fn has_pending(conn: &Connection, author: &DeviceId) -> Result<bool> {
         .exists([blob(author)])?)
 }
 
-/// Most tags one author may announce as removed without their admission
-/// being on a log held here (cumulative).
-pub(crate) const MAX_NOTED_PER_AUTHOR: i64 = 1024;
-
-/// An operation is applied only by a device that knows a removal of every
-/// tag its author had learned to be removed (see `Op::learned`), as far as
-/// those tags are on the logs held here.
-///
-/// A tag whose admission is not on a held log is nobody's tag here; it is
-/// noted when the operation is applied (`note_learned`), so that it does
-/// not count should the admission arrive later without a removal. What is
-/// noted per author is limited: an author beyond the limit is not applied
-/// any further (it announces removals of tags that do not exist).
-fn gate(conn: &Connection, op: &Op) -> Result<bool> {
-    let mut unheld = 0i64;
-    for tag in &op.learned {
-        if has_cut(conn, tag)? {
-            continue;
-        }
-        if held_add(conn, tag)?.is_some() || is_genesis(conn, tag)? {
-            return Ok(false);
-        }
-        unheld += 1;
-    }
-    if unheld > 0 {
-        let noted: i64 = conn
-            .prepare_cached("SELECT COUNT(*) FROM noted WHERE author = ?1")?
-            .query_row([blob(&op.author)], |r| r.get(0))?;
-        if noted + unheld > MAX_NOTED_PER_AUTHOR {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-fn is_genesis(conn: &Connection, tag: &Tag) -> Result<bool> {
-    let circle = circle_id(conn)?;
-    Ok(membership::genesis_tag(&circle, &founder(conn)?) == *tag)
-}
-
-/// Remembers the tags `op` announces as removed that are neither known to
-/// be removed nor on a held log (see `gate`).
-fn note_learned(tx: &Transaction<'_>, op: &Op) -> Result<()> {
-    for tag in &op.learned {
-        if !has_cut(tx, tag)? {
-            tx.execute(
-                "INSERT OR IGNORE INTO noted (tag, author) VALUES (?1, ?2)",
-                params![tag.as_slice(), blob(&op.author)],
-            )?;
-        }
-    }
-    Ok(())
-}
-
 /// Commits waiting operations of an active author for as long as the next
 /// one links to the end of its log. Returns whether anything was committed.
 fn drain_active(
     tx: &Transaction<'_>,
-    me: DeviceId,
     circle: &CircleId,
     author: &DeviceId,
     outcome: &mut Outcome,
@@ -3246,10 +3050,7 @@ fn drain_active(
             return Ok(any);
         };
         let op = Op::from_stored(payload, sig)?;
-        if !gate(tx, &op)? {
-            return Ok(any);
-        }
-        commit_op(tx, me, circle, &op, outcome, dirty)?;
+        commit_op(tx, circle, &op, outcome, dirty)?;
         any = true;
     }
 }
@@ -3270,7 +3071,6 @@ fn drain_active(
 /// to the cut-off has a waiting operation.
 fn commit_pinned(
     tx: &Transaction<'_>,
-    me: DeviceId,
     circle: &CircleId,
     author: &DeviceId,
     (cut_seq, cut_hash): (u64, Tag),
@@ -3349,13 +3149,8 @@ fn commit_pinned(
         }
         return Ok(false);
     }
-    for op in &chain {
-        if !gate(tx, op)? {
-            return Ok(false);
-        }
-    }
     for op in chain.into_iter().rev() {
-        commit_op(tx, me, circle, &op, outcome, dirty)?;
+        commit_op(tx, circle, &op, outcome, dirty)?;
     }
     // The cut-off is confirmed now: whoever hangs below it may count.
     *dirty = true;
@@ -3364,7 +3159,6 @@ fn commit_pinned(
 
 fn ingest_one(
     tx: &Transaction<'_>,
-    me: DeviceId,
     circle: &CircleId,
     op: &Op,
     now_ms: u64,
@@ -3390,12 +3184,11 @@ fn ingest_one(
             }
         }
         Some(m) if m.active => {
-            if op.seq == contig + 1 && op.prev == tip && gate(tx, op)? {
-                commit_op(tx, me, circle, op, outcome, dirty)?;
-                drain_active(tx, me, circle, &op.author, outcome, dirty)?;
+            if op.seq == contig + 1 && op.prev == tip {
+                commit_op(tx, circle, op, outcome, dirty)?;
+                drain_active(tx, circle, &op.author, outcome, dirty)?;
             } else {
-                // A gap, or a removal its author knew of is not known
-                // here yet: wait.
+                // A gap: wait.
                 stash(tx, op, now_ms, outcome)?;
             }
         }
@@ -3426,8 +3219,8 @@ fn settle(tx: &Transaction<'_>, me: DeviceId, now_ms: u64, outcome: &mut Outcome
                 continue;
             }
             progress |= match m.cutoff {
-                _ if m.active => drain_active(tx, me, &circle, &m.device, outcome, &mut dirty)?,
-                Some(cut) => commit_pinned(tx, me, &circle, &m.device, cut, outcome, &mut dirty)?,
+                _ if m.active => drain_active(tx, &circle, &m.device, outcome, &mut dirty)?,
+                Some(cut) => commit_pinned(tx, &circle, &m.device, cut, outcome, &mut dirty)?,
                 None => false,
             };
         }
@@ -3475,23 +3268,6 @@ fn finish_outcome(
     // members: a device can go from "undecided" to "out for good".
     outcome.cancelled.extend(cancel_undelivered(tx, me)?);
     outcome.tail_changed = meta_get(tx, "carry_digest")? != before.carry;
-    outcome.gated = has_suspended(tx)?;
-    // Whatever of a member is still first in line although it links to the
-    // end of the log waits for a certificate.
-    for m in load_members(tx)? {
-        if m.active && m.device != me && has_pending(tx, &m.device)? {
-            let (contig, tip) = chain_of(tx, &m.device)?;
-            outcome.gated |= tx
-                .prepare_cached(
-                    "SELECT 1 FROM pending WHERE author = ?1 AND seq = ?2 AND prev = ?3",
-                )?
-                .exists(params![
-                    blob(&m.device),
-                    to_i64(contig + 1)?,
-                    tip.as_slice()
-                ])?;
-        }
-    }
     Ok(())
 }
 
