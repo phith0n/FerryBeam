@@ -39,14 +39,6 @@ pub enum Error {
     /// changed on this device; try again with a new ticket.
     #[error("the pairing was interrupted: {0}")]
     PairingInterrupted(String),
-    /// Both devices share a circle with other devices already, and not the
-    /// same one: neither can move to the other's. Nothing was changed; one
-    /// of them has to leave its circle first.
-    #[error("both devices already belong to a circle with other devices")]
-    BothInCircles,
-    /// The two devices are in the same circle already. Nothing was changed.
-    #[error("the two devices are in the same circle already")]
-    AlreadyPaired,
     /// One of the two devices cannot pair right now: another pairing is
     /// under way on it. Nothing was changed; trying again a little later
     /// works (with the same ticket while it is valid).
@@ -119,8 +111,6 @@ impl Error {
             Error::PairingTimeout => ErrorCode::PairingTimeout,
             Error::PairingUnreachable(_) => ErrorCode::PairingUnreachable,
             Error::PairingInterrupted(_) => ErrorCode::PairingInterrupted,
-            Error::BothInCircles => ErrorCode::BothInCircles,
-            Error::AlreadyPaired => ErrorCode::AlreadyPaired,
             Error::PairingBusy => ErrorCode::PairingBusy,
             Error::NotMember => ErrorCode::NotMember,
             Error::NoRecipients => ErrorCode::NoRecipients,
@@ -163,10 +153,6 @@ pub enum ErrorCode {
     PairingUnreachable,
     /// See [`Error::PairingInterrupted`].
     PairingInterrupted,
-    /// See [`Error::BothInCircles`].
-    BothInCircles,
-    /// See [`Error::AlreadyPaired`].
-    AlreadyPaired,
     /// See [`Error::PairingBusy`].
     PairingBusy,
     /// See [`Error::NotMember`].
@@ -228,8 +214,6 @@ impl ErrorCode {
             ErrorCode::PairingTimeout => "pairing_timeout",
             ErrorCode::PairingUnreachable => "pairing_unreachable",
             ErrorCode::PairingInterrupted => "pairing_interrupted",
-            ErrorCode::BothInCircles => "both_in_circles",
-            ErrorCode::AlreadyPaired => "already_paired",
             ErrorCode::PairingBusy => "pairing_busy",
             ErrorCode::NotMember => "not_member",
             ErrorCode::NoRecipients => "no_recipients",
@@ -268,8 +252,6 @@ impl ErrorCode {
             ErrorCode::PairingTimeout,
             ErrorCode::PairingUnreachable,
             ErrorCode::PairingInterrupted,
-            ErrorCode::BothInCircles,
-            ErrorCode::AlreadyPaired,
             ErrorCode::PairingBusy,
             ErrorCode::NotMember,
             ErrorCode::NoRecipients,

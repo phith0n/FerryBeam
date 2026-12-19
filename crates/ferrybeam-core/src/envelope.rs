@@ -1,25 +1,25 @@
 //! Sealed envelopes for the offline mailbox.
 //!
-//! An envelope carries ledger operations and messages for one recipient
+//! An envelope carries roster rows and messages for one recipient
 //! device, encrypted so that only that device can read it. The server that
 //! stores it learns nothing about the content and cannot forge any of it,
-//! because every operation and message inside is signed by its author.
+//! because every roster row and message inside is signed by its writer.
 //!
-//! Format (version 3, the only one):
+//! Format (version 4, the only one):
 //!
 //! ```text
-//! 0x03 || ephemeral X25519 public key (32) || ChaCha20-Poly1305(ciphertext || tag)
+//! 0x04 || ephemeral X25519 public key (32) || ChaCha20-Poly1305(ciphertext || tag)
 //! ```
 //!
-//! * The plaintext is a `proto::Parcel { ops, msgs }`.
+//! * The plaintext is a `proto::Parcel { msgs, roster }`.
 //! * The recipient's X25519 public key is derived from its Ed25519 device key
 //!   (Edwards to Montgomery map); the recipient derives the matching X25519
 //!   secret from its Ed25519 secret.
 //! * `shared = X25519(ephemeral secret, recipient public)`.
-//! * `key = BLAKE3-derive-key("ferrybeam envelope v3 key", shared || ephemeral public || recipient Ed25519 public)`.
+//! * `key = BLAKE3-derive-key("ferrybeam envelope v4 key", shared || ephemeral public || recipient Ed25519 public)`.
 //! * The nonce is all zero: every envelope uses a fresh ephemeral key, so a
 //!   key is never used twice.
-//! * Associated data: `"ferrybeam envelope v3" || recipient Ed25519 public`.
+//! * Associated data: `"ferrybeam envelope v4" || recipient Ed25519 public`.
 //!
 //! Opening checks the envelope as a whole (decryption, form, size); the
 //! signatures of the items inside are checked one by one by the caller, and
@@ -40,19 +40,19 @@ use zeroize::Zeroizing;
 use crate::{
     error::{Error, Result},
     msg::Msg,
-    op::Op,
     proto,
+    roster::Hello,
     types::DeviceId,
 };
 
 /// Largest envelope the mailbox accepts (design: 16 KB).
 pub const MAX_ENVELOPE_BYTES: usize = 16 * 1024;
-const VERSION: u8 = 3;
+const VERSION: u8 = 4;
 const HEADER_LEN: usize = 1 + 32;
 const TAG_LEN: usize = 16;
-const KEY_CONTEXT: &str = "ferrybeam envelope v3 key";
-const AAD_PREFIX: &[u8] = b"ferrybeam envelope v3";
-/// Most items (operations and messages together) accepted from one envelope.
+const KEY_CONTEXT: &str = "ferrybeam envelope v4 key";
+const AAD_PREFIX: &[u8] = b"ferrybeam envelope v4";
+/// Most messages accepted from one envelope.
 const MAX_ITEMS: usize = 1024;
 
 fn aad(recipient: &DeviceId) -> Vec<u8> {
@@ -77,40 +77,41 @@ fn recipient_x25519(recipient: &DeviceId) -> Result<MontgomeryPoint> {
     Ok(key.as_verifying_key().to_montgomery())
 }
 
-fn parcel(ops: &[Op], msgs: &[Msg]) -> proto::Parcel {
+fn parcel(roster: Option<&Hello>, msgs: &[Msg]) -> proto::Parcel {
     proto::Parcel {
-        ops: ops.iter().map(Op::to_signed).collect(),
         msgs: msgs.iter().map(Msg::to_signed).collect(),
+        roster: roster.map(Hello::to_proto),
     }
 }
 
 /// Size of the envelope [`seal`] would produce for these items.
-pub fn sealed_len(ops: &[Op], msgs: &[Msg]) -> usize {
-    HEADER_LEN + parcel(ops, msgs).encoded_len() + TAG_LEN
+pub fn sealed_len(roster: Option<&Hello>, msgs: &[Msg]) -> usize {
+    HEADER_LEN + parcel(roster, msgs).encoded_len() + TAG_LEN
 }
 
 /// True when one message alone fits into an envelope of `max_len` bytes.
 pub fn msg_fits(msg: &Msg, max_len: usize) -> bool {
-    sealed_len(&[], std::slice::from_ref(msg)) <= max_len.min(MAX_ENVELOPE_BYTES)
+    sealed_len(None, std::slice::from_ref(msg)) <= max_len.min(MAX_ENVELOPE_BYTES)
 }
 
-/// True when one operation alone fits into an envelope of `max_len` bytes.
-pub fn op_fits(op: &Op, max_len: usize) -> bool {
-    sealed_len(std::slice::from_ref(op), &[]) <= max_len.min(MAX_ENVELOPE_BYTES)
-}
-
-/// Encrypts operations and messages for `recipient` into one envelope of at
-/// most `max_len` bytes (never more than [`MAX_ENVELOPE_BYTES`]). Fails
-/// with [`Error::TooLarge`] when they do not fit.
-pub fn seal(ops: &[Op], msgs: &[Msg], recipient: &DeviceId, max_len: usize) -> Result<Vec<u8>> {
+/// Encrypts a roster (or rows of one) and messages for `recipient` into
+/// one envelope of at most `max_len` bytes (never more than
+/// [`MAX_ENVELOPE_BYTES`]). Fails with [`Error::TooLarge`] when they do not
+/// fit.
+pub fn seal(
+    roster: Option<&Hello>,
+    msgs: &[Msg],
+    recipient: &DeviceId,
+    max_len: usize,
+) -> Result<Vec<u8>> {
     let max_len = max_len.min(MAX_ENVELOPE_BYTES);
-    if ops.is_empty() && msgs.is_empty() {
+    if roster.is_none_or(Hello::is_empty) && msgs.is_empty() {
         return Err(Error::InvalidArgument("nothing to seal".into()));
     }
-    if ops.len() + msgs.len() > MAX_ITEMS {
+    if msgs.len() > MAX_ITEMS {
         return Err(Error::TooLarge("too many items for one envelope".into()));
     }
-    let plain = Zeroizing::new(parcel(ops, msgs).encode_to_vec());
+    let plain = Zeroizing::new(parcel(roster, msgs).encode_to_vec());
     if HEADER_LEN + plain.len() + TAG_LEN > max_len {
         return Err(Error::TooLarge(
             "the items do not fit into a mailbox envelope".into(),
@@ -141,6 +142,21 @@ pub fn seal(ops: &[Op], msgs: &[Msg], recipient: &DeviceId, max_len: usize) -> R
     Ok(out)
 }
 
+/// Seals a roster alone. One that does not fit goes without its profiles
+/// (the records are what decides who is a member).
+pub fn seal_roster(roster: &Hello, recipient: &DeviceId, max_len: usize) -> Result<Vec<u8>> {
+    match seal(Some(roster), &[], recipient, max_len) {
+        Err(Error::TooLarge(_)) if !roster.profiles.is_empty() => {
+            let bare = Hello {
+                records: roster.records.clone(),
+                profiles: Vec::new(),
+            };
+            seal(Some(&bare), &[], recipient, max_len)
+        }
+        other => other,
+    }
+}
+
 /// The X25519 secret scalar that opens envelopes addressed to the holder of
 /// `secret` (the unclamped lower half of SHA-512 of the Ed25519 seed; X25519
 /// clamps it). A second implementation of [`open`] that only has this value
@@ -148,7 +164,7 @@ pub fn seal(ops: &[Op], msgs: &[Msg], recipient: &DeviceId, max_len: usize) -> R
 /// `app/ios/NotificationService/EnvelopeOpener.swift`) uses it to decrypt.
 /// It is the Ed25519 signing scalar too, so it is as powerful as the device
 /// key (it can sign as this device): keep it only where the identity key
-/// could be kept. The fixture `tests/data/envelope-v3.json` pins the format for it.
+/// could be kept. The fixture `tests/data/envelope-v4.json` pins the format for it.
 pub fn open_key(secret: &SecretKey) -> Zeroizing<[u8; 32]> {
     Zeroizing::new(secret.as_signing_key().to_scalar_bytes())
 }
@@ -188,8 +204,8 @@ pub fn open(envelope: &[u8], secret: &SecretKey) -> Result<proto::Parcel> {
         .map_err(|_| Error::Crypto("envelope cannot be decrypted".into()))?;
     let parcel = proto::Parcel::decode(plain.as_slice())
         .map_err(|_| Error::Crypto("envelope content is malformed".into()))?;
-    let items = parcel.ops.len() + parcel.msgs.len();
-    if items == 0 || items > MAX_ITEMS {
+    let items = parcel.msgs.len();
+    if (items == 0 && parcel.roster.is_none()) || items > MAX_ITEMS {
         return Err(Error::Crypto("envelope is empty or holds too much".into()));
     }
     Ok(parcel)
@@ -200,29 +216,26 @@ mod tests {
     use super::*;
     use crate::{
         msg::MsgBody,
-        op::OpBody,
-        types::{CircleId, ItemId, Platform},
+        roster::{Profile, Record, Status},
+        types::{ItemId, Platform},
     };
 
-    fn op(author: &SecretKey, seq: u64, name: &str) -> Op {
-        Op::create(
-            author,
-            seq,
-            99 << 16,
-            if seq == 1 { [0; 32] } else { [1; 32] },
-            OpBody::DeviceInfo {
-                name: name.into(),
-                platform: Platform::Cli,
-                relay_url: None,
-            },
-        )
-        .unwrap()
+    /// A roster with one record and one profile written by `author`.
+    fn roster(author: &SecretKey, name: &str) -> Hello {
+        Hello {
+            records: vec![Record::sign(
+                author,
+                DeviceId::from_bytes([5; 32]),
+                Status::Present,
+                99 << 16,
+            )],
+            profiles: vec![Profile::sign(author, name, Platform::Cli, None, 99 << 16)],
+        }
     }
 
     fn text(author: &SecretKey, to: &DeviceId, stamp: u64, len: usize) -> Msg {
         Msg::create(
             author,
-            CircleId::from_bytes([3; 16]),
             stamp,
             vec![*to],
             false,
@@ -235,7 +248,7 @@ mod tests {
 
     // ------------------------------------------------- fixture for Swift
 
-    const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/envelope-v3.json");
+    const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/envelope-v4.json");
 
     fn hex(bytes: &[u8]) -> String {
         bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -249,7 +262,7 @@ mod tests {
         )
     }
 
-    /// Regenerates `tests/data/envelope-v3.json` (the ephemeral key is
+    /// Regenerates `tests/data/envelope-v4.json` (the ephemeral key is
     /// random, so the bytes change every time):
     /// `cargo test -p ferrybeam-core --lib write_envelope_fixture -- --ignored`.
     /// The iOS notification service extension checks its own decryption
@@ -259,9 +272,8 @@ mod tests {
     fn write_envelope_fixture() {
         let (author, recipient) = fixture_keys();
         let rid = DeviceId::from(recipient.public());
-        let circle = CircleId::from_bytes([7; 16]);
         let make = |stamp, to_all, body| {
-            Msg::create(&author, circle, stamp, vec![rid], to_all, body).unwrap()
+            Msg::create(&author, stamp, vec![rid], to_all, body).unwrap()
         };
         let mut forged = make(
             4,
@@ -303,7 +315,7 @@ mod tests {
             ),
             forged,
         ];
-        let env = seal(&[op(&author, 1, "pc")], &msgs, &rid, MAX_ENVELOPE_BYTES).unwrap();
+        let env = seal(Some(&roster(&author, "pc")), &msgs, &rid, MAX_ENVELOPE_BYTES).unwrap();
         let json = serde_json::json!({
             "comment": "Written by envelope::tests::write_envelope_fixture. Seeds are test-only.",
             "recipient_seed": hex(&recipient.to_bytes()),
@@ -333,7 +345,7 @@ mod tests {
         assert_eq!(fixture["author"], DeviceId::from(author.public()).to_hex());
         let env = ferrybeam_api::types::b64_decode(fixture["envelope"].as_str().unwrap()).unwrap();
         let parcel = open(&env, &recipient).unwrap();
-        assert_eq!(parcel.ops.len(), 1);
+        assert!(parcel.roster.is_some());
         let msgs: Vec<Msg> = parcel
             .msgs
             .iter()
@@ -354,15 +366,15 @@ mod tests {
         let author = SecretKey::generate();
         let recipient = SecretKey::generate();
         let rid = DeviceId::from(recipient.public());
-        let ops = vec![op(&author, 1, "pc")];
+        let roster = roster(&author, "pc");
         let msgs = vec![text(&author, &rid, 5, 100), text(&author, &rid, 6, 10)];
-        let env = seal(&ops, &msgs, &rid, MAX_ENVELOPE_BYTES).unwrap();
+        let env = seal(Some(&roster), &msgs, &rid, MAX_ENVELOPE_BYTES).unwrap();
         assert_eq!(env[0], VERSION);
-        assert_eq!(env.len(), sealed_len(&ops, &msgs));
+        assert_eq!(env.len(), sealed_len(Some(&roster), &msgs));
         let back = open(&env, &recipient).unwrap();
-        assert_eq!(back, parcel(&ops, &msgs));
+        assert_eq!(back, parcel(Some(&roster), &msgs));
         assert_eq!(Msg::verify(&back.msgs[1]).unwrap(), msgs[1]);
-        assert_eq!(Op::verify(&back.ops[0]).unwrap(), ops[0]);
+        assert_eq!(Hello::from_proto(&back.roster.unwrap()), roster);
     }
 
     #[test]
@@ -372,7 +384,6 @@ mod tests {
         let rid = DeviceId::from(recipient.public());
         let msg = Msg::create(
             &author,
-            CircleId::random(),
             1,
             vec![rid],
             false,
@@ -381,8 +392,8 @@ mod tests {
             },
         )
         .unwrap();
-        let a = seal(&[], std::slice::from_ref(&msg), &rid, MAX_ENVELOPE_BYTES).unwrap();
-        let b = seal(&[], std::slice::from_ref(&msg), &rid, MAX_ENVELOPE_BYTES).unwrap();
+        let a = seal(None, std::slice::from_ref(&msg), &rid, MAX_ENVELOPE_BYTES).unwrap();
+        let b = seal(None, std::slice::from_ref(&msg), &rid, MAX_ENVELOPE_BYTES).unwrap();
         assert_ne!(a, b, "ephemeral keys must make envelopes unique");
         assert!(!a.windows(6).any(|w| w == b"secret"));
         // The author id is inside the ciphertext, not in the clear.
@@ -396,7 +407,7 @@ mod tests {
         let author = SecretKey::generate();
         let recipient = SecretKey::generate();
         let rid = DeviceId::from(recipient.public());
-        let env = seal(&[], &[text(&author, &rid, 1, 10)], &rid, MAX_ENVELOPE_BYTES).unwrap();
+        let env = seal(None, &[text(&author, &rid, 1, 10)], &rid, MAX_ENVELOPE_BYTES).unwrap();
         assert!(matches!(
             open(&env, &SecretKey::generate()),
             Err(Error::Crypto(_))
@@ -410,7 +421,7 @@ mod tests {
         assert!(open(&[], &recipient).is_err());
         assert!(open(&[VERSION; 40], &recipient).is_err());
         // The retired versions are unknown.
-        for old in [1u8, 2] {
+        for old in [1u8, 2, 3] {
             let mut bad = env.clone();
             bad[0] = old;
             assert!(matches!(open(&bad, &recipient), Err(Error::Crypto(_))));
@@ -427,10 +438,8 @@ mod tests {
         let good = text(&author, &rid, 1, 10);
         let mut bad = text(&author, &rid, 2, 10);
         bad.signature[0] ^= 1;
-        let mut bad_op = op(&author, 1, "x");
-        bad_op.signature[3] ^= 1;
         let env = seal(
-            &[bad_op, op(&author, 2, "y")],
+            Some(&roster(&author, "y")),
             &[bad, good.clone()],
             &rid,
             MAX_ENVELOPE_BYTES,
@@ -443,12 +452,7 @@ mod tests {
             .filter_map(|m| Msg::verify(m).ok())
             .collect();
         assert_eq!(msgs, vec![good]);
-        let ops: Vec<Op> = parcel
-            .ops
-            .iter()
-            .filter_map(|o| Op::verify(o).ok())
-            .collect();
-        assert_eq!(ops.len(), 1);
+        assert_eq!(parcel.roster.map(|r| r.records.len()), Some(1));
     }
 
     #[test]
@@ -458,24 +462,25 @@ mod tests {
         let rid = DeviceId::from(recipient.public());
         let small = text(&author, &rid, 1, 15 * 1024);
         assert!(msg_fits(&small, MAX_ENVELOPE_BYTES));
-        let env = seal(&[], std::slice::from_ref(&small), &rid, MAX_ENVELOPE_BYTES).unwrap();
+        let env = seal(None, std::slice::from_ref(&small), &rid, MAX_ENVELOPE_BYTES).unwrap();
         assert!(env.len() <= MAX_ENVELOPE_BYTES);
         open(&env, &recipient).unwrap();
         let big = text(&author, &rid, 2, 17 * 1024);
         assert!(!msg_fits(&big, MAX_ENVELOPE_BYTES));
         assert!(matches!(
-            seal(&[], &[big], &rid, MAX_ENVELOPE_BYTES),
+            seal(None, &[big], &rid, MAX_ENVELOPE_BYTES),
             Err(Error::TooLarge(_))
         ));
         assert!(matches!(
-            seal(&[], &[small], &rid, 100),
+            seal(None, &[small], &rid, 100),
             Err(Error::TooLarge(_))
         ));
         assert!(matches!(
             open(&vec![VERSION; MAX_ENVELOPE_BYTES + 1], &recipient),
             Err(Error::TooLarge(_))
         ));
-        assert!(seal(&[], &[], &rid, MAX_ENVELOPE_BYTES).is_err());
+        assert!(seal(None, &[], &rid, MAX_ENVELOPE_BYTES).is_err());
+        assert!(seal(Some(&Hello::default()), &[], &rid, MAX_ENVELOPE_BYTES).is_err());
     }
 
     #[test]
@@ -487,9 +492,9 @@ mod tests {
             len -= 1;
         }
         let fits = text(&author, &rid, 1, len);
-        assert!(seal(&[], &[fits], &rid, MAX_ENVELOPE_BYTES).unwrap().len() <= MAX_ENVELOPE_BYTES);
+        assert!(seal(None, &[fits], &rid, MAX_ENVELOPE_BYTES).unwrap().len() <= MAX_ENVELOPE_BYTES);
         assert!(seal(
-            &[],
+            None,
             &[text(&author, &rid, 1, len + 1)],
             &rid,
             MAX_ENVELOPE_BYTES

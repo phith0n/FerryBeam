@@ -5,7 +5,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     net::{Ipv4Addr, SocketAddr},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicU64, Ordering},
         Arc, Mutex, Weak,
     },
     time::Duration,
@@ -26,7 +26,6 @@ use crate::{
     error::{Error, Result},
     hlc,
     node::{lock, Inner},
-    op::OpBody,
     pair, sync,
     types::{ConnState, DeviceId, Event, RelayChoice, RelayPolicy},
     wire::{ALPN_PAIR, ALPN_SYNC, ALPN_XFER, CLOSE_OK, CLOSE_REMOVED},
@@ -69,10 +68,8 @@ pub(crate) struct SessionHandle {
     /// Device that dialed the connection (used to break ties).
     pub dialer: DeviceId,
     pub cancel: CancellationToken,
-    /// What the peer confirmed to hold, per author (gap-free maximum).
-    pub acked: Arc<Mutex<BTreeMap<DeviceId, u64>>>,
-    /// The peer finished sending its backlog on this session.
-    pub peer_backlog_done: Arc<AtomicBool>,
+    /// Roster generation (`Inner::roster_gen`) the peer was last sent.
+    pub roster_sent: Arc<AtomicU64>,
     /// The peer's instance value from its hello (empty = unknown).
     pub peer_instance: Vec<u8>,
     /// Lets a newer connection check whether this session still answers.
@@ -106,19 +103,12 @@ impl PeerSlot {
         }
     }
 
-    /// True when the backlog exchange on the current session is complete and
-    /// the peer acknowledged everything in `my_vv`.
-    pub fn in_sync(&self, my_vv: &BTreeMap<DeviceId, u64>) -> bool {
-        let Some(session) = &self.session else {
-            return false;
-        };
-        if !session.peer_backlog_done.load(Ordering::Relaxed) {
-            return false;
-        }
-        let acked = lock(&session.acked);
-        my_vv
-            .iter()
-            .all(|(author, seq)| acked.get(author).copied().unwrap_or(0) >= *seq)
+    /// True when a session is up and the peer was sent the roster of
+    /// generation `roster_gen` (the current one).
+    pub fn in_sync(&self, roster_gen: u64) -> bool {
+        self.session.as_ref().is_some_and(|s| {
+            s.conn.close_reason().is_none() && s.roster_sent.load(Ordering::Relaxed) >= roster_gen
+        })
     }
 
     fn has_live_session(&self) -> bool {
@@ -984,8 +974,8 @@ pub(crate) fn remember_addrs(inner: &Inner, device: &DeviceId, conn: &Connection
     }
 }
 
-/// Writes a `DeviceInfo` operation when the home relay of this device
-/// changes, so the other members can dial it without any lookup service.
+/// Writes this device's profile again when its home relay changes, so the
+/// other members can dial it without any lookup service.
 async fn relay_announce_task(weak: Weak<Inner>, net: Arc<Net>) {
     let mut watcher = net.endpoint.watch_addr();
     loop {
@@ -1009,12 +999,15 @@ async fn relay_announce_task(weak: Weak<Inner>, net: Arc<Net>) {
             };
             if announce {
                 info!("announcing relay change");
-                if let Err(e) = inner.local_op(OpBody::DeviceInfo {
-                    name: row.name,
-                    platform: row.platform,
-                    relay_url: current,
-                }) {
-                    warn!("cannot announce relay: {e}");
+                match inner.store.set_profile(
+                    &inner.secret,
+                    &row.name,
+                    row.platform,
+                    current.as_deref(),
+                    crate::hlc::wall_ms(),
+                ) {
+                    Ok(outcome) => inner.after_roster(outcome, true),
+                    Err(e) => warn!("cannot announce relay: {e}"),
                 }
             }
         }

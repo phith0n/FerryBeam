@@ -1,8 +1,8 @@
 //! FerryBeam core library.
 //!
 //! Shares text and files between the devices of one person. This crate holds
-//! everything except the user interface: device identity, the device circle
-//! (a signed ledger of membership changes and its sync protocol), messages
+//! everything except the user interface: device identity, the device roster
+//! (who belongs to this person's group of devices, and its exchange), messages
 //! sent from one device to the devices it names, file transfer with resume,
 //! connection state and relay policy, and local storage.
 //!
@@ -35,9 +35,7 @@ pub mod hlc;
 pub mod keystore;
 pub mod logfile;
 pub mod mailbox;
-pub mod membership;
 pub mod msg;
-pub mod op;
 pub mod proto;
 pub mod roster;
 pub mod sanitize;
@@ -56,7 +54,7 @@ pub use mailbox::{DeliveryError, MailboxMessage, NoDelivery, OfflineDelivery};
 pub use node::{EventStream, Node, PairingRequestInfo, MAX_FILES_PER_SEND, MAX_TIMELINE_PAGE};
 pub use ticket::TicketKind;
 pub use types::{
-    Circle, CircleId, CleanupReport, CleanupRule, ConnState, Conversation, Delivery, DeliveryState,
+    Circle, CleanupReport, CleanupRule, ConnState, Conversation, Delivery, DeliveryState,
     DeviceId, DeviceInfo, Event, FileItem, FileState, ItemContent, ItemId, Member, Platform,
     Recipient, RelayChoice, RelayPolicy, Scope, SendTo, ServerStatus, Settings, SlowFiles,
     StorageUsage, TimelineItem, Upload, UploadState,

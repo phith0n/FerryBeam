@@ -58,11 +58,6 @@ const RX_QUEUE: usize = 256;
 /// How often the candidates, the link timeouts and the on/off decision are
 /// checked.
 const TICK: Duration = Duration::from_secs(1);
-/// Removed devices recognized on links (the most recently removed ones).
-const MAX_FORMERS: usize = 8;
-/// How long the link of a removed device stays: time for it to connect
-/// and be refused, which tells it that it is out.
-const FORMER_GRACE: Duration = Duration::from_secs(30);
 /// Own ephemeral keys remembered to refuse them coming back in a `HELLO`
 /// (well above the links a device has at once).
 const OWN_EPHEMERALS: usize = 64;
@@ -339,14 +334,12 @@ struct State {
     links: BTreeMap<u32, Link>,
     /// Where received packets go (the endpoint bound last).
     rx: Option<mpsc::Sender<(DeviceId, Vec<u8>)>>,
-    /// Devices whose links are recognized by key (members, the host of a
-    /// join under way), each with the static key this device shares with
-    /// it (computed once while it stays a candidate).
+    /// Devices whose links are recognized by key (every device of the
+    /// roster, present or removed, and the host of a join under way), each
+    /// with the static key this device shares with it (computed once while
+    /// it stays a candidate). Whether a recognized device is a member is
+    /// for the session to say (`sync.rs`), not for Bluetooth.
     candidates: Vec<(DeviceId, Zeroizing<[u8; 32]>)>,
-    /// The most recently removed devices (at most `MAX_FORMERS`), with
-    /// their static keys: recognized (and sent a tag, so that they
-    /// recognize this device) only so that they can be told they are out.
-    formers: Vec<(DeviceId, Zeroizing<[u8; 32]>)>,
     /// The join that is dialing right now (`pair::join`): host, ticket key.
     join: Option<(DeviceId, Zeroizing<[u8; 32]>)>,
     /// Keys of this device's pairing tickets that have not expired.
@@ -433,17 +426,12 @@ impl State {
     fn auth_content(
         me: &DeviceId,
         candidates: &[(DeviceId, Zeroizing<[u8; 32]>)],
-        formers: &[(DeviceId, Zeroizing<[u8; 32]>)],
         tickets: &[Zeroizing<[u8; 32]>],
         join: &Option<(DeviceId, Zeroizing<[u8; 32]>)>,
         hs: &Handshake,
     ) -> Option<Vec<u8>> {
         // Members first: past `ble_link::MAX_TAGS` the last ones are left out.
-        let statics: Vec<&[u8; 32]> = candidates
-            .iter()
-            .chain(formers)
-            .map(|(_, k)| &**k)
-            .collect();
+        let statics: Vec<&[u8; 32]> = candidates.iter().map(|(_, k)| &**k).collect();
         let tickets: Vec<&[u8; 32]> = tickets.iter().map(|k| &**k).collect();
         hs.auth_content(me, &statics, &tickets, join.as_ref().map(|(_, k)| &**k))
     }
@@ -453,7 +441,6 @@ impl State {
         let State {
             links,
             candidates,
-            formers,
             join,
             tickets,
             ..
@@ -468,7 +455,6 @@ impl State {
             candidates,
             join: join.as_ref().map(|(h, k)| (*h, &**k)),
             tickets,
-            formers,
         };
         link.hs.recognize(&r).map(|(d, _)| d)
     }
@@ -541,7 +527,6 @@ impl State {
         let State {
             links,
             candidates,
-            formers,
             join,
             tickets,
             ..
@@ -551,7 +536,7 @@ impl State {
                 continue;
             }
             if let Some(auth) =
-                State::auth_content(me, candidates, formers, tickets, join, &link.hs)
+                State::auth_content(me, candidates, tickets, join, &link.hs)
             {
                 link.push_sealed(ble_link::I_AUTH, &auth);
                 link.pump(*id, cmds);
@@ -567,17 +552,16 @@ fn kept_orientation(me: &DeviceId, peer: &DeviceId, i_am_central: bool) -> bool 
     (me < peer) == i_am_central
 }
 
-/// The devices a link may belong to: the other active members and the host
-/// of a join under way.
+/// The devices a link may belong to: every device the roster has a record
+/// about (members first, then removed ones: past `ble_link::MAX_TAGS` the
+/// last ones get no tag) and the host of a join under way.
 fn candidate_ids(inner: &Inner, join_host: Option<DeviceId>) -> Vec<DeviceId> {
-    let mut devices: Vec<DeviceId> = inner
-        .store
-        .active_members()
-        .map(|m| m.into_iter().map(|m| m.device).collect())
-        .unwrap_or_default();
-    devices.extend(join_host);
-    devices.sort();
-    devices.dedup();
+    let mut devices = inner.store.known_devices();
+    if let Some(host) = join_host {
+        if !devices.contains(&host) {
+            devices.insert(0, host);
+        }
+    }
     devices.retain(|d| *d != inner.me);
     devices
 }
@@ -758,14 +742,13 @@ pub(crate) fn event(inner: &Inner, event: BleEvent) {
                         let State {
                             links,
                             candidates,
-                            formers,
                             join,
                             tickets,
                             ..
                         } = &mut *st;
                         if let Some(l) = links.get_mut(&link) {
                             if let Some(auth) = State::auth_content(
-                                &inner.me, candidates, formers, tickets, join, &l.hs,
+                                &inner.me, candidates, tickets, join, &l.hs,
                             ) {
                                 l.push_sealed(ble_link::I_AUTH, &auth);
                                 l.pump(link, &mut cmds);
@@ -808,7 +791,7 @@ pub(crate) fn event(inner: &Inner, event: BleEvent) {
     announce(inner, &found);
 }
 
-/// The members changed: refresh who links may belong to, close links of
+/// The roster changed: refresh who links may belong to, close links of
 /// devices that are no longer candidates.
 pub(crate) fn membership_changed(inner: &Inner) {
     refresh(inner);
@@ -818,26 +801,11 @@ pub(crate) fn refresh(inner: &Inner) {
     if !inner.ble.active() {
         return;
     }
-    let (join_host, known, known_formers, intro_devices) = {
+    let (join_host, known) = {
         let st = lock(&inner.ble.state);
         let known: HashMap<DeviceId, Zeroizing<[u8; 32]>> =
             st.candidates.iter().map(|(d, k)| (*d, k.clone())).collect();
-        let known_formers: HashMap<DeviceId, Zeroizing<[u8; 32]>> =
-            st.formers.iter().map(|(d, k)| (*d, k.clone())).collect();
-        let intro: Vec<DeviceId> = st
-            .links
-            .values()
-            .filter_map(|l| match l.hs.device {
-                Some((d, Recognized::Intro)) => Some(d),
-                _ => None,
-            })
-            .collect();
-        (
-            st.join.as_ref().map(|(h, _)| *h),
-            known,
-            known_formers,
-            intro,
-        )
+        (st.join.as_ref().map(|(h, _)| *h), known)
     };
     let ids = candidate_ids(inner, join_host);
     // Static keys: computed once per candidate, dropped with it.
@@ -851,37 +819,9 @@ pub(crate) fn refresh(inner: &Inner) {
             Some((*d, key))
         })
         .collect();
-    // The most recently removed devices: recognized so that they can be
-    // told they are out (`Recognized::Former`).
-    let formers: Vec<(DeviceId, Zeroizing<[u8; 32]>)> = inner
-        .store
-        .recently_removed(MAX_FORMERS)
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|d| *d != inner.me && !ids.contains(d))
-        .filter_map(|d| {
-            let key = match known_formers.get(&d) {
-                Some(k) => k.clone(),
-                None => ble_link::static_key(&inner.secret, &d)?,
-            };
-            Some((d, key))
-        })
-        .collect();
     let tickets = ticket_keys(inner);
-    // Devices that introduced themselves and were members until this
-    // refresh (just removed): no grace for them, their links go at once.
-    // A device removed before it introduced itself again is pairing anew
-    // and gets the grace like any other.
-    let just_removed: Vec<DeviceId> = intro_devices
-        .into_iter()
-        .filter(|d| !ids.contains(d) && known.contains_key(d))
-        .collect();
     let mut inputs = blake3::Hasher::new();
     for (d, _) in &cands {
-        inputs.update(d.as_bytes());
-    }
-    inputs.update(b"formers");
-    for (d, _) in &formers {
         inputs.update(d.as_bytes());
     }
     for k in &tickets {
@@ -894,11 +834,8 @@ pub(crate) fn refresh(inner: &Inner) {
         inputs.update(&**k);
     }
     let inputs: [u8; 32] = *inputs.finalize().as_bytes();
-    // A device recognized through its introduction stays until it is a
-    // member or the pairing has had all the time it can take, unless it
-    // was a member until now (it has just been removed). A device removed
-    // earlier gets the time too: a new pairing brings it back
-    // (`core-api.md` 13), over Bluetooth as over a network.
+    // A device recognized through its introduction stays until the roster
+    // has it or the pairing has had all the time it can take.
     let intro_grace = inner.cfg.tuning.pairing_response_timeout
         + Duration::from_secs(30)
         + Duration::from_secs(30);
@@ -910,28 +847,18 @@ pub(crate) fn refresh(inner: &Inner) {
             if ids.contains(&device) {
                 return None;
             }
-            let within = |grace: Duration| l.recognized_at.is_some_and(|t| t.elapsed() < grace);
-            match how {
-                Recognized::Intro if !just_removed.contains(&device) && within(intro_grace) => None,
-                // A removed device that shows one of this device's codes is
-                // pairing anew (it may have learned that it is out on this
-                // very link): the time of a pairing, like an introduction.
-                Recognized::Former if within(intro_grace) && l.hs.shows_ticket(&tickets) => None,
-                // Otherwise the time to connect and be told it is out.
-                Recognized::Former if within(FORMER_GRACE) => None,
-                _ => Some(*id),
-            }
+            let fresh = l.recognized_at.is_some_and(|t| t.elapsed() < intro_grace);
+            (!(how == Recognized::Intro && fresh)).then_some(*id)
         })
         .collect();
     for id in stale {
         debug!(
             link = id,
-            "bluetooth link of a device that is no longer a member"
+            "bluetooth link of a device the roster does not have"
         );
         st.drop_link(id, false, &mut cmds);
     }
     st.candidates = cands;
-    st.formers = formers;
     st.tickets = tickets;
     if st.auth_inputs != inputs {
         st.auth_inputs = inputs;

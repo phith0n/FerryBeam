@@ -7,17 +7,18 @@
 //!
 //! One background task per node does all the scheduled work, one step at a
 //! time: registration (`PUT /v1/device` with the full state), reading the
-//! mailbox, mailing queued operations, and wake requests. `handle_push` and
+//! mailbox, mailing the roster and messages, and wake requests. `handle_push` and
 //! the start-up registration run the same functions directly.
 //!
 //! * Registration is redone whenever the wanted state (members, push token)
 //!   differs from what the server last accepted, and after the server
 //!   answered `not_found` to a mailbox read.
-//! * Outgoing ledger operations are queued in the database (`outbox`
-//!   table); outgoing messages wait as `waiting` deliveries. Both are packed
-//!   per recipient into envelopes of at most 16 KB and posted. A queued
-//!   operation leaves the queue when the post succeeded or when the
-//!   recipient confirmed it over a direct session; a message becomes
+//! * When this device changes the roster, the devices it has to be mailed
+//!   to are noted in the database (`outbox` table); outgoing messages wait
+//!   as `waiting` deliveries. Both are packed per recipient into envelopes
+//!   of at most 16 KB and posted. A device leaves the `outbox` when the
+//!   post succeeded or when a direct session with it starts (the roster is
+//!   the first thing sent there); a message becomes
 //!   `mailed` when the post succeeded (and `delivered` only when the
 //!   recipient confirms it over a direct connection).
 //! * `rate_limited` blocks every server request until `Retry-After` passed;
@@ -53,7 +54,7 @@ use crate::{
     msg::{Msg, MsgBody},
     net,
     node::{lock, Inner},
-    op::Op,
+    roster::Hello,
     types::{ConnState, DeviceId, Event, ItemId, RelayPolicy, ServerStatus},
 };
 
@@ -568,9 +569,10 @@ async fn fetch_and_note(inner: &Arc<Inner>, client: &Client) {
 
 /// Something waiting to be mailed to one recipient.
 #[derive(Clone, Debug)]
+#[allow(clippy::large_enum_variant)]
 enum Item {
-    /// A ledger operation of this device (queued in `outbox`).
-    Op(Op),
+    /// This device's roster (the recipient is noted in `outbox`).
+    Roster(Hello),
     /// A message of this device whose delivery is still `waiting`.
     Msg(Msg),
 }
@@ -588,62 +590,32 @@ impl Item {
 }
 
 fn sealed_len(items: &[Item]) -> usize {
-    let (ops, msgs) = split(items);
-    envelope::sealed_len(&ops, &msgs)
+    let (roster, msgs) = split(items);
+    envelope::sealed_len(roster.as_ref(), &msgs)
 }
 
-fn split(items: &[Item]) -> (Vec<Op>, Vec<Msg>) {
-    let mut ops = Vec::new();
+fn split(items: &[Item]) -> (Option<Hello>, Vec<Msg>) {
+    let mut roster = None;
     let mut msgs = Vec::new();
     for item in items {
         match item {
-            Item::Op(op) => ops.push(op.clone()),
+            Item::Roster(hello) => roster = Some(hello.clone()),
             Item::Msg(msg) => msgs.push(msg.clone()),
         }
     }
-    (ops, msgs)
+    (roster, msgs)
 }
 
-/// Queues ledger operations this device wrote for members that are not
-/// connected, and asks to wake members that need an operation too large for
-/// an envelope.
-pub(crate) fn enqueue(inner: &Arc<Inner>, ops: &[Op]) {
-    if !active(inner) {
+/// This device changed the roster: notes that it has to be mailed to
+/// `recipients` (devices that are not connected).
+pub(crate) fn enqueue_roster(inner: &Arc<Inner>, recipients: &[DeviceId]) {
+    if !active(inner) || recipients.is_empty() {
         return;
     }
-    let own: Vec<&Op> = ops.iter().filter(|op| op.author == inner.me).collect();
-    if own.is_empty() {
-        return;
-    }
-    let offline: Vec<DeviceId> = match inner.store.active_members() {
-        Ok(members) => members
-            .into_iter()
-            .map(|m| m.device)
-            .filter(|d| *d != inner.me && inner.peer_state(d) == ConnState::Offline)
-            .collect(),
-        Err(e) => {
-            warn!("cannot list members for offline delivery: {e}");
-            return;
-        }
-    };
-    if offline.is_empty() {
-        return;
-    }
-    let max = lock(&inner.server.state).max_envelope;
-    let (fit, big): (Vec<&Op>, Vec<&Op>) =
-        own.into_iter().partition(|op| envelope::op_fits(op, max));
-    if !fit.is_empty() {
-        let ids: Vec<ItemId> = fit.iter().map(|op| op.id()).collect();
-        if let Err(e) = inner.store.outbox_add(&offline, &ids, hlc::wall_ms()) {
-            warn!("cannot queue operations for offline delivery: {e}");
-        } else {
-            schedule_flush(inner);
-        }
-    }
-    if !big.is_empty() {
-        for device in offline {
-            request_wake(inner, device);
-        }
+    if let Err(e) = inner.store.outbox_add(recipients, hlc::wall_ms()) {
+        warn!("cannot note the roster for offline delivery: {e}");
+    } else {
+        schedule_flush(inner);
     }
 }
 
@@ -690,10 +662,10 @@ pub(crate) fn schedule_flush(inner: &Inner) {
     kick(inner);
 }
 
-/// Mails this device's removal of itself (it leaves) to every other
-/// member of the circle it leaves, once, without queueing: the queue for
-/// the members of that circle goes with it.
-pub(crate) fn deliver_farewell(inner: &Arc<Inner>, members: &[DeviceId], op: &Op) {
+/// Mails the record that says this device left to the devices that were
+/// members with it, once, without queueing (the queue went with the
+/// group).
+pub(crate) fn deliver_farewell(inner: &Arc<Inner>, members: &[DeviceId], farewell: &Hello) {
     let Some(client) = client(inner) else {
         return;
     };
@@ -702,7 +674,7 @@ pub(crate) fn deliver_farewell(inner: &Arc<Inner>, members: &[DeviceId], op: &Op
         if device == inner.me {
             continue;
         }
-        let Ok(envelope) = envelope::seal(std::slice::from_ref(op), &[], &device, max) else {
+        let Ok(envelope) = envelope::seal_roster(farewell, &device, max) else {
             continue;
         };
         let client = client.clone();
@@ -712,15 +684,6 @@ pub(crate) fn deliver_farewell(inner: &Arc<Inner>, members: &[DeviceId], op: &Op
             }
         });
     }
-}
-
-/// What the peer confirmed to hold of `author`'s log on its live session.
-fn acked(inner: &Inner, peer: &DeviceId, author: &DeviceId) -> u64 {
-    lock(&inner.peers)
-        .get(peer)
-        .and_then(|slot| slot.session.as_ref())
-        .map(|s| lock(&s.acked).get(author).copied().unwrap_or(0))
-        .unwrap_or(0)
 }
 
 /// Splits `items` into consecutive groups whose envelope fits in `max`
@@ -762,14 +725,13 @@ fn notify_once(inner: &Inner, recipient: &DeviceId, code: ErrorCode, items: &[It
     });
 }
 
-/// Removes queued operations that are no longer needed (delivered by a
-/// direct session, recipient no longer a member, older than the mailbox
-/// lifetime) and collects what is left to mail, by recipient: queued
-/// operations first, then waiting messages. Messages to devices that are
-/// not members were cancelled when the membership changed; expired ones by
-/// the expiry sweep.
+/// Drops `outbox` entries that are no longer needed (the device is
+/// connected: it got the roster at the start of the session; older than
+/// the mailbox lifetime) and collects what is left to mail, by recipient:
+/// the roster first, then waiting messages. Messages to devices that are
+/// not members were cancelled when the roster changed; expired ones by the
+/// expiry sweep.
 fn prune(inner: &Inner) -> Result<BTreeMap<DeviceId, Vec<Item>>> {
-    let entries = inner.store.outbox()?;
     let members: HashSet<DeviceId> = inner
         .store
         .active_members()?
@@ -777,28 +739,19 @@ fn prune(inner: &Inner) -> Result<BTreeMap<DeviceId, Vec<Item>>> {
         .map(|m| m.device)
         .collect();
     let now_ms = hlc::wall_ms();
+    let hello = inner.store.roster_hello();
     let mut keep: BTreeMap<DeviceId, Vec<Item>> = BTreeMap::new();
-    let mut gone: BTreeMap<DeviceId, Vec<ItemId>> = BTreeMap::new();
-    for e in entries {
-        let stale = e.recipient == inner.me
-            || !members.contains(&e.recipient)
-            || e.added_ms.saturating_add(OUTBOX_MAX_AGE_MS) < now_ms
-            || acked(inner, &e.recipient, &e.author) >= e.seq;
-        let op = if stale {
-            None
+    for (recipient, added_ms) in inner.store.outbox()? {
+        let stale = recipient == inner.me
+            || added_ms.saturating_add(OUTBOX_MAX_AGE_MS) < now_ms
+            || inner.peer_state(&recipient) != ConnState::Offline;
+        if stale {
+            inner.store.outbox_clear(&recipient)?;
         } else {
-            inner.store.op_at(&e.author, e.seq).ok().flatten()
-        };
-        match op {
-            Some(op) => keep.entry(e.recipient).or_default().push(Item::Op(op)),
-            None => gone
-                .entry(e.recipient)
+            keep.entry(recipient)
                 .or_default()
-                .push(ItemId::new(e.author, e.seq)),
+                .push(Item::Roster(hello.clone()));
         }
-    }
-    for (recipient, ids) in gone {
-        inner.store.outbox_remove(&recipient, &ids)?;
     }
     for (recipient, msg) in inner.store.mailable()? {
         if recipient != inner.me && members.contains(&recipient) {
@@ -813,13 +766,12 @@ fn prune(inner: &Inner) -> Result<BTreeMap<DeviceId, Vec<Item>>> {
     Ok(keep)
 }
 
-/// Mailed (the server took it): queued operations leave the queue,
-/// messages become `mailed`.
+/// Mailed (the server took it): the device leaves the `outbox`, messages
+/// become `mailed`.
 fn note_mailed(inner: &Inner, recipient: &DeviceId, batch: &[Item]) {
-    let (ops, msgs) = split(batch);
-    if !ops.is_empty() {
-        let ids: Vec<ItemId> = ops.iter().map(Op::id).collect();
-        if let Err(e) = inner.store.outbox_remove(recipient, &ids) {
+    let (roster, msgs) = split(batch);
+    if roster.is_some() {
+        if let Err(e) = inner.store.outbox_clear(recipient) {
             warn!("cannot update the delivery queue: {e}");
         }
     }
@@ -832,13 +784,14 @@ fn note_mailed(inner: &Inner, recipient: &DeviceId, batch: &[Item]) {
     }
 }
 
-/// The server will never take this item for `recipient`: a queued
-/// operation leaves the queue; a message waits for a direct connection.
+/// The server will never take this item for `recipient`: the roster is not
+/// mailed to it (it gets it on the next connection); a message waits for a
+/// direct connection.
 fn give_up_mailing(inner: &Inner, recipient: &DeviceId, batch: &[Item]) {
     for item in batch {
         match item {
-            Item::Op(op) => {
-                let _ = inner.store.outbox_remove(recipient, &[op.id()]);
+            Item::Roster(_) => {
+                let _ = inner.store.outbox_clear(recipient);
             }
             Item::Msg(msg) => {
                 let _ = inner.store.set_nomail(recipient, msg.stamp);
@@ -847,7 +800,7 @@ fn give_up_mailing(inner: &Inner, recipient: &DeviceId, batch: &[Item]) {
     }
 }
 
-/// Posts queued operations and waiting messages for offline recipients.
+/// Posts the roster and waiting messages for offline recipients.
 async fn flush(inner: &Arc<Inner>, client: &Client) {
     let queued = match prune(inner) {
         Ok(q) => q,
@@ -870,15 +823,14 @@ async fn flush(inner: &Arc<Inner>, client: &Client) {
                 None => false,
             }
         };
-        // Connected peers get operations and messages over the session;
-        // they leave the queue once confirmed there.
+        // Connected peers get the roster and messages over the session.
         if paused || inner.peer_state(&recipient) != ConnState::Offline {
             continue;
         }
         let max = lock(&inner.server.state).max_envelope;
         for batch in pack(items, max) {
-            let (ops, msgs) = split(&batch);
-            let sealed = match envelope::seal(&ops, &msgs, &recipient, max) {
+            let (roster, msgs) = split(&batch);
+            let sealed = match envelope::seal(roster.as_ref(), &msgs, &recipient, max) {
                 Ok(s) => s,
                 Err(e) => {
                     // Too large for the mailbox (the server's limit went
@@ -894,7 +846,7 @@ async fn flush(inner: &Arc<Inner>, client: &Client) {
                     info!(
                         peer = %recipient.short(),
                         messages = msgs.len(),
-                        ops = ops.len(),
+                        roster = roster.is_some(),
                         "offline delivery: envelope stored on the server"
                     );
                     bump(&stats.envelopes_sent);
@@ -1348,25 +1300,21 @@ mod tests {
     fn packing_respects_the_limit_and_order() {
         let author = SecretKey::generate();
         let to = DeviceId::from(SecretKey::generate().public());
-        let mut items: Vec<Item> = vec![Item::Op(
-            Op::create(
+        let roster = Hello {
+            records: Vec::new(),
+            profiles: vec![crate::roster::Profile::sign(
                 &author,
-                1,
+                "pc",
+                crate::types::Platform::Cli,
+                None,
                 1 << 16,
-                [0; 32],
-                crate::op::OpBody::DeviceInfo {
-                    name: "pc".into(),
-                    platform: crate::types::Platform::Cli,
-                    relay_url: None,
-                },
-            )
-            .unwrap(),
-        )];
+            )],
+        };
+        let mut items: Vec<Item> = vec![Item::Roster(roster)];
         items.extend((1..=40).map(|stamp| {
             Item::Msg(
                 Msg::create(
                     &author,
-                    crate::types::CircleId::from_bytes([1; 16]),
                     stamp,
                     vec![to],
                     false,
@@ -1386,7 +1334,7 @@ mod tests {
             items
                 .iter()
                 .map(|i| match i {
-                    Item::Op(op) => format!("op{}", op.seq),
+                    Item::Roster(_) => "roster".to_string(),
                     Item::Msg(m) => format!("msg{}", m.stamp),
                 })
                 .collect()
