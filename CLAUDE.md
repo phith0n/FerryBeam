@@ -5,8 +5,7 @@ LAN, hole-punched direct connection, rate-limited relay, or Bluetooth LE when th
 Project name FerryBeam, app ID `app.ferrybeam`, current version 1.0.0. Intended for public release; the
 China market is out of scope for now.
 
-**Talk to the user in Chinese.** The user owns the company and has Claude act as head of engineering, leading
-a team of agents. When reporting, give the conclusion first and explain technical terms.
+When reporting, give the conclusion first and explain technical terms.
 
 ## Where things are
 

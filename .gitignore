@@ -30,6 +30,7 @@ app/android/.kotlin/
 /.claude/worktrees/
 /.claude/launch.json
 /.claude/settings.local.json
+/CLAUDE.local.md
 
 # Python 字节码缓存
 __pycache__/
