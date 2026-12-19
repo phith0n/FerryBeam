@@ -294,7 +294,7 @@ Android 上蓝牙的分段扫描（省电）不起作用。Mac / iPhone 一侧�
 - 2026-11-20 升级到带 APNs 的服务端（main 8e38aa6，按 `deploy/README.md`"升级"用 git archive 上传）：APNs 密钥 Key ID 4N6CWCV5F6 已配置，日志 `push sender ready push="apns"`，
   接口健康检查正常；旧镜像留作 `ferrybeam-server:prev`，`.env` 有备份。
   **真实推送在 iPhone 16 上验证通过**（主管与机主，f431a93）：FerryBeam 被划掉后，Mac 发的文字存入信箱（服务器日志 POST /v1/mailbox 201），
-  iPhone 弹出带发送设备名和内容的通知；打开后取信箱并确认（ack）。另：划掉后 iPhone 不再查信箱，切到后台（不划掉）是否安静还没测。
+  iPhone 弹出带发送设备名和内容的通知；打开后取信箱并确认（ack）。去掉蓝牙后台模式后（f431a93），切到后台（不划掉）的 iPhone 5 分钟内没有任何请求，之前是约每分钟被蓝牙叫醒一次。
 
 - VPS `129.226.210.158`（新加坡，2 核 / 1.9 GB），部署目录 `/opt/ferrybeam/deploy`，按 `deploy/README.md` 用 Docker Compose 运行。
 - `relay.ferrybeam.com`（中转，Let's Encrypt 正式证书）、`api.ferrybeam.com`（服务端，Caddy 签发的正式证书），证书联系邮箱 `root@ferrybeam.com`；
