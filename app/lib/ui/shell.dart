@@ -324,9 +324,22 @@ class _AppShellState extends State<AppShell> {
           child: error != null
               ? _StartFailed(
                   error: error,
+                  // Only these may offer to clear the data directory. The
+                  // macOS keychain codes (keychain_unavailable,
+                  // identity_key_mismatch) never do: a keychain problem
+                  // must not talk the user into replacing the identity.
                   recoverable:
                       app.startErrorCode == 'storage' ||
                       app.startErrorCode == 'key_protector',
+                  explanation: switch (app.startErrorCode) {
+                    'keychain_unavailable' => L10n.of(
+                      context,
+                    ).startFailedKeychain,
+                    'identity_key_mismatch' => L10n.of(
+                      context,
+                    ).startFailedIdentityKey,
+                    _ => null,
+                  },
                 )
               : SizedBox(
                   width: 22,
@@ -650,10 +663,17 @@ class ShareConfirmDialog extends StatelessWidget {
 /// The node could not start. For a data directory it cannot open (from an
 /// incompatible version, or damaged) it offers to clear it and start over.
 class _StartFailed extends StatefulWidget {
-  const _StartFailed({required this.error, required this.recoverable});
+  const _StartFailed({
+    required this.error,
+    required this.recoverable,
+    this.explanation,
+  });
 
   final String error;
   final bool recoverable;
+
+  /// What happened and what to do, in the user's words, when known.
+  final String? explanation;
 
   @override
   State<_StartFailed> createState() => _StartFailedState();
@@ -708,6 +728,14 @@ class _StartFailedState extends State<_StartFailed> {
               textAlign: TextAlign.center,
               style: context.text.titleSmall,
             ),
+            if (widget.explanation != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                widget.explanation!,
+                textAlign: TextAlign.center,
+                style: context.text.bodyMedium,
+              ),
+            ],
             const SizedBox(height: 8),
             // The raw error is for troubleshooting, one tap away.
             if (_details)

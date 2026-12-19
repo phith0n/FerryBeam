@@ -3,7 +3,9 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleDisplayName</key>
-	<string>FerryBeam</string>
+	<string>$(FB_DISPLAY_NAME)</string>
+	<key>FBDirectoryName</key>
+	<string>$(FB_DIRECTORY_NAME)</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.utilities</string>
 	<key>NSLocalNetworkUsageDescription</key>

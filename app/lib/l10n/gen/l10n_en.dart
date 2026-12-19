@@ -153,6 +153,14 @@ class L10nEn extends L10n {
       'The data saved on this device is from an older, incompatible version of FerryBeam, or it is damaged, so it cannot be opened.';
 
   @override
+  String get startFailedKeychain =>
+      'FerryBeam could not get the key that protects this device’s identity from this Mac’s keychain. Make sure you are signed in to this Mac and it is unlocked, then open FerryBeam again.';
+
+  @override
+  String get startFailedIdentityKey =>
+      'This device’s identity does not match the key saved in this Mac’s keychain, so FerryBeam cannot open it. To keep you safe, FerryBeam will not delete or replace it on its own.';
+
+  @override
   String get resetData => 'Clear this device\'s data and start over';
 
   @override
@@ -536,6 +544,14 @@ class L10nEn extends L10n {
 
   @override
   String get errIdentity => 'This device’s identity could not be read.';
+
+  @override
+  String get errKeychainUnavailable =>
+      'The key that protects this device’s identity could not be taken from the keychain.';
+
+  @override
+  String get errIdentityKeyMismatch =>
+      'This device’s identity does not match the key saved in the keychain.';
 
   @override
   String get errStorage => 'The data saved on this device could not be read.';

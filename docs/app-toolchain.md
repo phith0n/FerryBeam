@@ -357,3 +357,6 @@ Flutter 3.50 在 macOS 上混用 Swift Package Manager（四个插件）和 Coco
 | 39 | `screencapture -l <窗口号>` 报 `could not create image from window` | 终端没有"屏幕录制"权限（不去改） | 用带钩子的 `--shot` / `--shot-dir`（应用自己渲染，不截屏） |
 | 40 | zsh 里 `log show …` 报 `too many arguments` | `log` 是 zsh 内建命令 | 用 `/usr/bin/log show --predicate 'processID == <pid>'` |
 | 41 | 端到端时系统通知中心出现"FerryBeam 想要发送通知"请求 | 实例在后台收到配对请求，第一次发通知时请求权限（设计如此） | 不影响传输；没人点就一直未决定，通知不显示 |
+| 42 | 测试程序在自建钥匙串里新建的项，读回时没有分区信息 | `SecKeychainCreate` / `security create-keychain` 建的都是旧格式（v256），项没有 `partition_id`；登录钥匙串是 v512 | 分区相关的正常路径只能在登录钥匙串里验证（用 `dev` 风味自己的项）；临时钥匙串用来验证各种"拒绝" |
+| 43 | `SecTrustedApplicationCopyRequirement`、`SecTrustedApplicationValidateWithPath` 编译时找不到 | Security.framework 导出它们（SDK 的 `Security.tbd` 里有），但公开头文件没有声明 | `dlsym` 取 `SecTrustedApplicationCopyRequirement`；取不到时拒绝使用钥匙串项 |
+| 44 | 想让带钩子的包用不同的 Bundle ID，但 Xcode 拿不到 `--dart-define` 的值 | `DART_DEFINES` 里除了我们的还有 Flutter 自己加的一串，xcconfig 无法据此分支 | 用 Flutter 风味：`flutter build macos --flavor dev` 对应方案 `dev` 和配置 `Release-dev`；配置用 xcodeproj gem 从原配置复制，Podfile 的 `project` 映射里加上 `-dev` 配置；Dart 用 `appFlavor` 核对 |

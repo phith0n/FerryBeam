@@ -11,6 +11,12 @@
 # --dart-define=FB_TEST_HOOKS=true; normal builds ignore all of them. Never
 # hand a hooks build to users.
 #
+# The hooks build is the `dev` flavor (scheme `dev`, configuration
+# Release-dev): bundle identifier app.ferrybeam.dev, display name
+# "FerryBeam Dev", folders FerryBeam-dev. It never shares a keychain item,
+# data directory or single-instance identity with the real app, and Dart
+# refuses to start a macOS hooks build that is not this flavor.
+#
 # The hooks build is a release (AOT) build, unlike the Windows debug one, so
 # transfer speeds are representative and the string check below means
 # something. Both are signed with the developer certificate configured in
@@ -42,6 +48,7 @@ done
 
 out="$app/build/hooks"
 built="$app/build/macos/Build/Products/Release/FerryBeam.app"
+built_dev="$app/build/macos/Build/Products/Release-dev/FerryBeam.app"
 mkdir -p "$out"
 
 # Strings that exist only in the test-hook code (same list as
@@ -77,16 +84,13 @@ if [ "$skip_default" = 0 ]; then
 fi
 
 if [ "$skip_hooks" = 0 ]; then
-  flutter build macos --release --dart-define=FB_TEST_HOOKS=true
-  copy_app "$built" "$out/macos/FerryBeam.app"
-  found="$(found_hook_strings "$out/macos/FerryBeam.app")"
-  echo "macOS (hooks):    $out/macos/FerryBeam.app  (hook strings: ${found:-none})"
-  # Leave build/macos holding a normal build, so nobody picks up the hooks
-  # variant from the default output path by mistake.
-  if [ "$skip_default" = 0 ]; then
-    rm -rf "$built"
-    ditto "$out/macos-default/FerryBeam.app" "$built"
-  else
-    rm -rf "$built"
+  flutter build macos --release --flavor dev --dart-define=FB_TEST_HOOKS=true
+  id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$built_dev/Contents/Info.plist")"
+  if [ "$id" != "app.ferrybeam.dev" ]; then
+    echo "FAIL: hooks build has bundle identifier $id" >&2
+    exit 1
   fi
+  copy_app "$built_dev" "$out/macos/FerryBeam.app"
+  found="$(found_hook_strings "$out/macos/FerryBeam.app")"
+  echo "macOS (hooks):    $out/macos/FerryBeam.app  ($id; hook strings: ${found:-none})"
 fi

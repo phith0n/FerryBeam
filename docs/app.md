@@ -691,22 +691,46 @@ tool/make_icons_macos.swift     按 macOS 图标网格画应用图标（与 Wind
   （`identity.key` = `FBK1` + `FBS1` + nonce + 密文，68 字节）。KEK 放在**登录钥匙串**，而不是原计划的
   "数据保护钥匙串"（iOS 式、带访问组、`…ThisDeviceOnly`）：macOS 上程序只有在访问组得到**描述文件**授权时才能用后者，
   只用开发证书签名、没有描述文件时钥匙串直接回 `-34018 errSecMissingEntitlement`（实测；加 app group 也不行）。
-  登录钥匙串里的这一项：
-  - 访问列表只信任创建它的程序（按代码签名要求：`identifier "app.ferrybeam"` + 同一张证书，重新编译不变）；
-    钥匙串同时给它打上团队 ID 分区（`teamid:365SB2575S`），别的团队的程序要用户输入登录密码才能读；
-  - FerryBeam 读取时禁止弹任何系统框（`kSecUseAuthenticationUIFail`）：不被信任就直接失败；
-  - 已有的一项只有在"每个能解密它的访问项都只信任一个程序"时才用（FerryBeam 能不弹框地读到，那个程序就是它自己）；
-    其他程序预先放一个对所有程序开放、或同时信任它自己的同名项，想让 FerryBeam 用一个它知道的 KEK——会被拒绝；
-  - 不同步到 iCloud 钥匙串；只有确定"不存在"时才新建，其他任何错误都报出来。
-  - 拿不到 KEK：Swift 记日志，Dart 不传 KEK，Rust 返回 `keychain_unavailable`，节点不启动，启动页显示错误。
-    **比 Android 严**（Android 拿不到时退回明文文件）。这个错误码不是 `storage` / `key_protector`，所以启动页**不**给
-    "清除本机数据并重新开始"——钥匙串暂时出问题时不能诱导用户删掉身份。
-  - **换签名证书的影响**：访问列表绑定的是证书。将来换成 Developer ID 证书签名时，旧版本建的这一项新版本读不到
-    （会失败而不是弹框），需要在那次发布里做迁移（例如两个版本都信任的过渡版，或改用数据保护钥匙串 + 描述文件，并把旧 KEK 搬过去）。
+  `KeyVault.swift` 只有在下面几条全部成立时才用这一项（安全审查后加强，2026-11-16）：
+  - **只认登录钥匙串**：按用户数据库里的主目录（`getpwuid`，不看 `$HOME`）打开 `~/Library/Keychains/login.keychain-db`，
+    查找用 `kSecMatchSearchList` 只给这一个钥匙串，新建用 `kSecUseKeychain` 指定它；不依赖默认钥匙串和搜索列表
+    （同一用户的程序都能改）。读到后再用 `SecKeychainItemCopyKeychain` 核对项所在的文件就是它。
+  - **只信任 FerryBeam 自己**：每个能解密的访问项都只列一个程序，且它的代码要求与本进程的指定要求
+    （`SecCodeCopyDesignatedRequirement`）逐字节相同。读要求用的 `SecTrustedApplicationCopyRequirement` 在
+    Security.framework 里导出、但不在公开头文件里，经 `dlsym` 调用；将来系统里没有这个函数时一律拒绝（宁可启动失败）。
+    只按"能满足"判断不够：信任"本团队任何程序"的项 FerryBeam 也能读，实测会被这条拒绝。
+  - **分区必须正好是本团队**：分区列表（访问项 `partition_id` 的说明，十六进制编码的属性列表 `Partitions`）
+    必须存在且只含 `teamid:<团队 ID>`，团队 ID 从本进程签名里取。旧格式钥匙串（版本 256）里的项没有分区，一律拒绝。
+  - **不弹任何框**：文件钥匙串不理会 `kSecUseAuthenticationUIFail`（审查者实测会弹授权框并阻塞），所以每次读写前
+    `SecKeychainSetUserInteractionAllowed(false)`、用完恢复原值（进程级设置，在锁内）。`-25293`、`-25308`
+    等一切非"不存在"的错误都按"钥匙串不可用"处理，**绝不**当成"不存在"去新建。
+  - 不同步到 iCloud 钥匙串；钥匙串服务名由 Bundle ID 得出（`app.ferrybeam.identity-kek`；带钩子的构建是
+    `app.ferrybeam.dev.identity-kek`，见下）。
+  - 拿不到 KEK：节点不启动，错误码 `keychain_unavailable`；KEK 打不开已有的身份私钥：错误码 `identity_key_mismatch`
+    （桥接层在 macOS / iOS 上把核心库的 `key_protector` 改报为它，仅限"用这个 KEK 解封失败"，其他格式问题仍是 `key_protector`）。
+    这两种情况启动页都显示中英文说明、**不**给"清除本机数据并重新开始"：钥匙串出问题时不能诱导用户替换设备身份。
+    **比 Android 严**（Android 拿不到 KEK 时退回明文文件）。
+  - 被别的程序在登录钥匙串里抢先放了同名项（分区不是本团队），FerryBeam 会拒绝并且无法启动，直到那一项被删掉——
+    这是拒绝服务，不会泄露密钥；同一用户的恶意程序本来也能删数据目录。
+  - **换签名证书的影响**（更正：之前写"会失败而不是弹框"只有在关掉交互后才成立）：访问列表绑定的是证书，
+    换成 Developer ID 证书签名后，新版本既不在访问列表里、指定要求也不同，按上面的规则读取会失败
+    （`keychain_unavailable`，不弹框）。那次发布要做迁移：例如先发一个用旧证书签名的过渡版，把访问列表改为
+    同时信任新证书的指定要求（改访问列表需要用户输入钥匙串密码，必须由用户确认），或者改用数据保护钥匙串 +
+    Developer ID 描述文件，由旧版本把 KEK 搬过去。
+  - **长期方案**：有 Developer ID 描述文件后改用数据保护钥匙串（访问组隔离、`…ThisDeviceOnly`），并按上一条迁移。现在不做。
 - **单实例**（与 Windows 一致）：第二个 FerryBeam 进程把第一个的窗口叫出来然后退出；只有带钩子的构建里、
   带 `--data-dir`（或 `FERRYBEAM_DATA_DIR`）的实例可以和别的实例同时运行。判断在 Dart 里做
   （`kTestHooks && options.dataDir != null`，正式构建里是常量 false），在启动节点之前经 `claimInstance` 告诉 Swift；
-  核心库的数据目录锁仍阻止两个进程共用一个目录。有别的实例在运行时，新进程的窗口先不显示，等 Dart 认领成功才显示，所以交接时不会闪一下。
+  核心库的数据目录锁仍阻止两个进程共用一个目录。"已有的实例"必须通过签名检查：按 PID 取对方代码
+  （`SecCodeCopyGuestWithAttributes`），用本进程的指定要求 `SecCodeCheckValidity`；只是 Bundle ID 相同的冒牌程序
+  不算，FerryBeam 照常启动（选签名检查而不是只靠数据目录锁：保留"把已运行的窗口叫出来"的体验，锁仍兜底）。
+  有别的实例在运行时，新进程的窗口先不显示，等 Dart 认领成功才显示，所以交接时不会闪一下。
+- **带钩子的构建是单独的 `dev` 风味**：Xcode 方案 `dev`、配置 `Debug-dev / Release-dev / Profile-dev`，
+  Bundle ID `app.ferrybeam.dev`、显示名 "FerryBeam Dev"、文件夹名 `FerryBeam-dev`（数据目录与下载目录），
+  钥匙串服务名随 Bundle ID 变。所以带钩子的包读不到正式版的 KEK（访问列表只信任 `app.ferrybeam` 的指定要求），
+  也不会和正式版互相"交接"。Dart 侧：macOS 上带钩子却不是 `dev` 风味（`appFlavor`）的构建一启动就退出（退出码 78）。
+- **收到的文件的隔离属性**：收到的文件目前不带 `com.apple.quarantine`，由核心库在下载改名到最终位置时设置（另行安排）。
+  应用的 `Info.plist` **不开** `LSFileQuarantineEnabled`（开了会让应用自己写的所有文件都带隔离属性，包括数据库）。
 - **关窗不退出**（对应 Windows 的关到托盘）：窗口关掉后继续收文件；点 Dock 图标或菜单栏图标的"显示"回来；
   菜单栏图标"退出"、应用菜单或 ⌘Q 真正退出。菜单栏图标是应用图标的图形（模板图，随明暗模式着色），菜单文字由 Dart 本地化（`configureTray`）。
 - **登录项**（开机自启）：设置页的开关调用 `SMAppService.mainApp`（macOS 13+；12 上开关无效、读回 false）。
@@ -731,7 +755,8 @@ tool/make_icons_macos.swift     按 macOS 图标网格画应用图标（与 Wind
 ```bash
 source scripts/env-macos.sh; cd app
 flutter build macos --release                 # build/macos/Build/Products/Release/FerryBeam.app（arm64 + x86_64）
-tool/build_test_hooks_macos.sh                # build/hooks/macos/FerryBeam.app（带钩子）+ build/hooks/macos-default/FerryBeam.app（不带）
+tool/build_test_hooks_macos.sh                # build/hooks/macos/FerryBeam.app（带钩子，dev 风味）+ build/hooks/macos-default/FerryBeam.app（不带）
+flutter build macos --release --flavor dev --dart-define=FB_TEST_HOOKS=true   # 脚本里构建带钩子包的那一步，产物在 Release-dev/
 swift tool/make_icons_macos.swift             # 重新生成应用图标
 ```
 
@@ -783,3 +808,30 @@ open -n build/hooks/macos/FerryBeam.app --args --data-dir=$W/A ...
 **手工检查清单**（给用户）：菜单栏图标在不在、菜单"显示 / 退出"；关窗后发文字仍能收到并有通知；点 Dock 图标回到窗口；
 设置里打开"开机启动"后系统设置 → 通用 → 登录项里出现 FerryBeam、重启后不弹窗口；从访达拖文件到窗口、⌘V 粘贴文件、"+"选文件；
 文件条目的"在文件夹中显示"；第一次弹出的"本地网络"框和通知权限框的文字。
+
+### 9.5 安全审查后的修复与复验（2026-11-16）
+
+独立审查提出的几项和我自己写的验证（不复用审查者的程序）。钥匙串的各种情况在**我自建的临时钥匙串文件**里测
+（`security create-keychain` 建的都是旧格式 v256），用的是编进测试程序的 `KeyVault.swift` 原文件
+（经 `keyEncryptionKey(keychainPath:service:)` 指向临时钥匙串，应用本身永远不传参数），测试程序用同一张证书签名；
+没有碰用户的钥匙串搜索列表和正式版的 `app.ferrybeam.identity-kek`。
+
+| 情况 | 结果 |
+|---|---|
+| 临时钥匙串里没有这一项 → 新建 | 拒绝（`no partition list`）：旧格式钥匙串里自己新建的项也没有分区；再启动一次仍拒绝、不会重建（项仍只有 1 个） |
+| 预先放入、只信任本程序、无分区（审查者的攻击） | 拒绝：`no partition list` |
+| 预先放入、对所有程序开放（`-A`） | 拒绝：`open to every program` |
+| 预先放入、信任本程序和另一个程序 | 拒绝：`trusted by 2 programs` |
+| 预先放入、只信任"本团队任何程序"这一代码要求（本程序满足它） | 拒绝：`trusted program is not FerryBeam`（只有逐字节比较指定要求才能挡住） |
+| 预先放入、只信任别的程序（正常情况下会弹框问用户） | 0.01 秒内返回 `-25293`，不弹框；没有新建 |
+| 钥匙串锁着（空的 / 已有这一项） | 都在 0.02 秒内失败（`-25293`），不弹框、不新建 |
+| 以上每次调用前后进程的"允许交互"设置 | 调用后恢复原值（`yes`） |
+| 登录钥匙串里的正常路径（`dev` 风味第一次启动新建、第二次读取） | 通过，两次身份一致；这一项解密只信任 `identifier "app.ferrybeam.dev" …`，分区 `teamid:365SB2575S` |
+| 正式版读取已存在的 `app.ferrybeam.identity-kek`（已安装用户升级后） | **未测**：按要求不碰这一项 |
+| 冒牌程序（ad-hoc 签名、`CFBundleIdentifier` 写成本应用的 ID）在运行时启动 FerryBeam | FerryBeam 照常启动节点，没有退出 |
+| 真正的第二个实例 | 1 秒内交接并退出，第一个仍在 |
+| `identity_key_mismatch` / `keychain_unavailable` 的启动页 | 临时组件测试（中英文）：显示说明，没有"清除"按钮；`key_protector` 仍有按钮。桥接层单元测试：错 KEK → `identity_key_mismatch`，其他格式 → `key_protector` |
+| `dev` 风味的两个实例端到端 | 配对、双向文字、3 / 120 / 2 MB 哈希一致，直连 |
+| 带钩子但不是 `dev` 风味 | 退出码 78，没有建任何目录或文件 |
+| 钩子字符串 | 正式包 0 / 7，`dev` 包 7 / 7 |
+

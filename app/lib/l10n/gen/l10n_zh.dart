@@ -128,6 +128,14 @@ class L10nZh extends L10n {
   String get startFailedStorage => '这台设备上保存的数据来自不兼容的旧版本，或者已经损坏，无法打开。';
 
   @override
+  String get startFailedKeychain =>
+      'FerryBeam 没能从这台 Mac 的钥匙串里取到保护设备身份的钥匙。请确认已经登录并解锁了这台 Mac，然后重新打开 FerryBeam。';
+
+  @override
+  String get startFailedIdentityKey =>
+      '这台设备的身份信息和这台 Mac 钥匙串里保存的钥匙对不上，FerryBeam 打不开它。为了安全，FerryBeam 不会自己删除或替换它。';
+
+  @override
   String get resetData => '清除本机数据并重新开始';
 
   @override
@@ -463,6 +471,12 @@ class L10nZh extends L10n {
 
   @override
   String get errIdentity => '读不出这台设备的身份信息。';
+
+  @override
+  String get errKeychainUnavailable => '没能从钥匙串里取到保护这台设备身份的钥匙。';
+
+  @override
+  String get errIdentityKeyMismatch => '这台设备的身份信息和钥匙串里保存的钥匙对不上。';
 
   @override
   String get errStorage => '读不出这台设备上保存的数据。';

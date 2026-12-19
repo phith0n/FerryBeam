@@ -277,6 +277,18 @@ abstract class L10n {
   /// **'The data saved on this device is from an older, incompatible version of FerryBeam, or it is damaged, so it cannot be opened.'**
   String get startFailedStorage;
 
+  /// No description provided for @startFailedKeychain.
+  ///
+  /// In en, this message translates to:
+  /// **'FerryBeam could not get the key that protects this device’s identity from this Mac’s keychain. Make sure you are signed in to this Mac and it is unlocked, then open FerryBeam again.'**
+  String get startFailedKeychain;
+
+  /// No description provided for @startFailedIdentityKey.
+  ///
+  /// In en, this message translates to:
+  /// **'This device’s identity does not match the key saved in this Mac’s keychain, so FerryBeam cannot open it. To keep you safe, FerryBeam will not delete or replace it on its own.'**
+  String get startFailedIdentityKey;
+
   /// No description provided for @resetData.
   ///
   /// In en, this message translates to:
@@ -900,6 +912,18 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'This device’s identity could not be read.'**
   String get errIdentity;
+
+  /// No description provided for @errKeychainUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'The key that protects this device’s identity could not be taken from the keychain.'**
+  String get errKeychainUnavailable;
+
+  /// No description provided for @errIdentityKeyMismatch.
+  ///
+  /// In en, this message translates to:
+  /// **'This device’s identity does not match the key saved in the keychain.'**
+  String get errIdentityKeyMismatch;
 
   /// No description provided for @errStorage.
   ///

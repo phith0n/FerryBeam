@@ -476,9 +476,12 @@ impl FbNode {
             Platform::parse_lossy(&config.platform),
         );
         cfg.default_download_dir = config.download_dir.map(PathBuf::from);
-        cfg.key_protector = keys::protector(config.key_encryption_key)?;
+        let protector = keys::protector(config.key_encryption_key)?;
+        cfg.key_protector = protector.inner.clone();
         cfg.enable_mdns = config.enable_mdns;
-        let node = Node::start_shared(cfg).await?;
+        let node = Node::start_shared(cfg)
+            .await
+            .map_err(|e| protector.map_start_error(e.into()))?;
         register(&node);
         Ok(FbNode { node })
     }

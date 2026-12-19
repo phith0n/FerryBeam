@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui';
 
+import 'package:flutter/services.dart' show appFlavor;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_io.dart'
     show ExternalLibrary;
@@ -23,6 +24,13 @@ import 'state/app_controller.dart';
 import 'ui/settings/probe_page.dart';
 
 Future<void> main(List<String> args) async {
+  // On macOS the test-hooks build must be the `dev` flavor
+  // (app.ferrybeam.dev): its own bundle identifier keeps it away from the
+  // real app's keychain item, data directory and single instance.
+  if (kTestHooks && Platform.isMacOS && appFlavor != 'dev') {
+    stderr.writeln('test hooks on macOS need --flavor dev; refusing to start');
+    exit(78);
+  }
   WidgetsFlutterBinding.ensureInitialized();
 
   final platform = RealPlatformServices();

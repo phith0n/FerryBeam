@@ -1,0 +1,3 @@
+// Test-hooks build (dev flavor): tool/build_test_hooks_macos.sh.
+#include "../../Flutter/Flutter-Debug-dev.xcconfig"
+#include "Warnings.xcconfig"

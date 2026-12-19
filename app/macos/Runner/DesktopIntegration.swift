@@ -29,7 +29,10 @@ final class DesktopIntegration: NSObject, UNUserNotificationCenterDelegate {
     let me = NSRunningApplication.current
     otherInstanceAtLaunch = NSRunningApplication.runningApplications(
       withBundleIdentifier: Bundle.main.bundleIdentifier ?? "app.ferrybeam"
-    ).first { $0.processIdentifier != me.processIdentifier && !$0.isTerminated }
+    ).first {
+      $0.processIdentifier != me.processIdentifier && !$0.isTerminated
+        && Self.isGenuineFerryBeam(pid: $0.processIdentifier)
+    }
     channel = FlutterMethodChannel(name: "app.ferrybeam/desktop", binaryMessenger: messenger)
     super.init()
     channel.setMethodCallHandler { [weak self] call, result in
@@ -45,6 +48,22 @@ final class DesktopIntegration: NSObject, UNUserNotificationCenterDelegate {
   }
 
   private static let showRequest = Notification.Name("app.ferrybeam.show-window")
+
+  /// A running process only counts as "another FerryBeam" when its code
+  /// satisfies this build's own designated requirement (same identifier,
+  /// same signing certificate). Anything can claim our bundle identifier;
+  /// an impostor must not make FerryBeam hand over and exit. When in doubt,
+  /// it does not count, and the core's data-directory lock still keeps two
+  /// processes off one directory.
+  private static func isGenuineFerryBeam(pid: pid_t) -> Bool {
+    guard let me = try? OwnSignature.current() else { return false }
+    var code: SecCode?
+    let attributes = [kSecGuestAttributePid: NSNumber(value: pid)] as CFDictionary
+    guard SecCodeCopyGuestWithAttributes(nil, attributes, [], &code) == errSecSuccess,
+      let code = code
+    else { return false }
+    return SecCodeCheckValidity(code, [], me.requirement) == errSecSuccess
+  }
 
   @objc private func showRequested() {
     DispatchQueue.main.async { self.showWindow() }
@@ -198,7 +217,7 @@ final class DesktopIntegration: NSObject, UNUserNotificationCenterDelegate {
   // MARK: Where the node lives
 
   /// Data directory `~/Library/Application Support/FerryBeam`, downloads to
-  /// `~/Downloads/FerryBeam`, the computer's name as the device name, and
+  /// `~/Downloads/FerryBeam` (`FerryBeam-dev` in the hooks build), the computer's name as the device name, and
   /// the key-encryption key. `keyEncryptionKey` is missing (and
   /// `keychainError` says why) when the keychain refused; Rust then refuses
   /// to start rather than store the identity key unprotected.
@@ -206,9 +225,13 @@ final class DesktopIntegration: NSObject, UNUserNotificationCenterDelegate {
     let fm = FileManager.default
     let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
     let downloads = fm.urls(for: .downloadsDirectory, in: .userDomainMask).first
+    // "FerryBeam"; "FerryBeam-dev" in the test-hooks build (dev flavor), so
+    // it never shares a directory with the real app.
+    let name = Bundle.main.object(forInfoDictionaryKey: "FBDirectoryName") as? String ?? ""
+    let folder = name.isEmpty || name.contains("/") ? "FerryBeam" : name
     var env: [String: Any?] = [
-      "dataDir": support.appendingPathComponent("FerryBeam", isDirectory: true).path,
-      "downloadDir": downloads?.appendingPathComponent("FerryBeam", isDirectory: true).path,
+      "dataDir": support.appendingPathComponent(folder, isDirectory: true).path,
+      "downloadDir": downloads?.appendingPathComponent(folder, isDirectory: true).path,
       "deviceName": Host.current().localizedName ?? ProcessInfo.processInfo.hostName,
     ]
     do {
