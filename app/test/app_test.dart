@@ -4390,7 +4390,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(
-        find.textContaining('so it can’t connect to the other device'),
+        find.textContaining('Bluetooth is unavailable. Connect'),
         findsOneWidget,
       );
       // Not "waiting for the other device".
@@ -4440,7 +4440,7 @@ void main() {
       await tester.tap(find.text('Add'));
       await tester.pump();
       await tester.pump();
-      expect(find.textContaining('This device is offline'), findsNothing);
+      expect(find.textContaining('No network connection'), findsNothing);
       expect(find.byKey(const ValueKey('join-progress')), findsOneWidget);
       await tester.pump(const Duration(seconds: 1));
       await tester.pump();

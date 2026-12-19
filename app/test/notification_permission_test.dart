@@ -200,6 +200,38 @@ void main() {
     expect(failing.notificationPermissionRequests, 2);
     expect(screen.shown, ['notifications']);
   });
+
+  test('Bluetooth refused once: asked again only when the add-device page '
+      'opens without any network', () async {
+    var requests = 0;
+    messenger.setMockMethodCallHandler(bleChannel, (call) async {
+      switch (call.method) {
+        case 'permission':
+          return requests == 0 ? 'needed' : 'denied';
+        case 'requestPermission':
+          requests++;
+          await screen.show('bluetooth');
+          return requests == 1 ? 'denied' : 'granted';
+      }
+      return null;
+    });
+    final controller = await launch(backend(others: 0));
+    controller.addDeviceOpened();
+    await pumpEventQueue();
+    await screen.answer('bluetooth');
+    expect(controller.bluetoothAttached, isFalse);
+
+    // With a network Bluetooth is not needed: not asked again.
+    controller.addDeviceOpened();
+    await pumpEventQueue();
+    expect(screen.shown, ['bluetooth']);
+
+    controller.addDeviceOpened(offline: true);
+    await pumpEventQueue();
+    expect(screen.shown, ['bluetooth', 'bluetooth']);
+    await screen.answer('bluetooth');
+    expect(controller.bluetoothAttached, isTrue);
+  });
 }
 
 /// The first notification question fails on the platform side.

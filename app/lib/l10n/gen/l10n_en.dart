@@ -672,11 +672,11 @@ class L10nEn extends L10n {
 
   @override
   String get pairNoNetwork =>
-      'This device is offline and Bluetooth is unavailable, so it can’t connect to the other device. Connect to a network, or turn on Bluetooth and bring the two devices close together.';
+      'No network connection, and Bluetooth is unavailable. Connect to a network, or allow FerryBeam to use Bluetooth in Settings.';
 
   @override
   String get pairInviteNoNetwork =>
-      'This device is offline and Bluetooth is unavailable, so other devices can’t connect using the code or pairing code shown here. Connect to a network, or turn on Bluetooth.';
+      'No network connection, and Bluetooth is unavailable, so other devices cannot connect to this one. Connect to a network, or allow FerryBeam to use Bluetooth in Settings.';
 
   @override
   String get errRemoved =>

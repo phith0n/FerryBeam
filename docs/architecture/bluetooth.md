@@ -378,10 +378,12 @@ shows one system dialog at a time, so it never appears together with the notific
 `permission` is already `granted`, the bridge attaches at once and the core decides when to start. If it is
 `needed`, `requestPermission` is called once, the first time the user opens "Add a device" or once the circle has
 another device (checked at startup and whenever the circle changes). That it was asked is recorded in
-`<data dir>/ui-ble.json`; the dialog is never shown again automatically. If the user later grants the permission
-in system settings, the next check attaches. Without the permission Bluetooth is silently unavailable and
-everything else works. There is no Bluetooth-specific UI text apart from the connection state and pairing error
-messages.
+`<data dir>/ui-ble.json`; after that the dialog is shown again only when "Add a device" opens while the device
+has no network, because Bluetooth is then the only way to the other device (`requestPermission` is called whenever
+`permission` is `needed` or `denied`; where the system no longer shows its dialog it answers `denied` at once). If
+the user later grants the permission in system settings, the next check attaches. Without the permission Bluetooth
+is silently unavailable and everything else works. There is no Bluetooth-specific UI text apart from the connection
+state and pairing error messages.
 
 ## 8. Native contract
 

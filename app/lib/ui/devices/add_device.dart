@@ -15,8 +15,14 @@ import 'scan_page.dart';
 
 /// Opens the pairing flow: a dialog on wide windows, a full page on phones.
 Future<void> showAddDevice(BuildContext context) {
-  // The first time, this is when Bluetooth asks for its permission.
-  AppScope.read(context).addDeviceOpened();
+  // The first time, this is when Bluetooth asks for its permission; without
+  // any network it asks again, Bluetooth being the only way then.
+  final app = AppScope.read(context);
+  unawaited(
+    AppScope.platformOf(context)
+        .hasNetwork()
+        .then((online) => app.addDeviceOpened(offline: !online)),
+  );
   if (context.isWide) {
     return showDialog<void>(
       context: context,

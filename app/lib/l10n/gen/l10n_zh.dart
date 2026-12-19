@@ -588,11 +588,11 @@ class L10nZh extends L10n {
   }
 
   @override
-  String get pairNoNetwork => '此设备未联网，蓝牙也不可用，无法连接另一台设备。请连接网络，或打开蓝牙并将两台设备靠近。';
+  String get pairNoNetwork => '未连接网络，且无法使用蓝牙。请连接网络，或在系统设置中允许 FerryBeam 使用蓝牙。';
 
   @override
   String get pairInviteNoNetwork =>
-      '此设备未联网，蓝牙也不可用，其他设备无法通过此处的二维码或配对码连接。请连接网络，或打开蓝牙。';
+      '未连接网络，且无法使用蓝牙，其他设备无法连接此设备。请连接网络，或在系统设置中允许 FerryBeam 使用蓝牙。';
 
   @override
   String get errRemoved => '此设备已不再与你的其他设备配对。重新添加即可继续使用。';

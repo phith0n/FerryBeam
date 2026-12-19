@@ -350,7 +350,8 @@ class AppController extends ChangeNotifier {
   bool _bluetoothOn = false;
   bool _bluetoothChecking = false;
   bool _bluetoothAgain = false;
-  bool _bluetoothAskAgain = false;
+  bool _bluetoothAskPending = false;
+  bool _bluetoothAskAgainPending = false;
 
   /// Bluetooth is handed to the core (permitted and attached): devices
   /// nearby can pair and talk without any network.
@@ -364,16 +365,25 @@ class AppController extends ChangeNotifier {
   /// side is attached right away and the core decides when to switch it on.
   /// The permission dialog shows once, the first time the add-device page
   /// opens ([addDeviceOpened]) or the circle has another device; after a
-  /// refusal it is not shown again.
+  /// refusal it is not shown again by itself, except when the add-device
+  /// page opens without any network, where Bluetooth is the only way.
   Future<void> enableBluetooth() async {
     _bluetoothOn = true;
     await _checkBluetooth(ask: others.isNotEmpty);
   }
 
-  /// The add-device page opened.
-  void addDeviceOpened() => unawaited(_checkBluetooth(ask: true));
+  /// The add-device page opened. [offline]: this device has no network, so
+  /// Bluetooth is the only way to the other device and the permission is
+  /// asked for even if it was asked for before (the system shows nothing
+  /// where the user chose not to be asked again).
+  void addDeviceOpened({bool offline = false}) =>
+      unawaited(_checkBluetooth(ask: true, askAgain: offline));
 
-  Future<void> _checkBluetooth({required bool ask}) async {
+  /// [askAgain]: ask even if the dialog was shown before.
+  Future<void> _checkBluetooth({
+    required bool ask,
+    bool askAgain = false,
+  }) async {
     final bridge = ble;
     if (bridge == null ||
         !_bluetoothOn ||
@@ -383,13 +393,18 @@ class AppController extends ChangeNotifier {
     }
     if (_bluetoothChecking) {
       _bluetoothAgain = true;
-      _bluetoothAskAgain |= ask;
+      _bluetoothAskPending |= ask;
+      _bluetoothAskAgainPending |= askAgain;
       return;
     }
     _bluetoothChecking = true;
     try {
       var permission = await bridge.permission();
-      if (permission == BlePermission.needed && ask && !_bluetoothAsked()) {
+      final ungranted =
+          permission == BlePermission.needed ||
+          permission == BlePermission.denied;
+      if ((permission == BlePermission.needed && ask && !_bluetoothAsked()) ||
+          (ungranted && askAgain)) {
         _markBluetoothAsked();
         permission = await systemDialog(bridge.requestPermission);
       }
@@ -402,10 +417,12 @@ class AppController extends ChangeNotifier {
       _bluetoothChecking = false;
     }
     if (_bluetoothAgain) {
-      final askAgain = _bluetoothAskAgain;
+      final ask = _bluetoothAskPending;
+      final askAgain = _bluetoothAskAgainPending;
       _bluetoothAgain = false;
-      _bluetoothAskAgain = false;
-      await _checkBluetooth(ask: askAgain);
+      _bluetoothAskPending = false;
+      _bluetoothAskAgainPending = false;
+      await _checkBluetooth(ask: ask, askAgain: askAgain);
     }
   }
 

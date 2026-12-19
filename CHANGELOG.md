@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- Adding a device with no network: if FerryBeam isn't allowed to use Bluetooth, it asks again, and the message
+  says to allow it in Settings.
 - After you remove a device and only one other device is left, your messages with the removed device no longer
   appear mixed into the conversation with the remaining one; they stay in their own greyed conversation in the list.
   You can delete a removed device's whole conversation at once.

@@ -1120,13 +1120,13 @@ abstract class L10n {
   /// No description provided for @pairNoNetwork.
   ///
   /// In en, this message translates to:
-  /// **'This device is offline and Bluetooth is unavailable, so it can’t connect to the other device. Connect to a network, or turn on Bluetooth and bring the two devices close together.'**
+  /// **'No network connection, and Bluetooth is unavailable. Connect to a network, or allow FerryBeam to use Bluetooth in Settings.'**
   String get pairNoNetwork;
 
   /// No description provided for @pairInviteNoNetwork.
   ///
   /// In en, this message translates to:
-  /// **'This device is offline and Bluetooth is unavailable, so other devices can’t connect using the code or pairing code shown here. Connect to a network, or turn on Bluetooth.'**
+  /// **'No network connection, and Bluetooth is unavailable, so other devices cannot connect to this one. Connect to a network, or allow FerryBeam to use Bluetooth in Settings.'**
   String get pairInviteNoNetwork;
 
   /// No description provided for @errRemoved.
