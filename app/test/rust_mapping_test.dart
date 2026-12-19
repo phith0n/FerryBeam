@@ -182,6 +182,13 @@ void main() {
       expect((item as TextItem).text, '你好');
       expect(item.timestamp.millisecondsSinceEpoch, 1000);
       expect(item.id, const ItemId(_b, 3));
+      // No longer dropped: who sent it and whether it was this device.
+      expect(item.authorName, 'Phone');
+      expect(item.isMine, isFalse);
+      // TODO(p2p-step4): the current bindings have no recipient list; an
+      // entry of the shared timeline counts as sent to all devices.
+      expect(item.toAll, isTrue);
+      expect(item.deliveries, isEmpty);
     });
 
     test('downloading file carries path and rate', () {
@@ -241,7 +248,18 @@ void main() {
     test('timeline and circle', () {
       expect(
         eventsFromCore(const FbEvent.timelineChanged()).single,
-        isA<TimelineChanged>(),
+        isA<TimelineChanged>().having((e) => e.item, 'item', isNull),
+      );
+      // The message the change is about is passed on, not dropped.
+      expect(
+        eventsFromCore(
+          const FbEvent.timelineChanged(item: FbItemId(author: _a, seq: 9)),
+        ).single,
+        isA<TimelineChanged>().having(
+          (e) => e.item,
+          'item',
+          const ItemId(_a, 9),
+        ),
       );
       expect(
         eventsFromCore(const FbEvent.circleChanged()).single,

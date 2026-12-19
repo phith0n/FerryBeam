@@ -136,7 +136,9 @@ class Circle {
   }
 }
 
-/// Identifies a timeline entry: the operation `(author, seq)` (design.md 4.1).
+/// Identifies a message: `(author, stamp)` (docs/p2p-design.md 4.2). [seq]
+/// is the author's clock stamp when the message was written, so ordering by
+/// `(seq, author)` is the timeline's order on every device.
 @immutable
 class ItemId implements Comparable<ItemId> {
   const ItemId(this.author, this.seq);
@@ -155,6 +157,12 @@ class ItemId implements Comparable<ItemId> {
   int compareTo(ItemId other) {
     final byAuthor = author.compareTo(other.author);
     return byAuthor != 0 ? byAuthor : seq.compareTo(other.seq);
+  }
+
+  /// The timeline's order: by stamp, then by author (oldest first).
+  static int byTimeline(ItemId a, ItemId b) {
+    final byStamp = a.seq.compareTo(b.seq);
+    return byStamp != 0 ? byStamp : a.author.compareTo(b.author);
   }
 
   @override
@@ -193,14 +201,251 @@ enum FileState {
   failed,
 }
 
+/// How far one message got to one of the devices it was sent to
+/// (docs/p2p-design.md 6.1). Only moves forward: waiting -> mailed ->
+/// delivered -> fetched; waiting can end as expired, waiting and mailed as
+/// cancelled or refused.
+enum DeliveryState {
+  /// Not handed to anyone yet ("waiting for it to come online").
+  waiting,
+
+  /// In the device's mailbox on the server; the device has not confirmed.
+  mailed,
+
+  /// The device confirmed it has the message.
+  delivered,
+
+  /// Files only: the device has the whole file.
+  fetched,
+
+  /// Could not be handed over for 30 days; no more tries.
+  expired,
+
+  /// The device left, or the message was deleted here before it got there.
+  cancelled,
+
+  /// The device refused it (a defect, or a misbehaving device).
+  refused;
+
+  /// The device has the message itself (for a file: at least its entry).
+  bool get reached => this == delivered || this == fetched;
+
+  /// It will not get there any more.
+  bool get failed => this == expired || this == refused;
+}
+
+/// One device a message was sent to (`Recipient`, docs/p2p-design.md 11.1).
+@immutable
+class Recipient {
+  const Recipient({
+    required this.device,
+    required this.name,
+    this.isSelf = false,
+  });
+
+  final String device;
+
+  /// The device's current name if it is still a member, otherwise the
+  /// name it had when it was last seen.
+  final String name;
+  final bool isSelf;
+
+  @override
+  bool operator ==(Object other) =>
+      other is Recipient &&
+      other.device == device &&
+      other.name == name &&
+      other.isSelf == isSelf;
+
+  @override
+  int get hashCode => Object.hash(device, name, isSelf);
+}
+
+/// The state of one message for one of its recipients, on the device that
+/// sent it (`Delivery`, docs/p2p-design.md 11.1).
+@immutable
+class Delivery {
+  const Delivery({
+    required this.device,
+    required this.state,
+    required this.updatedAt,
+  });
+
+  final String device;
+  final DeliveryState state;
+  final DateTime updatedAt;
+
+  @override
+  bool operator ==(Object other) =>
+      other is Delivery &&
+      other.device == device &&
+      other.state == state &&
+      other.updatedAt == updatedAt;
+
+  @override
+  int get hashCode => Object.hash(device, state, updatedAt);
+}
+
+/// Which messages a timeline query returns (`Scope`, docs/p2p-design.md
+/// 11.1): everything this device holds, the "All devices" conversation, or
+/// the conversation with one device.
+@immutable
+class Scope {
+  const Scope._(this.deviceId, this._allDevices);
+
+  /// Every message this device holds.
+  static const everything = Scope._(null, false);
+
+  /// Messages sent to all devices (`to_all`).
+  static const allDevices = Scope._(null, true);
+
+  /// Messages not sent to all devices that [deviceId] sent or was sent.
+  const Scope.withDevice(String this.deviceId) : _allDevices = false;
+
+  final String? deviceId;
+  final bool _allDevices;
+
+  bool get isEverything => deviceId == null && !_allDevices;
+  bool get isAllDevices => _allDevices;
+
+  /// Whether [item] belongs to this scope, by the same rule as the core's
+  /// query.
+  bool includes(TimelineItem item) {
+    if (isEverything) return true;
+    if (isAllDevices) return item.toAll;
+    final device = deviceId!;
+    return !item.toAll &&
+        (item.id.author == device ||
+            item.recipients.any((r) => r.device == device));
+  }
+
+  /// A stable text form (notifications carry it): `everything`, `all`,
+  /// `with:<device id>`.
+  String get key => isEverything
+      ? 'everything'
+      : isAllDevices
+      ? 'all'
+      : 'with:$deviceId';
+
+  static Scope? parse(String key) => switch (key) {
+    'everything' => everything,
+    'all' => allDevices,
+    _ when key.startsWith('with:') && key.length > 5 => Scope.withDevice(
+      key.substring(5),
+    ),
+    _ => null,
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      other is Scope &&
+      other.deviceId == deviceId &&
+      other._allDevices == _allDevices;
+
+  @override
+  int get hashCode => Object.hash(deviceId, _allDevices);
+
+  @override
+  String toString() => 'Scope($key)';
+}
+
+/// Who a message goes to (`SendTo`, docs/p2p-design.md 11.1): every other
+/// device that is a member at the moment of sending, or the listed ones.
+@immutable
+class SendTo {
+  const SendTo._(this.devices);
+
+  static const all = SendTo._(null);
+
+  const SendTo.devices(List<String> this.devices);
+
+  /// Null for [all].
+  final List<String>? devices;
+
+  bool get isAll => devices == null;
+
+  @override
+  bool operator ==(Object other) =>
+      other is SendTo && listEquals(other.devices, devices);
+
+  @override
+  int get hashCode => devices == null ? 0 : Object.hashAll(devices!);
+
+  @override
+  String toString() => isAll ? 'SendTo.all' : 'SendTo($devices)';
+}
+
+/// One entry of the conversation list (`Conversation`,
+/// docs/p2p-design.md 11.1).
+@immutable
+class Conversation {
+  const Conversation({
+    required this.scope,
+    this.name = '',
+    this.isMember = true,
+    this.last,
+  });
+
+  /// [Scope.allDevices] or [Scope.withDevice].
+  final Scope scope;
+
+  /// The device's name; empty for "All devices" (the UI has the words).
+  final String name;
+
+  /// The device is one of the user's devices now (always true for "All
+  /// devices"). A removed device's conversation is read-only.
+  final bool isMember;
+
+  /// The newest message, if there is one.
+  final TimelineItem? last;
+}
+
+/// A message: a text or a file entry (docs/p2p-design.md 4, 11.1).
 @immutable
 sealed class TimelineItem {
-  const TimelineItem({required this.id, required this.timestamp});
+  const TimelineItem({
+    required this.id,
+    required this.timestamp,
+    this.isMine = false,
+    this.authorName = '',
+    this.toAll = false,
+    this.recipients = const [],
+    this.deliveries = const [],
+  });
 
+  /// `(author, stamp)`: the same on every device that has the message.
   final ItemId id;
 
   /// Wall-clock part of the hybrid logical clock.
   final DateTime timestamp;
+
+  /// Sent from this device.
+  final bool isMine;
+
+  /// The sending device's name (its current one while it is a member).
+  final String authorName;
+
+  /// The sender chose "All devices".
+  final bool toAll;
+
+  /// Every device it was sent to, this one included when it was.
+  final List<Recipient> recipients;
+
+  /// Only for [isMine]: how far it got to each recipient, in the order of
+  /// [recipients].
+  final List<Delivery> deliveries;
+
+  /// [recipients] without this device.
+  List<Recipient> get otherRecipients => [
+    for (final r in recipients)
+      if (!r.isSelf) r,
+  ];
+
+  /// The same message with other delivery states (or other recipients).
+  TimelineItem withDeliveries(
+    List<Delivery> deliveries, {
+    List<Recipient>? recipients,
+  });
 }
 
 @immutable
@@ -209,9 +454,29 @@ class TextItem extends TimelineItem {
     required super.id,
     required super.timestamp,
     required this.text,
+    super.isMine,
+    super.authorName,
+    super.toAll,
+    super.recipients,
+    super.deliveries,
   });
 
   final String text;
+
+  @override
+  TextItem withDeliveries(
+    List<Delivery> deliveries, {
+    List<Recipient>? recipients,
+  }) => TextItem(
+    id: id,
+    timestamp: timestamp,
+    text: text,
+    isMine: isMine,
+    authorName: authorName,
+    toAll: toAll,
+    recipients: recipients ?? this.recipients,
+    deliveries: deliveries,
+  );
 }
 
 @immutable
@@ -223,6 +488,11 @@ class FileItem extends TimelineItem {
     required this.size,
     required this.mime,
     required this.state,
+    super.isMine,
+    super.authorName,
+    super.toAll,
+    super.recipients,
+    super.deliveries,
     this.batchId,
     this.relPath,
     this.received = 0,
@@ -233,12 +503,7 @@ class FileItem extends TimelineItem {
     this.internal = false,
     this.storedAt,
     this.exportedAt,
-    this.recipients = const [],
   });
-
-  /// Device ids the sender meant the file for: they download it on their
-  /// own, the others when asked. Empty = every device.
-  final List<String> recipients;
 
   /// The name the sending device gave the file. It comes from another
   /// device and is shown, never used as a path: show [displayName]; files on
@@ -291,6 +556,12 @@ class FileItem extends TimelineItem {
       state == FileState.awaitingRelayConfirm ||
       state == FileState.awaitingDirect;
 
+  @override
+  FileItem withDeliveries(
+    List<Delivery> deliveries, {
+    List<Recipient>? recipients,
+  }) => copyWith(deliveries: deliveries, recipients: recipients);
+
   FileItem copyWith({
     FileState? state,
     int? received,
@@ -304,12 +575,19 @@ class FileItem extends TimelineItem {
     bool? internal,
     DateTime? storedAt,
     DateTime? exportedAt,
+    List<Recipient>? recipients,
+    List<Delivery>? deliveries,
   }) => FileItem(
     id: id,
     timestamp: timestamp,
     name: name,
     size: size,
     mime: mime,
+    isMine: isMine,
+    authorName: authorName,
+    toAll: toAll,
+    recipients: recipients ?? this.recipients,
+    deliveries: deliveries ?? this.deliveries,
     batchId: batchId,
     relPath: relPath,
     state: state ?? this.state,
@@ -321,7 +599,6 @@ class FileItem extends TimelineItem {
     internal: internal ?? this.internal,
     storedAt: storedAt ?? this.storedAt,
     exportedAt: exportedAt ?? this.exportedAt,
-    recipients: recipients,
   );
 }
 
@@ -495,9 +772,13 @@ sealed class BackendEvent {
   const BackendEvent();
 }
 
-/// Entries were added, removed or changed state. Re-read with `timeline`.
+/// Messages were added, removed or changed state (a delivery state too).
+/// [item] names the one message when the core says which; null means
+/// re-read everything.
 class TimelineChanged extends BackendEvent {
-  const TimelineChanged();
+  const TimelineChanged({this.item});
+
+  final ItemId? item;
 }
 
 /// Byte-level progress of one file. Does not imply a [TimelineChanged].

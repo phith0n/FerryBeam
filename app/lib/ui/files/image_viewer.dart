@@ -23,7 +23,7 @@ Object pictureHeroTag(ItemId id) => ('picture', id);
 
 /// Full-screen picture viewer: pinch or scroll to zoom, double-tap to zoom
 /// in and out, swipe (or the arrow buttons and keys on a computer) to move
-/// between the pictures on the timeline. A single tap on the picture closes
+/// between the pictures of the conversation it was opened from. A single tap on the picture closes
 /// it, unless it is zoomed in (then a tap is most likely the end of looking
 /// around, and closing would lose the place); on a touch screen a swipe up
 /// or down closes it too. Right-click or long-press opens the picture's
@@ -172,7 +172,13 @@ class _ImageViewerState extends State<ImageViewer>
     final l = L10n.of(context);
     final app = AppScope.of(context);
     final desktop = AppScope.platformOf(context).isDesktop;
-    final images = viewableImages(app.items);
+    // The pictures of the conversation on screen (docs/p2p-design.md
+    // 12.2); one opened from somewhere else moves among all of them.
+    var images = viewableImages(app.openItems);
+    if (!images.any((f) => f.id == _current)) {
+      final everywhere = viewableImages(app.items);
+      if (everywhere.any((f) => f.id == _current)) images = everywhere;
+    }
     var index = images.indexWhere((f) => f.id == _current);
     if (index < 0) {
       // The picture was deleted (here or on another device).

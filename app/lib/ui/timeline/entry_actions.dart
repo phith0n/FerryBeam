@@ -4,14 +4,17 @@ import '../../backend/backend.dart';
 import '../../l10n/gen/l10n.dart';
 import '../files/file_actions.dart';
 import '../files/file_kind.dart';
+import '../format.dart';
 import '../scope.dart';
 import '../widgets/action_menu.dart';
 import '../widgets/adaptive.dart';
 
-/// What a timeline entry offers besides its main action (a tap opens a
-/// file) and the answers a transfer is waiting for, which stay on the entry
-/// itself. One list for the entry's "…" menu and for the picture viewer's
-/// menu; [showActionMenu] decides how it looks.
+/// What a message offers besides its main action (a tap opens a file) and
+/// the answers a transfer is waiting for, which stay on the message itself.
+/// One list for the message's "…" menu and for the picture viewer's menu;
+/// [showActionMenu] decides how it looks. Deleting comes in two: "Delete"
+/// takes it off this device only, "Delete from all devices" (asked first)
+/// off every device it was between.
 List<MenuAction> entryActions(BuildContext context, TimelineItem item) {
   final l = L10n.of(context);
   final desktop = AppScope.platformOf(context).isDesktop;
@@ -55,13 +58,7 @@ List<MenuAction> entryActions(BuildContext context, TimelineItem item) {
         ),
       ],
     ],
-    MenuAction(
-      id: 'delete',
-      icon: Icons.delete_outline_rounded,
-      label: l.delete,
-      destructive: true,
-      run: () => _delete(context, item),
-    ),
+    ..._deleteActions(context, item),
   ];
 }
 
@@ -93,12 +90,32 @@ List<MenuAction> _iPhonePictureActions(BuildContext context, FileItem item) {
         run: () => FileActions.save(context, item),
       ),
     ],
+    ..._deleteActions(context, item),
+  ];
+}
+
+/// The two ways to delete one message.
+List<MenuAction> _deleteActions(BuildContext context, TimelineItem item) {
+  final l = L10n.of(context);
+  return [
     MenuAction(
       id: 'delete',
       icon: Icons.delete_outline_rounded,
       label: l.delete,
       destructive: true,
-      run: () => _delete(context, item),
+      run: () => _deleteHere(context, [item.id]),
+    ),
+    MenuAction(
+      id: 'deleteEverywhere',
+      icon: Icons.delete_sweep_outlined,
+      label: l.deleteEverywhere,
+      destructive: true,
+      run: () => _deleteEverywhere(
+        context,
+        [item.id],
+        title: l.deleteEverywhereTitle,
+        body: l.deleteEverywhereBody,
+      ),
     ),
   ];
 }
@@ -110,32 +127,71 @@ List<MenuAction> pictureGroupActions(
   List<FileItem> items,
 ) {
   final l = L10n.of(context);
+  final ids = [for (final item in items) item.id];
   return [
     MenuAction(
       id: 'deleteAll',
       icon: Icons.delete_outline_rounded,
       label: l.picturesDelete(items.length),
       destructive: true,
-      run: () => _deleteAll(context, items),
+      run: () => _deleteHere(context, ids),
+    ),
+    MenuAction(
+      id: 'deleteAllEverywhere',
+      icon: Icons.delete_sweep_outlined,
+      label: l.picturesDeleteEverywhere(items.length),
+      destructive: true,
+      run: () => _deleteEverywhere(
+        context,
+        ids,
+        title: l.picturesDeleteEverywhereTitle(items.length),
+        body: l.picturesDeleteEverywhereBody,
+      ),
     ),
   ];
 }
 
-/// Asks once, then deletes every picture of the grid from every device.
-Future<void> _deleteAll(BuildContext context, List<FileItem> items) async {
+/// "Delete": off this device only, right away; the other devices keep
+/// theirs.
+Future<void> _deleteHere(BuildContext context, List<ItemId> ids) async {
+  final app = AppScope.read(context);
+  final messenger = ScaffoldMessenger.of(context);
+  final l = L10n.of(context);
+  try {
+    for (final id in ids) {
+      await app.delete(id);
+    }
+  } on BackendException catch (e) {
+    messenger.showSnackBar(
+      SnackBar(content: Text(localizedError(l, e.code) ?? l.errGeneric)),
+    );
+  }
+}
+
+/// "Delete from all devices": asks once, then deletes here and on every
+/// device the messages were between.
+Future<void> _deleteEverywhere(
+  BuildContext context,
+  List<ItemId> ids, {
+  required String title,
+  required String body,
+}) async {
   final l = L10n.of(context);
   final app = AppScope.read(context);
+  final messenger = ScaffoldMessenger.of(context);
   final confirmed = await showFbDialog<bool>(
     context: context,
     builder: (context) => FbAlertDialog(
-      title: Text(l.picturesDeleteTitle(items.length)),
-      content: Text(l.picturesDeleteBody),
+      key: const ValueKey('delete-everywhere-dialog'),
+      title: Text(title),
+      content: Text(body),
       actions: [
         FbDialogAction(
           label: l.cancel,
           onPressed: () => Navigator.pop(context, false),
         ),
         FbDialogAction(
+          key: const ValueKey('delete-everywhere-confirm'),
           label: l.delete,
           primary: true,
           destructive: true,
@@ -145,8 +201,14 @@ Future<void> _deleteAll(BuildContext context, List<FileItem> items) async {
     ),
   );
   if (confirmed != true) return;
-  for (final item in items) {
-    await app.delete(item.id);
+  try {
+    for (final id in ids) {
+      await app.deleteEverywhere(id);
+    }
+  } on BackendException catch (e) {
+    messenger.showSnackBar(
+      SnackBar(content: Text(localizedError(l, e.code) ?? l.errGeneric)),
+    );
   }
 }
 
@@ -163,30 +225,4 @@ Future<void> copyEntryText(BuildContext context, TextItem item) async {
         duration: const Duration(milliseconds: 1400),
       ),
     );
-}
-
-/// Asks first; deleting removes the entry from every device.
-Future<void> _delete(BuildContext context, TimelineItem item) async {
-  final l = L10n.of(context);
-  final app = AppScope.read(context);
-  final confirmed = await showFbDialog<bool>(
-    context: context,
-    builder: (context) => FbAlertDialog(
-      title: Text(l.deleteTitle),
-      content: Text(l.deleteBody),
-      actions: [
-        FbDialogAction(
-          label: l.cancel,
-          onPressed: () => Navigator.pop(context, false),
-        ),
-        FbDialogAction(
-          label: l.delete,
-          primary: true,
-          destructive: true,
-          onPressed: () => Navigator.pop(context, true),
-        ),
-      ],
-    ),
-  );
-  if (confirmed == true) await app.delete(item.id);
 }

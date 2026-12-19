@@ -256,6 +256,10 @@ MsgPayload {
 **从谁那里拿**（接收方）：先找作者；作者不在线或回"来源不可用"时，依次找这条消息接收名单里其他在线的在册成员。
 不再询问名单以外的设备。`WaitingPeer` 的含义相应变为"作者和其他接收设备都不在线"。
 
+**来源都不在了**：作者已不是在册成员（被移除、退出、本机换了圈），且接收名单里除本机外也没有在册成员时，这个文件再也拿不到。
+还没下完的条目变为 `SourceUnavailable`，`error_code = not_member`（不是无限期的 `WaitingPeer`），正在进行的下载停下、`.fbpart` 保留；
+`download()` 重试得到同样的结果。界面据此显示"这台设备已不在你的设备里，文件无法下载"。名单里还有别的在册成员时照常向它们要。
+
 自动下载：收到的文件消息一律按本机的自动下载上限处理（现在凡是收到的都是发给本机的）。1a0c830 里"接收方不含本机就不自动下载"的逻辑和
 `FileBody.recipients`、`send_files_to` / `send_files_moving_to` 一并删除。
 
@@ -303,13 +307,14 @@ pub struct TimelineItem {
     pub deliveries: Vec<Delivery>,  // 新：仅 is_mine，与 recipients 同序
     pub content: ItemContent,       // Text / File，同现在；FileItem.recipients 删除
 }
-pub struct Recipient { pub device: DeviceId, pub name: String, pub is_self: bool }
+pub struct Recipient { pub device: DeviceId, pub name: String, pub platform: Option<Platform>, pub is_self: bool }
 pub struct Delivery  { pub device: DeviceId, pub state: DeliveryState, pub updated_ms: u64 }
 pub enum DeliveryState { Waiting, Mailed, Delivered, Fetched, Expired, Cancelled, Refused }   // JSON：snake_case
 
 pub struct Conversation {           // 给"对话列表"用
     pub scope: Scope,               // All 或 With(设备)
     pub name: String,               // 设备名；All 时为空，由界面给文案
+    pub platform: Option<Platform>, // 设备平台（在册成员取当前值，否则取 names 里记下的）；All 时为 None
     pub is_member: bool,            // 该设备现在是否在册（All 恒为 true）
     pub last: Option<TimelineItem>, // 最近一条
 }
@@ -323,6 +328,7 @@ pub struct Conversation {           // 给"对话列表"用
 | `async fn send_files(&self, paths, to: SendTo) -> Result<Vec<ItemId>>` | 同上；桌面端 |
 | `async fn send_files_moving(&self, paths, to: SendTo) -> Result<Vec<ItemId>>` | 同上；手机端 |
 | `fn timeline(&self, scope: Scope, before: Option<ItemId>, limit: usize) -> Result<Vec<TimelineItem>>` | 多一个范围参数；`Retract` 和不认识的消息不返回 |
+| `fn item(&self, id: ItemId) -> Result<Option<TimelineItem>>` | 签名不变（应用按 `timeline_changed` 里的条目 ID 局部刷新时用它）；本机没有或已删除返回 `None` |
 | `fn conversations(&self) -> Result<Vec<Conversation>>` | "所有设备"（有 `to_all` 消息或其他成员不少于两台时给出）加每台有过消息或现在在册的其他设备；按最近一条的时间倒序 |
 | `fn delete(&self, item: ItemId) -> Result<()>` | 语义改为只删本机（8.1） |
 | `fn delete_everywhere(&self, item: ItemId) -> Result<()>` | 新（8.1）。错误：`NotFound` |

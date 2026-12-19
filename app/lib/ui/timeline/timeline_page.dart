@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../backend/backend.dart';
 import '../../l10n/gen/l10n.dart';
 import '../../theme/theme.dart';
+import '../devices/device_detail.dart';
 import '../format.dart';
 import '../scope.dart';
 import '../shell.dart';
@@ -12,58 +13,75 @@ import '../../state/app_controller.dart';
 import '../widgets/platform_icon.dart';
 import '../widgets/route_glyph.dart';
 import 'entries.dart';
-import 'send_to.dart';
 
-class TimelinePage extends StatefulWidget {
-  const TimelinePage({super.key, required this.onAddDevice});
+/// One conversation: the messages with one device, the ones to "All
+/// devices", or (with one other device or none) everything on this device.
+/// It shows the controller's [AppController.shownScope].
+class ConversationPage extends StatelessWidget {
+  const ConversationPage({
+    super.key,
+    required this.scope,
+    required this.onAddDevice,
+    this.showBack = false,
+    this.showBanners = true,
+  });
+
+  final Scope scope;
 
   /// Opens the "add a device" flow on the Devices page.
   final VoidCallback onAddDevice;
 
-  @override
-  State<TimelinePage> createState() => _TimelinePageState();
-}
+  /// A back arrow to the conversation list (phones).
+  final bool showBack;
 
-class _TimelinePageState extends State<TimelinePage> {
-  bool _dropHover = false;
-
-  Future<void> _sendDropped(List<String> paths) async {
-    if (paths.isEmpty) return;
-    final l = L10n.of(context);
-    final messenger = ScaffoldMessenger.of(context);
-    await AppScope.read(context).sendFiles(paths, toChosen: true);
-    messenger.showSnackBar(SnackBar(content: Text(l.sentFiles(paths.length))));
-  }
+  /// The notices about this device and its connection go above the
+  /// messages (the list shows them instead on a phone).
+  final bool showBanners;
 
   @override
   Widget build(BuildContext context) {
-    final platform = AppScope.platformOf(context);
-    final content = Column(
+    return Column(
       children: [
-        const TimelineHeader(),
-        _CircleBanner(onAddDevice: widget.onAddDevice),
-        const _RelayDownBanner(),
-        const _StorageBanner(),
-        Expanded(child: _TimelineList(onAddDevice: widget.onAddDevice)),
+        ConversationHeader(scope: scope, showBack: showBack),
+        if (showBanners) HomeBanners(onAddDevice: onAddDevice),
+        Expanded(
+          child: _TimelineList(
+            key: ValueKey(('conversation', scope)),
+            scope: scope,
+            onAddDevice: onAddDevice,
+          ),
+        ),
         const _PreparingBar(),
-        const Composer(),
+        Composer(key: ValueKey(('composer', scope)), scope: scope),
       ],
-    );
-    return platform.dropTarget(
-      onHover: (hovering) => setState(() => _dropHover = hovering),
-      onDrop: _sendDropped,
-      child: Stack(
-        children: [
-          content,
-          if (_dropHover) const Positioned.fill(child: _DropOverlay()),
-        ],
-      ),
     );
   }
 }
 
-class _DropOverlay extends StatelessWidget {
-  const _DropOverlay();
+/// The notices about this device's link to the others, the server and the
+/// space used, one under the other (each only while it applies).
+class HomeBanners extends StatelessWidget {
+  const HomeBanners({super.key, required this.onAddDevice});
+
+  final VoidCallback onAddDevice;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      _CircleBanner(onAddDevice: onAddDevice),
+      const _RelayDownBanner(),
+      const _StorageBanner(),
+    ],
+  );
+}
+
+/// Shown over a conversation while files are dragged over the window.
+class DropOverlay extends StatelessWidget {
+  const DropOverlay({super.key, required this.hint});
+
+  final String hint;
 
   @override
   Widget build(BuildContext context) {
@@ -86,7 +104,7 @@ class _DropOverlay extends StatelessWidget {
                 const SizedBox(height: 10),
                 Text(l.dropToSend, style: context.text.titleMedium),
                 const SizedBox(height: 4),
-                Text(l.dropToSendHint, style: context.text.bodySmall),
+                Text(hint, style: context.text.bodySmall),
               ],
             ),
           ),
@@ -96,11 +114,20 @@ class _DropOverlay extends StatelessWidget {
   }
 }
 
-/// The timeline's title and one short line on the other devices ("2
-/// devices online"), like a chat app's header. A tap opens the devices
-/// page. Problems are told by the notices under it, not here.
-class TimelineHeader extends StatelessWidget {
-  const TimelineHeader({super.key});
+/// The conversation's name and one short line about it, like a chat app's
+/// header: the device and whether it can be reached ("Connected", "Not
+/// connected"); for "All devices" (and the one conversation of a phone with
+/// a single other device) how many are online. A tap opens the device's
+/// page, or the devices page. Problems are told by the notices under it.
+class ConversationHeader extends StatelessWidget {
+  const ConversationHeader({
+    super.key,
+    required this.scope,
+    this.showBack = false,
+  });
+
+  final Scope scope;
+  final bool showBack;
 
   @override
   Widget build(BuildContext context) {
@@ -109,33 +136,56 @@ class TimelineHeader extends StatelessWidget {
     final app = AppScope.of(context);
     final wide = context.isWide;
     final others = app.others;
-    final online = others
-        .where((m) => m.connection != PeerConnection.offline)
-        .length;
-    final status = others.isEmpty
-        ? l.timelineNoDevices
-        : online == 0
-        ? l.timelineAllOffline
-        : l.timelineOnline(online);
+
+    // Which device the conversation is with, if one: the device of the
+    // conversation, or the only other device.
+    final String? deviceId =
+        scope.deviceId ??
+        (scope.isEverything && others.length == 1
+            ? others.single.device.id
+            : null);
+    final member = deviceId == null ? null : app.circle?.member(deviceId);
+
+    final String title;
+    final String status;
+    final Color? dot;
+    if (deviceId != null) {
+      title = member?.device.name ?? app.nameOf(deviceId) ?? l.removedDevice;
+      if (member == null) {
+        status = l.headerRemoved;
+        dot = null;
+      } else {
+        status = routeLabel(l, member.connection);
+        dot = c.route(member.connection);
+      }
+    } else {
+      title = scope.isAllDevices ? l.allDevices : l.navMessages;
+      final online = others
+          .where((m) => m.connection != PeerConnection.offline)
+          .length;
+      status = others.isEmpty
+          ? l.timelineNoDevices
+          : online == 0
+          ? l.timelineAllOffline
+          : l.timelineOnline(online);
+      dot = others.isEmpty ? null : (online > 0 ? c.direct : c.offline);
+    }
 
     final statusLine = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (others.isNotEmpty) ...[
+        if (dot != null) ...[
           Container(
             width: 7,
             height: 7,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: online > 0 ? c.direct : c.offline,
-            ),
+            decoration: BoxDecoration(shape: BoxShape.circle, color: dot),
           ),
           const SizedBox(width: 6),
         ],
         Flexible(
           child: Text(
             status,
-            key: const ValueKey('timeline-status'),
+            key: const ValueKey('conversation-status'),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: context.text.bodySmall,
@@ -144,6 +194,15 @@ class TimelineHeader extends StatelessWidget {
       ],
     );
 
+    void open() {
+      if (member != null) {
+        DeviceDetailPage.open(context, member.device.id);
+      } else {
+        AppShell.openDevices(context);
+      }
+    }
+
+    final centred = !wide && !showBack;
     return Container(
       width: double.infinity,
       decoration: BoxDecoration(
@@ -152,36 +211,70 @@ class TimelineHeader extends StatelessWidget {
       ),
       child: SafeArea(
         bottom: false,
-        child: Semantics(
-          button: true,
-          child: InkWell(
-            key: const ValueKey('timeline-header'),
-            onTap: () => AppShell.openDevices(context),
-            mouseCursor: fbClickCursor,
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(
-                wide ? 24 : 16,
-                wide ? 12 : 8,
-                wide ? 24 : 16,
-                wide ? 12 : 8,
+        child: Row(
+          children: [
+            if (showBack)
+              Padding(
+                padding: const EdgeInsets.only(left: 4),
+                child: IconButton(
+                  key: const ValueKey('conversation-back'),
+                  tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+                  onPressed: () => AppScope.read(context).closeConversation(),
+                  icon: const Icon(Icons.arrow_back_rounded),
+                ),
               ),
-              child: Column(
-                crossAxisAlignment: wide
-                    ? CrossAxisAlignment.start
-                    : CrossAxisAlignment.center,
-                children: [
-                  Text(
-                    l.navTimeline,
-                    style: wide
-                        ? context.text.titleLarge
-                        : context.text.titleMedium,
+            Expanded(
+              child: Semantics(
+                button: true,
+                child: InkWell(
+                  key: const ValueKey('conversation-header'),
+                  onTap: open,
+                  mouseCursor: fbClickCursor,
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      showBack ? 4 : (wide ? 24 : 16),
+                      wide ? 12 : 8,
+                      wide ? 24 : 16,
+                      wide ? 12 : 8,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: centred
+                          ? CrossAxisAlignment.center
+                          : CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (member != null) ...[
+                              PlatformIcon(
+                                member.device.platform,
+                                size: wide ? 18 : 16,
+                                color: c.inkSoft,
+                              ),
+                              const SizedBox(width: 8),
+                            ],
+                            Flexible(
+                              child: Text(
+                                title,
+                                key: const ValueKey('conversation-title'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: wide
+                                    ? context.text.titleLarge
+                                    : context.text.titleMedium,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 2),
+                        statusLine,
+                      ],
+                    ),
                   ),
-                  const SizedBox(height: 2),
-                  statusLine,
-                ],
+                ),
               ),
             ),
-          ),
+          ],
         ),
       ),
     );
@@ -286,8 +379,13 @@ List<_Row> _timelineRows(List<TimelineItem> items) {
 }
 
 class _TimelineList extends StatefulWidget {
-  const _TimelineList({required this.onAddDevice});
+  const _TimelineList({
+    super.key,
+    required this.scope,
+    required this.onAddDevice,
+  });
 
+  final Scope scope;
   final VoidCallback onAddDevice;
 
   @override
@@ -301,8 +399,11 @@ class _TimelineListState extends State<_TimelineList> {
   /// counted instead of seen.
   static const _awayFrom = 120.0;
 
-  /// The newest entry when last built, to notice new ones.
-  ItemId? _latest;
+  /// The messages shown when last built, and the oldest of them: a
+  /// message not among them (and not older: a page loaded further up) has
+  /// just arrived.
+  Set<ItemId> _shown = const {};
+  ItemId? _oldest;
   int _unseen = 0;
   bool _away = false;
   bool _farAway = false;
@@ -333,25 +434,30 @@ class _TimelineListState extends State<_TimelineList> {
     }
   }
 
-  /// New entries at the end: counted while scrolled away; something sent
-  /// from here brings the view back to it.
+  /// New messages: counted while scrolled away, wherever they land (one
+  /// written while this device was offline goes in at the time it was
+  /// written, not at the end); something sent from here brings the view
+  /// back to the latest.
   void _noticeNew(AppController app) {
-    final items = app.items;
-    final latest = items.isEmpty ? null : items.last.id;
-    final before = _latest;
-    _latest = latest;
-    if (latest == null || before == null || latest == before) return;
-    var added = 0;
-    for (var i = items.length - 1; i >= 0 && items[i].id != before; i--) {
-      added++;
-    }
-    // The previous newest entry is gone (deleted): nothing to count.
-    if (added == items.length) return;
-    if (app.isSelf(latest.author)) {
+    final items = app.openItems;
+    final first = _shown.isEmpty;
+    final oldest = _oldest;
+    final shown = _shown;
+    _shown = {for (final i in items) i.id};
+    _oldest = items.isEmpty ? null : items.first.id;
+    if (first || items.isEmpty) return;
+    final arrived = [
+      for (final i in items)
+        if (!shown.contains(i.id) &&
+            (oldest == null || ItemId.byTimeline(i.id, oldest) > 0))
+          i,
+    ];
+    if (arrived.isEmpty) return;
+    if (arrived.any((i) => i.isMine || app.isSelf(i.id.author))) {
       _unseen = 0;
       WidgetsBinding.instance.addPostFrameCallback((_) => _jumpToLatest());
     } else if (_away) {
-      _unseen += added;
+      _unseen += arrived.length;
     }
   }
 
@@ -371,14 +477,14 @@ class _TimelineListState extends State<_TimelineList> {
     final app = AppScope.of(context);
     _noticeNew(app);
 
-    if (app.items.isEmpty) {
-      return _EmptyTimeline(
-        alone: app.others.isEmpty,
+    if (app.openItems.isEmpty) {
+      return _EmptyConversation(
+        scope: widget.scope,
         onAddDevice: widget.onAddDevice,
       );
     }
 
-    final rows = _timelineRows(app.items);
+    final rows = _timelineRows(app.openItems);
     final locale = Localizations.localeOf(context).toLanguageTag();
     final now = DateTime.now();
 
@@ -388,15 +494,17 @@ class _TimelineListState extends State<_TimelineList> {
         return NotificationListener<ScrollNotification>(
           onNotification: (n) {
             // Reversed: "far along" means near the oldest entry.
-            if (n.metrics.extentAfter < 400 && app.hasOlder) app.loadOlder();
+            if (n.metrics.extentAfter < 400 && app.openHasOlder) {
+              app.loadOlder();
+            }
             return false;
           },
           child: ListView.builder(
-            key: const PageStorageKey('timeline'),
+            key: PageStorageKey(('timeline', widget.scope)),
             controller: _scroll,
             reverse: true,
             padding: EdgeInsets.fromLTRB(side, 12, side, 16),
-            itemCount: rows.length + (app.hasOlder ? 1 : 0),
+            itemCount: rows.length + (app.openHasOlder ? 1 : 0),
             itemBuilder: (context, index) {
               if (index == rows.length) {
                 return Padding(
@@ -513,15 +621,33 @@ class _DayHeading extends StatelessWidget {
   }
 }
 
-class _EmptyTimeline extends StatelessWidget {
-  const _EmptyTimeline({required this.alone, required this.onAddDevice});
+/// No messages here yet: what this conversation is for. With no other
+/// device at all, the way to add one.
+class _EmptyConversation extends StatelessWidget {
+  const _EmptyConversation({required this.scope, required this.onAddDevice});
 
-  final bool alone;
+  final Scope scope;
   final VoidCallback onAddDevice;
 
   @override
   Widget build(BuildContext context) {
     final l = L10n.of(context);
+    final app = AppScope.of(context);
+    final others = app.others;
+    final alone = others.isEmpty;
+    final deviceId =
+        scope.deviceId ?? (others.length == 1 ? others.single.device.id : null);
+    final String title;
+    final String body;
+    if (alone) {
+      title = l.emptyAloneTitle;
+      body = l.emptyAloneBody;
+    } else {
+      title = l.conversationEmptyTitle;
+      body = deviceId != null && !scope.isAllDevices
+          ? l.conversationEmptyDevice(app.nameOf(deviceId) ?? '')
+          : l.conversationEmptyAll;
+    }
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(32),
@@ -533,13 +659,13 @@ class _EmptyTimeline extends StatelessWidget {
               const RouteGlyph(PeerConnection.offline, width: 56),
               const SizedBox(height: 20),
               Text(
-                alone ? l.emptyAloneTitle : l.emptyTitle,
+                title,
                 style: context.text.titleMedium,
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 8),
               Text(
-                alone ? l.emptyAloneBody : l.emptyBody,
+                body,
                 style: context.text.bodyMedium!.copyWith(
                   color: context.fb.inkSoft,
                 ),
@@ -557,9 +683,15 @@ class _EmptyTimeline extends StatelessWidget {
   }
 }
 
-/// The send box: text, an attach button, and files staged by a paste.
+/// The send box of one conversation: text, an attach button, and files
+/// staged by a paste. What is sent here goes where the conversation says
+/// ([AppController.targetFor]). With no other device it cannot be used and
+/// offers to add one; in the conversation with a device that has left it
+/// says so instead.
 class Composer extends StatefulWidget {
-  const Composer({super.key});
+  const Composer({super.key, required this.scope});
+
+  final Scope scope;
 
   @override
   State<Composer> createState() => _ComposerState();
@@ -632,6 +764,8 @@ class _ComposerState extends State<Composer> {
   Future<void> _send() async {
     if (!_canSend || _refuseWhileLeaving()) return;
     final app = AppScope.read(context);
+    final to = app.targetFor(widget.scope);
+    if (to == null) return;
     final text = _text.text.trim();
     final files = [..._staged];
     setState(() {
@@ -640,8 +774,12 @@ class _ComposerState extends State<Composer> {
       _staged.clear();
     });
     try {
-      if (files.isNotEmpty) await app.sendFiles(files, toChosen: true);
-      if (text.isNotEmpty) await app.sendText(text);
+      if (files.isNotEmpty) {
+        await app.sendFiles(files, to, from: widget.scope);
+      }
+      if (text.isNotEmpty) await app.sendText(text, to, from: widget.scope);
+    } on BackendException catch (e) {
+      if (mounted) showErrorSnackBar(context, e.code, e.message);
     } finally {
       if (mounted) setState(() => _sending = false);
       _focus.requestFocus();
@@ -651,6 +789,8 @@ class _ComposerState extends State<Composer> {
   Future<void> _attach() async {
     if (_refuseWhileLeaving()) return;
     final app = AppScope.read(context);
+    final to = app.targetFor(widget.scope);
+    if (to == null) return;
     final platform = AppScope.platformOf(context);
     // Android: ask Photos or Files first, like the native menu on iOS.
     var photos = false;
@@ -684,12 +824,16 @@ class _ComposerState extends State<Composer> {
         : await platform.pickFiles(anchor: _attachButtonRect());
     // Phones hand over copies in the app's own cache (iOS FilePicker.swift,
     // Android file_selector), which the core moves into its storage.
-    if (paths.isNotEmpty) {
+    if (paths.isEmpty) return;
+    try {
       await app.sendFiles(
         paths,
+        to,
         appCopies: !platform.isDesktop,
-        toChosen: true,
+        from: widget.scope,
       );
+    } on BackendException catch (e) {
+      if (mounted) showErrorSnackBar(context, e.code, e.message);
     }
   }
 
@@ -730,20 +874,44 @@ class _ComposerState extends State<Composer> {
   Widget build(BuildContext context) {
     final l = L10n.of(context);
     final c = context.fb;
+    final app = AppScope.of(context);
     final platform = AppScope.platformOf(context);
     final wide = context.isWide;
     final desktop = platform.isDesktop;
+    final scope = widget.scope;
+    final target = app.targetFor(scope);
+    final alone = app.others.isEmpty;
+
+    // A device that has left: its conversation stays, read-only.
+    final gone = scope.deviceId;
+    if (gone != null && target == null && !alone) {
+      return _ComposerNote(
+        key: const ValueKey('composer-read-only'),
+        text: l.composerReadOnly(app.nameOf(gone) ?? l.removedDevice),
+      );
+    }
+
+    final String hint;
+    if (target == null) {
+      hint = l.composerAlone;
+    } else if (target.isAll) {
+      hint = l.composerHintAll;
+    } else {
+      final id = target.devices!.single;
+      hint = l.composerHintTo(app.nameOf(id) ?? '');
+    }
 
     final field = TextField(
       controller: _text,
       focusNode: _focus,
+      enabled: target != null,
       minLines: 1,
       maxLines: 6,
       keyboardType: TextInputType.multiline,
       textInputAction: TextInputAction.newline,
       style: context.text.bodyLarge!.copyWith(fontSize: 15),
       decoration: InputDecoration(
-        hintText: l.composerHint,
+        hintText: hint,
         filled: false,
         border: InputBorder.none,
         enabledBorder: InputBorder.none,
@@ -784,30 +952,40 @@ class _ComposerState extends State<Composer> {
               IconButton(
                 key: _attachKey,
                 tooltip: l.attachFiles,
-                onPressed: _attach,
+                onPressed: target == null ? null : _attach,
                 icon: const Icon(Icons.add_rounded, size: 22),
               ),
               const SizedBox(width: 2),
               Expanded(child: field),
               const SizedBox(width: 6),
-              Padding(
-                padding: const EdgeInsets.only(bottom: 2),
-                child: IconButton.filled(
-                  tooltip: l.send,
-                  onPressed: _canSend ? _send : null,
-                  icon: const Icon(Icons.arrow_upward_rounded, size: 20),
-                  style: IconButton.styleFrom(
-                    backgroundColor: c.ink,
-                    foregroundColor: c.paper,
-                    disabledBackgroundColor: c.raised,
-                    disabledForegroundColor: c.inkFaint,
-                    minimumSize: const Size(36, 36),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(FbShape.control),
+              if (target == null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 2),
+                  child: FilledButton(
+                    key: const ValueKey('composer-add-device'),
+                    onPressed: () => AppShell.addDevice(context),
+                    child: Text(l.addDevice),
+                  ),
+                )
+              else
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 2),
+                  child: IconButton.filled(
+                    tooltip: l.send,
+                    onPressed: _canSend ? _send : null,
+                    icon: const Icon(Icons.arrow_upward_rounded, size: 20),
+                    style: IconButton.styleFrom(
+                      backgroundColor: c.ink,
+                      foregroundColor: c.paper,
+                      disabledBackgroundColor: c.raised,
+                      disabledForegroundColor: c.inkFaint,
+                      minimumSize: const Size(36, 36),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(FbShape.control),
+                      ),
                     ),
                   ),
                 ),
-              ),
             ],
           ),
         ],
@@ -848,8 +1026,64 @@ class _ComposerState extends State<Composer> {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [const SendToChip(), box],
+                    children: [box],
                   ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// In place of the send box: why nothing can be sent here.
+class _ComposerNote extends StatelessWidget {
+  const _ComposerNote({super.key, required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.fb;
+    final wide = context.isWide;
+    return Container(
+      color: c.fog,
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+            wide ? 24 : 12,
+            8,
+            wide ? 24 : 12,
+            wide ? 16 : 12,
+          ),
+          child: Align(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: wide ? _contentMaxWidth : double.infinity,
+              ),
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(FbShape.entry),
+                  border: Border.all(color: c.line),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(Icons.link_off_rounded, size: 18, color: c.inkFaint),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        text,
+                        style: context.text.bodyMedium!.copyWith(
+                          color: c.inkSoft,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),

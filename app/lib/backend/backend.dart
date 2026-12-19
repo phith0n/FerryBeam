@@ -56,20 +56,32 @@ abstract interface class FerryBeamBackend {
   /// `node.rename(name)`: rename this device.
   Future<void> rename(String name);
 
-  /// `node.send_text(text)`.
-  Future<void> sendText(String text);
+  /// `node.send_text(text, to)`: a message for the devices [to] names
+  /// (docs/p2p-design.md 7). Throws `no_recipients` when there is no other
+  /// device to send to, `not_member` for a device that is not one of the
+  /// user's devices.
+  Future<ItemId> sendText(String text, SendTo to);
 
-  /// `node.send_files(paths, recipients)`: the files are referenced, not
-  /// copied. [recipients] (device ids) download them on their own, the
-  /// others list them; empty = every device.
-  Future<void> sendFiles(
-    List<String> paths, {
-    List<String> recipients = const [],
+  /// `node.send_files(paths, to)`: one message per file, all for [to]. The
+  /// files are referenced where they are, not copied (computers).
+  Future<List<ItemId>> sendFiles(List<String> paths, SendTo to);
+
+  /// `node.timeline(scope, before, limit)`: newest first, strictly older
+  /// than [before] when given.
+  Future<List<TimelineItem>> timeline(
+    Scope scope, {
+    ItemId? before,
+    int limit = 50,
   });
 
-  /// `node.timeline(before, limit)`: newest first, strictly older than
-  /// [before] when given.
-  Future<List<TimelineItem>> timeline({ItemId? before, int limit = 50});
+  /// `node.item(id)`: one message, or null when this device does not hold
+  /// it (any more).
+  Future<TimelineItem?> item(ItemId id);
+
+  /// `node.conversations()`: "All devices" (when there are messages to all
+  /// devices or at least two other devices) and every other device that is
+  /// a member or has messages here, newest message first.
+  Future<List<Conversation>> conversations();
 
   /// `node.uploads()`: files this device is serving right now.
   Future<List<Upload>> uploads();
@@ -84,8 +96,14 @@ abstract interface class FerryBeamBackend {
   /// `allow: false` means wait for a direct path.
   Future<void> confirmRelay(ItemId item, {required bool allow});
 
-  /// `node.delete(item)`: tombstone the entry for the whole circle.
+  /// `node.delete(item)`: removes the message from this device only
+  /// (docs/p2p-design.md 8.1). The other devices keep theirs.
   Future<void> delete(ItemId item);
+
+  /// `node.delete_everywhere(item)`: removes it here and asks every other
+  /// device the message was between to remove it too. `not_found` when it
+  /// is not here.
+  Future<void> deleteEverywhere(ItemId item);
 
   // Received files live in FerryBeam's own storage (docs/core-api.md 16) --
 
@@ -94,13 +112,10 @@ abstract interface class FerryBeamBackend {
   /// reach files below it. Null before [start].
   String? get filesRoot;
 
-  /// `node.send_files_moving(paths)`: moves the files into FerryBeam's
+  /// `node.send_files_moving(paths, to)`: moves the files into FerryBeam's
   /// storage, then sends them. Only for copies the app made itself (phone
   /// pickers, the share sheet); the originals disappear.
-  Future<void> sendFilesMoving(
-    List<String> paths, {
-    List<String> recipients = const [],
-  });
+  Future<List<ItemId>> sendFilesMoving(List<String> paths, SendTo to);
 
   /// `node.mark_exported(items)`: the app saved these somewhere else
   /// (photo library, Files, Save As, dragged out).

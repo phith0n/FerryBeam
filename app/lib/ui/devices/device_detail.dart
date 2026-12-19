@@ -5,6 +5,7 @@ import '../../l10n/gen/l10n.dart';
 import '../../theme/theme.dart';
 import '../format.dart';
 import '../scope.dart';
+import '../shell.dart';
 import '../widgets/page_frame.dart';
 import '../widgets/platform_icon.dart';
 import '../widgets/route_glyph.dart';
@@ -144,6 +145,20 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
                   ),
                 ],
               ],
+            ),
+          ),
+        ],
+        // Another device: its conversation is one tap away.
+        if (!member.isSelf) ...[
+          const SizedBox(height: 24),
+          PaperCard(
+            child: _ActionRow(
+              key: const ValueKey('detail-message'),
+              label: l.sendMessage,
+              onTap: () => AppShell.openConversation(
+                context,
+                Scope.withDevice(device.id),
+              ),
             ),
           ),
         ],

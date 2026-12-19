@@ -97,12 +97,6 @@ abstract class L10n {
     Locale('zh'),
   ];
 
-  /// No description provided for @navTimeline.
-  ///
-  /// In en, this message translates to:
-  /// **'Timeline'**
-  String get navTimeline;
-
   /// No description provided for @navDevices.
   ///
   /// In en, this message translates to:
@@ -246,12 +240,6 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'Sending {count, plural, =1{1 file} other{{count} files}}'**
   String uploadCount(int count);
-
-  /// No description provided for @shareConfirmTitle.
-  ///
-  /// In en, this message translates to:
-  /// **'Send to all your devices?'**
-  String get shareConfirmTitle;
 
   /// No description provided for @preparingSend.
   ///
@@ -850,7 +838,7 @@ abstract class L10n {
   /// No description provided for @pairJoinBody.
   ///
   /// In en, this message translates to:
-  /// **'This device will be linked with the other one. What is already on it is kept and shared.'**
+  /// **'This device will be linked with the other one. What is already on it stays on it.'**
   String get pairJoinBody;
 
   /// No description provided for @pairOrPaste.
@@ -1171,12 +1159,6 @@ abstract class L10n {
   /// **'More'**
   String get moreActions;
 
-  /// No description provided for @composerHint.
-  ///
-  /// In en, this message translates to:
-  /// **'Send to your devices'**
-  String get composerHint;
-
   /// No description provided for @attachFiles.
   ///
   /// In en, this message translates to:
@@ -1225,12 +1207,6 @@ abstract class L10n {
   /// **'Drop to send'**
   String get dropToSend;
 
-  /// No description provided for @dropToSendHint.
-  ///
-  /// In en, this message translates to:
-  /// **'The files go to all your devices'**
-  String get dropToSendHint;
-
   /// No description provided for @loadingOlder.
   ///
   /// In en, this message translates to:
@@ -1243,18 +1219,6 @@ abstract class L10n {
   /// **'Add a device'**
   String get addDevice;
 
-  /// No description provided for @emptyTitle.
-  ///
-  /// In en, this message translates to:
-  /// **'Nothing here yet'**
-  String get emptyTitle;
-
-  /// No description provided for @emptyBody.
-  ///
-  /// In en, this message translates to:
-  /// **'Text and files you send from any of your devices show up here, on all of them.'**
-  String get emptyBody;
-
   /// No description provided for @emptyAloneTitle.
   ///
   /// In en, this message translates to:
@@ -1266,18 +1230,6 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'FerryBeam moves text and files between your own devices. It needs at least two.'**
   String get emptyAloneBody;
-
-  /// No description provided for @deleteTitle.
-  ///
-  /// In en, this message translates to:
-  /// **'Delete this entry?'**
-  String get deleteTitle;
-
-  /// No description provided for @deleteBody.
-  ///
-  /// In en, this message translates to:
-  /// **'It disappears from the timeline on all your devices, and FerryBeam\'s copy of the file is deleted too. Copies you saved somewhere else stay where they are.'**
-  String get deleteBody;
 
   /// No description provided for @download.
   ///
@@ -1336,7 +1288,7 @@ abstract class L10n {
   /// No description provided for @devicesFootnote.
   ///
   /// In en, this message translates to:
-  /// **'Everything you send goes to every device listed here, and to no one else.'**
+  /// **'Messages only go to the devices you send them to, never anywhere else.'**
   String get devicesFootnote;
 
   /// No description provided for @deviceId.
@@ -1570,7 +1522,7 @@ abstract class L10n {
   /// No description provided for @notifyItems.
   ///
   /// In en, this message translates to:
-  /// **'{count} new entries'**
+  /// **'{count} new messages'**
   String notifyItems(int count);
 
   /// No description provided for @notifySaved.
@@ -1963,18 +1915,6 @@ abstract class L10n {
   /// **'Delete these {count} pictures'**
   String picturesDelete(int count);
 
-  /// No description provided for @picturesDeleteTitle.
-  ///
-  /// In en, this message translates to:
-  /// **'Delete these {count} pictures?'**
-  String picturesDeleteTitle(int count);
-
-  /// No description provided for @picturesDeleteBody.
-  ///
-  /// In en, this message translates to:
-  /// **'They disappear from the timeline on all your devices, and FerryBeam\'s copies of the files are deleted too. Copies you saved elsewhere are not affected.'**
-  String get picturesDeleteBody;
-
   /// No description provided for @platformWindows.
   ///
   /// In en, this message translates to:
@@ -2047,12 +1987,6 @@ abstract class L10n {
   /// **'Sending to {device}'**
   String fileSendingTo(String device);
 
-  /// No description provided for @fileReceivedBy.
-  ///
-  /// In en, this message translates to:
-  /// **'Received by {devices}'**
-  String fileReceivedBy(String devices);
-
   /// No description provided for @listSeparator.
   ///
   /// In en, this message translates to:
@@ -2065,35 +1999,239 @@ abstract class L10n {
   /// **'Done'**
   String get done;
 
-  /// No description provided for @sendToLabel.
+  /// No description provided for @navMessages.
   ///
   /// In en, this message translates to:
-  /// **'Files go to: {target}'**
-  String sendToLabel(String target);
+  /// **'Messages'**
+  String get navMessages;
 
-  /// No description provided for @sendToAll.
+  /// No description provided for @allDevices.
   ///
   /// In en, this message translates to:
   /// **'All devices'**
-  String get sendToAll;
+  String get allDevices;
 
-  /// No description provided for @sendToTitle.
+  /// No description provided for @allDevicesHint.
   ///
   /// In en, this message translates to:
-  /// **'Send files to'**
-  String get sendToTitle;
+  /// **'Send to all your devices at once'**
+  String get allDevicesHint;
 
-  /// No description provided for @sendToHint.
+  /// No description provided for @conversationNoMessages.
   ///
   /// In en, this message translates to:
-  /// **'Text always goes to every device. Devices not ticked still list the files and can download them when needed.'**
-  String get sendToHint;
+  /// **'No messages yet'**
+  String get conversationNoMessages;
 
-  /// No description provided for @fileMeantFor.
+  /// No description provided for @conversationRemoved.
   ///
   /// In en, this message translates to:
-  /// **'Sent to {devices}'**
-  String fileMeantFor(String devices);
+  /// **'Removed'**
+  String get conversationRemoved;
+
+  /// No description provided for @summaryFrom.
+  ///
+  /// In en, this message translates to:
+  /// **'{device}: {text}'**
+  String summaryFrom(String device, String text);
+
+  /// No description provided for @summaryPicture.
+  ///
+  /// In en, this message translates to:
+  /// **'Picture'**
+  String get summaryPicture;
+
+  /// No description provided for @composerHintTo.
+  ///
+  /// In en, this message translates to:
+  /// **'Message {device}'**
+  String composerHintTo(String device);
+
+  /// No description provided for @composerHintAll.
+  ///
+  /// In en, this message translates to:
+  /// **'Send to all your devices'**
+  String get composerHintAll;
+
+  /// No description provided for @composerAlone.
+  ///
+  /// In en, this message translates to:
+  /// **'Add a device to start sending'**
+  String get composerAlone;
+
+  /// No description provided for @composerReadOnly.
+  ///
+  /// In en, this message translates to:
+  /// **'{device} is no longer one of your devices, so nothing can be sent to it. What is here can still be read and deleted.'**
+  String composerReadOnly(String device);
+
+  /// No description provided for @headerRemoved.
+  ///
+  /// In en, this message translates to:
+  /// **'No longer one of your devices'**
+  String get headerRemoved;
+
+  /// No description provided for @conversationEmptyTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing here yet'**
+  String get conversationEmptyTitle;
+
+  /// No description provided for @conversationEmptyDevice.
+  ///
+  /// In en, this message translates to:
+  /// **'What you send here goes to {device} only.'**
+  String conversationEmptyDevice(String device);
+
+  /// No description provided for @conversationEmptyAll.
+  ///
+  /// In en, this message translates to:
+  /// **'What you send here goes to all your devices at once.'**
+  String get conversationEmptyAll;
+
+  /// No description provided for @deliveryWaiting.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting for it to come online'**
+  String get deliveryWaiting;
+
+  /// No description provided for @deliveryMailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Sent'**
+  String get deliveryMailed;
+
+  /// No description provided for @deliveryDelivered.
+  ///
+  /// In en, this message translates to:
+  /// **'Delivered'**
+  String get deliveryDelivered;
+
+  /// No description provided for @deliveryFetched.
+  ///
+  /// In en, this message translates to:
+  /// **'Received'**
+  String get deliveryFetched;
+
+  /// No description provided for @deliveryExpired.
+  ///
+  /// In en, this message translates to:
+  /// **'Not delivered'**
+  String get deliveryExpired;
+
+  /// No description provided for @deliveryRefused.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t be sent'**
+  String get deliveryRefused;
+
+  /// No description provided for @deliveryCancelled.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancelled'**
+  String get deliveryCancelled;
+
+  /// No description provided for @deliveryCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Delivered {done}/{total}'**
+  String deliveryCount(int done, int total);
+
+  /// No description provided for @deliveryCountFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} not delivered'**
+  String deliveryCountFailed(int count);
+
+  /// No description provided for @deliveryDetailsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Who has it'**
+  String get deliveryDetailsTitle;
+
+  /// No description provided for @deleteEverywhere.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete from all devices'**
+  String get deleteEverywhere;
+
+  /// No description provided for @deleteEverywhereTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete from all devices?'**
+  String get deleteEverywhereTitle;
+
+  /// No description provided for @deleteEverywhereBody.
+  ///
+  /// In en, this message translates to:
+  /// **'It disappears from this device and from the devices it was sent to, and FerryBeam\'s copy of the file goes too. A device that has not received it yet will not get it. Copies you saved somewhere else stay where they are.'**
+  String get deleteEverywhereBody;
+
+  /// No description provided for @picturesDeleteEverywhere.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete these {count} pictures from all devices'**
+  String picturesDeleteEverywhere(int count);
+
+  /// No description provided for @picturesDeleteEverywhereTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete these {count} pictures from all devices?'**
+  String picturesDeleteEverywhereTitle(int count);
+
+  /// No description provided for @picturesDeleteEverywhereBody.
+  ///
+  /// In en, this message translates to:
+  /// **'They disappear from this device and from the devices they were sent to, and FerryBeam\'s copies of the files go too. Copies you saved somewhere else stay where they are.'**
+  String get picturesDeleteEverywhereBody;
+
+  /// No description provided for @targetTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Send to which device?'**
+  String get targetTitle;
+
+  /// No description provided for @targetOne.
+  ///
+  /// In en, this message translates to:
+  /// **'Send to {device}?'**
+  String targetOne(String device);
+
+  /// No description provided for @targetAllBody.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} devices at once'**
+  String targetAllBody(int count);
+
+  /// No description provided for @dropToSendHintTo.
+  ///
+  /// In en, this message translates to:
+  /// **'The files go to {device}'**
+  String dropToSendHintTo(String device);
+
+  /// No description provided for @dropToSendHintChoose.
+  ///
+  /// In en, this message translates to:
+  /// **'You\'ll choose which device next'**
+  String get dropToSendHintChoose;
+
+  /// No description provided for @noOtherDevice.
+  ///
+  /// In en, this message translates to:
+  /// **'There\'s no other device yet. Add one first, then send.'**
+  String get noOtherDevice;
+
+  /// No description provided for @sendMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Send a message'**
+  String get sendMessage;
+
+  /// No description provided for @unreadCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} unread'**
+  String unreadCount(int count);
 }
 
 class _L10nDelegate extends LocalizationsDelegate<L10n> {

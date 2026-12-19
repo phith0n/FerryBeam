@@ -27,6 +27,19 @@ class RealPlatformServices implements PlatformServices {
 
   final _shares = StreamController<SharedPayload>.broadcast();
   final _settingsRequests = StreamController<void>.broadcast();
+  final _notificationTaps = StreamController<String>.broadcast();
+
+  /// TODO(p2p-native): no native side sends `notificationTapped` yet (the
+  /// Android notification's PendingIntent, the Windows tray balloon click,
+  /// the macOS / iOS notification delegate). Until then a tap only brings
+  /// FerryBeam to the front, as before.
+  @override
+  Stream<String> get notificationTaps => _notificationTaps.stream;
+
+  void _onNotificationTapped(Object? arguments) {
+    final target = arguments is Map ? arguments['target'] : null;
+    if (target is String && target.isNotEmpty) _notificationTaps.add(target);
+  }
 
   @override
   Stream<void> get settingsRequests => _settingsRequests.stream;
@@ -50,10 +63,13 @@ class RealPlatformServices implements PlatformServices {
 
   @override
   Future<void> init() async {
-    if (Platform.isMacOS) {
+    if (_desktopOs) {
       // The app menu's "Settings…" (DesktopIntegration.swift).
       _desktop.setMethodCallHandler((call) async {
         if (call.method == 'openSettings') _settingsRequests.add(null);
+        if (call.method == 'notificationTapped') {
+          _onNotificationTapped(call.arguments);
+        }
       });
     }
     if (Platform.isAndroid) {
@@ -61,6 +77,16 @@ class RealPlatformServices implements PlatformServices {
         if (call.method == 'onShare') {
           final share = _decodeShare(call.arguments);
           if (share != null) _shares.add(share);
+        }
+        if (call.method == 'notificationTapped') {
+          _onNotificationTapped(call.arguments);
+        }
+      });
+    }
+    if (Platform.isIOS) {
+      _ios.setMethodCallHandler((call) async {
+        if (call.method == 'notificationTapped') {
+          _onNotificationTapped(call.arguments);
         }
       });
     }
@@ -278,6 +304,7 @@ class RealPlatformServices implements PlatformServices {
       'title': notification.title,
       'body': notification.body,
       'important': notification.important,
+      'target': ?notification.target,
     };
     try {
       if (Platform.isAndroid) {

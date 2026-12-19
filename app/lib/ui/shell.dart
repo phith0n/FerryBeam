@@ -15,7 +15,8 @@ import 'scope.dart';
 import 'settings/connection_settings.dart';
 import 'settings/diagnostics_page.dart';
 import 'settings/settings_page.dart';
-import 'timeline/timeline_page.dart';
+import 'timeline/home_page.dart';
+import 'timeline/send_to.dart';
 import 'widgets/adaptive.dart';
 import 'widgets/platform_icon.dart';
 
@@ -25,22 +26,30 @@ import 'widgets/platform_icon.dart';
 class AppShell extends StatefulWidget {
   /// Switches to the settings page (from a file entry whose state comes
   /// from a setting).
-  static void openSettings(BuildContext context) =>
-      context.findAncestorStateOfType<_AppShellState>()?._go(2);
+  static void openSettings(BuildContext context) => _shellOf(context)?._go(2);
 
   /// The settings page with its advanced settings open on top (from a
   /// file waiting because of the slow-line rule, or from the notice that
   /// the server is out of reach): the connection choices are there.
   static void openAdvancedSettings(BuildContext context) {
-    final shell = context.findAncestorStateOfType<_AppShellState>();
+    final shell = _shellOf(context);
     if (shell == null) return;
     shell._go(2);
     AdvancedSettingsPage.open(shell.context);
   }
 
-  /// Switches to the devices page (from the timeline's header).
-  static void openDevices(BuildContext context) =>
-      context.findAncestorStateOfType<_AppShellState>()?._go(1);
+  /// Switches to the devices page (from a conversation's header).
+  static void openDevices(BuildContext context) => _shellOf(context)?._go(1);
+
+  /// The devices page with "add a device" open (from the send box when
+  /// there is no other device yet).
+  static void addDevice(BuildContext context) =>
+      _shellOf(context)?._addDevice();
+
+  /// The main page with the conversation [scope] open, in front of
+  /// whatever page was open (a device's page, a notification).
+  static void openConversation(BuildContext context, Scope scope) =>
+      _shellOf(context)?._openConversation(scope);
 
   const AppShell({super.key, this.initialTab = 0, this.initialOpen});
 
@@ -53,7 +62,20 @@ class AppShell extends StatefulWidget {
   State<AppShell> createState() => _AppShellState();
 }
 
+/// The shell around [context]; from a page pushed on top of it (a device's
+/// page), the one shell there is.
+_AppShellState? _shellOf(BuildContext context) =>
+    context.findAncestorStateOfType<_AppShellState>() ?? _AppShellState._live;
+
 class _AppShellState extends State<AppShell> {
+  static _AppShellState? _live;
+
+  @override
+  void initState() {
+    super.initState();
+    _live = this;
+  }
+
   static const _timeline = 0;
   static const _devices = 1;
 
@@ -63,6 +85,7 @@ class _AppShellState extends State<AppShell> {
   StreamSubscription<Notice>? _notices;
   StreamSubscription<SharedPayload>? _shares;
   StreamSubscription<void>? _settingsRequests;
+  StreamSubscription<String>? _notificationTaps;
   AppController? _controller;
   TransferStatus? _lastStatus;
   final _openPairingDialogs = <String>{};
@@ -76,6 +99,7 @@ class _AppShellState extends State<AppShell> {
       _notices?.cancel();
       _shares?.cancel();
       _settingsRequests?.cancel();
+      _notificationTaps?.cancel();
       _controller = controller;
       controller.addListener(_syncTransferStatus);
       _notices = controller.notices.listen(_onNotice);
@@ -84,6 +108,10 @@ class _AppShellState extends State<AppShell> {
       _settingsRequests = platform.settingsRequests.listen(
         (_) => _showSettings(),
       );
+      _notificationTaps = platform.notificationTaps.listen((target) {
+        final scope = Scope.parse(target);
+        if (scope != null) _openConversation(scope);
+      });
       platform.takeInitialShare().then((share) {
         if (share != null) _onShare(share);
       });
@@ -101,10 +129,12 @@ class _AppShellState extends State<AppShell> {
 
   @override
   void dispose() {
+    if (identical(_live, this)) _live = null;
     _controller?.removeListener(_syncTransferStatus);
     _notices?.cancel();
     _shares?.cancel();
     _settingsRequests?.cancel();
+    _notificationTaps?.cancel();
     super.dispose();
   }
 
@@ -121,6 +151,13 @@ class _AppShellState extends State<AppShell> {
     if (index == _timeline) _unseenArrivals = false;
   });
 
+  void _openConversation(Scope scope) {
+    if (!mounted) return;
+    Navigator.of(context).popUntil((route) => route.isFirst);
+    _go(_timeline);
+    unawaited(AppScope.read(context).openConversation(scope));
+  }
+
   void _addDevice() {
     _go(_devices);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -132,42 +169,21 @@ class _AppShellState extends State<AppShell> {
 
   Future<void> _onShare(SharedPayload share) async {
     if (share.isEmpty || !mounted) return;
-    final l = L10n.of(context);
-    final messenger = ScaffoldMessenger.of(context);
     final controller = AppScope.read(context);
     _go(_timeline);
     // A share can launch the app: wait until the node is running.
     await controller.whenReady;
     if (!mounted) return;
     // Another app started this; nothing leaves the device until the user
-    // has seen what it is and said yes.
-    final confirmed = await showFbDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) => ShareConfirmDialog(share: share),
+    // has seen what it is, where it goes, and said yes.
+    final sent = await sendFromOutside(
+      context,
+      share: share,
+      // Android copied them into the app's cache (MainActivity.kt).
+      appCopies: true,
+      confirm: true,
     );
-    if (confirmed != true) {
-      _discardShareCopies(share);
-      return;
-    }
-    try {
-      if (share.paths.isNotEmpty) {
-        // Android copied them into the app's cache (MainActivity.kt).
-        await controller.sendFiles(share.paths, appCopies: true);
-      }
-      final text = share.text?.trim();
-      if (text != null && text.isNotEmpty) await controller.sendText(text);
-    } on BackendException catch (e) {
-      if (mounted) showErrorSnackBar(context, e.code, e.message);
-      return;
-    }
-    messenger.showSnackBar(
-      SnackBar(
-        content: Text(
-          share.paths.isEmpty ? l.sentText : l.sentFiles(share.paths.length),
-        ),
-      ),
-    );
+    if (!sent) _discardShareCopies(share);
   }
 
   /// Android copies shared files into `cache/outbox/` before Dart sees
@@ -192,19 +208,23 @@ class _AppShellState extends State<AppShell> {
     final background = !platform.appInForeground;
 
     switch (notice) {
-      case IncomingNotice(:final items, :final from):
+      case IncomingNotice(:final items, :final scope):
         if (_index != _timeline) setState(() => _unseenArrivals = true);
         if (background) {
+          // One notification per conversation, titled with the device
+          // that sent it; a tap opens that conversation.
           final last = items.last;
+          final sender = notice.senderName;
           platform.notify(
             AppNotification(
-              id: 1,
-              title: from?.name ?? 'FerryBeam',
+              id: notificationIdFor(scope),
+              title: sender.isEmpty ? 'FerryBeam' : sender,
               body: switch (last) {
                 TextItem(:final text) when items.length == 1 => text,
                 final FileItem file when items.length == 1 => file.displayName,
                 _ => l.notifyItems(items.length),
               },
+              target: scope.key,
             ),
           );
         }
@@ -404,7 +424,7 @@ class _AppShellState extends State<AppShell> {
     final pages = IndexedStack(
       index: _index,
       children: [
-        TimelinePage(onAddDevice: _addDevice),
+        HomePage(onAddDevice: _addDevice, active: _index == _timeline),
         const DevicesPage(),
         const SettingsPage(),
       ],
@@ -412,9 +432,9 @@ class _AppShellState extends State<AppShell> {
 
     final destinations = [
       _Destination(
-        l.navTimeline,
-        Icons.view_agenda_outlined,
-        Icons.view_agenda,
+        l.navMessages,
+        Icons.forum_outlined,
+        Icons.forum,
         badge: _unseenArrivals,
       ),
       _Destination(
@@ -437,28 +457,34 @@ class _AppShellState extends State<AppShell> {
         ),
       );
     }
+    // A conversation opened from the list has the whole screen, like a
+    // chat app's; back returns to the list and its bar.
+    final inConversation =
+        _index == _timeline && app.listMode && app.openScope != null;
     return Scaffold(
       body: pages,
-      bottomNavigationBar: DecoratedBox(
-        decoration: BoxDecoration(
-          border: Border(top: BorderSide(color: c.line)),
-        ),
-        child: NavigationBar(
-          selectedIndex: _index,
-          onDestinationSelected: _go,
-          destinations: [
-            for (final d in destinations)
-              NavigationDestination(
-                icon: _Badged(show: d.badge, child: Icon(d.icon)),
-                selectedIcon: _Badged(
-                  show: d.badge,
-                  child: Icon(d.selectedIcon),
-                ),
-                label: d.label,
+      bottomNavigationBar: inConversation
+          ? null
+          : DecoratedBox(
+              decoration: BoxDecoration(
+                border: Border(top: BorderSide(color: c.line)),
               ),
-          ],
-        ),
-      ),
+              child: NavigationBar(
+                selectedIndex: _index,
+                onDestinationSelected: _go,
+                destinations: [
+                  for (final d in destinations)
+                    NavigationDestination(
+                      icon: _Badged(show: d.badge, child: Icon(d.icon)),
+                      selectedIcon: _Badged(
+                        show: d.badge,
+                        child: Icon(d.selectedIcon),
+                      ),
+                      label: d.label,
+                    ),
+                ],
+              ),
+            ),
     );
   }
 }
@@ -637,63 +663,11 @@ class _RailItem extends StatelessWidget {
   }
 }
 
-/// Asks before sending what another app shared: the text (shortened) and
-/// each file with its size.
-class ShareConfirmDialog extends StatelessWidget {
-  const ShareConfirmDialog({super.key, required this.share});
-
-  final SharedPayload share;
-
-  @override
-  Widget build(BuildContext context) {
-    final l = L10n.of(context);
-    final text = share.text?.trim();
-    return FbAlertDialog(
-      title: Text(l.shareConfirmTitle),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (text != null && text.isNotEmpty)
-              Text(
-                text.length > 300 ? '${text.substring(0, 300)}…' : text,
-                maxLines: 6,
-                overflow: TextOverflow.ellipsis,
-              ),
-            for (final path in share.paths)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(
-                  '${path.split(RegExp(r'[\/]')).last}  ·  '
-                  '${formatBytes(_sizeOf(path))}',
-                ),
-              ),
-          ],
-        ),
-      ),
-      actions: [
-        FbDialogAction(
-          label: l.cancel,
-          onPressed: () => Navigator.of(context).pop(false),
-        ),
-        FbDialogAction(
-          label: l.send,
-          primary: true,
-          onPressed: () => Navigator.of(context).pop(true),
-        ),
-      ],
-    );
-  }
-
-  static int _sizeOf(String path) {
-    try {
-      return File(path).lengthSync();
-    } on FileSystemException {
-      return 0;
-    }
-  }
-}
+/// Notifications of one conversation replace each other; different
+/// conversations get their own.
+int notificationIdFor(Scope scope) => scope.isAllDevices || scope.isEverything
+    ? 10
+    : 11 + (scope.deviceId.hashCode & 0xffff);
 
 /// The node could not start. For a data directory it cannot open (a database
 /// this build cannot read, or damage) it offers to clear it and start over.

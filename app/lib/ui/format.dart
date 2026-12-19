@@ -63,6 +63,18 @@ String formatDay(L10n l, DateTime day, DateTime now, String locale) {
   return DateFormat.yMMMEd(locale).format(day);
 }
 
+/// When the newest message of a conversation was sent, as a list shows it:
+/// the time today, "Yesterday", or the date.
+String formatListTime(L10n l, DateTime time, DateTime now, String locale) {
+  final a = DateTime(time.year, time.month, time.day);
+  final b = DateTime(now.year, now.month, now.day);
+  final diff = b.difference(a).inDays;
+  if (diff == 0) return formatClock(time, locale);
+  if (diff == 1) return l.yesterday;
+  if (a.year == b.year) return DateFormat.MMMd(locale).format(time);
+  return DateFormat.yMMMd(locale).format(time);
+}
+
 /// "3 hours ago" style, for "last seen".
 String formatAgo(L10n l, DateTime then, DateTime now) {
   final d = now.difference(then);
@@ -85,6 +97,7 @@ String? localizedError(L10n l, String code) => switch (code) {
   'pairing_interrupted' => l.errPairingInterrupted,
   'already_in_circle' => l.errAlreadyPaired,
   'not_member' => l.errNotMember,
+  'no_recipients' => l.noOtherDevice,
   'not_found' => l.errNotFound,
   'invalid_state' => l.errInvalidState,
   'data_dir_locked' => l.errAlreadyRunning,

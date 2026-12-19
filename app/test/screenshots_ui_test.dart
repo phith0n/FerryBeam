@@ -1,11 +1,16 @@
 // Renders the main screens as an iPhone and a Mac would show them (theme
 // platform set to iOS / macOS), with the real fonts and real pictures, over
-// the fake backend. For looking at layout changes without a device.
+// the fake backend. For looking at layout changes without a device. The
+// `p2p-` shots show the conversations of docs/p2p-design.md 12 as an Android
+// phone and a Windows computer would.
 //
 //   FB_SHOTS=1 FB_SHOTS_DIR=/some/dir flutter test test/screenshots_ui_test.dart
+//   FB_SHOTS=1 FB_SHOTS_DIR=docs/screenshots flutter test \
+//       test/screenshots_ui_test.dart --plain-name p2p
 //
-// Needs macOS (system fonts). Skipped unless FB_SHOTS is set; writes to
-// FB_SHOTS_DIR (default: build/shots).
+// Needs the system's CJK font: Hiragino on macOS, Microsoft YaHei on
+// Windows. Skipped unless FB_SHOTS is set; writes to FB_SHOTS_DIR (default:
+// build/shots).
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -43,10 +48,13 @@ Future<void> _loadFonts() async {
     'assets/fonts/AtkinsonHyperlegibleMono.ttf',
   ]);
   const hiragino = '/System/Library/Fonts/Hiragino Sans GB.ttc';
-  await _loadFont('PingFang SC', [hiragino]);
+  const yahei = r'C:\Windows\Fonts\msyh.ttc';
+  final cjk = File(hiragino).existsSync() ? hiragino : yahei;
+  await _loadFont('PingFang SC', [cjk]);
+  await _loadFont('Microsoft YaHei UI', [cjk]);
   // iOS alerts use the system face; Hiragino has Latin and CJK.
-  await _loadFont('CupertinoSystemText', [hiragino]);
-  await _loadFont('CupertinoSystemDisplay', [hiragino]);
+  await _loadFont('CupertinoSystemText', [cjk]);
+  await _loadFont('CupertinoSystemDisplay', [cjk]);
   final flutterRoot =
       Platform.environment['FLUTTER_ROOT'] ??
       File(Platform.resolvedExecutable).parent.parent.parent.parent.parent.path;
@@ -132,7 +140,12 @@ Future<void> _warm(String path) {
   return done.future;
 }
 
-enum _Look { iphone, mac }
+enum _Look { iphone, mac, android, windows }
+
+/// The controller and platform of the shot being taken, for the steps
+/// before it.
+late AppController _current;
+late NoopPlatformServices _platform;
 
 Future<void> _shoot(
   WidgetTester tester, {
@@ -142,34 +155,54 @@ Future<void> _shoot(
   ThemeMode theme = ThemeMode.light,
   Size? size,
   int tab = 0,
+  int others = 3,
   Future<void> Function(WidgetTester tester, FakeBackend backend)? act,
 }) async {
-  final phone = look == _Look.iphone;
-  debugDefaultTargetPlatformOverride = phone
-      ? TargetPlatform.iOS
-      : TargetPlatform.macOS;
+  final phone = look == _Look.iphone || look == _Look.android;
+  debugDefaultTargetPlatformOverride = switch (look) {
+    _Look.iphone => TargetPlatform.iOS,
+    _Look.mac => TargetPlatform.macOS,
+    _Look.android => TargetPlatform.android,
+    _Look.windows => TargetPlatform.windows,
+  };
+  final self = switch (look) {
+    _Look.iphone => DevicePlatform.ios,
+    _Look.mac => DevicePlatform.macos,
+    _Look.android => DevicePlatform.android,
+    _Look.windows => DevicePlatform.windows,
+  };
   debugSafeToDecode = (_) async => true;
   final viewSize =
-      size ?? (phone ? const Size(390, 844) : const Size(1100, 760));
+      size ??
+      (phone
+          ? const Size(390, 844)
+          : (look == _Look.windows
+                ? const Size(1280, 800)
+                : const Size(1100, 760)));
   tester.view.physicalSize = viewSize * 2;
   tester.view.devicePixelRatio = 2;
   final backend = FakeBackend(
     autoSimulate: false,
     chinese: locale == 'zh',
-    selfPlatform: phone ? DevicePlatform.ios : DevicePlatform.macos,
+    selfPlatform: self,
+    otherDevices: others,
   );
   final controller = AppController(backend);
+  final platform = NoopPlatformServices(
+    isDesktop: !phone,
+    isIOS: look == _Look.iphone,
+    isAndroid: look == _Look.android,
+    isMacOS: look == _Look.mac,
+  );
+  _current = controller;
+  _platform = platform;
   // Decoded before the timeline asks for them (in the real event loop):
   // the timeline then finds them in the image cache.
   await tester.runAsync(() => Future.wait(_pictures.map(_warm)));
   await tester.pumpWidget(
     FerryBeamApp(
       controller: controller,
-      platform: NoopPlatformServices(
-        isDesktop: !phone,
-        isIOS: phone,
-        isMacOS: !phone,
-      ),
+      platform: platform,
       options: LaunchOptions(
         locale: Locale(locale),
         themeMode: theme,
@@ -181,10 +214,13 @@ Future<void> _shoot(
     () => controller.init(
       NodeConfig(
         dataDir: '',
-        deviceName: phone
-            ? (locale == 'zh' ? '我的 iPhone' : 'My iPhone')
-            : (locale == 'zh' ? '书房的 MacBook' : 'Study MacBook'),
-        platform: phone ? DevicePlatform.ios : DevicePlatform.macos,
+        deviceName: switch (look) {
+          _Look.iphone => locale == 'zh' ? '我的 iPhone' : 'My iPhone',
+          _Look.mac => locale == 'zh' ? '书房的 MacBook' : 'Study MacBook',
+          _Look.android => locale == 'zh' ? '我的手机' : 'My phone',
+          _Look.windows => locale == 'zh' ? '书房电脑' : 'Study PC',
+        },
+        platform: self,
       ),
     ),
   );
@@ -198,6 +234,7 @@ Future<void> _shoot(
     backend.simulateLocalPath(photo.id, _pictures[i]);
   }
   await tester.runAsync(() async {
+    if (others < 2) return;
     final id = backend.simulateReceivedFile(
       FakeBackend.laptopId,
       locale == 'zh' ? '白板.png' : 'whiteboard.png',
@@ -261,7 +298,7 @@ void main() {
     await _makePictures();
   });
 
-  for (final look in _Look.values) {
+  for (final look in [_Look.iphone, _Look.mac]) {
     final tag = look.name;
     for (final locale in ['zh', 'en']) {
       for (final theme in [ThemeMode.light, ThemeMode.dark]) {
@@ -367,12 +404,203 @@ void main() {
         name: 'delete-alert-$tag-zh-light',
         look: look,
         act: (tester, backend) async {
+          await tester.runAsync(
+            () => _current.openConversation(
+              const Scope.withDevice(FakeBackend.phoneId),
+            ),
+          );
+          await _settle(tester);
           await tester.tap(find.byTooltip('更多').hitTestable().first);
           await _settle(tester);
-          await tester.tap(find.byKey(const ValueKey('menu-delete')));
+          await tester.tap(
+            find.byKey(const ValueKey('menu-deleteEverywhere')).last,
+          );
           await _settle(tester);
         },
       );
+    });
+  }
+
+  // ----------------------------------------------------------------- p2p
+  // The conversations (docs/p2p-design.md 12), as an Android phone and a
+  // Windows computer show them. Chinese, light.
+  for (final look in [_Look.android, _Look.windows]) {
+    final tag = look == _Look.android ? 'phone' : 'wide';
+    final wide = look == _Look.windows;
+
+    Future<void> open(WidgetTester tester, Scope scope) async {
+      await tester.runAsync(() async {
+        await _current.openConversation(scope);
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await _settle(tester);
+    }
+
+    Future<void> run(WidgetTester tester, void Function() step) async {
+      await tester.runAsync(() async {
+        step();
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+      });
+      await _settle(tester);
+    }
+
+    /// The home server's conversation with a message in every state: one
+    /// that never got there, a file it has whole, one it confirmed, one in
+    /// its mailbox on the server, one waiting for it to come online.
+    Future<void> serverStates(WidgetTester tester, FakeBackend backend) async {
+      await tester.runAsync(() async {
+        backend.serverMailbox = false;
+        await _current.sendText(
+          '今晚 11 点再备份一次。',
+          const SendTo.devices([FakeBackend.nasId]),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await open(tester, const Scope.withDevice(FakeBackend.nasId));
+    }
+
+    testWidgets('p2p list $tag', (tester) async {
+      await _shoot(
+        tester,
+        name: 'p2p-list-$tag',
+        look: look,
+        act: (tester, backend) async {
+          // An unread message from the laptop.
+          await run(
+            tester,
+            () => backend.simulateIncomingText(
+              FakeBackend.laptopId,
+              '会议室换到 B3-301 了。',
+            ),
+          );
+          if (wide) {
+            await open(tester, const Scope.withDevice(FakeBackend.phoneId));
+          }
+        },
+      );
+    });
+
+    testWidgets('p2p all devices $tag', (tester) async {
+      await _shoot(
+        tester,
+        name: 'p2p-all-devices-$tag',
+        look: look,
+        act: (tester, backend) => open(tester, Scope.allDevices),
+      );
+    });
+
+    testWidgets('p2p delivery details $tag', (tester) async {
+      await _shoot(
+        tester,
+        name: 'p2p-delivery-details-$tag',
+        look: look,
+        act: (tester, backend) async {
+          await open(tester, Scope.allDevices);
+          final mine = _current.openItems.lastWhere((i) => i.isMine);
+          await _tapKey(
+            tester,
+            'delivery-open-${mine.id.author}-${mine.id.seq}',
+          );
+        },
+      );
+    });
+
+    testWidgets('p2p device chat $tag', (tester) async {
+      await _shoot(
+        tester,
+        name: 'p2p-device-chat-$tag',
+        look: look,
+        size: wide ? null : const Size(390, 1100),
+        act: serverStates,
+      );
+    });
+
+    testWidgets('p2p delete menu $tag', (tester) async {
+      await _shoot(
+        tester,
+        name: 'p2p-delete-menu-$tag',
+        look: look,
+        act: (tester, backend) async {
+          await open(tester, const Scope.withDevice(FakeBackend.phoneId));
+          final mine = _current.openItems.lastWhere((i) => i.isMine);
+          await _tapKey(tester, 'more-${mine.id.author}-${mine.id.seq}');
+        },
+      );
+    });
+
+    testWidgets('p2p delete everywhere $tag', (tester) async {
+      await _shoot(
+        tester,
+        name: 'p2p-delete-everywhere-$tag',
+        look: look,
+        act: (tester, backend) async {
+          await open(tester, const Scope.withDevice(FakeBackend.phoneId));
+          final mine = _current.openItems.lastWhere((i) => i.isMine);
+          await _tapKey(tester, 'more-${mine.id.author}-${mine.id.seq}');
+          await tester.tap(
+            find.byKey(const ValueKey('menu-deleteEverywhere')).last,
+          );
+          await _settle(tester);
+        },
+      );
+    });
+
+    testWidgets('p2p target $tag', (tester) async {
+      await _shoot(
+        tester,
+        name: 'p2p-target-$tag',
+        look: look,
+        act: (tester, backend) async {
+          await tester.runAsync(() async {
+            if (wide) {
+              _platform.simulateDrop!([_pictures[0], _pictures[1]]);
+            } else {
+              _platform.shareController.add(
+                const SharedPayload(text: '会议纪要：周五 10:00，B3-204，带原型机。'),
+              );
+            }
+            await Future<void>.delayed(const Duration(milliseconds: 100));
+          });
+          await _settle(tester);
+        },
+      );
+    });
+
+    testWidgets('p2p two devices $tag', (tester) async {
+      await _shoot(tester, name: 'p2p-two-devices-$tag', look: look, others: 1);
+    });
+
+    testWidgets('p2p removed $tag', (tester) async {
+      await _shoot(
+        tester,
+        name: 'p2p-removed-$tag',
+        look: look,
+        act: (tester, backend) async {
+          await run(
+            tester,
+            () => backend.simulateRemoved(FakeBackend.laptopId),
+          );
+          await open(tester, const Scope.withDevice(FakeBackend.laptopId));
+        },
+      );
+    });
+
+    testWidgets('p2p list after removal $tag', (tester) async {
+      await _shoot(
+        tester,
+        name: 'p2p-list-removed-$tag',
+        look: look,
+        act: (tester, backend) async {
+          await run(
+            tester,
+            () => backend.simulateRemoved(FakeBackend.laptopId),
+          );
+        },
+      );
+    });
+
+    testWidgets('p2p alone $tag', (tester) async {
+      await _shoot(tester, name: 'p2p-alone-$tag', look: look, others: 0);
     });
   }
 }

@@ -10,9 +10,6 @@ class L10nEn extends L10n {
   L10nEn([String locale = 'en']) : super(locale);
 
   @override
-  String get navTimeline => 'Timeline';
-
-  @override
   String get navDevices => 'Devices';
 
   @override
@@ -131,9 +128,6 @@ class L10nEn extends L10n {
     );
     return 'Sending $_temp0';
   }
-
-  @override
-  String get shareConfirmTitle => 'Send to all your devices?';
 
   @override
   String preparingSend(int done, int total, int percent) {
@@ -499,7 +493,7 @@ class L10nEn extends L10n {
 
   @override
   String get pairJoinBody =>
-      'This device will be linked with the other one. What is already on it is kept and shared.';
+      'This device will be linked with the other one. What is already on it stays on it.';
 
   @override
   String get pairOrPaste => 'Or paste the pairing code';
@@ -705,9 +699,6 @@ class L10nEn extends L10n {
   String get moreActions => 'More';
 
   @override
-  String get composerHint => 'Send to your devices';
-
-  @override
   String get attachFiles => 'Send files';
 
   @override
@@ -740,20 +731,10 @@ class L10nEn extends L10n {
   String get dropToSend => 'Drop to send';
 
   @override
-  String get dropToSendHint => 'The files go to all your devices';
-
-  @override
   String get loadingOlder => 'Loading earlier entries';
 
   @override
   String get addDevice => 'Add a device';
-
-  @override
-  String get emptyTitle => 'Nothing here yet';
-
-  @override
-  String get emptyBody =>
-      'Text and files you send from any of your devices show up here, on all of them.';
 
   @override
   String get emptyAloneTitle => 'Add your second device';
@@ -761,13 +742,6 @@ class L10nEn extends L10n {
   @override
   String get emptyAloneBody =>
       'FerryBeam moves text and files between your own devices. It needs at least two.';
-
-  @override
-  String get deleteTitle => 'Delete this entry?';
-
-  @override
-  String get deleteBody =>
-      'It disappears from the timeline on all your devices, and FerryBeam\'s copy of the file is deleted too. Copies you saved somewhere else stay where they are.';
 
   @override
   String get download => 'Download';
@@ -808,7 +782,7 @@ class L10nEn extends L10n {
 
   @override
   String get devicesFootnote =>
-      'Everything you send goes to every device listed here, and to no one else.';
+      'Messages only go to the devices you send them to, never anywhere else.';
 
   @override
   String get deviceId => 'Device ID';
@@ -942,7 +916,7 @@ class L10nEn extends L10n {
 
   @override
   String notifyItems(int count) {
-    return '$count new entries';
+    return '$count new messages';
   }
 
   @override
@@ -1195,15 +1169,6 @@ class L10nEn extends L10n {
   }
 
   @override
-  String picturesDeleteTitle(int count) {
-    return 'Delete these $count pictures?';
-  }
-
-  @override
-  String get picturesDeleteBody =>
-      'They disappear from the timeline on all your devices, and FerryBeam\'s copies of the files are deleted too. Copies you saved elsewhere are not affected.';
-
-  @override
   String get platformWindows => 'Windows PC';
 
   @override
@@ -1242,33 +1207,153 @@ class L10nEn extends L10n {
   }
 
   @override
-  String fileReceivedBy(String devices) {
-    return 'Received by $devices';
-  }
-
-  @override
   String get listSeparator => ', ';
 
   @override
   String get done => 'Done';
 
   @override
-  String sendToLabel(String target) {
-    return 'Files go to: $target';
+  String get navMessages => 'Messages';
+
+  @override
+  String get allDevices => 'All devices';
+
+  @override
+  String get allDevicesHint => 'Send to all your devices at once';
+
+  @override
+  String get conversationNoMessages => 'No messages yet';
+
+  @override
+  String get conversationRemoved => 'Removed';
+
+  @override
+  String summaryFrom(String device, String text) {
+    return '$device: $text';
   }
 
   @override
-  String get sendToAll => 'All devices';
+  String get summaryPicture => 'Picture';
 
   @override
-  String get sendToTitle => 'Send files to';
+  String composerHintTo(String device) {
+    return 'Message $device';
+  }
 
   @override
-  String get sendToHint =>
-      'Text always goes to every device. Devices not ticked still list the files and can download them when needed.';
+  String get composerHintAll => 'Send to all your devices';
 
   @override
-  String fileMeantFor(String devices) {
-    return 'Sent to $devices';
+  String get composerAlone => 'Add a device to start sending';
+
+  @override
+  String composerReadOnly(String device) {
+    return '$device is no longer one of your devices, so nothing can be sent to it. What is here can still be read and deleted.';
+  }
+
+  @override
+  String get headerRemoved => 'No longer one of your devices';
+
+  @override
+  String get conversationEmptyTitle => 'Nothing here yet';
+
+  @override
+  String conversationEmptyDevice(String device) {
+    return 'What you send here goes to $device only.';
+  }
+
+  @override
+  String get conversationEmptyAll =>
+      'What you send here goes to all your devices at once.';
+
+  @override
+  String get deliveryWaiting => 'Waiting for it to come online';
+
+  @override
+  String get deliveryMailed => 'Sent';
+
+  @override
+  String get deliveryDelivered => 'Delivered';
+
+  @override
+  String get deliveryFetched => 'Received';
+
+  @override
+  String get deliveryExpired => 'Not delivered';
+
+  @override
+  String get deliveryRefused => 'Couldn\'t be sent';
+
+  @override
+  String get deliveryCancelled => 'Cancelled';
+
+  @override
+  String deliveryCount(int done, int total) {
+    return 'Delivered $done/$total';
+  }
+
+  @override
+  String deliveryCountFailed(int count) {
+    return '$count not delivered';
+  }
+
+  @override
+  String get deliveryDetailsTitle => 'Who has it';
+
+  @override
+  String get deleteEverywhere => 'Delete from all devices';
+
+  @override
+  String get deleteEverywhereTitle => 'Delete from all devices?';
+
+  @override
+  String get deleteEverywhereBody =>
+      'It disappears from this device and from the devices it was sent to, and FerryBeam\'s copy of the file goes too. A device that has not received it yet will not get it. Copies you saved somewhere else stay where they are.';
+
+  @override
+  String picturesDeleteEverywhere(int count) {
+    return 'Delete these $count pictures from all devices';
+  }
+
+  @override
+  String picturesDeleteEverywhereTitle(int count) {
+    return 'Delete these $count pictures from all devices?';
+  }
+
+  @override
+  String get picturesDeleteEverywhereBody =>
+      'They disappear from this device and from the devices they were sent to, and FerryBeam\'s copies of the files go too. Copies you saved somewhere else stay where they are.';
+
+  @override
+  String get targetTitle => 'Send to which device?';
+
+  @override
+  String targetOne(String device) {
+    return 'Send to $device?';
+  }
+
+  @override
+  String targetAllBody(int count) {
+    return '$count devices at once';
+  }
+
+  @override
+  String dropToSendHintTo(String device) {
+    return 'The files go to $device';
+  }
+
+  @override
+  String get dropToSendHintChoose => 'You\'ll choose which device next';
+
+  @override
+  String get noOtherDevice =>
+      'There\'s no other device yet. Add one first, then send.';
+
+  @override
+  String get sendMessage => 'Send a message';
+
+  @override
+  String unreadCount(int count) {
+    return '$count unread';
   }
 }

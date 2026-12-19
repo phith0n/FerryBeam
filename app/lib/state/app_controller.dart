@@ -15,12 +15,21 @@ sealed class Notice {
   const Notice();
 }
 
-/// New entries arrived from other devices.
+/// New messages arrived from other devices, all in one conversation.
 class IncomingNotice extends Notice {
-  const IncomingNotice(this.items, this.from);
+  const IncomingNotice(this.items, this.from, {required this.scope});
 
   final List<TimelineItem> items;
+
+  /// The device that sent the last of them, while it is a member.
   final DeviceInfo? from;
+
+  /// The conversation they belong to on this device's main screen (see
+  /// [AppController.conversationOf]).
+  final Scope scope;
+
+  /// The sending device's name, also for a device that has left.
+  String get senderName => from?.name ?? items.last.authorName;
 }
 
 /// A download finished.
@@ -136,18 +145,34 @@ class AppController extends ChangeNotifier {
   Circle? circle;
   NodeSettings? settings;
 
-  /// Oldest first, which is the order the timeline draws in.
+  /// The newest page of every message this device holds, oldest first:
+  /// what notices, the foreground service and the test hooks look at. The
+  /// screen shows [openItems].
   List<TimelineItem> items = const [];
   bool hasOlder = false;
+
+  /// The conversation list (the core's order: newest message first).
+  List<Conversation> conversations = const [];
+
+  /// The conversation chosen on the main screen when it is a list (at
+  /// least two other devices); null while the list itself shows (phones).
+  /// With fewer devices the main screen is one conversation,
+  /// [Scope.everything], whatever this says.
+  Scope? openScope;
+
+  /// The messages of [shownScope], oldest first.
+  List<TimelineItem> openItems = const [];
+  bool openHasOlder = false;
+
+  /// Messages that arrived in a conversation while it was not open, by
+  /// conversation. Kept while the app runs.
+  final Map<Scope, int> unread = {};
+
   final List<PairingRequest> pairingRequests = [];
 
   /// Files this device is serving to others, by upload id. Keeps the Android
   /// foreground service up while another device downloads from this one.
   final Map<int, Upload> uploads = {};
-
-  /// Devices that got the whole of a file from this one since FerryBeam
-  /// started, by file: "Received by …" under it. Not kept across restarts.
-  final Map<ItemId, Set<String>> delivered = {};
 
   /// Uploads of [item] running now, one per receiving device.
   List<Upload> uploadsOf(ItemId item) => [
@@ -159,31 +184,70 @@ class AppController extends ChangeNotifier {
   Stream<Notice> get notices => _notices.stream;
 
   StreamSubscription<BackendEvent>? _subscription;
-  final _known = <ItemId, FileState?>{};
+
+  /// Every message seen since the app started, with its file state: a
+  /// message not in here is new.
+  final _seen = <ItemId, FileState?>{};
   bool _disposed = false;
-  bool _reloading = false;
-  bool _reloadAgain = false;
 
   List<Member> get others => circle?.others ?? const [];
 
-  /// Devices (ids) files sent from the timeline go to; empty = every
-  /// device. Kept while the app runs.
-  List<String> get sendTo => _sendTo;
-  List<String> _sendTo = const [];
-  set sendTo(List<String> devices) {
-    final ids = devices.toSet();
-    // Every other device chosen is the same as "all": stay on the default.
-    final all = others.every((m) => ids.contains(m.device.id));
-    _sendTo = all ? const [] : List.unmodifiable(ids);
-    _notify();
+  /// The main screen is a conversation list: two or more other devices.
+  bool get listMode => others.length >= 2;
+
+  /// The conversation on screen: [openScope] in list mode, otherwise the
+  /// one conversation with everything.
+  Scope? get shownScope => listMode ? openScope : Scope.everything;
+
+  /// Which conversation [item] belongs to on the main screen: with one or
+  /// no other device everything is one conversation; otherwise "All
+  /// devices", or the conversation with the device that sent it (or that
+  /// it was sent to).
+  Scope conversationOf(TimelineItem item) {
+    if (!listMode) return Scope.everything;
+    if (item.toAll) return Scope.allDevices;
+    if (!item.isMine) return Scope.withDevice(item.id.author);
+    final to = item.otherRecipients;
+    return to.isEmpty ? Scope.allDevices : Scope.withDevice(to.first.device);
   }
 
-  /// [sendTo] without devices that have left meanwhile; if none of the
-  /// chosen ones is left, every device.
-  List<String> get sendToNow => [
-    for (final id in _sendTo)
-      if (others.any((m) => m.device.id == id)) id,
-  ];
+  /// Who a message written in the conversation [scope] goes to; null when
+  /// nothing can be sent there (no other device, or a device that has
+  /// left).
+  SendTo? targetFor(Scope scope) {
+    if (scope.isAllDevices) return others.isEmpty ? null : SendTo.all;
+    if (scope.isEverything) {
+      if (others.isEmpty) return null;
+      return others.length == 1
+          ? SendTo.devices([others.single.device.id])
+          : SendTo.all;
+    }
+    final id = scope.deviceId!;
+    return circle?.member(id) == null ? null : SendTo.devices([id]);
+  }
+
+  /// The name of the device [id], also after it has left (from the
+  /// conversations and messages that still carry it).
+  String? nameOf(String id) {
+    final member = deviceOf(id);
+    if (member != null) return member.name;
+    for (final c in conversations) {
+      if (c.scope.deviceId == id && c.name.isNotEmpty) return c.name;
+    }
+    for (final item in [...openItems, ...items]) {
+      if (item.id.author == id && item.authorName.isNotEmpty) {
+        return item.authorName;
+      }
+      for (final r in item.recipients) {
+        if (r.device == id && r.name.isNotEmpty) return r.name;
+      }
+    }
+    return null;
+  }
+
+  /// Where something handed over without a conversation (a share, a drop
+  /// on the window) went last time; the list of targets starts on it.
+  Scope? lastTarget;
 
   DeviceInfo? deviceOf(String id) => circle?.member(id)?.device;
 
@@ -216,7 +280,9 @@ class AppController extends ChangeNotifier {
         _emit(PairingNotice(request));
       }
     }
-    await _reloadTimeline(announce: false);
+    lastTarget = _readLastTarget();
+    _wasList = listMode;
+    await _reloadAll(announce: false);
     // Questions the core asked before this UI existed.
     _confirmWaitingRelays();
     ready = true;
@@ -293,8 +359,8 @@ class AppController extends ChangeNotifier {
 
   void _onEvent(BackendEvent event) {
     switch (event) {
-      case TimelineChanged():
-        unawaited(_reloadTimeline(announce: true));
+      case TimelineChanged(:final item):
+        _markDirty(item);
       case TransferProgress():
         _applyProgress(event);
       case PeerStateChanged():
@@ -311,9 +377,6 @@ class AppController extends ChangeNotifier {
           uploads[upload.uploadId] = upload;
         } else {
           uploads.remove(upload.uploadId);
-        }
-        if (state == UploadState.done) {
-          delivered.putIfAbsent(upload.item, () => {}).add(upload.peer);
         }
         _notify();
       case CircleChanged():
@@ -332,10 +395,9 @@ class AppController extends ChangeNotifier {
           return;
         }
         unawaited(
-          _reloadTimeline(announce: true).then((_) {
-            final file = _fileById(item);
-            if (file != null) _emit(RelayConfirmNotice(file));
-          }),
+          backend.item(item).then((fresh) {
+            if (fresh is FileItem) _emit(RelayConfirmNotice(fresh));
+          }, onError: (Object _) {}),
         );
       case StorageWarning():
         unawaited(refreshStorage());
@@ -360,29 +422,29 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  FileItem? _fileById(ItemId id) {
-    for (final item in items) {
-      if (item.id == id && item is FileItem) return item;
-    }
-    return null;
-  }
-
   void _applyProgress(TransferProgress event) {
     if (event.via == PeerConnection.relay && event.bytesPerSecond > 0) {
       lastRelayRate = event.bytesPerSecond;
     }
-    final index = items.indexWhere((i) => i.id == event.item);
-    if (index < 0) return;
-    final current = items[index];
-    if (current is! FileItem) return;
-    final next = [...items];
-    next[index] = current.copyWith(
-      state: event.state,
-      received: event.received,
-      bytesPerSecond: event.bytesPerSecond,
-      via: event.via,
-    );
-    items = next;
+    List<TimelineItem> apply(List<TimelineItem> list) {
+      final index = list.indexWhere((i) => i.id == event.item);
+      if (index < 0) return list;
+      final current = list[index];
+      if (current is! FileItem) return list;
+      return [...list]
+        ..[index] = current.copyWith(
+          state: event.state,
+          received: event.received,
+          bytesPerSecond: event.bytesPerSecond,
+          via: event.via,
+        );
+    }
+
+    final nextItems = apply(items);
+    final nextOpen = apply(openItems);
+    if (identical(nextItems, items) && identical(nextOpen, openItems)) return;
+    items = nextItems;
+    openItems = nextOpen;
     _notify();
   }
 
@@ -412,94 +474,259 @@ class AppController extends ChangeNotifier {
     circle = await backend.circle();
     self = await backend.device();
     _notify();
+    // A device added or removed can turn the main screen from one
+    // conversation into a list, or back.
+    if (listMode != _wasList) {
+      _wasList = listMode;
+      _markDirty(null);
+    } else {
+      unawaited(_reloadConversations());
+    }
   }
 
-  /// Re-reads the newest page. Coalesces bursts of [TimelineChanged].
-  Future<void> _reloadTimeline({required bool announce}) async {
-    if (_reloading) {
-      _reloadAgain = true;
+  bool _wasList = false;
+
+  // --------------------------------------------------------- timeline state
+
+  final _dirty = <ItemId>{};
+  bool _dirtyAll = false;
+  bool _draining = false;
+
+  /// Something changed: one message ([id]) or, with null, anything.
+  /// Changes are applied one batch at a time, so a burst of events costs
+  /// one pass.
+  void _markDirty(ItemId? id) {
+    if (id == null) {
+      _dirtyAll = true;
+    } else {
+      _dirty.add(id);
+    }
+    unawaited(_drain());
+  }
+
+  Future<void> _drain() async {
+    if (_draining) return;
+    _draining = true;
+    try {
+      while (_dirtyAll || _dirty.isNotEmpty) {
+        final arrivals = <TimelineItem>[];
+        if (_dirtyAll) {
+          _dirtyAll = false;
+          _dirty.clear();
+          await _reloadAll(announce: true, arrivals: arrivals);
+        } else {
+          final ids = [..._dirty];
+          _dirty.clear();
+          for (final id in ids) {
+            await _refreshItem(id, arrivals);
+          }
+        }
+        await _reloadConversations();
+        _announce(arrivals);
+        _notify();
+      }
+    } on BackendException {
+      // The node is restarting; the next event reads again.
+    } finally {
+      _draining = false;
+    }
+  }
+
+  /// Re-reads everything: the newest page, the open conversation and the
+  /// list. New messages from other devices go to [arrivals].
+  Future<void> _reloadAll({
+    required bool announce,
+    List<TimelineItem>? arrivals,
+  }) async {
+    final want = items.length < _pageSize ? _pageSize : items.length + 8;
+    final page = await backend.timeline(Scope.everything, limit: want + 1);
+    hasOlder = page.length > want;
+    final fresh = page.take(want).toList().reversed.toList();
+    for (final item in fresh) {
+      _note(item, announce ? arrivals : null);
+    }
+    items = fresh;
+    await _reloadOpen();
+    if (!announce) await _reloadConversations();
+    _notify();
+  }
+
+  /// Reads the newest page of the conversation on screen.
+  Future<void> _reloadOpen() async {
+    final scope = shownScope;
+    if (scope == null) {
+      openItems = const [];
+      openHasOlder = false;
       return;
     }
-    _reloading = true;
+    final want = openItems.length < _pageSize
+        ? _pageSize
+        : openItems.length + 8;
+    final page = await backend.timeline(scope, limit: want + 1);
+    if (scope != shownScope) return; // another one was opened meanwhile
+    openHasOlder = page.length > want;
+    final fresh = page.take(want).toList().reversed.toList();
+    for (final item in fresh) {
+      _note(item, null);
+    }
+    openItems = fresh;
+  }
+
+  Future<void> _reloadConversations() async {
     try {
-      do {
-        _reloadAgain = false;
-        final want = items.length < _pageSize ? _pageSize : items.length + 8;
-        final page = await backend.timeline(limit: want + 1);
-        hasOlder = page.length > want;
-        final fresh = page.take(want).toList().reversed.toList();
-        if (announce) _announce(fresh);
-        _known
-          ..clear()
-          ..addEntries(
-            fresh.map((i) => MapEntry(i.id, i is FileItem ? i.state : null)),
-          );
-        items = fresh;
-        _notify();
-      } while (_reloadAgain);
-    } finally {
-      _reloading = false;
+      conversations = await backend.conversations();
+    } on BackendException {
+      return;
+    }
+    _notify();
+  }
+
+  /// Re-reads one message and puts it where it belongs (or takes it out:
+  /// deleted here or elsewhere).
+  Future<void> _refreshItem(ItemId id, List<TimelineItem> arrivals) async {
+    final fresh = await backend.item(id);
+    if (fresh != null) _note(fresh, arrivals);
+    items = _merged(items, id, fresh, Scope.everything, hasOlder);
+    final scope = shownScope;
+    if (scope != null) {
+      openItems = _merged(openItems, id, fresh, scope, openHasOlder);
     }
   }
 
-  void _announce(List<TimelineItem> fresh) {
-    final arrivals = <TimelineItem>[];
-    for (final item in fresh) {
-      final seen = _known.containsKey(item.id);
-      if (!seen && !isSelf(item.id.author)) {
-        arrivals.add(item);
-      } else if (seen &&
-          item is FileItem &&
-          item.state == FileState.done &&
-          _known[item.id] != FileState.done) {
-        _emit(DownloadedNotice(item));
-        unawaited(refreshStorage(throttle: true));
+  /// [list] with [id] replaced by [fresh]; inserted in timeline order when
+  /// it is new to [scope] (unless it is older than a page that has more
+  /// before it: it shows once scrolled to), or taken out.
+  static List<TimelineItem> _merged(
+    List<TimelineItem> list,
+    ItemId id,
+    TimelineItem? fresh,
+    Scope scope,
+    bool more,
+  ) {
+    final index = list.indexWhere((i) => i.id == id);
+    if (fresh == null || !scope.includes(fresh)) {
+      return index < 0 ? list : ([...list]..removeAt(index));
+    }
+    if (index >= 0) return [...list]..[index] = fresh;
+    if (more &&
+        list.isNotEmpty &&
+        ItemId.byTimeline(fresh.id, list.first.id) < 0) {
+      return list;
+    }
+    var at = list.length;
+    while (at > 0 && ItemId.byTimeline(list[at - 1].id, fresh.id) > 0) {
+      at--;
+    }
+    return [...list]..insert(at, fresh);
+  }
+
+  /// Remembers [item]. With [arrivals]: a message from another device not
+  /// seen before is an arrival; a file that just finished is announced as
+  /// downloaded.
+  void _note(TimelineItem item, List<TimelineItem>? arrivals) {
+    final known = _seen.containsKey(item.id);
+    final state = item is FileItem ? item.state : null;
+    final before = _seen[item.id];
+    _seen[item.id] = state;
+    if (arrivals == null) return;
+    if (!known) {
+      if (!item.isMine && !isSelf(item.id.author)) arrivals.add(item);
+    } else if (item is FileItem &&
+        state == FileState.done &&
+        before != FileState.done) {
+      _emit(DownloadedNotice(item));
+      unawaited(refreshStorage(throttle: true));
+    }
+  }
+
+  /// One notice per conversation; a conversation that is not open counts
+  /// them as unread.
+  void _announce(List<TimelineItem> arrivals) {
+    if (arrivals.isEmpty) return;
+    final byScope = <Scope, List<TimelineItem>>{};
+    for (final item in arrivals) {
+      byScope.putIfAbsent(conversationOf(item), () => []).add(item);
+    }
+    for (final MapEntry(key: scope, value: list) in byScope.entries) {
+      list.sort((a, b) => ItemId.byTimeline(a.id, b.id));
+      if (listMode && scope != openScope) {
+        unread[scope] = (unread[scope] ?? 0) + list.length;
       }
+      _emit(IncomingNotice(list, deviceOf(list.last.id.author), scope: scope));
     }
-    if (arrivals.isNotEmpty) {
-      _emit(IncomingNotice(arrivals, deviceOf(arrivals.last.id.author)));
+  }
+
+  /// Opens a conversation of the list. With fewer than two other devices
+  /// the main screen is already the one conversation; this only clears
+  /// what was unread.
+  Future<void> openConversation(Scope scope) async {
+    if (listMode && openScope != scope) {
+      openScope = scope;
+      openItems = const [];
+      openHasOlder = false;
     }
+    unread.remove(scope);
+    _notify();
+    try {
+      await _reloadOpen();
+    } on BackendException {
+      return;
+    }
+    _notify();
+  }
+
+  /// Back to the list (phones).
+  void closeConversation() {
+    if (openScope == null) return;
+    openScope = null;
+    openItems = const [];
+    openHasOlder = false;
+    _notify();
   }
 
   // ---------------------------------------------------------------- actions
 
+  /// The page before the oldest message of the conversation on screen.
   Future<void> loadOlder() async {
-    if (!hasOlder || items.isEmpty) return;
+    final scope = shownScope;
+    if (scope == null || !openHasOlder || openItems.isEmpty) return;
     final page = await backend.timeline(
-      before: items.first.id,
+      scope,
+      before: openItems.first.id,
       limit: _pageSize + 1,
     );
-    hasOlder = page.length > _pageSize;
+    if (scope != shownScope) return;
+    openHasOlder = page.length > _pageSize;
     final older = page.take(_pageSize).toList().reversed.toList();
     for (final item in older) {
-      _known[item.id] = item is FileItem ? item.state : null;
+      _note(item, null);
     }
-    items = [...older, ...items];
+    openItems = [...older, ...openItems];
     _notify();
   }
 
-  Future<void> sendText(String text) => backend.sendText(text);
+  /// Sends [text] to [to]. [from]: the conversation it was written in.
+  Future<ItemId> sendText(String text, SendTo to, {Scope? from}) {
+    _rememberTarget(to, from);
+    return backend.sendText(text, to);
+  }
 
   /// [appCopies]: the paths are copies the app made itself (phone pickers,
   /// the share sheet), which the core moves into its own storage
   /// (`send_files_moving`). Otherwise the files are referenced where they
   /// are (computers).
-  ///
-  /// [toChosen]: the files go to the devices picked with [sendTo] (the
-  /// timeline's "Files go to"); otherwise to every device (the share sheet).
-  Future<void> sendFiles(
-    List<String> paths, {
+  Future<List<ItemId>> sendFiles(
+    List<String> paths,
+    SendTo to, {
     bool appCopies = false,
-    bool toChosen = false,
+    Scope? from,
   }) async {
-    final recipients = toChosen ? sendToNow : const <String>[];
+    _rememberTarget(to, from);
     _sendsInFlight++;
     try {
-      if (appCopies) {
-        await backend.sendFilesMoving(paths, recipients: recipients);
-      } else {
-        await backend.sendFiles(paths, recipients: recipients);
-      }
+      return appCopies
+          ? await backend.sendFilesMoving(paths, to)
+          : await backend.sendFiles(paths, to);
     } finally {
       // A failed call sends no final `SendPreparing`; once nothing is in
       // flight, whatever is left is stale.
@@ -508,6 +735,21 @@ class AppController extends ChangeNotifier {
         _notify();
       }
     }
+  }
+
+  /// Every send counts as "the last one used" for the list of targets.
+  void _rememberTarget(SendTo to, Scope? from) {
+    final devices = to.devices;
+    final Scope? target = from != null && !from.isEverything
+        ? from
+        : devices == null
+        ? Scope.allDevices
+        : devices.length == 1
+        ? Scope.withDevice(devices.single)
+        : null;
+    if (target == null || target == lastTarget) return;
+    lastTarget = target;
+    _writeLastTarget(target);
   }
 
   /// Recovery when the node cannot open its data directory (a database
@@ -540,8 +782,11 @@ class AppController extends ChangeNotifier {
   Future<void> confirmRelay(ItemId id, {required bool allow}) =>
       backend.confirmRelay(id, allow: allow);
 
-  /// Deletes the entry for the whole circle.
+  /// Deletes the message on this device only.
   Future<void> delete(ItemId id) => backend.delete(id);
+
+  /// Deletes the message here and on every other device it was between.
+  Future<void> deleteEverywhere(ItemId id) => backend.deleteEverywhere(id);
 
   Future<void> rename(String name) => backend.rename(name);
 
@@ -552,7 +797,7 @@ class AppController extends ChangeNotifier {
   Future<void> join(String ticket) async {
     await backend.join(ticket);
     await _reloadCircle();
-    await _reloadTimeline(announce: false);
+    await _reloadAll(announce: false);
   }
 
   Future<void> respondPairing(
@@ -655,6 +900,34 @@ class AppController extends ChangeNotifier {
       file.writeAsStringSync(jsonEncode(connectionPrefs.toJson()));
     } catch (_) {
       // A preference that cannot be saved only means a default later.
+    }
+  }
+
+  File? get _lastTargetFile {
+    final dir = _config?.dataDir;
+    if (dir == null || dir.isEmpty) return null;
+    return File('$dir${Platform.pathSeparator}ui-last-target.json');
+  }
+
+  Scope? _readLastTarget() {
+    final file = _lastTargetFile;
+    if (file == null) return lastTarget;
+    try {
+      final json = jsonDecode(file.readAsStringSync()) as Map<String, Object?>;
+      final key = json['target'];
+      return key is String ? Scope.parse(key) : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _writeLastTarget(Scope target) {
+    final file = _lastTargetFile;
+    if (file == null) return;
+    try {
+      file.writeAsStringSync(jsonEncode({'target': target.key}));
+    } catch (_) {
+      // Only the starting choice next time.
     }
   }
 

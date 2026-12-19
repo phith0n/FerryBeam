@@ -169,26 +169,71 @@ class RustBackend implements FerryBeamBackend {
   @override
   Future<void> rename(String name) => _call((n) => n.rename(name: name));
 
+  // TODO(p2p-step4): the bindings below are the shared-timeline ones
+  // (`send_text(text)`, `send_files(paths, recipients)`, `timeline(before,
+  // limit)`, `delete` = from every device). Until the bridge is regenerated
+  // against the point-to-point core, these approximate the new interface;
+  // replace each with the matching bridge call (docs/p2p-design.md 11.2).
+
+  /// TODO(p2p-step4): `to` is ignored, the old core sends text to every
+  /// device. Use the bridge's `send_text(text, to)`.
   @override
-  Future<void> sendText(String text) => _call((n) => n.sendText(text: text));
+  Future<ItemId> sendText(String text, SendTo to) async =>
+      itemIdFromCore(await _call((n) => n.sendText(text: text)));
+
+  /// TODO(p2p-step4): the old core lists the files on every device and
+  /// only `recipients` download them by themselves. Use `send_files(paths,
+  /// to)`.
+  @override
+  Future<List<ItemId>> sendFiles(List<String> paths, SendTo to) async => [
+    for (final id in await _call(
+      (n) => n.sendFiles(paths: paths, recipients: to.devices ?? const []),
+    ))
+      itemIdFromCore(id),
+  ];
+
+  /// TODO(p2p-step4): the old core has one timeline; every entry counts as
+  /// sent to all devices (see `itemFromCore`), so [scope] is applied here
+  /// and only "everything" and "all devices" return anything. Use the
+  /// bridge's `timeline(scope, before, limit)`.
+  @override
+  Future<List<TimelineItem>> timeline(
+    Scope scope, {
+    ItemId? before,
+    int limit = 50,
+  }) => _call(
+    (n) async => [
+      for (final raw in await n.timeline(
+        before: before == null ? null : itemIdToCore(before),
+        limit: limit,
+      ))
+        if (scope.includes(_item(raw))) _item(raw),
+    ],
+  );
 
   @override
-  Future<void> sendFiles(
-    List<String> paths, {
-    List<String> recipients = const [],
-  }) => _call((n) => n.sendFiles(paths: paths, recipients: recipients));
+  Future<TimelineItem?> item(ItemId id) => _call((n) async {
+    final raw = await n.item(id: itemIdToCore(id));
+    return raw == null ? null : _item(raw);
+  });
 
+  /// TODO(p2p-step4): put together from the circle and the old timeline
+  /// ("All devices" holds everything). Use the bridge's `conversations()`.
   @override
-  Future<List<TimelineItem>> timeline({ItemId? before, int limit = 50}) =>
-      _call(
-        (n) async => [
-          for (final raw in await n.timeline(
-            before: before == null ? null : itemIdToCore(before),
-            limit: limit,
-          ))
-            _item(raw),
-        ],
-      );
+  Future<List<Conversation>> conversations() => _call((n) async {
+    final circle = circleFromCore(await n.circle());
+    final newest = await n.timeline(before: null, limit: 1);
+    final others = circle.others;
+    return [
+      if (others.length >= 2 || newest.isNotEmpty)
+        Conversation(
+          scope: Scope.allDevices,
+          last: newest.isEmpty ? null : _item(newest.first),
+        ),
+      for (final m in others)
+        Conversation(scope: Scope.withDevice(m.device.id), name: m.device.name),
+    ];
+  });
 
   @override
   Future<List<Upload>> uploads() => _call(
@@ -207,8 +252,19 @@ class RustBackend implements FerryBeamBackend {
   Future<void> confirmRelay(ItemId item, {required bool allow}) =>
       _call((n) => n.confirmRelay(id: itemIdToCore(item), allow: allow));
 
+  /// TODO(p2p-step4): the old core has no "this device only" delete (its
+  /// `delete` removes the entry from every device), so this refuses rather
+  /// than delete more than asked. Use the bridge's `delete(item)`.
   @override
-  Future<void> delete(ItemId item) =>
+  Future<void> delete(ItemId item) async => throw const BackendException(
+    'unsupported',
+    'deleting on this device only needs the point-to-point core',
+  );
+
+  /// TODO(p2p-step4): the old `delete` (from every device) is the closest
+  /// match. Use the bridge's `delete_everywhere(item)`.
+  @override
+  Future<void> deleteEverywhere(ItemId item) =>
       _call((n) => n.delete(id: itemIdToCore(item)));
 
   // Internal storage (docs/core-api.md 16) --------------------------------
@@ -224,11 +280,15 @@ class RustBackend implements FerryBeamBackend {
     return dir.endsWith(sep) ? '${dir}files' : '$dir${sep}files';
   }
 
+  /// TODO(p2p-step4): as [sendFiles]. Use `send_files_moving(paths, to)`.
   @override
-  Future<void> sendFilesMoving(
-    List<String> paths, {
-    List<String> recipients = const [],
-  }) => _call((n) => n.sendFilesMoving(paths: paths, recipients: recipients));
+  Future<List<ItemId>> sendFilesMoving(List<String> paths, SendTo to) async => [
+    for (final id in await _call(
+      (n) =>
+          n.sendFilesMoving(paths: paths, recipients: to.devices ?? const []),
+    ))
+      itemIdFromCore(id),
+  ];
 
   @override
   Future<void> markExported(List<ItemId> items) => _call(

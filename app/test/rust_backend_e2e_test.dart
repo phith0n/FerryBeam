@@ -82,7 +82,7 @@ void main() {
     expect(circle.self.isSelf, isTrue);
     final settings = await a.settings();
     expect(settings.relayPolicy, RelayPolicy.standard);
-    expect(await a.timeline(), isEmpty);
+    expect(await a.timeline(Scope.everything), isEmpty);
   });
 
   test('errors carry the core error code', () async {
@@ -93,7 +93,7 @@ void main() {
       ),
     );
     await expectLater(
-      a.sendText(''),
+      a.sendText('', SendTo.all),
       throwsA(
         isA<BackendException>().having(
           (e) => e.code,
@@ -130,11 +130,11 @@ void main() {
   });
 
   test('text both ways', () async {
-    await a.sendText('浣犲ソ from A');
-    await b.sendText('hello from B');
+    await a.sendText('浣犲ソ from A', SendTo.all);
+    await b.sendText('hello from B', SendTo.all);
     for (final node in [a, b]) {
       final texts = await _waitFor(() async {
-        final items = await node.timeline();
+        final items = await node.timeline(Scope.everything);
         final texts = items.whereType<TextItem>().map((t) => t.text).toSet();
         return texts.length == 2 ? texts : null;
       }, what: 'both texts');
@@ -152,12 +152,12 @@ void main() {
     final back = await _writeRandom('${src.path}\\back.txt', 1 << 20);
 
     final t0 = DateTime.now();
-    await a.sendFiles([small.path, big.path]);
-    await b.sendFiles([back.path]);
+    await a.sendFiles([small.path, big.path], SendTo.all);
+    await b.sendFiles([back.path], SendTo.all);
 
     Future<FileItem> doneOn(RustBackend node, String name) => _waitFor(
       () async {
-        for (final item in await node.timeline()) {
+        for (final item in await node.timeline(Scope.everything)) {
           if (item is FileItem && item.name == name) {
             if (item.state == FileState.failed) {
               fail('$name failed: ${item.error}');
@@ -189,9 +189,9 @@ void main() {
       expect(await _sameBytes(File(got.localPath!), want), isTrue);
     }
     // The sender's own entries stay `local`.
-    final mine = (await a.timeline()).whereType<FileItem>().firstWhere(
-      (f) => f.name == 'big.bin',
-    );
+    final mine = (await a.timeline(Scope.everything))
+        .whereType<FileItem>()
+        .firstWhere((f) => f.name == 'big.bin');
     expect(mine.state, FileState.local);
 
     // The sender sees its uploads, and they end as `done`.
@@ -266,11 +266,26 @@ void main() {
     print('FB_E2E back from local-only; B reachable via ${path.name}');
   });
 
-  test('delete removes the entry on both sides', () async {
-    final text = (await a.timeline()).whereType<TextItem>().first;
-    await a.delete(text.id);
+  // TODO(p2p-step4): "Delete" on one device only needs the point-to-point
+  // core; with the current bindings RustBackend.delete refuses.
+  test('delete takes a message off this device only', () async {
+    final id = await b.sendText('only gone on A', SendTo.all);
     await _waitFor(() async {
-      final items = await b.timeline();
+      final items = await a.timeline(Scope.everything);
+      return items.any((i) => i.id == id) ? true : null;
+    }, what: 'text on A');
+    await a.delete(id);
+    expect(await a.item(id), isNull);
+    expect(await b.item(id), isNotNull);
+  });
+
+  test('delete from all devices takes it off both sides', () async {
+    final text = (await a.timeline(Scope.everything))
+        .whereType<TextItem>()
+        .first;
+    await a.deleteEverywhere(text.id);
+    await _waitFor(() async {
+      final items = await b.timeline(Scope.everything);
       return items.any((i) => i.id == text.id) ? null : true;
     }, what: 'delete synced');
   });

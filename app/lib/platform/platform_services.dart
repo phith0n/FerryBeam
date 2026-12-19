@@ -22,6 +22,7 @@ class AppNotification {
     required this.title,
     required this.body,
     this.important = false,
+    this.target,
   });
 
   /// Notifications with the same id replace each other.
@@ -31,6 +32,10 @@ class AppNotification {
 
   /// Needs the user's answer (pairing request, relay question).
   final bool important;
+
+  /// What a tap on it opens: a conversation's `Scope.key`. Comes back
+  /// through [PlatformServices.notificationTaps].
+  final String? target;
 }
 
 /// What the Android foreground service shows while files move.
@@ -149,6 +154,9 @@ abstract class PlatformServices {
 
   Future<bool> requestNotificationPermission();
   Future<void> notify(AppNotification notification);
+
+  /// The [AppNotification.target] of a notification the user tapped.
+  Stream<String> get notificationTaps;
 
   /// Whether the app window is visible and focused; notifications are only
   /// worth showing when it is not.
@@ -273,6 +281,12 @@ class NoopPlatformServices implements PlatformServices {
 
   final shareController = StreamController<SharedPayload>.broadcast();
   final List<AppNotification> notifications = [];
+
+  /// Feed this to act as a tap on a notification.
+  final notificationTapController = StreamController<String>.broadcast();
+
+  @override
+  Stream<String> get notificationTaps => notificationTapController.stream;
   final List<TransferStatus?> transferStatuses = [];
   List<String> filesToPick = const [];
   String? directoryToPick;

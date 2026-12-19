@@ -65,6 +65,188 @@ void main() {
     },
   );
 
+  group('point to point', () {
+    Future<(FakeBackend, AppController)> start({int others = 3}) async {
+      final backend = FakeBackend(autoSimulate: false, otherDevices: others);
+      final controller = AppController(backend);
+      await controller.init(
+        const NodeConfig(
+          dataDir: '',
+          deviceName: 'Test',
+          platform: DevicePlatform.windows,
+        ),
+      );
+      return (backend, controller);
+    }
+
+    Future<void> settle() => Future<void>.delayed(Duration.zero);
+
+    test('where a message written in a conversation goes', () async {
+      final (backend, controller) = await start();
+      expect(controller.listMode, isTrue);
+      expect(controller.targetFor(Scope.allDevices), SendTo.all);
+      expect(
+        controller.targetFor(const Scope.withDevice(FakeBackend.phoneId)),
+        const SendTo.devices([FakeBackend.phoneId]),
+      );
+      // A device that is not a member: nothing can be sent there.
+      expect(controller.targetFor(Scope.withDevice('ff' * 32)), isNull);
+      controller.dispose();
+      await backend.shutdown();
+
+      // One other device: everything is one conversation with it.
+      final (one, single) = await start(others: 1);
+      expect(single.listMode, isFalse);
+      expect(single.shownScope, Scope.everything);
+      expect(
+        single.targetFor(Scope.everything),
+        const SendTo.devices([FakeBackend.phoneId]),
+      );
+      single.dispose();
+      await one.shutdown();
+
+      // None: nothing to send to.
+      final (none, alone) = await start(others: 0);
+      expect(alone.targetFor(Scope.everything), isNull);
+      await expectLater(
+        alone.sendText('hello', SendTo.all),
+        throwsA(
+          isA<BackendException>().having(
+            (e) => e.code,
+            'code',
+            'no_recipients',
+          ),
+        ),
+      );
+      alone.dispose();
+      await none.shutdown();
+    });
+
+    test('the fake refuses a device that is not a member', () async {
+      final (backend, controller) = await start();
+      await expectLater(
+        backend.sendText('x', SendTo.devices(['ff' * 32])),
+        throwsA(
+          isA<BackendException>().having((e) => e.code, 'code', 'not_member'),
+        ),
+      );
+      controller.dispose();
+      await backend.shutdown();
+    });
+
+    test('a change to one message is applied in place, in the timeline '
+        'order, and in the conversation it belongs to', () async {
+      final (backend, controller) = await start();
+      await controller.openConversation(
+        const Scope.withDevice(FakeBackend.phoneId),
+      );
+      final before = controller.openItems.length;
+
+      // A message written earlier (the sender was offline) goes in at the
+      // time it was written, not at the end.
+      final late = backend.simulateIncomingText(
+        FakeBackend.phoneId,
+        'written an hour ago',
+        at: DateTime.now().subtract(const Duration(hours: 1)),
+      );
+      await settle();
+      expect(controller.openItems, hasLength(before + 1));
+      expect(controller.openItems.last.id, isNot(late));
+      final ids = <ItemId>[for (final i in controller.openItems) i.id];
+      expect(ids, orderedEquals(List<ItemId>.of(ids)..sort(ItemId.byTimeline)));
+
+      // Elsewhere: not in this conversation, but counted as unread there.
+      backend.simulateIncomingText(FakeBackend.laptopId, 'for the laptop row');
+      await settle();
+      expect(controller.openItems, hasLength(before + 1));
+      expect(
+        controller.unread[const Scope.withDevice(FakeBackend.laptopId)],
+        1,
+      );
+      expect(controller.conversations.first.scope, isNot(Scope.allDevices));
+
+      // A delivery state changes: the same message, a new state.
+      final id = await controller.sendText(
+        'hi',
+        const SendTo.devices([FakeBackend.phoneId]),
+      );
+      await settle();
+      backend.simulateDelivery(id, FakeBackend.phoneId, DeliveryState.fetched);
+      await settle();
+      final item = controller.openItems.singleWhere((i) => i.id == id);
+      expect(item.deliveries.single.state, DeliveryState.fetched);
+
+      // Deleted elsewhere: gone here too.
+      backend.simulateDeletedElsewhere(late);
+      await settle();
+      expect(controller.openItems.any((i) => i.id == late), isFalse);
+      controller.dispose();
+      await backend.shutdown();
+    });
+
+    test('each arrival is announced once, in its own conversation', () async {
+      final (backend, controller) = await start();
+      final notices = <IncomingNotice>[];
+      controller.notices.listen((n) {
+        if (n is IncomingNotice) notices.add(n);
+      });
+      backend.simulateIncomingText(FakeBackend.laptopId, 'one');
+      backend.simulateIncomingText(FakeBackend.phoneId, 'two', toAll: true);
+      await settle();
+      await settle();
+      expect(notices.map((n) => n.scope).toSet(), {
+        const Scope.withDevice(FakeBackend.laptopId),
+        Scope.allDevices,
+      });
+      expect(
+        notices.firstWhere((n) => n.scope == Scope.allDevices).senderName,
+        'Pixel 8',
+      );
+      // A delivery state or a download step is not an arrival.
+      final id = await controller.sendText('mine', SendTo.all);
+      await settle();
+      backend.simulateDelivery(id, FakeBackend.nasId, DeliveryState.expired);
+      await settle();
+      expect(notices, hasLength(2));
+      controller.dispose();
+      await backend.shutdown();
+    });
+
+    test('the last target is remembered across starts', () async {
+      final dir = await Directory.systemTemp.createTemp('fb-target-');
+      final config = NodeConfig(
+        dataDir: dir.path,
+        deviceName: 'Test',
+        platform: DevicePlatform.windows,
+      );
+      var backend = FakeBackend(autoSimulate: false);
+      var controller = AppController(backend);
+      await controller.init(config);
+      expect(controller.lastTarget, isNull);
+      await controller.sendText(
+        'x',
+        const SendTo.devices([FakeBackend.laptopId]),
+      );
+      expect(
+        controller.lastTarget,
+        const Scope.withDevice(FakeBackend.laptopId),
+      );
+      controller.dispose();
+      await backend.shutdown();
+
+      backend = FakeBackend(autoSimulate: false);
+      controller = AppController(backend);
+      await controller.init(config);
+      expect(
+        controller.lastTarget,
+        const Scope.withDevice(FakeBackend.laptopId),
+      );
+      controller.dispose();
+      await backend.shutdown();
+      await dir.delete(recursive: true);
+    });
+  });
+
   test('outbox copies are swept at start and cleared on reset', () async {
     final tmp = await Directory.systemTemp.createTemp('fb-outbox-ctl-');
     final outbox = '${tmp.path}/outbox';

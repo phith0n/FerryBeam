@@ -6,11 +6,13 @@ import 'backend.dart';
 
 /// In-memory [FerryBeamBackend] for UI development, demos and widget tests.
 ///
-/// It behaves like a circle of three devices: this one and two peers whose
-/// connection state moves around. Downloads advance on a timer at a speed
-/// that depends on the path, and the relay policy from design.md section 6
-/// is enforced the same way the core will enforce it, so every state the UI
-/// has to draw can be reached.
+/// It behaves like the user's devices under the point-to-point model of
+/// docs/p2p-design.md: this one and up to three others ([otherDevices]:
+/// a phone, a laptop on a slow line, a home server that is offline). Every
+/// message names the devices it was sent to and keeps a delivery state per
+/// device; downloads advance on a timer at a speed that depends on the path,
+/// and the relay policy is enforced the way the core does, so every state
+/// the UI has to draw can be reached.
 ///
 /// With `autoSimulate: false` nothing happens on its own; tests drive it
 /// through the `simulate*` methods and by pumping time.
@@ -20,8 +22,10 @@ class FakeBackend implements FerryBeamBackend {
     this.autoSimulate = true,
     this.seed = true,
     this.chinese = false,
+    this.otherDevices = 3,
     DateTime Function()? clock,
-  }) : _clock = clock ?? DateTime.now;
+  }) : assert(otherDevices >= 0 && otherDevices <= 3),
+       _clock = clock ?? DateTime.now;
 
   final DevicePlatform selfPlatform;
   final bool autoSimulate;
@@ -29,6 +33,10 @@ class FakeBackend implements FerryBeamBackend {
 
   /// Seed content language.
   final bool chinese;
+
+  /// How many of the seeded other devices exist: 1 = the phone only, 2 =
+  /// the phone and the laptop, 3 = also the home server.
+  final int otherDevices;
   final DateTime Function() _clock;
 
   static const selfId =
@@ -37,6 +45,8 @@ class FakeBackend implements FerryBeamBackend {
       'b81e5d2a09c74f63a1d8e7b0c6f5a4932d1e0f9a8b7c6d5e4f3a2b1c0d9e8f70';
   static const laptopId =
       '6c0d4a7e1f2b39c85a6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d';
+  static const nasId =
+      '15e7c3a9d0b24f68a7c1e5d9b3f20846ac7e19d5b08f3a6c2e4d7b90f1a35c68';
 
   /// Simulated throughput per path, bytes per second.
   static const directRate = 14 * 1024 * 1024;
@@ -45,13 +55,21 @@ class FakeBackend implements FerryBeamBackend {
 
   final _events = StreamController<BackendEvent>.broadcast();
   final _members = <String, Member>{};
-  final _items = <TimelineItem>[];
-  final _seq = <String, int>{};
+
+  /// Names of every device ever seen, kept after it leaves (the core's
+  /// `names` table).
+  final _names = <String, String>{};
+  final _msgs = <_Msg>[];
+
+  /// `(author, stamp)` of messages deleted here (the core's `gone`).
+  final _gone = <ItemId>{};
   final _transfers = <ItemId, Timer>{};
   final _relayAllowed = <ItemId>{};
   final _pending = <String, PairingRequest>{};
   final _timers = <Timer>[];
   final _random = Random(7);
+  int _counter = 0;
+  int _lastStamp = 0;
 
   late DeviceInfo _self;
   late NodeSettings _settings;
@@ -64,6 +82,15 @@ class FakeBackend implements FerryBeamBackend {
 
   /// Payloads passed to [handlePush].
   final List<Map<String, String>> handledPushes = [];
+
+  /// Messages this device asked the others to delete too
+  /// ([deleteEverywhere]).
+  final List<ItemId> deletedEverywhere = [];
+
+  /// Whether a message for an offline device can go into its mailbox on
+  /// the server ("Sent"); otherwise it waits ("Waiting for it to come
+  /// online"). Never under "local network only".
+  bool serverMailbox = true;
 
   // ---------------------------------------------------------------- facade
 
@@ -81,6 +108,7 @@ class FakeBackend implements FerryBeamBackend {
       connection: PeerConnection.direct,
       isSelf: true,
     );
+    _names[selfId] = _self.name;
     final mobile =
         config.platform == DevicePlatform.android ||
         config.platform == DevicePlatform.ios;
@@ -154,18 +182,21 @@ class FakeBackend implements FerryBeamBackend {
       );
     }
     await Future<void>.delayed(const Duration(milliseconds: 900));
+    // Joining another circle: the messages here stay here; deliveries to
+    // the old circle's devices are cancelled (docs/p2p-design.md 3).
+    for (final id in [..._members.keys]) {
+      if (id != selfId) _dropMember(id);
+    }
     _circleId = 'd7e2b1a09c8f4e6d5b3a2c1f0e9d8c7b';
     const hostId =
         '90ab12cd34ef56a7b8c9d0e1f2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5';
-    _members[hostId] = Member(
-      device: DeviceInfo(
+    _addMember(
+      DeviceInfo(
         id: hostId,
         name: chinese ? '书房台式机' : 'Study desktop',
         platform: DevicePlatform.windows,
       ),
-      connection: PeerConnection.direct,
-      isSelf: false,
-      lastSeen: _clock(),
+      PeerConnection.direct,
     );
     _events.add(const CircleChanged());
     _events.add(
@@ -174,6 +205,7 @@ class FakeBackend implements FerryBeamBackend {
         connection: PeerConnection.direct,
       ),
     );
+    _changed(null);
   }
 
   @override
@@ -198,12 +230,7 @@ class FakeBackend implements FerryBeamBackend {
     }
     if (!accept) return;
     _ticket = null;
-    _members[request.device.id] = Member(
-      device: request.device,
-      connection: PeerConnection.direct,
-      isSelf: false,
-      lastSeen: _clock(),
-    );
+    _addMember(request.device, PeerConnection.direct);
     _events.add(const CircleChanged());
   }
 
@@ -215,10 +242,8 @@ class FakeBackend implements FerryBeamBackend {
         'A device cannot remove itself.',
       );
     }
-    if (_members.remove(deviceId) == null) return;
-    for (final item in _items.whereType<FileItem>().toList()) {
-      if (item.id.author == deviceId && item.isActive) _reevaluate(item.id);
-    }
+    if (!_members.containsKey(deviceId)) return;
+    _dropMember(deviceId);
     _events.add(const CircleChanged());
   }
 
@@ -230,53 +255,124 @@ class FakeBackend implements FerryBeamBackend {
     }
     _self = _self.copyWith(name: trimmed);
     _members[selfId] = _members[selfId]!.copyWith(device: _self);
+    _names[selfId] = trimmed;
     _events.add(const CircleChanged());
   }
 
   @override
-  Future<void> sendText(String text) async {
-    if (text.trim().isEmpty) return;
-    _append(TextItem(id: _nextId(selfId), timestamp: _clock(), text: text));
+  Future<ItemId> sendText(String text, SendTo to) async {
+    final recipients = _expand(to);
+    final at = _clock();
+    final id = ItemId(selfId, _stamp(at));
+    _msgs.add(
+      _Msg(
+        TextItem(id: id, timestamp: at, text: text),
+        recipients: recipients,
+        toAll: to.isAll,
+        deliveries: _firstDeliveries(recipients, at),
+      ),
+    );
+    _changed(id);
+    _autoDeliver(id);
+    return id;
   }
 
   @override
-  Future<void> sendFiles(
-    List<String> paths, {
-    List<String> recipients = const [],
-  }) async {
-    if (paths.isEmpty) return;
+  Future<List<ItemId>> sendFiles(List<String> paths, SendTo to) async {
+    final recipients = _expand(to);
+    if (paths.isEmpty) return const [];
+    final at = _clock();
     final batch = paths.length > 1
-        ? 'batch-${_clock().microsecondsSinceEpoch}'
+        ? 'batch-${at.microsecondsSinceEpoch}'
         : null;
+    final ids = <ItemId>[];
     for (final path in paths) {
       final name = path.split(RegExp(r'[\\/]')).last;
-      _items.add(
-        FileItem(
-          id: _nextId(selfId),
-          timestamp: _clock(),
-          name: name,
-          // A stable made-up size, so the same path always looks the same.
-          size: 40 * 1024 + (name.hashCode.abs() % (9 * 1024 * 1024)),
-          mime: _mimeFor(name),
-          state: FileState.local,
-          batchId: batch,
-          localPath: path,
+      final id = ItemId(selfId, _stamp(at));
+      ids.add(id);
+      _msgs.add(
+        _Msg(
+          FileItem(
+            id: id,
+            timestamp: at,
+            name: name,
+            // A stable made-up size, so the same path always looks the same.
+            size: 40 * 1024 + (name.hashCode.abs() % (9 * 1024 * 1024)),
+            mime: _mimeFor(name),
+            state: FileState.local,
+            batchId: batch,
+            localPath: path,
+          ),
           recipients: recipients,
+          toAll: to.isAll,
+          deliveries: _firstDeliveries(recipients, at),
         ),
       );
     }
-    _events.add(const TimelineChanged());
+    for (final id in ids) {
+      _changed(id);
+      _autoDeliver(id);
+    }
+    return ids;
   }
 
   @override
-  Future<List<TimelineItem>> timeline({ItemId? before, int limit = 50}) async {
-    final sorted = [..._items]..sort(_newestFirst);
-    var start = 0;
-    if (before != null) {
-      final index = sorted.indexWhere((i) => i.id == before);
-      start = index < 0 ? sorted.length : index + 1;
+  Future<List<TimelineItem>> timeline(
+    Scope scope, {
+    ItemId? before,
+    int limit = 50,
+  }) async {
+    final sorted = [
+      for (final m in _msgs)
+        if (scope.includes(_view(m))) _view(m),
+    ]..sort((a, b) => ItemId.byTimeline(b.id, a.id));
+    return sorted
+        .where((i) => before == null || ItemId.byTimeline(i.id, before) < 0)
+        .take(limit)
+        .toList();
+  }
+
+  @override
+  Future<TimelineItem?> item(ItemId id) async {
+    final msg = _msg(id);
+    return msg == null ? null : _view(msg);
+  }
+
+  @override
+  Future<List<Conversation>> conversations() async {
+    final views = [for (final m in _msgs) _view(m)]
+      ..sort((a, b) => ItemId.byTimeline(b.id, a.id));
+    TimelineItem? newest(Scope scope) {
+      for (final v in views) {
+        if (scope.includes(v)) return v;
+      }
+      return null;
     }
-    return sorted.skip(start).take(limit).toList();
+
+    final others = _members.keys.where((id) => id != selfId).toList();
+    final devices = <String>{...others};
+    for (final m in _msgs) {
+      if (m.toAll) continue;
+      if (m.item.id.author != selfId) devices.add(m.item.id.author);
+      devices.addAll(m.recipients.where((r) => r != selfId));
+    }
+    final list = <Conversation>[
+      if (others.length >= 2 || _msgs.any((m) => m.toAll))
+        Conversation(scope: Scope.allDevices, last: newest(Scope.allDevices)),
+      for (final d in devices)
+        Conversation(
+          scope: Scope.withDevice(d),
+          name: _names[d] ?? '',
+          isMember: _members.containsKey(d),
+          last: newest(Scope.withDevice(d)),
+        ),
+    ];
+    list.sort((a, b) {
+      final x = a.last, y = b.last;
+      if (x == null || y == null) return x == null ? (y == null ? 0 : 1) : -1;
+      return ItemId.byTimeline(y.id, x.id);
+    });
+    return list;
   }
 
   @override
@@ -301,7 +397,7 @@ class FakeBackend implements FerryBeamBackend {
     _replace(
       file.copyWith(state: FileState.remote, bytesPerSecond: 0, clearVia: true),
     );
-    _events.add(const TimelineChanged());
+    _changed(item);
   }
 
   @override
@@ -313,15 +409,25 @@ class FakeBackend implements FerryBeamBackend {
       _reevaluate(item);
     } else {
       _replace(file.copyWith(state: FileState.awaitingDirect));
-      _events.add(const TimelineChanged());
+      _changed(item);
     }
   }
 
   @override
   Future<void> delete(ItemId item) async {
-    _stopTransfer(item);
-    _items.removeWhere((i) => i.id == item);
-    _events.add(const TimelineChanged());
+    if (_msg(item) == null) {
+      throw const BackendException('not_found', 'No such message here.');
+    }
+    _deleteHere(item);
+  }
+
+  @override
+  Future<void> deleteEverywhere(ItemId item) async {
+    if (_msg(item) == null) {
+      throw const BackendException('not_found', 'No such message here.');
+    }
+    deletedEverywhere.add(item);
+    _deleteHere(item);
   }
 
   /// Pretend `<data dir>/files`.
@@ -335,12 +441,10 @@ class FakeBackend implements FerryBeamBackend {
   int? volumeTotal;
 
   @override
-  Future<void> sendFilesMoving(
-    List<String> paths, {
-    List<String> recipients = const [],
-  }) async {
+  Future<List<ItemId>> sendFilesMoving(List<String> paths, SendTo to) async {
+    final ids = await sendFiles(paths, to);
     movedPaths.addAll(paths);
-    await sendFiles(paths, recipients: recipients);
+    return ids;
   }
 
   /// Everything handed to [sendFilesMoving].
@@ -352,8 +456,8 @@ class FakeBackend implements FerryBeamBackend {
       final file = _file(id);
       if (file == null || file.localPath == null) continue;
       _replace(file.copyWith(exportedAt: _clock()));
+      _changed(id);
     }
-    _events.add(const TimelineChanged());
   }
 
   bool _stored(FileItem f) =>
@@ -383,8 +487,8 @@ class FakeBackend implements FerryBeamBackend {
                 clearLocalPath: true,
               ),
       );
+      _changed(f.id);
     }
-    if (!dryRun && count > 0) _events.add(const TimelineChanged());
     return CleanupReport(files: count, bytes: bytes, busy: busy);
   }
 
@@ -400,7 +504,7 @@ class FakeBackend implements FerryBeamBackend {
   }) async {
     final cutoff = olderThan == null ? null : _clock().subtract(olderThan);
     return _drop(
-      _items.whereType<FileItem>().where((f) {
+      _files.where((f) {
         if (cutoff != null && !(f.storedAt ?? f.timestamp).isBefore(cutoff)) {
           return false;
         }
@@ -414,7 +518,7 @@ class FakeBackend implements FerryBeamBackend {
   Future<StorageUsage> storageUsage() async {
     var received = 0, receivedBytes = 0, sent = 0, sentBytes = 0;
     var exported = 0, exportedBytes = 0;
-    for (final f in _items.whereType<FileItem>().where(_stored)) {
+    for (final f in _files.where(_stored)) {
       if (f.state == FileState.done) {
         received++;
         receivedBytes += f.size;
@@ -466,7 +570,7 @@ class FakeBackend implements FerryBeamBackend {
     if (policyChanged) {
       // "The policy check runs again on every path change" - and on every
       // policy change.
-      for (final item in _items.whereType<FileItem>().toList()) {
+      for (final item in _files.toList()) {
         if (item.isActive) _reevaluate(item.id);
       }
     }
@@ -521,7 +625,8 @@ class FakeBackend implements FerryBeamBackend {
 
   // ------------------------------------------------------------ simulation
 
-  /// Moves a peer between offline, relay and direct.
+  /// Moves a peer between offline, relay and direct. A device coming online
+  /// confirms every message waiting for it ("Delivered").
   void simulatePeerState(String deviceId, PeerConnection connection) {
     final member = _members[deviceId];
     if (member == null || member.isSelf || member.connection == connection) {
@@ -532,12 +637,35 @@ class FakeBackend implements FerryBeamBackend {
       lastSeen: connection == PeerConnection.offline ? _clock() : null,
     );
     _events.add(PeerStateChanged(deviceId: deviceId, connection: connection));
-    for (final item in _items.whereType<FileItem>().toList()) {
+    if (connection != PeerConnection.offline) {
+      for (final m in _msgs) {
+        final d = m.deliveries[deviceId];
+        if (d != null &&
+            (d.state == DeliveryState.waiting ||
+                d.state == DeliveryState.mailed)) {
+          _setDelivery(m, deviceId, DeliveryState.delivered);
+        }
+      }
+    }
+    for (final item in _files.toList()) {
       if (item.id.author == deviceId && item.isActive) _reevaluate(item.id);
     }
   }
 
-  /// Another device downloading [item] from this one.
+  /// Sets how far [item] (sent from here) got to [device]: "Sent",
+  /// "Delivered", "Not delivered" ...
+  void simulateDelivery(ItemId item, String device, DeliveryState state) {
+    final msg = _msg(item);
+    if (msg == null || !msg.deliveries.containsKey(device)) return;
+    _setDelivery(msg, device, state);
+  }
+
+  /// [device] has the whole of the file [item] sent from here ("Received").
+  void simulateFetched(ItemId item, String device) =>
+      simulateDelivery(item, device, DeliveryState.fetched);
+
+  /// Another device downloading [item] from this one. A finished upload
+  /// counts as "Received" by that device, as in the core.
   void simulateUpload(
     ItemId item,
     String peer, {
@@ -559,16 +687,30 @@ class FakeBackend implements FerryBeamBackend {
         state,
       ),
     );
+    if (state == UploadState.done) simulateFetched(item, peer);
   }
 
-  ItemId simulateIncomingText(String fromId, String text) {
-    final id = _nextId(fromId);
-    _append(TextItem(id: id, timestamp: _clock(), text: text));
+  /// A text from [fromId]: to this device only (the conversation with
+  /// [fromId]), or with [toAll] to every device ("All devices").
+  ItemId simulateIncomingText(
+    String fromId,
+    String text, {
+    bool toAll = false,
+    DateTime? at,
+  }) {
+    final when = at ?? _clock();
+    final id = ItemId(fromId, _stamp(when));
+    _msgs.add(
+      _Msg(
+        TextItem(id: id, timestamp: when, text: text),
+        recipients: _incomingRecipients(fromId, toAll),
+        toAll: toAll,
+      ),
+    );
+    _changed(id);
     return id;
   }
 
-  /// A file entry from a peer. Starts downloading by itself when it is within
-  /// the automatic download limit.
   /// A file from [fromId] that has already been downloaded, received at
   /// [at] (default now). For tests of what can be done with received files.
   ItemId simulateReceivedFile(
@@ -576,23 +718,30 @@ class FakeBackend implements FerryBeamBackend {
     String name,
     int size, {
     DateTime? at,
+    bool toAll = false,
   }) {
-    final id = _nextId(fromId);
+    final when = at ?? _clock();
+    final id = ItemId(fromId, _stamp(when));
     final separator = _root.contains('\\') ? '\\' : '/';
-    _append(
-      FileItem(
-        id: id,
-        timestamp: at ?? _clock(),
-        name: name,
-        size: size,
-        mime: _mimeFor(name),
-        state: FileState.done,
-        received: size,
-        localPath: '$_root$separator$name',
-        internal: true,
-        storedAt: at ?? _clock(),
+    _msgs.add(
+      _Msg(
+        FileItem(
+          id: id,
+          timestamp: when,
+          name: name,
+          size: size,
+          mime: _mimeFor(name),
+          state: FileState.done,
+          received: size,
+          localPath: '$_root$separator$name',
+          internal: true,
+          storedAt: when,
+        ),
+        recipients: _incomingRecipients(fromId, toAll),
+        toAll: toAll,
       ),
     );
+    _changed(id);
     return id;
   }
 
@@ -601,35 +750,51 @@ class FakeBackend implements FerryBeamBackend {
     final file = _file(id);
     if (file == null) return;
     _replace(file.copyWith(localPath: path));
-    _events.add(const TimelineChanged());
+    _changed(id);
   }
 
-  /// [recipients]: the devices it was sent to; this one downloads it on
-  /// its own only when it is among them (or none are named).
+  /// A file entry from [fromId] (for this device, or with [toAll] for every
+  /// device). Starts downloading by itself when it is within the automatic
+  /// download limit.
   ItemId simulateIncomingFile(
     String fromId,
     String name,
     int size, {
-    List<String> recipients = const [],
+    bool toAll = false,
   }) {
-    final id = _nextId(fromId);
-    _append(
-      FileItem(
-        id: id,
-        timestamp: _clock(),
-        name: name,
-        size: size,
-        mime: _mimeFor(name),
-        state: FileState.remote,
-        recipients: recipients,
+    final when = _clock();
+    final id = ItemId(fromId, _stamp(when));
+    _msgs.add(
+      _Msg(
+        FileItem(
+          id: id,
+          timestamp: when,
+          name: name,
+          size: size,
+          mime: _mimeFor(name),
+          state: FileState.remote,
+        ),
+        recipients: _incomingRecipients(fromId, toAll),
+        toAll: toAll,
       ),
     );
+    _changed(id);
     final limit = _settings.autoDownloadLimit;
-    final forMe = recipients.isEmpty || recipients.contains(selfId);
-    if (forMe && (limit == null || size <= limit)) {
-      unawaited(download(id));
-    }
+    if (limit == null || size <= limit) unawaited(download(id));
     return id;
+  }
+
+  /// Another device chose "Delete from all devices" for [item].
+  void simulateDeletedElsewhere(ItemId item) {
+    if (_msg(item) == null) return;
+    _deleteHere(item);
+  }
+
+  /// Another device removed [deviceId] from the user's devices.
+  void simulateRemoved(String deviceId) {
+    if (!_members.containsKey(deviceId) || deviceId == selfId) return;
+    _dropMember(deviceId);
+    _events.add(const CircleChanged());
   }
 
   /// A new device presents the current ticket. Returns the request id.
@@ -658,33 +823,209 @@ class FakeBackend implements FerryBeamBackend {
 
   // -------------------------------------------------------------- internals
 
-  static int _newestFirst(TimelineItem a, TimelineItem b) {
-    final byTime = b.timestamp.compareTo(a.timestamp);
-    return byTime != 0 ? byTime : b.id.compareTo(a.id);
+  void _changed(ItemId? id) {
+    if (!_events.isClosed) _events.add(TimelineChanged(item: id));
   }
 
-  ItemId _nextId(String author) {
-    final next = (_seq[author] ?? 0) + 1;
-    _seq[author] = next;
-    return ItemId(author, next);
+  /// The author's clock: milliseconds with room for a counter, strictly
+  /// increasing for messages written now (seeded ones are back-dated).
+  int _stamp(DateTime at) {
+    var stamp = (at.millisecondsSinceEpoch << 12) | (_counter++ & 0xfff);
+    if (at.isAfter(_clock().subtract(const Duration(seconds: 1))) &&
+        stamp <= _lastStamp) {
+      stamp = _lastStamp + 1;
+    }
+    if (stamp > _lastStamp) _lastStamp = stamp;
+    return stamp;
   }
 
-  void _append(TimelineItem item) {
-    _items.add(item);
-    _events.add(const TimelineChanged());
+  void _addMember(DeviceInfo device, PeerConnection connection) {
+    _members[device.id] = Member(
+      device: device,
+      connection: connection,
+      isSelf: false,
+      relayUrl: 'https://relay.ferrybeam.example',
+      lastSeen: _clock(),
+    );
+    _names[device.id] = device.name;
   }
 
-  FileItem? _file(ItemId id) {
-    for (final item in _items) {
-      if (item.id == id && item is FileItem) return item;
+  /// [deviceId] is no longer a member: what was still on its way to it is
+  /// cancelled, its downloads stop.
+  void _dropMember(String deviceId) {
+    _members.remove(deviceId);
+    for (final m in _msgs) {
+      final d = m.deliveries[deviceId];
+      if (d != null &&
+          (d.state == DeliveryState.waiting ||
+              d.state == DeliveryState.mailed)) {
+        _setDelivery(m, deviceId, DeliveryState.cancelled);
+      }
+    }
+    for (final item in _files.toList()) {
+      if (item.id.author == deviceId && item.isActive) _reevaluate(item.id);
+    }
+  }
+
+  /// `SendTo` expanded the way the core does (docs/p2p-design.md 4.3, 7).
+  List<String> _expand(SendTo to) {
+    final others = _members.keys.where((id) => id != selfId).toList();
+    final List<String> devices;
+    if (to.isAll) {
+      devices = others;
+    } else {
+      devices = {...to.devices!}.where((d) => d != selfId).toList();
+      for (final d in devices) {
+        if (!_members.containsKey(d)) {
+          throw BackendException('not_member', 'not a member: $d');
+        }
+      }
+    }
+    if (devices.isEmpty) {
+      throw const BackendException(
+        'no_recipients',
+        'there is no other device to send to',
+      );
+    }
+    return devices..sort();
+  }
+
+  List<String> _incomingRecipients(String fromId, bool toAll) => toAll
+      ? ([..._members.keys.where((id) => id != fromId)]..sort())
+      : [selfId];
+
+  Map<String, Delivery> _firstDeliveries(List<String> recipients, DateTime at) {
+    final mailbox =
+        serverMailbox && _settings.relayPolicy != RelayPolicy.offline;
+    return {
+      for (final r in recipients)
+        r: Delivery(
+          device: r,
+          state:
+              (_members[r]?.connection ?? PeerConnection.offline) !=
+                  PeerConnection.offline
+              ? DeliveryState.delivered
+              : mailbox
+              ? DeliveryState.mailed
+              : DeliveryState.waiting,
+          updatedAt: at,
+        ),
+    };
+  }
+
+  void _setDelivery(_Msg msg, String device, DeliveryState state) {
+    msg.deliveries[device] = Delivery(
+      device: device,
+      state: state,
+      updatedAt: _clock(),
+    );
+    _changed(msg.item.id);
+  }
+
+  /// Demo only: online devices fetch the files sent to them a moment later.
+  void _autoDeliver(ItemId id) {
+    if (!autoSimulate) return;
+    final msg = _msg(id);
+    if (msg == null || msg.item is! FileItem) return;
+    final file = msg.item as FileItem;
+    for (final (i, device) in msg.recipients.indexed) {
+      if (msg.deliveries[device]?.state != DeliveryState.delivered) continue;
+      _later(Duration(milliseconds: 1500 + 700 * i), () {
+        simulateUpload(
+          id,
+          device,
+          sent: file.size ~/ 2,
+          total: file.size,
+          uploadId: (id.seq & 0xffff) + i,
+        );
+      });
+      _later(Duration(milliseconds: 3500 + 700 * i), () {
+        simulateUpload(
+          id,
+          device,
+          sent: file.size,
+          total: file.size,
+          state: UploadState.done,
+          uploadId: (id.seq & 0xffff) + i,
+        );
+      });
+    }
+  }
+
+  void _deleteHere(ItemId item) {
+    _stopTransfer(item);
+    _msgs.removeWhere((m) => m.item.id == item);
+    _gone.add(item);
+    _changed(item);
+  }
+
+  /// [msg] as the UI sees it: names, recipients and delivery states filled
+  /// in.
+  TimelineItem _view(_Msg msg) {
+    final item = msg.item;
+    final author = item.id.author;
+    final mine = author == selfId;
+    final recipients = [
+      for (final r in msg.recipients)
+        Recipient(device: r, name: _names[r] ?? '', isSelf: r == selfId),
+    ];
+    final deliveries = mine
+        ? [for (final r in msg.recipients) ?msg.deliveries[r]]
+        : const <Delivery>[];
+    final name = _names[author] ?? '';
+    return switch (item) {
+      TextItem() => TextItem(
+        id: item.id,
+        timestamp: item.timestamp,
+        text: item.text,
+        isMine: mine,
+        authorName: name,
+        toAll: msg.toAll,
+        recipients: recipients,
+        deliveries: deliveries,
+      ),
+      FileItem() => FileItem(
+        id: item.id,
+        timestamp: item.timestamp,
+        name: item.name,
+        size: item.size,
+        mime: item.mime,
+        state: item.state,
+        isMine: mine,
+        authorName: name,
+        toAll: msg.toAll,
+        recipients: recipients,
+        deliveries: deliveries,
+        batchId: item.batchId,
+        relPath: item.relPath,
+        received: item.received,
+        bytesPerSecond: item.bytesPerSecond,
+        via: item.via,
+        localPath: item.localPath,
+        error: item.error,
+        internal: item.internal,
+        storedAt: item.storedAt,
+        exportedAt: item.exportedAt,
+      ),
+    };
+  }
+
+  _Msg? _msg(ItemId id) {
+    for (final m in _msgs) {
+      if (m.item.id == id) return m;
     }
     return null;
   }
 
-  void _replace(FileItem updated) {
-    final index = _items.indexWhere((i) => i.id == updated.id);
-    if (index >= 0) _items[index] = updated;
+  Iterable<FileItem> get _files =>
+      _msgs.map((m) => m.item).whereType<FileItem>();
+
+  FileItem? _file(ItemId id) {
+    final item = _msg(id)?.item;
+    return item is FileItem ? item : null;
   }
+
+  void _replace(FileItem updated) => _msg(updated.id)?.item = updated;
 
   void _stopTransfer(ItemId id) => _transfers.remove(id)?.cancel();
 
@@ -731,7 +1072,7 @@ class FakeBackend implements FerryBeamBackend {
     } else {
       _stopTransfer(id);
     }
-    _events.add(const TimelineChanged());
+    _changed(id);
     if (next == FileState.awaitingRelayConfirm && !wasAsking) {
       _events.add(RelayConfirmNeeded(item: id, size: file.size));
     }
@@ -763,7 +1104,7 @@ class FakeBackend implements FerryBeamBackend {
           storedAt: _clock(),
         ),
       );
-      _events.add(const TimelineChanged());
+      _changed(id);
       return;
     }
     _replace(
@@ -812,47 +1153,96 @@ class FakeBackend implements FerryBeamBackend {
   void _seedCircle() {
     final now = _clock();
     final selfIsPhone = _self.platform == DevicePlatform.android;
+    final hasPhone = otherDevices >= 1;
+    final hasLaptop = otherDevices >= 2;
+    final hasNas = otherDevices >= 3;
     // The "other" everyday device is whichever kind this one is not.
-    _members[phoneId] = Member(
-      device: DeviceInfo(
-        id: phoneId,
-        name: selfIsPhone ? (chinese ? '书房台式机' : 'Study desktop') : 'Pixel 8',
-        platform: selfIsPhone ? DevicePlatform.windows : DevicePlatform.android,
-      ),
-      connection: PeerConnection.direct,
-      isSelf: false,
-      relayUrl: 'https://relay.ferrybeam.example',
-      lastSeen: now,
-    );
-    _members[laptopId] = Member(
-      device: DeviceInfo(
-        id: laptopId,
-        name: chinese ? '工作笔记本' : 'Work laptop',
-        platform: DevicePlatform.windows,
-      ),
-      connection: PeerConnection.relay,
-      isSelf: false,
-      relayUrl: 'https://relay.ferrybeam.example',
-      lastSeen: now,
-    );
-    const nasId =
-        '15e7c3a9d0b24f68a7c1e5d9b3f20846ac7e19d5b08f3a6c2e4d7b90f1a35c68';
-    _members[nasId] = Member(
-      device: DeviceInfo(
-        id: nasId,
-        name: chinese ? '家里的服务器' : 'Home server',
-        platform: DevicePlatform.cli,
-      ),
-      connection: PeerConnection.offline,
-      isSelf: false,
-      lastSeen: now.subtract(const Duration(hours: 3, minutes: 12)),
-    );
+    if (hasPhone) {
+      _addMember(
+        DeviceInfo(
+          id: phoneId,
+          name: selfIsPhone ? (chinese ? '书房台式机' : 'Study desktop') : 'Pixel 8',
+          platform: selfIsPhone
+              ? DevicePlatform.windows
+              : DevicePlatform.android,
+        ),
+        PeerConnection.direct,
+      );
+    }
+    if (hasLaptop) {
+      _addMember(
+        DeviceInfo(
+          id: laptopId,
+          name: chinese ? '工作笔记本' : 'Work laptop',
+          platform: DevicePlatform.windows,
+        ),
+        PeerConnection.relay,
+      );
+    }
+    if (hasNas) {
+      _addMember(
+        DeviceInfo(
+          id: nasId,
+          name: chinese ? '家里的服务器' : 'Home server',
+          platform: DevicePlatform.cli,
+        ),
+        PeerConnection.offline,
+      );
+      _members[nasId] = _members[nasId]!.copyWith(
+        lastSeen: now.subtract(const Duration(hours: 3, minutes: 12)),
+      );
+    }
 
     DateTime ago({int days = 0, int hours = 0, int minutes = 0}) =>
         now.subtract(Duration(days: days, hours: hours, minutes: minutes));
 
-    void text(String author, DateTime at, String body) =>
-        _items.add(TextItem(id: _nextId(author), timestamp: at, text: body));
+    /// A message from [author]; from this device it goes to [to] (or to
+    /// every other device with [all]) with the given delivery states.
+    void add(
+      TimelineItem item, {
+      List<String> to = const [],
+      bool all = false,
+      Map<String, DeliveryState> states = const {},
+    }) {
+      final mine = item.id.author == selfId;
+      final recipients = mine
+          ? (all
+                ? ([..._members.keys.where((id) => id != selfId)]..sort())
+                : to)
+          : _incomingRecipients(item.id.author, all);
+      _msgs.add(
+        _Msg(
+          item,
+          recipients: recipients,
+          toAll: all,
+          deliveries: mine
+              ? {
+                  for (final r in recipients)
+                    r: Delivery(
+                      device: r,
+                      state: states[r] ?? DeliveryState.delivered,
+                      updatedAt: item.timestamp.add(const Duration(seconds: 2)),
+                    ),
+                }
+              : null,
+        ),
+      );
+    }
+
+    void text(
+      String author,
+      DateTime at,
+      String body, {
+      List<String> to = const [],
+      bool all = false,
+      Map<String, DeliveryState> states = const {},
+    }) => add(
+      TextItem(id: ItemId(author, _stamp(at)), timestamp: at, text: body),
+      to: to,
+      all: all,
+      states: states,
+    );
+
     FileItem file(
       String author,
       DateTime at,
@@ -862,10 +1252,12 @@ class FakeBackend implements FerryBeamBackend {
       int received = 0,
       PeerConnection? via,
       String? batch,
+      List<String> to = const [],
+      Map<String, DeliveryState> states = const {},
     }) {
       final separator = _root.contains('\\') ? '\\' : '/';
       final item = FileItem(
-        id: _nextId(author),
+        id: ItemId(author, _stamp(at)),
         timestamp: at,
         name: name,
         size: size,
@@ -880,107 +1272,180 @@ class FakeBackend implements FerryBeamBackend {
         internal: state == FileState.done,
         storedAt: state == FileState.done ? at : null,
       );
-      _items.add(item);
+      add(item, to: to, states: states);
       return item;
     }
 
     const mb = 1024 * 1024;
     final zh = chinese;
 
-    text(
-      laptopId,
-      ago(days: 1, hours: 3, minutes: 40),
-      zh
-          ? '周四 15:00 评审会\n会议室 B3-204，记得带上原型机。'
-          : 'Design review Thursday 15:00\nRoom B3-204. Bring the prototype.',
-    );
-    file(
-      laptopId,
-      ago(days: 1, hours: 3, minutes: 38),
-      zh ? '评审材料-第三版.pdf' : 'review-deck-v3.pdf',
-      (4.6 * mb).round(),
-      FileState.done,
-    );
-    file(
-      selfId,
-      ago(days: 1, hours: 1, minutes: 5),
-      zh ? '季度报表.xlsx' : 'quarterly-report.xlsx',
-      482 * 1024,
-      FileState.local,
-    );
-    text(
-      phoneId,
-      ago(hours: 5, minutes: 22),
-      'https://docs.rs/iroh/latest/iroh/',
-    );
-    text(
-      selfId,
-      ago(hours: 5, minutes: 20),
-      zh ? 'Wi-Fi 密码：harbor-light-2291' : 'Wi-Fi password: harbor-light-2291',
-    );
-    file(
-      phoneId,
-      ago(hours: 2, minutes: 14),
-      'IMG_20261114_164502.jpg',
-      (3.1 * mb).round(),
-      FileState.done,
-      batch: 'photos-1',
-    );
-    file(
-      phoneId,
-      ago(hours: 2, minutes: 14),
-      'IMG_20261114_164519.jpg',
-      (2.8 * mb).round(),
-      FileState.done,
-      batch: 'photos-1',
-    );
-    file(
-      nasId,
-      ago(hours: 3, minutes: 30),
-      'backup-2026-11-14.tar.zst',
-      2210 * mb,
-      FileState.sourceUnavailable,
-    );
-    final video = file(
-      phoneId,
-      ago(minutes: 9),
-      zh ? '码头延时摄影.mp4' : 'harbour-timelapse.mp4',
-      842 * mb,
-      FileState.remote,
-      received: 318 * mb,
-    );
-    final dataset = file(
-      laptopId,
-      ago(minutes: 6),
-      zh ? '训练数据集.zip' : 'training-set.zip',
-      1240 * mb,
-      FileState.remote,
-    );
-    text(
-      phoneId,
-      ago(minutes: 2),
-      zh
-          ? '验证码 480 216，10 分钟内有效'
-          : 'Your code is 480 216. It expires in 10 minutes.',
-    );
+    // The laptop: a review, its deck, a report sent back, a big dataset.
+    FileItem? dataset;
+    if (hasLaptop) {
+      text(
+        laptopId,
+        ago(days: 1, hours: 3, minutes: 40),
+        zh
+            ? '周四 15:00 评审会\n会议室 B3-204，记得带上原型机。'
+            : 'Design review Thursday 15:00\nRoom B3-204. Bring the prototype.',
+      );
+      file(
+        laptopId,
+        ago(days: 1, hours: 3, minutes: 38),
+        zh ? '评审材料-第三版.pdf' : 'review-deck-v3.pdf',
+        (4.6 * mb).round(),
+        FileState.done,
+      );
+      file(
+        selfId,
+        ago(days: 1, hours: 1, minutes: 5),
+        zh ? '季度报表.xlsx' : 'quarterly-report.xlsx',
+        482 * 1024,
+        FileState.local,
+        to: [laptopId],
+        states: {laptopId: DeliveryState.fetched},
+      );
+      dataset = file(
+        laptopId,
+        ago(minutes: 6),
+        zh ? '训练数据集.zip' : 'training-set.zip',
+        1240 * mb,
+        FileState.remote,
+      );
+    }
+
+    // The phone: a link, the Wi-Fi password, two photos, a video, a code.
+    FileItem? video;
+    if (hasPhone) {
+      text(
+        phoneId,
+        ago(hours: 5, minutes: 22),
+        'https://docs.rs/iroh/latest/iroh/',
+      );
+      text(
+        selfId,
+        ago(hours: 5, minutes: 20),
+        zh ? 'Wi-Fi 密码：harbor-light-2291' : 'Wi-Fi password: harbor-light-2291',
+        to: [phoneId],
+      );
+      file(
+        phoneId,
+        ago(hours: 2, minutes: 14),
+        'IMG_20261114_164502.jpg',
+        (3.1 * mb).round(),
+        FileState.done,
+        batch: 'photos-1',
+      );
+      file(
+        phoneId,
+        ago(hours: 2, minutes: 14),
+        'IMG_20261114_164519.jpg',
+        (2.8 * mb).round(),
+        FileState.done,
+        batch: 'photos-1',
+      );
+      video = file(
+        phoneId,
+        ago(minutes: 9),
+        zh ? '码头延时摄影.mp4' : 'harbour-timelapse.mp4',
+        842 * mb,
+        FileState.remote,
+        received: 318 * mb,
+      );
+      text(
+        phoneId,
+        ago(minutes: 2),
+        zh
+            ? '验证码 480 216，10 分钟内有效'
+            : 'Your code is 480 216. It expires in 10 minutes.',
+      );
+    }
+
+    // The home server: a reminder that never got there (it was off for a
+    // month), photos it has, last night's backup, and a question it has
+    // not seen yet.
+    if (hasNas) {
+      text(
+        selfId,
+        ago(days: 40),
+        zh ? '月底记得核对一下备份。' : 'Check the backups at the end of the month.',
+        to: [nasId],
+        states: {nasId: DeliveryState.expired},
+      );
+      file(
+        selfId,
+        ago(days: 2, hours: 4),
+        zh ? '家庭照片-2026.zip' : 'family-photos-2026.zip',
+        364 * mb,
+        FileState.local,
+        to: [nasId],
+        states: {nasId: DeliveryState.fetched},
+      );
+      text(
+        selfId,
+        ago(days: 2, hours: 4),
+        zh ? '这些放进 /photos/2026。' : 'These go into /photos/2026.',
+        to: [nasId],
+      );
+      file(
+        nasId,
+        ago(hours: 3, minutes: 30),
+        'backup-2026-11-14.tar.zst',
+        2210 * mb,
+        FileState.sourceUnavailable,
+      );
+      text(
+        selfId,
+        ago(hours: 2),
+        zh ? '昨晚的备份做完了吗？' : "Did last night's backup finish?",
+        to: [nasId],
+        states: {nasId: DeliveryState.mailed},
+      );
+    }
+
+    // To all devices: one from the laptop, one from here that two of the
+    // three devices have so far.
+    if (hasPhone && hasLaptop) {
+      text(
+        laptopId,
+        ago(hours: 3),
+        zh
+            ? '周五的评审改到上午 10 点，地点不变。'
+            : "Friday's review moves to 10:00, same room.",
+        all: true,
+      );
+      text(
+        selfId,
+        ago(minutes: 40),
+        zh ? '今晚坐 18:40 的渡轮回家。' : 'Taking the 18:40 ferry home tonight.',
+        all: true,
+        states: {if (hasNas) nasId: DeliveryState.mailed},
+      );
+    }
 
     // Put the two large files into the states the UI most needs to show: one
     // travelling on a direct path, one stopped at the relay question.
-    unawaited(download(video.id));
-    unawaited(download(dataset.id));
+    if (video != null) unawaited(download(video.id));
+    if (dataset != null) unawaited(download(dataset.id));
   }
 
   /// The unattended demo: connection changes, an incoming message, a file.
   void _startScript() {
+    if (!_members.containsKey(phoneId)) return;
     _later(const Duration(seconds: 12), () {
       simulateIncomingText(
         phoneId,
         chinese ? '到码头了，船 18:40 开' : 'At the pier. The ferry leaves at 18:40.',
       );
     });
-    _later(const Duration(seconds: 20), () {
-      simulatePeerState(laptopId, PeerConnection.direct);
-    });
+    if (_members.containsKey(laptopId)) {
+      _later(const Duration(seconds: 20), () {
+        simulatePeerState(laptopId, PeerConnection.direct);
+      });
+      _later(const Duration(seconds: 48), () {
+        simulatePeerState(laptopId, PeerConnection.relay);
+      });
+    }
     _later(const Duration(seconds: 34), () {
       simulateIncomingFile(
         phoneId,
@@ -988,8 +1453,21 @@ class FakeBackend implements FerryBeamBackend {
         (1.4 * 1024 * 1024).round(),
       );
     });
-    _later(const Duration(seconds: 48), () {
-      simulatePeerState(laptopId, PeerConnection.relay);
-    });
   }
+}
+
+/// One message as the fake keeps it: the entry, who it was for, and (sent
+/// from here) how far it got to each of them.
+class _Msg {
+  _Msg(
+    this.item, {
+    required this.recipients,
+    required this.toAll,
+    Map<String, Delivery>? deliveries,
+  }) : deliveries = deliveries ?? {};
+
+  TimelineItem item;
+  final List<String> recipients;
+  final bool toAll;
+  final Map<String, Delivery> deliveries;
 }

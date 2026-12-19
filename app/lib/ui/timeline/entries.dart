@@ -18,9 +18,9 @@ import '../widgets/action_menu.dart';
 import '../widgets/adaptive.dart';
 import '../widgets/platform_icon.dart';
 import '../widgets/route_glyph.dart';
+import 'delivery.dart';
 import 'entry_actions.dart';
 import 'full_text_page.dart';
-import 'send_to.dart';
 
 /// Pictures shown on their own (no file card) are at most this large, so
 /// a tall photo does not fill the screen.
@@ -42,15 +42,16 @@ bool showsAsPicture(TimelineItem item) =>
     viewablePath(item) != null &&
     item.size <= maxDecodeBytes;
 
-/// One timeline entry with its "who and when" line.
+/// One message of a conversation with its "who and when" line, and under
+/// a message sent from here how far it got ([DeliveryLine]).
 ///
-/// The timeline is a ledger kept by the user's own devices, not a
-/// conversation, so entries are not split into left and right: every entry
-/// uses the full width, which long text needs. What differs is the
-/// surface: what *arrived* sits on paper, what this device sent is
-/// outlined. Entries from one device a few minutes apart are grouped: only
-/// the first shows the device and time ([showMeta]). On a wide window that
-/// line is a column on the left; on a phone it is above the entry.
+/// All the devices are the user's own, so messages are not split into left
+/// and right: every message uses the full width, which long text needs.
+/// What differs is the surface: what *arrived* sits on paper, what this
+/// device sent is outlined. Messages from one device a few minutes apart
+/// are grouped: only the first shows the device and time ([showMeta]). On a
+/// wide window that line is a column on the left; on a phone it is above
+/// the message.
 class TimelineEntry extends StatelessWidget {
   const TimelineEntry({super.key, required this.item, required this.showMeta});
 
@@ -61,7 +62,7 @@ class TimelineEntry extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final mine = AppScope.of(context).isSelf(item.id.author);
+    final mine = item.isMine || AppScope.of(context).isSelf(item.id.author);
     final more = _MoreButton(
       key: ValueKey('more-${item.id.author}-${item.id.seq}'),
       actions: () => entryActions(context, item),
@@ -70,6 +71,7 @@ class TimelineEntry extends StatelessWidget {
       item: item,
       mine: mine,
       showMeta: showMeta,
+      status: mine ? DeliveryLine(items: [item]) : null,
       body: switch (item) {
         TextItem() => TextEntryCard(
           item: item as TextItem,
@@ -109,10 +111,12 @@ class PictureGroupEntry extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final first = items.first;
+    final mine = first.isMine || AppScope.of(context).isSelf(first.id.author);
     return _EntryRow(
       item: first,
-      mine: AppScope.of(context).isSelf(first.id.author),
+      mine: mine,
       showMeta: showMeta,
+      status: mine ? DeliveryLine(items: items) : null,
       body: _PictureRow(
         more: _MoreButton(
           key: ValueKey('more-grid-${first.id.author}-${first.id.seq}'),
@@ -130,6 +134,7 @@ class _EntryRow extends StatelessWidget {
     required this.mine,
     required this.showMeta,
     required this.body,
+    this.status,
   });
 
   final TimelineItem item;
@@ -137,8 +142,17 @@ class _EntryRow extends StatelessWidget {
   final bool showMeta;
   final Widget body;
 
+  /// Under the body: how far a message sent from here got.
+  final Widget? status;
+
   @override
   Widget build(BuildContext context) {
+    final body = status == null
+        ? this.body
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [this.body, status!],
+          );
     if (context.isWide) {
       return Padding(
         padding: EdgeInsets.only(top: showMeta ? 14 : 6),
@@ -222,7 +236,10 @@ class _Meta extends StatelessWidget {
     final app = AppScope.of(context);
     final c = context.fb;
     final device = app.deviceOf(item.id.author);
-    final name = mine ? l.thisDevice : (device?.name ?? l.removedDevice);
+    final name = mine
+        ? l.thisDevice
+        : (device?.name ??
+              (item.authorName.isEmpty ? l.removedDevice : item.authorName));
     final who = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -488,7 +505,6 @@ class FileEntryCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 3),
                 _FileStatus(item: item),
-                _MeantFor(item: item),
                 _SendProgress(item: item),
               ],
             ),
@@ -810,7 +826,9 @@ class _FileStatus extends StatelessWidget {
     final small = context.text.bodySmall!;
     final size = formatBytes(item.size);
     final author = AppScope.of(context).deviceOf(item.id.author);
-    final authorName = author?.name ?? l.removedDevice;
+    final authorName =
+        author?.name ??
+        (item.authorName.isEmpty ? l.removedDevice : item.authorName);
 
     Widget line(String text, {Color? color}) =>
         Text(text, style: small.copyWith(color: color ?? c.inkSoft));
@@ -1087,47 +1105,9 @@ class _FileStatus extends StatelessWidget {
   }
 }
 
-/// A file sent to some devices only: who it was for. Shown on the sender
-/// and on the devices it was not meant for (which download it by hand).
-class _MeantFor extends StatelessWidget {
-  const _MeantFor({required this.item});
-
-  final FileItem item;
-
-  @override
-  Widget build(BuildContext context) {
-    final app = AppScope.of(context);
-    if (item.recipients.isEmpty) return const SizedBox.shrink();
-    final mine = app.isSelf(item.id.author);
-    if (!mine && item.recipients.any(app.isSelf)) {
-      return const SizedBox.shrink();
-    }
-    final c = context.fb;
-    return Padding(
-      padding: const EdgeInsets.only(top: 4),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(top: 1),
-            child: Icon(Icons.devices_rounded, size: 14, color: c.inkFaint),
-          ),
-          const SizedBox(width: 4),
-          Expanded(
-            child: Text(
-              fileMeantFor(L10n.of(context), app, item),
-              key: ValueKey('meant-for-${item.id.author}-${item.id.seq}'),
-              style: context.text.bodySmall!.copyWith(color: c.inkSoft),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 /// The sender's side: another device downloading this file from this
-/// one, as a bar per device; once it has everything, "Received by …".
+/// one, as a bar per device. How far the file got to each device once it
+/// is done is the [DeliveryLine] under the card.
 class _SendProgress extends StatelessWidget {
   const _SendProgress({required this.item});
 
@@ -1140,13 +1120,8 @@ class _SendProgress extends StatelessWidget {
     final app = AppScope.of(context);
     final small = context.text.bodySmall!;
     final sending = app.uploadsOf(item.id);
-    final busy = {for (final u in sending) u.peer};
-    final got = [
-      for (final peer in app.delivered[item.id] ?? const <String>{})
-        if (!busy.contains(peer)) peer,
-    ];
-    if (sending.isEmpty && got.isEmpty) return const SizedBox.shrink();
-    String name(String peer) => app.deviceOf(peer)?.name ?? l.removedDevice;
+    if (sending.isEmpty) return const SizedBox.shrink();
+    String name(String peer) => app.nameOf(peer) ?? l.removedDevice;
 
     return Column(
       key: ValueKey('send-progress-${item.id.author}-${item.id.seq}'),
@@ -1172,25 +1147,6 @@ class _SendProgress extends StatelessWidget {
                 style: small.copyWith(
                   color: c.inkSoft,
                   fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
-            ],
-          ),
-        ],
-        if (got.isNotEmpty) ...[
-          const SizedBox(height: 6),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(top: 1),
-                child: Icon(Icons.check_rounded, size: 14, color: c.direct),
-              ),
-              const SizedBox(width: 4),
-              Expanded(
-                child: Text(
-                  l.fileReceivedBy(got.map(name).join(l.listSeparator)),
-                  style: small.copyWith(color: c.inkSoft),
                 ),
               ),
             ],

@@ -33,9 +33,13 @@ app/
     l10n/app_en.arb, app_zh.arb    文案（gen/ 下是生成物，不要手改）
     ui/
       scope.dart             AppScope（InheritedNotifier）与 context.isWide
-      shell.dart             AppShell：三页导航（窄屏底栏 / 宽屏侧栏）、Notice 分发、分享入口
+      shell.dart             AppShell：三页导航（窄屏底栏 / 宽屏侧栏）、Notice 分发（通知按对话发）、分享入口
       format.dart            字节数 / 时间格式化
-      timeline/timeline_page.dart  时间线页：TimelineHeader（标题 + "N 台设备在线"）、列表（分组、图片网格、"新消息"浮标）、Composer、拖放遮罩
+      timeline/home_page.dart      首页 HomePage：只有一台其他设备（或没有）时是唯一的对话；两台及以上是对话列表（手机点开占满屏幕，电脑左列表右对话）；拖放
+      timeline/conversation_list.dart  对话列表：顶部"消息 · N 台设备在线"，"所有设备"置顶，各设备按最近一条排序，已移除的置灰排末尾，未读数
+      timeline/timeline_page.dart  对话页 ConversationPage：ConversationHeader（设备名 + 连接状态）、提示条、消息列表（分组、图片网格、"新消息"浮标）、Composer（按对话决定发给谁；无设备时不可用；已移除设备只读）
+      timeline/delivery.dart       发出消息下方的状态（一个词 / "已送达 2/3"）与每台设备的明细
+      timeline/send_to.dart        没有明确目标的入口（分享、拖放）的目标选择 TargetDialog 与 sendFromOutside
       timeline/entries.dart        条目：文字卡片（长文字折叠）、文件卡片（各种 FileState 的呈现与操作、发送方进度）、单张图片 SinglePicture、同批图片 PictureGrid
       timeline/full_text_page.dart 长文字的全文页
       timeline/entry_actions.dart  条目"…"菜单的动作（单条 entryActions；图片网格 pictureGroupActions）
@@ -69,7 +73,7 @@ app/
   windows/runner/
     desktop_integration.h/.cpp   托盘、关闭到托盘、单实例、开机自启、通知、app.ferrybeam/desktop 通道
     main.cpp, flutter_window.*   接入上面的类；--minimized、--window=WxH；带 --data-dir 时跳过单实例
-  test/app_test.dart         FakeBackend 上的组件测试（9 个用例）
+  test/app_test.dart         FakeBackend 上的组件测试
   test/rust_mapping_test.dart  RustBackend 数据映射的单元测试（20 个用例，不需要原生库）
   test/rust_backend_e2e_test.dart  两个真实节点同进程端到端（配对 / 文字 / 120 MB 文件 / 设置 / 删除）；需 FB_BRIDGE_LIB
   docs/evidence/             Windows / Android 自检的日志节选
@@ -90,8 +94,13 @@ app/
 
 1. **`FerryBeamBackend`**（`lib/backend/backend.dart`）：唯一的后端接缝。界面层只依赖它。
 2. **`AppController extends ChangeNotifier`**（`lib/state/app_controller.dart`）：持有
-   `self / circle / items / settings / pairingRequests`，订阅 `backend.events()`：
-   - `TimelineChanged` → 重新读最新一页（合并突发事件）；
+   `self / circle / settings / pairingRequests`，以及消息的三份状态（点对点模型，`docs/p2p-design.md` 12）：
+   `conversations`（对话列表）、`openScope` + `openItems`（当前打开的对话；只有一台或没有其他设备时固定是
+   `Scope.everything`，见 `listMode` / `shownScope`）、`items`（本机全部消息的最新一页，给通知、前台服务、测试钩子用）；
+   另有 `unread`（各对话的未读数，只在内存里）和 `lastTarget`（目标选择上次用的，存 `<数据目录>/ui-last-target.json`）。
+   订阅 `backend.events()`：
+   - `TimelineChanged(item)` → 带条目 ID 时只重读这一条（`backend.item`），按 `(stamp, author)` 插入 / 替换 / 移出
+     `items` 和当前对话，再重读对话列表；不带 ID 时全部重读。新到的消息按所属对话（`conversationOf`）各发一个 `IncomingNotice`；
    - `TransferProgress` → 原地更新对应文件条目；
    - `PeerStateChanged` → 原地更新成员连接状态；
    - `CircleChanged` → 重读设备圈；
@@ -117,18 +126,28 @@ app/
 | `join(ticket)` | `join(ticket)` | 对方确认后才完成 |
 | `respondPairing(id, accept:)` | `respond_pairing` | |
 | `removeMember(id)` / `rename(name)` | 同名 | |
-| `sendText(text)` / `sendFiles(paths)` | 同名 | 只引用路径（电脑） |
-| `sendFilesMoving(paths)` | `send_files_moving` | 手机：把应用自己的缓存副本移进 `<数据目录>/files/sent/` 再发送 |
+| `sendText(text, to)` / `sendFiles(paths, to)` | 同名 | `to` 是 `SendTo.all` 或 `SendTo.devices([...])`；返回条目 ID。文件只引用路径（电脑） |
+| `sendFilesMoving(paths, to)` | `send_files_moving` | 手机：把应用自己的缓存副本移进 `<数据目录>/files/sent/` 再发送 |
 | `markExported` / `deleteStored` / `cleanup(dryRun)` / `storageUsage` | 同名（core-api 第 16 节） | 收到的文件存应用内部，见第 11 节；`filesRoot` = `<数据目录>/files` |
-| `timeline({before, limit})` | `timeline(before, limit)` | 新的在前；`before` 是 `ItemId(author, seq)` |
-| `download` / `cancel` / `confirmRelay(item, allow:)` / `delete` | 同名 | |
+| `timeline(scope, {before, limit})` | `timeline(scope, before, limit)` | 新的在前；`scope`：`Scope.everything` / `allDevices` / `withDevice(id)`；`before` 是 `ItemId(author, stamp)` |
+| `item(id)` / `conversations()` | 同名 | 一条消息（没有则 null）；对话列表 |
+| `download` / `cancel` / `confirmRelay(item, allow:)` | 同名 | |
+| `delete(item)` / `deleteEverywhere(item)` | `delete` / `delete_everywhere` | 只删本机 / 从所有当事设备删除 |
 | `settings()` / `setSettings()` | 同名 | `NodeSettings`：中转策略、自动下载上限、中转设置（`relayMode`：官方（= 没有选过）/ iroh 公共 / 自定义 + `relayUrl`）、服务端地址（`null` = 官方服务端） |
 | `relayConnected()` | `relay_connected()` | 此刻是否连着所选的中转；`AppController` 每 5 秒查一次 |
 | `setPushToken(token)` / `handlePush(payload)` | 同名 | `payload` 是 FCM data（`t` / `from` / `p`） |
 | `events()` | `events()` | 广播流，不重放 |
 | `shutdown()` | 同名 | |
 
-事件（`sealed class BackendEvent`）：`TimelineChanged`、`TransferProgress`、`PeerStateChanged`、
+消息模型（`models.dart`，`docs/p2p-design.md` 11.1）：`TimelineItem` 带 `isMine`、`authorName`、`toAll`、`recipients`（`Recipient`：设备、名字、是否本机）、
+`deliveries`（仅本机发出的；`Delivery`：设备、`DeliveryState`〔waiting / mailed / delivered / fetched / expired / cancelled / refused〕、更新时间）；
+`FileItem.recipients` 已删除。`Conversation`：范围、名字、是否在册、最近一条。
+
+**接真实核心库之前（步骤 4）的临时状态**：`rust_backend.dart` / `rust_mapping.dart` 仍用旧绑定，按新接口做了最小适配，每处标 `TODO(p2p-step4)`：
+文字不论 `to` 都发给所有设备；文件只把 `to` 当作旧的 `recipients`；旧时间线里每条都当作"发给所有设备"（没有接收名单和投递状态）；
+`conversations()` 由成员和旧时间线拼出；`delete`（只删本机）抛 `unsupported`，`deleteEverywhere` 用旧的 `delete`。
+
+事件（`sealed class BackendEvent`）：`TimelineChanged`（带可空的条目 ID）、`TransferProgress`、`PeerStateChanged`、
 `PairingRequested`、`RelayConfirmNeeded`、`BackendError`，**外加规格里没有的 `CircleChanged`**（见下）。
 
 文件条目的本地状态 `FileState`：`remote / queued / transferring / awaitingRelayConfirm /
@@ -435,7 +454,8 @@ adb -s <序列号> shell am start -n app.ferrybeam.dev/app.ferrybeam.MainActivit
 | `--join=TICKET` / `--join=@PATH` | 启动后用票据加入 |
 | `--auto-accept` | 配对请求弹框 1.5 秒后自动允许。**只在同时给了 `--data-dir` 时生效**，正常安装永远不会自动允许 |
 | `--auto-download` | 收到的文件若停在"未下载"就自动 `download`；被问"是否走中转"时回答"是" |
-| `--send-text=TEXT`、`--send-file=PATH`（可多次） | 等到有成员连上后发送 |
+| `--send-text=TEXT`、`--send-file=PATH`（可多次） | 等到有成员连上后发送；默认发给所有设备 |
+| `--send-to=NAME\|ID` | 上面几项（含 `--send-generated`）只发给这一台设备（设备名，或设备 ID / ID 前缀）；找不到就不发并记一行 |
 | `--log-timeline` | 每出现一条新的时间线条目打一行日志（含本机经分享菜单发出的） |
 | `--shot-dir=DIR` | 在里程碑（收到配对请求、已配对、收到内容、下载完成、已发送）自截图 |
 | `--autostart=on\|off` | 像设置页开关一样写 / 删自启注册表项，并打印读回结果 |
@@ -662,19 +682,30 @@ Android 截图用 `adb exec-out screencap -p`（只在 FerryBeam 处于前台时
   进度条颜色 = 字节当前所走的路径。令牌在 `theme/tokens.dart`（`FbColors` 明暗两套）。
 - **`RouteGlyph`**：两点一线表示直连，虚线经过一个中继点表示中转，断线 + 空心点表示离线。
   形状本身携带信息，不依赖颜色。
-- **时间线是账本而不是对话**（2026-11-17 晚机主要求从聊天气泡改回）：所有设备都是用户自己的，所以不分左右，每条占满整行，
+- **对话**（点对点模型，2026-11-18，`docs/p2p-design.md` 12）：只有一台其他设备时首页直接是与它的对话（范围 `Scope.everything`，
+  发给它）；两台及以上首页是对话列表——"所有设备"置顶，每台设备一行（平台图标带连接状态小圆点、名字、最近一条摘要和时间、未读数），
+  已移除但还有消息的设备排末尾、置灰、标"已移除"，点开只读（发送框换成一句说明）。手机上点开的对话占满屏幕（不显示底栏），
+  左上角返回，系统返回键同样回到列表；电脑宽屏下列表 340 宽在左、对话在右，默认打开"所有设备"。对话页顶部是设备名 + 连接状态
+  （"所有设备"为"N 台设备在线"），点它进设备详情。发送框提示"发给「X」"/"发给你的所有设备"；没有其他设备时输入框不可用，
+  右侧是"添加设备"。没有"选其中几台"。
+- **发出消息的状态**：本机发出的每条消息卡片右下方一行小字。只发给一台：等待对方上线 / 已发出 / 已送达 / 已收到（仅文件）/ 未送达 /
+  发送失败；发给多台："已送达 2/3"（有到不了的再加"· 1 台未送达"），点开是每台设备的状态和送达时间（正在下载的显示进度）。
+  已取消的（设备已移除、或送到前删了）不计入。同一批图片按每台设备最慢的那张合并显示一行。
+- **删除**：菜单两项。"删除"只删这台设备上的，立即生效、不确认；"从所有设备删除"先确认。图片网格同样两项（"删除这 N 张图片" /
+  "从所有设备删除这 N 张图片"）。
+- **没有明确目标的入口**（系统分享进来、拖到窗口）：只有一台其他设备时拖放直接发给它，分享仍先确认（"发给「X」？"）；
+  否则弹单选列表（"所有设备" + 每台设备及其连接状态），默认选中上次用的（跨重启保留）。粘贴的文件进当前对话的发送框，目标就是这个对话。
+- **通知**：按对话各发一条（同一对话的相互替换），标题是发送设备名；`AppNotification.target` 带对话范围，`PlatformServices.notificationTaps`
+  收到点击后打开那个对话。**原生侧尚未回传点击**（Android PendingIntent、Windows 托盘气泡、macOS / iOS 通知代理都要补 `notificationTapped`），
+  现在点通知只会把应用调到前台。设备详情页有"发消息"，进入与它的对话。看图左右滑动限于当前对话的图片。
+- **对话页的卡片**（2026-11-17 晚机主要求从聊天气泡改回，点对点改造保留）：所有设备都是用户自己的，所以不分左右，每条占满整行，
   长文字有足够宽度。收到的是实底卡片，本机发出的是描边卡片。宽屏左侧是 148 宽的"哪台设备 / 什么时间"栏，窄屏这一行在条目上方
   （本机写"这台设备"）。同一设备 5 分钟内连续的条目归为一组，只有第一条显示设备和时间。"…"在卡片里的最右侧；图片和网格靠左，
   "…"在同一行最右侧，和卡片的"…"对齐。宽屏时时间线和发送框限制在 960 宽居中。日期居中显示在条目之间。
 - **长文字折叠**：文字在当前宽度下超过 12 行时，只显示前 8 行（末尾省略号）和下面的"显示全部"；点"显示全部"或点文字，
   打开单独一页（`timeline/full_text_page.dart` 的 `FullTextPage`）显示全文，可选择，右上角"复制"复制全文。不超过 12 行的照常显示、可直接选择。
-- **文件发到哪些设备**（2026-11-17）：其他设备 ≥ 2 台时，发送框上方有"文件发到：所有设备 ▾"（`timeline/send_to.dart`）。
-  点开勾选设备（iPhone 是 iOS 操作表，其他平台是带勾选框的对话框）；一台不勾或全勾都等于"所有设备"。选择在应用运行期间保持，
-  用于时间线上的"+"、拖放、粘贴发出的文件；从别的应用分享进来的文件、所有文字始终发到所有设备。被选中的设备按自动下载设置自己下载；
-  没被选中的设备也有这张卡片，显示"发给了 X"和"下载"按钮。发送方的卡片也显示"发给了 X"。核心库接口见 `docs/core-api.md` 的 `send_files_to`。
 - **发送方的进度**：别的设备从本机下载某个文件时（核心库的 `UploadProgress`，`AppController.uploads`），文件卡片下方每台在下载的设备一条
-  进度条 +"正在发给 <设备> · 12 / 50 MB"，颜色是当前路径；对方收齐后显示"✓ <设备>已收到"（`AppController.delivered`，
-  **只记在内存里，应用重启后不再显示**；要长期记录需要核心库保存送达回执）。中途断开的不显示"已收到"。直接显示成图片的，
+  进度条 +"正在发给 <设备> · 12 / 50 MB"，颜色是当前路径；收齐后由投递状态（持久）显示"已收到"。中途断开的不显示"已收到"。直接显示成图片的，
   在图片底部有一条细进度条（几台同时下载时显示最慢的那台），收完后消失，不显示"已收到"。对方没有自动下载（超过自动下载上限、
   或对方设置成手动）时，发送方什么都不显示，直到对方点下载。
 - **图片**：本机有字节、不超过 50 MB 的图片直接显示图片本身（保持比例，最大 260×320，圆角，不显示文件名和大小）；
@@ -682,8 +713,8 @@ Android 截图用 `adb exec-out screencap -p`（只在 FerryBeam 处于前台时
   这批里的其他文件跟在网格后面照常显示卡片。还没到、下载中、失败、过大或读不出来的图片仍是文件卡片（带状态和进度）。
   点图片 / 格子打开看图器（从该图 Hero 放大）。网格的"…"只有"删除这 N 张图片"（一次确认）；单张图片的复制、保存、用其他应用打开
   在看图器里（顶栏的保存和"…"）。视频和其他文件仍是文件卡片。
-- **顶部**：标题"时间线"加一行"N 台设备在线 / 其他设备都不在线 / 还没有其他设备"，点它进设备页；问题只靠下面的提示条说。
-- **新消息浮标**：往上翻离开最新处（>120 像素）时有新条目到达，底部出现"↓ N 条新消息"；翻得很远（>1.5 屏）时出现"↓ 回到最新"；
+- **提示条**（断开中 / 被移除、连不上服务器、空间不足）：手机上在对话列表顶部，其余情况在对话页顶部。
+- **新消息浮标**：往上翻离开最新处（>120 像素）时当前对话有新消息到达（包括离线期间写的、按时间插在中间的），底部出现"↓ N 条新消息"；翻得很远（>1.5 屏）时出现"↓ 回到最新"；
   点了平滑回到最新。本机发出内容时自动回到最新。
 - **字体**：Atkinson Hyperlegible Next（专门区分 0/O、1/l/I，适合肉眼核对设备 ID 和票据），
   ID / 票据用其等宽版；中文回落到系统字体。字体文件打包在应用里，不联网下载。
@@ -697,7 +728,9 @@ Android 截图用 `adb exec-out screencap -p`（只在 FerryBeam 处于前台时
   效果同窗口关闭按钮：窗口隐藏，FerryBeam 留在菜单栏。这三项的文字由 Dart 经 `configureTray` 传给原生（`DesktopIntegration.swift`
   的 `installAppMenuItems`）；"关于 / 隐藏 / 退出"等其余菜单项仍是 MainMenu.xib 里的英文，没有本地化。
   自启动说明在 macOS 上说"菜单栏"，Windows 上说"托盘"（`PlatformServices.isMacOS`）。
-- 交互约定：拖放、分享菜单、附件按钮选择的文件**立即发送**；粘贴（Mac 上 ⌘V，其他电脑 Ctrl+V）的文件先放进发送框，
+- 截图：`test/screenshots_ui_test.dart` 的 `p2p-` 用例（`FB_SHOTS=1 FB_SHOTS_DIR=docs/screenshots flutter test test/screenshots_ui_test.dart --plain-name p2p`，
+  Windows 用微软雅黑、macOS 用冬青黑体），输出 `app/docs/screenshots/p2p-*-phone.png`（Android 样式 390 宽）和 `p2p-*-wide.png`（Windows 1280×800）。
+- 交互约定：拖放（选好目标后）、分享菜单（确认后）、附件按钮选择的文件**立即发送**；粘贴（Mac 上 ⌘V，其他电脑 Ctrl+V）的文件先放进发送框，
   按发送才发（粘贴不如前几种明确）。时间线条目可删除，所以误发可撤回。
 
 ## 6. 依赖与选型理由

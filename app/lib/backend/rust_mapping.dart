@@ -137,18 +137,33 @@ PairingRequest pairingFromCore(FbPairingRequest r, {DateTime? now}) =>
 
 /// [bytesPerSecond] comes from the progress events. A finished download
 /// shows the path its bytes came over (`done_path`, persisted by the core).
+///
+/// TODO(p2p-step4): the bindings still describe the shared timeline, where
+/// every entry went to every device: entries map as "to all devices" with
+/// no recipient list and no delivery states. Map `to_all`, `recipients`
+/// and `deliveries` once the bridge exposes them (docs/p2p-design.md 11.1).
 TimelineItem itemFromCore(FbItem i, {int bytesPerSecond = 0}) {
   final id = itemIdFromCore(i.id);
   final timestamp = DateTime.fromMillisecondsSinceEpoch(i.timestampMs.toInt());
   final f = i.file;
   if (f == null) {
-    return TextItem(id: id, timestamp: timestamp, text: i.text ?? '');
+    return TextItem(
+      id: id,
+      timestamp: timestamp,
+      text: i.text ?? '',
+      isMine: i.isMine,
+      authorName: i.authorName,
+      toAll: true,
+    );
   }
   final state = fileStateFromCore(f.state);
   final path = connectionFromCore(f.path);
   return FileItem(
     id: id,
     timestamp: timestamp,
+    isMine: i.isMine,
+    authorName: i.authorName,
+    toAll: true,
     name: f.name,
     size: f.size.toInt(),
     mime: f.mime,
@@ -165,7 +180,6 @@ TimelineItem itemFromCore(FbItem i, {int bytesPerSecond = 0}) {
     internal: f.internal,
     storedAt: _time(f.storedAtMs),
     exportedAt: _time(f.exportedAtMs),
-    recipients: f.recipients,
   );
 }
 
@@ -200,7 +214,9 @@ CleanupReport cleanupFromCore(FbCleanupReport r) => CleanupReport(
 List<BackendEvent> eventsFromCore(FbEvent e, {int bytesPerSecond = 0}) =>
     switch (e) {
       FbEvent_Subscribed() => const [],
-      FbEvent_TimelineChanged() => const [TimelineChanged()],
+      FbEvent_TimelineChanged(:final item) => [
+        TimelineChanged(item: item == null ? null : itemIdFromCore(item)),
+      ],
       FbEvent_CircleChanged() => const [CircleChanged()],
       FbEvent_StorageWarning(:final overLimit, :final lowSpace) => [
         StorageWarning(overLimit: overLimit, lowSpace: lowSpace),

@@ -10,9 +10,6 @@ class L10nZh extends L10n {
   L10nZh([String locale = 'zh']) : super(locale);
 
   @override
-  String get navTimeline => '时间线';
-
-  @override
   String get navDevices => '设备';
 
   @override
@@ -107,9 +104,6 @@ class L10nZh extends L10n {
   String uploadCount(int count) {
     return '正在发送 $count 个文件';
   }
-
-  @override
-  String get shareConfirmTitle => '发送到你的所有设备？';
 
   @override
   String preparingSend(int done, int total, int percent) {
@@ -443,7 +437,7 @@ class L10nZh extends L10n {
   String get pairNewCode => '换一个新的配对码';
 
   @override
-  String get pairJoinBody => '这台设备会和另一台设备连在一起。这台设备上已有的内容会保留，并同步过去。';
+  String get pairJoinBody => '这台设备会和另一台设备连在一起。这台设备上已有的内容会留在这台设备上。';
 
   @override
   String get pairOrPaste => '或者粘贴配对码';
@@ -618,9 +612,6 @@ class L10nZh extends L10n {
   String get moreActions => '更多';
 
   @override
-  String get composerHint => '发给你的所有设备';
-
-  @override
   String get attachFiles => '发送文件';
 
   @override
@@ -647,31 +638,16 @@ class L10nZh extends L10n {
   String get dropToSend => '松开即发送';
 
   @override
-  String get dropToSendHint => '文件会发给你的所有设备';
-
-  @override
   String get loadingOlder => '正在加载更早的内容';
 
   @override
   String get addDevice => '添加设备';
 
   @override
-  String get emptyTitle => '这里还没有内容';
-
-  @override
-  String get emptyBody => '在任意一台设备上发出的文字和文件，都会出现在所有设备的这里。';
-
-  @override
   String get emptyAloneTitle => '添加第二台设备';
 
   @override
   String get emptyAloneBody => 'FerryBeam 在你自己的设备之间传文字和文件，至少需要两台。';
-
-  @override
-  String get deleteTitle => '删除这条内容？';
-
-  @override
-  String get deleteBody => '它会从所有设备的时间线上消失，FerryBeam 里的这个文件也会一起删除。你另外保存过的不受影响。';
 
   @override
   String get download => '下载';
@@ -711,7 +687,7 @@ class L10nZh extends L10n {
   String get devicesEmpty => '目前只有这一台设备。';
 
   @override
-  String get devicesFootnote => '你发出的内容只会到达这里列出的设备，不会到别处。';
+  String get devicesFootnote => '消息只会发给你选的设备，不会到别处。';
 
   @override
   String get deviceId => '设备 ID';
@@ -840,7 +816,7 @@ class L10nZh extends L10n {
 
   @override
   String notifyItems(int count) {
-    return '$count 条新内容';
+    return '$count 条新消息';
   }
 
   @override
@@ -1077,15 +1053,6 @@ class L10nZh extends L10n {
   }
 
   @override
-  String picturesDeleteTitle(int count) {
-    return '删除这 $count 张图片？';
-  }
-
-  @override
-  String get picturesDeleteBody =>
-      '它们会从所有设备的时间线上消失，FerryBeam 里的这些文件也会一起删除。你另外保存过的不受影响。';
-
-  @override
   String get platformWindows => 'Windows 电脑';
 
   @override
@@ -1124,32 +1091,151 @@ class L10nZh extends L10n {
   }
 
   @override
-  String fileReceivedBy(String devices) {
-    return '$devices已收到';
-  }
-
-  @override
   String get listSeparator => '、';
 
   @override
   String get done => '完成';
 
   @override
-  String sendToLabel(String target) {
-    return '文件发到：$target';
+  String get navMessages => '消息';
+
+  @override
+  String get allDevices => '所有设备';
+
+  @override
+  String get allDevicesHint => '同时发给你的所有设备';
+
+  @override
+  String get conversationNoMessages => '还没有消息';
+
+  @override
+  String get conversationRemoved => '已移除';
+
+  @override
+  String summaryFrom(String device, String text) {
+    return '$device：$text';
   }
 
   @override
-  String get sendToAll => '所有设备';
+  String get summaryPicture => '图片';
 
   @override
-  String get sendToTitle => '文件发到哪些设备';
+  String composerHintTo(String device) {
+    return '发给「$device」';
+  }
 
   @override
-  String get sendToHint => '文字总是发到所有设备。没勾选的设备也能看到这些文件，需要时点下载。';
+  String get composerHintAll => '发给你的所有设备';
 
   @override
-  String fileMeantFor(String devices) {
-    return '发给了$devices';
+  String get composerAlone => '添加一台设备后就能发送';
+
+  @override
+  String composerReadOnly(String device) {
+    return '「$device」已经不在你的设备里了，不能再发给它。这里的内容还可以查看和删除。';
+  }
+
+  @override
+  String get headerRemoved => '已不在你的设备里';
+
+  @override
+  String get conversationEmptyTitle => '这里还没有消息';
+
+  @override
+  String conversationEmptyDevice(String device) {
+    return '在这里发出的文字和文件只发给「$device」。';
+  }
+
+  @override
+  String get conversationEmptyAll => '在这里发出的文字和文件会同时发给你的所有设备。';
+
+  @override
+  String get deliveryWaiting => '等待对方上线';
+
+  @override
+  String get deliveryMailed => '已发出';
+
+  @override
+  String get deliveryDelivered => '已送达';
+
+  @override
+  String get deliveryFetched => '已收到';
+
+  @override
+  String get deliveryExpired => '未送达';
+
+  @override
+  String get deliveryRefused => '发送失败';
+
+  @override
+  String get deliveryCancelled => '已取消';
+
+  @override
+  String deliveryCount(int done, int total) {
+    return '已送达 $done/$total';
+  }
+
+  @override
+  String deliveryCountFailed(int count) {
+    return '$count 台未送达';
+  }
+
+  @override
+  String get deliveryDetailsTitle => '送达情况';
+
+  @override
+  String get deleteEverywhere => '从所有设备删除';
+
+  @override
+  String get deleteEverywhereTitle => '从所有设备删除？';
+
+  @override
+  String get deleteEverywhereBody =>
+      '它会从这台设备和收到它的设备上消失，FerryBeam 里的文件也会一起删除。还没收到的设备不会再收到。你另外保存过的不受影响。';
+
+  @override
+  String picturesDeleteEverywhere(int count) {
+    return '从所有设备删除这 $count 张图片';
+  }
+
+  @override
+  String picturesDeleteEverywhereTitle(int count) {
+    return '从所有设备删除这 $count 张图片？';
+  }
+
+  @override
+  String get picturesDeleteEverywhereBody =>
+      '它们会从这台设备和收到它们的设备上消失，FerryBeam 里的这些文件也会一起删除。你另外保存过的不受影响。';
+
+  @override
+  String get targetTitle => '发给哪台设备？';
+
+  @override
+  String targetOne(String device) {
+    return '发给「$device」？';
+  }
+
+  @override
+  String targetAllBody(int count) {
+    return '同时发给 $count 台设备';
+  }
+
+  @override
+  String dropToSendHintTo(String device) {
+    return '文件会发给「$device」';
+  }
+
+  @override
+  String get dropToSendHintChoose => '松开后选择发给哪台设备';
+
+  @override
+  String get noOtherDevice => '还没有其他设备。先添加一台设备，再发送。';
+
+  @override
+  String get sendMessage => '发消息';
+
+  @override
+  String unreadCount(int count) {
+    return '$count 条未读';
   }
 }

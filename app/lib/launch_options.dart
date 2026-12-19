@@ -135,6 +135,7 @@ class LaunchOptions {
         ticketOut: value('ticket-out'),
         join: value('join'),
         sendText: value('send-text'),
+        sendTo: nonEmpty(value('send-to')),
         sendFiles: values('send-file'),
         sendGenerated: values('send-generated'),
         log: value('test-log'),
@@ -170,6 +171,7 @@ class TestHooksOptions {
     this.ticketOut,
     this.join,
     this.sendText,
+    this.sendTo,
     this.sendFiles = const [],
     this.sendGenerated = const [],
     this.log,
@@ -249,6 +251,11 @@ class TestHooksOptions {
 
   /// Sent once another member is connected.
   final String? sendText;
+
+  /// `--send-to=NAME|ID`: what `--send-text` / `--send-file` /
+  /// `--send-generated` send goes to this device only (its name, or its id
+  /// or the start of it); without it, to all devices.
+  final String? sendTo;
   final List<String> sendFiles;
 
   /// `NAME:MiB:SEED`: generate a deterministic test file in the temp

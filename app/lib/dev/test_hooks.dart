@@ -146,7 +146,7 @@ class TestHooks {
       controller.addListener(() {
         for (final item in controller.items) {
           if (!seen.add(item.id)) continue;
-          final who = controller.isSelf(item.id.author)
+          final who = item.isMine || controller.isSelf(item.id.author)
               ? 'this device'
               : 'peer';
           switch (item) {
@@ -248,8 +248,14 @@ class TestHooks {
         return;
       }
       log('peer ${peer.device.name} connected via ${peer.connection.name}');
+      final to = _sendTarget();
+      if (to == null) {
+        log('no device matches --send-to=${options.sendTo}; not sending');
+        return;
+      }
+      log('sending to ${to.isAll ? 'all devices' : to.devices!.join(', ')}');
       if (options.sendText != null) {
-        await controller.sendText(options.sendText!);
+        await controller.sendText(options.sendText!, to);
         log('sent text "${options.sendText}"');
       }
       for (var round = 0; round < options.sendRounds; round++) {
@@ -263,7 +269,7 @@ class TestHooks {
         }
         if (files.isNotEmpty) {
           final watch = Stopwatch()..start();
-          await controller.sendFiles(files);
+          await controller.sendFiles(files, to);
           // send_files returns once every file is read and hashed, i.e.
           // when the entries appear on the timeline.
           log(
@@ -275,6 +281,19 @@ class TestHooks {
       await Future<void>.delayed(const Duration(seconds: 3));
       await _shot('sent');
     }
+  }
+
+  /// `--send-to`: one device by name, id or id prefix; all devices without
+  /// it. Null when nothing matches.
+  SendTo? _sendTarget() {
+    final want = options.sendTo;
+    if (want == null) return SendTo.all;
+    for (final m in controller.others) {
+      if (m.device.name == want || m.device.id.startsWith(want.toLowerCase())) {
+        return SendTo.devices([m.device.id]);
+      }
+    }
+    return null;
   }
 
   Future<Member?> _waitForPeer() async {
