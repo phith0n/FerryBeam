@@ -143,8 +143,8 @@ Future<void> main(List<String> args) async {
     await platform.setMulticastLock(true);
   }
   if (Platform.isIOS && backend is RustBackend) {
-    // Does not ask the user anything: notification permission is still
-    // asked the first time a notification is due (docs/ios.md).
+    // Asks for notification permission once another device is paired
+    // (docs/ios.md, step 4).
     unawaited(IosPush(controller, backend, platform).start());
   }
   // After the notification question, never at the same time.

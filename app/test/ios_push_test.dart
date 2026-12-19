@@ -35,10 +35,13 @@ void main() {
         for (final m in controller.others) m.device.id: m.device.name,
       });
       expect(keys.names, hasLength(2));
+      // Already paired: notification permission is asked right away.
+      expect(platform.notificationPermissionRequests, 1);
 
       // Nothing changed: nothing is sent again.
       controller.notifyListeners();
       expect(platform.notificationKeys, hasLength(1));
+      expect(platform.notificationPermissionRequests, 1);
     },
   );
 }

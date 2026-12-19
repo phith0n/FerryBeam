@@ -112,6 +112,16 @@ final class PhoneIntegration: NSObject, FlutterPlugin {
         important: args["important"] as? Bool ?? false,
         target: args["target"] as? String)
       result(nil)
+    case "requestNotificationPermission":
+      // Asked once the first device is paired (docs/ios.md, step 4): iOS
+      // shows its question only the first time; later calls just answer.
+      UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) {
+        granted, _ in
+        DispatchQueue.main.async {
+          self.notificationsAuthorized = granted
+          result(granted)
+        }
+      }
     case "apnsToken":
       PushRegistrar.shared.token { result($0) }
     case "setNotificationKeys":

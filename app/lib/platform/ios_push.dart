@@ -20,6 +20,7 @@ class IosPush {
   final PlatformServices _platform;
 
   String? _sent;
+  bool _askedNotifications = false;
 
   /// Call once the node runs.
   Future<void> start() async {
@@ -47,6 +48,18 @@ class IosPush {
     final names = {
       for (final m in _controller.others) m.device.id: m.device.name,
     };
+    // Notification permission is asked as soon as there is another device
+    // (right after the first pairing, or at launch if already paired), so
+    // pushes can be shown before the first local notification is due.
+    if (names.isNotEmpty && !_askedNotifications) {
+      _askedNotifications = true;
+      unawaited(
+        _platform.requestNotificationPermission().catchError((Object _) {
+          _askedNotifications = false;
+          return false;
+        }),
+      );
+    }
     final state = jsonEncode([self.id, names]);
     if (state == _sent) return;
     _sent = state;

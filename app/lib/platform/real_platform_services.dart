@@ -346,6 +346,10 @@ class RealPlatformServices implements PlatformServices {
 
   @override
   Future<bool> requestNotificationPermission() async {
+    if (Platform.isIOS) {
+      return await _ios.invokeMethod<bool>('requestNotificationPermission') ??
+          false;
+    }
     if (!Platform.isAndroid) return true;
     return await _android.invokeMethod<bool>('requestNotificationPermission') ??
         false;

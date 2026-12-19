@@ -408,3 +408,4 @@ Flutter 3.50 的 iOS 模板用 UIScene（`SceneDelegate`）和"隐式引擎"（`
 | 64 | `vcvars64.bat` 输出 `'vswhere.exe' is not recognized` | 它内部按 PATH 找 vswhere | 无害，`2>nul` 屏蔽；脚本自己用 `%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe` 定位 |
 | 65 | PowerShell 里 `Wait-Until { $part = …; … }` 之后 `$part` 是空的 | 脚本块在被调用的函数作用域里执行，赋值不会带出来 | 等待结束后重新取一次（`e2e_windows.ps1`） |
 | 66 | PowerShell 命令里写含 `’`（U+2019）的字符串时报解析错误 | Windows PowerShell 5.1 把 `’` 当作单引号 | 改含弯引号的文件用编辑工具，不在命令行里拼 |
+| 67 | iOS 签名构建报 `Entitlements file "NotificationService.entitlements" was modified during the build`，删 `app/build/ios` 也没用（Xcode 3 秒就"构建完成"） | 切分支 / 合并重写了授权文件，Xcode 在 `~/Library/Developer/Xcode/DerivedData/Runner-*` 里的旧构建记录与之对不上（2026-11-20，Mac） | `xcodebuild -workspace ios/Runner.xcworkspace -scheme Runner -configuration Release clean` 后重编；不要设 `CODE_SIGN_ALLOW_ENTITLEMENTS_MODIFICATION` |

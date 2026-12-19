@@ -423,8 +423,14 @@ class NoopPlatformServices implements PlatformServices {
     return copyImageResult;
   }
 
+  /// How many times [requestNotificationPermission] was called.
+  int notificationPermissionRequests = 0;
+
   @override
-  Future<bool> requestNotificationPermission() async => true;
+  Future<bool> requestNotificationPermission() async {
+    notificationPermissionRequests++;
+    return true;
+  }
 
   @override
   Future<void> notify(AppNotification notification) async =>
