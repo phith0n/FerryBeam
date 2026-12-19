@@ -43,9 +43,10 @@ pub(crate) const I_PACKET: u8 = 0x01;
 pub(crate) const I_AUTH: u8 = 0x11;
 /// `INTRO`: the 32-byte device id of a device being paired.
 pub(crate) const I_INTRO: u8 = 0x12;
-/// `PING`: no content; answered with `PONG` (link liveness).
+/// `PING`: `[number 4][messages sealed on this link before it 8]`;
+/// answered with `PONG` (link liveness, see `ble_mgr`).
 pub(crate) const I_PING: u8 = 0x13;
-/// `PONG`: no content.
+/// `PONG`: `[number of the PING 4][messages opened on this link so far 8]`.
 pub(crate) const I_PONG: u8 = 0x14;
 
 /// Version in `HELLO`. A link whose other end speaks another version is
@@ -77,7 +78,10 @@ const CTX_KEY_P2C: &str = "ferrybeam ble link v2 key peripheral-to-central";
 const CTX_STATIC: &str = "ferrybeam ble link v2 static pair key";
 const CTX_TICKET: &str = "ferrybeam ble link v2 pairing ticket key";
 const MAC_AUTH: &[u8] = b"auth";
-const MAC_TICKET: &[u8] = b"ticket";
+/// Ticket tags sent by the host, and by the joiner: separate domains, so a
+/// tag can never be taken for one sent the other way.
+const MAC_TICKET_HOST: &[u8] = b"ticket from host";
+const MAC_TICKET_JOINER: &[u8] = b"ticket from joiner";
 const ROLE_CENTRAL: u8 = 1;
 const ROLE_PERIPHERAL: u8 = 2;
 
@@ -203,26 +207,50 @@ fn role(central: bool) -> u8 {
     }
 }
 
-fn mac(key: &[u8; 32], label: &[u8], th: &[u8; 32], role: u8) -> [u8; TAG_LEN] {
+fn mac(key: &[u8; 32], parts: &[&[u8]]) -> [u8; TAG_LEN] {
     let mut h = blake3::Hasher::new_keyed(key);
-    h.update(label);
-    h.update(th);
-    h.update(&[role]);
+    for part in parts {
+        h.update(part);
+    }
     let full = h.finalize();
     let mut tag = [0u8; TAG_LEN];
     tag.copy_from_slice(&full.as_bytes()[..TAG_LEN]);
     tag
 }
 
-/// The tag a device with role `role` sends on a link with transcript `th`
-/// to prove it shares the static key `key` with the other side.
-pub(crate) fn auth_tag(key: &[u8; 32], th: &[u8; 32], central: bool) -> [u8; TAG_LEN] {
-    mac(key, MAC_AUTH, th, role(central))
+/// The tag `sender`, in role `central` on a link with transcript `th`,
+/// sends to prove it shares the static key `key` with the other side. The
+/// sender's id is in it: both sides of a pair share `key`, so without it a
+/// device's own tag, carried to another link, would pass for the other
+/// device's.
+pub(crate) fn auth_tag(
+    key: &[u8; 32],
+    th: &[u8; 32],
+    central: bool,
+    sender: &DeviceId,
+) -> [u8; TAG_LEN] {
+    mac(key, &[MAC_AUTH, th, &[role(central)], sender.as_bytes()])
 }
 
-/// The tag a holder of a pairing ticket sends (see [`ticket_key`]).
-pub(crate) fn ticket_tag(key: &[u8; 32], th: &[u8; 32], central: bool) -> [u8; TAG_LEN] {
-    mac(key, MAC_TICKET, th, role(central))
+/// The tag a holder of a pairing ticket sends (see [`ticket_key`]): the
+/// host's (`from_host`) and the joiner's are of different domains.
+pub(crate) fn ticket_tag(
+    key: &[u8; 32],
+    th: &[u8; 32],
+    central: bool,
+    from_host: bool,
+) -> [u8; TAG_LEN] {
+    let label = if from_host {
+        MAC_TICKET_HOST
+    } else {
+        MAC_TICKET_JOINER
+    };
+    mac(key, &[label, th, &[role(central)]])
+}
+
+/// The ephemeral key in a `HELLO` (to refuse one of this device's own).
+pub(crate) fn hello_ephemeral(body: &[u8]) -> Option<[u8; 32]> {
+    (body.len() == HELLO_LEN).then(|| body[1..33].try_into().ok())?
 }
 
 /// How the device on the other end of a link was recognized.
@@ -262,6 +290,8 @@ pub(crate) struct Handshake {
     keys: Option<Keys>,
     send_counter: u64,
     recv_counter: Option<u64>,
+    /// Messages opened on this link.
+    opened: u64,
     peer_tags: Vec<[u8; TAG_LEN]>,
     intro: Option<DeviceId>,
     /// The device on the other end, once recognized.
@@ -299,6 +329,7 @@ impl Handshake {
                 keys: None,
                 send_counter: 0,
                 recv_counter: None,
+                opened: 0,
                 peer_tags: Vec::new(),
                 intro: None,
                 device: None,
@@ -337,6 +368,21 @@ impl Handshake {
             recv: ChaCha20Poly1305::new(Key::from_slice(recv.as_slice())),
         });
         Some(max_chunk)
+    }
+
+    /// This side's ephemeral public key.
+    pub fn ephemeral(&self) -> [u8; 32] {
+        self.eph_public
+    }
+
+    /// Messages sealed on this link so far.
+    pub fn sealed(&self) -> u64 {
+        self.send_counter
+    }
+
+    /// Messages opened on this link so far.
+    pub fn opened(&self) -> u64 {
+        self.opened
     }
 
     /// Whether the keys of the link are there (the `HELLO`s crossed).
@@ -392,20 +438,33 @@ impl Handshake {
             )
             .ok()?;
         self.recv_counter = Some(counter);
+        self.opened += 1;
+        if plain.is_empty() {
+            return None;
+        }
         let inner = plain.remove(0);
         Some((inner, plain))
     }
 
-    /// The content of this side's `AUTH`: one tag per candidate (static
-    /// key) and per ticket key, filled up with random tags to at least 8
-    /// and then a multiple of 8, at most 64, in random order. Beyond 64 the
-    /// ticket tags come first, then the candidates in the order given.
-    pub fn auth_content(&self, statics: &[&[u8; 32]], tickets: &[&[u8; 32]]) -> Option<Vec<u8>> {
+    /// The content of this side's (`me`) `AUTH`: one tag per candidate
+    /// (static key), per ticket of this device (`host_tickets`, host
+    /// domain) and for the ticket of the join under way (`join_ticket`,
+    /// joiner domain), filled up with random tags to at least 8 and then a
+    /// multiple of 8, at most 64, in random order. Beyond 64 the ticket
+    /// tags come first, then the candidates in the order given.
+    pub fn auth_content(
+        &self,
+        me: &DeviceId,
+        statics: &[&[u8; 32]],
+        host_tickets: &[&[u8; 32]],
+        join_ticket: Option<&[u8; 32]>,
+    ) -> Option<Vec<u8>> {
         let th = &self.keys.as_ref()?.th;
-        let mut tags: Vec<[u8; TAG_LEN]> = tickets
+        let mut tags: Vec<[u8; TAG_LEN]> = host_tickets
             .iter()
-            .map(|k| ticket_tag(k, th, self.central))
-            .chain(statics.iter().map(|k| auth_tag(k, th, self.central)))
+            .map(|k| ticket_tag(k, th, self.central, true))
+            .chain(join_ticket.map(|k| ticket_tag(k, th, self.central, false)))
+            .chain(statics.iter().map(|k| auth_tag(k, th, self.central, me)))
             .take(MAX_TAGS)
             .collect();
         let want = tags.len().max(1).div_ceil(TAGS_STEP) * TAGS_STEP;
@@ -445,6 +504,18 @@ impl Handshake {
         }
     }
 
+    /// Whether the other side showed the joiner-domain tag of one of
+    /// `tickets` (this device's live tickets): a device pairing with this
+    /// one, not a stranger.
+    pub fn shows_ticket(&self, tickets: &[Zeroizing<[u8; 32]>]) -> bool {
+        let Some(keys) = self.keys.as_ref() else {
+            return false;
+        };
+        tickets
+            .iter()
+            .any(|k| self.peer_sent(&ticket_tag(k, &keys.th, !self.central, false)))
+    }
+
     /// Whether the other side sent anything to recognize it by.
     pub fn has_auth(&self) -> bool {
         !self.peer_tags.is_empty()
@@ -460,12 +531,13 @@ impl Handshake {
 
     /// Tries to tell who is on the other end:
     /// - a candidate whose tag (with the static key it shares with this
-    ///   device, for the other side's role) the other side sent;
+    ///   device, for the other side's role and the candidate as sender) the
+    ///   other side sent;
     /// - the host of the join under way, when the other side sent the
-    ///   ticket's tag for its role;
-    /// - a device that introduced itself, when the other side sent the tag
-    ///   of one of this device's live tickets *and* the static-key tag for
-    ///   the id it introduced itself with.
+    ///   ticket's host-domain tag for its role;
+    /// - a device that introduced itself, when the other side sent the
+    ///   joiner-domain tag of one of this device's live tickets *and* the
+    ///   static-key tag for the id it introduced itself with.
     pub fn recognize(&mut self, r: &Recognizer<'_>) -> Option<(DeviceId, Recognized)> {
         if self.device.is_some() {
             return self.device;
@@ -476,11 +548,11 @@ impl Handshake {
             .candidates
             .iter()
             .filter(|(d, _)| *d != r.me)
-            .find(|(_, k)| self.peer_sent(&auth_tag(k, &th, theirs)))
+            .find(|(d, k)| self.peer_sent(&auth_tag(k, &th, theirs, d)))
             .map(|(d, _)| (*d, Recognized::Candidate));
         if found.is_none() {
             if let Some((host, key)) = r.join {
-                if host != r.me && self.peer_sent(&ticket_tag(key, &th, theirs)) {
+                if host != r.me && self.peer_sent(&ticket_tag(key, &th, theirs, true)) {
                     found = Some((host, Recognized::Candidate));
                 }
             }
@@ -490,10 +562,10 @@ impl Handshake {
             let holds_ticket = r
                 .tickets
                 .iter()
-                .any(|k| self.peer_sent(&ticket_tag(k, &th, theirs)));
+                .any(|k| self.peer_sent(&ticket_tag(k, &th, theirs, false)));
             if let Some(device) = self.intro.filter(|d| *d != r.me && holds_ticket) {
                 if let Some(key) = static_key(r.secret, &device) {
-                    if self.peer_sent(&auth_tag(&key, &th, theirs)) {
+                    if self.peer_sent(&auth_tag(&key, &th, theirs, &device)) {
                         found = Some((device, Recognized::Intro));
                     }
                 }
@@ -622,13 +694,14 @@ mod tests {
 
         fn auth(&self, hs: &Handshake) -> Vec<u8> {
             let statics: Vec<&[u8; 32]> = self.candidates.iter().map(|(_, k)| &**k).collect();
-            let tickets: Vec<&[u8; 32]> = self
-                .tickets
-                .iter()
-                .map(|k| &**k)
-                .chain(self.join.as_ref().map(|(_, k)| &**k))
-                .collect();
-            hs.auth_content(&statics, &tickets).unwrap()
+            let tickets: Vec<&[u8; 32]> = self.tickets.iter().map(|k| &**k).collect();
+            hs.auth_content(
+                &id(&self.secret),
+                &statics,
+                &tickets,
+                self.join.as_ref().map(|(_, k)| &**k),
+            )
+            .unwrap()
         }
     }
 
@@ -751,6 +824,8 @@ mod tests {
         exchange(&liar, &mut hl, &host, &mut hh);
         hh.on_intro(id(&victim).as_bytes());
         assert_eq!(hh.recognize(&host.recognizer()), None);
+        // It does hold the ticket: not banned as a stranger when it times out.
+        assert!(hh.shows_ticket(&host.tickets));
 
         // Its own id, but without the ticket's tag (it has no ticket).
         let no_ticket = Dev {
@@ -762,6 +837,7 @@ mod tests {
         exchange(&no_ticket, &mut hn, &host, &mut hh);
         hh.on_intro(id(&sj).as_bytes());
         assert_eq!(hh.recognize(&host.recognizer()), None);
+        assert!(!hh.shows_ticket(&host.tickets));
 
         // A host without a live ticket accepts no introduction at all.
         let joiner = Dev {
@@ -864,15 +940,104 @@ mod tests {
         assert_eq!(hb.recognize(&b.recognizer()), None);
     }
 
+    /// One device's two links, each answered with the device's own
+    /// ephemeral key from the other link (what a reflecting stranger
+    /// sends). `central`: the device's role on each link.
+    fn reflected(central: (bool, bool)) -> (Handshake, Handshake) {
+        let (mut l1, hello1) = Handshake::new(central.0, 244);
+        let (mut l2, hello2) = Handshake::new(central.1, 244);
+        assert_eq!(hello_ephemeral(&hello1), Some(l1.ephemeral()));
+        // (The manager refuses these HELLOs outright, see `ble_mgr`; the
+        // keys are taken here to show what the tags add on top.)
+        assert!(l1.on_hello(&hello2).is_some());
+        assert!(l2.on_hello(&hello1).is_some());
+        (l1, l2)
+    }
+
+    #[test]
+    fn a_reflected_auth_does_not_make_a_device_recognize_its_member() {
+        let (sa, sm) = (SecretKey::generate(), SecretKey::generate());
+        let a = Dev {
+            secret: sa.clone(),
+            ..Dev::new()
+        }
+        .knows(&sm);
+        // Opposite roles: both links get the same keys, and what the
+        // device seals on one opens on the other. Its own AUTH carried
+        // across still names it as the sender: not the member's tag.
+        let (mut l1, mut l2) = reflected((false, true));
+        let auth = l2.seal(I_AUTH, &a.auth(&l2)).unwrap();
+        let (kind, content) = l1.open(&auth).expect("same keys");
+        assert_eq!(kind, I_AUTH);
+        l1.on_auth(&content);
+        assert_eq!(l1.recognize(&a.recognizer()), None);
+        // The same roles on both links: the transcripts differ, nothing
+        // even opens.
+        let (mut l1, mut l2) = reflected((true, true));
+        let auth = l2.seal(I_AUTH, &a.auth(&l2)).unwrap();
+        assert_eq!(l1.open(&auth), None);
+        let (mut l1, mut l2) = reflected((false, false));
+        let ping = l2.seal(I_PING, &[0; 12]).unwrap();
+        assert_eq!(l1.open(&ping), None);
+    }
+
+    #[test]
+    fn ticket_tags_do_not_pass_for_the_other_side() {
+        let (sh, sj) = (SecretKey::generate(), SecretKey::generate());
+        let secret = [7u8; 16];
+        let host = Dev {
+            secret: sh.clone(),
+            tickets: vec![ticket_key(&secret)],
+            ..Dev::new()
+        };
+        // The host's own AUTH (host-domain ticket tag), reflected to it,
+        // with an INTRO naming some device: not a joiner's ticket tag.
+        let (mut l1, mut l2) = reflected((false, true));
+        let auth = l2.seal(I_AUTH, &host.auth(&l2)).unwrap();
+        let (_, content) = l1.open(&auth).unwrap();
+        l1.on_auth(&content);
+        l1.on_intro(id(&sh).as_bytes());
+        assert_eq!(l1.recognize(&host.recognizer()), None);
+        l1.on_intro(id(&sj).as_bytes());
+        assert_eq!(l1.recognize(&host.recognizer()), None);
+        // And a joiner does not take a joiner-domain tag for the host.
+        let joiner = Dev {
+            secret: sj.clone(),
+            join: Some((id(&sh), ticket_key(&secret))),
+            ..Dev::new()
+        };
+        let (mut l1, mut l2) = reflected((false, true));
+        let auth = l2.seal(I_AUTH, &joiner.auth(&l2)).unwrap();
+        let (_, content) = l1.open(&auth).unwrap();
+        l1.on_auth(&content);
+        assert_eq!(l1.recognize(&joiner.recognizer()), None);
+    }
+
+    #[test]
+    fn opened_messages_are_counted() {
+        let (mut ha, mut hb) = link(false);
+        let m1 = ha.seal(I_PACKET, b"a").unwrap();
+        let _lost = ha.seal(I_PACKET, b"b").unwrap();
+        let m3 = ha.seal(I_PING, &[0; 12]).unwrap();
+        assert_eq!(ha.sealed(), 3);
+        hb.open(&m1).unwrap();
+        hb.open(b"junk that is not a message")
+            .ok_or(())
+            .unwrap_err();
+        hb.open(&m3).unwrap();
+        assert_eq!(hb.opened(), 2);
+    }
+
     #[test]
     fn auth_is_padded_and_capped() {
         let (ha, _) = link(false);
         let keys: Vec<Zeroizing<[u8; 32]>> =
             (0..70).map(|_| Zeroizing::new(rand::random())).collect();
         let refs: Vec<&[u8; 32]> = keys.iter().map(|k| &**k).collect();
+        let me = id(&SecretKey::generate());
         for (n, tags) in [(0, 8), (1, 8), (8, 8), (9, 16), (63, 64), (70, 64)] {
             assert_eq!(
-                ha.auth_content(&refs[..n], &[]).unwrap().len(),
+                ha.auth_content(&me, &refs[..n], &[], None).unwrap().len(),
                 tags * TAG_LEN,
                 "{n}"
             );

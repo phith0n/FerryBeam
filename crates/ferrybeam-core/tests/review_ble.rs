@@ -544,13 +544,13 @@ async fn a_removed_device_loses_its_link_and_does_not_get_one_back() {
 // Second review (handshake version 2).
 
 // --------------------------------------------------------------------------
-// 5. Liveness is judged on raw chunks, before anything is decrypted: a relay
-//    that stops forwarding but sends any junk chunk now and then keeps its
-//    link "fine" for good. The link stays the preferred one, the good link
-//    next to it sits idle, and nothing arrives.
+// 5. Liveness counts only messages that decrypt: a relay that stops
+//    forwarding and sends junk now and then does not keep its link alive.
+//    The link is closed within a few seconds, and the text goes over the
+//    good link next to it.
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_relay_that_sends_junk_keeps_a_dead_link_alive() {
+async fn a_relay_that_sends_junk_does_not_keep_a_dead_link_alive() {
     let hub = Arc::new(Hub::default());
     let host = start("host").await;
     let joiner = start("joiner").await;
@@ -585,28 +585,24 @@ async fn a_relay_that_sends_junk_keeps_a_dead_link_alive() {
     };
     let lost = host.say("should move to the good link");
     let arrived = wait_until(Duration::from_secs(12), || joiner.holds(lost)).await;
-    let closed = hub.disconnected(sh, 100).is_some() || hub.disconnected(sj, 200).is_some();
+    let closed = wait_until(Duration::from_secs(8), || {
+        hub.disconnected(sh, 100).is_some() || hub.disconnected(sj, 200).is_some()
+    })
+    .await;
     junk.abort();
-    assert!(!closed, "the silent link was closed after all");
-    assert!(
-        !arrived,
-        "the text arrived although mallory's link is a black hole"
-    );
+    assert!(closed, "the silent link was not closed");
+    assert!(arrived, "the text did not arrive over the good link");
 }
 
 // --------------------------------------------------------------------------
-// 5b. Without junk: a relay that copies only small sealed messages (their
-//     size tells AUTH / PING / PONG from QUIC packets) answers every probe,
-//     so a link that is the only one never counts as dead. With a good link
-//     next to it traffic does move (the link turns "suspect" for a moment
-//     before each PONG); alone, it stays a black hole, and since a device
-//     with a link that is not dead stops scanning and advertising for that
-//     device, no good link is ever looked for. Checking only that
-//     *something* decrypts would not be enough; liveness has to follow the
-//     packets.
+// 5b. A relay that copies only small sealed messages (their size tells
+//     AUTH / PING / PONG from QUIC packets) answers every probe, but the
+//     PONGs say how many messages arrived: the packets missing show, the
+//     link (the only one) is closed within a few seconds, and the devices
+//     start looking for each other again.
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_relay_that_forwards_only_small_messages_keeps_a_dead_link_alive() {
+async fn a_relay_that_forwards_only_small_messages_does_not_keep_a_dead_link_alive() {
     let hub = Arc::new(Hub::default());
     let host = start("host").await;
     let joiner = start("joiner").await;
@@ -618,35 +614,38 @@ async fn a_relay_that_forwards_only_small_messages_keeps_a_dead_link_alive() {
 
     hub.set_mode(sh, 100, Mode::SmallOnly);
     hub.set_mode(sj, 200, Mode::SmallOnly);
-    let lost = host.say("never arrives");
-    let arrived = wait_until(Duration::from_secs(15), || joiner.holds(lost)).await;
-    let closed = hub.disconnected(sh, 100).is_some() || hub.disconnected(sj, 200).is_some();
+    let _lost = host.say("never arrives over this relay");
+    let closed = wait_until(Duration::from_secs(10), || {
+        hub.disconnected(sh, 100).is_some() || hub.disconnected(sj, 200).is_some()
+    })
+    .await;
+    // The next evaluation (each second) starts looking again.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
     let switches = hub.st.lock().unwrap().switches.clone();
-    eprintln!(
-        "small-only relay: arrived {arrived}, disconnects {:?}, start/stop {switches:?}",
-        hub.st.lock().unwrap().disconnects
+    assert!(closed, "the black hole link was not closed");
+    assert_ne!(
+        hub.disconnected(sj, 200).or(hub.disconnected(sh, 100)),
+        Some(true),
+        "closed without a ban"
     );
-    assert!(!closed, "the black hole link was closed after all");
-    assert!(!arrived, "the text arrived over the black hole");
-    // The joiner does not look for a better link (the host still does here
-    // only because its ticket has not expired).
-    assert_eq!(switches.get(&sj), Some(&false), "joiner still scans");
+    assert_eq!(
+        switches.get(&sj),
+        Some(&true),
+        "the joiner does not look again"
+    );
 }
 
 // --------------------------------------------------------------------------
 // 6. Reflection: one stranger, no key, no other device. It opens two links
 //    to `alpha` in opposite roles and answers each of alpha's HELLOs with
-//    alpha's own ephemeral key from the other link. Both links then have
-//    the same shared secret and transcript, and the key alpha seals with on
-//    one link is the key it opens with on the other: alpha's own AUTH,
-//    copied across unchanged, carries "the member's" tags for the other
-//    role (the tag does not say who made it). alpha recognizes both links
-//    as its member, sends its packets there, answers its own probes (so the
-//    links never look dead) and, having a link to the member, stops
-//    scanning and advertising for it.
+//    alpha's own ephemeral key from the other link (then both links would
+//    share keys, and alpha's own AUTH copied across would be opened).
+//    alpha refuses a HELLO carrying one of its own ephemeral keys and
+//    closes both links with a ban; its tags name their sender, so even
+//    carried across they would not pass for the member's.
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn reflection_makes_a_device_recognize_its_member_on_a_strangers_links() {
+async fn reflection_does_not_make_a_device_recognize_its_member() {
     let a = start("alpha").await;
     let member = start("member").await;
     {
@@ -731,17 +730,19 @@ async fn reflection_makes_a_device_recognize_its_member_on_a_strangers_links() {
         "big sealed messages into the stranger's links: {big_messages}; \
          last start/stop: {last_switch:?}; disconnects: {disconnects:?}"
     );
-    assert!(
-        big_messages > 0,
-        "alpha did not send packets for its member into the stranger's links"
+    assert_eq!(
+        big_messages, 0,
+        "alpha sent packets into the stranger's links"
     );
-    assert!(
-        disconnects.is_empty(),
-        "alpha closed the stranger's links: {disconnects:?}"
-    );
+    for l in [L1, L2] {
+        assert!(
+            disconnects.contains(&(l, true)),
+            "link {l} not closed with a ban: {disconnects:?}"
+        );
+    }
     assert_eq!(
         last_switch,
-        Some(false),
-        "alpha still scans / advertises for its member"
+        Some(true),
+        "alpha stopped looking for its member"
     );
 }

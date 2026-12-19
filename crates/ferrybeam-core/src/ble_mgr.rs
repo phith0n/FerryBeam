@@ -44,7 +44,7 @@ use crate::{
 pub(crate) const BLE_TRANSPORT_ID: u64 = 0x4642_4c45;
 
 /// Chunks a link may have handed to the platform without a `Sent` (3.4).
-const WINDOW: u32 = 8;
+const WINDOW: u32 = 16;
 /// Packets a link queues; more are dropped (QUIC slows down).
 const MAX_QUEUED_PACKETS: usize = 48;
 /// A link whose device is not recognized by then is closed with a ban.
@@ -64,8 +64,18 @@ const SUSPECT_AFTER: Duration = Duration::from_secs(1);
 /// ... and for this long: dead, closed (without a ban).
 const DEAD_AFTER: Duration = Duration::from_secs(3);
 /// With several links to a device, each one that received nothing for this
-/// long is probed (and a suspect one at most this often).
+/// long is probed, and so is one that carried packets since the last
+/// probe (each at most this often).
 const PING_EVERY: Duration = Duration::from_secs(1);
+/// Messages the other side may fail to open on top of what it already
+/// missed before a link counts as losing (the platform reports a chunk it
+/// could not send as sent; a Bluetooth link loses next to nothing).
+const LOSS_TOLERANCE: u64 = 2;
+/// Own ephemeral keys remembered to refuse them coming back in a `HELLO`
+/// (well above the links a device has at once).
+const OWN_EPHEMERALS: usize = 64;
+/// Unanswered `PING`s kept per link.
+const MAX_PINGS: usize = 8;
 
 /// The Bluetooth address of a device.
 pub(crate) fn ble_addr(device: &DeviceId) -> CustomAddr {
@@ -107,6 +117,9 @@ struct Out {
 enum OutMsg {
     Hello(Vec<u8>),
     Sealed(u8, Vec<u8>),
+    /// A `PING`: its content (the messages sealed before it) is filled in
+    /// when it is sealed.
+    Ping,
 }
 
 impl Out {
@@ -126,12 +139,24 @@ struct Link {
     in_flight: u32,
     /// When the link was recognized.
     recognized_at: Option<Instant>,
-    /// When a chunk last arrived on it.
+    /// When a message last arrived on it (one that decrypted: junk does
+    /// not count).
     last_rx: Instant,
     /// Since when it has been sent on without receiving anything.
     waiting_since: Option<Instant>,
     /// When it was last probed.
     last_ping: Option<Instant>,
+    /// `PING`s not answered yet: number, messages sealed before it, when.
+    pings: VecDeque<(u32, u64, Instant)>,
+    next_ping: u32,
+    /// Packets sealed since the last `PING`.
+    packets_since_ping: u64,
+    /// Messages the other side did not open, as of the last `PONG`.
+    missed: u64,
+    /// `missed` as it was when nothing was being lost.
+    missed_base: u64,
+    /// Since when `PONG`s show messages being lost.
+    losing_since: Option<Instant>,
 }
 
 impl Link {
@@ -185,10 +210,29 @@ impl Link {
             if !front.started {
                 let body = match &front.msg {
                     OutMsg::Hello(body) => Some((ble_link::T_HELLO, body.clone())),
-                    OutMsg::Sealed(inner, content) => self
-                        .hs
-                        .seal(*inner, content)
-                        .map(|b| (ble_link::T_SEALED, b)),
+                    OutMsg::Sealed(inner, content) => {
+                        let sealed = self.hs.seal(*inner, content);
+                        if sealed.is_some() && *inner == ble_link::I_PACKET {
+                            self.packets_since_ping += 1;
+                        }
+                        sealed.map(|b| (ble_link::T_SEALED, b))
+                    }
+                    OutMsg::Ping => {
+                        let number = self.next_ping;
+                        let before = self.hs.sealed();
+                        let mut content = number.to_be_bytes().to_vec();
+                        content.extend_from_slice(&before.to_be_bytes());
+                        let sealed = self.hs.seal(ble_link::I_PING, &content);
+                        if sealed.is_some() {
+                            self.next_ping = self.next_ping.wrapping_add(1);
+                            self.packets_since_ping = 0;
+                            if self.pings.len() >= MAX_PINGS {
+                                self.pings.pop_front();
+                            }
+                            self.pings.push_back((number, before, Instant::now()));
+                        }
+                        sealed.map(|b| (ble_link::T_SEALED, b))
+                    }
                 };
                 match body {
                     Some((kind, body)) => {
@@ -221,6 +265,53 @@ impl Link {
     }
 }
 
+impl Link {
+    fn liveness(&self) -> Liveness {
+        Liveness {
+            waiting_since: self.waiting_since,
+            losing_since: self.losing_since,
+            oldest_ping: self.pings.front().map(|p| p.2),
+        }
+    }
+
+    /// A message decrypted on this link.
+    fn heard(&mut self) {
+        self.last_rx = Instant::now();
+        self.waiting_since = None;
+    }
+
+    /// The other side's `PONG`: how many of the messages sent up to and
+    /// including that `PING` it opened. Messages missed only grow; when they
+    /// grow by more than the tolerance and keep growing, the link is losing
+    /// what it is given (a relay that passes the small probes but not the
+    /// packets).
+    fn on_pong(&mut self, content: &[u8]) {
+        if content.len() != 12 {
+            return;
+        }
+        let number = u32::from_be_bytes([content[0], content[1], content[2], content[3]]);
+        let Ok(opened) = <[u8; 8]>::try_from(&content[4..12]) else {
+            return;
+        };
+        let opened = u64::from_be_bytes(opened);
+        let Some(at) = self.pings.iter().position(|p| p.0 == number) else {
+            return;
+        };
+        let (_, before, _) = self.pings[at];
+        self.pings.drain(..=at);
+        let missed = (before + 1).saturating_sub(opened);
+        if missed > self.missed {
+            if missed > self.missed_base + LOSS_TOLERANCE {
+                self.losing_since.get_or_insert_with(Instant::now);
+            }
+        } else {
+            self.missed_base = missed;
+            self.losing_since = None;
+        }
+        self.missed = missed;
+    }
+}
+
 #[derive(Debug)]
 struct Driver {
     /// Commands go through a task so the platform is never called with a
@@ -249,6 +340,9 @@ struct State {
     auth_inputs: [u8; 32],
     /// Since when a device's session has used a path other than Bluetooth.
     off_ble_since: HashMap<DeviceId, Instant>,
+    /// This device's latest ephemeral keys: a `HELLO` that carries one of
+    /// them is someone reflecting this device's own messages.
+    own_ephemerals: VecDeque<[u8; 32]>,
     /// The link packets to a device go on while it stays fine.
     preferred: HashMap<DeviceId, u32>,
 }
@@ -295,7 +389,7 @@ impl Ble {
             .filter(|(_, l)| l.device() == Some(*device))
             .map(|(id, l)| LinkView {
                 id: *id,
-                health: health(l.waiting_since, now),
+                health: l.liveness().health(now),
                 max_chunk: l.max_chunk,
                 last_rx: l.last_rx,
             })
@@ -333,18 +427,15 @@ impl State {
 
     /// The `AUTH` content for a link.
     fn auth_content(
+        me: &DeviceId,
         candidates: &[(DeviceId, Zeroizing<[u8; 32]>)],
         tickets: &[Zeroizing<[u8; 32]>],
         join: &Option<(DeviceId, Zeroizing<[u8; 32]>)>,
         hs: &Handshake,
     ) -> Option<Vec<u8>> {
         let statics: Vec<&[u8; 32]> = candidates.iter().map(|(_, k)| &**k).collect();
-        let tickets: Vec<&[u8; 32]> = tickets
-            .iter()
-            .map(|k| &**k)
-            .chain(join.as_ref().map(|(_, k)| &**k))
-            .collect();
-        hs.auth_content(&statics, &tickets)
+        let tickets: Vec<&[u8; 32]> = tickets.iter().map(|k| &**k).collect();
+        hs.auth_content(me, &statics, &tickets, join.as_ref().map(|(_, k)| &**k))
     }
 
     /// Tries to recognize the device on one link.
@@ -406,7 +497,7 @@ impl State {
 
     /// Sends a fresh `AUTH` on every keyed link (what it is made of
     /// changed).
-    fn resend_auth(&mut self, cmds: &mut Vec<BleCommand>) {
+    fn resend_auth(&mut self, me: &DeviceId, cmds: &mut Vec<BleCommand>) {
         let State {
             links,
             candidates,
@@ -418,7 +509,7 @@ impl State {
             if !link.hs.keyed() {
                 continue;
             }
-            if let Some(auth) = State::auth_content(candidates, tickets, join, &link.hs) {
+            if let Some(auth) = State::auth_content(me, candidates, tickets, join, &link.hs) {
                 link.push_sealed(ble_link::I_AUTH, &auth);
                 link.pump(*id, cmds);
             }
@@ -434,11 +525,31 @@ enum Health {
     Dead,
 }
 
-fn health(waiting_since: Option<Instant>, now: Instant) -> Health {
-    match waiting_since.map(|t| now.saturating_duration_since(t)) {
-        Some(w) if w >= DEAD_AFTER => Health::Dead,
-        Some(w) if w >= SUSPECT_AFTER => Health::Suspect,
-        _ => Health::Fine,
+/// What a link's health is judged by.
+#[derive(Clone, Copy, Debug, Default)]
+struct Liveness {
+    /// Since when it has been sent on without any message decrypting.
+    waiting_since: Option<Instant>,
+    /// Since when `PONG`s show messages being lost.
+    losing_since: Option<Instant>,
+    /// When the oldest unanswered `PING` went out.
+    oldest_ping: Option<Instant>,
+}
+
+impl Liveness {
+    fn health(&self, now: Instant) -> Health {
+        let longest = [self.waiting_since, self.losing_since, self.oldest_ping]
+            .into_iter()
+            .flatten()
+            .map(|t| now.saturating_duration_since(t))
+            .max();
+        match longest {
+            Some(w) if w >= DEAD_AFTER => Health::Dead,
+            Some(w) if w >= SUSPECT_AFTER => Health::Suspect,
+            // Losing at all is suspect.
+            _ if self.losing_since.is_some() => Health::Suspect,
+            _ => Health::Fine,
+        }
     }
 }
 
@@ -496,7 +607,7 @@ fn check_liveness(inner: &Inner) {
         let Some(device) = l.device() else {
             continue;
         };
-        match health(l.waiting_since, now) {
+        match l.liveness().health(now) {
             Health::Dead => {
                 info!(peer = %device.short(), link = id, "bluetooth link went silent; closing it");
                 st.drop_link(id, false, &mut cmds);
@@ -508,9 +619,10 @@ fn check_liveness(inner: &Inner) {
                 let due = l
                     .last_ping
                     .is_none_or(|t| now.saturating_duration_since(t) >= PING_EVERY);
-                if due && (h == Health::Suspect || (several && quiet)) {
+                let carried = l.packets_since_ping > 0;
+                if due && (h == Health::Suspect || (several && quiet) || carried) {
                     l.last_ping = Some(now);
-                    l.push_sealed(ble_link::I_PING, &[]);
+                    l.push_control(OutMsg::Ping);
                     l.pump(id, &mut cmds);
                 }
             }
@@ -639,10 +751,20 @@ pub(crate) fn event(inner: &Inner, event: BleEvent) {
                     last_rx: Instant::now(),
                     waiting_since: None,
                     last_ping: None,
+                    pings: VecDeque::new(),
+                    next_ping: 0,
+                    packets_since_ping: 0,
+                    missed: 0,
+                    missed_base: 0,
+                    losing_since: None,
                 };
                 l.push_control(OutMsg::Hello(hello));
                 l.pump(link, &mut cmds);
                 debug!(link, central, max_chunk, "bluetooth link up");
+                if st.own_ephemerals.len() >= OWN_EPHEMERALS {
+                    st.own_ephemerals.pop_front();
+                }
+                st.own_ephemerals.push_back(l.hs.ephemeral());
                 st.links.insert(link, l);
             }
         }
@@ -662,13 +784,27 @@ pub(crate) fn event(inner: &Inner, event: BleEvent) {
             let Some(l) = st.links.get_mut(&link) else {
                 return;
             };
-            l.last_rx = Instant::now();
-            l.waiting_since = None;
             let Some((kind, body)) = l.asm.push(&data) else {
                 return;
             };
             match kind {
                 ble_link::T_HELLO => {
+                    // One of this device's own ephemeral keys coming back:
+                    // someone is reflecting its messages between links.
+                    if ble_link::hello_ephemeral(&body)
+                        .is_some_and(|k| st.own_ephemerals.contains(&k))
+                    {
+                        info!(
+                            link,
+                            "bluetooth link sent back this device's own key; closing it"
+                        );
+                        st.drop_link(link, true, &mut cmds);
+                        st.send(cmds);
+                        return;
+                    }
+                    let Some(l) = st.links.get_mut(&link) else {
+                        return;
+                    };
                     if let Some(theirs) = l.hs.on_hello(&body) {
                         // The ATT MTU is one value for the whole connection,
                         // but some platforms do not tell the app (Android as
@@ -694,7 +830,7 @@ pub(crate) fn event(inner: &Inner, event: BleEvent) {
                         } = &mut *st;
                         if let Some(l) = links.get_mut(&link) {
                             if let Some(auth) =
-                                State::auth_content(candidates, tickets, join, &l.hs)
+                                State::auth_content(&inner.me, candidates, tickets, join, &l.hs)
                             {
                                 l.push_sealed(ble_link::I_AUTH, &auth);
                                 l.pump(link, &mut cmds);
@@ -706,6 +842,7 @@ pub(crate) fn event(inner: &Inner, event: BleEvent) {
                     let Some((inner_kind, content)) = l.hs.open(&body) else {
                         return;
                     };
+                    l.heard();
                     match inner_kind {
                         ble_link::I_PACKET => {
                             // Packets from a device not recognized yet are
@@ -715,11 +852,16 @@ pub(crate) fn event(inner: &Inner, event: BleEvent) {
                             }
                         }
                         ble_link::I_PING => {
-                            if l.device().is_some() {
-                                l.push_sealed(ble_link::I_PONG, &[]);
+                            // Answered with how many messages this side
+                            // opened so far (this PING included).
+                            if l.device().is_some() && content.len() == 12 {
+                                let mut pong = content[..4].to_vec();
+                                pong.extend_from_slice(&l.hs.opened().to_be_bytes());
+                                l.push_sealed(ble_link::I_PONG, &pong);
                                 l.pump(link, &mut cmds);
                             }
                         }
+                        ble_link::I_PONG => l.on_pong(&content),
                         ble_link::I_AUTH | ble_link::I_INTRO => {
                             if inner_kind == ble_link::I_AUTH {
                                 l.hs.on_auth(&content);
@@ -837,7 +979,7 @@ pub(crate) fn refresh(inner: &Inner) {
     st.tickets = tickets;
     if st.auth_inputs != inputs {
         st.auth_inputs = inputs;
-        st.resend_auth(&mut cmds);
+        st.resend_auth(&inner.me, &mut cmds);
     }
     let found = st.recognize_all(&inner.secret);
     st.after_recognized(&found, &inner.me, &mut cmds);
@@ -895,7 +1037,7 @@ pub(crate) fn evaluate(inner: &Inner) {
     let linked = |d: &DeviceId| {
         st.links
             .values()
-            .any(|l| l.device() == Some(*d) && health(l.waiting_since, now) != Health::Dead)
+            .any(|l| l.device() == Some(*d) && l.liveness().health(now) != Health::Dead)
     };
     let want = ticket
         || join_host.is_some_and(|h| !linked(&h))
@@ -915,19 +1057,34 @@ pub(crate) fn evaluate(inner: &Inner) {
             BleCommand::Stop
         });
     }
-    // Links nobody recognized in time: not one of this user's devices.
-    let expired: Vec<u32> = st
+    // Links nobody recognized in time. A ban (ten minutes) only when the
+    // handshake went through and nothing in the other side's AUTH matched:
+    // somebody else's device. A handshake that did not get that far is more
+    // likely a failing link or device; the platform waits 30 s before it
+    // connects again.
+    let expired: Vec<(u32, &'static str, bool)> = st
         .links
         .iter()
         .filter(|(_, l)| l.hs.device.is_none() && l.created.elapsed() >= RECOGNIZE_TIMEOUT)
-        .map(|(id, _)| *id)
+        .map(|(id, l)| {
+            let (step, ban) = if !l.hs.keyed() {
+                ("no HELLO received", false)
+            } else if !l.hs.has_auth() {
+                ("no AUTH received", false)
+            } else if l.hs.shows_ticket(&st.tickets) {
+                ("ticket shown, but no INTRO", false)
+            } else {
+                ("no tag matched", true)
+            };
+            (*id, step, ban)
+        })
         .collect();
-    for id in expired {
+    for (id, step, ban) in expired {
         info!(
             link = id,
-            "bluetooth link not recognized in time; closing it"
+            step, ban, "bluetooth link not recognized in time; closing it"
         );
-        st.drop_link(id, true, &mut cmds);
+        st.drop_link(id, ban, &mut cmds);
     }
     // Links of devices whose sessions have used another path for a while
     // (never while a session depends on Bluetooth). Without a ban: the
@@ -1197,16 +1354,82 @@ impl PathSelector for TieredPathSelector {
 mod tests {
     use super::*;
 
+    fn link() -> Link {
+        Link {
+            max_chunk: 244,
+            created: Instant::now(),
+            hs: Handshake::new(true, 244).0,
+            asm: Reassembler::default(),
+            out: VecDeque::new(),
+            queued_packets: 0,
+            in_flight: 0,
+            recognized_at: None,
+            last_rx: Instant::now(),
+            waiting_since: None,
+            last_ping: None,
+            pings: VecDeque::new(),
+            next_ping: 0,
+            packets_since_ping: 0,
+            missed: 0,
+            missed_base: 0,
+            losing_since: None,
+        }
+    }
+
+    fn pong(number: u32, opened: u64) -> Vec<u8> {
+        let mut c = number.to_be_bytes().to_vec();
+        c.extend_from_slice(&opened.to_be_bytes());
+        c
+    }
+
+    #[test]
+    fn a_link_that_answers_probes_but_loses_packets_dies() {
+        let now = Instant::now();
+        let mut l = link();
+        // Every probe answered, every message opened: fine.
+        l.pings.push_back((0, 10, now));
+        l.on_pong(&pong(0, 11));
+        assert_eq!(l.liveness().health(now), Health::Fine);
+        // A message or two lost once (the platform failed to send them):
+        // within the tolerance, and forgotten when nothing more is lost.
+        l.pings.push_back((1, 20, now));
+        l.on_pong(&pong(1, 19));
+        assert_eq!(l.liveness().health(now), Health::Fine);
+        l.pings.push_back((2, 30, now));
+        l.on_pong(&pong(2, 29));
+        assert_eq!((l.missed, l.missed_base, l.losing_since), (2, 2, None));
+        // Probes come through, packets do not (a relay that passes only
+        // small messages): losing, then dead after a few seconds of it.
+        l.pings.push_back((3, 60, now));
+        l.on_pong(&pong(3, 31));
+        assert_eq!(l.liveness().health(now), Health::Suspect);
+        l.losing_since = Some(now - DEAD_AFTER);
+        l.pings.push_back((4, 90, now));
+        l.on_pong(&pong(4, 32));
+        assert_eq!(l.liveness().health(now), Health::Dead);
+        // A PONG for a probe never sent changes nothing.
+        let mut fresh = link();
+        fresh.on_pong(&pong(9, 0));
+        assert_eq!(fresh.missed, 0);
+        // A probe that is never answered kills the link as well.
+        fresh.pings.push_back((0, 0, now - DEAD_AFTER));
+        assert_eq!(fresh.liveness().health(now), Health::Dead);
+    }
+
     #[test]
     fn traffic_stays_on_a_fine_link_and_leaves_a_silent_one() {
         let t0 = Instant::now();
         let at = |ms: u64| t0 + Duration::from_millis(ms);
         // Health follows how long a link has been sent on without
         // receiving.
-        assert_eq!(health(None, at(10_000)), Health::Fine);
-        assert_eq!(health(Some(t0), at(900)), Health::Fine);
-        assert_eq!(health(Some(t0), at(1_000)), Health::Suspect);
-        assert_eq!(health(Some(t0), at(3_000)), Health::Dead);
+        let waiting = |since| Liveness {
+            waiting_since: since,
+            ..Liveness::default()
+        };
+        assert_eq!(waiting(None).health(at(10_000)), Health::Fine);
+        assert_eq!(waiting(Some(t0)).health(at(900)), Health::Fine);
+        assert_eq!(waiting(Some(t0)).health(at(1_000)), Health::Suspect);
+        assert_eq!(waiting(Some(t0)).health(at(3_000)), Health::Dead);
 
         let view = |id, health, max_chunk, rx| LinkView {
             id,
