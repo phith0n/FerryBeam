@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<!-- Not sandboxed on purpose (docs/app.md, macOS): the core keeps reading and
+     writing files by path across restarts. Hardened Runtime is on (project
+     settings) with no exceptions, and get-task-allow is not injected
+     (CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO), so no other process can
+     attach to FerryBeam. -->
+<dict/>
+</plist>

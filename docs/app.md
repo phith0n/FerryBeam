@@ -592,3 +592,139 @@ release 速度（Windows → 手机 120 MiB 15.5 MiB/s；手机 → Windows 110 
 1. outbox 清理、Android 冷启动分享的多文件 / `content://` 实测、粘贴路径用真实剪贴板实测（手工清单见交付报告）。
 2. 前台服务在后台启动被拒时的处理（第二阶段 FCM 方案见 `app-toolchain.md` 第 6 节）。
 3. 界面层对 `BackendException` 的统一本地化（目前只有加入页按错误码本地化，其余直接显示英文 `message`）。
+
+## 9. macOS 版（2026-11-16，分支 `macos`）
+
+结论：能构建、能运行，两个 Mac 实例之间配对、双向文字、双向文件（含 120 MB）都已实测通过，哈希一致。
+和 Android 手机的互传**还没测**（由另一位工程师用真机脚本验收）。下表"已验证"都是在本机实际运行看到的结果。
+
+### 9.1 文件
+
+```
+macos/
+  Podfile                       post_install 给 ferrybeam_bridge 补系统库链接参数（见 app-toolchain.md 第 8 节）
+  Runner.xcodeproj              手动签名（Apple Development，团队 365SB2575S）、Hardened Runtime；Release / Profile 不注入 get-task-allow
+  Runner/
+    AppDelegate.swift           关窗不退出、点 Dock 图标重新显示窗口、启动网络监听
+    MainFlutterWindow.swift     把命令行交给 Dart；启动时就运行 Dart 引擎（窗口隐藏时也要启动节点）；--minimized / 登录项启动时不显示窗口
+    DesktopIntegration.swift    app.ferrybeam/desktop 通道：单实例、菜单栏图标、通知、登录项、nodeEnvironment（目录、设备名、KEK）
+    KeyVault.swift              钥匙串里的密钥加密密钥（KEK）
+    NetworkWatcher.swift        NWPathMonitor → 桥接库的 ferrybeam_network_changed
+    Info.plist                  显示名、本地网络用途说明、Bonjour 服务类型；en / zh-Hans 的 InfoPlist.strings
+    Release.entitlements        空：不开沙盒、Hardened Runtime 无任何例外
+    DebugProfile.entitlements   只有 allow-jit（debug 是 JIT）
+rust/src/apple.rs               C 入口 ferrybeam_network_changed（对应 Android 的 JNI 入口）
+rust/src/keys.rs                macOS 用与 Android 相同的 sealed 封装；拿不到 KEK 时返回 keychain_unavailable，不退回明文
+tool/build_test_hooks_macos.sh  构建带钩子 / 不带钩子的两个 release 包并检查钩子字符串和签名
+tool/make_icons_macos.swift     按 macOS 图标网格画应用图标（与 Windows / Android 同一图形）
+```
+
+### 9.2 已定的取舍
+
+- **不开 App Sandbox，开 Hardened Runtime**。核心库按路径读写文件，发出的文件之后还要按原路径续传、给其他设备提供；
+  沙盒下应用重启后会失去这些路径的访问权。**已知限制**：上架 Mac App Store 必须开沙盒，那时要另行处理文件访问
+  （安全范围书签，或发送前复制进应用容器），现在的分发方向是开发者证书签名、以后用 Developer ID 公证。
+- **Hardened Runtime 没有任何例外**：没有 `allow-dyld-environment-variables`、`disable-library-validation`、
+  `allow-unsigned-executable-memory`；release 也没有 `allow-jit`。Xcode 用开发证书签名时会自动加
+  `com.apple.security.get-task-allow`（允许同一用户的其他进程挂调试器读内存，公证也会拒绝），
+  Release / Profile 设了 `CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO` 去掉它；Debug 保留（要调试）。
+- **桥接库只从应用包里加载**：`lib/main.dart` 的 `_bridgeLibrary()` 在 macOS 上用绝对路径
+  `FerryBeam.app/Contents/Frameworks/ferrybeam_bridge.framework/ferrybeam_bridge`（由 `Platform.resolvedExecutable` 推出）。
+  flutter_rust_bridge 默认的加载器在 macOS 上同样会先找"当前目录/rust/target/release/"和环境变量
+  `FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR` 指的目录。Rust 静态链接进这个框架，运行程序直接链接它（`otool -L` 可见）。
+- **私钥保护**：与 Android 同一方案——随机 32 字节 KEK，Rust 用 ChaCha20-Poly1305 封装身份私钥
+  （`identity.key` = `FBK1` + `FBS1` + nonce + 密文，68 字节）。KEK 放在**登录钥匙串**，而不是原计划的
+  "数据保护钥匙串"（iOS 式、带访问组、`…ThisDeviceOnly`）：macOS 上程序只有在访问组得到**描述文件**授权时才能用后者，
+  只用开发证书签名、没有描述文件时钥匙串直接回 `-34018 errSecMissingEntitlement`（实测；加 app group 也不行）。
+  登录钥匙串里的这一项：
+  - 访问列表只信任创建它的程序（按代码签名要求：`identifier "app.ferrybeam"` + 同一张证书，重新编译不变）；
+    钥匙串同时给它打上团队 ID 分区（`teamid:365SB2575S`），别的团队的程序要用户输入登录密码才能读；
+  - FerryBeam 读取时禁止弹任何系统框（`kSecUseAuthenticationUIFail`）：不被信任就直接失败；
+  - 已有的一项只有在"每个能解密它的访问项都只信任一个程序"时才用（FerryBeam 能不弹框地读到，那个程序就是它自己）；
+    其他程序预先放一个对所有程序开放、或同时信任它自己的同名项，想让 FerryBeam 用一个它知道的 KEK——会被拒绝；
+  - 不同步到 iCloud 钥匙串；只有确定"不存在"时才新建，其他任何错误都报出来。
+  - 拿不到 KEK：Swift 记日志，Dart 不传 KEK，Rust 返回 `keychain_unavailable`，节点不启动，启动页显示错误。
+    **比 Android 严**（Android 拿不到时退回明文文件）。这个错误码不是 `storage` / `key_protector`，所以启动页**不**给
+    "清除本机数据并重新开始"——钥匙串暂时出问题时不能诱导用户删掉身份。
+  - **换签名证书的影响**：访问列表绑定的是证书。将来换成 Developer ID 证书签名时，旧版本建的这一项新版本读不到
+    （会失败而不是弹框），需要在那次发布里做迁移（例如两个版本都信任的过渡版，或改用数据保护钥匙串 + 描述文件，并把旧 KEK 搬过去）。
+- **单实例**（与 Windows 一致）：第二个 FerryBeam 进程把第一个的窗口叫出来然后退出；只有带钩子的构建里、
+  带 `--data-dir`（或 `FERRYBEAM_DATA_DIR`）的实例可以和别的实例同时运行。判断在 Dart 里做
+  （`kTestHooks && options.dataDir != null`，正式构建里是常量 false），在启动节点之前经 `claimInstance` 告诉 Swift；
+  核心库的数据目录锁仍阻止两个进程共用一个目录。有别的实例在运行时，新进程的窗口先不显示，等 Dart 认领成功才显示，所以交接时不会闪一下。
+- **关窗不退出**（对应 Windows 的关到托盘）：窗口关掉后继续收文件；点 Dock 图标或菜单栏图标的"显示"回来；
+  菜单栏图标"退出"、应用菜单或 ⌘Q 真正退出。菜单栏图标是应用图标的图形（模板图，随明暗模式着色），菜单文字由 Dart 本地化（`configureTray`）。
+- **登录项**（开机自启）：设置页的开关调用 `SMAppService.mainApp`（macOS 13+；12 上开关无效、读回 false）。
+  **默认关闭，与 Windows 一致**：只有用户在设置里打开才注册，应用自己从不注册。登录项启动时窗口不显示（判断 Apple 事件的 `keyAELaunchedAsLogInItem`）。
+- **通知**：`UNUserNotificationCenter`。不在首次启动时要权限（首次启动不让用户做选择），第一次真有通知要发时才请求；
+  点通知把窗口叫出来。和其他平台一样，只在窗口不在前台时发。
+- **网络变化**：`NWPathMonitor` 发现网络状态或接口集合变化（启动时那一次不算），等 0.5 秒合并抖动后，
+  用 `dlsym` 调桥接库导出的 `ferrybeam_network_changed`，通知所有活着的节点（和 Android 的 JNI 入口同一做法，
+  不经过 Dart，界面在不在都行）。iroh 在 macOS 上本身也监听路由变化，这一层是补充。
+- **数据目录与下载目录**：`~/Library/Application Support/FerryBeam`（核心库建为 0700，`identity.key` 0600）、
+  `~/Downloads/FerryBeam`；设备名取系统的"电脑名称"（`Host.current().localizedName`）。`--data-dir=PATH` 时下载到 `PATH/downloads`（同 Windows）。
+- **本地网络权限与局域网发现**：`Info.plist` 有 `NSLocalNetworkUsageDescription`（英文 / 简体中文：
+  "FerryBeam 会在同一个网络里把内容直接传给你的其他设备，更快，也不经过外网。"）和 `NSBonjourServices = _ferrybeam._udp`。
+  核心库的 mDNS 用 `iroh-mdns-address-lookup 0.6.1`（底层 `swarm-discovery 0.6.6`），服务名 `ferrybeam`，
+  记录是 `<设备 ID>._ferrybeam._udp.local`；0.6.6 起发标准 DNS-SD 的 PTR / SRV / TXT（TTL 120 秒），
+  源码注释写明是为了让 macOS / iOS 的 `NWBrowser` 和 Android 的 `NsdManager` 能看到——**是否真能被 Bonjour 浏览到没有实测**。
+  它自己开 UDP 5353 组播套接字收发，不经过系统的 Bonjour 接口：macOS 上这受"本地网络"权限管；
+  iOS 上自己收发组播还需要苹果特批的 `com.apple.developer.networking.multicast`（见 `docs/ios.md` 第 1 条）。
+
+### 9.3 构建与运行
+
+```bash
+source scripts/env-macos.sh; cd app
+flutter build macos --release                 # build/macos/Build/Products/Release/FerryBeam.app（arm64 + x86_64）
+tool/build_test_hooks_macos.sh                # build/hooks/macos/FerryBeam.app（带钩子）+ build/hooks/macos-default/FerryBeam.app（不带）
+swift tool/make_icons_macos.swift             # 重新生成应用图标
+```
+
+第一次全新构建约 15–20 分钟（Rust 要编 arm64 和 x86_64 两份；cargokit 会自动 `rustup target add x86_64-apple-darwin`），之后增量约 1 分钟。
+
+两个带钩子的实例（参数与 `tool/e2e_windows.ps1` 第一阶段相同），两种启动方式都实测可用，命令行参数都能到 Dart 的 `main(args)`：
+
+```bash
+EXE=build/hooks/macos/FerryBeam.app/Contents/MacOS/FerryBeam   # 直接运行：stdout 有 Flutter 日志
+W=$TMPDIR/fb-e2e-macos; mkdir -p $W
+$EXE --data-dir=$W/A --device-name=Mac-A --auto-accept --ticket-out=$W/ticket.txt --test-log=$W/A.log \
+     --shot-dir=$W/shots/A "--send-text=hello from A" --send-file=$W/small-A.bin --send-file=$W/big-A.bin \
+     --locale=zh --theme=light --auto-download &
+# 等 ticket.txt 出现（约 2 秒）
+$EXE --data-dir=$W/B --device-name=Mac-B --join=@$W/ticket.txt --test-log=$W/B.log \
+     --shot-dir=$W/shots/B "--send-text=hello from B" --send-file=$W/from-B.bin \
+     --locale=zh --theme=light --auto-download &
+# 完成标志：A.log 有 "download done from-B.bin"，B.log 有 "download done big-A.bin" 和 "download done small-A.bin"
+
+# 或者经 LaunchServices（-n 每次开新实例）：
+open -n build/hooks/macos/FerryBeam.app --args --data-dir=$W/A ...
+```
+
+结束用 `pkill -x FerryBeam`（或给各自的 PID 发 SIGTERM）。`--window=WxH` 在 macOS 上不认。
+
+### 9.4 验证记录（本机：macOS 15.6，Apple Silicon，Xcode 26.3）
+
+| 项 | 状态 | 证据 / 说明 |
+|---|---|---|
+| `flutter analyze` / `flutter test` | 已验证 | 无问题；54 通过、1 跳过（`rust_backend_e2e_test.dart` 标了 `@TestOn('windows')`，macOS 上要跑需改测试文件并传 KEK） |
+| 桥接层 `cargo test --lib` / `cargo clippy --all-targets` | 已验证 | 2 个 macOS 测试通过（KEK 封装往返与错 KEK、无 KEK 拒绝启动）；clippy 0 警告 |
+| 签名 | 已验证 | `codesign --verify --deep --strict` 通过；`TeamIdentifier=365SB2575S`，`flags=0x10000(runtime)`；release 的 entitlements 为空字典 |
+| 两个 Mac 实例：配对、双向文字、3 MB / 120 MB / 2 MB 双向文件 | 已验证 | 配对 1.6 秒；全部 `via=direct`；120 MB 1.45 秒（82.9 MiB/s）；三个文件 SHA-256 一致 |
+| 同上，两端 `--policy=offline`（仅局域网），经 `open -n --args` 启动 | 已验证 | `relay in use: none`；120 MB 58 MiB/s；哈希一致。iroh 路径日志显示两实例走本机网卡地址（不是 127.0.0.1），没有被拒的发送 |
+| 本地网络权限 | 部分验证 | 两实例之间没有出现失败；系统是否弹过"本地网络"框不知道（屏幕截不到，也不能读隐私设置）。和手机之间的局域网直连要看这个权限，需真机验证 |
+| 身份私钥加密 | 已验证 | 默认数据目录和测试目录里 `identity.key` 都是 68 字节 `FBK1FBS1…`；重启后同一身份（文件哈希不变），无弹框 |
+| 钥匙串 | 已验证 | 登录钥匙串只多了一项 `app.ferrybeam.identity-kek`（今天新建的另外两项属于 AirWatch）；解密访问只信任 FerryBeam 的签名要求，分区 `teamid:365SB2575S` |
+| 拿不到 KEK 时拒绝启动 | 已验证 | 改用登录钥匙串之前的版本拿到 `-34018`：日志 `keychain read failed: -34018`，节点报 `keychain_unavailable` 未启动，没有生成任何身份文件 |
+| 正式构建里没有测试钩子 | 已验证 | `App.framework/Versions/A/App` 里 7 个钩子字符串一个都没有（带钩子的包里全有）；正式构建带 `--data-dir --auto-accept --ticket-out --test-log` 启动：目录、票据、日志都没生成，并按单实例交给已运行的实例后退出 |
+| 只从包内加载桥接库 | 已验证 | 当前目录 `rust/target/release/` 和 `FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR` 里放坏的 `libferrybeam_bridge.dylib`，同时设 `DYLD_INSERT_LIBRARIES` / `DYLD_LIBRARY_PATH` / `DYLD_FRAMEWORK_PATH`：应用照常启动，注入库没有运行（对照：同一个注入库在未加固的小程序里会运行） |
+| 单实例 | 已验证 | 第二个正式构建进程 0 秒内退出，第一个仍在 |
+| `--minimized` | 已验证 | 节点启动（`ready`），屏幕上 0 个窗口 |
+| 从 Dart 退出（`quit`） | 已验证 | `--quit-after-shot` 3 秒内正常退出 |
+| 通知 | 部分验证 | 第一次后台通知时系统确实发起了权限请求（`usernoted` 日志）；通知本身的外观、点通知回到窗口：未验证 |
+| 菜单栏图标、关窗后留在后台、Dock 重新打开、登录项开关、拖放、粘贴、选文件、"在访达中显示" | 已写未验证 | 需人手操作（我不能点屏幕） |
+| 网络变化通知核心库 | 已写未验证 | 符号 `_ferrybeam_network_changed` 已导出；切换网络不在可操作范围 |
+| 与 Android 手机互传 | 未验证 | 交给真机端到端脚本 |
+
+**手工检查清单**（给用户）：菜单栏图标在不在、菜单"显示 / 退出"；关窗后发文字仍能收到并有通知；点 Dock 图标回到窗口；
+设置里打开"开机启动"后系统设置 → 通用 → 登录项里出现 FerryBeam、重启后不弹窗口；从访达拖文件到窗口、⌘V 粘贴文件、"+"选文件；
+文件条目的"在文件夹中显示"；第一次弹出的"本地网络"框和通知权限框的文字。

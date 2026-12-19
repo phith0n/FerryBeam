@@ -1,0 +1,11 @@
+// Application-level settings for the Runner target.
+
+// The application's name: FerryBeam.app, and the default window title.
+PRODUCT_NAME = FerryBeam
+
+// The application's bundle identifier.
+PRODUCT_BUNDLE_IDENTIFIER = app.ferrybeam
+
+// The copyright displayed in application information
+PRODUCT_COPYRIGHT = Copyright © 2026 FerryBeam. All rights reserved.
+

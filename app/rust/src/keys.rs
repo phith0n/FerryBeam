@@ -7,6 +7,10 @@
 //!   that lives in the Android Keystore (`KeyVault.kt`) and hands the
 //!   unwrapped KEK over before the node starts. Doing the Keystore call in
 //!   Kotlin avoids calling back into Java from Tokio threads.
+//! * macOS (and later iOS): the same sealing; Swift keeps the KEK in the
+//!   keychain (`macos/Runner/KeyVault.swift`). Without a
+//!   KEK the node does not start (`keychain_unavailable`): unlike Android,
+//!   there is no fallback to an unprotected key file.
 //! * Anything else (or Android without a KEK): the core's
 //!   `PlainKeyProtector`.
 
@@ -28,6 +32,14 @@ pub(crate) fn protector(
     {
         match key_encryption_key {
             Some(kek) => Ok(Arc::new(sealed::Sealed::new(&kek)?)),
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            None => Err(FbError {
+                code: "keychain_unavailable".into(),
+                message: "The keychain did not provide the key that protects this device's \
+                          identity, so FerryBeam cannot start."
+                    .into(),
+            }),
+            #[cfg(not(any(target_os = "macos", target_os = "ios")))]
             None => {
                 log::warn!(target: "ferrybeam", "no key-encryption key; identity key is stored unencrypted");
                 Ok(Arc::new(ferrybeam_core::PlainKeyProtector))
@@ -228,5 +240,32 @@ mod tests {
     fn known_folders_resolve() {
         assert!(super::known_folder_downloads().is_some());
         assert!(super::known_folder_local_app_data().is_some());
+    }
+}
+
+#[cfg(all(test, any(target_os = "macos", target_os = "ios")))]
+mod apple_tests {
+    use ferrybeam_core::KeyProtector;
+
+    #[test]
+    fn sealed_round_trip_and_wrong_key() {
+        let plain = [9u8; 32];
+        let p = super::sealed::Sealed::new(&[1u8; 32]).unwrap();
+        let wrapped = p.wrap(&plain).unwrap();
+        assert_eq!(&wrapped[..4], b"FBS1");
+        assert!(!wrapped.windows(32).any(|w| w == plain));
+        assert_eq!(p.unwrap(&wrapped).unwrap(), plain);
+        let other = super::sealed::Sealed::new(&[2u8; 32]).unwrap();
+        assert!(other.unwrap(&wrapped).is_err());
+        assert!(super::sealed::Sealed::new(&[0u8; 16]).is_err());
+    }
+
+    #[test]
+    fn no_key_encryption_key_refuses_to_start() {
+        let err = super::protector(None)
+            .err()
+            .expect("must not fall back to a plain key file");
+        assert_eq!(err.code, "keychain_unavailable");
+        assert!(super::protector(Some(vec![3u8; 32])).is_ok());
     }
 }

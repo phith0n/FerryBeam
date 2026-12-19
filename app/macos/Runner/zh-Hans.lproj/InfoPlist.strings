@@ -1,0 +1,2 @@
+/* macOS 第一次询问"本地网络"权限时显示。 */
+"NSLocalNetworkUsageDescription" = "FerryBeam 会在同一个网络里把内容直接传给你的其他设备，更快，也不经过外网。";
