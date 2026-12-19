@@ -927,7 +927,7 @@ async fn send(
 
 /// `delete --everywhere`: deletes here and sends a retraction to the other
 /// devices involved. One-shot mode waits for the retraction to be handed
-/// over (see [`find_retraction`]).
+/// over.
 async fn delete_everywhere(node: &Node, ctx: &Ctx, id: ItemId) -> R {
     let item = node.item(id)?.ok_or_else(|| not_found(&id))?;
     let members: Vec<DeviceId> = node.circle()?.members.iter().map(|m| m.id).collect();
@@ -937,25 +937,18 @@ async fn delete_everywhere(node: &Node, ctx: &Ctx, id: ItemId) -> R {
         .filter(|(d, _)| *d != me && members.contains(d))
         .map(|(_, n)| n)
         .collect();
-    let t0 = ferrybeam_core::hlc::wall_ms();
-    node.delete_everywhere(id)?;
-    let t1 = ferrybeam_core::hlc::wall_ms();
+    let retraction = node.delete_everywhere(id)?;
     let mut delivered = None;
-    if !ctx.daemon && !others.is_empty() {
-        match find_retraction(node, t0, t1).await {
-            Some(r) => {
-                ctx.progress("等待撤回送达其他当事设备…");
-                let ok = node.wait_delivered(vec![r], ctx.sync_timeout).await;
-                if !ok {
-                    ctx.progress(format!(
-                        "提示：{} 秒内没能把撤回交给每台当事设备（对方可能离线）；撤回已保存，本机下次在线时继续投递",
-                        ctx.sync_timeout.as_secs()
-                    ));
-                }
-                delivered = Some(ok);
-            }
-            None => ctx.progress("提示：无法确认撤回是否送达；撤回已保存，本机在线时会投递"),
+    if let (false, Some(r)) = (ctx.daemon, retraction) {
+        ctx.progress("等待撤回送达其他当事设备…");
+        let ok = node.wait_delivered(vec![r], ctx.sync_timeout).await;
+        if !ok {
+            ctx.progress(format!(
+                "提示：{} 秒内没能把撤回交给每台当事设备（对方可能离线）；撤回已保存，本机下次在线时继续投递",
+                ctx.sync_timeout.as_secs()
+            ));
         }
+        delivered = Some(ok);
     }
     let human = if others.is_empty() {
         format!(
@@ -974,37 +967,6 @@ async fn delete_everywhere(node: &Node, ctx: &Ctx, id: ItemId) -> R {
         json!({ "id": id, "everywhere": true, "delivered": delivered }),
         human,
     ))
-}
-
-/// The id of the retraction `delete_everywhere` just wrote between the wall
-/// clock times `t0` and `t1` (ms).
-///
-/// The core does not return it, and retractions are not timeline items.
-/// Its stamp is the next tick of this device's clock, `t << 16` for some
-/// `t` in `t0..=t1` unless the clock was ahead of the wall clock. A
-/// candidate counts only when this device has a message with that stamp
-/// that is still `waiting` right now, which a retraction written a moment
-/// ago is and nothing else written in that window (one-shot process) is.
-/// `None` when no candidate qualifies (the clock was ahead): not waited.
-async fn find_retraction(node: &Node, t0: u64, t1: u64) -> Option<ItemId> {
-    use ferrybeam_core::hlc::compose;
-    let me = node.device().ok()?.id;
-    if t1 < t0 || t1 - t0 > 2_000 {
-        return None;
-    }
-    for ms in (t0.saturating_sub(1)..=t1 + 1).rev() {
-        for counter in 0..4u16 {
-            let id = ItemId {
-                author: me,
-                seq: compose(ms, counter),
-            };
-            // `wait_delivered` with no time left answers "nothing waiting".
-            if !node.wait_delivered(vec![id], Duration::ZERO).await {
-                return Some(id);
-            }
-        }
-    }
-    None
 }
 
 /// Runs `send_files`, reporting its hashing phase (`send_preparing`

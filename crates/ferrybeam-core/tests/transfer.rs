@@ -880,3 +880,31 @@ async fn a_file_nobody_can_serve_any_more_becomes_unavailable() {
     assert_eq!(hash(&b.file(both).local_path.unwrap()), hash(&shared));
     limit.store(u64::MAX, Ordering::Relaxed);
 }
+
+/// Review finding H5 (`docs/p2p-design.md` 18.1): deleting a message stops
+/// the uploads of its file that are running; nothing more of it goes out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn deleting_a_message_stops_its_running_uploads() {
+    let relay = relay().await;
+    let limit = Arc::new(AtomicU64::new(MB as u64));
+    let a = Peer::start("alpha", Opts::relay(&relay).send_limit(&limit)).await;
+    let b = Peer::start("beta", Opts::relay(&relay)).await;
+    pair(&a, &b).await;
+    let src = a.outside().join("big.bin");
+    make_file(&src, 4 * MB, 31);
+    let id = a.send_files(vec![src.clone()], SendTo::All).await.unwrap()[0];
+    let ok = wait_until(LONG, || a.debug_bytes_served() >= MB as u64).await;
+    assert!(ok, "beta is downloading; alpha waits at 1 MiB");
+    a.delete(id).unwrap();
+    let ok = wait_until(LONG, || a.uploads().is_empty()).await;
+    assert!(ok, "the upload stopped");
+    limit.store(u64::MAX, Ordering::Relaxed);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(
+        a.debug_bytes_served() < 2 * MB as u64,
+        "nothing more was served: {}",
+        a.debug_bytes_served()
+    );
+    assert_ne!(b.file_state(id), Some(FileState::Done));
+    assert!(src.is_file(), "the user's own file stays");
+}

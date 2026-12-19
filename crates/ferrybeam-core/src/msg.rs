@@ -63,7 +63,9 @@ impl MsgKind {
     }
 }
 
-/// Decoded body of a message.
+/// Decoded body of a message. A message whose body breaks a limit does not
+/// verify; one whose body is of a kind this version does not know is
+/// `Unknown` (acknowledged, not stored).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MsgBody {
     /// A text.
@@ -133,8 +135,10 @@ impl MsgBody {
         })
     }
 
-    /// Decodes a wire body. Bodies that break a limit become `Unknown`.
-    fn from_proto(body: Option<Body>) -> MsgBody {
+    /// Decodes a wire body. `None` when a known body breaks a limit (the
+    /// message is malformed); a body of a kind this version does not know
+    /// is `Unknown`.
+    fn from_proto(body: Option<Body>) -> Option<MsgBody> {
         fn inner(body: Body) -> Option<MsgBody> {
             Some(match body {
                 Body::Text(t) => {
@@ -175,7 +179,10 @@ impl MsgBody {
                 }
             })
         }
-        body.and_then(inner).unwrap_or(MsgBody::Unknown)
+        match body {
+            None => Some(MsgBody::Unknown),
+            Some(body) => inner(body),
+        }
     }
 
     /// Checks the limits for a locally created body.
@@ -371,7 +378,11 @@ impl Msg {
             stamp: p.stamp,
             recipients,
             to_all: p.to_all,
-            body: MsgBody::from_proto(p.body),
+            // A text over 1 MiB, a file entry with a field over its limit or
+            // without a content hash, a malformed retraction: the message
+            // is malformed (rule 1), not merely unknown.
+            body: MsgBody::from_proto(p.body)
+                .ok_or_else(|| Error::Protocol("message body breaks a limit".into()))?,
             payload: signed.payload.clone(),
             signature: signed.signature.clone(),
         })
@@ -395,7 +406,7 @@ impl Msg {
             stamp: p.stamp,
             recipients,
             to_all: p.to_all,
-            body: MsgBody::from_proto(p.body),
+            body: MsgBody::from_proto(p.body).unwrap_or(MsgBody::Unknown),
             payload,
             signature,
         })
@@ -621,8 +632,8 @@ mod tests {
         });
         signed = forge(&sk, payload(&sk, raw.clone(), Some(file)));
         assert!(matches!(Msg::verify(&signed), Err(Error::Protocol(_))));
-        // A body over a field limit (or without a content hash) has no
-        // effect, but the message itself is valid.
+        // A body over a field limit (or without a content hash) makes the
+        // message malformed: refused (review finding M1).
         let nameless = Body::File(proto::FileBody {
             name: "a".into(),
             size: 1,
@@ -631,7 +642,42 @@ mod tests {
             rel_path: String::new(),
             blake3: Vec::new(),
         });
-        let msg = Msg::verify(&forge(&sk, payload(&sk, raw, Some(nameless)))).unwrap();
-        assert_eq!(msg.body, MsgBody::Unknown);
+        assert!(matches!(
+            Msg::verify(&forge(&sk, payload(&sk, raw.clone(), Some(nameless)))),
+            Err(Error::Protocol(_))
+        ));
+        // A text over 1 MiB (but under the payload limit): malformed too.
+        let long = Body::Text(proto::TextBody {
+            text: "x".repeat(MAX_TEXT_BYTES + 1),
+        });
+        assert!(matches!(
+            Msg::verify(&forge(&sk, payload(&sk, raw.clone(), Some(long)))),
+            Err(Error::Protocol(_))
+        ));
+        // An empty text, an over-long file name, a retraction without a
+        // valid target: malformed.
+        for bad in [
+            Body::Text(proto::TextBody {
+                text: String::new(),
+            }),
+            Body::File(proto::FileBody {
+                name: "n".repeat(MAX_NAME_BYTES + 1),
+                size: 1,
+                mime: String::new(),
+                batch_id: Vec::new(),
+                rel_path: String::new(),
+                blake3: vec![1; 32],
+            }),
+            Body::Retract(proto::RetractBody {
+                target_author: vec![1; 5],
+                target_stamp: 1,
+            }),
+        ] {
+            assert!(Msg::verify(&forge(&sk, payload(&sk, raw.clone(), Some(bad)))).is_err());
+        }
+        // A body of a kind this version does not know (here: none at all)
+        // is valid and `Unknown`.
+        let unknown = Msg::verify(&forge(&sk, payload(&sk, raw, None))).unwrap();
+        assert_eq!(unknown.body, MsgBody::Unknown);
     }
 }

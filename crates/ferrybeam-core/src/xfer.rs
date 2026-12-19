@@ -782,6 +782,11 @@ async fn serve_stream(
         UploadTracker::start(inner, id, remote, request.offset, size, watch.path(inner));
     let mut held = None;
     while left > 0 {
+        // Deleted or withdrawn here meanwhile: nothing more of it goes out.
+        if upload.stopped() {
+            let _ = send.reset(RESET_SOURCE_CHANGED.into());
+            return Err(Error::NotFound(format!("file item {id} was deleted")));
+        }
         // The policy is checked for every chunk against the path the bytes
         // would leave on now.
         if hold(&watch).is_some() {
@@ -794,11 +799,14 @@ async fn serve_stream(
         #[cfg(feature = "test-utils")]
         if let Some(limit) = &inner.cfg.test.send_limit {
             let end = size - left + want as u64;
-            while end > limit.load(Ordering::Relaxed) {
+            while end > limit.load(Ordering::Relaxed) && !upload.stopped() {
                 tokio::select! {
                     _ = inner.shutdown.cancelled() => return Err(Error::Shutdown),
                     _ = tokio::time::sleep(Duration::from_millis(10)) => {}
                 }
+            }
+            if upload.stopped() {
+                continue;
             }
         }
         let n = file.read(&mut buf[..want]).await?;
@@ -872,6 +880,8 @@ async fn serve_stream(
 struct UploadTracker {
     inner: Arc<Inner>,
     info: Upload,
+    /// Set when the message was deleted or withdrawn here: stop serving.
+    stop: Arc<AtomicBool>,
     last_event: Instant,
     finished: bool,
     /// For the log line: where this stream started, when, when it sent
@@ -900,10 +910,13 @@ impl UploadTracker {
             path,
         };
         lock(&inner.uploads).insert(info.upload_id, info.clone());
+        let stop = Arc::new(AtomicBool::new(false));
+        lock(&inner.upload_stops).insert(info.upload_id, (item, stop.clone()));
         let now = Instant::now();
         let tracker = Self {
             inner: inner.clone(),
             info,
+            stop,
             last_event: now,
             finished: false,
             offset,
@@ -945,11 +958,27 @@ impl UploadTracker {
     fn finish(mut self) {
         self.finished = true;
     }
+
+    /// The message was deleted or withdrawn here while this upload ran.
+    fn stopped(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+}
+
+/// Stops the uploads of `item` that are running (the message was deleted
+/// or withdrawn here: nothing of it is served any more).
+pub(crate) fn stop_uploads(inner: &Inner, item: &ItemId) {
+    for (it, stop) in lock(&inner.upload_stops).values() {
+        if it == item {
+            stop.store(true, Ordering::Relaxed);
+        }
+    }
 }
 
 impl Drop for UploadTracker {
     fn drop(&mut self) {
         lock(&self.inner.uploads).remove(&self.info.upload_id);
+        lock(&self.inner.upload_stops).remove(&self.info.upload_id);
         let sent = self.info.bytes_sent - self.offset;
         info!(
             dir = "send",

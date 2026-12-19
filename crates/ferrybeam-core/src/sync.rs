@@ -401,6 +401,9 @@ async fn handle_reject(inner: &Arc<Inner>, peer: &DeviceId, reject: proto::SyncR
         // presented in the hello, or the member had it): it is recorded
         // there. A refusal that shows nothing of the kind proves nothing
         // (the peer may itself be a device that was removed).
+        // (Whatever it was, the explanation is kept when the leave ends
+        // and shown to every former member that connects: see
+        // `Store::farewell_for`.)
         if inner.store.farewell_delivered(&shown).unwrap_or(false) {
             inner.finish_leave();
         }
@@ -577,13 +580,21 @@ async fn authorize(inner: &Arc<Inner>, remote: &DeviceId, hello: &proto::SyncHel
         return refuse(RejectCode::CircleMismatch);
     };
     if theirs != mine {
-        // If this device left their circle, tell them with the signed
-        // removal so they stop considering it a member.
-        let proof = inner.store.own_leave_op(&theirs).ok().flatten();
-        return Verdict::Reject(
-            RejectCode::CircleMismatch,
-            proof.into_iter().map(|op| vec![op]).collect(),
-        );
+        // If this device left their circle, tell them why (the
+        // explanation kept when the leave ended: certificates and its own
+        // removal) so they stop considering it a member.
+        let mut proofs = inner.store.farewell_for(&theirs).unwrap_or_default();
+        if proofs.is_empty() {
+            proofs = inner
+                .store
+                .own_leave_op(&theirs)
+                .ok()
+                .flatten()
+                .map(|op| vec![op])
+                .into_iter()
+                .collect();
+        }
+        return Verdict::Reject(RejectCode::CircleMismatch, proofs);
     }
     if inner.store.is_active_member(remote).unwrap_or(false) {
         return Verdict::Accept;
@@ -1151,17 +1162,15 @@ async fn take_msgs(
         stamp: id.seq,
         state: state as i32,
     };
+    // Put off for a passing reason: no answer, the author tries again on a
+    // later connection.
     let mut acks: Vec<proto::MsgAck> = outcome
         .verdicts
         .iter()
-        .map(|(id, verdict)| {
-            ack(
-                id,
-                match verdict {
-                    store::Verdict::Received => MsgAckState::Received,
-                    store::Verdict::Refused => MsgAckState::Refused,
-                },
-            )
+        .filter_map(|(id, verdict)| match verdict {
+            store::Verdict::Received => Some(ack(id, MsgAckState::Received)),
+            store::Verdict::Refused => Some(ack(id, MsgAckState::Refused)),
+            store::Verdict::Later => None,
         })
         .collect();
     acks.extend(refused.iter().map(|id| ack(id, MsgAckState::Refused)));
@@ -1192,7 +1201,7 @@ async fn send_msg_backlog(
         inner.deliveries_changed(&changed);
     }
     let msgs = inner.store.outgoing_to(peer)?;
-    send_msgs(send, &msgs).await?;
+    send_msgs(inner, send, peer, &msgs).await?;
     let told = inner.store.file_done_untold(peer)?;
     for chunk in told.chunks(MAX_ACKS_PER_FRAME) {
         send_file_done(inner, send, peer, chunk).await?;
@@ -1200,27 +1209,52 @@ async fn send_msg_backlog(
     Ok(())
 }
 
-/// Sends messages in frames of limited size.
-async fn send_msgs(send: &mut SendStream, msgs: &[Msg]) -> Result<()> {
-    let mut batch: Vec<proto::SignedMsg> = Vec::new();
+/// Sends `peer` messages in frames of limited size. Right before each
+/// frame goes out it is checked again that `peer` is still a member and
+/// that each message is still owed to it (`waiting` or `mailed`: not
+/// cancelled, deleted or withdrawn meanwhile).
+async fn send_msgs(
+    inner: &Arc<Inner>,
+    send: &mut SendStream,
+    peer: &DeviceId,
+    msgs: &[Msg],
+) -> Result<()> {
+    for chunk in frames_of(msgs) {
+        if !inner.store.is_active_member(peer)? {
+            return Ok(());
+        }
+        let mut owed = Vec::with_capacity(chunk.len());
+        for msg in chunk {
+            if inner.store.owes(peer, msg.stamp)? {
+                owed.push(msg.to_signed());
+            }
+        }
+        if !owed.is_empty() {
+            write_frame(send, &frame(Kind::Msgs(proto::SyncMsgs { msgs: owed }))).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Splits messages into frames: at most `MAX_MSGS_PER_FRAME` and about
+/// `SEND_MSG_BYTES` each.
+fn frames_of(msgs: &[Msg]) -> Vec<&[Msg]> {
+    let mut out = Vec::new();
+    let mut start = 0;
     let mut bytes = 0usize;
-    for msg in msgs {
-        if !batch.is_empty()
-            && (batch.len() >= MAX_MSGS_PER_FRAME || bytes + msg.wire_len() > SEND_MSG_BYTES)
+    for (i, msg) in msgs.iter().enumerate() {
+        if i > start && (i - start >= MAX_MSGS_PER_FRAME || bytes + msg.wire_len() > SEND_MSG_BYTES)
         {
-            let frame = frame(Kind::Msgs(proto::SyncMsgs {
-                msgs: std::mem::take(&mut batch),
-            }));
-            write_frame(send, &frame).await?;
+            out.push(&msgs[start..i]);
+            start = i;
             bytes = 0;
         }
         bytes += msg.wire_len();
-        batch.push(msg.to_signed());
     }
-    if !batch.is_empty() {
-        write_frame(send, &frame(Kind::Msgs(proto::SyncMsgs { msgs: batch }))).await?;
+    if start < msgs.len() {
+        out.push(&msgs[start..]);
     }
-    Ok(())
+    out
 }
 
 /// Tells `author` that the files of its messages `stamps` are complete
@@ -1279,7 +1313,7 @@ async fn writer_loop(
                 msg = new_msgs.recv() => match msg {
                     Ok(msg) => {
                         if msgs_on && msg.recipients.contains(&peer) {
-                            send_msgs(&mut send, std::slice::from_ref(&*msg)).await?;
+                            send_msgs(&inner, &mut send, &peer, std::slice::from_ref(&*msg)).await?;
                         }
                     }
                     Err(broadcast::error::RecvError::Lagged(_)) => {

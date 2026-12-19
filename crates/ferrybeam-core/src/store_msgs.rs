@@ -25,11 +25,19 @@ const VISIBLE: &str = "(1, 2)";
 /// The answer to the sender of a message on a direct connection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verdict {
-    /// Stored, or held already, or deleted here before: the sender is done.
+    /// Stored, or held already, or deleted here before, or of a kind this
+    /// version does not know: the sender is done.
     Received,
-    /// Not accepted (wrong circle, sender or recipient; a different message
-    /// under the same id).
+    /// Not accepted, for good: another circle, an author that is out for
+    /// good (or this device), not for this device, brought by a third
+    /// device, a different message under the same id, or this device is
+    /// leaving.
     Refused,
+    /// Not now, for a passing reason: the author is a member whose standing
+    /// is undecided here for now, or this device is joining. Nothing is
+    /// stored and nothing is answered: the author keeps it and sends it
+    /// again on a later connection.
+    Later,
 }
 
 /// What a batch of received messages changed.
@@ -46,8 +54,8 @@ pub struct MsgOutcome {
     /// Messages taken in for the first time (stored, or a retraction that
     /// took effect or was kept for later).
     pub accepted: usize,
-    /// Messages refused because of the circle or its members (steps 3-6 of
-    /// the receiving rules).
+    /// Messages refused or put off because of the circle or its members
+    /// (steps 3-6 of the receiving rules).
     pub refused: usize,
 }
 
@@ -55,10 +63,23 @@ pub struct MsgOutcome {
 struct Ctx {
     me: DeviceId,
     circle: CircleId,
-    /// Joining or leaving: nothing is received.
-    busy: bool,
+    /// Joining: nothing is received for now.
+    joining: bool,
+    /// Leaving: nothing is received any more.
+    leaving: bool,
     active: BTreeSet<DeviceId>,
+    /// Devices that are not out for good (members, and devices whose
+    /// standing is undecided for now).
+    possible: BTreeSet<DeviceId>,
 }
+
+/// How far after a retraction's own stamp its target may lie for the
+/// retraction to be kept when the target has not arrived yet. A device
+/// withdraws only what it has seen, and its clock follows what it sees, so
+/// an honest retraction is later than its target; this margin only absorbs
+/// rounding. Retractions of "future" messages (made-up, predicted ids) are
+/// dropped.
+const RETRACT_AHEAD: u64 = 1000 << 16;
 
 fn busy(conn: &Connection) -> Result<bool> {
     Ok(meta_get(conn, "leaving")?.is_some() || joining(conn)?.is_some())
@@ -196,9 +217,10 @@ fn prune_retracts(conn: &Connection, now_ms: u64) -> Result<()> {
 }
 
 /// A message arrives that a party to it withdrew already (the retraction
-/// came first): it is not stored but recorded as gone. Retractions kept
-/// for it are dealt with either way.
-fn withdrawn_early(tx: &Transaction<'_>, msg: &Msg) -> Result<bool> {
+/// came first): it is not stored but recorded as gone. Only a retraction of
+/// a party that is a member now counts. Retractions kept for it are dealt
+/// with either way.
+fn withdrawn_early(tx: &Transaction<'_>, msg: &Msg, active: &BTreeSet<DeviceId>) -> Result<bool> {
     let (a, s) = id_params(&msg.id())?;
     let mut senders = Vec::new();
     {
@@ -217,7 +239,10 @@ fn withdrawn_early(tx: &Transaction<'_>, msg: &Msg) -> Result<bool> {
         "DELETE FROM retracts WHERE target_author = ?1 AND target_stamp = ?2",
         params![a, s],
     )?;
-    if senders.iter().any(|sender| msg.involves(sender)) {
+    if senders
+        .iter()
+        .any(|sender| msg.involves(sender) && active.contains(sender))
+    {
         tx.execute(
             "INSERT OR IGNORE INTO gone (author, stamp) VALUES (?1, ?2)",
             params![a, s],
@@ -242,15 +267,25 @@ fn receive_one(
     // 4. From another member.
     // 5. For this device.
     // 6. On a direct connection: from the device at the other end.
-    if msg.circle != ctx.circle
-        || ctx.busy
+    // A passing reason (joining; an author whose standing is undecided)
+    // is answered with nothing, so the author tries again later; the rest
+    // is final.
+    let refused = msg.circle != ctx.circle
+        || ctx.leaving
         || msg.author == ctx.me
-        || !ctx.active.contains(&msg.author)
         || msg.recipients.binary_search(&ctx.me).is_err()
-        || via.is_some_and(|peer| peer != msg.author)
-    {
+        || via.is_some_and(|peer| peer != msg.author);
+    // While joining the logs are not all here yet: nothing about the
+    // author is final.
+    let later = !refused && ctx.joining;
+    let refused = refused || (!later && !ctx.possible.contains(&msg.author));
+    if refused {
         out.refused += 1;
         return Ok(Verdict::Refused);
+    }
+    if later || !ctx.active.contains(&msg.author) {
+        out.refused += 1;
+        return Ok(Verdict::Later);
     }
     clock.observe(msg.stamp, now_ms);
     let id = msg.id();
@@ -270,7 +305,11 @@ fn receive_one(
         );
         return Ok(Verdict::Refused);
     }
-    // 9. Takes effect.
+    // 9. Takes effect. A message of a kind this version does not know is
+    // acknowledged and not kept (it could not be shown or deleted).
+    if msg.kind() == MsgKind::Unknown {
+        return Ok(Verdict::Received);
+    }
     if let MsgBody::Retract { target } = &msg.body {
         match held(tx, target)? {
             Some(t) if t.kind() != MsgKind::Retract => {
@@ -282,6 +321,9 @@ fn receive_one(
             }
             Some(_) => {}
             None if is_gone(tx, target)? => {}
+            // A retraction of a message "from the future" (an id nobody
+            // could have seen yet): dropped.
+            None if target.seq > msg.stamp.saturating_add(RETRACT_AHEAD) => {}
             None => {
                 save_retract(tx, target, &msg.author, now_ms)?;
                 out.accepted += 1;
@@ -289,7 +331,7 @@ fn receive_one(
         }
         return Ok(Verdict::Received);
     }
-    if withdrawn_early(tx, msg)? {
+    if withdrawn_early(tx, msg, &ctx.active)? {
         return Ok(Verdict::Received);
     }
     insert_msg(tx, msg, now_ms)?;
@@ -491,6 +533,23 @@ pub(super) fn cancel_undelivered_except(
     cancel_where(tx, me, &format!("recipient IN ({})", gone.join(", ")))
 }
 
+/// Drops the retractions kept from devices that are out for good (not in
+/// `keep`): a removed device's word has no effect any more.
+pub(super) fn drop_retracts_except(tx: &Transaction<'_>, keep: &BTreeSet<DeviceId>) -> Result<()> {
+    let mut senders = Vec::new();
+    {
+        let mut stmt = tx.prepare("SELECT DISTINCT sender FROM retracts")?;
+        let rows = stmt.query_map([], |r| device_from_row(r.get(0)?))?;
+        for row in rows {
+            senders.push(row?);
+        }
+    }
+    for sender in senders.iter().filter(|d| !keep.contains(d)) {
+        tx.execute("DELETE FROM retracts WHERE sender = ?1", [blob(sender)])?;
+    }
+    Ok(())
+}
+
 // ---------------------------------------------------------------- timeline
 
 const MSG_SELECT: &str = "SELECT m.author, m.stamp, m.kind, m.to_all, m.text, m.name, m.size, m.mime, \
@@ -592,7 +651,9 @@ fn fill_parties(
         .iter()
         .map(|d| Recipient {
             device: *d,
-            name: name_of(names, d),
+            // A device never heard of (a recipient list may name anything)
+            // has no name.
+            name: names.get(d).map(|(n, _)| n.clone()).unwrap_or_default(),
             platform: platform_of(names, d),
             is_self: d == me,
         })
@@ -744,8 +805,10 @@ impl Store {
         let ctx = Ctx {
             me: self.me,
             circle: circle_id(&tx)?,
-            busy: busy(&tx)?,
+            joining: joining(&tx)?.is_some(),
+            leaving: meta_get(&tx, "leaving")?.is_some(),
             active: active_set(&tx)?,
+            possible: not_out_for_good(&tx)?,
         };
         let mut clock = load_hlc(&tx)?;
         let mut out = MsgOutcome::default();
@@ -852,6 +915,18 @@ impl Store {
             out.push(Msg::from_stored(payload, sig)?);
         }
         Ok(out)
+    }
+
+    /// True while this device's message `stamp` is still owed to `peer`:
+    /// its delivery is `waiting` or `mailed`.
+    pub fn owes(&self, peer: &DeviceId, stamp: u64) -> Result<bool> {
+        let conn = self.lock()?;
+        let owed = conn
+            .prepare_cached(
+                "SELECT 1 FROM deliveries WHERE stamp = ?1 AND recipient = ?2 AND state IN (1, 2)",
+            )?
+            .exists(params![to_i64(stamp)?, blob(peer)])?;
+        Ok(owed)
     }
 
     /// This device's messages still `waiting` for some recipient that may
@@ -1193,6 +1268,9 @@ impl Store {
             }
         }
         devices.remove(&self.me);
+        // Only devices that are members, or that this device has heard of
+        // (`names`): a recipient list can name made-up devices.
+        devices.retain(|d| others.contains(d) || names.contains_key(d));
         let mut out = Vec::new();
         let last_of = |scope: &Scope| -> Result<Option<TimelineItem>> {
             Ok(query_items(&conn, &self.me, &self.paths, scope, None, 1)?

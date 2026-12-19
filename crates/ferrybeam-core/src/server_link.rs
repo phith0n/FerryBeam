@@ -663,35 +663,45 @@ pub(crate) fn schedule_flush(inner: &Inner) {
     kick(inner);
 }
 
-/// Mails this device's removal of itself to every member, once, without
-/// queueing: used when the leave ends and the queue for the members of the
-/// old circle is about to be dropped.
-pub(crate) fn deliver_farewell(inner: &Arc<Inner>, ops: &[Op]) {
+/// Mails what explains why this device left (the certificates of the
+/// removals that took it out, its removal of itself: `groups`) to every
+/// member of the old circle, once, without queueing: used when the leave
+/// ends and the queue for the members of the old circle is dropped. All of
+/// it in one envelope when it fits, else one envelope per group (a group
+/// too large for an envelope is left to the "other circle" refusal).
+pub(crate) fn deliver_farewell(inner: &Arc<Inner>, members: &[DeviceId], groups: &[Vec<Op>]) {
     let Some(client) = client(inner) else {
         return;
     };
-    if ops.is_empty() {
+    if groups.is_empty() {
         return;
     }
     let max = lock(&inner.server.state).max_envelope;
-    let members = match inner.store.active_members() {
-        Ok(m) => m,
-        Err(_) => return,
-    };
-    for member in members {
-        let device = member.device;
+    let mut all: Vec<Op> = Vec::new();
+    for op in groups.iter().flatten() {
+        if !all.iter().any(|o| o.hash == op.hash) {
+            all.push(op.clone());
+        }
+    }
+    for device in members.iter().copied() {
         if device == inner.me {
             continue;
         }
-        let Ok(sealed) = envelope::seal(ops, &[], &device, max) else {
-            continue;
+        let sealed: Vec<Vec<u8>> = match envelope::seal(&all, &[], &device, max) {
+            Ok(one) => vec![one],
+            Err(_) => groups
+                .iter()
+                .filter_map(|g| envelope::seal(g, &[], &device, max).ok())
+                .collect(),
         };
-        let client = client.clone();
-        inner.rt.spawn(async move {
-            if let Err(e) = client.post_envelope(to_api(&device), sealed).await {
-                debug!(peer = %device.short(), "offline delivery failed: {e}");
-            }
-        });
+        for envelope in sealed {
+            let client = client.clone();
+            inner.rt.spawn(async move {
+                if let Err(e) = client.post_envelope(to_api(&device), envelope).await {
+                    debug!(peer = %device.short(), "offline delivery failed: {e}");
+                }
+            });
+        }
     }
 }
 

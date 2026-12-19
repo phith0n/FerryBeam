@@ -117,6 +117,8 @@ pub(crate) struct Inner {
     pub io_busy: watch::Sender<usize>,
     /// Files currently being served to other devices, by upload id.
     pub uploads: Mutex<HashMap<u64, Upload>>,
+    /// The message of each running upload and the flag that stops it.
+    pub upload_stops: Mutex<HashMap<u64, (ItemId, Arc<std::sync::atomic::AtomicBool>)>>,
     /// File bytes written to transfer streams since start (diagnostics).
     pub bytes_served: AtomicU64,
     /// Bytes each peer put into the waiting area for early operations in
@@ -272,6 +274,9 @@ impl Inner {
     /// interface (one event per message, or one for all when there are many)
     /// and whoever waits for deliveries.
     pub fn deliveries_changed(&self, items: &[ItemId]) {
+        // Whoever waits for deliveries looks again in any case: `items`
+        // only lists timeline items, and retractions change too.
+        bump(&self.deliveries_gen);
         if items.is_empty() {
             return;
         }
@@ -282,7 +287,6 @@ impl Inner {
         } else {
             self.emit(Event::TimelineChanged { item: None });
         }
-        bump(&self.deliveries_gen);
     }
 
     /// Messages this device just wrote: shown, sent to the connected
@@ -343,10 +347,11 @@ impl Inner {
         }
     }
 
-    /// The messages were deleted here: their downloads stop, their partial
-    /// files and the copies FerryBeam keeps of their files go.
+    /// The messages were deleted here: their downloads and uploads stop,
+    /// their partial files and the copies FerryBeam keeps of their files go.
     pub fn forget_files(&self, items: &[ItemId]) {
         for id in items {
+            xfer::stop_uploads(self, id);
             if !xfer::cancel_download(self, id) {
                 // No task running: a partial file may still be around.
                 xfer::discard_part(self, id);
@@ -579,20 +584,30 @@ impl Inner {
     /// A member has been told that this device leaves: now it is on its
     /// own.
     pub(crate) fn finish_leave(self: &Arc<Self>) {
-        if !self.store.leaving().unwrap_or(false) {
-            return;
-        }
-        info!("a member knows that this device left; starting a new circle");
+        // Who to tell, while the old circle is still current.
+        let members: Vec<DeviceId> = match self.store.active_members() {
+            Ok(m) => m.into_iter().map(|m| m.device).collect(),
+            Err(_) => return,
+        };
+        // Checking "still leaving" and starting over is one transaction (a
+        // join that started meanwhile is not wiped out). What explains why
+        // this device is out is kept for the old circle.
+        let farewell = match self.store.end_leave() {
+            Ok(Some((farewell, cancelled))) => {
+                self.deliveries_changed(&cancelled);
+                farewell
+            }
+            Ok(None) => return,
+            Err(e) => {
+                warn!("cannot reset circle after leaving: {e}");
+                return;
+            }
+        };
+        info!("a member knows that this device left; started a new circle");
         xfer::stop_all_downloads(self);
-        // The queue for the members of the old circle goes with the
-        // circle: mail them the removal once more, directly.
-        if let Ok(ops) = self.store.own_leave_ops() {
-            server_link::deliver_farewell(self, &ops);
-        }
-        match self.store.reset_to_solo() {
-            Ok(cancelled) => self.deliveries_changed(&cancelled),
-            Err(e) => warn!("cannot reset circle after leaving: {e}"),
-        }
+        // The queue for the members of the old circle went with the circle:
+        // mail them the explanation once more, directly.
+        server_link::deliver_farewell(self, &members, &farewell);
         net::reconcile_peers(self);
         xfer::recheck_sources(self);
         self.emit(Event::CircleChanged);
@@ -918,6 +933,7 @@ impl Node {
             pairing_busy: watch::channel(0).0,
             io_busy: watch::channel(0).0,
             uploads: Mutex::new(HashMap::new()),
+            upload_stops: Mutex::new(HashMap::new()),
             bytes_served: AtomicU64::new(0),
             stash_budget: Mutex::new(HashMap::new()),
             pair_slots: Arc::new(Semaphore::new(crate::pair::MAX_PAIR_CONNECTIONS)),
@@ -1517,25 +1533,35 @@ impl Node {
 
     /// Deletes a message here and on every other device involved in it
     /// (its author and recipients that are members): deletes it as
-    /// [`Node::delete`] does, then sends them a retraction. Errors:
+    /// [`Node::delete`] does, then sends them a retraction. Returns the id
+    /// of the retraction (a message of this device that is not shown in
+    /// the timeline; pass it to [`Node::wait_delivered`] to wait until it
+    /// got out), or `None` when there was nobody else to tell. Errors:
     /// `NotFound`, `InvalidState` (joining or leaving a circle while others
     /// would have to be told).
-    pub fn delete_everywhere(&self, item: ItemId) -> Result<()> {
+    pub fn delete_everywhere(&self, item: ItemId) -> Result<Option<ItemId>> {
         let inner = &self.inner;
         let (_, retract) = inner.store.delete_everywhere(&inner.secret, &item)?;
         inner.forget_files(&[item]);
         inner.emit(Event::TimelineChanged { item: Some(item) });
         match retract {
-            Some(r) => inner.after_send(&[r]),
-            None => bump(&inner.deliveries_gen),
+            Some(r) => {
+                let id = r.id();
+                inner.after_send(&[r]);
+                Ok(Some(id))
+            }
+            None => {
+                bump(&inner.deliveries_gen);
+                Ok(None)
+            }
         }
-        Ok(())
     }
 
-    /// Waits until no delivery of these messages (this device's) is
-    /// `waiting` any more: each recipient confirmed it or it is in the
-    /// recipient's mailbox (or it was given up). Returns `false` when
-    /// `timeout` passes first. Messages of other devices count as done.
+    /// Waits until no delivery of these messages (this device's, including
+    /// a retraction returned by [`Node::delete_everywhere`]) is `waiting`
+    /// any more: each recipient confirmed it or it is in the recipient's
+    /// mailbox (or it was given up). Returns `false` when `timeout` passes
+    /// first. Messages of other devices count as done.
     pub async fn wait_delivered(&self, items: Vec<ItemId>, timeout: Duration) -> bool {
         let mut rx = self.inner.deliveries_gen.subscribe();
         let deadline = tokio::time::Instant::now() + timeout;

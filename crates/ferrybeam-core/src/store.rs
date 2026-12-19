@@ -47,7 +47,7 @@ use crate::{
 
 /// Layout of the database. A database with any other layout is refused
 /// (the user deletes the data directory).
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 
 const SCHEMA: &str = r#"
 CREATE TABLE meta (key TEXT PRIMARY KEY, value BLOB NOT NULL) WITHOUT ROWID;
@@ -106,9 +106,10 @@ CREATE TABLE cuts (
 -- Tags this device has announced as removed in its own operations.
 CREATE TABLE told (tag BLOB PRIMARY KEY) WITHOUT ROWID;
 -- Tags a member announced as removed (see `Op::learned`) whose admission
--- is not on a held log here. Should the admission arrive later, the tag
--- does not count until a removal of it is known.
-CREATE TABLE noted (tag BLOB PRIMARY KEY, author BLOB NOT NULL) WITHOUT ROWID;
+-- is not on a held log here, with every member that announced them.
+-- Should the admission arrive later, the tag does not count until a
+-- removal of it is known, as long as any of its announcers is a member.
+CREATE TABLE noted (tag BLOB NOT NULL, author BLOB NOT NULL, PRIMARY KEY (tag, author)) WITHOUT ROWID;
 CREATE INDEX noted_author ON noted (author);
 -- Per author out of the circle: the state of the waiting area when the
 -- chain to its cut-off was last found incomplete (no use looking again
@@ -202,6 +203,11 @@ CREATE TABLE deliveries (
 CREATE INDEX deliveries_state ON deliveries (state, recipient, stamp);
 -- Messages deleted or withdrawn here: they never come back.
 CREATE TABLE gone (author BLOB NOT NULL, stamp INTEGER NOT NULL, PRIMARY KEY (author, stamp)) WITHOUT ROWID;
+-- What explained why this device left a circle (certificates of the
+-- removals that took it out, its own removal of itself): kept after the
+-- leave ended and shown to former members that still connect, so that the
+-- explanation is never lost. A few circles at most.
+CREATE TABLE farewells (circle BLOB PRIMARY KEY, groups BLOB NOT NULL, saved_ms INTEGER NOT NULL) WITHOUT ROWID;
 -- Retractions that arrived before the message they withdraw.
 CREATE TABLE retracts (
     target_author BLOB NOT NULL,
@@ -755,9 +761,22 @@ impl Store {
         joining(&conn)
     }
 
-    /// Finds this device's own `MemberRemove` for `circle` (written when it
-    /// left that circle), to explain a rejection to a former peer.
+    /// Finds the removal that took this device out of `circle`: its own
+    /// `MemberRemove` (written when it left), or else the removal kept with
+    /// the explanation when the leave ended (see [`Store::farewell_for`]).
     pub fn own_leave_op(&self, circle: &CircleId) -> Result<Option<Op>> {
+        if let Some(op) = self.own_written_leave_op(circle)? {
+            return Ok(Some(op));
+        }
+        let me = self.me;
+        Ok(self
+            .farewell_for(circle)?
+            .into_iter()
+            .filter_map(|g| g.last().cloned())
+            .find(|op| op.as_removal(circle).is_some_and(|r| r.device == me)))
+    }
+
+    fn own_written_leave_op(&self, circle: &CircleId) -> Result<Option<Op>> {
         let conn = self.lock()?;
         let mut stmt = conn.prepare(
             "SELECT payload, sig FROM ops WHERE author = ?1 AND kind = ?2 ORDER BY seq DESC LIMIT 64",
@@ -916,16 +935,62 @@ impl Store {
     /// Leaves the current circle: a fresh solo circle is created. Nothing
     /// this device holds is deleted; deliveries that did not get through
     /// are cancelled (returned).
+    /// When this device was leaving, what explains why is kept for the
+    /// old circle first (see [`Store::farewell_for`]).
     pub fn reset_to_solo(&self) -> Result<Vec<ItemId>> {
         let mut conn = self.lock()?;
         let tx = conn.transaction()?;
-        let circle = CircleId::random();
-        meta_set(&tx, "circle_id", circle.as_bytes())?;
-        meta_set(&tx, "founder", self.me.as_bytes())?;
-        let cancelled = clear_circle_state(&tx, self.me)?;
-        evaluate_members(&tx, self.me)?;
+        let (_, cancelled) = reset_in_tx(&tx, self.me)?;
         tx.commit()?;
         Ok(cancelled)
+    }
+
+    /// Ends a leave, if this device is (still) leaving, in one
+    /// transaction: keeps what explains why it is out (for the old circle),
+    /// then starts a circle of its own. Returns that explanation (to mail
+    /// it to the old members) and the deliveries cancelled; `None` when the
+    /// device was not leaving (nothing changed).
+    #[allow(clippy::type_complexity)]
+    pub fn end_leave(&self) -> Result<Option<(Vec<Vec<Op>>, Vec<ItemId>)>> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
+        if meta_get(&tx, "leaving")?.is_none() {
+            return Ok(None);
+        }
+        let done = reset_in_tx(&tx, self.me)?;
+        tx.commit()?;
+        Ok(Some(done))
+    }
+
+    /// What explained why this device left `circle`, kept when the leave
+    /// ended (certificates and its removal of itself, one group each).
+    /// Shown to a former member that connects (with the "other circle"
+    /// refusal), so that it learns it however the leave ended.
+    pub fn farewell_for(&self, circle: &CircleId) -> Result<Vec<Vec<Op>>> {
+        let conn = self.lock()?;
+        let bytes: Option<Vec<u8>> = conn
+            .query_row(
+                "SELECT groups FROM farewells WHERE circle = ?1",
+                [circle.as_bytes().as_slice()],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(bytes) = bytes else {
+            return Ok(Vec::new());
+        };
+        use prost::Message;
+        let certs = proto::SyncCerts::decode(bytes.as_slice())
+            .map_err(|e| Error::Storage(format!("corrupt farewell: {e}")))?;
+        certs
+            .groups
+            .into_iter()
+            .map(|g| {
+                g.ops
+                    .into_iter()
+                    .map(|s| Op::from_stored(s.payload, s.signature))
+                    .collect()
+            })
+            .collect()
     }
 
     // ------------------------------------------------------------ log
@@ -1943,6 +2008,60 @@ fn active_set(conn: &Connection) -> Result<BTreeSet<DeviceId>> {
         .collect())
 }
 
+/// Most circles whose farewell is kept.
+const MAX_FAREWELLS: i64 = 16;
+
+/// Starts a circle of this device's own. When it was leaving, what
+/// explains why it is out is kept for the old circle first. Returns that
+/// explanation and the deliveries cancelled.
+fn reset_in_tx(tx: &Transaction<'_>, me: DeviceId) -> Result<(Vec<Vec<Op>>, Vec<ItemId>)> {
+    let mut farewell = Vec::new();
+    if meta_get(tx, "leaving")?.is_some() {
+        let old = circle_id(tx)?;
+        // As presented while leaving: why it is out, then its removal of
+        // itself (if it wrote one).
+        farewell = explain(tx, &me, None)?;
+        for row in load_cut_rows(tx)? {
+            if row.signer == me && row.device == me {
+                let unit = build_unit(tx, &old, &row)?;
+                if !farewell.contains(&unit) {
+                    farewell.push(unit);
+                }
+            }
+        }
+        if !farewell.is_empty() {
+            use prost::Message;
+            let certs = proto::SyncCerts {
+                groups: farewell
+                    .iter()
+                    .map(|g| proto::OpBatch {
+                        ops: g.iter().map(Op::to_signed).collect(),
+                    })
+                    .collect(),
+            };
+            tx.execute(
+                "INSERT OR REPLACE INTO farewells (circle, groups, saved_ms) VALUES (?1, ?2, ?3)",
+                params![
+                    old.as_bytes().as_slice(),
+                    certs.encode_to_vec(),
+                    to_i64(hlc::wall_ms())?
+                ],
+            )?;
+            tx.execute(
+                "DELETE FROM farewells WHERE circle NOT IN \
+                 (SELECT circle FROM farewells ORDER BY saved_ms DESC LIMIT ?1)",
+                [MAX_FAREWELLS],
+            )?;
+        }
+    }
+    let circle = CircleId::random();
+    meta_set(tx, "circle_id", circle.as_bytes())?;
+    meta_set(tx, "founder", me.as_bytes())?;
+    let cancelled = clear_circle_state(tx, me)?;
+    evaluate_members(tx, me)?;
+    Ok((farewell, cancelled))
+}
+
 /// Most payload bytes of own removals sent in a hello.
 const MAX_OWN_REMOVALS_BYTES: usize = 128 * 1024;
 
@@ -2066,6 +2185,8 @@ fn clear_circle_state(tx: &Transaction<'_>, me: DeviceId) -> Result<Vec<ItemId>>
         "dead_pins",
         "members",
         "peer_addrs",
+        // Retractions kept from the members of the circle being left.
+        "retracts",
     ] {
         tx.execute(&format!("DELETE FROM {table}"), [])?;
     }
@@ -2083,10 +2204,22 @@ fn cancel_undelivered(tx: &Transaction<'_>, me: DeviceId) -> Result<Vec<ItemId>>
     if meta_get(tx, "leaving")?.is_some() || joining(tx)?.is_some() {
         return msgs::cancel_all_undelivered(tx, me);
     }
+    // Only when something waits for, or was kept from, a device that is
+    // not a member: then the (costlier) evaluation decides.
+    let outsiders = tx
+        .prepare_cached(
+            "SELECT 1 FROM deliveries WHERE state IN (1, 2) AND recipient NOT IN              (SELECT device FROM members WHERE active = 1)              UNION ALL SELECT 1 FROM retracts WHERE sender NOT IN              (SELECT device FROM members WHERE active = 1) LIMIT 1",
+        )?
+        .exists([])?;
+    if !outsiders {
+        return Ok(Vec::new());
+    }
+    let keep = not_out_for_good(tx)?;
+    msgs::drop_retracts_except(tx, &keep)?;
     // A device that is undecided for now keeps its deliveries: they wait
     // (nothing is sent to it meanwhile) and go once it is a member again,
     // or expire.
-    msgs::cancel_undelivered_except(tx, me, &not_out_for_good(tx)?)
+    msgs::cancel_undelivered_except(tx, me, &keep)
 }
 
 /// See [`Store::version_vector`].
@@ -2421,6 +2554,11 @@ fn root_chain(
     Ok(Some(chain))
 }
 
+/// Most bytes of one removal certificate (the removal and the admissions
+/// that root its signer). Larger ones are not taken, whatever brought
+/// them (hello, refusal, certificate frame, pairing, mailbox).
+pub const MAX_CERTIFICATE_BYTES: usize = 256 * 1024;
+
 /// Rule 2 and 3 for one removal: records its cut-off for the tag it names
 /// if it counts and still decides something. `group`: what arrived with it
 /// (a certificate), `None` for a removal on a held log.
@@ -2480,6 +2618,17 @@ fn accept_cut(
     else {
         return Ok(false);
     };
+    // A certificate is kept and passed on whole, in every session: it has
+    // to stay small (an honest one is a few KiB).
+    let bytes: usize = chain.iter().map(Op::wire_len).sum::<usize>() + op.wire_len();
+    if bytes > MAX_CERTIFICATE_BYTES {
+        tracing::warn!(
+            signer = %removal.author.short(),
+            bytes,
+            "certificate is too large; not taken"
+        );
+        return Ok(false);
+    }
     let adds: Vec<Add> = chain.iter().filter_map(|o| o.as_add(circle)).collect();
     if !membership::verify_certificate(&founder, &genesis, &removal, &adds, &|_| None) {
         return Ok(false);
@@ -2599,6 +2748,7 @@ fn membership_views(conn: &Connection, circle: &CircleId) -> Result<(View, View)
     // this gives it nothing new; it ends when the removal arrives, or when
     // the announcer is out.)
     let mut suspended = false;
+    let mut held_back: BTreeSet<Tag> = BTreeSet::new();
     {
         let mut stmt = conn.prepare_cached(
             "SELECT n.tag, n.author, m.device FROM noted n JOIN mops m ON m.hash = n.tag AND m.removal = 0",
@@ -2609,7 +2759,10 @@ fn membership_views(conn: &Connection, circle: &CircleId) -> Result<(View, View)
             let author = DeviceId::from_slice(&row.get::<_, Vec<u8>>(1)?);
             let device = DeviceId::from_slice(&row.get::<_, Vec<u8>>(2)?);
             if let (Ok(author), Ok(device)) = (author, device) {
-                if view.is_member(&author) && !cuts.contains_key(&tag) {
+                // Any announcer that is a member holds the tag back (every
+                // announcer is kept, so the order in which they arrived
+                // does not matter).
+                if view.is_member(&author) && !cuts.contains_key(&tag) && held_back.insert(tag) {
                     cuts.entry(tag).or_default().push((device, 0, ZERO));
                     suspended = true;
                 }
@@ -3316,11 +3469,11 @@ fn finish_outcome(
         meta_set(tx, "leaving", &[1])?;
         evaluate_members(tx, me)?;
     }
-    // Deliveries to devices that are out do not go on (all of them, once
-    // this device is out itself).
-    if after != before.active || outcome.removed_self {
-        outcome.cancelled.extend(cancel_undelivered(tx, me)?);
-    }
+    // Deliveries to devices that are out for good do not go on (all of
+    // them, once this device is out itself), and their kept retractions
+    // go. Looked at after every change of the evaluation, not only of the
+    // members: a device can go from "undecided" to "out for good".
+    outcome.cancelled.extend(cancel_undelivered(tx, me)?);
     outcome.tail_changed = meta_get(tx, "carry_digest")? != before.carry;
     outcome.gated = has_suspended(tx)?;
     // Whatever of a member is still first in line although it links to the

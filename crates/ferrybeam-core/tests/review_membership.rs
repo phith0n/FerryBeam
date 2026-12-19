@@ -5,9 +5,10 @@
 //! Two kinds of tests live here:
 //!
 //! * `defect_*`: they **pass on the current code because the defect
-//!   happens**. The comment above each one says what the correct
-//!   behaviour would be; once the defect is fixed the assertion marked
-//!   `DEFECT` has to be turned around.
+//!   happens** (known items that are not being fixed).
+//! * `fixed_*`: they were `defect_*` until the fixes of
+//!   `docs/p2p-design.md` section 18; the attack steps are unchanged, the
+//!   assertions now check that the defect no longer happens.
 //! * `attempt_*` / `regression_*`: attacks that did not break anything (or
 //!   checks of a fix of the fourth round). They pass because the code holds,
 //!   and stay as regression tests.
@@ -238,6 +239,11 @@ fn sync_all(devs: &[&Dev]) {
 /// An operation of `sk` at `seq` after `prev` with an unknown body field of
 /// `size` bytes (what a newer version, or anybody, may write).
 fn big_op(sk: &SecretKey, seq: u64, prev: Tag, size: usize) -> Op {
+    Op::verify(&big_signed(sk, seq, prev, size)).unwrap()
+}
+
+/// The signed form of [`big_op`], not checked.
+fn big_signed(sk: &SecretKey, seq: u64, prev: Tag, size: usize) -> proto::SignedOp {
     let mut payload = proto::OpPayload {
         author: sk.public().as_bytes().to_vec(),
         seq,
@@ -253,7 +259,7 @@ fn big_op(sk: &SecretKey, seq: u64, prev: Tag, size: usize) -> Op {
     let mut input = ferrybeam_core::op::OP_DOMAIN.to_vec();
     input.extend_from_slice(&payload);
     let signature = sk.sign(&input).to_bytes().to_vec();
-    Op::verify(&proto::SignedOp { payload, signature }).unwrap()
+    proto::SignedOp { payload, signature }
 }
 
 // ================================================================ A. fourth round, item 3
@@ -300,20 +306,16 @@ fn regression_item3_the_fork_comes_first_in_a_refusal() {
 
 // ================================================================ A. fourth round, item 4
 
-/// Item 4, the order of announcements. `noted` keeps **one** announcer per
-/// tag (`noted.tag` is the primary key, `INSERT OR IGNORE`), so which
-/// member's announcement holds a tag back depends on which operation was
-/// applied first. When that first announcer is out later, two devices
-/// that hold exactly the same logs and the same certificates disagree on
-/// whether the removed device `z` is a member. This contradicts 13.6,
-/// fourth bullet ("same logs, same certificates, same fork proofs: same
-/// member list; arrival order does not matter").
+/// Item 4 (B4), the order of announcements. Before the fix `noted` kept
+/// **one** announcer per tag, so which member's announcement held a tag
+/// back depended on which operation was applied first, and two devices
+/// holding the same logs and certificates disagreed on whether the removed
+/// device `z` is a member (against 13.6, fourth bullet).
 ///
-/// Correct behaviour: the tag stays held back while *any* announcer is a
-/// member (keep every (tag, announcer) pair, bounded per announcer), so
-/// v1 and v2 agree.
+/// Fixed (18.2 B4): every (tag, announcer) pair is kept and the tag is held
+/// back while *any* announcer is a member, so v1 and v2 agree.
 #[test]
-fn defect_noted_keeps_only_the_first_announcer_and_order_changes_the_member_list() {
+fn fixed_noted_keeps_every_announcer_and_order_does_not_change_the_member_list() {
     let f = dev("f");
     let b = dev("b");
     let c = dev("c");
@@ -374,16 +376,13 @@ fn defect_noted_keeps_only_the_first_announcer_and_order_changes_the_member_list
     };
     assert_eq!(hashes(&v1), hashes(&v2));
     assert!(!v1.active().contains(&c.id) && !v2.active().contains(&c.id));
-    // ... DEFECT: different member lists. On v1 the tag was noted under c
-    // (out now): z, a removed device, counts as a member. On v2 it was
-    // noted under b (still a member): z is held back.
-    assert!(
-        v1.active().contains(&z.id),
-        "DEFECT: v1 takes z for a member"
-    );
+    // ... same member list: b (still a member) announced the tag on both,
+    // so z is held back on both, whatever came first.
+    assert!(!v1.active().contains(&z.id), "v1 holds z back");
     assert!(!v2.active().contains(&z.id), "v2 holds z back");
+    assert_eq!(v1.active(), v2.active());
 
-    // It is transient: once the certificate arrives, both agree.
+    // Once the certificate arrives, both still agree.
     v1.pull(&r);
     v2.pull(&r);
     assert!(!v1.active().contains(&z.id));
@@ -535,26 +534,21 @@ fn attempt_leaving_is_not_ended_by_an_unrelated_or_unrooted_removal() {
     assert!(l.store.farewell_delivered(&[own[0].hash]).unwrap());
 }
 
-/// Known low item C1, worse than described. A device `m` that was removed
-/// (but `l` does not know it yet) forges a removal of `l` (it is rooted, so
-/// the removal counts: 13.7.1) and answers `l`'s connection with a refusal
-/// that carries it. In that single refusal `l` (1) learns it is out, (2)
-/// enters leaving, (3) sees "a member" show "a removal it holds as its
-/// reason" and ends leaving (`handle_reject`, sync.rs:395-406). Nothing
-/// of it reaches the honest members: `l` signed no removal of itself (the
-/// cut-off is on its log, so `farewell` signs nothing), so `own_leave_ops`
-/// is empty and `deliver_farewell` sends nothing, and after
-/// `reset_to_solo` the certificate is gone from `l` (`clear_circle_state`
-/// drops `cuts`), so `own_leave_op` has nothing to answer the members'
-/// connections with either. The members keep `l` on their list for good.
+/// C1 / B1. A device `m` that was removed (but `l` does not know it yet)
+/// forges a removal of `l` (it is rooted, so the removal counts: 13.7.1)
+/// and answers `l`'s connection with a refusal that carries it. In that
+/// single refusal `l` learns it is out, enters leaving, and ends leaving
+/// at once (`m` is "a member" to `l` and shows a removal `l` holds as its
+/// reason). Before the fix the explanation was lost with the reset and
+/// the honest members kept `l` on their list for good.
 ///
-/// Correct behaviour: whatever explains why a device is out must not be
-/// lost when its leave ends: either do not count a confirmation from a
-/// device that is not shown to hold it *and* keep presenting it, or keep
-/// the explanation (certificates) after the reset and send it with every
-/// `CircleMismatch` refusal and with the farewell to the mailboxes.
+/// Fixed (18.2 B1 (a)): when the leave ends, the certificate is kept for
+/// the old circle (`farewell_for`), mailed and shown with every
+/// `CircleMismatch` refusal; an honest member that takes it in drops `l`.
+/// Not done (B1 (b)): `m` itself can still confirm the end of the leave,
+/// so `l` still goes off on its own at once (accepted residual risk).
 #[test]
-fn defect_c1_a_removed_device_can_eject_a_member_silently() {
+fn fixed_c1_a_removed_device_ejects_a_member_but_the_members_learn_it() {
     let a = dev("a");
     let l = dev("l");
     let m = dev("m");
@@ -590,22 +584,34 @@ fn defect_c1_a_removed_device_can_eject_a_member_silently() {
         .iter()
         .filter_map(|g| g.last().map(|op| op.hash))
         .collect();
-    assert!(
-        l.store.farewell_delivered(&shown).unwrap(),
-        "DEFECT: the removed device itself confirms the end of the leave"
+    // Still so (B1 (b) not done): the removed device itself confirms the
+    // end of the leave.
+    assert!(l.store.farewell_delivered(&shown).unwrap());
+    assert!(l.store.own_leave_ops().unwrap().is_empty());
+    // `finish_leave`: the explanation is kept for the old circle and
+    // returned (to be mailed).
+    let (mailed, _) = l.store.end_leave().unwrap().expect("was leaving");
+    assert!(!l.store.leaving().unwrap());
+    assert_ne!(l.circle(), old_circle);
+    let shows_removal = |groups: &[Vec<Op>]| {
+        groups
+            .iter()
+            .any(|g| g.last().map(|op| op.hash) == Some(removal.hash))
+    };
+    assert!(shows_removal(&mailed), "the mailed farewell carries it");
+    let kept = l.store.farewell_for(&old_circle).unwrap();
+    assert!(shows_removal(&kept), "kept for the old circle");
+    assert_eq!(
+        l.store.own_leave_op(&old_circle).unwrap().map(|op| op.hash),
+        Some(removal.hash)
     );
-    // `finish_leave`: nothing to mail, then the reset.
-    assert!(
-        l.store.own_leave_ops().unwrap().is_empty(),
-        "DEFECT: deliver_farewell has nothing to send"
-    );
-    l.store.reset_to_solo().unwrap();
-    assert!(
-        l.store.own_leave_op(&old_circle).unwrap().is_none(),
-        "DEFECT: nothing left to answer the old members with"
-    );
-    // The honest members never learn it.
+    // What an old member gets from the refusal (or the mailbox): it learns
+    // that l is out.
     assert!(a.active().contains(&l.id) && h.active().contains(&l.id));
+    a.groups(&kept);
+    h.groups(&mailed);
+    assert!(!a.active().contains(&l.id), "a learns l is out");
+    assert!(!h.active().contains(&l.id), "h learns l is out");
 }
 
 // ================================================================ B. "undecided" vs "out for good"
@@ -697,18 +703,15 @@ fn attempt_a_removed_device_cannot_stay_undecided() {
     assert_eq!(a.delivery(&msg, &w.id), DeliveryState::Waiting);
 }
 
-/// B, `cancel_undelivered` is only called when the *active* set changes
-/// (`finish_outcome`, store.rs:3321). A recipient that goes from
-/// "undecided" (not active, deliveries kept) to "out for good" without
-/// passing through "active" keeps its deliveries `waiting` (until the
-/// TTL), and `outgoing_to` still lists them: should the device become a
-/// member again (a new admission), they are sent to it.
+/// B (B5 / L2). Before the fix `cancel_undelivered` was only called when
+/// the *active* set changed, so a recipient that went from "undecided" to
+/// "out for good" without passing through "active" kept its deliveries
+/// `waiting`, and got them should it be admitted again.
 ///
-/// Correct behaviour (2026-11-18 decision): "out for good → cancelled".
-/// Recompute `not_out_for_good` whenever the evaluation changed, not only
-/// when the active set did.
+/// Fixed (18.1 L2): after every change of the evaluation the deliveries to
+/// devices that are out for good are cancelled, and stay cancelled.
 #[test]
-fn defect_undecided_then_out_for_good_keeps_its_deliveries() {
+fn fixed_undecided_then_out_for_good_loses_its_deliveries() {
     let a = dev("a");
     let b = dev("b");
     let c = dev("c");
@@ -738,13 +741,9 @@ fn defect_undecided_then_out_for_good_keeps_its_deliveries() {
     assert!(out.forked.is_empty(), "b is not active here any more");
     assert!(!a.store.not_out_for_good().unwrap().contains(&d.id));
     assert!(!a.active().contains(&d.id));
-    // DEFECT: d is out for good, but its delivery is still waiting.
-    assert_eq!(
-        a.delivery(&msg, &d.id),
-        DeliveryState::Waiting,
-        "DEFECT: should be Cancelled"
-    );
-    // Should a admit d again, the old message goes to it.
+    // d is out for good: its delivery is cancelled.
+    assert_eq!(a.delivery(&msg, &d.id), DeliveryState::Cancelled);
+    // Should a admit d again, the old message does not go to it.
     a.add(&d);
     assert!(a.active().contains(&d.id));
     assert!(a
@@ -752,7 +751,8 @@ fn defect_undecided_then_out_for_good_keeps_its_deliveries() {
         .outgoing_to(&d.id)
         .unwrap()
         .iter()
-        .any(|o| o.id() == msg.id()));
+        .all(|o| o.id() != msg.id()));
+    assert_eq!(a.delivery(&msg, &d.id), DeliveryState::Cancelled);
 }
 
 /// B, `membership_views` did not change the evaluation: for the states a
@@ -795,32 +795,34 @@ fn regression_membership_views_split_keeps_the_member_list() {
 
 // ================================================================ B. MAX_OP_BYTES
 
-/// B, operation size. The ledger only carries membership operations and
-/// device information (largest legitimate payload: a removal announcing
-/// 128 tags, under 5 KiB), but `MAX_OP_BYTES` is still 1 MiB + 8 KiB and
-/// an unknown body is stored and passed on. A member can append
-/// operations of 1 MiB that every device keeps for good and sends to
-/// every device that joins later. (Low: a member in good standing is
-/// trusted, 13.7.5; but it is cheap and permanent.)
+/// B (B3), operation size. Before the fix `MAX_OP_BYTES` was 1 MiB + 8 KiB
+/// and a member could append operations of 1 MiB that every device kept
+/// for good and passed on to every device that joined later.
+///
+/// Fixed (18.2 B3): `MAX_OP_BYTES` is 16 KiB; a 1 MiB operation does not
+/// verify, so it never reaches the ledger (one under the limit still does).
 #[test]
-fn defect_ledger_takes_megabyte_operations_from_a_member() {
+fn fixed_ledger_refuses_megabyte_operations_from_a_member() {
     let a = dev("a");
     let b = dev("b");
     let late = dev("late");
     b.join(&a);
     sync_all(&[&a, &b]);
+    assert_eq!(MAX_OP_BYTES, 16 * 1024);
     let (seq, prev) = a.tip(&b.id);
+    let huge = big_signed(&b.sk, seq + 1, prev, 1024 * 1024);
+    assert!(huge.payload.len() > 1024 * 1024);
+    assert!(Op::verify(&huge).is_err(), "a 1 MiB operation is refused");
+    // Under the limit: taken as before (that is all a member can add).
     let op = big_op(&b.sk, seq + 1, prev, MAX_OP_BYTES - 200);
-    assert!(op.payload.len() > 1024 * 1024);
+    assert!(op.payload.len() <= MAX_OP_BYTES);
     let out = a.ingest(std::slice::from_ref(&op));
-    assert_eq!(out.applied.len(), 1, "DEFECT: committed to the ledger");
-    // Passed on to a device that joins later.
+    assert_eq!(out.applied.len(), 1);
     late.join(&a);
-    assert_eq!(late.store.max_seq(&b.id).unwrap(), seq + 1);
     assert!(late
         .all_ops()
         .iter()
-        .any(|o| o.hash == op.hash && o.payload.len() > 1024 * 1024));
+        .all(|o| o.payload.len() <= MAX_OP_BYTES));
 }
 
 // ================================================================ node-level
@@ -870,16 +872,19 @@ async fn dial_raw(
     (ep, conn)
 }
 
-/// C1 end to end (see `defect_c1_a_removed_device_can_eject_a_member_silently`).
+/// C1 / B1 end to end (see
+/// `fixed_c1_a_removed_device_ejects_a_member_but_the_members_learn_it`).
 /// `m` was removed while `l` was away. `m`'s key dials `l` (which still
 /// takes `m` for a member and accepts the session), then sends one
 /// `Reject{NotMember}` frame carrying a removal of `l` that `m` signed
-/// itself. `l` takes it in, is out, and since the "member" `m` shows a
-/// removal `l` holds as its reason, ends its leave at once: it is on its
-/// own. The member that stayed never learns it: it keeps `l` on its list
-/// although `l` answers it from another circle, with nothing to show.
+/// itself. `l` takes it in, is out, and (B1 (b) not done) ends its leave at
+/// once: it is on its own. Before the fix the member that stayed never
+/// learned it.
+///
+/// Fixed (18.2 B1 (a)): `l` answers `a` from its new circle with the kept
+/// certificate, and `a` drops `l`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn node_defect_c1_a_removed_device_ejects_a_member_and_nobody_learns_it() {
+async fn node_fixed_c1_a_removed_device_ejects_a_member_and_the_members_learn_it() {
     let relay = relay().await;
     let a = Peer::start("alpha", Opts::relay(&relay)).await;
     let l = Peer::start("lima", Opts::relay(&relay)).await;
@@ -949,20 +954,17 @@ async fn node_defect_c1_a_removed_device_ejects_a_member_and_nobody_learns_it() 
         .await
         .unwrap();
     let ok = wait_until(LONG, || alone(&l)).await;
-    assert!(ok, "DEFECT: l is on its own: {:?}", l.circle());
+    assert!(ok, "l is on its own (B1 (b) not done): {:?}", l.circle());
     assert_ne!(l.circle().unwrap().id, circle);
     conn.close(0u32.into(), b"");
     ep.close().await;
 
-    // a comes back and reaches l: l answers from its new circle with
-    // nothing to show. a keeps l (DEFECT).
+    // a comes back and reaches l: l answers from its new circle with the
+    // kept certificate. a learns that l is out.
     let a = a.start().await;
-    tokio::time::sleep(Duration::from_secs(8)).await;
-    assert!(
-        members(&a).contains(&l_id),
-        "DEFECT: a still lists l: {:?}",
-        a.circle()
-    );
+    let ok = wait_until(LONG, || !members(&a).contains(&l_id)).await;
+    assert!(ok, "a still lists l: {:?}", a.circle());
+    assert_eq!(members(&a), vec![a.id()]);
 }
 
 // ---------------------------------------------------------------- server for deliver_farewell
@@ -1304,6 +1306,18 @@ fn padded_add(
     auth: Tag,
     pad: usize,
 ) -> Op {
+    Op::verify(&padded_add_signed(sk, seq, circle, device, auth, pad)).unwrap()
+}
+
+/// The signed form of [`padded_add`], not checked.
+fn padded_add_signed(
+    sk: &SecretKey,
+    seq: u64,
+    circle: CircleId,
+    device: DeviceId,
+    auth: Tag,
+    pad: usize,
+) -> proto::SignedOp {
     let mut payload = proto::OpPayload {
         author: sk.public().as_bytes().to_vec(),
         seq,
@@ -1325,7 +1339,7 @@ fn padded_add(
     let mut input = ferrybeam_core::op::OP_DOMAIN.to_vec();
     input.extend_from_slice(&payload);
     let signature = sk.sign(&input).to_bytes().to_vec();
-    Op::verify(&proto::SignedOp { payload, signature }).unwrap()
+    proto::SignedOp { payload, signature }
 }
 
 /// B, size of what is kept and passed on. A removed device is still rooted
@@ -1339,11 +1353,12 @@ fn padded_add(
 /// Up to two per tag held. 13.6 ("retention is bounded") holds in count,
 /// not in bytes.
 ///
-/// Correct behaviour: a byte limit per certificate (and per operation:
-/// legitimate ledger operations are under 5 KiB, under 1 KiB without
-/// `learned`), so that a certificate is at most a few hundred KiB.
+/// Fixed (18.2 B2 and B3): an operation is at most 16 KiB (the 60 KiB
+/// admissions of the original attack no longer verify) and a certificate
+/// at most 256 KiB; a larger one (here: 40 admissions of 15 KiB) is not
+/// taken, so it neither counts nor is kept nor handed on.
 #[test]
-fn defect_a_certificate_can_be_megabytes_and_travels_in_every_session() {
+fn fixed_a_certificate_cannot_be_megabytes() {
     let f = dev("f");
     let m = dev("m");
     let v = dev("v");
@@ -1358,12 +1373,26 @@ fn defect_a_certificate_can_be_megabytes_and_travels_in_every_session() {
     assert!(!v.active().contains(&m.id));
     let circle = v.circle();
 
-    // m mints 120 identities, one below the other, each admission padded
-    // to 60 KiB; the last one removes t.
-    let mut auth = v.tags(&m.id)[0];
+    // The original attack: admissions padded to 60 KiB do not verify any
+    // more.
+    let k0 = SecretKey::generate();
+    let m_tag = v.tags(&m.id)[0];
+    assert!(Op::verify(&padded_add_signed(
+        &m.sk,
+        10_000,
+        circle,
+        DeviceId::from(k0.public()),
+        m_tag,
+        60 * 1024,
+    ))
+    .is_err());
+
+    // m mints 40 identities, one below the other, each admission padded
+    // to 15 KiB (under the operation limit); the last one removes t.
+    let mut auth = m_tag;
     let mut signer = m.sk.clone();
     let mut group = Vec::new();
-    for i in 0..120u64 {
+    for i in 0..40u64 {
         let k = SecretKey::generate();
         let add = padded_add(
             &signer,
@@ -1371,7 +1400,7 @@ fn defect_a_certificate_can_be_megabytes_and_travels_in_every_session() {
             circle,
             DeviceId::from(k.public()),
             auth,
-            60 * 1024,
+            15 * 1024,
         );
         auth = add.hash;
         group.push(add);
@@ -1396,18 +1425,15 @@ fn defect_a_certificate_can_be_megabytes_and_travels_in_every_session() {
     .unwrap();
     group.push(removal);
     let bytes: usize = group.iter().map(Op::wire_len).sum();
-    assert!(
-        bytes > 7 * 1024 * 1024 && bytes < 8 * 1024 * 1024,
-        "{bytes}"
-    );
-    // It arrives once (one frame), and counts: t is out (13.7.1).
-    assert!(v.groups(&[group]).members_changed);
-    assert!(!v.active().contains(&t.id));
-    // DEFECT: v keeps it, and hands it on whole every time.
+    assert!(bytes > 512 * 1024, "{bytes}");
+    // It arrives, but is not taken: t stays a member.
+    assert!(!v.groups(&[group]).members_changed);
+    assert!(v.active().contains(&t.id));
+    // Nothing large is kept or handed on.
     let tail: usize = v.tail().iter().flatten().map(Op::wire_len).sum();
-    assert!(tail > 7 * 1024 * 1024, "DEFECT: the tail is {tail} bytes");
+    assert!(tail < 256 * 1024, "the tail is {tail} bytes");
     let fresh = dev("fresh");
     fresh.join(&v);
     let fresh_tail: usize = fresh.tail().iter().flatten().map(Op::wire_len).sum();
-    assert!(fresh_tail > 7 * 1024 * 1024, "and so does every joiner");
+    assert!(fresh_tail < 256 * 1024, "{fresh_tail}");
 }

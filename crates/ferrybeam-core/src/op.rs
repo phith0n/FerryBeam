@@ -20,10 +20,10 @@ use crate::{
 pub const OP_DOMAIN: &[u8] = b"ferrybeam/op/2\0";
 /// Domain separation prefix of operation hashes.
 const HASH_DOMAIN: &[u8] = b"ferrybeam/op-hash/1\0";
-/// Largest encoded operation payload accepted from a peer. (Unchanged
-/// since operations carried text; the ledger now holds small operations
-/// only, but an operation of a newer version may be larger.)
-pub const MAX_OP_BYTES: usize = 1024 * 1024 + 8 * 1024;
+/// Largest encoded operation payload accepted from a peer. The ledger holds
+/// membership operations and device information only: the largest
+/// legitimate one (a removal announcing 128 tags) is under 5 KiB.
+pub const MAX_OP_BYTES: usize = 16 * 1024;
 /// Largest device name (bytes).
 pub const MAX_DEVICE_NAME_BYTES: usize = 128;
 /// Largest relay url (bytes).

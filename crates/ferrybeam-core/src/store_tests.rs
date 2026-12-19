@@ -1766,17 +1766,26 @@ fn pending_of(d: &Dev, author: &DeviceId) -> i64 {
 #[test]
 fn waiting_area_is_bounded_in_bytes_and_drops_the_oldest_first() {
     let a = dev("a");
-    let strangers: Vec<Dev> = (0..40).map(|i| dev(&format!("s{i}"))).collect();
+    // Operations are at most 16 KiB now: three strangers with 900 each
+    // (about 14 MiB per stranger) overflow the 32 MiB area.
+    const PER: u64 = 900;
+    let size = crate::op::MAX_OP_BYTES - 256;
+    let strangers: Vec<Dev> = (0..3).map(|i| dev(&format!("s{i}"))).collect();
     let mut stashed = 0u64;
     for (i, s) in strangers.iter().enumerate() {
-        // About 1 MiB each (the most an operation may hold).
-        let op = big_op(&s.sk, 1, ZERO, 1024 * 1024);
-        let out = a.store.ingest(&[op], 1_000 + i as u64).unwrap();
-        assert!(out.is_noop());
-        stashed += out.stashed_bytes;
-        let (stats, real) = pending_totals(&a);
-        assert_eq!(stats, real, "statistics follow the table");
-        assert!(real.1 <= MAX_PENDING_BYTES, "{} bytes waiting", real.1);
+        for j in 0..PER {
+            // Not linkable (a predecessor nobody has): they wait.
+            let op = big_op(&s.sk, 2 + j, [7; 32], size);
+            let at = 1_000 * (i as u64 + 1) + j;
+            let out = a.store.ingest(&[op], at).unwrap();
+            assert!(out.is_noop());
+            stashed += out.stashed_bytes;
+            if j % 100 == 0 || j == PER - 1 {
+                let (stats, real) = pending_totals(&a);
+                assert_eq!(stats, real, "statistics follow the table");
+                assert!(real.1 <= MAX_PENDING_BYTES, "{} bytes waiting", real.1);
+            }
+        }
     }
     assert!(
         stashed > MAX_PENDING_BYTES as u64,
@@ -1784,10 +1793,10 @@ fn waiting_area_is_bounded_in_bytes_and_drops_the_oldest_first() {
     );
     // The oldest were dropped, the newest are kept.
     assert_eq!(pending_of(&a, &strangers[0].id), 0);
-    assert_eq!(pending_of(&a, &strangers[39].id), 1);
+    assert_eq!(pending_of(&a, &strangers[2].id), PER as i64);
     // The same operation again is not counted twice.
-    let again = big_op(&strangers[39].sk, 1, ZERO, 1024 * 1024);
-    let out = a.store.ingest(&[again], 2_000).unwrap();
+    let again = big_op(&strangers[2].sk, 2 + PER - 1, [7; 32], size);
+    let out = a.store.ingest(&[again], 5_000).unwrap();
     assert_eq!(out.stashed_bytes, 0);
 }
 
@@ -2452,9 +2461,10 @@ fn p6_a_retraction_by_somebody_else_does_nothing() {
     // The same retraction arriving first is kept, but does not stop the
     // message.
     let later = a.say(SendTo::Devices(vec![b.id]), "later");
+    // (A retraction is written after its target: its stamp is later.)
     let r2 = c.forge_msg(
         c.circle(),
-        1 << 41,
+        later.stamp + 1,
         vec![b.id],
         MsgBody::Retract { target: later.id() },
     );
@@ -2696,12 +2706,15 @@ fn p2_an_undecided_recipient_keeps_its_deliveries() {
     );
     assert_eq!(a.delivery(&msg, &d.id), DeliveryState::Waiting, "kept");
     assert_eq!(a.delivery(&msg, &c.id), DeliveryState::Waiting);
-    // Meanwhile nothing of d is taken in.
+    // Meanwhile nothing of d is taken in, and nothing is answered (review
+    // finding L1: the reason is a passing one, d tries again later).
     let from_d = d.say(SendTo::Devices(vec![a.id]), "from d");
     assert_eq!(
         a.hear(std::slice::from_ref(&from_d), Some(d.id)),
-        vec![Verdict::Refused]
+        vec![Verdict::Later]
     );
+    assert!(!a.holds(&from_d.id()));
+    assert_eq!(d.delivery(&from_d, &a.id), DeliveryState::Waiting);
     // The rest of b's log arrives: the cut-off checks out, d counts again,
     // and what waited for it goes.
     a.pull(&c);
@@ -2726,9 +2739,578 @@ fn p2_an_undecided_recipient_keeps_its_deliveries() {
         vec![msg.id()]
     );
     assert_eq!(a.delivery(&msg, &d.id), DeliveryState::Delivered);
+    // What d wrote meanwhile goes now.
+    assert_eq!(
+        a.hear(std::slice::from_ref(&from_d), Some(d.id)),
+        vec![Verdict::Received]
+    );
+    assert!(a.holds(&from_d.id()));
     // A removal of d now is for good.
     let later = a.say(SendTo::All, "later");
     a.remove(&d.id);
     assert_eq!(a.delivery(&later, &d.id), DeliveryState::Cancelled);
     assert_eq!(a.delivery(&later, &c.id), DeliveryState::Waiting);
+}
+
+// ---------------------------------------------------------------- review fixes
+//
+// `docs/p2p-design.md` 18: one test (at least) per finding that was fixed.
+
+/// A message of `sk` signed by hand from raw fields (bodies `Msg::create`
+/// refuses to build).
+fn raw_msg(
+    sk: &SecretKey,
+    circle: CircleId,
+    stamp: u64,
+    to: &[DeviceId],
+    body: Option<proto::msg_payload::Body>,
+) -> proto::SignedMsg {
+    use prost::Message;
+    let mut to = to.to_vec();
+    to.sort();
+    let payload = proto::MsgPayload {
+        circle_id: circle.as_bytes().to_vec(),
+        author: sk.public().as_bytes().to_vec(),
+        stamp,
+        recipients: to.iter().map(|d| d.as_bytes().to_vec()).collect(),
+        to_all: false,
+        body,
+    }
+    .encode_to_vec();
+    let mut input = crate::msg::MSG_DOMAIN.to_vec();
+    input.extend_from_slice(&payload);
+    let signature = sk.sign(&input).to_bytes().to_vec();
+    proto::SignedMsg { payload, signature }
+}
+
+/// The trio, and d admitted by b; b writes on, c gets that part of b's log
+/// and removes b at its end: for a, d is undecided (below a cut-off a
+/// cannot check yet).
+fn undecided_d() -> (Dev, Dev, Dev, Dev) {
+    let (a, b, c) = trio();
+    let d = dev("d");
+    d.join(&b);
+    d.note("d");
+    sync_all(&[&a, &b, &c, &d]);
+    b.note("b1");
+    b.note("b2");
+    c.pull(&b);
+    (a, b, c, d)
+}
+
+/// M1: a text over 1 MiB, or a file entry over a field limit, is malformed
+/// and refused before it gets anywhere; a body of a kind this version does
+/// not know is acknowledged and not kept (nothing invisible piles up).
+#[test]
+fn m1_oversized_bodies_are_refused_and_unknown_ones_not_kept() {
+    let (a, b, c) = trio();
+    let circle = b.circle();
+    let long = raw_msg(
+        &c.sk,
+        circle,
+        hlc::compose(now(), 0),
+        &[b.id],
+        Some(proto::msg_payload::Body::Text(proto::TextBody {
+            text: "x".repeat(crate::msg::MAX_TEXT_BYTES + 100),
+        })),
+    );
+    assert!(matches!(Msg::verify(&long), Err(Error::Protocol(_))));
+    let unknown = Msg::verify(&raw_msg(
+        &c.sk,
+        circle,
+        hlc::compose(now(), 1),
+        &[b.id],
+        None,
+    ))
+    .unwrap();
+    assert_eq!(unknown.body, MsgBody::Unknown);
+    let before = b.store.msg_count().unwrap();
+    for via in [Some(c.id), None] {
+        assert_eq!(
+            b.hear(std::slice::from_ref(&unknown), via),
+            vec![Verdict::Received]
+        );
+    }
+    assert_eq!(b.store.msg_count().unwrap(), before, "not kept");
+    let out = b
+        .store
+        .receive_msgs(std::slice::from_ref(&unknown), None, now())
+        .unwrap();
+    assert_eq!(out.accepted, 0, "nothing new");
+    let _ = a;
+}
+
+/// L1: a passing reason (an author whose standing is undecided here, a
+/// device in the middle of joining) gets no answer, so the author keeps
+/// the message and sends it again; final reasons are still refused.
+#[test]
+fn l1_passing_reasons_get_no_answer() {
+    let (a, _b, c, d) = undecided_d();
+    let removal = c.remove(&_b.id).remove(0);
+    a.ingest(std::slice::from_ref(&removal));
+    assert!(!a.active().contains(&d.id));
+    let from_d = d.say(SendTo::Devices(vec![a.id]), "from d");
+    for via in [Some(d.id), None] {
+        assert_eq!(
+            a.hear(std::slice::from_ref(&from_d), via),
+            vec![Verdict::Later]
+        );
+    }
+    assert!(!a.holds(&from_d.id()));
+    // Out for good (removed): refused.
+    let x = dev("x");
+    let gone = x.forge_msg(
+        a.circle(),
+        hlc::compose(now(), 0),
+        vec![a.id],
+        MsgBody::Text { text: "x".into() },
+    );
+    assert_eq!(
+        a.hear(std::slice::from_ref(&gone), None),
+        vec![Verdict::Refused]
+    );
+    // Joining: nothing now, nothing final.
+    let host = dev("host");
+    let joiner = dev("joiner");
+    let add = host.add(&joiner);
+    joiner
+        .store
+        .begin_join(&host.store.snapshot().unwrap(), &add, host.id, now())
+        .unwrap();
+    let m = host.forge_msg(
+        host.circle(),
+        hlc::compose(now(), 0),
+        vec![joiner.id],
+        MsgBody::Text { text: "hi".into() },
+    );
+    for via in [Some(host.id), None] {
+        assert_eq!(
+            joiner.hear(std::slice::from_ref(&m), via),
+            vec![Verdict::Later]
+        );
+    }
+    // Leaving: final.
+    let (p, q, _r) = trio();
+    let to_q = p.say(SendTo::Devices(vec![q.id]), "to q");
+    q.store.begin_leave(&q.sk).unwrap();
+    assert_eq!(
+        q.hear(std::slice::from_ref(&to_q), Some(p.id)),
+        vec![Verdict::Refused]
+    );
+}
+
+/// L2 / B5: a recipient that goes from "undecided" to "out for good"
+/// without ever being a member again loses its undelivered messages.
+#[test]
+fn l2_undecided_then_out_for_good_is_cancelled() {
+    let (a, b, c, d) = undecided_d();
+    let msg = a.say(SendTo::All, "for everybody");
+    let removal = c.remove(&b.id).remove(0);
+    a.ingest(std::slice::from_ref(&removal));
+    assert_eq!(a.delivery(&msg, &d.id), DeliveryState::Waiting, "undecided");
+    let active_before = a.active();
+    // c removes d too; a learns it: the member list does not change (d
+    // was not a member here), d is out for good now.
+    let removal_of_d = c.remove(&d.id);
+    a.ingest(&removal_of_d);
+    a.pull(&c);
+    assert_eq!(a.active(), active_before);
+    assert!(!a.store.not_out_for_good().unwrap().contains(&d.id));
+    assert_eq!(a.delivery(&msg, &d.id), DeliveryState::Cancelled);
+    assert!(!a.store.owes(&d.id, msg.stamp).unwrap());
+    // A fork proof that voids the tag d hangs on does the same (B5).
+    let (a2, b2, c2, d2) = undecided_d();
+    let msg2 = a2.say(SendTo::All, "for everybody");
+    let removal2 = c2.remove(&b2.id).remove(0);
+    a2.ingest(std::slice::from_ref(&removal2));
+    assert_eq!(a2.delivery(&msg2, &d2.id), DeliveryState::Waiting);
+    let (bs, _) = a2.tip(&b2.id);
+    let held = a2.store.op_at(&b2.id, bs).unwrap().unwrap();
+    let rival = b2.forge(bs, held.prev, note_body("rival"));
+    a2.ingest(std::slice::from_ref(&rival));
+    assert!(!a2.store.not_out_for_good().unwrap().contains(&d2.id));
+    assert_eq!(a2.delivery(&msg2, &d2.id), DeliveryState::Cancelled);
+}
+
+/// L3: made-up recipients do not become conversations, and have no name.
+#[test]
+fn l3_made_up_recipients_make_no_conversations() {
+    let (a, b, c) = trio();
+    let mut to: Vec<DeviceId> = (0..20)
+        .map(|_| DeviceId::from(SecretKey::generate().public()))
+        .collect();
+    to.push(b.id);
+    let msg = c.forge_msg(
+        c.circle(),
+        hlc::compose(now(), 0),
+        to,
+        MsgBody::Text {
+            text: "spam".into(),
+        },
+    );
+    assert_eq!(
+        b.hear(std::slice::from_ref(&msg), Some(c.id)),
+        vec![Verdict::Received]
+    );
+    let list = b.store.conversations().unwrap();
+    // "All devices", a and c only.
+    assert_eq!(
+        list.len(),
+        3,
+        "{:?}",
+        list.iter().map(|c| c.scope).collect::<Vec<_>>()
+    );
+    let item = b.store.item(&msg.id()).unwrap().unwrap();
+    assert_eq!(item.recipients.len(), 21, "the list is shown as it is");
+    let unknown: Vec<_> = item.recipients.iter().filter(|r| !r.is_self).collect();
+    assert!(unknown
+        .iter()
+        .all(|r| r.name.is_empty() && r.platform.is_none()));
+    let _ = a;
+}
+
+/// L4: a retraction of a message "from the future" (its stamp later than
+/// the retraction's own, beyond a small margin) is not kept: predicted ids
+/// cannot be blocked ahead. An honest retraction that came first still is.
+#[test]
+fn l4_retractions_of_future_messages_are_not_kept() {
+    let (a, b, c) = trio();
+    let circle = b.circle();
+    let ahead = hlc::compose(now() + 10_000, 0);
+    let early = c.forge_msg(
+        circle,
+        hlc::compose(now(), 0),
+        vec![b.id],
+        MsgBody::Retract {
+            target: ItemId::new(a.id, ahead),
+        },
+    );
+    assert_eq!(
+        b.hear(std::slice::from_ref(&early), Some(c.id)),
+        vec![Verdict::Received]
+    );
+    assert_eq!(b.store.saved_retracts().unwrap(), 0, "dropped");
+    // The honest case: c saw the message, withdraws it, b gets the
+    // retraction first.
+    let msg = a.say(SendTo::Devices(vec![b.id, c.id]), "seen by c");
+    c.hear(std::slice::from_ref(&msg), Some(a.id));
+    let (_, r) = c.store.delete_everywhere(&c.sk, &msg.id()).unwrap();
+    let r = r.unwrap();
+    assert!(r.stamp > msg.stamp);
+    b.hear(std::slice::from_ref(&r), None);
+    assert_eq!(b.store.saved_retracts().unwrap(), 1);
+    b.hear(std::slice::from_ref(&msg), Some(a.id));
+    assert!(!b.holds(&msg.id()));
+}
+
+/// H1: a retraction kept for later acts only while its sender is a member,
+/// and the retractions of a device that is out for good are dropped.
+#[test]
+fn h1_kept_retractions_of_a_removed_party_do_nothing() {
+    let (a, b, c) = trio();
+    let circle = b.circle();
+    let old = a.say(SendTo::All, "written before anybody knew");
+    let r = c.forge_msg(
+        circle,
+        old.stamp + 1,
+        vec![a.id, b.id],
+        MsgBody::Retract { target: old.id() },
+    );
+    b.hear(std::slice::from_ref(&r), None);
+    assert_eq!(b.store.saved_retracts().unwrap(), 1);
+    b.remove(&c.id);
+    assert_eq!(b.store.saved_retracts().unwrap(), 0, "dropped with c");
+    // And should one still be around when the message arrives (here: the
+    // sender is undecided when it arrives), it does not act unless the
+    // sender is a member at that moment.
+    assert_eq!(
+        b.hear(std::slice::from_ref(&old), Some(a.id)),
+        vec![Verdict::Received]
+    );
+    assert!(b.holds(&old.id()));
+    let (a2, b2, c2, d2) = undecided_d();
+    let msg = a2.say(SendTo::All, "to everybody");
+    let rd = d2.forge_msg(
+        a2.circle(),
+        msg.stamp + 1,
+        vec![a2.id],
+        MsgBody::Retract {
+            target: ItemId::new(c2.id, msg.stamp + 5),
+        },
+    );
+    a2.hear(std::slice::from_ref(&rd), Some(d2.id));
+    assert_eq!(a2.store.saved_retracts().unwrap(), 1, "d is a member yet");
+    let removal = c2.remove(&b2.id).remove(0);
+    a2.ingest(std::slice::from_ref(&removal));
+    assert_eq!(a2.store.saved_retracts().unwrap(), 1, "undecided: kept");
+    let target = c2.forge_msg(
+        a2.circle(),
+        msg.stamp + 5,
+        vec![a2.id, d2.id],
+        MsgBody::Text { text: "t".into() },
+    );
+    assert_eq!(
+        a2.hear(std::slice::from_ref(&target), Some(c2.id)),
+        vec![Verdict::Received]
+    );
+    assert!(
+        a2.holds(&target.id()),
+        "d is not a member now: its word does not count"
+    );
+}
+
+/// H6: what is still owed to a recipient is known at the moment of
+/// writing to the connection (the session checks it before each frame).
+#[test]
+fn h6_what_is_owed_follows_deletion_and_answers() {
+    let (a, b, _c) = trio();
+    let msg = a.say(SendTo::Devices(vec![b.id]), "x");
+    assert!(a.store.owes(&b.id, msg.stamp).unwrap());
+    a.store.mark_mailed(&b.id, &[msg.stamp]).unwrap();
+    assert!(
+        a.store.owes(&b.id, msg.stamp).unwrap(),
+        "mailed: sent again to confirm"
+    );
+    a.store
+        .apply_acks(&b.id, &[(msg.id(), proto::MsgAckState::Received)])
+        .unwrap();
+    assert!(!a.store.owes(&b.id, msg.stamp).unwrap());
+    let other = a.say(SendTo::Devices(vec![b.id]), "y");
+    a.store.delete_msg(&other.id()).unwrap();
+    assert!(!a.store.owes(&b.id, other.stamp).unwrap());
+}
+
+/// B2: a certificate (removal with the admissions that root its signer)
+/// larger than 256 KiB is not taken, whatever the way it comes.
+#[test]
+fn b2_oversized_certificates_are_not_taken() {
+    let f = dev("f");
+    let m = dev("m");
+    let v = dev("v");
+    let t = dev("t");
+    for d in [&m, &v, &t] {
+        d.join(&f);
+    }
+    sync_all(&[&f, &m, &v, &t]);
+    f.remove(&m.id);
+    v.pull(&f);
+    let circle = v.circle();
+    // m mints a chain of identities, each admission padded to near the
+    // operation limit; the last one removes t.
+    let mut auth = v.tags(&m.id)[0];
+    let mut signer = m.sk.clone();
+    let mut group = Vec::new();
+    for i in 0..20u64 {
+        let k = SecretKey::generate();
+        let body = OpBody::MemberAdd {
+            circle,
+            device: DeviceId::from(k.public()),
+            name: "n".repeat(crate::op::MAX_DEVICE_NAME_BYTES),
+            platform: Platform::Cli,
+            auth,
+        };
+        let add = padded(&signer, 10_000 + i, body, crate::op::MAX_OP_BYTES - 1024);
+        auth = add.hash;
+        group.push(add);
+        signer = k;
+    }
+    let t_tag = v.tags(&t.id)[0];
+    let removal = Op::create(
+        &signer,
+        1,
+        hlc::compose(1, 0),
+        ZERO,
+        OpBody::MemberRemove {
+            circle,
+            device: t.id,
+            auth,
+            tags: vec![t_tag],
+            cutoff_seq: 0,
+            cutoff_hash: ZERO,
+        },
+    )
+    .unwrap();
+    group.push(removal.clone());
+    let bytes: usize = group.iter().map(Op::wire_len).sum();
+    assert!(bytes > MAX_CERTIFICATE_BYTES, "{bytes}");
+    assert!(!v.groups(std::slice::from_ref(&group)).members_changed);
+    assert!(v.active().contains(&t.id));
+    // Also not as a batch of operations (the mailbox way).
+    v.ingest(&group);
+    assert!(v.active().contains(&t.id));
+    assert!(v
+        .tail()
+        .iter()
+        .all(|g| g.last().map(|o| o.hash) != Some(removal.hash)));
+    // An honest certificate is far below the limit: f's removal of m.
+    assert!(v
+        .tail()
+        .iter()
+        .all(|g| g.iter().map(Op::wire_len).sum::<usize>() < 16 * 1024));
+}
+
+/// An operation of `sk` with `body` whose payload is padded with an unknown
+/// field up to about `size` bytes.
+fn padded(sk: &SecretKey, seq: u64, body: OpBody, size: usize) -> Op {
+    let op = Op::create(sk, seq, hlc::compose(1, 0), [9; 32], body).unwrap();
+    let mut payload = op.payload.clone();
+    let pad = size.saturating_sub(payload.len() + 8);
+    prost::encoding::encode_key(99, prost::encoding::WireType::LengthDelimited, &mut payload);
+    prost::encoding::encode_varint(pad as u64, &mut payload);
+    payload.resize(payload.len() + pad, b'p');
+    let mut input = crate::op::OP_DOMAIN.to_vec();
+    input.extend_from_slice(&payload);
+    let signature = sk.sign(&input).to_bytes().to_vec();
+    Op::verify(&proto::SignedOp { payload, signature }).unwrap()
+}
+
+/// B3: the ledger takes no operation over 16 KiB.
+#[test]
+fn b3_large_operations_are_refused() {
+    let a = dev("a");
+    let b = dev("b");
+    b.join(&a);
+    sync_all(&[&a, &b]);
+    let (seq, prev) = a.tip(&b.id);
+    let fits = big_op(&b.sk, seq + 1, prev, crate::op::MAX_OP_BYTES - 256);
+    assert!(fits.payload.len() <= crate::op::MAX_OP_BYTES);
+    assert_eq!(a.ingest(std::slice::from_ref(&fits)).applied.len(), 1);
+    // One byte more than the limit: refused before anything else.
+    use prost::Message;
+    let mut payload = proto::OpPayload {
+        author: b.sk.public().as_bytes().to_vec(),
+        seq: seq + 2,
+        timestamp: 1,
+        prev: [1; 32].to_vec(),
+        learned: Vec::new(),
+        body: None,
+    }
+    .encode_to_vec();
+    payload.resize(crate::op::MAX_OP_BYTES + 1, 0);
+    let signed = proto::SignedOp {
+        payload,
+        signature: vec![0; 64],
+    };
+    assert!(matches!(Op::verify(&signed), Err(Error::Protocol(_))));
+}
+
+/// B4: every member that announced a tag as removed holds it back, so the
+/// order in which their operations arrived does not change the member list.
+#[test]
+fn b4_any_announcer_holds_a_tag_back_whatever_the_order() {
+    let f = dev("f");
+    let b = dev("b");
+    let c = dev("c");
+    let r = dev("r");
+    let x = dev("x");
+    let v1 = dev("v1");
+    let v2 = dev("v2");
+    for d in [&b, &c, &r, &x, &v1, &v2] {
+        d.join(&f);
+    }
+    sync_all(&[&f, &b, &c, &r, &x, &v1, &v2]);
+    let z = dev("z");
+    z.join(&x);
+    r.pull(&x);
+    r.remove(&z.id);
+    b.pull(&r);
+    c.pull(&r);
+    let nb = b.note("b, after z was removed");
+    let nc = c.note("c, after z was removed");
+    v1.ingest(std::slice::from_ref(&nc));
+    v1.ingest(std::slice::from_ref(&nb));
+    v2.ingest(std::slice::from_ref(&nb));
+    v2.ingest(std::slice::from_ref(&nc));
+    v1.ingest(&x.all_ops());
+    v2.ingest(&x.all_ops());
+    assert!(!v1.active().contains(&z.id) && !v2.active().contains(&z.id));
+    // f removes c (one of the two announcers): b still holds z back, on
+    // both devices.
+    f.remove(&c.id);
+    for v in [&v1, &v2] {
+        v.ingest(&f.all_ops());
+        v.groups(&f.tail());
+    }
+    assert!(!v1.active().contains(&z.id), "b still holds z back on v1");
+    assert!(!v2.active().contains(&z.id));
+    assert_eq!(v1.active(), v2.active());
+    // Both announcements are noted, per announcer.
+    let rows = |d: &Dev| -> i64 {
+        d.store
+            .lock()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM noted", [], |r| r.get(0))
+            .unwrap()
+    };
+    assert_eq!(rows(&v1), 2);
+    assert_eq!(rows(&v2), 2);
+}
+
+/// B1 (a): a device that finds itself removed by a device the others
+/// already removed, and ends its leave on that one's word, keeps the
+/// explanation; a former member that connects later is shown it (with the
+/// "other circle" refusal) and learns that the device is out.
+#[test]
+fn b1_the_explanation_survives_the_end_of_the_leave() {
+    let a = dev("a");
+    let l = dev("l");
+    let m = dev("m");
+    let h = dev("h");
+    for d in [&l, &m, &h] {
+        d.join(&a);
+    }
+    l.note("l's own");
+    sync_all(&[&a, &l, &m, &h]);
+    let old_circle = a.circle();
+    a.remove(&m.id);
+    h.pull(&a);
+    assert!(l.store.is_active_member(&m.id).unwrap());
+    // m (removed, still rooted) removes l and shows it in a refusal.
+    let m_tag = l.tags(&m.id)[0];
+    let l_tag = l.tags(&l.id)[0];
+    let removal = m.forge_removal(1_000, [7; 32], m_tag, &l.id, l_tag, l.tip(&l.id));
+    assert!(l.groups(&[vec![removal.clone()]]).removed_self);
+    assert!(!l.store.farewell(&l.sk).unwrap());
+    assert!(l.store.farewell_delivered(&[removal.hash]).unwrap());
+    // The leave ends (one transaction; a second call changes nothing).
+    let (farewell, _) = l.store.end_leave().unwrap().expect("it was leaving");
+    assert!(l.store.end_leave().unwrap().is_none());
+    assert!(farewell
+        .iter()
+        .any(|g| g.last().map(|o| o.hash) == Some(removal.hash)));
+    assert_ne!(l.circle(), old_circle);
+    // Kept for the old circle.
+    let kept = l.store.farewell_for(&old_circle).unwrap();
+    assert_eq!(kept, farewell);
+    assert_eq!(
+        l.store.own_leave_op(&old_circle).unwrap().map(|o| o.hash),
+        Some(removal.hash)
+    );
+    // a connects to l: l answers "other circle" with it; a learns.
+    assert!(a.active().contains(&l.id));
+    a.groups(&kept);
+    assert!(!a.active().contains(&l.id), "a learned that l is out");
+    // The same as a mailbox envelope (every operation of it in one batch).
+    let flat: Vec<Op> = kept.iter().flatten().cloned().collect();
+    h.ingest(&flat);
+    assert!(!h.active().contains(&l.id), "h learned it from the mailbox");
+}
+
+/// B1 (a), a device that left on its own: its removal of itself is kept
+/// with the explanation too.
+#[test]
+fn b1_a_device_that_left_keeps_its_removal_of_itself() {
+    let a = dev("a");
+    let l = dev("l");
+    l.join(&a);
+    sync_all(&[&a, &l]);
+    let old = l.circle();
+    let (ops, _) = l.store.begin_leave(&l.sk).unwrap();
+    l.store.end_leave().unwrap().unwrap();
+    let kept = l.store.farewell_for(&old).unwrap();
+    assert!(kept
+        .iter()
+        .any(|g| g.last().map(|o| o.hash) == Some(ops[0].hash)));
+    a.groups(&kept);
+    assert!(!a.active().contains(&l.id));
 }

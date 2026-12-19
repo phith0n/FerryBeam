@@ -946,7 +946,8 @@ impl FbNode {
     /// "Delete from all devices": here, then a withdrawal to every other
     /// device the message was between.
     pub fn delete_everywhere(&self, id: FbItemId) -> Result<(), FbError> {
-        Ok(self.node.delete_everywhere(parse_item(&id)?)?)
+        self.node.delete_everywhere(parse_item(&id)?)?;
+        Ok(())
     }
 
     pub fn settings(&self) -> FbSettings {

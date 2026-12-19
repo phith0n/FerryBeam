@@ -7,6 +7,9 @@
 //!   test asserts that it works (so it passes today); the comment says what
 //!   the correct behaviour would be. When the defect is fixed the test
 //!   fails and has to be turned around.
+//! * `fixed_...`: they were `defect_...` / `limit_...` until the fixes of
+//!   `docs/p2p-design.md` section 18; the attack steps are unchanged, the
+//!   assertions now check that the defect no longer happens.
 //! * `holds_...`: the attack was tried and the protection held. The test
 //!   asserts the protection, for regression.
 //!
@@ -524,11 +527,11 @@ fn holds_p6_acks_only_move_the_answering_devices_own_delivery_forward() {
 /// `refused` for good and never sends it again, although a counts d as a
 /// member again moments later.
 ///
-/// Expected: the receiving rules distinguish "undecided" from "not a
-/// member" the way the sending side does since 28e5f9a (answer nothing, or
-/// a non-final "not now"), so the message goes once d counts again.
+/// Fixed (18.1 L1): an author that is only undecided gets `Later`: nothing
+/// is stored and nothing is answered, so d keeps the delivery `waiting`
+/// and sends it again once d counts again.
 #[test]
-fn defect_refusal_for_a_passing_reason_is_final() {
+fn fixed_refusal_for_a_passing_reason_is_not_final() {
     let (a, b, c) = trio();
     let d = dev("d");
     d.join(&b);
@@ -547,18 +550,18 @@ fn defect_refusal_for_a_passing_reason_is_final() {
     // d (which counts itself a member) sends to a over the session.
     let from_d = d.say(SendTo::Devices(vec![a.id]), "from d");
     let verdicts = a.hear(std::slice::from_ref(&from_d), Some(d.id));
-    assert_eq!(verdicts, vec![Verdict::Refused]);
-    d.store
-        .apply_acks(&a.id, &[(from_d.id(), MsgAckState::Refused)])
-        .unwrap();
-    assert_eq!(d.delivery(&from_d, &a.id), DeliveryState::Refused);
+    assert_eq!(verdicts, vec![Verdict::Later]);
+    assert!(!a.holds(&from_d.id()), "nothing stored");
+    // No answer goes back (`take_msgs` drops `Later`): d keeps waiting.
+    assert_eq!(d.delivery(&from_d, &a.id), DeliveryState::Waiting);
     // Moments later d counts again at a.
     a.pull(&c);
     assert!(a.active().contains(&d.id));
-    // The defect: d never sends it again, a never gets it.
-    assert!(d.store.outgoing_to(&a.id).unwrap().is_empty());
-    assert!(d.store.mailable().unwrap().is_empty());
-    assert!(!a.holds(&from_d.id()));
+    // d sends it again and a takes it.
+    let again = d.store.outgoing_to(&a.id).unwrap();
+    assert!(again.iter().any(|m| m.id() == from_d.id()));
+    assert_eq!(a.hear(&again, Some(d.id)), vec![Verdict::Received]);
+    assert!(a.holds(&from_d.id()));
 }
 
 /// FINDING (low): a device that is first undecided and then out for good
@@ -574,11 +577,11 @@ fn defect_refusal_for_a_passing_reason_is_final() {
 /// from cleanup for 30 days. Nothing reaches d (it is not active, so no
 /// session and no mailbox).
 ///
-/// Expected: deliveries to a device that is out for good are cancelled
-/// whenever the set of devices that are not out for good shrinks, not only
-/// when the active set changes.
+/// Fixed (18.1 L2): deliveries to a device that is out for good are
+/// cancelled after every change of the evaluation, not only when the
+/// active set changes.
 #[test]
-fn defect_undecided_then_removed_device_keeps_waiting_deliveries() {
+fn fixed_undecided_then_removed_device_loses_waiting_deliveries() {
     let (a, b, c) = trio();
     let d = dev("d");
     d.join(&b);
@@ -609,15 +612,13 @@ fn defect_undecided_then_removed_device_keeps_waiting_deliveries() {
         !a.store.not_out_for_good().unwrap().contains(&d.id),
         "d is out for good now"
     );
-    // The defect: still `waiting`.
-    assert_eq!(a.delivery(&msg, &d.id), DeliveryState::Waiting);
-    // And it would be shown as "not delivered" after 30 days.
-    let expired = a
-        .store
+    // Cancelled at once.
+    assert_eq!(a.delivery(&msg, &d.id), DeliveryState::Cancelled);
+    // And it stays cancelled (not "not delivered" after 30 days).
+    a.store
         .expire_deliveries(now() + 31 * DAY_MS, Duration::from_secs(30 * 24 * 3600))
         .unwrap();
-    assert!(expired.contains(&msg.id()));
-    assert_eq!(a.delivery(&msg, &d.id), DeliveryState::Expired);
+    assert_eq!(a.delivery(&msg, &d.id), DeliveryState::Cancelled);
 }
 
 /// The undecided state of 28e5f9a does not let anything flow to or from
@@ -819,12 +820,13 @@ fn limit_p5_a_withdrawal_that_came_first_expires_after_60_days() {
 /// party to). What is new is that b's user never sees the message at all
 /// and a's user sees "delivered".
 ///
-/// Expected (if this matters): keep a retraction that came first only if
-/// its target is not in the future relative to the retraction itself
-/// (`target.stamp <= retraction.stamp`: a party can only withdraw a
-/// message it has seen, so the honest case always passes).
+/// Fixed (18.1 L4): a retraction that came first is kept only if its target
+/// is not later than the retraction's own stamp (plus 1 s); these are
+/// dropped, so a's message is shown on b. (But see
+/// `defect_l4_a_retraction_stamped_in_the_future_still_drops_predicted_messages`:
+/// the retraction's own stamp is chosen by the attacker.)
 #[test]
-fn defect_predicted_stamps_let_a_party_silently_drop_future_messages() {
+fn fixed_predicted_stamps_no_longer_let_a_party_drop_future_messages() {
     let (a, b, c) = trio();
     let circle = b.circle();
     // c covers two seconds of a's clock, starting a little ahead (so the
@@ -846,7 +848,8 @@ fn defect_predicted_stamps_let_a_party_silently_drop_future_messages() {
         let v = b.hear(chunk, Some(c.id));
         assert!(v.iter().all(|v| *v == Verdict::Received));
     }
-    assert_eq!(b.store.saved_retracts().unwrap(), WINDOW);
+    // Answered `received`, but none of them is kept.
+    assert_eq!(b.store.saved_retracts().unwrap(), 0);
     assert!(
         hlc::wall_ms() < start,
         "spraying took too long for this test"
@@ -861,7 +864,7 @@ fn defect_predicted_stamps_let_a_party_silently_drop_future_messages() {
         "the stamp was predicted: {}",
         msg.stamp
     );
-    // c gets it normally; b drops it silently and answers `received`.
+    // c and b both get it and show it.
     assert_eq!(
         c.hear(std::slice::from_ref(&msg), Some(a.id)),
         vec![Verdict::Received]
@@ -870,19 +873,66 @@ fn defect_predicted_stamps_let_a_party_silently_drop_future_messages() {
         b.hear(std::slice::from_ref(&msg), Some(a.id)),
         vec![Verdict::Received]
     );
-    assert!(!b.holds(&msg.id()), "never shown on b");
+    assert!(b.holds(&msg.id()), "shown on b");
+    assert!(!b.store.is_gone(&msg.id()).unwrap());
+}
+
+/// NEW FINDING (re-check of L4, low): the L4 check compares the target with
+/// the retraction's *own* stamp, which the retracting device chooses. The
+/// same attack as above, with each retraction stamped like its target (a
+/// few seconds in the future; future stamps are accepted, see H4 / 14.2),
+/// passes the check: a's next message is dropped at b and a would see
+/// `delivered`.
+///
+/// Expected: compare the target with this device's own clock at arrival
+/// (`target.stamp <= compose(now_ms + margin, 0)`; an honest party can only
+/// withdraw what exists already), not (only) with the retraction's stamp.
+#[test]
+fn defect_l4_a_retraction_stamped_in_the_future_still_drops_predicted_messages() {
+    let (a, b, c) = trio();
+    let circle = b.circle();
+    const WINDOW: u64 = 2048;
+    let start = hlc::wall_ms() + 8_000;
+    let targets: Vec<Msg> = (0..WINDOW)
+        .map(|i| {
+            let target = hlc::compose(start + i, 0);
+            // The retraction carries its target's stamp.
+            c.retract(circle, target, &[b.id], ItemId::new(a.id, target))
+        })
+        .collect();
+    for chunk in targets.chunks(1024) {
+        let v = b.hear(chunk, Some(c.id));
+        assert!(v.iter().all(|v| *v == Verdict::Received));
+    }
+    // DEFECT: all kept.
+    assert_eq!(b.store.saved_retracts().unwrap(), WINDOW);
+    assert!(
+        hlc::wall_ms() < start,
+        "spraying took too long for this test"
+    );
+    while hlc::wall_ms() < start + 200 {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let msg = a.say(SendTo::All, "important");
+    assert!(
+        hlc::physical_ms(msg.stamp) < start + WINDOW && msg.stamp & 0xffff == 0,
+        "the stamp was predicted: {}",
+        msg.stamp
+    );
+    assert_eq!(
+        c.hear(std::slice::from_ref(&msg), Some(a.id)),
+        vec![Verdict::Received]
+    );
+    assert_eq!(
+        b.hear(std::slice::from_ref(&msg), Some(a.id)),
+        vec![Verdict::Received]
+    );
+    assert!(!b.holds(&msg.id()), "DEFECT: never shown on b");
     assert!(b.store.is_gone(&msg.id()).unwrap());
     a.store
         .apply_acks(&b.id, &[(msg.id(), MsgAckState::Received)])
         .unwrap();
-    assert_eq!(
-        a.delivery(&msg, &b.id),
-        DeliveryState::Delivered,
-        "a sees delivered"
-    );
-    // The retraction is "earlier" than its target: an honest party can
-    // never write that.
-    assert!(targets.iter().any(|r| r.stamp < msg.stamp));
+    assert_eq!(a.delivery(&msg, &b.id), DeliveryState::Delivered);
 }
 
 /// FINDING (hint): a retraction that was saved while its sender was a
@@ -898,11 +948,12 @@ fn defect_predicted_stamps_let_a_party_silently_drop_future_messages() {
 /// `defect_predicted_stamps_...`) a device about to be removed can leave
 /// such retractions behind for up to 60 days.
 ///
-/// Expected: in `withdrawn_early`, count only senders that are active
-/// members now (`ctx.active`), and drop the saved retractions of devices
-/// that leave the circle.
+/// Fixed (18.1 H1): `withdrawn_early` counts only senders that are members
+/// now, and the saved retractions of a device that is out for good are
+/// dropped. (The second retraction, for a's *next* message, is now dropped
+/// on arrival already: L4.)
 #[test]
-fn limit_p7_saved_retraction_of_a_removed_party_still_acts() {
+fn fixed_p7_saved_retraction_of_a_removed_party_no_longer_acts() {
     let (a, b, c) = trio();
     let circle = b.circle();
     // a writes to everybody (c included: a does not know anything yet).
@@ -914,19 +965,24 @@ fn limit_p7_saved_retraction_of_a_removed_party_still_acts() {
     let next_stamp = hlc::compose(hlc::wall_ms() + 2_000, 0);
     let r2 = c.retract(circle, stamp(), &[b.id], ItemId::new(a.id, next_stamp));
     b.hear(std::slice::from_ref(&r2), None);
+    assert_eq!(b.store.saved_retracts().unwrap(), 1, "r kept, r2 not (L4)");
     b.remove(&c.id);
     assert!(!b.active().contains(&c.id));
     assert_eq!(
         b.store.saved_retracts().unwrap(),
-        2,
-        "kept after the removal"
+        0,
+        "dropped with the removal"
     );
-    // The old message arrives now: dropped by the removed device's word.
+    // The old message arrives now: shown, the removed device's word has no
+    // effect.
     assert_eq!(
         b.hear(std::slice::from_ref(&old), None),
         vec![Verdict::Received]
     );
-    assert!(!b.holds(&old.id()), "c's retraction acted after c was out");
+    assert!(
+        b.holds(&old.id()),
+        "c's retraction does not act after c is out"
+    );
     // a learns of the removal; what it writes now does not name c, so c's
     // saved retraction cannot act on it.
     a.pull(&b);
@@ -941,7 +997,9 @@ fn limit_p7_saved_retraction_of_a_removed_party_still_acts() {
 }
 
 /// Leaving and joining: nothing is taken in, nothing can be sent, and
-/// everything that did not get through is cancelled.
+/// everything that did not get through is cancelled. Leaving refuses for
+/// good; joining is a passing reason (18.1 L1): `Later`, nothing stored,
+/// nothing answered.
 #[test]
 fn holds_p1_nothing_is_taken_in_while_leaving_or_joining() {
     let (a, b, _c) = trio();
@@ -983,9 +1041,11 @@ fn holds_p1_nothing_is_taken_in_while_leaving_or_joining() {
     for via in [None, Some(host.id)] {
         assert_eq!(
             joiner.hear(std::slice::from_ref(&m), via),
-            vec![Verdict::Refused]
+            vec![Verdict::Later]
         );
     }
+    assert!(!joiner.holds(&m.id()));
+    assert_eq!(joiner.store.msg_count().unwrap(), 0);
 }
 
 // ===================================================================
@@ -1050,11 +1110,11 @@ fn limit_q5_post_removal_content_is_visible_to_a_device_that_has_not_learned() {
 /// user can neither see nor delete; the only way out is deleting the data
 /// directory.
 ///
-/// Expected: a per-sender quota on held messages (count and bytes), and
-/// unknown bodies either not stored (acknowledge only) or stored without
-/// the payload, and counted/deletable.
+/// Fixed (18.1 M1): a body over a limit makes the message malformed (it does
+/// not verify: refused at rule 1); a body of a kind this version does not
+/// know is acknowledged and not stored.
 #[test]
-fn defect_unknown_bodies_fill_the_disk_invisibly_and_cannot_be_deleted() {
+fn fixed_unknown_bodies_no_longer_fill_the_disk() {
     let (a, b, c) = trio();
     let circle = b.circle();
     // 1 MiB + 200 KiB of text: over the text limit, under the payload limit.
@@ -1072,34 +1132,28 @@ fn defect_unknown_bodies_fill_the_disk_invisibly_and_cannot_be_deleted() {
                 text: filler.clone(),
             })),
         );
-        let msg = Msg::verify(&signed).expect("a valid message");
+        // Over the text limit: malformed, never reaches the store.
+        assert!(matches!(Msg::verify(&signed), Err(Error::Protocol(_))));
+        // A body of a kind this version does not know (here: none) of the
+        // same size budget: acknowledged, not stored.
+        let unknown = sign_raw(&c.sk, circle, stamp(), &[b.id], false, None);
+        let msg = Msg::verify(&unknown).expect("a valid message");
         assert_eq!(msg.body, MsgBody::Unknown);
-        bytes += msg.payload.len();
+        bytes += signed.payload.len();
         ids.push(msg.id());
         assert_eq!(b.hear(&[msg], Some(c.id)), vec![Verdict::Received]);
     }
     assert!(bytes > 19 * 1024 * 1024);
-    assert_eq!(b.store.msg_count().unwrap(), 16, "all stored");
+    assert_eq!(b.store.msg_count().unwrap(), 0, "nothing stored");
     assert!(b
         .store
         .timeline(&Scope::Everything, None, 500)
         .unwrap()
         .is_empty());
     for id in &ids {
-        assert!(matches!(b.store.delete_msg(id), Err(Error::NotFound(_))));
-        assert!(matches!(
-            b.store.delete_everywhere(&b.sk, id),
-            Err(Error::NotFound(_))
-        ));
+        assert!(!b.holds(id));
     }
-    // Removing c does not drop them, nor does leaving the circle.
-    a.remove(&c.id);
-    b.pull(&a);
-    assert!(!b.active().contains(&c.id));
-    assert_eq!(b.store.msg_count().unwrap(), 16);
-    b.store.begin_leave(&b.sk).unwrap();
-    b.store.reset_to_solo().unwrap();
-    assert_eq!(b.store.msg_count().unwrap(), 16);
+    let _ = a;
 }
 
 /// FINDING (low): recipient lists may name devices this device does not
@@ -1109,11 +1163,10 @@ fn defect_unknown_bodies_fill_the_disk_invisibly_and_cannot_be_deleted() {
 /// not in the circle, named by their short id) and runs one timeline query
 /// per entry. No limit on how many.
 ///
-/// Expected: conversations only for devices that are or were members
-/// (known in `names`), or only for the author and this device for received
-/// messages.
+/// Fixed (18.1 L3): `conversations()` lists only members and devices known
+/// in `names`; made-up recipients get no conversation.
 #[test]
-fn defect_made_up_recipients_flood_the_conversation_list() {
+fn fixed_made_up_recipients_no_longer_flood_the_conversation_list() {
     let (_a, b, c) = trio();
     let circle = b.circle();
     for _ in 0..10 {
@@ -1130,9 +1183,9 @@ fn defect_made_up_recipients_flood_the_conversation_list() {
         assert_eq!(b.hear(&[msg], Some(c.id)), vec![Verdict::Received]);
     }
     let list = b.store.conversations().unwrap();
-    // "all devices", a, c, and 630 devices that never existed.
-    assert!(list.len() >= 630, "{} conversations", list.len());
-    assert!(list.iter().filter(|c| !c.is_member).count() >= 630);
+    // "all devices", a, c: no device that never existed.
+    assert!(list.len() <= 3, "{} conversations", list.len());
+    assert_eq!(list.iter().filter(|c| !c.is_member).count(), 0);
 }
 
 /// Saved retractions: at most 4096 per sender, oldest first; another
@@ -1394,11 +1447,10 @@ async fn holds_p3_a_running_download_stops_when_the_downloader_is_removed() {
 /// it; but "this device no longer provides the file" (design 8.1) is not
 /// immediate.
 ///
-/// Expected (if this matters): `delete` / `delete_everywhere` and the
-/// retraction path stop running uploads of the message (like
-/// `forget_files` stops downloads).
+/// Fixed (18.1 H5): `delete` / `delete_everywhere` and the retraction path
+/// stop running uploads of the message (`forget_files` -> `stop_uploads`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn defect_a_running_upload_survives_the_authors_delete() {
+async fn fixed_a_running_upload_stops_on_the_authors_delete() {
     let relay = relay().await;
     let limit = Arc::new(AtomicU64::new(MB as u64));
     let a = Peer::start("alpha", Opts::relay(&relay).send_limit(&limit)).await;
@@ -1412,11 +1464,18 @@ async fn defect_a_running_upload_survives_the_authors_delete() {
         .unwrap()[0];
     let ok = wait_until(LONG, || a.debug_bytes_served() >= MB as u64).await;
     assert!(ok, "b is downloading, the provider waits at 1 MB");
+    let served = a.debug_bytes_served();
     a.delete(file).unwrap();
     assert!(!a.holds(file));
     assert!(src.is_file(), "the user's own file stays");
     limit.store(u64::MAX, Ordering::Relaxed);
-    b.wait_file(file, FileState::Done).await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_ne!(b.file_state(file), Some(FileState::Done));
+    assert!(
+        a.debug_bytes_served() <= served + 256 * KB as u64,
+        "the upload stopped: {} more bytes",
+        a.debug_bytes_served() - served
+    );
     assert_eq!(
         b.debug_request_file(a.id(), file).await.unwrap(),
         "NotFound"

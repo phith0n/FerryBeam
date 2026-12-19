@@ -308,9 +308,10 @@ async fn p5_p6_deleting_here_and_everywhere() {
         .unwrap();
     b.wait_holds(early).await;
     let a_stopped = a.stop().await;
-    b.node.delete_everywhere(early).unwrap();
+    let told = b.node.delete_everywhere(early).unwrap();
     assert!(!b.holds(early));
     let retraction = last_retraction(&b);
+    assert_eq!(told, Some(retraction.id()), "the id of the retraction");
     let mut both = vec![a_id, c_id];
     both.sort();
     assert_eq!(retraction.recipients, both);
@@ -500,4 +501,35 @@ async fn p8_changing_circles_keeps_messages_and_old_ones_do_not_travel() {
     // New messages go through.
     let new = a.say("in the second circle");
     b.wait_holds(new).await;
+}
+
+/// Review finding H1 (`docs/p2p-design.md` 18.1): `delete_everywhere`
+/// returns the retraction, whose deliveries `wait_delivered` follows; with
+/// nobody else to tell it returns `None`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn delete_everywhere_returns_the_retraction_to_wait_for() {
+    let relay = relay().await;
+    let a = Peer::start("alpha", Opts::relay(&relay)).await;
+    let b = Peer::start("beta", Opts::relay(&relay)).await;
+    pair(&a, &b).await;
+    let first = a.say_to(&[&b], "withdrawn");
+    b.wait_holds(first).await;
+    let retraction = a
+        .node
+        .delete_everywhere(first)
+        .unwrap()
+        .expect("beta to tell");
+    assert!(
+        a.node.item(retraction).unwrap().is_none(),
+        "not in the timeline"
+    );
+    assert!(a.node.wait_delivered(vec![retraction], LONG).await);
+    let ok = wait_until(LONG, || !b.holds(first)).await;
+    assert!(ok, "beta dropped it");
+    // Beta is removed: nobody is left to tell.
+    let second = a.say_to(&[&b], "kept by beta");
+    b.wait_holds(second).await;
+    a.node.remove_member(b.id()).await.unwrap();
+    assert_eq!(a.node.delete_everywhere(second).unwrap(), None);
+    assert!(!a.holds(second));
 }
