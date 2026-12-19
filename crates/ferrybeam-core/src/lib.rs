@@ -25,6 +25,7 @@ mod sync;
 mod wire;
 mod xfer;
 
+pub mod ble;
 pub mod config;
 pub mod envelope;
 pub mod error;
@@ -41,6 +42,7 @@ pub mod store;
 pub mod ticket;
 pub mod types;
 
+pub use ble::{BleCommand, BleDriver, BleEvent};
 #[cfg(feature = "test-utils")]
 pub use config::TestOptions;
 pub use config::{NodeConfig, Tuning, OFFICIAL_RELAY, OFFICIAL_SERVER};

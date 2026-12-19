@@ -1732,6 +1732,25 @@ impl Node {
         server_link::network_changed(&self.inner);
     }
 
+    /// Attaches the platform's Bluetooth driver. Does nothing unless
+    /// [`NodeConfig::enable_ble`] is set. A second call replaces the driver
+    /// and forgets every link of the old one. See `docs/ble-design.md`.
+    pub fn ble_attach(&self, driver: Arc<dyn crate::ble::BleDriver>) {
+        // TODO(ble): implemented by the core work package.
+        let _ = driver;
+    }
+
+    /// Detaches the Bluetooth driver; every link is forgotten.
+    pub fn ble_detach(&self) {
+        // TODO(ble)
+    }
+
+    /// Takes one event from the platform's Bluetooth side. Never blocks.
+    pub fn ble_event(&self, event: crate::ble::BleEvent) {
+        // TODO(ble)
+        let _ = event;
+    }
+
     /// Waits until every connected peer has exchanged its ledger backlog
     /// with this device and acknowledged all of this device's ledger, or
     /// until `timeout` passes. Returns `true` when in sync with at least one

@@ -50,6 +50,10 @@ pub struct NodeConfig {
     pub initial_relay_policy: Option<RelayPolicy>,
     /// Announce and look up peers with mDNS on the local network.
     pub enable_mdns: bool,
+    /// Use Bluetooth Low Energy when the platform attaches a driver
+    /// ([`Node::ble_attach`](crate::Node::ble_attach)). Off by default; the
+    /// app turns it on, the command line client does not.
+    pub enable_ble: bool,
     /// Timeouts and limits; the defaults follow the design document.
     pub tuning: Tuning,
     /// Test-only switches.
@@ -74,6 +78,7 @@ impl NodeConfig {
             offline_delivery: None,
             initial_relay_policy: None,
             enable_mdns: true,
+            enable_ble: false,
             tuning: Tuning::default(),
             #[cfg(feature = "test-utils")]
             test: TestOptions::default(),
@@ -89,6 +94,7 @@ impl fmt::Debug for NodeConfig {
             .field("platform", &self.platform)
             .field("official_services", &self.official_services)
             .field("enable_mdns", &self.enable_mdns)
+            .field("enable_ble", &self.enable_ble)
             .field("tuning", &self.tuning)
             .finish_non_exhaustive()
     }
