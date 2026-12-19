@@ -491,10 +491,10 @@ class AppController extends ChangeNotifier {
         pairingRequests.add(request);
         _emit(PairingNotice(request));
         _notify();
-      case RelayConfirmNeeded(:final item, :final size):
+      case RelayConfirmNeeded(:final item, :final size, :final via):
         // Automatic (the default): the app decides, the user is not asked.
-        if (connection?.rule == SlowLineRule.auto) {
-          _answerRelayAutomatically(item, size);
+        if (connection?.effectiveRule == SlowLineRule.auto) {
+          _answerRelayAutomatically(item, size, via);
           return;
         }
         unawaited(
@@ -532,8 +532,8 @@ class AppController extends ChangeNotifier {
   }
 
   void _applyProgress(TransferProgress event) {
-    if (event.via == PeerConnection.relay && event.bytesPerSecond > 0) {
-      lastRelayRate = event.bytesPerSecond;
+    if (event.via.isSlow && event.bytesPerSecond > 0) {
+      lastSlowRate[event.via] = event.bytesPerSecond;
     }
     List<TimelineItem> apply(List<TimelineItem> list) {
       final index = list.indexWhere((i) => i.id == event.item);
@@ -960,34 +960,40 @@ class AppController extends ChangeNotifier {
   /// In automatic mode nobody is asked whether a file may use the slower
   /// line: answer for every file the core is holding for that answer.
   void _confirmWaitingRelays() {
-    if (connection?.rule != SlowLineRule.auto) return;
+    if (connection?.effectiveRule != SlowLineRule.auto) return;
     for (final item in items) {
       if (item is FileItem && item.state == FileState.awaitingRelayConfirm) {
-        _answerRelayAutomatically(item.id, item.size);
+        _answerRelayAutomatically(
+          item.id,
+          item.size,
+          item.via ?? PeerConnection.relay,
+        );
       }
     }
   }
 
-  /// Largest file that may use the current relay without asking, or null.
-  int? get relayFileLimitBytes {
+  /// Largest file that starts over the slow line [via] by itself in
+  /// automatic mode, or null for no limit (see [slowFileLimit]).
+  int? slowFileLimitBytes(PeerConnection via) {
     final view = connection;
-    return view == null ? null : relayFileLimit.maxBytes(view.server);
+    return view == null ? null : slowFileLimit(via, view.server);
   }
 
-  /// Files within the limit go over the relay; larger ones wait for a
+  /// Files within the limit go over the slow line; larger ones wait for a
   /// faster line (`confirm_relay(false)`: the core starts them by itself
-  /// once the path is direct).
-  void _answerRelayAutomatically(ItemId item, int size) {
-    final limit = relayFileLimitBytes;
+  /// once the path is direct). Over Bluetooth the waiting file offers
+  /// "send now (slower)"; over the relay it does not.
+  void _answerRelayAutomatically(ItemId item, int size, PeerConnection via) {
+    final limit = slowFileLimitBytes(via);
     final allow = limit == null || size <= limit;
     unawaited(
       backend.confirmRelay(item, allow: allow).catchError((Object _) {}),
     );
   }
 
-  /// Bytes per second last seen on a relayed download; used to estimate
-  /// how long a file would take before it starts. Null until seen.
-  int? lastRelayRate;
+  /// Bytes per second last seen on a download over each slow line; used to
+  /// estimate how long a file would take before it starts.
+  final Map<PeerConnection, int> lastSlowRate = {};
 
   File? get _prefsFile {
     final dir = _config?.dataDir;

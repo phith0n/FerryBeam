@@ -18,6 +18,7 @@ DevicePlatform platformFromCore(String value) => DevicePlatform.parse(value);
 PeerConnection connectionFromCore(String value) => switch (value) {
   'direct' => PeerConnection.direct,
   'relay' => PeerConnection.relay,
+  'bluetooth' => PeerConnection.bluetooth,
   _ => PeerConnection.offline,
 };
 
@@ -315,8 +316,12 @@ List<BackendEvent> eventsFromCore(
   FbEvent_PairingRequest(:final request) => [
     PairingRequested(pairingFromCore(request)),
   ],
-  FbEvent_RelayConfirmNeeded(:final item, :final size) => [
-    RelayConfirmNeeded(item: itemIdFromCore(item), size: size.toInt()),
+  FbEvent_RelayConfirmNeeded(:final item, :final size, :final path) => [
+    RelayConfirmNeeded(
+      item: itemIdFromCore(item),
+      size: size.toInt(),
+      via: connectionFromCore(path),
+    ),
   ],
   FbEvent_UploadProgress(
     :final uploadId,

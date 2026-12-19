@@ -23,8 +23,18 @@ enum DevicePlatform {
   );
 }
 
-/// Connection state of a peer (design.md 6): `Offline | Relay | Direct`.
-enum PeerConnection { offline, relay, direct }
+/// Connection state of a peer (the core's `ConnState`):
+/// `Offline | Relay | Bluetooth | Direct`.
+enum PeerConnection {
+  offline,
+  relay,
+  bluetooth,
+  direct;
+
+  /// A slow line (relay or Bluetooth): the slow-line setting, the waiting
+  /// states and the "this will take a while" hints apply.
+  bool get isSlow => this == relay || this == bluetooth;
+}
 
 /// Relay policy for the circle (design.md 6).
 enum RelayPolicy {
@@ -886,12 +896,19 @@ class PairingRequested extends BackendEvent {
   final PairingRequest request;
 }
 
-/// A file at or above the threshold is about to travel over the relay.
+/// A file at or above the threshold is about to travel over a slow line.
 class RelayConfirmNeeded extends BackendEvent {
-  const RelayConfirmNeeded({required this.item, required this.size});
+  const RelayConfirmNeeded({
+    required this.item,
+    required this.size,
+    required this.via,
+  });
 
   final ItemId item;
   final int size;
+
+  /// The slow line in question: relay or Bluetooth.
+  final PeerConnection via;
 }
 
 /// Space got tight: over 5 GiB used, or under 10 % of the device free

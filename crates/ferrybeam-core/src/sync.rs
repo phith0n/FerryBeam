@@ -821,7 +821,7 @@ async fn run_session(inner: Arc<Inner>, s: Session, send: SendStream, mut recv: 
     let peer = s.peer;
     debug!(peer = %peer.short(), session = s.id, "sync session started");
 
-    // Path monitor: reports Relay/Direct and ends the session when the
+    // Path monitor: reports Relay/Bluetooth/Direct and ends the session when the
     // connection dies.
     let mut path_rx = net::watch_paths(&inner.rt, &s.conn);
     let mut reported = *path_rx.borrow();
@@ -840,9 +840,9 @@ async fn run_session(inner: Arc<Inner>, s: Session, send: SendStream, mut recv: 
                     r = path_rx.changed() => if r.is_err() { break },
                 }
                 let mut state = *path_rx.borrow_and_update();
-                // A drop from direct to the relay is often over within a
+                // A drop from direct to a slow line is often over within a
                 // moment (path re-selection); report it only if it lasts.
-                while state == ConnState::Relay && reported == ConnState::Direct {
+                while state.is_slow() && reported == ConnState::Direct {
                     tokio::select! {
                         _ = cancel.cancelled() => return,
                         _ = tokio::time::sleep(RELAY_SETTLE) => break,

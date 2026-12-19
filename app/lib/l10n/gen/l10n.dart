@@ -544,13 +544,13 @@ abstract class L10n {
   /// No description provided for @advancedSlowLine.
   ///
   /// In en, this message translates to:
-  /// **'Files over a slow connection (relay)'**
+  /// **'Files over a slow connection (relay or Bluetooth)'**
   String get advancedSlowLine;
 
   /// No description provided for @slowLineIntro.
   ///
   /// In en, this message translates to:
-  /// **'When two devices can’t connect directly, data goes through the relay, which is much slower. Text messages are small and can always be sent this way.'**
+  /// **'When two devices can’t connect directly over a network, data goes through the relay or over Bluetooth, which is much slower. Text messages are small and can always be sent this way.'**
   String get slowLineIntro;
 
   /// No description provided for @slowAuto.
@@ -562,7 +562,7 @@ abstract class L10n {
   /// No description provided for @slowAutoBody.
   ///
   /// In en, this message translates to:
-  /// **'Files up to {limit} are sent through the relay automatically. Larger files wait for a faster connection. There’s no size limit on your own relay server.'**
+  /// **'Files up to {limit} are sent over a slow connection automatically. Larger files wait for a faster connection. Over Bluetooth, you can also send them right away. There’s no size limit on your own relay server.'**
   String slowAutoBody(String limit);
 
   /// No description provided for @slowAsk.
@@ -574,7 +574,7 @@ abstract class L10n {
   /// No description provided for @slowAskBody.
   ///
   /// In en, this message translates to:
-  /// **'You’re asked before a file larger than {size} is sent through the relay.'**
+  /// **'You’re asked before a file larger than {size} is sent over a slow connection.'**
   String slowAskBody(String size);
 
   /// No description provided for @slowDirectOnly.
@@ -586,13 +586,13 @@ abstract class L10n {
   /// No description provided for @slowDirectOnlyBody.
   ///
   /// In en, this message translates to:
-  /// **'Files wait until the two devices can connect directly, for example on the same Wi-Fi network.'**
+  /// **'Files wait until the two devices can connect directly over a network, for example on the same Wi-Fi network. Bluetooth counts as a slow connection.'**
   String get slowDirectOnlyBody;
 
   /// No description provided for @slowLanOnly.
   ///
   /// In en, this message translates to:
-  /// **'Not used when “None, local network only” is selected.'**
+  /// **'Can’t be changed when “None, local network only” is selected. Files over Bluetooth follow “Automatic”.'**
   String get slowLanOnly;
 
   /// No description provided for @diagTitle.
@@ -673,6 +673,12 @@ abstract class L10n {
   /// **'Relay'**
   String get diagPeerRelay;
 
+  /// No description provided for @diagPeerBluetooth.
+  ///
+  /// In en, this message translates to:
+  /// **'Bluetooth'**
+  String get diagPeerBluetooth;
+
   /// No description provided for @diagLog.
   ///
   /// In en, this message translates to:
@@ -703,6 +709,12 @@ abstract class L10n {
   /// **'Connected, slower'**
   String get routeRelay;
 
+  /// No description provided for @routeBluetooth.
+  ///
+  /// In en, this message translates to:
+  /// **'Connected, slower'**
+  String get routeBluetooth;
+
   /// No description provided for @routeOffline.
   ///
   /// In en, this message translates to:
@@ -712,14 +724,20 @@ abstract class L10n {
   /// No description provided for @routeDirectDetail.
   ///
   /// In en, this message translates to:
-  /// **'Good connection, full speed.'**
+  /// **'Connected directly, at full speed.'**
   String get routeDirectDetail;
 
   /// No description provided for @routeRelayDetail.
   ///
   /// In en, this message translates to:
-  /// **'Transfers are slower. Both devices on the same Wi-Fi is much faster.'**
+  /// **'Connected through a server, which is slower. Both devices on the same Wi-Fi is much faster.'**
   String get routeRelayDetail;
+
+  /// No description provided for @routeBluetoothDetail.
+  ///
+  /// In en, this message translates to:
+  /// **'Connected over Bluetooth because the device is nearby. This is slower. Both devices on the same Wi-Fi is much faster.'**
+  String get routeBluetoothDetail;
 
   /// No description provided for @routeOfflineDetail.
   ///
@@ -754,7 +772,7 @@ abstract class L10n {
   /// No description provided for @fileWaitingFasterSetting.
   ///
   /// In en, this message translates to:
-  /// **'Waiting for a faster connection. Based on your settings, files are sent only when the two devices can connect directly, for example on the same Wi-Fi network.'**
+  /// **'Waiting for a faster connection. Based on your settings, files are sent only when the two devices can connect directly over a network, for example on the same Wi-Fi network.'**
   String get fileWaitingFasterSetting;
 
   /// No description provided for @fileTooLargeForSlowLine.
@@ -762,6 +780,12 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'This file is too large for the current connection. Connect both devices to the same Wi-Fi network and the transfer starts automatically.'**
   String get fileTooLargeForSlowLine;
+
+  /// No description provided for @fileLargeWaitingFaster.
+  ///
+  /// In en, this message translates to:
+  /// **'This file is large and is waiting for a faster connection. Connect both devices to the same Wi-Fi network and the transfer starts automatically.'**
+  String get fileLargeWaitingFaster;
 
   /// No description provided for @fileSlowEta.
   ///

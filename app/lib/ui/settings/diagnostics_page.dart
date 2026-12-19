@@ -120,6 +120,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
         PeerConnection.offline => l.diagPeerOffline,
         PeerConnection.direct => '${l.diagPeerDirect}$rtt',
         PeerConnection.relay => '${l.diagPeerRelay}$rtt',
+        PeerConnection.bluetooth => '${l.diagPeerBluetooth}$rtt',
       };
     }
 
@@ -176,6 +177,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
                             color: switch (m.connection) {
                               PeerConnection.direct => c.direct,
                               PeerConnection.relay => c.relay,
+                              PeerConnection.bluetooth => c.bluetooth,
                               PeerConnection.offline => c.inkSoft,
                             },
                           ),

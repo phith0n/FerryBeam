@@ -945,12 +945,12 @@ class _FileStatus extends StatelessWidget {
                       fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
-                if (remaining != null && via != PeerConnection.relay)
+                if (remaining != null && !via.isSlow)
                   Text(remaining, style: small),
               ],
             ),
             // On the slow line: say so, how long, and what would help.
-            if (via == PeerConnection.relay) ...[
+            if (via.isSlow) ...[
               const SizedBox(height: 4),
               line(
                 item.bytesPerSecond > 0
@@ -968,20 +968,21 @@ class _FileStatus extends StatelessWidget {
         );
 
       case FileState.awaitingRelayConfirm:
+        final via = _slowLine(item);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if (item.received > 0) ...[
               const SizedBox(height: 4),
-              _Bar(progress: item.progress, color: c.relay, paused: true),
+              _Bar(progress: item.progress, color: c.route(via), paused: true),
               const SizedBox(height: 4),
             ],
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Padding(
-                  padding: EdgeInsets.only(top: 3),
-                  child: RouteGlyph(PeerConnection.relay, width: 24),
+                Padding(
+                  padding: const EdgeInsets.only(top: 3),
+                  child: RouteGlyph(via, width: 24),
                 ),
                 const SizedBox(width: 6),
                 Expanded(
@@ -992,7 +993,7 @@ class _FileStatus extends StatelessWidget {
                       formatEta(
                         l,
                         item.size - item.received,
-                        app.lastRelayRate ?? 0,
+                        app.lastSlowRate[via] ?? 0,
                       ),
                     ),
                     style: small.copyWith(color: c.ink),
@@ -1004,7 +1005,7 @@ class _FileStatus extends StatelessWidget {
               FilledButton(
                 style: compact(
                   FilledButton.styleFrom(
-                    backgroundColor: c.relay,
+                    backgroundColor: c.route(via),
                     foregroundColor: c.paper,
                   ),
                 ),
@@ -1026,20 +1027,30 @@ class _FileStatus extends StatelessWidget {
         );
 
       case FileState.awaitingDirect:
+        final via = _slowLine(item);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const SizedBox(height: 4),
-            _Bar(progress: item.progress, color: c.relay, paused: true),
+            _Bar(progress: item.progress, color: c.route(via), paused: true),
             const SizedBox(height: 6),
             Row(
               children: [
-                const RouteGlyph(PeerConnection.relay, width: 24),
+                RouteGlyph(via, width: 24),
                 const SizedBox(width: 6),
                 Expanded(child: line(_waitingText(l, app, item))),
               ],
             ),
             actions([
+              // Bluetooth has no size limit of its own: the wait is only a
+              // default, and the user may start the file anyway.
+              if (via == PeerConnection.bluetooth &&
+                  app.connection?.effectiveRule != SlowLineRule.directOnly)
+                TextButton(
+                  style: compact(null),
+                  onPressed: () => app.confirmRelay(item.id, allow: true),
+                  child: Text(l.useRelay),
+                ),
               TextButton(
                 style: compact(null),
                 onPressed: () => app.cancel(item.id),
@@ -1199,14 +1210,24 @@ class _PictureSendBar extends StatelessWidget {
 /// slow line, or a plain wait (their own one-off answer, or the sender's
 /// setting).
 String _waitingText(L10n l, AppController app, FileItem item) {
-  final view = app.connection;
-  if (view?.rule == SlowLineRule.directOnly) return l.fileWaitingFasterSetting;
-  final limit = app.relayFileLimitBytes;
-  if (view?.rule == SlowLineRule.auto && limit != null && item.size > limit) {
-    return l.fileTooLargeForSlowLine;
+  final rule = app.connection?.effectiveRule;
+  if (rule == SlowLineRule.directOnly) return l.fileWaitingFasterSetting;
+  final via = _slowLine(item);
+  final limit = app.slowFileLimitBytes(via);
+  if (rule == SlowLineRule.auto && limit != null && item.size > limit) {
+    // Over the relay the limit is final; over Bluetooth it is a default.
+    return via == PeerConnection.bluetooth
+        ? l.fileLargeWaitingFaster
+        : l.fileTooLargeForSlowLine;
   }
   return l.fileWaitingFaster;
 }
+
+/// The slow line a held file is on (the relay unless it says Bluetooth).
+PeerConnection _slowLine(FileItem item) =>
+    item.via == PeerConnection.bluetooth
+    ? PeerConnection.bluetooth
+    : PeerConnection.relay;
 
 /// Progress bar whose colour is the path the bytes are on.
 class _Bar extends StatelessWidget {

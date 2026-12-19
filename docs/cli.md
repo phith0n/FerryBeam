@@ -81,7 +81,7 @@ cargo build --release -p ferrybeam-cli      # → target/release/ferrybeam(.exe)
 | `join <票据>` | 加入对方的设备圈；对方确认后返回。 |
 | `requests` | 等待回答的加入请求（常驻）。 |
 | `accept <编号>` / `reject <编号>` | 回答加入请求（常驻）。 |
-| `devices` | 成员及到每台的连接状态：直连 / 中转 / 离线，是否已同步；本机处于"离开中"时标出。 |
+| `devices` | 成员及到每台的连接状态：直连 / 中转 / 离线（JSON 里是核心库的 `ConnState`：`direct` / `relay` / `offline`，另有 `bluetooth`"蓝牙"，命令行端不启用蓝牙所以不会出现），是否已同步；本机处于"离开中"时标出。 |
 | `rename <名字>` | 改本机名。 |
 | `remove <设备>` | 把设备移出设备圈。 |
 | `leave` | 退出设备圈。核心库最多等约 4 秒让某个成员确认；有人确认则本机立即换成单人圈，否则返回时仍处于**离开中**（`leaving: true`）：本机留在原圈，其他设备上线并与本机连上后会得知，之后自动换圈（这需要本机在线，临时模式下请之后再 `run` 或运行任意命令）。 |
@@ -131,7 +131,7 @@ cargo build --release -p ferrybeam-cli      # → target/release/ferrybeam(.exe)
   `send`（先输出准备阶段的核心库事件 `{"event":"send_preparing","send_id","files_done","files_total","bytes_done","bytes_total"}`，
   开始和结束各一行、期间约每 0.5 秒一行；人类模式下显示为"正在准备发送（计算校验值）"进度写到 stderr）。
 - 进度信息只在人类模式下写到 stderr。
-- `TimelineItem` 的文件条目带核心库的 `done_path`（本机下载完成时走的路径 `direct` / `relay`），人类输出显示为"（经直连）"。
+- `TimelineItem` 的文件条目带核心库的 `done_path`（本机下载完成时走的路径 `direct` / `relay` / `bluetooth`），人类输出显示为"（经直连）"。
 - `TimelineItem` 带 `to_all`、`recipients`（接收名单，含本机时 `is_self: true`）、`deliveries`（仅本机发出的：每台接收设备的投递状态
   `waiting` / `sent` / `delivered` / `expired` / `cancelled` / `refused`，文字和文件相同，见 `core-api.md` 4.1）；文件条目里不再有 `recipients`。
 - 嵌套的核心类型（`ServerStatus`、`DeviceInfo`、`Circle`、`Member`、`Settings`、`TimelineItem`、`PairingRequestInfo`、`Event`）

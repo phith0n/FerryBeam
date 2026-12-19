@@ -251,13 +251,15 @@ impl fmt::Display for Platform {
 
 /// How this device currently reaches a peer.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 pub enum ConnState {
     /// No connection.
     Offline,
     /// Connected, traffic flows through a relay server.
     Relay,
-    /// Connected over a direct path (LAN or hole punched).
+    /// Connected over Bluetooth LE only (nearby, tens of KB/s).
+    Bluetooth,
+    /// Connected over a direct IP path (LAN or hole punched).
     Direct,
 }
 
@@ -267,6 +269,7 @@ impl ConnState {
         match s {
             "offline" => Some(ConnState::Offline),
             "relay" => Some(ConnState::Relay),
+            "bluetooth" => Some(ConnState::Bluetooth),
             "direct" => Some(ConnState::Direct),
             _ => None,
         }
@@ -277,8 +280,15 @@ impl ConnState {
         match self {
             ConnState::Offline => "offline",
             ConnState::Relay => "relay",
+            ConnState::Bluetooth => "bluetooth",
             ConnState::Direct => "direct",
         }
+    }
+
+    /// A slow line: the relay or Bluetooth. The rules for file bytes
+    /// ([`RelayPolicy`], the confirmation threshold) apply to both.
+    pub fn is_slow(&self) -> bool {
+        matches!(self, ConnState::Relay | ConnState::Bluetooth)
     }
 }
 
@@ -286,8 +296,9 @@ impl ConnState {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RelayPolicy {
-    /// Sync may use the relay freely; files below the confirmation threshold
-    /// (20 MB) may too, larger files ask the user first.
+    /// Sync may use the slow lines (relay, Bluetooth) freely; files below
+    /// the confirmation threshold (20 MB) may too, larger files ask the
+    /// user first.
     Default,
     /// The relay is only used for hole punching and small operations; file
     /// bytes wait for a direct path.
@@ -516,7 +527,8 @@ pub struct FileItem {
     /// Machine readable failure reason for `Failed` / `SourceUnavailable`;
     /// use this to pick a localized message.
     pub error_code: Option<ErrorCode>,
-    /// Path the running download currently uses: `Direct` or `Relay`.
+    /// Path the running download currently uses: `Direct`, `Relay` or
+    /// `Bluetooth`.
     /// `Offline` when no transfer connection is in use for this item.
     pub path: ConnState,
     /// For `Done` items downloaded by this device: the path the transfer was
@@ -821,7 +833,8 @@ pub enum Event {
         bytes_done: u64,
         /// Total size.
         total: u64,
-        /// Path the transfer connection uses right now (`Direct` / `Relay`);
+        /// Path the transfer connection uses right now (`Direct` / `Relay` /
+        /// `Bluetooth`);
         /// `Offline` while no connection is in use (queued, waiting for a
         /// peer). For `Done` it is the path the last bytes travelled on.
         path: ConnState,
@@ -879,13 +892,15 @@ pub enum Event {
         /// Platform it announced.
         platform: Platform,
     },
-    /// A file of at least the confirmation threshold would travel over the
-    /// relay. Answer with `confirm_relay`.
+    /// A file of at least the confirmation threshold would travel over a
+    /// slow line. Answer with `confirm_relay`.
     RelayConfirmNeeded {
         /// File item.
         item: ItemId,
         /// File size.
         size: u64,
+        /// The slow line in question: `Relay` or `Bluetooth`.
+        path: ConnState,
     },
     /// Something went wrong in the background.
     Error {

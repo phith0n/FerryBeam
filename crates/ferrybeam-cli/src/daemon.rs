@@ -281,10 +281,11 @@ impl Printer {
                     self.progress.remove(item);
                 }
             }
-            Event::RelayConfirmNeeded { item, size } => println!(
-                "{now} 文件 [{}]（{}）需要通过中转传输：`ferrybeam confirm-relay {}` 同意，加 --deny 等直连",
+            Event::RelayConfirmNeeded { item, size, path } => println!(
+                "{now} 文件 [{}]（{}）需要通过{}传输：`ferrybeam confirm-relay {}` 同意，加 --deny 等直连",
                 short_item(item),
                 human_size(*size),
+                conn_label(*path),
                 short_item(item)
             ),
             Event::Error {

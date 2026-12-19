@@ -470,9 +470,10 @@ class _ServerChoiceState extends State<ServerChoice> {
   }
 }
 
-/// "Files over a slow line (relay)" (advanced): automatic, ask me each
-/// time, or never. Greyed out with "local network only"; the answer is kept
-/// for when the user goes back online.
+/// "Files over a slow line (relay or Bluetooth)" (advanced): automatic, ask
+/// me each time, or never. Greyed out with "local network only" (Bluetooth
+/// then follows "automatic"); the answer is kept for when the user goes
+/// back online.
 class SlowLineChoice extends StatelessWidget {
   const SlowLineChoice({super.key});
 
@@ -483,9 +484,8 @@ class SlowLineChoice extends StatelessWidget {
     final view = app.connection;
     if (view == null) return const SizedBox.shrink();
     final lanOnly = view.server == ServerMode.lanOnly;
-    final limit = relayFileLimit.maxBytes(
-      view.server == ServerMode.lanOnly ? ServerMode.official : view.server,
-    );
+    // The figure of the shared relay, which Bluetooth uses too.
+    final limit = slowFileLimit(PeerConnection.bluetooth, view.server);
 
     Future<void> pick(SlowLineRule rule) async {
       if (rule == view.rule) return;

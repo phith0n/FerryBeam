@@ -5,8 +5,9 @@ import '../backend/models.dart';
 /// FerryBeam's colour tokens.
 ///
 /// The rule behind the palette: hue is reserved for *state*. Everything
-/// structural is ink on fog; green, amber and grey only ever mean direct,
-/// relay and offline (and the progress of bytes travelling on that path).
+/// structural is ink on fog; green, amber, blue and grey only ever mean
+/// direct, relay, Bluetooth and offline (and the progress of bytes
+/// travelling on that path).
 /// That keeps the two things the user checks most often readable in a glance.
 @immutable
 class FbColors extends ThemeExtension<FbColors> {
@@ -22,6 +23,8 @@ class FbColors extends ThemeExtension<FbColors> {
     required this.directSoft,
     required this.relay,
     required this.relaySoft,
+    required this.bluetooth,
+    required this.bluetoothSoft,
     required this.offline,
     required this.offlineSoft,
     required this.danger,
@@ -45,6 +48,8 @@ class FbColors extends ThemeExtension<FbColors> {
   final Color directSoft;
   final Color relay;
   final Color relaySoft;
+  final Color bluetooth;
+  final Color bluetoothSoft;
   final Color offline;
   final Color offlineSoft;
   final Color danger;
@@ -61,6 +66,8 @@ class FbColors extends ThemeExtension<FbColors> {
     directSoft: Color(0xFFDDF3EC),
     relay: Color(0xFFA35F00),
     relaySoft: Color(0xFFFBEBD0),
+    bluetooth: Color(0xFF1F5FBF),
+    bluetoothSoft: Color(0xFFDCE8FA),
     offline: Color(0xFF7C8794),
     offlineSoft: Color(0xFFE4E8EC),
     danger: Color(0xFFB93A2B),
@@ -78,6 +85,8 @@ class FbColors extends ThemeExtension<FbColors> {
     directSoft: Color(0xFF12382F),
     relay: Color(0xFFF0B24A),
     relaySoft: Color(0xFF3D2E10),
+    bluetooth: Color(0xFF7FB2FF),
+    bluetoothSoft: Color(0xFF14294A),
     offline: Color(0xFF7D8996),
     offlineSoft: Color(0xFF1F2933),
     danger: Color(0xFFFF8272),
@@ -86,12 +95,14 @@ class FbColors extends ThemeExtension<FbColors> {
   Color route(PeerConnection c) => switch (c) {
     PeerConnection.direct => direct,
     PeerConnection.relay => relay,
+    PeerConnection.bluetooth => bluetooth,
     PeerConnection.offline => offline,
   };
 
   Color routeSoft(PeerConnection c) => switch (c) {
     PeerConnection.direct => directSoft,
     PeerConnection.relay => relaySoft,
+    PeerConnection.bluetooth => bluetoothSoft,
     PeerConnection.offline => offlineSoft,
   };
 
@@ -114,6 +125,8 @@ class FbColors extends ThemeExtension<FbColors> {
       directSoft: l(directSoft, other.directSoft),
       relay: l(relay, other.relay),
       relaySoft: l(relaySoft, other.relaySoft),
+      bluetooth: l(bluetooth, other.bluetooth),
+      bluetoothSoft: l(bluetoothSoft, other.bluetoothSoft),
       offline: l(offline, other.offline),
       offlineSoft: l(offlineSoft, other.offlineSoft),
       danger: l(danger, other.danger),

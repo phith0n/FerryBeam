@@ -16,7 +16,9 @@
 ///
 /// Whatever is selected is used; nothing falls back to another choice.
 /// "Automatic" for slow-line files means the app answers the core's
-/// "may this go over the relay?" question with yes by itself.
+/// "may this go over the slow line?" question by itself (see
+/// `slowFileLimit`). Bluetooth is a slow line like the relay; under
+/// `offline` it is the only one, and follows the automatic rule.
 library;
 
 import 'models.dart';
@@ -24,7 +26,7 @@ import 'models.dart';
 /// "Connection server" in the advanced settings.
 enum ServerMode { official, irohPublic, custom, lanOnly }
 
-/// "Files over a slow line (relay)" in the advanced settings.
+/// "Files over a slow line (relay or Bluetooth)" in the advanced settings.
 enum SlowLineRule { auto, askLarge, directOnly }
 
 /// What the app remembers on top of the core's settings.
@@ -59,6 +61,12 @@ class ConnectionView {
   /// The relay the relay setting points at, also while [server] is
   /// [ServerMode.lanOnly] (the core keeps the setting).
   final RelayMode relay;
+
+  /// The slow-line rule in force. With "local network only" the setting
+  /// cannot be changed and the only slow line left is Bluetooth, which then
+  /// follows the automatic rule.
+  SlowLineRule get effectiveRule =>
+      server == ServerMode.lanOnly ? SlowLineRule.auto : rule;
 
   /// Both settings are at their defaults.
   bool get isDefault =>

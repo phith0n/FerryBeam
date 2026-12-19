@@ -416,9 +416,13 @@ async fn start(name: &str) -> Arc<Peer> {
 
 /// Two nodes in range of each other, paired over Bluetooth.
 async fn paired_pair() -> (Arc<Radio>, Arc<Peer>, Arc<Peer>, usize, usize) {
+    paired_pair_with(opts()).await
+}
+
+async fn paired_pair_with(opts: Opts) -> (Arc<Radio>, Arc<Peer>, Arc<Peer>, usize, usize) {
     let radio = Arc::new(Radio::default());
-    let a = start("alpha").await;
-    let b = start("beta").await;
+    let a = Arc::new(Peer::start("alpha", opts.clone()).await);
+    let b = Arc::new(Peer::start("beta", opts).await);
     let sa = radio.attach(&a);
     let sb = radio.attach(&b);
     radio.set_range(sa, sb, true);
@@ -429,10 +433,10 @@ async fn paired_pair() -> (Arc<Radio>, Arc<Peer>, Arc<Peer>, usize, usize) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn pairing_texts_and_a_file_over_bluetooth_alone() {
     let (_radio, a, b, _, _) = paired_pair().await;
-    // Over Bluetooth a session counts as direct (no server involved).
+    // A session over Bluetooth is its own kind of connection.
     assert!(
-        wait_until(LONG, || a.peer_state(&b) == ConnState::Direct
-            && b.peer_state(&a) == ConnState::Direct)
+        wait_until(LONG, || a.peer_state(&b) == ConnState::Bluetooth
+            && b.peer_state(&a) == ConnState::Bluetooth)
         .await
     );
 
@@ -447,6 +451,35 @@ async fn pairing_texts_and_a_file_over_bluetooth_alone() {
     a.wait_file(ids[0], FileState::Done).await;
     let got = a.file(ids[0]).local_path.unwrap();
     assert_eq!(hash(&got), hash(&src));
+    assert_eq!(a.file(ids[0]).done_path, Some(ConnState::Bluetooth));
+}
+
+/// Bluetooth is a slow line: a file at the confirmation threshold asks
+/// first (also under the `offline` policy these nodes run with), and goes
+/// once the user agrees.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_large_file_over_bluetooth_asks_first() {
+    let (_radio, a, b, _, _) = paired_pair_with(Opts {
+        confirm_threshold: Some(256 * KB as u64),
+        ..opts()
+    })
+    .await;
+    let src = b.outside().join("large.bin");
+    make_file(&src, 400 * KB, 9);
+    let small = b.outside().join("small.bin");
+    make_file(&small, 100 * KB, 10);
+    let ids = b
+        .send_files(vec![src.clone(), small], SendTo::All)
+        .await
+        .unwrap();
+    a.wait_file(ids[1], FileState::Done).await;
+    a.wait_file(ids[0], FileState::NeedRelayConfirm).await;
+    assert_eq!(a.file(ids[0]).path, ConnState::Bluetooth);
+    assert_eq!(a.bytes_done(ids[0]), 0);
+
+    a.node.confirm_relay(ids[0], true).unwrap();
+    a.wait_file(ids[0], FileState::Done).await;
+    assert_eq!(hash(&a.file(ids[0]).local_path.unwrap()), hash(&src));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

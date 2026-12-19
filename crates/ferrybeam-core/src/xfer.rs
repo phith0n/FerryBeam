@@ -313,14 +313,16 @@ fn receiver_gate(
     threshold: u64,
     choice: RelayChoice,
 ) -> Gate {
-    if path != ConnState::Relay {
+    if !path.is_slow() {
         return Gate::Open;
     }
-    match policy {
-        RelayPolicy::DirectOnly => Gate::WaitDirect,
+    match (policy, path) {
+        (RelayPolicy::DirectOnly, _) => Gate::WaitDirect,
         // No relay is configured under `Offline`; nothing to hold back.
-        RelayPolicy::Offline => Gate::Open,
-        RelayPolicy::Default => {
+        (RelayPolicy::Offline, ConnState::Relay) => Gate::Open,
+        // `Default` on either slow line, and `Offline` on Bluetooth (the
+        // only slow line it has): the size rule.
+        _ => {
             if size < threshold {
                 Gate::Open
             } else {
@@ -346,10 +348,17 @@ fn sender_hold(
     threshold: u64,
     path: ConnState,
 ) -> Option<XferStatus> {
-    if path != ConnState::Relay {
+    if !path.is_slow() {
         return None;
     }
-    if own != RelayPolicy::Default || peer != XferPolicy::Default {
+    // `Offline` never sends over a relay; over Bluetooth it follows the
+    // size rule like `Default`.
+    let own_refuses = match own {
+        RelayPolicy::Default => false,
+        RelayPolicy::DirectOnly => true,
+        RelayPolicy::Offline => path == ConnState::Relay,
+    };
+    if own_refuses || peer != XferPolicy::Default {
         return Some(XferStatus::WaitDirect);
     }
     if size >= threshold && !relay_ok {
@@ -361,15 +370,34 @@ fn sender_hold(
 fn path_code(path: ConnState) -> i32 {
     match path {
         ConnState::Relay => proto::XferPath::Relay as i32,
+        ConnState::Bluetooth => proto::XferPath::Bluetooth as i32,
         ConnState::Direct => proto::XferPath::Direct as i32,
         ConnState::Offline => proto::XferPath::Unknown as i32,
     }
 }
 
+/// Tag of a data frame: the path the sender is on (0 ends the data).
 fn path_tag(path: ConnState) -> u8 {
     match path {
         ConnState::Relay => 2,
+        ConnState::Bluetooth => 3,
         _ => 1,
+    }
+}
+
+/// The slow line a sender that holds a file back says it is on.
+fn slow_path_from_code(code: i32) -> ConnState {
+    match proto::XferPath::try_from(code) {
+        Ok(proto::XferPath::Bluetooth) => ConnState::Bluetooth,
+        _ => ConnState::Relay,
+    }
+}
+
+fn path_from_tag(tag: u8) -> ConnState {
+    match tag {
+        2 => ConnState::Relay,
+        3 => ConnState::Bluetooth,
+        _ => ConnState::Direct,
     }
 }
 
@@ -398,7 +426,7 @@ struct PolicyWatch {
     path_override: watch::Receiver<Option<ConnState>>,
     /// Since when the path has been the relay without interruption, as seen
     /// by [`PolicyWatch::observe`].
-    relay_since: Option<Instant>,
+    slow_since: Option<Instant>,
 }
 
 impl PolicyWatch {
@@ -407,7 +435,7 @@ impl PolicyWatch {
             path,
             policy: inner.policy_gen.subscribe(),
             path_override: inner.path_override.subscribe(),
-            relay_since: None,
+            slow_since: None,
         }
     }
 
@@ -419,17 +447,17 @@ impl PolicyWatch {
     /// been the relay.
     fn observe(&mut self, inner: &Inner) -> ConnState {
         let path = self.path(inner);
-        if path == ConnState::Relay {
-            self.relay_since.get_or_insert_with(Instant::now);
+        if path.is_slow() {
+            self.slow_since.get_or_insert_with(Instant::now);
         } else {
-            self.relay_since = None;
+            self.slow_since = None;
         }
         path
     }
 
     /// How long the path has been the relay without interruption.
-    fn on_relay_for(&self) -> Duration {
-        self.relay_since.map(|t| t.elapsed()).unwrap_or_default()
+    fn on_slow_for(&self) -> Duration {
+        self.slow_since.map(|t| t.elapsed()).unwrap_or_default()
     }
 
     /// Resolves when the path, the settings, a relay answer or the test
@@ -839,6 +867,7 @@ async fn serve_stream(
             &proto::XferTrailer {
                 blake3: Vec::new(),
                 status: status as i32,
+                path: path_code(watch.path(inner)),
             },
         )
         .await?;
@@ -863,6 +892,7 @@ async fn serve_stream(
         &proto::XferTrailer {
             blake3: content_hash.to_vec(),
             status: XferStatus::Ok as i32,
+            path: proto::XferPath::Unknown as i32,
         },
     )
     .await?;
@@ -1030,17 +1060,23 @@ fn path_atom(state: ConnState) -> u8 {
         ConnState::Offline => 0,
         ConnState::Relay => 1,
         ConnState::Direct => 2,
+        ConnState::Bluetooth => 3,
+    }
+}
+
+fn path_from_atom(atom: u8) -> ConnState {
+    match atom {
+        1 => ConnState::Relay,
+        2 => ConnState::Direct,
+        3 => ConnState::Bluetooth,
+        _ => ConnState::Offline,
     }
 }
 
 impl DownloadHandle {
     /// Path the download's transfer connection uses right now.
     pub fn current_path(&self) -> ConnState {
-        match self.path.load(Ordering::Relaxed) {
-            1 => ConnState::Relay,
-            2 => ConnState::Direct,
-            _ => ConnState::Offline,
-        }
+        path_from_atom(self.path.load(Ordering::Relaxed))
     }
 }
 
@@ -1618,6 +1654,7 @@ fn path_bit(state: ConnState) -> u8 {
     match state {
         ConnState::Direct => 1,
         ConnState::Relay => 2,
+        ConnState::Bluetooth => 4,
         ConnState::Offline => 0,
     }
 }
@@ -1627,6 +1664,10 @@ fn paths_str(bits: u8) -> &'static str {
         1 => "direct",
         2 => "relay",
         3 => "direct+relay",
+        4 => "bluetooth",
+        5 => "direct+bluetooth",
+        6 => "relay+bluetooth",
+        7 => "direct+relay+bluetooth",
         _ => "-",
     }
 }
@@ -1752,11 +1793,7 @@ impl DownloadTask {
     }
 
     fn current_path(&self) -> ConnState {
-        match self.path.load(Ordering::Relaxed) {
-            1 => ConnState::Relay,
-            2 => ConnState::Direct,
-            _ => ConnState::Offline,
-        }
+        path_from_atom(self.path.load(Ordering::Relaxed))
     }
 
     fn fail(e: Error) -> End {
@@ -1968,6 +2005,7 @@ impl DownloadTask {
     async fn wait_remote_hold(
         &self,
         status: XferStatus,
+        sender_path: i32,
         watch: &mut PolicyWatch,
         permit: &mut Option<OwnedSemaphorePermit>,
         done: u64,
@@ -1975,11 +2013,11 @@ impl DownloadTask {
         let inner = &self.inner;
         let total = self.meta.size;
         permit.take();
-        self.set_path(ConnState::Relay);
+        self.set_path(slow_path_from_code(sender_path));
         let since = *lock(&self.held_since).get_or_insert_with(Instant::now);
         let held = since.elapsed();
         let ask = status == XferStatus::NeedConfirm
-            && inner.settings().relay_policy == RelayPolicy::Default
+            && inner.settings().relay_policy != RelayPolicy::DirectOnly
             && self.relay_choice() == RelayChoice::Unset
             && held >= inner.cfg.tuning.relay_grace;
         let state = inner.store.file(&self.item).ok().flatten().map(|r| r.state);
@@ -1998,6 +2036,7 @@ impl DownloadTask {
                 inner.emit(Event::RelayConfirmNeeded {
                     item: self.item,
                     size: total,
+                    path: self.current_path(),
                 });
             }
         } else if held >= WAIT_NOTICE.min(inner.cfg.tuning.relay_grace)
@@ -2055,7 +2094,7 @@ impl DownloadTask {
             if gate == Gate::Open {
                 break;
             }
-            let waited = watch.on_relay_for();
+            let waited = watch.on_slow_for();
             // What to show now, and when to look again at the latest.
             let (show, recheck) = if gate == Gate::NeedConfirm && waited < grace {
                 (Gate::WaitDirect, Some(grace - waited))
@@ -2072,7 +2111,14 @@ impl DownloadTask {
                 }
                 continue;
             }
-            if shown != Some(show) {
+            // Which slow line it is may change while waiting (the relay
+            // gives way to Bluetooth, or the other way round): show again.
+            let line = watch.path(inner);
+            let moved = line.is_slow() && line != self.current_path();
+            if moved {
+                self.set_path(line);
+            }
+            if shown != Some(show) || moved {
                 shown = Some(show);
                 permit.take();
                 match show {
@@ -2088,6 +2134,7 @@ impl DownloadTask {
                         inner.emit(Event::RelayConfirmNeeded {
                             item: self.item,
                             size: total,
+                            path: self.current_path(),
                         });
                     }
                     _ => set_state(
@@ -2192,12 +2239,12 @@ impl DownloadTask {
             author: item.author.as_bytes().to_vec(),
             seq: item.seq,
             offset,
-            policy: if own_policy == RelayPolicy::Default {
-                XferPolicy::Default
-            } else {
+            policy: if own_policy == RelayPolicy::DirectOnly {
                 XferPolicy::DirectOnly
+            } else {
+                XferPolicy::Default
             } as i32,
-            relay_ok: own_policy == RelayPolicy::Default
+            relay_ok: own_policy != RelayPolicy::DirectOnly
                 && self.relay_choice() == RelayChoice::Allow,
         };
         write_frame(&mut send, &request).await.map_err(transient)?;
@@ -2216,7 +2263,7 @@ impl DownloadTask {
             }
             status @ (XferStatus::WaitDirect | XferStatus::NeedConfirm) => {
                 return Err(self
-                    .wait_remote_hold(status, &mut watch, &mut permit, done)
+                    .wait_remote_hold(status, header.path, &mut watch, &mut permit, done)
                     .await);
             }
             XferStatus::Busy | XferStatus::Unspecified => {
@@ -2229,11 +2276,11 @@ impl DownloadTask {
         }
         // From here on the path shown is the one the sender reports: that
         // is the path the bytes really travel on.
-        let sender_path = |code: i32| match proto::XferPath::try_from(code) {
+        self.set_path(match proto::XferPath::try_from(header.path) {
             Ok(proto::XferPath::Relay) => ConnState::Relay,
+            Ok(proto::XferPath::Bluetooth) => ConnState::Bluetooth,
             _ => ConnState::Direct,
-        };
-        self.set_path(sender_path(header.path));
+        });
         *lock(&self.held_since) = None;
         self.asked.store(false, Ordering::Relaxed);
         if permit.is_none() {
@@ -2254,7 +2301,7 @@ impl DownloadTask {
                 // not allow that: stop reading (flow control pauses the
                 // sender) until the gate opens again.
                 let _ = inner.store.set_file_progress(&item, done);
-                self.set_path(ConnState::Relay);
+                self.set_path(watch.path(inner));
                 self.wait_for_gate(&mut watch, &mut permit, done).await?;
                 set_state(inner, &item, FileState::Downloading, None, done, total);
             }
@@ -2290,11 +2337,7 @@ impl DownloadTask {
             if len == 0 || len > MAX_DATA_FRAME || len as u64 > left {
                 return Err(FetchError::Transient("malformed data frame".into()));
             }
-            self.set_path(if tag[0] == 2 {
-                ConnState::Relay
-            } else {
-                ConnState::Direct
-            });
+            self.set_path(path_from_tag(tag[0]));
             let body = tokio::select! {
                 _ = self.cancel.cancelled() => Err(FetchError::Cancelled),
                 r = recv.read_exact(&mut buf[..len]) => r.map_err(|e| net(&e)),
@@ -2338,7 +2381,7 @@ impl DownloadTask {
             XferStatus::Ok => {}
             status @ (XferStatus::WaitDirect | XferStatus::NeedConfirm) => {
                 return Err(self
-                    .wait_remote_hold(status, &mut watch, &mut permit, done)
+                    .wait_remote_hold(status, trailer.path, &mut watch, &mut permit, done)
                     .await);
             }
             _ => return Err(FetchError::Transient("transfer ended early".into())),
@@ -2397,6 +2440,18 @@ mod tests {
             receiver_gate(DirectOnly, Relay, 1, t, Allow),
             Gate::WaitDirect
         );
+        // Bluetooth is a slow line too: the same rules as the relay.
+        let bt = ConnState::Bluetooth;
+        assert_eq!(receiver_gate(Default, bt, t - 1, t, Unset), Gate::Open);
+        assert_eq!(receiver_gate(Default, bt, t, t, Unset), Gate::NeedConfirm);
+        assert_eq!(receiver_gate(Default, bt, t, t, Allow), Gate::Open);
+        assert_eq!(receiver_gate(Default, bt, t, t, Wait), Gate::WaitDirect);
+        assert_eq!(receiver_gate(DirectOnly, bt, 1, t, Allow), Gate::WaitDirect);
+        // `Offline` has no relay but may have Bluetooth: the size rule.
+        let off = RelayPolicy::Offline;
+        assert_eq!(receiver_gate(off, bt, t - 1, t, Unset), Gate::Open);
+        assert_eq!(receiver_gate(off, bt, t, t, Unset), Gate::NeedConfirm);
+        assert_eq!(receiver_gate(off, bt, t, t, Allow), Gate::Open);
         // A lost connection is not held at the gate; the read fails instead.
         assert_eq!(
             receiver_gate(DirectOnly, ConnState::Offline, t, t, Unset),
@@ -2439,6 +2494,20 @@ mod tests {
             Some(XferStatus::NeedConfirm)
         );
         assert_eq!(sender_hold(d, pd, true, t, t, Relay), None);
+        // Bluetooth: the same, and `Offline` follows the size rule on it.
+        let bt = ConnState::Bluetooth;
+        assert_eq!(
+            sender_hold(o, pd, true, 1, t, bt),
+            Some(XferStatus::WaitDirect)
+        );
+        for own in [d, RelayPolicy::Offline] {
+            assert_eq!(sender_hold(own, pd, false, t - 1, t, bt), None);
+            assert_eq!(
+                sender_hold(own, pd, false, t, t, bt),
+                Some(XferStatus::NeedConfirm)
+            );
+            assert_eq!(sender_hold(own, pd, true, t, t, bt), None);
+        }
     }
 
     #[cfg(target_os = "macos")]

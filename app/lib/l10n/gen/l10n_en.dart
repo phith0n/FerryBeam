@@ -308,18 +308,19 @@ class L10nEn extends L10n {
       'Doesn’t connect to any server. Only devices on the same Wi-Fi or local network, or nearby devices with Bluetooth on, can exchange data.';
 
   @override
-  String get advancedSlowLine => 'Files over a slow connection (relay)';
+  String get advancedSlowLine =>
+      'Files over a slow connection (relay or Bluetooth)';
 
   @override
   String get slowLineIntro =>
-      'When two devices can’t connect directly, data goes through the relay, which is much slower. Text messages are small and can always be sent this way.';
+      'When two devices can’t connect directly over a network, data goes through the relay or over Bluetooth, which is much slower. Text messages are small and can always be sent this way.';
 
   @override
   String get slowAuto => 'Automatic';
 
   @override
   String slowAutoBody(String limit) {
-    return 'Files up to $limit are sent through the relay automatically. Larger files wait for a faster connection. There’s no size limit on your own relay server.';
+    return 'Files up to $limit are sent over a slow connection automatically. Larger files wait for a faster connection. Over Bluetooth, you can also send them right away. There’s no size limit on your own relay server.';
   }
 
   @override
@@ -327,7 +328,7 @@ class L10nEn extends L10n {
 
   @override
   String slowAskBody(String size) {
-    return 'You’re asked before a file larger than $size is sent through the relay.';
+    return 'You’re asked before a file larger than $size is sent over a slow connection.';
   }
 
   @override
@@ -335,11 +336,11 @@ class L10nEn extends L10n {
 
   @override
   String get slowDirectOnlyBody =>
-      'Files wait until the two devices can connect directly, for example on the same Wi-Fi network.';
+      'Files wait until the two devices can connect directly over a network, for example on the same Wi-Fi network. Bluetooth counts as a slow connection.';
 
   @override
   String get slowLanOnly =>
-      'Not used when “None, local network only” is selected.';
+      'Can’t be changed when “None, local network only” is selected. Files over Bluetooth follow “Automatic”.';
 
   @override
   String get diagTitle => 'Connection diagnostics';
@@ -382,6 +383,9 @@ class L10nEn extends L10n {
   String get diagPeerRelay => 'Relay';
 
   @override
+  String get diagPeerBluetooth => 'Bluetooth';
+
+  @override
   String get diagLog => 'Log (newest first)';
 
   @override
@@ -397,14 +401,21 @@ class L10nEn extends L10n {
   String get routeRelay => 'Connected, slower';
 
   @override
+  String get routeBluetooth => 'Connected, slower';
+
+  @override
   String get routeOffline => 'Not connected';
 
   @override
-  String get routeDirectDetail => 'Good connection, full speed.';
+  String get routeDirectDetail => 'Connected directly, at full speed.';
 
   @override
   String get routeRelayDetail =>
-      'Transfers are slower. Both devices on the same Wi-Fi is much faster.';
+      'Connected through a server, which is slower. Both devices on the same Wi-Fi is much faster.';
+
+  @override
+  String get routeBluetoothDetail =>
+      'Connected over Bluetooth because the device is nearby. This is slower. Both devices on the same Wi-Fi is much faster.';
 
   @override
   String get routeOfflineDetail =>
@@ -427,11 +438,15 @@ class L10nEn extends L10n {
 
   @override
   String get fileWaitingFasterSetting =>
-      'Waiting for a faster connection. Based on your settings, files are sent only when the two devices can connect directly, for example on the same Wi-Fi network.';
+      'Waiting for a faster connection. Based on your settings, files are sent only when the two devices can connect directly over a network, for example on the same Wi-Fi network.';
 
   @override
   String get fileTooLargeForSlowLine =>
       'This file is too large for the current connection. Connect both devices to the same Wi-Fi network and the transfer starts automatically.';
+
+  @override
+  String get fileLargeWaitingFaster =>
+      'This file is large and is waiting for a faster connection. Connect both devices to the same Wi-Fi network and the transfer starts automatically.';
 
   @override
   String fileSlowEta(String eta) {

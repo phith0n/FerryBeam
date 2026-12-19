@@ -2180,6 +2180,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         return FbEvent_RelayConfirmNeeded(
           item: dco_decode_box_autoadd_fb_item_id(raw[1]),
           size: dco_decode_i_64(raw[2]),
+          path: dco_decode_String(raw[3]),
         );
       case 8:
         return FbEvent_UploadProgress(
@@ -2865,7 +2866,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 7:
         var var_item = sse_decode_box_autoadd_fb_item_id(deserializer);
         var var_size = sse_decode_i_64(deserializer);
-        return FbEvent_RelayConfirmNeeded(item: var_item, size: var_size);
+        var var_path = sse_decode_String(deserializer);
+        return FbEvent_RelayConfirmNeeded(
+          item: var_item,
+          size: var_size,
+          path: var_path,
+        );
       case 8:
         var var_uploadId = sse_decode_i_64(deserializer);
         var var_item = sse_decode_box_autoadd_fb_item_id(deserializer);
@@ -3697,10 +3703,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case FbEvent_PairingRequest(request: final request):
         sse_encode_i_32(6, serializer);
         sse_encode_box_autoadd_fb_pairing_request(request, serializer);
-      case FbEvent_RelayConfirmNeeded(item: final item, size: final size):
+      case FbEvent_RelayConfirmNeeded(
+        item: final item,
+        size: final size,
+        path: final path,
+      ):
         sse_encode_i_32(7, serializer);
         sse_encode_box_autoadd_fb_item_id(item, serializer);
         sse_encode_i_64(size, serializer);
+        sse_encode_String(path, serializer);
       case FbEvent_UploadProgress(
         uploadId: final uploadId,
         item: final item,

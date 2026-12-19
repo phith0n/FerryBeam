@@ -13,6 +13,7 @@ import 'package:ferrybeam/src/rust/api/node.dart' show FbBleCommand;
 import 'package:ferrybeam/state/app_controller.dart';
 import 'package:ferrybeam/theme/theme.dart';
 import 'package:ferrybeam/ui/devices/device_detail.dart';
+import 'package:ferrybeam/ui/widgets/route_glyph.dart';
 import 'package:ferrybeam/ui/shell.dart' show conversationFromTap;
 import 'package:ferrybeam/ui/settings/connection_settings.dart';
 import 'package:ferrybeam/ui/timeline/conversation_list.dart';
@@ -617,6 +618,97 @@ void main() {
 
       await h.close(tester);
     });
+
+    testWidgets('Bluetooth is a slow line: small files go, with the hint', (
+      tester,
+    ) async {
+      final h = await pumpApp(tester, open: _laptop);
+      h.backend.simulatePeerState(
+        FakeBackend.laptopId,
+        PeerConnection.bluetooth,
+      );
+      final id = h.backend.simulateIncomingFile(
+        FakeBackend.laptopId,
+        'scan.pdf',
+        50 << 20,
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+
+      expect(_file(h, id).state, FileState.transferring);
+      expect(_file(h, id).via, PeerConnection.bluetooth);
+      expect(find.textContaining('The connection is slow'), findsWidgets);
+      expect(
+        tester
+            .widget<Text>(find.byKey(const ValueKey('conversation-status')))
+            .data,
+        'Connected, slower',
+      );
+
+      await h.close(tester);
+    });
+
+    testWidgets('Bluetooth: a large file waits, and can be sent anyway', (
+      tester,
+    ) async {
+      final h = await pumpApp(tester, open: _laptop);
+      // The seeded 1.2 GB file waits for a faster line. Over the relay
+      // that is final; once the laptop is on Bluetooth the user may start
+      // it.
+      final big = h.controller.items.whereType<FileItem>().firstWhere(
+        (f) => f.size > 1000000000 && f.state == FileState.awaitingDirect,
+      );
+      expect(find.text('Send now (slower)'), findsNothing);
+      h.backend.simulatePeerState(
+        FakeBackend.laptopId,
+        PeerConnection.bluetooth,
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+
+      expect(_file(h, big.id).state, FileState.awaitingDirect);
+      expect(_file(h, big.id).via, PeerConnection.bluetooth);
+      expect(
+        find.textContaining('This file is large and is waiting'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Send now (slower)'));
+      await tester.pump();
+      await tester.pump();
+      expect(_file(h, big.id).state, FileState.transferring);
+      expect(_file(h, big.id).via, PeerConnection.bluetooth);
+
+      await h.close(tester);
+    });
+
+    testWidgets('"never over a slow line" also holds files on Bluetooth', (
+      tester,
+    ) async {
+      final h = await pumpApp(tester, open: _laptop);
+      await h.controller.updateConnection(
+        server: ServerMode.official,
+        rule: SlowLineRule.directOnly,
+      );
+      h.backend.simulatePeerState(
+        FakeBackend.laptopId,
+        PeerConnection.bluetooth,
+      );
+      final id = h.backend.simulateIncomingFile(
+        FakeBackend.laptopId,
+        'note.txt',
+        1 << 20,
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+
+      expect(_file(h, id).state, FileState.awaitingDirect);
+      expect(find.text('Send now (slower)'), findsNothing);
+
+      await h.close(tester);
+    });
   });
 
   group('settings', () {
@@ -771,6 +863,25 @@ void main() {
   });
 
   group('connection diagnostics', () {
+    testWidgets('a device reached over Bluetooth says so', (tester) async {
+      final h = await pumpApp(tester, tab: 2, size: const Size(1200, 2600));
+      h.backend.simulatePeerState(
+        FakeBackend.laptopId,
+        PeerConnection.bluetooth,
+      );
+      await tester.pump();
+      await _openAdvanced(tester);
+      final entry = find.byKey(const ValueKey('open-diagnostics'));
+      await tester.ensureVisible(entry);
+      await tester.tap(entry);
+      await tester.pumpAndSettle();
+      await tester.pump();
+
+      expect(find.text('Bluetooth  120 ms'), findsOneWidget);
+      expect(find.text('Relay  46 ms'), findsNothing);
+      await h.close(tester);
+    });
+
     testWidgets('advanced settings open it: relay, paths, log, copy', (
       tester,
     ) async {
@@ -2781,6 +2892,57 @@ void main() {
       );
       expect(find.byType(DeviceDetailPage), findsNothing);
       expect(find.text('Work laptop removed'), findsOneWidget);
+      await h.close(tester);
+    });
+
+    testWidgets('each way of being connected has its own glyph and words', (
+      tester,
+    ) async {
+      final h = await pumpApp(tester, tab: 1);
+      Future<void> shows(PeerConnection c, String label, String detail) async {
+        h.backend.simulatePeerState(FakeBackend.laptopId, c);
+        await tester.pump();
+        await tester.pump();
+        await tester.tap(
+          find.byKey(const ValueKey('device-row-${FakeBackend.laptopId}')),
+        );
+        await tester.pumpAndSettle();
+        final page = find.byType(DeviceDetailPage);
+        expect(
+          find.descendant(of: page, matching: find.text(label)),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: page, matching: find.textContaining(detail)),
+          findsOneWidget,
+        );
+        expect(
+          tester
+              .widget<RouteGlyph>(
+                find.descendant(of: page, matching: find.byType(RouteGlyph)),
+              )
+              .connection,
+          c,
+        );
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+      }
+
+      await shows(
+        PeerConnection.bluetooth,
+        'Connected, slower',
+        'Connected over Bluetooth because the device is nearby',
+      );
+      await shows(
+        PeerConnection.relay,
+        'Connected, slower',
+        'Connected through a server',
+      );
+      await shows(
+        PeerConnection.direct,
+        'Connected',
+        'Connected directly, at full speed',
+      );
       await h.close(tester);
     });
 

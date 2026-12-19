@@ -478,6 +478,7 @@ pub enum XferPath {
     Unknown = 0,
     Direct = 1,
     Relay = 2,
+    Bluetooth = 3,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, prost::Enumeration)]
@@ -520,4 +521,7 @@ pub struct XferTrailer {
     /// sender stopped because of the relay policy (ask again later).
     #[prost(enumeration = "XferStatus", tag = "2")]
     pub status: i32,
+    /// The slow line the sender stopped on, when `status` is a hold.
+    #[prost(enumeration = "XferPath", tag = "3")]
+    pub path: i32,
 }

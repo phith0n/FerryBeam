@@ -158,6 +158,7 @@ pub fn describe(code: ErrorCode) -> &'static str {
 pub fn conn_label(s: ConnState) -> &'static str {
     match s {
         ConnState::Direct => "直连",
+        ConnState::Bluetooth => "蓝牙",
         ConnState::Relay => "中转",
         ConnState::Offline => "离线",
     }
@@ -170,8 +171,8 @@ pub fn state_label(s: FileState) -> &'static str {
         FileState::Remote => "未下载",
         FileState::Queued => "排队中",
         FileState::Downloading => "下载中",
-        FileState::WaitingDirect => "等待直连",
-        FileState::NeedRelayConfirm => "待确认走中转",
+        FileState::WaitingDirect => "等待更快的线路",
+        FileState::NeedRelayConfirm => "待确认走慢速线路",
         FileState::WaitingPeer => "等待对方上线",
         FileState::Done => "已下载",
         FileState::Failed => "失败",

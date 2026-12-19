@@ -53,6 +53,8 @@ pub struct Opts {
     pub pairing_response_timeout: Option<Duration>,
     pub mdns: bool,
     pub relay_grace: Option<Duration>,
+    /// `Tuning::relay_confirm_threshold` (default: [`THRESHOLD`]).
+    pub confirm_threshold: Option<u64>,
     /// `ferrybeam-server` url, used while the `server_url` setting is unset.
     pub server: Option<String>,
     /// Mailbox poll interval (default: the library default).
@@ -128,7 +130,7 @@ pub fn config(dir: &Path, name: &str, opts: &Opts) -> NodeConfig {
     cfg.enable_ble = opts.ble;
     cfg.initial_relay_policy = opts.policy;
     cfg.offline_delivery = opts.delivery.clone();
-    cfg.tuning.relay_confirm_threshold = THRESHOLD;
+    cfg.tuning.relay_confirm_threshold = opts.confirm_threshold.unwrap_or(THRESHOLD);
     cfg.tuning.reconnect_min = Duration::from_millis(100);
     cfg.tuning.reconnect_max = Duration::from_secs(1);
     cfg.tuning.dial_timeout = Duration::from_secs(8);

@@ -51,6 +51,7 @@ class FakeBackend implements FerryBeamBackend {
   /// Simulated throughput per path, bytes per second.
   static const directRate = 14 * 1024 * 1024;
   static const relayRate = 640 * 1024;
+  static const bluetoothRate = 32 * 1024;
   static const _tick = Duration(milliseconds: 250);
 
   final _events = StreamController<BackendEvent>.broadcast();
@@ -143,6 +144,7 @@ class FakeBackend implements FerryBeamBackend {
           rtt: switch (m.connection) {
             PeerConnection.direct => const Duration(milliseconds: 3),
             PeerConnection.relay => const Duration(milliseconds: 46),
+            PeerConnection.bluetooth => const Duration(milliseconds: 120),
             PeerConnection.offline => null,
           },
         ),
@@ -412,7 +414,14 @@ class FakeBackend implements FerryBeamBackend {
   @override
   Future<void> confirmRelay(ItemId item, {required bool allow}) async {
     final file = _file(item);
-    if (file == null || file.state != FileState.awaitingRelayConfirm) return;
+    if (file == null) return;
+    // As in the core, a "wait" can still be turned into a "go".
+    if (allow && file.state == FileState.awaitingDirect) {
+      _relayAllowed.add(item);
+      _reevaluate(item);
+      return;
+    }
+    if (file.state != FileState.awaitingRelayConfirm) return;
     if (allow) {
       _relayAllowed.add(item);
       _reevaluate(item);
@@ -1095,16 +1104,23 @@ class FakeBackend implements FerryBeamBackend {
       case PeerConnection.direct:
         next = FileState.transferring;
       case PeerConnection.relay:
-        if (_settings.relayPolicy != RelayPolicy.standard) {
+      case PeerConnection.bluetooth:
+        // As in the core: `offline` has no relay, and applies the size
+        // rule to Bluetooth.
+        final refused =
+            _settings.relayPolicy == RelayPolicy.directOnly ||
+            (path == PeerConnection.relay &&
+                _settings.relayPolicy != RelayPolicy.standard);
+        if (refused) {
           next = FileState.awaitingDirect;
+        } else if (file.size < relayConfirmThresholdBytes ||
+            _relayAllowed.contains(id)) {
+          next = FileState.transferring;
         } else if (file.state == FileState.awaitingDirect) {
           // The user already said "wait for direct" for this file.
           next = FileState.awaitingDirect;
-        } else if (file.size >= relayConfirmThresholdBytes &&
-            !_relayAllowed.contains(id)) {
-          next = FileState.awaitingRelayConfirm;
         } else {
-          next = FileState.transferring;
+          next = FileState.awaitingRelayConfirm;
         }
     }
 
@@ -1124,7 +1140,7 @@ class FakeBackend implements FerryBeamBackend {
     }
     _changed(id);
     if (next == FileState.awaitingRelayConfirm && !wasAsking) {
-      _events.add(RelayConfirmNeeded(item: id, size: file.size));
+      _events.add(RelayConfirmNeeded(item: id, size: file.size, via: path));
     }
   }
 
@@ -1135,7 +1151,11 @@ class FakeBackend implements FerryBeamBackend {
       return;
     }
     final path = _members[id.author]?.connection ?? PeerConnection.offline;
-    final rate = path == PeerConnection.direct ? directRate : relayRate;
+    final rate = switch (path) {
+      PeerConnection.direct => directRate,
+      PeerConnection.bluetooth => bluetoothRate,
+      _ => relayRate,
+    };
     final step = rate * _tick.inMilliseconds ~/ 1000;
     final received = min(file.size, file.received + step);
 

@@ -25,7 +25,7 @@ async fn wait_relay_confirm(
     events: &mut ferrybeam_core::EventStream,
 ) -> (ferrybeam_core::ItemId, u64) {
     wait_event(events, LONG, |ev| match ev {
-        Event::RelayConfirmNeeded { item, size } => Some((*item, *size)),
+        Event::RelayConfirmNeeded { item, size, .. } => Some((*item, *size)),
         _ => None,
     })
     .await

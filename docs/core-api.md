@@ -156,7 +156,7 @@ mDNS 和"上次直连地址"传播。
 | `Scope` | 时间线范围：`Everything`（全部）、`All`（"所有设备"对话）、`With(DeviceId)`（与某台设备的对话） | `{"kind":"everything"}` / `{"kind":"all"}` / `{"kind":"with","device":"…"}` |
 | `DeliveryState` | 见 4.1 | snake_case |
 | `Platform` | `Windows \| Android \| Linux \| Macos \| Ios \| Cli` | 小写：`windows` … `cli` |
-| `ConnState` | `Offline \| Relay \| Direct` | `offline` / `relay` / `direct` |
+| `ConnState` | `Offline \| Relay \| Bluetooth \| Direct` | `offline` / `relay` / `bluetooth` / `direct`。`is_slow()`：`Relay` 和 `Bluetooth` 是"慢速线路"，文件的策略对两者一样（11.4）。2026-11-19 新增 `Bluetooth`（公开类型变更，此前蓝牙算 `Direct`） |
 | `RelayPolicy` | `Default \| DirectOnly \| Offline` | `default` / `direct_only` / `offline`；`FromStr` 也接受 `direct-only` |
 | `FileState` | 见 4.2 | snake_case |
 | `ErrorCode` | 见第 7 节 | snake_case；`as_str()`、`parse()` |
@@ -216,7 +216,7 @@ pub struct FileItem {
     pub error: Option<String>,     // 英文说明，仅供日志
     pub error_code: Option<ErrorCode>, // Failed / SourceUnavailable 的机器可读原因，界面据此本地化
     pub path: ConnState,           // 正在进行的下载当前走的路径；没有传输连接时为 Offline
-    pub done_path: Option<ConnState>, // 仅本机下载完成的条目：完成时所走的路径（direct / relay），已持久化；其余为 None
+    pub done_path: Option<ConnState>, // 仅本机下载完成的条目：完成时所走的路径（direct / relay / bluetooth），已持久化；其余为 None
 }
 ```
 
@@ -272,8 +272,8 @@ JSON 例：
 | `Remote` | 未下载、未排队（超过自动下载上限，或被取消） | `Queued`（`download()`） |
 | `Queued` | 已排队，等并发名额或首次连接 | `Downloading` / 各等待态 |
 | `Downloading` | 正在收字节 | `Done` / 各等待态 / `Failed` |
-| `WaitingDirect` | 策略要求等直连（`DirectOnly`，或用户选了"等直连"） | 路径变直连后自动 `Downloading` |
-| `NeedRelayConfirm` | 等用户回答"是否走中转"（同时有 `RelayConfirmNeeded` 事件） | `confirm_relay` 后 `Downloading` 或 `WaitingDirect` |
+| `WaitingDirect` | 策略要求等直连（`DirectOnly`，或用户选了"等直连"）；当前在慢速线路（中转或蓝牙）上 | 路径变直连后自动 `Downloading`；非 `DirectOnly` 时 `confirm_relay(true)` 也能让它开始 |
+| `NeedRelayConfirm` | 等用户回答"是否走慢速线路（中转或蓝牙）"（同时有 `RelayConfirmNeeded` 事件） | `confirm_relay` 后 `Downloading` 或 `WaitingDirect` |
 | `WaitingPeer` | 作者和这条消息的其他接收设备都不在线；自动重试 | 它们上线后自动继续 |
 | `Done` | 完整收到且整文件 BLAKE3 校验通过，已改名到最终位置 | 文件不见了再被请求时、`delete_stored` / `cleanup` 后回到 `Remote` |
 | `Failed` | 失败（`error_code` 说明原因），可 `download()` 重试。磁盘相关：`too_large`（超过 `max_file_size`）、`insufficient_space`（空间不足，见 11.7） | `Queued` |
@@ -482,7 +482,8 @@ pub enum UploadState { Sending, Done, Aborted }     // JSON：sending / done / a
 `bytes_sent` 是文件内的位置（续传时从对方请求的偏移开始，不是本次发送的字节数）。
 
 `fn confirm_relay(&self, item: ItemId, allow: bool) -> Result<()>`
-回答 `RelayConfirmNeeded`。`true`：这个文件继续走中转；`false`：等直连（状态变 `WaitingDirect`，路径变直连后自动开始）。
+回答 `RelayConfirmNeeded`。`true`：这个文件继续走慢速线路（中转或蓝牙，回答不区分是哪一种）；`false`：等直连（状态变 `WaitingDirect`，路径变直连后自动开始）。
+答过 `false` 之后还可以再答 `true`。
 回答按条目保存；取消下载会清除它。`DirectOnly` 策略下回答无效（始终等直连）；发送方是 `DirectOnly` 时回答同样无效（见 11.4）。错误：`NotFound`。
 
 ### 5.7 设置
@@ -532,7 +533,7 @@ pub enum UploadState { Sending, Done, Aborted }     // JSON：sending / done / a
 
 行为：
 - 何时运行：已接驱动且（有未过期的配对票据 / 正在加入的主机、没有活会话的成员、会话走蓝牙的成员中有还没有认出链路的）时 `Start`，否则 `Stop`；已有认出的链路就不再为它扫描。一对设备只留一条链路（发起方是设备 ID 较小的一方的那条）。
-- 选路：局域网 / 打洞直连 > 中转 > 蓝牙。走蓝牙时 `ConnState` 是 `Direct`（没经过服务器，中转的确认和限制不适用）；
+- 选路：局域网 / 打洞直连 > 中转 > 蓝牙。走蓝牙时 `ConnState` 是 `Bluetooth`（2026-11-19 起；它和中转一样是慢速线路，文件的确认规则同样适用，见 11.4）；
   日志里路径名为 `ble`。
 - 加入：票据没有可用地址但蓝牙可用时也可以加入；蓝牙和网络同时尝试，谁先连上用谁。蓝牙一侧多等 10 秒（扫描、连接、认人）。
 
@@ -576,12 +577,12 @@ events.into_stream() -> impl Stream<Item = Event> + Send + Unpin   // futures �
 |---|---|---|---|
 | `timeline_changed` | `item: Option<ItemId>` | 消息新增（本机发的也触发）、被删除或撤回、文件状态变化、**投递状态变化**（本机发出的消息）。只涉及一条时带 `item`（投递状态一次变化不超过 32 条时逐条发）；批量变化（多条同时到达、换圈）为 `None`。 | 有 `item` → `item(id)`（`None` 表示它已不在本机）；否则重读 `timeline` / `conversations` |
 | `circle_changed` | — | 成员加入、被移除、退出、改名、设备信息（平台 / 中转地址）更新；本机加入或离开某个圈。 | 重读 `circle()` 和 `device()` |
-| `peer_state` | `device, state` | 到某成员的同步连接建立、断开、路径在直连与中转之间切换。从直连掉到中转要持续 3 秒才上报（更短的抖动不报）；升回直连和断开立即上报。 | 更新该设备的连接标记 |
+| `peer_state` | `device, state` | 到某成员的同步连接建立、断开、路径在直连、中转、蓝牙之间切换。从直连掉到慢速线路（中转或蓝牙）要持续 3 秒才上报（更短的抖动不报）；升回直连和断开立即上报。 | 更新该设备的连接标记 |
 | `send_preparing` | `send_id, files_done, files_total, bytes_done, bytes_total` | `send_files` / `send_files_moving` 正在读文件算内容哈希（条目要等算完才出现）。每次调用：开始时一条，期间约每 0.2 秒一条，结束时一条（`bytes_done == bytes_total` 且 `files_done == files_total`）。`send_id` 区分并发的多次调用。调用失败时没有结束那一条。 | 显示"正在准备发送"进度；`send_files` 返回即结束 |
 | `upload_progress` | `upload_id, item, peer, state, bytes_sent, total, path` | 本机向别的设备提供文件：开始时一条（`sending`），有字节流动时约每 0.5 秒一条，结束时一条（`done`：对方收完；`aborted`：连接中断、对方取消、源文件变了——对方可能稍后回来续传，届时是新的 `upload_id`）。 | 显示上传进度；配合 `uploads()` 决定是否保活 |
 | `pairing_request` | `request_id, device, name, platform` | 有设备出示了有效票据，等待用户确认。 | 弹确认框 → `respond_pairing` |
-| `transfer_progress` | `item, state, bytes_done, total, path` | 下载每次状态变化各一条；`Downloading` 期间约每 200 毫秒一条；完成时一条 `state = done`。`path` 是传输连接当前路径（`direct` / `relay`），没有连接时 `offline`；`done` 时是最后使用的路径。 | 更新进度条与"直连 / 中转"标记 |
-| `relay_confirm_needed` | `item, size` | `Default` 策略下，大于等于阈值的文件要走中转（依据是接收方**或发送方**任一侧看到的路径，见 11.4）。路径在中转上**连续停留** `relay_grace`（默认 15 秒）之后才发；在那之前条目先显示 `waiting_direct`（等待超过 1 秒才显示），期间不收文件字节。每次进入该等待状态发一次（传输中途路径从直连掉到中转并持续超过 `relay_grace` 也会发）。 | 询问用户 → `confirm_relay` |
+| `transfer_progress` | `item, state, bytes_done, total, path` | 下载每次状态变化各一条；`Downloading` 期间约每 200 毫秒一条；完成时一条 `state = done`。`path` 是传输连接当前路径（`direct` / `relay` / `bluetooth`），没有连接时 `offline`；`done` 时是最后使用的路径。 | 更新进度条与"直连 / 中转"标记 |
+| `relay_confirm_needed` | `item, size, path` | `path` 是哪条慢速线路（`relay` / `bluetooth`，2026-11-19 新增字段）；等待期间慢速线路换了一条（中转换成蓝牙或反过来）会再发一次。`Default` 策略下（蓝牙在 `Offline` 策略下也一样），大于等于阈值的文件要走慢速线路（下文说"中转"的地方对蓝牙同样成立）（依据是接收方**或发送方**任一侧看到的路径，见 11.4）。路径在中转上**连续停留** `relay_grace`（默认 15 秒）之后才发；在那之前条目先显示 `waiting_direct`（等待超过 1 秒才显示），期间不收文件字节。每次进入该等待状态发一次（传输中途路径从直连掉到中转并持续超过 `relay_grace` 也会发）。 | 询问用户 → `confirm_relay` |
 | `error` | `code, message, item: Option<ItemId>, device: Option<DeviceId>` | `device`（新增）：事件涉及的设备，`member_forked` / `not_recognized` 时给出完整 ID，其余为 `None`（JSON 为 `null`）。后台失败：下载失败（带 `item`）、源文件不可用（发送方和接收方各自触发）、本机被移出设备圈（`removed_from_circle`）；本机接受的设备没有确认加入（`pairing_interrupted`，见 5.3）；离线投递被服务端拒绝（`mailbox_full`、`mailbox_forbidden`、`too_large`：`item` 是受影响的那条消息，`device` 是接收设备；同一接收方同一原因只报一次，直到再次投递成功）。 | 按 `code` 显示本地化文案；`message` 是英文，仅供日志 |
 | `storage_warning` | `total_bytes, volume_free, over_limit, low_space` | 每次下载完成、`delete_stored`、`cleanup` 之后检查；`over_limit`（占用超过 `storage_warn_used`）或 `low_space`（剩余少于 `storage_warn_free_percent`）从假变真时发一次，条件解除后再满足会再发。**启动时不发**（还没有订阅者）：界面启动时自己读 `storage_usage()`。 | 提醒用户清理（设置页"存储空间"） |
 | `lagged` | `missed` | 见上 | 重读全部状态 |
@@ -840,7 +841,7 @@ MsgAcks { repeated MsgAck { author(32), stamp, state } }    // SyncFrame 字段 
 ```
 → XferRequest{author, seq, offset, policy, relay_ok}      // seq = 文件消息的 stamp
 ← XferHeader{status, size, path}
-← 数据帧若干： 1 字节路径标记（1 = 直连，2 = 中转） + 4 字节大端长度 + 字节
+← 数据帧若干： 1 字节路径标记（1 = 直连，2 = 中转，3 = 蓝牙） + 4 字节大端长度 + 字节
 ← 1 字节 0（数据结束）
 ← XferTrailer{blake3(32), status}
 ```
@@ -915,6 +916,12 @@ nonce 全零（每个信封的密钥都是新的）；附加数据 = `"ferrybeam
 文件字节实际走的是**发送方选中的那条路径**，而一条连接的两端看到的路径可以不同（一端认为是直连，另一端还在中转上）。所以策略由
 发送方按**自己看到的路径**执行，并且同时执行接收方的策略（接收方在请求里声明，见 10.4）；接收方另外按自己看到的路径再把一道关。
 对每一块数据（256 KiB）检查一次，传输中途路径变化立即生效。
+
+**蓝牙也是慢速线路（2026-11-19）**：本节所有针对"中转"的规则对蓝牙路径同样适用（`ConnState::is_slow()`），包括阈值、`relay_grace`、
+`DirectOnly`、`confirm_relay` 的回答。只有一处不同：`Offline` 策略下没有中转，但可以有蓝牙，这时蓝牙按 `Default` 的大小规则处理
+（小于阈值直接传，否则发 `RelayConfirmNeeded`）；`Offline` 遇到中转路径的处理不变。核心库不对蓝牙设大小上限（没有服务器成本），
+上限和"是否替用户回答"由应用决定（`docs/app.md`）。线上格式随之变化：`XferPath` 增加 `BLUETOOTH = 3`，数据帧路径标记增加 3，
+`XferTrailer` 增加 `path`（发送方中途停下时所在的慢速线路）；`Offline` 策略的接收方请求里现在带 `Default` 和 `relay_ok`。
 
 发送方的判定（路径是中转时；路径是直连时永远放行）：
 

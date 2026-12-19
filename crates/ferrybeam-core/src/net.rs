@@ -174,25 +174,33 @@ impl PeerSlot {
 /// Classifies the path a connection currently sends application data on.
 pub(crate) fn conn_kind(conn: &Connection) -> ConnState {
     let paths = conn.paths();
-    let mut any_ip = false;
-    let mut any_relay = false;
+    let mut any = [false; 3];
     for path in paths.iter() {
+        let kind = if path.is_relay() {
+            ConnState::Relay
+        } else if crate::ble_mgr::is_ble(path.remote_addr()) {
+            ConnState::Bluetooth
+        } else {
+            ConnState::Direct
+        };
         if path.is_selected() {
-            return if path.is_relay() {
-                ConnState::Relay
-            } else {
-                ConnState::Direct
-            };
+            return kind;
         }
-        any_ip |= !path.is_relay();
-        any_relay |= path.is_relay();
+        match kind {
+            ConnState::Relay => any[0] = true,
+            ConnState::Bluetooth => any[1] = true,
+            _ => any[2] = true,
+        }
     }
-    // No path selected yet: be conservative, anything that could be the
-    // relay counts as the relay.
-    if any_ip && !any_relay {
-        ConnState::Direct
-    } else {
-        ConnState::Relay
+    // No path selected yet: be conservative, a connection that could be on
+    // a slow line counts as being on it (the relay before Bluetooth, the
+    // order the selector prefers them in). With no path at all it is the
+    // relay, the line every connection may start on.
+    match any {
+        [true, ..] => ConnState::Relay,
+        [false, true, _] => ConnState::Bluetooth,
+        [false, false, true] => ConnState::Direct,
+        [false, false, false] => ConnState::Relay,
     }
 }
 

@@ -77,6 +77,7 @@ void main() {
     test('connection states', () {
       expect(connectionFromCore('direct'), PeerConnection.direct);
       expect(connectionFromCore('relay'), PeerConnection.relay);
+      expect(connectionFromCore('bluetooth'), PeerConnection.bluetooth);
       expect(connectionFromCore('offline'), PeerConnection.offline);
     });
 
@@ -471,11 +472,13 @@ void main() {
                 const FbEvent.relayConfirmNeeded(
                   item: FbItemId(author: _a, seq: 7),
                   size: 30000000,
+                  path: 'bluetooth',
                 ),
               ).single
               as RelayConfirmNeeded;
       expect(e.item, const ItemId(_a, 7));
       expect(e.size, 30000000);
+      expect(e.via, PeerConnection.bluetooth);
     });
 
     test('errors; removal from the circle also forces a re-read', () {

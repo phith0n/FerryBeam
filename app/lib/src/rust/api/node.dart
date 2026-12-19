@@ -502,6 +502,9 @@ sealed class FbEvent with _$FbEvent {
   const factory FbEvent.relayConfirmNeeded({
     required FbItemId item,
     required PlatformInt64 size,
+
+    /// The slow line the file would use: `relay` / `bluetooth`.
+    required String path,
   }) = FbEvent_RelayConfirmNeeded;
 
   /// This device serves a file: `sending` / `done` / `aborted`.
@@ -563,11 +566,11 @@ class FbFile {
   final String? error;
   final String? errorCode;
 
-  /// `offline` / `relay` / `direct`.
+  /// `offline` / `relay` / `bluetooth` / `direct`.
   final String path;
 
   /// Downloads finished on this device: the path the bytes came over
-  /// (`direct` / `relay`), persisted by the core. `None` otherwise.
+  /// (`direct` / `relay` / `bluetooth`), persisted by the core. `None` otherwise.
   final String? donePath;
 
   const FbFile({
@@ -719,7 +722,7 @@ class FbMember {
   final String? relayUrl;
   final bool isSelf;
 
-  /// `offline` / `relay` / `direct`.
+  /// `offline` / `relay` / `bluetooth` / `direct`.
   final String state;
   final bool inSync;
 

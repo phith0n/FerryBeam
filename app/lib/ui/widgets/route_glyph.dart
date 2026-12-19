@@ -4,11 +4,15 @@ import '../../backend/models.dart';
 import '../../l10n/gen/l10n.dart';
 import '../../theme/theme.dart';
 
-/// The connection drawn as a tiny route between two points.
+/// The connection drawn as a tiny route between two points, one shape per
+/// way of being connected.
 ///
 /// * direct: one unbroken line.
-/// * relay: the line is dashed and passes through a waypoint.
+/// * relay: the line is dashed and passes through a waypoint (the server).
+/// * Bluetooth: the line is dashed and passes through the Bluetooth rune.
 /// * offline: the line stops short and the far point is hollow.
+///
+/// A dashed line always means "slower".
 ///
 /// The shape carries the state on its own, so it still reads without colour
 /// (colour-blind users, monochrome notification icons, a quick glance).
@@ -68,6 +72,41 @@ class _RoutePainter extends CustomPainter {
         );
         canvas.drawCircle(mid, 2.4, stroke);
         canvas.drawCircle(b, r, fill);
+      case PeerConnection.bluetooth:
+        final mid = Offset(size.width / 2, y);
+        _dashed(
+          canvas,
+          Offset(a.dx + r + 1.5, y),
+          Offset(mid.dx - 4.6, y),
+          stroke,
+        );
+        _dashed(
+          canvas,
+          Offset(mid.dx + 4.6, y),
+          Offset(b.dx - r - 1.5, y),
+          stroke,
+        );
+        // The rune: a vertical stroke with two arrowheads on its right,
+        // whose tails cross to the left.
+        const w = 2.8;
+        final h = (size.height / 2 - 0.8).clamp(0.0, 5.2);
+        final rune = Path()
+          ..moveTo(mid.dx - w, y - h / 2)
+          ..lineTo(mid.dx + w, y + h / 2)
+          ..lineTo(mid.dx, y + h)
+          ..lineTo(mid.dx, y - h)
+          ..lineTo(mid.dx + w, y - h / 2)
+          ..lineTo(mid.dx - w, y + h / 2);
+        canvas.drawPath(
+          rune,
+          Paint()
+            ..color = color
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.3
+            ..strokeCap = StrokeCap.round
+            ..strokeJoin = StrokeJoin.round,
+        );
+        canvas.drawCircle(b, r, fill);
       case PeerConnection.offline:
         canvas.drawLine(a, Offset(a.dx + size.width * 0.24, y), stroke);
         canvas.drawCircle(b, r - 0.8, stroke);
@@ -93,6 +132,7 @@ class _RoutePainter extends CustomPainter {
 String routeLabel(L10n l, PeerConnection c) => switch (c) {
   PeerConnection.direct => l.routeDirect,
   PeerConnection.relay => l.routeRelay,
+  PeerConnection.bluetooth => l.routeBluetooth,
   PeerConnection.offline => l.routeOffline,
 };
 

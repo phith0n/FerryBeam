@@ -97,7 +97,7 @@ pub struct FbMember {
     pub platform: String,
     pub relay_url: Option<String>,
     pub is_self: bool,
-    /// `offline` / `relay` / `direct`.
+    /// `offline` / `relay` / `bluetooth` / `direct`.
     pub state: String,
     pub in_sync: bool,
     /// Round-trip time of the current path; `None` while offline.
@@ -152,10 +152,10 @@ pub struct FbFile {
     pub exported_at_ms: Option<i64>,
     pub error: Option<String>,
     pub error_code: Option<String>,
-    /// `offline` / `relay` / `direct`.
+    /// `offline` / `relay` / `bluetooth` / `direct`.
     pub path: String,
     /// Downloads finished on this device: the path the bytes came over
-    /// (`direct` / `relay`), persisted by the core. `None` otherwise.
+    /// (`direct` / `relay` / `bluetooth`), persisted by the core. `None` otherwise.
     pub done_path: Option<String>,
 }
 
@@ -272,6 +272,8 @@ pub enum FbEvent {
     RelayConfirmNeeded {
         item: FbItemId,
         size: i64,
+        /// The slow line the file would use: `relay` / `bluetooth`.
+        path: String,
     },
     /// This device serves a file: `sending` / `done` / `aborted`.
     UploadProgress {
@@ -597,9 +599,10 @@ fn event(e: Event) -> FbEvent {
                 platform: platform.as_str().to_string(),
             },
         },
-        Event::RelayConfirmNeeded { item, size } => FbEvent::RelayConfirmNeeded {
+        Event::RelayConfirmNeeded { item, size, path } => FbEvent::RelayConfirmNeeded {
             item: item_id(item),
             size: size as i64,
+            path: path.as_str().to_string(),
         },
         Event::UploadProgress {
             upload_id,

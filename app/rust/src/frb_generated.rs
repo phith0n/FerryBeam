@@ -2693,9 +2693,11 @@ impl SseDecode for crate::api::node::FbEvent {
             7 => {
                 let mut var_item = <crate::api::node::FbItemId>::sse_decode(deserializer);
                 let mut var_size = <i64>::sse_decode(deserializer);
+                let mut var_path = <String>::sse_decode(deserializer);
                 return crate::api::node::FbEvent::RelayConfirmNeeded {
                     item: var_item,
                     size: var_size,
+                    path: var_path,
                 };
             }
             8 => {
@@ -3587,10 +3589,11 @@ impl flutter_rust_bridge::IntoDart for crate::api::node::FbEvent {
             crate::api::node::FbEvent::PairingRequest { request } => {
                 [6.into_dart(), request.into_into_dart().into_dart()].into_dart()
             }
-            crate::api::node::FbEvent::RelayConfirmNeeded { item, size } => [
+            crate::api::node::FbEvent::RelayConfirmNeeded { item, size, path } => [
                 7.into_dart(),
                 item.into_into_dart().into_dart(),
                 size.into_into_dart().into_dart(),
+                path.into_into_dart().into_dart(),
             ]
             .into_dart(),
             crate::api::node::FbEvent::UploadProgress {
@@ -4113,10 +4116,11 @@ impl SseEncode for crate::api::node::FbEvent {
                 <i32>::sse_encode(6, serializer);
                 <crate::api::node::FbPairingRequest>::sse_encode(request, serializer);
             }
-            crate::api::node::FbEvent::RelayConfirmNeeded { item, size } => {
+            crate::api::node::FbEvent::RelayConfirmNeeded { item, size, path } => {
                 <i32>::sse_encode(7, serializer);
                 <crate::api::node::FbItemId>::sse_encode(item, serializer);
                 <i64>::sse_encode(size, serializer);
+                <String>::sse_encode(path, serializer);
             }
             crate::api::node::FbEvent::UploadProgress {
                 upload_id,

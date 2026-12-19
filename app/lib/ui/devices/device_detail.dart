@@ -128,6 +128,7 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
                         switch (member.connection) {
                           PeerConnection.direct => l.routeDirectDetail,
                           PeerConnection.relay => l.routeRelayDetail,
+                          PeerConnection.bluetooth => l.routeBluetoothDetail,
                           PeerConnection.offline => l.routeOfflineDetail,
                         },
                         style: context.text.bodyMedium!.copyWith(

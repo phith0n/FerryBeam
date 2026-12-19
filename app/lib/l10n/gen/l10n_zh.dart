@@ -274,18 +274,18 @@ class L10nZh extends L10n {
       '不连接任何服务器，仅可与同一 Wi-Fi 或局域网中的设备，以及附近已打开蓝牙的设备互传。';
 
   @override
-  String get advancedSlowLine => '通过慢速线路（中转）传输文件';
+  String get advancedSlowLine => '通过慢速线路（中转或蓝牙）传输文件';
 
   @override
   String get slowLineIntro =>
-      '两台设备无法直接连接时，数据需经中转服务器转发，速度明显较慢。文字消息体积小，始终可以通过中转传输。';
+      '两台设备无法通过网络直接连接时，数据需经中转服务器转发，或通过蓝牙传输，速度明显较慢。文字消息体积小，始终可以通过慢速线路传输。';
 
   @override
   String get slowAuto => '自动';
 
   @override
   String slowAutoBody(String limit) {
-    return '不超过 $limit 的文件自动通过中转传输；更大的文件将等待更快的线路。使用自己的中转服务器时不限大小。';
+    return '不超过 $limit 的文件自动通过慢速线路传输；更大的文件将等待更快的线路，通过蓝牙连接时也可选择立即传输。使用自己的中转服务器时，通过中转传输不限大小。';
   }
 
   @override
@@ -293,17 +293,18 @@ class L10nZh extends L10n {
 
   @override
   String slowAskBody(String size) {
-    return '超过 $size 的文件通过中转传输前，先由你确认。';
+    return '超过 $size 的文件通过慢速线路传输前，先由你确认。';
   }
 
   @override
   String get slowDirectOnly => '不允许，仅在直连时传输';
 
   @override
-  String get slowDirectOnlyBody => '文件将等到两台设备可以直接连接时再传输，例如连接到同一 Wi-Fi 时。';
+  String get slowDirectOnlyBody =>
+      '文件将等到两台设备可以通过网络直接连接时再传输，例如连接到同一 Wi-Fi 时。蓝牙也属于慢速线路。';
 
   @override
-  String get slowLanOnly => '选择“不连接，仅局域网”时不适用。';
+  String get slowLanOnly => '选择“不连接，仅局域网”时无法更改。通过蓝牙传输的文件按“自动”处理。';
 
   @override
   String get diagTitle => '连接诊断';
@@ -345,6 +346,9 @@ class L10nZh extends L10n {
   String get diagPeerRelay => '中转';
 
   @override
+  String get diagPeerBluetooth => '蓝牙';
+
+  @override
   String get diagLog => '日志（最新在前）';
 
   @override
@@ -360,13 +364,19 @@ class L10nZh extends L10n {
   String get routeRelay => '已连接，速度较慢';
 
   @override
+  String get routeBluetooth => '已连接，速度较慢';
+
+  @override
   String get routeOffline => '未连接';
 
   @override
-  String get routeDirectDetail => '连接良好，全速传输。';
+  String get routeDirectDetail => '两台设备已直接连接，全速传输。';
 
   @override
-  String get routeRelayDetail => '可以传输，但速度较慢。两台设备连接到同一 Wi-Fi 时更快。';
+  String get routeRelayDetail => '通过服务器连接，速度较慢。两台设备连接到同一 Wi-Fi 时更快。';
+
+  @override
+  String get routeBluetoothDetail => '通过蓝牙连接，该设备就在附近，速度较慢。两台设备连接到同一 Wi-Fi 时更快。';
 
   @override
   String get routeOfflineDetail =>
@@ -388,11 +398,15 @@ class L10nZh extends L10n {
 
   @override
   String get fileWaitingFasterSetting =>
-      '正在等待更快的线路。根据你的设置，文件仅在两台设备可以直接连接时传输，例如连接到同一 Wi-Fi 时。';
+      '正在等待更快的线路。根据你的设置，文件仅在两台设备可以通过网络直接连接时传输，例如连接到同一 Wi-Fi 时。';
 
   @override
   String get fileTooLargeForSlowLine =>
       '此文件过大，无法通过当前线路传输。将两台设备连接到同一 Wi-Fi 后，传输将自动开始。';
+
+  @override
+  String get fileLargeWaitingFaster =>
+      '此文件较大，正在等待更快的线路。将两台设备连接到同一 Wi-Fi 后，传输将自动开始。';
 
   @override
   String fileSlowEta(String eta) {

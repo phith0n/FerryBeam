@@ -4,6 +4,7 @@
 library;
 
 import 'connection_choice.dart';
+import 'models.dart';
 
 /// Where the limit comes from. Replace [relayFileLimit] to change the source
 /// (tests do; a server-provided value can later).
@@ -34,3 +35,15 @@ class BuildRelayFileLimit implements RelayFileLimit {
 
 /// The source in use.
 RelayFileLimit relayFileLimit = const BuildRelayFileLimit();
+
+/// Largest file in bytes that starts over the slow line [via] without the
+/// user saying so, in automatic mode; `null` means no limit.
+///
+/// Bluetooth costs no server anything, but is as slow as the shared relay,
+/// so it uses the shared relay's figure whatever [server] is selected. Over
+/// the relay a larger file cannot go at all; over Bluetooth it waits and the
+/// user may start it anyway.
+int? slowFileLimit(PeerConnection via, ServerMode server) =>
+    relayFileLimit.maxBytes(
+      via == PeerConnection.bluetooth ? ServerMode.official : server,
+    );
