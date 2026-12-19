@@ -17,8 +17,8 @@ Metadata rules that apply to every field:
 
 | Field | Value |
 |---|---|
-| Name (30) | `FerryBeam` [9] |
-| Subtitle (30) | `Send text & files to yourself` [29] |
+| Name (30) | `FerryBeam: File Transfer` [24] |
+| Subtitle (30) | `Send text & photos to yourself` [30] |
 | Primary category | Productivity |
 | Secondary category | Utilities |
 | Content rights | Does not contain, show or access third-party content |
@@ -66,10 +66,11 @@ ONLY YOUR DEVICES CAN READ WHAT YOU SEND
 Install FerryBeam on two or more of your devices to get started. It's built natively for iPhone, Mac and Windows. Download it for your computer at ferrybeam.com.
 ```
 
-**Keywords** (100, comma-separated, no spaces; the name and category are already indexed):
+**Keywords** (100, comma-separated, no spaces; words of the name, subtitle and category are already indexed and need
+no repeating) [96]:
 
 ```
-file transfer,send files,share,clipboard,photos,p2p,bluetooth,wifi,offline,encrypted,computer,pc,mac
+share,clipboard,p2p,bluetooth,wifi,offline,encrypted,computer,pc,mac,paste,video,document,nearby
 ```
 
 | Field | Value |
@@ -121,8 +122,8 @@ offered.
 
 | Field | Value |
 |---|---|
-| Name (30) | `FerryBeam` |
-| Subtitle (30) | `在自己的设备之间互传文字和文件` |
+| Name (30) | `FerryBeam：文件传输` [14] |
+| Subtitle (30) | `手机电脑互传文字和照片，无需注册` [16] |
 | Screenshots | The same six pictures in Chinese, made and scaled the same way (`lang=zh`, into `app/build/store/zh/`) |
 
 **Promotional text:**
@@ -169,7 +170,7 @@ FerryBeam 在你自己的设备之间互传文字、照片和文件：iPhone、M
 **Keywords:**
 
 ```
-传文件,互传,文件传输,发送文件,剪贴板,照片,蓝牙,局域网,无网络,加密,电脑,点对点,同步
+传文件,发送文件,剪贴板,蓝牙,局域网,无网络,加密,点对点,同步,跨设备,视频,文档,无线,复制粘贴
 ```
 
 ## App Privacy

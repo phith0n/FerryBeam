@@ -7,13 +7,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+## 1.3.0 - 2026-12-16
+
 - On a computer, a copied picture, such as a screenshot or an image copied in a browser or chat app, can be pasted
   into the message box with Ctrl+V (⌘V on a Mac) and sent like a file.
 - Files and photos now wait in the message box until you press Send, however you add them: with "+", by dragging
   them in, or by pasting. You can see what you are about to send (pictures show a small preview; tap or click it to
   see the picture large), remove something added by mistake, and type a message to go with it.
 - Several pictures or messages that arrive together now bring one notification instead of one for each of them.
-- When a new version is out, you can see what it brings: choose "What's new" next to "Update".
+- When a new version is out, you can see what it brings: choose "What's new" next to "Update" or "Download".
 - Some updates matter more than others, for example one that fixes a safety problem. FerryBeam now says when an
   update is important, keeps reminding you until you have it, and tells you even if you turned off "Check for
   updates automatically". In rare cases an old version may stop sending until it is updated; everything you

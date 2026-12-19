@@ -910,7 +910,7 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "ferrybeam-api"
-version = "1.2.0"
+version = "1.3.0"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -932,7 +932,7 @@ dependencies = [
 
 [[package]]
 name = "ferrybeam-cli"
-version = "1.2.0"
+version = "1.3.0"
 dependencies = [
  "blake3",
  "chrono",
@@ -948,7 +948,7 @@ dependencies = [
 
 [[package]]
 name = "ferrybeam-core"
-version = "1.2.0"
+version = "1.3.0"
 dependencies = [
  "blake3",
  "chacha20poly1305",
@@ -989,7 +989,7 @@ dependencies = [
 
 [[package]]
 name = "ferrybeam-server"
-version = "1.2.0"
+version = "1.3.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -1017,7 +1017,7 @@ dependencies = [
 
 [[package]]
 name = "ferrybeam-web"
-version = "1.2.0"
+version = "1.3.0"
 dependencies = [
  "chacha20poly1305",
  "ferrybeam-core",
