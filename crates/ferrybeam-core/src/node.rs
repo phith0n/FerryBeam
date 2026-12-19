@@ -1718,6 +1718,15 @@ impl Node {
         crate::ble_mgr::event(&self.inner, event);
     }
 
+    /// Whether `link` has been recognized as a device that is a member of
+    /// the circle right now. False for a link that is unknown, not
+    /// recognized yet, or recognized as a removed or a joining device.
+    /// Never blocks. For a platform that has to decide something about the
+    /// device behind a link (Linux: whether the system may pair with it).
+    pub fn ble_link_member(&self, link: u32) -> bool {
+        crate::ble_mgr::link_member(&self.inner, link)
+    }
+
     /// Waits until every connected peer has a session with this device and
     /// was sent its current roster, or until `timeout` passes. Returns
     /// `true` when that holds for at least one peer and for every connected

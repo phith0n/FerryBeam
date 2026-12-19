@@ -1561,6 +1561,12 @@ abstract class L10n {
   /// **'Opening it would run a program on your computer, so FerryBeam won’t open it. If you’re sure it’s safe, find it in its folder and open it yourself. Windows may ask you to confirm again.'**
   String get fileProgramBody;
 
+  /// No description provided for @fileProgramBodyLinux.
+  ///
+  /// In en, this message translates to:
+  /// **'Opening it would run a program on your computer, so FerryBeam won’t open it. If you’re sure it’s safe, find it in its folder and open it yourself.'**
+  String get fileProgramBodyLinux;
+
   /// No description provided for @fileSavedDone.
   ///
   /// In en, this message translates to:
@@ -1711,6 +1717,12 @@ abstract class L10n {
   /// **'Received files are kept in FerryBeam. To keep a file elsewhere, select Save as on it, or drag it to the desktop or a folder.'**
   String get storageExplainDesktop;
 
+  /// No description provided for @storageExplainSaveAs.
+  ///
+  /// In en, this message translates to:
+  /// **'Received files are kept in FerryBeam. To keep a file elsewhere, select Save as on it.'**
+  String get storageExplainSaveAs;
+
   /// No description provided for @storageClearOld.
   ///
   /// In en, this message translates to:
@@ -1824,6 +1836,18 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'FerryBeam starts in the menu bar and can receive without an open window.'**
   String get settingsAutostartHintMac;
+
+  /// No description provided for @settingsAutostartLinux.
+  ///
+  /// In en, this message translates to:
+  /// **'Start when you sign in'**
+  String get settingsAutostartLinux;
+
+  /// No description provided for @settingsAutostartHintLinux.
+  ///
+  /// In en, this message translates to:
+  /// **'FerryBeam starts in the background and can receive without an open window.'**
+  String get settingsAutostartHintLinux;
 
   /// No description provided for @menuSettings.
   ///

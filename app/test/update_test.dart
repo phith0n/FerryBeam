@@ -7,6 +7,8 @@ import 'package:ferrybeam/backend/backend.dart';
 import 'package:ferrybeam/backend/fake_backend.dart';
 import 'package:ferrybeam/launch_options.dart';
 import 'package:ferrybeam/platform/platform_services.dart';
+import 'package:ferrybeam/platform/real_platform_services.dart'
+    show readLinuxPackage;
 import 'package:ferrybeam/platform/update_service.dart';
 import 'package:ferrybeam/state/app_controller.dart';
 import 'package:ferrybeam/ui/widgets/adaptive.dart' show FbSwitch;
@@ -34,6 +36,13 @@ const _dmg120 = AppUpdate(
   url: 'https://dl.ferrybeam.com/macos/FerryBeam-1.2.0.dmg',
   sha256: '12',
   size: 4000,
+);
+
+const _deb120 = AppUpdate(
+  version: '1.2.0',
+  url: 'https://dl.ferrybeam.com/releases/1.2.0/FerryBeam-1.2.0-linux-x64.deb',
+  sha256: '34',
+  size: 5000,
 );
 
 const _apk120 = AppUpdate(
@@ -129,6 +138,7 @@ Future<_H> _pump(
   bool android = false,
   bool ios = false,
   bool mac = false,
+  String? linuxPackage,
   Size size = const Size(1200, 1600),
   UiPrefs uiPrefs = const UiPrefs(),
   int tab = 0,
@@ -146,6 +156,7 @@ Future<_H> _pump(
     isAndroid: android,
     isIOS: ios,
     isMacOS: mac,
+    linuxPackage: linuxPackage,
   )..updateModeAnswer = mode;
   final updates = UpdateController(
     service: fake,
@@ -860,6 +871,49 @@ void main() {
     await h.close(tester);
   });
 
+  testWidgets('Linux: the check asks for the package this copy was '
+      'installed from; "Download" opens it in the browser', (tester) async {
+    final h = await _pump(
+      tester,
+      mode: UpdateMode.download,
+      linuxPackage: 'deb',
+      service: FakeUpdateService()..answer = _deb120,
+    );
+    await _firstCheck(tester);
+    expect(h.service.checks, [('linux', '1.1.0')]);
+    expect(
+      find.descendant(
+        of: _key('update-banner'),
+        matching: find.text('Download'),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(_key('update-banner-action'));
+    await tester.pump();
+    expect(h.platform.openedUrls, [_deb120.url]);
+    expect(h.service.downloads, isEmpty);
+    expect(h.platform.installedUpdates, isEmpty);
+    expect(h.updates.phase, UpdatePhase.idle);
+    await h.close(tester);
+  });
+
+  for (final (package, name) in [
+    ('rpm', 'linux-rpm'),
+    ('tar', 'linux-tar'),
+    ('', 'linux-tar'),
+  ]) {
+    testWidgets('Linux: a copy from "$package" checks "$name"', (tester) async {
+      final h = await _pump(
+        tester,
+        mode: UpdateMode.download,
+        linuxPackage: package,
+      );
+      await _firstCheck(tester);
+      expect(h.service.checks, [(name, '1.1.0')]);
+      await h.close(tester);
+    });
+  }
+
   Future<_H> pumpSparkle(WidgetTester tester, {String? feed}) => _pump(
     tester,
     mode: UpdateMode.sparkle,
@@ -1135,6 +1189,50 @@ void main() {
     ]);
     expect(options.updateUrl, isNull);
     expect(options.updateKeyFile, isNull);
+  });
+
+  test('Linux: the package file names the manifest entry', () {
+    expect(linuxUpdatePlatform('deb'), 'linux');
+    expect(linuxUpdatePlatform('rpm'), 'linux-rpm');
+    expect(linuxUpdatePlatform('tar'), 'linux-tar');
+    for (final other in [null, '', 'DEB', 'snap', 'deb rpm']) {
+      expect(linuxUpdatePlatform(other), 'linux-tar', reason: '$other');
+    }
+  });
+
+  test('Linux: the package file next to the program is read', () {
+    final dir = _downloads.path;
+    final file = File('$dir${Platform.pathSeparator}package');
+    expect(readLinuxPackage(dir), '', reason: 'no file');
+    for (final (text, read) in [
+      ('deb\n', 'deb'),
+      ('rpm', 'rpm'),
+      (' tar \r\n', 'tar'),
+      ('deb\nrpm\n', 'deb'),
+      ('', ''),
+    ]) {
+      file.writeAsStringSync(text);
+      expect(readLinuxPackage(dir), read, reason: text);
+    }
+    file.writeAsBytesSync([0xff, 0xfe, 0x00]);
+    expect(readLinuxPackage(dir), '', reason: 'not text');
+  });
+
+  test('other computers keep checking "windows" and "macos"', () async {
+    for (final (mac, name) in [(false, 'windows'), (true, 'macos')]) {
+      final service = FakeUpdateService();
+      final updates = UpdateController(
+        service: service,
+        platform: NoopPlatformServices(isDesktop: true, isMacOS: mac)
+          ..updateModeAnswer = UpdateMode.download,
+        currentVersion: '1.1.0',
+        downloadRoot: _downloads.path,
+      );
+      await updates.start();
+      await updates.checkNow();
+      expect(service.checks, [(name, '1.1.0')]);
+      updates.dispose();
+    }
   });
 
   test('versions compare as numbers', () {

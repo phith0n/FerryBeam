@@ -13,11 +13,13 @@ import 'app_log.dart';
 import 'clipboard_image.dart';
 import 'platform_services.dart';
 
-/// [PlatformServices] for the real Windows, macOS, Android and iOS apps.
+/// [PlatformServices] for the real Windows, macOS, Linux, Android and iOS
+/// apps.
 ///
 /// Three small method channels reach code that lives in this repository
-/// (`app.ferrybeam/desktop`: `windows/runner/desktop_integration.cpp` and
-/// `macos/Runner/DesktopIntegration.swift`; `app.ferrybeam/android`:
+/// (`app.ferrybeam/desktop`: `windows/runner/desktop_integration.cpp`,
+/// `macos/Runner/DesktopIntegration.swift` and the Linux runner in
+/// `linux/runner/`; `app.ferrybeam/android`:
 /// `android/.../MainActivity.kt`; `app.ferrybeam/ios`:
 /// `ios/Runner/PhoneIntegration.swift`); the rest goes through plugins. See
 /// docs/development/app.md ("Dependencies") for why each was chosen.
@@ -31,10 +33,11 @@ class RealPlatformServices implements PlatformServices {
   final _notificationTaps = StreamController<String>.broadcast();
 
   /// Sent by the Windows runner (a click on the tray balloon,
-  /// `desktop_integration.cpp`), Android (`MainActivity.kt`, only for a
-  /// PendingIntent carrying FerryBeam's own token), and the notification
-  /// center delegates on macOS (`DesktopIntegration.swift`) and iOS
-  /// (`AppDelegate.swift` / `PhoneIntegration.swift`).
+  /// `desktop_integration.cpp`), the Linux runner (the default action of
+  /// one of FerryBeam's desktop notifications), Android (`MainActivity.kt`,
+  /// only for a PendingIntent carrying FerryBeam's own token), and the
+  /// notification center delegates on macOS (`DesktopIntegration.swift`) and
+  /// iOS (`AppDelegate.swift` / `PhoneIntegration.swift`).
   @override
   Stream<String> get notificationTaps => _notificationTaps.stream;
 
@@ -92,7 +95,8 @@ class RealPlatformServices implements PlatformServices {
   @override
   bool get isDesktop => _desktopOs;
 
-  static bool get _desktopOs => Platform.isWindows || Platform.isMacOS;
+  static bool get _desktopOs =>
+      Platform.isWindows || Platform.isMacOS || Platform.isLinux;
 
   @override
   bool get isAndroid => Platform.isAndroid;
@@ -109,8 +113,9 @@ class RealPlatformServices implements PlatformServices {
       // The app menu's "Settings…" (DesktopIntegration.swift).
       _desktop.setMethodCallHandler((call) async {
         if (call.method == 'openSettings') _settingsRequests.add(null);
-        // desktop_integration.cpp (close button with the tray icon) and
-        // MainFlutterWindow.swift (the window was closed).
+        // The close button with the tray icon (desktop_integration.cpp,
+        // the Linux runner) and a closed window on a Mac
+        // (MainFlutterWindow.swift).
         if (call.method == 'windowHidden') _windowHidden.add(null);
         if (call.method == 'notificationTapped') {
           _onNotificationTapped(call.arguments);
@@ -170,10 +175,11 @@ class RealPlatformServices implements PlatformServices {
     );
   }
 
-  /// Launch arguments: `main`'s args on Windows and macOS (the macOS runner
-  /// passes its command line on), the `fb_args` intent extra on Android, the
-  /// process arguments on iOS (`xcrun devicectl device process launch ...
-  /// app.ferrybeam.dev ARGS`; Flutter does not pass them to `main` there).
+  /// Launch arguments: `main`'s args on Windows, macOS and Linux (the macOS
+  /// and Linux runners pass their command line on), the `fb_args` intent
+  /// extra on Android, the process arguments on iOS (`xcrun devicectl
+  /// device process launch ... app.ferrybeam.dev ARGS`; Flutter does not
+  /// pass them to `main` there).
   ///
   /// Android and iOS have no product use for launch options, so without test
   /// hooks they are never read (Kotlin refuses the extra as well; on iOS the
@@ -237,7 +243,8 @@ class RealPlatformServices implements PlatformServices {
 
   /// macOS: single instance. A second FerryBeam hands over to the first and
   /// exits (returns false). [separateNode] (a `--data-dir` test instance,
-  /// only in builds with test hooks) runs alongside. Elsewhere: true.
+  /// only in builds with test hooks) runs alongside. Elsewhere: true (the
+  /// Windows and Linux runners keep to one instance before Dart starts).
   Future<bool> claimInstance({required bool separateNode}) async {
     if (!Platform.isMacOS) return true;
     return await _desktop.invokeMethod<bool>('claimInstance', {
@@ -355,8 +362,9 @@ class RealPlatformServices implements PlatformServices {
 
   /// Android: `ReceivedFiles.copyImage` puts a `content://` address of the
   /// file on the clipboard (the system lets the app that pastes read it).
-  /// iOS, macOS, Windows: decoded here and handed over as PNG; the native
-  /// side adds TIFF (macOS) or uses the bitmap made here (Windows).
+  /// iOS, macOS, Windows, Linux: decoded here and handed over as PNG; the
+  /// native side adds TIFF (macOS) or uses the bitmap made here (Windows,
+  /// the only platform that gets one).
   @override
   Future<bool> copyImage(String path) async {
     if (Platform.isAndroid) {
@@ -385,8 +393,10 @@ class RealPlatformServices implements PlatformServices {
   }
 
   /// Shown natively: a notification on the `arrivals` or `actions` channel
-  /// on Android, a toast through the tray icon on Windows, a user
-  /// notification on macOS and iOS (permission is asked the first time).
+  /// on Android, a toast through the tray icon on Windows, a desktop
+  /// notification over D-Bus on Linux (none when the desktop has no
+  /// notification server), a user notification on macOS and iOS
+  /// (permission is asked the first time).
   @override
   Future<void> notify(AppNotification notification) async {
     final args = {
@@ -414,12 +424,17 @@ class RealPlatformServices implements PlatformServices {
   bool get appInForeground =>
       WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
 
+  /// Linux: the runner asks the file manager over D-Bus
+  /// (`org.freedesktop.FileManager1`) and opens the folder when none
+  /// answers; no file name goes through a command line there.
   @override
   Future<void> reveal(String path) async {
     if (Platform.isWindows) {
       await Process.start('explorer.exe', ['/select,', path]);
     } else if (Platform.isMacOS) {
       await Process.start('/usr/bin/open', ['-R', path]);
+    } else if (Platform.isLinux) {
+      await _desktop.invokeMethod<bool>('reveal', {'path': path});
     }
   }
 
@@ -517,16 +532,18 @@ class RealPlatformServices implements PlatformServices {
       return '$testDir${Platform.pathSeparator}$suggestedName';
     }
     // No start folder: the system dialog opens where this app last saved
-    // (Downloads or Documents the first time).
+    // (Downloads or Documents the first time on Windows and macOS; GTK's
+    // own choice on Linux).
     final location = await getSaveLocation(suggestedName: suggestedName);
     return location?.path;
   }
 
-  /// Native on both computers: on macOS `FileManager.copyItem` keeps the
+  /// Native on every computer: on macOS `FileManager.copyItem` keeps the
   /// quarantine mark unchanged (measured; `copyfile(COPYFILE_ALL)` rewrites
   /// it), and the copy is checked and re-marked if it went missing; on
   /// Windows the copy gets a `Zone.Identifier` stream (`ZoneId=3`) and the
-  /// native side answers "marked" or why it could not be written.
+  /// native side answers "marked" or why it could not be written; on Linux
+  /// the copy gets default permissions, never the executable bit.
   @override
   Future<void> copyOut(String source, String destination) async {
     if (!_desktopOs) throw UnsupportedError('copyOut is for computers');
@@ -542,12 +559,14 @@ class RealPlatformServices implements PlatformServices {
     }
   }
 
+  /// Windows and macOS. The Linux runner has no drag source; files are
+  /// saved with "Save as" there.
   @override
-  bool get canDragOut => _desktopOs;
+  bool get canDragOut => Platform.isWindows || Platform.isMacOS;
 
   @override
   Future<bool> dragOut(LocalFile file) async {
-    if (!_desktopOs) return false;
+    if (!canDragOut) return false;
     return await _desktop.invokeMethod<bool>('dragOut', _fileArgs(file)) ??
         false;
   }
@@ -690,6 +709,9 @@ class RealPlatformServices implements PlatformServices {
       }
     }
     if (Platform.isIOS) return UpdateMode.store;
+    // Linux: the package for this copy ([linuxPackage]) opens in the
+    // browser; the app installs nothing itself.
+    if (Platform.isLinux) return UpdateMode.download;
     if (Platform.isAndroid) {
       try {
         // MainActivity.kt: getInstallSourceInfo (API 30+) or
@@ -710,6 +732,12 @@ class RealPlatformServices implements PlatformServices {
     return UpdateMode.none;
   }
 
+  /// Read once, from the folder of the running program.
+  @override
+  late final String? linuxPackage = Platform.isLinux
+      ? readLinuxPackage(File(Platform.resolvedExecutable).parent.path)
+      : null;
+
   /// Android: `ACTION_VIEW` (`MainActivity.kt`). iOS: `UIApplication.open`
   /// (`PhoneIntegration.swift`), which opens App Store pages only. The
   /// computers: [_open].
@@ -719,8 +747,8 @@ class RealPlatformServices implements PlatformServices {
     await _open(url, 'openUrl');
   }
 
-  /// As [openUrl], through the phones' `openLink`, which takes any `http`
-  /// or `https` address.
+  /// As [openUrl], through the phones' and the Linux runner's `openLink`,
+  /// which takes any `http` or `https` address.
   @override
   Future<void> openLink(String url) async {
     if (!isWebUrl(url)) {
@@ -730,8 +758,9 @@ class RealPlatformServices implements PlatformServices {
   }
 
   /// Windows: `rundll32 url.dll,FileProtocolHandler` hands the address to
-  /// the default browser without a shell parsing it. macOS: `open`. The
-  /// phones: [method] of their channel. [url] is already checked.
+  /// the default browser without a shell parsing it. macOS: `open`. Linux
+  /// and the phones: [method] of their channel (the Linux runner hands the
+  /// address to its default handler). [url] is already checked.
   Future<void> _open(String url, String method) async {
     // Parsed and written out again: characters a URL cannot hold are
     // percent-encoded, so the argument is one plain address.
@@ -746,6 +775,8 @@ class RealPlatformServices implements PlatformServices {
       await Process.start('/usr/bin/open', [
         url,
       ], mode: ProcessStartMode.detached);
+    } else if (Platform.isLinux) {
+      await _desktop.invokeMethod<void>(method, {'url': url});
     } else if (Platform.isAndroid) {
       await _android.invokeMethod<void>(method, {'url': url});
     } else if (Platform.isIOS) {
@@ -792,6 +823,20 @@ class RealPlatformServices implements PlatformServices {
       'notFound' => AppUpdaterOutcome.notFound,
       _ => AppUpdaterOutcome.failed,
     };
+  }
+}
+
+/// Linux: the first line of the file `package` in [dir], the folder of the
+/// program, trimmed ([PlatformServices.linuxPackage]); '' when there is no
+/// such file or it cannot be read as text.
+@visibleForTesting
+String readLinuxPackage(String dir) {
+  try {
+    return File('$dir/package').readAsStringSync().split('\n').first.trim();
+  } on FileSystemException {
+    return '';
+  } on FormatException {
+    return '';
   }
 }
 

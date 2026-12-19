@@ -697,6 +697,11 @@ does this.
 `fn ble_event(&self, event: BleEvent)` — hands one platform event to the core. Never blocks. Events for links that no
 longer exist are ignored.
 
+`fn ble_link_member(&self, link: u32) -> bool` — whether the link has been recognized as a device that is a member
+of the circle right now; false for an unknown or unrecognized link and for one recognized as a removed or a joining
+device. Never blocks. Linux asks it before letting the system pair with the device behind a link
+([bluetooth.md](../architecture/bluetooth.md), section 8.5).
+
 ```rust
 pub trait BleDriver: Send + Sync + 'static { fn command(&self, cmd: BleCommand); }   // must not block
 

@@ -139,8 +139,8 @@ enum UpdateMode {
   /// opens in the browser as in [UpdateMode.download].
   sparkle,
 
-  /// Any other Mac copy, and the Windows portable zip: the new package opens
-  /// in the browser ([PlatformServices.openUrl]).
+  /// Any other Mac copy, the Windows portable zip, and Linux: the new
+  /// package opens in the browser ([PlatformServices.openUrl]).
   download,
 
   /// iOS: the App Store updates the app; the app only says that a newer
@@ -173,13 +173,14 @@ enum AppUpdaterOutcome {
 /// The widgets depend on this interface only; tests use
 /// [NoopPlatformServices], the app uses `RealPlatformServices`.
 abstract class PlatformServices {
-  /// Desktop window with mouse, keyboard, tray and drag-and-drop.
+  /// Desktop window with mouse, keyboard, tray and drag-and-drop (Windows,
+  /// macOS, Linux).
   bool get isDesktop;
   bool get isAndroid;
   bool get isIOS;
 
   /// A Mac (also [isDesktop]). Wording differs: FerryBeam waits in the
-  /// menu bar there, in the tray on Windows.
+  /// menu bar there, in the tray on Windows and Linux.
   bool get isMacOS;
 
   /// The device has a camera the scanner can use.
@@ -262,11 +263,12 @@ abstract class PlatformServices {
 
   /// Shows the file with the system's viewer: Quick Look on iOS and macOS,
   /// the default app on Android (`ACTION_VIEW`, read access to this one
-  /// file only) and Windows.
+  /// file only), Windows and Linux.
   Future<OpenResult> preview(LocalFile file);
 
   /// Lets the user pick another app for the file: the share sheet on iOS,
-  /// a chooser on Android, an app picker on macOS, "Open with" on Windows.
+  /// a chooser on Android, an app picker on macOS, "Open with" on Windows,
+  /// the system's app chooser dialog on Linux.
   Future<OpenResult> openWith(LocalFile file);
 
   /// Phones: images and videos go to the photo library, anything else
@@ -285,7 +287,8 @@ abstract class PlatformServices {
   /// Windows) still counts as saved; that is only logged.
   Future<void> copyOut(String source, String destination);
 
-  /// Files can be dragged out of the window to the desktop or a folder.
+  /// Files can be dragged out of the window to the desktop or a folder
+  /// (Windows and macOS).
   bool get canDragOut;
 
   /// Starts dragging [file] out of the window; call while the mouse button
@@ -305,7 +308,8 @@ abstract class PlatformServices {
   Future<bool> autostartEnabled();
   Future<void> setAutostart(bool enabled);
 
-  /// Ends the app for real (on Windows, closing the window only hides it).
+  /// Ends the app for real (on Windows, and on Linux with a tray, closing
+  /// the window only hides it).
   Future<void> quit();
 
   /// Tray menu wording and tooltip (the menu itself is native). On a Mac
@@ -325,8 +329,9 @@ abstract class PlatformServices {
   Stream<void> get settingsRequests;
 
   /// Desktop: the window was just hidden while the app keeps running (the
-  /// close button with the tray icon on Windows, closing the window on a
-  /// Mac). Whatever was on screen is no longer in front of the user.
+  /// close button with the tray icon on Windows and Linux, closing the
+  /// window on a Mac). Whatever was on screen is no longer in front of the
+  /// user.
   Stream<void> get windowHidden;
 
   // Android and iOS ---------------------------------------------------------
@@ -364,6 +369,13 @@ abstract class PlatformServices {
   /// [UpdateMode.systemInstall] for any other Android app, otherwise
   /// [UpdateMode.download].
   Future<UpdateMode> updateMode();
+
+  /// Linux: how this copy was installed, the first line of the file
+  /// `package` next to the program (`deb`, `rpm` or `tar`, written by
+  /// `tool/package_linux.sh`; `readLinuxPackage`), or '' without one. Null
+  /// on every other platform. The update check asks for the matching
+  /// package (`UpdateController`).
+  String? get linuxPackage;
 
   /// Opens [url] in the default browser; on iOS only App Store pages
   /// (`https://apps.apple.com/...`), which open in the App Store. Only
@@ -464,6 +476,7 @@ class NoopPlatformServices implements PlatformServices {
     this.isIOS = false,
     this.isMacOS = false,
     this.canScan = false,
+    this.linuxPackage,
   });
 
   @override
@@ -715,6 +728,9 @@ class NoopPlatformServices implements PlatformServices {
 
   /// What [updateMode] answers.
   UpdateMode updateModeAnswer = UpdateMode.none;
+
+  @override
+  final String? linuxPackage;
 
   /// Every address passed to [openUrl], to [openLink], and the installers
   /// passed to [installUpdate].

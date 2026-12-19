@@ -56,7 +56,8 @@ enum UpdateCheckResult {
 ///   new APK and hands it to the system's installer
 ///   ([UpdateMode.systemInstall]); a Mac copy that can replace itself hands
 ///   over to Sparkle ([UpdateMode.sparkle]); on iOS the App Store page opens
-///   ([UpdateMode.store]); elsewhere the package opens in the browser
+///   ([UpdateMode.store]); elsewhere (Linux among them, with the package
+///   this copy was installed from) the package opens in the browser
 ///   ([UpdateMode.download]).
 /// * [dismiss]: the banner (and the badge) go until a later version.
 ///
@@ -129,13 +130,16 @@ class UpdateController extends ChangeNotifier {
   }
 
   /// The name the update check uses for this platform (`ios` asks the App
-  /// Store); null where there are no updates.
+  /// Store; Linux by package, [linuxUpdatePlatform]); null where there are
+  /// no updates.
   String? get _platformName => platform.isIOS
       ? 'ios'
       : platform.isAndroid
       ? 'android'
       : platform.isMacOS
       ? 'macos'
+      : platform.linuxPackage != null
+      ? linuxUpdatePlatform(platform.linuxPackage)
       : platform.isDesktop
       ? 'windows'
       : null;
@@ -287,7 +291,8 @@ class UpdateController extends ChangeNotifier {
           AppLog.warn('App Store page not opened: ${e.runtimeType}');
         }
       case UpdateMode.download:
-        // A copy from the Windows portable zip gets the zip again.
+        // A copy from the Windows portable zip gets the zip again; a Linux
+        // copy gets its own kind of package (its own manifest entry).
         final url = _platformName == 'windows'
             ? update.portableUrl ?? update.url
             : update.url;
@@ -491,6 +496,17 @@ class UpdateController extends ChangeNotifier {
     super.dispose();
   }
 }
+
+/// The update manifest's entry for a Linux copy installed as [package]
+/// ([PlatformServices.linuxPackage]): `linux` (the `.deb`), `linux-rpm`, or
+/// `linux-tar` for the archive, which is also what a copy without a known
+/// package gets.
+@visibleForTesting
+String linuxUpdatePlatform(String? package) => switch (package) {
+  'deb' => 'linux',
+  'rpm' => 'linux-rpm',
+  _ => 'linux-tar',
+};
 
 /// [version] is later than [than] (null: nothing to compare with). Numeric
 /// `X.Y.Z` parts are compared as numbers; versions that are not plain

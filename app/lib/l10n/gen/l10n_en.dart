@@ -937,6 +937,10 @@ class L10nEn extends L10n {
       'Opening it would run a program on your computer, so FerryBeam won’t open it. If you’re sure it’s safe, find it in its folder and open it yourself. Windows may ask you to confirm again.';
 
   @override
+  String get fileProgramBodyLinux =>
+      'Opening it would run a program on your computer, so FerryBeam won’t open it. If you’re sure it’s safe, find it in its folder and open it yourself.';
+
+  @override
   String get fileSavedDone => 'Saved';
 
   @override
@@ -1032,6 +1036,10 @@ class L10nEn extends L10n {
       'Received files are kept in FerryBeam. To keep a file elsewhere, select Save as on it, or drag it to the desktop or a folder.';
 
   @override
+  String get storageExplainSaveAs =>
+      'Received files are kept in FerryBeam. To keep a file elsewhere, select Save as on it.';
+
+  @override
   String get storageClearOld => 'Clear files older than 30 days';
 
   @override
@@ -1098,6 +1106,13 @@ class L10nEn extends L10n {
   @override
   String get settingsAutostartHintMac =>
       'FerryBeam starts in the menu bar and can receive without an open window.';
+
+  @override
+  String get settingsAutostartLinux => 'Start when you sign in';
+
+  @override
+  String get settingsAutostartHintLinux =>
+      'FerryBeam starts in the background and can receive without an open window.';
 
   @override
   String get menuSettings => 'Settings…';

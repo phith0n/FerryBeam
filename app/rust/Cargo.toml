@@ -43,6 +43,19 @@ libc = "=0.2.189"
 # DPAPI key protector and the Downloads / LocalAppData known folders.
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_UI_Shell", "Win32_System_Com"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# Bluetooth LE through BlueZ over D-Bus (src/ble_linux.rs). Links libdbus-1.
+bluer = { version = "0.17", features = ["bluetoothd"] }
+# The versions bluer uses, so nothing more is built: dbus and dbus-tokio ask
+# the bus whether BlueZ runs without starting it, futures reads bluer's streams.
+dbus = "0.9"
+dbus-tokio = "0.7"
+# The pairing agent's object on the bus (also the version bluer uses).
+dbus-crossroads = "0.5"
+futures = "0.3"
+# The link sockets (tokio's UnixDatagram).
+tokio = { version = "1", features = ["net"] }
+
 [target.'cfg(target_os = "android")'.dependencies]
 # Same major version iroh's DNS resolver uses, so only one copy is built.
 jni = "0.22"

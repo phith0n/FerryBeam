@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+
 import '../../backend/backend.dart';
 import '../../platform/platform_services.dart';
 
@@ -64,8 +66,51 @@ const _programExtensions = {
   'iso', 'img', 'vhd', 'vhdx', //
 };
 
-bool isProgramFile(String name) =>
-    _programExtensions.contains(_extension(name));
+/// Kinds of file that a Linux desktop would run, install or hand to an
+/// interpreter (or a Windows-compatibility layer) rather than show, and
+/// two kinds that do something else than show when opened: remote-desktop
+/// connection files (the computer connects to the desktop the file names
+/// and can share local folders with it) and disk images (the desktop
+/// mounts them). Same purpose as the Windows list above.
+///
+/// The same list as the one between `BEGIN program-extensions` and
+/// `END program-extensions` in `linux/runner/file_safety.cc`
+/// (`test/linux_program_extensions_test.dart` keeps the two identical),
+/// which also asks GIO for the type sniffed from the file's content; this
+/// copy lets the UI warn without a round trip. Lower case; an entry with a
+/// dot (`pkg.tar.zst`) matches the end of the name.
+@visibleForTesting
+const linuxProgramExtensions = {
+  // Programs, libraries, launchers and services.
+  'desktop', 'run', 'bin', 'out', 'elf', 'appimage', 'so', 'ko', //
+  'service', //
+  // Scripts.
+  'sh', 'bash', 'zsh', 'csh', 'ksh', 'fish', 'py', 'pyc', 'pl', 'rb', //
+  // Packages and installers.
+  'deb', 'rpm', 'snap', 'flatpak', 'flatpakref', 'flatpakrepo', //
+  'pkg.tar.zst', 'jar', 'jnlp', //
+  // Windows programs (Wine may be set up to run them).
+  'exe', 'msi', 'com', 'scr', 'bat', 'cmd', 'lnk', //
+  // Remote-desktop connection files.
+  'remmina', 'rdp', 'rdpx', 'ica', //
+  // Disk images.
+  'iso', 'img', //
+};
+
+/// A kind of file this platform would run rather than show: the Windows
+/// list on Windows, the Linux list on Linux. Elsewhere the native side
+/// decides alone.
+bool isProgramFile(String name) {
+  switch (defaultTargetPlatform) {
+    case TargetPlatform.windows:
+      return _programExtensions.contains(_extension(name));
+    case TargetPlatform.linux:
+      final lower = name.toLowerCase();
+      return linuxProgramExtensions.any((e) => lower.endsWith('.$e'));
+    default:
+      return false;
+  }
+}
 
 /// The finished file of [item] in FerryBeam's own storage, or null if there
 /// is none (not received, or removed from this device).

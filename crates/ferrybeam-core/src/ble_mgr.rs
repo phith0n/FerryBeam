@@ -231,9 +231,28 @@ struct Link {
     in_flight: u32,
     /// When the link was recognized.
     recognized_at: Option<Instant>,
+    /// Chunks received, for the log line of a link not recognized in time.
+    chunks: u32,
+    /// Log lines written about this link's chunks before it was recognized
+    /// (at most [`CHUNK_NOTES`]).
+    notes: u8,
 }
 
+/// Log lines per link about chunks before the link is recognized: enough to
+/// see where a handshake stops, too few for a peer to flood the log.
+const CHUNK_NOTES: u8 = 6;
+
 impl Link {
+    /// Whether one more line about this link's chunks may be logged: only
+    /// before the link is recognized, and only the first few.
+    fn note(&mut self) -> bool {
+        if self.hs.device.is_some() || self.notes >= CHUNK_NOTES {
+            return false;
+        }
+        self.notes += 1;
+        true
+    }
+
     fn device(&self) -> Option<DeviceId> {
         self.hs.device.map(|(d, _)| d)
     }
@@ -635,6 +654,17 @@ pub(crate) fn detach(inner: &Inner) {
     info!("bluetooth driver detached");
 }
 
+/// `Node::ble_link_member`.
+pub(crate) fn link_member(inner: &Inner, link: u32) -> bool {
+    // A recognized device may also be a removed one or one that is joining
+    // (see `State::candidates`): only the roster says who is a member.
+    let device = lock(&inner.ble.state)
+        .links
+        .get(&link)
+        .and_then(Link::device);
+    device.is_some_and(|d| inner.store.verdict(&d) == crate::roster::Verdict::Member)
+}
+
 /// `Node::ble_event`.
 pub(crate) fn event(inner: &Inner, event: BleEvent) {
     let mut cmds = Vec::new();
@@ -679,6 +709,8 @@ pub(crate) fn event(inner: &Inner, event: BleEvent) {
                     queued_packets: 0,
                     in_flight: 0,
                     recognized_at: None,
+                    chunks: 0,
+                    notes: 0,
                 };
                 l.push_control(OutMsg::Hello(hello));
                 l.pump(link, &mut cmds);
@@ -706,7 +738,19 @@ pub(crate) fn event(inner: &Inner, event: BleEvent) {
             let Some(l) = st.links.get_mut(&link) else {
                 return;
             };
+            l.chunks = l.chunks.saturating_add(1);
+            // Before recognition, the first few chunks that lead nowhere are
+            // logged as state only (type byte, lengths, never content).
             let Some((kind, body)) = l.asm.push(&data) else {
+                if l.note() {
+                    info!(
+                        link,
+                        kind = %format_args!("{:#04x}", data.first().copied().unwrap_or(0)),
+                        len = data.len(),
+                        keyed = l.hs.keyed(),
+                        "bluetooth link chunk completes no message"
+                    );
+                }
                 return;
             };
             match kind {
@@ -727,7 +771,29 @@ pub(crate) fn event(inner: &Inner, event: BleEvent) {
                     let Some(l) = st.links.get_mut(&link) else {
                         return;
                     };
-                    if let Some(theirs) = l.hs.on_hello(&body) {
+                    let problem = if l.hs.keyed() {
+                        "repeated"
+                    } else if ble_link::hello_ephemeral(&body).is_none() {
+                        "wrong length"
+                    } else if body[0] != ble_link::VERSION {
+                        "other version"
+                    } else {
+                        "unusable key"
+                    };
+                    let theirs = l.hs.on_hello(&body);
+                    if l.note() {
+                        if theirs.is_some() {
+                            info!(link, len = body.len(), "bluetooth link HELLO received");
+                        } else {
+                            info!(
+                                link,
+                                len = body.len(),
+                                problem,
+                                "bluetooth link HELLO refused"
+                            );
+                        }
+                    }
+                    if let Some(theirs) = theirs {
                         // The ATT MTU is one value for the whole connection,
                         // but some platforms do not tell the app (Android as
                         // peripheral reports 20). The larger of the two
@@ -762,6 +828,14 @@ pub(crate) fn event(inner: &Inner, event: BleEvent) {
                 }
                 ble_link::T_SEALED => {
                     let Some((inner_kind, content)) = l.hs.open(&body) else {
+                        if l.note() {
+                            info!(
+                                link,
+                                len = body.len(),
+                                keyed = l.hs.keyed(),
+                                "bluetooth link SEALED message not opened"
+                            );
+                        }
                         return;
                     };
                     match inner_kind {
@@ -969,7 +1043,7 @@ pub(crate) fn evaluate(inner: &Inner) {
     // somebody else's device. A handshake that did not get that far is more
     // likely a failing link or device; the platform waits 30 s before it
     // connects again.
-    let expired: Vec<(u32, &'static str, bool)> = st
+    let expired: Vec<(u32, &'static str, bool, u32)> = st
         .links
         .iter()
         .filter(|(_, l)| l.hs.device.is_none() && l.created.elapsed() >= RECOGNIZE_TIMEOUT)
@@ -983,13 +1057,13 @@ pub(crate) fn evaluate(inner: &Inner) {
             } else {
                 ("no tag matched", true)
             };
-            (*id, step, ban)
+            (*id, step, ban, l.chunks)
         })
         .collect();
-    for (id, step, ban) in expired {
+    for (id, step, ban, chunks) in expired {
         info!(
             link = id,
-            step, ban, "bluetooth link not recognized in time; closing it"
+            step, ban, chunks, "bluetooth link not recognized in time; closing it"
         );
         st.drop_link(id, ban, &mut cmds);
     }

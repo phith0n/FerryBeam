@@ -12,6 +12,7 @@
 #   iPhone   uploaded to App Store Connect (submitting it for review stays manual)
 #   Mac      signed and notarized disk image on the download site
 #   Windows  installer and portable zip on the download site
+#   Linux    .deb, .rpm and .tar.gz on the download site
 #   CLI      archives for Linux, macOS and Windows on the download site
 #   Web      the web version, deployed to Cloudflare
 # Each publish records the source commit on the download site (releases/<version>/<platform>.json).
@@ -42,6 +43,10 @@ on:
         default: false
       windows:
         description: Windows
+        type: boolean
+        default: false
+      linux:
+        description: Linux
         type: boolean
         default: false
       cli:
@@ -97,6 +102,7 @@ jobs:
           IOS: ${{ inputs.ios }}
           MACOS: ${{ inputs.macos }}
           WINDOWS: ${{ inputs.windows }}
+          LINUX: ${{ inputs.linux }}
           CLI: ${{ inputs.cli }}
           WEB: ${{ inputs.web }}
           PUBLISH: ${{ inputs.publish }}
@@ -109,6 +115,7 @@ jobs:
           [ "$IOS" = true ] && platforms+=(ios)
           [ "$MACOS" = true ] && platforms+=(macos)
           [ "$WINDOWS" = true ] && platforms+=(windows)
+          [ "$LINUX" = true ] && platforms+=(linux)
           [ "$CLI" = true ] && platforms+=(cli)
           [ "$WEB" = true ] && platforms+=(web)
           [ "${#platforms[@]}" -gt 0 ] || { echo "::error::no platform selected"; exit 1; }
@@ -899,6 +906,143 @@ jobs:
           path: dd/src/dist/
           retention-days: 30
 
+  linux:
+    name: Linux
+    needs: prepare
+    if: inputs.linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    outputs:
+      # What this job uploaded; the jobs that publish download exactly that (see the publish job).
+      artifact: ${{ steps.artifact.outputs.artifact-id }}
+    env:
+      BUNDLE: app/build/linux/x64/release/bundle
+      DEB_NAME: FerryBeam-${{ inputs.version }}-linux-x64.deb
+      RPM_NAME: FerryBeam-${{ inputs.version }}-linux-x64.rpm
+      TAR_NAME: FerryBeam-${{ inputs.version }}-linux-x64.tar.gz
+      # Strings only test-hook code contains; none may be in a release libapp.so
+      # (docs/development/releasing.md, "No test hooks in release builds").
+      HOOK_STRINGS: FB_TEST auto-accept send-generated ticket-out test-log TestHooks FakeBackend
+    steps:
+      # The build image and the Rust build need the room.
+      - uses: jlumbroso/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6 # v2.0.0
+        with:
+          large-packages: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+
+      # The app is built in the image of app/tool/linux/Dockerfile: Ubuntu 22.04, the oldest
+      # system it runs on, so what is built there also runs on every newer one. The image
+      # installs its own Flutter and Rust, which must be this workflow's versions.
+      - name: Build image
+        run: |
+          set -euo pipefail
+          docker build -t fb-linux-build app/tool/linux
+          flutter="$(docker run --rm fb-linux-build flutter --version 2>/dev/null | sed -n 1p)"
+          rust="$(docker run --rm fb-linux-build rustc --version)"
+          echo "$flutter; $rust"
+          [[ "$flutter" == "Flutter $FLUTTER_VERSION "* ]] || { echo "::error::app/tool/linux/Dockerfile has '$flutter', not Flutter $FLUTTER_VERSION"; exit 1; }
+          [[ "$rust" == "rustc $RUST_VERSION "* ]] || { echo "::error::app/tool/linux/Dockerfile has '$rust', not Rust $RUST_VERSION"; exit 1; }
+
+      # The checkout is mounted into the image; what the build writes there belongs to root
+      # and is handed back to the runner's user afterwards.
+      - name: Build
+        run: |
+          set -euo pipefail
+          # Plain release build, never FB_TEST_HOOKS. Linux has no build number users see.
+          docker run --rm -v "$PWD:/work" -w /work/app -e VERSION fb-linux-build bash -c '
+            set -euo pipefail
+            flutter pub get
+            flutter build linux --release --build-name "$VERSION" --dart-define=FERRYBEAM_VERSION="$VERSION" --build-number 0'
+          sudo chown -R "$(id -u):$(id -g)" .
+
+      - name: Check build
+        run: |
+          set -euo pipefail
+          built="$(jq -r .version "$BUNDLE/data/flutter_assets/version.json")"
+          [ "$built" = "$VERSION" ] || { echo "::error::the bundle has version '$built'"; exit 1; }
+          # A test-hook build is the separate app app.ferrybeam.dev (app/linux/CMakeLists.txt).
+          [ -f "$BUNDLE/data/icons/app.ferrybeam.png" ] || { echo "::error::the bundle is not app.ferrybeam"; exit 1; }
+          if grep -aqF app.ferrybeam.dev "$BUNDLE/ferrybeam"; then echo "::error::the program is app.ferrybeam.dev"; exit 1; fi
+          # No test hooks (docs/development/releasing.md, "No test hooks in release builds").
+          for s in $HOOK_STRINGS; do
+            if grep -aqF -- "$s" "$BUNDLE/lib/libapp.so"; then echo "::error::hook string '$s' in lib/libapp.so"; exit 1; fi
+          done
+          ls -l "$BUNDLE" "$BUNDLE/lib"
+
+      # app/tool/package_linux.sh makes the three packages with the distribution's own tools,
+      # which the image has, and refuses a test-hook build once more.
+      - name: Packages
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$PWD:/work" -w /work -e VERSION fb-linux-build \
+            bash app/tool/package_linux.sh -v "$VERSION" -o dist
+          sudo chown -R "$(id -u):$(id -g)" .
+          for f in "$DEB_NAME" "$RPM_NAME" "$TAR_NAME"; do
+            [ -f "dist/$f" ] || { echo "::error::dist/$f was not made"; exit 1; }
+          done
+
+      # Each package is installed in a clean system, looked at and removed. The app itself
+      # is not started: it would register a device with the official server.
+      - name: Check .deb
+        run: |
+          set -euo pipefail
+          # This runner's Ubuntu 24.04; its GTK package is libgtk-3-0t64.
+          sudo apt-get update -q
+          sudo apt-get install -y -q desktop-file-utils "./dist/$DEB_NAME"
+          [ "$(dpkg-query -W -f '${Version}' ferrybeam)" = "$VERSION" ] || { echo "::error::the .deb is not version $VERSION"; exit 1; }
+          [ "$(cat /opt/ferrybeam/package)" = deb ] || { echo "::error::/opt/ferrybeam/package does not say deb"; exit 1; }
+          desktop-file-validate /usr/share/applications/app.ferrybeam.desktop
+          [ -f /usr/share/icons/hicolor/256x256/apps/app.ferrybeam.png ] || { echo "::error::no icon"; exit 1; }
+          # The program loads its own libraries from lib/, and the plugins' libraries find
+          # Flutter's through it, so the program is what is asked.
+          if ldd /opt/ferrybeam/ferrybeam | grep 'not found'; then echo "::error::the .deb lacks a dependency"; exit 1; fi
+          sudo apt-get remove -y -q ferrybeam
+          if [ -e /opt/ferrybeam ] || [ -e /usr/share/applications/app.ferrybeam.desktop ]; then echo "::error::removing the .deb left files behind"; exit 1; fi
+
+      - name: Check .rpm
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$PWD/dist:/dist:ro" -e RPM_NAME -e VERSION fedora:latest bash -c '
+            set -euo pipefail
+            dnf install -y -q "/dist/$RPM_NAME"
+            [ "$(rpm -q --qf "%{VERSION}" ferrybeam)" = "$VERSION" ] || { echo "::error::the .rpm is not version $VERSION"; exit 1; }
+            [ "$(cat /opt/ferrybeam/package)" = rpm ] || { echo "::error::/opt/ferrybeam/package does not say rpm"; exit 1; }
+            [ -f /usr/share/applications/app.ferrybeam.desktop ] || { echo "::error::no desktop file"; exit 1; }
+            if ldd /opt/ferrybeam/ferrybeam | grep "not found"; then echo "::error::the .rpm lacks a dependency"; exit 1; fi
+            dnf remove -y -q ferrybeam
+            if [ -e /opt/ferrybeam ]; then echo "::error::removing the .rpm left files behind"; exit 1; fi'
+
+      - name: Check .tar.gz
+        run: |
+          set -euo pipefail
+          top="$(tar -tzf "dist/$TAR_NAME" | cut -d/ -f1 | sort -u | xargs)"
+          [ "$top" = FerryBeam ] || { echo "::error::the archive holds '$top', not one FerryBeam folder"; exit 1; }
+          for f in FerryBeam/ferrybeam FerryBeam/lib/libapp.so FerryBeam/data/icudtl.dat FerryBeam/app.ferrybeam.desktop; do
+            tar -tzf "dist/$TAR_NAME" "$f" > /dev/null || { echo "::error::$f is not in the archive"; exit 1; }
+          done
+          [ "$(tar -xzOf "dist/$TAR_NAME" FerryBeam/package)" = tar ] || { echo "::error::FerryBeam/package does not say tar"; exit 1; }
+
+      - name: Package
+        run: |
+          set -euo pipefail
+          cd dist
+          for f in "$DEB_NAME" "$RPM_NAME" "$TAR_NAME"; do
+            sha256sum "$f" > "$f.sha256"
+            cat "$f.sha256"
+            echo "Linux: $f, $(du -h "$f" | cut -f1)" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+      - id: artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux
+          path: dist/
+          retention-days: 30
+
   cli:
     name: CLI ${{ matrix.platform }}
     needs: prepare
@@ -1110,7 +1254,7 @@ jobs:
 
   publish:
     name: Publish
-    needs: [prepare, android, ios, macos, macos-notary, windows, cli, web-deploy]
+    needs: [prepare, android, ios, macos, macos-notary, windows, linux, cli, web-deploy]
     # Publish whatever built; a failed platform is left out and can be republished once fixed.
     if: always() && inputs.publish && needs.prepare.result == 'success'
     runs-on: ubuntu-24.04
@@ -1128,6 +1272,7 @@ jobs:
       MACOS_BUILD: ${{ needs.macos.outputs.build }}
       MACOS_MIN_OS: ${{ needs.macos.outputs.min_os }}
       WINDOWS_OK: ${{ needs.windows.result == 'success' && needs.windows.outputs.artifact != '' }}
+      LINUX_OK: ${{ needs.linux.result == 'success' && needs.linux.outputs.artifact != '' }}
       CLI_OK: ${{ needs.cli.result == 'success' }}
       # The web version was deployed by its own job; here it is only recorded.
       WEB_OK: ${{ needs.web-deploy.result == 'success' }}
@@ -1156,6 +1301,11 @@ jobs:
         with:
           artifact-ids: ${{ needs.windows.outputs.artifact }}
           path: artifacts/windows
+      - if: env.LINUX_OK == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.linux.outputs.artifact }}
+          path: artifacts/linux
       - if: env.CLI_OK == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -1370,8 +1520,8 @@ jobs:
         run: |
           set -euo pipefail
           . "$RUNNER_TEMP/lib.sh"
-          echo "Android: $ANDROID_OK, iPhone: $IOS_OK, Mac: $MACOS_OK, Windows: $WINDOWS_OK, CLI: $CLI_OK, Web: $WEB_OK" >> "$GITHUB_STEP_SUMMARY"
-          [ "$ANDROID_OK" = true ] || [ "$IOS_OK" = true ] || [ "$MACOS_OK" = true ] || [ "$WINDOWS_OK" = true ] || [ "$CLI_OK" = true ] || [ "$WEB_OK" = true ] || exit 0
+          echo "Android: $ANDROID_OK, iPhone: $IOS_OK, Mac: $MACOS_OK, Windows: $WINDOWS_OK, Linux: $LINUX_OK, CLI: $CLI_OK, Web: $WEB_OK" >> "$GITHUB_STEP_SUMMARY"
+          [ "$ANDROID_OK" = true ] || [ "$IOS_OK" = true ] || [ "$MACOS_OK" = true ] || [ "$WINDOWS_OK" = true ] || [ "$LINUX_OK" = true ] || [ "$CLI_OK" = true ] || [ "$WEB_OK" = true ] || exit 0
           get_latest
 
           if [ "$ANDROID_OK" = true ] && allowed android; then
@@ -1421,6 +1571,34 @@ jobs:
               --argjson p "$(entry "artifacts/windows/$zip")" '$s + {portable: $p}')"
           fi
 
+          # One publish record for the three packages; in latest.json each is an entry of its
+          # own (linux: the .deb, linux-rpm, linux-tar), since a copy updates to the kind of
+          # package it was installed from.
+          if [ "$LINUX_OK" = true ] && allowed linux && allowed linux-rpm && allowed linux-tar; then
+            deb="FerryBeam-$VERSION-linux-x64.deb"
+            rpm="FerryBeam-$VERSION-linux-x64.rpm"
+            tgz="FerryBeam-$VERSION-linux-x64.tar.gz"
+            for name in "$deb" "$rpm" "$tgz"; do
+              f="artifacts/linux/$name"
+              case "$name" in
+                *.deb) type=application/vnd.debian.binary-package; key=linux/FerryBeam.deb ;;
+                *.rpm) type=application/x-rpm; key=linux/FerryBeam.rpm ;;
+                *) type=application/gzip; key=linux/FerryBeam-linux-x64.tar.gz ;;
+              esac
+              put "$f" "releases/$VERSION/$name" "$type"
+              put "$f.sha256" "releases/$VERSION/$name.sha256" text/plain
+              put "$f" "$key" "$type" --content-disposition "attachment; filename=\"$name\""
+              echo "Linux: $DOWNLOAD_BASE_URL/$key" >> "$GITHUB_STEP_SUMMARY"
+            done
+            record linux "$(jq -n --argjson d "$(entry "artifacts/linux/$deb")" \
+              --argjson r "$(entry "artifacts/linux/$rpm")" --argjson t "$(entry "artifacts/linux/$tgz")" \
+              '$d + {rpm: $r, tar: $t}')"
+            jq '.linux as $l | ($l | del(.rpm, .tar)) as $base
+              | .linux = $base | .["linux-rpm"] = $base + $l.rpm | .["linux-tar"] = $base + $l.tar' \
+              latest.json > latest.new.json
+            mv latest.new.json latest.json
+          fi
+
           if [ "$CLI_OK" = true ] && allowed cli; then
             files='{}'
             for f in artifacts/cli/ferrybeam-"$VERSION"-*; do
@@ -1459,6 +1637,7 @@ jobs:
           WANT_IOS: ${{ inputs.ios }}
           WANT_MACOS: ${{ inputs.macos }}
           WANT_WINDOWS: ${{ inputs.windows }}
+          WANT_LINUX: ${{ inputs.linux }}
           WANT_CLI: ${{ inputs.cli }}
           WANT_WEB: ${{ inputs.web }}
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
@@ -1470,7 +1649,7 @@ jobs:
           get_latest
           failed=()
           tags=()
-          for p in android ios macos windows cli web; do
+          for p in android ios macos windows linux cli web; do
             want="WANT_${p^^}"
             [ "${!want}" = true ] || continue
             if [ "$(jq -r --arg p "$p" '.[$p].version // ""' latest.json)" = "$VERSION" ] && [ "$(jq -r --arg p "$p" '.[$p].commit // ""' latest.json)" = "$SHA" ]; then

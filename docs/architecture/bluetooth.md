@@ -14,8 +14,9 @@ connection that runs over the relay or over Bluetooth.
 ## 1. Goals and scope
 
 - Two devices with no Wi-Fi, no mobile data and no shared LAN can still pair, exchange text and send files.
-- All app platforms take part: Android, Windows, iOS and macOS. The command-line client does not use Bluetooth.
-- Only BLE GATT is used: it is the one mechanism that all four platforms offer in both roles (central and
+- All app platforms take part: Android, Windows, iOS, macOS and Linux. The command-line client does not use
+  Bluetooth.
+- Only BLE GATT is used: it is the one mechanism that all of them offer in both roles (central and
   peripheral). Classic Bluetooth is closed on iOS; Windows has no API for L2CAP channels.
 - No pairing in the system's Bluetooth settings. Bluetooth only carries packets; FerryBeam runs its own
   encrypted connection over it.
@@ -35,6 +36,7 @@ Platform requirements:
 | iOS | Bluetooth works only while FerryBeam is in the foreground. The app declares no Bluetooth background mode (`UIBackgroundModes` lists only `remote-notification`), so iOS stops advertising and scanning when the app is suspended. |
 | macOS | No extra requirement besides the Bluetooth permission. |
 | Windows | An adapter that supports both LE roles. Windows has no Bluetooth permission for desktop programs. |
+| Linux | BlueZ (the `bluetooth` service, reached over the system D-Bus), 5.76 or later for more than one device connected in at a time (Ubuntu 26.04 has 5.85), and an adapter that supports both LE roles. No permission: BlueZ's D-Bus policy lets the programs of a logged-in user use it. Older BlueZ: see section 10. |
 
 ## 2. Structure
 
@@ -43,7 +45,7 @@ flowchart TB
     UI["UI (Dart)<br/>asks for the permission once"]
     Bridge["Bridge<br/>app/rust/src/ble.rs, api/node.rs<br/>app/lib/platform/ble_bridge.dart"]
     Core["Core: crates/ferrybeam-core/src<br/>ble.rs (contract types)<br/>ble_link.rs (chunks, handshake)<br/>ble_mgr.rs (links, on/off policy, iroh transport)"]
-    Native["Native layer<br/>BleLink.kt / ble_link.cpp / BleLink.swift<br/>advertise, scan, connect, move chunks"]
+    Native["Native layer<br/>BleLink.kt / ble_link.cpp / BleLink.swift / ble_linux.rs<br/>advertise, scan, connect, move chunks"]
     UI --> Bridge
     Bridge <--> Core
     Bridge <-- "MethodChannel app.ferrybeam/ble" --> Native
@@ -344,7 +346,7 @@ link in flight, section 8.3).
 | Tags per `AUTH` / kept per link | 64 / 256 | `ble_link.rs` `MAX_TAGS` / `MAX_PEER_TAGS` |
 | Chunk size | 20 – 509 bytes | `ble.rs` |
 | Central / peripheral links (native) | 4 / 8 | each native file |
-| Connection setup timeout (native) | 10 s | each native file |
+| Connection setup timeout (native) | 10 s (Linux, with a device that is not paired: 40 s from when the radio connection is up, section 8.4) | each native file |
 | Retry backoff / ban (native) | 30 s / 10 min | each native file |
 
 ## 7. Bridge and Dart
@@ -371,7 +373,7 @@ keeps links of a previous node (for example after a hot restart). If the platfor
 `FakeBackend` and in widget tests `AppController.ble` is null. `main.dart` sets `enableBle: true` on every
 platform.
 
-**Permission** (Android, iOS and macOS show a system dialog; Windows has none). Following the rule of no
+**Permission** (Android, iOS and macOS show a system dialog; Windows and Linux have none). Following the rule of no
 questions on first launch, `AppController` (the "bluetooth" section) does not ask at startup. `main` calls
 `enableBluetooth()` once the node runs; the permission request goes through `AppController.systemDialog`, which
 shows one system dialog at a time, so it never appears together with the notification question. If the native
@@ -423,11 +425,16 @@ Method channel `app.ferrybeam/ble`, standard codec.
   connected or already linked, and while fewer than 4 central links exist, connect. Then negotiate the largest
   MTU (Android requests 517), discover the service and subscribe to TX notifications; report
   `linkUp{central: true}` only when all of that succeeded. If it does not finish within 10 seconds, give up and
-  leave that address alone for 30 seconds.
+  leave that address alone for 30 seconds. Linux gives a connected device that is not paired more time
+  (section 8.4), because the system's pairing may be waiting for the other device's user. Linux does not
+  connect to an advertiser that BlueZ reports as paired at all: such a device connects to the computer instead
+  (section 8.5).
 - **Peripheral:** publish the service of section 3.1 and advertise. When a central subscribes to TX, report
   `linkUp{central: false}` with `maxChunk` = the connection's current MTU minus 3 (20 if no exchange happened).
   When it unsubscribes or disconnects, report `linkDown`. At most 8 peripheral links; this limit is separate from
-  the central one so strangers connecting in cannot stop a device from connecting out.
+  the central one so strangers connecting in cannot stop a device from connecting out. Linux registers the
+  service again in the few cases where BlueZ would otherwise not let a central link again (section 8.5);
+  advertising goes on meanwhile.
 - **Data:** a central receives TX notifications and writes RX (without response); a peripheral receives RX
   writes and sends TX notifications. Each link has one FIFO queue, sent one chunk at a time as the system
   allows, each confirmed with `sent`. Exception: Windows keeps up to 6 chunks per link in flight, issued in queue
@@ -445,7 +452,8 @@ Method channel `app.ferrybeam/ble`, standard codec.
   buffering chunks that arrive meanwhile and reporting them afterwards in order. Android as a peripheral reports
   at once (often 20), because the system may never pass the MTU callback to the app; the effective chunk size is
   then exchanged in the handshake (section 3.2).
-- On Windows and Apple platforms a peripheral cannot drop a connected central. There `disconnect` abandons the
+- On Linux a peripheral drops a central by disconnecting the device. On Windows and Apple platforms a
+  peripheral cannot drop a connected central. There `disconnect` abandons the
   link: it reports `linkDown` and ignores that central's data until it unsubscribes (and for 10 minutes on
   resubscription with `ban`). The other side closes the link through its own recognition timeout.
 - On Windows, `GattServiceProvider.StopAdvertising` also withdraws the service, which immediately breaks
@@ -464,12 +472,179 @@ Method channel `app.ferrybeam/ble`, standard codec.
 | Android | `app/android/app/src/main/kotlin/app/ferrybeam/BleLink.kt` | Android 12+; manifest declares `BLUETOOTH_SCAN` (with `neverForLocation`), `BLUETOOTH_ADVERTISE`, `BLUETOOTH_CONNECT` and the optional `bluetooth_le` feature. All state on the main thread. Restarts the scan every 25 minutes and keeps under Android's limit of five scan starts per 30 seconds. Reports `adapter` on every `start`. |
 | Windows | `app/windows/runner/ble_link.{h,cpp}` (C++/WinRT) | Central: `BluetoothLEAdvertisementWatcher` + `BluetoothLEDevice`/`GattSession`; peripheral: `GattServiceProvider`. Restarts a failed scan or advertisement with doubling delays (5 s up to about 5 min). Reports `adapter` only on real changes and on the first `start` after `stop`/`reset`. |
 | iOS, macOS | `app/ios/Runner/BleLink.swift`, `app/macos/Runner/BleLink.swift` (CoreBluetooth) | The two files are identical; keep them so. Managers are created only on `requestPermission` (or `start` once allowed), because creating one triggers the permission dialog. Rescans every 15 s when needed (discovery reports each peripheral once per scan). Reports `adapter` on every `start`. Both apps declare `NSBluetoothAlwaysUsageDescription`. |
+| Linux | `app/rust/src/ble_linux.rs` (the `bluer` crate, BlueZ over D-Bus), reached from `app/linux/runner/ble_channel.cc` | The native layer is Rust in the bridge library; the runner only answers the method channel and passes each call to the library's C entry points, and the library's events back to Dart on the main thread. Peripheral: a GATT application and an LE advertisement registered with BlueZ; each central gets its own notify and write sockets (`AcquireNotify` / `AcquireWrite`), which also tell the MTU (from BlueZ 5.76; see section 10 for older versions). BlueZ picks the application's attribute handles, new ones at each registration (section 8.5; section 10 explains why they are not fixed and how many registrations fit). A registration BlueZ refuses is tried again after 5 seconds, doubling up to about 5 minutes; the service has a back-off of its own, which a failing scan or advertisement does not delay, and the advertisement is registered only while the service is. A `RegisterApplication` call that BlueZ has not answered within 10 seconds counts as failed but is left to finish, and no other registration starts meanwhile; if it succeeds late, the service is removed again at once. After any removal of the service the next registration waits 250 milliseconds, so that BlueZ has removed the old service before a new one appears. Central: discovery filtered on the service UUID, then the same two sockets from the other side; a device BlueZ reports as paired is not connected to (section 8.5). The radio connection has 10 seconds to come up; once it is up, the rest of the set-up may take another 40 seconds when the device is not paired (BlueZ may start the system's pairing a second or two after connecting, section 8.5; until it ends no GATT traffic gets through, and the kernel gives a pairing 30 seconds), so up to 50 seconds in all, and must fit in the same 10 seconds when it is. BlueZ negotiates the MTU itself. A central's write socket only exists from its first write, so writes that arrive before the subscription has been handled are kept (by address) and delivered right after `linkUp`. Until that socket has opened (at most 2 seconds), a peripheral link sends nothing to its central: BlueZ keeps the writes that arrive while it asks for the socket as pointers into its receive buffer, so a second write in that moment overwrites the first (section 10); held back this way, the central's `HELLO` is its only write in that moment, since a central sends nothing else before it has this side's `HELLO`. Chunks are written to and read from the sockets directly: `bluer`'s own writers refuse anything longer than MTU − 5, and its readers cut off anything longer than the MTU they were given (the notification reader MTU − 5; a central's write reader the MTU BlueZ had at the central's first write, which an MTU exchange may raise later), while BlueZ carries MTU − 3. A central over the limit or banned is refused by disconnecting it. Whether BlueZ runs is asked of the bus (`GetNameOwner`), never of BlueZ itself, which would make D-Bus start a stopped `bluetooth` service; the adapter's settings (power, name, discoverable, pairable) are never changed by FerryBeam (BlueZ makes the adapter pairable while FerryBeam's pairing agent is the default one, section 8.5). When the last link or connection attempt that uses a device's connection ends (or, while a pairing that FerryBeam's agent let through is still running, when that pairing ends, section 8.5), a paired device that FerryBeam has reason to treat as a member's is disconnected, whichever side made the connection and whatever the link's role: BlueZ keeps a paired device's connection otherwise, and a later link on that idle connection may find the device's services no longer resolved. A device counts as a member's once, in the running app, a link with its address was recognized as a member's (seen each time the native layer looks at BlueZ, every 3 seconds while Bluetooth is in use, when a link ends on its own, and when the agent answers a pairing request) or the agent let a pairing with it through. This memory has no time limit, holds at most 64 devices (the one seen longest ago makes room) and is forgotten, like the addresses of section 8.5, on `reset`, when the adapter or BlueZ goes away (every connection is gone then) and when the core attaches or detaches; it is not stored, and after a restart a member's device is recognized again on its first link. Any other device may be the user's own headset or phone, so FerryBeam leaves what the user set up alone: a connection that already existed when FerryBeam's central side used it is left alone; a device FerryBeam's central side connected to is removed from BlueZ's device list, or only disconnected if the user paired or trusted it; and a central that connected in is disconnected unless the user paired or trusted it. `permission` always answers `granted`. Reports `adapter` on real changes (the adapter appearing, disappearing or being switched) and on the first `start` after `stop`/`reset`. |
 
 Native log lines: Android logcat tag `FerryBeam` with prefix `ble:`; Apple `NSLog` with prefix `FerryBeam: ble:`
 (Console.app, or `log stream --predicate 'eventMessage CONTAINS "FerryBeam: ble"'` on a Mac); Windows
-`OutputDebugString` with prefix `[ferrybeam ble]` (DebugView). The core logs `bluetooth started scan=…`,
-`bluetooth stopped`, adapter changes and why unrecognized links were closed to the persistent log (see
+`OutputDebugString` with prefix `[ferrybeam ble]` (DebugView); Linux the persistent log, as
+`ferrybeam_bridge::ble_linux`. The core logs `bluetooth started scan=…`,
+`bluetooth stopped`, adapter changes, why unrecognized links were closed (with the number of chunks the link
+received) and, for a link not recognized yet, its first six chunks or messages that lead nowhere or a `HELLO`
+received or refused (type byte and lengths only) to the persistent log (see
 [app.md](../development/app.md#logs-and-connection-diagnostics)).
+
+### 8.5 Linux: the system's pairing
+
+FerryBeam's service asks for no pairing, but on Linux a pairing can start anyway, and the link depends on how
+it ends:
+
+- BlueZ reads some things from every device it is connected to, whichever side connected (its battery plugin
+  reads the Battery Level). A device that answers "Insufficient Authentication" — an iPhone does — makes BlueZ
+  start the system's pairing by itself, and the phone asks its user ("Bluetooth Pairing Request").
+- BlueZ disconnects a device two seconds after a pairing with it failed, and without an answer the kernel ends
+  the link after 30 seconds.
+- A pairing fails when no pairing agent confirms it. A desktop has one only while its Bluetooth settings are
+  open (GNOME) or all the time (KDE, blueman). Without a default agent the adapter does not take part in
+  bonding at all.
+- BlueZ has no setting per device or per program for any of these steps (starting `bluetoothd` with
+  `-P battery` removes the cause for the whole system and needs administrator rights).
+
+So the pairing has to succeed once. The bond then encrypts later connections from the start, the protected
+read succeeds, and nobody is asked again.
+
+**The agent.** While Bluetooth is in use (`start` is in effect or a link exists) and the adapter is not
+pairable — the sign that no other program's agent is in charge — the native layer registers an
+`org.bluez.Agent1` object (`/app/ferrybeam/agent`, capability `DisplayYesNo`) on a bus connection of its own
+and makes it the default agent. BlueZ then makes the adapter bondable and gives it the default agent's
+capability as its IO capability. If the adapter is pairable already, another agent (the desktop's) is the default
+one: it is not pushed aside, it asks the computer's user, and FerryBeam registers nothing. The agent is removed
+when Bluetooth is no longer in use, and registered again after BlueZ restarts: bluetoothd does not reset the
+adapter's pairable flag when it starts, so after a restart that took FerryBeam's agent away, the flag is not
+taken as another agent's until FerryBeam's is registered again. A registration that fails is tried again after
+5 seconds, the wait doubling with each further failure up to about 5 minutes (back to 5 seconds after BlueZ
+restarts).
+
+**What it answers.** `RequestAuthorization` and `RequestConfirmation` are answered yes only when all of this
+holds: the call comes from BlueZ's bus name; the device is on the adapter FerryBeam uses; and either
+
+- a link with that device's address exists that the core recognizes as a **member of the circle right now**
+  (`Node::ble_link_member`: not a removed device, not one that is still joining), or
+- a link with that address was seen to be a member's **within the last 5 minutes**.
+
+The second rule exists because BlueZ starts the pairing one or two seconds after a connection comes up, usually
+before the link's handshake (section 4) has finished, and while the pairing is pending the handshake cannot
+finish: as a central the phone sends nothing until it is paired, and as a central this side has no sockets yet.
+So the link of the first connection is recognized, but its pairing is torn down with the connection, and the
+next connection's pairing arrives before that connection's link is recognized. A phone keeps one random
+address for about 15 minutes, so the address recognized on the first connection names the device on the next
+ones. The native layer learns that a link is a member's by asking the core: for every link each time it looks
+at BlueZ and the adapter (every 3 seconds while Bluetooth is in use), for a link that ends on its own just
+before it goes, and while it answers a pairing request. A link the core closes itself within less than one such
+period may be missed. What it remembers (address and time, at most 64 addresses) is forgotten on `reset`, when
+the adapter or BlueZ goes away, and when the core attaches or detaches.
+
+The request may arrive before either rule holds, so the answer waits for one of them for up to 20 seconds; then
+it is no, and FerryBeam does not connect to that address for 30 seconds. BlueZ hands its agent one request at a
+time, so a request that waits holds up the next one. Every other agent method (a PIN code, a passkey to enter,
+service authorization) is refused; a passkey BlueZ asks the agent to display is not shown anywhere, so a device
+that would have to type it cannot complete the pairing. A stranger's pairing request that reaches the agent, and
+any other pairing that falls to the default agent while FerryBeam's is the default one, is therefore refused.
+Not every pairing reaches an agent, though: section 10 lists the classic Bluetooth pairings the kernel accepts by
+itself while the adapter is bondable, and what a copied address can get.
+
+**Why `DisplayYesNo`.** The capability decides which pairings the kernel hands to user space. For classic
+Bluetooth (BR/EDR) Secure Simple Pairing where neither side requires protection against a man in the middle,
+the kernel asks user space only if this computer did not start the authentication and its own IO capability is
+not `NoInputNoOutput` (or a link key for the device already exists); otherwise it accepts by itself. With
+`NoInputNoOutput`, any device that can make a classic connection to the computer could therefore start a
+pairing and get a bond without the agent being asked. With `DisplayYesNo`, a pairing the other device starts
+always reaches the agent. For LE, the kernel asks user space for every pairing that does not use a passkey,
+whichever side starts it.
+
+With an iPhone (which has a keyboard and a display) both sides can now offer protection against a man in the
+middle. When either side asks for it (this computer does whenever its kernel starts the pairing), the pairing
+is numeric comparison: the
+phone shows a 6-digit code with "Pair", and BlueZ asks the agent `RequestConfirmation` with the same code. The agent answers by the rule above and shows nothing; the
+code is not compared by anyone. The bond is then recorded as authenticated although nobody checked the code,
+so it is in fact no better protected against a man in the middle than one made without a code. Nothing relies on
+the bond's strength: what a link carries is sealed by the core (section 4) whatever the pairing is worth, and who
+may get a bond through the agent is decided by the core's recognition, not by the pairing. A device that asks for
+no such protection gets the yes-or-no question (`RequestAuthorization`) instead, answered the same way.
+
+**Afterwards.** After the yes, the native layer watches whether the device shows as paired (four times a second
+for the first 5 seconds, then every second) for up to 40 seconds. Until the pairing has ended that way, the
+device's connection is not closed or removed when a link or connection attempt that used it ends: cutting the
+connection would fail a pairing that usually completes within about a second, and the phone would ask its user
+again. When the pairing has ended, the connection is dealt with as section 8.4 says: a device whose pairing the
+agent let through counts as a member's from the yes on, so once paired and without a link it is disconnected.
+If the pairing did not complete, the address is banned for 10 minutes like a link the
+core closed with a ban, so that FerryBeam's own connections do not make the phone ask again and again (the other
+device's user declined, or let the request run out) — but not when FerryBeam itself ended a link with the device
+(the core closed it) or gave up an outgoing set-up with it by its time limit meanwhile, and not when a `reset` or
+the adapter's loss came in between. The log says `paired`, `pairing did not complete; leaving the device alone
+for 10 min` or `pairing did not complete after FerryBeam ended the device's link; no ban`. A paired device
+stays in BlueZ's device list, and the computer shows in the phone's Bluetooth settings. Its connection is closed
+when its last link ends (section 8.4; after the app restarts, once its first link has been recognized), so every
+later link starts on a fresh connection, which the bond encrypts from the start without asking anyone.
+
+While the pairing waits for the phone's user, an outgoing link cannot be set up; that is why the set-up with a
+device that is not paired has 40 seconds from when the radio connection is up (section 8.4) instead of 10 for
+all of it.
+
+**After the bond: the other device connects.** BlueZ handles a paired device differently on both sides of a
+link, and in both directions in a way that ends links for good (section 10 has the details):
+
+- As GATT client of a paired device, BlueZ keeps a copy of the device's services. When the device changes them
+  (an iPhone or an Android phone does when its Bluetooth is switched off and on), that copy can end up wrong,
+  stays wrong across connections and BlueZ restarts, and cannot be refreshed without removing the bond: every
+  outgoing set-up then fails at `characteristics`. BlueZ's `Device1.Connect` may also connect a device bonded
+  over both kinds of Bluetooth over classic Bluetooth.
+- As GATT server, BlueZ remembers for each paired device what it last wrote to TX's configuration descriptor,
+  also after the device disconnected, and passes a write on to FerryBeam only when the value changes. A paired
+  central that subscribes again with the same value after its link ended is answered "success" and FerryBeam
+  never hears of it: no link, for as long as BlueZ runs.
+
+So the Linux side never connects to an advertiser that BlueZ reports as paired (asked right before an attempt
+would start, and again at most every 10 seconds per device while it keeps advertising; the log says `not
+connecting to a paired device; it connects to this one` once per device each time scanning starts). Every
+FerryBeam device scans while it looks for a member, so the paired device connects to the computer, and a link
+in that orientation carries both directions. A link the computer set up as central before the bond existed
+(the first contact, during which the pairing ran) is kept until it ends; an attempt that was under way when the
+device became paired completes or fails as usual.
+
+On the server side, BlueZ forgets those remembered values only when the service is removed. So the native
+layer registers the GATT application again (the advertisement stays), but only for these reasons, since each
+registration uses up handles in BlueZ (section 10):
+
+- **A paired central's link ended.** When a peripheral link ends (by itself or closed by the core), BlueZ is
+  asked whether the link's device is paired at that moment, so a device that paired during the link (the first
+  contact) counts too. The same is asked when the computer's central link with a device ends whose own
+  subscription became a link since the service was registered: on first contact both devices connect, and the
+  core may keep the computer's link and close the device's, whose subscription BlueZ still holds. A device that is not paired loses its remembered value with its connection: a household
+  whose devices are not paired with the computer never has the service registered again for this reason. The
+  registration waits until the peripheral side is idle: no peripheral link is left, and no central has had a
+  write socket without a link for less than 5 seconds (that may be a link in the making: its subscription
+  follows its first write). Log: `service removed to register it again (a paired central's link ended)`.
+- **Links that received nothing.** BlueZ asks for a central's write socket at its first write; when that
+  request is answered after the central's connection has ended, BlueZ never asks again and holds every later
+  central's writes until the service is removed (centrals that have a write socket already are not affected).
+  Two peripheral links in a row that ended without a write socket opening for them and without a chunk count
+  as that; a write socket that opens for any central starts the count again (and withdraws the reason). The
+  registration waits until the peripheral side is idle, as above. Log: `2 peripheral links in a row ended
+  without receiving anything`, then `service removed to register it again (peripheral links ended without
+  receiving anything)`.
+- **These two at most once every 10 seconds** together; a reason that comes sooner waits for the rest of the 10
+  seconds.
+- **A paired central's subscription was swallowed.** A central that BlueZ reports as paired, whose
+  subscription became a link since the service was registered, has had a write socket without a link for 5
+  seconds. The application is registered again even though that ends the other peripheral links (they connect
+  again), at most once every 30 seconds. Log: `write socket of a paired central without a link for 5 s: its
+  subscription did not arrive`, then `service removed to register it again (a paired central's subscription
+  did not arrive)`. A paired central whose subscription has not become a link since the registration cannot
+  have been swallowed: it still writes on a link from before the registration (for example from before the app
+  restarted), which only it can end; the log says `write socket of a paired central without a link for 5 s; it
+  has not subscribed since the service was registered`. A subscription FerryBeam refused (the central is banned,
+  or 8 peripheral links exist) does not count, and nothing is forced for a central that would be refused now
+  (`… it would be refused (banned or 8 links)`).
+
+Each time, the peripheral links that are left end (`link N down (peripheral, service registered again; …)`)
+and their devices' connections are dealt with as section 8.4 says, as are those of centrals that had a write
+socket without a link; the service is registered 250 milliseconds later (`service registered`), at handles
+BlueZ picks, which are new each time. Removing and adding the service makes BlueZ tell every paired device
+"Service Changed" for the handles concerned: at once to one that is connected, otherwise when it next connects;
+such a device then looks the service up again. A central that is connected and is setting up a link at that
+moment (it has looked up the service and not yet subscribed, or subscribes while the service is away) fails
+that attempt and tries again.
 
 ## 9. Testing
 
@@ -484,11 +659,215 @@ Native log lines: Android logcat tag `FerryBeam` with prefix `ble:`; Apple `NSLo
   scan schedule as seen by the driver.
 - `tests/review_ble.rs`: regression tests for the security properties of section 4.1.
 - Dart: `app/test/ble_bridge_test.dart` (mapping in both directions, silent without a native side).
+- Linux native layer: unit tests in `app/rust/src/ble_linux.rs` (link bookkeeping, limits, backoff and ban
+  timing, what happens to a device's connection when its link ends (a member's paired device and every other
+  kind), how a pairing the agent let through is settled, the remembered member addresses and devices, when the
+  service is registered again and how often, how its registration waits and backs off, a peripheral link holding
+its chunks until its central's first write, reading the socket type
+  BlueZ hands out, the C interface's argument handling), run with `cargo test` in `app/rust` on Linux.
 - Hardware scripts are described in [testing.md](../development/testing.md).
 
 ## 10. Limitations
 
 - **iPhone: foreground only.** A suspended FerryBeam on iOS neither advertises nor scans.
+- **Linux: BlueZ before 5.76 serves one central at a time.** With a single device connected in, everything
+  works. With two at once:
+  - BlueZ 5.69 to 5.75 (Ubuntu 24.04 has 5.72) gives each central its own sockets but sends every notification
+    to all subscribed centrals: each device also receives the other link's chunks, which breaks its messages
+    apart.
+  - BlueZ up to 5.66 (Ubuntu 22.04 has 5.64, Debian 12 has 5.66) has one write socket and one notify socket
+    per characteristic for all centrals: a second central gets no link of its own, and what it writes arrives
+    in the first one's link. A stranger nearby can use that to break a real device's link and, by writing
+    back a `HELLO` of this computer, have it banned for ten minutes (section 4, step 1).
+
+  Content stays sealed in both cases; the damage is to the Bluetooth path. Links where the Linux computer is
+  the central are not affected. The version rules come from reading BlueZ's sources, not from trying those
+  systems.
+- **Linux: an iPhone (and probably an iPad or a Mac) has to be paired with the computer once.** The first
+  time the two use Bluetooth, the phone shows the system's "Bluetooth Pairing Request", usually with a 6-digit
+  code that nobody needs to compare (section 8.5). Until its
+  user accepts, there is no lasting link: declining ends the connection, and the phone asks again when it next
+  connects to the computer by itself (FerryBeam on the computer stays away for 10 minutes, but cannot keep the
+  phone from connecting, and BlueZ starts the pairing on every connection). Android phones do not protect what
+  BlueZ reads and are not asked.
+- **Linux: a pairing removed on one side only.** If the bond is deleted on the phone but not on the computer,
+  or the other way round, connections fail until it is deleted on the other side too (BlueZ refuses to pair
+  anew over an existing bond); FerryBeam neither notices nor repairs this.
+- **Linux: where pairing is not FerryBeam's to answer.** On a desktop whose own agent is the default one, that
+  agent asks the computer's user to confirm the pairing as well, for a member's phone as for anyone's. On a
+  system set to be pairable without any agent (`AlwaysPairable` in `/etc/bluetooth/main.conf`), FerryBeam
+  registers no agent and such a pairing fails as described in section 8.5.
+- **Linux: a pairable flag left over.** FerryBeam takes an adapter that is pairable while its own agent is not
+  registered for a sign of another program's agent (section 8.5). Seen on BlueZ 5.85: after bluetoothd was
+  restarted while FerryBeam's agent was registered, and when FerryBeam is started again within about 2
+  seconds of being stopped, the flag can still be set. FerryBeam then registers no agent (`pairing is left to
+  the system's agent`) until the adapter is made not pairable (`bluetoothctl pairable off`) or the computer
+  restarts, and a device's first pairing fails meanwhile. Devices already paired are not affected.
+- **Linux: pairing while joining.** A phone that is still joining is not a member yet. If the join does not
+  finish within the 20 seconds a pairing request waits (and the phone's address was not recognized as a
+  member's in the 5 minutes before), the pairing is refused and BlueZ drops the link; a join that has only
+  Bluetooth to go on then has to be started again.
+- **Linux: the advertising address does not rotate.** BlueZ advertises with the adapter's fixed address
+  unless the system is configured for privacy (`Privacy` in `/etc/bluetooth/main.conf`, which needs
+  administrator rights and is not something an app may change). Someone nearby can therefore recognize a
+  Linux computer that runs FerryBeam by its advertisements over time, and the same holds for any Bluetooth
+  use on that computer. The advertisement itself carries only the service UUID.
+- **A device that connects can read what the system publishes about itself.** On every platform the
+  system's own GATT services sit next to FerryBeam's and answer anyone who connects: the Bluetooth name of
+  the device (on Linux the adapter's alias, usually the computer's name) and, on Linux, BlueZ's version.
+  FerryBeam may not change either.
+- **Linux: tidying BlueZ's connections reaches further than the link.** A device FerryBeam connected to and
+  that the user neither paired nor trusted is removed from BlueZ's list when its link ends; removing it also
+  removes a block the user had put on that device. A paired device that FerryBeam treats as a member's
+  (section 8.4) is disconnected when its last link ends, also when the other device made the connection and
+  also after an attempt that failed on a connection that was already there, and BlueZ disconnects the whole
+  device: anything else that was using that member's device at that moment (tethering, a phone's own classic
+  Bluetooth connection) is cut too. Other paired or trusted devices are not disconnected.
+- **Linux: a device known over both kinds of Bluetooth may be reached the wrong way.** BlueZ's
+  `Device1.Connect` chooses between LE and classic Bluetooth (BR/EDR) itself for a device it knows over both:
+  BlueZ 5.85 uses the kind of the device's last connection, older versions such as 5.64 the kind seen most
+  recently within 5 minutes, with classic winning a tie. The only ways to ask for LE (`PreferredBearer`,
+  `Adapter1.ConnectDevice`, `org.bluez.Bearer.LE1`) are experimental interfaces that BlueZ hides unless it is
+  started in experimental mode. The pairing of section 8.5 gives such a bond (with an iPhone, and with an
+  Android phone paired in the system's settings), but FerryBeam does not connect to paired devices (section
+  8.5). What is left is a device that is not paired and that BlueZ has also seen over classic Bluetooth at the
+  address it advertises FerryBeam's service from: when the connection that comes up is classic, the service
+  cannot be reached on it, the attempt fails at once, the connection is dropped and the address is left alone
+  for 30 seconds like any failed attempt.
+- **Linux: BlueZ and paired devices.** Read in BlueZ's sources (5.85, also 5.64 and 5.72) and seen with a
+  bonded Android phone: BlueZ keeps one value per paired device and configuration descriptor, in memory, across
+  disconnections; it passes a write to the descriptor on only when the value changes; closing FerryBeam's
+  notify socket does not reset it, and nothing asks for the socket again at the next connection. As a client,
+  BlueZ's copy of a paired device's services goes wrong when the device changes its services and is not healed
+  by reconnecting or restarting BlueZ. A write socket requested for a connection that ends before the answer
+  arrives leaves the service's queue of writes stuck: no write from a central without a write socket gets
+  through until the service is registered again. Writes that wait for a write socket to be handed out are kept
+as pointers into BlueZ's receive buffer (5.64 to 5.85, `pending_write_new`): when a central writes twice
+before the socket exists, the socket gets the second write twice, the first copy cut to the first write's
+length; FerryBeam's peripheral links therefore send nothing until the first write went through (section 8.4).
+The same queue is shared by all centrals: when two centrals write for the first time within that moment, the
+second one's write arrives on the first one's socket (rare; the links concerned are not recognized in time and
+connect again). BlueZ 5.72 to 5.87 also closes the first subscriber's notify
+  socket, whoever it is, when a central that is not paired disconnects. Section 8.5 describes what FerryBeam does
+  about it: it does not connect to paired devices and registers its service again. What remains:
+  - A paired device that advertises FerryBeam's service but does not connect (it is not looking for members,
+    or FerryBeam runs in the background on an iPhone) is not reached from the computer; the link comes when that
+    device next scans.
+  - A paired central that subscribes again in the moment between its link's end and the service's removal is
+    swallowed once more. FerryBeam notices it only through the write socket rule (5 seconds), and only if the
+    device writes; FerryBeam's own centrals always write first.
+  - A forced registration (a paired central swallowed while other peripheral links exist) happens at most
+    every 30 seconds and ends the other peripheral links. A stuck write queue is noticed only after two links
+    received nothing, and while other peripheral links exist it lasts until they end.
+  - A central that is setting up a link when the service is registered again (connected, services looked up,
+    not yet subscribed), or that subscribes during the 250 milliseconds the service is away, fails that attempt
+    and tries again later. A paired central is in that position whenever it connects right after another
+    paired device's link ended.
+  - A paired central that FerryBeam refused while it was banned (10 minutes after a failed handshake) has its
+    next subscription swallowed after the ban as well, until the service is registered again for another
+    reason.
+  - Every re-registration makes BlueZ send "Service Changed" to paired devices (section 8.5). An iPhone that
+    receives it while FerryBeam on it is setting up a link with the computer ends that attempt and tries again
+    later.
+  - A paired central whose link ended on the computer's side while its connection stayed up (FerryBeam on the
+    computer quit or restarted, or its service was registered again by force) and that FerryBeam does not
+    disconnect (not known as a member's device in the running app, section 8.4) keeps that link until it ends
+    it itself. FerryBeam on an iPhone ends it when it is told "Service Changed"; FerryBeam on Android does not
+    (it ignores the notice), so a paired Android phone stays without a working link to the computer until its
+    Bluetooth, its app or the connection goes down. The computer cannot reach it meanwhile, since it does not
+    connect to paired devices.
+  - Two Linux computers that are paired with each other never link over Bluetooth: neither connects to a
+    paired device.
+- **Linux: each registration of the service uses up handles until bluetoothd restarts.** BlueZ gives a new
+  service the handles right after the highest it has given out since it started, and never hands out the
+  handles of a removed service again. FerryBeam's service takes 6 (the service; TX's declaration, value and
+  configuration descriptor; RX's declaration and value). BlueZ's own services take the first 25 or so, so about
+  10,900 registrations fit below the last handle (0xFFFF), fewer if another program registered a service at a
+  high fixed handle. After that BlueZ refuses every new GATT service that
+  lets BlueZ pick its handles, FerryBeam's and every other program's, until bluetoothd restarts (at the latest
+  with the computer): FerryBeam tries again every 5 minutes, and meanwhile no device can link with the computer
+  as central, so a paired device, which the computer does not connect to, gets no Bluetooth link at all. The
+  rules of section 8.5 register the service again about once per ended link of a paired device; at 50 such links
+  a day the handles last about 7 months without a restart of bluetoothd. Someone nearby who keeps connecting and
+  leaving without writing (any device, through the rule about links that received nothing), or with a paired
+  device, can use them up in about 30 hours (one registration per 10 seconds). Fixed handles would avoid this,
+  but are not used: BlueZ does not refuse a service at handles where an identical one already is; it returns
+  the existing one, adds the new characteristics to it, and on the failure that follows removes the old
+  application's service while that application still refers to it, which can crash bluetoothd later; BlueZ
+  5.64 and 5.72 lay out a fixed set of handles correctly only if they insert the characteristics in one
+  particular order, which is not defined; and a high fixed handle moves the point from which BlueZ gives out
+  handles for every other program.
+- **Linux: a bonded iPhone depends on where BlueZ puts its own services.** iOS keeps a copy of a bonded
+  peripheral's attribute table and uses it without discovering the services again; it refreshes the copy only
+  when it receives a "Service Changed" indication from the handle its copy has for that characteristic. BlueZ
+  5.85 builds its own part of the table when bluetoothd registers the adapter (`populate_gap_service` in
+  `src/gatt-database.c`): the GAP service gets the Central Address Resolution characteristic (0x2AA6) only if
+  the kernel reports the LL-privacy setting at that moment, which it does when LE is already switched on in the
+  kernel. So GAP takes 5 handles when bluetoothd first meets the adapter after the computer starts (or after the
+  adapter was added again), and 7 when bluetoothd is restarted while the adapter stays (a package update,
+  `systemctl restart bluetooth`, a crash). Every handle after GAP, Service Changed's included, moves by 2. A
+  phone bonded under one layout then connects, encrypts, writes its subscriptions to handles that are something
+  else now (refused), does not recognize the Service Changed indication, and hangs up, at every connection:
+  until the computer restarts, which brings back the layout it bonded under, or, if it bonded while the
+  7-handle layout was up, until bluetoothd is restarted again or the pairing is removed on both sides and made
+  again. FerryBeam sees none of these connections and cannot repair this. BlueZ 5.64 and 5.72 always include the
+  characteristic, so their layout does not change this way, but a system upgrade across that change in BlueZ
+  moves the table once. Seen with an iPhone and BlueZ 5.85: bringing back the 5-handle layout without
+  restarting the computer (`systemctl stop bluetooth; btmgmt power off; btmgmt le off; systemctl start
+  bluetooth`) made the phone's old copy work again at its next connection.
+- **Linux: an address recognized as a member's may pair.** A Bluetooth address can be forged. The agent lets a
+  pairing through for an address as long as a member's link with that address is up and for 5 minutes after it
+  was last seen (section 8.5). Someone within radio range who connects from that address in that time and
+  starts a pairing gets a bond with the computer. A phone changes its random address about every 15 minutes,
+  which limits the window; devices whose address does not change (Linux computers, Windows PCs, some Android
+  phones) give a copied address a new window whenever they link with the computer again. On a desktop a bond can
+  mean more than Bluetooth for FerryBeam: BlueZ may, for example, accept a bonded device as a keyboard, which
+  could then type on the computer. FerryBeam itself gives such a device nothing; its links are still recognized
+  by key. A device removed from the circle still passes during the same window. A forger can also use a member's
+  address to keep that member's Bluetooth path down: a pairing request the agent refuses keeps FerryBeam from
+  connecting to that address for 30 seconds, and a pairing the agent accepted that then fails on its own (the
+  forger lets it run out or aborts it) bans the address in both directions for 10 minutes, for the real device
+  as well.
+- **Linux: a relay can get a bond.** Recognition proves who is at the far end of the bytes, not who holds the
+  radio connection; section 4.1 already notes that a relay without keys can become the Bluetooth path between
+  two devices. A device that relays between the computer and a member's device has its own address recognized
+  as a member's and can therefore get a bond through the agent (with what a bond can mean, as above). It needs
+  relay equipment and a member's device within its reach.
+- **Linux: some classic Bluetooth pairings never reach the agent.** While FerryBeam's agent is the default one,
+  the adapter is bondable. For classic Bluetooth (BR/EDR) the kernel itself accepts a pairing when this computer
+  starts the authentication (because a classic channel that needs security is being opened, in either
+  direction) and the other device claims to have no input or output, whatever the agent's capability; the bond
+  is stored by BlueZ and FerryBeam's agent never sees the request. This needs a classic connection with that
+  device, which comes about in one of two ways. Either the computer accepts classic connections from unknown
+  devices: the kernel accepts them only while the adapter is connectable (or from addresses on its list of
+  bonded devices allowed to reconnect, which already have a key, so a new pairing with them reaches the agent).
+  BlueZ 5.85, and 5.64 the same, turns connectable off when it starts and on only while the computer is set
+  discoverable (for example by `bluetoothctl discoverable on`; a desktop's Bluetooth settings that make the
+  computer visible usually register their own agent as the default one meanwhile); on very old kernels without
+  kernel-side connection control, BlueZ keeps the adapter connectable all the time. A device that connects can
+  then open, for example, the classic HID channel, which BlueZ listens on by default and protects. Or FerryBeam's own
+  `Device1.Connect` ends up on the classic bearer with such a device: one that advertises FerryBeam's service
+  over LE and that BlueZ also knows over classic Bluetooth (see "reached the wrong way" above), when BlueZ then
+  connects one of the device's classic profiles that needs security. A pairing the other device starts itself
+  always reaches the agent, and every LE pairing does too (section 8.5). Found by reading the kernel's and
+  BlueZ's sources; not tried on a device.
+- **Linux: one pairing request at a time.** BlueZ gives an agent one request at a time, and a stranger's
+  request is held for up to 20 seconds before it is refused (section 8.5). Repeated requests from a stranger
+  can therefore delay a member's first pairing or keep it from being answered before the phone's request runs
+  out. The same 20 seconds' wait applies to any pairing that has nothing to do with FerryBeam and falls to the
+  default agent while FerryBeam's is the default one.
+- **A nearby device can waste a little of this one's effort.** It can advertise with another device's
+  address so that FerryBeam connects in vain (on Linux the failed attempt removes BlueZ's record of an
+  unpaired device with that address), connect without ever subscribing and hold a connection, or subscribe
+  and unsubscribe over and over, each time costing a handshake and two log lines. None of it gets a link
+  recognized.
+- **A connectable device can be asked to pair.** FerryBeam's own service never asks for pairing, but anyone
+  who connects, or whom FerryBeam connects to, can start the system's pairing, which may show the system's
+  pairing prompt. Accepting it pairs the computer or phone with a stranger's device; FerryBeam gives such a
+  device nothing. On Linux, FerryBeam's agent refuses such a pairing unless the device is a member or uses an
+  address recognized as a member's (section 8.5); while that agent is the default one the adapter is
+  bondable, so a stranger's attempt gets as far as being refused by the agent instead of by the adapter, or,
+  for the classic pairings above that the kernel accepts by itself, is not refused at all.
 - **No link liveness check.** A keyless relay that keeps both radio connections alive but stops forwarding, or
   drops selectively, is not detected by the core; the Bluetooth path stays broken until the devices leave its
   range. The same relay, if it can reach both devices and forwards one real handshake, can influence which of two

@@ -125,7 +125,7 @@ npm run build:core && npm run build:e2e   # production build for users: npm run 
 # App (in app/)
 flutter analyze
 flutter test
-flutter build windows | apk | ios | macos
+flutter build windows | apk | ios | macos | linux   # linux from Windows/Mac: app/tool/linux_docker.sh
 
 # Local server stack (needs Docker)
 docker compose -f deploy/dev/docker-compose.yml up --build

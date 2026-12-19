@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=FerryBeam
+Comment=Share text and files between your own devices
+Comment[zh_CN]=在你自己的设备之间传输文字和文件
+Exec=/opt/ferrybeam/ferrybeam
+Icon=app.ferrybeam
+StartupWMClass=app.ferrybeam
+Terminal=false
+Categories=Network;FileTransfer;

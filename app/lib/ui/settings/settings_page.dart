@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../backend/backend.dart';
@@ -49,6 +50,7 @@ class _SettingsPageState extends State<SettingsPage> {
     if (settings == null) return const SizedBox.shrink();
     final self = app.circle?.self;
     final prefs = app.uiPrefs;
+    final linux = defaultTargetPlatform == TargetPlatform.linux;
 
     // "Messages": Enter and the notification switch on computers (a phone
     // has the system's own switch for notifications), the content of
@@ -126,11 +128,17 @@ class _SettingsPageState extends State<SettingsPage> {
                 SettingRow(
                   title: platform.isMacOS
                       ? l.settingsAutostartMac
+                      : linux
+                      ? l.settingsAutostartLinux
                       : l.settingsAutostart,
                   // Where FerryBeam waits without a window: the menu bar on
-                  // a Mac, the tray (notification area) on Windows.
+                  // a Mac, the tray (notification area) on Windows. Linux
+                  // names no place: without a tray host (stock GNOME) the
+                  // runner starts minimized instead.
                   subtitle: platform.isMacOS
                       ? l.settingsAutostartHintMac
+                      : linux
+                      ? l.settingsAutostartHintLinux
                       : l.settingsAutostartHint,
                   trailing: FbSwitch(
                     value: _autostart ?? false,

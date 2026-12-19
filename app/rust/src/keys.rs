@@ -1,6 +1,7 @@
 //! Key protectors for the device identity key (docs/reference/core-api.md,
 //! "KeyProtector")
-//! and, on Windows, the known-folder lookups.
+//! and the standard folder lookups (Windows known folders, the Linux XDG
+//! data directory).
 //!
 //! * Windows: DPAPI (`CryptProtectData`, current user scope).
 //! * Android: the key is sealed with ChaCha20-Poly1305 under a 32-byte
@@ -12,6 +13,10 @@
 //!   keychain (`macos/Runner/KeyVault.swift`). Without a
 //!   KEK the node does not start (`keychain_unavailable`): unlike Android,
 //!   there is no fallback to an unprotected key file.
+//! * Linux: the core's `PlainKeyProtector`. The key file is protected by
+//!   file permissions (file 0600, set by the core, in a data directory
+//!   created 0700 by `FbNode::start`); there is no keyring or
+//!   key-encryption key.
 //! * Anything else (or Android without a KEK): the core's
 //!   `PlainKeyProtector`.
 
@@ -86,6 +91,12 @@ pub(crate) fn protector(key_encryption_key: Option<Vec<u8>>) -> Result<Protector
             }),
             #[cfg(not(any(target_os = "macos", target_os = "ios")))]
             None => {
+                // Linux has no key-encryption key by design; elsewhere a
+                // missing one is worth a warning. Through `tracing`, so the
+                // line also reaches the persistent log (diag.rs).
+                #[cfg(target_os = "linux")]
+                tracing::info!("identity key is protected by file permissions (owner only)");
+                #[cfg(not(target_os = "linux"))]
                 log::warn!(target: "ferrybeam", "no key-encryption key; identity key is stored unencrypted");
                 Ok(Protector::plain(Arc::new(
                     ferrybeam_core::PlainKeyProtector,
@@ -270,6 +281,65 @@ fn known_folder(id: &windows_sys::core::GUID) -> Option<std::path::PathBuf> {
 #[cfg(windows)]
 pub(crate) fn known_folder_local_app_data() -> Option<std::path::PathBuf> {
     known_folder(&windows_sys::Win32::UI::Shell::FOLDERID_LocalAppData)
+}
+
+/// Linux: `$XDG_DATA_HOME`, or `~/.local/share` when it is unset or not
+/// absolute (the XDG Base Directory specification says to ignore a relative
+/// one).
+#[cfg(target_os = "linux")]
+pub(crate) fn xdg_data_home() -> Option<std::path::PathBuf> {
+    data_home_from(std::env::var_os("XDG_DATA_HOME"), std::env::home_dir())
+}
+
+#[cfg(target_os = "linux")]
+fn data_home_from(
+    data_home: Option<std::ffi::OsString>,
+    home: Option<std::path::PathBuf>,
+) -> Option<std::path::PathBuf> {
+    data_home
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| {
+            home.filter(|h| h.is_absolute())
+                .map(|h| h.join(".local").join("share"))
+        })
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod linux_tests {
+    use std::path::PathBuf;
+
+    use super::data_home_from;
+
+    #[test]
+    fn data_home_follows_xdg_and_falls_back_to_home() {
+        let home = Some(PathBuf::from("/home/ann"));
+        assert_eq!(
+            data_home_from(Some("/data/ann".into()), home.clone()),
+            Some(PathBuf::from("/data/ann"))
+        );
+        for ignored in [None, Some("".into()), Some("relative/share".into())] {
+            assert_eq!(
+                data_home_from(ignored, home.clone()),
+                Some(PathBuf::from("/home/ann/.local/share"))
+            );
+        }
+        assert_eq!(data_home_from(None, Some(PathBuf::from("ann"))), None);
+        assert_eq!(data_home_from(None, None), None);
+    }
+
+    #[test]
+    fn default_dirs_use_the_application_id() {
+        let dir = crate::api::node::default_dirs()
+            .data_dir
+            .expect("a home directory");
+        assert!(dir.ends_with("/app.ferrybeam"), "{dir}");
+    }
+
+    #[test]
+    fn no_key_encryption_key_uses_the_plain_key_file() {
+        assert!(super::protector(None).is_ok());
+    }
 }
 
 #[cfg(all(test, windows))]

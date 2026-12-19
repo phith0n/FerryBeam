@@ -59,6 +59,106 @@ Housekeeping:
 
 - [ ] If the repository goes public: remove personal test-device IDs and machine paths from `app/tool/*` and `scripts/*`
 
+### Linux app
+
+The app runs on Linux (`app/linux`): LAN, relay and Bluetooth, tray, notifications, start at login, received
+files, packages (`.deb`, `.rpm`, `.tar.gz`), an update prompt that offers the download, and a job in the release
+workflow. Checked on Ubuntu 26.04 (GNOME 50 on Wayland, also through XWayland) in a VMware guest: the desktop
+features, text and files both ways with the Windows command-line client over the LAN, and Bluetooth-only pairing
+and transfer both ways with a Pixel 8 in either link orientation. Bluetooth with an iPhone needs one system
+pairing and has open items (below).
+Nothing is published yet.
+
+- [ ] First release: the Linux job and the Linux part of the publish job have never run. At the first run, read
+  the job's log (image build, the mounted checkout, the `.deb` and `.rpm` checks) and install the published
+  `.deb` on a real Ubuntu desktop: launcher entry, icon, notifications named "FerryBeam", an update offered at the
+  next version
+- [ ] Website: a Linux section on the download page with the three packages and install help
+  ([releasing.md](docs/development/releasing.md#linux))
+- [ ] Not checked yet: a computer with a real graphics card; logging out and in with "start when you sign in"
+  on; KDE and Fedora desktops (the `.rpm` was only installed in a container); a normal build against the official
+  relay and server
+- [ ] The Linux app turns Impeller off because of flutter#192915 (platform-notes.md); look again at each Flutter
+  upgrade
+- [ ] Bluetooth on BlueZ before 5.76 (Ubuntu 22.04 and 24.04, Debian 12) serves one device connected in at a
+  time ([bluetooth.md](docs/architecture/bluetooth.md#10-limitations)); not tried on such a system. A way
+  out would be to only connect out (not advertise) there
+- [ ] Linux Bluetooth: removing a device from BlueZ's list also drops the user's block on it, and
+  disconnecting a member's paired device when its last link ends (whoever made the connection) cuts whatever
+  else uses that device
+  ([bluetooth.md](docs/architecture/bluetooth.md#10-limitations))
+- [ ] Release workflow: the Linux build image's base image, rustup and the Flutter archive are not pinned
+  to checksums ([releasing.md](docs/development/releasing.md#linux))
+- [ ] **Before the first release:** Bluetooth between Linux and an iPhone. BlueZ starts the system's pairing
+  with an iPhone by itself; the Linux app registers a pairing agent that lets a member's device pair once, and
+  after the bond the computer does not connect to paired devices, waits for them to connect, and registers its
+  service again where BlueZ would otherwise not let a paired central link again
+  ([bluetooth.md](docs/architecture/bluetooth.md#85-linux-the-systems-pairing)). Checked on 2026-12-12 with an
+  iPhone on BlueZ 5.85 (Ubuntu 26.04, GNOME): with an earlier build of this work, after removing the old
+  pairing, the first pairing asked once (with a 6-digit code), one tap was enough, and text and files went both
+  ways over Bluetooth in airplane mode; with the final code, on that bond, the link came up without any
+  prompt, text went both ways, and the link came back after the iPhone's Bluetooth was switched off and on,
+  after FerryBeam on the iPhone restarted (tens of seconds each, not measured exactly) and after the Linux app
+  restarted (about 20 s). Checked before with a Pixel 8 standing in for the iPhone, paired with the computer
+  in the system's sense while linked (the first-contact case), on code without the held-back `HELLO` of a
+  peripheral link: phone Bluetooth off and on 5 times, phone app restarted 5 times, BlueZ restarted twice,
+  the link always came back with the phone as central (13–58 s; the long ones are the Android app's own 10 s
+  set-up limit and 30 s back-off), one registration per ended link (14 in all), no connection attempt to the
+  paired phone; text both ways. Unpaired: Bluetooth-only join, text both ways, reconnection after either app
+  restarted (except as below), and no registration at all. **Still open:** a new iPhone's first pairing has
+  not been run with the final code (the pairing itself is unchanged since the earlier build, but has not run
+  together with the later changes); what a declined request and a bond deleted on one side lead to (steps in
+  [testing.md](docs/development/testing.md)); an iPad, a Mac, BlueZ 5.64 and 5.72, and desktops with an agent
+  of their own running all the time (KDE, blueman) have not been tried; the changes for paired devices'
+  reconnection and the held-back `HELLO` need a code review (only a first version of them had one). The
+  independent security review is done: finding 1 (the agent's capability let the kernel accept classic
+  pairings started by the other device without asking the agent) is fixed by the capability `DisplayYesNo`;
+  finding 3 (FerryBeam disconnected any paired device, such as the user's headset, when a link with its
+  address ended) is fixed by disconnecting only devices seen to be a member's. Findings 2 (a relay gets a
+  bond), 4 (how long and how often a copied address can pair, what a bond allows on a desktop, using it to
+  keep a member's path down) and 5 (one request at a time; a stranger's request waits 20 s) are left as they
+  are by the owner's decision and listed in [bluetooth.md](docs/architecture/bluetooth.md#10-limitations).
+  Found while fixing finding 1 and also listed there: classic pairings that this computer's kernel starts
+  itself are still accepted without the agent when the other device claims no input or output (needs the
+  computer to be discoverable, or FerryBeam's own connection to end up on classic Bluetooth); the owner is
+  informed. Finding 1's chain beyond the kernel's acceptance (the cross-transport keys, BlueZ taking the
+  bonded device as a keyboard) and this remaining path were found by reading sources and not tried on a
+  device
+- [ ] Linux Bluetooth, BlueZ 5.85: a bonded iPhone cannot link after bluetoothd was restarted without the
+  computer restarting (a package update, `systemctl restart bluetooth`, a crash), until the computer
+  restarts; an iPhone that paired in that state cannot link after the computer restarts. BlueZ's own services
+  take 2 more handles after such a restart, and iOS does not notice the move
+  ([bluetooth.md](docs/architecture/bluetooth.md#10-limitations)). FerryBeam cannot see or repair it
+- [ ] Linux Bluetooth, seen on BlueZ 5.85: after `bluetoothd` was restarted while FerryBeam's pairing agent
+  was registered, or when FerryBeam is started again within about 2 s of being stopped, the adapter can still
+  be pairable; FerryBeam takes that for another program's agent (`pairing is left to the system's agent`) and
+  registers none until the adapter is made not pairable (`bluetoothctl pairable off`) or the computer
+  restarts. A new iPhone's first pairing fails meanwhile. Needs a better way to tell whether another default
+  agent exists
+- [ ] Linux Bluetooth with an Android phone (fix belongs in the Android app): a phone that is the central of
+  the link and stays connected while FerryBeam on the computer restarts keeps a dead link, because FerryBeam
+  on Android ignores "Service Changed" (it should treat `onServiceChanged` as the link ending). Seen with a
+  paired phone and also with one that is not paired: no link for more than 6 minutes, until the phone's app
+  was restarted. A paired phone's reconnections also often take about 55 s, because of the Android app's own
+  10 s set-up limit (after each registration of the computer's service it looks the services up again, which
+  took more than 7 s once) and the 30 s back-off after it
+- [ ] Linux Bluetooth: each registration of the service uses up 6 of BlueZ's handles until bluetoothd
+  restarts; about 10,900 fit, which lasts months at one registration per ended link of a paired device, but
+  someone nearby can use them up in about 30 hours
+  ([bluetooth.md](docs/architecture/bluetooth.md#10-limitations)), through the rule about two links in a row
+  that received nothing (at most once every 10 s); after that every GATT service on the system fails to
+  register until bluetoothd restarts. Suggested: a stricter limit for that rule. Decide whether that needs a cap
+- [ ] Owner's call: whether the change to the GATT service's lifecycle (registered again, new handles each
+  time) and to the dialling rule (paired devices are not connected to) needs its own security review
+- [ ] Linux Bluetooth: a failed outgoing connection removes the device from BlueZ's list even when that
+  device has just connected in and not subscribed yet, which disconnects it
+- [ ] Bluetooth between Linux and a Mac, an iPad, a Windows PC or another Linux computer has not been tried
+  (only with an Android phone, and an iPhone as above)
+- [ ] A copy run from the `.tar.gz` has no installed desktop file, so GNOME heads its notifications "Unknown"
+  and shows a generic dock icon
+- [ ] Decide whether Linux gets an in-app install of updates (it needs administrator rights, so the side that
+  has them must verify the package itself) or a package repository; today the app opens the download
+
 ### Web version
 
 - [ ] Check in Firefox; in Safari beyond the main flow (storage quota and eviction, background tabs, private windows)
@@ -72,10 +172,22 @@ Confirmed in the code; each is a small change unless noted.
 
 - [ ] A text fetched from the mailbox before the receiver knows its author is dropped and deleted from the server; it then arrives only over a direct connection, and the sender's status stays "sent" if the two never meet
 - [ ] A device's "I left" notice is sent once and not retried, so other members may learn late that it left
+- [ ] A join that starts before the Bluetooth driver is attached never uses Bluetooth (`pair.rs` asks
+  `ble.active()` once, at the start): seen with `--join` at launch on Android, where the two are milliseconds
+  apart; a person entering a code is seconds later
 - [ ] Bluetooth-only pairing can time out: a bad link's 10 s identify timeout plus 30 s backoff exceeds the 30 s join deadline
 - [ ] "Send now (slower)" is shown over Bluetooth but does nothing when the other device forbids slow links
 - [ ] Relaunching right after quitting can show "FerryBeam is already running" instead of retrying
 - [ ] iOS: "Save to Files" does not mark a file as exported, so storage cleanup does not treat it as saved
+- [ ] Seen once on Linux, not investigated: during a 784 KB file transfer over Bluetooth from an iPhone (about
+  23 KB/s) the session logged `peer offline` for 10.6 s while the radio link was up and data flowed (the
+  path's round trip had grown from 264 ms to 2908 ms)
+- [ ] Seen once on Linux, not investigated: at app start `server_link` logged "delivery refused … 403
+  forbidden: sender is not in the recipient's allow list" for three peers
+- [ ] Seen once, not investigated: FerryBeam on an iPhone did not answer one connection from the Linux
+  computer right after the iPhone's Bluetooth came back on
+- [ ] Seen on Linux, not investigated: while a link with a phone that is not paired is up, the Linux app still
+  tries about every 31 s to connect to the address that phone advertises from, and fails
 
 ### Platform deadlines
 

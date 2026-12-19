@@ -68,6 +68,8 @@ Future<void> main(List<String> args) async {
       ? DevicePlatform.macos
       : Platform.isIOS
       ? DevicePlatform.ios
+      : Platform.isLinux
+      ? DevicePlatform.linux
       : DevicePlatform.windows;
 
   // The real core. Builds with test hooks can run the in-memory demo backend
@@ -244,8 +246,16 @@ class _NodeEnvironment {
 ///   `Runner.app/Frameworks/ferrybeam_bridge.framework`, by absolute path,
 ///   like macOS. The runner links it, and iOS only runs code signed into the
 ///   app anyway.
+/// * Linux: `lib/libferrybeam_bridge.so` in the bundle, by absolute path
+///   (a relative one would be resolved against the current directory). The
+///   runner already links it, so this opens the copy that is loaded.
 /// * Android loads the library packaged in the APK by name.
 ExternalLibrary? _bridgeLibrary() {
+  if (Platform.isLinux) {
+    // .../bundle/ferrybeam
+    final dir = File(Platform.resolvedExecutable).parent.path;
+    return ExternalLibrary.open('$dir/lib/libferrybeam_bridge.so');
+  }
   if (Platform.isWindows) {
     final dir = File(Platform.resolvedExecutable).parent.path;
     return ExternalLibrary.open('$dir\\ferrybeam_bridge.dll');
@@ -281,6 +291,11 @@ ExternalLibrary? _bridgeLibrary() {
 /// * iOS: `Library/Application Support/FerryBeam` (excluded from backups)
 ///   and a key-encryption key from the keychain, both from Swift. Without
 ///   the key the node refuses to start.
+/// * Linux: `app.ferrybeam` (the application ID, so it never meets the
+///   command-line client's `ferrybeam`) in `$XDG_DATA_HOME`, by default
+///   `~/.local/share`, resolved in Rust; the core's plain key file, which
+///   only its owner can read. Test-hook builds use the dev application ID's
+///   `app.ferrybeam.dev` beside it.
 /// * `--data-dir=PATH`: that directory.
 Future<_NodeEnvironment> _nodeEnvironment(
   RealPlatformServices platform,
@@ -300,12 +315,18 @@ Future<_NodeEnvironment> _nodeEnvironment(
   final dirs = await defaultDirs();
   final override = options.dataDir;
   final sep = Platform.pathSeparator;
+  final linux = Platform.isLinux;
   final standard =
       dirs.dataDir ??
-      '${Platform.environment['LOCALAPPDATA'] ?? Directory.systemTemp.path}'
-          '${sep}FerryBeam';
+      (linux
+          ? '${Platform.environment['HOME'] ?? Directory.systemTemp.path}'
+                '/.local/share/app.ferrybeam'
+          : '${Platform.environment['LOCALAPPDATA'] ?? Directory.systemTemp.path}'
+                '${sep}FerryBeam');
   return _NodeEnvironment(
-    dataDir: override ?? (kTestHooks ? '$standard-dev' : standard),
+    dataDir:
+        override ??
+        (kTestHooks ? (linux ? '$standard.dev' : '$standard-dev') : standard),
     deviceName: Platform.localHostname,
   );
 }

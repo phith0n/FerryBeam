@@ -106,7 +106,8 @@ class _StorageSectionState extends State<StorageSection> {
     final l = L10n.of(context);
     final c = context.fb;
     final app = AppScope.of(context);
-    final desktop = AppScope.platformOf(context).isDesktop;
+    final platform = AppScope.platformOf(context);
+    final desktop = platform.isDesktop;
     final usage = app.storage;
 
     final String headline;
@@ -153,7 +154,11 @@ class _StorageSectionState extends State<StorageSection> {
             ],
             const SizedBox(height: 8),
             Text(
-              desktop ? l.storageExplainDesktop : l.storageExplain,
+              !desktop
+                  ? l.storageExplain
+                  : platform.canDragOut
+                  ? l.storageExplainDesktop
+                  : l.storageExplainSaveAs,
               style: context.text.bodySmall,
             ),
             const SizedBox(height: 14),

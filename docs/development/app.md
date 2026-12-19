@@ -61,12 +61,13 @@ app/
   rust/                        bridge crate ferrybeam_bridge (outside the root Cargo workspace)
     src/api/node.rs            what Dart sees: opaque FbNode, plain structs, event enums
     src/ble.rs                 the core's Bluetooth driver as a Dart stream
-    src/keys.rs                identity key protectors (DPAPI, KEK sealing), Windows known folders
+    src/ble_linux.rs           Linux only: the Bluetooth native layer on BlueZ, behind C entry points
+    src/keys.rs                identity key protectors (DPAPI, KEK sealing), Windows known folders, Linux XDG folders
     src/runtime.rs             the bridge's own tokio runtime
     src/diag.rs                tracing -> persistent log, native log entry points
     src/android.rs, apple.rs   JNI / C entry points (JNI context, network changes, log lines)
   rust_builder/                cargokit plugin that builds the bridge crate from Gradle, CMake and CocoaPods
-  android/ ios/ macos/ windows/  platform runners and native code (see "Platform integrations")
+  android/ ios/ linux/ macos/ windows/  platform runners and native code (see "Platform integrations")
   test/                        widget, unit and in-process end-to-end tests
   tool/                        build and test scripts (see testing.md)
 ```
@@ -217,6 +218,7 @@ files (under `files/`; see [file-transfer.md](../architecture/file-transfer.md))
 | Platform | Data directory | Identity key protection |
 |---|---|---|
 | Windows | `%LOCALAPPDATA%\FerryBeam` (known-folder API, resolved in Rust) | DPAPI, current user, extra entropy `ferrybeam identity key v1` (`rust/src/keys.rs`) |
+| Linux | `$XDG_DATA_HOME/app.ferrybeam`, by default `~/.local/share/app.ferrybeam` (resolved in Rust; named after the application ID, so it is never the command-line client's `~/.local/share/ferrybeam`) | File permissions only: the core's plain key file with mode 0600, in a data directory that `FbNode::start` creates with mode 0700 before anything else is written there (a directory that already exists keeps the mode it has). No keyring and no KEK: a keyring that is locked (automatic login) or missing (a minimal desktop) would stop the app from starting |
 | Android | app-private `files/ferrybeam` | A 32-byte key-encryption key (KEK) in `files/kek.bin`, encrypted with AES-256-GCM under a key that never leaves the Android Keystore (alias `ferrybeam_kek_wrap`; `KeyVault.kt`). Kotlin unwraps the KEK and passes it to Rust, which seals the identity key with ChaCha20-Poly1305. If the Keystore is unavailable, the core's unprotected key file is used and a warning is logged. |
 | macOS | `~/Library/Application Support/FerryBeam` | Same sealing; the KEK is a generic password in the user's login keychain (`macos/Runner/KeyVault.swift`), trusted only if it is in the login keychain, its access list trusts exactly FerryBeam's designated requirement and its partition is exactly FerryBeam's team. No KEK: the node does not start (`keychain_unavailable`). |
 | iOS | `Library/Application Support/FerryBeam` inside the app container, excluded from backups, invisible in the Files app | Same sealing; the KEK is in the data protection keychain, `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, not synchronized, in the access group `<team>.<bundle ID>` (`ios/Runner/KeyVault.swift`). No KEK: the node does not start. |
@@ -228,7 +230,7 @@ false: a device identity must not be restored onto another device. On iOS the da
 backups for the same reason; a new phone starts as a new device. Why the macOS and iOS key code differ is
 explained at the top of the two `KeyVault.swift` files.
 
-Default device names: the computer name on Windows and macOS, the system device name (or the model) on Android,
+Default device names: the computer name on Windows, macOS and Linux, the system device name (or the model) on Android,
 and "iPhone" on iOS
 (`UIDevice.current.name` returns only that without a special entitlement).
 
@@ -275,10 +277,10 @@ Native code talks to Dart over four method channels:
 
 | Channel | Platforms | Native side |
 |---|---|---|
-| `app.ferrybeam/desktop` | Windows, macOS | `windows/runner/desktop_integration.cpp`, `received_files.cpp`, `file_safety.cpp`; `macos/Runner/DesktopIntegration.swift`, `ReceivedFiles.swift`, `AppUpdater.swift` |
+| `app.ferrybeam/desktop` | Windows, macOS, Linux | `windows/runner/desktop_integration.cpp`, `received_files.cpp`, `file_safety.cpp`; `macos/Runner/DesktopIntegration.swift`, `ReceivedFiles.swift`, `AppUpdater.swift`; `linux/runner/desktop_integration.cc`, `notifications.cc`, `autostart.cc`, `received_files.cc`, `file_safety.cc` |
 | `app.ferrybeam/android` | Android | `MainActivity.kt`, `ReceivedFiles.kt`, `TransferService.kt` |
 | `app.ferrybeam/ios` | iOS | `PhoneIntegration.swift`, `FilePicker.swift`, `SharedItems.swift`, `ReceivedFiles.swift`, `PushSupport.swift` |
-| `app.ferrybeam/ble` | all four | `BleLink.kt`, `ble_link.cpp`, `BleLink.swift` (see [bluetooth.md](../architecture/bluetooth.md)) |
+| `app.ferrybeam/ble` | all five | `BleLink.kt`, `ble_link.cpp`, `BleLink.swift`; on Linux `linux/runner/ble_channel.cc`, which only passes calls and events between the channel and the bridge library's `rust/src/ble_linux.rs` (see [bluetooth.md](../architecture/bluetooth.md)) |
 
 On Android, macOS and iOS, `nodeEnvironment` on the platform channel returns the data directory, device name, the
 KEK and (on phones) the outbox directory before the node starts.
@@ -289,19 +291,26 @@ The core must be told when the network changes. Android forwards `ConnectivityMa
 (`FerryBeamApp.watchNetwork`) through JNI; macOS and iOS run `NWPathMonitor` (`NetworkWatcher.swift`) and call the
 bridge's exported C function `ferrybeam_network_changed` after a 0.5 s debounce. Both reach every live node's
 `network_changed()` directly, without Dart. iOS also pokes the core when the app returns to the foreground and when
-a wake push arrives. Windows relies on iroh's own route monitoring.
+a wake push arrives. Windows and Linux rely on iroh's own route monitoring.
 
-### Desktop shell (Windows, macOS)
+### Desktop shell (Windows, macOS, Linux)
 
 - **Single instance.** A second launch brings the first instance's window forward and exits. On macOS the
   running instance must pass a code-signature check (same designated requirement); a program with only the same
-  bundle ID does not count. Only test builds with `--data-dir` may run several instances.
+  bundle ID does not count. On Linux the instance is the owner of the application ID on the session bus
+  (`GApplication`). Only test builds with `--data-dir` may run several instances.
 - **Close to tray / menu bar.** Closing the window keeps FerryBeam running (and receiving); the tray icon
   (Windows) or menu bar icon (macOS) brings it back or quits. On macOS, Settings… (⌘,) and Close Window (⌘W) are
-  added to the menus with texts passed from Dart (`configureTray`).
+  added to the menus with texts passed from Dart (`configureTray`). On Linux the tray icon is an AppIndicator
+  (libayatana-appindicator), which needs a tray host on the desktop: Ubuntu, KDE, Xfce and Cinnamon have one,
+  stock GNOME does not. The app has no "Quit" of its own, so a window hidden without a tray icon could never
+  be quit: where no tray host is running at the moment the window is closed, closing it quits FerryBeam like
+  any other program.
 - **Start at login** is off by default and only set when the user turns it on in Settings: the
   `HKCU\…\Run\FerryBeam` value (`ferrybeam.exe --minimized`) on Windows, `SMAppService.mainApp` on macOS 13+ (the
-  switch has no effect on macOS 12). Started this way, the window stays hidden.
+  switch has no effect on macOS 12), `~/.config/autostart/app.ferrybeam.desktop` on Linux (the absolute path of
+  the program with `--minimized`). Started this way, the window stays hidden; on Linux without a tray host it
+  starts minimized instead.
 - **Drag and drop, paste.** Files dropped on the window or pasted (Ctrl+V / ⌘V, read with `pasteboard`) go into
   the composer; dropping with only one other device sends immediately.
 - **Enter to send.** By default Enter sends and Shift+Enter starts a new line. With Settings > Messages > "Press
@@ -329,6 +338,7 @@ Two settings shape them (Settings > Messages; `_onNotice` in `shell.dart`):
 | Platform | How | Permission |
 |---|---|---|
 | Windows | Tray balloon (shown as a toast on Windows 10/11); `NIN_BALLOONUSERCLICK` reports the tap | none |
+| Linux | `org.freedesktop.Notifications` on the session bus, called directly (`linux/runner/notifications.cc`); the default action reports the tap and carries the token that lets the window come forward on Wayland. The body is text from another device: it is escaped when the server says it reads markup. No server on the bus: nothing is shown | none |
 | Android | Posted from Kotlin on channels `transfers` (foreground service, low importance), `arrivals`, `actions`; taps come back through an explicit, immutable `PendingIntent` carrying a random token from app-private storage, so forged launches are ignored | Android 13+: requested once another device is in the circle (`notification_permission.dart`) |
 | macOS | `UNUserNotificationCenter`; taps through the delegate | requested the first time a notification is to be shown |
 | iOS | Local notifications with a hidden-preview placeholder ("New item"), so lock screens with previews off never show file names or text | requested once another device is in the circle (`notification_permission.dart`, started by `ios_push.dart`) |
@@ -447,14 +457,14 @@ offers ways to look at them and to copy them out. `PlatformServices.setFilesRoot
 that root and not a `.fbpart`. The one exception is a file sent from a computer (`LocalFile.own`): it is the
 user's own file where they keep it, so preview and "open with" accept it outside the root; nothing else does.
 
-| Action | iOS | macOS | Android | Windows |
-|---|---|---|---|---|
-| Preview | `QLPreviewController` (Markup disabled) | `QLPreviewPanel` showing an APFS clone in a temporary folder (Markup would otherwise write into the stored file) | `ACTION_VIEW` with a FileProvider URI | default program via `ShellExecuteEx`, after checking a ProgID exists with `AssocQueryString` |
-| Open with | system share sheet | app menu + "Other…" | system chooser | `SHOpenWithDialog` |
-| Save | images/videos to Photos (add-only permission), others "Save to Files" | save dialog + native copy | images/videos to MediaStore `Pictures/FerryBeam`, `Movies/FerryBeam`; others `ACTION_CREATE_DOCUMENT` | save dialog + native copy |
-| Drag out | — | `NSFilePromiseProvider`, copy only | — | `SHDoDragDrop`, copy only |
-| Show in folder | — | `open -R` | — | `explorer.exe /select,` |
-| Copy image | PNG (longest side ≤ 4096) | PNG + TIFF | `content://` URI on the clipboard, no decoding | `CF_DIB` + registered `"PNG"` |
+| Action | iOS | macOS | Android | Windows | Linux |
+|---|---|---|---|---|---|
+| Preview | `QLPreviewController` (Markup disabled) | `QLPreviewPanel` showing an APFS clone in a temporary folder (Markup would otherwise write into the stored file) | `ACTION_VIEW` with a FileProvider URI | default program via `ShellExecuteEx`, after checking a ProgID exists with `AssocQueryString` | default program for the content type GIO finds (`g_app_info_get_default_for_type`), started through `GAppInfo` |
+| Open with | system share sheet | app menu + "Other…" | system chooser | `SHOpenWithDialog` | `GtkAppChooserDialog` |
+| Save | images/videos to Photos (add-only permission), others "Save to Files" | save dialog + native copy | images/videos to MediaStore `Pictures/FerryBeam`, `Movies/FerryBeam`; others `ACTION_CREATE_DOCUMENT` | save dialog + native copy | save dialog + native copy (default permissions, never the executable bit) |
+| Drag out | — | `NSFilePromiseProvider`, copy only | — | `SHDoDragDrop`, copy only | — |
+| Show in folder | — | `open -R` | — | `explorer.exe /select,` | `org.freedesktop.FileManager1.ShowItems`; if no file manager answers, the folder is opened |
+| Copy image | PNG (longest side ≤ 4096) | PNG + TIFF | `content://` URI on the clipboard, no decoding | `CF_DIB` + registered `"PNG"` | image on the GTK clipboard, made from the PNG |
 
 - Images are shown in the app only after their header has been read without decoding (`ui/files/safe_image.dart`);
   above 50 MB or 100 million pixels they go to the system preview instead.
@@ -466,6 +476,15 @@ user's own file where they keep it, so preview and "open with" accept it outside
 - **Windows dangerous types.** Files the system considers dangerous (`AssocIsDangerous`) or whose extension is on
   FerryBeam's own list (78 extensions in `ui/files/file_kind.dart` and `windows/runner/file_safety.cpp`, kept
   identical) are never opened by FerryBeam; the user is offered Save as… or Show in folder.
+- **Linux dangerous types.** The same rule with its own list: programs, launchers (`.desktop`), scripts,
+  packages, Windows programs (Wine may run them), remote-desktop connection files (`.rdp`, `.remmina`: opening
+  one connects to the desktop it names and can share local folders with it) and disk images (`.iso`, `.img`:
+  the desktop mounts them without asking), 41 extensions in `ui/files/file_kind.dart`
+  (`linuxProgramExtensions`) and `linux/runner/file_safety.cc`, kept identical by
+  `test/linux_program_extensions_test.dart`. The native side also looks at the content type GIO finds from
+  the file's content, so a program or shell script without an extension is refused too. Text formats
+  (Markdown, CSV, JSON, HTML ...) are documents: GIO calls every text type executable, so text types count
+  only when listed. Linux has no "from the Internet" mark; a received file never has the executable bit.
 - **Mark of the Web / quarantine.** The core marks received files (Windows `Zone.Identifier` with `ZoneId=3`,
   macOS `com.apple.quarantine`). Native copy-out keeps the mark (Windows writes it on the temporary file before the
   final rename; macOS uses `FileManager.copyItem`, which preserves the attribute). The app must never write the
@@ -505,7 +524,7 @@ How a copy is updated depends on how it was installed (`PlatformServices.updateM
 | `install` | Windows, installed with the installer (an `unins000.exe` next to `ferrybeam.exe`) | downloads the new installer to `<temp>/FerryBeam-update/` with its size and SHA-256 checked, then starts it with `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /RELAUNCH=1`; the installer stops the app, replaces it and opens it again. The folder is emptied at the next start |
 | `systemInstall` | Android installed from the APK | downloads the new APK to `<cache>/update/` with its size and SHA-256 checked, then hands it to the system's package installer (`ACTION_VIEW` on a `content://` address from the app's FileProvider, addressed to the system app that opens APK files, so that the system does not ask which app to use when another app opens them too; `MainActivity.installUpdate` accepts only an `.apk` directly in that folder). The system asks the user to install it, and the first time to allow FerryBeam to install apps (`REQUEST_INSTALL_PACKAGES`). The app does not wait: the update stays offered, and "Update" again hands the same file over without downloading it twice. If the installer cannot be started, the APK's address opens in the browser. The folder is emptied at the next start |
 | `sparkle` | macOS, a copy that can replace itself (native `canSelfUpdate`: not on a read-only volume such as the disk image, not translocated, and Sparkle started) | the button says "Update" and hands over to Sparkle (`PlatformServices.updateApp`, `macos/Runner/AppUpdater.swift`), described below. Nothing shows in FerryBeam's own UI meanwhile |
-| `download` | macOS, any other copy; Windows from the portable zip | the button says "Download" and opens the package's address in the browser (`PlatformServices.openUrl`, `https` only): the disk image or the portable zip |
+| `download` | macOS, any other copy; Windows from the portable zip; Linux, every copy | the button says "Download" and opens the package's address in the browser (`PlatformServices.openUrl`, `https` only): the disk image, the portable zip, or on Linux the kind of package the copy was installed from. The Linux app installs nothing itself and never asks for administrator rights: a package next to the program says how the copy was installed in the one-line file `package` (`deb`, `rpm` or `tar`; `PlatformServices.linuxPackage`), and the update check asks for the manifest entry `linux`, `linux-rpm` or `linux-tar` accordingly (`linuxUpdatePlatform`; no file means `linux-tar`) |
 | `store` | iOS | the button says "Update" and opens the app's page in the App Store (`PlatformServices.openUrl`; the native side opens only `https://apps.apple.com/…`), where the user updates it. iOS lets no app install anything itself |
 | `none` | Android installed by Google Play (installer package `com.android.vending`) | no check and nothing on screen |
 
@@ -664,13 +683,13 @@ window). Everything else exists only when the app is built with `--dart-define=F
 (`lib/dev/flags.dart`, `kTestHooks`). Without it every guarded branch is a constant `false` and the AOT compiler
 drops the code and its strings; environment variables such as `FERRYBEAM_DATA_DIR` are not read either. The native
 sides derive the same switch from the dart-defines: Android `BuildConfig.FB_TEST_HOOKS` (from `build.gradle.kts`),
-the Windows runner's `FB_TEST_HOOKS` macro (from `runner/CMakeLists.txt`), and the `dev` flavour on Apple
+the Windows and Linux runners' `FB_TEST_HOOKS` macro (from their `CMakeLists.txt`), and the `dev` flavour on Apple
 platforms. **Test builds are separate apps** (`app.ferrybeam.dev`, "FerryBeam Dev", with their own data, keychain
 items and notification channels) and must never reach users. A test build refuses to start under the production
 ID on every platform, and Android also refuses a normal build under the test ID
 ([platform-notes.md](platform-notes.md)).
 
-Parameters are passed on the command line (Windows, macOS), as the intent extra `fb_args` split on whitespace
+Parameters are passed on the command line (Windows, macOS, Linux), as the intent extra `fb_args` split on whitespace
 (Android), or after `--` with `devicectl … process launch` (iOS; relative paths resolve inside the app container).
 
 | Parameter | Effect |
@@ -684,7 +703,7 @@ Parameters are passed on the command line (Windows, macOS), as the intent extra 
 | `--log=DIRECTIVES` | extra tracing filter directives |
 | `--update-url=URL`, `--update-key-file=PATH` | look for updates in this manifest (`https`, or `http` on a loopback address) and verify it with this PEM public key; without both, a test build never looks for updates |
 | `--shot=PNG`, `--shot-delay-ms=N`, `--quit-after-shot`, `--shot-dir=DIR` | the app renders itself to PNG (not a screen capture); `--shot-dir` at milestones |
-| `--window=WxH` | Windows only: logical window size |
+| `--window=WxH` | Windows and Linux only: logical window size |
 
 Test hooks (`lib/dev/test_hooks.dart`) drive unattended runs and print `FB_TEST …` lines to the debug output /
 logcat, and to `--test-log=PATH`:
@@ -734,6 +753,11 @@ Written natively instead of using plugins:
 - **Windows tray, window, single instance, autostart:** `tray_manager` / `window_manager` depend on a fast-moving
   native layer built through build hooks, and `launch_at_startup` is unmaintained; each feature is a few dozen
   lines of Win32 in the runner.
+- **Linux tray, single instance, autostart, notifications, file actions:** the same reasoning; GTK, GIO and
+  GDBus are already there, and the only added library is libayatana-appindicator3 for the tray icon (with its
+  libdbusmenu and libayatana-indicator dependencies; packages must depend on them).
+- **Linux Bluetooth:** Rust in the bridge crate with `bluer`, BlueZ's own Rust library (BSD-2-Clause; it
+  links `libdbus-1`), instead of a third Bluetooth implementation in C++ over raw D-Bus.
 - **Notifications:** `flutter_local_notifications` needs ATL on Windows (not in the default Build Tools workload)
   and cannot drop its Windows part; Windows uses tray balloons, other platforms native code.
 - **Android share target, foreground service, multicast lock, notification permission:** the plugins' AGP 9

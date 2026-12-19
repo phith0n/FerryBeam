@@ -25,7 +25,7 @@ const exportPromptBytes = 100 * 1024 * 1024;
 abstract final class FileActions {
   /// Tap on a file: pictures open in FerryBeam's viewer, everything else in
   /// the system's viewer (Quick Look on iPhone and Mac, the default app on
-  /// Android and Windows). Also for a file sent from this device.
+  /// Android, Windows and Linux). Also for a file sent from this device.
   static Future<void> open(BuildContext context, FileItem item) async {
     final file = openableFile(item);
     final path = viewablePath(item);
@@ -88,8 +88,9 @@ abstract final class FileActions {
   }
 
   /// "Show in folder" (computers): the file FerryBeam keeps, selected in
-  /// Explorer or Finder. Only for that file: a copy saved elsewhere may
-  /// have been moved or deleted since, and FerryBeam does not track it.
+  /// Explorer, Finder or the Linux file manager. Only for that file: a copy
+  /// saved elsewhere may have been moved or deleted since, and FerryBeam
+  /// does not track it.
   static Future<void> reveal(BuildContext context, FileItem item) async {
     final file = receivedFile(item);
     if (file == null) return;
@@ -120,13 +121,12 @@ abstract final class FileActions {
       );
   }
 
-  /// Windows: known to run something when opened, decided here without
-  /// asking the native side. The native side also checks with the system
-  /// (`AssocIsDangerous`) and answers [OpenResult.dangerous] for types this
+  /// Windows and Linux: known to run something when opened, decided here
+  /// without asking the native side ([isProgramFile]). The native side also
+  /// checks with the system (`AssocIsDangerous` on Windows, the content type
+  /// GIO sniffs on Linux) and answers [OpenResult.dangerous] for types this
   /// list misses.
-  static bool _looksLikeProgram(LocalFile file) =>
-      defaultTargetPlatform == TargetPlatform.windows &&
-      isProgramFile(file.name);
+  static bool _looksLikeProgram(LocalFile file) => isProgramFile(file.name);
 
   /// Save a copy outside FerryBeam: the photo library or Files on a phone,
   /// a "Save as" dialog (starting in Downloads) on a computer.
@@ -271,9 +271,10 @@ abstract final class FileActions {
   }
 
   /// A file that would run something is never opened from FerryBeam. The
-  /// user can find it in its folder (where opening it goes through
-  /// Windows' own checks: it carries the "from the Internet" mark) or save
-  /// a copy elsewhere.
+  /// user can find it in its folder (on Windows opening it there goes
+  /// through Windows' own checks: it carries the "from the Internet" mark)
+  /// or save a copy elsewhere. The Linux text promises no second check:
+  /// whether the file manager asks depends on the desktop.
   static Future<void> _programWarning(
     BuildContext context,
     FileItem item,
@@ -286,7 +287,11 @@ abstract final class FileActions {
       builder: (context) => FbAlertDialog(
         key: const ValueKey('program-dialog'),
         title: Text(l.fileProgramTitle),
-        content: Text(l.fileProgramBody),
+        content: Text(
+          defaultTargetPlatform == TargetPlatform.linux
+              ? l.fileProgramBodyLinux
+              : l.fileProgramBody,
+        ),
         actions: [
           FbDialogAction(
             label: l.cancel,

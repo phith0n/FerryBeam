@@ -837,6 +837,10 @@ class L10nZh extends L10n {
       '打开此文件会在电脑上运行程序，因此 FerryBeam 不会代为打开。如果确定文件安全，可在文件夹中找到它并自行打开。Windows 可能会再次提示确认。';
 
   @override
+  String get fileProgramBodyLinux =>
+      '打开此文件会在电脑上运行程序，因此 FerryBeam 不会代为打开。如果确定文件安全，可在文件夹中找到它并自行打开。';
+
+  @override
   String get fileSavedDone => '已保存';
 
   @override
@@ -928,6 +932,10 @@ class L10nZh extends L10n {
       '接收的文件保存在 FerryBeam 中。如需存放到其他位置，请在文件上选择“另存为”，或将文件拖到桌面或文件夹中。';
 
   @override
+  String get storageExplainSaveAs =>
+      '接收的文件保存在 FerryBeam 中。如需存放到其他位置，请在文件上选择“另存为”。';
+
+  @override
   String get storageClearOld => '清理 30 天前的文件';
 
   @override
@@ -992,6 +1000,12 @@ class L10nZh extends L10n {
 
   @override
   String get settingsAutostartHintMac => '启动后驻留在菜单栏中，无需打开窗口即可接收。';
+
+  @override
+  String get settingsAutostartLinux => '登录时启动';
+
+  @override
+  String get settingsAutostartHintLinux => '启动后在后台运行，无需打开窗口即可接收。';
 
   @override
   String get menuSettings => '设置…';

@@ -4846,6 +4846,100 @@ void main() {
     });
   });
 
+  group('Linux', () {
+    testWidgets('autostart is named for signing in, without a place', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final h = await pumpApp(tester, tab: 2);
+      expect(find.text('Start when you sign in'), findsOneWidget);
+      expect(find.textContaining('in the background'), findsOneWidget);
+      expect(find.textContaining('Windows'), findsNothing);
+      expect(find.textContaining('tray'), findsNothing);
+      await h.close(tester);
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('a program is never opened, and Windows is not mentioned', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final h = await pumpApp(
+        tester,
+        size: const Size(1200, 2400),
+        open: _laptop,
+      );
+      final cancelInDialog = find.descendant(
+        of: find.byKey(const ValueKey('program-dialog')),
+        matching: find.text('Cancel'),
+      );
+      final id = h.backend.simulateReceivedFile(
+        FakeBackend.laptopId,
+        'Tool.AppImage',
+        5 * 1024 * 1024,
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.ensureVisible(_inChat(find.text('Tool.AppImage')));
+      await tester.pump();
+      await tester.tap(find.byKey(ValueKey('file-${id.author}-${id.seq}')));
+      await tester.pump();
+      await tester.pump();
+      expect(find.byKey(const ValueKey('program-dialog')), findsOneWidget);
+      expect(
+        find.text(
+          'Opening it would run a program on your computer, so FerryBeam '
+          'won’t open it. If you’re sure it’s safe, find it in its folder '
+          'and open it yourself.',
+        ),
+        findsOneWidget,
+      );
+      expect(h.platform.previewed, isEmpty);
+      await tester.tap(cancelInDialog);
+      await tester.pump(const Duration(milliseconds: 400));
+
+      // A package matched by its double suffix does not reach the native
+      // side through "open with" either.
+      final package = h.backend.simulateReceivedFile(
+        FakeBackend.laptopId,
+        'game-1.0-1-x86_64.pkg.tar.zst',
+        4096,
+      );
+      await tester.pump();
+      await tester.pump();
+      final card = tester.element(
+        find.byKey(ValueKey('file-${package.author}-${package.seq}')),
+      );
+      unawaited(FileActions.openWith(card, _file(h, package)));
+      await tester.pump();
+      await tester.pump();
+      expect(h.platform.openedWith, isEmpty);
+      expect(find.byKey(const ValueKey('program-dialog')), findsOneWidget);
+      await tester.tap(cancelInDialog);
+      await tester.pump(const Duration(milliseconds: 400));
+
+      // An ordinary file still opens with one click.
+      final pdf = h.backend.simulateReceivedFile(
+        FakeBackend.laptopId,
+        'notes.pdf',
+        4096,
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.ensureVisible(_inChat(find.text('notes.pdf')));
+      await tester.pump();
+      await tester.tap(find.byKey(ValueKey('file-${pdf.author}-${pdf.seq}')));
+      await tester.pump();
+      await tester.pump();
+      expect(h.platform.previewed, hasLength(1));
+      expect(find.byKey(const ValueKey('program-dialog')), findsNothing);
+      await h.close(tester);
+      debugDefaultTargetPlatformOverride = null;
+    });
+  });
+
   group('paste into the send box', () {
     Future<void> paste(WidgetTester tester, {required bool mac}) async {
       final modifier = mac

@@ -731,6 +731,18 @@ pub struct FbNode {
 impl FbNode {
     /// `Node::start_shared`: idempotent per data directory.
     pub async fn start(config: FbConfig) -> Result<FbNode, FbError> {
+        // Linux: nothing native creates the data directory first, and the log
+        // directory inside it is opened before the core makes the data
+        // directory owner-only, so it is made owner-only here. An existing
+        // directory is left as it is; a failure is the core's to report.
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            let _ = std::fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(&config.data_dir);
+        }
         diag::install();
         diag::configure(config.log_directives.as_deref(), &config.data_dir);
         let mut cfg = NodeConfig::new(
@@ -780,12 +792,23 @@ impl FbNode {
     /// commands arrive on this stream from now on. A second call replaces
     /// the first (the old stream closes, every link is forgotten).
     pub fn ble_attach(&self, sink: StreamSink<FbBleCommand>) {
+        // Linux: the native layer asks the core who is behind a link before
+        // it lets the system pair with that device (ble_linux.rs, "Pairing").
+        #[cfg(target_os = "linux")]
+        {
+            let node = Arc::downgrade(&self.node);
+            crate::ble_linux::set_member_check(Some(Arc::new(move |link| {
+                node.upgrade().is_some_and(|n| n.ble_link_member(link))
+            })));
+        }
         self.node.ble_attach(crate::ble::driver(sink));
     }
 
     /// `Node::ble_detach`: no more commands; every link is forgotten.
     #[frb(sync)]
     pub fn ble_detach(&self) {
+        #[cfg(target_os = "linux")]
+        crate::ble_linux::set_member_check(None);
         self.node.ble_detach();
     }
 
@@ -1177,7 +1200,10 @@ pub fn write_log(level: String, message: String) {
     diag::app_line(diag::level_of(&level), "dart", &message);
 }
 
-/// Default data directory for this platform.
+/// Default data directory for this platform. Windows: `%LOCALAPPDATA%\FerryBeam`.
+/// Linux: `app.ferrybeam` (the application ID) in the XDG data directory,
+/// never the command-line client's `ferrybeam`. Elsewhere the native side
+/// knows it.
 pub fn default_dirs() -> FbDirs {
     #[cfg(windows)]
     {
@@ -1186,7 +1212,13 @@ pub fn default_dirs() -> FbDirs {
                 .map(|p| path_string(&p.join("FerryBeam"))),
         }
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        FbDirs {
+            data_dir: crate::keys::xdg_data_home().map(|p| path_string(&p.join("app.ferrybeam"))),
+        }
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         FbDirs { data_dir: None }
     }

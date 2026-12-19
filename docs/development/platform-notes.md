@@ -1,6 +1,6 @@
 # Platform notes
 
-What a developer needs to know before touching one of the four app platforms or the web version: build quirks, permissions and
+What a developer needs to know before touching one of the five app platforms or the web version: build quirks, permissions and
 manifest entries, entitlements, networking behaviour that differs per OS, where data lives, and pitfalls that
 have already cost time. Setting up a toolchain is covered in [getting-started.md](getting-started.md); the app's
 structure in [app.md](app.md); test scripts in [testing.md](testing.md); signing for release and store submission
@@ -76,6 +76,93 @@ Runtime behaviour and pitfalls:
   prefix `[ferrybeam ble]`). Details in [bluetooth.md](../architecture/bluetooth.md).
 - **Windows PowerShell 5.1** reads `.ps1` files without a BOM as the ANSI code page (use UTF-8 with BOM for files
   with non-ASCII text) and treats `’` (U+2019) as a quote character.
+
+## Linux
+
+| Item | Value |
+|---|---|
+| Application ID | `app.ferrybeam`; test-hook builds `app.ferrybeam.dev` ("FerryBeam Dev"), chosen in `linux/CMakeLists.txt` |
+| Oldest system | Ubuntu 22.04 (GTK 3.24.33, GLib 2.72, glibc 2.35); the code uses nothing newer |
+| Data directory | `$XDG_DATA_HOME/app.ferrybeam`, by default `~/.local/share/app.ferrybeam` (`app.ferrybeam.dev` for test-hook builds); created with mode 0700 |
+| Identity key | the core's plain key file, mode 0600 |
+| Runner | `linux/runner/` (C++ in GTK's C style, compiled with `-Wall -Werror`) |
+| Native code | `my_application.cc` (window, single instance, launch arguments), `desktop_integration.cc` (channel `app.ferrybeam/desktop`, tray, close button), `notifications.cc`, `autostart.cc`, `received_files.cc`, `file_safety.cc`, `ble_channel.cc` (channel `app.ferrybeam/ble`, glue to `app/rust/src/ble_linux.rs`) |
+| Bluetooth | BlueZ over D-Bus, in the bridge library ([bluetooth.md](../architecture/bluetooth.md)) |
+| Packages | `.deb`, `.rpm`, `.tar.gz` from `app/tool/package_linux.sh`; installed in `/opt/ferrybeam` |
+| Updates | the app offers the download of the package kind it was installed from; it installs nothing itself |
+
+Build quirks:
+
+- **A Linux host is needed.** From a Windows or Mac checkout, `app/tool/linux_docker.sh` copies the checkout
+  into a Docker volume and builds in an Ubuntu 22.04 image ([getting-started.md](getting-started.md#the-app)).
+  It converts CRLF line ends back on the way in: cargokit's shell scripts do not run with them.
+- **Test-hook switch in C++.** As on Windows, the Flutter tool writes the dart-defines (each base64-encoded,
+  comma-separated) into `linux/flutter/ephemeral/generated_config.cmake`; `linux/CMakeLists.txt` matches
+  `base64("FB_TEST_HOOKS=true")`, sets the application ID and defines the `FB_TEST_HOOKS` macro.
+- **`set(APPLICATION_ID "app.ferrybeam")` stays a plain line.** The Flutter tool reads the ID out of
+  `linux/CMakeLists.txt` with a regular expression; the test-hook value is set by a second line below it.
+- **Bridge library loading.** `main.dart` opens `lib/libferrybeam_bridge.so` next to the program by absolute
+  path.
+- **Icons.** The bundle's `data/icons/<application ID>.png` is the Mac app's 256-pixel icon (the amber one for
+  test-hook builds), installed by CMake; the window, the tray icon and notifications use it.
+
+Runtime behaviour and pitfalls:
+
+- **Wayland and X11.** Both are supported; no X11-only call is made. On Wayland a program may bring its window
+  forward only with an activation token. GTK passes on the one a second launch carries; a click on a
+  notification brings its own (`ActivationToken`), which the runner hands to the window before presenting it.
+  The window's icon on Wayland comes from an installed desktop file named after the application ID, not from
+  the program.
+- **Tray host.** The tray icon needs a StatusNotifierItem host (the bus name `org.kde.StatusNotifierWatcher`),
+  which stock GNOME lacks. The runner watches that name; what the close button and `--minimized` do without it
+  is described in [app.md](app.md#desktop-shell-windows-macos-linux).
+- **Notifications** go straight to `org.freedesktop.Notifications`. Notification servers differ in whether
+  the body is markup; the runner asks once (`GetCapabilities`) and escapes only then. GNOME names and draws a
+  notification after the installed desktop file that the `desktop-entry` hint (the application ID) points
+  to. Without that file, a notification from a FerryBeam whose window is hidden is headed "Unknown" with a
+  generic icon, and the dock shows a generic icon too: a package must install `<application ID>.desktop`.
+- **A window that comes back from the tray** (Wayland). Hiding a window destroys its surface and showing it
+  makes a new one. Flutter draws on a subsurface of the window's surface and looks for a new parent when its
+  widget is mapped or given a size; GTK maps the widget before it makes the window's new surface, and a
+  window that returns at its old size is not given a size again, so the view stays empty (the background
+  colour of the view) until the user resizes the window. `fb_desktop_integration_show_window` therefore queues
+  a resize for every widget of a window it shows from hidden.
+- **Impeller is off.** `my_application.cc` calls `fl_dart_project_set_enable_impeller(project, FALSE)`, so
+  the Linux app draws with Skia. With Impeller (Flutter's default on Linux) and the virtual graphics card of a
+  VMware or VirtualBox guest with 3D acceleration (the `vmwgfx` driver, Mesa's SVGA3D), frames reach the window
+  with only the app's background colour in them: every time after maximizing, often after the window comes
+  back from the tray, on Wayland and through XWayland alike
+  ([flutter#192915](https://github.com/flutter/flutter/issues/192915)). With Skia every frame is right on the
+  same card, with 3D acceleration still in use. Release builds ignore `FLUTTER_ENGINE_SWITCHES`, so this cannot
+  be left to an environment variable. Flutter's own `FLUTTER_LINUX_RENDERER=software` is no alternative: the
+  app aborts at start with it while Impeller is on. When moving to a newer Flutter, check whether the opt-out
+  still exists and whether that issue is fixed.
+- **Autostart.** GLib refuses to start an autostart entry whose program path contains `%`, although the
+  entry's quoting is correct; such an install simply does not start at login.
+- **Network changes** are picked up by iroh's own route monitor; the app does not forward them.
+- **Nothing is started through a shell.** Files and addresses are opened with `GAppInfo` and `GFile` objects;
+  no file name or address is ever part of a command line.
+- **Packages** (`app/tool/package_linux.sh`, sources in `linux/packaging/`). The `.deb` and the `.rpm` put
+  the bundle in `/opt/ferrybeam`, `app.ferrybeam.desktop` in `/usr/share/applications` and the icon in every
+  size of the Mac icon set under `/usr/share/icons/hicolor` (the 1024-pixel one is installed but not in
+  hicolor's index, so nothing looks it up). They have no maintainer scripts: the distribution's own triggers
+  refresh the desktop and icon caches. Removing a package never touches `~/.local/share/app.ferrybeam`. The
+  `.tar.gz` holds one folder `FerryBeam/` with the bundle, a desktop file with a relative `Exec` and the icon;
+  nothing is installed, so a copy run from it has no desktop file the desktop knows (see Notifications).
+  Each package leaves the file `package` (`deb`, `rpm`, `tar`) next to the program for the update check. The
+  script refuses a test-hook bundle and a bundle built as another version.
+- **Package dependencies** are written by hand (`linux/packaging/control`, `ferrybeam.spec`): GTK 3,
+  libayatana-appindicator3, `libdbus-1` (Bluetooth), the C and C++ runtime (glibc 2.34 or later), and EGL and
+  GLES, which Flutter opens at run time through libepoxy, so `ldd` never shows them. Ubuntu 24.04 renamed the
+  GTK package to `libgtk-3-0t64`; the `.deb` names both (`libgtk-3-0t64 | libgtk-3-0`). The `.rpm` requires
+  library names, not package names, so one file serves Fedora and openSUSE. The `.deb` is compressed with xz:
+  Debian's dpkg reads zstd only since Debian 12.
+- **Bluetooth** needs BlueZ 5.76 or later for more than one device connected in at a time, and BlueZ
+  advertises with the adapter's fixed address (both in [bluetooth.md](../architecture/bluetooth.md),
+  "Limitations"). Building needs `libdbus-1-dev`.
+- **Firewall.** Ubuntu's firewall is off by default; where one is on (firewalld on Fedora), inbound LAN
+  connections follow its zone rules, and devices on the same network fall back to the relay when it blocks
+  them.
 
 ## Android
 

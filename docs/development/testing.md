@@ -181,10 +181,123 @@ Tests that need extra setup are skipped unless enabled:
 
 Other native tests:
 
-- **Bridge crate:** `cd app/rust && cargo test --lib` (key protectors, known folders).
+- **Bridge crate:** `cd app/rust && cargo test --lib` (key protectors, known folders; on Linux also the
+  Bluetooth native layer's bookkeeping and the XDG folders).
 - **Windows runner C++:** `powershell -File app\tool\test_windows_native.ps1` compiles
   `windows/runner/file_safety.cpp` and its test with the Visual Studio C++ tools (no Flutter) and checks the
   dangerous-file-type rules, default-app lookup and the "from the Internet" mark. Prints `RESULT: PASS/FAIL`.
+- **Linux runner C++:** `bash app/tool/test_linux_native.sh` (on Linux, or through
+  `app/tool/linux_docker.sh`) compiles the runner's GTK-free files and their test with clang (no Flutter) and
+  checks the dangerous-file rules, the files-root check with real files and links, the autostart entry (GLib
+  itself starts a program from the written entry), cutting text at whole characters, and notifications
+  against a stand-in server on a private bus. Prints `RESULT: PASS/FAIL`.
+- **Linux channel calls:** `test/linux_platform_services_test.dart` runs only on Linux (`@TestOn('linux')`),
+  so it is part of `flutter test` there and skipped elsewhere.
+- **Linux app on a real desktop, without a person:** what the image cannot show (tray, notifications, the
+  window coming back, file dialogs) is checked on a machine with a GNOME session, over SSH. The bundle from
+  `app/tool/linux_docker.sh -o` is unpacked there and started inside the session with
+  `systemd-run --user <bundle>/ferrybeam ...` (the user manager has the session's display variables; a
+  shell over SSH needs `XDG_RUNTIME_DIR=/run/user/<uid>` and
+  `DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/<uid>/bus`). `app/tool/linux_guictl.py`, copied to that
+  machine, takes screenshots and sends clicks and keys through Mutter's remote-desktop interface; the tray
+  and notification traffic can be read with `gdbus` and `dbus-monitor`. Two test-hook instances (the second
+  with `--data-dir`) give a peer on the same machine; the command-line client on the development machine
+  gives one across the LAN. A second launch from such a shell carries no activation token, so GNOME answers
+  it with "FerryBeam is ready" instead of raising a window that is only minimized; a hidden window still
+  comes forward.
+- **Linux Bluetooth with a phone:** the same machine needs a Bluetooth adapter of its own (in a virtual
+  machine: the host's adapter passed through). The Linux test-hook build is started there as the pairing
+  host (`--data-dir`, `--policy=offline`, `--auto-accept`, `--auto-download`, `--ticket-out`, the send
+  hooks); the Android test-hook app joins with the code over adb, as in `ble_e2e.ps1`
+  (`am start ... --es fb_args '--join=CODE --policy=offline ...'`), with the phone's Wi-Fi off so that
+  Bluetooth is the only path. Both test logs then show `via=bluetooth`, and the Linux persistent log shows
+  the links (`ferrybeam_bridge::ble_linux: link N up (central|peripheral, maxChunk M)`). Which side becomes
+  the central of the kept link follows the device IDs ([bluetooth.md](../architecture/bluetooth.md),
+  section 5.2); a new `--data-dir` gives the Linux side a new ID. `sudo btmon` shows the radio's view.
+  A join that starts before the app has attached its Bluetooth driver does not use Bluetooth: with `--join`
+  at launch, check in the joiner's log that `bluetooth driver attached` comes before
+  `pairing: using a code`, and start it again if not.
+  The same phone, paired with the computer in the system's sense, stands in for an iPhone in what happens
+  after the bond ([bluetooth.md](../architecture/bluetooth.md), section 8.5): with both apps linked, run
+  `bluetoothctl` on the computer (its own agent answers the code; FerryBeam's agent is not asked: no
+  `pairing accepted` or `pairing refused` line), `pair ADDRESS` with the phone's
+  current address (`bluetoothctl devices Connected`), and accept on the phone: Android shows the request as a
+  notification ("Pairing request"), which opens the dialog with the code and "Pair". `bluetoothctl info`
+  then shows `Bonded: yes` under the phone's identity address. Keep the computer's circle searching (a third
+  member that is offline, for example a command-line client that joined over the LAN and was stopped), so
+  that Bluetooth stays on while links come and go. Then restart either app or switch the phone's Bluetooth
+  off and on (`adb shell svc bluetooth disable` / `enable`); the expected lines are those of step 4 below.
+  With the phone not paired, the log must have no `service removed to register it again` line at all.
+  Remove the pairing on both sides afterwards (`bluetoothctl remove ADDRESS`; on the phone, "Forget" in
+  its Bluetooth settings).
+- **Linux Bluetooth with an iPhone:** this is about the system's pairing
+  ([bluetooth.md](../architecture/bluetooth.md), section 8.5), which only a real iPhone shows. With the
+  iPhone a member of the computer's circle, both apps open and the computer's Bluetooth settings closed,
+  switch the iPhone to airplane mode and Bluetooth back on, so that Bluetooth is the only path. Expected:
+  1. `bluetoothctl show` says `Pairable: yes` and the Linux log has `pairing agent registered`.
+  2. The iPhone shows "Bluetooth Pairing Request" once, usually with a 6-digit code (nothing on the computer
+     shows it; the agent does not compare it). After "Pair" the log has `pairing accepted for the
+     device of link N` or `pairing accepted: the address was a member's within the last 5 min`, then
+     `paired`; `bluetoothctl devices Paired` lists the phone. An outgoing set-up that was waiting for the
+     tap may end up to 40 s after its radio connection came up (50 s after it started); it must not end
+     with `connect failed at set-up timeout` while the request is still on the phone. Text and a file then
+     go both ways.
+  3. When the session moves to another path and the core closes the Bluetooth links, the log has
+     `disconnecting a member's paired device: no link uses its connection` and `bluetoothctl info ADDRESS` shows
+     `Connected: no` (unless a new link is already up). The next link comes up on a fresh connection.
+  4. Bluetooth off and on again on the iPhone, FerryBeam restarted on the iPhone, and the app restarted on
+     the computer: the link comes back each time, with the iPhone as the central, and the iPhone asks
+     nothing. The log has `not connecting to a paired device; it connects to this one` (once per device each
+     time scanning starts, so again after every scan restart) and no `connect failed` for the iPhone. When
+     the iPhone's peripheral link has ended and none is left, `service removed to register it again (a paired
+     central's link ended)` and, 250 ms later, `service registered`, once per ended link (no more often than
+     every 10 s); then `link N up (peripheral, …)` and `write socket opened for link N` when the iPhone
+     connects again. `write socket opened for a central without a link` with no `link N up` after it means a
+     swallowed subscription: 5 s later the log should have `write socket of a paired central without a link
+     for 5 s: its subscription did not arrive` and a registration with the reason `a paired central's
+     subscription did not arrive` (or, for a central still writing on a link from before the registration,
+     `it has not subscribed since the service was registered` and nothing else: that link is the phone's to
+     end). Note how long each reconnection takes, and whether FerryBeam on the iPhone logs `service went
+     away` (the "Service Changed" that each registration sends).
+  5. With the pairing removed on both sides (`bluetoothctl remove ADDRESS`, "Forget This Device" on the
+     iPhone), "Cancel" on the request: the log has `pairing did not complete; leaving the device alone for
+     10 min`; note how often the iPhone asks again by itself. If the computer closed the link meanwhile
+     (the core's 10 s recognition timeout), the line is `pairing did not complete after FerryBeam ended the
+     device's link; no ban` instead, and the phone may ask again sooner.
+
+  Each link's last log line (`link N down (…)` or `link N disconnected (…)`) ends with the number of chunks
+  it received. A link where the iPhone is the central should also show its write socket, in one of two
+  ways: `write socket opened for link N` right after `link N up` (the iPhone's first write came after its
+  subscription), or `write socket opened for a central without a link` before `link N up`, followed by
+  `link N: K earlier writes delivered` (the first write came first and was kept). A peripheral link with
+  neither and 0 chunks received means BlueZ never passed on the iPhone's writes (a stuck write queue,
+  bluetooth.md, section 10; after two such links the service is registered again, with the reason
+  `peripheral links ended without receiving anything`). After the bond the computer does not connect to
+  the iPhone at all, so with only the iPhone around no `connect failed` lines should appear; before the bond, `connect failed at
+  subscribe` right after connecting usually means BlueZ connected it over classic Bluetooth; `sudo btmon`
+  shows an `ACL` rather than an `LE` connection then.
+
+  `sudo btmon` shows what the two sides say to each other (`SMP:` lines are the pairing, an `ATT: Error
+  Response` with `Insufficient Authentication` is the read that starts it), `journalctl -u bluetooth` what
+  BlueZ made of it. An Android phone must go through none of this: no `pairing` line in the log, and
+  nothing asked on the phone.
+
+  Do not restart bluetoothd between pairing the iPhone and testing it (no `systemctl restart bluetooth`, no
+  BlueZ package update): on BlueZ 5.85 a restart moves the handles of BlueZ's own services, and a bonded
+  iPhone then cannot use its copy of the computer's services (bluetooth.md, section 10). In a capture this
+  looks like: the phone connects and encrypts, writes its subscriptions (Client Characteristic Configuration)
+  and gets `Write Not Permitted` back, sends no discovery requests, and disconnects; FerryBeam's log has
+  nothing about these connections. To get back the layout bluetoothd has after the computer starts, without
+  restarting it: `sudo systemctl stop bluetooth; sudo btmgmt power off; sudo btmgmt le off; sudo systemctl
+  start bluetooth`. The `attributes` file under `/var/lib/bluetooth/<adapter address>/` must then no longer
+  list the Central Address Resolution characteristic (`2aa6`). A phone that was paired while the other
+  layout was up needs the opposite: restart bluetoothd, or remove the pairing on both sides and pair again.
+- **Linux packages:** `app/tool/package_linux.sh` (in the build image) makes them; a `.deb` is checked by
+  installing it in a clean container (`ubuntu:22.04`, `24.04`, `26.04`), an `.rpm` in `fedora:latest`:
+  the package installs with its declared dependencies alone, `ldd /opt/ferrybeam/ferrybeam` reports nothing
+  missing, `/opt/ferrybeam/package` names the kind, the desktop file validates, and removing the package
+  leaves nothing behind. The release workflow repeats these checks. An installed production build is not
+  started in such a check: it would register a device with the official server.
 - **iOS notification extension:** `check_opener.sh`, described under the core tests above.
 
 ## Web tests
@@ -239,6 +352,7 @@ without touching its data, keys or single-instance lock:
 | Android | `app.ferrybeam.dev` ("FerryBeam Dev", amber icon) | Gradle switches the application ID when it sees `FB_TEST_HOOKS=true`, and refuses any other combination. Launch options arrive in the `fb_args` intent extra; the activity class keeps its `app.ferrybeam` package, so start it as `app.ferrybeam.dev/app.ferrybeam.MainActivity`. |
 | macOS, iOS | `app.ferrybeam.dev` (amber icon) | The `dev` flavour (scheme `dev`, configuration `Release-dev`). Dart refuses to start a hooks build that is not this flavour. On iOS, relative paths in launch options resolve against the app's data container. |
 | Windows | "FerryBeam Dev" (same `ferrybeam.exe` name) | The runner's `FB_TEST_HOOKS` macro gives it its own single-instance mutex, window title, tray tooltip and start-with-Windows entry, and Dart its own data directory `%LOCALAPPDATA%\FerryBeam-dev`, so it runs next to an installed FerryBeam. Several hooks instances can run side by side only with `--data-dir`. |
+| Linux | `app.ferrybeam.dev` ("FerryBeam Dev", amber icon; same `ferrybeam` program name) | `linux/CMakeLists.txt` switches the application ID (single instance, autostart file, icon) and defines the runner's `FB_TEST_HOOKS` macro; Dart uses the data directory `~/.local/share/app.ferrybeam.dev`. Several hooks instances can run side by side only with `--data-dir`. Built with `flutter build linux --dart-define=FB_TEST_HOOKS=true`. |
 
 Hooks builds never use the official relay or server. **Never give a hooks build to users.**
 

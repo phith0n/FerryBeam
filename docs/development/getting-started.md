@@ -41,6 +41,11 @@ How the parts fit together is described in [architecture/overview.md](../archite
 | CocoaPods | 1.17 | The bridge library is integrated as a CocoaPod (other plugins use Swift Package Manager). |
 | **Windows** | | |
 | Visual Studio 2022 Build Tools | C++ desktop workload (MSVC 14.4x) | Windows builds, and on Windows also for compiling build scripts and proc macros of every Rust target. |
+| **Linux** (Linux host, or Docker on any host) | | |
+| clang, CMake, Ninja, pkg-config | Ubuntu 22.04's or newer | Linux builds. |
+| `libgtk-3-dev`, `liblzma-dev`, `libstdc++-12-dev`, `libayatana-appindicator3-dev`, `libdbus-1-dev` | Ubuntu 22.04's or newer | The Flutter Linux runner, FerryBeam's tray icon, and Bluetooth (the `bluer` crate links `libdbus-1`). |
+| `dpkg-deb`, `rpmbuild` (package `rpm`) | Ubuntu 22.04's or newer | The Linux packages (`app/tool/package_linux.sh`). |
+| Docker | any recent | Building and testing the Linux app from Windows or macOS (`app/tool/linux_docker.sh`); the image in `app/tool/linux/Dockerfile` holds everything above. |
 
 No `protoc` is needed: wire messages are defined with `prost` derive macros in Rust.
 
@@ -146,10 +151,33 @@ Per platform (each only on a host that can build it):
 | Android | `flutter build apk --release --target-platform android-arm64` | `build/app/outputs/flutter-apk/app-release.apk` |
 | macOS | `flutter build macos --release` | `build/macos/Build/Products/Release/FerryBeam.app` (arm64 + x86_64) |
 | iOS | `flutter build ios --release` | `build/ios/iphoneos/Runner.app` |
+| Linux | `flutter build linux --release` | `build/linux/x64/release/bundle/` (the program `ferrybeam` with its `lib/` and `data/`) |
 
 `--debug` builds work too, but cargokit only passes `--release` to Cargo for release and profile builds, so a
 debug app also has a debug Rust core and moves data far more slowly. A first macOS release build takes about
 15–20 minutes (two architectures); incremental builds take about a minute.
+
+The Linux app builds only on Linux. On a Windows or Mac development machine, `app/tool/linux_docker.sh` runs
+any command in an Ubuntu 22.04 image against a copy of the checkout (tracked files plus new files that are not
+ignored), kept in a Docker volume so that later runs are incremental. Ubuntu 22.04 is the oldest system a
+build has to run on; what is built there also runs on newer ones.
+
+```sh
+app/tool/linux_docker.sh 'cd app && flutter build linux --release'
+app/tool/linux_docker.sh -o out 'cd app && flutter build linux --release'   # also writes out/ferrybeam-linux.tar.gz
+app/tool/linux_docker.sh 'cd app && flutter test'
+app/tool/linux_docker.sh 'bash app/tool/test_linux_native.sh'
+# the three packages (.deb, .rpm, .tar.gz), into app/build/linux/packages inside the volume
+app/tool/linux_docker.sh 'cd app && flutter build linux --release && cd .. && bash app/tool/package_linux.sh'
+```
+
+`package_linux.sh` takes the version from `app/pubspec.yaml` (`-v X.Y.Z` for another one; it must be the
+version the bundle was built with) and writes to `app/build/linux/packages` (`-o DIR` for another folder).
+
+`-w NAME` picks another volume (`fb-linux-NAME`), for two runs at the same time; each holds a full build
+(several GB), so remove volumes that are no longer needed (`docker volume rm`). The image has no screen: a
+program is started there with `xvfb-run -a dbus-run-session -- <command>`, without a tray host or a
+notification server.
 
 Builds that understand the debug launch options used by the automated tests are made with the compile-time
 flag `FB_TEST_HOOKS`; see [testing.md](testing.md#test-hook-builds).

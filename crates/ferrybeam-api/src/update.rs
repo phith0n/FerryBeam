@@ -1011,6 +1011,48 @@ MCowBQYDK2VwAyEAupsEXN1JmNzwCT7IJQEVZcc4m6eaVuskmTDwCYTHMBQ=
         assert!(m.release(&source(), "windows").is_some());
     }
 
+    /// Linux has one entry per kind of package, each shaped like the
+    /// Android or Mac entry; the entries already there read as before.
+    #[test]
+    fn linux_packages_are_entries_of_their_own() {
+        let entry = |file: &str, size: u64| {
+            serde_json::json!({
+                "version": "1.2.3",
+                "commit": "abc",
+                "published": "2026-12-10T08:00:00Z",
+                "url": format!("https://dl.example.test/releases/1.2.3/{file}"),
+                "sha256": SHA,
+                "size": size,
+            })
+        };
+        let m = manifest(serde_json::json!({
+            "windows": windows_entry(),
+            "linux": entry("FerryBeam-1.2.3-linux-x64.deb", 10),
+            "linux-rpm": entry("FerryBeam-1.2.3-linux-x64.rpm", 20),
+            "linux-tar": entry("FerryBeam-1.2.3-linux-x64.tar.gz", 30),
+        }));
+        for (platform, file, size) in [
+            ("linux", "FerryBeam-1.2.3-linux-x64.deb", 10),
+            ("linux-rpm", "FerryBeam-1.2.3-linux-x64.rpm", 20),
+            ("linux-tar", "FerryBeam-1.2.3-linux-x64.tar.gz", 30),
+        ] {
+            let release = m.release(&source(), platform).expect(platform);
+            assert_eq!(release.version, "1.2.3");
+            assert_eq!(
+                release.package.url,
+                format!("https://dl.example.test/releases/1.2.3/{file}")
+            );
+            assert_eq!(release.package.size, size);
+            assert!(release.portable.is_none());
+        }
+        assert_eq!(
+            m.release(&source(), "windows"),
+            manifest(serde_json::json!({ "windows": windows_entry() }))
+                .release(&source(), "windows")
+        );
+        assert!(m.release(&source(), "linux-x64").is_none());
+    }
+
     // ----------------------------------------------------------- app store
 
     const BUNDLE: &str = "app.ferrybeam";
