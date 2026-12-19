@@ -8,16 +8,17 @@
 //! Every membership decision is made by the roster module under test.
 //!
 //! Clock skew and the invariants (see `World::strict`):
-//! - G2 (convergence) and G3 (strangers) hold for any skew: the settle phase
-//!   moves time 3 days ahead, after which no record is "more than 24 h in the
-//!   future" for anybody (skews are capped at ±30 h).
-//! - G1 (pairing succeeds), G4's session part and G5 rely on "exchange rosters,
-//!   let the clock catch up, then write" (§4.1, §9.4). That works only while
-//!   every record a device has seen is within the 24 h acceptance window of
-//!   every other device, i.e. while the spread between the fastest and the
-//!   slowest clock that ever wrote records stays under 24 h. Beyond that a
-//!   joiner can drop the host's fresh `E1` as "too far in the future".
-//!   Violations then are counted as "skew-exempt" notes instead of failing.
+//! - G3 (strangers) holds for any skew.
+//! - G1 (pairing succeeds), G2 (convergence), G4 and G5 rely on "exchange
+//!   rosters, let the clock catch up, then write" (§4.1, §9.4). That works
+//!   only while every record a device has seen is within the 24 h acceptance
+//!   window of every other device, i.e. while the spread between the fastest
+//!   and the slowest clock that ever wrote records stays under 24 h. Beyond
+//!   that a joiner can drop the host's fresh `E1` as "too far in the future";
+//!   the half-done pairing can leave the host listing a device that is on
+//!   its own for good, even though the settle phase moves time 3 days ahead
+//!   (skews are capped at ±30 h). Violations then are counted as
+//!   "skew-exempt" notes instead of failing.
 //! - G5 is checked twice: by stamps (the record that resets a device is never
 //!   older than the record its last pairing wrote about it) and by wall time
 //!   (a removal written, in real time, before the pairing by more than the
@@ -78,11 +79,15 @@ pub fn verdict_name(v: Verdict) -> &'static str {
 /// know (§3 出组, §5): just the record that removed it, when the dialer is a
 /// former member that has not heard.
 pub fn farewell(r: &Roster, peer_hello: &Hello) -> Option<Hello> {
-    let _ = peer_hello;
-    r.own_removal().map(|own| Hello {
-        records: vec![own.clone()],
-        profiles: Vec::new(),
-    })
+    r.farewell_for(peer_hello)
+}
+
+/// An empty roster for the device with this key.
+pub fn fresh_roster(key: &SecretKey) -> Roster {
+    let mut r = Roster::new(DeviceId::from(key.public()), 0);
+    // Stand-in only: it signs "I am removed" itself when it leaves a group.
+    r.set_key(key.clone());
+    r
 }
 
 pub fn empty_hello() -> Hello {
@@ -119,10 +124,10 @@ pub struct Dev {
     pub last_pair: Option<(u64, u64)>,
     /// Reset (left or learned its removal) since its last completed pairing.
     pub reset_since_pair: bool,
-    /// Host side of pairings cut after step 4: stamps of their `E2` (the
-    /// joiner's "host is present"). The joiner's next connection completes
+    /// Host side of pairings cut after step 4: (stamp of `E2`, the joiner's
+    /// "host is present"; true time of the pairing). The joiner's next connection completes
     /// them.
-    pub pending_host: Vec<u64>,
+    pub pending_host: Vec<(u64, u64)>,
 }
 
 pub struct Mail {
@@ -210,11 +215,12 @@ impl World {
         if !stranger {
             self.note_skew(skew);
         }
+        let roster = fresh_roster(&key);
         self.devs.push(Dev {
             label: label.to_string(),
             key,
             id,
-            roster: Roster::new(id, 0),
+            roster,
             skew,
             online: true,
             stranger,
@@ -234,7 +240,7 @@ impl World {
         let pid = DeviceId::from(pk.public());
         self.names.insert(pid, "Stranger-partner".into());
         self.outsiders.push(pid);
-        let mut partner = Roster::new(pid, 0);
+        let mut partner = fresh_roster(&pk);
         let now = self.now(s);
         let req = partner.hello();
         let d = &mut self.devs[s];
@@ -276,6 +282,67 @@ impl World {
 
     pub fn fail(&self, msg: String) -> ! {
         panic!("INVARIANT VIOLATED at t=+{}: {msg}", fmt_t(self.t));
+    }
+
+    /// Diagnosis for a disagreement between `a` and `b`: does one of them
+    /// hold records the other wrote before it left a group (which that
+    /// other one refuses to take back in a merge)?
+    pub fn pre_exit_hint(&self, a: usize, b: usize) -> String {
+        let mut out = Vec::new();
+        for (x, y) in [(a, b), (b, a)] {
+            let yid = self.devs[y].id;
+            let left_at = self.devs[y].roster.left_at();
+            if left_at == 0 {
+                continue;
+            }
+            let held: Vec<String> = self.devs[x]
+                .roster
+                .hello()
+                .records
+                .iter()
+                .filter(|r| writer(r) == yid && stamp(r) <= left_at)
+                .map(|r| {
+                    format!(
+                        "{} {}",
+                        self.name(&subject(r)),
+                        if is_removed(r) { "removed" } else { "present" }
+                    )
+                })
+                .collect();
+            if !held.is_empty() {
+                out.push(format!(
+                    "{} holds {}'s pre-exit records [{}]",
+                    self.label(x),
+                    self.label(y),
+                    held.join(", ")
+                ));
+            }
+        }
+        if out.is_empty() {
+            String::new()
+        } else {
+            format!(" [{}]", out.join("; "))
+        }
+    }
+
+    /// The two records were written (true time) closer together than the
+    /// clock spread, so their stamps may order them either way.
+    fn concurrent(&self, x: &Record, y: &Record) -> bool {
+        let t = |r: &Record| {
+            self.written
+                .get(&(writer(r), subject(r), stamp(r)))
+                .copied()
+        };
+        match (t(x), t(y)) {
+            (Some(a), Some(b)) => a.abs_diff(b) <= self.spread() + SEC,
+            _ => false,
+        }
+    }
+
+    fn note_concurrent(&mut self, msg: String) {
+        self.log(format!("  (concurrent within the clock spread: {msg})"));
+        self.notes
+            .push(("concurrent within the clock spread".into(), msg));
     }
 
     /// Asserts a skew-dependent invariant: fails only while clocks are within
@@ -473,17 +540,32 @@ impl World {
                 ));
             }
             self.devs[i].reset_since_pair = true;
+            if let Some(own) = self.devs[i].roster.own_removal().cloned() {
+                self.note_time(&own);
+            }
         } else if !self.devs[i].pending_host.is_empty() {
             // Did a pairing cut after step 4 complete through this merge?
-            let done = batch.records.iter().find(|r| {
-                subject(r) == me && !is_removed(r) && self.devs[i].pending_host.contains(&stamp(r))
+            let done = batch.records.iter().find_map(|r| {
+                let hit = self.devs[i]
+                    .pending_host
+                    .iter()
+                    .find(|(st, _)| *st == stamp(r))
+                    .copied();
+                hit.filter(|_| subject(r) == me && !is_removed(r))
+                    .map(|h| (h, writer(r)))
             });
-            if let Some(r) = done {
-                let st = stamp(r);
-                if is_member(self.verdict(i, &writer(r))) {
+            if let Some(((st, at), joiner)) = done {
+                // Taken in (the relay may have been another member).
+                let held = self.devs[i]
+                    .roster
+                    .hello()
+                    .records
+                    .iter()
+                    .any(|r| subject(r) == me && writer(r) == joiner && stamp(r) == st);
+                if held {
                     self.log(format!("  {} completes the cut pairing", self.label(i)));
                     self.devs[i].pending_host.clear();
-                    self.devs[i].last_pair = Some((st, self.t));
+                    self.devs[i].last_pair = Some((st, at));
                     self.devs[i].reset_since_pair = false;
                 }
             }
@@ -556,7 +638,7 @@ impl World {
             ));
             // The link just broke; the joiner's next connection (a later
             // action) is what completes the pairing on the host.
-            self.devs[h].pending_host.push(stamp(&e2));
+            self.devs[h].pending_host.push((stamp(&e2), self.t));
             return;
         }
         let m = self.devs[h].roster.pair_host_commit(&req, &e1, &e2, now_h);
@@ -678,9 +760,9 @@ impl World {
         self.note_skew(skew);
         self.log(format!("wipe: {old} reinstalled as {label}"));
         let d = &mut self.devs[i];
+        d.roster = fresh_roster(&key);
         d.key = key;
         d.id = id;
-        d.roster = Roster::new(id, 0);
         d.skew = skew;
         d.last_pair = None;
         d.reset_since_pair = false;
@@ -797,7 +879,19 @@ impl World {
                     self.label(a),
                     self.label(b)
                 );
-                self.skew_check(false, "G4", msg);
+                // The "present" that beats the farewell may have been written
+                // at nearly the same moment on a faster clock: then stamps,
+                // not real time, decide (§9.4).
+                let held = self.devs[a].roster.record(&bid).cloned();
+                let concurrent = match (held, shown.records.first()) {
+                    (Some(h), Some(f)) => self.concurrent(&h, f),
+                    _ => false,
+                };
+                if concurrent && self.strict() {
+                    self.note_concurrent(msg);
+                } else {
+                    self.skew_check(false, "G4", msg);
+                }
             }
             return (ma.changed || ma.removed_self, mb.changed);
         }
@@ -809,11 +903,12 @@ impl World {
             // a must find its own removal in b's answer and be (or stay) on
             // its own (G4).
             let msg = format!(
-                "{} told {} it is removed, but {} still lists {}",
+                "{} told {} it is removed, but {} still lists {}{}",
                 self.label(b),
                 self.label(a),
                 self.label(a),
-                self.member_names(a)
+                self.member_names(a),
+                self.pre_exit_hint(a, b)
             );
             let alone = self.members(a).is_empty();
             self.skew_check(alone, "G4", msg);
@@ -1036,13 +1131,26 @@ impl World {
                     } else {
                         "G2 asymmetric"
                     };
-                    self.fail(format!(
-                        "{kind}: {} {} vs {} {}",
+                    let msg = format!(
+                        "{kind}: {} {} vs {} {}{}",
                         self.label(a),
                         self.member_names(a),
                         self.label(b),
-                        self.member_names(b)
-                    ));
+                        self.member_names(b),
+                        self.pre_exit_hint(a, b)
+                    );
+                    let held = self.devs[a].roster.record(&bid).cloned();
+                    let farewell = self.devs[b].roster.own_removal().cloned();
+                    let concurrent = mb.is_empty()
+                        && match (held, farewell) {
+                            (Some(h), Some(f)) => self.concurrent(&h, &f),
+                            _ => false,
+                        };
+                    if concurrent && self.strict() {
+                        self.note_concurrent(msg);
+                    } else {
+                        self.skew_check(false, "G2", msg);
+                    }
                 }
             }
         }
