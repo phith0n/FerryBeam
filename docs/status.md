@@ -118,7 +118,8 @@ Android 上蓝牙的分段扫描（省电）不起作用。Mac / iPhone 一侧�
 
 - Windows 开发机和 Pixel 8 的正式版都是 f57100e（2026-11-19 20:48 安装；Windows 是清数据后的新设备）。
 - iPhone：机主说是当天下班前装的同一版本。Mac 上装的版本待核实。
-- 两台开发机各用自己的调试签名，换一台电脑装包要先卸载（可以把一台的 `~/.android/debug.keystore` 复制到另一台来统一）。
+- Android release 包从 2026-11-20 起用统一的 FerryBeam 签名（`docs/app.md`"Android 签名"），各开发机配好 `key.properties` 后编出的包可以互相覆盖安装。
+  手机上现有的旧签名的包要先卸载一次。
 - 配对改造（2.4）完成后线上格式会变，**所有设备要再装一次同一版本**。
 
 ### 2.4 2026-11-19 深夜并入、还没上真机的（本节比上文更新，上文说"进行中 / 修复进行中"的以这里为准）
@@ -169,8 +170,8 @@ Android 上蓝牙的分段扫描（省电）不起作用。Mac / iPhone 一侧�
 
 签名与上架：
 
-- Android 正式签名：现在 release 用的是 debug 签名（`app/android/app/build.gradle.kts`）。要生成正式签名密钥（或上传密钥 + Google Play 应用签名），
-  密钥不进仓库、做离线备份——丢失后无法给已安装的用户推送更新。采用哪种方式取决于是否上 Google Play（第 7 节）。
+- Android 正式签名：**已生成**统一的签名密钥（2026-11-20，RSA 4096，有效期到 2056 年，`docs/app.md`"Android 签名"），release 包已改用它。
+  上 Google Play 时它可以直接作为"上传密钥"（Play 应用签名）。密钥在机主的同步目录里，要另做离线备份。Windows 开发机还没配。
 - iOS：改用显式 App ID + 分发描述文件签名（去掉 `get-task-allow`，钥匙串访问组不再是团队通配）；上架所需的隐私说明、
   出口合规声明、蓝牙后台模式的用途说明（`docs/ios.md`）。
 - Windows 代码签名证书（第 7 节）。

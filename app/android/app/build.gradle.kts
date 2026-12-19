@@ -1,4 +1,5 @@
 import java.util.Base64
+import java.util.Properties
 
 plugins {
     id("com.android.application")
@@ -28,6 +29,18 @@ val fbTestHooks: Boolean = (project.findProperty("dart-defines") as String?)
 // app.ferrybeam.
 val fbApplicationId = "app.ferrybeam"
 val fbDevApplicationId = "app.ferrybeam.dev"
+
+// Release signing: one FerryBeam key shared by every development machine,
+// so an APK built on the Mac can replace one built on Windows and back.
+// `android/key.properties` (git-ignored, one per machine) names the
+// keystore and its passwords: storeFile, storePassword, keyAlias,
+// keyPassword. Without it release builds fall back to this machine's
+// debug key. The keystore and a ready key.properties are kept outside the
+// repository (docs/app.md, "Android 签名").
+val releaseKey = Properties().apply {
+    val f = rootProject.file("key.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
 
 android {
     namespace = "app.ferrybeam"
@@ -68,11 +81,24 @@ android {
         buildConfig = true
     }
 
+    if (!releaseKey.isEmpty) {
+        signingConfigs {
+            create("release") {
+                storeFile = file(releaseKey.getProperty("storeFile"))
+                storePassword = releaseKey.getProperty("storePassword")
+                keyAlias = releaseKey.getProperty("keyAlias")
+                keyPassword = releaseKey.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (releaseKey.isEmpty) {
+                signingConfigs.getByName("debug")
+            } else {
+                signingConfigs.getByName("release")
+            }
         }
     }
 }

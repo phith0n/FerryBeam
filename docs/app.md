@@ -1608,3 +1608,17 @@ If you're sure it's safe, find it in its folder and open it yourself. Windows ma
   错误用 Can’t… / Couldn’t…；不闲聊（for now、just、stuck、Oops、Got it），不用感叹号；撇号用 ’（测试里的字面量也要用 ’）。
   术语：device、pair / paired（不写 linked）、pairing code、code（二维码）、message、image（不写 picture）、content / item、slow / faster connection（不写 line）、relay（仅高级设置）。
 - **两种语言同步改**；改完运行 `flutter gen-l10n`，并更新 `test/` 里按英文文案查找组件的字面量。
+
+
+## Android 签名（2026-11-20）
+
+release 包（包括带测试钩子的 dev 包）用统一的 FerryBeam 密钥签名，这样 Mac 和 Windows 编出的 APK 可以互相覆盖安装；debug 包仍用各机自己的调试签名。
+
+- 密钥：`ferrybeam-android.jks`（PKCS12，别名 `ferrybeam`，RSA 4096，有效期到 2056 年，SHA-256 指纹
+  `D0:D2:46:08:59:61:E9:19:C6:06:EC:6B:06:6A:A0:89:38:93:17:B0:0E:88:40:23:16:E7:EF:0B:E1:64:30:6C`）。
+  和写好的 `key.properties` 一起放在机主的同步目录（`各种材料/X.509证书/FerryBeam/`），**不进仓库**；丢了就不能给已安装的用户推送更新，要离线备份。
+- 每台开发机把 `key.properties` 复制到 `app/android/key.properties`（已被 git 忽略），把其中 `storeFile` 改成这台机器上密钥的绝对路径
+  （Windows 上用正斜杠，例如 `C:/Users/<用户>/SyncFiles/cloud/.../ferrybeam-android.jks`）。
+- 没有 `key.properties` 时 release 包退回本机的调试签名（`app/android/app/build.gradle.kts`），可以照常编译，但和别的机器编的包不能互相覆盖。
+- 上 Google Play 时这把密钥可以作为"上传密钥"注册（Play 应用签名）。
+- 第一次换成新签名时，手机上旧签名的包要先卸载（签名不同不能覆盖安装）。
