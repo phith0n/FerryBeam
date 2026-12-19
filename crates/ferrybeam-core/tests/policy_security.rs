@@ -12,8 +12,10 @@ use std::{
 use common::*;
 use ferrybeam_core::{
     mailbox::{DeliveryError, DeliveryFuture, MailboxMessage},
-    proto, ConnState, DeviceId, Error, Event, FileState, OfflineDelivery, PlainKeyProtector,
-    RelayChoice, RelayPolicy, Settings, SlowFiles, ALPN_SYNC, ALPN_XFER,
+    proto,
+    roster::{Hello, Status},
+    ConnState, DeviceId, Error, Event, FileState, OfflineDelivery, PlainKeyProtector, RelayChoice,
+    RelayPolicy, Settings, SlowFiles, ALPN_SYNC, ALPN_XFER,
 };
 use iroh::{
     endpoint::{presets, Connection},
@@ -374,18 +376,13 @@ async fn read_frame<M: Message + Default>(recv: &mut iroh::endpoint::RecvStream)
     M::decode(body.as_slice()).ok()
 }
 
-/// Tries the sync handshake; returns the reject frame the node answered with.
-async fn try_sync(
-    conn: &Connection,
-    circle: &[u8],
-    proof: Option<proto::SignedOp>,
-) -> Option<proto::SyncReject> {
+/// Tries the sync handshake with `roster`; returns the roster the node
+/// answered with (`None`: it closed without answering).
+async fn try_sync(conn: &Connection, roster: Option<&Hello>) -> Option<Hello> {
     let (mut send, mut recv) = conn.open_bi().await.ok()?;
     let hello = proto::SyncFrame {
         kind: Some(proto::sync_frame::Kind::Hello(proto::SyncHello {
-            circle_id: circle.to_vec(),
-            vv: Vec::new(),
-            proof,
+            roster: roster.map(Hello::to_proto),
             instance: Vec::new(),
         })),
     };
@@ -395,8 +392,8 @@ async fn try_sync(
             .await
             .ok()??;
     match reply.kind {
-        Some(proto::sync_frame::Kind::Reject(r)) => Some(r),
-        other => panic!("expected a rejection, got {other:?}"),
+        Some(proto::sync_frame::Kind::Hello(h)) => Some(Hello::from_proto(&h.roster?)),
+        other => panic!("expected a hello, got {other:?}"),
     }
 }
 
@@ -450,30 +447,22 @@ async fn strangers_and_removed_devices_are_refused_on_every_protocol() {
         .unwrap()[0];
     b.wait_file(item, FileState::Done).await;
     c.wait_file(item, FileState::Done).await;
-    let circle = a.circle().unwrap().id;
     let served_to_members = a.debug_bytes_served();
     assert_eq!(served_to_members, 100 * KB as u64);
 
-    // 1. A stranger with its own key.
+    // 1. A stranger with its own key: the node closes without answering.
     let stranger = raw_endpoint(&relay, iroh::SecretKey::generate()).await;
     let conn = stranger.connect(addr_of(&a), ALPN_SYNC).await.unwrap();
-    let reject = try_sync(&conn, circle.as_bytes(), None)
-        .await
-        .expect("a reject frame");
-    assert_eq!(reject.code, proto::RejectCode::NotMember as i32);
-    assert!(reject.removal.is_none());
-    // The node closes the connection; nothing else is answered.
+    assert!(try_sync(&conn, None).await.is_none(), "nothing is answered");
     let closed = tokio::time::timeout(Duration::from_secs(10), conn.closed()).await;
-    assert!(closed.is_ok(), "connection is closed after the rejection");
+    assert!(closed.is_ok(), "the connection is closed");
     assert!(!try_xfer(&stranger, addr_of(&a), item).await);
-    // A wrong circle id is refused too.
+    // A stranger replaying a member's roster gains nothing either.
+    let c_roster = c.debug_roster();
+    let a_roster = a.debug_roster();
     let conn = stranger.connect(addr_of(&a), ALPN_SYNC).await.unwrap();
-    let reject = try_sync(&conn, &[7u8; 16], None)
-        .await
-        .expect("a reject frame");
-    assert_eq!(reject.code, proto::RejectCode::CircleMismatch as i32);
-    // A stranger replaying somebody else's membership proof gains nothing.
-    let c_log_len = a.debug_log_tip(c.id()).0;
+    assert!(try_sync(&conn, Some(&c_roster)).await.is_none());
+    assert_eq!(a.debug_roster().records, a_roster.records);
     stranger.close().await;
 
     // 2. Gamma is removed while it is switched off, so it cannot react.
@@ -488,19 +477,20 @@ async fn strangers_and_removed_devices_are_refused_on_every_protocol() {
     assert!(!created);
     assert_eq!(DeviceId::from(c_key.public()), c_id);
     let removed = raw_endpoint(&relay, c_key).await;
+    let a_roster = a.debug_roster();
     for target in [&a, &b] {
+        // It shows its stale roster, as the device itself would.
         let conn = removed.connect(addr_of(target), ALPN_SYNC).await.unwrap();
-        let reject = try_sync(&conn, circle.as_bytes(), None)
+        let shown = try_sync(&conn, Some(&c_roster))
             .await
-            .expect("a reject frame");
-        assert_eq!(reject.code, proto::RejectCode::NotMember as i32);
-        // The rejection carries the removal, so the device can learn it.
-        let op =
-            ferrybeam_core::op::Op::verify(reject.removal.as_ref().expect("the removal")).unwrap();
-        assert!(matches!(
-            op.body,
-            ferrybeam_core::op::OpBody::MemberRemove { device, .. } if device == c_id
-        ));
+            .expect("the roster, to learn the removal from");
+        // The answer carries the removal, so the device can learn it.
+        assert!(shown.records.iter().any(|r| r.subject == c_id
+            && r.status == Status::Removed
+            && r.writer == a.id()
+            && r.verify()));
+        let closed = tokio::time::timeout(Duration::from_secs(10), conn.closed()).await;
+        assert!(closed.is_ok(), "the connection is closed");
         assert!(!try_xfer(&removed, addr_of(target), item).await);
     }
     removed.close().await;
@@ -510,16 +500,15 @@ async fn strangers_and_removed_devices_are_refused_on_every_protocol() {
         "no file byte for non-members"
     );
     assert_eq!(
-        a.debug_log_tip(c_id).0,
-        c_log_len,
-        "nothing signed with the removed key was taken"
+        a.debug_roster().records,
+        a_roster.records,
+        "the stale roster brought nothing back"
     );
 
     // 3. When gamma itself comes back it finds out and starts over alone.
     let c = c_stopped.start().await;
     let ok = wait_until(LONG, || c.member_count() == 1).await;
     assert!(ok, "gamma: {:?}", c.circle());
-    assert_ne!(c.circle().unwrap().id, circle);
     assert_eq!(a.member_count(), 2);
     // a and b are (still, or again) connected. On which path is up to
     // iroh: under load it can be the relay for a while.
@@ -591,8 +580,8 @@ async fn mailbox_envelopes_and_direct_sync_give_the_same_result() {
     let b = Peer::start("beta", Opts::relay(&relay)).await;
     pair(&a, &b).await;
     let b_id = b.id();
-    // Operations written while beta was still connecting (its own
-    // `MemberAdd`, for one) may have been mailed; start from a clean slate.
+    // The roster may have been mailed while beta was still connecting
+    // (the pairing changed it); start from a clean slate.
     mailbox.take(&b_id);
     let online = a.say("while both are online");
     b.wait_holds(online).await;
@@ -685,7 +674,6 @@ async fn mailbox_envelopes_and_direct_sync_give_the_same_result() {
     assert_eq!(a.texts().len(), 4);
     assert_eq!(a.texts(), b.texts());
     assert_eq!(a.item_ids(), b.item_ids());
-    assert_eq!(a.debug_op_count(), b.debug_op_count());
     assert_eq!(b.texts()[2], huge);
 
     // Reserved for phase two.

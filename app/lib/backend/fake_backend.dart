@@ -84,7 +84,6 @@ class FakeBackend implements FerryBeamBackend {
 
   late DeviceInfo _self;
   late NodeSettings _settings;
-  String _circleId = 'a4c1e9f02b7d4e63805f1a2b3c4d5e6f';
   bool _started = false;
 
   /// Tickets that were made and neither used nor voided, oldest first.
@@ -155,7 +154,6 @@ class FakeBackend implements FerryBeamBackend {
 
   @override
   Future<Circle> circle() async => Circle(
-    id: _circleId,
     members: [
       _members[selfId]!,
       for (final m in _members.values.where((m) => !m.isSelf))
@@ -240,12 +238,7 @@ class FakeBackend implements FerryBeamBackend {
       name: chinese ? '书房台式机' : 'Study desktop',
       platform: DevicePlatform.windows,
     );
-    if (_members.length <= 1) {
-      // On its own, this device moves to the other one's devices: the
-      // messages here stay here (docs/p2p-design.md 3).
-      _circleId = 'd7e2b1a09c8f4e6d5b3a2c1f0e9d8c7b';
-    }
-    // With devices of its own it stays, and the other device joins them.
+    // The two devices (and whatever devices each had) are one group now.
     _addMember(other, PeerConnection.direct);
     _events.add(const CircleChanged());
     _events.add(

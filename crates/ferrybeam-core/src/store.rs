@@ -1,20 +1,14 @@
-//! SQLite storage: the ledger (membership log), the messages, the
-//! deliveries and the local state of files.
+//! SQLite storage: the device roster, the messages, the deliveries and the
+//! local state of files.
 //!
-//! All state lives in one database file. The ledger (`ops`) holds the
-//! membership changes and device information of every device, one
-//! hash-chained log per device; the membership (`roots`, `mops`, `removed`,
-//! `members`) is derived from it and updated in the same transaction as the
-//! insert that causes the change (rules in [`crate::membership`]).
-//! Messages (texts, file entries, retractions) are not part of the ledger:
-//! they live in `msgs` and travel between their author and recipients only
-//! (see the `msgs` submodule and `docs/p2p-design.md`).
-//!
-//! Each device's log is only ever extended at its end: an operation is
-//! committed when it links to the last committed operation of its author.
-//! Operations that arrive early wait in `pending`. A device is the
-//! authority on its own log: when it presents a log that does not agree
-//! with the copy held here, the copy is dropped and fetched again.
+//! All state lives in one database file. The roster (who is a member, see
+//! [`crate::roster`]) is held in memory and written to the `roster` and
+//! `profiles` tables in the same transaction as what a change of it causes
+//! (deliveries to devices that are out are cancelled). Every membership
+//! decision is made by [`Roster`]; this module only stores its rows.
+//! Messages (texts, file entries, retractions) live in `msgs` and travel
+//! between their author and recipients only (see the `msgs` submodule and
+//! `docs/p2p-design.md`).
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -28,91 +22,48 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use crate::{
     error::{Error, ErrorCode, Result},
     hlc::{self, Hlc},
-    membership::{self, Hash as Tag, MemberOp, ZERO},
-    op::{Op, OpBody},
-    proto,
+    roster::{self, Hello, Profile, Record, Roster, Status},
     types::{
-        CircleId, ConnState, DeviceId, FileItem, FileState, ItemContent, ItemId, Platform,
-        TimelineItem,
+        ConnState, DeviceId, FileItem, FileState, ItemContent, ItemId, Platform, TimelineItem,
     },
 };
 
 /// Layout of the database. A database with any other layout is refused
 /// (the user deletes the data directory).
-const SCHEMA_VERSION: i64 = 6;
+const SCHEMA_VERSION: i64 = 7;
 
 const SCHEMA: &str = r#"
 CREATE TABLE meta (key TEXT PRIMARY KEY, value BLOB NOT NULL) WITHOUT ROWID;
 CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
--- Verified, gap-free logs: every row links to the previous one by hash.
-CREATE TABLE ops (
-    author BLOB NOT NULL,
-    seq INTEGER NOT NULL,
-    ts INTEGER NOT NULL,
-    kind INTEGER NOT NULL,
-    hash BLOB NOT NULL,
-    payload BLOB NOT NULL,
+-- The roster: the newest membership record each writer wrote about each
+-- device (status 1 = present, 2 = removed), as signed. `current`: this is
+-- the newest record about its subject, the one that says what it is now.
+CREATE TABLE roster (
+    subject BLOB NOT NULL,
+    writer BLOB NOT NULL,
+    status INTEGER NOT NULL,
+    stamp INTEGER NOT NULL,
     sig BLOB NOT NULL,
-    PRIMARY KEY (author, seq)
+    current INTEGER NOT NULL,
+    PRIMARY KEY (subject, writer)
 ) WITHOUT ROWID;
-CREATE INDEX ops_kind ON ops (kind, author, seq);
-CREATE TABLE chains (author BLOB PRIMARY KEY, contig INTEGER NOT NULL, tip BLOB NOT NULL) WITHOUT ROWID;
--- Signed operations that cannot be linked to their author's log yet.
-CREATE TABLE pending (
-    author BLOB NOT NULL,
-    hash BLOB NOT NULL,
-    seq INTEGER NOT NULL,
-    prev BLOB NOT NULL,
-    payload BLOB NOT NULL,
-    sig BLOB NOT NULL,
-    PRIMARY KEY (author, hash)
-) WITHOUT ROWID;
-CREATE INDEX pending_seq ON pending (author, seq);
--- Devices that are members of the current circle without an admission:
--- this device on a circle of its own; the members its host listed when it
--- joined.
-CREATE TABLE roots (device BLOB PRIMARY KEY) WITHOUT ROWID;
--- Membership operations of the current circle: from the logs held, and
--- admissions / removals members presented on their own.
-CREATE TABLE mops (
-    hash BLOB PRIMARY KEY,
-    author BLOB NOT NULL,
-    device BLOB NOT NULL,
-    removal INTEGER NOT NULL,
-    ts INTEGER NOT NULL,
-    payload BLOB NOT NULL,
-    sig BLOB NOT NULL
-) WITHOUT ROWID;
--- The devices that are removed now (their latest removal is newer than
--- their latest admission), with that removal. A new admission, signed by a
--- member through a new pairing, takes a device off it.
-CREATE TABLE removed (device BLOB PRIMARY KEY, ts INTEGER NOT NULL, payload BLOB NOT NULL, sig BLOB NOT NULL) WITHOUT ROWID;
-CREATE TABLE devinfo (
-    device BLOB PRIMARY KEY,
+-- The newest profile each device wrote about itself. `live`: part of the
+-- roster now. The others are kept for their names only (messages of
+-- devices this one was in a group with still show who wrote them).
+CREATE TABLE profiles (
+    subject BLOB PRIMARY KEY,
     name TEXT NOT NULL,
     platform TEXT NOT NULL,
     relay_url TEXT NOT NULL,
-    seq INTEGER NOT NULL
+    stamp INTEGER NOT NULL,
+    sig BLOB NOT NULL,
+    live INTEGER NOT NULL
 ) WITHOUT ROWID;
--- The last name and platform seen for every device, kept across circles
--- (messages of former members still show who wrote them).
-CREATE TABLE names (device BLOB PRIMARY KEY, name TEXT NOT NULL, platform TEXT NOT NULL) WITHOUT ROWID;
-CREATE TRIGGER names_ins AFTER INSERT ON devinfo WHEN NEW.name != '' BEGIN
-    INSERT INTO names (device, name, platform) VALUES (NEW.device, NEW.name, NEW.platform)
-        ON CONFLICT (device) DO UPDATE SET name = excluded.name, platform = excluded.platform;
-END;
-CREATE TRIGGER names_upd AFTER UPDATE ON devinfo WHEN NEW.name != '' BEGIN
-    INSERT INTO names (device, name, platform) VALUES (NEW.device, NEW.name, NEW.platform)
-        ON CONFLICT (device) DO UPDATE SET name = excluded.name, platform = excluded.platform;
-END;
--- Result of the evaluation: admitted and removed devices.
-CREATE TABLE members (device BLOB PRIMARY KEY, active INTEGER NOT NULL) WITHOUT ROWID;
 -- Every message this device holds (its own and those sent to it), with
 -- the signed bytes and the fields shown in the timeline.
 CREATE TABLE msgs (
     author BLOB NOT NULL,
     stamp INTEGER NOT NULL,
-    circle BLOB NOT NULL,
     kind INTEGER NOT NULL,
     to_all INTEGER NOT NULL,
     payload BLOB NOT NULL,
@@ -153,9 +104,6 @@ CREATE TABLE deliveries (
 CREATE INDEX deliveries_state ON deliveries (state, recipient, stamp);
 -- Messages deleted or withdrawn here: they never come back.
 CREATE TABLE gone (author BLOB NOT NULL, stamp INTEGER NOT NULL, PRIMARY KEY (author, stamp)) WITHOUT ROWID;
--- The removal that took this device out of a circle (its own when it
--- left): shown to a former member that still connects. A few circles.
-CREATE TABLE farewells (circle BLOB PRIMARY KEY, payload BLOB NOT NULL, sig BLOB NOT NULL, saved_ms INTEGER NOT NULL) WITHOUT ROWID;
 -- Retractions that arrived before the message they withdraw.
 CREATE TABLE retracts (
     target_author BLOB NOT NULL,
@@ -193,36 +141,9 @@ CREATE TABLE peer_addrs (
     seen_ms INTEGER NOT NULL,
     PRIMARY KEY (device, addr)
 ) WITHOUT ROWID;
--- Ledger operations of this device waiting to be mailed to a member
--- (messages wait in `deliveries`).
-CREATE TABLE outbox (
-    recipient BLOB NOT NULL,
-    author BLOB NOT NULL,
-    seq INTEGER NOT NULL,
-    added_ms INTEGER NOT NULL,
-    PRIMARY KEY (recipient, author, seq)
-) WITHOUT ROWID;
--- Size of the waiting area per author (and in total, under the empty
--- author), kept up to date by triggers so a limit check costs one lookup.
--- `touched`: when an operation of the author was last put there.
-CREATE TABLE pending_stats (
-    author BLOB PRIMARY KEY,
-    n INTEGER NOT NULL,
-    bytes INTEGER NOT NULL,
-    touched INTEGER NOT NULL DEFAULT 0
-) WITHOUT ROWID;
-CREATE INDEX pending_stats_touched ON pending_stats (touched);
-CREATE TRIGGER pending_stats_ins AFTER INSERT ON pending BEGIN
-    INSERT INTO pending_stats (author, n, bytes) VALUES (NEW.author, 1, length(NEW.payload))
-        ON CONFLICT (author) DO UPDATE SET n = n + 1, bytes = bytes + excluded.bytes;
-    INSERT INTO pending_stats (author, n, bytes) VALUES (x'', 1, length(NEW.payload))
-        ON CONFLICT (author) DO UPDATE SET n = n + 1, bytes = bytes + excluded.bytes;
-END;
-CREATE TRIGGER pending_stats_del AFTER DELETE ON pending BEGIN
-    UPDATE pending_stats SET n = n - 1, bytes = bytes - length(OLD.payload)
-        WHERE author = OLD.author OR author = x'';
-    DELETE FROM pending_stats WHERE author = OLD.author AND author != x'' AND n <= 0;
-END;
+-- Devices the roster has to be mailed to (it changed while they were not
+-- connected). Messages wait in `deliveries`.
+CREATE TABLE outbox (recipient BLOB PRIMARY KEY, added_ms INTEGER NOT NULL) WITHOUT ROWID;
 "#;
 
 /// Folder of the data directory that holds the files FerryBeam keeps
@@ -297,23 +218,10 @@ fn is_internal_text(text: &str) -> bool {
     !Path::new(text).is_absolute()
 }
 
-/// One ledger operation waiting to be mailed to a member.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct OutboxEntry {
-    /// Member the operation is for.
-    pub recipient: DeviceId,
-    /// Author of the operation.
-    pub author: DeviceId,
-    /// Sequence number of the operation.
-    pub seq: u64,
-    /// When it was queued (Unix milliseconds).
-    pub added_ms: u64,
-}
-
 /// Most direct addresses remembered per peer.
 const MAX_PEER_ADDRS: usize = 8;
 
-/// Membership row of a device known to the circle.
+/// A device of the roster with what its profile says.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MemberRow {
     /// Device id.
@@ -326,17 +234,6 @@ pub struct MemberRow {
     pub platform: Platform,
     /// Announced relay url.
     pub relay_url: Option<String>,
-}
-
-/// What a joining device receives from its host, and trusts.
-#[derive(Clone, Debug)]
-pub struct Snapshot {
-    /// Circle id.
-    pub circle: CircleId,
-    /// The members: `(device, name, platform, relay url)`.
-    pub names: Vec<(DeviceId, String, Platform, Option<String>)>,
-    /// The list of removed devices (one removal each).
-    pub removals: Vec<Op>,
 }
 
 /// The user's answer to "send this file over the slow line?". It is asked
@@ -455,37 +352,20 @@ pub struct LocalSource {
     pub mtime_ns: i64,
 }
 
-/// What a batch of operations changed.
+/// What a change of the roster did.
 #[derive(Debug, Default)]
-pub struct Outcome {
-    /// Operations that were new and are now stored (in application order).
-    pub applied: Vec<Op>,
-    /// This device's messages whose deliveries were cancelled because the
-    /// recipient was removed (or the circle changed).
-    pub cancelled: Vec<ItemId>,
-    /// The member table changed (membership or device info).
-    pub members_changed: bool,
+pub struct RosterOutcome {
+    /// The roster is not what it was (members, or a profile).
+    pub changed: bool,
     /// Devices that became members.
     pub added_members: Vec<DeviceId>,
     /// Devices that stopped being members.
     pub removed_members: Vec<DeviceId>,
-    /// This device was removed from the circle.
-    pub removed_self: bool,
-    /// Operations refused (their author was removed).
-    pub refused: usize,
-    /// Payload bytes newly put into the waiting area (operations that
-    /// cannot be linked to their author's log yet).
-    pub stashed_bytes: u64,
-    /// Devices whose log held here was dropped because they presented
-    /// another one themselves: peers have to send them again.
-    pub rewound: Vec<DeviceId>,
-}
-
-impl Outcome {
-    /// True when nothing was stored.
-    pub fn is_noop(&self) -> bool {
-        self.applied.is_empty()
-    }
+    /// This device was in a group and is on its own now.
+    pub left_group: bool,
+    /// This device's messages whose deliveries were cancelled because the
+    /// recipient is not a member any more.
+    pub cancelled: Vec<ItemId>,
 }
 
 fn blob(id: &DeviceId) -> &[u8] {
@@ -538,6 +418,8 @@ impl std::ops::DerefMut for ConnGuard<'_> {
 /// The database of one node.
 pub struct Store {
     conn: Mutex<Option<Connection>>,
+    /// The roster as stored. Locked before `conn` where both are needed.
+    roster: Mutex<Roster>,
     me: DeviceId,
     paths: PathCodec,
 }
@@ -584,8 +466,19 @@ impl Store {
                  delete the data directory to start over"
             )));
         }
+        match meta_get(&conn, "device")? {
+            None => meta_set(&conn, "device", me.as_bytes())?,
+            Some(owner) if owner == me.as_bytes() => {}
+            Some(_) => {
+                return Err(Error::Storage(
+                    "the database belongs to a different device key".into(),
+                ))
+            }
+        }
+        let roster = load_roster(&conn, me)?;
         Ok(Self {
             conn: Mutex::new(Some(conn)),
+            roster: Mutex::new(roster),
             me,
             paths: PathCodec::new(root),
         })
@@ -623,39 +516,90 @@ impl Store {
         self.me
     }
 
-    // ------------------------------------------------------------ circle
+    // ------------------------------------------------------------ roster
 
-    /// Creates the solo circle on first start. Returns true when created.
-    pub fn ensure_circle(&self, name: &str, platform: Platform) -> Result<bool> {
+    fn roster(&self) -> MutexGuard<'_, Roster> {
+        // The roster is replaced as a whole after its rows were stored, so
+        // a poisoned lock still guards a consistent value.
+        self.roster.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Applies `change` to the roster and stores the result together with
+    /// what follows from it (deliveries to devices that are not members any
+    /// more are cancelled), all or nothing.
+    fn change_roster<T>(
+        &self,
+        change: impl FnOnce(&mut Roster) -> T,
+    ) -> Result<(T, RosterOutcome)> {
+        let mut held = self.roster();
+        let mut next = held.clone();
+        let value = change(&mut next);
+        let mut outcome = RosterOutcome::default();
+        if next == *held {
+            // Still fails once the database is closed.
+            drop(self.lock()?);
+            return Ok((value, outcome));
+        }
+        let rows_changed = next.hello() != held.hello();
         let mut conn = self.lock()?;
         let tx = conn.transaction()?;
-        if meta_get(&tx, "circle_id")?.is_some() {
+        save_roster(&tx, &next)?;
+        if rows_changed {
+            let before: BTreeSet<DeviceId> = held.members().into_iter().collect();
+            let after: BTreeSet<DeviceId> = next.members().into_iter().collect();
+            outcome.changed = true;
+            outcome.added_members = after.difference(&before).copied().collect();
+            outcome.removed_members = before.difference(&after).copied().collect();
+            outcome.left_group = !held.known().is_empty() && next.known().is_empty();
+            outcome.cancelled = if outcome.left_group {
+                clear_group_state(&tx, self.me)?
+            } else {
+                msgs::cancel_to_non_members(&tx, self.me)?
+            };
+        }
+        tx.commit()?;
+        *held = next;
+        Ok((value, outcome))
+    }
+
+    /// On the first start: writes this device's profile. Returns true when
+    /// it did.
+    pub fn init_profile(&self, secret: &SecretKey, name: &str, platform: Platform) -> Result<bool> {
+        if self.roster().profile(&self.me).is_some() {
             return Ok(false);
         }
-        meta_set(&tx, "circle_id", CircleId::random().as_bytes())?;
-        tx.execute("INSERT INTO roots (device) VALUES (?1)", [blob(&self.me)])?;
-        tx.execute(
-            "INSERT OR REPLACE INTO devinfo (device, name, platform, relay_url, seq) VALUES (?1, ?2, ?3, '', 0)",
-            params![blob(&self.me), name, platform.as_str()],
-        )?;
-        evaluate_members(&tx)?;
-        tx.commit()?;
+        self.set_profile(secret, name, platform, None, hlc::wall_ms())?;
         Ok(true)
     }
 
-    /// Current circle id.
-    pub fn circle_id(&self) -> Result<CircleId> {
-        let conn = self.lock()?;
-        circle_id(&conn)
+    fn row(roster: &Roster, device: DeviceId) -> MemberRow {
+        let profile = roster.profile(&device);
+        MemberRow {
+            device,
+            active: roster.is_member(&device),
+            name: profile
+                .map(|p| p.name.clone())
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| device.short()),
+            platform: profile.map(Profile::platform).unwrap_or(Platform::Cli),
+            relay_url: profile.and_then(|p| p.relay_url.clone()),
+        }
     }
 
-    /// All known devices of the circle, members and removed ones.
+    /// This device and every device the roster has a record about (members
+    /// and removed ones), by name.
     pub fn all_members(&self) -> Result<Vec<MemberRow>> {
-        let conn = self.lock()?;
-        load_members(&conn)
+        drop(self.lock()?);
+        let roster = self.roster();
+        let mut rows: Vec<MemberRow> = std::iter::once(self.me)
+            .chain(roster.known())
+            .map(|d| Self::row(&roster, d))
+            .collect();
+        rows.sort_by(|a, b| a.name.cmp(&b.name).then(a.device.cmp(&b.device)));
+        Ok(rows)
     }
 
-    /// Members only.
+    /// Members only (this device included).
     pub fn active_members(&self) -> Result<Vec<MemberRow>> {
         Ok(self
             .all_members()?
@@ -664,470 +608,157 @@ impl Store {
             .collect())
     }
 
-    /// One member row.
+    /// One row: this device, or a device the roster has a record about.
     pub fn member(&self, device: &DeviceId) -> Result<Option<MemberRow>> {
-        let conn = self.lock()?;
-        load_member(&conn, device)
+        drop(self.lock()?);
+        let roster = self.roster();
+        let listed = *device == self.me || roster.record(device).is_some();
+        Ok(listed.then(|| Self::row(&roster, *device)))
     }
 
-    /// True when `device` is a member in the local view.
+    /// True when `device` is a member (this device is).
     pub fn is_active_member(&self, device: &DeviceId) -> Result<bool> {
-        Ok(self.member(device)?.is_some_and(|m| m.active))
+        drop(self.lock()?);
+        Ok(self.roster().is_member(device))
     }
 
-    /// True when `device` is on the circle's list of removed devices.
-    pub fn is_removed(&self, device: &DeviceId) -> Result<bool> {
-        let conn = self.lock()?;
-        is_removed(&conn, device)
+    /// What the roster says about `peer`.
+    pub fn verdict(&self, peer: &DeviceId) -> roster::Verdict {
+        self.roster().verdict(peer)
     }
 
-    /// The circle's list of removed devices.
-    pub fn removed(&self) -> Result<BTreeSet<DeviceId>> {
-        let conn = self.lock()?;
-        removed_set(&conn)
+    /// The whole roster, as sent to other devices.
+    pub fn roster_hello(&self) -> Hello {
+        self.roster().hello()
     }
 
-    /// The devices on the list of removed devices, the most recently
-    /// removed first, at most `limit` of them.
-    pub fn recently_removed(&self, limit: usize) -> Result<Vec<DeviceId>> {
-        let conn = self.lock()?;
-        let mut stmt =
-            conn.prepare_cached("SELECT device FROM removed ORDER BY ts DESC LIMIT ?1")?;
-        let rows = stmt.query_map([limit as i64], |r| device_from_row(r.get(0)?))?;
-        let mut out = Vec::new();
-        for row in rows {
-            out.push(row?);
-        }
-        Ok(out)
+    /// The record that says this device was removed or left, while it has
+    /// not been paired again (see [`Roster::own_removal`]).
+    pub fn own_removal(&self) -> Option<Record> {
+        self.roster().own_removal().cloned()
     }
 
-    /// The removal that put `device` on the list of removed devices.
-    pub fn removal_of(&self, device: &DeviceId) -> Result<Option<Op>> {
-        let conn = self.lock()?;
-        let row: Option<(Vec<u8>, Vec<u8>)> = conn
-            .query_row(
-                "SELECT payload, sig FROM removed WHERE device = ?1",
-                [blob(device)],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?;
-        row.map(|(payload, sig)| Op::from_stored(payload, sig))
-            .transpose()
+    /// Every device the roster has a record about: the members first, then
+    /// the removed ones, the most recently removed first.
+    pub fn known_devices(&self) -> Vec<DeviceId> {
+        let roster = self.roster();
+        let mut removed: Vec<(u64, DeviceId)> = roster
+            .known()
+            .into_iter()
+            .filter(|d| !roster.is_member(d))
+            .map(|d| (roster.record(&d).map(|r| r.stamp).unwrap_or(0), d))
+            .collect();
+        removed.sort_by(|a, b| b.cmp(a));
+        let mut out = roster.members();
+        out.extend(removed.into_iter().map(|(_, d)| d));
+        out
     }
 
-    /// The `MemberAdd` operation that admitted this device to the current
-    /// circle when it joined (shown to members that have not synced it
-    /// yet). `None` on a circle of its own.
-    pub fn membership_proof(&self) -> Result<Option<proto::SignedOp>> {
-        let conn = self.lock()?;
-        let Some(bytes) = meta_get(&conn, "join_op")? else {
-            return Ok(None);
-        };
-        use prost::Message;
-        Ok(proto::SignedOp::decode(bytes.as_slice()).ok())
-    }
-
-    /// What a joining device is told by its host: the members and the list
-    /// of removed devices.
-    pub fn snapshot(&self) -> Result<Snapshot> {
-        let conn = self.lock()?;
-        let mut removals = Vec::new();
-        {
-            let mut stmt = conn.prepare("SELECT payload, sig FROM removed")?;
-            let rows = stmt.query_map([], |r| {
-                Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?))
-            })?;
-            for row in rows {
-                let (payload, sig) = row?;
-                removals.push(Op::from_stored(payload, sig)?);
-            }
-        }
-        Ok(Snapshot {
-            circle: circle_id(&conn)?,
-            names: load_members(&conn)?
-                .into_iter()
-                .filter(|m| m.active)
-                .map(|m| (m.device, m.name, m.platform, m.relay_url))
-                .collect(),
-            removals,
-        })
-    }
-
-    /// Enters the circle described by `snapshot`, whose host signed
-    /// `add_op` for this device. The members it lists are members here from
-    /// this moment (the host was paired with in person); the logs follow by
-    /// sync. Nothing this device holds of its messages is deleted;
-    /// deliveries to the old circle that did not get through are cancelled.
-    /// Its own log continues.
-    pub fn adopt_circle(&self, snapshot: &Snapshot, add_op: &Op) -> Result<Outcome> {
-        let mut conn = self.lock()?;
-        let tx = conn.transaction()?;
-        let before = Before::load(&tx)?;
-        meta_set(&tx, "circle_id", snapshot.circle.as_bytes())?;
-        let cancelled = clear_circle_state(&tx, self.me)?;
-        for (device, name, platform, relay_url) in &snapshot.names {
-            tx.execute(
-                "INSERT OR IGNORE INTO roots (device) VALUES (?1)",
-                [blob(device)],
-            )?;
-            if *device == self.me {
-                continue;
-            }
-            tx.execute(
-                "INSERT INTO devinfo (device, name, platform, relay_url, seq) VALUES (?1, ?2, ?3, ?4, 0) \
-                 ON CONFLICT (device) DO UPDATE SET name = excluded.name, platform = excluded.platform, \
-                 relay_url = excluded.relay_url WHERE devinfo.seq = 0",
-                params![
-                    blob(device),
-                    name,
-                    platform.as_str(),
-                    relay_url.clone().unwrap_or_default()
-                ],
-            )?;
-        }
-        tx.execute(
-            "INSERT OR IGNORE INTO roots (device) VALUES (?1)",
-            [blob(&self.me)],
-        )?;
-        for op in &snapshot.removals {
-            if let Some(m) = op.as_member_op(&snapshot.circle).filter(|m| m.removal) {
-                if m.device != self.me {
-                    tx.execute(
-                        "INSERT OR IGNORE INTO removed (device, ts, payload, sig) VALUES (?1, ?2, ?3, ?4)",
-                        params![blob(&m.device), to_i64(op.ts)?, op.payload, op.signature],
-                    )?;
-                }
-            }
-        }
-        {
-            use prost::Message;
-            meta_set(&tx, "join_op", &add_op.to_signed().encode_to_vec())?;
-        }
-        evaluate_members(&tx)?;
-        let mut outcome = Outcome {
-            cancelled,
-            ..Outcome::default()
-        };
-        finish_outcome(&tx, self.me, &before, &mut outcome)?;
-        outcome.members_changed = true;
-        outcome.removed_self = false;
-        tx.commit()?;
-        Ok(outcome)
-    }
-
-    /// Starts a circle of this device's own. Nothing this device holds of
-    /// its messages is deleted; deliveries that did not get through are
-    /// cancelled (returned). `farewell`: the removal that took this device
-    /// out of the circle it is in (its own when it leaves), kept and shown
-    /// to former members that still connect.
-    pub fn reset_to_solo(&self, farewell: Option<&Op>) -> Result<Vec<ItemId>> {
-        let mut conn = self.lock()?;
-        let tx = conn.transaction()?;
-        if let Some(op) = farewell {
-            tx.execute(
-                "INSERT OR REPLACE INTO farewells (circle, payload, sig, saved_ms) VALUES (?1, ?2, ?3, ?4)",
-                params![
-                    circle_id(&tx)?.as_bytes().as_slice(),
-                    op.payload,
-                    op.signature,
-                    to_i64(hlc::wall_ms())?
-                ],
-            )?;
-            tx.execute(
-                "DELETE FROM farewells WHERE circle NOT IN \
-                 (SELECT circle FROM farewells ORDER BY saved_ms DESC LIMIT ?1)",
-                [MAX_FAREWELLS],
-            )?;
-        }
-        meta_set(&tx, "circle_id", CircleId::random().as_bytes())?;
-        let cancelled = clear_circle_state(&tx, self.me)?;
-        tx.execute("INSERT INTO roots (device) VALUES (?1)", [blob(&self.me)])?;
-        evaluate_members(&tx)?;
-        tx.commit()?;
-        Ok(cancelled)
-    }
-
-    /// The removal that took this device out of `circle` (see
-    /// [`Store::reset_to_solo`]).
-    pub fn farewell_for(&self, circle: &CircleId) -> Result<Option<Op>> {
-        let conn = self.lock()?;
-        let row: Option<(Vec<u8>, Vec<u8>)> = conn
-            .query_row(
-                "SELECT payload, sig FROM farewells WHERE circle = ?1",
-                [circle.as_bytes().as_slice()],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?;
-        row.map(|(payload, sig)| Op::from_stored(payload, sig))
-            .transpose()
-    }
-
-    // ------------------------------------------------------------ log
-
-    /// Appends a new local ledger operation: assigns the next sequence
-    /// number and a fresh timestamp, links it to the previous one, signs,
-    /// stores and applies it.
-    pub fn append_local(&self, secret: &SecretKey, body: OpBody) -> Result<(Op, Outcome)> {
-        let mut conn = self.lock()?;
-        let tx = conn.transaction()?;
-        let (op, outcome) = append_in_tx(&tx, self.me, secret, body)?;
-        tx.commit()?;
-        Ok((op, outcome))
-    }
-
-    /// Admits `device` to the circle (this device must be a member).
-    pub fn append_member_add(
+    /// Takes in a roster (or rows of one) received from another device or
+    /// the mailbox: section 3 of `docs/roster-design.md`.
+    pub fn merge_roster(
         &self,
         secret: &SecretKey,
-        device: DeviceId,
+        hello: &Hello,
+        now_ms: u64,
+    ) -> Result<RosterOutcome> {
+        self.check_key(secret)?;
+        Ok(self.change_roster(|r| r.merge(secret, hello, now_ms))?.1)
+    }
+
+    /// Writes this device's profile (name, platform, relay url).
+    pub fn set_profile(
+        &self,
+        secret: &SecretKey,
         name: &str,
         platform: Platform,
-    ) -> Result<(Op, Outcome)> {
-        let mut conn = self.lock()?;
-        let tx = conn.transaction()?;
-        let body = member_add_body(&tx, self.me, device, name, platform)?;
-        let (op, outcome) = append_in_tx(&tx, self.me, secret, body)?;
-        tx.commit()?;
-        Ok((op, outcome))
+        relay_url: Option<&str>,
+        now_ms: u64,
+    ) -> Result<RosterOutcome> {
+        if name.len() > roster::MAX_DEVICE_NAME_BYTES {
+            return Err(Error::TooLarge("device name is too long".into()));
+        }
+        if relay_url.is_some_and(|u| u.len() > roster::MAX_URL_BYTES) {
+            return Err(Error::TooLarge("relay url is too long".into()));
+        }
+        self.check_key(secret)?;
+        Ok(self
+            .change_roster(|r| r.set_profile(secret, name, platform, relay_url, now_ms))?
+            .1)
     }
 
-    /// Signs the admission of `device` for the next position of this
-    /// device's log without storing it: it is committed with
-    /// [`Store::commit_member_add`] once the device confirmed that it
-    /// joined, and simply dropped otherwise.
-    pub fn sign_member_add(
+    fn check_key(&self, secret: &SecretKey) -> Result<()> {
+        if DeviceId::from(secret.public()) != self.me {
+            return Err(Error::InvalidState(
+                "secret key does not belong to this store".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Removes `device` from the group. `None`: it is not a member (or is
+    /// this device), nothing changed.
+    pub fn remove_member(
         &self,
         secret: &SecretKey,
-        device: DeviceId,
-        name: &str,
-        platform: Platform,
-    ) -> Result<Op> {
-        let conn = self.lock()?;
-        let body = member_add_body(&conn, self.me, device, name, platform)?;
-        let (contig, tip) = chain_of(&conn, &self.me)?;
-        let ts = load_hlc(&conn)?.tick(hlc::wall_ms());
-        Op::create(secret, contig + 1, ts, tip, body)
+        device: &DeviceId,
+        now_ms: u64,
+    ) -> Result<Option<(Record, RosterOutcome)>> {
+        self.check_key(secret)?;
+        let (record, outcome) = self.change_roster(|r| r.remove(secret, device, now_ms))?;
+        Ok(record.map(|r| (r, outcome)))
     }
 
-    /// Commits an admission signed by [`Store::sign_member_add`]. If this
-    /// device's log moved on meanwhile, the admission is signed again at
-    /// the current end. Whatever was held of the admitted device's log
-    /// goes (it may be a device that was paired before under the same
-    /// identity: its new log is fetched instead).
-    pub fn commit_member_add(&self, secret: &SecretKey, op: &Op) -> Result<Outcome> {
-        let OpBody::MemberAdd {
-            device,
-            name,
-            platform,
-            ..
-        } = &op.body
-        else {
-            return Err(Error::InvalidArgument("not an admission".into()));
-        };
-        {
-            let mut conn = self.lock()?;
-            let tx = conn.transaction()?;
-            forget_log(&tx, self.me, device)?;
-            tx.commit()?;
-        }
-        let outcome = self.ingest(std::slice::from_ref(op), None, hlc::wall_ms())?;
-        if outcome.applied.iter().any(|o| o.hash == op.hash) {
-            return Ok(outcome);
-        }
-        Ok(self.append_member_add(secret, *device, name, *platform)?.1)
+    /// Leaves the group: this device is on its own afterwards. Returns the
+    /// record to show the devices that were members.
+    pub fn leave(&self, secret: &SecretKey, now_ms: u64) -> Result<(Record, RosterOutcome)> {
+        self.check_key(secret)?;
+        self.change_roster(|r| r.leave(secret, now_ms))
     }
 
-    /// Removes `device` from the circle, for good (`device` may be this
-    /// device: it leaves).
-    pub fn append_member_remove(
+    /// Pairing, the device that showed the code, step 1 (of the roster only
+    /// the clock moves): see [`Roster::pair_host_accept`].
+    pub fn pair_host_accept(
         &self,
         secret: &SecretKey,
-        device: DeviceId,
-    ) -> Result<(Op, Outcome)> {
-        let mut conn = self.lock()?;
-        let tx = conn.transaction()?;
-        if !load_member(&tx, &device)?.is_some_and(|m| m.active) {
-            return Err(Error::NotMember);
-        }
-        let body = OpBody::MemberRemove {
-            circle: circle_id(&tx)?,
-            device,
-        };
-        let (op, outcome) = append_in_tx(&tx, self.me, secret, body)?;
-        tx.commit()?;
-        Ok((op, outcome))
+        joiner: &DeviceId,
+        req: &Hello,
+        now_ms: u64,
+    ) -> Result<(Hello, Record)> {
+        self.check_key(secret)?;
+        Ok(self
+            .change_roster(|r| r.pair_host_accept(secret, joiner, req, now_ms))?
+            .0)
     }
 
-    /// Stores and applies verified operations received from a peer (`from`:
-    /// the device at the other end of the connection) or the mailbox
-    /// (`None`). Duplicates are ignored; order does not matter: operations
-    /// that cannot be linked to their author's log yet wait until they can.
-    ///
-    /// * Nothing signed by a device on the list of removed devices is taken.
-    /// * A membership operation signed by a member takes effect at once,
-    ///   whether or not it links to the author's log yet.
-    /// * Where `from` itself presents an operation of its own log that does
-    ///   not agree with the copy held here, the copy is dropped and the
-    ///   operation taken (the device is the authority on its own log); the
-    ///   device is listed in `Outcome::rewound`. Anybody else's version of a
-    ///   log held here is ignored.
-    pub fn ingest(&self, ops: &[Op], from: Option<DeviceId>, now_ms: u64) -> Result<Outcome> {
-        let mut conn = self.lock()?;
-        let tx = conn.transaction()?;
-        let before = Before::load(&tx)?;
-        let mut outcome = Outcome::default();
-        let circle = circle_id(&tx)?;
-        let mut dirty = false;
-        for op in ops {
-            if counts_on_its_own(&tx, self.me, &circle, op)? {
-                dirty |= index_mop(&tx, &circle, op)?;
-            }
-            if is_removed(&tx, &op.author)? {
-                outcome.refused += 1;
-                continue;
-            }
-            ingest_one(
-                &tx,
-                self.me,
-                &circle,
-                op,
-                from,
-                now_ms,
-                &mut outcome,
-                &mut dirty,
-            )?;
-        }
-        settle(&tx, &circle, now_ms, &mut outcome, &mut dirty)?;
-        if dirty {
-            evaluate_members(&tx)?;
-        }
-        finish_outcome(&tx, self.me, &before, &mut outcome)?;
-        tx.commit()?;
-        Ok(outcome)
-    }
-
-    /// Takes in membership operations that came on their own (an
-    /// admission a device presents when it connects, the removal a peer
-    /// explains a refusal with): each counts when it belongs to the current
-    /// circle and its author is a member here (a removal of this device: see
-    /// `counts_on_its_own`). Nothing enters a log.
-    pub fn accept_member_ops(&self, ops: &[Op]) -> Result<Outcome> {
-        let mut conn = self.lock()?;
-        let tx = conn.transaction()?;
-        let before = Before::load(&tx)?;
-        let circle = circle_id(&tx)?;
-        let mut dirty = false;
-        for op in ops {
-            if counts_on_its_own(&tx, self.me, &circle, op)? {
-                dirty |= index_mop(&tx, &circle, op)?;
-            }
-        }
-        if dirty {
-            evaluate_members(&tx)?;
-        }
-        let mut outcome = Outcome::default();
-        finish_outcome(&tx, self.me, &before, &mut outcome)?;
-        tx.commit()?;
-        Ok(outcome)
-    }
-
-    /// `author` says its own log is `seq` long and ends in `tip`. If the
-    /// copy held here does not agree (it is longer, or has another
-    /// operation there), it is dropped: the author is the authority on its
-    /// log, and sends it again. Returns whether it was dropped.
-    pub fn drop_divergent_log(&self, author: &DeviceId, seq: u64, tip: &Tag) -> Result<bool> {
-        if *author == self.me {
-            return Ok(false);
-        }
-        let mut conn = self.lock()?;
-        let tx = conn.transaction()?;
-        let (contig, _) = chain_of(&tx, author)?;
-        let diverged =
-            contig > seq || (seq > 0 && contig >= seq && hash_at(&tx, author, seq)? != Some(*tip));
-        if diverged {
-            forget_log(&tx, self.me, author)?;
-            tx.commit()?;
-        }
-        Ok(diverged)
-    }
-
-    /// Version vector: how much of each log is held without gaps.
-    pub fn version_vector(&self) -> Result<BTreeMap<DeviceId, u64>> {
-        let conn = self.lock()?;
-        Ok(authors(&conn)?.into_iter().collect())
-    }
-
-    /// The version vector with the hash each log has at its position.
-    pub fn version_tips(&self) -> Result<Vec<(DeviceId, u64, Tag)>> {
-        let conn = self.lock()?;
-        let mut stmt = conn.prepare("SELECT author, contig, tip FROM chains WHERE author NOT IN (SELECT device FROM removed) ORDER BY author")?;
-        let rows = stmt.query_map([], |r| {
-            Ok((
-                device_from_row(r.get(0)?)?,
-                r.get::<_, i64>(1)? as u64,
-                r.get::<_, Vec<u8>>(2)?,
-            ))
-        })?;
-        let mut out = Vec::new();
-        for row in rows {
-            let (device, seq, tip) = row?;
-            out.push((device, seq, to_tag(&tip)?));
-        }
-        Ok(out)
-    }
-
-    /// Length of the verified, gap-free log held for `author`.
-    pub fn max_seq(&self, author: &DeviceId) -> Result<u64> {
-        let conn = self.lock()?;
-        Ok(chain_of(&conn, author)?.0)
-    }
-
-    /// Every log held (but those of removed devices: they are not passed on),
-    /// with its length.
-    pub fn authors(&self) -> Result<Vec<(DeviceId, u64)>> {
-        let conn = self.lock()?;
-        authors(&conn)
-    }
-
-    /// Operations of `author` with a sequence number in `after+1..=upto`,
-    /// ascending. Stops after `limit` operations or once `max_bytes` of
-    /// payload were collected (always returns at least one if there is one).
-    pub fn ops_after(
+    /// Pairing, the device that used the code: see
+    /// [`Roster::pair_joiner_commit`]. Returns `E2`.
+    pub fn pair_joiner_commit(
         &self,
-        author: &DeviceId,
-        after: u64,
-        upto: u64,
-        limit: usize,
-        max_bytes: usize,
-    ) -> Result<Vec<Op>> {
-        let conn = self.lock()?;
-        let mut stmt = conn.prepare(
-            "SELECT payload, sig FROM ops WHERE author = ?1 AND seq > ?2 AND seq <= ?3 ORDER BY seq LIMIT ?4",
-        )?;
-        let mut rows = stmt.query(params![
-            blob(author),
-            to_i64(after)?,
-            i64::try_from(upto).unwrap_or(i64::MAX),
-            limit as i64
-        ])?;
-        let mut out = Vec::new();
-        let mut bytes = 0usize;
-        while let Some(row) = rows.next()? {
-            let payload: Vec<u8> = row.get(0)?;
-            let sig: Vec<u8> = row.get(1)?;
-            bytes += payload.len();
-            out.push(Op::from_stored(payload, sig)?);
-            if bytes >= max_bytes {
-                break;
-            }
-        }
-        Ok(out)
+        secret: &SecretKey,
+        host: &DeviceId,
+        accept: &Hello,
+        e1: &Record,
+        now_ms: u64,
+    ) -> Result<(Record, RosterOutcome)> {
+        self.check_key(secret)?;
+        self.change_roster(|r| r.pair_joiner_commit(secret, host, accept, e1, now_ms))
     }
 
-    /// Number of stored operations (diagnostics and tests).
-    pub fn op_count(&self) -> Result<u64> {
-        let conn = self.lock()?;
-        Ok(conn.query_row("SELECT COUNT(*) FROM ops", [], |r| r.get::<_, i64>(0))? as u64)
+    /// Pairing, the device that showed the code, once the joiner confirmed:
+    /// see [`Roster::pair_host_commit`].
+    pub fn pair_host_commit(
+        &self,
+        secret: &SecretKey,
+        req: &Hello,
+        e1: &Record,
+        e2: &Record,
+        now_ms: u64,
+    ) -> Result<RosterOutcome> {
+        self.check_key(secret)?;
+        Ok(self
+            .change_roster(|r| r.pair_host_commit(secret, req, e1, e2, now_ms))?
+            .1)
     }
 
     // ------------------------------------------------------------ files
@@ -1422,50 +1053,37 @@ impl Store {
 
     // ------------------------------------------------------------ outbox
 
-    /// Queues ledger operations for offline delivery to `recipients`.
-    pub fn outbox_add(&self, recipients: &[DeviceId], ops: &[ItemId], now_ms: u64) -> Result<()> {
+    /// Notes that the roster has to be mailed to `recipients`.
+    pub fn outbox_add(&self, recipients: &[DeviceId], now_ms: u64) -> Result<()> {
         let mut conn = self.lock()?;
         let tx = conn.transaction()?;
         {
             let mut stmt = tx.prepare(
-                "INSERT OR IGNORE INTO outbox (recipient, author, seq, added_ms) \
-                 VALUES (?1, ?2, ?3, ?4)",
+                "INSERT INTO outbox (recipient, added_ms) VALUES (?1, ?2) \
+                 ON CONFLICT (recipient) DO UPDATE SET added_ms = excluded.added_ms",
             )?;
-            for r in recipients {
-                for op in ops {
-                    stmt.execute(params![
-                        blob(r),
-                        blob(&op.author),
-                        to_i64(op.seq)?,
-                        to_i64(now_ms)?
-                    ])?;
-                }
+            for r in recipients.iter().filter(|r| **r != self.me) {
+                stmt.execute(params![blob(r), to_i64(now_ms)?])?;
             }
         }
         tx.commit()?;
         Ok(())
     }
 
-    /// Every queued entry, by recipient, author and sequence.
-    pub fn outbox(&self) -> Result<Vec<OutboxEntry>> {
+    /// The devices the roster waits to be mailed to, with the time each was
+    /// noted (Unix milliseconds).
+    pub fn outbox(&self) -> Result<Vec<(DeviceId, u64)>> {
         let conn = self.lock()?;
-        let mut stmt = conn.prepare(
-            "SELECT recipient, author, seq, added_ms FROM outbox ORDER BY recipient, author, seq",
-        )?;
+        let mut stmt = conn.prepare("SELECT recipient, added_ms FROM outbox ORDER BY recipient")?;
         let rows = stmt.query_map([], |r| {
-            Ok(OutboxEntry {
-                recipient: device_from_row(r.get(0)?)?,
-                author: device_from_row(r.get(1)?)?,
-                seq: r.get::<_, i64>(2)? as u64,
-                added_ms: r.get::<_, i64>(3)? as u64,
-            })
+            Ok((device_from_row(r.get(0)?)?, r.get::<_, i64>(1)? as u64))
         })?;
         rows.collect::<rusqlite::Result<Vec<_>>>()
             .map_err(Into::into)
     }
 
-    /// Number of queued ledger operations plus messages still waiting to
-    /// be handed over (one per item and recipient).
+    /// Number of things still waiting to be handed over: rosters to mail
+    /// plus messages (one per item and recipient).
     pub fn outbox_len(&self) -> Result<u64> {
         let conn = self.lock()?;
         let n: i64 = conn.query_row(
@@ -1476,40 +1094,11 @@ impl Store {
         Ok(n as u64)
     }
 
-    /// Removes the given operations from the queue of `recipient`.
-    pub fn outbox_remove(&self, recipient: &DeviceId, ops: &[ItemId]) -> Result<()> {
-        let mut conn = self.lock()?;
-        let tx = conn.transaction()?;
-        {
-            let mut stmt =
-                tx.prepare("DELETE FROM outbox WHERE recipient = ?1 AND author = ?2 AND seq = ?3")?;
-            for op in ops {
-                stmt.execute(params![blob(recipient), blob(&op.author), to_i64(op.seq)?])?;
-            }
-        }
-        tx.commit()?;
-        Ok(())
-    }
-
-    /// Removes everything queued for `recipient`.
+    /// The roster reached `recipient` (or need not be mailed to it).
     pub fn outbox_clear(&self, recipient: &DeviceId) -> Result<()> {
         let conn = self.lock()?;
         conn.execute("DELETE FROM outbox WHERE recipient = ?1", [blob(recipient)])?;
         Ok(())
-    }
-
-    /// Loads one stored operation.
-    pub fn op_at(&self, author: &DeviceId, seq: u64) -> Result<Option<Op>> {
-        let conn = self.lock()?;
-        let row: Option<(Vec<u8>, Vec<u8>)> = conn
-            .query_row(
-                "SELECT payload, sig FROM ops WHERE author = ?1 AND seq = ?2",
-                params![blob(author), to_i64(seq)?],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?;
-        row.map(|(payload, sig)| Op::from_stored(payload, sig))
-            .transpose()
     }
 
     /// Direct addresses remembered for a peer, most recent first.
@@ -1572,12 +1161,6 @@ fn meta_set(conn: &Connection, key: &str, value: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn circle_id(conn: &Connection) -> Result<CircleId> {
-    let bytes = meta_get(conn, "circle_id")?
-        .ok_or_else(|| Error::Storage("circle is not initialized".into()))?;
-    CircleId::from_slice(&bytes).map_err(|_| Error::Storage("corrupt circle id".into()))
-}
-
 fn load_hlc(conn: &Connection) -> Result<Hlc> {
     let last = meta_get(conn, "hlc")?
         .and_then(|b| <[u8; 8]>::try_from(b.as_slice()).ok())
@@ -1590,87 +1173,117 @@ fn save_hlc(conn: &Connection, clock: &Hlc) -> Result<()> {
     meta_set(conn, "hlc", &clock.last().to_be_bytes())
 }
 
-fn to_tag(bytes: &[u8]) -> Result<Tag> {
-    bytes
-        .try_into()
-        .map_err(|_| Error::Storage("corrupt hash in database".into()))
-}
-
-/// Length and last hash of the verified, gap-free log held for `author`.
-fn chain_of(conn: &Connection, author: &DeviceId) -> Result<(u64, Tag)> {
-    let row: Option<(i64, Vec<u8>)> = conn
-        .query_row(
-            "SELECT contig, tip FROM chains WHERE author = ?1",
-            [blob(author)],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+fn sig_from_row(bytes: Vec<u8>) -> rusqlite::Result<[u8; 64]> {
+    bytes.try_into().map_err(|_| {
+        rusqlite::Error::FromSqlConversionFailure(
+            0,
+            rusqlite::types::Type::Blob,
+            "signature must be 64 bytes".into(),
         )
-        .optional()?;
-    match row {
-        Some((contig, tip)) => Ok((contig as u64, to_tag(&tip)?)),
-        None => Ok((0, ZERO)),
-    }
-}
-
-/// Hash of the stored operation `seq` of `author`.
-fn hash_at(conn: &Connection, author: &DeviceId, seq: u64) -> Result<Option<Tag>> {
-    if seq == 0 {
-        return Ok(Some(ZERO));
-    }
-    let row: Option<Vec<u8>> = conn
-        .query_row(
-            "SELECT hash FROM ops WHERE author = ?1 AND seq = ?2",
-            params![blob(author), to_i64(seq)?],
-            |r| r.get(0),
-        )
-        .optional()?;
-    row.map(|h| to_tag(&h)).transpose()
-}
-
-fn member_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<MemberRow> {
-    let device = device_from_row(r.get(0)?)?;
-    let name: String = r.get(2)?;
-    let relay: String = r.get(4)?;
-    Ok(MemberRow {
-        device,
-        active: r.get(1)?,
-        name: if name.is_empty() {
-            device.short()
-        } else {
-            name
-        },
-        platform: Platform::parse_lossy(&r.get::<_, String>(3)?),
-        relay_url: (!relay.is_empty()).then_some(relay),
     })
 }
 
-const MEMBER_SELECT: &str = "SELECT m.device, m.active, \
-    COALESCE(d.name, ''), COALESCE(d.platform, 'cli'), COALESCE(d.relay_url, '') \
-    FROM members m LEFT JOIN devinfo d ON d.device = m.device";
-
-fn load_members(conn: &Connection) -> Result<Vec<MemberRow>> {
-    let mut stmt = conn.prepare(&format!("{MEMBER_SELECT} ORDER BY 3, m.device"))?;
-    let rows = stmt.query_map([], member_from_row)?;
-    rows.collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(Into::into)
+/// Reads the roster as stored.
+fn load_roster(conn: &Connection, me: DeviceId) -> Result<Roster> {
+    let last = meta_get(conn, "roster_hlc")?
+        .and_then(|b| <[u8; 8]>::try_from(b.as_slice()).ok())
+        .map(u64::from_be_bytes)
+        .unwrap_or(0);
+    let mut records = Vec::new();
+    {
+        let mut stmt = conn.prepare("SELECT subject, status, stamp, writer, sig FROM roster")?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                device_from_row(r.get(0)?)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, i64>(2)? as u64,
+                device_from_row(r.get(3)?)?,
+                sig_from_row(r.get(4)?)?,
+            ))
+        })?;
+        for row in rows {
+            let (subject, status, stamp, writer, signature) = row?;
+            let status = Status::from_code(status as u32)
+                .ok_or_else(|| Error::Storage("corrupt roster row".into()))?;
+            records.push(Record {
+                subject,
+                status,
+                stamp,
+                writer,
+                signature,
+            });
+        }
+    }
+    let mut profiles = Vec::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT subject, name, platform, relay_url, stamp, sig FROM profiles WHERE live = 1",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            let relay: String = r.get(3)?;
+            Ok(Profile {
+                subject: device_from_row(r.get(0)?)?,
+                name: r.get(1)?,
+                platform: r.get(2)?,
+                relay_url: (!relay.is_empty()).then_some(relay),
+                stamp: r.get::<_, i64>(4)? as u64,
+                signature: sig_from_row(r.get(5)?)?,
+            })
+        })?;
+        for row in rows {
+            profiles.push(row?);
+        }
+    }
+    Ok(Roster::restore(me, last, records, profiles))
 }
 
-fn load_member(conn: &Connection, device: &DeviceId) -> Result<Option<MemberRow>> {
-    conn.query_row(
-        &format!("{MEMBER_SELECT} WHERE m.device = ?1"),
-        [blob(device)],
-        member_from_row,
-    )
-    .optional()
-    .map_err(Into::into)
+/// Writes the whole roster (it is small: two rows per device).
+fn save_roster(tx: &Transaction<'_>, roster: &Roster) -> Result<()> {
+    let hello = roster.hello();
+    tx.execute("DELETE FROM roster", [])?;
+    {
+        let mut stmt = tx.prepare_cached(
+            "INSERT INTO roster (subject, status, stamp, writer, sig, current) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        )?;
+        for r in &hello.records {
+            stmt.execute(params![
+                blob(&r.subject),
+                r.status.code(),
+                to_i64(r.stamp)?,
+                blob(&r.writer),
+                r.signature.as_slice(),
+                roster.record(&r.subject) == Some(r)
+            ])?;
+        }
+    }
+    tx.execute("UPDATE profiles SET live = 0", [])?;
+    {
+        let mut stmt = tx.prepare_cached(
+            "INSERT OR REPLACE INTO profiles (subject, name, platform, relay_url, stamp, sig, live) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1)",
+        )?;
+        for p in &hello.profiles {
+            stmt.execute(params![
+                blob(&p.subject),
+                p.name,
+                p.platform,
+                p.relay_url.as_deref().unwrap_or_default(),
+                to_i64(p.stamp)?,
+                p.signature.as_slice()
+            ])?;
+        }
+    }
+    meta_set(tx, "roster_hlc", &roster.hlc_last().to_be_bytes())
 }
 
 /// Name and platform of every device this store has heard of, as last
-/// seen (also devices of circles this device was in before: their old
+/// seen (also devices this one was in a group with before: their old
 /// messages keep their names). For members this is their current one.
 type Names = BTreeMap<DeviceId, (String, Platform)>;
 
 fn member_names(conn: &Connection) -> Result<Names> {
-    let mut stmt = conn.prepare("SELECT device, name, platform FROM names")?;
+    let mut stmt = conn.prepare("SELECT subject, name, platform FROM profiles")?;
     let rows = stmt.query_map([], |r| {
         Ok((
             device_from_row(r.get(0)?)?,
@@ -1695,506 +1308,36 @@ fn devices(conn: &Connection, sql: &str) -> Result<BTreeSet<DeviceId>> {
         .map_err(Into::into)
 }
 
-/// The members.
+/// The members as stored (the other devices; this device only when another
+/// one wrote a record about it).
 fn active_set(conn: &Connection) -> Result<BTreeSet<DeviceId>> {
-    devices(conn, "SELECT device FROM members WHERE active = 1")
+    devices(
+        conn,
+        "SELECT subject FROM roster WHERE current = 1 AND status = 1",
+    )
 }
 
-/// The circle's list of removed devices.
+/// The devices the roster lists as removed.
 fn removed_set(conn: &Connection) -> Result<BTreeSet<DeviceId>> {
-    devices(conn, "SELECT device FROM removed")
+    devices(
+        conn,
+        "SELECT subject FROM roster WHERE current = 1 AND status = 2",
+    )
 }
 
-fn is_active(conn: &Connection, device: &DeviceId) -> Result<bool> {
-    Ok(conn
-        .prepare_cached("SELECT 1 FROM members WHERE device = ?1 AND active = 1")?
-        .exists([blob(device)])?)
-}
-
-fn is_removed(conn: &Connection, device: &DeviceId) -> Result<bool> {
-    Ok(conn
-        .prepare_cached("SELECT 1 FROM removed WHERE device = ?1")?
-        .exists([blob(device)])?)
-}
-
-/// Whether a membership operation of `circle` counts on its own, before
-/// (or without) being on its author's log held here: when a member signed
-/// it; and a removal of this device whoever signed it (the evaluation
-/// still counts it only if the signer was ever admitted). The latter lets
-/// a device that removed its remover in the meantime learn that it is out,
-/// instead of staying stuck with members that refuse it.
-fn counts_on_its_own(conn: &Connection, me: DeviceId, circle: &CircleId, op: &Op) -> Result<bool> {
-    let Some(m) = op.as_member_op(circle) else {
-        return Ok(false);
-    };
-    Ok((m.removal && m.device == me) || is_active(conn, &op.author)?)
-}
-
-/// The body admitting `device`, if this device may admit it.
-fn member_add_body(
-    conn: &Connection,
-    me: DeviceId,
-    device: DeviceId,
-    name: &str,
-    platform: Platform,
-) -> Result<OpBody> {
-    if !is_active(conn, &me)? {
-        return Err(Error::InvalidState(
-            "this device is not a member of its circle".into(),
-        ));
-    }
-    Ok(OpBody::MemberAdd {
-        circle: circle_id(conn)?,
-        device,
-        name: name.to_string(),
-        platform,
-    })
-}
-
-/// Most circles whose farewell is kept.
-const MAX_FAREWELLS: i64 = 16;
-
-/// Forgets everything that belongs to the circle being left (not this
-/// device's own log, not the messages). Deliveries that did not get through
-/// are cancelled; returns their messages.
-fn clear_circle_state(tx: &Transaction<'_>, me: DeviceId) -> Result<Vec<ItemId>> {
+/// Forgets what belonged to the group being left (not the messages).
+/// Deliveries that did not get through are cancelled; returns their
+/// messages.
+fn clear_group_state(tx: &Transaction<'_>, me: DeviceId) -> Result<Vec<ItemId>> {
     for table in [
-        "roots",
-        "mops",
-        "removed",
-        "members",
         "peer_addrs",
-        // Retractions kept from the members of the circle being left.
+        "outbox",
+        // Retractions kept from the members of the group being left.
         "retracts",
     ] {
         tx.execute(&format!("DELETE FROM {table}"), [])?;
     }
-    // The logs of the other devices belonged to that circle.
-    tx.execute("DELETE FROM ops WHERE author != ?1", [blob(&me)])?;
-    tx.execute("DELETE FROM chains WHERE author != ?1", [blob(&me)])?;
-    tx.execute("DELETE FROM pending", [])?;
-    tx.execute("DELETE FROM devinfo WHERE device != ?1", [blob(&me)])?;
-    tx.execute("DELETE FROM meta WHERE key = 'join_op'", [])?;
     msgs::cancel_all_undelivered(tx, me)
-}
-
-/// Drops the copy of `author`'s log held here (never this device's own).
-fn forget_log(tx: &Transaction<'_>, me: DeviceId, author: &DeviceId) -> Result<()> {
-    if *author == me {
-        return Ok(());
-    }
-    tx.execute("DELETE FROM ops WHERE author = ?1", [blob(author)])?;
-    tx.execute("DELETE FROM chains WHERE author = ?1", [blob(author)])?;
-    tx.execute("DELETE FROM pending WHERE author = ?1", [blob(author)])?;
-    // Its device information is taken again from the log that comes.
-    tx.execute(
-        "UPDATE devinfo SET seq = 0 WHERE device = ?1",
-        [blob(author)],
-    )?;
-    Ok(())
-}
-
-/// See [`Store::authors`].
-fn authors(conn: &Connection) -> Result<Vec<(DeviceId, u64)>> {
-    let mut stmt = conn.prepare_cached("SELECT author, contig FROM chains WHERE author NOT IN (SELECT device FROM removed) ORDER BY author")?;
-    let rows = stmt.query_map([], |r| {
-        Ok((device_from_row(r.get(0)?)?, r.get::<_, i64>(1)? as u64))
-    })?;
-    rows.collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(Into::into)
-}
-
-/// Enters a membership operation of `circle` into the index. Returns
-/// whether it is new.
-fn index_mop(tx: &Transaction<'_>, circle: &CircleId, op: &Op) -> Result<bool> {
-    let Some(m) = op.as_member_op(circle) else {
-        return Ok(false);
-    };
-    Ok(tx.execute(
-        "INSERT OR IGNORE INTO mops (hash, author, device, removal, ts, payload, sig) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![
-            op.hash.as_slice(),
-            blob(&m.author),
-            blob(&m.device),
-            m.removal,
-            to_i64(m.ts)?,
-            op.payload,
-            op.signature
-        ],
-    )? > 0)
-}
-
-/// Recomputes the `members` table and the list of removed devices.
-fn evaluate_members(tx: &Transaction<'_>) -> Result<()> {
-    let roots = devices(tx, "SELECT device FROM roots")?;
-    let mut ops = Vec::new();
-    {
-        let mut stmt = tx.prepare("SELECT author, device, removal, ts FROM mops")?;
-        let rows = stmt.query_map([], |r| {
-            Ok(MemberOp {
-                author: device_from_row(r.get(0)?)?,
-                device: device_from_row(r.get(1)?)?,
-                removal: r.get(2)?,
-                ts: r.get::<_, i64>(3)? as u64,
-            })
-        })?;
-        for row in rows {
-            ops.push(row?);
-        }
-    }
-    let mut kept: BTreeMap<DeviceId, u64> = BTreeMap::new();
-    {
-        let mut stmt = tx.prepare("SELECT device, ts FROM removed")?;
-        let rows = stmt.query_map([], |r| {
-            Ok((device_from_row(r.get(0)?)?, r.get::<_, i64>(1)? as u64))
-        })?;
-        for row in rows {
-            let (device, ts) = row?;
-            kept.insert(device, ts);
-        }
-    }
-    let view = membership::evaluate(&roots, &ops, &kept);
-    // Brought back by a newer admission.
-    for device in kept.keys().filter(|d| !view.removed.contains_key(d)) {
-        tx.execute("DELETE FROM removed WHERE device = ?1", [blob(device)])?;
-    }
-    // Removed now, or by a newer removal: keep that removal (what is shown
-    // to the device).
-    for (device, ts) in &view.removed {
-        if kept.get(device) == Some(ts) {
-            continue;
-        }
-        let mut stmt = tx.prepare_cached(
-            "SELECT author, payload, sig FROM mops WHERE removal = 1 AND device = ?1 AND ts = ?2",
-        )?;
-        let rows = stmt.query_map(params![blob(device), to_i64(*ts)?], |r| {
-            Ok((
-                device_from_row(r.get(0)?)?,
-                r.get::<_, Vec<u8>>(1)?,
-                r.get::<_, Vec<u8>>(2)?,
-            ))
-        })?;
-        for row in rows {
-            let (author, payload, sig) = row?;
-            if view.admitted.contains(&author) {
-                tx.execute(
-                    "INSERT OR REPLACE INTO removed (device, ts, payload, sig) VALUES (?1, ?2, ?3, ?4)",
-                    params![blob(device), to_i64(*ts)?, payload, sig],
-                )?;
-                break;
-            }
-        }
-    }
-    tx.execute("DELETE FROM members", [])?;
-    for device in view.admitted.iter().chain(view.removed.keys()) {
-        tx.execute(
-            "INSERT OR REPLACE INTO members (device, active) VALUES (?1, ?2)",
-            params![blob(device), view.is_member(device)],
-        )?;
-    }
-    Ok(())
-}
-
-/// State before a batch, to report what the batch changed.
-struct Before {
-    active: BTreeSet<DeviceId>,
-}
-
-impl Before {
-    fn load(conn: &Connection) -> Result<Self> {
-        Ok(Self {
-            active: active_set(conn)?,
-        })
-    }
-}
-
-fn append_in_tx(
-    tx: &Transaction<'_>,
-    me: DeviceId,
-    secret: &SecretKey,
-    body: OpBody,
-) -> Result<(Op, Outcome)> {
-    let before = Before::load(tx)?;
-    let mut clock = load_hlc(tx)?;
-    let now_ms = hlc::wall_ms();
-    let circle = circle_id(tx)?;
-    let mut outcome = Outcome::default();
-    let mut dirty = false;
-    let ts = clock.tick(now_ms);
-    let (contig, tip) = chain_of(tx, &me)?;
-    let op = Op::create(secret, contig + 1, ts, tip, body)?;
-    if op.author != me {
-        return Err(Error::InvalidState(
-            "secret key does not belong to this store".into(),
-        ));
-    }
-    commit_op(tx, &circle, &op, &mut outcome, &mut dirty)?;
-    save_hlc(tx, &clock)?;
-    if dirty {
-        evaluate_members(tx)?;
-    }
-    finish_outcome(tx, me, &before, &mut outcome)?;
-    Ok((op, outcome))
-}
-
-/// Appends `op` to its author's verified log and applies its effects. The
-/// caller has checked that it links to the current end of that log.
-fn commit_op(
-    tx: &Transaction<'_>,
-    circle: &CircleId,
-    op: &Op,
-    outcome: &mut Outcome,
-    dirty: &mut bool,
-) -> Result<()> {
-    tx.execute(
-        "INSERT INTO ops (author, seq, ts, kind, hash, payload, sig) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![
-            blob(&op.author),
-            to_i64(op.seq)?,
-            to_i64(op.ts)?,
-            op.kind() as i64,
-            op.hash.as_slice(),
-            op.payload,
-            op.signature
-        ],
-    )?;
-    tx.execute(
-        "INSERT INTO chains (author, contig, tip) VALUES (?1, ?2, ?3) \
-         ON CONFLICT (author) DO UPDATE SET contig = excluded.contig, tip = excluded.tip",
-        params![blob(&op.author), to_i64(op.seq)?, op.hash.as_slice()],
-    )?;
-    tx.execute(
-        "DELETE FROM pending WHERE author = ?1 AND seq <= ?2",
-        params![blob(&op.author), to_i64(op.seq)?],
-    )?;
-    match &op.body {
-        OpBody::MemberAdd {
-            circle: c,
-            device,
-            name,
-            platform,
-        } => {
-            if c == circle {
-                // The name a device announced when it was admitted, until
-                // it says more.
-                tx.execute(
-                    "INSERT OR IGNORE INTO devinfo (device, name, platform, relay_url, seq) VALUES (?1, ?2, ?3, '', 0)",
-                    params![blob(device), name, platform.as_str()],
-                )?;
-            }
-            *dirty |= index_mop(tx, circle, op)?;
-        }
-        OpBody::MemberRemove { .. } => {
-            *dirty |= index_mop(tx, circle, op)?;
-        }
-        OpBody::DeviceInfo {
-            name,
-            platform,
-            relay_url,
-        } => {
-            // The author's own log order decides, not a timestamp.
-            tx.execute(
-                "INSERT INTO devinfo (device, name, platform, relay_url, seq) VALUES (?1, ?2, ?3, ?4, ?5) \
-                 ON CONFLICT (device) DO UPDATE SET name = excluded.name, platform = excluded.platform, \
-                 relay_url = excluded.relay_url, seq = excluded.seq WHERE excluded.seq > devinfo.seq",
-                params![
-                    blob(&op.author),
-                    name,
-                    platform.as_str(),
-                    relay_url.clone().unwrap_or_default(),
-                    to_i64(op.seq)?
-                ],
-            )?;
-            outcome.members_changed = true;
-        }
-        OpBody::Unknown => {}
-    }
-    outcome.applied.push(op.clone());
-    Ok(())
-}
-
-/// Most waiting operations kept per author / in total.
-const MAX_PENDING_PER_AUTHOR: i64 = 4096;
-pub(crate) const MAX_PENDING_BYTES: i64 = 32 * 1024 * 1024;
-
-/// Count and bytes of the waiting operations of `author` (the empty blob:
-/// all authors).
-fn pending_usage(tx: &Transaction<'_>, author: &[u8]) -> Result<(i64, i64)> {
-    Ok(tx
-        .prepare_cached("SELECT n, bytes FROM pending_stats WHERE author = ?1")?
-        .query_row([author], |r| Ok((r.get(0)?, r.get(1)?)))
-        .optional()?
-        .unwrap_or((0, 0)))
-}
-
-/// Keeps an operation that cannot be linked to its author's log yet.
-/// Returns false when it cannot be kept (its author already has
-/// `MAX_PENDING_PER_AUTHOR` waiting operations).
-///
-/// The waiting area holds at most `MAX_PENDING_BYTES`. When a new operation
-/// does not fit, the waiting operations of the author whose operations
-/// arrived longest ago are dropped (all of them, author by author) until it
-/// fits. Nothing is lost for good: whatever is still needed is sent again
-/// by the next sync. Every check is a lookup in `pending_stats`, so the
-/// cost does not grow with the size of the waiting area.
-fn stash(tx: &Transaction<'_>, op: &Op, now_ms: u64, outcome: &mut Outcome) -> Result<bool> {
-    let (count, _) = pending_usage(tx, blob(&op.author))?;
-    if count >= MAX_PENDING_PER_AUTHOR {
-        return Ok(false);
-    }
-    let size = op.payload.len() as i64;
-    loop {
-        let (_, total) = pending_usage(tx, &[])?;
-        if total + size <= MAX_PENDING_BYTES {
-            break;
-        }
-        let victim: Option<Vec<u8>> = tx
-            .prepare_cached(
-                "SELECT author FROM pending_stats WHERE n > 0 AND author != x'' AND author != ?1 \
-                 ORDER BY touched, author LIMIT 1",
-            )?
-            .query_row([blob(&op.author)], |r| r.get(0))
-            .optional()?;
-        let Some(victim) = victim else {
-            return Ok(false);
-        };
-        tracing::warn!(
-            dropped = %DeviceId::from_slice(&victim).map(|d| d.short()).unwrap_or_default(),
-            "waiting area for early operations is full; dropping the oldest author's operations"
-        );
-        tx.execute("DELETE FROM pending WHERE author = ?1", [&victim])?;
-    }
-    let inserted = tx.execute(
-        "INSERT OR IGNORE INTO pending (author, hash, seq, prev, payload, sig) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        params![
-            blob(&op.author),
-            op.hash.as_slice(),
-            to_i64(op.seq)?,
-            op.prev.as_slice(),
-            op.payload,
-            op.signature
-        ],
-    )?;
-    if inserted > 0 {
-        outcome.stashed_bytes += op.payload.len() as u64;
-        tx.prepare_cached("UPDATE pending_stats SET touched = ?2 WHERE author = ?1")?
-            .execute(params![blob(&op.author), to_i64(now_ms)?])?;
-    }
-    Ok(true)
-}
-
-/// Commits waiting operations of `author` for as long as the next one
-/// links to the end of its log.
-fn drain(
-    tx: &Transaction<'_>,
-    circle: &CircleId,
-    author: &DeviceId,
-    outcome: &mut Outcome,
-    dirty: &mut bool,
-) -> Result<()> {
-    loop {
-        let (contig, tip) = chain_of(tx, author)?;
-        let next: Option<(Vec<u8>, Vec<u8>)> = tx
-            .prepare_cached(
-                "SELECT payload, sig FROM pending WHERE author = ?1 AND seq = ?2 AND prev = ?3 \
-                 ORDER BY hash LIMIT 1",
-            )?
-            .query_row(
-                params![blob(author), to_i64(contig + 1)?, tip.as_slice()],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?;
-        let Some((payload, sig)) = next else {
-            return Ok(());
-        };
-        let op = Op::from_stored(payload, sig)?;
-        commit_op(tx, circle, &op, outcome, dirty)?;
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn ingest_one(
-    tx: &Transaction<'_>,
-    me: DeviceId,
-    circle: &CircleId,
-    op: &Op,
-    from: Option<DeviceId>,
-    now_ms: u64,
-    outcome: &mut Outcome,
-    dirty: &mut bool,
-) -> Result<()> {
-    let (mut contig, mut tip) = chain_of(tx, &op.author)?;
-    // The author itself presents an operation of its log that the copy
-    // held here contradicts: its word counts. (Nobody else's does.)
-    let own_word = from == Some(op.author) && op.author != me;
-    let contradicts = if op.seq <= contig {
-        hash_at(tx, &op.author, op.seq)? != Some(op.hash)
-    } else {
-        op.seq == contig + 1 && op.prev != tip
-    };
-    if contradicts && own_word {
-        forget_log(tx, me, &op.author)?;
-        outcome.rewound.push(op.author);
-        (contig, tip) = (0, ZERO);
-    }
-    if op.seq <= contig {
-        // Held already, or another version nobody can vouch for.
-        return Ok(());
-    }
-    if op.seq == contig + 1 && op.prev == tip {
-        commit_op(tx, circle, op, outcome, dirty)?;
-        drain(tx, circle, &op.author, outcome, dirty)?;
-    } else {
-        // A gap: wait.
-        stash(tx, op, now_ms, outcome)?;
-    }
-    Ok(())
-}
-
-/// Commits what waited for the operations of this batch, and drops what
-/// waits from removed devices. Then lets the clock follow.
-fn settle(
-    tx: &Transaction<'_>,
-    circle: &CircleId,
-    now_ms: u64,
-    outcome: &mut Outcome,
-    dirty: &mut bool,
-) -> Result<()> {
-    tx.execute(
-        "DELETE FROM pending WHERE author IN (SELECT device FROM removed)",
-        [],
-    )?;
-    let waiting = devices(tx, "SELECT DISTINCT author FROM pending")?;
-    for author in waiting {
-        drain(tx, circle, &author, outcome, dirty)?;
-    }
-    // Later local operations sort after everything seen so far.
-    let mut clock = load_hlc(tx)?;
-    for op in &outcome.applied {
-        clock.observe(op.ts, now_ms);
-    }
-    save_hlc(tx, &clock)?;
-    Ok(())
-}
-
-/// Fills in what the batch changed.
-fn finish_outcome(
-    tx: &Transaction<'_>,
-    me: DeviceId,
-    before: &Before,
-    outcome: &mut Outcome,
-) -> Result<()> {
-    let after = active_set(tx)?;
-    if after != before.active {
-        outcome.added_members = after.difference(&before.active).copied().collect();
-        outcome.removed_members = before.active.difference(&after).copied().collect();
-        outcome.removed_self = before.active.contains(&me) && !after.contains(&me);
-        outcome.members_changed = true;
-    }
-    // Deliveries to removed devices do not go on, and their kept
-    // retractions go.
-    outcome.cancelled.extend(msgs::cancel_to_removed(tx, me)?);
-    Ok(())
 }
 
 #[path = "store_msgs.rs"]

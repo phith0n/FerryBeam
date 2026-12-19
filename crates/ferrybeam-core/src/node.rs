@@ -28,10 +28,10 @@ use crate::{
     mailbox::{NoDelivery, OfflineDelivery},
     msg::{Msg, MsgBody},
     net::{self, Net, PeerSlot},
-    op::{Op, OpBody},
     pair::PairingState,
+    roster::Hello,
     server_link::{self, ServerLink},
-    store::{MsgOutcome, Outcome, Store},
+    store::{MsgOutcome, RosterOutcome, Store},
     ticket::{PairingTicket, TicketKind},
     types::{
         Circle, CleanupReport, CleanupRule, ConnState, Conversation, DeviceId, DeviceInfo, Event,
@@ -47,14 +47,6 @@ pub const MAX_FILES_PER_SEND: usize = 10_000;
 pub const MAX_TIMELINE_PAGE: usize = 500;
 
 /// An operation travelling to the per-peer writers.
-#[derive(Debug)]
-pub(crate) struct Forward {
-    pub op: Op,
-    /// Peer the operation was received from (it is not echoed back).
-    pub origin: Option<DeviceId>,
-}
-
-/// Shared state of a running node.
 pub(crate) struct Inner {
     /// Runtime every background task of this node runs on.
     pub rt: Handle,
@@ -63,19 +55,16 @@ pub(crate) struct Inner {
     pub secret: SecretKey,
     pub me: DeviceId,
     pub events: broadcast::Sender<Event>,
-    pub new_ops: broadcast::Sender<Arc<Forward>>,
     /// Messages this device just wrote, for the sessions with their
     /// recipients.
     pub new_msgs: broadcast::Sender<Arc<Msg>>,
     /// Files of other devices' messages that just became complete here, for
     /// the session with their author (`file_done`).
     pub files_done: broadcast::Sender<ItemId>,
+    /// Bumped whenever the roster changes: every session sends it again.
+    pub roster_gen: watch::Sender<u64>,
     /// Bumped whenever a delivery state of this device's messages changed.
     pub deliveries_gen: watch::Sender<u64>,
-    /// Bumped when sessions should ask their peer for a re-send.
-    pub resync: watch::Sender<u64>,
-    /// Backlogs sent (diagnostics and tests).
-    pub backlogs_sent: std::sync::atomic::AtomicU64,
     pub settings: RwLock<Settings>,
     /// Bumped when settings or a relay confirmation changed.
     pub policy_gen: watch::Sender<u64>,
@@ -110,9 +99,6 @@ pub(crate) struct Inner {
     pub upload_stops: Mutex<HashMap<u64, (ItemId, Arc<std::sync::atomic::AtomicBool>)>>,
     /// File bytes written to transfer streams since start (diagnostics).
     pub bytes_served: AtomicU64,
-    /// Bytes each peer put into the waiting area for early operations in
-    /// the current window (see `sync::charge_stash`).
-    pub stash_budget: Mutex<HashMap<DeviceId, (std::time::Instant, u64)>>,
     /// Pairing connections handled at once (see `pair::serve`).
     pub pair_slots: Arc<Semaphore>,
     /// Pairing connections in progress per remote device.
@@ -245,13 +231,6 @@ impl Inner {
             .unwrap_or(ConnState::Offline)
     }
 
-    /// Creates, stores, applies and distributes a local ledger operation.
-    pub fn local_op(self: &Arc<Self>, body: OpBody) -> Result<Op> {
-        let (op, outcome) = self.store.append_local(&self.secret, body)?;
-        self.after_ingest(outcome, None);
-        Ok(op)
-    }
-
     /// Delivery states of these messages of this device changed: tell the
     /// interface (one event per message, or one for all when there are many)
     /// and whoever waits for deliveries.
@@ -371,53 +350,67 @@ impl Inner {
         Ok(outcome)
     }
 
-    /// Reacts to operations that were just stored: forwards them to peers,
-    /// emits events, follows membership changes.
-    pub fn after_ingest(self: &Arc<Self>, outcome: Outcome, origin: Option<DeviceId>) {
+    /// Reacts to a change of the roster that was just stored. `local`: this
+    /// device made it itself (a pairing, a removal, its profile) rather
+    /// than taking in rows it received.
+    pub fn after_roster(self: &Arc<Self>, outcome: RosterOutcome, local: bool) {
         // Deliveries to devices that are out are cancelled.
         self.deliveries_changed(&outcome.cancelled);
-        if outcome.is_noop() {
-            if outcome.removed_self {
-                self.handle_removed_self();
-            } else if outcome.members_changed {
-                self.emit(Event::CircleChanged);
-                net::reconcile_peers(self);
-                xfer::recheck_sources(self);
-            }
-            return;
-        }
-        for op in &outcome.applied {
-            let _ = self.new_ops.send(Arc::new(Forward {
-                op: op.clone(),
-                origin,
-            }));
-        }
-        if origin.is_none() {
-            if self.has_delivery {
-                self.deliver_offline(&outcome.applied);
-            } else {
-                server_link::enqueue(self, &outcome.applied);
-            }
-        }
-        if outcome.removed_self {
+        if outcome.left_group {
             self.handle_removed_self();
             return;
         }
-        if outcome.members_changed {
-            self.emit(Event::CircleChanged);
-            net::reconcile_peers(self);
-            xfer::recheck_sources(self);
-            if !outcome.added_members.is_empty() {
-                // What waited for a device whose standing was undecided may
-                // go into its mailbox now.
-                if !self.has_delivery && server_link::active(self) {
-                    server_link::schedule_flush(self);
-                }
-                // Operations of the new member may have been refused before
-                // it was known; ask every peer to send again.
-                bump(&self.resync);
-            }
+        if !outcome.changed {
+            return;
         }
+        if local {
+            // Members that are not connected (and a device just removed)
+            // learn of it through their mailboxes.
+            self.mail_roster(&outcome.removed_members);
+        }
+        // Every session sends the roster again; a peer that is not a
+        // member any more is told so and its session ends.
+        bump(&self.roster_gen);
+        self.emit(Event::CircleChanged);
+        net::reconcile_peers(self);
+        xfer::recheck_sources(self);
+        if !outcome.added_members.is_empty() && !self.has_delivery && server_link::active(self) {
+            // What waited for a new member may go into its mailbox now.
+            server_link::schedule_flush(self);
+        }
+    }
+
+    /// Puts this device's roster into the mailboxes of the members that
+    /// are not connected right now, and of `also` (devices just removed).
+    fn mail_roster(self: &Arc<Self>, also: &[DeviceId]) {
+        let mut recipients: Vec<DeviceId> = match self.store.active_members() {
+            Ok(m) => m.into_iter().map(|m| m.device).collect(),
+            Err(e) => {
+                warn!("cannot list members for offline delivery: {e}");
+                return;
+            }
+        };
+        recipients.extend(also);
+        recipients.retain(|d| *d != self.me && self.peer_state(d) == ConnState::Offline);
+        if recipients.is_empty() {
+            return;
+        }
+        if !self.has_delivery {
+            server_link::enqueue_roster(self, &recipients);
+            return;
+        }
+        // Custom offline delivery (tests): one envelope each, once.
+        let hello = self.store.roster_hello();
+        let items = recipients
+            .into_iter()
+            .filter_map(|recipient| {
+                envelope::seal_roster(&hello, &recipient, envelope::MAX_ENVELOPE_BYTES)
+                    .map_err(|e| debug!("cannot seal envelope: {e}"))
+                    .ok()
+                    .map(|sealed| (recipient, sealed, None))
+            })
+            .collect();
+        self.deliver_parcels(items);
     }
 
     /// Custom offline delivery (tests): seals one envelope per item and
@@ -444,41 +437,6 @@ impl Inner {
         }
     }
 
-    /// Members that are not connected right now.
-    fn offline_members(&self) -> Vec<DeviceId> {
-        match self.store.active_members() {
-            Ok(m) => m
-                .into_iter()
-                .map(|m| m.device)
-                .filter(|d| *d != self.me && self.peer_state(d) == ConnState::Offline)
-                .collect(),
-            Err(e) => {
-                warn!("cannot list members for offline delivery: {e}");
-                Vec::new()
-            }
-        }
-    }
-
-    /// Custom offline delivery of ledger operations this device wrote.
-    fn deliver_offline(self: &Arc<Self>, ops: &[Op]) {
-        let offline = self.offline_members();
-        let mut items = Vec::new();
-        for op in ops {
-            for recipient in &offline {
-                match envelope::seal(
-                    std::slice::from_ref(op),
-                    &[],
-                    recipient,
-                    envelope::MAX_ENVELOPE_BYTES,
-                ) {
-                    Ok(sealed) => items.push((*recipient, sealed, None)),
-                    Err(e) => debug!("cannot seal envelope: {e}"),
-                }
-            }
-        }
-        self.deliver_parcels(items);
-    }
-
     /// Custom offline delivery of messages this device wrote, to their
     /// recipients that are not connected.
     fn deliver_msgs_offline(self: &Arc<Self>, msgs: &[Msg]) {
@@ -489,7 +447,7 @@ impl Inner {
                     continue;
                 }
                 match envelope::seal(
-                    &[],
+                    None,
                     std::slice::from_ref(msg),
                     recipient,
                     envelope::MAX_ENVELOPE_BYTES,
@@ -502,34 +460,34 @@ impl Inner {
         self.deliver_parcels(items);
     }
 
-    /// Decrypts a mailbox envelope and takes in what is inside: ledger
-    /// operations and messages, each checked on its own (one that does not
-    /// verify is dropped alone). See [`Node::ingest_envelope`].
+    /// Decrypts a mailbox envelope and takes in what is inside: roster rows
+    /// (merged by the rules of the roster) and messages, each checked on
+    /// its own (one that does not verify is dropped alone). See
+    /// [`Node::ingest_envelope`].
     pub fn ingest_envelope(self: &Arc<Self>, envelope: &[u8]) -> Result<bool> {
         let parcel = envelope::open(envelope, &self.secret)?;
-        let total = parcel.ops.len() + parcel.msgs.len();
-        let ops: Vec<Op> = parcel
-            .ops
-            .iter()
-            .filter_map(|s| Op::verify(s).ok())
-            .collect();
         let msgs: Vec<Msg> = parcel
             .msgs
             .iter()
             .filter_map(|s| Msg::verify(s).ok())
             .collect();
-        if ops.is_empty() && msgs.is_empty() {
+        if parcel.roster.is_none() && msgs.is_empty() {
             return Err(Error::Crypto(format!(
-                "none of the {total} items in the envelope verifies"
+                "none of the {} items in the envelope verifies",
+                parcel.msgs.len()
             )));
         }
         let mut new = false;
         let mut refused = false;
-        if !ops.is_empty() {
-            let outcome = self.store.ingest(&ops, None, hlc::wall_ms())?;
-            refused |= outcome.applied.is_empty() && outcome.refused > 0;
-            new |= !outcome.is_noop();
-            self.after_ingest(outcome, None);
+        // The roster first: a message may come from a device it introduces.
+        if let Some(roster) = &parcel.roster {
+            let outcome = self.store.merge_roster(
+                &self.secret,
+                &Hello::from_proto(roster),
+                hlc::wall_ms(),
+            )?;
+            new |= outcome.changed;
+            self.after_roster(outcome, false);
         }
         if !msgs.is_empty() {
             let outcome = self.receive_msgs(&msgs, None)?;
@@ -542,18 +500,16 @@ impl Inner {
         Ok(new)
     }
 
-    /// Another member removed this device: it goes on in a circle of its
-    /// own at once. Nothing it holds is deleted; partial downloads stay on
-    /// disk.
+    /// The newest record about this device says "removed" (another member
+    /// removed it): it is on its own from now on; the store has reset the
+    /// roster already. Nothing it holds is deleted; partial downloads stay
+    /// on disk.
     pub(crate) fn handle_removed_self(self: &Arc<Self>) {
-        info!("this device was removed from its circle; starting a new one");
+        info!("this device was removed from its group; it is on its own now");
         xfer::stop_all_downloads(self);
-        // Shown to former members that still connect.
-        let farewell = self.store.removal_of(&self.me).ok().flatten();
-        match self.store.reset_to_solo(farewell.as_ref()) {
-            Ok(cancelled) => self.deliveries_changed(&cancelled),
-            Err(e) => warn!("cannot reset circle after removal: {e}"),
-        }
+        // Former members that are connected are shown the record that says
+        // so, and their sessions end.
+        bump(&self.roster_gen);
         net::reconcile_peers(self);
         xfer::recheck_sources(self);
         self.emit_error(
@@ -565,15 +521,16 @@ impl Inner {
         self.emit(Event::TimelineChanged { item: None });
     }
 
-    /// Waits (at most `limit`) until every connected member confirmed that
-    /// it holds this device's log up to `seq`.
-    async fn wait_taken(&self, seq: u64, limit: Duration) {
+    /// Waits (at most `limit`) until every live session has sent the
+    /// roster of generation `gen`.
+    async fn wait_roster_sent(&self, gen: u64, limit: Duration) {
         let deadline = tokio::time::Instant::now() + limit;
         loop {
             let pending = lock(&self.peers).values().any(|slot| {
                 slot.session.as_ref().is_some_and(|s| {
                     s.conn.close_reason().is_none()
-                        && lock(&s.acked).get(&self.me).copied().unwrap_or(0) < seq
+                        && !s.cancel.is_cancelled()
+                        && s.roster_sent.load(Ordering::Relaxed) < gen
                 })
             });
             if !pending || tokio::time::Instant::now() >= deadline {
@@ -791,15 +748,14 @@ impl Node {
         } else {
             config.device_name.trim().to_string()
         };
-        let new_circle = store.ensure_circle(&name, config.platform)?;
-        if created && !new_circle {
+        let first_start = store.init_profile(&secret, &name, config.platform)?;
+        if created && !first_start {
             return Err(Error::Storage(
                 "the database belongs to a different device key".into(),
             ));
         }
         let settings = load_settings(&store, &config)?;
         let (events, _) = broadcast::channel(config.tuning.event_capacity.max(16));
-        let (new_ops, _) = broadcast::channel(4096);
         let (new_msgs, _) = broadcast::channel(1024);
         let (files_done, _) = broadcast::channel(256);
         let delivery: Arc<dyn OfflineDelivery> = config
@@ -818,12 +774,10 @@ impl Node {
             secret,
             me,
             events,
-            new_ops,
             new_msgs,
             files_done,
+            roster_gen: watch::channel(0).0,
             deliveries_gen: watch::channel(0).0,
-            resync: watch::channel(0).0,
-            backlogs_sent: Default::default(),
             settings: RwLock::new(settings),
             policy_gen: watch::channel(0).0,
             path_override: watch::channel(None).0,
@@ -843,7 +797,6 @@ impl Node {
             uploads: Mutex::new(HashMap::new()),
             upload_stops: Mutex::new(HashMap::new()),
             bytes_served: AtomicU64::new(0),
-            stash_budget: Mutex::new(HashMap::new()),
             pair_slots: Arc::new(Semaphore::new(crate::pair::MAX_PAIR_CONNECTIONS)),
             pair_sources: Mutex::new(Default::default()),
             storage_warned: Mutex::new((false, false)),
@@ -851,14 +804,6 @@ impl Node {
             ble: Default::default(),
             data_lock: Mutex::new(Some(data_lock)),
         });
-        if new_circle {
-            // First start: announce name and platform in the log.
-            inner.local_op(OpBody::DeviceInfo {
-                name,
-                platform: inner.cfg.platform,
-                relay_url: None,
-            })?;
-        }
         if server_link::active(&inner) {
             // The official relay refuses devices the server does not know,
             // so try to register first; never wait long for it.
@@ -970,10 +915,10 @@ impl Node {
         })
     }
 
-    /// The circle: its id and the active members with their connection state.
+    /// The group of devices: the members with their connection state.
     pub fn circle(&self) -> Result<Circle> {
         let inner = &self.inner;
-        let my_vv = inner.store.version_vector()?;
+        let roster_gen = *inner.roster_gen.borrow();
         let rows = inner.store.active_members()?;
         let peers = lock(&inner.peers);
         let mut members: Vec<Member> = rows
@@ -993,7 +938,7 @@ impl Node {
                     relay_url: m.relay_url,
                     is_self,
                     state: slot.map(|s| s.state).unwrap_or(ConnState::Offline),
-                    in_sync: slot.is_some_and(|s| s.in_sync(&my_vv)),
+                    in_sync: slot.is_some_and(|s| s.in_sync(roster_gen)),
                     rtt_ms,
                 }
             })
@@ -1005,10 +950,7 @@ impl Node {
                 .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
                 .then_with(|| a.id.cmp(&b.id))
         });
-        Ok(Circle {
-            id: inner.store.circle_id()?,
-            members,
-        })
+        Ok(Circle { members })
     }
 
     /// Creates a single-use pairing ticket (`ferrybeam:pair:...`) of the
@@ -1077,21 +1019,16 @@ impl Node {
     }
 
     /// Pairs this device with the device that issued `ticket` (its code
-    /// was scanned or pasted here). The caller does not choose a
-    /// direction; the two devices work it out:
-    ///
-    /// * this device is on its own: it joins the other device's circle
-    ///   (its own single-device circle is abandoned; the messages it holds
-    ///   stay here and are not sent to the new circle);
-    /// * this device shares a circle with other devices and the other one
-    ///   is on its own: the other device joins this one's circle;
-    /// * both share a circle with other devices: [`Error::BothInCircles`],
-    ///   or [`Error::AlreadyPaired`] when it is the same circle. Nothing
-    ///   changes on either device.
+    /// was scanned or pasted here): the two exchange their rosters and each
+    /// writes "the other one is present" (`docs/roster-design.md` 4.1).
+    /// Afterwards they are in one group, whatever happened between them
+    /// before (a removal, leaving); where both had other devices with
+    /// them, the two groups are one now. Nothing either device holds is
+    /// deleted.
     ///
     /// Nobody is asked on this device: using the code was the consent. The
     /// device that showed the code asks its user ([`Event::PairingRequest`])
-    /// only when a text code lets a new device into a group it already has;
+    /// only when a text code lets a device into a group it already has;
     /// then this call resolves once that user answered.
     ///
     /// On success both devices emit [`Event::Paired`].
@@ -1113,8 +1050,8 @@ impl Node {
     /// Answers a [`Event::PairingRequest`] and waits until the other device
     /// has received the answer.
     ///
-    /// With `accept = true` this resolves to `Ok` once the joining device
-    /// confirmed that it adopted the circle, and to
+    /// With `accept = true` this resolves to `Ok` once the other device
+    /// confirmed the pairing, and to
     /// [`Error::PairingInterrupted`] if it disconnected or did not confirm
     /// within ten seconds. In the latter case nothing changed here either:
     /// pairing again works. With `accept = false` it resolves once the
@@ -1137,25 +1074,32 @@ impl Node {
         lock(&self.inner.pairing).pending()
     }
 
-    /// Removes a device from the circle, for good: its connections are
-    /// refused from now on, nothing it sends is taken, and what was not
-    /// delivered to it is cancelled. Passing this device's own id is the
-    /// same as [`Node::leave_circle`].
+    /// Removes a device from the group: nothing more is sent to it, nothing
+    /// it sends is taken, and what was not delivered to it is cancelled.
+    /// The other members (and the device itself) learn of it over their
+    /// sessions or mailboxes. A device that is not a member: nothing
+    /// happens. Passing this device's own id is the same as
+    /// [`Node::leave_circle`]. A new pairing brings a removed device back.
     pub async fn remove_member(&self, id: DeviceId) -> Result<()> {
         let inner = &self.inner;
         if id == inner.me {
             return self.leave_circle().await;
         }
-        let (_op, outcome) = inner.store.append_member_remove(&inner.secret, id)?;
-        inner.after_ingest(outcome, None);
+        if let Some((_record, outcome)) =
+            inner
+                .store
+                .remove_member(&inner.secret, &id, hlc::wall_ms())?
+        {
+            inner.after_roster(outcome, true);
+        }
         Ok(())
     }
 
-    /// Leaves the circle, at once: signs the removal of this device, tells
+    /// Leaves the group, at once: writes "this device is removed", tells
     /// the members it can (the connected ones, and every other one through
-    /// its mailbox once), and goes on as a new circle of its own. The
-    /// messages held here stay; what was not delivered yet is not sent any
-    /// more. Waits at most two seconds for the connected members.
+    /// its mailbox once), and goes on by itself. The messages held here
+    /// stay; what was not delivered yet is not sent any more. Waits at most
+    /// two seconds for the connected members.
     pub async fn leave_circle(&self) -> Result<()> {
         let inner = &self.inner;
         let members: Vec<DeviceId> = inner
@@ -1163,21 +1107,39 @@ impl Node {
             .active_members()?
             .into_iter()
             .map(|m| m.device)
+            .filter(|d| *d != inner.me)
             .collect();
-        if members.len() <= 1 {
+        if members.is_empty() {
             return Ok(());
         }
-        let (op, _outcome) = inner.store.append_member_remove(&inner.secret, inner.me)?;
-        // Over the live sessions, like any new operation of this device.
-        let _ = inner.new_ops.send(Arc::new(Forward {
-            op: op.clone(),
-            origin: None,
-        }));
-        server_link::deliver_farewell(inner, &members, &op);
-        inner.wait_taken(op.seq, LEAVE_WAIT).await;
+        let (record, outcome) = inner.store.leave(&inner.secret, hlc::wall_ms())?;
+        // Over the live sessions: each sends the roster again, which is
+        // this record now, and ends.
+        let gen = {
+            bump(&inner.roster_gen);
+            *inner.roster_gen.borrow()
+        };
+        let farewell = Hello {
+            records: vec![record],
+            profiles: Vec::new(),
+        };
+        if inner.has_delivery {
+            let items = members
+                .iter()
+                .filter(|d| inner.peer_state(d) == ConnState::Offline)
+                .filter_map(|d| {
+                    envelope::seal_roster(&farewell, d, envelope::MAX_ENVELOPE_BYTES)
+                        .ok()
+                        .map(|sealed| (*d, sealed, None))
+                })
+                .collect();
+            inner.deliver_parcels(items);
+        } else {
+            server_link::deliver_farewell(inner, &members, &farewell);
+        }
+        inner.wait_roster_sent(gen, LEAVE_WAIT).await;
         xfer::stop_all_downloads(inner);
-        let cancelled = inner.store.reset_to_solo(Some(&op))?;
-        inner.deliveries_changed(&cancelled);
+        inner.deliveries_changed(&outcome.cancelled);
         net::reconcile_peers(inner);
         xfer::recheck_sources(inner);
         inner.emit(Event::CircleChanged);
@@ -1196,11 +1158,14 @@ impl Node {
             .store
             .member(&inner.me)?
             .ok_or_else(|| Error::Storage("own member row is missing".into()))?;
-        inner.local_op(OpBody::DeviceInfo {
-            name: name.to_string(),
-            platform: inner.cfg.platform,
-            relay_url: row.relay_url,
-        })?;
+        let outcome = inner.store.set_profile(
+            &inner.secret,
+            name,
+            inner.cfg.platform,
+            row.relay_url.as_deref(),
+            hlc::wall_ms(),
+        )?;
+        inner.after_roster(outcome, true);
         Ok(())
     }
 
@@ -1701,7 +1666,7 @@ impl Node {
     }
 
     /// Decrypts a mailbox envelope addressed to this device and takes in
-    /// the ledger operations and messages inside. Returns `true` when at
+    /// the roster rows and messages inside. Returns `true` when at
     /// least one of them was new. Errors: `Crypto` (not for this device,
     /// damaged, unknown version, nothing inside verifies), `TooLarge`,
     /// `NotMember` (nothing could be taken in because of who sent it).
@@ -1759,11 +1724,10 @@ impl Node {
         crate::ble_mgr::event(&self.inner, event);
     }
 
-    /// Waits until every connected peer has exchanged its ledger backlog
-    /// with this device and acknowledged all of this device's ledger, or
-    /// until `timeout` passes. Returns `true` when in sync with at least one
-    /// peer and with every connected peer. Says nothing about messages (see
-    /// [`Node::wait_delivered`]).
+    /// Waits until every connected peer has a session with this device and
+    /// was sent its current roster, or until `timeout` passes. Returns
+    /// `true` when that holds for at least one peer and for every connected
+    /// peer. Says nothing about messages (see [`Node::wait_delivered`]).
     pub async fn wait_synced(&self, timeout: Duration) -> bool {
         let mut rx = self.inner.peer_gen.subscribe();
         let deadline = tokio::time::Instant::now() + timeout;
@@ -1780,7 +1744,7 @@ impl Node {
             }
             tokio::select! {
                 _ = tokio::time::sleep_until(deadline) => return false,
-                // New local operations do not bump `peer_gen`; poll as well.
+                // Poll as well.
                 _ = tokio::time::sleep(Duration::from_millis(100)) => {}
                 r = rx.changed() => if r.is_err() { return false },
             }
@@ -1849,12 +1813,21 @@ impl Node {
             .map(|session| session.id)
     }
 
-    /// Test hook: how many backlogs this node has sent so far.
+    /// Test hook: this device's roster.
     #[cfg(feature = "test-utils")]
-    pub fn debug_backlogs_sent(&self) -> u64 {
-        self.inner
-            .backlogs_sent
-            .load(std::sync::atomic::Ordering::Relaxed)
+    pub fn debug_roster(&self) -> Hello {
+        self.inner.store.roster_hello()
+    }
+
+    /// Test hook: takes in roster rows as if a peer had sent them.
+    #[cfg(feature = "test-utils")]
+    pub fn debug_merge_roster(&self, hello: &Hello) -> Result<()> {
+        let outcome = self
+            .inner
+            .store
+            .merge_roster(&self.inner.secret, hello, hlc::wall_ms())?;
+        self.inner.after_roster(outcome, false);
+        Ok(())
     }
 
     /// Test hook: the signed message `id` as held here.
@@ -1903,35 +1876,6 @@ impl Node {
         self.inner.store.saved_retracts().unwrap_or(0)
     }
 
-    /// Test hook: takes in operations as if a peer had sent them.
-    #[cfg(feature = "test-utils")]
-    pub fn debug_ingest(&self, ops: &[crate::op::Op]) -> Result<()> {
-        let outcome = self.inner.store.ingest(ops, None, hlc::wall_ms())?;
-        self.inner.after_ingest(outcome, None);
-        Ok(())
-    }
-
-    /// Test hook: length and last hash of the verified log held for `device`.
-    #[cfg(feature = "test-utils")]
-    pub fn debug_log_tip(&self, device: DeviceId) -> (u64, [u8; 32]) {
-        let seq = self.inner.store.max_seq(&device).unwrap_or(0);
-        let hash = self
-            .inner
-            .store
-            .op_at(&device, seq)
-            .ok()
-            .flatten()
-            .map(|op| op.hash)
-            .unwrap_or([0; 32]);
-        (seq, hash)
-    }
-
-    /// Test hook: the version vector of the local log.
-    #[cfg(feature = "test-utils")]
-    pub fn debug_version_vector(&self) -> std::collections::BTreeMap<DeviceId, u64> {
-        self.inner.store.version_vector().unwrap_or_default()
-    }
-
     /// Test hook: file bytes this node has served to others since start.
     #[cfg(feature = "test-utils")]
     pub fn debug_bytes_served(&self) -> u64 {
@@ -1955,12 +1899,6 @@ impl Node {
         ]
         .into_iter()
         .collect()
-    }
-
-    /// Test hook: number of stored operations.
-    #[cfg(feature = "test-utils")]
-    pub fn debug_op_count(&self) -> u64 {
-        self.inner.store.op_count().unwrap_or(0)
     }
 }
 

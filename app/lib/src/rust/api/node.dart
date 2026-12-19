@@ -227,20 +227,18 @@ sealed class FbBleCommand with _$FbBleCommand {
 }
 
 class FbCircle {
-  final String id;
   final List<FbMember> members;
 
-  const FbCircle({required this.id, required this.members});
+  const FbCircle({required this.members});
 
   @override
-  int get hashCode => id.hashCode ^ members.hashCode;
+  int get hashCode => members.hashCode;
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is FbCircle &&
           runtimeType == other.runtimeType &&
-          id == other.id &&
           members == other.members;
 }
 

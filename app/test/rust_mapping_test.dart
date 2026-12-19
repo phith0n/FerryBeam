@@ -121,7 +121,6 @@ void main() {
   test('circle: self first, own state ignored', () {
     final circle = circleFromCore(
       const FbCircle(
-        id: '0123',
         members: [
           FbMember(
             id: _a,

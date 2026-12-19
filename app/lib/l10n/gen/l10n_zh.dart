@@ -505,12 +505,6 @@ class L10nZh extends L10n {
       '和另一台设备的蓝牙连接断开了，配对没有完成。请让两台设备靠近一些，再试一次。';
 
   @override
-  String get errAlreadyPaired => '这两台设备已配对。';
-
-  @override
-  String get errBothPaired => '两台设备已分别与其他设备配对。请先移除其中一台，再添加。';
-
-  @override
   String get errPairingBusy => '还有一次添加设备在进行中，请等几秒再试。';
 
   @override

@@ -1,0 +1,24 @@
+{
+  "author": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+  "comment": "Written by envelope::tests::write_envelope_fixture. Seeds are test-only.",
+  "envelope": "BAGMoZY7xYG9nW8OO0dmdOJHJGJKEdV0emTVIGqy3aUHRlg6wINsbftrr2bclmnJk+/V3BAqzSH+eJMcF/SXqSvqCSi6/cWclJOl2nXfwUJW3u2pyRC6H1yZqM3hTBEJTaJ62iZV6IthoDt6YLVTvoXshOjmIrMXbVC0vAUKKIsMCvgjPr3AC8QlV8vspoImLhKsqYtCjdu+fh9RBpuQL11WBXUomelJF4HcBOaZMm13YZgkcObOCfHl2qphdZCi8DVj+tu+1QBuzDuy9GHctZ3NnhvaddotQh4CryVd9fmEqsGWblGJm4w/VIIA3EUflWwkKFgG1C9z5E3/RrA3iGNIxGHhjRKn+laeKzVkscpldAZU9BnJTaoZM1ZhxOaPScucI0iB3h9tT/3ahxTOg83TIam2pQHdhdgRcFFRFvcoIy1YGwWpQH/9jmUBeOjmADXSjCHbnCcLFu3EClmHNcWe1emidutNfxfIXeI6eWy0DDca1ZsJVf3AyuHpaP8IGbK1K3vpFFvNbHRkhYMi+TyXhLqB5KPFZEmb1pwcG8fg2P3E+xJhZwpCCQ+j+RXXki6ncGKr72hV0RMNGddJ+DdqxRXGZit8E1gJOhqhRjJ5AWLuuBIEb3QgA3BB3cuiKob5FYgbu5vdhAlK3oJThZI87FICaCFPfeS5kMsrodPPMJd6FqapA0Ti1FIBKNZJTH2o0vPrkM4Ql1QwKS+sXL2+F2ORmR38mYHVOzSihUFR5Zb+YK253xFXQb5O2BOQ/D4A0MicwAXK0BN6mkA47H3fsYYfgAqf3S0u5ZyVf4/EAtSR4ubiSO/KvgQOE4FY9QoxZtUPYUU3/8hOuYSceUlE3ox5q/7ZBMc55kFNrA0qAGXkUsS+OHGPfqqKDbbirmg3s7CG1UimCP9/k9Te5blfQ/X65xMeveSJEtNyhqwA9/gN6eYUctCehmDnREooeLvUbdnfcIFGLYocEKUNXJYDlZYjBPIpekXO7TMpf6lF6YC36Ua/aJopLuRF0RzwDrPT5PXFsSaXAqzrT+CrmEZi07R907243KloMOCCu0uOAigm3hCGfUCNsFIx88GwzrgEZRkD3Ke59XfeoCPN50CaLeiVSH555UoHq05xsPUGcBeJBUmf187neY2YvEUrZx2e+/2Jo3nhuJApTKpFAHH/tk5AF6szPFqA3Skk+nRRowuxdpEl/Zsn9sspZqw7xhOlnHSGN8uu0LTBPZB68oInyFXN9nxkRqEaLdN+OH+7+bJlSis9h4lf7L1aQauKBY9q3mTe60JTva0wSaDZhtHMqXCr3qzh0c8S9KaLccCzLge+JW3mA11t+vwRBsNt5oRPXDLdsLK7zZZAEeeHG9raTg==",
+  "expect": [
+    {
+      "kind": "text",
+      "text": "你好，FerryBeam 👋\n第二行",
+      "to_all": false
+    },
+    {
+      "kind": "file",
+      "name": "照片.jpg",
+      "to_all": true
+    },
+    {
+      "kind": "retract",
+      "to_all": false
+    }
+  ],
+  "open_key": "6ac3eb1cd6dbdd0037d503e6655229500a83f464be62ca753bff884c437887f8",
+  "recipient": "a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0",
+  "recipient_seed": "2222222222222222222222222222222222222222222222222222222222222222"
+}

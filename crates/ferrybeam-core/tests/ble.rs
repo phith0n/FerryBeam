@@ -554,21 +554,19 @@ async fn pairing_texts_and_a_file_over_bluetooth_alone() {
     assert_eq!(a.file(ids[0]).done_path, Some(ConnState::Bluetooth));
 }
 
-/// The reversed exchange over Bluetooth alone: a device that has a group
-/// uses the code of one that is on its own, and that one joins the group
-/// over the very connection the code was presented on.
+/// Over Bluetooth alone, a device that has a group uses the code of one
+/// that is on its own: that one is in the group afterwards, and knows the
+/// other members too.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_device_with_a_group_takes_in_the_one_whose_code_it_used_over_bluetooth() {
     let (radio, a, _b, sa, _) = paired_pair().await;
     let lonely = start("gamma").await;
     let sl = radio.attach(&lonely);
     radio.set_range(sa, sl, true);
-    let circle = a.circle().unwrap().id;
 
     let ticket = lonely.create_pairing_ticket(TicketKind::Qr).await.unwrap();
     a.pair(&ticket).await.expect("pairing succeeds");
     synced(&[&a, &lonely]).await;
-    assert_eq!(lonely.circle().unwrap().id, circle);
     assert_eq!(lonely.member_count(), 3);
     assert!(wait_until(LONG, || lonely.peer_state(&a) == ConnState::Bluetooth).await);
     let hello = lonely.say("hello from the new one");
@@ -584,9 +582,8 @@ async fn a_removed_device_pairs_again_over_bluetooth() {
     let (radio, a, b, _, _) = paired_pair().await;
     a.remove_member(b.id()).await.unwrap();
     assert!(wait_until(LONG, || a.member_count() == 1).await);
-    // Bluetooth alone does not tell beta (alpha no longer answers it there);
-    // a device learns it over a network and starts over on its own, which
-    // `leave_circle` stands in for.
+    // Should beta not have heard of it over Bluetooth yet, leaving stands
+    // in for learning it.
     b.node.leave_circle().await.unwrap();
     assert!(wait_until(LONG, || b.member_count() == 1).await);
 
@@ -634,9 +631,8 @@ async fn a_device_removed_over_bluetooth_alone_learns_it() {
 
 /// A removed device that does not know it yet (Bluetooth only) uses the
 /// code of the device that removed it, which has other devices: it is shown
-/// the removal, and pairs again at once as the device on its own it now is.
-/// (It once got "both devices belong to other devices", or a pairing that
-/// left the two disagreeing.)
+/// the removal, and pairs again at once. (It once got "both devices belong
+/// to other devices", or a pairing that left the two disagreeing.)
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_removed_device_that_does_not_know_it_pairs_again_over_bluetooth() {
     let (radio, a, b, sa, _) = paired_pair().await;

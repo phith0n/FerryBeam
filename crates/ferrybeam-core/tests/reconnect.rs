@@ -138,12 +138,11 @@ async fn read_frame(recv: &mut RecvStream) -> Option<proto::SyncFrame> {
     proto::SyncFrame::decode(body.as_slice()).ok()
 }
 
-fn hello(circle: &[u8], instance: &[u8]) -> proto::SyncFrame {
+/// A hello without a roster (the node knows the device already).
+fn hello(instance: &[u8]) -> proto::SyncFrame {
     proto::SyncFrame {
         kind: Some(proto::sync_frame::Kind::Hello(proto::SyncHello {
-            circle_id: circle.to_vec(),
-            vv: Vec::new(),
-            proof: None,
+            roster: None,
             instance: instance.to_vec(),
         })),
     }
@@ -194,7 +193,6 @@ async fn silent_session_is_replaced_but_a_live_one_is_kept() {
     node.wait_relay().await;
     other.wait_relay().await;
     synced(&[&node, &other]).await;
-    let circle = node.circle().unwrap().id;
     let other_id = other.id();
     // The node must have learned the other device's relay before that
     // device is replaced by the hand-driven endpoint (on a new port).
@@ -235,7 +233,7 @@ async fn silent_session_is_replaced_but_a_live_one_is_kept() {
         their_hello.kind,
         Some(proto::sync_frame::Kind::Hello(ref h)) if h.instance.len() == 16
     ));
-    send_frame(&mut send, &hello(circle.as_bytes(), &instance)).await;
+    send_frame(&mut send, &hello(&instance)).await;
     let ok = wait_until(LONG, || {
         node.debug_session_dialer(other_id) == Some(node.id())
     })
@@ -257,7 +255,7 @@ async fn silent_session_is_replaced_but_a_live_one_is_kept() {
     };
     let second = raw.connect(node_addr.clone(), ALPN_SYNC).await.unwrap();
     let (mut send2, mut recv2) = second.open_bi().await.unwrap();
-    send_frame(&mut send2, &hello(circle.as_bytes(), &instance)).await;
+    send_frame(&mut send2, &hello(&instance)).await;
     let reply = read_frame(&mut recv2).await.expect("hello back");
     assert!(matches!(
         reply.kind,
@@ -276,7 +274,7 @@ async fn silent_session_is_replaced_but_a_live_one_is_kept() {
     answering.store(false, std::sync::atomic::Ordering::Relaxed);
     let third = raw.connect(node_addr, ALPN_SYNC).await.unwrap();
     let (mut send3, mut recv3) = third.open_bi().await.unwrap();
-    send_frame(&mut send3, &hello(circle.as_bytes(), &instance)).await;
+    send_frame(&mut send3, &hello(&instance)).await;
     let reply = read_frame(&mut recv3).await.expect("hello back");
     assert!(matches!(
         reply.kind,
@@ -293,13 +291,26 @@ async fn silent_session_is_replaced_but_a_live_one_is_kept() {
     })
     .await;
     assert!(ok, "the new connection is the session now");
-    // And it is a working session: the node sends its backlog on it.
-    let backlog = tokio::time::timeout(Duration::from_secs(5), read_frame(&mut recv3))
-        .await
-        .expect("a frame on the new session");
-    assert!(matches!(
-        backlog.and_then(|f| f.kind),
-        Some(proto::sync_frame::Kind::Ops(_))
-    ));
+    // And it is a working session: the node answers a ping on it.
+    let ping = proto::SyncPing { nonce: 42 };
+    send_frame(
+        &mut send3,
+        &proto::SyncFrame {
+            kind: Some(proto::sync_frame::Kind::Ping(ping.clone())),
+        },
+    )
+    .await;
+    let pong = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match read_frame(&mut recv3).await.and_then(|f| f.kind) {
+                Some(proto::sync_frame::Kind::Pong(p)) => return Some(p),
+                Some(_) => continue,
+                None => return None,
+            }
+        }
+    })
+    .await
+    .expect("a frame on the new session");
+    assert_eq!(pong, Some(ping));
     raw.close().await;
 }

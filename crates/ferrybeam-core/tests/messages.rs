@@ -279,7 +279,6 @@ async fn p5_p6_deleting_here_and_everywhere() {
     let c_key = key_of(&c.dir());
     let forged = Msg::create(
         &c_key,
-        a.circle().unwrap().id,
         private.seq + 1,
         vec![b.id()],
         false,
@@ -377,7 +376,6 @@ async fn p2_p7_a_removed_device_gets_nothing_and_is_not_heard() {
     let relay = relay().await;
     let (a, b, c) = trio(&relay).await;
     let c_id = c.id();
-    let circle = a.circle().unwrap().id;
     let c_stopped = c.stop().await;
     let ok = wait_until(LONG, || {
         a.peer_state(&b) != ferrybeam_core::ConnState::Offline
@@ -412,7 +410,6 @@ async fn p2_p7_a_removed_device_gets_nothing_and_is_not_heard() {
     let c_key = key_of(&c_stopped.dir());
     let from_c = Msg::create(
         &c_key,
-        circle,
         after.seq + 10,
         {
             let mut to = vec![a.id(), b.id()];
@@ -447,16 +444,15 @@ async fn p2_p7_a_removed_device_gets_nothing_and_is_not_heard() {
     assert!(!c.holds(waiting) && !c.holds(after));
 }
 
-/// Property 8 and the change of circles: what a device held stays, what
-/// it had not delivered is cancelled, and a message of the old circle
-/// replayed in the new one does nothing.
+/// Property 8 and leaving: what a device held stays, what it had not
+/// delivered is cancelled and does not come back after a new pairing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn p8_changing_circles_keeps_messages_and_old_ones_do_not_travel() {
+async fn p8_leaving_keeps_messages_and_cancelled_ones_do_not_travel() {
     let relay = relay().await;
     let a = Peer::start("alpha", Opts::relay(&relay)).await;
     let b = Peer::start("beta", Opts::relay(&relay)).await;
     pair(&a, &b).await;
-    let kept = a.say("in the first circle");
+    let kept = a.say("in the first group");
     b.wait_holds(kept).await;
     let b_stopped = b.stop().await;
     let ok = wait_until(LONG, || {
@@ -465,9 +461,8 @@ async fn p8_changing_circles_keeps_messages_and_old_ones_do_not_travel() {
     .await;
     assert!(ok);
     let pending = a.say("beta never got this");
-    let old = a.debug_message(pending).unwrap();
-    // Alpha leaves the circle (nobody to confirm: it goes on alone after a
-    // moment) and starts over.
+    // Alpha leaves the group (nobody to confirm: it goes on alone after a
+    // moment).
     a.leave_circle().await.unwrap();
     assert_eq!(
         a.node.item(pending).unwrap().unwrap().deliveries[0].state,
@@ -477,29 +472,14 @@ async fn p8_changing_circles_keeps_messages_and_old_ones_do_not_travel() {
     let ok = wait_until(LONG, || a.member_count() == 1 && b.member_count() == 1).await;
     assert!(ok, "alpha {:?} beta {:?}", a.circle(), b.circle());
     // Both kept their messages.
-    assert_eq!(
-        a.texts(),
-        vec!["in the first circle", "beta never got this"]
-    );
-    assert_eq!(b.texts(), vec!["in the first circle"]);
-    // They pair again: a new circle.
+    assert_eq!(a.texts(), vec!["in the first group", "beta never got this"]);
+    assert_eq!(b.texts(), vec!["in the first group"]);
+    // They pair again.
     pair(&a, &b).await;
-    assert_ne!(a.circle().unwrap().id, old.circle);
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(!b.holds(pending), "cancelled deliveries do not come back");
-    // The old message replayed in the new circle: refused.
-    assert_eq!(
-        b.debug_receive_msgs(std::slice::from_ref(&old), Some(a.id()))
-            .unwrap(),
-        vec![Verdict::Refused]
-    );
-    assert_eq!(
-        b.debug_receive_msgs(&[old], None).unwrap(),
-        vec![Verdict::Refused]
-    );
-    assert!(!b.holds(pending));
     // New messages go through.
-    let new = a.say("in the second circle");
+    let new = a.say("in the group again");
     b.wait_holds(new).await;
 }
 

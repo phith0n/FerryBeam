@@ -961,18 +961,6 @@ abstract class L10n {
   /// **'The Bluetooth connection to the other device was lost, so pairing wasn’t completed. Bring the two devices closer together and try again.'**
   String get errPairingInterruptedBluetooth;
 
-  /// No description provided for @errAlreadyPaired.
-  ///
-  /// In en, this message translates to:
-  /// **'These two devices are already paired.'**
-  String get errAlreadyPaired;
-
-  /// No description provided for @errBothPaired.
-  ///
-  /// In en, this message translates to:
-  /// **'Both devices are already paired with other devices. Remove one of them first, then add it.'**
-  String get errBothPaired;
-
   /// No description provided for @errPairingBusy.
   ///
   /// In en, this message translates to:

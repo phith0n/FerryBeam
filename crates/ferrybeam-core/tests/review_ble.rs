@@ -408,13 +408,14 @@ async fn a_relay_without_keys_sees_only_ciphertext() {
 }
 
 // --------------------------------------------------------------------------
-// 4. A removed device loses its link at once. On a new link it is
-//    recognized only so that it can be told that it is out (2026-11-23,
-//    as over a network): its connection is refused with the removal, it
-//    starts over on its own, and from then on it is not recognized.
+// 4. A removed device is told over the link it has (Bluetooth makes no
+//    membership decision of its own: `docs/roster-design.md` 5): its
+//    session ends with the roster that says it is out, it starts over on
+//    its own, and from then on it does not recognize the device that
+//    removed it: a further link is refused with a ban.
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_removed_device_loses_its_link_and_is_told_on_a_new_one() {
+async fn a_removed_device_is_told_and_then_recognizes_nobody() {
     let hub = Arc::new(Hub::default());
     let host = start("host").await;
     let gone = start("gone").await;
@@ -423,32 +424,12 @@ async fn a_removed_device_loses_its_link_and_is_told_on_a_new_one() {
     pair_over(&hub, &host, sh, &gone, sg).await;
 
     host.remove_member(gone.id()).await.expect("remove");
-    // The link it paired over (recognized through INTRO) goes right away,
-    // without the grace a device still pairing would get.
-    assert!(
-        wait_until(Duration::from_secs(3), || hub.disconnected(sh, 100)
-            == Some(false))
-        .await,
-        "the removed device's link stays"
-    );
-    // It comes back in range and links again: the host recognizes it as a
-    // removed device, its connection is refused with the removal, and it
-    // learns that it is out.
-    hub.link(sh, 500, false, sg, 600);
     assert!(
         wait_until(Duration::from_secs(15), || gone.member_count() == 1).await,
         "the removed device learns that it is out"
     );
-    assert!(
-        wait_until(Duration::from_secs(35), || hub
-            .disconnected(sh, 500)
-            .is_some()
-            || hub.disconnected(sg, 600).is_some())
-        .await,
-        "the link closes"
-    );
-    // On its own now, it is not recognized on a further link: whichever
-    // reaches the 10 s timeout first closes it with a ban.
+    // On its own now, it does not recognize the host on a further link:
+    // whichever reaches the 10 s timeout first closes it with a ban.
     hub.link(sh, 700, false, sg, 800);
     assert!(
         wait_until(Duration::from_secs(15), || {

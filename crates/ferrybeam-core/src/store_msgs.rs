@@ -28,7 +28,7 @@ pub enum Verdict {
     /// Stored, or held already, or deleted here before, or of a kind this
     /// version does not know: the sender is done.
     Received,
-    /// Not accepted, for good: another circle, a removed author (or this
+    /// Not accepted, for good: a removed author (or this
     /// device), not for this device, brought by a third device, or a
     /// different message under the same id.
     Refused,
@@ -53,17 +53,17 @@ pub struct MsgOutcome {
     /// Messages taken in for the first time (stored, or a retraction that
     /// took effect or was kept for later).
     pub accepted: usize,
-    /// Messages refused or put off because of the circle or its members
-    /// (steps 3-6 of the receiving rules).
+    /// Messages refused or put off because of who sent them (steps 3-6 of
+    /// the receiving rules).
     pub refused: usize,
 }
 
 /// Fixed facts for receiving one batch.
 struct Ctx {
     me: DeviceId,
-    circle: CircleId,
+    /// The members (roster).
     active: BTreeSet<DeviceId>,
-    /// The circle's list of removed devices.
+    /// The devices the roster lists as removed.
     removed: BTreeSet<DeviceId>,
 }
 
@@ -117,14 +117,13 @@ fn insert_msg(tx: &Transaction<'_>, msg: &Msg, now_ms: u64) -> Result<()> {
         MsgBody::Unknown => (None, None, None),
     };
     tx.prepare_cached(
-        "INSERT INTO msgs (author, stamp, circle, kind, to_all, payload, sig, received_ms, text, name, size, \
+        "INSERT INTO msgs (author, stamp, kind, to_all, payload, sig, received_ms, text, name, size, \
          mime, batch_id, rel_path, hash, target_author, target_stamp) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
     )?
     .execute(params![
         blob(&msg.author),
         to_i64(msg.stamp)?,
-        msg.circle.as_bytes().as_slice(),
         msg.kind() as i64,
         msg.to_all,
         msg.payload,
@@ -253,14 +252,13 @@ fn receive_one(
     clock: &mut Hlc,
     out: &mut MsgOutcome,
 ) -> Result<Verdict> {
-    // 3. This circle.
+    // 3. (Retired: there is no circle id.)
     // 4. From another member.
     // 5. For this device.
     // 6. On a direct connection: from the device at the other end.
     // An author that is merely not known here (yet) is answered with
     // nothing, so it tries again later; the rest is final.
-    let refused = msg.circle != ctx.circle
-        || msg.author == ctx.me
+    let refused = msg.author == ctx.me
         || msg.recipients.binary_search(&ctx.me).is_err()
         || via.is_some_and(|peer| peer != msg.author)
         || ctx.removed.contains(&msg.author);
@@ -560,28 +558,32 @@ fn cancel_where(tx: &Transaction<'_>, me: DeviceId, condition: &str) -> Result<V
     visible_only(tx, stamps.into_iter().map(|s| ItemId::new(me, s)).collect())
 }
 
-/// Cancels every delivery that did not get through (the circle is left).
+/// Cancels every delivery that did not get through (the group is left).
 pub(super) fn cancel_all_undelivered(tx: &Transaction<'_>, me: DeviceId) -> Result<Vec<ItemId>> {
     cancel_where(tx, me, "1 = 1")
 }
 
-/// Cancels this device's deliveries to devices on the circle's list of
-/// removed devices, and drops the retractions kept from them (a removed
-/// device's word has no effect any more). Returns the messages concerned.
-pub(super) fn cancel_to_removed(tx: &Transaction<'_>, me: DeviceId) -> Result<Vec<ItemId>> {
+/// Cancels this device's deliveries to devices that are not members (they
+/// were removed), and drops the retractions kept from removed devices (a
+/// removed device's word has no effect any more). Returns the messages
+/// concerned.
+pub(super) fn cancel_to_non_members(tx: &Transaction<'_>, me: DeviceId) -> Result<Vec<ItemId>> {
     tx.execute(
-        "DELETE FROM retracts WHERE sender IN (SELECT device FROM removed)",
+        "DELETE FROM retracts WHERE sender IN \
+         (SELECT subject FROM roster WHERE current = 1 AND status = 2)",
         [],
     )?;
+    const OUT: &str =
+        "recipient NOT IN (SELECT subject FROM roster WHERE current = 1 AND status = 1)";
     let any = tx
-        .prepare_cached(
-            "SELECT 1 FROM deliveries WHERE state IN (1, 2) AND recipient IN (SELECT device FROM removed) LIMIT 1",
-        )?
+        .prepare_cached(&format!(
+            "SELECT 1 FROM deliveries WHERE state IN (1, 2) AND {OUT} LIMIT 1"
+        ))?
         .exists([])?;
     if !any {
         return Ok(Vec::new());
     }
-    cancel_where(tx, me, "recipient IN (SELECT device FROM removed)")
+    cancel_where(tx, me, OUT)
 }
 
 // ---------------------------------------------------------------- timeline
@@ -799,13 +801,12 @@ impl Store {
         let mut conn = self.lock()?;
         let tx = conn.transaction()?;
         let (recipients, to_all) = resolve(&tx, self.me, to)?;
-        let circle = circle_id(&tx)?;
         let now = hlc::wall_ms();
         let mut clock = load_hlc(&tx)?;
         let mut out = Vec::with_capacity(bodies.len());
         for (body, source) in bodies {
             let stamp = clock.tick(now);
-            let msg = Msg::create(secret, circle, stamp, recipients.clone(), to_all, body)?;
+            let msg = Msg::create(secret, stamp, recipients.clone(), to_all, body)?;
             if msg.author != self.me {
                 return Err(Error::InvalidState(
                     "secret key does not belong to this store".into(),
@@ -834,7 +835,6 @@ impl Store {
         let tx = conn.transaction()?;
         let ctx = Ctx {
             me: self.me,
-            circle: circle_id(&tx)?,
             active: active_set(&tx)?,
             removed: removed_set(&tx)?,
         };
@@ -887,7 +887,6 @@ impl Store {
             let stamp = clock.tick(now);
             let r = Msg::create(
                 secret,
-                circle_id(&tx)?,
                 stamp,
                 others,
                 false,

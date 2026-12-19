@@ -1,13 +1,11 @@
-//! Unit tests of the ledger (membership log): hash chains, merging,
-//! membership, messages.
+//! Unit tests of the store: the roster as stored, settings, files, messages.
 //!
-//! The membership rules themselves are tested in `membership.rs`; here the
-//! same situations are played through real signed operations and the
-//! database. The ledger holds no content: where a test needs an ordinary
-//! entry in a log it writes a `DeviceInfo` operation (a "note", see
-//! `Dev::note`).
+//! The merge rules themselves are tested in `roster.rs`; here the same
+//! situations go through the database, with what a change of the roster
+//! does to deliveries.
 
 use super::*;
+use crate::proto;
 
 struct Dev {
     sk: SecretKey,
@@ -19,7 +17,7 @@ fn dev(name: &str) -> Dev {
     let sk = SecretKey::generate();
     let id = DeviceId::from(sk.public());
     let store = Store::open_in_memory(id).unwrap();
-    store.ensure_circle(name, Platform::Cli).unwrap();
+    assert!(store.init_profile(&sk, name, Platform::Cli).unwrap());
     Dev { sk, id, store }
 }
 
@@ -27,108 +25,38 @@ fn now() -> u64 {
     hlc::wall_ms()
 }
 
-/// An ordinary ledger entry: device information carrying `s` as the name.
-fn note_body(s: &str) -> OpBody {
-    OpBody::DeviceInfo {
-        name: s.into(),
-        platform: Platform::Cli,
-        relay_url: None,
-    }
-}
-
-/// An operation of `sk` at `seq` after `prev` whose payload is `size`
-/// bytes larger than an empty one (an unknown field: a body of a newer
-/// version), to fill the waiting area.
-fn big_op(sk: &SecretKey, seq: u64, prev: Tag, size: usize) -> Op {
-    use prost::Message;
-    let mut payload = proto::OpPayload {
-        author: sk.public().as_bytes().to_vec(),
-        seq,
-        timestamp: hlc::compose(1, 0),
-        prev: prev.to_vec(),
-        body: None,
-    }
-    .encode_to_vec();
-    // Field 99, length delimited.
-    prost::encoding::encode_key(99, prost::encoding::WireType::LengthDelimited, &mut payload);
-    prost::encoding::encode_varint(size as u64, &mut payload);
-    payload.resize(payload.len() + size, b'x');
-    let mut input = crate::op::OP_DOMAIN.to_vec();
-    input.extend_from_slice(&payload);
-    let signature = sk.sign(&input).to_bytes().to_vec();
-    Op::verify(&proto::SignedOp { payload, signature }).unwrap()
-}
-
 impl Dev {
-    /// Appends an ordinary entry to this device's log.
-    fn note(&self, s: &str) -> Op {
-        self.store.append_local(&self.sk, note_body(s)).unwrap().0
-    }
-
-    fn add(&self, other: &Dev) -> Op {
+    fn remove(&self, other: &DeviceId) -> RosterOutcome {
         self.store
-            .append_member_add(&self.sk, other.id, "joiner", Platform::Android)
+            .remove_member(&self.sk, other, now())
             .unwrap()
-            .0
+            .expect("a member")
+            .1
     }
 
-    fn remove(&self, other: &DeviceId) -> Op {
-        self.store.append_member_remove(&self.sk, *other).unwrap().0
-    }
-
-    /// Joins `host`'s circle the way pairing does: the host signs the
-    /// admission, this device adopts the circle the host describes (a
-    /// member at once), then fetches the logs.
-    fn join(&self, host: &Dev) -> Op {
-        let add = host.add(self);
-        self.store
-            .adopt_circle(&host.store.snapshot().unwrap(), &add)
+    /// Pairs with `host` the way `pair.rs` does: this device used a code
+    /// `host` showed.
+    fn join(&self, host: &Dev) {
+        let req = self.store.roster_hello();
+        let (accept, e1) = host
+            .store
+            .pair_host_accept(&host.sk, &self.id, &req, now())
             .unwrap();
-        assert!(self.is_in(), "a member at once");
-        self.pull(host);
-        add
+        let (e2, _) = self
+            .store
+            .pair_joiner_commit(&self.sk, &host.id, &accept, &e1, now())
+            .unwrap();
+        host.store
+            .pair_host_commit(&host.sk, &req, &e1, &e2, now())
+            .unwrap();
+        assert!(self.active().contains(&host.id) && host.active().contains(&self.id));
     }
 
-    /// What a sync session sends of the logs to a peer that has nothing.
-    fn all_ops(&self) -> Vec<Op> {
-        let mut out = Vec::new();
-        for (author, limit) in self.store.authors().unwrap() {
-            out.extend(
-                self.store
-                    .ops_after(&author, 0, limit, 100_000, usize::MAX)
-                    .unwrap(),
-            );
-        }
-        out
-    }
-
-    /// Takes in what `from` sends in a sync session.
-    fn pull(&self, from: &Dev) -> Outcome {
+    /// Takes in `from`'s roster, as at the start of a session.
+    fn pull(&self, from: &Dev) -> RosterOutcome {
         self.store
-            .ingest(&from.all_ops(), Some(from.id), now())
+            .merge_roster(&self.sk, &from.store.roster_hello(), now())
             .unwrap()
-    }
-
-    /// The notes on the logs this device holds (committed operations
-    /// only), in timestamp order.
-    fn notes(&self) -> Vec<String> {
-        let conn = self.store.lock().unwrap();
-        let mut stmt = conn
-            .prepare("SELECT payload, sig FROM ops ORDER BY ts, author, seq")
-            .unwrap();
-        let rows = stmt
-            .query_map([], |r| {
-                Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?))
-            })
-            .unwrap();
-        rows.filter_map(|row| {
-            let (payload, sig) = row.unwrap();
-            match Op::from_stored(payload, sig).unwrap().body {
-                OpBody::DeviceInfo { name, .. } => Some(name),
-                _ => None,
-            }
-        })
-        .collect()
     }
 
     fn active(&self) -> BTreeSet<DeviceId> {
@@ -138,37 +66,6 @@ impl Dev {
             .into_iter()
             .map(|m| m.device)
             .collect()
-    }
-
-    /// True while this device takes itself for a member.
-    fn is_in(&self) -> bool {
-        self.active().contains(&self.id)
-    }
-
-    /// Takes in operations from the mailbox (nobody vouches for them).
-    fn ingest(&self, ops: &[Op]) -> Outcome {
-        self.store.ingest(ops, None, now()).unwrap()
-    }
-
-    fn tip(&self, of: &DeviceId) -> (u64, Tag) {
-        let seq = self.store.max_seq(of).unwrap();
-        let hash = self
-            .store
-            .op_at(of, seq)
-            .unwrap()
-            .map(|op| op.hash)
-            .unwrap_or(ZERO);
-        (seq, hash)
-    }
-
-    fn circle(&self) -> CircleId {
-        self.store.circle_id().unwrap()
-    }
-
-    /// Signs an operation by hand, without storing it (what a device does
-    /// that no longer plays by the rules).
-    fn forge(&self, seq: u64, prev: Tag, body: OpBody) -> Op {
-        Op::create(&self.sk, seq, hlc::compose(1, 0), prev, body).unwrap()
     }
 }
 
@@ -192,563 +89,87 @@ fn sync_all(devs: &[&Dev]) {
     }
 }
 
-// ---------------------------------------------------------------- basics
+// ---------------------------------------------------------------- roster
 
 #[test]
-fn first_start_creates_a_solo_circle() {
-    let a = dev("alpha");
-    assert_eq!(a.active(), BTreeSet::from([a.id]));
-    assert_eq!(a.store.member(&a.id).unwrap().unwrap().name, "alpha");
-    assert!(!a.store.ensure_circle("other", Platform::Cli).unwrap());
-    assert!(a.store.membership_proof().unwrap().is_none());
-}
-
-#[test]
-fn local_operations_form_a_hash_chain() {
+fn first_start_writes_the_profile_once() {
     let a = dev("a");
-    let ops: Vec<Op> = (0..20).map(|i| a.note(&format!("m{i}"))).collect();
-    assert_eq!(ops[0].seq, 1);
-    assert_eq!(ops[0].prev, ZERO);
-    for pair in ops.windows(2) {
-        assert_eq!(pair[1].seq, pair[0].seq + 1);
-        assert_eq!(pair[1].prev, pair[0].hash);
-        assert!(pair[1].ts > pair[0].ts);
-    }
-    assert_eq!(a.store.version_vector().unwrap()[&a.id], 20);
-    assert_eq!(a.tip(&a.id), (20, ops[19].hash));
-}
-
-#[test]
-fn merge_is_independent_of_order_and_duplicates() {
-    let a = dev("a");
-    let b = dev("b");
-    let c = dev("c");
-    b.join(&a);
-    sync(&a, &b);
-    c.join(&b);
-    for i in 0..5 {
-        a.note(&format!("a{i}"));
-        b.note(&format!("b{i}"));
-        c.note(&format!("c{i}"));
-    }
-    sync_all(&[&a, &b, &c]);
-    let expected_texts = a.notes();
-    assert_eq!(expected_texts.len(), 15);
-    assert_eq!(b.notes(), expected_texts);
-    assert_eq!(c.notes(), expected_texts);
-    assert_eq!(a.active(), BTreeSet::from([a.id, b.id, c.id]));
-    assert_eq!(
-        a.store.version_vector().unwrap(),
-        c.store.version_vector().unwrap()
-    );
-
-    let all = a.all_ops();
-    let mut reversed = all.clone();
-    reversed.reverse();
-    let mut shuffled = all.clone();
-    let mut state = 0x9e3779b97f4a7c15u64;
-    for i in (1..shuffled.len()).rev() {
-        state = state
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        shuffled.swap(i, (state >> 33) as usize % (i + 1));
-    }
-    let mut doubled = shuffled.clone();
-    doubled.extend(all.iter().cloned());
-    let mut fresh: Vec<DeviceId> = Vec::new();
-    for (label, order) in [
-        ("reversed", reversed),
-        ("shuffled", shuffled),
-        ("doubled", doubled),
-    ] {
-        // A fresh device joins and receives everything one operation at a
-        // time in that order: the worst case for dependencies.
-        let d = dev("d");
-        d.join(&a);
-        fresh.push(d.id);
-        for op in &order {
-            d.ingest(std::slice::from_ref(op));
-        }
-        d.ingest(&a.all_ops());
-        assert_eq!(d.notes(), expected_texts, "{label}: logs differ");
-        let mut members = d.active();
-        for f in &fresh {
-            members.remove(f);
-        }
-        assert_eq!(members, BTreeSet::from([a.id, b.id, c.id]), "{label}");
-        for dev in [&b, &c] {
-            assert_eq!(
-                d.store.max_seq(&dev.id).unwrap(),
-                a.store.max_seq(&dev.id).unwrap(),
-                "{label}"
-            );
-        }
-    }
-}
-
-#[test]
-fn duplicates_change_nothing() {
-    let a = dev("a");
-    let b = dev("b");
-    b.join(&a);
-    sync(&a, &b);
-    let op = a.note("once");
-    let first = b.ingest(std::slice::from_ref(&op));
-    assert_eq!(
-        first.applied.iter().map(Op::id).collect::<Vec<_>>(),
-        vec![op.id()]
-    );
-    let count = b.store.op_count().unwrap();
-    let second = b.ingest(&[op.clone(), op.clone()]);
-    assert!(second.is_noop());
-    assert_eq!(b.store.op_count().unwrap(), count);
-    assert_eq!(b.notes(), vec!["once"]);
-}
-
-#[test]
-fn an_operation_waits_until_it_links_to_the_log() {
-    let a = dev("a");
-    let b = dev("b");
-    b.join(&a);
-    sync(&a, &b);
-    let base = a.store.max_seq(&a.id).unwrap();
-    let o1 = a.note("one");
-    let o2 = a.note("two");
-    let o3 = a.note("three");
-    // The newest arrives first (say, through the mailbox): it cannot be
-    // verified against the log yet, so it has no effect.
-    let out = b.ingest(std::slice::from_ref(&o3));
-    assert!(out.is_noop());
-    assert!(b.notes().is_empty());
-    assert_eq!(b.store.version_vector().unwrap()[&a.id], base);
-    b.ingest(std::slice::from_ref(&o2));
-    assert!(b.notes().is_empty());
-    // The missing link arrives: all three are applied, in order.
-    let out = b.ingest(std::slice::from_ref(&o1));
-    assert_eq!(out.applied.len(), 3);
-    assert_eq!(b.notes(), vec!["one", "two", "three"]);
-    assert_eq!(b.store.version_vector().unwrap()[&a.id], o3.seq);
-}
-
-#[test]
-fn operations_that_do_not_link_are_never_applied() {
-    let a = dev("a");
-    let b = dev("b");
-    b.join(&a);
-    sync(&a, &b);
-    let (seq, tip) = b.tip(&a.id);
-    // Right position, wrong predecessor.
-    let unlinked = a.forge(seq + 1, [9; 32], note_body("x"));
-    assert!(b.ingest(std::slice::from_ref(&unlinked)).is_noop());
-    // The real next operation is not blocked by it.
-    let real = a.note("real");
-    assert_eq!(real.prev, tip);
-    assert_eq!(b.ingest(std::slice::from_ref(&real)).applied.len(), 1);
-    // A second, different operation for a position already held changes
-    // nothing either.
-    let rival = a.forge(seq + 1, tip, note_body("rival"));
-    assert!(b.ingest(std::slice::from_ref(&rival)).is_noop());
-    assert_eq!(b.notes(), vec!["real"]);
-}
-
-/// What a device that is not a member signed is kept (a member passed it
-/// on) but makes nobody a member.
-#[test]
-fn operations_of_strangers_change_nothing() {
-    let a = dev("a");
-    let stranger = dev("stranger");
-    let op = stranger.note("hello from outside");
-    a.ingest(std::slice::from_ref(&op));
-    assert_eq!(a.active(), BTreeSet::from([a.id]));
-    // Once the device is admitted, its name shows.
-    stranger.join(&a);
-    a.pull(&stranger);
-    assert!(a.active().contains(&stranger.id));
-}
-
-#[test]
-fn device_info_follows_the_authors_own_log_order() {
-    let a = dev("a");
-    let b = dev("b");
-    b.join(&a);
-    sync(&a, &b);
-    let info = |d: &Dev, name: &str, relay: Option<&str>| {
-        d.store
-            .append_local(
-                &d.sk,
-                OpBody::DeviceInfo {
-                    name: name.into(),
-                    platform: Platform::Windows,
-                    relay_url: relay.map(str::to_owned),
-                },
-            )
-            .unwrap()
-            .0
-    };
-    let first = info(&b, "old name", None);
-    let second = info(&b, "new name", Some("https://relay.example/"));
-    let out = a.ingest(&[second, first]);
-    assert!(out.members_changed);
-    let row = a.store.member(&b.id).unwrap().unwrap();
-    assert_eq!(row.name, "new name");
-    assert_eq!(row.platform, Platform::Windows);
-    assert_eq!(row.relay_url.as_deref(), Some("https://relay.example/"));
-}
-
-// ---------------------------------------------------------------- membership
-
-/// A device that joins trusts the host it paired with: the members the
-/// host lists are members at once, and the devices it lists as removed
-/// stay out, before any log arrives.
-#[test]
-fn a_joiner_is_a_member_at_once_and_knows_who_was_removed() {
-    let a = dev("a");
-    let b = dev("b");
-    let c = dev("c");
-    b.join(&a);
-    c.join(&a);
-    a.remove(&c.id);
-    let d = dev("d");
-    let add = a.add(&d);
-    d.store
-        .adopt_circle(&a.store.snapshot().unwrap(), &add)
-        .unwrap();
-    assert_eq!(d.active(), BTreeSet::from([a.id, b.id, d.id]));
-    assert!(d.store.is_removed(&c.id).unwrap());
-    assert_eq!(
-        d.store.removal_of(&c.id).unwrap().map(|op| op.author),
-        Some(a.id)
-    );
-    // Its admission is what it shows to members that have not synced yet.
-    let proof = d.store.membership_proof().unwrap().unwrap();
-    assert_eq!(Op::verify(&proof).unwrap(), add);
-    // The logs come later and change nothing.
-    d.pull(&a);
-    assert_eq!(d.active(), BTreeSet::from([a.id, b.id, d.id]));
-}
-
-/// Without a new pairing a removed device stays out: nothing it signs is
-/// taken any more, what it signs admits nobody (itself included).
-#[test]
-fn a_removed_device_stays_out_without_a_new_pairing() {
-    let (a, b, c) = trio();
-    let before = c.note("written before the removal");
-    a.remove(&c.id);
-    assert!(!a.active().contains(&c.id));
-    assert!(a.store.is_removed(&c.id).unwrap());
-    // Nothing it signs is taken, from anybody.
-    let after = c.note("written after");
-    let stranger = dev("new identity");
-    let admits = c.add(&stranger);
-    for ops in [
-        vec![before.clone()],
-        vec![after.clone()],
-        vec![admits.clone()],
-    ] {
-        let out = a.store.ingest(&ops, Some(b.id), now()).unwrap();
-        assert!(out.is_noop());
-        assert_eq!(out.refused, 1);
-    }
+    assert!(!a.store.init_profile(&a.sk, "other", Platform::Ios).unwrap());
+    let rows = a.store.active_members().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!((rows[0].device, rows[0].name.as_str()), (a.id, "a"));
+    assert!(a.store.roster_hello().records.is_empty());
+    // Another device's key is refused.
+    let other = SecretKey::generate();
     assert!(a
         .store
-        .accept_member_ops(&[admits])
-        .unwrap()
-        .added_members
-        .is_empty());
-    assert!(!a.active().contains(&stranger.id));
-    // It cannot sign itself back in, however new its admission.
-    let self_made = c.forge(
-        1_000,
-        [5; 32],
-        OpBody::MemberAdd {
-            circle: a.circle(),
-            device: c.id,
-            name: "c".into(),
-            platform: Platform::Cli,
-        },
-    );
-    a.store
-        .accept_member_ops(std::slice::from_ref(&self_made))
-        .unwrap();
-    a.ingest(std::slice::from_ref(&self_made));
-    assert!(a.store.is_removed(&c.id).unwrap());
-    // Another member that learns of it agrees.
-    b.pull(&a);
-    assert!(b.store.is_removed(&c.id).unwrap());
-    assert_eq!(b.active(), BTreeSet::from([a.id, b.id]));
+        .set_profile(&other, "x", Platform::Cli, None, now())
+        .is_err());
 }
 
-/// A new pairing brings a removed device back at once: a member signs a
-/// new admission, newer than the removal; the others agree once they have
-/// it, and what the device signs is taken again.
 #[test]
-fn a_new_pairing_brings_a_removed_device_back() {
-    let (a, b, c) = trio();
-    let removal = a.remove(&c.id);
-    b.pull(&a);
-    assert!(b.store.is_removed(&c.id).unwrap());
-    // c learns it and starts over on its own.
-    assert!(c.ingest(std::slice::from_ref(&removal)).removed_self);
-    c.store.reset_to_solo(Some(&removal)).unwrap();
-    // b pairs it again (sign, c adopts, b stores).
-    let add = b
-        .store
-        .sign_member_add(&b.sk, c.id, "c again", Platform::Cli)
-        .unwrap();
-    assert!(add.ts > removal.ts);
-    let mut snapshot = b.store.snapshot().unwrap();
-    snapshot
-        .names
-        .push((c.id, "c again".into(), Platform::Cli, None));
-    c.store.adopt_circle(&snapshot, &add).unwrap();
-    b.store.commit_member_add(&b.sk, &add).unwrap();
-    assert!(b.active().contains(&c.id) && !b.store.is_removed(&c.id).unwrap());
-    assert!(c.is_in());
-    // a, which removed it, takes it back once it has the admission (from
-    // b's log, or presented by c).
-    a.store
-        .accept_member_ops(std::slice::from_ref(&add))
-        .unwrap();
-    assert!(a.active().contains(&c.id) && !a.store.is_removed(&c.id).unwrap());
-    // What c signs is taken again.
-    let back = c.note("back");
-    assert_eq!(a.ingest(std::slice::from_ref(&back)).refused, 0);
-    // A device that left comes back the same way.
-    let (leave, _) = b.store.append_member_remove(&b.sk, b.id).unwrap();
-    a.ingest(std::slice::from_ref(&leave));
-    assert!(a.store.is_removed(&b.id).unwrap());
-    let again = a
-        .store
-        .sign_member_add(&a.sk, b.id, "b again", Platform::Cli)
-        .unwrap();
-    a.store.commit_member_add(&a.sk, &again).unwrap();
-    assert!(a.active().contains(&b.id));
-}
-
-/// The devices a removed device admitted before it was removed stay.
-#[test]
-fn what_a_removed_device_admitted_before_stays() {
-    let a = dev("a");
-    let b = dev("b");
-    let c = dev("c");
+fn pairing_removal_and_leaving_go_through_the_database() {
+    let (a, b, c) = (dev("a"), dev("b"), dev("c"));
     b.join(&a);
-    c.join(&b);
-    sync_all(&[&a, &b, &c]);
-    assert_eq!(a.active(), BTreeSet::from([a.id, b.id, c.id]));
-    a.remove(&b.id);
-    assert_eq!(a.active(), BTreeSet::from([a.id, c.id]));
-    c.pull(&a);
-    assert_eq!(c.active(), BTreeSet::from([a.id, c.id]));
-}
-
-/// The removed device learns it from the removal alone (a refusal shows
-/// it, or the mailbox brings it, even out of the order of the remover's
-/// log), and starts over on its own, keeping the removal to show former
-/// members.
-#[test]
-fn the_removed_device_learns_it_and_starts_over() {
-    let (a, b, c) = trio();
-    // Operations of a that c will never get before the removal.
-    a.note("gap 1");
-    a.note("gap 2");
-    let removal = a.remove(&c.id);
-    let old = c.circle();
-    let out = c.ingest(std::slice::from_ref(&removal));
-    assert!(out.removed_self);
-    // (The node starts over at once.)
-    c.store.reset_to_solo(Some(&removal)).unwrap();
-    assert_eq!(c.active(), BTreeSet::from([c.id]));
-    assert_ne!(c.circle(), old);
-    assert_eq!(c.store.farewell_for(&old).unwrap(), Some(removal.clone()));
-    // A removal signed by somebody c does not take for a member is
-    // nothing: a stranger cannot put a device out.
-    let stranger = dev("stranger");
-    let fake = stranger.forge(
-        1,
-        ZERO,
-        OpBody::MemberRemove {
-            circle: b.circle(),
-            device: b.id,
-        },
-    );
-    assert!(
-        !b.store
-            .accept_member_ops(std::slice::from_ref(&fake))
+    c.join(&a);
+    let outcome = b.pull(&a);
+    assert!(outcome.changed);
+    assert_eq!(outcome.added_members, vec![c.id]);
+    assert_eq!(b.active().len(), 3);
+    assert_eq!(b.store.member(&c.id).unwrap().unwrap().name, "c");
+    // A removes C: C is listed as removed, nothing is said twice.
+    let outcome = a.remove(&c.id);
+    assert_eq!(outcome.removed_members, vec![c.id]);
+    assert!(a
+        .store
+        .remove_member(&a.sk, &c.id, now())
+        .unwrap()
+        .is_none());
+    assert!(!a.store.is_active_member(&c.id).unwrap());
+    assert_eq!(a.store.verdict(&c.id), roster::Verdict::Removed);
+    assert_eq!(a.store.known_devices(), vec![b.id, c.id]);
+    assert_eq!(a.store.all_members().unwrap().len(), 3);
+    // C hears of it and is on its own; hearing it again says nothing.
+    let outcome = c.pull(&a);
+    assert!(outcome.changed && outcome.left_group);
+    assert_eq!(c.active().len(), 1);
+    assert!(c.store.own_removal().is_some());
+    let again = c.pull(&a);
+    assert!(!again.changed && !again.left_group);
+    // B leaves.
+    b.pull(&a);
+    let (record, outcome) = b.store.leave(&b.sk, now()).unwrap();
+    assert!(outcome.left_group);
+    assert_eq!(b.store.own_removal(), Some(record.clone()));
+    let shown = Hello {
+        records: vec![record],
+        profiles: vec![],
+    };
+    assert_eq!(
+        a.store
+            .merge_roster(&a.sk, &shown, now())
             .unwrap()
-            .removed_self
+            .removed_members,
+        vec![b.id]
     );
-    assert!(!b.ingest(&[fake]).removed_self);
-    assert!(b.is_in());
+    assert_eq!(a.active().len(), 1);
+    // Pairing again brings a removed device back.
+    c.join(&a);
+    assert!(c.store.own_removal().is_none());
 }
 
-/// Leaving is a removal of oneself, and holds at once everywhere it
-/// arrives.
 #[test]
-fn leaving_is_a_removal_of_oneself() {
-    let (a, b, c) = trio();
-    let to_c = a.say(SendTo::All, "for everybody");
-    let (leave, out) = c.store.append_member_remove(&c.sk, c.id).unwrap();
-    assert!(out.removed_self);
-    let out = a.ingest(std::slice::from_ref(&leave));
-    assert_eq!(out.removed_members, vec![c.id]);
-    assert_eq!(a.delivery(&to_c, &c.id), DeliveryState::Cancelled);
-    assert_eq!(a.delivery(&to_c, &b.id), DeliveryState::Waiting);
-    assert!(a.store.is_removed(&c.id).unwrap());
+fn an_unconfirmed_pairing_leaves_nothing_on_the_host() {
+    let (a, b) = (dev("a"), dev("b"));
+    let before = a.store.roster_hello();
+    a.store
+        .pair_host_accept(&a.sk, &b.id, &b.store.roster_hello(), now())
+        .unwrap();
+    assert_eq!(a.store.roster_hello(), before);
+    assert_eq!(a.store.verdict(&b.id), roster::Verdict::Unknown);
 }
 
-/// A device is the authority on its own log: when it presents another one
-/// itself, the copy held here goes; anybody else's version is ignored.
-#[test]
-fn a_device_is_the_authority_on_its_own_log() {
-    let a = dev("a");
-    let b = dev("b");
-    b.join(&a);
-    sync(&a, &b);
-    for i in 0..4 {
-        b.note(&format!("old {i}"));
-    }
-    a.pull(&b);
-    let held = a.store.max_seq(&b.id).unwrap();
-    assert!(held >= 4);
-    // b starts over with the same identity (its data was lost).
-    let b2 = Dev {
-        sk: b.sk.clone(),
-        id: b.id,
-        store: Store::open_in_memory(b.id).unwrap(),
-    };
-    b2.store.ensure_circle("b again", Platform::Cli).unwrap();
-    let fresh = b2.note("fresh");
-    assert_eq!(fresh.seq, 1);
-    // From the mailbox, or passed on by somebody else: ignored.
-    assert!(a.ingest(std::slice::from_ref(&fresh)).is_noop());
-    assert_eq!(a.store.max_seq(&b.id).unwrap(), held);
-    // From b itself: its word counts.
-    let out = a
-        .store
-        .ingest(std::slice::from_ref(&fresh), Some(b.id), now())
-        .unwrap();
-    assert_eq!(out.rewound, vec![b.id]);
-    assert_eq!(a.tip(&b.id), (1, fresh.hash));
-    // What it says in a hello is enough, too.
-    for i in 0..3 {
-        b.note(&format!("again {i}"));
-    }
-    let a2 = dev("a2");
-    b.join(&a2);
-    a2.pull(&b);
-    assert!(a2.store.max_seq(&b.id).unwrap() > 1);
-    assert!(a2.store.drop_divergent_log(&b.id, 1, &fresh.hash).unwrap());
-    assert_eq!(a2.store.max_seq(&b.id).unwrap(), 0);
-    // A hello that agrees changes nothing.
-    a2.pull(&b);
-    let (seq, tip) = b.tip(&b.id);
-    assert!(!a2.store.drop_divergent_log(&b.id, seq, &tip).unwrap());
-    // Nobody is the authority on this device's own log but itself.
-    assert!(!a.store.drop_divergent_log(&a.id, 0, &ZERO).unwrap());
-}
-
-/// Pairing a member again (it starts over under the same identity)
-/// replaces what was held of its log.
-#[test]
-fn pairing_the_same_device_again_replaces_its_old_log() {
-    let a = dev("a");
-    let b = dev("b");
-    b.join(&a);
-    for i in 0..3 {
-        b.note(&format!("old {i}"));
-    }
-    a.pull(&b);
-    let b2 = Dev {
-        sk: b.sk.clone(),
-        id: b.id,
-        store: Store::open_in_memory(b.id).unwrap(),
-    };
-    b2.store.ensure_circle("b again", Platform::Cli).unwrap();
-    let fresh = b2.note("fresh");
-    let add = a
-        .store
-        .sign_member_add(&a.sk, b2.id, "b again", Platform::Cli)
-        .unwrap();
-    b2.store
-        .adopt_circle(
-            &{
-                let mut s = a.store.snapshot().unwrap();
-                s.names.push((b2.id, "b again".into(), Platform::Cli, None));
-                s
-            },
-            &add,
-        )
-        .unwrap();
-    a.store.commit_member_add(&a.sk, &add).unwrap();
-    assert_eq!(a.store.max_seq(&b.id).unwrap(), 0, "the old log is gone");
-    a.pull(&b2);
-    assert_eq!(a.tip(&b.id), (fresh.seq, fresh.hash));
-    assert!(a.active().contains(&b.id) && b2.is_in());
-}
-
-/// An admission a device presents when it connects counts when a member
-/// signed it (the logs that hold it may not have arrived yet); one signed
-/// by anybody else counts for nothing.
-#[test]
-fn a_presented_admission_counts_when_a_member_signed_it() {
-    let (a, b, _c) = trio();
-    let d = dev("d");
-    let add = a.add(&d);
-    let out = b
-        .store
-        .accept_member_ops(std::slice::from_ref(&add))
-        .unwrap();
-    assert_eq!(out.added_members, vec![d.id]);
-    // Signed by itself, or by a stranger: nothing.
-    let e = dev("e");
-    let self_made = e.forge(
-        1,
-        ZERO,
-        OpBody::MemberAdd {
-            circle: b.circle(),
-            device: e.id,
-            name: "e".into(),
-            platform: Platform::Cli,
-        },
-    );
-    assert!(b
-        .store
-        .accept_member_ops(std::slice::from_ref(&self_made))
-        .unwrap()
-        .added_members
-        .is_empty());
-    assert!(b.ingest(&[self_made]).added_members.is_empty());
-    assert!(!b.active().contains(&e.id));
-    // For another circle: nothing.
-    let other = dev("other");
-    let elsewhere = other.add(&e);
-    assert!(b
-        .store
-        .accept_member_ops(&[elsewhere])
-        .unwrap()
-        .added_members
-        .is_empty());
-}
-
-/// An admission that was signed but not stored (the joiner did not
-/// confirm) leaves nothing behind.
-#[test]
-fn an_unconfirmed_admission_leaves_nothing() {
-    let a = dev("a");
-    let b = dev("b");
-    let before = a.store.max_seq(&a.id).unwrap();
-    let _add = a
-        .store
-        .sign_member_add(&a.sk, b.id, "b", Platform::Cli)
-        .unwrap();
-    assert_eq!(a.store.max_seq(&a.id).unwrap(), before);
-    assert_eq!(a.active(), BTreeSet::from([a.id]));
-    // A later operation takes the position; committing the old signature
-    // signs the admission again at the end.
-    a.note("meanwhile");
-    a.store.commit_member_add(&a.sk, &_add).unwrap();
-    assert_eq!(a.active(), BTreeSet::from([a.id, b.id]));
-}
+// ---------------------------------------------------------------- basics
 
 #[test]
 fn settings_and_peer_addresses_roundtrip() {
@@ -771,146 +192,46 @@ fn settings_and_peer_addresses_roundtrip() {
 fn database_survives_reopen_and_closes_cleanly() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("t.db");
+    let a = dev("a");
     let sk = SecretKey::generate();
     let id = DeviceId::from(sk.public());
-    let (circle, first);
+    let (hello, own);
     {
         let store = Store::open(&path, id).unwrap();
-        store.ensure_circle("a", Platform::Cli).unwrap();
-        circle = store.circle_id().unwrap();
-        first = store.append_local(&sk, note_body("persisted")).unwrap().0;
-        store.close();
-        assert!(matches!(store.circle_id(), Err(Error::Shutdown)));
-        store.close(); // closing twice is fine
+        store.init_profile(&sk, "b", Platform::Cli).unwrap();
+        let b = Dev {
+            sk: sk.clone(),
+            id,
+            store,
+        };
+        b.join(&a);
+        let c = dev("c");
+        c.join(&a);
+        b.pull(&a);
+        b.remove(&c.id);
+        hello = b.store.roster_hello();
+        own = b.store.msg_count().unwrap();
+        b.store.close();
+        assert!(matches!(b.store.active_members(), Err(Error::Shutdown)));
+        b.store.close(); // closing twice is fine
     }
     let store = Store::open(&path, id).unwrap();
-    assert_eq!(store.circle_id().unwrap(), circle);
-    assert_eq!(store.active_members().unwrap().len(), 1);
-    // The log continues where it stopped.
-    let (op, _) = store.append_local(&sk, note_body("next")).unwrap();
-    assert_eq!((op.seq, op.prev), (2, first.hash));
-    assert!(op.ts > first.ts);
+    assert_eq!(store.roster_hello(), hello);
+    assert_eq!(store.active_members().unwrap().len(), 2);
+    assert_eq!(store.msg_count().unwrap(), own);
+    // What is written next is newer than everything stored.
+    let newest = hello.records.iter().map(|r| r.stamp).max().unwrap();
+    let (record, _) = store.remove_member(&sk, &a.id, 1).unwrap().unwrap();
+    assert!(record.stamp > newest);
     store.close();
+    // Another device's key does not open it.
+    let other = DeviceId::from(SecretKey::generate().public());
+    assert!(matches!(Store::open(&path, other), Err(Error::Storage(_))));
     // No handle is left: the file and its companions can be removed.
     std::fs::remove_file(&path).unwrap();
     assert!(!dir.path().join("t.db-wal").exists());
     std::fs::remove_dir(dir.path()).unwrap();
 }
-
-/// (count, bytes) of the waiting area: from the statistics and recounted.
-fn pending_totals(d: &Dev) -> ((i64, i64), (i64, i64)) {
-    let conn = d.store.lock().unwrap();
-    let stats = conn
-        .query_row(
-            "SELECT n, bytes FROM pending_stats WHERE author = x''",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()
-        .unwrap()
-        .unwrap_or((0, 0));
-    let real = conn
-        .query_row(
-            "SELECT COUNT(*), COALESCE(SUM(length(payload)), 0) FROM pending",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .unwrap();
-    (stats, real)
-}
-
-fn pending_of(d: &Dev, author: &DeviceId) -> i64 {
-    let conn = d.store.lock().unwrap();
-    conn.query_row(
-        "SELECT COUNT(*) FROM pending WHERE author = ?1",
-        [blob(author)],
-        |r| r.get(0),
-    )
-    .unwrap()
-}
-
-/// Review finding B: the waiting area for operations of unknown authors is
-/// bounded in bytes. When it is full, the operations of the author that
-/// arrived longest ago are dropped, so it cannot be blocked for good by
-/// whoever filled it first.
-#[test]
-fn waiting_area_is_bounded_in_bytes_and_drops_the_oldest_first() {
-    let a = dev("a");
-    // Operations are at most 16 KiB now: three strangers with 900 each
-    // (about 14 MiB per stranger) overflow the 32 MiB area.
-    const PER: u64 = 900;
-    let size = crate::op::MAX_OP_BYTES - 256;
-    let strangers: Vec<Dev> = (0..3).map(|i| dev(&format!("s{i}"))).collect();
-    let mut stashed = 0u64;
-    for (i, s) in strangers.iter().enumerate() {
-        for j in 0..PER {
-            // Not linkable (a predecessor nobody has): they wait.
-            let op = big_op(&s.sk, 2 + j, [7; 32], size);
-            let at = 1_000 * (i as u64 + 1) + j;
-            let out = a.store.ingest(&[op], None, at).unwrap();
-            assert!(out.is_noop());
-            stashed += out.stashed_bytes;
-            if j % 100 == 0 || j == PER - 1 {
-                let (stats, real) = pending_totals(&a);
-                assert_eq!(stats, real, "statistics follow the table");
-                assert!(real.1 <= MAX_PENDING_BYTES, "{} bytes waiting", real.1);
-            }
-        }
-    }
-    assert!(
-        stashed > MAX_PENDING_BYTES as u64,
-        "every new one was taken"
-    );
-    // The oldest were dropped, the newest are kept.
-    assert_eq!(pending_of(&a, &strangers[0].id), 0);
-    assert_eq!(pending_of(&a, &strangers[2].id), PER as i64);
-    // The same operation again is not counted twice.
-    let again = big_op(&strangers[2].sk, 2 + PER - 1, [7; 32], size);
-    let out = a.store.ingest(&[again], None, 5_000).unwrap();
-    assert_eq!(out.stashed_bytes, 0);
-}
-
-/// The statistics stay right across a reopen and when waiting operations
-/// are committed.
-#[test]
-fn waiting_area_statistics_follow_commits_and_reopen() {
-    let dir = tempfile::tempdir().unwrap();
-    let sk = SecretKey::generate();
-    let id = DeviceId::from(sk.public());
-    let path = dir.path().join("db.sqlite");
-    let a = Dev {
-        store: Store::open(&path, id).unwrap(),
-        sk,
-        id,
-    };
-    a.store.ensure_circle("a", Platform::Cli).unwrap();
-    let stranger = dev("stranger");
-    let ops: Vec<Op> = (0..6).map(|i| stranger.note(&format!("t{i}"))).collect();
-    // Without the first one, the others wait.
-    let out = a.ingest(&ops[1..]);
-    assert!(out.stashed_bytes > 0);
-    let (stats, real) = pending_totals(&a);
-    assert_eq!(stats, real);
-    assert_eq!(real.0, 5);
-    a.store.close();
-    let a = Dev {
-        store: Store::open(&path, id).unwrap(),
-        sk: a.sk,
-        id,
-    };
-    let (stats, real) = pending_totals(&a);
-    assert_eq!(stats, real);
-    assert_eq!(real.0, 5);
-    // The first one arrives: the waiting operations are committed and
-    // leave the area.
-    a.ingest(&ops[..1]);
-    assert_eq!(a.notes().len(), 6);
-    let (stats, real) = pending_totals(&a);
-    assert_eq!(stats, (0, 0));
-    assert_eq!(real, (0, 0));
-}
-
-// ---------------------------------------------------------------- stored paths
 
 #[test]
 fn kept_files_are_stored_relative_to_the_data_directory() {
@@ -968,10 +289,11 @@ fn kept_files_are_stored_relative_to_the_data_directory() {
 fn other_layouts_are_refused() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("ferrybeam.db");
-    let id = DeviceId::from(SecretKey::generate().public());
+    let sk = SecretKey::generate();
+    let id = DeviceId::from(sk.public());
     {
         let store = Store::open(&path, id).unwrap();
-        store.ensure_circle("a", Platform::Cli).unwrap();
+        store.init_profile(&sk, "a", Platform::Cli).unwrap();
         store.close();
     }
     assert!(Store::open(&path, id).is_ok());
@@ -1051,24 +373,20 @@ impl Dev {
 
     /// Signs a message by hand (what a device that does not follow the
     /// rules can send).
-    fn forge_msg(&self, circle: CircleId, stamp: u64, to: Vec<DeviceId>, body: MsgBody) -> Msg {
+    fn forge_msg(&self, stamp: u64, to: Vec<DeviceId>, body: MsgBody) -> Msg {
         let mut to = to;
         to.sort();
-        Msg::create(&self.sk, circle, stamp, to, false, body).unwrap()
+        Msg::create(&self.sk, stamp, to, false, body).unwrap()
     }
 }
 
-/// Three devices in one circle, with each other's logs.
+/// Three devices in one group, each with the whole roster.
 fn trio() -> (Dev, Dev, Dev) {
     let a = dev("a");
     let b = dev("b");
     let c = dev("c");
     b.join(&a);
     c.join(&a);
-    // Each tells its name (pairing names it "joiner").
-    for (d, name) in [(&a, "a"), (&b, "b"), (&c, "c")] {
-        d.note(name);
-    }
     sync_all(&[&a, &b, &c]);
     (a, b, c)
 }
@@ -1141,7 +459,6 @@ fn to_all_means_the_members_at_that_moment() {
 #[test]
 fn p1_only_what_is_meant_for_this_device_is_kept() {
     let (a, b, c) = trio();
-    let circle = a.circle();
     // For c only: b refuses it.
     let to_c = a.say(SendTo::Devices(vec![c.id]), "for c");
     assert_eq!(
@@ -1170,7 +487,7 @@ fn p1_only_what_is_meant_for_this_device_is_kept() {
     // be a member this device has not heard of yet): not taken, and not
     // answered, so a real member would send it again later.
     let x = dev("x");
-    let stranger = x.forge_msg(circle, 5, vec![b.id], MsgBody::Text { text: "hi".into() });
+    let stranger = x.forge_msg(5, vec![b.id], MsgBody::Text { text: "hi".into() });
     assert_eq!(
         b.hear(std::slice::from_ref(&stranger), Some(x.id)),
         vec![Verdict::Later]
@@ -1181,7 +498,7 @@ fn p1_only_what_is_meant_for_this_device_is_kept() {
     );
     assert!(!b.holds(&stranger.id()));
     // "From" this device itself.
-    let own = b.forge_msg(circle, 6, vec![a.id], MsgBody::Text { text: "me".into() });
+    let own = b.forge_msg(6, vec![a.id], MsgBody::Text { text: "me".into() });
     assert_eq!(b.hear(&[own], None), vec![Verdict::Refused]);
     // A tampered signature does not even get this far.
     let mut bad = a.say(SendTo::Devices(vec![b.id]), "x").to_signed();
@@ -1190,39 +507,10 @@ fn p1_only_what_is_meant_for_this_device_is_kept() {
     assert_eq!(b.says(Scope::Everything), vec!["for b"]);
 }
 
-/// Property 8: a message is bound to the circle it was sent in.
-#[test]
-fn p8_a_message_replayed_in_another_circle_does_nothing() {
-    let (a, b, _c) = trio();
-    let old = a.say(SendTo::Devices(vec![b.id]), "old circle");
-    // a and b end up in another circle together.
-    let e = dev("e");
-    b.store.reset_to_solo(None).unwrap();
-    a.store.reset_to_solo(None).unwrap();
-    b.join(&e);
-    a.join(&e);
-    sync_all(&[&a, &b, &e]);
-    assert!(b.active().contains(&a.id));
-    // The old message is replayed to b: it belongs to the other circle.
-    assert_eq!(
-        b.hear(std::slice::from_ref(&old), Some(a.id)),
-        vec![Verdict::Refused]
-    );
-    assert_eq!(
-        b.hear(std::slice::from_ref(&old), None),
-        vec![Verdict::Refused]
-    );
-    assert!(!b.holds(&old.id()));
-    // A message of the new circle goes through.
-    let new = a.say(SendTo::Devices(vec![b.id]), "new circle");
-    assert_eq!(new.circle, e.circle());
-    assert_eq!(b.hear(&[new], Some(a.id)), vec![Verdict::Received]);
-}
-
-/// Messages a device held when it changed circles stay; what was not
+/// Messages a device held when it left its group stay; what was not
 /// delivered is cancelled.
 #[test]
-fn changing_circles_keeps_messages_and_cancels_deliveries() {
+fn leaving_keeps_messages_and_cancels_deliveries() {
     let (a, b, c) = trio();
     let got = b.say(SendTo::Devices(vec![a.id]), "to a");
     a.hear(std::slice::from_ref(&got), Some(b.id));
@@ -1232,7 +520,7 @@ fn changing_circles_keeps_messages_and_cancels_deliveries() {
         .unwrap();
     assert_eq!(a.delivery(&mine, &b.id), DeliveryState::Delivered);
     assert_eq!(a.delivery(&mine, &c.id), DeliveryState::Waiting);
-    let cancelled = a.store.reset_to_solo(None).unwrap();
+    let cancelled = a.store.leave(&a.sk, now()).unwrap().1.cancelled;
     assert_eq!(cancelled, vec![mine.id()]);
     assert_eq!(
         a.delivery(&mine, &b.id),
@@ -1242,7 +530,7 @@ fn changing_circles_keeps_messages_and_cancels_deliveries() {
     assert_eq!(a.delivery(&mine, &c.id), DeliveryState::Cancelled);
     assert!(a.store.outgoing_to(&c.id).unwrap().is_empty());
     assert_eq!(a.says(Scope::Everything), vec!["to a", "to everybody"]);
-    // The names of the old circle are still known.
+    // The names of the group it left are still known.
     let item = a.store.item(&got.id()).unwrap().unwrap();
     assert_eq!(item.author_name, "b");
     assert_eq!(item.recipients[0].name, "a");
@@ -1285,7 +573,6 @@ fn p2_p7_a_removed_device_gets_nothing_and_is_not_heard() {
     }
     // Nor are its retractions or answers.
     let r = c.forge_msg(
-        a.circle(),
         u64::MAX >> 2,
         vec![a.id],
         MsgBody::Retract { target: to_c.id() },
@@ -1454,7 +741,6 @@ fn a_different_message_under_a_known_id_is_refused() {
     let msg = a.say(SendTo::Devices(vec![b.id]), "first");
     b.hear(std::slice::from_ref(&msg), Some(a.id));
     let rival = a.forge_msg(
-        a.circle(),
         msg.stamp,
         vec![b.id],
         MsgBody::Text {
@@ -1521,7 +807,6 @@ fn p6_a_retraction_by_somebody_else_does_nothing() {
     b.hear(std::slice::from_ref(&private), Some(a.id));
     // c (a member, but not a party) tries to withdraw it from b.
     let r = c.forge_msg(
-        c.circle(),
         1 << 40,
         vec![b.id],
         MsgBody::Retract {
@@ -1538,7 +823,6 @@ fn p6_a_retraction_by_somebody_else_does_nothing() {
     let later = a.say(SendTo::Devices(vec![b.id]), "later");
     // (A retraction is written after its target: its stamp is later.)
     let r2 = c.forge_msg(
-        c.circle(),
         later.stamp + 1,
         vec![b.id],
         MsgBody::Retract { target: later.id() },
@@ -1563,10 +847,8 @@ fn p6_a_retraction_by_somebody_else_does_nothing() {
 #[test]
 fn saved_retractions_are_bounded() {
     let (a, b, _c) = trio();
-    let circle = a.circle();
     let r = |i: u64| {
         a.forge_msg(
-            circle,
             1_000 + i,
             vec![b.id],
             MsgBody::Retract {
@@ -1673,7 +955,6 @@ fn a_reply_sorts_after_what_it_answers() {
     let (a, b, _c) = trio();
     // a's clock runs ahead (as if its clock were a few seconds fast).
     let ahead = a.forge_msg(
-        a.circle(),
         hlc::compose(now() + 5_000, 0),
         vec![b.id],
         MsgBody::Text { text: "q".into() },
@@ -1753,7 +1034,6 @@ fn file_recipients_are_known_to_every_party() {
 /// refuses to build).
 fn raw_msg(
     sk: &SecretKey,
-    circle: CircleId,
     stamp: u64,
     to: &[DeviceId],
     body: Option<proto::msg_payload::Body>,
@@ -1762,7 +1042,6 @@ fn raw_msg(
     let mut to = to.to_vec();
     to.sort();
     let payload = proto::MsgPayload {
-        circle_id: circle.as_bytes().to_vec(),
         author: sk.public().as_bytes().to_vec(),
         stamp,
         recipients: to.iter().map(|d| d.as_bytes().to_vec()).collect(),
@@ -1782,10 +1061,8 @@ fn raw_msg(
 #[test]
 fn m1_oversized_bodies_are_refused_and_unknown_ones_not_kept() {
     let (a, b, c) = trio();
-    let circle = b.circle();
     let long = raw_msg(
         &c.sk,
-        circle,
         hlc::compose(now(), 0),
         &[b.id],
         Some(proto::msg_payload::Body::Text(proto::TextBody {
@@ -1793,14 +1070,7 @@ fn m1_oversized_bodies_are_refused_and_unknown_ones_not_kept() {
         })),
     );
     assert!(matches!(Msg::verify(&long), Err(Error::Protocol(_))));
-    let unknown = Msg::verify(&raw_msg(
-        &c.sk,
-        circle,
-        hlc::compose(now(), 1),
-        &[b.id],
-        None,
-    ))
-    .unwrap();
+    let unknown = Msg::verify(&raw_msg(&c.sk, hlc::compose(now(), 1), &[b.id], None)).unwrap();
     assert_eq!(unknown.body, MsgBody::Unknown);
     let before = b.store.msg_count().unwrap();
     for via in [Some(c.id), None] {
@@ -1827,7 +1097,6 @@ fn l3_made_up_recipients_make_no_conversations() {
         .collect();
     to.push(b.id);
     let msg = c.forge_msg(
-        c.circle(),
         hlc::compose(now(), 0),
         to,
         MsgBody::Text {
@@ -1861,10 +1130,8 @@ fn l3_made_up_recipients_make_no_conversations() {
 #[test]
 fn l4_retractions_of_future_messages_are_not_kept() {
     let (a, b, c) = trio();
-    let circle = b.circle();
     let ahead = hlc::compose(now() + 10_000, 0);
     let early = c.forge_msg(
-        circle,
         hlc::compose(now(), 0),
         vec![b.id],
         MsgBody::Retract {
@@ -1915,10 +1182,8 @@ fn h6_what_is_owed_follows_deletion_and_answers() {
 #[test]
 fn h1_kept_retractions_of_a_removed_party_do_nothing() {
     let (a, b, c) = trio();
-    let circle = b.circle();
     let old = a.say(SendTo::All, "written before anybody knew");
     let r = c.forge_msg(
-        circle,
         old.stamp + 1,
         vec![a.id, b.id],
         MsgBody::Retract { target: old.id() },
@@ -1932,33 +1197,4 @@ fn h1_kept_retractions_of_a_removed_party_do_nothing() {
         vec![Verdict::Received]
     );
     assert!(b.holds(&old.id()));
-}
-
-/// B3: the ledger takes no operation over 16 KiB.
-#[test]
-fn b3_large_operations_are_refused() {
-    let a = dev("a");
-    let b = dev("b");
-    b.join(&a);
-    sync_all(&[&a, &b]);
-    let (seq, prev) = a.tip(&b.id);
-    let fits = big_op(&b.sk, seq + 1, prev, crate::op::MAX_OP_BYTES - 256);
-    assert!(fits.payload.len() <= crate::op::MAX_OP_BYTES);
-    assert_eq!(a.ingest(std::slice::from_ref(&fits)).applied.len(), 1);
-    // One byte more than the limit: refused before anything else.
-    use prost::Message;
-    let mut payload = proto::OpPayload {
-        author: b.sk.public().as_bytes().to_vec(),
-        seq: seq + 2,
-        timestamp: 1,
-        prev: [1; 32].to_vec(),
-        body: None,
-    }
-    .encode_to_vec();
-    payload.resize(crate::op::MAX_OP_BYTES + 1, 0);
-    let signed = proto::SignedOp {
-        payload,
-        signature: vec![0; 64],
-    };
-    assert!(matches!(Op::verify(&signed), Err(Error::Protocol(_))));
 }

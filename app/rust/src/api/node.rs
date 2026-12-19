@@ -109,7 +109,6 @@ pub struct FbMember {
 }
 
 pub struct FbCircle {
-    pub id: String,
     pub members: Vec<FbMember>,
 }
 
@@ -420,7 +419,6 @@ fn device(d: core::DeviceInfo) -> FbDevice {
 
 fn circle(c: core::Circle) -> FbCircle {
     FbCircle {
-        id: c.id.to_string(),
         members: c
             .members
             .into_iter()

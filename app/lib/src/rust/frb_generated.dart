@@ -2154,12 +2154,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   FbCircle dco_decode_fb_circle(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 2)
-      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
-    return FbCircle(
-      id: dco_decode_String(arr[0]),
-      members: dco_decode_list_fb_member(arr[1]),
-    );
+    if (arr.length != 1)
+      throw Exception('unexpected arr length: expect 1 but see ${arr.length}');
+    return FbCircle(members: dco_decode_list_fb_member(arr[0]));
   }
 
   @protected
@@ -2836,9 +2833,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   FbCircle sse_decode_fb_circle(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    var var_id = sse_decode_String(deserializer);
     var var_members = sse_decode_list_fb_member(deserializer);
-    return FbCircle(id: var_id, members: var_members);
+    return FbCircle(members: var_members);
   }
 
   @protected
@@ -3725,7 +3721,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   void sse_encode_fb_circle(FbCircle self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    sse_encode_String(self.id, serializer);
     sse_encode_list_fb_member(self.members, serializer);
   }
 
