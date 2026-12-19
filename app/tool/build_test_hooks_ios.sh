@@ -33,7 +33,7 @@
 #
 #   tool/build_test_hooks_ios.sh [--skip-hooks] [--skip-default]
 #
-# Install / launch (see docs/app.md, iOS):
+# Install / launch (see docs/development/app.md, "Launch parameters and test hooks"):
 #   xcrun devicectl device install app --device <id> build/hooks/ios/Runner.app
 #   xcrun devicectl device process launch --device <id> app.ferrybeam.dev -- --data-dir=Documents/A ...
 set -euo pipefail

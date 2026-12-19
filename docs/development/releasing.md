@@ -1,0 +1,230 @@
+# Releasing
+
+This document is for whoever cuts a release: how versions are numbered, how to build and sign the release
+packages for each platform, what the stores need, which push credentials the official server must hold, and
+the checks every release goes through. Building for development is in
+[getting-started.md](getting-started.md); deploying the relay and server is in
+[deployment.md](../operations/deployment.md).
+
+Secrets never go into the repository. `.gitignore` already excludes `app/android/key.properties`,
+`app/android/app/*.jks`, `**/google-services.json`, `**/service-account*.json`, `**/AuthKey_*.p8`, `.env` and
+`deploy/secrets/`. Keep signing keys and push credentials in a password manager or an offline backup, and
+copy them onto build machines and the server only where the steps below say.
+
+## Versions
+
+| What | Where | Rule |
+|---|---|---|
+| App version and build number | `version: X.Y.Z+N` in `app/pubspec.yaml` | `X.Y.Z` becomes the user-visible version (iOS / macOS `CFBundleShortVersionString`, Android `versionName`, Windows file and product version). `N` becomes the build number (`CFBundleVersion`, Android `versionCode`). |
+| Rust crates (core, CLI, API, server) | `[workspace.package] version` in the root `Cargo.toml` | Shared by the four crates; shown by `ferrybeam --version` and `ferrybeam-server --version` and in the core's startup log. |
+
+- Increase the build number for **every** upload to a store, even when the version stays the same; App Store
+  Connect and Google Play reject a build number they have seen.
+- On iOS the app version must equal the version record created in App Store Connect (a record "1.0" accepts
+  builds with version `1.0.0`).
+- The bridge crate `app/rust` has its own package version, which is not shown anywhere and need not change.
+
+## Release checklist
+
+1. All automated checks pass: Rust tests, clippy and `cargo fmt --check`, the Android cross-check,
+   `flutter analyze` and `flutter test`, and the CLI smoke test ([testing.md](testing.md)).
+2. The real-device checklist in [testing.md](testing.md#manual-checklist-for-real-devices) passes on the
+   release builds.
+3. `CHANGELOG.md` has an entry for the version (see [Changelog](#changelog)).
+4. The version and build number are bumped in `app/pubspec.yaml` (and the workspace version, if the CLI or
+   server is released).
+5. Release packages are built **without** test hooks and checked (next section).
+6. If the server changed, it is deployed before the apps that need it ([deployment.md](../operations/deployment.md)).
+
+## No test hooks in release builds
+
+Release packages are built with plain `flutter build …` commands and **never** with
+`--dart-define=FB_TEST_HOOKS=true`. Several guards back this up:
+
+- Android: Gradle gives a hooks build the application ID `app.ferrybeam.dev` and fails the build if
+  `app.ferrybeam` would carry hooks. The Kotlin side reads launch options only when
+  `BuildConfig.FB_TEST_HOOKS` is true.
+- macOS and iOS: a hooks build must be the `dev` flavour (`app.ferrybeam.dev`); Dart refuses to start
+  otherwise. The Swift code that passes launch arguments to Dart exists only in the `dev` flavour.
+- Windows: the runner reads `FB_TEST_HOOKS` from the Dart defines at build time; without it, `--data-dir`
+  cannot bypass the single-instance rule.
+
+Before shipping, confirm that none of the hook-only strings (`FB_TEST`, `auto-accept`, `send-generated`,
+`ticket-out`, `test-log`, `TestHooks`, `FakeBackend`) appear in the Dart AOT snapshot of the package:
+`lib/arm64-v8a/libapp.so` inside the APK or AAB, `data/app.so` in the Windows output, and
+`App.framework/App` inside the macOS or iOS app. The `build_test_hooks*` scripts and the `security` stages of
+the phone scripts run this check on their default builds ([testing.md](testing.md#test-hook-builds)).
+
+One build-time option is meant for release builds: `--dart-define=FB_RELAY_MAX_FILE_MB=<n>` sets the largest
+file the app sends over the official relay (default 100).
+
+## Android
+
+### Signing
+
+Release builds are signed with one FerryBeam key shared by every build machine, so a package built on one
+machine can update one built on another. Debug builds use each machine's own debug key.
+
+- The key is a PKCS12 keystore (`.jks`) kept outside the repository, with an offline backup. **If it is
+  lost, existing installations can no longer be updated.**
+- On each build machine, create `app/android/key.properties` (git-ignored) with the keys `storeFile`
+  (absolute path to the keystore; forward slashes on Windows), `storePassword`, `keyAlias` and `keyPassword`.
+  The file is read as UTF-8, so non-ASCII folder names in the path work.
+- Without `key.properties`, release builds silently fall back to the machine's debug key. Such a package
+  cannot replace one signed with the FerryBeam key (Android refuses an update with a different signature;
+  uninstall first).
+- Check the signature of a built package with `apksigner verify --print-certs <apk>` (from the SDK's
+  build-tools).
+
+### Building
+
+```sh
+cd app
+flutter build appbundle --release          # Google Play: build/app/outputs/bundle/release/app-release.aab
+flutter build apk --release                # direct install: build/app/outputs/flutter-apk/app-release.apk
+```
+
+### Google Play
+
+With Play App Signing, Google holds the app signing key and the FerryBeam key above is registered as the
+upload key. Upload the AAB to a testing track first, then promote it to production. The store listing and
+the Data safety form must reflect that content is end-to-end encrypted and that the official server stores
+only encrypted text for a limited time.
+
+### Push (FCM)
+
+Push to Android uses Firebase Cloud Messaging. The server side is implemented: it needs
+a Firebase project's service-account JSON file, configured as `push.fcm.service_account_file` on the server
+([deployment.md](../operations/deployment.md)). The Android app does not include a Firebase client and
+registers no push token; enabling Android push means adding that client with the project's
+`google-services.json` (never committed). Without push, Android devices receive mailbox content when the app
+next runs.
+
+## Apple platforms
+
+### Apple signing
+
+All Apple targets use automatic signing with the team set as `DEVELOPMENT_TEAM` in the Xcode projects. The
+Mac that builds must have Xcode signed in to an account of that team (Xcode > Settings > Accounts).
+
+iOS bundle identifiers, App Groups and capabilities:
+
+| Target | Release (`Runner` scheme) | Test hooks (`dev` scheme) | Entitlements |
+|---|---|---|---|
+| App | `app.ferrybeam` | `app.ferrybeam.dev` | Push Notifications (`aps-environment`), App Groups |
+| Share extension | `app.ferrybeam.ShareExtension` | `app.ferrybeam.dev.ShareExtension` | App Groups |
+| Notification service extension | `app.ferrybeam.NotificationService` | `app.ferrybeam.dev.NotificationService` | App Groups |
+
+The App Group is `group.app.ferrybeam` for release targets and `group.app.ferrybeam.dev` for the `dev`
+flavour (build setting `FB_APP_GROUP`). The share extension hands files to the app through it, and the
+notification extension reads the key it needs to open envelopes from a keychain item in it. The app's own
+identity key-encryption key stays in the app's keychain access group (`<TeamID>.app.ferrybeam`).
+
+Because of the App Groups and push, the wildcard development profile is not enough: the six explicit App IDs
+and two App Groups must exist in the developer account. Either build each scheme once with automatic signing
+and `-allowProvisioningUpdates` (or from Xcode), which registers them, or create them in the developer portal
+and link each App ID to its App Group. Development builds install only on devices registered in the team's
+profile.
+
+The macOS app (`app.ferrybeam`, `dev` flavour `app.ferrybeam.dev`) has no extensions.
+
+### iOS
+
+The app supports iPhone only (`TARGETED_DEVICE_FAMILY = 1`). A version that ships with iPad support can never
+drop it again, so adding iPad later means changing this setting and testing and screenshotting on iPad.
+
+Before submitting:
+
+- **Privacy manifest.** `ios/Runner/PrivacyInfo.xcprivacy` declares no tracking and the required-reason APIs
+  FerryBeam's own code uses (file timestamps, disk space, system uptime). When the core or the Swift code
+  starts using another such API, check the imported symbols of each binary (`nm -u`) and update the manifest.
+  Flutter and the plugins ship their own manifests.
+- **Export compliance.** FerryBeam contains its own encryption (QUIC/TLS and end-to-end encryption), not only
+  the system's. `ITSAppUsesNonExemptEncryption` is not set in `Info.plist`; answer the export-compliance
+  questions in App Store Connect, then record the answer in `Info.plist` so later builds do not ask again.
+- **Push environment.** Development-signed builds register for the APNs sandbox; App Store builds register for
+  production (`aps-environment` becomes `production` in the distribution profile). The official server must
+  hold an APNs key that can send to production (see [Push credentials](#push-credentials)).
+
+Build and upload:
+
+```sh
+cd app
+flutter build ipa --release --export-options-plist <ExportOptions.plist>
+```
+
+The export options use method `app-store-connect` and destination `upload`. The first export creates the
+distribution certificate and profiles automatically. Alternatively, archive with `flutter build ipa` and
+export with `xcodebuild -exportArchive -allowProvisioningUpdates`. When uploading directly, Flutter may exit
+with an error after the upload because no local `.ipa` was written; the Xcode distribution log line "Upload
+succeeded" is authoritative.
+
+In App Store Connect, the version needs: the App Privacy questionnaire, a privacy policy URL and a support URL,
+iPhone screenshots, and review notes. FerryBeam does nothing useful on a single device, so give the reviewer
+a short demo video of pairing and sending between two devices, and explain that a second device (any
+platform, or the CLI) is needed to try it.
+
+Apple raises the minimum SDK for uploads over time; App Store Connect warns about upcoming requirements on
+upload.
+
+### macOS
+
+The macOS app is not sandboxed (the core reads and writes files by path across restarts), so it cannot go to
+the Mac App Store; it is distributed directly. Hardened Runtime is on with no exceptions, and Release builds
+do not inject `get-task-allow` (`CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO`).
+
+```sh
+cd app
+flutter build macos --release     # build/macos/Build/Products/Release/FerryBeam.app (arm64 + x86_64)
+```
+
+Public builds are signed with a **Developer ID Application** certificate and notarized
+(`xcrun notarytool submit … --wait`, then `xcrun stapler staple`). Sign the first public release with
+Developer ID and never change the signing identity afterwards: the identity key-encryption key is kept in the
+login keychain with an access list that trusts exactly the app's designated requirement, which includes the
+certificate name. An app signed by a different certificate cannot read the item and stops with
+`keychain_unavailable`. On a development Mac that switches from a development certificate to Developer ID,
+delete the `app.ferrybeam.identity-kek` keychain item and the data directory, then pair again.
+
+## Windows
+
+```powershell
+cd app
+flutter build windows --release   # build\windows\x64\runner\Release\
+```
+
+The output folder (`ferrybeam.exe`, its DLLs and `data\`) is the whole application. The repository has no
+installer or Microsoft Store (MSIX) package. Sign `ferrybeam.exe` and the bundled DLLs with an Authenticode
+code-signing certificate (`signtool sign /fd sha256 /tr <timestamp-url> /td sha256 …`) so that SmartScreen and
+Windows Firewall show the publisher. Direct connections on the local network need inbound access for
+`ferrybeam.exe`; Windows Firewall asks the user the first time the app listens.
+
+## CLI and server
+
+```sh
+cargo build --release -p ferrybeam-cli      # target/release/ferrybeam(.exe), one build per OS
+```
+
+The server is released as a Docker image together with the official `iroh-relay`; see
+[deployment.md](../operations/deployment.md).
+
+## Push credentials
+
+The official server sends push notifications on behalf of devices; the apps only hand it their tokens. The
+server needs:
+
+| Service | Credential | Server configuration |
+|---|---|---|
+| APNs (iPhone) | An APNs authentication key (`.p8`) from the Apple developer account, its Key ID, and the Team ID | `push.apns.key_file`, `push.apns.key_id`, `push.apns.team_id`; `push.apns.bundle_ids` lists the accepted topics (default `app.ferrybeam`, `app.ferrybeam.dev`). One key serves both sandbox and production. |
+| FCM (Android) | A Firebase project service-account JSON file | `push.fcm.service_account_file` |
+
+Copy the files onto the server only (never into the repository or an app). Without a configured service the
+server skips that kind of push and everything else keeps working. Details are in
+[deployment.md](../operations/deployment.md) and [server-api.md](../reference/server-api.md).
+
+## Changelog
+
+Every release adds an entry at the top of `CHANGELOG.md`: the version, the date, and a few short bullet points
+in plain words for users — what they can now do, what works better, what was fixed. Leave out internal
+changes (refactoring, tests, build scripts) and technical vocabulary that the app itself avoids. Note
+anything users must do, such as pairing their devices again after an incompatible change.

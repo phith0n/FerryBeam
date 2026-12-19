@@ -1,4 +1,5 @@
-//! Key protectors for the device identity key (docs/core-api.md section 8)
+//! Key protectors for the device identity key (docs/reference/core-api.md,
+//! "KeyProtector")
 //! and, on Windows, the known-folder lookups.
 //!
 //! * Windows: DPAPI (`CryptProtectData`, current user scope).

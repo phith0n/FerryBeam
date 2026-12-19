@@ -7,7 +7,8 @@ import CoreBluetooth
 import Foundation
 
 /// Bluetooth LE link layer for the `app.ferrybeam/ble` channel
-/// (docs/ble-design.md 3.1 and 6), the Apple counterpart of `BleLink.kt`
+/// (docs/architecture/bluetooth.md, "GATT service" and "Native contract"),
+/// the Apple counterpart of `BleLink.kt`
 /// (Android) and `ble_link.cpp` (Windows). The same file is in
 /// `ios/Runner/` and `macos/Runner/`; keep the two copies identical.
 ///
@@ -167,7 +168,7 @@ final class BleLink: NSObject {
   /// Dart asked for `start` and has not called `stop` or `reset`.
   private var wanted = false
   /// The last `start` asked for scanning too (`scan`, missing = true).
-  /// Without it only advertising runs; links stay (docs/ble-design.md 6).
+  /// Without it only advertising runs; links stay (docs/architecture/bluetooth.md, "Native contract").
   private var wantScan = true
   private var reportedOn: Bool?
   /// Report the adapter state at the next settled moment even if unchanged
@@ -641,7 +642,7 @@ final class BleLink: NSObject {
 
   /// A central link dropped without being asked to (either side): report
   /// it and look for the peripheral again at once, with no backoff
-  /// (docs/ble-design.md 6). A link the core disconnects backs off in
+  /// (docs/architecture/bluetooth.md, "Native contract"). A link the core disconnects backs off in
   /// `disconnect`, a failed set-up in `failClient`.
   private func centralLinkLost(_ client: Client, _ link: Link, _ why: String) {
     Self.log("link \(link.id) lost (central, \(why))")

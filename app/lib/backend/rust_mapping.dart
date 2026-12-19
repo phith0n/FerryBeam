@@ -4,7 +4,7 @@
 /// Kept apart from `RustBackend` so they can be unit-tested without loading
 /// the native library: the generated `Fb*` classes are plain Dart values.
 /// Enum-like fields arrive as the core's stable snake_case names
-/// (docs/core-api.md sections 4 and 7).
+/// (docs/reference/core-api.md, "Data types" and "Errors").
 library;
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
@@ -138,7 +138,7 @@ FbSettings settingsToCore(NodeSettings s) => FbSettings(
 );
 
 /// How long the UI assumes a join request stays answerable (the core's
-/// `pairing_response_timeout`, docs/core-api.md section 3).
+/// `pairing_response_timeout`, docs/reference/core-api.md, "Configuration").
 const pairingResponseTimeout = Duration(seconds: 120);
 
 PairingRequest pairingFromCore(FbPairingRequest r, {DateTime? now}) =>

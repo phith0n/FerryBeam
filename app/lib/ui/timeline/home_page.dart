@@ -9,7 +9,7 @@ import 'conversation_list.dart';
 import 'send_to.dart';
 import 'timeline_page.dart';
 
-/// The first page (docs/p2p-design.md 12.1).
+/// The first page (docs/development/app.md, "UI principles").
 ///
 /// * One other device (or none yet): the conversation with it, nothing to
 ///   choose.

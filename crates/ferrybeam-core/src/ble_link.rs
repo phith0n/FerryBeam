@@ -1,6 +1,7 @@
-//! What travels on one Bluetooth link (`docs/ble-design.md` 3.2, 3.3,
-//! version 2): chunk framing, the encrypted channel and the handshake that
-//! tells which device is on the other end. Pure code without I/O;
+//! What travels on one Bluetooth link (`docs/architecture/bluetooth.md`,
+//! "Air protocol" and "Recognizing the device behind a link"): chunk
+//! framing, the encrypted channel and the handshake that tells which device
+//! is on the other end. Pure code without I/O;
 //! [`crate::ble_mgr`] drives it.
 //!
 //! Every chunk starts with a type byte. A message starts with a first chunk

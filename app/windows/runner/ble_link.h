@@ -10,7 +10,8 @@
 #include <vector>
 
 // Bluetooth LE (GATT) for the `app.ferrybeam/ble` method channel; the
-// contract is docs/ble-design.md sections 3.1 and 6.
+// contract is in docs/architecture/bluetooth.md ("GATT service" and
+// "Native contract").
 //
 // The native side only carries chunks: it advertises the FerryBeam service,
 // scans for it (unless `start{scan:false}`: advertise only), connects

@@ -15,7 +15,7 @@ import Security
 /// provisioning profile. Builds signed with the plain development
 /// certificate have none, and the keychain answers -34018
 /// (errSecMissingEntitlement). Moving there once a Developer ID profile
-/// exists is described in docs/app.md (macOS).
+/// exists is described in docs/development/platform-notes.md (macOS).
 ///
 /// The item is only trusted when all of these hold (anything else: the KEK
 /// is "unavailable" and the node does not start; a new KEK is created only

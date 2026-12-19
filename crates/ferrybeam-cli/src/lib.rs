@@ -1,6 +1,6 @@
 //! FerryBeam command line client (library part, so the pieces can be tested).
 //!
-//! See `docs/cli.md` for the command reference and JSON shapes.
+//! See `docs/reference/cli.md` for the command reference and JSON shapes.
 
 pub mod cli;
 pub mod daemon;

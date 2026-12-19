@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  Privacy manifest of the FerryBeam app (docs/ios.md, "上架").
+  Privacy manifest of the FerryBeam app (docs/development/releasing.md, iOS).
 
   Required-reason APIs used by our own code (Flutter and the plugins ship
   their own manifests):

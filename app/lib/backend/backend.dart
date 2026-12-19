@@ -6,10 +6,10 @@ export 'models.dart';
 
 /// The one seam between the UI and the core library.
 ///
-/// Each member corresponds to one entry of the `Node` facade in
-/// docs/design.md section 8. Two implementations exist: `FakeBackend`
-/// (in-memory, for UI work and widget tests) and, from phase two,
-/// `RustBackend` (flutter_rust_bridge over `ferrybeam-core`).
+/// Each member corresponds to one entry of the `Node` facade
+/// (docs/reference/core-api.md). Two implementations exist: `FakeBackend`
+/// (in-memory, for UI work and widget tests) and `RustBackend`
+/// (flutter_rust_bridge over `ferrybeam-core`).
 ///
 /// Contract every implementation must keep:
 ///
@@ -65,7 +65,7 @@ abstract interface class FerryBeamBackend {
   Future<void> rename(String name);
 
   /// `node.send_text(text, to)`: a message for the devices [to] names
-  /// (docs/p2p-design.md 7). Throws `no_recipients` when there is no other
+  /// (docs/architecture/messaging.md, "Sending"). Throws `no_recipients` when there is no other
   /// device to send to, `not_member` for a device that is not one of the
   /// user's devices.
   Future<ItemId> sendText(String text, SendTo to);
@@ -106,7 +106,8 @@ abstract interface class FerryBeamBackend {
   Future<void> confirmRelay(ItemId item, {required bool allow});
 
   /// `node.delete(item)`: removes the message from this device only
-  /// (docs/p2p-design.md 8.1). The other devices keep theirs.
+  /// (docs/architecture/messaging.md, "Deleting"). The other devices keep
+  /// theirs.
   Future<void> delete(ItemId item);
 
   /// `node.delete_everywhere(item)`: removes it here and asks every other
@@ -114,7 +115,8 @@ abstract interface class FerryBeamBackend {
   /// is not here.
   Future<void> deleteEverywhere(ItemId item);
 
-  // Received files live in FerryBeam's own storage (docs/core-api.md 16) --
+  // Received files live in FerryBeam's own storage
+  // (docs/architecture/file-transfer.md) ------------------------------------
 
   /// `<data dir>/files`: every file FerryBeam keeps (received, and on
   /// phones the ones handed over to send). Previews and exports only ever

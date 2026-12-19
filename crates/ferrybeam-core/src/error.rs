@@ -91,7 +91,9 @@ pub enum Error {
     /// Signature or envelope cryptography failed.
     #[error("cryptographic check failed: {0}")]
     Crypto(String),
-    /// The feature is reserved for a later phase.
+    /// The call needs something this node does not have: a push call while
+    /// no server is in use (none configured, or a custom
+    /// `offline_delivery`).
     #[error("not supported yet: {0}")]
     Unsupported(String),
     /// The node is shutting down or already shut down.

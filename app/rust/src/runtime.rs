@@ -1,7 +1,7 @@
 //! The process-wide tokio runtime.
 //!
-//! Everything long-lived (the iroh endpoint now, the `ferrybeam-core` node in
-//! phase two) runs here rather than on flutter_rust_bridge's own executor, so
+//! Everything long-lived (the `ferrybeam-core` node and its iroh endpoint)
+//! runs here rather than on flutter_rust_bridge's own executor, so
 //! its lifetime is the lifetime of the *process*, not of whichever Dart
 //! isolate happened to make the first call. That is what lets an Android
 //! foreground service keep transfers running after the UI isolate is gone.

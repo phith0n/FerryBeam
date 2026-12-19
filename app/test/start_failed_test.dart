@@ -1,6 +1,6 @@
 // The start page when the node cannot start: which error codes offer to
 // clear this device's data, and how. The macOS key-protection codes come
-// from rust/src/keys.rs (docs/app.md, macOS):
+// from rust/src/keys.rs (docs/development/platform-notes.md, macOS):
 //
 // * keychain_unavailable: explanation, never a reset (the keychain itself is
 //   unusable; clearing would not help);

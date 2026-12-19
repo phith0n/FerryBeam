@@ -476,7 +476,7 @@ class FbDirs {
 }
 
 /// Error of any call. `code` is the core's stable error code
-/// (docs/core-api.md section 7); `message` is English, for logs only.
+/// (docs/reference/core-api.md, "Errors"); `message` is English, for logs only.
 class FbError implements FrbException {
   final String code;
   final String message;

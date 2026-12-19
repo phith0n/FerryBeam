@@ -1,4 +1,4 @@
-//! Request handlers (design spec §7.2).
+//! Request handlers ("Endpoints" in `docs/reference/server-api.md`).
 //!
 //! Envelopes are handled as opaque bytes: stored, counted, base64 encoded for
 //! transport, never parsed and never logged.

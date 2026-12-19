@@ -1,4 +1,5 @@
-//! Error envelope and machine readable error codes (design spec §7.2).
+//! Error envelope and machine readable error codes ("Errors" in
+//! `docs/reference/server-api.md`).
 
 use std::fmt;
 
@@ -6,9 +7,8 @@ use serde::{Deserialize, Serialize};
 
 /// Machine readable error code.
 ///
-/// The first six are fixed by the design spec. [`ErrorCode::BadRequest`] and
-/// [`ErrorCode::Internal`] are additions for situations the spec does not
-/// cover (malformed input, server faults). [`ErrorCode::Unknown`] is what a
+/// [`ErrorCode::BadRequest`] and [`ErrorCode::Internal`] cover malformed
+/// input and server faults. [`ErrorCode::Unknown`] is what a
 /// client sees when a newer server sends a code it does not know yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ErrorCode {

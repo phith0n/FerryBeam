@@ -1,5 +1,5 @@
-//! Messages, deliveries, deletions and retractions (`docs/p2p-design.md`
-//! 4-8, 10).
+//! Messages, deliveries, deletions and retractions
+//! (`docs/architecture/messaging.md`).
 //!
 //! A message is stored by its author when it is sent, and by each recipient
 //! when it arrives and passes the receiving rules ([`Store::receive_msgs`]).
@@ -241,8 +241,8 @@ fn withdrawn_early(tx: &Transaction<'_>, msg: &Msg, active: &BTreeSet<DeviceId>)
     Ok(false)
 }
 
-/// The receiving rules (`docs/p2p-design.md` 5) for one message whose
-/// form and signature were checked (steps 1 and 2).
+/// The receiving rules (`docs/architecture/messaging.md`) for one message
+/// whose form and signature were checked (step 1).
 fn receive_one(
     tx: &Transaction<'_>,
     ctx: &Ctx,
@@ -252,12 +252,11 @@ fn receive_one(
     clock: &mut Hlc,
     out: &mut MsgOutcome,
 ) -> Result<Verdict> {
-    // 3. (Retired: there is no circle id.)
-    // 4. From another member.
-    // 5. For this device.
-    // 6. On a direct connection: from the device at the other end.
-    // An author that is merely not known here (yet) is answered with
-    // nothing, so it tries again later; the rest is final.
+    // 2. Refused for good: written by this device, not for this device,
+    // handed over on a direct connection by a device other than its
+    // author, or from a removed device.
+    // 3. An author that is merely not known here (yet) is answered with
+    // nothing, so it tries again later.
     let refused = msg.author == ctx.me
         || msg.recipients.binary_search(&ctx.me).is_err()
         || via.is_some_and(|peer| peer != msg.author)
@@ -272,11 +271,11 @@ fn receive_one(
     }
     clock.observe(msg.stamp, now_ms);
     let id = msg.id();
-    // 7. Deleted here before.
+    // 4. Deleted here before.
     if is_gone(tx, &id)? {
         return Ok(Verdict::Received);
     }
-    // 8. Held already.
+    // 5. Held already.
     if let Some(stored) = held(tx, &id)? {
         if stored.payload == msg.payload {
             return Ok(Verdict::Received);
@@ -288,7 +287,7 @@ fn receive_one(
         );
         return Ok(Verdict::Refused);
     }
-    // 9. Takes effect. A message of a kind this version does not know is
+    // 6. Takes effect. A message of a kind this version does not know is
     // acknowledged and not kept (it could not be shown or deleted).
     if msg.kind() == MsgKind::Unknown {
         return Ok(Verdict::Received);
@@ -335,7 +334,8 @@ fn receive_one(
 }
 
 /// The recipients of a new message: every other member (`All`), or the
-/// devices named, each another member (`docs/p2p-design.md` 7, step 2).
+/// devices named, each another member ("Sending" in
+/// `docs/architecture/messaging.md`).
 fn resolve(conn: &Connection, me: DeviceId, to: &SendTo) -> Result<(Vec<DeviceId>, bool)> {
     let mut others = active_set(conn)?;
     others.remove(&me);
@@ -785,7 +785,7 @@ impl Store {
     // ------------------------------------------------------------ sending
 
     /// Writes new messages of this device, one per body, to `to`
-    /// (`docs/p2p-design.md` 7): each gets a fresh stamp and a `waiting`
+    /// ("Sending" in `docs/architecture/messaging.md`): each gets a fresh stamp and a `waiting`
     /// delivery per recipient, all in one transaction. `source` is the local
     /// file of a file entry.
     pub fn send_msgs(

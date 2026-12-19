@@ -36,7 +36,7 @@ val fbDevApplicationId = "app.ferrybeam.dev"
 // keystore and its passwords: storeFile, storePassword, keyAlias,
 // keyPassword. Without it release builds fall back to this machine's
 // debug key. The keystore and a ready key.properties are kept outside the
-// repository (docs/app.md, "Android 签名"). Read as UTF-8: the keystore
+// repository (docs/development/releasing.md, Android, "Signing"). Read as UTF-8: the keystore
 // path can contain non-ASCII folder names, which Properties.load(InputStream)
 // would decode as ISO-8859-1.
 val releaseKey = Properties().apply {

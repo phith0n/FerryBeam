@@ -244,7 +244,7 @@ class RustBackend implements FerryBeamBackend {
   Future<void> deleteEverywhere(ItemId item) =>
       _call((n) => n.deleteEverywhere(id: itemIdToCore(item)));
 
-  // Internal storage (docs/core-api.md 16) --------------------------------
+  // Internal storage (docs/architecture/file-transfer.md) -----------------
 
   String? _dataDir;
 

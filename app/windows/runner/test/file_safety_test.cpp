@@ -41,7 +41,7 @@ void WriteFile(const std::wstring& path, const char* text) {
 int main() {
   using namespace file_safety;
 
-  // Every extension the task and design.md 14.8 name, in any case, and
+  // Every extension FerryBeam lists as dangerous, in any case, and
   // through the system's judgement alone where it has one.
   const wchar_t* dangerous[] = {
       L"a.exe",  L"a.com",  L"a.scr",  L"a.bat",  L"a.cmd",  L"a.ps1",

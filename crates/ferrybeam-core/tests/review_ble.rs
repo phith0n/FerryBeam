@@ -1,4 +1,5 @@
-//! Security review of the Bluetooth transport (docs/ble-design.md 3.3):
+//! Security review of the Bluetooth transport (docs/architecture/bluetooth.md,
+//! "Recognizing the device behind a link"):
 //! the reviewer's reproductions, turned into regression tests for the
 //! version 2 handshake. Each test drives real nodes through
 //! `Node::ble_event` with a driver the test controls, i.e. it plays the
@@ -23,7 +24,7 @@ use curve25519_dalek::montgomery::MontgomeryPoint;
 use ferrybeam_core::{BleCommand, BleDriver, BleEvent};
 use tokio::sync::mpsc;
 
-// The wire format of docs/ble-design.md 3.2 / 3.3, written out again here
+// The wire format of docs/architecture/bluetooth.md, written out again here
 // on purpose: these tests check what goes over the air.
 const T_CONT: u8 = 0x02;
 const T_HELLO: u8 = 0x10;
@@ -409,7 +410,7 @@ async fn a_relay_without_keys_sees_only_ciphertext() {
 
 // --------------------------------------------------------------------------
 // 4. A removed device is told over the link it has (Bluetooth makes no
-//    membership decision of its own: `docs/roster-design.md` 5): its
+//    membership decision of its own: `docs/architecture/membership.md`): its
 //    session ends with the roster that says it is out, it starts over on
 //    its own, and from then on it does not recognize the device that
 //    removed it: a further link is refused with a ban.
@@ -445,8 +446,7 @@ async fn a_removed_device_is_told_and_then_recognizes_nobody() {
 // Second review (handshake version 2).
 //
 // (Relays that stop forwarding or drop selectively are not detected any
-// more: docs/ble-design.md 3.3. Their tests were removed with the liveness
-// checks.)
+// more: see "Limitations" in docs/architecture/bluetooth.md.)
 
 // --------------------------------------------------------------------------
 // 6. Reflection: one stranger, no key, no other device. It opens two links

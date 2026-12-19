@@ -7,7 +7,8 @@ version: 1.0.0+2
 environment:
   sdk: ^3.14.0
 
-# Why each dependency was chosen is recorded in docs/app.md ("Dependencies").
+# Why each dependency was chosen is recorded in docs/development/app.md
+# ("Dependencies").
 dependencies:
   flutter:
     sdk: flutter

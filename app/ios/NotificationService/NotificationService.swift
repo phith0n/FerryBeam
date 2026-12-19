@@ -1,7 +1,7 @@
 import UserNotifications
 
 /// Shows "<device>: <text>" for a pushed envelope while FerryBeam is not
-/// running (docs/ios.md, step 4).
+/// running (docs/development/app.md, "iOS background time, push and the notification service extension").
 ///
 /// The server's `mail` push carries the envelope itself when it is small
 /// (`p`, at most 2250 bytes) and a generic alert ("New item"). This

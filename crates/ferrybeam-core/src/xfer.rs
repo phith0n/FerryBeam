@@ -364,7 +364,8 @@ fn receiver_gate(rule: SlowRule, path: ConnState, size: u64, choice: RelayChoice
     } else if rule.refuses(path, size) || choice == RelayChoice::Wait {
         Gate::WaitDirect
     } else {
-        // A yes counts only for the slow line it was given on.
+        // No answer yet: ask. A yes holds for every slow line
+        // (`confirm_relay` stores `AllowBoth`).
         Gate::NeedConfirm
     }
 }
@@ -687,7 +688,8 @@ pub(crate) async fn serve_connection(inner: Arc<Inner>, net: Arc<Net>, conn: Con
 }
 
 /// Decides whether this device can serve `id` to `remote` (an active
-/// member), and from which file (`docs/p2p-design.md` 9): the message is
+/// member), and from which file ("Where the bytes come from" in
+/// `docs/architecture/file-transfer.md`): the message is
 /// held here (not deleted), `remote` is one of its recipients, and this
 /// device is its author with a valid source or holds a complete, verified,
 /// unchanged copy. Whatever fails, the answer is the same `NotFound`: a
@@ -1162,7 +1164,7 @@ fn set_state(
     inner.emit(Event::TimelineChanged { item: Some(*item) });
 }
 
-/// Why a file cannot be had any more (`docs/p2p-design.md` 9).
+/// Why a file cannot be had any more.
 const NO_SOURCE: &str =
     "neither the author nor another recipient of this file is a member any more";
 

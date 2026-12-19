@@ -351,7 +351,7 @@ async fn download_resumes_after_the_sender_restarts() {
     assert_eq!(a.file(id).state, FileState::Local);
 }
 
-/// Property 3 (`docs/p2p-design.md` 14.1) and section 9: a file sent to
+/// Property 3 (listed in `src/store_tests.rs`): a file sent to
 /// beta and gamma comes to gamma from beta when the author is away (and is
 /// checked against the author's hash); delta, which joined later and is
 /// not on the list, is refused by beta exactly as if the message did not
@@ -584,7 +584,7 @@ async fn stale_partial_files_are_removed_at_start() {
     );
 }
 
-/// Property 4 of `docs/p2p-design.md` 14.1 (and review finding 5): a file
+/// Property 4 (listed in `src/store_tests.rs`; and review finding 5): a file
 /// message carries the hash of its content, signed
 /// by its author. A member that serves something else (here: a copy that
 /// was altered after it was downloaded, same size, same modification time)
@@ -816,7 +816,7 @@ async fn p3_files_sent_to_one_device_reach_only_that_device() {
     c.wait_file(ids[0], FileState::Done).await;
 }
 
-/// `docs/p2p-design.md` 9, "来源都不在了": once neither the author nor
+/// No source left: once neither the author nor
 /// another recipient is a member, a file that is not complete cannot be
 /// had any more: the download stops (the partial file stays), the entry is
 /// `SourceUnavailable` with `not_member`, and asking again gives the same.
@@ -882,7 +882,7 @@ async fn a_file_nobody_can_serve_any_more_becomes_unavailable() {
     limit.store(u64::MAX, Ordering::Relaxed);
 }
 
-/// Review finding H5 (`docs/p2p-design.md` 18.1): deleting a message stops
+/// Security review finding H5: deleting a message stops
 /// the uploads of its file that are running; nothing more of it goes out.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn deleting_a_message_stops_its_running_uploads() {

@@ -121,7 +121,7 @@ impl<'de> Deserialize<'de> for DeviceId {
     }
 }
 
-/// Device platform (design spec §3.1).
+/// Device platform.
 ///
 /// The server only stores this value. Unknown strings are preserved as
 /// [`Platform::Other`] so that a newer client can talk to an older server.
@@ -361,8 +361,6 @@ mod defaults {
 }
 
 /// Response of `PUT /v1/device` (status 200).
-///
-/// Extension to the design spec, which does not define a response body.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct RegisterDeviceResponse {
     /// `true` when the device was not registered before this request.
@@ -432,8 +430,6 @@ pub struct AckRequest {
 }
 
 /// Response of `POST /v1/mailbox/ack` (status 200).
-///
-/// Extension to the design spec, which does not define a response body.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct AckResponse {
     /// Number of envelopes deleted by this call.
@@ -442,8 +438,6 @@ pub struct AckResponse {
 }
 
 /// Response of `POST /v1/wake/{recipient}` (status 202).
-///
-/// Extension to the design spec, which does not define a response body.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct WakeResponse {
     /// `true` when the recipient has a push token and a push was queued.
@@ -473,7 +467,7 @@ impl PushKind {
     }
 }
 
-/// The push data payload (design spec §7.3):
+/// The push data payload ("Push and wake" in `docs/reference/server-api.md`):
 /// `{"t": "mail" | "wake", "from": "<sender hex>", "p": "<envelope base64>"}`.
 ///
 /// With FCM this is the `data` map of a data message, so every value is a

@@ -12,7 +12,7 @@ const AFTER_HELP: &str = "\
 没有常驻进程时，命令会临时启动节点，执行完并等对端确认收到（或超时）后退出。
 
 --json：成功时 stdout 输出一个 JSON 对象；失败时 stdout 输出 {\"error\":{\"code\":…,\"message\":…}}。
-`run` 与临时模式的 `ticket` 每行一个 JSON。各命令的形状见 docs/cli.md。
+`run` 与临时模式的 `ticket` 每行一个 JSON。各命令的形状见 docs/reference/cli.md。
 
 退出码：0 成功；1 操作失败；2 用法或参数错误；3 等待超时；4 尚未初始化；
 5 本机通道或数据目录占用问题；6 需要用户处理（例如需确认走中转）。";
@@ -50,7 +50,7 @@ pub enum Command {
         #[arg(long, value_parser = POLICY_VALUES)]
         policy: Option<String>,
     },
-    /// 显示本机信息、设备圈 ID 与设置
+    /// 显示本机信息、设备圈人数、服务端状态与设置
     Info,
     /// 生成配对票据（临时模式下会一直等到配对完成）
     Ticket {
@@ -61,7 +61,7 @@ pub enum Command {
         #[arg(long, default_value_t = 600, value_name = "SECS")]
         timeout: u64,
     },
-    /// 用另一台设备的票据与它配对（谁加入谁的设备圈由两台设备自己决定）
+    /// 用另一台设备的票据与它配对（两边原有的设备会合为一组）
     Pair {
         /// 票据（ferrybeam:pair:…）
         ticket: String,
@@ -90,7 +90,7 @@ pub enum Command {
         /// 设备
         device: String,
     },
-    /// 退出当前设备圈，本机另起单人圈
+    /// 退出当前设备圈，本机此后不和任何设备相连
     Leave,
     /// 发送文字（单独一个 `-` 表示从标准输入读取）
     Text {

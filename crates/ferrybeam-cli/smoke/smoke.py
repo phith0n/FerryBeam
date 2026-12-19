@@ -14,7 +14,8 @@ Scenarios (messages go to "all devices" unless a scenario says otherwise):
   3 big file          > 100 MB random file, hash compare, time and throughput
   4 resume            kill the receiver mid-transfer, restart, transfer resumes
   5 directory         nested directory kept inside the data dir; export rebuilds structure, hashes compare
-  6 policies          Offline / DirectOnly behaviour (as far as testable locally)
+  6 policies          B never takes files over a slow line (--slow-files never); then relay policy
+                      Offline on both (as far as testable locally)
   7 removal           C joins, A removes C; C cannot send any more, A's later "all devices" text skips C
   8 one-shot          A without `run`: text / send (exits after B has the file) / ticket --yes + pair
   9 leave             E joins, E leaves; A and B stop listing E, E ends up alone
@@ -414,7 +415,7 @@ def s6_policies(ctx):
     if info_a["server"]["configured"]:
         raise Fail(f"Default: a server is configured: {info_a['server']}")
     notes.append(f"Default: A relay_url={relay_a}")
-    # DirectOnly on B (receiver): a file above the relay threshold must arrive over direct, no confirmation.
+    # --slow-files never on B (receiver): a 30 MiB file must arrive over direct, with no confirmation asked.
     B.cmd("set", "--slow-files", "never")
     assert B.cmd("settings")[1]["slow_files"] == "never"
     src = work / "src" / "do.bin"
@@ -423,11 +424,11 @@ def s6_policies(ctx):
     item_id = A.cmd("send", str(src))[1]["ids"][0]
     it = wait_done(B, item_id, 300)
     if sha256(it["local_path"]) != digest:
-        raise Fail("DirectOnly: hash mismatch")
+        raise Fail("slow-files never: hash mismatch")
     p = paths_seen(B, since)
     if "relay" in p:
-        raise Fail(f"DirectOnly: bytes reported on relay path: {p}")
-    notes.append(f"DirectOnly(B) 30 MiB: done, paths {p}, confirm events "
+        raise Fail(f"slow-files never: bytes reported on relay path: {p}")
+    notes.append(f"slow-files never (B) 30 MiB: done, paths {p}, confirm events "
                  f"{len(B.evs('relay_confirm_needed', since))}")
     B.cmd("set", "--slow-files", "10M")
     # Offline on both: no relay at all; pairing state recovers over direct addresses.
@@ -491,7 +492,7 @@ def s7_removal(ctx):
     time.sleep(5)
     if has(C, after):
         raise Fail("A's text after the removal reached C")
-    # Messages are not part of the member ledger: C's earlier text stays on A and B.
+    # Membership changes delete no messages: C's earlier text stays on A and B.
     if not (has(A, tid) and has(B, tid)):
         raise Fail("C's text from before the removal disappeared")
     return (f"C removed; B dropped C, C got removed_from_circle and is on its own; "

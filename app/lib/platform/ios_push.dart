@@ -8,7 +8,8 @@ import '../state/app_controller.dart';
 import 'app_log.dart';
 import 'platform_services.dart';
 
-/// iPhone push (docs/ios.md, step 4): registers the APNs token with the
+/// iPhone push (docs/development/app.md, "iOS background time, push and the
+/// notification service extension"): registers the APNs token with the
 /// core, which hands it to the server, and keeps the notification service
 /// extension's keys up to date so it can show "device name: text" for a
 /// pushed envelope while FerryBeam is not running.

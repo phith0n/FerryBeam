@@ -86,7 +86,8 @@ class AppController extends ChangeNotifier {
   final FerryBeamBackend backend;
   final Outbox? outbox;
 
-  /// The platform's Bluetooth side (docs/ble-design.md 5); null where the
+  /// The platform's Bluetooth side (docs/architecture/bluetooth.md, "Bridge
+  /// and Dart"); null where the
   /// app does not use Bluetooth (demo backend, tests).
   final BleBridge? ble;
 

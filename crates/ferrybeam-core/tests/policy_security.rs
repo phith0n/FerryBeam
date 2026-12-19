@@ -676,7 +676,8 @@ async fn mailbox_envelopes_and_direct_sync_give_the_same_result() {
     assert_eq!(a.item_ids(), b.item_ids());
     assert_eq!(b.texts()[2], huge);
 
-    // Reserved for phase two.
+    // Push calls need the built-in server client; with a custom delivery
+    // they are unsupported.
     assert!(matches!(
         a.set_push_token(None).await,
         Err(Error::Unsupported(_))

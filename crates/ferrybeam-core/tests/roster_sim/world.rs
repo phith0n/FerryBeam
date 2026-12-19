@@ -1,7 +1,8 @@
 //! The simulated world: devices (each a real `Roster` plus its own key and
 //! wall clock), an in-memory transport (internet on/off per device, bluetooth
 //! links between some pairs, a delayed server mailbox) and the user-level
-//! actions of docs/roster-design.md §4–§5, with the §8 invariants checked as
+//! actions of docs/architecture/membership.md ("Operations", "Propagation"),
+//! with its guarantees checked as
 //! the actions run.
 //!
 //! What the transport does is deliberately dumb: it only carries `Hello`s.
@@ -10,7 +11,7 @@
 //! Clock skew and the invariants (see `World::strict`):
 //! - G3 (strangers) holds for any skew.
 //! - G1 (pairing succeeds), G2 (convergence), G4 and G5 rely on "exchange
-//!   rosters, let the clock catch up, then write" (§4.1, §9.4). That works
+//!   rosters, let the clock catch up, then write" (pairing; clocks). That works
 //!   only while every record a device has seen is within the 24 h acceptance
 //!   window of every other device, i.e. while the spread between the fastest
 //!   and the slowest clock that ever wrote records stays under 24 h. Beyond
@@ -45,7 +46,7 @@ pub const T0: u64 = 1_795_478_400_000;
 /// The design's acceptance window is 24 h; one hour of margin.
 pub const STRICT_SPREAD: u64 = 23 * HOUR;
 
-// ---- the only places that look inside records (adapt here if §14 changes) ----
+// ---- the only places that look inside records (adapt here if `Record` changes) ----
 
 pub fn subject(r: &Record) -> DeviceId {
     r.subject
@@ -75,7 +76,7 @@ pub fn verdict_name(v: Verdict) -> &'static str {
         Verdict::Unknown => "unknown",
     }
 }
-/// On its own after leaving a group or learning it was removed (§3 出组).
+/// On its own after leaving a group or learning it was removed.
 pub fn is_out(r: &Roster) -> bool {
     r.own_removal().is_some()
 }
@@ -92,7 +93,7 @@ pub fn empty_hello() -> Hello {
     }
 }
 
-/// Where a pairing is cut off (§4.1): after step 3 the host has answered but
+/// Where a pairing is cut off: after step 3 the host has answered but
 /// the joiner never gets it; after step 4 the joiner has committed but
 /// `PairDone` never reaches the host.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -385,7 +386,7 @@ impl World {
 
     /// `a` can open a session to `b`. Over the internet anyone can reach the
     /// acceptor; over bluetooth the acceptor's link layer only recognizes
-    /// devices in its roster, member or removed (§5 蓝牙).
+    /// devices in its roster, member or removed (as Bluetooth does).
     pub fn can_dial(&self, a: usize, b: usize) -> bool {
         a != b
             && (self.net(a, b)
@@ -538,7 +539,7 @@ impl World {
 
     // ---- actions ----
 
-    /// §4.1: `j` scans `h`'s code.
+    /// Pairing: `j` scans `h`'s code.
     pub fn pair(&mut self, j: usize, h: usize, stop: Stop) {
         assert!(!self.devs[j].stranger && !self.devs[h].stranger);
         let how = if self.net(j, h) {
@@ -639,7 +640,7 @@ impl World {
         self.propagate(h);
     }
 
-    /// §4.2.
+    /// Removing a device.
     pub fn remove(&mut self, by: usize, target: DeviceId) {
         self.log(format!(
             "remove: {} removes {}",
@@ -670,7 +671,7 @@ impl World {
         }
         self.propagate(by);
         if self.devs[by].online {
-            // §4.2 "也投一份进 X 的信箱", read as the removal record alone: X
+            // X's own mailbox gets the removal record alone: X
             // knows the writer while it is a member, and a whole roster would
             // hand the group to a device that has already left it.
             let h = Hello {
@@ -681,7 +682,7 @@ impl World {
         }
     }
 
-    /// §4.3.
+    /// Leaving.
     pub fn leave(&mut self, by: usize) {
         self.log(format!("leave: {} leaves", self.label(by)));
         let before = self.members(by);
@@ -811,7 +812,7 @@ impl World {
         self.post(s, target, h);
     }
 
-    /// One connection, §5: `a` dials `b`. Returns (a changed, b changed).
+    /// One connection: `a` dials `b`. Returns (a changed, b changed).
     pub fn session(&mut self, a: usize, b: usize, why: &str) -> (bool, bool) {
         let how = if self.net(a, b) { "" } else { " (bluetooth)" };
         self.log(format!(
@@ -826,7 +827,7 @@ impl World {
         if is_out(&self.devs[b].roster) {
             // On its own after leaving or being removed (maybe just now): it
             // still answers with its hello (its own "I am removed") and closes
-            // (§3 出组, §5), so the dialer learns it is gone.
+            // (a device on its own does that), so the dialer learns it is gone.
             self.log(format!(
                 "  {} is on its own: answers with its hello and closes",
                 self.label(b)
@@ -842,7 +843,7 @@ impl World {
                 );
                 // The "present" that beats the removal may have been written
                 // at nearly the same moment on a faster clock: then stamps,
-                // not real time, decide (§9.4).
+                // not real time, decide.
                 let held = self.devs[a].roster.record(&bid).cloned();
                 let own = self.devs[b].roster.own_removal().cloned();
                 let concurrent = match (held, own) {
@@ -914,7 +915,7 @@ impl World {
     }
 
     /// After a roster change on `start`: exchange with every reachable member,
-    /// mail every other member (§3 "合并之后", §5 信箱), and keep going for
+    /// mail every other member, and keep going for
     /// whoever changed in turn. Pushes are modelled as full sessions.
     pub fn propagate(&mut self, start: usize) {
         let mut queue = VecDeque::from([start]);
@@ -1063,7 +1064,7 @@ impl World {
     /// G2 after settling: devices that list each other have identical
     /// lists, nobody lists a live device that does not list it back, and a
     /// device that left or was removed is not back in a group without
-    /// pairing again (§3 出组).
+    /// pairing again.
     pub fn check_converged(&mut self) {
         let n = self.devs.len();
         let live: Vec<usize> = (0..n).filter(|&i| !self.devs[i].stranger).collect();

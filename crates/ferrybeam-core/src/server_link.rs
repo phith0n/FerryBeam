@@ -1,4 +1,5 @@
-//! Built-in offline delivery through `ferrybeam-server` (design 4.3 and 7).
+//! Built-in offline delivery through `ferrybeam-server` ("Server mailbox"
+//! and "Wake-up" in `docs/architecture/messaging.md`).
 //!
 //! Active only when a server is in use (`Inner::server_url`: the setting,
 //! or the official server when it is unset), no custom
@@ -81,8 +82,8 @@ const REFUSED_RETRY_MAX: Duration = Duration::from_secs(300);
 const SHUTDOWN_REGISTER_TIMEOUT: Duration = Duration::from_secs(2);
 /// Used when a `rate_limited` answer has no `Retry-After`.
 const DEFAULT_RETRY_AFTER: Duration = Duration::from_secs(30);
-/// Queued ledger operations older than the server's mailbox lifetime are
-/// dropped.
+/// Roster entries in the outbox older than the server's mailbox lifetime
+/// are dropped.
 const OUTBOX_MAX_AGE_MS: u64 = 7 * 24 * 3600 * 1000;
 /// Smallest envelope budget after `too_large` answers.
 const MIN_ENVELOPE: usize = 1024;

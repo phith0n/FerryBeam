@@ -13,7 +13,7 @@ import '../src/rust/api/node.dart'
         FbBleCommand_Stop,
         FbNode;
 
-/// The native Bluetooth side (docs/ble-design.md 6).
+/// The native Bluetooth side (docs/architecture/bluetooth.md, "Native contract").
 const bleChannel = MethodChannel('app.ferrybeam/ble');
 
 /// The core's Bluetooth entry points (`FbNode.ble*`), behind an interface so

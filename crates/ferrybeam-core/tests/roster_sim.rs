@@ -1,12 +1,13 @@
-//! Tests for the device roster (docs/roster-design.md §11 items 1 and 2):
+//! Tests for the device roster (docs/architecture/membership.md; described
+//! under "Roster simulator" in docs/development/testing.md):
 //!
 //! 1. `merge_order_property`: random sets of valid records merged in random
 //!    orders and batch splits give the same members and verdicts.
 //! 2. A user-action simulator: 3–5 devices, each a real `Roster` with its own
 //!    key and skewed wall clock, an in-memory transport (internet on/off,
 //!    bluetooth-only links, a delayed mailbox), random pairings (sometimes cut
-//!    off), removals, leaves, wipes, sessions exactly as §5, then a settle
-//!    phase; the §8 guarantees are checked along the way (see `world.rs`).
+//!    off), removals, leaves, wipes, sessions exactly as the real ones, then a
+//!    settle phase; the guarantees are checked along the way (see `world.rs`).
 //!    Real cases come first as fixed scenarios.
 //!
 //! Environment:
@@ -197,12 +198,12 @@ fn property_case(seed: u64, trace: Rc<RefCell<Vec<String>>>) {
         }
         // Any split into batches, then the full set again until nothing
         // changes (in the real system every session resends the whole
-        // roster). A record from a writer not yet known is dropped (§3 step 3),
+        // roster). A record from a writer not yet known is dropped (merge rule step 3),
         // so without the final full merges the result may legitimately lag.
         //
         // One deliberate exception: when an early batch says the observer
         // was removed but the whole set says it is back, the observer leaves
-        // the group in between (§3 出组) and from then on ignores the records
+        // the group in between (it is on its own) and from then on ignores the records
         // it wrote before that moment, so it can end up elsewhere. That is
         // the "left at" rule working as designed, not an ordering bug; such
         // splits are counted and skipped.
@@ -274,7 +275,7 @@ fn settle_and_check(w: &mut World) {
 
 /// 2026-11-24: Mac removes iPhone, 9 s later iPhone (in airplane mode)
 /// removes Mac. Next day Pixel (fresh) pairs with Mac, then iPhone scans
-/// Mac's code. All three must end up members (§7 first case). Run twice:
+/// Mac's code. All three must end up members. Run twice:
 /// the old mail about iPhone's removal arrives after, or before, the re-pair.
 #[test]
 fn scenario_2026_11_24_mutual_remove_then_repair() {
@@ -314,7 +315,7 @@ fn scenario_2026_11_24_mutual_remove_then_repair() {
 
 /// 2026-11-23: iPhone is removed while it can reach Mac only over bluetooth.
 /// It connects, learns it was removed, resets, then scans Mac's code over
-/// bluetooth and is back (§7 second case).
+/// bluetooth and is back.
 #[test]
 fn scenario_2026_11_23_removed_over_bluetooth_then_repair() {
     let mut w = World::with(&["Mac", "iPhone", "Pixel"]);
@@ -346,7 +347,7 @@ fn scenario_2026_11_23_removed_over_bluetooth_then_repair() {
     w.expect_members("iPhone", &["Mac", "Pixel"]);
 }
 
-/// §7 third case: a removed device that never learned it and kept its old
+/// A removed device that never learned it and kept its old
 /// roster re-pairs with a different member. Run with Pixel knowing about the
 /// removal and with Pixel having been offline when it happened.
 #[test]
@@ -387,7 +388,7 @@ fn scenario_removed_device_with_old_roster_repairs_elsewhere() {
     }
 }
 
-/// §4.1: two devices that each have a group pair; the groups merge.
+/// Pairing: two devices that each have a group pair; the groups merge.
 #[test]
 fn scenario_two_groups_merge() {
     let mut w = World::with(&["A", "B", "C", "D"]);
@@ -439,7 +440,7 @@ fn scenario_four_devices_ordinary_pairings() {
 }
 
 /// A pairing cut off after step 4: the joiner is done, the host stored
-/// nothing; the joiner's next connection completes it (§4.1).
+/// nothing; the joiner's next connection completes it.
 #[test]
 fn scenario_pairing_cut_after_step_4_completes_on_next_session() {
     let mut w = World::with(&["Mac", "iPhone"]);
@@ -453,7 +454,7 @@ fn scenario_pairing_cut_after_step_4_completes_on_next_session() {
     w.expect_members("Mac", &["iPhone"]);
 }
 
-/// Clocks hours apart (§9.4 says slight errors are absorbed; 24 h is the
+/// Clocks hours apart (slight errors are absorbed; 24 h is the
 /// hard limit): Pixel, whose clock is 3 h ahead, removes iPhone; 30 minutes
 /// later iPhone, which never heard about it, scans Mac's code. Mac knows the
 /// removal; its `E1` must still be newer than Pixel's record (G1).
@@ -503,7 +504,7 @@ fn scenario_same_stamp_after_cut_pairing() {
     w.expect_members("Pixel", &["Mac"]);
 }
 
-/// §4.3: a device leaves while offline (nobody can be told), later an old
+/// Leaving: a device leaves while offline (nobody can be told), later an old
 /// member connects to it and learns from the device's answer (the record
 /// that says it left) instead of pulling it back into the group (found by
 /// this simulator on 2026-11-24: `reset` used to drop that record).
@@ -577,13 +578,13 @@ fn scenario_repair_needs_own_old_introduction() {
     w.expect_members("Pixel", &["Mac", "iPhone"]);
 }
 
-/// The baseline for removal (§8.4, §9): a device removed from the group,
+/// The baseline for removal (guarantee 4): a device removed from the group,
 /// which has learned it (its roster is wiped) and then pairs only with a
 /// fresh device, never becomes a member of the old group again, as long as
 /// every old member learned the removal before it re-pairs. Mac removes
 /// iPhone; Pixel hears at once, iPhone over bluetooth; iPhone then pairs with
 /// a fresh device (Other). Mail variants: (0) iPhone's mail is fetched only
-/// after the new pairing; (1) Mac's "you were removed" (§4.2) is fetched
+/// after the new pairing; (1) Mac's "you were removed" is fetched
 /// before it; (2) as (1), plus an older mail from Pixel (a rename, sent
 /// while iPhone was offline but still a member) fetched before it. Variant
 /// (2) holds because a device on its own that takes rows in wipes them again
@@ -627,8 +628,8 @@ fn scenario_removed_device_paired_with_fresh_device_stays_out() {
     }
 }
 
-/// Accepted behavior (§9 item 5): a removed device that joined another
-/// group meets an old member that never heard of the removal, and the two
+/// Accepted behavior ("a device that left may be merged back"): a removed
+/// device that joined another group meets an old member that never heard of the removal, and the two
 /// groups become one. Mac, iPhone and Pixel are a group. Pixel is off;
 /// iPhone is off the internet but near Mac over bluetooth. Mac removes
 /// iPhone, iPhone learns it over bluetooth and is on its own, then pairs
@@ -662,8 +663,8 @@ fn scenario_removed_device_in_new_group_meets_unaware_old_member() {
     w.expect_members("Other", &["Mac", "Pixel", "iPhone"]);
 }
 
-/// Accepted behavior (§9 item 5), found 2026-11-24: two devices that both
-/// left a group pair with each other and an old mail brings the old group
+/// Accepted behavior ("a device that left may be merged back"), found
+/// 2026-11-24: two devices that both left a group pair with each other and an old mail brings the old group
 /// back. C scans B, A scans B; A goes offline and B's roster waits in A's
 /// mailbox. C leaves, A leaves while offline. Then A scans C's code; A
 /// fetches the old mail. Everybody must end consistent (G2).
@@ -693,7 +694,7 @@ fn scenario_two_former_members_pair_and_old_mail_arrives() {
 /// Laptop's code over bluetooth and later removes both old devices; Laptop
 /// learns it over bluetooth and is on its own. Phone comes back and dials
 /// Laptop. Found 2026-11-24 when Laptop answered with Tablet's record, which
-/// Phone could not take in (§3 step 3); now Laptop's answer carries its own
+/// Phone could not take in (merge rule step 3); now Laptop's answer carries its own
 /// "I am removed". Expected (G2/G4): Phone ends with an empty list.
 #[test]
 fn scenario_old_member_learns_from_device_on_its_own() {

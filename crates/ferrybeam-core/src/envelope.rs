@@ -266,7 +266,7 @@ mod tests {
     /// random, so the bytes change every time):
     /// `cargo test -p ferrybeam-core --lib write_envelope_fixture -- --ignored`.
     /// The iOS notification service extension checks its own decryption
-    /// against this file (`app/ios/NotificationService/check_opener.sh`).
+    /// against this file (`app/ios/NotificationService/check/check_opener.sh`).
     #[test]
     #[ignore]
     fn write_envelope_fixture() {

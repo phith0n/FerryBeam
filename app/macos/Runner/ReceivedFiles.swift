@@ -15,7 +15,8 @@ import UniformTypeIdentifiers
 /// download (`.fbpart`).
 ///
 /// Copies keep the quarantine mark the core put on a received file
-/// (`com.apple.quarantine`, docs/core-api.md 11.5a): `FileManager.copyItem`
+/// (`com.apple.quarantine`, docs/architecture/file-transfer.md,
+/// "Operating-system marks"): `FileManager.copyItem`
 /// copies extended attributes unchanged (checked on this Mac: the value was
 /// identical, while `copyfile(COPYFILE_ALL)` rewrote it), and the copy is
 /// checked afterwards; if the mark went missing it is set again from the

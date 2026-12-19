@@ -106,7 +106,8 @@ Future<void> main(List<String> args) async {
       // The core's mDNS opens its own multicast socket on UDP 5353, which an
       // iOS app may only do with Apple's multicast entitlement (not granted
       // to FerryBeam yet). Without it devices still find each other through
-      // the relay and pairing codes; see docs/ios.md.
+      // the relay and pairing codes; see docs/development/platform-notes.md
+      // (iOS).
       enableMdns: !Platform.isIOS,
       // Every app platform; one whose native side is not there yet simply
       // never attaches (platform/ble_bridge.dart).
@@ -151,7 +152,8 @@ Future<void> main(List<String> args) async {
   }
   if (Platform.isIOS && backend is RustBackend) {
     // Asks for notification permission once another device is paired
-    // (docs/ios.md, step 4).
+    // (docs/development/app.md, "iOS background time, push and the
+    // notification service extension").
     unawaited(IosPush(controller, backend, platform).start());
   }
   // After the notification question, never at the same time.

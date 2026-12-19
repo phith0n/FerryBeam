@@ -92,8 +92,7 @@ pub struct ItemId {
     /// Device that created the item.
     pub author: DeviceId,
     /// The message's stamp (the author's hybrid logical clock when it sent
-    /// it; about 18 decimal digits). For ledger operations inside the core:
-    /// the position in the author's log.
+    /// it; about 18 decimal digits).
     pub seq: u64,
 }
 
@@ -536,7 +535,7 @@ pub struct FileItem {
     /// `Offline` when no transfer connection is in use for this item.
     pub path: ConnState,
     /// For `Done` items downloaded by this device: the path the transfer was
-    /// on when it completed (`Direct` or `Relay`). Persisted. `None` for
+    /// on when it completed (`Direct`, `Relay` or `Bluetooth`). Persisted. `None` for
     /// other states and for files this device sent.
     pub done_path: Option<ConnState>,
 }
@@ -611,8 +610,8 @@ pub enum DeliveryState {
     /// Could not be handed over for `Tuning::delivery_ttl` (30 days); no
     /// longer tried ("not delivered").
     Expired,
-    /// The recipient is no longer a member, or the message was deleted or
-    /// withdrawn here before it got there.
+    /// The recipient is no longer a member, or this device left (or was
+    /// removed from) its circle before the message got there.
     Cancelled,
     /// The recipient refused it (a defect, or a device not following the
     /// rules).
@@ -703,7 +702,8 @@ pub struct Settings {
 
 /// What `Node::cleanup` removes. Both conditions must hold when both are
 /// given; with neither, every file FerryBeam keeps qualifies (still subject
-/// to the protections in `docs/design.md` 14.7).
+/// to the protections under "Deleting and cleanup" in
+/// `docs/architecture/file-transfer.md`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct CleanupRule {
     /// Only files whose internal copy is older than this.
@@ -781,8 +781,9 @@ pub struct ServerStatus {
     /// The server holds this device's registration (as far as this node
     /// knows).
     pub registered: bool,
-    /// What waits to go into mailboxes: queued ledger operations and
-    /// messages that are still `waiting`, one per item and recipient.
+    /// What waits to go into mailboxes: rosters queued for members (one
+    /// per member) and messages that are still `waiting` (one per item and
+    /// recipient).
     pub pending_deliveries: u64,
 }
 

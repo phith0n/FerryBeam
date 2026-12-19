@@ -174,8 +174,8 @@ class _ImageViewerState extends State<ImageViewer>
     final l = L10n.of(context);
     final app = AppScope.of(context);
     final desktop = AppScope.platformOf(context).isDesktop;
-    // The pictures of the conversation on screen (docs/p2p-design.md
-    // 12.2); one opened from somewhere else moves among all of them.
+    // The pictures of the conversation on screen; one opened from somewhere
+    // else moves among all of them.
     var images = viewableImages(app.openItems);
     if (!images.any((f) => f.id == _current)) {
       final everywhere = viewableImages(app.items);

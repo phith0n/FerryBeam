@@ -8,7 +8,7 @@
 $ErrorActionPreference = 'Stop'
 $app = Split-Path -Parent $PSScriptRoot
 $exe = Join-Path $app "build\hooks\windows\ferrybeam.exe"
-$out = Join-Path $app 'docs\screenshots'
+$out = Join-Path $app 'build\screenshots'
 New-Item -ItemType Directory -Force $out | Out-Null
 
 $shots = @(

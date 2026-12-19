@@ -1,11 +1,11 @@
 // Renders the main screens as an iPhone and a Mac would show them (theme
 // platform set to iOS / macOS), with the real fonts and real pictures, over
 // the fake backend. For looking at layout changes without a device. The
-// `p2p-` shots show the conversations of docs/p2p-design.md 12 as an Android
-// phone and a Windows computer would.
+// `p2p-` shots show the conversations as an Android phone and a Windows
+// computer would.
 //
 //   FB_SHOTS=1 FB_SHOTS_DIR=/some/dir flutter test test/screenshots_ui_test.dart
-//   FB_SHOTS=1 FB_SHOTS_DIR=docs/screenshots flutter test \
+//   FB_SHOTS=1 FB_SHOTS_DIR=build/shots flutter test \
 //       test/screenshots_ui_test.dart --plain-name p2p
 //
 // Needs the system's CJK font: Hiragino on macOS, Microsoft YaHei on
@@ -422,7 +422,7 @@ void main() {
   }
 
   // ----------------------------------------------------------------- p2p
-  // The conversations (docs/p2p-design.md 12), as an Android phone and a
+  // The conversations, as an Android phone and a
   // Windows computer show them. Chinese, light.
   for (final look in [_Look.android, _Look.windows]) {
     final tag = look == _Look.android ? 'phone' : 'wide';

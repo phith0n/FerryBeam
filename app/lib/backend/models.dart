@@ -1,6 +1,6 @@
 /// Data types shared by every [FerryBeamBackend] implementation.
 ///
-/// These mirror the shapes in docs/design.md (sections 3–6 and 8). They are
+/// These mirror the core's types (docs/reference/core-api.md). They are
 /// plain immutable Dart values on purpose: the UI must not see iroh, protobuf
 /// or flutter_rust_bridge types, so that `FakeBackend` and `RustBackend` are
 /// interchangeable.
@@ -8,7 +8,7 @@ library;
 
 import 'package:flutter/foundation.dart';
 
-/// `platform` in `DeviceInfo` (design.md 3.1).
+/// `platform` in `DeviceInfo`.
 enum DevicePlatform {
   windows,
   android,
@@ -174,7 +174,8 @@ class Circle {
   }
 }
 
-/// Identifies a message: `(author, stamp)` (docs/p2p-design.md 4.2). [seq]
+/// Identifies a message: `(author, stamp)` (docs/architecture/messaging.md,
+/// "IDs and ordering"). [seq]
 /// is the author's clock stamp when the message was written, so ordering by
 /// `(seq, author)` is the timeline's order on every device.
 @immutable
@@ -240,7 +241,7 @@ enum FileState {
 }
 
 /// How far one message got to one of the devices it was sent to
-/// (docs/p2p-design.md 6.1). The same for a text and a file: a file is only
+/// (docs/architecture/messaging.md, "States"). The same for a text and a file: a file is only
 /// bigger. Only moves forward: waiting -> sent -> delivered; waiting can end
 /// as expired, waiting and sent as cancelled or refused.
 enum DeliveryState {
@@ -270,7 +271,7 @@ enum DeliveryState {
   bool get failed => this == expired || this == refused;
 }
 
-/// One device a message was sent to (`Recipient`, docs/p2p-design.md 11.1).
+/// One device a message was sent to (`Recipient`).
 @immutable
 class Recipient {
   const Recipient({
@@ -303,7 +304,7 @@ class Recipient {
 }
 
 /// The state of one message for one of its recipients, on the device that
-/// sent it (`Delivery`, docs/p2p-design.md 11.1).
+/// sent it (`Delivery`).
 @immutable
 class Delivery {
   const Delivery({
@@ -327,9 +328,9 @@ class Delivery {
   int get hashCode => Object.hash(device, state, updatedAt);
 }
 
-/// Which messages a timeline query returns (`Scope`, docs/p2p-design.md
-/// 11.1): everything this device holds, the "All devices" conversation, or
-/// the conversation with one device.
+/// Which messages a timeline query returns (`Scope`): everything this
+/// device holds, the "All devices" conversation, or the conversation with
+/// one device.
 @immutable
 class Scope {
   const Scope._(this.deviceId, this._allDevices);
@@ -390,7 +391,7 @@ class Scope {
   String toString() => 'Scope($key)';
 }
 
-/// Who a message goes to (`SendTo`, docs/p2p-design.md 11.1): every other
+/// Who a message goes to (`SendTo`): every other
 /// device that is a member at the moment of sending, or the listed ones.
 @immutable
 class SendTo {
@@ -416,8 +417,7 @@ class SendTo {
   String toString() => isAll ? 'SendTo.all' : 'SendTo($devices)';
 }
 
-/// One entry of the conversation list (`Conversation`,
-/// docs/p2p-design.md 11.1).
+/// One entry of the conversation list (`Conversation`).
 @immutable
 class Conversation {
   const Conversation({
@@ -446,7 +446,7 @@ class Conversation {
   final TimelineItem? last;
 }
 
-/// A message: a text or a file entry (docs/p2p-design.md 4, 11.1).
+/// A message: a text or a file entry (docs/architecture/messaging.md).
 @immutable
 sealed class TimelineItem {
   const TimelineItem({
@@ -648,7 +648,7 @@ class FileItem extends TimelineItem {
   );
 }
 
-/// Space FerryBeam takes (`StorageUsage` in docs/core-api.md 16.2).
+/// Space FerryBeam takes (`StorageUsage` in docs/reference/core-api.md).
 @immutable
 class StorageUsage {
   const StorageUsage({
@@ -787,7 +787,7 @@ class NodeSettings {
   }
 }
 
-/// Arguments of `Node::start` (design.md 8).
+/// Arguments of `Node::start`.
 ///
 /// The key protector is not modelled here: it is platform code (DPAPI on
 /// Windows, Keystore on Android) that `RustBackend` wires up itself.
@@ -805,7 +805,7 @@ class NodeConfig {
 }
 
 /// Which of this device's pairing codes a ticket is. They are different
-/// tickets with different lifetimes (docs/core-api.md 5.3).
+/// tickets with different lifetimes (docs/reference/core-api.md, "Pairing").
 enum TicketKind {
   /// Shown as a QR code: lives a minute, replaced on screen every half
   /// minute.
@@ -816,7 +816,7 @@ enum TicketKind {
 }
 
 /// A device asking to join through a text pairing code, when this device
-/// already has other devices (docs/core-api.md 5.3).
+/// already has other devices (docs/reference/core-api.md, "Pairing").
 @immutable
 class PairingRequest {
   const PairingRequest({
@@ -830,7 +830,7 @@ class PairingRequest {
   final DateTime expiresAt;
 }
 
-/// Events from `node.events()` (design.md 8).
+/// Events from `node.events()`.
 @immutable
 sealed class BackendEvent {
   const BackendEvent();
@@ -930,8 +930,7 @@ class PeerStateChanged extends BackendEvent {
 }
 
 /// The member list or a member's name changed. Re-read with `circle`.
-///
-/// Not in the design.md event list; see docs/app.md, "Requests to the core".
+/// The core's `circle_changed` event.
 class CircleChanged extends BackendEvent {
   const CircleChanged();
 }

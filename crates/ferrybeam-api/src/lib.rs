@@ -10,7 +10,8 @@
 //!
 //! * [`types`] – JSON request / response bodies, [`DeviceId`], the push payload.
 //! * [`error`] – machine readable error codes and the error envelope.
-//! * [`auth`] – the `FB1` request signature (design spec §7.1): building the
+//! * [`auth`] – the `FB1` request signature ("Authentication" in
+//!   `docs/reference/server-api.md`): building the
 //!   signing input, signing, verifying.
 //! * [`paths`] – path builders, so that the signed path and the requested path
 //!   can never drift apart.
@@ -25,8 +26,8 @@
 //! [`HEADER_TIMESTAMP`], [`HEADER_NONCE`], [`HEADER_SIGNATURE`]). The signature
 //! is Ed25519 over the UTF-8 string
 //! `FB1\n<METHOD>\n<path with query>\n<timestamp>\n<nonce>\n<sha256(body) hex>`.
-//! See [`auth::signing_input`] for the exact rules and `docs/server.md` for
-//! fixed test vectors.
+//! See [`auth::signing_input`] for the exact rules and
+//! `docs/reference/server-api.md` for fixed test vectors.
 //!
 //! # Quick start (feature `client`)
 //!
@@ -77,7 +78,7 @@ pub const HEADER_NONCE: &str = "X-FB-Nonce";
 pub const HEADER_SIGNATURE: &str = "X-FB-Signature";
 /// Response header carrying the server's Unix time in milliseconds.
 ///
-/// Extension to the design spec: the server adds it to every response so that
+/// The server adds it to every response so that
 /// a client whose clock is off by more than the timestamp window can correct
 /// itself (the `client` module does this automatically).
 pub const HEADER_SERVER_TIME: &str = "X-FB-Server-Time";
@@ -89,7 +90,8 @@ pub const HEADER_RELAY_ENDPOINT_ID: &str = "X-Iroh-Endpoint-Id";
 /// still sends alongside the new one.
 pub const HEADER_RELAY_ENDPOINT_ID_DEPRECATED: &str = "X-Iroh-NodeId";
 
-/// Default quota values from the design spec (§7.2, §7.3).
+/// Default quota values ("Quotas and rate limits" in
+/// `docs/reference/server-api.md`).
 ///
 /// The server can be configured with different values; a client learns the
 /// effective ones from [`types::RegisterDeviceResponse::limits`].

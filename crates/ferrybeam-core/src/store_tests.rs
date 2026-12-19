@@ -322,9 +322,25 @@ fn other_layouts_are_refused() {
 
 // ---------------------------------------------------------------- messages
 //
-// `docs/p2p-design.md` 14.1 lists eight properties; the tests below that
-// cover one say so in their name (`p1_` ... `p8_`). The end-to-end tests in
-// `tests/messages.rs` cover them again over real connections.
+// Properties every honest device keeps (`docs/architecture/messaging.md`);
+// tests that cover one say so in their name (`p1_` ... `p8_`):
+//
+// 1. It keeps only messages that verify, come from a member, name this
+//    device and, on a direct connection, come from their author.
+// 2. It sends only to members; once it knows of a removal it neither sends
+//    to nor accepts from the removed device.
+// 3. It serves a file only to the recipients of its message that are
+//    members; any other request gets the answer for a missing message.
+// 4. Every file, from whichever device, is checked against the hash its
+//    author signed.
+// 5. A deleted message does not come back through resends or replays.
+// 6. A retraction counts only when it comes from a party to the message.
+// 7. Messages, retractions and answers signed by a removed device have no
+//    effect on a device that knows of the removal.
+// 8. Leaving keeps the messages; cancelled deliveries are not sent later.
+//
+// The end-to-end tests in `tests/messages.rs` and `tests/transfer.rs` cover
+// them again over real connections.
 
 use super::msgs::{MAX_RETRACTS_PER_SENDER, RETRACT_TTL_MS};
 use crate::msg::{Msg, MsgBody};
@@ -405,7 +421,7 @@ fn trio() -> (Dev, Dev, Dev) {
 #[test]
 fn sending_needs_somebody_to_send_to() {
     let a = dev("a");
-    // Alone: nobody to send to (`docs/p2p-design.md` 15, item 5).
+    // Alone: nobody to send to.
     assert!(matches!(
         a.store.send_msgs(
             &a.sk,
@@ -1039,7 +1055,8 @@ fn file_recipients_are_known_to_every_party() {
 
 // ---------------------------------------------------------------- review fixes
 //
-// `docs/p2p-design.md` 18: one test (at least) per finding that was fixed.
+// One test (at least) per finding of the security review of the message
+// model that was fixed.
 
 /// A message of `sk` signed by hand from raw fields (bodies `Msg::create`
 /// refuses to build).

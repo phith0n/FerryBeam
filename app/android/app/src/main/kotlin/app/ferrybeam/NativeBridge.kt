@@ -13,8 +13,8 @@ import android.util.Log
  *  1. The DNS resolver inside iroh needs a JavaVM and an application Context
  *     to read the name servers of the active network; only a JNI call can
  *     hand those over.
- *  2. In phase two a push can start the process with no Activity and no
- *     Flutter engine. Kotlin must be able to reach the Rust core on its own.
+ *  2. The process can run with no Activity and no Flutter engine (see
+ *     [FerryBeamApp]); Kotlin must be able to reach the Rust core on its own.
  */
 object NativeBridge {
     private const val TAG = "FerryBeam"

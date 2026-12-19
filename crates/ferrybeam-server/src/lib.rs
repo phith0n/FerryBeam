@@ -7,9 +7,9 @@
 //! * forwards wake requests as push messages,
 //! * answers the access-control callback of the official `iroh-relay`.
 //!
-//! The HTTP contract lives in the `ferrybeam-api` crate; `docs/server.md`
-//! describes behaviour, configuration and the choices made where the design
-//! spec is silent.
+//! The HTTP contract lives in the `ferrybeam-api` crate;
+//! `docs/reference/server-api.md` describes the behaviour and
+//! `docs/operations/deployment.md` the configuration.
 //!
 //! The crate is a library plus a thin binary so that tests (and the
 //! integration tests of other crates) can run a real server in-process with

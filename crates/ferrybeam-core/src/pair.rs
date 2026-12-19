@@ -1,4 +1,5 @@
-//! Pairing protocol (`ferrybeam/pair/6`, `docs/roster-design.md` 4.1).
+//! Pairing protocol (`ferrybeam/pair/6`; "Pairing" in
+//! `docs/architecture/membership.md`).
 //!
 //! One device shows a code (a ticket), the other one uses it (scans or
 //! pastes it, [`pair`]). The device that used the code dials the one that
@@ -252,7 +253,7 @@ impl Drop for Turn {
 /// `kind`: which of this device's codes was used. `alone`: this device has
 /// no other device with it yet.
 ///
-/// The rule (owner's decision of 2026-11-19): only a text code that lets a
+/// The rule: only a text code that lets a
 /// device into an existing group is confirmed, on the device that showed
 /// it (a text code can be passed on to somebody else). A QR code is never
 /// confirmed: it is on screen for a minute at most and has to be scanned
@@ -338,7 +339,8 @@ impl PairingState {
     }
 
     /// The secrets of the tickets that have not expired (Bluetooth links
-    /// show a tag derived from them, see `docs/ble-design.md` 3.3).
+    /// show a tag derived from them, see "Recognizing the device behind a
+    /// link" in `docs/architecture/bluetooth.md`).
     pub fn live_secrets(&self, now_ms: u64) -> Vec<[u8; SECRET_LEN]> {
         self.tickets
             .iter()
@@ -714,8 +716,8 @@ async fn admit_checked(
 /// nothing changes on the host.
 const CONFIRM_WAIT: Duration = Duration::from_secs(10);
 
-/// The side that showed a code, after the decision (steps 3 to 5 of
-/// `docs/roster-design.md` 4.1): takes the other device's roster into a
+/// The side that showed a code, after the decision ("Pairing" in
+/// `docs/architecture/membership.md`): takes the other device's roster into a
 /// copy of its own, writes `E1` and sends both. Its own roster changes only
 /// once the other device answered with `E2`; without that (it went away, or
 /// took longer than `CONFIRM_WAIT`) nothing is stored here and the pairing
@@ -786,7 +788,8 @@ fn member_name(inner: &Inner, device: &DeviceId) -> String {
 }
 
 /// The side that used a code (scanned or pasted it): pairs this device
-/// with the one that showed it (`docs/roster-design.md` 4.1).
+/// with the one that showed it ("Pairing" in
+/// `docs/architecture/membership.md`).
 pub(crate) async fn pair(inner: &Arc<Inner>, ticket: &str) -> Result<()> {
     let ticket = PairingTicket::decode(ticket)?;
     if ticket.is_expired(hlc::wall_ms().saturating_sub(LOCAL_EXPIRY_SLACK_MS)) {

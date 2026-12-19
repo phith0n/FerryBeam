@@ -280,7 +280,8 @@ class MacSide(Side):
 
     def _dl(self, name: str) -> Path:
         # Received files live in <data dir>/files/received/<author>-<seq>/<name>
-        # (docs/design.md 14.2); the .fbpart sits next to the final name.
+        # (docs/architecture/file-transfer.md, "Layout"); the .fbpart sits
+        # next to the final name.
         base = self.root / self.inst
         hits = sorted((base / "files" / "received").glob(f"*/{name}"))
         return hits[-1] if hits else base / "files" / "received" / name
@@ -727,7 +728,8 @@ class IosSide(Side):
         return found or f"{self.data_rel(self.inst)}/files/received/{name}"
 
     def _received_dir(self) -> str:
-        # docs/design.md 14.2: <data dir>/files/received/<author>-<seq>/<name>
+        # <data dir>/files/received/<author>-<seq>/<name>
+        # (docs/architecture/file-transfer.md, "Layout")
         return f"{self.data_rel(self.inst)}/files/received"
 
     def _find_received(self, name: str) -> str | None:

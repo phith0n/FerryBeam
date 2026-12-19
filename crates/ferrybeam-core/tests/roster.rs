@@ -1,5 +1,5 @@
-//! The device roster end to end: one test per guarantee of
-//! `docs/roster-design.md` section 8, over real connections. (The merge
+//! The device roster end to end: one test per guarantee ("Guarantees" in
+//! `docs/architecture/membership.md`), over real connections. (The merge
 //! rules themselves are tested in `src/roster.rs`, the same situations
 //! through the database in `src/store_tests.rs`.)
 
@@ -205,7 +205,7 @@ async fn g4_a_removed_device_is_out_once_it_connects() {
     drop(b_stopped);
 }
 
-/// Guarantee 5, the 2026-11-24 case (design section 7): Mac and iPhone
+/// Guarantee 5, the 2026-11-24 case (mutual removal, then pairing): Mac and iPhone
 /// removed each other while apart; the Pixel pairs with the Mac, then the
 /// iPhone uses the Mac's code. The old removals are older than that
 /// pairing: nobody is put out by them, and all three end up together.

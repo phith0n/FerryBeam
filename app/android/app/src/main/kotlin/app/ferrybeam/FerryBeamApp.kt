@@ -12,8 +12,8 @@ import kotlin.system.exitProcess
 
 /**
  * Process-level setup. Everything here must work without an Activity,
- * because the process can be started by a share intent, by the foreground
- * service and (phase two) by a push message.
+ * because the process can be started by a share intent or by the
+ * foreground service.
  */
 class FerryBeamApp : Application() {
     override fun onCreate() {

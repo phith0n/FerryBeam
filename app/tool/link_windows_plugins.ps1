@@ -8,7 +8,7 @@
 # windows` succeed on a machine without Developer Mode.
 #
 # Usage (from anywhere):  powershell -File app/tool/link_windows_plugins.ps1
-# See docs/app-toolchain.md, "Windows: symlink support".
+# See docs/development/platform-notes.md, Windows, "Plugin symlinks".
 $ErrorActionPreference = 'Stop'
 $app = Split-Path -Parent $PSScriptRoot
 $depsFile = Join-Path $app '.flutter-plugins-dependencies'

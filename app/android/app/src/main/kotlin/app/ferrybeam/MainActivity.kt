@@ -171,7 +171,7 @@ class MainActivity : FlutterActivity() {
 
     /**
      * Where the core keeps its data (app-private; received files live inside
-     * it, docs/design.md 14), the device name, and the key-encryption key
+     * it, docs/architecture/file-transfer.md), the device name, and the key-encryption key
      * that seals the identity key (see KeyVault).
      */
     private fun nodeEnvironment(): Map<String, Any?> {

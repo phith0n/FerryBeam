@@ -43,7 +43,7 @@ pub struct NodeConfig {
     /// = the built-in server client, active whenever a server is in use
     /// (see [`Settings::server_url`](crate::Settings::server_url)). When
     /// this is `Some`, the built-in client is not used and the node only
-    /// calls `deliver` (phase one behaviour).
+    /// calls `deliver` (no registration, mailbox reading or wake-ups).
     pub offline_delivery: Option<Arc<dyn OfflineDelivery>>,
     /// Relay policy used until the user changes the setting. `None` =
     /// `RelayPolicy::Default`. Only consulted while no policy is stored.
@@ -137,8 +137,8 @@ pub struct Tuning {
     pub ticket_relay_wait: Duration,
     /// When joining with a ticket that names a relay and direct addresses,
     /// the connection is first tried over the relay alone, and only after
-    /// this long also over the direct addresses (see `docs/core-api.md`
-    /// 11.5 for why). Default: 5 seconds.
+    /// this long also over the direct addresses (see "Dialing a pairing code"
+    /// in `docs/architecture/connectivity.md` for why). Default: 5 seconds.
     pub pairing_relay_head_start: Duration,
     /// When joining while this device is not yet connected to its own home
     /// relay (it has just come online: iroh may take tens of seconds to
@@ -218,7 +218,7 @@ pub struct Tuning {
     /// away (no ticket out, no join under way, no session that lost its
     /// Bluetooth link): advertising runs all the time, scanning runs
     /// without a break for this long from the start of the search, then in
-    /// windows (`docs/ble-design.md` section 4). Default: 5 minutes.
+    /// windows (`docs/architecture/bluetooth.md`). Default: 5 minutes.
     pub ble_scan_continuous: Duration,
     /// Length of one scanning window after that. Default: 10 seconds.
     pub ble_scan_window: Duration,

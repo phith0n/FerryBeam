@@ -8,8 +8,8 @@
 //!
 //! The entry point is [`Node`]. A user interface (or the command line client)
 //! starts one node, calls its methods and listens to its [`Event`]s; it never
-//! touches the network stack or the database directly. See `docs/core-api.md`
-//! for the full description of the facade.
+//! touches the network stack or the database directly. See
+//! `docs/reference/core-api.md` for the full description of the facade.
 
 #![warn(missing_docs)]
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]

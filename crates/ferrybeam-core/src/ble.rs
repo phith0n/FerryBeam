@@ -5,7 +5,7 @@
 //! on the other end. Everything else lives here: recognizing the device
 //! behind a link, cutting QUIC packets into chunks and putting them back
 //! together, flow control, and the iroh custom transport that makes a link
-//! look like one more network path. See `docs/ble-design.md`.
+//! look like one more network path. See `docs/architecture/bluetooth.md`.
 //!
 //! This file fixes the contract between the core and the platform
 //! ([`BleDriver`], [`BleCommand`], [`BleEvent`]); the constants are part of
@@ -33,7 +33,8 @@ pub enum BleCommand {
     /// every advertiser found that is not banned and not already linked.
     /// `scan: false` advertises only: scanning stops, advertising and the
     /// existing links stay (the core scans in windows while it only looks
-    /// for members that are away; see `docs/ble-design.md` section 4).
+    /// for members that are away; see "When Bluetooth runs" in
+    /// `docs/architecture/bluetooth.md`).
     /// Idempotent; a second `Start` with another `scan` only switches
     /// scanning on or off. When Bluetooth is off or not permitted the
     /// platform answers with `BleEvent::Adapter { on: false }` and starts

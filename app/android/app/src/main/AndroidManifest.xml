@@ -17,7 +17,7 @@
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <!-- Bluetooth LE links when there is no network (BleLink.kt,
-         docs/ble-design.md). Android 12+ only; scanning never derives
+         docs/architecture/bluetooth.md). Android 12+ only; scanning never derives
          location, so no location permission is requested. -->
     <uses-permission
         android:name="android.permission.BLUETOOTH_SCAN"
@@ -68,7 +68,8 @@
         </activity>
 
         <!-- Keeps transfers alive in the background. See TransferService.kt
-             and docs/app-toolchain.md for why the type is dataSync. -->
+             and docs/development/platform-notes.md (Android) for why the type
+             is dataSync. -->
         <service
             android:name=".TransferService"
             android:exported="false"

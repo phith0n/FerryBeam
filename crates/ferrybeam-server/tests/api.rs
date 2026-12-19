@@ -1,4 +1,4 @@
-//! Every endpoint of design spec §7.2: the success path and each error path.
+//! Every endpoint of `docs/reference/server-api.md`: the success path and each error path.
 
 mod common;
 

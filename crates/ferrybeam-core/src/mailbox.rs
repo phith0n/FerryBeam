@@ -1,13 +1,14 @@
 //! Seam for offline delivery (server mailbox + wake-up push).
 //!
-//! Phase one ships without a server client. The node still does everything
-//! around it: when a small operation is created or forwarded and a member is
-//! not connected, the operation is sealed into an envelope
-//! ([`crate::envelope`]) and handed to the configured [`OfflineDelivery`].
-//! The default implementation, [`NoDelivery`], drops it. Phase two plugs in an
-//! implementation backed by `ferrybeam-api` without touching the node's
-//! structure, and feeds received envelopes back through
-//! `Node::ingest_envelope`.
+//! The built-in server client (`server_link`) is what normally delivers
+//! offline. This trait is the seam for replacing it
+//! ([`NodeConfig::offline_delivery`](crate::NodeConfig::offline_delivery),
+//! used by tests): when one is configured, the built-in client is off and a
+//! new message (or a roster change) for a member that is not connected is
+//! sealed into an envelope ([`crate::envelope`]) and handed to
+//! [`OfflineDelivery::deliver`]. Envelopes read elsewhere are fed back
+//! through `Node::ingest_envelope`. [`NoDelivery`] delivers nothing; it
+//! stands in when no custom implementation is configured.
 
 use std::{fmt, future::Future, pin::Pin};
 
@@ -81,7 +82,8 @@ pub trait OfflineDelivery: Send + Sync + fmt::Debug + 'static {
     ) -> DeliveryFuture<'a, ()>;
 }
 
-/// The phase one implementation: nothing is delivered.
+/// Delivers nothing; the node's placeholder when no custom implementation
+/// is configured.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NoDelivery;
 

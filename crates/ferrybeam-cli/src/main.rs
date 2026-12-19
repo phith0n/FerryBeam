@@ -1,4 +1,4 @@
-//! FerryBeam command line client. See `docs/cli.md`.
+//! FerryBeam command line client. See `docs/reference/cli.md`.
 
 use clap::Parser;
 use ferrybeam_cli::cli::{Cli, Command};

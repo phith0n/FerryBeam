@@ -39,7 +39,7 @@
 #   cli      the command-line end pairs with the phone; text and files both ways
 #
 # Every phase writes to <Work>; a summary goes to <Work>\summary.txt and the
-# evidence worth keeping is copied to app\docs\evidence\android-followup\.
+# evidence worth keeping is copied to app\build\evidence\android-followup\.
 # At the end the dev app's data is cleared (its test files go with it); the dev
 # app itself stays installed.
 param(
@@ -69,7 +69,7 @@ $Activity = "$Pkg/app.ferrybeam.MainActivity"
 
 $Exe = (Resolve-Path $Exe).Path
 $AppDir = (Resolve-Path "$PSScriptRoot\..").Path
-$Evidence = "$AppDir\docs\evidence\android-followup"
+$Evidence = "$AppDir\build\evidence\android-followup"
 $LogDirectives = 'iroh=debug,ferrybeam_core=debug'
 if (Test-Path $Work) { Remove-Item -Recurse -Force $Work }
 New-Item -ItemType Directory -Force "$Work\src", $Evidence | Out-Null

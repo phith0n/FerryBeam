@@ -1,10 +1,10 @@
 // Renders the settings page's relay section to PNG files with the real
-// fonts, over the fake backend. Used instead of tool/shots.ps1 while the
-// Windows build cannot be rebuilt (the core library does not compile).
+// fonts, over the fake backend. Unlike tool/shots.ps1 it needs no Windows
+// build.
 //
-//   $env:FB_SHOTS = "1"; flutter test test\screenshots_relay_test.dart
+//   $env:FB_SHOTS = "1"; flutter test test\screenshots_test.dart
 //
-// Output: docs/screenshots/relay-*.png. Skipped unless FB_SHOTS is set.
+// Output: build/screenshots/relay-*.png. Skipped unless FB_SHOTS is set.
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -103,7 +103,7 @@ Future<void> _shoot(
     final image = await boundary.toImage();
     final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
     image.dispose();
-    final file = File('docs/screenshots/$name.png');
+    final file = File('build/screenshots/$name.png');
     await file.parent.create(recursive: true);
     await file.writeAsBytes(bytes!.buffer.asUint8List());
   });

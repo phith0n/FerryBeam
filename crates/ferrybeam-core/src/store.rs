@@ -8,7 +8,7 @@
 //! decision is made by [`Roster`]; this module only stores its rows.
 //! Messages (texts, file entries, retractions) live in `msgs` and travel
 //! between their author and recipients only (see the `msgs` submodule and
-//! `docs/p2p-design.md`).
+//! `docs/architecture/messaging.md`).
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -671,7 +671,7 @@ impl Store {
     }
 
     /// Takes in a roster (or rows of one) received from another device or
-    /// the mailbox: section 3 of `docs/roster-design.md`.
+    /// the mailbox: "The merge rule" in `docs/architecture/membership.md`.
     pub fn merge_roster(
         &self,
         secret: &SecretKey,

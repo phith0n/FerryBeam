@@ -1,5 +1,5 @@
 //! Integration tests: files kept inside the data directory
-//! (`docs/design.md` 14): relocation of the data directory, export,
+//! (`docs/architecture/file-transfer.md`): relocation of the data directory, export,
 //! cleanup rules, files handed over for sending, orphans, warnings.
 
 mod common;

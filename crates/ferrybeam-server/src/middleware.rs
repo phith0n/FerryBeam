@@ -166,7 +166,7 @@ async fn read_body(mut body: Body, limit: usize) -> BodyRead {
     }
 }
 
-/// Authentication for `/v1/*` (design spec §7.1), cheapest checks first:
+/// Authentication for `/v1/*` (`docs/reference/server-api.md`), cheapest checks first:
 ///
 /// 1. per-IP rate limit (429)
 /// 2. header syntax and timestamp window (401)

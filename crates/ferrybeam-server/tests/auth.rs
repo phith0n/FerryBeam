@@ -1,4 +1,4 @@
-//! Request authentication (design spec §7.1): signature, timestamp window,
+//! Request authentication (`docs/reference/server-api.md`): signature, timestamp window,
 //! nonce replay.
 
 mod common;

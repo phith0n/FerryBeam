@@ -1,5 +1,5 @@
 //! The device roster: who is a member of this person's group of devices
-//! (`docs/roster-design.md`).
+//! (`docs/architecture/membership.md`).
 //!
 //! A roster holds signed records, each saying that a device is "present" or
 //! "removed": the newest one per pair of (device it is about, device that

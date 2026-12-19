@@ -14,10 +14,9 @@ import android.util.Log
  * Foreground service that keeps the process alive, and tells the user why,
  * while files are moving.
  *
- * Phase one: a skeleton. The Dart side reports progress (from the fake
- * backend) and this service shows it. Phase two: the Rust core runs in this
- * process and reports progress here directly, so transfers continue with no
- * Activity and no Flutter engine. See docs/app-toolchain.md.
+ * The Dart side reports progress through MainActivity
+ * (`updateTransferService` / `stopTransferService`) and this service shows
+ * it. See docs/development/app.md, "Android foreground service".
  *
  * Type `dataSync`: since Android 15 it may run for at most six hours in any
  * 24; the system then calls [onTimeout] and the service must stop.
@@ -48,7 +47,8 @@ class TransferService : Service() {
             NativeBridge.log("transfer service could not enter the foreground: ${e.javaClass.simpleName}", warn = true)
             stopSelf()
         }
-        // If the process dies there is nothing to resume from in phase one.
+        // Not restarted if the process dies: nothing here could resume the
+        // transfers on its own.
         return START_NOT_STICKY
     }
 

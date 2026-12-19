@@ -113,7 +113,7 @@ final class PhoneIntegration: NSObject, FlutterPlugin {
         target: args["target"] as? String)
       result(nil)
     case "requestNotificationPermission":
-      // Asked once the first device is paired (docs/ios.md, step 4): iOS
+      // Asked once the first device is paired (docs/development/app.md): iOS
       // shows its question only the first time; later calls just answer.
       UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) {
         granted, _ in
@@ -199,7 +199,7 @@ final class PhoneIntegration: NSObject, FlutterPlugin {
 
   /// Data in `Library/Application Support/FerryBeam` (not visible in the
   /// Files app, excluded from backups). Received files live inside it
-  /// (`files/received/`, docs/design.md 14); the user saves copies out
+  /// (`files/received/`, docs/architecture/file-transfer.md); the user saves copies out
   /// through Photos or "Save to Files". FerryBeam has no folder of its own
   /// in the Files app (no `UIFileSharingEnabled`).
   ///

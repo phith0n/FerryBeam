@@ -1,4 +1,4 @@
-//! The Bluetooth side of the core (`docs/ble-design.md` section 4): the
+//! The Bluetooth side of the core (`docs/architecture/bluetooth.md`): the
 //! links the platform reports, who is on each of them, flow control, when
 //! Bluetooth runs at all, and the iroh custom transport and path selector
 //! that make a recognized link one more network path to a device.

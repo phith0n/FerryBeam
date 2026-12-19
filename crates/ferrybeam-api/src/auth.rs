@@ -1,4 +1,5 @@
-//! The `FB1` request signature (design spec §7.1).
+//! The `FB1` request signature ("Authentication" in
+//! `docs/reference/server-api.md`).
 //!
 //! # Signing input
 //!
@@ -461,7 +462,7 @@ mod tests {
         assert_eq!(key().device_id().to_hex(), PUBLIC_HEX);
     }
 
-    // ---- fixed test vectors (also documented in docs/server.md) ----
+    // ---- fixed test vectors (also documented in docs/reference/server-api.md) ----
 
     #[test]
     fn vector_1_get_with_query_and_empty_body() {

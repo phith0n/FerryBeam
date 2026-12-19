@@ -20,7 +20,7 @@ import 'platform_services.dart';
 /// `macos/Runner/DesktopIntegration.swift`; `app.ferrybeam/android`:
 /// `android/.../MainActivity.kt`; `app.ferrybeam/ios`:
 /// `ios/Runner/PhoneIntegration.swift`); the rest goes through plugins. See
-/// docs/app.md for why each was chosen.
+/// docs/development/app.md ("Dependencies") for why each was chosen.
 class RealPlatformServices implements PlatformServices {
   static const _desktop = MethodChannel('app.ferrybeam/desktop');
   static const _android = MethodChannel('app.ferrybeam/android');

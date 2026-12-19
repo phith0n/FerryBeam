@@ -46,7 +46,7 @@ import java.util.UUID
 
 /**
  * Bluetooth LE link layer for the `app.ferrybeam/ble` channel
- * (docs/ble-design.md 3.1 and 6). It only moves opaque chunks: it does not
+ * (docs/architecture/bluetooth.md, "GATT service" and "Native contract"). It only moves opaque chunks: it does not
  * know who a peer is, never looks inside a chunk, and never splits or joins
  * them. Recognising peers, fragmenting packets and flow control are all in
  * the Rust core.
@@ -129,7 +129,7 @@ object BleLink {
 
     /**
      * The last `start` asked for scanning too (`scan`, missing = true).
-     * Without it only advertising runs; links stay (docs/ble-design.md 6).
+     * Without it only advertising runs; links stay (docs/architecture/bluetooth.md, "Native contract").
      */
     private var wantScan = true
 

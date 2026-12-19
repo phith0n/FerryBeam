@@ -8,7 +8,7 @@ use ferrybeam_core::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// Exit codes (documented in `--help` and docs/cli.md).
+/// Exit codes (documented in `--help` and docs/reference/cli.md).
 pub mod exit {
     /// Success.
     pub const OK: i32 = 0;

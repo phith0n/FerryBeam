@@ -23,7 +23,7 @@ pub struct PushMessage {
     pub token: String,
     /// APNs: the app's bundle identifier. `None` for FCM.
     pub topic: Option<String>,
-    /// The data payload (design spec §7.3).
+    /// The data payload ("Push and wake" in `docs/reference/server-api.md`).
     pub payload: PushPayload,
 }
 

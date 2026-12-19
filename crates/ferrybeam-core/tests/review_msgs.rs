@@ -1,5 +1,6 @@
 //! Independent security review of the point-to-point message model
-//! (`docs/p2p-design.md` 14.1 / 14.3), commits 9e8db8b and 28e5f9a.
+//! (`docs/architecture/messaging.md`). Properties `pN` are listed in
+//! `src/store_tests.rs`; "step N" is a step of the receiving rules.
 //!
 //! Every test is an attack. Two kinds:
 //!
@@ -7,8 +8,8 @@
 //!   test asserts that it works (so it passes today); the comment says what
 //!   the correct behaviour would be. When the defect is fixed the test
 //!   fails and has to be turned around.
-//! * `fixed_...`: they were `defect_...` / `limit_...` until the fixes of
-//!   `docs/p2p-design.md` section 18; the attack steps are unchanged, the
+//! * `fixed_...`: they were `defect_...` / `limit_...` until the review's
+//!   findings (H1, M1, L3, ...) were fixed; the attack steps are unchanged, the
 //!   assertions now check that the defect no longer happens.
 //! * `holds_...`: the attack was tried and the protection held. The test
 //!   asserts the protection, for regression.
@@ -220,10 +221,10 @@ fn random_device() -> DeviceId {
 }
 
 // ===================================================================
-// 1. Receiving rules (design 5, property 1)
+// 1. Receiving rules (property 1)
 // ===================================================================
 
-/// Rules 3-6 for every combination that should be refused, on both paths.
+/// Steps 2 and 3 for every combination that should be refused, on both paths.
 /// Includes a message from a key that is not a member at all, a member's
 /// message for somebody else, and a member's message relayed by a third member on a direct connection.
 #[test]
@@ -257,7 +258,7 @@ fn holds_p1_every_refusal_branch_on_both_paths() {
             assert!(!b.holds(&msg.id()), "{what}");
         }
     }
-    // Rule 6: on a direct connection only the author itself may hand over
+    // Step 2: on a direct connection only the author itself may hand over
     // its message, even though the message is valid and meant for b.
     let relayed = a.say(SendTo::Devices(vec![b.id, c.id]), "relay me");
     assert_eq!(
@@ -276,7 +277,7 @@ fn holds_p1_every_refusal_branch_on_both_paths() {
     assert!(b.holds(&mine.id()));
 }
 
-/// The mailbox path has no "author is the peer" rule (design 5, step 6):
+/// The mailbox path has no "author is the peer" rule (step 2):
 /// any device that can put an envelope into b's mailbox (any member, or
 /// the server replaying) can hand b any valid message of a member that
 /// names b. What remains: the signature, the author being a
@@ -580,7 +581,7 @@ fn holds_p5_nothing_deleted_comes_back() {
     }
 }
 
-/// LIMIT (hint): a saved retraction lives 60 days (design 8.2). A message
+/// LIMIT (hint): a saved retraction lives 60 days. A message
 /// that a party withdrew before it reached this device, and that arrives
 /// more than 60 days later (a mailbox that held it back: the server is
 /// not trusted; or an author that was offline that long and never got the
@@ -619,15 +620,15 @@ fn limit_p5_a_withdrawal_that_came_first_expires_after_60_days() {
 /// a's "all devices" messages) can place retractions for a's next stamps
 /// at b ahead of time: a's next message to everybody is then dropped at b
 /// without b ever showing it, and a sees `delivered` for b (b answers
-/// `received`, rule 7).
+/// `received`, step 4).
 ///
 /// Bounded: 4096 saved retractions per sender cover about 4 seconds of
 /// a's clock, and c could withdraw the message right after it arrives
-/// anyway (design 14.2: a compromised member can withdraw what it is a
+/// anyway (a known boundary: a compromised member can withdraw what it is a
 /// party to). What is new is that b's user never sees the message at all
 /// and a's user sees "delivered".
 ///
-/// Fixed (18.1 L4): a retraction that came first is kept only if its target
+/// Fixed (L4): a retraction that came first is kept only if its target
 /// is not later than the retraction's own stamp (plus 1 s); these are
 /// dropped, so a's message is shown on b. (But see
 /// `defect_l4_a_retraction_stamped_in_the_future_still_drops_predicted_messages`:
@@ -685,7 +686,7 @@ fn fixed_predicted_stamps_no_longer_let_a_party_drop_future_messages() {
 /// NEW FINDING (re-check of L4, low): the L4 check compares the target with
 /// the retraction's *own* stamp, which the retracting device chooses. The
 /// same attack as above, with each retraction stamped like its target (a
-/// few seconds in the future; future stamps are accepted, see H4 / 14.2),
+/// few seconds in the future; future stamps are accepted, see H4),
 /// passes the check: a's next message is dropped at b and a would see
 /// `delivered`.
 ///
@@ -752,7 +753,7 @@ fn defect_l4_a_retraction_stamped_in_the_future_still_drops_predicted_messages()
 /// `defect_predicted_stamps_...`) a device about to be removed can leave
 /// such retractions behind for up to 60 days.
 ///
-/// Fixed (18.1 H1): `withdrawn_early` counts only senders that are members
+/// Fixed (H1): `withdrawn_early` counts only senders that are members
 /// now, and the saved retractions of a device that is out for good are
 /// dropped. (The second retraction, for a's *next* message, is now dropped
 /// on arrival already: L4.)
@@ -808,8 +809,7 @@ fn fixed_p7_saved_retraction_of_a_removed_party_no_longer_acts() {
 /// (messages carry no `learned` and are not held back). The automatic
 /// paths are covered (a never names x; files are served only to the
 /// devices on the list; nothing is passed on), but y's user can pass the
-/// content on to x by hand (copy, forward, "send to all"), which the old
-/// ledger prevented: y could not see a's later content before it learned
+/// content on to x by hand (copy, forward, "send to all") before y learns
 /// of the removal. Over a direct connection y always gets the roster first
 /// (in the hello), so this needs the mailbox, and a removal that a did not
 /// write itself (a mails the roster only when it changed it itself).
@@ -861,8 +861,8 @@ fn limit_q5_post_removal_content_is_visible_to_a_device_that_has_not_learned() {
 /// user can neither see nor delete; the only way out is deleting the data
 /// directory.
 ///
-/// Fixed (18.1 M1): a body over a limit makes the message malformed (it does
-/// not verify: refused at rule 1); a body of a kind this version does not
+/// Fixed (M1): a body over a limit makes the message malformed (it does
+/// not verify: refused at step 1); a body of a kind this version does not
 /// know is acknowledged and not stored.
 #[test]
 fn fixed_unknown_bodies_no_longer_fill_the_disk() {
@@ -906,13 +906,13 @@ fn fixed_unknown_bodies_no_longer_fill_the_disk() {
 }
 
 /// FINDING (low): recipient lists may name devices this device does not
-/// know (design 5, last paragraph), and every such device becomes a
+/// know (allowed by the receiving rules), and every such device becomes a
 /// conversation. One member can put up to 63 made-up devices into each
 /// message; `conversations()` then lists all of them (as members that are
 /// not in the group, named by their short id) and runs one timeline query
 /// per entry. No limit on how many.
 ///
-/// Fixed (18.1 L3): `conversations()` lists only members and devices known
+/// Fixed (L3): `conversations()` lists only members and devices known
 /// in `names`; made-up recipients get no conversation.
 #[test]
 fn fixed_made_up_recipients_no_longer_flood_the_conversation_list() {
@@ -960,7 +960,7 @@ fn holds_saved_retractions_are_bounded_per_sender_and_isolated() {
 // 6. Clock and replay (question 8)
 // ===================================================================
 
-/// FINDING (hint, known boundary 14.2): a member can give a message a
+/// FINDING (hint, known boundary): a member can give a message a
 /// stamp decades in the future. It is accepted (only `stamp <= i64::MAX`
 /// is checked), never moves anybody's clock (`hlc::MAX_DRIFT_MS`), and
 /// sorts above everything written later, for good: it stays the newest
@@ -1071,7 +1071,7 @@ async fn no_auto_download(p: &Peer) {
     .unwrap();
 }
 
-/// File access (design 9): a member that is not on the list, asking the
+/// File access: a member that is not on the list, asking the
 /// author or another recipient, gets exactly what it gets for an id that
 /// does not exist, for a text message, or for a message deleted at the
 /// provider. Only the listed recipient gets the bytes.
@@ -1161,10 +1161,10 @@ async fn holds_p3_a_running_download_stops_when_the_downloader_is_removed() {
 /// end from the source file (which, on a desktop, is the user's own file
 /// and stays). New requests are refused (previous test). The recipient is
 /// a legitimate one, so nothing leaks to anybody who was not meant to have
-/// it; but "this device no longer provides the file" (design 8.1) is not
+/// it; but "this device no longer provides the file" (see `delete`) is not
 /// immediate.
 ///
-/// Fixed (18.1 H5): `delete` / `delete_everywhere` and the retraction path
+/// Fixed (H5): `delete` / `delete_everywhere` and the retraction path
 /// stop running uploads of the message (`forget_files` -> `stop_uploads`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn fixed_a_running_upload_stops_on_the_authors_delete() {

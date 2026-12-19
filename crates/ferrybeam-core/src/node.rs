@@ -1020,7 +1020,8 @@ impl Node {
 
     /// Pairs this device with the device that issued `ticket` (its code
     /// was scanned or pasted here): the two exchange their rosters and each
-    /// writes "the other one is present" (`docs/roster-design.md` 4.1).
+    /// writes "the other one is present" ("Pairing" in
+    /// `docs/architecture/membership.md`).
     /// Afterwards they are in one group, whatever happened between them
     /// before (a removal, leaving); where both had other devices with
     /// them, the two groups are one now. Nothing either device holds is
@@ -1169,7 +1170,7 @@ impl Node {
         Ok(())
     }
 
-    /// Sends a text to `to` (`docs/p2p-design.md` 7). Errors:
+    /// Sends a text to `to` (`docs/architecture/messaging.md`). Errors:
     /// `InvalidArgument` (empty), `TooLarge` (over 1 MiB, or more than 64
     /// recipients), `NoRecipients` (nobody else to send to), `NotMember` (a
     /// named device is not another member).
@@ -1196,8 +1197,8 @@ impl Node {
     /// copied: they are read from their current location when a recipient
     /// downloads them (desktop). Paths inside the data directory are
     /// refused, except files FerryBeam keeps (forwarding a received file).
-    /// Errors: those of `send_text`, and the file errors of
-    /// `docs/core-api.md` 5.4.
+    /// Errors: those of `send_text`, and the file errors listed under
+    /// "Sending" in `docs/reference/core-api.md`.
     pub async fn send_files(&self, mut paths: Vec<PathBuf>, to: SendTo) -> Result<Vec<ItemId>> {
         if paths.is_empty() {
             return Err(Error::InvalidArgument("no files given".into()));
@@ -1483,7 +1484,7 @@ impl Node {
     /// Copies the local copies of `items` into `dest_dir` (folders of the
     /// items' relative paths recreated, existing files never replaced) and
     /// records the export. Returns the new paths in the order of `items`.
-    /// See `docs/core-api.md` 16.3.
+    /// See "Preview and export" in `docs/architecture/file-transfer.md`.
     pub async fn export(&self, items: Vec<ItemId>, dest_dir: PathBuf) -> Result<Vec<PathBuf>> {
         let inner = self.inner.clone();
         self.inner
@@ -1505,8 +1506,8 @@ impl Node {
         crate::storage::delete_stored(&self.inner, &items)
     }
 
-    /// Deletes kept files by rule; `dry_run` only counts. See
-    /// `docs/design.md` 14.7 for what is protected.
+    /// Deletes kept files by rule; `dry_run` only counts. See "Deleting and
+    /// cleanup" in `docs/architecture/file-transfer.md` for what is protected.
     pub fn cleanup(&self, rule: CleanupRule, dry_run: bool) -> Result<CleanupReport> {
         crate::storage::cleanup(&self.inner, rule, dry_run)
     }
@@ -1709,7 +1710,8 @@ impl Node {
 
     /// Attaches the platform's Bluetooth driver. Does nothing unless
     /// [`NodeConfig::enable_ble`] is set. A second call replaces the driver
-    /// and forgets every link of the old one. See `docs/ble-design.md`.
+    /// and forgets every link of the old one. See
+    /// `docs/architecture/bluetooth.md`.
     pub fn ble_attach(&self, driver: Arc<dyn crate::ble::BleDriver>) {
         crate::ble_mgr::attach(&self.inner, driver);
     }

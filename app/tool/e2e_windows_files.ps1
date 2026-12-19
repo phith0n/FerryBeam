@@ -1,4 +1,5 @@
-# Received files on Windows, unattended (docs/app.md 11, docs/design.md 14.8):
+# Received files on Windows, unattended (docs/development/app.md, "Received
+# files: preview, export and clipboard"):
 # two instances on this PC; A sends a text file, a program, a file no app
 # opens and a file over 100 MB. B downloads them into its own storage and,
 # through the test hooks (the same calls a tap makes):

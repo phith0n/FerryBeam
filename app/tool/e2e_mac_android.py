@@ -103,7 +103,7 @@ DEFAULT_LOG = "iroh::_events=debug,ferrybeam_core=debug"
 
 def received_path(data: Path, name: str) -> Path:
     """Where a received file (or its .fbpart) lives: <data>/files/received/
-    <author>-<seq>/<name> (docs/design.md 14.2). Returns a path even when
+    <author>-<seq>/<name> (docs/architecture/file-transfer.md, "Layout"). Returns a path even when
     nothing is there yet (`exists()` tells)."""
     hits = sorted((data / "files" / "received").glob(f"*/{name}"))
     return hits[-1] if hits else data / "files" / "received" / name
@@ -290,7 +290,8 @@ def home_relay(log: str) -> str | None:
 
 
 def core_log_path(data_dir: Path) -> Path:
-    """The app's persistent core log (always written, docs/app.md "连接诊断")."""
+    """The app's persistent core log (always written; docs/development/app.md,
+    "Logs and connection diagnostics")."""
     return data_dir / "logs" / "ferrybeam.log"
 
 

@@ -4,7 +4,7 @@
 //! enum-like fields are the core's stable snake_case names (`"direct"`,
 //! `"need_relay_confirm"`, `"invalid_ticket"` ...), so the Dart side maps
 //! them with a `switch` and can be unit-tested without the native library.
-//! See docs/core-api.md for the semantics of each call.
+//! See docs/reference/core-api.md for the semantics of each call.
 //!
 //! The node is the process-wide shared instance (`Node::start_shared`): the
 //! Dart UI, and later the Android foreground service / push handler, all get
@@ -27,7 +27,7 @@ use crate::{diag, frb_generated::StreamSink, keys, runtime::runtime};
 // ------------------------------------------------------------------- types
 
 /// Error of any call. `code` is the core's stable error code
-/// (docs/core-api.md section 7); `message` is English, for logs only.
+/// (docs/reference/core-api.md, "Errors"); `message` is English, for logs only.
 #[derive(Debug, Clone)]
 pub struct FbError {
     pub code: String,
@@ -320,7 +320,7 @@ pub enum FbEvent {
 }
 
 /// `BleCommand`: what the core asks the platform's Bluetooth side to do
-/// (docs/ble-design.md 4 and 6). Comes out of the `ble_attach` stream.
+/// (docs/architecture/bluetooth.md). Comes out of the `ble_attach` stream.
 pub enum FbBleCommand {
     /// Advertise; with `scan`, also scan and connect (`scan: false`:
     /// advertise only, links stay). Idempotent.
@@ -771,7 +771,7 @@ impl FbNode {
         });
     }
 
-    // Bluetooth (docs/ble-design.md 5) ------------------------------------
+    // Bluetooth (docs/architecture/bluetooth.md) ----------------------------
 
     /// `Node::ble_attach`: the platform's Bluetooth side is ready. The core's
     /// commands arrive on this stream from now on. A second call replaces

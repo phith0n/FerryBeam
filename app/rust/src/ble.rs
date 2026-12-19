@@ -1,6 +1,7 @@
 //! The core's Bluetooth driver as seen from the bridge: every command goes
 //! into the Dart stream opened by `FbNode::ble_attach`, which hands it to the
-//! platform's `app.ferrybeam/ble` channel (docs/ble-design.md 5 and 6).
+//! platform's `app.ferrybeam/ble` channel (docs/architecture/bluetooth.md,
+//! "Bridge and Dart" and "Native contract").
 //!
 //! Kept out of `crate::api` so the codegen does not look at the trait impl.
 

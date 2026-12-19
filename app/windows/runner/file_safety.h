@@ -7,7 +7,8 @@
 #include <string>
 
 // How FerryBeam keeps files that came from other devices from being run by
-// accident on Windows (docs/design.md 14.8). No Flutter here, so that
+// accident on Windows (docs/development/app.md, "Received files: preview,
+// export and clipboard"). No Flutter here, so that
 // windows/runner/test/file_safety_test.cpp can test it on its own
 // (tool/test_windows_native.ps1).
 

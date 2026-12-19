@@ -4,7 +4,8 @@ import 'dart:ui' as ui;
 import 'package:material_ui/material_ui.dart';
 
 /// Pictures larger than this are not decoded inside FerryBeam (the system's
-/// viewer gets them instead); see docs/design.md 14.8.
+/// viewer gets them instead); see docs/development/app.md, "Received files:
+/// preview, export and clipboard".
 const maxDecodeBytes = 50 * 1024 * 1024;
 
 /// Likewise for more pixels than this, whatever the file size: a small

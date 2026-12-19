@@ -1,5 +1,5 @@
 //! Messages: texts, file entries and retractions, sent from their author to
-//! the devices it names (`docs/p2p-design.md` 4).
+//! the devices it names (`docs/architecture/messaging.md`).
 //!
 //! A message is signed by its author and names its recipients. It is not
 //! part of any log: it travels only between its author and its recipients
@@ -334,9 +334,9 @@ impl Msg {
     }
 
     /// Verifies a message received from an untrusted source: size, form
-    /// and recipient list, then the author's signature (`docs/p2p-design.md`
-    /// 5, steps 1 and 2). Who may send it, and to whom, is checked by the
-    /// store.
+    /// and recipient list, then the author's signature (step 1 of the
+    /// receiving rules in `docs/architecture/messaging.md`). Who may send
+    /// it, and to whom, is checked by the store.
     pub fn verify(signed: &proto::SignedMsg) -> Result<Msg> {
         if signed.payload.len() > MAX_TEXT_MSG_BYTES {
             return Err(Error::Protocol("message is too large".into()));

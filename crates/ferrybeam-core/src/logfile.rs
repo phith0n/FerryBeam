@@ -1,6 +1,6 @@
 //! The diagnostics log a host application keeps in `<data_dir>/logs/`
-//! (docs/app.md, "连接诊断"): masking applied to every line before it is
-//! written anywhere, a size-capped writer that keeps one previous file, and
+//! (docs/development/app.md, "Logs and connection diagnostics"): masking
+//! applied to every line before it is written anywhere, a size-capped writer that keeps one previous file, and
 //! a reader for the end of the log.
 //!
 //! The core only provides these pieces; the host installs the `tracing`

@@ -64,7 +64,7 @@ fn needs_daemon(what: &str) -> CliError {
 }
 
 /// Waits in one-shot mode until the other members have this device's
-/// ledger (membership changes, device info). `None` = not waited
+/// roster (membership changes, device info). `None` = not waited
 /// (long-running process, or no other member).
 async fn ledger_sync(node: &Node, ctx: &Ctx) -> Result<Option<bool>, CliError> {
     if ctx.daemon {

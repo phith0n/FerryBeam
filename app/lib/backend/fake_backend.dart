@@ -10,7 +10,7 @@ import 'relay_limits.dart';
 /// In-memory [FerryBeamBackend] for UI development, demos and widget tests.
 ///
 /// It behaves like the user's devices under the point-to-point model of
-/// docs/p2p-design.md: this one and up to three others ([otherDevices]:
+/// docs/architecture/messaging.md: this one and up to three others ([otherDevices]:
 /// a phone, a laptop on a slow line, a home server that is offline). Every
 /// message names the devices it was sent to and keeps a delivery state per
 /// device; downloads advance on a timer at a speed that depends on the path,
@@ -994,7 +994,8 @@ class FakeBackend implements FerryBeamBackend {
       _members.containsKey(m.item.id.author) ||
       m.recipients.any((r) => r != selfId && _members.containsKey(r));
 
-  /// `SendTo` expanded the way the core does (docs/p2p-design.md 4.3, 7).
+  /// `SendTo` expanded the way the core does (docs/architecture/messaging.md,
+  /// "Sending").
   List<String> _expand(SendTo to) {
     final others = _members.keys.where((id) => id != selfId).toList();
     final List<String> devices;

@@ -29,7 +29,8 @@
 #include <string>
 #include <utility>
 
-// How this works (docs/ble-design.md, sections 3.1 and 6):
+// How this works (docs/architecture/bluetooth.md, "GATT service" and
+// "Native contract"):
 //
 //  * Threads. WinRT calls and callbacks run on the thread pool (in the MTA,
 //    kept alive with CoIncrementMTAUsage). Core's state is guarded by one
@@ -350,7 +351,7 @@ struct BleLink::Core : std::enable_shared_from_this<BleLink::Core> {
     RunProbe(shared_from_this());
   }
 
-  // `scan` false: advertise only (docs/ble-design.md section 6). Calling it
+  // `scan` false: advertise only (docs/architecture/bluetooth.md, "Native contract"). Calling it
   // again while started only switches scanning; the adapter state is not
   // reported again then.
   void Start(bool scan) {

@@ -1,11 +1,11 @@
 //! Integration tests of the point-to-point message model
-//! (`docs/p2p-design.md`): messages go from their author to the devices it
+//! (`docs/architecture/messaging.md`): messages go from their author to the devices it
 //! names, directly or through the mailbox, with a delivery state per
 //! recipient; deleting is per device, withdrawing reaches every party.
 //!
-//! Tests named `pN_...` check property N of `docs/p2p-design.md` 14.1 over
-//! real connections (the store-level tests in `store_tests.rs` cover all
-//! eight as well). File-specific properties are in `transfer.rs`
+//! Tests named `pN_...` check property N (listed in `src/store_tests.rs`)
+//! over real connections (the store-level tests there cover several of
+//! them as well). File-specific properties are in `transfer.rs`
 //! (`p3_...`), the mailbox in `server_mailbox.rs` and `policy_security.rs`.
 
 mod common;
@@ -483,7 +483,7 @@ async fn p8_leaving_keeps_messages_and_cancelled_ones_do_not_travel() {
     b.wait_holds(new).await;
 }
 
-/// Review finding H1 (`docs/p2p-design.md` 18.1): `delete_everywhere`
+/// Security review finding H1: `delete_everywhere`
 /// returns the retraction, whose deliveries `wait_delivered` follows; with
 /// nobody else to tell it returns `None`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

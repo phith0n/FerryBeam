@@ -34,7 +34,7 @@ chacha20poly1305 = "0.10"
 # netwatch main still uses the constants. mio 1.2.5 needs libc >= 0.2.190, so
 # the resolver keeps mio at 1.2.4. Not used directly; remove this line once
 # netdev and netwatch have released fixes and iroh has picked them up
-# (docs/app-toolchain.md #45).
+# (docs/development/platform-notes.md, iOS, "libc pin").
 libc = "=0.2.189"
 
 [target.'cfg(windows)'.dependencies]
@@ -50,7 +50,7 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }
 
 [profile.release]
 # Keep unwinding: iroh's Android DNS setup relies on catching a panic when no
-# JNI context is installed (see docs/app-toolchain.md).
+# JNI context is installed (see docs/development/platform-notes.md, Android).
 panic = "unwind"
 strip = "debuginfo"
 lto = "thin"

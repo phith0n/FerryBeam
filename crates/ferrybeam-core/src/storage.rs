@@ -1,4 +1,5 @@
-//! Files FerryBeam keeps inside the data directory (`docs/design.md` 14).
+//! Files FerryBeam keeps inside the data directory ("Storage of received
+//! files" in `docs/architecture/file-transfer.md`).
 //!
 //! ```text
 //! <data_dir>/files/received/<first 16 hex digits of the author>-<stamp>/<name> received files (+ .fbpart)
@@ -478,7 +479,8 @@ pub(crate) fn delete_stored(inner: &Inner, items: &[ItemId]) -> Result<CleanupRe
     Ok(report)
 }
 
-/// Deletes internal copies by rule (`docs/design.md` 14.7).
+/// Deletes internal copies by rule ("Deleting and cleanup" in
+/// `docs/architecture/file-transfer.md`).
 pub(crate) fn cleanup(inner: &Inner, rule: CleanupRule, dry_run: bool) -> Result<CleanupReport> {
     let now = hlc::wall_ms();
     let mut all = inner.store.stored_files()?;

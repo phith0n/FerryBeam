@@ -1,4 +1,5 @@
-//! Sync protocol (`ferrybeam/sync/5`, `docs/roster-design.md` 5).
+//! Sync protocol (`ferrybeam/sync/5`; "Propagation" in
+//! `docs/architecture/membership.md`).
 //!
 //! One bidirectional stream per connection, opened by the dialer. The
 //! dialer sends a `Hello` with its whole roster. The acceptor takes that in
@@ -13,8 +14,8 @@
 //! Each side sends the other the messages it wrote for it that the other
 //! has not confirmed (`Msgs`), then new ones as they are written; the
 //! receiver answers each with `MsgAcks` after storing it
-//! (`docs/p2p-design.md` 6.2). Messages only ever go from their author to a
-//! recipient: nothing received is passed on.
+//! ("Direct connection" in `docs/architecture/messaging.md`). Messages only
+//! ever go from their author to a recipient: nothing received is passed on.
 
 use std::{
     sync::{
@@ -296,7 +297,8 @@ pub(crate) async fn dial(inner: &Arc<Inner>, net: &Arc<Net>, device: DeviceId) -
     }
 }
 
-/// Handles an incoming sync connection (`docs/roster-design.md` 5): takes
+/// Handles an incoming sync connection ("Propagation" in
+/// `docs/architecture/membership.md`): takes
 /// in the dialer's roster, then goes by what the roster says about it.
 pub(crate) async fn accept(inner: &Arc<Inner>, net: &Arc<Net>, conn: Connection) -> Result<()> {
     let started = std::time::Instant::now();

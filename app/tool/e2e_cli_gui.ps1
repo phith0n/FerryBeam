@@ -24,7 +24,7 @@ if (Test-Path $Work) { Remove-Item -Recurse -Force $Work }
 New-Item -ItemType Directory -Force "$Work\src" | Out-Null
 function Q([string]$s) { '"' + $s + '"' }
 # Where a received file (or its .fbpart) lives: <data>\files\received\
-# <author>-<seq>\<name> (docs/design.md 14.2). Returns a path even when
+# <author>-<seq>\<name> (docs/architecture/file-transfer.md, "Layout"). Returns a path even when
 # nothing is there yet (Test-Path tells).
 function Get-Received([string]$Data, [string]$Name) {
   $hit = Get-ChildItem -Path "$Data\files\received" -Filter $Name -File -Recurse -ErrorAction SilentlyContinue |
