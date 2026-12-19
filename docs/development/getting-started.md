@@ -54,7 +54,7 @@ Android ABIs it builds (in debug builds it also builds the x86 / x86_64 emulator
 `x86_64-apple-darwin` (macOS release builds are universal). Add `aarch64-linux-android` yourself if you run
 the Android cross-check before any Android app build.
 
-The pinned dependency versions that matter most are `iroh` 1.4.1 (TLS backend `ring`, so no NASM / CMake is
+The pinned dependency versions that matter most are `iroh` 1.7.0 (TLS backend `ring`, so no NASM / CMake is
 needed) and `flutter_rust_bridge` 2.13.0. `app/rust/Cargo.toml` also pins `libc` to 0.2.189 so that iroh's
 network crates compile for iOS; see [platform-notes.md](platform-notes.md).
 

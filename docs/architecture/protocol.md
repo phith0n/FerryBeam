@@ -9,7 +9,7 @@ envelope. It is for anyone writing a compatible tool or a protocol test. Every v
 
 ## Transport
 
-Devices talk over QUIC connections made with iroh 1.4. A device's iroh endpoint ID is its **device ID**: the 32-byte
+Devices talk over QUIC connections made with iroh 1.7. A device's iroh endpoint ID is its **device ID**: the 32-byte
 Ed25519 public key. The TLS handshake authenticates both ends by these keys, so `Connection::remote_id()` is the
 peer's device ID and no further authentication happens inside the protocols. The same connections run over direct
 IP paths, relays and Bluetooth LE ([bluetooth.md](bluetooth.md)); the protocols do not see the difference.

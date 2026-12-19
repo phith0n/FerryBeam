@@ -407,7 +407,7 @@ Background and Bluetooth:
 Build quirks:
 
 - **libc pin.** From libc 0.2.190, `in6_ifreq`, `RTM_*` and `RTAX_*` are declared for `target_os = "macos"` only, so
-  `netdev` 0.46.3 and `netwatch` 0.19.3 (used by iroh) do not build for iOS. `app/rust/Cargo.toml` depends on
+  `netdev` 0.48.1 and `netwatch` 0.20.3 (used by iroh) do not build for iOS. `app/rust/Cargo.toml` depends on
   `libc = "=0.2.189"`, which also holds `mio` at 1.2.4. Remove the pin once netdev and netwatch release fixes and
   iroh picks them up, then `cargo update` and build `aarch64-apple-ios`. The root workspace is not built for iOS
   and has no pin; building the core alone for iOS would hit the same problem.

@@ -31,7 +31,7 @@ encrypted; the official services only pass on ciphertext.
 | Server `ferrybeam-server` | `crates/ferrybeam-server` | A lightweight intermediary (axum + SQLite): device registration, the text **mailbox** for offline devices, **push / wake** notifications, and the admission callback for the relay. See [server-api.md](../reference/server-api.md). |
 | Relay `iroh-relay` | `deploy/` | The official, unmodified iroh relay. Forwards encrypted QUIC packets between devices that cannot reach each other directly, at a limited rate. See [deployment.md](../operations/deployment.md). |
 
-The core uses [iroh](https://iroh.computer) 1.4: every device is an iroh endpoint whose endpoint ID is the device ID,
+The core uses [iroh](https://iroh.computer) 1.7: every device is an iroh endpoint whose endpoint ID is the device ID,
 and every connection is QUIC, authenticated by the device keys of both ends. iroh handles hole punching and relay
 fallback; FerryBeam adds three application protocols on top (pairing, sync, transfer).
 

@@ -3,11 +3,11 @@
 # Rendered at container start by relay/entrypoint.sh: every ${NAME} is
 # replaced with the environment variable NAME (set from deploy/.env); an
 # unset or empty variable aborts the start. The script then rejects any
-# section or key that iroh-relay 1.4.1 does not know (the relay itself would
+# section or key that iroh-relay 1.7.0 does not know (the relay itself would
 # silently ignore it), test-loads the result with the real binary and only
 # then starts the relay with `--config-path` on the rendered file.
 #
-# Keys checked against iroh-relay 1.4.1 (src/main.rs, struct Config). The
+# Keys checked against iroh-relay 1.7.0 (src/main.rs, struct Config). The
 #
 # Do NOT put the callback token here (access.http.bearer_token): it comes
 # from IROH_RELAY_HTTP_BEARER_TOKEN, and the checker refuses the key.

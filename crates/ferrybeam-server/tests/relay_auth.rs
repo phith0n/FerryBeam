@@ -1,6 +1,6 @@
 //! The access-control callback for `iroh-relay` (`access.http` mode).
 //!
-//! iroh-relay 1.4.1 sends, for every connecting client, a body-less
+//! iroh-relay 1.7.0 sends, for every connecting client, a body-less
 //! `POST <access.http.url>` with `X-Iroh-Endpoint-Id: <64 lowercase hex>` (and
 //! the same value in the deprecated `X-Iroh-NodeId`), plus
 //! `Authorization: Bearer <token>` when a token is configured. It admits the

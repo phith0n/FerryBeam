@@ -71,8 +71,8 @@ services:
     # Health check comes from the image (ferrybeam-server --healthcheck).
 
   relay:
-    # Pinned: configuration keys were checked against iroh-relay 1.4.1.
-    image: n0computer/iroh-relay:v1.4.1
+    # Pinned: configuration keys were checked against iroh-relay 1.7.0.
+    image: n0computer/iroh-relay:v1.7.0
     restart: unless-stopped
     # entrypoint.sh renders relay/iroh-relay.toml.template, rejects unknown
     # keys, test-loads it with the real binary, then runs
@@ -115,7 +115,7 @@ services:
       timeout: 5s
       start_period: 20s
       retries: 3
-    # iroh-relay 1.4.1 only reacts to Ctrl+C (SIGINT); as PID 1 it ignores
+    # iroh-relay 1.7.0 only reacts to Ctrl+C (SIGINT); as PID 1 it ignores
     # Docker's default SIGTERM and would be killed after the grace period.
     stop_signal: SIGINT
     cap_drop: [ALL]

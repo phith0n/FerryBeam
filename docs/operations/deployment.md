@@ -57,7 +57,7 @@ flowchart LR
 |---|---|---|
 | `edge` | `nginx:1.30.6-alpine` | Owns TCP 443. Reads only the TLS ClientHello's SNI and passes the still-encrypted stream on. Adds a PROXY protocol header so the next hop learns the client address. Unknown SNI (or none) goes to `127.0.0.1:7445`, where nothing listens by default, so the connection is closed. Logs one line per TCP connection with the real client address. |
 | `api-tls` | `caddy:2.11.9-alpine` | Terminates TLS for the API host name, gets its certificate from Let's Encrypt with TLS-ALPN-01 (HTTP-01 is disabled because port 80 belongs to the relay), and proxies to `server:8080`. Accepts PROXY headers only from the edge's address and sets `X-Forwarded-For` to the real client address, replacing anything the client sent. Paths are passed through unchanged, as request signing requires. |
-| `relay` | `n0computer/iroh-relay:v1.4.1` (pinned) | Terminates its own TLS on 443 (certificate via Let's Encrypt TLS-ALPN-01, through the edge). Serves the captive-portal probe `http://<relay host>/generate_204` on TCP 80 and QUIC address discovery on UDP 7842. Asks the server about every connecting client. Metrics on 9090, not published. |
+| `relay` | `n0computer/iroh-relay:v1.7.0` (pinned) | Terminates its own TLS on 443 (certificate via Let's Encrypt TLS-ALPN-01, through the edge). Serves the captive-portal probe `http://<relay host>/generate_204` on TCP 80 and QUIC address discovery on UDP 7842. Asks the server about every connecting client. Metrics on 9090, not published. |
 | `server` | `ferrybeam-server:local`, built from `deploy/Dockerfile` | Public listener 8080 (reached only through Caddy), internal listener 8081 for the relay callback (never published). SQLite database in the `server-data` volume. |
 
 The relay does not understand the PROXY protocol, so relay traffic makes one extra hop inside the edge that strips
@@ -366,12 +366,12 @@ The relay is configured by `relay/iroh-relay.toml.template`, rendered at contain
 The bearer token comes from the environment variable `IROH_RELAY_HTTP_BEARER_TOKEN`, which takes precedence over
 the file.
 
-`iroh-relay` 1.4.1 fails open in several ways: when the file given to `--config-path` does not exist it starts with
+`iroh-relay` 1.7.0 fails open in several ways: when the file given to `--config-path` does not exist it starts with
 built-in defaults (no access control, no rate limit); it silently ignores unknown keys and sections; and the flag is
 `--config-path`, not `--config`. The stack therefore starts the relay through `relay/entrypoint.sh`, which:
 
 1. checks the environment and renders the template (an unset placeholder aborts);
-2. rejects every section or key that `iroh-relay` 1.4.1 does not know, and `access.http.bearer_token`;
+2. rejects every section or key that `iroh-relay` 1.7.0 does not know, and `access.http.bearer_token`;
 3. test-loads the rendered file with the real binary (without TLS, public ports or the token) and checks that the
    rate limit and the HTTP access callback were parsed;
 4. records what it verified, and execs the relay with `--config-path` on the rendered file.
@@ -544,7 +544,7 @@ cargo run -p ferrybeam-api --features client --example walkthrough -- http://127
 IROH_RELAY_HTTP_BEARER_TOKEN=dev-relay-token iroh-relay --dev --config-path deploy/dev/iroh-relay.toml
 ```
 
-The relay binary comes from `cargo install iroh-relay --version 1.4.1 --features server --locked`. On Windows,
+The relay binary comes from `cargo install iroh-relay --version 1.7.0 --features server --locked`. On Windows,
 `[::]` listens on IPv6 only, so connect to `[::1]` or set `http_bind_addr` to `127.0.0.1:3340`.
 
 ## Security notes and abuse surface

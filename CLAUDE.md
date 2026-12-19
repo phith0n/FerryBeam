@@ -41,7 +41,7 @@ scripts/                  environment loading scripts for dev machines
 .claude/agents/           agent definitions: engineer, helper, reviewer (see "How we work")
 ```
 
-Stack: Rust + iroh 1.4 (QUIC dialed by device public key, automatic hole punching and relay fallback);
+Stack: Rust + iroh 1.7 (QUIC dialed by device public key, automatic hole punching and relay fallback);
 Flutter + flutter_rust_bridge 2.x; the relay is the official `iroh-relay`.
 The UI calls only the core library's `Node` facade and never touches the network or the database. The core
 library is shared by every platform and the CLI. The app works on a LAN without any official service.

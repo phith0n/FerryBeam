@@ -5,6 +5,7 @@
 ## Unreleased
 
 - 一直开着 FerryBeam 时，能更早知道有新版本：除了每天检查一次，回到 FerryBeam 时也会检查。
+- 更新了 FerryBeam 负责连接设备的部分，包含安全修复；设备经由 FerryBeam 服务器相连时也更稳定。
 
 ## 1.3.0 - 2026-12-16
 

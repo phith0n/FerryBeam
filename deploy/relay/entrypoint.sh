@@ -1,13 +1,13 @@
 #!/bin/sh
 # Entry point of the `relay` service (image n0computer/iroh-relay, Alpine).
 #
-# Why this exists: iroh-relay 1.4.1 fails *open* in two ways —
+# Why this exists: iroh-relay 1.7.0 fails *open* in two ways —
 #   * if the file given to --config-path does not exist it starts with built-in
 #     defaults: no access control, no rate limit;
 #   * it silently ignores keys and sections it does not know.
 # So before starting the relay this script
 #   1. renders the template from environment variables (unset/empty = abort),
-#   2. rejects every section/key that is not a known iroh-relay 1.4.1 key,
+#   2. rejects every section/key that is not a known iroh-relay 1.7.0 key,
 #   3. test-loads the rendered file with the real binary (TLS stripped, no
 #      token in the environment, loopback port) and checks in its debug dump
 #      that the rate limit and the HTTP access callback were really parsed,

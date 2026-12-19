@@ -59,7 +59,7 @@ into chunks and reassembling them, encryption, flow control, when to run Bluetoo
 Inside the core, Bluetooth is an iroh *custom transport* (iroh feature `unstable-custom-transports`). It only
 carries QUIC datagrams. Pairing, presence, messages and file transfer run over the same QUIC connection as on
 any other network path; nothing above the transport knows about Bluetooth. The custom-transport API is outside
-iroh's compatibility promise, so `iroh` is pinned to an exact version (`=1.4.1`) in
+iroh's compatibility promise, so `iroh` is pinned to an exact version (`=1.7.0`) in
 `crates/ferrybeam-core/Cargo.toml` and `app/rust/Cargo.toml`, together with the crates whose types the transport
 needs and iroh does not re-export (`iroh-base`, `noq-udp`, `n0-watcher`).
 
