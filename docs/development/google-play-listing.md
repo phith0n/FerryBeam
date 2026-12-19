@@ -266,7 +266,8 @@ Download it from the workflow run and create a release on a track:
 
 - Testing first (internal or closed), then promote the same release to production.
 - Release name: the version, `X.Y.Z`.
-- Release notes (500 per language): the version's entry in `CHANGELOG.md`, shortened, in en-US and zh-CN.
+- Release notes (500 per language): the version's entry in `CHANGELOG.md` (en-US) and `docs/changelog/zh.md` (zh-CN),
+  shortened.
 
 ## Pricing and availability
 

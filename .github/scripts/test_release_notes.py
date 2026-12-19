@@ -18,6 +18,7 @@ import release_notes  # noqa: E402
 
 SCRIPT = os.path.join(HERE, "release_notes.py")
 CHANGELOG = os.path.join(HERE, "..", "..", "CHANGELOG.md")
+TRANSLATIONS = os.path.join(HERE, "..", "..", "docs", "changelog")
 
 
 def changelog(body, version="1.3.0"):
@@ -129,34 +130,136 @@ class Notes(unittest.TestCase):
             release_notes.notes(changelog("- " + "é" * (fill // 2 + 1) + "\n"), "1.3.0")
 
 
+class Translations(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.dir = d.name
+        self.changelog = self.write("CHANGELOG.md", changelog("- One.\n- Two.\n"), self.dir)
+        self.translations = os.path.join(self.dir, "translations")
+        os.mkdir(self.translations)
+
+    def write(self, name, text, directory=None):
+        path = os.path.join(directory or self.translations, name)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        return path
+
+    def all_notes(self, version="1.3.0"):
+        return release_notes.all_notes(self.changelog, self.translations, version)
+
+    def test_every_language(self):
+        self.write("zh.md", changelog("- 一。\n- 二。\n"))
+        self.write("ja.md", changelog("- いち。\n- に。\n"))
+        self.write("notes.txt", "not a translation")
+        result, warnings = self.all_notes()
+        self.assertEqual(result, {"en": "\u2022 One.\n\u2022 Two.", "ja": "\u2022 いち。\n\u2022 に。",
+                                  "zh": "\u2022 一。\n\u2022 二。"})
+        self.assertEqual(list(result)[0], "en")
+        self.assertEqual(warnings, [])
+
+    def test_no_translations(self):
+        os.rmdir(self.translations)
+        self.assertEqual(self.all_notes(), ({"en": "\u2022 One.\n\u2022 Two."}, []))
+
+    def test_a_translation_without_the_version_is_left_out(self):
+        self.write("zh.md", "# 更新日志\n\n## Unreleased\n\n- 一。\n")
+        result, warnings = self.all_notes()
+        self.assertEqual(list(result), ["en"])
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("zh.md has no dated '## 1.3.0 - YYYY-MM-DD' entry", warnings[0])
+
+    def test_another_number_of_items_is_kept_with_a_warning(self):
+        self.write("zh.md", changelog("- 一。\n"))
+        result, warnings = self.all_notes()
+        self.assertEqual(result["zh"], "\u2022 一。")
+        self.assertEqual(warnings, ["zh.md has 1 items for 1.3.0, CHANGELOG.md has 2"])
+
+    def test_the_english_version_must_exist(self):
+        self.write("zh.md", changelog("- 一。\n", version="1.4.0"))
+        with self.assertRaisesRegex(release_notes.NotesError, "CHANGELOG.md has no dated"):
+            self.all_notes("1.4.0")
+
+    def test_a_bad_translation_fails(self):
+        for body, message in [("- A bell \x07.\n", "the zh.md entry for 1.3.0 contains"),
+                              ("\n", "the zh.md entry for 1.3.0 has no items")]:
+            self.write("zh.md", changelog(body))
+            with self.assertRaisesRegex(release_notes.NotesError, message):
+                self.all_notes()
+
+    def test_file_names(self):
+        for name in ["en.md", "README.md", "ZH.md", "z.md", "zh_CN.md"]:
+            path = self.write(name, changelog("- One.\n- Two.\n"))
+            with self.assertRaisesRegex(release_notes.NotesError, "not named after a language", msg=name):
+                self.all_notes()
+            os.remove(path)
+
+    def test_language_limit(self):
+        for i in range(release_notes.MAX_LANGUAGES - 1):
+            self.write(f"x{chr(97 + i)}.md", changelog("- One.\n- Two.\n"))
+        self.assertEqual(len(self.all_notes()[0]), release_notes.MAX_LANGUAGES)
+        self.write("zz.md", changelog("- One.\n- Two.\n"))
+        with self.assertRaisesRegex(release_notes.NotesError, "17 languages"):
+            self.all_notes()
+
+
+class Repository(unittest.TestCase):
+    """The repository's own translations."""
+
+    def test_they_are_read(self):
+        names = [n for n in os.listdir(TRANSLATIONS) if n.endswith(".md")]
+        self.assertIn("zh.md", names)
+        release_notes.all_notes(CHANGELOG, TRANSLATIONS, "1.2.0")
+
+    def test_no_item_is_wrapped(self):
+        # A line break becomes a space, which Chinese and Japanese text must not get.
+        for name in ["zh.md", "ja.md"]:
+            path = os.path.join(TRANSLATIONS, name)
+            if os.path.exists(path):
+                for line in release_notes.read(path).split("\n"):
+                    self.assertFalse(line.startswith(" "), f"{name}: {line}")
+
+
 class Command(unittest.TestCase):
     def run_script(self, *args):
         return subprocess.run([sys.executable, SCRIPT, *args], capture_output=True, text=True, encoding="utf-8")
 
-    def test_json_output(self):
-        out = self.run_script("--json", CHANGELOG, "1.2.0")
+    def test_output(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "zh.md"), "w", encoding="utf-8") as f:
+                f.write("## 1.2.0 - 2026-12-08\n\n- 一。\n")
+            out = self.run_script(CHANGELOG, d, "1.2.0")
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertEqual(out.stdout.count("\n"), 0)
         self.assertTrue(out.stdout.isascii())
-        with open(CHANGELOG, encoding="utf-8") as f:
-            self.assertEqual(json.loads(out.stdout), release_notes.notes(f.read(), "1.2.0"))
-
-    def test_text_output(self):
-        out = self.run_script(CHANGELOG, "1.2.0")
-        self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertTrue(out.stdout.startswith("\u2022 FerryBeam tells you"))
-        self.assertFalse(out.stdout.endswith("\n"))
+        self.assertEqual(json.loads(out.stdout), {
+            "en": release_notes.notes(release_notes.read(CHANGELOG), "1.2.0"), "zh": "\u2022 一。"})
+        self.assertTrue(out.stderr.startswith("::warning::zh.md has 1 items"), out.stderr)
 
     def test_failure(self):
-        out = self.run_script("--json", CHANGELOG, "9.9.9")
-        self.assertEqual(out.returncode, 1)
-        self.assertEqual(out.stdout, "")
-        self.assertTrue(out.stderr.startswith("::error::CHANGELOG.md has no dated '## 9.9.9"), out.stderr)
         with tempfile.TemporaryDirectory() as d:
-            out = self.run_script(os.path.join(d, "missing.md"), "1.2.0")
+            out = self.run_script(CHANGELOG, d, "9.9.9")
+            self.assertEqual(out.returncode, 1)
+            self.assertEqual(out.stdout, "")
+            self.assertTrue(out.stderr.startswith("::error::CHANGELOG.md has no dated '## 9.9.9"), out.stderr)
+            out = self.run_script(os.path.join(d, "missing.md"), d, "1.2.0")
             self.assertEqual(out.returncode, 1)
             self.assertTrue(out.stderr.startswith("::error::"), out.stderr)
-        self.assertEqual(self.run_script(CHANGELOG).returncode, 2)
+        self.assertEqual(self.run_script(CHANGELOG, "1.2.0").returncode, 2)
+
+    def test_output_limit(self):
+        with tempfile.TemporaryDirectory() as d:
+            # Each under the limit of one language; \\uXXXX makes them twice as long in the output.
+            for name in ["ja", "ko", "th", "zh"]:
+                with open(os.path.join(d, name + ".md"), "w", encoding="utf-8") as f:
+                    f.write(changelog("- " + "字" * 5400 + "\n"))
+            english = os.path.join(d, "CHANGELOG.txt")
+            with open(english, "w", encoding="utf-8") as f:
+                f.write(changelog("- One.\n"))
+            out = self.run_script(english, d, "1.3.0")
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("in all languages are", out.stderr)
+        self.assertEqual(out.stdout, "")
 
 
 if __name__ == "__main__":

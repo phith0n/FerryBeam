@@ -56,7 +56,8 @@ only; `X` stays 1 unless the product changes fundamentally.
 2. The real-device checklist in [testing.md](testing.md#manual-checklist-for-real-devices) passes on the
    release builds, for the steps the release changed.
 3. `CHANGELOG.md` has a dated entry for the version, saying which platforms a change concerns when it is not all
-   of them (see [Changelog](#changelog)); the website's "What's new" page gets the entry.
+   of them, and so do its translations in `docs/changelog/` (see [Changelog](#changelog)); the website's "What's
+   new" page gets the entry.
 4. Release packages are built **without** test hooks and checked (next section); the release workflow does both.
 5. If the server changed, it is deployed before the apps that need it ([deployment.md](../operations/deployment.md)).
 
@@ -239,15 +240,19 @@ at most 16384 bytes with no line break at the end: one line per changelog item, 
 a space), lines separated by `\n`. No Markdown. The whole signed file must stay within the 262144 bytes the apps
 read; the publish job stops before uploading a larger one.
 
-Publishing an app platform writes the English text under the version's key, keeps other languages already there, and
-points the platform's entry at that key. Notes that no entry names any more are dropped.
+Publishing an app platform writes the texts under the version's key, keeps languages already there that the run does
+not have, and points the platform's entry at that key. Notes that no entry names any more are dropped.
 
-The English text comes from the version's entry in `CHANGELOG.md` at the built commit:
-`.github/scripts/release_notes.py` turns it into the text above (the lines of one item joined with single spaces,
-backticks dropped, a link `[text](address)` reduced to its text) and fails when the entry is missing, has no
-items, contains a control character or comes out longer than 16384 bytes. The prepare job runs it, so such a
-release stops before anything is built, and hands the text to the publish job; the script comes from the
-workflow's own commit. Its tests run with `python3 .github/scripts/test_release_notes.py`.
+The texts come from the version's entry in `CHANGELOG.md` (English) and in each `docs/changelog/<language>.md` at
+the built commit ([Changelog](#changelog)): `.github/scripts/release_notes.py` turns an entry into the text above
+(the lines of one item joined with single spaces, backticks dropped, a link `[text](address)` reduced to its text).
+It fails when the English entry is missing; when any entry appears twice, has no items, contains a control
+character or comes out longer than 16384 bytes; when a `.md` file in `docs/changelog/` is not named after a
+language code; and with more than 16 languages or 120000 bytes of JSON in all. A language that does not have the
+version is left out with a warning on the run, and so its readers get the English notes; another number of items
+than in English is a warning too. The prepare job runs the script, so a release that fails stops before anything is
+built, and hands the texts to the publish job; the script comes from the workflow's own commit. Its tests run with
+`python3 .github/scripts/test_release_notes.py`.
 
 The thresholds follow the `urgency` input, for each app entry the run publishes:
 
@@ -359,9 +364,10 @@ The feed is RSS 2.0 with one item, the newest published Mac version: `sparkle:ve
 which Sparkle compares with the installed app's `CFBundleVersion`; `sparkle:shortVersionString` is the version
 `X.Y.Z`; `sparkle:minimumSystemVersion` is the app's `LSMinimumSystemVersion`; and the enclosure is
 `releases/X.Y.Z/FerryBeam-X.Y.Z.dmg` with its size and `sparkle:edSignature`, an Ed25519 signature over the bytes
-of the disk image. The item's `<description sparkle:format="plain-text" xml:lang="en">` holds the version's notes,
-the same text as the `notes` of `latest.json` ([Update manifest](#update-manifest)), which Sparkle's update window
-shows. With `sparkle:format="plain-text"` (Sparkle 2.4 and later) Sparkle puts the text in a plain text view,
+of the disk image. The item has a `<description sparkle:format="plain-text" xml:lang="…">` per language with the
+version's notes, the same texts as the `notes` of `latest.json` ([Update manifest](#update-manifest)); Sparkle's
+update window shows the one that fits the Mac's language. Chinese is `zh-Hans` here, as in the app's `Info.plist`.
+With `sparkle:format="plain-text"` (Sparkle 2.4 and later) Sparkle puts the text in a plain text view,
 not a web view, so nothing in it is read as HTML or runs as script; the workflow escapes `&`, `<` and `>` for XML
 so that the text cannot become markup in the feed either. The feed has no release notes link. The feed is signed
 too: it ends with
@@ -699,6 +705,11 @@ the date (see [Versions](#versions)). An entry is a few short bullet points in p
 can now do, what works better, what was fixed. Leave out internal
 changes (refactoring, tests, build scripts) and technical vocabulary that the app itself avoids. Note
 anything users must do, such as pairing their devices again after an incompatible change.
+
+`docs/changelog/` has the translations, one file per language named after its code (`zh.md`, `ja.md`), in the same form
+as `CHANGELOG.md`: the same headings, `## Unreleased` included, and the same items in the same order. They are written
+together with the English entry. The release workflow picks up every file there, so a new language needs only its
+file. Keep an item on one line in languages written without spaces: a line break becomes a space in the app.
 
 The website (a separate repository, `FerryBeam-Website`) shows the same entries on its "What's new" page and
 lists the download links. After a release, copy the new entry into its `src/content/pages/en/changelog.md`, and set

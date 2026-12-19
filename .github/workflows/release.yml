@@ -5,7 +5,8 @@
 # The version is given per run and written into the packages; each platform keeps its own
 # published version, which only ever goes up (the same version again is a republish). Without
 # `publish` the run only builds, and the packages stay available as workflow artifacts.
-# latest.json carries the version's notes from CHANGELOG.md, which the apps' entries name, and `urgency`
+# latest.json carries the version's notes from CHANGELOG.md and its translations in docs/changelog,
+# which the apps' entries name, and `urgency`
 # says whether older copies are told the update is important or required
 # (docs/development/releasing.md, "Update manifest").
 #
@@ -102,7 +103,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       sha: ${{ steps.v.outputs.sha }}
-      # The version's notes for the apps' entries in latest.json, as one JSON string (publishing runs only).
+      # The version's notes for latest.json, as one JSON object of language to text (publishing runs only).
       notes: ${{ steps.v.outputs.notes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -158,9 +159,10 @@ jobs:
             *) echo "::error::urgency must be normal, important or required, got '$URGENCY'"; exit 1 ;;
           esac
           grep -qE "^## ${VERSION//./\\.} - [0-9]{4}-[0-9]{2}-[0-9]{2}\$" CHANGELOG.md || { echo "::error::CHANGELOG.md at this commit has no dated '## $VERSION - YYYY-MM-DD' entry"; exit 1; }
-          # The notes the apps show for this version, from that entry; notes the update manifest
-          # cannot carry stop the run here, before anything is built.
-          notes="$(python3 release-tools/.github/scripts/release_notes.py --json CHANGELOG.md "$VERSION")"
+          # The notes the apps show for this version, from that entry and its translations; notes the
+          # update manifest cannot carry stop the run here, before anything is built. A language
+          # without this version is only a warning: its readers get the English notes.
+          notes="$(python3 release-tools/.github/scripts/release_notes.py CHANGELOG.md docs/changelog "$VERSION")"
           echo "notes=$notes" >> "$GITHUB_OUTPUT"
           # Fail early when the version would go down; the publish job checks again.
           # The site holds {"signed": <the versions as text>, "signature": …}. This early
@@ -1313,8 +1315,9 @@ jobs:
       CLI_OK: ${{ needs.cli.result == 'success' }}
       # The web version was deployed by its own job; here it is only recorded.
       WEB_OK: ${{ needs.web-deploy.result == 'success' }}
-      # For the apps' entries in latest.json and the Mac update feed: this version's notes (a JSON
-      # string, made by the prepare job from CHANGELOG.md at the built commit) and the urgency.
+      # For latest.json and the Mac update feed: this version's notes (a JSON object of language to
+      # text, made by the prepare job from CHANGELOG.md and docs/changelog at the built commit) and
+      # the urgency.
       NOTES: ${{ needs.prepare.outputs.notes }}
       URGENCY: ${{ inputs.urgency }}
       AWS_DEFAULT_REGION: auto
@@ -1383,10 +1386,12 @@ jobs:
               ;;
             *) echo "::error::urgency must be normal, important or required, got '$URGENCY'"; exit 1 ;;
           esac
-          # Plain text of at most 16384 bytes: no control character but "\n", and no U+FFFE or
-          # U+FFFF, which XML does not allow (release_notes.py checks the same).
-          if ! jq -en --argjson n "$NOTES" '$n | type == "string" and length > 0 and utf8bytelength <= 16384
-              and (explode | all(. == 10 or (. > 31 and (. < 127 or . > 159) and . != 65534 and . != 65535)))' > /dev/null 2>&1; then
+          # English and any other languages, each plain text of at most 16384 bytes: no control
+          # character but "\n", and no U+FFFE or U+FFFF, which XML does not allow (release_notes.py
+          # checks the same).
+          if ! jq -en --argjson n "$NOTES" '$n | type == "object" and has("en") and all(to_entries[];
+              (.key | test("\\A[a-z-]{2,8}\\z")) and (.value | type == "string" and length > 0 and utf8bytelength <= 16384
+              and (explode | all(. == 10 or (. > 31 and (. < 127 or . > 159) and . != 65534 and . != 65535)))))' > /dev/null 2>&1; then
             echo "::error::the prepare job gave no usable release notes for latest.json"
             exit 1
           fi
@@ -1458,7 +1463,7 @@ jobs:
           # set_entry <platform> <entry json>: the platform's entry in latest.json (uploaded by
           # the caller), replacing the one there. For an app (not the CLI or the web version) the
           # notes table of latest.json gets this version's notes under the version as key, next to
-          # any other languages already there, and the entry names that key and gets the thresholds
+          # any languages already there that this run lacks, and the entry names that key and gets the thresholds
           # (docs/development/releasing.md, "Update manifest"): urgency `important` sets
           # important_below to the entry's version, `required` sets important_below and
           # required_below to it, and whatever this run does not set is carried over from the
@@ -1472,7 +1477,7 @@ jobs:
               if $p | IN("android", "ios", "macos", "windows", "linux", "linux-rpm", "linux-tar") then
                 (.[$p] | if type == "object" then . else {} end) as $old
                 | .notes = (.notes | if type == "object" then . else {} end)
-                | .notes[$e.version] = ((.notes[$e.version] | if type == "object" then . else {} end) + {en: $notes})
+                | .notes[$e.version] = ((.notes[$e.version] | if type == "object" then . else {} end) + $notes)
                 | .[$p] = $e + {notes: $e.version}
                   + ({important_below: (if $urgency == "normal" then $old.important_below else $e.version end),
                       required_below: (if $urgency == "required" then $e.version else $old.required_below end)}
@@ -1556,8 +1561,9 @@ jobs:
           # macos/appcast.xml, the feed the Mac app's updater (Sparkle) reads when the user
           # clicks "Update" (docs/development/releasing.md, "Mac update feed"). It has one item,
           # this version, whose disk image is already under releases/ with the same file name, and
-          # its notes, which Sparkle shows as plain text (sparkle:format="plain-text": a text view,
-          # no web view); they are escaped for XML, so no changelog text becomes markup.
+          # its notes in every language, of which Sparkle picks the Mac's and shows it as plain text
+          # (sparkle:format="plain-text": a text view, no web view); they are escaped for XML, so no
+          # changelog text becomes markup.
           # The updater checks the disk image's Ed25519 signature with the key the app carries,
           # and the feed's own signature, which stands at its end and covers the rest of it: both
           # are made with the update signing key and checked before the upload.
@@ -1567,7 +1573,11 @@ jobs:
               echo "::error::not writing the Mac update feed: build '$build' or minimum macOS '$min_os' is not a number"
               return 1
             fi
-            notes="$(jq -rn --argjson n "$NOTES" '$n | gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;")')" || return 1
+            # Chinese goes by the name the app's Info.plist has for it, which macOS matches exactly.
+            notes="$(jq -rn --argjson n "$NOTES" '$n | to_entries[]
+              | (if .key == "zh" then "zh-Hans" else .key end) as $language
+              | (.value | gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;")) as $text
+              | "      <description sparkle:format=\"plain-text\" xml:lang=\"\($language)\">\($text)</description>"')" || return 1
             size="$(stat -c %s "$dmg")" || return 1
             date="$(LC_ALL=C date -u '+%a, %d %b %Y %H:%M:%S +0000')" || return 1
             dmg_sig="$(mktemp)" || return 1
@@ -1586,7 +1596,7 @@ jobs:
               printf '    <title>FerryBeam</title>\n'
               printf '    <item>\n'
               printf '      <title>FerryBeam %s</title>\n' "$VERSION"
-              printf '      <description sparkle:format="plain-text" xml:lang="en">%s</description>\n' "$notes"
+              printf '%s\n' "$notes"
               printf '      <pubDate>%s</pubDate>\n' "$date"
               printf '      <sparkle:version>%s</sparkle:version>\n' "$build"
               printf '      <sparkle:shortVersionString>%s</sparkle:shortVersionString>\n' "$VERSION"
