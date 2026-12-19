@@ -481,9 +481,11 @@ impl Inner {
         let mut refused = false;
         // The roster first: a message may come from a device it introduces.
         if let Some(roster) = &parcel.roster {
-            let outcome = self
-                .store
-                .merge_roster(&Hello::from_proto(roster), hlc::wall_ms())?;
+            let outcome = self.store.merge_roster(
+                &self.secret,
+                &Hello::from_proto(roster),
+                hlc::wall_ms(),
+            )?;
             new |= outcome.changed;
             self.after_roster(outcome, false);
         }
@@ -1820,7 +1822,10 @@ impl Node {
     /// Test hook: takes in roster rows as if a peer had sent them.
     #[cfg(feature = "test-utils")]
     pub fn debug_merge_roster(&self, hello: &Hello) -> Result<()> {
-        let outcome = self.inner.store.merge_roster(hello, hlc::wall_ms())?;
+        let outcome = self
+            .inner
+            .store
+            .merge_roster(&self.inner.secret, hello, hlc::wall_ms())?;
         self.inner.after_roster(outcome, false);
         Ok(())
     }

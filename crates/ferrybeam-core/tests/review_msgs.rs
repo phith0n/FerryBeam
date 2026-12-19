@@ -85,13 +85,15 @@ impl Dev {
             .store
             .pair_joiner_commit(&self.sk, &host.id, &accept, &e1, now())
             .unwrap();
-        host.store.pair_host_commit(&req, &e1, &e2, now()).unwrap();
+        host.store
+            .pair_host_commit(&host.sk, &req, &e1, &e2, now())
+            .unwrap();
     }
 
     /// What a sync session with `from` brings: its roster.
     fn pull(&self, from: &Dev) {
         self.store
-            .merge_roster(&from.store.roster_hello(), now())
+            .merge_roster(&self.sk, &from.store.roster_hello(), now())
             .unwrap();
     }
 

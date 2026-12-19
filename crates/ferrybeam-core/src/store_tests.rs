@@ -46,14 +46,16 @@ impl Dev {
             .store
             .pair_joiner_commit(&self.sk, &host.id, &accept, &e1, now())
             .unwrap();
-        host.store.pair_host_commit(&req, &e1, &e2, now()).unwrap();
+        host.store
+            .pair_host_commit(&host.sk, &req, &e1, &e2, now())
+            .unwrap();
         assert!(self.active().contains(&host.id) && host.active().contains(&self.id));
     }
 
     /// Takes in `from`'s roster, as at the start of a session.
     fn pull(&self, from: &Dev) -> RosterOutcome {
         self.store
-            .merge_roster(&from.store.roster_hello(), now())
+            .merge_roster(&self.sk, &from.store.roster_hello(), now())
             .unwrap()
     }
 
@@ -144,7 +146,10 @@ fn pairing_removal_and_leaving_go_through_the_database() {
         profiles: vec![],
     };
     assert_eq!(
-        a.store.merge_roster(&shown, now()).unwrap().removed_members,
+        a.store
+            .merge_roster(&a.sk, &shown, now())
+            .unwrap()
+            .removed_members,
         vec![b.id]
     );
     assert_eq!(a.active().len(), 1);

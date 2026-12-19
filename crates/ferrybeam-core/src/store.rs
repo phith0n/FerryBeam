@@ -662,8 +662,14 @@ impl Store {
 
     /// Takes in a roster (or rows of one) received from another device or
     /// the mailbox: section 3 of `docs/roster-design.md`.
-    pub fn merge_roster(&self, hello: &Hello, now_ms: u64) -> Result<RosterOutcome> {
-        Ok(self.change_roster(|r| r.merge(hello, now_ms))?.1)
+    pub fn merge_roster(
+        &self,
+        secret: &SecretKey,
+        hello: &Hello,
+        now_ms: u64,
+    ) -> Result<RosterOutcome> {
+        self.check_key(secret)?;
+        Ok(self.change_roster(|r| r.merge(secret, hello, now_ms))?.1)
     }
 
     /// Writes this device's profile (name, platform, relay url).
@@ -749,13 +755,15 @@ impl Store {
     /// see [`Roster::pair_host_commit`].
     pub fn pair_host_commit(
         &self,
+        secret: &SecretKey,
         req: &Hello,
         e1: &Record,
         e2: &Record,
         now_ms: u64,
     ) -> Result<RosterOutcome> {
+        self.check_key(secret)?;
         Ok(self
-            .change_roster(|r| r.pair_host_commit(req, e1, e2, now_ms))?
+            .change_roster(|r| r.pair_host_commit(secret, req, e1, e2, now_ms))?
             .1)
     }
 

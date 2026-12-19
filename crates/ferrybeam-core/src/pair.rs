@@ -752,7 +752,7 @@ async fn admit(
     net::remember_addrs(inner, &remote, conn);
     let outcome = inner
         .store
-        .pair_host_commit(req, &e1, &e2, hlc::wall_ms())?;
+        .pair_host_commit(&inner.secret, req, &e1, &e2, hlc::wall_ms())?;
     inner.after_roster(outcome, true);
     info!(peer = %remote.short(), "pairing: paired with the device that used the code");
     inner.emit(Event::Paired {

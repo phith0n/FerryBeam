@@ -225,7 +225,7 @@ async fn take_roster(inner: &Arc<Inner>, roster: Option<proto::RosterHello>) -> 
         .spawn_blocking(move || {
             worker
                 .store
-                .merge_roster(&Hello::from_proto(&roster), hlc::wall_ms())
+                .merge_roster(&worker.secret, &Hello::from_proto(&roster), hlc::wall_ms())
         })
         .await
         .map_err(|e| Error::Storage(format!("roster task failed: {e}")))??;
