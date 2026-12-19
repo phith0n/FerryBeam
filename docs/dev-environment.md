@@ -32,7 +32,7 @@
   `app/tool/link_windows_plugins.ps1`。
 - 防火墙：2026-11-17 起已用 `scripts/dev-firewall.ps1 -Apply`（管理员）关掉了"新程序被阻止时通知"，
   不再弹窗；没有规则的程序被静默阻止局域网入站（回环地址不受影响）。三个工作树
-  （`D:\pronysend`、`D:\prob-win`、`D:\prob-android`）里的 Windows 图形端与命令行端按固定路径放行，
+  （`D:\pro\anysend`、`D:\pro\fb-win`、`D:\pro\fb-android`）里的 Windows 图形端与命令行端按固定路径放行，
   只放行本地子网。新增工作树或可执行文件位置时要改脚本里的列表并重新运行。恢复用 `-Revert`。
 - 多个 agent 并行编译时各用独立的 `CARGO_TARGET_DIR`（例如 `target-coreint`、`target-fix`），
   这些目录已在 `.gitignore` 里。
