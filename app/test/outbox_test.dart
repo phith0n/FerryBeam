@@ -30,6 +30,20 @@ void main() {
       ios.folderOf('/private/var/mobile/C/Library/Caches/outbox/A/x.jpg'),
       '/var/mobile/C/Library/Caches/outbox/A',
     );
+    // After an app update iOS gives the app a new data container; paths
+    // stored before it still name the old one.
+    const now =
+        '/var/mobile/Containers/Data/Application/'
+        '7B010042-FAA3-4EBF-9E3D-214436119F08';
+    const before =
+        '/private/var/mobile/Containers/Data/Application/'
+        '5D296BC6-00C7-4163-95D5-608E4F17305E';
+    final updated = Outbox('$now/Library/Caches/outbox');
+    expect(
+      updated.folderOf('$before/Library/Caches/outbox/A/x.jpg'),
+      '$now/Library/Caches/outbox/A',
+    );
+    expect(updated.folderOf('$before/Documents/x.jpg'), isNull);
   });
 
   test('remove deletes only the folder of that file', () async {

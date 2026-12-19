@@ -25,13 +25,29 @@ class Outbox {
       ? path.substring('/private'.length)
       : path;
 
+  /// iOS moves an app's data container to a new
+  /// `/var/mobile/Containers/Data/Application/<UUID>` on every update, so
+  /// paths stored before the update name the old container. Such a path is
+  /// read as the same place in the current container; otherwise a sweep
+  /// after an update would delete copies the timeline still points at.
+  static final _container = RegExp(
+    r'^/var/mobile/Containers/Data/Application/[0-9A-Fa-f-]{36}/',
+  );
+
+  String _inCurrentContainer(String path) {
+    final mine = _container.firstMatch(root);
+    final theirs = _container.firstMatch(path);
+    if (mine == null || theirs == null) return path;
+    return '${mine[0]}${path.substring(theirs.end)}';
+  }
+
   /// Absolute path of the outbox folder.
   final String root;
 
   /// The `<root>/<n>` folder that holds [path], or null when [path] is not a
   /// file in the outbox.
   String? folderOf(String path) {
-    path = _plain(path);
+    path = _inCurrentContainer(_plain(path));
     final prefix = '$root/';
     if (!path.startsWith(prefix)) return null;
     final rest = path.substring(prefix.length);
