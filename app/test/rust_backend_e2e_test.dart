@@ -81,7 +81,6 @@ void main() {
     expect(circle.members, hasLength(1));
     expect(circle.self.isSelf, isTrue);
     final settings = await a.settings();
-    expect(settings.downloadDir, endsWith('downloads'));
     expect(settings.relayPolicy, RelayPolicy.standard);
     expect(await a.timeline(), isEmpty);
   });

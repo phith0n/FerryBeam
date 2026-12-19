@@ -17,6 +17,9 @@ FbFile _file({
   String? error,
   String? localPath,
   String? donePath,
+  bool internal = false,
+  int? storedAtMs,
+  int? exportedAtMs,
 }) => FbFile(
   name: 'a.bin',
   size: 1024,
@@ -30,6 +33,9 @@ FbFile _file({
   errorCode: errorCode,
   path: path,
   donePath: donePath,
+  internal: internal,
+  storedAtMs: storedAtMs,
+  exportedAtMs: exportedAtMs,
 );
 
 FbItem _fileItem(FbFile file) => FbItem(
@@ -128,7 +134,6 @@ void main() {
     const raw = FbSettings(
       relayPolicy: 'direct_only',
       autoDownloadLimit: 20971520,
-      downloadDir: r'C:\Users\x\Downloads\FerryBeam',
       relayUrl: 'https://r.example/',
     );
     final s = settingsFromCore(raw);
@@ -138,7 +143,6 @@ void main() {
     final back = settingsToCore(s);
     expect(back.relayPolicy, 'direct_only');
     expect(back.autoDownloadLimit, 20971520);
-    expect(back.downloadDir, raw.downloadDir);
     expect(back.relayUrl, raw.relayUrl);
     expect(
       settingsToCore(s.copyWith(clearAutoDownloadLimit: true))
@@ -407,5 +411,84 @@ void main() {
     );
     expect(e.code, 'ticket_expired');
     expect(e.message, 'the ticket expired');
+  });
+
+  group('internal storage', () {
+    test('a file kept inside FerryBeam carries its times', () {
+      final item = itemFromCore(
+        _fileItem(
+          _file(
+            state: 'done',
+            done: 1024,
+            localPath: '/data/files/received/abc-7/a.bin',
+            internal: true,
+            storedAtMs: 1794730797073,
+            exportedAtMs: 1794730800000,
+          ),
+        ),
+      ) as FileItem;
+      expect(item.internal, isTrue);
+      expect(item.localPath, '/data/files/received/abc-7/a.bin');
+      expect(item.storedAt, DateTime.fromMillisecondsSinceEpoch(1794730797073));
+      expect(
+        item.exportedAt,
+        DateTime.fromMillisecondsSinceEpoch(1794730800000),
+      );
+    });
+
+    test('a file an older version saved elsewhere is external', () {
+      final item = itemFromCore(
+        _fileItem(_file(state: 'done', done: 1024, localPath: '/x')),
+      ) as FileItem;
+      expect(item.internal, isFalse);
+      expect(item.storedAt, isNull);
+      expect(item.exportedAt, isNull);
+    });
+
+    test('storage usage and clean-up reports', () {
+      final usage = storageFromCore(
+        const FbStorageUsage(
+          receivedFiles: 3,
+          receivedBytes: 300,
+          sentFiles: 1,
+          sentBytes: 50,
+          exportedFiles: 2,
+          exportedBytes: 120,
+          partialBytes: 7,
+          totalBytes: 400,
+          volumeFree: 1000,
+          volumeTotal: 20000,
+          overLimit: false,
+          lowSpace: true,
+        ),
+      );
+      expect(usage.totalBytes, 400);
+      expect(usage.fileCount, 4);
+      expect(usage.exportedBytes, 120);
+      expect(usage.volumeFree, 1000);
+      expect(usage.lowSpace, isTrue);
+      expect(usage.overLimit, isFalse);
+
+      final report = cleanupFromCore(
+        const FbCleanupReport(files: 2, bytes: 99, busy: 1, keptForPeers: 3),
+      );
+      expect(report.files, 2);
+      expect(report.bytes, 99);
+      expect(report.busy, 1);
+      expect(report.keptForPeers, 3);
+    });
+
+    test('storage warning event', () {
+      final events = eventsFromCore(
+        const FbEvent.storageWarning(
+          totalBytes: 6000000000,
+          overLimit: true,
+          lowSpace: false,
+        ),
+      );
+      final warning = events.single as StorageWarning;
+      expect(warning.overLimit, isTrue);
+      expect(warning.lowSpace, isFalse);
+    });
   });
 }

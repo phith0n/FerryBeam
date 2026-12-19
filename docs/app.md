@@ -111,10 +111,12 @@ app/
 | `join(ticket)` | `join(ticket)` | 对方确认后才完成 |
 | `respondPairing(id, accept:)` | `respond_pairing` | |
 | `removeMember(id)` / `rename(name)` | 同名 | |
-| `sendText(text)` / `sendFiles(paths)` | 同名 | 只引用路径 |
+| `sendText(text)` / `sendFiles(paths)` | 同名 | 只引用路径（电脑） |
+| `sendFilesMoving(paths)` | `send_files_moving` | 手机：把应用自己的缓存副本移进 `<数据目录>/files/sent/` 再发送 |
+| `markExported` / `deleteStored` / `cleanup(dryRun)` / `storageUsage` | 同名（core-api 第 16 节） | 收到的文件存应用内部，见第 11 节；`filesRoot` = `<数据目录>/files` |
 | `timeline({before, limit})` | `timeline(before, limit)` | 新的在前；`before` 是 `ItemId(author, seq)` |
 | `download` / `cancel` / `confirmRelay(item, allow:)` / `delete` | 同名 | |
-| `settings()` / `setSettings()` | 同名 | `NodeSettings`：中转策略、自动下载上限、下载目录、中转与服务端地址 |
+| `settings()` / `setSettings()` | 同名 | `NodeSettings`：中转策略、自动下载上限、中转与服务端地址（下载目录已删除，2026-11-16） |
 | `setPushToken(token)` / `handlePush(payload)` | 同名 | `payload` 是 FCM data（`t` / `from` / `p`） |
 | `events()` | `events()` | 广播流，不重放 |
 | `shutdown()` | 同名 | |
@@ -128,7 +130,8 @@ awaitingDirect / done / local / sourceUnavailable / failed`。界面对每一种
 
 另外几处为接真实核心库而加的接口变化（`FakeBackend` 同步实现）：
 `pendingPairingRequests()`（界面晚于事件出现时补读配对请求，`AppController.init` 会调用）；
-`TransferProgress.state`（核心库的进度事件带状态，例如最后一条是 `done`）；`NodeConfig.downloadDir`（初始下载目录）。
+`TransferProgress.state`（核心库的进度事件带状态，例如最后一条是 `done`）。`NodeConfig.downloadDir` 已随内部存储删除；
+事件新增 `StorageWarning`（核心库 `storage_warning`，启动时不发，应用启动时自己读 `storageUsage`）。
 
 ### RustBackend（`lib/backend/rust_backend.dart`）
 
@@ -1097,4 +1100,17 @@ xcrun devicectl device process launch --device $DEV --terminate-existing app.fer
 Windows 程序文件不打开、未下载的文件点了不动、手机发送走 `sendFilesMoving` / 电脑不走、存储空间显示、清理 30 天前（dry run 数字、取消、确认）、
 没有已保存过的文件时直接提示、只清理已保存过的、5 GB 提醒只出现一次、核心库 `storage_warning` 触发重读、剩余空间不足的提醒和"去清理"。
 `test/safe_image_test.dart`：用真实 PNG 文件验证图片头检查。
+
+### 11.4 构建与本机验证（2026-11-16，接上 core-storage 的桥接层之后）
+
+| 项 | 结果 |
+|---|---|
+| `flutter analyze` / `flutter test` | 无问题；96 通过、1 跳过（Windows 专用端到端） |
+| `flutter build macos --release` / `flutter build ios --release` / `flutter build apk --release --target-platform android-arm64` | 都成功（2 分 43 秒 / 1 分 18 秒 / 2 分 33 秒） |
+| `tool/build_test_hooks_macos.sh` / `tool/build_test_hooks_ios.sh` | 都成功；正式包钩子字符串 0 / 7，dev 包 7 / 7；iOS dev 包签名团队 365SB2575S |
+| release APK 里的 FileProvider | `aapt2 dump`：`exported=false`、`grantUriPermissions=true`、`app.ferrybeam.files`；路径表只有 `ferrybeam/files/received/` 和 `ferrybeam/files/sent/` |
+| iOS 包的 `NSPhotoLibraryAddUsageDescription` | 在 `Info.plist` 里，中英文 `InfoPlist.strings` 都打进包 |
+| Mac 双实例（dev 包，`--data-dir`） | A 发 3 MB → B 收到，落在 `B/files/received/<作者前 16 位>-<序号>/small-A.bin`，SHA-256 一致，带 `com.apple.quarantine = 0081;…;FerryBeam;`，直连 |
+| 预览、用其他应用打开、保存、拖出、存储空间页、提醒的实际界面操作 | **未验证**：需要人点屏幕（Mac / iPhone 由主管安排）；Android / Windows 本轮不测 |
+| Windows 原生代码 | **未编译验证**（这台 Mac 编不了） |
 

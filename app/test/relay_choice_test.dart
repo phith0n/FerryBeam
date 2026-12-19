@@ -8,7 +8,6 @@ const _server = 'https://api.ferrybeam.app';
 const _settings = NodeSettings(
   relayPolicy: RelayPolicy.standard,
   autoDownloadLimit: null,
-  downloadDir: '/d',
   serverUrl: 'https://old.server',
 );
 

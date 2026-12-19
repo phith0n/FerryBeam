@@ -74,7 +74,6 @@ class RustBackend implements FerryBeamBackend {
           dataDir: config.dataDir,
           deviceName: config.deviceName,
           platform: platformToCore(config.platform),
-          downloadDir: config.downloadDir,
           keyEncryptionKey: keyEncryptionKey,
           enableMdns: enableMdns,
           logDirectives: logDirectives,
@@ -200,42 +199,53 @@ class RustBackend implements FerryBeamBackend {
   Future<void> delete(ItemId item) =>
       _call((n) => n.delete(id: itemIdToCore(item)));
 
-  // Internal storage (docs/core-api.md 16). TODO(core-storage): call the
-  // bridge once it exposes these; until then they report `unsupported` and
-  // the UI hides what needs them.
-  static const _notYet = BackendException(
-    'unsupported',
-    'internal storage is not in this core yet',
-  );
+  // Internal storage (docs/core-api.md 16) --------------------------------
 
   String? _dataDir;
 
+  /// `<data dir>/files`, written with the data directory's own separator.
   @override
   String? get filesRoot {
     final dir = _dataDir;
-    if (dir == null || dir.isEmpty) return null;
+    if (dir == null || dir.isEmpty || _node == null) return null;
     final sep = dir.contains('\\') && !dir.contains('/') ? '\\' : '/';
     return dir.endsWith(sep) ? '${dir}files' : '$dir${sep}files';
   }
 
   @override
-  Future<void> sendFilesMoving(List<String> paths) => sendFiles(paths);
+  Future<void> sendFilesMoving(List<String> paths) =>
+      _call((n) => n.sendFilesMoving(paths: paths));
 
   @override
-  Future<void> markExported(List<ItemId> items) async {}
+  Future<void> markExported(List<ItemId> items) => _call(
+    (n) => n.markExported(ids: [for (final i in items) itemIdToCore(i)]),
+  );
 
   @override
-  Future<CleanupReport> deleteStored(List<ItemId> items) async => throw _notYet;
+  Future<CleanupReport> deleteStored(List<ItemId> items) => _call(
+    (n) async => cleanupFromCore(
+      await n.deleteStored(ids: [for (final i in items) itemIdToCore(i)]),
+    ),
+  );
 
   @override
   Future<CleanupReport> cleanup({
     Duration? olderThan,
     bool exportedOnly = false,
     bool dryRun = false,
-  }) async => throw _notYet;
+  }) => _call(
+    (n) async => cleanupFromCore(
+      await n.cleanup(
+        olderThanSecs: olderThan?.inSeconds,
+        exportedOnly: exportedOnly,
+        dryRun: dryRun,
+      ),
+    ),
+  );
 
   @override
-  Future<StorageUsage> storageUsage() async => throw _notYet;
+  Future<StorageUsage> storageUsage() =>
+      _call((n) async => storageFromCore(await n.storageUsage()));
 
   @override
   Future<NodeSettings> settings() =>

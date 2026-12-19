@@ -224,19 +224,18 @@ final class DesktopIntegration: NSObject, UNUserNotificationCenterDelegate {
 
   // MARK: Where the node lives
 
-  /// Data directory `~/Library/Application Support/FerryBeam`, downloads to
-  /// `~/Downloads/FerryBeam` (`FerryBeam-dev` in the hooks build), the computer's name as the device name, and
+  /// Data directory `~/Library/Application Support/FerryBeam` (`FerryBeam-dev`
+  /// in the hooks build; received files live inside it), the computer's
+  /// name as the device name, and
   /// the key-encryption key. `keyEncryptionKey` is missing (and
   /// `keychainError` says why) when the keychain refused; Rust then refuses
   /// to start rather than store the identity key unprotected.
   private static func nodeEnvironment() -> [String: Any?] {
     let fm = FileManager.default
     let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-    let downloads = fm.urls(for: .downloadsDirectory, in: .userDomainMask).first
     let folder = directoryName()
     var env: [String: Any?] = [
       "dataDir": support.appendingPathComponent(folder, isDirectory: true).path,
-      "downloadDir": downloads?.appendingPathComponent(folder, isDirectory: true).path,
       "deviceName": Host.current().localizedName ?? ProcessInfo.processInfo.hostName,
     ]
     do {
@@ -248,7 +247,7 @@ final class DesktopIntegration: NSObject, UNUserNotificationCenterDelegate {
     return env
   }
 
-  /// The folder name under Application Support and Downloads: "FerryBeam",
+  /// The folder name under Application Support: "FerryBeam",
   /// "FerryBeam-dev" in the test-hooks build (FBDirectoryName in
   /// Info.plist). When that is missing or not a plain name, it is derived
   /// from the bundle identifier, so a misconfigured build of anything but

@@ -11,7 +11,6 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
@@ -139,13 +138,11 @@ class MainActivity : FlutterActivity() {
     }
 
     /**
-     * Where the core keeps its data (app-private), where downloads go (the
-     * public Download/FerryBeam directory, writable without a permission on
-     * API 29+), the device name, and the key-encryption key that seals the
-     * identity key (see KeyVault).
+     * Where the core keeps its data (app-private; received files live inside
+     * it, docs/design.md 14), the device name, and the key-encryption key
+     * that seals the identity key (see KeyVault).
      */
     private fun nodeEnvironment(): Map<String, Any?> {
-        val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
         val kek = try {
             KeyVault.keyEncryptionKey(this)
         } catch (e: Exception) {
@@ -156,7 +153,6 @@ class MainActivity : FlutterActivity() {
             ?.takeIf { it.isNotBlank() } ?: Build.MODEL
         return mapOf(
             "dataDir" to File(filesDir, "ferrybeam").absolutePath,
-            "downloadDir" to File(downloads, "FerryBeam").absolutePath,
             "deviceName" to name,
             "keyEncryptionKey" to kek,
         )

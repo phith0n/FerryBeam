@@ -381,7 +381,6 @@ class NodeSettings {
   const NodeSettings({
     required this.relayPolicy,
     required this.autoDownloadLimit,
-    required this.downloadDir,
     this.relayUrl,
     this.serverUrl,
   });
@@ -391,7 +390,6 @@ class NodeSettings {
   /// Files up to this many bytes download on their own. `null` means no
   /// limit; `0` means never download automatically.
   final int? autoDownloadLimit;
-  final String downloadDir;
 
   /// Self-hosted relay. `null` uses the default relay.
   final String? relayUrl;
@@ -403,7 +401,6 @@ class NodeSettings {
     RelayPolicy? relayPolicy,
     int? autoDownloadLimit,
     bool clearAutoDownloadLimit = false,
-    String? downloadDir,
     String? relayUrl,
     bool clearRelayUrl = false,
     String? serverUrl,
@@ -413,7 +410,6 @@ class NodeSettings {
     autoDownloadLimit: clearAutoDownloadLimit
         ? null
         : (autoDownloadLimit ?? this.autoDownloadLimit),
-    downloadDir: downloadDir ?? this.downloadDir,
     relayUrl: clearRelayUrl ? null : (relayUrl ?? this.relayUrl),
     serverUrl: clearServerUrl ? null : (serverUrl ?? this.serverUrl),
   );
@@ -431,7 +427,6 @@ class NodeConfig {
     required this.platform,
     this.serverUrl,
     this.relayUrl,
-    this.downloadDir,
   });
 
   final String dataDir;
@@ -439,10 +434,6 @@ class NodeConfig {
   final DevicePlatform platform;
   final String? serverUrl;
   final String? relayUrl;
-
-  /// Initial download directory (the user can change it in settings).
-  /// `null` lets the backend choose.
-  final String? downloadDir;
 }
 
 /// A device asking to join through a pairing ticket (design.md 3.3).

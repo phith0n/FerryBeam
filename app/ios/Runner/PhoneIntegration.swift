@@ -130,9 +130,10 @@ final class PhoneIntegration: NSObject, FlutterPlugin {
   // MARK: Where the node lives
 
   /// Data in `Library/Application Support/FerryBeam` (not visible in the
-  /// Files app, excluded from backups), downloads straight into `Documents`,
-  /// which the Files app shows as "On My iPhone › FerryBeam"
-  /// (`UIFileSharingEnabled` + `LSSupportsOpeningDocumentsInPlace`).
+  /// Files app, excluded from backups). Received files live inside it
+  /// (`files/received/`, docs/design.md 14); `Documents` only still holds
+  /// what older versions saved there, which is why the Files app keeps
+  /// showing it (`UIFileSharingEnabled` + `LSSupportsOpeningDocumentsInPlace`).
   ///
   /// Why no backup of the data directory: the key-encryption key is
   /// `...ThisDeviceOnly` and does not move to a new phone, so a restored
@@ -155,10 +156,8 @@ final class PhoneIntegration: NSObject, FlutterPlugin {
     } catch {
       NSLog("FerryBeam: preparing the data directory: %@", "\(error)")
     }
-    let documents = fm.urls(for: .documentDirectory, in: .userDomainMask).first!
     var env: [String: Any?] = [
       "dataDir": data.path,
-      "downloadDir": documents.path,
       "deviceName": deviceName,
       // Where FilePicker keeps copies of picked files; Dart cleans it up
       // (lib/state/outbox.dart).

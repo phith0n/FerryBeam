@@ -118,7 +118,6 @@ class RealPlatformServices implements PlatformServices {
     }
     return NativeNodeEnvironment(
       dataDir: raw['dataDir']! as String,
-      downloadDir: raw['downloadDir'] as String?,
       deviceName:
           raw['deviceName'] as String? ??
           (Platform.isAndroid
@@ -445,14 +444,12 @@ class NativeNodeEnvironment {
   const NativeNodeEnvironment({
     required this.dataDir,
     required this.deviceName,
-    this.downloadDir,
     this.keyEncryptionKey,
     this.outboxDir,
   });
 
   final String dataDir;
   final String deviceName;
-  final String? downloadDir;
 
   /// iOS: where copies of picked files are kept (`lib/state/outbox.dart`).
   final String? outboxDir;

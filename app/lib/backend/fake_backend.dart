@@ -87,12 +87,12 @@ class FakeBackend implements FerryBeamBackend {
     _settings = NodeSettings(
       relayPolicy: RelayPolicy.standard,
       autoDownloadLimit: mobile ? relayConfirmThresholdBytes : null,
-      downloadDir: mobile
-          ? '/storage/emulated/0/Download/FerryBeam'
-          : r'C:\Users\me\Downloads\FerryBeam',
       relayUrl: config.relayUrl,
       serverUrl: config.serverUrl,
     );
+    _root = mobile
+        ? '/data/user/0/app.ferrybeam/files/ferrybeam/files'
+        : r'C:\Users\me\AppData\Local\FerryBeam\files';
     if (seed) _seedCircle();
     if (autoSimulate) _startScript();
   }
@@ -308,7 +308,7 @@ class FakeBackend implements FerryBeamBackend {
   }
 
   /// Pretend `<data dir>/files`.
-  String get _root => _settings.downloadDir;
+  String _root = '';
 
   @override
   String? get filesRoot => _started ? _root : null;
@@ -509,7 +509,7 @@ class FakeBackend implements FerryBeamBackend {
     DateTime? at,
   }) {
     final id = _nextId(fromId);
-    final separator = _settings.downloadDir.contains('\\') ? '\\' : '/';
+    final separator = _root.contains('\\') ? '\\' : '/';
     _append(
       FileItem(
         id: id,
@@ -519,7 +519,7 @@ class FakeBackend implements FerryBeamBackend {
         mime: _mimeFor(name),
         state: FileState.done,
         received: size,
-        localPath: '${_settings.downloadDir}$separator$name',
+        localPath: '$_root$separator$name',
         internal: true,
         storedAt: at ?? _clock(),
       ),
@@ -665,14 +665,14 @@ class FakeBackend implements FerryBeamBackend {
     if (received >= file.size) {
       _stopTransfer(id);
       _relayAllowed.remove(id);
-      final separator = _settings.downloadDir.contains('\\') ? '\\' : '/';
+      final separator = _root.contains('\\') ? '\\' : '/';
       _replace(
         file.copyWith(
           state: FileState.done,
           received: file.size,
           bytesPerSecond: 0,
           clearVia: true,
-          localPath: '${_settings.downloadDir}$separator${file.name}',
+          localPath: '$_root$separator${file.name}',
           internal: true,
           storedAt: _clock(),
         ),
@@ -777,7 +777,7 @@ class FakeBackend implements FerryBeamBackend {
       PeerConnection? via,
       String? batch,
     }) {
-      final separator = _settings.downloadDir.contains('\\') ? '\\' : '/';
+      final separator = _root.contains('\\') ? '\\' : '/';
       final item = FileItem(
         id: _nextId(author),
         timestamp: at,
@@ -789,7 +789,7 @@ class FakeBackend implements FerryBeamBackend {
         via: via,
         batchId: batch,
         localPath: state == FileState.done || state == FileState.local
-            ? '${_settings.downloadDir}$separator$name'
+            ? '$_root$separator$name'
             : null,
         internal: state == FileState.done,
         storedAt: state == FileState.done ? at : null,
