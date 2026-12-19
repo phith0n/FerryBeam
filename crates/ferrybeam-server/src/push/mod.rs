@@ -9,6 +9,7 @@ use tracing::{debug, info, warn};
 
 use crate::db::{Db, PushTarget};
 
+pub mod apns;
 pub mod fcm;
 
 /// One push to send.
@@ -20,6 +21,8 @@ pub struct PushMessage {
     pub provider: PushProvider,
     /// The recipient's registration token.
     pub token: String,
+    /// APNs: the app's bundle identifier. `None` for FCM.
+    pub topic: Option<String>,
     /// The data payload (design spec §7.3).
     pub payload: PushPayload,
 }
@@ -31,6 +34,7 @@ impl PushMessage {
             recipient,
             provider: target.provider,
             token: target.token,
+            topic: target.topic,
             payload,
         }
     }
@@ -43,6 +47,7 @@ impl std::fmt::Debug for PushMessage {
             .field("recipient", &self.recipient)
             .field("provider", &self.provider)
             .field("token", &redact_token(&self.token))
+            .field("topic", &self.topic)
             .field("payload", &self.payload)
             .finish()
     }
@@ -74,9 +79,11 @@ pub trait PushSender: Send + Sync + 'static {
     /// Short name for logs.
     fn name(&self) -> &'static str;
 
-    /// Whether this sender really delivers. `false` for the no-op sender; the
-    /// wake endpoint then reports `queued: false`.
-    fn delivers(&self) -> bool {
+    /// Whether this sender really delivers to `provider`. `false` for the
+    /// no-op sender and for a provider without credentials; the wake
+    /// endpoint then reports `queued: false`.
+    fn delivers(&self, provider: PushProvider) -> bool {
+        let _ = provider;
         true
     }
 
@@ -93,7 +100,7 @@ impl PushSender for NoopPushSender {
         "noop"
     }
 
-    fn delivers(&self) -> bool {
+    fn delivers(&self, _provider: PushProvider) -> bool {
         false
     }
 
@@ -109,14 +116,81 @@ impl PushSender for NoopPushSender {
     }
 }
 
+/// Hands each message to the sender of its provider: FCM, APNs, or neither
+/// when that provider has no credentials configured (then the message is
+/// dropped like with [`NoopPushSender`]).
+pub struct ProviderPushSender {
+    fcm: Option<Arc<dyn PushSender>>,
+    apns: Option<Arc<dyn PushSender>>,
+}
+
+impl ProviderPushSender {
+    /// Combines the configured senders; `None` = not configured.
+    pub fn new(fcm: Option<Arc<dyn PushSender>>, apns: Option<Arc<dyn PushSender>>) -> Self {
+        ProviderPushSender { fcm, apns }
+    }
+
+    fn for_provider(&self, provider: PushProvider) -> Option<&Arc<dyn PushSender>> {
+        match provider {
+            PushProvider::Fcm => self.fcm.as_ref(),
+            PushProvider::Apns | PushProvider::ApnsSandbox => self.apns.as_ref(),
+        }
+    }
+}
+
+impl PushSender for ProviderPushSender {
+    fn name(&self) -> &'static str {
+        match (self.fcm.is_some(), self.apns.is_some()) {
+            (true, true) => "fcm+apns",
+            (true, false) => "fcm",
+            (false, true) => "apns",
+            (false, false) => "noop",
+        }
+    }
+
+    fn delivers(&self, provider: PushProvider) -> bool {
+        self.for_provider(provider)
+            .is_some_and(|sender| sender.delivers(provider))
+    }
+
+    fn send<'a>(&'a self, message: &'a PushMessage) -> PushFuture<'a> {
+        match self.for_provider(message.provider) {
+            Some(sender) => sender.send(message),
+            None => NoopPushSender.send(message),
+        }
+    }
+}
+
+/// Builds the push sender described by the configuration: FCM when a
+/// service account file is configured, APNs when a key file is configured,
+/// the no-op sender when neither is.
+pub fn sender_from_config(
+    config: &crate::config::PushConfig,
+) -> Result<Arc<dyn PushSender>, PushError> {
+    let fcm: Option<Arc<dyn PushSender>> = if config.fcm.service_account_file.trim().is_empty() {
+        None
+    } else {
+        Some(Arc::new(fcm::FcmPushSender::from_config(&config.fcm)?))
+    };
+    let apns: Option<Arc<dyn PushSender>> = if config.apns.key_file.trim().is_empty() {
+        None
+    } else {
+        Some(Arc::new(apns::ApnsPushSender::from_config(&config.apns)?))
+    };
+    if fcm.is_none() && apns.is_none() {
+        return Ok(Arc::new(NoopPushSender));
+    }
+    Ok(Arc::new(ProviderPushSender::new(fcm, apns)))
+}
+
 /// Queues pushes and sends them in the background with bounded concurrency.
 ///
 /// Request handlers never wait for the push service: a slow or unreachable
-/// FCM must not slow down or fail mailbox deliveries.
+/// FCM / APNs must not slow down or fail mailbox deliveries.
 #[derive(Clone)]
 pub struct PushDispatcher {
     tx: mpsc::Sender<PushMessage>,
-    delivers: bool,
+    sender: Arc<dyn PushSender>,
 }
 
 impl PushDispatcher {
@@ -131,14 +205,20 @@ impl PushDispatcher {
         shutdown: watch::Receiver<bool>,
     ) -> (PushDispatcher, tokio::task::JoinHandle<()>) {
         let (tx, rx) = mpsc::channel(queue_size.max(1));
-        let delivers = sender.delivers();
-        let worker = tokio::spawn(run_worker(sender, db, rx, concurrency.max(1), shutdown));
-        (PushDispatcher { tx, delivers }, worker)
+        let worker = tokio::spawn(run_worker(
+            sender.clone(),
+            db,
+            rx,
+            concurrency.max(1),
+            shutdown,
+        ));
+        (PushDispatcher { tx, sender }, worker)
     }
 
-    /// Whether pushes are really delivered (credentials configured).
-    pub fn delivers(&self) -> bool {
-        self.delivers
+    /// Whether pushes to `target` are really delivered (credentials for its
+    /// provider configured).
+    pub fn delivers(&self, target: &PushTarget) -> bool {
+        self.sender.delivers(target.provider)
     }
 
     /// Queues a push. Returns `false` when the queue is full or the worker

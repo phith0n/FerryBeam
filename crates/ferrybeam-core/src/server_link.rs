@@ -57,7 +57,7 @@ use crate::{
     types::{ConnState, DeviceId, Event, ItemId, RelayPolicy, ServerStatus},
 };
 
-/// Settings key of the push token.
+/// Settings key of the push registration (JSON of [`PushRegistration`]).
 pub(crate) const PUSH_TOKEN_KEY: &str = "push_token";
 /// Envelopes requested per mailbox page.
 const FETCH_PAGE: u32 = 100;
@@ -91,7 +91,7 @@ const IDLE: Duration = Duration::from_secs(3600);
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Registration {
     allow: Vec<DeviceId>,
-    token: Option<String>,
+    token: Option<PushRegistration>,
 }
 
 struct LinkState {
@@ -273,7 +273,11 @@ fn wanted(inner: &Inner) -> Result<Registration> {
         .filter(|d| *d != inner.me)
         .collect();
     allow.sort();
-    let token = inner.store.setting(PUSH_TOKEN_KEY)?;
+    // A value that does not parse counts as none.
+    let token = inner
+        .store
+        .setting(PUSH_TOKEN_KEY)?
+        .and_then(|saved| serde_json::from_str::<PushRegistration>(&saved).ok());
     Ok(Registration { allow, token })
 }
 
@@ -323,7 +327,7 @@ async fn register_now(inner: &Arc<Inner>, client: &Client) -> std::result::Resul
     let want = wanted(inner).map_err(Failure::Local)?;
     let request = RegisterDeviceRequest {
         platform: api::Platform::parse(inner.cfg.platform.as_str()),
-        push: want.token.clone().map(PushRegistration::fcm),
+        push: want.token.clone(),
         allow: want.allow.iter().map(to_api).collect(),
     };
     let response = client

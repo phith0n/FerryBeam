@@ -35,7 +35,7 @@ Android 上蓝牙的分段扫描（省电）不起作用。Mac / iPhone 一侧�
 | Windows 端 | 功能完成。收到的文件带"来自网络"标记，危险类型不替用户打开 | f57100e 上 `e2e_windows.ps1`、`e2e_cli_gui.ps1` 通过（测试工程师报告，2.3）。`e2e_windows_files.ps1` 这次的报告里没有提到，待核实是否跑过；它最近一次通过是 88ed91f |
 | Android 端 | 功能完成。带测试钩子的构建是独立的 dev 包 `app.ferrybeam.dev`，和机主日常用的 `app.ferrybeam` 并存（测试钩子：只在测试构建里有的启动参数和日志，由编译期开关 `FB_TEST_HOOKS` 控制） | f57100e 上真机脚本 `android_followup.ps1` 各阶段通过，offline 阶段要在防火墙已放行的路径下才通过（测试工程师报告，2.3） |
 | macOS 端 | 功能完成。开发者证书签名，不开沙盒 | 正式包编译通过（主管，2026-11-19 中午）。真机脚本 `e2e_mac_android.py` 最近一次通过是 2026-11-16（主管复跑），这轮回归没有跑 |
-| iOS 端 | 前台功能完成；局域网自动发现（mDNS）在 iOS 上关闭；没有后台推送和分享扩展。计划见 `docs/ios.md` | 正式包编译通过（主管，2026-11-19 中午）。真机脚本 `e2e_ios.py` 最近一次通过是 2026-11-16（主管），这轮回归没有跑 |
+| iOS 端 | 前台功能完成；局域网自动发现（mDNS）在 iOS 上关闭。2026-11-20 加了分享扩展（"分享 → FerryBeam"）和后台推送（APNs + 通知服务扩展，服务端 APNs），在集成分支 `ios-push-share` 上；**真机签名要机主先在 Xcode 登录开发者账号**（或手动建显式 App ID 和 App Group，`docs/ios.md`），真实推送还缺 `.p8` 密钥。计划见 `docs/ios.md` | 正式包编译通过（主管，2026-11-19 中午）。分享扩展：iOS 26.3 模拟器上照片 / 文件（含 1 GB）/ Safari 网址 / 文字都实测发到命令行端，哈希一致（工程师报告）。推送：服务端 APNs 用模拟的苹果服务端测过，Swift 解信封对照核心库样本通过；扩展本身没在通知里跑过（工程师报告）。真机脚本 `e2e_ios.py` 最近一次通过是 2026-11-16（主管），这轮回归没有跑 |
 | 蓝牙 | 四个图形端都有原生层；命令行端不支持。见 2.2 | 见 2.2 |
 | 图形端端到端脚本（`app/tool/`） | Windows 和 Android 的脚本在现在的代码上能跑（`android_followup.ps1` 改为预先授予三个蓝牙权限，0089975）。Mac 上的三个（`build_test_hooks.sh`、`e2e_mac_android.py`、`e2e_ios.py`）从 2026-11-17 改用 dev 包、改读数据目录里的日志起就没运行过，也没跟过点对点消息之后的改动 | 见各平台一行 |
 | 官方服务 | 已部署，见第 6 节 | 见第 6 节 |
@@ -192,7 +192,7 @@ Android 上蓝牙的分段扫描（省电）不起作用。Mac / iPhone 一侧�
 - 成员模型的一个遗留（低，91a075a 修复之前就有，独立审查者指出）：有争议的截止点，在"两份拒绝并发"或"收凭证的事务提交后进程被杀"时，
   不会补签"移除自己的标签"，它下面的设备永久待定，直到重新配对。审查者给的修法：把补签提成可重复调用的辅助函数，`end_leave` 在同一事务里先调它再重置；
   节点启动时若在离开中就调一次 `farewell`；`core-api.md` 13.7 第 7 条注明。另外 `store.rs` 里 `leaving()` 的注释"(or a contested cut-off)"已经不准确。
-- iOS：局域网发现接入系统 Bonjour 或申请组播权限；后台推送（APNs）与通知服务扩展；分享扩展；"本地网络"权限的说明时机
+- iOS：局域网发现接入系统 Bonjour 或申请组播权限；分享扩展和后台推送的真机验证（等 Xcode 登录和 `.p8`）；"本地网络"权限的说明时机
   （需要核心库加开关，`docs/ios.md`，待主管决定）。
 - 离线成员的重拨间隔（现在最长 30 秒一次）随离线时长继续拉长，减少手机耗电。
 - `remove_member` 增加"连同它拉进来的设备一起移除"的选项。
@@ -208,6 +208,7 @@ Android 上蓝牙的分段扫描（省电）不起作用。Mac / iPhone 一侧�
 没有条件验证的：
 
 - 真实 FCM 推送，以及手机被推送唤醒后的处理（没有 Firebase 项目）。
+- 真实 APNs 推送和 iPhone 上通知服务扩展的实际显示（没有 `.p8` 密钥；模拟器的 `simctl push` 不调用扩展，见 `docs/ios.md` 第 4 步"验证情况"）。
 - 官方服务上：UDP 7842 的地址发现（要从客户端看打洞效果）、两台设备经官方中转互传文件、128 KiB/s 限速的实际效果。
   经 iroh 公共中转的配对、文字、文件、强杀续传在 2026-11-16 测过（Mac ↔ Pixel 8、iPhone ↔ Mac，主管）。
 - 同一个设备圈里不同设备使用不同中转。
@@ -227,6 +228,7 @@ Android 上蓝牙的分段扫描（省电）不起作用。Mac / iPhone 一侧�
 - iOS 的桥接库加载是否有 Windows 上修过的那类"从别的目录加载"问题（macOS 已验证只从包内加载，`docs/app.md` 9.4；iOS 待核实）。
 - 连接诊断页在 Android、Windows 应用里没有实际打开过的记录（Mac 和模拟器上打开过）。
 - 点系统通知进入对应对话：macOS / iOS 的原生回传写了（4d5ba3a），真的点通知没测过。
+- iOS 分享扩展在真机上：`UIWindowScene.open` 能否从扩展打开 FerryBeam（模拟器上能；不能时用户会看到"已准备好，打开 FerryBeam 就能发送"）、大视频从"照片"导出要多久（`docs/ios.md`"分享扩展"）。
 
 需要人手操作、还没人做的（各平台的清单在 `docs/app.md`：第 8 节 Windows / Android，9.4 macOS，10.4 iOS，第 11 节内部存储）：
 
@@ -315,7 +317,9 @@ Android 上蓝牙的分段扫描（省电）不起作用。Mac / iPhone 一侧�
 
 - Firebase 项目（Android 的后台推送）。
 - Windows 代码签名证书、应用商店账号（公开发布时）。
-- 在 developer.apple.com 同意新版计划许可协议（申请推送、分发描述文件之前必须）。
+- ~~在 developer.apple.com 同意新版计划许可协议~~（机主已同意，2026-11-20）。
+- APNs 认证密钥 `.p8` 和 Key ID（开发者网站 Keys 页创建，步骤见 `docs/server.md` 3.1），部署到服务端。
+- 在这台 Mac 的 Xcode 里登录开发者账号（Settings → Accounts），让自动签名注册显式 App ID、App Group 和推送能力；否则带 App Group 的 iOS 包装不到真机（`docs/ios.md` 第 4 步"机主要做的事"）。
 
 要机主本人操作的：
 
@@ -323,6 +327,9 @@ Android 上蓝牙的分段扫描（省电）不起作用。Mac / iPhone 一侧�
   和带钩子的 Windows 正式构建（dd99683、abde940），运行后才生效；不运行的话只走局域网的测试从仓库路径跑会失败。
 - Windows 正式版装在 `%LOCALAPPDATA%\Programs\FerryBeam`，没有防火墙入站放行规则，要用管理员执行：
   `New-NetFirewallRule -DisplayName 'FerryBeam' -Direction Inbound -Action Allow -Program "$env:LOCALAPPDATA\Programs\FerryBeam\ferrybeam.exe" -Profile Any`
+- iOS 分享扩展合入后真机包要用显式 App ID：在 Mac 的 Xcode → Settings → Accounts 登录团队 365SB2575S 的账号后各构建一次正式 / dev 风味
+  （自动签名会注册 `app.ferrybeam(.dev)`、`app.ferrybeam(.dev).ShareExtension` 和 App Group `group.app.ferrybeam(.dev)`），
+  或在 developer.apple.com 手动建（`docs/ios.md`"分享扩展 · 签名"）。这台 Mac 的 Xcode 现在没有登录账号，工程师做不了。
 - 复测纯蓝牙时，手机和电脑上的正式版 FerryBeam 要先退出（2.2）。
 - 确认 VPS 的安全组放行了 UDP 7842。
 - Mac 开发机的系统防火墙在开发期间被关掉了，测完后打开（`socketfilterfw --setglobalstate on`）。

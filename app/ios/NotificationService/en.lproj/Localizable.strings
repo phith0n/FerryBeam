@@ -1,0 +1,4 @@
+/* A push that cannot be shown in detail (also the lock-screen text when previews are hidden). Same as the app's notify.hidden. */
+"notify.hidden" = "New item";
+/* Several messages in one push. Same as notifyItems in lib/l10n/app_en.arb. */
+"notify.items" = "%d new messages";

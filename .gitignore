@@ -7,6 +7,7 @@
 /deploy/secrets/
 **/google-services.json
 **/service-account*.json
+**/AuthKey_*.p8
 # Flutter
 app/.dart_tool/
 app/build/

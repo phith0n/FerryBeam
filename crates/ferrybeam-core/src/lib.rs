@@ -49,6 +49,7 @@ pub use ble::{BleCommand, BleDriver, BleEvent};
 pub use config::TestOptions;
 pub use config::{NodeConfig, Tuning, OFFICIAL_RELAY, OFFICIAL_SERVER};
 pub use error::{Error, ErrorCode, Result};
+pub use ferrybeam_api::types::{PushProvider, PushRegistration};
 pub use keystore::{KeyProtector, PlainKeyProtector};
 pub use mailbox::{DeliveryError, MailboxMessage, NoDelivery, OfflineDelivery};
 pub use node::{EventStream, Node, PairingRequestInfo, MAX_FILES_PER_SEND, MAX_TIMELINE_PAGE};

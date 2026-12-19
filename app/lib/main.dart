@@ -16,6 +16,7 @@ import 'dev/flags.dart';
 import 'dev/test_hooks.dart';
 import 'launch_options.dart';
 import 'platform/ble_bridge.dart';
+import 'platform/ios_push.dart';
 import 'platform/real_platform_services.dart';
 import 'src/rust/api/node.dart' show defaultDirs;
 import 'src/rust/frb_generated.dart';
@@ -140,6 +141,11 @@ Future<void> main(List<String> args) async {
   if (Platform.isAndroid) {
     await platform.requestNotificationPermission();
     await platform.setMulticastLock(true);
+  }
+  if (Platform.isIOS && backend is RustBackend) {
+    // Does not ask the user anything: notification permission is still
+    // asked the first time a notification is due (docs/ios.md).
+    unawaited(IosPush(controller, backend, platform).start());
   }
   // After the notification question, never at the same time.
   await controller.enableBluetooth();

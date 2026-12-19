@@ -141,6 +141,18 @@ pub fn seal(ops: &[Op], msgs: &[Msg], recipient: &DeviceId, max_len: usize) -> R
     Ok(out)
 }
 
+/// The X25519 secret scalar that opens envelopes addressed to the holder of
+/// `secret` (the unclamped lower half of SHA-512 of the Ed25519 seed; X25519
+/// clamps it). A second implementation of [`open`] that only has this value
+/// (the iOS notification service extension,
+/// `app/ios/NotificationService/EnvelopeOpener.swift`) uses it to decrypt.
+/// It is the Ed25519 signing scalar too, so it is as powerful as the device
+/// key (it can sign as this device): keep it only where the identity key
+/// could be kept. The fixture `tests/data/envelope-v3.json` pins the format for it.
+pub fn open_key(secret: &SecretKey) -> Zeroizing<[u8; 32]> {
+    Zeroizing::new(secret.as_signing_key().to_scalar_bytes())
+}
+
 /// Decrypts an envelope addressed to the holder of `secret`. The items are
 /// returned as they are: verify each one (an item that does not verify is
 /// dropped alone).
@@ -189,7 +201,7 @@ mod tests {
     use crate::{
         msg::MsgBody,
         op::OpBody,
-        types::{CircleId, Platform},
+        types::{CircleId, ItemId, Platform},
     };
 
     fn op(author: &SecretKey, seq: u64, name: &str) -> Op {
@@ -219,6 +231,122 @@ mod tests {
             },
         )
         .unwrap()
+    }
+
+    // ------------------------------------------------- fixture for Swift
+
+    const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/envelope-v3.json");
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    /// The parties of the fixture: fixed seeds.
+    fn fixture_keys() -> (SecretKey, SecretKey) {
+        (
+            SecretKey::from_bytes(&[0x11; 32]),
+            SecretKey::from_bytes(&[0x22; 32]),
+        )
+    }
+
+    /// Regenerates `tests/data/envelope-v3.json` (the ephemeral key is
+    /// random, so the bytes change every time):
+    /// `cargo test -p ferrybeam-core --lib write_envelope_fixture -- --ignored`.
+    /// The iOS notification service extension checks its own decryption
+    /// against this file (`app/ios/NotificationService/check_opener.sh`).
+    #[test]
+    #[ignore]
+    fn write_envelope_fixture() {
+        let (author, recipient) = fixture_keys();
+        let rid = DeviceId::from(recipient.public());
+        let circle = CircleId::from_bytes([7; 16]);
+        let make = |stamp, to_all, body| {
+            Msg::create(&author, circle, stamp, vec![rid], to_all, body).unwrap()
+        };
+        let mut forged = make(
+            4,
+            false,
+            MsgBody::Text {
+                text: "forged".into(),
+            },
+        );
+        forged.signature[0] ^= 1;
+        let msgs = vec![
+            make(
+                1,
+                false,
+                MsgBody::Text {
+                    text: "你好，FerryBeam 👋\n第二行".into(),
+                },
+            ),
+            make(
+                2,
+                true,
+                MsgBody::File {
+                    name: "照片.jpg".into(),
+                    size: 12345,
+                    mime: "image/jpeg".into(),
+                    batch_id: None,
+                    rel_path: None,
+                    blake3: [9; 32],
+                },
+            ),
+            make(
+                3,
+                false,
+                MsgBody::Retract {
+                    target: ItemId {
+                        author: DeviceId::from(author.public()),
+                        seq: 1,
+                    },
+                },
+            ),
+            forged,
+        ];
+        let env = seal(&[op(&author, 1, "pc")], &msgs, &rid, MAX_ENVELOPE_BYTES).unwrap();
+        let json = serde_json::json!({
+            "comment": "Written by envelope::tests::write_envelope_fixture. Seeds are test-only.",
+            "recipient_seed": hex(&recipient.to_bytes()),
+            "recipient": rid.to_hex(),
+            "open_key": hex(open_key(&recipient).as_slice()),
+            "author": DeviceId::from(author.public()).to_hex(),
+            "envelope": ferrybeam_api::types::b64_encode(&env),
+            "expect": [
+                {"kind": "text", "to_all": false, "text": "你好，FerryBeam 👋\n第二行"},
+                {"kind": "file", "to_all": true, "name": "照片.jpg"},
+                {"kind": "retract", "to_all": false},
+            ],
+        });
+        std::fs::write(FIXTURE, serde_json::to_string_pretty(&json).unwrap() + "\n").unwrap();
+    }
+
+    /// The fixture still opens with today's code, and `open_key` is what
+    /// the Swift side derives: if this fails, the envelope format changed
+    /// and the extension must change with it.
+    #[test]
+    fn envelope_fixture_still_opens() {
+        let fixture: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(FIXTURE).unwrap()).unwrap();
+        let (author, recipient) = fixture_keys();
+        assert_eq!(fixture["recipient_seed"], hex(&recipient.to_bytes()));
+        assert_eq!(fixture["open_key"], hex(open_key(&recipient).as_slice()));
+        assert_eq!(fixture["author"], DeviceId::from(author.public()).to_hex());
+        let env = ferrybeam_api::types::b64_decode(fixture["envelope"].as_str().unwrap()).unwrap();
+        let parcel = open(&env, &recipient).unwrap();
+        assert_eq!(parcel.ops.len(), 1);
+        let msgs: Vec<Msg> = parcel
+            .msgs
+            .iter()
+            .filter_map(|m| Msg::verify(m).ok())
+            .collect();
+        assert_eq!(parcel.msgs.len(), 4);
+        assert_eq!(msgs.len(), 3, "the forged message must not verify");
+        assert_eq!(
+            msgs[0].body,
+            MsgBody::Text {
+                text: fixture["expect"][0]["text"].as_str().unwrap().into()
+            }
+        );
     }
 
     #[test]

@@ -310,6 +310,7 @@ fn message(token: &str, payload: PushPayload) -> PushMessage {
         recipient: DeviceId::from_bytes([9; 32]),
         provider: PushProvider::Fcm,
         token: token.to_string(),
+        topic: None,
         payload,
     }
 }
@@ -325,7 +326,7 @@ async fn sends_a_high_priority_data_message_with_the_spec_payload() {
     let mock = Mock::start().await;
     let sender = mock.sender();
     assert_eq!(sender.name(), "fcm");
-    assert!(sender.delivers());
+    assert!(sender.delivers(PushProvider::Fcm));
 
     let envelope = b"\x00\x01opaque envelope bytes\xff";
     sender
@@ -804,7 +805,8 @@ async fn without_credentials_the_noop_sender_is_used_and_everything_else_works()
     register(&a, &[b.device_id()], None).await;
     register(&b, &[a.device_id()], Some("some-token")).await;
 
-    assert!(!server.state.push.delivers());
+    let target = server.state.db.push_target(b.device_id()).await.unwrap();
+    assert!(!server.state.push.delivers(&target.unwrap()));
     a.post_envelope(b.device_id(), b"x".to_vec()).await.unwrap();
     assert_eq!(b.fetch_mailbox(None).await.unwrap().messages.len(), 1);
     // Wake is accepted (202) but honestly reports that nothing was sent.

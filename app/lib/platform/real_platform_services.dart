@@ -129,6 +129,12 @@ class RealPlatformServices implements PlatformServices {
     }
     if (Platform.isIOS) {
       _ios.setMethodCallHandler((call) async {
+        // The share extension (ios/ShareExtension), taken over by
+        // ios/Runner/SharedItems.swift when FerryBeam comes to the front.
+        if (call.method == 'onShare') {
+          final share = _decodeShare(call.arguments);
+          if (share != null) _shares.add(share);
+        }
         if (call.method == 'notificationTapped') {
           _onNotificationTapped(call.arguments);
         }
@@ -148,11 +154,18 @@ class RealPlatformServices implements PlatformServices {
   @override
   Stream<SharedPayload> get shares => _shares.stream;
 
+  /// Android: the share that launched the app. iOS: whatever the share
+  /// extension left while FerryBeam was not listening yet.
   @override
   Future<SharedPayload?> takeInitialShare() async {
-    if (!Platform.isAndroid) return null;
+    final channel = Platform.isAndroid
+        ? _android
+        : Platform.isIOS
+        ? _ios
+        : null;
+    if (channel == null) return null;
     return _decodeShare(
-      await _android.invokeMethod<Object?>('takeInitialShare'),
+      await channel.invokeMethod<Object?>('takeInitialShare'),
     );
   }
 
@@ -562,6 +575,30 @@ class RealPlatformServices implements PlatformServices {
       'settings': ?settingsLabel,
       'fileMenu': ?fileMenuLabel,
       'closeWindow': ?closeWindowLabel,
+    });
+  }
+
+  @override
+  Future<ApnsToken?> apnsToken() async {
+    if (!Platform.isIOS) return null;
+    final raw = await _ios.invokeMapMethod<String, Object?>('apnsToken');
+    final token = raw?['token'];
+    final topic = raw?['topic'];
+    if (token is! String || topic is! String) return null;
+    return ApnsToken(
+      token: token,
+      sandbox: raw?['sandbox'] == true,
+      topic: topic,
+    );
+  }
+
+  @override
+  Future<void> setNotificationKeys(NotificationKeys keys) async {
+    if (!Platform.isIOS) return;
+    await _ios.invokeMethod<void>('setNotificationKeys', {
+      'me': keys.me,
+      'key': Uint8List.fromList(keys.openKey),
+      'names': keys.names,
     });
   }
 

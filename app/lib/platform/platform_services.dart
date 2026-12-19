@@ -2,8 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 
-/// Text and files handed to the app from outside: the Android share sheet,
-/// or the clipboard.
+/// Text and files handed to the app from outside: the share sheet (Android,
+/// and the iOS share extension), or the clipboard.
 class SharedPayload {
   const SharedPayload({this.text, this.paths = const []});
 
@@ -124,7 +124,8 @@ abstract class PlatformServices {
 
   Future<void> init();
 
-  /// Shares that arrive while the app runs (Android share sheet).
+  /// Shares that arrive while the app runs (Android share sheet, iOS share
+  /// extension).
   Stream<SharedPayload> get shares;
 
   /// The share that launched the app, if any. Returns it once.
@@ -259,10 +260,63 @@ abstract class PlatformServices {
   /// keeps running after it goes to the background.
   Future<void> setTransferStatus(TransferStatus? status);
 
+  // iOS ---------------------------------------------------------------------
+
+  /// Registers with APNs (no question to the user) and answers this app's
+  /// device token; null when there is none (no network, simulator without
+  /// push, not iOS).
+  Future<ApnsToken?> apnsToken();
+
+  /// Hands the notification service extension what it needs to say who
+  /// sent what: this device's id, the key that opens envelopes for it and
+  /// the names of the other devices. Stored in the keychain shared with
+  /// the extension.
+  Future<void> setNotificationKeys(NotificationKeys keys);
+
   // Android -----------------------------------------------------------------
 
   /// Holds the Wi-Fi multicast lock mDNS discovery needs.
   Future<void> setMulticastLock(bool held);
+}
+
+/// An APNs device token with what the server needs to use it.
+class ApnsToken {
+  const ApnsToken({
+    required this.token,
+    required this.sandbox,
+    required this.topic,
+  });
+
+  /// Hex.
+  final String token;
+
+  /// The build talks to APNs' development environment
+  /// (`aps-environment = development`).
+  final bool sandbox;
+
+  /// The app's bundle identifier.
+  final String topic;
+
+  /// The core's provider name.
+  String get provider => sandbox ? 'apns-sandbox' : 'apns';
+}
+
+/// See [PlatformServices.setNotificationKeys].
+class NotificationKeys {
+  const NotificationKeys({
+    required this.me,
+    required this.openKey,
+    required this.names,
+  });
+
+  /// This device's id (hex).
+  final String me;
+
+  /// `envelope_open_key`, 32 bytes.
+  final List<int> openKey;
+
+  /// Device id (hex) → name, for every other member.
+  final Map<String, String> names;
 }
 
 /// Does nothing and reports a plain phone. For widget tests.
@@ -481,4 +535,17 @@ class NoopPlatformServices implements PlatformServices {
 
   @override
   Future<void> setMulticastLock(bool held) async => multicastLock = held;
+
+  /// What [apnsToken] answers.
+  ApnsToken? apns;
+
+  /// Every value passed to [setNotificationKeys].
+  final List<NotificationKeys> notificationKeys = [];
+
+  @override
+  Future<ApnsToken?> apnsToken() async => apns;
+
+  @override
+  Future<void> setNotificationKeys(NotificationKeys keys) async =>
+      notificationKeys.add(keys);
 }

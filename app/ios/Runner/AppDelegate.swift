@@ -32,6 +32,41 @@ import UserNotifications
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
+  // MARK: Push (PushSupport.swift)
+
+  override func application(
+    _ application: UIApplication,
+    didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
+  ) {
+    PushRegistrar.shared.registered(deviceToken)
+  }
+
+  override func application(
+    _ application: UIApplication,
+    didFailToRegisterForRemoteNotificationsWithError error: Error
+  ) {
+    PushRegistrar.shared.failed(error)
+  }
+
+  /// A background push: another device asked this one to come online
+  /// (`wake`, e.g. to fetch a file it sent). If FerryBeam was suspended it
+  /// now runs for a few seconds; the core re-checks its connections at once
+  /// and the normal sync does the rest. Alert pushes (`mail`) do not come
+  /// here: the notification service extension shows them.
+  override func application(
+    _ application: UIApplication,
+    didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+    fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
+  ) {
+    guard userInfo["t"] as? String == "wake" else {
+      completionHandler(.noData)
+      return
+    }
+    networkWatcher.poke()
+    // Time for a connection to come up; iOS allows about 30 seconds.
+    DispatchQueue.main.asyncAfter(deadline: .now() + 20) { completionHandler(.newData) }
+  }
+
   // FerryBeam only notifies while it is not in front (Dart checks); one
   // that lands just as it comes forward is not shown as a banner.
   override func userNotificationCenter(

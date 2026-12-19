@@ -85,6 +85,38 @@ pub struct PushTarget {
     pub provider: PushProvider,
     /// The registration token (secret; never log in full).
     pub token: String,
+    /// APNs: the app's bundle identifier (`apns-topic`). `None` for FCM.
+    pub topic: Option<String>,
+}
+
+impl PushTarget {
+    /// The `push_provider` column: the provider, for APNs followed by
+    /// `:<topic>` (`apns-sandbox:app.ferrybeam.dev`). Keeps the topic
+    /// without another column.
+    fn column_value(&self) -> String {
+        match &self.topic {
+            Some(topic) => format!("{}:{topic}", self.provider.as_str()),
+            None => self.provider.as_str().to_string(),
+        }
+    }
+
+    /// Inverse of [`PushTarget::column_value`]; `None` for anything else.
+    fn from_column(column: &str, token: String) -> Option<PushTarget> {
+        let (provider, topic) = match column.split_once(':') {
+            Some((provider, topic)) => (provider, Some(topic.to_string())),
+            None => (column, None),
+        };
+        let provider = PushProvider::parse(provider)?;
+        // APNs needs a topic, FCM has none.
+        if provider.is_apns() != topic.is_some() {
+            return None;
+        }
+        Some(PushTarget {
+            provider,
+            token,
+            topic,
+        })
+    }
 }
 
 impl std::fmt::Debug for PushTarget {
@@ -92,6 +124,7 @@ impl std::fmt::Debug for PushTarget {
         f.debug_struct("PushTarget")
             .field("provider", &self.provider)
             .field("token", &ferrybeam_api::types::redact_token(&self.token))
+            .field("topic", &self.topic)
             .finish()
     }
 }
@@ -287,7 +320,7 @@ impl Db {
                 }
             }
             let (provider, token) = match &record.push {
-                Some(push) => (Some(push.provider.as_str()), Some(push.token.as_str())),
+                Some(push) => (Some(push.column_value()), Some(push.token.as_str())),
                 None => (None, None),
             };
             tx.execute(
@@ -615,11 +648,8 @@ fn remove_device(c: &Connection, device: &DeviceId) -> rusqlite::Result<bool> {
 fn read_push_target(row: &rusqlite::Row<'_>) -> rusqlite::Result<Option<PushTarget>> {
     let provider: Option<String> = row.get(0)?;
     let token: Option<String> = row.get(1)?;
-    Ok(match (provider.as_deref(), token) {
-        (Some("fcm"), Some(token)) if !token.is_empty() => Some(PushTarget {
-            provider: PushProvider::Fcm,
-            token,
-        }),
+    Ok(match (provider, token) {
+        (Some(column), Some(token)) if !token.is_empty() => PushTarget::from_column(&column, token),
         _ => None,
     })
 }
@@ -677,6 +707,7 @@ mod tests {
             push: token.map(|t| PushTarget {
                 provider: PushProvider::Fcm,
                 token: t.into(),
+                topic: None,
             }),
             allow: allow.iter().map(|n| id(*n)).collect(),
         }
@@ -688,6 +719,23 @@ mod tests {
 
     const TTL: u64 = 1_000;
     const MAX: u64 = 100;
+
+    #[tokio::test]
+    async fn apns_target_keeps_environment_and_topic() {
+        let db = mem();
+        let mut rec = record(1, &[2], None);
+        let target = PushTarget {
+            provider: PushProvider::ApnsSandbox,
+            token: "ab01".into(),
+            topic: Some("app.ferrybeam.dev".into()),
+        };
+        rec.push = Some(target.clone());
+        db.upsert_device(rec, 10, 0).await.unwrap();
+        assert_eq!(db.push_target(id(1)).await.unwrap(), Some(target));
+        assert_eq!(PushTarget::from_column("apns", "t".into()), None);
+        assert_eq!(PushTarget::from_column("fcm:x", "t".into()), None);
+        assert_eq!(PushTarget::from_column("bogus", "t".into()), None);
+    }
 
     #[tokio::test]
     async fn upsert_replaces_everything() {

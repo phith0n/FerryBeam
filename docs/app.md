@@ -136,7 +136,8 @@ app/
 | `delete(item)` / `deleteEverywhere(item)` | `delete` / `delete_everywhere` | 只删本机 / 从所有当事设备删除 |
 | `settings()` / `setSettings()` | 同名 | `NodeSettings`：中转策略、自动下载上限、中转设置（`relayMode`：官方（= 没有选过）/ iroh 公共 / 自定义 + `relayUrl`）、服务端地址（`null` = 官方服务端） |
 | `relayConnected()` | `relay_connected()` | 此刻是否连着所选的中转；`AppController` 每 5 秒查一次 |
-| `setPushToken(token)` / `handlePush(payload)` | 同名 | `payload` 是 FCM data（`t` / `from` / `p`） |
+| `setPushToken(provider:, token:, topic:)` / `handlePush(payload)` | `set_push_token` / `handle_push` | `provider` 为 `fcm` / `apns` / `apns-sandbox`，`topic` 是 APNs 的 Bundle ID；`payload` 是 FCM data（`t` / `from` / `p`） |
+| `envelopeOpenKey()` | `envelope_open_key` | 只给 iOS 通知服务扩展（`lib/platform/ios_push.dart` 直接交给钥匙串） |
 | `events()` | `events()` | 广播流，不重放 |
 | `shutdown()` | 同名 | |
 
@@ -1253,9 +1254,17 @@ ios/
     KeyVault.swift              数据保护钥匙串里的 KEK（为什么与 macOS 不共用代码写在文件开头）
     NetworkWatcher.swift        NWPathMonitor → 桥接库的 ferrybeam_network_changed（与 macOS 同一份代码，多一个 poke）
     FilePicker.swift            "照片 / 文件"菜单，PHPicker 与文档选择器，选中的文件移进 Library/Caches/outbox
+    SharedItems.swift           分享扩展留在共享容器里的内容：文件移进 outbox，经 takeInitialShare / onShare 交给 Dart（2026-11-20）
+    Runner.entitlements         App Group（$(FB_APP_GROUP)：group.app.ferrybeam / group.app.ferrybeam.dev）
+  ShareExtension/               分享扩展（2026-11-20）：ShareViewController.swift、ShareBox.swift（两个 target 共用）、Info.plist、
+                                ShareExtension.entitlements、en / zh-Hans 的 Localizable.strings。见 docs/ios.md"分享扩展"
     Info.plist                  显示名 $(FB_DISPLAY_NAME)、FBKeychainAccessGroup、本地网络与相机用途说明、Bonjour 服务类型、
                                 （UIFileSharingEnabled / LSSupportsOpeningDocumentsInPlace 已于 2026-11-16 去掉，见第 11 节）
     en.lproj / zh-Hans.lproj    InfoPlist.strings（权限说明）、Localizable.strings（"照片 / 文件 / 取消"）
+    PushSupport.swift           APNs 令牌与环境（2026-11-20，docs/ios.md 第 4 步）；Runner.entitlements：aps-environment、App Group
+ios/NotificationService/        通知服务扩展：解开推送内嵌的信封显示"设备名：文字"（EnvelopeOpener / NotificationText /
+                                NotificationKeyStore，后者 Runner 也编进去）；check/check_opener.sh 在 Mac 上对照核心库样本
+lib/platform/ios_push.dart      把 APNs 令牌交给核心库、把开信封密钥和成员名字交给扩展
 lib/main.dart                   iOS 的平台枚举、桥接库路径、节点环境；iOS 上 enableMdns = false；带钩子必须是 dev 风味
 lib/platform/                   isIOS；app.ferrybeam/ios 通道；iosTestPaths（测试路径解析到数据容器）
 lib/ui/shell.dart               传输状态也同步给 iOS（决定后台收尾时长）；启动失败页在 iOS 上用"这台 iPhone"的文案
@@ -1286,6 +1295,7 @@ test/outbox_test.dart、test/app_controller_test.dart   Outbox 单元测试、�
 | 通知 | 本地通知，只在不在前台时发，第一次要发时请求权限；系统设了隐藏预览时锁屏只显示"收到新内容" |
 | 扫码 | `mobile_scanner`，相机权限说明已写 |
 | 粘贴 | 只读文字（`readClipboard` 在 iOS 上不读文件） |
+| 从别的应用分享进来 | 分享扩展把内容放进 App Group 共享容器并打开 FerryBeam，FerryBeam 弹出与 Android 相同的"发送给…？"对话框（docs/ios.md"分享扩展"） |
 
 ### 10.3 构建、安装、带参数启动
 
@@ -1338,10 +1348,29 @@ xcrun devicectl device process launch --device $DEV --terminate-existing app.fer
 | 设置页"文件保存位置" | 已验证（模拟器 + 组件测试） | 模拟器上显示"“文件” › 我的 iPhone › FerryBeam Dev"；组件测试覆盖 `Documents` 与其他目录两种情况。模拟器上节点也正常启动（钥匙串可用） |
 | 网络变化、后台收尾、通知、扫码、从照片 / 文件选、"文件"App 里看到收到的文件 | 已写未验证 | 需要人在手机上操作（切网络、按 Home 键、扫码、点选）。符号 `_ferrybeam_network_changed` 已导出 |
 
+**分享扩展**（2026-11-20，iOS 26.3 模拟器 iPhone 17，dev 风味的 debug 包；对端是命令行端，offline 策略，直连）：
+
+| 项 | 状态 | 证据 / 说明 |
+|---|---|---|
+| "照片"里选两张图片分享 | 已验证（模拟器） | 扩展用 `UIWindowScene.open` 打开了 FerryBeam，弹出"Send to Mac-CLI?"列出两张图，点 Send 后命令行端收到，SHA-256 一致 |
+| "文件"里分享一个 3 MB 文件、一个 .txt、一个 1 GB 文件 | 已验证（模拟器） | 三个都作为文件收到，哈希一致；.txt 没有被当成文字。1 GB：扩展 `phys_footprint` 峰值 45 MB，FerryBeam 在扩展打开它后 0.5 秒内取走 |
+| Safari 分享当前网页、另一个应用分享网址和纯文字 | 已验证（模拟器） | 命令行端收到网址文字和那段文字 |
+| FerryBeam 没在运行时分享 | 已验证（模拟器） | 重装后第一次分享：冷启动，经 `takeInitialShare` 取到 |
+| 对话框里点"取消" | 已验证（模拟器） | outbox 里没有留下文件；共享容器 `ShareInbox/` 每次取走后都是空的 |
+| 打不开 FerryBeam 时的卡片（中文系统） | 已验证（模拟器） | 把扩展的网址改成没注册的再签名：卡片显示"已准备好 / 打开 FerryBeam 就能发送。/ 好"；之后打开 FerryBeam 弹出"发送给"Mac-CLI"？"，发出 |
+| 真机 | 未验证 | 签名要机主先建 App ID / App Group（docs/ios.md"分享扩展 · 签名"） |
+| `flutter build ios --release --no-codesign` | 已验证 | 正式风味、真机架构编译通过；扩展的 Bundle ID `app.ferrybeam.ShareExtension`、App Group `group.app.ferrybeam`、网址 `ferrybeam`；单独编译扩展 target 没有警告。带签名的 `flutter build ios --release` 失败（Xcode 没登录账号，通配描述文件不带 App Groups），见 docs/ios.md |
+| `flutter analyze`、相关组件测试 | 已验证 | 无问题；新增"iPhone：分享进来的文件先给用户看，取消时删掉 outbox 副本"，与原有分享测试一起通过 |
+
+模拟器上的操作用 XCUITest 驱动（临时工程，没进仓库）。
+
 **手工检查清单**（给老板，dev 包或正式包都行）：第一次启动时"本地网络"框的文字（点允许）；"添加设备"里扫另一台设备的二维码
 （相机权限框文字）；"+" 弹出"照片 / 文件"，各发一个；在"文件"App → 我的 iPhone → FerryBeam 里看到收到的文件；
 传一个大文件时按 Home 键回到桌面，半分钟内传完的应该完成，传不完的回到 FerryBeam 后接着传；FerryBeam 在后台时另一台设备发文字，
-应该有通知（第一次会先问通知权限）；切换 Wi-Fi / 蜂窝后两边仍能互发。
+应该有通知（第一次会先问通知权限）；切换 Wi-Fi / 蜂窝后两边仍能互发；
+分享扩展（签名问题解决后）：在"照片"里选两张图、在"文件"里选一个文件、在 Safari 里分享当前网页、在备忘录里分享一条备忘录，
+各点"分享 → FerryBeam"，看 FerryBeam 是否自己打开并弹出"发送给…？"（没打开的话卡片会说"已准备好"，记下来），点发送后另一台收到；
+再试一个几百 MB 的视频，看"正在准备…"要多久。
 
 ## 11. 收到的文件存在应用内部（2026-11-16，分支 `internal-storage`）
 

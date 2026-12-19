@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'models.dart';
 
 export 'models.dart';
@@ -150,8 +152,19 @@ abstract interface class FerryBeamBackend {
   /// `node.set_settings(..)`.
   Future<void> setSettings(NodeSettings settings);
 
-  /// `node.set_push_token(token)`; `null` unregisters.
-  Future<void> setPushToken(String? token);
+  /// `node.set_push_token(..)`: [provider] is `fcm`, `apns` or
+  /// `apns-sandbox`, [topic] the app's bundle identifier (APNs only);
+  /// [token] `null` unregisters.
+  Future<void> setPushToken({
+    required String provider,
+    String? token,
+    String? topic,
+  });
+
+  /// `node.envelope_open_key()`: the 32-byte secret that opens mailbox
+  /// envelopes for this device. Only for the iOS notification service
+  /// extension, handed straight to the keychain.
+  Uint8List envelopeOpenKey();
 
   /// `node.check_presence()`: asks every connected device to answer now;
   /// silent ones are reported offline within seconds (the app calls it

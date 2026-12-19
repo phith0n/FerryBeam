@@ -259,6 +259,8 @@ pub struct PushConfig {
     pub concurrency: usize,
     /// FCM settings.
     pub fcm: FcmConfig,
+    /// APNs settings.
+    pub apns: ApnsConfig,
 }
 
 impl Default for PushConfig {
@@ -267,6 +269,50 @@ impl Default for PushConfig {
             queue_size: 1024,
             concurrency: 16,
             fcm: FcmConfig::default(),
+            apns: ApnsConfig::default(),
+        }
+    }
+}
+
+/// `[push.apns]`
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ApnsConfig {
+    /// Path to the APNs authentication key (`AuthKey_<key id>.p8`, created
+    /// at developer.apple.com > Keys). Empty = no APNs (pushes to iOS
+    /// devices are only logged).
+    pub key_file: String,
+    /// The key's 10-character Key ID.
+    pub key_id: String,
+    /// The 10-character Team ID of the developer account.
+    pub team_id: String,
+    /// Bundle identifiers (`apns-topic`) pushes may be sent to. A device
+    /// registers its own bundle identifier; others are not sent to.
+    pub bundle_ids: Vec<String>,
+    /// APNs production origin. Only changed for tests.
+    pub production_base: String,
+    /// APNs development (sandbox) origin. Only changed for tests.
+    pub sandbox_base: String,
+    /// Timeout of one HTTP request to Apple.
+    pub timeout_secs: u64,
+    /// `apns-expiration` of `mail` pushes, seconds from now.
+    pub mail_ttl_secs: u64,
+    /// `apns-expiration` of `wake` pushes, seconds from now.
+    pub wake_ttl_secs: u64,
+}
+
+impl Default for ApnsConfig {
+    fn default() -> Self {
+        ApnsConfig {
+            key_file: String::new(),
+            key_id: String::new(),
+            team_id: "365SB2575S".to_string(),
+            bundle_ids: vec!["app.ferrybeam".to_string(), "app.ferrybeam.dev".to_string()],
+            production_base: "https://api.push.apple.com".to_string(),
+            sandbox_base: "https://api.sandbox.push.apple.com".to_string(),
+            timeout_secs: 10,
+            mail_ttl_secs: 24 * 60 * 60,
+            wake_ttl_secs: 5 * 60,
         }
     }
 }
@@ -465,6 +511,22 @@ impl Config {
         if self.push.fcm.timeout_secs == 0 {
             return invalid("push.fcm.timeout_secs must be greater than 0");
         }
+        let apns = &self.push.apns;
+        if apns.timeout_secs == 0 {
+            return invalid("push.apns.timeout_secs must be greater than 0");
+        }
+        if !apns.key_file.trim().is_empty() {
+            let ten_alnum = |s: &str| s.len() == 10 && s.bytes().all(|b| b.is_ascii_alphanumeric());
+            if !ten_alnum(&apns.key_id) {
+                return invalid("push.apns.key_id must be the 10-character Key ID of the key");
+            }
+            if !ten_alnum(&apns.team_id) {
+                return invalid("push.apns.team_id must be the 10-character Team ID");
+            }
+            if apns.bundle_ids.is_empty() {
+                return invalid("push.apns.bundle_ids must list at least one bundle identifier");
+            }
+        }
         if let Some(internal) = self.server.internal_listen {
             // Port 0 means "pick any free port", so two such listeners never clash.
             if internal == self.server.listen && internal.port() != 0 {
@@ -661,6 +723,8 @@ mod tests {
             "[server]\ntrusted_proxy_header = \"X-Forwarded-For\"",
             "[server]\ntrusted_proxy_header = \"bad header\"\ntrusted_proxies = [\"10.0.0.1/32\"]",
             "[server]\nlisten = \"127.0.0.1:1\"\ninternal_listen = \"127.0.0.1:1\"",
+            "[push.apns]\nkey_file = \"k.p8\"\nkey_id = \"short\"",
+            "[push.apns]\nkey_file = \"k.p8\"\nkey_id = \"ABCDE12345\"\nbundle_ids = []",
         ] {
             assert!(
                 matches!(Config::from_toml(text), Err(ConfigError::Invalid(_))),

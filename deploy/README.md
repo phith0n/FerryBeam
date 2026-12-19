@@ -91,6 +91,10 @@ git archive --format=tar HEAD Cargo.toml Cargo.lock .dockerignore crates deploy 
 
 **接入 FCM 推送**：服务账号 JSON 放到 `secrets/fcm.json`（`chmod 644`，容器内是 uid 65532），`.env` 设 `FCM_SERVICE_ACCOUNT_FILE=/secrets/fcm.json`，`docker compose up -d server`。
 
+**接入 APNs 推送（iPhone）**：开发者网站下载的 `AuthKey_<Key ID>.p8` 放到 `secrets/`（`chmod 644`），`.env` 设
+`APNS_KEY_FILE=/secrets/AuthKey_<Key ID>.p8`、`APNS_KEY_ID=<Key ID>`，`docker compose up -d server`。同一把密钥同时用于开发环境和正式环境，
+按设备登记的环境分别发往 Apple 的两台主机。详见 `docs/server.md` 第 3.1 节。
+
 **其他服务端参数**：见 `crates/ferrybeam-server/src/config.rs`，在 `docker-compose.yml` 的 `server.environment` 里加 `FERRYBEAM__<段>__<键>`。`docker compose run --rm --no-deps server --check` 打印最终配置（秘密已遮盖）。
 
 **中转从测试证书切到正式证书**：`.env` 设 `RELAY_PROD_TLS=true`，然后 `docker compose stop relay && docker volume rm ferrybeam_relay-certs && docker compose up -d relay`。

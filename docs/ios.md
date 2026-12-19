@@ -52,16 +52,18 @@
   刚选好、还在准备发送的文件留的余量）。**不**在"现有成员都下载完"时删：以后加入的设备可能还要。
   Android 后来（ea925c7）并入了同一套清理规则：分享进来的和用"+"选的文件都放在 `cache/outbox/<n>/`，由 `outbox.dart` 清理；
   真机上的效果还没验证（见 `docs/app.md`"Android 发送文件副本的清理"）。
+  从别的应用分享进来的文件（第 5 步的分享扩展）也由主应用移进同一个 `Library/Caches/outbox/<n>/`，走同一套清理规则，见下文"分享扩展"。
 - **后台**：进入后台时 `beginBackgroundTask` 申请时间（约 30 秒）；有传输时一直持有到传完或时间用完，
   没有传输时 5 秒后（让刚发的文字同步完）就交还。时间用完后系统挂起应用，`.fbpart` 留着，回到前台时
   `NetworkWatcher.poke()` 让核心库重查连接，下载自动续传。更长的后台传输需要别的机制（`BGContinuedProcessingTask` 等），没有做。
 - **通知**：只在应用不在前台时发（与其他平台一致），第一次需要发时才请求权限。所有通知属于同一个类别，带
   `hiddenPreviewsBodyPlaceholder`（"收到新内容" / "New item"）：用户在系统里设了不显示预览时，锁屏上只显示这句，
-  不露出文件名或文字内容。不加应用自己的开关。应用被挂起后不会再有通知，
-  后台收文字要等第 4 步（APNs）。
+  不露出文件名或文字内容。不加应用自己的开关。应用被挂起或没运行时，别的设备经信箱发来的内容由 APNs 推送 +
+  通知服务扩展提醒（第 4 步，见下文"后台推送与通知服务扩展"）。
 - **设备名**：`UIDevice.current.name`。iOS 16 起没有特殊权限时只返回"iPhone"，所以默认设备名就是"iPhone"。
 - **签名**：自动签名，团队 365SB2575S，Xcode 选用现有的"iOS Team Provisioning Profile: *"。开发描述文件签的包一定带
   `get-task-allow`（允许挂调试器），Xcode 不允许在开发描述文件下去掉它；真正分发时用的分发描述文件本身不带。
+  **2026-11-20 起（分享扩展）需要显式 App ID 和 App Group**，通配描述文件不再够用，见下文"分享扩展 · 签名"。
 - **带测试钩子的包是 `dev` 风味**：Bundle ID `app.ferrybeam.dev`、显示名"FerryBeam Dev"，独立的数据容器和钥匙串访问组；
   带钩子却不是 `dev` 风味的包一启动就退出。`dev` 风味在前台时关掉自动锁屏（`isIdleTimerDisabled`），免得慢速测试传输中途被挂起；正式包不这样做。
 
@@ -108,9 +110,153 @@ outbox 里的副本不被任何条目引用，只按时间清理。更新后路�
 1. ~~工具链最小验证~~（完成）。局域网发现的格式：见上文，iOS 先关闭 mDNS。
 2. ~~前台功能~~：配对、收发文字和文件、与 Mac 互通已实测；与 Android / Windows / 命令行端互通由测试工程师的脚本验收。
 3. 局域网发现接入 Bonjour 或申请组播权限；"本地网络"权限的说明时机（见上文，需要核心库配合）。
-4. 后台推送与通知服务扩展；服务端增加 APNs。
-5. 分享扩展（需要 App Group，现有的通配描述文件不支持，要建显式 App ID）。
+4. ~~后台推送与通知服务扩展；服务端增加 APNs~~（代码完成 2026-11-20，真实推送未验证，见下文"后台推送与通知服务扩展"）。
+5. ~~分享扩展~~（2026-11-20 写完，模拟器上实测通过；真机签名要机主先建 App ID / App Group，见下文"分享扩展"）。
 6. 上架所需的隐私说明与审核材料（包括出口合规声明 `ITSAppUsesNonExemptEncryption`，没有替公司填）。
+
+## 分享扩展（第 5 步，2026-11-20）
+
+结论：在任何应用里点"分享 → FerryBeam"，FerryBeam 自己打开，弹出和 Android 上一样的"发送给 Mac？"（多台设备时是选设备），
+点"发送"就发出。照片 / 视频（可多张）、任意文件、文字、网址都支持。iOS 26.3 模拟器上从"照片""文件"、Safari 和一个分享文字的应用
+实测通过，对端是命令行端，文件哈希一致。真机还没装过（签名见下）。
+
+### 用户看到的流程
+
+1. 在"照片"里选一张或几张，点分享，在应用一栏点 FerryBeam（第一次可能要在"更多"里找到它）。
+2. 分享面板上出现一张小卡片"正在准备…"（复制通常不到一秒，大视频从"照片"导出时会久一些，可以点"取消"）。
+3. FerryBeam 打开，弹出"发送给"Mac"？"并列出要发的内容；有多台设备时是选择"所有设备"或其中一台（默认上次选的）。点"发送"。
+4. 点"取消"就什么都不发，复制的副本随即删掉。
+
+如果 FerryBeam 没能被自动打开（见下文"打开主应用"），卡片改为"已准备好 · 打开 FerryBeam 就能发送。"，点"好"关掉；
+之后用户自己打开 FerryBeam 时同样弹出第 3 步的对话框。还没配对过任何设备时，FerryBeam 打开后提示"还没有其他设备"，副本删掉。
+
+### 技术方案
+
+```
+ios/ShareExtension/
+  ShareViewController.swift   扩展的全部界面和逻辑（UIKit，无故事板）：取内容 → 写进共享容器 → 打开主应用
+  ShareBox.swift              共享容器的布局和清单格式；同时编进扩展和 Runner
+  Info.plist                  激活规则、FBAppGroup、FBURLScheme
+  ShareExtension.entitlements App Group
+  en.lproj / zh-Hans.lproj    Localizable.strings（卡片上的几句话）
+ios/Runner/SharedItems.swift  主应用：从共享容器取走内容，文件移进 outbox，交给 Dart
+ios/Runner/Runner.entitlements  App Group（推送那边会在同一文件加 aps-environment）
+```
+
+- **扩展里不加载 Rust 核心库**，只做交接：扩展内存上限约 120 MB、启动要快，而且文件要由主应用在对方下载完之前一直提供。
+  实测 1 GB 文件：扩展从启动到打开主应用约 6 秒（含点选），`phys_footprint` 峰值 45 MB。
+- **共享容器**（App Group `group.app.ferrybeam`，dev 风味 `group.app.ferrybeam.dev`）里的布局：
+  `ShareInbox/pending/<id>/` 是扩展正在写的，`ShareInbox/ready/<id>/` 是写完的（`share.json` 清单 + 每个文件一个子目录 `<n>/<原名>`）。
+  写完后整个目录一次改名进 `ready/`，主应用永远看不到写了一半的分享。
+- **取内容**（每个附件按这个顺序）：图片 / 视频 → 原始文件（HEIC 仍是 HEIC）；文件网址 → 文件；网页网址 → 网址文字；
+  纯文字 → 文字（但带文件名的纯文字，例如"文件"里的 .txt，当作文件）；其他 → 文件。
+  有文件时文字丢掉（多半是配文），与 Android 相同。只在内存里的图片（如编辑过的截图）取其数据写成文件。
+- **大文件**：`FileManager.copyItem`，在 APFS 上是克隆（不读数据、几乎瞬间），跨卷时分块复制，不整个读进内存。
+- **主应用取走**：FerryBeam 每次回到前台（`didBecomeActive`）和 Dart 第一次问（`takeInitialShare`）时看 `ready/`：
+  文件移进 `Library/Caches/outbox/<n>/<原名>`（同一卷，是改名），然后删掉条目。之后与 Android 的分享完全同一条路：
+  `shell.dart` 的 `_onShare` → `sendFromOutside(confirm: true)`，用户取消时 `_discardShareCopies` 删掉副本，
+  发出后核心库把文件移进 `files/sent/`，剩下的空目录由 `outbox.dart` 在下次启动时清掉（一小时规则）。
+  主应用还删掉 `pending/` 里一小时以上没动过的条目（扩展复制到一半被系统结束时留下的）。共享容器里不长期留任何东西。
+- **打开主应用**：扩展先在自己窗口的场景上调 `UIWindowScene.open(url)`（`ferrybeam://share`，dev 风味 `ferrybeam-dev://share`）。
+  依据：本机 iOS 26.2 SDK 头文件里 `UIScene.openURL:options:completionHandler:` 没有标"扩展不可用"（`UIApplication.sharedApplication`
+  标了 `NS_EXTENSION_UNAVAILABLE_IOS`）；iOS 26.3 模拟器上实测它返回成功并打开了 FerryBeam。苹果文档写明的
+  `NSExtensionContext.open` 只给 Today 小组件等用，实测在分享扩展里返回失败，保留为第二次尝试。
+  **没有用**沿响应链找 `UIApplication` 再 `open` 的做法：那是绕过限制，审核有被拒的风险。两次都失败就显示"已准备好"卡片。
+  网址不带任何数据（内容都在共享容器里），所以别的应用或网页用这个网址打开 FerryBeam 也只是打开它；
+  `Info.plist` 设了 `FlutterDeepLinkingEnabled = false`，Flutter 不会把网址当成页面路由。
+- **为什么不在扩展里选设备**：那要把设备列表同步进共享容器，扩展里另做一套选择界面；既然能打开主应用，就复用现有的确认对话框，
+  与 Android 一致，也只有一处要维护。
+
+### 没把握 / 没做
+
+- **真机上 `UIWindowScene.open` 能否打开主应用没验证**（只在模拟器上）。不能时用户会看到"已准备好"卡片，流程仍走得通，只是多一步。
+  也没有更早的 iOS 版本（部署目标是 15）的模拟器可测。审核是否接受这个调用没有把握，属于公开接口，风险比响应链低。
+- 一次分享多于 100 个附件时系统不显示 FerryBeam（激活规则上限 100）。
+- 分享进来的文件在 FerryBeam 打开前不受大小限制（以后的免费档文件大小限制由发送流程执行，不在扩展里）。
+- 用户从没打开过 FerryBeam、或者 FerryBeam 没被打开时，`ready/` 里的内容一直留着，等下次打开 FerryBeam 时弹出。没有过期删除。
+
+### 签名（需要机主做）
+
+加了 App Group 之后，现有通配描述文件"iOS Team Provisioning Profile: *"不够用，**真机包在机主做完下面的事之前签不了名**
+（模拟器不受影响）。本机 `flutter build ios --release` 报 "No Accounts"：这台 Mac 的 Xcode 没登录 Apple 账号，自动签名没法替我们注册。
+任选一种：
+
+1. 在 Xcode → Settings → Accounts 登录团队 365SB2575S 的 Apple 账号，然后在 `app/` 下运行一次
+   `flutter build ios --release` 和 `flutter build ios --release --flavor dev`（或在 Xcode 里各构建一次 Runner / dev 方案），
+   自动签名会注册下面的 App ID 和 App Group 并生成描述文件；
+2. 或在 developer.apple.com 手动建：App ID `app.ferrybeam`、`app.ferrybeam.ShareExtension`、`app.ferrybeam.dev`、
+   `app.ferrybeam.dev.ShareExtension`（都勾 App Groups），App Group `group.app.ferrybeam`、`group.app.ferrybeam.dev`，
+   把正式的两个 App ID 关联到 `group.app.ferrybeam`、dev 的两个关联到 `group.app.ferrybeam.dev`；再把 iPhone 加进描述文件。
+   推送那边的 `app.ferrybeam.NotificationService` / `app.ferrybeam.dev.NotificationService` 可以同时建。
+
+改用显式 App ID 后，钥匙串访问组 `365SB2575S.app.ferrybeam` 不变，已有数据不受影响（发布前也不做兼容）。
+
+## 后台推送与通知服务扩展（第 4 步，2026-11-20）
+
+目标：iPhone 上的 FerryBeam 被挂起或没在运行时，别的设备发来的内容也有通知，并尽量写明"设备名：文字开头"。
+
+### 怎么工作
+
+1. **登记**：节点启动后，`lib/platform/ios_push.dart` 向 Swift 要 APNs 令牌（`PushSupport.swift`，`registerForRemoteNotifications`，
+   不问用户），交给核心库 `set_push_token(PushRegistration::apns(令牌, Bundle ID, 是否开发环境))`，核心库随登记发给服务端。
+   开发 / 正式环境看包里 `embedded.mobileprovision` 的 `aps-environment`（App Store 包没有描述文件，算正式环境；模拟器算开发环境）。
+2. **服务端**：对方投递信封后，服务端给 APNs 发一条 `mail` 提醒推送（`mutable-content`，提示文字只是应用里的字符串键
+   `notify.hidden`，即"收到新内容"），信封不超过 2250 字节时原样内嵌在推送里（`p`）。唤醒请求发后台推送（`wake`）。见 `docs/server.md` 3.1。
+3. **通知服务扩展**（`ios/NotificationService/`）：收到 `mail` 推送后，用主应用存在共享钥匙串里的开信封密钥解开内嵌的信封，
+   逐条校验消息签名，只认发送方是已知成员的消息，按应用自己的通知的写法改成"标题 = 设备名，正文 = 文字（超过 300 字截断）/
+   文件名 / N 条新消息"，点通知打开对应的对话。其他情况一律保留通用的"收到新内容"：信封太大没内嵌、钥匙串读不到
+   （重启后还没解锁过、应用从没启动过）、发送方不认识、解不开、只有成员变更或撤回。从不显示错误或技术词。
+4. **回到应用**：推送只用于提醒和唤醒，扩展不保存任何东西；应用回到前台后照常同步（读信箱、直连），消息照常出现。
+   后台推送 `wake` 到达时（应用被挂起时会被短暂唤醒）调 `NetworkWatcher.poke()` 让核心库立即重查连接，20 秒后交还。
+
+### 方案取舍：扩展里不放 Rust 核心库
+
+扩展的内存上限约 24 MB、时限约 30 秒。完整的核心库（iroh、SQLite、tokio）放进扩展风险高，而且要么链接 Flutter 插件的动态框架
+（会连带 Flutter.framework），要么另起一套 cargo 构建（iOS 上要锁 libc，构建时间和磁盘再翻一倍）。扩展真正需要的只是
+"解一个信封 + 验签名"，所以用 CryptoKit 在 Swift 里重写了这一小块（`EnvelopeOpener.swift`，约 250 行，含一个只支持单块输入的
+BLAKE3 derive_key 和只读需要字段的 protobuf 解析）。两份实现靠固定样本保持一致：核心库测试写出并检查
+`crates/ferrybeam-core/tests/data/envelope-v3.json`（信封格式一变 `envelope_fixture_still_opens` 就失败），
+`ios/NotificationService/check/check_opener.sh` 在 Mac 上用同一个样本检查 Swift 实现（解密、伪造签名被丢弃、篡改被拒、措辞）。
+
+**扩展拿到的密钥**：核心库新增的 `envelope_open_key()`（X25519 私钥，用来解密发给本机的信封）。它同时就是 Ed25519 签名用的私有标量，**可以以本机名义签名，敏感程度等同设备私钥**，所以保护级别与身份密钥相同，绝不能放进共享容器文件、UserDefaults 或日志（独立审查者 2026-11-20 指出原说法有误）。
+和其他成员的名字、本机 ID 一起放在一个钥匙串项里（`NotificationKeyStore.swift`，两个 target 共用）：访问组是 App Group
+（`group.app.ferrybeam` / `group.app.ferrybeam.dev`，App Group 本身就是钥匙串访问组，不需要另加 `keychain-access-groups`），
+`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`、不同步。主应用自己的身份 KEK 仍在原来的 `<团队>.<Bundle ID>` 访问组，没动。
+
+### 已知的不足（没做）
+
+- **大于 2250 字节的信封**（长文字、一次发很多条）不内嵌，扩展只显示"收到新内容"。要显示内容，扩展得自己签名请求去读信箱
+  （又一份签名代码，还要处理与主应用同时读信箱），没做。
+- **只有成员变更或撤回的信封**也会弹一条"收到新内容"：扩展不能把通知吞掉，除非向苹果申请
+  `com.apple.developer.usernotifications.filtering` 权限（要填申请表）。这类信封很少（配对、改名、移除、"从所有设备删除"时对离线的 iPhone）。
+  另一个办法是让服务端对这类信封不推送，但服务端看不到内容，要发送方在投递时标记，改协议，没做。
+- **通知权限的时机没改**：仍是第一次需要发本地通知时才问。从没问过权限的 iPhone 收不到推送的提醒（令牌照样登记，推送照样发，系统不显示）。
+  要不要在别的时机（例如第一次配对成功后）就问，请主管决定。
+- 应用被用户从多任务里划掉后，后台推送 `wake` 不会唤醒它（系统规定）；`mail` 提醒不受影响。
+
+### 验证情况
+
+| 项目 | 结果 |
+|---|---|
+| Swift 解密与措辞对照核心库样本（`check_opener.sh`，Mac） | 通过：3 条消息解开，伪造签名的被丢弃，篡改任一字节被拒，长文本截断、多条、对话目标都对 |
+| 模拟器（iOS 26.3，dev 风味带测试钩子）：主应用把密钥写进 App Group 钥匙串 | 通过：钥匙串里出现 `agrp=group.app.ferrybeam.dev` 的项，配对后名字更新 |
+| 模拟器：与命令行端配对后，用核心库给这台模拟器封装的真实信封，在应用进程里走"读钥匙串 → 解信封 → 措辞" | 通过：标题"MacCLI"、正文为发送的文字；没有 `p`、篡改、发送方不对三种都回落为通用文字（临时代码，测完已删） |
+| 模拟器拿到 APNs 令牌 | 通过：160 个十六进制字符，开发环境，topic `app.ferrybeam.dev` |
+| 模拟器上 `xcrun simctl push` 触发扩展 | **做不到**：Xcode 26 的 `simctl push` 由 CoreSimulatorBridge 直接把通知加进通知中心，不经过 apsd，扩展不会被调用（日志可见）。要在模拟器上看扩展真的改写通知，需要用 `.p8` 从 APNs 开发环境真推一条到模拟器的令牌 |
+| 真机 | **签不了名**：加了 App Group 和推送后，现有通配描述文件不够用，而这台 Mac 的 Xcode 没登录 Apple 账号，自动签名没法注册显式 App ID（`No Accounts`） |
+| 服务端对真实 APNs | 没有 `.p8`，只对模拟的 Apple HTTP/2 服务端测过 |
+
+### 机主要做的事
+
+1. **Xcode 登录开发者账号**：Xcode → Settings → Accounts → "+" → Apple Account，登录团队 365SB2575S 所在的账号。
+   之后用 `-allowProvisioningUpdates` 构建（或在 Xcode 里打开 `ios/Runner.xcworkspace` 构建一次），Xcode 会自动在开发者网站注册
+   `app.ferrybeam`、`app.ferrybeam.NotificationService`、`app.ferrybeam.dev`、`app.ferrybeam.dev.NotificationService` 四个显式 App ID、
+   两个 App Group（`group.app.ferrybeam`、`group.app.ferrybeam.dev`），打开 Push Notifications 能力并生成描述文件。
+   （不想让 Xcode 自动做，也可以在开发者网站手动建这些，再下载描述文件。）
+2. **创建 APNs 密钥 `.p8`** 并配置到服务端：步骤见 `docs/server.md` 3.1"机主要做的事"。
+3. 两件都做完后，真机验证（只装 dev 风味）：dev 包与 Mac 配对 → 关掉 iPhone 上的 FerryBeam（或锁屏等它被挂起）→
+   Mac 发一句话 → iPhone 应弹出"Mac 的名字：那句话"；发一个 3 KB 以上的长文字 → 应弹出"收到新内容"；打开应用后两条都在。
+   dev 包登记的是开发环境（`apns-sandbox`），服务端会发往 `api.sandbox.push.apple.com`。
 
 ## 没有局域网自动发现时的影响（供取舍时参考）
 
