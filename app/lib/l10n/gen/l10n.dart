@@ -1105,6 +1105,18 @@ abstract class L10n {
   /// **'One device’s records do not match the others. To be safe, remove it under Devices and add it again.'**
   String get errMemberForked;
 
+  /// No description provided for @errSyncStalled.
+  ///
+  /// In en, this message translates to:
+  /// **'Syncing with one device is stuck for now. FerryBeam will keep trying. If it stays stuck, remove that device under Devices and add it again.'**
+  String get errSyncStalled;
+
+  /// No description provided for @errLogRewound.
+  ///
+  /// In en, this message translates to:
+  /// **'This device has fewer records than your other devices remember. It may have been restored from an old backup. To avoid problems, start over as a new device in Settings, then add it again.'**
+  String get errLogRewound;
+
   /// No description provided for @errRemoveFailed.
   ///
   /// In en, this message translates to:

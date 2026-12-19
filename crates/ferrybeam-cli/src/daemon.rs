@@ -263,7 +263,7 @@ impl Printer {
                 code,
                 message,
                 item,
-                ..
+                device,
             } => {
                 let at = item
                     .map(|i| format!(" [{}]", short_item(&i)))
@@ -278,11 +278,13 @@ impl Printer {
                         "{now} 建议：运行 `ferrybeam leave` 退出，再在圈内另一台设备上 `ferrybeam ticket`，本机重新 `ferrybeam join`"
                     ),
                     ErrorCode::MemberForked => {
-                        let who = message
-                            .split(|c: char| !c.is_ascii_hexdigit())
-                            .find(|w| w.len() >= 10)
-                            .unwrap_or("<设备>");
+                        let who = device.map(|d| d.short()).unwrap_or_else(|| "<设备>".into());
                         println!("{now} 建议：运行 `ferrybeam remove {who}` 把它移出设备圈");
+                    }
+                    ErrorCode::SyncStalled => {
+                        if let Some(d) = device {
+                            println!("{now} 与设备 {} 的同步在等待它补发移除凭证", d.short());
+                        }
                     }
                     _ => {}
                 }

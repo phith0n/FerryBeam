@@ -196,6 +196,8 @@
   "errRemoved": "This device is no longer linked with your other devices. Everything on it is still here; add it again to keep using it.",
   "errNotRecognized": "Your other devices no longer recognise this one. Add it again.",
   "errMemberForked": "One device’s records do not match the others. To be safe, remove it under Devices and add it again.",
+  "errSyncStalled": "Syncing with one device is stuck for now. FerryBeam will keep trying. If it stays stuck, remove that device under Devices and add it again.",
+  "errLogRewound": "This device has fewer records than your other devices remember. It may have been restored from an old backup. To avoid problems, start over as a new device in Settings, then add it again.",
   "errRemoveFailed": "That device could not be removed. Try again in a moment.",
   "retry": "Try again",
   "view": "View",

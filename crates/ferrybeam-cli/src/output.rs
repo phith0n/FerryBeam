@@ -142,6 +142,12 @@ pub fn describe(code: ErrorCode) -> &'static str {
         }
         ErrorCode::MailboxFull => "对方的服务端信箱已满，稍后自动重试",
         ErrorCode::MailboxForbidden => "服务端拒绝向该设备投递（对方未登记或已不在圈内）",
+        ErrorCode::SyncStalled => {
+            "与某个成员的同步卡住：它的内容引用了本机还没有的移除凭证，已请求补发，稍后自动重试"
+        }
+        ErrorCode::LogRewound => {
+            "本机日志比其他设备记得的短，像是数据目录从旧备份恢复过；请 ferrybeam leave 后删除数据目录重新配对"
+        }
         _ => "",
     }
 }
