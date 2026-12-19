@@ -67,6 +67,7 @@ Current version: **1.3.1**.
 | iPhone | [App Store](https://apps.apple.com/app/id6838398416) | iOS 15 or later |
 | Android | [FerryBeam.apk](https://dl.ferrybeam.com/android/FerryBeam.apk) | Android 7.0 or later; Bluetooth needs Android 12. Not on Google Play yet |
 | Web | [web.ferrybeam.com](https://web.ferrybeam.com) | A recent browser; nothing to install |
+| Command line | [macOS](https://dl.ferrybeam.com/cli/ferrybeam-macos-universal.tar.gz) · [Windows](https://dl.ferrybeam.com/cli/ferrybeam-windows-x64.zip) · [Linux x86-64](https://dl.ferrybeam.com/cli/ferrybeam-linux-x64.tar.gz) · [Linux ARM64](https://dl.ferrybeam.com/cli/ferrybeam-linux-arm64.tar.gz) | For scripts and servers; see the [CLI reference](docs/reference/cli.md) |
 
 The apps tell you when a new version is out. On Windows (installer) and Mac, one click installs it; on Android the
 app downloads it and your phone asks to install it; the iPhone app updates through the App Store. Everything is also
@@ -131,6 +132,7 @@ Threat model and details: [docs/architecture/security.md](docs/architecture/secu
 | iOS (iPhone) | App | Share extension, push notifications; Bluetooth while the app is open; no automatic local discovery |
 | Android | App | Share sheet, background transfers, Bluetooth |
 | Web | [web.ferrybeam.com](https://web.ferrybeam.com) | Connects through the relay only, so files up to 100 MiB; online while its tab is open; no Bluetooth or notifications |
+| Command line | `ferrybeam` | Windows, macOS, Linux; for scripts and servers; everything except Bluetooth |
 
 The apps are built with Flutter on the shared Rust core; the web app runs the same core as WebAssembly.
 
