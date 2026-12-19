@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="web/public/favicon.svg" alt="FerryBeam logo" width="96" height="96">
+  <img src="docs/images/logo.svg" alt="FerryBeam logo" width="96" height="96">
 </p>
 
 <h1 align="center">FerryBeam</h1>
