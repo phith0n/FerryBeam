@@ -6,6 +6,7 @@
 
 #include <memory>
 
+#include "ble_link.h"
 #include "desktop_integration.h"
 #include "win32_window.h"
 
@@ -36,6 +37,9 @@ class FlutterWindow : public Win32Window {
 
   // Tray, single instance, autostart. Created after the Flutter view.
   std::unique_ptr<DesktopIntegration> desktop_;
+
+  // Bluetooth LE for the core library (app.ferrybeam/ble).
+  std::unique_ptr<BleLink> ble_;
 
   bool start_hidden_ = false;
 };

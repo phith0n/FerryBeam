@@ -57,7 +57,9 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).also {
+        // The `app.ferrybeam/ble` channel (BleLink.kt).
+        flutterEngine.plugins.add(BleLink.Plugin())
+        channel =MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).also {
             it.setMethodCallHandler { call, result ->
                 when (call.method) {
                     "takeInitialShare" -> {

@@ -15,6 +15,7 @@ import 'backend/rust_backend.dart';
 import 'dev/flags.dart';
 import 'dev/test_hooks.dart';
 import 'launch_options.dart';
+import 'platform/ble_bridge.dart';
 import 'platform/real_platform_services.dart';
 import 'src/rust/api/node.dart' show defaultDirs;
 import 'src/rust/frb_generated.dart';
@@ -73,6 +74,7 @@ Future<void> main(List<String> args) async {
   final FerryBeamBackend backend;
   NodeConfig config;
   String? outboxDir;
+  BleBridge? ble;
   if (kTestHooks && options.fakeBackend) {
     backend = FakeBackend(
       selfPlatform: devicePlatform,
@@ -87,7 +89,7 @@ Future<void> main(List<String> args) async {
   } else {
     await RustLib.init(externalLibrary: _bridgeLibrary());
     final env = await _nodeEnvironment(platform, options);
-    backend = RustBackend(
+    final rust = RustBackend(
       // Builds with test hooks never touch FerryBeam's official relay or
       // server: left at its default, the relay is iroh's public one and no
       // server is used (the settings page still shows the default).
@@ -98,8 +100,13 @@ Future<void> main(List<String> args) async {
       // to FerryBeam yet). Without it devices still find each other through
       // the relay and pairing codes; see docs/ios.md.
       enableMdns: !Platform.isIOS,
+      // Every app platform; one whose native side is not there yet simply
+      // never attaches (platform/ble_bridge.dart).
+      enableBle: true,
       logDirectives: options.logDirectives,
     );
+    backend = rust;
+    ble = BleBridge(RustBleNode(rust));
     outboxDir = env.outboxDir;
     config = NodeConfig(
       dataDir: env.dataDir,
@@ -107,7 +114,7 @@ Future<void> main(List<String> args) async {
       platform: devicePlatform,
     );
   }
-  final controller = AppController(backend, outboxDir: outboxDir);
+  final controller = AppController(backend, outboxDir: outboxDir, ble: ble);
 
   runApp(
     FerryBeamApp(controller: controller, platform: platform, options: options),
@@ -134,6 +141,8 @@ Future<void> main(List<String> args) async {
     await platform.requestNotificationPermission();
     await platform.setMulticastLock(true);
   }
+  // After the notification question, never at the same time.
+  await controller.enableBluetooth();
 }
 
 class _NodeEnvironment {

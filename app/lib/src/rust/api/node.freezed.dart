@@ -13,6 +13,382 @@ part of 'node.dart';
 // dart format off
 T _$identity<T>(T value) => value;
 /// @nodoc
+mixin _$FbBleCommand {
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is FbBleCommand);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'FbBleCommand()';
+}
+
+
+}
+
+/// @nodoc
+class $FbBleCommandCopyWith<$Res>  {
+$FbBleCommandCopyWith(FbBleCommand _, $Res Function(FbBleCommand) __);
+}
+
+
+/// Adds pattern-matching-related methods to [FbBleCommand].
+extension FbBleCommandPatterns on FbBleCommand {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( FbBleCommand_Start value)?  start,TResult Function( FbBleCommand_Stop value)?  stop,TResult Function( FbBleCommand_Send value)?  send,TResult Function( FbBleCommand_Disconnect value)?  disconnect,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case FbBleCommand_Start() when start != null:
+return start(_that);case FbBleCommand_Stop() when stop != null:
+return stop(_that);case FbBleCommand_Send() when send != null:
+return send(_that);case FbBleCommand_Disconnect() when disconnect != null:
+return disconnect(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( FbBleCommand_Start value)  start,required TResult Function( FbBleCommand_Stop value)  stop,required TResult Function( FbBleCommand_Send value)  send,required TResult Function( FbBleCommand_Disconnect value)  disconnect,}){
+final _that = this;
+switch (_that) {
+case FbBleCommand_Start():
+return start(_that);case FbBleCommand_Stop():
+return stop(_that);case FbBleCommand_Send():
+return send(_that);case FbBleCommand_Disconnect():
+return disconnect(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( FbBleCommand_Start value)?  start,TResult? Function( FbBleCommand_Stop value)?  stop,TResult? Function( FbBleCommand_Send value)?  send,TResult? Function( FbBleCommand_Disconnect value)?  disconnect,}){
+final _that = this;
+switch (_that) {
+case FbBleCommand_Start() when start != null:
+return start(_that);case FbBleCommand_Stop() when stop != null:
+return stop(_that);case FbBleCommand_Send() when send != null:
+return send(_that);case FbBleCommand_Disconnect() when disconnect != null:
+return disconnect(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  start,TResult Function()?  stop,TResult Function( int link,  Uint8List data)?  send,TResult Function( int link,  bool ban)?  disconnect,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case FbBleCommand_Start() when start != null:
+return start();case FbBleCommand_Stop() when stop != null:
+return stop();case FbBleCommand_Send() when send != null:
+return send(_that.link,_that.data);case FbBleCommand_Disconnect() when disconnect != null:
+return disconnect(_that.link,_that.ban);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  start,required TResult Function()  stop,required TResult Function( int link,  Uint8List data)  send,required TResult Function( int link,  bool ban)  disconnect,}) {final _that = this;
+switch (_that) {
+case FbBleCommand_Start():
+return start();case FbBleCommand_Stop():
+return stop();case FbBleCommand_Send():
+return send(_that.link,_that.data);case FbBleCommand_Disconnect():
+return disconnect(_that.link,_that.ban);}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  start,TResult? Function()?  stop,TResult? Function( int link,  Uint8List data)?  send,TResult? Function( int link,  bool ban)?  disconnect,}) {final _that = this;
+switch (_that) {
+case FbBleCommand_Start() when start != null:
+return start();case FbBleCommand_Stop() when stop != null:
+return stop();case FbBleCommand_Send() when send != null:
+return send(_that.link,_that.data);case FbBleCommand_Disconnect() when disconnect != null:
+return disconnect(_that.link,_that.ban);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class FbBleCommand_Start extends FbBleCommand {
+  const FbBleCommand_Start(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is FbBleCommand_Start);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'FbBleCommand.start()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class FbBleCommand_Stop extends FbBleCommand {
+  const FbBleCommand_Stop(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is FbBleCommand_Stop);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'FbBleCommand.stop()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class FbBleCommand_Send extends FbBleCommand {
+  const FbBleCommand_Send({required this.link, required this.data}): super._();
+  
+
+ final  int link;
+ final  Uint8List data;
+
+/// Create a copy of FbBleCommand
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$FbBleCommand_SendCopyWith<FbBleCommand_Send> get copyWith => _$FbBleCommand_SendCopyWithImpl<FbBleCommand_Send>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is FbBleCommand_Send&&(identical(other.link, link) || other.link == link)&&const DeepCollectionEquality().equals(other.data, data));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,link,const DeepCollectionEquality().hash(data));
+}
+
+@override
+String toString() {
+    return 'FbBleCommand.send(link: $link, data: $data)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $FbBleCommand_SendCopyWith<$Res> implements $FbBleCommandCopyWith<$Res> {
+  factory $FbBleCommand_SendCopyWith(FbBleCommand_Send value, $Res Function(FbBleCommand_Send) _then) = _$FbBleCommand_SendCopyWithImpl;
+@useResult
+$Res call({
+ int link, Uint8List data
+});
+
+
+
+
+}
+/// @nodoc
+class _$FbBleCommand_SendCopyWithImpl<$Res>
+    implements $FbBleCommand_SendCopyWith<$Res> {
+  _$FbBleCommand_SendCopyWithImpl(this._self, this._then);
+
+  final FbBleCommand_Send _self;
+  final $Res Function(FbBleCommand_Send) _then;
+
+/// Create a copy of FbBleCommand
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? link = null,Object? data = null,}) {
+  return _then(FbBleCommand_Send(
+link: null == link ? _self.link : link // ignore: cast_nullable_to_non_nullable
+as int,data: null == data ? _self.data : data // ignore: cast_nullable_to_non_nullable
+as Uint8List,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class FbBleCommand_Disconnect extends FbBleCommand {
+  const FbBleCommand_Disconnect({required this.link, required this.ban}): super._();
+  
+
+ final  int link;
+ final  bool ban;
+
+/// Create a copy of FbBleCommand
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$FbBleCommand_DisconnectCopyWith<FbBleCommand_Disconnect> get copyWith => _$FbBleCommand_DisconnectCopyWithImpl<FbBleCommand_Disconnect>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is FbBleCommand_Disconnect&&(identical(other.link, link) || other.link == link)&&(identical(other.ban, ban) || other.ban == ban));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,link,ban);
+}
+
+@override
+String toString() {
+    return 'FbBleCommand.disconnect(link: $link, ban: $ban)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $FbBleCommand_DisconnectCopyWith<$Res> implements $FbBleCommandCopyWith<$Res> {
+  factory $FbBleCommand_DisconnectCopyWith(FbBleCommand_Disconnect value, $Res Function(FbBleCommand_Disconnect) _then) = _$FbBleCommand_DisconnectCopyWithImpl;
+@useResult
+$Res call({
+ int link, bool ban
+});
+
+
+
+
+}
+/// @nodoc
+class _$FbBleCommand_DisconnectCopyWithImpl<$Res>
+    implements $FbBleCommand_DisconnectCopyWith<$Res> {
+  _$FbBleCommand_DisconnectCopyWithImpl(this._self, this._then);
+
+  final FbBleCommand_Disconnect _self;
+  final $Res Function(FbBleCommand_Disconnect) _then;
+
+/// Create a copy of FbBleCommand
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? link = null,Object? ban = null,}) {
+  return _then(FbBleCommand_Disconnect(
+link: null == link ? _self.link : link // ignore: cast_nullable_to_non_nullable
+as int,ban: null == ban ? _self.ban : ban // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+
+}
+
+/// @nodoc
 mixin _$FbEvent {
 
 

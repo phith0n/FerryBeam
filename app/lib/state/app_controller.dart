@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import '../backend/backend.dart';
 import '../backend/connection_choice.dart';
 import '../backend/relay_limits.dart';
+import '../platform/ble_bridge.dart';
 import 'outbox.dart';
 
 /// Something the shell should tell the user about, once.
@@ -92,11 +93,15 @@ class AppController extends ChangeNotifier {
   /// [outboxDir]: where the platform keeps copies of picked files (iOS,
   /// Android);
   /// see [Outbox]. Null where there is none.
-  AppController(this.backend, {String? outboxDir})
+  AppController(this.backend, {String? outboxDir, this.ble})
     : outbox = outboxDir == null ? null : Outbox(outboxDir);
 
   final FerryBeamBackend backend;
   final Outbox? outbox;
+
+  /// The platform's Bluetooth side (docs/ble-design.md 5); null where the
+  /// app does not use Bluetooth (demo backend, tests).
+  final BleBridge? ble;
 
   static const _pageSize = 60;
 
@@ -295,6 +300,96 @@ class AppController extends ChangeNotifier {
       relayCheckInterval,
       (_) => unawaited(_checkRelay()),
     );
+    if (_bluetoothOn) unawaited(_checkBluetooth(ask: others.isNotEmpty));
+  }
+
+  // -------------------------------------------------------------- bluetooth
+
+  bool _bluetoothOn = false;
+  bool _bluetoothChecking = false;
+  bool _bluetoothAgain = false;
+  bool _bluetoothAskAgain = false;
+
+  /// Starts using Bluetooth. `main` calls it once, after its own start-up
+  /// permission questions, so two system dialogs never compete.
+  ///
+  /// Where no permission is needed (or it was granted before) the native
+  /// side is attached right away and the core decides when to switch it on.
+  /// The permission dialog shows once, the first time the add-device page
+  /// opens ([addDeviceOpened]) or the circle has another device; after a
+  /// refusal it is not shown again.
+  Future<void> enableBluetooth() async {
+    _bluetoothOn = true;
+    await _checkBluetooth(ask: others.isNotEmpty);
+  }
+
+  /// The add-device page opened.
+  void addDeviceOpened() => unawaited(_checkBluetooth(ask: true));
+
+  Future<void> _checkBluetooth({required bool ask}) async {
+    final bridge = ble;
+    if (bridge == null ||
+        !_bluetoothOn ||
+        bridge.attached ||
+        bridge.unsupported) {
+      return;
+    }
+    if (_bluetoothChecking) {
+      _bluetoothAgain = true;
+      _bluetoothAskAgain |= ask;
+      return;
+    }
+    _bluetoothChecking = true;
+    try {
+      var permission = await bridge.permission();
+      if (permission == BlePermission.needed && ask && !_bluetoothAsked()) {
+        _markBluetoothAsked();
+        permission = await bridge.requestPermission();
+      }
+      if (permission == BlePermission.granted && ready && !_disposed) {
+        bridge.attach();
+      }
+    } finally {
+      _bluetoothChecking = false;
+    }
+    if (_bluetoothAgain) {
+      final askAgain = _bluetoothAskAgain;
+      _bluetoothAgain = false;
+      _bluetoothAskAgain = false;
+      await _checkBluetooth(ask: askAgain);
+    }
+  }
+
+  bool _bluetoothAskedInMemory = false;
+
+  /// The permission dialog was shown once: `<data dir>/ui-ble.json`.
+  File? get _bluetoothFile {
+    final dir = _config?.dataDir;
+    if (dir == null || dir.isEmpty) return null;
+    return File('$dir${Platform.pathSeparator}ui-ble.json');
+  }
+
+  bool _bluetoothAsked() {
+    if (_bluetoothAskedInMemory) return true;
+    final file = _bluetoothFile;
+    if (file == null) return false;
+    try {
+      final json = jsonDecode(file.readAsStringSync()) as Map<String, Object?>;
+      return json['asked'] == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  void _markBluetoothAsked() {
+    _bluetoothAskedInMemory = true;
+    final file = _bluetoothFile;
+    if (file == null) return;
+    try {
+      file.writeAsStringSync(jsonEncode({'asked': true}));
+    } catch (_) {
+      // Asked again after the next start at worst.
+    }
   }
 
   /// How often [relayDown] is re-checked.
@@ -342,6 +437,7 @@ class AppController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    ble?.detach();
     _relayTimer?.cancel();
     _subscription?.cancel();
     _notices.close();
@@ -481,6 +577,7 @@ class AppController extends ChangeNotifier {
     circle = await backend.circle();
     self = await backend.device();
     _notify();
+    if (others.isNotEmpty) unawaited(_checkBluetooth(ask: true));
     // A device added or removed can turn the main screen from one
     // conversation into a list, or back.
     if (listMode != _wasList) {
@@ -767,6 +864,10 @@ class AppController extends ChangeNotifier {
   Future<void> resetDataAndRestart() async {
     final config = _config;
     if (config == null || config.dataDir.isEmpty) return;
+    ble?.detach();
+    // A new identity: the permission question belongs to the old one's
+    // directory, which goes too.
+    _bluetoothAskedInMemory = false;
     try {
       await backend.shutdown();
     } catch (_) {

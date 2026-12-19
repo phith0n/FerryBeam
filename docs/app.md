@@ -256,6 +256,21 @@ cancelled / stopped〔关机或暂停，之后续传〕/ interrupted〔发送方
 
 Android 清单加了 `android:allowBackup="false"`：设备身份不应随备份恢复到别的设备（`kek.bin` 离开 Keystore 也解不开）。
 
+### 蓝牙（2026-11-18，分支 `ble`，契约见 `docs/ble-design.md` 第 5、6 节）
+
+- 桥接：`FbConfig.enableBle`（`main.dart` 对四个图形端都传 `true`）；`FbNode.bleAttach()` 返回核心库命令的流
+  （`FbBleCommand`），`bleDetach` / `bleAdapter` / `bleLinkUp` / `bleLinkDown` / `bleChunk` / `bleSent` 是同步调用。
+  驱动的实现在 `rust/src/ble.rs`（放在 `api` 外，免得 codegen 解析）。
+- `lib/platform/ble_bridge.dart`：`BleBridge` 把命令一对一转成 `app.ferrybeam/ble` 的调用（不等待返回，通道保证顺序），
+  把原生上报的 `adapter / linkUp / linkDown / chunk / sent` 转给节点。通道不存在（`MissingPluginException`）时
+  静默不启用。只在 `RustBackend` 下创建；`FakeBackend` 和组件测试里 `AppController.ble` 为 null。
+- 时机（`AppController` 的 "bluetooth" 一段）：`main` 在通知权限问完之后调用 `enableBluetooth()`，两个系统弹框不会同时出现。
+  `permission` 已是 `granted` 就立即接上，由核心库决定何时 `start`；是 `needed` 时，第一次"打开添加设备页"
+  （`showAddDevice` → `addDeviceOpened()`）或"圈里已有其他设备"（启动时和每次圈子变化时检查）才调用一次
+  `requestPermission`，问过的标记在 `<数据目录>/ui-ble.json`；之后不再自动弹，用户在系统设置里开了，下次检查时自动接上。
+  "清除数据并重新开始"前先摘掉。
+- 测试：`test/ble_bridge_test.dart`（假通道 + 假节点：两个方向的映射、没有通道时静默）。
+
 ### 发现的核心库问题与接口缺口（已转核心负责人；应用层没有改核心库）
 
 第二阶段报告的 6 项，核心库已处理，本次回归结果：

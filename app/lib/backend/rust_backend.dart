@@ -23,12 +23,17 @@ class RustBackend implements FerryBeamBackend {
     required this.officialServices,
     this.keyEncryptionKey,
     this.enableMdns = true,
+    this.enableBle = false,
     this.logDirectives,
   });
 
   /// Android: the Keystore-unwrapped key that seals the identity key.
   final Uint8List? keyEncryptionKey;
   final bool enableMdns;
+
+  /// `NodeConfig::enable_ble`. Bluetooth is only used once the platform
+  /// side attaches (`platform/ble_bridge.dart`).
+  final bool enableBle;
 
   /// `NodeConfig::official_services`. `false` keeps the node away from
   /// FerryBeam's official relay and server (builds with test hooks, tests):
@@ -85,6 +90,7 @@ class RustBackend implements FerryBeamBackend {
           enableMdns: enableMdns,
           logDirectives: logDirectives,
           officialServices: officialServices,
+          enableBle: enableBle,
         ),
       );
     } on FbError catch (e) {
@@ -304,6 +310,10 @@ class RustBackend implements FerryBeamBackend {
   @override
   Future<void> handlePush(Map<String, String> payload) =>
       _call((n) => n.handlePush(payload: jsonEncode(payload)));
+
+  /// The bridge's node while it runs, for the Bluetooth bridge
+  /// (`platform/ble_bridge.dart`), which talks to it directly.
+  FbNode? get bridgeNode => _node;
 
   /// This device's relay and direct addresses (test hooks, tests).
   Future<FbDevice> rawDevice() => _call((n) => n.device());

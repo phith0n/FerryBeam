@@ -1,4 +1,5 @@
 pub mod api;
+mod ble;
 mod diag;
 mod frb_generated;
 mod keys;

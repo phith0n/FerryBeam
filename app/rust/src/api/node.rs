@@ -71,6 +71,9 @@ pub struct FbConfig {
     /// `NodeConfig::official_services`: `false` in builds with test hooks,
     /// which must never touch FerryBeam's official relay or server.
     pub official_services: bool,
+    /// `NodeConfig::enable_ble`: Bluetooth links are used once the platform
+    /// attaches its driver (`FbNode::ble_attach`).
+    pub enable_ble: bool,
 }
 
 /// `ItemId { author, seq }`.
@@ -299,6 +302,19 @@ pub enum FbEvent {
     Lagged {
         missed: i64,
     },
+}
+
+/// `BleCommand`: what the core asks the platform's Bluetooth side to do
+/// (docs/ble-design.md 4 and 6). Comes out of the `ble_attach` stream.
+pub enum FbBleCommand {
+    /// Advertise, scan and connect. Idempotent.
+    Start,
+    /// Stop advertising and scanning; links stay. Idempotent.
+    Stop,
+    /// Queue one chunk on `link`.
+    Send { link: u32, data: Vec<u8> },
+    /// Close `link`; with `ban`, stay away from that advertiser for a while.
+    Disconnect { link: u32, ban: bool },
 }
 
 /// `Node::storage_usage`.
@@ -703,6 +719,7 @@ impl FbNode {
         cfg.key_protector = protector.inner.clone();
         cfg.enable_mdns = config.enable_mdns;
         cfg.official_services = config.official_services;
+        cfg.enable_ble = config.enable_ble;
         let node = Node::start_shared(cfg)
             .await
             .map_err(|e| protector.map_start_error(e.into()))?;
@@ -725,6 +742,51 @@ impl FbNode {
                 }
             }
         });
+    }
+
+    // Bluetooth (docs/ble-design.md 5) ------------------------------------
+
+    /// `Node::ble_attach`: the platform's Bluetooth side is ready. The core's
+    /// commands arrive on this stream from now on. A second call replaces
+    /// the first (the old stream closes, every link is forgotten).
+    pub fn ble_attach(&self, sink: StreamSink<FbBleCommand>) {
+        self.node.ble_attach(crate::ble::driver(sink));
+    }
+
+    /// `Node::ble_detach`: no more commands; every link is forgotten.
+    #[frb(sync)]
+    pub fn ble_detach(&self) {
+        self.node.ble_detach();
+    }
+
+    /// Bluetooth became usable or unusable (`false`: every link is gone).
+    #[frb(sync)]
+    pub fn ble_adapter(&self, on: bool) {
+        self.node.ble_event(core::BleEvent::Adapter { on });
+    }
+
+    #[frb(sync)]
+    pub fn ble_link_up(&self, link: u32, central: bool, max_chunk: u16) {
+        self.node.ble_event(core::BleEvent::LinkUp {
+            link,
+            central,
+            max_chunk,
+        });
+    }
+
+    #[frb(sync)]
+    pub fn ble_link_down(&self, link: u32) {
+        self.node.ble_event(core::BleEvent::LinkDown { link });
+    }
+
+    #[frb(sync)]
+    pub fn ble_chunk(&self, link: u32, data: Vec<u8>) {
+        self.node.ble_event(core::BleEvent::Chunk { link, data });
+    }
+
+    #[frb(sync)]
+    pub fn ble_sent(&self, link: u32, count: u32) {
+        self.node.ble_event(core::BleEvent::Sent { link, count });
     }
 
     /// `Node::relay_connected`: connected to the relay right now.

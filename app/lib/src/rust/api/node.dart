@@ -29,6 +29,29 @@ Future<FbDirs> defaultDirs() => RustLib.instance.api.crateApiNodeDefaultDirs();
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FbNode>>
 abstract class FbNode implements RustOpaqueInterface {
+  /// Bluetooth became usable or unusable (`false`: every link is gone).
+  void bleAdapter({required bool on_});
+
+  /// `Node::ble_attach`: the platform's Bluetooth side is ready. The core's
+  /// commands arrive on this stream from now on. A second call replaces
+  /// the first (the old stream closes, every link is forgotten).
+  Stream<FbBleCommand> bleAttach();
+
+  void bleChunk({required int link, required List<int> data});
+
+  /// `Node::ble_detach`: no more commands; every link is forgotten.
+  void bleDetach();
+
+  void bleLinkDown({required int link});
+
+  void bleLinkUp({
+    required int link,
+    required bool central,
+    required int maxChunk,
+  });
+
+  void bleSent({required int link, required int count});
+
   Future<void> cancel({required FbItemId id});
 
   Future<FbCircle> circle();
@@ -149,6 +172,29 @@ abstract class FbNode implements RustOpaqueInterface {
   Future<List<FbUpload>> uploads();
 }
 
+@freezed
+sealed class FbBleCommand with _$FbBleCommand {
+  const FbBleCommand._();
+
+  /// Advertise, scan and connect. Idempotent.
+  const factory FbBleCommand.start() = FbBleCommand_Start;
+
+  /// Stop advertising and scanning; links stay. Idempotent.
+  const factory FbBleCommand.stop() = FbBleCommand_Stop;
+
+  /// Queue one chunk on `link`.
+  const factory FbBleCommand.send({
+    required int link,
+    required Uint8List data,
+  }) = FbBleCommand_Send;
+
+  /// Close `link`; with `ban`, stay away from that advertiser for a while.
+  const factory FbBleCommand.disconnect({
+    required int link,
+    required bool ban,
+  }) = FbBleCommand_Disconnect;
+}
+
 class FbCircle {
   final String id;
   final List<FbMember> members;
@@ -234,6 +280,10 @@ class FbConfig {
   /// which must never touch FerryBeam's official relay or server.
   final bool officialServices;
 
+  /// `NodeConfig::enable_ble`: Bluetooth links are used once the platform
+  /// attaches its driver (`FbNode::ble_attach`).
+  final bool enableBle;
+
   const FbConfig({
     required this.dataDir,
     required this.deviceName,
@@ -242,6 +292,7 @@ class FbConfig {
     required this.enableMdns,
     this.logDirectives,
     required this.officialServices,
+    required this.enableBle,
   });
 
   @override
@@ -252,7 +303,8 @@ class FbConfig {
       keyEncryptionKey.hashCode ^
       enableMdns.hashCode ^
       logDirectives.hashCode ^
-      officialServices.hashCode;
+      officialServices.hashCode ^
+      enableBle.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -265,7 +317,8 @@ class FbConfig {
           keyEncryptionKey == other.keyEncryptionKey &&
           enableMdns == other.enableMdns &&
           logDirectives == other.logDirectives &&
-          officialServices == other.officialServices;
+          officialServices == other.officialServices &&
+          enableBle == other.enableBle;
 }
 
 /// An entry of the conversation list (`Conversation`).

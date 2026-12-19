@@ -29,6 +29,7 @@ bool FlutterWindow::OnCreate() {
 
   desktop_ = std::make_unique<DesktopIntegration>(
       GetHandle(), flutter_controller_->engine()->messenger());
+  ble_ = std::make_unique<BleLink>(flutter_controller_->engine()->messenger());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     if (!start_hidden_) {
@@ -45,6 +46,7 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  ble_ = nullptr;
   desktop_ = nullptr;
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
