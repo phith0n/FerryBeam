@@ -174,7 +174,9 @@ jobs:
           unzip -p "$apk" 'classes*.dex' > "$RUNNER_TEMP/classes.dex"
           grep -aqF 'ignoring launch options' "$RUNNER_TEMP/classes.dex" || { echo "::error::Kotlin side built with test hooks"; exit 1; }
 
-          cert="$("$bt/apksigner" verify --print-certs "$apk" | sed -nE 's/^Signer #1 certificate SHA-256 digest: ([0-9a-f]+)$/\1/p')"
+          # Certificates are public; print them for the log.
+          "$bt/apksigner" verify --print-certs "$apk" | tee "$RUNNER_TEMP/certs.txt"
+          cert="$(grep -m1 'SHA-256 digest' "$RUNNER_TEMP/certs.txt" | sed -E 's/.*digest: *//' | tr -d ':[:space:]' | tr 'A-F' 'a-f' || true)"
           if [ "$cert" = "$ANDROID_CERT_SHA256" ]; then signed=true; else signed=false; echo "::warning::APK is not signed with the FerryBeam release key ($cert)"; fi
           echo "signed=$signed" >> "$GITHUB_OUTPUT"
 
