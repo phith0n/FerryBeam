@@ -25,7 +25,8 @@ Released changes are listed in [CHANGELOG.md](CHANGELOG.md).
 - [x] Test hooks compiled in only with `FB_TEST_HOOKS`
 - [x] Version 1.0.0 uploaded to App Store Connect
 - [x] Web version: a full device in a browser worker, through the relay only; live at `https://web.ferrybeam.com`, checked with a phone in Chrome and Safari
-- [x] Release workflow (`.github/workflows/release.yml`): Android APK and the CLI on the download site `dl.ferrybeam.com`, the web version on Cloudflare; run by hand with a version per platform
+- [x] Release workflow (`.github/workflows/release.yml`): Android APK, Windows installer and the CLI on the download site `dl.ferrybeam.com`, the web version on Cloudflare; run by hand with a version per platform
+- [x] Windows installer (Inno Setup, per user, no questions) and the CLI on the website's download page; the CLI speaks English
 
 ## Next
 
@@ -33,22 +34,20 @@ Released changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 Checks:
 
-- [ ] Build the Windows app from current `main` on Windows: the Bluetooth `scan` option in `app/windows/runner/ble_link.cpp` has never been compiled
 - [ ] On the official service: send a file through the official relay and confirm the speed limit holds
+- [ ] Windows installer on a real PC: first install, then a newer installer over the running app (it closes and comes back with "Start with Windows" still working), then uninstall
 
 Store and distribution:
 
 - [ ] App Store: export compliance (`ITSAppUsesNonExemptEncryption`), privacy questionnaire, privacy policy and support URLs, review notes
-- [ ] Release workflow: add macOS, Windows and iOS
-- [ ] CLI on the website's download page (after its output is in English)
+- [ ] Release workflow: add macOS and iOS
 - [ ] Android: keep an offline backup of the release signing key (losing it means existing installs can never be updated)
 - [ ] Android: decide on Google Play; decide whether Android needs background push (FCM client + Firebase project; the server side exists but has never run against real Google)
-- [ ] Windows: code-signing certificate and an installer or MSIX package
+- [ ] Windows: code-signing certificate for the app and its installer (until then SmartScreen warns on download)
 - [ ] macOS: Developer ID signing and notarization for distribution outside the App Store; decide on the Mac App Store, which requires App Sandbox (the app is not sandboxed today)
 
 Housekeeping:
 
-- [ ] Translate the CLI's human-readable output and error messages to English (they are Chinese today)
 - [ ] If the repository goes public: remove personal test-device IDs and machine paths from `app/tool/*` and `scripts/*`
 
 ### Web version

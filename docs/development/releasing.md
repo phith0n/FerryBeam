@@ -57,20 +57,20 @@ only; `X` stays 1 unless the product changes fundamentally.
 ## Automated release
 
 The GitHub Actions workflow `.github/workflows/release.yml` builds release packages and publishes them. It covers
-Android (the direct-download APK), the CLI and the web version; the other platforms are built by hand as
-described below until their signing is set up in the workflow.
+Android (the direct-download APK), Windows (an installer), the CLI and the web version; iPhone and Mac are built by
+hand as described below until their signing is set up in the workflow.
 
 It runs only by hand: Actions > Release > Run workflow, or
 
 ```sh
-gh workflow run release.yml -f version=1.0.2 -f ref=main -f android=true -f cli=true -f web=true -f publish=true
+gh workflow run release.yml -f version=1.0.2 -f ref=main -f android=true -f windows=true -f cli=true -f web=true -f publish=true
 ```
 
 | Input | Meaning |
 |---|---|
 | `version` | The version to release, `X.Y.Z`; written into the packages |
 | `ref` | Branch, tag or commit to build (default `main`); resolved to one commit for the whole run |
-| `android`, `cli`, `web` | The platforms to build; any combination |
+| `android`, `windows`, `cli`, `web` | The platforms to build; any combination |
 | `publish` | Publish what built. Without it the run only builds, and the packages stay available as workflow artifacts for 30 days |
 
 Before building, a publishing run checks that `CHANGELOG.md` at that commit has a dated `## X.Y.Z - YYYY-MM-DD`
@@ -84,6 +84,7 @@ does not hold back the others; the run still ends in failure and names it. Publi
 | Platform | Built on | Published as |
 |---|---|---|
 | Android | Ubuntu | `FerryBeam-X.Y.Z.apk` on the download site |
+| Windows | Windows (x64) | `FerryBeam-X.Y.Z-Setup.exe` on the download site ([Windows](#windows)) |
 | CLI | Ubuntu (Linux x64 and arm64, static musl binaries cross-built with `cargo zigbuild`), macOS (one universal binary for Apple silicon and Intel, macOS 12 or later), Windows (x64, C runtime linked in) | `ferrybeam-X.Y.Z-<platform>.tar.gz` (`.zip` on Windows) on the download site |
 | Web | Ubuntu | Deployed to Cloudflare as the Worker `ferrybeam-web` ([deployment.md](../operations/deployment.md#the-web-version)) |
 
@@ -95,13 +96,20 @@ Checks before anything is published:
   is signed with a throwaway debug key, which is fine for a trial run and never published. The APK contains
   64-bit and 32-bit ARM code (`--target-platform android-arm,android-arm64`), which covers phones; x86
   (emulators, some Chromebooks) is left out to keep the download smaller.
+- **Windows:** `ferrybeam.exe` carries the version, no test-hook strings in `data\app.so`, every Visual C++ runtime
+  DLL that the program or a DLL next to it imports is bundled, and the installer is tried on the runner: a silent
+  install into a scratch folder (files, Start menu shortcut, the version in the Apps list), then a silent uninstall
+  that must remove the app and its Apps list entry. The app itself is not started there, since it would register a
+  device with the official server.
 - **CLI:** `ferrybeam --version` shows the version (the arm64 Linux binary, which the runner cannot run, is
   checked by its file type).
 - **Web:** type check and unit tests, then `deploy/web-cloudflare/make-headers.sh`, which refuses a build that is
   not a production build and writes the response headers. The hosting files come from the workflow's own commit,
   so an older commit can be deployed too.
 
-The CLI is not signed yet; on macOS, a copy downloaded with a browser is quarantined by Gatekeeper until the user
+Neither the Windows installer nor the CLI is code-signed yet. Windows SmartScreen shows "Windows protected your PC"
+for a downloaded installer until the user selects More info > Run anyway (the website's install help says so). The
+CLI is not signed either; on macOS, a copy downloaded with a browser is quarantined by Gatekeeper until the user
 clears it (`xattr -d com.apple.quarantine ferrybeam`), while one fetched with `curl` is not.
 
 No job caches Rust build output: a release is built from clean sources, and the multi-GB target directories would
@@ -117,8 +125,9 @@ Packages are served from the Cloudflare R2 bucket `ferrybeam-downloads` on the c
 | `releases/X.Y.Z/<file>` and `<file>.sha256` | Every package of that version and its SHA-256 sum; replaced only by republishing |
 | `releases/X.Y.Z/<platform>.json` | The publish record: platform, version, source commit, time and the workflow run (also written for the web version) |
 | `android/FerryBeam.apk` | The newest Android package, downloaded as `FerryBeam-X.Y.Z.apk`. The website's download button links here, so it needs no change per release |
+| `windows/FerryBeam-Setup.exe` | The newest Windows installer, downloaded as `FerryBeam-X.Y.Z-Setup.exe`. The website's download button links here |
 | `cli/ferrybeam-<platform>.tar.gz` (`.zip` for `windows-x64`) | The newest CLI for `linux-x64`, `linux-arm64`, `macos-universal` and `windows-x64`, downloaded under its versioned name |
-| `latest.json` | The published version per platform with its record: `{"android": {"version", "commit", "published", "run", "url", "sha256", "size"}, "cli": {…, "files": {"<platform>": {"url", "sha256", "size"}}}, "web": {…, "url"}}` |
+| `latest.json` | The published version per platform with its record: `{"android": {"version", "commit", "published", "run", "url", "sha256", "size"}, "windows": {…same keys}, "cli": {…, "files": {"<platform>": {"url", "sha256", "size"}}}, "web": {…, "url"}}` |
 
 Everything is cached for five minutes so that a republish reaches every visitor quickly; the files are few and
 R2 does not charge for downloads. The bucket holds only release packages; no user content ever goes there.
@@ -306,11 +315,36 @@ cd app
 flutter build windows --release   # build\windows\x64\runner\Release\
 ```
 
-The output folder (`ferrybeam.exe`, its DLLs and `data\`) is the whole application. The repository has no
-installer or Microsoft Store (MSIX) package. Sign `ferrybeam.exe` and the bundled DLLs with an Authenticode
-code-signing certificate (`signtool sign /fd sha256 /tr <timestamp-url> /td sha256 …`) so that SmartScreen and
-Windows Firewall show the publisher. Direct connections on the local network need inbound access for
-`ferrybeam.exe`; Windows Firewall asks the user the first time the app listens.
+The output folder (`ferrybeam.exe`, its DLLs and `data\`) is the whole application. Flutter and the Rust bridge
+link the Visual C++ runtime dynamically, so a package for users also carries the runtime DLLs
+(`VC\Redist\MSVC\<version>\x64\Microsoft.VC14x.CRT\*.dll` from the Visual Studio installation) next to
+`ferrybeam.exe`; a fresh Windows may not have them.
+
+Users get an installer made with [Inno Setup 6](https://jrsoftware.org/isinfo.php) from
+`app/windows/installer/ferrybeam.iss`; the release workflow builds it (`ISCC.exe` comes with the GitHub Windows
+runner). By hand, after copying the runtime DLLs into the output folder:
+
+```powershell
+iscc /DAppVersion=1.0.2 /DSourceDir=<full path of the Release folder> /DOutputDir=dist app\windows\installer\ferrybeam.iss
+```
+
+The installer asks nothing and needs no administrator rights:
+
+- It installs for the current user into `%LOCALAPPDATA%\Programs\FerryBeam`, with a Start menu shortcut and, on the
+  first install only, a desktop shortcut, and opens the app at the end. Its language follows Windows (English or
+  Simplified Chinese, the app's languages; the Chinese messages are a copy of Inno Setup's unofficial translation in
+  `app/windows/installer/`).
+- A newer installer finds the installed app by the `AppId` GUID in the script (never change it), stops the running
+  app from that folder (matched by path, since the CLI is also called `ferrybeam.exe`), replaces the files and
+  keeps the folder, so "Start with Windows" keeps working.
+- Uninstalling (Settings > Apps) stops the app, removes the folder and the "Start with Windows" entry, and keeps the
+  data directory, so a reinstall is still the same device with its pairings.
+
+There is no Microsoft Store (MSIX) package. Neither the installer nor the app is code-signed yet: SmartScreen warns
+about a downloaded installer, and Windows Firewall shows no publisher. Signing means an Authenticode certificate and
+`signtool sign /fd sha256 /tr <timestamp-url> /td sha256 …` on `ferrybeam.exe`, the bundled DLLs and the installer
+(Inno Setup's `SignTool` setting signs the installer and its uninstaller). Direct connections on the local network
+need inbound access for `ferrybeam.exe`; Windows Firewall asks the user the first time the app listens.
 
 ## CLI and server
 
