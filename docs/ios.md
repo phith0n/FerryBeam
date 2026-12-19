@@ -45,14 +45,15 @@
 - **签名**：自动签名，团队 365SB2575S，Xcode 选用现有的"iOS Team Provisioning Profile: *"。开发描述文件签的包一定带
   `get-task-allow`（允许挂调试器），Xcode 不允许在开发描述文件下去掉它；真正分发时用的分发描述文件本身不带。
 - **带测试钩子的包是 `dev` 风味**：Bundle ID `app.ferrybeam.dev`、显示名"FerryBeam Dev"，独立的数据容器和钥匙串访问组；
-  带钩子却不是 `dev` 风味的包一启动就退出。
+  带钩子却不是 `dev` 风味的包一启动就退出。`dev` 风味在前台时关掉自动锁屏（`isIdleTimerDisabled`），免得慢速测试传输中途被挂起；正式包不这样做。
 
 ## 依赖问题（已绕过，需要上游修）
 
 libc 0.2.190 起把 `in6_ifreq`、`RTM_*`、`RTAX_*` 等声明限定为仅 macOS，iroh 依赖的 `netdev` 0.46.3 和 `netwatch` 0.19.3
-因此在 iOS 上编不过。桥接层的 `app/rust/Cargo.lock` 把 libc 锁在 0.2.189、mio 锁在 1.2.4（mio 1.2.5 要求 libc ≥ 0.2.190），
-lockfile 只有这两处变化。以后 `cargo update` 会把它们升回去，iOS 就又编不过——升级前先确认 libc 或 netwatch / netdev 已修。
-根工作区（核心库、命令行端、服务端）的 `Cargo.lock` 没动，那里不编 iOS。
+因此在 iOS 上编不过。桥接层的 `app/rust/Cargo.toml` 显式依赖 `libc = "=0.2.189"`，mio 因此停在 1.2.4（mio 1.2.5 要求 libc ≥ 0.2.190），
+`cargo update` 不会把它们冲掉。上游：netdev 的修复 shellrow/netdev#192、#195 还没发版；netwatch 主线也还在用这些常量。
+**解除条件**：netdev 与 netwatch 发布修复版本、iroh 跟进之后删掉这一行（详见 `docs/app-toolchain.md` #45）。
+根工作区（核心库、命令行端、服务端）的 `Cargo.lock` 没动，那里不编 iOS；核心库将来要单独为 iOS 编时会遇到同样的问题。
 
 ## 下一步（按原顺序）
 

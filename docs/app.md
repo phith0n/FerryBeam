@@ -875,7 +875,7 @@ ios/
   Runner.xcodeproj              自动签名（团队 365SB2575S，用现有的通配描述文件）；方案 Runner / dev；配置 Debug、Release、Profile 及各自的 -dev
   Flutter/Debug-dev.xcconfig、Release-dev.xcconfig   dev 风味的基础配置（引用 CocoaPods 生成的 -dev 配置）
   Runner/
-    AppDelegate.swift           启动网络监听；回到前台时让核心库重查连接；注册 PhoneIntegration
+    AppDelegate.swift           启动网络监听；回到前台时让核心库重查连接；注册 PhoneIntegration；dev 风味在前台时不自动锁屏
     PhoneIntegration.swift      app.ferrybeam/ios 通道：nodeEnvironment（目录、设备名、KEK）、pickFiles、notify、
                                 setTransfersActive；launchArgs 只在 dev 风味编进去。BackgroundTime：进入后台时的 beginBackgroundTask
     KeyVault.swift              数据保护钥匙串里的 KEK（为什么与 macOS 不共用代码写在文件开头）
@@ -888,7 +888,7 @@ lib/main.dart                   iOS 的平台枚举、桥接库路径、节点�
 lib/platform/                   isIOS；app.ferrybeam/ios 通道；iosTestPaths（测试路径解析到数据容器）
 lib/ui/shell.dart               传输状态也同步给 iOS（决定后台收尾时长）；启动失败页在 iOS 上用"这台 iPhone"的文案
 lib/l10n/app_*.arb              新增 startFailedKeychainPhone、startFailedIdentityKeyPhone、resetAsNewDevicePhone、resetAsNewDeviceBodyPhone
-rust/Cargo.lock                 libc 0.2.189、mio 1.2.4（见 docs/ios.md"依赖问题"）
+rust/Cargo.toml、Cargo.lock     显式锁定 libc = "=0.2.189"（mio 随之停在 1.2.4），见 docs/ios.md"依赖问题"
 tool/build_test_hooks_ios.sh    构建正式包和带钩子的 dev 包，检查钩子字符串、签名、打印 entitlements
 tool/make_icons_ios.swift       iOS 应用图标（与其他平台同一图形，满版、无透明通道）
 test/ios_test_paths_test.dart   iosTestPaths 的单元测试
@@ -932,10 +932,12 @@ xcrun devicectl device process launch --device $DEV --terminate-existing app.fer
   `xcrun devicectl device copy from --device $DEV --domain-type appDataContainer --domain-identifier app.ferrybeam.dev --source Documents/fbtest/A.log --destination ./A.log`，
   推入用 `copy to`。**推入的文件要放进应用自己建过的目录**：devicectl 新建的目录应用写不进去（`Permission denied`）。
 - 列出容器：`xcrun devicectl device info files --device $DEV --domain-type appDataContainer --domain-identifier app.ferrybeam.dev`。
-- 日志：`devicectl … --console` 看不到 Flutter 输出（release 进 os_log）。用 Flutter 自带的
+- **不要用 `--console`**：看不到 Flutter 输出（release 进 os_log），而且测试工程师复现到带它启动 dev 包约 1 秒后应用被 SIGKILL。
+  所有 `devicectl` 调用都带超时（见 app-toolchain #55）。日志以 `--test-log` 为准；要看系统日志用 Flutter 自带的
   `$FLUTTER/bin/cache/artifacts/libimobiledevice/idevicesyslog -u <UDID> -p Runner`，`DYLD_LIBRARY_PATH` 指向同目录下
   `libimobiledevice`、`libimobiledeviceglue`、`libplist`、`libusbmuxd`、`openssl`；UDID 用 `xcrun devicectl device info details` 里的 `udid`。
-- 同一个应用在手机上只能有一个进程，`--terminate-existing` 会结束正在跑的那个。
+- 同一个应用在手机上只能有一个进程，`--terminate-existing` 会结束正在跑的那个（两个人同时用一台手机会互相杀掉）。
+- `dev` 风味在前台时不自动锁屏（`isIdleTimerDisabled`）；正式包照常锁屏。
 - 本机第一次 `flutter build ios --release` 的 Xcode 阶段 105 秒（Rust 只编 arm64），之后每次约 90 秒。
 
 ### 10.4 验证记录（iPhone 16，iOS 27.2.1；Mac 端是 `build/hooks/macos/FerryBeam.app`）
@@ -950,7 +952,7 @@ xcrun devicectl device process launch --device $DEV --terminate-existing app.fer
 | 桥接库只从应用包加载 | 已验证 | 框架在 `Runner.app/Frameworks/`，Runner 用 `@rpath` 链接，rpath 只有 `/usr/lib/swift`、`@executable_path/Frameworks`、`@loader_path/Frameworks`；Dart 用包内绝对路径打开 |
 | 真机安装、带参数启动、节点就绪 | 已验证 | `FB_TEST ready`；票据写到容器 `Documents/fbtest/` |
 | iPhone ↔ Mac：配对、双向文字、双向文件 | 已验证 | 配对 2.0 秒；双方都收到对方文字；iPhone→Mac 2 MB、Mac→iPhone 1.5 MB，SHA-256 一致；全程 `via=relay`，约 45 / 23 KiB/s |
-| 同一 Wi-Fi 下直连 | 未验证 | 走中转最可能的原因是"本地网络"权限框没人点。已请老板点允许，之后复测 |
+| 同一 Wi-Fi 下直连 | 未验证 | 走中转是因为两台设备不在同一网段：iPhone 的地址是 192.168.243.24（Wi-Fi）和几个 10.x / 192.0.0.6（蜂窝），Mac 是公司内网 10.22.113.203（对称型 NAT）。"本地网络"权限老板已对 dev 包和正式包都点了允许 |
 | 身份私钥加密 | 已验证 | dev 和正式包的 `identity.key` 都是 68 字节 `FBK1FBS1…`；重启后身份 ID 与文件哈希不变 |
 | 钥匙串项 | 部分验证 | 代码只建一项（服务名 `<Bundle ID>.identity-kek`、账户 `v1`、本应用访问组）。iOS 的钥匙串不能从电脑上列出来，"只有这一项"无法直接核对；重启后能读回同一个 KEK 已验证 |
 | KEK 打不开身份文件 | 已验证 | 在应用自己的目录里换成别的 KEK 封装的 `identity.key`：报 `identity_key_mismatch`，启动页显示说明和"作为新设备重新开始"，`identity.key` 未被改动 |

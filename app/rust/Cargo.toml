@@ -28,6 +28,14 @@ log = "0.4"
 # Android key protector: the identity key is sealed with a key-encryption key
 # that Kotlin unwraps from the Android Keystore. Same version as the core.
 chacha20poly1305 = "0.10"
+# Pinned for iOS. libc 0.2.190+ declares `in6_ifreq`, `RTM_*` and `RTAX_*`
+# for macOS only, so netdev 0.46.3 and netwatch 0.19.3 (used by iroh) fail to
+# build for iOS. Upstream fixes: shellrow/netdev#192 and #195 (not released);
+# netwatch main still uses the constants. mio 1.2.5 needs libc >= 0.2.190, so
+# the resolver keeps mio at 1.2.4. Not used directly; remove this line once
+# netdev and netwatch have released fixes and iroh has picked them up
+# (docs/app-toolchain.md #45).
+libc = "=0.2.189"
 
 [target.'cfg(windows)'.dependencies]
 # DPAPI key protector and the Downloads / LocalAppData known folders.

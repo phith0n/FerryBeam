@@ -875,6 +875,7 @@ dependencies = [
  "flutter_rust_bridge",
  "iroh",
  "jni 0.22.4",
+ "libc",
  "log",
  "tokio",
  "tracing",
