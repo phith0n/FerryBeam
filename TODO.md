@@ -40,7 +40,7 @@ Checks:
 Store and distribution:
 
 - [ ] App Store: export compliance (`ITSAppUsesNonExemptEncryption`), privacy questionnaire, privacy policy and support URLs, review notes
-- [ ] Release workflow, iPhone and Mac: add the Apple secrets (docs/development/releasing.md, "Secrets") and make the first signed run; then link the website's Mac button to `https://dl.ferrybeam.com/macos/FerryBeam.dmg`
+- [ ] Mac: after the first publish, link the website's Mac button to `https://dl.ferrybeam.com/macos/FerryBeam.dmg`
 - [ ] Android: keep an offline backup of the release signing key (losing it means existing installs can never be updated)
 - [ ] Android: decide on Google Play; decide whether Android needs background push (FCM client + Firebase project; the server side exists but has never run against real Google)
 - [ ] Windows: code-signing certificate for the app and its installer (until then SmartScreen warns on download)

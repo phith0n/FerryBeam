@@ -198,11 +198,11 @@ Sandbox and signing:
   answers `-34018` (`errSecMissingEntitlement`), even with an App Group. That is why the KEK is in the login
   keychain, guarded by the checks described in `macos/Runner/KeyVault.swift` (only the login keychain, access list
   trusting exactly FerryBeam's designated requirement, partition exactly FerryBeam's team, no UI).
-- **Changing the signing identity locks out the key.** The access list stores FerryBeam's designated requirement,
-  which includes the certificate name. A build signed by a different certificate (for example Developer ID instead
-  of Apple Development) cannot read the existing KEK and the node does not start (`keychain_unavailable`). On a
-  development machine, delete the keychain item and the data directory and pair again. See
-  [releasing.md](releasing.md).
+- **Changing the kind of signing identity locks out the key.** The access list stores FerryBeam's designated
+  requirement. A development build's requirement names its certificate; a Developer ID build's names the team. A
+  build signed with another development certificate, or with Developer ID instead of Apple Development (or the
+  reverse), cannot read the existing KEK and the node does not start (`keychain_unavailable`). On a development
+  machine, delete the keychain item and the data directory and pair again. See [releasing.md](releasing.md#macos).
 - **Process-wide keychain interaction.** `KeyVault` switches keychain UI off for the whole process
   (`SecKeychainSetUserInteractionAllowed(false)`) while it works; any future keychain user in the process must
   coordinate with its lock.

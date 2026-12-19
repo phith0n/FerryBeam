@@ -394,7 +394,7 @@ jobs:
     needs: prepare
     if: inputs.macos
     runs-on: macos-26
-    timeout-minutes: 90
+    timeout-minutes: 180
     outputs:
       signed: ${{ steps.notarize.outputs.signed }}
     env:
@@ -422,9 +422,8 @@ jobs:
           "$RUNNER_TEMP/codemagic/bin/pip" install -q --disable-pip-version-check "codemagic-cli-tools==$CODEMAGIC_CLI_TOOLS_VERSION"
           echo "$RUNNER_TEMP/codemagic/bin" >> "$GITHUB_PATH"
 
-      # The Developer ID Application certificate. It must never change once a Mac version is
-      # public: the app's key in the login keychain trusts exactly this signer
-      # (docs/development/releasing.md, macOS).
+      # The Developer ID Application certificate. The app's key in the login keychain trusts
+      # Developer ID builds of this team only (docs/development/releasing.md, macOS).
       - name: Signing
         id: signing
         env:
@@ -512,7 +511,7 @@ jobs:
             printf '%s\n' "$ASC_PRIVATE_KEY" > "$key"
             notarize() {
               xcrun notarytool submit "$1" --key "$key" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" \
-                --wait --timeout 1h --output-format json > "$RUNNER_TEMP/notary.json" || true
+                --wait --timeout 2h --output-format json > "$RUNNER_TEMP/notary.json" || true
               cat "$RUNNER_TEMP/notary.json"; echo
               if [ "$(jq -r '.status // ""' "$RUNNER_TEMP/notary.json")" != Accepted ]; then
                 id="$(jq -r '.id // ""' "$RUNNER_TEMP/notary.json")"

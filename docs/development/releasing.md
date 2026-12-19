@@ -166,7 +166,7 @@ The workflow reads these repository secrets (Settings > Secrets and variables > 
 | `CLOUDFLARE_API_TOKEN` | A Cloudflare account API token with **Workers Scripts: Edit**, for deploying the web version |
 | `APP_STORE_CONNECT_ISSUER_ID`, `APP_STORE_CONNECT_KEY_ID`, `APP_STORE_CONNECT_PRIVATE_KEY` | An App Store Connect API key with the **App Manager** role (App Store Connect > Users and Access > Integrations > App Store Connect API > Team Keys): the issuer ID, the key ID and the whole downloaded `AuthKey_<key ID>.p8` file as text. Used for iPhone signing files and the upload, and to notarize the Mac app |
 | `APPLE_DISTRIBUTION_CERT_KEY` | An RSA private key for the iPhone distribution certificate, as text: `ssh-keygen -t rsa -b 2048 -m PEM -N '' -f ferrybeam-distribution.key`. The first run creates an Apple Distribution certificate for it; later runs find that certificate again. A new key means a new certificate (a team may have only a few) |
-| `MACOS_DEVELOPER_ID_P12_BASE64`, `MACOS_DEVELOPER_ID_P12_PASSWORD` | The **Developer ID Application** certificate with its private key, exported from Keychain Access as `.p12` with a password, base64; and that password. Only the Account Holder can create one (Xcode > Settings > Accounts > Manage Certificates > + > Developer ID Application). It must stay the same once a Mac version is public ([macOS](#macos)) |
+| `MACOS_DEVELOPER_ID_P12_BASE64`, `MACOS_DEVELOPER_ID_P12_PASSWORD` | The **Developer ID Application** certificate with its private key, exported from Keychain Access as `.p12` with a password, base64; and that password. Only the Account Holder can create one (Xcode > Settings > Accounts > Manage Certificates > + > Developer ID Application). Keep a backup; a replacement must be a Developer ID Application certificate of the same team ([macOS](#macos)) |
 
 Enter them on that page with "New repository secret". The keystore and the `.p12` are binary; copy them as
 base64 with `base64 -i <file> | pbcopy` (macOS) and paste. The workflow writes key files to the runner's
@@ -324,12 +324,18 @@ flutter build macos --release     # build/macos/Build/Products/Release/FerryBeam
 Public builds are signed with a **Developer ID Application** certificate and notarized
 (`xcrun notarytool submit … --wait`, then `xcrun stapler staple`). The release workflow (`macos`) does this and
 packages the app as a disk image with a link to Applications; it notarizes and staples the app first, so the copy
-a user drags out carries its own ticket, then the disk image. Sign the first public release with
-Developer ID and never change the signing identity afterwards: the identity key-encryption key is kept in the
-login keychain with an access list that trusts exactly the app's designated requirement, which includes the
-certificate name. An app signed by a different certificate cannot read the item and stops with
-`keychain_unavailable`. On a development Mac that switches from a development certificate to Developer ID,
-delete the `app.ferrybeam.identity-kek` keychain item and the data directory, then pair again.
+a user drags out carries its own ticket, then the disk image. Notarizing usually takes minutes; the first
+submission of a new certificate can take most of an hour.
+
+The identity key-encryption key is kept in the login keychain with an access list that trusts exactly the app's
+designated requirement. For a Developer ID build that requirement names the bundle identifier, Developer ID and
+the team (`codesign -d -r- FerryBeam.app` shows `certificate leaf[subject.OU] = "365SB2575S"`), not one
+certificate, so another Developer ID Application certificate of the same team, such as a renewal or a
+replacement for a lost one, keeps working. That follows from the requirement; it has not been tried with an actual
+second certificate. A development build's requirement names its certificate (`certificate leaf[subject.CN]`), so
+moving between a development build and a Developer ID build locks the key out and the app stops with
+`keychain_unavailable`. On a development Mac that switches, delete the `app.ferrybeam.identity-kek` keychain item
+and the data directory, then pair again.
 
 ## Windows
 
