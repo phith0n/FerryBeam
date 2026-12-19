@@ -1,6 +1,7 @@
 // What the browser must offer, and the rule that only one tab runs the device.
 
 import { DEVICE_LOCK } from './backend/config';
+import { setHeifDecodes } from './format';
 
 /**
  * The browser has what the web device needs: a secure context, WebAssembly
@@ -68,6 +69,48 @@ export function holdDeviceLock(): Promise<boolean> {
     });
   });
   return holding;
+}
+
+/** An 8 × 8 HEIC picture (496 bytes, made with `sips`), base64. */
+const HEIC_SAMPLE =
+  'AAAAJGZ0eXBoZWljAAAAAG1pZjFNaVBybWlhZk1pSEJoZWljAAABhm1ldGEAAAAAAAAAIWhkbHIAAAAAAAAAAHBpY3QAAAAAAAAA' +
+  'AAAAAAAAAAAAJGRpbmYAAAAcZHJlZgAAAAAAAAABAAAADHVybCAAAAABAAAADnBpdG0AAAAAAAEAAAAjaWluZgAAAAAAAQAAABVp' +
+  'bmZlAgAAAAABAABodmMxAAAAAOZpcHJwAAAAxWlwY28AAAATY29scm5jbHgAAgACAAaAAAAADGNsbGkAywBAAAAAFGlzcGUAAAAA' +
+  'AAAACAAAAAgAAAAJaXJvdAAAAAAQcGl4aQAAAAADCAgIAAAAcWh2Y0MBA3AAAACwAAAAAAAe8AD8/fj4AAALA6AAAQAXQAEMAf//' +
+  'A3AAAAMAsAAAAwAAAwAecCShAAEAI0IBAQNwAAADALAAAAMAAAMAHqAUIEHAmw7iHuRZVNwICBgCogABAAlEAcBnLIRFNkAAAAAZ' +
+  'aXBtYQAAAAAAAAABAAEGgQIDBYaEAAAAHmlsb2MAAAAARAAAAQABAAAAAQAAAboAAAA2AAAAAW1kYXQAAAAAAAAARgAAADIoAa+i' +
+  '5vcKH/+hD0G5Ej+NMKav4N9/vM9e1RLMKG50bzKJ4v6/lWd0gbR60VS7LKFz4A==';
+
+/**
+ * Whether an `<img>` of this browser decodes `base64` as `type`. Asked the
+ * way pictures are shown (a blob address, which the page's policy allows),
+ * so the answer is about exactly that. False after two seconds without one.
+ */
+export async function decodesPicture(base64: string, type: string): Promise<boolean> {
+  if (typeof Image !== 'function' || typeof URL.createObjectURL !== 'function') return false;
+  const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+  const url = URL.createObjectURL(new Blob([bytes], { type }));
+  return new Promise<boolean>((resolve) => {
+    const img = new Image();
+    const done = (yes: boolean): void => {
+      URL.revokeObjectURL(url);
+      resolve(yes);
+    };
+    img.onload = () => done(img.naturalWidth > 0);
+    img.onerror = () => done(false);
+    setTimeout(() => done(false), 2000);
+    img.src = url;
+  });
+}
+
+/**
+ * Finds out which of the picture types that only some browsers decode this
+ * one does (HEIC and HEIF: Safari), and tells `format.ts`. Awaited before
+ * the first conversation is drawn, so a picture is a picture from the start.
+ */
+export async function findPictureTypes(): Promise<void> {
+  // Never fails: starting the device waits for this.
+  setHeifDecodes(await decodesPicture(HEIC_SAMPLE, 'image/heic').catch(() => false));
 }
 
 /**

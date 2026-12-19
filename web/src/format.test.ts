@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { pickLanguage } from './i18n';
-import { fileKind, formatBytes, formatLimit, formatProgressBytes, imageType, safeDownloadName, showsAsPicture, withoutBidiControls } from './format';
+import { fileKind, formatBytes, formatLimit, formatProgressBytes, imageType, safeDownloadName, setHeifDecodes, showsAsPicture, withoutBidiControls } from './format';
 import { visibleTicketPart } from './ui/pairing-code';
 import type { FileItem } from './backend/backend';
 
@@ -30,6 +30,21 @@ describe('format', () => {
     expect(showsAsPicture(base)).toBe(true);
     expect(showsAsPicture({ ...base, state: 'downloading' })).toBe(false);
     expect(showsAsPicture({ ...base, size: 60 * 1024 * 1024 })).toBe(false);
+  });
+
+  it('shows HEIC and HEIF only in a browser that decodes them', () => {
+    const heic = { kind: 'file', name: 'IMG_0001.HEIC', size: 10, state: 'done' } as FileItem;
+    expect(imageType('a.avif')).toBe('image/avif');
+    expect(showsAsPicture(heic)).toBe(false);
+    expect(fileKind(heic.name, '')).toBe('image');
+    setHeifDecodes(true);
+    try {
+      expect(imageType(heic.name)).toBe('image/heic');
+      expect(imageType('a.heif')).toBe('image/heif');
+      expect(showsAsPicture(heic)).toBe(true);
+    } finally {
+      setHeifDecodes(false);
+    }
   });
 
   it('makes download names safe', () => {

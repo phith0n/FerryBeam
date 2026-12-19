@@ -170,10 +170,30 @@ const IMAGE_TYPES: Record<string, string> = {
   gif: 'image/gif',
   webp: 'image/webp',
   bmp: 'image/bmp',
+  avif: 'image/avif',
 };
 
+/**
+ * Picture types only some browsers decode (today: Safari). They are shown
+ * once this browser has decoded a sample (`findPictureTypes` in env.ts);
+ * until then, and in every other browser, such a file is a file like any
+ * other: an icon and "Save".
+ */
+const HEIF_TYPES: Record<string, string> = {
+  heic: 'image/heic',
+  heif: 'image/heif',
+};
+
+let heifDecodes = false;
+
+/** Whether this browser shows HEIC and HEIF pictures. */
+export function setHeifDecodes(yes: boolean): void {
+  heifDecodes = yes;
+}
+
 export function imageType(name: string): string | null {
-  return IMAGE_TYPES[extension(name)] ?? null;
+  const ext = extension(name);
+  return IMAGE_TYPES[ext] ?? (heifDecodes ? HEIF_TYPES[ext] : undefined) ?? null;
 }
 
 /** A picture this device has the bytes for and may decode. */
@@ -190,7 +210,7 @@ export type FileKind = 'image' | 'video' | 'audio' | 'pdf' | 'text' | 'archive' 
 /** Which icon a file gets (by name; the claimed type only for the broad class). */
 export function fileKind(name: string, mime: string): FileKind {
   const ext = extension(name);
-  if (imageType(name) || ['heic', 'heif', 'avif', 'tif', 'tiff'].includes(ext)) return 'image';
+  if (imageType(name) || ['heic', 'heif', 'tif', 'tiff'].includes(ext)) return 'image';
   if (['mp4', 'mov', 'm4v', '3gp', 'webm', 'mkv', 'avi'].includes(ext) || mime.startsWith('video/')) return 'video';
   if (['mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'opus'].includes(ext) || mime.startsWith('audio/')) return 'audio';
   if (ext === 'pdf') return 'pdf';

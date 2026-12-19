@@ -1,6 +1,6 @@
 import { render } from 'preact';
 import { createBackend, devForcesUnsupported } from './app-entry';
-import { browserSupported, defaultDeviceName, deviceFree } from './env';
+import { browserSupported, defaultDeviceName, deviceFree, findPictureTypes } from './env';
 import { browserLanguage } from './i18n';
 import { prefs } from './state/prefs';
 import { AppStore } from './state/store';
@@ -17,6 +17,9 @@ function show(boot: Boot): void {
 
 let store: AppStore | null = null;
 
+// Started now, finished long before the backend is up.
+const pictureTypes = findPictureTypes();
+
 async function start(): Promise<void> {
   let handle;
   try {
@@ -25,6 +28,7 @@ async function start(): Promise<void> {
     show({ kind: 'no_backend', error });
     return;
   }
+  await pictureTypes;
   store = new AppStore(handle.backend);
   show({ kind: 'running', store });
   // The browser's language, never the one picked in Settings: the name the
