@@ -600,10 +600,6 @@ class L10nZh extends L10n {
   }
 
   @override
-  String get pairJoinWaiting =>
-      '正在连接另一台设备，最长需 1 分钟。如该设备询问，请选择“允许”。若长时间无响应，请将两台设备连接到同一 Wi-Fi，或靠近并打开蓝牙。';
-
-  @override
   String get pairNoNetwork => '此设备未联网，蓝牙也不可用，无法连接另一台设备。请连接网络，或打开蓝牙并将两台设备靠近。';
 
   @override

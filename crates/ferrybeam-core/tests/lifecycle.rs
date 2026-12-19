@@ -186,11 +186,11 @@ async fn unreachable_and_interrupted_pairings_are_told_apart() {
     }
 }
 
-/// The joiner disappears after the host accepted but before it stored the
-/// circle: the host lists a member that does not know about it. The host is
-/// told, nothing else breaks, and pairing again repairs it.
+/// The joiner disappears after the host accepted but before it confirmed
+/// that it adopted the circle: the host keeps nothing of it (both sides are
+/// as before), and pairing again simply works.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn half_finished_pairing_is_reported_and_repaired_by_pairing_again() {
+async fn unconfirmed_pairing_leaves_both_sides_unchanged() {
     let relay = relay().await;
     let a = Peer::start("alpha", Opts::relay(&relay)).await;
     // With a device of its own already, the host asks (and the answer can
@@ -239,42 +239,20 @@ async fn half_finished_pairing_is_reported_and_repaired_by_pairing_again() {
         "{answered:?}"
     );
     raw.close().await;
-    let told = wait_event(&mut a_events, LONG, |ev| match ev {
-        Event::Error { code, .. } if *code == ErrorCode::PairingInterrupted => Some(()),
-        _ => None,
-    })
-    .await;
-    assert!(
-        told.is_some(),
-        "the host is told about the unconfirmed member"
-    );
-
-    // The actual consequence: the host lists beta, beta knows nothing.
-    assert_eq!(a.member_count(), 3);
+    // Nothing was kept: the host lists only its own two devices.
+    assert_eq!(a.member_count(), 2);
+    assert!(!a.circle().unwrap().members.iter().any(|m| m.id == b_id));
+    // (The test made beta's key by hand, without a database: its node
+    // starts with a new identity, as after clearing its data.)
     let b = b_stopped.start().await;
-    assert_eq!(b.id(), b_id);
     assert_eq!(b.member_count(), 1);
-    // The host keeps trying; beta refuses (different circle). Nothing is
-    // shared, the host just shows the member as offline: a message for it
-    // waits.
-    let waiting = a.say("alpha, while beta does not know");
-    tokio::time::sleep(Duration::from_secs(2)).await;
-    assert_eq!(a.peer_state(&b), ConnState::Offline);
-    assert!(b.texts().is_empty());
-    assert_eq!(
-        a.delivery(waiting, &b),
-        Some(ferrybeam_core::DeliveryState::Waiting)
-    );
 
-    // Pairing again with a new ticket repairs it, and what waited arrives.
+    // Pairing again with a new ticket works at once.
     pair(&a, &b).await;
     assert_eq!(a.member_count(), 3);
     assert_eq!(b.member_count(), 3);
-    b.wait_holds(waiting).await;
-    assert_eq!(b.texts(), vec!["alpha, while beta does not know"]);
-    a.wait_delivery(waiting, &b, ferrybeam_core::DeliveryState::Delivered)
-        .await;
-    assert_ne!(a.peer_state(&b), ConnState::Offline);
+    let text = a.say("alpha, after pairing again");
+    b.wait_holds(text).await;
 }
 
 /// A member that is switched off must not slow down shutting down.
@@ -322,6 +300,34 @@ async fn restart_writes_no_operation() {
         tokio::time::sleep(Duration::from_secs(3)).await;
         assert_eq!(a.debug_op_count(), ops, "a restart appended to the log");
     }
+}
+
+/// Clearing the data always makes a new device: a data directory whose
+/// database is gone but whose identity key was left behind (a partial
+/// delete) starts with a new identity. Restarting keeps it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cleared_data_means_a_new_identity() {
+    let a = Peer::start("alpha", Opts::offline()).await;
+    let old = a.id();
+    let a = a.stop().await.start().await;
+    assert_eq!(a.id(), old, "a plain restart keeps the identity");
+    let dir = a.dir().to_path_buf();
+    let stopped = a.stop().await;
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("ferrybeam.db")
+        {
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+    assert!(ferrybeam_core::keystore::identity_exists(&dir));
+    let a = stopped.start().await;
+    assert_ne!(a.id(), old, "the data was cleared: a new device");
+    assert_eq!(a.member_count(), 1);
 }
 
 async fn wait_download_progress(

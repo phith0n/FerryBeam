@@ -943,6 +943,13 @@ impl Store {
         meta_set(&tx, "join_base", &base)?;
         meta_set(&tx, "joining", host.as_bytes())?;
         meta_set(&tx, "join_tag", &add_op.hash)?;
+        // The members the host listed count until the logs show the same.
+        let listed: Vec<u8> = snapshot
+            .names
+            .iter()
+            .flat_map(|(device, ..)| device.as_bytes().to_vec())
+            .collect();
+        meta_set(&tx, "join_members", &listed)?;
         {
             use prost::Message;
             meta_set(&tx, "join_op", &add_op.to_signed().encode_to_vec())?;
@@ -1068,6 +1075,56 @@ impl Store {
         let (op, outcome) = append_in_tx(&tx, self.me, secret, body)?;
         tx.commit()?;
         Ok((op, outcome))
+    }
+
+    /// Signs the admission of `device` for the next position of this
+    /// device's log without storing it: it is committed with
+    /// [`Store::commit_member_add`] once the device confirmed that it
+    /// joined, and simply dropped otherwise.
+    pub fn sign_member_add(
+        &self,
+        secret: &SecretKey,
+        device: DeviceId,
+        name: &str,
+        platform: Platform,
+    ) -> Result<Op> {
+        let conn = self.lock()?;
+        let circle = circle_id(&conn)?;
+        let auth = my_auth(&conn)?;
+        let (contig, tip) = chain_of(&conn, &self.me)?;
+        let ts = load_hlc(&conn)?.tick(hlc::wall_ms());
+        Op::create(
+            secret,
+            contig + 1,
+            ts,
+            tip,
+            OpBody::MemberAdd {
+                circle,
+                device,
+                name: name.to_string(),
+                platform,
+                auth,
+            },
+        )
+    }
+
+    /// Commits an admission signed by [`Store::sign_member_add`]. If this
+    /// device's log moved on meanwhile, the admission is signed again at
+    /// the current end.
+    pub fn commit_member_add(&self, secret: &SecretKey, op: &Op) -> Result<Outcome> {
+        let outcome = self.ingest(std::slice::from_ref(op), hlc::wall_ms())?;
+        if outcome.applied.iter().any(|o| o.hash == op.hash) {
+            return Ok(outcome);
+        }
+        match &op.body {
+            OpBody::MemberAdd {
+                device,
+                name,
+                platform,
+                ..
+            } => Ok(self.append_member_add(secret, *device, name, *platform)?.1),
+            _ => Err(Error::InvalidArgument("not an admission".into())),
+        }
     }
 
     /// Removes `device` from the circle. One removal is signed for every
@@ -2204,7 +2261,7 @@ fn clear_circle_state(tx: &Transaction<'_>, me: DeviceId) -> Result<Vec<ItemId>>
         tx.execute(&format!("DELETE FROM {table}"), [])?;
     }
     tx.execute(
-        "DELETE FROM meta WHERE key IN ('joining', 'join_tag', 'join_op', 'join_base', 'my_auth', 'leaving')",
+        "DELETE FROM meta WHERE key IN ('joining', 'join_tag', 'join_op', 'join_base', 'join_members', 'my_auth', 'leaving')",
         [],
     )?;
     msgs::cancel_all_undelivered(tx, me)
@@ -2806,14 +2863,22 @@ fn evaluate_members(tx: &Transaction<'_>, me: DeviceId) -> Result<()> {
         if view.is_member(&me) {
             // The logs fetched so far show this device's admission.
             tx.execute(
-                "DELETE FROM meta WHERE key IN ('joining', 'join_tag', 'join_op', 'join_base')",
+                "DELETE FROM meta WHERE key IN ('joining', 'join_tag', 'join_op', 'join_base', 'join_members')",
                 [],
             )?;
         } else {
-            // Not yet: this device and the one it joins through count as
-            // connected, so the logs can be fetched.
+            // Not yet: this device trusts the host it just paired with in
+            // person, and the members it listed count meanwhile.
             my_tag = meta_get(tx, "join_tag")?.and_then(|t| to_tag(&t).ok());
-            for device in [me, host] {
+            let mut listed: Vec<DeviceId> = meta_get(tx, "join_members")?
+                .unwrap_or_default()
+                .as_chunks::<32>()
+                .0
+                .iter()
+                .map(|b| DeviceId::from_bytes(*b))
+                .collect();
+            listed.extend([me, host]);
+            for device in listed {
                 tx.execute(
                     "INSERT OR REPLACE INTO members (device, active, cutoff_seq, cutoff_hash) VALUES (?1, 1, NULL, NULL)",
                     [blob(&device)],

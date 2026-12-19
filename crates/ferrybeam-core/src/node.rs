@@ -862,10 +862,19 @@ impl Node {
         })?;
         keystore::create_private_dir(&config.data_dir)?;
         let data_lock = DataDirLock::acquire(&config.data_dir)?;
+        let db_path = config.data_dir.join("ferrybeam.db");
+        // No database but an identity: the data was cleared and the key
+        // left behind (a partial delete). Clearing the data always means a
+        // new device: other devices may still hold the old identity's
+        // history, which a fresh database would contradict.
+        if !db_path.exists() && keystore::identity_exists(&config.data_dir) {
+            info!("the database is gone; starting over with a new device identity");
+            keystore::remove_identity(&config.data_dir)?;
+        }
         let (secret, created) =
             keystore::load_or_create(&config.data_dir, config.key_protector.as_ref())?;
         let me = DeviceId::from(secret.public());
-        let store = Store::open(&config.data_dir.join("ferrybeam.db"), me)?;
+        let store = Store::open(&db_path, me)?;
         let name = if config.device_name.trim().is_empty() {
             me.short()
         } else {
@@ -959,14 +968,6 @@ impl Node {
         spawn_expiry(&inner);
         if inner.cfg.enable_ble {
             crate::ble_mgr::spawn_tick(&inner);
-        }
-        // A join that was in progress when the process ended: it gets the
-        // same time as a fresh one, then it is given up.
-        if let Ok(Some(host)) = inner.store.joining() {
-            let inner = inner.clone();
-            inner.rt.clone().spawn(async move {
-                let _ = crate::pair::watch_join(&inner, host).await;
-            });
         }
         info!(device = %me.short(), "node started");
         Ok(Node { inner })
@@ -1373,9 +1374,9 @@ impl Node {
     /// checked again when the messages are written).
     fn check_send_to(&self, to: &SendTo) -> Result<()> {
         let inner = &self.inner;
-        if inner.store.leaving()? || inner.store.joining()?.is_some() {
+        if inner.store.leaving()? {
             return Err(Error::InvalidState(
-                "this device is joining or leaving a circle".into(),
+                "this device is leaving a circle".into(),
             ));
         }
         let others: Vec<DeviceId> = inner

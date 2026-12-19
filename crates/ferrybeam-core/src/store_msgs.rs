@@ -63,8 +63,6 @@ pub struct MsgOutcome {
 struct Ctx {
     me: DeviceId,
     circle: CircleId,
-    /// Joining: nothing is received for now.
-    joining: bool,
     /// Leaving: nothing is received any more.
     leaving: bool,
     active: BTreeSet<DeviceId>,
@@ -82,7 +80,7 @@ struct Ctx {
 const RETRACT_AHEAD: u64 = 1000 << 16;
 
 fn busy(conn: &Connection) -> Result<bool> {
-    Ok(meta_get(conn, "leaving")?.is_some() || joining(conn)?.is_some())
+    Ok(meta_get(conn, "leaving")?.is_some())
 }
 
 fn id_params(id: &ItemId) -> Result<(Vec<u8>, i64)> {
@@ -275,15 +273,12 @@ fn receive_one(
         || msg.author == ctx.me
         || msg.recipients.binary_search(&ctx.me).is_err()
         || via.is_some_and(|peer| peer != msg.author);
-    // While joining the logs are not all here yet: nothing about the
-    // author is final.
-    let later = !refused && ctx.joining;
-    let refused = refused || (!later && !ctx.possible.contains(&msg.author));
+    let refused = refused || !ctx.possible.contains(&msg.author);
     if refused {
         out.refused += 1;
         return Ok(Verdict::Refused);
     }
-    if later || !ctx.active.contains(&msg.author) {
+    if !ctx.active.contains(&msg.author) {
         out.refused += 1;
         return Ok(Verdict::Later);
     }
@@ -881,7 +876,6 @@ impl Store {
         let ctx = Ctx {
             me: self.me,
             circle: circle_id(&tx)?,
-            joining: joining(&tx)?.is_some(),
             leaving: meta_get(&tx, "leaving")?.is_some(),
             active: active_set(&tx)?,
             possible: not_out_for_good(&tx)?,

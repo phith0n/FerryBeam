@@ -1465,52 +1465,6 @@ async fn writer_loop(
     let _ = send.finish();
 }
 
-/// Most bytes a joining device takes from its host on the pairing
-/// connection.
-const MAX_JOIN_BYTES: usize = 256 * 1024 * 1024;
-
-/// Takes in what [`send_backlog`] sends, up to its last frame. Used by a
-/// joining device on the pairing connection: it is a member in its own
-/// view only once it holds the logs that show its admission.
-pub(crate) async fn receive_backlog(
-    inner: &Arc<Inner>,
-    recv: &mut RecvStream,
-    from: DeviceId,
-    timeout: Duration,
-) -> Result<()> {
-    let deadline = tokio::time::Instant::now() + timeout;
-    let mut bytes = 0usize;
-    loop {
-        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
-        let frame: SyncFrame = read_frame_timeout(recv, MAX_SYNC_FRAME, left).await?;
-        // The host is not verified by anything yet but its key: what it
-        // may send during a join is limited (the rest comes by sync, where
-        // only what links to verified logs is kept).
-        bytes += prost::Message::encoded_len(&frame);
-        if bytes > MAX_JOIN_BYTES {
-            return Err(Error::Protocol("too much data during the join".into()));
-        }
-        match frame.kind {
-            Some(Kind::Certs(certs)) => {
-                let outcome = verify_and_ingest_groups(inner, certs.groups).await?;
-                inner.after_ingest(outcome, Some(from));
-            }
-            Some(Kind::Ops(ops)) => {
-                if ops.ops.len() > MAX_OPS_PER_FRAME {
-                    return Err(Error::Protocol("too many operations in one frame".into()));
-                }
-                let done = ops.backlog_done;
-                let outcome = verify_and_ingest(inner, ops.ops, Vec::new()).await?;
-                inner.after_ingest(outcome, Some(from));
-                if done {
-                    return Ok(());
-                }
-            }
-            _ => return Err(Error::Protocol("unexpected frame".into())),
-        }
-    }
-}
-
 /// Sends every stored operation above the peer's acknowledged vector.
 /// With `mark_done`, ends with the frame that ends the backlog; `done` is
 /// set just before that frame goes out.

@@ -1135,12 +1135,6 @@ abstract class L10n {
   /// **'{device} removed'**
   String removedDone(String device);
 
-  /// No description provided for @pairJoinWaiting.
-  ///
-  /// In en, this message translates to:
-  /// **'Connecting to the other device. This can take up to 1 minute. If that device asks, select Allow. If there is no response for a long time, connect both devices to the same Wi-Fi network, or bring them close together and turn on Bluetooth.'**
-  String get pairJoinWaiting;
-
   /// No description provided for @pairNoNetwork.
   ///
   /// In en, this message translates to:

@@ -681,10 +681,6 @@ class L10nEn extends L10n {
   }
 
   @override
-  String get pairJoinWaiting =>
-      'Connecting to the other device. This can take up to 1 minute. If that device asks, select Allow. If there is no response for a long time, connect both devices to the same Wi-Fi network, or bring them close together and turn on Bluetooth.';
-
-  @override
   String get pairNoNetwork =>
       'This device is offline and Bluetooth is unavailable, so it can’t connect to the other device. Connect to a network, or turn on Bluetooth and bring the two devices close together.';
 

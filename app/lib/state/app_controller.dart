@@ -879,8 +879,23 @@ class AppController extends ChangeNotifier {
     } catch (_) {
       // The node never started; nothing to close.
     }
+    // The identity goes first and on its own: whatever else cannot be
+    // deleted right now (the log file this process still writes to), the
+    // device starts over with a new identity. Then everything else, entry
+    // by entry, so one file that is in use does not keep the rest. (The
+    // core also makes a new identity when it finds the database gone.)
     final dir = Directory(config.dataDir);
-    if (await dir.exists()) await dir.delete(recursive: true);
+    final key = File('${config.dataDir}${Platform.pathSeparator}identity.key');
+    if (await key.exists()) await key.delete();
+    if (await dir.exists()) {
+      await for (final entry in dir.list(followLinks: false)) {
+        try {
+          await entry.delete(recursive: true);
+        } on FileSystemException catch (_) {
+          // In use; it does not belong to the new identity's state.
+        }
+      }
+    }
     // Copies of files this device sent belong to the old identity too.
     await outbox?.clear();
     startError = null;

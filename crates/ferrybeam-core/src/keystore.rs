@@ -63,6 +63,16 @@ pub fn identity_exists(data_dir: &Path) -> bool {
     key_file_path(data_dir).is_file()
 }
 
+/// Deletes the device identity of a data directory (the next start makes a
+/// new one).
+pub fn remove_identity(data_dir: &Path) -> Result<()> {
+    match fs::remove_file(key_file_path(data_dir)) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.into()),
+    }
+}
+
 /// Loads the device key, creating a new one on first start.
 ///
 /// Returns the key and whether it was newly created.
