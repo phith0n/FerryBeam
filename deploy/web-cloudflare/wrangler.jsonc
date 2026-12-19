@@ -5,8 +5,10 @@
 	"$schema": "https://unpkg.com/wrangler/config-schema.json",
 	"name": "ferrybeam-web",
 	"compatibility_date": "2026-11-01",
-	// Served only on the custom domain set in the Cloudflare dashboard, not on workers.dev.
+	// Served only on the custom domain set in the Cloudflare dashboard: no workers.dev address and no
+	// preview URLs.
 	"workers_dev": false,
+	"preview_urls": false,
 	"assets": {
 		"directory": "./dist"
 	}

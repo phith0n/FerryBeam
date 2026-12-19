@@ -94,8 +94,8 @@ library is shared by every platform and the CLI. The app works on a LAN without 
   parameters are behind the compile-time flag `FB_TEST_HOOKS`, off by default.
 - When a wire format, database layout or public interface changes, say so in the commit message and the relevant
   doc, and have the dependents follow up.
-- User-visible changes get a line in `CHANGELOG.md` under `## Unreleased`; versions, release tags and the
-  release-day steps are in `docs/development/releasing.md`.
+- User-visible changes get a line in `CHANGELOG.md` under `## Unreleased`; versions and the release steps
+  are in `docs/development/releasing.md`.
 
 ## Common commands
 

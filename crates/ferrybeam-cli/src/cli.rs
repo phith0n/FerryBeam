@@ -17,9 +17,16 @@ const AFTER_HELP: &str = "\
 退出码：0 成功；1 操作失败；2 用法或参数错误；3 等待超时；4 尚未初始化；
 5 本机通道或数据目录占用问题；6 需要用户处理（例如需确认走中转）。";
 
+/// The version `ferrybeam --version` shows: the release version the release
+/// workflow builds with (`FERRYBEAM_VERSION`), else the crate's own.
+pub const VERSION: &str = match option_env!("FERRYBEAM_VERSION") {
+    Some(v) => v,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
 /// FerryBeam 命令行端：在自己的多台设备之间共享文字和文件。
 #[derive(Parser, Debug)]
-#[command(name = "ferrybeam", version, after_help = AFTER_HELP)]
+#[command(name = "ferrybeam", version = VERSION, after_help = AFTER_HELP)]
 pub struct Cli {
     /// 数据目录（默认：Windows 为 %APPDATA%\FerryBeam\cli，其他系统为 ~/.local/share/ferrybeam）
     #[arg(long, global = true, env = "FERRYBEAM_DATA_DIR", value_name = "DIR")]

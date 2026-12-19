@@ -475,8 +475,8 @@ relay refuses it, and undelivered envelopes are lost. Also keep copies of `.env`
 ### The web version
 
 The official web version (`https://web.ferrybeam.com`) is a Cloudflare Worker with static assets, `ferrybeam-web`,
-on the same Cloudflare account as the website and the download site. The release workflow builds the page from the
-newest version tag and deploys it ([releasing.md](../development/releasing.md#automated-release)); the host name is
+on the same Cloudflare account as the website and the download site. The release workflow builds the page and deploys it,
+never to a lower version than the one live ([releasing.md](../development/releasing.md#automated-release)); the host name is
 the Worker's custom domain, set in the dashboard (Workers & Pages > `ferrybeam-web` > Settings > Domains &
 Routes), which also creates its DNS record and certificate. `deploy/web-cloudflare/` holds what the workflow uses:
 
@@ -488,7 +488,7 @@ Routes), which also creates its DNS record and certificate. `deploy/web-cloudfla
 
 Cloudflare sets `.wasm` to `application/wasm`, compresses text, JavaScript, SVG and WebAssembly (zstd or brotli),
 serves only HTTPS, and adds its own `Server: cloudflare` header. A deploy replaces the site at once; an earlier
-version can be restored from the dashboard (Deployments) or by republishing the newest tag.
+version can be restored from the dashboard (Deployments) or by republishing the current version.
 
 The `web` service of the stack serves the same build from the host. It serves the files of `WEB_ROOT` as they are;
 there is no server-side logic. What it adds:

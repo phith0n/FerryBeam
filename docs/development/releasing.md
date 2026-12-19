@@ -13,29 +13,29 @@ copy them onto build machines and the server only where the steps below say.
 
 ## Versions
 
-FerryBeam has **one product version**, `X.Y.Z` ([Semantic Versioning](https://semver.org)): the same number in
-every app store, in the desktop downloads, in the web version, in `CHANGELOG.md`, on the website's "What's new"
-page and in the git tag. Raise `Y` for new features and `Z` for fixes only; `X` stays 1 unless the product
-changes fundamentally.
+Versions are `X.Y.Z` ([Semantic Versioning](https://semver.org)): raise `Y` for new features and `Z` for fixes
+only; `X` stays 1 unless the product changes fundamentally.
 
-- **Released** means the version has reached users on at least one platform: a store build approved and
-  published, a download on the website, or the web version deployed. Until then the version is still being
-  prepared and may change.
-- **Unreleased changes** go under `## Unreleased` at the top of `CHANGELOG.md`. On release day that heading
-  becomes `## X.Y.Z - YYYY-MM-DD`, the entry is copied to the website, and the released commit gets the tag
-  `vX.Y.Z`. Every platform's package for that version is built from the tagged commit.
-- **Platforms may ship on different days** under the same version (for example while a store review is
-  pending). A fix needed on one platform only gets a new patch version that ships on that platform; the others
-  skip it.
-- **Build numbers** are separate from the version: they count uploads to the stores, only ever increase, and
-  never appear in the changelog.
-- **The Rust crates** (core, CLI, API, server) carry the product version too, as the workspace version: the CLI
-  shows it to its users. The release workflow ships the CLI only when the two are equal.
+- **Each platform has its own published version**: Android, iPhone, Mac, Windows, the CLI and the web version.
+  The version is chosen when a platform is published and only ever goes up on that platform. A change that
+  concerns one platform ships on that platform alone; the others keep their version.
+- **Prefer one version line.** Take the next version from the same sequence for every platform and let a
+  platform skip the versions it does not need (iPhone at 1.0.2 while Android stays at 1.0.1, then both move to
+  1.0.3). Users who compare the version on their phone and their computer can then tell which is newer.
+- **Released** means the version has reached users on that platform: a store build approved and published, a
+  download on the download site, or the web version deployed.
+- **Traceability.** The release workflow records the source commit of every publish on the download site
+  (`releases/X.Y.Z/<platform>.json`, and the platform's entry in `latest.json`); store builds made by hand get the
+  tag `vX.Y.Z` on their commit. A version, once released on a platform, always means the same source on that
+  platform: a change to the app is a new version, not a republish.
+- **Build numbers** are separate from the version: they count uploads to the stores, only ever increase, and never
+  appear in the changelog. The release workflow derives Android's `versionCode` from the version
+  (`X*1000000 + Y*1000 + Z`), which keeps it increasing.
 
 | What | Where | Rule |
 |---|---|---|
-| App version and build number | `version: X.Y.Z+N` in `app/pubspec.yaml` | `X.Y.Z` becomes the user-visible version (iOS / macOS `CFBundleShortVersionString`, Android `versionName`, Windows file and product version). `N` becomes the build number (`CFBundleVersion`, Android `versionCode`). |
-| Rust crates (core, CLI, API, server) | `[workspace.package] version` in the root `Cargo.toml` | Shared by the four crates; shown by `ferrybeam --version` and `ferrybeam-server --version` and in the core's startup log. |
+| App version and build number | `version: X.Y.Z+N` in `app/pubspec.yaml` | Used by builds made by hand. `X.Y.Z` becomes the user-visible version (iOS / macOS `CFBundleShortVersionString`, Android `versionName`, Windows file and product version) and `N` the build number (`CFBundleVersion`, Android `versionCode`). The release workflow passes its own version and build number instead (`--build-name`, `--build-number`). |
+| Rust crates (core, CLI, API, server) | `[workspace.package] version` in the root `Cargo.toml` | Shared by the four crates; shown by `ferrybeam-server --version` and in the core's startup log. `ferrybeam --version` shows `FERRYBEAM_VERSION` when the build sets it (the release workflow does), else this version. |
 
 - Increase the build number for **every** upload to a store, even when the version stays the same; App Store
   Connect and Google Play reject a build number they have seen.
@@ -48,40 +48,43 @@ changes fundamentally.
 1. All automated checks pass: Rust tests, clippy and `cargo fmt --check`, the Android cross-check,
    `flutter analyze` and `flutter test`, and the CLI smoke test ([testing.md](testing.md)).
 2. The real-device checklist in [testing.md](testing.md#manual-checklist-for-real-devices) passes on the
-   release builds.
-3. `CHANGELOG.md` has an entry for the version (see [Changelog](#changelog)); on release day it gets its date,
-   the commit gets the tag `vX.Y.Z`, and the website's "What's new" page gets the entry.
-4. The version and build number are bumped in `app/pubspec.yaml`, and the workspace version in `Cargo.toml` to the
-   same version.
-5. Release packages are built **without** test hooks and checked (next section).
-6. If the server changed, it is deployed before the apps that need it ([deployment.md](../operations/deployment.md)).
+   release builds, for the steps the release changed.
+3. `CHANGELOG.md` has a dated entry for the version, saying which platforms a change concerns when it is not all
+   of them (see [Changelog](#changelog)); the website's "What's new" page gets the entry.
+4. Release packages are built **without** test hooks and checked (next section); the release workflow does both.
+5. If the server changed, it is deployed before the apps that need it ([deployment.md](../operations/deployment.md)).
 
 ## Automated release
 
-The GitHub Actions workflow `.github/workflows/release.yml` builds the release packages and publishes them. It
-covers Android (the direct-download APK), the CLI and the web version; the other platforms are built by hand as
+The GitHub Actions workflow `.github/workflows/release.yml` builds release packages and publishes them. It covers
+Android (the direct-download APK), the CLI and the web version; the other platforms are built by hand as
 described below until their signing is set up in the workflow.
 
-- **Pushing a tag `vX.Y.Z`** builds that tag and publishes it. Before building it checks that the tag equals the
-  version in `app/pubspec.yaml` and that `CHANGELOG.md` has a dated `## X.Y.Z - YYYY-MM-DD` entry.
-- **Running it by hand** (Actions > Release > Run workflow, or `gh workflow run release.yml -f ref=main`) builds
-  any branch or tag and keeps the packages as workflow artifacts for 30 days. It publishes only when `publish`
-  is ticked and the ref is a `vX.Y.Z` tag.
-- **Republishing** is a manual run with `publish` ticked for a version that is already published
-  (`gh workflow run release.yml -f ref=vX.Y.Z -f publish=true`). It rebuilds the tagged commit and replaces that
-  version's files. Use it after a failed or partial run, after a fix to the workflow, or to publish a platform
-  added to the workflow later. The stable addresses and `latest.json` only move forward, and the web version is
-  deployed only from the newest version tag: republishing an older version replaces its own files and nothing
-  else. A change to the app itself is a new patch version, not a republish, so that one version number always
-  means one content.
+It runs only by hand: Actions > Release > Run workflow, or
 
-Each platform builds in its own job and a final `publish` job uploads whatever built, so a failing platform does
-not hold back the others; it can be republished once fixed.
+```sh
+gh workflow run release.yml -f version=1.0.2 -f ref=main -f android=true -f cli=true -f web=true -f publish=true
+```
+
+| Input | Meaning |
+|---|---|
+| `version` | The version to release, `X.Y.Z`; written into the packages |
+| `ref` | Branch, tag or commit to build (default `main`); resolved to one commit for the whole run |
+| `android`, `cli`, `web` | The platforms to build; any combination |
+| `publish` | Publish what built. Without it the run only builds, and the packages stay available as workflow artifacts for 30 days |
+
+Before building, a publishing run checks that `CHANGELOG.md` at that commit has a dated `## X.Y.Z - YYYY-MM-DD`
+entry and that no selected platform would go back to a lower version. Publishing a platform at the version it
+already has is a **republish**: it replaces that version's files, for example after a failed run or a fix to the
+workflow.
+
+Each platform builds in its own job and a final `publish` job publishes whatever built, so a failing platform
+does not hold back the others; the run still ends in failure and names it. Publishing runs one at a time.
 
 | Platform | Built on | Published as |
 |---|---|---|
 | Android | Ubuntu | `FerryBeam-X.Y.Z.apk` on the download site |
-| CLI | Ubuntu (Linux x64 and arm64, static musl binaries cross-built with `cargo zigbuild`), macOS (one universal binary for Apple silicon and Intel, macOS 12 or later), Windows (x64, C runtime linked in) | `ferrybeam-X.Y.Z-<platform>.tar.gz` (`.zip` on Windows) on the download site; built only when the workspace version equals the app version |
+| CLI | Ubuntu (Linux x64 and arm64, static musl binaries cross-built with `cargo zigbuild`), macOS (one universal binary for Apple silicon and Intel, macOS 12 or later), Windows (x64, C runtime linked in) | `ferrybeam-X.Y.Z-<platform>.tar.gz` (`.zip` on Windows) on the download site |
 | Web | Ubuntu | Deployed to Cloudflare as the Worker `ferrybeam-web` ([deployment.md](../operations/deployment.md#the-web-version)) |
 
 Checks before anything is published:
@@ -95,7 +98,8 @@ Checks before anything is published:
 - **CLI:** `ferrybeam --version` shows the version (the arm64 Linux binary, which the runner cannot run, is
   checked by its file type).
 - **Web:** type check and unit tests, then `deploy/web-cloudflare/make-headers.sh`, which refuses a build that is
-  not a production build and writes the response headers.
+  not a production build and writes the response headers. The hosting files come from the workflow's own commit,
+  so an older commit can be deployed too.
 
 The CLI is not signed yet; on macOS, a copy downloaded with a browser is quarantined by Gatekeeper until the user
 clears it (`xattr -d com.apple.quarantine ferrybeam`), while one fetched with `curl` is not.
@@ -111,9 +115,10 @@ Packages are served from the Cloudflare R2 bucket `ferrybeam-downloads` on the c
 | Key | Contents |
 |---|---|
 | `releases/X.Y.Z/<file>` and `<file>.sha256` | Every package of that version and its SHA-256 sum; replaced only by republishing |
+| `releases/X.Y.Z/<platform>.json` | The publish record: platform, version, source commit, time and the workflow run (also written for the web version) |
 | `android/FerryBeam.apk` | The newest Android package, downloaded as `FerryBeam-X.Y.Z.apk`. The website's download button links here, so it needs no change per release |
 | `cli/ferrybeam-<platform>.tar.gz` (`.zip` for `windows-x64`) | The newest CLI for `linux-x64`, `linux-arm64`, `macos-universal` and `windows-x64`, downloaded under its versioned name |
-| `latest.json` | The newest version per platform: `{"android": {"version", "url", "sha256", "size"}, "cli": {"version", "files": {"<platform>": {"url", "sha256", "size"}}}}` |
+| `latest.json` | The published version per platform with its record: `{"android": {"version", "commit", "published", "run", "url", "sha256", "size"}, "cli": {…, "files": {"<platform>": {"url", "sha256", "size"}}}, "web": {…, "url"}}` |
 
 Everything is cached for five minutes so that a republish reaches every visitor quickly; the files are few and
 R2 does not charge for downloads. The bucket holds only release packages; no user content ever goes there.
