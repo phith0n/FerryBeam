@@ -1,0 +1,4 @@
+/* Shown by iOS when FerryBeam first reaches your other devices on the network. */
+"NSLocalNetworkUsageDescription" = "FerryBeam sends things straight to your other devices on the same network. It is faster, and nothing goes out over the internet.";
+/* Shown by iOS the first time you scan a pairing code. */
+"NSCameraUsageDescription" = "FerryBeam uses the camera only to scan the code shown on your other device when you add it.";

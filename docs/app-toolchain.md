@@ -360,3 +360,22 @@ Flutter 3.50 在 macOS 上混用 Swift Package Manager（四个插件）和 Coco
 | 42 | 测试程序在自建钥匙串里新建的项，读回时没有分区信息 | `SecKeychainCreate` / `security create-keychain` 建的都是旧格式（v256），项没有 `partition_id`；登录钥匙串是 v512 | 分区相关的正常路径只能在登录钥匙串里验证（用 `dev` 风味自己的项）；临时钥匙串用来验证各种"拒绝" |
 | 43 | `SecTrustedApplicationCopyRequirement`、`SecTrustedApplicationValidateWithPath` 编译时找不到 | Security.framework 导出它们（SDK 的 `Security.tbd` 里有），但公开头文件没有声明 | `dlsym` 取 `SecTrustedApplicationCopyRequirement`；取不到时拒绝使用钥匙串项 |
 | 44 | 想让带钩子的包用不同的 Bundle ID，但 Xcode 拿不到 `--dart-define` 的值 | `DART_DEFINES` 里除了我们的还有 Flutter 自己加的一串，xcconfig 无法据此分支 | 用 Flutter 风味：`flutter build macos --flavor dev` 对应方案 `dev` 和配置 `Release-dev`；配置用 xcodeproj gem 从原配置复制，Podfile 的 `project` 映射里加上 `-dev` 配置；Dart 用 `appFlavor` 核对 |
+
+## 9. iOS（2026-11-16，分支 `ios`）
+
+版本：Xcode 26.3（iOS SDK 26.2）、Flutter 3.50.0、CocoaPods 1.17、Rust 1.100；真机 iPhone 16，iOS 27.2.1。
+Flutter 3.50 的 iOS 模板用 UIScene（`SceneDelegate`）和"隐式引擎"（`FlutterImplicitEngineDelegate`），插件走 SPM，
+只有 `ferrybeam_bridge`（cargokit 的 podspec）走 CocoaPods，构建时提示它不支持 SPM——目前只是警告。
+
+| # | 现象 | 原因 | 解决 |
+|---|---|---|---|
+| 45 | `netdev-0.46.3 … cannot find type in6_ifreq in crate libc`；修掉它之后 `netwatch-0.19.3` 又报找不到 `RTM_*`、`RTAX_*` | libc 0.2.190 起这些声明只对 `target_os = "macos"` 存在（0.2.189 及以前对所有苹果平台都有）；netdev 0.47.0 代码相同 | 桥接层 `Cargo.lock`：`cargo update -p mio --precise 1.2.4` 再 `cargo update -p libc --precise 0.2.189`（mio 1.2.5 要求 libc ≥ 0.2.190）。第一次 `cargo update -p mio` 顺带把三个包的 `windows-sys` 从 0.61 换成 0.52，手工改回后 `cargo metadata --locked` 通过，最终 lockfile 只有 libc、mio 两处变化。以后升级依赖前要确认上游已修 |
+| 46 | iOS 的 Rust 静态库要哪些系统库 | 同 #31 | `cargo rustc --target aarch64-apple-ios --lib --crate-type staticlib -- --print native-static-libs`：比 macOS 多 `-framework Network`。写在 `ios/Podfile` 的 `post_install` |
+| 47 | `Provisioning profile "iOS Team Provisioning Profile: *" is Xcode managed, but signing settings require a manually managed profile` | 通配描述文件是 Xcode 管理的，不能配手动签名 | 自动签名（`CODE_SIGN_STYLE = Automatic`，团队 365SB2575S），Xcode 自己选中这份通配描述文件，不需要联网改账号 |
+| 48 | 想去掉正式包的 `get-task-allow`：加 entitlements 文件写 `false` 后报 `Provisioning profile … doesn't match the entitlements file's value for the get-task-allow entitlement`，同时报 `PLA Update available` | 开发描述文件下 Xcode 坚持 `get-task-allow = true`；PLA 是开发者账号有新版协议没同意 | 不处理：开发证书签的 iOS 包本来就是给开发设备用的，分发描述文件签的包不带它。PLA 需要账号持有人登录 developer.apple.com 同意，以后建显式 App ID / 推送 / 分发描述文件之前必须先做 |
+| 49 | 带钩子的包用不同 Bundle ID | 同 #44 | 同 macOS：方案 `dev`、配置 `Debug-dev / Release-dev / Profile-dev`（xcodeproj gem 从原配置复制），`Flutter/Debug-dev.xcconfig`、`Release-dev.xcconfig` 引用 CocoaPods 生成的 `-dev` 配置；`-dev` 配置另设 Swift 编译条件 `FB_DEV_FLAVOR` |
+| 50 | Flutter 在 iOS 上不把进程参数交给 Dart 的 `main(args)`；`FlutterDartProject.dartEntrypointArguments` 在 iOS 上标着 `API_UNAVAILABLE(ios)` | 引擎设计如此 | `PhoneIntegration.swift` 的 `launchArgs`（只在 `FB_DEV_FLAVOR` 下编进去）读 `ProcessInfo.processInfo.arguments` 经通道交给 Dart。`xcrun devicectl device process launch … app.ferrybeam.dev -- ARGS` 会把 `--` 本身也传进来，Swift 去掉它 |
+| 51 | 带 `--data-dir=Library/x` 启动后节点报 `file error: Operation not permitted` | iOS 应用进程的工作目录是 `/`，相对路径落到根目录；Dart 的 `Platform.environment['HOME']` 在 iOS 上为空 | Swift 一并返回 `NSHomeDirectory()`，Dart（`iosTestPaths`）把路径型参数的相对路径解析到数据容器下 |
+| 52 | `devicectl device process launch --console` 看不到任何 Flutter 输出 | release 构建的 Flutter 日志进 os_log，不进 stdout | 用 Flutter 自带的 `bin/cache/artifacts/libimobiledevice/idevicesyslog -u <UDID> -p Runner`，`DYLD_LIBRARY_PATH` 指向同目录下 libimobiledevice、libimobiledeviceglue、libplist、libusbmuxd、openssl。注意：`--console` 时 Ctrl-C 会转发给应用把它杀掉 |
+| 53 | 用 `devicectl device copy to` 推进去的文件放在它新建的目录里，节点在这个目录里写文件报 `Permission denied (os error 13)` | devicectl 新建的目录应用写不进去 | 推文件只放进应用自己建过的目录（先让应用用 `--test-log=Documents/fbtest/x.log` 之类建出目录）；覆盖已有文件可以 |
+| 54 | iPhone 上 `--data-dir` 与 Mac 实例配对后全程走中转（约 30–45 KiB/s） | 待确认：最可能是"本地网络"权限框还没人点（应用在前台、没人操作时一直挂着） | 见 `docs/app.md` 10.4 |

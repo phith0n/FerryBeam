@@ -1,0 +1,4 @@
+/* Menu shown by the "send a file" button. */
+"pick.photos" = "Photos";
+"pick.files" = "Files";
+"pick.cancel" = "Cancel";

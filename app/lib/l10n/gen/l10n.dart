@@ -289,6 +289,18 @@ abstract class L10n {
   /// **'This device’s identity does not match the key saved in this Mac’s keychain, so FerryBeam cannot open it. This can happen after the Mac’s keychain was reset. You can start over on this Mac as a new device.'**
   String get startFailedIdentityKey;
 
+  /// No description provided for @startFailedKeychainPhone.
+  ///
+  /// In en, this message translates to:
+  /// **'FerryBeam could not get the key that protects this device’s identity from this iPhone’s keychain. If the iPhone has just restarted, unlock it once, then open FerryBeam again.'**
+  String get startFailedKeychainPhone;
+
+  /// No description provided for @startFailedIdentityKeyPhone.
+  ///
+  /// In en, this message translates to:
+  /// **'This device’s identity does not match the key saved in this iPhone’s keychain, so FerryBeam cannot open it. This can happen after moving to a new iPhone or restoring one from a backup. You can start over on this iPhone as a new device.'**
+  String get startFailedIdentityKeyPhone;
+
   /// No description provided for @resetData.
   ///
   /// In en, this message translates to:
@@ -313,6 +325,12 @@ abstract class L10n {
   /// **'Clear this Mac’s data and start over as a new device'**
   String get resetAsNewDevice;
 
+  /// No description provided for @resetAsNewDevicePhone.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear this iPhone’s data and start over as a new device'**
+  String get resetAsNewDevicePhone;
+
   /// No description provided for @resetAsNewDeviceTitle.
   ///
   /// In en, this message translates to:
@@ -324,6 +342,12 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'Everything FerryBeam keeps on this Mac will be cleared: its history and settings. Your other devices will then see this Mac as a new device, and you will need to pair it with them again. We suggest removing this Mac from the device list on one of your other devices first. Files you already downloaded stay where they are.'**
   String get resetAsNewDeviceBody;
+
+  /// No description provided for @resetAsNewDeviceBodyPhone.
+  ///
+  /// In en, this message translates to:
+  /// **'Everything FerryBeam keeps on this iPhone will be cleared: its history and settings. Your other devices will then see this iPhone as a new device, and you will need to pair it with them again. We suggest removing this iPhone from the device list on one of your other devices first. Files you already received stay where they are.'**
+  String get resetAsNewDeviceBodyPhone;
 
   /// No description provided for @resetAsNewDeviceConfirm.
   ///

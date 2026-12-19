@@ -12,6 +12,7 @@ analyzer:
     - android/**
     - windows/**
     - macos/**
+    - ios/**
 
 linter:
   rules:

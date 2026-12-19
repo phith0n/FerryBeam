@@ -1,0 +1,4 @@
+// Test-hooks build (dev flavor): tool/build_test_hooks_ios.sh.
+// Also the base of Profile-dev, as Release.xcconfig is of Profile.
+#include? "Pods/Target Support Files/Pods-Runner/Pods-Runner.release-dev.xcconfig"
+#include "Generated.xcconfig"

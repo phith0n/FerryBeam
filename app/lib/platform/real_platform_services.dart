@@ -10,16 +10,18 @@ import 'package:pasteboard/pasteboard.dart';
 import '../dev/flags.dart';
 import 'platform_services.dart';
 
-/// [PlatformServices] for the real Windows, macOS and Android apps.
+/// [PlatformServices] for the real Windows, macOS, Android and iOS apps.
 ///
-/// Two small method channels reach code that lives in this repository
+/// Three small method channels reach code that lives in this repository
 /// (`app.ferrybeam/desktop`: `windows/runner/desktop_integration.cpp` and
 /// `macos/Runner/DesktopIntegration.swift`; `app.ferrybeam/android`:
-/// `android/.../MainActivity.kt`); the rest goes through plugins. See
+/// `android/.../MainActivity.kt`; `app.ferrybeam/ios`:
+/// `ios/Runner/PhoneIntegration.swift`); the rest goes through plugins. See
 /// docs/app.md for why each was chosen.
 class RealPlatformServices implements PlatformServices {
   static const _desktop = MethodChannel('app.ferrybeam/desktop');
   static const _android = MethodChannel('app.ferrybeam/android');
+  static const _ios = MethodChannel('app.ferrybeam/ios');
 
   final _shares = StreamController<SharedPayload>.broadcast();
 
@@ -32,7 +34,10 @@ class RealPlatformServices implements PlatformServices {
   bool get isAndroid => Platform.isAndroid;
 
   @override
-  bool get canScan => Platform.isAndroid;
+  bool get isIOS => Platform.isIOS;
+
+  @override
+  bool get canScan => Platform.isAndroid || Platform.isIOS;
 
   @override
   Future<void> init() async {
@@ -67,11 +72,22 @@ class RealPlatformServices implements PlatformServices {
   }
 
   /// Launch arguments: `main`'s args on Windows and macOS (the macOS runner
-  /// passes its command line on), the `fb_args` intent extra on Android.
+  /// passes its command line on), the `fb_args` intent extra on Android, the
+  /// process arguments on iOS (`xcrun devicectl device process launch ...
+  /// app.ferrybeam.dev ARGS`; Flutter does not pass them to `main` there).
   ///
-  /// Android has no product use for launch options, so without test hooks
-  /// the intent extra is never read (Kotlin refuses it as well).
+  /// Android and iOS have no product use for launch options, so without test
+  /// hooks they are never read (Kotlin refuses the extra as well; on iOS the
+  /// Swift side exists only in the `dev` flavor).
   Future<List<String>> launchArgs(List<String> mainArgs) async {
+    if (Platform.isIOS) {
+      if (!kTestHooks) return const [];
+      final raw = await _ios.invokeMapMethod<String, Object?>('launchArgs');
+      final args = [...?(raw?['args'] as List?)?.cast<String>()];
+      final resolved = iosTestPaths(args, raw?['home'] as String? ?? '');
+      debugPrint('FerryBeam: launch arguments $resolved');
+      return resolved;
+    }
     if (!Platform.isAndroid) return mainArgs;
     if (!kTestHooks) return const [];
     final extra = await _android.invokeMethod<String>('launchArgs');
@@ -79,12 +95,16 @@ class RealPlatformServices implements PlatformServices {
     return extra.trim().split(RegExp(r'\s+'));
   }
 
-  /// Android and macOS: where the node lives, the device name, and the
+  /// Android, macOS and iOS: where the node lives, the device name, and the
   /// key-encryption key, unwrapped from the Android Keystore (`KeyVault.kt`)
-  /// or read from the macOS keychain (`KeyVault.swift`). See
-  /// `rust/src/keys.rs`.
+  /// or read from the keychain (`macos/Runner/KeyVault.swift`,
+  /// `ios/Runner/KeyVault.swift`). See `rust/src/keys.rs`.
   Future<NativeNodeEnvironment> nativeNodeEnvironment() async {
-    final channel = Platform.isAndroid ? _android : _desktop;
+    final channel = Platform.isAndroid
+        ? _android
+        : Platform.isIOS
+        ? _ios
+        : _desktop;
     final raw = await channel.invokeMapMethod<String, Object?>(
       'nodeEnvironment',
     );
@@ -100,7 +120,11 @@ class RealPlatformServices implements PlatformServices {
       downloadDir: raw['downloadDir'] as String?,
       deviceName:
           raw['deviceName'] as String? ??
-          (Platform.isAndroid ? 'Android' : Platform.localHostname),
+          (Platform.isAndroid
+              ? 'Android'
+              : Platform.isIOS
+              ? 'iPhone'
+              : Platform.localHostname),
       keyEncryptionKey: raw['keyEncryptionKey'] as Uint8List?,
     );
   }
@@ -116,8 +140,13 @@ class RealPlatformServices implements PlatformServices {
         true;
   }
 
+  /// On iOS a small native menu offers Photos or Files; the picked files are
+  /// copied into the app's outbox (`ios/Runner/FilePicker.swift`).
   @override
   Future<List<String>> pickFiles() async {
+    if (Platform.isIOS) {
+      return await _ios.invokeListMethod<String>('pickFiles') ?? const [];
+    }
     final files = await openFiles();
     return [for (final f in files) f.path];
   }
@@ -148,7 +177,7 @@ class RealPlatformServices implements PlatformServices {
 
   /// Shown natively: a notification on the `arrivals` or `actions` channel
   /// on Android, a toast through the tray icon on Windows, a user
-  /// notification on macOS (permission is asked the first time).
+  /// notification on macOS and iOS (permission is asked the first time).
   @override
   Future<void> notify(AppNotification notification) async {
     final args = {
@@ -160,6 +189,8 @@ class RealPlatformServices implements PlatformServices {
     try {
       if (Platform.isAndroid) {
         await _android.invokeMethod<void>('notify', args);
+      } else if (Platform.isIOS) {
+        await _ios.invokeMethod<void>('notify', args);
       } else if (_desktopOs) {
         await _desktop.invokeMethod<void>('notify', args);
       }
@@ -236,6 +267,10 @@ class RealPlatformServices implements PlatformServices {
 
   @override
   Future<void> setTransferStatus(TransferStatus? status) async {
+    if (Platform.isIOS) {
+      await _ios.invokeMethod<void>('setTransfersActive', status != null);
+      return;
+    }
     if (!Platform.isAndroid) return;
     if (status == null) {
       await _android.invokeMethod<void>('stopTransferService');
@@ -257,6 +292,41 @@ class RealPlatformServices implements PlatformServices {
   }
 }
 
+/// iOS test hooks: relative paths in path-valued options are taken relative
+/// to the app's data container ([home], `NSHomeDirectory()`), the directory
+/// `xcrun devicectl device copy to/from --domain-type appDataContainer`
+/// works in. A script cannot know the container's absolute path in advance,
+/// and the process starts in `/`. Absolute paths stay as they are.
+@visibleForTesting
+List<String> iosTestPaths(List<String> args, String home) {
+  const pathOptions = [
+    'data-dir',
+    'log-file',
+    'ticket-out',
+    'send-file',
+    'test-log',
+    'shot-dir',
+    'shot',
+  ];
+  if (home.isEmpty) return args;
+  String resolve(String path) =>
+      path.isEmpty || path.startsWith('/') ? path : '$home/$path';
+  String withPath(String arg) {
+    if (arg.startsWith('--join=@')) {
+      return '--join=@${resolve(arg.substring('--join=@'.length))}';
+    }
+    for (final option in pathOptions) {
+      final prefix = '--$option=';
+      if (arg.startsWith(prefix)) {
+        return '$prefix${resolve(arg.substring(prefix.length))}';
+      }
+    }
+    return arg;
+  }
+
+  return [for (final arg in args) withPath(arg)];
+}
+
 class NativeNodeEnvironment {
   const NativeNodeEnvironment({
     required this.dataDir,
@@ -271,6 +341,6 @@ class NativeNodeEnvironment {
 
   /// `null` when the Keystore / keychain was unusable. On Android the core
   /// then falls back to a plain key file in app-private storage; on macOS
-  /// the bridge refuses to start (`keychain_unavailable`).
+  /// and iOS the bridge refuses to start (`keychain_unavailable`).
   final Uint8List? keyEncryptionKey;
 }

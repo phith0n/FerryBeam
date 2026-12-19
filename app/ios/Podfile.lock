@@ -1,0 +1,22 @@
+PODS:
+  - ferrybeam_bridge (0.0.1):
+    - Flutter
+  - Flutter (1.0.0)
+
+DEPENDENCIES:
+  - ferrybeam_bridge (from `.symlinks/plugins/ferrybeam_bridge/ios`)
+  - Flutter (from `Flutter`)
+
+EXTERNAL SOURCES:
+  ferrybeam_bridge:
+    :path: ".symlinks/plugins/ferrybeam_bridge/ios"
+  Flutter:
+    :path: Flutter
+
+SPEC CHECKSUMS:
+  ferrybeam_bridge: 98af6793aa6b9c93c6e2a11fa0fcccccffcc1ac0
+  Flutter: 71a624a5bc0c04062bf19101d501e466baf2fb47
+
+PODFILE CHECKSUM: 576a9382219adac37336144f9d142dce2d0a449c
+
+COCOAPODS: 1.17.0

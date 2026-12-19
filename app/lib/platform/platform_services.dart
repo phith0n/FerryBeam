@@ -56,6 +56,7 @@ abstract class PlatformServices {
   /// Desktop window with mouse, keyboard, tray and drag-and-drop.
   bool get isDesktop;
   bool get isAndroid;
+  bool get isIOS;
 
   /// The device has a camera the scanner can use.
   bool get canScan;
@@ -108,10 +109,14 @@ abstract class PlatformServices {
     required String tooltip,
   });
 
-  // Android -----------------------------------------------------------------
+  // Android and iOS ---------------------------------------------------------
 
-  /// Starts, updates or (with null) stops the transfer foreground service.
+  /// Android: starts, updates or (with null) stops the transfer foreground
+  /// service. iOS: whether files are moving, which decides how long the app
+  /// keeps running after it goes to the background.
   Future<void> setTransferStatus(TransferStatus? status);
+
+  // Android -----------------------------------------------------------------
 
   /// Holds the Wi-Fi multicast lock mDNS discovery needs.
   Future<void> setMulticastLock(bool held);
@@ -122,6 +127,7 @@ class NoopPlatformServices implements PlatformServices {
   NoopPlatformServices({
     this.isDesktop = false,
     this.isAndroid = false,
+    this.isIOS = false,
     this.canScan = false,
   });
 
@@ -129,6 +135,8 @@ class NoopPlatformServices implements PlatformServices {
   final bool isDesktop;
   @override
   final bool isAndroid;
+  @override
+  final bool isIOS;
   @override
   final bool canScan;
 
