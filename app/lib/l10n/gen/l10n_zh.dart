@@ -619,6 +619,12 @@ class L10nZh extends L10n {
   String get pickFiles => '文件';
 
   @override
+  String get photosAsOriginals => '照片按原图发送';
+
+  @override
+  String get photosAsOriginalsHint => '不转换格式，不缩小';
+
+  @override
   String get send => '发送';
 
   @override

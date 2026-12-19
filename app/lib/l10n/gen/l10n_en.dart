@@ -704,6 +704,12 @@ class L10nEn extends L10n {
   String get pickFiles => 'Files';
 
   @override
+  String get photosAsOriginals => 'Send photos as originals';
+
+  @override
+  String get photosAsOriginalsHint => 'Not converted, not resized';
+
+  @override
   String get send => 'Send';
 
   @override

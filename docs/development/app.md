@@ -114,6 +114,7 @@ state.
 | `notificationContent` | computers and Android: notifications show the text or file name | `true` |
 | `theme` | `system`, `light` or `dark` | `system` |
 | `language` | `system`, `zh` or `en` | `system` |
+| `photosAsOriginals` | phones: "Send photos as originals" in the "+" menu | `false` |
 
 A missing file, a malformed one or a field that is missing or of the wrong kind means that field's default, so a
 file from an older version loads as it is. `main` reads the file before `runApp` (`AppController.loadPrefs`), so
@@ -356,7 +357,9 @@ A tap that launches the app is stored natively and read with `takeNotificationTa
   time the app opens. Images and videos are taken as original files, file URLs as files, web URLs and plain text
   as text; when files are present, text is dropped.
 - **Both:** the shell waits for the node (`whenReady`) and then asks for confirmation ("Send to X?", or a device
-  picker when there are several), as for any input without an explicit target. Cancel deletes the copies.
+  picker when there are several), as for any input without an explicit target. Cancel deletes the copies. When
+  photos are among the files, the dialog has the "Send photos as originals" switch and the photos are prepared
+  before sending (see "Preparing photos" below).
 
 **Outbox cleanup** (`lib/state/outbox.dart`, phones only): copies made for sending live in the outbox until the
 core moves them into its storage on send. A copy is deleted when its item is deleted locally; "start again" clears
@@ -365,9 +368,38 @@ hour protects copies still being prepared). Copies are not deleted when current 
 devices added later may still need them. iOS may purge `Library/Caches` when storage is low; a file sent long ago
 and never downloaded can then become unavailable.
 
-Picking files: the "+" button uses `file_selector` on desktops and Android (Android copies are moved into the
-outbox), and on iOS a native menu "Photos / Files" (`PHPickerViewController`, which needs no photo permission, and
-the document picker), with the selection copied into the outbox.
+Picking files: the "+" button uses `file_selector` on desktops. On phones it opens a sheet "Photos / Files", drawn
+by Flutter and the same on both: the system photo picker (Android's photo picker, `PHPickerViewController`; neither
+needs a permission) or the file picker (`file_selector` on Android, the document picker on iOS), with the
+selection copied into the outbox.
+
+**Preparing photos** (`PlatformServices.preparePhotos`; Android: `PhotoPreparer.kt`, iOS: `PhotoPreparer` in
+`FilePicker.swift`). Photos picked with "+" > "Photos", and photos shared into FerryBeam from another app, are
+converted before they are sent, so they open on any computer and website and are smaller:
+
+| Photo (format read from its content) | Sent as |
+|---|---|
+| HEIC / HEIF | JPEG, long edge at most 2048 px, quality 80, named `<name>.jpg` |
+| JPEG with a long edge over 2048 px | JPEG scaled to a long edge of 2048 px, quality 80, same name |
+| Smaller JPEG, PNG, GIF, WebP, AVIF, RAW, video | unchanged |
+
+Orientation is applied to the pixels, colours are converted to sRGB, capture time and camera settings are kept and
+location is not (Android copies a fixed list of EXIF tags without the GPS ones; iOS carries the metadata over
+without its GPS and IPTC parts). The converted file replaces the copy in the outbox; the photo library is never
+touched. Whatever fails (a format the device cannot decode, no memory, a write error), the picked file is sent as
+it is. Only the system's own image code is used (`ImageDecoder` and `ExifInterface` on Android, ImageIO on iOS), no
+bundled codec. The native side writes one line per converted photo to the system log (logcat, the Xcode console)
+with format, size in pixels and bytes before and after. Every photo sent from "+" > "Photos" or a share also gets a
+line in the app's own log (`preparePhotosForSending` in `lib/platform/photo_log.dart`), converted or not:
+`photo picked: heic 2746 KB, sent as jpg 402 KB`, `... sent unchanged` or `... sent as original`. No file names
+are logged, only the extension.
+
+The sheet has a switch "Send photos as originals" below "Photos / Files", shown where `canPreparePhotos` is true
+(phones); the "Send to X?" dialog of a share shows the same switch when a shared file is named `.jpg`, `.jpeg`,
+`.heic` or `.heif`. With it on, photos are sent exactly as they are. It is one choice, remembered
+(`photosAsOriginals` in `ui-prefs.json`) and off on a new installation. "Files" never converts anything. A share
+cannot tell where its files come from, so a large JPEG shared from a file manager is scaled down like a photo
+unless the switch is on.
 
 ### Android foreground service
 

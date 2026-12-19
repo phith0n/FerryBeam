@@ -1,10 +1,12 @@
+import ImageIO
 import PhotosUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// "Send a file" on iPhone: a small menu with Photos and Files, then the
-/// system picker. Neither needs a permission: the photo picker runs out of
-/// process and hands over only what the user picked.
+/// "Send a file" on iPhone: the system photo picker (`pickPhotos`) or the
+/// document picker (`pickFiles`); the menu choosing between them is drawn by
+/// Dart. Neither needs a permission: the photo picker runs out of process and
+/// hands over only what the user picked.
 ///
 /// The core reads files by path, and keeps offering a sent file to the other
 /// devices until they have downloaded it, so whatever the pickers hand over
@@ -17,40 +19,26 @@ final class FilePicker: NSObject, PHPickerViewControllerDelegate,
 {
   private var completion: (([String]) -> Void)?
 
-  /// [anchor]: the button that opened the menu, in [presenter]'s view. Since
-  /// iOS 26 the action sheet is a popover on iPhone too, with an arrow.
-  func pick(
-    from presenter: UIViewController, anchor: CGRect? = nil,
-    completion: @escaping ([String]) -> Void
-  ) {
+  /// Photos and videos from the photo library, as outbox paths.
+  func pickPhotos(from presenter: UIViewController, completion: @escaping ([String]) -> Void) {
+    guard begin(completion) else { return }
+    showPhotos(from: presenter)
+  }
+
+  /// Any files from the Files app, as outbox paths.
+  func pickFiles(from presenter: UIViewController, completion: @escaping ([String]) -> Void) {
+    guard begin(completion) else { return }
+    showFiles(from: presenter)
+  }
+
+  /// False (and an empty answer) when a picker is already open.
+  private func begin(_ completion: @escaping ([String]) -> Void) -> Bool {
     if self.completion != nil {
-      // A picker is already open.
       completion([])
-      return
+      return false
     }
     self.completion = completion
-    let menu = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
-    menu.addAction(
-      UIAlertAction(title: NSLocalizedString("pick.photos", comment: ""), style: .default) {
-        [weak self] _ in self?.showPhotos(from: presenter)
-      })
-    menu.addAction(
-      UIAlertAction(title: NSLocalizedString("pick.files", comment: ""), style: .default) {
-        [weak self] _ in self?.showFiles(from: presenter)
-      })
-    menu.addAction(
-      UIAlertAction(title: NSLocalizedString("pick.cancel", comment: ""), style: .cancel) {
-        [weak self] _ in self?.finish([])
-      })
-    if let popover = menu.popoverPresentationController {
-      popover.sourceView = presenter.view
-      popover.sourceRect =
-        anchor
-        ?? CGRect(
-          x: presenter.view.bounds.midX, y: presenter.view.bounds.maxY - 80, width: 1, height: 1)
-      popover.permittedArrowDirections = .down
-    }
-    presenter.present(menu, animated: true)
+    return true
   }
 
   private func finish(_ paths: [String]) {
@@ -65,7 +53,8 @@ final class FilePicker: NSObject, PHPickerViewControllerDelegate,
     var config = PHPickerConfiguration()
     config.selectionLimit = 0
     config.filter = .any(of: [.images, .videos])
-    // The original file (HEIC stays HEIC), not a converted copy.
+    // The original file (HEIC stays HEIC), not a converted copy; converting
+    // is `PhotoPreparer`'s step, asked for by Dart.
     config.preferredAssetRepresentationMode = .current
     let picker = PHPickerViewController(configuration: config)
     picker.delegate = self
@@ -177,5 +166,221 @@ final class FilePicker: NSObject, PHPickerViewControllerDelegate,
       NSLog("FerryBeam: could not keep a picked file: %@", "\(error)")
       return nil
     }
+  }
+}
+
+/// Makes photos in the outbox smaller before they are sent (`preparePhotos`).
+/// The format is read from the file's content, not its name:
+///
+/// * HEIC / HEIF becomes a JPEG, `<name>.jpg`;
+/// * a JPEG longer than [maxLongEdge] on its long edge is re-encoded under
+///   its own name;
+/// * everything else (smaller JPEGs, PNG, GIF, WebP, RAW, videos, other
+///   files) is left as it is.
+///
+/// A prepared photo is at most [maxLongEdge] pixels on its long edge, JPEG at
+/// [jpegQuality], with the orientation applied to the pixels (written as
+/// "up"), in sRGB (Display P3 colours are converted), and keeps the source's
+/// metadata (capture time, camera) except location: the GPS and IPTC
+/// dictionaries are dropped. It is written next to the original in the same outbox folder and
+/// the original is deleted. Whatever goes wrong, the original is kept and its
+/// path returned: preparing never makes a send fail.
+///
+/// One log line per photo, without file names, so real sizes can be read
+/// from the device log:
+/// `FerryBeam: photo prepared: public.heic 4032x3024 1234567 B -> public.jpeg 2048x1536 456789 B`
+/// or `FerryBeam: photo kept: public.png 1170x2532 345678 B`.
+enum PhotoPreparer {
+  /// Longest edge of a prepared photo, in pixels.
+  static let maxLongEdge = 2048
+  /// JPEG quality of a prepared photo, 0...1.
+  static let jpegQuality = 0.8
+
+  /// One photo at a time, off the main thread.
+  private static let queue = DispatchQueue(
+    label: "app.ferrybeam.photo-preparer", qos: .userInitiated)
+
+  /// [done] gets, on the main thread, a list of the same length and order as
+  /// [paths]: each path unchanged, or the path of its converted file.
+  static func prepare(_ paths: [String], done: @escaping ([String]) -> Void) {
+    queue.async {
+      let prepared = paths.map { path in autoreleasepool { Self.prepareOne(path) } }
+      DispatchQueue.main.async { done(prepared) }
+    }
+  }
+
+  private struct Failure: Error {
+    let reason: String
+  }
+
+  private static func prepareOne(_ path: String) -> String {
+    let original = URL(fileURLWithPath: path).standardizedFileURL
+    // Only copies FerryBeam made itself.
+    guard original.path.hasPrefix(FilePicker.outboxRoot().standardizedFileURL.path + "/") else {
+      return path
+    }
+    let bytes = fileSize(original)
+    guard
+      let source = CGImageSourceCreateWithURL(
+        original as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+      let sourceType = CGImageSourceGetType(source)
+    else {
+      // Not an image (a video, a document): the log names it by extension.
+      let named = UTType(filenameExtension: original.pathExtension)?.identifier ?? "unknown"
+      NSLog("FerryBeam: photo kept: %@ 0x0 %ld B", named, bytes)
+      return path
+    }
+    let type = sourceType as String
+    let index = CGImageSourceGetPrimaryImageIndex(source)
+    let properties =
+      CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [String: Any] ?? [:]
+    // As stored, before the orientation is applied.
+    let width = properties[kCGImagePropertyPixelWidth as String] as? Int ?? 0
+    let height = properties[kCGImagePropertyPixelHeight as String] as? Int ?? 0
+    let longEdge = max(width, height)
+    let isHeif = type == UTType.heic.identifier || type == UTType.heif.identifier
+    let isJpeg = type == UTType.jpeg.identifier
+    let from = "\(type) \(width)x\(height) \(bytes) B"
+    guard longEdge > 0, isHeif || (isJpeg && longEdge > maxLongEdge) else {
+      NSLog("FerryBeam: photo kept: %@", from)
+      return path
+    }
+    do {
+      let prepared = try convert(
+        source, index: index, properties: properties, longEdge: longEdge, original: original,
+        keepName: isJpeg)
+      NSLog(
+        "FerryBeam: photo prepared: %@ -> %@ %ldx%ld %ld B", from, UTType.jpeg.identifier,
+        prepared.width, prepared.height, fileSize(prepared.url))
+      return prepared.url.path
+    } catch {
+      NSLog(
+        "FerryBeam: photo not prepared, kept: %@ (%@)", from,
+        (error as? Failure)?.reason ?? "\(error)")
+      return path
+    }
+  }
+
+  /// Writes the converted photo and puts it in place of [original].
+  private static func convert(
+    _ source: CGImageSource, index: Int, properties: [String: Any], longEdge: Int,
+    original: URL, keepName: Bool
+  ) throws -> (url: URL, width: Int, height: Int) {
+    // Decoded straight at the target size (never at full size), with the
+    // orientation applied.
+    let decodeOptions =
+      [
+        kCGImageSourceCreateThumbnailFromImageAlways: true,
+        kCGImageSourceCreateThumbnailWithTransform: true,
+        kCGImageSourceThumbnailMaxPixelSize: min(maxLongEdge, longEdge),
+      ] as CFDictionary
+    guard let decoded = CGImageSourceCreateThumbnailAtIndex(source, index, decodeOptions) else {
+      throw Failure(reason: "could not decode")
+    }
+    let pixels = try inSRGB(decoded)
+
+    let fm = FileManager.default
+    let dir = original.deletingLastPathComponent()
+    let partial = dir.appendingPathComponent(
+      ".preparing-\(UUID().uuidString).jpg", isDirectory: false)
+    defer { try? fm.removeItem(at: partial) }
+    let withMetadata = metadata(properties, width: pixels.width, height: pixels.height)
+    if !writeJpeg(pixels, properties: withMetadata, to: partial) {
+      NSLog("FerryBeam: writing a photo with its metadata failed; writing it without")
+      try? fm.removeItem(at: partial)
+      guard writeJpeg(pixels, properties: [:], to: partial) else {
+        throw Failure(reason: "could not write")
+      }
+    }
+
+    // A JPEG keeps its name, so does a HEIC that was already called `.jpg`.
+    var target = dir.appendingPathComponent(
+      original.deletingPathExtension().lastPathComponent + ".jpg", isDirectory: false)
+    let replacesOriginal =
+      keepName || target.lastPathComponent.lowercased() == original.lastPathComponent.lowercased()
+    if replacesOriginal { target = original }
+    let placed: URL
+    do {
+      if fm.fileExists(atPath: target.path) {
+        placed = try fm.replaceItemAt(target, withItemAt: partial) ?? target
+      } else {
+        try fm.moveItem(at: partial, to: target)
+        placed = target
+      }
+    } catch {
+      throw Failure(reason: "could not put in place: \(error)")
+    }
+    if !replacesOriginal {
+      do {
+        try fm.removeItem(at: original)
+      } catch {
+        // The outbox folder, and the original in it, goes when its entry does.
+        NSLog("FerryBeam: could not delete a converted photo's original: %@", "\(error)")
+      }
+    }
+    return (placed, pixels.width, pixels.height)
+  }
+
+  /// [image] drawn into an 8-bit sRGB bitmap (colours converted, not
+  /// relabelled), on white, since JPEG has no transparency.
+  private static func inSRGB(_ image: CGImage) throws -> CGImage {
+    guard let sRGB = CGColorSpace(name: CGColorSpace.sRGB),
+      let context = CGContext(
+        data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
+        bytesPerRow: 0, space: sRGB, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+    else { throw Failure(reason: "no sRGB bitmap") }
+    let rect = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+    context.setFillColor(UIColor.white.cgColor)
+    context.fill(rect)
+    context.draw(image, in: rect)
+    guard let converted = context.makeImage() else { throw Failure(reason: "no sRGB image") }
+    return converted
+  }
+
+  /// The source's properties for the new file: without location, without
+  /// what describes the source's pixels, with the new size and orientation
+  /// "up".
+  private static func metadata(_ source: [String: Any], width: Int, height: Int) -> [String: Any]
+  {
+    var properties = source
+    properties.removeValue(forKey: kCGImagePropertyGPSDictionary as String)
+    // IPTC can name the place (city, country) when another app edited the photo.
+    properties.removeValue(forKey: kCGImagePropertyIPTCDictionary as String)
+    for key in [
+      kCGImagePropertyProfileName, kCGImagePropertyColorModel, kCGImagePropertyDepth,
+      kCGImagePropertyHasAlpha,
+    ] {
+      properties.removeValue(forKey: key as String)
+    }
+    let up = CGImagePropertyOrientation.up.rawValue
+    properties[kCGImagePropertyPixelWidth as String] = width
+    properties[kCGImagePropertyPixelHeight as String] = height
+    properties[kCGImagePropertyOrientation as String] = up
+    var tiff = properties[kCGImagePropertyTIFFDictionary as String] as? [String: Any] ?? [:]
+    tiff[kCGImagePropertyTIFFOrientation as String] = up
+    properties[kCGImagePropertyTIFFDictionary as String] = tiff
+    if var exif = properties[kCGImagePropertyExifDictionary as String] as? [String: Any] {
+      exif[kCGImagePropertyExifPixelXDimension as String] = width
+      exif[kCGImagePropertyExifPixelYDimension as String] = height
+      properties[kCGImagePropertyExifDictionary as String] = exif
+    }
+    return properties
+  }
+
+  private static func writeJpeg(_ image: CGImage, properties: [String: Any], to url: URL) -> Bool
+  {
+    guard
+      let destination = CGImageDestinationCreateWithURL(
+        url as CFURL, UTType.jpeg.identifier as CFString, 1, nil)
+    else { return false }
+    var options = properties
+    options[kCGImageDestinationLossyCompressionQuality as String] = jpegQuality
+    CGImageDestinationAddImage(destination, image, options as CFDictionary)
+    return CGImageDestinationFinalize(destination)
+  }
+
+  private static func fileSize(_ url: URL) -> Int {
+    let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+    return (attributes?[.size] as? NSNumber)?.intValue ?? 0
   }
 }

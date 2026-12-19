@@ -248,32 +248,59 @@ class RealPlatformServices implements PlatformServices {
   /// Phones: copies of shared and picked files (`lib/state/outbox.dart`).
   String? _outboxDir;
 
-  /// On iOS a small native menu offers Photos or Files; the picked files are
-  /// copied into the app's outbox (`ios/Runner/FilePicker.swift`).
-  /// On Android file_selector copies each picked file to
-  /// `cache/<uuid>/<name>`; it is moved on into the outbox, where share-sheet
-  /// copies already are, so one set of cleanup rules covers both.
+  /// The native side's channel on a phone.
+  MethodChannel? get _phone => Platform.isAndroid
+      ? _android
+      : Platform.isIOS
+      ? _ios
+      : null;
+
+  /// The system photo picker; the native side copies what was picked into
+  /// the outbox (`MainActivity.kt`, `ios/Runner/FilePicker.swift`).
   @override
   Future<List<String>> pickPhotos() async {
-    if (!Platform.isAndroid) return const [];
-    return await _android.invokeListMethod<String>('pickPhotos') ?? const [];
+    final channel = _phone;
+    if (channel == null) return const [];
+    return await channel.invokeListMethod<String>('pickPhotos') ?? const [];
   }
 
   @override
-  Future<List<String>> pickFiles({Rect? anchor}) async {
+  bool get canPreparePhotos => _phone != null;
+
+  /// Android: `PhotoPreparer.kt`; iOS: `PhotoPreparer` in `FilePicker.swift`.
+  /// One photo at a time, off the main thread. Preparing never stops a
+  /// send: if the channel fails, the photos go as picked.
+  @override
+  Future<List<String>> preparePhotos(List<String> paths) async {
+    final channel = _phone;
+    if (channel == null || paths.isEmpty) return paths;
+    try {
+      final prepared = await channel.invokeListMethod<String>('preparePhotos', {
+        'paths': paths,
+      });
+      if (prepared == null || prepared.length != paths.length) {
+        AppLog.warn('photos not prepared: unexpected answer');
+        return paths;
+      }
+      return prepared;
+    } on PlatformException catch (e) {
+      AppLog.warn('photos not prepared: ${e.code}');
+      return paths;
+    } on MissingPluginException {
+      AppLog.warn('photos not prepared: not implemented');
+      return paths;
+    }
+  }
+
+  /// iOS: the document picker, copied into the outbox
+  /// (`ios/Runner/FilePicker.swift`). Android: file_selector copies each
+  /// picked file to `cache/<uuid>/<name>`; it is moved on into the outbox,
+  /// where share-sheet copies already are, so one set of cleanup rules
+  /// covers both. Computers: the files where they are.
+  @override
+  Future<List<String>> pickFiles() async {
     if (Platform.isIOS) {
-      return await _ios.invokeListMethod<String>(
-            'pickFiles',
-            anchor == null
-                ? null
-                : {
-                    'x': anchor.left,
-                    'y': anchor.top,
-                    'w': anchor.width,
-                    'h': anchor.height,
-                  },
-          ) ??
-          const [];
+      return await _ios.invokeListMethod<String>('pickFiles') ?? const [];
     }
     final files = await openFiles();
     final paths = [for (final f in files) f.path];

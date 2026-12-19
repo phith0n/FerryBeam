@@ -455,7 +455,8 @@ void main() {
       // into Library/Caches/outbox/<n>/<name> before Dart sees it.
       final root = Directory.systemTemp.createTempSync('fb-share-');
       addTearDown(() => root.deleteSync(recursive: true));
-      final copy = File('${root.path}/outbox/a1/IMG_0001.HEIC')
+      final sep = Platform.pathSeparator;
+      final copy = File('${root.path}${sep}outbox${sep}a1${sep}IMG_0001.HEIC')
         ..createSync(recursive: true)
         ..writeAsBytesSync(List.filled(2048, 7));
       final h = await pumpApp(
@@ -482,6 +483,73 @@ void main() {
       expect(h.controller.items.length, before);
       expect(copy.parent.existsSync(), isFalse);
       expect(Directory('${root.path}/outbox').existsSync(), isTrue);
+
+      await h.close(tester);
+    });
+
+    testWidgets('a phone: shared photos are prepared unless "Send photos as '
+        'originals" is on, the remembered choice of the "+" menu', (
+      tester,
+    ) async {
+      const picked = '/cache/outbox/7/IMG_0001.HEIC';
+      const prepared = '/cache/outbox/7/IMG_0001.jpg';
+      const document = '/cache/outbox/8/report.pdf';
+      final row = find.byKey(const ValueKey('photos-as-originals-row'));
+      final toggle = find.byKey(const ValueKey('photos-as-originals'));
+      final h = await pumpApp(
+        tester,
+        desktop: false,
+        size: const Size(420, 860),
+      );
+      h.platform
+        ..photoPreparing = true
+        ..preparedPaths = {picked: prepared};
+      Future<void> share(List<String> paths) async {
+        h.platform.shareController.add(SharedPayload(paths: paths));
+        await tester.pump();
+        await tester.pump();
+        expect(find.byKey(const ValueKey('target-dialog')), findsOneWidget);
+      }
+
+      Future<void> send() async {
+        await tester.tap(find.byKey(const ValueKey('target-send')));
+        await tester.pump();
+        await tester.pump();
+      }
+
+      // Off at first: the photo is converted, the document is not touched.
+      await share([picked, document]);
+      expect(find.text('Send photos as originals'), findsOneWidget);
+      expect(tester.widget<FbSwitch>(toggle).value, isFalse);
+      await send();
+      expect(h.platform.preparedPhotos, [
+        [picked, document],
+      ]);
+      expect(h.backend.movedPaths, [prepared, document]);
+
+      // Turned on in the dialog: sent as shared, and remembered.
+      await share([picked]);
+      await tester.tap(row);
+      await tester.pump();
+      expect(tester.widget<FbSwitch>(toggle).value, isTrue);
+      expect(h.controller.uiPrefs.photosAsOriginals, isTrue);
+      await send();
+      expect(h.platform.preparedPhotos, hasLength(1));
+      expect(h.backend.movedPaths, [prepared, document, picked]);
+
+      await share([picked]);
+      expect(tester.widget<FbSwitch>(toggle).value, isTrue);
+      await tester.tap(toggle);
+      await tester.pump();
+      expect(h.controller.uiPrefs.photosAsOriginals, isFalse);
+      await send();
+      expect(h.platform.preparedPhotos, hasLength(2));
+
+      // Nothing to convert: no switch.
+      await share([document]);
+      expect(row, findsNothing);
+      await send();
+      expect(h.platform.preparedPhotos, hasLength(2));
 
       await h.close(tester);
     });
@@ -1939,18 +2007,169 @@ void main() {
       h.platform.filesToPick = ['/cache/abc/photo.jpg'];
       await tester.tap(find.byTooltip('Send files'));
       await tester.pumpAndSettle();
-      if (h.platform.isAndroid) {
-        // Android asks Photos or Files first.
-        expect(find.text('Photos'), findsOneWidget);
-        await tester.tap(find.text('Files'));
-        await tester.pumpAndSettle();
-      }
+      // A phone asks Photos or Files first.
+      expect(find.text('Photos'), findsOneWidget);
+      await tester.tap(find.text('Files'));
+      await tester.pumpAndSettle();
       expect(h.backend.movedPaths, ['/cache/abc/photo.jpg']);
       // Picked in the conversation with the phone: for the phone only.
       final sent = h.controller.items.whereType<FileItem>().last;
       expect(sent.otherRecipients.map((r) => r.device), [FakeBackend.phoneId]);
       expect(sent.toAll, isFalse);
       await h.close(tester);
+    });
+
+    group('a phone\'s "+" menu, photo preparing', () {
+      const picked = '/cache/outbox/1/IMG_0001.HEIC';
+      const prepared = '/cache/outbox/1/IMG_0001.jpg';
+      final row = find.byKey(const ValueKey('photos-as-originals-row'));
+      final toggle = find.byKey(const ValueKey('photos-as-originals'));
+
+      Future<Harness> pumpPhone(
+        WidgetTester tester, {
+        bool canPrepare = true,
+        bool ios = false,
+      }) async {
+        final h = await pumpApp(
+          tester,
+          desktop: false,
+          ios: ios,
+          size: const Size(420, 2400),
+          open: _phone,
+        );
+        expect(h.platform.isAndroid, !ios);
+        h.platform
+          ..photoPreparing = canPrepare
+          ..filesToPick = [picked]
+          ..preparedPaths = {picked: prepared};
+        return h;
+      }
+
+      Future<void> openSheet(WidgetTester tester) async {
+        await tester.tap(find.byTooltip('Send files'));
+        await tester.pumpAndSettle();
+      }
+
+      bool switchOn(WidgetTester tester) =>
+          tester.widget<FbSwitch>(toggle).value;
+
+      testWidgets('the switch is offered only where photos can be prepared', (
+        tester,
+      ) async {
+        final h = await pumpPhone(tester, canPrepare: false);
+        await openSheet(tester);
+        expect(find.text('Photos'), findsOneWidget);
+        expect(row, findsNothing);
+        await tester.tapAt(const Offset(10, 10));
+        await tester.pumpAndSettle();
+
+        h.platform.photoPreparing = true;
+        await openSheet(tester);
+        expect(row, findsOneWidget);
+        expect(find.text('Send photos as originals'), findsOneWidget);
+        expect(find.text('Not converted, not resized'), findsOneWidget);
+        expect(switchOn(tester), isFalse);
+        await h.close(tester);
+      });
+
+      testWidgets('photos are prepared by default and the prepared files '
+          'are sent', (tester) async {
+        final h = await pumpPhone(tester);
+        await openSheet(tester);
+        await tester.tap(find.text('Photos'));
+        await tester.pumpAndSettle();
+        expect(h.platform.preparedPhotos, [
+          [picked],
+        ]);
+        expect(h.backend.movedPaths, [prepared]);
+        await h.close(tester);
+      });
+
+      testWidgets('"Send photos as originals" sends what was picked', (
+        tester,
+      ) async {
+        final h = await pumpPhone(tester);
+        await openSheet(tester);
+        await tester.tap(toggle);
+        await tester.pumpAndSettle();
+        // The sheet stays open with the switch on.
+        expect(find.text('Photos'), findsOneWidget);
+        expect(switchOn(tester), isTrue);
+        await tester.tap(find.text('Photos'));
+        await tester.pumpAndSettle();
+        expect(h.platform.preparedPhotos, isEmpty);
+        expect(h.backend.movedPaths, [picked]);
+        await h.close(tester);
+      });
+
+      testWidgets('the switch is remembered until it is turned off again', (
+        tester,
+      ) async {
+        final h = await pumpPhone(tester);
+        await openSheet(tester);
+        await tester.tap(row);
+        await tester.pumpAndSettle();
+        expect(switchOn(tester), isTrue);
+        expect(h.controller.uiPrefs.photosAsOriginals, isTrue);
+        await tester.tapAt(const Offset(10, 10));
+        await tester.pumpAndSettle();
+        expect(row, findsNothing);
+
+        // Still on when the menu opens again: photos go as picked.
+        await openSheet(tester);
+        expect(switchOn(tester), isTrue);
+        await tester.tap(find.text('Photos'));
+        await tester.pumpAndSettle();
+        expect(h.platform.preparedPhotos, isEmpty);
+        expect(h.backend.movedPaths, [picked]);
+
+        // Turned off, photos are prepared again.
+        await openSheet(tester);
+        await tester.tap(toggle);
+        await tester.pumpAndSettle();
+        expect(h.controller.uiPrefs.photosAsOriginals, isFalse);
+        await tester.tap(find.text('Photos'));
+        await tester.pumpAndSettle();
+        expect(h.platform.preparedPhotos, [
+          [picked],
+        ]);
+        expect(h.backend.movedPaths, [picked, prepared]);
+        await h.close(tester);
+      });
+
+      testWidgets('an iPhone has the same menu: prepared by default, originals '
+          'with the switch on', (tester) async {
+        final h = await pumpPhone(tester, ios: true);
+        await openSheet(tester);
+        expect(find.text('Files'), findsOneWidget);
+        expect(switchOn(tester), isFalse);
+        await tester.tap(find.text('Photos'));
+        await tester.pumpAndSettle();
+        expect(h.platform.preparedPhotos, [
+          [picked],
+        ]);
+        expect(h.backend.movedPaths, [prepared]);
+
+        await openSheet(tester);
+        await tester.tap(row);
+        await tester.pumpAndSettle();
+        expect(switchOn(tester), isTrue);
+        await tester.tap(find.text('Photos'));
+        await tester.pumpAndSettle();
+        expect(h.platform.preparedPhotos, hasLength(1));
+        expect(h.backend.movedPaths, [prepared, picked]);
+        await h.close(tester);
+      });
+
+      testWidgets('"Files" is never prepared', (tester) async {
+        final h = await pumpPhone(tester);
+        await openSheet(tester);
+        await tester.tap(find.text('Files'));
+        await tester.pumpAndSettle();
+        expect(h.platform.preparedPhotos, isEmpty);
+        expect(h.backend.movedPaths, [picked]);
+        await h.close(tester);
+      });
     });
 
     testWidgets('a computer sends picked files from where they are', (
@@ -4925,7 +5144,10 @@ void main() {
         findsNothing,
       );
       final semantics = tester.ensureSemantics();
-      expect(find.bySemanticsLabel(RegExp('Work laptop, Removed')), findsOneWidget);
+      expect(
+        find.bySemanticsLabel(RegExp('Work laptop, Removed')),
+        findsOneWidget,
+      );
       semantics.dispose();
 
       // The conversation with the device that is left has none of the
@@ -4981,7 +5203,10 @@ void main() {
       ];
       expect(ys, orderedEquals([...ys]..sort()));
       final semantics = tester.ensureSemantics();
-      expect(find.bySemanticsLabel(RegExp('Work laptop, Removed')), findsOneWidget);
+      expect(
+        find.bySemanticsLabel(RegExp('Work laptop, Removed')),
+        findsOneWidget,
+      );
       semantics.dispose();
 
       await tester.tap(

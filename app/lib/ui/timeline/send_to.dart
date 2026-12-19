@@ -4,7 +4,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../backend/backend.dart';
 import '../../l10n/gen/l10n.dart';
+import '../../platform/photo_log.dart';
 import '../../platform/platform_services.dart';
+import '../../theme/theme.dart';
 import '../format.dart';
 import '../scope.dart';
 import '../settings/connection_settings.dart' show ChoiceRow;
@@ -19,6 +21,10 @@ import '../widgets/route_glyph.dart' show routeLabel;
 /// has seen it and said yes). With more devices the user picks one of them
 /// or "All devices", starting on the one used last. Answers whether it was
 /// sent.
+///
+/// Photos shared on a phone ([appCopies]: they are copies in the outbox) are
+/// converted like photos picked with "+" (`PlatformServices.preparePhotos`),
+/// unless "Send photos as originals" is on; the dialog shows that switch.
 Future<bool> sendFromOutside(
   BuildContext context, {
   SharedPayload share = const SharedPayload(),
@@ -28,6 +34,9 @@ Future<bool> sendFromOutside(
   final l = L10n.of(context);
   final app = AppScope.read(context);
   final messenger = ScaffoldMessenger.of(context);
+  final platform = AppScope.platformOf(context);
+  final photos =
+      appCopies && platform.canPreparePhotos && share.paths.any(_isPhoto);
   final others = app.others;
   if (others.isEmpty) {
     messenger.showSnackBar(SnackBar(content: Text(l.noOtherDevice)));
@@ -40,7 +49,7 @@ Future<bool> sendFromOutside(
     target = await showFbDialog<Scope>(
       context: context,
       barrierDismissible: false,
-      builder: (context) => TargetDialog(share: share),
+      builder: (context) => TargetDialog(share: share, photos: photos),
     );
   }
   if (target == null) return false;
@@ -49,7 +58,17 @@ Future<bool> sendFromOutside(
   final text = share.text?.trim();
   try {
     if (share.paths.isNotEmpty) {
-      await app.sendFiles(share.paths, to, appCopies: appCopies, from: target);
+      // A converted photo replaces its copy in the same outbox folder.
+      final originals = app.uiPrefs.photosAsOriginals;
+      final paths = photos
+          ? await preparePhotosForSending(
+              platform,
+              share.paths,
+              convert: !originals,
+              originals: originals,
+            )
+          : share.paths;
+      await app.sendFiles(paths, to, appCopies: appCopies, from: target);
     }
     if (text != null && text.isNotEmpty) {
       await app.sendText(text, to, from: target);
@@ -68,15 +87,30 @@ Future<bool> sendFromOutside(
   return true;
 }
 
+/// A file that preparing may convert, going by its name: the switch is only
+/// worth showing for these. What is converted is decided from the content.
+bool _isPhoto(String path) {
+  final name = path.toLowerCase();
+  return name.endsWith('.jpg') ||
+      name.endsWith('.jpeg') ||
+      name.endsWith('.heic') ||
+      name.endsWith('.heif');
+}
+
 /// Asks where something goes. One other device: "Send to Pixel 8?" with
 /// what is being sent. More: a single choice of "All devices" or one of
 /// them, starting on the last one used. Pops the chosen [Scope], or null.
 class TargetDialog extends StatefulWidget {
-  const TargetDialog({super.key, required this.share});
+  const TargetDialog({super.key, required this.share, this.photos = false});
 
   /// What is being sent, shown above the choice (a shared text, shortened;
   /// each file with its size).
   final SharedPayload share;
+
+  /// Photos are among the files and this device can convert them: the
+  /// dialog offers "Send photos as originals", the remembered choice of the
+  /// "+" menu.
+  final bool photos;
 
   @override
   State<TargetDialog> createState() => _TargetDialogState();
@@ -125,6 +159,7 @@ class _TargetDialogState extends State<TargetDialog> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               SharePreview(share: widget.share),
+              if (widget.photos) _originalsRow(context),
               if (!one) ...[
                 if (!widget.share.isEmpty) const SizedBox(height: 8),
                 choice(
@@ -158,6 +193,52 @@ class _TargetDialogState extends State<TargetDialog> {
       ],
     );
   }
+}
+
+Widget _originalsRow(BuildContext context) {
+  final l = L10n.of(context);
+  final app = AppScope.read(context);
+  return StatefulBuilder(
+    builder: (context, setRowState) {
+      final on = app.uiPrefs.photosAsOriginals;
+      void set(bool value) => setRowState(
+        () => app.setUiPrefs(app.uiPrefs.copyWith(photosAsOriginals: value)),
+      );
+      return InkWell(
+        key: const ValueKey('photos-as-originals-row'),
+        onTap: () => set(!on),
+        child: Padding(
+          padding: const EdgeInsets.only(top: 12),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      l.photosAsOriginals,
+                      style: context.text.titleSmall!.copyWith(fontSize: 15),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      l.photosAsOriginalsHint,
+                      style: context.text.bodySmall,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 12),
+              FbSwitch(
+                key: const ValueKey('photos-as-originals'),
+                value: on,
+                onChanged: set,
+              ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
 }
 
 /// A shared text (shortened) and each file with its size.

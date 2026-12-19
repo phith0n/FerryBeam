@@ -25,6 +25,7 @@ void main() {
     expect(p.notificationContent, isTrue);
     expect(p.theme, ThemeChoice.system);
     expect(p.language, LanguageChoice.system);
+    expect(p.photosAsOriginals, isFalse);
   });
 
   test('a file written by 1.0.0 (only the slow-connection size) loads: the '
@@ -62,6 +63,7 @@ void main() {
       notificationContent: false,
       theme: ThemeChoice.light,
       language: LanguageChoice.en,
+      photosAsOriginals: true,
     );
     AppController(FakeBackend(autoSimulate: false))
       ..loadPrefs(dir.path)
@@ -81,6 +83,7 @@ void main() {
         'notifyMessages': 0,
         'theme': 'purple',
         'language': 7,
+        'photosAsOriginals': 'yes',
         'slowLimit': 'lots',
       }),
     ]) {

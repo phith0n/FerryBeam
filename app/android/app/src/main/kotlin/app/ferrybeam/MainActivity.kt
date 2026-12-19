@@ -26,7 +26,8 @@ import java.util.concurrent.Executors
 
 /**
  * Hosts the Flutter UI and owns the `app.ferrybeam/android` method channel:
- * share-sheet intake, notifications, the transfer foreground service, the
+ * share-sheet intake, the photo picker and preparing picked photos
+ * (PhotoPreparer), notifications, the transfer foreground service, the
  * multicast lock, and what can be done with received files (ReceivedFiles).
  */
 class MainActivity : FlutterActivity() {
@@ -54,6 +55,10 @@ class MainActivity : FlutterActivity() {
 
     /** Opening, sharing and saving files FerryBeam keeps. */
     private val files by lazy { ReceivedFiles(this, io) }
+
+    /** Converting picked photos before they are sent; one photo at a time. */
+    private val photoWork = Executors.newSingleThreadExecutor()
+    private val photoPreparer by lazy { PhotoPreparer(File(cacheDir, OUTBOX)) }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -122,6 +127,7 @@ class MainActivity : FlutterActivity() {
                     "saveToPhone" ->
                         files.save(call.argument<String>("path"), call.argument<String>("kind"), result)
                     "pickPhotos" -> pickPhotos(result)
+                    "preparePhotos" -> preparePhotos(call.argument<List<Any?>>("paths"), result)
                     "setMulticastLock" -> {
                         MulticastLock.set(this, call.arguments as? Boolean ?: false)
                         Log.i(TAG, "multicast lock held=${MulticastLock.isHeld()}")
@@ -166,6 +172,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         io.shutdown()
+        photoWork.shutdown()
         super.onDestroy()
     }
 
@@ -334,6 +341,29 @@ class MainActivity : FlutterActivity() {
         io.execute {
             val paths = uris.filter(::acceptableShareUri).mapNotNull(::copyToOutbox)
             main.post { result.success(paths) }
+        }
+    }
+
+    /**
+     * Converts picked photos for sending (PhotoPreparer), one at a time on
+     * [photoWork] so a slow conversion never holds up share intake or the
+     * Keystore. Answers one path per input, in the same order.
+     */
+    private fun preparePhotos(raw: List<Any?>?, result: MethodChannel.Result) {
+        if (raw == null || raw.any { it !is String }) {
+            result.error("invalid", "paths must be a list of strings", null)
+            return
+        }
+        val paths = raw.map { it as String }
+        photoWork.execute {
+            val prepared = try {
+                photoPreparer.prepare(paths)
+            } catch (e: Throwable) {
+                if (e is VirtualMachineError && e !is OutOfMemoryError) throw e
+                NativeBridge.log("photos not prepared (${e.javaClass.simpleName})", warn = true)
+                paths
+            }
+            main.post { result.success(prepared) }
         }
     }
 

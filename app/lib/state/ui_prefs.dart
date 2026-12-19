@@ -9,7 +9,8 @@ enum ThemeChoice { system, light, dark }
 /// "Language" on the settings page.
 enum LanguageChoice { system, zh, en }
 
-/// How the app behaves on this device, chosen on the settings page. Only
+/// How the app behaves on this device, chosen on the settings page or where
+/// the choice is used. Only
 /// the app reads these; the core never sees them. Kept in
 /// `<data dir>/ui-prefs.json` next to [ConnectionPrefs] (see
 /// [readPrefsJson]); a field that is missing or unreadable is its default.
@@ -21,6 +22,7 @@ class UiPrefs {
     this.notificationContent = true,
     this.theme = ThemeChoice.system,
     this.language = LanguageChoice.system,
+    this.photosAsOriginals = false,
   });
 
   /// Computers: Enter sends and Shift+Enter starts a new line; off, Enter
@@ -38,18 +40,24 @@ class UiPrefs {
   final ThemeChoice theme;
   final LanguageChoice language;
 
+  /// Phones: "Send photos as originals" in the "+" menu. Off, picked photos
+  /// are converted before sending (`PlatformServices.preparePhotos`).
+  final bool photosAsOriginals;
+
   UiPrefs copyWith({
     bool? enterSends,
     bool? notifyMessages,
     bool? notificationContent,
     ThemeChoice? theme,
     LanguageChoice? language,
+    bool? photosAsOriginals,
   }) => UiPrefs(
     enterSends: enterSends ?? this.enterSends,
     notifyMessages: notifyMessages ?? this.notifyMessages,
     notificationContent: notificationContent ?? this.notificationContent,
     theme: theme ?? this.theme,
     language: language ?? this.language,
+    photosAsOriginals: photosAsOriginals ?? this.photosAsOriginals,
   );
 
   Map<String, Object?> toJson() => {
@@ -58,12 +66,13 @@ class UiPrefs {
     'notificationContent': notificationContent,
     'theme': theme.name,
     'language': language.name,
+    'photosAsOriginals': photosAsOriginals,
   };
 
   static UiPrefs fromJson(Map<String, Object?> json) {
-    bool flag(String key) => switch (json[key]) {
+    bool flag(String key, {bool fallback = true}) => switch (json[key]) {
       final bool value => value,
-      _ => true,
+      _ => fallback,
     };
     T choice<T extends Enum>(String key, List<T> values, T fallback) {
       final raw = json[key];
@@ -83,6 +92,7 @@ class UiPrefs {
         LanguageChoice.values,
         LanguageChoice.system,
       ),
+      photosAsOriginals: flag('photosAsOriginals', fallback: false),
     );
   }
 
@@ -93,7 +103,8 @@ class UiPrefs {
       other.notifyMessages == notifyMessages &&
       other.notificationContent == notificationContent &&
       other.theme == theme &&
-      other.language == language;
+      other.language == language &&
+      other.photosAsOriginals == photosAsOriginals;
 
   @override
   int get hashCode => Object.hash(
@@ -102,6 +113,7 @@ class UiPrefs {
     notificationContent,
     theme,
     language,
+    photosAsOriginals,
   );
 
   @override

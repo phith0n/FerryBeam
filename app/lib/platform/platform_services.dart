@@ -131,14 +131,27 @@ abstract class PlatformServices {
   /// The share that launched the app, if any. Returns it once.
   Future<SharedPayload?> takeInitialShare();
 
-  /// [anchor]: the button that asked, in global logical coordinates; iOS
-  /// points its Photos / Files menu at it.
-  Future<List<String>> pickFiles({Rect? anchor});
+  /// Files to send, from the system's file picker. Phones hand over copies
+  /// in the outbox.
+  Future<List<String>> pickFiles();
 
-  /// Android: the system photo picker (images and videos), copied into the
-  /// outbox. Other platforms return nothing (iOS offers photos inside
-  /// [pickFiles]).
+  /// Phones: the system photo picker (images and videos), copied into the
+  /// outbox. Computers return nothing.
   Future<List<String>> pickPhotos();
+
+  /// [preparePhotos] can convert photos on this device (phones). Where it
+  /// is false the "+" menu offers no "send as originals" switch.
+  bool get canPreparePhotos;
+
+  /// Converts picked photos into a widely usable form before sending:
+  /// HEIC / HEIF becomes JPEG, a JPEG whose long edge is over 2048 px is
+  /// scaled down to 2048, orientation is applied to the pixels, colours end
+  /// up in sRGB, and GPS tags are dropped. Anything else, and anything that
+  /// fails to convert, stays as it is. Answers one path per input, in the
+  /// same order: the input itself, or the converted file that replaced it
+  /// (next to it in the outbox; the original is deleted). Only files in the
+  /// outbox are touched. Platforms that cannot convert return [paths].
+  Future<List<String>> preparePhotos(List<String> paths);
   Future<String?> pickDirectory();
 
   /// Clipboard contents: text, or files copied in the file manager.
@@ -399,10 +412,29 @@ class NoopPlatformServices implements PlatformServices {
   Future<SharedPayload?> takeInitialShare() async => null;
 
   @override
-  Future<List<String>> pickFiles({Rect? anchor}) async => filesToPick;
+  Future<List<String>> pickFiles() async => filesToPick;
 
   @override
   Future<List<String>> pickPhotos() async => filesToPick;
+
+  /// What [canPreparePhotos] answers.
+  bool photoPreparing = false;
+
+  @override
+  bool get canPreparePhotos => photoPreparing;
+
+  /// Every list passed to [preparePhotos].
+  final List<List<String>> preparedPhotos = [];
+
+  /// What [preparePhotos] answers for a path; paths not in it come back
+  /// unchanged.
+  Map<String, String> preparedPaths = const {};
+
+  @override
+  Future<List<String>> preparePhotos(List<String> paths) async {
+    preparedPhotos.add([...paths]);
+    return [for (final p in paths) preparedPaths[p] ?? p];
+  }
 
   @override
   Future<String?> pickDirectory() async => directoryToPick;

@@ -208,6 +208,8 @@
   "attachFiles": "Send files",
   "pickPhotos": "Photos",
   "pickFiles": "Files",
+  "photosAsOriginals": "Send photos as originals",
+  "photosAsOriginalsHint": "Not converted, not resized",
   "send": "Send",
   "removeAttachment": "Remove",
   "sentText": "Sent",

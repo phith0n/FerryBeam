@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../backend/backend.dart';
 import '../../l10n/gen/l10n.dart';
+import '../../platform/photo_log.dart';
 import '../../theme/theme.dart';
 import '../devices/device_detail.dart';
 import '../format.dart';
@@ -707,7 +708,6 @@ class _ComposerState extends State<Composer> {
   final _text = TextEditingController();
   late final _focus = FocusNode(onKeyEvent: _onKey);
   final List<String> _staged = [];
-  final _attachKey = GlobalKey();
   bool _sending = false;
 
   @override
@@ -818,40 +818,78 @@ class _ComposerState extends State<Composer> {
     final to = app.targetFor(widget.scope);
     if (to == null) return;
     final platform = AppScope.platformOf(context);
-    // Android: ask Photos or Files first, like the native menu on iOS.
+    // Phones: ask Photos or Files first.
     var photos = false;
-    if (platform.isAndroid) {
+    // Photos are converted into a widely usable form unless the user asks
+    // for originals in this sheet; the choice is remembered.
+    var originals = app.uiPrefs.photosAsOriginals;
+    if (platform.isAndroid || platform.isIOS) {
       final l = L10n.of(context);
       final choice = await showModalBottomSheet<bool>(
         context: context,
         useRootNavigator: true,
         builder: (context) => SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ListTile(
-                leading: const Icon(Icons.photo_library_outlined),
-                title: Text(l.pickPhotos),
-                onTap: () => Navigator.pop(context, true),
-              ),
-              ListTile(
-                leading: const Icon(Icons.folder_outlined),
-                title: Text(l.pickFiles),
-                onTap: () => Navigator.pop(context, false),
-              ),
-            ],
+          child: StatefulBuilder(
+            builder: (context, setSheetState) => Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.photo_library_outlined),
+                  title: Text(l.pickPhotos),
+                  onTap: () => Navigator.pop(context, true),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.folder_outlined),
+                  title: Text(l.pickFiles),
+                  onTap: () => Navigator.pop(context, false),
+                ),
+                if (platform.canPreparePhotos)
+                  ListTile(
+                    key: const ValueKey('photos-as-originals-row'),
+                    leading: const Icon(
+                      Icons.photo_size_select_actual_outlined,
+                    ),
+                    title: Text(l.photosAsOriginals),
+                    subtitle: Text(l.photosAsOriginalsHint),
+                    trailing: FbSwitch(
+                      key: const ValueKey('photos-as-originals'),
+                      value: originals,
+                      onChanged: (value) => setSheetState(() {
+                        originals = value;
+                        app.setUiPrefs(
+                          app.uiPrefs.copyWith(photosAsOriginals: value),
+                        );
+                      }),
+                    ),
+                    onTap: () => setSheetState(() {
+                      originals = !originals;
+                      app.setUiPrefs(
+                        app.uiPrefs.copyWith(photosAsOriginals: originals),
+                      );
+                    }),
+                  ),
+              ],
+            ),
           ),
         ),
       );
       if (choice == null) return;
       photos = choice;
     }
-    final paths = photos
+    var paths = photos
         ? await platform.pickPhotos()
-        : await platform.pickFiles(anchor: _attachButtonRect());
-    // Phones hand over copies in the app's own cache (iOS FilePicker.swift,
-    // Android file_selector), which the core moves into its storage.
+        : await platform.pickFiles();
+    // Phones hand over copies in the app's outbox, which the core moves
+    // into its storage.
     if (paths.isEmpty) return;
+    if (photos) {
+      paths = await preparePhotosForSending(
+        platform,
+        paths,
+        convert: !originals && platform.canPreparePhotos,
+        originals: originals,
+      );
+    }
     try {
       await app.sendFiles(
         paths,
@@ -862,13 +900,6 @@ class _ComposerState extends State<Composer> {
     } on BackendException catch (e) {
       if (mounted) showErrorSnackBar(context, e.code, e.message);
     }
-  }
-
-  /// Where the "+" button is on screen (iOS points its menu at it).
-  Rect? _attachButtonRect() {
-    final box = _attachKey.currentContext?.findRenderObject() as RenderBox?;
-    if (box == null || !box.hasSize) return null;
-    return box.localToGlobal(Offset.zero) & box.size;
   }
 
   /// Paste (Command-V on a Mac, Ctrl+V elsewhere): files copied in the
@@ -985,7 +1016,6 @@ class _ComposerState extends State<Composer> {
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               IconButton(
-                key: _attachKey,
                 tooltip: l.attachFiles,
                 onPressed: target == null ? null : _attach,
                 icon: const Icon(Icons.add_rounded, size: 22),

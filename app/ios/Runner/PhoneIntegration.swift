@@ -8,7 +8,9 @@ import UserNotifications
 ///
 /// * `nodeEnvironment`: data directory, download directory, device name and
 ///   the key-encryption key from the keychain (`KeyVault.swift`).
-/// * `pickFiles`: Photos or Files (`FilePicker.swift`).
+/// * `pickPhotos`, `pickFiles`: the photo picker or the document picker
+///   (`FilePicker.swift`); `preparePhotos`: picked photos made smaller
+///   before sending (`PhotoPreparer`, same file).
 /// * `notify`: a local notification (only sent while FerryBeam is not in
 ///   front; permission is asked the first time, not at first launch).
 /// * `takeNotificationTap` / `notificationTapped`: a tap on one of them
@@ -88,21 +90,23 @@ final class PhoneIntegration: NSObject, FlutterPlugin {
         let env = Self.nodeEnvironment(deviceName: deviceName)
         DispatchQueue.main.async { result(env) }
       }
-    case "pickFiles":
-      guard let presenter = registrar.viewController else {
+    case "pickPhotos", "pickFiles":
+      // Arguments, if any, are not used: the menu is Dart's.
+      guard let presenter = topPresenter() else {
         result([String]())
         return
       }
-      // The "+" button's frame in the Flutter view (logical pixels are
-      // points), so the menu's arrow points at it.
-      let args = call.arguments as? [String: Any]
-      var anchor: CGRect?
-      if let x = args?["x"] as? Double, let y = args?["y"] as? Double,
-        let w = args?["w"] as? Double, let h = args?["h"] as? Double
-      {
-        anchor = CGRect(x: x, y: y, width: w, height: h)
+      if call.method == "pickPhotos" {
+        picker.pickPhotos(from: presenter) { paths in result(paths) }
+      } else {
+        picker.pickFiles(from: presenter) { paths in result(paths) }
       }
-      picker.pick(from: presenter, anchor: anchor) { paths in result(paths) }
+    case "preparePhotos":
+      guard let paths = (call.arguments as? [String: Any])?["paths"] as? [String] else {
+        result(FlutterError(code: "invalid_argument", message: "paths missing", details: nil))
+        return
+      }
+      PhotoPreparer.prepare(paths) { prepared in result(prepared) }
     case "notify":
       let args = call.arguments as? [String: Any] ?? [:]
       notify(

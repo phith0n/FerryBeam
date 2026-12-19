@@ -1177,6 +1177,18 @@ abstract class L10n {
   /// **'Files'**
   String get pickFiles;
 
+  /// No description provided for @photosAsOriginals.
+  ///
+  /// In en, this message translates to:
+  /// **'Send photos as originals'**
+  String get photosAsOriginals;
+
+  /// No description provided for @photosAsOriginalsHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Not converted, not resized'**
+  String get photosAsOriginalsHint;
+
   /// No description provided for @send.
   ///
   /// In en, this message translates to:
