@@ -95,6 +95,7 @@ void main() {
     final circle = circleFromCore(
       const FbCircle(
         id: '0123',
+        leaving: true,
         members: [
           FbMember(
             id: _a,
@@ -117,6 +118,7 @@ void main() {
       ),
     );
     expect(circle.self.device.id, _a);
+    expect(circle.leaving, isTrue);
     expect(circle.others.single.device.name, 'Phone');
     expect(circle.others.single.connection, PeerConnection.direct);
     expect(circle.others.single.relayUrl, 'https://relay.example/');

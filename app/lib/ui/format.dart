@@ -103,7 +103,8 @@ String? localizedError(L10n l, String code) => switch (code) {
   'mailbox_full' => l.errMailboxFull,
   'mailbox_forbidden' => l.errMailboxForbidden,
   'insufficient_space' => l.errInsufficientSpace,
-  'not_synced' => l.errNotSynced,
+  'not_recognized' => l.errNotRecognized,
+  'member_forked' => l.errMemberForked,
   _ => null,
 };
 
@@ -114,12 +115,17 @@ String errorText(L10n l, String code) =>
 
 /// Shows an error as a snackbar: what happened and what to do, with the
 /// raw code and message one tap away under "Details".
-void showErrorSnackBar(BuildContext context, String code, String message) {
+void showErrorSnackBar(
+  BuildContext context,
+  String code,
+  String message, {
+  String? fallback,
+}) {
   final l = L10n.of(context);
   final messenger = ScaffoldMessenger.of(context);
   messenger.showSnackBar(
     SnackBar(
-      content: Text(errorText(l, code)),
+      content: Text(localizedError(l, code) ?? fallback ?? l.errGeneric),
       action: SnackBarAction(
         label: l.errDetails,
         onPressed: () => showDialog<void>(

@@ -91,10 +91,18 @@ class FbCircle {
   final String id;
   final List<FbMember> members;
 
-  const FbCircle({required this.id, required this.members});
+  /// This device is leaving (removed or left) and still telling the
+  /// members before it switches to a circle of its own.
+  final bool leaving;
+
+  const FbCircle({
+    required this.id,
+    required this.members,
+    required this.leaving,
+  });
 
   @override
-  int get hashCode => id.hashCode ^ members.hashCode;
+  int get hashCode => id.hashCode ^ members.hashCode ^ leaving.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -102,7 +110,8 @@ class FbCircle {
       other is FbCircle &&
           runtimeType == other.runtimeType &&
           id == other.id &&
-          members == other.members;
+          members == other.members &&
+          leaving == other.leaving;
 }
 
 /// Arguments of `FbNode.start`.

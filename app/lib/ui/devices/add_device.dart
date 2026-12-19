@@ -316,8 +316,15 @@ class _JoinPaneState extends State<_JoinPane> {
   bool _joining = false;
   String? _error;
 
+  /// Joining waits for the other device to confirm and to bring this one
+  /// up to date; the core gives up after this long.
+  static const _joinLimit = Duration(seconds: 30);
+  DateTime? _joinStarted;
+  Timer? _tick;
+
   @override
   void dispose() {
+    _tick?.cancel();
     _field.dispose();
     super.dispose();
   }
@@ -329,19 +336,27 @@ class _JoinPaneState extends State<_JoinPane> {
     setState(() {
       _joining = true;
       _error = null;
+      _joinStarted = DateTime.now();
+    });
+    _tick?.cancel();
+    _tick = Timer.periodic(const Duration(milliseconds: 250), (_) {
+      if (mounted) setState(() {});
     });
     try {
       await AppScope.read(context).join(ticket);
+      _tick?.cancel();
       if (!mounted) return;
       navigator.pop();
       messenger.showSnackBar(SnackBar(content: Text(l.pairJoined)));
     } on BackendException catch (e) {
+      _tick?.cancel();
       if (!mounted) return;
       setState(() {
         _joining = false;
         _error = errorText(l, e.code);
       });
     } catch (e) {
+      _tick?.cancel();
       if (!mounted) return;
       setState(() {
         _joining = false;
@@ -398,6 +413,18 @@ class _JoinPaneState extends State<_JoinPane> {
           ),
           onChanged: (_) => setState(() => _error = null),
         ),
+        if (_joining) ...[
+          const SizedBox(height: 12),
+          LinearProgressIndicator(
+            key: const ValueKey('join-progress'),
+            value:
+                (DateTime.now().difference(_joinStarted!).inMilliseconds /
+                        _joinLimit.inMilliseconds)
+                    .clamp(0.0, 1.0),
+          ),
+          const SizedBox(height: 6),
+          Text(l.pairJoinWaiting, style: context.text.bodySmall),
+        ],
         const SizedBox(height: 12),
         Align(
           alignment: Alignment.centerRight,

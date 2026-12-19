@@ -4,6 +4,8 @@ import 'dart:typed_data';
 import 'dart:ui';
 
 import 'package:flutter/widgets.dart';
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_io.dart'
+    show ExternalLibrary;
 
 import 'app.dart';
 import 'backend/backend.dart';
@@ -54,7 +56,7 @@ Future<void> main(List<String> args) async {
       platform: devicePlatform,
     );
   } else {
-    await RustLib.init();
+    await RustLib.init(externalLibrary: _bridgeLibrary());
     final env = await _nodeEnvironment(platform, options);
     backend = RustBackend(
       keyEncryptionKey: env.keyEncryptionKey,
@@ -127,6 +129,18 @@ class _NodeEnvironment {
   final String deviceName;
   final String? downloadDir;
   final Uint8List? keyEncryptionKey;
+}
+
+/// The bridge library. On Windows it is always the DLL next to the program:
+/// flutter_rust_bridge's default loader would first try
+/// `<current directory>\rust\target\release\` (and a directory named by an
+/// environment variable), so a stale build or a planted DLL there would run
+/// inside FerryBeam. Elsewhere the default loader is fine (Android loads the
+/// library packaged in the APK by name).
+ExternalLibrary? _bridgeLibrary() {
+  if (!Platform.isWindows) return null;
+  final dir = File(Platform.resolvedExecutable).parent.path;
+  return ExternalLibrary.open('$dir\\ferrybeam_bridge.dll');
 }
 
 /// Where the node keeps its data and saves downloads, and how the identity

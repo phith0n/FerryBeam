@@ -227,9 +227,6 @@ class L10nZh extends L10n {
   String get changeSetting => '更改设置';
 
   @override
-  String get errNotSynced => '这台设备还没和其他设备同步完，请稍后再试。';
-
-  @override
   String get settingsConnectionSection => '连接';
 
   @override
@@ -489,9 +486,6 @@ class L10nZh extends L10n {
   String get errShutdown => 'FerryBeam 正在关闭。';
 
   @override
-  String get errRemoved => '这台设备已被你的另一台设备移除。之前的内容都还在；需要的话可以重新配对。';
-
-  @override
   String get errNoSource => '暂时没有设备能提供这个文件。发送它的设备上线后会自动继续。';
 
   @override
@@ -500,6 +494,57 @@ class L10nZh extends L10n {
   @override
   String get errMailboxForbidden =>
       '有一台设备暂时收不到新内容。它和这台设备连上后会自动补齐；如果它已被移除，可以忽略。';
+
+  @override
+  String get leavingBanner => '这台设备正在和你的其他设备断开。等它们知道后就会完成，这期间不能发送新内容。';
+
+  @override
+  String get composerLeaving => '正在断开，暂时不能发送。';
+
+  @override
+  String get removedBanner =>
+      '这台设备已不再和你的其他设备连在一起。它上面已有的内容都还在。想继续用，就在另一台设备上把它重新添加进来。';
+
+  @override
+  String get notRecognizedBanner => '你的其他设备不再认识这台设备了。请把它重新添加一次：在另一台设备上点「添加设备」。';
+
+  @override
+  String forkedBanner(String device) {
+    return '「$device」的记录和你的其他设备对不上。为了安全，建议把它移除，然后重新添加。';
+  }
+
+  @override
+  String forkedRemove(String device) {
+    return '移除「$device」';
+  }
+
+  @override
+  String get gotIt => '知道了';
+
+  @override
+  String removing(String device) {
+    return '正在移除「$device」…';
+  }
+
+  @override
+  String removedDone(String device) {
+    return '已移除「$device」';
+  }
+
+  @override
+  String get pairJoinWaiting => '正在等另一台设备确认，最多需要半分钟。请在那台设备上点「允许」。';
+
+  @override
+  String get errRemoved => '这台设备已不再和你的其他设备连在一起。它上面已有的内容都还在；想继续用，就把它重新添加进来。';
+
+  @override
+  String get errNotRecognized => '你的其他设备不再认识这台设备了，请把它重新添加一次。';
+
+  @override
+  String get errMemberForked => '有一台设备的记录和其他设备对不上。为了安全，建议在「设备」里把它移除，然后重新添加。';
+
+  @override
+  String get errRemoveFailed => '没能移除这台设备，请稍后再试。';
 
   @override
   String get retry => '重试';

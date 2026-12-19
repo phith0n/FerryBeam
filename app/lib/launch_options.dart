@@ -146,6 +146,7 @@ class LaunchOptions {
         shotDir: value('shot-dir'),
         autostart: value('autostart'),
         logTimeline: args.contains('--log-timeline'),
+        removePeerAfter: int.tryParse(value('remove-peer-after') ?? ''),
         policy: value('policy'),
         sendDelay: int.tryParse(value('send-delay') ?? '') ?? 0,
         sendRounds: int.tryParse(value('send-rounds') ?? '') ?? 1,
@@ -170,6 +171,7 @@ class TestHooksOptions {
     this.shotDir,
     this.autostart,
     this.logTimeline = false,
+    this.removePeerAfter,
     this.policy,
     this.sendDelay = 0,
     this.sendRounds = 1,
@@ -190,6 +192,10 @@ class TestHooksOptions {
   /// Log every new timeline entry (also the ones this device sends, e.g.
   /// from the share sheet).
   final bool logTimeline;
+
+  /// `--remove-peer-after=S`: S seconds after another member connects,
+  /// remove it the way the devices page does.
+  final int? removePeerAfter;
 
   /// `on` / `off`: switch the Windows autostart entry the way the settings
   /// switch does, then log what the registry reports.
@@ -235,5 +241,6 @@ class TestHooksOptions {
       shotDir != null ||
       autostart != null ||
       policy != null ||
-      logTimeline;
+      logTimeline ||
+      removePeerAfter != null;
 }

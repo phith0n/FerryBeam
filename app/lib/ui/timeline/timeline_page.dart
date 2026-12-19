@@ -6,6 +6,8 @@ import '../../l10n/gen/l10n.dart';
 import '../../theme/theme.dart';
 import '../format.dart';
 import '../scope.dart';
+import '../devices/remove_device.dart';
+import '../../state/app_controller.dart';
 import '../widgets/platform_icon.dart';
 import '../widgets/route_glyph.dart';
 import 'entries.dart';
@@ -37,6 +39,7 @@ class _TimelinePageState extends State<TimelinePage> {
     final content = Column(
       children: [
         DeviceStrip(onAddDevice: widget.onAddDevice),
+        _CircleBanner(onAddDevice: widget.onAddDevice),
         Expanded(child: _TimelineList(onAddDevice: widget.onAddDevice)),
         const _PreparingBar(),
         const Composer(),
@@ -419,8 +422,18 @@ class _ComposerState extends State<Composer> {
   bool get _canSend =>
       !_sending && (_text.text.trim().isNotEmpty || _staged.isNotEmpty);
 
+  /// While this device is leaving nothing new can go out; say so instead of
+  /// sending into a group it is about to leave.
+  bool _refuseWhileLeaving() {
+    if (!AppScope.read(context).leaving) return false;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(L10n.of(context).composerLeaving)));
+    return true;
+  }
+
   Future<void> _send() async {
-    if (!_canSend) return;
+    if (!_canSend || _refuseWhileLeaving()) return;
     final app = AppScope.read(context);
     final text = _text.text.trim();
     final files = [..._staged];
@@ -439,6 +452,7 @@ class _ComposerState extends State<Composer> {
   }
 
   Future<void> _attach() async {
+    if (_refuseWhileLeaving()) return;
     final app = AppScope.read(context);
     final paths = await AppScope.platformOf(context).pickFiles();
     if (paths.isNotEmpty) await app.sendFiles(paths);
@@ -676,6 +690,98 @@ class _PreparingBar extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           LinearProgressIndicator(value: fraction),
+        ],
+      ),
+    );
+  }
+}
+
+/// One plain sentence when this device's link to the others needs the
+/// user: it is being disconnected, it was removed, the others no longer
+/// recognise it, or one device's records do not match (a safety warning
+/// with a one-step removal).
+class _CircleBanner extends StatelessWidget {
+  const _CircleBanner({required this.onAddDevice});
+
+  final VoidCallback onAddDevice;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L10n.of(context);
+    final c = context.fb;
+    final app = AppScope.of(context);
+    final alert = app.alert;
+    final String text;
+    final List<Widget> actions;
+    var warning = false;
+    if (app.leaving) {
+      text = l.leavingBanner;
+      actions = const [];
+    } else {
+      switch (alert) {
+        case null:
+          return const SizedBox.shrink();
+        case RemovedAlert():
+          text = l.removedBanner;
+          actions = [
+            TextButton(onPressed: onAddDevice, child: Text(l.addDevice)),
+            TextButton(onPressed: app.dismissAlert, child: Text(l.gotIt)),
+          ];
+        case NotRecognizedAlert():
+          text = l.notRecognizedBanner;
+          actions = [
+            TextButton(onPressed: onAddDevice, child: Text(l.addDevice)),
+            TextButton(onPressed: app.dismissAlert, child: Text(l.gotIt)),
+          ];
+        case ForkedAlert(:final member, :final prefix):
+          warning = true;
+          final name = member?.device.name ?? prefix ?? '?';
+          text = l.forkedBanner(name);
+          actions = [
+            if (member != null)
+              TextButton(
+                onPressed: () async {
+                  await removeDeviceWithFeedback(context, member);
+                  app.dismissAlert();
+                },
+                child: Text(l.forkedRemove(name)),
+              ),
+            TextButton(onPressed: app.dismissAlert, child: Text(l.gotIt)),
+          ];
+      }
+    }
+    return Container(
+      key: const ValueKey('circle-banner'),
+      margin: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+      padding: const EdgeInsets.fromLTRB(14, 10, 8, 4),
+      decoration: BoxDecoration(
+        color: c.paper,
+        borderRadius: BorderRadius.circular(FbShape.control),
+        border: Border.all(color: warning ? c.danger : c.inkFaint),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                warning
+                    ? Icons.warning_amber_rounded
+                    : (app.leaving
+                          ? Icons.sync_rounded
+                          : Icons.link_off_rounded),
+                size: 18,
+                color: warning ? c.danger : c.inkSoft,
+              ),
+              const SizedBox(width: 10),
+              Expanded(child: Text(text, style: context.text.bodyMedium)),
+            ],
+          ),
+          if (actions.isNotEmpty)
+            Wrap(alignment: WrapAlignment.end, children: actions)
+          else
+            const SizedBox(height: 6),
         ],
       ),
     );

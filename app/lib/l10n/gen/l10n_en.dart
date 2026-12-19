@@ -259,10 +259,6 @@ class L10nEn extends L10n {
   String get changeSetting => 'Change setting';
 
   @override
-  String get errNotSynced =>
-      'This device has not finished syncing with your other devices yet. Try again in a moment.';
-
-  @override
   String get settingsConnectionSection => 'Connection';
 
   @override
@@ -567,10 +563,6 @@ class L10nEn extends L10n {
   String get errShutdown => 'FerryBeam is shutting down.';
 
   @override
-  String get errRemoved =>
-      'This device was removed by one of your other devices. Everything you had is still here; pair again if you want.';
-
-  @override
   String get errNoSource =>
       'No device can provide this file right now. It continues once the device that sent it is online.';
 
@@ -581,6 +573,65 @@ class L10nEn extends L10n {
   @override
   String get errMailboxForbidden =>
       'One of your devices cannot receive new items for now. It catches up once it connects to this one; if it was removed, ignore this.';
+
+  @override
+  String get leavingBanner =>
+      'This device is being disconnected from your other devices. It finishes once they have heard about it; until then nothing new can be sent.';
+
+  @override
+  String get composerLeaving =>
+      'Disconnecting, so nothing can be sent right now.';
+
+  @override
+  String get removedBanner =>
+      'This device is no longer linked with your other devices. Everything already on it is still here. To keep using it, add it again from one of your other devices.';
+
+  @override
+  String get notRecognizedBanner =>
+      'Your other devices no longer recognise this one. Add it again: tap “Add a device” on one of your other devices.';
+
+  @override
+  String forkedBanner(String device) {
+    return 'The records of $device do not match what your other devices have. To be safe, remove it and add it again.';
+  }
+
+  @override
+  String forkedRemove(String device) {
+    return 'Remove $device';
+  }
+
+  @override
+  String get gotIt => 'Got it';
+
+  @override
+  String removing(String device) {
+    return 'Removing $device…';
+  }
+
+  @override
+  String removedDone(String device) {
+    return '$device removed';
+  }
+
+  @override
+  String get pairJoinWaiting =>
+      'Waiting for the other device to confirm; this can take up to half a minute. Tap Allow on it.';
+
+  @override
+  String get errRemoved =>
+      'This device is no longer linked with your other devices. Everything on it is still here; add it again to keep using it.';
+
+  @override
+  String get errNotRecognized =>
+      'Your other devices no longer recognise this one. Add it again.';
+
+  @override
+  String get errMemberForked =>
+      'One device’s records do not match the others. To be safe, remove it under Devices and add it again.';
+
+  @override
+  String get errRemoveFailed =>
+      'That device could not be removed. Try again in a moment.';
 
   @override
   String get retry => 'Try again';

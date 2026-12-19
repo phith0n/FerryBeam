@@ -5,6 +5,7 @@ import '../../l10n/gen/l10n.dart';
 import '../../theme/theme.dart';
 import '../format.dart';
 import '../scope.dart';
+import 'remove_device.dart';
 import '../widgets/page_frame.dart';
 import '../widgets/platform_icon.dart';
 import '../widgets/route_glyph.dart';
@@ -189,7 +190,6 @@ class _MemberRow extends StatelessWidget {
 
   Future<void> _remove(BuildContext context) async {
     final l = L10n.of(context);
-    final app = AppScope.read(context);
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -211,14 +211,8 @@ class _MemberRow extends StatelessWidget {
         ],
       ),
     );
-    if (!(ok ?? false)) return;
-    try {
-      await app.removeMember(member.device.id);
-    } on BackendException catch (e) {
-      // e.g. not_synced: this device has not caught up yet, try later.
-      if (!context.mounted) return;
-      showErrorSnackBar(context, e.code, e.message);
-    }
+    if (!(ok ?? false) || !context.mounted) return;
+    await removeDeviceWithFeedback(context, member);
   }
 
   @override

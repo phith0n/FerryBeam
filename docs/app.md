@@ -136,10 +136,15 @@ awaitingDirect / done / local / sourceUnavailable / failed`。界面对每一种
   方法与 `docs/core-api.md` 第 5 节一一对应；数据是普通结构体，枚举类字段用核心库稳定的 snake_case 字符串
   （`"direct"`、`"need_relay_confirm"`、`"invalid_ticket"` …），Dart 侧在 `rust_mapping.dart` 里用 `switch` 映射，
   所以映射逻辑可以脱离原生库做单元测试（`test/rust_mapping_test.dart`）。
+- 加载桥接库：Windows 上 `main.dart` 显式加载程序目录下的 `ferrybeam_bridge.dll`（`_bridgeLibrary()`）。flutter_rust_bridge
+  默认的加载器会先找"当前目录\rust\target\release\"（以及环境变量 `FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR` 指的目录），
+  打包后的程序也一样——从 `app\` 目录启动时会加载旧的开发构建（2026-11-16 因此出现"数据库格式 v3/v4"的怪现象），
+  也意味着当前目录里被放进的同名 DLL 会在 FerryBeam 里运行。已验证：当前目录放一个假 DLL，程序照常启动。
+  `flutter test` 里的进程内端到端测试仍走默认加载器（或 `FB_BRIDGE_LIB`），所以先 `cargo build --release` 再跑。
 - 核心库的 async 方法（`join`、`send_files`、`set_settings`、`shutdown` …）在桥接层自己的 tokio 运行时上执行（`on_rt`）。
 - **事件"先订阅再重读"**：`RustBackend.start` 打开唯一一条 FRB 事件流，Rust 侧订阅 `node.events()` 后先发一条
   `FbEvent::Subscribed`，`start` 等到它才返回；之后 `AppController.init` 才去读 `device / circle / settings /
-  pendingPairingRequests / timeline`。`Lagged` 和 `removed_from_circle` 映射为"全量重读"（`CircleChanged + TimelineChanged`）。
+  pendingPairingRequests / timeline`。`Lagged` 和 `removed_from_circle` 映射为"全量重读"（`CircleChanged + TimelineChanged`）；`removed_from_circle` 同时作为错误事件交给 `AppController` 显示提示（见 3 节"成员模型变化"）。
 - 错误：桥接层返回 `FbError{code, message}`，`RustBackend` 统一转成 `BackendException(code, message)`；`code` 即核心库错误码。
 - 吞吐（`bytesPerSecond`）由 `RustBackend` 按进度事件 2 秒滑动窗口计算；已完成下载的路径取核心库持久化的 `done_path`。
 - 发送方进度：`UploadProgress` 事件与可重读的 `uploads()`（`AppController.uploads`）。Android 上只有上传在进行时，前台服务也会保持
@@ -243,6 +248,45 @@ Android 清单加了 `android:allowBackup="false"`：设备身份不应随备份
 | 错误码 / 英文原始错误 | 每个错误码一句"发生了什么、怎么办"；原始信息在"详细信息"里 | same |
 
 错误码全部有文案（`ui/format.dart` 的 `localizedError`），未知码显示"出了点问题，没有完成。请稍后再试。"；提示条带"详细信息"按钮，弹出原始 `code` 与英文信息。启动失败页的原始错误也收进"详细信息"。
+
+### 成员模型变化（核心 c29b497，2026-11-16）
+
+接口变化与应用的处理：
+
+| 核心库变化 | 应用 |
+|---|---|
+| 数据库格式 v4，不迁移 | 沿用"清除本机数据并重新开始"（`storage`） |
+| `Circle.leaving: bool` | 桥接 `FbCircle.leaving` → `Circle.leaving`；时间线顶部常驻提示，发送框和"添加文件"拒绝发送（提示条） |
+| 删除 `not_synced` | 文案 `errNotSynced` 删除 |
+| 新增仅事件错误码 `not_recognized`、`member_forked`（message 里带设备 id 前 10 位十六进制） | `AppController.alert`（`CircleAlert`：`RemovedAlert` / `NotRecognizedAlert` / `ForkedAlert`）→ 时间线顶部提示条（`_CircleBanner`）；`member_forked` 按前 10 位匹配成员，匹配到就给"一步移除" |
+| `join` 等到对方确认接纳才返回（最多 30 秒） | 加入页显示 30 秒进度条和"正在等另一台设备确认，最多需要半分钟。请在那台设备上点「允许」。" |
+| `respond_pairing_wait` 确认最多等 30 秒 | 原有"正在等待对方完成"不变 |
+| `remove_member` 先尝试同步（最多约 5 秒）再生效 | `ui/devices/remove_device.dart`：不可关闭的"正在移除「X」…"对话框 → "已移除「X」"或错误提示（兜底"没能移除这台设备，请稍后再试。"） |
+
+新状态文案（`app_zh.arb` / `app_en.arb`）：
+
+| 键 | 中文 | English |
+|---|---|---|
+| `leavingBanner` | 这台设备正在和你的其他设备断开。等它们知道后就会完成，这期间不能发送新内容。 | This device is being disconnected from your other devices. It finishes once they have heard about it; until then nothing new can be sent. |
+| `composerLeaving` | 正在断开，暂时不能发送。 | Disconnecting, so nothing can be sent right now. |
+| `removedBanner`（按钮"添加设备""知道了"） | 这台设备已不再和你的其他设备连在一起。它上面已有的内容都还在。想继续用，就在另一台设备上把它重新添加进来。 | This device is no longer linked with your other devices. Everything already on it is still here. To keep using it, add it again from one of your other devices. |
+| `notRecognizedBanner` | 你的其他设备不再认识这台设备了。请把它重新添加一次：在另一台设备上点「添加设备」。 | Your other devices no longer recognise this one. Add it again: tap "Add a device" on one of your other devices. |
+| `forkedBanner` / `forkedRemove` | 「X」的记录和你的其他设备对不上。为了安全，建议把它移除，然后重新添加。/ 移除「X」 | The records of X do not match what your other devices have. To be safe, remove it and add it again. / Remove X |
+| `removing` / `removedDone` | 正在移除「X」… / 已移除「X」 | Removing X… / X removed |
+| `errRemoved` / `errNotRecognized` / `errMemberForked` / `errRemoveFailed` | 提示条用的短句（见 arb） | same |
+
+界面上没有"离开"入口（只有在别的设备上移除这一条路），所以 `leaving` 只会在核心库自己进入该状态时出现。
+测试：`test/app_test.dart` 组 'my link to the other devices'（被移除、不再认识、记录对不上一步移除、断开中拒绝发送）；
+测试钩子 `--remove-peer-after=S`（S 秒后移除第一个已连接成员，截图 `after-remove`），监听 `leaving=` 变化（截图 `leaving`）和提示（截图 `alert`）。
+
+Windows 回归（2026-11-16，核心 c29b497 / 8f1b10f）：`e2e_windows.ps1` 两阶段 PASS（120 MB 38.6 MiB/s——带钩子的是 debug 构建，
+不能和 release 比；1 GB 准备 879 ms；B 被强杀重启后 19 s 收完剩余约 750 MB，重启到恢复传输约 1–2 s）；`-Policy offline -SkipResume` PASS；
+`e2e_cli_gui.ps1` PASS；进程内 `rust_backend_e2e_test.dart`（release DLL）PASS，120 MB 221 MiB/s；`flutter test` 全部通过。
+双实例移除：A 在 B 在线时移除 B，`remove_member` 21 ms 返回；B 约 0.5 秒处于 `leaving`，随后收到 `removed_from_circle`，
+显示被移除提示，原有内容保留。真实截图：`app/docs/screenshots/real-membership-leaving-zh.png`、`real-membership-removed-zh.png`、
+`real-membership-remover-zh.png`（A 侧，B 的条目作者显示"已移除的设备"）。
+**手机未回归**（本轮只做 Windows）：手机上仍是上一轮的带钩子 APK；Play 保护弹窗待用户本人处理，之后重装默认 APK 并补跑 `android_followup.ps1`。
+`not_recognized`、`member_forked` 只有组件测试，真实核心库上没造出来（需要分叉或旧成员证明）。
 
 **待验证**：同一设备圈里不同设备选不同中转（每台设备把自己的中转地址告诉其他成员）是否能互通——没有测过，界面上既不暗示"必须一致"也不暗示"可以随意混用"；真实核心库上"不允许"时文件在中转路径上等待、`confirm_relay(false)` 后线路变快自动开始——同一台电脑上造不出中转路径，留到有真实跨网络环境（或核心库测试钩子）时测；`iroh 公共` ↔ `自定义` 切换后重新连上（自定义需要一台真实中转）。
 

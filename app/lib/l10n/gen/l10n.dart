@@ -463,12 +463,6 @@ abstract class L10n {
   /// **'Change setting'**
   String get changeSetting;
 
-  /// No description provided for @errNotSynced.
-  ///
-  /// In en, this message translates to:
-  /// **'This device has not finished syncing with your other devices yet. Try again in a moment.'**
-  String get errNotSynced;
-
   /// No description provided for @settingsConnectionSection.
   ///
   /// In en, this message translates to:
@@ -949,12 +943,6 @@ abstract class L10n {
   /// **'FerryBeam is shutting down.'**
   String get errShutdown;
 
-  /// No description provided for @errRemoved.
-  ///
-  /// In en, this message translates to:
-  /// **'This device was removed by one of your other devices. Everything you had is still here; pair again if you want.'**
-  String get errRemoved;
-
   /// No description provided for @errNoSource.
   ///
   /// In en, this message translates to:
@@ -972,6 +960,90 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'One of your devices cannot receive new items for now. It catches up once it connects to this one; if it was removed, ignore this.'**
   String get errMailboxForbidden;
+
+  /// No description provided for @leavingBanner.
+  ///
+  /// In en, this message translates to:
+  /// **'This device is being disconnected from your other devices. It finishes once they have heard about it; until then nothing new can be sent.'**
+  String get leavingBanner;
+
+  /// No description provided for @composerLeaving.
+  ///
+  /// In en, this message translates to:
+  /// **'Disconnecting, so nothing can be sent right now.'**
+  String get composerLeaving;
+
+  /// No description provided for @removedBanner.
+  ///
+  /// In en, this message translates to:
+  /// **'This device is no longer linked with your other devices. Everything already on it is still here. To keep using it, add it again from one of your other devices.'**
+  String get removedBanner;
+
+  /// No description provided for @notRecognizedBanner.
+  ///
+  /// In en, this message translates to:
+  /// **'Your other devices no longer recognise this one. Add it again: tap “Add a device” on one of your other devices.'**
+  String get notRecognizedBanner;
+
+  /// No description provided for @forkedBanner.
+  ///
+  /// In en, this message translates to:
+  /// **'The records of {device} do not match what your other devices have. To be safe, remove it and add it again.'**
+  String forkedBanner(String device);
+
+  /// No description provided for @forkedRemove.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove {device}'**
+  String forkedRemove(String device);
+
+  /// No description provided for @gotIt.
+  ///
+  /// In en, this message translates to:
+  /// **'Got it'**
+  String get gotIt;
+
+  /// No description provided for @removing.
+  ///
+  /// In en, this message translates to:
+  /// **'Removing {device}…'**
+  String removing(String device);
+
+  /// No description provided for @removedDone.
+  ///
+  /// In en, this message translates to:
+  /// **'{device} removed'**
+  String removedDone(String device);
+
+  /// No description provided for @pairJoinWaiting.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting for the other device to confirm; this can take up to half a minute. Tap Allow on it.'**
+  String get pairJoinWaiting;
+
+  /// No description provided for @errRemoved.
+  ///
+  /// In en, this message translates to:
+  /// **'This device is no longer linked with your other devices. Everything on it is still here; add it again to keep using it.'**
+  String get errRemoved;
+
+  /// No description provided for @errNotRecognized.
+  ///
+  /// In en, this message translates to:
+  /// **'Your other devices no longer recognise this one. Add it again.'**
+  String get errNotRecognized;
+
+  /// No description provided for @errMemberForked.
+  ///
+  /// In en, this message translates to:
+  /// **'One device’s records do not match the others. To be safe, remove it under Devices and add it again.'**
+  String get errMemberForked;
+
+  /// No description provided for @errRemoveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'That device could not be removed. Try again in a moment.'**
+  String get errRemoveFailed;
 
   /// No description provided for @retry.
   ///

@@ -66,6 +66,59 @@ class TestHooks {
       'members=${controller.circle?.members.length}',
     );
     controller.notices.listen(_onNotice);
+    // How this device's link to the others changes (leaving, removed ...).
+    var wasLeaving = controller.leaving;
+    CircleAlert? lastAlert;
+    controller.addListener(() {
+      if (controller.leaving != wasLeaving) {
+        wasLeaving = controller.leaving;
+        log('leaving=$wasLeaving');
+        // The state may last well under a second; wait just long enough for
+        // the banner to be painted.
+        if (wasLeaving) {
+          unawaited(
+            Future<void>.delayed(
+              const Duration(milliseconds: 150),
+              () => _shot('leaving'),
+            ),
+          );
+        }
+      }
+      final alert = controller.alert;
+      if (alert != null && alert != lastAlert) {
+        log('alert ${alert.runtimeType}');
+        unawaited(
+          Future<void>.delayed(
+            const Duration(milliseconds: 800),
+            () => _shot('alert'),
+          ),
+        );
+      }
+      lastAlert = alert;
+    });
+
+    final removeAfter = options.removePeerAfter;
+    if (removeAfter != null) {
+      unawaited(() async {
+        final peer = await _waitForPeer();
+        if (peer == null) return;
+        await Future<void>.delayed(Duration(seconds: removeAfter));
+        final watch = Stopwatch()..start();
+        log('removing ${peer.device.name}');
+        try {
+          await controller.removeMember(peer.device.id);
+          log(
+            'removed ${peer.device.name} in ${watch.elapsedMilliseconds} ms; '
+            'members=${controller.circle?.members.length}',
+          );
+        } on BackendException catch (e) {
+          log('remove failed code=${e.code} message=${e.message}');
+        }
+        await Future<void>.delayed(const Duration(seconds: 1));
+        await _shot('after-remove');
+      }());
+    }
+
     if (options.logTimeline) {
       final seen = {for (final i in controller.items) i.id};
       controller.addListener(() {

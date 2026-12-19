@@ -42,6 +42,33 @@ class PairingNotice extends Notice {
   final PairingRequest request;
 }
 
+/// Something about this device's place among the user's devices that stays
+/// on screen until dealt with (a banner on the timeline).
+sealed class CircleAlert {
+  const CircleAlert();
+}
+
+/// Another device removed this one; its content is still here.
+class RemovedAlert extends CircleAlert {
+  const RemovedAlert();
+}
+
+/// The other devices no longer recognise this one; it should be added again.
+class NotRecognizedAlert extends CircleAlert {
+  const NotRecognizedAlert();
+}
+
+/// A member showed different records to different devices: suggest
+/// removing it. [member] is null when it could not be matched.
+class ForkedAlert extends CircleAlert {
+  const ForkedAlert(this.member, this.prefix);
+
+  final Member? member;
+
+  /// First ten hex characters of the device id, from the core's message.
+  final String? prefix;
+}
+
 class ErrorNotice extends Notice {
   const ErrorNotice(this.code, this.message);
 
@@ -75,6 +102,17 @@ class AppController extends ChangeNotifier {
   String? startErrorCode;
 
   NodeConfig? _config;
+
+  /// Shown as a banner until dismissed (see [CircleAlert]).
+  CircleAlert? alert;
+
+  void dismissAlert() {
+    alert = null;
+    _notify();
+  }
+
+  /// This device is on its way out of the circle (removed or left).
+  bool get leaving => circle?.leaving ?? false;
 
   /// What the advanced connection settings need on top of the core's
   /// settings (see `backend/connection_choice.dart`), kept in
@@ -213,6 +251,22 @@ class AppController extends ChangeNotifier {
             if (file != null) _emit(RelayConfirmNotice(file));
           }),
         );
+      case BackendError(:final code) when code == 'removed_from_circle':
+        alert = const RemovedAlert();
+        unawaited(_reloadCircle());
+        _notify();
+      case BackendError(:final code) when code == 'not_recognized':
+        alert = const NotRecognizedAlert();
+        _notify();
+      case BackendError(:final code, :final message)
+          when code == 'member_forked':
+        final prefix = RegExp(r'[0-9a-f]{10}').firstMatch(message)?.group(0);
+        Member? member;
+        for (final m in others) {
+          if (prefix != null && m.device.id.startsWith(prefix)) member = m;
+        }
+        alert = ForkedAlert(member, prefix);
+        _notify();
       case BackendError(:final code, :final message):
         _emit(ErrorNotice(code, message));
     }
@@ -249,6 +303,7 @@ class AppController extends ChangeNotifier {
     if (current == null) return;
     circle = Circle(
       id: current.id,
+      leaving: current.leaving,
       members: [
         for (final m in current.members)
           if (m.device.id == event.deviceId)

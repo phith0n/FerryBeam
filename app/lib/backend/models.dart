@@ -110,11 +110,15 @@ class Member {
 
 @immutable
 class Circle {
-  const Circle({required this.id, required this.members});
+  const Circle({required this.id, required this.members, this.leaving = false});
 
   /// `circle_id`, 16 bytes as hex.
   final String id;
   final List<Member> members;
+
+  /// This device was removed (or left) and is still telling the other
+  /// members before it switches to a circle of its own.
+  final bool leaving;
 
   Member get self => members.firstWhere((m) => m.isSelf);
   List<Member> get others => members.where((m) => !m.isSelf).toList();

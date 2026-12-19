@@ -24,6 +24,14 @@ param(
 $ErrorActionPreference = 'Stop'
 $Exe = (Resolve-Path $Exe).Path
 
+# A leftover instance from an earlier run that still uses this work dir would
+# receive the new launch's arguments (or keep recreating its database), so
+# stop those first.
+Get-CimInstance Win32_Process -Filter "Name='ferrybeam.exe'" |
+  Where-Object { $_.CommandLine -and $_.CommandLine.Contains($Work) } |
+  ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+Start-Sleep -Milliseconds 500
+
 if (Test-Path $Work) { Remove-Item -Recurse -Force $Work }
 $src = New-Item -ItemType Directory -Force "$Work\src"
 $shots = "$Work\shots"

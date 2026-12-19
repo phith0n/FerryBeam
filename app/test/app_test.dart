@@ -468,6 +468,97 @@ void main() {
     });
   });
 
+  group('my link to the other devices', () {
+    testWidgets('removed: a plain banner, content kept, add again', (
+      tester,
+    ) async {
+      final h = await pumpApp(tester);
+      final before = h.controller.items.length;
+      h.backend.simulateError('removed_from_circle', 'removed by a member');
+      await tester.pump();
+      await tester.pump();
+
+      expect(
+        find.textContaining('no longer linked with your other devices'),
+        findsOneWidget,
+      );
+      expect(h.controller.items.length, before, reason: 'content kept');
+      // No raw code or English core message on screen.
+      expect(find.textContaining('removed_from_circle'), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('circle-banner')),
+          matching: find.text('Add a device'),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Got it'));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('circle-banner')), findsNothing);
+
+      await h.close(tester);
+    });
+
+    testWidgets('not recognised: suggests adding it again', (tester) async {
+      final h = await pumpApp(tester);
+      h.backend.simulateError('not_recognized', 'rejected, no proof');
+      await tester.pump();
+      await tester.pump();
+      expect(
+        find.textContaining('no longer recognise this one'),
+        findsOneWidget,
+      );
+      await h.close(tester);
+    });
+
+    testWidgets('records that do not match: one-step removal', (tester) async {
+      final h = await pumpApp(tester);
+      final prefix = FakeBackend.laptopId.substring(0, 10);
+      h.backend.simulateError(
+        'member_forked',
+        'member $prefix signed two different operations',
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(find.textContaining('do not match'), findsOneWidget);
+      final remove = find.textContaining('Remove Work laptop');
+      expect(remove, findsOneWidget);
+
+      await tester.tap(remove);
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(h.controller.circle!.member(FakeBackend.laptopId), isNull);
+      expect(find.text('Work laptop removed'), findsOneWidget);
+
+      await h.close(tester);
+    });
+
+    testWidgets('leaving: says so and does not send', (tester) async {
+      final h = await pumpApp(tester);
+      final circle = h.controller.circle!;
+      h.controller.circle = Circle(
+        id: circle.id,
+        members: circle.members,
+        leaving: true,
+      );
+      h.controller.dismissAlert(); // notifies listeners
+      await tester.pump();
+      expect(find.textContaining('being disconnected'), findsOneWidget);
+
+      final before = h.controller.items.length;
+      await tester.enterText(find.byType(TextField), 'not now');
+      await tester.pump();
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pump();
+      await tester.pump();
+      expect(h.controller.items.length, before);
+      expect(find.textContaining('nothing can be sent'), findsWidgets);
+
+      await h.close(tester);
+    });
+  });
+
   testWidgets('phone layout uses a bottom bar and still shows routes', (
     tester,
   ) async {

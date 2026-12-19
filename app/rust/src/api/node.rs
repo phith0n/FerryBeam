@@ -102,6 +102,9 @@ pub struct FbMember {
 pub struct FbCircle {
     pub id: String,
     pub members: Vec<FbMember>,
+    /// This device is leaving (removed or left) and still telling the
+    /// members before it switches to a circle of its own.
+    pub leaving: bool,
 }
 
 pub struct FbSettings {
@@ -267,6 +270,7 @@ fn circle(c: core::Circle) -> FbCircle {
                 in_sync: m.in_sync,
             })
             .collect(),
+        leaving: c.leaving,
     }
 }
 
