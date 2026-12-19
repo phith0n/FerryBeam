@@ -112,7 +112,7 @@ pub const OFFICIAL_SERVER: &str = "https://api.ferrybeam.com";     // 官方服�
 一律把 `official_services` 设为 false，不碰官方服务（服务端每台最多登记 500 台设备）。
 测试专用的 `TestOptions::server_url`（特性 `test-utils`）在服务端地址未设置时代替官方服务端。
 
-`Tuning` 的默认值：`default_slow_file_limit` 10 MiB（设置 `slow_files` 没存过时的"超过多大先问"，见 11.4）；`shared_relay_file_cap` `None`（共享中转的硬上限，由嵌入程序设置，见 11.4）；`ticket_ttl` 10 分钟；`pairing_response_timeout` 120 秒；
+`Tuning` 的默认值：`default_slow_file_limit` 10 MiB（设置 `slow_files` 没存过时的"超过多大先问"，见 11.4）；`shared_relay_file_cap` 100 MiB（共享中转的硬上限，嵌入程序可改；默认就有上限，忘了设置的程序也受限，见 11.4）；`ticket_ttl` 10 分钟；`pairing_response_timeout` 120 秒；
 `pairing_max_failures` 5；`dial_timeout` 20 秒；`ticket_relay_wait` 5 秒（出票据时等中转的上限，见 5.3）；`pairing_relay_head_start` 5 秒（加入时先只走中转的时长，见 11.5）；`pairing_relay_wait` 30 秒（加入时本机还没连上自己的中转——刚恢复网络，iroh 重拨中转可能要几十秒——就把这次拨号的超时延长到网络开始工作后这么久，直连照常在先行时间后尝试）；`reconnect_min` 0.5 秒、`reconnect_max` 30 秒（指数退避；成员离线超过 10 分钟后上限放宽到 4 倍、超过 1 小时放宽到 10 倍，见 11.5）；
 `join_sync_timeout` 30 秒（加入方等待显示自己准入的日志的时限，重启后同样适用，见 5.3）；`relay_grace` 15 秒（见 11.4）；`max_concurrent_downloads` 4；`event_capacity` 1024。
 磁盘保护（见 11.7）：`max_file_size` 64 GiB（单个文件的硬上限，超过的一律不下载，手动也不行）；`min_free_space` 1 GiB
@@ -950,7 +950,7 @@ nonce 全零（每个信封的密钥都是新的）；附加数据 = `"ferrybeam
 | `Never` | 文件字节只走直连。这一条对**发送**也生效：本机是 `Never` 时不在慢速线路上发文件 |
 
 另有两条不受回答影响的限制：`RelayPolicy::Offline` 不在中转上收发任何文件字节（蓝牙照上表）；用的是共享中转（`relay` 是官方或 iroh 公共，
-不是自建）且设了 `Tuning::shared_relay_file_cap` 时，超过这个上限的文件不走中转（两端各按自己的配置执行），蓝牙和自建中转没有上限。
+不是自建）且 `Tuning::shared_relay_file_cap` 不为 `None`（默认 100 MiB）时，超过这个上限的文件不走中转（两端各按自己的配置执行），蓝牙和自建中转没有上限。
 这两种情况条目是 `WaitingDirect`，不询问。
 
 大小门槛只看接收方：接收方在请求里用 `relay_ok` / `bt_ok` 告诉发送方"这个文件可以走中转 / 蓝牙"（在门槛以内，或用户同意过那条线路），

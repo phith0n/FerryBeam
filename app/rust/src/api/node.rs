@@ -75,8 +75,8 @@ pub struct FbConfig {
     /// attaches its driver (`FbNode::ble_attach`).
     pub enable_ble: bool,
     /// `Tuning::shared_relay_file_cap`: the largest file that may travel
-    /// over a shared relay (official / iroh public), in bytes. `None` = no
-    /// cap.
+    /// over a shared relay (official / iroh public), in bytes. `None` keeps
+    /// the core's default (100 MiB).
     pub shared_relay_file_cap: Option<i64>,
 }
 
@@ -732,7 +732,10 @@ impl FbNode {
         cfg.enable_mdns = config.enable_mdns;
         cfg.official_services = config.official_services;
         cfg.enable_ble = config.enable_ble;
-        cfg.tuning.shared_relay_file_cap = config.shared_relay_file_cap.map(|v| v.max(0) as u64);
+        // Only a value replaces the core's default cap; absent keeps it.
+        if let Some(cap) = config.shared_relay_file_cap {
+            cfg.tuning.shared_relay_file_cap = Some(cap.max(0) as u64);
+        }
         let node = Node::start_shared(cfg)
             .await
             .map_err(|e| protector.map_start_error(e.into()))?;

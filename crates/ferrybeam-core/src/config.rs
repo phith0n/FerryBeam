@@ -114,7 +114,8 @@ pub struct Tuning {
     pub default_slow_file_limit: u64,
     /// Largest file that may travel over a shared relay (FerryBeam's own
     /// or iroh's public ones; a relay the user runs has no cap), whatever
-    /// the user answers. `None` = no cap. Set by the embedding program.
+    /// the user answers. `None` = no cap. 100 MiB unless the embedding
+    /// program says otherwise: a program that forgets it is still capped.
     pub shared_relay_file_cap: Option<u64>,
     /// Lifetime of a pairing ticket. Design: 10 minutes.
     pub ticket_ttl: Duration,
@@ -235,7 +236,7 @@ impl Default for Tuning {
     fn default() -> Self {
         Self {
             default_slow_file_limit: 10 * 1024 * 1024,
-            shared_relay_file_cap: None,
+            shared_relay_file_cap: Some(100 * 1024 * 1024),
             ticket_ttl: Duration::from_secs(600),
             pairing_response_timeout: Duration::from_secs(120),
             pairing_max_failures: 5,

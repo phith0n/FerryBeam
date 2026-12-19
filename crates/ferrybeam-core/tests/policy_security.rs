@@ -774,7 +774,12 @@ async fn sender_enforces_both_policies_when_the_path_views_differ() {
     // From here on alpha (the sender) is on the relay while beta still
     // sees a direct path.
     a.debug_set_path_override(Some(ConnState::Relay));
-    assert_eq!(b.peer_state(&a), ConnState::Direct);
+    // Right after pairing beta's session may still be choosing its path
+    // (under load it briefly reports the relay): wait for the direct one.
+    assert!(
+        wait_until(LONG, || b.peer_state(&a) == ConnState::Direct).await,
+        "beta sees a direct path"
+    );
 
     // 1. Both `Default`, large file: beta's own view would not ask, but
     //    nothing leaves alpha until beta's user agrees.
