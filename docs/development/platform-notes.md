@@ -181,7 +181,8 @@ Build quirks:
 | Deployment target | macOS 12.0 (start at login needs 13) |
 | Data directory | `~/Library/Application Support/FerryBeam` (`FerryBeam-dev` for the test flavour; directory mode 0700, `identity.key` 0600) |
 | Identity key | KEK in the login keychain, service `<bundle ID>.identity-kek` |
-| Native code | `MainFlutterWindow.swift`, `AppDelegate.swift`, `DesktopIntegration.swift` (channel `app.ferrybeam/desktop`: single instance, menu bar icon, notifications, login item, node environment), `KeyVault.swift`, `NetworkWatcher.swift`, `ReceivedFiles.swift`, `BleLink.swift` (identical to the iOS copy) |
+| Native code | `MainFlutterWindow.swift`, `AppDelegate.swift`, `DesktopIntegration.swift` (channel `app.ferrybeam/desktop`: single instance, menu bar icon, notifications, login item, node environment), `KeyVault.swift`, `NetworkWatcher.swift`, `ReceivedFiles.swift`, `AppUpdater.swift` (Sparkle), `BleLink.swift` (identical to the iOS copy) |
+| Updates | Sparkle 2.10.1, Swift package; settings in `Runner/Info.plist` (`SUFeedURL`, `SUPublicEDKey`, `SUEnableAutomaticChecks`, `SURequireSignedFeed`, `SUSignedFeedFailureExpirationInterval`, `SUVerifyUpdateBeforeExtraction`) |
 | Bridge | `rust/src/apple.rs`: C entry points `ferrybeam_network_changed` and `ferrybeam_log`, called through `dlsym` |
 
 Sandbox and signing:
@@ -220,6 +221,23 @@ Build quirks:
   `cargo rustc --lib --crate-type staticlib -- --print native-static-libs`).
 - **SPM and CocoaPods mixed.** Plugins come through Swift Package Manager; only `ferrybeam_bridge` uses CocoaPods.
   The warning that it does not support SPM is expected.
+- **Sparkle.** A remote Swift package (`https://github.com/sparkle-project/Sparkle`, exact version 2.10.1) in
+  `Runner.xcodeproj`, product `Sparkle` linked into the Runner target; Xcode embeds `Sparkle.framework` (with its
+  `Autoupdate` tool and `Updater.app`) in `Contents/Frameworks` and signs the framework with the app. The helpers
+  inside it keep Sparkle's own ad-hoc signature in a build made by hand, which is enough to run it on the Mac
+  that built it; the release workflow signs each of them with Developer ID
+  ([releasing.md](releasing.md#macos)). The package is a binary framework: resolving it downloads it from
+  GitHub, and `Package.resolved` records the version. FerryBeam is not sandboxed, so Sparkle's XPC services are
+  not enabled (`SUEnableInstallerLauncherService` and the others are absent from `Info.plist`); the framework
+  still contains them unused.
+  Nothing reports a new Sparkle version or a security advisory for it: look at its releases when preparing a
+  FerryBeam release.
+- **Keychain question at the first build.** Before it downloads Sparkle, Xcode looks for a `github.com` password
+  in the keychain; where one is stored for another program, macOS asks whether `xcodebuild` may read it, and the
+  build waits for the answer without saying so. The package is public and needs no password: resolving once with
+  `xcodebuild -resolvePackageDependencies -packageAuthorizationProvider netrc -workspace Runner.xcworkspace
+  -scheme Runner -derivedDataPath ../build/macos` (in `app/macos`) downloads it without the keychain, and later
+  builds find it there.
 - **Quarantined Flutter SDK.** A Flutter SDK installed from a download carries `com.apple.quarantine`; macOS then
   refuses to load `gen_kernel_aot.dart.snapshot` and cargokit's tool build hangs or fails. Remove the attribute
   from the SDK (`xattr -dr com.apple.quarantine <flutter>`), again after Flutter upgrades.

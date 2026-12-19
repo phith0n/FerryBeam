@@ -101,7 +101,7 @@ are still fetched by name. `web-deploy` also runs with a repository token that o
 |---|---|---|
 | Android | Ubuntu | `FerryBeam-X.Y.Z.apk` on the download site. The App Bundle `FerryBeam-X.Y.Z.aab` is the workflow artifact `android-play`, uploaded to Play Console by hand ([Google Play](#google-play)) |
 | iPhone | macOS | Uploaded to App Store Connect with the run number as build number; it appears in TestFlight, and a Linux job answers its export-compliance question once it is processed. Submitting it for review stays manual ([iOS](#ios)) |
-| Mac | macOS | `FerryBeam-X.Y.Z.dmg` on the download site: one app for Apple silicon and Intel, signed with Developer ID and notarized ([macOS](#macos)) |
+| Mac | macOS | `FerryBeam-X.Y.Z.dmg` on the download site: one app for Apple silicon and Intel, signed with Developer ID and notarized ([macOS](#macos)); the app's update feed names it ([Mac update feed](#mac-update-feed)) |
 | Windows | Windows (x64), on a Dev Drive | `FerryBeam-X.Y.Z-Setup.exe` and `FerryBeam-X.Y.Z-portable.zip` on the download site ([Windows](#windows)) |
 | CLI | Ubuntu (Linux x64 and arm64, static musl binaries cross-built with `cargo zigbuild`), macOS (one universal binary for Apple silicon and Intel, macOS 12 or later), Windows (x64, C runtime linked in) | `ferrybeam-X.Y.Z-<platform>.tar.gz` (`.zip` on Windows) on the download site |
 | Web | Ubuntu | Deployed to Cloudflare as the Worker `ferrybeam-web` ([deployment.md](../operations/deployment.md#the-web-version)) |
@@ -126,9 +126,13 @@ Checks before anything is published:
   distribution by the FerryBeam team with the release App Group, and push set to production. A build without the
   App Store secrets is not signed, which is fine for a trial run and never uploaded.
 - **Mac:** bundle identifier `app.ferrybeam` and version, every binary built for both `arm64` and `x86_64`, no
-  test-hook strings in `App.framework`; signed with the FerryBeam team's Developer ID with a secure timestamp,
-  Hardened Runtime and no `get-task-allow`; the disk image signed too and accepted by Apple's notary service. A
-  build without the Developer ID secrets gets an ad-hoc signature and is never published.
+  test-hook strings in `App.framework`; the updater's settings in `Info.plist`: `SUPublicEDKey` is the raw
+  public key of `crates/ferrybeam-api/update-signing.pub.pem` at the built commit, `SUFeedURL` is the download
+  site's `macos/appcast.xml`, `SURequireSignedFeed` and `SUVerifyUpdateBeforeExtraction` are true,
+  `SUSignedFeedFailureExpirationInterval` is 0, and `SUEnableAutomaticChecks` is false; signed
+  with the FerryBeam team's Developer ID with a secure timestamp, Hardened Runtime and no `get-task-allow`, the
+  nested code included (`codesign --verify --deep --strict`); the disk image signed too and accepted by Apple's
+  notary service. A build without the Developer ID secrets gets an ad-hoc signature and is never published.
 - **Windows:** `ferrybeam.exe` carries the version, no test-hook strings in `data\app.so`, every Visual C++ runtime
   DLL that the program or a DLL next to it imports is bundled, and the installer is tried on the runner: a silent
   install into a scratch folder (files, Start menu shortcut, the version in the Apps list), then a silent uninstall
@@ -160,6 +164,7 @@ Packages are served from the Cloudflare R2 bucket `ferrybeam-downloads` on the c
 | `android/FerryBeam.apk` | The newest Android package, downloaded as `FerryBeam-X.Y.Z.apk`. The website's download button links here, so it needs no change per release |
 | `windows/FerryBeam-Setup.exe`, `windows/FerryBeam-portable.zip` | The newest Windows installer and portable zip, downloaded as `FerryBeam-X.Y.Z-Setup.exe` and `FerryBeam-X.Y.Z-portable.zip`. The website's two Windows buttons link here |
 | `macos/FerryBeam.dmg` | The newest Mac disk image, downloaded as `FerryBeam-X.Y.Z.dmg` |
+| `macos/appcast.xml` | The Mac app's update feed: the newest Mac version and its disk image under `releases/X.Y.Z/`, signed ([Mac update feed](#mac-update-feed)) |
 | `cli/ferrybeam-<platform>.tar.gz` (`.zip` for `windows-x64`) | The newest CLI for `linux-x64`, `linux-arm64`, `macos-universal` and `windows-x64`, downloaded under its versioned name |
 | `latest.json` | The published version per platform with its record, signed ([Update manifest](#update-manifest)): `{"signed": "<text>", "signature": "<base64>"}`, where the text is `{"android": {"version", "commit", "published", "url", "sha256", "size"}, "ios": {…, "build"}, "macos": {…same keys as android}, "windows": {…same keys for the installer, "portable": {"url", "sha256", "size"}}, "cli": {…, "files": {"<platform>": {"url", "sha256", "size"}}}, "web": {…, "url"}}` |
 
@@ -223,6 +228,40 @@ Upload it as `latest.json` to the bucket (Cloudflare dashboard, R2, `ferrybeam-d
 A workflow from before the signed form must not publish afterwards: it would write the entries next to
 `signed` and the apps would keep reading the old text.
 
+### Mac update feed
+
+`https://dl.ferrybeam.com/macos/appcast.xml` is what the Mac app's updater, Sparkle, reads when the user clicks
+"Update". Whether a newer version exists is decided by `latest.json`; Sparkle then reads the feed,
+downloads the disk image, checks it, replaces the app and opens it again ([app.md](app.md#updates)).
+
+The feed is RSS 2.0 with one item, the newest published Mac version: `sparkle:version` is the build number,
+which Sparkle compares with the installed app's `CFBundleVersion`; `sparkle:shortVersionString` is the version
+`X.Y.Z`; `sparkle:minimumSystemVersion` is the app's `LSMinimumSystemVersion`; and the enclosure is
+`releases/X.Y.Z/FerryBeam-X.Y.Z.dmg` with its size and `sparkle:edSignature`, an Ed25519 signature over the bytes
+of the disk image. It has no release notes and no links. The feed is signed too: it ends with
+
+```
+<!-- sparkle-signatures:
+edSignature: <base64 Ed25519 signature over every byte before this block>
+length: <the number of those bytes>
+-->
+```
+
+Both signatures are made with `UPDATE_SIGNING_KEY`, the key that signs `latest.json`. The app carries its public
+half as `SUPublicEDKey` (the raw 32-byte key of `crates/ferrybeam-api/update-signing.pub.pem`, base64) and sets
+`SURequireSignedFeed`, `SUSignedFeedFailureExpirationInterval` (0) and `SUVerifyUpdateBeforeExtraction`, so
+Sparkle refuses a feed whose signature does not verify, however long it has failed, and a disk image whose
+signature does not verify before it opens the image; the one exception Sparkle keeps is in
+[security.md](../architecture/security.md#app-updates). The macOS job checks these settings in the built app.
+If the key is lost, Sparkle updates nothing, as the apps then see no update at all
+([Update manifest](#update-manifest)).
+
+The publish job writes the feed for every Mac publish, from the build number and minimum macOS that the macOS
+job read from the built app, and verifies both signatures with the public key before the upload. Uploads go in
+this order: the disk image, the feed, then `latest.json`, so the feed names the new version before
+`latest.json` makes the apps offer it. If the feed cannot be written, signed or uploaded, the publish stops
+there: the Mac is not recorded and `latest.json` is not written.
+
 ### Secrets
 
 The workflow reads these repository secrets (Settings > Secrets and variables > Actions):
@@ -232,7 +271,7 @@ The workflow reads these repository secrets (Settings > Secrets and variables > 
 | `ANDROID_KEYSTORE_BASE64` | The release keystore (`.jks`), base64 |
 | `ANDROID_STORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` | The values from `key.properties` |
 | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | The Cloudflare account ID and the R2 API token |
-| `UPDATE_SIGNING_KEY` | The Ed25519 private key that signs the update manifest, as PEM text ([Update manifest](#update-manifest)) |
+| `UPDATE_SIGNING_KEY` | The Ed25519 private key that signs the update manifest and the Mac update feed, as PEM text ([Update manifest](#update-manifest), [Mac update feed](#mac-update-feed)) |
 | `CLOUDFLARE_API_TOKEN` | A Cloudflare account API token with **Workers Scripts: Edit**, for deploying the web version |
 | `APP_STORE_CONNECT_ISSUER_ID`, `APP_STORE_CONNECT_KEY_ID`, `APP_STORE_CONNECT_PRIVATE_KEY` | An App Store Connect API key with the **App Manager** role (App Store Connect > Users and Access > Integrations > App Store Connect API > Team Keys): the issuer ID, the key ID and the whole downloaded `AuthKey_<key ID>.p8` file as text. Used for iPhone signing files and the upload, and to notarize the Mac app and ask for the result |
 | `APPLE_DISTRIBUTION_CERT_KEY` | An RSA private key for the iPhone distribution certificate, as text: `ssh-keygen -t rsa -b 2048 -m PEM -N '' -f ferrybeam-distribution.key`. The first run creates an Apple Distribution certificate for it; later runs find that certificate again. A new key means a new certificate (a team may have only a few) |
@@ -401,10 +440,13 @@ flutter build macos --release     # build/macos/Build/Products/Release/FerryBeam
 
 Public builds are signed with a **Developer ID Application** certificate and notarized: Apple's notary service
 scans the upload and records a ticket, without which Gatekeeper refuses to open a downloaded app. The release
-workflow builds with an ad-hoc signature, signs the frameworks and then the app with Developer ID (`codesign`,
-inside out), packages the app as a disk image with a link to Applications, signs the image and submits it once
-(`xcrun notarytool submit` without `--wait`); that one submission covers the app inside. The macOS runner stops
-there. The job `macos-notary`, on a Linux runner at a tenth of the cost per minute, asks the notary service's web
+workflow builds with an ad-hoc signature, signs the nested code and then the app with Developer ID (`codesign`,
+inside out, each piece on its own and never with `--deep`, as Sparkle's documentation asks for its helpers):
+frameworks, XPC services, helper apps, dylibs, and executables that sit directly in a framework's
+`Versions/<X>/` folder beside the framework's own binary (Sparkle's `Autoupdate`). Sparkle's `Downloader.xpc`
+keeps its entitlements (`--preserve-metadata=entitlements`). It then packages the app as a disk image with a
+link to Applications, signs the image and submits it once (`xcrun notarytool submit` without `--wait`); that one
+submission covers the app inside. The macOS runner stops there. The job `macos-notary`, on a Linux runner at a tenth of the cost per minute, asks the notary service's web
 API every 30 seconds for at most an hour; the disk image is published only once Apple accepts it. Notarizing
 usually takes minutes; the first submission of a new certificate took most of an hour. The image is not stapled
 (stapling needs a Mac), so Gatekeeper looks the ticket up online the first time a user opens it, which a user who

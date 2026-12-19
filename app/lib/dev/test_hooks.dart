@@ -126,6 +126,25 @@ class TestHooks {
       }());
     }
 
+    if (options.updateNow) {
+      final updates = controller.updates;
+      var started = false;
+      void startWhenFound() {
+        final update = updates?.available;
+        if (started || updates == null || update == null) return;
+        started = true;
+        log('update ${update.version}: starting (${updates.mode.name})');
+        unawaited(
+          updates.startUpdate().whenComplete(
+            () => log('update ${update.version}: handed over'),
+          ),
+        );
+      }
+
+      updates?.addListener(startWhenFound);
+      startWhenFound();
+    }
+
     if (options.logTimeline) {
       final seen = {for (final i in controller.items) i.id};
       controller.addListener(() {

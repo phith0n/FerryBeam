@@ -33,7 +33,9 @@
 		3502BEF31A3F84F0614D3157 /* Pods_Runner.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1FA7232B7CC0635C53E2D43F /* Pods_Runner.framework */; };
 		42A14FA7538D64521CE82813 /* NetworkWatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA3509E7584962EF003309A8 /* NetworkWatcher.swift */; };
 		B2F0C0DE5EC1E1FE5A000001 /* ReceivedFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2F0C0DE5EC1E1FE5A000002 /* ReceivedFiles.swift */; };
+		5A2C1E5A2C1E5A2C1E000005 /* AppUpdater.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A2C1E5A2C1E5A2C1E000004 /* AppUpdater.swift */; };
 		78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */ = {isa = PBXBuildFile; productRef = 78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */; };
+		5A2C1E5A2C1E5A2C1E000001 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = 5A2C1E5A2C1E5A2C1E000002 /* Sparkle */; };
 		93A59C74C723BD438306403D /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = 0CDEA587985DE9A105B11823 /* InfoPlist.strings */; };
 		D422E2FDF585855E1B076762 /* KeyVault.swift in Sources */ = {isa = PBXBuildFile; fileRef = A81302E6CB472093DAC314EB /* KeyVault.swift */; };
 /* End PBXBuildFile section */
@@ -109,6 +111,7 @@
 		DEA06686C07AFC829084F7A4 /* Pods_RunnerTests.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_RunnerTests.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		EA3509E7584962EF003309A8 /* NetworkWatcher.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NetworkWatcher.swift; sourceTree = "<group>"; };
 		B2F0C0DE5EC1E1FE5A000002 /* ReceivedFiles.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ReceivedFiles.swift; sourceTree = "<group>"; };
+		5A2C1E5A2C1E5A2C1E000004 /* AppUpdater.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AppUpdater.swift; sourceTree = "<group>"; };
 		F8BF6B28AAA1730874FE3228 /* DesktopIntegration.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DesktopIntegration.swift; sourceTree = "<group>"; };
 		E40944BA3436E4D840FBBA8A /* BleLink.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BleLink.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -127,6 +130,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */,
+				5A2C1E5A2C1E5A2C1E000001 /* Sparkle in Frameworks */,
 				3502BEF31A3F84F0614D3157 /* Pods_Runner.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -211,6 +215,7 @@
 				A81302E6CB472093DAC314EB /* KeyVault.swift */,
 				EA3509E7584962EF003309A8 /* NetworkWatcher.swift */,
 				B2F0C0DE5EC1E1FE5A000002 /* ReceivedFiles.swift */,
+				5A2C1E5A2C1E5A2C1E000004 /* AppUpdater.swift */,
 				F8BF6B28AAA1730874FE3228 /* DesktopIntegration.swift */,
 				E40944BA3436E4D840FBBA8A /* BleLink.swift */,
 				0CDEA587985DE9A105B11823 /* InfoPlist.strings */,
@@ -289,6 +294,7 @@
 			name = Runner;
 			packageProductDependencies = (
 				78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */,
+				5A2C1E5A2C1E5A2C1E000002 /* Sparkle */,
 			);
 			productName = Runner;
 			productReference = 33CC10ED2044A3C60003C045 /* ferrybeam.app */;
@@ -337,6 +343,7 @@
 			mainGroup = 33CC10E42044A3C60003C045;
 			packageReferences = (
 				781AD8BC2B33823900A9FFBB /* XCLocalSwiftPackageReference "FlutterGeneratedPluginSwiftPackage" */,
+				5A2C1E5A2C1E5A2C1E000003 /* XCRemoteSwiftPackageReference "Sparkle" */,
 			);
 			productRefGroup = 33CC10EE2044A3C60003C045 /* Products */;
 			projectDirPath = "";
@@ -490,6 +497,7 @@
 				D422E2FDF585855E1B076762 /* KeyVault.swift in Sources */,
 				42A14FA7538D64521CE82813 /* NetworkWatcher.swift in Sources */,
 				B2F0C0DE5EC1E1FE5A000001 /* ReceivedFiles.swift in Sources */,
+				5A2C1E5A2C1E5A2C1E000005 /* AppUpdater.swift in Sources */,
 				063979F4B400555F9A7601E7 /* DesktopIntegration.swift in Sources */,
 				5F0F77BDE51077D52970B204 /* BleLink.swift in Sources */,
 			);
@@ -1189,10 +1197,26 @@
 		};
 /* End XCLocalSwiftPackageReference section */
 
+/* Begin XCRemoteSwiftPackageReference section */
+		5A2C1E5A2C1E5A2C1E000003 /* XCRemoteSwiftPackageReference "Sparkle" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/sparkle-project/Sparkle";
+			requirement = {
+				kind = exactVersion;
+				version = 2.10.1;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
 /* Begin XCSwiftPackageProductDependency section */
 		78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = FlutterGeneratedPluginSwiftPackage;
+		};
+		5A2C1E5A2C1E5A2C1E000002 /* Sparkle */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 5A2C1E5A2C1E5A2C1E000003 /* XCRemoteSwiftPackageReference "Sparkle" */;
+			productName = Sparkle;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

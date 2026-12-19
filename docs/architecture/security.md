@@ -186,8 +186,8 @@ Everything received is treated as untrusted:
 
 ## App updates
 
-The apps for Windows, macOS and Android ask the download site for the newest version, and the Windows app
-installs it by itself, so the answer decides what code runs. It is trusted only through a signature:
+The apps for Windows, macOS and Android ask the download site for the newest version, and the Windows and Mac
+apps install it by themselves, so the answer decides what code runs. It is trusted only through a signature:
 
 - The update manifest is signed with an Ed25519 key kept outside the download site (a secret of the release
   workflow). Every app carries the public key and verifies the signature before it reads anything from the
@@ -205,9 +205,22 @@ installs it by itself, so the answer decides what code runs. It is trusted only 
   into a folder of its own in the app's private cache, and hands it to the system's package installer by name,
   so no other app that opens APK files gets it. The system asks the user before installing, and refuses a
   package that is not signed with the key of the installed app or that is older than it.
-- On macOS the user installs a disk image that Gatekeeper checks; the app only opens the package's address in
-  the browser. The same holds for the Windows copy from the portable zip, where nothing checks the downloaded
-  zip: it is as trustworthy as a download from the website.
+- The Mac app hands the update to its updater, Sparkle, which reads a second file on the download site, the Mac
+  update feed. The feed and the disk image it names are each signed with the same Ed25519 key as the manifest,
+  and the app carries its public key. Sparkle refuses a feed whose signature does not verify, however long it
+  has failed (`SUSignedFeedFailureExpirationInterval` is 0; Sparkle's default reads an unsigned feed from 20 days
+  after a copy first met one that failed), and a disk image whose signature does not verify before it opens the
+  image. One exception remains, for changing the key: a disk image signed with FerryBeam's Developer ID is
+  accepted when the key in the app inside verifies the signature that the feed gives for the image. The feed
+  still has to verify with the key the installed app carries, so this takes the update key too. Whoever controls
+  the download site without that key can withhold a Mac update, serve the signed feed of an earlier release (a
+  copy older than that release installs it; an installed version is never replaced by an older one), or make
+  Sparkle fail. When
+  Sparkle fails or finds nothing, the app opens the disk image's address in the browser, as a copy that cannot
+  update itself does: what the user then downloads is checked by Gatekeeper only. An update that Sparkle
+  installs is not checked by Gatekeeper or the notary service; the update key decides.
+- The Windows copy from the portable zip only opens the package's address in the browser, and nothing checks the
+  downloaded zip: it is as trustworthy as a download from the website.
 
 - The iPhone app asks Apple's App Store lookup for the store's version, since only the store can update it.
   That answer is not signed; it is used for nothing but showing that a newer version exists and opening the
@@ -215,7 +228,8 @@ installs it by itself, so the answer decides what code runs. It is trusted only 
   side opens only on `apps.apple.com`. A false answer can at most show a notice for a version the store does
   not have.
 
-The format and the key's handling are in [releasing.md](../development/releasing.md#update-manifest).
+The format and the key's handling are in [releasing.md](../development/releasing.md#update-manifest), the Mac
+update feed's in [releasing.md](../development/releasing.md#mac-update-feed).
 
 ## Logs
 

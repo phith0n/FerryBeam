@@ -57,6 +57,13 @@ class UpdateSource {
 
   /// The public key the manifest's signature must verify with (PEM).
   final String publicKeyPem;
+
+  /// The Sparkle feed next to the manifest, for a Mac copy that installs
+  /// updates itself: [manifestUrl] with its last path segment replaced by
+  /// `macos/appcast.xml` (`http://127.0.0.1:8123/latest.json` →
+  /// `http://127.0.0.1:8123/macos/appcast.xml`).
+  String get sparkleFeedUrl =>
+      Uri.parse(manifestUrl).resolve('macos/appcast.xml').toString();
 }
 
 /// A check or download that did not work. [code] is the bridge's error

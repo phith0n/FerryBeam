@@ -145,6 +145,7 @@ class LaunchOptions {
       hooks: TestHooksOptions(
         autoAccept: args.contains('--auto-accept'),
         autoDownload: args.contains('--auto-download'),
+        updateNow: args.contains('--update-now'),
         ticketOut: value('ticket-out'),
         join: value('join'),
         sendText: value('send-text'),
@@ -181,6 +182,7 @@ class TestHooksOptions {
   const TestHooksOptions({
     this.autoAccept = false,
     this.autoDownload = false,
+    this.updateNow = false,
     this.ticketOut,
     this.join,
     this.sendText,
@@ -256,6 +258,10 @@ class TestHooksOptions {
   /// Download every file that arrives, answering relay questions with "yes".
   final bool autoDownload;
 
+  /// `--update-now`: as soon as the update check finds a newer version,
+  /// start the update the way "Update" on the banner does.
+  final bool updateNow;
+
   /// Write a fresh pairing ticket to this file.
   final String? ticketOut;
 
@@ -284,6 +290,7 @@ class TestHooksOptions {
   bool get any =>
       autoAccept ||
       autoDownload ||
+      updateNow ||
       ticketOut != null ||
       join != null ||
       sendText != null ||

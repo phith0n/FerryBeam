@@ -179,8 +179,9 @@ Future<void> main(List<String> args) async {
 /// The update check over the bridge, against FerryBeam's own signed
 /// manifest. Builds with test hooks never reach FerryBeam's servers by
 /// themselves: they look for updates only when given `--update-url` and
-/// `--update-key-file`, and then only there. [downloadRoot]: the native
-/// side's update folder (Android); elsewhere the controller's default.
+/// `--update-key-file`, and then only there; on a Mac Sparkle then reads the
+/// feed next to that manifest, never FerryBeam's own. [downloadRoot]: the
+/// native side's update folder (Android); elsewhere the controller's default.
 UpdateController? _updateController(
   RealPlatformServices platform,
   LaunchOptions options,
@@ -205,6 +206,8 @@ UpdateController? _updateController(
     service: RustUpdateService(testSource: testSource),
     platform: platform,
     downloadRoot: downloadRoot,
+    // Null in builds without test hooks: Sparkle reads SUFeedURL.
+    sparkleFeedUrl: testSource?.sparkleFeedUrl,
   );
 }
 

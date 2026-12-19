@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:ferrybeam/app.dart';
@@ -26,6 +27,13 @@ const _v130 = AppUpdate(
   url: 'https://ferrybeam.com/download/windows/FerryBeam-Setup.exe',
   sha256: 'cd',
   size: 2000,
+);
+
+const _dmg120 = AppUpdate(
+  version: '1.2.0',
+  url: 'https://dl.ferrybeam.com/macos/FerryBeam-1.2.0.dmg',
+  sha256: '12',
+  size: 4000,
 );
 
 const _apk120 = AppUpdate(
@@ -125,6 +133,7 @@ Future<_H> _pump(
   UiPrefs uiPrefs = const UiPrefs(),
   int tab = 0,
   int others = 3,
+  String? sparkleFeedUrl,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -143,6 +152,7 @@ Future<_H> _pump(
     platform: platform,
     currentVersion: '1.1.0',
     downloadRoot: _downloads.path,
+    sparkleFeedUrl: sparkleFeedUrl,
   );
   final controller = AppController(backend, updates: updates)
     ..setUiPrefs(uiPrefs);
@@ -848,6 +858,168 @@ void main() {
     expect(h.platform.openedUrls, [_v120.url]);
     expect(h.service.downloads, isEmpty);
     await h.close(tester);
+  });
+
+  Future<_H> pumpSparkle(WidgetTester tester, {String? feed}) => _pump(
+    tester,
+    mode: UpdateMode.sparkle,
+    mac: true,
+    size: const Size(1200, 2400),
+    sparkleFeedUrl: feed,
+    service: FakeUpdateService()..answer = _dmg120,
+  );
+
+  testWidgets('Mac with Sparkle: "Update" on the banner and under About '
+      'hands over to Sparkle with no feed of its own; nothing shows here', (
+    tester,
+  ) async {
+    final h = await pumpSparkle(tester);
+    await _firstCheck(tester);
+    expect(h.service.checks, [('macos', '1.1.0')]);
+    expect(
+      find.descendant(of: _key('update-banner'), matching: find.text('Update')),
+      findsOneWidget,
+    );
+    await tester.tap(_key('update-banner-action'));
+    await tester.pump();
+    await tester.pump();
+    expect(h.platform.appUpdates, [null]);
+    expect(h.platform.openedUrls, isEmpty);
+    expect(h.service.downloads, isEmpty);
+    expect(h.platform.installedUpdates, isEmpty);
+    expect(h.updates.phase, UpdatePhase.idle);
+    expect(_key('update-banner'), findsOneWidget);
+
+    await _openSettings(tester);
+    await _toAbout(tester, 'update-available-row');
+    expect(
+      find.descendant(
+        of: _key('update-about-action'),
+        matching: find.text('Update'),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(_key('update-about-action'));
+    await tester.pump();
+    await tester.pump();
+    expect(h.platform.appUpdates, [null, null]);
+    await h.close(tester);
+  });
+
+  testWidgets('Mac with Sparkle: a test build hands over the feed next to '
+      'its manifest', (tester) async {
+    const source = UpdateSource(
+      manifestUrl: 'http://127.0.0.1:8123/latest.json',
+      publicKeyPem: '',
+    );
+    expect(source.sparkleFeedUrl, 'http://127.0.0.1:8123/macos/appcast.xml');
+    expect(
+      const UpdateSource(
+        manifestUrl: 'https://example.test/updates/latest.json?x=1',
+        publicKeyPem: '',
+      ).sparkleFeedUrl,
+      'https://example.test/updates/macos/appcast.xml',
+    );
+    final h = await pumpSparkle(tester, feed: source.sparkleFeedUrl);
+    await _firstCheck(tester);
+    await h.updates.startUpdate();
+    expect(h.platform.appUpdates, ['http://127.0.0.1:8123/macos/appcast.xml']);
+    await h.close(tester);
+  });
+
+  for (final outcome in [
+    AppUpdaterOutcome.notFound,
+    AppUpdaterOutcome.failed,
+    null,
+  ]) {
+    testWidgets('Mac with Sparkle: ${outcome?.name ?? 'an error'} opens the '
+        'package in the browser', (tester) async {
+      final h = await pumpSparkle(tester);
+      if (outcome == null) {
+        h.platform.appUpdateError = PlatformException(code: 'gone');
+      } else {
+        h.platform.appUpdateOutcome = outcome;
+      }
+      await _firstCheck(tester);
+      await h.updates.startUpdate();
+      expect(h.platform.appUpdates, hasLength(1));
+      expect(h.platform.openedUrls, [_dmg120.url]);
+      expect(h.updates.phase, UpdatePhase.idle);
+      expect(_key('update-banner'), findsOneWidget);
+      await h.close(tester);
+    });
+  }
+
+  for (final outcome in [
+    AppUpdaterOutcome.finished,
+    AppUpdaterOutcome.cancelled,
+  ]) {
+    testWidgets('Mac with Sparkle: ${outcome.name} leaves the update '
+        'offered and opens nothing', (tester) async {
+      final h = await pumpSparkle(tester);
+      h.platform.appUpdateOutcome = outcome;
+      await _firstCheck(tester);
+      await h.updates.startUpdate();
+      expect(h.platform.appUpdates, hasLength(1));
+      expect(h.platform.openedUrls, isEmpty);
+      expect(h.updates.phase, UpdatePhase.idle);
+      expect(_key('update-banner'), findsOneWidget);
+      // And it can be handed over again.
+      await h.updates.startUpdate();
+      expect(h.platform.appUpdates, hasLength(2));
+      await h.close(tester);
+    });
+  }
+
+  testWidgets('Mac with Sparkle: "Update" again while Sparkle runs starts no '
+      'second update; only the first outcome counts', (tester) async {
+    final h = await pumpSparkle(tester);
+    h.platform
+      ..appUpdateGate = Completer()
+      ..appUpdateOutcome = AppUpdaterOutcome.notFound;
+    await _firstCheck(tester);
+    final first = h.updates.startUpdate();
+    await tester.pump();
+    // The second call only joins (the native side brings Sparkle's window
+    // forward) and returns at once.
+    await h.updates.startUpdate();
+    await h.updates.startUpdate();
+    expect(h.platform.appUpdates, hasLength(3));
+    expect(h.platform.openedUrls, isEmpty);
+    h.platform.appUpdateGate!.complete();
+    await first;
+    await tester.pump();
+    expect(h.platform.openedUrls, [_dmg120.url]);
+
+    // Once it ended, a click hands over afresh.
+    h.platform
+      ..appUpdateGate = null
+      ..appUpdateOutcome = AppUpdaterOutcome.finished;
+    await h.updates.startUpdate();
+    expect(h.platform.appUpdates, hasLength(4));
+    expect(h.platform.openedUrls, [_dmg120.url]);
+    await h.close(tester);
+  });
+
+  test('the Sparkle key in Info.plist is the update signing key', () {
+    // ../crates/ferrybeam-api/update-signing.pub.pem: SubjectPublicKeyInfo
+    // (DER) whose last 32 bytes are the raw Ed25519 key, which Sparkle's
+    // SUPublicEDKey holds in base64.
+    final pem = File('../crates/ferrybeam-api/update-signing.pub.pem')
+        .readAsStringSync();
+    final body = pem
+        .split('\n')
+        .where((l) => l.isNotEmpty && !l.startsWith('-----'))
+        .join();
+    final der = base64.decode(body);
+    expect(der, hasLength(44));
+    final key = base64.encode(der.sublist(der.length - 32));
+
+    final plist = File('macos/Runner/Info.plist').readAsStringSync();
+    final match = RegExp(r'<key>SUPublicEDKey</key>\s*<string>([^<]*)</string>')
+        .firstMatch(plist);
+    expect(match, isNotNull);
+    expect(match!.group(1), key);
   });
 
   testWidgets('Advanced settings: the switch, "Custom" and "Restore '

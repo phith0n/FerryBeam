@@ -7,8 +7,9 @@ import UserNotifications
 /// `windows/runner/desktop_integration.cpp`: menu bar icon, closing the
 /// window keeps FerryBeam running, single instance, login item,
 /// notifications, where the node lives (data directory, downloads,
-/// device name, key-encryption key from the keychain), and what can be done
-/// with received files (`ReceivedFiles.swift`).
+/// device name, key-encryption key from the keychain), what can be done
+/// with received files (`ReceivedFiles.swift`), and installing an update in
+/// place (`AppUpdater.swift`).
 final class DesktopIntegration: NSObject, UNUserNotificationCenterDelegate {
   private let window: NSWindow
   private let channel: FlutterMethodChannel
@@ -30,6 +31,8 @@ final class DesktopIntegration: NSObject, UNUserNotificationCenterDelegate {
   private var tapListening = false
   /// Received files: Quick Look, open with, save as, drag out.
   let files: ReceivedFiles
+  /// Updates with Sparkle; created here, started on first use.
+  private let updater = AppUpdater()
 
   /// Another FerryBeam process was already running when this one started.
   let otherInstanceAtLaunch: NSRunningApplication?
@@ -250,6 +253,13 @@ final class DesktopIntegration: NSObject, UNUserNotificationCenterDelegate {
       } catch {
         result(FlutterError(code: "login_item", message: "\(error)", details: nil))
       }
+    case "canSelfUpdate":
+      result(updater.canSelfUpdate)
+    case "updateApp":
+      // Answered when Sparkle's cycle ends; never if it quits the app to
+      // install the update.
+      let feedURL = (call.arguments as? [String: Any])?["feedUrl"] as? String
+      updater.update(feedURL: feedURL, result: result)
     case "quit":
       result(nil)
       // Let the reply reach Dart before the engine goes away.

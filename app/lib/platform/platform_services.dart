@@ -124,14 +124,40 @@ enum UpdateMode {
   /// without opening it again.
   systemInstall,
 
-  /// macOS and the Windows portable zip: the new package opens in the
-  /// browser ([PlatformServices.openUrl]).
+  /// macOS, a copy that can replace itself (not running from the disk
+  /// image or from where it was downloaded): Sparkle installs the new
+  /// version in place and opens it again ([PlatformServices.updateApp]),
+  /// with its own windows. When Sparkle finds nothing or fails, the package
+  /// opens in the browser as in [UpdateMode.download].
+  sparkle,
+
+  /// Any other Mac copy, and the Windows portable zip: the new package opens
+  /// in the browser ([PlatformServices.openUrl]).
   download,
 
   /// iOS: the App Store updates the app; the app only says that a newer
   /// version is there and opens its App Store page
   /// ([PlatformServices.openUrl]).
   store,
+}
+
+/// How a hand-over to Sparkle ([PlatformServices.updateApp]) ended.
+enum AppUpdaterOutcome {
+  /// The cycle ended normally: the user postponed or skipped the update, or
+  /// it will be installed when FerryBeam quits. (After an installation
+  /// FerryBeam is replaced and opened again, and nothing answers.)
+  finished,
+
+  /// The user cancelled the installation, or postponed the authorization
+  /// it needed.
+  cancelled,
+
+  /// Sparkle's feed has no newer version.
+  notFound,
+
+  /// Anything else: the feed or the package could not be read or verified,
+  /// the installation failed, or Sparkle could not start.
+  failed,
 }
 
 /// Everything the UI needs from the host platform that is not the backend.
@@ -324,9 +350,11 @@ abstract class PlatformServices {
 
   /// How this copy of FerryBeam is updated: [UpdateMode.install] on Windows
   /// when the installer's `unins000.exe` is next to the program,
-  /// [UpdateMode.store] on iOS, [UpdateMode.none] for an Android app
-  /// installed from Google Play, [UpdateMode.systemInstall] for any other
-  /// Android app, otherwise [UpdateMode.download].
+  /// [UpdateMode.sparkle] on a Mac whose copy can replace itself (the native
+  /// side's `canSelfUpdate`), [UpdateMode.store] on iOS, [UpdateMode.none]
+  /// for an Android app installed from Google Play,
+  /// [UpdateMode.systemInstall] for any other Android app, otherwise
+  /// [UpdateMode.download].
   Future<UpdateMode> updateMode();
 
   /// Opens [url] in the default browser; on iOS only App Store pages
@@ -345,6 +373,15 @@ abstract class PlatformServices {
   ///   folder the native side named (`NativeNodeEnvironment.updateDir`);
   ///   anything else is refused.
   Future<void> installUpdate(String installerPath);
+
+  /// macOS ([UpdateMode.sparkle]): hands the update to Sparkle
+  /// (`macos/Runner/AppUpdater.swift`), which looks for it in its feed,
+  /// shows its own windows, installs it in place and opens FerryBeam again.
+  /// Completes when Sparkle's cycle ends; never when it quit the app to
+  /// install. A call while one runs brings Sparkle's window forward and
+  /// completes with the same outcome. [feedUrl]: test builds only, the feed
+  /// to read instead of the one in `Info.plist`.
+  Future<AppUpdaterOutcome> updateApp({String? feedUrl});
 }
 
 /// [url] is an absolute `https` address with a host.
@@ -662,6 +699,15 @@ class NoopPlatformServices implements PlatformServices {
   /// Thrown by [installUpdate] when set.
   Object? installError;
 
+  /// The feed addresses passed to [updateApp], one per call.
+  final List<String?> appUpdates = [];
+
+  /// What [updateApp] answers, after [appUpdateGate] when that is set;
+  /// [appUpdateError] is thrown instead when set.
+  AppUpdaterOutcome appUpdateOutcome = AppUpdaterOutcome.finished;
+  Completer<void>? appUpdateGate;
+  Object? appUpdateError;
+
   @override
   Future<UpdateMode> updateMode() async => updateModeAnswer;
 
@@ -676,5 +722,15 @@ class NoopPlatformServices implements PlatformServices {
     final error = installError;
     if (error != null) throw error;
     installedUpdates.add(installerPath);
+  }
+
+  @override
+  Future<AppUpdaterOutcome> updateApp({String? feedUrl}) async {
+    appUpdates.add(feedUrl);
+    final gate = appUpdateGate;
+    if (gate != null) await gate.future;
+    final error = appUpdateError;
+    if (error != null) throw error;
+    return appUpdateOutcome;
   }
 }

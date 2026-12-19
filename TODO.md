@@ -50,6 +50,7 @@ Store and distribution:
 - [ ] Update signing key: keep an offline backup of the private key ([releasing.md](docs/development/releasing.md#update-manifest))
 - [ ] Android: the first release after the update check ships, update an installed copy with "Update" on a real phone (run so far only with a test build on a Pixel 8 with Android 17, against a local update site)
 - [ ] Windows: the first release after the update check ships, update an installed copy with "Update" on a real PC (the installer's `/RELAUNCH=1` has never been compiled or run), and confirm the pairings and messages are still there
+- [ ] macOS: watch the first release that contains the one-click update (Sparkle): the Developer ID signatures of Sparkle's helpers and their notarization have never run in the release workflow. At the release after it, update an installed copy with "Update" on a real Mac, once with an administrator account and once with a standard account
 - [ ] Website: the privacy policy should say that the apps ask the download site for the newest version
 - [ ] macOS: decide on the Mac App Store, which requires App Sandbox (the app is not sandboxed today)
 
@@ -82,7 +83,6 @@ Confirmed in the code; each is a small change unless noted.
 
 ### Ideas
 
-- [ ] Mac: update in place with one click (Sparkle) instead of downloading the disk image
 - [ ] Android: once the app is on Google Play, the Play build is updated by Play; consider Play's in-app update prompt
 - [ ] "Leave this group / start over as a new device" in Settings (the core already supports leaving)
 - [ ] Paste screenshots and images from the clipboard (Mac ⌘V with image data, iOS)

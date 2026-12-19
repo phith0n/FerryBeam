@@ -472,6 +472,9 @@ jobs:
     outputs:
       signed: ${{ steps.notarize.outputs.signed }}
       notary_id: ${{ steps.notarize.outputs.notary_id }}
+      # The built app's build number and minimum macOS, for the update feed (publish job).
+      build: ${{ steps.check.outputs.build }}
+      min_os: ${{ steps.check.outputs.min_os }}
       # What this job uploaded; the jobs that publish download exactly that (see the publish job).
       artifact: ${{ steps.artifact.outputs.artifact-id }}
     env:
@@ -535,23 +538,65 @@ jobs:
 
       # Inside out, as codesign requires: nested code first, then the app with its entitlements
       # (app/macos/Runner/Release.entitlements). Hardened Runtime and a secure timestamp are
-      # what notarization asks for.
+      # what notarization asks for. Never --deep: each piece is signed on its own, as Sparkle's
+      # documentation asks for its helpers (XPC services, Autoupdate, Updater.app). find -depth
+      # lists everything inside a bundle before the bundle itself.
       - name: Sign
         if: env.IDENTITY != '-'
         run: |
           set -euo pipefail
           while IFS= read -r nested; do
-            codesign --force --sign "$IDENTITY" --options runtime --timestamp "$nested"
-          done < <(find "$APP/Contents" -depth \( -type d \( -name '*.framework' -o -name '*.appex' -o -name '*.xpc' -o -name '*.app' \) -o -type f -name '*.dylib' \) -print)
+            case "$nested" in
+              *.framework | *.appex | *.xpc | *.app | *.dylib) ;;
+              # An executable file directly in a framework's Versions/<X>/ folder, such as
+              # Sparkle's Autoupdate. The framework's own binary is signed with the framework.
+              *)
+                [ "$(basename "$nested")" != "$(basename "${nested%/Versions/*}" .framework)" ] || continue
+                [[ "$(file -b "$nested")" == *Mach-O* ]] || continue
+                ;;
+            esac
+            if [[ "$nested" == */Downloader.xpc ]]; then
+              # Sparkle's download service keeps the entitlements Sparkle gave it.
+              codesign --force --sign "$IDENTITY" --options runtime --timestamp --preserve-metadata=entitlements "$nested"
+            else
+              codesign --force --sign "$IDENTITY" --options runtime --timestamp "$nested"
+            fi
+          done < <(find -E "$APP/Contents" -depth \( -type d \( -name '*.framework' -o -name '*.appex' -o -name '*.xpc' -o -name '*.app' \) \
+            -o -type f \( -name '*.dylib' -o -perm +111 -regex '.*\.framework/Versions/[^/]+/[^/]+' \) \) -print)
           codesign --force --sign "$IDENTITY" --options runtime --timestamp \
             --entitlements app/macos/Runner/Release.entitlements "$APP"
 
       - name: Check build
+        id: check
         run: |
           set -euo pipefail
           plist="$APP/Contents/Info.plist"
           [ "$(plutil -extract CFBundleIdentifier raw "$plist")" = app.ferrybeam ] || { echo "::error::wrong bundle identifier"; exit 1; }
           [ "$(plutil -extract CFBundleShortVersionString raw "$plist")" = "$VERSION" ] || { echo "::error::version is not $VERSION"; exit 1; }
+          # The updater (Sparkle) verifies the feed and the disk image with the key of
+          # crates/ferrybeam-api/update-signing.pub.pem, the one that signs latest.json, and
+          # its feed address is where the publish job writes the feed
+          # (docs/development/releasing.md, "Mac update feed"). The raw key is read from the PEM itself: the runner's
+          # /usr/bin/openssl (LibreSSL) cannot load Ed25519 keys.
+          pem=crates/ferrybeam-api/update-signing.pub.pem
+          [[ "$(sed '/^-----/d' "$pem" | base64 --decode | od -An -v -tx1 | tr -d ' \n')" =~ ^302a300506032b6570032100[0-9a-f]{64}$ ]] ||
+            { echo "::error::$pem is not an Ed25519 public key"; exit 1; }
+          [ "$(plutil -extract SUPublicEDKey raw "$plist")" = "$(sed '/^-----/d' "$pem" | base64 --decode | tail -c 32 | base64)" ] ||
+            { echo "::error::SUPublicEDKey is not the key of $pem"; exit 1; }
+          [ "$(plutil -extract SUFeedURL raw "$plist")" = "$DOWNLOAD_BASE_URL/macos/appcast.xml" ] || { echo "::error::SUFeedURL is not $DOWNLOAD_BASE_URL/macos/appcast.xml"; exit 1; }
+          for k in SURequireSignedFeed SUVerifyUpdateBeforeExtraction; do
+            [ "$(plutil -extract "$k" raw -expect bool "$plist")" = true ] || { echo "::error::$k is not true"; exit 1; }
+          done
+          # A feed whose signature does not verify is never read unsigned, however long it has
+          # failed (Sparkle's default would, from 20 days after the first failure).
+          [ "$(plutil -extract SUSignedFeedFailureExpirationInterval raw -expect integer "$plist")" = 0 ] || { echo "::error::SUSignedFeedFailureExpirationInterval is not 0"; exit 1; }
+          # The updater never looks for updates by itself: the app's own check does, and the
+          # user's switch for it must hold.
+          [ "$(plutil -extract SUEnableAutomaticChecks raw -expect bool "$plist")" = false ] || { echo "::error::SUEnableAutomaticChecks is not false"; exit 1; }
+          build="$(plutil -extract CFBundleVersion raw "$plist")"
+          min_os="$(plutil -extract LSMinimumSystemVersion raw "$plist")"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "min_os=$min_os" >> "$GITHUB_OUTPUT"
           # One app for Apple silicon and Intel: every binary carries both.
           while IFS= read -r f; do
             archs="$(lipo -archs "$f")"
@@ -1079,7 +1124,9 @@ jobs:
       # The iPhone build was uploaded by its own job; here it is only recorded.
       IOS_OK: ${{ needs.ios.result == 'success' && needs.ios.outputs.uploaded == 'true' }}
       IOS_BUILD: ${{ needs.ios.outputs.build }}
-      MACOS_OK: ${{ needs.macos.result == 'success' && needs.macos.outputs.signed == 'true' && needs.macos.outputs.artifact != '' && needs.macos-notary.result == 'success' }}
+      MACOS_OK: ${{ needs.macos.result == 'success' && needs.macos.outputs.signed == 'true' && needs.macos.outputs.artifact != '' && needs.macos.outputs.build != '' && needs.macos.outputs.min_os != '' && needs.macos-notary.result == 'success' }}
+      MACOS_BUILD: ${{ needs.macos.outputs.build }}
+      MACOS_MIN_OS: ${{ needs.macos.outputs.min_os }}
       WINDOWS_OK: ${{ needs.windows.result == 'success' && needs.windows.outputs.artifact != '' }}
       CLI_OK: ${{ needs.cli.result == 'success' }}
       # The web version was deployed by its own job; here it is only recorded.
@@ -1245,6 +1292,73 @@ jobs:
             rm -f "$sig"
             put latest.signed.json latest.json application/json || return 1
           }
+          # sign <file> <signature file>: the file's Ed25519 signature with UPDATE_SIGNING_KEY,
+          # which is on disk only while openssl reads it.
+          sign() {
+            local key
+            key="$(mktemp)" || return 1
+            if ! printf '%s\n' "$UPDATE_SIGNING_KEY" > "$key" ||
+              ! openssl pkeyutl -sign -inkey "$key" -rawin -in "$1" -out "$2"; then
+              rm -f "$key"
+              return 1
+            fi
+            rm -f "$key"
+          }
+          # verify <file> <signature file>: the signature verifies with the apps' public key.
+          verify() { openssl pkeyutl -verify -pubin -inkey "$UPDATE_PUBLIC_KEY" -rawin -in "$1" -sigfile "$2" > /dev/null; }
+          # appcast <disk image> <build number> <minimum macOS>: writes and uploads
+          # macos/appcast.xml, the feed the Mac app's updater (Sparkle) reads when the user
+          # clicks "Update" (docs/development/releasing.md, "Mac update feed"). It has one item,
+          # this version, whose disk image is already under releases/ with the same file name.
+          # The updater checks the disk image's Ed25519 signature with the key the app carries,
+          # and the feed's own signature, which stands at its end and covers the rest of it: both
+          # are made with the update signing key and checked before the upload.
+          appcast() {
+            local dmg="$1" build="$2" min_os="$3" size date dmg_sig feed_sig dmg_ed feed_ed length
+            if [[ ! "$build" =~ ^[0-9]+$ ]] || [[ ! "$min_os" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
+              echo "::error::not writing the Mac update feed: build '$build' or minimum macOS '$min_os' is not a number"
+              return 1
+            fi
+            size="$(stat -c %s "$dmg")" || return 1
+            date="$(LC_ALL=C date -u '+%a, %d %b %Y %H:%M:%S +0000')" || return 1
+            dmg_sig="$(mktemp)" || return 1
+            feed_sig="$(mktemp)" || return 1
+            if ! sign "$dmg" "$dmg_sig" || ! verify "$dmg" "$dmg_sig"; then
+              rm -f "$dmg_sig" "$feed_sig"
+              echo "::error::could not sign the Mac disk image with a key the apps trust"
+              return 1
+            fi
+            dmg_ed="$(base64 -w0 "$dmg_sig")" || return 1
+            # The feed's content: every byte before the signature block appended below.
+            {
+              printf '<?xml version="1.0" encoding="utf-8"?>\n'
+              printf '<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">\n'
+              printf '  <channel>\n'
+              printf '    <title>FerryBeam</title>\n'
+              printf '    <item>\n'
+              printf '      <title>FerryBeam %s</title>\n' "$VERSION"
+              printf '      <pubDate>%s</pubDate>\n' "$date"
+              printf '      <sparkle:version>%s</sparkle:version>\n' "$build"
+              printf '      <sparkle:shortVersionString>%s</sparkle:shortVersionString>\n' "$VERSION"
+              printf '      <sparkle:minimumSystemVersion>%s</sparkle:minimumSystemVersion>\n' "$min_os"
+              printf '      <enclosure url="%s" length="%s" type="application/octet-stream" sparkle:edSignature="%s"/>\n' \
+                "$DOWNLOAD_BASE_URL/releases/$VERSION/$(basename "$dmg")" "$size" "$dmg_ed"
+              printf '    </item>\n'
+              printf '  </channel>\n'
+              printf '</rss>\n'
+            } > appcast.xml || return 1
+            length="$(stat -c %s appcast.xml)" || return 1
+            if ! sign appcast.xml "$feed_sig" || ! verify appcast.xml "$feed_sig"; then
+              rm -f "$dmg_sig" "$feed_sig"
+              echo "::error::could not sign the Mac update feed with a key the apps trust"
+              return 1
+            fi
+            feed_ed="$(base64 -w0 "$feed_sig")" || return 1
+            rm -f "$dmg_sig" "$feed_sig"
+            # The signed-feed block Sparkle reads from the end of the file.
+            printf '<!-- sparkle-signatures:\nedSignature: %s\nlength: %s\n-->\n' "$feed_ed" "$length" >> appcast.xml || return 1
+            put appcast.xml macos/appcast.xml application/xml || return 1
+          }
           EOF
 
       - name: Download site
@@ -1283,6 +1397,10 @@ jobs:
             put "$f" "releases/$VERSION/$name" "$type"
             put "$f.sha256" "releases/$VERSION/$name.sha256" text/plain
             put "$f" macos/FerryBeam.dmg "$type" --content-disposition "attachment; filename=\"$name\""
+            # The updater's feed goes up after the disk image it names and before latest.json,
+            # which is what makes the apps offer the update. If it fails, the step stops here:
+            # the Mac is not recorded and latest.json is not written.
+            appcast "$f" "$MACOS_BUILD" "$MACOS_MIN_OS"
             record macos "$(entry "$f")"
             echo "Mac: $DOWNLOAD_BASE_URL/macos/FerryBeam.dmg" >> "$GITHUB_STEP_SUMMARY"
           fi

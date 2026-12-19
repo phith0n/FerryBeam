@@ -675,7 +675,19 @@ class RealPlatformServices implements PlatformServices {
           ? UpdateMode.install
           : UpdateMode.download;
     }
-    if (Platform.isMacOS) return UpdateMode.download;
+    if (Platform.isMacOS) {
+      // AppUpdater.swift: false on the disk image, when translocated, or
+      // when Sparkle did not start.
+      try {
+        final canSelfUpdate = await _desktop.invokeMethod<bool>(
+          'canSelfUpdate',
+        );
+        return canSelfUpdate == true ? UpdateMode.sparkle : UpdateMode.download;
+      } on Object catch (e) {
+        AppLog.warn('self-update not known: ${e.runtimeType}');
+        return UpdateMode.download;
+      }
+    }
     if (Platform.isIOS) return UpdateMode.store;
     if (Platform.isAndroid) {
       try {
@@ -746,6 +758,23 @@ class RealPlatformServices implements PlatformServices {
       '/NORESTART',
       '/RELAUNCH=1',
     ], mode: ProcessStartMode.detached);
+  }
+
+  /// macOS: Sparkle (`AppUpdater.swift`), on the desktop channel.
+  @override
+  Future<AppUpdaterOutcome> updateApp({String? feedUrl}) async {
+    if (!Platform.isMacOS) {
+      throw UnsupportedError('updateApp is for macOS');
+    }
+    final outcome = await _desktop.invokeMethod<String>('updateApp', {
+      'feedUrl': feedUrl,
+    });
+    return switch (outcome) {
+      'finished' => AppUpdaterOutcome.finished,
+      'cancelled' => AppUpdaterOutcome.cancelled,
+      'notFound' => AppUpdaterOutcome.notFound,
+      _ => AppUpdaterOutcome.failed,
+    };
   }
 }
 

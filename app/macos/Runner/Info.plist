@@ -47,5 +47,17 @@
 	<string>MainMenu</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+	<key>SUFeedURL</key>
+	<string>https://dl.ferrybeam.com/macos/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>YGTMViVKiUWHf6jY1zTZgw62JQlR5Xaj+HzuvyozMzg=</string>
+	<key>SUEnableAutomaticChecks</key>
+	<false/>
+	<key>SURequireSignedFeed</key>
+	<true/>
+	<key>SUSignedFeedFailureExpirationInterval</key>
+	<integer>0</integer>
+	<key>SUVerifyUpdateBeforeExtraction</key>
+	<true/>
 </dict>
 </plist>

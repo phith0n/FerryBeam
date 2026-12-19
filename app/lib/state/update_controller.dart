@@ -54,7 +54,8 @@ enum UpdateCheckResult {
 /// * [startUpdate]: Windows with the installer downloads the new installer
 ///   and runs it ([UpdateMode.install]); Android from the APK downloads the
 ///   new APK and hands it to the system's installer
-///   ([UpdateMode.systemInstall]); on iOS the App Store page opens
+///   ([UpdateMode.systemInstall]); a Mac copy that can replace itself hands
+///   over to Sparkle ([UpdateMode.sparkle]); on iOS the App Store page opens
 ///   ([UpdateMode.store]); elsewhere the package opens in the browser
 ///   ([UpdateMode.download]).
 /// * [dismiss]: the banner (and the badge) go until a later version.
@@ -70,6 +71,7 @@ class UpdateController extends ChangeNotifier {
     this.firstCheckDelay = const Duration(seconds: 15),
     this.checkInterval = const Duration(hours: 24),
     this.installTimeout = const Duration(minutes: 2),
+    this.sparkleFeedUrl,
   }) : downloadRoot =
            downloadRoot ??
            '${Directory.systemTemp.path}${Platform.pathSeparator}'
@@ -94,6 +96,11 @@ class UpdateController extends ChangeNotifier {
   /// How long the installer gets to close FerryBeam before the update counts
   /// as failed.
   final Duration installTimeout;
+
+  /// [UpdateMode.sparkle]: the feed Sparkle reads instead of the one in
+  /// `Info.plist`. Only test builds given `--update-url` have one
+  /// ([UpdateSource.sparkleFeedUrl]); null everywhere else.
+  final String? sparkleFeedUrl;
 
   /// How this copy is updated; [UpdateMode.none] until [start] has asked.
   UpdateMode mode = UpdateMode.none;
@@ -171,6 +178,9 @@ class UpdateController extends ChangeNotifier {
 
   /// [UpdateMode.systemInstall]: the system's installer is being started.
   bool _handingOver = false;
+
+  /// [UpdateMode.sparkle]: Sparkle's cycle runs.
+  bool _sparkleRunning = false;
 
   /// Asks the platform how this copy is updated, clears what an earlier
   /// update left behind, and schedules the automatic checks. Only the first
@@ -290,6 +300,52 @@ class UpdateController extends ChangeNotifier {
         await _install(update);
       case UpdateMode.systemInstall:
         await _installWithSystem(update);
+      case UpdateMode.sparkle:
+        await _updateWithSparkle(update);
+    }
+  }
+
+  /// macOS: hands over to Sparkle, which shows its own windows, installs
+  /// the update in place and opens FerryBeam again; nothing shows here. When
+  /// Sparkle finds no newer version or fails, the package opens in the
+  /// browser as in [UpdateMode.download]: the signed manifest said there is
+  /// one. When the user postponed or cancelled it, the update stays offered.
+  /// "Update" again while Sparkle runs only brings its window forward.
+  Future<void> _updateWithSparkle(AppUpdate update) async {
+    if (_sparkleRunning) {
+      // The native side joins the running cycle; its outcome is handled by
+      // the first call.
+      unawaited(
+        platform
+            .updateApp(feedUrl: sparkleFeedUrl)
+            .then<void>((_) {}, onError: (Object _) {}),
+      );
+      return;
+    }
+    _sparkleRunning = true;
+    AppUpdaterOutcome outcome;
+    try {
+      AppLog.info('handing update ${update.version} to Sparkle');
+      outcome = await platform.updateApp(feedUrl: sparkleFeedUrl);
+    } catch (e) {
+      AppLog.warn('Sparkle not started: ${e.runtimeType}');
+      outcome = AppUpdaterOutcome.failed;
+    } finally {
+      _sparkleRunning = false;
+    }
+    switch (outcome) {
+      case AppUpdaterOutcome.finished || AppUpdaterOutcome.cancelled:
+        return;
+      case AppUpdaterOutcome.notFound || AppUpdaterOutcome.failed:
+        if (_disposed) return;
+        AppLog.warn(
+          'Sparkle did not update (${outcome.name}); opening the package',
+        );
+        try {
+          await platform.openUrl(update.url);
+        } catch (e) {
+          AppLog.warn('download page not opened: ${e.runtimeType}');
+        }
     }
   }
 
