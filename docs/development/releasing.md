@@ -25,9 +25,11 @@ only; `X` stays 1 unless the product changes fundamentally.
 - **Released** means the version has reached users on that platform: a store build approved and published, a
   download on the download site, or the web version deployed.
 - **Traceability.** The release workflow records the source commit of every publish on the download site
-  (`releases/X.Y.Z/<platform>.json`, and the platform's entry in `latest.json`); store builds made by hand get the
-  tag `vX.Y.Z` on their commit. A version, once released on a platform, always means the same source on that
-  platform: a change to the app is a new version, not a republish.
+  (`releases/X.Y.Z/<platform>.json`, and the platform's entry in `latest.json`). Each released version also gets a
+  git tag `<platform>-vX.Y.Z` (`android`, `ios`, `macos`, `windows`, `cli`, `web`) on its commit, made by hand: the
+  workflow does not tag, and its run summary lists the `git tag` commands for what it published. A version, once
+  released on a platform, always means the same source on that platform: a change to the app is a new version, not
+  a republish.
 - **Build numbers** are separate from the version: they count uploads to the stores, only ever increase, and never
   appear in the changelog. The release workflow derives Android's `versionCode` from the version
   (`X*1000000 + Y*1000 + Z`), which keeps it increasing.

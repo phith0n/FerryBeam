@@ -777,7 +777,8 @@ jobs:
           echo "Web: https://web.ferrybeam.com" >> "$GITHUB_STEP_SUMMARY"
 
       # A platform that was selected but did not publish fails the run, after the others
-      # have been published.
+      # have been published. Tags are made by hand (docs/development/releasing.md,
+      # "Versions"); the summary gives the commands for what was published.
       - name: Result
         env:
           WANT_ANDROID: ${{ inputs.android }}
@@ -792,9 +793,27 @@ jobs:
           . "$RUNNER_TEMP/lib.sh"
           get_latest
           failed=()
+          tags=()
           for p in android windows cli web; do
             want="WANT_${p^^}"
             [ "${!want}" = true ] || continue
-            [ "$(jq -r --arg p "$p" '.[$p].version // ""' latest.json)" = "$VERSION" ] && [ "$(jq -r --arg p "$p" '.[$p].commit // ""' latest.json)" = "$SHA" ] || failed+=("$p")
+            if [ "$(jq -r --arg p "$p" '.[$p].version // ""' latest.json)" = "$VERSION" ] && [ "$(jq -r --arg p "$p" '.[$p].commit // ""' latest.json)" = "$SHA" ]; then
+              tags+=("$p-v$VERSION")
+            else
+              failed+=("$p")
+            fi
           done
+          if [ "${#tags[@]}" -gt 0 ]; then
+            echo "::notice::published ${tags[*]} from $SHA; tag it by hand (see the run summary)"
+            {
+              echo "### Tags to add"
+              echo
+              echo "Published from \`$SHA\`. Tag it by hand:"
+              echo
+              echo '```sh'
+              for t in "${tags[@]}"; do echo "git tag $t $SHA"; done
+              echo "git push origin ${tags[*]}"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
           [ "${#failed[@]}" -eq 0 ] || { echo "::error::not published: ${failed[*]}"; exit 1; }
