@@ -42,6 +42,10 @@
 //  * Adapter state (adapter present, LE roles, radio on/off) is applied by
 //    Reconcile, which runs on one background worker at a time; callbacks only
 //    record what changed and schedule it.
+//  * Scanning follows `start{scan}` (want_scan): with scan false only the
+//    watcher is stopped; advertising, links and connect attempts already in
+//    progress are left alone, and nothing (restart timer, adapter coming
+//    back) starts the watcher again until a `start{scan:true}`.
 //  * Central: watcher (filtered on the service UUID) -> FromBluetoothAddress
 //    -> GattSession (MaintainConnection) -> service -> RX / TX -> TX ValueChanged
 //    handler -> CCCD notify -> linkUp. 10 s for all of it (timer cancels the
@@ -346,8 +350,12 @@ struct BleLink::Core : std::enable_shared_from_this<BleLink::Core> {
     RunProbe(shared_from_this());
   }
 
-  void Start() {
+  // `scan` false: advertise only (docs/ble-design.md section 6). Calling it
+  // again while started only switches scanning; the adapter state is not
+  // reported again then.
+  void Start(bool scan) {
     bool reprobe = false;
+    bool scan_changed = false;
     {
       std::lock_guard<std::mutex> lock(mu);
       if (shutdown) return;
@@ -356,8 +364,11 @@ struct BleLink::Core : std::enable_shared_from_this<BleLink::Core> {
         reported_on.reset();
         central_failures = 0;
         peripheral_failures = 0;
+      } else {
+        scan_changed = scan != want_scan;
       }
       want = true;
+      want_scan = scan;
       ever_started = true;
       // Advertising that was kept on for peripheral links simply goes on
       // (restarting it would change the address and cut off subscribers).
@@ -369,6 +380,7 @@ struct BleLink::Core : std::enable_shared_from_this<BleLink::Core> {
         reprobe = true;
       }
     }
+    if (scan_changed) Log(L"scan %s", scan ? L"on" : L"off");
     if (reprobe) RunProbe(shared_from_this());
     ScheduleReconcile();
   }
@@ -440,6 +452,7 @@ struct BleLink::Core : std::enable_shared_from_this<BleLink::Core> {
       std::lock_guard<std::mutex> lock(mu);
       if (shutdown) return;
       want = false;
+      want_scan = true;
       reported_on.reset();
       central_failures = 0;
       peripheral_failures = 0;
@@ -748,6 +761,9 @@ struct BleLink::Core : std::enable_shared_from_this<BleLink::Core> {
   std::optional<bool> reported_on;
 
   bool want = false;
+  // The last `start` asked for scanning too (`scan`, missing = true). Only
+  // matters while `want`; back to true on `reset`.
+  bool want_scan = true;
   bool ever_started = false;
   bool reconcile_queued = false;
   bool reconcile_running = false;
@@ -941,12 +957,14 @@ void BleLink::Core::ReconcileOnce() {
   std::vector<std::shared_ptr<Attempt>> aborted;
   WatcherParts old_watcher;
   ProviderParts old_provider;
-  bool available = false, wanted = false, central = false, peripheral = false;
+  bool available = false, wanted = false, scan = false, central = false,
+       peripheral = false;
   {
     std::lock_guard<std::mutex> lock(mu);
     if (shutdown || !probed) return;
     available = Usable() && radio_on;
     wanted = want;
+    scan = want_scan;
     central = central_ok;
     peripheral = peripheral_ok;
     if (!available) {
@@ -988,7 +1006,11 @@ void BleLink::Core::ReconcileOnce() {
   }
 
   if (wanted) {
-    if (central) EnsureWatcher();
+    if (central && scan) {
+      EnsureWatcher();
+    } else {
+      StopWatcher();
+    }
     if (peripheral) EnsureAdvertising();
   } else {
     StopWatcher();
@@ -1003,7 +1025,7 @@ void BleLink::Core::EnsureWatcher() {
   WatcherParts old_watcher;
   {
     std::lock_guard<std::mutex> lock(mu);
-    if (watcher && !watcher_failed) return;
+    if (!want_scan || (watcher && !watcher_failed)) return;
     old_watcher = TakeWatcherLocked();
   }
   StopWatcherParts(old_watcher);
@@ -1058,7 +1080,7 @@ void BleLink::Core::EnsureWatcher() {
   bool keep = false;
   {
     std::lock_guard<std::mutex> lock(mu);
-    if (!shutdown && want) {
+    if (!shutdown && want && want_scan) {
       watcher = fresh;
       watcher_received = received;
       watcher_stopped = stopped;
@@ -1094,6 +1116,9 @@ void BleLink::Core::OnWatcherStopped(
     // the scan (radio off, or an error).
     if (shutdown || !watcher || sender != watcher) return;
     watcher_failed = true;
+    // Scanning is being switched off (Reconcile drops the watcher): not a
+    // failure to retry.
+    if (!want || !want_scan) return;
     failures = central_failures++;
   }
   Log(L"scan stopped by the system (error %d)", static_cast<int>(error));
@@ -1124,7 +1149,7 @@ void BleLink::Core::OnAdvertisement(
   uint64_t generation_now = 0;
   {
     std::lock_guard<std::mutex> lock(mu);
-    if (shutdown || !want || !watcher || watcher_failed) return;
+    if (shutdown || !want || !want_scan || !watcher || watcher_failed) return;
     const auto now = Clock::now();
     PurgeLocked(now);
     auto ban = banned_addresses.find(address);
@@ -2034,6 +2059,14 @@ std::optional<int64_t> IntArg(const flutter::EncodableMap& map,
   return std::nullopt;
 }
 
+std::optional<bool> BoolArg(const flutter::EncodableMap& map,
+                            const char* key) {
+  auto it = map.find(flutter::EncodableValue(key));
+  if (it == map.end()) return std::nullopt;
+  if (const auto* v = std::get_if<bool>(&it->second)) return *v;
+  return std::nullopt;
+}
+
 }  // namespace
 
 BleLink::BleLink(flutter::BinaryMessenger* messenger) {
@@ -2136,7 +2169,10 @@ void BleLink::HandleMethodCall(
       core_->EnsureProbe();
     }
   } else if (method == "start") {
-    core_->Start();
+    // {scan: bool}; missing (or no arguments) means scan.
+    const auto* args = std::get_if<flutter::EncodableMap>(call.arguments());
+    std::optional<bool> scan = args ? BoolArg(*args, "scan") : std::nullopt;
+    core_->Start(scan.value_or(true));
     result->Success();
   } else if (method == "stop") {
     core_->Stop();
@@ -2165,12 +2201,7 @@ void BleLink::HandleMethodCall(
       result->Error("bad_args", "disconnect expects {link:int, ban:bool}");
       return;
     }
-    bool ban = false;
-    auto it = args->find(flutter::EncodableValue("ban"));
-    if (it != args->end()) {
-      if (const auto* v = std::get_if<bool>(&it->second)) ban = *v;
-    }
-    core_->Disconnect(*link, ban);
+    core_->Disconnect(*link, BoolArg(*args, "ban").value_or(false));
     result->Success();
   } else {
     result->NotImplemented();

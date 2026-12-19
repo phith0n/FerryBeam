@@ -48,7 +48,7 @@ Android 上蓝牙的分段扫描（省电）不起作用。Mac / iPhone 一侧�
 |---|---|
 | 核心库（`src/ble*.rs`） | 完成。蓝牙集成测试用内存里模拟的无线电，不代表真机 |
 | Android 原生（`BleLink.kt`） | 完成；Pixel 8 上验证（工程师报告）。**分段扫描在真机上不起作用**，见下面"已知问题" |
-| Windows 原生（`ble_link.{h,cpp}`） | 完成；一台 Windows 11 开发机上验证（工程师报告）。**没实现"只广播不扫描"**：核心库为省电下发的 `start{scan:false}` 被忽略，一直扫描（结果正确，只是不省电） |
+| Windows 原生（`ble_link.{h,cpp}`） | 完成；一台 Windows 11 开发机上验证（工程师报告）。"只广播不扫描"（`start{scan:false}`）2026-11-20 已实现，**未在 Windows 上编译和实测**（验证步骤见 `ble-design.md` 7.5 第 3 项） |
 | iOS / macOS 原生（`BleLink.swift`，两份内容相同） | 已加进工程，编译无警告，独立审查后改了 4 处（212ae33）。真机只测了 Mac ↔ iPhone 16 的一部分，见下 |
 | 独立安全审查 | 四轮，全是 AI 审查者。结论：在 `ble-design.md` 3.3 写明的边界内可以发布；建议发布前请人做一次密码学审查 |
 
@@ -147,8 +147,8 @@ Android 上蓝牙的分段扫描（省电）不起作用。Mac / iPhone 一侧�
 - 纯蓝牙配对连续失败（2.2）：在手机和电脑上都没有正式版运行时复测；查清"一条坏链路的认人超时加退避超过加入期限"是不是问题。
 - Mac / iPhone 一侧的回归：`e2e_mac_android.py`、`e2e_ios.py` 要先改到能在现在的代码上跑（主要是命令行 JSON 的字段名和状态名，`p2p-design.md` 12.6）；
   iOS / macOS 蓝牙剩下的验证项（`docs/ios.md` 末尾），以及 Mac ↔ iPhone 蓝牙速度偏慢的原因。
-- 蓝牙分段扫描修好后：在 Android 上复测；确认 iOS / macOS 是否有同样的问题；Windows 蓝牙原生层实现 `start` 的 `scan` 参数
-  （为 false 时只停扫描，广播与链路不动）。
+- 蓝牙分段扫描修好后：在 Android 上复测；确认 iOS / macOS 是否有同样的问题；Windows 蓝牙原生层的 `scan` 参数已实现，
+  要在 Windows 上编译并按 `ble-design.md` 7.5 第 3 项实测。
 - 给测试钩子加一个设置慢速线路门槛大小的参数（现在只支持"不允许"），然后补测蓝牙上的三条规则；搭一个本地中转，补测中转线路的门槛询问和硬上限（2.3）。
 - 查命令行端 offline 策略与手机配对的 `pairing_unreachable`（2.3）。
 - 测试（5.1）：给两个没能复现的测试加日志开关；处理 `transfer.rs` 里新发现的两个偶发失败。

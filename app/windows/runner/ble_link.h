@@ -13,7 +13,8 @@
 // contract is docs/ble-design.md sections 3.1 and 6.
 //
 // The native side only carries chunks: it advertises the FerryBeam service,
-// scans for it, connects (central / GATT client) and accepts connections
+// scans for it (unless `start{scan:false}`: advertise only), connects
+// (central / GATT client) and accepts connections
 // (peripheral / GATT server), and moves opaque chunks over the RX and TX
 // characteristics. It does not know who the other side is and never looks at
 // the data; the core library does all of that.

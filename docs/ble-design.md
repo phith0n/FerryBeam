@@ -219,8 +219,8 @@ BLAKE3 的密钥派生模式 `derive_key`（作 KDF）和带密钥模式 `keyed_
     现在核心库记住上一次报的值，接上驱动后的第一次报告也不算变化；(3) 缺席成员里出现了上一次评估时不在其中的设备（某台原本有活会话或链路的成员失去了它，
     或者新加入的成员还没连上）。缺席成员减少（有人回来了）不从头开始。
     实现：`ble_mgr.rs` 的 `search_scans`（扫描时间表，只依赖距找人开始的时长和抖动）和 `decide`（模式与找人状态），都是纯函数。
-  - 不认识 `scan` 参数的原生层会照旧一直扫描：结果正确，只是不省电。**Windows（`ble_link.cpp`）还没有实现这个参数**，
-    目前一直扫描，要在 Windows 上补（`scan` 为 false 时只停扫描，广播与链路不动；为 true 时立即开始扫描）。
+  - 不认识 `scan` 参数的原生层会照旧一直扫描：结果正确，只是不省电。四个平台的原生层都已实现这个参数；
+    **Windows（`ble_link.cpp`）2026-11-20 补上，未在 Windows 上编译和实测**（`scan` 为 false 时只停扫描，广播与链路不动；为 true 时立即开始扫描）。
 - **省电**：某台设备的会话连续 2 分钟走在非蓝牙的路上（且会话活着）时，断开它的蓝牙链路（不禁）；只要会话仍在别的路上，
   之后再连上来的链路也在 1 秒内断开（不禁）。原生层断开后 30 秒内不重连同一地址，所以其他成员离线、蓝牙一直开着时，
   反复连接的频率最多每 30 秒一次；不用 `ban` 是因为 Wi-Fi 刚断、会话还没察觉时误断的代价只是这 30 秒，而不是 10 分钟。
@@ -316,7 +316,9 @@ Dart → 原生：
 
 - `link` 由原生层分配，进程内单调递增、不复用。
 - `scan:false` 期间不得因任何定时器（苹果平台的重新扫描、Android 的定期重启扫描）或重试重新开始扫描，扫描结果也不再用来连接；
-  已在建立中的连接照常完成。`reset` 后恢复默认（扫描）。Windows 尚未实现 `scan`（一直扫描），见第 4 节。
+  已在建立中的连接照常完成。`reset` 后恢复默认（扫描）。Windows 2026-11-20 实现了 `scan`，未编译、未实测（第 4 节）。
+- 重复收到同样的 `start` 没有副作用；已在运行时再收到 `start` 不应再报 `adapter{on:true}`（核心库只把不可用 → 可用当作变化，
+  但原生层也不该乱报）。Windows 只在 `stop` / `reset` 之后的第一次 `start` 和适配器状态真的变化时报；Android、苹果平台目前每次都报。
 - **发起方**：按服务 UUID 过滤扫描；发现广播者后，若未被禁、未在连接中 / 已连接、当前链路数不到 4，就连接。
   连上后协商尽量大的 MTU（Android 请求 517）、发现服务、订阅 TX 的通知，全部成功才上报 `linkUp{central:true}`。
   连接或这些步骤 10 秒没完成就放弃，30 秒内不再试这个地址。
@@ -349,7 +351,7 @@ Dart → 原生：
 | 平台 | 文件 | 备注 |
 |---|---|---|
 | Android | `app/android/.../BleLink.kt`，清单里加 `BLUETOOTH_SCAN`（`neverForLocation`）、`BLUETOOTH_ADVERTISE`、`BLUETOOTH_CONNECT` | 只支持 Android 12（API 31）及以上，更低版本 `permission` 返回 `unsupported`。发起方请求 MTU 517；被连接方订阅到来即上报 `linkUp`，不等 MTU |
-| Windows | `app/windows/runner/ble_link.{h,cpp}`（C++/WinRT） | 发起方用 `BluetoothLEAdvertisementWatcher` + `BluetoothLEDevice`；被连接方用 `GattServiceProvider`。无权限概念。**还没实现 `start` 的 `scan` 参数**（忽略它、一直扫描） |
+| Windows | `app/windows/runner/ble_link.{h,cpp}`（C++/WinRT） | 发起方用 `BluetoothLEAdvertisementWatcher` + `BluetoothLEDevice`；被连接方用 `GattServiceProvider`。无权限概念。`start` 的 `scan` 参数 2026-11-20 已实现（`want_scan`：为 false 时只停 watcher，扫描失败后的重启和适配器恢复都按它决定），**未在 Windows 上编译和实测**，验证步骤见 7.5 第 3 项 |
 | iOS / macOS | `app/ios/Runner/BleLink.swift`、`app/macos/Runner/BleLink.swift`（CoreBluetooth，两份内容相同） | 已加进两个 Xcode 工程，编译无警告，独立审查后按契约改了 4 处（212ae33）；`scan` 参数已实现（e674896）。真机只验证了一部分，见 7.8 和 `docs/ios.md` 末尾 |
 
 ## 7. 验证（2026-11-19，45c53c1）
@@ -405,7 +407,11 @@ Dart → 原生：
 2. 上一次的程序被强制结束后立刻重跑，偶发配对失败（出现过 2–3 次：手机连上并订阅成功，但握手没完成），等约 20 秒再跑正常。
    现在握手没走完不禁连、30 秒后会重试。
 3. 圈里有设备长期不在线时，其他设备会一直扫描和广播，费电。**2026-11-19 已改**：只为找缺席成员时一直广播、分段扫描
-   （第 4 节"找人时分段扫描"），Android、iOS / macOS 已实现 `scan` 参数，Windows 还没有（照旧一直扫描）。
+   （第 4 节"找人时分段扫描"），Android、iOS / macOS 已实现 `scan` 参数；Windows 2026-11-20 实现，未编译、未实测。
+   Windows 上的验证：用带测试钩子的包，圈里留一台离线的成员、两边都不出票据，用 DebugView 看 `[ferrybeam ble]` 日志——
+   约 5 分钟后应出现 `scan off` / `scan stopped`，之后每 60 秒一次 `scan on` / `scan started`、约 10 秒后 `scan off`；
+   期间不应出现 `advertising stopped`、`link … down`，也不应重复出现 `adapter` 上报；`scan off` 期间关开一次系统蓝牙，恢复后不应出现 `scan started`；
+   再让离线的那台只广播（另一台 Android / 苹果设备处于 `scan:false`），它应在 Windows 的下一个扫描窗口里被连上。
    只有核心库的单元测试和内存无线电的集成测试，没在真机上测过省电效果，也没验证真机上"一边只广播、另一边按窗口扫描"能在窗口内找到对方。
    **真机上发现它在 Android 上不起作用**（f57100e，Pixel 8，测试工程师报告，100% 复现）：`BleLink.kt` 的 `start(scan)` 每次都上报 `adapter{on:true}`，
    核心库收到就让找人从头开始，于是切到 `scan:false` 后约 1 秒又回到一直扫描。iOS / macOS 的 `BleLink.swift` 读代码看有同样的行为（没有实测）。
