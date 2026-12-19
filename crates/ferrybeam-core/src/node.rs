@@ -631,7 +631,9 @@ impl Inner {
         // This device may be the only one that holds what put it out, and
         // if the cut-off is not on its own log it has something to say
         // about that (see `Store::farewell`). It stays until a member has
-        // taken it; `finish_leave` ends it.
+        // taken it; `finish_leave` ends it. (A refusal by another member,
+        // handled concurrently, may have ended it already: then `farewell`
+        // does nothing and the notice below goes out at once.)
         if self.store.farewell(&self.secret).is_ok() {
             net::reconcile_peers(self);
             net::kick_all(self);

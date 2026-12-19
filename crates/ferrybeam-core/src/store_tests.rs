@@ -3136,3 +3136,38 @@ fn b1_a_device_that_left_keeps_its_removal_of_itself() {
     a.groups(&kept);
     assert!(!a.active().contains(&l.id));
 }
+
+/// Two members refuse a removed device at the same moment (it dialed both
+/// when it came back). The first refusal puts it out (it is leaving from
+/// that transaction on); before the node gets to `farewell`, the second
+/// refusal shows the removal and ends the leave: the device is on its own,
+/// in a circle of its own. The late `farewell` must leave that circle
+/// alone. (It used to mark the new circle as leaving: with no member to
+/// deliver to, the device stayed "leaving" for good.)
+#[test]
+fn a_farewell_after_the_leave_already_ended_changes_nothing() {
+    let a = dev("a");
+    let b = dev("b");
+    let c = dev("c");
+    b.join(&a);
+    c.join(&a);
+    sync_all(&[&a, &b, &c]);
+    let old = c.circle();
+    a.remove(&c.id);
+    sync(&a, &b);
+    // First refusal: out, and leaving at once.
+    assert!(a.refuses(&c).unwrap().removed_self);
+    assert!(c.store.leaving().unwrap());
+    // The second refusal shows the removal: the leave ends.
+    let removal = c.store.own_removals().unwrap()[0].last().unwrap().hash;
+    assert!(c.store.farewell_delivered(&[removal]).unwrap());
+    c.store.end_leave().unwrap().expect("it was leaving");
+    let new = c.circle();
+    assert_ne!(new, old);
+    // Only now does the node act on the first refusal.
+    assert!(!c.store.farewell(&c.sk).unwrap());
+    assert!(!c.store.leaving().unwrap(), "the new circle is not left");
+    assert_eq!(c.circle(), new);
+    assert_eq!(c.active(), BTreeSet::from([c.id]));
+    assert!(c.is_in());
+}
