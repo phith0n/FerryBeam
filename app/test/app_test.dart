@@ -13,6 +13,7 @@ import 'package:ferrybeam/platform/platform_services.dart';
 import 'package:ferrybeam/platform/relay_probe.dart';
 import 'package:ferrybeam/src/rust/api/node.dart' show FbBleCommand;
 import 'package:ferrybeam/state/app_controller.dart';
+import 'package:ferrybeam/state/notice_batcher.dart';
 import 'package:ferrybeam/theme/theme.dart';
 import 'package:ferrybeam/ui/devices/add_device.dart';
 import 'package:ferrybeam/ui/devices/device_detail.dart';
@@ -3577,6 +3578,7 @@ void main() {
       h.backend.simulateIncomingText(FakeBackend.laptopId, 'quiet please');
       await tester.pump();
       await tester.pump();
+      await tester.pump(NoticeBatcher.maxDelay);
       expect(h.platform.notifications.length, before);
 
       h.backend.simulatePairingRequest(
@@ -3600,6 +3602,7 @@ void main() {
       h.backend.simulateIncomingText(FakeBackend.laptopId, 'secret plans');
       await tester.pump();
       await tester.pump();
+      await tester.pump(NoticeBatcher.quietPeriod);
       var shown = h.platform.notifications.last;
       expect(shown.title, 'Work laptop');
       expect(shown.body, 'New message');
@@ -3611,16 +3614,22 @@ void main() {
       );
       await tester.pump();
       await tester.pump();
+      await tester.pump(NoticeBatcher.quietPeriod);
       shown = h.platform.notifications.last;
       expect(shown.title, 'Work laptop');
       expect(shown.body, 'New message');
 
+      // Two messages close together: one notification with the count.
+      final before = h.platform.notifications.length;
       h.backend.simulateIncomingText(FakeBackend.laptopId, 'one');
       h.backend.simulateIncomingText(FakeBackend.laptopId, 'two');
       await tester.pump();
       await tester.pump();
+      await tester.pump(NoticeBatcher.quietPeriod);
+      expect(h.platform.notifications.length, before + 1);
       shown = h.platform.notifications.last;
-      expect(shown.body, 'New message');
+      expect(shown.title, 'Work laptop');
+      expect(shown.body, '2 new messages');
       expect(
         h.platform.notifications.any(
           (n) =>
@@ -3648,7 +3657,39 @@ void main() {
       h.backend.simulateIncomingText(FakeBackend.laptopId, 'hello phone');
       await tester.pump();
       await tester.pump();
+      await tester.pump(NoticeBatcher.quietPeriod);
       expect(h.platform.notifications.last.body, 'hello phone');
+      await h.close(tester);
+    });
+
+    testWidgets('pictures sent together: one notification, and none for '
+        'each saved file', (tester) async {
+      final h = await pumpApp(tester);
+      h.platform.foreground = false;
+      final before = h.platform.notifications.length;
+      for (var i = 1; i <= 4; i++) {
+        h.backend.simulateIncomingFile(
+          FakeBackend.laptopId,
+          'beach_$i.jpg',
+          1000,
+          batch: 'b1',
+        );
+        await tester.pump();
+      }
+      await tester.pump();
+      // Nothing yet: more may come.
+      expect(h.platform.notifications.length, before);
+      await tester.pump(NoticeBatcher.maxDelay);
+      final shown = h.platform.notifications.sublist(before);
+      expect(
+        h.controller.items.whereType<FileItem>().where(
+          (f) => f.batchId == 'b1' && f.state == FileState.done,
+        ),
+        hasLength(4),
+      );
+      expect(shown, hasLength(1));
+      expect(shown.single.title, 'Work laptop');
+      expect(shown.single.body, '4 new messages');
       await h.close(tester);
     });
   });
@@ -3926,6 +3967,7 @@ void main() {
       h.backend.simulateIncomingText(FakeBackend.laptopId, 'from the laptop');
       await tester.pump();
       await tester.pump();
+      await tester.pump(NoticeBatcher.quietPeriod);
       // Not in the conversation with the phone; unread on the laptop's row.
       expect(
         h.controller.openItems.any(
@@ -3951,6 +3993,7 @@ void main() {
       );
       await tester.pump();
       await tester.pump();
+      await tester.pump(NoticeBatcher.quietPeriod);
       final toAll = h.platform.notifications.last;
       expect(toAll.title, 'Pixel 8');
       expect(toAll.target, Scope.allDevices.key);

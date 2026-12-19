@@ -7,6 +7,7 @@ import '../backend/backend.dart';
 import '../l10n/gen/l10n.dart';
 import '../platform/platform_services.dart';
 import '../state/app_controller.dart';
+import '../state/notice_batcher.dart';
 import '../theme/theme.dart';
 import 'devices/add_device.dart';
 import 'devices/devices_page.dart';
@@ -137,6 +138,7 @@ class _AppShellState extends State<AppShell> {
     _shares?.cancel();
     _settingsRequests?.cancel();
     _notificationTaps?.cancel();
+    _batcher.dispose();
     super.dispose();
   }
 
@@ -215,54 +217,91 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
+  /// The settings for notifications, where the settings page offers them:
+  /// "Notify about new messages" on computers (a phone has the system's own
+  /// switch), "Show content" on computers and Android (on iPhone the
+  /// system's preview setting does this, also for what the notification
+  /// service extension shows).
+  ({bool notifyMessages, bool showContent}) _notificationSettings() {
+    final platform = AppScope.platformOf(context);
+    final prefs = AppScope.read(context).uiPrefs;
+    return (
+      notifyMessages: !platform.isDesktop || prefs.notifyMessages,
+      showContent: platform.isIOS || prefs.notificationContent,
+    );
+  }
+
+  /// New messages and finished downloads are notified together a moment
+  /// later, so a burst makes one notification (see [NoticeBatcher]).
+  late final _batcher = NoticeBatcher(
+    inForeground: () =>
+        !mounted || AppScope.platformOf(context).appInForeground,
+    showArrivals: _notifyArrivals,
+    showDownloads: _notifyDownloads,
+  );
+
+  /// One notification per conversation, titled with the device that sent
+  /// the newest message; a tap opens that conversation.
+  void _notifyArrivals(IncomingNotice notice) {
+    if (!mounted) return;
+    final settings = _notificationSettings();
+    if (!settings.notifyMessages) return;
+    final l = L10n.of(context);
+    final items = notice.items;
+    final sender = notice.senderName;
+    AppScope.platformOf(context).notify(
+      AppNotification(
+        id: notificationIdFor(notice.scope),
+        title: sender.isEmpty ? 'FerryBeam' : sender,
+        body: switch (items.last) {
+          _ when !settings.showContent && items.length == 1 =>
+            l.notifyNewMessage,
+          TextItem(:final text) when items.length == 1 => text,
+          final FileItem file when items.length == 1 => file.displayName,
+          _ => l.notifyItems(items.length),
+        },
+        target: notice.scope.key,
+      ),
+    );
+  }
+
+  /// Finished downloads that no arrival notification covered: one
+  /// notification for all of them.
+  void _notifyDownloads(List<FileItem> files) {
+    if (!mounted) return;
+    final settings = _notificationSettings();
+    if (!settings.notifyMessages) return;
+    final l = L10n.of(context);
+    final file = files.first;
+    AppScope.platformOf(context).notify(
+      AppNotification(
+        id: 2,
+        title: l.notifySaved,
+        body: files.length > 1
+            ? l.transferCount(files.length)
+            // Without content: the device it came from, not the name.
+            : settings.showContent
+            ? file.displayName
+            : (file.authorName.isEmpty ? 'FerryBeam' : file.authorName),
+      ),
+    );
+  }
+
   void _onNotice(Notice notice) {
     if (!mounted) return;
     final l = L10n.of(context);
     final platform = AppScope.platformOf(context);
     final background = !platform.appInForeground;
-    // The settings for notifications, where the settings page offers them:
-    // "Notify about new messages" on computers (a phone has the system's
-    // own switch), "Show content" on computers and Android (on iPhone the
-    // system's preview setting does this, also for what the notification
-    // service extension shows).
-    final prefs = AppScope.read(context).uiPrefs;
-    final notifyMessages = !platform.isDesktop || prefs.notifyMessages;
-    final showContent = platform.isIOS || prefs.notificationContent;
 
     switch (notice) {
-      case IncomingNotice(:final items, :final scope):
+      case IncomingNotice():
         if (_index != _timeline) setState(() => _unseenArrivals = true);
-        if (background && notifyMessages) {
-          // One notification per conversation, titled with the device
-          // that sent it; a tap opens that conversation.
-          final last = items.last;
-          final sender = notice.senderName;
-          platform.notify(
-            AppNotification(
-              id: notificationIdFor(scope),
-              title: sender.isEmpty ? 'FerryBeam' : sender,
-              body: switch (last) {
-                _ when !showContent && items.length == 1 => l.notifyNewMessage,
-                TextItem(:final text) when items.length == 1 => text,
-                final FileItem file when items.length == 1 => file.displayName,
-                _ => l.notifyItems(items.length),
-              },
-              target: scope.key,
-            ),
-          );
+        if (background && _notificationSettings().notifyMessages) {
+          _batcher.add(notice);
         }
-      case DownloadedNotice(:final item):
-        if (background && notifyMessages) {
-          platform.notify(
-            AppNotification(
-              id: 2,
-              title: l.notifySaved,
-              // Without content: the device it came from, not the name.
-              body: showContent
-                  ? item.displayName
-                  : (item.authorName.isEmpty ? 'FerryBeam' : item.authorName),
-            ),
-          );
+      case DownloadedNotice():
+        if (background && _notificationSettings().notifyMessages) {
+          _batcher.add(notice);
         }
       case PairingNotice(:final request):
         if (background) {
