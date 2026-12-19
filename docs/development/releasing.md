@@ -393,12 +393,17 @@ Before submitting:
   `true` it must come with `ITSEncryptionExportComplianceCode`, a code App Store Connect gives only for an
   uploaded export document, and an upload without one is rejected (error 90592). So every build needs the
   answer instead. The release workflow gives it (job `ios-compliance`, on a Linux runner): once App Store Connect
-  has processed the build, `.github/scripts/appstoreconnect.py` sets the build's `usesNonExemptEncryption`. No
+  has processed the build, `.github/scripts/appstoreconnect.py` sets the build's `usesNonExemptEncryption` and
+  reads the build again, for up to a minute, until it shows the answer. No
   app encryption declaration is attached: with these answers (no proprietary cryptography, standard
   third-party cryptography, not on the French store) none is needed, and App Store Connect refuses to create
-  one. If App Store Connect refuses the answer, the job does not fail the run; a warning and a line in the run's
-  summary say to answer by hand. For such a build, or one uploaded by hand, answer the questionnaire in App Store
-  Connect (TestFlight, the build, Manage) the same way.
+  one. If App Store Connect refuses the answer, or the build never shows it, the job does not fail the run; a
+  warning and a line in the run's summary say to answer by hand. For such a build, or one uploaded by hand, answer
+  the questionnaire in App Store Connect (TestFlight, the build, Manage) the same way.
+  The job sees a build only once App Store Connect's API lists it, which can be later than TestFlight shows it.
+  When the build has not been ready for five minutes, a warning says that it can be answered by hand meanwhile;
+  the job then finds it answered. The job's log shows what App Store Connect returned: the app's newest builds
+  while this one is missing, the build's attributes once it is processed, and the answer to the request.
 - **Push environment.** Development-signed builds register for the APNs sandbox; App Store builds register for
   production (`aps-environment` becomes `production` in the distribution profile). The official server must
   hold an APNs key that can send to production (see [Push credentials](#push-credentials)).
