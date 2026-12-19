@@ -24,9 +24,10 @@ Future<void> showAddDevice(BuildContext context) {
       ),
     );
   }
-  return Navigator.of(context).push<void>(
+  // A page like any other (back arrow, a swipe from the left edge on iOS),
+  // over the whole screen whichever tab asked.
+  return Navigator.of(context, rootNavigator: true).push<void>(
     MaterialPageRoute(
-      fullscreenDialog: true,
       builder: (context) => const AddDeviceView(inDialog: false),
     ),
   );
