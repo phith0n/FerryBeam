@@ -472,8 +472,9 @@ that root and not a `.fbpart`.
   then consider the file modified and stop serving it.
 - File names for saving come from the stored file (sanitized by the core), never from the sender's declared name.
   Names shown in the UI use `FileItem.displayName`, which strips bidirectional control characters.
-- Android's FileProvider (`${applicationId}.files`, not exported) exposes only `files/received/` and `files/sent/`
-  and grants read access to one file per intent.
+- Android's FileProvider (`${applicationId}.files`, not exported) exposes only `files/received/`, `files/sent/`
+  and the cache's `update/` (a downloaded app update, [Updates](#updates)), and grants read access to one file
+  per intent.
 
 ### Updates
 
@@ -501,15 +502,18 @@ How a copy is updated depends on how it was installed (`PlatformServices.updateM
 | Mode | Where | "Update" does |
 |---|---|---|
 | `install` | Windows, installed with the installer (an `unins000.exe` next to `ferrybeam.exe`) | downloads the new installer to `<temp>/FerryBeam-update/` with its size and SHA-256 checked, then starts it with `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /RELAUNCH=1`; the installer stops the app, replaces it and opens it again. The folder is emptied at the next start |
-| `download` | macOS; Android installed from the APK; Windows from the portable zip | the button says "Download" and opens the package's address in the browser (`PlatformServices.openUrl`, `https` only): the disk image, the APK, or the portable zip |
+| `systemInstall` | Android installed from the APK | downloads the new APK to `<cache>/update/` with its size and SHA-256 checked, then hands it to the system's package installer (`ACTION_VIEW` on a `content://` address from the app's FileProvider, addressed to the system app that opens APK files, so that the system does not ask which app to use when another app opens them too; `MainActivity.installUpdate` accepts only an `.apk` directly in that folder). The system asks the user to install it, and the first time to allow FerryBeam to install apps (`REQUEST_INSTALL_PACKAGES`). The app does not wait: the update stays offered, and "Update" again hands the same file over without downloading it twice. If the installer cannot be started, the APK's address opens in the browser. The folder is emptied at the next start |
+| `download` | macOS; Windows from the portable zip | the button says "Download" and opens the package's address in the browser (`PlatformServices.openUrl`, `https` only): the disk image or the portable zip |
 | `store` | iOS | the button says "Update" and opens the app's page in the App Store (`PlatformServices.openUrl`; the native side opens only `https://apps.apple.com/…`), where the user updates it. iOS lets no app install anything itself |
 | `none` | Android installed by Google Play (installer package `com.android.vending`) | no check and nothing on screen |
 
 A newer version shows as a banner on the main screen (with the other banners, `HomeBanners`) and as the dot on
 Settings. "Later" stores the version (`dismissedUpdate`); the banner and the dot return only for a later version,
 while Settings > About keeps showing the update and its button. During an update the banner and the About row
-show the download's progress, then "Installing"; a failure offers to try again. If the installer has not closed
-the app two minutes after it was started, the update counts as failed.
+show the download's progress; a failure offers to try again. On Windows "Installing" follows, and if the
+installer has not closed the app two minutes after it was started, the update counts as failed. On Android the
+system's own dialog follows instead: the user may decline it, and after an update the system closes the app
+without opening it again.
 
 Builds with test hooks do not look for updates unless they are given `--update-url` and `--update-key-file`,
 and then only at that address with that key. On iOS the address stands in for Apple's lookup and the key is not

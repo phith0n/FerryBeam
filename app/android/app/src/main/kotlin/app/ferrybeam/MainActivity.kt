@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.ActivityNotFoundException
 import android.content.ClipData
+import android.content.ComponentName
 import android.content.ContentResolver
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -18,10 +19,12 @@ import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.Log
+import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.io.IOException
 import java.security.SecureRandom
 import java.util.concurrent.Executors
 
@@ -29,7 +32,8 @@ import java.util.concurrent.Executors
  * Hosts the Flutter UI and owns the `app.ferrybeam/android` method channel:
  * share-sheet intake, the photo picker and preparing picked photos
  * (PhotoPreparer), notifications, the transfer foreground service, the
- * multicast lock, and what can be done with received files (ReceivedFiles).
+ * multicast lock, what can be done with received files (ReceivedFiles), and
+ * app updates (who installed the app, the browser, the system's installer).
  */
 class MainActivity : FlutterActivity() {
     private var channel: MethodChannel? = null
@@ -138,6 +142,7 @@ class MainActivity : FlutterActivity() {
                     // an app from Google Play is updated by the store.
                     "installerPackage" -> result.success(installerPackage())
                     "openUrl" -> openUrl(call.argument<String>("url"), result)
+                    "installUpdate" -> installUpdate(call.argument<String>("path"), result)
                     else -> result.notImplemented()
                 }
             }
@@ -203,6 +208,9 @@ class MainActivity : FlutterActivity() {
             // Copies of shared and picked files waiting to be handed to the
             // core (lib/state/outbox.dart cleans them up).
             "outboxDir" to File(cacheDir, OUTBOX).absolutePath,
+            // Where lib/state/update_controller.dart downloads a new APK;
+            // installUpdate hands over files from here only.
+            "updateDir" to File(cacheDir, UPDATE).absolutePath,
         )
     }
 
@@ -236,6 +244,70 @@ class MainActivity : FlutterActivity() {
         } catch (e: ActivityNotFoundException) {
             result.error("no_browser", "no app opens web addresses", null)
         }
+    }
+
+    /**
+     * Hands a downloaded update (already checked against the signed manifest's
+     * size and SHA-256 in Rust) to the system's package installer. Only a
+     * regular `.apk` file directly inside `<cache>/update` is accepted; it goes
+     * out as a read-only `content://` address from our FileProvider
+     * (`res/xml/file_paths.xml`, `update/`). The installer asks the user, and
+     * on Android 8+ first asks them to allow FerryBeam as a source if they
+     * have not (REQUEST_INSTALL_PACKAGES in the manifest makes that possible).
+     * Android itself refuses an APK not signed with FerryBeam's key.
+     *
+     * The intent names the system's installer ([systemInstaller]): other apps
+     * may say they open APK files too (file-transfer tools do), and the
+     * system would then ask the user which app to use.
+     */
+    private fun installUpdate(path: String?, result: MethodChannel.Result) {
+        val file = try {
+            val dir = File(cacheDir, UPDATE).canonicalFile
+            path?.let { File(it).canonicalFile }
+                ?.takeIf { it.parentFile == dir && it.name.endsWith(".apk") && it.isFile }
+        } catch (e: IOException) {
+            null
+        }
+        if (file == null) {
+            Log.w(TAG, "refused an update outside the update folder")
+            result.error("invalid_path", "not a downloaded update", null)
+            return
+        }
+        try {
+            val uri = FileProvider.getUriForFile(this, "$packageName.files", file)
+            val intent = Intent(Intent.ACTION_VIEW)
+                .setDataAndType(uri, APK_TYPE)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            systemInstaller(intent)?.let { intent.component = it }
+            startActivity(intent)
+            result.success(null)
+        } catch (e: ActivityNotFoundException) {
+            result.error("no_installer", "no app installs packages", null)
+        } catch (e: Exception) {
+            Log.w(TAG, "could not start the package installer", e)
+            result.error("install_failed", e.javaClass.simpleName, null)
+        }
+    }
+
+    /**
+     * The activity of a system app that opens [intent] (an APK): the system's
+     * package installer. Apps the user installed are left out. Null when the
+     * system names none; the intent then goes out as it is and the system
+     * picks. The manifest's `<queries>` entry lets us see the installer.
+     */
+    private fun systemInstaller(intent: Intent): ComponentName? {
+        val flags = PackageManager.MATCH_SYSTEM_ONLY or PackageManager.MATCH_DEFAULT_ONLY
+        val found = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            packageManager.queryIntentActivities(
+                intent,
+                PackageManager.ResolveInfoFlags.of(flags.toLong()),
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            packageManager.queryIntentActivities(intent, flags)
+        }
+        val activity = found.firstOrNull()?.activityInfo ?: return null
+        return ComponentName(activity.packageName, activity.name)
     }
 
     private fun requestNotificationPermission(result: MethodChannel.Result) {
@@ -530,6 +602,10 @@ class MainActivity : FlutterActivity() {
         /** `cache/outbox/<n>/<name>`, one folder per file (lib/state/outbox.dart). */
         private const val OUTBOX = "outbox"
         private const val REQUEST_PHOTOS = 7301
+
+        /** `cache/update/`: a downloaded update (lib/state/update_controller.dart). */
+        private const val UPDATE = "update"
+        private const val APK_TYPE = "application/vnd.android.package-archive"
 
         /** Debug launch options, e.g. `--es fb_args "--open=probe"`. */
         private const val EXTRA_ARGS = "fb_args"

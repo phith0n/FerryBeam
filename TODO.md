@@ -43,10 +43,12 @@ Store and distribution:
 - [ ] Android: keep an offline backup of the release signing key (losing it means existing installs can never be updated)
 - [ ] Google Play: personal developer account; first App Bundle upload with the FerryBeam key handed to Play App Signing; closed test with at least 12 testers for 14 days; then apply for production ([google-play-listing.md](docs/development/google-play-listing.md))
 - [ ] Google Play: phone screenshots, feature graphic and 512 px icon; the foreground service demo video
+- [ ] Google Play: before the first App Bundle upload, give the Play build a switch that leaves out `REQUEST_INSTALL_PACKAGES` and the in-app APK update (Play refuses apps that update themselves and restricts that permission); today the APK and the App Bundle are built from one configuration
 - [ ] Google Play: before the app is monetized, move it to an organization account (a personal account shows the full home address once monetized)
 - [ ] Android: decide whether Android needs background push (FCM client + Firebase project; the server side exists but has never run against real Google)
 - [ ] Windows: code-signing certificate for the app and its installer (until then SmartScreen warns on download)
 - [ ] Update signing key: keep an offline backup of the private key ([releasing.md](docs/development/releasing.md#update-manifest))
+- [ ] Android: the first release after the update check ships, update an installed copy with "Update" on a real phone (run so far only with a test build on a Pixel 8 with Android 17, against a local update site)
 - [ ] Windows: the first release after the update check ships, update an installed copy with "Update" on a real PC (the installer's `/RELAUNCH=1` has never been compiled or run), and confirm the pairings and messages are still there
 - [ ] Website: the privacy policy should say that the apps ask the download site for the newest version
 - [ ] macOS: decide on the Mac App Store, which requires App Sandbox (the app is not sandboxed today)

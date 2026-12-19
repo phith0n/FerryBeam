@@ -121,7 +121,7 @@ Future<void> main(List<String> args) async {
     backend = rust;
     ble = BleBridge(RustBleNode(rust));
     outboxDir = env.outboxDir;
-    updates = _updateController(platform, options);
+    updates = _updateController(platform, options, env.updateDir);
     config = NodeConfig(
       dataDir: env.dataDir,
       deviceName: options.deviceName ?? env.deviceName,
@@ -179,10 +179,12 @@ Future<void> main(List<String> args) async {
 /// The update check over the bridge, against FerryBeam's own signed
 /// manifest. Builds with test hooks never reach FerryBeam's servers by
 /// themselves: they look for updates only when given `--update-url` and
-/// `--update-key-file`, and then only there.
+/// `--update-key-file`, and then only there. [downloadRoot]: the native
+/// side's update folder (Android); elsewhere the controller's default.
 UpdateController? _updateController(
   RealPlatformServices platform,
   LaunchOptions options,
+  String? downloadRoot,
 ) {
   UpdateSource? testSource;
   if (kTestHooks) {
@@ -202,6 +204,7 @@ UpdateController? _updateController(
   return UpdateController(
     service: RustUpdateService(testSource: testSource),
     platform: platform,
+    downloadRoot: downloadRoot,
   );
 }
 
@@ -211,12 +214,14 @@ class _NodeEnvironment {
     required this.deviceName,
     this.keyEncryptionKey,
     this.outboxDir,
+    this.updateDir,
   });
 
   final String dataDir;
   final String deviceName;
   final Uint8List? keyEncryptionKey;
   final String? outboxDir;
+  final String? updateDir;
 }
 
 /// The bridge library, always from inside the installed app.
@@ -286,6 +291,7 @@ Future<_NodeEnvironment> _nodeEnvironment(
       deviceName: env.deviceName,
       keyEncryptionKey: env.keyEncryptionKey,
       outboxDir: env.outboxDir,
+      updateDir: env.updateDir,
     );
   }
   final dirs = await defaultDirs();

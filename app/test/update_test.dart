@@ -9,6 +9,7 @@ import 'package:ferrybeam/platform/platform_services.dart';
 import 'package:ferrybeam/platform/update_service.dart';
 import 'package:ferrybeam/state/app_controller.dart';
 import 'package:ferrybeam/ui/widgets/adaptive.dart' show FbSwitch;
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -27,6 +28,13 @@ const _v130 = AppUpdate(
   size: 2000,
 );
 
+const _apk120 = AppUpdate(
+  version: '1.2.0',
+  url: 'https://dl.ferrybeam.com/android/FerryBeam-1.2.0.apk',
+  sha256: 'ef',
+  size: 3000,
+);
+
 /// What the bridge answers on iPhone when the App Store has 1.2.
 const _store12 = AppUpdate(
   version: '1.2',
@@ -37,7 +45,8 @@ const _store12 = AppUpdate(
 
 /// Answers checks with [answer] (or throws [checkError]); a download waits
 /// for [downloadGate] when set, reports [progressSteps] and fails with
-/// [downloadError].
+/// [downloadError]. A download that works leaves a file of the package's
+/// size at its destination, as the bridge does.
 class FakeUpdateService implements UpdateService {
   AppUpdate? answer;
   Object? checkError;
@@ -80,6 +89,7 @@ class FakeUpdateService implements UpdateService {
     if (gate != null) await gate.future;
     final error = downloadError;
     if (error != null) throw error;
+    File(dest).writeAsBytesSync(List.filled(update.size, 0));
     onProgress(update.size);
   }
 }
@@ -229,23 +239,197 @@ void main() {
   testWidgets('a newer version: banner and badge (phone)', (tester) async {
     final h = await _pump(
       tester,
-      mode: UpdateMode.download,
+      mode: UpdateMode.systemInstall,
       desktop: false,
       android: true,
       size: const Size(390, 844),
-      service: FakeUpdateService()..answer = _v120,
+      service: FakeUpdateService()..answer = _apk120,
     );
     await _firstCheck(tester);
     expect(h.service.checks.single.$1, 'android');
     expect(_key('update-banner'), findsOneWidget);
     expect(
+      find.descendant(of: _key('update-banner'), matching: find.text('Update')),
+      findsOneWidget,
+    );
+    expect(
       find.descendant(
         of: _key('update-banner'),
         matching: find.text('Download'),
       ),
-      findsOneWidget,
+      findsNothing,
     );
     expect(_key('nav-badge-2'), findsWidgets);
+    await h.close(tester);
+  });
+
+  testWidgets('Android from the APK: "Update" downloads the APK into the '
+      'update folder with progress, hands exactly that file to the system '
+      'installer, and the update stays offered', (tester) async {
+    final service = FakeUpdateService()
+      ..answer = _apk120
+      ..progressSteps = const [1500]
+      ..downloadGate = Completer();
+    final h = await _pump(
+      tester,
+      mode: UpdateMode.systemInstall,
+      desktop: false,
+      android: true,
+      size: const Size(390, 2400),
+      service: service,
+    );
+    await _firstCheck(tester);
+    await tester.tap(_key('update-banner-action'));
+    await tester.pump();
+    final expected =
+        '${_downloads.path}${Platform.pathSeparator}FerryBeam-1.2.0.apk';
+    expect(service.downloads.single, (_apk120, expected));
+    expect(h.updates.installerPath(_apk120), expected);
+    expect(find.text('Downloading update… 50%'), findsOneWidget);
+    expect(_key('update-banner-progress'), findsOneWidget);
+    expect(_key('update-banner-action'), findsNothing);
+
+    // A second tap while it downloads starts nothing.
+    await h.updates.startUpdate();
+    expect(service.downloads, hasLength(1));
+    expect(h.platform.installedUpdates, isEmpty);
+
+    service.downloadGate!.complete();
+    service.downloadGate = null;
+    await tester.pump();
+    await tester.pump();
+    expect(h.platform.installedUpdates, [expected]);
+    expect(h.platform.openedUrls, isEmpty);
+    // The system asks the user now; nothing here waits for it.
+    expect(h.updates.phase, UpdatePhase.idle);
+    expect(h.updates.progress, isNull);
+    expect(_key('update-banner'), findsOneWidget);
+    expect(find.text('FerryBeam 1.2.0 is available.'), findsOneWidget);
+    expect(
+      find.descendant(of: _key('update-banner'), matching: find.text('Update')),
+      findsOneWidget,
+    );
+    expect(
+      find.text('Installing. FerryBeam will reopen by itself.'),
+      findsNothing,
+    );
+    // No "the installer did not close the app" on Android.
+    await tester.pump(const Duration(minutes: 3));
+    expect(h.updates.phase, UpdatePhase.idle);
+
+    // About shows the same.
+    await _openSettings(tester);
+    await _toAbout(tester, 'update-available-row');
+    expect(find.text('Version 1.2.0 is available'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: _key('update-about-action'),
+        matching: find.text('Update'),
+      ),
+      findsOneWidget,
+    );
+    await h.close(tester);
+  });
+
+  testWidgets('Android from the APK: "Update" again (the user said no) hands '
+      'the same file over without downloading it again', (tester) async {
+    final service = FakeUpdateService()..answer = _apk120;
+    final h = await _pump(
+      tester,
+      mode: UpdateMode.systemInstall,
+      desktop: false,
+      android: true,
+      size: const Size(390, 2400),
+      service: service,
+    );
+    await _firstCheck(tester);
+    final path = h.updates.installerPath(_apk120);
+    await tester.tap(_key('update-banner-action'));
+    await tester.pump();
+    await tester.pump();
+    await tester.tap(_key('update-banner-action'));
+    await tester.pump();
+    await tester.pump();
+    expect(service.downloads, hasLength(1));
+    expect(h.platform.installedUpdates, [path, path]);
+    expect(h.updates.phase, UpdatePhase.idle);
+
+    // The file went (the system cleared the cache): downloaded again.
+    File(path).deleteSync();
+    await h.updates.startUpdate();
+    await tester.pump();
+    expect(service.downloads, hasLength(2));
+    expect(h.platform.installedUpdates, [path, path, path]);
+    await h.close(tester);
+  });
+
+  testWidgets('Android from the APK: when the system installer cannot be '
+      'started, the APK opens in the browser', (tester) async {
+    final service = FakeUpdateService()..answer = _apk120;
+    final h = await _pump(
+      tester,
+      mode: UpdateMode.systemInstall,
+      desktop: false,
+      android: true,
+      size: const Size(390, 2400),
+      service: service,
+    );
+    h.platform.installError = PlatformException(code: 'no_installer');
+    await _firstCheck(tester);
+    await tester.tap(_key('update-banner-action'));
+    await tester.pump();
+    await tester.pump();
+    expect(service.downloads, hasLength(1));
+    expect(h.platform.installedUpdates, isEmpty);
+    expect(h.platform.openedUrls, [_apk120.url]);
+    expect(h.updates.phase, UpdatePhase.idle);
+    expect(_key('update-banner'), findsOneWidget);
+    expect(
+      find.text('The update didn’t finish. Please try again later.'),
+      findsNothing,
+    );
+    await h.close(tester);
+  });
+
+  testWidgets('Android from the APK: a failed download says so and can be '
+      'tried again', (tester) async {
+    final service = FakeUpdateService()
+      ..answer = _apk120
+      ..downloadError = const UpdateFailure('bad_package', 'hash');
+    final h = await _pump(
+      tester,
+      mode: UpdateMode.systemInstall,
+      desktop: false,
+      android: true,
+      size: const Size(390, 2400),
+      service: service,
+    );
+    await _firstCheck(tester);
+    await tester.tap(_key('update-banner-action'));
+    await tester.pump();
+    await tester.pump();
+    expect(h.updates.phase, UpdatePhase.failed);
+    expect(
+      find.text('The update didn’t finish. Please try again later.'),
+      findsOneWidget,
+    );
+    expect(h.platform.installedUpdates, isEmpty);
+    expect(h.platform.openedUrls, isEmpty);
+
+    service.downloadError = null;
+    expect(
+      find.descendant(
+        of: _key('update-banner'),
+        matching: find.text('Try again'),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(_key('update-banner-action'));
+    await tester.pump();
+    await tester.pump();
+    expect(service.downloads, hasLength(2));
+    expect(h.platform.installedUpdates, [h.updates.installerPath(_apk120)]);
+    expect(h.updates.phase, UpdatePhase.idle);
     await h.close(tester);
   });
 
@@ -645,23 +829,25 @@ void main() {
     await h.close(tester);
   });
 
-  testWidgets('"Download" on a Mac and on Android: the package itself', (
-    tester,
-  ) async {
-    for (final (mac, android) in [(true, false), (false, true)]) {
-      final h = await _pump(
-        tester,
-        mode: UpdateMode.download,
-        desktop: mac,
-        mac: mac,
-        android: android,
-        service: FakeUpdateService()..answer = _v120,
-      );
-      await _firstCheck(tester);
-      await h.updates.startUpdate();
-      expect(h.platform.openedUrls, [_v120.url]);
-      await h.close(tester);
-    }
+  testWidgets('"Download" on a Mac: the package itself', (tester) async {
+    final h = await _pump(
+      tester,
+      mode: UpdateMode.download,
+      mac: true,
+      service: FakeUpdateService()..answer = _v120,
+    );
+    await _firstCheck(tester);
+    expect(
+      find.descendant(
+        of: _key('update-banner'),
+        matching: find.text('Download'),
+      ),
+      findsOneWidget,
+    );
+    await h.updates.startUpdate();
+    expect(h.platform.openedUrls, [_v120.url]);
+    expect(h.service.downloads, isEmpty);
+    await h.close(tester);
   });
 
   testWidgets('Advanced settings: the switch, "Custom" and "Restore '
@@ -731,6 +917,23 @@ void main() {
       downloadRoot: _downloads.path,
     );
     await updates.start();
+    expect(leftover.existsSync(), isFalse);
+    expect(_downloads.existsSync(), isFalse);
+    updates.dispose();
+  });
+
+  test('Android from the APK: an earlier APK is removed at start', () async {
+    final leftover = File(
+      '${_downloads.path}${Platform.pathSeparator}FerryBeam-1.1.0.apk',
+    )..writeAsStringSync('old');
+    final updates = UpdateController(
+      service: FakeUpdateService(),
+      platform: NoopPlatformServices(isAndroid: true)
+        ..updateModeAnswer = UpdateMode.systemInstall,
+      downloadRoot: _downloads.path,
+    );
+    await updates.start();
+    expect(updates.mode, UpdateMode.systemInstall);
     expect(leftover.existsSync(), isFalse);
     expect(_downloads.existsSync(), isFalse);
     updates.dispose();

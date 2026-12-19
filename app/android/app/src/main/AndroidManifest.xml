@@ -26,6 +26,13 @@
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
 
+    <!-- App updates for a copy installed from the APK: lets FerryBeam hand a
+         downloaded, verified new APK to the system's package installer
+         (MainActivity.installUpdate). The installer still asks the user, and
+         on Android 8+ first asks them to allow FerryBeam as a source. A copy
+         from Google Play never uses it (Play updates it). -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
     <application
         android:name=".FerryBeamApp"
         android:allowBackup="false"
@@ -76,10 +83,12 @@
             android:foregroundServiceType="dataSync" />
 
         <!-- Hands one received file at a time to another app as a read-only
-             content:// address (ReceivedFiles.kt). Not exported: other apps
-             reach a file only through the grant on the intent that carries
-             it. file_paths.xml exposes received and sent files only, never
-             the rest of the data directory. -->
+             content:// address (ReceivedFiles.kt), and a downloaded update to
+             the system's package installer (MainActivity.installUpdate). Not
+             exported: other apps reach a file only through the grant on the
+             intent that carries it. file_paths.xml exposes received and sent
+             files and the update folder in the cache only, never the rest of
+             the data directory. -->
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.files"
@@ -105,6 +114,12 @@
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>
+        </intent>
+        <!-- The system's package installer, which MainActivity.installUpdate
+             names on the intent that carries a downloaded update. -->
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="content" android:mimeType="application/vnd.android.package-archive"/>
         </intent>
     </queries>
 </manifest>

@@ -96,10 +96,11 @@ Manifest (`android/app/src/main/AndroidManifest.xml`):
 | `POST_NOTIFICATIONS` | arrivals and transfer progress (requested on Android 13+ once another device is paired; see [app.md](app.md#notifications)) |
 | `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC` | `TransferService` (type `dataSync`, not exported) |
 | `CAMERA` (feature optional) | scanning pairing QR codes |
+| `REQUEST_INSTALL_PACKAGES` | a copy installed from the APK hands a downloaded, verified update to the system's package installer ([app.md](app.md#updates)); the system still asks the user each time, and once to allow FerryBeam as a source. Google Play restricts this permission: a build for Play must not declare it |
 | `BLUETOOTH_SCAN` (`neverForLocation`), `BLUETOOTH_ADVERTISE`, `BLUETOOTH_CONNECT`, feature `bluetooth_le` optional | Bluetooth links; no location permission is ever requested |
 | `allowBackup="false"` | the device identity must not be restored onto another device |
 | `SEND`, `SEND_MULTIPLE` intent filters on `MainActivity` | share target (text, one file, several files) |
-| FileProvider `${applicationId}.files` (not exported, grants per URI) | hands one received file at a time to other apps; `res/xml/file_paths.xml` exposes only `files/received/` and `files/sent/` |
+| FileProvider `${applicationId}.files` (not exported, grants per URI) | hands one received file at a time to other apps, and a downloaded update to the system's package installer; `res/xml/file_paths.xml` exposes only `files/received/`, `files/sent/` and the cache's `update/` |
 
 The only exported components are the launcher/share activity and, from plugins, `ProfileInstallReceiver`, which
 requires the `DUMP` permission. There are no deep links.

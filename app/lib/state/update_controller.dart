@@ -21,7 +21,9 @@ enum UpdatePhase {
   /// The new installer is being downloaded ([UpdateController.progress]).
   downloading,
 
-  /// The installer runs; it closes FerryBeam and opens the new version.
+  /// Windows: the installer runs; it closes FerryBeam and opens the new
+  /// version. (On Android the system's installer asks the user instead, and
+  /// the update stays offered meanwhile: no such phase.)
   installing,
 
   /// The download or the installer did not work; it can be tried again.
@@ -50,7 +52,9 @@ enum UpdateCheckResult {
 ///   nothing and changes nothing.
 /// * [checkNow]: the row under About; its outcome is [lastCheck].
 /// * [startUpdate]: Windows with the installer downloads the new installer
-///   and runs it ([UpdateMode.install]); on iOS the App Store page opens
+///   and runs it ([UpdateMode.install]); Android from the APK downloads the
+///   new APK and hands it to the system's installer
+///   ([UpdateMode.systemInstall]); on iOS the App Store page opens
 ///   ([UpdateMode.store]); elsewhere the package opens in the browser
 ///   ([UpdateMode.download]).
 /// * [dismiss]: the banner (and the badge) go until a later version.
@@ -77,9 +81,11 @@ class UpdateController extends ChangeNotifier {
   /// This build's version, `X.Y.Z`.
   final String currentVersion;
 
-  /// The folder the installer is downloaded into. It holds nothing else and
-  /// is removed at [start], so an installer from an earlier update does not
-  /// stay behind.
+  /// The folder the installer is downloaded into: on Android the one the
+  /// native side names (`<cache>/update`, the only place it hands APKs to
+  /// the system's installer from), elsewhere one in the temporary folder.
+  /// It holds nothing else and is removed at [start], so an installer from
+  /// an earlier update does not stay behind.
   final String downloadRoot;
 
   final Duration firstCheckDelay;
@@ -157,6 +163,14 @@ class UpdateController extends ChangeNotifier {
   Timer? _periodicCheck;
   Timer? _installWatch;
   Future<bool>? _running;
+
+  /// [UpdateMode.systemInstall]: the APK downloaded and verified in this
+  /// run, and where it is. Another "Update" hands the same file over again
+  /// as long as it is still there.
+  (AppUpdate, String)? _verified;
+
+  /// [UpdateMode.systemInstall]: the system's installer is being started.
+  bool _handingOver = false;
 
   /// Asks the platform how this copy is updated, clears what an earlier
   /// update left behind, and schedules the automatic checks. Only the first
@@ -274,26 +288,27 @@ class UpdateController extends ChangeNotifier {
         }
       case UpdateMode.install:
         await _install(update);
+      case UpdateMode.systemInstall:
+        await _installWithSystem(update);
     }
   }
 
   /// Where the installer of [update] is downloaded to.
   String installerPath(AppUpdate update) {
     final version = update.version.replaceAll(RegExp(r'[^0-9A-Za-z.+-]'), '_');
-    return '$downloadRoot${Platform.pathSeparator}'
-        'FerryBeam-$version-Setup.exe';
+    final name = mode == UpdateMode.systemInstall
+        ? 'FerryBeam-$version.apk'
+        : 'FerryBeam-$version-Setup.exe';
+    return '$downloadRoot${Platform.pathSeparator}$name';
   }
 
-  Future<void> _install(AppUpdate update) async {
-    // Never two downloads at once, nor one while the installer runs.
-    if (phase == UpdatePhase.downloading || phase == UpdatePhase.installing) {
-      return;
-    }
+  /// Downloads [update] to [dest] with its size and SHA-256 checked,
+  /// showing the progress. False when it failed; the phase then says so.
+  Future<bool> _download(AppUpdate update, String dest) async {
     phase = UpdatePhase.downloading;
     progress = 0;
     lastCheck = UpdateCheckResult.none;
     notifyListeners();
-    final dest = installerPath(update);
     var percent = 0;
     try {
       Directory(downloadRoot).createSync(recursive: true);
@@ -309,7 +324,75 @@ class UpdateController extends ChangeNotifier {
           notifyListeners();
         }
       });
-      if (_disposed) return;
+      return true;
+    } catch (e) {
+      // A failed download is logged by the bridge.
+      if (e is! UpdateFailure) {
+        AppLog.warn('update not downloaded: ${e.runtimeType}');
+      }
+      if (_disposed) return false;
+      phase = UpdatePhase.failed;
+      progress = null;
+      notifyListeners();
+      return false;
+    }
+  }
+
+  /// Android from the APK: downloads the APK (once per run) and hands it to
+  /// the system's installer. The system then asks the user, who may say no,
+  /// and an update closes FerryBeam without opening it again; so nothing
+  /// waits for it here: the update stays offered as before. When the
+  /// installer cannot be started, the APK opens in the browser instead.
+  Future<void> _installWithSystem(AppUpdate update) async {
+    if (phase == UpdatePhase.downloading || _handingOver) return;
+    final dest = installerPath(update);
+    if (!_stillVerified(update, dest)) {
+      _verified = null;
+      if (!await _download(update, dest) || _disposed) return;
+      _verified = (update, dest);
+      phase = UpdatePhase.idle;
+      progress = null;
+      notifyListeners();
+    }
+    _handingOver = true;
+    try {
+      AppLog.info('handing update ${update.version} to the system installer');
+      await platform.installUpdate(dest);
+    } catch (e) {
+      AppLog.warn('system installer not started: ${e.runtimeType}');
+      try {
+        await platform.openUrl(update.url);
+      } catch (e) {
+        AppLog.warn('download page not opened: ${e.runtimeType}');
+      }
+    } finally {
+      _handingOver = false;
+    }
+  }
+
+  /// [dest] is the APK of [update] this run downloaded and verified, and it
+  /// is still there whole.
+  bool _stillVerified(AppUpdate update, String dest) {
+    if (_verified != (update, dest)) return false;
+    try {
+      final file = File(dest);
+      return file.existsSync() && file.lengthSync() == update.size;
+    } on FileSystemException {
+      return false;
+    }
+  }
+
+  /// Windows with the installer: downloads the installer, runs it, and
+  /// counts the update as failed if FerryBeam is still running after
+  /// [installTimeout].
+  Future<void> _install(AppUpdate update) async {
+    // Never two downloads at once, nor one while the installer runs.
+    if (phase == UpdatePhase.downloading || phase == UpdatePhase.installing) {
+      return;
+    }
+    final dest = installerPath(update);
+    if (!await _download(update, dest) || _disposed) return;
+    try {
       phase = UpdatePhase.installing;
       progress = null;
       notifyListeners();
@@ -325,10 +408,7 @@ class UpdateController extends ChangeNotifier {
         notifyListeners();
       });
     } catch (e) {
-      // A failed download is logged by the bridge.
-      if (e is! UpdateFailure) {
-        AppLog.warn('update not installed: ${e.runtimeType}');
-      }
+      AppLog.warn('update not installed: ${e.runtimeType}');
       if (_disposed) return;
       phase = UpdatePhase.failed;
       progress = null;

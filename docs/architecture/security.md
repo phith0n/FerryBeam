@@ -201,8 +201,11 @@ installs it by itself, so the answer decides what code runs. It is trusted only 
   bytes than announced arrive, and starts the installer only after size and hash match.
 - An app accepts only a version higher than its own, so an old manifest played back cannot move it to an older
   version; it can at most offer a release that is newer than the app but no longer the newest.
-- On Android the system itself refuses a package that is not signed with the key of the installed app; on macOS
-  the user installs a disk image that Gatekeeper checks. On both, the app only opens the package's address in
+- The Android app (installed from the APK) downloads the new APK the same way, with size and hash checked,
+  into a folder of its own in the app's private cache, and hands it to the system's package installer by name,
+  so no other app that opens APK files gets it. The system asks the user before installing, and refuses a
+  package that is not signed with the key of the installed app or that is older than it.
+- On macOS the user installs a disk image that Gatekeeper checks; the app only opens the package's address in
   the browser. The same holds for the Windows copy from the portable zip, where nothing checks the downloaded
   zip: it is as trustworthy as a download from the website.
 

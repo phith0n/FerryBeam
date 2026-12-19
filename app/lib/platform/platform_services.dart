@@ -113,11 +113,19 @@ enum UpdateMode {
   none,
 
   /// Windows, installed with FerryBeam's installer: the app downloads the
-  /// new installer and runs it ([PlatformServices.installUpdate]).
+  /// new installer and runs it ([PlatformServices.installUpdate]); the
+  /// installer closes FerryBeam, replaces it and opens it again.
   install,
 
-  /// macOS, Android installed from the APK, and the Windows portable zip:
-  /// the new package opens in the browser ([PlatformServices.openUrl]).
+  /// Android, installed from the APK: the app downloads the new APK and
+  /// hands it to the system's package installer
+  /// ([PlatformServices.installUpdate]). The system asks the user, who may
+  /// say no; FerryBeam stays as it is until then, and an update closes it
+  /// without opening it again.
+  systemInstall,
+
+  /// macOS and the Windows portable zip: the new package opens in the
+  /// browser ([PlatformServices.openUrl]).
   download,
 
   /// iOS: the App Store updates the app; the app only says that a newer
@@ -317,7 +325,8 @@ abstract class PlatformServices {
   /// How this copy of FerryBeam is updated: [UpdateMode.install] on Windows
   /// when the installer's `unins000.exe` is next to the program,
   /// [UpdateMode.store] on iOS, [UpdateMode.none] for an Android app
-  /// installed from Google Play, otherwise [UpdateMode.download].
+  /// installed from Google Play, [UpdateMode.systemInstall] for any other
+  /// Android app, otherwise [UpdateMode.download].
   Future<UpdateMode> updateMode();
 
   /// Opens [url] in the default browser; on iOS only App Store pages
@@ -325,8 +334,16 @@ abstract class PlatformServices {
   /// `https` addresses; anything else is refused (throws [ArgumentError]).
   Future<void> openUrl(String url);
 
-  /// Windows: starts the installer at [installerPath] silently and returns.
-  /// The installer closes FerryBeam, installs, and opens it again.
+  /// Starts installing the verified package at [installerPath] and returns;
+  /// throws when it could not be started.
+  ///
+  /// * Windows ([UpdateMode.install]): runs the installer silently; it
+  ///   closes FerryBeam, installs, and opens it again.
+  /// * Android ([UpdateMode.systemInstall]): hands the APK to the system's
+  ///   package installer (`MainActivity.kt`, `installUpdate`), which asks
+  ///   the user. [installerPath] must be a file directly inside the update
+  ///   folder the native side named (`NativeNodeEnvironment.updateDir`);
+  ///   anything else is refused.
   Future<void> installUpdate(String installerPath);
 }
 

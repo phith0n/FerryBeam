@@ -7,9 +7,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
-- FerryBeam tells you when a new version is out. On Windows, one click on "Update"
-  installs it and reopens FerryBeam; on a Mac, on Android and with the Windows version that needs no installing,
-  "Download" gets the new version for you to install. On iPhone, "Update" opens FerryBeam in the App Store.
+- FerryBeam tells you when a new version is out. On Windows, one click on "Update" installs it and reopens
+  FerryBeam. On Android, "Update" downloads the new version inside FerryBeam and your phone then asks you to
+  install it; the first time, it also asks you to allow FerryBeam to install apps. On a Mac and with the Windows
+  version that needs no installing, "Download" gets the new version for you to install. On iPhone, "Update" opens
+  FerryBeam in the App Store.
   To stop the reminders, turn off "Check for updates automatically" under Advanced settings.
 
 ## 1.1.0 - 2026-12-04

@@ -27,9 +27,10 @@ import java.util.concurrent.Executor
  * picture on the clipboard ("Copy image").
  *
  * Other apps only ever get a `content://` address from our [FileProvider]
- * (`res/xml/file_paths.xml` exposes `ferrybeam/files/received/` and
- * `ferrybeam/files/sent/`, never the data directory with the identity key
- * and database), for one file at a time and read-only
+ * (`res/xml/file_paths.xml` exposes `ferrybeam/files/received/`,
+ * `ferrybeam/files/sent/` and, for MainActivity's update hand-over only, the
+ * cache's `update/`; never the data directory with the identity key and
+ * database), for one file at a time and read-only
  * ([Intent.FLAG_GRANT_READ_URI_PERMISSION], no write). Every path is checked
  * against `<data dir>/files` ([setRoot], first call wins): a finished
  * regular file below it, never a partial download (`.fbpart`).

@@ -231,6 +231,7 @@ class RealPlatformServices implements PlatformServices {
               : Platform.localHostname),
       keyEncryptionKey: raw['keyEncryptionKey'] as Uint8List?,
       outboxDir: raw['outboxDir'] as String?,
+      updateDir: raw['updateDir'] as String?,
     );
   }
 
@@ -683,7 +684,9 @@ class RealPlatformServices implements PlatformServices {
         final installer = await _android.invokeMethod<String>(
           'installerPackage',
         );
-        return installer == _playStore ? UpdateMode.none : UpdateMode.download;
+        return installer == _playStore
+            ? UpdateMode.none
+            : UpdateMode.systemInstall;
       } on PlatformException catch (e) {
         AppLog.warn('installer not known: ${e.code}');
         return UpdateMode.none;
@@ -721,13 +724,21 @@ class RealPlatformServices implements PlatformServices {
     }
   }
 
-  /// The installer (`windows/installer/ferrybeam.iss`) stops this process
-  /// before it replaces the files and, because of `/RELAUNCH=1`, opens the
-  /// new version when it is done.
+  /// Windows: the installer (`windows/installer/ferrybeam.iss`) stops this
+  /// process before it replaces the files and, because of `/RELAUNCH=1`,
+  /// opens the new version when it is done. Android: `ACTION_VIEW` on the
+  /// APK's `content://` address from FerryBeam's file provider
+  /// (`MainActivity.kt`), which starts the system's package installer.
   @override
   Future<void> installUpdate(String installerPath) async {
+    if (Platform.isAndroid) {
+      await _android.invokeMethod<void>('installUpdate', {
+        'path': installerPath,
+      });
+      return;
+    }
     if (!Platform.isWindows) {
-      throw UnsupportedError('installUpdate is for Windows');
+      throw UnsupportedError('installUpdate is for Windows and Android');
     }
     await Process.start(installerPath, const [
       '/VERYSILENT',
@@ -778,6 +789,7 @@ class NativeNodeEnvironment {
     required this.deviceName,
     this.keyEncryptionKey,
     this.outboxDir,
+    this.updateDir,
   });
 
   final String dataDir;
@@ -785,6 +797,11 @@ class NativeNodeEnvironment {
 
   /// iOS: where copies of picked files are kept (`lib/state/outbox.dart`).
   final String? outboxDir;
+
+  /// Android: the folder a new APK is downloaded into, `<cache>/update`.
+  /// The native side hands the system installer only files directly inside
+  /// it ([PlatformServices.installUpdate]). Null elsewhere.
+  final String? updateDir;
 
   /// `null` when the Keystore / keychain was unusable. On Android the core
   /// then falls back to a plain key file in app-private storage; on macOS
