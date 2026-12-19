@@ -21,9 +21,10 @@ cargo build --release -p ferrybeam-cli      # → target/release/ferrybeam(.exe)
 临时模式下的 `ticket` 会自己一直等加入请求（`--yes` 自动接受，否则在终端询问）。
 
 **发送方要在线**：文件不复制，对方下载时才从本机读取。临时模式的 `send` 送达后默认继续在线，
-根据核心库的上传进度（`upload_progress` 事件 / `uploads()`）等到**送达时在线的每台设备都把每个文件下载完**再退出；
-期间掉线的设备不再等。若持续 `--idle-timeout` 秒（默认 15）没有任何设备在下载这些文件（例如对方设了手动下载、
-`DirectOnly` 在等直连），或按了 Ctrl-C，也会退出，此时 `all_downloaded` 为 `false`。
+根据核心库的上传进度（`upload_progress` 事件 / `uploads()`）等到**送达时在线的每台设备都把每个文件下载完**再退出。
+只有"上传完成"才算送达：期间掉线的设备**不算**下载完，仍在等待之列（临时进程刚启动时对方常会短暂显示离线一下，
+随后才开始下载）；它真的不回来时由空闲超时结束等待。若持续 `--idle-timeout` 秒（默认 15）没有任何设备在下载这些文件
+（例如对方掉线、设了手动下载、`DirectOnly` 在等直连），或按了 Ctrl-C，也会退出，此时 `all_downloaded` 为 `false`。
 `--linger <秒>` 改为固定在线这么久；`--linger 0` 送达即退出（对方之后要等本机再上线）。
 
 ### 本机通道
@@ -117,7 +118,7 @@ cargo build --release -p ferrybeam-cli      # → target/release/ferrybeam(.exe)
 | `remove` | `{"removed": 设备 ID, "synced"}` |
 | `leave` | `{"circle_id", "leaving": bool}`（`leaving: false`：已换成新的单人圈，`circle_id` 是新圈；`true`：仍在离开中，`circle_id` 还是原圈） |
 | `text` | `{"id": 条目 ID, "synced"}` |
-| `send` | `{"ids": [条目 ID], "items": [TimelineItem], "total_bytes", "synced", "all_downloaded": bool\|null}`（`all_downloaded`：`true` 在线设备都已下载完；`false` 因空闲超时或 Ctrl-C 提前退出、或送达时没有在线设备；`null` 没有等待——常驻模式、`--linger`、圈里没有其他成员） |
+| `send` | `{"ids": [条目 ID], "items": [TimelineItem], "total_bytes", "synced", "all_downloaded": bool\|null}`（`all_downloaded`：`true` 送达时在线的每台设备都确实下载完了每个文件（以发送方的上传完成为准）；`false` 因空闲超时（包括有设备掉线没回来）或 Ctrl-C 提前退出、或送达时没有在线设备；`null` 没有等待——常驻模式、`--linger`、圈里没有其他成员） |
 | `timeline` | `{"items": [TimelineItem], "next_before": 条目 ID\|null}`（`next_before` 非空表示可能还有更早的，传给 `--before`） |
 | `item` | `TimelineItem` |
 | `download` | `{"item": TimelineItem, "elapsed_secs", "resumed_from": 字节}`（`resumed_from`：本次开始时已有的字节数，近似值） |
