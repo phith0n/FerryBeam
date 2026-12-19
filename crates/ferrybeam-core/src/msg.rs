@@ -457,14 +457,7 @@ mod tests {
     }
 
     fn text(sk: &SecretKey, to: Vec<DeviceId>, s: &str) -> Msg {
-        Msg::create(
-            sk,
-            7 << 16,
-            to,
-            false,
-            MsgBody::Text { text: s.into() },
-        )
-        .unwrap()
+        Msg::create(sk, 7 << 16, to, false, MsgBody::Text { text: s.into() }).unwrap()
     }
 
     /// Signs a payload by hand (what a device that does not follow the
@@ -521,8 +514,7 @@ mod tests {
                 target: ItemId::new(to[0], 99),
             },
         ] {
-            let msg =
-                Msg::create(&sk, 3, to.clone(), true, body.clone()).unwrap();
+            let msg = Msg::create(&sk, 3, to.clone(), true, body.clone()).unwrap();
             let back = Msg::verify(&msg.to_signed()).unwrap();
             assert_eq!(back.body, body);
             assert!(back.to_all);

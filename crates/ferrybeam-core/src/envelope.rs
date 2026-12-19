@@ -272,9 +272,8 @@ mod tests {
     fn write_envelope_fixture() {
         let (author, recipient) = fixture_keys();
         let rid = DeviceId::from(recipient.public());
-        let make = |stamp, to_all, body| {
-            Msg::create(&author, stamp, vec![rid], to_all, body).unwrap()
-        };
+        let make =
+            |stamp, to_all, body| Msg::create(&author, stamp, vec![rid], to_all, body).unwrap();
         let mut forged = make(
             4,
             false,
@@ -315,7 +314,13 @@ mod tests {
             ),
             forged,
         ];
-        let env = seal(Some(&roster(&author, "pc")), &msgs, &rid, MAX_ENVELOPE_BYTES).unwrap();
+        let env = seal(
+            Some(&roster(&author, "pc")),
+            &msgs,
+            &rid,
+            MAX_ENVELOPE_BYTES,
+        )
+        .unwrap();
         let json = serde_json::json!({
             "comment": "Written by envelope::tests::write_envelope_fixture. Seeds are test-only.",
             "recipient_seed": hex(&recipient.to_bytes()),
@@ -407,7 +412,13 @@ mod tests {
         let author = SecretKey::generate();
         let recipient = SecretKey::generate();
         let rid = DeviceId::from(recipient.public());
-        let env = seal(None, &[text(&author, &rid, 1, 10)], &rid, MAX_ENVELOPE_BYTES).unwrap();
+        let env = seal(
+            None,
+            &[text(&author, &rid, 1, 10)],
+            &rid,
+            MAX_ENVELOPE_BYTES,
+        )
+        .unwrap();
         assert!(matches!(
             open(&env, &SecretKey::generate()),
             Err(Error::Crypto(_))

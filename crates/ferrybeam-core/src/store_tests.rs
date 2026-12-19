@@ -118,7 +118,11 @@ fn pairing_removal_and_leaving_go_through_the_database() {
     // A removes C: C is listed as removed, nothing is said twice.
     let outcome = a.remove(&c.id);
     assert_eq!(outcome.removed_members, vec![c.id]);
-    assert!(a.store.remove_member(&a.sk, &c.id, now()).unwrap().is_none());
+    assert!(a
+        .store
+        .remove_member(&a.sk, &c.id, now())
+        .unwrap()
+        .is_none());
     assert!(!a.store.is_active_member(&c.id).unwrap());
     assert_eq!(a.store.verdict(&c.id), roster::Verdict::Removed);
     assert_eq!(a.store.known_devices(), vec![b.id, c.id]);
@@ -190,7 +194,11 @@ fn database_survives_reopen_and_closes_cleanly() {
     {
         let store = Store::open(&path, id).unwrap();
         store.init_profile(&sk, "b", Platform::Cli).unwrap();
-        let b = Dev { sk: sk.clone(), id, store };
+        let b = Dev {
+            sk: sk.clone(),
+            id,
+            store,
+        };
         b.join(&a);
         let c = dev("c");
         c.join(&a);
@@ -1057,13 +1065,7 @@ fn m1_oversized_bodies_are_refused_and_unknown_ones_not_kept() {
         })),
     );
     assert!(matches!(Msg::verify(&long), Err(Error::Protocol(_))));
-    let unknown = Msg::verify(&raw_msg(
-        &c.sk,
-        hlc::compose(now(), 1),
-        &[b.id],
-        None,
-    ))
-    .unwrap();
+    let unknown = Msg::verify(&raw_msg(&c.sk, hlc::compose(now(), 1), &[b.id], None)).unwrap();
     assert_eq!(unknown.body, MsgBody::Unknown);
     let before = b.store.msg_count().unwrap();
     for via in [Some(c.id), None] {

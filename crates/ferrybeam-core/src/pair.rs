@@ -712,10 +712,9 @@ async fn admit(
     remote: DeviceId,
     req: &Hello,
 ) -> Result<()> {
-    let (roster, e1) =
-        inner
-            .store
-            .pair_host_accept(&inner.secret, &remote, req, hlc::wall_ms())?;
+    let (roster, e1) = inner
+        .store
+        .pair_host_accept(&inner.secret, &remote, req, hlc::wall_ms())?;
     let reply = proto::PairResponse {
         status: PairStatus::Accepted as i32,
         roster: Some(roster.to_proto()),
@@ -784,8 +783,7 @@ pub(crate) async fn pair(inner: &Arc<Inner>, ticket: &str) -> Result<()> {
     }
     // Bluetooth: the host is recognized on a link by the key in the ticket.
     let ble = inner.ble.active();
-    let _ble_join =
-        ble.then(|| crate::ble_mgr::JoinGuard::new(inner, ticket.host, &ticket.secret));
+    let _ble_join = ble.then(|| crate::ble_mgr::JoinGuard::new(inner, ticket.host, &ticket.secret));
     let _turn = Turn::take(inner, true).ok_or(Error::PairingBusy)?;
     let net = inner.net().ok_or(Error::Shutdown)?;
 

@@ -54,10 +54,10 @@ pub use mailbox::{DeliveryError, MailboxMessage, NoDelivery, OfflineDelivery};
 pub use node::{EventStream, Node, PairingRequestInfo, MAX_FILES_PER_SEND, MAX_TIMELINE_PAGE};
 pub use ticket::TicketKind;
 pub use types::{
-    Circle, CleanupReport, CleanupRule, ConnState, Conversation, Delivery, DeliveryState,
-    DeviceId, DeviceInfo, Event, FileItem, FileState, ItemContent, ItemId, Member, Platform,
-    Recipient, RelayChoice, RelayPolicy, Scope, SendTo, ServerStatus, Settings, SlowFiles,
-    StorageUsage, TimelineItem, Upload, UploadState,
+    Circle, CleanupReport, CleanupRule, ConnState, Conversation, Delivery, DeliveryState, DeviceId,
+    DeviceInfo, Event, FileItem, FileState, ItemContent, ItemId, Member, Platform, Recipient,
+    RelayChoice, RelayPolicy, Scope, SendTo, ServerStatus, Settings, SlowFiles, StorageUsage,
+    TimelineItem, Upload, UploadState,
 };
 pub use wire::{ALPN_PAIR, ALPN_SYNC, ALPN_XFER};
 

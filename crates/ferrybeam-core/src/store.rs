@@ -527,7 +527,10 @@ impl Store {
     /// Applies `change` to the roster and stores the result together with
     /// what follows from it (deliveries to devices that are not members any
     /// more are cancelled), all or nothing.
-    fn change_roster<T>(&self, change: impl FnOnce(&mut Roster) -> T) -> Result<(T, RosterOutcome)> {
+    fn change_roster<T>(
+        &self,
+        change: impl FnOnce(&mut Roster) -> T,
+    ) -> Result<(T, RosterOutcome)> {
         let mut held = self.roster();
         let mut next = held.clone();
         let value = change(&mut next);

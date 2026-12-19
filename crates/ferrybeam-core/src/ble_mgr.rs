@@ -535,9 +535,7 @@ impl State {
             if !link.hs.keyed() {
                 continue;
             }
-            if let Some(auth) =
-                State::auth_content(me, candidates, tickets, join, &link.hs)
-            {
+            if let Some(auth) = State::auth_content(me, candidates, tickets, join, &link.hs) {
                 link.push_sealed(ble_link::I_AUTH, &auth);
                 link.pump(*id, cmds);
             }
@@ -747,9 +745,9 @@ pub(crate) fn event(inner: &Inner, event: BleEvent) {
                             ..
                         } = &mut *st;
                         if let Some(l) = links.get_mut(&link) {
-                            if let Some(auth) = State::auth_content(
-                                &inner.me, candidates, tickets, join, &l.hs,
-                            ) {
+                            if let Some(auth) =
+                                State::auth_content(&inner.me, candidates, tickets, join, &l.hs)
+                            {
                                 l.push_sealed(ble_link::I_AUTH, &auth);
                                 l.pump(link, &mut cmds);
                             }

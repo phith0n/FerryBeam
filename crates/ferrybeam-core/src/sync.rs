@@ -952,6 +952,6 @@ mod tests {
         };
         let len = frame(Kind::Hello(hello)).encode_to_vec().len();
         assert!(len <= MAX_HELLO_FRAME, "{len}");
-        assert!(MAX_HELLO_FRAME < MAX_SYNC_FRAME);
+        const { assert!(MAX_HELLO_FRAME < MAX_SYNC_FRAME) };
     }
 }

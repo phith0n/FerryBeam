@@ -13,7 +13,7 @@
 //! * `holds_...`: the attack was tried and the protection held. The test
 //!   asserts the protection, for regression.
 //!
-//! Most attacks run against `Store` directly (signed operations and
+//! Most attacks run against `Store` directly (roster rows and signed
 //! messages, no network), the way `src/store_tests.rs` does, because that
 //! is where every receiving rule lives and the clock can be controlled.
 //! The ones that need the real wire (envelopes, file requests, streams)
@@ -34,11 +34,10 @@ use common::*;
 use ferrybeam_core::{
     envelope, hlc,
     msg::{Msg, MsgBody, MSG_DOMAIN},
-    op::{Op, OpBody},
     proto::{self, msg_payload::Body, MsgAckState},
     store::{Store, Verdict},
-    CircleId, DeliveryState, DeviceId, Error, FileState, ItemContent, ItemId, Platform, Scope,
-    SendTo, Settings,
+    DeliveryState, DeviceId, Error, FileState, ItemContent, ItemId, Platform, Scope, SendTo,
+    Settings,
 };
 use iroh::SecretKey;
 use prost::Message;
@@ -62,60 +61,37 @@ fn dev(name: &str) -> Dev {
     let sk = SecretKey::generate();
     let id = DeviceId::from(sk.public());
     let store = Store::open_in_memory(id).unwrap();
-    store.ensure_circle(name, Platform::Cli).unwrap();
+    store.init_profile(&sk, name, Platform::Cli).unwrap();
     Dev { sk, id, store }
 }
 
 impl Dev {
-    fn note(&self, s: &str) -> Op {
+    fn remove(&self, other: &DeviceId) {
         self.store
-            .append_local(
-                &self.sk,
-                OpBody::DeviceInfo {
-                    name: s.into(),
-                    platform: Platform::Cli,
-                    relay_url: None,
-                },
-            )
+            .remove_member(&self.sk, other, now())
             .unwrap()
-            .0
+            .expect("a member");
     }
 
-    fn add(&self, other: &Dev) -> Op {
-        self.store
-            .append_member_add(&self.sk, other.id, "joiner", Platform::Cli)
-            .unwrap()
-            .0
-    }
-
-    fn remove(&self, other: &DeviceId) -> Op {
-        self.store.append_member_remove(&self.sk, *other).unwrap().0
-    }
-
+    /// Pairs with `host` the way `pair.rs` does: this device used a code
+    /// `host` showed.
     fn join(&self, host: &Dev) {
-        let add = host.add(self);
-        self.store
-            .adopt_circle(&host.store.snapshot().unwrap(), &add)
+        let req = self.store.roster_hello();
+        let (accept, e1) = host
+            .store
+            .pair_host_accept(&host.sk, &self.id, &req, now())
             .unwrap();
-        self.pull(host);
+        let (e2, _) = self
+            .store
+            .pair_joiner_commit(&self.sk, &host.id, &accept, &e1, now())
+            .unwrap();
+        host.store.pair_host_commit(&req, &e1, &e2, now()).unwrap();
     }
 
-    fn all_ops(&self) -> Vec<Op> {
-        let mut out = Vec::new();
-        for (author, limit) in self.store.authors().unwrap() {
-            out.extend(
-                self.store
-                    .ops_after(&author, 0, limit, 100_000, usize::MAX)
-                    .unwrap(),
-            );
-        }
-        out
-    }
-
-    /// What a sync session with `from` brings: its logs.
+    /// What a sync session with `from` brings: its roster.
     fn pull(&self, from: &Dev) {
         self.store
-            .ingest(&from.all_ops(), Some(from.id), now())
+            .merge_roster(&from.store.roster_hello(), now())
             .unwrap();
     }
 
@@ -126,10 +102,6 @@ impl Dev {
             .into_iter()
             .map(|m| m.device)
             .collect()
-    }
-
-    fn circle(&self) -> CircleId {
-        self.store.circle_id().unwrap()
     }
 
     fn say(&self, to: SendTo, text: &str) -> Msg {
@@ -173,21 +145,20 @@ impl Dev {
 
     /// A message signed by this device by hand: what a device that does
     /// not play by the rules (or a thief of its key) can send.
-    fn forge(&self, circle: CircleId, stamp: u64, to: &[DeviceId], body: MsgBody) -> Msg {
+    fn forge(&self, stamp: u64, to: &[DeviceId], body: MsgBody) -> Msg {
         let mut to = to.to_vec();
         to.sort();
-        Msg::create(&self.sk, circle, stamp, to, false, body).unwrap()
+        Msg::create(&self.sk, stamp, to, false, body).unwrap()
     }
 
-    fn retract(&self, circle: CircleId, stamp: u64, to: &[DeviceId], target: ItemId) -> Msg {
-        self.forge(circle, stamp, to, MsgBody::Retract { target })
+    fn retract(&self, stamp: u64, to: &[DeviceId], target: ItemId) -> Msg {
+        self.forge(stamp, to, MsgBody::Retract { target })
     }
 }
 
 /// Signs raw payload fields (bodies `Msg::create` refuses to build).
 fn sign_raw(
     sk: &SecretKey,
-    circle: CircleId,
     stamp: u64,
     to: &[DeviceId],
     to_all: bool,
@@ -196,7 +167,6 @@ fn sign_raw(
     let mut to = to.to_vec();
     to.sort();
     let payload = proto::MsgPayload {
-        circle_id: circle.as_bytes().to_vec(),
         author: sk.public().as_bytes().to_vec(),
         stamp,
         recipients: to.iter().map(|d| d.as_bytes().to_vec()).collect(),
@@ -228,9 +198,6 @@ fn trio() -> (Dev, Dev, Dev) {
     let c = dev("c");
     b.join(&a);
     c.join(&a);
-    for (d, name) in [(&a, "a"), (&b, "b"), (&c, "c")] {
-        d.note(name);
-    }
     sync_all(&[&a, &b, &c]);
     assert_eq!(a.active().len(), 3);
     assert_eq!(b.active().len(), 3);
@@ -256,30 +223,19 @@ fn random_device() -> DeviceId {
 
 /// Rules 3-6 for every combination that should be refused, on both paths.
 /// Includes a message from a key that is not a member at all, a member's
-/// message for somebody else, a message of another circle, and a member's
-/// message relayed by a third member on a direct connection.
+/// message for somebody else, and a member's message relayed by a third member on a direct connection.
 #[test]
 fn holds_p1_every_refusal_branch_on_both_paths() {
     let (a, b, c) = trio();
     let stranger = dev("stranger");
-    let circle = b.circle();
     let cases: Vec<(&str, Msg)> = vec![
         (
             "non-member author",
-            stranger.forge(circle, stamp(), &[b.id], MsgBody::Text { text: "x".into() }),
+            stranger.forge(stamp(), &[b.id], MsgBody::Text { text: "x".into() }),
         ),
         (
             "not for this device",
-            a.forge(circle, stamp(), &[c.id], MsgBody::Text { text: "x".into() }),
-        ),
-        (
-            "other circle",
-            a.forge(
-                CircleId::random(),
-                stamp(),
-                &[b.id],
-                MsgBody::Text { text: "x".into() },
-            ),
+            a.forge(stamp(), &[c.id], MsgBody::Text { text: "x".into() }),
         ),
     ];
     for (what, msg) in &cases {
@@ -310,7 +266,7 @@ fn holds_p1_every_refusal_branch_on_both_paths() {
     // A retraction (of a message b holds) relayed by a third device on a
     // direct connection is refused too, before it can act.
     let mine = b.say(SendTo::Devices(vec![a.id, c.id]), "b's message");
-    let r = a.retract(circle, stamp(), &[b.id], mine.id());
+    let r = a.retract(stamp(), &[b.id], mine.id());
     assert_eq!(
         b.hear(std::slice::from_ref(&r), Some(c.id)),
         vec![Verdict::Refused]
@@ -321,7 +277,7 @@ fn holds_p1_every_refusal_branch_on_both_paths() {
 /// The mailbox path has no "author is the peer" rule (design 5, step 6):
 /// any device that can put an envelope into b's mailbox (any member, or
 /// the server replaying) can hand b any valid message of a member that
-/// names b. What remains: the signature, the circle, the author being a
+/// names b. What remains: the signature, the author being a
 /// member here and b being on the list. This test pins exactly that: the
 /// depositor gets nothing beyond "deliver what was meant for b anyway".
 #[test]
@@ -370,7 +326,6 @@ fn holds_p1_same_id_other_content_is_refused_and_the_first_stays() {
     let (a, b, _c) = trio();
     let s = stamp();
     let first = a.forge(
-        b.circle(),
         s,
         &[b.id],
         MsgBody::Text {
@@ -378,7 +333,6 @@ fn holds_p1_same_id_other_content_is_refused_and_the_first_stays() {
         },
     );
     let second = a.forge(
-        b.circle(),
         s,
         &[b.id],
         MsgBody::Text {
@@ -417,7 +371,6 @@ fn holds_p1_same_id_other_content_is_refused_and_the_first_stays() {
 #[test]
 fn holds_p7_a_removed_key_has_no_effect_at_all() {
     let (a, b, c) = trio();
-    let circle = b.circle();
     // A message of a to b and c that both hold.
     let shared = a.say(SendTo::Devices(vec![b.id, c.id]), "shared");
     b.hear(std::slice::from_ref(&shared), Some(a.id));
@@ -430,12 +383,7 @@ fn holds_p7_a_removed_key_has_no_effect_at_all() {
     assert_eq!(b.delivery(&to_c, &c.id), DeliveryState::Cancelled);
     assert_eq!(b.delivery(&to_c, &a.id), DeliveryState::Waiting);
     // c's message (signed before or after its removal: the same).
-    let from_c = c.forge(
-        circle,
-        stamp(),
-        &[a.id, b.id],
-        MsgBody::Text { text: "c".into() },
-    );
+    let from_c = c.forge(stamp(), &[a.id, b.id], MsgBody::Text { text: "c".into() });
     for via in [None, Some(c.id)] {
         assert_eq!(
             b.hear(std::slice::from_ref(&from_c), via),
@@ -443,7 +391,7 @@ fn holds_p7_a_removed_key_has_no_effect_at_all() {
         );
     }
     // c's retraction of the shared message: c was a party, but is out.
-    let r = c.retract(circle, stamp(), &[a.id, b.id], shared.id());
+    let r = c.retract(stamp(), &[a.id, b.id], shared.id());
     for via in [None, Some(c.id)] {
         assert_eq!(
             b.hear(std::slice::from_ref(&r), via),
@@ -530,11 +478,10 @@ fn holds_p6_acks_only_move_the_answering_devices_own_delivery_forward() {
 #[test]
 fn holds_p6_non_party_retractions_never_act_in_any_order() {
     let (a, b, c) = trio();
-    let circle = b.circle();
     // a writes to b only; c is not a party.
     let t1 = a.say(SendTo::Devices(vec![b.id]), "t1");
     // c's retraction arrives first, then the message.
-    let r1 = c.retract(circle, stamp(), &[b.id], t1.id());
+    let r1 = c.retract(stamp(), &[b.id], t1.id());
     assert_eq!(
         b.hear(std::slice::from_ref(&r1), Some(c.id)),
         vec![Verdict::Received]
@@ -550,7 +497,7 @@ fn holds_p6_non_party_retractions_never_act_in_any_order() {
     );
     assert_eq!(b.store.saved_retracts().unwrap(), 0);
     // c's retraction after the message.
-    let r2 = c.retract(circle, stamp(), &[b.id], t1.id());
+    let r2 = c.retract(stamp(), &[b.id], t1.id());
     b.hear(std::slice::from_ref(&r2), Some(c.id));
     assert!(b.holds(&t1.id()));
     assert_eq!(
@@ -560,23 +507,23 @@ fn holds_p6_non_party_retractions_never_act_in_any_order() {
     );
     // b's own message to a: c tries to withdraw it from b.
     let mine = b.say(SendTo::Devices(vec![a.id]), "b to a");
-    let r3 = c.retract(circle, stamp(), &[b.id], mine.id());
+    let r3 = c.retract(stamp(), &[b.id], mine.id());
     b.hear(std::slice::from_ref(&r3), Some(c.id));
     assert!(b.holds(&mine.id()));
     assert_eq!(b.delivery(&mine, &a.id), DeliveryState::Waiting);
     // A non-party retraction saved first, then a party's: the party's wins
     // when the message arrives.
     let t2 = a.say(SendTo::Devices(vec![b.id]), "t2");
-    let r4 = c.retract(circle, stamp(), &[b.id], t2.id());
-    let r5 = a.retract(circle, stamp(), &[b.id], t2.id());
+    let r4 = c.retract(stamp(), &[b.id], t2.id());
+    let r5 = a.retract(stamp(), &[b.id], t2.id());
     b.hear(&[r4, r5], None);
     b.hear(std::slice::from_ref(&t2), Some(a.id));
     assert!(!b.holds(&t2.id()));
     assert!(b.store.is_gone(&t2.id()).unwrap());
     // A retraction of a retraction does nothing (the retraction is not
     // even stored by its recipients).
-    let r6 = a.retract(circle, stamp(), &[b.id], t1.id());
-    let r7 = a.retract(circle, stamp(), &[b.id], r6.id());
+    let r6 = a.retract(stamp(), &[b.id], t1.id());
+    let r7 = a.retract(stamp(), &[b.id], r6.id());
     b.hear(std::slice::from_ref(&r7), Some(a.id));
     b.hear(std::slice::from_ref(&r6), Some(a.id));
     assert!(!b.holds(&t1.id()), "r6 still works");
@@ -584,11 +531,10 @@ fn holds_p6_non_party_retractions_never_act_in_any_order() {
 
 /// Deleted or withdrawn messages do not come back: not by a resend, not
 /// by a mailbox replay, not by a third member re-depositing them, not
-/// after the device changed circles.
+/// after the device left the group and was paired again.
 #[test]
 fn holds_p5_nothing_deleted_comes_back() {
     let (a, b, c) = trio();
-    let circle = b.circle();
     let t = a.say(SendTo::Devices(vec![b.id, c.id]), "t");
     b.hear(std::slice::from_ref(&t), Some(a.id));
     c.hear(std::slice::from_ref(&t), Some(a.id));
@@ -618,16 +564,18 @@ fn holds_p5_nothing_deleted_comes_back() {
         .all(|m| m.id() != u.id()));
     b.hear(std::slice::from_ref(&u), None);
     assert!(!b.holds(&u.id()));
-    // After b leaves the circle the record stays; the old message is
-    // refused anyway (other circle now).
-    b.store.append_member_remove(&b.sk, b.id).unwrap();
-    b.store.reset_to_solo(None).unwrap();
-    assert_ne!(b.circle(), circle);
+    // After b leaves the group and is paired again the record stays.
+    b.store.leave(&b.sk, now()).unwrap();
     assert!(b.store.is_gone(&t.id()).unwrap());
-    assert_eq!(
-        b.hear(std::slice::from_ref(&t), None),
-        vec![Verdict::Refused]
-    );
+    b.join(&a);
+    assert!(b.store.is_gone(&t.id()).unwrap());
+    for via in [Some(a.id), None] {
+        assert_eq!(
+            b.hear(std::slice::from_ref(&t), via),
+            vec![Verdict::Received]
+        );
+        assert!(!b.holds(&t.id()));
+    }
 }
 
 /// LIMIT (hint): a saved retraction lives 60 days (design 8.2). A message
@@ -643,13 +591,12 @@ fn holds_p5_nothing_deleted_comes_back() {
 #[test]
 fn limit_p5_a_withdrawal_that_came_first_expires_after_60_days() {
     let (a, b, c) = trio();
-    let circle = b.circle();
     let t = a.say(
         SendTo::Devices(vec![b.id, c.id]),
         "withdrawn before b saw it",
     );
     let t0 = now();
-    let r = c.retract(circle, stamp(), &[a.id, b.id], t.id());
+    let r = c.retract(stamp(), &[a.id, b.id], t.id());
     b.hear_at(std::slice::from_ref(&r), None, t0);
     assert_eq!(b.store.saved_retracts().unwrap(), 1);
     // (Within 60 days the late message would be dropped: see
@@ -686,7 +633,6 @@ fn limit_p5_a_withdrawal_that_came_first_expires_after_60_days() {
 #[test]
 fn fixed_predicted_stamps_no_longer_let_a_party_drop_future_messages() {
     let (a, b, c) = trio();
-    let circle = b.circle();
     // c covers two seconds of a's clock, starting a little ahead (so the
     // spraying is surely over by then), counter 0, in one `Msgs`-sized
     // batch per 1024.
@@ -695,7 +641,6 @@ fn fixed_predicted_stamps_no_longer_let_a_party_drop_future_messages() {
     let targets: Vec<Msg> = (0..WINDOW)
         .map(|i| {
             c.retract(
-                circle,
                 stamp(),
                 &[b.id],
                 ItemId::new(a.id, hlc::compose(start + i, 0)),
@@ -748,14 +693,13 @@ fn fixed_predicted_stamps_no_longer_let_a_party_drop_future_messages() {
 #[test]
 fn defect_l4_a_retraction_stamped_in_the_future_still_drops_predicted_messages() {
     let (a, b, c) = trio();
-    let circle = b.circle();
     const WINDOW: u64 = 2048;
     let start = hlc::wall_ms() + 8_000;
     let targets: Vec<Msg> = (0..WINDOW)
         .map(|i| {
             let target = hlc::compose(start + i, 0);
             // The retraction carries its target's stamp.
-            c.retract(circle, target, &[b.id], ItemId::new(a.id, target))
+            c.retract(target, &[b.id], ItemId::new(a.id, target))
         })
         .collect();
     for chunk in targets.chunks(1024) {
@@ -813,15 +757,14 @@ fn defect_l4_a_retraction_stamped_in_the_future_still_drops_predicted_messages()
 #[test]
 fn fixed_p7_saved_retraction_of_a_removed_party_no_longer_acts() {
     let (a, b, c) = trio();
-    let circle = b.circle();
     // a writes to everybody (c included: a does not know anything yet).
     let old = a.say(SendTo::All, "written before anybody knew");
     // c withdraws it at b before it got there, and is then removed.
-    let r = c.retract(circle, stamp(), &[a.id, b.id], old.id());
+    let r = c.retract(stamp(), &[a.id, b.id], old.id());
     b.hear(std::slice::from_ref(&r), None);
     // c also places a retraction for a's next message, whatever it is.
     let next_stamp = hlc::compose(hlc::wall_ms() + 2_000, 0);
-    let r2 = c.retract(circle, stamp(), &[b.id], ItemId::new(a.id, next_stamp));
+    let r2 = c.retract(stamp(), &[b.id], ItemId::new(a.id, next_stamp));
     b.hear(std::slice::from_ref(&r2), None);
     assert_eq!(b.store.saved_retracts().unwrap(), 1, "r kept, r2 not (L4)");
     b.remove(&c.id);
@@ -865,9 +808,9 @@ fn fixed_p7_saved_retraction_of_a_removed_party_no_longer_acts() {
 /// devices on the list; nothing is passed on), but y's user can pass the
 /// content on to x by hand (copy, forward, "send to all"), which the old
 /// ledger prevented: y could not see a's later content before it learned
-/// of the removal. Over a direct connection y always gets the ledger first
-/// (backlog before messages), so this needs the mailbox, and a removal that
-/// a did not sign itself (a mails only its own ledger operations).
+/// of the removal. Over a direct connection y always gets the roster first
+/// (in the hello), so this needs the mailbox, and a removal that a did not
+/// write itself (a mails the roster only when it changed it itself).
 #[test]
 fn limit_q5_post_removal_content_is_visible_to_a_device_that_has_not_learned() {
     let a = dev("a");
@@ -910,7 +853,7 @@ fn limit_q5_post_removal_content_is_visible_to_a_device_that_has_not_learned() {
 /// be up to 1.25 MiB (`Msg::verify`). `receive_one` stores it (`kind = 0`).
 /// The timeline does not show kind 0, `delete` / `delete_everywhere` say
 /// `NotFound` for it (`visible`), removing the sender does not drop it,
-/// and changing circles keeps every message. No count or byte limit per
+/// and leaving a group keeps every message. No count or byte limit per
 /// sender exists. One misbehaving member (or a thief of its key, before
 /// the removal) fills the disk of every device it can reach with data the
 /// user can neither see nor delete; the only way out is deleting the data
@@ -922,7 +865,6 @@ fn limit_q5_post_removal_content_is_visible_to_a_device_that_has_not_learned() {
 #[test]
 fn fixed_unknown_bodies_no_longer_fill_the_disk() {
     let (a, b, c) = trio();
-    let circle = b.circle();
     // 1 MiB + 200 KiB of text: over the text limit, under the payload limit.
     let filler = "x".repeat(1024 * 1024 + 200 * 1024);
     let mut ids = Vec::new();
@@ -930,7 +872,6 @@ fn fixed_unknown_bodies_no_longer_fill_the_disk() {
     for _ in 0..16 {
         let signed = sign_raw(
             &c.sk,
-            circle,
             stamp(),
             &[b.id],
             false,
@@ -942,7 +883,7 @@ fn fixed_unknown_bodies_no_longer_fill_the_disk() {
         assert!(matches!(Msg::verify(&signed), Err(Error::Protocol(_))));
         // A body of a kind this version does not know (here: none) of the
         // same size budget: acknowledged, not stored.
-        let unknown = sign_raw(&c.sk, circle, stamp(), &[b.id], false, None);
+        let unknown = sign_raw(&c.sk, stamp(), &[b.id], false, None);
         let msg = Msg::verify(&unknown).expect("a valid message");
         assert_eq!(msg.body, MsgBody::Unknown);
         bytes += signed.payload.len();
@@ -966,7 +907,7 @@ fn fixed_unknown_bodies_no_longer_fill_the_disk() {
 /// know (design 5, last paragraph), and every such device becomes a
 /// conversation. One member can put up to 63 made-up devices into each
 /// message; `conversations()` then lists all of them (as members that are
-/// not in the circle, named by their short id) and runs one timeline query
+/// not in the group, named by their short id) and runs one timeline query
 /// per entry. No limit on how many.
 ///
 /// Fixed (18.1 L3): `conversations()` lists only members and devices known
@@ -974,12 +915,10 @@ fn fixed_unknown_bodies_no_longer_fill_the_disk() {
 #[test]
 fn fixed_made_up_recipients_no_longer_flood_the_conversation_list() {
     let (_a, b, c) = trio();
-    let circle = b.circle();
     for _ in 0..10 {
         let mut to: Vec<DeviceId> = (0..63).map(|_| random_device()).collect();
         to.push(b.id);
         let msg = c.forge(
-            circle,
             stamp(),
             &to,
             MsgBody::Text {
@@ -999,13 +938,12 @@ fn fixed_made_up_recipients_no_longer_flood_the_conversation_list() {
 #[test]
 fn holds_saved_retractions_are_bounded_per_sender_and_isolated() {
     let (a, b, c) = trio();
-    let circle = b.circle();
     let t = a.say(SendTo::Devices(vec![b.id]), "t");
-    let honest = a.retract(circle, stamp(), &[b.id], t.id());
+    let honest = a.retract(stamp(), &[b.id], t.id());
     b.hear(std::slice::from_ref(&honest), None);
     // c floods with 5000 retractions of made-up targets.
     let flood: Vec<Msg> = (0..5000u64)
-        .map(|i| c.retract(circle, stamp(), &[b.id], ItemId::new(a.id, 1 + i)))
+        .map(|i| c.retract(stamp(), &[b.id], ItemId::new(a.id, 1 + i)))
         .collect();
     for chunk in flood.chunks(1024) {
         b.hear(chunk, Some(c.id));
@@ -1031,11 +969,9 @@ fn holds_saved_retractions_are_bounded_per_sender_and_isolated() {
 #[test]
 fn limit_far_future_stamp_stays_on_top_for_ever() {
     let (a, b, c) = trio();
-    let circle = b.circle();
     let years = 50 * 365 * DAY_MS;
     let future = hlc::compose(now() + years, 0);
     let msg = c.forge(
-        circle,
         future,
         &[b.id],
         MsgBody::Text {
@@ -1060,7 +996,7 @@ fn limit_far_future_stamp_stays_on_top_for_ever() {
 // ===================================================================
 
 /// An envelope that mixes a valid message with forged ones (bad
-/// signature, non-member, other circle, not for this device, signature of
+/// signature, non-member, not for this device, signature of
 /// another key over the same payload): only the valid one is taken in;
 /// an envelope with nothing valid is an error; a replay changes nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1071,46 +1007,20 @@ async fn holds_p1_envelope_with_mixed_items_keeps_only_valid_ones() {
     pair(&a, &b).await;
     let a_key = key_of(&a.dir());
     let stranger = SecretKey::generate();
-    let circle = b.circle().unwrap().id;
     let text = |t: &str| MsgBody::Text { text: t.into() };
-    let good = Msg::create(&a_key, circle, stamp(), vec![b.id()], false, text("good")).unwrap();
-    let mut bad_sig =
-        Msg::create(&a_key, circle, stamp(), vec![b.id()], false, text("bad")).unwrap();
+    let good = Msg::create(&a_key, stamp(), vec![b.id()], false, text("good")).unwrap();
+    let mut bad_sig = Msg::create(&a_key, stamp(), vec![b.id()], false, text("bad")).unwrap();
     bad_sig.signature[3] ^= 1;
-    let mut other_key = Msg::create(
-        &a_key,
-        circle,
-        stamp(),
-        vec![b.id()],
-        false,
-        text("other key"),
-    )
-    .unwrap();
+    let mut other_key =
+        Msg::create(&a_key, stamp(), vec![b.id()], false, text("other key")).unwrap();
     other_key.signature = stranger
         .sign(&[MSG_DOMAIN, other_key.payload.as_slice()].concat())
         .to_bytes()
         .to_vec();
-    let non_member = Msg::create(
-        &stranger,
-        circle,
-        stamp(),
-        vec![b.id()],
-        false,
-        text("stranger"),
-    )
-    .unwrap();
-    let other_circle = Msg::create(
-        &a_key,
-        CircleId::random(),
-        stamp(),
-        vec![b.id()],
-        false,
-        text("elsewhere"),
-    )
-    .unwrap();
+    let non_member =
+        Msg::create(&stranger, stamp(), vec![b.id()], false, text("stranger")).unwrap();
     let not_for_b = Msg::create(
         &a_key,
-        circle,
         stamp(),
         vec![DeviceId::from(stranger.public())],
         false,
@@ -1121,14 +1031,13 @@ async fn holds_p1_envelope_with_mixed_items_keeps_only_valid_ones() {
         bad_sig.clone(),
         other_key.clone(),
         non_member.clone(),
-        other_circle.clone(),
         not_for_b.clone(),
         good.clone(),
     ];
-    let sealed = envelope::seal(&[], &all, &b.id(), envelope::MAX_ENVELOPE_BYTES).unwrap();
+    let sealed = envelope::seal(None, &all, &b.id(), envelope::MAX_ENVELOPE_BYTES).unwrap();
     assert!(b.ingest_envelope(&sealed).unwrap(), "something new");
     assert!(b.holds(good.id()));
-    for m in &all[..5] {
+    for m in &all[..4] {
         assert!(b.debug_message(m.id()).is_none(), "{:?}", m.body);
     }
     // Replayed: nothing new, no duplicate. (The call reports `NotMember`
@@ -1138,11 +1047,11 @@ async fn holds_p1_envelope_with_mixed_items_keeps_only_valid_ones() {
     assert_eq!(b.texts(), vec!["good"]);
     assert_eq!(b.debug_msg_count(), 1);
     // Only invalid items: an error, nothing stored.
-    let junk = envelope::seal(&[], &all[..5], &b.id(), envelope::MAX_ENVELOPE_BYTES).unwrap();
+    let junk = envelope::seal(None, &all[..4], &b.id(), envelope::MAX_ENVELOPE_BYTES).unwrap();
     assert!(b.ingest_envelope(&junk).is_err());
     // An envelope sealed for somebody else cannot be opened.
     let for_a = envelope::seal(
-        &[],
+        None,
         std::slice::from_ref(&good),
         &a.id(),
         envelope::MAX_ENVELOPE_BYTES,

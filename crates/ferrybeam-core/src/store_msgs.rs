@@ -573,7 +573,8 @@ pub(super) fn cancel_to_non_members(tx: &Transaction<'_>, me: DeviceId) -> Resul
          (SELECT subject FROM roster WHERE current = 1 AND status = 2)",
         [],
     )?;
-    const OUT: &str = "recipient NOT IN (SELECT subject FROM roster WHERE current = 1 AND status = 1)";
+    const OUT: &str =
+        "recipient NOT IN (SELECT subject FROM roster WHERE current = 1 AND status = 1)";
     let any = tx
         .prepare_cached(&format!(
             "SELECT 1 FROM deliveries WHERE state IN (1, 2) AND {OUT} LIMIT 1"
