@@ -20,6 +20,11 @@ import 'widgets/platform_icon.dart';
 /// side rail on wide windows. Also the one place that turns [Notice]s into
 /// snackbars, dialogs and system notifications.
 class AppShell extends StatefulWidget {
+  /// Switches to the settings page (from a file entry whose state comes
+  /// from a setting).
+  static void openSettings(BuildContext context) =>
+      context.findAncestorStateOfType<_AppShellState>()?._go(2);
+
   const AppShell({
     super.key,
     this.diagnosticsBuilder,
@@ -122,7 +127,7 @@ class _AppShellState extends State<AppShell> {
       final text = share.text?.trim();
       if (text != null && text.isNotEmpty) await controller.sendText(text);
     } on BackendException catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text(e.message)));
+      if (mounted) showErrorSnackBar(context, e.code, e.message);
       return;
     }
     messenger.showSnackBar(
@@ -212,9 +217,7 @@ class _AppShellState extends State<AppShell> {
         }
         _showPairingDialog(request);
       case ErrorNotice(:final code, :final message):
-        messenger.showSnackBar(
-          SnackBar(content: Text(localizedError(l, code) ?? message)),
-        );
+        showErrorSnackBar(context, code, message);
     }
   }
 
@@ -658,6 +661,7 @@ class _StartFailed extends StatefulWidget {
 
 class _StartFailedState extends State<_StartFailed> {
   bool _busy = false;
+  bool _details = false;
 
   Future<void> _reset() async {
     final l = L10n.of(context);
@@ -704,12 +708,19 @@ class _StartFailedState extends State<_StartFailed> {
               textAlign: TextAlign.center,
               style: context.text.titleSmall,
             ),
-            const SizedBox(height: 12),
-            SelectableText(
-              widget.error,
-              textAlign: TextAlign.center,
-              style: context.text.bodySmall,
-            ),
+            const SizedBox(height: 8),
+            // The raw error is for troubleshooting, one tap away.
+            if (_details)
+              SelectableText(
+                widget.error,
+                textAlign: TextAlign.center,
+                style: context.text.bodySmall,
+              )
+            else
+              TextButton(
+                onPressed: () => setState(() => _details = true),
+                child: Text(l.errDetails),
+              ),
             if (widget.recoverable) ...[
               const SizedBox(height: 20),
               FilledButton(

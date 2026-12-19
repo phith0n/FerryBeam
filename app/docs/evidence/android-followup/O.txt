@@ -1,17 +1,17 @@
-﻿2026-11-16T02:14:49.641143 FB_TEST ready id=565b203c18a60c901d024997d99d58febf6350d87dc016f731a18de996409a01 name=PC-O members=1
-2026-11-16T02:14:50.675712 FB_TEST relay policy set to offline; relay in use: none
-2026-11-16T02:14:50.679713 FB_TEST ticket written to C:\Users\anywhere\AppData\Local\Temp\fb-android-followup\ticket-offline.txt
-2026-11-16T02:14:51.817814 FB_TEST pairing request from Pixel 8 (android)
-2026-11-16T02:14:53.396799 FB_TEST pairing accepted
-2026-11-16T02:14:53.398313 FB_TEST peer 0da2cafa33 is direct
-2026-11-16T02:14:53.722599 FB_TEST peer Pixel 8 connected via direct
-2026-11-16T02:14:53.729629 FB_TEST sent text "offline 你好"
-2026-11-16T02:14:53.744696 FB_TEST timeline +text from this device: "offline 你好"
-2026-11-16T02:14:53.809815 FB_TEST sent files C:\Users\anywhere\AppData\Local\Temp\fb-android-followup\src\offline-W-30M.bin (round 1); prepared in 77 ms
-2026-11-16T02:14:53.810815 FB_TEST timeline +file from this device: offline-W-30M.bin size=31457280 state=local path=C:\Users\anywhere\AppData\Local\Temp\fb-android-followup\src\offline-W-30M.bin
-2026-11-16T02:14:54.528801 FB_TEST upload done item=565b203c#4 bytes=31457280/31457280 via=direct
-2026-11-16T02:14:55.569195 FB_TEST timeline +text from peer: "offline_hello_from_Pixel"
-2026-11-16T02:14:55.569195 FB_TEST received text from Pixel 8: "offline_hello_from_Pixel"
-2026-11-16T02:14:55.627758 FB_TEST timeline +file from peer: offline-P-30M.bin size=31457280 state=queued path=null
-2026-11-16T02:14:55.627758 FB_TEST received file entry offline-P-30M.bin size=31457280 state=queued
-2026-11-16T02:14:57.536558 FB_TEST download done offline-P-30M.bin size=31457280 elapsed_ms=893 MiB/s=33.6 via=direct saved=C:\Users\anywhere\AppData\Local\Temp\fb-android-followup\O\downloads\offline-P-30M.bin
+﻿2026-11-16T03:11:47.804906 FB_TEST ready id=be101346467199bce02f3f46cf98b322088e50c6afadc3a959de64596ae3f7f1 name=PC-O members=1
+2026-11-16T03:11:48.858827 FB_TEST relay policy set to offline; relay in use: none
+2026-11-16T03:11:48.863238 FB_TEST ticket written to C:\Users\anywhere\AppData\Local\Temp\fb-android-followup\ticket-offline.txt
+2026-11-16T03:11:49.763880 FB_TEST pairing request from Pixel 8 (android)
+2026-11-16T03:11:51.311911 FB_TEST pairing accepted
+2026-11-16T03:11:51.312914 FB_TEST peer c700180aa3 is direct
+2026-11-16T03:11:51.372600 FB_TEST peer Pixel 8 connected via direct
+2026-11-16T03:11:51.373593 FB_TEST sent text "offline 你好"
+2026-11-16T03:11:51.375593 FB_TEST timeline +text from this device: "offline 你好"
+2026-11-16T03:11:51.415040 FB_TEST sent files C:\Users\anywhere\AppData\Local\Temp\fb-android-followup\src\offline-W-30M.bin (round 1); prepared in 41 ms
+2026-11-16T03:11:51.416040 FB_TEST timeline +file from this device: offline-W-30M.bin size=31457280 state=local path=C:\Users\anywhere\AppData\Local\Temp\fb-android-followup\src\offline-W-30M.bin
+2026-11-16T03:11:52.348076 FB_TEST upload done item=be101346#4 bytes=31457280/31457280 via=direct
+2026-11-16T03:11:53.548627 FB_TEST timeline +text from peer: "offline_hello_from_Pixel"
+2026-11-16T03:11:53.548627 FB_TEST received text from Pixel 8: "offline_hello_from_Pixel"
+2026-11-16T03:11:53.622621 FB_TEST timeline +file from peer: offline-P-30M.bin size=31457280 state=queued path=null
+2026-11-16T03:11:53.622621 FB_TEST received file entry offline-P-30M.bin size=31457280 state=queued
+2026-11-16T03:11:55.601568 FB_TEST download done offline-P-30M.bin size=31457280 elapsed_ms=967 MiB/s=31.0 via=direct saved=C:\Users\anywhere\AppData\Local\Temp\fb-android-followup\O\downloads\offline-P-30M.bin

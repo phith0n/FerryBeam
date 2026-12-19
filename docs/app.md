@@ -186,6 +186,66 @@ Android 清单加了 `android:allowBackup="false"`：设备身份不应随备份
 | 7 | 核心库安全重做（60a7c33）之后 | 桥接层补 `SendPreparing`；旧数据目录不兼容（见上）；`leave_circle` / 被移除后时间线保留；中转策略改由发送方执行（条目的"等待直连 / 需要确认"可能来自发送方的判定）；移除设备在极少数情况下会让本机也需要重新配对（确认框文案已说明） |
 | 6 | 发送方没有上传进度 | 已提供 `UploadProgress` / `uploads()`，应用已接上（前台服务）；Android 上的效果未实测 |
 
+### 连接设置与用词：面向不懂技术的用户（2026-11-16）
+
+原则：用户只需要知道"连上没有、传到哪了还要多久、慢或传不了时能做什么"。任何地方都有默认值，默认就是最优；首次启动不让用户选任何东西。
+
+**设置页**：只有一行"连接方式：自动（推荐）——FerryBeam 会自动选择最快的方式连接你的设备。"高级设置默认折叠，里面是：
+
+- 连接服务器：自动（默认）/ FerryBeam 官方中转 / iroh 公共中转 / 自定义中转（地址校验 + "测试连接"，探测 `GET /generate_204`，先 HTTPS 后 HTTP 80）/ 不连接，仅局域网。"自动"= 构建参数 `FB_OFFICIAL_RELAY` 非空就用官方，否则用 iroh 公共中转。官方未开通时那一项显示"尚未开通"且不能选。
+- 文件经慢速线路（中转）传输：自动（默认）/ 每次先问我 / 不允许，只在直连时传。
+- 信箱与推送服务器地址。
+
+高级设置的值不是默认时，"连接方式"显示"自定义"并提供"恢复默认"。切换会重启网络端点、连接断开几秒；有传输在进行时先确认。界面组件：`ui/settings/connection_settings.dart`（`ConnectionSection`、`ServerChoice`、`SlowLineChoice`；`ServerChoice` 不依赖设置页，可放进以后的首次启动页）。
+
+**与核心库的对应**（`backend/connection_choice.dart`；核心库未改）：
+
+| 连接服务器 | 文件经慢速线路 | 核心 `relay_policy` | 核心 `relay_url` | 应用自己记的（`<数据目录>/ui-prefs.json`） |
+|---|---|---|---|---|
+| 自动 | 自动 | `default` | 官方地址（已开通）或空 | — |
+| 官方 / iroh 公共 | … | … | 官方地址 / 空 | `explicitServer`：区分"手选的"和"自动选中的同一个" |
+| 自定义 | … | … | 用户地址 | — |
+| 任一 | 每次先问我 | `default` | （同上） | `slowLineRule = askLarge`（与"自动"同为 `default`，只能由应用区分） |
+| 任一 | 不允许 | `direct_only` | （同上） | — |
+| 不连接，仅局域网 | （记住的值） | `offline` | 保持原值 | `slowLineRule`：切回联网时恢复 |
+
+反推覆盖核心能存的所有组合（含命令行端或旧版本写下的）：`offline` 一律是"仅局域网"；非官方的地址一律是"自定义"；官方已开通时空地址是"iroh 公共"。组件测试 `test/connection_choice_test.dart` 对每种组合做往返。
+
+旧设计 → 新设计：
+
+| 旧（第二阶段） | 新 |
+|---|---|
+| 中转策略"大文件先问我"（`default`） | 高级 → 文件经慢速线路"自动"（默认，应用代答）或"每次先问我" |
+| 中转策略"文件只在直连时传"（`direct_only`） | 高级 → 文件经慢速线路"不允许，只在直连时传" |
+| 中转策略"完全不使用服务器"（`offline`） | 高级 → 连接服务器"不连接，仅局域网" |
+| 服务器 → 中转服务器（裸输入框） | 高级 → 连接服务器：自动 / 官方 / iroh 公共 / 自定义（带校验和测试） |
+| 服务器 → 信箱与推送服务器 | 高级里同名一项 |
+
+**大文件不再弹窗**（自动模式）：核心库对不小于 `relay_confirm_threshold`（20 MiB，桥接函数 `relay_confirm_threshold()` 取核心默认值）的文件发"需要确认走中转"时，应用代答：
+
+- 文件不超过上限 → `confirm_relay(true)`，条目显示"当前线路较慢，预计还需 X。把两台设备连到同一个 Wi-Fi 会快很多。"预计时间用实测速度（2 秒窗口）粗粒度显示；速度低于 50 KB/s 或超过 48 小时就说"较长时间"。
+- 超过上限 → `confirm_relay(false)`，条目显示"这个文件太大，当前线路传不了。把两台设备连到同一个 Wi-Fi 就能传，到时会自动开始。"按 `docs/core-api.md` 5.6，`confirm_relay(false)` 后状态为 `WaitingDirect`，路径变直连后核心库自动开始（读文档得出；FakeBackend 组件测试模拟了这一点；**真实核心库上未实测**，同一台电脑上造不出中转路径）。
+- 上限取值：`backend/relay_limits.dart` 的 `relayFileLimit`（可替换的取值来源）；默认实现 `BuildRelayFileLimit` 读构建参数 `FB_RELAY_MAX_FILE_MB`（默认 100）。官方中转与 iroh 公共中转都按此上限（都是限速共享线路）；自定义中转不设上限。以后改由服务端下发时只换这个取值来源。提示文字的句子结构允许在末尾追加一个操作入口（以后的升级入口），本次没有任何付费相关文字。
+- "每次先问我"时才出现询问（文字含大小和预计时间：用最近一次中转传输的实测速度，没有就说"较长时间"）；"不允许"时条目显示"正在等待更快的线路……按你的设置，文件只在两台设备能直接连接时传"，并有"更改设置"一步跳到设置页。
+- 启动时补答：界面启动前核心库已经在等回答的文件，`AppController.init` 也会按同样规则代答。
+
+**用词对照**（主界面、通知、错误提示；高级设置和"连接详情"页保留技术词）：
+
+| 旧 | 新（中文） | 新（English） |
+|---|---|---|
+| 直连 / 中转 / 离线 | 已连接 / 已连接，速度较慢 / 未连接 | Connected / Connected, slower / Not connected |
+| 票据 | 配对码 | pairing code |
+| 走中转 / 等直连 | 现在就传（较慢）/ 等更快的线路 | Send now (slower) / Wait for a faster line |
+| 「X」现在只能经中转连接… | 「X」现在只能通过较慢的线路连接… | X can only be reached over a slow line… |
+| 已暂停，等与「X」直连后继续 | 正在等待更快的线路，连上后自动继续 | Waiting for a faster line… |
+| 设备圈 | （不再出现）"和另一台设备连在一起" | linked with the other one |
+| 连接自检 | 连接详情 | Connection details |
+| 错误码 / 英文原始错误 | 每个错误码一句"发生了什么、怎么办"；原始信息在"详细信息"里 | same |
+
+错误码全部有文案（`ui/format.dart` 的 `localizedError`），未知码显示"出了点问题，没有完成。请稍后再试。"；提示条带"详细信息"按钮，弹出原始 `code` 与英文信息。启动失败页的原始错误也收进"详细信息"。
+
+**待验证**：同一设备圈里不同设备选不同中转（每台设备把自己的中转地址告诉其他成员）是否能互通——没有测过，界面上既不暗示"必须一致"也不暗示"可以随意混用"；真实核心库上"不允许"时文件在中转路径上等待、`confirm_relay(false)` 后线路变快自动开始——同一台电脑上造不出中转路径，留到有真实跨网络环境（或核心库测试钩子）时测；`iroh 公共` ↔ `自定义` 切换后重新连上（自定义需要一台真实中转）。
+
 ## 4. 运行、测试、截图
 
 每条命令前先加载环境（`. D:\pro\anysend\scripts\env.ps1`）。以下都在 `app/` 下执行。
@@ -307,6 +367,8 @@ B 上线开始接收，`.fbpart` 超过 30% 时强杀 B、再启动 B，等它�
 iroh 的路径事件（`iroh::_events::path::open / set_status / abandoned`）显示同一连接上有多个本机地址候选
 （Hyper-V / WSL 虚拟网卡 172.x、192.168.29.x、192.168.227.x 与 Wi-Fi 192.168.1.103），被选中的路径不变，其余被设为 `Backup` 或放弃。
 原始数据：`app/docs/evidence/windows-idle-paths-A.txt`、`windows-idle-paths-B.txt`（公网地址已打码）。
+
+界面截图（假后端、真实字体）：`$env:FB_SHOTS="1"; flutter test test\screenshots_test.dart`，输出 `docs/screenshots/ux-*.png`（时间线三种连接状态与慢速线路条目、设置折叠 / 展开、添加设备两页，中英文 × 浅深色 × 宽窄屏）。不需要构建 Windows 包。
 
 Android 截图用 `adb exec-out screencap -p`（只在 FerryBeam 处于前台时；存进仓库前裁掉状态栏）。
 诊断页会把公网 IPv4 后两段、全局 IPv6 后六组打码。
@@ -458,6 +520,15 @@ Android 截图用 `adb exec-out screencap -p`（只在 FerryBeam 处于前台时
 | 命令行端 ↔ 手机 | PASS | 命令行端常驻 `accept` 手机的加入请求；双向文字、25 MiB 双向文件哈希一致 |
 | 无网络时 mDNS 告警是否已被压掉 | 未验证 | 需要手机断网，不能由我们改网络设置 |
 | 分享菜单的 `content://` 路径、多文件分享、确认框外观、扫码 | 未验证 | 需要人手操作（手工检查清单） |
+
+**成员模型重做后的回归（2026-11-16 03:02，核心 497114d，界面已改为自动 / 高级设置）**：pair、flap（空闲 330 秒 + 3 轮 40 MiB，无跳变、0 次询问）、
+release 速度（Windows → 手机 120 MiB 15.5 MiB/s；手机 → Windows 110 MiB 36 MiB/s）、上传时前台服务、双向强杀续传（重启后 15 秒 / 6 秒完成）、
+仅局域网全新配对与互传全部 PASS，哈希一致。`security` 第一次 FAIL 是脚本问题（启动日志被手机的日志环形缓冲冲掉，已改为从头流式记录），
+`cli` 第一次手机加入命令行端超时（`pairing_unreachable`，20 秒），**两项重跑都 PASS**；命令行端那次超时的原因没有查清，属偶发。
+收尾时重装默认 APK 被 **Google Play 保护机制的弹窗**拦住（"要发送应用以进行安全检查吗？"），需要用户本人选择，我们没有点；
+因此手机上目前装的是**带测试钩子**的 release 包（数据已清空、测试文件已删）。用户处理弹窗后执行
+`adb install -r app\build\hooks\app-release-default.apk`，再 `pm clear app.ferrybeam` 并重新授予通知权限。原始结论：
+`app/docs/evidence/android-followup/summary-run-0302.txt`（第一次完整运行）与 `summary.txt`（重跑）。
 
 另外观察到：手机上 iroh 报了 4 次 `The relay is rate-limiting this endpoint`（n0 公共中转对本端限速），都在大文件传完之后，不影响直连传输。
 

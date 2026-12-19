@@ -8,6 +8,8 @@ import 'package:flutter/widgets.dart';
 import 'app.dart';
 import 'backend/backend.dart';
 import 'backend/fake_backend.dart';
+import 'backend/connection_choice.dart';
+import 'backend/relay_choice.dart';
 import 'backend/rust_backend.dart';
 import 'dev/flags.dart';
 import 'dev/test_hooks.dart';
@@ -80,7 +82,21 @@ Future<void> main(List<String> args) async {
     ),
   );
 
+  // A fresh install (no identity yet) starts on FerryBeam's own relay when
+  // the build names one; otherwise the core's default (iroh's public relays)
+  // stays. Existing installations keep whatever the user chose.
+  final freshInstall =
+      config.dataDir.isNotEmpty &&
+      !File('${config.dataDir}${Platform.pathSeparator}identity.key')
+          .existsSync();
   await controller.init(config);
+  if (freshInstall && kOfficialRelay.isNotEmpty) {
+    // "Automatic" means the official relay in builds that have one.
+    await controller.updateConnection(
+      server: ServerMode.auto,
+      rule: SlowLineRule.auto,
+    );
+  }
 
   if (kTestHooks && options.hooks.any) {
     unawaited(

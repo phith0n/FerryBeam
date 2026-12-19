@@ -325,3 +325,13 @@ release 体积：arm64 单 ABI 的 release APK 52 MB；debug APK（三个 ABI、
 | 21 | Windows debug 包里仍能搜到钩子字符串 | debug 是 JIT，`kernel_blob.bin` 含全部源码；摇树只看 release（`data/app.so`、APK 的 `libapp.so`） |
 | 22 | 命令行端与图形端配对失败：`join failed code=protocol message=protocol error: operation must name its predecessor` | 命令行端二进制是核心库操作格式改变之前编的；核心库格式变了以后 `cargo build --release -p ferrybeam-cli` 重新编译再测 |
 | 23 | 核心库数据库格式不兼容、不迁移，旧数据目录启动报 `storage` | 应用启动页提供"清除本机数据并重新开始"；测试机手动删数据目录，手机 `pm clear app.ferrybeam` 后重新 `pm grant … POST_NOTIFICATIONS` |
+
+### 7.3 真机回归脚本的坑（2026-11-16）
+
+| # | 现象 | 解决 |
+|---|---|---|
+| 24 | `android_followup.ps1 -Phases security,cli` 用 `powershell -File` 调用时只当作一个字符串 `"security,cli"`，没有阶段被执行 | 用 `powershell -Command "& '.\tool\android_followup.ps1' -Phases security,cli"` |
+| 25 | 在当前 PowerShell 里直接 `& .\tool\android_followup.ps1 …` 时，adb 写到 stderr 的普通警告（`Activity not started …`）变成终止错误 | 用单独的 `powershell` 进程运行脚本 |
+| 26 | 中断脚本后再跑，`Remove-Item` 报日志文件被占用 | 残留的 `adb logcat` 子进程；按命令行（含 `logcat`）结束它，不要动 adb server |
+| 27 | `security` 阶段偶尔找不到 `ignoring launch options` | 手机日志环形缓冲在十几秒内就把启动日志冲掉；改为从清数据之后开始流式记录 |
+| 28 | `adb install` 卡住不返回 | 手机弹出 Google Play 保护机制"要发送应用以进行安全检查吗？"，需要用户本人选择；脚本不要替用户点 |

@@ -19,24 +19,6 @@ class L10nZh extends L10n {
   String get navSettings => '设置';
 
   @override
-  String get routeDirect => '直连';
-
-  @override
-  String get routeRelay => '中转';
-
-  @override
-  String get routeOffline => '离线';
-
-  @override
-  String get routeDirectDetail => '设备之间直接连接';
-
-  @override
-  String get routeRelayDetail => '经中转服务器连接，速度受限';
-
-  @override
-  String get routeOfflineDetail => '现在连不上';
-
-  @override
   String lastSeen(String ago) {
     return '上次在线：$ago';
   }
@@ -127,15 +109,6 @@ class L10nZh extends L10n {
   }
 
   @override
-  String get errPairingInterrupted => '配对还没完成连接就断了。请生成新的二维码再试一次。';
-
-  @override
-  String get errMailboxFull => '有台设备离线太久，它在服务器上的信箱满了。它重新上线后会自动补齐。';
-
-  @override
-  String get errMailboxForbidden => '服务器拒绝转交给某台设备（它可能已被移除或尚未登记），等直接连上后会自动补齐。';
-
-  @override
   String get shareConfirmTitle => '发送到你的所有设备？';
 
   @override
@@ -165,6 +138,368 @@ class L10nZh extends L10n {
 
   @override
   String get clear => '清除';
+
+  @override
+  String get relayOfficial => 'FerryBeam 官方中转';
+
+  @override
+  String get relayOfficialUnavailable => '尚未开通';
+
+  @override
+  String get relayIroh => 'iroh 公共中转';
+
+  @override
+  String get relayIrohBody =>
+      '由 FerryBeam 所用的联网组件 iroh 的开发方免费提供，有限速，不保证一直可用，适合试用。';
+
+  @override
+  String get relayCustom => '自定义中转';
+
+  @override
+  String get relayCustomBody => '使用你自己部署的中转服务器。';
+
+  @override
+  String get relayCustomUse => '使用这个地址';
+
+  @override
+  String get relayCustomTest => '测试连接';
+
+  @override
+  String get relayUrlEmpty => '请填写你的中转服务器地址。';
+
+  @override
+  String get relayUrlNotHttps =>
+      '地址要以 https:// 开头，例如 https://relay.example.com';
+
+  @override
+  String get relayUrlInvalid => '这不是有效的网址。';
+
+  @override
+  String get relayUrlHasQuery => '请去掉地址里 ? 或 # 及其后面的部分。';
+
+  @override
+  String get relayTesting => '正在测试…';
+
+  @override
+  String relayTestOk(int ms) {
+    return '连接正常，$ms 毫秒内有响应。';
+  }
+
+  @override
+  String get relayTestNotFound => '找不到这个域名。';
+
+  @override
+  String get relayTestTimeout => '等了 6 秒没有响应。';
+
+  @override
+  String get relayTestCertificate => '证书无效，无法建立安全连接。';
+
+  @override
+  String relayTestStatus(int status) {
+    return '服务器有响应（$status），但不像是中转服务器。';
+  }
+
+  @override
+  String get relayTestUnreachable => '连不上这台服务器。';
+
+  @override
+  String get relaySwitchNote => '切换后所有连接会断开几秒，然后自动重连。';
+
+  @override
+  String get relaySwitchTitle => '现在切换中转服务器？';
+
+  @override
+  String get relaySwitchBusy => '有文件正在传输。切换时连接会断开几秒，传输会暂停，重连后从中断的地方继续。';
+
+  @override
+  String get relaySwitchConfirm => '切换';
+
+  @override
+  String get errInsufficientSpace => '磁盘空间不足。腾出空间后点「重试」，会从中断的地方继续。';
+
+  @override
+  String get errTooLarge => '这个文件超过 64 GiB，超出了单个文件的上限，无法传输。';
+
+  @override
+  String get fileHashMismatch => '收到的内容和原文件对不上，已经丢弃，可以重试。';
+
+  @override
+  String get changeSetting => '更改设置';
+
+  @override
+  String get errNotSynced => '这台设备还没和其他设备同步完，请稍后再试。';
+
+  @override
+  String get settingsConnectionSection => '连接';
+
+  @override
+  String get connectionMode => '连接方式';
+
+  @override
+  String get connectionAuto => '自动（推荐）';
+
+  @override
+  String get connectionAutoBody => 'FerryBeam 会自动选择最快的方式连接你的设备。';
+
+  @override
+  String get connectionCustom => '自定义';
+
+  @override
+  String get connectionCustomBody => '你在高级设置里改过连接方式。';
+
+  @override
+  String get advancedSettings => '高级设置';
+
+  @override
+  String get advancedServer => '连接服务器';
+
+  @override
+  String get advancedServerIntro =>
+      '两台设备不在同一个网络时，经这台服务器（中转）互相找到并传输数据。它只转发加密后的数据，看不到内容。';
+
+  @override
+  String get serverAuto => '自动';
+
+  @override
+  String get serverAutoBody => '开通了 FerryBeam 官方中转就用它，否则用 iroh 公共中转。';
+
+  @override
+  String get relayOfficialBody => '由 FerryBeam 运营，有限速，只转发加密后的数据。';
+
+  @override
+  String get serverLanOnly => '不连接，仅局域网';
+
+  @override
+  String get serverLanOnlyBody => '不连接任何服务器，只能和同一个 Wi-Fi 或局域网里的设备互传。';
+
+  @override
+  String get advancedSlowLine => '文件经慢速线路（中转）传输';
+
+  @override
+  String get slowLineIntro => '两台设备不能直接连接时，数据要绕经中转服务器，速度慢得多。文字消息很小，总是可以这样传。';
+
+  @override
+  String get slowAuto => '自动';
+
+  @override
+  String slowAutoBody(String limit) {
+    return '不超过 $limit 的文件自动经中转传；更大的文件等到有更快的线路时再传。用你自己的中转服务器时不限大小。';
+  }
+
+  @override
+  String get slowAsk => '每次先问我';
+
+  @override
+  String slowAskBody(String size) {
+    return '超过 $size 的文件经中转传之前先问你，由你决定。';
+  }
+
+  @override
+  String get slowDirectOnly => '不允许，只在直连时传';
+
+  @override
+  String get slowDirectOnlyBody => '文件等到两台设备能直接连接时再传，例如在同一个 Wi-Fi 下。';
+
+  @override
+  String get slowLanOnly => '选了「不连接，仅局域网」时不使用。';
+
+  @override
+  String get settingsDiagnostics => '连接详情';
+
+  @override
+  String get settingsDiagnosticsHint => '这台设备的网络地址，以及和每台设备之间走的是哪种线路。';
+
+  @override
+  String get probeTitle => '连接详情';
+
+  @override
+  String get routeDirect => '已连接';
+
+  @override
+  String get routeRelay => '已连接，速度较慢';
+
+  @override
+  String get routeOffline => '未连接';
+
+  @override
+  String get routeDirectDetail => '连接良好，全速传输。';
+
+  @override
+  String get routeRelayDetail => '能传，但比较慢。两台设备连到同一个 Wi-Fi 会快很多。';
+
+  @override
+  String get routeOfflineDetail => '现在连不上。确认那台设备开着 FerryBeam 并且联网。';
+
+  @override
+  String get useRelay => '现在就传（较慢）';
+
+  @override
+  String get waitForDirect => '等更快的线路';
+
+  @override
+  String fileSlowQuestion(String device, String size, String eta) {
+    return '「$device」现在只能通过较慢的线路连接。这个文件有 $size，预计要 $eta。现在就传吗？';
+  }
+
+  @override
+  String get fileWaitingFaster => '正在等待更快的线路，连上后自动继续。';
+
+  @override
+  String get fileWaitingFasterSetting =>
+      '正在等待更快的线路。按你的设置，文件只在两台设备能直接连接时传，例如在同一个 Wi-Fi 下。';
+
+  @override
+  String get fileTooLargeForSlowLine =>
+      '这个文件太大，当前线路传不了。把两台设备连到同一个 Wi-Fi 就能传，到时会自动开始。';
+
+  @override
+  String fileSlowEta(String eta) {
+    return '当前线路较慢，预计还需 $eta。把两台设备连到同一个 Wi-Fi 会快很多。';
+  }
+
+  @override
+  String get fileSlowLong => '当前线路较慢，可能需要较长时间。把两台设备连到同一个 Wi-Fi 会快很多。';
+
+  @override
+  String get etaUnderMinute => '不到 1 分钟';
+
+  @override
+  String etaMinutes(int n) {
+    return '$n 分钟';
+  }
+
+  @override
+  String etaHours(int n) {
+    return '$n 小时';
+  }
+
+  @override
+  String get etaLong => '较长时间';
+
+  @override
+  String notifyRelayBody(Object name, Object size) {
+    return '$name（$size）现在只能通过较慢的线路传输。';
+  }
+
+  @override
+  String get pairInviteBody =>
+      '在另一台设备上打开 FerryBeam，点「加入另一台设备」，扫这个二维码；或者把下面的配对码复制过去。';
+
+  @override
+  String get pairCopyTicket => '复制配对码';
+
+  @override
+  String get pairTicketCopied => '配对码已复制';
+
+  @override
+  String get pairTicketFailed => '没能生成配对码，请重试。';
+
+  @override
+  String get pairNewCode => '换一个新的配对码';
+
+  @override
+  String get pairJoinBody => '这台设备会和另一台设备连在一起。这台设备上已有的内容会保留，并同步过去。';
+
+  @override
+  String get pairOrPaste => '或者粘贴配对码';
+
+  @override
+  String get pairInvalidTicket => '这不是 FerryBeam 的配对码。请在另一台设备上重新复制。';
+
+  @override
+  String get pairJoinFailed =>
+      '连不上另一台设备。请确认它开着 FerryBeam、二维码还显示在屏幕上；两台设备在同一个 Wi-Fi 下最容易成功。';
+
+  @override
+  String get pairRequestBody => '只有当你刚刚在那台设备上扫了码或粘贴了配对码时，才点「允许」。';
+
+  @override
+  String get scanNoPermission => '扫码需要用摄像头。请在系统设置里允许，或者改用粘贴配对码。';
+
+  @override
+  String get scanUnavailable => '摄像头不可用，请改用粘贴配对码。';
+
+  @override
+  String get errDetails => '详细信息';
+
+  @override
+  String get errGeneric => '出了点问题，没有完成。请稍后再试。';
+
+  @override
+  String get errInvalidArgument => '没有完成：有内容不符合要求，请检查后再试。';
+
+  @override
+  String get errTicketExpired => '这个配对码已经过期。请在另一台设备上换一个新的。';
+
+  @override
+  String get errTicketRefused => '另一台设备不接受这个配对码，它可能已经用过了。请换一个新的配对码再试。';
+
+  @override
+  String get errPairingRejected => '另一台设备拒绝了这次加入。';
+
+  @override
+  String get errPairingTimeout => '另一台设备一直没有回应。请在它上面点「允许」，再试一次。';
+
+  @override
+  String get errPairingInterrupted => '配对没有完成，连接中途断了。请在另一台设备上换一个新的配对码再试。';
+
+  @override
+  String get errAlreadyPaired => '这台设备已经和其他设备配对过了，不能再加入另一组设备。';
+
+  @override
+  String get errNotMember => '那台设备已经不在你的设备列表里了。';
+
+  @override
+  String get errNotFound => '找不到这条内容，它可能已被删除。';
+
+  @override
+  String get errInvalidState => '现在不能这样做，请稍后再试。';
+
+  @override
+  String get errAlreadyRunning => 'FerryBeam 已经在运行了。请先关掉另一个 FerryBeam。';
+
+  @override
+  String get errTooLargeGeneric => '内容太大了，无法发送。';
+
+  @override
+  String get errSourceGone => '原文件已被移动或删除，没法传了。';
+
+  @override
+  String get errIdentity => '读不出这台设备的身份信息。';
+
+  @override
+  String get errStorage => '读不出这台设备上保存的数据。';
+
+  @override
+  String get errIo => '读写文件时出错。请确认空间足够，并且保存位置可以写入。';
+
+  @override
+  String get errNetwork => '网络出了问题。请检查网络连接后再试。';
+
+  @override
+  String get errProtocol => '另一台设备发来的数据看不懂，可能两边的 FerryBeam 版本不同。请把两台都更新到最新版。';
+
+  @override
+  String get errCrypto => '收到的一条内容无法验证，已忽略。';
+
+  @override
+  String get errUnsupported => '这个功能还不能用。';
+
+  @override
+  String get errShutdown => 'FerryBeam 正在关闭。';
+
+  @override
+  String get errRemoved => '这台设备已被你的另一台设备移除。之前的内容都还在；需要的话可以重新配对。';
+
+  @override
+  String get errNoSource => '暂时没有设备能提供这个文件。发送它的设备上线后会自动继续。';
+
+  @override
+  String get errMailboxFull => '有一台设备很久没上线，暂时存不下更多内容。它上线后会自动补齐，你不用做什么。';
+
+  @override
+  String get errMailboxForbidden =>
+      '有一台设备暂时收不到新内容。它和这台设备连上后会自动补齐；如果它已被移除，可以忽略。';
 
   @override
   String get retry => '重试';
@@ -238,12 +573,6 @@ class L10nZh extends L10n {
   String get resume => '继续下载';
 
   @override
-  String get useRelay => '走中转';
-
-  @override
-  String get waitForDirect => '等直连';
-
-  @override
   String get showInFolder => '在文件夹中显示';
 
   @override
@@ -254,16 +583,6 @@ class L10nZh extends L10n {
   @override
   String fileWaitingFor(String device) {
     return '等待「$device」上线';
-  }
-
-  @override
-  String fileRelayQuestion(String device, String size) {
-    return '「$device」现在只能经中转连接，速度受限。这个文件有 $size。';
-  }
-
-  @override
-  String fileWaitingDirect(String device) {
-    return '已暂停，等与「$device」直连后继续';
   }
 
   @override
@@ -324,10 +643,6 @@ class L10nZh extends L10n {
   String get pairJoinTab => '加入另一台设备';
 
   @override
-  String get pairInviteBody =>
-      '在新设备上打开 FerryBeam，选择「加入另一台设备」，然后扫描这个二维码，或粘贴下面的票据。';
-
-  @override
   String get pairInviteFootnote => '新设备加入前，这里会先请你确认。';
 
   @override
@@ -336,25 +651,7 @@ class L10nZh extends L10n {
   }
 
   @override
-  String get pairNewCode => '换一个新的二维码';
-
-  @override
-  String get pairCopyTicket => '复制票据';
-
-  @override
-  String get pairTicketCopied => '票据已复制';
-
-  @override
-  String get pairTicketFailed => '没能生成配对二维码。';
-
-  @override
-  String get pairJoinBody => '这台设备会离开现在的设备圈，加入对方的。这台设备上已有的时间线会保留，并同步给新的设备圈。';
-
-  @override
   String get pairScan => '扫描二维码';
-
-  @override
-  String get pairOrPaste => '或者粘贴票据';
 
   @override
   String get pairJoin => '加入';
@@ -366,18 +663,9 @@ class L10nZh extends L10n {
   String get pairJoined => '已加入，设备正在同步。';
 
   @override
-  String get pairInvalidTicket => '这不是 FerryBeam 的票据。请在另一台设备上重新复制。';
-
-  @override
-  String get pairJoinFailed => '连不上另一台设备。请确认它的二维码还显示在屏幕上。';
-
-  @override
   String pairRequestTitle(String device) {
     return '「$device」请求加入';
   }
-
-  @override
-  String get pairRequestBody => '只有当你刚刚亲手在那台设备上扫码或粘贴了票据时，才应允许。';
 
   @override
   String get pairAccept => '允许';
@@ -387,33 +675,6 @@ class L10nZh extends L10n {
 
   @override
   String get scanHint => '将摄像头对准另一台设备上显示的二维码';
-
-  @override
-  String get scanNoPermission => '扫码需要使用摄像头。请在系统设置里允许，或者改用粘贴票据。';
-
-  @override
-  String get scanUnavailable => '摄像头不可用，请改用粘贴票据。';
-
-  @override
-  String get settingsRelaySection => '设备之间只能经中转连接时';
-
-  @override
-  String get policyStandard => '大文件先问我';
-
-  @override
-  String get policyStandardBody => '文字和 20 MB 以下的文件直接走中转；更大的文件会暂停，等你决定。';
-
-  @override
-  String get policyDirectOnly => '文件只在直连时传';
-
-  @override
-  String get policyDirectOnlyBody => '文字仍然经中转同步；文件要等两台设备直接连上才开始传。';
-
-  @override
-  String get policyOffline => '完全不使用服务器';
-
-  @override
-  String get policyOfflineBody => '任何内容都不会离开你的局域网。设备只有在同一个 Wi-Fi 或热点下才能互相发现。';
 
   @override
   String get settingsDownloadSection => '接收文件';
@@ -439,15 +700,6 @@ class L10nZh extends L10n {
   String get settingsDownloadDir => '文件保存位置';
 
   @override
-  String get settingsServerSection => '服务器';
-
-  @override
-  String get settingsRelayUrl => '中转服务器';
-
-  @override
-  String get settingsRelayUrlHint => '填写你自建的 iroh 中转地址。留空则使用默认中转。';
-
-  @override
   String get settingsServerUrl => '信箱与推送服务器';
 
   @override
@@ -461,9 +713,6 @@ class L10nZh extends L10n {
 
   @override
   String get settingsUrlInvalid => '请输入以 https:// 开头的地址';
-
-  @override
-  String get settingsServerUnused => '选择「完全不使用服务器」时，这里的设置不生效。';
 
   @override
   String get settingsComputerSection => '这台电脑';
@@ -481,12 +730,6 @@ class L10nZh extends L10n {
   String settingsVersion(String version) {
     return '版本 $version';
   }
-
-  @override
-  String get settingsDiagnostics => '连接自检';
-
-  @override
-  String get settingsDiagnosticsHint => '启动网络层，看看它能连到哪里。';
 
   @override
   String get settingsLicenses => '开源许可';
@@ -509,20 +752,12 @@ class L10nZh extends L10n {
   String get notifyRelayTitle => '有一个大文件在等你决定';
 
   @override
-  String notifyRelayBody(String name, String size) {
-    return '$name（$size）现在只能经中转传输。';
-  }
-
-  @override
   String transferCount(int count) {
     return '$count 个文件';
   }
 
   @override
   String get transferWaiting => '等待连接';
-
-  @override
-  String get probeTitle => '连接自检';
 
   @override
   String get probeRun => '重新运行';

@@ -78,6 +78,10 @@ abstract interface class FerryBeamBackend {
   /// `node.delete(item)`: tombstone the entry for the whole circle.
   Future<void> delete(ItemId item);
 
+  /// Files at least this large ask before they travel over a relay under
+  /// the `default` policy (the core's `Tuning::relay_confirm_threshold`).
+  int get relayConfirmThreshold;
+
   /// `node.settings()`.
   Future<NodeSettings> settings();
 

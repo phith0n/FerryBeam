@@ -122,16 +122,19 @@ if ($Phases -contains 'security') {
   Note "security: hook strings in the normal APK: [$($inDefault -join ', ')]; in the hooks APK: [$($inHooks -join ', ')]"
   Adb install -r (Resolve-Path $DefaultApk).Path | Out-Null
   Reset-Phone
-  $uid = ((Adb shell pm list packages -U $Pkg) -replace '.*uid:', '').Trim()
-  Adb logcat -c
+  # Stream the app's log from the start: on a busy phone the ring buffer can
+  # drop the start-up lines before a later `logcat -d`.
+  Start-PhoneLog "$Work\phone-security.log"
+  Start-Sleep -Seconds 1
   Adb shell "am start -n $Pkg/.MainActivity --es fb_args '--data-dir=/data/user/0/$Pkg/files/evil --auto-accept --log-timeline --ticket-out=/sdcard/Download/fb-evil-ticket.txt'" | Out-Null
   Start-Sleep -Seconds 12
   Adb shell "am start -a android.intent.action.SEND -t application/octet-stream --eu android.intent.extra.STREAM 'file:///data/user/0/$Pkg/files/kek.bin' -n $Pkg/.MainActivity" | Out-Null
   Start-Sleep -Seconds 3
   Adb shell "am start -a android.intent.action.SEND -t application/octet-stream --eu android.intent.extra.STREAM 'content://$Pkg.androidx-startup/x' -n $Pkg/.MainActivity" | Out-Null
   Start-Sleep -Seconds 3
-  $log = (Adb logcat -d --uid=$uid) -join "`n"
-  $log | Set-Content -Encoding utf8 "$Work\phone-security.log"
+  Start-Sleep -Seconds 2
+  Stop-PhoneLog
+  $log = Get-Content -Raw -Encoding UTF8 "$Work\phone-security.log"
   $ignored = ($log -match 'ignoring launch options') -and ($log -notmatch 'FB_TEST')
   $noTicket = -not ((Adb shell "ls /sdcard/Download/fb-evil-ticket.txt 2>/dev/null") -match 'fb-evil')
   $refused = ([regex]::Matches($log, 'refused 1 shared item')).Count

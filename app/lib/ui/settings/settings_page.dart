@@ -1,12 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../../backend/backend.dart';
 import '../../l10n/gen/l10n.dart';
 import '../../theme/theme.dart';
 import '../format.dart';
 import '../scope.dart';
 import '../widgets/page_frame.dart';
-import '../widgets/route_glyph.dart';
+import 'connection_settings.dart';
 
 const appVersion = '0.1.0';
 
@@ -47,22 +46,39 @@ class _SettingsPageState extends State<SettingsPage> {
     return PageFrame(
       title: l.navSettings,
       children: [
-        SectionLabel(l.settingsRelaySection),
-        PaperCard(
-          child: Column(
-            children: [
-              for (final (i, policy) in RelayPolicy.values.indexed) ...[
-                if (i > 0) const Divider(indent: 52),
-                _PolicyOption(
-                  policy: policy,
-                  selected: settings.relayPolicy == policy,
-                  onTap: () => app.updateSettings(
-                    settings.copyWith(relayPolicy: policy),
+        // One line by default ("Automatic"); everything technical sits in
+        // the closed "Advanced settings" panel. See
+        // backend/connection_choice.dart for the mapping onto the core.
+        SectionLabel(l.settingsConnectionSection),
+        ConnectionSection(
+          advancedExtra: [
+            const SizedBox(height: 20),
+            PaperCard(
+              child: Column(
+                children: [
+                  _SettingRow(
+                    title: l.settingsServerUrl,
+                    subtitle: settings.serverUrl ?? l.settingsDefault,
+                    subtitleMono: settings.serverUrl != null,
+                    trailing: TextButton(
+                      onPressed: () => _editUrl(
+                        context,
+                        title: l.settingsServerUrl,
+                        hint: l.settingsServerUrlHint,
+                        current: settings.serverUrl,
+                        onSaved: (url) => app.updateSettings(
+                          url == null
+                              ? settings.copyWith(clearServerUrl: true)
+                              : settings.copyWith(serverUrl: url),
+                        ),
+                      ),
+                      child: Text(l.change),
+                    ),
                   ),
-                ),
-              ],
-            ],
-          ),
+                ],
+              ),
+            ),
+          ],
         ),
         const SizedBox(height: 24),
         SectionLabel(l.settingsDownloadSection),
@@ -104,57 +120,6 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
         ),
         const SizedBox(height: 24),
-        SectionLabel(l.settingsServerSection),
-        PaperCard(
-          child: Column(
-            children: [
-              _SettingRow(
-                title: l.settingsRelayUrl,
-                subtitle: settings.relayUrl ?? l.settingsDefault,
-                subtitleMono: settings.relayUrl != null,
-                trailing: TextButton(
-                  onPressed: () => _editUrl(
-                    context,
-                    title: l.settingsRelayUrl,
-                    hint: l.settingsRelayUrlHint,
-                    current: settings.relayUrl,
-                    onSaved: (url) => app.updateSettings(
-                      url == null
-                          ? settings.copyWith(clearRelayUrl: true)
-                          : settings.copyWith(relayUrl: url),
-                    ),
-                  ),
-                  child: Text(l.change),
-                ),
-              ),
-              const Divider(indent: 16),
-              _SettingRow(
-                title: l.settingsServerUrl,
-                subtitle: settings.serverUrl ?? l.settingsDefault,
-                subtitleMono: settings.serverUrl != null,
-                trailing: TextButton(
-                  onPressed: () => _editUrl(
-                    context,
-                    title: l.settingsServerUrl,
-                    hint: l.settingsServerUrlHint,
-                    current: settings.serverUrl,
-                    onSaved: (url) => app.updateSettings(
-                      url == null
-                          ? settings.copyWith(clearServerUrl: true)
-                          : settings.copyWith(serverUrl: url),
-                    ),
-                  ),
-                  child: Text(l.change),
-                ),
-              ),
-            ],
-          ),
-        ),
-        if (settings.relayPolicy == RelayPolicy.offline)
-          Padding(
-            padding: const EdgeInsets.only(top: 8, left: 2),
-            child: Text(l.settingsServerUnused, style: context.text.bodySmall),
-          ),
         if (platform.isDesktop) ...[
           const SizedBox(height: 24),
           SectionLabel(l.settingsComputerSection),
@@ -321,110 +286,6 @@ class _UrlDialogState extends State<_UrlDialog> {
         ),
         FilledButton(onPressed: _save, child: Text(l.save)),
       ],
-    );
-  }
-}
-
-class _PolicyOption extends StatelessWidget {
-  const _PolicyOption({
-    required this.policy,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final RelayPolicy policy;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final l = L10n.of(context);
-    final c = context.fb;
-    final (title, body, route) = switch (policy) {
-      RelayPolicy.standard => (
-        l.policyStandard,
-        l.policyStandardBody,
-        PeerConnection.relay,
-      ),
-      RelayPolicy.directOnly => (
-        l.policyDirectOnly,
-        l.policyDirectOnlyBody,
-        PeerConnection.direct,
-      ),
-      RelayPolicy.offline => (
-        l.policyOffline,
-        l.policyOfflineBody,
-        PeerConnection.offline,
-      ),
-    };
-    return Semantics(
-      inMutuallyExclusiveGroup: true,
-      checked: selected,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(top: 1),
-                child: _RadioDot(selected: selected),
-              ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            title,
-                            style: context.text.titleSmall!.copyWith(
-                              fontSize: 15,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        RouteGlyph(
-                          route,
-                          width: 26,
-                          color: selected ? null : c.inkFaint,
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    Text(body, style: context.text.bodySmall),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _RadioDot extends StatelessWidget {
-  const _RadioDot({required this.selected});
-
-  final bool selected;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.fb;
-    return Container(
-      width: 20,
-      height: 20,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        border: Border.all(
-          color: selected ? c.ink : c.inkFaint,
-          width: selected ? 6 : 1.5,
-        ),
-      ),
     );
   }
 }

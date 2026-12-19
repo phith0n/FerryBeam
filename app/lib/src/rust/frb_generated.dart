@@ -69,7 +69,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1172156019;
+  int get rustContentHash => 1447975097;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -186,6 +186,8 @@ abstract class RustLibApi extends BaseApi {
   Future<FbDirs> crateApiNodeDefaultDirs();
 
   Future<void> crateApiNodeInitApp();
+
+  PlatformInt64 crateApiNodeRelayConfirmThreshold();
 
   RustArcIncrementStrongCountFnType get rust_arc_increment_strong_count_FbNode;
 
@@ -1174,6 +1176,28 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiNodeInitAppConstMeta =>
       const TaskConstMeta(debugName: "init_app", argNames: []);
+
+  @override
+  PlatformInt64 crateApiNodeRelayConfirmThreshold() {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 29)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_i_64,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiNodeRelayConfirmThresholdConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiNodeRelayConfirmThresholdConstMeta =>
+      const TaskConstMeta(debugName: "relay_confirm_threshold", argNames: []);
 
   RustArcIncrementStrongCountFnType
   get rust_arc_increment_strong_count_FbNode => wire

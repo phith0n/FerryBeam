@@ -2,9 +2,12 @@ import 'dart:async';
 
 import 'package:ferrybeam/app.dart';
 import 'package:ferrybeam/backend/backend.dart';
+import 'package:ferrybeam/backend/relay_limits.dart';
+import 'package:ferrybeam/backend/connection_choice.dart';
 import 'package:ferrybeam/backend/fake_backend.dart';
 import 'package:ferrybeam/launch_options.dart';
 import 'package:ferrybeam/platform/platform_services.dart';
+import 'package:ferrybeam/platform/relay_probe.dart';
 import 'package:ferrybeam/state/app_controller.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -30,13 +33,14 @@ Future<Harness> pumpApp(
   Size size = const Size(1200, 900),
   bool desktop = true,
   int tab = 0,
+  ConnectionPrefs prefs = const ConnectionPrefs(),
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
 
   final backend = FakeBackend(autoSimulate: false);
-  final controller = AppController(backend);
+  final controller = AppController(backend)..connectionPrefs = prefs;
   final platform = NoopPlatformServices(
     isDesktop: desktop,
     isAndroid: !desktop,
@@ -79,9 +83,9 @@ void main() {
       final h = await pumpApp(tester);
 
       expect(find.text('Pixel 8'), findsWidgets);
-      expect(find.text('Direct'), findsWidgets);
-      expect(find.text('Relay'), findsWidgets);
-      expect(find.text('Offline'), findsWidgets);
+      expect(find.text('Connected'), findsWidgets);
+      expect(find.text('Connected, slower'), findsWidgets);
+      expect(find.text('Not connected'), findsWidgets);
       expect(find.textContaining('480 216'), findsOneWidget);
 
       await h.close(tester);
@@ -98,42 +102,6 @@ void main() {
 
       expect(find.text('hello from the test'), findsOneWidget);
       expect(h.controller.items.last, isA<TextItem>());
-
-      await h.close(tester);
-    });
-
-    testWidgets('a large file on the relay asks, and the answer is passed on', (
-      tester,
-    ) async {
-      final h = await pumpApp(tester);
-
-      // The seeded 1.2 GB file comes from the laptop, which is on the relay.
-      final asking = h.controller.items.whereType<FileItem>().singleWhere(
-        (f) => f.state == FileState.awaitingRelayConfirm,
-      );
-      expect(find.text('Use the relay'), findsOneWidget);
-
-      await tester.tap(find.text('Wait for direct'));
-      await tester.pump();
-      await tester.pump();
-
-      final after = h.controller.items.whereType<FileItem>().singleWhere(
-        (f) => f.id == asking.id,
-      );
-      expect(after.state, FileState.awaitingDirect);
-      expect(find.text('Use the relay'), findsNothing);
-
-      // The path turns direct: the transfer starts without being asked.
-      h.backend.simulatePeerState(FakeBackend.laptopId, PeerConnection.direct);
-      await tester.pump();
-      await tester.pump();
-      expect(
-        h.controller.items
-            .whereType<FileItem>()
-            .singleWhere((f) => f.id == asking.id)
-            .state,
-        FileState.transferring,
-      );
 
       await h.close(tester);
     });
@@ -169,7 +137,12 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(find.text('Send to all your devices?'), findsOneWidget);
-      await tester.tap(find.text('Cancel'));
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('Cancel'),
+        ),
+      );
       await tester.pump();
       await tester.pump();
       expect(h.controller.items.length, before);
@@ -241,22 +214,255 @@ void main() {
       await tester.pump();
 
       expect(find.textContaining('ferrybeam:pair:'), findsOneWidget);
-      expect(find.text('Copy ticket'), findsOneWidget);
+      expect(find.text('Copy pairing code'), findsOneWidget);
+
+      await h.close(tester);
+    });
+  });
+
+  group('slow line', () {
+    testWidgets('automatic: a file over the limit waits without asking', (
+      tester,
+    ) async {
+      final h = await pumpApp(tester);
+
+      // The seeded 1.2 GB file from the laptop (on the relay) is over the
+      // 100 MB limit: nobody is asked, it waits for a faster line.
+      final big = h.controller.items.whereType<FileItem>().firstWhere(
+        (f) => f.size > 1000000000 && f.state == FileState.awaitingDirect,
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Send now (slower)'), findsNothing);
+      expect(_file(h, big.id).state, FileState.awaitingDirect);
+      expect(
+        find.textContaining('This file is too large for the current line'),
+        findsOneWidget,
+      );
+
+      // The line gets faster: it starts by itself.
+      h.backend.simulatePeerState(FakeBackend.laptopId, PeerConnection.direct);
+      await tester.pump();
+      await tester.pump();
+      expect(_file(h, big.id).state, FileState.transferring);
+
+      await h.close(tester);
+    });
+
+    testWidgets('automatic: a file within the limit goes over the relay', (
+      tester,
+    ) async {
+      final h = await pumpApp(tester);
+      final id = h.backend.simulateIncomingFile(
+        FakeBackend.laptopId,
+        'scan.pdf',
+        50 << 20,
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text('Send now (slower)'), findsNothing);
+      expect(_file(h, id).state, FileState.transferring);
+      expect(_file(h, id).via, PeerConnection.relay);
+      expect(find.textContaining('The line is slow right now'), findsWidgets);
+
+      await h.close(tester);
+    });
+
+    testWidgets('the limit comes from a replaceable source', (tester) async {
+      relayFileLimit = const _FixedLimit(10 << 20);
+      addTearDown(() => relayFileLimit = const BuildRelayFileLimit());
+      final h = await pumpApp(tester);
+      final id = h.backend.simulateIncomingFile(
+        FakeBackend.laptopId,
+        'scan.pdf',
+        50 << 20,
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(_file(h, id).state, FileState.awaitingDirect);
+
+      await h.close(tester);
+    });
+
+    testWidgets('your own relay has no size limit', (tester) async {
+      final h = await pumpApp(tester);
+      await h.controller.updateConnection(
+        server: ServerMode.custom,
+        customUrl: 'https://relay.example.com',
+      );
+      final id = h.backend.simulateIncomingFile(
+        FakeBackend.laptopId,
+        'movie.mkv',
+        1500 << 20,
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(_file(h, id).state, FileState.transferring);
+
+      await h.close(tester);
+    });
+
+    testWidgets('"ask me each time" asks, and the answer is passed on', (
+      tester,
+    ) async {
+      final h = await pumpApp(
+        tester,
+        prefs: const ConnectionPrefs(rule: SlowLineRule.askLarge),
+      );
+
+      final asking = h.controller.items.whereType<FileItem>().singleWhere(
+        (f) => f.state == FileState.awaitingRelayConfirm,
+      );
+      expect(find.text('Send now (slower)'), findsOneWidget);
+
+      await tester.tap(find.text('Wait for a faster line'));
+      await tester.pump();
+      await tester.pump();
+      expect(_file(h, asking.id).state, FileState.awaitingDirect);
+      expect(find.text('Send now (slower)'), findsNothing);
+
+      h.backend.simulatePeerState(FakeBackend.laptopId, PeerConnection.direct);
+      await tester.pump();
+      await tester.pump();
+      expect(_file(h, asking.id).state, FileState.transferring);
 
       await h.close(tester);
     });
   });
 
   group('settings', () {
-    testWidgets('changing the relay policy reaches the backend', (
+    testWidgets('one line by default; advanced settings start closed', (
       tester,
     ) async {
-      final h = await pumpApp(tester, tab: 2);
+      final h = await pumpApp(tester, tab: 2, size: const Size(1200, 2600));
 
-      await tester.tap(find.text('Files only on a direct connection'));
+      expect(find.text('Automatic (recommended)'), findsOneWidget);
+      expect(find.text('Use default'), findsNothing);
+      expect(find.text('Connection server'), findsNothing);
+      // No technical words before the advanced settings are opened.
+      expect(find.textContaining('relay'), findsNothing);
+
+      await tester.tap(find.byKey(const ValueKey('advanced-toggle')));
+      await tester.pump();
+      expect(find.text('Automatic'), findsNWidgets(2));
+      expect(find.text('FerryBeam relay'), findsOneWidget);
+      expect(find.text('Not available yet'), findsOneWidget);
+      expect(find.text('iroh public relays'), findsOneWidget);
+      expect(find.text('Your own relay'), findsOneWidget);
+      expect(find.text('None, local network only'), findsOneWidget);
+      expect(find.text('Ask me each time'), findsOneWidget);
+      expect(find.text('Never, only over a direct connection'), findsOneWidget);
+      // Option names only, no relay host names.
+      expect(find.textContaining('iroh.link'), findsNothing);
+
+      await h.close(tester);
+    });
+
+    testWidgets('a changed advanced setting shows "Custom" and can be undone', (
+      tester,
+    ) async {
+      final h = await pumpApp(tester, tab: 2, size: const Size(1200, 2600));
+      await tester.tap(find.byKey(const ValueKey('advanced-toggle')));
       await tester.pump();
 
+      final never = find.text('Never, only over a direct connection');
+      await tester.ensureVisible(never);
+      await tester.tap(never);
+      await tester.pump();
+      await _confirmSwitchIfAsked(tester);
       expect((await h.backend.settings()).relayPolicy, RelayPolicy.directOnly);
+      expect(find.text('Custom'), findsOneWidget);
+
+      await tester.ensureVisible(find.text('Use default'));
+      await tester.tap(find.text('Use default'));
+      await tester.pump();
+      await _confirmSwitchIfAsked(tester);
+      expect((await h.backend.settings()).relayPolicy, RelayPolicy.standard);
+      expect(h.controller.connection!.isDefault, isTrue);
+      expect(find.text('Automatic (recommended)'), findsOneWidget);
+
+      await h.close(tester);
+    });
+
+    testWidgets('local network only greys the slow-line rule out and '
+        'going back restores it', (tester) async {
+      final h = await pumpApp(tester, tab: 2, size: const Size(1200, 2600));
+      await h.controller.updateConnection(
+        server: ServerMode.auto,
+        rule: SlowLineRule.askLarge,
+      );
+      await tester.tap(find.byKey(const ValueKey('advanced-toggle')));
+      await tester.pump();
+
+      final lan = find.text('None, local network only');
+      await tester.ensureVisible(lan);
+      await tester.tap(lan);
+      await tester.pump();
+      await _confirmSwitchIfAsked(tester);
+      expect((await h.backend.settings()).relayPolicy, RelayPolicy.offline);
+      expect(find.textContaining('is selected.'), findsOneWidget);
+
+      // The rule cannot be changed while local only.
+      final never = find.text('Never, only over a direct connection');
+      await tester.ensureVisible(never);
+      await tester.tap(never);
+      await tester.pump();
+      expect(h.controller.connection!.rule, SlowLineRule.askLarge);
+
+      // Back online: "ask me" comes back.
+      final auto = find.byKey(const ValueKey('server-auto'));
+      await tester.ensureVisible(auto);
+      await tester.tap(auto);
+      await tester.pump();
+      await _confirmSwitchIfAsked(tester);
+      expect((await h.backend.settings()).relayPolicy, RelayPolicy.standard);
+      expect(h.controller.connection!.rule, SlowLineRule.askLarge);
+      expect(h.controller.connection!.server, ServerMode.auto);
+
+      await h.close(tester);
+    });
+
+    testWidgets('a custom relay address is checked, tested, then applied', (
+      tester,
+    ) async {
+      relayProber = (uri) async =>
+          const RelayProbeOk(Duration(milliseconds: 42));
+      addTearDown(() => relayProber = probeRelay);
+      final h = await pumpApp(tester, tab: 2, size: const Size(1200, 2600));
+      await tester.tap(find.byKey(const ValueKey('advanced-toggle')));
+      await tester.pump();
+
+      await tester.ensureVisible(find.text('Your own relay'));
+      await tester.tap(find.text('Your own relay'));
+      await tester.pump();
+      final field = find.byKey(const ValueKey('relay-custom-field'));
+      expect(field, findsOneWidget);
+
+      await tester.enterText(field, 'http://relay.example.com');
+      await tester.ensureVisible(find.text('Use this address'));
+      await tester.tap(find.text('Use this address'));
+      await tester.pump();
+      expect(find.textContaining('has to start with https://'), findsOneWidget);
+      expect((await h.backend.settings()).relayUrl, isNull);
+
+      await tester.enterText(field, 'https://relay.example.com');
+      await tester.tap(find.text('Test connection'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Reachable. It answered in 42 ms.'), findsOneWidget);
+
+      await tester.tap(find.text('Use this address'));
+      await tester.pump();
+      // The fake backend has transfers running, so the switch is confirmed.
+      expect(find.text('Switch relay now?'), findsOneWidget);
+      await _confirmSwitchIfAsked(tester);
+      expect(
+        (await h.backend.settings()).relayUrl,
+        'https://relay.example.com',
+      );
+      expect(h.controller.connection!.server, ServerMode.custom);
 
       await h.close(tester);
     });
@@ -268,7 +474,7 @@ void main() {
     final h = await pumpApp(tester, size: const Size(420, 900), desktop: false);
 
     expect(find.byType(NavigationBar), findsOneWidget);
-    expect(find.text('Direct'), findsWidgets);
+    expect(find.text('Connected'), findsWidgets);
 
     await tester.tap(find.text('Devices'));
     await tester.pump();
@@ -276,4 +482,26 @@ void main() {
 
     await h.close(tester);
   });
+}
+
+/// The fake backend always has transfers running, so switching asks first.
+Future<void> _confirmSwitchIfAsked(WidgetTester tester) async {
+  final button = find.text('Switch');
+  if (button.evaluate().isNotEmpty) {
+    await tester.tap(button);
+    await tester.pump();
+    await tester.pump();
+  }
+}
+
+FileItem _file(Harness h, ItemId id) =>
+    h.controller.items.whereType<FileItem>().singleWhere((f) => f.id == id);
+
+class _FixedLimit implements RelayFileLimit {
+  const _FixedLimit(this.bytes);
+
+  final int bytes;
+
+  @override
+  int? maxBytes(ServerMode server) => bytes;
 }

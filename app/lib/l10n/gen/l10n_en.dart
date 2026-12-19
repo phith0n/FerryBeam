@@ -19,24 +19,6 @@ class L10nEn extends L10n {
   String get navSettings => 'Settings';
 
   @override
-  String get routeDirect => 'Direct';
-
-  @override
-  String get routeRelay => 'Relay';
-
-  @override
-  String get routeOffline => 'Offline';
-
-  @override
-  String get routeDirectDetail => 'Connected device to device';
-
-  @override
-  String get routeRelayDetail => 'Connected through the relay, speed limited';
-
-  @override
-  String get routeOfflineDetail => 'Not reachable right now';
-
-  @override
   String lastSeen(String ago) {
     return 'Last seen $ago';
   }
@@ -151,18 +133,6 @@ class L10nEn extends L10n {
   }
 
   @override
-  String get errPairingInterrupted =>
-      'The connection dropped before pairing finished. Make a new code and try again.';
-
-  @override
-  String get errMailboxFull =>
-      'A device has been offline for a long time and its server mailbox is full. It will catch up when it is back online.';
-
-  @override
-  String get errMailboxForbidden =>
-      'The server would not deliver to a device. It may have been removed or not be set up yet; it will catch up over a direct connection.';
-
-  @override
   String get shareConfirmTitle => 'Send to all your devices?';
 
   @override
@@ -194,6 +164,423 @@ class L10nEn extends L10n {
 
   @override
   String get clear => 'Clear';
+
+  @override
+  String get relayOfficial => 'FerryBeam relay';
+
+  @override
+  String get relayOfficialUnavailable => 'Not available yet';
+
+  @override
+  String get relayIroh => 'iroh public relays';
+
+  @override
+  String get relayIrohBody =>
+      'Free relays from the makers of iroh, the networking library FerryBeam is built on. Speed-limited and not guaranteed to stay up. Fine for trying FerryBeam out.';
+
+  @override
+  String get relayCustom => 'Your own relay';
+
+  @override
+  String get relayCustomBody => 'A relay server you run yourself.';
+
+  @override
+  String get relayCustomUse => 'Use this address';
+
+  @override
+  String get relayCustomTest => 'Test connection';
+
+  @override
+  String get relayUrlEmpty => 'Enter the address of your relay server.';
+
+  @override
+  String get relayUrlNotHttps =>
+      'The address has to start with https://, for example https://relay.example.com';
+
+  @override
+  String get relayUrlInvalid => 'This is not a valid web address.';
+
+  @override
+  String get relayUrlHasQuery => 'Leave out anything from ? or # onwards.';
+
+  @override
+  String get relayTesting => 'Testing…';
+
+  @override
+  String relayTestOk(int ms) {
+    return 'Reachable. It answered in $ms ms.';
+  }
+
+  @override
+  String get relayTestNotFound => 'This domain name does not exist.';
+
+  @override
+  String get relayTestTimeout => 'No answer within 6 seconds.';
+
+  @override
+  String get relayTestCertificate =>
+      'Its certificate is not valid, so a secure connection is not possible.';
+
+  @override
+  String relayTestStatus(int status) {
+    return 'A server answered ($status), but it does not behave like a relay.';
+  }
+
+  @override
+  String get relayTestUnreachable => 'Could not reach this server.';
+
+  @override
+  String get relaySwitchNote =>
+      'Switching drops every connection for a few seconds; they come back on their own.';
+
+  @override
+  String get relaySwitchTitle => 'Switch relay now?';
+
+  @override
+  String get relaySwitchBusy =>
+      'Files are on their way. Switching drops the connections for a few seconds; the transfers pause and then continue where they stopped.';
+
+  @override
+  String get relaySwitchConfirm => 'Switch';
+
+  @override
+  String get errInsufficientSpace =>
+      'Not enough disk space. Free up some space and tap Try again; it picks up where it stopped.';
+
+  @override
+  String get errTooLarge =>
+      'This file is larger than 64 GiB, the most FerryBeam can send in one file.';
+
+  @override
+  String get fileHashMismatch =>
+      'What arrived did not match the original, so it was thrown away. Try again.';
+
+  @override
+  String get changeSetting => 'Change setting';
+
+  @override
+  String get errNotSynced =>
+      'This device has not finished syncing with your other devices yet. Try again in a moment.';
+
+  @override
+  String get settingsConnectionSection => 'Connection';
+
+  @override
+  String get connectionMode => 'How devices connect';
+
+  @override
+  String get connectionAuto => 'Automatic (recommended)';
+
+  @override
+  String get connectionAutoBody =>
+      'FerryBeam picks the fastest way to reach your devices by itself.';
+
+  @override
+  String get connectionCustom => 'Custom';
+
+  @override
+  String get connectionCustomBody =>
+      'You changed how devices connect in the advanced settings.';
+
+  @override
+  String get advancedSettings => 'Advanced settings';
+
+  @override
+  String get advancedServer => 'Connection server';
+
+  @override
+  String get advancedServerIntro =>
+      'When two devices are not on the same network, they find each other and exchange data through this server (a relay). It only passes on encrypted data and cannot read it.';
+
+  @override
+  String get serverAuto => 'Automatic';
+
+  @override
+  String get serverAutoBody =>
+      'Uses the FerryBeam relay when it is available, otherwise the iroh public relays.';
+
+  @override
+  String get relayOfficialBody =>
+      'Run by FerryBeam, with a speed limit. It only passes on encrypted data.';
+
+  @override
+  String get serverLanOnly => 'None, local network only';
+
+  @override
+  String get serverLanOnlyBody =>
+      'No servers at all. Only devices on the same Wi-Fi or local network can reach each other.';
+
+  @override
+  String get advancedSlowLine => 'Files over a slow line (relay)';
+
+  @override
+  String get slowLineIntro =>
+      'When two devices cannot connect directly, data takes the long way through the relay, which is much slower. Text messages are small and always may.';
+
+  @override
+  String get slowAuto => 'Automatic';
+
+  @override
+  String slowAutoBody(String limit) {
+    return 'Files up to $limit go through the relay by themselves; larger ones wait for a faster line. No size limit on your own relay server.';
+  }
+
+  @override
+  String get slowAsk => 'Ask me each time';
+
+  @override
+  String slowAskBody(String size) {
+    return 'Before a file over $size goes through the relay, you decide.';
+  }
+
+  @override
+  String get slowDirectOnly => 'Never, only over a direct connection';
+
+  @override
+  String get slowDirectOnlyBody =>
+      'Files wait until the two devices can connect directly, for example on the same Wi-Fi.';
+
+  @override
+  String get slowLanOnly =>
+      'Not used while “None, local network only” is selected.';
+
+  @override
+  String get settingsDiagnostics => 'Connection details';
+
+  @override
+  String get settingsDiagnosticsHint =>
+      'This device’s network addresses and the kind of line each device is on.';
+
+  @override
+  String get probeTitle => 'Connection details';
+
+  @override
+  String get routeDirect => 'Connected';
+
+  @override
+  String get routeRelay => 'Connected, slower';
+
+  @override
+  String get routeOffline => 'Not connected';
+
+  @override
+  String get routeDirectDetail => 'Good connection, full speed.';
+
+  @override
+  String get routeRelayDetail =>
+      'Works, but slower. Both devices on the same Wi-Fi is much faster.';
+
+  @override
+  String get routeOfflineDetail =>
+      'Can’t reach it now. Check that FerryBeam is open on it and it is online.';
+
+  @override
+  String get useRelay => 'Send now (slower)';
+
+  @override
+  String get waitForDirect => 'Wait for a faster line';
+
+  @override
+  String fileSlowQuestion(String device, String size, String eta) {
+    return '$device can only be reached over a slow line right now. This file is $size; expect about $eta. Send it now?';
+  }
+
+  @override
+  String get fileWaitingFaster =>
+      'Waiting for a faster line; it continues by itself.';
+
+  @override
+  String get fileWaitingFasterSetting =>
+      'Waiting for a faster line. Your setting sends files only when the two devices can connect directly, for example on the same Wi-Fi.';
+
+  @override
+  String get fileTooLargeForSlowLine =>
+      'This file is too large for the current line. Put both devices on the same Wi-Fi and it starts by itself.';
+
+  @override
+  String fileSlowEta(String eta) {
+    return 'The line is slow right now; about $eta to go. Both devices on the same Wi-Fi is much faster.';
+  }
+
+  @override
+  String get fileSlowLong =>
+      'The line is slow right now, so this may take a while. Both devices on the same Wi-Fi is much faster.';
+
+  @override
+  String get etaUnderMinute => 'less than a minute';
+
+  @override
+  String etaMinutes(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n minutes',
+      one: '1 minute',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String etaHours(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n hours',
+      one: '1 hour',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get etaLong => 'a long time';
+
+  @override
+  String notifyRelayBody(Object name, Object size) {
+    return '$name ($size) can only come over a slow line right now.';
+  }
+
+  @override
+  String get pairInviteBody =>
+      'Open FerryBeam on your other device, tap “Join another device” and scan this code, or copy the pairing code below over to it.';
+
+  @override
+  String get pairCopyTicket => 'Copy pairing code';
+
+  @override
+  String get pairTicketCopied => 'Pairing code copied';
+
+  @override
+  String get pairTicketFailed => 'Could not create a pairing code. Try again.';
+
+  @override
+  String get pairNewCode => 'Show a new code';
+
+  @override
+  String get pairJoinBody =>
+      'This device will be linked with the other one. What is already on it is kept and shared.';
+
+  @override
+  String get pairOrPaste => 'Or paste the pairing code';
+
+  @override
+  String get pairInvalidTicket =>
+      'This is not a FerryBeam pairing code. Copy it again from the other device.';
+
+  @override
+  String get pairJoinFailed =>
+      'Could not reach the other device. Check that FerryBeam is open on it and the code is still on screen; it works most easily with both on the same Wi-Fi.';
+
+  @override
+  String get pairRequestBody =>
+      'Only allow it if you just scanned or pasted the code on that device yourself.';
+
+  @override
+  String get scanNoPermission =>
+      'Scanning needs the camera. Allow it in system settings, or paste the pairing code instead.';
+
+  @override
+  String get scanUnavailable =>
+      'The camera is not available. Paste the pairing code instead.';
+
+  @override
+  String get errDetails => 'Details';
+
+  @override
+  String get errGeneric =>
+      'Something went wrong and it did not finish. Try again in a moment.';
+
+  @override
+  String get errInvalidArgument =>
+      'That did not work: something in it is not accepted. Check it and try again.';
+
+  @override
+  String get errTicketExpired =>
+      'This pairing code has expired. Show a new one on the other device.';
+
+  @override
+  String get errTicketRefused =>
+      'The other device did not accept this pairing code; it may have been used already. Show a new code and try again.';
+
+  @override
+  String get errPairingRejected => 'The other device said no.';
+
+  @override
+  String get errPairingTimeout =>
+      'The other device did not answer. Tap Allow on it and try again.';
+
+  @override
+  String get errPairingInterrupted =>
+      'Pairing did not finish because the connection dropped. Show a new code on the other device and try again.';
+
+  @override
+  String get errAlreadyPaired =>
+      'This device is already paired with other devices and cannot join another set.';
+
+  @override
+  String get errNotMember =>
+      'That device is no longer in your list of devices.';
+
+  @override
+  String get errNotFound => 'This entry is gone; it may have been deleted.';
+
+  @override
+  String get errInvalidState =>
+      'That is not possible right now. Try again in a moment.';
+
+  @override
+  String get errAlreadyRunning =>
+      'FerryBeam is already running. Close the other one first.';
+
+  @override
+  String get errTooLargeGeneric => 'This is too large to send.';
+
+  @override
+  String get errSourceGone =>
+      'The original file was moved or deleted, so it cannot be sent.';
+
+  @override
+  String get errIdentity => 'This device’s identity could not be read.';
+
+  @override
+  String get errStorage => 'The data saved on this device could not be read.';
+
+  @override
+  String get errIo =>
+      'Reading or writing a file failed. Check that there is enough space and the save location is writable.';
+
+  @override
+  String get errNetwork =>
+      'There was a network problem. Check the connection and try again.';
+
+  @override
+  String get errProtocol =>
+      'The other device sent something this one does not understand; their FerryBeam versions may differ. Update both to the latest version.';
+
+  @override
+  String get errCrypto =>
+      'Something that arrived could not be verified and was ignored.';
+
+  @override
+  String get errUnsupported => 'This is not available yet.';
+
+  @override
+  String get errShutdown => 'FerryBeam is shutting down.';
+
+  @override
+  String get errRemoved =>
+      'This device was removed by one of your other devices. Everything you had is still here; pair again if you want.';
+
+  @override
+  String get errNoSource =>
+      'No device can provide this file right now. It continues once the device that sent it is online.';
+
+  @override
+  String get errMailboxFull =>
+      'One of your devices has been away for a long time and cannot hold more for now. It catches up by itself once it is back.';
+
+  @override
+  String get errMailboxForbidden =>
+      'One of your devices cannot receive new items for now. It catches up once it connects to this one; if it was removed, ignore this.';
 
   @override
   String get retry => 'Try again';
@@ -278,12 +665,6 @@ class L10nEn extends L10n {
   String get resume => 'Resume';
 
   @override
-  String get useRelay => 'Use the relay';
-
-  @override
-  String get waitForDirect => 'Wait for direct';
-
-  @override
   String get showInFolder => 'Show in folder';
 
   @override
@@ -294,16 +675,6 @@ class L10nEn extends L10n {
   @override
   String fileWaitingFor(String device) {
     return 'Waiting for $device to come online';
-  }
-
-  @override
-  String fileRelayQuestion(String device, String size) {
-    return '$device is only reachable through the relay, which is speed limited. This file is $size.';
-  }
-
-  @override
-  String fileWaitingDirect(String device) {
-    return 'Paused until $device is reachable directly';
   }
 
   @override
@@ -365,10 +736,6 @@ class L10nEn extends L10n {
   String get pairJoinTab => 'Join another device';
 
   @override
-  String get pairInviteBody =>
-      'Open FerryBeam on the new device, choose \"Join another device\", then scan this code or paste the ticket.';
-
-  @override
   String get pairInviteFootnote =>
       'You will be asked to confirm here before the new device is let in.';
 
@@ -378,26 +745,7 @@ class L10nEn extends L10n {
   }
 
   @override
-  String get pairNewCode => 'Show a new code';
-
-  @override
-  String get pairCopyTicket => 'Copy ticket';
-
-  @override
-  String get pairTicketCopied => 'Ticket copied';
-
-  @override
-  String get pairTicketFailed => 'Could not create a pairing code.';
-
-  @override
-  String get pairJoinBody =>
-      'This device leaves the group it is in now and joins the other device\'s. Its timeline is kept and shared with the new group.';
-
-  @override
   String get pairScan => 'Scan the code';
-
-  @override
-  String get pairOrPaste => 'Or paste the ticket';
 
   @override
   String get pairJoin => 'Join';
@@ -409,21 +757,9 @@ class L10nEn extends L10n {
   String get pairJoined => 'Joined. Your devices are syncing.';
 
   @override
-  String get pairInvalidTicket =>
-      'This is not a FerryBeam ticket. Copy it again from the other device.';
-
-  @override
-  String get pairJoinFailed =>
-      'Could not reach the other device. Check that its code is still on screen.';
-
-  @override
   String pairRequestTitle(String device) {
     return '$device wants to join';
   }
-
-  @override
-  String get pairRequestBody =>
-      'Allow it only if you just scanned or pasted the code on that device yourself.';
 
   @override
   String get pairAccept => 'Allow';
@@ -434,39 +770,6 @@ class L10nEn extends L10n {
   @override
   String get scanHint =>
       'Point the camera at the code shown on your other device';
-
-  @override
-  String get scanNoPermission =>
-      'FerryBeam needs the camera to scan the code. Allow it in system settings, or paste the ticket instead.';
-
-  @override
-  String get scanUnavailable =>
-      'The camera is not available. Paste the ticket instead.';
-
-  @override
-  String get settingsRelaySection =>
-      'When a device is only reachable through the relay';
-
-  @override
-  String get policyStandard => 'Ask for large files';
-
-  @override
-  String get policyStandardBody =>
-      'Text and files under 20 MB go through the relay. Larger files pause and ask you first.';
-
-  @override
-  String get policyDirectOnly => 'Files only on a direct connection';
-
-  @override
-  String get policyDirectOnlyBody =>
-      'Text still syncs through the relay. Files wait until the devices reach each other directly.';
-
-  @override
-  String get policyOffline => 'No servers at all';
-
-  @override
-  String get policyOfflineBody =>
-      'Nothing leaves your local network. Devices find each other only on the same Wi-Fi or hotspot.';
 
   @override
   String get settingsDownloadSection => 'Receiving files';
@@ -493,16 +796,6 @@ class L10nEn extends L10n {
   String get settingsDownloadDir => 'Save files to';
 
   @override
-  String get settingsServerSection => 'Servers';
-
-  @override
-  String get settingsRelayUrl => 'Relay';
-
-  @override
-  String get settingsRelayUrlHint =>
-      'Address of your own iroh relay. Leave empty to use the default one.';
-
-  @override
   String get settingsServerUrl => 'Mailbox and push server';
 
   @override
@@ -517,10 +810,6 @@ class L10nEn extends L10n {
 
   @override
   String get settingsUrlInvalid => 'Enter an address that starts with https://';
-
-  @override
-  String get settingsServerUnused =>
-      'Not used while \"No servers at all\" is selected.';
 
   @override
   String get settingsComputerSection => 'This computer';
@@ -539,13 +828,6 @@ class L10nEn extends L10n {
   String settingsVersion(String version) {
     return 'Version $version';
   }
-
-  @override
-  String get settingsDiagnostics => 'Connection self-check';
-
-  @override
-  String get settingsDiagnosticsHint =>
-      'Starts the network layer and shows what it can reach.';
 
   @override
   String get settingsLicenses => 'Open-source licences';
@@ -568,20 +850,12 @@ class L10nEn extends L10n {
   String get notifyRelayTitle => 'A large file is waiting for your answer';
 
   @override
-  String notifyRelayBody(String name, String size) {
-    return '$name ($size) can only come through the relay right now.';
-  }
-
-  @override
   String transferCount(int count) {
     return '$count files';
   }
 
   @override
   String get transferWaiting => 'Waiting for a connection';
-
-  @override
-  String get probeTitle => 'Connection self-check';
 
   @override
   String get probeRun => 'Run again';

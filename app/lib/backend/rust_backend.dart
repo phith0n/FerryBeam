@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import '../src/rust/api/node.dart';
+import '../src/rust/api/node.dart' as bridge show relayConfirmThreshold;
 import 'backend.dart';
 import 'rust_mapping.dart';
 
@@ -38,6 +39,11 @@ class RustBackend implements FerryBeamBackend {
   final _events = StreamController<BackendEvent>.broadcast();
 
   final _rate = <ItemId, _Rate>{};
+
+  @override
+  int get relayConfirmThreshold =>
+      _threshold ??= bridge.relayConfirmThreshold().toInt();
+  int? _threshold;
 
   FbNode get _n {
     final node = _node;

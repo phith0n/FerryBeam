@@ -645,6 +645,14 @@ impl FbNode {
     }
 }
 
+/// Files at least this large ask before travelling over a relay under the
+/// `default` policy. The bridge starts nodes with the core's default tuning,
+/// so this is the threshold in effect.
+#[frb(sync)]
+pub fn relay_confirm_threshold() -> i64 {
+    core::Tuning::default().relay_confirm_threshold as i64
+}
+
 /// Default data and download directories for this platform.
 pub fn default_dirs() -> FbDirs {
     #[cfg(windows)]

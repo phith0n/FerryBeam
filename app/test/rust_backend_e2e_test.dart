@@ -1,4 +1,4 @@
-﻿// End-to-end test of RustBackend over the real core: two nodes in one
+// End-to-end test of RustBackend over the real core: two nodes in one
 // process pair, exchange text, and send files both ways (one over 100 MB).
 //
 // Needs the native bridge library built for the host, so it is skipped
@@ -229,6 +229,21 @@ void main() {
     expect(after.autoDownloadLimit, 1 << 20);
     await a.setSettings(before);
     expect((await a.settings()).relayPolicy, before.relayPolicy);
+  });
+
+  test('local network only and back: the peer reconnects', () async {
+    // What "None, local network only" and "Automatic" write into the core.
+    final before = await a.settings();
+    await a.setSettings(before.copyWith(relayPolicy: RelayPolicy.offline));
+    expect((await a.settings()).relayPolicy, RelayPolicy.offline);
+    expect((await a.rawDevice()).relayUrl, isNull, reason: 'no relay');
+    await a.setSettings(before.copyWith(relayPolicy: RelayPolicy.standard));
+    final path = await _waitFor(() async {
+      final peer = (await a.circle()).others.single;
+      return peer.connection == PeerConnection.offline ? null : peer.connection;
+    }, what: 'B reachable again after leaving local-only');
+    // ignore: avoid_print
+    print('FB_E2E back from local-only; B reachable via ${path.name}');
   });
 
   test('delete removes the entry on both sides', () async {

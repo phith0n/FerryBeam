@@ -12,6 +12,12 @@ part 'node.freezed.dart';
 // These functions are ignored because they are not marked as `pub`: `circle`, `device`, `event`, `item_id`, `item`, `live_nodes`, `new`, `on_rt`, `pairing`, `parse_item`, `path_string`, `register`, `registry`, `settings`, `upload_state`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `fmt`, `fmt`, `from`
 
+/// Files at least this large ask before travelling over a relay under the
+/// `default` policy. The bridge starts nodes with the core's default tuning,
+/// so this is the threshold in effect.
+PlatformInt64 relayConfirmThreshold() =>
+    RustLib.instance.api.crateApiNodeRelayConfirmThreshold();
+
 /// Default data and download directories for this platform.
 Future<FbDirs> defaultDirs() => RustLib.instance.api.crateApiNodeDefaultDirs();
 

@@ -1,20 +1,20 @@
-﻿1794766491800 DEBUG iroh::_events::conn::incoming:  remote_addr=Ip(192.168.1.111:52184)
-1794766491808 DEBUG iroh::_events::conn::connected:  conn_id=2267584315696 side=Server remote_id=0da2cafa33 alpn=ferrybeam/pair/1
-1794766491808 DEBUG iroh::_events::path::open:  remote=0da2cafa33 conn_id=2267584315696 path_id=0 network_path=Ip(192.168.1.103->192.168.1.111:52184)
-1794766491808 DEBUG iroh::_events::path::set_status:  remote=0da2cafa33 conn_id=2267584315696 path_id=0 network_path=Ip(192.168.1.103->192.168.1.111:52184) status=Backup prev_status=Available
-1794766491808 DEBUG iroh::_events::path::selected:  remote=0da2cafa33 network_path=Ip(192.168.1.103->192.168.1.111:52184) prev_network_path=None
-1794766491808 DEBUG iroh::_events::path::set_status:  remote=0da2cafa33 conn_id=2267584315696 path_id=0 network_path=Ip(192.168.1.103->192.168.1.111:52184) status=Available prev_status=Backup
-1794766493325 DEBUG iroh::_events::conn::connecting:  remote_id=0da2cafa33 alpn=ferrybeam/sync/1
-1794766493337 DEBUG iroh::_events::conn::connected:  conn_id=2267577949312 side=Client remote_id=0da2cafa33 alpn=ferrybeam/sync/1
-1794766493337 DEBUG iroh::_events::path::open:  remote=0da2cafa33 conn_id=2267577949312 path_id=0 network_path=Ip(192.168.1.103->192.168.1.111:52184)
-1794766493352 DEBUG iroh::_events::conn::closed:  conn_id=2267584315696 remote_id=0da2cafa33 reason=ApplicationClosed(ApplicationClose { error_code: 0, reason: b"" })
-1794766493355 DEBUG iroh::_events::conn::incoming:  remote_addr=Ip(192.168.1.111:52184)
-1794766493361 DEBUG iroh::_events::conn::connected:  conn_id=2267641005568 side=Server remote_id=0da2cafa33 alpn=ferrybeam/sync/1
-1794766493361 DEBUG iroh::_events::path::open:  remote=0da2cafa33 conn_id=2267641005568 path_id=0 network_path=Ip(192.168.1.103->192.168.1.111:52184)
-1794766493363 DEBUG iroh::_events::conn::closed:  conn_id=2267577949312 remote_id=0da2cafa33 reason=LocallyClosed
-1794766493813 DEBUG iroh::_events::conn::incoming:  remote_addr=Ip(192.168.1.111:52184)
-1794766493819 DEBUG iroh::_events::conn::connected:  conn_id=2267580932320 side=Server remote_id=0da2cafa33 alpn=ferrybeam/xfer/1
-1794766493819 DEBUG iroh::_events::path::open:  remote=0da2cafa33 conn_id=2267580932320 path_id=0 network_path=Ip(192.168.1.103->192.168.1.111:52184)
-1794766495616 DEBUG iroh::_events::conn::connecting:  remote_id=0da2cafa33 alpn=ferrybeam/xfer/1
-1794766495622 DEBUG iroh::_events::conn::connected:  conn_id=2267580932960 side=Client remote_id=0da2cafa33 alpn=ferrybeam/xfer/1
-1794766495622 DEBUG iroh::_events::path::open:  remote=0da2cafa33 conn_id=2267580932960 path_id=0 network_path=Ip(192.168.1.103->192.168.1.111:52184)
+﻿1794769909746 DEBUG iroh::_events::conn::incoming:  remote_addr=Ip(192.168.1.111:39900)
+1794769909755 DEBUG iroh::_events::conn::connected:  conn_id=2462143302592 side=Server remote_id=c700180aa3 alpn=ferrybeam/pair/1
+1794769909755 DEBUG iroh::_events::path::open:  remote=c700180aa3 conn_id=2462143302592 path_id=0 network_path=Ip(192.168.1.103->192.168.1.111:39900)
+1794769909755 DEBUG iroh::_events::path::set_status:  remote=c700180aa3 conn_id=2462143302592 path_id=0 network_path=Ip(192.168.1.103->192.168.1.111:39900) status=Backup prev_status=Available
+1794769909755 DEBUG iroh::_events::path::selected:  remote=c700180aa3 network_path=Ip(192.168.1.103->192.168.1.111:39900) prev_network_path=None
+1794769909755 DEBUG iroh::_events::path::set_status:  remote=c700180aa3 conn_id=2462143302592 path_id=0 network_path=Ip(192.168.1.103->192.168.1.111:39900) status=Available prev_status=Backup
+1794769911270 DEBUG iroh::_events::conn::connecting:  remote_id=c700180aa3 alpn=ferrybeam/sync/1
+1794769911284 DEBUG iroh::_events::conn::connected:  conn_id=2462098638256 side=Client remote_id=c700180aa3 alpn=ferrybeam/sync/1
+1794769911284 DEBUG iroh::_events::path::open:  remote=c700180aa3 conn_id=2462098638256 path_id=0 network_path=Ip(192.168.1.103->192.168.1.111:39900)
+1794769911294 DEBUG iroh::_events::conn::closed:  conn_id=2462143302592 remote_id=c700180aa3 reason=ApplicationClosed(ApplicationClose { error_code: 0, reason: b"" })
+1794769911297 DEBUG iroh::_events::conn::incoming:  remote_addr=Ip(192.168.1.111:39900)
+1794769911312 DEBUG iroh::_events::conn::connected:  conn_id=2462105171840 side=Server remote_id=c700180aa3 alpn=ferrybeam/sync/1
+1794769911312 DEBUG iroh::_events::path::open:  remote=c700180aa3 conn_id=2462105171840 path_id=0 network_path=Ip(192.168.1.103->192.168.1.111:39900)
+1794769911338 DEBUG iroh::_events::conn::closed:  conn_id=2462105171840 remote_id=c700180aa3 reason=LocallyClosed
+1794769911447 DEBUG iroh::_events::conn::incoming:  remote_addr=Ip(192.168.1.111:39900)
+1794769911463 DEBUG iroh::_events::conn::connected:  conn_id=2462102469216 side=Server remote_id=c700180aa3 alpn=ferrybeam/xfer/1
+1794769911463 DEBUG iroh::_events::path::open:  remote=c700180aa3 conn_id=2462102469216 path_id=0 network_path=Ip(192.168.1.103->192.168.1.111:39900)
+1794769913619 DEBUG iroh::_events::conn::connecting:  remote_id=c700180aa3 alpn=ferrybeam/xfer/1
+1794769913628 DEBUG iroh::_events::conn::connected:  conn_id=2462102322720 side=Client remote_id=c700180aa3 alpn=ferrybeam/xfer/1
+1794769913628 DEBUG iroh::_events::path::open:  remote=c700180aa3 conn_id=2462102322720 path_id=0 network_path=Ip(192.168.1.103->192.168.1.111:39900)

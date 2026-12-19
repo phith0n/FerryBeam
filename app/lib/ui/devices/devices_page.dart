@@ -211,7 +211,14 @@ class _MemberRow extends StatelessWidget {
         ],
       ),
     );
-    if (ok ?? false) await app.removeMember(member.device.id);
+    if (!(ok ?? false)) return;
+    try {
+      await app.removeMember(member.device.id);
+    } on BackendException catch (e) {
+      // e.g. not_synced: this device has not caught up yet, try later.
+      if (!context.mounted) return;
+      showErrorSnackBar(context, e.code, e.message);
+    }
   }
 
   @override

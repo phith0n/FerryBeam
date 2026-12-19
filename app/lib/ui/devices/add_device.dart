@@ -339,7 +339,7 @@ class _JoinPaneState extends State<_JoinPane> {
       if (!mounted) return;
       setState(() {
         _joining = false;
-        _error = localizedError(l, e.code) ?? e.message;
+        _error = errorText(l, e.code);
       });
     } catch (e) {
       if (!mounted) return;

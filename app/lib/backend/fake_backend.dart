@@ -167,6 +167,9 @@ class FakeBackend implements FerryBeamBackend {
   Future<List<Upload>> uploads() async => const [];
 
   @override
+  int get relayConfirmThreshold => relayConfirmThresholdBytes;
+
+  @override
   Future<List<PairingRequest>> pendingPairingRequests() async => [
     ..._pending.values,
   ];

@@ -1,9 +1,13 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
 import '../backend/backend.dart';
+import '../backend/connection_choice.dart';
+import '../backend/relay_limits.dart';
+import '../backend/relay_choice.dart';
 
 /// Something the shell should tell the user about, once.
 @immutable
@@ -72,6 +76,15 @@ class AppController extends ChangeNotifier {
 
   NodeConfig? _config;
 
+  /// What the advanced connection settings need on top of the core's
+  /// settings (see `backend/connection_choice.dart`), kept in
+  /// `<data dir>/ui-prefs.json`.
+  ConnectionPrefs connectionPrefs = const ConnectionPrefs();
+
+  /// Files at least this large ask before travelling over a relay (the
+  /// core's threshold, not a number of our own).
+  int get relayConfirmThreshold => backend.relayConfirmThreshold;
+
   /// `send_files` calls still reading and hashing their files, by send id.
   /// Their entries are not on the timeline yet.
   final Map<int, SendPreparing> preparing = {};
@@ -120,6 +133,7 @@ class AppController extends ChangeNotifier {
     self = await backend.device();
     circle = await backend.circle();
     settings = await backend.settings();
+    connectionPrefs = _readPrefs();
     for (final u in await backend.uploads()) {
       uploads[u.uploadId] = u;
     }
@@ -131,6 +145,8 @@ class AppController extends ChangeNotifier {
       }
     }
     await _reloadTimeline(announce: false);
+    // Questions the core asked before this UI existed.
+    _confirmWaitingRelays();
     ready = true;
     if (!_ready.isCompleted) _ready.complete();
     _notify();
@@ -185,7 +201,12 @@ class AppController extends ChangeNotifier {
         pairingRequests.add(request);
         _emit(PairingNotice(request));
         _notify();
-      case RelayConfirmNeeded(:final item):
+      case RelayConfirmNeeded(:final item, :final size):
+        // Automatic (the default): the app decides, the user is not asked.
+        if (connection?.rule == SlowLineRule.auto) {
+          _answerRelayAutomatically(item, size);
+          return;
+        }
         unawaited(
           _reloadTimeline(announce: true).then((_) {
             final file = _fileById(item);
@@ -205,6 +226,9 @@ class AppController extends ChangeNotifier {
   }
 
   void _applyProgress(TransferProgress event) {
+    if (event.via == PeerConnection.relay && event.bytesPerSecond > 0) {
+      lastRelayRate = event.bytesPerSecond;
+    }
     final index = items.indexWhere((i) => i.id == event.item);
     if (index < 0) return;
     final current = items[index];
@@ -375,6 +399,104 @@ class AppController extends ChangeNotifier {
     pairingRequests.removeWhere((r) => r.requestId == request.requestId);
     _notify();
     await backend.respondPairing(request.requestId, accept: accept);
+  }
+
+  /// The advanced connection settings as the settings page shows them.
+  ConnectionView? get connection {
+    final s = settings;
+    return s == null ? null : connectionOf(s, connectionPrefs);
+  }
+
+  /// Changes the advanced connection settings. Leaving "local network only"
+  /// restores the earlier slow-line answer unless [rule] is given.
+  Future<void> updateConnection({
+    required ServerMode server,
+    SlowLineRule? rule,
+    String? customUrl,
+    String official = kOfficialRelay,
+    String officialServer = kOfficialServer,
+  }) async {
+    final current = settings;
+    final view = connection;
+    if (current == null || view == null) return;
+    final nextRule = rule ?? view.rule;
+    connectionPrefs = prefsFor(server, nextRule);
+    _writePrefs();
+    await updateSettings(
+      applyConnection(
+        current,
+        server: server,
+        rule: nextRule,
+        customUrl: customUrl,
+        official: official,
+        officialServer: officialServer,
+      ),
+    );
+    if (nextRule == SlowLineRule.auto) _confirmWaitingRelays();
+  }
+
+  /// "Restore defaults" for the advanced connection settings.
+  Future<void> resetConnection() =>
+      updateConnection(server: ServerMode.auto, rule: SlowLineRule.auto);
+
+  /// In automatic mode nobody is asked whether a file may use the slower
+  /// line: answer for every file the core is holding for that answer.
+  void _confirmWaitingRelays() {
+    if (connection?.rule != SlowLineRule.auto) return;
+    for (final item in items) {
+      if (item is FileItem && item.state == FileState.awaitingRelayConfirm) {
+        _answerRelayAutomatically(item.id, item.size);
+      }
+    }
+  }
+
+  /// Largest file that may use the current relay without asking, or null.
+  int? get relayFileLimitBytes {
+    final view = connection;
+    return view == null ? null : relayFileLimit.maxBytes(view.server);
+  }
+
+  /// Files within the limit go over the relay; larger ones wait for a
+  /// faster line (`confirm_relay(false)`: the core starts them by itself
+  /// once the path is direct).
+  void _answerRelayAutomatically(ItemId item, int size) {
+    final limit = relayFileLimitBytes;
+    final allow = limit == null || size <= limit;
+    unawaited(
+      backend.confirmRelay(item, allow: allow).catchError((Object _) {}),
+    );
+  }
+
+  /// Bytes per second last seen on a relayed download; used to estimate
+  /// how long a file would take before it starts. Null until seen.
+  int? lastRelayRate;
+
+  File? get _prefsFile {
+    final dir = _config?.dataDir;
+    if (dir == null || dir.isEmpty) return null;
+    return File('$dir${Platform.pathSeparator}ui-prefs.json');
+  }
+
+  ConnectionPrefs _readPrefs() {
+    final file = _prefsFile;
+    if (file == null) return connectionPrefs;
+    try {
+      return ConnectionPrefs.fromJson(
+        jsonDecode(file.readAsStringSync()) as Map<String, Object?>,
+      );
+    } catch (_) {
+      return const ConnectionPrefs();
+    }
+  }
+
+  void _writePrefs() {
+    final file = _prefsFile;
+    if (file == null) return;
+    try {
+      file.writeAsStringSync(jsonEncode(connectionPrefs.toJson()));
+    } catch (_) {
+      // A preference that cannot be saved only means a default later.
+    }
   }
 
   Future<void> updateSettings(NodeSettings next) async {

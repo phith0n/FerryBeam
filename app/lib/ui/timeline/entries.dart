@@ -1,10 +1,13 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../backend/backend.dart';
+import '../../backend/connection_choice.dart';
 import '../../l10n/gen/l10n.dart';
+import '../../state/app_controller.dart';
 import '../../theme/theme.dart';
 import '../format.dart';
 import '../scope.dart';
+import '../shell.dart';
 import '../widgets/platform_icon.dart';
 import '../widgets/route_glyph.dart';
 
@@ -443,9 +446,25 @@ class _FileStatus extends StatelessWidget {
                       fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
-                if (remaining != null) Text(remaining, style: small),
+                if (remaining != null && via != PeerConnection.relay)
+                  Text(remaining, style: small),
               ],
             ),
+            // On the slow line: say so, how long, and what would help.
+            if (via == PeerConnection.relay) ...[
+              const SizedBox(height: 4),
+              line(
+                item.bytesPerSecond > 0
+                    ? l.fileSlowEta(
+                        formatEta(
+                          l,
+                          item.size - item.received,
+                          item.bytesPerSecond,
+                        ),
+                      )
+                    : l.fileSlowLong,
+              ),
+            ],
           ],
         );
 
@@ -468,7 +487,15 @@ class _FileStatus extends StatelessWidget {
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
-                    l.fileRelayQuestion(authorName, size),
+                    l.fileSlowQuestion(
+                      authorName,
+                      size,
+                      formatEta(
+                        l,
+                        item.size - item.received,
+                        app.lastRelayRate ?? 0,
+                      ),
+                    ),
                     style: small.copyWith(color: c.ink),
                   ),
                 ),
@@ -490,6 +517,11 @@ class _FileStatus extends StatelessWidget {
                 onPressed: () => app.confirmRelay(item.id, allow: false),
                 child: Text(l.waitForDirect),
               ),
+              TextButton(
+                style: compact(null),
+                onPressed: () => AppShell.openSettings(context),
+                child: Text(l.changeSetting),
+              ),
             ]),
           ],
         );
@@ -505,7 +537,7 @@ class _FileStatus extends StatelessWidget {
               children: [
                 const RouteGlyph(PeerConnection.relay, width: 24),
                 const SizedBox(width: 6),
-                Expanded(child: line(l.fileWaitingDirect(authorName))),
+                Expanded(child: line(_waitingText(l, app, item))),
               ],
             ),
             actions([
@@ -513,6 +545,11 @@ class _FileStatus extends StatelessWidget {
                 style: compact(null),
                 onPressed: () => app.cancel(item.id),
                 child: Text(l.cancel),
+              ),
+              TextButton(
+                style: compact(null),
+                onPressed: () => AppShell.openSettings(context),
+                child: Text(l.changeSetting),
               ),
             ]),
           ],
@@ -560,18 +597,34 @@ class _FileStatus extends StatelessWidget {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            line(item.error ?? l.fileFailed, color: c.danger),
-            actions([
-              OutlinedButton(
-                style: compact(null),
-                onPressed: () => app.download(item.id),
-                child: Text(l.retry),
-              ),
-            ]),
+            line(fileFailureText(l, item.error), color: c.danger),
+            // Too large never succeeds; everything else can be retried.
+            if (item.error != 'too_large')
+              actions([
+                OutlinedButton(
+                  style: compact(null),
+                  onPressed: () => app.download(item.id),
+                  child: Text(l.retry),
+                ),
+              ]),
           ],
         );
     }
   }
+}
+
+/// Why a file waits for a faster line, in the user's terms: their own
+/// "never over the slow line" setting, the automatic size limit for the
+/// slow line, or a plain wait (their own one-off answer, or the sender's
+/// setting).
+String _waitingText(L10n l, AppController app, FileItem item) {
+  final view = app.connection;
+  if (view?.rule == SlowLineRule.directOnly) return l.fileWaitingFasterSetting;
+  final limit = app.relayFileLimitBytes;
+  if (view?.rule == SlowLineRule.auto && limit != null && item.size > limit) {
+    return l.fileTooLargeForSlowLine;
+  }
+  return l.fileWaitingFaster;
 }
 
 /// Progress bar whose colour is the path the bytes are on.

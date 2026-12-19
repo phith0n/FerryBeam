@@ -1,4 +1,5 @@
 import 'package:intl/intl.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../l10n/gen/l10n.dart';
 
@@ -73,9 +74,91 @@ String formatAgo(L10n l, DateTime then, DateTime now) {
 /// Wording for core error codes the user can do something about; `null`
 /// means "show the backend's (English) message".
 String? localizedError(L10n l, String code) => switch (code) {
+  'invalid_argument' => l.errInvalidArgument,
   'invalid_ticket' => l.pairInvalidTicket,
+  'ticket_expired' => l.errTicketExpired,
+  'ticket_refused' => l.errTicketRefused,
+  'pairing_rejected' => l.errPairingRejected,
+  'pairing_timeout' => l.errPairingTimeout,
+  'pairing_unreachable' => l.pairJoinFailed,
   'pairing_interrupted' => l.errPairingInterrupted,
+  'already_in_circle' => l.errAlreadyPaired,
+  'not_member' => l.errNotMember,
+  'not_found' => l.errNotFound,
+  'invalid_state' => l.errInvalidState,
+  'data_dir_locked' => l.errAlreadyRunning,
+  'too_large' => l.errTooLargeGeneric,
+  'source_unavailable' => l.errSourceGone,
+  'hash_mismatch' => l.fileHashMismatch,
+  'key_protector' => l.errIdentity,
+  'storage' => l.errStorage,
+  'io' => l.errIo,
+  'network' => l.errNetwork,
+  'protocol' => l.errProtocol,
+  'crypto' => l.errCrypto,
+  'unsupported' => l.errUnsupported,
+  'shutdown' => l.errShutdown,
+  'removed_from_circle' => l.errRemoved,
+  'no_source' => l.errNoSource,
   'mailbox_full' => l.errMailboxFull,
   'mailbox_forbidden' => l.errMailboxForbidden,
+  'insufficient_space' => l.errInsufficientSpace,
+  'not_synced' => l.errNotSynced,
   _ => null,
 };
+
+/// [localizedError], or a plain "something went wrong" for codes without
+/// wording; the raw message belongs behind "Details", never in front.
+String errorText(L10n l, String code) =>
+    localizedError(l, code) ?? l.errGeneric;
+
+/// Shows an error as a snackbar: what happened and what to do, with the
+/// raw code and message one tap away under "Details".
+void showErrorSnackBar(BuildContext context, String code, String message) {
+  final l = L10n.of(context);
+  final messenger = ScaffoldMessenger.of(context);
+  messenger.showSnackBar(
+    SnackBar(
+      content: Text(errorText(l, code)),
+      action: SnackBarAction(
+        label: l.errDetails,
+        onPressed: () => showDialog<void>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: Text(l.errDetails),
+            content: SelectableText('$code\n$message'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(),
+                child: Text(l.close),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/// What to show for a failed download; [code] is the core's error code.
+String fileFailureText(L10n l, String? code) => switch (code) {
+  'insufficient_space' => l.errInsufficientSpace,
+  'too_large' => l.errTooLarge,
+  'hash_mismatch' => l.fileHashMismatch,
+  _ => l.fileFailed,
+};
+
+/// Coarse time left on a slow line: whole minutes, then fives, then hours.
+/// Unknown or very low rates (and anything past two days) are "a long
+/// time" rather than a number that jumps around.
+String formatEta(L10n l, int remainingBytes, int bytesPerSecond) {
+  if (bytesPerSecond < 50 * 1024) return l.etaLong;
+  final seconds = remainingBytes / bytesPerSecond;
+  if (seconds < 60) return l.etaUnderMinute;
+  final minutes = (seconds / 60).ceil();
+  if (minutes < 10) return l.etaMinutes(minutes);
+  if (minutes < 90) return l.etaMinutes(((minutes + 4) ~/ 5) * 5);
+  final hours = seconds / 3600;
+  if (hours > 48) return l.etaLong;
+  return l.etaHours(hours.round());
+}

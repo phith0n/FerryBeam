@@ -1,44 +1,48 @@
-﻿2026-11-16T02:06:19.259143 FB_TEST ready id=1c730de9b465a1acde17d59440b795375a04ecb166e515df8a3eafee275cbe30 name=PC-W members=1
-2026-11-16T02:06:19.266594 FB_TEST ticket written to C:\Users\anywhere\AppData\Local\Temp\fb-android-followup\ticket.txt
-2026-11-16T02:06:20.147505 FB_TEST pairing request from Pixel 8 (android)
-2026-11-16T02:06:21.693558 FB_TEST pairing accepted
-2026-11-16T02:06:21.694553 FB_TEST peer 632c9b446e is direct
-2026-11-16T02:06:21.776345 FB_TEST peer Pixel 8 connected via direct
-2026-11-16T02:06:21.778869 FB_TEST sent text "你好，来自 Windows"
-2026-11-16T02:06:21.782375 FB_TEST timeline +text from this device: "你好，来自 Windows"
-2026-11-16T02:06:23.679890 FB_TEST timeline +text from peer: "hello_Windows_from_Pixel"
-2026-11-16T02:06:23.679890 FB_TEST received text from Pixel 8: "hello_Windows_from_Pixel"
-2026-11-16T02:06:25.735585 FB_TEST ready id=1c730de9b465a1acde17d59440b795375a04ecb166e515df8a3eafee275cbe30 name=PC-W members=2
-2026-11-16T02:06:25.738595 FB_TEST peer Pixel 8 connected via direct
-2026-11-16T02:06:25.776044 FB_TEST sent files C:\Users\anywhere\AppData\Local\Temp\fb-android-followup\src\speed-120M.bin (round 1); prepared in 37 ms
-2026-11-16T02:06:25.777045 FB_TEST timeline +file from this device: speed-120M.bin size=125829120 state=local path=C:\Users\anywhere\AppData\Local\Temp\fb-android-followup\src\speed-120M.bin
-2026-11-16T02:06:28.952376 FB_TEST upload done item=1c730de9#5 bytes=125829120/125829120 via=direct
-2026-11-16T02:06:32.806860 FB_TEST ready id=1c730de9b465a1acde17d59440b795375a04ecb166e515df8a3eafee275cbe30 name=PC-W members=2
-2026-11-16T02:06:32.809860 FB_TEST peer Pixel 8 connected via direct
-2026-11-16T02:06:32.810861 FB_TEST idle for 330 s before sending files
-2026-11-16T02:12:02.815970 FB_TEST before send: Pixel 8 is direct
-2026-11-16T02:12:02.851571 FB_TEST sent files C:\Users\anywhere\AppData\Local\Temp\fb-android-followup\src\idle-40M.bin (round 1); prepared in 34 ms
-2026-11-16T02:12:02.851571 FB_TEST idle for 60 s before sending files
-2026-11-16T02:12:02.852570 FB_TEST timeline +file from this device: idle-40M.bin size=41943040 state=local path=C:\Users\anywhere\AppData\Local\Temp\fb-android-followup\src\idle-40M.bin
-2026-11-16T02:12:04.360671 FB_TEST upload done item=1c730de9#8 bytes=41943040/41943040 via=direct
-2026-11-16T02:13:02.852770 FB_TEST before send: Pixel 8 is direct
-2026-11-16T02:13:02.884927 FB_TEST sent files C:\Users\anywhere\AppData\Local\Temp\fb-android-followup\src\idle-40M.bin (round 2); prepared in 32 ms
-2026-11-16T02:13:02.884927 FB_TEST idle for 60 s before sending files
-2026-11-16T02:13:02.884927 FB_TEST timeline +file from this device: idle-40M.bin size=41943040 state=local path=C:\Users\anywhere\AppData\Local\Temp\fb-android-followup\src\idle-40M.bin
-2026-11-16T02:13:04.218114 FB_TEST upload done item=1c730de9#9 bytes=41943040/41943040 via=direct
-2026-11-16T02:14:02.901801 FB_TEST before send: Pixel 8 is direct
-2026-11-16T02:14:02.967658 FB_TEST sent files C:\Users\anywhere\AppData\Local\Temp\fb-android-followup\src\idle-40M.bin (round 3); prepared in 64 ms
-2026-11-16T02:14:02.968666 FB_TEST timeline +file from this device: idle-40M.bin size=41943040 state=local path=C:\Users\anywhere\AppData\Local\Temp\fb-android-followup\src\idle-40M.bin
-2026-11-16T02:14:04.355835 FB_TEST upload done item=1c730de9#10 bytes=41943040/41943040 via=direct
-2026-11-16T02:14:06.605338 FB_TEST timeline +file from peer: phone-110M.bin size=115343360 state=queued path=null
-2026-11-16T02:14:06.607215 FB_TEST received file entry phone-110M.bin size=115343360 state=queued
-2026-11-16T02:14:10.610007 FB_TEST download done phone-110M.bin size=115343360 elapsed_ms=2991 MiB/s=36.8 via=direct saved=C:\Users\anywhere\AppData\Local\Temp\fb-android-followup\W\downloads\phone-110M.bin
-2026-11-16T02:14:15.016104 FB_TEST ready id=1c730de9b465a1acde17d59440b795375a04ecb166e515df8a3eafee275cbe30 name=PC-W members=2
-2026-11-16T02:14:15.019612 FB_TEST peer Pixel 8 connected via direct
-2026-11-16T02:14:15.332876 FB_TEST sent files C:\Users\anywhere\AppData\Local\Temp\fb-android-followup\src\resume-300M.bin (round 1); prepared in 312 ms
-2026-11-16T02:14:15.334380 FB_TEST timeline +file from this device: resume-300M.bin size=314572800 state=local path=C:\Users\anywhere\AppData\Local\Temp\fb-android-followup\src\resume-300M.bin
-2026-11-16T02:14:27.680397 FB_TEST upload done item=1c730de9#11 bytes=314572800/314572800 via=direct
-2026-11-16T02:14:32.072502 FB_TEST timeline +file from peer: phone-300M.bin size=314572800 state=queued path=null
-2026-11-16T02:14:32.073502 FB_TEST received file entry phone-300M.bin size=314572800 state=queued
-2026-11-16T02:14:37.988467 FB_TEST ready id=1c730de9b465a1acde17d59440b795375a04ecb166e515df8a3eafee275cbe30 name=PC-W members=2
-2026-11-16T02:14:44.345361 FB_TEST download done phone-300M.bin size=314572800 elapsed_ms=5044 MiB/s=59.5 via=direct saved=C:\Users\anywhere\AppData\Local\Temp\fb-android-followup\W\downloads\phone-300M.bin
+﻿2026-11-16T03:02:42.433082 FB_TEST ready id=505477816b779a8e7ce0216ceff13562aa586cb54271b6f89cc5e8abe214d9cf name=PC-W members=1
+2026-11-16T03:02:42.702677 FB_TEST ticket written to C:\Users\anywhere\AppData\Local\Temp\fb-android-followup\ticket.txt
+2026-11-16T03:02:43.427630 FB_TEST pairing request from Pixel 8 (android)
+2026-11-16T03:02:44.987901 FB_TEST pairing accepted
+2026-11-16T03:02:45.014085 FB_TEST peer 54e6ebc460 is direct
+2026-11-16T03:02:45.211938 FB_TEST peer Pixel 8 connected via direct
+2026-11-16T03:02:45.211938 FB_TEST sent text "你好，来自 Windows"
+2026-11-16T03:02:45.214451 FB_TEST timeline +text from this device: "你好，来自 Windows"
+2026-11-16T03:02:47.053647 FB_TEST timeline +text from peer: "hello_Windows_from_Pixel"
+2026-11-16T03:02:47.054648 FB_TEST received text from Pixel 8: "hello_Windows_from_Pixel"
+2026-11-16T03:02:48.991285 FB_TEST ready id=505477816b779a8e7ce0216ceff13562aa586cb54271b6f89cc5e8abe214d9cf name=PC-W members=2
+2026-11-16T03:02:48.994798 FB_TEST peer Pixel 8 connected via direct
+2026-11-16T03:02:49.032152 FB_TEST sent files C:\Users\anywhere\AppData\Local\Temp\fb-android-followup\src\speed-120M.bin (round 1); prepared in 37 ms
+2026-11-16T03:02:49.033152 FB_TEST timeline +file from this device: speed-120M.bin size=125829120 state=local path=C:\Users\anywhere\AppData\Local\Temp\fb-android-followup\src\speed-120M.bin
+2026-11-16T03:02:56.223200 FB_TEST upload done item=50547781#5 bytes=125829120/125829120 via=direct
+2026-11-16T03:03:00.192827 FB_TEST ready id=505477816b779a8e7ce0216ceff13562aa586cb54271b6f89cc5e8abe214d9cf name=PC-W members=2
+2026-11-16T03:03:00.195718 FB_TEST peer Pixel 8 connected via direct
+2026-11-16T03:03:00.196237 FB_TEST idle for 330 s before sending files
+2026-11-16T03:08:30.198469 FB_TEST before send: Pixel 8 is direct
+2026-11-16T03:08:30.257337 FB_TEST sent files C:\Users\anywhere\AppData\Local\Temp\fb-android-followup\src\idle-40M.bin (round 1); prepared in 58 ms
+2026-11-16T03:08:30.257337 FB_TEST idle for 60 s before sending files
+2026-11-16T03:08:30.257337 FB_TEST timeline +file from this device: idle-40M.bin size=41943040 state=local path=C:\Users\anywhere\AppData\Local\Temp\fb-android-followup\src\idle-40M.bin
+2026-11-16T03:08:31.708156 FB_TEST upload done item=50547781#6 bytes=41943040/41943040 via=direct
+2026-11-16T03:09:30.267831 FB_TEST before send: Pixel 8 is direct
+2026-11-16T03:09:30.308680 FB_TEST sent files C:\Users\anywhere\AppData\Local\Temp\fb-android-followup\src\idle-40M.bin (round 2); prepared in 40 ms
+2026-11-16T03:09:30.308680 FB_TEST idle for 60 s before sending files
+2026-11-16T03:09:30.309193 FB_TEST timeline +file from this device: idle-40M.bin size=41943040 state=local path=C:\Users\anywhere\AppData\Local\Temp\fb-android-followup\src\idle-40M.bin
+2026-11-16T03:09:31.669286 FB_TEST upload done item=50547781#7 bytes=41943040/41943040 via=direct
+2026-11-16T03:10:30.315508 FB_TEST before send: Pixel 8 is direct
+2026-11-16T03:10:30.354529 FB_TEST sent files C:\Users\anywhere\AppData\Local\Temp\fb-android-followup\src\idle-40M.bin (round 3); prepared in 38 ms
+2026-11-16T03:10:30.355523 FB_TEST timeline +file from this device: idle-40M.bin size=41943040 state=local path=C:\Users\anywhere\AppData\Local\Temp\fb-android-followup\src\idle-40M.bin
+2026-11-16T03:10:32.083005 FB_TEST upload done item=50547781#8 bytes=41943040/41943040 via=direct
+2026-11-16T03:10:34.843381 FB_TEST timeline +file from peer: phone-110M.bin size=115343360 state=remote path=null
+2026-11-16T03:10:34.844386 FB_TEST received file entry phone-110M.bin size=115343360 state=remote
+2026-11-16T03:10:34.846386 FB_TEST download requested for phone-110M.bin
+2026-11-16T03:10:38.896442 FB_TEST download done phone-110M.bin size=115343360 elapsed_ms=3048 MiB/s=36.1 via=direct saved=C:\Users\anywhere\AppData\Local\Temp\fb-android-followup\W\downloads\phone-110M.bin
+2026-11-16T03:10:43.202005 FB_TEST ready id=505477816b779a8e7ce0216ceff13562aa586cb54271b6f89cc5e8abe214d9cf name=PC-W members=2
+2026-11-16T03:10:43.207514 FB_TEST peer Pixel 8 connected via direct
+2026-11-16T03:10:43.723027 FB_TEST sent files C:\Users\anywhere\AppData\Local\Temp\fb-android-followup\src\resume-300M.bin (round 1); prepared in 514 ms
+2026-11-16T03:10:43.726027 FB_TEST timeline +file from this device: resume-300M.bin size=314572800 state=local path=C:\Users\anywhere\AppData\Local\Temp\fb-android-followup\src\resume-300M.bin
+2026-11-16T03:10:52.769002 FB_TEST upload aborted item=50547781#9 bytes=110886912/314572800 via=direct
+2026-11-16T03:11:05.748483 FB_TEST upload done item=50547781#9 bytes=314572800/314572800 via=direct
+2026-11-16T03:11:28.455455 FB_TEST peer 54e6ebc460 is relay
+2026-11-16T03:11:29.089362 FB_TEST peer 54e6ebc460 is direct
+2026-11-16T03:11:29.634384 FB_TEST timeline +file from peer: phone-300M.bin size=314572800 state=queued path=null
+2026-11-16T03:11:29.639382 FB_TEST received file entry phone-300M.bin size=314572800 state=queued
+2026-11-16T03:11:37.132139 FB_TEST ready id=505477816b779a8e7ce0216ceff13562aa586cb54271b6f89cc5e8abe214d9cf name=PC-W members=2
+2026-11-16T03:11:43.309696 FB_TEST download done phone-300M.bin size=314572800 elapsed_ms=4853 MiB/s=61.8 via=direct saved=C:\Users\anywhere\AppData\Local\Temp\fb-android-followup\W\downloads\phone-300M.bin
