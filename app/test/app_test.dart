@@ -1974,6 +1974,52 @@ void main() {
       await h.close(tester);
     });
 
+    testWidgets('text stays still inside its entry on the way back to the '
+        'latest', (tester) async {
+      // The text in an entry sits in its own little scroll view. Without a
+      // storage key of its own it read the timeline's saved scroll offset,
+      // started that far down and sprang back: on iPhone and Mac the text
+      // slid down inside its card while the timeline scrolled.
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      try {
+        final h = await pumpApp(
+          tester,
+          size: const Size(420, 760),
+          desktop: false,
+          ios: true,
+        );
+        for (var i = 0; i < 40; i++) {
+          h.backend.simulateIncomingText(FakeBackend.laptopId, 'note $i');
+        }
+        await tester.pump();
+        await tester.pump();
+        await tester.drag(find.byType(ListView), const Offset(0, 2400));
+        await tester.pumpAndSettle();
+        final jumpPill = find.byKey(const ValueKey('jump-latest'));
+        expect(jumpPill, findsOneWidget);
+
+        await tester.tap(jumpPill);
+        var checked = 0;
+        for (var i = 0; i < 25; i++) {
+          await tester.pump(const Duration(milliseconds: 16));
+          final inner = find.descendant(
+            of: find.byType(TextEntryCard),
+            matching: find.byType(Scrollable),
+          );
+          for (final e in inner.evaluate()) {
+            final position = (e as StatefulElement).state as ScrollableState;
+            expect(position.position.pixels, 0, reason: 'frame $i');
+            checked++;
+          }
+        }
+        expect(checked, greaterThan(0));
+        await tester.pumpAndSettle();
+        await h.close(tester);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+
     testWidgets('scrolled up: new entries are counted on a pill that brings '
         'the latest back', (tester) async {
       final h = await pumpApp(

@@ -410,13 +410,16 @@ class _TimelineListState extends State<_TimelineList> {
                 _DayRow(:final day) => _DayHeading(
                   text: formatDay(l, day, now, locale),
                 ),
+                // Page-storage keys, not plain keys: the text in an entry
+                // has its own little scroll view, which would otherwise
+                // share the timeline's saved offset and spring back from it.
                 _ItemRow(:final item, :final showMeta) => TimelineEntry(
-                  key: ValueKey(item.id),
+                  key: PageStorageKey(item.id),
                   item: item,
                   showMeta: showMeta,
                 ),
                 _GridRow(:final items, :final showMeta) => PictureGroupEntry(
-                  key: ValueKey(('grid', items.first.id)),
+                  key: PageStorageKey(('grid', items.first.id)),
                   items: items,
                   showMeta: showMeta,
                 ),
