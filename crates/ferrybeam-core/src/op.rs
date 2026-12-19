@@ -3,15 +3,15 @@
 //! Every operation names the hash of its author's previous operation
 //! (`prev`), so one device's log is a chain: whoever knows the hash of entry
 //! `n` knows that entries `1..=n` can never be changed, reordered or
-//! extended in between. Removing a device from the circle relies on this
-//! (see [`crate::membership`]).
+//! extended in between. Sync relies on this: a device holds every log
+//! without gaps, and two devices compare logs by length and last hash.
 
 use iroh::{SecretKey, Signature};
 use prost::Message;
 
 use crate::{
     error::{Error, Result},
-    membership::{Add, Removal, Tag, ZERO},
+    membership::{Hash, MemberOp, ZERO},
     proto::{self, op_payload::Body},
     types::{CircleId, DeviceId, ItemId, Platform},
 };
@@ -28,8 +28,6 @@ pub const MAX_OP_BYTES: usize = 16 * 1024;
 pub const MAX_DEVICE_NAME_BYTES: usize = 128;
 /// Largest relay url (bytes).
 pub const MAX_URL_BYTES: usize = 512;
-/// Most admission tags one removal can revoke.
-pub const MAX_REMOVED_TAGS: usize = 1;
 
 /// Kind of an operation, as stored in the database.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,23 +59,14 @@ pub enum OpBody {
         name: String,
         /// Platform the device announced when pairing.
         platform: Platform,
-        /// Admission tag the author acts under.
-        auth: Tag,
     },
-    /// Removes a device from a circle (the author itself when leaving).
+    /// Removes a device from a circle for good (the author itself when
+    /// leaving).
     MemberRemove {
         /// Circle the op belongs to.
         circle: CircleId,
         /// Removed device.
         device: DeviceId,
-        /// Admission tag the author acts under.
-        auth: Tag,
-        /// Admissions of `device` that are revoked.
-        tags: Vec<Tag>,
-        /// Last operation of `device` the author had verified.
-        cutoff_seq: u64,
-        /// Hash of that operation (zero when `cutoff_seq` is 0).
-        cutoff_hash: Tag,
     },
     /// Announces name, platform and relay url of the author.
     DeviceInfo {
@@ -92,7 +81,7 @@ pub enum OpBody {
     Unknown,
 }
 
-fn tag_from(bytes: &[u8]) -> Option<Tag> {
+fn tag_from(bytes: &[u8]) -> Option<Hash> {
     bytes.try_into().ok()
 }
 
@@ -114,29 +103,18 @@ impl OpBody {
                 device,
                 name,
                 platform,
-                auth,
             } => Body::MemberAdd(proto::MemberAddBody {
                 circle_id: circle.as_bytes().to_vec(),
                 device: device.as_bytes().to_vec(),
                 name: name.clone(),
                 platform: platform.as_str().to_string(),
-                auth: auth.to_vec(),
             }),
-            OpBody::MemberRemove {
-                circle,
-                device,
-                auth,
-                tags,
-                cutoff_seq,
-                cutoff_hash,
-            } => Body::MemberRemove(proto::MemberRemoveBody {
-                circle_id: circle.as_bytes().to_vec(),
-                device: device.as_bytes().to_vec(),
-                auth: auth.to_vec(),
-                tags: tags.iter().map(|t| t.to_vec()).collect(),
-                cutoff_seq: *cutoff_seq,
-                cutoff_hash: cutoff_hash.to_vec(),
-            }),
+            OpBody::MemberRemove { circle, device } => {
+                Body::MemberRemove(proto::MemberRemoveBody {
+                    circle_id: circle.as_bytes().to_vec(),
+                    device: device.as_bytes().to_vec(),
+                })
+            }
             OpBody::DeviceInfo {
                 name,
                 platform,
@@ -167,26 +145,12 @@ impl OpBody {
                         device,
                         name: m.name,
                         platform: Platform::parse_lossy(&m.platform),
-                        auth: tag_from(&m.auth)?,
                     }
                 }
-                Body::MemberRemove(m) => {
-                    if m.tags.len() != MAX_REMOVED_TAGS {
-                        return None;
-                    }
-                    OpBody::MemberRemove {
-                        circle: CircleId::from_slice(&m.circle_id).ok()?,
-                        device: DeviceId::from_slice(&m.device).ok()?,
-                        auth: tag_from(&m.auth)?,
-                        tags: m
-                            .tags
-                            .iter()
-                            .map(|t| tag_from(t))
-                            .collect::<Option<Vec<Tag>>>()?,
-                        cutoff_seq: m.cutoff_seq,
-                        cutoff_hash: tag_from(&m.cutoff_hash)?,
-                    }
-                }
+                Body::MemberRemove(m) => OpBody::MemberRemove {
+                    circle: CircleId::from_slice(&m.circle_id).ok()?,
+                    device: DeviceId::from_slice(&m.device).ok()?,
+                },
                 Body::DeviceInfo(d) => {
                     if d.name.len() > MAX_DEVICE_NAME_BYTES || d.relay_url.len() > MAX_URL_BYTES {
                         return None;
@@ -218,13 +182,7 @@ impl OpBody {
                     }
                 }
             }
-            OpBody::MemberRemove { tags, .. } => {
-                if tags.len() != MAX_REMOVED_TAGS {
-                    return Err(Error::InvalidArgument(
-                        "a removal revokes exactly one admission".into(),
-                    ));
-                }
-            }
+            OpBody::MemberRemove { .. } => {}
             OpBody::Unknown => {
                 return Err(Error::InvalidArgument(
                     "cannot create an unknown operation".into(),
@@ -247,9 +205,9 @@ pub struct Op {
     /// membership).
     pub ts: u64,
     /// Hash of the author's previous operation (zero for the first).
-    pub prev: Tag,
+    pub prev: Hash,
     /// Hash of this operation.
-    pub hash: Tag,
+    pub hash: Hash,
     /// Decoded body.
     pub body: OpBody,
     /// Exact signed bytes.
@@ -266,7 +224,7 @@ fn signing_input(payload: &[u8]) -> Vec<u8> {
 }
 
 /// Hash of an operation: BLAKE3 over its exact signed bytes.
-pub fn op_hash(payload: &[u8]) -> Tag {
+pub fn op_hash(payload: &[u8]) -> Hash {
     let mut h = blake3::Hasher::new();
     h.update(HASH_DOMAIN);
     h.update(payload);
@@ -276,7 +234,7 @@ pub fn op_hash(payload: &[u8]) -> Tag {
 impl Op {
     /// Creates and signs a new local operation that follows the operation
     /// with hash `prev` (zero for the first one).
-    pub fn create(secret: &SecretKey, seq: u64, ts: u64, prev: Tag, body: OpBody) -> Result<Op> {
+    pub fn create(secret: &SecretKey, seq: u64, ts: u64, prev: Hash, body: OpBody) -> Result<Op> {
         body.validate_local()?;
         let author = DeviceId::from(secret.public());
         let payload = proto::OpPayload {
@@ -395,48 +353,20 @@ impl Op {
         self.payload.len() + self.signature.len() + 8
     }
 
-    /// This operation as an admission of `circle`.
-    pub fn as_add(&self, circle: &CircleId) -> Option<Add> {
+    /// This operation as a membership operation of `circle`.
+    pub fn as_member_op(&self, circle: &CircleId) -> Option<MemberOp> {
         match &self.body {
             OpBody::MemberAdd {
-                circle: c,
-                device,
-                auth,
-                ..
-            } if c == circle => Some(Add {
+                circle: c, device, ..
+            } if c == circle => Some(MemberOp {
                 author: self.author,
-                seq: self.seq,
-                hash: self.hash,
-                auth: *auth,
                 device: *device,
+                removal: false,
             }),
-            _ => None,
-        }
-    }
-
-    /// This operation as a removal of `circle`.
-    pub fn as_removal(&self, circle: &CircleId) -> Option<Removal> {
-        match &self.body {
-            OpBody::MemberRemove {
-                circle: c,
-                device,
-                auth,
-                tags,
-                cutoff_seq,
-                cutoff_hash,
-            } if c == circle && tags.len() == 1 => Some(Removal {
+            OpBody::MemberRemove { circle: c, device } if c == circle => Some(MemberOp {
                 author: self.author,
-                auth: *auth,
                 device: *device,
-                tag: tags[0],
-                // Leaving: the removal itself is the last thing that counts.
-                cut: if *device == self.author {
-                    (self.seq, self.hash)
-                } else if *cutoff_seq == 0 {
-                    (0, ZERO)
-                } else {
-                    (*cutoff_seq, *cutoff_hash)
-                },
+                removal: true,
             }),
             _ => None,
         }
@@ -449,7 +379,7 @@ mod tests {
 
     /// A ledger operation that only carries a name (what the tests use as
     /// an ordinary entry of a log).
-    fn text(secret: &SecretKey, seq: u64, prev: Tag, s: &str) -> Op {
+    fn text(secret: &SecretKey, seq: u64, prev: Hash, s: &str) -> Op {
         Op::create(secret, seq, 1 << 16, prev, info(s)).unwrap()
     }
 
@@ -629,15 +559,10 @@ mod tests {
                 device: other,
                 name: "phone".into(),
                 platform: Platform::Android,
-                auth: [6; 32],
             },
             OpBody::MemberRemove {
                 circle,
                 device: other,
-                auth: [6; 32],
-                tags: vec![[7; 32]],
-                cutoff_seq: 17,
-                cutoff_hash: [9; 32],
             },
             OpBody::DeviceInfo {
                 name: "pc".into(),
@@ -656,12 +581,8 @@ mod tests {
             // the membership evaluation.
             let is_membership =
                 matches!(body, OpBody::MemberAdd { .. } | OpBody::MemberRemove { .. });
-            assert_eq!(
-                op.as_add(&circle).is_some() || op.as_removal(&circle).is_some(),
-                is_membership
-            );
-            let other = CircleId::random();
-            assert!(op.as_add(&other).is_none() && op.as_removal(&other).is_none());
+            assert_eq!(op.as_member_op(&circle).is_some(), is_membership);
+            assert!(op.as_member_op(&CircleId::random()).is_none());
             prev = op.hash;
         }
     }

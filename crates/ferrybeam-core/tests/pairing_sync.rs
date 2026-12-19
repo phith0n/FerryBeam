@@ -349,9 +349,14 @@ async fn removed_member_is_refused_and_starts_over() {
     b.leave_circle().await.unwrap();
     let ok = wait_until(LONG, || a.member_count() == 1 && b.member_count() == 1).await;
     assert!(ok, "alpha: {:?}", a.circle());
-    // Beta can be paired again later and gets its history back in sync.
-    pair(&a, &b).await;
-    assert_eq!(a.item_ids(), b.item_ids());
+    // A device that left is out for good under this identity, like a
+    // removed one: it comes back only as a new device.
+    let ticket = a
+        .create_pairing_ticket(ferrybeam_core::TicketKind::Text)
+        .await
+        .unwrap();
+    let again = b.pair(&ticket).await;
+    assert!(matches!(again, Err(Error::DeviceRemoved)), "{again:?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -441,12 +446,13 @@ async fn mdns_finds_peers_again_on_the_local_network() {
     drop(blockers);
 }
 
-/// Two members remove each other while they cannot hear one another. When
-/// they meet again each learns the other's removal through the handshake
-/// (it is never part of a log the other side accepts), and everybody ends
-/// up with the same member list: both are out.
+/// Two members remove each other while they cannot hear one another. The
+/// one that meets a device knowing of its removal first is out (it is
+/// refused and shown the removal); nothing it signed afterwards is taken
+/// any more, so its own removal of the other one goes nowhere. Nobody
+/// loses anything.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn mutual_removal_is_exchanged_in_the_handshake_and_takes_both_out() {
+async fn mutual_removal_the_first_to_be_told_is_out() {
     let relay = relay().await;
     let a = Peer::start("alpha", Opts::relay(&relay)).await;
     let b = Peer::start("beta", Opts::relay(&relay)).await;
@@ -477,7 +483,7 @@ async fn mutual_removal_is_exchanged_in_the_handshake_and_takes_both_out() {
     let b = b_stopped.start().await;
     let c = c_stopped.start().await;
     let ok = wait_until(LONG, || {
-        a.member_count() == 1 && b.member_count() == 1 && c.member_count() == 1
+        a.member_count() == 1 && b.member_count() == 2 && c.member_count() == 2
     })
     .await;
     assert!(
@@ -487,10 +493,11 @@ async fn mutual_removal_is_exchanged_in_the_handshake_and_takes_both_out() {
         b.circle(),
         c.circle()
     );
-    // Gamma stays in the circle, alone; the two others each start over.
+    // Beta and gamma stay in the circle; alpha starts over.
     assert_eq!(c.circle().unwrap().id, circle);
+    assert_eq!(b.circle().unwrap().id, circle);
     assert_ne!(a.circle().unwrap().id, circle);
-    assert_ne!(b.circle().unwrap().id, circle);
+    synced(&[&b, &c]).await;
     // Nobody lost what they had.
     for p in [&a, &b, &c] {
         assert_eq!(p.texts(), vec!["before the quarrel"], "{}", p.name);

@@ -1081,41 +1081,11 @@ abstract class L10n {
   /// **'One of your devices can’t receive new content right now. It syncs automatically once it connects to this device. If it was removed, you can ignore this message.'**
   String get errMailboxForbidden;
 
-  /// No description provided for @leavingBanner.
-  ///
-  /// In en, this message translates to:
-  /// **'This device is being disconnected from your other devices. This completes once they’ve been notified. Until then, nothing new can be sent.'**
-  String get leavingBanner;
-
-  /// No description provided for @composerLeaving.
-  ///
-  /// In en, this message translates to:
-  /// **'Disconnecting. Sending is unavailable.'**
-  String get composerLeaving;
-
   /// No description provided for @removedBanner.
   ///
   /// In en, this message translates to:
-  /// **'This device is no longer paired with your other devices. Content already on it is kept. To keep using it, add it again from one of your other devices.'**
+  /// **'Another of your devices removed this device. Content already on it is kept. A removed device can’t be added back as it is: to keep using it, first clear FerryBeam’s data on this device (on a phone, reinstall the app), then add it from another device.'**
   String get removedBanner;
-
-  /// No description provided for @notRecognizedBanner.
-  ///
-  /// In en, this message translates to:
-  /// **'Your other devices no longer recognize this device. To add it again, select Add device on one of your other devices.'**
-  String get notRecognizedBanner;
-
-  /// No description provided for @forkedBanner.
-  ///
-  /// In en, this message translates to:
-  /// **'The records on {device} don’t match your other devices. For security, remove it and add it again.'**
-  String forkedBanner(String device);
-
-  /// No description provided for @forkedRemove.
-  ///
-  /// In en, this message translates to:
-  /// **'Remove {device}'**
-  String forkedRemove(String device);
 
   /// No description provided for @gotIt.
   ///
@@ -1150,26 +1120,14 @@ abstract class L10n {
   /// No description provided for @errRemoved.
   ///
   /// In en, this message translates to:
-  /// **'This device is no longer paired with your other devices. Content already on it is kept. To keep using it, add it again.'**
+  /// **'Another of your devices removed this device. Content already on it is kept. To keep using it, first clear FerryBeam’s data on this device (on a phone, reinstall the app), then add it again.'**
   String get errRemoved;
 
-  /// No description provided for @errNotRecognized.
+  /// No description provided for @errDeviceRemoved.
   ///
   /// In en, this message translates to:
-  /// **'Your other devices no longer recognize this device. Add it again.'**
-  String get errNotRecognized;
-
-  /// No description provided for @errMemberForked.
-  ///
-  /// In en, this message translates to:
-  /// **'One device’s records don’t match the others. For security, remove it in Devices and add it again.'**
-  String get errMemberForked;
-
-  /// No description provided for @errLogRewound.
-  ///
-  /// In en, this message translates to:
-  /// **'This device has fewer records than your other devices expect. It may have been restored from an old backup. To avoid errors, start over as a new device in Settings, then add it again.'**
-  String get errLogRewound;
+  /// **'This device was removed before and can’t be added back as it is. First clear FerryBeam’s data on it (on a phone, reinstall the app), then add it again.'**
+  String get errDeviceRemoved;
 
   /// No description provided for @errRemoveFailed.
   ///

@@ -1379,8 +1379,7 @@ class FbEvent_Error extends FbEvent {
  final  String code;
  final  String message;
  final  FbItemId? item;
-/// The device it is about (`member_forked`, `not_recognized`;
-/// the recipient for mailbox errors).
+/// The device it is about (the recipient for mailbox errors).
  final  String? device;
 
 /// Create a copy of FbEvent

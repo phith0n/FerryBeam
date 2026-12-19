@@ -128,7 +128,6 @@ abstract class RustLibApi extends BaseApi {
     required FbNode that,
     required FbItemId id,
     required bool allow,
-    required String path,
   });
 
   Future<List<FbConversation>> crateApiNodeFbNodeConversations({
@@ -663,7 +662,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required FbNode that,
     required FbItemId id,
     required bool allow,
-    required String path,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -675,7 +673,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
           sse_encode_box_autoadd_fb_item_id(id, serializer);
           sse_encode_bool(allow, serializer);
-          sse_encode_String(path, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -688,7 +685,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_fb_error,
         ),
         constMeta: kCrateApiNodeFbNodeConfirmRelayConstMeta,
-        argValues: [that, id, allow, path],
+        argValues: [that, id, allow],
         apiImpl: this,
       ),
     );
@@ -697,7 +694,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiNodeFbNodeConfirmRelayConstMeta =>
       const TaskConstMeta(
         debugName: "FbNode_confirm_relay",
-        argNames: ["that", "id", "allow", "path"],
+        argNames: ["that", "id", "allow"],
       );
 
   @override
@@ -2092,12 +2089,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   FbCircle dco_decode_fb_circle(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 3)
-      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
     return FbCircle(
       id: dco_decode_String(arr[0]),
       members: dco_decode_list_fb_member(arr[1]),
-      leaving: dco_decode_bool(arr[2]),
     );
   }
 
@@ -2777,8 +2773,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_id = sse_decode_String(deserializer);
     var var_members = sse_decode_list_fb_member(deserializer);
-    var var_leaving = sse_decode_bool(deserializer);
-    return FbCircle(id: var_id, members: var_members, leaving: var_leaving);
+    return FbCircle(id: var_id, members: var_members);
   }
 
   @protected
@@ -3667,7 +3662,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.id, serializer);
     sse_encode_list_fb_member(self.members, serializer);
-    sse_encode_bool(self.leaving, serializer);
   }
 
   @protected
@@ -4319,18 +4313,14 @@ class FbNodeImpl extends RustOpaque implements FbNode {
     dryRun: dryRun,
   );
 
-  /// `path`: the slow line the user was asked about (`relay` /
-  /// `bluetooth`), see `Node::confirm_relay`.
-  Future<void> confirmRelay({
-    required FbItemId id,
-    required bool allow,
-    required String path,
-  }) => RustLib.instance.api.crateApiNodeFbNodeConfirmRelay(
-    that: this,
-    id: id,
-    allow: allow,
-    path: path,
-  );
+  /// Answers "send this file over the slow line?" once for the file:
+  /// a yes holds for every slow line (`Node::confirm_relay`).
+  Future<void> confirmRelay({required FbItemId id, required bool allow}) =>
+      RustLib.instance.api.crateApiNodeFbNodeConfirmRelay(
+        that: this,
+        id: id,
+        allow: allow,
+      );
 
   /// The conversation list, most recent first.
   Future<List<FbConversation>> conversations() =>

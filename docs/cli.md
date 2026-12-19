@@ -81,10 +81,10 @@ cargo build --release -p ferrybeam-cli      # → target/release/ferrybeam(.exe)
 | `pair <票据>` | 用另一台设备的票据与它配对（2026-11-19 起取代 `join`）。**谁加入谁的设备圈由两台设备自己决定**：本机只有自己时加入对方；本机已有其他设备、对方只有自己时对方加入本机；两台都已有其他设备时失败（`both_in_circles`，先在其中一台 `leave`）；已在同一个圈时 `already_paired`。对方已有其他设备时要等对方确认。 |
 | `requests` | 等待回答的加入请求（常驻）。只有别的设备用了本机的票据、而本机已有其他设备时才会有。 |
 | `accept <编号>` / `reject <编号>` | 回答加入请求（常驻）。 |
-| `devices` | 成员及到每台的连接状态：直连 / 中转 / 离线（JSON 里是核心库的 `ConnState`：`direct` / `relay` / `offline`，另有 `bluetooth`"蓝牙"，命令行端不启用蓝牙所以不会出现），是否已同步；本机处于"离开中"时标出。 |
+| `devices` | 成员及到每台的连接状态：直连 / 中转 / 离线（JSON 里是核心库的 `ConnState`：`direct` / `relay` / `offline`，另有 `bluetooth`"蓝牙"，命令行端不启用蓝牙所以不会出现），是否已同步。 |
 | `rename <名字>` | 改本机名。 |
 | `remove <设备>` | 把设备移出设备圈。 |
-| `leave` | 退出设备圈。核心库最多等约 4 秒让某个成员确认；有人确认则本机立即换成单人圈，否则返回时仍处于**离开中**（`leaving: true`）：本机留在原圈，其他设备上线并与本机连上后会得知，之后自动换圈（这需要本机在线，临时模式下请之后再 `run` 或运行任意命令）。 |
+| `leave` | 退出设备圈，立即生效：签一条移除本机的操作，发给当前连着的成员（最多等约 2 秒）并投进其他成员的信箱，然后本机换成单人新圈。退出是永久的：本机用这个身份再也加入不了这个圈，要清除数据（换新身份）后重新配对。 |
 | `text <文字…> [--to 设备]…` | 发文字（多个参数用空格连接；单独的 `-` 从标准输入读）。 |
 | `send <路径…> [--to 设备]… [--linger S] [--idle-timeout S]` | 发文件或目录（目录递归，保留结构）。临时模式的等待规则见第 1 节。 |
 | `timeline [--with 设备 \| --to-all] [--limit N] [--before ID]` | 时间线，新的在前；人类输出按时间正序显示，每条下面一行是接收名单，本机发出的带每台设备的投递状态。不给范围 = 本机持有的全部消息；`--with`：与这台设备的对话（不是发给所有设备、且它是作者或接收者的；已移除但还留有消息的设备也可以写）；`--to-all`：发给"所有设备"的。 |
@@ -95,7 +95,7 @@ cargo build --release -p ferrybeam-cli      # → target/release/ferrybeam(.exe)
 | `cleanup (--older-than-days N \| --exported \| --all) [--dry-run]` | 删除 FerryBeam 保管的文件，时间线条目保留（收到的可以再下载）。`--older-than-days` 与 `--exported` 可同时给（同时满足才删）；不给条件时必须写 `--all`。正在传输的不删；本机发出、还有投递是 `waiting` / `mailed` / `delivered` 且不超过 30 天的不删（`docs/p2p-design.md` 第 9 节）。`--dry-run` 只统计。 |
 | `delete-stored <ID…>` | 删除这些条目在 FerryBeam 里保管的文件（条目保留，收到的可以再下载）；不受"还有设备没取走"的保护，正在传输的跳过。原名 `delete-local`，改名是为了不与"只删本机的消息"混淆。 |
 | `cancel <ID>` | 取消下载（删除 `.fbpart`）。 |
-| `confirm-relay <ID> [--deny]` | 同意走中转；`--deny` 改为等直连。同意的是该文件此刻被挡住的那条慢速线路；文件没有在等待确认时报 `invalid_state`（没有常驻进程在下载它时也是）。 |
+| `confirm-relay <ID> [--deny]` | 同意走慢速线路（中转或蓝牙）；`--deny` 改为等直连。每个文件只问一次，同意对所有慢速线路有效（2026-11-19 起）。 |
 | `delete <ID> [--everywhere]` | 默认**只删本机**：本机不再有这条消息（下载取消、FerryBeam 保管的这份文件删除），之后再到达也不会出现；本机是作者时还没送到的投递取消；其他设备不受影响。`--everywhere`：再给这条消息的其他当事设备（作者和接收者中仍在册的）发撤回，它们收到后同样删除；当时离线的设备上线后收到。任何当事设备都可以这样做。 |
 | `settings` | 查看设置。 |
 | `set [--relay-policy P] [--slow-files F] [--auto-download-limit SIZE] [--relay R] [--server-url URL]` | 修改设置。`P`：`default` / `offline`（用不用服务器；2026-11-19 去掉了 `direct-only`）。`F`：文件经慢速线路（中转、蓝牙）的规则——一个大小（写法同 `SIZE`）= 超过它先询问，默认 `10M`；`unlimited` = 不询问；`never` = 不允许，只在直连时传。`settings` 的 JSON 里是 `slow_files`：字节数、`"unlimited"` 或 `"never"`。`SIZE`：字节数，可带 `K`/`M`/`G`（1024 进制），`none` = 不限，`0` = 全部手动。`R`：`official`（官方中转，即没有选过；不存）/ `iroh-public`（iroh 公共中转）/ 自建中转地址 `https://…`。选了哪个就用哪个，没有回落。`--server-url`：服务端地址 `scheme://host[:port]`，`official` 或空 = 官方服务端（即没有设置；不存）。`info` 的 `server.url` 显示实际在用的服务端。 |
@@ -145,16 +145,16 @@ cargo build --release -p ferrybeam-cli      # → target/release/ferrybeam(.exe)
 | 命令 | 成功时的 JSON |
 |---|---|
 | `init` | 同 `info`，另加 `"created": bool`（本次是否新建身份） |
-| `info` | `{"device": DeviceInfo, "circle_id", "member_count", "leaving": bool, "server": ServerStatus, "settings": Settings, "data_dir", "daemon": bool}` |
+| `info` | `{"device": DeviceInfo, "circle_id", "member_count", "server": ServerStatus, "settings": Settings, "data_dir", "daemon": bool}` |
 | `ticket`（常驻） | `{"ticket", "expires_in_secs"}` |
 | `ticket`（临时，最后一行） | `{"ticket", "request": PairingRequestInfo\|null, "accepted": bool, "synced": bool\|null, "paired": {"device", "name"}\|null}`。`request` 为 `null` 表示没有问过（本机只有自己，或是本机加入了对方）；`paired` 是配对上的那台设备，拒绝时为 `null` |
 | `pair` | `{"circle": Circle, "synced"}` |
 | `requests` | `{"requests": [PairingRequestInfo]}` |
 | `accept` / `reject` | `{"request_id", "accepted": bool}`（用 `respond_pairing_wait`：接受时等到对方确认加入才返回；对方中途断开为 `pairing_interrupted`） |
-| `devices` | `Circle`：`{"id", "members": [Member], "leaving": bool}`（`leaving` 见 `leave`；成员的 `rtt_ms` 是当前路径的往返毫秒数，离线为 `null`） |
+| `devices` | `Circle`：`{"id", "members": [Member]}`（成员的 `rtt_ms` 是当前路径的往返毫秒数，离线为 `null`） |
 | `rename` | `{"name", "synced"}` |
 | `remove` | `{"removed": 设备 ID, "synced"}` |
-| `leave` | `{"circle_id", "leaving": bool}`（`leaving: false`：已换成新的单人圈，`circle_id` 是新圈；`true`：仍在离开中，`circle_id` 还是原圈） |
+| `leave` | `{"circle_id"}`（新的单人圈） |
 | `text` | `{"id": 条目 ID, "delivered"}` |
 | `send` | `{"ids": [条目 ID], "items": [TimelineItem], "total_bytes", "delivered", "all_downloaded": bool\|null}`（`items` 在等待结束后读取，带最终的投递状态；`all_downloaded`：`true` 每个投递都到了 `delivered`；`false` 因空闲超时或 Ctrl-C 提前退出，或有投递变成 `expired` / `cancelled` / `refused`；`null` 没有等待——常驻模式、`--linger`） |
 | `timeline` | `{"items": [TimelineItem], "next_before": 条目 ID\|null}`（`next_before` 非空表示可能还有更早的，传给 `--before`） |
@@ -169,7 +169,7 @@ cargo build --release -p ferrybeam-cli      # → target/release/ferrybeam(.exe)
 | `delete` | `{"id", "everywhere": bool, "delivered"}`（只删本机时 `delivered` 恒为 `null`） |
 | `settings` / `set` | `Settings`（`set` 返回保存后的值） |
 | `stop` | `{"stopped": true}` |
-| `run` | 第一行 `{"event":"started","device": DeviceInfo,"port","pid"}`；之后每行一个核心库 `Event`（`{"event":"timeline_changed",…}`、发送方的 `{"event":"upload_progress",…}` 等；人类模式下下载和上传进度每条传输约 2 秒打印一行，本机发出的消息投递状态变化时打印"投递 [短 ID] → 设备：状态"；收到 `error` 事件 `not_recognized` 时提示退出后重新配对，`member_forked` 时提示 `ferrybeam remove <设备 ID 前缀>`）；退出时 `{"event":"stopped"}` |
+| `run` | 第一行 `{"event":"started","device": DeviceInfo,"port","pid"}`；之后每行一个核心库 `Event`（`{"event":"timeline_changed",…}`、发送方的 `{"event":"upload_progress",…}` 等；人类模式下下载和上传进度每条传输约 2 秒打印一行，本机发出的消息投递状态变化时打印"投递 [短 ID] → 设备：状态"）；退出时 `{"event":"stopped"}` |
 
 ### 错误码
 
@@ -258,4 +258,3 @@ python crates/ferrybeam-cli/smoke/smoke.py [--bin 可执行文件] [--big-mb 150
 - 本机通道没有命令级的并发限制；同一时刻多个客户端的命令在常驻进程里并发执行。
 - 短 ID 只在本机最近 10 000 条消息里匹配（3.1）。
 - `send` 的准备进度按"本次调用后出现的第一个 `send_id`"认领；同一常驻进程里几乎同时发起两次 `send` 时，进度可能显示到另一次上。
-- `member_forked` 的建议命令里的设备 ID 前缀取自核心库英文 `message`，格式变了就只显示占位符。

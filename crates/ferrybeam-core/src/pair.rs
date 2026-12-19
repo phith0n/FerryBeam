@@ -1,4 +1,4 @@
-//! Pairing protocol (`ferrybeam/pair/4`).
+//! Pairing protocol (`ferrybeam/pair/5`).
 //!
 //! One device shows a code (a ticket), the other one uses it (scans or
 //! pastes it, [`pair`]). The device that used the code dials the one that
@@ -8,8 +8,10 @@
 //! the device that showed the code, from the standing of both ([`plan`]):
 //!
 //! * it takes the other device in ([`admit`]): after asking its user where
-//!   [`needs_confirmation`] says so, it writes the `MemberAdd` operation
-//!   and sends the circle snapshot and its logs; or
+//!   [`needs_confirmation`] says so, it signs the `MemberAdd` operation and
+//!   sends it with the circle snapshot (members and removed devices); the
+//!   joining device adopts the circle at once and confirms; only then is
+//!   the admission stored; or
 //! * it answers `Reversed` and joins the other device itself: on a second
 //!   stream of the same connection it sends the very request a joining
 //!   device sends, with the one time invitation it was just given as the
@@ -63,6 +65,8 @@ const STATUS_WRITE_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_PENDING_REQUESTS: usize = 8;
 /// Members accepted in a snapshot.
 const MAX_SNAPSHOT_MEMBERS: usize = 256;
+/// Removed devices accepted in a snapshot.
+const MAX_SNAPSHOT_REMOVALS: usize = 1024;
 /// How long a pairing connection may take to send its request.
 const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(5);
 /// Bytes the host accepts on the joiner's stream after the request (the
@@ -277,15 +281,9 @@ enum Standing {
     Alone,
     /// Shares its circle with other devices: it can only take in.
     Grouped,
-    /// Leaving a circle (no member has confirmed it yet): it can only
-    /// join; what it signs does not count in the circle it leaves.
-    Leaving,
 }
 
 fn standing(inner: &Inner) -> Result<Standing> {
-    if inner.store.leaving()? {
-        return Ok(Standing::Leaving);
-    }
     Ok(if inner.store.active_members()?.len() > 1 {
         Standing::Grouped
     } else {
@@ -306,17 +304,15 @@ enum Plan {
 
 /// Decides who moves. `mine`: where this device (which showed the code)
 /// stands. `grouped`: the other device shares a circle with other devices
-/// (it cannot join). `invites`: the other device can take this one in.
-/// `member`: the other device is a member of this device's circle.
-fn plan(mine: Standing, grouped: bool, invites: bool, member: bool) -> Plan {
+/// (it cannot join, and always invites this one). `member`: the other
+/// device is a member of this device's circle.
+fn plan(mine: Standing, grouped: bool, member: bool) -> Plan {
     match mine {
         Standing::Alone if !grouped => Plan::Admit,
         Standing::Alone => Plan::Join,
         Standing::Grouped if !grouped => Plan::Admit,
         Standing::Grouped if member => Plan::Refuse(PairStatus::SameCircle),
         Standing::Grouped => Plan::Refuse(PairStatus::BothInCircles),
-        Standing::Leaving if invites => Plan::Join,
-        Standing::Leaving => Plan::Refuse(PairStatus::Busy),
     }
 }
 
@@ -585,7 +581,7 @@ fn response(status: PairStatus) -> proto::PairResponse {
         circle_id: Vec::new(),
         members: Vec::new(),
         add_op: None,
-        founder: Vec::new(),
+        removals: Vec::new(),
     }
 }
 
@@ -598,6 +594,7 @@ fn status_error(status: PairStatus) -> Error {
         PairStatus::BothInCircles => Error::BothInCircles,
         PairStatus::SameCircle => Error::AlreadyPaired,
         PairStatus::Busy => Error::PairingBusy,
+        PairStatus::Removed => Error::DeviceRemoved,
         PairStatus::Refused
         | PairStatus::Unspecified
         | PairStatus::Accepted
@@ -682,10 +679,15 @@ pub(crate) async fn serve(inner: &Arc<Inner>, conn: &Connection) -> Result<()> {
     // other outcome uses it up (see `PairingState::put_back`).
     let decide = || -> Result<(Plan, Standing)> {
         let mine = standing(inner)?;
+        if inner.store.is_removed(&remote)? {
+            // Removed for good: it cannot come back under this identity
+            // (whichever way round it would go).
+            return Ok((Plan::Refuse(PairStatus::Removed), mine));
+        }
         let member = inner.store.is_active_member(&remote)?;
-        Ok((plan(mine, request.grouped, invite.is_some(), member), mine))
+        Ok((plan(mine, request.grouped, member), mine))
     };
-    let busy = (Plan::Refuse(PairStatus::Busy), Standing::Leaving, None);
+    let busy = (Plan::Refuse(PairStatus::Busy), Standing::Grouped, None);
     let (planned, mine, _turn) = match decide() {
         Ok((Plan::Refuse(status), mine)) => (Plan::Refuse(status), mine, None),
         Ok((planned, _)) => {
@@ -770,6 +772,13 @@ async fn admit_checked(
 ) -> Result<()> {
     let name = clean_name(&request.name, &remote);
     let platform = Platform::parse_lossy(&request.platform);
+    if inner.store.is_removed(&remote)? {
+        // Removed for good: it cannot come back under this identity.
+        info!(peer = %remote.short(), "pairing: the device was removed before; refusing");
+        tokio::time::sleep(REFUSE_DELAY).await;
+        finish(send, conn, PairStatus::Removed).await;
+        return Err(Error::DeviceRemoved);
+    }
     if !needs_confirmation(via, alone) {
         info!(peer = %remote.short(), name = %name, ?via, "pairing: admitting without asking");
         // Like an answered request, this is waited for by `Node::shutdown`.
@@ -869,7 +878,7 @@ async fn admit(
             })
             .collect(),
         add_op: Some(add_op.to_signed()),
-        founder: snapshot.founder.as_bytes().to_vec(),
+        removals: snapshot.removals.iter().map(|op| op.to_signed()).collect(),
     };
     let sent = write_frame_timeout(send, &reply, CONFIRM_WAIT).await;
     let _ = send.finish();
@@ -924,10 +933,7 @@ pub(crate) async fn pair(inner: &Arc<Inner>, ticket: &str) -> Result<()> {
         ));
     }
     // What this device can do. With other devices in its circle it never
-    // moves: it can only take the other device in. While it leaves a
-    // circle it can only join; the leave goes on until the other device
-    // has accepted it (see `adopt`): a pairing that fails must not cost
-    // the undelivered removal.
+    // moves: it can only take the other device in.
     let read = || standing(inner);
     let mine = read()?;
     let _turn = Turn::take(inner, mine != Standing::Grouped).ok_or(Error::PairingBusy)?;
@@ -1022,7 +1028,7 @@ pub(crate) async fn pair(inner: &Arc<Inner>, ticket: &str) -> Result<()> {
 
     // An invitation for the other device to join this one instead: one
     // time, for this connection only, never shown or stored.
-    let invite: Option<[u8; SECRET_LEN]> = (mine != Standing::Leaving).then(rand::random);
+    let invite: Option<[u8; SECRET_LEN]> = Some(rand::random());
     // The other device may wait for its user; allow a little more than it
     // does.
     let reply_wait = inner.cfg.tuning.pairing_response_timeout + Duration::from_secs(20);
@@ -1319,21 +1325,27 @@ async fn adopt(
     if !members.iter().any(|(d, ..)| *d == host) {
         return Err(Error::Protocol("snapshot does not list the host".into()));
     }
+    if reply.removals.len() > MAX_SNAPSHOT_REMOVALS {
+        return Err(Error::Protocol("snapshot has too many removals".into()));
+    }
+    let mut removals = Vec::with_capacity(reply.removals.len());
+    for signed in &reply.removals {
+        let op = Op::verify(signed)?;
+        if !matches!(&op.body, OpBody::MemberRemove { circle: c, .. } if *c == circle) {
+            return Err(Error::Protocol("snapshot removal is not one".into()));
+        }
+        removals.push(op);
+    }
     let snapshot = Snapshot {
         circle,
-        founder: DeviceId::from_slice(&reply.founder)
-            .map_err(|_| Error::Protocol("snapshot lacks the founder".into()))?,
         names: members.clone(),
+        removals,
     };
 
-    // The host accepted. A leave that is still under way ends here.
-    inner.finish_leave();
     // Running downloads belong to the circle that is being left; what
     // they fetched so far stays on disk.
     crate::xfer::stop_all_downloads(inner);
-    let outcome = inner
-        .store
-        .begin_join(&snapshot, &add_op, host, hlc::wall_ms())?;
+    let outcome = inner.store.adopt_circle(&snapshot, &add_op)?;
     let now = hlc::wall_ms();
     for addr in net::direct_remote_addrs(conn) {
         let _ = inner
@@ -1348,20 +1360,22 @@ async fn adopt(
         members = members.len(),
         "adopted circle from pairing snapshot"
     );
+    inner.emit(Event::CircleChanged);
+    inner.emit(Event::TimelineChanged { item: None });
+    inner.after_ingest(outcome, None);
+    net::reconcile_peers(inner);
     // Confirm: end the stream and wait (briefly) until the host
     // acknowledged that (`stopped` resolves once all stream data, the end
     // included, is acknowledged). Only then may the connection be closed;
     // see `admit`. The logs of the circle come by sync, in the background.
+    // (Should the confirmation be lost, the host still takes this device
+    // in when it connects: it shows the admission the host signed.)
     let _ = recv;
     let _ = send.finish();
     match tokio::time::timeout(CONFIRM_WAIT, send.stopped()).await {
         Ok(Ok(None)) => {}
         other => debug!("the host did not acknowledge the confirmation: {other:?}"),
     }
-    inner.emit(Event::CircleChanged);
-    inner.emit(Event::TimelineChanged { item: None });
-    inner.after_ingest(outcome, Some(host));
-    net::reconcile_peers(inner);
     Ok(())
 }
 
@@ -1622,26 +1636,19 @@ mod tests {
     fn who_moves() {
         use Standing::*;
         let refuse = |s| Plan::Refuse(s);
-        // (shown by, used by: grouped, invites, member) -> plan
+        // (shown by, used by: grouped, member) -> plan
         // The device that used the code is on its own.
-        assert_eq!(plan(Alone, false, true, false), Plan::Admit);
-        assert_eq!(plan(Grouped, false, true, false), Plan::Admit);
-        assert_eq!(plan(Leaving, false, true, false), Plan::Join);
+        assert_eq!(plan(Alone, false, false), Plan::Admit);
+        assert_eq!(plan(Grouped, false, false), Plan::Admit);
+        // Pairing a member again (it starts over under the same identity).
+        assert_eq!(plan(Grouped, false, true), Plan::Admit);
         // It has a group: it never moves.
-        assert_eq!(plan(Alone, true, true, false), Plan::Join);
-        assert_eq!(plan(Leaving, true, true, false), Plan::Join);
+        assert_eq!(plan(Alone, true, false), Plan::Join);
         assert_eq!(
-            plan(Grouped, true, true, false),
+            plan(Grouped, true, false),
             refuse(PairStatus::BothInCircles)
         );
-        assert_eq!(
-            plan(Grouped, true, true, true),
-            refuse(PairStatus::SameCircle)
-        );
-        // It is leaving a circle: it can only join.
-        assert_eq!(plan(Alone, false, false, false), Plan::Admit);
-        assert_eq!(plan(Grouped, false, false, false), Plan::Admit);
-        assert_eq!(plan(Leaving, false, false, false), refuse(PairStatus::Busy));
+        assert_eq!(plan(Grouped, true, true), refuse(PairStatus::SameCircle));
     }
 
     #[test]

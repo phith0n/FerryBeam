@@ -469,11 +469,6 @@ pub struct Circle {
     pub id: CircleId,
     /// Active members, self first, then by name.
     pub members: Vec<Member>,
-    /// This device is leaving the circle (or was removed and is telling
-    /// the others something about it): it stays listed until a member has
-    /// been told, then it is on its own. What it writes meanwhile does not
-    /// count for the others.
-    pub leaving: bool,
 }
 
 /// Local state of a file item.
@@ -987,8 +982,7 @@ pub enum Event {
         message: String,
         /// Related item, if any.
         item: Option<ItemId>,
-        /// Related device, if any: the member in `member_forked` and
-        /// `not_recognized`.
+        /// Related device, if any (the recipient of a mailbox error).
         device: Option<DeviceId>,
     },
     /// FerryBeam uses a lot of space or the device runs out of it (checked

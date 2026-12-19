@@ -644,7 +644,6 @@ fn wire__crate__api__node__FbNode_confirm_relay_impl(
             >>::sse_decode(&mut deserializer);
             let api_id = <crate::api::node::FbItemId>::sse_decode(&mut deserializer);
             let api_allow = <bool>::sse_decode(&mut deserializer);
-            let api_path = <String>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, crate::api::node::FbError>((move || {
@@ -666,7 +665,6 @@ fn wire__crate__api__node__FbNode_confirm_relay_impl(
                         &*api_that_guard,
                         api_id,
                         api_allow,
-                        api_path,
                     )?;
                     std::result::Result::Ok(output_ok)
                 })())
@@ -2593,11 +2591,9 @@ impl SseDecode for crate::api::node::FbCircle {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_id = <String>::sse_decode(deserializer);
         let mut var_members = <Vec<crate::api::node::FbMember>>::sse_decode(deserializer);
-        let mut var_leaving = <bool>::sse_decode(deserializer);
         return crate::api::node::FbCircle {
             id: var_id,
             members: var_members,
-            leaving: var_leaving,
         };
     }
 }
@@ -3501,7 +3497,6 @@ impl flutter_rust_bridge::IntoDart for crate::api::node::FbCircle {
         [
             self.id.into_into_dart().into_dart(),
             self.members.into_into_dart().into_dart(),
-            self.leaving.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -4109,7 +4104,6 @@ impl SseEncode for crate::api::node::FbCircle {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.id, serializer);
         <Vec<crate::api::node::FbMember>>::sse_encode(self.members, serializer);
-        <bool>::sse_encode(self.leaving, serializer);
     }
 }
 

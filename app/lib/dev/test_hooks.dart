@@ -88,24 +88,9 @@ class TestHooks {
       'members=${controller.circle?.members.length}',
     );
     controller.notices.listen(_onNotice);
-    // How this device's link to the others changes (leaving, removed ...).
-    var wasLeaving = controller.leaving;
+    // How this device's link to the others changes (removed ...).
     CircleAlert? lastAlert;
     controller.addListener(() {
-      if (controller.leaving != wasLeaving) {
-        wasLeaving = controller.leaving;
-        log('leaving=$wasLeaving');
-        // The state may last well under a second; wait just long enough for
-        // the banner to be painted.
-        if (wasLeaving) {
-          unawaited(
-            Future<void>.delayed(
-              const Duration(milliseconds: 150),
-              () => _shot('leaving'),
-            ),
-          );
-        }
-      }
       final alert = controller.alert;
       if (alert != null && alert != lastAlert) {
         log('alert ${alert.runtimeType}');
@@ -372,7 +357,7 @@ class TestHooks {
         if (options.autoDownload) {
           unawaited(
             controller
-                .confirmRelay(item, allow: true, via: via)
+                .confirmRelay(item, allow: true)
                 .then((_) => log('slow line allowed for $item')),
           );
         }

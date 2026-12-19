@@ -340,9 +340,6 @@ fn cleanup_human(verb: &str, r: &ferrybeam_core::CleanupReport) -> String {
 /// Human description of the circle.
 pub fn circle_human(c: &ferrybeam_core::Circle) -> String {
     let mut s = format!("设备圈 {}（{} 台设备）", c.id, c.members.len());
-    if c.leaving {
-        s.push_str("【离开中：本机已退出或被移出，等其他成员确认后换成单人圈】");
-    }
     for m in &c.members {
         let state = if m.is_self {
             "本机".to_string()
@@ -442,20 +439,9 @@ pub async fn execute(node: &Node, cmd: Command, ctx: &Ctx) -> R {
         Command::Leave => {
             node.leave_circle().await?;
             let circle = node.circle()?;
-            let human = if circle.leaving {
-                let mut h = String::from(
-                    "已退出设备圈。还没有成员确认，本机暂处于“离开中”：其他设备上线并与本机连上后会得知，之后本机自动换成单人圈",
-                );
-                if !ctx.daemon {
-                    h.push_str("。本机需要在线才能完成，请稍后运行 `ferrybeam run`（或任意命令）");
-                }
-                h
-            } else {
-                format!("已退出设备圈，本机现在独自在新圈 {}", circle.id)
-            };
             Ok(Output::new(
-                json!({ "circle_id": circle.id, "leaving": circle.leaving }),
-                human,
+                json!({ "circle_id": circle.id }),
+                format!("已退出设备圈，本机现在独自在新圈 {}", circle.id),
             ))
         }
         Command::Text { text, to } => {
@@ -610,22 +596,14 @@ pub async fn execute(node: &Node, cmd: Command, ctx: &Ctx) -> R {
         }
         Command::ConfirmRelay { id, deny } => {
             let id = resolve_item(node, &id)?;
-            // The answer is for the slow line the file is held on now, the
-            // one `timeline` / `download` show.
-            let line = node
-                .item(id)?
-                .as_ref()
-                .and_then(file_of)
-                .map(|f| f.path)
-                .filter(ConnState::is_slow)
-                .unwrap_or(ConnState::Relay);
-            node.confirm_relay(id, !deny, line)?;
+            // One answer per file, for every slow line.
+            node.confirm_relay(id, !deny)?;
             Ok(Output::new(
                 json!({ "id": id, "allow": !deny }),
                 if deny {
                     format!("[{}] 将等待直连", short_item(&id))
                 } else {
-                    format!("[{}] 将通过中转继续", short_item(&id))
+                    format!("[{}] 将通过慢速线路（中转或蓝牙）继续", short_item(&id))
                 },
             ))
         }
@@ -753,7 +731,6 @@ pub fn info(node: &Node, ctx: &Ctx, init: bool) -> R {
         "server": to_value(&server),
         "circle_id": circle.id,
         "member_count": circle.members.len(),
-        "leaving": circle.leaving,
         "settings": to_value(&settings),
         "data_dir": ctx.data_dir,
         "daemon": ctx.daemon,
@@ -777,11 +754,7 @@ pub fn info(node: &Node, ctx: &Ctx, init: bool) -> R {
             device.direct_addrs.join(", ")
         },
         circle.id,
-        if circle.leaving {
-            format!("{} 台设备，离开中", circle.members.len())
-        } else {
-            format!("{} 台设备", circle.members.len())
-        },
+        circle.members.len(),
         ctx.data_dir.display(),
         if ctx.daemon { "运行中" } else { "未运行" },
         server_human(&server),
@@ -1328,17 +1301,7 @@ async fn download(
             }
             FileState::NeedRelayConfirm => {
                 if allow_relay {
-                    // The line may change between the look and the answer;
-                    // the next round of this loop answers again.
-                    let line = if f.path.is_slow() {
-                        f.path
-                    } else {
-                        ConnState::Relay
-                    };
-                    match node.confirm_relay(id, true, line) {
-                        Err(e) if e.code() == ErrorCode::InvalidState => {}
-                        other => other?,
-                    }
+                    node.confirm_relay(id, true)?;
                 } else if !ctx.daemon {
                     return Err(CliError::new(
                         "relay_confirm_needed",

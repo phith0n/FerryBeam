@@ -111,9 +111,6 @@ pub struct FbMember {
 pub struct FbCircle {
     pub id: String,
     pub members: Vec<FbMember>,
-    /// This device is leaving (removed or left) and still telling the
-    /// members before it switches to a circle of its own.
-    pub leaving: bool,
 }
 
 pub struct FbSettings {
@@ -307,8 +304,7 @@ pub enum FbEvent {
         code: String,
         message: String,
         item: Option<FbItemId>,
-        /// The device it is about (`member_forked`, `not_recognized`;
-        /// the recipient for mailbox errors).
+        /// The device it is about (the recipient for mailbox errors).
         device: Option<String>,
     },
     /// FerryBeam uses more than 5 GB, or the device has less than 10% free
@@ -439,7 +435,6 @@ fn circle(c: core::Circle) -> FbCircle {
                 rtt_ms: m.rtt_ms,
             })
             .collect(),
-        leaving: c.leaving,
     }
 }
 
@@ -1047,13 +1042,10 @@ impl FbNode {
         Ok(self.node.cancel(parse_item(&id)?)?)
     }
 
-    /// `path`: the slow line the user was asked about (`relay` /
-    /// `bluetooth`), see `Node::confirm_relay`.
-    pub fn confirm_relay(&self, id: FbItemId, allow: bool, path: String) -> Result<(), FbError> {
-        let line = core::ConnState::parse(&path).ok_or_else(|| {
-            core::Error::InvalidArgument(format!("unknown connection kind {path:?}"))
-        })?;
-        Ok(self.node.confirm_relay(parse_item(&id)?, allow, line)?)
+    /// Answers "send this file over the slow line?" once for the file:
+    /// a yes holds for every slow line (`Node::confirm_relay`).
+    pub fn confirm_relay(&self, id: FbItemId, allow: bool) -> Result<(), FbError> {
+        Ok(self.node.confirm_relay(parse_item(&id)?, allow)?)
     }
 
     /// Removes the message from this device only.

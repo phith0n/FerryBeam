@@ -749,9 +749,7 @@ void main() {
       await h.close(tester);
     });
 
-    testWidgets('a yes is for the line that was shown, not the one after', (
-      tester,
-    ) async {
+    testWidgets('one yes per file holds when the line changes', (tester) async {
       final h = await pumpApp(tester, open: _laptop);
       h.backend.simulatePeerState(
         FakeBackend.laptopId,
@@ -765,16 +763,11 @@ void main() {
       await settle(tester);
       expect(_file(h, id).via, PeerConnection.bluetooth);
       // The connection moves to the relay just before the answer arrives:
-      // the yes for Bluetooth is dropped, the file keeps waiting.
+      // the yes still holds (asked once per file).
       h.backend.simulatePeerState(FakeBackend.laptopId, PeerConnection.relay);
-      await h.controller.confirmRelay(
-        id,
-        allow: true,
-        via: PeerConnection.bluetooth,
-      );
+      await h.controller.confirmRelay(id, allow: true);
       await settle(tester);
-      expect(_file(h, id).state, FileState.awaitingRelayConfirm);
-      expect(_file(h, id).via, PeerConnection.relay);
+      expect(_file(h, id).state, isNot(FileState.awaitingRelayConfirm));
 
       await h.close(tester);
     });
@@ -1830,91 +1823,20 @@ void main() {
   });
 
   group('my link to the other devices', () {
-    testWidgets('removed: a plain banner, content kept, add again', (
-      tester,
-    ) async {
+    testWidgets('removed: a plain banner, content kept', (tester) async {
       final h = await pumpApp(tester);
       final before = h.controller.items.length;
       h.backend.simulateError('removed_from_circle', 'removed by a member');
       await tester.pump();
       await tester.pump();
 
-      expect(
-        find.textContaining('no longer paired with your other devices'),
-        findsOneWidget,
-      );
+      expect(find.textContaining('removed this device'), findsOneWidget);
       expect(h.controller.items.length, before, reason: 'content kept');
       // No raw code or English core message on screen.
       expect(find.textContaining('removed_from_circle'), findsNothing);
-      expect(
-        find.descendant(
-          of: find.byKey(const ValueKey('circle-banner')),
-          matching: find.text('Add device'),
-        ),
-        findsOneWidget,
-      );
       await tester.tap(find.text('OK'));
       await tester.pump();
       expect(find.byKey(const ValueKey('circle-banner')), findsNothing);
-
-      await h.close(tester);
-    });
-
-    testWidgets('not recognised: suggests adding it again', (tester) async {
-      final h = await pumpApp(tester);
-      h.backend.simulateError('not_recognized', 'rejected, no proof');
-      await tester.pump();
-      await tester.pump();
-      expect(
-        find.textContaining('no longer recognize this device'),
-        findsOneWidget,
-      );
-      await h.close(tester);
-    });
-
-    testWidgets('records that do not match: one-step removal', (tester) async {
-      final h = await pumpApp(tester);
-      final prefix = FakeBackend.laptopId.substring(0, 10);
-      h.backend.simulateError(
-        'member_forked',
-        'member $prefix signed two different operations',
-      );
-      await tester.pump();
-      await tester.pump();
-      expect(find.textContaining('don’t match'), findsOneWidget);
-      final remove = find.textContaining('Remove Work laptop');
-      expect(remove, findsOneWidget);
-
-      await tester.tap(remove);
-      await tester.pump();
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 100));
-      expect(h.controller.circle!.member(FakeBackend.laptopId), isNull);
-      expect(find.text('Work laptop removed'), findsOneWidget);
-
-      await h.close(tester);
-    });
-
-    testWidgets('leaving: says so and does not send', (tester) async {
-      final h = await pumpApp(tester);
-      final circle = h.controller.circle!;
-      h.controller.circle = Circle(
-        id: circle.id,
-        members: circle.members,
-        leaving: true,
-      );
-      h.controller.dismissAlert(); // notifies listeners
-      await tester.pump();
-      expect(find.textContaining('being disconnected'), findsOneWidget);
-
-      final before = h.controller.items.length;
-      await tester.enterText(find.byType(TextField), 'not now');
-      await tester.pump();
-      await tester.tap(find.byTooltip('Send'));
-      await tester.pump();
-      await tester.pump();
-      expect(h.controller.items.length, before);
-      expect(find.textContaining('Sending is unavailable'), findsWidgets);
 
       await h.close(tester);
     });
@@ -3262,9 +3184,7 @@ void main() {
     });
 
     testWidgets('the text code is shown in part only; "Copy pairing code" '
-        'gives all of it, and it is not the QR code\'s ticket', (
-      tester,
-    ) async {
+        'gives all of it, and it is not the QR code\'s ticket', (tester) async {
       final h = await pumpApp(tester, tab: 1);
       await openAddDevice(tester);
       final text = h.backend.liveTickets[TicketKind.text]!.single;
@@ -3294,7 +3214,10 @@ void main() {
       expect(find.byType(SelectableText), findsNothing);
       expect(visibleTicketPart(text), visible);
       // A short code shows nothing but the prefix.
-      expect(visibleTicketPart('ferrybeam:pair:${'A' * 40}'), 'ferrybeam:pair:');
+      expect(
+        visibleTicketPart('ferrybeam:pair:${'A' * 40}'),
+        'ferrybeam:pair:',
+      );
       expect(visibleTicketPart('something else'), '');
 
       await tester.tap(find.text('Copy pairing code'));
@@ -3540,7 +3463,10 @@ void main() {
         find.text('These two devices are already paired.'),
         findsOneWidget,
       );
-      expect(find.textContaining('Both devices are already paired'), findsNothing);
+      expect(
+        find.textContaining('Both devices are already paired'),
+        findsNothing,
+      );
 
       await tryToAdd('pairing_busy');
       expect(find.text('The device is busy. Try again later.'), findsOneWidget);

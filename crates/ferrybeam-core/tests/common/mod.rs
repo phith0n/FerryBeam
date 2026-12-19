@@ -80,8 +80,6 @@ pub struct Opts {
     pub orphan_grace: Option<Duration>,
     /// `Tuning::storage_warn_used` (default: the library default).
     pub storage_warn_used: Option<u64>,
-    /// `Tuning::join_sync_timeout` (default: the library default).
-    pub join_sync_timeout: Option<Duration>,
     /// `Tuning::delivery_ttl` (default: the library default).
     pub delivery_ttl: Option<Duration>,
     /// `NodeConfig::enable_ble`.
@@ -183,9 +181,6 @@ pub fn config(dir: &Path, name: &str, opts: &Opts) -> NodeConfig {
     }
     if let Some(used) = opts.storage_warn_used {
         cfg.tuning.storage_warn_used = used;
-    }
-    if let Some(timeout) = opts.join_sync_timeout {
-        cfg.tuning.join_sync_timeout = timeout;
     }
     if let Some(ttl) = opts.delivery_ttl {
         cfg.tuning.delivery_ttl = ttl;

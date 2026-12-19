@@ -65,22 +65,6 @@ class RemovedAlert extends CircleAlert {
   const RemovedAlert();
 }
 
-/// The other devices no longer recognise this one; it should be added again.
-class NotRecognizedAlert extends CircleAlert {
-  const NotRecognizedAlert();
-}
-
-/// A member showed different records to different devices: suggest
-/// removing it. [member] is null when it could not be matched.
-class ForkedAlert extends CircleAlert {
-  const ForkedAlert(this.member, this.prefix);
-
-  final Member? member;
-
-  /// First ten hex characters of the device id, from the core's message.
-  final String? prefix;
-}
-
 class ErrorNotice extends Notice {
   const ErrorNotice(this.code, this.message);
 
@@ -131,9 +115,6 @@ class AppController extends ChangeNotifier {
     alert = null;
     _notify();
   }
-
-  /// This device is on its way out of the circle (removed or left).
-  bool get leaving => circle?.leaving ?? false;
 
   /// What the advanced connection settings need on top of the core's
   /// settings (see `backend/connection_choice.dart`), kept in
@@ -508,24 +489,6 @@ class AppController extends ChangeNotifier {
         alert = const RemovedAlert();
         unawaited(_reloadCircle());
         _notify();
-      case BackendError(:final code) when code == 'not_recognized':
-        alert = const NotRecognizedAlert();
-        _notify();
-      case BackendError(:final code, :final message, :final device)
-          when code == 'member_forked':
-        // The core names the device; older messages only carry the first
-        // ten hex characters.
-        final prefix =
-            device ?? RegExp(r'[0-9a-f]{10}').firstMatch(message)?.group(0);
-        Member? member;
-        for (final m in others) {
-          if (prefix != null && m.device.id.startsWith(prefix)) member = m;
-        }
-        alert = ForkedAlert(
-          member,
-          prefix?.substring(0, prefix.length < 10 ? prefix.length : 10),
-        );
-        _notify();
       case BackendError(:final code, :final message):
         _emit(ErrorNotice(code, message));
     }
@@ -562,7 +525,6 @@ class AppController extends ChangeNotifier {
     if (current == null) return;
     circle = Circle(
       id: current.id,
-      leaving: current.leaving,
       members: [
         for (final m in current.members)
           if (m.device.id == event.deviceId)
@@ -895,6 +857,11 @@ class AppController extends ChangeNotifier {
           // In use; it does not belong to the new identity's state.
         }
       }
+      try {
+        await dir.delete();
+      } on FileSystemException catch (_) {
+        // Something in it could not go; the node starts in it all the same.
+      }
     }
     // Copies of files this device sent belong to the old identity too.
     await outbox?.clear();
@@ -908,21 +875,10 @@ class AppController extends ChangeNotifier {
 
   Future<void> cancel(ItemId id) => backend.cancel(id);
 
-  /// Answers "send over the slow line [via]?" for a file. If the file is
-  /// not held on that line any more (the connection changed while the
-  /// question was on screen) the answer is dropped: the core has asked
-  /// again by then, and the entry shows the new question.
-  Future<void> confirmRelay(
-    ItemId id, {
-    required bool allow,
-    required PeerConnection via,
-  }) async {
-    try {
-      await backend.confirmRelay(id, allow: allow, via: via);
-    } on BackendException catch (e) {
-      if (e.code != 'invalid_state') rethrow;
-    }
-  }
+  /// Answers "send over the slow line?" for a file: asked once per file,
+  /// a yes holds for every slow line.
+  Future<void> confirmRelay(ItemId id, {required bool allow}) =>
+      backend.confirmRelay(id, allow: allow);
 
   /// Deletes the message on this device only.
   Future<void> delete(ItemId id) => backend.delete(id);

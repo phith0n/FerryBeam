@@ -89,9 +89,7 @@ pub struct MemberAddBody {
     pub name: String,
     #[prost(string, tag = "4")]
     pub platform: String,
-    /// Admission tag the author acts under (32 bytes).
-    #[prost(bytes = "vec", tag = "5")]
-    pub auth: Vec<u8>,
+    // Field 5 (`auth`, the admission tag the author acted under) is retired.
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -100,20 +98,8 @@ pub struct MemberRemoveBody {
     pub circle_id: Vec<u8>,
     #[prost(bytes = "vec", tag = "2")]
     pub device: Vec<u8>,
-    /// Admission tag the author acts under (32 bytes).
-    #[prost(bytes = "vec", tag = "4")]
-    pub auth: Vec<u8>,
-    /// The admission tag of `device` that is revoked (32 bytes; exactly
-    /// one: a device with several tags is removed with several operations).
-    #[prost(bytes = "vec", repeated, tag = "5")]
-    pub tags: Vec<Vec<u8>>,
-    /// Last operation of `device` the author had verified; everything the
-    /// device signed after it is void.
-    #[prost(uint64, tag = "6")]
-    pub cutoff_seq: u64,
-    /// Hash of that operation (32 bytes; zero when `cutoff_seq` is 0).
-    #[prost(bytes = "vec", tag = "7")]
-    pub cutoff_hash: Vec<u8>,
+    // Fields 4-7 (admission tags and the cut-off) are retired: a removal
+    // names the device only and holds for good.
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -138,14 +124,6 @@ pub struct SignedOp {
     /// `"ferrybeam/op/2\0" || payload`.
     #[prost(bytes = "vec", tag = "2")]
     pub signature: Vec<u8>,
-}
-
-/// A group of signed operations: a removal certificate or a proof of a
-/// fork.
-#[derive(Clone, PartialEq, prost::Message)]
-pub struct OpBatch {
-    #[prost(message, repeated, tag = "1")]
-    pub ops: Vec<SignedOp>,
 }
 
 // ---------------------------------------------------------------- messages
@@ -278,11 +256,12 @@ pub enum PairStatus {
     /// Answer to a `grouped` request: the two devices are in the same
     /// circle already. Nothing changed; the ticket can be used again.
     SameCircle = 8,
-    /// The receiver is in the middle of another pairing, or cannot take
-    /// part right now (it is joining a circle; or leaving one while the
-    /// sender cannot take it in). Nothing changed; the ticket can be used
-    /// again.
+    /// The receiver is in the middle of another pairing. Nothing changed;
+    /// the ticket can be used again.
     Busy = 9,
+    /// The device that would join was removed from the circle: it cannot
+    /// come back under this identity. Nothing changed.
+    Removed = 10,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -309,10 +288,10 @@ pub struct PairResponse {
     /// The `MemberAdd` operation for the joiner: its proof of membership.
     #[prost(message, optional, tag = "4")]
     pub add_op: Option<SignedOp>,
-    /// Founder of the circle (32 bytes). The joiner computes the member
-    /// list itself, from the logs it then syncs, starting at the founder's.
-    #[prost(bytes = "vec", tag = "5")]
-    pub founder: Vec<u8>,
+    // Field 5 (the founder) is retired.
+    /// The circle's list of removed devices: one `MemberRemove` each.
+    #[prost(message, repeated, tag = "6")]
+    pub removals: Vec<SignedOp>,
 }
 
 // ---------------------------------------------------------------- sync
@@ -344,10 +323,7 @@ pub struct SyncHello {
     /// connection to it is dead. Empty = unknown.
     #[prost(bytes = "vec", tag = "4")]
     pub instance: Vec<u8>,
-    /// Removals the sender signed itself. A receiver that considers the
-    /// sender removed needs them to see a mutual removal.
-    #[prost(message, repeated, tag = "5")]
-    pub removals: Vec<OpBatch>,
+    // Field 5 (removal certificates) is retired.
 }
 
 /// Liveness probe on an established sync session; answered with `Pong`.
@@ -374,7 +350,8 @@ pub struct SyncOps {
 pub struct SyncHave {
     #[prost(message, repeated, tag = "1")]
     pub vv: Vec<VvEntry>,
-    /// Ask the receiver to send again whatever is above `vv`.
+    /// Ask the receiver to send again whatever is above `vv` (and to take
+    /// `vv` as what this side holds, even where it is less than before).
     #[prost(bool, tag = "2")]
     pub resync: bool,
 }
@@ -393,19 +370,11 @@ pub enum RejectCode {
 pub struct SyncReject {
     #[prost(enumeration = "RejectCode", tag = "1")]
     pub code: i32,
-    /// What explains the rejection: removal certificates and proofs of
-    /// forks, one group each.
-    #[prost(message, repeated, tag = "2")]
-    pub proofs: Vec<OpBatch>,
-}
-
-/// Removal certificates (a removal preceded by the admissions that root
-/// its signer) and proofs of forks (two operations), one group each. A
-/// group is never split over frames.
-#[derive(Clone, PartialEq, prost::Message)]
-pub struct SyncCerts {
-    #[prost(message, repeated, tag = "1")]
-    pub groups: Vec<OpBatch>,
+    // Field 2 (removal certificates and fork proofs) is retired.
+    /// The removal of the sender (`NotMember`), or the receiver's removal
+    /// of itself from the sender's circle (`CircleMismatch`), if known.
+    #[prost(message, optional, tag = "3")]
+    pub removal: Option<SignedOp>,
 }
 
 /// Messages from their author, sent once both sides finished their
@@ -448,7 +417,7 @@ pub struct SyncMsgAcks {
 
 #[derive(Clone, PartialEq, prost::Message)]
 pub struct SyncFrame {
-    #[prost(oneof = "sync_frame::Kind", tags = "1, 2, 3, 4, 5, 6, 7, 8, 9")]
+    #[prost(oneof = "sync_frame::Kind", tags = "1, 2, 3, 4, 5, 6, 8, 9")]
     pub kind: Option<sync_frame::Kind>,
 }
 
@@ -467,8 +436,7 @@ pub mod sync_frame {
         Ping(super::SyncPing),
         #[prost(message, tag = "6")]
         Pong(super::SyncPing),
-        #[prost(message, tag = "7")]
-        Certs(super::SyncCerts),
+        // Tag 7 (removal certificates) is retired.
         #[prost(message, tag = "8")]
         Msgs(super::SyncMsgs),
         #[prost(message, tag = "9")]

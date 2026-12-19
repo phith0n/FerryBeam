@@ -98,16 +98,10 @@ abstract interface class FerryBeamBackend {
   /// `node.cancel(item)`: stop a download; the partial file is kept.
   Future<void> cancel(ItemId item);
 
-  /// `node.confirm_relay(item, allow, line)`: answer a [RelayConfirmNeeded].
-  /// [via] is the slow line the user was asked about. A yes counts for that
-  /// line only; if the file is not held on it (any more) the call throws
-  /// `invalid_state` and nothing is recorded.
-  /// `allow: false` means wait for a direct path.
-  Future<void> confirmRelay(
-    ItemId item, {
-    required bool allow,
-    required PeerConnection via,
-  });
+  /// `node.confirm_relay(item, allow)`: answer a [RelayConfirmNeeded]. It
+  /// is asked once per file: a yes holds for every slow line (relay or
+  /// Bluetooth). `allow: false` means wait for a direct path.
+  Future<void> confirmRelay(ItemId item, {required bool allow});
 
   /// `node.delete(item)`: removes the message from this device only
   /// (docs/p2p-design.md 8.1). The other devices keep theirs.

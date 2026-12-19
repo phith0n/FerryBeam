@@ -583,11 +583,11 @@ def s9_leave(ctx):
     out = E.cmd("leave")[1]
     dt = time.time() - t
     wait_until(lambda: eid not in members(A)[1] and eid not in members(B)[1], 60, "A and B drop E")
-    wait_until(lambda: (lambda c: len(c[1]) == 1 and not c[2]["leaving"])(members(E)), 60, "E alone, not leaving")
+    wait_until(lambda: len(members(E)[1]) == 1, 60, "E alone")
     if members(E)[0] == members(A)[0]:
         raise Fail("E still has A's circle id")
-    return (f"leave returned in {dt:.1f}s with leaving={out['leaving']}; A and B no longer list E; "
-            f"E alone in a new circle, leaving=false")
+    return (f"leave returned in {dt:.1f}s; A and B no longer list E; "
+            f"E alone in a new circle")
 
 
 def s10_to_one(ctx):

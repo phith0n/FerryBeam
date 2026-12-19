@@ -1006,8 +1006,7 @@ class _FileStatus extends StatelessWidget {
                     foregroundColor: c.paper,
                   ),
                 ),
-                onPressed: () =>
-                    app.confirmRelay(item.id, allow: true, via: via),
+                onPressed: () => app.confirmRelay(item.id, allow: true),
                 child: Text(l.useRelay),
               ),
               TextButton(
@@ -1046,8 +1045,7 @@ class _FileStatus extends StatelessWidget {
                   !(app.connection?.slowFiles.never ?? false))
                 TextButton(
                   style: compact(null),
-                  onPressed: () =>
-                      app.confirmRelay(item.id, allow: true, via: via),
+                  onPressed: () => app.confirmRelay(item.id, allow: true),
                   child: Text(l.useRelay),
                 ),
               TextButton(

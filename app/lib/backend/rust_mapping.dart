@@ -91,7 +91,6 @@ DeviceInfo deviceFromCore(FbDevice d) =>
 
 Circle circleFromCore(FbCircle c) => Circle(
   id: c.id,
-  leaving: c.leaving,
   members: [
     for (final m in c.members)
       Member(

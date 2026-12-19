@@ -181,11 +181,7 @@ async fn a_group_uses_the_code_of_another_group() {
     // is gone; with the new one the page shows by then, the phone joins (a
     // text code into a group: the desk is asked).
     user.leave_circle().await.unwrap();
-    assert!(
-        wait_until(LONG, || user.member_count() == 1
-            && !user.circle().unwrap().leaving)
-        .await
-    );
+    assert_eq!(user.member_count(), 1, "leaving takes effect at once");
     let again = user.pair(&ticket).await;
     assert!(matches!(again, Err(Error::TicketRefused)), "{again:?}");
     let ticket = shown.create_pairing_ticket(TicketKind::Text).await.unwrap();
@@ -222,18 +218,18 @@ async fn a_member_uses_the_code_of_a_member() {
     synced(&[&shown, &user]).await;
 }
 
-/// A device that is told to start over leaves its group; while no member
-/// of that group has heard of it, it is still "leaving". It can join all
-/// the same: the device with a group that scans its code takes it in.
+/// A device leaves its group while no member of that group is there to
+/// hear it: it is on its own at once, and the device with a group that
+/// scans its code takes it in.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_group_uses_the_code_of_a_device_that_is_leaving_its_group() {
+async fn a_group_uses_the_code_of_a_device_that_just_left_its_group() {
     let relay = relay().await;
     let shown = Peer::start("desk", Opts::relay(&relay)).await;
     let old = grouped(&shown).await;
     // Nobody is there to hear that the desk leaves.
     let _old = old.stop().await;
     shown.leave_circle().await.unwrap();
-    assert!(shown.circle().unwrap().leaving, "still leaving");
+    assert_eq!(shown.member_count(), 1, "on its own at once");
     let user = Peer::start("phone", Opts::relay(&relay)).await;
     let _user_other = grouped(&user).await;
     let circle = circle_of(&user);
@@ -244,7 +240,6 @@ async fn a_group_uses_the_code_of_a_device_that_is_leaving_its_group() {
         .expect("pairing succeeds");
     synced(&[&shown, &user]).await;
     assert_eq!(circle_of(&shown), circle);
-    assert!(!shown.circle().unwrap().leaving);
     assert_eq!(shown.member_count(), 3);
 }
 
@@ -530,7 +525,7 @@ fn status(status: proto::PairStatus) -> proto::PairResponse {
         circle_id: Vec::new(),
         members: Vec::new(),
         add_op: None,
-        founder: Vec::new(),
+        removals: Vec::new(),
     }
 }
 
@@ -730,7 +725,6 @@ async fn a_silent_peer_does_not_hold_the_device_that_reversed() {
     );
     assert_eq!(circle_of(&shown), circle);
     assert_eq!(shown.member_count(), 1);
-    assert!(!shown.circle().unwrap().leaving);
     silent.close().await;
 
     // Its turn and its slot are free again.

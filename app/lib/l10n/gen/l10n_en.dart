@@ -643,29 +643,8 @@ class L10nEn extends L10n {
       'One of your devices can’t receive new content right now. It syncs automatically once it connects to this device. If it was removed, you can ignore this message.';
 
   @override
-  String get leavingBanner =>
-      'This device is being disconnected from your other devices. This completes once they’ve been notified. Until then, nothing new can be sent.';
-
-  @override
-  String get composerLeaving => 'Disconnecting. Sending is unavailable.';
-
-  @override
   String get removedBanner =>
-      'This device is no longer paired with your other devices. Content already on it is kept. To keep using it, add it again from one of your other devices.';
-
-  @override
-  String get notRecognizedBanner =>
-      'Your other devices no longer recognize this device. To add it again, select Add device on one of your other devices.';
-
-  @override
-  String forkedBanner(String device) {
-    return 'The records on $device don’t match your other devices. For security, remove it and add it again.';
-  }
-
-  @override
-  String forkedRemove(String device) {
-    return 'Remove $device';
-  }
+      'Another of your devices removed this device. Content already on it is kept. A removed device can’t be added back as it is: to keep using it, first clear FerryBeam’s data on this device (on a phone, reinstall the app), then add it from another device.';
 
   @override
   String get gotIt => 'OK';
@@ -690,19 +669,11 @@ class L10nEn extends L10n {
 
   @override
   String get errRemoved =>
-      'This device is no longer paired with your other devices. Content already on it is kept. To keep using it, add it again.';
+      'Another of your devices removed this device. Content already on it is kept. To keep using it, first clear FerryBeam’s data on this device (on a phone, reinstall the app), then add it again.';
 
   @override
-  String get errNotRecognized =>
-      'Your other devices no longer recognize this device. Add it again.';
-
-  @override
-  String get errMemberForked =>
-      'One device’s records don’t match the others. For security, remove it in Devices and add it again.';
-
-  @override
-  String get errLogRewound =>
-      'This device has fewer records than your other devices expect. It may have been restored from an old backup. To avoid errors, start over as a new device in Settings, then add it again.';
+  String get errDeviceRemoved =>
+      'This device was removed before and can’t be added back as it is. First clear FerryBeam’s data on it (on a phone, reinstall the app), then add it again.';
 
   @override
   String get errRemoveFailed => 'Couldn’t remove the device. Try again later.';

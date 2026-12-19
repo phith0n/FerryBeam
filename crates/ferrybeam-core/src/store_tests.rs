@@ -1,12 +1,11 @@
 //! Unit tests of the ledger (membership log): hash chains, merging,
-//! membership.
+//! membership, messages.
 //!
 //! The membership rules themselves are tested in `membership.rs`; here the
 //! same situations are played through real signed operations and the
-//! database, including the attacks found in review. The ledger holds no
-//! content any more: where a test needs an ordinary entry in a log it
-//! writes a `DeviceInfo` operation (a "note", see `Dev::note`). Messages
-//! are tested in `store_msgs_tests.rs`.
+//! database. The ledger holds no content: where a test needs an ordinary
+//! entry in a log it writes a `DeviceInfo` operation (a "note", see
+//! `Dev::note`).
 
 use super::*;
 
@@ -73,25 +72,20 @@ impl Dev {
             .0
     }
 
-    fn remove(&self, other: &DeviceId) -> Vec<Op> {
+    fn remove(&self, other: &DeviceId) -> Op {
         self.store.append_member_remove(&self.sk, *other).unwrap().0
     }
 
     /// Joins `host`'s circle the way pairing does: the host signs the
-    /// admission, this device is told the circle and its founder, and
-    /// fetches the logs from the host.
+    /// admission, this device adopts the circle the host describes (a
+    /// member at once), then fetches the logs.
     fn join(&self, host: &Dev) -> Op {
         let add = host.add(self);
         self.store
-            .begin_join(&host.store.snapshot().unwrap(), &add, host.id, now())
+            .adopt_circle(&host.store.snapshot().unwrap(), &add)
             .unwrap();
-        assert_eq!(self.store.joining().unwrap(), Some(host.id));
+        assert!(self.is_in(), "a member at once");
         self.pull(host);
-        assert_eq!(
-            self.store.joining().unwrap(),
-            None,
-            "the logs show the admission"
-        );
         add
     }
 
@@ -108,17 +102,11 @@ impl Dev {
         out
     }
 
-    fn tail(&self) -> Vec<Vec<Op>> {
-        self.store.membership_tail().unwrap()
-    }
-
-    /// Takes in what `from` sends in a sync session: certificates, the
-    /// logs, certificates again.
-    fn pull(&self, from: &Dev) {
-        let tail = from.tail();
-        self.groups(&tail);
-        self.ingest(&from.all_ops());
-        self.groups(&tail);
+    /// Takes in what `from` sends in a sync session.
+    fn pull(&self, from: &Dev) -> Outcome {
+        self.store
+            .ingest(&from.all_ops(), Some(from.id), now())
+            .unwrap()
     }
 
     /// The notes on the logs this device holds (committed operations
@@ -152,19 +140,14 @@ impl Dev {
             .collect()
     }
 
-    /// True while this device takes itself for a member (and is not
-    /// leaving: a device that learns it is out starts leaving at once and
-    /// keeps itself on its list until that is done).
+    /// True while this device takes itself for a member.
     fn is_in(&self) -> bool {
-        self.active().contains(&self.id) && !self.store.leaving().unwrap()
+        self.active().contains(&self.id)
     }
 
+    /// Takes in operations from the mailbox (nobody vouches for them).
     fn ingest(&self, ops: &[Op]) -> Outcome {
-        self.store.ingest(ops, now()).unwrap()
-    }
-
-    fn groups(&self, groups: &[Vec<Op>]) -> Outcome {
-        self.store.ingest_groups(groups, now()).unwrap()
+        self.store.ingest(ops, None, now()).unwrap()
     }
 
     fn tip(&self, of: &DeviceId) -> (u64, Tag) {
@@ -178,24 +161,6 @@ impl Dev {
         (seq, hash)
     }
 
-    /// The membership view of this device.
-    fn view(&self) -> View {
-        let conn = self.store.lock().unwrap();
-        let circle = circle_id(&conn).unwrap();
-        membership_state(&conn, &circle).unwrap()
-    }
-
-    /// The tags of `of` on the logs this device holds (the founder's:
-    /// the genesis tag).
-    fn tags(&self, of: &DeviceId) -> Vec<Tag> {
-        self.view()
-            .tags
-            .iter()
-            .filter(|(_, i)| i.device == *of)
-            .map(|(t, _)| *t)
-            .collect()
-    }
-
     fn circle(&self) -> CircleId {
         self.store.circle_id().unwrap()
     }
@@ -205,86 +170,18 @@ impl Dev {
     fn forge(&self, seq: u64, prev: Tag, body: OpBody) -> Op {
         Op::create(&self.sk, seq, hlc::compose(1, 0), prev, body).unwrap()
     }
-
-    /// A removal of `tag` of `target` signed by hand under `auth`, with
-    /// any cut-off.
-    fn forge_removal(
-        &self,
-        seq: u64,
-        prev: Tag,
-        auth: Tag,
-        target: &DeviceId,
-        tag: Tag,
-        cut: (u64, Tag),
-    ) -> Op {
-        self.forge(
-            seq,
-            prev,
-            OpBody::MemberRemove {
-                circle: self.circle(),
-                device: *target,
-                auth,
-                tags: vec![tag],
-                cutoff_seq: cut.0,
-                cutoff_hash: cut.1,
-            },
-        )
-    }
-
-    /// An admission of `device` signed by hand under `auth`.
-    fn forge_add(&self, seq: u64, prev: Tag, auth: Tag, device: &DeviceId) -> Op {
-        self.forge(
-            seq,
-            prev,
-            OpBody::MemberAdd {
-                circle: self.circle(),
-                device: *device,
-                name: "forged".into(),
-                platform: Platform::Cli,
-                auth,
-            },
-        )
-    }
-
-    /// What `self` (who refuses `other`) hands to it, and `other` takes in:
-    /// the outcome of `other` dialing `self`.
-    fn refuses(&self, other: &Dev) -> Option<Outcome> {
-        if self.active().contains(&other.id) {
-            return None;
-        }
-        let proof = other
-            .store
-            .membership_proof()
-            .unwrap()
-            .and_then(|p| Op::verify(&p).ok());
-        let proofs = self
-            .store
-            .rejection_proofs(&other.id, proof.as_ref())
-            .unwrap();
-        Some(other.groups(&proofs))
-    }
-}
-
-/// A device with the same key in a circle of `like` (its store is only
-/// used for signing by hand).
-fn puppet(like: &Dev) -> Dev {
-    let d = dev("puppet");
-    let conn = d.store.lock().unwrap();
-    meta_set(&conn, "circle_id", like.circle().as_bytes()).unwrap();
-    drop(conn);
-    d
 }
 
 /// Full exchange in both directions.
 fn sync(a: &Dev, b: &Dev) {
-    for _ in 0..3 {
+    for _ in 0..2 {
         a.pull(b);
         b.pull(a);
     }
 }
 
 fn sync_all(devs: &[&Dev]) {
-    for _ in 0..3 {
+    for _ in 0..2 {
         for a in devs {
             for b in devs {
                 if a.id != b.id {
@@ -301,7 +198,6 @@ fn sync_all(devs: &[&Dev]) {
 fn first_start_creates_a_solo_circle() {
     let a = dev("alpha");
     assert_eq!(a.active(), BTreeSet::from([a.id]));
-    assert_eq!(a.store.founder().unwrap(), a.id);
     assert_eq!(a.store.member(&a.id).unwrap().unwrap().name, "alpha");
     assert!(!a.store.ensure_circle("other", Platform::Cli).unwrap());
     assert!(a.store.membership_proof().unwrap().is_none());
@@ -455,19 +351,19 @@ fn operations_that_do_not_link_are_never_applied() {
     assert_eq!(b.notes(), vec!["real"]);
 }
 
+/// What a device that is not a member signed is kept (a member passed it
+/// on) but makes nobody a member.
 #[test]
-fn operations_of_unknown_devices_wait_and_are_not_applied() {
+fn operations_of_strangers_change_nothing() {
     let a = dev("a");
     let stranger = dev("stranger");
     let op = stranger.note("hello from outside");
-    let out = a.ingest(std::slice::from_ref(&op));
-    assert!(out.is_noop());
-    assert_eq!(out.deferred.len(), 1);
-    assert!(a.notes().is_empty());
-    assert!(!a.store.version_vector().unwrap().contains_key(&stranger.id));
-    // Once the device is admitted, what it wrote before flows in.
+    a.ingest(std::slice::from_ref(&op));
+    assert_eq!(a.active(), BTreeSet::from([a.id]));
+    // Once the device is admitted, its name shows.
     stranger.join(&a);
-    assert_eq!(a.notes(), vec!["hello from outside"]);
+    a.pull(&stranger);
+    assert!(a.active().contains(&stranger.id));
 }
 
 #[test]
@@ -499,1057 +395,307 @@ fn device_info_follows_the_authors_own_log_order() {
     assert_eq!(row.relay_url.as_deref(), Some("https://relay.example/"));
 }
 
-// ---------------------------------------------------------------- removal
-
 // ---------------------------------------------------------------- membership
 
-/// A chain of `n` identities minted by `by` (under its tag `auth`, signed
-/// beyond its log): the admissions, and the last identity with its tag.
-fn mint_chain(by: &Dev, auth: Tag, like: &Dev, n: usize) -> (Vec<Op>, Dev, Tag) {
-    let (seq, tip) = by.tip(&by.id);
-    let mut adds = Vec::new();
-    let mut auth = auth;
-    let mut last = puppet(like);
-    adds.push(by.forge_add(seq + 1, if seq == 0 { ZERO } else { tip }, auth, &last.id));
-    auth = adds[0].hash;
-    for _ in 1..n {
-        let next = puppet(like);
-        let add = last.forge_add(1, ZERO, auth, &next.id);
-        auth = add.hash;
-        adds.push(add);
-        last = next;
-    }
-    (adds, last, auth)
-}
-
+/// A device that joins trusts the host it paired with: the members the
+/// host lists are members at once, and the devices it lists as removed
+/// stay out, before any log arrives.
 #[test]
-fn a_joiner_is_a_member_only_once_it_holds_the_logs() {
+fn a_joiner_is_a_member_at_once_and_knows_who_was_removed() {
     let a = dev("a");
     let b = dev("b");
-    b.join(&a);
-    sync(&a, &b);
     let c = dev("c");
-    let add = b.add(&c);
-    c.store
-        .begin_join(&b.store.snapshot().unwrap(), &add, b.id, now())
+    b.join(&a);
+    c.join(&a);
+    a.remove(&c.id);
+    let d = dev("d");
+    let add = a.add(&d);
+    d.store
+        .adopt_circle(&a.store.snapshot().unwrap(), &add)
         .unwrap();
-    // Nothing fetched yet: it knows the founder, and treats itself and
-    // its host as connected. It is no member and can admit nobody.
-    assert_eq!(c.store.joining().unwrap(), Some(b.id));
-    assert_eq!(c.view().members(), BTreeSet::from([a.id]));
-    assert_eq!(c.active(), BTreeSet::from([a.id, b.id, c.id]));
-    assert!(c
-        .store
-        .append_member_add(&c.sk, dev("x").id, "x", Platform::Cli)
-        .is_err());
-    c.pull(&b);
-    assert_eq!(c.store.joining().unwrap(), None);
-    assert_eq!(c.view().members(), BTreeSet::from([a.id, b.id, c.id]));
-    // a, who has not seen b's log since, cannot take c's word for it.
-    assert!(!a.active().contains(&c.id));
-    a.ingest(std::slice::from_ref(&add));
-    a.groups(&[vec![add.clone()]]);
-    // c hands over b's log (it holds it): now a sees the admission.
-    a.pull(&c);
-    assert!(a.active().contains(&c.id));
-}
-
-#[test]
-fn removal_cuts_at_the_verified_log_and_deletes_nothing() {
-    let a = dev("a");
-    let b = dev("b");
-    let c = dev("c");
-    b.join(&a);
-    c.join(&a);
-    sync_all(&[&a, &b, &c]);
-    let c1 = c.note("c1");
-    let c2 = c.note("c2");
-    let c3 = c.note("c3");
-    // a saw c1 only; b saw all three.
-    a.ingest(std::slice::from_ref(&c1));
-    b.ingest(&[c1.clone(), c2.clone(), c3.clone()]);
-
-    let removal = a.remove(&c.id).remove(0);
-    assert!(matches!(
-        &removal.body,
-        OpBody::MemberRemove { cutoff_seq, cutoff_hash, .. }
-            if *cutoff_seq == c1.seq && *cutoff_hash == c1.hash
-    ));
-    assert_eq!(a.active(), BTreeSet::from([a.id, b.id]));
-    let out = a.ingest(&[c2.clone(), c3.clone()]);
-    assert!(out.is_noop());
-    assert_eq!(out.refused, 2);
-    assert_eq!(a.notes(), vec!["c1"]);
-
-    // b learns of the removal: nothing it already holds is deleted, but it
-    // neither advertises nor forwards the part beyond the cut-off.
-    let out = b.ingest(std::slice::from_ref(&removal));
-    assert_eq!(out.removed_members, vec![c.id]);
-    assert_eq!(b.notes(), vec!["c1", "c2", "c3"]);
-    assert_eq!(b.active(), a.active());
-    assert_eq!(b.store.version_vector().unwrap()[&c.id], c1.seq);
-    assert!(!b.all_ops().iter().any(|op| op.id() == c2.id()));
-    let c4 = c.note("c4");
-    assert_eq!(b.ingest(std::slice::from_ref(&c4)).refused, 1);
-    // A device that joins later gets c's log up to the cut-off, verified
-    // backwards from the cut-off hash; a forged operation below it never
-    // enters.
-    let late = dev("late");
-    let fake = c.forge(c1.seq, c1.prev, note_body("fake"));
-    late.join(&a);
-    late.ingest(std::slice::from_ref(&fake));
-    assert_eq!(late.notes(), vec!["c1"]);
-}
-
-/// Review 3, item 1: an admission that is not on its signer's log makes
-/// nobody a member and stands in the way of nothing.
-#[test]
-fn an_admission_off_its_signers_log_counts_for_nothing() {
-    let a = dev("a");
-    let m = dev("m");
-    let b = dev("b");
-    m.join(&a);
-    b.join(&a);
-    sync_all(&[&a, &b, &m]);
-    let x = dev("x");
-    let (ms, _) = a.tip(&m.id);
-    let loose = m.forge_add(ms + 1000, [9; 32], m.tags(&m.id)[0], &x.id);
-    a.ingest(std::slice::from_ref(&loose));
-    a.groups(&[vec![loose.clone()]]);
-    b.ingest(std::slice::from_ref(&loose));
-    assert!(!a.active().contains(&x.id) && !b.active().contains(&x.id));
-    // m is removed like anybody else, by anybody.
-    assert_eq!(a.remove(&m.id).len(), 1);
-    assert_eq!(a.active(), BTreeSet::from([a.id, b.id]));
-    sync(&a, &b);
-    assert_eq!(b.active(), a.active());
-    // The forged identity is shown the removal of the tag it hangs on.
-    let proofs = a.store.rejection_proofs(&x.id, Some(&loose)).unwrap();
-    assert!(proofs.iter().any(|g| g
-        .last()
-        .is_some_and(|op| op.as_removal(&a.circle()).is_some())));
-}
-
-/// Review 3, item 11: a device with several live tags is removed with one
-/// removal each, or not at all.
-#[test]
-fn a_device_with_several_tags_is_removed_completely() {
-    let a = dev("a");
-    let m = dev("m");
-    m.join(&a);
-    a.add(&m);
-    a.add(&m);
-    assert_eq!(a.tags(&m.id).len(), 3);
-    assert_eq!(a.remove(&m.id).len(), 3);
-    assert_eq!(a.active(), BTreeSet::from([a.id]));
-    assert!(matches!(
-        a.store.append_member_remove(&a.sk, m.id),
-        Err(Error::NotMember)
-    ));
-}
-
-/// Second review, N1: the stolen device cuts a bystander (the founder)
-/// below the admission of the device that removed it.
-#[test]
-fn n1_cutting_a_bystander_does_not_keep_the_attacker_in() {
-    let a = dev("a");
-    let c = dev("c");
-    c.join(&a);
-    let m1 = dev("m1");
-    m1.join(&a);
-    sync_all(&[&a, &c, &m1]);
-    let x = dev("x");
-    x.join(&a);
-    sync_all(&[&a, &c, &x]);
-    x.remove(&m1.id);
-    sync_all(&[&a, &c, &x]);
-    assert_eq!(c.active(), BTreeSet::from([a.id, c.id, x.id]));
-    let cut = m1.tip(&a.id);
-    let (ms, mh) = m1.tip(&m1.id);
-    let r1 = m1.forge_removal(
-        ms + 1,
-        mh,
-        m1.tags(&m1.id)[0],
-        &a.id,
-        m1.tags(&a.id)[0],
-        cut,
-    );
-    c.groups(&[vec![r1]]);
-    assert_eq!(c.view().members(), BTreeSet::from([c.id]));
-    sync_all(&[&a, &c, &x]);
-    for d in [&a, &c, &x] {
-        assert_eq!(d.view().members(), BTreeSet::from([c.id]));
-    }
-    assert!(!a.is_in() && !x.is_in() && c.is_in());
-}
-
-/// Second review, N1b: a removal made long ago is not undone by cutting
-/// its signer below it.
-#[test]
-fn n1b_an_old_removal_is_not_undone() {
-    let a = dev("a");
-    let b = dev("b");
-    b.join(&a);
-    let m = dev("m");
-    m.join(&a);
-    let x = dev("x");
-    x.join(&a);
-    sync_all(&[&a, &b, &m, &x]);
-    a.remove(&m.id);
-    for i in 0..5 {
-        a.note(&format!("note {i}"));
-    }
-    sync(&a, &b);
-    a.remove(&x.id);
-    sync(&a, &b);
-    assert_eq!(b.active(), BTreeSet::from([a.id, b.id]));
-    let cut = x.tip(&a.id);
-    let (xs, xh) = x.tip(&x.id);
-    let r = x.forge_removal(xs + 1, xh, x.tags(&x.id)[0], &a.id, x.tags(&a.id)[0], cut);
-    b.groups(&[vec![r]]);
-    sync(&a, &b);
-    for d in [&a, &b] {
-        assert_eq!(d.view().members(), BTreeSet::from([b.id]));
-    }
-    assert_eq!(b.notes().len(), 5, "nothing is erased");
-}
-
-/// First review, finding 3: the removed device removes its remover, cut
-/// as low as keeps its own admission. Both removals stand.
-#[test]
-fn a_counter_removal_takes_the_remover_out_and_brings_nobody_back() {
-    let a = dev("a");
-    let b = dev("b");
-    let m = dev("m");
-    let add_b = b.join(&a);
-    sync(&a, &b);
-    m.join(&b);
-    sync_all(&[&a, &b, &m]);
-    a.note("a's history");
-    sync_all(&[&a, &b, &m]);
-    let rm_m = a.remove(&m.id).remove(0);
-    let (ms, mh) = m.tip(&m.id);
-    let at = a.store.op_at(&a.id, add_b.seq).unwrap().unwrap().hash;
-    let rm_a = m.forge_removal(
-        ms + 1,
-        mh,
-        m.tags(&m.id)[0],
-        &a.id,
-        m.tags(&a.id)[0],
-        (add_b.seq, at),
-    );
-    let out = b.groups(&[vec![rm_a.clone()]]);
-    assert_eq!(out.removed_members, vec![a.id]);
-    assert!(!out.removed_self, "b's admission lies within the cut-off");
-    // a's removal of m lies beyond a's cut-off, and counts all the same.
-    b.groups(&[vec![rm_m]]);
-    assert_eq!(b.active(), BTreeSet::from([b.id]));
-    assert!(a.groups(&[vec![rm_a]]).removed_self);
-    assert_eq!(b.notes(), vec!["a's history"]);
-    // m signs on: it admits nobody, and its own log is closed.
-    let x = dev("x");
-    let add_x = m.forge_add(ms + 2, mh, m.tags(&m.id)[0], &x.id);
-    b.ingest(std::slice::from_ref(&add_x));
-    b.groups(&[vec![add_x]]);
-    assert_eq!(b.active(), BTreeSet::from([b.id]));
-}
-
-/// Review 3, item 5: whatever removes a device, the device is handed the
-/// whole certificate when it connects, however long the chain behind it.
-#[test]
-fn a_removed_device_is_handed_the_whole_certificate() {
-    let a = dev("a");
-    let b = dev("b");
-    let m = dev("m");
-    b.join(&a);
-    m.join(&a);
-    sync_all(&[&a, &b, &m]);
-    a.remove(&m.id);
-    let (mut unit, last, auth) = mint_chain(&m, m.tags(&m.id)[0], &a, 100);
-    let removal = last.forge_removal(2, [1; 32], auth, &b.id, a.tags(&b.id)[0], (0, ZERO));
-    unit.push(removal.clone());
-    assert!(a.groups(&[unit]).members_changed);
-    assert_eq!(a.active(), BTreeSet::from([a.id]));
-    let proofs = a.store.rejection_proofs(&b.id, None).unwrap();
-    let cert = proofs
-        .iter()
-        .find(|g| g.last().is_some_and(|op| op.hash == removal.hash))
-        .expect("the removal is there");
+    assert_eq!(d.active(), BTreeSet::from([a.id, b.id, d.id]));
+    assert!(d.store.is_removed(&c.id).unwrap());
     assert_eq!(
-        cert.len(),
-        102,
-        "m's admission, the 100 it minted, the removal: the whole chain"
+        d.store.removal_of(&c.id).unwrap().map(|op| op.author),
+        Some(a.id)
     );
-    assert_eq!(cert.last().unwrap().hash, removal.hash);
-    assert!(b.is_in());
-    assert!(a.refuses(&b).unwrap().removed_self);
+    // Its admission is what it shows to members that have not synced yet.
+    let proof = d.store.membership_proof().unwrap().unwrap();
+    assert_eq!(Op::verify(&proof).unwrap(), add);
+    // The logs come later and change nothing.
+    d.pull(&a);
+    assert_eq!(d.active(), BTreeSet::from([a.id, b.id, d.id]));
 }
 
-/// Review 3, item 2: the certificates travel whole, however many there
-/// are; no limit cuts an honest removal out.
+/// A removal holds for good: nothing the device signs is taken any more,
+/// it cannot be admitted again under this identity, and what it signs
+/// admits nobody.
 #[test]
-fn the_certificates_of_many_removals_all_travel() {
-    let a = dev("a");
-    let m = dev("m");
-    m.join(&a);
-    let victims: Vec<Dev> = (0..24)
-        .map(|_| {
-            let v = dev("v");
-            v.join(&a);
-            v
-        })
-        .collect();
-    sync(&a, &m);
-    a.remove(&m.id);
-    let (chain, last, auth) = mint_chain(&m, m.tags(&m.id)[0], &a, 100);
-    for (i, v) in victims.iter().enumerate() {
-        let removal = last.forge_removal(
-            2 + i as u64,
-            [1; 32],
-            auth,
-            &v.id,
-            a.tags(&v.id)[0],
-            (0, ZERO),
-        );
-        let mut unit = chain.clone();
-        unit.push(removal);
-        a.groups(&[unit]);
+fn a_removal_is_for_good() {
+    let (a, b, c) = trio();
+    let before = c.note("written before the removal");
+    a.remove(&c.id);
+    assert!(!a.active().contains(&c.id));
+    assert!(a.store.is_removed(&c.id).unwrap());
+    // Nothing it signs is taken, from anybody.
+    let after = c.note("written after");
+    let stranger = dev("new identity");
+    let admits = c.add(&stranger);
+    for ops in [
+        vec![before.clone()],
+        vec![after.clone()],
+        vec![admits.clone()],
+    ] {
+        let out = a.store.ingest(&ops, Some(b.id), now()).unwrap();
+        assert!(out.is_noop());
+        assert_eq!(out.refused, 1);
     }
-    assert_eq!(a.active(), BTreeSet::from([a.id]));
-    let tail = a.tail();
-    assert!(tail.iter().map(Vec::len).sum::<usize>() > 2048);
-    for v in &victims {
-        assert!(tail.iter().any(|g| g
-            .last()
-            .and_then(|op| op.as_removal(&a.circle()))
-            .is_some_and(|r| r.device == v.id)));
-    }
-    // A device that joins now, and one of the victims, see it all.
-    let e = dev("e");
-    e.join(&a);
-    assert_eq!(e.active(), BTreeSet::from([a.id, e.id]));
-    assert!(a.refuses(&victims[7]).unwrap().removed_self);
-}
-
-/// Review 3, item 9: a tag that is void takes no further cut-offs; nothing
-/// is kept, nothing is sent again.
-#[test]
-fn a_void_tag_takes_no_more_cut_offs() {
-    let a = dev("a");
-    let b = dev("b");
-    let m = dev("m");
-    b.join(&a);
-    m.join(&a);
-    sync_all(&[&a, &b, &m]);
-    a.remove(&m.id);
-    let (ms, mh) = m.tip(&m.id);
-    let (tm, tb) = (m.tags(&m.id)[0], a.tags(&b.id)[0]);
-    let cut = |i: u64| m.forge_removal(ms + 1 + i, mh, tm, &b.id, tb, (1000 - i, [i as u8; 32]));
-    assert!(a.groups(&[vec![cut(0)]]).tail_changed);
-    assert!(a.groups(&[vec![cut(1)]]).tail_changed);
-    assert_eq!(a.active(), BTreeSet::from([a.id]));
-    let tail = a.tail().len();
-    for i in 2..200 {
-        let out = a.groups(&[vec![cut(i)]]);
-        assert!(!out.tail_changed && !out.members_changed);
-    }
-    assert_eq!(a.tail().len(), tail);
-}
-
-/// Second review, N2 (and third, item 3): a removed device floods
-/// certificates and minted identities; what is kept stays bounded by the
-/// tags on the held logs, and a batch costs the same whatever came before.
-#[test]
-fn a_flood_is_bounded() {
-    let a = dev("a");
-    let m = dev("m");
-    m.join(&a);
-    let b = dev("b");
-    b.join(&a);
-    sync_all(&[&a, &b, &m]);
-    a.remove(&m.id);
-    let circle = a.circle();
-    let tm = m.tags(&m.id)[0];
-    let (ms, mh) = m.tip(&m.id);
-    let rows = |d: &Dev, table: &str| -> i64 {
-        d.store
-            .lock()
-            .unwrap()
-            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
-            .unwrap()
-    };
-    let before = (rows(&a, "mops"), rows(&a, "cuts"), rows(&a, "pending"));
-    let mut seq = ms;
-    let mut times = Vec::new();
-    let started = std::time::Instant::now();
-    const BATCHES: usize = 100;
-    for _ in 0..BATCHES {
-        let mut groups = Vec::new();
-        let mut loose = Vec::new();
-        for _ in 0..10 {
-            // An identity minted beyond the cut-off, with an admission by
-            // it, and removals: of itself, of a made-up tag, of a made-up
-            // device under b's tag.
-            let p_sk = SecretKey::generate();
-            let p = DeviceId::from(p_sk.public());
-            seq += 1;
-            let mint = m.forge_add(seq, mh, tm, &p);
-            let sign = |body: OpBody| Op::create(&p_sk, 1, hlc::compose(1, 0), ZERO, body).unwrap();
-            let removal = |device: DeviceId, tag: Tag| {
-                sign(OpBody::MemberRemove {
-                    circle,
-                    device,
-                    auth: mint.hash,
-                    tags: vec![tag],
-                    cutoff_seq: 0,
-                    cutoff_hash: ZERO,
-                })
-            };
-            groups.push(vec![mint.clone(), removal(p, mint.hash)]);
-            groups.push(vec![mint.clone(), removal(p, [3; 32])]);
-            groups.push(vec![mint.clone(), removal(p, a.tags(&b.id)[0])]);
-            loose.push(mint);
-        }
-        let t = std::time::Instant::now();
-        a.groups(&groups);
-        a.ingest(&loose);
-        times.push(t.elapsed());
-    }
-    let total = started.elapsed();
-    let after = (rows(&a, "mops"), rows(&a, "cuts"), rows(&a, "pending"));
-    let early: std::time::Duration = times[5..15].iter().sum();
-    let late: std::time::Duration = times[BATCHES - 10..].iter().sum();
-    eprintln!(
-        "flood: {} groups and {} loose admissions in {BATCHES} batches: {total:?}; ten batches early {early:?}, at the end {late:?}; kept (mops, cuts, pending) {before:?} -> {after:?}",
-        BATCHES * 30,
-        BATCHES * 10
-    );
-    assert_eq!(before, after, "nothing of it is kept");
-    assert!(late <= early * 3 + std::time::Duration::from_millis(200));
-    assert_eq!(a.active(), BTreeSet::from([a.id, b.id]));
-}
-
-/// Second review, N6 and third, item 12: a cut-off whose hash matches
-/// nothing, or belongs to another position. The removal counts; what hangs
-/// below cannot be verified and is out, for good (not "undecided").
-#[test]
-fn a_cut_off_that_cannot_be_right_is_dead_not_pending() {
-    let a = dev("a");
-    let m = dev("m");
-    let d = dev("d");
-    m.join(&a);
-    d.join(&a);
-    sync_all(&[&a, &m, &d]);
-    let m1 = m.note("m1");
-    let z = dev("z");
-    let add_z = z.join(&m);
-    let m2 = m.note("m2");
-    a.pull(&m);
-    assert!(a.active().contains(&z.id));
-    // a (by hand): "m's log counts up to m2's position", with the hash of
-    // the operation before it.
-    let (a_seq, a_tip) = a.tip(&a.id);
-    let wrong = a.forge_removal(
-        a_seq + 1,
-        a_tip,
-        a.tags(&a.id)[0],
-        &m.id,
-        a.tags(&m.id)[0],
-        (m2.seq, add_z.hash),
-    );
-    // d holds nothing of m's log beyond its start: for it the cut-off is
-    // undecided at first.
-    d.ingest(std::slice::from_ref(&wrong));
-    assert!(!d.active().contains(&m.id));
-    let (cut_seq, cut_hash) = (m2.seq, add_z.hash);
-    let pin = |dev: &Dev| pin_state(&dev.store.lock().unwrap(), &m.id, cut_seq, &cut_hash).unwrap();
-    assert_eq!(pin(&d), Pin::Open);
-    // Then m's operations arrive: the hash is that of another position.
-    d.ingest(&[m1, add_z.clone(), m2]);
-    assert_eq!(pin(&d), Pin::Contradicted);
-    assert!(!d.active().contains(&z.id));
-    assert!(
-        d.store.max_seq(&m.id).unwrap() < add_z.seq,
-        "nothing of it entered"
-    );
-    // a, who holds m's log, sees the contradiction at once.
-    a.ingest(std::slice::from_ref(&wrong));
-    assert_eq!(pin(&a), Pin::Contradicted);
-    assert!(!a.active().contains(&z.id));
-    assert!(
-        !a.all_ops().iter().any(|op| op.author == m.id),
-        "not passed on either"
-    );
-}
-
-/// Review 3, item 8: operations of a removed device below its cut-off that
-/// arrive in an order that never completes the chain cost no walk each.
-#[test]
-fn a_cut_log_arriving_out_of_order_costs_little() {
-    let a = dev("a");
-    let m = dev("m");
-    let d = dev("d");
-    m.join(&a);
-    d.join(&a);
-    sync_all(&[&a, &m, &d]);
-    const N: usize = 1500;
-    let texts: Vec<Op> = (0..N).map(|i| m.note(&format!("t{i}"))).collect();
-    a.ingest(&texts);
-    let removal = a.remove(&m.id).remove(0);
-    d.ingest(std::slice::from_ref(&removal));
-    let started = std::time::Instant::now();
-    // Newest first, without the oldest; then everything once more.
-    for round in 0..2 {
-        for op in texts[1..].iter().rev() {
-            d.ingest(std::slice::from_ref(op));
-        }
-        assert!(d.notes().is_empty(), "round {round}");
-    }
-    let elapsed = started.elapsed();
-    eprintln!(
-        "cut log: {} single-operation batches that complete nothing: {elapsed:?}",
-        2 * (N - 1)
-    );
-    assert!(elapsed < std::time::Duration::from_secs(20), "{elapsed:?}");
-    d.ingest(std::slice::from_ref(&texts[0]));
-    assert_eq!(d.store.max_seq(&m.id).unwrap(), texts[N - 1].seq);
-}
-
-#[test]
-fn waiting_area_statistics_rows_do_not_pile_up() {
-    let a = dev("a");
-    for i in 0..300u32 {
-        let sk = SecretKey::generate();
-        let op = Op::create(&sk, 5, 1, [7; 32], note_body(&format!("{i}"))).unwrap();
-        assert_eq!(a.ingest(std::slice::from_ref(&op)).deferred.len(), 1);
-    }
-    let rows = |d: &Dev| -> i64 {
-        d.store
-            .lock()
-            .unwrap()
-            .query_row(
-                "SELECT COUNT(*) FROM pending_stats WHERE author != x''",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap()
-    };
-    assert_eq!(rows(&a), 300);
-    a.store
-        .lock()
-        .unwrap()
-        .execute("DELETE FROM pending", [])
-        .unwrap();
-    assert_eq!(rows(&a), 0);
-}
-
-/// Review 3, item 6: a member that shows different logs to different
-/// devices is found out when the two compare the ends of their logs; the
-/// proof travels, and once the member is removed its tag is void for all.
-#[test]
-fn a_member_showing_different_logs_is_found_out() {
-    let a = dev("a");
-    let b = dev("b");
-    let m = dev("m");
-    b.join(&a);
-    m.join(&a);
-    sync_all(&[&a, &b, &m]);
-    let z = dev("z");
-    let (ms, mh) = a.tip(&m.id);
-    let to_a = m.forge_add(ms + 1, mh, m.tags(&m.id)[0], &z.id);
-    let to_b = m.forge(ms + 1, mh, note_body("for b"));
-    a.ingest(std::slice::from_ref(&to_a));
-    b.ingest(std::slice::from_ref(&to_b));
-    assert!(a.active().contains(&z.id) && !b.active().contains(&z.id));
-    // b tells a where its copy of m's log ends; a holds something else.
-    let tips = b.store.version_tips().unwrap();
-    let (_, seq, tip) = tips.iter().find(|(d, _, _)| *d == m.id).copied().unwrap();
-    let ours = a.store.tip_conflict(&m.id, seq, &tip).unwrap().unwrap();
-    assert_eq!(ours.hash, to_a.hash);
-    let out = b.ingest(std::slice::from_ref(&ours));
-    assert_eq!(out.forked, vec![m.id]);
-    assert!(out.tail_changed);
-    assert_eq!(a.groups(&b.tail()).forked, vec![m.id]);
-    // m is still a member: nobody removed it. Once somebody does, nothing
-    // it signed under that tag counts, on either side.
-    assert!(a.active().contains(&m.id));
-    a.remove(&m.id);
-    sync(&a, &b);
-    assert_eq!(a.view().members(), BTreeSet::from([a.id, b.id]));
-    assert_eq!(b.view().members(), a.view().members());
-    assert_eq!(b.notes(), vec!["for b"], "nothing is replaced");
-}
-
-/// A cut-off that does not fit the log of the device it cuts (beyond its
-/// end, or another hash) leaves the devices below undecided. The device
-/// itself knows better: it answers with a removal of its own tag, which
-/// voids it, and everybody below is told they are out.
-#[test]
-fn a_device_cut_beyond_its_log_settles_it() {
-    let a = dev("a");
-    let b = dev("b");
-    let d = dev("d");
-    let m = dev("m");
-    b.join(&a);
-    m.join(&a);
-    sync_all(&[&a, &b, &m]);
-    d.join(&b);
-    sync_all(&[&a, &b, &d, &m]);
-    a.remove(&m.id);
-    sync_all(&[&a, &b, &d]);
-    let (ms, mh) = m.tip(&m.id);
-    let beyond = m.forge_removal(
-        ms + 1,
-        mh,
-        m.tags(&m.id)[0],
-        &b.id,
-        a.tags(&b.id)[0],
-        (1_000_000, [0x42; 32]),
-    );
-    a.groups(&[vec![beyond.clone()]]);
-    assert_eq!(a.active(), BTreeSet::from([a.id]));
-    d.groups(&[vec![beyond]]);
-    assert!(d.is_in(), "d cannot tell yet");
-    // b is told, sees that the cut-off is not its log, and says so.
-    assert!(a.refuses(&b).unwrap().removed_self);
-    assert!(b.store.farewell(&b.sk).unwrap());
-    assert!(b.store.leaving().unwrap());
-    // b's next connection attempt carries it; then d is told for good.
-    a.groups(&b.store.own_removals().unwrap());
-    assert!(a.refuses(&d).unwrap().removed_self);
-    assert!(!d.is_in());
-    // Leaving from that moment on: it never sees its old circle without
-    // itself.
-    assert!(d.store.leaving().unwrap() && d.active().contains(&d.id));
-}
-
-/// Review 3, item 10: leaving is not done until a member has been told.
-#[test]
-fn leaving_lasts_until_a_member_knows() {
-    let a = dev("a");
-    let b = dev("b");
-    b.join(&a);
-    sync(&a, &b);
-    b.note("b's own");
-    let (ops, _) = b.store.begin_leave(&b.sk).unwrap();
-    assert_eq!(ops.len(), 1);
-    assert!(b.store.leaving().unwrap());
-    assert!(
-        b.active().contains(&b.id),
-        "still the old circle, so the removal can be delivered"
-    );
-    assert_eq!(b.circle(), a.circle());
-    // It travels with b's log, or in what b presents when it connects.
-    a.groups(&b.store.own_removals().unwrap());
-    assert_eq!(a.active(), BTreeSet::from([a.id]));
-    assert!(a.refuses(&b).is_some());
-    b.store.reset_to_solo().unwrap();
-    assert!(!b.store.leaving().unwrap());
-    assert_eq!(b.notes(), vec!["b's own"]);
-}
-
-/// Fourth review, item 1 (s1 / t7): a certificate is verified with the
-/// admissions this device holds as well as those it was handed; what is
-/// kept and passed on is the whole chain, so that a device that holds none
-/// of it can verify it too.
-#[test]
-fn a_certificate_is_passed_on_whole() {
-    let a = dev("a");
-    let b = dev("b");
-    let h = dev("h");
-    let m = dev("m");
-    b.join(&a);
-    h.join(&a);
-    m.join(&a);
-    sync_all(&[&a, &b, &h, &m]);
-    // m admits k; only h gets to see that part of m's log.
-    let k = dev("k");
-    let add_k = k.join(&m);
-    h.pull(&m);
-    assert!(h.active().contains(&k.id));
-    // a removes m, cutting before that admission.
-    a.remove(&m.id);
-    sync(&a, &b);
-    h.pull(&a);
-    assert!(!h.active().contains(&k.id) && !h.active().contains(&m.id));
-    // k is rooted all the same. It removes b and shows that to h alone,
-    // without the admissions that root it (h holds them).
-    let (ks, kh) = k.tip(&k.id);
-    let removal = k.forge_removal(ks + 1, kh, add_k.hash, &b.id, h.tags(&b.id)[0], (0, ZERO));
-    assert!(h.groups(&[vec![removal.clone()]]).members_changed);
-    assert!(!h.active().contains(&b.id));
-    let kept = h
-        .tail()
-        .into_iter()
-        .find(|g| g.last().is_some_and(|op| op.hash == removal.hash))
-        .unwrap();
-    assert_eq!(kept.len(), 3, "m's admission, k's admission, the removal");
-    // A device that holds none of it can verify it.
-    let fresh = dev("fresh");
-    {
-        let mut conn = fresh.store.lock().unwrap();
-        let tx = conn.transaction().unwrap();
-        meta_set(&tx, "circle_id", a.circle().as_bytes()).unwrap();
-        meta_set(&tx, "founder", a.id.as_bytes()).unwrap();
-        evaluate_members(&tx, fresh.id).unwrap();
-        tx.commit().unwrap();
-    }
-    fresh.ingest(&a.all_ops());
-    assert!(fresh.groups(std::slice::from_ref(&kept)).members_changed);
-    // Everybody else can verify it too, and h's later operations (which
-    // say that b's tag is removed) are applied everywhere.
-    h.note("after");
-    a.pull(&h);
-    b.pull(&h);
-    assert_eq!(a.view().members(), h.view().members());
-    assert!(a.notes().contains(&"after".to_string()));
-    // The same aimed at h itself (s2): h shows the others why it is out,
-    // and recognizes its removal in a refusal.
-    let (ks, kh) = k.tip(&k.id);
-    let at_h = k.forge_removal(ks + 2, kh, add_k.hash, &h.id, a.tags(&h.id)[0], (0, ZERO));
-    let out = h.groups(&[vec![at_h.clone()]]);
-    assert!(out.removed_self);
-    h.store.farewell(&h.sk).unwrap();
-    a.groups(&h.store.own_removals().unwrap());
-    assert!(!a.active().contains(&h.id));
-    let shown: Vec<Tag> = a
+    assert!(a
         .store
-        .rejection_proofs(&h.id, None)
+        .accept_member_ops(&[admits])
         .unwrap()
-        .iter()
-        .filter_map(|g| g.last().map(|op| op.hash))
-        .collect();
-    assert!(h.store.farewell_delivered(&shown).unwrap());
-    assert!(!h.store.farewell_delivered(&[[9; 32]]).unwrap());
-    assert!(!h.store.farewell_delivered(&[]).unwrap());
+        .added_members
+        .is_empty());
+    assert!(!a.active().contains(&stranger.id));
+    // Not again under this identity.
+    assert!(matches!(
+        a.store
+            .append_member_add(&a.sk, c.id, "again", Platform::Cli),
+        Err(Error::DeviceRemoved)
+    ));
+    assert!(matches!(
+        a.store.sign_member_add(&a.sk, c.id, "again", Platform::Cli),
+        Err(Error::DeviceRemoved)
+    ));
+    // Another member that learns of it agrees.
+    b.pull(&a);
+    assert!(b.store.is_removed(&c.id).unwrap());
+    assert_eq!(b.active(), BTreeSet::from([a.id, b.id]));
 }
 
-/// Fourth review, item 3 (t8): a device whose admission sits at a forked
-/// position is handed the proof of the fork *and* the certificates.
+/// The devices a removed device admitted before it was removed stay.
 #[test]
-fn a_refusal_carries_the_fork_and_the_certificates() {
-    let a = dev("a");
-    let m = dev("m");
-    m.join(&a);
-    sync(&a, &m);
-    let (ms, mh) = a.tip(&m.id);
-    // m admits n at a position where it shows a something else.
-    let n = dev("n");
-    n.join(&m);
-    a.ingest(&[m.forge(ms + 1, mh, note_body("to a"))]);
-    a.remove(&m.id);
-    assert!(n.is_in());
-    let proof = Op::verify(&n.store.membership_proof().unwrap().unwrap()).unwrap();
-    let proofs = a.store.rejection_proofs(&n.id, Some(&proof)).unwrap();
-    assert!(proofs
-        .iter()
-        .any(|g| g.len() == 2 && g[0].seq == g[1].seq && g[0].author == m.id));
-    assert!(proofs.iter().any(|g| g
-        .last()
-        .is_some_and(|op| op.as_removal(&a.circle()).is_some())));
-    assert!(a.refuses(&n).unwrap().removed_self);
-}
-
-/// A join that does not complete leaves nothing behind of what it brought
-/// in. (The exception for authors of files downloaded meanwhile is gone:
-/// the ledger holds no files, and nothing can be received while joining.)
-#[test]
-fn a_failed_join_is_undone() {
-    let a = dev("a");
-    let b = dev("b");
-    b.join(&a);
-    b.note("b's text");
-    sync(&a, &b);
-    let j = dev("j");
-    j.note("j's own");
-    let add = b.add(&j);
-    j.store
-        .begin_join(&b.store.snapshot().unwrap(), &add, b.id, now())
-        .unwrap();
-    // Only a's log arrives; b's (which shows the admission) does not: the
-    // host went away.
-    let a_log = a
-        .store
-        .ops_after(&a.id, 0, u64::MAX, 1000, usize::MAX)
-        .unwrap();
-    j.ingest(&a_log);
-    assert!(j.store.max_seq(&a.id).unwrap() > 0);
-    assert_eq!(j.store.joining().unwrap(), Some(b.id));
-    j.store.rollback_join().unwrap();
-    j.store.reset_to_solo().unwrap();
-    assert_eq!(j.store.max_seq(&a.id).unwrap(), 0);
-    assert_eq!(j.notes(), vec!["j's own"]);
-    assert_eq!(j.active(), BTreeSet::from([j.id]));
-}
-
-// ---------------------------------------------------------------- schedules
-
-struct Rng(u64);
-
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-    fn below(&mut self, n: usize) -> usize {
-        (self.next() % n as u64) as usize
-    }
-    fn chance(&mut self, percent: u64) -> bool {
-        self.next() % 100 < percent
-    }
-}
-
-/// One honest circle, a member that goes bad, and what it forges; all of
-/// it delivered in a random schedule (whole sync sessions, logs without
-/// certificates, single operations as from the mailbox, certificates
-/// alone, attacks to random devices, connection attempts). Afterwards the
-/// honest devices talk until nothing changes. Returns a description when
-/// they do not end up agreeing.
-fn run_schedule(rng: &mut Rng) -> std::result::Result<(), String> {
+fn what_a_removed_device_admitted_before_stays() {
     let a = dev("a");
     let b = dev("b");
     let c = dev("c");
-    let d = dev("d");
-    let m = dev("m");
     b.join(&a);
-    c.join(&a);
-    m.join(&a);
-    sync_all(&[&a, &b, &c, &m]);
-    d.join(&b);
-    sync_all(&[&a, &b, &c, &d, &m]);
-    let x = dev("x");
-    // -- from here on m does as it likes --
-    let tm = m.tags(&m.id)[0];
-    let (ms, mh) = m.tip(&m.id);
-    let fork_a = m.forge(ms + 1, mh, note_body("fork a"));
-    let fork_b = m.forge(ms + 1, mh, note_body("fork b"));
-    let honest: Vec<&Dev> = vec![&a, &b, &c, &d, &x];
-    x.join(&a);
-    if rng.chance(70) {
-        sync_all(&[&a, &b, &x]);
-    }
-    // What the honest devices do.
-    if rng.chance(80) {
-        let _ = x.store.append_member_remove(&x.sk, m.id);
-    }
-    if rng.chance(50) {
-        a.ingest(std::slice::from_ref(&fork_a));
-        let _ = a.store.append_member_remove(&a.sk, m.id);
-    }
-    b.note("b writes");
-    c.note("c writes");
-    if rng.chance(30) {
-        let _ = c.store.append_member_remove(&c.sk, d.id);
-    }
-    // What m forges.
-    let (mint, puppet_dev, puppet_tag) = mint_chain(&m, tm, &a, 1 + rng.below(3));
-    let cut_a = {
-        let upto = m.tip(&a.id);
-        let seq = 1 + rng.below(upto.0 as usize) as u64;
-        let hash = a.store.op_at(&a.id, seq).unwrap().unwrap().hash;
-        m.forge_removal(
-            ms + 2,
-            fork_a.hash,
-            tm,
-            &a.id,
-            m.tags(&a.id)[0],
-            (seq, hash),
-        )
-    };
-    let mut attacks: Vec<Vec<Op>> = vec![vec![fork_a.clone()], vec![fork_b.clone()], vec![cut_a]];
-    let with_mint = |op: Op| {
-        let mut g = mint.clone();
-        g.push(op);
-        g
-    };
-    attacks.push(with_mint(puppet_dev.forge_removal(
-        2,
-        [1; 32],
-        puppet_tag,
-        &x.id,
-        x.tags(&x.id)[0],
-        (0, ZERO),
-    )));
-    attacks.push(with_mint(puppet_dev.forge_removal(
-        3,
-        [1; 32],
-        puppet_tag,
-        &m.id,
-        tm,
-        (ms + 1, fork_b.hash),
-    )));
-    attacks.push(with_mint(puppet_dev.forge_removal(
-        4,
-        [1; 32],
-        puppet_tag,
-        &b.id,
-        m.tags(&b.id)[0],
-        if rng.chance(50) {
-            (1, [0x42; 32])
-        } else {
-            (1_000_000, [0x42; 32])
-        },
-    )));
-    attacks.push(vec![m.forge_add(ms + 50, [5; 32], tm, &puppet(&a).id)]);
-    let told = |dev: &Dev, out: &Outcome| {
-        if out.removed_self {
-            let _ = dev.store.farewell(&dev.sk);
-        }
-    };
-    let dial = |x: &Dev, y: &Dev| {
-        // x connects to y: y takes in what x presents, then accepts or
-        // refuses with an explanation.
-        if !y.is_in() || y.store.leaving().unwrap() {
-            return;
-        }
-        told(y, &y.groups(&x.store.own_removals().unwrap()));
-        if !y.is_in() || y.store.leaving().unwrap() {
-            return;
-        }
-        if y.active().contains(&x.id) {
-            if x.active().contains(&y.id) {
-                let out = x.groups(&y.tail());
-                told(x, &out);
-                let out = x.ingest(&y.all_ops());
-                told(x, &out);
-                let out = x.groups(&y.tail());
-                told(x, &out);
-            }
-        } else if let Some(out) = y.refuses(x) {
-            told(x, &out);
-        }
-    };
-    for _ in 0..(20 + rng.below(40)) {
-        let x = honest[rng.below(honest.len())];
-        let y = honest[rng.below(honest.len())];
-        match rng.below(6) {
-            0 | 1 => {
-                if x.id != y.id {
-                    dial(x, y);
-                }
-            }
-            2 => {
-                // Some operations of y's logs, in any order, no certificates.
-                let mut ops = y.all_ops();
-                for i in (1..ops.len()).rev() {
-                    ops.swap(i, rng.below(i + 1));
-                }
-                ops.truncate(1 + rng.below(ops.len().max(1)));
-                let out = x.ingest(&ops);
-                told(x, &out);
-            }
-            3 => {
-                let out = x.groups(&y.tail());
-                told(x, &out);
-            }
-            _ => {
-                let attack = &attacks[rng.below(attacks.len())];
-                let out = if rng.chance(50) {
-                    x.groups(std::slice::from_ref(attack))
-                } else {
-                    x.ingest(attack)
-                };
-                told(x, &out);
-            }
-        }
-    }
-    // Everybody talks to everybody until nothing changes.
-    for _ in 0..6 {
-        for x in &honest {
-            for y in &honest {
-                if x.id != y.id {
-                    dial(x, y);
-                }
-            }
-        }
-    }
-    let name = |id: &DeviceId| {
-        [
-            ("a", &a),
-            ("b", &b),
-            ("c", &c),
-            ("d", &d),
-            ("x", &x),
-            ("m", &m),
-        ]
-        .iter()
-        .find(|(_, dev)| dev.id == *id)
-        .map(|(n, _)| *n)
-        .unwrap_or("forged")
-    };
-    let show = |dev: &Dev| -> String {
-        let mut names: Vec<&str> = dev.view().members().iter().map(name).collect();
-        names.sort();
-        format!(
-            "{}{}:{{{}}}",
-            name(&dev.id),
-            if dev.is_in() { "" } else { "(out)" },
-            names.join(",")
-        )
-    };
-    let state: Vec<String> = honest.iter().map(|d| show(d)).collect();
-    let inside: Vec<&&Dev> = honest
-        .iter()
-        .filter(|d| d.is_in() && !d.store.leaving().unwrap())
-        .collect();
-    for dev in &inside {
-        let members = dev.view().members();
-        if members.contains(&m.id) && inside.iter().any(|o| !o.view().members().contains(&m.id)) {
-            return Err(format!("m is in for some: {state:?}"));
-        }
-        if members.contains(&m.id) {
-            // Nobody removed m. It is a member and does as it likes: it
-            // admits whom it wants and shows different logs to different
-            // devices, which then differ until it is removed.
-            continue;
-        }
-        if members.iter().any(|id| name(id) == "forged") {
-            return Err(format!("a forged identity is a member: {state:?}"));
-        }
-        if !members.contains(&dev.id) {
-            return Err(format!(
-                "a device that is in does not list itself: {state:?}"
-            ));
-        }
-        if inside.iter().any(|o| o.view().members() != members) {
-            return Err(format!("member lists differ: {state:?}"));
-        }
-    }
-    // Whoever the devices inside do not list knows it is out.
-    if let Some(first) = inside
-        .first()
-        .filter(|d| !d.view().members().contains(&m.id))
-    {
-        let members = first.view().members();
-        for dev in &honest {
-            if !members.contains(&dev.id) && dev.is_in() && !dev.store.leaving().unwrap() {
-                return Err(format!("a device that is out was not told: {state:?}"));
-            }
-        }
-    }
-    Ok(())
+    c.join(&b);
+    sync_all(&[&a, &b, &c]);
+    assert_eq!(a.active(), BTreeSet::from([a.id, b.id, c.id]));
+    a.remove(&b.id);
+    assert_eq!(a.active(), BTreeSet::from([a.id, c.id]));
+    c.pull(&a);
+    assert_eq!(c.active(), BTreeSet::from([a.id, c.id]));
 }
 
+/// The removed device learns it from the removal alone (a refusal shows
+/// it, or the mailbox brings it, even out of the order of the remover's
+/// log), and starts over on its own, keeping the removal to show former
+/// members.
 #[test]
-fn random_schedules_converge() {
-    let trials: usize = std::env::var("FERRYBEAM_SCHEDULES")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(150);
-    let mut rng = Rng(0x2545_f491_4f6c_dd1d);
-    let started = std::time::Instant::now();
-    for trial in 0..trials {
-        let seed = rng.next() | 1;
-        if let Err(what) = run_schedule(&mut Rng(seed)) {
-            panic!("schedule {trial} (seed {seed:#x}): {what}");
-        }
-    }
-    eprintln!(
-        "{trials} random schedules converged in {:?}",
-        started.elapsed()
+fn the_removed_device_learns_it_and_starts_over() {
+    let (a, b, c) = trio();
+    // Operations of a that c will never get before the removal.
+    a.note("gap 1");
+    a.note("gap 2");
+    let removal = a.remove(&c.id);
+    let old = c.circle();
+    let out = c.ingest(std::slice::from_ref(&removal));
+    assert!(out.removed_self);
+    // (The node starts over at once.)
+    c.store.reset_to_solo(Some(&removal)).unwrap();
+    assert_eq!(c.active(), BTreeSet::from([c.id]));
+    assert_ne!(c.circle(), old);
+    assert_eq!(c.store.farewell_for(&old).unwrap(), Some(removal.clone()));
+    // A removal signed by somebody c does not take for a member is
+    // nothing: a stranger cannot put a device out.
+    let stranger = dev("stranger");
+    let fake = stranger.forge(
+        1,
+        ZERO,
+        OpBody::MemberRemove {
+            circle: b.circle(),
+            device: b.id,
+        },
     );
+    assert!(
+        !b.store
+            .accept_member_ops(std::slice::from_ref(&fake))
+            .unwrap()
+            .removed_self
+    );
+    assert!(!b.ingest(&[fake]).removed_self);
+    assert!(b.is_in());
+}
+
+/// Leaving is a removal of oneself, and holds at once everywhere it
+/// arrives.
+#[test]
+fn leaving_is_a_removal_of_oneself() {
+    let (a, b, c) = trio();
+    let to_c = a.say(SendTo::All, "for everybody");
+    let (leave, out) = c.store.append_member_remove(&c.sk, c.id).unwrap();
+    assert!(out.removed_self);
+    let out = a.ingest(std::slice::from_ref(&leave));
+    assert_eq!(out.removed_members, vec![c.id]);
+    assert_eq!(a.delivery(&to_c, &c.id), DeliveryState::Cancelled);
+    assert_eq!(a.delivery(&to_c, &b.id), DeliveryState::Waiting);
+    assert!(a.store.is_removed(&c.id).unwrap());
+}
+
+/// A device is the authority on its own log: when it presents another one
+/// itself, the copy held here goes; anybody else's version is ignored.
+#[test]
+fn a_device_is_the_authority_on_its_own_log() {
+    let a = dev("a");
+    let b = dev("b");
+    b.join(&a);
+    sync(&a, &b);
+    for i in 0..4 {
+        b.note(&format!("old {i}"));
+    }
+    a.pull(&b);
+    let held = a.store.max_seq(&b.id).unwrap();
+    assert!(held >= 4);
+    // b starts over with the same identity (its data was lost).
+    let b2 = Dev {
+        sk: b.sk.clone(),
+        id: b.id,
+        store: Store::open_in_memory(b.id).unwrap(),
+    };
+    b2.store.ensure_circle("b again", Platform::Cli).unwrap();
+    let fresh = b2.note("fresh");
+    assert_eq!(fresh.seq, 1);
+    // From the mailbox, or passed on by somebody else: ignored.
+    assert!(a.ingest(std::slice::from_ref(&fresh)).is_noop());
+    assert_eq!(a.store.max_seq(&b.id).unwrap(), held);
+    // From b itself: its word counts.
+    let out = a
+        .store
+        .ingest(std::slice::from_ref(&fresh), Some(b.id), now())
+        .unwrap();
+    assert_eq!(out.rewound, vec![b.id]);
+    assert_eq!(a.tip(&b.id), (1, fresh.hash));
+    // What it says in a hello is enough, too.
+    for i in 0..3 {
+        b.note(&format!("again {i}"));
+    }
+    let a2 = dev("a2");
+    b.join(&a2);
+    a2.pull(&b);
+    assert!(a2.store.max_seq(&b.id).unwrap() > 1);
+    assert!(a2.store.drop_divergent_log(&b.id, 1, &fresh.hash).unwrap());
+    assert_eq!(a2.store.max_seq(&b.id).unwrap(), 0);
+    // A hello that agrees changes nothing.
+    a2.pull(&b);
+    let (seq, tip) = b.tip(&b.id);
+    assert!(!a2.store.drop_divergent_log(&b.id, seq, &tip).unwrap());
+    // Nobody is the authority on this device's own log but itself.
+    assert!(!a.store.drop_divergent_log(&a.id, 0, &ZERO).unwrap());
+}
+
+/// Pairing a member again (it starts over under the same identity)
+/// replaces what was held of its log.
+#[test]
+fn pairing_the_same_device_again_replaces_its_old_log() {
+    let a = dev("a");
+    let b = dev("b");
+    b.join(&a);
+    for i in 0..3 {
+        b.note(&format!("old {i}"));
+    }
+    a.pull(&b);
+    let b2 = Dev {
+        sk: b.sk.clone(),
+        id: b.id,
+        store: Store::open_in_memory(b.id).unwrap(),
+    };
+    b2.store.ensure_circle("b again", Platform::Cli).unwrap();
+    let fresh = b2.note("fresh");
+    let add = a
+        .store
+        .sign_member_add(&a.sk, b2.id, "b again", Platform::Cli)
+        .unwrap();
+    b2.store
+        .adopt_circle(
+            &{
+                let mut s = a.store.snapshot().unwrap();
+                s.names.push((b2.id, "b again".into(), Platform::Cli, None));
+                s
+            },
+            &add,
+        )
+        .unwrap();
+    a.store.commit_member_add(&a.sk, &add).unwrap();
+    assert_eq!(a.store.max_seq(&b.id).unwrap(), 0, "the old log is gone");
+    a.pull(&b2);
+    assert_eq!(a.tip(&b.id), (fresh.seq, fresh.hash));
+    assert!(a.active().contains(&b.id) && b2.is_in());
+}
+
+/// An admission a device presents when it connects counts when a member
+/// signed it (the logs that hold it may not have arrived yet); one signed
+/// by anybody else counts for nothing.
+#[test]
+fn a_presented_admission_counts_when_a_member_signed_it() {
+    let (a, b, _c) = trio();
+    let d = dev("d");
+    let add = a.add(&d);
+    let out = b
+        .store
+        .accept_member_ops(std::slice::from_ref(&add))
+        .unwrap();
+    assert_eq!(out.added_members, vec![d.id]);
+    // Signed by itself, or by a stranger: nothing.
+    let e = dev("e");
+    let self_made = e.forge(
+        1,
+        ZERO,
+        OpBody::MemberAdd {
+            circle: b.circle(),
+            device: e.id,
+            name: "e".into(),
+            platform: Platform::Cli,
+        },
+    );
+    assert!(b
+        .store
+        .accept_member_ops(std::slice::from_ref(&self_made))
+        .unwrap()
+        .added_members
+        .is_empty());
+    assert!(b.ingest(&[self_made]).added_members.is_empty());
+    assert!(!b.active().contains(&e.id));
+    // For another circle: nothing.
+    let other = dev("other");
+    let elsewhere = other.add(&e);
+    assert!(b
+        .store
+        .accept_member_ops(&[elsewhere])
+        .unwrap()
+        .added_members
+        .is_empty());
+}
+
+/// An admission that was signed but not stored (the joiner did not
+/// confirm) leaves nothing behind.
+#[test]
+fn an_unconfirmed_admission_leaves_nothing() {
+    let a = dev("a");
+    let b = dev("b");
+    let before = a.store.max_seq(&a.id).unwrap();
+    let _add = a
+        .store
+        .sign_member_add(&a.sk, b.id, "b", Platform::Cli)
+        .unwrap();
+    assert_eq!(a.store.max_seq(&a.id).unwrap(), before);
+    assert_eq!(a.active(), BTreeSet::from([a.id]));
+    // A later operation takes the position; committing the old signature
+    // signs the admission again at the end.
+    a.note("meanwhile");
+    a.store.commit_member_add(&a.sk, &_add).unwrap();
+    assert_eq!(a.active(), BTreeSet::from([a.id, b.id]));
 }
 
 #[test]
@@ -1649,7 +795,7 @@ fn waiting_area_is_bounded_in_bytes_and_drops_the_oldest_first() {
             // Not linkable (a predecessor nobody has): they wait.
             let op = big_op(&s.sk, 2 + j, [7; 32], size);
             let at = 1_000 * (i as u64 + 1) + j;
-            let out = a.store.ingest(&[op], at).unwrap();
+            let out = a.store.ingest(&[op], None, at).unwrap();
             assert!(out.is_noop());
             stashed += out.stashed_bytes;
             if j % 100 == 0 || j == PER - 1 {
@@ -1668,7 +814,7 @@ fn waiting_area_is_bounded_in_bytes_and_drops_the_oldest_first() {
     assert_eq!(pending_of(&a, &strangers[2].id), PER as i64);
     // The same operation again is not counted twice.
     let again = big_op(&strangers[2].sk, 2 + PER - 1, [7; 32], size);
-    let out = a.store.ingest(&[again], 5_000).unwrap();
+    let out = a.store.ingest(&[again], None, 5_000).unwrap();
     assert_eq!(out.stashed_bytes, 0);
 }
 
@@ -1687,8 +833,9 @@ fn waiting_area_statistics_follow_commits_and_reopen() {
     };
     a.store.ensure_circle("a", Platform::Cli).unwrap();
     let stranger = dev("stranger");
-    let ops: Vec<Op> = (0..5).map(|i| stranger.note(&format!("t{i}"))).collect();
-    let out = a.ingest(&ops);
+    let ops: Vec<Op> = (0..6).map(|i| stranger.note(&format!("t{i}"))).collect();
+    // Without the first one, the others wait.
+    let out = a.ingest(&ops[1..]);
     assert!(out.stashed_bytes > 0);
     let (stats, real) = pending_totals(&a);
     assert_eq!(stats, real);
@@ -1702,9 +849,10 @@ fn waiting_area_statistics_follow_commits_and_reopen() {
     let (stats, real) = pending_totals(&a);
     assert_eq!(stats, real);
     assert_eq!(real.0, 5);
-    // Admitted: the waiting operations are committed and leave the area.
-    stranger.join(&a);
-    assert_eq!(a.notes().len(), 5);
+    // The first one arrives: the waiting operations are committed and
+    // leave the area.
+    a.ingest(&ops[..1]);
+    assert_eq!(a.notes().len(), 6);
     let (stats, real) = pending_totals(&a);
     assert_eq!(stats, (0, 0));
     assert_eq!(real, (0, 0));
@@ -1909,12 +1057,6 @@ fn sending_needs_somebody_to_send_to() {
         .remove(0);
     assert_eq!(msg.recipients, vec![b.id]);
     assert!(!msg.to_all);
-    // While leaving nothing is sent.
-    a.store.begin_leave(&a.sk).unwrap();
-    assert!(matches!(
-        a.store.send_msgs(&a.sk, &SendTo::All, text()),
-        Err(Error::InvalidState(_))
-    ));
 }
 
 /// "All devices" is the members at the moment of sending; a device that
@@ -1972,14 +1114,20 @@ fn p1_only_what_is_meant_for_this_device_is_kept() {
         vec![Verdict::Received]
     );
     assert!(b.holds(&to_b.id()));
-    // From a device that is not a member.
+    // From a device that is not a member (and was never removed: it may
+    // be a member this device has not heard of yet): not taken, and not
+    // answered, so a real member would send it again later.
     let x = dev("x");
     let stranger = x.forge_msg(circle, 5, vec![b.id], MsgBody::Text { text: "hi".into() });
     assert_eq!(
         b.hear(std::slice::from_ref(&stranger), Some(x.id)),
-        vec![Verdict::Refused]
+        vec![Verdict::Later]
     );
-    assert_eq!(b.hear(&[stranger], None), vec![Verdict::Refused]);
+    assert_eq!(
+        b.hear(std::slice::from_ref(&stranger), None),
+        vec![Verdict::Later]
+    );
+    assert!(!b.holds(&stranger.id()));
     // "From" this device itself.
     let own = b.forge_msg(circle, 6, vec![a.id], MsgBody::Text { text: "me".into() });
     assert_eq!(b.hear(&[own], None), vec![Verdict::Refused]);
@@ -1997,8 +1145,8 @@ fn p8_a_message_replayed_in_another_circle_does_nothing() {
     let old = a.say(SendTo::Devices(vec![b.id]), "old circle");
     // a and b end up in another circle together.
     let e = dev("e");
-    b.store.reset_to_solo().unwrap();
-    a.store.reset_to_solo().unwrap();
+    b.store.reset_to_solo(None).unwrap();
+    a.store.reset_to_solo(None).unwrap();
     b.join(&e);
     a.join(&e);
     sync_all(&[&a, &b, &e]);
@@ -2032,7 +1180,7 @@ fn changing_circles_keeps_messages_and_cancels_deliveries() {
         .unwrap();
     assert_eq!(a.delivery(&mine, &b.id), DeliveryState::Delivered);
     assert_eq!(a.delivery(&mine, &c.id), DeliveryState::Waiting);
-    let cancelled = a.store.reset_to_solo().unwrap();
+    let cancelled = a.store.reset_to_solo(None).unwrap();
     assert_eq!(cancelled, vec![mine.id()]);
     assert_eq!(
         a.delivery(&mine, &b.id),
@@ -2545,88 +1693,6 @@ fn file_recipients_are_known_to_every_party() {
     assert_eq!(b.store.file_recipients(&file.id()).unwrap(), None);
 }
 
-/// Decision of 2026-11-18 (`docs/p2p-design.md` 6.4): only a recipient that
-/// is out for good loses its undelivered messages. One whose standing is
-/// merely undecided here (its admission lies below a cut-off beyond the log
-/// held here) keeps them waiting: nothing goes to it, nothing of it is
-/// taken in, and once the log arrives and it counts again they go.
-#[test]
-fn p2_an_undecided_recipient_keeps_its_deliveries() {
-    let (a, b, c) = trio();
-    // d joins through b: its admission is on b's log.
-    let d = dev("d");
-    d.join(&b);
-    d.note("d");
-    sync_all(&[&a, &b, &c, &d]);
-    assert!(a.active().contains(&d.id));
-    // b writes on; c gets that part of b's log, a does not.
-    b.note("b1");
-    b.note("b2");
-    c.pull(&b);
-    let msg = a.say(SendTo::All, "for everybody");
-    assert_eq!(msg.recipients.len(), 3);
-    // c removes b at the end of the log c holds: beyond what a holds, so
-    // for a the cut-off cannot be checked yet and d hangs below it.
-    let removal = c.remove(&b.id).remove(0);
-    a.ingest(std::slice::from_ref(&removal));
-    assert!(!a.active().contains(&b.id));
-    assert!(
-        !a.active().contains(&d.id),
-        "d is undecided: not a member now"
-    );
-    assert_eq!(
-        a.delivery(&msg, &b.id),
-        DeliveryState::Cancelled,
-        "b is out for good"
-    );
-    assert_eq!(a.delivery(&msg, &d.id), DeliveryState::Waiting, "kept");
-    assert_eq!(a.delivery(&msg, &c.id), DeliveryState::Waiting);
-    // Meanwhile nothing of d is taken in, and nothing is answered (review
-    // finding L1: the reason is a passing one, d tries again later).
-    let from_d = d.say(SendTo::Devices(vec![a.id]), "from d");
-    assert_eq!(
-        a.hear(std::slice::from_ref(&from_d), Some(d.id)),
-        vec![Verdict::Later]
-    );
-    assert!(!a.holds(&from_d.id()));
-    assert_eq!(d.delivery(&from_d, &a.id), DeliveryState::Waiting);
-    // The rest of b's log arrives: the cut-off checks out, d counts again,
-    // and what waited for it goes.
-    a.pull(&c);
-    assert!(a.active().contains(&d.id));
-    assert!(!a.active().contains(&b.id));
-    assert_eq!(a.delivery(&msg, &d.id), DeliveryState::Waiting);
-    assert!(a
-        .store
-        .outgoing_to(&d.id)
-        .unwrap()
-        .iter()
-        .any(|m| m.id() == msg.id()));
-    assert!(a.store.outgoing_to(&b.id).unwrap().is_empty());
-    assert_eq!(
-        d.hear(std::slice::from_ref(&msg), Some(a.id)),
-        vec![Verdict::Received]
-    );
-    assert_eq!(
-        a.store
-            .apply_acks(&d.id, &[(msg.id(), proto::MsgAckState::Received)])
-            .unwrap(),
-        vec![msg.id()]
-    );
-    assert_eq!(a.delivery(&msg, &d.id), DeliveryState::Delivered);
-    // What d wrote meanwhile goes now.
-    assert_eq!(
-        a.hear(std::slice::from_ref(&from_d), Some(d.id)),
-        vec![Verdict::Received]
-    );
-    assert!(a.holds(&from_d.id()));
-    // A removal of d now is for good.
-    let later = a.say(SendTo::All, "later");
-    a.remove(&d.id);
-    assert_eq!(a.delivery(&later, &d.id), DeliveryState::Cancelled);
-    assert_eq!(a.delivery(&later, &c.id), DeliveryState::Waiting);
-}
-
 // ---------------------------------------------------------------- review fixes
 //
 // `docs/p2p-design.md` 18: one test (at least) per finding that was fixed.
@@ -2656,21 +1722,6 @@ fn raw_msg(
     input.extend_from_slice(&payload);
     let signature = sk.sign(&input).to_bytes().to_vec();
     proto::SignedMsg { payload, signature }
-}
-
-/// The trio, and d admitted by b; b writes on, c gets that part of b's log
-/// and removes b at its end: for a, d is undecided (below a cut-off a
-/// cannot check yet).
-fn undecided_d() -> (Dev, Dev, Dev, Dev) {
-    let (a, b, c) = trio();
-    let d = dev("d");
-    d.join(&b);
-    d.note("d");
-    sync_all(&[&a, &b, &c, &d]);
-    b.note("b1");
-    b.note("b2");
-    c.pull(&b);
-    (a, b, c, d)
 }
 
 /// M1: a text over 1 MiB, or a file entry over a field limit, is malformed
@@ -2713,98 +1764,6 @@ fn m1_oversized_bodies_are_refused_and_unknown_ones_not_kept() {
         .unwrap();
     assert_eq!(out.accepted, 0, "nothing new");
     let _ = a;
-}
-
-/// L1: a passing reason (an author whose standing is undecided here, a
-/// device in the middle of joining) gets no answer, so the author keeps
-/// the message and sends it again; final reasons are still refused.
-#[test]
-fn l1_passing_reasons_get_no_answer() {
-    let (a, _b, c, d) = undecided_d();
-    let removal = c.remove(&_b.id).remove(0);
-    a.ingest(std::slice::from_ref(&removal));
-    assert!(!a.active().contains(&d.id));
-    let from_d = d.say(SendTo::Devices(vec![a.id]), "from d");
-    for via in [Some(d.id), None] {
-        assert_eq!(
-            a.hear(std::slice::from_ref(&from_d), via),
-            vec![Verdict::Later]
-        );
-    }
-    assert!(!a.holds(&from_d.id()));
-    // Out for good (removed): refused.
-    let x = dev("x");
-    let gone = x.forge_msg(
-        a.circle(),
-        hlc::compose(now(), 0),
-        vec![a.id],
-        MsgBody::Text { text: "x".into() },
-    );
-    assert_eq!(
-        a.hear(std::slice::from_ref(&gone), None),
-        vec![Verdict::Refused]
-    );
-    // Joining: nothing now, nothing final.
-    let host = dev("host");
-    let joiner = dev("joiner");
-    let add = host.add(&joiner);
-    joiner
-        .store
-        .begin_join(&host.store.snapshot().unwrap(), &add, host.id, now())
-        .unwrap();
-    let m = host.forge_msg(
-        host.circle(),
-        hlc::compose(now(), 0),
-        vec![joiner.id],
-        MsgBody::Text { text: "hi".into() },
-    );
-    for via in [Some(host.id), None] {
-        assert_eq!(
-            joiner.hear(std::slice::from_ref(&m), via),
-            vec![Verdict::Later]
-        );
-    }
-    // Leaving: final.
-    let (p, q, _r) = trio();
-    let to_q = p.say(SendTo::Devices(vec![q.id]), "to q");
-    q.store.begin_leave(&q.sk).unwrap();
-    assert_eq!(
-        q.hear(std::slice::from_ref(&to_q), Some(p.id)),
-        vec![Verdict::Refused]
-    );
-}
-
-/// L2 / B5: a recipient that goes from "undecided" to "out for good"
-/// without ever being a member again loses its undelivered messages.
-#[test]
-fn l2_undecided_then_out_for_good_is_cancelled() {
-    let (a, b, c, d) = undecided_d();
-    let msg = a.say(SendTo::All, "for everybody");
-    let removal = c.remove(&b.id).remove(0);
-    a.ingest(std::slice::from_ref(&removal));
-    assert_eq!(a.delivery(&msg, &d.id), DeliveryState::Waiting, "undecided");
-    let active_before = a.active();
-    // c removes d too; a learns it: the member list does not change (d
-    // was not a member here), d is out for good now.
-    let removal_of_d = c.remove(&d.id);
-    a.ingest(&removal_of_d);
-    a.pull(&c);
-    assert_eq!(a.active(), active_before);
-    assert!(!a.store.not_out_for_good().unwrap().contains(&d.id));
-    assert_eq!(a.delivery(&msg, &d.id), DeliveryState::Cancelled);
-    assert!(!a.store.owes(&d.id, msg.stamp).unwrap());
-    // A fork proof that voids the tag d hangs on does the same (B5).
-    let (a2, b2, c2, d2) = undecided_d();
-    let msg2 = a2.say(SendTo::All, "for everybody");
-    let removal2 = c2.remove(&b2.id).remove(0);
-    a2.ingest(std::slice::from_ref(&removal2));
-    assert_eq!(a2.delivery(&msg2, &d2.id), DeliveryState::Waiting);
-    let (bs, _) = a2.tip(&b2.id);
-    let held = a2.store.op_at(&b2.id, bs).unwrap().unwrap();
-    let rival = b2.forge(bs, held.prev, note_body("rival"));
-    a2.ingest(std::slice::from_ref(&rival));
-    assert!(!a2.store.not_out_for_good().unwrap().contains(&d2.id));
-    assert_eq!(a2.delivery(&msg2, &d2.id), DeliveryState::Cancelled);
 }
 
 /// L3: made-up recipients do not become conversations, and have no name.
@@ -2878,62 +1837,6 @@ fn l4_retractions_of_future_messages_are_not_kept() {
     assert!(!b.holds(&msg.id()));
 }
 
-/// H1: a retraction kept for later acts only while its sender is a member,
-/// and the retractions of a device that is out for good are dropped.
-#[test]
-fn h1_kept_retractions_of_a_removed_party_do_nothing() {
-    let (a, b, c) = trio();
-    let circle = b.circle();
-    let old = a.say(SendTo::All, "written before anybody knew");
-    let r = c.forge_msg(
-        circle,
-        old.stamp + 1,
-        vec![a.id, b.id],
-        MsgBody::Retract { target: old.id() },
-    );
-    b.hear(std::slice::from_ref(&r), None);
-    assert_eq!(b.store.saved_retracts().unwrap(), 1);
-    b.remove(&c.id);
-    assert_eq!(b.store.saved_retracts().unwrap(), 0, "dropped with c");
-    // And should one still be around when the message arrives (here: the
-    // sender is undecided when it arrives), it does not act unless the
-    // sender is a member at that moment.
-    assert_eq!(
-        b.hear(std::slice::from_ref(&old), Some(a.id)),
-        vec![Verdict::Received]
-    );
-    assert!(b.holds(&old.id()));
-    let (a2, b2, c2, d2) = undecided_d();
-    let msg = a2.say(SendTo::All, "to everybody");
-    let rd = d2.forge_msg(
-        a2.circle(),
-        msg.stamp + 1,
-        vec![a2.id],
-        MsgBody::Retract {
-            target: ItemId::new(c2.id, msg.stamp + 5),
-        },
-    );
-    a2.hear(std::slice::from_ref(&rd), Some(d2.id));
-    assert_eq!(a2.store.saved_retracts().unwrap(), 1, "d is a member yet");
-    let removal = c2.remove(&b2.id).remove(0);
-    a2.ingest(std::slice::from_ref(&removal));
-    assert_eq!(a2.store.saved_retracts().unwrap(), 1, "undecided: kept");
-    let target = c2.forge_msg(
-        a2.circle(),
-        msg.stamp + 5,
-        vec![a2.id, d2.id],
-        MsgBody::Text { text: "t".into() },
-    );
-    assert_eq!(
-        a2.hear(std::slice::from_ref(&target), Some(c2.id)),
-        vec![Verdict::Received]
-    );
-    assert!(
-        a2.holds(&target.id()),
-        "d is not a member now: its word does not count"
-    );
-}
-
 /// H6: what is still owed to a recipient is known at the moment of
 /// writing to the connection (the session checks it before each frame).
 #[test]
@@ -2955,88 +1858,28 @@ fn h6_what_is_owed_follows_deletion_and_answers() {
     assert!(!a.store.owes(&b.id, other.stamp).unwrap());
 }
 
-/// B2: a certificate (removal with the admissions that root its signer)
-/// larger than 256 KiB is not taken, whatever the way it comes.
+/// H1: a retraction kept for later acts only while its sender is a member,
+/// and the retractions of a device that is out for good are dropped.
 #[test]
-fn b2_oversized_certificates_are_not_taken() {
-    let f = dev("f");
-    let m = dev("m");
-    let v = dev("v");
-    let t = dev("t");
-    for d in [&m, &v, &t] {
-        d.join(&f);
-    }
-    sync_all(&[&f, &m, &v, &t]);
-    f.remove(&m.id);
-    v.pull(&f);
-    let circle = v.circle();
-    // m mints a chain of identities, each admission padded to near the
-    // operation limit; the last one removes t.
-    let mut auth = v.tags(&m.id)[0];
-    let mut signer = m.sk.clone();
-    let mut group = Vec::new();
-    for i in 0..20u64 {
-        let k = SecretKey::generate();
-        let body = OpBody::MemberAdd {
-            circle,
-            device: DeviceId::from(k.public()),
-            name: "n".repeat(crate::op::MAX_DEVICE_NAME_BYTES),
-            platform: Platform::Cli,
-            auth,
-        };
-        let add = padded(&signer, 10_000 + i, body, crate::op::MAX_OP_BYTES - 1024);
-        auth = add.hash;
-        group.push(add);
-        signer = k;
-    }
-    let t_tag = v.tags(&t.id)[0];
-    let removal = Op::create(
-        &signer,
-        1,
-        hlc::compose(1, 0),
-        ZERO,
-        OpBody::MemberRemove {
-            circle,
-            device: t.id,
-            auth,
-            tags: vec![t_tag],
-            cutoff_seq: 0,
-            cutoff_hash: ZERO,
-        },
-    )
-    .unwrap();
-    group.push(removal.clone());
-    let bytes: usize = group.iter().map(Op::wire_len).sum();
-    assert!(bytes > MAX_CERTIFICATE_BYTES, "{bytes}");
-    assert!(!v.groups(std::slice::from_ref(&group)).members_changed);
-    assert!(v.active().contains(&t.id));
-    // Also not as a batch of operations (the mailbox way).
-    v.ingest(&group);
-    assert!(v.active().contains(&t.id));
-    assert!(v
-        .tail()
-        .iter()
-        .all(|g| g.last().map(|o| o.hash) != Some(removal.hash)));
-    // An honest certificate is far below the limit: f's removal of m.
-    assert!(v
-        .tail()
-        .iter()
-        .all(|g| g.iter().map(Op::wire_len).sum::<usize>() < 16 * 1024));
-}
-
-/// An operation of `sk` with `body` whose payload is padded with an unknown
-/// field up to about `size` bytes.
-fn padded(sk: &SecretKey, seq: u64, body: OpBody, size: usize) -> Op {
-    let op = Op::create(sk, seq, hlc::compose(1, 0), [9; 32], body).unwrap();
-    let mut payload = op.payload.clone();
-    let pad = size.saturating_sub(payload.len() + 8);
-    prost::encoding::encode_key(99, prost::encoding::WireType::LengthDelimited, &mut payload);
-    prost::encoding::encode_varint(pad as u64, &mut payload);
-    payload.resize(payload.len() + pad, b'p');
-    let mut input = crate::op::OP_DOMAIN.to_vec();
-    input.extend_from_slice(&payload);
-    let signature = sk.sign(&input).to_bytes().to_vec();
-    Op::verify(&proto::SignedOp { payload, signature }).unwrap()
+fn h1_kept_retractions_of_a_removed_party_do_nothing() {
+    let (a, b, c) = trio();
+    let circle = b.circle();
+    let old = a.say(SendTo::All, "written before anybody knew");
+    let r = c.forge_msg(
+        circle,
+        old.stamp + 1,
+        vec![a.id, b.id],
+        MsgBody::Retract { target: old.id() },
+    );
+    b.hear(std::slice::from_ref(&r), None);
+    assert_eq!(b.store.saved_retracts().unwrap(), 1);
+    b.remove(&c.id);
+    assert_eq!(b.store.saved_retracts().unwrap(), 0, "dropped with c");
+    assert_eq!(
+        b.hear(std::slice::from_ref(&old), Some(a.id)),
+        vec![Verdict::Received]
+    );
+    assert!(b.holds(&old.id()));
 }
 
 /// B3: the ledger takes no operation over 16 KiB.
@@ -3066,108 +1909,4 @@ fn b3_large_operations_are_refused() {
         signature: vec![0; 64],
     };
     assert!(matches!(Op::verify(&signed), Err(Error::Protocol(_))));
-}
-
-/// B1 (a): a device that finds itself removed by a device the others
-/// already removed, and ends its leave on that one's word, keeps the
-/// explanation; a former member that connects later is shown it (with the
-/// "other circle" refusal) and learns that the device is out.
-#[test]
-fn b1_the_explanation_survives_the_end_of_the_leave() {
-    let a = dev("a");
-    let l = dev("l");
-    let m = dev("m");
-    let h = dev("h");
-    for d in [&l, &m, &h] {
-        d.join(&a);
-    }
-    l.note("l's own");
-    sync_all(&[&a, &l, &m, &h]);
-    let old_circle = a.circle();
-    a.remove(&m.id);
-    h.pull(&a);
-    assert!(l.store.is_active_member(&m.id).unwrap());
-    // m (removed, still rooted) removes l and shows it in a refusal.
-    let m_tag = l.tags(&m.id)[0];
-    let l_tag = l.tags(&l.id)[0];
-    let removal = m.forge_removal(1_000, [7; 32], m_tag, &l.id, l_tag, l.tip(&l.id));
-    assert!(l.groups(&[vec![removal.clone()]]).removed_self);
-    assert!(!l.store.farewell(&l.sk).unwrap());
-    assert!(l.store.farewell_delivered(&[removal.hash]).unwrap());
-    // The leave ends (one transaction; a second call changes nothing).
-    let (farewell, _) = l.store.end_leave().unwrap().expect("it was leaving");
-    assert!(l.store.end_leave().unwrap().is_none());
-    assert!(farewell
-        .iter()
-        .any(|g| g.last().map(|o| o.hash) == Some(removal.hash)));
-    assert_ne!(l.circle(), old_circle);
-    // Kept for the old circle.
-    let kept = l.store.farewell_for(&old_circle).unwrap();
-    assert_eq!(kept, farewell);
-    assert_eq!(
-        l.store.own_leave_op(&old_circle).unwrap().map(|o| o.hash),
-        Some(removal.hash)
-    );
-    // a connects to l: l answers "other circle" with it; a learns.
-    assert!(a.active().contains(&l.id));
-    a.groups(&kept);
-    assert!(!a.active().contains(&l.id), "a learned that l is out");
-    // The same as a mailbox envelope (every operation of it in one batch).
-    let flat: Vec<Op> = kept.iter().flatten().cloned().collect();
-    h.ingest(&flat);
-    assert!(!h.active().contains(&l.id), "h learned it from the mailbox");
-}
-
-/// B1 (a), a device that left on its own: its removal of itself is kept
-/// with the explanation too.
-#[test]
-fn b1_a_device_that_left_keeps_its_removal_of_itself() {
-    let a = dev("a");
-    let l = dev("l");
-    l.join(&a);
-    sync_all(&[&a, &l]);
-    let old = l.circle();
-    let (ops, _) = l.store.begin_leave(&l.sk).unwrap();
-    l.store.end_leave().unwrap().unwrap();
-    let kept = l.store.farewell_for(&old).unwrap();
-    assert!(kept
-        .iter()
-        .any(|g| g.last().map(|o| o.hash) == Some(ops[0].hash)));
-    a.groups(&kept);
-    assert!(!a.active().contains(&l.id));
-}
-
-/// Two members refuse a removed device at the same moment (it dialed both
-/// when it came back). The first refusal puts it out (it is leaving from
-/// that transaction on); before the node gets to `farewell`, the second
-/// refusal shows the removal and ends the leave: the device is on its own,
-/// in a circle of its own. The late `farewell` must leave that circle
-/// alone. (It used to mark the new circle as leaving: with no member to
-/// deliver to, the device stayed "leaving" for good.)
-#[test]
-fn a_farewell_after_the_leave_already_ended_changes_nothing() {
-    let a = dev("a");
-    let b = dev("b");
-    let c = dev("c");
-    b.join(&a);
-    c.join(&a);
-    sync_all(&[&a, &b, &c]);
-    let old = c.circle();
-    a.remove(&c.id);
-    sync(&a, &b);
-    // First refusal: out, and leaving at once.
-    assert!(a.refuses(&c).unwrap().removed_self);
-    assert!(c.store.leaving().unwrap());
-    // The second refusal shows the removal: the leave ends.
-    let removal = c.store.own_removals().unwrap()[0].last().unwrap().hash;
-    assert!(c.store.farewell_delivered(&[removal]).unwrap());
-    c.store.end_leave().unwrap().expect("it was leaving");
-    let new = c.circle();
-    assert_ne!(new, old);
-    // Only now does the node act on the first refusal.
-    assert!(!c.store.farewell(&c.sk).unwrap());
-    assert!(!c.store.leaving().unwrap(), "the new circle is not left");
-    assert_eq!(c.circle(), new);
-    assert_eq!(c.active(), BTreeSet::from([c.id]));
-    assert!(c.is_in());
 }
