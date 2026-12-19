@@ -478,7 +478,15 @@ async fn finished_file_remembers_its_path() {
     b.wait_file(id, FileState::Done).await;
     let item = b.file(id);
     assert_eq!(item.done_path, Some(ConnState::Direct));
-    assert_eq!(item.path, ConnState::Offline, "nothing is running any more");
+    // The download task records `Done` before it leaves the registry that
+    // `path` is read from, so `path` may still say `Direct` for a moment
+    // (seen on a loaded machine). It must settle to `Offline`.
+    let settled = wait_until(LONG, || b.file(id).path == ConnState::Offline).await;
+    assert!(
+        settled,
+        "nothing is running any more: {:?}",
+        b.file(id).path
+    );
     let b = b.stop().await.start().await;
     assert_eq!(b.file(id).done_path, Some(ConnState::Direct));
     let json = serde_json::to_value(b.item(id).unwrap().unwrap()).unwrap();

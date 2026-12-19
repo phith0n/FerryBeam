@@ -2,11 +2,13 @@
 //! checks them before they are opened (macOS: Gatekeeper; the quarantine
 //! extended attribute). Other systems: nothing to do here.
 //!
-//! Only received files are marked, and only in the download directory: the
+//! Only received files and the folders created for them are marked, and only
+//! inside the download directory (never the download directory itself): the
 //! partial file is marked right before it is renamed to its final name, so
 //! the attribute (which belongs to the file, not the name) is there from the
-//! moment the final name exists. Failing to mark is logged and does not
-//! fail the download.
+//! moment the final name exists; a folder is marked right after it is
+//! created (`xfer::create_received_dirs`). Failing to mark is logged and does
+//! not fail the download: the file still lands, as in browsers.
 
 use std::path::Path;
 
@@ -33,7 +35,8 @@ pub(crate) fn value(now_secs: u64) -> String {
     format!("0081;{now_secs:08x};FerryBeam;")
 }
 
-/// Marks `path` (a received file) as coming from another device.
+/// Marks `path` (a received file, or a folder created for one) as coming
+/// from another device.
 #[cfg(target_os = "macos")]
 pub(crate) fn mark(path: &Path) {
     use std::os::unix::ffi::OsStrExt;
@@ -43,7 +46,7 @@ pub(crate) fn mark(path: &Path) {
         .unwrap_or(0);
     let value = value(now);
     let Ok(c_path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
-        tracing::warn!("cannot mark a received file: path contains NUL");
+        tracing::warn!("cannot mark a received item: path contains NUL");
         return;
     };
     // SAFETY: both strings are NUL-terminated and live across the call; the
@@ -62,7 +65,7 @@ pub(crate) fn mark(path: &Path) {
     };
     if rc != 0 {
         tracing::warn!(
-            "cannot mark a received file for the system's check: {}",
+            "cannot mark a received item for the system's check: {}",
             std::io::Error::last_os_error()
         );
     }
@@ -71,11 +74,17 @@ pub(crate) fn mark(path: &Path) {
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn mark(_path: &Path) {}
 
+/// The attribute's value, if any (tests).
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) fn read_mark(path: &Path) -> Option<String> {
+    tests::read(path)
+}
+
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
 
-    fn read(path: &Path) -> Option<String> {
+    pub(super) fn read(path: &Path) -> Option<String> {
         use std::os::unix::ffi::OsStrExt;
         let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
         let mut buf = vec![0u8; 256];

@@ -432,8 +432,9 @@ python3 app/tool/e2e_mac_android.py --stages files,resume_p2m                   
 - 每次传输记录实际路径（钩子日志的 `via=direct|relay`、命令行端的 `done_path`）、速度和两端的连接状态变化；
   `summary.txt` 每段一行 `RESULT <阶段>: PASS|FAIL (用时; path …)`，另有 `summary.json`；筛过并打码公网地址的日志在 `<work>/evidence/`（`--evidence` 可改）。
 - 默认文件 2 MiB、续传 4 MiB、每步超时 600 秒，是按**跨网络只能走 iroh 公共中转（实测 23–66 KiB/s）**定的；能直连时用 `--file-mb 20 --resume-mb 30`。
-- 票据：应用和命令行端在节点刚启动时出的票据**没有中转地址**（见下"已知问题"），跨网络加入必然 `pairing_unreachable`。
-  脚本默认（`--ticket-relay patch`）在这种票据里补上出票方日志里报告的 home relay，并在结果里写明 `WORKAROUND`；`--ticket-relay off` 原样使用。
+- 票据：3fc34c9 之前，节点刚启动时出的票据**没有中转地址**（见下"已知问题"第 1 条，已在核心库修复）。
+  脚本默认（`--ticket-relay patch`）在缺中转地址的票据里补上出票方日志里报告的 home relay，并在结果里写明 `WORKAROUND`；
+  修复之后票据应自带中转地址，补丁不再触发（以 `summary.txt` 里有没有 `WORKAROUND` 为准）；`--ticket-relay off` 原样使用。
   `--ticket-drop-direct` 是诊断开关：去掉票据里的直连地址，只走中转。
 - 结束时删除手机 `Download/FerryBeam` 里本次的测试文件、`pm clear` 并重新授予通知权限（`--keep` 保留）。
 
@@ -450,12 +451,18 @@ python3 app/tool/e2e_mac_android.py --stages files,resume_p2m                   
 
 哈希全部一致。命令行端那一轮还没有"续传检查"（`.fbpart` 是否保留），是之后加的。
 
-已知问题（已报主管，脚本没有绕过的部分如实 FAIL）：
+已知问题（测试工程师发现并报主管；第 1、2 条已在核心库 3fc34c9 修复，修复后的真机复测结果以主管那一轮 e2e 为准，本节不重复记录）：
 
-1. **刚启动时出的票据没有中转地址**：`Node::create_pairing_ticket` 取的是当时的 `endpoint.addr()`；节点启动后约 0.5–3 秒才连上 home relay，
-   测试钩子的 `--ticket-out` 和命令行端常驻后立刻 `ticket` 都早于此，票据里只有局域网地址。用户若在启动后马上打开"添加设备"，二维码也可能如此。
-2. **反方向配对在"单向可达"的网络里失败**：电脑（公司网）发往手机局域网地址 192.168.243.x 的 UDP 能到达手机（手机日志
-   `conn::incoming remote_addr=Ip(10.22.…)`），回程不通；握手卡在这条直连路径上直到 20 秒拨号超时，没有退回中转。票据里去掉直连地址后立即成功。
+1. **刚启动时出的票据没有中转地址**（**已修复，3fc34c9**）：原因是 `Node::create_pairing_ticket` 取的是当时的 `endpoint.addr()`，
+   节点启动后约 0.5–3 秒才连上 home relay。现在 `create_pairing_ticket` 是 async：先等连上自己的中转，最多等到网络开始工作
+   （节点启动 / 策略变更 / `network_changed`）后 `Tuning::ticket_relay_wait`（5 秒）；过了这个时刻立即返回；`Offline` 策略不等。
+   桥接层用 `node.block_on(...)` 调它（在 flutter_rust_bridge 的工作线程上，不阻塞界面）；命令行端 `ticket` 同样等待。
+   **待做（可选改进，未实现）**：显示二维码期间如果 `relay_url` 从无变有（例如 5 秒内仍没连上中转、之后才连上），自动刷新票据和二维码。
+2. **反方向配对在"单向可达"的网络里失败**（**已修复，3fc34c9**）：电脑（公司网）发往手机局域网地址的 UDP 能到达手机，回程不通。
+   根因在 iroh 1.4.1：没有选中路径时握手包发往所有已知地址，对方只在第一个到达的包所在路径上应答，握手卡在这条路径上直到拨号超时。
+   现在 `join` 先只用中转拨号，`Tuning::pairing_relay_head_start`（5 秒）后再加直连地址，先连上的为准；加入方不再记住票据里的直连地址，
+   只记走通的路径。代价：票据里有中转地址时，同一局域网的配对也先走中转（之后由 iroh 升级到直连）；中转不通（例如没有外网）时
+   要等满 5 秒才试直连地址。票据里没有中转地址（`Offline` 策略）时照旧直接拨直连地址。
 3. Flutter SDK（Homebrew cask）带 `com.apple.quarantine` 时 `dart compile kernel` 被系统拒绝（"library load disallowed by system policy"），
    cargokit 无法构建 Rust 库；用户同意后已去掉该标记。`build_test_hooks.sh` 会先检查并给出提示。
 
@@ -745,7 +752,7 @@ tool/make_icons_macos.swift     按 macOS 图标网格画应用图标（与 Wind
   Bundle ID `app.ferrybeam.dev`、显示名 "FerryBeam Dev"、文件夹名 `FerryBeam-dev`（数据目录与下载目录），
   钥匙串服务名随 Bundle ID 变。所以带钩子的包读不到正式版的 KEK（访问列表只信任 `app.ferrybeam` 的指定要求），
   也不会和正式版互相"交接"。Dart 侧：macOS 上带钩子却不是 `dev` 风味（`appFlavor`）的构建一启动就退出（退出码 78）。
-- **收到的文件的隔离属性**：收到的文件目前不带 `com.apple.quarantine`，由核心库在下载改名到最终位置时设置（另行安排）。
+- **收到的文件的隔离属性**：核心库给收到的文件和为它们新建的文件夹打 `com.apple.quarantine`（`0081`，见 `docs/core-api.md` 11.5a）。
   应用的 `Info.plist` **不开** `LSFileQuarantineEnabled`（开了会让应用自己写的所有文件都带隔离属性，包括数据库）。
 - **关窗不退出**（对应 Windows 的关到托盘）：窗口关掉后继续收文件；点 Dock 图标或菜单栏图标的"显示"回来；
   菜单栏图标"退出"、应用菜单或 ⌘Q 真正退出。菜单栏图标是应用图标的图形（模板图，随明暗模式着色），菜单文字由 Dart 本地化（`configureTray`）。
