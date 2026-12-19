@@ -77,7 +77,7 @@ library is shared by every platform and the CLI. The app works on a LAN without 
 - git: every change goes on a branch and reaches `main` through a pull request that the owner merges. Never
   commit or push to `main` directly, never merge a pull request or turn on auto-merge. One pull request per
   independent piece of work. The repository is public: commit messages, branch names, pull request titles and
-  descriptions, and code review comments are written in English (talk to the user in Chinese as usual).
+  descriptions, and code review comments are written in English.
 
 ## How we work
 
