@@ -37,6 +37,7 @@ web/                      the web version's page (Vite + TypeScript + Preact) an
 app/                      Flutter app; app/rust is the flutter_rust_bridge layer and is NOT in the root workspace
 deploy/                   Dockerfile, docker-compose (iroh-relay + ferrybeam-server + domain-routing front proxy); web-cloudflare/ hosts the web version
 scripts/                  environment loading scripts for dev machines
+.claude/agents/           agent definitions: engineer, helper, reviewer (see "How we work")
 ```
 
 Stack: Rust + iroh 1.4 (QUIC dialed by device public key, automatic hole punching and relay fallback);
@@ -81,8 +82,23 @@ library is shared by every platform and the CLI. The app works on a LAN without 
 - The lead (main session) splits the work, re-runs tests independently to check results, commits and opens the
   pull request. Test results from an agent's report must be re-run; anything not re-run is marked "engineer
   report" in the summary, the commit message and the pull request.
-- Model choice: the lead does the design work that needs judgment itself; work handed to agents runs on Opus 5.5,
-  never on Fable.
+- Who does what goes by difficulty. Quality comes before token cost; when unsure, pick the higher tier. The
+  agents are defined in `.claude/agents/`; each definition sets its model, its tools and its standing
+  instructions. No definition uses Haiku or Fable.
+  - **Lead (the main session, on Fable)**: design and judgment, and writing the core code itself. Core means:
+    device roster and pairing, keys and encryption, request signing, wire format, database layout and
+    migrations, sync. In connection policy, file transfer and the core side of Bluetooth the lead writes changes
+    to the main logic and hands the rest to `engineer`. The split follows what a change touches: in one feature
+    the lead writes the core part and agents write UI, bridge, tests and docs, all in the same pull request.
+    The lead also makes small changes itself in files it has already read.
+  - **`engineer`** (the default): any implementation with some complexity, investigation, research, and the
+    complex part of follow-the-pattern or mechanical work.
+  - **`helper`**: only simple, clearly specified work. If its result needs a second fix, the task goes to
+    `engineer`.
+  - **`reviewer`**: independent code review and security review. It has no edit tools.
+  - When `engineer` has not solved a problem after two rounds, the lead takes over the diagnosis.
+- Author and reviewer differ. Code the lead wrote is reviewed by `reviewer`. The lead reads the whole diff of
+  every pull request before opening it, line by line where it touches crypto, keys, pairing or the wire format.
 - Each module has an owner; an agent only edits directories it owns. Parallel agents get their own
   `CARGO_TARGET_DIR` at the repo root (`target-*`) to avoid lock waits, but each takes 2–14 GB: at most 2–3 at a
   time, deleted when the phase ends, together with end-to-end test working directories.
