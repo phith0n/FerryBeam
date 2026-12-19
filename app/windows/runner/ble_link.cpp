@@ -363,6 +363,9 @@ struct BleLink::Core : std::enable_shared_from_this<BleLink::Core> {
       }
       want = true;
       ever_started = true;
+      // Advertising that was kept on for peripheral links simply goes on
+      // (restarting it would change the address and cut off subscribers).
+      stop_advertising_pending = false;
       // No usable adapter last time: look again (a dongle may have been
       // plugged in since).
       if (probed && !Usable() && !probing) {
@@ -425,6 +428,7 @@ struct BleLink::Core : std::enable_shared_from_this<BleLink::Core> {
     }
     Log(L"link %lld disconnected%s", id, ban ? L" (ban)" : L"");
     if (release) ReleaseLater(link);
+    if (!link->central) ScheduleReconcile();
   }
 
   // Forget everything from the previous node: no scanning or advertising,
@@ -500,6 +504,7 @@ struct BleLink::Core : std::enable_shared_from_this<BleLink::Core> {
     write_token = {};
     subscribers_token = {};
     advertising = false;
+    stop_advertising_pending = false;
     return parts;
   }
 
@@ -617,6 +622,7 @@ struct BleLink::Core : std::enable_shared_from_this<BleLink::Core> {
           link->central ? L"central" : L"peripheral", why);
     }
     if (release) ReleaseLater(link);
+    if (!link->central) ScheduleReconcile();
   }
 
   void OnData(const std::shared_ptr<Link>& link, Bytes data) {
@@ -778,6 +784,8 @@ struct BleLink::Core : std::enable_shared_from_this<BleLink::Core> {
   winrt::event_token write_token{};
   winrt::event_token subscribers_token{};
   bool advertising = false;
+  // `stop` came while peripheral links were up; see StopAdvertising.
+  bool stop_advertising_pending = false;
   // Subscribed clients that are links (up or coming up), by device id.
   std::map<std::wstring, std::shared_ptr<Link>> peripheral_links;
   // Subscribed clients that are not links (abandoned or banned).
@@ -1505,10 +1513,21 @@ void BleLink::Core::StopAdvertising() {
   {
     std::lock_guard<std::mutex> lock(mu);
     if (!advertising) return;
+    // StopAdvertising also unpublishes the service, which cuts off clients
+    // that are subscribed. While there are peripheral links, advertising
+    // stays on; it is stopped (by Reconcile) once the last one ends.
+    if (!peripheral_links.empty()) {
+      if (!stop_advertising_pending) {
+        stop_advertising_pending = true;
+        Log(L"advertising kept for %zu peripheral links",
+            peripheral_links.size());
+      }
+      return;
+    }
+    stop_advertising_pending = false;
     advertising = false;
     current = provider;
   }
-  // The service itself stays, so existing peripheral links keep working.
   try {
     if (current) current.StopAdvertising();
   } catch (...) {
@@ -1619,6 +1638,7 @@ void BleLink::Core::OnSubscribers(gatt::GattLocalCharacteristic const& sender) {
     }
   }
   for (auto& link : lost) ReleaseLater(link);
+  if (!lost.empty()) ScheduleReconcile();
   for (auto& link : fresh) RunActivate(shared_from_this(), link);
 }
 

@@ -229,6 +229,9 @@ Dart → 原生：
   Windows 和苹果做被连接方时，订阅到来而 MTU 还是默认值就最多等 1 秒再上报 `linkUp`，期间收到的块先存着、之后按序补报。
 - Windows 和苹果做被连接方时无法主动断开对端：`disconnect` 只是作废这条链路（上报 `linkDown`，之后丢弃它的数据），
   对端要靠自己的认人超时断开。
+- Windows 的 `GattServiceProvider.StopAdvertising` 不只是停广播，还把服务从本机撤下，已连上的对端当场失效
+  （真机实测：链路在 `stop` 的那一刻起收不到任何数据）。所以 Windows 上 `stop` 只停扫描；还有被连接方链路时广播照开，
+  等最后一条这样的链路结束再停。`start` 时广播已经开着就不动它（先停再开会换广播地址，也会弄断已连上的对端）。
 - iPhone 在后台时 Android 和 Windows 扫不到它的广播（系统把服务 UUID 挪到只有苹果设备认得的区域），
   这时只能由 iPhone 在后台扫描、主动去连对方。
 - 适配器被关、权限被收回：上报每条链路的 `linkDown` 再上报 `adapter{on:false}`；恢复后若处于 `start` 状态自动重新开始。
