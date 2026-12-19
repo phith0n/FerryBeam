@@ -203,6 +203,40 @@ impl ErrorCode {
     }
 }
 
+impl ErrorCode {
+    /// Parses a name produced by [`ErrorCode::as_str`].
+    pub fn parse(s: &str) -> Option<ErrorCode> {
+        const ALL: &[ErrorCode] = &[
+            ErrorCode::InvalidArgument,
+            ErrorCode::InvalidTicket,
+            ErrorCode::TicketExpired,
+            ErrorCode::TicketRefused,
+            ErrorCode::PairingRejected,
+            ErrorCode::PairingTimeout,
+            ErrorCode::PairingUnreachable,
+            ErrorCode::AlreadyInCircle,
+            ErrorCode::NotMember,
+            ErrorCode::NotFound,
+            ErrorCode::InvalidState,
+            ErrorCode::DataDirLocked,
+            ErrorCode::TooLarge,
+            ErrorCode::SourceUnavailable,
+            ErrorCode::HashMismatch,
+            ErrorCode::KeyProtector,
+            ErrorCode::Storage,
+            ErrorCode::Io,
+            ErrorCode::Network,
+            ErrorCode::Protocol,
+            ErrorCode::Crypto,
+            ErrorCode::Unsupported,
+            ErrorCode::Shutdown,
+            ErrorCode::RemovedFromCircle,
+            ErrorCode::NoSource,
+        ];
+        ALL.iter().copied().find(|c| c.as_str() == s)
+    }
+}
+
 impl fmt::Display for ErrorCode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())

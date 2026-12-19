@@ -1,0 +1,402 @@
+//! Integration tests: pairing, text sync, membership.
+
+mod common;
+
+use std::time::Duration;
+
+use common::*;
+use ferrybeam_core::{ConnState, Error, ErrorCode, Event, ItemContent, Node, RelayPolicy};
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn pairing_and_text_sync_both_ways() {
+    let relay = relay().await;
+    let a = Peer::start("alpha", Opts::relay(&relay)).await;
+    let b = Peer::start("beta", Opts::relay(&relay)).await;
+    assert_eq!(a.member_count(), 1);
+    let solo_circle = b.circle().unwrap().id;
+
+    let mut a_events = a.events();
+    let ticket = a.create_pairing_ticket().unwrap();
+    assert!(ticket.starts_with("ferrybeam:pair:"));
+    // The host is asked before anything is shared.
+    let b_id = b.id();
+    let joined = async { b.join(&ticket).await };
+    let confirm = async {
+        let (request_id, device, name) = wait_event(&mut a_events, LONG, |ev| match ev {
+            Event::PairingRequest {
+                request_id,
+                device,
+                name,
+                ..
+            } => Some((*request_id, *device, name.clone())),
+            _ => None,
+        })
+        .await
+        .expect("host sees the join request");
+        assert_eq!(device, b_id);
+        assert_eq!(name, "beta");
+        assert_eq!(a.pending_pairing_requests().len(), 1);
+        // Not a member until confirmed.
+        assert_eq!(a.member_count(), 1);
+        a.respond_pairing(request_id, true).unwrap();
+    };
+    let (result, ()) = tokio::join!(joined, confirm);
+    result.expect("join succeeds");
+
+    synced(&[&a, &b]).await;
+    let circle_a = a.circle().unwrap();
+    let circle_b = b.circle().unwrap();
+    assert_eq!(circle_a.id, circle_b.id);
+    assert_ne!(
+        circle_b.id, solo_circle,
+        "the joiner adopted the host's circle"
+    );
+    assert_eq!(circle_a.members.len(), 2);
+    assert!(circle_a.members[0].is_self && circle_a.members[0].name == "alpha");
+    assert_eq!(circle_a.members[1].name, "beta");
+    assert_eq!(circle_b.members[1].name, "alpha");
+    // Same machine: the path is direct.
+    let ok = wait_until(LONG, || {
+        a.peer_state(&b) == ConnState::Direct && b.peer_state(&a) == ConnState::Direct
+    })
+    .await;
+    assert!(ok, "expected a direct path, got {:?}", a.peer_state(&b));
+
+    // Text in both directions, delivered live.
+    let mut b_events = b.events();
+    let id1 = a.send_text("hello from alpha").unwrap();
+    let seen = wait_event(&mut b_events, LONG, |ev| match ev {
+        Event::TimelineChanged { item: Some(id) } if *id == id1 => Some(()),
+        _ => None,
+    })
+    .await;
+    assert!(
+        seen.is_some(),
+        "beta gets a timeline event for the new text"
+    );
+    b.send_text("hello from beta").unwrap();
+    // Wait in between: two texts written at the same instant on different
+    // devices have no inherent order (only a consistent one).
+    synced(&[&a, &b]).await;
+    a.send_text("second from alpha").unwrap();
+    synced(&[&a, &b]).await;
+    let expected = vec!["hello from alpha", "hello from beta", "second from alpha"];
+    assert_eq!(a.texts(), expected);
+    assert_eq!(b.texts(), expected);
+    assert_eq!(
+        a.item_ids(),
+        b.item_ids(),
+        "both timelines have the same order"
+    );
+
+    // Authorship and names.
+    let item = b.item(id1).unwrap().unwrap();
+    assert_eq!(item.author_name, "alpha");
+    assert!(!item.is_mine);
+    assert!(matches!(item.content, ItemContent::Text { .. }));
+
+    // Rename and delete propagate too.
+    a.rename("alpha-renamed").unwrap();
+    b.delete(id1).unwrap();
+    let ok = wait_until(LONG, || {
+        a.texts().len() == 2 && b.circle().unwrap().members[1].name == "alpha-renamed"
+    })
+    .await;
+    assert!(ok);
+    assert!(a.item(id1).unwrap().is_none());
+    assert!(matches!(b.delete(id1), Err(Error::NotFound(_))));
+
+    a.shutdown().await;
+    b.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn declined_expired_reused_and_malformed_tickets() {
+    let relay = relay().await;
+    let a = Peer::start("alpha", Opts::relay(&relay)).await;
+    let b = Peer::start("beta", Opts::relay(&relay)).await;
+
+    // Declined by the host's user.
+    let ticket = a.create_pairing_ticket().unwrap();
+    let declined = answering(&a.node, false, b.join(&ticket)).await;
+    assert!(
+        matches!(declined, Err(Error::PairingRejected)),
+        "{declined:?}"
+    );
+    assert_eq!(a.member_count(), 1);
+    assert_eq!(b.member_count(), 1);
+
+    // A ticket works once: the declined one is spent.
+    let reused = answering(&a.node, true, b.join(&ticket)).await;
+    assert!(matches!(reused, Err(Error::TicketRefused)), "{reused:?}");
+
+    // Garbage and own tickets never touch the network.
+    assert!(matches!(b.join("hello").await, Err(Error::InvalidTicket)));
+    assert!(matches!(
+        b.join("ferrybeam:pair:AAAA").await,
+        Err(Error::InvalidTicket)
+    ));
+    let own = b.create_pairing_ticket().unwrap();
+    assert!(matches!(b.join(&own).await, Err(Error::InvalidArgument(_))));
+
+    // A forged secret is refused, and repeated guesses void the real ticket.
+    let good = a.create_pairing_ticket().unwrap();
+    let mut forged = ferrybeam_core::ticket::PairingTicket::decode(&good).unwrap();
+    forged.secret = [0xEE; 16];
+    let forged = forged.encode();
+    for _ in 0..5 {
+        let r = b.join(&forged).await;
+        assert!(matches!(r, Err(Error::TicketRefused)), "{r:?}");
+    }
+    let voided = answering(&a.node, true, b.join(&good)).await;
+    assert!(matches!(voided, Err(Error::TicketRefused)), "{voided:?}");
+    assert_eq!(a.member_count(), 1);
+
+    // Nobody answers: the request times out on both sides.
+    let c = Peer::start(
+        "gamma",
+        Opts {
+            pairing_response_timeout: Some(Duration::from_millis(600)),
+            ..Opts::relay(&relay)
+        },
+    )
+    .await;
+    let ticket = c.create_pairing_ticket().unwrap();
+    let ignored = b.join(&ticket).await;
+    assert!(matches!(ignored, Err(Error::PairingTimeout)), "{ignored:?}");
+    assert!(c.pending_pairing_requests().is_empty());
+
+    // Expired tickets are rejected before dialing.
+    let d = Peer::start(
+        "delta",
+        Opts {
+            ticket_ttl: Some(Duration::ZERO),
+            ..Opts::relay(&relay)
+        },
+    )
+    .await;
+    let expired = d.create_pairing_ticket().unwrap();
+    assert!(matches!(b.join(&expired).await, Err(Error::TicketExpired)));
+
+    // After all that, a normal pairing still works.
+    pair(&a, &b).await;
+    assert_eq!(a.member_count(), 2);
+    // A device that already shares a circle must leave it first.
+    let other = c.create_pairing_ticket().unwrap();
+    assert!(matches!(b.join(&other).await, Err(Error::AlreadyInCircle)));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn joiner_keeps_its_content_and_backlog_syncs_after_restart() {
+    let relay = relay().await;
+    let a = Peer::start("alpha", Opts::relay(&relay)).await;
+    let b = Peer::start("beta", Opts::relay(&relay)).await;
+    b.send_text("beta, before joining").unwrap();
+    a.send_text("alpha, before pairing").unwrap();
+    pair(&a, &b).await;
+    let expected: Vec<String> = a.texts();
+    assert_eq!(expected.len(), 2);
+    assert_eq!(b.texts(), expected);
+
+    // Beta goes away; both write meanwhile.
+    let b_stopped = b.stop().await;
+    let ok = wait_until(LONG, || {
+        a.circle().unwrap().members[1].state == ConnState::Offline
+    })
+    .await;
+    assert!(ok, "alpha notices that beta is gone");
+    a.send_text("alpha, while beta is away 1").unwrap();
+    a.send_text("alpha, while beta is away 2").unwrap();
+    assert!(!a.wait_synced(Duration::from_millis(300)).await);
+
+    let b = b_stopped.start().await;
+    // State survived the restart.
+    assert_eq!(b.member_count(), 2);
+    assert_eq!(b.circle().unwrap().id, a.circle().unwrap().id);
+    b.send_text("beta, right after restart").unwrap();
+    synced(&[&a, &b]).await;
+    assert_eq!(a.texts().len(), 5);
+    assert_eq!(a.texts(), b.texts());
+    assert_eq!(a.item_ids(), b.item_ids());
+    assert_eq!(a.debug_version_vector(), b.debug_version_vector());
+    assert_eq!(a.debug_op_count(), b.debug_op_count());
+
+    // Only one node per data directory.
+    let second = Node::start(config(b.dir(), "beta", &b.opts)).await;
+    assert!(matches!(second, Err(Error::DataDirLocked)));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn three_devices_converge_and_events_reach_all_subscribers() {
+    let relay = relay().await;
+    let a = Peer::start("alpha", Opts::relay(&relay)).await;
+    let b = Peer::start("beta", Opts::relay(&relay)).await;
+    let c = Peer::start("gamma", Opts::relay(&relay)).await;
+    pair(&a, &b).await;
+    // Gamma joins through beta, not through the founder.
+    pair(&b, &c).await;
+    synced(&[&a, &b, &c]).await;
+    for p in [&a, &b, &c] {
+        assert_eq!(p.member_count(), 3, "{}", p.name);
+    }
+
+    let mut first = c.events();
+    let mut second = c.events();
+    for i in 0..10 {
+        a.send_text(&format!("a{i}")).unwrap();
+        b.send_text(&format!("b{i}")).unwrap();
+        c.send_text(&format!("c{i}")).unwrap();
+    }
+    synced(&[&a, &b, &c]).await;
+    assert_eq!(a.texts().len(), 30);
+    assert_eq!(a.item_ids(), b.item_ids());
+    assert_eq!(a.item_ids(), c.item_ids());
+    assert_eq!(a.debug_version_vector(), c.debug_version_vector());
+
+    // Two independent subscribers both saw timeline events.
+    for events in [&mut first, &mut second] {
+        let mut count = 0;
+        while let Some(ev) = events.try_recv() {
+            if matches!(ev, Event::TimelineChanged { .. }) {
+                count += 1;
+            }
+        }
+        assert!(count >= 30, "subscriber saw only {count} timeline events");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn removed_member_is_refused_and_starts_over() {
+    let relay = relay().await;
+    let a = Peer::start("alpha", Opts::relay(&relay)).await;
+    let b = Peer::start("beta", Opts::relay(&relay)).await;
+    let c = Peer::start("gamma", Opts::relay(&relay)).await;
+    pair(&a, &b).await;
+    pair(&a, &c).await;
+    synced(&[&a, &b, &c]).await;
+    c.send_text("gamma was here").unwrap();
+    synced(&[&a, &b, &c]).await;
+
+    let mut c_events = c.events();
+    let c_id = c.id();
+    a.remove_member(c_id).await.unwrap();
+    assert!(matches!(a.remove_member(c_id).await, Err(Error::NotMember)));
+
+    // Everyone agrees that gamma is out, including beta who only heard of it.
+    let ok = wait_until(LONG, || a.member_count() == 2 && b.member_count() == 2).await;
+    assert!(ok);
+    assert!(a.circle().unwrap().members.iter().all(|m| m.id != c_id));
+    // Gamma learns it and continues alone, in a new circle.
+    let told = wait_event(&mut c_events, LONG, |ev| match ev {
+        Event::Error { code, .. } if *code == ErrorCode::RemovedFromCircle => Some(()),
+        _ => None,
+    })
+    .await;
+    assert!(told.is_some(), "gamma is told that it was removed");
+    let ok = wait_until(LONG, || c.member_count() == 1).await;
+    assert!(ok);
+    assert_ne!(c.circle().unwrap().id, a.circle().unwrap().id);
+    // It keeps what it wrote itself, and loses the shared timeline.
+    assert_eq!(c.texts(), vec!["gamma was here"]);
+
+    // Nothing flows between gamma and the circle any more.
+    a.send_text("after the removal").unwrap();
+    c.send_text("gamma talking to itself").unwrap();
+    synced(&[&a, &b]).await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(a.texts(), vec!["gamma was here", "after the removal"]);
+    assert_eq!(b.texts(), a.texts());
+    assert_eq!(c.texts(), vec!["gamma was here", "gamma talking to itself"]);
+
+    // Leaving voluntarily works the same way from the other side.
+    b.leave_circle().await.unwrap();
+    let ok = wait_until(LONG, || a.member_count() == 1 && b.member_count() == 1).await;
+    assert!(ok, "alpha: {:?}", a.circle());
+    // Beta can be paired again later and gets its history back in sync.
+    pair(&a, &b).await;
+    assert_eq!(a.item_ids(), b.item_ids());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn offline_policy_needs_no_server_at_all() {
+    // No relay exists in this test. Pairing uses the direct addresses in
+    // the ticket only.
+    let a = Peer::start("alpha", Opts::offline()).await;
+    let b = Peer::start("beta", Opts::offline()).await;
+    assert_eq!(a.settings().relay_policy, RelayPolicy::Offline);
+    let ticket = a.create_pairing_ticket().unwrap();
+    let decoded = ferrybeam_core::ticket::PairingTicket::decode(&ticket).unwrap();
+    assert!(decoded.relay_url.is_none());
+    assert!(!decoded.direct_addrs.is_empty());
+    assert!(a.device().unwrap().relay_url.is_none());
+
+    pair(&a, &b).await;
+    assert_eq!(a.peer_state(&b), ConnState::Direct);
+    a.send_text("no internet needed").unwrap();
+    synced(&[&a, &b]).await;
+    assert_eq!(b.texts(), vec!["no internet needed"]);
+
+    let src = a.dir().join("lan.bin");
+    make_file(&src, 300 * KB, 7);
+    let ids = a.send_files(vec![src.clone()]).await.unwrap();
+    b.wait_file(ids[0], ferrybeam_core::FileState::Done).await;
+    let saved = b.file(ids[0]).local_path.unwrap();
+    assert_eq!(hash(&saved), hash(&src));
+    assert!(a
+        .circle()
+        .unwrap()
+        .members
+        .iter()
+        .all(|m| m.relay_url.is_none()));
+}
+
+/// Both devices come back on new ports, with no relay and no server: only
+/// mDNS can tell them where the other one is now.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mdns_finds_peers_again_on_the_local_network() {
+    let opts = Opts {
+        mdns: true,
+        ..Opts::offline()
+    };
+    let a = Peer::start("alpha", opts.clone()).await;
+    let b = Peer::start("beta", opts).await;
+    pair(&a, &b).await;
+    a.send_text("before the restart").unwrap();
+    synced(&[&a, &b]).await;
+
+    let port_of = |p: &Peer| -> u16 {
+        p.device()
+            .unwrap()
+            .direct_addrs
+            .iter()
+            .filter_map(|s| s.parse::<std::net::SocketAddr>().ok())
+            .find(|s| s.is_ipv4())
+            .map(|s| s.port())
+            .expect("an IPv4 address")
+    };
+    let (port_a, port_b) = (port_of(&a), port_of(&b));
+    let a_stopped = a.stop().await;
+    let b_stopped = b.stop().await;
+    // Take their old ports away so the remembered addresses are useless.
+    let mut blockers = Vec::new();
+    for port in [port_a, port_b] {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            match std::net::UdpSocket::bind(("0.0.0.0", port)) {
+                Ok(s) => break blockers.push(s),
+                Err(e) if std::time::Instant::now() > deadline => panic!("port {port}: {e}"),
+                Err(_) => tokio::time::sleep(Duration::from_millis(100)).await,
+            }
+        }
+    }
+    let a = a_stopped.start().await;
+    let b = b_stopped.start().await;
+    assert_ne!(port_of(&a), port_a, "alpha had to move to another port");
+    assert_ne!(port_of(&b), port_b);
+
+    b.send_text("after the restart").unwrap();
+    synced(&[&a, &b]).await;
+    assert_eq!(a.texts(), vec!["before the restart", "after the restart"]);
+    assert_eq!(a.peer_state(&b), ConnState::Direct);
+    drop(blockers);
+}

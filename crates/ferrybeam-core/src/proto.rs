@@ -221,6 +221,10 @@ pub struct SyncOps {
     /// Set on the frame that ends the initial catch-up.
     #[prost(bool, tag = "2")]
     pub backlog_done: bool,
+    /// The sender's own version vector after these operations (optional).
+    /// Lets the receiver know what the sender holds without a round trip.
+    #[prost(message, repeated, tag = "3")]
+    pub vv: Vec<VvEntry>,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]

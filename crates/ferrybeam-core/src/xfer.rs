@@ -18,7 +18,7 @@ use std::{
     io::SeekFrom,
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering},
         Arc, Mutex, Weak,
     },
     time::{Duration, Instant, UNIX_EPOCH},
@@ -83,7 +83,10 @@ fn file_entry(
         .file_name()
         .and_then(|n| n.to_str())
         .ok_or_else(|| {
-            Error::InvalidArgument(format!("file name is not valid Unicode: {}", path.display()))
+            Error::InvalidArgument(format!(
+                "file name is not valid Unicode: {}",
+                path.display()
+            ))
         })?
         .to_string();
     if path.to_str().is_none() {
@@ -126,11 +129,7 @@ pub(crate) fn collect_files(paths: &[PathBuf]) -> Result<Vec<(OpBody, Option<Loc
     }
     let needs_batch = metas.len() > 1 || metas.iter().any(|(_, m)| m.is_dir());
     let batch_id = needs_batch.then(|| rand::random::<[u8; 16]>().to_vec());
-    let too_many = || {
-        Error::TooLarge(format!(
-            "more than {MAX_FILES_PER_SEND} files in one send"
-        ))
-    };
+    let too_many = || Error::TooLarge(format!("more than {MAX_FILES_PER_SEND} files in one send"));
     for (abs, meta) in metas {
         if meta.is_file() {
             out.push(file_entry(abs, &meta, batch_id.clone(), None)?);
@@ -139,10 +138,7 @@ pub(crate) fn collect_files(paths: &[PathBuf]) -> Result<Vec<(OpBody, Option<Loc
                 .file_name()
                 .and_then(|n| n.to_str())
                 .ok_or_else(|| {
-                    Error::InvalidArgument(format!(
-                        "folder name is not usable: {}",
-                        abs.display()
-                    ))
+                    Error::InvalidArgument(format!("folder name is not usable: {}", abs.display()))
                 })?
                 .to_string();
             let mut stack = vec![(abs, root)];
@@ -339,7 +335,7 @@ async fn xfer_conn(inner: &Arc<Inner>, net: &Arc<Net>, peer: &DeviceId) -> Resul
     .map_err(|_| Error::Network("connection attempt timed out".into()))?
     .map_err(|e| Error::Network(e.to_string()))?;
     let x = XferConn {
-        path: net::watch_paths(&conn),
+        path: net::watch_paths(&inner.rt, &conn),
         conn,
         opened: Instant::now(),
         users: Arc::new(AtomicUsize::new(0)),
@@ -397,7 +393,8 @@ pub(crate) async fn serve_connection(inner: Arc<Inner>, net: Arc<Net>, conn: Con
         conn.close(CLOSE_NOT_MEMBER.into(), b"");
         return;
     }
-    let path = net::watch_paths(&conn);
+    let path = net::watch_paths(&inner.rt, &conn);
+    let rt = inner.rt.clone();
     let slots = Arc::new(Semaphore::new(MAX_STREAMS_PER_CONN));
     loop {
         let accepted = tokio::select! {
@@ -410,7 +407,7 @@ pub(crate) async fn serve_connection(inner: Arc<Inner>, net: Arc<Net>, conn: Con
         let permit = slots.clone().try_acquire_owned().ok();
         let inner = inner.clone();
         let path = path.clone();
-        tokio::spawn(async move {
+        rt.spawn(async move {
             if let Err(e) = serve_stream(&inner, remote, send, recv, path, permit).await {
                 debug!(peer = %remote.short(), "file request ended: {e}");
             }
@@ -419,7 +416,10 @@ pub(crate) async fn serve_connection(inner: Arc<Inner>, net: Arc<Net>, conn: Con
 }
 
 /// Decides whether this device can serve `id` and from which file.
-fn servable(inner: &Inner, id: &ItemId) -> Result<std::result::Result<(PathBuf, FileRow, u64), XferStatus>> {
+fn servable(
+    inner: &Inner,
+    id: &ItemId,
+) -> Result<std::result::Result<(PathBuf, FileRow, u64), XferStatus>> {
     let Some(meta) = inner.store.file_meta(id)? else {
         return Ok(Err(XferStatus::NotFound));
     };
@@ -455,7 +455,9 @@ fn servable(inner: &Inner, id: &ItemId) -> Result<std::result::Result<(PathBuf, 
         Ok(Err(XferStatus::SourceUnavailable))
     } else {
         // Our downloaded copy was moved or edited: we no longer hold it.
-        inner.store.set_file_state(id, FileState::Remote, None)?;
+        inner
+            .store
+            .set_file_state(id, FileState::Remote, None, None)?;
         inner.emit(Event::TimelineChanged { item: Some(*id) });
         Ok(Err(XferStatus::NotFound))
     }
@@ -463,10 +465,12 @@ fn servable(inner: &Inner, id: &ItemId) -> Result<std::result::Result<(PathBuf, 
 
 fn mark_source_unavailable(inner: &Inner, id: &ItemId) {
     info!(item = %id, "source file changed or missing; marking unavailable");
-    if let Err(e) = inner
-        .store
-        .set_file_state(id, FileState::SourceUnavailable, None)
-    {
+    if let Err(e) = inner.store.set_file_state(
+        id,
+        FileState::SourceUnavailable,
+        Some(ErrorCode::SourceUnavailable),
+        None,
+    ) {
         warn!("cannot update file state: {e}");
     }
     inner.emit(Event::TimelineChanged { item: Some(*id) });
@@ -590,12 +594,17 @@ async fn serve_stream(
             .await
             .map_err(|e| Error::Network(e.to_string()))?;
         left -= n as u64;
+        inner.bytes_served.fetch_add(n as u64, Ordering::Relaxed);
+        #[cfg(feature = "test-utils")]
+        if let Some(delay) = inner.cfg.test.send_chunk_delay {
+            tokio::time::sleep(delay).await;
+        }
     }
     // The file must still be what we started with.
     let still_same = left == 0
-        && tokio::fs::metadata(&path).await.is_ok_and(|m| {
-            m.len() == size && Some(mtime_ns(&m)) == row.src_mtime_ns
-        });
+        && tokio::fs::metadata(&path)
+            .await
+            .is_ok_and(|m| m.len() == size && Some(mtime_ns(&m)) == row.src_mtime_ns);
     if !still_same {
         let _ = send.reset(RESET_SOURCE_CHANGED.into());
         if row.state == FileState::Local {
@@ -637,10 +646,50 @@ pub(crate) struct DownloadHandle {
     /// Set when the user cancelled: discard the partial file and go back to
     /// `Remote`. Otherwise (shutdown) everything is left for a later resume.
     discard: Arc<AtomicBool>,
+    /// Current transfer path, see [`path_code`].
+    path: Arc<AtomicU8>,
 }
 
-fn set_state(inner: &Inner, item: &ItemId, state: FileState, error: Option<&str>, done: u64, total: u64) {
-    if let Err(e) = inner.store.set_file_state(item, state, error) {
+fn path_code(state: ConnState) -> u8 {
+    match state {
+        ConnState::Offline => 0,
+        ConnState::Relay => 1,
+        ConnState::Direct => 2,
+    }
+}
+
+impl DownloadHandle {
+    /// Path the download's transfer connection uses right now.
+    pub fn current_path(&self) -> ConnState {
+        match self.path.load(Ordering::Relaxed) {
+            1 => ConnState::Relay,
+            2 => ConnState::Direct,
+            _ => ConnState::Offline,
+        }
+    }
+}
+
+/// Path of the running download of `item`, `Offline` if there is none.
+fn download_path(inner: &Inner, item: &ItemId) -> ConnState {
+    lock(&inner.downloads)
+        .get(item)
+        .map(DownloadHandle::current_path)
+        .unwrap_or(ConnState::Offline)
+}
+
+fn set_state(
+    inner: &Inner,
+    item: &ItemId,
+    state: FileState,
+    error: Option<(ErrorCode, &str)>,
+    done: u64,
+    total: u64,
+) {
+    let (code, message) = match error {
+        Some((code, message)) => (Some(code), (!message.is_empty()).then_some(message)),
+        None => (None, None),
+    };
+    if let Err(e) = inner.store.set_file_state(item, state, code, message) {
         warn!("cannot update file state: {e}");
     }
     inner.emit(Event::TransferProgress {
@@ -648,6 +697,7 @@ fn set_state(inner: &Inner, item: &ItemId, state: FileState, error: Option<&str>
         state,
         bytes_done: done,
         total,
+        path: download_path(inner, item),
     });
     inner.emit(Event::TimelineChanged { item: Some(*item) });
 }
@@ -673,10 +723,7 @@ pub(crate) fn start_download(inner: &Arc<Inner>, item: ItemId) -> Result<()> {
             ))
         }
         FileState::Done => {
-            let present = row
-                .local_path
-                .as_ref()
-                .is_some_and(|p| p.is_file());
+            let present = row.local_path.as_ref().is_some_and(|p| p.is_file());
             if present {
                 return Err(Error::InvalidState("the file is already downloaded".into()));
             }
@@ -696,6 +743,7 @@ pub(crate) fn start_download(inner: &Arc<Inner>, item: ItemId) -> Result<()> {
         id: inner.next_id(),
         cancel: inner.shutdown.child_token(),
         discard: Arc::new(AtomicBool::new(false)),
+        path: Arc::new(AtomicU8::new(0)),
     };
     let task = DownloadTask {
         inner: inner.clone(),
@@ -704,13 +752,21 @@ pub(crate) fn start_download(inner: &Arc<Inner>, item: ItemId) -> Result<()> {
         handle_id: handle.id,
         cancel: handle.cancel.clone(),
         discard: handle.discard.clone(),
+        path: handle.path.clone(),
     };
     downloads.insert(item, handle);
     drop(downloads);
     // A new attempt starts with a clean slate regarding earlier answers only
     // if the previous run ended; a pending "wait for direct" stays.
-    set_state(inner, &item, FileState::Queued, None, row.bytes_done, task.meta.size);
-    tokio::spawn(task.run());
+    set_state(
+        inner,
+        &item,
+        FileState::Queued,
+        None,
+        row.bytes_done,
+        task.meta.size,
+    );
+    inner.rt.spawn(task.run());
     Ok(())
 }
 
@@ -756,7 +812,9 @@ pub(crate) fn resume_downloads(inner: &Arc<Inner>) {
     for item in items {
         if let Err(e) = start_download(inner, item) {
             debug!(item = %item, "download not resumed: {e}");
-            let _ = inner.store.set_file_state(&item, FileState::Remote, None);
+            let _ = inner
+                .store
+                .set_file_state(&item, FileState::Remote, None, None);
         }
     }
 }
@@ -811,7 +869,9 @@ fn allocate_part(download_dir: &Path, meta: &FileMeta) -> Result<PathBuf> {
     let dir = sanitize::target_dir(download_dir, meta.rel_path.as_deref());
     let name = sanitize::sanitize_file_name(&meta.name);
     if !sanitize::is_inside(download_dir, &dir.join(&name)) {
-        return Err(Error::Io("refusing to write outside the download directory".into()));
+        return Err(Error::Io(
+            "refusing to write outside the download directory".into(),
+        ));
     }
     fs::create_dir_all(&dir)?;
     for index in 0..10_000u32 {
@@ -820,13 +880,19 @@ fn allocate_part(download_dir: &Path, meta: &FileMeta) -> Result<PathBuf> {
             continue;
         }
         let part = part_path_for(&candidate);
-        match fs::OpenOptions::new().write(true).create_new(true).open(&part) {
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&part)
+        {
             Ok(_) => return Ok(part),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e.into()),
         }
     }
-    Err(Error::Io("no free file name in the download directory".into()))
+    Err(Error::Io(
+        "no free file name in the download directory".into(),
+    ))
 }
 
 /// Moves a verified partial file to its final name without ever replacing
@@ -859,7 +925,9 @@ fn finalize_part(part: &Path) -> Result<PathBuf> {
             Err(e) => return Err(e.into()),
         }
     }
-    Err(Error::Io("no free file name in the download directory".into()))
+    Err(Error::Io(
+        "no free file name in the download directory".into(),
+    ))
 }
 
 struct DownloadTask {
@@ -869,6 +937,7 @@ struct DownloadTask {
     handle_id: u64,
     cancel: CancellationToken,
     discard: Arc<AtomicBool>,
+    path: Arc<AtomicU8>,
 }
 
 enum End {
@@ -885,7 +954,10 @@ impl DownloadTask {
         // Only clean up the registry entry if it is still ours.
         {
             let mut downloads = lock(&inner.downloads);
-            if downloads.get(&self.item).is_some_and(|h| h.id == self.handle_id) {
+            if downloads
+                .get(&self.item)
+                .is_some_and(|h| h.id == self.handle_id)
+            {
                 downloads.remove(&self.item);
             }
         }
@@ -911,13 +983,32 @@ impl DownloadTask {
                     .flatten()
                     .map(|r| r.bytes_done)
                     .unwrap_or(0);
-                set_state(inner, &self.item, state, message.as_deref(), done, total);
+                set_state(
+                    inner,
+                    &self.item,
+                    state,
+                    Some((code, message.as_deref().unwrap_or(""))),
+                    done,
+                    total,
+                );
                 inner.emit_error(
                     code,
                     message.unwrap_or_else(|| "download failed".into()),
                     Some(self.item),
                 );
             }
+        }
+    }
+
+    fn set_path(&self, path: ConnState) {
+        self.path.store(path_code(path), Ordering::Relaxed);
+    }
+
+    fn current_path(&self) -> ConnState {
+        match self.path.load(Ordering::Relaxed) {
+            1 => ConnState::Relay,
+            2 => ConnState::Direct,
+            _ => ConnState::Offline,
         }
     }
 
@@ -1018,6 +1109,7 @@ impl DownloadTask {
             if retry_now {
                 continue;
             }
+            self.set_path(ConnState::Offline);
             if author_unavailable {
                 return End::Failed(
                     FileState::SourceUnavailable,
@@ -1028,7 +1120,9 @@ impl DownloadTask {
             // Nobody reachable holds the file: wait for a peer to change
             // state, with a slow poll as a safety net.
             let done = fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
-            if inner.store.file(&item).ok().flatten().map(|r| r.state) != Some(FileState::WaitingPeer) {
+            if inner.store.file(&item).ok().flatten().map(|r| r.state)
+                != Some(FileState::WaitingPeer)
+            {
                 set_state(inner, &item, FileState::WaitingPeer, None, done, total);
             }
             tokio::select! {
@@ -1072,6 +1166,7 @@ impl DownloadTask {
             state: FileState::Done,
             bytes_done: total,
             total,
+            path: self.current_path(),
         });
         inner.emit(Event::TimelineChanged {
             item: Some(self.item),
@@ -1091,6 +1186,7 @@ impl DownloadTask {
 
     fn gate(&self, watch: &PolicyWatch) -> Gate {
         let inner = &self.inner;
+        self.set_path(watch.path(inner));
         receiver_gate(
             inner.settings().relay_policy,
             watch.path(inner),
@@ -1119,7 +1215,11 @@ impl DownloadTask {
             }
             // A fresh connection usually starts on the relay and upgrades
             // within moments; do not bother the user before that.
-            let grace = inner.cfg.tuning.relay_grace.saturating_sub(opened.elapsed());
+            let grace = inner
+                .cfg
+                .tuning
+                .relay_grace
+                .saturating_sub(opened.elapsed());
             if shown.is_none() && !grace.is_zero() {
                 tokio::select! {
                     _ = self.cancel.cancelled() => return Err(FetchError::Cancelled),
@@ -1133,13 +1233,27 @@ impl DownloadTask {
                 permit.take();
                 match gate {
                     Gate::NeedConfirm => {
-                        set_state(inner, &self.item, FileState::NeedRelayConfirm, None, done, total);
+                        set_state(
+                            inner,
+                            &self.item,
+                            FileState::NeedRelayConfirm,
+                            None,
+                            done,
+                            total,
+                        );
                         inner.emit(Event::RelayConfirmNeeded {
                             item: self.item,
                             size: total,
                         });
                     }
-                    _ => set_state(inner, &self.item, FileState::WaitingDirect, None, done, total),
+                    _ => set_state(
+                        inner,
+                        &self.item,
+                        FileState::WaitingDirect,
+                        None,
+                        done,
+                        total,
+                    ),
                 }
             }
             tokio::select! {
@@ -1147,7 +1261,9 @@ impl DownloadTask {
                 _ = watch.changed() => {}
             }
             if *watch.path.borrow() == ConnState::Offline {
-                return Err(FetchError::Transient("connection lost while waiting".into()));
+                return Err(FetchError::Transient(
+                    "connection lost while waiting".into(),
+                ));
             }
         }
         if permit.is_none() {
@@ -1184,6 +1300,7 @@ impl DownloadTask {
         };
         let _in_use = x.hold();
         let mut watch = PolicyWatch::new(inner, x.path.clone());
+        self.set_path(watch.path(inner));
 
         // What we already have decides the offset; it is hashed again so the
         // final check covers the whole file.
@@ -1218,7 +1335,8 @@ impl DownloadTask {
         }
         let mut done = offset;
 
-        self.wait_for_gate(&mut watch, &mut permit, x.opened, done).await?;
+        self.wait_for_gate(&mut watch, &mut permit, x.opened, done)
+            .await?;
 
         let (mut send, mut recv) = x
             .conn
@@ -1262,7 +1380,8 @@ impl DownloadTask {
                 // Stop reading: flow control pauses the sender. The stream
                 // stays open and continues when the gate opens again.
                 let _ = inner.store.set_file_progress(&item, done);
-                self.wait_for_gate(&mut watch, &mut permit, x.opened, done).await?;
+                self.wait_for_gate(&mut watch, &mut permit, x.opened, done)
+                    .await?;
                 set_state(inner, &item, FileState::Downloading, None, done, total);
             }
             let want = left.min(CHUNK as u64) as usize;
@@ -1293,11 +1412,13 @@ impl DownloadTask {
             done += n as u64;
             if last_event.elapsed() >= PROGRESS_EVENT_INTERVAL {
                 last_event = Instant::now();
+                self.set_path(watch.path(inner));
                 inner.emit(Event::TransferProgress {
                     item,
                     state: FileState::Downloading,
                     bytes_done: done,
                     total,
+                    path: self.current_path(),
                 });
             }
             if last_save.elapsed() >= PROGRESS_SAVE_INTERVAL {
@@ -1344,24 +1465,42 @@ mod tests {
         let t = 20 * MB;
         // A direct path is always fine.
         for policy in [Default, DirectOnly, RelayPolicy::Offline] {
-            assert_eq!(receiver_gate(policy, Direct, 100 * MB, t, Unset), Gate::Open);
+            assert_eq!(
+                receiver_gate(policy, Direct, 100 * MB, t, Unset),
+                Gate::Open
+            );
         }
         // Default: small files use the relay, large ones ask first.
         assert_eq!(receiver_gate(Default, Relay, t - 1, t, Unset), Gate::Open);
-        assert_eq!(receiver_gate(Default, Relay, t, t, Unset), Gate::NeedConfirm);
+        assert_eq!(
+            receiver_gate(Default, Relay, t, t, Unset),
+            Gate::NeedConfirm
+        );
         assert_eq!(receiver_gate(Default, Relay, t, t, Allow), Gate::Open);
         assert_eq!(receiver_gate(Default, Relay, t, t, Wait), Gate::WaitDirect);
         // DirectOnly: never over the relay, whatever the size or answer.
-        assert_eq!(receiver_gate(DirectOnly, Relay, 1, t, Unset), Gate::WaitDirect);
-        assert_eq!(receiver_gate(DirectOnly, Relay, 1, t, Allow), Gate::WaitDirect);
+        assert_eq!(
+            receiver_gate(DirectOnly, Relay, 1, t, Unset),
+            Gate::WaitDirect
+        );
+        assert_eq!(
+            receiver_gate(DirectOnly, Relay, 1, t, Allow),
+            Gate::WaitDirect
+        );
         // A lost connection is not held at the gate; the read fails instead.
-        assert_eq!(receiver_gate(DirectOnly, ConnState::Offline, t, t, Unset), Gate::Open);
+        assert_eq!(
+            receiver_gate(DirectOnly, ConnState::Offline, t, t, Unset),
+            Gate::Open
+        );
     }
 
     #[test]
     fn sender_gate_only_blocks_direct_only_on_relay() {
         use ConnState::{Direct, Relay};
-        assert_eq!(sender_gate(RelayPolicy::DirectOnly, Relay), Gate::WaitDirect);
+        assert_eq!(
+            sender_gate(RelayPolicy::DirectOnly, Relay),
+            Gate::WaitDirect
+        );
         assert_eq!(sender_gate(RelayPolicy::DirectOnly, Direct), Gate::Open);
         assert_eq!(sender_gate(RelayPolicy::Default, Relay), Gate::Open);
         assert_eq!(sender_gate(RelayPolicy::Offline, Relay), Gate::Open);
@@ -1473,8 +1612,18 @@ mod tests {
         assert_eq!(
             seen,
             vec![
-                ("a.txt".into(), 1, Some("album/a.txt".into()), "text/plain".into()),
-                ("b.jpg".into(), 2, Some("album/sub/b.jpg".into()), "image/jpeg".into()),
+                (
+                    "a.txt".into(),
+                    1,
+                    Some("album/a.txt".into()),
+                    "text/plain".into()
+                ),
+                (
+                    "b.jpg".into(),
+                    2,
+                    Some("album/sub/b.jpg".into()),
+                    "image/jpeg".into()
+                ),
                 (
                     "c.bin".into(),
                     3,
@@ -1504,7 +1653,11 @@ mod tests {
         let one = collect_files(&[single]).unwrap();
         assert!(matches!(
             &one[0].0,
-            OpBody::File { batch_id: None, rel_path: None, .. }
+            OpBody::File {
+                batch_id: None,
+                rel_path: None,
+                ..
+            }
         ));
         assert!(collect_files(&[dir.path().join("missing")]).is_err());
     }

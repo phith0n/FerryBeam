@@ -5,13 +5,16 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
-        Arc, Mutex, MutexGuard, RwLock,
+        Arc, Mutex, MutexGuard, OnceLock, RwLock,
     },
     time::Duration,
 };
 
 use iroh::SecretKey;
-use tokio::sync::{broadcast, watch, Semaphore};
+use tokio::{
+    runtime::Handle,
+    sync::{broadcast, watch, Semaphore},
+};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
 
@@ -28,8 +31,8 @@ use crate::{
     store::{LocalSource, Outcome, Store},
     ticket::PairingTicket,
     types::{
-        Circle, ConnState, DeviceId, DeviceInfo, Event, FileState, ItemId, Member, Platform,
-        RelayPolicy, Settings, TimelineItem,
+        Circle, ConnState, DeviceId, DeviceInfo, Event, FileState, ItemContent, ItemId, Member,
+        Platform, RelayPolicy, Settings, TimelineItem,
     },
     xfer::{self, DownloadHandle},
 };
@@ -49,6 +52,8 @@ pub(crate) struct Forward {
 
 /// Shared state of a running node.
 pub(crate) struct Inner {
+    /// Runtime every background task of this node runs on.
+    pub rt: Handle,
     pub cfg: NodeConfig,
     pub store: Store,
     pub secret: SecretKey,
@@ -77,7 +82,9 @@ pub(crate) struct Inner {
     pub has_delivery: bool,
     pub shutdown: CancellationToken,
     pub next_id: AtomicU64,
-    _lock: DataDirLock,
+    /// File bytes written to transfer streams since start (diagnostics).
+    pub bytes_served: AtomicU64,
+    data_lock: Mutex<Option<DataDirLock>>,
 }
 
 pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -232,11 +239,13 @@ impl Inner {
                 };
                 let delivery = self.delivery.clone();
                 let recipient = *recipient;
-                tokio::spawn(async move {
+                self.rt.spawn(async move {
                     let fut = delivery.deliver(recipient, sealed);
                     match tokio::time::timeout(Duration::from_secs(30), fut).await {
                         Ok(Ok(())) => {}
-                        Ok(Err(e)) => debug!(peer = %recipient.short(), "offline delivery failed: {e}"),
+                        Ok(Err(e)) => {
+                            debug!(peer = %recipient.short(), "offline delivery failed: {e}")
+                        }
                         Err(_) => debug!(peer = %recipient.short(), "offline delivery timed out"),
                     }
                 });
@@ -265,7 +274,7 @@ impl Inner {
 fn load_settings(store: &Store, cfg: &NodeConfig) -> Result<Settings> {
     let relay_policy = match store.setting("relay_policy")? {
         Some(v) => v.parse().unwrap_or(RelayPolicy::Default),
-        None => RelayPolicy::Default,
+        None => cfg.initial_relay_policy.unwrap_or(RelayPolicy::Default),
     };
     let auto_download_limit = match store.setting("auto_download_limit")? {
         Some(v) if v == "none" => None,
@@ -310,6 +319,32 @@ fn save_settings(store: &Store, s: &Settings) -> Result<()> {
     store.set_setting("relay_url", s.relay_url.as_deref())?;
     store.set_setting("server_url", Some(s.server_url.as_deref().unwrap_or("")))?;
     Ok(())
+}
+
+type SharedNodes = tokio::sync::Mutex<HashMap<PathBuf, Arc<Node>>>;
+static SHARED: OnceLock<SharedNodes> = OnceLock::new();
+static SHARED_RUNTIME: Mutex<Option<&'static tokio::runtime::Runtime>> = Mutex::new(None);
+
+/// The runtime used by [`Node::start_shared`]. Created on first use and
+/// kept for the lifetime of the process.
+fn shared_runtime() -> Result<Handle> {
+    let mut slot = lock(&SHARED_RUNTIME);
+    if let Some(rt) = *slot {
+        return Ok(rt.handle().clone());
+    }
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get().clamp(2, 4))
+        .unwrap_or(2);
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(workers)
+        .enable_all()
+        .thread_name("ferrybeam")
+        .build()
+        .map_err(|e| Error::Io(format!("cannot start runtime: {e}")))?;
+    // Intentionally leaked: the shared node lives as long as the process.
+    let rt: &'static tokio::runtime::Runtime = Box::leak(Box::new(rt));
+    *slot = Some(rt);
+    Ok(rt.handle().clone())
 }
 
 /// A pending join request, as reported by [`Node::pending_pairing_requests`].
@@ -398,6 +433,12 @@ impl Node {
     /// Never waits for a relay or a server: without any network the node
     /// starts normally and works on the local network only.
     pub async fn start(config: NodeConfig) -> Result<Node> {
+        let rt = Handle::try_current().map_err(|_| {
+            Error::InvalidState(
+                "Node::start must run inside a Tokio runtime; use Node::start_shared otherwise"
+                    .into(),
+            )
+        })?;
         std::fs::create_dir_all(&config.data_dir)?;
         let data_lock = DataDirLock::acquire(&config.data_dir)?;
         let (secret, created) =
@@ -427,8 +468,11 @@ impl Node {
             .unwrap_or_else(|| Arc::new(NoDelivery));
         let inner = Arc::new(Inner {
             has_delivery: config.offline_delivery.is_some(),
-            download_slots: Arc::new(Semaphore::new(config.tuning.max_concurrent_downloads.max(1))),
+            download_slots: Arc::new(Semaphore::new(
+                config.tuning.max_concurrent_downloads.max(1),
+            )),
             pairing: Mutex::new(PairingState::new(config.tuning.pairing_max_failures)),
+            rt,
             cfg: config,
             store,
             secret,
@@ -448,7 +492,8 @@ impl Node {
             delivery,
             shutdown: CancellationToken::new(),
             next_id: AtomicU64::new(1),
-            _lock: data_lock,
+            bytes_served: AtomicU64::new(0),
+            data_lock: Mutex::new(Some(data_lock)),
         });
         if new_circle {
             // First start: announce name and platform in the log.
@@ -465,6 +510,53 @@ impl Node {
         xfer::resume_downloads(&inner);
         info!(device = %me.short(), "node started");
         Ok(Node { inner })
+    }
+
+    /// Starts a node as a process-wide shared instance, or returns the one
+    /// that is already running for the same data directory.
+    ///
+    /// Use this from applications where several components (for example the
+    /// Dart bridge and an Android service) need the same node: the first
+    /// call starts it, every later call with the same `data_dir` returns the
+    /// same `Arc<Node>` and ignores the rest of `config`. After
+    /// [`Node::shutdown`] the next call starts a fresh instance.
+    ///
+    /// The node runs on a Tokio runtime owned by this library, so this
+    /// function may be awaited on any executor and the returned node keeps
+    /// working when the caller's runtime goes away.
+    pub async fn start_shared(config: NodeConfig) -> Result<Arc<Node>> {
+        let rt = shared_runtime()?;
+        std::fs::create_dir_all(&config.data_dir)?;
+        let key = std::fs::canonicalize(&config.data_dir)?;
+        let registry = SHARED.get_or_init(Default::default);
+        let mut nodes = registry.lock().await;
+        if let Some(node) = nodes.get(&key) {
+            if !node.inner.shutdown.is_cancelled() {
+                return Ok(node.clone());
+            }
+        }
+        let node = rt
+            .spawn(Node::start(config))
+            .await
+            .map_err(|e| Error::InvalidState(format!("node start task failed: {e}")))??;
+        let node = Arc::new(node);
+        nodes.insert(key, node.clone());
+        Ok(node)
+    }
+
+    /// Blocking form of [`Node::start_shared`] for threads that are not
+    /// inside an async runtime (JNI, plain threads). Must not be called from
+    /// async code: it would block the executor (Tokio panics in that case).
+    pub fn start_shared_blocking(config: NodeConfig) -> Result<Arc<Node>> {
+        shared_runtime()?.block_on(Self::start_shared(config))
+    }
+
+    /// Runs one of this node's `async` methods to completion from a thread
+    /// that is not inside an async runtime, e.g.
+    /// `node.block_on(node.join(ticket))`. Must not be called from async
+    /// code (Tokio panics in that case).
+    pub fn block_on<F: std::future::Future>(&self, future: F) -> F::Output {
+        self.inner.rt.block_on(future)
     }
 
     /// True when `data_dir` already contains a device identity.
@@ -671,11 +763,15 @@ impl Node {
             return Err(Error::InvalidArgument("no files given".into()));
         }
         let inner = self.inner.clone();
-        let bodies = tokio::task::spawn_blocking(move || xfer::collect_files(&paths))
+        let bodies = inner
+            .rt
+            .spawn_blocking(move || xfer::collect_files(&paths))
             .await
             .map_err(|e| Error::Io(format!("file scan failed: {e}")))??;
         if bodies.is_empty() {
-            return Err(Error::InvalidArgument("nothing to send (empty folder)".into()));
+            return Err(Error::InvalidArgument(
+                "nothing to send (empty folder)".into(),
+            ));
         }
         let (ops, outcome) = inner.store.append_local_many(&inner.secret, bodies)?;
         inner.after_ingest(outcome, None);
@@ -685,14 +781,36 @@ impl Node {
     /// Reads a page of the timeline, newest first. `before` (exclusive) is
     /// the oldest item of the previous page; `None` starts at the newest.
     pub fn timeline(&self, before: Option<ItemId>, limit: usize) -> Result<Vec<TimelineItem>> {
-        self.inner
+        let mut items = self
+            .inner
             .store
-            .timeline(before.as_ref(), limit.clamp(1, MAX_TIMELINE_PAGE))
+            .timeline(before.as_ref(), limit.clamp(1, MAX_TIMELINE_PAGE))?;
+        self.fill_paths(&mut items);
+        Ok(items)
     }
 
     /// Reads one timeline item. `None` when unknown or deleted.
     pub fn item(&self, id: ItemId) -> Result<Option<TimelineItem>> {
-        self.inner.store.item(&id)
+        let mut item = self.inner.store.item(&id)?;
+        if let Some(item) = item.as_mut() {
+            self.fill_paths(std::slice::from_mut(item));
+        }
+        Ok(item)
+    }
+
+    /// Adds the live transfer path to file items with a running download.
+    fn fill_paths(&self, items: &mut [TimelineItem]) {
+        let downloads = lock(&self.inner.downloads);
+        if downloads.is_empty() {
+            return;
+        }
+        for item in items {
+            if let (ItemContent::File(file), Some(handle)) =
+                (&mut item.content, downloads.get(&item.id))
+            {
+                file.path = handle.current_path();
+            }
+        }
     }
 
     /// Starts (or retries) downloading a file item.
@@ -713,7 +831,9 @@ impl Node {
                 let _ = std::fs::remove_file(part);
             }
             inner.store.set_file_part(&item, None, 0)?;
-            inner.store.set_file_state(&item, FileState::Remote, None)?;
+            inner
+                .store
+                .set_file_state(&item, FileState::Remote, None, None)?;
             inner.emit(Event::TimelineChanged { item: Some(item) });
         }
         Ok(())
@@ -779,7 +899,14 @@ impl Node {
         let offline_changed = (old.relay_policy == RelayPolicy::Offline)
             != (new.relay_policy == RelayPolicy::Offline);
         if offline_changed || old.relay_url != new.relay_url {
-            net::restart(inner).await?;
+            // Rebind on the node's own runtime, whichever runtime the caller
+            // is on.
+            let node = inner.clone();
+            inner
+                .rt
+                .spawn(async move { net::restart(&node).await })
+                .await
+                .map_err(|e| Error::Network(format!("endpoint restart failed: {e}")))??;
         }
         Ok(())
     }
@@ -811,7 +938,9 @@ impl Node {
     pub fn ingest_envelope(&self, envelope: &[u8]) -> Result<bool> {
         let inner = &self.inner;
         let op = envelope::open(envelope, &inner.secret)?;
-        let outcome = inner.store.ingest(std::slice::from_ref(&op), hlc::wall_ms())?;
+        let outcome = inner
+            .store
+            .ingest(std::slice::from_ref(&op), hlc::wall_ms())?;
         if !outcome.deferred.is_empty() || outcome.refused > 0 {
             return Err(Error::NotMember);
         }
@@ -871,6 +1000,8 @@ impl Node {
         inner.shutdown.cancel();
         xfer::stop_all_downloads(inner);
         net::stop(inner).await;
+        // Allow a new node on the same data directory right away.
+        lock(&inner.data_lock).take();
         info!(device = %inner.me.short(), "node stopped");
     }
 
@@ -885,6 +1016,12 @@ impl Node {
     #[cfg(feature = "test-utils")]
     pub fn debug_version_vector(&self) -> std::collections::BTreeMap<DeviceId, u64> {
         self.inner.store.version_vector().unwrap_or_default()
+    }
+
+    /// Test hook: file bytes this node has served to others since start.
+    #[cfg(feature = "test-utils")]
+    pub fn debug_bytes_served(&self) -> u64 {
+        self.inner.bytes_served.load(Ordering::Relaxed)
     }
 
     /// Test hook: number of stored operations.

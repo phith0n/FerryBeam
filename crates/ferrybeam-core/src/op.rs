@@ -269,10 +269,16 @@ impl OpBody {
                 if mime.len() > MAX_MIME_BYTES {
                     return Err(Error::TooLarge("mime type is too long".into()));
                 }
-                if rel_path.as_ref().is_some_and(|p| p.len() > MAX_REL_PATH_BYTES) {
+                if rel_path
+                    .as_ref()
+                    .is_some_and(|p| p.len() > MAX_REL_PATH_BYTES)
+                {
                     return Err(Error::TooLarge("relative path is too long".into()));
                 }
-                if batch_id.as_ref().is_some_and(|b| b.len() > MAX_BATCH_ID_BYTES) {
+                if batch_id
+                    .as_ref()
+                    .is_some_and(|b| b.len() > MAX_BATCH_ID_BYTES)
+                {
                     return Err(Error::TooLarge("batch id is too long".into()));
                 }
             }
@@ -291,7 +297,9 @@ impl OpBody {
             }
             OpBody::Delete { .. } | OpBody::MemberRemove { .. } => {}
             OpBody::Unknown => {
-                return Err(Error::InvalidArgument("cannot create an unknown operation".into()))
+                return Err(Error::InvalidArgument(
+                    "cannot create an unknown operation".into(),
+                ))
             }
         }
         Ok(())
@@ -470,7 +478,9 @@ mod tests {
             author: victim.public().as_bytes().to_vec(),
             seq: 1,
             timestamp: 5,
-            body: Some(Body::Text(proto::TextBody { text: "evil".into() })),
+            body: Some(Body::Text(proto::TextBody {
+                text: "evil".into(),
+            })),
         }
         .encode_to_vec();
         let signature = attacker.sign(&signing_input(&payload)).to_bytes().to_vec();
@@ -520,7 +530,14 @@ mod tests {
             Err(Error::TooLarge(_))
         ));
         assert!(matches!(
-            Op::create(&sk, 1, 1, OpBody::Text { text: String::new() }),
+            Op::create(
+                &sk,
+                1,
+                1,
+                OpBody::Text {
+                    text: String::new()
+                }
+            ),
             Err(Error::InvalidArgument(_))
         ));
     }

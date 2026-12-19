@@ -68,7 +68,12 @@ impl Dev {
             .map(|m| (m.device, m.name, m.platform, m.relay_url))
             .collect();
         self.store
-            .adopt_circle(host.store.circle_id().unwrap(), &members, &add, hlc::wall_ms())
+            .adopt_circle(
+                host.store.circle_id().unwrap(),
+                &members,
+                &add,
+                hlc::wall_ms(),
+            )
             .unwrap();
         add
     }
@@ -76,7 +81,11 @@ impl Dev {
     fn all_ops(&self) -> Vec<Op> {
         let mut out = Vec::new();
         for (author, _) in self.store.authors().unwrap() {
-            out.extend(self.store.ops_after(&author, 0, 10_000, usize::MAX).unwrap());
+            out.extend(
+                self.store
+                    .ops_after(&author, 0, 10_000, usize::MAX)
+                    .unwrap(),
+            );
         }
         out
     }
@@ -197,6 +206,7 @@ fn merge_is_independent_of_order_and_duplicates() {
     let mut doubled = all.clone();
     doubled.extend(all.iter().cloned());
 
+    let mut fresh: Vec<DeviceId> = Vec::new();
     for (label, order) in [
         ("reversed", reversed),
         ("shuffled", shuffled),
@@ -222,11 +232,14 @@ fn merge_is_independent_of_order_and_duplicates() {
                 pending = next;
             }
             assert_eq!(d.texts(), expected_texts, "{label}: timeline differs");
+            fresh.push(d.id);
             let mut members = d.active();
-            members.remove(&d.id);
-            assert_eq!(members, expected_members, "{label}: members differ");
             let mut vv = d.store.version_vector().unwrap();
-            vv.remove(&d.id);
+            for f in &fresh {
+                members.remove(f);
+                vv.remove(f);
+            }
+            assert_eq!(members, expected_members, "{label}: members differ");
             // `a` wrote one more operation per fresh device (its MemberAdd).
             let a_seq = vv.remove(&a.id);
             let mut expected = expected_vv.clone();
@@ -264,7 +277,10 @@ fn gaps_are_stored_but_not_counted_as_contiguous() {
     let o2 = a.text("two");
     let o3 = a.text("three");
     // Bring b up to date with a's log before the three texts.
-    let earlier = a.store.ops_after(&a.id, 0, base as usize, usize::MAX).unwrap();
+    let earlier = a
+        .store
+        .ops_after(&a.id, 0, base as usize, usize::MAX)
+        .unwrap();
     b.ingest(&earlier);
     assert_eq!(b.store.version_vector().unwrap()[&a.id], base);
 
@@ -684,7 +700,7 @@ fn file_items_track_local_state() {
         other => panic!("unexpected {other:?}"),
     }
     b.store
-        .set_file_state(&op.id(), FileState::Downloading, None)
+        .set_file_state(&op.id(), FileState::Downloading, None, None)
         .unwrap();
     assert_eq!(b.store.active_files().unwrap(), vec![op.id()]);
     b.store
@@ -745,7 +761,13 @@ fn database_survives_reopen() {
     assert_eq!(store.timeline(None, 10).unwrap().len(), 1);
     // Sequence numbers and the clock continue after the stored values.
     let (op, _) = store
-        .append_local(&sk, OpBody::Text { text: "next".into() }, None)
+        .append_local(
+            &sk,
+            OpBody::Text {
+                text: "next".into(),
+            },
+            None,
+        )
         .unwrap();
     assert_eq!(op.seq, 2);
     assert!(op.ts > first_ts);

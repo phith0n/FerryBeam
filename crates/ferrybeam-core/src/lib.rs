@@ -33,9 +33,9 @@ pub mod store;
 pub mod ticket;
 pub mod types;
 
-pub use config::{NodeConfig, Tuning};
 #[cfg(feature = "test-utils")]
 pub use config::TestOptions;
+pub use config::{NodeConfig, Tuning};
 pub use error::{Error, ErrorCode, Result};
 pub use keystore::{KeyProtector, PlainKeyProtector};
 pub use mailbox::{DeliveryError, MailboxMessage, NoDelivery, OfflineDelivery};

@@ -162,10 +162,9 @@ impl fmt::Display for ItemId {
 impl FromStr for ItemId {
     type Err = Error;
     fn from_str(s: &str) -> Result<Self> {
-        let (a, q) = s
-            .trim()
-            .split_once(':')
-            .ok_or_else(|| Error::InvalidArgument("item id must look like <device>:<seq>".into()))?;
+        let (a, q) = s.trim().split_once(':').ok_or_else(|| {
+            Error::InvalidArgument("item id must look like <device>:<seq>".into())
+        })?;
         let author = a.parse()?;
         let seq = q
             .parse()
@@ -232,7 +231,11 @@ impl FromStr for Platform {
             "macos" => Platform::Macos,
             "ios" => Platform::Ios,
             "cli" => Platform::Cli,
-            other => return Err(Error::InvalidArgument(format!("unknown platform {other:?}"))),
+            other => {
+                return Err(Error::InvalidArgument(format!(
+                    "unknown platform {other:?}"
+                )))
+            }
         })
     }
 }
@@ -441,8 +444,14 @@ pub struct FileItem {
     pub bytes_done: u64,
     /// Local path: the source file for `Local`, the saved file for `Done`.
     pub local_path: Option<PathBuf>,
-    /// Failure reason for `Failed`.
+    /// Failure reason for `Failed` (English, for logs).
     pub error: Option<String>,
+    /// Machine readable failure reason for `Failed` / `SourceUnavailable`;
+    /// use this to pick a localized message.
+    pub error_code: Option<ErrorCode>,
+    /// Path the running download currently uses: `Direct` or `Relay`.
+    /// `Offline` when no transfer connection is in use for this item.
+    pub path: ConnState,
 }
 
 /// Content of a timeline item.
@@ -512,6 +521,10 @@ pub enum Event {
         bytes_done: u64,
         /// Total size.
         total: u64,
+        /// Path the transfer connection uses right now (`Direct` / `Relay`);
+        /// `Offline` while no connection is in use (queued, waiting for a
+        /// peer). For `Done` it is the path the last bytes travelled on.
+        path: ConnState,
     },
     /// Connection state of a peer changed.
     PeerState {

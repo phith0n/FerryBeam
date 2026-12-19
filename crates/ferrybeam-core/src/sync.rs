@@ -90,7 +90,8 @@ async fn verify_and_ingest(
     mut carry: Vec<Op>,
 ) -> Result<Outcome> {
     let inner = inner.clone();
-    tokio::task::spawn_blocking(move || {
+    let rt = inner.rt.clone();
+    rt.spawn_blocking(move || {
         for s in &signed {
             carry.push(Op::verify(s)?);
         }
@@ -201,19 +202,19 @@ async fn authorize(
     inner: &Arc<Inner>,
     remote: &DeviceId,
     hello: &proto::SyncHello,
-) -> std::result::Result<(), (RejectCode, Option<Op>)> {
+) -> std::result::Result<(), (RejectCode, Option<Box<Op>>)> {
     let internal = |e: Error| {
         warn!("cannot authorize peer: {e}");
         (RejectCode::Unspecified, None)
     };
     let mine = inner.store.circle_id().map_err(internal)?;
-    let theirs = CircleId::from_slice(&hello.circle_id)
-        .map_err(|_| (RejectCode::CircleMismatch, None))?;
+    let theirs =
+        CircleId::from_slice(&hello.circle_id).map_err(|_| (RejectCode::CircleMismatch, None))?;
     if theirs != mine {
         // If this device left their circle, tell them with the signed
         // removal so they stop considering it a member.
         let proof = inner.store.own_leave_op(&theirs).map_err(internal)?;
-        return Err((RejectCode::CircleMismatch, proof));
+        return Err((RejectCode::CircleMismatch, proof.map(Box::new)));
     }
     if inner.store.is_active_member(remote).map_err(internal)? {
         return Ok(());
@@ -238,7 +239,7 @@ async fn authorize(
         return Ok(());
     }
     let proof = inner.store.removal_op_for(remote).map_err(internal)?;
-    Err((RejectCode::NotMember, proof))
+    Err((RejectCode::NotMember, proof.map(Box::new)))
 }
 
 /// Registers a session for `peer`, resolving duplicates, and spawns its
@@ -287,7 +288,7 @@ fn start_session(
             peer_backlog_done: peer_backlog_done.clone(),
         });
     }
-    tokio::spawn(run_session(
+    inner.rt.spawn(run_session(
         inner.clone(),
         Session {
             id,
@@ -318,7 +319,7 @@ async fn run_session(inner: Arc<Inner>, s: Session, send: SendStream, mut recv: 
 
     // Path monitor: reports Relay/Direct and ends the session when the
     // connection dies.
-    let mut path_rx = net::watch_paths(&s.conn);
+    let mut path_rx = net::watch_paths(&inner.rt, &s.conn);
     net::set_peer_state(&inner, &peer, s.id, *path_rx.borrow());
     net::remember_addrs(&inner, &peer, &s.conn);
     let monitor = {
@@ -326,7 +327,8 @@ async fn run_session(inner: Arc<Inner>, s: Session, send: SendStream, mut recv: 
         let cancel = s.cancel.clone();
         let weak = s.conn.weak_handle();
         let id = s.id;
-        tokio::spawn(async move {
+        let rt = inner.rt.clone();
+        rt.spawn(async move {
             loop {
                 tokio::select! {
                     _ = cancel.cancelled() => return,
@@ -348,7 +350,7 @@ async fn run_session(inner: Arc<Inner>, s: Session, send: SendStream, mut recv: 
     };
 
     let (cmd_tx, cmd_rx) = mpsc::channel::<WriterCmd>(256);
-    let writer = tokio::spawn(writer_loop(
+    let writer = inner.rt.spawn(writer_loop(
         inner.clone(),
         send,
         peer,
@@ -380,6 +382,7 @@ async fn run_session(inner: Arc<Inner>, s: Session, send: SendStream, mut recv: 
                     break;
                 }
                 let backlog_done = ops.backlog_done;
+                let sender_vv = vv_from_proto(&ops.vv);
                 if !ops.ops.is_empty() || !deferred.is_empty() {
                     let carry = std::mem::take(&mut deferred);
                     match verify_and_ingest(&inner, ops.ops, carry).await {
@@ -395,6 +398,13 @@ async fn run_session(inner: Arc<Inner>, s: Session, send: SendStream, mut recv: 
                             close_code = CLOSE_PROTOCOL;
                             break;
                         }
+                    }
+                }
+                if !sender_vv.is_empty() {
+                    let mut acked = lock(&s.acked);
+                    for (author, seq) in sender_vv {
+                        let entry = acked.entry(author).or_insert(0);
+                        *entry = (*entry).max(seq);
                     }
                 }
                 if backlog_done {
@@ -480,7 +490,11 @@ async fn writer_loop(
                         if known >= fwd.op.seq {
                             continue;
                         }
-                        let ops = proto::SyncOps { ops: vec![fwd.op.to_signed()], backlog_done: false };
+                        let ops = proto::SyncOps {
+                            ops: vec![fwd.op.to_signed()],
+                            backlog_done: false,
+                            vv: vv_to_proto(&inner.store.version_vector()?),
+                        };
                         write_frame(&mut send, &frame(Kind::Ops(ops))).await?;
                     }
                     Err(broadcast::error::RecvError::Lagged(_)) => {
@@ -530,6 +544,7 @@ async fn send_backlog(
                 let ops = proto::SyncOps {
                     ops: std::mem::take(&mut batch),
                     backlog_done: false,
+                    vv: Vec::new(),
                 };
                 batch_bytes = 0;
                 write_frame(send, &frame(Kind::Ops(ops))).await?;
@@ -567,6 +582,7 @@ async fn send_backlog(
         let ops = proto::SyncOps {
             ops: batch,
             backlog_done: mark_done,
+            vv: vv_to_proto(&inner.store.version_vector()?),
         };
         write_frame(send, &frame(Kind::Ops(ops))).await?;
     }

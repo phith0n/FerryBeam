@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui';
 
@@ -27,6 +28,10 @@ Future<void> main(List<String> args) async {
   } catch (e) {
     rustAvailable = false;
     debugPrint('FB_PROBE rust library unavailable: $e');
+  }
+
+  if (rustAvailable && options.open == 'probe') {
+    unawaited(runHeadlessProbe());
   }
 
   final language =

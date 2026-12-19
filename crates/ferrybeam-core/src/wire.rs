@@ -42,7 +42,8 @@ fn net(e: impl std::fmt::Display) -> Error {
 /// Writes one frame.
 pub async fn write_frame<M: Message>(send: &mut SendStream, msg: &M) -> Result<()> {
     let body = msg.encode_to_vec();
-    let len = u32::try_from(body.len()).map_err(|_| Error::TooLarge("frame is too large".into()))?;
+    let len =
+        u32::try_from(body.len()).map_err(|_| Error::TooLarge("frame is too large".into()))?;
     send.write_all(&len.to_be_bytes()).await.map_err(net)?;
     send.write_all(&body).await.map_err(net)?;
     Ok(())

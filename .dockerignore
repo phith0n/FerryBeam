@@ -1,0 +1,13 @@
+/target
+/target-*
+/app
+/docs
+/scripts
+/deploy
+.git
+.gitignore
+**/*.rs.bk
+**/*.local.toml
+**/.env
+**/service-account*.json
+**/google-services.json

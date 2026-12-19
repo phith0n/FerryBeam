@@ -11,7 +11,7 @@
 //!   arrives before or after it.
 //! * `DeviceInfo` is last-writer-wins by timestamp.
 //! * Membership is recomputed by folding all membership operations in
-//!   timestamp order over the baseline (see [`rebuild_members`]).
+//!   timestamp order over the baseline (see `rebuild_members`).
 //!
 //! Therefore operations may arrive duplicated, out of order, with gaps, from
 //! a direct sync or from the mailbox, and every device that holds the same
@@ -27,11 +27,14 @@ use iroh::SecretKey;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use crate::{
-    error::{Error, Result},
+    error::{Error, ErrorCode, Result},
     hlc::{self, Hlc},
     op::{Op, OpBody, OpKind},
     proto,
-    types::{CircleId, DeviceId, FileItem, FileState, ItemContent, ItemId, Platform, TimelineItem},
+    types::{
+        CircleId, ConnState, DeviceId, FileItem, FileState, ItemContent, ItemId, Platform,
+        TimelineItem,
+    },
 };
 
 const SCHEMA_VERSION: i64 = 1;
@@ -98,6 +101,7 @@ CREATE TABLE files (
     hash BLOB,
     relay_choice INTEGER NOT NULL DEFAULT 0,
     error TEXT,
+    error_code TEXT,
     PRIMARY KEY (author, seq)
 ) WITHOUT ROWID;
 CREATE TABLE peer_addrs (
@@ -337,7 +341,11 @@ impl Store {
 
     /// Active members only.
     pub fn active_members(&self) -> Result<Vec<MemberRow>> {
-        Ok(self.all_members()?.into_iter().filter(|m| m.active).collect())
+        Ok(self
+            .all_members()?
+            .into_iter()
+            .filter(|m| m.active)
+            .collect())
     }
 
     /// One member row.
@@ -458,7 +466,13 @@ impl Store {
         }
         rebuild_members(&tx, self.me, circle)?;
         let mut outcome = Outcome::default();
-        ingest_batch(&tx, self.me, std::slice::from_ref(add_op), now_ms, &mut outcome)?;
+        ingest_batch(
+            &tx,
+            self.me,
+            std::slice::from_ref(add_op),
+            now_ms,
+            &mut outcome,
+        )?;
         finish_outcome(&tx, self.me, &before, &mut outcome)?;
         outcome.members_changed = true;
         outcome.removed_self = false;
@@ -572,7 +586,8 @@ impl Store {
         let rows = stmt.query_map([], |r| {
             Ok((device_from_row(r.get(0)?)?, r.get::<_, i64>(1)? as u64))
         })?;
-        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(Into::into)
     }
 
     /// Operations of `author` with a sequence number above `after`, ascending.
@@ -742,15 +757,28 @@ impl Store {
                 r.get::<_, i64>(1)? as u64,
             ))
         })?;
-        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(Into::into)
     }
 
-    /// Sets state and error text of a file item.
-    pub fn set_file_state(&self, id: &ItemId, state: FileState, error: Option<&str>) -> Result<()> {
+    /// Sets state, error code and error text of a file item.
+    pub fn set_file_state(
+        &self,
+        id: &ItemId,
+        state: FileState,
+        code: Option<ErrorCode>,
+        error: Option<&str>,
+    ) -> Result<()> {
         let conn = self.lock();
         conn.execute(
-            "UPDATE files SET state = ?3, error = ?4 WHERE author = ?1 AND seq = ?2",
-            params![blob(&id.author), to_i64(id.seq)?, state.as_str(), error],
+            "UPDATE files SET state = ?3, error = ?4, error_code = ?5 WHERE author = ?1 AND seq = ?2",
+            params![
+                blob(&id.author),
+                to_i64(id.seq)?,
+                state.as_str(),
+                error,
+                code.map(|c| c.as_str())
+            ],
         )?;
         Ok(())
     }
@@ -788,7 +816,7 @@ impl Store {
         let path = path_to_text(path)?;
         let conn = self.lock();
         conn.execute(
-            "UPDATE files SET state = 'done', error = NULL, local_path = ?3, part_path = NULL, \
+            "UPDATE files SET state = 'done', error = NULL, error_code = NULL, local_path = ?3, part_path = NULL, \
              bytes_done = ?4, src_size = ?4, src_mtime_ns = ?5, hash = ?6 \
              WHERE author = ?1 AND seq = ?2",
             params![
@@ -828,9 +856,11 @@ impl Store {
     /// Reads a setting.
     pub fn setting(&self, key: &str) -> Result<Option<String>> {
         let conn = self.lock();
-        conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0))
-            .optional()
-            .map_err(Into::into)
+        conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| {
+            r.get(0)
+        })
+        .optional()
+        .map_err(Into::into)
     }
 
     /// Writes (`Some`) or clears (`None`) a setting.
@@ -868,17 +898,18 @@ impl Store {
     /// Direct addresses remembered for a peer, most recent first.
     pub fn peer_addrs(&self, device: &DeviceId) -> Result<Vec<String>> {
         let conn = self.lock();
-        let mut stmt = conn
-            .prepare("SELECT addr FROM peer_addrs WHERE device = ?1 ORDER BY seen_ms DESC")?;
+        let mut stmt =
+            conn.prepare("SELECT addr FROM peer_addrs WHERE device = ?1 ORDER BY seen_ms DESC")?;
         let rows = stmt.query_map([blob(device)], |r| r.get(0))?;
-        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(Into::into)
     }
 }
 
 // ---------------------------------------------------------------- helpers
 
 const ITEM_SELECT: &str = "SELECT i.author, i.seq, i.ts, i.kind, i.text, i.name, i.size, i.mime, \
-    i.batch_id, i.rel_path, f.state, f.local_path, f.bytes_done, f.error \
+    i.batch_id, i.rel_path, f.state, f.local_path, f.bytes_done, f.error, f.error_code \
     FROM items i LEFT JOIN files f ON f.author = i.author AND f.seq = i.seq";
 
 fn item_from_row(
@@ -916,13 +947,20 @@ fn item_from_row(
             bytes_done,
             local_path: r.get::<_, Option<String>>(11)?.map(PathBuf::from),
             error: r.get(13)?,
+            error_code: r
+                .get::<_, Option<String>>(14)?
+                .and_then(|c| ErrorCode::parse(&c)),
+            path: ConnState::Offline,
         })
     };
     Ok(TimelineItem {
         id: ItemId::new(author, seq),
         timestamp_ms: hlc::physical_ms(ts),
         hlc: ts,
-        author_name: names.get(&author).cloned().unwrap_or_else(|| author.short()),
+        author_name: names
+            .get(&author)
+            .cloned()
+            .unwrap_or_else(|| author.short()),
         is_mine: author == *me,
         content,
     })
@@ -1009,7 +1047,8 @@ const MEMBER_SELECT: &str =
 fn load_members(conn: &Connection) -> Result<Vec<MemberRow>> {
     let mut stmt = conn.prepare(&format!("{MEMBER_SELECT} ORDER BY name, device"))?;
     let rows = stmt.query_map([], member_from_row)?;
-    rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(Into::into)
 }
 
 fn load_member(conn: &Connection, device: &DeviceId) -> Result<Option<MemberRow>> {
@@ -1125,7 +1164,11 @@ fn insert_op(tx: &Transaction<'_>, op: &Op) -> Result<bool> {
     }
     // Advance the gap-free high-water mark.
     let contig: i64 = tx
-        .query_row("SELECT contig FROM vv WHERE author = ?1", [blob(&op.author)], |r| r.get(0))
+        .query_row(
+            "SELECT contig FROM vv WHERE author = ?1",
+            [blob(&op.author)],
+            |r| r.get(0),
+        )
         .optional()?
         .unwrap_or(0);
     if op.seq as i64 == contig + 1 {
@@ -1498,3 +1541,7 @@ fn rebuild_members(tx: &Transaction<'_>, me: DeviceId, circle: CircleId) -> Resu
     }
     Err(Error::Storage("membership did not converge".into()))
 }
+
+#[cfg(test)]
+#[path = "store_tests.rs"]
+mod tests;

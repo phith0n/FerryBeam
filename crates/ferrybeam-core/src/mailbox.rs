@@ -14,7 +14,8 @@ use std::{fmt, future::Future, pin::Pin};
 use crate::types::DeviceId;
 
 /// Boxed future returned by [`OfflineDelivery`] methods.
-pub type DeliveryFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, DeliveryError>> + Send + 'a>>;
+pub type DeliveryFuture<'a, T> =
+    Pin<Box<dyn Future<Output = Result<T, DeliveryError>> + Send + 'a>>;
 
 /// Why an offline delivery attempt failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

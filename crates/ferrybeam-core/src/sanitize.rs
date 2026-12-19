@@ -143,10 +143,7 @@ pub fn numbered_name(name: &str, index: u32) -> String {
 /// a file: `path` must be `root` or below it, without any `..` component.
 pub fn is_inside(root: &Path, path: &Path) -> bool {
     use std::path::Component;
-    if path
-        .components()
-        .any(|c| matches!(c, Component::ParentDir))
-    {
+    if path.components().any(|c| matches!(c, Component::ParentDir)) {
         return false;
     }
     path.starts_with(root)
@@ -167,11 +164,16 @@ mod tests {
     #[test]
     fn path_separators_are_stripped() {
         assert_eq!(sanitize_file_name("../../etc/passwd"), "passwd");
-        assert_eq!(sanitize_file_name("..\\..\\Windows\\System32\\evil.dll"), "evil.dll");
+        assert_eq!(
+            sanitize_file_name("..\\..\\Windows\\System32\\evil.dll"),
+            "evil.dll"
+        );
         assert_eq!(sanitize_file_name("/abs/path/file.txt"), "file.txt");
         assert_eq!(sanitize_file_name("C:\\Users\\me\\x.txt"), "x.txt");
         assert_eq!(sanitize_file_name("dir/"), "dir");
-        for name in ["a/b", "a\\b", "..", ".", "", "/", "\\", "../..", "....", ". . ."] {
+        for name in [
+            "a/b", "a\\b", "..", ".", "", "/", "\\", "../..", "....", ". . .",
+        ] {
             let s = sanitize_file_name(name);
             assert!(!s.contains('/') && !s.contains('\\'), "{name:?} -> {s:?}");
             assert!(s != ".." && s != "." && !s.is_empty(), "{name:?} -> {s:?}");
@@ -190,7 +192,10 @@ mod tests {
 
     #[test]
     fn illegal_characters_are_replaced() {
-        assert_eq!(sanitize_file_name("a<b>c:d\"e|f?g*h.txt"), "a_b_c_d_e_f_g_h.txt");
+        assert_eq!(
+            sanitize_file_name("a<b>c:d\"e|f?g*h.txt"),
+            "a_b_c_d_e_f_g_h.txt"
+        );
         assert_eq!(sanitize_file_name("new\nline\t.txt"), "new_line_.txt");
         assert_eq!(sanitize_file_name("nul\0byte"), "nul_byte");
         // Alternate data stream syntax must not survive.
@@ -232,7 +237,10 @@ mod tests {
 
     #[test]
     fn rel_dirs_never_escape() {
-        assert_eq!(sanitize_rel_dirs("photos/2024/a.jpg"), vec!["photos", "2024"]);
+        assert_eq!(
+            sanitize_rel_dirs("photos/2024/a.jpg"),
+            vec!["photos", "2024"]
+        );
         assert_eq!(sanitize_rel_dirs("a.jpg"), Vec::<String>::new());
         assert_eq!(sanitize_rel_dirs(""), Vec::<String>::new());
         assert_eq!(sanitize_rel_dirs("../../../etc/passwd"), vec!["etc"]);

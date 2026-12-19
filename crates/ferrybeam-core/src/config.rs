@@ -5,7 +5,7 @@ use std::{fmt, path::PathBuf, sync::Arc, time::Duration};
 use crate::{
     keystore::{KeyProtector, PlainKeyProtector},
     mailbox::OfflineDelivery,
-    types::Platform,
+    types::{Platform, RelayPolicy},
 };
 
 /// Everything a node needs to start.
@@ -32,6 +32,9 @@ pub struct NodeConfig {
     pub offline_delivery: Option<Arc<dyn OfflineDelivery>>,
     /// Initial download directory. `None` = `<data_dir>/downloads`.
     pub default_download_dir: Option<PathBuf>,
+    /// Relay policy used until the user changes the setting. `None` =
+    /// `RelayPolicy::Default`. Only consulted while no policy is stored.
+    pub initial_relay_policy: Option<RelayPolicy>,
     /// Announce and look up peers with mDNS on the local network.
     pub enable_mdns: bool,
     /// Timeouts and limits; the defaults follow the design document.
@@ -44,7 +47,11 @@ pub struct NodeConfig {
 impl NodeConfig {
     /// Configuration with defaults for everything but the data directory,
     /// the device name and the platform. Uses [`PlainKeyProtector`].
-    pub fn new(data_dir: impl Into<PathBuf>, device_name: impl Into<String>, platform: Platform) -> Self {
+    pub fn new(
+        data_dir: impl Into<PathBuf>,
+        device_name: impl Into<String>,
+        platform: Platform,
+    ) -> Self {
         Self {
             data_dir: data_dir.into(),
             device_name: device_name.into(),
@@ -54,6 +61,7 @@ impl NodeConfig {
             key_protector: Arc::new(PlainKeyProtector),
             offline_delivery: None,
             default_download_dir: None,
+            initial_relay_policy: None,
             enable_mdns: true,
             tuning: Tuning::default(),
             #[cfg(feature = "test-utils")]
@@ -131,4 +139,7 @@ pub struct TestOptions {
     /// Bind no IP transports: every connection of this node stays on the
     /// relay. Requires `relay_map`.
     pub relay_only: bool,
+    /// Pause this long after every chunk a file is served in, so tests can
+    /// interrupt a transfer half way.
+    pub send_chunk_delay: Option<Duration>,
 }

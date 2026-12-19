@@ -1,0 +1,12 @@
+# Files that are read inside Linux containers must keep LF line endings even
+# when checked out on Windows with core.autocrlf=true (a CR breaks /bin/sh
+# scripts and ends up inside rendered configuration values).
+*.sh               text eol=lf
+*.template         text eol=lf
+*.stream-template  text eol=lf
+*.conf             text eol=lf
+*.toml             text eol=lf
+Caddyfile          text eol=lf
+Dockerfile         text eol=lf
+*.yml              text eol=lf
+.env.example       text eol=lf

@@ -1,0 +1,164 @@
+# FerryBeam server stack: single host, single IPv4 address, two host names
+# sharing TCP 443. Run from this directory (it reads ./.env):
+#
+#   cp .env.example .env   # fill it in
+#   docker compose up -d --build
+#
+#   Internet                       compose network "ferrybeam" 172.30.0.0/24
+#   ─────────────────────────────  ───────────────────────────────────────────
+#   TCP 443 ──> edge (nginx, SNI passthrough, 172.30.0.10)
+#                 ├─ SNI = RELAY_HOSTNAME ──(raw TLS)──────────> relay:443
+#                 └─ SNI = API_HOSTNAME ──(PROXY + raw TLS)────> api-tls:443
+#                                     api-tls (Caddy, 172.30.0.11) ──> server:8080
+#   TCP 80  ──> relay:80   (captive-portal probe; no ACME needs port 80)
+#   UDP 7842 ─> relay:7842 (QUIC address discovery)
+#               relay ──> server:8081 /internal/relay-auth (never published)
+#
+# See README.md for the deployment walk-through.
+
+name: ferrybeam
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  server:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: ferrybeam-server:${FERRYBEAM_IMAGE_TAG:-local}
+    restart: unless-stopped
+    environment:
+      # listen 0.0.0.0:8080, internal_listen 0.0.0.0:8081 and
+      # database /data/ferrybeam.sqlite are image defaults (Dockerfile).
+      FERRYBEAM__RELAY__AUTH_TOKEN: ${RELAY_AUTH_TOKEN:?set RELAY_AUTH_TOKEN in .env}
+      # Real client address: only Caddy (static address below) is trusted to
+      # set X-Forwarded-For.
+      FERRYBEAM__SERVER__TRUSTED_PROXY_HEADER: X-Forwarded-For
+      FERRYBEAM__SERVER__TRUSTED_PROXIES: '["172.30.0.11/32"]'
+      FERRYBEAM__PUSH__FCM__SERVICE_ACCOUNT_FILE: ${FCM_SERVICE_ACCOUNT_FILE:-}
+      FERRYBEAM__LIMITS__MAX_DEVICES: ${MAX_DEVICES:-0}
+      FERRYBEAM__LOG__LEVEL: ${SERVER_LOG_LEVEL:-info}
+      FERRYBEAM__LOG__FORMAT: ${SERVER_LOG_FORMAT:-text}
+      # Add further FERRYBEAM__<SECTION>__<KEY> overrides here, or mount a
+      # TOML file and set FERRYBEAM_CONFIG (see README.md).
+    volumes:
+      - server-data:/data
+      # Optional Firebase service account JSON (deploy/secrets/ is git-ignored).
+      - ./secrets:/secrets:ro
+    expose:
+      - "8080"   # public API, reached only through api-tls
+      - "8081"   # relay callback, reached only by relay
+    networks:
+      ferrybeam:
+        aliases:
+          - ferrybeam-server   # name used in the relay's access.http.url
+    # The server waits up to shutdown_grace_secs (10 s) for in-flight work.
+    stop_grace_period: 20s
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: [/tmp]
+    logging: *logging
+    # Health check comes from the image (ferrybeam-server --healthcheck).
+
+  relay:
+    # Pinned: configuration keys were checked against iroh-relay 1.4.1.
+    image: n0computer/iroh-relay:v1.4.1
+    restart: unless-stopped
+    # entrypoint.sh renders relay/iroh-relay.toml.template, rejects unknown
+    # keys, test-loads it with the real binary, then runs
+    #   /iroh-relay --config-path /run/iroh-relay/iroh-relay.toml
+    entrypoint: ["/bin/sh", "/relay/entrypoint.sh"]
+    command: []
+    environment:
+      RELAY_HOSTNAME: ${RELAY_HOSTNAME:?set RELAY_HOSTNAME in .env}
+      ACME_CONTACT: ${ACME_CONTACT:?set ACME_CONTACT in .env}
+      RELAY_PROD_TLS: ${RELAY_PROD_TLS:-true}
+      RELAY_RATE_BYTES_PER_SECOND: ${RELAY_RATE_BYTES_PER_SECOND:-131072}
+      RELAY_RATE_BURST_BYTES: ${RELAY_RATE_BURST_BYTES:-262144}
+      IROH_RELAY_HTTP_BEARER_TOKEN: ${RELAY_AUTH_TOKEN:?set RELAY_AUTH_TOKEN in .env}
+      # Never raise iroh_relay to debug in production: its start-up debug
+      # dump prints the callback token (IROH_RELAY_HTTP_BEARER_TOKEN).
+      RUST_LOG: ${RELAY_LOG:-info}
+    volumes:
+      - ./relay:/relay:ro
+      - relay-certs:/certs
+    ports:
+      - "80:80/tcp"
+      - "7842:7842/udp"
+    expose:
+      - "443"    # reached only through edge
+      - "9090"   # metrics, not published
+    networks:
+      - ferrybeam
+    depends_on:
+      server:
+        condition: service_healthy
+    healthcheck:
+      # Fails unless the verified rate limit equals the one in .env, the
+      # rendered file is unchanged, PID 1 runs with --config-path on it, and
+      # the relay answers on port 80. See relay/healthcheck.sh.
+      test: ["CMD", "/bin/sh", "/relay/healthcheck.sh"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    logging: *logging
+
+  api-tls:
+    image: caddy:2.11.9-alpine
+    restart: unless-stopped
+    environment:
+      API_HOSTNAME: ${API_HOSTNAME:?set API_HOSTNAME in .env}
+      ACME_CONTACT: ${ACME_CONTACT:?set ACME_CONTACT in .env}
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data       # certificates and ACME account
+      - caddy-config:/config
+    expose:
+      - "443"    # reached only through edge, PROXY protocol required
+    networks:
+      ferrybeam:
+        ipv4_address: 172.30.0.11   # = server's trusted_proxies
+    depends_on:
+      server:
+        condition: service_healthy
+    logging: *logging
+
+  edge:
+    image: nginx:1.30.6-alpine
+    restart: unless-stopped
+    environment:
+      RELAY_HOSTNAME: ${RELAY_HOSTNAME:?set RELAY_HOSTNAME in .env}
+      API_HOSTNAME: ${API_HOSTNAME:?set API_HOSTNAME in .env}
+    volumes:
+      - ./edge/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./edge/edge.conf.stream-template:/etc/nginx/templates/edge.conf.stream-template:ro
+    ports:
+      - "443:443/tcp"
+    networks:
+      ferrybeam:
+        ipv4_address: 172.30.0.10   # = Caddy's proxy_protocol allow
+    depends_on:
+      - relay
+      - api-tls
+    logging: *logging
+
+networks:
+  ferrybeam:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+
+volumes:
+  server-data:
+  relay-certs:
+  caddy-data:
+  caddy-config:

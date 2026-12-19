@@ -1,0 +1,389 @@
+//! Integration tests: file transfer, resume, source selection.
+
+mod common;
+
+use std::time::Duration;
+
+use common::*;
+use ferrybeam_core::{ConnState, Error, Event, FileState, Settings};
+
+async fn no_auto_download(p: &Peer) {
+    p.set_settings(Settings {
+        auto_download_limit: Some(0),
+        ..p.settings()
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn files_arrive_intact_with_safe_unique_names() {
+    let relay = relay().await;
+    let a = Peer::start("alpha", Opts::relay(&relay)).await;
+    let b = Peer::start("beta", Opts::relay(&relay)).await;
+    pair(&a, &b).await;
+
+    let src = a.dir().join("outbox").join("report.bin");
+    make_file(&src, 3 * MB + 12_345, 1);
+    let mut b_events = b.events();
+    let ids = a.send_files(vec![src.clone()]).await.unwrap();
+    assert_eq!(ids.len(), 1);
+    let id = ids[0];
+    // The sender only references the file.
+    let mine = a.file(id);
+    assert_eq!(mine.state, FileState::Local);
+    assert_eq!(mine.local_path.as_deref(), Some(src.as_path()));
+    assert_eq!(mine.size, (3 * MB + 12_345) as u64);
+    assert_eq!(mine.batch_id, None);
+
+    // Downloaded automatically, with progress events ending in Done.
+    b.wait_file(id, FileState::Done).await;
+    let done = wait_event(&mut b_events, LONG, |ev| match ev {
+        Event::TransferProgress {
+            item,
+            state: FileState::Done,
+            bytes_done,
+            total,
+            path,
+        } if *item == id => Some((*bytes_done, *total, *path)),
+        _ => None,
+    })
+    .await
+    .expect("a final progress event");
+    assert_eq!(done.0, done.1);
+    assert_eq!(
+        done.2,
+        ConnState::Direct,
+        "the event names the path that was used"
+    );
+    let got = b.file(id);
+    let saved = got.local_path.clone().unwrap();
+    assert_eq!(saved, b.downloads().join("report.bin"));
+    assert_eq!(hash(&saved), hash(&src));
+    assert_eq!(got.bytes_done, got.size);
+    assert!(part_files(&b.downloads()).is_empty());
+    assert!(matches!(b.download(id), Err(Error::InvalidState(_))));
+    assert!(matches!(a.download(id), Err(Error::InvalidState(_))));
+
+    // The same name again does not overwrite: a number is appended.
+    let src2 = a.dir().join("other").join("report.bin");
+    make_file(&src2, 200 * KB, 2);
+    let id2 = a.send_files(vec![src2.clone()]).await.unwrap()[0];
+    b.wait_file(id2, FileState::Done).await;
+    let saved2 = b.file(id2).local_path.unwrap();
+    assert_eq!(saved2, b.downloads().join("report (1).bin"));
+    assert_eq!(hash(&saved2), hash(&src2));
+    assert_eq!(hash(&saved), hash(&src), "the first file is untouched");
+
+    // Empty files work too.
+    let empty = a.dir().join("empty.txt");
+    make_file(&empty, 0, 3);
+    let id3 = a.send_files(vec![empty]).await.unwrap()[0];
+    b.wait_file(id3, FileState::Done).await;
+    assert_eq!(
+        std::fs::metadata(b.file(id3).local_path.unwrap())
+            .unwrap()
+            .len(),
+        0
+    );
+
+    // And the other direction.
+    let back = b.dir().join("from-beta.dat");
+    make_file(&back, 500 * KB, 4);
+    let id4 = b.send_files(vec![back.clone()]).await.unwrap()[0];
+    a.wait_file(id4, FileState::Done).await;
+    assert_eq!(hash(&a.file(id4).local_path.unwrap()), hash(&back));
+
+    assert!(matches!(
+        a.send_files(vec![a.dir().join("does-not-exist")]).await,
+        Err(Error::InvalidArgument(_))
+    ));
+    assert!(matches!(
+        a.send_files(vec![]).await,
+        Err(Error::InvalidArgument(_))
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn folders_and_many_files_transfer_concurrently() {
+    let relay = relay().await;
+    let a = Peer::start("alpha", Opts::relay(&relay).slow_send(2)).await;
+    let b = Peer::start("beta", Opts::relay(&relay)).await;
+    pair(&a, &b).await;
+
+    let root = a.dir().join("album");
+    let layout = [
+        ("cover.jpg", 40 * KB),
+        ("2024/a.png", 300 * KB),
+        ("2024/b.png", 310 * KB),
+        ("2024/raw/c.dng", 900 * KB),
+        ("notes/readme.txt", 2 * KB),
+        ("notes/deep/er/still.txt", KB),
+    ];
+    for (i, (rel, size)) in layout.iter().enumerate() {
+        make_file(&root.join(rel), *size, 100 + i as u64);
+    }
+    let loose: Vec<_> = (0..6)
+        .map(|i| {
+            let p = a.dir().join(format!("loose-{i}.bin"));
+            make_file(&p, 400 * KB, 200 + i);
+            p
+        })
+        .collect();
+    let mut paths = vec![root.clone()];
+    paths.extend(loose.iter().cloned());
+
+    let mut b_events = b.events();
+    let ids = a.send_files(paths).await.unwrap();
+    assert_eq!(ids.len(), layout.len() + loose.len());
+    for id in &ids {
+        b.wait_file(*id, FileState::Done).await;
+    }
+    // Several downloads were in flight at once.
+    let mut downloading = std::collections::HashSet::new();
+    let mut peak = 0;
+    while let Some(ev) = b_events.try_recv() {
+        if let Event::TransferProgress { item, state, .. } = ev {
+            match state {
+                FileState::Downloading => {
+                    downloading.insert(item);
+                }
+                FileState::Done => {
+                    downloading.remove(&item);
+                }
+                _ => {}
+            }
+            peak = peak.max(downloading.len());
+        }
+    }
+    assert!(peak >= 2, "expected concurrent downloads, peak was {peak}");
+
+    // The folder structure is rebuilt below the download directory.
+    for (rel, _) in &layout {
+        let saved = b.downloads().join("album").join(rel);
+        assert_eq!(hash(&saved), hash(&root.join(rel)), "{rel}");
+    }
+    for p in &loose {
+        let saved = b.downloads().join(p.file_name().unwrap());
+        assert_eq!(hash(&saved), hash(p));
+    }
+    // One batch id for the whole send; folder files carry their path.
+    let batch = b.file(ids[0]).batch_id;
+    assert!(batch.is_some());
+    let mut rel_paths = Vec::new();
+    for id in &ids {
+        let f = b.file(*id);
+        assert_eq!(f.batch_id, batch);
+        rel_paths.extend(f.rel_path);
+    }
+    rel_paths.sort();
+    assert_eq!(rel_paths.len(), layout.len());
+    assert!(rel_paths.contains(&"album/2024/raw/c.dng".to_string()));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn manual_download_cancel_and_delete() {
+    let relay = relay().await;
+    // Slow enough that the 12 MB file takes about two seconds: the saved
+    // progress the test polls is only refreshed once per second.
+    let a = Peer::start("alpha", Opts::relay(&relay).slow_send(40)).await;
+    let b = Peer::start("beta", Opts::relay(&relay)).await;
+    pair(&a, &b).await;
+    // Auto download only up to 100 KB.
+    b.set_settings(Settings {
+        auto_download_limit: Some(100 * KB as u64),
+        ..b.settings()
+    })
+    .await
+    .unwrap();
+
+    let small = a.dir().join("small.bin");
+    let big = a.dir().join("big.bin");
+    make_file(&small, 50 * KB, 1);
+    make_file(&big, 12 * MB, 2);
+    let ids = a.send_files(vec![small, big.clone()]).await.unwrap();
+    b.wait_file(ids[0], FileState::Done).await;
+    synced(&[&a, &b]).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(
+        b.file_state(ids[1]),
+        Some(FileState::Remote),
+        "above the limit"
+    );
+
+    // Start by hand, cancel half way: the partial file is discarded.
+    b.download(ids[1]).unwrap();
+    let ok = wait_until(LONG, || b.bytes_done(ids[1]) >= 512 * KB as u64).await;
+    assert!(ok, "download did not progress");
+    assert_eq!(part_files(&b.downloads()).len(), 1);
+    b.cancel(ids[1]).unwrap();
+    b.wait_file(ids[1], FileState::Remote).await;
+    let ok = wait_until(LONG, || part_files(&b.downloads()).is_empty()).await;
+    assert!(ok, "partial file removed after cancel");
+    assert_eq!(b.file(ids[1]).bytes_done, 0);
+
+    // Download again, then delete the item while it is running.
+    b.download(ids[1]).unwrap();
+    let ok = wait_until(LONG, || b.bytes_done(ids[1]) >= 256 * KB as u64).await;
+    assert!(ok);
+    a.delete(ids[1]).unwrap();
+    let ok = wait_until(LONG, || b.item(ids[1]).unwrap().is_none()).await;
+    assert!(ok, "the item disappears for everyone");
+    let ok = wait_until(LONG, || part_files(&b.downloads()).is_empty()).await;
+    assert!(ok, "partial file removed after delete");
+    assert!(matches!(b.download(ids[1]), Err(Error::NotFound(_))));
+    // The already saved small file is kept.
+    assert!(b.downloads().join("small.bin").is_file());
+    // The source file is never touched.
+    assert!(big.is_file());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn download_resumes_after_the_receiver_restarts() {
+    let relay = relay().await;
+    let total = 8 * MB;
+    // 256 KiB per 40 ms: the whole file takes more than a second.
+    let a = Peer::start("alpha", Opts::relay(&relay).slow_send(40)).await;
+    let b = Peer::start("beta", Opts::relay(&relay)).await;
+    pair(&a, &b).await;
+    let src = a.dir().join("video.mp4");
+    make_file(&src, total, 42);
+    let id = a.send_files(vec![src.clone()]).await.unwrap()[0];
+
+    let ok = wait_until(LONG, || b.bytes_done(id) >= 3 * MB as u64).await;
+    assert!(ok, "download did not get going");
+    // The receiving process dies.
+    let b_stopped = b.stop().await;
+    let parts = part_files(&b_stopped.dir().join("downloads"));
+    assert_eq!(parts.len(), 1, "partial file is kept: {parts:?}");
+    assert!(parts[0].ends_with("video.mp4.fbpart"));
+    let kept = std::fs::metadata(&parts[0]).unwrap().len();
+    assert!(kept >= 3 * MB as u64 && kept < total as u64, "kept {kept}");
+    assert!(!b_stopped.dir().join("downloads").join("video.mp4").exists());
+    let served_before = a.debug_bytes_served();
+
+    // It comes back and continues without being asked.
+    let b = b_stopped.start().await;
+    let item = b.file(id);
+    assert!(item.state.is_active(), "{item:?}");
+    assert!(item.bytes_done > 0);
+    b.wait_file(id, FileState::Done).await;
+    let saved = b.file(id).local_path.unwrap();
+    assert_eq!(saved, b.downloads().join("video.mp4"));
+    assert_eq!(hash(&saved), hash(&src));
+    assert!(part_files(&b.downloads()).is_empty());
+
+    // Only the missing part was sent again.
+    let resent = a.debug_bytes_served() - served_before;
+    assert_eq!(
+        resent,
+        total as u64 - kept,
+        "sender served {resent} bytes after the restart"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn download_resumes_after_the_sender_restarts() {
+    let relay = relay().await;
+    let total = 6 * MB;
+    let a = Peer::start("alpha", Opts::relay(&relay).slow_send(40)).await;
+    let b = Peer::start("beta", Opts::relay(&relay)).await;
+    pair(&a, &b).await;
+    let src = a.dir().join("backup.tar");
+    make_file(&src, total, 43);
+    let id = a.send_files(vec![src.clone()]).await.unwrap()[0];
+
+    let ok = wait_until(LONG, || b.bytes_done(id) >= 2 * MB as u64).await;
+    assert!(ok);
+    let a_stopped = a.stop().await;
+    // The receiver notices, keeps what it has and waits.
+    b.wait_file(id, FileState::WaitingPeer).await;
+    let parts = part_files(&b.downloads());
+    assert_eq!(parts.len(), 1);
+    let kept = std::fs::metadata(&parts[0]).unwrap().len();
+    assert!(kept >= 2 * MB as u64 && kept < total as u64);
+
+    let a = a_stopped.start().await;
+    b.wait_file(id, FileState::Done).await;
+    assert_eq!(hash(&b.file(id).local_path.unwrap()), hash(&src));
+    assert_eq!(a.debug_bytes_served(), total as u64 - kept);
+    assert_eq!(a.file(id).state, FileState::Local);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn file_comes_from_another_member_when_the_author_is_away() {
+    let relay = relay().await;
+    let a = Peer::start("alpha", Opts::relay(&relay)).await;
+    let b = Peer::start("beta", Opts::relay(&relay)).await;
+    let c = Peer::start("gamma", Opts::relay(&relay)).await;
+    pair(&a, &b).await;
+    pair(&a, &c).await;
+    synced(&[&a, &b, &c]).await;
+    no_auto_download(&c).await;
+
+    let src = a.dir().join("shared.zip");
+    make_file(&src, MB, 5);
+    let expected = hash(&src);
+    let id = a.send_files(vec![src]).await.unwrap()[0];
+    b.wait_file(id, FileState::Done).await;
+    synced(&[&a, &b, &c]).await;
+    assert_eq!(c.file_state(id), Some(FileState::Remote));
+
+    // The author leaves; gamma still gets the file, from beta.
+    let _a_stopped = a.stop().await;
+    let ok = wait_until(LONG, || c.peer_state(&b) != ConnState::Offline).await;
+    assert!(ok);
+    c.download(id).unwrap();
+    c.wait_file(id, FileState::Done).await;
+    assert_eq!(hash(&c.file(id).local_path.unwrap()), expected);
+    assert_eq!(b.debug_bytes_served(), MB as u64);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn changed_or_missing_source_is_reported() {
+    let relay = relay().await;
+    let a = Peer::start("alpha", Opts::relay(&relay)).await;
+    let b = Peer::start("beta", Opts::relay(&relay)).await;
+    pair(&a, &b).await;
+    no_auto_download(&b).await;
+
+    let edited = a.dir().join("edited.txt");
+    let removed = a.dir().join("removed.txt");
+    make_file(&edited, 10 * KB, 1);
+    make_file(&removed, 10 * KB, 2);
+    let ids = a
+        .send_files(vec![edited.clone(), removed.clone()])
+        .await
+        .unwrap();
+    synced(&[&a, &b]).await;
+    // The files change after they were announced.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    make_file(&edited, 10 * KB, 99);
+    std::fs::remove_file(&removed).unwrap();
+
+    let mut a_events = a.events();
+    for id in &ids {
+        b.download(*id).unwrap();
+        b.wait_file(*id, FileState::SourceUnavailable).await;
+        assert_eq!(
+            b.file(*id).error_code,
+            Some(ferrybeam_core::ErrorCode::SourceUnavailable),
+            "the item carries a machine readable reason"
+        );
+        // The sender marks its own entry as well.
+        a.wait_file(*id, FileState::SourceUnavailable).await;
+    }
+    let told = wait_event(&mut a_events, LONG, |ev| match ev {
+        Event::Error { code, item, .. }
+            if *code == ferrybeam_core::ErrorCode::SourceUnavailable =>
+        {
+            *item
+        }
+        _ => None,
+    })
+    .await;
+    assert!(told.is_some());
+    // Nothing half-written is left behind as a finished file.
+    assert!(!b.downloads().join("edited.txt").exists());
+    assert!(!b.downloads().join("removed.txt").exists());
+}

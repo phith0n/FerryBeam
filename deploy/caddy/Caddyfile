@@ -1,0 +1,43 @@
+# Caddy for the `api-tls` service: TLS termination and certificate for the
+# API host name, reverse proxy to ferrybeam-server's public listener.
+#
+# Reachable only through the `edge` service (TCP 443 passthrough by SNI);
+# nothing of Caddy is published on the host. Hence:
+#   * the certificate is obtained with ACME TLS-ALPN-01 (works through the
+#     passthrough, needs no port 80); the HTTP-01 challenge is switched off
+#     because port 80 belongs to the relay;
+#   * no HTTP->HTTPS redirect (port 80 is not ours);
+#   * every connection starts with a PROXY protocol header from the edge,
+#     which gives Caddy the real client address. Caddy then sends that
+#     address in X-Forwarded-For; since no proxies are trusted here, any
+#     X-Forwarded-For sent by the client is replaced, not appended to.
+
+{
+	email {$ACME_CONTACT}
+	auto_https disable_redirects
+	servers {
+		listener_wrappers {
+			proxy_protocol {
+				timeout 5s
+				# Static address of the edge service (docker-compose.yml).
+				allow 172.30.0.10/32
+			}
+			tls
+		}
+	}
+}
+
+{$API_HOSTNAME} {
+	tls {
+		issuer acme {
+			email {$ACME_CONTACT}
+			disable_http_challenge
+		}
+	}
+
+	# Path is passed through unchanged; Host, X-Forwarded-For (= real client
+	# address), X-Forwarded-Proto and X-Forwarded-Host are set by Caddy.
+	reverse_proxy server:8080
+
+	log
+}

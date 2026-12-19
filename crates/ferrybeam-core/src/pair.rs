@@ -244,7 +244,9 @@ pub(crate) async fn serve(inner: &Arc<Inner>, conn: &Connection) -> Result<()> {
     let answer = lock(&inner.pairing).add_request(request_id, remote, name.clone(), platform);
     let Some(answer) = answer else {
         finish(&mut send, conn, PairStatus::Refused).await;
-        return Err(Error::InvalidState("too many pending pairing requests".into()));
+        return Err(Error::InvalidState(
+            "too many pending pairing requests".into(),
+        ));
     };
     inner.emit(Event::PairingRequest {
         request_id,
@@ -384,7 +386,9 @@ async fn join_on(
         name,
         platform: platform.as_str().to_string(),
     };
-    write_frame(&mut send, &request).await.map_err(unreachable)?;
+    write_frame(&mut send, &request)
+        .await
+        .map_err(unreachable)?;
     let _ = send.finish();
 
     // The host waits for its user; allow a little more than it does.
@@ -460,7 +464,10 @@ async fn join_on(
             .store
             .remember_peer_addr(&ticket.host, &addr.to_string(), now);
     }
-    debug!(members = members.len(), "adopted circle from pairing snapshot");
+    debug!(
+        members = members.len(),
+        "adopted circle from pairing snapshot"
+    );
     inner.emit(Event::CircleChanged);
     inner.emit(Event::TimelineChanged { item: None });
     // Forwards the membership operation and starts the dial loops.
@@ -478,14 +485,20 @@ mod tests {
         let mut state = PairingState::new(5);
         state.add_ticket([1; SECRET_LEN], 1000);
         assert_eq!(state.check_secret(&[1; SECRET_LEN], 10), SecretCheck::Ok);
-        assert_eq!(state.check_secret(&[1; SECRET_LEN], 11), SecretCheck::Refused);
+        assert_eq!(
+            state.check_secret(&[1; SECRET_LEN], 11),
+            SecretCheck::Refused
+        );
     }
 
     #[test]
     fn expired_ticket_is_reported_and_consumed() {
         let mut state = PairingState::new(5);
         state.add_ticket([1; SECRET_LEN], 1000);
-        assert_eq!(state.check_secret(&[1; SECRET_LEN], 1000), SecretCheck::Expired);
+        assert_eq!(
+            state.check_secret(&[1; SECRET_LEN], 1000),
+            SecretCheck::Expired
+        );
         assert_eq!(state.ticket_count(), 0);
     }
 
@@ -493,13 +506,25 @@ mod tests {
     fn wrong_secrets_void_the_ticket() {
         let mut state = PairingState::new(3);
         state.add_ticket([1; SECRET_LEN], 1000);
-        assert_eq!(state.check_secret(&[9; SECRET_LEN], 10), SecretCheck::Refused);
-        assert_eq!(state.check_secret(&[8; SECRET_LEN], 10), SecretCheck::Refused);
+        assert_eq!(
+            state.check_secret(&[9; SECRET_LEN], 10),
+            SecretCheck::Refused
+        );
+        assert_eq!(
+            state.check_secret(&[8; SECRET_LEN], 10),
+            SecretCheck::Refused
+        );
         assert_eq!(state.ticket_count(), 1);
-        assert_eq!(state.check_secret(&[7; SECRET_LEN], 10), SecretCheck::Refused);
+        assert_eq!(
+            state.check_secret(&[7; SECRET_LEN], 10),
+            SecretCheck::Refused
+        );
         assert_eq!(state.ticket_count(), 0);
         // The right secret no longer works.
-        assert_eq!(state.check_secret(&[1; SECRET_LEN], 10), SecretCheck::Refused);
+        assert_eq!(
+            state.check_secret(&[1; SECRET_LEN], 10),
+            SecretCheck::Refused
+        );
     }
 
     #[test]
@@ -517,7 +542,10 @@ mod tests {
             state.add_ticket([i; SECRET_LEN], 1000);
         }
         assert_eq!(state.ticket_count(), MAX_ACTIVE_TICKETS);
-        assert_eq!(state.check_secret(&[0; SECRET_LEN], 10), SecretCheck::Refused);
+        assert_eq!(
+            state.check_secret(&[0; SECRET_LEN], 10),
+            SecretCheck::Refused
+        );
     }
 
     #[test]
@@ -529,7 +557,7 @@ mod tests {
             .unwrap();
         assert_eq!(state.pending().len(), 1);
         state.respond(7, true).unwrap();
-        assert_eq!(rx.try_recv().unwrap(), true);
+        assert!(rx.try_recv().unwrap());
         assert!(matches!(state.respond(7, true), Err(Error::NotFound(_))));
         assert!(state.pending().is_empty());
     }

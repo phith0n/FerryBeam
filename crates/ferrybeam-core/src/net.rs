@@ -160,11 +160,14 @@ pub(crate) fn conn_kind(conn: &Connection) -> ConnState {
 
 /// Follows the path of a connection. The receiver yields `Offline` once the
 /// connection is closed.
-pub(crate) fn watch_paths(conn: &Connection) -> watch::Receiver<ConnState> {
+pub(crate) fn watch_paths(
+    rt: &tokio::runtime::Handle,
+    conn: &Connection,
+) -> watch::Receiver<ConnState> {
     let mut events = conn.path_events();
     let weak = conn.weak_handle();
     let (tx, rx) = watch::channel(conn_kind(conn));
-    tokio::spawn(async move {
+    rt.spawn(async move {
         while events.next().await.is_some() {
             let Some(conn) = weak.upgrade() else {
                 break;
@@ -310,7 +313,9 @@ async fn start_locked(inner: &Arc<Inner>) -> Result<()> {
         .map(|a| a.port())
     {
         if Some(port) != saved_port {
-            inner.store.set_setting("bind_port", Some(&port.to_string()))?;
+            inner
+                .store
+                .set_setting("bind_port", Some(&port.to_string()))?;
         }
     }
 
@@ -325,7 +330,9 @@ async fn start_locked(inner: &Arc<Inner>) -> Result<()> {
             Ok(mdns) => match endpoint.address_lookup() {
                 Ok(services) => {
                     services.add(mdns.clone());
-                    tokio::spawn(mdns_task(weak.clone(), mdns, cancel.clone()));
+                    inner
+                        .rt
+                        .spawn(mdns_task(weak.clone(), mdns, cancel.clone()));
                 }
                 Err(e) => warn!("mDNS not registered: {e}"),
             },
@@ -347,8 +354,10 @@ async fn start_locked(inner: &Arc<Inner>) -> Result<()> {
     });
     *inner.net.write().unwrap_or_else(|e| e.into_inner()) = Some(net.clone());
 
-    tokio::spawn(relay_announce_task(weak.clone(), net.clone()));
-    tokio::spawn(xfer::idle_janitor(weak, cancel));
+    inner
+        .rt
+        .spawn(relay_announce_task(weak.clone(), net.clone()));
+    inner.rt.spawn(xfer::idle_janitor(weak, cancel));
     reconcile_peers(inner);
     Ok(())
 }
@@ -430,7 +439,7 @@ pub(crate) fn reconcile_peers(inner: &Arc<Inner>) {
                 slot.task_cancel.cancel();
                 // Leave the session open for a moment so the operation that
                 // removed the member can still reach it, then close.
-                tokio::spawn(async move {
+                inner.rt.spawn(async move {
                     tokio::time::sleep(Duration::from_millis(300)).await;
                     slot.close_all(CLOSE_REMOVED);
                 });
@@ -439,7 +448,7 @@ pub(crate) fn reconcile_peers(inner: &Arc<Inner>) {
         for device in &active {
             if !peers.contains_key(device) {
                 let slot = PeerSlot::new(net.cancel.child_token());
-                tokio::spawn(peer_loop(
+                inner.rt.spawn(peer_loop(
                     inner.clone(),
                     net.clone(),
                     *device,
@@ -600,7 +609,10 @@ pub(crate) fn session_ended(inner: &Inner, device: &DeviceId, session_id: u64) {
 pub(crate) fn remember_addrs(inner: &Inner, device: &DeviceId, conn: &Connection) {
     let now = hlc::wall_ms();
     for addr in direct_remote_addrs(conn) {
-        if let Err(e) = inner.store.remember_peer_addr(device, &addr.to_string(), now) {
+        if let Err(e) = inner
+            .store
+            .remember_peer_addr(device, &addr.to_string(), now)
+        {
             debug!("cannot remember peer address: {e}");
         }
     }

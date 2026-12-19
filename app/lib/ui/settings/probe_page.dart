@@ -8,6 +8,63 @@ import '../../src/rust/api/probe.dart';
 import '../../theme/theme.dart';
 import '../widgets/page_frame.dart';
 
+/// Hides the last two octets of public IPv4 addresses, so a screenshot or a
+/// pasted log does not give away where the user is.
+String maskPublicAddr(String addr) {
+  final m = RegExp(r'^(\d+)\.(\d+)\.\d+\.\d+(:\d+)$').firstMatch(addr);
+  if (m == null) return addr;
+  final a = int.parse(m[1]!);
+  final b = int.parse(m[2]!);
+  final private =
+      a == 10 ||
+      a == 127 ||
+      (a == 172 && b >= 16 && b <= 31) ||
+      (a == 192 && b == 168) ||
+      (a == 169 && b == 254) ||
+      (a == 100 && b >= 64 && b <= 127);
+  return private ? addr : '$a.$b.x.x${m[3]}';
+}
+
+/// Runs the same check as [ProbePage] with no UI and writes the result to the
+/// log (prefix `FB_PROBE`). Used with `--open=probe`, so the check can be read
+/// from logcat even when no frame is ever drawn (screen off, device locked).
+Future<void> runHeadlessProbe() async {
+  void log(String line) => debugPrint('FB_PROBE headless $line');
+  var events = 0;
+  final sub = watchProbe(ticks: 12).listen((event) {
+    events++;
+    log('stream event $events: ${event.runtimeType}');
+  }, onError: (Object e) => log('stream error: $e'));
+  try {
+    final probe = await probeIroh(waitRelaySecs: 20);
+    log('endpoint_id=${probe.endpointId}');
+    log('relay_url=${probe.relayUrl} connected=${probe.relayConnected}');
+    log('direct_addrs=${probe.directAddrs.map(maskPublicAddr).join(",")}');
+    log('bound_sockets=${probe.boundSockets.join(",")}');
+    log(
+      'elapsed_ms=${probe.elapsedMs} call_count=${probe.callCount} '
+      'android_context_installed=${probe.androidContextInstalled}',
+    );
+    for (final line in probe.diagnostics) {
+      log('diag: $line');
+    }
+  } catch (e) {
+    log('FAILED: $e');
+  }
+  if (Platform.isAndroid) {
+    try {
+      log(
+        'storage: ${await probeDownloadDir(dir: '/storage/emulated/0/Download/FerryBeam')}',
+      );
+    } catch (e) {
+      log('storage FAILED: $e');
+    }
+  }
+  await Future<void>.delayed(const Duration(seconds: 14));
+  await sub.cancel();
+  log('done, $events stream events received');
+}
+
 /// Phase-one toolchain check: binds an iroh endpoint through
 /// flutter_rust_bridge, shows its EndpointId and relay, and listens to a
 /// Rust-to-Dart event stream. Everything it learns is also written to the log
@@ -42,23 +99,6 @@ class _ProbePageState extends State<ProbePage> {
 
   void _log(String line) => debugPrint('FB_PROBE $line');
 
-  /// Hides the last two octets of public IPv4 addresses, so a screenshot or
-  /// a pasted log does not give away where the user is.
-  static String _mask(String addr) {
-    final m = RegExp(r'^(\d+)\.(\d+)\.\d+\.\d+(:\d+)$').firstMatch(addr);
-    if (m == null) return addr;
-    final a = int.parse(m[1]!);
-    final b = int.parse(m[2]!);
-    final private =
-        a == 10 ||
-        a == 127 ||
-        (a == 172 && b >= 16 && b <= 31) ||
-        (a == 192 && b == 168) ||
-        (a == 169 && b == 254) ||
-        (a == 100 && b >= 64 && b <= 127);
-    return private ? addr : '$a.$b.x.x${m[3]}';
-  }
-
   Future<void> _run() async {
     setState(() {
       _running = true;
@@ -91,7 +131,7 @@ class _ProbePageState extends State<ProbePage> {
       final probe = await probeIroh(waitRelaySecs: 20);
       _log('endpoint_id=${probe.endpointId}');
       _log('relay_url=${probe.relayUrl} connected=${probe.relayConnected}');
-      _log('direct_addrs=${probe.directAddrs.map(_mask).join(",")}');
+      _log('direct_addrs=${probe.directAddrs.map(maskPublicAddr).join(",")}');
       _log('bound_sockets=${probe.boundSockets.join(",")}');
       _log(
         'elapsed_ms=${probe.elapsedMs} call_count=${probe.callCount} '

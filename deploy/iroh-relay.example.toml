@@ -2,10 +2,12 @@
 #
 # Copy to `iroh-relay.local.toml` (git-ignored) and change the two lines
 # marked CHANGE ME. Keys were checked against the iroh-relay 1.4.1 source
-# (`iroh-relay/src/main.rs`, struct `Config`); the relay ignores nothing
-# silently except a *missing file*: if the path given to `--config-path` does
-# not exist it starts with built-in defaults (open access, no rate limit), so
-# check the start-up log after the first deployment.
+# (`iroh-relay/src/main.rs`, struct `Config`). The relay fails open twice:
+# if the path given to `--config-path` (not `--config`) does not exist it
+# starts with built-in defaults (open access, no rate limit), and it silently
+# ignores misspelt keys and sections. docker-compose.yml does not use this
+# file but relay/iroh-relay.toml.template, which relay/entrypoint.sh checks
+# before starting the relay; keep the two in step.
 
 # Relay HTTP listener. With TLS configured it only serves the captive-portal
 # probe; the relay protocol itself is served on the HTTPS listener below.

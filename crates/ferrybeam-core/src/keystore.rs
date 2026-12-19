@@ -7,8 +7,7 @@
 //! being readable by the current user only.
 
 use std::{
-    fmt,
-    fs,
+    fmt, fs,
     io::Write,
     path::{Path, PathBuf},
 };
@@ -281,7 +280,10 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         load_or_create(dir.path(), &PlainKeyProtector).unwrap();
-        let mode = fs::metadata(key_file_path(dir.path())).unwrap().permissions().mode();
+        let mode = fs::metadata(key_file_path(dir.path()))
+            .unwrap()
+            .permissions()
+            .mode();
         assert_eq!(mode & 0o777, 0o600);
     }
 
