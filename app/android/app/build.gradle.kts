@@ -68,6 +68,28 @@ android {
         versionName = flutter.versionName
         buildConfigField("boolean", "FB_TEST_HOOKS", fbTestHooks.toString())
         buildConfigField("String", "FB_DEV_APPLICATION_ID", "\"$fbDevApplicationId\"")
+
+        // Native code only for the ABIs Flutter is built for (`--target-platform`, e.g. the
+        // release workflow's android-arm,android-arm64). The Flutter plugin sets every ABI it
+        // supports, x86_64 included, so plugins' own x86_64 libraries (ML Kit) would end up in
+        // lib/x86_64 next to no Flutter or Rust library, and an x86_64 device (Chromebook,
+        // emulator) would pick that ABI and crash at launch instead of running the ARM code.
+        // Set here, in defaultConfig, so it replaces the plugin's list instead of adding to it.
+        val flutterAbis = (findProperty("target-platform") as String?)
+            ?.split(",")
+            ?.mapNotNull {
+                mapOf(
+                    "android-arm" to "armeabi-v7a",
+                    "android-arm64" to "arm64-v8a",
+                    "android-x64" to "x86_64",
+                )[it.trim()]
+            }
+        if (!flutterAbis.isNullOrEmpty()) {
+            ndk {
+                abiFilters.clear()
+                abiFilters += flutterAbis
+            }
+        }
     }
 
     // Name and icon of the test-hooks app. Build-type source sets win over
@@ -96,14 +118,6 @@ android {
 
     buildTypes {
         release {
-            // ARM only, matching `--target-platform android-arm,android-arm64`. Without
-            // this, plugins' own x86_64 libraries (ML Kit) end up in lib/x86_64 next to no
-            // Flutter or Rust library, and an x86_64 device (Chromebook, emulator) would
-            // pick that ABI and crash at launch instead of running the ARM code.
-            ndk {
-                abiFilters.clear()
-                abiFilters += listOf("armeabi-v7a", "arm64-v8a")
-            }
             signingConfig = if (releaseKey.isEmpty) {
                 signingConfigs.getByName("debug")
             } else {
