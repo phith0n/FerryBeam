@@ -1,0 +1,256 @@
+import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../backend/backend.dart';
+import '../../l10n/gen/l10n.dart';
+import '../../platform/platform_services.dart';
+import '../../state/app_controller.dart';
+import '../format.dart';
+import '../scope.dart';
+import 'file_kind.dart';
+import 'image_viewer.dart';
+
+/// After saving a file larger than this outside FerryBeam, the user is
+/// offered to delete FerryBeam's own copy.
+const exportPromptBytes = 100 * 1024 * 1024;
+
+/// What the user can do with a file on the timeline: open it, save it
+/// elsewhere, hand it to another app, drag it out (computers).
+///
+/// Received files live in FerryBeam's own storage. Saving or dragging out
+/// always copies; FerryBeam's copy stays until the user deletes it.
+abstract final class FileActions {
+  /// Tap on a file: pictures open in FerryBeam's viewer, everything else in
+  /// the system's viewer (Quick Look on iPhone and Mac, the default app on
+  /// Android and Windows).
+  static Future<void> open(BuildContext context, FileItem item) async {
+    if (isImageFile(item.name, item.mime) && viewablePath(item) != null) {
+      await ImageViewer.show(context, item);
+      return;
+    }
+    final file = receivedFile(item);
+    if (file == null) return;
+    await preview(context, item, file);
+  }
+
+  /// The system's viewer for [file]; offers "open with" when there is none.
+  static Future<void> preview(
+    BuildContext context,
+    FileItem item,
+    LocalFile file,
+  ) async {
+    final platform = AppScope.platformOf(context);
+    if (defaultTargetPlatform == TargetPlatform.windows &&
+        isProgramFile(file.name)) {
+      await _programWarning(context, item);
+      return;
+    }
+    final result = await _guard(() => platform.preview(file));
+    if (!context.mounted) return;
+    switch (result) {
+      case OpenResult.opened:
+        return;
+      case OpenResult.noApp:
+        await _noAppDialog(context, item, file);
+      case OpenResult.failed || null:
+        _snack(context, L10n.of(context).fileOpenFailed);
+    }
+  }
+
+  /// "Open with another app".
+  static Future<void> openWith(BuildContext context, FileItem item) async {
+    final file = receivedFile(item);
+    if (file == null) return;
+    final result = await _guard(
+      () => AppScope.platformOf(context).openWith(file),
+    );
+    if (!context.mounted) return;
+    if (result == null || result == OpenResult.failed) {
+      _snack(context, L10n.of(context).fileOpenFailed);
+    }
+  }
+
+  /// Save a copy outside FerryBeam: the photo library or Files on a phone,
+  /// a "Save as" dialog (starting in Downloads) on a computer.
+  static Future<void> save(BuildContext context, FileItem item) async {
+    final file = receivedFile(item);
+    if (file == null) return;
+    final l = L10n.of(context);
+    final platform = AppScope.platformOf(context);
+    final app = AppScope.read(context);
+    final messenger = ScaffoldMessenger.of(context);
+    String done;
+    if (platform.isDesktop) {
+      final dest = await _guard(() => platform.pickSaveLocation(file.name));
+      if (dest == null) return;
+      final copied = await _guard(() async {
+        await platform.copyOut(file.path, dest);
+        return true;
+      });
+      if (copied != true) {
+        _show(messenger, l.fileSaveFailed);
+        return;
+      }
+      done = l.fileSavedDone;
+    } else {
+      final result = await _guard(() => platform.saveToPhone(file));
+      if (result == null) {
+        _show(messenger, l.fileSaveFailed);
+        return;
+      }
+      if (!result.saved) return;
+      done = result.savedTo == SavedTo.photos
+          ? l.fileSavedToPhotos
+          : l.fileSavedDone;
+    }
+    await app.markSaved(item.id);
+    if (!context.mounted) return;
+    await _afterExport(context, item, done);
+  }
+
+  /// Computers: drag the file out of the window (to the desktop or a
+  /// folder). Called when a mouse drag starts on the file.
+  static Future<void> dragOut(BuildContext context, FileItem item) async {
+    final platform = AppScope.platformOf(context);
+    final file = receivedFile(item);
+    if (file == null || !platform.canDragOut) return;
+    final copied = await _guard(() => platform.dragOut(file));
+    if (copied != true || !context.mounted) return;
+    await AppScope.read(context).markSaved(item.id);
+    if (!context.mounted) return;
+    await _afterExport(context, item, L10n.of(context).fileSavedDone);
+  }
+
+  /// Large files: offer to free FerryBeam's copy right away. Smaller ones:
+  /// just say it worked.
+  static Future<void> _afterExport(
+    BuildContext context,
+    FileItem item,
+    String done,
+  ) async {
+    final messenger = ScaffoldMessenger.of(context);
+    if (item.size <= exportPromptBytes) {
+      _show(messenger, done);
+      return;
+    }
+    final l = L10n.of(context);
+    final app = AppScope.read(context);
+    final remove = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        key: const ValueKey('export-free-dialog'),
+        content: Text(l.exportFreeSpace(formatBytes(item.size))),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(l.keepInFerryBeam),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(l.deleteFromFerryBeam),
+          ),
+        ],
+      ),
+    );
+    if (remove != true) return;
+    await removeLocal(messenger, l, app, item);
+  }
+
+  /// Deletes FerryBeam's copy of [item] and says so.
+  static Future<void> removeLocal(
+    ScaffoldMessengerState messenger,
+    L10n l,
+    AppController app,
+    FileItem item,
+  ) async {
+    try {
+      await app.removeLocalFile(item.id);
+      _show(messenger, l.fileRemovedLocal);
+    } catch (_) {
+      _show(messenger, l.fileRemoveFailed);
+    }
+  }
+
+  static Future<void> _noAppDialog(
+    BuildContext context,
+    FileItem item,
+    LocalFile file,
+  ) async {
+    final l = L10n.of(context);
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        key: const ValueKey('no-app-dialog'),
+        title: Text(l.fileNoAppTitle),
+        content: Text(l.fileNoAppBody),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(l.cancel),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, 'save'),
+            child: Text(l.fileSave),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, 'with'),
+            child: Text(l.fileOpenWith),
+          ),
+        ],
+      ),
+    );
+    if (!context.mounted) return;
+    switch (choice) {
+      case 'with':
+        await openWith(context, item);
+      case 'save':
+        await save(context, item);
+    }
+  }
+
+  static Future<void> _programWarning(
+    BuildContext context,
+    FileItem item,
+  ) async {
+    final l = L10n.of(context);
+    final saveIt = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        key: const ValueKey('program-dialog'),
+        title: Text(l.fileProgramTitle),
+        content: Text(l.fileProgramBody),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(l.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(l.fileSaveAs),
+          ),
+        ],
+      ),
+    );
+    if (saveIt != true || !context.mounted) return;
+    await save(context, item);
+  }
+
+  /// Runs a platform call; a thrown error becomes null.
+  static Future<T?> _guard<T>(Future<T> Function() body) async {
+    try {
+      return await body();
+    } catch (e) {
+      debugPrint('FerryBeam: file action failed: $e');
+      return null;
+    }
+  }
+
+  static void _snack(BuildContext context, String text) =>
+      _show(ScaffoldMessenger.of(context), text);
+
+  static void _show(ScaffoldMessengerState messenger, String text) {
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text)));
+  }
+}

@@ -48,6 +48,64 @@ class TransferStatus {
   final double? progress;
 }
 
+/// A finished file in FerryBeam's own storage, as handed to the system to
+/// preview, open, save or drag out. [path] must be a completed file inside
+/// that storage (never a `.fbpart`); the native side checks it again
+/// against the root given to [PlatformServices.setFilesRoot].
+@immutable
+class LocalFile {
+  const LocalFile({
+    required this.path,
+    required this.name,
+    required this.mime,
+    required this.size,
+  });
+
+  final String path;
+
+  /// The name the user knows the file by (suggested when saving).
+  final String name;
+  final String mime;
+  final int size;
+}
+
+/// How handing a file to the system went.
+enum OpenResult {
+  /// Shown or opened.
+  opened,
+
+  /// No preview and no app for this kind of file: offer "open with".
+  noApp,
+
+  /// Refused or failed (outside FerryBeam's storage, gone, system error).
+  failed,
+}
+
+/// Where a phone saved a file.
+enum SavedTo { photos, files }
+
+/// What the user did with a phone's save sheet.
+@immutable
+class PhoneSave {
+  const PhoneSave(this.savedTo);
+
+  /// Null when the user cancelled.
+  final SavedTo? savedTo;
+
+  bool get saved => savedTo != null;
+}
+
+/// Free and total bytes of the volume holding a directory.
+@immutable
+class DiskSpace {
+  const DiskSpace({required this.free, required this.total});
+
+  final int free;
+  final int total;
+
+  double get freeFraction => total <= 0 ? 1 : free / total;
+}
+
 /// Everything the UI needs from the host platform that is not the backend.
 ///
 /// The widgets depend on this interface only; tests use
@@ -85,6 +143,45 @@ abstract class PlatformServices {
 
   /// Shows the file in the system file manager (desktop).
   Future<void> reveal(String path);
+
+  // Received files (all platforms) ------------------------------------------
+
+  /// Tells the native side where FerryBeam keeps received files; preview,
+  /// open, save and drag-out refuse any path outside it. Only the first
+  /// call counts.
+  Future<void> setFilesRoot(String root);
+
+  /// Shows the file with the system's viewer: Quick Look on iOS and macOS,
+  /// the default app on Android (`ACTION_VIEW`, read access to this one
+  /// file only) and Windows.
+  Future<OpenResult> preview(LocalFile file);
+
+  /// Lets the user pick another app for the file: the share sheet on iOS,
+  /// a chooser on Android, an app picker on macOS, "Open with" on Windows.
+  Future<OpenResult> openWith(LocalFile file);
+
+  /// Phones: images and videos go to the photo library, anything else
+  /// through the system's "Save to Files" sheet (or the share sheet).
+  Future<PhoneSave> saveToPhone(LocalFile file);
+
+  /// Computers: the system "Save as" dialog, starting in Downloads. Returns
+  /// the chosen path or null when cancelled.
+  Future<String?> pickSaveLocation(String suggestedName);
+
+  /// Computers: copies [source] to [destination], keeping extended
+  /// attributes (on macOS the quarantine mark the core put on a received
+  /// file), replacing what the user agreed to replace in the dialog.
+  Future<void> copyOut(String source, String destination);
+
+  /// Files can be dragged out of the window to the desktop or a folder.
+  bool get canDragOut;
+
+  /// Starts dragging [file] out of the window; call while the mouse button
+  /// is down. Completes with true once a copy was made somewhere.
+  Future<bool> dragOut(LocalFile file);
+
+  /// Free and total space of the volume holding [path], or null if unknown.
+  Future<DiskSpace?> diskSpace(String path);
 
   /// Wraps [child] so files dragged onto it are reported. Platforms without
   /// drag-and-drop return [child] unchanged.
@@ -197,6 +294,54 @@ class NoopPlatformServices implements PlatformServices {
     simulateDrop = onDrop;
     return child;
   }
+
+  String? filesRoot;
+  final List<String> previewed = [];
+  final List<String> openedWith = [];
+  final List<String> savedToPhone = [];
+  final List<(String, String)> copiedOut = [];
+  OpenResult previewResult = OpenResult.opened;
+  PhoneSave phoneSaveResult = const PhoneSave(SavedTo.files);
+  String? saveLocation;
+  bool dragOutResult = false;
+  DiskSpace? space;
+
+  @override
+  Future<void> setFilesRoot(String root) async => filesRoot ??= root;
+
+  @override
+  Future<OpenResult> preview(LocalFile file) async {
+    previewed.add(file.path);
+    return previewResult;
+  }
+
+  @override
+  Future<OpenResult> openWith(LocalFile file) async {
+    openedWith.add(file.path);
+    return OpenResult.opened;
+  }
+
+  @override
+  Future<PhoneSave> saveToPhone(LocalFile file) async {
+    savedToPhone.add(file.path);
+    return phoneSaveResult;
+  }
+
+  @override
+  Future<String?> pickSaveLocation(String suggestedName) async => saveLocation;
+
+  @override
+  Future<void> copyOut(String source, String destination) async =>
+      copiedOut.add((source, destination));
+
+  @override
+  bool get canDragOut => isDesktop;
+
+  @override
+  Future<bool> dragOut(LocalFile file) async => dragOutResult;
+
+  @override
+  Future<DiskSpace?> diskSpace(String path) async => space;
 
   @override
   Future<bool> autostartEnabled() async => autostart;

@@ -122,6 +122,10 @@ Future<void> main(List<String> args) async {
       !File('${config.dataDir}${Platform.pathSeparator}identity.key')
           .existsSync();
   await controller.init(config);
+  // Previews and exports only ever reach files below this directory; the
+  // native side refuses anything else.
+  final filesRoot = backend.filesRoot;
+  if (filesRoot != null) await platform.setFilesRoot(filesRoot);
   if (freshInstall && kOfficialRelay.isNotEmpty) {
     // "Automatic" means the official relay in builds that have one.
     await controller.updateConnection(

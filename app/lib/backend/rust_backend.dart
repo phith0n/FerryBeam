@@ -199,6 +199,30 @@ class RustBackend implements FerryBeamBackend {
   Future<void> delete(ItemId item) =>
       _call((n) => n.delete(id: itemIdToCore(item)));
 
+  // Internal storage. TODO(core-storage): wire to the bridge once the core's
+  // storage interface lands (docs/core-api.md); until then these report
+  // `unsupported` and the UI hides what needs them.
+  static const _notYet = BackendException(
+    'unsupported',
+    'internal storage is not in this core yet',
+  );
+
+  @override
+  String? get filesRoot => null;
+
+  @override
+  Future<void> markSaved(ItemId item) async {}
+
+  @override
+  Future<void> removeLocalFile(ItemId item) async => throw _notYet;
+
+  @override
+  Future<StorageUsage> storageUsage() async => throw _notYet;
+
+  @override
+  Future<int> purgeFiles({Duration? olderThan, bool onlySaved = false}) async =>
+      throw _notYet;
+
   @override
   Future<NodeSettings> settings() =>
       _call((n) async => settingsFromCore(await n.settings()));

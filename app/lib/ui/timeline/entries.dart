@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../backend/backend.dart';
@@ -5,6 +8,8 @@ import '../../backend/connection_choice.dart';
 import '../../l10n/gen/l10n.dart';
 import '../../state/app_controller.dart';
 import '../../theme/theme.dart';
+import '../files/file_actions.dart';
+import '../files/file_kind.dart';
 import '../format.dart';
 import '../scope.dart';
 import '../shell.dart';
@@ -176,6 +181,9 @@ class _EntryMenu extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l = L10n.of(context);
+    final desktop = AppScope.platformOf(context).isDesktop;
+    final file = item;
+    final received = file is FileItem && receivedFile(file) != null;
     return PopupMenuButton<String>(
       tooltip: l.moreActions,
       icon: const Icon(Icons.more_horiz, size: 18),
@@ -185,16 +193,29 @@ class _EntryMenu extends StatelessWidget {
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
       ),
       onSelected: (value) async {
-        if (value == 'copy') {
-          onCopy?.call();
-        } else if (value == 'delete') {
-          final app = AppScope.read(context);
-          if (await _confirmDelete(context)) await app.delete(item.id);
+        switch (value) {
+          case 'copy':
+            onCopy?.call();
+          case 'save' when file is FileItem:
+            await FileActions.save(context, file);
+          case 'with' when file is FileItem:
+            await FileActions.openWith(context, file);
+          case 'delete':
+            final app = AppScope.read(context);
+            if (await _confirmDelete(context)) await app.delete(item.id);
         }
       },
       itemBuilder: (context) => [
         if (onCopy != null)
           PopupMenuItem(value: 'copy', height: 40, child: Text(l.copy)),
+        if (received) ...[
+          PopupMenuItem(
+            value: 'save',
+            height: 40,
+            child: Text(desktop ? l.fileSaveAs : l.fileSave),
+          ),
+          PopupMenuItem(value: 'with', height: 40, child: Text(l.fileOpenWith)),
+        ],
         PopupMenuItem(value: 'delete', height: 40, child: Text(l.delete)),
       ],
     );
@@ -263,56 +284,168 @@ class FileEntryCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.fb;
+    final platform = AppScope.platformOf(context);
     final asking = item.state == FileState.awaitingRelayConfirm;
     final broken =
         item.state == FileState.sourceUnavailable ||
         item.state == FileState.failed;
+    final image = isImageFile(item.name, item.mime);
+    final path = viewablePath(item);
+    final received = receivedFile(item) != null;
+    // Pictures open in FerryBeam's viewer (also ones sent from here);
+    // other files only when received, in the system's viewer.
+    final openable = (image && path != null) || received;
+    final thumbnail = image && path != null && item.size <= thumbnailMaxBytes;
 
-    return Container(
+    final row = Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          width: 38,
+          height: 38,
+          decoration: BoxDecoration(
+            color: mine ? c.raised.withValues(alpha: 0.6) : c.fog,
+            borderRadius: BorderRadius.circular(FbShape.control),
+          ),
+          child: Icon(
+            fileIconData(item.mime, item.name),
+            size: 20,
+            color: broken ? c.inkFaint : c.inkSoft,
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 1),
+                child: Text(
+                  item.name,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: context.text.titleSmall!.copyWith(
+                    color: broken ? c.inkSoft : c.ink,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 3),
+              _FileStatus(item: item),
+            ],
+          ),
+        ),
+        _EntryMenu(item: item),
+      ],
+    );
+
+    final radius = BorderRadius.circular(FbShape.entry);
+    Widget card = Container(
       decoration: _entryDecoration(context, mine: mine).copyWith(
         border: asking ? Border.all(color: c.relay, width: 1.2) : null,
       ),
-      padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            width: 38,
-            height: 38,
-            decoration: BoxDecoration(
-              color: mine ? c.raised.withValues(alpha: 0.6) : c.fog,
-              borderRadius: BorderRadius.circular(FbShape.control),
-            ),
-            child: Icon(
-              fileIconData(item.mime, item.name),
-              size: 20,
-              color: broken ? c.inkFaint : c.inkSoft,
-            ),
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          key: ValueKey('file-${item.id.author}-${item.id.seq}'),
+          borderRadius: radius,
+          onTap: openable ? () => FileActions.open(context, item) : null,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
+            child: thumbnail
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8, bottom: 10),
+                        child: _Thumbnail(path: path, name: item.name),
+                      ),
+                      row,
+                    ],
+                  )
+                : row,
           ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.only(top: 1),
-                  child: Text(
-                    item.name,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: context.text.titleSmall!.copyWith(
-                      color: broken ? c.inkSoft : c.ink,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 3),
-                _FileStatus(item: item),
-              ],
-            ),
-          ),
-          _EntryMenu(item: item),
-        ],
+        ),
       ),
+    );
+    if (received && platform.canDragOut) {
+      card = _DragOutSource(item: item, child: card);
+    }
+    return card;
+  }
+}
+
+/// A picture's preview on its card, decoded small by Flutter itself. Falls
+/// back to nothing (the icon row stays) when the format is not readable.
+class _Thumbnail extends StatelessWidget {
+  const _Thumbnail({required this.path, required this.name});
+
+  final String path;
+  final String name;
+
+  static const _width = 280.0;
+  static const _height = 180.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final ratio = MediaQuery.devicePixelRatioOf(context);
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(FbShape.control),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: _width, maxHeight: _height),
+        child: Image.file(
+          File(path),
+          key: const ValueKey('thumbnail'),
+          width: _width,
+          height: _height,
+          fit: BoxFit.cover,
+          cacheWidth: (_width * ratio * 1.5).round(),
+          filterQuality: FilterQuality.medium,
+          semanticLabel: name,
+          errorBuilder: (context, error, _) => const SizedBox.shrink(),
+        ),
+      ),
+    );
+  }
+}
+
+/// Computers: dragging a received file with the mouse takes a copy of it
+/// out of the window, to the desktop or a folder. The drag itself is run by
+/// the system (`dragOut`), which needs the mouse button still down.
+class _DragOutSource extends StatefulWidget {
+  const _DragOutSource({required this.item, required this.child});
+
+  final FileItem item;
+  final Widget child;
+
+  @override
+  State<_DragOutSource> createState() => _DragOutSourceState();
+}
+
+class _DragOutSourceState extends State<_DragOutSource> {
+  Offset? _down;
+  bool _started = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Listener(
+      onPointerDown: (event) {
+        if (event.kind == PointerDeviceKind.mouse &&
+            event.buttons == kPrimaryMouseButton) {
+          _down = event.position;
+          _started = false;
+        }
+      },
+      onPointerMove: (event) {
+        final down = _down;
+        if (down == null || _started) return;
+        if ((event.position - down).distance < 8) return;
+        _started = true;
+        _down = null;
+        FileActions.dragOut(context, widget.item);
+      },
+      onPointerUp: (_) => _down = null,
+      onPointerCancel: (_) => _down = null,
+      child: MouseRegion(cursor: SystemMouseCursors.click, child: widget.child),
     );
   }
 }
@@ -566,12 +699,18 @@ class _FileStatus extends StatelessWidget {
                 Flexible(child: line(l.fileSaved(size))),
               ],
             ),
-            if (platform.isDesktop && item.localPath != null)
+            if (item.localPath != null)
               actions([
-                TextButton(
+                OutlinedButton.icon(
                   style: compact(null),
-                  onPressed: () => platform.reveal(item.localPath!),
-                  child: Text(l.showInFolder),
+                  onPressed: () => FileActions.save(context, item),
+                  icon: Icon(
+                    platform.isDesktop
+                        ? Icons.save_alt_rounded
+                        : Icons.download_rounded,
+                    size: 16,
+                  ),
+                  label: Text(platform.isDesktop ? l.fileSaveAs : l.fileSave),
                 ),
               ]),
           ],

@@ -8,6 +8,7 @@ import 'package:flutter/widgets.dart';
 import 'package:pasteboard/pasteboard.dart';
 
 import '../dev/flags.dart';
+import '../ui/files/file_kind.dart';
 import 'platform_services.dart';
 
 /// [PlatformServices] for the real Windows, macOS, Android and iOS apps.
@@ -211,6 +212,121 @@ class RealPlatformServices implements PlatformServices {
     } else if (Platform.isMacOS) {
       await Process.start('/usr/bin/open', ['-R', path]);
     }
+  }
+
+  // ------------------------------------------------------- received files
+
+  /// The channel that owns file handling on this platform.
+  MethodChannel? get _files => Platform.isAndroid
+      ? _android
+      : Platform.isIOS
+      ? _ios
+      : _desktopOs
+      ? _desktop
+      : null;
+
+  Map<String, Object?> _fileArgs(LocalFile file) => {
+    'path': file.path,
+    'name': file.name,
+    'mime': file.mime,
+    'kind': isImageFile(file.name, file.mime)
+        ? 'image'
+        : isVideoFile(file.name, file.mime)
+        ? 'video'
+        : 'file',
+  };
+
+  static OpenResult _openResult(String? raw) => switch (raw) {
+    'opened' => OpenResult.opened,
+    'noApp' => OpenResult.noApp,
+    _ => OpenResult.failed,
+  };
+
+  @override
+  Future<void> setFilesRoot(String root) async {
+    await _files?.invokeMethod<void>('setFilesRoot', {'root': root});
+  }
+
+  @override
+  Future<OpenResult> preview(LocalFile file) async {
+    final channel = _files;
+    if (channel == null) return OpenResult.failed;
+    return _openResult(
+      await channel.invokeMethod<String>('previewFile', _fileArgs(file)),
+    );
+  }
+
+  @override
+  Future<OpenResult> openWith(LocalFile file) async {
+    final channel = _files;
+    if (channel == null) return OpenResult.failed;
+    return _openResult(
+      await channel.invokeMethod<String>('openWith', _fileArgs(file)),
+    );
+  }
+
+  @override
+  Future<PhoneSave> saveToPhone(LocalFile file) async {
+    final channel = Platform.isAndroid
+        ? _android
+        : Platform.isIOS
+        ? _ios
+        : null;
+    if (channel == null) {
+      throw UnsupportedError('saveToPhone is for Android and iOS');
+    }
+    final where = await channel.invokeMethod<String>(
+      'saveToPhone',
+      _fileArgs(file),
+    );
+    return PhoneSave(switch (where) {
+      'photos' => SavedTo.photos,
+      'files' => SavedTo.files,
+      _ => null,
+    });
+  }
+
+  @override
+  Future<String?> pickSaveLocation(String suggestedName) async {
+    if (!_desktopOs) return null;
+    final downloads = await _desktop.invokeMethod<String>('downloadsDirectory');
+    final location = await getSaveLocation(
+      suggestedName: suggestedName,
+      initialDirectory: downloads,
+    );
+    return location?.path;
+  }
+
+  /// Native on both computers: on macOS `copyfile` keeps the quarantine
+  /// mark (and every other extended attribute); on Windows `CopyFileW`
+  /// keeps alternate data streams such as the mark of the web.
+  @override
+  Future<void> copyOut(String source, String destination) async {
+    if (!_desktopOs) throw UnsupportedError('copyOut is for computers');
+    await _desktop.invokeMethod<void>('copyOut', {
+      'source': source,
+      'destination': destination,
+    });
+  }
+
+  @override
+  bool get canDragOut => _desktopOs;
+
+  @override
+  Future<bool> dragOut(LocalFile file) async {
+    if (!_desktopOs) return false;
+    return await _desktop.invokeMethod<bool>('dragOut', _fileArgs(file)) ??
+        false;
+  }
+
+  @override
+  Future<DiskSpace?> diskSpace(String path) async {
+    final raw = await _files?.invokeMapMethod<String, Object?>('diskSpace', {
+      'path': path,
+    });
+    final free = raw?['free'], total = raw?['total'];
+    if (free is! int || total is! int || total <= 0) return null;
+    return DiskSpace(free: free, total: total);
   }
 
   @override

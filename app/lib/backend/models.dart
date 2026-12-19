@@ -266,6 +266,7 @@ class FileItem extends TimelineItem {
     PeerConnection? via,
     bool clearVia = false,
     String? localPath,
+    bool clearLocalPath = false,
     String? error,
     bool clearError = false,
   }) => FileItem(
@@ -280,9 +281,30 @@ class FileItem extends TimelineItem {
     received: received ?? this.received,
     bytesPerSecond: bytesPerSecond ?? this.bytesPerSecond,
     via: clearVia ? null : (via ?? this.via),
-    localPath: localPath ?? this.localPath,
+    localPath: clearLocalPath ? null : (localPath ?? this.localPath),
     error: clearError ? null : (error ?? this.error),
   );
+}
+
+/// How much space received files take in FerryBeam's own storage, and how
+/// much each cleanup would give back.
+@immutable
+class StorageUsage {
+  const StorageUsage({
+    required this.totalBytes,
+    required this.fileCount,
+    this.olderThan30DaysBytes,
+    this.savedBytes,
+  });
+
+  final int totalBytes;
+  final int fileCount;
+
+  /// What "clear files older than 30 days" frees; null if unknown.
+  final int? olderThan30DaysBytes;
+
+  /// What "clear files you have already saved" frees; null if unknown.
+  final int? savedBytes;
 }
 
 @immutable

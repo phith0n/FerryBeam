@@ -78,6 +78,30 @@ abstract interface class FerryBeamBackend {
   /// `node.delete(item)`: tombstone the entry for the whole circle.
   Future<void> delete(ItemId item);
 
+  // Received files live in FerryBeam's own storage ---------------------------
+
+  /// Directory holding every finished received file (the native side only
+  /// previews or exports paths below it). Null before [start].
+  String? get filesRoot;
+
+  /// Records that the user saved [item] somewhere outside FerryBeam (photo
+  /// library, Files, Save As, dragged out), so "clear saved files" can
+  /// find it.
+  Future<void> markSaved(ItemId item);
+
+  /// Deletes this device's copy of a received file. The entry stays on the
+  /// timeline (on every device) and can be downloaded again while another
+  /// device still has the file.
+  Future<void> removeLocalFile(ItemId item);
+
+  /// Space taken by received files.
+  Future<StorageUsage> storageUsage();
+
+  /// Deletes this device's copies of received files: those received more
+  /// than [olderThan] ago, and/or only those already saved elsewhere.
+  /// Returns the bytes freed. Transfers in progress are not touched.
+  Future<int> purgeFiles({Duration? olderThan, bool onlySaved = false});
+
   /// Files at least this large ask before they travel over a relay under
   /// the `default` policy (the core's `Tuning::relay_confirm_threshold`).
   int get relayConfirmThreshold;

@@ -307,6 +307,65 @@ class FakeBackend implements FerryBeamBackend {
     _events.add(const TimelineChanged());
   }
 
+  /// Received files the user saved elsewhere ([markSaved]).
+  final saved = <ItemId>{};
+
+  @override
+  String? get filesRoot => _started ? _settings.downloadDir : null;
+
+  @override
+  Future<void> markSaved(ItemId item) async => saved.add(item);
+
+  @override
+  Future<void> removeLocalFile(ItemId item) async {
+    final file = _file(item);
+    if (file == null || file.state != FileState.done) return;
+    _dropLocal(file);
+    _events.add(const TimelineChanged());
+  }
+
+  void _dropLocal(FileItem file) {
+    saved.remove(file.id);
+    _replace(
+      file.copyWith(state: FileState.remote, received: 0, clearLocalPath: true),
+    );
+  }
+
+  Iterable<FileItem> get _doneFiles =>
+      _items.whereType<FileItem>().where((f) => f.state == FileState.done);
+
+  @override
+  Future<StorageUsage> storageUsage() async {
+    final cutoff = _clock().subtract(const Duration(days: 30));
+    var total = 0, old = 0, savedBytes = 0, count = 0;
+    for (final f in _doneFiles) {
+      total += f.size;
+      count++;
+      if (f.timestamp.isBefore(cutoff)) old += f.size;
+      if (saved.contains(f.id)) savedBytes += f.size;
+    }
+    return StorageUsage(
+      totalBytes: total,
+      fileCount: count,
+      olderThan30DaysBytes: old,
+      savedBytes: savedBytes,
+    );
+  }
+
+  @override
+  Future<int> purgeFiles({Duration? olderThan, bool onlySaved = false}) async {
+    final cutoff = olderThan == null ? null : _clock().subtract(olderThan);
+    var freed = 0;
+    for (final f in _doneFiles.toList()) {
+      if (cutoff != null && !f.timestamp.isBefore(cutoff)) continue;
+      if (onlySaved && !saved.contains(f.id)) continue;
+      freed += f.size;
+      _dropLocal(f);
+    }
+    if (freed > 0) _events.add(const TimelineChanged());
+    return freed;
+  }
+
   @override
   Future<NodeSettings> settings() async => _settings;
 
@@ -379,6 +438,31 @@ class FakeBackend implements FerryBeamBackend {
 
   /// A file entry from a peer. Starts downloading by itself when it is within
   /// the automatic download limit.
+  /// A file from [fromId] that has already been downloaded, received at
+  /// [at] (default now). For tests of what can be done with received files.
+  ItemId simulateReceivedFile(
+    String fromId,
+    String name,
+    int size, {
+    DateTime? at,
+  }) {
+    final id = _nextId(fromId);
+    final separator = _settings.downloadDir.contains('\\') ? '\\' : '/';
+    _append(
+      FileItem(
+        id: id,
+        timestamp: at ?? _clock(),
+        name: name,
+        size: size,
+        mime: _mimeFor(name),
+        state: FileState.done,
+        received: size,
+        localPath: '${_settings.downloadDir}$separator$name',
+      ),
+    );
+    return id;
+  }
+
   ItemId simulateIncomingFile(String fromId, String name, int size) {
     final id = _nextId(fromId);
     _append(

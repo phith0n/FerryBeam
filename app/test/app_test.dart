@@ -9,6 +9,8 @@ import 'package:ferrybeam/launch_options.dart';
 import 'package:ferrybeam/platform/platform_services.dart';
 import 'package:ferrybeam/platform/relay_probe.dart';
 import 'package:ferrybeam/state/app_controller.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -335,36 +337,6 @@ void main() {
   });
 
   group('settings', () {
-    testWidgets('iOS shows where received files are in the Files app', (
-      tester,
-    ) async {
-      final h = await pumpApp(
-        tester,
-        tab: 2,
-        desktop: false,
-        ios: true,
-        size: const Size(400, 2600),
-      );
-      final settings = h.controller.settings!;
-      await h.controller.updateSettings(
-        settings.copyWith(
-          downloadDir: '/var/mobile/Containers/Data/X/Documents',
-        ),
-      );
-      await tester.pump();
-      expect(find.text('Files › On My iPhone › FerryBeam'), findsOneWidget);
-      expect(find.textContaining('/var/mobile'), findsNothing);
-
-      // A folder elsewhere (a test run's --data-dir) is shown as it is.
-      await h.controller.updateSettings(
-        settings.copyWith(downloadDir: '/var/mobile/x/downloads'),
-      );
-      await tester.pump();
-      expect(find.text('/var/mobile/x/downloads'), findsOneWidget);
-
-      await h.close(tester);
-    });
-
     testWidgets('one line by default; advanced settings start closed', (
       tester,
     ) async {
@@ -496,6 +468,390 @@ void main() {
       );
       expect(h.controller.connection!.server, ServerMode.custom);
 
+      await h.close(tester);
+    });
+  });
+
+  group('received files', () {
+    FileItem byName(Harness h, String name) => h.controller.items
+        .whereType<FileItem>()
+        .singleWhere((f) => f.name == name);
+
+    Future<void> tapFile(WidgetTester tester, Harness h, String name) async {
+      final f = byName(h, name);
+      await tester.ensureVisible(
+        find.byKey(ValueKey('file-${f.id.author}-${f.id.seq}')),
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(ValueKey('file-${f.id.author}-${f.id.seq}')));
+      await tester.pump();
+      await tester.pump();
+    }
+
+    testWidgets('tapping a received document opens the system viewer', (
+      tester,
+    ) async {
+      final h = await pumpApp(tester, size: const Size(1200, 2400));
+      await tapFile(tester, h, 'review-deck-v3.pdf');
+      expect(h.platform.previewed, [byName(h, 'review-deck-v3.pdf').localPath]);
+      expect(find.byKey(const ValueKey('no-app-dialog')), findsNothing);
+      await h.close(tester);
+    });
+
+    testWidgets('no app for the file: offers another app', (tester) async {
+      final h = await pumpApp(
+        tester,
+        desktop: false,
+        size: const Size(420, 2400),
+      );
+      h.platform.previewResult = OpenResult.noApp;
+      await tapFile(tester, h, 'review-deck-v3.pdf');
+      expect(find.byKey(const ValueKey('no-app-dialog')), findsOneWidget);
+      await tester.tap(find.text('Open with another app'));
+      await tester.pump();
+      await tester.pump();
+      expect(h.platform.openedWith, [
+        byName(h, 'review-deck-v3.pdf').localPath,
+      ]);
+      await h.close(tester);
+    });
+
+    testWidgets('a picture opens in the viewer; arrows move between them', (
+      tester,
+    ) async {
+      final h = await pumpApp(tester, size: const Size(1200, 2400));
+      await tapFile(tester, h, 'IMG_20261114_164502.jpg');
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byKey(const ValueKey('image-viewer')), findsOneWidget);
+      expect(h.platform.previewed, isEmpty);
+      expect(find.textContaining('1 of 2'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Next'));
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(find.textContaining('2 of 2'), findsOneWidget);
+      expect(find.text('IMG_20261114_164519.jpg'), findsOneWidget);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(find.textContaining('1 of 2'), findsOneWidget);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(find.byKey(const ValueKey('image-viewer')), findsNothing);
+      await h.close(tester);
+    });
+
+    testWidgets('save as on a computer copies the file and remembers it', (
+      tester,
+    ) async {
+      final h = await pumpApp(tester, size: const Size(1200, 2400));
+      h.platform.saveLocation = '/Users/me/Downloads/review-deck-v3.pdf';
+      final file = byName(h, 'review-deck-v3.pdf');
+      await tester.ensureVisible(find.text('review-deck-v3.pdf'));
+      await tester.pump();
+      final button = find.descendant(
+        of: find.byKey(ValueKey('file-${file.id.author}-${file.id.seq}')),
+        matching: find.text('Save as…'),
+      );
+      await tester.tap(button);
+      await tester.pump();
+      await tester.pump();
+      expect(h.platform.copiedOut, [
+        (file.localPath!, '/Users/me/Downloads/review-deck-v3.pdf'),
+      ]);
+      expect(h.backend.saved, contains(file.id));
+      expect(find.text('Saved'), findsOneWidget);
+      // Small file: no offer to delete FerryBeam's copy.
+      expect(find.byKey(const ValueKey('export-free-dialog')), findsNothing);
+      await h.close(tester);
+    });
+
+    testWidgets('a cancelled save dialog changes nothing', (tester) async {
+      final h = await pumpApp(tester, size: const Size(1200, 2400));
+      h.platform.saveLocation = null;
+      final file = byName(h, 'review-deck-v3.pdf');
+      await tester.ensureVisible(find.text('review-deck-v3.pdf'));
+      await tester.pump();
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(ValueKey('file-${file.id.author}-${file.id.seq}')),
+          matching: find.text('Save as…'),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(h.platform.copiedOut, isEmpty);
+      expect(h.backend.saved, isEmpty);
+      await h.close(tester);
+    });
+
+    testWidgets('saving a big file on a phone offers to free the space', (
+      tester,
+    ) async {
+      final h = await pumpApp(
+        tester,
+        desktop: false,
+        size: const Size(420, 2400),
+      );
+      h.platform.phoneSaveResult = const PhoneSave(SavedTo.photos);
+      final id = h.backend.simulateReceivedFile(
+        FakeBackend.phoneId,
+        'holiday.mp4',
+        150 * 1024 * 1024,
+        // Mid-timeline, clear of the composer at the bottom.
+        at: DateTime.now().subtract(const Duration(hours: 3)),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.ensureVisible(find.text('holiday.mp4'));
+      await tester.pump();
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(ValueKey('file-${id.author}-${id.seq}')),
+          matching: find.text('Save'),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(h.platform.savedToPhone, hasLength(1));
+      expect(h.backend.saved, contains(id));
+      expect(find.byKey(const ValueKey('export-free-dialog')), findsOneWidget);
+      expect(
+        find.text('Saved. Delete this file from FerryBeam to free up 150 MB?'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Delete from FerryBeam'));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(_file(h, id).state, FileState.remote);
+      expect(_file(h, id).localPath, isNull);
+      expect(find.text('Deleted from FerryBeam'), findsOneWidget);
+      await h.close(tester);
+    });
+
+    testWidgets('keep after a big export leaves the file alone', (
+      tester,
+    ) async {
+      final h = await pumpApp(
+        tester,
+        desktop: false,
+        size: const Size(420, 2400),
+      );
+      final id = h.backend.simulateReceivedFile(
+        FakeBackend.phoneId,
+        'big.zip',
+        300 * 1024 * 1024,
+        at: DateTime.now().subtract(const Duration(hours: 3)),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.ensureVisible(find.text('big.zip'));
+      await tester.pump();
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(ValueKey('file-${id.author}-${id.seq}')),
+          matching: find.text('Save'),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.text('Keep'));
+      await tester.pump();
+      expect(_file(h, id).state, FileState.done);
+      await h.close(tester);
+    });
+
+    testWidgets('Windows: a program is never opened with one click', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final h = await pumpApp(tester, size: const Size(1200, 2400));
+      final id = h.backend.simulateReceivedFile(
+        FakeBackend.laptopId,
+        'setup.exe',
+        5 * 1024 * 1024,
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.ensureVisible(find.text('setup.exe'));
+      await tester.pump();
+      await tester.tap(find.byKey(ValueKey('file-${id.author}-${id.seq}')));
+      await tester.pump();
+      await tester.pump();
+      expect(find.byKey(const ValueKey('program-dialog')), findsOneWidget);
+      expect(h.platform.previewed, isEmpty);
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const ValueKey('program-dialog')),
+          matching: find.text('Cancel'),
+        ),
+      );
+      await tester.pump();
+      await h.close(tester);
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('a file not received yet does not open', (tester) async {
+      final h = await pumpApp(tester, size: const Size(1200, 2400));
+      final id = h.backend.simulateIncomingFile(
+        FakeBackend.laptopId,
+        'later.pdf',
+        999 * 1024 * 1024 * 3,
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.ensureVisible(find.text('later.pdf'));
+      await tester.pump();
+      await tester.tap(find.byKey(ValueKey('file-${id.author}-${id.seq}')));
+      await tester.pump();
+      expect(h.platform.previewed, isEmpty);
+      await h.close(tester);
+    });
+  });
+
+  group('storage', () {
+    testWidgets('settings show the space used, no download folder', (
+      tester,
+    ) async {
+      final h = await pumpApp(tester, tab: 2, size: const Size(1200, 2600));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Storage'), findsOneWidget);
+      // Seed: a 4.6 MB PDF and two photos of 3.1 and 2.8 MB.
+      expect(find.text('FerryBeam is using 10.5 MB'), findsOneWidget);
+      expect(find.textContaining('3 received files'), findsOneWidget);
+      expect(find.text('Save files to'), findsNothing);
+      await h.close(tester);
+    });
+
+    testWidgets('clearing old files asks first, then frees them', (
+      tester,
+    ) async {
+      final h = await pumpApp(tester, tab: 2, size: const Size(1200, 2600));
+      final old = h.backend.simulateReceivedFile(
+        FakeBackend.laptopId,
+        'old-scan.pdf',
+        20 * 1024 * 1024,
+        at: DateTime.now().subtract(const Duration(days: 45)),
+      );
+      await h.controller.refreshStorage();
+      await tester.pump();
+      await tester.pump();
+
+      await tester.tap(find.byKey(const ValueKey('storage-clear-old')));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('storage-confirm')), findsOneWidget);
+      expect(find.textContaining('This frees up 20.0 MB.'), findsOneWidget);
+
+      // Cancel keeps everything.
+      await tester.tap(find.text('Cancel'));
+      await tester.pump();
+      expect(_file(h, old).state, FileState.done);
+
+      await tester.tap(find.byKey(const ValueKey('storage-clear-old')));
+      await tester.pump();
+      await tester.tap(find.text('Clear'));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(_file(h, old).state, FileState.remote);
+      expect(find.text('Freed up 20.0 MB'), findsOneWidget);
+      // Recent files stay.
+      expect(
+        h.controller.items.whereType<FileItem>().where(
+          (f) => f.state == FileState.done,
+        ),
+        hasLength(3),
+      );
+      await h.close(tester);
+    });
+
+    testWidgets('clearing saved files when none were saved says so', (
+      tester,
+    ) async {
+      final h = await pumpApp(tester, tab: 2, size: const Size(1200, 2600));
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('storage-clear-saved')));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('storage-confirm')), findsNothing);
+      expect(find.text("There's nothing to clear."), findsOneWidget);
+      await h.close(tester);
+    });
+
+    testWidgets('clearing saved files only touches saved ones', (tester) async {
+      final h = await pumpApp(tester, tab: 2, size: const Size(1200, 2600));
+      final pdf = h.controller.items.whereType<FileItem>().singleWhere(
+        (f) => f.name == 'review-deck-v3.pdf',
+      );
+      await h.controller.markSaved(pdf.id);
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('storage-clear-saved')));
+      await tester.pump();
+      expect(find.textContaining('This frees up 4.6 MB.'), findsOneWidget);
+      await tester.tap(find.text('Clear'));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(_file(h, pdf.id).state, FileState.remote);
+      expect(
+        h.controller.items.whereType<FileItem>().where(
+          (f) => f.state == FileState.done,
+        ),
+        hasLength(2),
+      );
+      await h.close(tester);
+    });
+
+    testWidgets('a lot of space used: reminded once on the timeline', (
+      tester,
+    ) async {
+      final h = await pumpApp(tester, size: const Size(1200, 2400));
+      expect(find.byKey(const ValueKey('storage-banner')), findsNothing);
+      h.backend.simulateReceivedFile(
+        FakeBackend.laptopId,
+        'disk-image.iso',
+        6 * 1024 * 1024 * 1024,
+      );
+      await h.controller.refreshStorage();
+      await tester.pump();
+      expect(find.byKey(const ValueKey('storage-banner')), findsOneWidget);
+      expect(find.textContaining('FerryBeam is using 6'), findsOneWidget);
+
+      await tester.tap(find.text('Got it'));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('storage-banner')), findsNothing);
+
+      // Still crowded, but already said once.
+      await h.controller.refreshStorage();
+      await tester.pump();
+      expect(find.byKey(const ValueKey('storage-banner')), findsNothing);
+      await h.close(tester);
+    });
+
+    testWidgets('low space on the device: reminded too', (tester) async {
+      final h = await pumpApp(tester, size: const Size(1200, 2400));
+      h.platform.space = const DiskSpace(free: 5, total: 100);
+      await h.controller.refreshStorage();
+      await tester.pump();
+      expect(find.byKey(const ValueKey('storage-banner')), findsOneWidget);
+      expect(
+        find.textContaining('This device is running out of space'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Clear up space'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('Storage'), findsOneWidget);
       await h.close(tester);
     });
   });

@@ -8,6 +8,7 @@ import '../backend/backend.dart';
 import '../backend/connection_choice.dart';
 import '../backend/relay_limits.dart';
 import '../backend/relay_choice.dart';
+import '../platform/platform_services.dart' show DiskSpace;
 import 'outbox.dart';
 
 /// Something the shell should tell the user about, once.
@@ -194,6 +195,7 @@ class AppController extends ChangeNotifier {
     if (!_ready.isCompleted) _ready.complete();
     _notify();
     unawaited(sweepOutbox());
+    unawaited(refreshStorage());
   }
 
   /// Deletes outbox copies no timeline entry points at any more (entries
@@ -398,6 +400,7 @@ class AppController extends ChangeNotifier {
           item.state == FileState.done &&
           _known[item.id] != FileState.done) {
         _emit(DownloadedNotice(item));
+        unawaited(refreshStorage(throttle: true));
       }
     }
     if (arrivals.isNotEmpty) {
@@ -603,6 +606,140 @@ class AppController extends ChangeNotifier {
     settings = next;
     _notify();
     await backend.setSettings(next);
+  }
+
+  // ------------------------------------------------------------- storage
+
+  /// Free space of the volume holding [NodeConfig.dataDir]; set by the app
+  /// from the platform services. Null in tests that do not care.
+  Future<DiskSpace?> Function(String path)? diskSpaceOf;
+
+  /// Space taken by received files; null until read (or when the backend
+  /// cannot tell).
+  StorageUsage? storage;
+
+  /// Free space of the device, when known.
+  DiskSpace? disk;
+
+  /// The one-time "FerryBeam is using a lot of space" reminder is showing.
+  bool storageReminder = false;
+
+  /// Over this, the user is reminded once that they can clean up.
+  static const storageReminderBytes = 5 * 1024 * 1024 * 1024;
+
+  /// Below this share of free space on the device, likewise.
+  static const lowDiskFraction = 0.10;
+
+  DateTime? _storageReadAt;
+
+  /// Re-reads [storage] and [disk], and decides about the reminder. With
+  /// [throttle], does nothing if the last read was less than a minute ago.
+  Future<void> refreshStorage({bool throttle = false}) async {
+    final now = DateTime.now();
+    if (throttle &&
+        _storageReadAt != null &&
+        now.difference(_storageReadAt!) < const Duration(minutes: 1)) {
+      return;
+    }
+    _storageReadAt = now;
+    try {
+      storage = await backend.storageUsage();
+    } catch (_) {
+      storage = null;
+    }
+    final dir = backend.filesRoot ?? _config?.dataDir;
+    final probe = diskSpaceOf;
+    if (probe != null && dir != null && dir.isNotEmpty) {
+      try {
+        disk = await probe(dir);
+      } catch (_) {
+        disk = null;
+      }
+    }
+    _updateReminder();
+    _notify();
+  }
+
+  bool get _storageCrowded {
+    final used = storage?.totalBytes ?? 0;
+    final lowDisk = (disk?.freeFraction ?? 1) < lowDiskFraction;
+    return used > storageReminderBytes || (lowDisk && used > 0);
+  }
+
+  /// Shown once per time the device gets crowded: remembered in
+  /// `<data dir>/ui-storage.json`, forgotten when it is no longer crowded
+  /// (so it can come back after a later build-up).
+  void _updateReminder() {
+    final crowded = _storageCrowded;
+    final shown = _readStorageFlag();
+    if (crowded && !shown) {
+      storageReminder = true;
+      _writeStorageFlag(true);
+    } else if (!crowded) {
+      storageReminder = false;
+      if (shown) _writeStorageFlag(false);
+    }
+  }
+
+  void dismissStorageReminder() {
+    storageReminder = false;
+    _notify();
+  }
+
+  bool _storageFlagInMemory = false;
+
+  File? get _storageFile {
+    final dir = _config?.dataDir;
+    if (dir == null || dir.isEmpty) return null;
+    return File('$dir${Platform.pathSeparator}ui-storage.json');
+  }
+
+  bool _readStorageFlag() {
+    final file = _storageFile;
+    if (file == null) return _storageFlagInMemory;
+    try {
+      final json = jsonDecode(file.readAsStringSync()) as Map<String, Object?>;
+      return json['reminded'] == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  void _writeStorageFlag(bool reminded) {
+    _storageFlagInMemory = reminded;
+    final file = _storageFile;
+    if (file == null) return;
+    try {
+      file.writeAsStringSync(jsonEncode({'reminded': reminded}));
+    } catch (_) {
+      // Worst case the reminder shows once more.
+    }
+  }
+
+  /// The user saved [item] outside FerryBeam.
+  Future<void> markSaved(ItemId item) async {
+    try {
+      await backend.markSaved(item);
+    } catch (_) {
+      // Only affects "clear saved files" later.
+    }
+    unawaited(refreshStorage());
+  }
+
+  /// Deletes this device's copy of a received file; the entry stays.
+  Future<void> removeLocalFile(ItemId item) async {
+    await backend.removeLocalFile(item);
+    await refreshStorage();
+  }
+
+  /// Clears received files; returns the bytes freed.
+  Future<int> purgeFiles({Duration? olderThan, bool onlySaved = false}) async {
+    final freed = await backend.purgeFiles(
+      olderThan: olderThan,
+      onlySaved: onlySaved,
+    );
+    await refreshStorage();
+    return freed;
   }
 
   /// Files that are moving or waiting, for the foreground-service

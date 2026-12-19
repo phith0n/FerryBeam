@@ -660,9 +660,6 @@ class L10nZh extends L10n {
   String get resume => '继续下载';
 
   @override
-  String get showInFolder => '在文件夹中显示';
-
-  @override
   String filePartial(String progress) {
     return '已下载 $progress';
   }
@@ -674,7 +671,7 @@ class L10nZh extends L10n {
 
   @override
   String fileSaved(String size) {
-    return '$size，已保存';
+    return '$size，已收到';
   }
 
   @override
@@ -784,14 +781,6 @@ class L10nZh extends L10n {
   }
 
   @override
-  String get settingsDownloadDir => '文件保存位置';
-
-  @override
-  String settingsDownloadDirIos(String app) {
-    return '“文件” › 我的 iPhone › $app';
-  }
-
-  @override
   String get settingsServerUrl => '信箱与推送服务器';
 
   @override
@@ -892,4 +881,155 @@ class L10nZh extends L10n {
 
   @override
   String get probeFailed => '网络层没有启动成功';
+
+  @override
+  String get fileSaveAs => '另存为…';
+
+  @override
+  String get fileSave => '保存';
+
+  @override
+  String get fileOpenWith => '用其他应用打开';
+
+  @override
+  String get fileOpenFailed => '没能打开这个文件。';
+
+  @override
+  String get fileNoAppTitle => '这里打不开这个文件';
+
+  @override
+  String get fileNoAppBody => '这台设备上没有能显示这种文件的应用。可以试试用其他应用打开，或者把文件保存下来。';
+
+  @override
+  String get fileProgramTitle => '这是一个程序文件';
+
+  @override
+  String get fileProgramBody =>
+      '为了电脑的安全，FerryBeam 不会直接打开程序。如果你确定它来源可靠，请先保存，再从保存的位置打开。';
+
+  @override
+  String get fileSavedDone => '已保存';
+
+  @override
+  String get fileSavedToPhotos => '已存到相册';
+
+  @override
+  String get fileSaveFailed => '没能保存这个文件。';
+
+  @override
+  String exportFreeSpace(String size) {
+    return '已保存。要从 FerryBeam 里删除这个文件，腾出 $size 空间吗？';
+  }
+
+  @override
+  String get keepInFerryBeam => '保留';
+
+  @override
+  String get deleteFromFerryBeam => '从 FerryBeam 删除';
+
+  @override
+  String get fileRemovedLocal => '已从 FerryBeam 删除';
+
+  @override
+  String get fileRemoveFailed => '没能删除这个文件，请稍后再试。';
+
+  @override
+  String imageCounter(int index, int count) {
+    return '第 $index 张，共 $count 张';
+  }
+
+  @override
+  String get imagePrevious => '上一张';
+
+  @override
+  String get imageNext => '下一张';
+
+  @override
+  String get imageUnreadable => '这张图片无法在这里显示。';
+
+  @override
+  String get imageOpenInSystem => '用系统查看';
+
+  @override
+  String get settingsStorageSection => '存储空间';
+
+  @override
+  String storageUsed(String size) {
+    return 'FerryBeam 占用了 $size';
+  }
+
+  @override
+  String get storageUnknown => '暂时看不到 FerryBeam 占用了多少空间。';
+
+  @override
+  String storageFileCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '收到的 $count 个文件',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String storageDeviceFree(String size) {
+    return '这台设备还剩 $size';
+  }
+
+  @override
+  String get storageExplain => '收到的文件保存在 FerryBeam 里。想放到别处，在文件上点「保存」。';
+
+  @override
+  String get storageExplainDesktop =>
+      '收到的文件保存在 FerryBeam 里。想放到别处，在文件上点「另存为」，或者直接把它拖到桌面或文件夹里。';
+
+  @override
+  String get storageClearOld => '清理 30 天前的文件';
+
+  @override
+  String get storageClearSaved => '清理所有已保存过的文件';
+
+  @override
+  String get storageClearOldTitle => '清理 30 天前的文件？';
+
+  @override
+  String get storageClearOldBody =>
+      '30 天前收到的文件会从这台设备的 FerryBeam 里删除。你另外保存过的那份不受影响。';
+
+  @override
+  String get storageClearSavedTitle => '清理所有已保存过的文件？';
+
+  @override
+  String get storageClearSavedBody =>
+      '已经保存到别处的文件会从这台设备的 FerryBeam 里删除。你保存的那份不受影响。';
+
+  @override
+  String storageFrees(String size) {
+    return '可以腾出 $size。';
+  }
+
+  @override
+  String get storageClear => '清理';
+
+  @override
+  String storageCleared(String size) {
+    return '已腾出 $size';
+  }
+
+  @override
+  String get storageNothing => '没有需要清理的文件。';
+
+  @override
+  String get storageClearFailed => '没能清理，请稍后再试。';
+
+  @override
+  String storageReminder(String size) {
+    return 'FerryBeam 已经占用了 $size。可以在设置里清理旧文件。';
+  }
+
+  @override
+  String get storageReminderLowDisk => '这台设备的空间快用完了。可以在设置里清理 FerryBeam 收到的文件。';
+
+  @override
+  String get storageReminderAction => '去清理';
 }

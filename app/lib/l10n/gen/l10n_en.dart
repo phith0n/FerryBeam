@@ -762,9 +762,6 @@ class L10nEn extends L10n {
   String get resume => 'Resume';
 
   @override
-  String get showInFolder => 'Show in folder';
-
-  @override
   String filePartial(String progress) {
     return '$progress downloaded';
   }
@@ -776,7 +773,7 @@ class L10nEn extends L10n {
 
   @override
   String fileSaved(String size) {
-    return '$size, saved';
+    return '$size, received';
   }
 
   @override
@@ -890,14 +887,6 @@ class L10nEn extends L10n {
   }
 
   @override
-  String get settingsDownloadDir => 'Save files to';
-
-  @override
-  String settingsDownloadDirIos(String app) {
-    return 'Files › On My iPhone › $app';
-  }
-
-  @override
   String get settingsServerUrl => 'Mailbox and push server';
 
   @override
@@ -1000,4 +989,162 @@ class L10nEn extends L10n {
 
   @override
   String get probeFailed => 'The network layer did not start';
+
+  @override
+  String get fileSaveAs => 'Save as…';
+
+  @override
+  String get fileSave => 'Save';
+
+  @override
+  String get fileOpenWith => 'Open with another app';
+
+  @override
+  String get fileOpenFailed => 'The file couldn\'t be opened.';
+
+  @override
+  String get fileNoAppTitle => 'Can\'t open this file here';
+
+  @override
+  String get fileNoAppBody =>
+      'This device has no app that shows this kind of file. You can try another app, or save the file.';
+
+  @override
+  String get fileProgramTitle => 'This file is a program';
+
+  @override
+  String get fileProgramBody =>
+      'To keep your computer safe, FerryBeam doesn\'t open programs directly. If you trust where it came from, save it first and open it from there.';
+
+  @override
+  String get fileSavedDone => 'Saved';
+
+  @override
+  String get fileSavedToPhotos => 'Saved to Photos';
+
+  @override
+  String get fileSaveFailed => 'The file couldn\'t be saved.';
+
+  @override
+  String exportFreeSpace(String size) {
+    return 'Saved. Delete this file from FerryBeam to free up $size?';
+  }
+
+  @override
+  String get keepInFerryBeam => 'Keep';
+
+  @override
+  String get deleteFromFerryBeam => 'Delete from FerryBeam';
+
+  @override
+  String get fileRemovedLocal => 'Deleted from FerryBeam';
+
+  @override
+  String get fileRemoveFailed =>
+      'The file couldn\'t be deleted. Please try again later.';
+
+  @override
+  String imageCounter(int index, int count) {
+    return '$index of $count';
+  }
+
+  @override
+  String get imagePrevious => 'Previous';
+
+  @override
+  String get imageNext => 'Next';
+
+  @override
+  String get imageUnreadable => 'This picture can\'t be shown here.';
+
+  @override
+  String get imageOpenInSystem => 'Open with the system viewer';
+
+  @override
+  String get settingsStorageSection => 'Storage';
+
+  @override
+  String storageUsed(String size) {
+    return 'FerryBeam is using $size';
+  }
+
+  @override
+  String get storageUnknown =>
+      'Can\'t tell how much space FerryBeam is using right now.';
+
+  @override
+  String storageFileCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count received files',
+      one: '1 received file',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String storageDeviceFree(String size) {
+    return '$size free on this device';
+  }
+
+  @override
+  String get storageExplain =>
+      'Files you receive are kept inside FerryBeam. To keep one somewhere else, tap Save on it.';
+
+  @override
+  String get storageExplainDesktop =>
+      'Files you receive are kept inside FerryBeam. To keep one somewhere else, choose Save as on it, or drag it to your desktop or a folder.';
+
+  @override
+  String get storageClearOld => 'Clear files older than 30 days';
+
+  @override
+  String get storageClearSaved => 'Clear all files you\'ve already saved';
+
+  @override
+  String get storageClearOldTitle => 'Clear files older than 30 days?';
+
+  @override
+  String get storageClearOldBody =>
+      'Files received more than 30 days ago will be deleted from FerryBeam on this device. Copies you saved somewhere else stay where they are.';
+
+  @override
+  String get storageClearSavedTitle => 'Clear files you\'ve already saved?';
+
+  @override
+  String get storageClearSavedBody =>
+      'Files you\'ve already saved somewhere else will be deleted from FerryBeam on this device. The copies you saved stay where they are.';
+
+  @override
+  String storageFrees(String size) {
+    return 'This frees up $size.';
+  }
+
+  @override
+  String get storageClear => 'Clear';
+
+  @override
+  String storageCleared(String size) {
+    return 'Freed up $size';
+  }
+
+  @override
+  String get storageNothing => 'There\'s nothing to clear.';
+
+  @override
+  String get storageClearFailed =>
+      'Couldn\'t clear the files. Please try again later.';
+
+  @override
+  String storageReminder(String size) {
+    return 'FerryBeam is using $size. You can clear older files in Settings.';
+  }
+
+  @override
+  String get storageReminderLowDisk =>
+      'This device is running out of space. You can clear files FerryBeam has received in Settings.';
+
+  @override
+  String get storageReminderAction => 'Clear up space';
 }

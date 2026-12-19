@@ -59,6 +59,7 @@ class _FerryBeamAppState extends State<FerryBeamApp> {
   @override
   void initState() {
     super.initState();
+    widget.controller.diskSpaceOf ??= widget.platform.diskSpace;
     final path = widget.options.shotPath;
     if (kTestHooks && path != null) {
       Future<void>.delayed(widget.options.shotDelay, () async {
