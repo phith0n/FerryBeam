@@ -1164,13 +1164,10 @@ class L10nZh extends L10n {
   String get deliveryWaiting => '等待对方上线';
 
   @override
-  String get deliveryMailed => '已发出';
+  String get deliverySent => '已发出';
 
   @override
   String get deliveryDelivered => '已送达';
-
-  @override
-  String get deliveryFetched => '已收到';
 
   @override
   String get deliveryExpired => '未送达';

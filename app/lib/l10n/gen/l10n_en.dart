@@ -1272,13 +1272,10 @@ class L10nEn extends L10n {
   String get deliveryWaiting => 'Waiting for it to come online';
 
   @override
-  String get deliveryMailed => 'Sent';
+  String get deliverySent => 'Sent';
 
   @override
   String get deliveryDelivered => 'Delivered';
-
-  @override
-  String get deliveryFetched => 'Received';
 
   @override
   String get deliveryExpired => 'Not delivered';

@@ -308,7 +308,8 @@ async fn handed_over_files_are_kept_until_every_member_has_them() {
     assert!(ok);
 
     // Fetched by every recipient: now it goes.
-    a.wait_delivery(video_id, &b, DeliveryState::Fetched).await;
+    a.wait_delivery(video_id, &b, DeliveryState::Delivered)
+        .await;
     let copy = a.file(video_id).local_path.unwrap();
     let report = a.cleanup(any_age(), false).unwrap();
     assert_eq!((report.files, report.kept_for_peers), (1, 3));

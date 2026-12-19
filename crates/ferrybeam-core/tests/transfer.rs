@@ -378,8 +378,9 @@ async fn p3_file_comes_from_another_recipient_when_the_author_is_away() {
     c.wait_holds(id).await;
     assert_eq!(c.file_state(id), Some(FileState::Remote));
     // The author learns that beta has the whole file.
-    a.wait_delivery(id, &b, DeliveryState::Fetched).await;
-    a.wait_delivery(id, &c, DeliveryState::Delivered).await;
+    a.wait_delivery(id, &b, DeliveryState::Delivered).await;
+    // Gamma has only the entry: to the user the file is still on its way.
+    a.wait_delivery(id, &c, DeliveryState::Sent).await;
 
     // Delta joins later: not a recipient.
     let d = Peer::start("delta", Opts::relay(&relay)).await;
@@ -410,7 +411,7 @@ async fn p3_file_comes_from_another_recipient_when_the_author_is_away() {
     assert_eq!(hash(&c.file(id).local_path.unwrap()), expected);
     assert!(b.debug_bytes_served() - served >= MB as u64);
     let a = a_stopped.start().await;
-    a.wait_delivery(id, &c, DeliveryState::Fetched).await;
+    a.wait_delivery(id, &c, DeliveryState::Delivered).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -792,7 +793,7 @@ async fn p3_files_sent_to_one_device_reach_only_that_device() {
     assert_eq!(mine.recipients.len(), 1);
     assert_eq!(mine.recipients[0].device, b.id());
     b.wait_file(ids[0], FileState::Done).await;
-    a.wait_delivery(ids[0], &b, DeliveryState::Fetched).await;
+    a.wait_delivery(ids[0], &b, DeliveryState::Delivered).await;
     synced(&[&a, &b, &c]).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(!c.holds(ids[0]), "gamma never hears of it");

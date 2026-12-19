@@ -271,7 +271,7 @@ class FakeBackend implements FerryBeamBackend {
         TextItem(id: id, timestamp: at, text: text),
         recipients: recipients,
         toAll: to.isAll,
-        deliveries: _firstDeliveries(recipients, at),
+        deliveries: _firstDeliveries(recipients, at, file: false),
       ),
     );
     _changed(id);
@@ -307,7 +307,7 @@ class FakeBackend implements FerryBeamBackend {
           ),
           recipients: recipients,
           toAll: to.isAll,
-          deliveries: _firstDeliveries(recipients, at),
+          deliveries: _firstDeliveries(recipients, at, file: true),
         ),
       );
     }
@@ -651,8 +651,13 @@ class FakeBackend implements FerryBeamBackend {
         final d = m.deliveries[deviceId];
         if (d != null &&
             (d.state == DeliveryState.waiting ||
-                d.state == DeliveryState.mailed)) {
-          _setDelivery(m, deviceId, DeliveryState.delivered);
+                d.state == DeliveryState.sent)) {
+          // A file is delivered once the device has all of it.
+          _setDelivery(
+            m,
+            deviceId,
+            m.item is FileItem ? DeliveryState.sent : DeliveryState.delivered,
+          );
         }
       }
     }
@@ -669,9 +674,10 @@ class FakeBackend implements FerryBeamBackend {
     _setDelivery(msg, device, state);
   }
 
-  /// [device] has the whole of the file [item] sent from here ("Received").
-  void simulateFetched(ItemId item, String device) =>
-      simulateDelivery(item, device, DeliveryState.fetched);
+  /// [device] has the whole of the file [item] sent from here
+  /// ("Delivered").
+  void simulateFileDone(ItemId item, String device) =>
+      simulateDelivery(item, device, DeliveryState.delivered);
 
   /// Another device downloading [item] from this one. A finished upload
   /// counts as "Received" by that device, as in the core.
@@ -696,7 +702,7 @@ class FakeBackend implements FerryBeamBackend {
         state,
       ),
     );
-    if (state == UploadState.done) simulateFetched(item, peer);
+    if (state == UploadState.done) simulateFileDone(item, peer);
   }
 
   /// A text from [fromId]: to this device only (the conversation with
@@ -867,8 +873,7 @@ class FakeBackend implements FerryBeamBackend {
     for (final m in _msgs) {
       final d = m.deliveries[deviceId];
       if (d != null &&
-          (d.state == DeliveryState.waiting ||
-              d.state == DeliveryState.mailed)) {
+          (d.state == DeliveryState.waiting || d.state == DeliveryState.sent)) {
         _setDelivery(m, deviceId, DeliveryState.cancelled);
       }
     }
@@ -928,7 +933,11 @@ class FakeBackend implements FerryBeamBackend {
       ? ([..._members.keys.where((id) => id != fromId)]..sort())
       : [selfId];
 
-  Map<String, Delivery> _firstDeliveries(List<String> recipients, DateTime at) {
+  Map<String, Delivery> _firstDeliveries(
+    List<String> recipients,
+    DateTime at, {
+    required bool file,
+  }) {
     final mailbox =
         serverMailbox && _settings.relayPolicy != RelayPolicy.offline;
     return {
@@ -938,9 +947,11 @@ class FakeBackend implements FerryBeamBackend {
           state:
               (_members[r]?.connection ?? PeerConnection.offline) !=
                   PeerConnection.offline
-              ? DeliveryState.delivered
+              // A file reaches a device online at once, but is delivered
+              // only once the device has all of it.
+              ? (file ? DeliveryState.sent : DeliveryState.delivered)
               : mailbox
-              ? DeliveryState.mailed
+              ? DeliveryState.sent
               : DeliveryState.waiting,
           updatedAt: at,
         ),
@@ -1342,7 +1353,7 @@ class FakeBackend implements FerryBeamBackend {
         482 * 1024,
         FileState.local,
         to: [laptopId],
-        states: {laptopId: DeliveryState.fetched},
+        states: {laptopId: DeliveryState.delivered},
       );
       dataset = file(
         laptopId,
@@ -1418,7 +1429,7 @@ class FakeBackend implements FerryBeamBackend {
         364 * mb,
         FileState.local,
         to: [nasId],
-        states: {nasId: DeliveryState.fetched},
+        states: {nasId: DeliveryState.delivered},
       );
       text(
         selfId,
@@ -1438,7 +1449,7 @@ class FakeBackend implements FerryBeamBackend {
         ago(hours: 2),
         zh ? '昨晚的备份做完了吗？' : "Did last night's backup finish?",
         to: [nasId],
-        states: {nasId: DeliveryState.mailed},
+        states: {nasId: DeliveryState.sent},
       );
     }
 
@@ -1458,7 +1469,7 @@ class FakeBackend implements FerryBeamBackend {
         ago(minutes: 40),
         zh ? '今晚坐 18:40 的渡轮回家。' : 'Taking the 18:40 ferry home tonight.',
         all: true,
-        states: {if (hasNas) nasId: DeliveryState.mailed},
+        states: {if (hasNas) nasId: DeliveryState.sent},
       );
     }
 

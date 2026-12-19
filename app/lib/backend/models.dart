@@ -202,21 +202,19 @@ enum FileState {
 }
 
 /// How far one message got to one of the devices it was sent to
-/// (docs/p2p-design.md 6.1). Only moves forward: waiting -> mailed ->
-/// delivered -> fetched; waiting can end as expired, waiting and mailed as
-/// cancelled or refused.
+/// (docs/p2p-design.md 6.1). The same for a text and a file: a file is only
+/// bigger. Only moves forward: waiting -> sent -> delivered; waiting can end
+/// as expired, waiting and sent as cancelled or refused.
 enum DeliveryState {
   /// Not handed to anyone yet ("waiting for it to come online").
   waiting,
 
-  /// In the device's mailbox on the server; the device has not confirmed.
-  mailed,
+  /// On its way: in the device's mailbox on the server, or (a file) the
+  /// device knows of it but does not have all of it yet.
+  sent,
 
-  /// The device confirmed it has the message.
+  /// The device has it (a file: whole and verified).
   delivered,
-
-  /// Files only: the device has the whole file.
-  fetched,
 
   /// Could not be handed over for 30 days; no more tries.
   expired,
@@ -227,8 +225,8 @@ enum DeliveryState {
   /// The device refused it (a defect, or a misbehaving device).
   refused;
 
-  /// The device has the message itself (for a file: at least its entry).
-  bool get reached => this == delivered || this == fetched;
+  /// The device has it.
+  bool get reached => this == delivered;
 
   /// It will not get there any more.
   bool get failed => this == expired || this == refused;

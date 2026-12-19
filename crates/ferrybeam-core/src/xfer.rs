@@ -998,7 +998,7 @@ impl Drop for UploadTracker {
             match self
                 .inner
                 .store
-                .mark_fetched(&self.info.peer, self.info.item.seq)
+                .mark_file_done(&self.info.peer, self.info.item.seq)
             {
                 Ok(changed) => self.inner.deliveries_changed(&changed),
                 Err(e) => warn!("cannot record a delivered file: {e}"),

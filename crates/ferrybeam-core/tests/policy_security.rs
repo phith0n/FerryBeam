@@ -589,7 +589,7 @@ async fn mailbox_envelopes_and_direct_sync_give_the_same_result() {
     let ok = wait_until(LONG, || {
         [first, second].iter().all(|id| {
             a.node.item(*id).unwrap().unwrap().deliveries[0].state
-                == ferrybeam_core::DeliveryState::Mailed
+                == ferrybeam_core::DeliveryState::Sent
         })
     })
     .await;

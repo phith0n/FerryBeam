@@ -2101,23 +2101,17 @@ abstract class L10n {
   /// **'Waiting for it to come online'**
   String get deliveryWaiting;
 
-  /// No description provided for @deliveryMailed.
+  /// No description provided for @deliverySent.
   ///
   /// In en, this message translates to:
   /// **'Sent'**
-  String get deliveryMailed;
+  String get deliverySent;
 
   /// No description provided for @deliveryDelivered.
   ///
   /// In en, this message translates to:
   /// **'Delivered'**
   String get deliveryDelivered;
-
-  /// No description provided for @deliveryFetched.
-  ///
-  /// In en, this message translates to:
-  /// **'Received'**
-  String get deliveryFetched;
 
   /// No description provided for @deliveryExpired.
   ///

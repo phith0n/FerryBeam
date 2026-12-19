@@ -312,9 +312,8 @@ impl ShortItem {
 pub fn delivery_label(s: DeliveryState) -> &'static str {
     match s {
         DeliveryState::Waiting => "等待（对方不在线，未送出）",
-        DeliveryState::Mailed => "已进对方信箱",
+        DeliveryState::Sent => "已发出（在对方信箱里，或文件还在传）",
         DeliveryState::Delivered => "已送达",
-        DeliveryState::Fetched => "已取走文件",
         DeliveryState::Expired => "已过期，未送达",
         DeliveryState::Cancelled => "已取消",
         DeliveryState::Refused => "被拒收",

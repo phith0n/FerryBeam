@@ -199,7 +199,7 @@ pub struct TimelineItem {
 pub struct Recipient { pub device: DeviceId, pub name: String, pub platform: Option<Platform>, pub is_self: bool }
 // name / platform：在册成员取当前值，否则取本机见过的最后一个（从没见过时 name 是 ID 前 8 位、platform 是 None）
 pub struct Delivery  { pub device: DeviceId, pub state: DeliveryState, pub updated_ms: u64 }
-pub enum DeliveryState { Waiting, Mailed, Delivered, Fetched, Expired, Cancelled, Refused }   // JSON：snake_case
+pub enum DeliveryState { Waiting, Sent, Delivered, Expired, Cancelled, Refused }   // JSON：snake_case
 pub enum ItemContent { Text { text: String }, File(FileItem) }
 pub struct FileItem {
     pub name: String,              // 发送方给的原始文件名，仅用于显示（落盘用清洗后的名字）
@@ -222,18 +222,22 @@ pub struct FileItem {
 
 `FileItem.recipients` 已删除（接收名单在 `TimelineItem.recipients`）。
 
-**投递状态**（作者对每条自己发出的消息、每台接收设备各记一个，只前进不后退：`waiting → mailed → delivered → fetched`；
-`waiting` 可以变为 `expired`；`waiting` / `mailed` 可以变为 `cancelled` / `refused`）：
+**投递状态**（作者对每条自己发出的消息、每台接收设备各一个；**文字和文件完全相同**——文件只是大一点，对方拿到完整文件才算送达。
+只前进不后退：`waiting → sent → delivered`；`waiting` 可以变为 `expired`；`waiting` / `sent` 可以变为 `cancelled` / `refused`）：
 
-| 状态 | 含义 | 界面用词（建议） |
+| 状态 | 含义 | 界面用词 |
 |---|---|---|
 | `waiting` | 还没交给任何人 | 等待对方上线 |
-| `mailed` | 已存进对方的服务端信箱，对方还没确认（只走过信箱、双方还没同时在线过的消息一直停在这里） | 已发出 |
-| `delivered` | 对方设备确认收到 | 已送达 |
-| `fetched` | 仅文件：对方已完整拿到文件（从本机，或从别的接收设备拿到后向本机回报） | 已收到 |
+| `sent` | 在路上：在对方的服务端信箱里，或（文件）对方已知道这条消息、但还没拿到完整文件 | 已发出 |
+| `delivered` | 对方已经有了：文字是对方设备确认收到，文件是对方已完整下载并校验通过（从本机，或从别的接收设备拿到后向本机回报） | 已送达 |
 | `expired` | `Tuning::delivery_ttl`（30 天）一直是 `waiting`，不再重试 | 未送达 |
 | `cancelled` | 对方确定不再是成员（已知被移除或退出、准入被作废）、本机换圈 / 开始离开，或消息在送到前被本机删除 / 撤回。对方只是暂时"待定"（11.3）时**不**取消 | 不显示，或"已取消" |
 | `refused` | 对方明确拒收（不应出现：有缺陷或对方不守规矩） | 发送失败 |
+
+**内部步骤**（`deliveries.state`，不对外）：`waiting`(1) → `mailed`(2，进了信箱) → `received`(3，对方回执 `received`；文件只是条目到了) → `done`(4，仅文件，
+对方回报 `file_done` 或本机把整个文件发完)；另有 `expired`(5)、`cancelled`(6)、`refused`(7)。对外：`mailed` → `sent`；`received` 文字 → `delivered`、
+文件 → `sent`；`done` → `delivered`。下文协议部分说的 `mailed` / `delivered`（回执）/ `fetched` 指这些内部步骤：`delivered` 即 `received`，`fetched` 即 `done`。
+（2026-11-19 起；之前对外有 `mailed` 和仅文件的 `fetched`，"已送达"在文件上只表示条目到了，机主认为两种消息含义不一致而改。）
 
 ```rust
 pub struct Conversation {           // conversations() 的一项
@@ -1070,7 +1074,7 @@ async fn main() -> ferrybeam_core::Result<()> {
 | `confirm <id> [--reject]` | `pending_pairing_requests()` / `respond_pairing()`（只能在持有该节点的进程里，见下） |
 | `devices` | `circle()` |
 | `text <内容> [--to <设备>…]` | `send_text(内容, SendTo)` 后 `wait_delivered(几秒)` 再退出 |
-| `send <路径…> [--to <设备>…]` | `send_files(路径, SendTo)`；发送方要保持在线直到各接收设备取走（投递到 `fetched`），所以要么常驻，要么等待 |
+| `send <路径…> [--to <设备>…]` | `send_files(路径, SendTo)`；发送方要保持在线直到各接收设备取走（投递到 `delivered`），所以要么常驻，要么等待 |
 | `timeline [--with <设备> \| --to-all] [--limit] [--before]` | `timeline(Scope, …)` |
 | `delete [--everywhere]` | `delete()` / `delete_everywhere()` |
 | `download / cancel / confirm-relay` | 同名方法；`download` 后等 `TransferProgress{state: done}` |

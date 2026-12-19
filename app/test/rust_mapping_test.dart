@@ -234,7 +234,7 @@ void main() {
             ),
           ],
           deliveries: [
-            FbDelivery(device: _b, state: 'mailed', updatedMs: 1794730797100),
+            FbDelivery(device: _b, state: 'sent', updatedMs: 1794730797100),
           ],
           text: 'hi',
         ),
@@ -243,7 +243,7 @@ void main() {
       expect(item.id.seq, 117632523434721281);
       expect(item.isMine, isTrue);
       expect(item.deliveries.single.device, _b);
-      expect(item.deliveries.single.state, DeliveryState.mailed);
+      expect(item.deliveries.single.state, DeliveryState.sent);
       expect(
         item.deliveries.single.updatedAt.millisecondsSinceEpoch,
         1794730797100,
@@ -253,9 +253,8 @@ void main() {
     test('delivery states cover every core state', () {
       const expected = {
         'waiting': DeliveryState.waiting,
-        'mailed': DeliveryState.mailed,
+        'sent': DeliveryState.sent,
         'delivered': DeliveryState.delivered,
-        'fetched': DeliveryState.fetched,
         'expired': DeliveryState.expired,
         'cancelled': DeliveryState.cancelled,
         'refused': DeliveryState.refused,

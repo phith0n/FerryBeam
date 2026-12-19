@@ -171,10 +171,10 @@ void main() {
         const SendTo.devices([FakeBackend.phoneId]),
       );
       await settle();
-      backend.simulateDelivery(id, FakeBackend.phoneId, DeliveryState.fetched);
+      backend.simulateDelivery(id, FakeBackend.phoneId, DeliveryState.refused);
       await settle();
       final item = controller.openItems.singleWhere((i) => i.id == id);
-      expect(item.deliveries.single.state, DeliveryState.fetched);
+      expect(item.deliveries.single.state, DeliveryState.refused);
 
       // Deleted elsewhere: gone here too.
       backend.simulateDeletedElsewhere(late);

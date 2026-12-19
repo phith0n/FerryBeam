@@ -21,7 +21,7 @@ cargo build --release -p ferrybeam-cli      # → target/release/ferrybeam(.exe)
 临时模式下的 `ticket` 会自己一直等加入请求（`--yes` 自动接受，否则在终端询问）。
 
 **发送方要在线**：文件不复制，对方下载时才从本机读取。临时模式的 `send` 送达后默认继续在线，
-等到**这批消息的每个接收设备都取走了每个文件**再退出：以核心库的投递状态为准，每个投递都到了 `fetched`（对方从本机下完，
+等到**这批消息的每个接收设备都取走了每个文件**再退出：以核心库的投递状态为准，每个投递都到了 `delivered`（文件的 `delivered` 即对方有完整文件；对方从本机下完，
 或从同一条消息的其他接收设备下完后向本机回报）。投递变成 `expired` / `cancelled` / `refused` 的不再等。
 若持续 `--idle-timeout` 秒（默认 15）既没有本机在上传这些文件、也没有任何投递状态变化（例如对方离线、设了手动下载、
 `DirectOnly` 在等直连），或按了 Ctrl-C，也会退出，此时 `all_downloaded` 为 `false`。
@@ -133,7 +133,7 @@ cargo build --release -p ferrybeam-cli      # → target/release/ferrybeam(.exe)
 - 进度信息只在人类模式下写到 stderr。
 - `TimelineItem` 的文件条目带核心库的 `done_path`（本机下载完成时走的路径 `direct` / `relay`），人类输出显示为"（经直连）"。
 - `TimelineItem` 带 `to_all`、`recipients`（接收名单，含本机时 `is_self: true`）、`deliveries`（仅本机发出的：每台接收设备的投递状态
-  `waiting` / `mailed` / `delivered` / `fetched` / `expired` / `cancelled` / `refused`，见 `core-api.md` 4.1）；文件条目里不再有 `recipients`。
+  `waiting` / `sent` / `delivered` / `expired` / `cancelled` / `refused`，文字和文件相同，见 `core-api.md` 4.1）；文件条目里不再有 `recipients`。
 - 嵌套的核心类型（`ServerStatus`、`DeviceInfo`、`Circle`、`Member`、`Settings`、`TimelineItem`、`PairingRequestInfo`、`Event`）
   直接用核心库的 JSON 形状，见 `core-api.md` 第 4、6 节。
 - `delivered`（消息：`text`、`send`、`delete`）：`true` 每个投递都已不是 `waiting`（对方确认收到，或已进对方的服务端信箱）；
@@ -156,7 +156,7 @@ cargo build --release -p ferrybeam-cli      # → target/release/ferrybeam(.exe)
 | `remove` | `{"removed": 设备 ID, "synced"}` |
 | `leave` | `{"circle_id", "leaving": bool}`（`leaving: false`：已换成新的单人圈，`circle_id` 是新圈；`true`：仍在离开中，`circle_id` 还是原圈） |
 | `text` | `{"id": 条目 ID, "delivered"}` |
-| `send` | `{"ids": [条目 ID], "items": [TimelineItem], "total_bytes", "delivered", "all_downloaded": bool\|null}`（`items` 在等待结束后读取，带最终的投递状态；`all_downloaded`：`true` 每个投递都到了 `fetched`；`false` 因空闲超时或 Ctrl-C 提前退出，或有投递变成 `expired` / `cancelled` / `refused`；`null` 没有等待——常驻模式、`--linger`） |
+| `send` | `{"ids": [条目 ID], "items": [TimelineItem], "total_bytes", "delivered", "all_downloaded": bool\|null}`（`items` 在等待结束后读取，带最终的投递状态；`all_downloaded`：`true` 每个投递都到了 `delivered`；`false` 因空闲超时或 Ctrl-C 提前退出，或有投递变成 `expired` / `cancelled` / `refused`；`null` 没有等待——常驻模式、`--linger`） |
 | `timeline` | `{"items": [TimelineItem], "next_before": 条目 ID\|null}`（`next_before` 非空表示可能还有更早的，传给 `--before`） |
 | `item` | `TimelineItem` |
 | `download` | `{"item": TimelineItem, "elapsed_secs", "resumed_from": 字节}`（`resumed_from`：本次开始时已有的字节数，近似值）；带 `--to` 时另有 `"exported": 路径` |
@@ -228,9 +228,9 @@ ferrybeam --data-dir ./a --json timeline --limit 5
 `crates/ferrybeam-cli/smoke/smoke.py`（只用 Python 标准库）在本机起多个数据目录的实例，覆盖配对、双向文字、
 大文件哈希与吞吐、杀进程续传、目录发送（收到后在数据目录内、`export` 重建目录结构、`storage` / `cleanup --dry-run`）、
 `DirectOnly` / `Offline` 策略、成员移除、临时模式、退出（场景 1–9，发给"所有设备"），以及点对点消息（场景 10–13，第三台实例 F）：
-只发给 B 时 F 没有这条消息、`download` 得到 `not_found`；发给 B 和 F、B 下完后 A 退出，F 从 B 取到且哈希一致，A 再上线后投递变 `fetched`；
+只发给 B 时 F 没有这条消息、`download` 得到 `not_found`；发给 B 和 F、B 下完后 A 退出，F 从 B 取到且哈希一致，A 再上线后投递变 `delivered`；
 B 离线时 A 发的文字停在 `waiting`，B 上线后 `delivered`；`delete` 只影响本机，`delete --everywhere` 之后各当事设备都没有（含当时离线、之后才上线的）。
-所有实例都设 `FERRYBEAM_NO_OFFICIAL_SERVICES=1`，不连官方中转和服务端（所以投递不会出现 `mailed`）。
+所有实例都设 `FERRYBEAM_NO_OFFICIAL_SERVICES=1`，不连官方中转和服务端（所以投递不会因进信箱而变成 `sent`）。
 
 ```sh
 cargo build --release -p ferrybeam-cli

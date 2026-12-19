@@ -1038,7 +1038,8 @@ async fn prepare_send(
 struct FetchStatus {
     /// No delivery can make progress any more.
     finished: bool,
-    /// Every delivery is `fetched`.
+    /// Every delivery is `delivered` (for a file: the recipient has all of
+    /// it).
     all_fetched: bool,
     /// Recipients with a delivery that can still progress (names, sorted,
     /// no duplicates).
@@ -1046,15 +1047,15 @@ struct FetchStatus {
 }
 
 /// Judges the deliveries (recipient name, state) of the sent files.
-/// `waiting` / `mailed` / `delivered` can still become `fetched`;
+/// `waiting` / `sent` can still become `delivered`;
 /// `expired` / `cancelled` / `refused` cannot.
 fn fetch_status(deliveries: impl IntoIterator<Item = (String, DeliveryState)>) -> FetchStatus {
     let mut all_fetched = true;
     let mut waiting_for = Vec::new();
     for (name, state) in deliveries {
         match state {
-            DeliveryState::Fetched => {}
-            DeliveryState::Waiting | DeliveryState::Mailed | DeliveryState::Delivered => {
+            DeliveryState::Delivered => {}
+            DeliveryState::Waiting | DeliveryState::Sent => {
                 all_fetched = false;
                 waiting_for.push(name);
             }
@@ -1096,11 +1097,11 @@ fn deliveries_of(node: &Node, ids: &[ItemId]) -> Result<Vec<(String, DeliverySta
 }
 
 /// One-shot `send`: stays online until every recipient has fetched every
-/// file (each delivery `fetched`: `true`), until no delivery can progress
+/// file (each delivery `delivered`: `true`), until no delivery can progress
 /// any more (`false`), or until nothing happened to these files for
 /// `idle` (no upload running, no delivery state change) / Ctrl-C
 /// (`false`). A recipient that fetches a file from another recipient
-/// reports it to this device (`file_done`), which also makes it `fetched`.
+/// reports it to this device (`file_done`), which also makes it `delivered`.
 async fn wait_fetched(
     node: &Node,
     ctx: &Ctx,
@@ -1363,14 +1364,15 @@ mod tests {
     #[test]
     fn send_waits_until_every_recipient_fetched() {
         use DeliveryState::*;
-        // Delivered is not fetched: still waiting for B.
-        let s = st(&[("B", Delivered), ("C", Fetched)]);
+        // Sent (B knows of the file but lacks some of it): still waiting
+        // for B.
+        let s = st(&[("B", Sent), ("C", Delivered)]);
         assert!(!s.finished && !s.all_fetched);
         assert_eq!(s.waiting_for, vec!["B".to_string()]);
         // Two files, B has one of them: B once in the list.
-        let s = st(&[("B", Fetched), ("B", Waiting), ("C", Mailed)]);
+        let s = st(&[("B", Delivered), ("B", Waiting), ("C", Sent)]);
         assert_eq!(s.waiting_for, vec!["B".to_string(), "C".to_string()]);
-        let s = st(&[("B", Fetched), ("C", Fetched)]);
+        let s = st(&[("B", Delivered), ("C", Delivered)]);
         assert_eq!(
             s,
             FetchStatus {
@@ -1385,11 +1387,11 @@ mod tests {
     fn deliveries_that_cannot_progress_end_the_wait_unsuccessfully() {
         use DeliveryState::*;
         for dead in [Expired, Cancelled, Refused] {
-            let s = st(&[("B", Fetched), ("C", dead)]);
+            let s = st(&[("B", Delivered), ("C", dead)]);
             assert!(s.finished && !s.all_fetched, "{dead:?}");
         }
         // ... but only once nothing else can progress.
-        let s = st(&[("B", Delivered), ("C", Cancelled)]);
+        let s = st(&[("B", Sent), ("C", Cancelled)]);
         assert!(!s.finished);
     }
 

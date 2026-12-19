@@ -125,8 +125,11 @@ outbox 里的副本不被任何条目引用，只按时间清理。更新后路�
 iOS 与 macOS 正式包编译无警告。独立审查（Opus）对照契约查出 4 处并已改：中心侧意外断开不该退避 30 秒（改为立即重新扫描）、
 发起方名额只该数发起方链路、被连接方缺 8 条上限、重置后紧接 start 时旧的 `didAdd` 会被当成新的。
 真机：Mac（联网）↔ iPhone 16（飞行模式、开蓝牙）两个方向的链路都建起、块大小都是 509，iPhone 断网约 1 分钟后会话从中转换到蓝牙
-（`path=direct addr=ble`，RTT 约 224 ms），iPhone → Mac 的文字收到。第 4 节其余各条（文件、Mac → iPhone、开关蓝牙、陌生设备、后台、
-与 Android / Windows 互连）还没做。审查员另指出：iPhone 在后台时重扫等计时器不运行，被跳过的对端要到回到前台才会再连（第 5 节第 9 条）。
+（`path=direct addr=ble`，RTT 约 224 ms），iPhone → Mac 的文字收到。装上审查修正后的包再测：iPhone → Mac 2.4 MB 照片 152 秒（约 16 KB/s），
+Mac → iPhone 文字和 1.8 MB 文件 107 秒（约 17 KB/s），都完整、没有中断。速度只有 Android ↔ Windows 那一对的三分之一左右，原因未查
+（iPhone 侧日志没看）。第 4 节其余各条（开关蓝牙、陌生设备、后台、与 Android / Windows 互连）还没做。
+另：装新包后 iPhone 上的应用没在运行时，Mac 每约 30 秒连上一个"有我们服务 UUID 的广播者"、却发现不到服务（`connection failed: no FerryBeam service`），
+疑为 macOS 缓存的旧广播，没查。开发签名的包装完第一次打开要联网核验证书，所以要先联网打开再开飞行模式。审查员另指出：iPhone 在后台时重扫等计时器不运行，被跳过的对端要到回到前台才会再连（第 5 节第 9 条）。
 
 原状态（2026-11-18，分支 `ble`）：`ios/Runner/BleLink.swift` 和 `macos/Runner/BleLink.swift` 已写好（两份内容相同，
 平台差异只有 `import Flutter` / `import FlutterMacOS`），是在 Windows 上写的，**没有编译过**。契约见 `docs/ble-design.md`

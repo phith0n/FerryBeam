@@ -18,7 +18,7 @@
 1. 每台设备只有自己发出的和别人发给它的消息；新加入的设备看不到以前的消息。
 2. 删除分成两个动作：只删这台设备上的；从所有设备删除。
 3. 界面从"一条时间线"改为"每台设备一个对话"，另有一个"所有设备"对话。只有两台设备时没有列表，直接是唯一的对话。
-4. 发出的每条消息显示每台接收设备的状态：等待对方上线 / 已发出 / 已送达（文件另有"已收到"）。
+4. 发出的每条消息显示每台接收设备的状态：等待对方上线 / 已发出 / 已送达，文字和文件相同（文件传完才算已送达；2026-11-19 修订）。
 5. 一直没能发出的消息（对方始终不在线、又进不了服务器信箱）保留 30 天，之后标为"未送达"、不再重试。
 6. 只有一台设备（还没配对）时不能发送。
 
@@ -137,6 +137,10 @@ MsgPayload {
 ## 6. 投递
 
 ### 6.1 状态
+
+**2026-11-19 修订**：对外的状态改为文字和文件一致（`waiting` / `sent` / `delivered` / `expired` / `cancelled` / `refused`），
+文件在对方拿到完整文件后才算"已送达"；见 `core-api.md` 4.1。下表和本节其余部分描述的是存储里的内部步骤，
+其中 `delivered` 对应内部的 `received`、`fetched` 对应 `done`，对外映射见 `core-api.md`。
 
 作者对每条自己发出的消息、每台接收设备各记一个状态：
 
@@ -313,7 +317,7 @@ pub struct TimelineItem {
 }
 pub struct Recipient { pub device: DeviceId, pub name: String, pub platform: Option<Platform>, pub is_self: bool }
 pub struct Delivery  { pub device: DeviceId, pub state: DeliveryState, pub updated_ms: u64 }
-pub enum DeliveryState { Waiting, Mailed, Delivered, Fetched, Expired, Cancelled, Refused }   // JSON：snake_case
+pub enum DeliveryState { Waiting, Sent, Delivered, Expired, Cancelled, Refused }   // JSON：snake_case（2026-11-19 修订）
 
 pub struct Conversation {           // 给"对话列表"用
     pub scope: Scope,               // All 或 With(设备)
@@ -382,7 +386,7 @@ pub struct Conversation {           // 给"对话列表"用
 
 ### 12.2 应用：细节
 
-- 发出的消息下方显示状态：一对一对话里是一个词（等待对方上线 / 已发出 / 已送达 / 已收到）；"所有设备"里是"已送达 2/3"，点开看每台设备。
+- 发出的消息下方显示状态：一对一对话里是一个词（等待对方上线 / 已发出 / 已送达，文字和文件相同）；"所有设备"里是"已送达 2/3"，点开看每台设备。
   传输中的文件沿用现在每台设备的进度显示（`upload_progress`）。
 - 没有明确目标的入口——系统分享进来、拖到托盘图标或窗口、全局粘贴：只有一台其他设备时直接发给它；否则弹一个设备列表（含"所有设备"），
   默认选中上次用的那一个。
@@ -510,7 +514,7 @@ MsgAcks { repeated MsgAck { author(32), stamp, state } }    // state：received=
 - 服务端能看到谁给谁投了多少个信封、多大，看不到内容（不变）。服务端重放旧信封不会产生重复或让删除的消息复活（14.1 第 5 条）。
 - 每台接收设备都知道同一条消息还发给了谁。
 - 一台设备被移除之前发出、之后才到达的消息不被接收（到达时作者已不是成员）。
-- "已收到"（文件）的回报是尽力而为：接收设备把回报写上连接就记为已告知，连接恰好在这一刻断开时，发送方会停在"已送达"。
+- "已收到"（文件）的回报是尽力而为：接收设备把回报写上连接就记为已告知，连接恰好在这一刻断开时，发送方会停在"已发出"，直到下次连上补发回报。
 - 只经过信箱、双方还没同时在线过的消息，发送方看到的一直是"已发出"而不是"已送达"（信箱里不回执，以免每条消息多一次服务端往返）。
 - 时钟明显超前的设备发出的消息会排在最后面，并把其他设备的时钟带快（现有行为，未改）。
 

@@ -2237,13 +2237,13 @@ void main() {
       await tester.pump();
       expect(statusOf(tester, id), 'Couldn’t be sent');
 
-      // A file the other device has whole: "Received". Nothing under what
+      // A file the other device has whole: "Delivered". Nothing under what
       // arrived from it.
       await h.open(tester, _laptop);
       final report = h.controller.openItems.whereType<FileItem>().firstWhere(
         (f) => f.isMine,
       );
-      expect(statusOf(tester, report.id), 'Received');
+      expect(statusOf(tester, report.id), 'Delivered');
       final deck = h.controller.openItems.whereType<FileItem>().firstWhere(
         (f) => !f.isMine,
       );
@@ -2270,7 +2270,8 @@ void main() {
       await tester.pump();
       final card = _fileCard(id);
       await tester.ensureVisible(card);
-      expect(statusOf(tester, id), 'Delivered 2/3');
+      // A file counts once a device has all of it.
+      expect(statusOf(tester, id), 'Delivered 0/3');
       expect(find.textContaining('Sending to'), findsNothing);
 
       h.backend.simulateUpload(
@@ -2296,6 +2297,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(find.text('Sending to Pixel 8'), findsNothing);
+      expect(statusOf(tester, id), 'Delivered 1/3');
 
       // Cut off midway: the bar goes, nothing is claimed.
       h.backend.simulateUpload(
@@ -2331,8 +2333,8 @@ void main() {
         of: find.byKey(ValueKey('delivery-row-$device')),
         matching: find.textContaining(text),
       );
-      expect(rowSays(FakeBackend.phoneId, 'Received'), findsOneWidget);
-      expect(rowSays(FakeBackend.laptopId, 'Delivered'), findsOneWidget);
+      expect(rowSays(FakeBackend.phoneId, 'Delivered'), findsOneWidget);
+      expect(rowSays(FakeBackend.laptopId, 'Sent'), findsOneWidget);
       expect(rowSays(FakeBackend.nasId, 'Sent'), findsOneWidget);
       expect(rowSays(FakeBackend.nasId, 'Home server'), findsOneWidget);
       await tester.tap(find.text('Close'));
@@ -2343,7 +2345,7 @@ void main() {
       h.backend.simulateDelivery(id, FakeBackend.nasId, DeliveryState.expired);
       await tester.pump();
       await tester.pump();
-      expect(statusOf(tester, id), 'Delivered 2/3 · 1 not delivered');
+      expect(statusOf(tester, id), 'Delivered 1/3 · 1 not delivered');
       // A device that left is no longer counted.
       h.backend.simulateRemoved(FakeBackend.nasId);
       await tester.pump();
@@ -2553,7 +2555,8 @@ void main() {
       // Sent from here: still at the start of the row, like everything else;
       // how far it got is said once for the whole batch.
       expect(tester.getTopLeft(tripGrid).dx, lessThan(800));
-      expect(statusOf(tester, trip.id), 'Delivered');
+      // Just sent: on their way until the phone has them all.
+      expect(statusOf(tester, trip.id), 'Sent');
 
       // A tap on a tile opens that picture in the viewer.
       await tester.tap(_fileCard(trip.id));

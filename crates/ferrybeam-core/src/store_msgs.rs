@@ -393,7 +393,7 @@ fn store_own(
         stmt.execute(params![
             to_i64(msg.stamp)?,
             blob(device),
-            DeliveryState::Waiting.code(),
+            Stage::Waiting.code(),
             to_i64(now_ms)?
         ])?;
     }
@@ -418,6 +418,81 @@ fn store_own(
     Ok(())
 }
 
+/// The steps a delivery goes through as stored (`deliveries.state`). Finer
+/// than [`DeliveryState`]: a file's entry being acknowledged (`Received`)
+/// stops it from being sent again, but to the user the file is still on
+/// its way until the recipient has all of it (`Done`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Stage {
+    Waiting,
+    /// In the recipient's server mailbox.
+    Mailed,
+    /// The recipient acknowledged the message (a file: its entry).
+    Received,
+    /// Files only: the recipient has the whole file.
+    Done,
+    Expired,
+    Cancelled,
+    Refused,
+}
+
+impl Stage {
+    /// Database code.
+    pub(crate) fn code(self) -> i64 {
+        match self {
+            Stage::Waiting => 1,
+            Stage::Mailed => 2,
+            Stage::Received => 3,
+            Stage::Done => 4,
+            Stage::Expired => 5,
+            Stage::Cancelled => 6,
+            Stage::Refused => 7,
+        }
+    }
+
+    /// From the database code.
+    pub(crate) fn from_code(code: i64) -> Stage {
+        match code {
+            1 => Stage::Waiting,
+            2 => Stage::Mailed,
+            3 => Stage::Received,
+            4 => Stage::Done,
+            5 => Stage::Expired,
+            7 => Stage::Refused,
+            _ => Stage::Cancelled,
+        }
+    }
+
+    /// Whether a delivery at this stage may move on to `next` (only
+    /// forward: `waiting -> mailed -> received -> done`; `waiting` may
+    /// expire; `waiting` and `mailed` may be cancelled or refused).
+    fn may_become(self, next: Stage) -> bool {
+        use Stage::*;
+        matches!(
+            (self, next),
+            (
+                Waiting,
+                Mailed | Received | Done | Expired | Cancelled | Refused
+            ) | (Mailed, Received | Done | Cancelled | Refused)
+                | (Received, Done)
+        )
+    }
+
+    /// What the user is told: a text is delivered once acknowledged, a
+    /// file once the recipient has all of it.
+    pub(crate) fn shown(self, file: bool) -> DeliveryState {
+        match self {
+            Stage::Waiting => DeliveryState::Waiting,
+            Stage::Mailed => DeliveryState::Sent,
+            Stage::Received if file => DeliveryState::Sent,
+            Stage::Received | Stage::Done => DeliveryState::Delivered,
+            Stage::Expired => DeliveryState::Expired,
+            Stage::Cancelled => DeliveryState::Cancelled,
+            Stage::Refused => DeliveryState::Refused,
+        }
+    }
+}
+
 /// Moves the delivery of this device's message `stamp` to `recipient` on to
 /// `next` if that is a step forward. Returns whether it changed.
 fn advance(
@@ -425,7 +500,7 @@ fn advance(
     me: &DeviceId,
     stamp: u64,
     recipient: &DeviceId,
-    next: DeliveryState,
+    next: Stage,
     now_ms: u64,
 ) -> Result<bool> {
     let row: Option<(i64, i64)> = tx
@@ -441,10 +516,10 @@ fn advance(
     let Some((state, kind)) = row else {
         return Ok(false);
     };
-    if next == DeliveryState::Fetched && kind != MsgKind::File as i64 {
+    if next == Stage::Done && kind != MsgKind::File as i64 {
         return Ok(false);
     }
-    if !DeliveryState::from_code(state).may_become(next) {
+    if !Stage::from_code(state).may_become(next) {
         return Ok(false);
     }
     tx.prepare_cached(
@@ -493,7 +568,7 @@ fn cancel_where(tx: &Transaction<'_>, me: DeviceId, condition: &str) -> Result<V
     tx.execute(
         &format!(
             "UPDATE deliveries SET state = {}, updated_ms = ?1 WHERE state IN (1, 2) AND {condition}",
-            DeliveryState::Cancelled.code()
+            Stage::Cancelled.code()
         ),
         [to_i64(hlc::wall_ms())?],
     )?;
@@ -659,6 +734,7 @@ fn fill_parties(
         })
         .collect();
     if item.is_mine {
+        let file = matches!(item.content, ItemContent::File(_));
         let mut states: BTreeMap<DeviceId, (DeliveryState, u64)> = BTreeMap::new();
         let mut stmt = conn.prepare_cached(
             "SELECT recipient, state, updated_ms FROM deliveries WHERE stamp = ?1",
@@ -666,7 +742,7 @@ fn fill_parties(
         let rows = stmt.query_map([s], |r| {
             Ok((
                 device_from_row(r.get(0)?)?,
-                DeliveryState::from_code(r.get(1)?),
+                Stage::from_code(r.get(1)?).shown(file),
                 r.get::<_, i64>(2)? as u64,
             ))
         })?;
@@ -955,7 +1031,7 @@ impl Store {
     /// The messages went into `recipient`'s mailbox. Returns the timeline
     /// items whose state changed.
     pub fn mark_mailed(&self, recipient: &DeviceId, stamps: &[u64]) -> Result<Vec<ItemId>> {
-        self.advance_many(recipient, stamps, DeliveryState::Mailed)
+        self.advance_many(recipient, stamps, Stage::Mailed)
     }
 
     /// The message does not fit into `recipient`'s mailbox: it waits for a
@@ -973,7 +1049,7 @@ impl Store {
         &self,
         recipient: &DeviceId,
         stamps: &[u64],
-        next: DeliveryState,
+        next: Stage,
     ) -> Result<Vec<ItemId>> {
         let mut conn = self.lock()?;
         let tx = conn.transaction()?;
@@ -1006,9 +1082,9 @@ impl Store {
                 continue;
             }
             let next = match state {
-                MsgAckState::Received => DeliveryState::Delivered,
-                MsgAckState::FileDone => DeliveryState::Fetched,
-                MsgAckState::Refused => DeliveryState::Refused,
+                MsgAckState::Received => Stage::Received,
+                MsgAckState::FileDone => Stage::Done,
+                MsgAckState::Refused => Stage::Refused,
                 MsgAckState::Unspecified => continue,
             };
             if advance(&tx, &self.me, id.seq, peer, next, now)? {
@@ -1021,9 +1097,9 @@ impl Store {
     }
 
     /// This device served the whole file of its message `stamp` to
-    /// `recipient`: that delivery is `fetched`.
-    pub fn mark_fetched(&self, recipient: &DeviceId, stamp: u64) -> Result<Vec<ItemId>> {
-        self.advance_many(recipient, &[stamp], DeliveryState::Fetched)
+    /// `recipient`: that file is delivered.
+    pub fn mark_file_done(&self, recipient: &DeviceId, stamp: u64) -> Result<Vec<ItemId>> {
+        self.advance_many(recipient, &[stamp], Stage::Done)
     }
 
     /// Gives up the deliveries still `waiting` that were written at least
@@ -1045,7 +1121,7 @@ impl Store {
         if !stamps.is_empty() {
             tx.execute(
                 "UPDATE deliveries SET state = ?2, updated_ms = ?3 WHERE state = 1 AND created_ms <= ?1",
-                params![limit, DeliveryState::Expired.code(), to_i64(now_ms)?],
+                params![limit, Stage::Expired.code(), to_i64(now_ms)?],
             )?;
         }
         let changed = visible_only(
@@ -1081,12 +1157,15 @@ impl Store {
     pub fn deliveries(&self, stamp: u64) -> Result<Vec<Delivery>> {
         let conn = self.lock()?;
         let mut stmt = conn.prepare(
-            "SELECT recipient, state, updated_ms FROM deliveries WHERE stamp = ?1 ORDER BY recipient",
+            "SELECT d.recipient, d.state, d.updated_ms, \
+             COALESCE((SELECT m.kind FROM msgs m WHERE m.author = ?2 AND m.stamp = d.stamp), 0) \
+             FROM deliveries d WHERE d.stamp = ?1 ORDER BY d.recipient",
         )?;
-        let rows = stmt.query_map([to_i64(stamp)?], |r| {
+        let rows = stmt.query_map(params![to_i64(stamp)?, blob(&self.me)], |r| {
+            let file = r.get::<_, i64>(3)? == MsgKind::File as i64;
             Ok(Delivery {
                 device: device_from_row(r.get(0)?)?,
-                state: DeliveryState::from_code(r.get(1)?),
+                state: Stage::from_code(r.get(1)?).shown(file),
                 updated_ms: r.get::<_, i64>(2)? as u64,
             })
         })?;

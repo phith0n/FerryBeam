@@ -2116,7 +2116,7 @@ fn deliveries_only_move_forward() {
         a.store.mark_mailed(&b.id, &[text.stamp]).unwrap(),
         vec![text.id()]
     );
-    assert_eq!(a.delivery(&text, &b.id), DeliveryState::Mailed);
+    assert_eq!(a.delivery(&text, &b.id), DeliveryState::Sent);
     assert_eq!(ack(&b, &text, Received), vec![text.id()]);
     assert_eq!(a.delivery(&text, &b.id), DeliveryState::Delivered);
     // Not back to mailed, not on to fetched (it is no file), not refused.
@@ -2175,8 +2175,11 @@ fn deliveries_only_move_forward() {
         a.store.file(&file.id()).unwrap().unwrap().state,
         FileState::Local
     );
+    // A file's entry acknowledged: still on its way to the user.
+    assert_eq!(ack(&b, &file, Received), vec![file.id()]);
+    assert_eq!(a.delivery(&file, &b.id), DeliveryState::Sent);
     assert_eq!(ack(&b, &file, FileDone), vec![file.id()]);
-    assert_eq!(a.delivery(&file, &b.id), DeliveryState::Fetched);
+    assert_eq!(a.delivery(&file, &b.id), DeliveryState::Delivered);
     assert!(ack(&b, &file, Received).is_empty(), "no step back");
     // Refused is final; expiring touches only what still waits.
     let refused = a.say(SendTo::Devices(vec![c.id]), "r");
@@ -2193,7 +2196,7 @@ fn deliveries_only_move_forward() {
     assert_eq!(a.delivery(&waiting, &c.id), DeliveryState::Expired);
     assert_eq!(
         a.delivery(&mailed, &c.id),
-        DeliveryState::Mailed,
+        DeliveryState::Sent,
         "mailed never expires"
     );
     assert_eq!(a.delivery(&refused, &c.id), DeliveryState::Refused);

@@ -579,19 +579,19 @@ pub struct Recipient {
     pub is_self: bool,
 }
 
-/// How far one of this device's messages got to one recipient.
+/// How far one of this device's messages got to one recipient. The same for
+/// a text and a file: a file is only bigger, so it is "delivered" once the
+/// recipient has all of it, and "sent" for as long as it is on its way.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DeliveryState {
     /// Not handed to anybody yet ("waiting for the device to come online").
     Waiting,
-    /// Stored in the recipient's server mailbox; the recipient has not
-    /// confirmed it yet ("sent").
-    Mailed,
-    /// The recipient confirmed it ("delivered").
+    /// On its way: in the recipient's server mailbox, or (a file) the
+    /// recipient knows of it but does not have all of it yet ("sent").
+    Sent,
+    /// The recipient has it, a file whole and verified ("delivered").
     Delivered,
-    /// Files only: the recipient has the whole file ("received").
-    Fetched,
     /// Could not be handed over for `Tuning::delivery_ttl` (30 days); no
     /// longer tried ("not delivered").
     Expired,
@@ -604,58 +604,16 @@ pub enum DeliveryState {
 }
 
 impl DeliveryState {
-    /// Database code.
-    pub(crate) fn code(self) -> i64 {
-        match self {
-            DeliveryState::Waiting => 1,
-            DeliveryState::Mailed => 2,
-            DeliveryState::Delivered => 3,
-            DeliveryState::Fetched => 4,
-            DeliveryState::Expired => 5,
-            DeliveryState::Cancelled => 6,
-            DeliveryState::Refused => 7,
-        }
-    }
-
-    /// From the database code.
-    pub(crate) fn from_code(code: i64) -> DeliveryState {
-        match code {
-            1 => DeliveryState::Waiting,
-            2 => DeliveryState::Mailed,
-            3 => DeliveryState::Delivered,
-            4 => DeliveryState::Fetched,
-            5 => DeliveryState::Expired,
-            7 => DeliveryState::Refused,
-            _ => DeliveryState::Cancelled,
-        }
-    }
-
     /// Stable snake_case name.
     pub fn as_str(&self) -> &'static str {
         match self {
             DeliveryState::Waiting => "waiting",
-            DeliveryState::Mailed => "mailed",
+            DeliveryState::Sent => "sent",
             DeliveryState::Delivered => "delivered",
-            DeliveryState::Fetched => "fetched",
             DeliveryState::Expired => "expired",
             DeliveryState::Cancelled => "cancelled",
             DeliveryState::Refused => "refused",
         }
-    }
-
-    /// Whether a delivery in this state may move on to `next` (states only
-    /// move forward: `waiting -> mailed -> delivered -> fetched`; `waiting`
-    /// may expire; `waiting` and `mailed` may be cancelled or refused).
-    pub fn may_become(self, next: DeliveryState) -> bool {
-        use DeliveryState::*;
-        matches!(
-            (self, next),
-            (
-                Waiting,
-                Mailed | Delivered | Fetched | Expired | Cancelled | Refused
-            ) | (Mailed, Delivered | Fetched | Cancelled | Refused)
-                | (Delivered, Fetched)
-        )
     }
 }
 

@@ -16,10 +16,9 @@ Map<String, DeliveryState> deliveryStates(List<TimelineItem> items) {
   int rank(DeliveryState s) => switch (s) {
     DeliveryState.expired || DeliveryState.refused => 0,
     DeliveryState.waiting => 1,
-    DeliveryState.mailed => 2,
+    DeliveryState.sent => 2,
     DeliveryState.delivered => 3,
-    DeliveryState.fetched => 4,
-    DeliveryState.cancelled => 5,
+    DeliveryState.cancelled => 4,
   };
   final states = <String, DeliveryState>{};
   for (final item in items) {
@@ -35,12 +34,11 @@ Map<String, DeliveryState> deliveryStates(List<TimelineItem> items) {
 }
 
 /// One device's state in a word ("Waiting for it to come online", "Sent",
-/// "Delivered", "Received" for a file it has, "Not delivered").
+/// "Delivered", "Not delivered"); the same words for a text and a file.
 String deliveryWord(L10n l, DeliveryState state) => switch (state) {
   DeliveryState.waiting => l.deliveryWaiting,
-  DeliveryState.mailed => l.deliveryMailed,
+  DeliveryState.sent => l.deliverySent,
   DeliveryState.delivered => l.deliveryDelivered,
-  DeliveryState.fetched => l.deliveryFetched,
   DeliveryState.expired => l.deliveryExpired,
   DeliveryState.refused => l.deliveryRefused,
   DeliveryState.cancelled => l.deliveryCancelled,
@@ -48,14 +46,14 @@ String deliveryWord(L10n l, DeliveryState state) => switch (state) {
 
 IconData _iconFor(DeliveryState state) => switch (state) {
   DeliveryState.waiting => Icons.schedule_rounded,
-  DeliveryState.mailed => Icons.check_rounded,
-  DeliveryState.delivered || DeliveryState.fetched => Icons.done_all_rounded,
+  DeliveryState.sent => Icons.check_rounded,
+  DeliveryState.delivered => Icons.done_all_rounded,
   DeliveryState.expired || DeliveryState.refused => Icons.error_outline_rounded,
   DeliveryState.cancelled => Icons.block_rounded,
 };
 
 Color _colorFor(FbColors c, DeliveryState state) => switch (state) {
-  DeliveryState.delivered || DeliveryState.fetched => c.direct,
+  DeliveryState.delivered => c.direct,
   DeliveryState.expired || DeliveryState.refused => c.danger,
   _ => c.inkFaint,
 };

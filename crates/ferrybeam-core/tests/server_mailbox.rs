@@ -236,7 +236,7 @@ async fn mailbox_carries_texts_to_an_offline_device_without_duplicates() {
     for id in &ids {
         let item = a.node.item(*id).unwrap().unwrap();
         assert_eq!(item.deliveries[0].device, b_peer);
-        assert_eq!(item.deliveries[0].state, DeliveryState::Mailed);
+        assert_eq!(item.deliveries[0].state, DeliveryState::Sent);
     }
     let a_stopped = a.stop().await;
 
@@ -480,7 +480,7 @@ async fn unreachable_server_does_not_block_and_recovery_delivers() {
     assert!(ok, "{:?} {:?}", a.server_status(), a.debug_server_stats());
     assert_eq!(
         a.node.item(queued).unwrap().unwrap().deliveries[0].state,
-        DeliveryState::Mailed
+        DeliveryState::Sent
     );
     let _a = a.stop().await;
     let b = b_stopped.start().await;

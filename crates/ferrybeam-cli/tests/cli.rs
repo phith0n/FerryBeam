@@ -808,7 +808,7 @@ fn messages_between_two_devices() {
     );
     assert_eq!(v["id"], direct_id.as_str(), "prefix with the full stamp");
 
-    // One-shot send waits until A fetched the file.
+    // One-shot send waits until A has the whole file.
     let f = tmp.path().join("f.bin");
     std::fs::write(&f, vec![7u8; 100_000]).unwrap();
     let (code, v) = bt(&[
@@ -826,7 +826,7 @@ fn messages_between_two_devices() {
     );
     assert_eq!(v["delivered"], true);
     assert_eq!(v["all_downloaded"], true, "{v}");
-    assert_eq!(v["items"][0]["deliveries"][0]["state"], "fetched");
+    assert_eq!(v["items"][0]["deliveries"][0]["state"], "delivered");
     assert!(v["items"][0].get("recipients").is_some());
     let file_id = v["ids"][0].as_str().unwrap().to_string();
     let it = wait_for("A downloaded the file", || {

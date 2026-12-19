@@ -137,9 +137,8 @@ PairingRequest pairingFromCore(FbPairingRequest r, {DateTime? now}) =>
 
 DeliveryState deliveryStateFromCore(String value) => switch (value) {
   'waiting' => DeliveryState.waiting,
-  'mailed' => DeliveryState.mailed,
+  'sent' => DeliveryState.sent,
   'delivered' => DeliveryState.delivered,
-  'fetched' => DeliveryState.fetched,
   'expired' => DeliveryState.expired,
   'refused' => DeliveryState.refused,
   // Unknown states (a newer core) count as nothing to show.
