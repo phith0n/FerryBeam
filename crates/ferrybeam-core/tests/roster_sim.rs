@@ -20,6 +20,9 @@
 //!
 //! On failure the seed and the full action trace are printed.
 
+// Tests use the system directly (see `clippy.toml`).
+#![allow(clippy::disallowed_methods, clippy::disallowed_types)]
+
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};

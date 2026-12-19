@@ -438,7 +438,7 @@ impl Store {
         let conn = Connection::open(path)?;
         let root = path
             .parent()
-            .map(std::path::absolute)
+            .map(crate::sys::fs::absolute)
             .transpose()?
             .unwrap_or_default();
         Self::init(conn, me, root)

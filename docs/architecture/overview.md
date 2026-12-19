@@ -62,8 +62,8 @@ flowchart TB
   its events. They never touch the network or the database. The methods and events are documented in
   [core-api.md](../reference/core-api.md).
 - **One core for every platform.** The same Rust library runs on Windows, Android, macOS, iOS and in the CLI. Platform
-  differences are limited to three seams the host supplies: a `KeyProtector` for the identity key, a push token, and
-  (in the app) a Bluetooth driver.
+  differences are limited to three seams the host supplies (a `KeyProtector` for the identity key, a push token, and,
+  in the app, a Bluetooth driver) and to the core's own platform layer, described below.
 - **The official services are optional.** Devices on the same network find each other by mDNS and work without any
   server (the iPhone app has no mDNS and relies on addresses it already knows; see
   [platform-notes.md](../development/platform-notes.md)). The relay and server add reachability across networks and delivery to devices that are asleep. Under the
@@ -71,6 +71,34 @@ flowchart TB
 - **The official server is a lightweight intermediary.** The relay forwards ciphertext at a limited speed; the
   mailbox holds only small encrypted envelopes (text and membership updates), never files. File bytes always travel
   between the devices themselves.
+
+### The platform layer
+
+The core's logic is one code base. Whatever it needs from the system it runs on, it asks of one module, the
+**platform layer** (`crates/ferrybeam-core/src/sys/`); no other module of the core calls the system's clocks, the
+async runtime or the file system directly, and a lint configuration (`clippy.toml` in the crate) refuses such calls
+outside it. The layer has one implementation, `sys/native`, for desktop and phone systems. It is a thin wrapper
+around Tokio and the standard library.
+
+| Part | What the core asks of it |
+|---|---|
+| `sys::time` | The monotonic clock and the wall clock, `sleep` and `timeout`. |
+| `sys::task` | A `Spawner` that starts the node's background tasks (the node keeps one, so its synchronous methods can start tasks from any thread), and **blocking sections**: work that must not hold up the other tasks. |
+| `sys::fs` | Files and directories. |
+| `sys::disk`, `sys::quarantine`, `sys::logfile` | The free space of a volume, the operating system's mark on received files, the log file of the host. |
+
+The interface is kept to what a system with a single thread, and with files that can only be opened asynchronously,
+can also provide:
+
+- **Tasks.** Everything is started through the `Spawner`; only starting a node asks for a runtime.
+- **Blocking sections** come in two forms. A short one (checking signatures, a database transaction) is a closure.
+  A long one that reads or writes files (hashing the files of a send, moving files in, export) is a future that
+  blocks only between two kinds of points it awaits: opening a file, and a "breathe" point after each piece of work.
+  `sys/native` runs both forms on Tokio's blocking threads, where those points complete at once.
+- **Files.** Calls about names, metadata and directories, and reading or writing a whole small file (the identity
+  key), are synchronous. Opening a file to read or write its bytes is always awaited: by async tasks (transfers),
+  which also await every read and write, and inside blocking sections, where reads and writes are then plain blocking
+  calls.
 
 ## Main data flows
 
@@ -158,7 +186,8 @@ rules and storage warnings. See [file-transfer.md](file-transfer.md).
 ## Repository layout
 
 ```
-crates/ferrybeam-core     core library (Node facade, roster, messages, transfers, networking, storage)
+crates/ferrybeam-core     core library (Node facade, roster, messages, transfers, networking, storage);
+                          src/sys is its platform layer
 crates/ferrybeam-cli      command line client `ferrybeam`; smoke/ holds the end-to-end smoke script
 crates/ferrybeam-api      server API types, request signing, async client (no iroh dependency)
 crates/ferrybeam-server   server: registration, mailbox, push, relay admission (axum + SQLite)

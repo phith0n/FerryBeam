@@ -1,0 +1,100 @@
+# The core reaches the system it runs on through its platform layer,
+# `src/sys/` (docs/architecture/overview.md, "The platform layer"). Time,
+# tasks and files must go through it: the calls below are not available on
+# every system the layer is designed for (a browser has no threads, no Tokio
+# runtime and no `std::fs`, and its `std` clocks panic).
+#
+# `src/sys/` allows these lints for itself; so do the tests (unit tests in
+# `src/lib.rs`, each integration test at its top).
+
+disallowed-methods = [
+    # Clocks and timers -> crate::sys::time
+    { path = "std::time::Instant::now", reason = "use `crate::sys::time::Instant::now`" },
+    { path = "std::time::SystemTime::now", reason = "use `crate::sys::time::wall_now`" },
+    { path = "tokio::time::sleep", reason = "use `crate::sys::time::sleep`" },
+    { path = "tokio::time::sleep_until", reason = "use `crate::sys::time::sleep_until`" },
+    { path = "tokio::time::timeout", reason = "use `crate::sys::time::timeout`" },
+    { path = "tokio::time::timeout_at", reason = "use `crate::sys::time::timeout_at`" },
+    { path = "tokio::time::interval", reason = "use `crate::sys::time` (sleep in a loop)" },
+    { path = "tokio::time::interval_at", reason = "use `crate::sys::time` (sleep in a loop)" },
+
+    # Tasks and blocking work -> crate::sys::task::Spawner (the node's `rt`)
+    { path = "tokio::task::spawn", reason = "use the node's `Spawner` (`inner.rt.spawn`)" },
+    { path = "tokio::task::spawn_local", reason = "use the node's `Spawner` (`inner.rt.spawn`)" },
+    { path = "tokio::task::spawn_blocking", reason = "use `Spawner::spawn_blocking` or `Spawner::spawn_blocking_io`" },
+    { path = "tokio::task::block_in_place", reason = "use `Spawner::spawn_blocking` or `Spawner::spawn_blocking_io`" },
+    { path = "tokio::runtime::Handle::current", reason = "use `crate::sys::task::Spawner::current`" },
+    { path = "tokio::runtime::Handle::try_current", reason = "use `crate::sys::task::Spawner::current`" },
+    { path = "std::thread::spawn", reason = "use the node's `Spawner`" },
+    { path = "std::thread::sleep", reason = "use `crate::sys::time::sleep`" },
+
+    # Files and directories -> crate::sys::fs
+    { path = "std::fs::canonicalize", reason = "use `crate::sys::fs::canonicalize`" },
+    { path = "std::fs::copy", reason = "use `crate::sys::fs` (`open_blocking`, `create_new_blocking`, `copy_blocking`)" },
+    { path = "std::fs::create_dir", reason = "use `crate::sys::fs::create_dir`" },
+    { path = "std::fs::create_dir_all", reason = "use `crate::sys::fs::create_dir_all`" },
+    { path = "std::fs::exists", reason = "use `crate::sys::fs::exists`" },
+    { path = "std::fs::hard_link", reason = "not available through `crate::sys::fs`" },
+    { path = "std::fs::metadata", reason = "use `crate::sys::fs::metadata`" },
+    { path = "std::fs::read", reason = "use `crate::sys::fs::read`" },
+    { path = "std::fs::read_dir", reason = "use `crate::sys::fs::read_dir`" },
+    { path = "std::fs::read_link", reason = "not available through `crate::sys::fs`" },
+    { path = "std::fs::read_to_string", reason = "use `crate::sys::fs::read`" },
+    { path = "std::fs::remove_dir", reason = "use `crate::sys::fs::remove_dir`" },
+    { path = "std::fs::remove_dir_all", reason = "use `crate::sys::fs::remove_dir_all`" },
+    { path = "std::fs::remove_file", reason = "use `crate::sys::fs::remove_file`" },
+    { path = "std::fs::rename", reason = "use `crate::sys::fs::rename`" },
+    { path = "std::fs::set_permissions", reason = "use `crate::sys::fs::restrict_permissions`" },
+    { path = "std::fs::symlink_metadata", reason = "use `crate::sys::fs::symlink_metadata`" },
+    { path = "std::fs::write", reason = "use `crate::sys::fs::write`" },
+    { path = "tokio::fs::canonicalize", reason = "use `crate::sys::fs::canonicalize`" },
+    { path = "tokio::fs::copy", reason = "use `crate::sys::fs`" },
+    { path = "tokio::fs::create_dir", reason = "use `crate::sys::fs::create_dir`" },
+    { path = "tokio::fs::create_dir_all", reason = "use `crate::sys::fs::create_dir_all`" },
+    { path = "tokio::fs::hard_link", reason = "not available through `crate::sys::fs`" },
+    { path = "tokio::fs::metadata", reason = "use `crate::sys::fs::metadata_async`" },
+    { path = "tokio::fs::read", reason = "use `crate::sys::fs::read`" },
+    { path = "tokio::fs::read_dir", reason = "use `crate::sys::fs::read_dir`" },
+    { path = "tokio::fs::read_link", reason = "not available through `crate::sys::fs`" },
+    { path = "tokio::fs::read_to_string", reason = "use `crate::sys::fs::read`" },
+    { path = "tokio::fs::remove_dir", reason = "use `crate::sys::fs::remove_dir`" },
+    { path = "tokio::fs::remove_dir_all", reason = "use `crate::sys::fs::remove_dir_all`" },
+    { path = "tokio::fs::remove_file", reason = "use `crate::sys::fs::remove_file`" },
+    { path = "tokio::fs::rename", reason = "use `crate::sys::fs::rename`" },
+    { path = "tokio::fs::set_permissions", reason = "use `crate::sys::fs::restrict_permissions`" },
+    { path = "tokio::fs::symlink_metadata", reason = "use `crate::sys::fs::symlink_metadata`" },
+    { path = "tokio::fs::try_exists", reason = "use `crate::sys::fs::exists`" },
+    { path = "tokio::fs::write", reason = "use `crate::sys::fs::write`" },
+    { path = "std::path::Path::canonicalize", reason = "use `crate::sys::fs::canonicalize`" },
+    { path = "std::path::Path::exists", reason = "use `crate::sys::fs::exists`" },
+    { path = "std::path::Path::try_exists", reason = "use `crate::sys::fs::exists`" },
+    { path = "std::path::Path::is_dir", reason = "use `crate::sys::fs::is_dir`" },
+    { path = "std::path::Path::is_file", reason = "use `crate::sys::fs::is_file`" },
+    { path = "std::path::Path::is_symlink", reason = "use `crate::sys::fs::symlink_metadata`" },
+    { path = "std::path::Path::metadata", reason = "use `crate::sys::fs::metadata`" },
+    { path = "std::path::Path::symlink_metadata", reason = "use `crate::sys::fs::symlink_metadata`" },
+    { path = "std::path::Path::read_dir", reason = "use `crate::sys::fs::read_dir`" },
+    { path = "std::path::Path::read_link", reason = "not available through `crate::sys::fs`" },
+    { path = "std::path::absolute", reason = "use `crate::sys::fs::absolute`" },
+]
+
+# Naming one of these types outside `src/sys/` is refused; the aliases in
+# `crate::sys` are what the rest of the crate names.
+disallowed-types = [
+    { path = "std::time::Instant", reason = "use `crate::sys::time::Instant`" },
+    { path = "std::time::SystemTime", reason = "use `crate::sys::time::SystemTime`" },
+    { path = "tokio::time::Instant", reason = "use `crate::sys::time::Instant`" },
+    { path = "tokio::runtime::Handle", reason = "use `crate::sys::task::Spawner`" },
+    { path = "tokio::runtime::Runtime", reason = "use `crate::sys::task::Spawner`" },
+    { path = "tokio::runtime::Builder", reason = "use `crate::sys::task::Spawner`" },
+    { path = "std::fs::File", reason = "use `crate::sys::fs::File` or `crate::sys::fs::BlockingFile`" },
+    { path = "std::fs::OpenOptions", reason = "use `crate::sys::fs` (`OpenOptions`, `create_new`, `open_blocking`)" },
+    { path = "std::fs::DirBuilder", reason = "use `crate::sys::fs::create_dir_all`" },
+    { path = "std::fs::DirEntry", reason = "use `crate::sys::fs::DirEntry`" },
+    { path = "std::fs::Metadata", reason = "use `crate::sys::fs::Metadata`" },
+    { path = "std::fs::Permissions", reason = "use `crate::sys::fs::restrict_permissions`" },
+    { path = "tokio::fs::File", reason = "use `crate::sys::fs::File`" },
+    { path = "tokio::fs::OpenOptions", reason = "use `crate::sys::fs::OpenOptions`" },
+    { path = "tokio::fs::DirBuilder", reason = "use `crate::sys::fs::create_dir_all`" },
+    { path = "tokio::fs::DirEntry", reason = "use `crate::sys::fs::DirEntry`" },
+]

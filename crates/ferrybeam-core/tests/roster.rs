@@ -3,6 +3,9 @@
 //! rules themselves are tested in `src/roster.rs`, the same situations
 //! through the database in `src/store_tests.rs`.)
 
+// Tests use the system directly (see `clippy.toml`).
+#![allow(clippy::disallowed_methods, clippy::disallowed_types)]
+
 mod common;
 
 use std::time::Duration;

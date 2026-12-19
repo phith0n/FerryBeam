@@ -39,6 +39,7 @@ use crate::{
     proto::{self, sync_frame::Kind, MsgAckState, SyncFrame},
     roster::{Hello, Verdict},
     store,
+    sys::time,
     types::{ConnState, DeviceId, ItemId},
     wire::{
         read_frame, read_frame_timeout, write_frame, ALPN_SYNC, CLOSE_DUPLICATE, CLOSE_NOT_MEMBER,
@@ -112,15 +113,15 @@ impl Liveness {
         if self.tx.send(WriterCmd::Frame(ping)).await.is_err() {
             return false;
         }
-        let deadline = tokio::time::Instant::now() + timeout;
+        let deadline = time::Instant::now() + timeout;
         loop {
             if self.frames.load(Ordering::Relaxed) != before {
                 return true;
             }
-            if conn.close_reason().is_some() || tokio::time::Instant::now() >= deadline {
+            if conn.close_reason().is_some() || time::Instant::now() >= deadline {
                 return false;
             }
-            tokio::time::sleep(Duration::from_millis(25)).await;
+            time::sleep(Duration::from_millis(25)).await;
         }
     }
 }
@@ -190,7 +191,7 @@ fn check_if_unanswered(inner: &Arc<Inner>, peer: &DeviceId) {
     let inner = inner.clone();
     let peer = *peer;
     inner.rt.clone().spawn(async move {
-        tokio::time::sleep(UNANSWERED_CHECK).await;
+        time::sleep(UNANSWERED_CHECK).await;
         if frames.load(Ordering::Relaxed) == before {
             request_check(&inner, &peer, "message unanswered");
         }
@@ -237,9 +238,9 @@ async fn take_roster(inner: &Arc<Inner>, roster: Option<proto::RosterHello>) -> 
 
 /// Dials `device`, performs the handshake and starts a session.
 pub(crate) async fn dial(inner: &Arc<Inner>, net: &Arc<Net>, device: DeviceId) -> Result<()> {
-    let started = std::time::Instant::now();
+    let started = time::Instant::now();
     let addr = net.peer_addr(inner, &device)?;
-    let conn = tokio::time::timeout(
+    let conn = time::timeout(
         inner.cfg.tuning.dial_timeout,
         net.endpoint.connect(addr, ALPN_SYNC),
     )
@@ -301,9 +302,9 @@ pub(crate) async fn dial(inner: &Arc<Inner>, net: &Arc<Net>, device: DeviceId) -
 /// `docs/architecture/membership.md`): takes
 /// in the dialer's roster, then goes by what the roster says about it.
 pub(crate) async fn accept(inner: &Arc<Inner>, net: &Arc<Net>, conn: Connection) -> Result<()> {
-    let started = std::time::Instant::now();
+    let started = time::Instant::now();
     let remote = DeviceId::from(conn.remote_id());
-    let (mut send, mut recv) = tokio::time::timeout(HANDSHAKE_TIMEOUT, conn.accept_bi())
+    let (mut send, mut recv) = time::timeout(HANDSHAKE_TIMEOUT, conn.accept_bi())
         .await
         .map_err(|_| Error::Network("no stream opened".into()))?
         .map_err(|e| Error::Network(e.to_string()))?;
@@ -347,7 +348,7 @@ pub(crate) async fn accept(inner: &Arc<Inner>, net: &Arc<Net>, conn: Connection)
         let _ = write_frame(&mut send, &frame(Kind::Hello(hello))).await;
         let _ = send.finish();
         // Let it reach the peer before the connection goes away.
-        let _ = tokio::time::timeout(Duration::from_secs(2), conn.closed()).await;
+        let _ = time::timeout(Duration::from_secs(2), conn.closed()).await;
     }
     conn.close(CLOSE_NOT_MEMBER.into(), b"");
     Err(Error::NotMember)
@@ -356,7 +357,7 @@ pub(crate) async fn accept(inner: &Arc<Inner>, net: &Arc<Net>, conn: Connection)
 /// A handshaken connection that is about to become the session with `peer`.
 struct Candidate {
     /// When this connection attempt began (before the handshake).
-    started: std::time::Instant,
+    started: time::Instant,
     conn: Connection,
     send: SendStream,
     recv: RecvStream,
@@ -536,7 +537,7 @@ async fn run_session(inner: Arc<Inner>, s: Session, send: SendStream, mut recv: 
                 while state.is_slow() && reported == ConnState::Direct {
                     tokio::select! {
                         _ = cancel.cancelled() => return,
-                        _ = tokio::time::sleep(RELAY_SETTLE) => break,
+                        _ = time::sleep(RELAY_SETTLE) => break,
                         r = path_rx.changed() => {
                             if r.is_err() {
                                 state = ConnState::Offline;
@@ -662,7 +663,7 @@ async fn run_session(inner: Arc<Inner>, s: Session, send: SendStream, mut recv: 
 
     s.cancel.cancel();
     // Let the writer flush what it is in the middle of, briefly.
-    let _ = tokio::time::timeout(Duration::from_secs(1), writer).await;
+    let _ = time::timeout(Duration::from_secs(1), writer).await;
     monitor.abort();
     s.conn.close(close_code.into(), b"");
     net::session_ended(&inner, &peer, s.id);
@@ -836,7 +837,7 @@ async fn send_roster(
     }
     // Let it arrive before the connection is closed.
     let _ = send.finish();
-    let _ = tokio::time::timeout(Duration::from_secs(2), send.stopped()).await;
+    let _ = time::timeout(Duration::from_secs(2), send.stopped()).await;
     Ok(false)
 }
 

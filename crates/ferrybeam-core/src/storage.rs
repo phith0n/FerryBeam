@@ -13,11 +13,10 @@
 
 use std::{
     collections::{BTreeSet, HashSet},
-    fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
     sync::Arc,
-    time::{Duration, SystemTime},
+    time::Duration,
 };
 
 use tracing::{debug, info, warn};
@@ -28,6 +27,7 @@ use crate::{
     node::{lock, Inner},
     sanitize,
     store::{StoredFile, FILES_DIR},
+    sys::{fs, quarantine, task, time},
     types::{CleanupReport, CleanupRule, Event, FileState, ItemId, StorageUsage},
     xfer::{self, PART_EXTENSION},
 };
@@ -130,7 +130,9 @@ fn is_moving_in(inner: &Inner, path: &Path) -> bool {
 /// guarded by [`MovingIn`]) and returns their new locations, in order. A
 /// rename where possible, otherwise copy and delete. Paths inside the data
 /// directory, or containing it, are refused.
-pub(crate) fn move_in(inner: &Inner, paths: &[PathBuf], dir: &Path) -> Result<Vec<PathBuf>> {
+///
+/// A blocking section (see `sys::task`): copying blocks.
+pub(crate) async fn move_in(inner: &Inner, paths: &[PathBuf], dir: &Path) -> Result<Vec<PathBuf>> {
     check_hand_over(inner, paths)?;
     fs::create_dir_all(dir)?;
     let mut out = Vec::with_capacity(paths.len());
@@ -143,13 +145,13 @@ pub(crate) fn move_in(inner: &Inner, paths: &[PathBuf], dir: &Path) -> Result<Ve
         let mut target = None;
         for index in 0..10_000u32 {
             let candidate = dir.join(sanitize::numbered_name(&name, index));
-            if candidate.symlink_metadata().is_err() {
+            if fs::symlink_metadata(&candidate).is_err() {
                 target = Some(candidate);
                 break;
             }
         }
         let target = target.ok_or_else(|| Error::Io("no free file name".into()))?;
-        move_path(path, &target)?;
+        move_path(path, &target).await?;
         out.push(target);
     }
     Ok(out)
@@ -197,11 +199,11 @@ fn random_hex() -> String {
 
 /// Renames `from` to `to`; across volumes copies (folders recursively,
 /// symbolic links skipped) and then deletes the original.
-fn move_path(from: &Path, to: &Path) -> Result<()> {
+async fn move_path(from: &Path, to: &Path) -> Result<()> {
     if fs::rename(from, to).is_ok() {
         return Ok(());
     }
-    let copied = copy_tree(from, to);
+    let copied = copy_tree(from, to).await;
     if let Err(e) = copied {
         let _ = remove_tree(to);
         return Err(e.into());
@@ -214,22 +216,19 @@ fn move_path(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
-fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
+async fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
     let meta = fs::symlink_metadata(from)?;
     if meta.is_dir() {
         fs::create_dir(to)?;
         for entry in fs::read_dir(from)? {
             let entry = entry?;
-            copy_tree(&entry.path(), &to.join(entry.file_name()))?;
+            Box::pin(copy_tree(&entry.path(), &to.join(entry.file_name()))).await?;
         }
         Ok(())
     } else if meta.is_file() {
-        let mut src = fs::File::open(from)?;
-        let mut dst = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(to)?;
-        io::copy(&mut src, &mut dst)?;
+        let mut src = fs::open_blocking(from).await?;
+        let mut dst = fs::create_new_blocking(to).await?;
+        fs::copy_blocking(&mut src, &mut dst).await?;
         dst.sync_all()
     } else {
         Ok(())
@@ -249,8 +248,12 @@ fn remove_tree(path: &Path) -> io::Result<()> {
 
 /// Copies the local copy of each item into `dest_dir` (folders of the
 /// item's `rel_path` recreated), never replacing an existing file, and
-/// records the export. Runs on the calling thread (blocking).
-pub(crate) fn export(inner: &Inner, items: &[ItemId], dest_dir: &Path) -> Result<Vec<PathBuf>> {
+/// records the export. A blocking section (see `sys::task`): copying blocks.
+pub(crate) async fn export(
+    inner: &Inner,
+    items: &[ItemId],
+    dest_dir: &Path,
+) -> Result<Vec<PathBuf>> {
     if items.is_empty() {
         return Err(Error::InvalidArgument("no items given".into()));
     }
@@ -307,7 +310,7 @@ pub(crate) fn export(inner: &Inner, items: &[ItemId], dest_dir: &Path) -> Result
         }
         xfer::create_received_dirs(dest_dir, &dir)?;
         let received = id.author != inner.me;
-        let target = copy_new(&source, &dir, &name, received)?;
+        let target = copy_new(&source, &dir, &name, received).await?;
         if !unchanged(&source) {
             let _ = fs::remove_file(&target);
             return Err(Error::InvalidState(
@@ -325,23 +328,19 @@ pub(crate) fn export(inner: &Inner, items: &[ItemId], dest_dir: &Path) -> Result
 /// name is claimed with `create_new`, so nothing is ever replaced; a
 /// failed copy removes its incomplete target. Received files get the
 /// macOS quarantine mark or the Windows Zone.Identifier (a no-op elsewhere).
-fn copy_new(source: &Path, dir: &Path, name: &str, received: bool) -> Result<PathBuf> {
+async fn copy_new(source: &Path, dir: &Path, name: &str, received: bool) -> Result<PathBuf> {
     for index in 0..10_000u32 {
         let candidate = dir.join(sanitize::numbered_name(name, index));
-        let mut dst = match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&candidate)
-        {
+        let mut dst = match fs::create_new_blocking(&candidate).await {
             Ok(f) => f,
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e.into()),
         };
         if received {
-            crate::quarantine::mark(&candidate);
+            quarantine::mark(&candidate);
         }
-        let copied = (|| -> io::Result<()> {
-            let mut src = fs::File::open(source)?;
+        let copied: io::Result<()> = async {
+            let mut src = fs::open_blocking(source).await?;
             let mut buf = vec![0u8; 1024 * 1024];
             loop {
                 let n = src.read(&mut buf)?;
@@ -349,9 +348,11 @@ fn copy_new(source: &Path, dir: &Path, name: &str, received: bool) -> Result<Pat
                     break;
                 }
                 dst.write_all(&buf[..n])?;
+                task::breathe().await;
             }
             dst.sync_all()
-        })();
+        }
+        .await;
         drop(dst);
         if let Err(e) = copied {
             let _ = fs::remove_file(&candidate);
@@ -555,7 +556,7 @@ pub(crate) fn drop_deleted(inner: &Inner, item: &ItemId) {
 /// deleted items, crashes between moving a file in and writing its entry.
 pub(crate) fn sweep_orphans(inner: &Inner) {
     let root = files_root(inner);
-    if !root.is_dir() {
+    if !fs::is_dir(&root) {
         return;
     }
     let live: HashSet<PathBuf> = match inner.store.live_paths() {
@@ -566,7 +567,7 @@ pub(crate) fn sweep_orphans(inner: &Inner) {
         }
     };
     let grace = inner.cfg.tuning.orphan_grace;
-    let now = SystemTime::now();
+    let now = time::wall_now();
     let old = |m: &fs::Metadata| {
         m.modified()
             .ok()

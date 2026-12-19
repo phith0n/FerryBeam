@@ -1,6 +1,9 @@
 //! Pairing answers versus shutdown, half-finished pairings, shutdown speed,
 //! and what a restart writes to the roster.
 
+// Tests use the system directly (see `clippy.toml`).
+#![allow(clippy::disallowed_methods, clippy::disallowed_types)]
+
 mod common;
 
 use std::time::{Duration, Instant};

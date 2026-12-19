@@ -7,6 +7,9 @@
 //!
 //! The nodes have no IP transports and no relay: Bluetooth is the only way.
 
+// Tests use the system directly (see `clippy.toml`).
+#![allow(clippy::disallowed_methods, clippy::disallowed_types)]
+
 mod common;
 
 use std::{

@@ -12,10 +12,7 @@ use std::{
 
 use ferrybeam_api::types::PushRegistration;
 use iroh::SecretKey;
-use tokio::{
-    runtime::Handle,
-    sync::{broadcast, watch, Semaphore},
-};
+use tokio::sync::{broadcast, watch, Semaphore};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
 
@@ -32,6 +29,7 @@ use crate::{
     roster::Hello,
     server_link::{self, ServerLink},
     store::{MsgOutcome, RosterOutcome, Store},
+    sys::{fs, task::Spawner, time},
     ticket::{PairingTicket, TicketKind},
     types::{
         Circle, CleanupReport, CleanupRule, ConnState, Conversation, DeviceId, DeviceInfo, Event,
@@ -48,8 +46,8 @@ pub const MAX_TIMELINE_PAGE: usize = 500;
 
 /// An operation travelling to the per-peer writers.
 pub(crate) struct Inner {
-    /// Runtime every background task of this node runs on.
-    pub rt: Handle,
+    /// Where every background task of this node runs.
+    pub rt: Spawner,
     pub cfg: NodeConfig,
     pub store: Store,
     pub secret: SecretKey,
@@ -420,7 +418,7 @@ impl Inner {
             let inner = self.clone();
             self.rt.spawn(async move {
                 let fut = inner.delivery.deliver(recipient, sealed);
-                match tokio::time::timeout(Duration::from_secs(30), fut).await {
+                match time::timeout(Duration::from_secs(30), fut).await {
                     Ok(Ok(())) => {
                         if let Some(stamp) = stamp {
                             if let Ok(changed) = inner.store.mark_mailed(&recipient, &[stamp]) {
@@ -524,7 +522,7 @@ impl Inner {
     /// Waits (at most `limit`) until every live session has sent the
     /// roster of generation `gen`.
     async fn wait_roster_sent(&self, gen: u64, limit: Duration) {
-        let deadline = tokio::time::Instant::now() + limit;
+        let deadline = time::Instant::now() + limit;
         loop {
             let pending = lock(&self.peers).values().any(|slot| {
                 slot.session.as_ref().is_some_and(|s| {
@@ -533,10 +531,10 @@ impl Inner {
                         && s.roster_sent.load(Ordering::Relaxed) < gen
                 })
             });
-            if !pending || tokio::time::Instant::now() >= deadline {
+            if !pending || time::Instant::now() >= deadline {
                 return;
             }
-            tokio::time::sleep(Duration::from_millis(50)).await;
+            time::sleep(Duration::from_millis(50)).await;
         }
     }
 }
@@ -563,7 +561,7 @@ fn spawn_expiry(inner: &Arc<Inner>) {
             }
             tokio::select! {
                 _ = cancel.cancelled() => return,
-                _ = tokio::time::sleep(every) => {}
+                _ = time::sleep(every) => {}
             }
         }
     });
@@ -612,28 +610,11 @@ fn save_settings(store: &Store, s: &Settings) -> Result<()> {
 
 type SharedNodes = tokio::sync::Mutex<HashMap<PathBuf, Arc<Node>>>;
 static SHARED: OnceLock<SharedNodes> = OnceLock::new();
-static SHARED_RUNTIME: Mutex<Option<&'static tokio::runtime::Runtime>> = Mutex::new(None);
 
 /// The runtime used by [`Node::start_shared`]. Created on first use and
 /// kept for the lifetime of the process.
-fn shared_runtime() -> Result<Handle> {
-    let mut slot = lock(&SHARED_RUNTIME);
-    if let Some(rt) = *slot {
-        return Ok(rt.handle().clone());
-    }
-    let workers = std::thread::available_parallelism()
-        .map(|n| n.get().clamp(2, 4))
-        .unwrap_or(2);
-    let rt = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(workers)
-        .enable_all()
-        .thread_name("ferrybeam")
-        .build()
-        .map_err(|e| Error::Io(format!("cannot start runtime: {e}")))?;
-    // Intentionally leaked: the shared node lives as long as the process.
-    let rt: &'static tokio::runtime::Runtime = Box::leak(Box::new(rt));
-    *slot = Some(rt);
-    Ok(rt.handle().clone())
+fn shared_runtime() -> Result<Spawner> {
+    Spawner::shared().map_err(|e| Error::Io(format!("cannot start runtime: {e}")))
 }
 
 /// A pending join request, as reported by [`Node::pending_pairing_requests`].
@@ -722,20 +703,20 @@ impl Node {
     /// Never waits for a relay or a server: without any network the node
     /// starts normally and works on the local network only.
     pub async fn start(config: NodeConfig) -> Result<Node> {
-        let rt = Handle::try_current().map_err(|_| {
+        let rt = Spawner::current().ok_or_else(|| {
             Error::InvalidState(
                 "Node::start must run inside a Tokio runtime; use Node::start_shared otherwise"
                     .into(),
             )
         })?;
-        keystore::create_private_dir(&config.data_dir)?;
+        fs::create_private_dir(&config.data_dir)?;
         let data_lock = DataDirLock::acquire(&config.data_dir)?;
         let db_path = config.data_dir.join("ferrybeam.db");
         // No database but an identity: the data was cleared and the key
         // left behind (a partial delete). Clearing the data always means a
         // new device: other devices may still hold the old identity's
         // history, which a fresh database would contradict.
-        if !db_path.exists() && keystore::identity_exists(&config.data_dir) {
+        if !fs::exists(&db_path) && keystore::identity_exists(&config.data_dir) {
             info!("the database is gone; starting over with a new device identity");
             keystore::remove_identity(&config.data_dir)?;
         }
@@ -843,8 +824,8 @@ impl Node {
     /// working when the caller's runtime goes away.
     pub async fn start_shared(config: NodeConfig) -> Result<Arc<Node>> {
         let rt = shared_runtime()?;
-        keystore::create_private_dir(&config.data_dir)?;
-        let key = std::fs::canonicalize(&config.data_dir)?;
+        fs::create_private_dir(&config.data_dir)?;
+        let key = fs::canonicalize(&config.data_dir)?;
         let registry = SHARED.get_or_init(Default::default);
         let mut nodes = registry.lock().await;
         if let Some(node) = nodes.get(&key) {
@@ -1225,7 +1206,7 @@ impl Node {
         let moved = self
             .inner
             .rt
-            .spawn_blocking(move || crate::storage::move_in(&inner, &paths, &dir))
+            .spawn_blocking_io(async move { crate::storage::move_in(&inner, &paths, &dir).await })
             .await
             .map_err(|e| Error::Io(format!("moving files failed: {e}")))??;
         self.send_paths(moved, to).await
@@ -1277,15 +1258,15 @@ impl Node {
         let reporter = inner.clone();
         let bodies = inner
             .rt
-            .spawn_blocking(move || {
-                let mut last = std::time::Instant::now();
+            .spawn_blocking_io(async move {
+                let mut last = time::Instant::now();
                 let mut first = true;
                 xfer::collect_files(&paths, &mut |progress: xfer::Preparing| {
                     let finished = progress.bytes_done == progress.bytes_total
                         && progress.files_done == progress.files_total;
                     if first || finished || last.elapsed() >= Duration::from_millis(200) {
                         first = false;
-                        last = std::time::Instant::now();
+                        last = time::Instant::now();
                         reporter.emit(Event::SendPreparing {
                             send_id,
                             files_done: progress.files_done,
@@ -1295,6 +1276,7 @@ impl Node {
                         });
                     }
                 })
+                .await
             })
             .await
             .map_err(|e| Error::Io(format!("file scan failed: {e}")))??;
@@ -1466,7 +1448,7 @@ impl Node {
     /// first. Messages of other devices count as done.
     pub async fn wait_delivered(&self, items: Vec<ItemId>, timeout: Duration) -> bool {
         let mut rx = self.inner.deliveries_gen.subscribe();
-        let deadline = tokio::time::Instant::now() + timeout;
+        let deadline = time::Instant::now() + timeout;
         loop {
             match self.inner.store.any_waiting(&items) {
                 Ok(false) => return true,
@@ -1474,8 +1456,8 @@ impl Node {
                 Err(_) => return false,
             }
             tokio::select! {
-                _ = tokio::time::sleep_until(deadline) => return false,
-                _ = tokio::time::sleep(Duration::from_millis(200)) => {}
+                _ = time::sleep_until(deadline) => return false,
+                _ = time::sleep(Duration::from_millis(200)) => {}
                 r = rx.changed() => if r.is_err() { return false },
             }
         }
@@ -1489,7 +1471,9 @@ impl Node {
         let inner = self.inner.clone();
         self.inner
             .rt
-            .spawn_blocking(move || crate::storage::export(&inner, &items, &dest_dir))
+            .spawn_blocking_io(
+                async move { crate::storage::export(&inner, &items, &dest_dir).await },
+            )
             .await
             .map_err(|e| Error::Io(format!("export failed: {e}")))?
     }
@@ -1732,7 +1716,7 @@ impl Node {
     /// peer. Says nothing about messages (see [`Node::wait_delivered`]).
     pub async fn wait_synced(&self, timeout: Duration) -> bool {
         let mut rx = self.inner.peer_gen.subscribe();
-        let deadline = tokio::time::Instant::now() + timeout;
+        let deadline = time::Instant::now() + timeout;
         loop {
             if let Ok(circle) = self.circle() {
                 let peers: Vec<&Member> = circle.members.iter().filter(|m| !m.is_self).collect();
@@ -1745,9 +1729,9 @@ impl Node {
                 }
             }
             tokio::select! {
-                _ = tokio::time::sleep_until(deadline) => return false,
+                _ = time::sleep_until(deadline) => return false,
                 // Poll as well.
-                _ = tokio::time::sleep(Duration::from_millis(100)) => {}
+                _ = time::sleep(Duration::from_millis(100)) => {}
                 r = rx.changed() => if r.is_err() { return false },
             }
         }
@@ -1764,7 +1748,7 @@ impl Node {
         // device first; otherwise it would see the pairing fail although
         // this device already recorded it as a member.
         let mut busy = inner.pairing_busy.subscribe();
-        let _ = tokio::time::timeout(Duration::from_secs(5), busy.wait_for(|n| *n == 0)).await;
+        let _ = time::timeout(Duration::from_secs(5), busy.wait_for(|n| *n == 0)).await;
         // Membership may have changed a moment ago: let the server learn the
         // new `allow` list before this device goes quiet (at most 2 s).
         server_link::register_before_shutdown(inner).await;
@@ -1777,7 +1761,7 @@ impl Node {
         // then close the database, so that nothing in the data directory is
         // held open when this returns (it can be deleted right away).
         let mut io = inner.io_busy.subscribe();
-        if tokio::time::timeout(Duration::from_secs(3), io.wait_for(|n| *n == 0))
+        if time::timeout(Duration::from_secs(3), io.wait_for(|n| *n == 0))
             .await
             .is_err()
         {

@@ -29,6 +29,7 @@ use crate::{
     node::{lock, Inner, PairingRequestInfo},
     proto::{self, PairStatus},
     roster::{Hello, Record, Status, MAX_DEVICE_NAME_BYTES},
+    sys::time,
     ticket::{PairingTicket, TicketKind, SECRET_LEN},
     types::{DeviceId, Event, Platform},
     wire::{
@@ -548,7 +549,7 @@ fn status_error(status: PairStatus) -> Error {
 async fn finish(send: &mut iroh::endpoint::SendStream, conn: &Connection, status: PairStatus) {
     let _ = write_frame_timeout(send, &response(status), STATUS_WRITE_TIMEOUT).await;
     let _ = send.finish();
-    let _ = tokio::time::timeout(Duration::from_secs(3), conn.closed()).await;
+    let _ = time::timeout(Duration::from_secs(3), conn.closed()).await;
     conn.close(CLOSE_OK.into(), b"");
 }
 
@@ -577,7 +578,7 @@ pub(crate) async fn serve(inner: &Arc<Inner>, conn: &Connection) -> Result<()> {
         return Err(Error::InvalidState("too many pairing connections".into()));
     };
     let first_frame = first_frame_timeout(conn);
-    let (mut send, mut recv) = tokio::time::timeout(first_frame, conn.accept_bi())
+    let (mut send, mut recv) = time::timeout(first_frame, conn.accept_bi())
         .await
         .map_err(|_| Error::Network("no stream opened".into()))?
         .map_err(|e| Error::Network(e.to_string()))?;
@@ -601,7 +602,7 @@ pub(crate) async fn serve(inner: &Arc<Inner>, conn: &Connection) -> Result<()> {
         }
         SecretCheck::Refused => {
             info!(peer = %remote.short(), "pairing attempt with an invalid ticket");
-            tokio::time::sleep(REFUSE_DELAY).await;
+            time::sleep(REFUSE_DELAY).await;
             finish(&mut send, conn, PairStatus::Refused).await;
             return Err(Error::TicketRefused);
         }
@@ -611,7 +612,7 @@ pub(crate) async fn serve(inner: &Arc<Inner>, conn: &Connection) -> Result<()> {
     // This device's turn. "Busy for the moment" leaves the ticket usable.
     let Some(_turn) = Turn::take(inner, false) else {
         info!(peer = %remote.short(), "pairing: busy with another pairing");
-        tokio::time::sleep(REFUSE_DELAY).await;
+        time::sleep(REFUSE_DELAY).await;
         lock(&inner.pairing).put_back(spent, hlc::wall_ms());
         finish(&mut send, conn, PairStatus::Busy).await;
         return Err(Error::PairingBusy);
@@ -685,7 +686,7 @@ async fn admit_checked(
             lock(&inner.pairing).drop_request(request_id);
             return Err(Error::Network("joiner disconnected".into()));
         }
-        _ = tokio::time::sleep(inner.cfg.tuning.pairing_response_timeout) => None,
+        _ = time::sleep(inner.cfg.tuning.pairing_response_timeout) => None,
         _ = inner.shutdown.cancelled() => None,
     };
     lock(&inner.pairing).drop_request(request_id);
@@ -853,8 +854,8 @@ pub(crate) async fn pair(inner: &Arc<Inner>, ticket: &str) -> Result<()> {
         if !ble {
             return Err(String::new());
         }
-        let deadline = tokio::time::Instant::now() + dial_timeout + BLE_JOIN_EXTRA;
-        tokio::time::timeout_at(deadline, async {
+        let deadline = time::Instant::now() + dial_timeout + BLE_JOIN_EXTRA;
+        time::timeout_at(deadline, async {
             crate::ble_mgr::wait_for_link(inner, &ticket.host).await;
             let addr = iroh::EndpointAddr::from_parts(
                 host_key,
@@ -951,8 +952,8 @@ async fn ask(
     // The other device was reached; whatever fails from here on is an
     // interruption.
     let interrupted = |e: Error| Error::PairingInterrupted(e.to_string());
-    let taken = tokio::time::Instant::now() + REQUEST_WAIT;
-    let (mut send, mut recv) = tokio::time::timeout_at(taken, conn.open_bi())
+    let taken = time::Instant::now() + REQUEST_WAIT;
+    let (mut send, mut recv) = time::timeout_at(taken, conn.open_bi())
         .await
         .map_err(|_| Error::PairingInterrupted("the other device took no request".into()))?
         .map_err(|e| Error::PairingInterrupted(e.to_string()))?;
@@ -961,7 +962,7 @@ async fn ask(
     };
     let roster = inner.store.roster_hello().to_proto();
     for step in 0..2 {
-        let left = taken.saturating_duration_since(tokio::time::Instant::now());
+        let left = taken.saturating_duration_since(time::Instant::now());
         let written = if step == 0 {
             write_frame_timeout(&mut send, &request, left).await
         } else {
@@ -993,13 +994,13 @@ async fn ask(
 async fn lost(inner: &Inner, conn: &Connection) {
     const CHECK: Duration = Duration::from_millis(500);
     let mut seen = conn.stats().udp_rx.datagrams;
-    let mut heard = tokio::time::Instant::now();
+    let mut heard = time::Instant::now();
     loop {
-        tokio::time::sleep(CHECK).await;
+        time::sleep(CHECK).await;
         let now = conn.stats().udp_rx.datagrams;
         if now != seen {
             seen = now;
-            heard = tokio::time::Instant::now();
+            heard = time::Instant::now();
             continue;
         }
         let quiet = heard.elapsed();
@@ -1071,7 +1072,7 @@ async fn join(
         debug!("the host did not take the confirmation: {e}");
     }
     let _ = send.finish();
-    match tokio::time::timeout(CONFIRM_WAIT, send.stopped()).await {
+    match time::timeout(CONFIRM_WAIT, send.stopped()).await {
         Ok(Ok(None)) => {}
         other => debug!("the host did not acknowledge the confirmation: {other:?}"),
     }

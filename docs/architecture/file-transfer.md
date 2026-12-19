@@ -10,7 +10,9 @@ file entries) are delivered is in [messaging.md](messaging.md); path selection a
 
 Code: `xfer.rs` (sending, serving, downloading, slow-link rules), `storage.rs` (files kept inside the data
 directory: export, cleanup, usage), `disk.rs` (free space), `sanitize.rs` (names from other devices),
-`quarantine.rs` (operating-system marks on received files), `config.rs` (`Tuning`).
+`config.rs` (`Tuning`), and in the platform layer (see [overview.md](overview.md#the-platform-layer))
+`sys/native/fs.rs` (file access), `sys/native/disk.rs` (asking the system for free space) and
+`sys/native/quarantine.rs` (operating-system marks on received files).
 
 ## Overview
 
@@ -302,7 +304,7 @@ Names and paths announced by another device are untrusted (`sanitize.rs`):
 
 ### Operating-system marks
 
-Received files are marked the way browsers mark downloads (`quarantine.rs`), so the system checks them when
+Received files are marked the way browsers mark downloads (`sys/native/quarantine.rs`), so the system checks them when
 they are first opened:
 
 - **macOS:** the `com.apple.quarantine` extended attribute, value `0081;<hex Unix seconds>;FerryBeam;`

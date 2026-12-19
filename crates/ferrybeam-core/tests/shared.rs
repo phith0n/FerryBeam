@@ -1,6 +1,9 @@
 //! The process-wide shared instance, driven from plain threads without any
 //! async runtime of their own (the way JNI code calls it).
 
+// Tests use the system directly (see `clippy.toml`).
+#![allow(clippy::disallowed_methods, clippy::disallowed_types)]
+
 mod common;
 
 use std::{sync::Arc, time::Duration};
