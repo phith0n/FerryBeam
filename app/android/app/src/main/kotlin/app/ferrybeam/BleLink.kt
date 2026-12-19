@@ -127,6 +127,12 @@ object BleLink {
     /** Dart asked for `start` and has not called `stop`. */
     private var wanted = false
 
+    /**
+     * The last `start` asked for scanning too (`scan`, missing = true).
+     * Without it only advertising runs; links stay (docs/ble-design.md 6).
+     */
+    private var wantScan = true
+
     /** Advertising and scanning (or trying to): `wanted` and the adapter is usable. */
     private var running = false
     private var reportedOn: Boolean? = null
@@ -302,7 +308,7 @@ object BleLink {
             "permission" -> result.success(permissionStatus())
             "requestPermission" -> requestPermission(result)
             "start" -> {
-                start()
+                start(call.argument<Boolean>("scan") ?: true)
                 result.success(null)
             }
             "stop" -> {
@@ -407,10 +413,22 @@ object BleLink {
         }
     }
 
-    private fun start() {
+    private fun start(scan: Boolean) {
         wanted = true
+        val scanChanged = scan != wantScan
+        wantScan = scan
         if (available()) {
-            if (!running) startRadio()
+            if (!running) {
+                startRadio()
+            } else if (scanChanged) {
+                Log.i(TAG, "ble: scan $scan")
+                if (scan) {
+                    startScan()
+                } else {
+                    main.removeCallbacks(scanRetry)
+                    stopScan()
+                }
+            }
             reportAdapter(true, force = true)
         } else if (running || links.isNotEmpty()) {
             shutDown(report = true)
@@ -435,6 +453,7 @@ object BleLink {
     private fun reset() {
         Log.i(TAG, "ble: reset")
         wanted = false
+        wantScan = true
         shutDown(report = false)
         banned.clear()
         backoff.clear()
@@ -466,7 +485,7 @@ object BleLink {
     }
 
     private fun startRadio() {
-        Log.i(TAG, "ble: start")
+        Log.i(TAG, "ble: start (scan $wantScan)")
         running = true
         if (server == null) {
             serverOpenFailures = 0
@@ -474,7 +493,7 @@ object BleLink {
         } else if (serviceReady) {
             startAdvertising()
         }
-        startScan()
+        if (wantScan) startScan()
         main.removeCallbacks(scanRefresh)
         main.postDelayed(scanRefresh, SCAN_REFRESH_MS)
     }
@@ -538,19 +557,21 @@ object BleLink {
         }
     }
 
-    private val scanRetry = Runnable { if (running) startScan() }
+    private val scanRetry = Runnable { if (running && wantScan) startScan() }
 
     private val scanRefresh: Runnable = object : Runnable {
         override fun run() {
             if (!running) return
-            stopScan()
-            startScan()
+            if (wantScan) {
+                stopScan()
+                startScan()
+            }
             main.postDelayed(this, SCAN_REFRESH_MS)
         }
     }
 
     private fun startScan() {
-        if (scanning) return
+        if (scanning || !wantScan) return
         val scanner = try {
             adapter()?.bluetoothLeScanner
         } catch (e: SecurityException) {
@@ -592,7 +613,7 @@ object BleLink {
     }
 
     private fun onFound(result: ScanResult) {
-        if (!running || !result.isConnectable) return
+        if (!running || !wantScan || !result.isConnectable) return
         val device = result.device ?: return
         val address = device.address
         if (clients.containsKey(address)) return

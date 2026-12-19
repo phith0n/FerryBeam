@@ -333,7 +333,7 @@ impl Hub {
                     self.peer(os).ble_event(BleEvent::LinkDown { link: ol });
                 }
             }
-            BleCommand::Start | BleCommand::Stop => {}
+            BleCommand::Start { .. } | BleCommand::Stop => {}
         }
     }
 
@@ -522,7 +522,7 @@ async fn reflection_does_not_make_a_device_recognize_its_member() {
             break;
         };
         match cmd {
-            BleCommand::Start => last_switch = Some(true),
+            BleCommand::Start { .. } => last_switch = Some(true),
             BleCommand::Stop => last_switch = Some(false),
             BleCommand::Disconnect { link, ban } => disconnects.push((link, ban)),
             BleCommand::Send { link, data } => {

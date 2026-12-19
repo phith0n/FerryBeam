@@ -29,12 +29,19 @@ pub const BLE_MIN_CHUNK: u16 = 20;
 /// has a result — the platform reports what happened with [`BleEvent`]s.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BleCommand {
-    /// Advertise the service, scan for it and connect to every advertiser
-    /// found that is not banned and not already linked. Idempotent. When
-    /// Bluetooth is off or not permitted the platform answers with
-    /// `BleEvent::Adapter { on: false }` and starts by itself once it
-    /// becomes available.
-    Start,
+    /// Advertise the service and, with `scan`, scan for it and connect to
+    /// every advertiser found that is not banned and not already linked.
+    /// `scan: false` advertises only: scanning stops, advertising and the
+    /// existing links stay (the core scans in windows while it only looks
+    /// for members that are away; see `docs/ble-design.md` section 4).
+    /// Idempotent; a second `Start` with another `scan` only switches
+    /// scanning on or off. When Bluetooth is off or not permitted the
+    /// platform answers with `BleEvent::Adapter { on: false }` and starts
+    /// by itself (with the last `scan`) once it becomes available.
+    Start {
+        /// Scan and connect as well as advertise.
+        scan: bool,
+    },
     /// Stop advertising and scanning. Existing links stay. Idempotent.
     Stop,
     /// Queue one chunk on a link. At most the link's `max_chunk` bytes.

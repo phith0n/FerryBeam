@@ -203,6 +203,22 @@ pub struct Tuning {
     /// sent is protected from the cleanup rules while a recipient may still
     /// fetch it. Default: 30 days.
     pub delivery_ttl: Duration,
+    /// Bluetooth scanning while the device only looks for members that are
+    /// away (no ticket out, no join under way, no session that lost its
+    /// Bluetooth link): advertising runs all the time, scanning runs
+    /// without a break for this long from the start of the search, then in
+    /// windows (`docs/ble-design.md` section 4). Default: 5 minutes.
+    pub ble_scan_continuous: Duration,
+    /// Length of one scanning window after that. Default: 10 seconds.
+    pub ble_scan_window: Duration,
+    /// One window per this long (plus up to a tenth of it, drawn at random
+    /// once per search) until `ble_scan_slow_after`. Default: 60 seconds.
+    pub ble_scan_period: Duration,
+    /// From this long after the start of the search, one window per
+    /// `ble_scan_slow_period`. Default: 30 minutes.
+    pub ble_scan_slow_after: Duration,
+    /// See `ble_scan_slow_after`. Default: 180 seconds.
+    pub ble_scan_slow_period: Duration,
 }
 
 impl Default for Tuning {
@@ -236,6 +252,11 @@ impl Default for Tuning {
             storage_warn_free_percent: 10,
             orphan_grace: Duration::from_secs(3600),
             delivery_ttl: Duration::from_secs(30 * 24 * 3600),
+            ble_scan_continuous: Duration::from_secs(300),
+            ble_scan_window: Duration::from_secs(10),
+            ble_scan_period: Duration::from_secs(60),
+            ble_scan_slow_after: Duration::from_secs(1800),
+            ble_scan_slow_period: Duration::from_secs(180),
         }
     }
 }

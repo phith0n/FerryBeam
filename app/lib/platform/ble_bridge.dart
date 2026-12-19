@@ -146,8 +146,8 @@ class BleBridge {
 
   void _onCommand(FbBleCommand command) {
     switch (command) {
-      case FbBleCommand_Start():
-        _invoke('start');
+      case FbBleCommand_Start(:final scan):
+        _invoke('start', {'scan': scan});
       case FbBleCommand_Stop():
         _invoke('stop');
       case FbBleCommand_Send(:final link, :final data):

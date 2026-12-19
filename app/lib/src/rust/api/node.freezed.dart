@@ -126,10 +126,10 @@ return disconnect(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  start,TResult Function()?  stop,TResult Function( int link,  Uint8List data)?  send,TResult Function( int link,  bool ban)?  disconnect,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( bool scan)?  start,TResult Function()?  stop,TResult Function( int link,  Uint8List data)?  send,TResult Function( int link,  bool ban)?  disconnect,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case FbBleCommand_Start() when start != null:
-return start();case FbBleCommand_Stop() when stop != null:
+return start(_that.scan);case FbBleCommand_Stop() when stop != null:
 return stop();case FbBleCommand_Send() when send != null:
 return send(_that.link,_that.data);case FbBleCommand_Disconnect() when disconnect != null:
 return disconnect(_that.link,_that.ban);case _:
@@ -150,10 +150,10 @@ return disconnect(_that.link,_that.ban);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  start,required TResult Function()  stop,required TResult Function( int link,  Uint8List data)  send,required TResult Function( int link,  bool ban)  disconnect,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( bool scan)  start,required TResult Function()  stop,required TResult Function( int link,  Uint8List data)  send,required TResult Function( int link,  bool ban)  disconnect,}) {final _that = this;
 switch (_that) {
 case FbBleCommand_Start():
-return start();case FbBleCommand_Stop():
+return start(_that.scan);case FbBleCommand_Stop():
 return stop();case FbBleCommand_Send():
 return send(_that.link,_that.data);case FbBleCommand_Disconnect():
 return disconnect(_that.link,_that.ban);}
@@ -170,10 +170,10 @@ return disconnect(_that.link,_that.ban);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  start,TResult? Function()?  stop,TResult? Function( int link,  Uint8List data)?  send,TResult? Function( int link,  bool ban)?  disconnect,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( bool scan)?  start,TResult? Function()?  stop,TResult? Function( int link,  Uint8List data)?  send,TResult? Function( int link,  bool ban)?  disconnect,}) {final _that = this;
 switch (_that) {
 case FbBleCommand_Start() when start != null:
-return start();case FbBleCommand_Stop() when stop != null:
+return start(_that.scan);case FbBleCommand_Stop() when stop != null:
 return stop();case FbBleCommand_Send() when send != null:
 return send(_that.link,_that.data);case FbBleCommand_Disconnect() when disconnect != null:
 return disconnect(_that.link,_that.ban);case _:
@@ -188,33 +188,69 @@ return disconnect(_that.link,_that.ban);case _:
 
 
 class FbBleCommand_Start extends FbBleCommand {
-  const FbBleCommand_Start(): super._();
+  const FbBleCommand_Start({required this.scan}): super._();
   
 
+ final  bool scan;
 
-
+/// Create a copy of FbBleCommand
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$FbBleCommand_StartCopyWith<FbBleCommand_Start> get copyWith => _$FbBleCommand_StartCopyWithImpl<FbBleCommand_Start>(this, _$identity);
 
 
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is FbBleCommand_Start);
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is FbBleCommand_Start&&(identical(other.scan, scan) || other.scan == scan));
 }
 
 
 @override
-int get hashCode => runtimeType.hashCode;
+int get hashCode {
+    return Object.hash(runtimeType,scan);
+}
 
 @override
 String toString() {
-    return 'FbBleCommand.start()';
+    return 'FbBleCommand.start(scan: $scan)';
 }
 
 
 }
 
+/// @nodoc
+abstract mixin class $FbBleCommand_StartCopyWith<$Res> implements $FbBleCommandCopyWith<$Res> {
+  factory $FbBleCommand_StartCopyWith(FbBleCommand_Start value, $Res Function(FbBleCommand_Start) _then) = _$FbBleCommand_StartCopyWithImpl;
+@useResult
+$Res call({
+ bool scan
+});
 
 
+
+
+}
+/// @nodoc
+class _$FbBleCommand_StartCopyWithImpl<$Res>
+    implements $FbBleCommand_StartCopyWith<$Res> {
+  _$FbBleCommand_StartCopyWithImpl(this._self, this._then);
+
+  final FbBleCommand_Start _self;
+  final $Res Function(FbBleCommand_Start) _then;
+
+/// Create a copy of FbBleCommand
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? scan = null,}) {
+  return _then(FbBleCommand_Start(
+scan: null == scan ? _self.scan : scan // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+
+}
 
 /// @nodoc
 

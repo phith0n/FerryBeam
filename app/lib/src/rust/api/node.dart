@@ -176,8 +176,9 @@ abstract class FbNode implements RustOpaqueInterface {
 sealed class FbBleCommand with _$FbBleCommand {
   const FbBleCommand._();
 
-  /// Advertise, scan and connect. Idempotent.
-  const factory FbBleCommand.start() = FbBleCommand_Start;
+  /// Advertise; with `scan`, also scan and connect (`scan: false`:
+  /// advertise only, links stay). Idempotent.
+  const factory FbBleCommand.start({required bool scan}) = FbBleCommand_Start;
 
   /// Stop advertising and scanning; links stay. Idempotent.
   const factory FbBleCommand.stop() = FbBleCommand_Stop;
