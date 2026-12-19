@@ -1257,6 +1257,10 @@ ios/
     Info.plist                  显示名 $(FB_DISPLAY_NAME)、FBKeychainAccessGroup、本地网络与相机用途说明、Bonjour 服务类型、
                                 （UIFileSharingEnabled / LSSupportsOpeningDocumentsInPlace 已于 2026-11-16 去掉，见第 11 节）
     en.lproj / zh-Hans.lproj    InfoPlist.strings（权限说明）、Localizable.strings（"照片 / 文件 / 取消"）
+    PushSupport.swift           APNs 令牌与环境（2026-11-20，docs/ios.md 第 4 步）；Runner.entitlements：aps-environment、App Group
+ios/NotificationService/        通知服务扩展：解开推送内嵌的信封显示"设备名：文字"（EnvelopeOpener / NotificationText /
+                                NotificationKeyStore，后者 Runner 也编进去）；check/check_opener.sh 在 Mac 上对照核心库样本
+lib/platform/ios_push.dart      把 APNs 令牌交给核心库、把开信封密钥和成员名字交给扩展
 lib/main.dart                   iOS 的平台枚举、桥接库路径、节点环境；iOS 上 enableMdns = false；带钩子必须是 dev 风味
 lib/platform/                   isIOS；app.ferrybeam/ios 通道；iosTestPaths（测试路径解析到数据容器）
 lib/ui/shell.dart               传输状态也同步给 iOS（决定后台收尾时长）；启动失败页在 iOS 上用"这台 iPhone"的文案
