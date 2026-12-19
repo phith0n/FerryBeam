@@ -37,7 +37,7 @@ struct Active {
     ids: (u32, u32),
     alive: Arc<AtomicBool>,
     /// Chunks sent by `sides.0` (and by `sides.1`) are confirmed but never
-    /// delivered: a link that went silent without being reported down.
+    /// delivered (a path that works one way only, for a while).
     mute: (Arc<AtomicBool>, Arc<AtomicBool>),
     /// Chunks from `sides.0` to `sides.1`, and back.
     pipes: (
@@ -63,6 +63,8 @@ struct State {
     /// already linked to it that is scanning links to it once more (what
     /// Windows and the phones do).
     new_address_on_start: bool,
+    /// Every `Disconnect`: (side, link, ban).
+    disconnects: Vec<(usize, u32, bool)>,
     /// Links made per pair of sides (smaller side first).
     links_made: HashMap<(usize, usize), usize>,
     /// Bytes per second of new links (`None`: `RATE`).
@@ -156,38 +158,19 @@ impl Radio {
         }
     }
 
-    /// Mutes one link in both directions (by the id `side` knows it by).
-    fn mute_link(&self, side: usize, link: u32) {
-        let st = self.st.lock().unwrap();
-        for l in &st.links {
-            if (l.sides.0 == side && l.ids.0 == link) || (l.sides.1 == side && l.ids.1 == link) {
-                l.mute.0.store(true, Ordering::SeqCst);
-                l.mute.1.store(true, Ordering::SeqCst);
-            }
-        }
+    /// Every `Disconnect` so far: (side, link, ban).
+    fn disconnects(&self) -> Vec<(usize, u32, bool)> {
+        self.st.lock().unwrap().disconnects.clone()
     }
 
-    /// The ids `a` knows its links to `b` by.
-    fn links(&self, a: usize, b: usize) -> Vec<u32> {
+    /// The central side of each link between two sides.
+    fn centrals(&self, a: usize, b: usize) -> Vec<usize> {
         let st = self.st.lock().unwrap();
         st.links
             .iter()
-            .filter_map(|l| {
-                if l.sides == (a, b) {
-                    Some(l.ids.0)
-                } else if l.sides == (b, a) {
-                    Some(l.ids.1)
-                } else {
-                    None
-                }
-            })
+            .filter(|l| l.sides == (a, b) || l.sides == (b, a))
+            .map(|l| l.sides.0)
             .collect()
-    }
-
-    /// A further link between two sides, `central` connecting.
-    fn add_link(&self, central: usize, peripheral: usize) {
-        let mut st = self.st.lock().unwrap();
-        Self::link(&mut st, central, peripheral);
     }
 
     /// See `State::new_address_on_start`.
@@ -273,6 +256,7 @@ impl Radio {
                 }
             }
             BleCommand::Disconnect { link, ban } => {
+                st.disconnects.push((side, link, ban));
                 let found = st.links.iter().position(|l| {
                     (l.sides.0 == side && l.ids.0 == link) || (l.sides.1 == side && l.ids.1 == link)
                 });
@@ -492,37 +476,6 @@ async fn a_transfer_resumes_after_the_link_was_cut() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn traffic_leaves_a_link_that_went_silent() {
-    let (radio, a, b, sa, sb) = paired_pair().await;
-    let src = b.outside().join("big.bin");
-    let size = 640 * KB;
-    make_file(&src, size, 9);
-    let id = b.send_files(vec![src.clone()], SendTo::All).await.unwrap()[0];
-    // The transfer runs on the first link; a second one comes up.
-    let first = radio.links(sa, sb)[0];
-    radio.add_link(sb, sa);
-    assert!(wait_until(LONG, || a.bytes_done(id) > 0).await);
-    assert_eq!(radio.link_count(sa, sb), 2);
-
-    // The first link goes silent without being reported down (the
-    // platform still confirms what is sent on it).
-    radio.mute_link(sa, first);
-    let silent_at = std::time::Instant::now();
-    assert!(
-        wait_until(Duration::from_secs(6), || !radio
-            .links(sa, sb)
-            .contains(&first))
-        .await,
-        "the silent link is closed"
-    );
-    let closed_after = silent_at.elapsed();
-    assert!(closed_after < Duration::from_secs(5), "{closed_after:?}");
-    a.wait_file(id, FileState::Done).await;
-    assert_eq!(hash(&a.file(id).local_path.unwrap()), hash(&src));
-    assert_eq!(radio.link_count(sa, sb), 1);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn pairing_and_the_first_session_need_no_more_than_two_links() {
     let radio = Arc::new(Radio::default());
     radio.new_address_on_start();
@@ -558,6 +511,41 @@ async fn pairing_and_the_first_session_need_no_more_than_two_links() {
     tokio::time::sleep(Duration::from_secs(3)).await;
     let made = radio.links_made(sa, sb);
     assert!(made <= 2, "{made} links made");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn of_two_links_built_at_once_both_sides_keep_the_same_one() {
+    let radio = Arc::new(Radio::default());
+    // Both scan and advertise: each connects to the other at once.
+    radio.new_address_on_start();
+    let a = start("alpha").await;
+    let b = start("beta").await;
+    let sa = radio.attach(&a);
+    let sb = radio.attach(&b);
+    radio.set_range(sa, sb, true);
+    pair(&a, &b).await;
+    assert!(
+        wait_until(Duration::from_secs(5), || radio.link_count(sa, sb) == 1).await,
+        "{} links left",
+        radio.link_count(sa, sb)
+    );
+    // The one left has the device with the smaller id as its central; the
+    // other was closed without a ban.
+    let smaller = if a.id() < b.id() { sa } else { sb };
+    assert_eq!(radio.centrals(sa, sb), vec![smaller]);
+    let closed = radio.disconnects();
+    assert!(
+        !closed.is_empty() && closed.iter().all(|(_, _, ban)| !ban),
+        "{closed:?}"
+    );
+    assert_eq!(radio.links_made(sa, sb), 2);
+
+    let src = b.outside().join("doc.pdf");
+    make_file(&src, 300 * KB, 11);
+    let id = b.send_files(vec![src.clone()], SendTo::All).await.unwrap()[0];
+    a.wait_file(id, FileState::Done).await;
+    assert_eq!(hash(&a.file(id).local_path.unwrap()), hash(&src));
+    assert_eq!(radio.link_count(sa, sb), 1);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
