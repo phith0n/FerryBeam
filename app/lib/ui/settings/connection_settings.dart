@@ -131,8 +131,67 @@ class AdvancedSettingsPage extends StatelessWidget {
             trailing: Icon(Icons.chevron_right_rounded, color: c.inkFaint),
           ),
         ),
+        // Rarely wanted and final: last on the page, set apart, behind a
+        // confirmation.
+        const SizedBox(height: 40),
+        PaperCard(
+          child: InkWell(
+            key: const ValueKey('reset-device'),
+            onTap: () => _resetDevice(context),
+            mouseCursor: fbClickCursor,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              child: Text(
+                l.resetDevice,
+                textAlign: TextAlign.center,
+                style: context.text.titleSmall!.copyWith(
+                  fontSize: 15,
+                  color: c.danger,
+                ),
+              ),
+            ),
+          ),
+        ),
       ],
     );
+  }
+}
+
+/// "Reset this device": after a confirmation that spells out what goes,
+/// this device leaves the other devices and starts over as a new one. This
+/// page and the ones under it close first; the app shows its start screen
+/// meanwhile.
+Future<void> _resetDevice(BuildContext context) async {
+  final l = L10n.of(context);
+  final app = AppScope.read(context);
+  final ok = await showFbDialog<bool>(
+    context: context,
+    builder: (context) => FbAlertDialog(
+      key: const ValueKey('reset-device-confirm'),
+      title: Text(l.resetDeviceTitle),
+      content: Text(l.resetDeviceBody),
+      actions: [
+        FbDialogAction(
+          label: l.cancel,
+          onPressed: () => Navigator.pop(context, false),
+        ),
+        FbDialogAction(
+          key: const ValueKey('reset-device-go'),
+          label: l.resetDeviceConfirm,
+          primary: true,
+          destructive: true,
+          onPressed: () => Navigator.pop(context, true),
+        ),
+      ],
+    ),
+  );
+  if (ok != true || !context.mounted) return;
+  Navigator.of(context).popUntil((route) => route.isFirst);
+  try {
+    await app.resetDevice();
+  } catch (_) {
+    // The new node did not start: init() recorded why and the shell shows
+    // it, with its own way out.
   }
 }
 

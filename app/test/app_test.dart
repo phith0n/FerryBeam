@@ -1212,6 +1212,37 @@ void main() {
       await h.close(tester);
     });
 
+    testWidgets('advanced: "Reset this device" is last, asks first, then '
+        'leaves the other devices and closes the page', (tester) async {
+      final h = await pumpApp(tester, tab: 2, size: const Size(1200, 2600));
+      // Not on the main settings page.
+      expect(find.byKey(const ValueKey('reset-device')), findsNothing);
+      await _openAdvanced(tester);
+      final reset = find.byKey(const ValueKey('reset-device'));
+      expect(reset, findsOneWidget);
+
+      // Cancel keeps everything.
+      await tester.ensureVisible(reset);
+      await tester.tap(reset);
+      await tester.pumpAndSettle();
+      expect(find.text('Reset this device?'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(h.backend.leaves, 0);
+      expect(reset, findsOneWidget);
+
+      // Confirmed: back to the settings page, and this device left.
+      await tester.tap(reset);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('reset-device-go')));
+      await tester.pumpAndSettle();
+      expect(h.backend.leaves, 1);
+      expect(reset, findsNothing);
+      expect(find.byKey(const ValueKey('open-advanced')), findsOneWidget);
+      expect(h.controller.others, isEmpty);
+      await h.close(tester);
+    });
+
     testWidgets('advanced: "Custom" for the server or the mailbox server; '
         'one "Restore defaults" for both', (tester) async {
       final h = await pumpApp(tester, tab: 2, size: const Size(1200, 2600));

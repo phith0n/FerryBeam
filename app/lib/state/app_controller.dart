@@ -899,16 +899,23 @@ class AppController extends ChangeNotifier {
   /// If it fails (no network), the reset goes on all the same; the other
   /// devices can still remove this one from their lists.
   Future<void> resetDevice() async {
+    final config = _config;
+    if (config == null) return;
     AppLog.info('resetting this device: leaving the other devices');
-    // The start screen while leaving takes its (up to two) seconds.
-    ready = false;
-    _notify();
+    // Without a data directory (the fake backend of demos and tests) there
+    // is nothing to delete and no restart: it only leaves.
+    final restart = config.dataDir.isNotEmpty;
+    if (restart) {
+      // The start screen while leaving takes its (up to two) seconds.
+      ready = false;
+      _notify();
+    }
     try {
       await backend.leaveCircle().timeout(const Duration(seconds: 10));
     } catch (e) {
       AppLog.warn('leaving before the reset failed: $e');
     }
-    await resetDataAndRestart();
+    if (restart) await resetDataAndRestart();
   }
 
   /// Recovery when the node cannot open its data directory (a database

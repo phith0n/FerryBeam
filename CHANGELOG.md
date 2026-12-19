@@ -29,8 +29,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Web version: a Settings page, where you can rename this browser, choose whether files download
   automatically, free up space, pick light or dark and the language, and decide whether Enter sends.
   Signing out has moved there.
-- You can reset this device at the bottom of Settings: it leaves your other devices and starts over as a new
-  device. On the web version, "Sign out of this device" is now called "Reset this device".
+- You can reset this device in Settings > Advanced settings: it leaves your other devices and starts over as a
+  new device. On the web version, "Sign out of this device" is now called "Reset this device".
 
 ## 1.0.0 - 2026-11-26
 

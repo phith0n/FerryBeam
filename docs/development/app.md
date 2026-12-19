@@ -458,24 +458,25 @@ FerryBeam is for people who know nothing about networks. Every rule below follow
   relays' size cap stated in plain words), **Storage**, **Messages** (computers: "Press Enter to send" and "Notify
   about new messages"; computers and Android: "Show content in notifications"; the group is hidden on iPhone),
   **Appearance** (theme and language, each "Follow system" by default, applied at once), the **Advanced settings**
-  row, **About** (version and licences), and last, set apart, **Reset this device**. A choice from a few fixed
-  answers is a menu button on computers and Android and a row that opens a checkmark list on iPhone
-  (`ChoiceSetting` in `settings_page.dart`).
-- **Reset this device**, after a confirmation that says what goes (history, settings, received files; files saved
-  elsewhere stay): the device leaves the user's other devices (`leave_circle`: the connected ones are told at once,
-  the others through their mailboxes; a failure does not stop the reset), then the app shuts the node down, deletes
-  the data directory and the outbox, forgets everything it had read from the old node, and starts again as a new
-  device (`AppController.resetDevice`, then `resetDataAndRestart`, the same path the start page uses for a data
-  directory it cannot open). The start screen shows meanwhile. The key that protects the identity in the system
-  keychain is not touched; it protects the new identity.
-- **Advanced settings** (one row in Settings, marked "Custom" when the connection server or the mailbox server is
-  not the default) hold how devices connect and which servers they use, where a wrong choice can stop delivery:
-  connection server (FerryBeam official relay, iroh public relay, custom relay with validation and "Test
-  connection", or none / local network only; no "automatic"), then the mailbox and push server address (a separate
-  server, said so on the page), one "Restore defaults" that resets both, and Connection diagnostics. Changing the
-  connection server or restoring the defaults restarts the network endpoint (confirmed first if transfers run).
-  `connection_choice.dart` maps the server and the slow-connection rule to the core's settings and back, covering
-  every combination the core can store.
+  row, and **About** (version and licences). A choice from a few fixed answers is a menu button on computers and
+  Android and a row that opens a checkmark list on iPhone (`ChoiceSetting` in `settings_page.dart`).
+- **Reset this device** (Advanced settings), after a confirmation that says what goes (history, settings, received
+  files; files saved elsewhere stay): the settings pages close, the device leaves the user's other devices
+  (`leave_circle`: the connected ones are told at once, the others through their mailboxes; a failure does not stop
+  the reset), then the app shuts the node down, deletes the data directory and the outbox, forgets everything it had
+  read from the old node, and starts again as a new device (`AppController.resetDevice`, then `resetDataAndRestart`,
+  the same path the start page uses for a data directory it cannot open). The start screen shows meanwhile. The key
+  that protects the identity in the system keychain is not touched; it protects the new identity. Without a data
+  directory (the fake backend) it only leaves. The web version keeps it at the bottom of its settings page: a browser
+  is often borrowed or shared, so there it is an everyday action.
+- **Advanced settings** (one row in Settings, marked "Custom" when the connection server or the mailbox server is not
+  the default) hold how devices connect and which servers they use, where a wrong choice can stop delivery: connection
+  server (FerryBeam official relay, iroh public relay, custom relay with validation and "Test connection", or none /
+  local network only; no "automatic"), then the mailbox and push server address (a separate server, said so on the
+  page), one "Restore defaults" that resets both, Connection diagnostics, and last, set apart, **Reset this device**
+  (rarely wanted and final, so not on the main settings page). Changing the connection server or restoring the
+  defaults restarts the network endpoint (confirmed first if transfers run). `connection_choice.dart` maps the server
+  and the slow-connection rule to the core's settings and back, covering every combination the core can store.
 - **Slow links never pop up.** A file above the threshold is held by the core; its entry explains that the
   connection is slow, estimates the time from the last measured speed, and offers "Send now (slower)",
   "Cancel" and "Change setting" (which opens the settings page, where the rule is). On the shared relays, files above the cap (`FB_RELAY_MAX_FILE_MB`, default
