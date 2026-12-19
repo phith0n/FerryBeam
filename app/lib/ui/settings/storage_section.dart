@@ -6,6 +6,7 @@ import '../../theme/theme.dart';
 import '../format.dart';
 import '../scope.dart';
 import '../widgets/page_frame.dart';
+import '../widgets/adaptive.dart';
 
 /// "Storage" on the settings page: how much space FerryBeam's received
 /// files take, and two clean-ups, each confirmed first. Nothing is ever
@@ -61,20 +62,22 @@ class _StorageSectionState extends State<StorageSection> {
       old ? l.storageClearOldBody : l.storageClearSavedBody,
       l.storageFrees(formatBytes(preview.bytes)),
     ].join(' ');
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showFbDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => FbAlertDialog(
         key: const ValueKey('storage-confirm'),
         title: Text(old ? l.storageClearOldTitle : l.storageClearSavedTitle),
         content: Text(body),
         actions: [
-          TextButton(
+          FbDialogAction(
+            label: l.cancel,
             onPressed: () => Navigator.pop(context, false),
-            child: Text(l.cancel),
           ),
-          FilledButton(
+          FbDialogAction(
+            label: l.storageClear,
+            primary: true,
+            destructive: true,
             onPressed: () => Navigator.pop(context, true),
-            child: Text(l.storageClear),
           ),
         ],
       ),
@@ -141,12 +144,7 @@ class _StorageSectionState extends State<StorageSection> {
                     style: context.text.titleSmall!.copyWith(fontSize: 15),
                   ),
                 ),
-                if (_busy)
-                  const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  ),
+                if (_busy) const FbSpinner(size: 16),
               ],
             ),
             if (details.isNotEmpty) ...[

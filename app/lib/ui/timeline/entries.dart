@@ -18,12 +18,35 @@ import '../widgets/platform_icon.dart';
 import '../widgets/route_glyph.dart';
 import 'entry_actions.dart';
 
-/// One timeline entry with its "who and when" line.
+/// Pictures shown on their own (no file card) are at most this large, so
+/// a tall photo does not fill the screen.
+const _pictureMaxWidth = 260.0;
+const _pictureMaxHeight = 320.0;
+
+/// File cards keep one width, wide enough for the transfer buttons.
+const _fileCardWidth = 360.0;
+
+/// A picture this device has the bytes for and may decode: shown as the
+/// picture itself. Anything else (still on its way, failed, too large) is a
+/// file card with its state.
+bool showsAsPicture(TimelineItem item) =>
+    item is FileItem &&
+    isImageFile(item.name, item.mime) &&
+    viewablePath(item) != null &&
+    item.size <= maxDecodeBytes;
+
+/// The widest a bubble may be in a row [width] wide, leaving room for the
+/// "…" button and some air on the other side, like chat apps.
+double _bubbleMax(double width) =>
+    (width * (width < 500 ? 0.78 : 0.7)).clamp(0.0, 560.0);
+
+/// One row of the timeline: what one device sent, as a bubble.
 ///
-/// The timeline is a ledger shared by the user's own devices, not a
-/// conversation, so entries are not split into left and right. What differs
-/// is the surface: things that *arrived* sit on paper, things sent from this
-/// device are outlined. Arrivals are what the user came to pick up.
+/// Like a chat with yourself: what this device sent is on the right on a
+/// blue tint; what the other devices sent is on the left on paper, under
+/// the device's name. Rows from one device a few minutes apart are grouped:
+/// only the first shows the name and time ([showMeta]). The "…" button
+/// sits beside the bubble, on the side facing the middle.
 class TimelineEntry extends StatelessWidget {
   const TimelineEntry({super.key, required this.item, required this.showMeta});
 
@@ -34,145 +57,198 @@ class TimelineEntry extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final app = AppScope.of(context);
-    final mine = app.isSelf(item.id.author);
-    final body = switch (item) {
-      TextItem() => TextEntryCard(item: item as TextItem, mine: mine),
-      FileItem() => FileEntryCard(item: item as FileItem, mine: mine),
-    };
-
-    if (context.isWide) {
-      return Padding(
-        padding: EdgeInsets.only(top: showMeta ? 14 : 6),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SizedBox(
-              width: 148,
-              child: showMeta
-                  ? Padding(
-                      padding: const EdgeInsets.only(top: 10, right: 16),
-                      child: _Meta(item: item, mine: mine, stacked: true),
-                    )
-                  : null,
-            ),
-            Flexible(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 620),
-                child: body,
-              ),
-            ),
-          ],
+    final mine = AppScope.of(context).isSelf(item.id.author);
+    return _EntryRow(
+      item: item,
+      mine: mine,
+      showMeta: showMeta,
+      more: _MoreButton(
+        key: ValueKey('more-${item.id.author}-${item.id.seq}'),
+        actions: () => entryActions(context, item),
+      ),
+      bubble: (maxWidth) => switch (item) {
+        TextItem() => TextEntryCard(item: item as TextItem, mine: mine),
+        final FileItem file when showsAsPicture(file) => PictureBubble(
+          item: file,
+          mine: mine,
+          maxWidth: maxWidth,
         ),
-      );
-    }
+        FileItem() => SizedBox(
+          width: maxWidth < _fileCardWidth ? maxWidth : _fileCardWidth,
+          child: FileEntryCard(item: item as FileItem, mine: mine),
+        ),
+      },
+    );
+  }
+}
+
+/// Pictures sent together (one batch from one device), as a grid of up to
+/// nine; "+N" on the last one when there are more. A tap on a picture
+/// opens it in the viewer, where the others are a swipe away. The grid's
+/// "…" acts on all of them together (delete); one picture's own actions
+/// (copy, save, open with) are in the viewer.
+class PictureGroupEntry extends StatelessWidget {
+  const PictureGroupEntry({
+    super.key,
+    required this.items,
+    required this.showMeta,
+  });
+
+  final List<FileItem> items;
+  final bool showMeta;
+
+  @override
+  Widget build(BuildContext context) {
+    final first = items.first;
+    final mine = AppScope.of(context).isSelf(first.id.author);
+    return _EntryRow(
+      item: first,
+      mine: mine,
+      showMeta: showMeta,
+      more: _MoreButton(
+        key: ValueKey('more-grid-${first.id.author}-${first.id.seq}'),
+        actions: () => pictureGroupActions(context, items),
+      ),
+      bubble: (maxWidth) =>
+          PictureGrid(items: items, maxWidth: maxWidth, mine: mine),
+    );
+  }
+}
+
+class _EntryRow extends StatelessWidget {
+  const _EntryRow({
+    required this.item,
+    required this.mine,
+    required this.showMeta,
+    required this.more,
+    required this.bubble,
+  });
+
+  final TimelineItem item;
+  final bool mine;
+  final bool showMeta;
+  final Widget more;
+  final Widget Function(double maxWidth) bubble;
+
+  @override
+  Widget build(BuildContext context) {
     return Padding(
-      padding: EdgeInsets.only(top: showMeta ? 16 : 6),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (showMeta)
-            Padding(
-              padding: const EdgeInsets.only(left: 2, bottom: 6),
-              child: _Meta(item: item, mine: mine, stacked: false),
-            ),
-          body,
-        ],
+      padding: EdgeInsets.only(top: showMeta ? 14 : 4),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final maxWidth = _bubbleMax(constraints.maxWidth);
+          final body = ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: maxWidth),
+            child: bubble(maxWidth),
+          );
+          return Column(
+            crossAxisAlignment: mine
+                ? CrossAxisAlignment.end
+                : CrossAxisAlignment.start,
+            children: [
+              if (showMeta)
+                Padding(
+                  padding: EdgeInsets.only(
+                    left: mine ? 0 : 4,
+                    right: mine ? 4 : 0,
+                    bottom: 5,
+                  ),
+                  child: _Meta(item: item, mine: mine),
+                ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: mine
+                    ? [more, const SizedBox(width: 2), Flexible(child: body)]
+                    : [Flexible(child: body), const SizedBox(width: 2), more],
+              ),
+            ],
+          );
+        },
       ),
     );
   }
 }
 
+/// Above the first bubble of a group: the device and the time for what
+/// arrived; just the time for what this device sent.
 class _Meta extends StatelessWidget {
-  const _Meta({required this.item, required this.mine, required this.stacked});
+  const _Meta({required this.item, required this.mine});
 
   final TimelineItem item;
   final bool mine;
-  final bool stacked;
 
   @override
   Widget build(BuildContext context) {
     final l = L10n.of(context);
     final app = AppScope.of(context);
     final c = context.fb;
-    final device = app.deviceOf(item.id.author);
-    final name = mine ? l.thisDevice : (device?.name ?? l.removedDevice);
-    final time = formatClock(
-      item.timestamp,
-      Localizations.localeOf(context).toLanguageTag(),
-    );
-    final who = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (device != null) ...[
-          PlatformIcon(device.platform, size: 14, color: c.inkSoft),
-          const SizedBox(width: 6),
-        ],
-        Flexible(
-          child: Text(
-            name,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: context.text.labelMedium!.copyWith(
-              color: mine ? c.inkSoft : c.ink,
-            ),
-          ),
-        ),
-      ],
-    );
-    final when = Text(
-      time,
+    final time = Text(
+      formatClock(
+        item.timestamp,
+        Localizations.localeOf(context).toLanguageTag(),
+      ),
       style: context.text.labelSmall!.copyWith(
         color: c.inkFaint,
         fontFeatures: const [FontFeature.tabularFigures()],
       ),
     );
-    if (stacked) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [who, const SizedBox(height: 3), when],
-      );
-    }
+    if (mine) return time;
+    final device = app.deviceOf(item.id.author);
     return Row(
+      mainAxisSize: MainAxisSize.min,
       children: [
-        Flexible(child: who),
+        if (device != null) ...[
+          PlatformIcon(device.platform, size: 14, color: c.inkSoft),
+          const SizedBox(width: 5),
+        ],
+        Flexible(
+          child: Text(
+            device?.name ?? l.removedDevice,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: context.text.labelMedium!.copyWith(color: c.inkSoft),
+          ),
+        ),
         const SizedBox(width: 8),
-        when,
+        time,
       ],
     );
   }
 }
 
-BoxDecoration _entryDecoration(BuildContext context, {required bool mine}) {
+BoxDecoration _bubbleDecoration(BuildContext context, {required bool mine}) {
   final c = context.fb;
   return BoxDecoration(
-    color: mine ? Colors.transparent : c.paper,
+    color: mine ? c.mine : c.paper,
     borderRadius: BorderRadius.circular(FbShape.entry),
-    border: Border.all(color: mine ? c.line : c.paper),
   );
 }
 
-/// The "…" button on the right of every entry: copy, save, open with
-/// another app, delete, as the entry allows ([entryActions]). Right-click
-/// and long-press inside an entry are left to the text in it (select and
+/// The "…" beside every bubble: copy, save, open with another app,
+/// delete, as the entry allows ([entryActions]). Right-click and
+/// long-press inside an entry are left to the text in it (select and
 /// copy); this is the one way into the entry's actions.
 class _MoreButton extends StatelessWidget {
-  const _MoreButton({required this.item});
+  const _MoreButton({super.key, required this.actions});
 
-  final TimelineItem item;
+  final List<MenuAction> Function() actions;
 
   @override
   Widget build(BuildContext context) {
     return IconButton(
-      key: ValueKey('more-${item.id.author}-${item.id.seq}'),
       tooltip: L10n.of(context).moreActions,
       onPressed: () => showActionMenu(
         context,
         anchor: globalRectOf(context),
-        actions: entryActions(context, item),
+        actions: actions(),
       ),
       icon: const Icon(Icons.more_horiz_rounded, size: 18),
-      style: IconButton.styleFrom(minimumSize: const Size(36, 36)),
+      color: context.fb.inkFaint,
+      style: IconButton.styleFrom(
+        minimumSize: const Size(32, 32),
+        padding: EdgeInsets.zero,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
     );
   }
 }
@@ -196,38 +272,36 @@ class TextEntryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final style = context.text.bodyLarge!.copyWith(fontSize: 15, height: 1.5);
+    final style = context.text.bodyLarge!.copyWith(fontSize: 15, height: 1.45);
     return Container(
       key: ValueKey('text-${item.id.author}-${item.id.seq}'),
-      width: double.infinity,
-      decoration: _entryDecoration(context, mine: mine),
-      padding: const EdgeInsets.fromLTRB(14, 6, 4, 6),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              child: SelectableText(
-                item.text,
-                style: style,
-                contextMenuBuilder: _selectionMenu,
-              ),
-            ),
-          ),
-          const SizedBox(width: 4),
-          _MoreButton(item: item),
-        ],
+      decoration: _bubbleDecoration(context, mine: mine),
+      padding: const EdgeInsets.fromLTRB(13, 8, 13, 8),
+      child: SelectableText(
+        item.text,
+        style: style,
+        contextMenuBuilder: _selectionMenu,
       ),
     );
   }
 }
 
+/// A file as a card: its kind, name, and state (with the transfer's
+/// progress and the answers it is waiting for). A tap opens a received
+/// file.
 class FileEntryCard extends StatelessWidget {
-  const FileEntryCard({super.key, required this.item, required this.mine});
+  const FileEntryCard({
+    super.key,
+    required this.item,
+    required this.mine,
+    this.tappable = true,
+  });
 
   final FileItem item;
   final bool mine;
+
+  /// False inside a picture bubble, which handles the tap itself.
+  final bool tappable;
 
   @override
   Widget build(BuildContext context) {
@@ -243,77 +317,67 @@ class FileEntryCard extends StatelessWidget {
     // Pictures open in FerryBeam's viewer (also ones sent from here);
     // other files only when received, in the system's viewer.
     final openable = (image && path != null) || received;
-    final thumbnail = image && path != null && item.size <= maxDecodeBytes;
 
-    final row = Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Container(
-          width: 38,
-          height: 38,
-          decoration: BoxDecoration(
-            color: mine ? c.raised.withValues(alpha: 0.6) : c.fog,
-            borderRadius: BorderRadius.circular(FbShape.control),
+    final content = Padding(
+      padding: const EdgeInsets.fromLTRB(12, 10, 14, 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(
+              color: mine ? c.paper.withValues(alpha: 0.55) : c.fog,
+              borderRadius: BorderRadius.circular(FbShape.control),
+            ),
+            child: Icon(
+              fileIconData(item.mime, item.name),
+              size: 20,
+              color: broken ? c.inkFaint : c.inkSoft,
+            ),
           ),
-          child: Icon(
-            fileIconData(item.mime, item.name),
-            size: 20,
-            color: broken ? c.inkFaint : c.inkSoft,
-          ),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(top: 1),
-                child: Text(
-                  item.displayName,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: context.text.titleSmall!.copyWith(
-                    color: broken ? c.inkSoft : c.ink,
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 1),
+                  child: Text(
+                    item.displayName,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: context.text.titleSmall!.copyWith(
+                      color: broken ? c.inkSoft : c.ink,
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(height: 3),
-              _FileStatus(item: item),
-            ],
+                const SizedBox(height: 3),
+                _FileStatus(item: item),
+              ],
+            ),
           ),
-        ),
-        const SizedBox(width: 4),
-        _MoreButton(item: item),
-      ],
+        ],
+      ),
     );
 
-    final radius = BorderRadius.circular(FbShape.entry);
+    final decoration = _bubbleDecoration(
+      context,
+      mine: mine,
+    ).copyWith(border: asking ? Border.all(color: c.relay, width: 1.2) : null);
+    if (!tappable) {
+      return DecoratedBox(decoration: decoration, child: content);
+    }
     Widget card = Container(
-      decoration: _entryDecoration(context, mine: mine).copyWith(
-        border: asking ? Border.all(color: c.relay, width: 1.2) : null,
-      ),
+      decoration: decoration,
       child: Material(
         type: MaterialType.transparency,
         child: InkWell(
           key: ValueKey('file-${item.id.author}-${item.id.seq}'),
-          borderRadius: radius,
+          borderRadius: BorderRadius.circular(FbShape.entry),
           onTap: openable ? () => FileActions.open(context, item) : null,
           mouseCursor: fbClickCursor,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
-            child: thumbnail
-                ? Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.only(right: 8, bottom: 10),
-                        child: _Thumbnail(item: item, path: path),
-                      ),
-                      row,
-                    ],
-                  )
-                : row,
-          ),
+          child: content,
         ),
       ),
     );
@@ -324,39 +388,180 @@ class FileEntryCard extends StatelessWidget {
   }
 }
 
-/// A picture's preview on its card, decoded small by Flutter itself. Falls
-/// back to nothing (the icon row stays) when the format is not readable.
-/// A tap opens the viewer, which zooms the picture out of this preview
-/// ([pictureHeroTag]) and starts from the same decoded image.
-class _Thumbnail extends StatelessWidget {
-  const _Thumbnail({required this.item, required this.path});
+/// A received or sent picture shown as itself, at its own proportions
+/// (within [_pictureMaxWidth] × [_pictureMaxHeight]), with rounded
+/// corners and no name or size. A tap opens the viewer, which zooms the
+/// picture out of this one ([pictureHeroTag]) and starts from the same
+/// decoded image. A picture that turns out not to be readable becomes a
+/// file card.
+class PictureBubble extends StatelessWidget {
+  const PictureBubble({
+    super.key,
+    required this.item,
+    required this.mine,
+    required this.maxWidth,
+  });
 
   final FileItem item;
-  final String path;
-
-  static const _height = 180.0;
+  final bool mine;
+  final double maxWidth;
 
   @override
   Widget build(BuildContext context) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(FbShape.control),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(
-          maxWidth: thumbnailWidth,
-          maxHeight: _height,
-        ),
-        child: Hero(
-          tag: pictureHeroTag(item.id),
-          child: SafeImage(
-            key: const ValueKey('thumbnail'),
-            path: path,
-            image: thumbnailImage(path, MediaQuery.devicePixelRatioOf(context)),
-            width: thumbnailWidth,
-            height: _height,
-            fit: BoxFit.cover,
-            semanticLabel: item.displayName,
-            fallback: const SizedBox.shrink(),
+    final c = context.fb;
+    final path = viewablePath(item)!;
+    final width = maxWidth < _pictureMaxWidth ? maxWidth : _pictureMaxWidth;
+    final placeholder = Container(
+      width: width,
+      height: width * 0.75,
+      color: mine ? c.mine : c.paper,
+    );
+    final fallback = SizedBox(
+      width: maxWidth < _fileCardWidth ? maxWidth : _fileCardWidth,
+      child: FileEntryCard(item: item, mine: mine, tappable: false),
+    );
+    return _PictureTap(
+      item: item,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(FbShape.entry),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: width,
+            maxHeight: _pictureMaxHeight,
           ),
+          child: Hero(
+            tag: pictureHeroTag(item.id),
+            child: SafeImage(
+              key: const ValueKey('thumbnail'),
+              path: path,
+              image: thumbnailImage(
+                path,
+                MediaQuery.devicePixelRatioOf(context),
+              ),
+              semanticLabel: item.displayName,
+              placeholder: placeholder,
+              fallback: fallback,
+              frameBuilder: (context, child, frame, synchronous) =>
+                  frame == null && !synchronous ? placeholder : child,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Tap to open in the viewer; on a computer, drag a received picture out
+/// of the window.
+class _PictureTap extends StatelessWidget {
+  const _PictureTap({required this.item, required this.child});
+
+  final FileItem item;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget tap = GestureDetector(
+      key: ValueKey('file-${item.id.author}-${item.id.seq}'),
+      behavior: HitTestBehavior.opaque,
+      onTap: () => FileActions.open(context, item),
+      child: MouseRegion(cursor: SystemMouseCursors.click, child: child),
+    );
+    if (receivedFile(item) != null && AppScope.platformOf(context).canDragOut) {
+      tap = _DragOutSource(item: item, child: tap);
+    }
+    return tap;
+  }
+}
+
+/// Up to nine pictures in a grid of two or three columns.
+class PictureGrid extends StatelessWidget {
+  const PictureGrid({
+    super.key,
+    required this.items,
+    required this.maxWidth,
+    required this.mine,
+  });
+
+  final List<FileItem> items;
+  final double maxWidth;
+  final bool mine;
+
+  static const _gap = 3.0;
+  static const _maxTiles = 9;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.fb;
+    final shown = items.length > _maxTiles
+        ? items.sublist(0, _maxTiles)
+        : items;
+    final hidden = items.length - shown.length;
+    final columns = shown.length == 2 || shown.length == 4 ? 2 : 3;
+    final available = maxWidth < 300 ? maxWidth : 300.0;
+    // Whole pixels, so a row always holds exactly [columns] tiles.
+    final tile = ((available - _gap * (columns - 1)) / columns).floorToDouble();
+    final width = tile * columns + _gap * (columns - 1);
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+
+    Widget tileFor(int index) {
+      final item = shown[index];
+      final path = viewablePath(item)!;
+      final blank = Container(color: mine ? c.mine : c.paper);
+      final more = hidden > 0 && index == shown.length - 1;
+      return SizedBox(
+        width: tile,
+        height: tile,
+        child: _PictureTap(
+          item: item,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              Hero(
+                tag: pictureHeroTag(item.id),
+                child: SafeImage(
+                  path: path,
+                  image: thumbnailImage(path, dpr),
+                  fit: BoxFit.cover,
+                  semanticLabel: item.displayName,
+                  placeholder: blank,
+                  fallback: Container(
+                    color: mine ? c.mine : c.paper,
+                    alignment: Alignment.center,
+                    child: Icon(
+                      Icons.image_outlined,
+                      color: c.inkFaint,
+                      size: 22,
+                    ),
+                  ),
+                ),
+              ),
+              if (more)
+                Container(
+                  color: Colors.black.withValues(alpha: 0.45),
+                  alignment: Alignment.center,
+                  child: Text(
+                    '+$hidden',
+                    style: context.text.titleLarge!.copyWith(
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return ClipRRect(
+      key: ValueKey('grid-${items.first.id.author}-${items.first.id.seq}'),
+      borderRadius: BorderRadius.circular(FbShape.entry),
+      child: SizedBox(
+        width: width,
+        child: Wrap(
+          spacing: _gap,
+          runSpacing: _gap,
+          children: [for (var i = 0; i < shown.length; i++) tileFor(i)],
         ),
       ),
     );
@@ -606,7 +811,7 @@ class _FileStatus extends StatelessWidget {
               ),
               TextButton(
                 style: compact(null),
-                onPressed: () => AppShell.openSettings(context),
+                onPressed: () => AppShell.openAdvancedSettings(context),
                 child: Text(l.changeSetting),
               ),
             ]),
@@ -635,7 +840,7 @@ class _FileStatus extends StatelessWidget {
               ),
               TextButton(
                 style: compact(null),
-                onPressed: () => AppShell.openSettings(context),
+                onPressed: () => AppShell.openAdvancedSettings(context),
                 child: Text(l.changeSetting),
               ),
             ]),

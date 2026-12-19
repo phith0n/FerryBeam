@@ -39,7 +39,7 @@ class _TimelinePageState extends State<TimelinePage> {
     final platform = AppScope.platformOf(context);
     final content = Column(
       children: [
-        DeviceStrip(onAddDevice: widget.onAddDevice),
+        const TimelineHeader(),
         _CircleBanner(onAddDevice: widget.onAddDevice),
         const _RelayDownBanner(),
         const _StorageBanner(),
@@ -95,12 +95,11 @@ class _DropOverlay extends StatelessWidget {
   }
 }
 
-/// The other devices and how each is reachable right now. Always on screen
-/// above the timeline.
-class DeviceStrip extends StatelessWidget {
-  const DeviceStrip({super.key, required this.onAddDevice});
-
-  final VoidCallback onAddDevice;
+/// The timeline's title and one short line on the other devices ("2
+/// devices online"), like a chat app's header. A tap opens the devices
+/// page. Problems are told by the notices under it, not here.
+class TimelineHeader extends StatelessWidget {
+  const TimelineHeader({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -108,118 +107,94 @@ class DeviceStrip extends StatelessWidget {
     final c = context.fb;
     final app = AppScope.of(context);
     final wide = context.isWide;
-    final others = [...app.others]
-      ..sort((a, b) => b.connection.index.compareTo(a.connection.index));
+    final others = app.others;
+    final online = others
+        .where((m) => m.connection != PeerConnection.offline)
+        .length;
+    final status = others.isEmpty
+        ? l.timelineNoDevices
+        : online == 0
+        ? l.timelineAllOffline
+        : l.timelineOnline(online);
 
-    final Widget devices;
-    if (others.isEmpty) {
-      devices = Row(
-        children: [
-          Expanded(
-            child: Text(
-              l.noOtherDevices,
-              style: context.text.bodySmall,
-              maxLines: 2,
+    final statusLine = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (others.isNotEmpty) ...[
+          Container(
+            width: 7,
+            height: 7,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: online > 0 ? c.direct : c.offline,
             ),
           ),
-          const SizedBox(width: 12),
-          OutlinedButton(onPressed: onAddDevice, child: Text(l.addDevice)),
+          const SizedBox(width: 6),
         ],
-      );
-    } else {
-      devices = SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        reverse: wide,
-        child: Row(
-          children: [
-            for (final (i, member) in others.indexed) ...[
-              if (i > 0) const SizedBox(width: 8),
-              DeviceChip(member: member),
-            ],
-          ],
+        Flexible(
+          child: Text(
+            status,
+            key: const ValueKey('timeline-status'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: context.text.bodySmall,
+          ),
         ),
-      );
-    }
+      ],
+    );
 
     return Container(
+      width: double.infinity,
       decoration: BoxDecoration(
         color: c.fog,
         border: Border(bottom: BorderSide(color: c.line)),
       ),
       child: SafeArea(
         bottom: false,
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(wide ? 24 : 12, 10, wide ? 24 : 12, 10),
-          child: wide
-              ? Row(
-                  children: [
-                    Text(l.navTimeline, style: context.text.titleLarge),
-                    const SizedBox(width: 24),
-                    Expanded(
-                      child: others.isEmpty
-                          ? devices
-                          : Align(
-                              alignment: Alignment.centerRight,
-                              child: devices,
-                            ),
-                    ),
-                  ],
-                )
-              : devices,
+        child: Semantics(
+          button: true,
+          child: InkWell(
+            key: const ValueKey('timeline-header'),
+            onTap: () => AppShell.openDevices(context),
+            mouseCursor: fbClickCursor,
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                wide ? 24 : 16,
+                wide ? 12 : 8,
+                wide ? 24 : 16,
+                wide ? 12 : 8,
+              ),
+              child: Column(
+                crossAxisAlignment: wide
+                    ? CrossAxisAlignment.start
+                    : CrossAxisAlignment.center,
+                children: [
+                  Text(
+                    l.navTimeline,
+                    style: wide
+                        ? context.text.titleLarge
+                        : context.text.titleMedium,
+                  ),
+                  const SizedBox(height: 2),
+                  statusLine,
+                ],
+              ),
+            ),
+          ),
         ),
       ),
     );
   }
 }
 
-class DeviceChip extends StatelessWidget {
-  const DeviceChip({super.key, required this.member});
+/// On a wide window the timeline and the composer keep to a column this
+/// wide, so "mine on the right" stays near the rest.
+const _contentMaxWidth = 820.0;
 
-  final Member member;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.fb;
-    final l = L10n.of(context);
-    final offline = member.connection == PeerConnection.offline;
-    return Semantics(
-      label: '${member.device.name}, ${routeLabel(l, member.connection)}',
-      excludeSemantics: true,
-      child: Container(
-        height: 34,
-        padding: const EdgeInsets.symmetric(horizontal: 10),
-        decoration: BoxDecoration(
-          color: offline ? Colors.transparent : c.paper,
-          borderRadius: BorderRadius.circular(17),
-          border: Border.all(color: offline ? c.line : c.paper),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            PlatformIcon(
-              member.device.platform,
-              size: 15,
-              color: offline ? c.inkFaint : c.inkSoft,
-            ),
-            const SizedBox(width: 6),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 140),
-              child: Text(
-                member.device.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: context.text.labelMedium!.copyWith(
-                  color: offline ? c.inkSoft : c.ink,
-                ),
-              ),
-            ),
-            const SizedBox(width: 10),
-            RouteBadge(member.connection, dense: true),
-          ],
-        ),
-      ),
-    );
-  }
+double _sidePadding(BuildContext context, double width) {
+  if (!context.isWide) return 12;
+  final extra = (width - _contentMaxWidth) / 2;
+  return extra > 24 ? extra : 24;
 }
 
 sealed class _Row {
@@ -239,85 +214,276 @@ class _ItemRow extends _Row {
   final bool showMeta;
 }
 
-class _TimelineList extends StatelessWidget {
+/// Pictures from one batch shown as one grid.
+class _GridRow extends _Row {
+  const _GridRow(this.items, this.showMeta);
+
+  final List<FileItem> items;
+  final bool showMeta;
+}
+
+/// Entries from one device less than this far apart are grouped: one
+/// name and time for all of them.
+const _groupWindow = Duration(minutes: 5);
+
+/// The rows of the timeline, oldest first: a heading per day, and each
+/// entry; pictures of one batch (two or more that can be shown) become one
+/// grid, the batch's other files follow it as cards.
+List<_Row> _timelineRows(List<TimelineItem> items) {
+  final rows = <_Row>[];
+  TimelineItem? previous;
+
+  bool startsGroup(TimelineItem item) {
+    final last = previous;
+    final t = item.timestamp;
+    final newDay =
+        last == null ||
+        last.timestamp.year != t.year ||
+        last.timestamp.month != t.month ||
+        last.timestamp.day != t.day;
+    if (newDay) rows.add(_DayRow(t));
+    return newDay ||
+        last.id.author != item.id.author ||
+        t.difference(last.timestamp).abs() >= _groupWindow;
+  }
+
+  var i = 0;
+  while (i < items.length) {
+    final item = items[i];
+    final batch = item is FileItem ? item.batchId : null;
+    if (batch != null && showsAsPicture(item)) {
+      // The run of this batch from this device.
+      var end = i + 1;
+      while (end < items.length) {
+        final next = items[end];
+        if (next is! FileItem ||
+            next.batchId != batch ||
+            next.id.author != item.id.author) {
+          break;
+        }
+        end++;
+      }
+      final run = items.sublist(i, end).cast<FileItem>();
+      final pictures = run.where(showsAsPicture).toList();
+      if (pictures.length >= 2) {
+        rows.add(_GridRow(pictures, startsGroup(item)));
+        previous = item;
+        for (final other in run.where((f) => !showsAsPicture(f))) {
+          rows.add(_ItemRow(other, startsGroup(other)));
+          previous = other;
+        }
+        i = end;
+        continue;
+      }
+    }
+    rows.add(_ItemRow(item, startsGroup(item)));
+    previous = item;
+    i++;
+  }
+  return rows;
+}
+
+class _TimelineList extends StatefulWidget {
   const _TimelineList({required this.onAddDevice});
 
   final VoidCallback onAddDevice;
 
-  /// Entries from one device less than this far apart share a heading.
-  static const _groupWindow = Duration(minutes: 4);
+  @override
+  State<_TimelineList> createState() => _TimelineListState();
+}
 
-  List<_Row> _rows(List<TimelineItem> items) {
-    final rows = <_Row>[];
-    TimelineItem? previous;
-    for (final item in items) {
-      final t = item.timestamp;
-      final newDay =
-          previous == null ||
-          previous.timestamp.year != t.year ||
-          previous.timestamp.month != t.month ||
-          previous.timestamp.day != t.day;
-      if (newDay) rows.add(_DayRow(t));
-      final sameGroup =
-          !newDay &&
-          previous.id.author == item.id.author &&
-          t.difference(previous.timestamp).abs() < _groupWindow;
-      rows.add(_ItemRow(item, !sameGroup));
-      previous = item;
+class _TimelineListState extends State<_TimelineList> {
+  final _scroll = ScrollController();
+
+  /// Scrolled up further than this from the latest entry: new entries are
+  /// counted instead of seen.
+  static const _awayFrom = 120.0;
+
+  /// The newest entry when last built, to notice new ones.
+  ItemId? _latest;
+  int _unseen = 0;
+  bool _away = false;
+  bool _farAway = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(_onScroll);
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _onScroll() {
+    // The list is reversed: offset 0 is the latest entry.
+    final offset = _scroll.offset;
+    final away = offset > _awayFrom;
+    final far = offset > _scroll.position.viewportDimension * 1.5;
+    if (away != _away || far != _farAway || (!away && _unseen > 0)) {
+      setState(() {
+        _away = away;
+        _farAway = far;
+        if (!away) _unseen = 0;
+      });
     }
-    return rows;
+  }
+
+  /// New entries at the end: counted while scrolled away; something sent
+  /// from here brings the view back to it.
+  void _noticeNew(AppController app) {
+    final items = app.items;
+    final latest = items.isEmpty ? null : items.last.id;
+    final before = _latest;
+    _latest = latest;
+    if (latest == null || before == null || latest == before) return;
+    var added = 0;
+    for (var i = items.length - 1; i >= 0 && items[i].id != before; i--) {
+      added++;
+    }
+    // The previous newest entry is gone (deleted): nothing to count.
+    if (added == items.length) return;
+    if (app.isSelf(latest.author)) {
+      _unseen = 0;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _jumpToLatest());
+    } else if (_away) {
+      _unseen += added;
+    }
+  }
+
+  void _jumpToLatest() {
+    if (!_scroll.hasClients) return;
+    _scroll.animateTo(
+      0,
+      duration: const Duration(milliseconds: 300),
+      curve: Curves.easeOutCubic,
+    );
+    setState(() => _unseen = 0);
   }
 
   @override
   Widget build(BuildContext context) {
     final l = L10n.of(context);
     final app = AppScope.of(context);
-    final wide = context.isWide;
+    _noticeNew(app);
 
     if (app.items.isEmpty) {
       return _EmptyTimeline(
         alone: app.others.isEmpty,
-        onAddDevice: onAddDevice,
+        onAddDevice: widget.onAddDevice,
       );
     }
 
-    final rows = _rows(app.items);
+    final rows = _timelineRows(app.items);
     final locale = Localizations.localeOf(context).toLanguageTag();
     final now = DateTime.now();
-    final horizontal = wide ? 24.0 : 12.0;
 
-    return NotificationListener<ScrollNotification>(
-      onNotification: (n) {
-        // The list is reversed, so "far along" means near the oldest entry.
-        if (n.metrics.extentAfter < 400 && app.hasOlder) app.loadOlder();
-        return false;
+    final list = LayoutBuilder(
+      builder: (context, constraints) {
+        final side = _sidePadding(context, constraints.maxWidth);
+        return NotificationListener<ScrollNotification>(
+          onNotification: (n) {
+            // Reversed: "far along" means near the oldest entry.
+            if (n.metrics.extentAfter < 400 && app.hasOlder) app.loadOlder();
+            return false;
+          },
+          child: ListView.builder(
+            key: const PageStorageKey('timeline'),
+            controller: _scroll,
+            reverse: true,
+            padding: EdgeInsets.fromLTRB(side, 12, side, 16),
+            itemCount: rows.length + (app.hasOlder ? 1 : 0),
+            itemBuilder: (context, index) {
+              if (index == rows.length) {
+                return Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Center(
+                    child: Text(l.loadingOlder, style: context.text.bodySmall),
+                  ),
+                );
+              }
+              final row = rows[rows.length - 1 - index];
+              return switch (row) {
+                _DayRow(:final day) => _DayHeading(
+                  text: formatDay(l, day, now, locale),
+                ),
+                _ItemRow(:final item, :final showMeta) => TimelineEntry(
+                  key: ValueKey(item.id),
+                  item: item,
+                  showMeta: showMeta,
+                ),
+                _GridRow(:final items, :final showMeta) => PictureGroupEntry(
+                  key: ValueKey(('grid', items.first.id)),
+                  items: items,
+                  showMeta: showMeta,
+                ),
+              };
+            },
+          ),
+        );
       },
-      child: ListView.builder(
-        key: const PageStorageKey('timeline'),
-        reverse: true,
-        padding: EdgeInsets.fromLTRB(horizontal, 12, horizontal, 16),
-        itemCount: rows.length + (app.hasOlder ? 1 : 0),
-        itemBuilder: (context, index) {
-          if (index == rows.length) {
-            return Padding(
-              padding: const EdgeInsets.all(16),
-              child: Center(
-                child: Text(l.loadingOlder, style: context.text.bodySmall),
+    );
+
+    final String? pill = _unseen > 0
+        ? l.newEntries(_unseen)
+        : _farAway
+        ? l.jumpToLatest
+        : null;
+    return Stack(
+      children: [
+        list,
+        if (pill != null)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 12,
+            child: Center(
+              child: _JumpPill(
+                key: ValueKey(_unseen > 0 ? 'new-entries' : 'jump-latest'),
+                label: pill,
+                onTap: _jumpToLatest,
               ),
-            );
-          }
-          final row = rows[rows.length - 1 - index];
-          return switch (row) {
-            _DayRow(:final day) => _DayHeading(
-              text: formatDay(l, day, now, locale),
             ),
-            _ItemRow(:final item, :final showMeta) => TimelineEntry(
-              key: ValueKey(item.id),
-              item: item,
-              showMeta: showMeta,
-            ),
-          };
-        },
+          ),
+      ],
+    );
+  }
+}
+
+/// "↓ 3 new messages" / "↓ Back to latest", over the bottom of the list.
+class _JumpPill extends StatelessWidget {
+  const _JumpPill({super.key, required this.label, required this.onTap});
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.fb;
+    return Material(
+      color: c.ink,
+      elevation: 3,
+      shape: const StadiumBorder(),
+      child: InkWell(
+        onTap: onTap,
+        mouseCursor: fbClickCursor,
+        customBorder: const StadiumBorder(),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 7, 16, 7),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.arrow_downward_rounded, size: 16, color: c.paper),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: context.text.labelMedium!.copyWith(color: c.paper),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -330,22 +496,13 @@ class _DayHeading extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = context.fb;
     return Padding(
-      padding: EdgeInsets.only(
-        top: 22,
-        bottom: 2,
-        left: context.isWide ? 148 : 2,
-      ),
-      child: Row(
-        children: [
-          Text(
-            text,
-            style: context.text.labelMedium!.copyWith(color: c.inkSoft),
-          ),
-          const SizedBox(width: 12),
-          Expanded(child: Divider(color: c.line)),
-        ],
+      padding: const EdgeInsets.only(top: 20, bottom: 2),
+      child: Center(
+        child: Text(
+          text,
+          style: context.text.labelSmall!.copyWith(color: context.fb.inkFaint),
+        ),
       ),
     );
   }
@@ -568,7 +725,7 @@ class _ComposerState extends State<Composer> {
       textInputAction: TextInputAction.newline,
       style: context.text.bodyLarge!.copyWith(fontSize: 15),
       decoration: InputDecoration(
-        hintText: desktop ? l.composerHintDesktop : l.composerHint,
+        hintText: l.composerHint,
         filled: false,
         border: InputBorder.none,
         enabledBorder: InputBorder.none,
@@ -644,16 +801,16 @@ class _ComposerState extends State<Composer> {
         top: false,
         child: Padding(
           padding: EdgeInsets.fromLTRB(
-            wide ? 24 + 148 : 12,
+            wide ? 24 : 12,
             4,
             wide ? 24 : 12,
             wide ? 16 : 10,
           ),
           child: Align(
-            alignment: Alignment.centerLeft,
+            alignment: Alignment.center,
             child: ConstrainedBox(
               constraints: BoxConstraints(
-                maxWidth: wide ? 620 : double.infinity,
+                maxWidth: wide ? _contentMaxWidth : double.infinity,
               ),
               child: Focus(
                 onFocusChange: (_) => setState(() {}),
@@ -892,7 +1049,7 @@ class _RelayDownBanner extends StatelessWidget {
           Align(
             alignment: Alignment.centerRight,
             child: TextButton(
-              onPressed: () => AppShell.openSettings(context),
+              onPressed: () => AppShell.openAdvancedSettings(context),
               child: Text(l.relayDownAction),
             ),
           ),

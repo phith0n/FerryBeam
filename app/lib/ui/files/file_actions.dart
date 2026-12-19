@@ -10,6 +10,7 @@ import '../scope.dart';
 import 'file_kind.dart';
 import 'image_viewer.dart';
 import 'safe_image.dart';
+import '../widgets/adaptive.dart';
 
 /// After saving a file larger than this outside FerryBeam, the user is
 /// offered to delete FerryBeam's own copy.
@@ -181,19 +182,20 @@ abstract final class FileActions {
     }
     final l = L10n.of(context);
     final app = AppScope.read(context);
-    final remove = await showDialog<bool>(
+    final remove = await showFbDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => FbAlertDialog(
         key: const ValueKey('export-free-dialog'),
         content: Text(l.exportFreeSpace(formatBytes(item.size))),
         actions: [
-          TextButton(
+          FbDialogAction(
+            label: l.keepInFerryBeam,
             onPressed: () => Navigator.pop(context, false),
-            child: Text(l.keepInFerryBeam),
           ),
-          FilledButton(
+          FbDialogAction(
+            label: l.deleteFromFerryBeam,
+            primary: true,
             onPressed: () => Navigator.pop(context, true),
-            child: Text(l.deleteFromFerryBeam),
           ),
         ],
       ),
@@ -223,24 +225,25 @@ abstract final class FileActions {
     LocalFile file,
   ) async {
     final l = L10n.of(context);
-    final choice = await showDialog<String>(
+    final choice = await showFbDialog<String>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => FbAlertDialog(
         key: const ValueKey('no-app-dialog'),
         title: Text(l.fileNoAppTitle),
         content: Text(l.fileNoAppBody),
         actions: [
-          TextButton(
+          FbDialogAction(
+            label: l.cancel,
             onPressed: () => Navigator.pop(context),
-            child: Text(l.cancel),
           ),
-          TextButton(
+          FbDialogAction(
+            label: l.fileSave,
             onPressed: () => Navigator.pop(context, 'save'),
-            child: Text(l.fileSave),
           ),
-          FilledButton(
+          FbDialogAction(
+            label: l.fileOpenWith,
+            primary: true,
             onPressed: () => Navigator.pop(context, 'with'),
-            child: Text(l.fileOpenWith),
           ),
         ],
       ),
@@ -265,24 +268,25 @@ abstract final class FileActions {
   ) async {
     final l = L10n.of(context);
     final platform = AppScope.platformOf(context);
-    final choice = await showDialog<String>(
+    final choice = await showFbDialog<String>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => FbAlertDialog(
         key: const ValueKey('program-dialog'),
         title: Text(l.fileProgramTitle),
         content: Text(l.fileProgramBody),
         actions: [
-          TextButton(
+          FbDialogAction(
+            label: l.cancel,
             onPressed: () => Navigator.pop(context),
-            child: Text(l.cancel),
           ),
-          TextButton(
+          FbDialogAction(
+            label: l.fileSaveAs,
             onPressed: () => Navigator.pop(context, 'save'),
-            child: Text(l.fileSaveAs),
           ),
-          FilledButton(
+          FbDialogAction(
+            label: l.showInFolder,
+            primary: true,
             onPressed: () => Navigator.pop(context, 'reveal'),
-            child: Text(l.showInFolder),
           ),
         ],
       ),

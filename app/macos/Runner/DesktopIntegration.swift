@@ -16,6 +16,12 @@ final class DesktopIntegration: NSObject, UNUserNotificationCenterDelegate {
   private var showLabel = "Show FerryBeam"
   private var quitLabel = "Quit FerryBeam"
   private var tooltip = "FerryBeam"
+  private var settingsLabel = "Settings…"
+  private var fileMenuLabel = "File"
+  private var closeWindowLabel = "Close Window"
+  private weak var settingsItem: NSMenuItem?
+  private weak var fileMenuItem: NSMenuItem?
+  private weak var closeWindowItem: NSMenuItem?
   private var notificationsAuthorized: Bool?
   /// Received files: Quick Look, open with, save as, drag out.
   let files: ReceivedFiles
@@ -144,6 +150,49 @@ final class DesktopIntegration: NSObject, UNUserNotificationCenterDelegate {
   @objc private func menuShow() { showWindow() }
   @objc private func menuQuit() { quit() }
 
+  // MARK: App menu
+
+  /// Called once the main menu (MainMenu.xib) is loaded. The app menu's
+  /// "Settings…" (Command-comma) opens FerryBeam's settings page, and a
+  /// File menu gets "Close Window" (Command-W), which hides the window like
+  /// its close button: FerryBeam keeps running in the menu bar. The
+  /// standard items (About, Services, Hide, Quit…) stay as they are.
+  func installAppMenuItems() {
+    guard let main = NSApp.mainMenu else { return }
+    if let appMenu = main.items.first?.submenu,
+      let item = appMenu.items.first(where: { $0.keyEquivalent == "," })
+    {
+      item.target = self
+      item.action = #selector(menuSettings)
+      settingsItem = item
+    }
+    if fileMenuItem == nil {
+      let file = NSMenuItem(title: fileMenuLabel, action: nil, keyEquivalent: "")
+      let submenu = NSMenu(title: fileMenuLabel)
+      // Sent to the key window (nil target), like every app's Close.
+      let close = NSMenuItem(
+        title: closeWindowLabel, action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+      submenu.addItem(close)
+      file.submenu = submenu
+      main.insertItem(file, at: min(1, main.items.count))
+      fileMenuItem = file
+      closeWindowItem = close
+    }
+    applyMenuLabels()
+  }
+
+  private func applyMenuLabels() {
+    settingsItem?.title = settingsLabel
+    fileMenuItem?.title = fileMenuLabel
+    fileMenuItem?.submenu?.title = fileMenuLabel
+    closeWindowItem?.title = closeWindowLabel
+  }
+
+  @objc private func menuSettings() {
+    showWindow()
+    channel.invokeMethod("openSettings", arguments: nil)
+  }
+
   // MARK: Channel
 
   private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
@@ -172,7 +221,11 @@ final class DesktopIntegration: NSObject, UNUserNotificationCenterDelegate {
       showLabel = args["show"] as? String ?? showLabel
       quitLabel = args["quit"] as? String ?? quitLabel
       tooltip = args["tooltip"] as? String ?? tooltip
+      settingsLabel = args["settings"] as? String ?? settingsLabel
+      fileMenuLabel = args["fileMenu"] as? String ?? fileMenuLabel
+      closeWindowLabel = args["closeWindow"] as? String ?? closeWindowLabel
       rebuildMenu()
+      applyMenuLabels()
       result(nil)
     case "getAutostart":
       result(Self.autostartEnabled())

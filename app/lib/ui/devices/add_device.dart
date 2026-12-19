@@ -7,6 +7,7 @@ import '../../l10n/gen/l10n.dart';
 import '../../theme/theme.dart';
 import '../format.dart';
 import '../scope.dart';
+import '../widgets/adaptive.dart';
 import '../widgets/qr_view.dart';
 import 'scan_page.dart';
 
@@ -43,7 +44,12 @@ class AddDeviceView extends StatefulWidget {
 }
 
 class _AddDeviceViewState extends State<AddDeviceView> {
-  _Mode _mode = _Mode.invite;
+  /// Where it starts: a computer shows its code, a phone opens on joining
+  /// (it scans the computer's code), like signing in to a chat app's
+  /// desktop version. Both can switch.
+  late _Mode _mode = AppScope.platformOf(context).isDesktop
+      ? _Mode.invite
+      : _Mode.join;
 
   @override
   Widget build(BuildContext context) {
@@ -222,13 +228,7 @@ class _InvitePaneState extends State<_InvitePane> {
     if (ticket == null) {
       return const Padding(
         padding: EdgeInsets.all(48),
-        child: Center(
-          child: SizedBox(
-            width: 22,
-            height: 22,
-            child: CircularProgressIndicator(strokeWidth: 2),
-          ),
-        ),
+        child: Center(child: FbSpinner(size: 22)),
       );
     }
 

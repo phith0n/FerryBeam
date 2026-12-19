@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../backend/backend.dart';
 import '../../l10n/gen/l10n.dart';
+import '../../theme/theme.dart';
 import '../format.dart';
 import '../scope.dart';
+import '../widgets/adaptive.dart';
 
 /// Removes [member] with visible progress: the core may take about five
 /// seconds (it first tries to bring the other devices up to date). Shows
@@ -16,22 +20,21 @@ Future<void> removeDeviceWithFeedback(
   final app = AppScope.read(context);
   final messenger = ScaffoldMessenger.of(context);
   final navigator = Navigator.of(context);
-  showDialog<void>(
-    context: context,
-    barrierDismissible: false,
-    builder: (context) => PopScope(
-      canPop: false,
-      child: AlertDialog(
-        content: Row(
-          children: [
-            const SizedBox(
-              width: 20,
-              height: 20,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            ),
-            const SizedBox(width: 16),
-            Expanded(child: Text(l.removing(member.device.name))),
-          ],
+  // Closed below with navigator.pop() once the core has answered.
+  unawaited(
+    showFbDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => PopScope(
+        canPop: false,
+        child: FbAlertDialog(
+          content: Row(
+            children: [
+              const FbSpinner(),
+              const SizedBox(width: 16),
+              Expanded(child: Text(l.removing(member.device.name))),
+            ],
+          ),
         ),
       ),
     ),
@@ -53,4 +56,79 @@ Future<void> removeDeviceWithFeedback(
       );
     }
   }
+}
+
+/// Asks before removing [member] (it stops receiving anything new, for
+/// good), then removes it with [removeDeviceWithFeedback]. Returns whether
+/// it was removed.
+Future<bool> confirmAndRemoveDevice(BuildContext context, Member member) async {
+  final l = L10n.of(context);
+  final ok = await showFbDialog<bool>(
+    context: context,
+    builder: (context) => FbAlertDialog(
+      key: const ValueKey('remove-confirm'),
+      title: Text(l.removeTitle(member.device.name)),
+      content: Text(l.removeBody),
+      actions: [
+        FbDialogAction(
+          label: l.cancel,
+          onPressed: () => Navigator.pop(context, false),
+        ),
+        FbDialogAction(
+          label: l.remove,
+          primary: true,
+          destructive: true,
+          onPressed: () => Navigator.pop(context, true),
+        ),
+      ],
+    ),
+  );
+  if (!(ok ?? false) || !context.mounted) return false;
+  await removeDeviceWithFeedback(context, member);
+  return true;
+}
+
+/// Asks for a new name for this device and saves it.
+Future<void> renameThisDevice(BuildContext context, Member self) async {
+  final l = L10n.of(context);
+  final app = AppScope.read(context);
+  final controller = TextEditingController(text: self.device.name);
+  final name = await showFbDialog<String>(
+    context: context,
+    builder: (context) => FbAlertDialog(
+      key: const ValueKey('rename-dialog'),
+      title: Text(l.renameTitle),
+      content: Padding(
+        padding: EdgeInsets.only(top: useCupertino(context) ? 12 : 0),
+        child: SizedBox(
+          width: 360,
+          child: TextField(
+            key: const ValueKey('rename-field'),
+            controller: controller,
+            autofocus: true,
+            maxLength: 40,
+            decoration: InputDecoration(
+              hintText: l.renameHint,
+              fillColor: context.fb.fog,
+              counterText: '',
+            ),
+            onSubmitted: (value) => Navigator.pop(context, value),
+          ),
+        ),
+      ),
+      actions: [
+        FbDialogAction(
+          label: l.cancel,
+          onPressed: () => Navigator.pop(context),
+        ),
+        FbDialogAction(
+          label: l.save,
+          primary: true,
+          onPressed: () => Navigator.pop(context, controller.text),
+        ),
+      ],
+    ),
+  );
+  // Not disposed here: the dialog's closing animation still shows it.
+  if (name != null && name.trim().isNotEmpty) await app.rename(name.trim());
 }

@@ -5,12 +5,12 @@ import '../../l10n/gen/l10n.dart';
 import '../../theme/theme.dart';
 import '../format.dart';
 import '../scope.dart';
-import 'remove_device.dart';
-import '../widgets/action_menu.dart';
+import '../widgets/adaptive.dart';
 import '../widgets/page_frame.dart';
 import '../widgets/platform_icon.dart';
 import '../widgets/route_glyph.dart';
 import 'add_device.dart';
+import 'device_detail.dart';
 
 class DevicesPage extends StatelessWidget {
   const DevicesPage({super.key});
@@ -69,47 +69,12 @@ class DevicesPage extends StatelessWidget {
   }
 }
 
+/// This device: its name (a tap opens its page, where it can be renamed)
+/// and its device ID, kept in view so two devices' IDs can be compared.
 class _SelfCard extends StatelessWidget {
   const _SelfCard({required this.member});
 
   final Member member;
-
-  Future<void> _rename(BuildContext context) async {
-    final l = L10n.of(context);
-    final app = AppScope.read(context);
-    final controller = TextEditingController(text: member.device.name);
-    final name = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(l.renameTitle),
-        content: SizedBox(
-          width: 360,
-          child: TextField(
-            controller: controller,
-            autofocus: true,
-            maxLength: 40,
-            decoration: InputDecoration(
-              hintText: l.renameHint,
-              fillColor: context.fb.fog,
-              counterText: '',
-            ),
-            onSubmitted: (value) => Navigator.pop(context, value),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(l.cancel),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, controller.text),
-            child: Text(l.save),
-          ),
-        ],
-      ),
-    );
-    if (name != null && name.trim().isNotEmpty) await app.rename(name.trim());
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -117,189 +82,162 @@ class _SelfCard extends StatelessWidget {
     final c = context.fb;
     final device = member.device;
     return PaperCard(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 8, 14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                PlatformIcon(device.platform, size: 22, color: c.ink),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Text(
-                    device.name,
-                    style: context.text.titleMedium,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            key: const ValueKey('device-row-self'),
+            onTap: () => DeviceDetailPage.open(context, device.id),
+            mouseCursor: fbClickCursor,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 12, 12),
+              child: Row(
+                children: [
+                  PlatformIcon(device.platform, size: 22, color: c.ink),
+                  const SizedBox(width: 18),
+                  Expanded(
+                    child: Text(
+                      device.name,
+                      style: context.text.titleMedium,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
-                ),
-                TextButton(
-                  onPressed: () => _rename(context),
-                  child: Text(l.rename),
-                ),
-              ],
+                  Icon(Icons.chevron_right_rounded, color: c.inkFaint),
+                ],
+              ),
             ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(l.deviceId, style: context.text.labelSmall),
-                      const SizedBox(height: 3),
-                      Text(
-                        _grouped(device.id),
-                        style: FbType.monoStyle(12.5, color: c.inkSoft),
-                      ),
-                    ],
-                  ),
-                ),
-                IconButton(
-                  tooltip: l.copy,
-                  onPressed: () async {
-                    final messenger = ScaffoldMessenger.of(context);
-                    await AppScope.platformOf(context).copyText(device.id);
-                    messenger.showSnackBar(SnackBar(content: Text(l.copied)));
-                  },
-                  icon: const Icon(Icons.copy_rounded, size: 17),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// Groups the hex id in fours so two devices' ids can be compared by eye.
-  static String _grouped(String id) {
-    final buffer = StringBuffer();
-    for (var i = 0; i < id.length; i += 4) {
-      if (i > 0) buffer.write(i % 32 == 0 ? '\n' : ' ');
-      buffer.write(id.substring(i, (i + 4).clamp(0, id.length)));
-    }
-    return buffer.toString();
-  }
-}
-
-class _MemberRow extends StatelessWidget {
-  const _MemberRow({required this.member});
-
-  final Member member;
-
-  Future<void> _remove(BuildContext context) async {
-    final l = L10n.of(context);
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(l.removeTitle(member.device.name)),
-        content: Text(l.removeBody),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(l.cancel),
           ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: context.fb.danger,
-              foregroundColor: context.fb.paper,
-            ),
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(l.remove),
+          const Divider(indent: 56),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(56, 10, 8, 12),
+            child: DeviceIdBlock(id: device.id, label: l.deviceId),
           ),
         ],
       ),
     );
-    if (!(ok ?? false) || !context.mounted) return;
-    await removeDeviceWithFeedback(context, member);
   }
+}
+
+/// A device ID grouped in fours, with a copy button.
+class DeviceIdBlock extends StatelessWidget {
+  const DeviceIdBlock({super.key, required this.id, required this.label});
+
+  final String id;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L10n.of(context);
+    final c = context.fb;
+    return Row(
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label, style: context.text.labelSmall),
+              const SizedBox(height: 3),
+              LayoutBuilder(
+                // Eight groups a line where they fit, four on a phone.
+                builder: (context, constraints) => Text(
+                  groupedDeviceId(
+                    id,
+                    perLine: constraints.maxWidth < 330 ? 4 : 8,
+                  ),
+                  style: FbType.monoStyle(12.5, color: c.inkSoft),
+                ),
+              ),
+            ],
+          ),
+        ),
+        IconButton(
+          tooltip: l.copy,
+          onPressed: () async {
+            final messenger = ScaffoldMessenger.of(context);
+            await AppScope.platformOf(context).copyText(id);
+            messenger.showSnackBar(SnackBar(content: Text(l.copied)));
+          },
+          icon: const Icon(Icons.copy_rounded, size: 17),
+        ),
+      ],
+    );
+  }
+}
+
+/// Groups the hex id in fours so two devices' ids can be compared by eye.
+String groupedDeviceId(String id, {int perLine = 8}) {
+  final buffer = StringBuffer();
+  for (var i = 0; i < id.length; i += 4) {
+    if (i > 0) buffer.write(i % (4 * perLine) == 0 ? '\n' : ' ');
+    buffer.write(id.substring(i, (i + 4).clamp(0, id.length)));
+  }
+  return buffer.toString();
+}
+
+/// One other device: name and how it is connected; a tap opens its page.
+class _MemberRow extends StatelessWidget {
+  const _MemberRow({required this.member});
+
+  final Member member;
 
   @override
   Widget build(BuildContext context) {
     final l = L10n.of(context);
     final c = context.fb;
     final offline = member.connection == PeerConnection.offline;
-    final detail = switch (member.connection) {
-      PeerConnection.direct => l.routeDirectDetail,
-      PeerConnection.relay => l.routeRelayDetail,
-      PeerConnection.offline =>
-        member.lastSeen == null
-            ? l.routeOfflineDetail
-            : l.lastSeen(formatAgo(l, member.lastSeen!, DateTime.now())),
-    };
+    final lastSeen = member.lastSeen;
 
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 6, 12),
-      child: Row(
-        children: [
-          PlatformIcon(
-            member.device.platform,
-            size: 22,
-            color: offline ? c.inkFaint : c.ink,
-          ),
-          const SizedBox(width: 18),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  member.device.name,
-                  style: context.text.titleSmall!.copyWith(fontSize: 15),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                const SizedBox(height: 5),
-                Wrap(
-                  spacing: 10,
-                  runSpacing: 2,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    RouteBadge(member.connection),
-                    Text(detail, style: context.text.bodySmall),
-                  ],
-                ),
-              ],
+    return InkWell(
+      key: ValueKey('device-row-${member.device.id}'),
+      onTap: () => DeviceDetailPage.open(context, member.device.id),
+      mouseCursor: fbClickCursor,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+        child: Row(
+          children: [
+            PlatformIcon(
+              member.device.platform,
+              size: 22,
+              color: offline ? c.inkFaint : c.ink,
             ),
-          ),
-          Builder(
-            builder: (button) => IconButton(
-              tooltip: l.moreActions,
-              icon: const Icon(Icons.more_horiz, size: 20),
-              onPressed: () => showActionMenu(
-                context,
-                anchor: globalRectOf(button),
-                actions: [
-                  MenuAction(
-                    id: 'copyId',
-                    icon: Icons.copy_rounded,
-                    label: l.copyId,
-                    run: () async {
-                      final messenger = ScaffoldMessenger.of(context);
-                      await AppScope.platformOf(context)
-                          .copyText(member.device.id);
-                      messenger.showSnackBar(SnackBar(content: Text(l.copied)));
-                    },
+            const SizedBox(width: 18),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    member.device.name,
+                    style: context.text.titleSmall!.copyWith(fontSize: 15),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
-                  MenuAction(
-                    id: 'remove',
-                    icon: Icons.link_off_rounded,
-                    label: l.remove,
-                    color: c.danger,
-                    run: () => _remove(context),
+                  const SizedBox(height: 5),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 2,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      RouteBadge(member.connection),
+                      if (offline && lastSeen != null)
+                        Text(
+                          l.lastSeen(formatAgo(l, lastSeen, DateTime.now())),
+                          style: context.text.bodySmall,
+                        ),
+                    ],
                   ),
                 ],
               ),
             ),
-          ),
-        ],
+            Icon(Icons.chevron_right_rounded, color: c.inkFaint),
+          ],
+        ),
       ),
     );
   }
 }
 
-/// "X wants to join": shown on the Devices page and as a dialog.
+/// "X wants to join": shown on the Devices page.
 class PairingRequestCard extends StatelessWidget {
   const PairingRequestCard({super.key, required this.request});
 
@@ -336,11 +274,6 @@ class PairingRequestCard extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           Text(l.pairRequestBody, style: context.text.bodySmall),
-          const SizedBox(height: 6),
-          Text(
-            request.device.shortId,
-            style: FbType.monoStyle(12.5, color: c.inkSoft),
-          ),
           const SizedBox(height: 12),
           Row(
             mainAxisAlignment: MainAxisAlignment.end,
@@ -358,6 +291,54 @@ class PairingRequestCard extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// The same question as a dialog over whatever is on screen: an iOS alert
+/// on iPhone, the card elsewhere.
+class PairingRequestDialog extends StatelessWidget {
+  const PairingRequestDialog({super.key, required this.request});
+
+  final PairingRequest request;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!useCupertino(context)) {
+      return Dialog(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: PairingRequestCard(request: request),
+        ),
+      );
+    }
+    final l = L10n.of(context);
+    final c = context.fb;
+    final app = AppScope.read(context);
+    return FbAlertDialog(
+      title: Text(l.pairRequestTitle(request.device.name)),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const SizedBox(height: 10),
+          PlatformIcon(request.device.platform, size: 30, color: c.ink),
+          const SizedBox(height: 10),
+          Text(l.pairRequestBody, textAlign: TextAlign.center),
+        ],
+      ),
+      actions: [
+        FbDialogAction(
+          label: l.pairReject,
+          onPressed: () => app.respondPairing(request, accept: false),
+        ),
+        FbDialogAction(
+          label: l.pairAccept,
+          primary: true,
+          onPressed: () => app.respondPairing(request, accept: true),
+        ),
+      ],
     );
   }
 }

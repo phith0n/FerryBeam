@@ -9,8 +9,10 @@ import '../../platform/relay_probe.dart';
 import '../../theme/theme.dart';
 import '../format.dart';
 import '../scope.dart';
+import '../widgets/adaptive.dart';
 import '../widgets/page_frame.dart';
 import '../widgets/route_glyph.dart';
+import 'diagnostics_page.dart';
 
 /// Asks before a change that restarts the network endpoint while files are
 /// moving (every connection drops for a few seconds). Returns whether to go
@@ -23,19 +25,20 @@ Future<bool> _confirmIfBusy(BuildContext context) async {
       app.preparing.isNotEmpty;
   if (!busy) return true;
   final l = L10n.of(context);
-  final ok = await showDialog<bool>(
+  final ok = await showFbDialog<bool>(
     context: context,
-    builder: (context) => AlertDialog(
+    builder: (context) => FbAlertDialog(
       title: Text(l.relaySwitchTitle),
       content: Text(l.relaySwitchBusy),
       actions: [
-        TextButton(
+        FbDialogAction(
+          label: l.cancel,
           onPressed: () => Navigator.of(context).pop(false),
-          child: Text(l.cancel),
         ),
-        FilledButton(
+        FbDialogAction(
+          label: l.relaySwitchConfirm,
+          primary: true,
           onPressed: () => Navigator.of(context).pop(true),
-          child: Text(l.relaySwitchConfirm),
         ),
       ],
     ),
@@ -43,27 +46,16 @@ Future<bool> _confirmIfBusy(BuildContext context) async {
   return ok == true;
 }
 
-/// "How devices connect": one line, "Automatic (recommended)" unless the
-/// advanced settings were changed, with "Use default" to undo that. The
-/// advanced settings themselves sit in a panel that starts closed.
-class ConnectionSection extends StatefulWidget {
-  const ConnectionSection({
-    super.key,
-    this.initiallyExpanded = false,
-    this.advancedExtra = const [],
-  });
+/// "Advanced settings", a page of its own (opened from a row on the
+/// settings page): which server connects devices that are not on the same
+/// network, what may go over the slow line, the mailbox server, and the
+/// connection diagnostics. "Use default" undoes the connection choices.
+class AdvancedSettingsPage extends StatelessWidget {
+  const AdvancedSettingsPage({super.key});
 
-  final bool initiallyExpanded;
-
-  /// More advanced settings shown after the two connection choices.
-  final List<Widget> advancedExtra;
-
-  @override
-  State<ConnectionSection> createState() => _ConnectionSectionState();
-}
-
-class _ConnectionSectionState extends State<ConnectionSection> {
-  late bool _expanded = widget.initiallyExpanded;
+  static Future<void> open(BuildContext context) => Navigator.of(
+    context,
+  ).push(MaterialPageRoute<void>(builder: (_) => const AdvancedSettingsPage()));
 
   @override
   Widget build(BuildContext context) {
@@ -71,77 +63,164 @@ class _ConnectionSectionState extends State<ConnectionSection> {
     final c = context.fb;
     final app = AppScope.of(context);
     final view = app.connection;
-    if (view == null) return const SizedBox.shrink();
-    final isDefault = view.isDefault;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    final settings = app.settings;
+    return SubPage(
+      title: l.advancedSettings,
       children: [
-        PaperCard(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 10, 14),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        l.connectionMode,
-                        style: context.text.titleSmall!.copyWith(fontSize: 15),
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        isDefault ? l.connectionAuto : l.connectionCustom,
-                        key: const ValueKey('connection-mode-value'),
-                        style: context.text.bodyMedium!.copyWith(color: c.ink),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        isDefault
-                            ? l.connectionAutoBody
-                            : l.connectionCustomBody,
-                        style: context.text.bodySmall,
-                      ),
-                    ],
-                  ),
-                ),
-                if (!isDefault) ...[
-                  const SizedBox(width: 12),
-                  TextButton(
-                    onPressed: () async {
-                      if (!await _confirmIfBusy(context)) return;
-                      await app.resetConnection();
-                    },
-                    child: Text(l.settingsUseDefault),
-                  ),
-                ],
-              ],
+        SectionLabel(l.advancedServer),
+        const ServerChoice(),
+        const SizedBox(height: 24),
+        SectionLabel(l.advancedSlowLine),
+        const SlowLineChoice(),
+        if (view != null && !view.isDefault) ...[
+          const SizedBox(height: 12),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              key: const ValueKey('advanced-reset'),
+              onPressed: () async {
+                if (!await _confirmIfBusy(context)) return;
+                await app.resetConnection();
+              },
+              child: Text(l.settingsUseDefault),
             ),
           ),
-        ),
-        const SizedBox(height: 8),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextButton.icon(
-            key: const ValueKey('advanced-toggle'),
-            onPressed: () => setState(() => _expanded = !_expanded),
-            icon: Icon(
-              _expanded ? Icons.expand_less_rounded : Icons.expand_more_rounded,
-              size: 18,
-            ),
-            label: Text(l.advancedSettings),
-          ),
-        ),
-        if (_expanded) ...[
-          const SizedBox(height: 8),
-          SectionLabel(l.advancedServer),
-          const ServerChoice(),
-          const SizedBox(height: 20),
-          SectionLabel(l.advancedSlowLine),
-          const SlowLineChoice(),
-          ...widget.advancedExtra,
         ],
+        if (settings != null) ...[
+          const SizedBox(height: 24),
+          PaperCard(
+            child: SettingRow(
+              title: l.settingsServerUrl,
+              subtitle: settings.serverUrl ?? l.settingsDefault,
+              subtitleMono: settings.serverUrl != null,
+              trailing: TextButton(
+                onPressed: () async {
+                  final result = await showFbDialog<_UrlResult>(
+                    context: context,
+                    builder: (context) => _UrlDialog(
+                      title: l.settingsServerUrl,
+                      hint: l.settingsServerUrlHint,
+                      current: settings.serverUrl,
+                    ),
+                  );
+                  if (result == null) return;
+                  final url = result.url;
+                  await app.updateSettings(
+                    url == null
+                        ? settings.copyWith(clearServerUrl: true)
+                        : settings.copyWith(serverUrl: url),
+                  );
+                },
+                child: Text(l.change),
+              ),
+            ),
+          ),
+        ],
+        const SizedBox(height: 24),
+        PaperCard(
+          child: SettingRow(
+            key: const ValueKey('open-diagnostics'),
+            title: l.diagTitle,
+            subtitle: l.diagEntryHint,
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const DiagnosticsPage()),
+            ),
+            trailing: Icon(Icons.chevron_right_rounded, color: c.inkFaint),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _UrlResult {
+  const _UrlResult(this.url);
+
+  final String? url;
+}
+
+class _UrlDialog extends StatefulWidget {
+  const _UrlDialog({required this.title, required this.hint, this.current});
+
+  final String title;
+  final String hint;
+  final String? current;
+
+  @override
+  State<_UrlDialog> createState() => _UrlDialogState();
+}
+
+class _UrlDialogState extends State<_UrlDialog> {
+  late final _controller = TextEditingController(text: widget.current ?? '');
+  String? _error;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final text = _controller.text.trim();
+    if (text.isEmpty) {
+      Navigator.pop(context, const _UrlResult(null));
+      return;
+    }
+    final uri = Uri.tryParse(text);
+    final ok =
+        uri != null &&
+        (uri.scheme == 'https' || uri.scheme == 'http') &&
+        uri.host.isNotEmpty;
+    if (!ok) {
+      setState(() => _error = L10n.of(context).settingsUrlInvalid);
+      return;
+    }
+    Navigator.pop(context, _UrlResult(text));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L10n.of(context);
+    return FbAlertDialog(
+      title: Text(widget.title),
+      content: SizedBox(
+        width: 400,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(widget.hint, style: context.text.bodySmall),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _controller,
+              autofocus: true,
+              autocorrect: false,
+              keyboardType: TextInputType.url,
+              style: FbType.monoStyle(13, color: context.fb.ink),
+              decoration: InputDecoration(
+                hintText: 'https://',
+                errorText: _error,
+                fillColor: context.fb.fog,
+              ),
+              onChanged: (_) {
+                if (_error != null) setState(() => _error = null);
+              },
+              onSubmitted: (_) => _save(),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        if (widget.current != null)
+          FbDialogAction(
+            label: l.settingsUseDefault,
+            onPressed: () => Navigator.pop(context, const _UrlResult(null)),
+          ),
+        FbDialogAction(
+          label: l.cancel,
+          onPressed: () => Navigator.pop(context),
+        ),
+        FbDialogAction(label: l.save, primary: true, onPressed: _save),
       ],
     );
   }
@@ -305,7 +384,7 @@ class _ServerChoiceState extends State<ServerChoice> {
     }
 
     final editor = Padding(
-      padding: const EdgeInsets.fromLTRB(52, 0, 16, 16),
+      padding: EdgeInsets.fromLTRB(useCupertino(context) ? 16 : 52, 0, 16, 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -375,7 +454,7 @@ class _ServerChoiceState extends State<ServerChoice> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               for (final (i, server) in ServerMode.values.indexed) ...[
-                if (i > 0) const Divider(indent: 52),
+                if (i > 0) Divider(indent: useCupertino(context) ? 16 : 52),
                 option(server),
                 if (server == ServerMode.custom && _editingCustom) editor,
               ],
@@ -457,7 +536,7 @@ class SlowLineChoice extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 for (final (i, rule) in SlowLineRule.values.indexed) ...[
-                  if (i > 0) const Divider(indent: 52),
+                  if (i > 0) Divider(indent: useCupertino(context) ? 16 : 52),
                   option(rule),
                 ],
               ],
@@ -501,6 +580,8 @@ class ChoiceRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.fb;
+    // iPhone: a checkmark on the right, as in the phone's own settings.
+    final ios = useCupertino(context);
     return Semantics(
       inMutuallyExclusiveGroup: true,
       checked: selected,
@@ -513,21 +594,23 @@ class ChoiceRow extends StatelessWidget {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Padding(
-                padding: const EdgeInsets.only(top: 1),
-                child: Container(
-                  width: 20,
-                  height: 20,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: selected ? c.ink : c.inkFaint,
-                      width: selected ? 6 : 1.5,
+              if (!ios) ...[
+                Padding(
+                  padding: const EdgeInsets.only(top: 1),
+                  child: Container(
+                    width: 20,
+                    height: 20,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: selected ? c.ink : c.inkFaint,
+                        width: selected ? 6 : 1.5,
+                      ),
                     ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 16),
+                const SizedBox(width: 16),
+              ],
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -563,6 +646,18 @@ class ChoiceRow extends StatelessWidget {
                   ],
                 ),
               ),
+              if (ios)
+                SizedBox(
+                  width: 28,
+                  child: selected
+                      ? Icon(
+                          Icons.check_rounded,
+                          key: const ValueKey('choice-check'),
+                          size: 22,
+                          color: c.ink,
+                        )
+                      : null,
+                ),
             ],
           ),
         ),

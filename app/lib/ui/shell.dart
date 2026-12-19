@@ -12,9 +12,11 @@ import 'devices/add_device.dart';
 import 'devices/devices_page.dart';
 import 'format.dart';
 import 'scope.dart';
+import 'settings/connection_settings.dart';
 import 'settings/diagnostics_page.dart';
 import 'settings/settings_page.dart';
 import 'timeline/timeline_page.dart';
+import 'widgets/adaptive.dart';
 import 'widgets/platform_icon.dart';
 
 /// The three pages and the navigation around them: a bottom bar on phones, a
@@ -25,6 +27,20 @@ class AppShell extends StatefulWidget {
   /// from a setting).
   static void openSettings(BuildContext context) =>
       context.findAncestorStateOfType<_AppShellState>()?._go(2);
+
+  /// The settings page with its advanced settings open on top (from a
+  /// file waiting because of the slow-line rule, or from the notice that
+  /// the server is out of reach): the connection choices are there.
+  static void openAdvancedSettings(BuildContext context) {
+    final shell = context.findAncestorStateOfType<_AppShellState>();
+    if (shell == null) return;
+    shell._go(2);
+    AdvancedSettingsPage.open(shell.context);
+  }
+
+  /// Switches to the devices page (from the timeline's header).
+  static void openDevices(BuildContext context) =>
+      context.findAncestorStateOfType<_AppShellState>()?._go(1);
 
   const AppShell({super.key, this.initialTab = 0, this.initialOpen});
 
@@ -46,6 +62,7 @@ class _AppShellState extends State<AppShell> {
   bool _unseenArrivals = false;
   StreamSubscription<Notice>? _notices;
   StreamSubscription<SharedPayload>? _shares;
+  StreamSubscription<void>? _settingsRequests;
   AppController? _controller;
   TransferStatus? _lastStatus;
   final _openPairingDialogs = <String>{};
@@ -58,11 +75,15 @@ class _AppShellState extends State<AppShell> {
       _controller?.removeListener(_syncTransferStatus);
       _notices?.cancel();
       _shares?.cancel();
+      _settingsRequests?.cancel();
       _controller = controller;
       controller.addListener(_syncTransferStatus);
       _notices = controller.notices.listen(_onNotice);
       final platform = AppScope.platformOf(context);
       _shares = platform.shares.listen(_onShare);
+      _settingsRequests = platform.settingsRequests.listen(
+        (_) => _showSettings(),
+      );
       platform.takeInitialShare().then((share) {
         if (share != null) _onShare(share);
       });
@@ -72,6 +93,9 @@ class _AppShellState extends State<AppShell> {
       showLabel: l.trayShow,
       quitLabel: l.trayQuit,
       tooltip: 'FerryBeam',
+      settingsLabel: l.menuSettings,
+      fileMenuLabel: l.menuFile,
+      closeWindowLabel: l.menuCloseWindow,
     );
   }
 
@@ -80,7 +104,16 @@ class _AppShellState extends State<AppShell> {
     _controller?.removeListener(_syncTransferStatus);
     _notices?.cancel();
     _shares?.cancel();
+    _settingsRequests?.cancel();
     super.dispose();
+  }
+
+  /// The Mac's "Settings…" (Command-comma): the settings page, in front of
+  /// whatever page or dialog was open.
+  void _showSettings() {
+    if (!mounted) return;
+    Navigator.of(context).popUntil((route) => route.isFirst);
+    _go(2);
   }
 
   void _go(int index) => setState(() {
@@ -108,7 +141,7 @@ class _AppShellState extends State<AppShell> {
     if (!mounted) return;
     // Another app started this; nothing leaves the device until the user
     // has seen what it is and said yes.
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showFbDialog<bool>(
       context: context,
       barrierDismissible: false,
       builder: (context) => ShareConfirmDialog(share: share),
@@ -226,7 +259,7 @@ class _AppShellState extends State<AppShell> {
   void _showPairingDialog(PairingRequest request) {
     if (!_openPairingDialogs.add(request.requestId)) return;
     // AppScope sits above the navigator, so the dialog can read it directly.
-    showDialog<void>(
+    showFbDialog<void>(
       context: context,
       builder: (dialogContext) {
         // Close by itself once the request is answered from anywhere.
@@ -240,14 +273,7 @@ class _AppShellState extends State<AppShell> {
             }
           });
         }
-        return Dialog(
-          backgroundColor: Colors.transparent,
-          elevation: 0,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420),
-            child: PairingRequestCard(request: request),
-          ),
-        );
+        return PairingRequestDialog(request: request);
       },
     ).whenComplete(() => _openPairingDialogs.remove(request.requestId));
   }
@@ -353,14 +379,7 @@ class _AppShellState extends State<AppShell> {
                     _ => null,
                   },
                 )
-              : SizedBox(
-                  width: 22,
-                  height: 22,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: c.inkSoft,
-                  ),
-                ),
+              : FbSpinner(size: 22, color: c.inkSoft),
         ),
       );
     }
@@ -627,7 +646,7 @@ class ShareConfirmDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final l = L10n.of(context);
     final text = share.text?.trim();
-    return AlertDialog(
+    return FbAlertDialog(
       title: Text(l.shareConfirmTitle),
       content: SingleChildScrollView(
         child: Column(
@@ -652,13 +671,14 @@ class ShareConfirmDialog extends StatelessWidget {
         ),
       ),
       actions: [
-        TextButton(
+        FbDialogAction(
+          label: l.cancel,
           onPressed: () => Navigator.of(context).pop(false),
-          child: Text(l.cancel),
         ),
-        FilledButton(
+        FbDialogAction(
+          label: l.send,
+          primary: true,
           onPressed: () => Navigator.of(context).pop(true),
-          child: Text(l.send),
         ),
       ],
     );
@@ -704,10 +724,9 @@ class _StartFailedState extends State<_StartFailed> {
   Future<void> _reset() async {
     final l = L10n.of(context);
     final controller = AppScope.read(context);
-    final danger = context.fb.danger;
-    final ok = await showDialog<bool>(
+    final ok = await showFbDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => FbAlertDialog(
         title: Text(
           widget.asNewDevice ? l.resetAsNewDeviceTitle : l.resetDataTitle,
         ),
@@ -717,20 +736,16 @@ class _StartFailedState extends State<_StartFailed> {
           widget.asNewDevice ? l.resetAsNewDeviceBody : l.resetDataBody,
         ),
         actions: [
-          TextButton(
+          FbDialogAction(
+            label: l.cancel,
             onPressed: () => Navigator.of(context).pop(false),
-            child: Text(l.cancel),
           ),
-          FilledButton(
+          FbDialogAction(
             key: const ValueKey('reset-confirm'),
-            style: FilledButton.styleFrom(
-              backgroundColor: danger,
-              foregroundColor: Colors.white,
-            ),
+            label: widget.asNewDevice ? l.resetAsNewDeviceConfirm : l.clear,
+            primary: true,
+            destructive: true,
             onPressed: () => Navigator.of(context).pop(true),
-            child: Text(
-              widget.asNewDevice ? l.resetAsNewDeviceConfirm : l.clear,
-            ),
           ),
         ],
       ),

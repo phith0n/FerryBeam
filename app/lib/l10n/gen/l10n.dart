@@ -511,41 +511,11 @@ abstract class L10n {
   /// **'Change setting'**
   String get changeSetting;
 
-  /// No description provided for @settingsConnectionSection.
-  ///
-  /// In en, this message translates to:
-  /// **'Connection'**
-  String get settingsConnectionSection;
-
-  /// No description provided for @connectionMode.
-  ///
-  /// In en, this message translates to:
-  /// **'How devices connect'**
-  String get connectionMode;
-
-  /// No description provided for @connectionAuto.
-  ///
-  /// In en, this message translates to:
-  /// **'Automatic (recommended)'**
-  String get connectionAuto;
-
-  /// No description provided for @connectionAutoBody.
-  ///
-  /// In en, this message translates to:
-  /// **'FerryBeam picks the fastest way to reach your devices by itself.'**
-  String get connectionAutoBody;
-
   /// No description provided for @connectionCustom.
   ///
   /// In en, this message translates to:
   /// **'Custom'**
   String get connectionCustom;
-
-  /// No description provided for @connectionCustomBody.
-  ///
-  /// In en, this message translates to:
-  /// **'You changed how devices connect in the advanced settings.'**
-  String get connectionCustomBody;
 
   /// No description provided for @advancedSettings.
   ///
@@ -1207,12 +1177,6 @@ abstract class L10n {
   /// **'Send to your devices'**
   String get composerHint;
 
-  /// No description provided for @composerHintDesktop.
-  ///
-  /// In en, this message translates to:
-  /// **'Send to your devices. Enter sends, Shift+Enter adds a line'**
-  String get composerHintDesktop;
-
   /// No description provided for @attachFiles.
   ///
   /// In en, this message translates to:
@@ -1272,12 +1236,6 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'Loading earlier entries'**
   String get loadingOlder;
-
-  /// No description provided for @noOtherDevices.
-  ///
-  /// In en, this message translates to:
-  /// **'No other devices yet. Add one to start sending.'**
-  String get noOtherDevices;
 
   /// No description provided for @addDevice.
   ///
@@ -1386,12 +1344,6 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'Device ID'**
   String get deviceId;
-
-  /// No description provided for @copyId.
-  ///
-  /// In en, this message translates to:
-  /// **'Copy device ID'**
-  String get copyId;
 
   /// No description provided for @rename.
   ///
@@ -1932,6 +1884,132 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'Show in folder'**
   String get showInFolder;
+
+  /// No description provided for @settingsAutostartHintMac.
+  ///
+  /// In en, this message translates to:
+  /// **'FerryBeam starts in the menu bar, so it can receive without a window open.'**
+  String get settingsAutostartHintMac;
+
+  /// No description provided for @menuSettings.
+  ///
+  /// In en, this message translates to:
+  /// **'Settings…'**
+  String get menuSettings;
+
+  /// No description provided for @menuFile.
+  ///
+  /// In en, this message translates to:
+  /// **'File'**
+  String get menuFile;
+
+  /// No description provided for @menuCloseWindow.
+  ///
+  /// In en, this message translates to:
+  /// **'Close Window'**
+  String get menuCloseWindow;
+
+  /// No description provided for @timelineOnline.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 device online} other{{count} devices online}}'**
+  String timelineOnline(int count);
+
+  /// No description provided for @timelineAllOffline.
+  ///
+  /// In en, this message translates to:
+  /// **'Your other devices are offline'**
+  String get timelineAllOffline;
+
+  /// No description provided for @timelineNoDevices.
+  ///
+  /// In en, this message translates to:
+  /// **'No other devices yet'**
+  String get timelineNoDevices;
+
+  /// No description provided for @newEntries.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 new message} other{{count} new messages}}'**
+  String newEntries(int count);
+
+  /// No description provided for @jumpToLatest.
+  ///
+  /// In en, this message translates to:
+  /// **'Back to latest'**
+  String get jumpToLatest;
+
+  /// No description provided for @picturesDelete.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete these {count} pictures'**
+  String picturesDelete(int count);
+
+  /// No description provided for @picturesDeleteTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete these {count} pictures?'**
+  String picturesDeleteTitle(int count);
+
+  /// No description provided for @picturesDeleteBody.
+  ///
+  /// In en, this message translates to:
+  /// **'They disappear from the timeline on all your devices, and FerryBeam\'s copies of the files are deleted too. Copies you saved elsewhere are not affected.'**
+  String get picturesDeleteBody;
+
+  /// No description provided for @platformWindows.
+  ///
+  /// In en, this message translates to:
+  /// **'Windows PC'**
+  String get platformWindows;
+
+  /// No description provided for @platformMac.
+  ///
+  /// In en, this message translates to:
+  /// **'Mac'**
+  String get platformMac;
+
+  /// No description provided for @platformLinux.
+  ///
+  /// In en, this message translates to:
+  /// **'Linux computer'**
+  String get platformLinux;
+
+  /// No description provided for @platformAndroid.
+  ///
+  /// In en, this message translates to:
+  /// **'Android phone or tablet'**
+  String get platformAndroid;
+
+  /// No description provided for @platformIphone.
+  ///
+  /// In en, this message translates to:
+  /// **'iPhone or iPad'**
+  String get platformIphone;
+
+  /// No description provided for @platformCli.
+  ///
+  /// In en, this message translates to:
+  /// **'Command-line program'**
+  String get platformCli;
+
+  /// No description provided for @detailStatus.
+  ///
+  /// In en, this message translates to:
+  /// **'Connection'**
+  String get detailStatus;
+
+  /// No description provided for @detailLastSeen.
+  ///
+  /// In en, this message translates to:
+  /// **'Last seen'**
+  String get detailLastSeen;
+
+  /// No description provided for @removeDevice.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove this device'**
+  String get removeDevice;
 }
 
 class _L10nDelegate extends LocalizationsDelegate<L10n> {

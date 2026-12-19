@@ -35,15 +35,20 @@ app/
       scope.dart             AppScope（InheritedNotifier）与 context.isWide
       shell.dart             AppShell：三页导航（窄屏底栏 / 宽屏侧栏）、Notice 分发、分享入口
       format.dart            字节数 / 时间格式化
-      timeline/timeline_page.dart  时间线页：DeviceStrip、列表、Composer、拖放遮罩
-      timeline/entries.dart        文字条目、文件条目（各种 FileState 的呈现与操作）
-      devices/devices_page.dart    设备页：本机、成员列表、配对请求卡片
+      timeline/timeline_page.dart  时间线页：TimelineHeader（标题 + "N 台设备在线"）、列表（分组、图片网格、"新消息"浮标）、Composer、拖放遮罩
+      timeline/entries.dart        气泡：文字、文件卡片（各种 FileState 的呈现与操作）、单张图片 PictureBubble、同批图片 PictureGrid
+      timeline/entry_actions.dart  条目"…"菜单的动作（单条 entryActions；图片网格 pictureGroupActions）
+      devices/devices_page.dart    设备页：本机（含设备 ID）、成员列表（点开详情）、配对请求卡片与对话框
+      devices/device_detail.dart   设备详情页：类型、连接状态、上次在线、设备 ID；本机改名 / 其他设备移除
       devices/add_device.dart      添加设备：邀请（二维码 + 票据）/ 加入（扫码或粘贴）
       devices/scan_page.dart       扫码页（mobile_scanner）
-      settings/settings_page.dart  设置页
+      settings/settings_page.dart  设置页（接收文件、存储空间、这台电脑、"高级设置"一行、关于）
+      settings/connection_settings.dart  高级设置页 AdvancedSettingsPage：连接服务器、慢速线路、信箱与推送服务器、连接诊断入口、恢复默认
       settings/diagnostics_page.dart "连接诊断"页（高级设置里）：中转设置/地址/是否连上、各设备路径与往返时间、最新日志、复制日志
       widgets/route_glyph.dart     连接状态图形 RouteGlyph / RouteBadge
-      widgets/qr_view.dart, platform_icon.dart, page_frame.dart
+      widgets/adaptive.dart        iPhone 上用 iOS 样式的对话框 / 开关 / 转圈（FbAlertDialog、showFbDialog、FbSwitch、FbSpinner、useCupertino）；其他平台保持原样
+      widgets/action_menu.dart     "…"菜单：电脑上立即弹出的菜单，手机上底部面板
+      widgets/qr_view.dart, platform_icon.dart, page_frame.dart（PageFrame、SubPage、SettingRow）
     src/rust/                FRB 生成的 Dart 绑定（不要手改）
   rust/                      桥接 crate ferrybeam_bridge（不属于根工作区；路径依赖 ../../crates/ferrybeam-core）
     src/api/node.rs          暴露给 Dart 的接口：不透明句柄 FbNode（= 共享的 Arc<Node>）+ 普通结构体 / 事件枚举
@@ -239,13 +244,18 @@ Android 清单加了 `android:allowBackup="false"`：设备身份不应随备份
 
 原则：用户只需要知道"连上没有、传到哪了还要多久、慢或传不了时能做什么"。任何地方都有默认值，默认就是最优；首次启动不让用户选任何东西。
 
-**设置页**：只有一行"连接方式：自动（推荐）——FerryBeam 会自动选择最快的方式连接你的设备。"高级设置默认折叠，里面是：
+**设置页**（2026-11-17 起）：没有任何连接选项，只有一行带箭头的"高级设置"，点开是单独的一页（iOS"设置"那样的二级页）；
+改过里面的连接选项时这一行右侧显示"自定义"。高级设置页里是：
 
 - 连接服务器：FerryBeam 官方中转（默认）/ iroh 公共中转 / 自定义中转（地址校验 + 用户点了才做的"测试连接"，探测 `GET /generate_204`，先 HTTPS 后 HTTP 80）/ 不连接，仅局域网。固定四项，**没有"自动"**：选了哪个就用哪个，不探测可用性、连不上也不换用别的（选 iroh 公共中转时，由 iroh 在它的几个中转里挑最近的）。"官方"就是核心库里"没有选过"（数据库里没有 `relay` 这一项），官方地址是核心库常量，任何构建都一样；首次启动、安装、"清除本机数据"都不写入默认值。
 - 文件经慢速线路（中转）传输：自动（默认）/ 每次先问我 / 不允许，只在直连时传。
 - 信箱与推送服务器地址（留空 = 官方服务端）。
+- 连接诊断（入口行）。
 
-高级设置的值不是默认时，"连接方式"显示"自定义"并提供"恢复默认"。切换会重启网络端点、连接断开几秒；有传输在进行时先确认。界面组件：`ui/settings/connection_settings.dart`（`ConnectionSection`、`ServerChoice`、`SlowLineChoice`；`ServerChoice` 不依赖设置页，可放进以后的首次启动页）。
+连接选项不是默认时，慢速线路一节下面出现"恢复默认"。切换会重启网络端点、连接断开几秒；有传输在进行时先确认。
+文件卡片上的"更改设置"和"连不上服务器"提示的"查看设置"都直接打开高级设置页（`AppShell.openAdvancedSettings`）。
+界面组件：`ui/settings/connection_settings.dart`（`AdvancedSettingsPage`、`ServerChoice`、`SlowLineChoice`、`ChoiceRow`；`ServerChoice` 不依赖设置页，可放进以后的首次启动页）。
+选择列表在 iPhone 上是右侧对勾（iOS 设置的样式），其他平台是左侧圆点。
 
 **与核心库的对应**（`backend/connection_choice.dart`）：
 
@@ -262,7 +272,7 @@ Android 清单加了 `android:allowBackup="false"`：设备身份不应随备份
 新设备（包括"清除本机数据并重新开始"后）的中转设置就是"没有选过"，即官方中转，不按是否新装另作处理。
 
 **连不上服务器的提示**：`AppController` 每 5 秒调一次 `relayConnected()`；策略不是"仅局域网"且连续 30 秒没连上时 `relayDown` 为真，
-时间线顶部显示"连不上服务器，现在只能和同一个 Wi-Fi 下的设备互传。"和"查看设置"（打开设置页）；连上后自动消失。
+时间线顶部显示"连不上服务器，现在只能和同一个 Wi-Fi 下的设备互传。"和"查看设置"（打开高级设置页）；连上后自动消失。
 不出现"中转""直连""离线"这类词。改连接设置后重新计时。组件测试见 `test/app_test.dart` 的 "server out of reach"。
 
 **测试不碰官方服务**：带测试钩子的构建（`FB_TEST_HOOKS=true`）启动核心时 `official_services = false`
@@ -634,6 +644,11 @@ iroh 的路径事件（`iroh::_events::path::open / set_status / abandoned`）�
 
 界面截图（假后端、真实字体）：`$env:FB_SHOTS="1"; flutter test test\screenshots_test.dart`，输出 `docs/screenshots/ux-*.png`（时间线三种连接状态与慢速线路条目、设置折叠 / 展开、添加设备两页，中英文 × 浅深色 × 宽窄屏）。不需要构建 Windows 包。
 
+在 Mac 上按 iPhone / Mac 的样子出图（主题平台设为 iOS / macOS，系统字体，生成真实图片文件来显示图片气泡和网格）：
+`FB_SHOTS=1 FB_SHOTS_DIR=<输出目录> flutter test test/screenshots_ui_test.dart`（默认输出 `build/shots`）。
+时间线（中英 × 浅深）、往上翻后的"新消息"浮标、设备页、设备详情（他机 / 本机）、设置、高级设置、添加设备、配对请求、删除确认。
+已知假象：测试渲染器里个别汉字（如"本""文""一"）显示成方块，字体本身有这些字，真机不会这样。
+
 Android 截图用 `adb exec-out screencap -p`（只在 FerryBeam 处于前台时；存进仓库前裁掉状态栏）。
 连接诊断页显示的日志已由核心库打码（公网 IPv4 后两段、全局 IPv6 后六组）。
 
@@ -646,11 +661,30 @@ Android 截图用 `adb exec-out screencap -p`（只在 FerryBeam 处于前台时
   进度条颜色 = 字节当前所走的路径。令牌在 `theme/tokens.dart`（`FbColors` 明暗两套）。
 - **`RouteGlyph`**：两点一线表示直连，虚线经过一个中继点表示中转，断线 + 空心点表示离线。
   形状本身携带信息，不依赖颜色。
-- **时间线是账本而不是对话**：所有设备都是用户自己的，所以不分左右气泡；"到达的内容"是实底卡片，
-  "从本机发出的"是描边卡片。宽屏左侧是"谁 / 何时"栏，窄屏在条目上方。
+- **时间线像"和自己聊天"**（2026-11-17 改，参照微信"文件传输助手"、Telegram 收藏夹、iMessage）：本机发出的靠右、淡蓝底
+  （`FbColors.mine`，唯一不表示状态的色调）；其他设备发来的靠左、白底，上方是设备图标 + 名称 + 时间。同一设备 5 分钟内连续的条目
+  归为一组，只有第一条显示名称和时间（本机的只显示时间）。"…"在气泡朝中间的一侧。宽屏时时间线和发送框限制在 820 宽居中。
+  日期居中显示在条目之间。
+- **图片**：本机有字节、不超过 50 MB 的图片直接显示图片本身（保持比例，最大 260×320，圆角，不显示文件名和大小）；
+  同一批（同一设备、同一 batch）里能显示的图片 ≥ 2 张时排成网格（2 或 4 张两列，其余三列，最多 9 格，超出在最后一格显示"+N"），
+  这批里的其他文件跟在网格后面照常显示卡片。还没到、下载中、失败、过大或读不出来的图片仍是文件卡片（带状态和进度）。
+  点图片 / 格子打开看图器（从该图 Hero 放大）。网格的"…"只有"删除这 N 张图片"（一次确认）；单张图片的复制、保存、用其他应用打开
+  在看图器里（顶栏的保存和"…"）。视频和其他文件仍是文件卡片。
+- **顶部**：标题"时间线"加一行"N 台设备在线 / 其他设备都不在线 / 还没有其他设备"，点它进设备页；问题只靠下面的提示条说。
+- **新消息浮标**：往上翻离开最新处（>120 像素）时有新条目到达，底部出现"↓ N 条新消息"；翻得很远（>1.5 屏）时出现"↓ 回到最新"；
+  点了平滑回到最新。本机发出内容时自动回到最新。
 - **字体**：Atkinson Hyperlegible Next（专门区分 0/O、1/l/I，适合肉眼核对设备 ID 和票据），
   ID / 票据用其等宽版；中文回落到系统字体。字体文件打包在应用里，不联网下载。
 - 宽窄布局分界 760 逻辑像素（`FbShape.wideBreakpoint`）。
+- **设备页**：每行点开设备详情页（iOS 设置二级页的样式）：名称、类型、连接状态及其白话说明、上次在线、设备 ID；
+  本机可改名，其他设备可移除（原确认框）。行上不再有"…"。本机卡片保留设备 ID 显示（用户要求）。
+  配对请求不再显示设备指纹。"添加设备"在手机上默认打开"加入另一台设备"（手机扫电脑的码，像微信电脑版登录），电脑上默认显示二维码。
+- **iPhone 外观**（`widgets/adaptive.dart`）：主题平台为 iOS 时，确认框是 iOS 警告框，开关是 iOS 开关，转圈是 iOS 菊花，选择列表用右侧对勾，
+  配对请求是 iOS 警告框（标题、设备图标、说明、拒绝 / 允许）。Flutter 自带的 `.adaptive` 在 macOS 上也会变 iOS 样式，所以不用它们。
+- **macOS 菜单**：应用菜单的"设置…"（⌘,）打开设置页（先关掉上面打开的页面和对话框）；新增"文件"菜单"关闭窗口"（⌘W），
+  效果同窗口关闭按钮：窗口隐藏，FerryBeam 留在菜单栏。这三项的文字由 Dart 经 `configureTray` 传给原生（`DesktopIntegration.swift`
+  的 `installAppMenuItems`）；"关于 / 隐藏 / 退出"等其余菜单项仍是 MainMenu.xib 里的英文，没有本地化。
+  自启动说明在 macOS 上说"菜单栏"，Windows 上说"托盘"（`PlatformServices.isMacOS`）。
 - 交互约定：拖放、分享菜单、附件按钮选择的文件**立即发送**；粘贴（Ctrl+V）的文件先放进发送框，
   按发送才发（粘贴不如前几种明确）。时间线条目可删除，所以误发可撤回。
 
@@ -659,6 +693,7 @@ Android 截图用 `adb exec-out screencap -p`（只在 FerryBeam 处于前台时
 | 依赖 | 版本 | 用途 | 为什么选它 |
 |---|---|---|---|
 | `material_ui` | 1.11 | 组件库 | Flutter 3.50 起 Material 已拆到独立包，模板默认用它。本地化委托要用它自带的 `GlobalMaterialLocalizations.delegates`，不是 `flutter_localizations` 里的同名类 |
+| `cupertino_ui` | 1.1 | iPhone 上的 iOS 警告框、开关、转圈 | 本来就是 `material_ui` 的依赖，改为直接依赖；只在 `ui/widgets/adaptive.dart` 里用，主题平台为 iOS 时才出现 |
 | `flutter_rust_bridge` | 2.13.0（稳定版） | Rust 桥接 | 规格指定。2.14 还是 beta |
 | `freezed_annotation` / `freezed` / `build_runner` | 3.1 / 4.0 / 2.17 | FRB 为"带数据的 Rust 枚举"生成 Dart sealed 类时需要 | 事件类型必然是带数据的枚举，所以现在就接入并验证 |
 | `qr` | 4.0.1 | 生成二维码矩阵 | 纯 Dart、Dart 团队成员维护；自己用 `CustomPainter` 画（30 行），不引入带界面的二维码包 |

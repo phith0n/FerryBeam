@@ -4,9 +4,9 @@ import '../../l10n/gen/l10n.dart';
 import '../../theme/theme.dart';
 import '../format.dart';
 import '../scope.dart';
+import '../widgets/adaptive.dart';
 import '../widgets/page_frame.dart';
 import 'connection_settings.dart';
-import 'diagnostics_page.dart';
 import 'storage_section.dart';
 
 const appVersion = '0.1.0';
@@ -41,89 +41,40 @@ class _SettingsPageState extends State<SettingsPage> {
     final settings = app.settings;
     if (settings == null) return const SizedBox.shrink();
 
+    final view = app.connection;
     return PageFrame(
       title: l.navSettings,
       children: [
-        // One line by default ("Automatic"); everything technical sits in
-        // the closed "Advanced settings" panel. See
-        // backend/connection_choice.dart for the mapping onto the core.
-        SectionLabel(l.settingsConnectionSection),
-        ConnectionSection(
-          advancedExtra: [
-            const SizedBox(height: 20),
-            PaperCard(
-              child: Column(
-                children: [
-                  _SettingRow(
-                    title: l.settingsServerUrl,
-                    subtitle: settings.serverUrl ?? l.settingsDefault,
-                    subtitleMono: settings.serverUrl != null,
-                    trailing: TextButton(
-                      onPressed: () => _editUrl(
-                        context,
-                        title: l.settingsServerUrl,
-                        hint: l.settingsServerUrlHint,
-                        current: settings.serverUrl,
-                        onSaved: (url) => app.updateSettings(
-                          url == null
-                              ? settings.copyWith(clearServerUrl: true)
-                              : settings.copyWith(serverUrl: url),
-                        ),
-                      ),
-                      child: Text(l.change),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 20),
-            PaperCard(
-              child: _SettingRow(
-                key: const ValueKey('open-diagnostics'),
-                title: l.diagTitle,
-                subtitle: l.diagEntryHint,
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => const DiagnosticsPage(),
-                  ),
-                ),
-                trailing: Icon(Icons.chevron_right_rounded, color: c.inkFaint),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 24),
         SectionLabel(l.settingsDownloadSection),
         PaperCard(
-          child: Column(
-            children: [
-              _SettingRow(
-                title: l.settingsAutoDownload,
-                subtitle: l.settingsAutoDownloadHint,
-                trailing: _AutoDownloadMenu(
-                  value: settings.autoDownloadLimit,
-                  onChanged: (limit) => app.updateSettings(
-                    limit == null
-                        ? settings.copyWith(clearAutoDownloadLimit: true)
-                        : settings.copyWith(autoDownloadLimit: limit),
-                  ),
-                ),
+          child: SettingRow(
+            title: l.settingsAutoDownload,
+            subtitle: l.settingsAutoDownloadHint,
+            trailing: _AutoDownloadMenu(
+              value: settings.autoDownloadLimit,
+              onChanged: (limit) => app.updateSettings(
+                limit == null
+                    ? settings.copyWith(clearAutoDownloadLimit: true)
+                    : settings.copyWith(autoDownloadLimit: limit),
               ),
-            ],
+            ),
           ),
         ),
         const SizedBox(height: 24),
         SectionLabel(l.settingsStorageSection),
         const StorageSection(),
-        const SizedBox(height: 24),
         if (platform.isDesktop) ...[
           const SizedBox(height: 24),
           SectionLabel(l.settingsComputerSection),
           PaperCard(
-            child: _SettingRow(
+            child: SettingRow(
               title: l.settingsAutostart,
-              subtitle: l.settingsAutostartHint,
-              trailing: Switch(
+              // Where FerryBeam waits without a window: the menu bar on a
+              // Mac, the tray (notification area) on Windows.
+              subtitle: platform.isMacOS
+                  ? l.settingsAutostartHintMac
+                  : l.settingsAutostartHint,
+              trailing: FbSwitch(
                 value: _autostart ?? false,
                 onChanged: _autostart == null
                     ? null
@@ -135,17 +86,39 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ),
         ],
+        // Everything technical is one row away, on its own page; the
+        // default needs nothing from the user.
+        const SizedBox(height: 24),
+        PaperCard(
+          child: SettingRow(
+            key: const ValueKey('open-advanced'),
+            title: l.advancedSettings,
+            onTap: () => AdvancedSettingsPage.open(context),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (view != null && !view.isDefault)
+                  Text(
+                    l.connectionCustom,
+                    key: const ValueKey('advanced-custom'),
+                    style: context.text.bodyMedium!.copyWith(color: c.inkSoft),
+                  ),
+                Icon(Icons.chevron_right_rounded, color: c.inkFaint),
+              ],
+            ),
+          ),
+        ),
         const SizedBox(height: 24),
         SectionLabel(l.settingsAboutSection),
         PaperCard(
           child: Column(
             children: [
-              _SettingRow(
+              SettingRow(
                 title: 'FerryBeam',
                 subtitle: l.settingsVersion(appVersion),
               ),
               const Divider(indent: 16),
-              _SettingRow(
+              SettingRow(
                 title: l.settingsLicenses,
                 onTap: () => showLicensePage(
                   context: context,
@@ -159,167 +132,6 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
       ],
     );
-  }
-
-  Future<void> _editUrl(
-    BuildContext context, {
-    required String title,
-    required String hint,
-    required String? current,
-    required Future<void> Function(String? url) onSaved,
-  }) async {
-    final result = await showDialog<_UrlResult>(
-      context: context,
-      builder: (context) =>
-          _UrlDialog(title: title, hint: hint, current: current),
-    );
-    if (result != null) await onSaved(result.url);
-  }
-}
-
-class _UrlResult {
-  const _UrlResult(this.url);
-
-  final String? url;
-}
-
-class _UrlDialog extends StatefulWidget {
-  const _UrlDialog({required this.title, required this.hint, this.current});
-
-  final String title;
-  final String hint;
-  final String? current;
-
-  @override
-  State<_UrlDialog> createState() => _UrlDialogState();
-}
-
-class _UrlDialogState extends State<_UrlDialog> {
-  late final _controller = TextEditingController(text: widget.current ?? '');
-  String? _error;
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  void _save() {
-    final text = _controller.text.trim();
-    if (text.isEmpty) {
-      Navigator.pop(context, const _UrlResult(null));
-      return;
-    }
-    final uri = Uri.tryParse(text);
-    final ok =
-        uri != null &&
-        (uri.scheme == 'https' || uri.scheme == 'http') &&
-        uri.host.isNotEmpty;
-    if (!ok) {
-      setState(() => _error = L10n.of(context).settingsUrlInvalid);
-      return;
-    }
-    Navigator.pop(context, _UrlResult(text));
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final l = L10n.of(context);
-    return AlertDialog(
-      title: Text(widget.title),
-      content: SizedBox(
-        width: 400,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(widget.hint, style: context.text.bodySmall),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _controller,
-              autofocus: true,
-              autocorrect: false,
-              keyboardType: TextInputType.url,
-              style: FbType.monoStyle(13, color: context.fb.ink),
-              decoration: InputDecoration(
-                hintText: 'https://',
-                errorText: _error,
-                fillColor: context.fb.fog,
-              ),
-              onChanged: (_) {
-                if (_error != null) setState(() => _error = null);
-              },
-              onSubmitted: (_) => _save(),
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        if (widget.current != null)
-          TextButton(
-            onPressed: () => Navigator.pop(context, const _UrlResult(null)),
-            child: Text(l.settingsUseDefault),
-          ),
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text(l.cancel),
-        ),
-        FilledButton(onPressed: _save, child: Text(l.save)),
-      ],
-    );
-  }
-}
-
-class _SettingRow extends StatelessWidget {
-  const _SettingRow({
-    super.key,
-    required this.title,
-    this.subtitle,
-    this.subtitleMono = false,
-    this.trailing,
-    this.onTap,
-  });
-
-  final String title;
-  final String? subtitle;
-  final bool subtitleMono;
-  final Widget? trailing;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.fb;
-    final row = Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 10, 12),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: context.text.titleSmall!.copyWith(fontSize: 15),
-                ),
-                if (subtitle != null) ...[
-                  const SizedBox(height: 3),
-                  Text(
-                    subtitle!,
-                    style: subtitleMono
-                        ? FbType.monoStyle(12.5, color: c.inkSoft)
-                        : context.text.bodySmall,
-                  ),
-                ],
-              ],
-            ),
-          ),
-          if (trailing != null) ...[const SizedBox(width: 12), trailing!],
-        ],
-      ),
-    );
-    return onTap == null
-        ? row
-        : InkWell(onTap: onTap, mouseCursor: fbClickCursor, child: row);
   }
 }
 

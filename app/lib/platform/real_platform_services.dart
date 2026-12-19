@@ -26,6 +26,13 @@ class RealPlatformServices implements PlatformServices {
   static const _ios = MethodChannel('app.ferrybeam/ios');
 
   final _shares = StreamController<SharedPayload>.broadcast();
+  final _settingsRequests = StreamController<void>.broadcast();
+
+  @override
+  Stream<void> get settingsRequests => _settingsRequests.stream;
+
+  @override
+  bool get isMacOS => Platform.isMacOS;
 
   @override
   bool get isDesktop => _desktopOs;
@@ -43,6 +50,12 @@ class RealPlatformServices implements PlatformServices {
 
   @override
   Future<void> init() async {
+    if (Platform.isMacOS) {
+      // The app menu's "Settings…" (DesktopIntegration.swift).
+      _desktop.setMethodCallHandler((call) async {
+        if (call.method == 'openSettings') _settingsRequests.add(null);
+      });
+    }
     if (Platform.isAndroid) {
       _android.setMethodCallHandler((call) async {
         if (call.method == 'onShare') {
@@ -455,12 +468,18 @@ class RealPlatformServices implements PlatformServices {
     required String showLabel,
     required String quitLabel,
     required String tooltip,
+    String? settingsLabel,
+    String? fileMenuLabel,
+    String? closeWindowLabel,
   }) async {
     if (!_desktopOs) return;
     await _desktop.invokeMethod<void>('configureTray', {
       'show': showLabel,
       'quit': quitLabel,
       'tooltip': tooltip,
+      'settings': ?settingsLabel,
+      'fileMenu': ?fileMenuLabel,
+      'closeWindow': ?closeWindowLabel,
     });
   }
 

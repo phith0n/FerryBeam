@@ -257,22 +257,7 @@ class L10nZh extends L10n {
   String get changeSetting => '更改设置';
 
   @override
-  String get settingsConnectionSection => '连接';
-
-  @override
-  String get connectionMode => '连接方式';
-
-  @override
-  String get connectionAuto => '自动（推荐）';
-
-  @override
-  String get connectionAutoBody => 'FerryBeam 会自动选择最快的方式连接你的设备。';
-
-  @override
   String get connectionCustom => '自定义';
-
-  @override
-  String get connectionCustomBody => '你在高级设置里改过连接方式。';
 
   @override
   String get advancedSettings => '高级设置';
@@ -636,9 +621,6 @@ class L10nZh extends L10n {
   String get composerHint => '发给你的所有设备';
 
   @override
-  String get composerHintDesktop => '发给你的所有设备。Enter 发送，Shift+Enter 换行';
-
-  @override
   String get attachFiles => '发送文件';
 
   @override
@@ -669,9 +651,6 @@ class L10nZh extends L10n {
 
   @override
   String get loadingOlder => '正在加载更早的内容';
-
-  @override
-  String get noOtherDevices => '还没有其他设备。添加一台就能开始发送。';
 
   @override
   String get addDevice => '添加设备';
@@ -736,9 +715,6 @@ class L10nZh extends L10n {
 
   @override
   String get deviceId => '设备 ID';
-
-  @override
-  String get copyId => '复制设备 ID';
 
   @override
   String get rename => '改名';
@@ -1049,4 +1025,81 @@ class L10nZh extends L10n {
 
   @override
   String get showInFolder => '在文件夹中显示';
+
+  @override
+  String get settingsAutostartHintMac => '启动后停在菜单栏里，不打开窗口也能接收。';
+
+  @override
+  String get menuSettings => '设置…';
+
+  @override
+  String get menuFile => '文件';
+
+  @override
+  String get menuCloseWindow => '关闭窗口';
+
+  @override
+  String timelineOnline(int count) {
+    return '$count 台设备在线';
+  }
+
+  @override
+  String get timelineAllOffline => '其他设备都不在线';
+
+  @override
+  String get timelineNoDevices => '还没有其他设备';
+
+  @override
+  String newEntries(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 条新消息',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get jumpToLatest => '回到最新';
+
+  @override
+  String picturesDelete(int count) {
+    return '删除这 $count 张图片';
+  }
+
+  @override
+  String picturesDeleteTitle(int count) {
+    return '删除这 $count 张图片？';
+  }
+
+  @override
+  String get picturesDeleteBody =>
+      '它们会从所有设备的时间线上消失，FerryBeam 里的这些文件也会一起删除。你另外保存过的不受影响。';
+
+  @override
+  String get platformWindows => 'Windows 电脑';
+
+  @override
+  String get platformMac => 'Mac';
+
+  @override
+  String get platformLinux => 'Linux 电脑';
+
+  @override
+  String get platformAndroid => 'Android 手机或平板';
+
+  @override
+  String get platformIphone => 'iPhone 或 iPad';
+
+  @override
+  String get platformCli => '命令行程序';
+
+  @override
+  String get detailStatus => '连接状态';
+
+  @override
+  String get detailLastSeen => '上次在线';
+
+  @override
+  String get removeDevice => '移除这台设备';
 }

@@ -110,6 +110,10 @@ abstract class PlatformServices {
   bool get isAndroid;
   bool get isIOS;
 
+  /// A Mac (also [isDesktop]). Wording differs: FerryBeam waits in the
+  /// menu bar there, in the tray on Windows.
+  bool get isMacOS;
+
   /// The device has a camera the scanner can use.
   bool get canScan;
 
@@ -206,12 +210,21 @@ abstract class PlatformServices {
   /// Ends the app for real (on Windows, closing the window only hides it).
   Future<void> quit();
 
-  /// Tray menu wording and tooltip (the menu itself is native).
+  /// Tray menu wording and tooltip (the menu itself is native). On a Mac
+  /// also the wording of the menu items FerryBeam adds: "Settings…"
+  /// (Command-comma) in the app menu, and a File menu with "Close Window"
+  /// (Command-W).
   Future<void> configureTray({
     required String showLabel,
     required String quitLabel,
     required String tooltip,
+    String? settingsLabel,
+    String? fileMenuLabel,
+    String? closeWindowLabel,
   });
+
+  /// macOS: "Settings…" was chosen in the app menu (or Command-comma).
+  Stream<void> get settingsRequests;
 
   // Android and iOS ---------------------------------------------------------
 
@@ -232,6 +245,7 @@ class NoopPlatformServices implements PlatformServices {
     this.isDesktop = false,
     this.isAndroid = false,
     this.isIOS = false,
+    this.isMacOS = false,
     this.canScan = false,
   });
 
@@ -241,6 +255,17 @@ class NoopPlatformServices implements PlatformServices {
   final bool isAndroid;
   @override
   final bool isIOS;
+  @override
+  final bool isMacOS;
+
+  /// Feed this to act as the Mac's "Settings…" menu item.
+  final settingsRequestController = StreamController<void>.broadcast();
+
+  @override
+  Stream<void> get settingsRequests => settingsRequestController.stream;
+
+  /// The last labels passed to [configureTray].
+  Map<String, String?> trayLabels = const {};
   @override
   final bool canScan;
 
@@ -383,7 +408,17 @@ class NoopPlatformServices implements PlatformServices {
     required String showLabel,
     required String quitLabel,
     required String tooltip,
-  }) async {}
+    String? settingsLabel,
+    String? fileMenuLabel,
+    String? closeWindowLabel,
+  }) async => trayLabels = {
+    'show': showLabel,
+    'quit': quitLabel,
+    'tooltip': tooltip,
+    'settings': settingsLabel,
+    'fileMenu': fileMenuLabel,
+    'closeWindow': closeWindowLabel,
+  };
 
   @override
   Future<void> setTransferStatus(TransferStatus? status) async =>

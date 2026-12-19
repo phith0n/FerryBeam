@@ -290,24 +290,7 @@ class L10nEn extends L10n {
   String get changeSetting => 'Change setting';
 
   @override
-  String get settingsConnectionSection => 'Connection';
-
-  @override
-  String get connectionMode => 'How devices connect';
-
-  @override
-  String get connectionAuto => 'Automatic (recommended)';
-
-  @override
-  String get connectionAutoBody =>
-      'FerryBeam picks the fastest way to reach your devices by itself.';
-
-  @override
   String get connectionCustom => 'Custom';
-
-  @override
-  String get connectionCustomBody =>
-      'You changed how devices connect in the advanced settings.';
 
   @override
   String get advancedSettings => 'Advanced settings';
@@ -725,10 +708,6 @@ class L10nEn extends L10n {
   String get composerHint => 'Send to your devices';
 
   @override
-  String get composerHintDesktop =>
-      'Send to your devices. Enter sends, Shift+Enter adds a line';
-
-  @override
   String get attachFiles => 'Send files';
 
   @override
@@ -765,10 +744,6 @@ class L10nEn extends L10n {
 
   @override
   String get loadingOlder => 'Loading earlier entries';
-
-  @override
-  String get noOtherDevices =>
-      'No other devices yet. Add one to start sending.';
 
   @override
   String get addDevice => 'Add a device';
@@ -837,9 +812,6 @@ class L10nEn extends L10n {
 
   @override
   String get deviceId => 'Device ID';
-
-  @override
-  String get copyId => 'Copy device ID';
 
   @override
   String get rename => 'Rename';
@@ -1163,4 +1135,89 @@ class L10nEn extends L10n {
 
   @override
   String get showInFolder => 'Show in folder';
+
+  @override
+  String get settingsAutostartHintMac =>
+      'FerryBeam starts in the menu bar, so it can receive without a window open.';
+
+  @override
+  String get menuSettings => 'Settings…';
+
+  @override
+  String get menuFile => 'File';
+
+  @override
+  String get menuCloseWindow => 'Close Window';
+
+  @override
+  String timelineOnline(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count devices online',
+      one: '1 device online',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get timelineAllOffline => 'Your other devices are offline';
+
+  @override
+  String get timelineNoDevices => 'No other devices yet';
+
+  @override
+  String newEntries(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count new messages',
+      one: '1 new message',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get jumpToLatest => 'Back to latest';
+
+  @override
+  String picturesDelete(int count) {
+    return 'Delete these $count pictures';
+  }
+
+  @override
+  String picturesDeleteTitle(int count) {
+    return 'Delete these $count pictures?';
+  }
+
+  @override
+  String get picturesDeleteBody =>
+      'They disappear from the timeline on all your devices, and FerryBeam\'s copies of the files are deleted too. Copies you saved elsewhere are not affected.';
+
+  @override
+  String get platformWindows => 'Windows PC';
+
+  @override
+  String get platformMac => 'Mac';
+
+  @override
+  String get platformLinux => 'Linux computer';
+
+  @override
+  String get platformAndroid => 'Android phone or tablet';
+
+  @override
+  String get platformIphone => 'iPhone or iPad';
+
+  @override
+  String get platformCli => 'Command-line program';
+
+  @override
+  String get detailStatus => 'Connection';
+
+  @override
+  String get detailLastSeen => 'Last seen';
+
+  @override
+  String get removeDevice => 'Remove this device';
 }

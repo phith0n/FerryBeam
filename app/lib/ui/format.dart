@@ -2,6 +2,7 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n/gen/l10n.dart';
+import 'widgets/adaptive.dart';
 
 /// 1536 -> "1.5 KB". Binary units, one decimal below 100.
 String formatBytes(int bytes) {
@@ -133,15 +134,15 @@ void showErrorSnackBar(
       content: Text(localizedError(l, code) ?? fallback ?? l.errGeneric),
       action: SnackBarAction(
         label: l.errDetails,
-        onPressed: () => showDialog<void>(
+        onPressed: () => showFbDialog<void>(
           context: context,
-          builder: (context) => AlertDialog(
+          builder: (context) => FbAlertDialog(
             title: Text(l.errDetails),
             content: SelectableText('$code\n$message'),
             actions: [
-              TextButton(
+              FbDialogAction(
+                label: l.close,
                 onPressed: () => Navigator.of(context).pop(),
-                child: Text(l.close),
               ),
             ],
           ),

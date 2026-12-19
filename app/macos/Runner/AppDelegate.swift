@@ -12,6 +12,7 @@ class AppDelegate: FlutterAppDelegate {
   override func applicationDidFinishLaunching(_ notification: Notification) {
     // FlutterAppDelegate does not implement this one; no super call.
     networkWatcher.start()
+    desktop?.installAppMenuItems()
     // The window is not visible at launch (MainMenu.xib). It stays hidden
     // for `--minimized` / a login item, and while another FerryBeam is
     // running until Dart has claimed the instance (DesktopIntegration).
