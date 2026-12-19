@@ -10,12 +10,12 @@ use std::time::{Duration, Instant};
 
 use ferrybeam_core::{
     ConnState, DeliveryState, DeviceId, ErrorCode, Event, FileState, ItemContent, ItemId, Node,
-    RelayChoice, RelayPolicy, Scope, SendTo, TimelineItem, UploadState,
+    RelayChoice, RelayPolicy, Scope, SendTo, SlowFiles, TimelineItem, UploadState,
 };
 use serde_json::{json, Value};
 use tokio::sync::Notify;
 
-use crate::cli::{parse_limit, Command};
+use crate::cli::{parse_limit, parse_slow_files, Command};
 use crate::output::{
     conn_label, enum_str, exit, format_item, human_size, platform_str, recipients_human,
     short_item, state_label, CliError, Output, ShortItem,
@@ -272,8 +272,13 @@ fn to_value<T: serde::Serialize>(v: &T) -> Value {
 /// Human description of the settings.
 fn settings_human(s: &ferrybeam_core::Settings) -> String {
     format!(
-        "中转策略：{}\n自动下载上限：{}\n中转地址：{}\n服务器地址：{}",
+        "中转策略：{}\n文件经慢速线路：{}\n自动下载上限：{}\n中转地址：{}\n服务器地址：{}",
         enum_str(&s.relay_policy),
+        match s.slow_files {
+            SlowFiles::AskAbove(n) => format!("超过 {} 先询问", human_size(n)),
+            SlowFiles::Unlimited => "不询问".to_string(),
+            SlowFiles::Never => "不允许，只在直连时传".to_string(),
+        },
         match s.auto_download_limit {
             None => "不限".to_string(),
             Some(0) => "0（全部手动下载）".to_string(),
@@ -645,6 +650,7 @@ pub async fn execute(node: &Node, cmd: Command, ctx: &Ctx) -> R {
         }
         Command::Set {
             relay_policy,
+            slow_files,
             auto_download_limit,
             relay,
             server_url,
@@ -652,6 +658,9 @@ pub async fn execute(node: &Node, cmd: Command, ctx: &Ctx) -> R {
             let mut s = node.settings();
             if let Some(p) = relay_policy {
                 s.relay_policy = parse_policy(&p)?;
+            }
+            if let Some(f) = slow_files {
+                s.slow_files = parse_slow_files(&f).map_err(CliError::usage)?;
             }
             if let Some(l) = auto_download_limit {
                 s.auto_download_limit = parse_limit(&l).map_err(CliError::usage)?;

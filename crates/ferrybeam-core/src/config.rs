@@ -48,6 +48,10 @@ pub struct NodeConfig {
     /// Relay policy used until the user changes the setting. `None` =
     /// `RelayPolicy::Default`. Only consulted while no policy is stored.
     pub initial_relay_policy: Option<RelayPolicy>,
+    /// Slow-line file rule used until the user changes the setting. `None`
+    /// = ask above [`Tuning::default_slow_file_limit`]. Only consulted
+    /// while none is stored.
+    pub initial_slow_files: Option<crate::SlowFiles>,
     /// Announce and look up peers with mDNS on the local network.
     pub enable_mdns: bool,
     /// Use Bluetooth Low Energy when the platform attaches a driver
@@ -77,6 +81,7 @@ impl NodeConfig {
             key_protector: Arc::new(PlainKeyProtector),
             offline_delivery: None,
             initial_relay_policy: None,
+            initial_slow_files: None,
             enable_mdns: true,
             enable_ble: false,
             tuning: Tuning::default(),
@@ -103,9 +108,14 @@ impl fmt::Debug for NodeConfig {
 /// Timeouts and limits.
 #[derive(Clone, Debug)]
 pub struct Tuning {
-    /// Files of at least this size need a confirmation before they travel
-    /// over the relay under the `Default` policy. Design: 20 MB.
-    pub relay_confirm_threshold: u64,
+    /// The [`SlowFiles::AskAbove`](crate::SlowFiles::AskAbove) limit in
+    /// force until the user changes the setting: larger files ask before
+    /// they travel over a slow line. 10 MiB.
+    pub default_slow_file_limit: u64,
+    /// Largest file that may travel over a shared relay (FerryBeam's own
+    /// or iroh's public ones; a relay the user runs has no cap), whatever
+    /// the user answers. `None` = no cap. Set by the embedding program.
+    pub shared_relay_file_cap: Option<u64>,
     /// Lifetime of a pairing ticket. Design: 10 minutes.
     pub ticket_ttl: Duration,
     /// How long the host waits for the user to answer a join request.
@@ -224,7 +234,8 @@ pub struct Tuning {
 impl Default for Tuning {
     fn default() -> Self {
         Self {
-            relay_confirm_threshold: 20 * 1024 * 1024,
+            default_slow_file_limit: 10 * 1024 * 1024,
+            shared_relay_file_cap: None,
             ticket_ttl: Duration::from_secs(600),
             pairing_response_timeout: Duration::from_secs(120),
             pairing_max_failures: 5,

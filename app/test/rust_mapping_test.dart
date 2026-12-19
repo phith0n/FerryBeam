@@ -86,7 +86,20 @@ void main() {
         expect(relayPolicyFromCore(relayPolicyToCore(p)), p);
       }
       expect(relayPolicyToCore(RelayPolicy.standard), 'default');
-      expect(relayPolicyToCore(RelayPolicy.directOnly), 'direct_only');
+      expect(relayPolicyToCore(RelayPolicy.offline), 'offline');
+    });
+
+    test('the slow-line file rule round trips', () {
+      for (final (core, rule) in const [
+        ('10485760', SlowFiles.standard),
+        ('0', SlowFiles.askAbove(0)),
+        ('unlimited', SlowFiles.unlimited()),
+        ('never', SlowFiles.never()),
+      ]) {
+        expect(slowFilesFromCore(core), rule);
+        expect(slowFilesToCore(rule), core);
+      }
+      expect(slowFilesFromCore('something_new'), SlowFiles.standard);
     });
 
     test('platforms', () {
@@ -140,18 +153,21 @@ void main() {
 
   test('settings round trip', () {
     const raw = FbSettings(
-      relayPolicy: 'direct_only',
+      relayPolicy: 'offline',
+      slowFiles: 'never',
       autoDownloadLimit: 20971520,
       relay: 'custom',
       relayUrl: 'https://r.example/',
     );
     final s = settingsFromCore(raw);
-    expect(s.relayPolicy, RelayPolicy.directOnly);
+    expect(s.relayPolicy, RelayPolicy.offline);
+    expect(s.slowFiles, const SlowFiles.never());
     expect(s.relayMode, RelayMode.custom);
     expect(s.autoDownloadLimit, 20971520);
     expect(s.serverUrl, isNull);
     final back = settingsToCore(s);
-    expect(back.relayPolicy, 'direct_only');
+    expect(back.relayPolicy, 'offline');
+    expect(back.slowFiles, 'never');
     expect(back.autoDownloadLimit, 20971520);
     expect(back.relay, 'custom');
     expect(back.relayUrl, raw.relayUrl);
@@ -160,7 +176,7 @@ void main() {
       ('iroh_public', RelayMode.irohPublic),
     ]) {
       final s = settingsFromCore(
-        FbSettings(relayPolicy: 'default', relay: core),
+        FbSettings(relayPolicy: 'default', slowFiles: '10485760', relay: core),
       );
       expect(s.relayMode, mode);
       expect(s.relayUrl, isNull);

@@ -296,24 +296,80 @@ impl ConnState {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RelayPolicy {
-    /// Sync may use the slow lines (relay, Bluetooth) freely; files below
-    /// the confirmation threshold (20 MB) may too, larger files ask the
-    /// user first.
+    /// Servers are used: the relay for connecting, syncing and (as
+    /// [`SlowFiles`] allows) file bytes.
     Default,
-    /// The relay is only used for hole punching and small operations; file
-    /// bytes wait for a direct path.
-    DirectOnly,
-    /// Never contact any server: no relay, only mDNS and ticket addresses.
+    /// Never contact any server: no relay, only mDNS, ticket addresses and
+    /// Bluetooth.
     Offline,
 }
 
 impl RelayPolicy {
-    /// Stable name (`default|direct_only|offline`).
+    /// Stable name (`default|offline`).
     pub fn as_str(&self) -> &'static str {
         match self {
             RelayPolicy::Default => "default",
-            RelayPolicy::DirectOnly => "direct_only",
             RelayPolicy::Offline => "offline",
+        }
+    }
+}
+
+/// What file bytes may do on a slow line (the relay, Bluetooth). A direct
+/// path is never limited. This is the receiving device's setting; `Never`
+/// also keeps this device from sending file bytes over a slow line.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum SlowFiles {
+    /// Files of up to this many bytes go by themselves; larger ones are
+    /// held until the user agrees (`RelayConfirmNeeded`, `confirm_relay`).
+    AskAbove(u64),
+    /// Every file goes without asking.
+    Unlimited,
+    /// File bytes only ever travel on a direct path.
+    Never,
+}
+
+impl SlowFiles {
+    /// A file of `size` bytes goes over a slow line without asking.
+    pub fn within(&self, size: u64) -> bool {
+        match self {
+            SlowFiles::AskAbove(limit) => size <= *limit,
+            SlowFiles::Unlimited => true,
+            SlowFiles::Never => false,
+        }
+    }
+
+    /// Stored and displayed form: the number of bytes, `unlimited` or
+    /// `never`.
+    pub fn as_stored(&self) -> String {
+        match self {
+            SlowFiles::AskAbove(limit) => limit.to_string(),
+            SlowFiles::Unlimited => "unlimited".to_string(),
+            SlowFiles::Never => "never".to_string(),
+        }
+    }
+}
+
+impl FromStr for SlowFiles {
+    type Err = Error;
+    fn from_str(s: &str) -> Result<Self> {
+        Ok(match s.to_ascii_lowercase().as_str() {
+            "unlimited" => SlowFiles::Unlimited,
+            "never" => SlowFiles::Never,
+            other => SlowFiles::AskAbove(other.parse().map_err(|_| {
+                Error::InvalidArgument(format!(
+                    "unknown slow-line file rule {s:?} (expected a number of bytes, unlimited or never)"
+                ))
+            })?),
+        })
+    }
+}
+
+/// As [`SlowFiles::as_stored`], the size as a number.
+impl Serialize for SlowFiles {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+        match self {
+            SlowFiles::AskAbove(limit) => s.serialize_u64(*limit),
+            other => s.serialize_str(&other.as_stored()),
         }
     }
 }
@@ -323,11 +379,10 @@ impl FromStr for RelayPolicy {
     fn from_str(s: &str) -> Result<Self> {
         Ok(match s.to_ascii_lowercase().replace('-', "_").as_str() {
             "default" => RelayPolicy::Default,
-            "direct_only" | "directonly" => RelayPolicy::DirectOnly,
             "offline" => RelayPolicy::Offline,
             other => {
                 return Err(Error::InvalidArgument(format!(
-                    "unknown relay policy {other:?} (expected default, direct_only or offline)"
+                    "unknown relay policy {other:?} (expected default or offline)"
                 )))
             }
         })
@@ -685,6 +740,8 @@ pub struct Conversation {
 pub struct Settings {
     /// Relay policy.
     pub relay_policy: RelayPolicy,
+    /// Files over a slow line (relay, Bluetooth).
+    pub slow_files: SlowFiles,
     /// Files up to this size are downloaded automatically. `None` = no limit.
     pub auto_download_limit: Option<u64>,
     /// Relay servers.

@@ -44,6 +44,8 @@ pub struct Opts {
     pub relay: Option<RelayMap>,
     pub relay_only: bool,
     pub policy: Option<RelayPolicy>,
+    /// `SlowFiles::Never`: no file bytes over a slow line.
+    pub slow_never: bool,
     pub send_chunk_delay: Option<Duration>,
     /// `TestOptions::send_limit`: the sender serves no byte at or past this
     /// offset until the value is raised.
@@ -53,7 +55,8 @@ pub struct Opts {
     pub pairing_response_timeout: Option<Duration>,
     pub mdns: bool,
     pub relay_grace: Option<Duration>,
-    /// `Tuning::relay_confirm_threshold` (default: [`THRESHOLD`]).
+    /// Files of at least this size ask before a slow line (default:
+    /// [`THRESHOLD`]); becomes `Tuning::default_slow_file_limit`.
     pub confirm_threshold: Option<u64>,
     /// `ferrybeam-server` url, used while the `server_url` setting is unset.
     pub server: Option<String>,
@@ -113,6 +116,12 @@ impl Opts {
         self
     }
 
+    /// File bytes only on a direct path.
+    pub fn slow_never(mut self) -> Self {
+        self.slow_never = true;
+        self
+    }
+
     pub fn slow_send(mut self, delay_ms: u64) -> Self {
         self.send_chunk_delay = Some(Duration::from_millis(delay_ms));
         self
@@ -133,7 +142,9 @@ pub fn config(dir: &Path, name: &str, opts: &Opts) -> NodeConfig {
     cfg.enable_ble = opts.ble;
     cfg.initial_relay_policy = opts.policy;
     cfg.offline_delivery = opts.delivery.clone();
-    cfg.tuning.relay_confirm_threshold = opts.confirm_threshold.unwrap_or(THRESHOLD);
+    // Files of `THRESHOLD` bytes or more ask before a slow line.
+    cfg.tuning.default_slow_file_limit = opts.confirm_threshold.unwrap_or(THRESHOLD) - 1;
+    cfg.initial_slow_files = opts.slow_never.then_some(ferrybeam_core::SlowFiles::Never);
     cfg.tuning.reconnect_min = Duration::from_millis(100);
     cfg.tuning.reconnect_max = Duration::from_secs(1);
     cfg.tuning.dial_timeout = Duration::from_secs(8);

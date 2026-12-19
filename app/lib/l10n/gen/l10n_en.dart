@@ -313,22 +313,29 @@ class L10nEn extends L10n {
 
   @override
   String get slowLineIntro =>
-      'When two devices can’t connect directly over a network, data goes through the relay or over Bluetooth, which is much slower. Text messages are small and can always be sent this way.';
+      'When two devices can’t connect directly over a network, data goes through the relay or over Bluetooth, which is much slower. Text messages are small and can always be sent this way. A direct connection is never limited by these settings.';
 
   @override
-  String get slowAuto => 'Automatic';
-
-  @override
-  String slowAutoBody(String limit) {
-    return 'Files up to $limit are sent over a slow connection automatically. Larger files wait for a faster connection. Over Bluetooth, you can also send them right away. There’s no size limit on your own relay server.';
+  String slowAskAbove(String size) {
+    return 'Ask before sending files larger than $size';
   }
 
   @override
-  String get slowAsk => 'Ask each time';
+  String get slowAskNone => 'Send all files without asking';
 
   @override
-  String slowAskBody(String size) {
-    return 'You’re asked before a file larger than $size is sent over a slow connection.';
+  String get slowAskAboveBody =>
+      'Smaller files are sent automatically. Larger files wait for a faster connection, or you can select “Send now (slower)” on the file.';
+
+  @override
+  String get slowNoLimit => 'No limit';
+
+  @override
+  String get slowLimitSlider => 'File size';
+
+  @override
+  String slowRelayCap(String cap) {
+    return 'Files sent through the FerryBeam relay or the iroh public relays can’t be larger than $cap. These settings don’t change that.';
   }
 
   @override
@@ -337,10 +344,6 @@ class L10nEn extends L10n {
   @override
   String get slowDirectOnlyBody =>
       'Files wait until the two devices can connect directly over a network, for example on the same Wi-Fi network. Bluetooth counts as a slow connection.';
-
-  @override
-  String get slowLanOnly =>
-      'Can’t be changed when “None, local network only” is selected. Files over Bluetooth follow “Automatic”.';
 
   @override
   String get diagTitle => 'Connection diagnostics';
@@ -425,11 +428,8 @@ class L10nEn extends L10n {
   String get useRelay => 'Send now (slower)';
 
   @override
-  String get waitForDirect => 'Wait';
-
-  @override
-  String fileSlowQuestion(String device, String size, String eta) {
-    return '$device can only be reached over a slow connection. This file is $size and will take about $eta. Send it now?';
+  String fileSlowQuestion(String eta) {
+    return 'This file is large and the connection is slow. It will take about $eta. The transfer starts automatically on a faster connection.';
   }
 
   @override
@@ -443,10 +443,6 @@ class L10nEn extends L10n {
   @override
   String get fileTooLargeForSlowLine =>
       'This file is too large for the current connection. Connect both devices to the same Wi-Fi network and the transfer starts automatically.';
-
-  @override
-  String get fileLargeWaitingFaster =>
-      'This file is large and is waiting for a faster connection. Connect both devices to the same Wi-Fi network and the transfer starts automatically.';
 
   @override
   String fileSlowEta(String eta) {
@@ -484,11 +480,6 @@ class L10nEn extends L10n {
 
   @override
   String get etaLong => 'a long time';
-
-  @override
-  String notifyRelayBody(Object name, Object size) {
-    return '$name ($size) can only be transferred over a slow connection.';
-  }
 
   @override
   String get pairInviteBody =>
@@ -939,9 +930,6 @@ class L10nEn extends L10n {
 
   @override
   String get notifySaved => 'File saved';
-
-  @override
-  String get notifyRelayTitle => 'A large file is waiting for your decision';
 
   @override
   String transferCount(int count) {

@@ -278,22 +278,29 @@ class L10nZh extends L10n {
 
   @override
   String get slowLineIntro =>
-      '两台设备无法通过网络直接连接时，数据需经中转服务器转发，或通过蓝牙传输，速度明显较慢。文字消息体积小，始终可以通过慢速线路传输。';
+      '两台设备无法通过网络直接连接时，数据需经中转服务器转发，或通过蓝牙传输，速度明显较慢。文字消息体积小，始终可以通过慢速线路传输。直接连接时不受以下设置限制。';
 
   @override
-  String get slowAuto => '自动';
-
-  @override
-  String slowAutoBody(String limit) {
-    return '不超过 $limit 的文件自动通过慢速线路传输；更大的文件将等待更快的线路，通过蓝牙连接时也可选择立即传输。使用自己的中转服务器时，通过中转传输不限大小。';
+  String slowAskAbove(String size) {
+    return '超过 $size 的文件先询问';
   }
 
   @override
-  String get slowAsk => '每次询问';
+  String get slowAskNone => '所有文件直接传输，不询问';
 
   @override
-  String slowAskBody(String size) {
-    return '超过 $size 的文件通过慢速线路传输前，先由你确认。';
+  String get slowAskAboveBody =>
+      '不超过此大小的文件自动传输。更大的文件将等待更快的线路，也可在该文件上选择“立即传输（较慢）”。';
+
+  @override
+  String get slowNoLimit => '不限';
+
+  @override
+  String get slowLimitSlider => '文件大小';
+
+  @override
+  String slowRelayCap(String cap) {
+    return '通过 FerryBeam 官方中转或 iroh 公共中转传输的文件不能超过 $cap，此限制不随以上设置改变。';
   }
 
   @override
@@ -302,9 +309,6 @@ class L10nZh extends L10n {
   @override
   String get slowDirectOnlyBody =>
       '文件将等到两台设备可以通过网络直接连接时再传输，例如连接到同一 Wi-Fi 时。蓝牙也属于慢速线路。';
-
-  @override
-  String get slowLanOnly => '选择“不连接，仅局域网”时无法更改。通过蓝牙传输的文件按“自动”处理。';
 
   @override
   String get diagTitle => '连接诊断';
@@ -386,11 +390,8 @@ class L10nZh extends L10n {
   String get useRelay => '立即传输（较慢）';
 
   @override
-  String get waitForDirect => '等待更快线路';
-
-  @override
-  String fileSlowQuestion(String device, String size, String eta) {
-    return '目前只能通过较慢的线路连接“$device”。此文件大小为 $size，预计需要 $eta。是否立即传输？';
+  String fileSlowQuestion(String eta) {
+    return '文件较大，当前线路较慢，预计需要 $eta。连接到更快的线路后将自动传输。';
   }
 
   @override
@@ -403,10 +404,6 @@ class L10nZh extends L10n {
   @override
   String get fileTooLargeForSlowLine =>
       '此文件过大，无法通过当前线路传输。将两台设备连接到同一 Wi-Fi 后，传输将自动开始。';
-
-  @override
-  String get fileLargeWaitingFaster =>
-      '此文件较大，正在等待更快的线路。将两台设备连接到同一 Wi-Fi 后，传输将自动开始。';
 
   @override
   String fileSlowEta(String eta) {
@@ -431,11 +428,6 @@ class L10nZh extends L10n {
 
   @override
   String get etaLong => '较长时间';
-
-  @override
-  String notifyRelayBody(Object name, Object size) {
-    return '$name（$size）目前只能通过较慢的线路传输。';
-  }
 
   @override
   String get pairInviteBody =>
@@ -845,9 +837,6 @@ class L10nZh extends L10n {
 
   @override
   String get notifySaved => '文件已保存';
-
-  @override
-  String get notifyRelayTitle => '有一个大文件等待你确认';
 
   @override
   String transferCount(int count) {

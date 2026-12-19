@@ -550,32 +550,44 @@ abstract class L10n {
   /// No description provided for @slowLineIntro.
   ///
   /// In en, this message translates to:
-  /// **'When two devices can’t connect directly over a network, data goes through the relay or over Bluetooth, which is much slower. Text messages are small and can always be sent this way.'**
+  /// **'When two devices can’t connect directly over a network, data goes through the relay or over Bluetooth, which is much slower. Text messages are small and can always be sent this way. A direct connection is never limited by these settings.'**
   String get slowLineIntro;
 
-  /// No description provided for @slowAuto.
+  /// No description provided for @slowAskAbove.
   ///
   /// In en, this message translates to:
-  /// **'Automatic'**
-  String get slowAuto;
+  /// **'Ask before sending files larger than {size}'**
+  String slowAskAbove(String size);
 
-  /// No description provided for @slowAutoBody.
+  /// No description provided for @slowAskNone.
   ///
   /// In en, this message translates to:
-  /// **'Files up to {limit} are sent over a slow connection automatically. Larger files wait for a faster connection. Over Bluetooth, you can also send them right away. There’s no size limit on your own relay server.'**
-  String slowAutoBody(String limit);
+  /// **'Send all files without asking'**
+  String get slowAskNone;
 
-  /// No description provided for @slowAsk.
+  /// No description provided for @slowAskAboveBody.
   ///
   /// In en, this message translates to:
-  /// **'Ask each time'**
-  String get slowAsk;
+  /// **'Smaller files are sent automatically. Larger files wait for a faster connection, or you can select “Send now (slower)” on the file.'**
+  String get slowAskAboveBody;
 
-  /// No description provided for @slowAskBody.
+  /// No description provided for @slowNoLimit.
   ///
   /// In en, this message translates to:
-  /// **'You’re asked before a file larger than {size} is sent over a slow connection.'**
-  String slowAskBody(String size);
+  /// **'No limit'**
+  String get slowNoLimit;
+
+  /// No description provided for @slowLimitSlider.
+  ///
+  /// In en, this message translates to:
+  /// **'File size'**
+  String get slowLimitSlider;
+
+  /// No description provided for @slowRelayCap.
+  ///
+  /// In en, this message translates to:
+  /// **'Files sent through the FerryBeam relay or the iroh public relays can’t be larger than {cap}. These settings don’t change that.'**
+  String slowRelayCap(String cap);
 
   /// No description provided for @slowDirectOnly.
   ///
@@ -588,12 +600,6 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'Files wait until the two devices can connect directly over a network, for example on the same Wi-Fi network. Bluetooth counts as a slow connection.'**
   String get slowDirectOnlyBody;
-
-  /// No description provided for @slowLanOnly.
-  ///
-  /// In en, this message translates to:
-  /// **'Can’t be changed when “None, local network only” is selected. Files over Bluetooth follow “Automatic”.'**
-  String get slowLanOnly;
 
   /// No description provided for @diagTitle.
   ///
@@ -751,17 +757,11 @@ abstract class L10n {
   /// **'Send now (slower)'**
   String get useRelay;
 
-  /// No description provided for @waitForDirect.
-  ///
-  /// In en, this message translates to:
-  /// **'Wait'**
-  String get waitForDirect;
-
   /// No description provided for @fileSlowQuestion.
   ///
   /// In en, this message translates to:
-  /// **'{device} can only be reached over a slow connection. This file is {size} and will take about {eta}. Send it now?'**
-  String fileSlowQuestion(String device, String size, String eta);
+  /// **'This file is large and the connection is slow. It will take about {eta}. The transfer starts automatically on a faster connection.'**
+  String fileSlowQuestion(String eta);
 
   /// No description provided for @fileWaitingFaster.
   ///
@@ -780,12 +780,6 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'This file is too large for the current connection. Connect both devices to the same Wi-Fi network and the transfer starts automatically.'**
   String get fileTooLargeForSlowLine;
-
-  /// No description provided for @fileLargeWaitingFaster.
-  ///
-  /// In en, this message translates to:
-  /// **'This file is large and is waiting for a faster connection. Connect both devices to the same Wi-Fi network and the transfer starts automatically.'**
-  String get fileLargeWaitingFaster;
 
   /// No description provided for @fileSlowEta.
   ///
@@ -822,12 +816,6 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'a long time'**
   String get etaLong;
-
-  /// No description provided for @notifyRelayBody.
-  ///
-  /// In en, this message translates to:
-  /// **'{name} ({size}) can only be transferred over a slow connection.'**
-  String notifyRelayBody(Object name, Object size);
 
   /// No description provided for @pairInviteBody.
   ///
@@ -1560,12 +1548,6 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'File saved'**
   String get notifySaved;
-
-  /// No description provided for @notifyRelayTitle.
-  ///
-  /// In en, this message translates to:
-  /// **'A large file is waiting for your decision'**
-  String get notifyRelayTitle;
 
   /// No description provided for @transferCount.
   ///

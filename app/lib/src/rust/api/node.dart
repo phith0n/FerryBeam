@@ -12,12 +12,6 @@ part 'node.freezed.dart';
 // These functions are ignored because they are not marked as `pub`: `circle`, `conversation`, `device`, `event`, `item_id`, `item`, `live_nodes`, `new`, `on_rt`, `pairing`, `parse_device`, `parse_item`, `parse_items`, `path_string`, `register`, `registry`, `report`, `scope_in`, `scope_out`, `send_to`, `settings`, `to_i64`, `upload_state`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `fmt`, `fmt`, `from`
 
-/// Files at least this large ask before travelling over a relay under the
-/// `default` policy. The bridge starts nodes with the core's default tuning,
-/// so this is the threshold in effect.
-PlatformInt64 relayConfirmThreshold() =>
-    RustLib.instance.api.crateApiNodeRelayConfirmThreshold();
-
 /// The end of the persistent log (`<data_dir>/logs/`, both files), at most
 /// `max_bytes`, oldest line first. Public addresses and ids are already
 /// masked. Empty before a node was started.
@@ -291,6 +285,11 @@ class FbConfig {
   /// attaches its driver (`FbNode::ble_attach`).
   final bool enableBle;
 
+  /// `Tuning::shared_relay_file_cap`: the largest file that may travel
+  /// over a shared relay (official / iroh public), in bytes. `None` = no
+  /// cap.
+  final PlatformInt64? sharedRelayFileCap;
+
   const FbConfig({
     required this.dataDir,
     required this.deviceName,
@@ -300,6 +299,7 @@ class FbConfig {
     this.logDirectives,
     required this.officialServices,
     required this.enableBle,
+    this.sharedRelayFileCap,
   });
 
   @override
@@ -311,7 +311,8 @@ class FbConfig {
       enableMdns.hashCode ^
       logDirectives.hashCode ^
       officialServices.hashCode ^
-      enableBle.hashCode;
+      enableBle.hashCode ^
+      sharedRelayFileCap.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -325,7 +326,8 @@ class FbConfig {
           enableMdns == other.enableMdns &&
           logDirectives == other.logDirectives &&
           officialServices == other.officialServices &&
-          enableBle == other.enableBle;
+          enableBle == other.enableBle &&
+          sharedRelayFileCap == other.sharedRelayFileCap;
 }
 
 /// An entry of the conversation list (`Conversation`).
@@ -861,8 +863,12 @@ sealed class FbSendTo with _$FbSendTo {
 }
 
 class FbSettings {
-  /// `default` / `direct_only` / `offline`.
+  /// `default` / `offline`.
   final String relayPolicy;
+
+  /// `SlowFiles::as_stored`: the number of bytes above which files ask
+  /// before a slow line, `unlimited` or `never`.
+  final String slowFiles;
   final PlatformInt64? autoDownloadLimit;
 
   /// `official` (nothing chosen) / `iroh_public` / `custom`.
@@ -876,6 +882,7 @@ class FbSettings {
 
   const FbSettings({
     required this.relayPolicy,
+    required this.slowFiles,
     this.autoDownloadLimit,
     required this.relay,
     this.relayUrl,
@@ -885,6 +892,7 @@ class FbSettings {
   @override
   int get hashCode =>
       relayPolicy.hashCode ^
+      slowFiles.hashCode ^
       autoDownloadLimit.hashCode ^
       relay.hashCode ^
       relayUrl.hashCode ^
@@ -896,6 +904,7 @@ class FbSettings {
       other is FbSettings &&
           runtimeType == other.runtimeType &&
           relayPolicy == other.relayPolicy &&
+          slowFiles == other.slowFiles &&
           autoDownloadLimit == other.autoDownloadLimit &&
           relay == other.relay &&
           relayUrl == other.relayUrl &&

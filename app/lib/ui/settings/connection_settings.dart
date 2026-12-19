@@ -3,7 +3,6 @@ import 'package:material_ui/material_ui.dart';
 import '../../backend/backend.dart';
 import '../../backend/connection_choice.dart';
 import '../../backend/relay_choice.dart';
-import '../../backend/relay_limits.dart';
 import '../../l10n/gen/l10n.dart';
 import '../../platform/relay_probe.dart';
 import '../../theme/theme.dart';
@@ -470,56 +469,48 @@ class _ServerChoiceState extends State<ServerChoice> {
   }
 }
 
-/// "Files over a slow line (relay or Bluetooth)" (advanced): automatic, ask
-/// me each time, or never. Greyed out with "local network only" (Bluetooth
-/// then follows "automatic"); the answer is kept for when the user goes
-/// back online.
-class SlowLineChoice extends StatelessWidget {
+/// A size limit as the user picks it: whole megabytes without decimals
+/// ("10 MB", not "10.0 MB").
+String _roundSize(int bytes) {
+  const mb = 1024 * 1024;
+  return bytes % mb == 0 ? '${bytes ~/ mb} MB' : formatBytes(bytes);
+}
+
+/// "Files over a slow line (relay or Bluetooth)" (advanced): ask above a
+/// size picked on a slider (the default, 10 MB; the last stop is "no
+/// limit"), or never. Applies with "local network only" too, where
+/// Bluetooth is the slow line.
+class SlowLineChoice extends StatefulWidget {
   const SlowLineChoice({super.key});
+
+  @override
+  State<SlowLineChoice> createState() => _SlowLineChoiceState();
+}
+
+class _SlowLineChoiceState extends State<SlowLineChoice> {
+  /// Slider position while it is being dragged; saved on release.
+  double? _dragging;
 
   @override
   Widget build(BuildContext context) {
     final l = L10n.of(context);
+    final c = context.fb;
     final app = AppScope.of(context);
     final view = app.connection;
     if (view == null) return const SizedBox.shrink();
-    final lanOnly = view.server == ServerMode.lanOnly;
-    // The figure of the shared relay, which Bluetooth uses too.
-    final limit = slowFileLimit(PeerConnection.bluetooth, view.server);
+    final never = view.slowFiles.never;
+    final cap = app.relayCapBytes;
+    final last = slowLimitStops.length - 1;
+    final index = _dragging?.round() ?? slowLimitStopIndex(view.askAbove);
+    final stop = slowLimitStops[index];
+    String stopLabel(int? bytes) =>
+        bytes == null ? l.slowNoLimit : _roundSize(bytes);
 
-    Future<void> pick(SlowLineRule rule) async {
-      if (rule == view.rule) return;
-      if (!await _confirmIfBusy(context)) return;
-      await app.updateConnection(server: view.server, rule: rule);
-    }
-
-    Widget option(SlowLineRule rule) {
-      final (title, body, route) = switch (rule) {
-        SlowLineRule.auto => (
-          l.slowAuto,
-          l.slowAutoBody(limit == null ? '—' : formatBytes(limit)),
-          null,
-        ),
-        SlowLineRule.askLarge => (
-          l.slowAsk,
-          l.slowAskBody(formatBytes(app.relayConfirmThreshold)),
-          PeerConnection.relay,
-        ),
-        SlowLineRule.directOnly => (
-          l.slowDirectOnly,
-          l.slowDirectOnlyBody,
-          PeerConnection.direct,
-        ),
-      };
-      return ChoiceRow(
-        key: ValueKey('slow-${rule.name}'),
-        title: title,
-        body: body,
-        route: route,
-        selected: view.rule == rule,
-        enabled: !lanOnly,
-        onTap: () => pick(rule),
-      );
+    Future<void> save(SlowFiles rule) async {
+      if (rule != view.slowFiles) {
+        await app.updateConnection(server: view.server, slowFiles: rule);
+      }
+      if (mounted) setState(() => _dragging = null);
     }
 
     return Column(
@@ -529,24 +520,85 @@ class SlowLineChoice extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(2, 0, 2, 10),
           child: Text(l.slowLineIntro, style: context.text.bodySmall),
         ),
-        Opacity(
-          opacity: lanOnly ? 0.5 : 1,
-          child: PaperCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (final (i, rule) in SlowLineRule.values.indexed) ...[
-                  if (i > 0) Divider(indent: useCupertino(context) ? 16 : 52),
-                  option(rule),
-                ],
-              ],
-            ),
+        PaperCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ChoiceRow(
+                key: const ValueKey('slow-ask'),
+                title: stop == null
+                    ? l.slowAskNone
+                    : l.slowAskAbove(_roundSize(stop)),
+                body: l.slowAskAboveBody,
+                selected: !never,
+                enabled: true,
+                onTap: () => save(view.askAbove),
+              ),
+              if (!never)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 0, 8, 10),
+                  child: Column(
+                    children: [
+                      Slider(
+                        key: const ValueKey('slow-limit'),
+                        min: 0,
+                        max: last.toDouble(),
+                        divisions: last,
+                        value: index.toDouble(),
+                        label: stopLabel(stop),
+                        semanticFormatterCallback: (v) =>
+                            stopLabel(slowLimitStops[v.round()]),
+                        activeColor: c.ink,
+                        onChanged: (v) => setState(() => _dragging = v),
+                        onChangeEnd: (v) {
+                          final bytes = slowLimitStops[v.round()];
+                          save(
+                            bytes == null
+                                ? const SlowFiles.unlimited()
+                                : SlowFiles.askAbove(bytes),
+                          );
+                        },
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              stopLabel(slowLimitStops.first),
+                              style: context.text.bodySmall,
+                            ),
+                            Text(
+                              stopLabel(null),
+                              style: context.text.bodySmall,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              Divider(indent: useCupertino(context) ? 16 : 52),
+              ChoiceRow(
+                key: const ValueKey('slow-never'),
+                title: l.slowDirectOnly,
+                body: l.slowDirectOnlyBody,
+                route: PeerConnection.direct,
+                selected: never,
+                enabled: true,
+                onTap: () => save(const SlowFiles.never()),
+              ),
+            ],
           ),
         ),
-        if (lanOnly)
+        if (cap != null)
           Padding(
             padding: const EdgeInsets.only(top: 8, left: 2),
-            child: Text(l.slowLanOnly, style: context.text.bodySmall),
+            child: Text(
+              l.slowRelayCap(_roundSize(cap)),
+              key: const ValueKey('slow-relay-cap'),
+              style: context.text.bodySmall,
+            ),
           ),
       ],
     );

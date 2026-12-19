@@ -3,7 +3,6 @@ import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../backend/backend.dart';
-import '../../backend/connection_choice.dart';
 import '../../l10n/gen/l10n.dart';
 import '../../state/app_controller.dart';
 import '../../theme/theme.dart';
@@ -988,8 +987,6 @@ class _FileStatus extends StatelessWidget {
                 Expanded(
                   child: Text(
                     l.fileSlowQuestion(
-                      authorName,
-                      size,
                       formatEta(
                         l,
                         item.size - item.received,
@@ -1013,11 +1010,10 @@ class _FileStatus extends StatelessWidget {
                     app.confirmRelay(item.id, allow: true, via: via),
                 child: Text(l.useRelay),
               ),
-              OutlinedButton(
+              TextButton(
                 style: compact(null),
-                onPressed: () =>
-                    app.confirmRelay(item.id, allow: false, via: via),
-                child: Text(l.waitForDirect),
+                onPressed: () => app.cancel(item.id),
+                child: Text(l.cancel),
               ),
               TextButton(
                 style: compact(null),
@@ -1044,10 +1040,10 @@ class _FileStatus extends StatelessWidget {
               ],
             ),
             actions([
-              // Bluetooth has no size limit of its own: the wait is only a
-              // default, and the user may start the file anyway.
+              // Held on Bluetooth for another reason than the setting
+              // (it has no cap): the user may start the file anyway.
               if (via == PeerConnection.bluetooth &&
-                  app.connection?.effectiveRule != SlowLineRule.directOnly)
+                  !(app.connection?.slowFiles.never ?? false))
                 TextButton(
                   style: compact(null),
                   onPressed: () =>
@@ -1213,15 +1209,15 @@ class _PictureSendBar extends StatelessWidget {
 /// slow line, or a plain wait (their own one-off answer, or the sender's
 /// setting).
 String _waitingText(L10n l, AppController app, FileItem item) {
-  final rule = app.connection?.effectiveRule;
-  if (rule == SlowLineRule.directOnly) return l.fileWaitingFasterSetting;
-  final via = _slowLine(item);
-  final limit = app.slowFileLimitBytes(via);
-  if (rule == SlowLineRule.auto && limit != null && item.size > limit) {
-    // Over the relay the limit is final; over Bluetooth it is a default.
-    return via == PeerConnection.bluetooth
-        ? l.fileLargeWaitingFaster
-        : l.fileTooLargeForSlowLine;
+  if (app.connection?.slowFiles.never ?? false) {
+    return l.fileWaitingFasterSetting;
+  }
+  // A shared relay takes files up to its cap only, whatever the user says.
+  final cap = app.relayCapBytes;
+  if (_slowLine(item) == PeerConnection.relay &&
+      cap != null &&
+      item.size > cap) {
+    return l.fileTooLargeForSlowLine;
   }
   return l.fileWaitingFaster;
 }

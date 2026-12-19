@@ -10,57 +10,64 @@ const _base = NodeSettings(
   autoDownloadLimit: null,
 );
 
+const _rules = [
+  SlowFiles.standard,
+  SlowFiles.askAbove(1 << 20),
+  SlowFiles.unlimited(),
+  SlowFiles.never(),
+];
+
 void main() {
   test('every combination survives a round trip', () {
     for (final server in ServerMode.values) {
-      for (final rule in SlowLineRule.values) {
+      for (final rule in _rules) {
         final saved = applyConnection(
           _base,
           server: server,
-          rule: rule,
+          slowFiles: rule,
           customUrl: _custom,
         );
-        final back = connectionOf(saved, prefsFor(rule));
+        final back = connectionOf(saved, const ConnectionPrefs());
         expect(back.server, server, reason: '$server/$rule');
-        expect(back.rule, rule, reason: '$server/$rule');
+        expect(back.slowFiles, rule, reason: '$server/$rule');
       }
     }
   });
 
-  test('the mapping onto policy and address', () {
-    NodeSettings apply(ServerMode server, SlowLineRule rule) => applyConnection(
+  test('the mapping onto policy, slow-line rule and address', () {
+    NodeSettings apply(ServerMode server, SlowFiles rule) => applyConnection(
       _base.copyWith(
         relayUrl: 'https://before.example',
         serverUrl: 'https://my.server.example',
       ),
       server: server,
-      rule: rule,
+      slowFiles: rule,
       customUrl: _custom,
     );
 
-    final lan = apply(ServerMode.lanOnly, SlowLineRule.directOnly);
+    // "Local network only" keeps the relay address, and the slow-line rule
+    // holds there too (for Bluetooth).
+    final lan = apply(ServerMode.lanOnly, const SlowFiles.never());
     expect(lan.relayPolicy, RelayPolicy.offline);
+    expect(lan.slowFiles, const SlowFiles.never());
     expect(lan.relayUrl, 'https://before.example', reason: 'address kept');
 
     // The official relay is "nothing chosen"; the server address is a
     // separate setting and stays as it was.
-    final official = apply(ServerMode.official, SlowLineRule.auto);
+    final official = apply(ServerMode.official, SlowFiles.standard);
     expect(official.relayPolicy, RelayPolicy.standard);
     expect(official.relayMode, RelayMode.official);
     expect(official.relayUrl, isNull);
     expect(official.serverUrl, 'https://my.server.example');
 
-    final iroh = apply(ServerMode.irohPublic, SlowLineRule.auto);
+    final iroh = apply(ServerMode.irohPublic, const SlowFiles.unlimited());
     expect(iroh.relayMode, RelayMode.irohPublic);
     expect(iroh.relayUrl, isNull);
+    expect(iroh.slowFiles, const SlowFiles.unlimited());
 
-    // "Ask me" and "automatic" are both the core's default policy.
-    expect(
-      apply(ServerMode.irohPublic, SlowLineRule.askLarge).relayPolicy,
-      RelayPolicy.standard,
-    );
-    final never = apply(ServerMode.custom, SlowLineRule.directOnly);
-    expect(never.relayPolicy, RelayPolicy.directOnly);
+    final never = apply(ServerMode.custom, const SlowFiles.never());
+    expect(never.relayPolicy, RelayPolicy.standard);
+    expect(never.slowFiles, const SlowFiles.never());
     expect(never.relayUrl, _custom);
   });
 
@@ -69,22 +76,40 @@ void main() {
       RelayPolicy policy,
       String? url, {
       RelayMode mode = RelayMode.official,
+      SlowFiles slowFiles = SlowFiles.standard,
       ConnectionPrefs prefs = const ConnectionPrefs(),
     }) => connectionOf(
-      url == null
-          ? _base.copyWith(relayPolicy: policy, relayMode: mode)
-          : _base.copyWith(relayPolicy: policy, relayUrl: url),
+      (url == null
+              ? _base.copyWith(relayPolicy: policy, relayMode: mode)
+              : _base.copyWith(relayPolicy: policy, relayUrl: url))
+          .copyWith(slowFiles: slowFiles),
       prefs,
     );
 
-    // Nothing stored is the official relay, and that is the default.
+    // Nothing stored is the official relay and "ask above 10 MB".
     final unset = read(RelayPolicy.standard, null);
     expect(unset.server, ServerMode.official);
     expect(unset.relay, RelayMode.official);
+    expect(unset.slowFiles, const SlowFiles.askAbove(10 << 20));
     expect(unset.isDefault, isTrue);
-    expect(read(RelayPolicy.directOnly, null).rule, SlowLineRule.directOnly);
-    expect(read(RelayPolicy.directOnly, null).server, ServerMode.official);
-    expect(read(RelayPolicy.directOnly, null).isDefault, isFalse);
+    final never = read(
+      RelayPolicy.standard,
+      null,
+      slowFiles: const SlowFiles.never(),
+    );
+    expect(never.server, ServerMode.official);
+    expect(never.isDefault, isFalse);
+    // While "never" is selected the slider shows the remembered size.
+    expect(never.askAbove, SlowFiles.standard);
+    expect(
+      read(
+        RelayPolicy.standard,
+        null,
+        slowFiles: const SlowFiles.never(),
+        prefs: const ConnectionPrefs(askAbove: SlowFiles.askAbove(50 << 20)),
+      ).askAbove,
+      const SlowFiles.askAbove(50 << 20),
+    );
     expect(read(RelayPolicy.standard, _custom).server, ServerMode.custom);
     final iroh = read(RelayPolicy.standard, null, mode: RelayMode.irohPublic);
     expect(iroh.server, ServerMode.irohPublic);
@@ -92,25 +117,46 @@ void main() {
     final offline = read(RelayPolicy.offline, _custom);
     expect(offline.server, ServerMode.lanOnly);
     expect(offline.relay, RelayMode.custom, reason: 'address kept');
-    expect(offline.rule, SlowLineRule.auto);
-    expect(
-      read(
-        RelayPolicy.offline,
-        null,
-        prefs: const ConnectionPrefs(rule: SlowLineRule.askLarge),
-      ).rule,
-      SlowLineRule.askLarge,
-    );
+  });
+
+  test('the slider stops; other sizes snap to the nearest', () {
+    expect(slowLimitStops.map((b) => b == null ? null : b >> 20), [
+      1,
+      5,
+      10,
+      25,
+      50,
+      100,
+      null,
+    ]);
+    expect(slowLimitStopIndex(SlowFiles.standard), 2);
+    expect(slowLimitStopIndex(const SlowFiles.unlimited()), 6);
+    expect(slowLimitStopIndex(const SlowFiles.askAbove(20 << 20)), 3);
+    expect(slowLimitStopIndex(const SlowFiles.askAbove(0)), 0);
+    expect(slowLimitStopIndex(const SlowFiles.askAbove(1 << 40)), 5);
+  });
+
+  test('the slow-line rule decides by size', () {
+    expect(SlowFiles.standard.within(10 << 20), isTrue);
+    expect(SlowFiles.standard.within((10 << 20) + 1), isFalse);
+    expect(const SlowFiles.unlimited().within(1 << 40), isTrue);
+    expect(const SlowFiles.never().within(1), isFalse);
   });
 
   test('prefs survive JSON', () {
-    const prefs = ConnectionPrefs(rule: SlowLineRule.directOnly);
-    final back = ConnectionPrefs.fromJson(prefs.toJson());
-    expect(back.rule, SlowLineRule.directOnly);
-    expect(ConnectionPrefs.fromJson(const {}).rule, isNull);
+    for (final rule in const [
+      SlowFiles.askAbove(25 << 20),
+      SlowFiles.unlimited(),
+    ]) {
+      final back = ConnectionPrefs.fromJson(
+        ConnectionPrefs(askAbove: rule).toJson(),
+      );
+      expect(back.askAbove, rule);
+    }
+    expect(ConnectionPrefs.fromJson(const {}).askAbove, isNull);
   });
 
-  test('the build limit applies to shared relays only', () {
+  test('the build cap applies to shared relays only', () {
     const limit = BuildRelayFileLimit();
     expect(limit.maxBytes(ServerMode.official), 100 << 20);
     expect(limit.maxBytes(ServerMode.irohPublic), 100 << 20);

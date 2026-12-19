@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'backend.dart';
+import 'connection_choice.dart';
+import 'relay_limits.dart';
 
 /// In-memory [FerryBeamBackend] for UI development, demos and widget tests.
 ///
@@ -70,6 +72,9 @@ class FakeBackend implements FerryBeamBackend {
   /// The slow line the user agreed to for a file (as in the core, a yes
   /// holds for that line only).
   final _relayAllowed = <ItemId, Set<PeerConnection>>{};
+
+  /// Files the user said "wait for a faster line" for.
+  final _relayWait = <ItemId>{};
   final _pending = <String, PairingRequest>{};
   final _timers = <Timer>[];
   final _random = Random(7);
@@ -120,7 +125,7 @@ class FakeBackend implements FerryBeamBackend {
         config.platform == DevicePlatform.ios;
     _settings = NodeSettings(
       relayPolicy: RelayPolicy.standard,
-      autoDownloadLimit: mobile ? relayConfirmThresholdBytes : null,
+      autoDownloadLimit: mobile ? mobileAutoDownloadBytes : null,
     );
     _root = mobile
         ? '/data/user/0/app.ferrybeam/files/ferrybeam/files'
@@ -217,9 +222,6 @@ class FakeBackend implements FerryBeamBackend {
 
   @override
   Future<List<Upload>> uploads() async => const [];
-
-  @override
-  int get relayConfirmThreshold => relayConfirmThresholdBytes;
 
   @override
   Future<List<PairingRequest>> pendingPairingRequests() async => [
@@ -431,13 +433,15 @@ class FakeBackend implements FerryBeamBackend {
       if (!held || file.via != via) {
         throw BackendException('invalid_state', 'not held on ${via.name}');
       }
+      _relayWait.remove(item);
       (_relayAllowed[item] ??= {}).add(via);
       _reevaluate(item);
       return;
     }
     if (file.state != FileState.awaitingRelayConfirm) return;
-    _replace(file.copyWith(state: FileState.awaitingDirect));
-    _changed(item);
+    _relayAllowed.remove(item);
+    _relayWait.add(item);
+    _reevaluate(item);
   }
 
   @override
@@ -1114,18 +1118,28 @@ class FakeBackend implements FerryBeamBackend {
         next = FileState.transferring;
       case PeerConnection.relay:
       case PeerConnection.bluetooth:
-        // As in the core: `offline` has no relay, and applies the size
-        // rule to Bluetooth.
+        // As in the core. Nothing goes, whatever the user answers, when
+        // the setting says never, or over a relay that is not used
+        // (`offline`) or that the file is too large for (a shared relay).
+        final slow = _settings.slowFiles;
+        final cap = switch (_settings.relayMode) {
+          RelayMode.official => relayFileLimit.maxBytes(ServerMode.official),
+          RelayMode.irohPublic => relayFileLimit.maxBytes(
+            ServerMode.irohPublic,
+          ),
+          RelayMode.custom => null,
+        };
         final refused =
-            _settings.relayPolicy == RelayPolicy.directOnly ||
+            slow.never ||
             (path == PeerConnection.relay &&
-                _settings.relayPolicy != RelayPolicy.standard);
+                (_settings.relayPolicy == RelayPolicy.offline ||
+                    (cap != null && file.size > cap)));
         if (refused) {
           next = FileState.awaitingDirect;
-        } else if (file.size < relayConfirmThresholdBytes ||
+        } else if (slow.within(file.size) ||
             (_relayAllowed[id]?.contains(path) ?? false)) {
           next = FileState.transferring;
-        } else if (file.state == FileState.awaitingDirect) {
+        } else if (_relayWait.contains(id)) {
           // The user already said "wait for direct" for this file.
           next = FileState.awaitingDirect;
         } else {

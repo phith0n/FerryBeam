@@ -171,15 +171,22 @@ class TestHooks {
       _fileSteps = _fileSteps.then((_) => _reset());
     }
 
+    // `direct_only` is this option's name for "never over a slow line".
     final policy = switch (options.policy) {
-      'default' => RelayPolicy.standard,
-      'direct_only' => RelayPolicy.directOnly,
+      'default' || 'direct_only' => RelayPolicy.standard,
       'offline' => RelayPolicy.offline,
       _ => null,
     };
     final current = controller.settings;
     if (policy != null && current != null) {
-      await controller.updateSettings(current.copyWith(relayPolicy: policy));
+      await controller.updateSettings(
+        current.copyWith(
+          relayPolicy: policy,
+          slowFiles: options.policy == 'direct_only'
+              ? const SlowFiles.never()
+              : null,
+        ),
+      );
       final backend = controller.backend;
       final relay = backend is RustBackend
           ? (await backend.rawDevice()).relayUrl
@@ -340,16 +347,6 @@ class TestHooks {
         }
         await Future<void>.delayed(const Duration(seconds: 1));
         await _shot('incoming');
-      case RelayConfirmNotice(:final item):
-        log('relay confirmation asked for ${item.name}');
-        if (options.autoDownload) {
-          await controller.confirmRelay(
-            item.id,
-            allow: true,
-            via: item.via ?? PeerConnection.relay,
-          );
-          log('relay allowed for ${item.name}');
-        }
       case DownloadedNotice():
         break;
       case ErrorNotice(:final code, :final message):
@@ -359,6 +356,15 @@ class TestHooks {
 
   void _onEvent(BackendEvent event) {
     switch (event) {
+      case RelayConfirmNeeded(:final item, :final via):
+        log('slow line confirmation asked for $item over ${via.name}');
+        if (options.autoDownload) {
+          unawaited(
+            controller
+                .confirmRelay(item, allow: true, via: via)
+                .then((_) => log('slow line allowed for $item')),
+          );
+        }
       case TransferProgress(:final item, :final via, :final state):
         _started.putIfAbsent(item, DateTime.now);
         if (via != PeerConnection.offline) _via[item] = via;

@@ -12,7 +12,7 @@ use std::process::{Child, Command as Proc, Stdio};
 use std::time::{Duration, Instant};
 
 use clap::Parser;
-use ferrybeam_cli::cli::{parse_limit, Cli, Command};
+use ferrybeam_cli::cli::{parse_limit, parse_slow_files, Cli, Command};
 use ferrybeam_cli::ipc;
 use serde_json::Value;
 
@@ -111,13 +111,16 @@ fn parses_subcommands() {
         p(&[
             "set",
             "--relay-policy",
-            "direct-only",
+            "offline",
+            "--slow-files",
+            "never",
             "--auto-download-limit",
             "20M"
         ])
         .unwrap(),
         Command::Set {
-            relay_policy: Some("direct-only".into()),
+            relay_policy: Some("offline".into()),
+            slow_files: Some("never".into()),
             auto_download_limit: Some("20M".into()),
             relay: None,
             server_url: None
@@ -242,6 +245,11 @@ fn limits() {
     assert_eq!(parse_limit("2k"), Ok(Some(2048)));
     assert!(parse_limit("-1").is_err());
     assert!(parse_limit("M").is_err());
+    use ferrybeam_core::SlowFiles;
+    assert_eq!(parse_slow_files("10M"), Ok(SlowFiles::AskAbove(10 << 20)));
+    assert_eq!(parse_slow_files("unlimited"), Ok(SlowFiles::Unlimited));
+    assert_eq!(parse_slow_files("never"), Ok(SlowFiles::Never));
+    assert!(parse_slow_files("sometimes").is_err());
 }
 
 #[test]

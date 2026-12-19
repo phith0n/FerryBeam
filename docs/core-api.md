@@ -112,7 +112,7 @@ pub const OFFICIAL_SERVER: &str = "https://api.ferrybeam.com";     // 官方服�
 一律把 `official_services` 设为 false，不碰官方服务（服务端每台最多登记 500 台设备）。
 测试专用的 `TestOptions::server_url`（特性 `test-utils`）在服务端地址未设置时代替官方服务端。
 
-`Tuning` 的默认值：`relay_confirm_threshold` 20 MiB；`ticket_ttl` 10 分钟；`pairing_response_timeout` 120 秒；
+`Tuning` 的默认值：`default_slow_file_limit` 10 MiB（设置 `slow_files` 没存过时的"超过多大先问"，见 11.4）；`shared_relay_file_cap` `None`（共享中转的硬上限，由嵌入程序设置，见 11.4）；`ticket_ttl` 10 分钟；`pairing_response_timeout` 120 秒；
 `pairing_max_failures` 5；`dial_timeout` 20 秒；`ticket_relay_wait` 5 秒（出票据时等中转的上限，见 5.3）；`pairing_relay_head_start` 5 秒（加入时先只走中转的时长，见 11.5）；`pairing_relay_wait` 30 秒（加入时本机还没连上自己的中转——刚恢复网络，iroh 重拨中转可能要几十秒——就把这次拨号的超时延长到网络开始工作后这么久，直连照常在先行时间后尝试）；`reconnect_min` 0.5 秒、`reconnect_max` 30 秒（指数退避；成员离线超过 10 分钟后上限放宽到 4 倍、超过 1 小时放宽到 10 倍，见 11.5）；
 `join_sync_timeout` 30 秒（加入方等待显示自己准入的日志的时限，重启后同样适用，见 5.3）；`relay_grace` 15 秒（见 11.4）；`max_concurrent_downloads` 4；`event_capacity` 1024。
 磁盘保护（见 11.7）：`max_file_size` 64 GiB（单个文件的硬上限，超过的一律不下载，手动也不行）；`min_free_space` 1 GiB
@@ -160,7 +160,8 @@ mDNS 和"上次直连地址"传播。
 | `DeliveryState` | 见 4.1 | snake_case |
 | `Platform` | `Windows \| Android \| Linux \| Macos \| Ios \| Cli` | 小写：`windows` … `cli` |
 | `ConnState` | `Offline \| Relay \| Bluetooth \| Direct` | `offline` / `relay` / `bluetooth` / `direct`。`is_slow()`：`Relay` 和 `Bluetooth` 是"慢速线路"，文件的策略对两者一样（11.4）。2026-11-19 新增 `Bluetooth`（公开类型变更，此前蓝牙算 `Direct`） |
-| `RelayPolicy` | `Default \| DirectOnly \| Offline` | `default` / `direct_only` / `offline`；`FromStr` 也接受 `direct-only` |
+| `RelayPolicy` | `Default \| Offline` | `default` / `offline`。只表示用不用服务器。2026-11-19 去掉了 `DirectOnly`（公开类型变更），文件规则移到 `SlowFiles` |
+| `SlowFiles` | `AskAbove(u64) \| Unlimited \| Never` | 文件经慢速线路（中转、蓝牙）的规则，见 11.4。存储和 JSON 形式：字节数（JSON 里是数字）/ `unlimited` / `never` |
 | `FileState` | 见 4.2 | snake_case |
 | `ErrorCode` | 见第 7 节 | snake_case；`as_str()`、`parse()` |
 
@@ -275,7 +276,7 @@ JSON 例：
 | `Remote` | 未下载、未排队（超过自动下载上限，或被取消） | `Queued`（`download()`） |
 | `Queued` | 已排队，等并发名额或首次连接 | `Downloading` / 各等待态 |
 | `Downloading` | 正在收字节 | `Done` / 各等待态 / `Failed` |
-| `WaitingDirect` | 策略要求等直连（`DirectOnly`，或用户选了"等直连"）；当前在慢速线路（中转或蓝牙）上 | 路径变直连后自动 `Downloading`；非 `DirectOnly` 时 `confirm_relay(true)` 也能让它开始 |
+| `WaitingDirect` | 规则要求等直连（任一方 `SlowFiles::Never`、文件超过共享中转的硬上限、`Offline` 遇到中转，或用户选了"等直连"）；当前在慢速线路（中转或蓝牙）上 | 路径变直连后自动 `Downloading`；只是用户选了"等直连"时，`confirm_relay(true)` 也能让它开始 |
 | `NeedRelayConfirm` | 等用户回答"是否走慢速线路（中转或蓝牙）"（同时有 `RelayConfirmNeeded` 事件） | `confirm_relay` 后 `Downloading` 或 `WaitingDirect` |
 | `WaitingPeer` | 作者和这条消息的其他接收设备都不在线；自动重试 | 它们上线后自动继续 |
 | `Done` | 完整收到且整文件 BLAKE3 校验通过，已改名到最终位置 | 文件不见了再被请求时、`delete_stored` / `cleanup` 后回到 `Remote` |
@@ -500,7 +501,7 @@ pub enum UploadState { Sending, Done, Aborted }     // JSON：sending / done / a
 - 发送方挡住文件时每条线路问一次：发送方从一条慢速线路换到另一条，会就新的线路再发一次 `RelayConfirmNeeded`。
 - 发送方因为**自己**所在的线路挡住文件时，询问的是发送方报告的那条线路（它要的就是那条线路的同意），即使接收方自己看到的是另一条。
 
-回答按条目保存；取消下载会清除它。`DirectOnly` 策略下回答无效（始终等直连）；发送方是 `DirectOnly` 时回答同样无效（见 11.4）。错误：`NotFound`。
+回答按条目保存；取消下载会清除它。`SlowFiles::Never` 下回答无效（始终等直连），发送方是 `Never` 时同样无效；文件超过共享中转的硬上限时，对中转的同意也无效（见 11.4）。错误：`NotFound`。
 
 ### 5.7 设置
 
@@ -509,7 +510,8 @@ pub enum UploadState { Sending, Done, Aborted }     // JSON：sending / done / a
 
 | 字段 | 默认 | 说明 |
 |---|---|---|
-| `relay_policy` | `Default` | 见 11.4。立即作用于等待中和进行中的下载。 |
+| `relay_policy` | `Default` | 用不用服务器（`Offline` = 不用）。 |
+| `slow_files` | `AskAbove(10 MiB)`（`Tuning::default_slow_file_limit`；`NodeConfig::initial_slow_files` 可改初值） | 文件经慢速线路的规则，见 11.4。立即作用于等待中和进行中的下载。数据库键 `slow_files`，值是字节数、`unlimited` 或 `never`（2026-11-19 新增；此前的 `relay_policy = direct_only` 不再识别，读作 `default`） |
 | `auto_download_limit` | 桌面 / 命令行 `None`（不限），手机 20 MiB | `Some(0)` = 全部手动。不论取值，`Tuning::max_file_size` 和可用空间检查（11.7）始终生效 |
 | `relay` | `Official` | `Official` = 没有选过，即官方中转；`IrohPublic` = iroh 公共中转；`Custom(url)` = 自建中转。选了哪个就用哪个，没有回落 |
 | `server_url` | `None` | `ferrybeam-server` 地址（只写 `scheme://host[:port]`，不带路径）。`None` = 没有设置，即官方服务端（`official_services` 为 false 时不用服务端）。改动后后台自动重新登记 |
@@ -866,7 +868,7 @@ MsgAcks { repeated MsgAck { author(32), stamp, state } }    // SyncFrame 字段 
 ← XferTrailer{blake3(32), status}
 ```
 
-`policy` 是接收方自己的策略（`Default=0 / DirectOnly=1`，不认识的值按 `DirectOnly`），`relay_ok` 表示接收方用户已同意这个文件走中转。
+`policy` 是接收方自己的规则（`Default=0`；`DirectOnly=1` = 接收方是 `SlowFiles::Never`；`NoRelay=2` = 接收方是 `Offline`；不认识的值按 `DirectOnly`），`relay_ok` 表示接收方用户已同意这个文件走中转。
 `XferHeader.status`：`Ok=1 / NotFound=2 / SourceUnavailable=3 / BadOffset=4 / Busy=5 / WaitDirect=6 / NeedConfirm=7`；
 `path` 是发送方作答时所在的路径（`Unknown=0 / Direct=1 / Relay=2`）。`WaitDirect` / `NeedConfirm` 表示发送方按中转策略不发（11.4），
 此时没有数据帧；传输中途停下时，数据以 0 字节结束，`XferTrailer.status` 给出同样两个原因之一（`blake3` 为空），接收方保留已收到的部分稍后再问。
@@ -936,6 +938,24 @@ nonce 全零（每个信封的密钥都是新的）；附加数据 = `"ferrybeam
 文件字节实际走的是**发送方选中的那条路径**，而一条连接的两端看到的路径可以不同（一端认为是直连，另一端还在中转上）。所以策略由
 发送方按**自己看到的路径**执行，并且同时执行接收方的策略（接收方在请求里声明，见 10.4）；接收方另外按自己看到的路径再把一道关。
 对每一块数据（256 KiB）检查一次，传输中途路径变化立即生效。
+
+**文件经慢速线路的规则（2026-11-19 改定，本节后文与此不一致处以本段为准）**
+
+慢速线路是中转和蓝牙；直连路径永远不受限制。规则由设置 `slow_files`（`SlowFiles`）决定，它是**接收方**的设置：
+
+| `slow_files` | 文件在慢速线路上 |
+|---|---|
+| `AskAbove(n)`（默认 10 MiB） | 不超过 `n` 字节的直接传；更大的先挡住，发 `RelayConfirmNeeded`，用户 `confirm_relay(true, line)` 后才在那条线路上传 |
+| `Unlimited` | 都直接传，从不询问 |
+| `Never` | 文件字节只走直连。这一条对**发送**也生效：本机是 `Never` 时不在慢速线路上发文件 |
+
+另有两条不受回答影响的限制：`RelayPolicy::Offline` 不在中转上收发任何文件字节（蓝牙照上表）；用的是共享中转（`relay` 是官方或 iroh 公共，
+不是自建）且设了 `Tuning::shared_relay_file_cap` 时，超过这个上限的文件不走中转（两端各按自己的配置执行），蓝牙和自建中转没有上限。
+这两种情况条目是 `WaitingDirect`，不询问。
+
+大小门槛只看接收方：接收方在请求里用 `relay_ok` / `bt_ok` 告诉发送方"这个文件可以走中转 / 蓝牙"（在门槛以内，或用户同意过那条线路），
+发送方在自己所在的线路上看对应的标志，不再用自己的门槛（此前双方各按固定的 20 MiB 判断）。任一方 `Never`、`Offline` 遇到中转、
+超过硬上限时发送方回 `WaitDirect`。下文里的"`DirectOnly`"指 `SlowFiles::Never`，"阈值"指接收方的 `AskAbove(n)`（"大于等于阈值"现在是"大于 `n`"）。
 
 **蓝牙也是慢速线路（2026-11-19）**：本节所有针对"中转"的规则对蓝牙路径同样适用（`ConnState::is_slow()`），包括阈值、`relay_grace`、
 `DirectOnly`、`confirm_relay` 的回答。只有一处不同：`Offline` 策略下没有中转，但可以有蓝牙，这时蓝牙按 `Default` 的大小规则处理
@@ -1110,7 +1130,7 @@ async fn main() -> ferrybeam_core::Result<()> {
 | `timeline [--with <设备> \| --to-all] [--limit] [--before]` | `timeline(Scope, …)` |
 | `delete [--everywhere]` | `delete()` / `delete_everywhere()` |
 | `download / cancel / confirm-relay` | 同名方法；`download` 后等 `TransferProgress{state: done}` |
-| `policy <default\|direct-only\|offline>`、`set …` | `settings()` → 改 → `set_settings()` |
+| `policy <default\|offline>`、`set …`（含 `--slow-files`） | `settings()` → 改 → `set_settings()` |
 | `rename / remove / leave` | 同名方法 |
 | `run` | 常驻：循环打印 `events()` |
 

@@ -40,12 +40,6 @@ class DownloadedNotice extends Notice {
   final FileItem item;
 }
 
-class RelayConfirmNotice extends Notice {
-  const RelayConfirmNotice(this.item);
-
-  final FileItem item;
-}
-
 class PairingNotice extends Notice {
   const PairingNotice(this.request);
 
@@ -137,10 +131,6 @@ class AppController extends ChangeNotifier {
   /// settings (see `backend/connection_choice.dart`), kept in
   /// `<data dir>/ui-prefs.json`.
   ConnectionPrefs connectionPrefs = const ConnectionPrefs();
-
-  /// Files at least this large ask before travelling over a relay (the
-  /// core's threshold, not a number of our own).
-  int get relayConfirmThreshold => backend.relayConfirmThreshold;
 
   /// `send_files` calls still reading and hashing their files, by send id.
   /// Their entries are not on the timeline yet.
@@ -289,8 +279,6 @@ class AppController extends ChangeNotifier {
     listWidth = _readListWidth();
     _wasList = listMode;
     await _reloadAll(announce: false);
-    // Questions the core asked before this UI existed.
-    _confirmWaitingRelays();
     ready = true;
     if (!_ready.isCompleted) _ready.complete();
     _notify();
@@ -491,17 +479,10 @@ class AppController extends ChangeNotifier {
         pairingRequests.add(request);
         _emit(PairingNotice(request));
         _notify();
-      case RelayConfirmNeeded(:final item, :final size, :final via):
-        // Automatic (the default): the app decides, the user is not asked.
-        if (connection?.effectiveRule == SlowLineRule.auto) {
-          _answerRelayAutomatically(item, size, via);
-          return;
-        }
-        unawaited(
-          backend.item(item).then((fresh) {
-            if (fresh is FileItem) _emit(RelayConfirmNotice(fresh));
-          }, onError: (Object _) {}),
-        );
+      case RelayConfirmNeeded():
+        // Nothing pops up: the file's entry shows the question and the
+        // "send now (slower)" button (its state is `awaitingRelayConfirm`).
+        break;
       case StorageWarning():
         unawaited(refreshStorage());
       case BackendError(:final code) when code == 'removed_from_circle':
@@ -942,68 +923,41 @@ class AppController extends ChangeNotifier {
     return s == null ? null : connectionOf(s, connectionPrefs);
   }
 
-  /// Changes the advanced connection settings. Leaving "local network only"
-  /// restores the earlier slow-line answer unless [rule] is given.
+  /// Changes the advanced connection settings; what is not given stays.
   Future<void> updateConnection({
     required ServerMode server,
-    SlowLineRule? rule,
+    SlowFiles? slowFiles,
     String? customUrl,
   }) async {
     final current = settings;
     final view = connection;
     if (current == null || view == null) return;
-    final nextRule = rule ?? view.rule;
-    connectionPrefs = prefsFor(nextRule);
-    _writePrefs();
+    final next = slowFiles ?? view.slowFiles;
+    if (!next.never) {
+      connectionPrefs = ConnectionPrefs(askAbove: next);
+      _writePrefs();
+    }
     await updateSettings(
       applyConnection(
         current,
         server: server,
-        rule: nextRule,
+        slowFiles: next,
         customUrl: customUrl,
       ),
     );
-    if (nextRule == SlowLineRule.auto) _confirmWaitingRelays();
   }
 
   /// "Restore defaults" for the advanced connection settings.
-  Future<void> resetConnection() =>
-      updateConnection(server: ServerMode.official, rule: SlowLineRule.auto);
+  Future<void> resetConnection() => updateConnection(
+    server: ServerMode.official,
+    slowFiles: SlowFiles.standard,
+  );
 
-  /// In automatic mode nobody is asked whether a file may use the slower
-  /// line: answer for every file the core is holding for that answer.
-  void _confirmWaitingRelays() {
-    if (connection?.effectiveRule != SlowLineRule.auto) return;
-    for (final item in items) {
-      if (item is FileItem && item.state == FileState.awaitingRelayConfirm) {
-        _answerRelayAutomatically(
-          item.id,
-          item.size,
-          item.via ?? PeerConnection.relay,
-        );
-      }
-    }
-  }
-
-  /// Largest file that starts over the slow line [via] by itself in
-  /// automatic mode, or null for no limit (see [slowFileLimit]).
-  int? slowFileLimitBytes(PeerConnection via) {
+  /// Largest file that may use the relay in use at all, or null for no cap
+  /// (a shared relay has one, see `backend/relay_limits.dart`).
+  int? get relayCapBytes {
     final view = connection;
-    return view == null ? null : slowFileLimit(via, view.server);
-  }
-
-  /// Files within the limit go over the slow line; larger ones wait for a
-  /// faster line (`confirm_relay(false)`: the core starts them by itself
-  /// once the path is direct). Over Bluetooth the waiting file offers
-  /// "send now (slower)"; over the relay it does not.
-  void _answerRelayAutomatically(ItemId item, int size, PeerConnection via) {
-    final limit = slowFileLimitBytes(via);
-    final allow = limit == null || size <= limit;
-    unawaited(
-      backend
-          .confirmRelay(item, allow: allow, via: via)
-          .catchError((Object _) {}),
-    );
+    return view == null ? null : relayFileLimit.maxBytes(view.server);
   }
 
   /// Bytes per second last seen on a download over each slow line; used to

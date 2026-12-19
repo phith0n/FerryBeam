@@ -55,8 +55,8 @@ pub use node::{EventStream, Node, PairingRequestInfo, MAX_FILES_PER_SEND, MAX_TI
 pub use types::{
     Circle, CircleId, CleanupReport, CleanupRule, ConnState, Conversation, Delivery, DeliveryState,
     DeviceId, DeviceInfo, Event, FileItem, FileState, ItemContent, ItemId, Member, Platform,
-    Recipient, RelayChoice, RelayPolicy, Scope, SendTo, ServerStatus, Settings, StorageUsage,
-    TimelineItem, Upload, UploadState,
+    Recipient, RelayChoice, RelayPolicy, Scope, SendTo, ServerStatus, Settings, SlowFiles,
+    StorageUsage, TimelineItem, Upload, UploadState,
 };
 pub use wire::{ALPN_PAIR, ALPN_SYNC, ALPN_XFER};
 

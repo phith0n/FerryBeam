@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -746891177;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -459796521;
 
 // Section: executor
 
@@ -2375,35 +2375,6 @@ fn wire__crate__api__node__read_log_impl(
         },
     )
 }
-fn wire__crate__api__node__relay_confirm_threshold_impl(
-    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
-    rust_vec_len_: i32,
-    data_len_: i32,
-) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
-        flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "relay_confirm_threshold",
-            port: None,
-            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
-        },
-        move || {
-            let message = unsafe {
-                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
-                    ptr_,
-                    rust_vec_len_,
-                    data_len_,
-                )
-            };
-            let mut deserializer =
-                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
-            deserializer.end();
-            transform_result_sse::<_, ()>((move || {
-                let output_ok = Ok::<_, ()>(crate::api::node::relay_confirm_threshold())?;
-                std::result::Result::Ok(output_ok)
-            })())
-        },
-    )
-}
 
 // Section: related_funcs
 
@@ -2550,6 +2521,7 @@ impl SseDecode for crate::api::node::FbConfig {
         let mut var_logDirectives = <Option<String>>::sse_decode(deserializer);
         let mut var_officialServices = <bool>::sse_decode(deserializer);
         let mut var_enableBle = <bool>::sse_decode(deserializer);
+        let mut var_sharedRelayFileCap = <Option<i64>>::sse_decode(deserializer);
         return crate::api::node::FbConfig {
             data_dir: var_dataDir,
             device_name: var_deviceName,
@@ -2559,6 +2531,7 @@ impl SseDecode for crate::api::node::FbConfig {
             log_directives: var_logDirectives,
             official_services: var_officialServices,
             enable_ble: var_enableBle,
+            shared_relay_file_cap: var_sharedRelayFileCap,
         };
     }
 }
@@ -2937,12 +2910,14 @@ impl SseDecode for crate::api::node::FbSettings {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_relayPolicy = <String>::sse_decode(deserializer);
+        let mut var_slowFiles = <String>::sse_decode(deserializer);
         let mut var_autoDownloadLimit = <Option<i64>>::sse_decode(deserializer);
         let mut var_relay = <String>::sse_decode(deserializer);
         let mut var_relayUrl = <Option<String>>::sse_decode(deserializer);
         let mut var_serverUrl = <Option<String>>::sse_decode(deserializer);
         return crate::api::node::FbSettings {
             relay_policy: var_relayPolicy,
+            slow_files: var_slowFiles,
             auto_download_limit: var_autoDownloadLimit,
             relay: var_relay,
             relay_url: var_relayUrl,
@@ -3335,7 +3310,6 @@ fn pde_ffi_dispatcher_sync_impl(
         5 => wire__crate__api__node__FbNode_ble_link_down_impl(ptr, rust_vec_len, data_len),
         6 => wire__crate__api__node__FbNode_ble_link_up_impl(ptr, rust_vec_len, data_len),
         7 => wire__crate__api__node__FbNode_ble_sent_impl(ptr, rust_vec_len, data_len),
-        46 => wire__crate__api__node__relay_confirm_threshold_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -3446,6 +3420,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::node::FbConfig {
             self.log_directives.into_into_dart().into_dart(),
             self.official_services.into_into_dart().into_dart(),
             self.enable_ble.into_into_dart().into_dart(),
+            self.shared_relay_file_cap.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -3841,6 +3816,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::node::FbSettings {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
             self.relay_policy.into_into_dart().into_dart(),
+            self.slow_files.into_into_dart().into_dart(),
             self.auto_download_limit.into_into_dart().into_dart(),
             self.relay.into_into_dart().into_dart(),
             self.relay_url.into_into_dart().into_dart(),
@@ -4022,6 +3998,7 @@ impl SseEncode for crate::api::node::FbConfig {
         <Option<String>>::sse_encode(self.log_directives, serializer);
         <bool>::sse_encode(self.official_services, serializer);
         <bool>::sse_encode(self.enable_ble, serializer);
+        <Option<i64>>::sse_encode(self.shared_relay_file_cap, serializer);
     }
 }
 
@@ -4303,6 +4280,7 @@ impl SseEncode for crate::api::node::FbSettings {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.relay_policy, serializer);
+        <String>::sse_encode(self.slow_files, serializer);
         <Option<i64>>::sse_encode(self.auto_download_limit, serializer);
         <String>::sse_encode(self.relay, serializer);
         <Option<String>>::sse_encode(self.relay_url, serializer);

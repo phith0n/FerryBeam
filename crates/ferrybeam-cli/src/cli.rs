@@ -46,7 +46,7 @@ pub enum Command {
         /// 设备名（默认取计算机名）
         #[arg(long)]
         name: Option<String>,
-        /// 初始中转策略：default / direct-only / offline
+        /// 初始中转策略：default / offline
         #[arg(long, value_parser = POLICY_VALUES)]
         policy: Option<String>,
     },
@@ -215,9 +215,13 @@ pub enum Command {
     Settings,
     /// 修改设置
     Set {
-        /// 中转策略：default / direct-only / offline
+        /// 中转策略：default / offline
         #[arg(long, value_parser = POLICY_VALUES)]
         relay_policy: Option<String>,
+        /// 文件经慢速线路（中转、蓝牙）：超过这个大小先询问（字节数，可带 K/M/G 后缀）；
+        /// unlimited = 不询问；never = 不允许，只在直连时传
+        #[arg(long, value_parser = check_slow_files, value_name = "SIZE|unlimited|never")]
+        slow_files: Option<String>,
         /// 自动下载上限：字节数，可带 K/M/G 后缀；none = 不限；0 = 全部手动
         #[arg(long, value_parser = check_limit, value_name = "SIZE")]
         auto_download_limit: Option<String>,
@@ -235,7 +239,24 @@ pub enum Command {
 }
 
 /// Accepted relay policy spellings.
-pub const POLICY_VALUES: [&str; 4] = ["default", "direct-only", "direct_only", "offline"];
+pub const POLICY_VALUES: [&str; 2] = ["default", "offline"];
+
+fn check_slow_files(s: &str) -> Result<String, String> {
+    parse_slow_files(s).map(|_| s.to_string())
+}
+
+/// Parses the slow-line file rule: `never`, `unlimited` (or `none`), or the
+/// size above which files ask first (as [`parse_limit`]).
+pub fn parse_slow_files(s: &str) -> Result<ferrybeam_core::SlowFiles, String> {
+    use ferrybeam_core::SlowFiles;
+    if s.trim().eq_ignore_ascii_case("never") {
+        return Ok(SlowFiles::Never);
+    }
+    Ok(match parse_limit(s)? {
+        None => SlowFiles::Unlimited,
+        Some(n) => SlowFiles::AskAbove(n),
+    })
+}
 
 fn check_limit(s: &str) -> Result<String, String> {
     parse_limit(s).map(|_| s.to_string())

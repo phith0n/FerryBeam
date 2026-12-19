@@ -13,7 +13,7 @@ use common::*;
 use ferrybeam_core::{
     mailbox::{DeliveryError, DeliveryFuture, MailboxMessage},
     proto, ConnState, DeviceId, Error, Event, FileState, OfflineDelivery, PlainKeyProtector,
-    RelayChoice, RelayPolicy, Settings, ALPN_SYNC, ALPN_XFER,
+    RelayChoice, RelayPolicy, Settings, SlowFiles, ALPN_SYNC, ALPN_XFER,
 };
 use iroh::{
     endpoint::{presets, Connection},
@@ -142,13 +142,7 @@ async fn default_policy_small_files_use_the_relay_large_ones_ask() {
 async fn direct_only_holds_files_until_the_path_is_direct() {
     let relay = relay().await;
     let a = Peer::start("alpha", Opts::relay(&relay)).await;
-    let b = Peer::start(
-        "beta",
-        Opts::relay(&relay)
-            .relay_only()
-            .policy(RelayPolicy::DirectOnly),
-    )
-    .await;
+    let b = Peer::start("beta", Opts::relay(&relay).relay_only().slow_never()).await;
     pair(&a, &b).await;
     assert_eq!(b.peer_state(&a), ConnState::Relay);
 
@@ -200,7 +194,7 @@ async fn direct_only_holds_files_until_the_path_is_direct() {
         .unwrap()[0];
     b.wait_file(id2, FileState::WaitingDirect).await;
     b.set_settings(Settings {
-        relay_policy: RelayPolicy::Default,
+        slow_files: SlowFiles::AskAbove(THRESHOLD - 1),
         ..b.settings()
     })
     .await
@@ -209,12 +203,42 @@ async fn direct_only_holds_files_until_the_path_is_direct() {
     assert_eq!(hash(&b.file(id2).local_path.unwrap()), hash(&src2));
 }
 
+/// `SlowFiles::Unlimited`: nothing asks, whatever the size; and the limit
+/// is the receiving device's setting (the sender keeps its own default).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn unlimited_never_asks_on_a_slow_line() {
+    let relay = relay().await;
+    let a = Peer::start("alpha", Opts::relay(&relay)).await;
+    let b = Peer::start("beta", Opts::relay(&relay).relay_only()).await;
+    pair(&a, &b).await;
+    assert_eq!(b.peer_state(&a), ConnState::Relay);
+    b.set_settings(Settings {
+        slow_files: SlowFiles::Unlimited,
+        ..b.settings()
+    })
+    .await
+    .unwrap();
+    let src = a.outside().join("big.bin");
+    make_file(&src, 2 * MB, 6);
+    let mut b_events = b.events();
+    let id = a
+        .send_files(vec![src.clone()], ferrybeam_core::SendTo::All)
+        .await
+        .unwrap()[0];
+    b.wait_file(id, FileState::Done).await;
+    assert_eq!(hash(&b.file(id).local_path.unwrap()), hash(&src));
+    assert_eq!(b.file(id).done_path, Some(ConnState::Relay));
+    while let Some(ev) = b_events.try_recv() {
+        assert!(!matches!(ev, Event::RelayConfirmNeeded { .. }));
+    }
+}
+
 /// The sending side enforces `DirectOnly` as well: it answers the request
 /// but keeps the bytes back while its path is the relay.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn direct_only_sender_keeps_bytes_back_on_the_relay() {
     let relay = relay().await;
-    let a = Peer::start("alpha", Opts::relay(&relay).policy(RelayPolicy::DirectOnly)).await;
+    let a = Peer::start("alpha", Opts::relay(&relay).slow_never()).await;
     let b = Peer::start("beta", Opts::relay(&relay)).await;
     pair(&a, &b).await;
     a.debug_set_path_override(Some(ConnState::Relay));
@@ -694,6 +718,7 @@ async fn settings_persist_and_switching_to_offline_rebinds() {
     ));
     let wanted = Settings {
         relay_policy: RelayPolicy::Offline,
+        slow_files: SlowFiles::Unlimited,
         auto_download_limit: Some(5 * MB as u64),
         relay: RelayChoice::IrohPublic,
         server_url: Some("https://fb.example".into()),
@@ -791,7 +816,7 @@ async fn sender_enforces_both_policies_when_the_path_views_differ() {
     //    honours beta's policy on alpha's own path, even for a tiny file
     //    and even though beta sees a direct path.
     b.set_settings(Settings {
-        relay_policy: RelayPolicy::DirectOnly,
+        slow_files: SlowFiles::Never,
         ..b.settings()
     })
     .await

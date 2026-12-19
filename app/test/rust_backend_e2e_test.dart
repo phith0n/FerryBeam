@@ -275,12 +275,12 @@ void main() {
     final before = await a.settings();
     await a.setSettings(
       before.copyWith(
-        relayPolicy: RelayPolicy.directOnly,
+        slowFiles: const SlowFiles.never(),
         autoDownloadLimit: 1 << 20,
       ),
     );
     final after = await a.settings();
-    expect(after.relayPolicy, RelayPolicy.directOnly);
+    expect(after.slowFiles, const SlowFiles.never());
     expect(after.autoDownloadLimit, 1 << 20);
     // A new node is on the official relay (nothing stored); an explicit iroh choice and a custom
     // relay are stored as such (offline, so no relay is contacted).

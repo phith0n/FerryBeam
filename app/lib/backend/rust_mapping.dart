@@ -56,14 +56,27 @@ Upload uploadFromCore(FbUpload u) => Upload(
 );
 
 RelayPolicy relayPolicyFromCore(String value) => switch (value) {
-  'direct_only' => RelayPolicy.directOnly,
   'offline' => RelayPolicy.offline,
   _ => RelayPolicy.standard,
 };
 
+/// The core's `SlowFiles::as_stored`: a number of bytes, `unlimited` or
+/// `never`. Anything else reads as the default.
+SlowFiles slowFilesFromCore(String value) => switch (value) {
+  'never' => const SlowFiles.never(),
+  'unlimited' => const SlowFiles.unlimited(),
+  _ => switch (int.tryParse(value)) {
+    final int bytes when bytes >= 0 => SlowFiles.askAbove(bytes),
+    _ => SlowFiles.standard,
+  },
+};
+
+String slowFilesToCore(SlowFiles value) => value.never
+    ? 'never'
+    : (value.limit == null ? 'unlimited' : '${value.limit}');
+
 String relayPolicyToCore(RelayPolicy value) => switch (value) {
   RelayPolicy.standard => 'default',
-  RelayPolicy.directOnly => 'direct_only',
   RelayPolicy.offline => 'offline',
 };
 
@@ -105,6 +118,7 @@ NodeSettings settingsFromCore(FbSettings s) {
   };
   return NodeSettings(
     relayPolicy: relayPolicyFromCore(s.relayPolicy),
+    slowFiles: slowFilesFromCore(s.slowFiles),
     autoDownloadLimit: s.autoDownloadLimit?.toInt(),
     relayMode: mode,
     relayUrl: mode == RelayMode.custom ? s.relayUrl : null,
@@ -114,6 +128,7 @@ NodeSettings settingsFromCore(FbSettings s) {
 
 FbSettings settingsToCore(NodeSettings s) => FbSettings(
   relayPolicy: relayPolicyToCore(s.relayPolicy),
+  slowFiles: slowFilesToCore(s.slowFiles),
   autoDownloadLimit: s.autoDownloadLimit,
   relay: switch (s.relayMode) {
     RelayMode.official => 'official',

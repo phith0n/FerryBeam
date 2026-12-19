@@ -24,7 +24,7 @@ cargo build --release -p ferrybeam-cli      # → target/release/ferrybeam(.exe)
 等到**这批消息的每个接收设备都取走了每个文件**再退出：以核心库的投递状态为准，每个投递都到了 `delivered`（文件的 `delivered` 即对方有完整文件；对方从本机下完，
 或从同一条消息的其他接收设备下完后向本机回报）。投递变成 `expired` / `cancelled` / `refused` 的不再等。
 若持续 `--idle-timeout` 秒（默认 15）既没有本机在上传这些文件、也没有任何投递状态变化（例如对方离线、设了手动下载、
-`DirectOnly` 在等直连），或按了 Ctrl-C，也会退出，此时 `all_downloaded` 为 `false`。
+`--slow-files never` 在等直连），或按了 Ctrl-C，也会退出，此时 `all_downloaded` 为 `false`。
 `--linger <秒>` 改为固定在线这么久；`--linger 0` 送达即退出（对方之后要等本机再上线，或从其他接收设备取）。
 
 ### 本机通道
@@ -98,7 +98,7 @@ cargo build --release -p ferrybeam-cli      # → target/release/ferrybeam(.exe)
 | `confirm-relay <ID> [--deny]` | 同意走中转；`--deny` 改为等直连。同意的是该文件此刻被挡住的那条慢速线路；文件没有在等待确认时报 `invalid_state`（没有常驻进程在下载它时也是）。 |
 | `delete <ID> [--everywhere]` | 默认**只删本机**：本机不再有这条消息（下载取消、FerryBeam 保管的这份文件删除），之后再到达也不会出现；本机是作者时还没送到的投递取消；其他设备不受影响。`--everywhere`：再给这条消息的其他当事设备（作者和接收者中仍在册的）发撤回，它们收到后同样删除；当时离线的设备上线后收到。任何当事设备都可以这样做。 |
 | `settings` | 查看设置。 |
-| `set [--relay-policy P] [--auto-download-limit SIZE] [--relay R] [--server-url URL]` | 修改设置。`P`：`default` / `direct-only` / `offline`。`SIZE`：字节数，可带 `K`/`M`/`G`（1024 进制），`none` = 不限，`0` = 全部手动。`R`：`official`（官方中转，即没有选过；不存）/ `iroh-public`（iroh 公共中转）/ 自建中转地址 `https://…`。选了哪个就用哪个，没有回落。`--server-url`：服务端地址 `scheme://host[:port]`，`official` 或空 = 官方服务端（即没有设置；不存）。`info` 的 `server.url` 显示实际在用的服务端。 |
+| `set [--relay-policy P] [--slow-files F] [--auto-download-limit SIZE] [--relay R] [--server-url URL]` | 修改设置。`P`：`default` / `offline`（用不用服务器；2026-11-19 去掉了 `direct-only`）。`F`：文件经慢速线路（中转、蓝牙）的规则——一个大小（写法同 `SIZE`）= 超过它先询问，默认 `10M`；`unlimited` = 不询问；`never` = 不允许，只在直连时传。`settings` 的 JSON 里是 `slow_files`：字节数、`"unlimited"` 或 `"never"`。`SIZE`：字节数，可带 `K`/`M`/`G`（1024 进制），`none` = 不限，`0` = 全部手动。`R`：`official`（官方中转，即没有选过；不存）/ `iroh-public`（iroh 公共中转）/ 自建中转地址 `https://…`。选了哪个就用哪个，没有回落。`--server-url`：服务端地址 `scheme://host[:port]`，`official` 或空 = 官方服务端（即没有设置；不存）。`info` 的 `server.url` 显示实际在用的服务端。 |
 | `run` | 常驻模式。 |
 | `stop` | 让常驻进程优雅退出。 |
 

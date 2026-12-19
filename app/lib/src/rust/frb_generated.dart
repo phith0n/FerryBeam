@@ -69,7 +69,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -746891177;
+  int get rustContentHash => -459796521;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -261,8 +261,6 @@ abstract class RustLibApi extends BaseApi {
   Future<void> crateApiNodeInitApp();
 
   Future<String> crateApiNodeReadLog({required int maxBytes});
-
-  PlatformInt64 crateApiNodeRelayConfirmThreshold();
 
   RustArcIncrementStrongCountFnType get rust_arc_increment_strong_count_FbNode;
 
@@ -1861,28 +1859,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiNodeReadLogConstMeta =>
       const TaskConstMeta(debugName: "read_log", argNames: ["maxBytes"]);
 
-  @override
-  PlatformInt64 crateApiNodeRelayConfirmThreshold() {
-    return handler.executeSync(
-      SyncTask(
-        callFfi: () {
-          final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 46)!;
-        },
-        codec: SseCodec(
-          decodeSuccessData: sse_decode_i_64,
-          decodeErrorData: null,
-        ),
-        constMeta: kCrateApiNodeRelayConfirmThresholdConstMeta,
-        argValues: [],
-        apiImpl: this,
-      ),
-    );
-  }
-
-  TaskConstMeta get kCrateApiNodeRelayConfirmThresholdConstMeta =>
-      const TaskConstMeta(debugName: "relay_confirm_threshold", argNames: []);
-
   RustArcIncrementStrongCountFnType
   get rust_arc_increment_strong_count_FbNode => wire
       .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode;
@@ -2064,8 +2040,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   FbConfig dco_decode_fb_config(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 8)
-      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    if (arr.length != 9)
+      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
     return FbConfig(
       dataDir: dco_decode_String(arr[0]),
       deviceName: dco_decode_String(arr[1]),
@@ -2075,6 +2051,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       logDirectives: dco_decode_opt_String(arr[5]),
       officialServices: dco_decode_bool(arr[6]),
       enableBle: dco_decode_bool(arr[7]),
+      sharedRelayFileCap: dco_decode_opt_box_autoadd_i_64(arr[8]),
     );
   }
 
@@ -2351,14 +2328,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   FbSettings dco_decode_fb_settings(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
     return FbSettings(
       relayPolicy: dco_decode_String(arr[0]),
-      autoDownloadLimit: dco_decode_opt_box_autoadd_i_64(arr[1]),
-      relay: dco_decode_String(arr[2]),
-      relayUrl: dco_decode_opt_String(arr[3]),
-      serverUrl: dco_decode_opt_String(arr[4]),
+      slowFiles: dco_decode_String(arr[1]),
+      autoDownloadLimit: dco_decode_opt_box_autoadd_i_64(arr[2]),
+      relay: dco_decode_String(arr[3]),
+      relayUrl: dco_decode_opt_String(arr[4]),
+      serverUrl: dco_decode_opt_String(arr[5]),
     );
   }
 
@@ -2745,6 +2723,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_logDirectives = sse_decode_opt_String(deserializer);
     var var_officialServices = sse_decode_bool(deserializer);
     var var_enableBle = sse_decode_bool(deserializer);
+    var var_sharedRelayFileCap = sse_decode_opt_box_autoadd_i_64(deserializer);
     return FbConfig(
       dataDir: var_dataDir,
       deviceName: var_deviceName,
@@ -2754,6 +2733,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       logDirectives: var_logDirectives,
       officialServices: var_officialServices,
       enableBle: var_enableBle,
+      sharedRelayFileCap: var_sharedRelayFileCap,
     );
   }
 
@@ -3086,12 +3066,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   FbSettings sse_decode_fb_settings(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_relayPolicy = sse_decode_String(deserializer);
+    var var_slowFiles = sse_decode_String(deserializer);
     var var_autoDownloadLimit = sse_decode_opt_box_autoadd_i_64(deserializer);
     var var_relay = sse_decode_String(deserializer);
     var var_relayUrl = sse_decode_opt_String(deserializer);
     var var_serverUrl = sse_decode_opt_String(deserializer);
     return FbSettings(
       relayPolicy: var_relayPolicy,
+      slowFiles: var_slowFiles,
       autoDownloadLimit: var_autoDownloadLimit,
       relay: var_relay,
       relayUrl: var_relayUrl,
@@ -3618,6 +3600,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.logDirectives, serializer);
     sse_encode_bool(self.officialServices, serializer);
     sse_encode_bool(self.enableBle, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.sharedRelayFileCap, serializer);
   }
 
   @protected
@@ -3868,6 +3851,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_fb_settings(FbSettings self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.relayPolicy, serializer);
+    sse_encode_String(self.slowFiles, serializer);
     sse_encode_opt_box_autoadd_i_64(self.autoDownloadLimit, serializer);
     sse_encode_String(self.relay, serializer);
     sse_encode_opt_String(self.relayUrl, serializer);

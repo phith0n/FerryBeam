@@ -74,6 +74,10 @@ pub struct FbConfig {
     /// `NodeConfig::enable_ble`: Bluetooth links are used once the platform
     /// attaches its driver (`FbNode::ble_attach`).
     pub enable_ble: bool,
+    /// `Tuning::shared_relay_file_cap`: the largest file that may travel
+    /// over a shared relay (official / iroh public), in bytes. `None` = no
+    /// cap.
+    pub shared_relay_file_cap: Option<i64>,
 }
 
 /// `ItemId { author, seq }`.
@@ -113,8 +117,11 @@ pub struct FbCircle {
 }
 
 pub struct FbSettings {
-    /// `default` / `direct_only` / `offline`.
+    /// `default` / `offline`.
     pub relay_policy: String,
+    /// `SlowFiles::as_stored`: the number of bytes above which files ask
+    /// before a slow line, `unlimited` or `never`.
+    pub slow_files: String,
     pub auto_download_limit: Option<i64>,
     /// `official` (nothing chosen) / `iroh_public` / `custom`.
     pub relay: String,
@@ -428,6 +435,7 @@ fn circle(c: core::Circle) -> FbCircle {
 fn settings(s: Settings) -> FbSettings {
     FbSettings {
         relay_policy: s.relay_policy.as_str().to_string(),
+        slow_files: s.slow_files.as_stored(),
         auto_download_limit: s.auto_download_limit.map(|v| v.min(i64::MAX as u64) as i64),
         relay: match &s.relay {
             RelayChoice::Official => "official",
@@ -724,6 +732,7 @@ impl FbNode {
         cfg.enable_mdns = config.enable_mdns;
         cfg.official_services = config.official_services;
         cfg.enable_ble = config.enable_ble;
+        cfg.tuning.shared_relay_file_cap = config.shared_relay_file_cap.map(|v| v.max(0) as u64);
         let node = Node::start_shared(cfg)
             .await
             .map_err(|e| protector.map_start_error(e.into()))?;
@@ -1040,6 +1049,7 @@ impl FbNode {
         };
         let next = Settings {
             relay_policy,
+            slow_files: settings.slow_files.parse()?,
             auto_download_limit: settings.auto_download_limit.map(|v| v.max(0) as u64),
             relay,
             server_url: settings.server_url,
@@ -1075,14 +1085,6 @@ impl FbNode {
         })
         .await
     }
-}
-
-/// Files at least this large ask before travelling over a relay under the
-/// `default` policy. The bridge starts nodes with the core's default tuning,
-/// so this is the threshold in effect.
-#[frb(sync)]
-pub fn relay_confirm_threshold() -> i64 {
-    core::Tuning::default().relay_confirm_threshold as i64
 }
 
 /// The end of the persistent log (`<data_dir>/logs/`, both files), at most

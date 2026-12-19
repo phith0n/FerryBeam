@@ -405,8 +405,8 @@ def s6_policies(ctx):
         raise Fail(f"Default: a server is configured: {info_a['server']}")
     notes.append(f"Default: A relay_url={relay_a}")
     # DirectOnly on B (receiver): a file above the relay threshold must arrive over direct, no confirmation.
-    B.cmd("set", "--relay-policy", "direct-only")
-    assert B.cmd("settings")[1]["relay_policy"] == "direct_only"
+    B.cmd("set", "--slow-files", "never")
+    assert B.cmd("settings")[1]["slow_files"] == "never"
     src = work / "src" / "do.bin"
     digest = random_file(src, 30 << 20)
     since = time.time()
@@ -419,6 +419,7 @@ def s6_policies(ctx):
         raise Fail(f"DirectOnly: bytes reported on relay path: {p}")
     notes.append(f"DirectOnly(B) 30 MiB: done, paths {p}, confirm events "
                  f"{len(B.evs('relay_confirm_needed', since))}")
+    B.cmd("set", "--slow-files", "10M")
     # Offline on both: no relay at all; pairing state recovers over direct addresses.
     A.cmd("set", "--relay-policy", "offline")
     B.cmd("set", "--relay-policy", "offline")

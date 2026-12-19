@@ -36,21 +36,55 @@ enum PeerConnection {
   bool get isSlow => this == relay || this == bluetooth;
 }
 
-/// Relay policy for the circle (design.md 6).
+/// The core's `RelayPolicy`: whether servers are used at all.
 enum RelayPolicy {
-  /// Small files go over the relay; files of 20 MB or more pause and ask.
+  /// Servers are used (the relay, the mailbox).
   standard,
 
-  /// File bytes only ever travel on a direct path.
-  directOnly,
-
-  /// No servers at all: mDNS and ticket addresses only.
+  /// No servers at all: mDNS, ticket addresses and Bluetooth only.
   offline,
 }
 
-/// The size at which a relayed file transfer pauses for confirmation under
-/// [RelayPolicy.standard] (design.md 6).
-const int relayConfirmThresholdBytes = 20 * 1024 * 1024;
+/// The core's `SlowFiles`: what files may do on a slow line (the relay or
+/// Bluetooth). A direct connection is never limited.
+@immutable
+class SlowFiles {
+  /// Files of up to [limit] bytes go by themselves; larger ones wait until
+  /// the user says "send now (slower)" on the file.
+  const SlowFiles.askAbove(int this.limit) : never = false;
+
+  /// Every file goes without asking.
+  const SlowFiles.unlimited() : limit = null, never = false;
+
+  /// Files only ever travel on a direct connection.
+  const SlowFiles.never() : limit = null, never = true;
+
+  /// The default: ask above 10 MB (the core's `default_slow_file_limit`).
+  static const standard = SlowFiles.askAbove(10 * 1024 * 1024);
+
+  final int? limit;
+  final bool never;
+
+  bool get unlimited => !never && limit == null;
+
+  /// A file of [size] bytes goes over a slow line without asking.
+  bool within(int size) => !never && (limit == null || size <= limit!);
+
+  @override
+  bool operator ==(Object other) =>
+      other is SlowFiles && other.limit == limit && other.never == never;
+
+  @override
+  int get hashCode => Object.hash(limit, never);
+
+  @override
+  String toString() =>
+      never ? 'never' : (limit == null ? 'unlimited' : 'askAbove($limit)');
+}
+
+/// Files up to this size download on their own on a phone (the core's
+/// default for mobile platforms).
+const int mobileAutoDownloadBytes = 20 * 1024 * 1024;
 
 @immutable
 class DeviceInfo {
@@ -708,12 +742,16 @@ class NodeSettings {
   const NodeSettings({
     required this.relayPolicy,
     required this.autoDownloadLimit,
+    this.slowFiles = SlowFiles.standard,
     this.relayMode = RelayMode.official,
     this.relayUrl,
     this.serverUrl,
   }) : assert((relayMode == RelayMode.custom) == (relayUrl != null));
 
   final RelayPolicy relayPolicy;
+
+  /// Files over a slow line (relay, Bluetooth).
+  final SlowFiles slowFiles;
 
   /// Files up to this many bytes download on their own. `null` means no
   /// limit; `0` means never download automatically.
@@ -731,6 +769,7 @@ class NodeSettings {
   /// [relayMode] drops the relay address.
   NodeSettings copyWith({
     RelayPolicy? relayPolicy,
+    SlowFiles? slowFiles,
     int? autoDownloadLimit,
     bool clearAutoDownloadLimit = false,
     RelayMode? relayMode,
@@ -743,6 +782,7 @@ class NodeSettings {
         : (relayMode ?? this.relayMode);
     return NodeSettings(
       relayPolicy: relayPolicy ?? this.relayPolicy,
+      slowFiles: slowFiles ?? this.slowFiles,
       autoDownloadLimit: clearAutoDownloadLimit
           ? null
           : (autoDownloadLimit ?? this.autoDownloadLimit),

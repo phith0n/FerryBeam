@@ -505,75 +505,157 @@ void main() {
   });
 
   group('slow line', () {
-    testWidgets('automatic: a file over the limit waits without asking', (
+    Finder sendNow(ItemId id) => find.descendant(
+      of: _fileCard(id),
+      matching: find.text('Send now (slower)'),
+    );
+    Future<void> settle(WidgetTester tester) async {
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+    }
+
+    testWidgets('over the relay: up to 10 MB goes, larger waits on its card', (
       tester,
     ) async {
       final h = await pumpApp(tester, open: _laptop);
-
-      // The seeded 1.2 GB file from the laptop (on the relay) is over the
-      // 100 MB limit: nobody is asked, it waits for a faster line.
-      final big = h.controller.items.whereType<FileItem>().firstWhere(
-        (f) => f.size > 1000000000 && f.state == FileState.awaitingDirect,
+      expect(h.controller.connection!.slowFiles, SlowFiles.standard);
+      final small = h.backend.simulateIncomingFile(
+        FakeBackend.laptopId,
+        'note.pdf',
+        10 << 20,
       );
-      await tester.pump();
-      await tester.pump();
-      expect(find.text('Send now (slower)'), findsNothing);
-      expect(_file(h, big.id).state, FileState.awaitingDirect);
+      final large = h.backend.simulateIncomingFile(
+        FakeBackend.laptopId,
+        'scan.pdf',
+        (10 << 20) + 1,
+      );
+      await settle(tester);
+
+      expect(_file(h, small).state, FileState.transferring);
+      expect(_file(h, small).via, PeerConnection.relay);
+      expect(sendNow(small), findsNothing);
+      expect(find.textContaining('The connection is slow'), findsWidgets);
+
+      // Nothing pops up: the card says why it waits and offers the button.
+      expect(_file(h, large).state, FileState.awaitingRelayConfirm);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byType(SnackBar), findsNothing);
       expect(
-        find.textContaining(
-          'This file is too large for the current connection',
+        find.descendant(
+          of: _fileCard(large),
+          matching: find.textContaining(
+            'This file is large and the connection is slow. '
+            'It will take about',
+          ),
         ),
         findsOneWidget,
       );
+      await tester.ensureVisible(sendNow(large));
+      await tester.tap(sendNow(large));
+      await settle(tester);
+      expect(_file(h, large).state, FileState.transferring);
+      expect(_file(h, large).via, PeerConnection.relay);
+
+      await h.close(tester);
+    });
+
+    testWidgets('a waiting file starts by itself on a faster line', (
+      tester,
+    ) async {
+      final h = await pumpApp(tester, open: _laptop);
+      final id = h.backend.simulateIncomingFile(
+        FakeBackend.laptopId,
+        'scan.pdf',
+        50 << 20,
+      );
+      await settle(tester);
+      expect(_file(h, id).state, FileState.awaitingRelayConfirm);
+      h.backend.simulatePeerState(FakeBackend.laptopId, PeerConnection.direct);
+      await settle(tester);
+      expect(_file(h, id).state, FileState.transferring);
+      expect(_file(h, id).via, PeerConnection.direct);
+
+      await h.close(tester);
+    });
+
+    testWidgets('the shared relay has a hard cap: no button, no setting '
+        'lifts it', (tester) async {
+      final h = await pumpApp(tester, open: _laptop);
+      // The seeded 1.2 GB file from the laptop (on the official relay) is
+      // over the 100 MB cap.
+      final big = h.controller.items.whereType<FileItem>().firstWhere(
+        (f) => f.size > 1000000000 && f.state == FileState.awaitingDirect,
+      );
+      await settle(tester);
+      expect(sendNow(big.id), findsNothing);
+      expect(
+        find.descendant(
+          of: _fileCard(big.id),
+          matching: find.textContaining(
+            'This file is too large for the current connection',
+          ),
+        ),
+        findsOneWidget,
+      );
+      await h.controller.updateConnection(
+        server: ServerMode.official,
+        slowFiles: const SlowFiles.unlimited(),
+      );
+      await settle(tester);
+      expect(_file(h, big.id).state, FileState.awaitingDirect);
+      expect(sendNow(big.id), findsNothing);
 
       // The line gets faster: it starts by itself.
       h.backend.simulatePeerState(FakeBackend.laptopId, PeerConnection.direct);
-      await tester.pump();
-      await tester.pump();
+      await settle(tester);
       expect(_file(h, big.id).state, FileState.transferring);
 
       await h.close(tester);
     });
 
-    testWidgets('automatic: a file within the limit goes over the relay', (
-      tester,
-    ) async {
-      final h = await pumpApp(tester, open: _laptop);
-      final id = h.backend.simulateIncomingFile(
-        FakeBackend.laptopId,
-        'scan.pdf',
-        50 << 20,
-      );
-      await tester.pump();
-      await tester.pump();
-      await tester.pump();
-
-      expect(find.text('Send now (slower)'), findsNothing);
-      expect(_file(h, id).state, FileState.transferring);
-      expect(_file(h, id).via, PeerConnection.relay);
-      expect(find.textContaining('The connection is slow'), findsWidgets);
-
-      await h.close(tester);
-    });
-
-    testWidgets('the limit comes from a replaceable source', (tester) async {
+    testWidgets('the cap comes from a replaceable source', (tester) async {
       relayFileLimit = const _FixedLimit(10 << 20);
       addTearDown(() => relayFileLimit = const BuildRelayFileLimit());
       final h = await pumpApp(tester);
+      await h.controller.updateConnection(
+        server: ServerMode.official,
+        slowFiles: const SlowFiles.unlimited(),
+      );
       final id = h.backend.simulateIncomingFile(
         FakeBackend.laptopId,
         'scan.pdf',
         50 << 20,
       );
-      await tester.pump();
-      await tester.pump();
+      await settle(tester);
       expect(_file(h, id).state, FileState.awaitingDirect);
 
       await h.close(tester);
     });
 
-    testWidgets('your own relay has no size limit', (tester) async {
-      final h = await pumpApp(tester);
+    testWidgets('"no limit" never asks', (tester) async {
+      final h = await pumpApp(tester, open: _laptop);
+      await h.controller.updateConnection(
+        server: ServerMode.official,
+        slowFiles: const SlowFiles.unlimited(),
+      );
+      final id = h.backend.simulateIncomingFile(
+        FakeBackend.laptopId,
+        'scan.pdf',
+        90 << 20,
+      );
+      await settle(tester);
+      expect(_file(h, id).state, FileState.transferring);
+      expect(_file(h, id).via, PeerConnection.relay);
+      expect(sendNow(id), findsNothing);
+
+      await h.close(tester);
+    });
+
+    testWidgets('your own relay has no cap: a huge file can be sent anyway', (
+      tester,
+    ) async {
+      final h = await pumpApp(tester, open: _laptop);
       await h.controller.updateConnection(
         server: ServerMode.custom,
         customUrl: 'https://relay.example.com',
@@ -583,42 +665,87 @@ void main() {
         'movie.mkv',
         1500 << 20,
       );
-      await tester.pump();
-      await tester.pump();
+      await settle(tester);
+      expect(_file(h, id).state, FileState.awaitingRelayConfirm);
+      await tester.ensureVisible(sendNow(id));
+      await tester.tap(sendNow(id));
+      await settle(tester);
       expect(_file(h, id).state, FileState.transferring);
 
       await h.close(tester);
     });
 
-    testWidgets('"ask me each time" asks, and the answer is passed on', (
+    testWidgets('a direct connection is never held, whatever the setting', (
       tester,
     ) async {
-      final h = await pumpApp(
-        tester,
-        prefs: const ConnectionPrefs(rule: SlowLineRule.askLarge),
-        open: _laptop,
+      final h = await pumpApp(tester);
+      await h.controller.updateConnection(
+        server: ServerMode.official,
+        slowFiles: const SlowFiles.never(),
       );
-
-      final asking = h.controller.items.whereType<FileItem>().singleWhere(
-        (f) => f.state == FileState.awaitingRelayConfirm,
+      final id = h.backend.simulateIncomingFile(
+        FakeBackend.phoneId,
+        'movie.mkv',
+        1500 << 20,
       );
-      expect(find.text('Send now (slower)'), findsOneWidget);
-
-      await tester.tap(find.text('Wait'));
-      await tester.pump();
-      await tester.pump();
-      expect(_file(h, asking.id).state, FileState.awaitingDirect);
-      expect(find.text('Send now (slower)'), findsNothing);
-
-      h.backend.simulatePeerState(FakeBackend.laptopId, PeerConnection.direct);
-      await tester.pump();
-      await tester.pump();
-      expect(_file(h, asking.id).state, FileState.transferring);
+      await settle(tester);
+      expect(_file(h, id).state, FileState.transferring);
+      expect(_file(h, id).via, PeerConnection.direct);
 
       await h.close(tester);
     });
 
-    testWidgets('Bluetooth is a slow line: small files go, with the hint', (
+    testWidgets('Bluetooth: the same size rule, the card and the button, '
+        'and no cap', (tester) async {
+      final h = await pumpApp(tester, open: _laptop);
+      h.backend.simulatePeerState(
+        FakeBackend.laptopId,
+        PeerConnection.bluetooth,
+      );
+      final small = h.backend.simulateIncomingFile(
+        FakeBackend.laptopId,
+        'note.pdf',
+        5 << 20,
+      );
+      // Larger than the shared relay's cap, which is not Bluetooth's.
+      final large = h.backend.simulateIncomingFile(
+        FakeBackend.laptopId,
+        'movie.mkv',
+        150 << 20,
+      );
+      await settle(tester);
+
+      expect(_file(h, small).state, FileState.transferring);
+      expect(_file(h, small).via, PeerConnection.bluetooth);
+      expect(find.textContaining('The connection is slow'), findsWidgets);
+      expect(
+        tester
+            .widget<Text>(find.byKey(const ValueKey('conversation-status')))
+            .data,
+        'Connected, slower',
+      );
+
+      expect(_file(h, large).state, FileState.awaitingRelayConfirm);
+      expect(_file(h, large).via, PeerConnection.bluetooth);
+      expect(
+        find.descendant(
+          of: _fileCard(large),
+          matching: find.textContaining(
+            'This file is large and the connection is slow',
+          ),
+        ),
+        findsOneWidget,
+      );
+      await tester.ensureVisible(sendNow(large));
+      await tester.tap(sendNow(large));
+      await settle(tester);
+      expect(_file(h, large).state, FileState.transferring);
+      expect(_file(h, large).via, PeerConnection.bluetooth);
+
+      await h.close(tester);
+    });
+
+    testWidgets('a yes is for the line that was shown, not the one after', (
       tester,
     ) async {
       final h = await pumpApp(tester, open: _laptop);
@@ -631,110 +758,48 @@ void main() {
         'scan.pdf',
         50 << 20,
       );
-      await tester.pump();
-      await tester.pump();
-      await tester.pump();
-
-      expect(_file(h, id).state, FileState.transferring);
+      await settle(tester);
       expect(_file(h, id).via, PeerConnection.bluetooth);
-      expect(find.textContaining('The connection is slow'), findsWidgets);
-      expect(
-        tester
-            .widget<Text>(find.byKey(const ValueKey('conversation-status')))
-            .data,
-        'Connected, slower',
-      );
-
-      await h.close(tester);
-    });
-
-    testWidgets('Bluetooth: a large file waits, and can be sent anyway', (
-      tester,
-    ) async {
-      final h = await pumpApp(tester, open: _laptop);
-      // The seeded 1.2 GB file waits for a faster line. Over the relay
-      // that is final; once the laptop is on Bluetooth the user may start
-      // it.
-      final big = h.controller.items.whereType<FileItem>().firstWhere(
-        (f) => f.size > 1000000000 && f.state == FileState.awaitingDirect,
-      );
-      expect(find.text('Send now (slower)'), findsNothing);
-      h.backend.simulatePeerState(
-        FakeBackend.laptopId,
-        PeerConnection.bluetooth,
-      );
-      await tester.pump();
-      await tester.pump();
-      await tester.pump();
-
-      expect(_file(h, big.id).state, FileState.awaitingDirect);
-      expect(_file(h, big.id).via, PeerConnection.bluetooth);
-      expect(
-        find.textContaining('This file is large and is waiting'),
-        findsOneWidget,
-      );
-      await tester.tap(find.text('Send now (slower)'));
-      await tester.pump();
-      await tester.pump();
-      expect(_file(h, big.id).state, FileState.transferring);
-      expect(_file(h, big.id).via, PeerConnection.bluetooth);
-
-      await h.close(tester);
-    });
-
-    testWidgets('a yes is for the line that was shown, not the one after', (
-      tester,
-    ) async {
-      final h = await pumpApp(tester, open: _laptop);
-      final big = h.controller.items.whereType<FileItem>().firstWhere(
-        (f) => f.size > 1000000000 && f.state == FileState.awaitingDirect,
-      );
-      h.backend.simulatePeerState(
-        FakeBackend.laptopId,
-        PeerConnection.bluetooth,
-      );
-      await tester.pump();
-      await tester.pump();
       // The connection moves to the relay just before the answer arrives:
       // the yes for Bluetooth is dropped, the file keeps waiting.
       h.backend.simulatePeerState(FakeBackend.laptopId, PeerConnection.relay);
       await h.controller.confirmRelay(
-        big.id,
+        id,
         allow: true,
         via: PeerConnection.bluetooth,
       );
-      await tester.pump();
-      await tester.pump();
-      expect(_file(h, big.id).state, FileState.awaitingDirect);
-      expect(_file(h, big.id).via, PeerConnection.relay);
-      expect(find.text('Send now (slower)'), findsNothing);
+      await settle(tester);
+      expect(_file(h, id).state, FileState.awaitingRelayConfirm);
+      expect(_file(h, id).via, PeerConnection.relay);
 
       await h.close(tester);
     });
 
-    testWidgets('"never over a slow line" also holds files on Bluetooth', (
-      tester,
-    ) async {
+    testWidgets('"never" holds every file on the relay and on Bluetooth, '
+        'without a button', (tester) async {
       final h = await pumpApp(tester, open: _laptop);
       await h.controller.updateConnection(
         server: ServerMode.official,
-        rule: SlowLineRule.directOnly,
+        slowFiles: const SlowFiles.never(),
       );
-      h.backend.simulatePeerState(
-        FakeBackend.laptopId,
-        PeerConnection.bluetooth,
-      );
-      final id = h.backend.simulateIncomingFile(
-        FakeBackend.laptopId,
-        'note.txt',
-        1 << 20,
-      );
-      await tester.pump();
-      await tester.pump();
-      await tester.pump();
-
-      expect(_file(h, id).state, FileState.awaitingDirect);
-      expect(find.text('Send now (slower)'), findsNothing);
+      for (final line in [PeerConnection.relay, PeerConnection.bluetooth]) {
+        h.backend.simulatePeerState(FakeBackend.laptopId, line);
+        final id = h.backend.simulateIncomingFile(
+          FakeBackend.laptopId,
+          'note-${line.name}.txt',
+          1 << 20,
+        );
+        await settle(tester);
+        expect(_file(h, id).state, FileState.awaitingDirect, reason: '$line');
+        expect(sendNow(id), findsNothing);
+        expect(
+          find.descendant(
+            of: _fileCard(id),
+            matching: find.textContaining('Based on your settings'),
+          ),
+          findsOneWidget,
+        );
+      }
 
       await h.close(tester);
     });
@@ -757,18 +822,32 @@ void main() {
 
       await _openAdvanced(tester);
       expect(find.byType(AdvancedSettingsPage), findsOneWidget);
-      // Only the slow-line rule has an "automatic"; the server list has
-      // four fixed choices with FerryBeam's relay selected.
-      expect(find.text('Automatic'), findsOneWidget);
+      ChoiceRow row(String key) => tester.widget(find.byKey(ValueKey(key)));
+      // The server list has four fixed choices with FerryBeam's relay
+      // selected; files over a slow line ask above 10 MB.
+      expect(
+        find.text('Ask before sending files larger than 10 MB'),
+        findsOneWidget,
+      );
+      expect(row('slow-ask').selected, isTrue);
+      expect(row('slow-never').selected, isFalse);
+      final slider = tester.widget<Slider>(
+        find.byKey(const ValueKey('slow-limit')),
+      );
+      expect(slider.divisions, 6);
+      expect(slider.value, 2);
+      // The shared relay's cap is stated, apart from the slider.
+      expect(
+        find.textContaining('can’t be larger than 100 MB'),
+        findsOneWidget,
+      );
       expect(find.text('FerryBeam relay'), findsOneWidget);
       expect(h.controller.connection!.server, ServerMode.official);
-      ChoiceRow row(String key) => tester.widget(find.byKey(ValueKey(key)));
       expect(row('server-official').selected, isTrue);
       expect(row('server-irohPublic').selected, isFalse);
       expect(find.text('iroh public relays'), findsOneWidget);
       expect(find.text('Your own relay'), findsOneWidget);
       expect(find.text('None, local network only'), findsOneWidget);
-      expect(find.text('Ask each time'), findsOneWidget);
       expect(find.text('Never, direct connection only'), findsOneWidget);
       // Option names only, no relay host names.
       expect(find.textContaining('iroh.link'), findsNothing);
@@ -787,7 +866,9 @@ void main() {
       await tester.tap(never);
       await tester.pump();
       await _confirmSwitchIfAsked(tester);
-      expect((await h.backend.settings()).relayPolicy, RelayPolicy.directOnly);
+      expect((await h.backend.settings()).slowFiles, const SlowFiles.never());
+      // The size slider belongs to the other answer.
+      expect(find.byKey(const ValueKey('slow-limit')), findsNothing);
 
       // Back on the settings page the row says it was changed.
       await tester.pageBack();
@@ -801,7 +882,7 @@ void main() {
       await tester.tap(reset);
       await tester.pump();
       await _confirmSwitchIfAsked(tester);
-      expect((await h.backend.settings()).relayPolicy, RelayPolicy.standard);
+      expect((await h.backend.settings()).slowFiles, SlowFiles.standard);
       expect(h.controller.connection!.isDefault, isTrue);
       expect(reset, findsNothing);
       await tester.pageBack();
@@ -811,12 +892,82 @@ void main() {
       await h.close(tester);
     });
 
-    testWidgets('local network only greys the slow-line rule out and '
-        'going back restores it', (tester) async {
+    testWidgets('the size slider: stops from 1 MB to no limit, saved in the '
+        'settings', (tester) async {
+      final h = await pumpApp(tester, tab: 2, size: const Size(1200, 2600));
+      await _openAdvanced(tester);
+      final slider = find.byKey(const ValueKey('slow-limit'));
+      await tester.ensureVisible(slider);
+      await tester.pump();
+
+      // Each stop, as the title says it.
+      final titles = <String>[];
+      for (var i = 0; i <= 6; i++) {
+        final w = tester.widget<Slider>(slider);
+        w.onChanged!(i.toDouble());
+        await tester.pump();
+        titles.add(
+          tester
+              .widget<ChoiceRow>(find.byKey(const ValueKey('slow-ask')))
+              .title,
+        );
+      }
+      expect(titles, [
+        for (final mb in [1, 5, 10, 25, 50, 100])
+          'Ask before sending files larger than $mb MB',
+        'Send all files without asking',
+      ]);
+      // Nothing is saved before the slider is let go.
+      expect((await h.backend.settings()).slowFiles, SlowFiles.standard);
+
+      tester.widget<Slider>(slider).onChangeEnd!(4);
+      await tester.pump();
+      await tester.pump();
+      expect(
+        (await h.backend.settings()).slowFiles,
+        const SlowFiles.askAbove(50 << 20),
+      );
+      expect(
+        find.text('Ask before sending files larger than 50 MB'),
+        findsOneWidget,
+      );
+
+      // A tap at the far right end is "no limit".
+      final box = tester.getRect(slider);
+      await tester.tapAt(Offset(box.right - 2, box.center.dy));
+      await tester.pump();
+      await tester.pump();
+      expect(
+        (await h.backend.settings()).slowFiles,
+        const SlowFiles.unlimited(),
+      );
+      expect(find.text('Send all files without asking'), findsOneWidget);
+      expect(h.controller.connection!.isDefault, isFalse);
+
+      // "Never" and back: the slider is where it was.
+      final never = find.text('Never, direct connection only');
+      await tester.ensureVisible(never);
+      await tester.tap(never);
+      await tester.pump();
+      await tester.pump();
+      expect((await h.backend.settings()).slowFiles, const SlowFiles.never());
+      await tester.tap(find.byKey(const ValueKey('slow-ask')));
+      await tester.pump();
+      await tester.pump();
+      expect(
+        (await h.backend.settings()).slowFiles,
+        const SlowFiles.unlimited(),
+      );
+
+      await h.close(tester);
+    });
+
+    testWidgets('local network only keeps the slow-line rule, and it can '
+        'be changed there (it applies to Bluetooth)', (tester) async {
       final h = await pumpApp(tester, tab: 2, size: const Size(1200, 2600));
       await h.controller.updateConnection(
         server: ServerMode.official,
-        rule: SlowLineRule.askLarge,
+        slowFiles: const SlowFiles.askAbove(25 << 20),
       );
       await _openAdvanced(tester);
 
@@ -825,24 +976,31 @@ void main() {
       await tester.tap(lan);
       await tester.pump();
       await _confirmSwitchIfAsked(tester);
-      expect((await h.backend.settings()).relayPolicy, RelayPolicy.offline);
-      expect(find.textContaining('is selected.'), findsOneWidget);
+      var settings = await h.backend.settings();
+      expect(settings.relayPolicy, RelayPolicy.offline);
+      expect(settings.slowFiles, const SlowFiles.askAbove(25 << 20));
+      // No relay in use, so no cap to mention.
+      expect(find.byKey(const ValueKey('slow-relay-cap')), findsNothing);
+      expect(find.byKey(const ValueKey('slow-limit')), findsOneWidget);
 
-      // The rule cannot be changed while local only.
       final never = find.text('Never, direct connection only');
       await tester.ensureVisible(never);
       await tester.tap(never);
       await tester.pump();
-      expect(h.controller.connection!.rule, SlowLineRule.askLarge);
+      await tester.pump();
+      settings = await h.backend.settings();
+      expect(settings.relayPolicy, RelayPolicy.offline);
+      expect(settings.slowFiles, const SlowFiles.never());
 
-      // Back online: "ask me" comes back.
-      final auto = find.byKey(const ValueKey('server-official'));
-      await tester.ensureVisible(auto);
-      await tester.tap(auto);
+      // Back online: the rule is still the one chosen.
+      final official = find.byKey(const ValueKey('server-official'));
+      await tester.ensureVisible(official);
+      await tester.tap(official);
       await tester.pump();
       await _confirmSwitchIfAsked(tester);
-      expect((await h.backend.settings()).relayPolicy, RelayPolicy.standard);
-      expect(h.controller.connection!.rule, SlowLineRule.askLarge);
+      settings = await h.backend.settings();
+      expect(settings.relayPolicy, RelayPolicy.standard);
+      expect(settings.slowFiles, const SlowFiles.never());
       expect(h.controller.connection!.server, ServerMode.official);
 
       await h.close(tester);

@@ -3,10 +3,10 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import '../src/rust/api/node.dart';
-import '../src/rust/api/node.dart'
-    as bridge
-    show readLog, relayConfirmThreshold;
+import '../src/rust/api/node.dart' as bridge show readLog;
 import 'backend.dart';
+import 'connection_choice.dart';
+import 'relay_limits.dart';
 import 'rust_mapping.dart';
 
 /// [FerryBeamBackend] over `ferrybeam-core`, through flutter_rust_bridge
@@ -52,11 +52,6 @@ class RustBackend implements FerryBeamBackend {
 
   final _rate = <ItemId, _Rate>{};
 
-  @override
-  int get relayConfirmThreshold =>
-      _threshold ??= bridge.relayConfirmThreshold().toInt();
-  int? _threshold;
-
   FbNode get _n {
     final node = _node;
     if (node == null) {
@@ -91,6 +86,7 @@ class RustBackend implements FerryBeamBackend {
           logDirectives: logDirectives,
           officialServices: officialServices,
           enableBle: enableBle,
+          sharedRelayFileCap: relayFileLimit.maxBytes(ServerMode.official),
         ),
       );
     } on FbError catch (e) {

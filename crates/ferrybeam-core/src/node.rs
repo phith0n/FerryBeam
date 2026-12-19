@@ -35,7 +35,7 @@ use crate::{
     types::{
         Circle, CleanupReport, CleanupRule, ConnState, Conversation, DeviceId, DeviceInfo, Event,
         FileState, ItemContent, ItemId, Member, Platform, RelayChoice, RelayPolicy, Scope, SendTo,
-        ServerStatus, Settings, StorageUsage, TimelineItem, Upload,
+        ServerStatus, Settings, SlowFiles, StorageUsage, TimelineItem, Upload,
     },
     xfer::{self, DownloadHandle},
 };
@@ -704,6 +704,11 @@ fn load_settings(store: &Store, cfg: &NodeConfig) -> Result<Settings> {
         Some(v) => v.parse().unwrap_or(RelayPolicy::Default),
         None => cfg.initial_relay_policy.unwrap_or(RelayPolicy::Default),
     };
+    let slow_files = store
+        .setting("slow_files")?
+        .and_then(|v| v.parse().ok())
+        .or(cfg.initial_slow_files)
+        .unwrap_or(SlowFiles::AskAbove(cfg.tuning.default_slow_file_limit));
     let auto_download_limit = match store.setting("auto_download_limit")? {
         Some(v) if v == "none" => None,
         Some(v) => v.parse().ok(),
@@ -714,6 +719,7 @@ fn load_settings(store: &Store, cfg: &NodeConfig) -> Result<Settings> {
     let server_url = store.setting("server_url")?.filter(|v| !v.is_empty());
     Ok(Settings {
         relay_policy,
+        slow_files,
         auto_download_limit,
         relay,
         server_url,
@@ -722,6 +728,7 @@ fn load_settings(store: &Store, cfg: &NodeConfig) -> Result<Settings> {
 
 fn save_settings(store: &Store, s: &Settings) -> Result<()> {
     store.set_setting("relay_policy", Some(s.relay_policy.as_str()))?;
+    store.set_setting("slow_files", Some(&s.slow_files.as_stored()))?;
     let limit = s
         .auto_download_limit
         .map(|l| l.to_string())
