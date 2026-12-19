@@ -60,8 +60,6 @@
 	<string>FerryBeam uses Bluetooth to transfer content with your other devices when no network is available.</string>
 	<key>UIBackgroundModes</key>
 	<array>
-		<string>bluetooth-central</string>
-		<string>bluetooth-peripheral</string>
 		<string>remote-notification</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>

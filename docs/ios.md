@@ -276,7 +276,10 @@ BLAKE3 derive_key 和只读需要字段的 protobuf 解析）。两份实现靠�
   （或已授权后 `start`）时才创建 CoreBluetooth 对象。
 - 两份 Swift 文件内容完全相同（用 `#if os(iOS)` 区分 `import Flutter` / `import FlutterMacOS`）。**以后改一份就复制到另一份**，用 `cmp` 核对。
 - `Info.plist`：两个平台都加了 `NSBluetoothAlwaysUsageDescription`（中英文在各自的 `InfoPlist.strings`）；
-  iOS 另加了后台模式 `bluetooth-central`、`bluetooth-peripheral`。缺了这条说明，应用在第一次创建蓝牙对象时会被系统直接终止。
+  缺了这条说明，应用在第一次创建蓝牙对象时会被系统直接终止。
+  **iOS 不声明蓝牙后台模式**（2026-11-20 去掉 `bluetooth-central`、`bluetooth-peripheral`，机主决定）：iPhone 上蓝牙只在 FerryBeam 在前台时可用，
+  被挂起后系统停掉广播和扫描。原因：声明它时，挂起的 iPhone 约每分钟被 Mac 的蓝牙连接叫醒一次（Mac 认为它离线就去连），很费电；
+  后台收消息改靠推送。代价：两台都没网、iPhone 锁屏时，要打开 FerryBeam 才能经蓝牙收到东西。
   部署目标是 iOS 15，不需要旧的 `NSBluetoothPeripheralUsageDescription`。
 - iOS、macOS 正式包编译通过，`BleLink.swift` 没有警告（主管运行）。
 - 独立审查（Opus，没参与实现）对照契约查出 4 处并已改：发起方的链路意外断开不该退避 30 秒（改为立即重新扫描）、
@@ -289,7 +292,7 @@ BLAKE3 derive_key 和只读需要字段的 protobuf 解析）。两份实现靠�
 
 - macOS 端目前**没有开沙盒**（见两个 `.entitlements` 里的注释），所以不需要 `com.apple.security.device.bluetooth`；
   以后若开沙盒，必须加上这一项，否则蓝牙不可用。Hardened Runtime 不需要为蓝牙加例外。
-- 上架时：声明了两个蓝牙后台模式，审核会问用途，回答是"无网络时在用户自己的设备之间传输"，并准备一段演示视频。
+- 上架时：只有推送用的后台模式 `remote-notification`，没有蓝牙后台模式。
 
 ### 2. 真机上测过的（主管实测，Mac 联网 ↔ iPhone 16 飞行模式、开蓝牙，两台事先已配对）
 

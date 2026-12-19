@@ -33,12 +33,11 @@ import Foundation
 /// Bluetooth permission dialog when the user has not decided yet. Nothing
 /// is created before `requestPermission` (or `start` once allowed).
 ///
-/// Background (iOS): written for an app that declares the
-/// `bluetooth-central` and `bluetooth-peripheral` background modes.
-/// Scanning always names the service (required in the background), and
-/// nothing relies on our advertisement being seen while in the background:
-/// iOS then moves the service UUID into the "overflow area", which only
-/// other Apple devices scanning for it can see. No state restoration.
+/// Background (iOS): the app declares no Bluetooth background mode
+/// (2026-11-20: a suspended iPhone kept being woken by other devices
+/// connecting to it), so on iOS Bluetooth only works while FerryBeam is in
+/// the foreground; iOS stops it when the app is suspended. Scanning still
+/// names the service. No state restoration.
 ///
 /// Peripheral side: CoreBluetooth cannot drop a connected central, so
 /// `disconnect` on such a link only abandons it (`linkDown` is reported,
