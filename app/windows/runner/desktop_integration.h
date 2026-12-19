@@ -28,9 +28,20 @@ class DesktopIntegration {
  public:
   // Name of the mutex that marks the running instance, and of the window
   // message a second instance posts to bring the first one forward.
+  // kAppName is the window title (a second instance finds the first by it),
+  // the tray tooltip and the start-with-Windows entry. Test-hook builds are a
+  // separate app, "FerryBeam Dev", that runs next to an installed FerryBeam
+  // (its data directory is chosen in lib/main.dart).
+#ifdef FB_TEST_HOOKS
+  static constexpr wchar_t kInstanceMutex[] =
+      L"Local\\app.ferrybeam.dev.instance";
+  static constexpr wchar_t kShowMessage[] = L"app.ferrybeam.dev.show";
+  static constexpr wchar_t kAppName[] = L"FerryBeam Dev";
+#else
   static constexpr wchar_t kInstanceMutex[] = L"Local\\app.ferrybeam.instance";
   static constexpr wchar_t kShowMessage[] = L"app.ferrybeam.show";
-  static constexpr wchar_t kWindowTitle[] = L"FerryBeam";
+  static constexpr wchar_t kAppName[] = L"FerryBeam";
+#endif
 
   DesktopIntegration(HWND window, flutter::BinaryMessenger* messenger);
   ~DesktopIntegration();

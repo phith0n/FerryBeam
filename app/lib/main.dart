@@ -218,7 +218,8 @@ ExternalLibrary? _bridgeLibrary() {
 /// and how the identity key is protected:
 ///
 /// * Windows: `%LOCALAPPDATA%\FerryBeam` (known folder, resolved in Rust);
-///   DPAPI in Rust.
+///   DPAPI in Rust. Test-hook builds ("FerryBeam Dev", a separate app next
+///   to an installed FerryBeam) use `FerryBeam-dev` beside it, as on macOS.
 /// * Android: app-private `files/ferrybeam` and a Keystore-wrapped
 ///   key-encryption key, both from Kotlin.
 /// * macOS: `~/Library/Application Support/FerryBeam` and a key-encryption
@@ -245,12 +246,12 @@ Future<_NodeEnvironment> _nodeEnvironment(
   final dirs = await defaultDirs();
   final override = options.dataDir;
   final sep = Platform.pathSeparator;
+  final standard =
+      dirs.dataDir ??
+      '${Platform.environment['LOCALAPPDATA'] ?? Directory.systemTemp.path}'
+          '${sep}FerryBeam';
   return _NodeEnvironment(
-    dataDir:
-        override ??
-        dirs.dataDir ??
-        '${Platform.environment['LOCALAPPDATA'] ?? Directory.systemTemp.path}'
-            '${sep}FerryBeam',
+    dataDir: override ?? (kTestHooks ? '$standard-dev' : standard),
     deviceName: Platform.localHostname,
   );
 }

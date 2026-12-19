@@ -71,7 +71,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   window.SetStartHidden(start_hidden);
   Win32Window::Point origin(80, 60);
   Win32Window::Size size(width, height);
-  if (!window.Create(DesktopIntegration::kWindowTitle, origin, size)) {
+  if (!window.Create(DesktopIntegration::kAppName, origin, size)) {
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);

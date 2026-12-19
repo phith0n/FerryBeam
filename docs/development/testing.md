@@ -238,7 +238,7 @@ without touching its data, keys or single-instance lock:
 |---|---|---|
 | Android | `app.ferrybeam.dev` ("FerryBeam Dev", amber icon) | Gradle switches the application ID when it sees `FB_TEST_HOOKS=true`, and refuses any other combination. Launch options arrive in the `fb_args` intent extra; the activity class keeps its `app.ferrybeam` package, so start it as `app.ferrybeam.dev/app.ferrybeam.MainActivity`. |
 | macOS, iOS | `app.ferrybeam.dev` | The `dev` flavour (scheme `dev`, configuration `Release-dev`). Dart refuses to start a hooks build that is not this flavour. On iOS, relative paths in launch options resolve against the app's data container. |
-| Windows | same executable | Only `--data-dir` instances can run beside another instance. |
+| Windows | "FerryBeam Dev" (same `ferrybeam.exe` name) | The runner's `FB_TEST_HOOKS` macro gives it its own single-instance mutex, window title, tray tooltip and start-with-Windows entry, and Dart its own data directory `%LOCALAPPDATA%\FerryBeam-dev`, so it runs next to an installed FerryBeam. Several hooks instances can run side by side only with `--data-dir`. |
 
 Hooks builds never use the official relay or server. **Never give a hooks build to users.**
 

@@ -13,7 +13,7 @@ constexpr UINT_PTR kMenuShow = 1;
 constexpr UINT_PTR kMenuQuit = 2;
 constexpr wchar_t kRunKey[] =
     L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-constexpr wchar_t kRunValue[] = L"FerryBeam";
+constexpr const wchar_t* kRunValue = DesktopIntegration::kAppName;
 // `with:` and a 64-character device id fit with room to spare.
 constexpr size_t kMaxTarget = 80;
 
@@ -65,7 +65,7 @@ bool DesktopIntegration::HandOverToRunningInstance() {
   if (::GetLastError() != ERROR_ALREADY_EXISTS) {
     return false;
   }
-  HWND existing = ::FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", kWindowTitle);
+  HWND existing = ::FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", kAppName);
   if (existing) {
     // Let the first instance take the foreground when it shows itself.
     DWORD process_id = 0;
@@ -96,7 +96,7 @@ void DesktopIntegration::AddTrayIcon() {
       ::GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON,
       ::GetSystemMetrics(SM_CXSMICON), ::GetSystemMetrics(SM_CYSMICON),
       LR_DEFAULTCOLOR));
-  wcsncpy_s(tray_.szTip, L"FerryBeam", _TRUNCATE);
+  wcsncpy_s(tray_.szTip, kAppName, _TRUNCATE);
   tray_added_ = ::Shell_NotifyIconW(NIM_ADD, &tray_) != FALSE;
   if (tray_added_) {
     tray_.uVersion = NOTIFYICON_VERSION_4;
