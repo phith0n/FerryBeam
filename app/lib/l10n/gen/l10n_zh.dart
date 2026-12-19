@@ -128,6 +128,14 @@ class L10nZh extends L10n {
   String get startFailedStorage => '这台设备上保存的数据来自不兼容的旧版本，或者已经损坏，无法打开。';
 
   @override
+  String get startFailedKeychain =>
+      'FerryBeam 没能从这台 Mac 的钥匙串里取到保护设备身份的钥匙。请确认已经登录并解锁了这台 Mac，然后重新打开 FerryBeam。';
+
+  @override
+  String get startFailedIdentityKey =>
+      '这台设备的身份信息和这台 Mac 钥匙串里保存的钥匙对不上，FerryBeam 打不开它。重置过这台 Mac 的钥匙串后可能会这样。你可以让这台 Mac 作为新设备重新开始。';
+
+  @override
   String get resetData => '清除本机数据并重新开始';
 
   @override
@@ -135,6 +143,19 @@ class L10nZh extends L10n {
 
   @override
   String get resetDataBody => '这会删除这台设备的身份、时间线和设置，之后需要和你的其他设备重新配对。已经下载的文件不受影响。';
+
+  @override
+  String get resetAsNewDevice => '清除本机数据，作为新设备重新开始';
+
+  @override
+  String get resetAsNewDeviceTitle => '作为新设备重新开始？';
+
+  @override
+  String get resetAsNewDeviceBody =>
+      '这台 Mac 上 FerryBeam 保存的记录和设置都会清空。之后你的其他设备会把它当作一台新设备，需要重新配对。建议先在另一台设备的设备列表里移除这台 Mac。已经下载的文件留在原处，不受影响。';
+
+  @override
+  String get resetAsNewDeviceConfirm => '清除并重新开始';
 
   @override
   String get clear => '清除';
@@ -463,6 +484,12 @@ class L10nZh extends L10n {
 
   @override
   String get errIdentity => '读不出这台设备的身份信息。';
+
+  @override
+  String get errKeychainUnavailable => '没能从钥匙串里取到保护这台设备身份的钥匙。';
+
+  @override
+  String get errIdentityKeyMismatch => '这台设备的身份信息和钥匙串里保存的钥匙对不上。';
 
   @override
   String get errStorage => '读不出这台设备上保存的数据。';

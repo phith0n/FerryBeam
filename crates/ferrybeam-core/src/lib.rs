@@ -17,6 +17,7 @@ mod disk;
 mod net;
 mod node;
 mod pair;
+mod quarantine;
 mod server_link;
 mod sync;
 mod wire;

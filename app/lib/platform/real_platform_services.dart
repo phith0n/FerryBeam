@@ -10,11 +10,13 @@ import 'package:pasteboard/pasteboard.dart';
 import '../dev/flags.dart';
 import 'platform_services.dart';
 
-/// [PlatformServices] for the real Windows and Android apps.
+/// [PlatformServices] for the real Windows, macOS and Android apps.
 ///
 /// Two small method channels reach code that lives in this repository
-/// (`windows/runner/desktop_integration.cpp`, `android/.../MainActivity.kt`);
-/// the rest goes through plugins. See docs/app.md for why each was chosen.
+/// (`app.ferrybeam/desktop`: `windows/runner/desktop_integration.cpp` and
+/// `macos/Runner/DesktopIntegration.swift`; `app.ferrybeam/android`:
+/// `android/.../MainActivity.kt`); the rest goes through plugins. See
+/// docs/app.md for why each was chosen.
 class RealPlatformServices implements PlatformServices {
   static const _desktop = MethodChannel('app.ferrybeam/desktop');
   static const _android = MethodChannel('app.ferrybeam/android');
@@ -22,7 +24,9 @@ class RealPlatformServices implements PlatformServices {
   final _shares = StreamController<SharedPayload>.broadcast();
 
   @override
-  bool get isDesktop => Platform.isWindows;
+  bool get isDesktop => _desktopOs;
+
+  static bool get _desktopOs => Platform.isWindows || Platform.isMacOS;
 
   @override
   bool get isAndroid => Platform.isAndroid;
@@ -62,8 +66,8 @@ class RealPlatformServices implements PlatformServices {
     );
   }
 
-  /// Launch arguments: `main`'s args on Windows, the `fb_args` intent extra
-  /// on Android.
+  /// Launch arguments: `main`'s args on Windows and macOS (the macOS runner
+  /// passes its command line on), the `fb_args` intent extra on Android.
   ///
   /// Android has no product use for launch options, so without test hooks
   /// the intent extra is never read (Kotlin refuses it as well).
@@ -75,22 +79,41 @@ class RealPlatformServices implements PlatformServices {
     return extra.trim().split(RegExp(r'\s+'));
   }
 
-  /// Android only: where the node lives, the device name, and the
-  /// key-encryption key unwrapped from the Android Keystore
-  /// (`KeyVault.kt`). See `rust/src/keys.rs`.
-  Future<AndroidNodeEnvironment> androidNodeEnvironment() async {
-    final raw = await _android.invokeMapMethod<String, Object?>(
+  /// Android and macOS: where the node lives, the device name, and the
+  /// key-encryption key, unwrapped from the Android Keystore (`KeyVault.kt`)
+  /// or read from the macOS keychain (`KeyVault.swift`). See
+  /// `rust/src/keys.rs`.
+  Future<NativeNodeEnvironment> nativeNodeEnvironment() async {
+    final channel = Platform.isAndroid ? _android : _desktop;
+    final raw = await channel.invokeMapMethod<String, Object?>(
       'nodeEnvironment',
     );
     if (raw == null) {
       throw StateError('nodeEnvironment returned nothing');
     }
-    return AndroidNodeEnvironment(
+    final keychainError = raw['keychainError'] as String?;
+    if (keychainError != null) {
+      debugPrint('FerryBeam: no key-encryption key: $keychainError');
+    }
+    return NativeNodeEnvironment(
       dataDir: raw['dataDir']! as String,
       downloadDir: raw['downloadDir'] as String?,
-      deviceName: raw['deviceName'] as String? ?? 'Android',
+      deviceName:
+          raw['deviceName'] as String? ??
+          (Platform.isAndroid ? 'Android' : Platform.localHostname),
       keyEncryptionKey: raw['keyEncryptionKey'] as Uint8List?,
     );
+  }
+
+  /// macOS: single instance. A second FerryBeam hands over to the first and
+  /// exits (returns false). [separateNode] (a `--data-dir` test instance,
+  /// only in builds with test hooks) runs alongside. Elsewhere: true.
+  Future<bool> claimInstance({required bool separateNode}) async {
+    if (!Platform.isMacOS) return true;
+    return await _desktop.invokeMethod<bool>('claimInstance', {
+          'separate': separateNode,
+        }) ??
+        true;
   }
 
   @override
@@ -104,7 +127,7 @@ class RealPlatformServices implements PlatformServices {
 
   @override
   Future<SharedPayload> readClipboard() async {
-    if (Platform.isWindows) {
+    if (_desktopOs) {
       final files = await Pasteboard.files();
       if (files.isNotEmpty) return SharedPayload(paths: files);
     }
@@ -123,8 +146,9 @@ class RealPlatformServices implements PlatformServices {
         false;
   }
 
-  /// Shown natively on both platforms: a notification on the `arrivals` or
-  /// `actions` channel on Android, a toast through the tray icon on Windows.
+  /// Shown natively: a notification on the `arrivals` or `actions` channel
+  /// on Android, a toast through the tray icon on Windows, a user
+  /// notification on macOS (permission is asked the first time).
   @override
   Future<void> notify(AppNotification notification) async {
     final args = {
@@ -136,7 +160,7 @@ class RealPlatformServices implements PlatformServices {
     try {
       if (Platform.isAndroid) {
         await _android.invokeMethod<void>('notify', args);
-      } else if (Platform.isWindows) {
+      } else if (_desktopOs) {
         await _desktop.invokeMethod<void>('notify', args);
       }
     } on PlatformException catch (e) {
@@ -152,6 +176,8 @@ class RealPlatformServices implements PlatformServices {
   Future<void> reveal(String path) async {
     if (Platform.isWindows) {
       await Process.start('explorer.exe', ['/select,', path]);
+    } else if (Platform.isMacOS) {
+      await Process.start('/usr/bin/open', ['-R', path]);
     }
   }
 
@@ -161,7 +187,7 @@ class RealPlatformServices implements PlatformServices {
     required ValueChanged<bool> onHover,
     required ValueChanged<List<String>> onDrop,
   }) {
-    if (!Platform.isWindows) return child;
+    if (!_desktopOs) return child;
     return DropTarget(
       onDragEntered: (_) => onHover(true),
       onDragExited: (_) => onHover(false),
@@ -175,19 +201,19 @@ class RealPlatformServices implements PlatformServices {
 
   @override
   Future<bool> autostartEnabled() async {
-    if (!Platform.isWindows) return false;
+    if (!_desktopOs) return false;
     return await _desktop.invokeMethod<bool>('getAutostart') ?? false;
   }
 
   @override
   Future<void> setAutostart(bool enabled) async {
-    if (!Platform.isWindows) return;
+    if (!_desktopOs) return;
     await _desktop.invokeMethod<void>('setAutostart', enabled);
   }
 
   @override
   Future<void> quit() async {
-    if (Platform.isWindows) {
+    if (_desktopOs) {
       await _desktop.invokeMethod<void>('quit');
     } else {
       await SystemNavigator.pop();
@@ -200,7 +226,7 @@ class RealPlatformServices implements PlatformServices {
     required String quitLabel,
     required String tooltip,
   }) async {
-    if (!Platform.isWindows) return;
+    if (!_desktopOs) return;
     await _desktop.invokeMethod<void>('configureTray', {
       'show': showLabel,
       'quit': quitLabel,
@@ -231,8 +257,8 @@ class RealPlatformServices implements PlatformServices {
   }
 }
 
-class AndroidNodeEnvironment {
-  const AndroidNodeEnvironment({
+class NativeNodeEnvironment {
+  const NativeNodeEnvironment({
     required this.dataDir,
     required this.deviceName,
     this.downloadDir,
@@ -243,7 +269,8 @@ class AndroidNodeEnvironment {
   final String deviceName;
   final String? downloadDir;
 
-  /// `null` when the Keystore was unusable; the core then falls back to a
-  /// plain key file in app-private storage.
+  /// `null` when the Keystore / keychain was unusable. On Android the core
+  /// then falls back to a plain key file in app-private storage; on macOS
+  /// the bridge refuses to start (`keychain_unavailable`).
   final Uint8List? keyEncryptionKey;
 }

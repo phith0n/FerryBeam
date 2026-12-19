@@ -549,7 +549,7 @@ pub fn info(node: &Node, ctx: &Ctx, init: bool) -> R {
 
 async fn ticket(node: &Node, ctx: &Ctx, yes: bool, timeout: u64) -> R {
     let mut events = node.events();
-    let ticket = node.create_pairing_ticket()?;
+    let ticket = node.create_pairing_ticket().await?;
     if ctx.daemon {
         return Ok(Output::new(
             json!({ "ticket": ticket, "expires_in_secs": 600 }),
@@ -769,6 +769,59 @@ async fn prepare_send(
 /// One-shot `send`: stays online until every member that is online has
 /// downloaded every sent file (`true`), or until no upload of these files
 /// has been active for `idle` / Ctrl-C (`false`).
+/// Who still has to download what, for the one-shot `send`.
+///
+/// Only a finished upload (`UploadProgress` with `Done`) takes a file off a
+/// device's list. A device going offline does *not* count as finished: right
+/// after a one-shot process starts, the receiver's session is often replaced
+/// (both sides dial, one duplicate is closed), which reports the receiver
+/// offline for a moment before it starts downloading. Treating that as
+/// "done" made the sender exit early with `all_downloaded=true` while
+/// nothing had been delivered. A device that really went away is left to
+/// the idle timeout, and the result is then `false`.
+struct DeliveryWait {
+    pending: HashMap<DeviceId, (String, HashSet<ItemId>)>,
+}
+
+impl DeliveryWait {
+    fn new(devices: impl IntoIterator<Item = (DeviceId, String)>, items: &[ItemId]) -> Self {
+        DeliveryWait {
+            pending: devices
+                .into_iter()
+                .map(|(id, name)| (id, (name, items.iter().copied().collect())))
+                .collect(),
+        }
+    }
+
+    /// Takes in one core event.
+    fn apply(&mut self, event: &Event) {
+        if let Event::UploadProgress {
+            item,
+            peer,
+            state: UploadState::Done,
+            ..
+        } = event
+        {
+            if let Some((_, items)) = self.pending.get_mut(peer) {
+                items.remove(item);
+            }
+            self.pending.retain(|_, (_, items)| !items.is_empty());
+        }
+    }
+
+    fn finished(&self) -> bool {
+        self.pending.is_empty()
+    }
+
+    fn name_of(&self, peer: &DeviceId) -> Option<String> {
+        self.pending.get(peer).map(|(n, _)| n.clone())
+    }
+
+    fn waiting_for(&self) -> Vec<String> {
+        self.pending.values().map(|(n, _)| n.clone()).collect()
+    }
+}
+
 async fn wait_uploads(
     node: &Node,
     ctx: &Ctx,
@@ -783,58 +836,53 @@ async fn wait_uploads(
             (i.id, n.unwrap_or_default())
         })
         .collect();
-    let mut pending: HashMap<DeviceId, (String, HashSet<ItemId>)> = node
-        .circle()?
-        .members
-        .into_iter()
-        .filter(|m| !m.is_self && m.state != ConnState::Offline)
-        .map(|m| (m.id, (m.name, names.keys().copied().collect())))
-        .collect();
-    if pending.is_empty() {
+    let ids: Vec<ItemId> = names.keys().copied().collect();
+    let mut wait = DeliveryWait::new(
+        node.circle()?
+            .members
+            .into_iter()
+            .filter(|m| !m.is_self && m.state != ConnState::Offline)
+            .map(|m| (m.id, m.name)),
+        &ids,
+    );
+    if wait.finished() {
         return Ok(false);
     }
     ctx.progress("保持在线，等在线设备下载完（Ctrl-C 退出）…");
     let mut last_activity = Instant::now();
     let mut last_print: HashMap<u64, Instant> = HashMap::new();
     loop {
-        pending.retain(|_, (_, s)| !s.is_empty());
-        if pending.is_empty() {
+        if wait.finished() {
             return Ok(true);
         }
         if node.uploads().iter().any(|u| names.contains_key(&u.item)) {
             last_activity = Instant::now();
         } else if last_activity.elapsed() >= idle {
-            let who: Vec<&str> = pending.values().map(|(n, _)| n.as_str()).collect();
             ctx.progress(format!(
                 "{} 秒内没有设备在下载，退出（尚未下载完：{}）",
                 idle.as_secs(),
-                who.join("、")
+                wait.waiting_for().join("、")
             ));
             return Ok(false);
         }
         tokio::select! {
             ev = events.recv() => match ev {
-                Some(Event::UploadProgress { upload_id, item, peer, state, bytes_sent, total, path }) => {
-                    let Some(name) = names.get(&item) else { continue };
-                    last_activity = Instant::now();
-                    if state == UploadState::Done {
-                        if let Some((_, s)) = pending.get_mut(&peer) {
-                            s.remove(&item);
+                Some(ev) => {
+                    if let Event::UploadProgress { upload_id, item, peer, state, bytes_sent, total, path } = &ev {
+                        if let Some(name) = names.get(item) {
+                            last_activity = Instant::now();
+                            let due = last_print
+                                .get(upload_id)
+                                .is_none_or(|t| t.elapsed() >= Duration::from_secs(2));
+                            if due || *state != UploadState::Sending {
+                                last_print.insert(*upload_id, Instant::now());
+                                let to = wait.name_of(peer).unwrap_or_else(|| peer.short());
+                                ctx.progress(upload_line(name, &to, *state, *bytes_sent, *total, *path));
+                            }
                         }
                     }
-                    let due = last_print
-                        .get(&upload_id)
-                        .is_none_or(|t| t.elapsed() >= Duration::from_secs(2));
-                    if due || state != UploadState::Sending {
-                        last_print.insert(upload_id, Instant::now());
-                        let to = pending.get(&peer).map(|(n, _)| n.clone()).unwrap_or_else(|| peer.short());
-                        ctx.progress(upload_line(name, &to, state, bytes_sent, total, path));
-                    }
+                    wait.apply(&ev);
                 }
-                Some(Event::PeerState { device, state: ConnState::Offline }) => {
-                    pending.remove(&device);
-                }
-                Some(_) => {}
                 None => return Ok(false),
             },
             _ = tokio::time::sleep(Duration::from_millis(500)) => {}
@@ -1017,5 +1065,64 @@ async fn download(
                 ));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn upload_done(item: ItemId, peer: DeviceId) -> Event {
+        Event::UploadProgress {
+            upload_id: 1,
+            item,
+            peer,
+            state: UploadState::Done,
+            bytes_sent: 10,
+            total: 10,
+            path: ConnState::Direct,
+        }
+    }
+
+    #[test]
+    fn a_receiver_going_offline_is_not_a_delivery() {
+        let b = DeviceId::from_bytes([2; 32]);
+        let item = ItemId {
+            author: DeviceId::from_bytes([1; 32]),
+            seq: 4,
+        };
+        let mut wait = DeliveryWait::new([(b, "B".to_string())], &[item]);
+        // What a one-shot sender sees right after it starts: the receiver's
+        // session is replaced and reported offline before any download.
+        wait.apply(&Event::PeerState {
+            device: b,
+            state: ConnState::Offline,
+        });
+        assert!(!wait.finished(), "offline must not count as downloaded");
+        wait.apply(&Event::PeerState {
+            device: b,
+            state: ConnState::Direct,
+        });
+        assert!(!wait.finished());
+        wait.apply(&upload_done(item, b));
+        assert!(wait.finished());
+    }
+
+    #[test]
+    fn every_device_must_finish_every_file() {
+        let author = DeviceId::from_bytes([1; 32]);
+        let (b, c) = (DeviceId::from_bytes([2; 32]), DeviceId::from_bytes([3; 32]));
+        let (one, two) = (ItemId { author, seq: 1 }, ItemId { author, seq: 2 });
+        let mut wait = DeliveryWait::new([(b, "B".into()), (c, "C".into())], &[one, two]);
+        wait.apply(&upload_done(one, b));
+        wait.apply(&upload_done(two, b));
+        assert!(!wait.finished());
+        assert_eq!(wait.waiting_for(), vec!["C".to_string()]);
+        // A device that is not waited for changes nothing.
+        wait.apply(&upload_done(one, DeviceId::from_bytes([9; 32])));
+        wait.apply(&upload_done(one, c));
+        assert!(!wait.finished());
+        wait.apply(&upload_done(two, c));
+        assert!(wait.finished());
     }
 }

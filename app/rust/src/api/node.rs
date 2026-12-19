@@ -476,9 +476,12 @@ impl FbNode {
             Platform::parse_lossy(&config.platform),
         );
         cfg.default_download_dir = config.download_dir.map(PathBuf::from);
-        cfg.key_protector = keys::protector(config.key_encryption_key)?;
+        let protector = keys::protector(config.key_encryption_key)?;
+        cfg.key_protector = protector.inner.clone();
         cfg.enable_mdns = config.enable_mdns;
-        let node = Node::start_shared(cfg).await?;
+        let node = Node::start_shared(cfg)
+            .await
+            .map_err(|e| protector.map_start_error(e.into()))?;
         register(&node);
         Ok(FbNode { node })
     }
@@ -508,8 +511,11 @@ impl FbNode {
         Ok(circle(self.node.circle()?))
     }
 
+    /// Runs on a flutter_rust_bridge worker thread (not inside a runtime),
+    /// so blocking is fine; it waits a few seconds at most for the relay
+    /// right after start-up (see `Node::create_pairing_ticket`).
     pub fn create_pairing_ticket(&self) -> Result<String, FbError> {
-        Ok(self.node.create_pairing_ticket()?)
+        Ok(self.node.block_on(self.node.create_pairing_ticket())?)
     }
 
     pub async fn join(&self, ticket: String) -> Result<(), FbError> {

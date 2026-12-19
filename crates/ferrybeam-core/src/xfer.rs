@@ -753,6 +753,16 @@ async fn serve_stream(
             }
         }
         let want = left.min(CHUNK as u64) as usize;
+        #[cfg(feature = "test-utils")]
+        if let Some(limit) = &inner.cfg.test.send_limit {
+            let end = size - left + want as u64;
+            while end > limit.load(Ordering::Relaxed) {
+                tokio::select! {
+                    _ = inner.shutdown.cancelled() => return Err(Error::Shutdown),
+                    _ = tokio::time::sleep(Duration::from_millis(10)) => {}
+                }
+            }
+        }
         let n = file.read(&mut buf[..want]).await?;
         if n == 0 {
             break;
@@ -1256,6 +1266,29 @@ fn part_path_for(target: &Path) -> PathBuf {
     target.with_file_name(name)
 }
 
+/// Creates `dir` (the download directory plus the sanitized folders of a
+/// received file's `rel_path`) folder by folder. Each folder this call
+/// creates is marked like a received file (macOS quarantine, see
+/// `quarantine`; a no-op elsewhere): a received folder gets the same system
+/// check as the files in it. Folders that already exist and the download
+/// directory itself are never marked. Marking failures are only logged.
+fn create_received_dirs(download_dir: &Path, dir: &Path) -> Result<()> {
+    fs::create_dir_all(download_dir)?;
+    let rel = dir
+        .strip_prefix(download_dir)
+        .map_err(|_| Error::Io("refusing to write outside the download directory".into()))?;
+    let mut current = download_dir.to_path_buf();
+    for component in rel.components() {
+        current.push(component);
+        match fs::create_dir(&current) {
+            Ok(()) => crate::quarantine::mark(&current),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && current.is_dir() => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(())
+}
+
 /// Picks a free target name inside the download directory and reserves it
 /// by creating `<target>.fbpart`.
 fn allocate_part(download_dir: &Path, meta: &FileMeta) -> Result<PathBuf> {
@@ -1266,7 +1299,7 @@ fn allocate_part(download_dir: &Path, meta: &FileMeta) -> Result<PathBuf> {
             "refusing to write outside the download directory".into(),
         ));
     }
-    fs::create_dir_all(&dir)?;
+    create_received_dirs(download_dir, &dir)?;
     for index in 0..10_000u32 {
         let candidate = dir.join(sanitize::numbered_name(&name, index));
         if candidate.symlink_metadata().is_ok() {
@@ -1290,6 +1323,8 @@ fn allocate_part(download_dir: &Path, meta: &FileMeta) -> Result<PathBuf> {
 
 /// Moves a verified partial file to its final name without ever replacing
 /// an existing file: the final name is claimed with `create_new` first.
+/// On macOS the file is marked for the system's check of downloaded files
+/// on the way (see `quarantine`).
 fn finalize_part(part: &Path) -> Result<PathBuf> {
     let dir = part
         .parent()
@@ -1308,6 +1343,11 @@ fn finalize_part(part: &Path) -> Result<PathBuf> {
         {
             Ok(placeholder) => {
                 drop(placeholder);
+                // Marked before the rename, so the final name never holds
+                // the content without the mark (macOS; a no-op elsewhere).
+                // The empty placeholder is marked too.
+                crate::quarantine::mark(&candidate);
+                crate::quarantine::mark(part);
                 if let Err(e) = fs::rename(part, &candidate) {
                     let _ = fs::remove_file(&candidate);
                     return Err(e.into());
@@ -2070,6 +2110,34 @@ mod tests {
             Some(XferStatus::NeedConfirm)
         );
         assert_eq!(sender_hold(d, pd, true, t, t, Relay), None);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn received_folders_are_marked_but_not_the_download_dir() {
+        use crate::quarantine::read_mark;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("downloads");
+        fs::create_dir_all(root.join("existing")).unwrap();
+        allocate_part(&root, &meta("a.txt", Some("existing/new/deeper/a.txt"))).unwrap();
+        assert_eq!(read_mark(&root), None, "download directory is not marked");
+        assert_eq!(
+            read_mark(&root.join("existing")),
+            None,
+            "existing folder is left alone"
+        );
+        for folder in ["existing/new", "existing/new/deeper"] {
+            let mark = read_mark(&root.join(folder)).unwrap_or_default();
+            assert!(
+                mark.starts_with("0081;") && mark.ends_with(";FerryBeam;"),
+                "{folder}: {mark:?}"
+            );
+        }
+        // A download directory created on the way is not marked either.
+        let fresh = tmp.path().join("fresh-downloads");
+        allocate_part(&fresh, &meta("b.txt", Some("x/b.txt"))).unwrap();
+        assert_eq!(read_mark(&fresh), None);
+        assert!(read_mark(&fresh.join("x")).is_some());
     }
 
     fn meta(name: &str, rel: Option<&str>) -> FileMeta {

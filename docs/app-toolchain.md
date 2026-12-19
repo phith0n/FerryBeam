@@ -335,3 +335,28 @@ release 体积：arm64 单 ABI 的 release APK 52 MB；debug APK（三个 ABI、
 | 26 | 中断脚本后再跑，`Remove-Item` 报日志文件被占用 | 残留的 `adb logcat` 子进程；按命令行（含 `logcat`）结束它，不要动 adb server |
 | 27 | `security` 阶段偶尔找不到 `ignoring launch options` | 手机日志环形缓冲在十几秒内就把启动日志冲掉；改为从清数据之后开始流式记录 |
 | 28 | `adb install` 卡住不返回 | 手机弹出 Google Play 保护机制"要发送应用以进行安全检查吗？"，需要用户本人选择；脚本不要替用户点 |
+
+## 8. macOS（2026-11-16）
+
+版本：macOS 15.6（Apple Silicon）、Xcode 26.3、Flutter 3.50.0、CocoaPods 1.17、Rust 1.100（rustup）。
+Flutter 3.50 在 macOS 上混用 Swift Package Manager（四个插件）和 CocoaPods（`ferrybeam_bridge`，cargokit 只提供 podspec），
+构建时会提示 `ferrybeam_bridge` 不支持 SPM，"将来会变成错误"——目前只是警告。
+
+| # | 现象 | 原因 | 解决 |
+|---|---|---|---|
+| 29 | `No signing certificate "Mac Development" found … matching team ID "A7K52JC47D"` | 证书名 "Apple Development: Xiao Gong (A7K52JC47D)" 括号里是个人 ID，团队 ID 是证书的 OU 字段 `365SB2575S`（`security find-certificate -c … -p \| openssl x509 -noout -subject`） | `DEVELOPMENT_TEAM = 365SB2575S`，`CODE_SIGN_IDENTITY = "Apple Development"`，手动签名、无描述文件 |
+| 30 | cargokit 编译它的构建工具时卡住约 12 分钟后失败：`gen_kernel_aot.dart.snapshot … library load disallowed by system policy` | Flutter SDK 的文件带 `com.apple.quarantine`，macOS 拒绝加载这个 dylib 形式的快照；cargokit 每次全新构建都要 `dart compile kernel` | 用户本人去掉了 SDK（真实位置 `/opt/homebrew/share/flutter`）上的隔离属性。新开发机装完 Flutter 后先检查 `xattr …/dart-sdk/bin/snapshots/gen_kernel_aot.dart.snapshot` |
+| 31 | 链接 `ferrybeam_bridge.framework` 失败：`_SCDynamicStoreCreateWithOptions`、`_SCNetworkInterfaceCopyAll` … 找不到 | Rust 静态库依赖的系统框架（`cargo rustc --lib --crate-type staticlib -- --print native-static-libs`）cargokit 的 podspec 没声明 | `macos/Podfile` 的 `post_install` 给这个 pod 加 `-framework SystemConfiguration/Security/CoreFoundation/Foundation -liconv`；`pod install` 每次由 Flutter 自动跑，改 Podfile 即生效 |
+| 32 | Release 包的 entitlements 里出现 `com.apple.security.get-task-allow = true` | 用开发证书签名时 Xcode 默认注入 | Release / Profile 设 `CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO`；`codesign -d --entitlements -` 检查 |
+| 33 | 钥匙串返回 `-34018 A required entitlement isn't present` | 数据保护钥匙串（`kSecUseDataProtectionKeychain`）要求访问组被描述文件授权；只有开发证书、没有描述文件时 app group 也不行 | 改用登录钥匙串 + 访问列表检查（`docs/app.md` 9.2）。以后有 Developer ID 描述文件时可以改回，需要迁移 |
+| 34 | 启动即崩：`-[FerryBeam.AppDelegate applicationDidFinishLaunching:]: unrecognized selector` | 模板外加了 `super.applicationDidFinishLaunching(...)`，`FlutterAppDelegate` 没有实现它 | 不调 super |
+| 35 | 窗口隐藏启动（`--minimized`、第二个实例）时 Dart 根本不运行，节点不启动 | `FlutterViewController(project:)` 自己创建的引擎要等视图显示才运行 | 先 `FlutterEngine(name:project:)` + `run(withEntrypoint:)`，再 `FlutterViewController(engine:…)` |
+| 36 | 第二个实例交接后不退出 | `NSApp.terminate` 要等 Flutter 的退出握手 | 这时什么都没启动，直接 `exit(0)` |
+| 37 | release 构建编了 x86_64，并自动执行了 `rustup target add x86_64-apple-darwin` | Flutter 的 macOS release 是通用二进制（arm64 + x86_64），cargokit 按 `ARCHS` 编 | 接受（Intel Mac 也能用）。这是对工具链的改动，特此说明 |
+| 38 | flutter_rust_bridge 默认加载器在 macOS 上也先找当前目录和环境变量指定的目录 | 同 Windows（`docs/app.md` 第 3 节） | `_bridgeLibrary()` 用包内绝对路径 |
+| 39 | `screencapture -l <窗口号>` 报 `could not create image from window` | 终端没有"屏幕录制"权限（不去改） | 用带钩子的 `--shot` / `--shot-dir`（应用自己渲染，不截屏） |
+| 40 | zsh 里 `log show …` 报 `too many arguments` | `log` 是 zsh 内建命令 | 用 `/usr/bin/log show --predicate 'processID == <pid>'` |
+| 41 | 端到端时系统通知中心出现"FerryBeam 想要发送通知"请求 | 实例在后台收到配对请求，第一次发通知时请求权限（设计如此） | 不影响传输；没人点就一直未决定，通知不显示 |
+| 42 | 测试程序在自建钥匙串里新建的项，读回时没有分区信息 | `SecKeychainCreate` / `security create-keychain` 建的都是旧格式（v256），项没有 `partition_id`；登录钥匙串是 v512 | 分区相关的正常路径只能在登录钥匙串里验证（用 `dev` 风味自己的项）；临时钥匙串用来验证各种"拒绝" |
+| 43 | `SecTrustedApplicationCopyRequirement`、`SecTrustedApplicationValidateWithPath` 编译时找不到 | Security.framework 导出它们（SDK 的 `Security.tbd` 里有），但公开头文件没有声明 | `dlsym` 取 `SecTrustedApplicationCopyRequirement`；取不到时拒绝使用钥匙串项 |
+| 44 | 想让带钩子的包用不同的 Bundle ID，但 Xcode 拿不到 `--dart-define` 的值 | `DART_DEFINES` 里除了我们的还有 Flutter 自己加的一串，xcconfig 无法据此分支 | 用 Flutter 风味：`flutter build macos --flavor dev` 对应方案 `dev` 和配置 `Release-dev`；配置用 xcodeproj gem 从原配置复制，Podfile 的 `project` 映射里加上 `-dev` 配置；Dart 用 `appFlavor` 核对 |

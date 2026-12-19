@@ -153,6 +153,14 @@ class L10nEn extends L10n {
       'The data saved on this device is from an older, incompatible version of FerryBeam, or it is damaged, so it cannot be opened.';
 
   @override
+  String get startFailedKeychain =>
+      'FerryBeam could not get the key that protects this device’s identity from this Mac’s keychain. Make sure you are signed in to this Mac and it is unlocked, then open FerryBeam again.';
+
+  @override
+  String get startFailedIdentityKey =>
+      'This device’s identity does not match the key saved in this Mac’s keychain, so FerryBeam cannot open it. This can happen after the Mac’s keychain was reset. You can start over on this Mac as a new device.';
+
+  @override
   String get resetData => 'Clear this device\'s data and start over';
 
   @override
@@ -161,6 +169,20 @@ class L10nEn extends L10n {
   @override
   String get resetDataBody =>
       'This removes this device\'s identity, timeline and settings. You will pair it with your other devices again. Files you already downloaded are not touched.';
+
+  @override
+  String get resetAsNewDevice =>
+      'Clear this Mac’s data and start over as a new device';
+
+  @override
+  String get resetAsNewDeviceTitle => 'Start over as a new device?';
+
+  @override
+  String get resetAsNewDeviceBody =>
+      'Everything FerryBeam keeps on this Mac will be cleared: its history and settings. Your other devices will then see this Mac as a new device, and you will need to pair it with them again. We suggest removing this Mac from the device list on one of your other devices first. Files you already downloaded stay where they are.';
+
+  @override
+  String get resetAsNewDeviceConfirm => 'Clear and start over';
 
   @override
   String get clear => 'Clear';
@@ -536,6 +558,14 @@ class L10nEn extends L10n {
 
   @override
   String get errIdentity => 'This device’s identity could not be read.';
+
+  @override
+  String get errKeychainUnavailable =>
+      'The key that protects this device’s identity could not be taken from the keychain.';
+
+  @override
+  String get errIdentityKeyMismatch =>
+      'This device’s identity does not match the key saved in the keychain.';
 
   @override
   String get errStorage => 'The data saved on this device could not be read.';

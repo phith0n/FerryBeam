@@ -44,6 +44,14 @@ pub(crate) struct Net {
     pub cancel: CancellationToken,
     /// False under the `Offline` policy: no relay is configured at all.
     pub relay_enabled: bool,
+    /// Every relay this endpoint is configured with (empty when relays are
+    /// off). Members share the configuration, so whichever of these a
+    /// member picked as its home relay, it can be reached through it. See
+    /// [`Net::relays_for`].
+    pub relay_urls: Vec<RelayUrl>,
+    /// When this endpoint started looking for its home relay: its start,
+    /// or the last `network_changed()`. See [`Net::wait_for_relay`].
+    relay_epoch: Mutex<tokio::time::Instant>,
 }
 
 impl std::fmt::Debug for Net {
@@ -303,6 +311,7 @@ async fn start_locked(inner: &Arc<Inner>) -> Result<()> {
     }
     let mode = relay_mode(inner)?;
     let relay_enabled = mode != RelayMode::Disabled;
+    let relay_urls: Vec<RelayUrl> = mode.relay_map().urls();
     let relay_only = relay_only(inner);
 
     // Prefer the ports used last time (IPv4 and IPv6 have separate sockets),
@@ -414,6 +423,8 @@ async fn start_locked(inner: &Arc<Inner>) -> Result<()> {
         router,
         cancel: cancel.clone(),
         relay_enabled,
+        relay_urls,
+        relay_epoch: Mutex::new(tokio::time::Instant::now()),
     });
     *inner.net.write().unwrap_or_else(|e| e.into_inner()) = Some(net.clone());
 
@@ -596,26 +607,159 @@ pub(crate) fn kick(inner: &Inner, device: &DeviceId) {
 }
 
 impl Net {
+    /// The relays to dial a device through: the one it announced last
+    /// (`announced`), then every relay this endpoint is configured with.
+    /// Empty when relays are off.
+    ///
+    /// Why all of them: a device announces a change of its home relay only
+    /// over a connection. When both sides restart (or lose touch) and pick
+    /// different home relays, each would otherwise keep dialing the other's
+    /// old relay and neither finds the other until one of them happens to
+    /// return there (seen with the public relays, where the choice follows
+    /// the measured latency and changes between runs and even within one).
+    /// iroh sends the handshake through every relay it is given; the other
+    /// side answers through the one it was reached on. Costs a connection
+    /// to each configured relay while dialing (iroh closes unused ones after
+    /// a minute); with a single configured relay nothing changes.
+    pub fn relays_for(&self, announced: Option<&str>) -> Vec<RelayUrl> {
+        if !self.relay_enabled {
+            return Vec::new();
+        }
+        let mut out: Vec<RelayUrl> = announced
+            .and_then(|u| u.parse::<RelayUrl>().ok())
+            .into_iter()
+            .collect();
+        for url in &self.relay_urls {
+            if !out.contains(url) {
+                out.push(url.clone());
+            }
+        }
+        out
+    }
+
     /// Everything known about how to reach `device`.
     pub fn peer_addr(&self, inner: &Inner, device: &DeviceId) -> Result<EndpointAddr> {
         let key = device.to_public()?;
-        let mut addrs = Vec::new();
-        if self.relay_enabled {
-            if let Some(url) = inner
-                .store
-                .member(device)?
-                .and_then(|m| m.relay_url)
-                .and_then(|u| u.parse::<RelayUrl>().ok())
-            {
-                addrs.push(TransportAddr::Relay(url));
-            }
-        }
+        let announced = inner.store.member(device)?.and_then(|m| m.relay_url);
+        let mut addrs: Vec<TransportAddr> = self
+            .relays_for(announced.as_deref())
+            .into_iter()
+            .map(TransportAddr::Relay)
+            .collect();
         for addr in inner.store.peer_addrs(device)? {
             if let Ok(sa) = addr.parse::<SocketAddr>() {
                 addrs.push(TransportAddr::Ip(sa));
             }
         }
         Ok(EndpointAddr::from_parts(key, addrs))
+    }
+}
+
+impl Net {
+    /// The network changed: the home relay may have to be found again.
+    pub fn restart_relay_epoch(&self) {
+        *lock(&self.relay_epoch) = tokio::time::Instant::now();
+    }
+
+    /// Waits until the endpoint is connected to its home relay, but not
+    /// past `wait` after the network started (see `relay_epoch`). Returns
+    /// at once when relays are off, or when that moment has passed: a
+    /// device without internet access must not be held up on every
+    /// ticket, and one that is merely slow still gets tickets.
+    pub async fn wait_for_relay(&self, wait: Duration) {
+        if !self.relay_enabled {
+            return;
+        }
+        let deadline = *lock(&self.relay_epoch) + wait;
+        tokio::select! {
+            _ = self.endpoint.online() => {}
+            _ = tokio::time::sleep_until(deadline) => {}
+            _ = self.cancel.cancelled() => {}
+        }
+    }
+
+    /// Connects to `id` for `alpn` using `relay` and `direct` addresses,
+    /// giving the relay a head start.
+    ///
+    /// Why: iroh sends the QUIC handshake to every address it knows for a
+    /// device, and the other side answers on the path its *first* packet
+    /// came in on (noq discards handshake packets from any other address
+    /// until the handshake is confirmed). Direct packets usually win that
+    /// race. If they reach the other device but its answers cannot come
+    /// back (one-way reachability: e.g. office network to guest Wi-Fi),
+    /// the handshake never completes, although the relay works. iroh
+    /// remembers every address it was given for a device (shared by all
+    /// connections to it), so "relay only" works only if the relay is
+    /// tried *before* the direct addresses are handed over.
+    ///
+    /// So: dial with the relay alone; if that has not succeeded after
+    /// `head_start` (or failed outright), dial the direct addresses as
+    /// well; the first connection wins. Without a relay or without direct
+    /// addresses this is a plain dial. A relay path is upgraded to a
+    /// direct one by iroh afterwards when a direct path works both ways.
+    pub async fn connect_relay_first(
+        &self,
+        id: iroh::PublicKey,
+        relays: Vec<RelayUrl>,
+        direct: Vec<SocketAddr>,
+        alpn: &[u8],
+        head_start: Duration,
+        timeout: Duration,
+    ) -> std::result::Result<Connection, String> {
+        const TIMED_OUT: &str = "connection attempt timed out";
+        let deadline = tokio::time::Instant::now() + timeout;
+        let direct_addr =
+            EndpointAddr::from_parts(id, direct.iter().map(|a| TransportAddr::Ip(*a)));
+        let relay_addr =
+            EndpointAddr::from_parts(id, relays.iter().cloned().map(TransportAddr::Relay));
+        let direct_addr = match (relays.is_empty(), direct.is_empty()) {
+            (false, false) => direct_addr,
+            (no_relay, _) => {
+                let addr = if no_relay { direct_addr } else { relay_addr };
+                return match tokio::time::timeout_at(deadline, self.endpoint.connect(addr, alpn))
+                    .await
+                {
+                    Ok(r) => r.map_err(|e| e.to_string()),
+                    Err(_) => Err(TIMED_OUT.into()),
+                };
+            }
+        };
+        let relay_dial = self.endpoint.connect(relay_addr, alpn);
+        tokio::pin!(relay_dial);
+        let mut relay_err: Option<String> = None;
+        tokio::select! {
+            r = &mut relay_dial => match r {
+                Ok(conn) => return Ok(conn),
+                Err(e) => relay_err = Some(e.to_string()),
+            },
+            _ = tokio::time::sleep_until((tokio::time::Instant::now() + head_start).min(deadline)) => {}
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Err(TIMED_OUT.into());
+        }
+        debug!(
+            relay_failed = relay_err.is_some(),
+            "dialing the direct addresses too"
+        );
+        let direct_dial = self.endpoint.connect(direct_addr, alpn);
+        tokio::pin!(direct_dial);
+        let mut direct_err: Option<String> = None;
+        loop {
+            tokio::select! {
+                r = &mut relay_dial, if relay_err.is_none() => match r {
+                    Ok(conn) => return Ok(conn),
+                    Err(e) => relay_err = Some(e.to_string()),
+                },
+                r = &mut direct_dial, if direct_err.is_none() => match r {
+                    Ok(conn) => return Ok(conn),
+                    Err(e) => direct_err = Some(e.to_string()),
+                },
+                _ = tokio::time::sleep_until(deadline) => return Err(TIMED_OUT.into()),
+            }
+            if let (Some(r), Some(d)) = (&relay_err, &direct_err) {
+                return Err(format!("{d} (over the relay: {r})"));
+            }
+        }
     }
 }
 

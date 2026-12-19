@@ -34,7 +34,7 @@ async fn accepting_and_shutting_down_at_once_completes_the_pairing() {
         let a = Peer::start("alpha", Opts::relay(&relay)).await;
         let b = Peer::start("beta", Opts::relay(&relay)).await;
         let mut a_events = a.events();
-        let ticket = a.create_pairing_ticket().unwrap();
+        let ticket = a.create_pairing_ticket().await.unwrap();
         let host = async {
             let request = next_request(&mut a_events).await;
             a.respond_pairing(request, true).unwrap();
@@ -64,7 +64,7 @@ async fn respond_pairing_wait_reports_how_the_answer_fared() {
     let mut a_events = a.events();
 
     // Refusal: resolves once it was sent; the joiner sees the refusal.
-    let ticket = a.create_pairing_ticket().unwrap();
+    let ticket = a.create_pairing_ticket().await.unwrap();
     let host = async {
         let request = next_request(&mut a_events).await;
         a.respond_pairing_wait(request, false).await
@@ -76,7 +76,7 @@ async fn respond_pairing_wait_reports_how_the_answer_fared() {
 
     // Acceptance: resolves after the joiner confirmed, i.e. the joiner has
     // already adopted the circle when the host's call returns.
-    let ticket = a.create_pairing_ticket().unwrap();
+    let ticket = a.create_pairing_ticket().await.unwrap();
     let host = async {
         let request = next_request(&mut a_events).await;
         let result = a.respond_pairing_wait(request, true).await;
@@ -199,7 +199,7 @@ async fn half_finished_pairing_is_reported_and_repaired_by_pairing_again() {
     let b_id = DeviceId::from(b_key.public());
 
     let mut a_events = a.events();
-    let ticket = PairingTicket::decode(&a.create_pairing_ticket().unwrap()).unwrap();
+    let ticket = PairingTicket::decode(&a.create_pairing_ticket().await.unwrap()).unwrap();
     let raw = raw_endpoint(&relay, b_key, Vec::new()).await;
     let addrs = ticket.direct_addrs.iter().copied().map(TransportAddr::Ip);
     let conn = raw
@@ -375,7 +375,10 @@ async fn uploads_are_visible_on_the_sending_side() {
     use ferrybeam_core::UploadState;
     let relay = relay().await;
     let total = 6 * MB as u64;
-    let a = Peer::start("alpha", Opts::relay(&relay).slow_send(40)).await;
+    // 24 chunks of 256 KiB with a pause of 100 ms after each: the upload
+    // takes at least 2.4 s however fast the machine is, which leaves room
+    // for at least two progress events (one per 0.5 s while bytes flow).
+    let a = Peer::start("alpha", Opts::relay(&relay).slow_send(100)).await;
     let b = Peer::start("beta", Opts::relay(&relay)).await;
     pair(&a, &b).await;
     assert!(a.uploads().is_empty());
@@ -475,7 +478,15 @@ async fn finished_file_remembers_its_path() {
     b.wait_file(id, FileState::Done).await;
     let item = b.file(id);
     assert_eq!(item.done_path, Some(ConnState::Direct));
-    assert_eq!(item.path, ConnState::Offline, "nothing is running any more");
+    // The download task records `Done` before it leaves the registry that
+    // `path` is read from, so `path` may still say `Direct` for a moment
+    // (seen on a loaded machine). It must settle to `Offline`.
+    let settled = wait_until(LONG, || b.file(id).path == ConnState::Offline).await;
+    assert!(
+        settled,
+        "nothing is running any more: {:?}",
+        b.file(id).path
+    );
     let b = b.stop().await.start().await;
     assert_eq!(b.file(id).done_path, Some(ConnState::Direct));
     let json = serde_json::to_value(b.item(id).unwrap().unwrap()).unwrap();

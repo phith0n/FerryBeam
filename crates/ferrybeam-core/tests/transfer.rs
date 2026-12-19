@@ -2,7 +2,13 @@
 
 mod common;
 
-use std::time::Duration;
+use std::{
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
 
 use common::*;
 use ferrybeam_core::{ConnState, Error, Event, FileState, Settings};
@@ -286,16 +292,29 @@ async fn download_resumes_after_the_receiver_restarts() {
 async fn download_resumes_after_the_sender_restarts() {
     let relay = relay().await;
     let total = 6 * MB;
-    let a = Peer::start("alpha", Opts::relay(&relay).slow_send(40)).await;
+    // The sender serves the first 3 MiB only, whatever the machine's speed,
+    // and is stopped while it waits to go on.
+    let limit = Arc::new(AtomicU64::new(3 * MB as u64));
+    let a = Peer::start("alpha", Opts::relay(&relay).send_limit(&limit)).await;
     let b = Peer::start("beta", Opts::relay(&relay)).await;
     pair(&a, &b).await;
     let src = a.dir().join("backup.tar");
     make_file(&src, total, 43);
     let id = a.send_files(vec![src.clone()]).await.unwrap()[0];
 
-    let ok = wait_until(LONG, || b.bytes_done(id) >= 2 * MB as u64).await;
+    // The receiver records its progress only while bytes flow, so look at
+    // the partial file itself.
+    let ok = wait_until(LONG, || {
+        part_files(&b.downloads())
+            .first()
+            .and_then(|p| std::fs::metadata(p).ok())
+            .is_some_and(|m| m.len() >= 2 * MB as u64)
+    })
+    .await;
     assert!(ok);
     let a_stopped = a.stop().await;
+    // After its restart the sender serves the rest.
+    limit.store(u64::MAX, Ordering::Relaxed);
     // The receiver notices, keeps what it has and waits.
     b.wait_file(id, FileState::WaitingPeer).await;
     let parts = part_files(&b.downloads());
@@ -571,4 +590,39 @@ async fn content_from_any_source_is_checked_against_the_signed_hash() {
     c.download(id).unwrap();
     c.wait_file(id, FileState::Done).await;
     assert_eq!(hash(&c.file(id).local_path.unwrap()), hash(&src));
+}
+
+/// macOS: a received file carries the quarantine mark (so the system checks
+/// it before it is opened, as for browser downloads); the sender's own file
+/// and the node's data files do not.
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn received_files_are_quarantined_on_macos() {
+    fn quarantine(path: &std::path::Path) -> Option<String> {
+        let out = std::process::Command::new("/usr/bin/xattr")
+            .args(["-p", "com.apple.quarantine"])
+            .arg(path)
+            .output()
+            .expect("run xattr");
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    }
+    let relay = relay().await;
+    let a = Peer::start("alpha", Opts::relay(&relay)).await;
+    let b = Peer::start("beta", Opts::relay(&relay)).await;
+    pair(&a, &b).await;
+    let src = a.dir().join("Installer.pkg");
+    make_file(&src, 300 * KB, 77);
+    let id = a.send_files(vec![src.clone()]).await.unwrap()[0];
+    b.wait_file(id, FileState::Done).await;
+    let got = b.file(id).local_path.unwrap();
+    let mark = quarantine(&got).expect("received file is quarantined");
+    let fields: Vec<&str> = mark.split(';').collect();
+    assert_eq!(fields.len(), 4, "{mark}");
+    assert_eq!(fields[0], "0081");
+    assert!(u64::from_str_radix(fields[1], 16).is_ok(), "{mark}");
+    assert_eq!(fields[2], "FerryBeam");
+    assert_eq!(quarantine(&src), None, "the sender's file is left alone");
+    assert_eq!(quarantine(&b.dir().join("ferrybeam.db")), None);
 }

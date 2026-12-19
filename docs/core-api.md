@@ -102,7 +102,7 @@ impl NodeConfig { pub fn new(data_dir, device_name, platform) -> Self }   // 其
 ```
 
 `Tuning` 的默认值：`relay_confirm_threshold` 20 MiB；`ticket_ttl` 10 分钟；`pairing_response_timeout` 120 秒；
-`pairing_max_failures` 5；`dial_timeout` 20 秒；`reconnect_min` 0.5 秒、`reconnect_max` 30 秒（指数退避）；
+`pairing_max_failures` 5；`dial_timeout` 20 秒；`ticket_relay_wait` 5 秒（出票据时等中转的上限，见 5.3）；`pairing_relay_head_start` 5 秒（加入时先只走中转的时长，见 11.5）；`reconnect_min` 0.5 秒、`reconnect_max` 30 秒（指数退避）；
 `relay_grace` 15 秒（见 11.4）；`max_concurrent_downloads` 4；`event_capacity` 1024。
 磁盘保护（见 11.7）：`max_file_size` 64 GiB（单个文件的硬上限，超过的一律不下载，手动也不行）；`min_free_space` 1 GiB
 （下载完成后必须仍留出的空间，实际取它与所在卷容量 1/10 中较小者）；`stale_part_after` 7 天（启动时清理多久没变化的 `.fbpart`）。
@@ -114,6 +114,18 @@ impl NodeConfig { pub fn new(data_dir, device_name, platform) -> Self }   // 其
 中转地址的优先级：策略为 `Offline` → 不配置任何中转；否则 设置里的 `relay_url` → `default_relays` → iroh 公共中转。
 核心库只用 iroh 的 `presets::Minimal`，**不启用** n0 的 DNS / pkarr 地址发布，设备地址只通过票据、`DeviceInfo` 操作、
 mDNS 和"上次直连地址"传播。
+
+**中转的配置约定**：同一个圈里的设备应当使用**同一组**中转（同一个 `default_relays` 或都用 iroh 公共中转）。拨号时核心库经过
+"对方最近宣告的中转 + 本机配置的全部中转"（11.5），所以只要对方的 home relay 在这组里，双方各自换了中转也能找到彼此。
+生产环境建议只配**一个**官方中转地址：此时不存在"双方选了不同中转"的问题，也没有额外的中转连接。
+- **代价（配置多个中转时）**：每次拨号都会经过每个配置的中转（开发期的 iroh 公共中转是 4 个），对每个中转各建一条连接。
+  某个成员离线期间，同步每隔最多 `reconnect_max`（30 秒）重拨一次，所以这些连接会一直在（大多闲置）；拨号停止后，没有流量的
+  中转连接由 iroh 在 60 秒后关闭（iroh 1.4.1 `RELAY_INACTIVE_CLEANUP_TIME`）。在手机上这意味着成员长期离线时多几条常驻连接，
+  有额外的耗电和流量；每个配置的中转也都会持续看到"本机 IP + 本机在找哪台设备"。只配一个中转时没有这些额外代价。
+- **隐私**：只接触**本机配置的**中转（加上对方自己宣告的那一个），也就是自家运营或用户自己填的中转，不新增任何第三方。中转本来就能看到
+  连接到它的设备 ID 和每个包要送给哪个设备 ID；多经过几个中转只是让同一组中转都看到"这台设备在找那台设备"。不启用 n0 的 DNS / pkarr 地址发布。
+- 用户在高级设置里填了**不同的**自建中转时，只能靠对方宣告的地址；对方断开期间换了自建中转，要等它主动连过来（或经服务端信箱收到它的
+  `DeviceInfo`）。
 
 ## 4. 数据类型
 
@@ -241,9 +253,18 @@ JSON 例：
 
 ### 5.3 配对
 
-`fn create_pairing_ticket(&self) -> Result<String>`
+`async fn create_pairing_ticket(&self) -> Result<String>`（**第九次会话由同步改为 `async`**）
 生成票据 `ferrybeam:pair:<base64url>`，内含本机 ID、当前中转地址、最多 8 个直连地址（局域网地址优先）、16 字节一次性密钥、
-过期时间（10 分钟）。同时作为文字和二维码展示。票据只在内存里，进程退出即失效；一次只保留最近 8 张；
+过期时间（10 分钟）。同时作为文字和二维码展示。
+
+**会等中转，但有上限**：节点启动后要 0.5–3 秒才选定并连上自己的中转；在那之前出的票据只有局域网地址，跨网络加入必然
+`pairing_unreachable`。所以本方法先等"已连上中转"，但最多等到**网络开始工作后** `ticket_relay_wait`（默认 5 秒）为止——
+"网络开始工作"指节点启动、中转策略变更（端点重建）或最近一次 `network_changed()`。过了这个时刻就立即返回、用当时已知的信息出票据
+（没网时票据里就没有中转地址，只能同网配对）。所以：刚启动就点"添加设备"最多多等几秒；没网的设备只有启动后的头几秒会等，之后每次都立即返回；
+`Offline` 策略下从不等待。已经选定但还没连上的中转也会写进票据。
+从没有异步运行时的线程调用用 `node.block_on(node.create_pairing_ticket())`（应用桥接层就是这样做的）。
+界面不需要为此做任何事。可选的改进：显示票据期间若收到 `circle_changed` 且 `device().relay_url` 从无变有（启动时没网、后来连上了），
+可以重新调用本方法刷新二维码（旧票据仍然有效，直到过期或被用掉）。票据只在内存里，进程退出即失效；一次只保留最近 8 张；
 用对一次即作废（即使随后被拒绝）；密钥连续错 5 次，所有未用票据作废。
 **票据是机密，不要写日志。** 可用 `ferrybeam_core::ticket::PairingTicket::decode` 解析查看（其 `Debug` 输出已隐去密钥）。
 
@@ -368,7 +389,7 @@ pub enum UploadState { Sending, Done, Aborted }     // JSON：sending / done / a
 
 `async fn network_changed(&self)`
 通知核心库"设备网络变了"。Android 上 iroh 无法自己感知网络切换，平台层应在连接变化回调里调用。
-内部调用 iroh 的 `Endpoint::network_change()` 重新探测网络，并立即重试所有离线成员；配置了服务端时还会立即读一次信箱、
+内部调用 iroh 的 `Endpoint::network_change()` 重新探测网络，并立即重试所有离线成员；`create_pairing_ticket` 等中转的时间窗从此刻重新计算；配置了服务端时还会立即读一次信箱、
 立即重试未完成的登记和待投递队列（不等退避）。随时可调，多调无害。
 
 ### 5.9 服务端：推送与信箱
@@ -699,13 +720,52 @@ nonce 全零（每个信封的密钥都是新的）；附加数据 = `"ferrybeam
 
 - 对每个成员维持一条长期的同步连接（断开后 0.5 秒起指数退避到 30 秒重拨；mDNS 发现对方或 `network_changed()` 时立即重拨）。
 - 文件传输用按需建立的另一条连接，空闲 30 秒后关闭。
-- 拨号地址来源：对方 `DeviceInfo` 里的中转地址（非 `Offline` 时）、记住的最近 8 个直连地址、票据里的地址、mDNS（服务名 `ferrybeam`）。
+- 拨号地址来源：对方 `DeviceInfo` 里的中转地址（非 `Offline` 时）、记住的最近 8 个直连地址、mDNS（服务名 `ferrybeam`）。
+  "记住的直连地址"只来自**真正走通过的路径**（连接上已建立的直连路径）；票据里的直连地址只用于那一次配对，**不再记住**（第九次会话起），
+  原因见下一条。
+- **经过所有已知中转拨号（第十次会话）**：中转地址部分是"对方最近在 `DeviceInfo` 里宣告的中转 + 本机配置的全部中转"（去重），
+  不再只用宣告的那一个。原因：设备只在**已有连接上**宣告自己换了中转；双方都重启（或失联期间）各自换了 home relay 时，
+  每一方都拨对方的旧中转，谁也找不到谁，直到某一方偶然回到对方记得的中转（真机实测：手机重启后从 usw1 换到 euc1，Mac 重启后从 euc1
+  换到 aps1 / usw1，双方各拨了 5 分钟的旧中转，直到手机的 home relay 偶然切回 usw1 才连上）。iroh 会把握手同时经过给它的每个中转发出，
+  对方从哪个中转收到就从哪个回。加入时（`join`）票据带中转的话也一样：票据里的中转 + 本机配置的全部中转；票据不带中转则只拨直连地址。
+- **加入时先走中转（第九次会话）**：票据既有中转地址又有直连地址时，`join` 先只用中转拨号；`pairing_relay_head_start`（默认 5 秒）内没连上
+  （或中转那一路直接失败）才同时拨直连地址，先连上的为准。总时限仍是 `dial_timeout`。用中转连上后，iroh 会自己打洞，
+  直连路径真正双向可用时自动升级为直连。票据里只有一种地址时照旧直接拨。
+  原因（iroh 1.4.1 / noq-proto 1.4.0 的行为）：iroh 把 QUIC 握手包同时发往它知道的对方的**所有**地址；对方的 QUIC 只在**第一个到达的握手包**
+  所在的路径上应答，握手完成前从其他地址来的包一律丢弃。直连包通常先到。如果直连地址"能到达对方、但对方的回包回不来"（单向可达，
+  例如公司网 → 访客 Wi-Fi），握手就卡死在这条路径上直到超时，中转明明可用也用不上。iroh 对同一设备的已知地址是所有连接共享、
+  而且会保留（空闲 60 秒后才忘），所以"只走中转"只有在直连地址**交给 iroh 之前**先试才有效——这就是先中转、后直连的原因。
+  代价：没有外网、但票据里有中转地址时（出票据的一方当时能上网、加入方不能），加入要多等 `pairing_relay_head_start`。
+- **普通连接（同步、文件传输）没有改拨号方式**，仍是一次把中转和记住的直连地址都交给 iroh。单向可达的直连地址仍会让**这一方的**拨号
+  卡到 `dial_timeout`；但成员两端都会互相拨号，反方向的拨号（它发往这边的直连包被丢弃，于是握手落在中转上）能连上，连上之后两端都选中这条中转路径，
+  这一方之后的拨号也只走它。所以影响是"可能要等对方拨过来"，不会一直连不上；对方不在线（例如手机进程未运行）时本来也连不上。
+  单向地址不再从票据进入"记住的地址"，所以配对引入的这类地址不会留下来。没有改成"先中转"的理由：同网无外网的设备每次新建连接都要多等，
+  而且已知地址会被 iroh 保留，重试时先中转也无效。
 - 本机使用的中转地址变化时自动写一条 `DeviceInfo` 操作；重启后中转没变就不写（有测试）。
   用 iroh 公共中转时，每次启动选中的"最近中转"可能不同，那时会多一条 `DeviceInfo`。
 - 对端进程崩溃后立即重启、或对端换了网络：新连接到达时按 10.3 的规则立即（至多 2 秒探测）接管，不等旧连接超时。
 - 监听端口（IPv4 和 IPv6 各一个）记在数据库里，重启后复用，所以别的设备记住的直连地址在重启后仍然有效；端口被占用时换新端口。
 - 握手发现对端重启过（`instance` 变了）时，除替换同步会话外，还立即关闭重启前留下的传输连接。原因见第 15 节"对端重启后升回直连慢"：
   iroh 的选中路径由到同一设备的所有连接共享，残留连接会把它钉在对端的旧地址上，新连接因此没有选中路径、被本库按保守规则判为中转。
+
+### 11.5a 收到的文件在 macOS 上带隔离标记（第九次会话）
+
+macOS 上，下载完成、校验通过的文件在改名到最终文件名**之前**被加上扩展属性 `com.apple.quarantine`，值为
+`0081;<十六进制 Unix 秒>;FerryBeam;`（扩展属性跟着文件走，改名后仍在，所以最终文件名从出现起就带标记；
+改名前先占位的空文件也带标记）。效果与浏览器下载相同：用户第一次打开收到的 `.pkg` / `.dmg` / 应用 / 宏文档时由系统（Gatekeeper）检查并询问。
+带文件夹的条目（`rel_path` 里有目录）：为它在下载目录里**新建**的每一层文件夹，建好后立即打同样的标记
+（`xfer::create_received_dirs`）；已经存在的文件夹和下载目录本身不标。这样收到的整个文件夹（例如里面是一个 `.app` 包）
+与里面的文件一样经过系统检查。
+只标收到的文件和为它们新建的文件夹（下载目录里），发送方的源文件、数据库等内部文件不标。其他平台什么也不做（iOS 另议）。
+**打标失败**（例如下载目录在不支持扩展属性的文件系统上）只记一条警告日志，文件**照常落地**、条目照常 `done`——
+和浏览器的做法一致：标记是给系统检查用的提示，不是下载成功的条件。
+**标记值 `0081` 的含义**（标志位按十六进制）：`0x0001` = 这是下载来的文件；`0x0080` = Foundation 自己写隔离标记时也带的位
+（苹果没有公开文档，这里照 Foundation 的实际写法）。两者合起来 `0x0081`。其余三段：十六进制 Unix 秒（打标时间）、
+来源程序名 `FerryBeam`、事件 UUID（留空，因为不写用户的隔离事件数据库）。
+标志位的选择（在 macOS 15 上用 Foundation 的 `NSURLQuarantinePropertiesKey` 读回、并让 Foundation 自己写一次对照）：
+Foundation 自己写的是 0x0281（多出的 0x0200 对应它记在用户隔离事件数据库里的记录，我们不写数据库）；
+0x0002 会让系统把它报告为"沙盒应用"产生的隔离（`LSQuarantineTypeSandboxed`），本应用不是沙盒应用，所以不用部分浏览器写的 `0083`；
+0x0040 表示"用户已同意打开"，带上它系统就当作没有隔离，所以不设（用户第一次打开并同意后由系统加上）。
 
 ### 11.6 续传
 
@@ -741,7 +801,7 @@ async fn main() -> ferrybeam_core::Result<()> {
     println!("我是 {}", node.device()?.id);
 
     // 作为发起方：生成票据并自动接受第一个请求
-    println!("{}", node.create_pairing_ticket()?);
+    println!("{}", node.create_pairing_ticket().await?);
     // 作为加入方则是：node.join("ferrybeam:pair:…").await?;
 
     let id = node.send_text("hello")?;
@@ -776,7 +836,7 @@ async fn main() -> ferrybeam_core::Result<()> {
 |---|---|
 | `init [--name]` | `Node::is_initialized` 检查后 `Node::start`，打印 `device()` |
 | `info` | `device()` + `circle().id` + `settings()` |
-| `ticket` / `pair` | `create_pairing_ticket()`，然后保持运行等 `PairingRequest`（票据只在本进程存活期间有效） |
+| `ticket` / `pair` | `create_pairing_ticket().await`（刚启动时最多等几秒中转，见 5.3），然后保持运行等 `PairingRequest`（票据只在本进程存活期间有效） |
 | `join <ticket>` | `join()`，成功后 `wait_synced` |
 | `confirm <id> [--reject]` | `pending_pairing_requests()` / `respond_pairing()`（只能在持有该节点的进程里，见下） |
 | `devices` | `circle()` |
@@ -800,6 +860,7 @@ async fn main() -> ferrybeam_core::Result<()> {
 - 事件：桥接层起一个任务 `while let Some(ev) = events.recv().await { sink.add(ev) }`，把 `Event` 映射成 Dart 的 sealed class。
   `Lagged` 映射成"全量刷新"。
 - `FerryBeamBackend` 的方法与第 5 节一一对应；同步方法在 FRB 里声明成普通（会在 FRB 线程池执行）或 `async` 都可以。
+  `create_pairing_ticket` 是 `async`：桥接层可以保持普通函数、内部 `node.block_on(node.create_pairing_ticket())`（FRB 线程池的线程不在运行时里，可以阻塞），也可以改成 `async` 后重新生成绑定；Dart 侧本来就是 `Future`，不用改。
 - 本地化：`Error::code().as_str()`、`Event::Error.code`、`FileItem.error_code` 都是同一套稳定的码。
 - Android：网络切换回调里调 `network_changed()`；申请组播锁后 mDNS 才能工作；`download_dir` 设为公共下载目录下的 `FerryBeam`。
 - Android 推送：拿到 FCM 令牌时（首次启动、`onNewToken`）调 `set_push_token(Some(令牌))`；用户关闭推送或注销时调 `set_push_token(None)`。
@@ -959,8 +1020,46 @@ async fn main() -> ferrybeam_core::Result<()> {
 
 ## 15. 状态
 
-更新时间：第三轮审查后的收紧（第八次会话）。以下各小节按时间倒序，较早的小节里的测试数量和规则描述是当时的；
+更新时间：双方换了中转后找不到彼此（第十次会话）。以下各小节按时间倒序，较早的小节里的测试数量和规则描述是当时的；
 **成员模型以第 13 节为准，第六、第七次会话小节里描述的机制（担保、散落准入、尾部、`not_synced`）已被取代。**
+
+**双方换了中转后找不到彼此（第十次会话）——线上格式、数据库布局、公开接口都不变**
+
+- 现象（真机）：两端重启后各自选了对方不知道的 home relay，互相拨对方的旧中转 5 分钟连不上。根因：中转变化只在已有连接上宣告。
+- 修法：拨号（同步、文件传输、加入）经过"对方宣告的中转 + 本机配置的全部中转"（11.5）。中转的配置约定见第 3 节。
+- 没有采用的方向：打开 n0 的 DNS / pkarr 地址发布（会把设备公钥和地址发布到第三方，违反"不依赖第三方地址查询服务"）；
+  经服务端交换最新地址（没有服务端时仍然找不到，且增加服务端职责）；让 home relay 尽量沿用上次的（iroh 1.4 按测得的延迟选择，
+  没有可用的配置项）。
+- 测试：`tests/paths.rs` 新增 `devices_find_each_other_after_both_changed_relays`（两个本地中转、只走中转的两台设备在第一个中转上配对，
+  第一个中转停掉后两端重启到第二个中转，各自记得的对方中转都是旧的）：修复前 30 秒内连不上（失败），修复后通过。
+  `pairing_falls_back_to_the_direct_address_when_the_relay_is_dead` 改为加入方自己也连不上任何中转（否则现在会经本机配置的中转连上），
+  并断言确实先等了中转。
+- 结果（macOS）：`tests/paths.rs` 连跑 3 次通过；四个 crate 的 `cargo test` 通过，clippy、fmt 通过；命令行端冒烟 9/9。
+  第一次全量运行时 `pairing_sync` 的 `mutual_removal_is_exchanged_in_the_handshake_and_takes_both_out` 失败过一次（30 秒内成员名单没收敛），
+  单跑 4 次、整个文件跑 3 次、再次全量运行都通过。这个测试只配了一个中转，本次改动不改变它的拨号地址，所以判断是原有的偶发失败，原因没查。
+
+**配对连接性修复与 macOS 隔离标记（第九次会话）——线上格式、数据库布局不变；公开接口有一处变化**
+
+起因：Mac（公司内网）与 Android 真机（访客 Wi-Fi）端到端测试里的两个配对问题。
+
+- 刚启动时出的票据没有中转地址：`create_pairing_ticket` 改为 `async`，先等连上中转，最多等到网络开始工作后 `ticket_relay_wait`（5 秒）（5.3）。
+  新增 `Tuning::ticket_relay_wait`。`network_changed()` 重新开始这段时间窗。
+- 网络单向可达时配对失败：根因是 iroh 把握手包发往所有已知地址、对方只在第一个到达的包所在路径上应答（noq-proto 1.4.0
+  `Connection::early_discard_packet`：握手确认前，来自其他地址的包按 "unrecognized peer" 丢弃；iroh 1.4.1
+  `socket/remote_map/remote_state.rs` 的 `handle_msg_send_datagram`：没有选中路径时发往全部已知地址）。
+  `join` 改为先只走中转、`pairing_relay_head_start`（5 秒）后再加直连（11.5）。新增 `Tuning::pairing_relay_head_start`。
+  加入方不再把票据里的直连地址记为"记住的地址"，只记真正走通的路径。普通连接的拨号方式不变，影响见 11.5。
+- macOS 上收到的文件加隔离标记（11.5a）。
+- 测试用开关：`TestOptions::send_limit`（发送方只发到给定偏移，可在运行中调高）。
+- 公开接口：`Node::create_pairing_ticket` 由同步改为 `async`。命令行端已加 `.await`；应用桥接层改为 `node.block_on(...)`（不需要重新生成绑定，Dart 侧不变）。
+- 测试：新增 `tests/paths.rs`（7 个：单向可达 / 黑洞直连地址时配对走中转、票据的中转不可达时退回直连、单向地址不被记住、
+  刚启动的票据带中转、`Offline` 不等待、中转不可达时等待有上限且 `network_changed` 重新计时）；`quarantine` 单元测试 3 个、
+  `tests/transfer.rs` 新增 macOS 隔离标记的端到端测试 1 个。`uploads_are_visible_on_the_sending_side` 改用 100 毫秒的发送间隔（上传时间有下限，
+  不依赖机器速度）；`download_resumes_after_the_sender_restarts` 改用 `send_limit` 让发送方停在 3 MiB 处、看 `.fbpart` 的实际长度。
+- 四个 crate 的 `cargo test` 全部通过，上面两个改过的测试各连跑 5 次通过；clippy、fmt 无问题；应用桥接层 `cargo check` 通过。
+  命令行端冒烟（macOS）：完整跑 4 次，3 次 9/9；1 次第 8 项（one-shot 发送后接收方 60 秒内没有开始下载）失败，单独重跑通过。原因未查，
+  不确定是否与本次改动有关。
+- 未验证：真机上的效果（等主管复测）；Gatekeeper 是否真的弹出检查（只验证了系统把该值读作隔离记录，没有在图形界面里打开文件）。
 
 **第三轮审查后的收紧（第八次会话）——不兼容改动：线上格式和数据库布局再次变化，旧数据目录需删除后重新配对**
 

@@ -1,0 +1,2 @@
+/* Shown by macOS when FerryBeam first looks for your other devices on the network. */
+"NSLocalNetworkUsageDescription" = "FerryBeam sends things straight to your other devices on the same network. It is faster, and nothing goes out over the internet.";

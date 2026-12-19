@@ -7,6 +7,10 @@
 //!   that lives in the Android Keystore (`KeyVault.kt`) and hands the
 //!   unwrapped KEK over before the node starts. Doing the Keystore call in
 //!   Kotlin avoids calling back into Java from Tokio threads.
+//! * macOS (and later iOS): the same sealing; Swift keeps the KEK in the
+//!   keychain (`macos/Runner/KeyVault.swift`). Without a
+//!   KEK the node does not start (`keychain_unavailable`): unlike Android,
+//!   there is no fallback to an unprotected key file.
 //! * Anything else (or Android without a KEK): the core's
 //!   `PlainKeyProtector`.
 
@@ -16,21 +20,73 @@ use ferrybeam_core::KeyProtector;
 
 use crate::api::node::FbError;
 
-pub(crate) fn protector(
-    key_encryption_key: Option<Vec<u8>>,
-) -> Result<Arc<dyn KeyProtector>, FbError> {
+/// The key protector for the node, plus what is needed to explain a failed
+/// start (see [`Protector::map_start_error`]).
+pub(crate) struct Protector {
+    pub(crate) inner: Arc<dyn KeyProtector>,
+    #[cfg_attr(not(any(target_os = "macos", target_os = "ios")), allow(dead_code))]
+    sealed: Option<Arc<sealed::Sealed>>,
+}
+
+impl Protector {
+    #[cfg_attr(any(target_os = "macos", target_os = "ios"), allow(dead_code))]
+    fn plain(inner: Arc<dyn KeyProtector>) -> Self {
+        Protector {
+            inner,
+            sealed: None,
+        }
+    }
+
+    fn sealed(sealed: sealed::Sealed) -> Self {
+        let sealed = Arc::new(sealed);
+        Protector {
+            inner: sealed.clone(),
+            sealed: Some(sealed),
+        }
+    }
+
+    /// On macOS (and iOS), an identity key that does not open with the
+    /// keychain's key-encryption key is reported as `identity_key_mismatch`
+    /// instead of the core's `key_protector`: the start page offers to wipe
+    /// the data directory for `key_protector`, and a wrong key from the
+    /// keychain must never lead the user into replacing this device's
+    /// identity. Other platforms keep the core's code.
+    pub(crate) fn map_start_error(&self, error: FbError) -> FbError {
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        if self.sealed.as_ref().is_some_and(|s| s.unseal_failed()) {
+            return FbError {
+                code: "identity_key_mismatch".into(),
+                message: "This device's identity key does not open with the key in the keychain."
+                    .into(),
+            };
+        }
+        error
+    }
+}
+
+pub(crate) fn protector(key_encryption_key: Option<Vec<u8>>) -> Result<Protector, FbError> {
     #[cfg(windows)]
     {
         let _ = key_encryption_key;
-        Ok(Arc::new(dpapi::Dpapi))
+        Ok(Protector::plain(Arc::new(dpapi::Dpapi)))
     }
     #[cfg(not(windows))]
     {
         match key_encryption_key {
-            Some(kek) => Ok(Arc::new(sealed::Sealed::new(&kek)?)),
+            Some(kek) => Ok(Protector::sealed(sealed::Sealed::new(&kek)?)),
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            None => Err(FbError {
+                code: "keychain_unavailable".into(),
+                message: "The keychain did not provide the key that protects this device's \
+                          identity, so FerryBeam cannot start."
+                    .into(),
+            }),
+            #[cfg(not(any(target_os = "macos", target_os = "ios")))]
             None => {
                 log::warn!(target: "ferrybeam", "no key-encryption key; identity key is stored unencrypted");
-                Ok(Arc::new(ferrybeam_core::PlainKeyProtector))
+                Ok(Protector::plain(Arc::new(
+                    ferrybeam_core::PlainKeyProtector,
+                )))
             }
         }
     }
@@ -38,6 +94,8 @@ pub(crate) fn protector(
 
 #[cfg_attr(windows, allow(dead_code))]
 mod sealed {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
     use chacha20poly1305::{
         aead::{Aead, AeadCore, KeyInit, OsRng},
         ChaCha20Poly1305, Key, Nonce,
@@ -49,7 +107,12 @@ mod sealed {
     const MAGIC: &[u8; 4] = b"FBS1";
     const NONCE_LEN: usize = 12;
 
-    pub(crate) struct Sealed(ChaCha20Poly1305);
+    pub(crate) struct Sealed {
+        cipher: ChaCha20Poly1305,
+        /// Set when a sealed identity key failed to open (wrong KEK or a
+        /// tampered file), as opposed to a file in another format.
+        unseal_failed: AtomicBool,
+    }
 
     impl Sealed {
         pub(crate) fn new(kek: &[u8]) -> Result<Self, FbError> {
@@ -59,7 +122,15 @@ mod sealed {
                     message: format!("key-encryption key must be 32 bytes, got {}", kek.len()),
                 });
             }
-            Ok(Sealed(ChaCha20Poly1305::new(Key::from_slice(kek))))
+            Ok(Sealed {
+                cipher: ChaCha20Poly1305::new(Key::from_slice(kek)),
+                unseal_failed: AtomicBool::new(false),
+            })
+        }
+
+        #[cfg_attr(not(any(target_os = "macos", target_os = "ios")), allow(dead_code))]
+        pub(crate) fn unseal_failed(&self) -> bool {
+            self.unseal_failed.load(Ordering::SeqCst)
         }
     }
 
@@ -67,7 +138,7 @@ mod sealed {
         fn wrap(&self, plain: &[u8]) -> Result<Vec<u8>, String> {
             let nonce = ChaCha20Poly1305::generate_nonce(&mut OsRng);
             let sealed = self
-                .0
+                .cipher
                 .encrypt(&nonce, plain)
                 .map_err(|_| "sealing the identity key failed".to_string())?;
             let mut out = Vec::with_capacity(MAGIC.len() + NONCE_LEN + sealed.len());
@@ -82,9 +153,12 @@ mod sealed {
                 return Err("identity key is not sealed with a key-encryption key".into());
             }
             let (nonce, sealed) = wrapped[MAGIC.len()..].split_at(NONCE_LEN);
-            self.0
+            self.cipher
                 .decrypt(Nonce::from_slice(nonce), sealed)
-                .map_err(|_| "identity key cannot be unsealed (wrong key-encryption key?)".into())
+                .map_err(|_| {
+                    self.unseal_failed.store(true, Ordering::SeqCst);
+                    "identity key cannot be unsealed (wrong key-encryption key?)".into()
+                })
         }
     }
 }
@@ -228,5 +302,57 @@ mod tests {
     fn known_folders_resolve() {
         assert!(super::known_folder_downloads().is_some());
         assert!(super::known_folder_local_app_data().is_some());
+    }
+}
+
+#[cfg(all(test, any(target_os = "macos", target_os = "ios")))]
+mod apple_tests {
+    use ferrybeam_core::KeyProtector;
+
+    #[test]
+    fn sealed_round_trip_and_wrong_key() {
+        let plain = [9u8; 32];
+        let p = super::sealed::Sealed::new(&[1u8; 32]).unwrap();
+        let wrapped = p.wrap(&plain).unwrap();
+        assert_eq!(&wrapped[..4], b"FBS1");
+        assert!(!wrapped.windows(32).any(|w| w == plain));
+        assert_eq!(p.unwrap(&wrapped).unwrap(), plain);
+        let other = super::sealed::Sealed::new(&[2u8; 32]).unwrap();
+        assert!(other.unwrap(&wrapped).is_err());
+        assert!(super::sealed::Sealed::new(&[0u8; 16]).is_err());
+    }
+
+    #[test]
+    fn wrong_key_is_reported_as_mismatch_not_key_protector() {
+        let plain = [5u8; 32];
+        let right = super::protector(Some(vec![1u8; 32])).unwrap();
+        let wrapped = right.inner.wrap(&plain).unwrap();
+        let wrong = super::protector(Some(vec![2u8; 32])).unwrap();
+        assert!(wrong.inner.unwrap(&wrapped).is_err());
+        let core_error = super::FbError {
+            code: "key_protector".into(),
+            message: "from the core".into(),
+        };
+        assert_eq!(
+            wrong.map_start_error(core_error).code,
+            "identity_key_mismatch"
+        );
+        // A file in another format is not a key mismatch.
+        let other = super::protector(Some(vec![2u8; 32])).unwrap();
+        assert!(other.inner.unwrap(b"FBX1something-else").is_err());
+        let core_error = super::FbError {
+            code: "key_protector".into(),
+            message: "from the core".into(),
+        };
+        assert_eq!(other.map_start_error(core_error).code, "key_protector");
+    }
+
+    #[test]
+    fn no_key_encryption_key_refuses_to_start() {
+        let err = super::protector(None)
+            .err()
+            .expect("must not fall back to a plain key file");
+        assert_eq!(err.code, "keychain_unavailable");
+        assert!(super::protector(Some(vec![3u8; 32])).is_ok());
     }
 }

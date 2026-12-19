@@ -425,7 +425,18 @@ def s8_oneshot(ctx):
     p = A.popen_cmd("send", str(src), "--idle-timeout", "30")
     item_id = wait_until(lambda: next((i["id"] for i in B.timeline(5) if i.get("name") == "oneshot.bin"), None),
                          30, "B sees the one-shot file")
-    it = wait_done(B, item_id, 60)
+    try:
+        it = wait_done(B, item_id, 60)
+    except Fail as e:
+        # Seen once in four runs and not reproduced since: record what the
+        # sender claimed (did it exit early with all_downloaded=true, or
+        # time out idle?) and where B's copy stands, so the next failure says
+        # which side to look at.
+        if p.poll() is None:
+            p.kill()
+        out, _ = p.communicate(timeout=10)
+        raise Fail(f"{e}; one-shot sender exit={p.returncode} after {time.time() - t:.1f}s, "
+                   f"stdout={out.strip()[-600:]!r}; B item={B.cmd('item', item_id, check=False)[1]}")
     t_done = time.time()
     if sha256(it["local_path"]) != digest:
         raise Fail("one-shot send: hash mismatch")

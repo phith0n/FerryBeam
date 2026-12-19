@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui';
 
+import 'package:flutter/services.dart' show appFlavor;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_io.dart'
     show ExternalLibrary;
@@ -23,6 +24,13 @@ import 'state/app_controller.dart';
 import 'ui/settings/probe_page.dart';
 
 Future<void> main(List<String> args) async {
+  // On macOS the test-hooks build must be the `dev` flavor
+  // (app.ferrybeam.dev): its own bundle identifier keeps it away from the
+  // real app's keychain item, data directory and single instance.
+  if (kTestHooks && Platform.isMacOS && appFlavor != 'dev') {
+    stderr.writeln('test hooks on macOS need --flavor dev; refusing to start');
+    exit(78);
+  }
   WidgetsFlutterBinding.ensureInitialized();
 
   final platform = RealPlatformServices();
@@ -31,12 +39,21 @@ Future<void> main(List<String> args) async {
     await platform.launchArgs(args),
     environment: Platform.environment,
   );
+  // macOS: a second FerryBeam hands over to the first one and exits. Only
+  // builds with test hooks run a separate node next to it (`--data-dir`).
+  if (!await platform.claimInstance(
+    separateNode: kTestHooks && options.dataDir != null,
+  )) {
+    return;
+  }
 
   final language =
       options.locale?.languageCode ??
       PlatformDispatcher.instance.locale.languageCode;
   final devicePlatform = Platform.isAndroid
       ? DevicePlatform.android
+      : Platform.isMacOS
+      ? DevicePlatform.macos
       : DevicePlatform.windows;
 
   // The real core. Builds with test hooks can run the in-memory demo backend
@@ -131,16 +148,33 @@ class _NodeEnvironment {
   final Uint8List? keyEncryptionKey;
 }
 
-/// The bridge library. On Windows it is always the DLL next to the program:
+/// The bridge library, always from inside the installed app.
 /// flutter_rust_bridge's default loader would first try
-/// `<current directory>\rust\target\release\` (and a directory named by an
-/// environment variable), so a stale build or a planted DLL there would run
-/// inside FerryBeam. Elsewhere the default loader is fine (Android loads the
-/// library packaged in the APK by name).
+/// `<current directory>/rust/target/release/` (and a directory named by the
+/// environment variable `FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR`), so a
+/// stale build or a planted library there would run inside FerryBeam.
+///
+/// * Windows: the DLL next to the program.
+/// * macOS: the framework in the app bundle,
+///   `FerryBeam.app/Contents/Frameworks/ferrybeam_bridge.framework`, by
+///   absolute path (a relative path would be resolved against the current
+///   directory). The runner already links it, so this opens the copy that
+///   is loaded; Hardened Runtime library validation refuses code not signed
+///   by the same team, and ignores `DYLD_*` variables.
+/// * Android loads the library packaged in the APK by name.
 ExternalLibrary? _bridgeLibrary() {
-  if (!Platform.isWindows) return null;
-  final dir = File(Platform.resolvedExecutable).parent.path;
-  return ExternalLibrary.open('$dir\\ferrybeam_bridge.dll');
+  if (Platform.isWindows) {
+    final dir = File(Platform.resolvedExecutable).parent.path;
+    return ExternalLibrary.open('$dir\\ferrybeam_bridge.dll');
+  }
+  if (Platform.isMacOS) {
+    // .../FerryBeam.app/Contents/MacOS/FerryBeam
+    final contents = File(Platform.resolvedExecutable).parent.parent.path;
+    return ExternalLibrary.open(
+      '$contents/Frameworks/ferrybeam_bridge.framework/ferrybeam_bridge',
+    );
+  }
+  return null;
 }
 
 /// Where the node keeps its data and saves downloads, and how the identity
@@ -150,17 +184,25 @@ ExternalLibrary? _bridgeLibrary() {
 ///   Downloads\FerryBeam (known folders, resolved in Rust); DPAPI in Rust.
 /// * Android: app-private `files/ferrybeam`, public `Download/FerryBeam`, and
 ///   a Keystore-wrapped key-encryption key, all from Kotlin.
+/// * macOS: `~/Library/Application Support/FerryBeam`, `~/Downloads/FerryBeam`
+///   and a key-encryption key from the keychain, all from Swift. Without
+///   the key the node refuses to start (no unprotected fallback).
 /// * `--data-dir=PATH`: that directory, downloads to `PATH/downloads`.
 Future<_NodeEnvironment> _nodeEnvironment(
   RealPlatformServices platform,
   LaunchOptions options,
 ) async {
-  if (Platform.isAndroid) {
-    final env = await platform.androidNodeEnvironment();
+  if (Platform.isAndroid || Platform.isMacOS) {
+    final env = await platform.nativeNodeEnvironment();
+    final override = options.dataDir;
     return _NodeEnvironment(
-      dataDir: options.dataDir ?? env.dataDir,
+      dataDir: override ?? env.dataDir,
       deviceName: env.deviceName,
-      downloadDir: env.downloadDir,
+      // On macOS a data-dir override keeps test downloads out of the user's
+      // Downloads folder, as on Windows (core default `<data_dir>/downloads`).
+      downloadDir: Platform.isMacOS && override != null
+          ? null
+          : env.downloadDir,
       keyEncryptionKey: env.keyEncryptionKey,
     );
   }

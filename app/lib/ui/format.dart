@@ -91,6 +91,9 @@ String? localizedError(L10n l, String code) => switch (code) {
   'source_unavailable' => l.errSourceGone,
   'hash_mismatch' => l.fileHashMismatch,
   'key_protector' => l.errIdentity,
+  // macOS key protection (rust/src/keys.rs): never offers a reset.
+  'keychain_unavailable' => l.errKeychainUnavailable,
+  'identity_key_mismatch' => l.errIdentityKeyMismatch,
   'storage' => l.errStorage,
   'io' => l.errIo,
   'network' => l.errNetwork,

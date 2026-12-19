@@ -1,0 +1,22 @@
+PODS:
+  - ferrybeam_bridge (0.0.1):
+    - FlutterMacOS
+  - FlutterMacOS (1.0.0)
+
+DEPENDENCIES:
+  - ferrybeam_bridge (from `Flutter/ephemeral/.symlinks/plugins/ferrybeam_bridge/macos`)
+  - FlutterMacOS (from `Flutter/ephemeral`)
+
+EXTERNAL SOURCES:
+  ferrybeam_bridge:
+    :path: Flutter/ephemeral/.symlinks/plugins/ferrybeam_bridge/macos
+  FlutterMacOS:
+    :path: Flutter/ephemeral
+
+SPEC CHECKSUMS:
+  ferrybeam_bridge: fa04047c82f6e8bf8bdd44b5316b3472afba15b0
+  FlutterMacOS: c232990155153907050900a2e175c7773903ba4e
+
+PODFILE CHECKSUM: 42532db48e2bb387296cbbfb64a8faf0168cd191
+
+COCOAPODS: 1.17.0
