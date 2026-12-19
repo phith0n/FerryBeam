@@ -160,6 +160,7 @@ Files in `deploy/`:
 | `RELAY_RATE_BYTES_PER_SECOND` | `131072` | relay | Sustained rate per relay connection, client to relay, 1–4294967295. |
 | `RELAY_RATE_BURST_BYTES` | `262144` | relay | Token bucket size of that limit, 1–4294967295. |
 | `MAX_DEVICES` | `500` | server | `limits.max_devices`; `0` = unlimited. |
+| `CORS_ALLOWED_ORIGINS` | `["https://web.ferrybeam.com"]` | server | `server.cors_allowed_origins`, a TOML array of web origins that may call the API from a browser; `[]` = none. |
 | `FCM_SERVICE_ACCOUNT_FILE` | empty | server | Path inside the container, e.g. `/secrets/fcm.json`. Empty = no FCM. |
 | `APNS_KEY_FILE` | empty | server | Path inside the container, e.g. `/secrets/AuthKey_ABCDE12345.p8`. Empty = no APNs. |
 | `APNS_KEY_ID` | empty | server | The key's 10-character Key ID. |
@@ -242,9 +243,15 @@ ferrybeam-server [--config <file>] [--check] [--healthcheck [URL]]
 | `trusted_proxy_header` | empty | Header carrying the real client address behind a proxy, e.g. `X-Forwarded-For` or `X-Real-IP`. Empty = use the TCP peer address. |
 | `trusted_proxies` | `[]` | Addresses or CIDR networks of the proxies whose header is believed. Required when the header is set. |
 | `shutdown_grace_secs` | `10` | How long to wait for in-flight work on shutdown. |
+| `cors_allowed_origins` | `[]` | Web origins whose pages may call `/v1/*` from a browser (CORS), e.g. `["https://web.ferrybeam.com"]`. Each is `http(s)://host[:port]` in lower case, without path or trailing slash, exactly as browsers send it in `Origin`. Empty = no CORS headers. |
 
 The header is believed only when the TCP peer is a trusted proxy. A comma-separated chain is read from the right; the
 first address that is not itself a trusted proxy is the client, so anything a client puts on the left is ignored.
+
+For an allowed origin the server answers CORS preflights on `/v1/*` and adds the CORS headers to its responses;
+`/healthz` and `/internal/*` never get them. The headers involved are listed in
+[server-api.md](../reference/server-api.md#browser-clients-cors). Env override:
+`FERRYBEAM__SERVER__CORS_ALLOWED_ORIGINS='["https://web.ferrybeam.com","http://localhost:5173"]'`.
 
 **`[auth]`**
 

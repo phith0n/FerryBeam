@@ -5,8 +5,8 @@ use std::{net::IpAddr, ops::Deref, sync::Arc};
 use ferrybeam_api::types::DeviceId;
 
 use crate::{
-    clock::Clock, config::Config, db::Db, push::PushDispatcher, ratelimit::RateLimiter,
-    realip::ClientIpResolver,
+    clock::Clock, config::Config, cors::CorsPolicy, db::Db, push::PushDispatcher,
+    ratelimit::RateLimiter, realip::ClientIpResolver,
 };
 
 /// Everything request handlers need. Cheap to clone.
@@ -31,6 +31,8 @@ pub struct Inner {
     pub push: PushDispatcher,
     /// Real client address resolution.
     pub ip_resolver: ClientIpResolver,
+    /// CORS for `/v1/*`; `None` when no origin is allowed.
+    pub cors: Option<CorsPolicy>,
 }
 
 impl AppState {
@@ -44,6 +46,7 @@ impl AppState {
             &config.server.trusted_proxy_header,
             &config.server.trusted_proxies,
         );
+        let cors = CorsPolicy::new(&config.server.cors_allowed_origins);
         AppState(Arc::new(Inner {
             config,
             db,
@@ -53,6 +56,7 @@ impl AppState {
             wake_limiter,
             push,
             ip_resolver,
+            cors,
         }))
     }
 }

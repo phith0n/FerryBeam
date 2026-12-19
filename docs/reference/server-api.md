@@ -85,6 +85,32 @@ secret.
 Every response, success or error, carries `X-FB-Server-Time: <Unix ms>`. A client whose clock is off by more than
 the window gets `401` and can correct itself from this header; the `ferrybeam-api` client does so automatically.
 
+### Browser clients (CORS)
+
+The web client calls the API from a page, so the browser enforces CORS. The server answers CORS only for the
+origins listed in `server.cors_allowed_origins` (the official stack allows `https://web.ferrybeam.com`); with an
+empty list it sends no CORS headers at all. For a request to `/v1/*` whose `Origin` header is in the list:
+
+- A preflight (`OPTIONS`) is answered directly with `200` and no body. It is not rate limited, not authenticated
+  and not counted against any limit. The answer carries:
+
+  | Header | Value |
+  |---|---|
+  | `Access-Control-Allow-Origin` | the request's origin |
+  | `Access-Control-Allow-Methods` | `GET,PUT,POST,DELETE` |
+  | `Access-Control-Allow-Headers` | `content-type,x-fb-device,x-fb-timestamp,x-fb-nonce,x-fb-signature` |
+  | `Access-Control-Max-Age` | `3600` |
+
+- Every other response, success or error (including `401`, `429` and `408`), carries
+  `Access-Control-Allow-Origin: <origin>` and `Access-Control-Expose-Headers: x-fb-server-time,retry-after`, so
+  that the page can read the server time and the rate-limit back-off.
+- Both carry `Vary: origin,access-control-request-method,access-control-request-headers`.
+
+Credentials are never allowed (`Access-Control-Allow-Credentials` is not sent): authentication is the request
+signature, not cookies. Requests from any other origin, requests without `Origin`, `/healthz` and `/internal/*`
+get no CORS headers; a preflight from another origin is handled like any `OPTIONS` request (`405`). CORS only
+controls what a browser lets a page read; every request is still authenticated by its signature.
+
 ### Test vectors
 
 These are fixed in the tests of `crates/ferrybeam-api/src/auth.rs`. The key is RFC 8032 §7.1 TEST 1.
@@ -188,7 +214,7 @@ Creates or replaces the caller's registration.
 - **The request replaces the whole registration.** Send the complete state every time. `push: null` (or an absent
   `push`) clears a stored token; `allow` replaces the previous list.
 - `platform`: the server only stores it. Any 1–32 characters of `a-z 0-9 _ -` are accepted; the clients send
-  `windows`, `android`, `linux`, `macos`, `ios` or `cli`.
+  `windows`, `android`, `linux`, `macos`, `ios`, `web` or `cli`.
 - `push.provider`: `fcm`, `apns` (APNs production: App Store and TestFlight builds) or `apns-sandbox` (APNs
   development: builds signed with a development profile). Any other value is a JSON error (`400`).
 - `push.token`: 1–4096 bytes, no whitespace or control characters. For APNs it must be hex (the device token).
