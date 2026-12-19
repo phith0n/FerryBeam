@@ -121,7 +121,7 @@ UDP 7842 是否通，只能从客户端侧验证（App 的网络诊断里能拿�
 `edge` 只认 `RELAY_HOSTNAME` 和 `API_HOSTNAME` 两个 SNI；其余连接（包括没有 SNI 的）都交给扩展点 `127.0.0.1:7445`，
 默认那里没有监听，连接被断开。同机另有自己做 TLS 的服务也要用 443 时，在一份**放在检出目录之外**的 nginx stream 配置里
 为 `127.0.0.1:7445` 写一个 server（写法见仓库里的 `edge/custom.conf`），在 `.env` 里设 `EDGE_CUSTOM_CONF=<它的路径>`，
-然后 `docker compose up -d --force-recreate edge`。仓库里的 `edge/custom.conf` 是空的，更新时会被覆盖，不要在服务器上改它。
+然后 `docker compose up -d`（第一次设 `EDGE_CUSTOM_CONF` 时挂载路径变了）；之后只改那份文件的内容时用 `docker compose restart edge`。仓库里的 `edge/custom.conf` 是空的，更新时会被覆盖，不要在服务器上改它。
 
 转过去的连接仍是加密的、不带 PROXY 头。那个域名不需要 DNS 记录，也不要为它申请公开证书（会进证书透明日志）；
 SNI 在网络上是明文的，它只是分流条件，不是访问控制。同一 IP 上的其他服务若被某些网络封锁，FerryBeam 的中转在那些网络里也会一起不可用。
@@ -196,16 +196,27 @@ docker compose run --rm --no-deps server --check
 
 服务器上的检出目录不是 git 仓库时，在开发机的仓库根目录上传：
 `git archive --format=tar HEAD Cargo.toml Cargo.lock .dockerignore crates deploy | ssh <服务器> 'cd <检出目录> && tar -xf -'`
-（`.env` 和放在检出目录之外的 `EDGE_CUSTOM_CONF` 不受影响）。然后：
+（`.env` 和放在检出目录之外的 `EDGE_CUSTOM_CONF` 不受影响）。然后**按改动的内容选一种做法，能不构建镜像就不构建**：
+
+| 改了什么 | 怎么生效 |
+|---|---|
+| 服务端代码（`crates/`、`Cargo.lock`）或 `Dockerfile` | 只有这种情况需要构建镜像，见下面的命令 |
+| `.env` 或 `docker-compose.yml` | `docker compose up -d`：compose 发现定义变了，只重建受影响的容器，不构建镜像 |
+| 挂载进容器的配置文件：`edge/`、`caddy/`、`relay/` 下的文件，`EDGE_CUSTOM_CONF` 指向的文件 | `docker compose restart <服务名>`（`edge` / `api-tls` / `relay`） |
+
+挂载的配置文件改了，`up -d` 不会有反应：它只比较容器的定义（镜像、环境变量、挂载了哪个路径），不看文件内容；
+而 nginx、Caddy、中转都只在启动时读配置。`restart` 会重新挂载并重新启动进程，一定读到新内容。
+（`docker compose exec edge nginx -s reload` 能不断开现有连接，但单个文件挂载绑定的是文件本身：编辑器若是"写新文件再替换"，
+容器里看到的仍是旧内容，reload 无效，这时还是要 restart。）
+
+服务端代码有改动时：
 
 ```sh
 docker tag ferrybeam-server:local ferrybeam-server:prev   # 出问题时把 .env 的 FERRYBEAM_IMAGE_TAG 改为 prev 再 up -d
-docker compose build server
+docker compose build server          # 这台 2 核的机器约 3.5 分钟
 docker compose up -d                 # 只重建有变化的服务
 docker image prune -f
 ```
-
-改了 `edge/`、`caddy/`、`relay/` 下的配置文件时 `up -d` 发现不了，要对相应服务再 `docker compose up -d --force-recreate <服务名>`。
 
 `server` 停止时最多等 `shutdown_grace_secs`（10 秒）完成在途请求，compose 给了 20 秒。
 
