@@ -104,6 +104,8 @@ impl NodeConfig { pub fn new(data_dir, device_name, platform) -> Self }   // 其
 `Tuning` 的默认值：`relay_confirm_threshold` 20 MiB；`ticket_ttl` 10 分钟；`pairing_response_timeout` 120 秒；
 `pairing_max_failures` 5；`dial_timeout` 20 秒；`reconnect_min` 0.5 秒、`reconnect_max` 30 秒（指数退避）；
 `relay_grace` 15 秒（见 11.4）；`max_concurrent_downloads` 4；`event_capacity` 1024。
+磁盘保护（见 11.7）：`max_file_size` 64 GiB（单个文件的硬上限，超过的一律不下载，手动也不行）；`min_free_space` 1 GiB
+（下载完成后必须仍留出的空间，实际取它与所在卷容量 1/10 中较小者）；`stale_part_after` 7 天（启动时清理多久没变化的 `.fbpart`）。
 服务端相关（第 9 节）：`server_register_timeout` 3 秒（启动时等登记的上限）；`server_request_timeout` 15 秒（其余每个请求）；
 `mailbox_poll_interval` 60 秒（运行期间定期读信箱的间隔，桌面端没有推送靠它）；`server_retry_min` 2 秒、`server_retry_max` 300 秒
 （登记、投递、读信箱失败后的指数退避）；`wake_interval` 120 秒（同一设备两次唤醒的最短间隔）；
@@ -192,7 +194,7 @@ JSON 例：
 | `NeedRelayConfirm` | 等用户回答"是否走中转"（同时有 `RelayConfirmNeeded` 事件） | `confirm_relay` 后 `Downloading` 或 `WaitingDirect` |
 | `WaitingPeer` | 没有任何在线成员持有该文件；自动重试 | 成员上线后自动继续 |
 | `Done` | 完整收到且整文件 BLAKE3 校验通过，已改名到最终位置 | 文件被用户移走后再被请求时回到 `Remote` |
-| `Failed` | 失败（`error_code` 说明原因），可 `download()` 重试 | `Queued` |
+| `Failed` | 失败（`error_code` 说明原因），可 `download()` 重试。磁盘相关：`too_large`（超过 `max_file_size`）、`insufficient_space`（空间不足，见 11.7） | `Queued` |
 | `SourceUnavailable` | 源文件在发送方被改动或删除 | `Queued`（`download()` 重试，其他成员可能有完整副本） |
 
 `FileState::is_active()`：`Queued / Downloading / WaitingDirect / NeedRelayConfirm / WaitingPeer`，即后台有下载任务。
@@ -303,7 +305,8 @@ JSON 例：
 读单条；不存在或已删除返回 `None`。收到 `TimelineChanged { item: Some(id) }` 后用它刷新一条。
 
 `fn delete(&self, item: ItemId) -> Result<()>`
-对全圈删除一条（墓碑操作）。任何成员可删任何条目。正在进行的下载被取消并清掉 `.fbpart`；已保存的文件和发送方的源文件不动。
+对全圈删除一条（墓碑操作）。任何成员可删任何条目。正在进行的下载被取消并清掉 `.fbpart`；没有任务在跑但留着 `.fbpart` 的
+（例如失败后保留的半截）同样清掉。已保存的文件和发送方的源文件不动。
 错误：`NotFound`。
 
 ### 5.6 文件下载
@@ -313,10 +316,13 @@ JSON 例：
 来源：先找条目作者，作者不在线时依次询问其他在线成员是否持有完整文件。无论来源是谁，收完后都按**条目作者签名的内容哈希**校验，
 不符即 `hash_mismatch`（转存方无法替换内容）。
 保存位置：`<下载目录>/<rel_path 的各级目录>/<清洗后的文件名>`，重名自动加序号（`a (1).txt`），绝不覆盖已有文件。
-错误：`NotFound`（不是文件条目 / 已删除）、`InvalidState`（本机就是发送方；或已下载且文件仍在）。
+开始前（含续传）先检查文件大小和下载目录所在卷的可用空间（11.7）：不满足时条目变为 `Failed`，`error_code` 为 `too_large` 或
+`insufficient_space`，同时发一条带条目 ID 的 `error` 事件，并返回同一错误。自动下载走同一检查。
+错误：`NotFound`（不是文件条目 / 已删除）、`InvalidState`（本机就是发送方；或已下载且文件仍在）、`TooLarge`、`InsufficientSpace`。
 
 `fn cancel(&self, item: ItemId) -> Result<()>`
-取消进行中或等待中的下载，删除 `.fbpart`，状态回到 `Remote`。对未在下载的条目是空操作。错误：`NotFound`。
+取消进行中或等待中的下载，删除 `.fbpart`，状态回到 `Remote`。没有任务在跑、但留有 `.fbpart` 的条目（例如 `Failed` /
+`SourceUnavailable` 后保留的半截）也删除 `.fbpart` 并回到 `Remote`。其余情况是空操作。错误：`NotFound`。
 
 `fn uploads(&self) -> Vec<Upload>`
 本机此刻正在向其他设备提供的文件（每条传输流一项，按开始顺序）。可重读，变化由 `upload_progress` 事件通知。
@@ -341,7 +347,7 @@ pub enum UploadState { Sending, Done, Aborted }     // JSON：sending / done / a
 | 字段 | 默认 | 说明 |
 |---|---|---|
 | `relay_policy` | `Default` | 见 11.4。立即作用于等待中和进行中的下载。 |
-| `auto_download_limit` | 桌面 / 命令行 `None`（不限），手机 20 MiB | `Some(0)` = 全部手动 |
+| `auto_download_limit` | 桌面 / 命令行 `None`（不限），手机 20 MiB | `Some(0)` = 全部手动。不论取值，`Tuning::max_file_size` 和可用空间检查（11.7）始终生效 |
 | `download_dir` | `<data_dir>/downloads` | 必须是绝对路径，会被创建。只影响之后开始的下载。Android 传"下载/FerryBeam"的实际路径。 |
 | `relay_url` | `None` | 自建中转地址；`None` 用默认中转 |
 | `server_url` | 取自配置 | `ferrybeam-server` 地址（只写 `scheme://host[:port]`，不带路径）。`None` = 不使用服务端。改动后后台自动重新登记 |
@@ -429,12 +435,13 @@ events.into_stream() -> impl Stream<Item = Event> + Send + Unpin   // futures �
 | `not_found` | 多处 | 条目 / 请求不存在 |
 | `invalid_state` | 多处 | 当前状态不适用该操作 |
 | `data_dir_locked` | `start` | 数据目录被另一个运行中的实例占用 |
-| `too_large` | 发送 / 事件 | 文字、名字、文件数量超限；事件里表示服务端拒收了一个信封（该操作出队） |
+| `too_large` | 发送 / `download` / 事件 / 条目 | 文字、名字、文件数量超限；文件超过 `Tuning::max_file_size`（条目 `Failed`）；事件里也表示服务端拒收了一个信封（该操作出队） |
 | `source_unavailable` | 事件 / 条目 | 源文件被改动或删除 |
 | `hash_mismatch` | 事件 / 条目 | 收到的文件与条目作者签名的内容哈希不符（自动重试一次后仍失败）。来源可能是损坏的，也可能是恶意的 |
+| `insufficient_space` | `download`、事件 / 条目 | 下载目录所在卷的可用空间不够（要留出 11.7 的余量），或写入中途卷满了。`.fbpart` 已删除；腾出空间后 `download()` 重试 |
 | `key_protector` | `start` | 密钥保护器包裹 / 解包失败，或密钥文件损坏 |
 | `storage` | 任意 | 数据库错误；`start` 时也表示数据库是旧布局（需删除数据目录） |
-| `io` | 任意 | 文件系统错误（磁盘满、无权限、下载目录不可写） |
+| `io` | 任意 | 文件系统错误（无权限、下载目录不可写）；下载时磁盘满报 `insufficient_space` |
 | `network` | 多处 | 绑定端口失败、连接失败 |
 | `protocol` | 多处 | 对端发来不合法的数据 |
 | `crypto` | 信封 | 解密或签名校验失败 |
@@ -456,8 +463,10 @@ pub trait KeyProtector: Send + Sync + 'static {
 
 - 核心库把 `wrap` 的输出加 4 字节魔数 `FBK1` 写入 `<data_dir>/identity.key`；启动时 `unwrap`。首次写入前会校验一次往返。
 - 实现不得记录输入输出；必须可从任意线程调用；失败时返回的字符串会进入 `Error::KeyProtector`。
-- `PlainKeyProtector`（默认，命令行端用）：不加密，依靠文件权限——Unix 上 `0600`；Windows 上用 `icacls` 去掉继承并只授予当前用户
-  （尽力而为，失败只记警告）。
+- `PlainKeyProtector`（默认，命令行端用）：不加密，依靠文件权限——Unix 上以 `0600` 创建；Windows 上用 `icacls` 去掉继承并只授予当前用户。
+  先创建空的临时文件并收紧权限，成功后才写入密钥再改名；收紧失败时不写入，`start` 返回 `key_protector`。
+  （判断依据是包裹结果里含有明文私钥；对真正加密的保护器，收紧失败只记警告。）
+- 数据目录：Unix 上新建时为 `0700`（已存在的目录不改）。Windows 上目录继承父目录的权限；默认位置（`%APPDATA%` 下）只有本人可访问。
 - 应用端应提供：Windows 用 DPAPI（`CryptProtectData`），Android 用 Keystore 包裹的 AES 密钥。这两个实现不在核心库里，
   放在桥接 crate（`app/rust`）或平台层。
 - 换了保护器或 `identity.key` 损坏时 `start` 返回 `key_protector`，不会悄悄生成新身份。
@@ -539,16 +548,20 @@ pub trait OfflineDelivery: Send + Sync + Debug + 'static {
 
 ### 10.2 配对
 
-加入方开一条双向流，发 `PairRequest{secret, name, platform}`；发起方回
+加入方开一条双向流，发 `PairRequest{secret, name, platform}`（发起方最多读 4 KiB）；发起方回
 `PairResponse{status, circle_id, members[], add_op, founder(32), membership[], acks[]}`，
 `status`：`Accepted=1 / Rejected=2 / Refused=3 / Expired=4 / Timeout=5`。
+发起方的防护：同时处理的配对连接最多 16 条，多出的直接关闭。错的密钥按票据计数：密钥前 4 字节与某张票据相同（针对这张票据的猜测）
+才计入该票据，满 `pairing_max_failures`（5）次作废；与任何票据都对不上的猜测不作废任何票据，而记在来源设备上，
+同一设备 10 分钟内 5 次后在窗口剩余时间内一律回 `Refused`（即使密钥正确）。回 `Refused` 前停 0.5 秒。
 `membership` 是发起方所知的本圈全部成员操作（含刚写的那条 `MemberAdd`），`acks` 是它记录的确认（`AckEntry{author, seq, target, target_seq}`）。
 加入方逐条验签后**自己求值**得出成员名单，结果里没有本机就以 `Protocol` 失败；`members[]` 只用来取名字、平台和中转地址。
 加入方信任发起方"这些成员操作确实在各自作者的日志上"——它正是通过这台设备加入的；之后同步到各作者的日志时再逐条核实。
 
 ### 10.3 同步
 
-拨号方开一条双向流。双方各发 `SyncFrame::Hello{circle_id, vv[], proof?, instance, removals[]}`：`vv` 是每个作者"已核实日志的长度"，
+拨号方开一条双向流。双方各发 `SyncFrame::Hello{circle_id, vv[], proof?, instance, removals[]}`（鉴权前读取，上限 320 KiB；
+合法 Hello 最大约 270 KiB：4096 条 `vv` + 32 条带 64 个标签的移除 + 一条 `MemberAdd`）：`vv` 是每个作者"已核实日志的长度"，
 `proof` 是把自己加进圈的那条 `MemberAdd`，`removals` 是自己签过的全部 `MemberRemove`（最多取 32 条）。接受方的判定：
 
 1. 圈不同 → `Reject{CircleMismatch}`；若本机曾退出对方的圈，附上那条退出操作。
@@ -607,15 +620,19 @@ nonce 全零（每个信封的密钥都是新的）；附加数据 = `"ferrybeam
 ### 11.1 上限
 
 文字 1 MiB；文件名 1024 字节（落盘时截到 200 字节并保留扩展名）；相对路径 4096 字节、目录深度 32；设备名 128 字节；
-一次发送 10 000 个文件；时间线一页 500 条；并发下载 4 个；未回答的加入请求 8 个；
-等待区（接不上日志的操作）每个作者 4096 条、合计 32 MiB；每对设备保留的反向移除 4 条。
+一次发送 10 000 个文件；时间线一页 500 条；并发下载 4 个；未回答的加入请求 8 个；同时处理的配对连接 16 条；
+单个文件 `Tuning::max_file_size`（64 GiB）；每对设备保留的反向移除 4 条。
+等待区（接不上日志的操作：作者未知、中间有缺口、被移除作者的待核实部分）：每个作者 4096 条、合计 32 MiB（按载荷字节计）。
+满了时先丢弃"最久没有新操作进来"的那个作者的全部等待操作，直到放得下（丢掉的之后同步时会再发来）；本作者已有 4096 条时新的不收。
+每个来源设备 10 分钟内最多往等待区新放 16 MiB（合计上限的一半），超出则关闭与它的会话（关闭码 3）。用量由触发器维护的统计表给出，
+每次检查是一次查表，不随等待区大小增长；每帧只尝试接上"下一条"，不会把整个等待区重新处理一遍。
 
 ### 11.2 来自对端的输入
 
 - 文件名：去掉路径部分，替换控制字符和 `< > : " / \ | ? *` 以及 Unicode 方向控制符 / 斜杠形近字符，去掉首尾空格和结尾的点，
-  `.` `..` 和空名变成 `file`，Windows 保留名（`CON`、`NUL`、`COM1`… 含带扩展名的）加前缀 `_`。
+  `.` `..` 和空名变成 `file`，Windows 保留名（`CON`、`NUL`、`COM1`…、带上标数字的 `COM¹`–`COM³`、`LPT¹`–`LPT³`，含带扩展名的）加前缀 `_`。
 - `rel_path`：丢弃空段、`.` 和 `..`，每一段按文件名规则清洗；写入前再做一次"必须在下载目录内"的检查。
-- 所有帧先检查长度再分配；操作先验签名、再看能否接上作者的日志、作者是否成员（被移除作者只认能从截止点哈希倒推核实的部分）。
+- 所有帧先检查长度，并随实际到达的字节分段分配（每段 64 KiB），不按对端声明的长度预分配；操作先验签名、再看能否接上作者的日志、作者是否成员（被移除作者只认能从截止点哈希倒推核实的部分）。
 - 日志（`tracing`）里只出现设备 ID 前 10 位、条目 ID、状态和错误原因；不含私钥、票据密钥、消息正文、文件内容。
   文件名和路径只会出现在返回给调用者的错误里。核心库不安装日志订阅者，由宿主程序决定输出到哪里。
   依赖库里有会刷屏的日志：设备完全没有网络时，mDNS 实现（`swarm_discovery`）每次发不出公告都记一条 WARN（每秒数条）。
@@ -673,6 +690,18 @@ nonce 全零（每个信封的密钥都是新的）；附加数据 = `"ferrybeam
 
 `.fbpart` 与最终文件同目录同名加后缀。续传偏移取 `.fbpart` 的实际长度（不依赖数据库里的进度），已有部分会重新参与整文件哈希。
 校验失败：清空重下一次，再失败则 `Failed{hash_mismatch}`。
+
+### 11.7 磁盘空间
+
+- 单个文件超过 `Tuning::max_file_size`（默认 64 GiB）：不下载，条目 `Failed{too_large}`。
+- 开始下载（含续传、含自动下载）前：需要的字节数（文件大小减去已有的 `.fbpart`）加上余量必须不超过下载目录所在卷的可用空间。
+  余量 = `min(Tuning::min_free_space, 卷容量 / 10)`，即默认 1 GiB，小卷（如 8 GB 的存储卡）按 1/10。不满足时
+  `Failed{insufficient_space}`，已有的 `.fbpart` 保留（腾出空间后可续传）。每次真正开始收数据前再查一次。
+- 写入过程中每秒查一次：可用空间低于余量的一半（别的程序或别的下载也在写）就停下；写入时系统报磁盘满（`ENOSPC` / `EDQUOT` /
+  `ERROR_DISK_FULL`）同样停下。这两种情况条目 `Failed{insufficient_space}`，**删除 `.fbpart`** 把空间还回去。
+- 可用空间：Windows 用 `GetDiskFreeSpaceExW`，Linux / Android 用 `statvfs`（`f_bavail`，即本用户可用的部分）。查不到时不拦。
+- `.fbpart` 清理：取消、条目被删除时删除（无论有没有任务在跑）；启动时删除 `stale_part_after`（默认 7 天）内没有变化的
+  `.fbpart`，对应下载若仍需要则从头开始。
 
 ## 12. 用法示例与绑定建议
 

@@ -56,6 +56,15 @@ pub struct Opts {
     pub poll: Option<Duration>,
     /// `Tuning::mailbox_refused_report_after` (default: the library default).
     pub refused_report_after: Option<Duration>,
+    /// Pretend the download volume has this many free bytes (changeable
+    /// while the node runs).
+    pub free_space: Option<Arc<std::sync::atomic::AtomicU64>>,
+    /// `Tuning::min_free_space` (default: the library default).
+    pub min_free_space: Option<u64>,
+    /// `Tuning::max_file_size` (default: the library default).
+    pub max_file_size: Option<u64>,
+    /// `Tuning::stale_part_after` (default: the library default).
+    pub stale_part_after: Option<Duration>,
 }
 
 impl Opts {
@@ -115,10 +124,20 @@ pub fn config(dir: &Path, name: &str, opts: &Opts) -> NodeConfig {
     if let Some(after) = opts.refused_report_after {
         cfg.tuning.mailbox_refused_report_after = after;
     }
+    if let Some(min) = opts.min_free_space {
+        cfg.tuning.min_free_space = min;
+    }
+    if let Some(max) = opts.max_file_size {
+        cfg.tuning.max_file_size = max;
+    }
+    if let Some(after) = opts.stale_part_after {
+        cfg.tuning.stale_part_after = after;
+    }
     cfg.test = TestOptions {
         relay_map: opts.relay.clone(),
         relay_only: opts.relay_only,
         send_chunk_delay: opts.send_chunk_delay,
+        free_space: opts.free_space.clone(),
     };
     cfg
 }

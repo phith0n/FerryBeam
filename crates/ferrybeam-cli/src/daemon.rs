@@ -23,15 +23,20 @@ pub async fn run(data_dir: &Path, json: bool) -> Result<(), CliError> {
         return Err(crate::not_initialized(data_dir));
     }
     if let Some(info) = ipc::read_daemon_file(data_dir) {
-        if tokio::net::TcpStream::connect(("127.0.0.1", info.port))
-            .await
-            .is_ok()
-        {
-            return Err(CliError::new(
-                "already_running",
-                format!("这个数据目录已有常驻进程在运行（pid {}）", info.pid),
-                exit::CHANNEL,
-            ));
+        match ipc::probe(info.port, &info.token).await {
+            Ok(()) => {
+                return Err(CliError::new(
+                    "already_running",
+                    format!("这个数据目录已有常驻进程在运行（pid {}）", info.pid),
+                    exit::CHANNEL,
+                ));
+            }
+            // Left behind by a process that is gone (whatever listens on
+            // the port now is not it): remove it.
+            Err(ipc::CallError::Unreachable(_) | ipc::CallError::NotTheDaemon(_)) => {
+                ipc::remove_daemon_file(data_dir, &info.token);
+            }
+            Err(ipc::CallError::Broken(_)) => {}
         }
     }
     // A one-shot command may hold the directory for a moment: retry briefly.

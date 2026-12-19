@@ -37,6 +37,11 @@ pub const MAX_SYNC_FRAME: usize = 8 * 1024 * 1024;
 pub const MAX_PAIR_FRAME: usize = 256 * 1024;
 /// Largest transfer control frame accepted.
 pub const MAX_XFER_FRAME: usize = 4 * 1024;
+/// Largest join request a host reads from a device that has not shown a
+/// valid ticket yet (secret, name, platform: a few hundred bytes).
+pub const MAX_PAIR_REQUEST_FRAME: usize = 4 * 1024;
+/// Frame bodies are read in steps of this size.
+const GROW_STEP: usize = 64 * 1024;
 
 fn net(e: impl std::fmt::Display) -> Error {
     Error::Network(e.to_string())
@@ -73,13 +78,19 @@ pub async fn read_frame<M: Message + Default>(
             "frame of {len} bytes exceeds the limit of {max_len}"
         )));
     }
-    let mut body = vec![0u8; len];
-    match recv.read_exact(&mut body).await {
-        Ok(()) => {}
-        Err(ReadExactError::FinishedEarly(_)) => {
-            return Err(Error::Protocol("stream ended inside a frame".into()))
+    // The buffer grows with the bytes that actually arrive: a peer that only
+    // announces a large frame does not make us allocate it.
+    let mut body = Vec::with_capacity(len.min(GROW_STEP));
+    while body.len() < len {
+        let start = body.len();
+        body.resize(start + (len - start).min(GROW_STEP), 0);
+        match recv.read_exact(&mut body[start..]).await {
+            Ok(()) => {}
+            Err(ReadExactError::FinishedEarly(_)) => {
+                return Err(Error::Protocol("stream ended inside a frame".into()))
+            }
+            Err(ReadExactError::ReadError(e)) => return Err(net(e)),
         }
-        Err(ReadExactError::ReadError(e)) => return Err(net(e)),
     }
     Ok(Some(M::decode(body.as_slice())?))
 }

@@ -23,7 +23,10 @@ use crate::{
     store::Snapshot,
     ticket::{PairingTicket, SECRET_LEN},
     types::{CircleId, DeviceId, Event, Platform},
-    wire::{read_frame_timeout, write_frame, ALPN_PAIR, CLOSE_OK, CLOSE_PROTOCOL, MAX_PAIR_FRAME},
+    wire::{
+        read_frame_timeout, write_frame, ALPN_PAIR, CLOSE_OK, CLOSE_PROTOCOL, MAX_PAIR_FRAME,
+        MAX_PAIR_REQUEST_FRAME,
+    },
 };
 
 /// Tickets that can be outstanding at once; older ones are dropped.
@@ -36,6 +39,22 @@ const MAX_SNAPSHOT_MEMBERS: usize = 256;
 const MAX_SNAPSHOT_OPS: usize = 4096;
 const MAX_SNAPSHOT_ACKS: usize = 65536;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+/// Pairing connections handled at the same time; more are closed at once.
+/// (At most `MAX_PENDING_REQUESTS` of them can be waiting for the user.)
+pub(crate) const MAX_PAIR_CONNECTIONS: usize = 16;
+/// The first bytes of a ticket secret select the ticket a presented secret
+/// is meant for, so wrong guesses count against that ticket only. The
+/// remaining 12 bytes (96 bits) still have to match.
+const TAG_LEN: usize = 4;
+/// Wrong secrets that match no ticket are counted per remote device: after
+/// `SOURCE_MAX_FAILURES` of them within `SOURCE_WINDOW_MS` that device is
+/// refused until the window has passed.
+const SOURCE_MAX_FAILURES: u32 = 5;
+const SOURCE_WINDOW_MS: u64 = 10 * 60 * 1000;
+const MAX_TRACKED_SOURCES: usize = 1024;
+/// A refused secret is answered after this pause (while holding one of the
+/// `MAX_PAIR_CONNECTIONS` slots), which bounds the guessing rate.
+const REFUSE_DELAY: Duration = Duration::from_millis(500);
 
 struct TicketEntry {
     secret: [u8; SECRET_LEN],
@@ -90,6 +109,8 @@ pub(crate) struct PairingState {
     tickets: Vec<TicketEntry>,
     pending: HashMap<u64, PendingRequest>,
     max_failures: u32,
+    /// Wrong secrets per remote device: (start of the window, count).
+    source_failures: HashMap<DeviceId, (u64, u32)>,
 }
 
 fn ct_eq(a: &[u8], b: &[u8]) -> bool {
@@ -105,6 +126,7 @@ impl PairingState {
             tickets: Vec::new(),
             pending: HashMap::new(),
             max_failures: max_failures.max(1),
+            source_failures: HashMap::new(),
         }
     }
 
@@ -119,10 +141,53 @@ impl PairingState {
         });
     }
 
-    /// Checks a presented secret. A match consumes the ticket (single use).
-    /// A miss counts against every outstanding ticket; a ticket that
-    /// collected too many misses is voided.
-    pub fn check_secret(&mut self, presented: &[u8], now_ms: u64) -> SecretCheck {
+    /// Whether `source` presented too many secrets that matched no ticket
+    /// recently.
+    fn source_blocked(&self, source: &DeviceId, now_ms: u64) -> bool {
+        self.source_failures.get(source).is_some_and(|(since, n)| {
+            now_ms.saturating_sub(*since) < SOURCE_WINDOW_MS && *n >= SOURCE_MAX_FAILURES
+        })
+    }
+
+    fn note_source_failure(&mut self, source: &DeviceId, now_ms: u64) {
+        if self.source_failures.len() >= MAX_TRACKED_SOURCES {
+            self.source_failures
+                .retain(|_, (since, _)| now_ms.saturating_sub(*since) < SOURCE_WINDOW_MS);
+            if self.source_failures.len() >= MAX_TRACKED_SOURCES {
+                // Flooded with fresh identities: start over rather than grow.
+                self.source_failures.clear();
+            }
+        }
+        let entry = self.source_failures.entry(*source).or_insert((now_ms, 0));
+        if now_ms.saturating_sub(entry.0) >= SOURCE_WINDOW_MS {
+            *entry = (now_ms, 0);
+        }
+        entry.1 += 1;
+    }
+
+    /// Checks a secret presented by `source`. A match consumes the ticket
+    /// (single use).
+    ///
+    /// A miss counts against the ticket(s) whose first `TAG_LEN` bytes it
+    /// shares; a ticket that collected `max_failures` misses is voided. A
+    /// miss that shares them with no ticket cannot be told apart from noise
+    /// and voids nothing; it counts against `source`, which is refused for
+    /// a while after `SOURCE_MAX_FAILURES` of them.
+    pub fn check_secret(
+        &mut self,
+        presented: &[u8],
+        now_ms: u64,
+        source: &DeviceId,
+    ) -> SecretCheck {
+        self.tickets.retain(|t| {
+            // Long expired tickets are of no use; recently expired ones are
+            // kept so the joiner can be told "expired".
+            now_ms < t.expires_at_ms.saturating_add(SOURCE_WINDOW_MS)
+        });
+        if self.source_blocked(source, now_ms) {
+            debug!(peer = %source.short(), "pairing attempt from a device with too many wrong secrets");
+            return SecretCheck::Refused;
+        }
         // Compare against every ticket so timing does not reveal which one
         // (if any) matched.
         let mut matched = None;
@@ -131,29 +196,32 @@ impl PairingState {
                 matched = Some(i);
             }
         }
-        match matched {
-            Some(i) => {
-                let ticket = self.tickets.remove(i);
-                if now_ms >= ticket.expires_at_ms {
-                    SecretCheck::Expired
-                } else {
-                    SecretCheck::Ok
-                }
-            }
-            None => {
-                let max = self.max_failures;
-                for t in &mut self.tickets {
-                    t.failures += 1;
-                }
-                let before = self.tickets.len();
-                self.tickets.retain(|t| t.failures < max);
-                if self.tickets.len() != before {
-                    warn!("pairing ticket voided after repeated wrong secrets");
-                }
-                self.tickets.retain(|t| now_ms < t.expires_at_ms);
-                SecretCheck::Refused
+        if let Some(i) = matched {
+            let ticket = self.tickets.remove(i);
+            return if now_ms >= ticket.expires_at_ms {
+                SecretCheck::Expired
+            } else {
+                SecretCheck::Ok
+            };
+        }
+        let tag = (presented.len() == SECRET_LEN).then(|| &presented[..TAG_LEN]);
+        let mut attributed = false;
+        for t in &mut self.tickets {
+            if tag.is_some_and(|tag| ct_eq(&t.secret[..TAG_LEN], tag)) {
+                t.failures += 1;
+                attributed = true;
             }
         }
+        if attributed {
+            let max = self.max_failures;
+            let before = self.tickets.len();
+            self.tickets.retain(|t| t.failures < max);
+            if self.tickets.len() != before {
+                warn!("pairing ticket voided after repeated wrong secrets");
+            }
+        }
+        self.note_source_failure(source, now_ms);
+        SecretCheck::Refused
     }
 
     fn add_request(
@@ -261,14 +329,19 @@ async fn finish(send: &mut iroh::endpoint::SendStream, conn: &Connection, status
 /// Host side: handles one pairing connection.
 pub(crate) async fn serve(inner: &Arc<Inner>, conn: &Connection) -> Result<()> {
     let remote = DeviceId::from(conn.remote_id());
+    let Ok(_slot) = inner.pair_slots.clone().try_acquire_owned() else {
+        debug!(peer = %remote.short(), "too many pairing connections; refusing one");
+        conn.close(CLOSE_PROTOCOL.into(), b"busy");
+        return Err(Error::InvalidState("too many pairing connections".into()));
+    };
     let (mut send, mut recv) = tokio::time::timeout(REQUEST_TIMEOUT, conn.accept_bi())
         .await
         .map_err(|_| Error::Network("no stream opened".into()))?
         .map_err(|e| Error::Network(e.to_string()))?;
     let request: proto::PairRequest =
-        read_frame_timeout(&mut recv, MAX_PAIR_FRAME, REQUEST_TIMEOUT).await?;
+        read_frame_timeout(&mut recv, MAX_PAIR_REQUEST_FRAME, REQUEST_TIMEOUT).await?;
 
-    let check = lock(&inner.pairing).check_secret(&request.secret, hlc::wall_ms());
+    let check = lock(&inner.pairing).check_secret(&request.secret, hlc::wall_ms(), &remote);
     match check {
         SecretCheck::Ok => {}
         SecretCheck::Expired => {
@@ -277,6 +350,7 @@ pub(crate) async fn serve(inner: &Arc<Inner>, conn: &Connection) -> Result<()> {
         }
         SecretCheck::Refused => {
             info!(peer = %remote.short(), "pairing attempt with an invalid ticket");
+            tokio::time::sleep(REFUSE_DELAY).await;
             finish(&mut send, conn, PairStatus::Refused).await;
             return Err(Error::TicketRefused);
         }
@@ -605,13 +679,27 @@ async fn join_on(
 mod tests {
     use super::*;
 
+    fn src(n: u8) -> DeviceId {
+        DeviceId::from_bytes([n; 32])
+    }
+
+    /// A secret that shares its first `TAG_LEN` bytes with `[base; ..]`.
+    fn same_tag(base: u8, rest: u8) -> [u8; SECRET_LEN] {
+        let mut s = [rest; SECRET_LEN];
+        s[..TAG_LEN].fill(base);
+        s
+    }
+
     #[test]
     fn ticket_is_single_use() {
         let mut state = PairingState::new(5);
         state.add_ticket([1; SECRET_LEN], 1000);
-        assert_eq!(state.check_secret(&[1; SECRET_LEN], 10), SecretCheck::Ok);
         assert_eq!(
-            state.check_secret(&[1; SECRET_LEN], 11),
+            state.check_secret(&[1; SECRET_LEN], 10, &src(1)),
+            SecretCheck::Ok
+        );
+        assert_eq!(
+            state.check_secret(&[1; SECRET_LEN], 11, &src(1)),
             SecretCheck::Refused
         );
     }
@@ -621,7 +709,7 @@ mod tests {
         let mut state = PairingState::new(5);
         state.add_ticket([1; SECRET_LEN], 1000);
         assert_eq!(
-            state.check_secret(&[1; SECRET_LEN], 1000),
+            state.check_secret(&[1; SECRET_LEN], 1000, &src(1)),
             SecretCheck::Expired
         );
         assert_eq!(state.ticket_count(), 0);
@@ -631,33 +719,95 @@ mod tests {
     fn wrong_secrets_void_the_ticket() {
         let mut state = PairingState::new(3);
         state.add_ticket([1; SECRET_LEN], 1000);
+        state.add_ticket([2; SECRET_LEN], 1000);
+        // Misses aimed at ticket 1 (same tag), from different devices.
         assert_eq!(
-            state.check_secret(&[9; SECRET_LEN], 10),
+            state.check_secret(&same_tag(1, 9), 10, &src(9)),
             SecretCheck::Refused
         );
         assert_eq!(
-            state.check_secret(&[8; SECRET_LEN], 10),
+            state.check_secret(&same_tag(1, 8), 10, &src(8)),
+            SecretCheck::Refused
+        );
+        assert_eq!(state.ticket_count(), 2);
+        assert_eq!(
+            state.check_secret(&same_tag(1, 7), 10, &src(7)),
             SecretCheck::Refused
         );
         assert_eq!(state.ticket_count(), 1);
+        // The right secret no longer works ...
         assert_eq!(
-            state.check_secret(&[7; SECRET_LEN], 10),
+            state.check_secret(&[1; SECRET_LEN], 10, &src(1)),
             SecretCheck::Refused
         );
-        assert_eq!(state.ticket_count(), 0);
-        // The right secret no longer works.
+        // ... but the other ticket is untouched.
         assert_eq!(
-            state.check_secret(&[1; SECRET_LEN], 10),
+            state.check_secret(&[2; SECRET_LEN], 10, &src(2)),
+            SecretCheck::Ok
+        );
+    }
+
+    /// Review finding D: wrong secrets that belong to no ticket (a stranger
+    /// guessing) void nothing; the guessing device is refused after a few.
+    #[test]
+    fn unattributable_misses_void_nothing_and_block_the_source() {
+        let mut state = PairingState::new(3);
+        state.add_ticket([1; SECRET_LEN], 1_000_000);
+        // Many strangers, a few guesses each.
+        for n in 10..60u8 {
+            for g in 0..3u8 {
+                assert_eq!(
+                    state.check_secret(&[n.wrapping_add(g); SECRET_LEN], 10, &src(n)),
+                    SecretCheck::Refused
+                );
+            }
+        }
+        assert_eq!(state.ticket_count(), 1, "no ticket voided");
+        // One device that keeps guessing gets blocked, even with the right
+        // secret, for the rest of the window.
+        let pest = src(200);
+        for g in 0..SOURCE_MAX_FAILURES as u8 {
+            state.check_secret(&[100 + g; SECRET_LEN], 10, &pest);
+        }
+        assert_eq!(
+            state.check_secret(&[1; SECRET_LEN], 11, &pest),
             SecretCheck::Refused
         );
+        assert_eq!(state.ticket_count(), 1);
+        // Everybody else can still pair.
+        assert_eq!(
+            state.check_secret(&[1; SECRET_LEN], 12, &src(3)),
+            SecretCheck::Ok
+        );
+        // After the window the blocked device may try again.
+        state.add_ticket([5; SECRET_LEN], 10 * SOURCE_WINDOW_MS);
+        assert_eq!(
+            state.check_secret(&[5; SECRET_LEN], 11 + SOURCE_WINDOW_MS, &pest),
+            SecretCheck::Ok
+        );
+    }
+
+    #[test]
+    fn tracked_sources_stay_bounded() {
+        let mut state = PairingState::new(3);
+        for i in 0..(MAX_TRACKED_SOURCES as u32 * 3) {
+            let mut id = [0u8; 32];
+            id[..4].copy_from_slice(&i.to_be_bytes());
+            state.check_secret(&[0; SECRET_LEN], 10, &DeviceId::from_bytes(id));
+        }
+        assert!(state.source_failures.len() <= MAX_TRACKED_SOURCES);
     }
 
     #[test]
     fn wrong_length_secret_is_refused() {
         let mut state = PairingState::new(5);
         state.add_ticket([1; SECRET_LEN], 1000);
-        assert_eq!(state.check_secret(&[1; 4], 10), SecretCheck::Refused);
-        assert_eq!(state.check_secret(&[], 10), SecretCheck::Refused);
+        assert_eq!(
+            state.check_secret(&[1; 4], 10, &src(1)),
+            SecretCheck::Refused
+        );
+        assert_eq!(state.check_secret(&[], 10, &src(2)), SecretCheck::Refused);
+        assert_eq!(state.ticket_count(), 1);
     }
 
     #[test]
@@ -668,7 +818,7 @@ mod tests {
         }
         assert_eq!(state.ticket_count(), MAX_ACTIVE_TICKETS);
         assert_eq!(
-            state.check_secret(&[0; SECRET_LEN], 10),
+            state.check_secret(&[0; SECRET_LEN], 10, &src(1)),
             SecretCheck::Refused
         );
     }

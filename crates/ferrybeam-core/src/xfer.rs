@@ -33,6 +33,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
 
 use crate::{
+    disk,
     error::{Error, ErrorCode, Result},
     net::{self, Net},
     node::{lock, Inner, MAX_FILES_PER_SEND},
@@ -994,6 +995,21 @@ pub(crate) fn start_download(inner: &Arc<Inner>, item: ItemId) -> Result<()> {
             "this device is the source of the file".into(),
         ));
     }
+    if lock(&inner.downloads).contains_key(&item) {
+        return Ok(());
+    }
+    if let Err(e) = check_limits(inner, &meta, &row) {
+        set_state(
+            inner,
+            &item,
+            FileState::Failed,
+            Some((e.code(), &e.to_string())),
+            row.bytes_done,
+            meta.size,
+        );
+        inner.emit_error(e.code(), e.to_string(), Some(item));
+        return Err(e);
+    }
     let mut downloads = lock(&inner.downloads);
     if downloads.contains_key(&item) {
         return Ok(());
@@ -1029,6 +1045,123 @@ pub(crate) fn start_download(inner: &Arc<Inner>, item: ItemId) -> Result<()> {
     );
     inner.rt.spawn(task.run());
     Ok(())
+}
+
+/// Size limit and free space check done before a download (or a resumed
+/// one) starts. A partial file already present counts as received.
+fn check_limits(inner: &Inner, meta: &FileMeta, row: &FileRow) -> Result<()> {
+    let tuning = &inner.cfg.tuning;
+    if meta.size > tuning.max_file_size {
+        return Err(Error::TooLarge(format!(
+            "the file is {} bytes, this device accepts at most {}",
+            meta.size, tuning.max_file_size
+        )));
+    }
+    let have = row
+        .part_path
+        .as_ref()
+        .and_then(|p| fs::symlink_metadata(p).ok())
+        .filter(|m| m.is_file())
+        .map(|m| m.len())
+        .unwrap_or(0)
+        .min(meta.size);
+    ensure_space(inner, &inner.settings().download_dir, meta.size - have)
+}
+
+/// Free space of the volume holding `dir` (test override first).
+fn volume_space(inner: &Inner, dir: &Path) -> Option<disk::Space> {
+    #[cfg(feature = "test-utils")]
+    if let Some(free) = &inner.cfg.test.free_space {
+        let free = free.load(Ordering::Relaxed);
+        return Some(disk::Space {
+            free,
+            // Large enough that the configured reserve applies as is.
+            total: u64::MAX,
+        });
+    }
+    #[cfg(not(feature = "test-utils"))]
+    let _ = inner;
+    disk::space(dir)
+}
+
+/// Fails with `InsufficientSpace` unless `needed` more bytes fit into the
+/// volume of `dir` while leaving the reserve free. When the system cannot
+/// tell, the download goes ahead (a full disk still ends it cleanly).
+fn ensure_space(inner: &Inner, dir: &Path, needed: u64) -> Result<()> {
+    let Some(space) = volume_space(inner, dir) else {
+        return Ok(());
+    };
+    if disk::fits(space, needed, inner.cfg.tuning.min_free_space) {
+        return Ok(());
+    }
+    Err(Error::InsufficientSpace(format!(
+        "{needed} bytes are needed but only {} are free (keeping {} in reserve)",
+        space.free,
+        disk::reserve(inner.cfg.tuning.min_free_space, space.total)
+    )))
+}
+
+/// While writing: fails once other writers (or this download) pushed the
+/// free space below half of the reserve.
+fn ensure_reserve_left(inner: &Inner, dir: &Path) -> Result<()> {
+    let Some(space) = volume_space(inner, dir) else {
+        return Ok(());
+    };
+    let reserve = disk::reserve(inner.cfg.tuning.min_free_space, space.total);
+    if space.free >= reserve / 2 {
+        return Ok(());
+    }
+    Err(Error::InsufficientSpace(format!(
+        "the volume is running full ({} bytes free)",
+        space.free
+    )))
+}
+
+/// Removes the partial file of an item that has no running download (it
+/// was deleted, cancelled after a failure, ...).
+pub(crate) fn discard_part(inner: &Inner, item: &ItemId) {
+    let Ok(Some(row)) = inner.store.file(item) else {
+        return;
+    };
+    if let Some(part) = row.part_path {
+        if part.extension().is_some_and(|e| e == PART_EXTENSION) {
+            let _ = fs::remove_file(&part);
+        }
+        let _ = inner.store.set_file_part(item, None, 0);
+    }
+}
+
+/// Removes partial files that have not changed for `stale_part_after`
+/// (run at start, before downloads resume). An item whose download is
+/// still wanted starts over.
+pub(crate) fn sweep_stale_parts(inner: &Inner) {
+    let max_age = inner.cfg.tuning.stale_part_after;
+    let parts = match inner.store.partial_files() {
+        Ok(p) => p,
+        Err(e) => {
+            warn!("cannot list partial files: {e}");
+            return;
+        }
+    };
+    let now = std::time::SystemTime::now();
+    for (item, part) in parts {
+        let stale = match fs::symlink_metadata(&part) {
+            Ok(m) => m
+                .modified()
+                .ok()
+                .and_then(|t| now.duration_since(t).ok())
+                .is_some_and(|age| age >= max_age),
+            // Gone already: forget it.
+            Err(_) => true,
+        };
+        if stale {
+            info!(item = %item, "removing a partial download that did not change for a long time");
+            if part.extension().is_some_and(|e| e == PART_EXTENSION) {
+                let _ = fs::remove_file(&part);
+            }
+            let _ = inner.store.set_file_part(&item, None, 0);
+        }
+    }
 }
 
 /// Stops the download of `item` (cancelled by the user, or the item was
@@ -1073,9 +1206,12 @@ pub(crate) fn resume_downloads(inner: &Arc<Inner>) {
     for item in items {
         if let Err(e) = start_download(inner, item) {
             debug!(item = %item, "download not resumed: {e}");
-            let _ = inner
-                .store
-                .set_file_state(&item, FileState::Remote, None, None);
+            if !matches!(e, Error::TooLarge(_) | Error::InsufficientSpace(_)) {
+                // (A limit failure has already recorded its own state.)
+                let _ = inner
+                    .store
+                    .set_file_state(&item, FileState::Remote, None, None);
+            }
         }
     }
 }
@@ -1113,7 +1249,8 @@ enum FetchError {
 
 impl From<std::io::Error> for FetchError {
     fn from(e: std::io::Error) -> Self {
-        FetchError::Fatal(Error::Io(e.to_string()))
+        // A full disk becomes `InsufficientSpace`.
+        FetchError::Fatal(Error::from(e))
     }
 }
 
@@ -1247,6 +1384,11 @@ impl DownloadTask {
                 }
             }
             End::Failed(state, message, code) => {
+                if code == ErrorCode::InsufficientSpace {
+                    // Give the space back; keeping a partial file on a full
+                    // volume helps nobody.
+                    discard_part(inner, &self.item);
+                }
                 let done = inner
                     .store
                     .file(&self.item)
@@ -1741,6 +1883,8 @@ impl DownloadTask {
             permit = Some(self.acquire_slot().await?);
         }
 
+        let part_dir = part.parent().unwrap_or(part).to_path_buf();
+        ensure_space(inner, &part_dir, total - offset).map_err(FetchError::Fatal)?;
         set_state(inner, &item, FileState::Downloading, None, done, total);
         let mut last_event = Instant::now();
         let mut last_save = Instant::now();
@@ -1821,6 +1965,7 @@ impl DownloadTask {
                 // Make the bytes durable before recording them as received.
                 file.flush().await?;
                 let _ = inner.store.set_file_progress(&item, done);
+                ensure_reserve_left(inner, &part_dir).map_err(FetchError::Fatal)?;
             }
         };
         file.flush().await?;

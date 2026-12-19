@@ -16,9 +16,40 @@ pub const MAX_DEPTH: usize = 32;
 pub const FALLBACK_NAME: &str = "file";
 
 const RESERVED: &[&str] = &[
-    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
-    "COM9", "COM0", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9", "LPT0",
-    "CONIN$", "CONOUT$",
+    "CON",
+    "PRN",
+    "AUX",
+    "NUL",
+    "COM1",
+    "COM2",
+    "COM3",
+    "COM4",
+    "COM5",
+    "COM6",
+    "COM7",
+    "COM8",
+    "COM9",
+    "COM0",
+    "LPT1",
+    "LPT2",
+    "LPT3",
+    "LPT4",
+    "LPT5",
+    "LPT6",
+    "LPT7",
+    "LPT8",
+    "LPT9",
+    "LPT0",
+    "CONIN$",
+    "CONOUT$",
+    // Windows also treats the superscript digits one to three as digits here
+    // ("COM¹" is a serial port).
+    "COM\u{00B9}",
+    "COM\u{00B2}",
+    "COM\u{00B3}",
+    "LPT\u{00B9}",
+    "LPT\u{00B2}",
+    "LPT\u{00B3}",
 ];
 
 fn is_illegal(c: char) -> bool {
@@ -178,6 +209,24 @@ mod tests {
             assert!(!s.contains('/') && !s.contains('\\'), "{name:?} -> {s:?}");
             assert!(s != ".." && s != "." && !s.is_empty(), "{name:?} -> {s:?}");
         }
+    }
+
+    #[test]
+    fn superscript_device_names_are_reserved() {
+        for (name, want) in [
+            ("COM\u{00B9}", "_COM\u{00B9}"),
+            ("com\u{00B2}.txt", "_com\u{00B2}.txt"),
+            ("Com\u{00B3}", "_Com\u{00B3}"),
+            ("LPT\u{00B9}.log", "_LPT\u{00B9}.log"),
+            ("lpt\u{00B2}", "_lpt\u{00B2}"),
+            ("LPT\u{00B3} .tar.gz", "_LPT\u{00B3} .tar.gz"),
+        ] {
+            assert_eq!(sanitize_file_name(name), want, "{name:?}");
+            assert_eq!(sanitize_component(name), want, "{name:?}");
+        }
+        // Other superscripts and longer names are ordinary names.
+        assert_eq!(sanitize_file_name("COM\u{2074}"), "COM\u{2074}");
+        assert_eq!(sanitize_file_name("COM\u{00B9}x"), "COM\u{00B9}x");
     }
 
     #[test]

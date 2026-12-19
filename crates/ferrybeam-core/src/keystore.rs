@@ -38,7 +38,9 @@ pub trait KeyProtector: Send + Sync + 'static {
 ///
 /// Used by the command line client. The key file is created with mode `0600`
 /// on Unix; on Windows inherited ACL entries are removed and only the current
-/// user is granted access (best effort, via `icacls`).
+/// user is granted access (via `icacls`). The file is restricted while it is
+/// still empty; if that fails, no key is written and the start fails with
+/// [`Error::KeyProtector`].
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PlainKeyProtector;
 
@@ -105,58 +107,85 @@ fn store(path: &Path, secret: &SecretKey, protector: &dyn KeyProtector) -> Resul
             "key protector did not return the wrapped key".into(),
         ));
     }
+    // A protector that stores the key as is (or embeds it) relies on the
+    // file permissions alone: then they must be in place before the key is
+    // written, or nothing is written.
+    let plaintext = wrapped.windows(plain.len()).any(|w| w == plain.as_slice());
     let tmp = path.with_extension("key.tmp");
-    {
-        let mut f = open_private(&tmp)?;
+    let _ = fs::remove_file(&tmp);
+    drop(create_private(&tmp)?);
+    if let Err(e) = restrict_permissions(&tmp) {
+        if plaintext {
+            let _ = fs::remove_file(&tmp);
+            return Err(Error::KeyProtector(format!(
+                "cannot make the key file private, not writing the key: {e}"
+            )));
+        }
+        tracing::warn!("could not restrict key file permissions: {e}");
+    }
+    let written = (|| -> std::io::Result<()> {
+        // The file exists already, so its (restricted) permissions are kept.
+        let mut f = fs::OpenOptions::new().write(true).open(&tmp)?;
         f.write_all(MAGIC)?;
         f.write_all(&wrapped)?;
-        f.sync_all()?;
+        f.sync_all()
+    })();
+    if let Err(e) = written {
+        let _ = fs::remove_file(&tmp);
+        return Err(e.into());
     }
-    restrict_permissions(&tmp);
     fs::rename(&tmp, path)?;
     Ok(())
 }
 
-#[cfg(unix)]
-fn open_private(path: &Path) -> Result<fs::File> {
-    use std::os::unix::fs::OpenOptionsExt;
-    Ok(fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(path)?)
+/// Creates a new, empty file that only the owner can access (`0600` on
+/// Unix; on Windows the ACL is restricted separately).
+fn create_private(path: &Path) -> Result<fs::File> {
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    Ok(opts.open(path)?)
 }
 
-#[cfg(not(unix))]
-fn open_private(path: &Path) -> Result<fs::File> {
-    Ok(fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(path)?)
-}
-
-#[cfg(unix)]
-fn restrict_permissions(path: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    if let Err(e) = fs::set_permissions(path, fs::Permissions::from_mode(0o600)) {
-        tracing::warn!("could not restrict key file permissions: {e}");
+/// Creates `dir` (and missing parents) readable by the owner only (`0700`)
+/// on Unix. Existing directories are left as they are. On Windows the
+/// directory inherits the ACL of its parent; the default locations (under
+/// the user profile) are accessible to the user only.
+pub(crate) fn create_private_dir(dir: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)
+    }
+    #[cfg(not(unix))]
+    {
+        fs::create_dir_all(dir)
     }
 }
 
+#[cfg(unix)]
+fn restrict_permissions(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600))
+}
+
 #[cfg(windows)]
-fn restrict_permissions(path: &Path) {
+fn restrict_permissions(path: &Path) -> std::io::Result<()> {
     // Drop inherited entries and grant full control to the current user only.
-    let Ok(user) = std::env::var("USERNAME") else {
-        tracing::warn!("could not restrict key file permissions: USERNAME is not set");
-        return;
-    };
+    let user =
+        std::env::var("USERNAME").map_err(|_| std::io::Error::other("USERNAME is not set"))?;
     let principal = match std::env::var("USERDOMAIN") {
         Ok(domain) if !domain.is_empty() => format!("{domain}\\{user}"),
         _ => user,
     };
-    let result = std::process::Command::new("icacls")
+    let status = std::process::Command::new("icacls")
         .arg(path)
         .arg("/inheritance:r")
         .arg("/grant:r")
@@ -164,16 +193,20 @@ fn restrict_permissions(path: &Path) {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
-        .status();
-    match result {
-        Ok(status) if status.success() => {}
-        Ok(status) => tracing::warn!("could not restrict key file permissions: icacls {status}"),
-        Err(e) => tracing::warn!("could not restrict key file permissions: {e}"),
+        .status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(format!("icacls {status}")))
     }
 }
 
 #[cfg(not(any(unix, windows)))]
-fn restrict_permissions(_path: &Path) {}
+fn restrict_permissions(_path: &Path) -> std::io::Result<()> {
+    Err(std::io::Error::other(
+        "file permissions are not supported on this platform",
+    ))
+}
 
 /// Exclusive lock on a data directory. Held for the lifetime of a node so two
 /// processes never run the same identity and database at once.
@@ -272,6 +305,51 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         fs::write(key_file_path(dir.path()), b"not a key").unwrap();
         assert!(load_or_create(dir.path(), &PlainKeyProtector).is_err());
+    }
+
+    /// Review finding E: the key file is private before the key is in it.
+    #[cfg(windows)]
+    #[test]
+    fn key_file_is_owner_only_on_windows() {
+        let dir = tempfile::tempdir().unwrap();
+        load_or_create(dir.path(), &PlainKeyProtector).unwrap();
+        let out = std::process::Command::new("icacls")
+            .arg(key_file_path(dir.path()))
+            .output()
+            .unwrap();
+        let acl = String::from_utf8_lossy(&out.stdout).to_string();
+        let user = std::env::var("USERNAME").unwrap();
+        assert!(acl.contains(&user), "{acl}");
+        // No inherited entries and nobody else (one entry for the user).
+        assert!(!acl.contains("(I)"), "{acl}");
+        assert!(
+            !acl.contains("Everyone") && !acl.contains("Users:"),
+            "{acl}"
+        );
+        assert!(!dir.path().join("identity.key.tmp").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn data_dir_is_created_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("a").join("b");
+        create_private_dir(&data).unwrap();
+        let mode = fs::metadata(&data).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+    }
+
+    #[test]
+    fn leftover_temporary_key_file_is_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        // A stale temporary file (from a crash), possibly with loose rights.
+        fs::write(key_file_path(dir.path()).with_extension("key.tmp"), b"junk").unwrap();
+        let (a, created) = load_or_create(dir.path(), &PlainKeyProtector).unwrap();
+        assert!(created);
+        let (b, _) = load_or_create(dir.path(), &PlainKeyProtector).unwrap();
+        assert_eq!(a.public(), b.public());
+        assert!(!key_file_path(dir.path()).with_extension("key.tmp").exists());
     }
 
     #[cfg(unix)]

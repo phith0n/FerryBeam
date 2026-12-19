@@ -9,7 +9,7 @@
 //! what has really arrived.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex,
@@ -44,8 +44,17 @@ const SEND_BATCH_OPS: usize = 500;
 /// Approximate payload bytes per frame when sending.
 const SEND_BATCH_BYTES: usize = 1024 * 1024;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
-/// Largest first frame accepted from a device that is not authorized yet.
-const MAX_HELLO_FRAME: usize = 1024 * 1024;
+/// Largest hello (or rejection) accepted, read before the other side is
+/// authorized. The largest legitimate hello holds 4096 version vector
+/// entries (about 46 bytes each, 188 KiB; more are ignored anyway), 32
+/// removals with 64 tags each (about 2.4 KiB each, 77 KiB) and one
+/// admission (under 1 KiB): about 270 KiB. See the test
+/// `largest_hello_fits`.
+pub(crate) const MAX_HELLO_FRAME: usize = 320 * 1024;
+/// Payload bytes one peer may put into the waiting area for early
+/// operations per `STASH_WINDOW`; a session that goes beyond is closed.
+const MAX_STASH_PER_PEER: u64 = 16 * 1024 * 1024;
+const STASH_WINDOW: Duration = Duration::from_secs(600);
 /// How long, and how much, we listen to a device that presents an
 /// admission we cannot verify yet.
 const LISTEN_TIMEOUT: Duration = Duration::from_secs(60);
@@ -132,6 +141,45 @@ fn my_hello(inner: &Inner) -> Result<proto::SyncHello> {
     })
 }
 
+/// Counts `bytes` that `peer` just put into the waiting area for early
+/// operations (see `store::stash`). Returns false once the peer used up its
+/// budget for the current window: the caller ends the session. Together
+/// with the global limit of the waiting area (oldest authors dropped first)
+/// this keeps one connected device from flooding it with operations that
+/// never become applicable.
+fn charge_stash(inner: &Inner, peer: &DeviceId, bytes: u64) -> bool {
+    charge(&inner.stash_budget, peer, bytes, std::time::Instant::now())
+}
+
+fn charge(
+    budget: &Mutex<HashMap<DeviceId, (std::time::Instant, u64)>>,
+    peer: &DeviceId,
+    bytes: u64,
+    now: std::time::Instant,
+) -> bool {
+    if bytes == 0 {
+        return true;
+    }
+    let mut map = lock(budget);
+    if map.len() > 256 {
+        map.retain(|_, (since, _)| now.duration_since(*since) < STASH_WINDOW);
+    }
+    let entry = map.entry(*peer).or_insert((now, 0));
+    if now.duration_since(entry.0) >= STASH_WINDOW {
+        *entry = (now, 0);
+    }
+    entry.1 = entry.1.saturating_add(bytes);
+    if entry.1 > MAX_STASH_PER_PEER {
+        warn!(
+            peer = %peer.short(),
+            bytes = entry.1,
+            "peer keeps sending operations that cannot be applied; closing the session"
+        );
+        return false;
+    }
+    true
+}
+
 /// Verifies and stores operations off the async threads (signature checks
 /// and SQLite are CPU / disk bound).
 async fn verify_and_ingest(
@@ -169,7 +217,7 @@ pub(crate) async fn dial(inner: &Arc<Inner>, net: &Arc<Net>, device: DeviceId) -
             .map_err(|e| Error::Network(e.to_string()))?;
         write_frame(&mut send, &frame(Kind::Hello(my_hello(inner)?))).await?;
         let reply: SyncFrame =
-            read_frame_timeout(&mut recv, MAX_SYNC_FRAME, HANDSHAKE_TIMEOUT).await?;
+            read_frame_timeout(&mut recv, MAX_HELLO_FRAME, HANDSHAKE_TIMEOUT).await?;
         match reply.kind {
             Some(Kind::Hello(hello)) => {
                 let theirs = CircleId::from_slice(&hello.circle_id)?;
@@ -327,7 +375,13 @@ async fn listen(
         }
         budget -= size;
         match verify_and_ingest(inner, ops.ops, Vec::new()).await {
-            Ok(outcome) => inner.after_ingest(outcome, Some(remote)),
+            Ok(outcome) => {
+                let stashed = outcome.stashed_bytes;
+                inner.after_ingest(outcome, Some(remote));
+                if !charge_stash(inner, &remote, stashed) {
+                    break;
+                }
+            }
             Err(_) => break,
         }
         let have = proto::SyncHave {
@@ -655,7 +709,12 @@ async fn run_session(inner: Arc<Inner>, s: Session, send: SendStream, mut recv: 
                             // Operations that cannot be applied yet wait
                             // in the store; nothing to carry here.
                             outcome.deferred.clear();
+                            let stashed = outcome.stashed_bytes;
                             inner.after_ingest(outcome, Some(peer));
+                            if !charge_stash(&inner, &peer, stashed) {
+                                close_code = CLOSE_PROTOCOL;
+                                break;
+                            }
                         }
                         Err(e) => {
                             // A bad signature or malformed operation: this
@@ -855,4 +914,92 @@ async fn send_backlog(
         write_frame(send, &frame(Kind::Ops(ops))).await?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::op::{OpBody, MAX_DEVICE_NAME_BYTES, MAX_REMOVED_TAGS};
+    use crate::types::Platform;
+    use iroh::SecretKey;
+    use prost::Message;
+
+    /// Review finding C: the hello limit is above the largest hello a
+    /// legitimate device sends, and far below the general frame limit.
+    #[test]
+    fn largest_hello_fits() {
+        let secret = SecretKey::generate();
+        let circle = CircleId::random();
+        let device = DeviceId::from_bytes([7; 32]);
+        let removal = |i: u64| {
+            Op::create(
+                &secret,
+                u64::MAX - i,
+                u64::MAX,
+                [0xff; 32],
+                OpBody::MemberRemove {
+                    circle,
+                    device,
+                    auth: [0xff; 32],
+                    tags: vec![[0xff; 32]; MAX_REMOVED_TAGS],
+                    cutoff_seq: u64::MAX,
+                    cutoff_hash: [0xff; 32],
+                },
+            )
+            .unwrap()
+        };
+        let admission = Op::create(
+            &secret,
+            u64::MAX,
+            u64::MAX,
+            [0xff; 32],
+            OpBody::MemberAdd {
+                circle,
+                device,
+                name: "n".repeat(MAX_DEVICE_NAME_BYTES),
+                platform: Platform::Android,
+                auth: [0xff; 32],
+            },
+        )
+        .unwrap();
+        let hello = proto::SyncHello {
+            circle_id: circle.as_bytes().to_vec(),
+            vv: (0..4096u32)
+                .map(|i| {
+                    let mut id = [0xffu8; 32];
+                    id[..4].copy_from_slice(&i.to_be_bytes());
+                    proto::VvEntry {
+                        author: id.to_vec(),
+                        seq: u64::MAX,
+                    }
+                })
+                .collect(),
+            proof: Some(admission.to_signed()),
+            instance: vec![0xff; 16],
+            removals: (0..32).map(|i| removal(i).to_signed()).collect(),
+        };
+        let size = frame(Kind::Hello(hello)).encoded_len();
+        assert!(
+            size < MAX_HELLO_FRAME,
+            "largest hello is {size} bytes, limit {MAX_HELLO_FRAME}"
+        );
+        const { assert!(MAX_HELLO_FRAME * 16 < MAX_SYNC_FRAME) };
+    }
+
+    /// Review finding B: one peer can only put a bounded amount into the
+    /// waiting area per window; others are not affected.
+    #[test]
+    fn stash_budget_is_per_peer_and_per_window() {
+        let budget = Mutex::new(HashMap::new());
+        let a = DeviceId::from_bytes([1; 32]);
+        let b = DeviceId::from_bytes([2; 32]);
+        let t0 = std::time::Instant::now();
+        assert!(charge(&budget, &a, MAX_STASH_PER_PEER, t0));
+        assert!(!charge(&budget, &a, 1, t0));
+        assert!(charge(&budget, &b, MAX_STASH_PER_PEER, t0));
+        // Nothing stashed costs nothing.
+        assert!(charge(&budget, &a, 0, t0));
+        // A new window starts over.
+        assert!(charge(&budget, &a, 1, t0 + STASH_WINDOW));
+    }
 }

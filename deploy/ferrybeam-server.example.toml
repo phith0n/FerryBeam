@@ -54,9 +54,16 @@ mailbox_ttl_secs = 604800
 cleanup_interval_secs = 600
 # Maximum size of a device's allow list (its circle minus itself).
 max_allow_entries = 64
-# Maximum number of registered devices, 0 = unlimited. Anyone who knows the
-# API can register a device (there are no accounts), and registration is what
-# grants relay access - set this to something sensible for a private server.
+# Maximum number of registered devices, 0 = unlimited.
+#
+# !!! SET THIS BEFORE GOING LIVE. !!!
+# There are no accounts: anyone who knows the (public) protocol can register
+# a device with a freshly generated key, and a registration is what grants
+# use of the relay. With the default 0 a public server takes any number of
+# registrations. Pick a number that fits the people you serve (each device
+# of each user counts once). The docker compose deployment passes
+# MAX_DEVICES from deploy/.env (deploy/.env.example sets 500); if .env does
+# not set it, compose falls back to 0 = unlimited as well.
 max_devices = 0
 # Unregister devices that made no request and no relay connection for this
 # many days, 0 = never.

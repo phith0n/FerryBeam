@@ -114,6 +114,22 @@ pub struct Tuning {
     pub relay_grace: Duration,
     /// Downloads running at the same time.
     pub max_concurrent_downloads: usize,
+    /// Largest file this device downloads at all (automatically or when
+    /// asked). Larger announced files end in `Failed` with the error code
+    /// `too_large`. Default: 64 GiB.
+    pub max_file_size: u64,
+    /// Free space a download must leave on the volume of the download
+    /// directory. The reserve actually used is the smaller of this value and
+    /// a tenth of the volume's capacity, so small volumes are not locked
+    /// out. A download that would eat into it does not start (`Failed`,
+    /// `insufficient_space`); one that is running stops when the free space
+    /// falls below half of it (other writers on the same volume). Default:
+    /// 1 GiB.
+    pub min_free_space: u64,
+    /// Partial files (`.fbpart`) that did not change for this long are
+    /// removed when the node starts; the download, if still wanted, starts
+    /// over. Default: 7 days.
+    pub stale_part_after: Duration,
     /// Capacity of the event channel per subscriber.
     pub event_capacity: usize,
     /// When a server is configured, how long `Node::start` waits for the
@@ -149,6 +165,9 @@ impl Default for Tuning {
             reconnect_max: Duration::from_secs(30),
             relay_grace: Duration::from_secs(15),
             max_concurrent_downloads: 4,
+            max_file_size: 64 * 1024 * 1024 * 1024,
+            min_free_space: 1024 * 1024 * 1024,
+            stale_part_after: Duration::from_secs(7 * 24 * 3600),
             event_capacity: 1024,
             server_register_timeout: Duration::from_secs(3),
             server_request_timeout: Duration::from_secs(15),
@@ -174,4 +193,9 @@ pub struct TestOptions {
     /// Pause this long after every chunk a file is served in, so tests can
     /// interrupt a transfer half way.
     pub send_chunk_delay: Option<Duration>,
+    /// Pretend the volume of the download directory has this many free
+    /// bytes (on a volume so large that `min_free_space` applies as is)
+    /// instead of asking the system.
+    /// Can be changed while the node runs.
+    pub free_space: Option<Arc<std::sync::atomic::AtomicU64>>,
 }

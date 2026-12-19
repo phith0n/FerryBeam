@@ -2,13 +2,22 @@
 //!
 //! The running process listens on `127.0.0.1:<random port>` and writes the
 //! port and a random 256-bit token to `<data_dir>/cli-daemon.json`, readable
-//! only by the current user. A client sends one JSON line
-//! `{"token","command","sync_timeout"}`; the server checks the token
-//! (constant time) and answers with JSON lines ([`Reply`]), the last one
-//! being `ok` or `err`. Requests with a wrong token get
-//! `{"type":"err","error":{"code":"unauthorized",…}}` and the connection is
-//! closed without running anything. If the client disconnects, the command
-//! running for it is aborted.
+//! only by the current user.
+//!
+//! The client first makes sure it talks to the process that holds the
+//! token, so a stale discovery file (the process died) cannot hand the
+//! token and the command to whoever took over the port: it sends
+//! `{"hello":"<32 random bytes, hex>"}` and expects
+//! `{"proof":"<hex>"}` with `proof = BLAKE3-keyed(K, "server" || nonce)`,
+//! `K = BLAKE3-derive-key("ferrybeam cli ipc v1", token)`. Without a valid
+//! proof the client sends nothing more and removes the discovery file.
+//!
+//! Then it sends one JSON line `{"token","command","sync_timeout"}`; the
+//! server checks the token (constant time) and answers with JSON lines
+//! ([`Reply`]), the last one being `ok` or `err`. Requests with a wrong
+//! token get `{"type":"err","error":{"code":"unauthorized",…}}` and the
+//! connection is closed without running anything. If the client
+//! disconnects, the command running for it is aborted.
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -29,6 +38,37 @@ use crate::output::{exit, CliError, Output};
 pub const DAEMON_FILE: &str = "cli-daemon.json";
 /// Upper bound of one request line (text messages are at most 1 MiB).
 const MAX_REQUEST: usize = 4 << 20;
+/// Context string of the key derived from the token for the handshake.
+const PROOF_CONTEXT: &str = "ferrybeam cli ipc v1";
+/// How long a client waits for the handshake answer.
+const PROOF_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// First line of a client: a random challenge.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Hello {
+    /// 32 random bytes, hex.
+    pub hello: String,
+}
+
+/// Answer of the running process to a [`Hello`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Proof {
+    /// `BLAKE3-keyed(K, "server" || nonce)`, hex.
+    pub proof: String,
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// The proof that the holder of `token` answers to `nonce` (hex).
+pub fn proof_for(token: &str, nonce: &str) -> String {
+    let key = blake3::derive_key(PROOF_CONTEXT, token.as_bytes());
+    let mut h = blake3::Hasher::new_keyed(&key);
+    h.update(b"server");
+    h.update(nonce.as_bytes());
+    hex(h.finalize().as_bytes())
+}
 
 /// Contents of the discovery file.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -90,7 +130,7 @@ pub type Handler = Arc<dyn Fn(Request, mpsc::UnboundedSender<Reply>) -> BoxFutur
 pub fn new_token() -> std::io::Result<String> {
     let mut b = [0u8; 32];
     getrandom::getrandom(&mut b).map_err(|e| std::io::Error::other(e.to_string()))?;
-    Ok(b.iter().map(|x| format!("{x:02x}")).collect())
+    Ok(hex(&b))
 }
 
 fn token_eq(a: &str, b: &str) -> bool {
@@ -132,20 +172,40 @@ async fn write_reply(w: &mut (impl AsyncWriteExt + Unpin), r: &Reply) -> std::io
     w.flush().await
 }
 
+async fn read_line_limited(
+    rd: &mut BufReader<tokio::net::tcp::OwnedReadHalf>,
+    line: &mut Vec<u8>,
+) -> bool {
+    line.clear();
+    let read = tokio::time::timeout(
+        Duration::from_secs(10),
+        rd.take(MAX_REQUEST as u64).read_until(b'\n', line),
+    )
+    .await;
+    matches!(read, Ok(Ok(n)) if n > 0)
+}
+
 async fn serve_one(stream: TcpStream, token: &str, handler: Handler) -> std::io::Result<()> {
     let _ = stream.set_nodelay(true);
     let (rd, mut wr) = stream.into_split();
     let mut rd = BufReader::new(rd);
     let mut line = Vec::new();
-    let read = tokio::time::timeout(
-        Duration::from_secs(10),
-        (&mut rd)
-            .take(MAX_REQUEST as u64)
-            .read_until(b'\n', &mut line),
-    )
-    .await;
-    if !matches!(read, Ok(Ok(n)) if n > 0) {
+    if !read_line_limited(&mut rd, &mut line).await {
         return Ok(());
+    }
+    // Handshake: prove that this process holds the token. (A client of an
+    // older version starts with the request right away.)
+    if let Ok(hello) = serde_json::from_slice::<Hello>(&line) {
+        let proof = Proof {
+            proof: proof_for(token, &hello.hello),
+        };
+        let mut answer = serde_json::to_vec(&proof).map_err(std::io::Error::other)?;
+        answer.push(b'\n');
+        wr.write_all(&answer).await?;
+        wr.flush().await?;
+        if !read_line_limited(&mut rd, &mut line).await {
+            return Ok(());
+        }
     }
     let req: Request = match serde_json::from_slice(&line) {
         Ok(r) => r,
@@ -223,17 +283,22 @@ pub enum CallError {
     /// Could not connect at all (no process listening): treat the discovery
     /// file as stale.
     Unreachable(std::io::Error),
+    /// Something listens on the port but could not prove that it holds the
+    /// token: the discovery file is stale (and the port possibly taken over
+    /// by another program). Nothing was sent.
+    NotTheDaemon(String),
     /// Connected, but the conversation failed.
     Broken(String),
 }
 
-/// Sends one request and feeds every reply to `on_reply`. Returns the final
-/// reply.
-pub async fn call(
+type Lines = tokio::io::Lines<BufReader<tokio::net::tcp::OwnedReadHalf>>;
+
+/// Connects and checks that the other end holds `token` (see the module
+/// documentation). Nothing secret is sent before the check passed.
+async fn connect_verified(
     port: u16,
-    req: &Request,
-    mut on_reply: impl FnMut(&Reply),
-) -> Result<Reply, CallError> {
+    token: &str,
+) -> Result<(Lines, tokio::net::tcp::OwnedWriteHalf), CallError> {
     let stream = tokio::time::timeout(
         Duration::from_secs(3),
         TcpStream::connect(("127.0.0.1", port)),
@@ -243,12 +308,49 @@ pub async fn call(
     .map_err(CallError::Unreachable)?;
     let _ = stream.set_nodelay(true);
     let (rd, mut wr) = stream.into_split();
+    let nonce = new_token().map_err(|e| CallError::Broken(e.to_string()))?;
+    let mut hello = serde_json::to_vec(&Hello {
+        hello: nonce.clone(),
+    })
+    .map_err(|e| CallError::Broken(e.to_string()))?;
+    hello.push(b'\n');
+    let not_daemon = |m: String| CallError::NotTheDaemon(m);
+    wr.write_all(&hello)
+        .await
+        .map_err(|e| not_daemon(e.to_string()))?;
+    let mut lines = BufReader::new(rd).lines();
+    let answer = tokio::time::timeout(PROOF_TIMEOUT, lines.next_line())
+        .await
+        .map_err(|_| not_daemon("no answer to the handshake".into()))?
+        .map_err(|e| not_daemon(e.to_string()))?
+        .ok_or_else(|| not_daemon("connection closed during the handshake".into()))?;
+    let proof: Proof = serde_json::from_str(&answer)
+        .map_err(|_| not_daemon("unexpected answer to the handshake".into()))?;
+    if !token_eq(&proof.proof, &proof_for(token, &nonce)) {
+        return Err(not_daemon("wrong handshake proof".into()));
+    }
+    Ok((lines, wr))
+}
+
+/// Checks that a running process holding `token` listens on `port`.
+pub async fn probe(port: u16, token: &str) -> Result<(), CallError> {
+    connect_verified(port, token).await.map(|_| ())
+}
+
+/// Sends one request and feeds every reply to `on_reply`. Returns the final
+/// reply. The request (and its token) is only sent after the other end
+/// proved that it holds the token.
+pub async fn call(
+    port: u16,
+    req: &Request,
+    mut on_reply: impl FnMut(&Reply),
+) -> Result<Reply, CallError> {
+    let (mut lines, mut wr) = connect_verified(port, &req.token).await?;
     let mut line = serde_json::to_vec(req).map_err(|e| CallError::Broken(e.to_string()))?;
     line.push(b'\n');
     wr.write_all(&line)
         .await
         .map_err(|e| CallError::Broken(e.to_string()))?;
-    let mut lines = BufReader::new(rd).lines();
     loop {
         let l = lines
             .next_line()
@@ -388,6 +490,18 @@ mod tests {
         task.abort();
     }
 
+    /// Sends raw lines and returns every line of the answer.
+    async fn raw(port: u16, lines: &[String]) -> Vec<String> {
+        let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        for l in lines {
+            s.write_all(format!("{l}\n").as_bytes()).await.unwrap();
+        }
+        s.shutdown().await.unwrap();
+        let mut buf = String::new();
+        s.read_to_string(&mut buf).await.unwrap();
+        buf.lines().map(str::to_owned).collect()
+    }
+
     #[tokio::test]
     async fn wrong_token_is_rejected_without_running() {
         let counter = Arc::new(AtomicUsize::new(0));
@@ -396,18 +510,112 @@ mod tests {
         bad.replace_range(0..1, if token.starts_with('0') { "1" } else { "0" });
         for t in [bad, String::new(), "x".repeat(64), format!("{token}0")] {
             let req = Request {
-                token: t,
+                token: t.clone(),
                 command: Command::Stop,
                 sync_timeout: 5,
             };
-            match call(port, &req, |_| {}).await.unwrap() {
-                Reply::Err { error } => {
-                    assert_eq!(error.code, "unauthorized");
-                    assert_eq!(error.exit, exit::CHANNEL);
+            // The client refuses to talk: the server cannot prove `t`.
+            assert!(matches!(
+                call(port, &req, |_| {}).await,
+                Err(CallError::NotTheDaemon(_))
+            ));
+            // Sent anyway (with or without the handshake): refused.
+            let req = serde_json::to_string(&req).unwrap();
+            let hello = serde_json::to_string(&Hello { hello: "ab".into() }).unwrap();
+            for lines in [vec![req.clone()], vec![hello, req]] {
+                let answer = raw(port, &lines).await;
+                let last: Reply = serde_json::from_str(answer.last().unwrap()).unwrap();
+                match last {
+                    Reply::Err { error } => {
+                        assert_eq!(error.code, "unauthorized");
+                        assert_eq!(error.exit, exit::CHANNEL);
+                    }
+                    other => panic!("unexpected {other:?}"),
                 }
-                other => panic!("unexpected {other:?}"),
             }
         }
+        assert_eq!(counter.load(Ordering::SeqCst), 0);
+        task.abort();
+    }
+
+    /// Review finding E: a program that took over the port of a dead
+    /// process never sees the token or the command.
+    #[tokio::test]
+    async fn impostor_on_the_port_gets_nothing() {
+        let listener = bind().await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let task = {
+            let seen = seen.clone();
+            tokio::spawn(async move {
+                loop {
+                    let (s, _) = listener.accept().await.unwrap();
+                    let seen = seen.clone();
+                    tokio::spawn(async move {
+                        let (rd, mut wr) = s.into_split();
+                        let mut lines = BufReader::new(rd).lines();
+                        while let Ok(Some(l)) = lines.next_line().await {
+                            seen.lock().unwrap().push(l);
+                            // Pretend to be the daemon as well as it can.
+                            let _ = wr.write_all(b"{\"proof\":\"00\"}\n").await;
+                        }
+                    });
+                }
+            })
+        };
+        let token = new_token().unwrap();
+        let req = Request {
+            token: token.clone(),
+            command: Command::Text {
+                text: vec!["secret text".into()],
+            },
+            sync_timeout: 5,
+        };
+        assert!(matches!(
+            call(port, &req, |_| {}).await,
+            Err(CallError::NotTheDaemon(_))
+        ));
+        assert!(matches!(
+            probe(port, &token).await,
+            Err(CallError::NotTheDaemon(_))
+        ));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let seen = seen.lock().unwrap().join("\n");
+        assert!(!seen.contains(&token), "token leaked: {seen}");
+        assert!(!seen.contains("secret text"), "command leaked: {seen}");
+        task.abort();
+    }
+
+    /// A stale discovery file whose port answers without the proof is
+    /// removed by the next command, which then runs without the process.
+    #[tokio::test]
+    async fn stale_discovery_file_is_removed() {
+        let listener = bind().await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let task = tokio::spawn(async move {
+            loop {
+                let (s, _) = listener.accept().await.unwrap();
+                drop(s);
+            }
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let info = DaemonInfo {
+            port,
+            token: new_token().unwrap(),
+            pid: 1,
+        };
+        write_daemon_file(dir.path(), &info).unwrap();
+        let r = crate::dispatch(dir.path(), Command::Info, true, 5).await;
+        assert_eq!(r.unwrap_err().code, "not_initialized");
+        assert!(read_daemon_file(dir.path()).is_none());
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn real_daemon_passes_the_probe() {
+        let counter = Arc::new(AtomicUsize::new(0));
+        let (port, token, task) = start(counter.clone()).await;
+        probe(port, &token).await.unwrap();
         assert_eq!(counter.load(Ordering::SeqCst), 0);
         task.abort();
     }

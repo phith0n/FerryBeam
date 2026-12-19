@@ -128,6 +128,7 @@ pub async fn run_cli(cli: Cli) -> i32 {
 }
 
 async fn try_remote(
+    data_dir: &Path,
     info: &DaemonInfo,
     cmd: &Command,
     sync_timeout: u64,
@@ -153,6 +154,13 @@ async fn try_remote(
             exit::CHANNEL,
         ))),
         Err(CallError::Unreachable(_)) => None,
+        Err(CallError::NotTheDaemon(_)) => {
+            // The process that wrote the discovery file is gone and
+            // something else answers on its port: forget the file (nothing
+            // was sent to it) and go on without a running process.
+            ipc::remove_daemon_file(data_dir, &info.token);
+            None
+        }
         Err(CallError::Broken(m)) => Some(Err(CliError::new(
             "channel",
             format!("与常驻进程通信失败：{m}"),
@@ -170,7 +178,7 @@ pub async fn dispatch(
     sync_timeout: u64,
 ) -> Result<Output, CliError> {
     if let Some(info) = ipc::read_daemon_file(data_dir) {
-        if let Some(r) = try_remote(&info, &cmd, sync_timeout, json).await {
+        if let Some(r) = try_remote(data_dir, &info, &cmd, sync_timeout, json).await {
             return r;
         }
     }
@@ -194,7 +202,7 @@ pub async fn dispatch(
             for _ in 0..50 {
                 tokio::time::sleep(Duration::from_millis(100)).await;
                 if let Some(info) = ipc::read_daemon_file(data_dir) {
-                    if let Some(r) = try_remote(&info, &cmd, sync_timeout, json).await {
+                    if let Some(r) = try_remote(data_dir, &info, &cmd, sync_timeout, json).await {
                         return r;
                     }
                 }

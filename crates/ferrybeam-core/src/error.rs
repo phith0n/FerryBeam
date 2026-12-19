@@ -62,6 +62,10 @@ pub enum Error {
     /// A downloaded file failed the BLAKE3 integrity check.
     #[error("the received file failed the integrity check")]
     HashMismatch,
+    /// Not enough free space on the volume of the download directory (or
+    /// the volume ran full while writing). The partial file is removed.
+    #[error("not enough free disk space: {0}")]
+    InsufficientSpace(String),
     /// The key protector failed to wrap or unwrap the device key.
     #[error("device key protection failed: {0}")]
     KeyProtector(String),
@@ -108,6 +112,7 @@ impl Error {
             Error::TooLarge(_) => ErrorCode::TooLarge,
             Error::SourceUnavailable => ErrorCode::SourceUnavailable,
             Error::HashMismatch => ErrorCode::HashMismatch,
+            Error::InsufficientSpace(_) => ErrorCode::InsufficientSpace,
             Error::KeyProtector(_) => ErrorCode::KeyProtector,
             Error::Storage(_) => ErrorCode::Storage,
             Error::Io(_) => ErrorCode::Io,
@@ -157,6 +162,8 @@ pub enum ErrorCode {
     SourceUnavailable,
     /// See [`Error::HashMismatch`].
     HashMismatch,
+    /// See [`Error::InsufficientSpace`].
+    InsufficientSpace,
     /// See [`Error::KeyProtector`].
     KeyProtector,
     /// See [`Error::Storage`].
@@ -206,6 +213,7 @@ impl ErrorCode {
             ErrorCode::TooLarge => "too_large",
             ErrorCode::SourceUnavailable => "source_unavailable",
             ErrorCode::HashMismatch => "hash_mismatch",
+            ErrorCode::InsufficientSpace => "insufficient_space",
             ErrorCode::KeyProtector => "key_protector",
             ErrorCode::Storage => "storage",
             ErrorCode::Io => "io",
@@ -242,6 +250,7 @@ impl ErrorCode {
             ErrorCode::TooLarge,
             ErrorCode::SourceUnavailable,
             ErrorCode::HashMismatch,
+            ErrorCode::InsufficientSpace,
             ErrorCode::KeyProtector,
             ErrorCode::Storage,
             ErrorCode::Io,
@@ -273,12 +282,57 @@ impl From<rusqlite::Error> for Error {
 
 impl From<std::io::Error> for Error {
     fn from(e: std::io::Error) -> Self {
-        Error::Io(e.to_string())
+        if is_disk_full(&e) {
+            Error::InsufficientSpace(e.to_string())
+        } else {
+            Error::Io(e.to_string())
+        }
+    }
+}
+
+/// True when `e` says that the volume (or the user's quota on it) is full.
+pub(crate) fn is_disk_full(e: &std::io::Error) -> bool {
+    if matches!(
+        e.kind(),
+        std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded
+    ) {
+        return true;
+    }
+    match e.raw_os_error() {
+        // ERROR_HANDLE_DISK_FULL, ERROR_DISK_FULL
+        #[cfg(windows)]
+        Some(39) | Some(112) => true,
+        // ENOSPC, EDQUOT (Linux / Android)
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        Some(28) | Some(122) => true,
+        _ => false,
     }
 }
 
 impl From<prost::DecodeError> for Error {
     fn from(e: prost::DecodeError) -> Self {
         Error::Protocol(format!("malformed message: {e}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn full_disk_is_reported_as_insufficient_space() {
+        let full = std::io::Error::from(std::io::ErrorKind::StorageFull);
+        assert_eq!(Error::from(full).code(), ErrorCode::InsufficientSpace);
+        #[cfg(windows)]
+        let raw = std::io::Error::from_raw_os_error(112); // ERROR_DISK_FULL
+        #[cfg(unix)]
+        let raw = std::io::Error::from_raw_os_error(28); // ENOSPC
+        assert_eq!(Error::from(raw).code(), ErrorCode::InsufficientSpace);
+        let other = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        assert_eq!(Error::from(other).code(), ErrorCode::Io);
+        assert_eq!(
+            ErrorCode::parse("insufficient_space"),
+            Some(ErrorCode::InsufficientSpace)
+        );
     }
 }

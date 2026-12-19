@@ -121,6 +121,7 @@ pub fn describe(code: ErrorCode) -> &'static str {
         ErrorCode::TooLarge => "超出大小或数量上限",
         ErrorCode::SourceUnavailable => "源文件已被改动或删除",
         ErrorCode::HashMismatch => "收到的文件校验失败",
+        ErrorCode::InsufficientSpace => "磁盘可用空间不足，已停止下载",
         ErrorCode::KeyProtector => "无法读取设备密钥",
         ErrorCode::Storage => "数据库错误",
         ErrorCode::Io => "文件系统错误",

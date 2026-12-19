@@ -1040,3 +1040,118 @@ fn database_survives_reopen_and_closes_cleanly() {
     assert!(!dir.path().join("t.db-wal").exists());
     std::fs::remove_dir(dir.path()).unwrap();
 }
+
+/// (count, bytes) of the waiting area: from the statistics and recounted.
+fn pending_totals(d: &Dev) -> ((i64, i64), (i64, i64)) {
+    let conn = d.store.lock().unwrap();
+    let stats = conn
+        .query_row(
+            "SELECT n, bytes FROM pending_stats WHERE author = x''",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .unwrap()
+        .unwrap_or((0, 0));
+    let real = conn
+        .query_row(
+            "SELECT COUNT(*), COALESCE(SUM(length(payload)), 0) FROM pending",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    (stats, real)
+}
+
+fn pending_of(d: &Dev, author: &DeviceId) -> i64 {
+    let conn = d.store.lock().unwrap();
+    conn.query_row(
+        "SELECT COUNT(*) FROM pending WHERE author = ?1",
+        [blob(author)],
+        |r| r.get(0),
+    )
+    .unwrap()
+}
+
+/// Review finding B: the waiting area for operations of unknown authors is
+/// bounded in bytes. When it is full, the operations of the author that
+/// arrived longest ago are dropped, so it cannot be blocked for good by
+/// whoever filled it first.
+#[test]
+fn waiting_area_is_bounded_in_bytes_and_drops_the_oldest_first() {
+    let a = dev("a");
+    let big = "x".repeat(crate::op::MAX_TEXT_BYTES);
+    let strangers: Vec<Dev> = (0..40).map(|i| dev(&format!("s{i}"))).collect();
+    let mut stashed = 0u64;
+    for (i, s) in strangers.iter().enumerate() {
+        let op = s.text(&big);
+        let out = a.store.ingest(&[op], 1_000 + i as u64).unwrap();
+        assert!(out.is_noop());
+        stashed += out.stashed_bytes;
+        let (stats, real) = pending_totals(&a);
+        assert_eq!(stats, real, "statistics follow the table");
+        assert!(real.1 <= MAX_PENDING_BYTES, "{} bytes waiting", real.1);
+    }
+    assert!(
+        stashed > MAX_PENDING_BYTES as u64,
+        "every new one was taken"
+    );
+    // The oldest were dropped, the newest are kept.
+    assert_eq!(pending_of(&a, &strangers[0].id), 0);
+    assert_eq!(pending_of(&a, &strangers[39].id), 1);
+    // The same operation again is not counted twice.
+    let again = strangers[39]
+        .store
+        .op_at(
+            &strangers[39].id,
+            strangers[39].store.max_seq(&strangers[39].id).unwrap(),
+        )
+        .unwrap()
+        .unwrap();
+    let out = a.store.ingest(&[again], 2_000).unwrap();
+    assert_eq!(out.stashed_bytes, 0);
+}
+
+/// The statistics stay right when waiting operations are committed, and
+/// are rebuilt when a database is opened.
+#[test]
+fn waiting_area_statistics_follow_commits_and_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let sk = SecretKey::generate();
+    let id = DeviceId::from(sk.public());
+    let path = dir.path().join("db.sqlite");
+    let a = Dev {
+        store: Store::open(&path, id).unwrap(),
+        sk,
+        id,
+    };
+    a.store.ensure_circle("a", Platform::Cli).unwrap();
+    let stranger = dev("stranger");
+    let ops: Vec<Op> = (0..5).map(|i| stranger.text(&format!("t{i}"))).collect();
+    let out = a.ingest(&ops);
+    assert!(out.stashed_bytes > 0);
+    let (stats, real) = pending_totals(&a);
+    assert_eq!(stats, real);
+    assert_eq!(real.0, 5);
+    // Statistics written by an older build (or none at all) are recomputed.
+    a.store
+        .lock()
+        .unwrap()
+        .execute("DELETE FROM pending_stats", [])
+        .unwrap();
+    a.store.close();
+    let a = Dev {
+        store: Store::open(&path, id).unwrap(),
+        sk: a.sk,
+        id,
+    };
+    let (stats, real) = pending_totals(&a);
+    assert_eq!(stats, real);
+    assert_eq!(real.0, 5);
+    // Admitted: the waiting operations are committed and leave the area.
+    stranger.join(&a);
+    assert_eq!(a.texts().len(), 5);
+    let (stats, real) = pending_totals(&a);
+    assert_eq!(stats, (0, 0));
+    assert_eq!(real, (0, 0));
+}

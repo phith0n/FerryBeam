@@ -139,17 +139,37 @@ async fn declined_expired_reused_and_malformed_tickets() {
     let own = b.create_pairing_ticket().unwrap();
     assert!(matches!(b.join(&own).await, Err(Error::InvalidArgument(_))));
 
-    // A forged secret is refused, and repeated guesses void the real ticket.
+    // A forged secret is refused. Guesses aimed at a ticket (they share
+    // its first bytes, i.e. come from somebody who saw part of it) void
+    // that ticket after five; a device that keeps guessing is refused for
+    // a while. (Review finding D.)
+    let guesser = Peer::start("epsilon", Opts::relay(&relay)).await;
     let good = a.create_pairing_ticket().unwrap();
-    let mut forged = ferrybeam_core::ticket::PairingTicket::decode(&good).unwrap();
-    forged.secret = [0xEE; 16];
-    let forged = forged.encode();
+    let mut aimed = ferrybeam_core::ticket::PairingTicket::decode(&good).unwrap();
+    for byte in &mut aimed.secret[4..] {
+        *byte ^= 0x5A;
+    }
+    let aimed = aimed.encode();
     for _ in 0..5 {
-        let r = b.join(&forged).await;
+        let r = guesser.join(&aimed).await;
         assert!(matches!(r, Err(Error::TicketRefused)), "{r:?}");
     }
     let voided = answering(&a.node, true, b.join(&good)).await;
     assert!(matches!(voided, Err(Error::TicketRefused)), "{voided:?}");
+    assert_eq!(a.member_count(), 1);
+    // Random guesses (a stranger without the ticket) void nothing.
+    let kept = a.create_pairing_ticket().unwrap();
+    let mut random = ferrybeam_core::ticket::PairingTicket::decode(&kept).unwrap();
+    random.secret = [0xEE; 16];
+    let random = random.encode();
+    for _ in 0..5 {
+        let r = guesser.join(&random).await;
+        assert!(matches!(r, Err(Error::TicketRefused)), "{r:?}");
+    }
+    // The guesser is now refused even with a real ticket.
+    let real = a.create_pairing_ticket().unwrap();
+    let blocked = answering(&a.node, true, guesser.join(&real)).await;
+    assert!(matches!(blocked, Err(Error::TicketRefused)), "{blocked:?}");
     assert_eq!(a.member_count(), 1);
 
     // Nobody answers: the request times out on both sides.
@@ -178,8 +198,10 @@ async fn declined_expired_reused_and_malformed_tickets() {
     let expired = d.create_pairing_ticket().unwrap();
     assert!(matches!(b.join(&expired).await, Err(Error::TicketExpired)));
 
-    // After all that, a normal pairing still works.
-    pair(&a, &b).await;
+    // After all that, a normal pairing still works, with the ticket the
+    // random guesses were made against.
+    answering(&a.node, true, b.join(&kept)).await.unwrap();
+    synced(&[&a, &b]).await;
     assert_eq!(a.member_count(), 2);
     // A device that already shares a circle must leave it first.
     let other = c.create_pairing_ticket().unwrap();

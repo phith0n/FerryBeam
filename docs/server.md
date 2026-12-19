@@ -205,11 +205,14 @@ DELETE /v1/device 之后  → RESULT: REFUSED（同上）
 | 信封过期 | 7 天 | `limits.mailbox_ttl_secs` |
 | 清理周期 | 600 秒 | `limits.cleanup_interval_secs` |
 | `allow` 名单 | 64 项 | `limits.max_allow_entries` |
-| 设备总数 | 不限 | `limits.max_devices` |
+| 设备总数 | 不限（**上线前务必设置**，见下方提醒） | `limits.max_devices` |
 | 不活跃设备自动注销 | 180 天 | `limits.device_inactive_days`（0 = 不注销） |
 | 按 IP 限速 | 每分钟 600，突发 300 | `rate_limit.ip_per_minute` / `ip_burst` |
 | 按设备限速 | 每分钟 300，突发 150 | `rate_limit.device_per_minute` / `device_burst` |
 | 唤醒限速（按发送设备） | 每分钟 6，突发 6 | `rate_limit.wake_per_minute` / `wake_burst` |
+
+> **上线前务必设置 `limits.max_devices`。** 默认值 0 表示不限：服务端没有账号体系，任何人按公开协议生成一把密钥就能登记设备，登记成功即可使用中转（见第 11 节第 1 条）。按实际服务的人数估一个上限（每人的每台设备各算一个）。
+> 用 `deploy/` 下的 docker compose 部署时，这个值来自 `deploy/.env` 里的 `MAX_DEVICES`（`.env.example` 写的是 500，即照着样例复制就是 500）；`.env` 里**没有**这一行时，compose 的回退值同样是 0（不限）。直接用 `ferrybeam-server.example.toml` 部署时，文件里的 `max_devices = 0` 是默认值，需要自己改。
 
 限速是内存里的令牌桶（重启清零）。IPv6 按 /64 计。`*_per_minute = 0` 关闭该项。
 按 IP 限速只作用于 `/v1/*`，在验签之前执行。
@@ -390,6 +393,7 @@ impl RequestSigner for IrohSigner {
 | Let's Encrypt 联系邮箱 | 中转配置的 `[tls] contact` |
 | 接口域名的 TLS 证书 | 由反向代理负责（自动签发或手工提供） |
 | Firebase 服务账号 JSON（可选） | FCM 推送；没有就不推送，其余功能正常 |
+| 设备总数上限 `MAX_DEVICES` / `limits.max_devices` | **必须设置**：默认 0 = 不限，任何人都能登记并使用中转（见第 5 节的提醒） |
 | 防火墙放行 | TCP 80、443，UDP 7842，以及接口对外的端口 |
 
 ### 10.5 一个没有解决的部署问题：单机单 IP 时 443 端口归谁
@@ -416,6 +420,10 @@ impl RequestSigner for IrohSigner {
 10. **单进程、单 SQLite 连接。** 所有数据库操作串行执行，对这个负载足够，但不能多实例横向扩展；限速状态也只在单进程内存里。
 11. **重放防护与时钟。** 服务器时钟向后跳变超过 5 分钟时，已清理掉的 Nonce 对应的旧请求理论上可以被重放一次。
 12. **数据库丢失的后果**：登记和信箱都没了，设备读信箱会得到 404，需要重新登记（客户端可据此自愈）；期间中转拒绝所有设备。
+13. **签名不覆盖主机名（跨服务端重放）。** 7.1 的签名内容里没有服务端的主机名，Nonce 也只在单个服务端内去重，所以一份签过名的请求
+    在 5 分钟内可以被原样重放到另一台 FerryBeam 服务端（前提是拿到了请求：例如对方运营者本人，或 TLS 被中间人）。
+    同一设备在两台服务端都登记时，可借此替它读信箱、确认（删除）信封、注销登记或重复同一次登记。信封是端到端加密的，读不到内容。
+    修复需要改签名格式（契约变更，涉及客户端库、服务端、测试向量和规格），尚未决定。
 
 ## 12. 尚未完成与未验证的事项
 

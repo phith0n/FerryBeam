@@ -160,6 +160,36 @@ CREATE TABLE IF NOT EXISTS outbox (
     added_ms INTEGER NOT NULL,
     PRIMARY KEY (recipient, author, seq)
 ) WITHOUT ROWID;
+-- Size of the waiting area per author (and in total, under the empty
+-- author), kept up to date by triggers so a limit check costs one lookup.
+-- `touched`: when an operation of the author was last put there.
+CREATE TABLE IF NOT EXISTS pending_stats (
+    author BLOB PRIMARY KEY,
+    n INTEGER NOT NULL,
+    bytes INTEGER NOT NULL,
+    touched INTEGER NOT NULL DEFAULT 0
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS pending_stats_touched ON pending_stats (touched);
+CREATE TRIGGER IF NOT EXISTS pending_stats_ins AFTER INSERT ON pending BEGIN
+    INSERT INTO pending_stats (author, n, bytes) VALUES (NEW.author, 1, length(NEW.payload))
+        ON CONFLICT (author) DO UPDATE SET n = n + 1, bytes = bytes + excluded.bytes;
+    INSERT INTO pending_stats (author, n, bytes) VALUES (x'', 1, length(NEW.payload))
+        ON CONFLICT (author) DO UPDATE SET n = n + 1, bytes = bytes + excluded.bytes;
+END;
+CREATE TRIGGER IF NOT EXISTS pending_stats_del AFTER DELETE ON pending BEGIN
+    UPDATE pending_stats SET n = n - 1, bytes = bytes - length(OLD.payload)
+        WHERE author = OLD.author OR author = x'';
+END;
+"#;
+
+/// Recomputes `pending_stats` from `pending` (at open: a database written by
+/// an older build has no statistics, or stale ones).
+const PENDING_STATS_REBUILD: &str = r#"
+DELETE FROM pending_stats;
+INSERT INTO pending_stats (author, n, bytes)
+    SELECT author, COUNT(*), COALESCE(SUM(length(payload)), 0) FROM pending GROUP BY author;
+INSERT INTO pending_stats (author, n, bytes)
+    SELECT x'', COUNT(*), COALESCE(SUM(length(payload)), 0) FROM pending;
 "#;
 
 /// One operation waiting to be mailed to a member.
@@ -297,6 +327,9 @@ pub struct Outcome {
     pub deferred: Vec<Op>,
     /// Operations refused for good (removed author above its cut-off, bad range).
     pub refused: usize,
+    /// Payload bytes newly put into the waiting area (operations that
+    /// cannot be linked to their author's log yet).
+    pub stashed_bytes: u64,
 }
 
 impl Outcome {
@@ -396,6 +429,11 @@ impl Store {
             )));
         }
         conn.execute_batch(SCHEMA_EXTRA)?;
+        {
+            let tx = conn.transaction()?;
+            tx.execute_batch(PENDING_STATS_REBUILD)?;
+            tx.commit()?;
+        }
         Ok(Self {
             conn: Mutex::new(Some(conn)),
             me,
@@ -1011,6 +1049,21 @@ impl Store {
             Ok(ItemId::new(
                 device_from_row(r.get(0)?)?,
                 r.get::<_, i64>(1)? as u64,
+            ))
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(Into::into)
+    }
+
+    /// File items that have a partial file recorded, with its path.
+    pub fn partial_files(&self) -> Result<Vec<(ItemId, PathBuf)>> {
+        let conn = self.lock()?;
+        let mut stmt =
+            conn.prepare("SELECT author, seq, part_path FROM files WHERE part_path IS NOT NULL")?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                ItemId::new(device_from_row(r.get(0)?)?, r.get::<_, i64>(1)? as u64),
+                PathBuf::from(r.get::<_, String>(2)?),
             ))
         })?;
         rows.collect::<rusqlite::Result<Vec<_>>>()
@@ -1824,27 +1877,58 @@ fn commit_op(
 
 /// Most waiting operations kept per author / in total.
 const MAX_PENDING_PER_AUTHOR: i64 = 4096;
-const MAX_PENDING_BYTES: i64 = 32 * 1024 * 1024;
+pub(crate) const MAX_PENDING_BYTES: i64 = 32 * 1024 * 1024;
 /// Most counter-removals kept per (author, target).
 const MAX_DETACHED_PER_PAIR: usize = 4;
 
+/// Count and bytes of the waiting operations of `author` (the empty blob:
+/// all authors).
+fn pending_usage(tx: &Transaction<'_>, author: &[u8]) -> Result<(i64, i64)> {
+    Ok(tx
+        .prepare_cached("SELECT n, bytes FROM pending_stats WHERE author = ?1")?
+        .query_row([author], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()?
+        .unwrap_or((0, 0)))
+}
+
 /// Keeps an operation that cannot be linked to its author's log yet.
-/// Returns false when the waiting area is full.
-fn stash(tx: &Transaction<'_>, op: &Op) -> Result<bool> {
-    let (count, _): (i64, i64) = tx.query_row(
-        "SELECT COUNT(*), COALESCE(SUM(LENGTH(payload)), 0) FROM pending WHERE author = ?1",
-        [blob(&op.author)],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )?;
-    let total: i64 = tx.query_row(
-        "SELECT COALESCE(SUM(LENGTH(payload)), 0) FROM pending",
-        [],
-        |r| r.get(0),
-    )?;
-    if count >= MAX_PENDING_PER_AUTHOR || total + op.payload.len() as i64 > MAX_PENDING_BYTES {
+/// Returns false when it cannot be kept (its author already has
+/// `MAX_PENDING_PER_AUTHOR` waiting operations).
+///
+/// The waiting area holds at most `MAX_PENDING_BYTES`. When a new operation
+/// does not fit, the waiting operations of the author whose operations
+/// arrived longest ago are dropped (all of them, author by author) until it
+/// fits. Nothing is lost for good: whatever is still needed is sent again
+/// by the next sync. Every check is a lookup in `pending_stats`, so the
+/// cost does not grow with the size of the waiting area.
+fn stash(tx: &Transaction<'_>, op: &Op, now_ms: u64, outcome: &mut Outcome) -> Result<bool> {
+    let (count, _) = pending_usage(tx, blob(&op.author))?;
+    if count >= MAX_PENDING_PER_AUTHOR {
         return Ok(false);
     }
-    tx.execute(
+    let size = op.payload.len() as i64;
+    loop {
+        let (_, total) = pending_usage(tx, &[])?;
+        if total + size <= MAX_PENDING_BYTES {
+            break;
+        }
+        let victim: Option<Vec<u8>> = tx
+            .prepare_cached(
+                "SELECT author FROM pending_stats WHERE n > 0 AND author != x'' AND author != ?1 \
+                 ORDER BY touched, author LIMIT 1",
+            )?
+            .query_row([blob(&op.author)], |r| r.get(0))
+            .optional()?;
+        let Some(victim) = victim else {
+            return Ok(false);
+        };
+        tracing::warn!(
+            dropped = %DeviceId::from_slice(&victim).map(|d| d.short()).unwrap_or_default(),
+            "waiting area for early operations is full; dropping the oldest author's operations"
+        );
+        tx.execute("DELETE FROM pending WHERE author = ?1", [&victim])?;
+    }
+    let inserted = tx.execute(
         "INSERT OR IGNORE INTO pending (author, hash, seq, prev, payload, sig) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         params![
             blob(&op.author),
@@ -1855,6 +1939,11 @@ fn stash(tx: &Transaction<'_>, op: &Op) -> Result<bool> {
             op.signature
         ],
     )?;
+    if inserted > 0 {
+        outcome.stashed_bytes += op.payload.len() as u64;
+        tx.prepare_cached("UPDATE pending_stats SET touched = ?2 WHERE author = ?1")?
+            .execute(params![blob(&op.author), to_i64(now_ms)?])?;
+    }
     Ok(true)
 }
 
@@ -2039,7 +2128,7 @@ fn ingest_one(
     me: DeviceId,
     circle: &CircleId,
     op: &Op,
-    _now_ms: u64,
+    now_ms: u64,
     outcome: &mut Outcome,
     dirty: &mut bool,
 ) -> Result<()> {
@@ -2048,7 +2137,7 @@ fn ingest_one(
     match member {
         None => {
             // Author not known in this circle (yet): keep it for later.
-            if op.seq > contig && stash(tx, op)? {
+            if op.seq > contig && stash(tx, op, now_ms, outcome)? {
                 outcome.deferred.push(op.clone());
             }
         }
@@ -2062,7 +2151,7 @@ fn ingest_one(
                 drain_active(tx, me, circle, &op.author, outcome, dirty)?;
             } else {
                 // A gap: wait for the operations in between.
-                stash(tx, op)?;
+                stash(tx, op, now_ms, outcome)?;
             }
         }
         Some(m) => {
@@ -2079,7 +2168,7 @@ fn ingest_one(
                 } else {
                     outcome.refused += 1;
                 }
-            } else if stash(tx, op)? {
+            } else if stash(tx, op, now_ms, outcome)? {
                 commit_removed(
                     tx,
                     me,

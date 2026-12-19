@@ -95,6 +95,11 @@ pub(crate) struct Inner {
     pub uploads: Mutex<HashMap<u64, Upload>>,
     /// File bytes written to transfer streams since start (diagnostics).
     pub bytes_served: AtomicU64,
+    /// Bytes each peer put into the waiting area for early operations in
+    /// the current window (see `sync::charge_stash`).
+    pub stash_budget: Mutex<HashMap<DeviceId, (std::time::Instant, u64)>>,
+    /// Pairing connections handled at once (see `pair::serve`).
+    pub pair_slots: Arc<Semaphore>,
     data_lock: Mutex<Option<DataDirLock>>,
 }
 
@@ -190,7 +195,10 @@ impl Inner {
             }
         }
         for id in &outcome.deleted {
-            xfer::cancel_download(self, id);
+            if !xfer::cancel_download(self, id) {
+                // No task running: a partial file may still be around.
+                xfer::discard_part(self, id);
+            }
         }
         if !outcome.new_items.is_empty() || !outcome.deleted.is_empty() {
             let single = match (outcome.new_items.as_slice(), outcome.deleted.as_slice()) {
@@ -507,7 +515,7 @@ impl Node {
                     .into(),
             )
         })?;
-        std::fs::create_dir_all(&config.data_dir)?;
+        keystore::create_private_dir(&config.data_dir)?;
         let data_lock = DataDirLock::acquire(&config.data_dir)?;
         let (secret, created) =
             keystore::load_or_create(&config.data_dir, config.key_protector.as_ref())?;
@@ -566,6 +574,8 @@ impl Node {
             io_busy: watch::channel(0).0,
             uploads: Mutex::new(HashMap::new()),
             bytes_served: AtomicU64::new(0),
+            stash_budget: Mutex::new(HashMap::new()),
+            pair_slots: Arc::new(Semaphore::new(crate::pair::MAX_PAIR_CONNECTIONS)),
             data_lock: Mutex::new(Some(data_lock)),
         });
         if new_circle {
@@ -589,6 +599,7 @@ impl Node {
         }
         net::start(&inner).await?;
         server_link::spawn(&inner);
+        xfer::sweep_stale_parts(&inner);
         xfer::resume_downloads(&inner);
         info!(device = %me.short(), "node started");
         Ok(Node { inner })
@@ -608,7 +619,7 @@ impl Node {
     /// working when the caller's runtime goes away.
     pub async fn start_shared(config: NodeConfig) -> Result<Arc<Node>> {
         let rt = shared_runtime()?;
-        std::fs::create_dir_all(&config.data_dir)?;
+        keystore::create_private_dir(&config.data_dir)?;
         let key = std::fs::canonicalize(&config.data_dir)?;
         let registry = SHARED.get_or_init(Default::default);
         let mut nodes = registry.lock().await;
@@ -954,12 +965,13 @@ impl Node {
             .store
             .file(&item)?
             .ok_or_else(|| Error::NotFound(format!("file item {item}")))?;
-        if !xfer::cancel_download(inner, &item) && row.state.is_active() {
-            // No task is running (e.g. it just ended); fix the state anyway.
-            if let Some(part) = &row.part_path {
-                let _ = std::fs::remove_file(part);
-            }
-            inner.store.set_file_part(&item, None, 0)?;
+        let unfinished = row.state.is_active()
+            || (row.part_path.is_some()
+                && !matches!(row.state, FileState::Done | FileState::Local));
+        if !xfer::cancel_download(inner, &item) && unfinished {
+            // No task is running (it just ended, or the download failed and
+            // kept its partial file); discard what is there anyway.
+            xfer::discard_part(inner, &item);
             inner
                 .store
                 .set_file_state(&item, FileState::Remote, None, None)?;

@@ -31,12 +31,21 @@ cargo build --release -p ferrybeam-cli      # → target/release/ferrybeam(.exe)
 - `run` 监听 `127.0.0.1` 的随机端口，把 `{"port","token","pid"}` 写进 `<数据目录>/cli-daemon.json`。
   该文件先收紧权限再写入令牌：Unix 为 `0600`；Windows 用 `icacls` 去掉继承、只授予当前用户完全控制。
   令牌是 256 位随机数，每次启动重新生成；进程退出时删除文件。
-- 协议：客户端发一行 JSON `{"token":…, "command":{"cmd":"text","text":["hi"]}, "sync_timeout":10}`；
+- 握手（先于令牌）：常驻进程异常退出后 `cli-daemon.json` 会残留，端口可能被本机其他用户的程序占用。所以客户端先发
+  `{"hello":"<32 字节随机数的十六进制>"}`，对方须回 `{"proof":"<十六进制>"}`，
+  `proof = BLAKE3-keyed(K, "server" || hello)`，`K = BLAKE3-derive-key("ferrybeam cli ipc v1", 令牌)`。
+  3 秒内没有正确的 `proof` 就不再发送任何东西（令牌和命令都不发），删除这个残留文件，改用临时节点。
+  `run` 启动时用同样的握手判断已有文件是否属于一个活着的常驻进程，不是则删除后照常启动。
+- 协议：握手通过后客户端发一行 JSON `{"token":…, "command":{"cmd":"text","text":["hi"]}, "sync_timeout":10}`；
   服务端按行回复 `{"type":"out"|"progress"|"ok"|"err", …}`，最后一行是 `ok` 或 `err`。
+  （服务端也接受不带握手、直接发请求的旧客户端；令牌检查不变。）
 - 令牌按常数时间比较；不对（或缺失、请求不是合法 JSON）时回 `{"type":"err","error":{"code":"unauthorized",…}}`
   并关闭连接，不执行任何操作。只接受回环地址来的连接。
 - 客户端断开（例如 `download` 等待时按 Ctrl-C）时，常驻进程中止为它执行的命令（下载本身不受影响，仍在后台继续）。
-- 发现文件存在但端口连不上：视为残留，改用临时节点（拿到目录锁后删除残留文件）。
+- 发现文件存在但端口连不上，或连上了但握手不通过：视为残留，删除文件，改用临时节点。
+- 数据目录：Unix 上新建时为 `0700`，`identity.key` 为 `0600`（先建空文件收紧权限，再写入私钥）；Windows 上 `identity.key`
+  用 `icacls` 去掉继承、只授予当前用户，收紧失败时不写入私钥、启动失败（`key_protector`）。默认数据目录在 `%APPDATA%` 下，
+  该位置默认只有本人可访问。
 
 ## 2. 全局参数
 
@@ -119,7 +128,8 @@ cargo build --release -p ferrybeam-cli      # → target/release/ferrybeam(.exe)
 
 ### 错误码
 
-核心库的全部错误码（`core-api.md` 第 7 节）原样透传，另有命令行端自己的：
+核心库的全部错误码（`core-api.md` 第 7 节）原样透传（例如下载时的 `too_large`：文件超过单文件上限；`insufficient_space`：
+下载目录所在磁盘的可用空间不足，见 `core-api.md` 11.7），另有命令行端自己的：
 
 | code | 含义 | 退出码 |
 |---|---|---|

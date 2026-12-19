@@ -12,6 +12,8 @@ clap = { version = "4", features = ["derive", "env"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 getrandom = "0.2"
+# Handshake of the local channel (already a dependency of ferrybeam-core).
+blake3 = "1.8"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 

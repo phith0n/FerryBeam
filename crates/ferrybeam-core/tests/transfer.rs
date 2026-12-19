@@ -386,6 +386,123 @@ async fn changed_or_missing_source_is_reported() {
     // Nothing half-written is left behind as a finished file.
     assert!(!b.downloads().join("edited.txt").exists());
     assert!(!b.downloads().join("removed.txt").exists());
+
+    // The failed downloads kept their (empty) partial files. Cancelling one
+    // and deleting the other removes them although no task is running.
+    assert_eq!(part_files(&b.downloads()).len(), 2);
+    b.cancel(ids[0]).unwrap();
+    assert_eq!(b.file_state(ids[0]), Some(FileState::Remote));
+    a.delete(ids[1]).unwrap();
+    let ok = wait_until(LONG, || part_files(&b.downloads()).is_empty()).await;
+    assert!(ok, "partial files left: {:?}", part_files(&b.downloads()));
+}
+
+/// Review finding A: a member cannot fill this device's disk. Files above
+/// the size limit are refused, a download that would eat into the free
+/// space reserve does not start, and one that runs while the volume fills
+/// up stops and gives its space back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn downloads_respect_the_size_limit_and_the_free_space() {
+    use ferrybeam_core::ErrorCode;
+    use std::sync::{atomic::AtomicU64, atomic::Ordering, Arc};
+
+    let relay = relay().await;
+    let free = Arc::new(AtomicU64::new(64 * MB as u64));
+    // About five seconds for the 15 MB file below.
+    let a = Peer::start("alpha", Opts::relay(&relay).slow_send(80)).await;
+    let b = Peer::start(
+        "beta",
+        Opts {
+            free_space: Some(free.clone()),
+            // Reserve: 1 MB.
+            min_free_space: Some(MB as u64),
+            max_file_size: Some(16 * MB as u64),
+            ..Opts::relay(&relay)
+        },
+    )
+    .await;
+    pair(&a, &b).await;
+    let mut b_events = b.events();
+
+    // Above the size limit: refused, even though automatic downloads have
+    // no size limit on this (desktop) device.
+    assert_eq!(b.settings().auto_download_limit, None);
+    let huge = a.dir().join("huge.bin");
+    make_file(&huge, 17 * MB, 1);
+    let huge_id = a.send_files(vec![huge]).await.unwrap()[0];
+    b.wait_file(huge_id, FileState::Failed).await;
+    assert_eq!(b.file(huge_id).error_code, Some(ErrorCode::TooLarge));
+    assert!(matches!(b.download(huge_id), Err(Error::TooLarge(_))));
+
+    // Not enough room (15 MB needed + 1 MB reserve, 4 MB free).
+    free.store(4 * MB as u64, Ordering::Relaxed);
+    let big = a.dir().join("big.bin");
+    make_file(&big, 15 * MB, 2);
+    let big_id = a.send_files(vec![big]).await.unwrap()[0];
+    b.wait_file(big_id, FileState::Failed).await;
+    assert_eq!(
+        b.file(big_id).error_code,
+        Some(ErrorCode::InsufficientSpace)
+    );
+    let told = wait_event(&mut b_events, LONG, |ev| match ev {
+        Event::Error { code, item, .. } if *code == ErrorCode::InsufficientSpace => *item,
+        _ => None,
+    })
+    .await;
+    assert_eq!(told, Some(big_id), "the user is told why");
+    assert!(matches!(
+        b.download(big_id),
+        Err(Error::InsufficientSpace(_))
+    ));
+    assert!(part_files(&b.downloads()).is_empty());
+
+    // Room again: a manual retry works.
+    free.store(64 * MB as u64, Ordering::Relaxed);
+    b.download(big_id).unwrap();
+    let ok = wait_until(LONG, || b.bytes_done(big_id) >= MB as u64).await;
+    assert!(ok, "download did not get going");
+    // The volume fills up while it runs (somebody else writes to it): the
+    // download stops and its partial file is removed.
+    free.store(100 * KB as u64, Ordering::Relaxed);
+    b.wait_file(big_id, FileState::Failed).await;
+    assert_eq!(
+        b.file(big_id).error_code,
+        Some(ErrorCode::InsufficientSpace)
+    );
+    let ok = wait_until(LONG, || part_files(&b.downloads()).is_empty()).await;
+    assert!(ok, "partial file kept on a full volume");
+    assert_eq!(b.file(big_id).bytes_done, 0);
+}
+
+/// Review finding A: partial files that have not changed for a long time
+/// are removed at start; the download starts over.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stale_partial_files_are_removed_at_start() {
+    let relay = relay().await;
+    let total = 8 * MB;
+    let a = Peer::start("alpha", Opts::relay(&relay).slow_send(40)).await;
+    let b = Peer::start("beta", Opts::relay(&relay)).await;
+    pair(&a, &b).await;
+    let src = a.dir().join("old.bin");
+    make_file(&src, total, 7);
+    let id = a.send_files(vec![src.clone()]).await.unwrap()[0];
+    let ok = wait_until(LONG, || b.bytes_done(id) >= 2 * MB as u64).await;
+    assert!(ok, "download did not get going");
+    let mut b_stopped = b.stop().await;
+    assert_eq!(part_files(&b_stopped.dir().join("downloads")).len(), 1);
+    let served_before = a.debug_bytes_served();
+
+    // Every partial file counts as stale now.
+    b_stopped.opts.stale_part_after = Some(Duration::ZERO);
+    let b = b_stopped.start().await;
+    b.wait_file(id, FileState::Done).await;
+    assert_eq!(hash(&b.file(id).local_path.unwrap()), hash(&src));
+    assert!(part_files(&b.downloads()).is_empty());
+    assert_eq!(
+        a.debug_bytes_served() - served_before,
+        total as u64,
+        "the whole file was sent again"
+    );
 }
 
 /// Review finding 5: a file entry carries the hash of its content, signed
