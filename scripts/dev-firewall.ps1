@@ -35,7 +35,7 @@ if ($Revert) {
 
 Set-NetFirewallProfile -All -NotifyOnListen False
 
-$roots = @('D:\pro\anysend', 'D:\pro\fb-win', 'D:\pro\fb-android')
+$roots = @('D:\pro\FerryBeam', 'D:\pro\anysend','D:\pro\fb-win', 'D:\pro\fb-android')
 $relative = @(
     'app\build\windows\x64\runner\Debug\ferrybeam.exe',
     'app\build\windows\x64\runner\Release\ferrybeam.exe',
