@@ -101,9 +101,10 @@ async fn default_policy_small_files_use_the_relay_large_ones_ask() {
         Some(ConnState::Relay),
         "progress events carry the path"
     );
-    assert_eq!(
-        b.file(big_id).path,
-        ConnState::Offline,
+    // The download lets go of its entry (and with it the live path) just
+    // after it announced `Done`.
+    assert!(
+        wait_until(LONG, || b.file(big_id).path == ConnState::Offline).await,
         "no transfer is running any more"
     );
     assert_eq!(hash(&b.file(big_id).local_path.unwrap()), hash(&big));
@@ -710,8 +711,10 @@ async fn settings_persist_and_switching_to_offline_rebinds() {
     let a = Peer::start("alpha", Opts::relay(&relay)).await;
     let b = Peer::start("beta", Opts::relay(&relay)).await;
     pair(&a, &b).await;
+    // The relay is in the device info as soon as it is chosen, before the
+    // connection to it is up.
     a.wait_relay().await;
-    assert!(a.relay_connected());
+    assert!(wait_until(LONG, || a.relay_connected()).await);
 
     let defaults = a.settings();
     assert_eq!(defaults.relay_policy, RelayPolicy::Default);
@@ -736,22 +739,25 @@ async fn settings_persist_and_switching_to_offline_rebinds() {
         relay: RelayChoice::IrohPublic,
         server_url: Some("https://fb.example".into()),
     };
-    let mut b_events = b.events();
+    synced(&[&a, &b]).await;
+    let old_session = b.debug_session_id(a.id());
+    assert!(old_session.is_some());
     a.set_settings(wanted.clone()).await.unwrap();
     assert_eq!(a.settings(), wanted);
     // The endpoint was rebound without a relay; the peers find each other
     // again directly (the port is kept, so the remembered address works).
     assert!(a.device().unwrap().relay_url.is_none());
     assert!(!a.relay_connected(), "no relay under Offline");
-    let dropped = wait_event(&mut b_events, LONG, |ev| match ev {
-        Event::PeerState {
-            state: ConnState::Offline,
-            ..
-        } => Some(()),
-        _ => None,
+    // The old connection went with the old endpoint: beta is on a new
+    // session. (Whether beta reports alpha offline in between depends on
+    // timing: if the new connection is in before the old session's task
+    // has wound up, it simply takes over.)
+    let replaced = wait_until(LONG, || {
+        b.debug_session_id(a.id())
+            .is_some_and(|id| Some(id) != old_session)
     })
     .await;
-    assert!(dropped.is_some(), "beta sees the connection drop");
+    assert!(replaced, "beta's connection to alpha was replaced");
     synced(&[&a, &b]).await;
     let id = a.say("still talking");
     b.wait_holds(id).await;

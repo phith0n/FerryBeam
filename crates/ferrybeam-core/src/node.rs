@@ -1867,6 +1867,16 @@ impl Node {
             .map(|session| session.dialer)
     }
 
+    /// Test hook: the id of the current sync session with `peer` (a new
+    /// connection gets a new id).
+    #[cfg(feature = "test-utils")]
+    pub fn debug_session_id(&self, peer: DeviceId) -> Option<u64> {
+        lock(&self.inner.peers)
+            .get(&peer)
+            .and_then(|slot| slot.session.as_ref())
+            .map(|session| session.id)
+    }
+
     /// Test hook: the admission tags of `device` on the held logs.
     #[cfg(feature = "test-utils")]
     pub fn debug_tags(&self, device: DeviceId) -> Vec<[u8; 32]> {
