@@ -183,7 +183,7 @@ Dart → 原生：
 | 方法 | 参数 | 返回 | 说明 |
 |---|---|---|---|
 | `permission` | 无 | `"granted"` / `"needed"` / `"denied"` / `"unsupported"` | 只查询，不弹窗 |
-| `requestPermission` | 无 | `"granted"` / `"denied"` / `"unsupported"` | Android 弹系统权限框；其余平台直接返回 |
+| `requestPermission` | 无 | `"granted"` / `"denied"` / `"unsupported"` | Android、iOS、macOS 弹系统权限框，用户作答后返回；Windows 直接返回 |
 | `start` | 无 | null | 开始广播 + 扫描 + 自动连接。幂等。不可用时上报 `adapter{on:false}`，之后变为可用时自动开始 |
 | `stop` | 无 | null | 停止广播和扫描，已有链路保留。幂等 |
 | `reset` | 无 | null | 停止广播和扫描，断开并忘掉所有链路，清空禁连和退避记录。不必上报 `linkDown`。Dart 在接上核心库之前和摘掉之后各调一次，保证原生层不留着上一个节点的链路 |
@@ -214,7 +214,12 @@ Dart → 原生：
 - 发起方的链路断开后（无论谁断的、带不带 `ban`），30 秒内不再连同一个地址，避免核心库为省电断开后马上又被连回来。
 - `ban` 是尽力而为：按蓝牙地址记，而系统会轮换地址（约 15 分钟一次），对方连进来用的地址也可能和它广播的不同。
   真正的把关在核心库的认人握手，`ban` 只是减少无谓的连接。
-- `maxChunk` 在 `linkUp` 时定死，之后不变。所以发起方必须先协商 MTU 再订阅通知。
+- `maxChunk` 在 `linkUp` 时定死，之后不变。所以发起方必须先协商 MTU 再订阅通知（苹果系统在连接时自己协商，没有这一步）；
+  Windows 和苹果做被连接方时，订阅到来而 MTU 还是默认值就最多等 1 秒再上报 `linkUp`，期间收到的块先存着、之后按序补报。
+- Windows 和苹果做被连接方时无法主动断开对端：`disconnect` 只是作废这条链路（上报 `linkDown`，之后丢弃它的数据），
+  对端要靠自己的认人超时断开。
+- iPhone 在后台时 Android 和 Windows 扫不到它的广播（系统把服务 UUID 挪到只有苹果设备认得的区域），
+  这时只能由 iPhone 在后台扫描、主动去连对方。
 - 适配器被关、权限被收回：上报每条链路的 `linkDown` 再上报 `adapter{on:false}`；恢复后若处于 `start` 状态自动重新开始。
 - 面向用户的构建里不加任何调试入口；日志不打印数据内容。
 
@@ -224,7 +229,7 @@ Dart → 原生：
 |---|---|---|
 | Android | `app/android/.../BleLink.kt`，清单里加 `BLUETOOTH_SCAN`（`neverForLocation`）、`BLUETOOTH_ADVERTISE`、`BLUETOOTH_CONNECT` | 只支持 Android 12（API 31）及以上，更低版本 `permission` 返回 `unsupported` |
 | Windows | `app/windows/runner/ble_link.{h,cpp}`（C++/WinRT） | 发起方用 `BluetoothLEAdvertisementWatcher` + `BluetoothLEDevice`；被连接方用 `GattServiceProvider`。无权限概念 |
-| iOS / macOS | `app/ios/Runner/BleLink.swift`、`app/macos/Runner/BleLink.swift`（CoreBluetooth，两份内容相同） | 在 Mac 开发机上加进工程、配 `NSBluetoothAlwaysUsageDescription` 和后台模式后编译验证 |
+| iOS / macOS | `app/ios/Runner/BleLink.swift`、`app/macos/Runner/BleLink.swift`（CoreBluetooth，两份内容相同） | **已起草，未编译**（在 Windows 上写的，没加进 Xcode 工程）。在 Mac 开发机上要做的事见 `docs/ios.md` 末尾 |
 
 ## 7. 验证
 
