@@ -1,0 +1,151 @@
+<!doctype html>
+<!--
+  App Store hero image (first screenshot slot). Rendered at 1320x2868 from the repo root:
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless --hide-scrollbars \
+    --force-device-scale-factor=1 --allow-file-access-from-files --window-size=1320,2868 \
+    --screenshot=docs/images/screenshot-ios-0.png "file://$PWD/docs/images/src/appstore-hero.html"
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>FerryBeam hero</title>
+<style>
+  @font-face {
+    font-family: "Atkinson";
+    src: url("../../../app/assets/fonts/AtkinsonHyperlegibleNext.ttf");
+    font-weight: 200 800;
+  }
+  :root {
+    --navy: #1e2a3b;
+    --navy-deep: #151f2c;
+    --ink: #f4f7fa;
+    --muted: #9fb0c2;
+    --beam: #4fd8b6;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 1320px; height: 2868px; overflow: hidden; }
+  body {
+    font-family: "Atkinson", system-ui, sans-serif;
+    color: var(--ink);
+    background:
+      radial-gradient(1100px 900px at 70% 62%, rgba(79, 216, 182, 0.13), transparent 70%),
+      linear-gradient(180deg, var(--navy) 0%, var(--navy-deep) 100%);
+    position: relative;
+  }
+  .brand {
+    position: absolute; left: 120px; top: 200px;
+    display: flex; align-items: center; gap: 34px;
+    font-size: 64px; font-weight: 650; letter-spacing: -0.01em;
+  }
+  .brand svg { width: 124px; height: 124px; border-radius: 28px;
+    box-shadow: 0 0 0 2px rgba(244, 247, 250, 0.08); }
+  h1 {
+    position: absolute; left: 120px; right: 100px; top: 420px;
+    font-size: 150px; line-height: 1.02; font-weight: 750; letter-spacing: -0.025em;
+  }
+  h1 em { font-style: normal; color: var(--beam); }
+  .sub {
+    position: absolute; left: 120px; right: 120px; top: 790px;
+    font-size: 52px; line-height: 1.35; color: var(--muted); font-weight: 450;
+  }
+  .art { position: absolute; left: 0; top: 1090px; width: 1320px; height: 1600px; }
+  .label { font-family: "Atkinson", system-ui, sans-serif; font-size: 40px; font-weight: 600; }
+</style>
+</head>
+<body>
+
+<div class="brand">
+  <svg viewBox="0 0 100 100"><rect width="100" height="100" fill="#26354a"/><path d="M28 64 L72 37" stroke="#F4F7FA" stroke-width="8" stroke-linecap="round"/><circle cx="28" cy="64" r="12" fill="#F4F7FA"/><circle cx="72" cy="37" r="12" fill="#4FD8B6"/></svg>
+  FerryBeam
+</div>
+
+<h1>Straight to your <em>other devices.</em></h1>
+
+<p class="sub">Text, photos and files, device to device.<br>No account. End-to-end encrypted.</p>
+
+<svg class="art" viewBox="0 0 1320 1600" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="sunset" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3f5c9a"/>
+      <stop offset="0.45" stop-color="#f0a072"/>
+      <stop offset="0.6" stop-color="#7a6f9e"/>
+      <stop offset="1" stop-color="#2f3757"/>
+    </linearGradient>
+    <linearGradient id="beamline" gradientUnits="userSpaceOnUse" x1="480" y1="1000" x2="880" y2="545">
+      <stop offset="0" stop-color="#f4f7fa"/>
+      <stop offset="1" stop-color="#4fd8b6"/>
+    </linearGradient>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="14"/>
+    </filter>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="18" stdDeviation="22" flood-color="#000" flood-opacity="0.35"/>
+    </filter>
+    <clipPath id="phoneScreen"><rect x="122" y="862" width="316" height="656" rx="46"/></clipPath>
+  </defs>
+
+  <!-- ===== Laptop (top right) ===== -->
+  <g filter="url(#shadow)">
+    <rect x="640" y="80" width="580" height="390" rx="28" fill="#243246" stroke="#f4f7fa" stroke-width="7"/>
+    <path d="M575 482 H1285 L1263 520 Q1256 530 1242 530 H618 Q604 530 597 520 Z" fill="#f4f7fa"/>
+    <rect x="880" y="482" width="100" height="10" rx="5" fill="#1e2a3b" fill-opacity="0.3"/>
+  </g>
+  <rect x="680" y="122" width="320" height="48" rx="15" fill="#f4f7fa" fill-opacity="0.14"/>
+  <rect x="680" y="190" width="230" height="150" rx="18" fill="url(#sunset)"/>
+  <rect x="930" y="190" width="250" height="62" rx="16" fill="#f4f7fa" fill-opacity="0.14"/>
+  <rect x="980" y="272" width="200" height="62" rx="16" fill="#4fd8b6" fill-opacity="0.85"/>
+  <rect x="680" y="370" width="500" height="58" rx="18" fill="none" stroke="#f4f7fa" stroke-opacity="0.25" stroke-width="3"/>
+
+  <!-- ===== Bluetooth: dotted route, phone top -> up -> right into the laptop's left side ===== -->
+  <path d="M240 850 V 320 Q 240 280 280 280 H 640" fill="none" stroke="#f4f7fa" stroke-opacity="0.6" stroke-width="9" stroke-dasharray="0 24" stroke-linecap="round"/>
+
+  <!-- ===== Internet: route through a relay, phone right side -> right -> up into the laptop's base ===== -->
+  <path d="M450 1330 H 1060 Q 1100 1330 1100 1290 V 530" fill="none" stroke="#4fd8b6" stroke-opacity="0.6" stroke-width="7" stroke-linecap="round"/>
+  <!-- relay node on the route -->
+  <g transform="translate(775 1330)" filter="url(#shadow)">
+    <circle r="78" fill="#4fd8b6" fill-opacity="0.10"/>
+    <rect x="-56" y="-56" width="112" height="112" rx="28" fill="#243246" stroke="#4fd8b6" stroke-width="5"/>
+    <rect x="-30" y="-30" width="60" height="16" rx="5" fill="#4fd8b6"/>
+    <rect x="-30" y="-8" width="60" height="16" rx="5" fill="#4fd8b6" fill-opacity="0.65"/>
+    <rect x="-30" y="14" width="60" height="16" rx="5" fill="#4fd8b6" fill-opacity="0.35"/>
+  </g>
+
+  <!-- ===== Same Wi-Fi: the main beam ===== -->
+  <line x1="480" y1="1000" x2="880" y2="545" stroke="#4fd8b6" stroke-width="30" stroke-linecap="round" filter="url(#glow)" opacity="0.6"/>
+  <line x1="480" y1="1000" x2="880" y2="545" stroke="url(#beamline)" stroke-width="18" stroke-linecap="round"/>
+  <circle cx="480" cy="1000" r="32" fill="#f4f7fa"/>
+  <circle cx="880" cy="545" r="32" fill="#4fd8b6"/>
+
+  <!-- route labels, sitting on their lines -->
+  <g class="label">
+    <g transform="translate(95 520)">
+      <rect width="290" height="80" rx="40" fill="#25313f" stroke="#f4f7fa" stroke-opacity="0.5" stroke-width="2.5"/>
+      <text x="145" y="53" text-anchor="middle" fill="#f4f7fa">Bluetooth</text>
+    </g>
+    <g transform="translate(530 732.5)">
+      <rect width="300" height="80" rx="40" fill="#f4f7fa"/>
+      <text x="150" y="53" text-anchor="middle" fill="#1e2a3b">Same Wi-Fi</text>
+    </g>
+    <g transform="translate(965 890)">
+      <rect width="270" height="80" rx="40" fill="#1f3a3a" stroke="#4fd8b6" stroke-opacity="0.6" stroke-width="2.5"/>
+      <text x="135" y="53" text-anchor="middle" fill="#4fd8b6">Internet</text>
+    </g>
+  </g>
+
+  <!-- ===== Phone (bottom left) ===== -->
+  <g filter="url(#shadow)">
+    <rect x="110" y="850" width="340" height="680" rx="58" fill="#243246" stroke="#f4f7fa" stroke-width="7"/>
+  </g>
+  <g clip-path="url(#phoneScreen)">
+    <rect x="222" y="880" width="116" height="36" rx="18" fill="#0e1520"/>
+    <rect x="146" y="954" width="190" height="36" rx="12" fill="#f4f7fa" fill-opacity="0.16"/>
+    <rect x="146" y="1012" width="268" height="196" rx="22" fill="url(#sunset)"/>
+    <rect x="146" y="1230" width="268" height="72" rx="20" fill="#f4f7fa" fill-opacity="0.14"/>
+    <rect x="222" y="1322" width="192" height="72" rx="20" fill="#4fd8b6" fill-opacity="0.85"/>
+    <rect x="146" y="1436" width="268" height="58" rx="20" fill="none" stroke="#f4f7fa" stroke-opacity="0.25" stroke-width="3"/>
+  </g>
+</svg>
+
+
+</body>
+</html>

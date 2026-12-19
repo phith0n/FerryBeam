@@ -52,6 +52,7 @@ Building, testing and shipping.
 | [platform-notes.md](development/platform-notes.md) | Per-platform build pitfalls and constraints (Windows, Android, macOS, iOS) |
 | [testing.md](development/testing.md) | Unit and integration tests, smoke tests, end-to-end scripts, manual checklists |
 | [releasing.md](development/releasing.md) | Versioning, signing, and publishing to each store |
+| [app-store-listing.md](development/app-store-listing.md) | App Store Connect text, answers and screenshots, including the hero image |
 
 ## Operations
 
