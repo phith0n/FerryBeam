@@ -196,6 +196,9 @@ fn settings_human(s: &ferrybeam_core::Settings) -> String {
 /// Human description of the circle.
 pub fn circle_human(c: &ferrybeam_core::Circle) -> String {
     let mut s = format!("设备圈 {}（{} 台设备）", c.id, c.members.len());
+    if c.leaving {
+        s.push_str("【离开中：本机已退出或被移出，等其他成员确认后换成单人圈】");
+    }
     for m in &c.members {
         let state = if m.is_self {
             "本机".to_string()
@@ -299,9 +302,20 @@ pub async fn execute(node: &Node, cmd: Command, ctx: &Ctx) -> R {
         Command::Leave => {
             node.leave_circle().await?;
             let circle = node.circle()?;
+            let human = if circle.leaving {
+                let mut h = String::from(
+                    "已退出设备圈。还没有成员确认，本机暂处于“离开中”：其他设备上线并与本机连上后会得知，之后本机自动换成单人圈",
+                );
+                if !ctx.daemon {
+                    h.push_str("。本机需要在线才能完成，请稍后运行 `ferrybeam run`（或任意命令）");
+                }
+                h
+            } else {
+                format!("已退出设备圈，本机现在独自在新圈 {}", circle.id)
+            };
             Ok(Output::new(
-                json!({ "circle_id": circle.id }),
-                format!("已退出设备圈，本机现在独自在新圈 {}", circle.id),
+                json!({ "circle_id": circle.id, "leaving": circle.leaving }),
+                human,
             ))
         }
         Command::Text { text } => {
@@ -496,6 +510,7 @@ pub fn info(node: &Node, ctx: &Ctx, init: bool) -> R {
         "server": to_value(&server),
         "circle_id": circle.id,
         "member_count": circle.members.len(),
+        "leaving": circle.leaving,
         "settings": to_value(&settings),
         "data_dir": ctx.data_dir,
         "daemon": ctx.daemon,
@@ -508,7 +523,7 @@ pub fn info(node: &Node, ctx: &Ctx, init: bool) -> R {
         human.push_str("已初始化过，以下是本机信息\n");
     }
     human.push_str(&format!(
-        "设备：{}（{}）\nID：{}\n中转：{}\n直连地址：{}\n设备圈：{}（{} 台设备）\n数据目录：{}\n常驻进程：{}\n服务端：{}\n{}",
+        "设备：{}（{}）\nID：{}\n中转：{}\n直连地址：{}\n设备圈：{}（{}）\n数据目录：{}\n常驻进程：{}\n服务端：{}\n{}",
         device.name,
         platform_str(device.platform),
         device.id,
@@ -519,7 +534,11 @@ pub fn info(node: &Node, ctx: &Ctx, init: bool) -> R {
             device.direct_addrs.join(", ")
         },
         circle.id,
-        circle.members.len(),
+        if circle.leaving {
+            format!("{} 台设备，离开中", circle.members.len())
+        } else {
+            format!("{} 台设备", circle.members.len())
+        },
         ctx.data_dir.display(),
         if ctx.daemon { "运行中" } else { "未运行" },
         server_human(&server),
@@ -618,7 +637,7 @@ async fn send(
 ) -> R {
     // Subscribe first so no upload event is missed.
     let mut events = node.events();
-    let ids = node.send_files(paths).await?;
+    let ids = prepare_send(node, ctx, paths).await?;
     let mut items: Vec<TimelineItem> = Vec::new();
     for id in &ids {
         if let Some(it) = node.item(*id)? {
@@ -682,6 +701,69 @@ async fn send(
                 "all_downloaded": all_downloaded }),
         human,
     ))
+}
+
+/// Runs `send_files`, reporting its hashing phase (`send_preparing`
+/// events): human progress lines, or the events themselves as JSON lines.
+async fn prepare_send(
+    node: &Node,
+    ctx: &Ctx,
+    paths: Vec<std::path::PathBuf>,
+) -> Result<Vec<ItemId>, CliError> {
+    let mut events = node.events();
+    let fut = node.send_files(paths);
+    tokio::pin!(fut);
+    let mut mine: Option<u64> = None;
+    let mut last = Instant::now() - Duration::from_secs(60);
+    let mut report = |ev: Event| {
+        let Event::SendPreparing {
+            send_id,
+            files_done,
+            files_total,
+            bytes_done,
+            bytes_total,
+        } = ev
+        else {
+            return;
+        };
+        // Concurrent sends are told apart by `send_id`; ours is the first
+        // one that shows up after the call started.
+        if *mine.get_or_insert(send_id) != send_id {
+            return;
+        }
+        let finished = bytes_done == bytes_total && files_done == files_total;
+        if !finished && last.elapsed() < Duration::from_millis(500) {
+            return;
+        }
+        last = Instant::now();
+        let pct = if bytes_total > 0 {
+            bytes_done as f64 * 100.0 / bytes_total as f64
+        } else {
+            100.0
+        };
+        let human = format!(
+            "正在准备发送（计算校验值）：{files_done}/{files_total} 个文件，{pct:.1}%（{} / {}）",
+            human_size(bytes_done),
+            human_size(bytes_total)
+        );
+        (ctx.note)(Note::Progress(human));
+        (ctx.note)(Note::Out(String::new(), Some(to_value(&ev))));
+    };
+    loop {
+        tokio::select! {
+            r = &mut fut => {
+                // The final event is emitted just before `send_files` returns.
+                while let Some(ev) = events.try_recv() {
+                    report(ev);
+                }
+                return Ok(r?);
+            }
+            ev = events.recv() => match ev {
+                Some(ev) => report(ev),
+                None => continue,
+            },
+        }
+    }
 }
 
 /// One-shot `send`: stays online until every member that is online has

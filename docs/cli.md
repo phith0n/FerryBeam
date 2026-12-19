@@ -71,10 +71,10 @@ cargo build --release -p ferrybeam-cli      # → target/release/ferrybeam(.exe)
 | `join <票据>` | 加入对方的设备圈；对方确认后返回。 |
 | `requests` | 等待回答的加入请求（常驻）。 |
 | `accept <编号>` / `reject <编号>` | 回答加入请求（常驻）。 |
-| `devices` | 成员及到每台的连接状态：直连 / 中转 / 离线，是否已同步。 |
+| `devices` | 成员及到每台的连接状态：直连 / 中转 / 离线，是否已同步；本机处于"离开中"时标出。 |
 | `rename <名字>` | 改本机名。 |
 | `remove <设备>` | 把设备移出设备圈。 |
-| `leave` | 退出设备圈，本机另起单人圈。 |
+| `leave` | 退出设备圈。核心库最多等约 4 秒让某个成员确认；有人确认则本机立即换成单人圈，否则返回时仍处于**离开中**（`leaving: true`）：本机留在原圈，其他设备上线并与本机连上后会得知，之后自动换圈（这需要本机在线，临时模式下请之后再 `run` 或运行任意命令）。 |
 | `text <文字…>` | 发文字（多个参数用空格连接；单独的 `-` 从标准输入读）。 |
 | `send <路径…> [--linger S] [--idle-timeout S]` | 发文件或目录（目录递归，保留结构）。临时模式的等待规则见第 1 节。 |
 | `timeline [--limit N] [--before ID]` | 时间线，新的在前；人类输出按时间正序显示。 |
@@ -93,7 +93,9 @@ cargo build --release -p ferrybeam-cli      # → target/release/ferrybeam(.exe)
 - 成功：stdout 恰好一行 JSON 对象（形状见下表），退出码 0。
 - 失败：stdout 一行 `{"error":{"code":"…","message":"…"}}`，退出码非 0。`code` 是稳定的 snake_case；
   `message` 是给人看的说明（中文概括 + 核心库英文细节），不要解析。
-- 例外（多行，每行一个对象）：`run`；临时模式的 `ticket`（先一行 `{"ticket","expires_in_secs"}`，接受或拒绝后再一行最终结果）。
+- 例外（多行，每行一个对象，最后一行是结果）：`run`；临时模式的 `ticket`（先一行 `{"ticket","expires_in_secs"}`，接受或拒绝后再一行最终结果）；
+  `send`（先输出准备阶段的核心库事件 `{"event":"send_preparing","send_id","files_done","files_total","bytes_done","bytes_total"}`，
+  开始和结束各一行、期间约每 0.5 秒一行；人类模式下显示为"正在准备发送（计算校验值）"进度写到 stderr）。
 - 进度信息只在人类模式下写到 stderr。
 - `TimelineItem` 的文件条目带核心库的 `done_path`（本机下载完成时走的路径 `direct` / `relay`），人类输出显示为"（经直连）"。
 - 嵌套的核心类型（`ServerStatus`、`DeviceInfo`、`Circle`、`Member`、`Settings`、`TimelineItem`、`PairingRequestInfo`、`Event`）
@@ -104,16 +106,16 @@ cargo build --release -p ferrybeam-cli      # → target/release/ferrybeam(.exe)
 | 命令 | 成功时的 JSON |
 |---|---|
 | `init` | 同 `info`，另加 `"created": bool`（本次是否新建身份） |
-| `info` | `{"device": DeviceInfo, "circle_id", "member_count", "server": ServerStatus, "settings": Settings, "data_dir", "daemon": bool}` |
+| `info` | `{"device": DeviceInfo, "circle_id", "member_count", "leaving": bool, "server": ServerStatus, "settings": Settings, "data_dir", "daemon": bool}` |
 | `ticket`（常驻） | `{"ticket", "expires_in_secs"}` |
 | `ticket`（临时，最后一行） | `{"ticket", "request": PairingRequestInfo, "accepted": bool, "synced": bool\|null}` |
 | `join` | `{"circle": Circle, "synced"}` |
 | `requests` | `{"requests": [PairingRequestInfo]}` |
 | `accept` / `reject` | `{"request_id", "accepted": bool}`（用 `respond_pairing_wait`：接受时等到对方确认加入才返回；对方中途断开为 `pairing_interrupted`） |
-| `devices` | `Circle`：`{"id", "members": [Member]}` |
+| `devices` | `Circle`：`{"id", "members": [Member], "leaving": bool}`（`leaving` 见 `leave`） |
 | `rename` | `{"name", "synced"}` |
 | `remove` | `{"removed": 设备 ID, "synced"}` |
-| `leave` | `{"circle_id": 新圈 ID}` |
+| `leave` | `{"circle_id", "leaving": bool}`（`leaving: false`：已换成新的单人圈，`circle_id` 是新圈；`true`：仍在离开中，`circle_id` 还是原圈） |
 | `text` | `{"id": 条目 ID, "synced"}` |
 | `send` | `{"ids": [条目 ID], "items": [TimelineItem], "total_bytes", "synced", "all_downloaded": bool\|null}`（`all_downloaded`：`true` 在线设备都已下载完；`false` 因空闲超时或 Ctrl-C 提前退出、或送达时没有在线设备；`null` 没有等待——常驻模式、`--linger`、圈里没有其他成员） |
 | `timeline` | `{"items": [TimelineItem], "next_before": 条目 ID\|null}`（`next_before` 非空表示可能还有更早的，传给 `--before`） |
@@ -124,7 +126,7 @@ cargo build --release -p ferrybeam-cli      # → target/release/ferrybeam(.exe)
 | `delete` | `{"id", "synced"}` |
 | `settings` / `set` | `Settings`（`set` 返回保存后的值） |
 | `stop` | `{"stopped": true}` |
-| `run` | 第一行 `{"event":"started","device": DeviceInfo,"port","pid"}`；之后每行一个核心库 `Event`（`{"event":"timeline_changed",…}`、发送方的 `{"event":"upload_progress",…}` 等；人类模式下下载和上传进度每条传输约 2 秒打印一行）；退出时 `{"event":"stopped"}` |
+| `run` | 第一行 `{"event":"started","device": DeviceInfo,"port","pid"}`；之后每行一个核心库 `Event`（`{"event":"timeline_changed",…}`、发送方的 `{"event":"upload_progress",…}` 等；人类模式下下载和上传进度每条传输约 2 秒打印一行；收到 `error` 事件 `not_recognized` 时提示退出后重新配对，`member_forked` 时提示 `ferrybeam remove <设备 ID 前缀>`）；退出时 `{"event":"stopped"}` |
 
 ### 错误码
 
@@ -184,6 +186,16 @@ cargo build --release -p ferrybeam-cli
 python crates/ferrybeam-cli/smoke/smoke.py [--big-mb 150] [--only 1,3,4] [--keep]
 ```
 
+### 等待时间
+
+`join`、`accept`、`remove`、`leave` 在命令行端没有自己的超时，等多久完全由核心库决定（`join` 确认准入最多 30 秒；
+`accept` 用 `respond_pairing_wait`，最多 30 秒；`remove` 最多约 5 秒；`leave` 最多约 4 秒），之后临时模式再按 `--sync-timeout` 等送达。
+临时模式 `ticket --timeout` 只限制"等加入请求"这一段。
+
+### 旧数据目录
+
+数据库布局与旧版本不兼容时（核心库不做迁移），任何命令都返回 `storage` 错误，`message` 说明需要删除整个数据目录、重新 `init` 并重新配对，并给出目录路径。
+
 ## 7. 已知限制
 
 - 临时模式 `send` 只等送达时在线的设备；它们若已从别的成员拿到文件（不经本机），本机收不到"上传完成"，要等空闲超时才退出。
@@ -191,3 +203,5 @@ python crates/ferrybeam-cli/smoke/smoke.py [--big-mb 150] [--only 1,3,4] [--keep
 - `download` 输出里的 `resumed_from` 取第一条"下载中"进度事件或数据库里的进度，是近似值。
 - 本机通道没有命令级的并发限制；同一时刻多个客户端的命令在常驻进程里并发执行。
 - 时间线里的短 ID 只在最近 10 000 条里匹配。
+- `send` 的准备进度按"本次调用后出现的第一个 `send_id`"认领；同一常驻进程里几乎同时发起两次 `send` 时，进度可能显示到另一次上。
+- `member_forked` 的建议命令里的设备 ID 前缀取自核心库英文 `message`，格式变了就只显示占位符。

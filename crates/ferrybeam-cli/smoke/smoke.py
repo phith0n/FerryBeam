@@ -17,7 +17,8 @@ Scenarios:
   6 policies          Offline / DirectOnly behaviour (as far as testable locally)
   7 removal           C joins, A removes C, C can no longer sync
   8 one-shot          A without `run`: text / send (exits after B downloaded) / ticket --yes + join
-Scenarios 2-8 need 1. Only the Python standard library is used.
+  9 leave             E joins, E leaves; A and B stop listing E, E ends up alone
+Scenarios 2-9 need 1. Only the Python standard library is used.
 """
 
 import argparse
@@ -463,10 +464,27 @@ def s8_oneshot(ctx):
     return "; ".join(notes)
 
 
+def s9_leave(ctx):
+    A, B, E = ctx["A"], ctx["B"], ctx["E"]
+    E.start()
+    pair(A, E)
+    eid = E.device_id()
+    wait_until(lambda: eid in members(A)[1] and eid in members(B)[1], 60, "A and B list E")
+    t = time.time()
+    out = E.cmd("leave")[1]
+    dt = time.time() - t
+    wait_until(lambda: eid not in members(A)[1] and eid not in members(B)[1], 60, "A and B drop E")
+    wait_until(lambda: (lambda c: len(c[1]) == 1 and not c[2]["leaving"])(members(E)), 60, "E alone, not leaving")
+    if members(E)[0] == members(A)[0]:
+        raise Fail("E still has A's circle id")
+    return (f"leave returned in {dt:.1f}s with leaving={out['leaving']}; A and B no longer list E; "
+            f"E alone in a new circle, leaving=false")
+
+
 SCENARIOS = [
     ("1 pairing", s1_pairing), ("2 text", s2_text), ("3 big file", s3_big), ("4 resume", s4_resume),
     ("5 directory", s5_dir), ("6 policies", s6_policies), ("7 removal", s7_removal),
-    ("8 one-shot", s8_oneshot),
+    ("8 one-shot", s8_oneshot), ("9 leave", s9_leave),
 ]
 
 
@@ -476,7 +494,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--bin", default=str(DEFAULT_BIN))
     ap.add_argument("--big-mb", type=int, default=150)
-    ap.add_argument("--only", default="1,2,3,4,5,6,7,8")
+    ap.add_argument("--only", default="1,2,3,4,5,6,7,8,9")
     ap.add_argument("--keep", action="store_true", help="keep the work directory")
     ap.add_argument("--work", help="work directory (default: a new temp dir)")
     args = ap.parse_args()
@@ -484,7 +502,7 @@ def main():
     work = Path(args.work) if args.work else Path(tempfile.mkdtemp(prefix="fb-smoke-"))
     work.mkdir(parents=True, exist_ok=True)
     log(f"binary {args.bin}; work dir {work}")
-    inst = {n: Instance(n, work, args.bin) for n in ("A", "B", "C")}
+    inst = {n: Instance(n, work, args.bin) for n in ("A", "B", "C", "E")}
     ctx = dict(inst, work=work, big_mb=args.big_mb)
     try:
         for n, i in inst.items():
@@ -506,7 +524,7 @@ def main():
                 if name.startswith("1 "):
                     break
                 for i in inst.values():  # make sure daemons are back for the next scenario
-                    if i.name != "C" and i.proc is None:
+                    if i.name in ("A", "B") and i.proc is None:
                         i.start()
     finally:
         for i in inst.values():

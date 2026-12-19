@@ -134,6 +134,12 @@ pub fn describe(code: ErrorCode) -> &'static str {
         ErrorCode::PairingInterrupted => {
             "配对在完成前中断（对方未确认加入）；请重新生成票据再配对一次，或用 remove 撤销"
         }
+        ErrorCode::NotRecognized => {
+            "有成员不认本机，且无法核实原因（两边成员名单不一致）；请 ferrybeam leave 后重新配对"
+        }
+        ErrorCode::MemberForked => {
+            "发现某个成员给不同设备看了不同的日志（不守规矩），建议用 ferrybeam remove 移除它"
+        }
         ErrorCode::MailboxFull => "对方的服务端信箱已满，稍后自动重试",
         ErrorCode::MailboxForbidden => "服务端拒绝向该设备投递（对方未登记或已不在圈内）",
         _ => "",

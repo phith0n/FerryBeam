@@ -60,7 +60,17 @@ pub(crate) fn not_initialized(data_dir: &Path) -> CliError {
     )
 }
 
-pub(crate) fn start_error(e: ferrybeam_core::Error) -> CliError {
+pub(crate) fn start_error(e: ferrybeam_core::Error, data_dir: &Path) -> CliError {
+    if e.code() == ErrorCode::Storage && e.to_string().contains("incompatible layout") {
+        return CliError::new(
+            ErrorCode::Storage.as_str(),
+            format!(
+                "数据目录 {} 是旧版本留下的，与当前版本不兼容（不做迁移）。请删除整个目录后重新 `ferrybeam init`，并与其他设备重新配对。（{e}）",
+                data_dir.display()
+            ),
+            exit::FAILED,
+        );
+    }
     let mut err: CliError = e.into();
     if err.code == ErrorCode::DataDirLocked.as_str() {
         err.message
@@ -76,7 +86,7 @@ fn print_note(json: bool, n: &Note) {
                 if let Some(j) = j {
                     println!("{j}");
                 }
-            } else {
+            } else if !h.is_empty() {
                 println!("{h}");
             }
         }
@@ -207,9 +217,9 @@ pub async fn dispatch(
                     }
                 }
             }
-            return Err(start_error(e));
+            return Err(start_error(e, data_dir));
         }
-        Err(e) => return Err(start_error(e)),
+        Err(e) => return Err(start_error(e, data_dir)),
     };
     // We hold the data directory lock, so any discovery file is stale.
     let _ = std::fs::remove_file(ipc::daemon_file(data_dir));

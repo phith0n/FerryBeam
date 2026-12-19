@@ -211,6 +211,7 @@ fn json_shapes_one_shot() {
             "daemon",
             "data_dir",
             "device",
+            "leaving",
             "member_count",
             "server",
             "settings"
@@ -266,7 +267,8 @@ fn json_shapes_one_shot() {
     assert!(v["server_url"].is_null());
 
     let (_, v) = fb(&dir, &["devices"]);
-    assert_eq!(keys(&v), ["id", "members"]);
+    assert_eq!(keys(&v), ["id", "leaving", "members"]);
+    assert_eq!(v["leaving"], false);
     assert_eq!(
         keys(&v["members"][0]),
         [
@@ -339,6 +341,12 @@ fn json_shapes_one_shot() {
     );
     let (code, v) = fb(&dir, &["remove", "nobody"]);
     assert_eq!((code, v["error"]["code"].as_str()), (1, Some("not_member")));
+
+    // Alone in the circle: leaving is a no-op and completes at once.
+    let (code, v) = fb(&dir, &["leave"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(keys(&v), ["circle_id", "leaving"]);
+    assert_eq!(v["leaving"], false);
 
     let (code, v) = fb(&dir, &["delete", &text_id]);
     assert_eq!(code, 0);
@@ -465,4 +473,27 @@ fn run_serves_one_shot_commands_and_rejects_bad_tokens() {
     let (code, v) = fb(&dir, &["info"]);
     assert_eq!(code, 0, "{v}");
     assert_eq!(v["daemon"], false);
+}
+
+#[test]
+fn old_database_layout_gets_a_clear_message() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("old");
+    init(&dir, "old");
+    // SQLite keeps `user_version` at offset 60 of the database header; make
+    // it look like an older layout.
+    let db = dir.join("ferrybeam.db");
+    let mut bytes = std::fs::read(&db).unwrap();
+    assert!(
+        bytes.len() > 64
+            && std::fs::metadata(dir.join("ferrybeam.db-wal")).map_or(true, |m| m.len() == 0)
+    );
+    bytes[60..64].copy_from_slice(&1u32.to_be_bytes());
+    std::fs::write(&db, bytes).unwrap();
+    let (code, v) = fb(&dir, &["info"]);
+    assert_eq!(code, 1, "{v}");
+    assert_eq!(v["error"]["code"], "storage");
+    let msg = v["error"]["message"].as_str().unwrap();
+    assert!(msg.contains("删除整个目录"), "{msg}");
+    assert!(msg.contains(dir.to_str().unwrap()), "{msg}");
 }

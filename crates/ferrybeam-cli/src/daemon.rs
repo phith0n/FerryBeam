@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ferrybeam_core::{Event, FileState, ItemId, Node, UploadState};
+use ferrybeam_core::{ErrorCode, Event, FileState, ItemId, Node, UploadState};
 use serde_json::json;
 use tokio::sync::{mpsc, Notify};
 
@@ -50,7 +50,7 @@ pub async fn run(data_dir: &Path, json: bool) -> Result<(), CliError> {
             {
                 tokio::time::sleep(Duration::from_millis(200)).await;
             }
-            Err(e) => return Err(crate::start_error(e)),
+            Err(e) => return Err(crate::start_error(e, data_dir)),
         }
     };
     let mut events = node.events();
@@ -156,6 +156,7 @@ struct Printer {
     deleted: HashSet<ItemId>,
     progress: HashMap<ItemId, (FileState, Instant, u64)>,
     uploads: HashMap<u64, Instant>,
+    preparing: HashMap<u64, Instant>,
 }
 
 impl Printer {
@@ -270,6 +271,45 @@ impl Printer {
                     "{now} 错误{at} {}：{}（{message}）",
                     code.as_str(),
                     describe(*code)
+                );
+                match code {
+                    ErrorCode::NotRecognized => println!(
+                        "{now} 建议：运行 `ferrybeam leave` 退出，再在圈内另一台设备上 `ferrybeam ticket`，本机重新 `ferrybeam join`"
+                    ),
+                    ErrorCode::MemberForked => {
+                        let who = message
+                            .split(|c: char| !c.is_ascii_hexdigit())
+                            .find(|w| w.len() >= 10)
+                            .unwrap_or("<设备>");
+                        println!("{now} 建议：运行 `ferrybeam remove {who}` 把它移出设备圈");
+                    }
+                    _ => {}
+                }
+            }
+            Event::SendPreparing {
+                send_id,
+                files_done,
+                files_total,
+                bytes_done,
+                bytes_total,
+            } => {
+                let finished = bytes_done == bytes_total && files_done == files_total;
+                let due = self
+                    .preparing
+                    .get(send_id)
+                    .is_none_or(|t| t.elapsed() >= Duration::from_secs(2));
+                if !finished && !due {
+                    return;
+                }
+                if finished {
+                    self.preparing.remove(send_id);
+                } else {
+                    self.preparing.insert(*send_id, Instant::now());
+                }
+                println!(
+                    "{now} 正在准备发送（计算校验值）：{files_done}/{files_total} 个文件，{} / {}",
+                    human_size(*bytes_done),
+                    human_size(*bytes_total)
                 );
             }
             Event::Lagged { missed } => {
