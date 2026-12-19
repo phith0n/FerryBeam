@@ -610,7 +610,7 @@ class L10nZh extends L10n {
   String get moreActions => '更多';
 
   @override
-  String get attachFiles => '发送文件';
+  String get attachFiles => '添加文件';
 
   @override
   String get pickPhotos => '照片';
@@ -640,6 +640,9 @@ class L10nZh extends L10n {
 
   @override
   String get dropToSend => '松开即发送';
+
+  @override
+  String get dropToAdd => '松开以添加文件';
 
   @override
   String get loadingOlder => '正在加载更早的内容';
@@ -1255,6 +1258,14 @@ class L10nZh extends L10n {
 
   @override
   String dropToSendHintTo(String device) {
+    return '再按发送，发给“$device”';
+  }
+
+  @override
+  String get dropToSendHintAll => '再按发送，发给所有设备';
+
+  @override
+  String dropToSendHintNow(String device) {
     return '文件将发送给“$device”';
   }
 

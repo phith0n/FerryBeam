@@ -1162,7 +1162,7 @@ abstract class L10n {
   /// No description provided for @attachFiles.
   ///
   /// In en, this message translates to:
-  /// **'Send files'**
+  /// **'Add files'**
   String get attachFiles;
 
   /// No description provided for @pickPhotos.
@@ -1218,6 +1218,12 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'Drop to send'**
   String get dropToSend;
+
+  /// No description provided for @dropToAdd.
+  ///
+  /// In en, this message translates to:
+  /// **'Drop to add files'**
+  String get dropToAdd;
 
   /// No description provided for @loadingOlder.
   ///
@@ -2236,8 +2242,20 @@ abstract class L10n {
   /// No description provided for @dropToSendHintTo.
   ///
   /// In en, this message translates to:
-  /// **'Files will be sent to {device}'**
+  /// **'Then press Send to send them to {device}'**
   String dropToSendHintTo(String device);
+
+  /// No description provided for @dropToSendHintAll.
+  ///
+  /// In en, this message translates to:
+  /// **'Then press Send to send them to all your devices'**
+  String get dropToSendHintAll;
+
+  /// No description provided for @dropToSendHintNow.
+  ///
+  /// In en, this message translates to:
+  /// **'Files will be sent to {device}'**
+  String dropToSendHintNow(String device);
 
   /// No description provided for @dropToSendHintChoose.
   ///

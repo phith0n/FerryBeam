@@ -39,26 +39,176 @@ class ImageViewer extends StatefulWidget {
 
   final ItemId initial;
 
-  // The root navigator: on a phone the timeline sits in the conversations
-  // tab's own navigator, and the viewer covers the tab bar too.
   static Future<void> show(BuildContext context, FileItem item) =>
-      Navigator.of(context, rootNavigator: true).push(
-        PageRouteBuilder<void>(
-          // The timeline stays visible behind the black, which fades in
-          // while the picture flies; a swipe away fades it out again.
-          opaque: false,
-          transitionDuration: const Duration(milliseconds: 220),
-          reverseTransitionDuration: const Duration(milliseconds: 180),
-          pageBuilder: (context, _, _) => ImageViewer(initial: item.id),
-          transitionsBuilder: (context, animation, _, child) => FadeTransition(
-            opacity: CurvedAnimation(parent: animation, curve: Curves.easeOut),
-            child: child,
-          ),
-        ),
-      );
+      _showViewer(context, ImageViewer(initial: item.id));
 
   @override
   State<ImageViewer> createState() => _ImageViewerState();
+}
+
+/// Pushes a viewer. The root navigator: on a phone the timeline sits in the
+/// conversations tab's own navigator, and the viewer covers the tab bar too.
+Future<void> _showViewer(BuildContext context, Widget viewer) =>
+    Navigator.of(context, rootNavigator: true).push(
+      PageRouteBuilder<void>(
+        // The timeline stays visible behind the black, which fades in
+        // while the picture flies; a swipe away fades it out again.
+        opaque: false,
+        transitionDuration: const Duration(milliseconds: 220),
+        reverseTransitionDuration: const Duration(milliseconds: 180),
+        pageBuilder: (context, _, _) => viewer,
+        transitionsBuilder: (context, animation, _, child) => FadeTransition(
+          opacity: CurvedAnimation(parent: animation, curve: Curves.easeOut),
+          child: child,
+        ),
+      ),
+    );
+
+/// A picture staged in the send box, large, to check it is the right one:
+/// zoom like [ImageViewer], a tap on the picture, the close button or Esc
+/// closes it. One picture, and nothing that acts on it (it is not a message
+/// yet): no menu, no saving. Decoded behind [safeToDecode] like any other.
+class StagedPictureViewer extends StatefulWidget {
+  const StagedPictureViewer({super.key, required this.path});
+
+  final String path;
+
+  static Future<void> show(BuildContext context, String path) =>
+      _showViewer(context, StagedPictureViewer(path: path));
+
+  @override
+  State<StagedPictureViewer> createState() => _StagedPictureViewerState();
+}
+
+class _StagedPictureViewerState extends State<StagedPictureViewer> {
+  final _focus = FocusNode();
+  late final String _name = fileNameOf(widget.path);
+  late final int? _size = _sizeOf(widget.path);
+
+  static int? _sizeOf(String path) {
+    try {
+      return File(path).lengthSync();
+    } on FileSystemException {
+      return null;
+    }
+  }
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
+
+  void _close() => Navigator.of(context).maybePop();
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L10n.of(context);
+    final size = _size;
+    return CallbackShortcuts(
+      bindings: {const SingleActivator(LogicalKeyboardKey.escape): _close},
+      child: Focus(
+        focusNode: _focus,
+        autofocus: true,
+        child: Scaffold(
+          key: const ValueKey('staged-viewer'),
+          backgroundColor: Colors.black,
+          body: Stack(
+            children: [
+              Positioned.fill(
+                child: _ZoomableImage(
+                  path: widget.path,
+                  label: _name,
+                  onZoomChanged: (_) {},
+                  onClose: _close,
+                ),
+              ),
+              Positioned(
+                left: 0,
+                right: 0,
+                top: 0,
+                child: _ViewerBar(
+                  title: _name,
+                  subtitle: size == null ? null : formatBytes(size),
+                  onClose: _close,
+                  closeTooltip: l.close,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The viewer's top bar: close, the picture's name and one line under it,
+/// then [actions].
+class _ViewerBar extends StatelessWidget {
+  const _ViewerBar({
+    required this.title,
+    required this.subtitle,
+    required this.onClose,
+    required this.closeTooltip,
+    this.actions = const [],
+  });
+
+  final String title;
+  final String? subtitle;
+  final VoidCallback onClose;
+  final String closeTooltip;
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) {
+    const iconColor = Colors.white;
+    final subtitle = this.subtitle;
+    return Material(
+      color: Colors.black.withValues(alpha: 0.55),
+      child: SafeArea(
+        bottom: false,
+        child: SizedBox(
+          height: 52,
+          child: Row(
+            children: [
+              IconButton(
+                tooltip: closeTooltip,
+                color: iconColor,
+                onPressed: onClose,
+                icon: const Icon(Icons.close_rounded),
+              ),
+              const SizedBox(width: 4),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: context.text.titleSmall!.copyWith(
+                        color: iconColor,
+                      ),
+                    ),
+                    if (subtitle != null)
+                      Text(
+                        subtitle,
+                        style: context.text.labelSmall!.copyWith(
+                          color: Colors.white70,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              ...actions,
+              const SizedBox(width: 4),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// Pictures on the timeline that this device has the bytes for, oldest
@@ -208,69 +358,34 @@ class _ImageViewerState extends State<ImageViewer>
     final away = (_drag.abs() / (height / 2)).clamp(0.0, 1.0);
 
     const iconColor = Colors.white;
-    final bar = Material(
-      color: Colors.black.withValues(alpha: 0.55),
-      child: SafeArea(
-        bottom: false,
-        child: SizedBox(
-          height: 52,
-          child: Row(
-            children: [
-              IconButton(
-                tooltip: l.close,
-                color: iconColor,
-                onPressed: _close,
-                icon: const Icon(Icons.close_rounded),
-              ),
-              const SizedBox(width: 4),
-              Expanded(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      item.displayName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: context.text.titleSmall!.copyWith(
-                        color: iconColor,
-                      ),
-                    ),
-                    Text(
-                      images.length > 1
-                          ? '${l.imageCounter(index + 1, images.length)} · '
-                                '${formatBytes(item.size)}'
-                          : formatBytes(item.size),
-                      style: context.text.labelSmall!.copyWith(
-                        color: Colors.white70,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (received)
-                IconButton(
-                  tooltip: desktop ? l.fileSaveAs : l.fileSave,
-                  color: iconColor,
-                  onPressed: () => FileActions.save(context, item),
-                  icon: Icon(
-                    desktop ? Icons.save_alt_rounded : Icons.download_rounded,
-                  ),
-                ),
-              Builder(
-                builder: (button) => IconButton(
-                  key: const ValueKey('image-viewer-more'),
-                  tooltip: l.moreActions,
-                  color: iconColor,
-                  onPressed: () => _menu(item, globalRectOf(button)),
-                  icon: const Icon(Icons.more_horiz_rounded),
-                ),
-              ),
-              const SizedBox(width: 4),
-            ],
+    final bar = _ViewerBar(
+      title: item.displayName,
+      subtitle: images.length > 1
+          ? '${l.imageCounter(index + 1, images.length)} · '
+                '${formatBytes(item.size)}'
+          : formatBytes(item.size),
+      onClose: _close,
+      closeTooltip: l.close,
+      actions: [
+        if (received)
+          IconButton(
+            tooltip: desktop ? l.fileSaveAs : l.fileSave,
+            color: iconColor,
+            onPressed: () => FileActions.save(context, item),
+            icon: Icon(
+              desktop ? Icons.save_alt_rounded : Icons.download_rounded,
+            ),
+          ),
+        Builder(
+          builder: (button) => IconButton(
+            key: const ValueKey('image-viewer-more'),
+            tooltip: l.moreActions,
+            color: iconColor,
+            onPressed: () => _menu(item, globalRectOf(button)),
+            icon: const Icon(Icons.more_horiz_rounded),
           ),
         ),
-      ),
+      ],
     );
 
     final pages = PageView.builder(
@@ -288,7 +403,10 @@ class _ImageViewerState extends State<ImageViewer>
       },
       itemBuilder: (context, i) => _ZoomableImage(
         key: ValueKey(images[i].id),
-        item: images[i],
+        path: viewablePath(images[i])!,
+        label: images[i].displayName,
+        heroTag: pictureHeroTag(images[i].id),
+        unreadableItem: images[i],
         onZoomChanged: (zoomed) {
           if (zoomed != _zoomed) setState(() => _zoomed = zoomed);
         },
@@ -390,23 +508,38 @@ class _ImageViewerState extends State<ImageViewer>
   }
 }
 
+/// One picture, zoomable: the picture file at [path].
 class _ZoomableImage extends StatefulWidget {
   const _ZoomableImage({
     super.key,
-    required this.item,
+    required this.path,
+    required this.label,
     required this.onZoomChanged,
     required this.onClose,
-    required this.onMenu,
+    this.heroTag,
+    this.unreadableItem,
+    this.onMenu,
   });
 
-  final FileItem item;
+  final String path;
+
+  /// The picture's name, for screen readers.
+  final String label;
   final ValueChanged<bool> onZoomChanged;
 
   /// A single tap while not zoomed in.
   final VoidCallback onClose;
 
-  /// Right-click or long-press, at this global position.
-  final ValueChanged<Offset> onMenu;
+  /// [pictureHeroTag] of a picture opened from the timeline; none
+  /// otherwise.
+  final Object? heroTag;
+
+  /// The timeline entry, when the picture is one: an unreadable picture
+  /// then offers the system's viewer.
+  final FileItem? unreadableItem;
+
+  /// Right-click or long-press, at this global position; none: no menu.
+  final ValueChanged<Offset>? onMenu;
 
   @override
   State<_ZoomableImage> createState() => _ZoomableImageState();
@@ -423,7 +556,7 @@ class _ZoomableImageState extends State<_ZoomableImage>
   TapDownDetails? _doubleTap;
   bool _zoomed = false;
 
-  late final String _path = viewablePath(widget.item)!;
+  late final String _path = widget.path;
 
   /// Whether the picture may be decoded here; null while that is checked
   /// (only for a picture whose thumbnail was never shown).
@@ -572,7 +705,7 @@ class _ZoomableImageState extends State<_ZoomableImage>
         fit: fit,
         filterQuality: FilterQuality.medium,
         gaplessPlayback: true,
-        semanticLabel: widget.item.displayName,
+        semanticLabel: widget.label,
         frameBuilder: (context, child, frame, synchronous) =>
             frame == null && !synchronous ? const SizedBox.shrink() : child,
         errorBuilder: (_, _, _) => const SizedBox.shrink(),
@@ -584,7 +717,7 @@ class _ZoomableImageState extends State<_ZoomableImage>
   Widget build(BuildContext context) {
     final Widget content;
     if (_safe == false || _failed) {
-      content = _Unreadable(item: widget.item);
+      content = _Unreadable(item: widget.unreadableItem);
     } else if (_safe == null || _thumb == null) {
       content = const SizedBox.expand();
     } else {
@@ -607,6 +740,7 @@ class _ZoomableImageState extends State<_ZoomableImage>
     // A single tap waits out the double-tap window first, so a double tap
     // only zooms and never closes. Drags (panning, swiping to the next
     // picture) and pinches are not taps.
+    final menu = widget.onMenu;
     return GestureDetector(
       key: const ValueKey('image-viewer-picture'),
       onTap: () {
@@ -614,15 +748,19 @@ class _ZoomableImageState extends State<_ZoomableImage>
       },
       onDoubleTapDown: (details) => _doubleTap = details,
       onDoubleTap: _toggleZoom,
-      onSecondaryTapUp: (details) => widget.onMenu(details.globalPosition),
-      onLongPressStart: (details) {
-        if (AppScope.platformOf(context).isAndroid) {
-          HapticFeedback.vibrate();
-        } else {
-          HapticFeedback.mediumImpact();
-        }
-        widget.onMenu(details.globalPosition);
-      },
+      onSecondaryTapUp: menu == null
+          ? null
+          : (details) => menu(details.globalPosition),
+      onLongPressStart: menu == null
+          ? null
+          : (details) {
+              if (AppScope.platformOf(context).isAndroid) {
+                HapticFeedback.vibrate();
+              } else {
+                HapticFeedback.mediumImpact();
+              }
+              menu(details.globalPosition);
+            },
       child: InteractiveViewer(
         transformationController: _transform,
         minScale: 1,
@@ -634,25 +772,31 @@ class _ZoomableImageState extends State<_ZoomableImage>
 
   /// The viewer's side of [pictureHeroTag]. The flight always shows this
   /// side's images (sharp if decoded), in both directions.
-  Widget _hero(Widget child) => Hero(
-    tag: pictureHeroTag(widget.item.id),
-    flightShuttleBuilder: (_, _, direction, from, to) =>
-        ((direction == HeroFlightDirection.push ? to : from).widget as Hero)
-            .child,
-    child: child,
-  );
+  Widget _hero(Widget child) {
+    final tag = widget.heroTag;
+    if (tag == null) return child;
+    return Hero(
+      tag: tag,
+      flightShuttleBuilder: (_, _, direction, from, to) =>
+          ((direction == HeroFlightDirection.push ? to : from).widget as Hero)
+              .child,
+      child: child,
+    );
+  }
 }
 
-/// A picture Flutter cannot decode (an unusual format, or damaged).
+/// A picture Flutter cannot decode (an unusual format, or damaged). One on
+/// the timeline ([item]) can still go to the system's viewer.
 class _Unreadable extends StatelessWidget {
   const _Unreadable({required this.item});
 
-  final FileItem item;
+  final FileItem? item;
 
   @override
   Widget build(BuildContext context) {
     final l = L10n.of(context);
-    final file = openableFile(item);
+    final item = this.item;
+    final file = item == null ? null : openableFile(item);
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(32),
@@ -670,7 +814,7 @@ class _Unreadable extends StatelessWidget {
               textAlign: TextAlign.center,
               style: context.text.bodyMedium!.copyWith(color: Colors.white70),
             ),
-            if (file != null) ...[
+            if (item != null && file != null) ...[
               const SizedBox(height: 16),
               OutlinedButton(
                 style: OutlinedButton.styleFrom(

@@ -1092,6 +1092,9 @@ button.delivery-open:hover {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+  /* About two and a half rows of chips; more scroll, so the conversation stays in view. */
+  max-height: 112px;
+  overflow-y: auto;
   padding: 6px 4px 2px 8px;
 }
 .chip {
@@ -1103,6 +1106,46 @@ button.delivery-open:hover {
   border-radius: var(--r-control);
   background: var(--fog);
   font-size: 12.5px;
+}
+.chip-view {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+/* Pointing at or pressing a picture's preview and name lights the whole
+   chip, never only its left part; the remove button keeps its own hover. */
+.chip:has(.chip-view:hover),
+.chip:has(.chip-view:active) {
+  background: color-mix(in srgb, var(--ink) 6%, var(--fog));
+}
+/* The focus ring goes around the whole chip as well. Separate rules: a
+   browser without :has drops only those and keeps the ring on the button. */
+.chip-view:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+.chip:has(.chip-view:focus-visible) {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+.chip:has(.chip-view:focus-visible) .chip-view:focus-visible {
+  outline: none;
+}
+.chip-thumb {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  margin-left: -6px;
+  border-radius: 6px;
+  object-fit: cover;
 }
 .composer-note {
   padding: 12px 14px;

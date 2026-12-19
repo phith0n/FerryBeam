@@ -312,22 +312,27 @@ a wake push arrives. Windows and Linux rely on iroh's own route monitoring.
   switch has no effect on macOS 12), `~/.config/autostart/app.ferrybeam.desktop` on Linux (the absolute path of
   the program with `--minimized`). Started this way, the window stays hidden; on Linux without a tray host it
   starts minimized instead.
-- **Drag and drop, paste.** Files dropped on the window or pasted (Ctrl+V / ⌘V, read with `pasteboard`) go into
-  the composer; dropping with only one other device sends immediately. A paste takes, in this order: files copied
-  in the file manager; text that is not blank (a spreadsheet puts a picture of copied cells on the clipboard
-  too); a picture (a screenshot, "Copy image"). The picture is written to
+- **Drag and drop, paste.** Files and folders dropped on the window or pasted (Ctrl+V / ⌘V, read with
+  `pasteboard`) are staged in the composer and wait for Send, like files added with "+" (see "Picking files"
+  below). A drop goes to the composer of the conversation on screen (`Composer.stageDropped`) when that composer
+  can send. Without such a conversation (a narrow window showing only the list, or the read-only conversation of a
+  device that has left), a drop is sent at once through `sendFromOutside`: straight to the only other device,
+  otherwise to the device picked in the dialog. A paste takes, in this order: files copied in the file manager;
+  text that is not blank (a spreadsheet puts a picture of copied cells on the clipboard too); a picture (a
+  screenshot, "Copy image"). The picture is written to
   `<system temp>/ferrybeam-paste/<random>/image-YYYYMMDD-HHMMSS.png` (local time; on Linux under
   `$XDG_RUNTIME_DIR` when it is set, because `/tmp` is shared between users). On macOS and Linux `pasteboard`
   answers PNG, which is written as it is. On Windows the runner's `clipboardPng` first reads the registered `PNG`
   clipboard format (browsers, most current apps and FerryBeam's own "Copy image" put it there), which is written
   as it is and keeps transparency; without it, `pasteboard` answers a bitmap made from `CF_DIB`, converted to an
   opaque PNG (`pngFromBmp` in `clipboard_image.dart`). A picture that cannot be read counts as none. The staged
-  picture is the app's copy (`SharedPayload.copies`): Send hands it over with `sendFilesMoving`, while files pasted from the
-  file manager are still referenced; "Remove", or leaving the box with it (opening another conversation,
-  switching between the wide and the narrow layout), deletes its folder (`PlatformServices.discardCopies`, which
-  deletes nothing outside the paste folder); what a closed or crashed app left there is swept at the next start
-  like the phones' outbox. The kept copy of a sent picture can be saved, dragged out, opened with another app and
-  shown in its folder like a received file (`keptFile` in `ui/files/file_kind.dart`).
+  picture is the app's copy (`SharedPayload.copies`): Send hands it over with `sendFilesMoving`, while files
+  picked, dropped or pasted from the file manager are referenced where they are; "Remove", or leaving the box with
+  it (opening another conversation, switching between the wide and the narrow layout), deletes its folder
+  (`PlatformServices.discardCopies`, which deletes nothing outside the paste folder); what a closed or crashed app
+  left there is swept at the next start like the phones' outbox. The kept copy of a sent picture can be saved,
+  dragged out, opened with another app and shown in its folder like a received file (`keptFile` in
+  `ui/files/file_kind.dart`).
 - **Enter to send.** By default Enter sends and Shift+Enter starts a new line. With Settings > Messages > "Press
   Enter to send" off, Enter starts a new line and Ctrl+Enter (⌘+Enter on a Mac) sends. The composer takes the
   sending key in `_onKey` (`timeline_page.dart`) before the system's text input sees it and lets every other Enter
@@ -389,17 +394,27 @@ A tap that launches the app is stored natively and read with `takeNotificationTa
   before sending (see "Preparing photos" below).
 
 **Outbox cleanup** (`lib/state/outbox.dart`; on computers the same sweep at start covers the folder of pasted
-pictures): copies made for sending live in the outbox until the
-core moves them into its storage on send. A copy is deleted when its item is deleted locally; "start again" clears
-the outbox; at each start, folders that no item references and that have not changed for an hour are removed (the
-hour protects copies still being prepared). Copies are not deleted when current members have downloaded them, as
-devices added later may still need them. iOS may purge `Library/Caches` when storage is low; a file sent long ago
-and never downloaded can then become unavailable.
+pictures): copies made for sending live in the outbox until the core moves them into its storage on send. A picked
+copy taken out of the send box, or still in it when the box goes away, is deleted with its folder
+(`PlatformServices.discardCopies`, which deletes only a folder directly inside the outbox). A copy is deleted when
+its item is deleted locally; "start again" clears the outbox; at each start, folders that no item references and
+that have not changed for an hour are removed (the hour protects copies still being prepared). Copies are not
+deleted when current members have downloaded them, as devices added later may still need them. iOS may purge
+`Library/Caches` when storage is low; a file sent long ago and never downloaded can then become unavailable.
 
 Picking files: the "+" button uses `file_selector` on desktops. On phones it opens a sheet "Photos / Files", drawn
 by Flutter and the same on both: the system photo picker (Android's photo picker, `PHPickerViewController`; neither
 needs a permission) or the file picker (`file_selector` on Android, the document picker on iOS), with the
-selection copied into the outbox.
+selection copied into the outbox; photos are prepared right after picking (see below).
+
+On every platform, files added with "+", dropped or pasted are staged in the composer (`Composer` in
+`ui/timeline/timeline_page.dart`) and nothing is sent until Send. A staged file is either referenced where it is
+(files a computer picked, was dropped or pasted from the file manager) or a copy the app owns (a phone's picked
+files, a picture pasted from the clipboard). Send sends the referenced files (`send_files`), then the copies
+(`sendFilesMoving`), then the text as its own message, all to where the conversation sends; whatever did not go
+out goes back into the box. A staged picture shows a thumbnail and opens large when clicked or tapped
+(`StagedPictureViewer` in `ui/files/image_viewer.dart`). Both are decoded only behind `safeToDecode`, like
+received pictures, and the viewer offers nothing that acts on the picture, which is not a message yet.
 
 **Preparing photos** (`PlatformServices.preparePhotos`; Android: `PhotoPreparer.kt`, iOS: `PhotoPreparer` in
 `FilePicker.swift`). Photos picked with "+" > "Photos", and photos shared into FerryBeam from another app, are

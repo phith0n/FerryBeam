@@ -201,8 +201,9 @@ abstract class PlatformServices {
   /// The share that launched the app, if any. Returns it once.
   Future<SharedPayload?> takeInitialShare();
 
-  /// Files to send, from the system's file picker. Phones hand over copies
-  /// in the outbox.
+  /// Files to send, from the system's file picker. Phones answer copies in
+  /// the outbox, which the app owns (handed over when sent, deleted with
+  /// [discardCopies] when not).
   Future<List<String>> pickFiles();
 
   /// Phones: the system photo picker (images and videos), copied into the
@@ -231,8 +232,9 @@ abstract class PlatformServices {
   /// picture that cannot be read counts as none. Phones: text.
   Future<SharedPayload> readClipboard();
 
-  /// Deletes copies the app made ([SharedPayload.copies]) that will not be
-  /// sent after all. Best effort; never touches anything else.
+  /// Deletes copies the app made ([SharedPayload.copies]: a pasted picture,
+  /// a phone's picked files) that will not be sent after all. Best effort;
+  /// never touches anything else.
   Future<void> discardCopies(List<String> paths);
 
   Future<void> copyText(String text);
@@ -636,7 +638,9 @@ class NoopPlatformServices implements PlatformServices {
   @override
   Future<void> reveal(String path) async => revealed.add(path);
 
-  /// Set by [dropTarget]; tests call it to simulate a drop.
+  /// Set by [dropTarget]; tests call them to simulate files dragged over
+  /// the window and dropped.
+  ValueChanged<bool>? simulateHover;
   ValueChanged<List<String>>? simulateDrop;
 
   @override
@@ -645,6 +649,7 @@ class NoopPlatformServices implements PlatformServices {
     required ValueChanged<bool> onHover,
     required ValueChanged<List<String>> onDrop,
   }) {
+    simulateHover = onHover;
     simulateDrop = onDrop;
     return child;
   }

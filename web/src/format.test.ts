@@ -1,6 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import { pickLanguage } from './i18n';
-import { fileKind, formatBytes, formatLimit, formatProgressBytes, imageType, isKeptPdf, safeDownloadName, setHeifDecodes, showsAsPicture, withoutBidiControls } from './format';
+import {
+  fileKind,
+  formatBytes,
+  formatLimit,
+  formatProgressBytes,
+  imageType,
+  isKeptPdf,
+  MAX_PREVIEW_BYTES,
+  safeDownloadName,
+  setHeifDecodes,
+  showsAsPicture,
+  showsStagedThumbnail,
+  splitByWebLimit,
+  WEB_MAX_FILE_BYTES,
+  withoutBidiControls,
+} from './format';
 import { visibleTicketPart } from './ui/pairing-code';
 import type { FileItem } from './backend/backend';
 
@@ -45,6 +60,22 @@ describe('format', () => {
     } finally {
       setHeifDecodes(false);
     }
+  });
+
+  it('keeps files over the web limit out of the send box', () => {
+    const small = { name: 'a.txt', size: 10 };
+    const atLimit = { name: 'b.bin', size: WEB_MAX_FILE_BYTES };
+    const over = { name: 'c.mov', size: WEB_MAX_FILE_BYTES + 1 };
+    expect(splitByWebLimit([small, over, atLimit])).toEqual({ ok: [small, atLimit], tooLarge: [over] });
+    expect(splitByWebLimit([])).toEqual({ ok: [], tooLarge: [] });
+  });
+
+  it('previews staged pictures the page may decode', () => {
+    expect(showsStagedThumbnail({ type: 'image/png', size: 10 })).toBe(true);
+    expect(showsStagedThumbnail({ type: 'image/jpeg', size: MAX_PREVIEW_BYTES })).toBe(true);
+    expect(showsStagedThumbnail({ type: 'image/jpeg', size: MAX_PREVIEW_BYTES + 1 })).toBe(false);
+    expect(showsStagedThumbnail({ type: 'application/pdf', size: 10 })).toBe(false);
+    expect(showsStagedThumbnail({ type: '', size: 10 })).toBe(false);
   });
 
   it('opens only kept files named .pdf as PDFs, whatever type was claimed', () => {

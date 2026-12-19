@@ -8,7 +8,10 @@ import 'dart:io';
 /// the send box, `<pasteDirectory>/<random>/<name>.png`; one folder per
 /// file). The core
 /// moves them into its own storage when they are sent (`send_files_moving`),
-/// so what is left here is empty folders and copies of a send that failed.
+/// and a copy taken out of the send box is deleted with its folder
+/// (`PlatformServices.discardCopies`), so what is left here is empty
+/// folders, copies of a send that failed, and copies still in a send box
+/// when the app was closed or ended.
 ///
 /// They are removed at start, once they are old enough not to belong to a
 /// send still being prepared ([sweep]), and when the device starts over

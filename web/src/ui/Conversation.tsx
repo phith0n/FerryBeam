@@ -1,14 +1,14 @@
 // One conversation: its header, the timeline, the send box, and files
 // dropped on it (app/lib/ui/timeline/timeline_page.dart).
 
-import type { JSX } from 'preact';
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import type { JSX, RefObject } from 'preact';
+import { type Dispatch, type StateUpdater, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { BackendError, type FileItem, type Scope } from '../backend/backend';
 import { authorOf, scopeDevice, scopeKey } from '../backend/model';
-import { formatBytes, formatDay, WEB_MAX_FILE_BYTES, withoutBidiControls } from '../format';
+import { formatBytes, formatDay, showsStagedThumbnail, splitByWebLimit, withoutBidiControls } from '../format';
 import { errorText, t } from '../i18n';
 import type { AppStore } from '../state/store';
-import { PictureGroupEntry, PictureViewer, TimelineEntry, ViewerContext } from './Entry';
+import { PictureDialog, PictureGroupEntry, PictureViewer, TimelineEntry, ViewerContext } from './Entry';
 import { isApplePlatform } from '../env';
 import { useKeyboardNorm, usePrefs, useStore, useWide } from './hooks';
 import { Icon, platformIcon } from './icons';
@@ -20,12 +20,31 @@ import { sendsOnKey } from './send-key';
 
 const APPLE = isApplePlatform();
 
+/** A file waiting in the send box, with a key of its own for its chip. */
+interface Staged {
+  key: number;
+  file: File;
+}
+
+let stagedKeys = 0;
+
 export function ConversationView(props: { scope: Scope; onBack?: () => void }): JSX.Element {
   const store = useStore();
   const [viewing, setViewing] = useState<FileItem | null>(null);
   const [dropping, setDropping] = useState(false);
+  // The send box's files live here, so files dropped anywhere on the pane
+  // can join them; the box empties when the conversation changes (Composer).
+  const [staged, setStaged] = useState<Staged[]>([]);
+  const field = useRef<HTMLTextAreaElement>(null);
   const depth = useRef(0);
   const target = store.targetFor(props.scope);
+
+  /** Puts files in the send box (picked, dropped or pasted); nothing goes out until Send. */
+  const stage = (files: File[]): void => {
+    const ok = withinWebLimit(files);
+    if (ok.length > 0) setStaged((now) => [...now, ...ok.map((file) => ({ key: stagedKeys++, file }))]);
+    field.current?.focus();
+  };
 
   const hasFiles = (e: DragEvent): boolean => !!e.dataTransfer && [...e.dataTransfer.types].includes('Files');
   const onDrop = (e: DragEvent): void => {
@@ -34,7 +53,7 @@ export function ConversationView(props: { scope: Scope; onBack?: () => void }): 
     depth.current = 0;
     setDropping(false);
     const files = [...(e.dataTransfer?.files ?? [])];
-    if (files.length > 0) void sendFiles(store, files, props.scope);
+    if (files.length > 0 && target) stage(files);
   };
 
   return (
@@ -60,7 +79,7 @@ export function ConversationView(props: { scope: Scope; onBack?: () => void }): 
       >
         <ConversationHeader scope={props.scope} onBack={props.onBack} />
         <Timeline scope={props.scope} />
-        <Composer scope={props.scope} />
+        <Composer scope={props.scope} staged={staged} setStaged={setStaged} stage={stage} field={field} />
         {dropping && <DropOverlay scope={props.scope} />}
       </div>
       {viewing && <PictureViewer item={viewing} onClose={() => setViewing(null)} />}
@@ -68,14 +87,19 @@ export function ConversationView(props: { scope: Scope; onBack?: () => void }): 
   );
 }
 
-/** Sends files to a conversation, refusing what the web version cannot carry. */
-async function sendFiles(store: AppStore, files: File[], scope: Scope): Promise<boolean> {
-  const tooLarge = files.filter((f) => f.size > WEB_MAX_FILE_BYTES);
+/** The files the web version can carry; the others are refused with a note. */
+function withinWebLimit(files: File[]): File[] {
+  const { ok, tooLarge } = splitByWebLimit(files);
   if (tooLarge.length > 0) {
     toast(t.sendTooLargeForWeb(tooLarge.map((f) => `${withoutBidiControls(f.name)} (${formatBytes(f.size)})`).join(', ')));
   }
-  const ok = files.filter((f) => f.size <= WEB_MAX_FILE_BYTES);
-  if (ok.length === 0) return tooLarge.length === 0;
+  return ok;
+}
+
+/** Sends files to a conversation, refusing what the web version cannot carry. */
+async function sendFiles(store: AppStore, files: File[], scope: Scope): Promise<boolean> {
+  const ok = withinWebLimit(files);
+  if (ok.length === 0) return files.length === 0;
   try {
     await store.sendFiles(ok, scope);
     return true;
@@ -314,19 +338,91 @@ function EmptyConversation(props: { scope: Scope }): JSX.Element {
 
 // ----------------------------------------------------------- composer
 
-function Composer(props: { scope: Scope }): JSX.Element {
+/**
+ * An address for a file the page holds, made once per file and freed when
+ * the component using it goes away or is given another file.
+ */
+function useObjectUrl(file: File | null): string | null {
+  const url = useMemo(() => (file ? URL.createObjectURL(file) : null), [file]);
+  useEffect(() => () => url !== null && URL.revokeObjectURL(url), [url]);
+  return url;
+}
+
+/**
+ * A file waiting in the send box: its name and Remove. A picture also shows
+ * a small preview of itself, and a click on it or its name shows it large.
+ * The preview's address lives as long as the chip: removed, sent, another
+ * conversation opened or the page left, it is freed.
+ */
+function StagedChip(props: { file: File; onView: () => void; onRemove: () => void }): JSX.Element {
+  const name = withoutBidiControls(props.file.name);
+  const thumb = useObjectUrl(showsStagedThumbnail(props.file) ? props.file : null);
+  // A type this browser cannot decode (HEIC outside Safari): just the name.
+  const [broken, setBroken] = useState(false);
+  const viewable = thumb !== null && !broken;
+  return (
+    <span class="chip">
+      {viewable ? (
+        <button class="chip-view" type="button" aria-label={`${t.view} ${name}`} title={t.view} onClick={props.onView}>
+          <img class="chip-thumb" src={thumb} alt="" decoding="async" onError={() => setBroken(true)} />
+          <span class="ellipsis">{name}</span>
+        </button>
+      ) : (
+        <span class="ellipsis">{name}</span>
+      )}
+      <button class="icon-btn small" type="button" aria-label={`${t.removeAttachment} ${name}`} onClick={props.onRemove}>
+        <Icon name="close" size={14} />
+      </button>
+    </span>
+  );
+}
+
+/**
+ * A staged picture large, to check it is the right one. It has an address
+ * of its own, freed when it closes, so the chip may go meanwhile; nothing
+ * here acts on the file.
+ */
+function StagedPictureViewer(props: { file: File; onClose: () => void }): JSX.Element {
+  const url = useObjectUrl(props.file);
+  const [broken, setBroken] = useState(false);
+  return (
+    <PictureDialog
+      name={withoutBidiControls(props.file.name)}
+      url={url}
+      broken={broken}
+      onBroken={() => setBroken(true)}
+      onClose={props.onClose}
+    />
+  );
+}
+
+function Composer(props: {
+  scope: Scope;
+  /** Files waiting for Send (owned by ConversationView, which also takes dropped files). */
+  staged: Staged[];
+  setStaged: Dispatch<StateUpdater<Staged[]>>;
+  /** Adds files to `staged`, refusing those too large, and puts the cursor in the field. */
+  stage: (files: File[]) => void;
+  field: RefObject<HTMLTextAreaElement>;
+}): JSX.Element {
   const store = useStore();
   const nav = useContext(NavContext);
   const wide = useWide();
   const keyboardNorm = useKeyboardNorm();
   const prefs = usePrefs();
   const [text, setText] = useState('');
-  const [staged, setStaged] = useState<File[]>([]);
+  const { staged, setStaged, stage, field } = props;
   const [sending, setSending] = useState(false);
-  const field = useRef<HTMLTextAreaElement>(null);
+  const [previewing, setPreviewing] = useState<File | null>(null);
   const picker = useRef<HTMLInputElement>(null);
   const target = store.targetFor(props.scope);
   const alone = store.others.length === 0;
+
+  // Once the large picture has closed (and the page behind it can take
+  // focus again), the cursor goes back to the field.
+  useEffect(() => {
+    if (previewing) return () => field.current?.focus();
+  }, [previewing]);
 
   // Grows with its text up to six lines.
   useLayoutEffect(() => {
@@ -340,6 +436,7 @@ function Composer(props: { scope: Scope }): JSX.Element {
   useEffect(() => {
     setText('');
     setStaged([]);
+    setPreviewing(null);
     if (wide) field.current?.focus();
   }, [scopeKey(props.scope)]);
 
@@ -372,7 +469,7 @@ function Composer(props: { scope: Scope }): JSX.Element {
     let filesSent = files.length === 0;
     try {
       if (files.length > 0) {
-        filesSent = await sendFiles(store, files, props.scope);
+        filesSent = await sendFiles(store, files.map((s) => s.file), props.scope);
         if (!filesSent) throw null;
       }
       if (body) await store.sendText(body, props.scope);
@@ -397,12 +494,12 @@ function Composer(props: { scope: Scope }): JSX.Element {
     void send();
   };
 
-  // A paste is not as explicit as a drop: files wait for Send.
+  // Pasted files wait for Send, like picked and dropped ones.
   const onPaste = (e: ClipboardEvent): void => {
     const files = [...(e.clipboardData?.files ?? [])];
     if (files.length === 0 || !target) return;
     e.preventDefault();
-    setStaged((now) => [...now, ...files]);
+    stage(files);
   };
 
   const preparing = [...store.preparing.values()];
@@ -433,18 +530,13 @@ function Composer(props: { scope: Scope }): JSX.Element {
         <div class="composer-box">
           {staged.length > 0 && (
             <div class="staged">
-              {staged.map((f, i) => (
-                <span class="chip" key={`${f.name}-${i}`}>
-                  <span class="ellipsis">{withoutBidiControls(f.name)}</span>
-                  <button
-                    class="icon-btn small"
-                    type="button"
-                    aria-label={`${t.removeAttachment} ${f.name}`}
-                    onClick={() => setStaged(staged.filter((_, j) => j !== i))}
-                  >
-                    <Icon name="close" size={14} />
-                  </button>
-                </span>
+              {staged.map(({ key, file }) => (
+                <StagedChip
+                  key={key}
+                  file={file}
+                  onView={() => setPreviewing(file)}
+                  onRemove={() => setStaged((now) => now.filter((s) => s.key !== key))}
+                />
               ))}
             </div>
           )}
@@ -468,7 +560,7 @@ function Composer(props: { scope: Scope }): JSX.Element {
                 const input = e.target as HTMLInputElement;
                 const files = [...(input.files ?? [])];
                 input.value = '';
-                if (files.length > 0) void sendFiles(store, files, props.scope);
+                if (files.length > 0) stage(files);
               }}
             />
             <textarea
@@ -494,6 +586,7 @@ function Composer(props: { scope: Scope }): JSX.Element {
           </div>
         </div>
       </div>
+      {previewing && <StagedPictureViewer file={previewing} onClose={() => setPreviewing(null)} />}
     </div>
   );
 }

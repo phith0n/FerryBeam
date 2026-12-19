@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:ferrybeam/app.dart';
 import 'package:ferrybeam/backend/backend.dart';
@@ -555,8 +556,18 @@ void main() {
       await h.close(tester);
     });
 
-    testWidgets('dropped files: the device is picked first', (tester) async {
-      final h = await pumpApp(tester);
+    testWidgets('dropped files with no conversation on screen: the device is '
+        'picked first', (tester) async {
+      // A narrow window shows only the list.
+      final h = await pumpApp(tester, size: const Size(600, 900));
+      expect(h.controller.openScope, isNull);
+
+      h.platform.simulateHover!(true);
+      await tester.pump();
+      expect(find.text('Drop to send'), findsOneWidget);
+      expect(find.text('Choose a device after dropping'), findsOneWidget);
+      h.platform.simulateHover!(false);
+      await tester.pump();
 
       h.platform.simulateDrop!([r'C:\tmp\notes.txt']);
       await tester.pump();
@@ -574,6 +585,306 @@ void main() {
       expect(h.controller.lastTarget, _phone);
 
       await h.close(tester);
+    });
+
+    testWidgets('files dropped on a conversation wait in its send box', (
+      tester,
+    ) async {
+      final h = await pumpApp(tester, size: const Size(1200, 2400));
+      // "All devices" is open beside the list.
+      h.platform.simulateHover!(true);
+      await tester.pump();
+      expect(find.text('Drop to add files'), findsOneWidget);
+      expect(
+        find.text('Then press Send to send them to all your devices'),
+        findsOneWidget,
+      );
+      h.platform.simulateHover!(false);
+      await tester.pump();
+
+      await h.open(tester, _phone);
+      h.platform.simulateHover!(true);
+      await tester.pump();
+      expect(find.text('Drop to add files'), findsOneWidget);
+      expect(
+        find.text('Then press Send to send them to Pixel 8'),
+        findsOneWidget,
+      );
+      h.platform.simulateHover!(false);
+      await tester.pump();
+
+      final before = h.controller.items.length;
+      const notes = r'C:\tmp\notes.txt';
+      const photo = r'C:\tmp\photo.jpg';
+      h.platform.simulateDrop!([notes, photo]);
+      await tester.pump();
+      // Already in the box: not added twice.
+      h.platform.simulateDrop!([notes]);
+      await tester.pump();
+      expect(find.byKey(const ValueKey('target-dialog')), findsNothing);
+      expect(find.byTooltip('Remove'), findsNWidgets(2));
+      expect(h.controller.items, hasLength(before));
+      // A picture shows a small picture of itself, other files their icon.
+      expect(find.byKey(const ValueKey('staged-thumbnail')), findsOneWidget);
+      // The cursor is in the text field, so typing adds the words to them.
+      final field = tester.widget<TextField>(find.byType(TextField));
+      expect(field.focusNode!.hasFocus, isTrue);
+
+      await tester.enterText(find.byType(TextField), 'for the meeting');
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pump();
+      await tester.pump();
+      // Referenced where they are, files first, then the words.
+      expect(h.backend.movedPaths, isEmpty);
+      final files = h.controller.items.whereType<FileItem>().toList();
+      expect([for (final f in files) f.localPath], containsAll([notes, photo]));
+      final text = h.controller.items.last as TextItem;
+      expect(text.text, 'for the meeting');
+      expect(text.otherRecipients.single.device, FakeBackend.phoneId);
+      expect(find.byKey(const ValueKey('staged-files')), findsNothing);
+      await h.close(tester);
+    });
+
+    testWidgets('a dropped folder is staged with a folder icon', (
+      tester,
+    ) async {
+      final h = await pumpApp(tester, open: _phone);
+      final dir = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('fb-drop-'),
+      ))!;
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final name = dir.path.split(Platform.pathSeparator).last;
+      // A folder's path may come with a separator at the end.
+      h.platform.simulateDrop!(['${dir.path}${Platform.pathSeparator}']);
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await tester.pump();
+      final staged = find.byKey(const ValueKey('staged-files'));
+      expect(
+        find.descendant(of: staged, matching: find.text(name)),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: staged,
+          matching: find.byIcon(Icons.folder_outlined),
+        ),
+        findsOneWidget,
+      );
+      await h.close(tester);
+    });
+
+    group('a staged picture opens large', () {
+      /// A real small picture in a new folder, so its thumbnail decodes.
+      Future<String> writePicture(WidgetTester tester) async {
+        final path = await tester.runAsync(() async {
+          final dir = await Directory.systemTemp.createTemp('fb-staged-');
+          addTearDown(() {
+            try {
+              dir.deleteSync(recursive: true);
+            } on FileSystemException {
+              // Still open on Windows; the system's temp folder is cleaned.
+            }
+          });
+          final recorder = ui.PictureRecorder();
+          Canvas(recorder).drawRect(
+            const Rect.fromLTWH(0, 0, 40, 30),
+            Paint()..color = const Color(0xFF3366AA),
+          );
+          final image = await recorder.endRecording().toImage(40, 30);
+          final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+          image.dispose();
+          final file = File('${dir.path}${Platform.pathSeparator}shot.png');
+          await file.writeAsBytes(bytes!.buffer.asUint8List());
+          return file.path;
+        });
+        return path!;
+      }
+
+      final view = find.byKey(const ValueKey('staged-view'));
+      final viewer = find.byKey(const ValueKey('staged-viewer'));
+
+      /// Lets the thumbnails load and decode (real I/O).
+      Future<void> letThumbnailsDecode(WidgetTester tester) async {
+        for (var i = 0; i < 20 && view.evaluate().isEmpty; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 50)),
+          );
+          await tester.pump();
+        }
+      }
+
+      String typed(WidgetTester tester) =>
+          tester.widget<TextField>(find.byType(TextField)).controller!.text;
+
+      testWidgets('computer: a click opens the picture; Esc or close comes '
+          'back to the box as it was', (tester) async {
+        debugSafeToDecode = (_) async => true;
+        addTearDown(() => debugSafeToDecode = null);
+        final h = await pumpApp(tester, open: _phone);
+        final picture = await writePicture(tester);
+        const document = r'C:\tmp\report.pdf';
+        h.platform.simulateDrop!([picture, document]);
+        await tester.pump();
+        await letThumbnailsDecode(tester);
+        await tester.enterText(find.byType(TextField), 'is this the one?');
+        await tester.pump();
+
+        // Only the picture can be opened, with a hand pointer and "View".
+        expect(view, findsOneWidget);
+        final staged = find.byKey(const ValueKey('staged-files'));
+        expect(
+          find.descendant(of: staged, matching: find.byTooltip('View')),
+          findsOneWidget,
+        );
+        final mouse = await tester.createGesture(
+          kind: PointerDeviceKind.mouse,
+          pointer: 1,
+        );
+        await mouse.addPointer(location: Offset.zero);
+        addTearDown(mouse.removePointer);
+        // The whole chip takes the hover fill, not just the part pointed at.
+        Color? chipColor(Finder inside) {
+          final chip = find.ancestor(
+            of: inside,
+            matching: find.byKey(const ValueKey('staged-chip')),
+          );
+          final box = tester.widget<Container>(chip).decoration!;
+          return (box as BoxDecoration).color;
+        }
+
+        final colors = tester.element(view).fb;
+        final pdf = find.descendant(
+          of: staged,
+          matching: find.text('report.pdf'),
+        );
+        expect(chipColor(view), colors.fog);
+        await mouse.moveTo(tester.getCenter(view));
+        await tester.pump();
+        expect(
+          RendererBinding.instance.mouseTracker.debugDeviceActiveCursor(1),
+          SystemMouseCursors.click,
+        );
+        expect(chipColor(view), colors.raised);
+        // Over "Remove" only that button shows it is pointed at.
+        await mouse.moveTo(
+          tester.getCenter(
+            find.descendant(
+              of: find.ancestor(
+                of: view,
+                matching: find.byKey(const ValueKey('staged-chip')),
+              ),
+              matching: find.byTooltip('Remove'),
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(chipColor(view), colors.fog);
+        // A chip that opens nothing does not change.
+        await mouse.moveTo(tester.getCenter(pdf));
+        await tester.pump();
+        expect(chipColor(pdf), colors.fog);
+        await mouse.moveTo(Offset.zero);
+        await tester.pump();
+        expect(chipColor(view), colors.fog);
+
+        // A file that is not a picture opens nothing.
+        await tester.tap(
+          find.descendant(of: staged, matching: find.text('report.pdf')),
+        );
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(viewer, findsNothing);
+
+        await tester.tap(view);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(viewer, findsOneWidget);
+        expect(
+          find.descendant(of: viewer, matching: find.text('shot.png')),
+          findsOneWidget,
+        );
+        // Not a message yet: nothing acts on it.
+        expect(find.byKey(const ValueKey('image-viewer-more')), findsNothing);
+        for (final action in ['More', 'Save as…', 'Save']) {
+          expect(
+            find.descendant(of: viewer, matching: find.byTooltip(action)),
+            findsNothing,
+          );
+        }
+        // One picture: no arrows to others.
+        expect(
+          find.descendant(of: viewer, matching: find.byType(IconButton)),
+          findsOneWidget,
+        );
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(viewer, findsNothing);
+        expect(find.byTooltip('Remove'), findsNWidgets(2));
+        expect(typed(tester), 'is this the one?');
+        final field = tester.widget<TextField>(find.byType(TextField));
+        expect(field.focusNode!.hasFocus, isTrue);
+
+        // The close button too.
+        await tester.tap(view);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.tap(
+          find.descendant(of: viewer, matching: find.byTooltip('Close')),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(viewer, findsNothing);
+
+        // "Remove" still removes the picture.
+        await tester.tap(find.byTooltip('Remove').first);
+        await tester.pump();
+        expect(view, findsNothing);
+        expect(find.byTooltip('Remove'), findsOneWidget);
+        expect(
+          h.controller.items.whereType<FileItem>().map((f) => f.localPath),
+          isNot(contains(picture)),
+        );
+        await h.close(tester);
+      });
+
+      testWidgets('phone: a tap opens the picture, no tooltip', (tester) async {
+        debugSafeToDecode = (_) async => true;
+        addTearDown(() => debugSafeToDecode = null);
+        final h = await pumpApp(
+          tester,
+          desktop: false,
+          size: const Size(420, 2400),
+          open: _phone,
+        );
+        final picture = await writePicture(tester);
+        h.platform.filesToPick = [picture];
+        await tester.tap(find.byTooltip('Add files'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Files'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        await letThumbnailsDecode(tester);
+        expect(view, findsOneWidget);
+        expect(find.byTooltip('View'), findsNothing);
+
+        await tester.tap(view);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(viewer, findsOneWidget);
+        // The system's back closes it; the conversation stays open.
+        await tester.binding.handlePopRoute();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(viewer, findsNothing);
+        expect(h.controller.openScope, _phone);
+        expect(view, findsOneWidget);
+        expect(h.platform.discarded, isEmpty);
+        await h.close(tester);
+      });
     });
   });
 
@@ -2011,27 +2322,78 @@ void main() {
       expect(h.platform.previewed, isEmpty);
       await h.close(tester);
     });
-    testWidgets('a phone hands picked files to the core to keep', (
-      tester,
-    ) async {
+    testWidgets('a phone stages picked files, then hands them to the core to '
+        'keep', (tester) async {
       final h = await pumpApp(
         tester,
         desktop: false,
         size: const Size(420, 2400),
         open: _phone,
       );
-      h.platform.filesToPick = ['/cache/abc/photo.jpg'];
-      await tester.tap(find.byTooltip('Send files'));
+      const picked = '/cache/outbox/7/photo.jpg';
+      h.platform.filesToPick = [picked];
+      await tester.tap(find.byTooltip('Add files'));
       await tester.pumpAndSettle();
       // A phone asks Photos or Files first.
       expect(find.text('Photos'), findsOneWidget);
       await tester.tap(find.text('Files'));
       await tester.pumpAndSettle();
-      expect(h.backend.movedPaths, ['/cache/abc/photo.jpg']);
+      // In the box, not sent yet.
+      final staged = find.byKey(const ValueKey('staged-files'));
+      expect(
+        find.descendant(of: staged, matching: find.text('photo.jpg')),
+        findsOneWidget,
+      );
+      expect(h.backend.movedPaths, isEmpty);
+
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pump();
+      await tester.pump();
+      expect(h.backend.movedPaths, [picked]);
+      expect(h.platform.discarded, isEmpty);
+      expect(staged, findsNothing);
       // Picked in the conversation with the phone: for the phone only.
       final sent = h.controller.items.whereType<FileItem>().last;
       expect(sent.otherRecipients.map((r) => r.device), [FakeBackend.phoneId]);
       expect(sent.toAll, isFalse);
+      await h.close(tester);
+    });
+
+    testWidgets('a phone\'s picked copy taken out of the box, or left in it, '
+        'is deleted', (tester) async {
+      final h = await pumpApp(
+        tester,
+        desktop: false,
+        size: const Size(420, 2400),
+        open: _phone,
+      );
+      const first = '/cache/outbox/7/report.pdf';
+      const second = '/cache/outbox/8/notes.pdf';
+      Future<void> pick(String path) async {
+        h.platform.filesToPick = [path];
+        await tester.tap(find.byTooltip('Add files'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Files'));
+        await tester.pumpAndSettle();
+      }
+
+      await pick(first);
+      await tester.tap(find.byTooltip('Remove'));
+      await tester.pump();
+      expect(find.byTooltip('Remove'), findsNothing);
+      expect(h.platform.discarded, [
+        [first],
+      ]);
+
+      // Back to the list: what is still in the box goes too.
+      await pick(second);
+      await tester.tap(find.byKey(const ValueKey('conversation-back')));
+      await tester.pumpAndSettle();
+      expect(h.platform.discarded, [
+        [first],
+        [second],
+      ]);
+      expect(h.backend.movedPaths, isEmpty);
       await h.close(tester);
     });
 
@@ -2062,8 +2424,18 @@ void main() {
       }
 
       Future<void> openSheet(WidgetTester tester) async {
-        await tester.tap(find.byTooltip('Send files'));
+        await tester.tap(find.byTooltip('Add files'));
         await tester.pumpAndSettle();
+      }
+
+      /// "Photos" or "Files" in the sheet, then Send: what was picked (and
+      /// prepared) waits in the box until then.
+      Future<void> pickAndSend(WidgetTester tester, String choice) async {
+        await tester.tap(find.text(choice));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Send'));
+        await tester.pump();
+        await tester.pump();
       }
 
       bool switchOn(WidgetTester tester) =>
@@ -2092,8 +2464,7 @@ void main() {
           'are sent', (tester) async {
         final h = await pumpPhone(tester);
         await openSheet(tester);
-        await tester.tap(find.text('Photos'));
-        await tester.pumpAndSettle();
+        await pickAndSend(tester, 'Photos');
         expect(h.platform.preparedPhotos, [
           [picked],
         ]);
@@ -2111,8 +2482,7 @@ void main() {
         // The sheet stays open with the switch on.
         expect(find.text('Photos'), findsOneWidget);
         expect(switchOn(tester), isTrue);
-        await tester.tap(find.text('Photos'));
-        await tester.pumpAndSettle();
+        await pickAndSend(tester, 'Photos');
         expect(h.platform.preparedPhotos, isEmpty);
         expect(h.backend.movedPaths, [picked]);
         await h.close(tester);
@@ -2134,8 +2504,7 @@ void main() {
         // Still on when the menu opens again: photos go as picked.
         await openSheet(tester);
         expect(switchOn(tester), isTrue);
-        await tester.tap(find.text('Photos'));
-        await tester.pumpAndSettle();
+        await pickAndSend(tester, 'Photos');
         expect(h.platform.preparedPhotos, isEmpty);
         expect(h.backend.movedPaths, [picked]);
 
@@ -2144,8 +2513,7 @@ void main() {
         await tester.tap(toggle);
         await tester.pumpAndSettle();
         expect(h.controller.uiPrefs.photosAsOriginals, isFalse);
-        await tester.tap(find.text('Photos'));
-        await tester.pumpAndSettle();
+        await pickAndSend(tester, 'Photos');
         expect(h.platform.preparedPhotos, [
           [picked],
         ]);
@@ -2159,8 +2527,7 @@ void main() {
         await openSheet(tester);
         expect(find.text('Files'), findsOneWidget);
         expect(switchOn(tester), isFalse);
-        await tester.tap(find.text('Photos'));
-        await tester.pumpAndSettle();
+        await pickAndSend(tester, 'Photos');
         expect(h.platform.preparedPhotos, [
           [picked],
         ]);
@@ -2170,8 +2537,7 @@ void main() {
         await tester.tap(row);
         await tester.pumpAndSettle();
         expect(switchOn(tester), isTrue);
-        await tester.tap(find.text('Photos'));
-        await tester.pumpAndSettle();
+        await pickAndSend(tester, 'Photos');
         expect(h.platform.preparedPhotos, hasLength(1));
         expect(h.backend.movedPaths, [prepared, picked]);
         await h.close(tester);
@@ -2180,22 +2546,31 @@ void main() {
       testWidgets('"Files" is never prepared', (tester) async {
         final h = await pumpPhone(tester);
         await openSheet(tester);
-        await tester.tap(find.text('Files'));
-        await tester.pumpAndSettle();
+        await pickAndSend(tester, 'Files');
         expect(h.platform.preparedPhotos, isEmpty);
         expect(h.backend.movedPaths, [picked]);
         await h.close(tester);
       });
     });
 
-    testWidgets('a computer sends picked files from where they are', (
-      tester,
-    ) async {
+    testWidgets('a computer stages picked files and sends them, with the '
+        'text, from where they are', (tester) async {
       final h = await pumpApp(tester, size: const Size(1200, 2400));
       // "All devices" is open beside the list.
       expect(h.controller.openScope, Scope.allDevices);
+      final before = h.controller.items.length;
       h.platform.filesToPick = ['/Users/me/report.pdf'];
-      await tester.tap(find.byTooltip('Send files'));
+      await tester.tap(find.byTooltip('Add files'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('report.pdf'), findsOneWidget);
+      expect(h.controller.items, hasLength(before));
+      // The cursor is in the text field.
+      final field = tester.widget<TextField>(find.byType(TextField));
+      expect(field.focusNode!.hasFocus, isTrue);
+
+      await tester.enterText(find.byType(TextField), 'the report');
+      await tester.tap(find.byTooltip('Send'));
       await tester.pump();
       await tester.pump();
       expect(h.backend.movedPaths, isEmpty);
@@ -2203,6 +2578,10 @@ void main() {
       expect(sent.localPath, '/Users/me/report.pdf');
       expect(sent.toAll, isTrue);
       expect(sent.otherRecipients, hasLength(3));
+      final text = h.controller.items.last as TextItem;
+      expect(text.text, 'the report');
+      expect(text.toAll, isTrue);
+      expect(h.platform.discarded, isEmpty);
       await h.close(tester);
     });
   });
@@ -2800,7 +3179,7 @@ void main() {
       final deck = fileNamed(h, 'review-deck-v3.pdf');
       expect(await cursorOver(_fileCard(deck.id)), SystemMouseCursors.click);
       expect(
-        await cursorOver(find.byTooltip('Send files')),
+        await cursorOver(find.byTooltip('Add files')),
         SystemMouseCursors.click,
       );
       expect(
@@ -5415,18 +5794,63 @@ void main() {
       await h.close(tester);
     });
 
-    testWidgets('two devices on a computer: dropped files go straight to '
-        'the other one', (tester) async {
+    testWidgets('two devices on a computer: dropped files wait in the send '
+        'box for the other one', (tester) async {
       final h = await pumpApp(tester, others: 1);
       expect(find.byKey(const ValueKey('conversation-all')), findsNothing);
+      h.platform.simulateHover!(true);
+      await tester.pump();
+      expect(find.text('Drop to add files'), findsOneWidget);
+      expect(
+        find.text('Then press Send to send them to Pixel 8'),
+        findsOneWidget,
+      );
+      h.platform.simulateHover!(false);
+      await tester.pump();
+
+      final before = h.controller.items.length;
       h.platform.simulateDrop!([r'C:\tmp\notes.txt']);
       await tester.pump();
       await tester.pump();
       expect(find.byKey(const ValueKey('target-dialog')), findsNothing);
+      expect(find.byKey(const ValueKey('staged-files')), findsOneWidget);
+      expect(h.controller.items, hasLength(before));
+
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pump();
+      await tester.pump();
       final sent = h.controller.openItems.whereType<FileItem>().last;
       expect(sent.name, 'notes.txt');
       expect(sent.otherRecipients.single.device, FakeBackend.phoneId);
       expect(find.text('notes.txt'), findsOneWidget);
+      await h.close(tester);
+    });
+
+    testWidgets('two devices, one conversation per device left: a drop on '
+        'the list alone goes straight to the other one', (tester) async {
+      final h = await pumpApp(tester, size: const Size(600, 900), others: 2);
+      h.backend.simulateRemoved(FakeBackend.laptopId);
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(h.controller.listMode, isTrue);
+      expect(h.controller.others, hasLength(1));
+      expect(h.controller.openScope, isNull);
+
+      h.platform.simulateHover!(true);
+      await tester.pump();
+      expect(find.text('Drop to send'), findsOneWidget);
+      expect(find.text('Files will be sent to Pixel 8'), findsOneWidget);
+      h.platform.simulateHover!(false);
+      await tester.pump();
+
+      h.platform.simulateDrop!([r'C:\tmp\notes.txt']);
+      await tester.pump();
+      await tester.pump();
+      expect(find.byKey(const ValueKey('target-dialog')), findsNothing);
+      final sent = h.controller.items.whereType<FileItem>().last;
+      expect(sent.name, 'notes.txt');
+      expect(sent.otherRecipients.single.device, FakeBackend.phoneId);
       await h.close(tester);
     });
 

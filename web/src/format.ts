@@ -142,6 +142,23 @@ export const WEB_MAX_FILE_BYTES = 100 * 1024 * 1024;
 /** Pictures larger than this are never decoded in the page. */
 export const MAX_PREVIEW_BYTES = 50 * 1024 * 1024;
 
+/** Splits files into those the web version can send and those over `WEB_MAX_FILE_BYTES`. */
+export function splitByWebLimit<F extends { size: number }>(files: F[]): { ok: F[]; tooLarge: F[] } {
+  return {
+    ok: files.filter((f) => f.size <= WEB_MAX_FILE_BYTES),
+    tooLarge: files.filter((f) => f.size > WEB_MAX_FILE_BYTES),
+  };
+}
+
+/**
+ * Whether a file waiting in the send box shows a small picture of itself.
+ * The file is the user's own, not a received one, so the type the browser
+ * gives it is enough; it is shown only as an `<img>`, which runs no script.
+ */
+export function showsStagedThumbnail(file: { type: string; size: number }): boolean {
+  return file.type.startsWith('image/') && file.size <= MAX_PREVIEW_BYTES;
+}
+
 const BIDI = /[‪-‮⁦-⁩‎‏]/g;
 
 /** Text without the characters that change text direction. */

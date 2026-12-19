@@ -703,7 +703,11 @@ void main() {
         act: (tester, backend) async {
           await tester.runAsync(() async {
             if (wide) {
-              _platform.simulateDrop!([_pictures[0], _pictures[1]]);
+              // Files dropped on a conversation are staged in its send box;
+              // the target dialog is what files from outside get.
+              _platform.shareController.add(
+                SharedPayload(paths: [_pictures[0], _pictures[1]]),
+              );
             } else {
               _platform.shareController.add(
                 const SharedPayload(text: '会议纪要：周五 10:00，B3-204，带原型机。'),

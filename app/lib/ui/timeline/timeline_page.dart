@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -10,6 +11,9 @@ import '../../platform/platform_services.dart'
     show PlatformServices, UpdateMode;
 import '../../theme/theme.dart';
 import '../devices/device_detail.dart';
+import '../files/file_kind.dart' show fileNameOf, isImageFile;
+import '../files/image_viewer.dart' show StagedPictureViewer;
+import '../files/safe_image.dart' show SafeImage;
 import '../format.dart';
 import '../scope.dart';
 import '../shell.dart';
@@ -83,16 +87,17 @@ class HomeBanners extends StatelessWidget {
   );
 }
 
-/// Shown over a conversation while files are dragged over the window.
+/// Shown over the window while files are dragged over it: what a drop does
+/// ([title]: "Drop to add files" or "Drop to send") and where they go.
 class DropOverlay extends StatelessWidget {
-  const DropOverlay({super.key, required this.hint});
+  const DropOverlay({super.key, required this.title, required this.hint});
 
+  final String title;
   final String hint;
 
   @override
   Widget build(BuildContext context) {
     final c = context.fb;
-    final l = L10n.of(context);
     return IgnorePointer(
       child: Container(
         color: c.fog.withValues(alpha: 0.9),
@@ -108,7 +113,7 @@ class DropOverlay extends StatelessWidget {
               children: [
                 Icon(Icons.file_upload_outlined, size: 32, color: c.ink),
                 const SizedBox(height: 10),
-                Text(l.dropToSend, style: context.text.titleMedium),
+                Text(title, style: context.text.titleMedium),
                 const SizedBox(height: 4),
                 Text(hint, style: context.text.bodySmall),
               ],
@@ -696,8 +701,10 @@ class _EmptyConversation extends StatelessWidget {
   }
 }
 
-/// The send box of one conversation: text, an attach button, and files
-/// staged by a paste. What is sent here goes where the conversation says
+/// The send box of one conversation: text, an "add files" button, and the
+/// files staged in it. Files added with "+", pasted or dropped on the
+/// window wait here, removable one by one, until Send sends them together
+/// with the text. What is sent here goes where the conversation says
 /// ([AppController.targetFor]). With no other device it cannot be used and
 /// offers to add one; in the conversation with a device that has left it
 /// says so instead.
@@ -706,18 +713,41 @@ class Composer extends StatefulWidget {
 
   final Scope scope;
 
+  /// The send box of [scope] is on screen and can send: files dropped on
+  /// the window are staged there ([stageDropped]).
+  static bool takesDrops(Scope scope) =>
+      _ComposerState._shown[scope]?._takesDrops ?? false;
+
+  /// Stages files dropped on the window in the send box of [scope] (they
+  /// are referenced where they are, like pasted files) and puts the cursor
+  /// in its text field. Answers false, staging nothing, when that box is
+  /// not on screen or cannot send ([takesDrops]).
+  static bool stageDropped(Scope scope, List<String> paths) {
+    final box = _ComposerState._shown[scope];
+    if (box == null || !box._takesDrops) return false;
+    box._stage(paths);
+    box._focus.requestFocus();
+    return true;
+  }
+
   @override
   State<Composer> createState() => _ComposerState();
 }
 
 class _ComposerState extends State<Composer> {
+  /// The send box on screen for each conversation, for a drop on the
+  /// window ([Composer.stageDropped]). When the layout changes, the new box
+  /// comes before the old one goes; the newest one counts.
+  static final _shown = <Scope, _ComposerState>{};
+
   final _text = TextEditingController();
   late final _focus = FocusNode(onKeyEvent: _onKey);
   final List<String> _staged = [];
 
-  /// The staged files that are copies the app made (a pasted picture,
-  /// [SharedPayload.copies]): handed over when sent, deleted when removed
-  /// from the box or left in it when the box goes away.
+  /// The staged files that are copies the app made (a pasted picture, a
+  /// phone's picked files: [SharedPayload.copies]): handed over when sent,
+  /// deleted when removed from the box or left in it when the box goes
+  /// away.
   final Set<String> _copies = {};
   final _stagedScroll = ScrollController();
 
@@ -733,6 +763,7 @@ class _ComposerState extends State<Composer> {
   void initState() {
     super.initState();
     _text.addListener(() => setState(() {}));
+    _shown[widget.scope] = this;
   }
 
   @override
@@ -741,12 +772,13 @@ class _ComposerState extends State<Composer> {
     _platform = AppScope.platformOf(context);
   }
 
-  /// The box goes away with its conversation (another one is opened, or
-  /// the window switches between the wide and the narrow layout): pasted
-  /// pictures still in it are deleted, like other staged files are
-  /// forgotten.
+  /// The box goes away with its conversation (another one is opened, a
+  /// phone goes back to the list, or the window switches between the wide
+  /// and the narrow layout): copies still in it are deleted, like other
+  /// staged files are forgotten.
   @override
   void dispose() {
+    if (_shown[widget.scope] == this) _shown.remove(widget.scope);
     final copies = [
       for (final path in _staged)
         if (_copies.contains(path)) path,
@@ -758,10 +790,34 @@ class _ComposerState extends State<Composer> {
     super.dispose();
   }
 
-  /// "Remove" on a staged file; a pasted picture is deleted as well.
+  /// "Remove" on a staged file; a copy the app made is deleted as well.
   void _unstage(String path) {
     setState(() => _staged.remove(path));
     if (_copies.remove(path)) unawaited(_platform.discardCopies([path]));
+  }
+
+  /// A staged picture, large, to check it is the right one. The box and
+  /// what is in it stay as they are; a computer's cursor comes back to the
+  /// text field.
+  Future<void> _view(String path) async {
+    await StagedPictureViewer.show(context, path);
+    if (mounted && _platform.isDesktop) _focus.requestFocus();
+  }
+
+  /// Something can be sent from here, so a drop on the window is staged.
+  bool get _takesDrops =>
+      mounted && AppScope.read(context).targetFor(widget.scope) != null;
+
+  /// Puts [paths] in the box after what is there; a path already in it is
+  /// not added twice. [copies]: they are copies the app made.
+  void _stage(List<String> paths, {bool copies = false}) {
+    setState(() {
+      for (final p in paths) {
+        if (_staged.contains(p)) continue;
+        _staged.add(p);
+        if (copies) _copies.add(p);
+      }
+    });
   }
 
   /// Computers: Enter sends and Shift+Enter starts a new line; with "Press
@@ -886,10 +942,11 @@ class _ComposerState extends State<Composer> {
     });
   }
 
+  /// "+": the picked files are staged, like a paste. On a phone, photos are
+  /// prepared first (unless sent as originals).
   Future<void> _attach() async {
     final app = AppScope.read(context);
-    final to = app.targetFor(widget.scope);
-    if (to == null) return;
+    if (app.targetFor(widget.scope) == null) return;
     final platform = AppScope.platformOf(context);
     // Phones: ask Photos or Files first.
     var photos = false;
@@ -952,8 +1009,9 @@ class _ComposerState extends State<Composer> {
     var paths = photos
         ? await platform.pickPhotos()
         : await platform.pickFiles();
-    // Phones hand over copies in the app's outbox, which the core moves
-    // into its storage.
+    // Phones pick copies in the app's outbox, which Send hands over to the
+    // core; computers pick the files where they are.
+    final copies = !platform.isDesktop;
     if (paths.isEmpty) return;
     if (photos) {
       paths = await preparePhotosForSending(
@@ -963,22 +1021,20 @@ class _ComposerState extends State<Composer> {
         originals: originals,
       );
     }
-    try {
-      await app.sendFiles(
-        paths,
-        to,
-        appCopies: !platform.isDesktop,
-        from: widget.scope,
-      );
-    } on BackendException catch (e) {
-      if (mounted) showErrorSnackBar(context, e.code, e.message);
+    if (!mounted) {
+      // The box is gone; nothing will send these.
+      if (copies) unawaited(platform.discardCopies(paths));
+      return;
     }
+    _stage(paths, copies: copies);
+    // A computer's cursor goes to the text, so Enter sends. A phone keeps
+    // its keyboard down until the user taps the field.
+    if (platform.isDesktop) _focus.requestFocus();
   }
 
   /// Paste (Command-V on a Mac, Ctrl+V elsewhere): files copied in the
   /// file manager (Finder, Explorer) and a copied picture (a screenshot,
-  /// "Copy image") are staged (a paste is not as explicit as a drop, so it
-  /// waits for Send); text goes into the field.
+  /// "Copy image") are staged; text goes into the field.
   Future<void> _paste() async {
     final platform = AppScope.platformOf(context);
     final payload = await platform.readClipboard();
@@ -987,13 +1043,7 @@ class _ComposerState extends State<Composer> {
       return;
     }
     if (payload.paths.isNotEmpty) {
-      setState(() {
-        for (final p in payload.paths) {
-          if (_staged.contains(p)) continue;
-          _staged.add(p);
-          if (payload.copies) _copies.add(p);
-        }
-      });
+      _stage(payload.paths, copies: payload.copies);
       return;
     }
     final text = payload.text;
@@ -1078,7 +1128,7 @@ class _ComposerState extends State<Composer> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (_staged.isNotEmpty)
-            // Two and a half rows at most, so many pasted files do not
+            // Two and a half rows at most, so many staged files do not
             // push the conversation off the window; the rest scroll, and
             // the half row shows that there are more.
             ConstrainedBox(
@@ -1094,7 +1144,12 @@ class _ComposerState extends State<Composer> {
                     runSpacing: 6,
                     children: [
                       for (final path in _staged)
-                        _StagedFile(path: path, onRemove: () => _unstage(path)),
+                        _StagedFile(
+                          key: ValueKey(('staged', path)),
+                          path: path,
+                          onRemove: () => _unstage(path),
+                          onView: () => _view(path),
+                        ),
                     ],
                   ),
                 ),
@@ -1295,26 +1350,130 @@ class _ComposerNote extends StatelessWidget {
   }
 }
 
-class _StagedFile extends StatelessWidget {
-  const _StagedFile({required this.path, required this.onRemove});
+/// One staged file in the send box: a small picture of it (pictures), or
+/// the icon of its kind (a folder's for a folder), its name, and "Remove".
+class _StagedFile extends StatefulWidget {
+  const _StagedFile({
+    super.key,
+    required this.path,
+    required this.onRemove,
+    required this.onView,
+  });
 
   final String path;
   final VoidCallback onRemove;
 
+  /// A click or tap on a picture whose small picture is shown: open it
+  /// large.
+  final VoidCallback onView;
+
+  @override
+  State<_StagedFile> createState() => _StagedFileState();
+}
+
+class _StagedFileState extends State<_StagedFile> {
+  /// The small picture's side; with the chip's padding it keeps the row as
+  /// high as the "Remove" button does (34).
+  static const _thumb = 26.0;
+
+  /// The path is a folder (dropped, or pasted from the file manager).
+  bool _folder = false;
+
+  /// The small picture is on screen, so the picture can be decoded and a
+  /// click shows it large ([_StagedFile.onView]).
+  bool _shown = false;
+
+  /// The part that opens the picture is under the pointer, pressed, or has
+  /// the keyboard's focus.
+  bool _hovered = false;
+  bool _pressed = false;
+  bool _focused = false;
+
+  void _mark({bool? hovered, bool? pressed, bool? focused}) {
+    if (!mounted) return;
+    setState(() {
+      _hovered = hovered ?? _hovered;
+      _pressed = pressed ?? _pressed;
+      _focused = focused ?? _focused;
+    });
+  }
+
+  /// Called while the small picture is built: the first frame decoded
+  /// makes the chip clickable, from the next frame on.
+  void _noteFrame() {
+    if (_shown) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !_shown) setState(() => _shown = true);
+    });
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_checkFolder());
+  }
+
+  Future<void> _checkFolder() async {
+    final folder = await FileSystemEntity.isDirectory(widget.path);
+    if (folder && mounted) setState(() => _folder = true);
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.fb;
-    final name = path.split(RegExp(r'[\\/]')).last;
-    return Container(
-      padding: const EdgeInsets.fromLTRB(8, 4, 2, 4),
-      decoration: BoxDecoration(
-        color: c.fog,
-        borderRadius: BorderRadius.circular(FbShape.control),
-      ),
+    // A folder's path may end with a separator.
+    final trimmed = widget.path.replaceFirst(RegExp(r'[\\/]+$'), '');
+    final name = fileNameOf(trimmed.isEmpty ? widget.path : trimmed);
+    final picture = !_folder && isImageFile(name, '');
+    final icon = Icon(
+      _folder
+          ? Icons.folder_outlined
+          : fileIconData(picture ? 'image/' : '', name),
+      size: 15,
+      color: c.inkSoft,
+    );
+    final Widget leading;
+    if (picture) {
+      // Decoded small (twice the side, the longer edge fitted), never at
+      // full size, and only once the file is known to be safe to decode.
+      final px = (_thumb * MediaQuery.devicePixelRatioOf(context) * 2).round();
+      leading = ClipRRect(
+        borderRadius: BorderRadius.circular(4),
+        child: SizedBox.square(
+          dimension: _thumb,
+          child: SafeImage(
+            key: const ValueKey('staged-thumbnail'),
+            path: widget.path,
+            image: ResizeImage(
+              FileImage(File(widget.path)),
+              width: px,
+              height: px,
+              policy: ResizeImagePolicy.fit,
+            ),
+            width: _thumb,
+            height: _thumb,
+            fit: BoxFit.cover,
+            fallback: Center(child: icon),
+            // The icon until the small picture is decoded.
+            frameBuilder: (context, child, frame, sync) {
+              if (frame == null && !sync) return Center(child: icon);
+              _noteFrame();
+              return child;
+            },
+          ),
+        ),
+      );
+    } else {
+      leading = icon;
+    }
+    final l = L10n.of(context);
+    // The picture and its name; a picture shown small opens large.
+    Widget label = Padding(
+      padding: EdgeInsets.fromLTRB(picture ? 4 : 8, 4, 0, 4),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(fileIconData('', name), size: 15, color: c.inkSoft),
+          leading,
           const SizedBox(width: 6),
           ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 200),
@@ -1325,14 +1484,60 @@ class _StagedFile extends StatelessWidget {
               style: context.text.labelMedium,
             ),
           ),
-          IconButton(
-            tooltip: L10n.of(context).removeAttachment,
-            onPressed: onRemove,
-            icon: const Icon(Icons.close_rounded, size: 14),
-            style: IconButton.styleFrom(
-              minimumSize: const Size(26, 26),
-              padding: EdgeInsets.zero,
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ],
+      ),
+    );
+    final viewable = picture && _shown;
+    if (viewable) {
+      label = Semantics(
+        button: true,
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            key: const ValueKey('staged-view'),
+            onTap: widget.onView,
+            mouseCursor: fbClickCursor,
+            // The InkWell paints nothing itself: it would cover only this
+            // part of the chip. The whole chip changes colour instead.
+            overlayColor: const WidgetStatePropertyAll(Colors.transparent),
+            splashFactory: NoSplash.splashFactory,
+            onHover: (on) => _mark(hovered: on),
+            onHighlightChanged: (on) => _mark(pressed: on),
+            onFocusChange: (on) => _mark(focused: on),
+            child: label,
+          ),
+        ),
+      );
+      // A computer names what a click does; a phone just taps.
+      if (AppScope.platformOf(context).isDesktop) {
+        label = Tooltip(message: l.view, child: label);
+      }
+    }
+    // Pointed at, pressed or reached with the keyboard: the whole chip
+    // takes the theme's hover fill.
+    final lit = viewable && (_hovered || _pressed || _focused);
+    return Container(
+      key: const ValueKey('staged-chip'),
+      padding: const EdgeInsets.only(right: 2),
+      decoration: BoxDecoration(
+        color: lit ? c.raised : c.fog,
+        borderRadius: BorderRadius.circular(FbShape.control),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          label,
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: IconButton(
+              tooltip: l.removeAttachment,
+              onPressed: widget.onRemove,
+              icon: const Icon(Icons.close_rounded, size: 14),
+              style: IconButton.styleFrom(
+                minimumSize: const Size(26, 26),
+                padding: EdgeInsets.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
             ),
           ),
         ],

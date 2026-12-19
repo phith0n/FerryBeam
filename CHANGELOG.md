@@ -9,6 +9,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - On a computer, a copied picture, such as a screenshot or an image copied in a browser or chat app, can be pasted
   into the message box with Ctrl+V (⌘V on a Mac) and sent like a file.
+- Files and photos now wait in the message box until you press Send, however you add them: with "+", by dragging
+  them in, or by pasting. You can see what you are about to send (pictures show a small preview; tap or click it to
+  see the picture large), remove something added by mistake, and type a message to go with it.
 
 ## 1.2.0 - 2026-12-08
 

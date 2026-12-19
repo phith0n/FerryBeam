@@ -18,8 +18,11 @@ import 'timeline_page.dart';
 ///   (back, or a swipe from the left edge on iOS, returns); on a wide window
 ///   the list is on the left and the chosen conversation on the right.
 ///
-/// Files dropped on the window go to the only other device, or to the
-/// device the user picks ([sendFromOutside]).
+/// Files dropped on the window are staged in the send box of the
+/// conversation on screen ([Composer.stageDropped]) and wait for Send.
+/// With no conversation on screen that can send (a narrow window showing
+/// only the list), they go to the only other device, or to the device the
+/// user picks ([sendFromOutside]).
 class HomePage extends StatefulWidget {
   const HomePage({super.key, required this.onAddDevice, this.active = true});
 
@@ -56,6 +59,8 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _dropped(List<String> paths) async {
     if (paths.isEmpty) return;
+    final shown = AppScope.read(context).shownScope;
+    if (shown != null && Composer.stageDropped(shown, paths)) return;
     await sendFromOutside(
       context,
       share: SharedPayload(paths: paths),
@@ -195,19 +200,38 @@ class _HomePageState extends State<HomePage> {
       );
     }
 
-    // With one other device a drop goes straight to it, list or not.
-    final hint = others.length == 1
-        ? l.dropToSendHintTo(others.single.device.name)
-        : app.listMode
-        ? l.dropToSendHintChoose
-        : l.noOtherDevice;
+    // Over a conversation that can send, a drop is staged in its send box.
+    // Otherwise it is sent: with one other device straight to it, else to
+    // the device picked after the drop.
+    final shown = app.shownScope;
+    final staging = shown != null && Composer.takesDrops(shown)
+        ? app.targetFor(shown)
+        : null;
+    final String title;
+    final String hint;
+    if (staging != null) {
+      title = l.dropToAdd;
+      hint = staging.isAll
+          ? l.dropToSendHintAll
+          : l.dropToSendHintTo(app.nameOf(staging.devices!.single) ?? '');
+    } else {
+      title = l.dropToSend;
+      hint = others.length == 1
+          ? l.dropToSendHintNow(others.single.device.name)
+          : app.listMode
+          ? l.dropToSendHintChoose
+          : l.noOtherDevice;
+    }
     return platform.dropTarget(
       onHover: (hovering) => setState(() => _dropHover = hovering),
       onDrop: _dropped,
       child: Stack(
         children: [
           Positioned.fill(child: content),
-          if (_dropHover) Positioned.fill(child: DropOverlay(hint: hint)),
+          if (_dropHover)
+            Positioned.fill(
+              child: DropOverlay(title: title, hint: hint),
+            ),
         ],
       ),
     );

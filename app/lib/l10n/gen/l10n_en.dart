@@ -695,7 +695,7 @@ class L10nEn extends L10n {
   String get moreActions => 'More';
 
   @override
-  String get attachFiles => 'Send files';
+  String get attachFiles => 'Add files';
 
   @override
   String get pickPhotos => 'Photos';
@@ -731,6 +731,9 @@ class L10nEn extends L10n {
 
   @override
   String get dropToSend => 'Drop to send';
+
+  @override
+  String get dropToAdd => 'Drop to add files';
 
   @override
   String get loadingOlder => 'Loading earlier messages';
@@ -1372,6 +1375,15 @@ class L10nEn extends L10n {
 
   @override
   String dropToSendHintTo(String device) {
+    return 'Then press Send to send them to $device';
+  }
+
+  @override
+  String get dropToSendHintAll =>
+      'Then press Send to send them to all your devices';
+
+  @override
+  String dropToSendHintNow(String device) {
     return 'Files will be sent to $device';
   }
 

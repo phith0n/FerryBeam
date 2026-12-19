@@ -406,10 +406,14 @@ class RealPlatformServices implements PlatformServices {
     }
   }
 
-  /// Only folders of pasted pictures ([pasteFolderOf]) are deleted.
+  /// Only the folder of each copy is deleted: on a computer a pasted
+  /// picture's in [pasteDirectory], on a phone a picked file's in the outbox
+  /// (`<outbox>/<n>/<name>`, `lib/state/outbox.dart`); see [pasteFolderOf].
+  /// Any other path is left alone.
   @override
   Future<void> discardCopies(List<String> paths) async {
-    final root = pasteDirectory();
+    final root = _phone != null ? _outboxDir : pasteDirectory();
+    if (root == null) return;
     for (final path in paths) {
       final folder = pasteFolderOf(path, root);
       if (folder == null) continue;

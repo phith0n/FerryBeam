@@ -184,7 +184,7 @@
   "view": "查看",
   "moreActions": "更多",
 
-  "attachFiles": "发送文件",
+  "attachFiles": "添加文件",
   "pickPhotos": "照片",
   "pickFiles": "文件",
   "photosAsOriginals": "照片按原图发送",
@@ -194,6 +194,7 @@
   "sentText": "已发送",
   "sentFiles": "已发送 {count} 个文件",
   "dropToSend": "松开即发送",
+  "dropToAdd": "松开以添加文件",
   "loadingOlder": "正在加载更早的内容",
 
   "addDevice": "添加设备",
@@ -375,7 +376,9 @@
   "targetTitle": "发送给哪台设备？",
   "targetOne": "发送给“{device}”？",
   "targetAllBody": "同时发送给 {count} 台设备",
-  "dropToSendHintTo": "文件将发送给“{device}”",
+  "dropToSendHintTo": "再按发送，发给“{device}”",
+  "dropToSendHintAll": "再按发送，发给所有设备",
+  "dropToSendHintNow": "文件将发送给“{device}”",
   "dropToSendHintChoose": "松开后选择接收设备",
   "noOtherDevice": "暂无其他设备。请先添加设备，然后发送。",
   "sendMessage": "发送消息",

@@ -4,7 +4,7 @@
 // text only; the one exception is a web address in a text, which becomes a
 // link that opens in a new tab (../links.ts).
 
-import { createContext, type JSX } from 'preact';
+import { type ComponentChildren, createContext, type JSX } from 'preact';
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { BackendError, type DeliveryState, type FileItem, type TextItem, type TimelineItem } from '../backend/backend';
 import { authorOf, otherRecipients } from '../backend/model';
@@ -655,12 +655,47 @@ function GridStatus(props: { items: FileItem[] }): JSX.Element | null {
   );
 }
 
-/** The picture on its own over the page; Save and Close. */
+/** A timeline picture on its own over the page; Save and Close. */
 export function PictureViewer(props: { item: FileItem; onClose: () => void }): JSX.Element {
   const store = useStore();
-  const ref = useRef<HTMLDialogElement>(null);
   const [url, setUrl] = useState<string | null>(null);
   const [broken, setBroken] = useState(false);
+  useEffect(() => {
+    pictureUrl(store, props.item).then(setUrl, () => setBroken(true));
+  }, []);
+  const received = !props.item.is_mine && props.item.state === 'done';
+  return (
+    <PictureDialog name={displayName(props.item)} url={url} broken={broken} onBroken={() => setBroken(true)} onClose={props.onClose}>
+      {received && (
+        <button
+          class="icon-btn"
+          type="button"
+          aria-label={t.fileSave}
+          title={t.fileSave}
+          onClick={() => void saveFile(store, props.item).catch(() => toast(t.fileSaveFailed))}
+        >
+          <Icon name="save" />
+        </button>
+      )}
+    </PictureDialog>
+  );
+}
+
+/**
+ * A picture fitted to the window over the page: its name, the buttons given
+ * as children, and Close (also Esc, or a click beside the picture).
+ */
+export function PictureDialog(props: {
+  /** Already without direction controls. */
+  name: string;
+  /** Null while the picture is being fetched. */
+  url: string | null;
+  broken: boolean;
+  onBroken: () => void;
+  onClose: () => void;
+  children?: ComponentChildren;
+}): JSX.Element {
+  const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const d = ref.current!;
     d.showModal();
@@ -669,35 +704,19 @@ export function PictureViewer(props: { item: FileItem; onClose: () => void }): J
       props.onClose();
     };
     d.addEventListener('cancel', cancel);
-    pictureUrl(store, props.item).then(setUrl, () => setBroken(true));
     return () => d.removeEventListener('cancel', cancel);
   }, []);
-  const received = !props.item.is_mine && props.item.state === 'done';
   return (
-    <dialog ref={ref} class="viewer" aria-label={displayName(props.item)}>
+    <dialog ref={ref} class="viewer" aria-label={props.name}>
       <div class="bar-top">
-        <span class="name ellipsis t-title-s">{displayName(props.item)}</span>
-        {received && (
-          <button
-            class="icon-btn"
-            type="button"
-            aria-label={t.fileSave}
-            title={t.fileSave}
-            onClick={() => void saveFile(store, props.item).catch(() => toast(t.fileSaveFailed))}
-          >
-            <Icon name="save" />
-          </button>
-        )}
+        <span class="name ellipsis t-title-s">{props.name}</span>
+        {props.children}
         <button class="icon-btn" type="button" aria-label={t.close} title={t.close} onClick={props.onClose}>
           <Icon name="close" />
         </button>
       </div>
       <div class="stage" onClick={(e) => e.target === e.currentTarget && props.onClose()}>
-        {broken ? (
-          <p>{t.imageUnreadable}</p>
-        ) : (
-          url && <img src={url} alt={displayName(props.item)} onError={() => setBroken(true)} />
-        )}
+        {props.broken ? <p>{t.imageUnreadable}</p> : props.url && <img src={props.url} alt={props.name} onError={props.onBroken} />}
       </div>
     </dialog>
   );
