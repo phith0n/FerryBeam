@@ -1213,7 +1213,7 @@ impl Store {
         Ok(meta_get(&conn, "leaving")?.is_some())
     }
 
-    /// This device found itself out of the circle. It enters the leaving
+    /// This device found itself out of the circle and is in the leaving
     /// state: it stays connected until a member has taken what it presents
     /// (see [`Store::own_removals`]), because it may be the only one that
     /// holds what put it out.
@@ -1224,13 +1224,21 @@ impl Store {
     /// admitted would stay undecided. This device knows: it signs a removal
     /// of its own tag, which voids the tag for everybody. Returns whether
     /// it did that.
+    ///
+    /// The leaving state itself began in the transaction that took in the
+    /// removal (see `finish_outcome`). If it is over by now (a second
+    /// member's refusal, handled concurrently, already ended the leave and
+    /// started a circle of this device's own), nothing is done: that new
+    /// circle is not the one this device was removed from.
     pub fn farewell(&self, secret: &SecretKey) -> Result<bool> {
         let mut conn = self.lock()?;
         let tx = conn.transaction()?;
+        if meta_get(&tx, "leaving")?.is_none() {
+            return Ok(false);
+        }
         let circle = circle_id(&tx)?;
         let view = membership_state(&tx, &circle)?;
         let (contig, _) = chain_of(&tx, &self.me)?;
-        meta_set(&tx, "leaving", &[1])?;
         let mut contested = false;
         for (tag, info) in &view.tags {
             let membership::TagState::Cut { seq, hash } = info.state else {

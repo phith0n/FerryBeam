@@ -68,7 +68,8 @@ pub enum BleCommand {
 pub enum BleEvent {
     /// Bluetooth became usable (`on`) or unusable (switched off, permission
     /// missing or withdrawn, no adapter). `on: false` implies every link is
-    /// gone.
+    /// gone. The platform may repeat it with the same value (some answer
+    /// every `Start` with it); only a change means something.
     Adapter {
         /// Usable right now.
         on: bool,

@@ -31,10 +31,12 @@
 - 没有开启 Windows 开发者模式，Flutter 建不了插件的符号链接；插件有增减后重跑
   `app/tool/link_windows_plugins.ps1`。
 - 防火墙：2026-11-17 起已用 `scripts/dev-firewall.ps1 -Apply`（管理员）关掉了"新程序被阻止时通知"，
-  不再弹窗；没有规则的程序被静默阻止局域网入站（回环地址不受影响）。三个工作树
-  （`D:\pro\anysend`、`D:\pro\fb-win`、`D:\pro\fb-android`）里的 Windows 图形端与命令行端按固定路径放行，
+  不再弹窗；没有规则的程序被静默阻止局域网入站（回环地址不受影响）。脚本里列出的几个目录
+  （`D:\pro\FerryBeam`、`D:\pro\anysend`、`D:\pro\fb-win`、`D:\pro\fb-android`）里的 Windows 图形端与命令行端按固定路径放行，
   只放行本地子网。新增工作树或可执行文件位置时要改脚本里的列表并重新运行。恢复用 `-Revert`。
-  列表里目前没有带钩子的 Windows 正式构建 `app\build\hooks\windows-release\ferrybeam.exe`（蓝牙和测速脚本用它），要用局域网时先加上。
+  2026-11-19 列表加了仓库现在的路径 `D:\pro\FerryBeam` 和带钩子的 Windows 正式构建 `app\build\hooks\windows-release\ferrybeam.exe`
+  （dd99683、abde940）；**改完后还没有用管理员重新运行过 `-Apply`**，在那之前只走局域网的测试从仓库路径跑会失败
+  （真机脚本的 offline 阶段因此失败过）。
 - 多个 agent 并行编译时各用独立的 `CARGO_TARGET_DIR`（例如 `target-coreint`、`target-fix`），
   这些目录已在 `.gitignore` 里。
 

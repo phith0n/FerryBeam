@@ -631,7 +631,9 @@ impl Inner {
         // This device may be the only one that holds what put it out, and
         // if the cut-off is not on its own log it has something to say
         // about that (see `Store::farewell`). It stays until a member has
-        // taken it; `finish_leave` ends it.
+        // taken it; `finish_leave` ends it. (A refusal by another member,
+        // handled concurrently, may have ended it already: then `farewell`
+        // does nothing and the notice below goes out at once.)
         if self.store.farewell(&self.secret).is_ok() {
             net::reconcile_peers(self);
             net::kick_all(self);
@@ -1901,6 +1903,16 @@ impl Node {
             .get(&peer)
             .and_then(|slot| slot.session.as_ref())
             .map(|session| session.dialer)
+    }
+
+    /// Test hook: the id of the current sync session with `peer` (a new
+    /// connection gets a new id).
+    #[cfg(feature = "test-utils")]
+    pub fn debug_session_id(&self, peer: DeviceId) -> Option<u64> {
+        lock(&self.inner.peers)
+            .get(&peer)
+            .and_then(|slot| slot.session.as_ref())
+            .map(|session| session.id)
     }
 
     /// Test hook: the admission tags of `device` on the held logs.
