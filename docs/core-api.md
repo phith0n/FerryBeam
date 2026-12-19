@@ -23,8 +23,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
   `identity.key`（经密钥保护器包裹的设备私钥）、`ferrybeam.db`（SQLite）、`lock`、`files/`（FerryBeam 保管的文件：收到的文件、
   下载中的 `.fbpart`、手机交给核心库保管的待发送文件，见第 16 节）。数据目录可以在两次启动之间整体搬家（iOS 更新会这样），
   `files/` 下的文件在数据库里按相对数据目录的位置记录。
-- 数据库布局版本是 5（第十一次会话）。打开布局 4 的数据库时**自动升级**（`docs/design.md` 14.4）；更早的布局 `Node::start` 返回 `storage` 错误
-  （文案提示删除数据目录），不做迁移。
+- 数据库布局版本是 1。发布前不做任何迁移：布局不一致的数据库 `Node::start` 返回 `storage` 错误（文案提示删除数据目录）。
 - 不需要 `protoc`：线上消息用 prost 的派生宏手写，在 `ferrybeam_core::proto`。
 - `test-utils` 特性只给测试用（进程内中转的自签证书、仅中转端点、路径覆盖、限速），发布构建不得开启。
 
@@ -92,7 +91,7 @@ pub struct NodeConfig {
     pub device_name: String,               // 仅首次启动时使用；空串则用设备 ID 前 10 位
     pub platform: Platform,                // 本机平台
     pub server_url: Option<String>,        // server_url 设置的初始值；为 None 时核心库从不访问服务端
-    pub default_relays: Vec<String>,       // 官方中转地址；空 = iroh 公共中转（开发阶段默认）
+    pub default_relays: Vec<String>,       // 官方中转地址，relay 设置为 Default 时使用；空 = iroh 公共中转（开发阶段默认）
     pub key_protector: Arc<dyn KeyProtector>,          // 默认 PlainKeyProtector，见第 8 节
     pub offline_delivery: Option<Arc<dyn OfflineDelivery>>, // 默认 None = 内置服务端客户端；Some = 只调它的 deliver，见第 9 节
     pub initial_relay_policy: Option<RelayPolicy>,     // 尚未保存过策略时使用；默认 Default
@@ -113,7 +112,8 @@ impl NodeConfig { pub fn new(data_dir, device_name, platform) -> Self }   // 其
 （登记、投递、读信箱失败后的指数退避）；`wake_interval` 120 秒（同一设备两次唤醒的最短间隔）；
 `mailbox_refused_report_after` 10 分钟（某成员持续拒收多久才发 `mailbox_forbidden` 事件）。
 
-中转地址的优先级：策略为 `Offline` → 不配置任何中转；否则 设置里的 `relay_url` → `default_relays` → iroh 公共中转。
+中转的选择：策略为 `Offline` → 不配置任何中转；否则按 `relay` 设置：`Custom(url)` → 这一个地址；`IrohPublic` → iroh 公共中转；
+`Default`（没有选过，即"自动"）→ `default_relays`，为空时 iroh 公共中转。
 核心库只用 iroh 的 `presets::Minimal`，**不启用** n0 的 DNS / pkarr 地址发布，设备地址只通过票据、`DeviceInfo` 操作、
 mDNS 和"上次直连地址"传播。
 
@@ -151,7 +151,8 @@ pub struct Member { id, name, platform, relay_url: Option<String>, is_self: bool
                     in_sync: bool }     // 见 5.2
 pub struct Circle { id: CircleId, members: Vec<Member>, leaving: bool }   // 只含在册成员；自己排第一，其余按名字；leaving 见 13.5
 pub struct Settings { relay_policy, auto_download_limit: Option<u64>,
-                      relay_url: Option<String>, server_url: Option<String> }   // download_dir 已删除（第十一次会话）
+                      relay: RelayChoice, server_url: Option<String> }
+pub enum RelayChoice { Default, IrohPublic, Custom(String) }   // JSON：{"mode":"default"} / {"mode":"iroh_public"} / {"mode":"custom","url":"…"}
 pub struct PairingRequestInfo { request_id: u64, device: DeviceId, name: String, platform: Platform }
 pub struct ServerStatus { configured: bool,   // 设了 server_url 且使用内置客户端
                           active: bool,       // configured 且策略不是 Offline
@@ -180,7 +181,7 @@ pub struct FileItem {
     pub state: FileState,
     pub bytes_done: u64,           // Local / Done 时等于 size；下载中每秒落库一次（实时进度看事件）
     pub local_path: Option<PathBuf>, // Local：源文件；Done：本机这份文件。FerryBeam 保管的文件按当前 data_dir 解析成绝对路径，预览就用它
-    pub internal: bool,            // local_path 在 FerryBeam 内部（data_dir/files/ 下）：可导出、可清理；false = 桌面端按原位置引用的文件、旧版本存到下载目录的文件
+    pub internal: bool,            // local_path 在 FerryBeam 内部（data_dir/files/ 下）：可导出、可清理；false = 桌面端按原位置引用的文件
     pub stored_at_ms: Option<u64>, // 内部副本出现的时间（下载完成 / 移进内部）
     pub exported_at_ms: Option<u64>, // 最近一次 export / mark_exported 的时间
     pub error: Option<String>,     // 英文说明，仅供日志
@@ -343,7 +344,7 @@ JSON 例：
 `fn delete(&self, item: ItemId) -> Result<()>`
 对全圈删除一条（墓碑操作）。任何成员可删任何条目。正在进行的下载被取消并清掉 `.fbpart`；没有任务在跑但留着 `.fbpart` 的
 （例如失败后保留的半截）同样清掉。**每台设备上 FerryBeam 保管的这份文件一并删除**（第十一次会话起；收到墓碑的设备也是）；
-导出过的副本、桌面端发送方的源文件、旧版本存到下载目录的文件不动。删除时文件正被占用（Windows）就留给下次启动的孤儿清理。
+导出过的副本、桌面端发送方的源文件不动。删除时文件正被占用（Windows）就留给下次启动的孤儿清理。
 错误：`NotFound`。
 
 ### 5.6 文件下载
@@ -385,10 +386,12 @@ pub enum UploadState { Sending, Done, Aborted }     // JSON：sending / done / a
 |---|---|---|
 | `relay_policy` | `Default` | 见 11.4。立即作用于等待中和进行中的下载。 |
 | `auto_download_limit` | 桌面 / 命令行 `None`（不限），手机 20 MiB | `Some(0)` = 全部手动。不论取值，`Tuning::max_file_size` 和可用空间检查（11.7）始终生效 |
-| `relay_url` | `None` | 自建中转地址；`None` 用默认中转 |
+| `relay` | `Default` | `Default` = 没有选过（"自动"）：`default_relays`，为空时 iroh 公共中转；`IrohPublic` = 明确选了 iroh 公共中转；`Custom(url)` = 自建中转 |
 | `server_url` | 取自配置 | `ferrybeam-server` 地址（只写 `scheme://host[:port]`，不带路径）。`None` = 不使用服务端。改动后后台自动重新登记 |
 
-改 `relay_url`，或在 `Offline` 与其他策略之间切换，会**重启网络端点**：所有连接断开后自动重连（会看到 `PeerState` 先 `offline`），
+数据库设置项 `relay` 存 `default` / `iroh_public` / 地址本身。
+
+改 `relay`，或在 `Offline` 与其他策略之间切换，会**重启网络端点**：所有连接断开后自动重连（会看到 `PeerState` 先 `offline`），
 进行中的下载自动续传。从 `Offline` 切出且配置了服务端时，重启前先登记（最多等 `server_register_timeout`）。
 错误：`InvalidArgument`（中转地址或服务端地址不合法）、`Network`（重新绑定失败）。
 
@@ -481,7 +484,7 @@ events.into_stream() -> impl Stream<Item = Event> + Send + Unpin   // futures �
 | `hash_mismatch` | 事件 / 条目 | 收到的文件与条目作者签名的内容哈希不符（自动重试一次后仍失败）。来源可能是损坏的，也可能是恶意的 |
 | `insufficient_space` | `download`、`export`、事件 / 条目 | 数据目录（`export` 时是目标目录）所在卷的可用空间不够（要留出 11.7 的余量），或写入中途卷满了。`.fbpart` 已删除；腾出空间后 `download()` 重试 |
 | `key_protector` | `start` | 密钥保护器包裹 / 解包失败，或密钥文件损坏 |
-| `storage` | 任意 | 数据库错误；`start` 时也表示数据库是旧布局（需删除数据目录） |
+| `storage` | 任意 | 数据库错误；`start` 时也表示数据库布局与当前版本不一致（需删除数据目录） |
 | `io` | 任意 | 文件系统错误（无权限、数据目录或导出目标不可写）；下载时磁盘满报 `insufficient_space` |
 | `network` | 多处 | 绑定端口失败、连接失败 |
 | `protocol` | 多处 | 对端发来不合法的数据 |
@@ -1067,7 +1070,16 @@ async fn main() -> ferrybeam_core::Result<()> {
 
 ## 15. 状态
 
-**第四轮审查后的修复（第十二次会话）——不兼容改动：数据库布局 5 → 6（不写升级，旧数据目录需删除后重新配对）；线上格式有增补；公开接口有变化**
+**发布前不做向后兼容（2026-11-17）——数据库布局重置为 1；公开接口有变化；线上格式不变**
+
+- 删除数据库升级代码（布局 4 → 5 的升级与它的测试）和"打开时重算等待区统计"（统计由触发器维护）；后加的表并入建表语句。
+  布局重新编号为 1：现在的布局就是第 1 版，任何其他布局启动时返回 `storage`，提示删除数据目录。
+- 设置：`Settings.relay_url: Option<String>` 改为 `Settings.relay: RelayChoice`（`Default` / `IrohPublic` / `Custom(url)`），
+  "没有选过（自动）"和"明确选 iroh 公共中转"分开存，空值不再表示 iroh 公共中转。数据库设置项 `relay_url` 改为 `relay`。
+  中转的选择逻辑不变（`Default` 即原来的"没有设地址"）。
+- 命令行端本机通道：握手必须先于请求，不带握手的连接得到 `unauthorized`。
+
+**第四轮审查后的修复（第十二次会话）——不兼容改动：数据库布局变化（删除数据目录后重新配对）；线上格式有增补；公开接口有变化**
 
 做了什么（对应审查意见编号）：
 
@@ -1086,14 +1098,13 @@ async fn main() -> ferrybeam_core::Result<()> {
    对方持有的本机日志比本机长时发 `log_rewound`（从旧备份恢复的检测，只检测不修复，说明见 11.3）。
 8. `Event::Error` 新增 `device: Option<DeviceId>`，`member_forked` / `not_recognized` / `sync_stalled` 时给出完整设备 ID。
 9. 端到端测试 `tests/membership.rs` 7 个（见 13.6 的列表；"先连上已被移除的设备"用一个对每次连接都回空拒绝帧的假节点模拟）。
-10. 布局版本 6，旧布局（3/4/5）启动时拒绝并提示删除数据目录。4→5 的升级代码保留但不再调用（标了 `allow(dead_code)`，发布前清理），
-    原来的升级测试改为"旧布局被拒绝"。
+10. 布局不一致的数据库启动时拒绝并提示删除数据目录。
 
 另：离线成员的重拨上限随离线时长放宽（10 分钟后 4 倍、1 小时后 10 倍，推送 / mDNS / `network_changed()` 仍立即重拨）；
 `tests/storage.rs` 一个竞态（条目到达接收方之前就调 `download`）改为先等条目到达。
 
 线上格式：`Hello` 的结构不变，但"只收不发"时回的 `Hello` 只含两项；凭证内容变为总是带整条准入链（不再带被移除标签自己的 `MemberAdd`）。
-数据库：布局 6，新增 `noted`、`walked` 表，`meta` 新增 `join_base`。公开接口：`Event::Error.device`；`ErrorCode::SyncStalled` / `LogRewound`
+数据库：新增 `noted`、`walked` 表，`meta` 新增 `join_base`。公开接口：`Event::Error.device`；`ErrorCode::SyncStalled` / `LogRewound`
 （`sync_stalled` / `log_rewound`）；`Tuning::join_sync_timeout`。**穷尽匹配 `Event::Error` 的调用方要加 `device` 或 `..`**：
 命令行端 `crates/ferrybeam-cli/src/daemon.rs:262`、桥接层 `app/rust/src/api/node.rs:461`。
 
@@ -1109,14 +1120,14 @@ async fn main() -> ferrybeam_core::Result<()> {
 更新时间：收到的文件存应用内部（第十一次会话）。以下各小节按时间倒序，较早的小节里的测试数量和规则描述是当时的；
 **成员模型以第 13 节为准，第六、第七次会话小节里描述的机制（担保、散落准入、尾部、`not_synced`）已被取代。**
 
-**收到的文件存应用内部（第十一次会话）——线上格式不变；数据库布局 4 → 5（自动升级）；公开接口有变化（第 16 节）**
+**收到的文件存应用内部（第十一次会话）——线上格式不变；数据库布局变化；公开接口有变化（第 16 节）**
 
 - 收到的文件、`.fbpart`、手机交给核心库保管的待发送文件都在 `<data_dir>/files/`，数据库按相对数据目录的位置记录。设计见 `docs/design.md` 第 14 节。
 - 公开接口：删除 `Settings.download_dir`、`NodeConfig::default_download_dir`；新增 `send_files_moving`、`export`、`mark_exported`、`delete_stored`、
   `cleanup`、`storage_usage`，类型 `CleanupRule` / `CleanupReport` / `StorageUsage`，`FileItem` 三个字段，事件 `storage_warning`（**穷尽匹配 `Event` 的调用方要加分支**），
   `Tuning` 三项。行为变化：`send_files` 拒绝数据目录内 `files/` 以外的路径；删除条目时删除内部副本。
 - 测试：新增 `tests/storage.rs` 4 个（数据目录整体搬家后完成文件 / `.fbpart` / 待发送文件仍可用且续传只补缺的字节；导出不覆盖、清理规则、"从 FerryBeam 删除"、
-  删除条目连带删除；手机交接、正在传输与还有成员没取走时的保护、转发共享文件；孤儿清理、提醒只发一次），单元测试 2 个（路径编码含恶意相对路径、4→5 升级）。
+  删除条目连带删除；手机交接、正在传输与还有成员没取走时的保护、转发共享文件；孤儿清理、提醒只发一次），单元测试（路径编码含恶意相对路径）。
   集成测试的源文件改放数据目录之外（数据目录内的文件不能再发送）。
 - 结果（macOS）：四个 crate 全量跑 3 次，第 3 次 327 个全部通过；前两次各有一个 `policy_security` 的计时断言失败（`settings_persist_and_switching_to_offline_rebinds`、
   `sender_enforces_both_policies_when_the_path_views_differ`），单独跑该文件 6 次全过；改动前的代码（同一台机器，全量 3 次）也出现过一次
@@ -1300,10 +1311,9 @@ async fn main() -> ferrybeam_core::Result<()> {
 
 产品行为、布局、清理规则见 `docs/design.md` 第 14 节。第 1–11 节里相关的地方已同步修改，本节集中说明新增的接口。
 
-### 16.1 删除的接口
+### 16.1 存放位置
 
-- `Settings.download_dir`（以及数据库设置项 `download_dir`）、`NodeConfig::default_download_dir`。收到的文件一律存到
-  `<data_dir>/files/received/`，不可配置。桥接层 `FbSettings.download_dir`、`FbNodeConfig.download_dir` 同时删除。
+收到的文件一律存到 `<data_dir>/files/received/`，不可配置（没有下载目录设置）。
 
 ### 16.2 数据类型
 
@@ -1393,7 +1403,7 @@ JSON：`FileItem` 多 `"internal"`、`"stored_at_ms"`、`"exported_at_ms"` 三�
 
 ### 16.6 数据库
 
-布局版本 5，打开布局 4 时自动升级，见 `docs/design.md` 14.4。
+`files` 表的 `stored_ms` / `exported_ms` 列和 `handed` 表，见 `docs/design.md` 14.4。布局版本见第 2 节。
 
 ### 16.7 给应用的说明（摘要）
 

@@ -10,7 +10,7 @@ PRODUCT_BUNDLE_IDENTIFIER = app.ferrybeam
 PRODUCT_COPYRIGHT = Copyright © 2026 FerryBeam. All rights reserved.
 
 
-// Shown name and the folder name under Application Support and Downloads.
+// Shown name and the folder name under Application Support.
 // The dev configurations (test-hooks build) override these and the bundle
 // identifier in the project, so that build never shares a keychain item,
 // data directory or single-instance identity with the real app.

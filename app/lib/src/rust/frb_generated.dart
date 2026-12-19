@@ -1623,12 +1623,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   FbDirs dco_decode_fb_dirs(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 2)
-      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
-    return FbDirs(
-      dataDir: dco_decode_opt_String(arr[0]),
-      downloadDir: dco_decode_opt_String(arr[1]),
-    );
+    if (arr.length != 1)
+      throw Exception('unexpected arr length: expect 1 but see ${arr.length}');
+    return FbDirs(dataDir: dco_decode_opt_String(arr[0]));
   }
 
   @protected
@@ -1803,13 +1800,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   FbSettings dco_decode_fb_settings(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
     return FbSettings(
       relayPolicy: dco_decode_String(arr[0]),
       autoDownloadLimit: dco_decode_opt_box_autoadd_i_64(arr[1]),
-      relayUrl: dco_decode_opt_String(arr[2]),
-      serverUrl: dco_decode_opt_String(arr[3]),
+      relay: dco_decode_String(arr[2]),
+      relayUrl: dco_decode_opt_String(arr[3]),
+      serverUrl: dco_decode_opt_String(arr[4]),
     );
   }
 
@@ -2135,8 +2133,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   FbDirs sse_decode_fb_dirs(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_dataDir = sse_decode_opt_String(deserializer);
-    var var_downloadDir = sse_decode_opt_String(deserializer);
-    return FbDirs(dataDir: var_dataDir, downloadDir: var_downloadDir);
+    return FbDirs(dataDir: var_dataDir);
   }
 
   @protected
@@ -2349,11 +2346,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_relayPolicy = sse_decode_String(deserializer);
     var var_autoDownloadLimit = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_relay = sse_decode_String(deserializer);
     var var_relayUrl = sse_decode_opt_String(deserializer);
     var var_serverUrl = sse_decode_opt_String(deserializer);
     return FbSettings(
       relayPolicy: var_relayPolicy,
       autoDownloadLimit: var_autoDownloadLimit,
+      relay: var_relay,
       relayUrl: var_relayUrl,
       serverUrl: var_serverUrl,
     );
@@ -2767,7 +2766,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_fb_dirs(FbDirs self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_opt_String(self.dataDir, serializer);
-    sse_encode_opt_String(self.downloadDir, serializer);
   }
 
   @protected
@@ -2935,6 +2933,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.relayPolicy, serializer);
     sse_encode_opt_box_autoadd_i_64(self.autoDownloadLimit, serializer);
+    sse_encode_String(self.relay, serializer);
     sse_encode_opt_String(self.relayUrl, serializer);
     sse_encode_opt_String(self.serverUrl, serializer);
   }

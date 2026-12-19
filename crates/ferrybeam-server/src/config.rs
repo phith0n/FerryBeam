@@ -672,8 +672,10 @@ mod tests {
     /// The development configuration shipped in `deploy/dev/` must stay loadable.
     #[test]
     fn shipped_config_files_are_valid() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/dev/ferrybeam-server.toml");
-        Config::load_with_env(Some(&path), env(&[])).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/dev/ferrybeam-server.toml");
+        Config::load_with_env(Some(&path), env(&[]))
+            .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     }
 
     #[test]

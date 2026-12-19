@@ -77,7 +77,7 @@ async fn everything_is_found_after_the_data_directory_moved() {
         .starts_with(b.dir().join("files").join("sent")));
 
     let ok = wait_until(LONG, || {
-        part_files(&b.downloads())
+        part_files(&b.received_dir())
             .first()
             .and_then(|p| std::fs::metadata(p).ok())
             .is_some_and(|m| m.len() >= 2 * MB as u64)
@@ -356,7 +356,7 @@ async fn orphans_are_swept_and_storage_warnings_are_sent_once() {
 
     // Stray files under files/ (a crash, a file that could not be deleted)
     // go at the next start; kept files stay.
-    let stray_dir = b.downloads().join("0000000000000000-1");
+    let stray_dir = b.received_dir().join("0000000000000000-1");
     make_file(&stray_dir.join("stray.bin"), KB, 9);
     let stray_sent = b.dir().join("files").join("sent").join("abcdef0123456789");
     make_file(&stray_sent.join("half-moved.jpg"), KB, 10);
@@ -365,7 +365,7 @@ async fn orphans_are_swept_and_storage_warnings_are_sent_once() {
     assert!(!stray_dir.exists() && !stray_sent.exists());
     assert!(kept.is_file());
     assert_eq!(b.file(id1).state, FileState::Done);
-    assert!(b.downloads().is_dir());
+    assert!(b.received_dir().is_dir());
 }
 
 /// Review finding: a folder that contains the data directory would send

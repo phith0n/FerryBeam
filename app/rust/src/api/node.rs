@@ -17,7 +17,8 @@ use std::{
 };
 
 use ferrybeam_core::{
-    self as core, Event, ItemContent, ItemId, Node, NodeConfig, Platform, RelayPolicy, Settings,
+    self as core, Event, ItemContent, ItemId, Node, NodeConfig, Platform, RelayChoice, RelayPolicy,
+    Settings,
 };
 use flutter_rust_bridge::frb;
 
@@ -108,6 +109,9 @@ pub struct FbSettings {
     /// `default` / `direct_only` / `offline`.
     pub relay_policy: String,
     pub auto_download_limit: Option<i64>,
+    /// `default` (nothing chosen) / `iroh_public` / `custom`.
+    pub relay: String,
+    /// The relay url for `custom`; `None` otherwise.
     pub relay_url: Option<String>,
     pub server_url: Option<String>,
 }
@@ -260,12 +264,9 @@ pub struct FbCleanupReport {
 }
 
 /// Platform default directories. `None` where the platform layer decides
-/// (Android: Kotlin knows `filesDir` and the public Downloads directory).
+/// (Android, macOS and iOS: the native side knows them).
 pub struct FbDirs {
     pub data_dir: Option<String>,
-    /// Windows: `Downloads\FerryBeam`, a sensible default destination for
-    /// "save" (export). The core no longer downloads into it.
-    pub download_dir: Option<String>,
 }
 
 // ------------------------------------------------------------- conversions
@@ -340,7 +341,16 @@ fn settings(s: Settings) -> FbSettings {
     FbSettings {
         relay_policy: s.relay_policy.as_str().to_string(),
         auto_download_limit: s.auto_download_limit.map(|v| v.min(i64::MAX as u64) as i64),
-        relay_url: s.relay_url,
+        relay: match &s.relay {
+            RelayChoice::Default => "default",
+            RelayChoice::IrohPublic => "iroh_public",
+            RelayChoice::Custom(_) => "custom",
+        }
+        .to_string(),
+        relay_url: match s.relay {
+            RelayChoice::Custom(url) => Some(url),
+            _ => None,
+        },
         server_url: s.server_url,
     }
 }
@@ -768,10 +778,21 @@ impl FbNode {
 
     pub async fn set_settings(&self, settings: FbSettings) -> Result<(), FbError> {
         let relay_policy: RelayPolicy = settings.relay_policy.parse()?;
+        let relay = match (settings.relay.as_str(), settings.relay_url) {
+            ("default", _) => RelayChoice::Default,
+            ("iroh_public", _) => RelayChoice::IrohPublic,
+            ("custom", Some(url)) => RelayChoice::Custom(url),
+            (other, _) => {
+                return Err(FbError::new(
+                    "invalid_argument",
+                    format!("unknown relay setting {other:?} (custom needs a url)"),
+                ))
+            }
+        };
         let next = Settings {
             relay_policy,
             auto_download_limit: settings.auto_download_limit.map(|v| v.max(0) as u64),
-            relay_url: settings.relay_url,
+            relay,
             server_url: settings.server_url,
         };
         let node = self.node.clone();
@@ -815,23 +836,18 @@ pub fn relay_confirm_threshold() -> i64 {
     core::Tuning::default().relay_confirm_threshold as i64
 }
 
-/// Default data and download directories for this platform.
+/// Default data directory for this platform.
 pub fn default_dirs() -> FbDirs {
     #[cfg(windows)]
     {
         FbDirs {
             data_dir: crate::keys::known_folder_local_app_data()
                 .map(|p| path_string(&p.join("FerryBeam"))),
-            download_dir: crate::keys::known_folder_downloads()
-                .map(|p| path_string(&p.join("FerryBeam"))),
         }
     }
     #[cfg(not(windows))]
     {
-        FbDirs {
-            data_dir: None,
-            download_dir: None,
-        }
+        FbDirs { data_dir: None }
     }
 }
 

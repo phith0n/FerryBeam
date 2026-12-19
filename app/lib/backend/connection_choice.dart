@@ -1,20 +1,20 @@
 /// The advanced connection settings and how they map onto the core's
-/// settings (relay policy + relay address). The core is not changed: it
-/// still has three policies (`default` / `direct_only` / `offline`) and one
-/// optional relay address. What the core cannot hold ("automatic" versus an
-/// explicit pick of the same relay, and "automatic" versus "ask me" for slow
-/// files, which are both the `default` policy) lives in [ConnectionPrefs],
-/// kept by the app.
+/// settings (relay policy, relay setting, server address). The core has
+/// three policies (`default` / `direct_only` / `offline`) and a relay
+/// setting (`default` = nothing chosen, `iroh_public`, or one custom
+/// address). What the core cannot hold ("automatic" versus "ask me" for
+/// slow files, which are both the `default` policy) lives in
+/// [ConnectionPrefs], kept by the app.
 ///
-/// | Server (UI)          | Slow-line files (UI) | core policy   | relay address               |
-/// |----------------------|----------------------|---------------|-----------------------------|
-/// | automatic            | automatic            | `default`     | official if built in, else none (= iroh public) |
-/// | automatic / any      | ask me               | `default`     | (as for the server)         |
-/// | official             | …                    | …             | the official address        |
-/// | iroh public          | …                    | …             | none                        |
-/// | custom               | …                    | …             | the user's address          |
-/// | any                  | direct only          | `direct_only` | (as for the server)         |
-/// | local network only   | (remembered)         | `offline`     | kept as it was              |
+/// | Server (UI)          | Slow-line files (UI) | core policy   | relay setting                 | server address |
+/// |----------------------|----------------------|---------------|-------------------------------|----------------|
+/// | automatic            | automatic            | `default`     | `default` (nothing chosen)    | kept           |
+/// | automatic / any      | ask me               | `default`     | (as for the server)           | (as for the server) |
+/// | official             | …                    | …             | custom: the official address  | the official server |
+/// | iroh public          | …                    | …             | `iroh_public`                 | kept           |
+/// | custom               | …                    | …             | custom: the user's address    | kept           |
+/// | any                  | direct only          | `direct_only` | (as for the server)           | (as for the server) |
+/// | local network only   | (remembered)         | `offline`     | kept as it was                | kept           |
 ///
 /// "Automatic" for slow-line files means the app answers the core's
 /// "may this go over the relay?" question with yes by itself.
@@ -31,34 +31,19 @@ enum SlowLineRule { auto, askLarge, directOnly }
 
 /// What the app remembers on top of the core's settings.
 class ConnectionPrefs {
-  const ConnectionPrefs({this.explicitServer, this.rule});
-
-  /// [ServerMode.official] or [ServerMode.irohPublic] when the user picked
-  /// it by hand, so it is not shown as "automatic" just because it is what
-  /// automatic would pick today.
-  final ServerMode? explicitServer;
+  const ConnectionPrefs({this.rule});
 
   /// The last answer for slow-line files; restored when leaving "local
   /// network only" (the core's `offline` policy cannot hold it).
   final SlowLineRule? rule;
 
-  Map<String, Object?> toJson() => {
-    'explicitServer': explicitServer?.name,
-    'slowLineRule': rule?.name,
-  };
+  Map<String, Object?> toJson() => {'slowLineRule': rule?.name};
 
   static ConnectionPrefs fromJson(Map<String, Object?> json) {
-    T? pick<T extends Enum>(List<T> values, Object? name) {
-      for (final v in values) {
-        if (v.name == name) return v;
-      }
-      return null;
+    for (final v in SlowLineRule.values) {
+      if (v.name == json['slowLineRule']) return ConnectionPrefs(rule: v);
     }
-
-    return ConnectionPrefs(
-      explicitServer: pick(ServerMode.values, json['explicitServer']),
-      rule: pick(SlowLineRule.values, json['slowLineRule']),
-    );
+    return const ConnectionPrefs();
   }
 }
 
@@ -73,8 +58,8 @@ class ConnectionView {
   final ServerMode server;
   final SlowLineRule rule;
 
-  /// The relay the saved address points at, also while [server] is
-  /// [ServerMode.lanOnly] (the core keeps the address).
+  /// The relay the relay setting points at, also while [server] is
+  /// [ServerMode.lanOnly] (the core keeps the setting).
   final RelayChoice relay;
 
   /// Both settings are at their defaults.
@@ -94,28 +79,23 @@ class ConnectionView {
   String toString() => 'ConnectionView($server, $rule, $relay)';
 }
 
-/// The relay "automatic" means in this build.
-RelayChoice autoRelay({String official = kOfficialRelay}) =>
-    official.isNotEmpty ? RelayChoice.official : RelayChoice.irohPublic;
-
 ConnectionView connectionOf(
   NodeSettings settings,
   ConnectionPrefs prefs, {
   String official = kOfficialRelay,
 }) {
-  final relay = relayChoiceOf(settings.relayUrl, official: official);
+  final relay = relayChoiceOf(settings, official: official);
   final ServerMode server;
   if (settings.relayPolicy == RelayPolicy.offline) {
     server = ServerMode.lanOnly;
-  } else if (relay == RelayChoice.custom) {
-    server = ServerMode.custom;
-  } else if (relay == autoRelay(official: official) &&
-      prefs.explicitServer == null) {
+  } else if (settings.relayMode == RelayMode.automatic) {
     server = ServerMode.auto;
   } else {
-    server = relay == RelayChoice.official
-        ? ServerMode.official
-        : ServerMode.irohPublic;
+    server = switch (relay) {
+      RelayChoice.official => ServerMode.official,
+      RelayChoice.irohPublic => ServerMode.irohPublic,
+      RelayChoice.custom => ServerMode.custom,
+    };
   }
   final rule = switch (settings.relayPolicy) {
     RelayPolicy.directOnly => SlowLineRule.directOnly,
@@ -130,7 +110,8 @@ ConnectionView connectionOf(
 
 /// The core settings for the answers. [customUrl] is needed for
 /// [ServerMode.custom] unless the saved address is kept. "Local network
-/// only" only switches the policy, so the relay address survives.
+/// only" only switches the policy, so the relay setting survives.
+/// "Automatic" returns the relay setting to "nothing chosen".
 NodeSettings applyConnection(
   NodeSettings settings, {
   required ServerMode server,
@@ -140,23 +121,24 @@ NodeSettings applyConnection(
   String officialServer = kOfficialServer,
 }) {
   final RelayChoice? choice = switch (server) {
-    ServerMode.lanOnly => null,
-    ServerMode.auto => autoRelay(official: official),
+    ServerMode.lanOnly || ServerMode.auto => null,
     ServerMode.official => RelayChoice.official,
     ServerMode.irohPublic => RelayChoice.irohPublic,
     ServerMode.custom => RelayChoice.custom,
   };
-  if (choice == null) {
+  if (server == ServerMode.lanOnly) {
     return settings.copyWith(relayPolicy: RelayPolicy.offline);
   }
-  final withRelay = withRelayChoice(
-    settings,
-    choice,
-    // Changing only the slow-line rule while on a custom relay keeps it.
-    custom: customUrl ?? settings.relayUrl,
-    official: official,
-    officialServer: officialServer,
-  );
+  final withRelay = choice == null
+      ? settings.copyWith(relayMode: RelayMode.automatic)
+      : withRelayChoice(
+          settings,
+          choice,
+          // Changing only the slow-line rule while on a custom relay keeps it.
+          custom: customUrl ?? settings.relayUrl,
+          official: official,
+          officialServer: officialServer,
+        );
   return withRelay.copyWith(
     relayPolicy: rule == SlowLineRule.directOnly
         ? RelayPolicy.directOnly
@@ -165,11 +147,4 @@ NodeSettings applyConnection(
 }
 
 /// The prefs to keep for the answers.
-ConnectionPrefs prefsFor(ServerMode server, SlowLineRule rule) =>
-    ConnectionPrefs(
-      explicitServer:
-          server == ServerMode.official || server == ServerMode.irohPublic
-          ? server
-          : null,
-      rule: rule,
-    );
+ConnectionPrefs prefsFor(SlowLineRule rule) => ConnectionPrefs(rule: rule);

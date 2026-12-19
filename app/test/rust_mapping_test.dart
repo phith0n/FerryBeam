@@ -134,16 +134,30 @@ void main() {
     const raw = FbSettings(
       relayPolicy: 'direct_only',
       autoDownloadLimit: 20971520,
+      relay: 'custom',
       relayUrl: 'https://r.example/',
     );
     final s = settingsFromCore(raw);
     expect(s.relayPolicy, RelayPolicy.directOnly);
+    expect(s.relayMode, RelayMode.custom);
     expect(s.autoDownloadLimit, 20971520);
     expect(s.serverUrl, isNull);
     final back = settingsToCore(s);
     expect(back.relayPolicy, 'direct_only');
     expect(back.autoDownloadLimit, 20971520);
+    expect(back.relay, 'custom');
     expect(back.relayUrl, raw.relayUrl);
+    for (final (core, mode) in [
+      ('default', RelayMode.automatic),
+      ('iroh_public', RelayMode.irohPublic),
+    ]) {
+      final s = settingsFromCore(
+        FbSettings(relayPolicy: 'default', relay: core),
+      );
+      expect(s.relayMode, mode);
+      expect(s.relayUrl, isNull);
+      expect(settingsToCore(s).relay, core);
+    }
     expect(
       settingsToCore(s.copyWith(clearAutoDownloadLimit: true))
           .autoDownloadLimit,
@@ -436,9 +450,9 @@ void main() {
       );
     });
 
-    test('a file an older version saved elsewhere is external', () {
+    test('a file sent by reference is external', () {
       final item = itemFromCore(
-        _fileItem(_file(state: 'done', done: 1024, localPath: '/x')),
+        _fileItem(_file(state: 'local', done: 1024, localPath: '/x')),
       ) as FileItem;
       expect(item.internal, isFalse);
       expect(item.storedAt, isNull);

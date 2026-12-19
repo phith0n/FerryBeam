@@ -18,7 +18,7 @@ part 'node.freezed.dart';
 PlatformInt64 relayConfirmThreshold() =>
     RustLib.instance.api.crateApiNodeRelayConfirmThreshold();
 
-/// Default data and download directories for this platform.
+/// Default data directory for this platform.
 Future<FbDirs> defaultDirs() => RustLib.instance.api.crateApiNodeDefaultDirs();
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<FbNode>>
@@ -273,26 +273,21 @@ class FbDevice {
 }
 
 /// Platform default directories. `None` where the platform layer decides
-/// (Android: Kotlin knows `filesDir` and the public Downloads directory).
+/// (Android, macOS and iOS: the native side knows them).
 class FbDirs {
   final String? dataDir;
 
-  /// Windows: `Downloads\FerryBeam`, a sensible default destination for
-  /// "save" (export). The core no longer downloads into it.
-  final String? downloadDir;
-
-  const FbDirs({this.dataDir, this.downloadDir});
+  const FbDirs({this.dataDir});
 
   @override
-  int get hashCode => dataDir.hashCode ^ downloadDir.hashCode;
+  int get hashCode => dataDir.hashCode;
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is FbDirs &&
           runtimeType == other.runtimeType &&
-          dataDir == other.dataDir &&
-          downloadDir == other.downloadDir;
+          dataDir == other.dataDir;
 }
 
 /// Error of any call. `code` is the core's stable error code
@@ -608,12 +603,18 @@ class FbSettings {
   /// `default` / `direct_only` / `offline`.
   final String relayPolicy;
   final PlatformInt64? autoDownloadLimit;
+
+  /// `default` (nothing chosen) / `iroh_public` / `custom`.
+  final String relay;
+
+  /// The relay url for `custom`; `None` otherwise.
   final String? relayUrl;
   final String? serverUrl;
 
   const FbSettings({
     required this.relayPolicy,
     this.autoDownloadLimit,
+    required this.relay,
     this.relayUrl,
     this.serverUrl,
   });
@@ -622,6 +623,7 @@ class FbSettings {
   int get hashCode =>
       relayPolicy.hashCode ^
       autoDownloadLimit.hashCode ^
+      relay.hashCode ^
       relayUrl.hashCode ^
       serverUrl.hashCode;
 
@@ -632,6 +634,7 @@ class FbSettings {
           runtimeType == other.runtimeType &&
           relayPolicy == other.relayPolicy &&
           autoDownloadLimit == other.autoDownloadLimit &&
+          relay == other.relay &&
           relayUrl == other.relayUrl &&
           serverUrl == other.serverUrl;
 }

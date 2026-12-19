@@ -97,10 +97,10 @@ DEFAULT_LOG = "iroh::_events=debug,ferrybeam_core=debug"
 
 def received_path(data: Path, name: str) -> Path:
     """Where a received file (or its .fbpart) lives: <data>/files/received/
-    <author>-<seq>/<name> (docs/design.md 14.2); falls back to the layout
-    before 14.2 (<data>/downloads/<name>)."""
+    <author>-<seq>/<name> (docs/design.md 14.2). Returns a path even when
+    nothing is there yet (`exists()` tells)."""
     hits = sorted((data / "files" / "received").glob(f"*/{name}"))
-    return hits[-1] if hits else data / "downloads" / name
+    return hits[-1] if hits else data / "files" / "received" / name
 
 class Fail(Exception):
     pass

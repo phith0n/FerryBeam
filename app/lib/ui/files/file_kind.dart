@@ -67,8 +67,7 @@ bool isProgramFile(String name) =>
     _programExtensions.contains(_extension(name));
 
 /// The finished file of [item] in FerryBeam's own storage, or null if there
-/// is none (not received, removed from this device, or a file an older
-/// version saved to the Downloads folder).
+/// is none (not received, or removed from this device).
 LocalFile? receivedFile(FileItem item) {
   final path = item.localPath;
   if (item.state != FileState.done || !item.internal || path == null) {

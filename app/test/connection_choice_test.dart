@@ -28,11 +28,7 @@ void main() {
             official: official,
             officialServer: _server,
           );
-          final back = connectionOf(
-            saved,
-            prefsFor(server, rule),
-            official: official,
-          );
+          final back = connectionOf(saved, prefsFor(rule), official: official);
           expect(back.server, server, reason: '$server/$rule');
           expect(back.rule, rule, reason: '$server/$rule');
         }
@@ -58,13 +54,30 @@ void main() {
     expect(lan.relayPolicy, RelayPolicy.offline);
     expect(lan.relayUrl, 'https://before.example', reason: 'address kept');
 
-    final autoWithOfficial = apply(ServerMode.auto, SlowLineRule.auto);
-    expect(autoWithOfficial.relayPolicy, RelayPolicy.standard);
-    expect(autoWithOfficial.relayUrl, _official);
-    expect(autoWithOfficial.serverUrl, _server);
+    // Automatic: nothing chosen, the same with or without an official relay
+    // in the build; the server address is left alone.
+    for (final official in ['', _official]) {
+      final auto = applyConnection(
+        _base.copyWith(relayUrl: 'https://before.example', serverUrl: _server),
+        server: ServerMode.auto,
+        rule: SlowLineRule.auto,
+        official: official,
+        officialServer: _server,
+      );
+      expect(auto.relayPolicy, RelayPolicy.standard);
+      expect(auto.relayMode, RelayMode.automatic);
+      expect(auto.relayUrl, isNull);
+      expect(auto.serverUrl, _server);
+    }
 
-    final autoWithout = apply(ServerMode.auto, SlowLineRule.auto, official: '');
-    expect(autoWithout.relayUrl, isNull, reason: 'iroh public relays');
+    final official = apply(ServerMode.official, SlowLineRule.auto);
+    expect(official.relayMode, RelayMode.custom);
+    expect(official.relayUrl, _official);
+    expect(official.serverUrl, _server);
+
+    final iroh = apply(ServerMode.irohPublic, SlowLineRule.auto);
+    expect(iroh.relayMode, RelayMode.irohPublic);
+    expect(iroh.relayUrl, isNull);
 
     // "Ask me" and "automatic" are both the core's default policy.
     expect(
@@ -76,14 +89,17 @@ void main() {
     expect(never.relayUrl, _custom);
   });
 
-  test('settings written elsewhere (command line, older versions)', () {
+  test('settings as the core holds them', () {
     ConnectionView read(
       RelayPolicy policy,
       String? url, {
+      RelayMode mode = RelayMode.automatic,
       ConnectionPrefs prefs = const ConnectionPrefs(),
       String official = '',
     }) => connectionOf(
-      _base.copyWith(relayPolicy: policy, relayUrl: url),
+      url == null
+          ? _base.copyWith(relayPolicy: policy, relayMode: mode)
+          : _base.copyWith(relayPolicy: policy, relayUrl: url),
       prefs,
       official: official,
     );
@@ -104,34 +120,31 @@ void main() {
       ).rule,
       SlowLineRule.askLarge,
     );
-    // With an official relay built in, an empty address is the explicit
-    // iroh choice, not "automatic".
-    expect(
-      read(RelayPolicy.standard, null, official: _official).server,
-      ServerMode.irohPublic,
-    );
+    // Unset is "automatic" whether or not the build names a relay.
+    final auto = read(RelayPolicy.standard, null, official: _official);
+    expect(auto.server, ServerMode.auto);
+    expect(auto.relay, RelayChoice.irohPublic);
+    expect(read(RelayPolicy.standard, null).server, ServerMode.auto);
+    // An explicit iroh choice is told apart from "automatic".
+    for (final official in ['', _official]) {
+      final iroh = read(
+        RelayPolicy.standard,
+        null,
+        mode: RelayMode.irohPublic,
+        official: official,
+      );
+      expect(iroh.server, ServerMode.irohPublic);
+      expect(iroh.relay, RelayChoice.irohPublic);
+    }
     expect(
       read(RelayPolicy.standard, _official, official: _official).server,
-      ServerMode.auto,
-    );
-    expect(
-      read(
-        RelayPolicy.standard,
-        _official,
-        official: _official,
-        prefs: const ConnectionPrefs(explicitServer: ServerMode.official),
-      ).server,
       ServerMode.official,
     );
   });
 
   test('prefs survive JSON', () {
-    const prefs = ConnectionPrefs(
-      explicitServer: ServerMode.irohPublic,
-      rule: SlowLineRule.directOnly,
-    );
+    const prefs = ConnectionPrefs(rule: SlowLineRule.directOnly);
     final back = ConnectionPrefs.fromJson(prefs.toJson());
-    expect(back.explicitServer, ServerMode.irohPublic);
     expect(back.rule, SlowLineRule.directOnly);
     expect(ConnectionPrefs.fromJson(const {}).rule, isNull);
   });

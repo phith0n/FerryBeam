@@ -104,7 +104,7 @@ class AppController extends ChangeNotifier {
   String? startError;
 
   /// The core's error code for [startError], when it has one (`storage`:
-  /// the data directory is from an incompatible version or damaged).
+  /// the database cannot be read by this build, or is damaged).
   String? startErrorCode;
 
   NodeConfig? _config;
@@ -198,31 +198,12 @@ class AppController extends ChangeNotifier {
     unawaited(refreshStorage());
   }
 
-  /// Deletes outbox copies no timeline entry points at any more (entries
-  /// deleted on another device, or while this one was not running). Reads
-  /// the whole timeline; does nothing if that fails or a send is still being
-  /// prepared.
+  /// Deletes outbox copies left behind (see [Outbox]); does nothing while a
+  /// send is still being prepared.
   Future<int> sweepOutbox({DateTime? now}) async {
     final box = outbox;
     if (box == null || _sendsInFlight > 0) return 0;
-    final keep = <String>{};
-    try {
-      ItemId? before;
-      while (true) {
-        final page = await backend.timeline(before: before, limit: 500);
-        for (final item in page) {
-          final path = item is FileItem ? item.localPath : null;
-          final folder = path == null ? null : box.folderOf(path);
-          if (folder != null) keep.add(folder);
-        }
-        if (page.length < 500) break;
-        before = page.last.id;
-      }
-    } catch (_) {
-      return 0;
-    }
-    if (_sendsInFlight > 0) return 0;
-    return box.sweep(keep, now: now);
+    return box.sweep(now: now);
   }
 
   @override
@@ -451,10 +432,10 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  /// Recovery when the node cannot open its data directory (a database from
-  /// an incompatible version, or damage): shut down, delete the directory
-  /// (identity, timeline, settings; downloaded files elsewhere stay) and
-  /// start again as a new device. The core releases every file handle in
+  /// Recovery when the node cannot open its data directory (a database
+  /// this build cannot read, or damage): shut down, delete the directory
+  /// (identity, timeline, settings and the files kept in it) and start
+  /// again as a new device. The core releases every file handle in
   /// `shutdown()`, so the directory can be deleted right away.
   Future<void> resetDataAndRestart() async {
     final config = _config;
@@ -472,11 +453,6 @@ class AppController extends ChangeNotifier {
     startErrorCode = null;
     _notify();
     await init(config);
-    // A new device, like a fresh install: "automatic" means the official
-    // relay in builds that have one (see main.dart).
-    if (kOfficialRelay.isNotEmpty && startError == null) {
-      await resetConnection();
-    }
   }
 
   Future<void> download(ItemId id) => backend.download(id);
@@ -486,17 +462,8 @@ class AppController extends ChangeNotifier {
   Future<void> confirmRelay(ItemId id, {required bool allow}) =>
       backend.confirmRelay(id, allow: allow);
 
-  /// Deletes the entry for the whole circle; a file this device sent from
-  /// the outbox loses its copy there as well (other devices that have it
-  /// keep theirs).
-  Future<void> delete(ItemId id) async {
-    String? source;
-    for (final item in items) {
-      if (item.id == id && item is FileItem) source = item.localPath;
-    }
-    await backend.delete(id);
-    if (source != null) await outbox?.remove(source);
-  }
+  /// Deletes the entry for the whole circle.
+  Future<void> delete(ItemId id) => backend.delete(id);
 
   Future<void> rename(String name) => backend.rename(name);
 
@@ -538,7 +505,7 @@ class AppController extends ChangeNotifier {
     final view = connection;
     if (current == null || view == null) return;
     final nextRule = rule ?? view.rule;
-    connectionPrefs = prefsFor(server, nextRule);
+    connectionPrefs = prefsFor(nextRule);
     _writePrefs();
     await updateSettings(
       applyConnection(

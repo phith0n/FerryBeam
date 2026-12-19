@@ -92,16 +92,29 @@ Circle circleFromCore(FbCircle c) => Circle(
   ],
 );
 
-NodeSettings settingsFromCore(FbSettings s) => NodeSettings(
-  relayPolicy: relayPolicyFromCore(s.relayPolicy),
-  autoDownloadLimit: s.autoDownloadLimit?.toInt(),
-  relayUrl: s.relayUrl,
-  serverUrl: s.serverUrl,
-);
+NodeSettings settingsFromCore(FbSettings s) {
+  final mode = switch (s.relay) {
+    'iroh_public' => RelayMode.irohPublic,
+    'custom' when s.relayUrl != null => RelayMode.custom,
+    _ => RelayMode.automatic,
+  };
+  return NodeSettings(
+    relayPolicy: relayPolicyFromCore(s.relayPolicy),
+    autoDownloadLimit: s.autoDownloadLimit?.toInt(),
+    relayMode: mode,
+    relayUrl: mode == RelayMode.custom ? s.relayUrl : null,
+    serverUrl: s.serverUrl,
+  );
+}
 
 FbSettings settingsToCore(NodeSettings s) => FbSettings(
   relayPolicy: relayPolicyToCore(s.relayPolicy),
   autoDownloadLimit: s.autoDownloadLimit,
+  relay: switch (s.relayMode) {
+    RelayMode.automatic => 'default',
+    RelayMode.irohPublic => 'iroh_public',
+    RelayMode.custom => 'custom',
+  },
   relayUrl: s.relayUrl,
   serverUrl: s.serverUrl,
 );

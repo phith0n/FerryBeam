@@ -1277,18 +1277,18 @@ fn part_path_for(target: &Path) -> PathBuf {
     target.with_file_name(name)
 }
 
-/// Creates `dir` (the download directory plus the sanitized folders of a
+/// Creates `dir` (the received-files root plus the sanitized folders of a
 /// received file's `rel_path`) folder by folder. Each folder this call
 /// creates is marked like a received file (macOS quarantine, see
 /// `quarantine`; Windows marks files only): a received folder gets the same system
-/// check as the files in it. Folders that already exist and the download
-/// directory itself are never marked. Marking failures are only logged.
-pub(crate) fn create_received_dirs(download_dir: &Path, dir: &Path) -> Result<()> {
-    fs::create_dir_all(download_dir)?;
+/// check as the files in it. Folders that already exist and the
+/// received-files root itself are never marked. Marking failures are only logged.
+pub(crate) fn create_received_dirs(received_root: &Path, dir: &Path) -> Result<()> {
+    fs::create_dir_all(received_root)?;
     let rel = dir
-        .strip_prefix(download_dir)
-        .map_err(|_| Error::Io("refusing to write outside the download directory".into()))?;
-    let mut current = download_dir.to_path_buf();
+        .strip_prefix(received_root)
+        .map_err(|_| Error::Io("refusing to write outside the received-files root".into()))?;
+    let mut current = received_root.to_path_buf();
     for component in rel.components() {
         current.push(component);
         match fs::create_dir(&current) {
@@ -1300,17 +1300,17 @@ pub(crate) fn create_received_dirs(download_dir: &Path, dir: &Path) -> Result<()
     Ok(())
 }
 
-/// Picks a free target name inside the download directory and reserves it
+/// Picks a free target name inside the received-files root and reserves it
 /// by creating `<target>.fbpart`.
-fn allocate_part(download_dir: &Path, meta: &FileMeta) -> Result<PathBuf> {
-    let dir = sanitize::target_dir(download_dir, meta.rel_path.as_deref());
+fn allocate_part(received_root: &Path, meta: &FileMeta) -> Result<PathBuf> {
+    let dir = sanitize::target_dir(received_root, meta.rel_path.as_deref());
     let name = sanitize::sanitize_file_name(&meta.name);
-    if !sanitize::is_inside(download_dir, &dir.join(&name)) {
+    if !sanitize::is_inside(received_root, &dir.join(&name)) {
         return Err(Error::Io(
-            "refusing to write outside the download directory".into(),
+            "refusing to write outside the received-files root".into(),
         ));
     }
-    create_received_dirs(download_dir, &dir)?;
+    create_received_dirs(received_root, &dir)?;
     for index in 0..10_000u32 {
         let candidate = dir.join(sanitize::numbered_name(&name, index));
         if candidate.symlink_metadata().is_ok() {
@@ -1327,9 +1327,7 @@ fn allocate_part(download_dir: &Path, meta: &FileMeta) -> Result<PathBuf> {
             Err(e) => return Err(e.into()),
         }
     }
-    Err(Error::Io(
-        "no free file name in the download directory".into(),
-    ))
+    Err(Error::Io("no free file name in the received folder".into()))
 }
 
 /// Moves a verified partial file to its final name without ever replacing
@@ -1370,9 +1368,7 @@ fn finalize_part(part: &Path) -> Result<PathBuf> {
             Err(e) => return Err(e.into()),
         }
     }
-    Err(Error::Io(
-        "no free file name in the download directory".into(),
-    ))
+    Err(Error::Io("no free file name in the received folder".into()))
 }
 
 struct DownloadTask {
@@ -2133,13 +2129,17 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn received_folders_are_marked_but_not_the_download_dir() {
+    fn received_folders_are_marked_but_not_the_received_root() {
         use crate::quarantine::read_mark;
         let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().join("downloads");
+        let root = tmp.path().join("received");
         fs::create_dir_all(root.join("existing")).unwrap();
         allocate_part(&root, &meta("a.txt", Some("existing/new/deeper/a.txt"))).unwrap();
-        assert_eq!(read_mark(&root), None, "download directory is not marked");
+        assert_eq!(
+            read_mark(&root),
+            None,
+            "the received-files root is not marked"
+        );
         assert_eq!(
             read_mark(&root.join("existing")),
             None,
@@ -2152,8 +2152,8 @@ mod tests {
                 "{folder}: {mark:?}"
             );
         }
-        // A download directory created on the way is not marked either.
-        let fresh = tmp.path().join("fresh-downloads");
+        // A received-files root created on the way is not marked either.
+        let fresh = tmp.path().join("fresh-received");
         allocate_part(&fresh, &meta("b.txt", Some("x/b.txt"))).unwrap();
         assert_eq!(read_mark(&fresh), None);
         assert!(read_mark(&fresh.join("x")).is_some());
@@ -2198,7 +2198,7 @@ mod tests {
     }
 
     #[test]
-    fn hostile_names_stay_inside_the_download_dir() {
+    fn hostile_names_stay_inside_the_received_root() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("dl");
         fs::create_dir_all(&root).unwrap();
@@ -2220,7 +2220,7 @@ mod tests {
             let done = finalize_part(&part).unwrap();
             assert!(done.starts_with(&root), "{name:?} {rel:?} -> {done:?}");
         }
-        // Nothing was created next to the download directory.
+        // Nothing was created next to the received-files root.
         let siblings: Vec<_> = fs::read_dir(dir.path())
             .unwrap()
             .map(|e| e.unwrap().file_name())

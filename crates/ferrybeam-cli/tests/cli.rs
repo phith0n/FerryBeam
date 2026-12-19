@@ -111,7 +111,7 @@ fn parses_subcommands() {
         Command::Set {
             relay_policy: Some("direct-only".into()),
             auto_download_limit: Some("20M".into()),
-            relay_url: None,
+            relay: None,
             server_url: None
         }
     );
@@ -261,13 +261,9 @@ fn json_shapes_one_shot() {
     let (_, v) = fb(&dir, &["settings"]);
     assert_eq!(
         keys(&v),
-        [
-            "auto_download_limit",
-            "relay_policy",
-            "relay_url",
-            "server_url"
-        ]
+        ["auto_download_limit", "relay", "relay_policy", "server_url"]
     );
+    assert_eq!(v["relay"], serde_json::json!({"mode": "default"}));
 
     // Storage: nothing kept yet; cleanup needs a condition.
     let (code, v) = fb(&dir, &["storage"]);
@@ -285,10 +281,26 @@ fn json_shapes_one_shot() {
 
     let (code, v) = fb(
         &dir,
-        &["set", "--auto-download-limit", "20M", "--relay-url", "none"],
+        &[
+            "set",
+            "--auto-download-limit",
+            "20M",
+            "--relay",
+            "iroh-public",
+        ],
     );
     assert_eq!(code, 0, "{v}");
     assert_eq!(v["auto_download_limit"], 20u64 << 20);
+    assert_eq!(v["relay"], serde_json::json!({"mode": "iroh_public"}));
+    let (code, v) = fb(&dir, &["set", "--relay", "https://relay.example.invalid"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(
+        v["relay"],
+        serde_json::json!({"mode": "custom", "url": "https://relay.example.invalid"})
+    );
+    let (code, v) = fb(&dir, &["set", "--relay", "default"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["relay"], serde_json::json!({"mode": "default"}));
     // Server address: stored; with the Offline policy the client stays inactive.
     let (code, v) = fb(&dir, &["set", "--server-url", "https://fb.example.invalid"]);
     assert_eq!(code, 0, "{v}");
@@ -410,11 +422,19 @@ fn wait_for<T>(what: &str, mut f: impl FnMut() -> Option<T>) -> T {
     panic!("timed out waiting for {what}");
 }
 
+/// Sends one request line after the handshake (the proof is not checked)
+/// and returns the first line of the answer.
 fn raw_request(port: u16, line: &str) -> Value {
     let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    s.write_all(br#"{"hello":"00"}"#).unwrap();
+    s.write_all(b"\n").unwrap();
+    let mut r = BufReader::new(s.try_clone().unwrap());
+    let mut proof = String::new();
+    r.read_line(&mut proof).unwrap();
+    let proof: Value = serde_json::from_str(&proof).unwrap();
+    assert!(proof["proof"].is_string(), "{proof}");
     s.write_all(line.as_bytes()).unwrap();
     s.write_all(b"\n").unwrap();
-    let mut r = BufReader::new(s);
     let mut reply = String::new();
     r.read_line(&mut reply).unwrap();
     serde_json::from_str(&reply).unwrap()
@@ -509,19 +529,19 @@ fn run_serves_one_shot_commands_and_rejects_bad_tokens() {
 }
 
 #[test]
-fn old_database_layout_gets_a_clear_message() {
+fn other_database_layout_gets_a_clear_message() {
     let tmp = tempfile::tempdir().unwrap();
-    let dir = tmp.path().join("old");
-    init(&dir, "old");
+    let dir = tmp.path().join("other");
+    init(&dir, "other");
     // SQLite keeps `user_version` at offset 60 of the database header; make
-    // it look like an older layout.
+    // it look like another layout.
     let db = dir.join("ferrybeam.db");
     let mut bytes = std::fs::read(&db).unwrap();
     assert!(
         bytes.len() > 64
             && std::fs::metadata(dir.join("ferrybeam.db-wal")).map_or(true, |m| m.len() == 0)
     );
-    bytes[60..64].copy_from_slice(&1u32.to_be_bytes());
+    bytes[60..64].copy_from_slice(&2u32.to_be_bytes());
     std::fs::write(&db, bytes).unwrap();
     let (code, v) = fb(&dir, &["info"]);
     assert_eq!(code, 1, "{v}");

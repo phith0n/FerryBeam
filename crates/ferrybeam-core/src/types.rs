@@ -320,6 +320,41 @@ impl FromStr for RelayPolicy {
     }
 }
 
+/// Which relay servers the node uses (a setting).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize)]
+#[serde(tag = "mode", content = "url", rename_all = "snake_case")]
+pub enum RelayChoice {
+    /// Nothing chosen: the configured default relays
+    /// (`NodeConfig::default_relays`), or iroh's public relays when none are
+    /// configured.
+    #[default]
+    Default,
+    /// iroh's public relays, also when default relays are configured.
+    IrohPublic,
+    /// One self-hosted relay (an `https://` url).
+    Custom(String),
+}
+
+impl RelayChoice {
+    /// Stored form: `default`, `iroh_public` or the url itself.
+    pub fn as_stored(&self) -> &str {
+        match self {
+            RelayChoice::Default => "default",
+            RelayChoice::IrohPublic => "iroh_public",
+            RelayChoice::Custom(url) => url,
+        }
+    }
+
+    /// Reads the stored form (see [`RelayChoice::as_stored`]).
+    pub fn from_stored(s: &str) -> Self {
+        match s {
+            "default" => RelayChoice::Default,
+            "iroh_public" => RelayChoice::IrohPublic,
+            url => RelayChoice::Custom(url.to_string()),
+        }
+    }
+}
+
 /// Information about this device.
 #[derive(Clone, Debug, Serialize)]
 pub struct DeviceInfo {
@@ -463,7 +498,7 @@ pub struct FileItem {
     pub local_path: Option<PathBuf>,
     /// `local_path` is a file FerryBeam keeps (inside the data directory):
     /// it can be exported and cleaned up. `false` for a file sent by
-    /// reference (desktop) and for files saved by older versions.
+    /// reference (desktop).
     pub internal: bool,
     /// When the internal copy appeared (download completed / file handed
     /// over for sending), Unix milliseconds.
@@ -480,8 +515,7 @@ pub struct FileItem {
     pub path: ConnState,
     /// For `Done` items downloaded by this device: the path the transfer was
     /// on when it completed (`Direct` or `Relay`). Persisted. `None` for
-    /// other states, for files this device sent, and for files completed by
-    /// an older version.
+    /// other states and for files this device sent.
     pub done_path: Option<ConnState>,
 }
 
@@ -523,8 +557,8 @@ pub struct Settings {
     pub relay_policy: RelayPolicy,
     /// Files up to this size are downloaded automatically. `None` = no limit.
     pub auto_download_limit: Option<u64>,
-    /// Self hosted relay url. `None` = use the configured default relays.
-    pub relay_url: Option<String>,
+    /// Relay servers.
+    pub relay: RelayChoice,
     /// FerryBeam server url (mailbox / push). `None` = no server.
     pub server_url: Option<String>,
 }
@@ -758,4 +792,28 @@ pub enum Event {
         /// Number of dropped events.
         missed: u64,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RelayChoice;
+
+    #[test]
+    fn relay_choice_stored_form_round_trips() {
+        for choice in [
+            RelayChoice::Default,
+            RelayChoice::IrohPublic,
+            RelayChoice::Custom("https://relay.example/".into()),
+        ] {
+            assert_eq!(RelayChoice::from_stored(choice.as_stored()), choice);
+        }
+        assert_eq!(
+            serde_json::to_value(RelayChoice::Custom("https://r.example/".into())).unwrap(),
+            serde_json::json!({"mode": "custom", "url": "https://r.example/"})
+        );
+        assert_eq!(
+            serde_json::to_value(RelayChoice::IrohPublic).unwrap(),
+            serde_json::json!({"mode": "iroh_public"})
+        );
+    }
 }

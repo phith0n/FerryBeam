@@ -226,8 +226,28 @@ void main() {
     final after = await a.settings();
     expect(after.relayPolicy, RelayPolicy.directOnly);
     expect(after.autoDownloadLimit, 1 << 20);
+    // A new node is on "automatic"; an explicit iroh choice and a custom
+    // relay are stored as such (offline, so no relay is contacted).
+    expect(before.relayMode, RelayMode.automatic);
+    expect(before.serverUrl, isNull);
+    for (final next in [
+      before.copyWith(
+        relayPolicy: RelayPolicy.offline,
+        relayMode: RelayMode.irohPublic,
+      ),
+      before.copyWith(
+        relayPolicy: RelayPolicy.offline,
+        relayUrl: 'https://relay.example.com',
+      ),
+    ]) {
+      await a.setSettings(next);
+      final back = await a.settings();
+      expect(back.relayMode, next.relayMode);
+      expect(back.relayUrl, next.relayUrl);
+    }
     await a.setSettings(before);
     expect((await a.settings()).relayPolicy, before.relayPolicy);
+    expect((await a.settings()).relayMode, RelayMode.automatic);
   });
 
   test('local network only and back: the peer reconnects', () async {

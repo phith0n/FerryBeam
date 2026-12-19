@@ -12,20 +12,27 @@ const _settings = NodeSettings(
 );
 
 void main() {
-  test('the choice is read back from the saved address', () {
-    expect(relayChoiceOf(null, official: _official), RelayChoice.irohPublic);
-    expect(relayChoiceOf('  ', official: _official), RelayChoice.irohPublic);
-    expect(relayChoiceOf(_official, official: _official), RelayChoice.official);
+  test('the choice is read back from the relay setting', () {
+    RelayChoice url(String u, {String official = _official}) =>
+        relayChoiceOf(_settings.copyWith(relayUrl: u), official: official);
+    // Automatic (nothing chosen): the core's default, iroh's public relays.
     expect(
-      relayChoiceOf('HTTPS://Relay.FerryBeam.app./', official: _official),
-      RelayChoice.official,
+      relayChoiceOf(_settings, official: _official),
+      RelayChoice.irohPublic,
     );
+    expect(relayChoiceOf(_settings, official: ''), RelayChoice.irohPublic);
     expect(
-      relayChoiceOf('https://my.relay', official: _official),
-      RelayChoice.custom,
+      relayChoiceOf(
+        _settings.copyWith(relayMode: RelayMode.irohPublic),
+        official: _official,
+      ),
+      RelayChoice.irohPublic,
     );
+    expect(url(_official), RelayChoice.official);
+    expect(url('HTTPS://Relay.FerryBeam.app./'), RelayChoice.official);
+    expect(url('https://my.relay'), RelayChoice.custom);
     // Without an official relay in the build nothing maps to it.
-    expect(relayChoiceOf(_official, official: ''), RelayChoice.custom);
+    expect(url(_official, official: ''), RelayChoice.custom);
   });
 
   test('applying a choice', () {
@@ -33,6 +40,7 @@ void main() {
       _settings.copyWith(relayUrl: 'https://x.y'),
       RelayChoice.irohPublic,
     );
+    expect(iroh.relayMode, RelayMode.irohPublic);
     expect(iroh.relayUrl, isNull);
     expect(iroh.serverUrl, 'https://old.server');
 
@@ -42,6 +50,7 @@ void main() {
       official: _official,
       officialServer: _server,
     );
+    expect(official.relayMode, RelayMode.custom);
     expect(official.relayUrl, _official);
     expect(official.serverUrl, _server);
 

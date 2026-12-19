@@ -35,7 +35,7 @@
   "preparingSend": "正在准备发送：第 {done} 个，共 {total} 个 · {percent}%",
   "preparingSendOne": "正在准备发送 · {percent}%",
   "preparingTitle": "正在准备发送",
-  "startFailedStorage": "这台设备上保存的数据来自不兼容的旧版本，或者已经损坏，无法打开。",
+  "startFailedStorage": "这台设备上保存的数据当前版本无法读取，或者已经损坏，无法打开。",
   "startFailedKeychain": "FerryBeam 没能从这台 Mac 的钥匙串里取到保护设备身份的钥匙。请确认已经登录并解锁了这台 Mac，然后重新打开 FerryBeam。",
   "startFailedIdentityKey": "这台设备的身份信息和这台 Mac 钥匙串里保存的钥匙对不上，FerryBeam 打不开它。重置过这台 Mac 的钥匙串后可能会这样。你可以让这台 Mac 作为新设备重新开始。",
   "startFailedKeychainPhone": "FerryBeam 没能从这台 iPhone 的钥匙串里取到保护设备身份的钥匙。如果手机刚重启过，请先解锁一次，然后重新打开 FerryBeam。",

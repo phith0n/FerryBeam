@@ -39,7 +39,7 @@ cargo build --release -p ferrybeam-cli      # → target/release/ferrybeam(.exe)
   `run` 启动时用同样的握手判断已有文件是否属于一个活着的常驻进程，不是则删除后照常启动。
 - 协议：握手通过后客户端发一行 JSON `{"token":…, "command":{"cmd":"text","text":["hi"]}, "sync_timeout":10}`；
   服务端按行回复 `{"type":"out"|"progress"|"ok"|"err", …}`，最后一行是 `ok` 或 `err`。
-  （服务端也接受不带握手、直接发请求的旧客户端；令牌检查不变。）
+  第一行不是握手的连接回 `unauthorized` 并关闭。
 - 令牌按常数时间比较；不对（或缺失、请求不是合法 JSON）时回 `{"type":"err","error":{"code":"unauthorized",…}}`
   并关闭连接，不执行任何操作。只接受回环地址来的连接。
 - 客户端断开（例如 `download` 等待时按 Ctrl-C）时，常驻进程中止为它执行的命令（下载本身不受影响，仍在后台继续）。
@@ -89,11 +89,11 @@ cargo build --release -p ferrybeam-cli      # → target/release/ferrybeam(.exe)
 | `confirm-relay <ID> [--deny]` | 同意走中转；`--deny` 改为等直连。 |
 | `delete <ID>` | 对全圈删除条目。 |
 | `settings` | 查看设置。 |
-| `set [--relay-policy P] [--auto-download-limit SIZE] [--relay-url URL] [--server-url URL]` | 修改设置。`P`：`default` / `direct-only` / `offline`。`SIZE`：字节数，可带 `K`/`M`/`G`（1024 进制），`none` = 不限，`0` = 全部手动。`--relay-url none` = 用默认中转。`--server-url`：服务端地址 `scheme://host[:port]`，`none` = 不使用服务端。 |
+| `set [--relay-policy P] [--auto-download-limit SIZE] [--relay R] [--server-url URL]` | 修改设置。`P`：`default` / `direct-only` / `offline`。`SIZE`：字节数，可带 `K`/`M`/`G`（1024 进制），`none` = 不限，`0` = 全部手动。`R`：`default`（没有选过，即 iroh 公共中转）/ `iroh-public`（明确选 iroh 公共中转）/ 自建中转地址 `https://…`。`--server-url`：服务端地址 `scheme://host[:port]`，`none` = 不使用服务端。 |
 | `run` | 常驻模式。 |
 | `stop` | 让常驻进程优雅退出。 |
 
-**收到的文件放在哪里**（第十一次会话起）：不再有下载目录设置（`set --download-dir` 已删除）。收到的文件存在
+**收到的文件放在哪里**：收到的文件存在
 `<数据目录>/files/received/<作者 ID 前 16 位>-<序号>/<文件名>`，`item` / `timeline` 输出的 `local_path` 就是它，`internal: true`。
 要放到别处用 `export` 或 `download --to`。命令行端发送的文件仍按原位置引用、不复制。
 
@@ -206,10 +206,9 @@ python crates/ferrybeam-cli/smoke/smoke.py [--big-mb 150] [--only 1,3,4] [--keep
 `accept` 用 `respond_pairing_wait`，最多 30 秒；`remove` 最多约 5 秒；`leave` 最多约 4 秒），之后临时模式再按 `--sync-timeout` 等送达。
 临时模式 `ticket --timeout` 只限制"等加入请求"这一段。
 
-### 旧数据目录
+### 数据库布局不一致的数据目录
 
-布局 4 的数据库（上一版）在第一次打开时自动升级到布局 5：以前设的下载目录被忽略，那里已下载的文件留在原处（作为"外部文件"照常显示），
-下载中的 `.fbpart` 被删除、改在数据目录内从头下载。更早的布局与本版本不兼容，任何命令都返回 `storage` 错误，`message` 说明需要删除整个数据目录、
+发布前不做数据库迁移。数据库布局与当前版本不一致时，任何命令都返回 `storage` 错误，`message` 说明需要删除整个数据目录、
 重新 `init` 并重新配对，并给出目录路径。
 
 ## 7. 已知限制

@@ -1197,21 +1197,6 @@ void main() {
       expect(_menuActions(tester), ['delete']);
       await _closeMenu(tester);
 
-      // Saved to Downloads by an older version: show it in its folder.
-      final old = h.backend.simulateReceivedFile(
-        FakeBackend.laptopId,
-        'old-notes.pdf',
-        1000,
-        internal: false,
-        at: DateTime.now().subtract(const Duration(hours: 3)),
-      );
-      await tester.pump();
-      await tester.pump();
-      await _openEntryMenu(tester, _fileCard(old), desktop: true);
-      expect(_menuActions(tester), ['reveal', 'delete']);
-      await _chooseFromMenu(tester, 'reveal');
-      expect(h.platform.revealed, [_file(h, old).localPath]);
-
       // A left click still opens the file.
       await tester.tap(_fileCard(deck.id));
       await tester.pump();
@@ -1241,27 +1226,15 @@ void main() {
       expect(find.text('Save'), findsOneWidget);
       await _closeMenu(tester);
 
-      // No folders to show on a phone.
-      final old = h.backend.simulateReceivedFile(
-        FakeBackend.laptopId,
-        'old-notes.pdf',
-        1000,
-        internal: false,
-        at: DateTime.now().subtract(const Duration(hours: 3)),
-      );
-      await tester.pump();
-      await tester.pump();
-      await _openEntryMenu(tester, _fileCard(old), desktop: false);
-      expect(_menuActions(tester), ['delete']);
-
       // Delete asks first, then removes the entry.
+      await _openEntryMenu(tester, _fileCard(deck.id), desktop: false);
       await _chooseFromMenu(tester, 'delete');
       expect(find.byType(AlertDialog), findsOneWidget);
       await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
       await tester.pump();
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
-      expect(h.controller.items.any((i) => i.id == old), isFalse);
+      expect(h.controller.items.any((i) => i.id == deck.id), isFalse);
       await h.close(tester);
     });
 

@@ -71,7 +71,7 @@ async fn files_arrive_intact_with_safe_unique_names() {
     assert!(!mine.internal, "a file sent by reference stays outside");
     assert_eq!(hash(&saved), hash(&src));
     assert_eq!(got.bytes_done, got.size);
-    assert!(part_files(&b.downloads()).is_empty());
+    assert!(part_files(&b.received_dir()).is_empty());
     assert!(matches!(b.download(id), Err(Error::InvalidState(_))));
     assert!(matches!(a.download(id), Err(Error::InvalidState(_))));
 
@@ -234,10 +234,10 @@ async fn manual_download_cancel_and_delete() {
     b.download(ids[1]).unwrap();
     let ok = wait_until(LONG, || b.bytes_done(ids[1]) >= 512 * KB as u64).await;
     assert!(ok, "download did not progress");
-    assert_eq!(part_files(&b.downloads()).len(), 1);
+    assert_eq!(part_files(&b.received_dir()).len(), 1);
     b.cancel(ids[1]).unwrap();
     b.wait_file(ids[1], FileState::Remote).await;
-    let ok = wait_until(LONG, || part_files(&b.downloads()).is_empty()).await;
+    let ok = wait_until(LONG, || part_files(&b.received_dir()).is_empty()).await;
     assert!(ok, "partial file removed after cancel");
     assert_eq!(b.file(ids[1]).bytes_done, 0);
 
@@ -248,7 +248,7 @@ async fn manual_download_cancel_and_delete() {
     a.delete(ids[1]).unwrap();
     let ok = wait_until(LONG, || b.item(ids[1]).unwrap().is_none()).await;
     assert!(ok, "the item disappears for everyone");
-    let ok = wait_until(LONG, || part_files(&b.downloads()).is_empty()).await;
+    let ok = wait_until(LONG, || part_files(&b.received_dir()).is_empty()).await;
     assert!(ok, "partial file removed after delete");
     assert!(matches!(b.download(ids[1]), Err(Error::NotFound(_))));
     // The already saved small file is kept.
@@ -290,7 +290,7 @@ async fn download_resumes_after_the_receiver_restarts() {
     let saved = b.file(id).local_path.unwrap();
     assert_eq!(saved, b.received(id).join("video.mp4"));
     assert_eq!(hash(&saved), hash(&src));
-    assert!(part_files(&b.downloads()).is_empty());
+    assert!(part_files(&b.received_dir()).is_empty());
 
     // Only the missing part was sent again.
     let resent = a.debug_bytes_served() - served_before;
@@ -318,7 +318,7 @@ async fn download_resumes_after_the_sender_restarts() {
     // The receiver records its progress only while bytes flow, so look at
     // the partial file itself.
     let ok = wait_until(LONG, || {
-        part_files(&b.downloads())
+        part_files(&b.received_dir())
             .first()
             .and_then(|p| std::fs::metadata(p).ok())
             .is_some_and(|m| m.len() >= 2 * MB as u64)
@@ -330,7 +330,7 @@ async fn download_resumes_after_the_sender_restarts() {
     limit.store(u64::MAX, Ordering::Relaxed);
     // The receiver notices, keeps what it has and waits.
     b.wait_file(id, FileState::WaitingPeer).await;
-    let parts = part_files(&b.downloads());
+    let parts = part_files(&b.received_dir());
     assert_eq!(parts.len(), 1);
     let kept = std::fs::metadata(&parts[0]).unwrap().len();
     assert!(kept >= 2 * MB as u64 && kept < total as u64);
@@ -421,12 +421,16 @@ async fn changed_or_missing_source_is_reported() {
 
     // The failed downloads kept their (empty) partial files. Cancelling one
     // and deleting the other removes them although no task is running.
-    assert_eq!(part_files(&b.downloads()).len(), 2);
+    assert_eq!(part_files(&b.received_dir()).len(), 2);
     b.cancel(ids[0]).unwrap();
     assert_eq!(b.file_state(ids[0]), Some(FileState::Remote));
     a.delete(ids[1]).unwrap();
-    let ok = wait_until(LONG, || part_files(&b.downloads()).is_empty()).await;
-    assert!(ok, "partial files left: {:?}", part_files(&b.downloads()));
+    let ok = wait_until(LONG, || part_files(&b.received_dir()).is_empty()).await;
+    assert!(
+        ok,
+        "partial files left: {:?}",
+        part_files(&b.received_dir())
+    );
 }
 
 /// Review finding A: a member cannot fill this device's disk. Files above
@@ -486,7 +490,7 @@ async fn downloads_respect_the_size_limit_and_the_free_space() {
         b.download(big_id),
         Err(Error::InsufficientSpace(_))
     ));
-    assert!(part_files(&b.downloads()).is_empty());
+    assert!(part_files(&b.received_dir()).is_empty());
 
     // Room again: a manual retry works.
     free.store(64 * MB as u64, Ordering::Relaxed);
@@ -501,7 +505,7 @@ async fn downloads_respect_the_size_limit_and_the_free_space() {
         b.file(big_id).error_code,
         Some(ErrorCode::InsufficientSpace)
     );
-    let ok = wait_until(LONG, || part_files(&b.downloads()).is_empty()).await;
+    let ok = wait_until(LONG, || part_files(&b.received_dir()).is_empty()).await;
     assert!(ok, "partial file kept on a full volume");
     assert_eq!(b.file(big_id).bytes_done, 0);
 }
@@ -529,7 +533,7 @@ async fn stale_partial_files_are_removed_at_start() {
     let b = b_stopped.start().await;
     b.wait_file(id, FileState::Done).await;
     assert_eq!(hash(&b.file(id).local_path.unwrap()), hash(&src));
-    assert!(part_files(&b.downloads()).is_empty());
+    assert!(part_files(&b.received_dir()).is_empty());
     assert_eq!(
         a.debug_bytes_served() - served_before,
         total as u64,

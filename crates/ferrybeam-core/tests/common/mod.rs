@@ -210,13 +210,13 @@ impl Peer {
     }
 
     /// Where received files are kept (`<data_dir>/files/received`).
-    pub fn downloads(&self) -> PathBuf {
+    pub fn received_dir(&self) -> PathBuf {
         self.dir().join("files").join("received")
     }
 
     /// Folder the received file `id` is kept in.
     pub fn received(&self, id: ItemId) -> PathBuf {
-        self.downloads().join(received_folder(id))
+        self.received_dir().join(received_folder(id))
     }
 
     /// Shuts the node down and returns what is needed to start it again on

@@ -15,7 +15,7 @@ app/
   analysis_options.yaml      排除生成代码与 cargokit
   assets/fonts/              Atkinson Hyperlegible Next / Mono（OFL，附许可文本）
   lib/
-    main.dart                入口：选后端（默认 RustBackend）、定数据目录 / 下载目录 / 密钥、runApp、测试钩子
+    main.dart                入口：选后端（默认 RustBackend）、定数据目录 / 密钥、runApp、测试钩子
     app.dart                 FerryBeamApp：MaterialApp、主题、语言、AppScope；captureApp() 自截图
     launch_options.dart      启动参数（调试 / 截图 / --minimized / --data-dir / --backend / 测试钩子）
     dev/test_hooks.dart      无人值守测试步骤（--join、--send-file、--auto-accept …），见第 4 节
@@ -116,7 +116,7 @@ app/
 | `markExported` / `deleteStored` / `cleanup(dryRun)` / `storageUsage` | 同名（core-api 第 16 节） | 收到的文件存应用内部，见第 11 节；`filesRoot` = `<数据目录>/files` |
 | `timeline({before, limit})` | `timeline(before, limit)` | 新的在前；`before` 是 `ItemId(author, seq)` |
 | `download` / `cancel` / `confirmRelay(item, allow:)` / `delete` | 同名 | |
-| `settings()` / `setSettings()` | 同名 | `NodeSettings`：中转策略、自动下载上限、中转与服务端地址（下载目录已删除，2026-11-16） |
+| `settings()` / `setSettings()` | 同名 | `NodeSettings`：中转策略、自动下载上限、中转设置（`relayMode`：自动 / iroh 公共 / 自定义 + `relayUrl`）、服务端地址 |
 | `setPushToken(token)` / `handlePush(payload)` | 同名 | `payload` 是 FCM data（`t` / `from` / `p`） |
 | `events()` | `events()` | 广播流，不重放 |
 | `shutdown()` | 同名 | |
@@ -141,7 +141,7 @@ awaitingDirect / done / local / sourceUnavailable / failed`。界面对每一种
   所以映射逻辑可以脱离原生库做单元测试（`test/rust_mapping_test.dart`）。
 - 加载桥接库：Windows 上 `main.dart` 显式加载程序目录下的 `ferrybeam_bridge.dll`（`_bridgeLibrary()`）。flutter_rust_bridge
   默认的加载器会先找"当前目录\rust\target\release\"（以及环境变量 `FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR` 指的目录），
-  打包后的程序也一样——从 `app\` 目录启动时会加载旧的开发构建（2026-11-16 因此出现"数据库格式 v3/v4"的怪现象），
+  打包后的程序也一样——从 `app\` 目录启动时会加载那里的开发构建，
   也意味着当前目录里被放进的同名 DLL 会在 FerryBeam 里运行。已验证：当前目录放一个假 DLL，程序照常启动。
   `flutter test` 里的进程内端到端测试仍走默认加载器（或 `FB_BRIDGE_LIB`），所以先 `cargo build --release` 再跑。
 - 核心库的 async 方法（`join`、`send_files`、`set_settings`、`shutdown` …）在桥接层自己的 tokio 运行时上执行（`on_rt`）。
@@ -156,9 +156,9 @@ awaitingDirect / done / local / sourceUnavailable / failed`。界面对每一种
   （`send_id`、第几个 / 共几个文件、已读 / 总字节）进 `AppController.preparing`，时间线发送框上方显示"正在准备发送"进度条
   （多文件时显示"第 N 个，共 M 个"），界面其余部分照常可用；Android 上准备阶段也启动前台服务（通知标题"正在准备发送"）。
   调用失败时核心库不发结束事件，所以 `AppController.sendFiles` 在没有进行中的调用时清空残留项。
-- 数据目录打不开（`storage`，例如核心库升级后数据库格式不兼容、不迁移；或 `key_protector`）：启动页显示说明和
-  "清除本机数据并重新开始"按钮，确认后 `shutdown()` → 删除数据目录 → 重新 `start`，本机成为新设备、需要重新配对；
-  已下载的文件不在数据目录里，不受影响（带钩子的 `--data-dir` 测试实例除外，它的下载目录在数据目录里）。
+- 数据目录打不开（`storage`：数据库布局与当前构建不一致或已损坏；或 `key_protector`）：启动页显示说明和
+  "清除本机数据并重新开始"按钮，确认后 `shutdown()` → 删除数据目录（含收到的文件）→ 重新 `start`，本机成为新设备、需要重新配对。
+  新设备的设置都是空的，即"自动"，不需要另外处理。
 - 准备耗时（Windows，本机 SSD，文件刚写完、在系统缓存里）：1 GB 361–569 ms，120 MB 约 50 ms；冷缓存和手机上的耗时未测。
 - 回答配对请求用 `respond_pairing_wait`：对方确认采用本圈后才返回；中途断开得到 `pairing_interrupted`。
 - 日志：桥接层的 tracing 过滤默认 `info` 加核心库的 `QUIET_LOG_DIRECTIVES`（压掉无网络时的 mDNS 告警）；
@@ -169,15 +169,15 @@ awaitingDirect / done / local / sourceUnavailable / failed`。界面对每一种
 - 核心库的 `waiting_peer` 在界面上显示为 `queued`（界面没有单独的"等成员上线"状态）。
 - `start` 幂等；同一数据目录第二次 `start_shared` 拿到同一个节点。
 
-### 数据目录、下载目录、密钥
+### 数据目录、密钥
 
-**2026-11-16 起收到的文件存在应用内部**（`<数据目录>/files/`，见第 11 节），下表"下载目录"一列只对旧版本收到的文件有意义。
+收到的文件存在应用内部（`<数据目录>/files/`，见第 11 节）。
 
-| | 数据目录 | 下载目录（旧版本；已取消） | 设备私钥保护 |
-|---|---|---|---|
-| Windows | `%LOCALAPPDATA%\FerryBeam`（已知文件夹 API） | 用户"下载"已知文件夹 `\FerryBeam` | DPAPI（当前用户，附加熵 `ferrybeam identity key v1`），`rust/src/keys.rs` |
-| Android | `files/ferrybeam`（应用私有） | `/storage/emulated/0/Download/FerryBeam` | Keystore：`KeyVault.kt` 在 Keystore 里生成 AES-256-GCM 包裹密钥，用它加密一个随机 32 字节 KEK 存在 `files/kek.bin`；启动时 Kotlin 解出 KEK 经通道交给 Rust，Rust 用 ChaCha20-Poly1305 封装身份密钥（`identity.key` = `FBK1` + `FBS1` + nonce + 密文）。Keystore 不可用时退回核心库的 `PlainKeyProtector`（日志里有告警） |
-| `--data-dir=PATH` | `PATH` | `PATH\downloads`（不污染用户的下载目录） | 同平台 |
+| | 数据目录 | 设备私钥保护 |
+|---|---|---|
+| Windows | `%LOCALAPPDATA%\FerryBeam`（已知文件夹 API） | DPAPI（当前用户，附加熵 `ferrybeam identity key v1`），`rust/src/keys.rs` |
+| Android | `files/ferrybeam`（应用私有） | Keystore：`KeyVault.kt` 在 Keystore 里生成 AES-256-GCM 包裹密钥，用它加密一个随机 32 字节 KEK 存在 `files/kek.bin`；启动时 Kotlin 解出 KEK 经通道交给 Rust，Rust 用 ChaCha20-Poly1305 封装身份密钥（`identity.key` = `FBK1` + `FBS1` + nonce + 密文）。Keystore 不可用时退回核心库的 `PlainKeyProtector`（日志里有告警） |
+| `--data-dir=PATH` | `PATH` | 同平台 |
 
 Android 清单加了 `android:allowBackup="false"`：设备身份不应随备份恢复到别的设备（`kek.bin` 离开 Keystore 也解不开）。
 
@@ -193,7 +193,7 @@ Android 清单加了 `android:allowBackup="false"`：设备身份不应随备份
 | 4 | 完成的文件不带"最后走的路径" | 已提供 `done_path`，桥接层的临时记忆已删除 |
 | 5 | 无网络时 mDNS 告警刷屏 | 应用已在日志过滤里加 `QUIET_LOG_DIRECTIVES`；手机无网络时的效果未实测（手机锁屏期间没有断网条件） |
 | 8 | 安全重做后强杀续传变慢（观察） | `e2e_windows.ps1` 第二阶段两次都通过，但 B 重启后续传要 16–17 秒（重做前 4 秒）：发送方 A 在 B 被强杀后把旧连接报告为 `relay`（`upload aborted … via=relay`、`peer … is relay`），约 9 秒后才回到 `direct`，期间按发送方执行的中转策略不发字节。同一台电脑上不可能真的走中转，和第 3 项的线索一致，转核心负责人 |
-| 7 | 核心库安全重做（60a7c33）之后 | 桥接层补 `SendPreparing`；旧数据目录不兼容（见上）；`leave_circle` / 被移除后时间线保留；中转策略改由发送方执行（条目的"等待直连 / 需要确认"可能来自发送方的判定）；移除设备在极少数情况下会让本机也需要重新配对（确认框文案已说明） |
+| 7 | 核心库安全重做（60a7c33）之后 | 桥接层补 `SendPreparing`；`leave_circle` / 被移除后时间线保留；中转策略改由发送方执行（条目的"等待直连 / 需要确认"可能来自发送方的判定）；移除设备在极少数情况下会让本机也需要重新配对（确认框文案已说明） |
 | 6 | 发送方没有上传进度 | 已提供 `UploadProgress` / `uploads()`，应用已接上（前台服务）；Android 上的效果未实测 |
 
 ### 连接设置与用词：面向不懂技术的用户（2026-11-16）
@@ -202,24 +202,26 @@ Android 清单加了 `android:allowBackup="false"`：设备身份不应随备份
 
 **设置页**：只有一行"连接方式：自动（推荐）——FerryBeam 会自动选择最快的方式连接你的设备。"高级设置默认折叠，里面是：
 
-- 连接服务器：自动（默认）/ FerryBeam 官方中转 / iroh 公共中转 / 自定义中转（地址校验 + "测试连接"，探测 `GET /generate_204`，先 HTTPS 后 HTTP 80）/ 不连接，仅局域网。"自动"= 构建参数 `FB_OFFICIAL_RELAY` 非空就用官方，否则用 iroh 公共中转。官方未开通时那一项显示"尚未开通"且不能选。
+- 连接服务器：自动（默认）/ FerryBeam 官方中转 / iroh 公共中转 / 自定义中转（地址校验 + "测试连接"，探测 `GET /generate_204`，先 HTTPS 后 HTTP 80）/ 不连接，仅局域网。"自动"= 中转设置为"没有选过"（核心 `relay = default`），由核心库决定；应用目前没有给核心库配置默认中转，所以实际是 iroh 公共中转（"官方 → 自定义 → iroh 公共按序探测"的新设计另行实现）。官方未开通时那一项显示"尚未开通"且不能选。
 - 文件经慢速线路（中转）传输：自动（默认）/ 每次先问我 / 不允许，只在直连时传。
 - 信箱与推送服务器地址。
 
 高级设置的值不是默认时，"连接方式"显示"自定义"并提供"恢复默认"。切换会重启网络端点、连接断开几秒；有传输在进行时先确认。界面组件：`ui/settings/connection_settings.dart`（`ConnectionSection`、`ServerChoice`、`SlowLineChoice`；`ServerChoice` 不依赖设置页，可放进以后的首次启动页）。
 
-**与核心库的对应**（`backend/connection_choice.dart`；核心库未改）：
+**与核心库的对应**（`backend/connection_choice.dart`）：
 
-| 连接服务器 | 文件经慢速线路 | 核心 `relay_policy` | 核心 `relay_url` | 应用自己记的（`<数据目录>/ui-prefs.json`） |
-|---|---|---|---|---|
-| 自动 | 自动 | `default` | 官方地址（已开通）或空 | — |
-| 官方 / iroh 公共 | … | … | 官方地址 / 空 | `explicitServer`：区分"手选的"和"自动选中的同一个" |
-| 自定义 | … | … | 用户地址 | — |
-| 任一 | 每次先问我 | `default` | （同上） | `slowLineRule = askLarge`（与"自动"同为 `default`，只能由应用区分） |
-| 任一 | 不允许 | `direct_only` | （同上） | — |
-| 不连接，仅局域网 | （记住的值） | `offline` | 保持原值 | `slowLineRule`：切回联网时恢复 |
+| 连接服务器 | 文件经慢速线路 | 核心 `relay_policy` | 核心 `relay` | 核心 `server_url` | 应用自己记的（`<数据目录>/ui-prefs.json`） |
+|---|---|---|---|---|---|
+| 自动 | 自动 | `default` | `default`（没有选过） | 不变 | — |
+| 官方 | … | … | `custom`：官方地址 | 官方服务端 | — |
+| iroh 公共 | … | … | `iroh_public` | 不变 | — |
+| 自定义 | … | … | `custom`：用户地址 | 不变 | — |
+| 任一 | 每次先问我 | `default` | （同上） | （同上） | `slowLineRule = askLarge`（与"自动"同为 `default`，只能由应用区分） |
+| 任一 | 不允许 | `direct_only` | （同上） | （同上） | — |
+| 不连接，仅局域网 | （记住的值） | `offline` | 保持原值 | 不变 | `slowLineRule`：切回联网时恢复 |
 
-反推覆盖核心能存的所有组合（含命令行端或旧版本写下的）：`offline` 一律是"仅局域网"；非官方的地址一律是"自定义"；官方已开通时空地址是"iroh 公共"。组件测试 `test/connection_choice_test.dart` 对每种组合做往返。
+反推覆盖核心能存的所有组合（含命令行端写下的）：`offline` 一律是"仅局域网"；`default` 一律是"自动"；`custom` 等于官方地址是"官方"，否则是"自定义"。
+新设备（包括"清除本机数据并重新开始"后）的中转设置就是"没有选过"，即"自动"，不按是否新装另作处理。组件测试 `test/connection_choice_test.dart` 对每种组合做往返。
 
 旧设计 → 新设计：
 
@@ -237,7 +239,7 @@ Android 清单加了 `android:allowBackup="false"`：设备身份不应随备份
 - 超过上限 → `confirm_relay(false)`，条目显示"这个文件太大，当前线路传不了。把两台设备连到同一个 Wi-Fi 就能传，到时会自动开始。"按 `docs/core-api.md` 5.6，`confirm_relay(false)` 后状态为 `WaitingDirect`，路径变直连后核心库自动开始（读文档得出；FakeBackend 组件测试模拟了这一点；**真实核心库上未实测**，同一台电脑上造不出中转路径）。
 - 官方服务地址：正式构建要带 `--dart-define-from-file=config/official.json`（`app/config/official.json` 里是
   `FB_OFFICIAL_RELAY=https://relay.ferrybeam.com`、`FB_OFFICIAL_SERVER=https://api.ferrybeam.com`），这样"自动"才会用官方中转和服务端；
-  不带时"FerryBeam 官方中转"显示为"尚未开通"、自动模式用 iroh 公共中转。带测试钩子的构建**不要**带它，免得测试设备登记到正式服务端
+  不带时"FerryBeam 官方中转"显示为"尚未开通"、自动模式用 iroh 公共中转且不连服务端。带测试钩子的构建**不要**带它，免得测试设备登记到正式服务端
   （服务端有 `MAX_DEVICES` 上限）。
 - 上限取值：`backend/relay_limits.dart` 的 `relayFileLimit`（可替换的取值来源）；默认实现 `BuildRelayFileLimit` 读构建参数 `FB_RELAY_MAX_FILE_MB`（默认 100）。官方中转与 iroh 公共中转都按此上限（都是限速共享线路）；自定义中转不设上限。以后改由服务端下发时只换这个取值来源。提示文字的句子结构允许在末尾追加一个操作入口（以后的升级入口），本次没有任何付费相关文字。
 - "每次先问我"时才出现询问（文字含大小和预计时间：用最近一次中转传输的实测速度，没有就说"较长时间"）；"不允许"时条目显示"正在等待更快的线路……按你的设置，文件只在两台设备能直接连接时传"，并有"更改设置"一步跳到设置页。
@@ -264,7 +266,6 @@ Android 清单加了 `android:allowBackup="false"`：设备身份不应随备份
 
 | 核心库变化 | 应用 |
 |---|---|
-| 数据库格式 v4，不迁移 | 沿用"清除本机数据并重新开始"（`storage`） |
 | `Circle.leaving: bool` | 桥接 `FbCircle.leaving` → `Circle.leaving`；时间线顶部常驻提示，发送框和"添加文件"拒绝发送（提示条） |
 | 删除 `not_synced` | 文案 `errNotSynced` 删除 |
 | 新增仅事件错误码 `not_recognized`、`member_forked`（message 里带设备 id 前 10 位十六进制） | `AppController.alert`（`CircleAlert`：`RemovedAlert` / `NotRecognizedAlert` / `ForkedAlert`）→ 时间线顶部提示条（`_CircleBanner`）；`member_forked` 按前 10 位匹配成员，匹配到就给"一步移除" |
@@ -405,7 +406,7 @@ B 上线开始接收，`.fbpart` 超过 30% 时强杀 B、再启动 B，等它�
 命令行端（默认 `target\release\ferrybeam.exe`）以 `run` 常驻，`ticket` 出票据；图形端 `--join=` 加入，命令行端 `requests` / `accept`；
 然后双方各发一段文字和一个文件（25 MB / 30 MB），比 SHA-256。
 
-两个脚本按 `<数据目录>\files\received\<作者>-<序号>\<名字>` 找收到的文件和 `.fbpart`（找不到时回落到旧的 `downloads\`）。
+两个脚本按 `<数据目录>\files\received\<作者>-<序号>\<名字>` 找收到的文件和 `.fbpart`。
 
 ### 收到的文件（Windows）：`tool/e2e_windows_files.ps1`
 
@@ -637,11 +638,10 @@ Android 截图用 `adb exec-out screencap -p`（只在 FerryBeam 处于前台时
 ## 7. 与规格的偏离
 
 1. 事件多了 `CircleChanged`（规格未列；核心库已提供）。
-2. Android 上分享进来的文件先复制到 `cache/outbox/` 再发送（规格第 5 节是"只引用不复制"），原因是 `content://` 授权只在 Activity 存活期间有效。outbox **没有清理**（待办）。
-3. 设置页"下载目录"在 Android 上只读（固定 `Download/FerryBeam`，规格即如此）；Windows 可改。
-4. 规格要求"Android 用 Keystore 保护密钥"：做法是 Keystore 包裹一个 KEK，KEK 由 Kotlin 解出后交给 Rust 封装身份密钥（见第 3 节），
+2. Android 上分享进来的文件先复制到 `cache/outbox/` 再发送（规格第 5 节是"只引用不复制"），原因是 `content://` 授权只在 Activity 存活期间有效。清理见第 11 节。
+3. 规格要求"Android 用 Keystore 保护密钥"：做法是 Keystore 包裹一个 KEK，KEK 由 Kotlin 解出后交给 Rust 封装身份密钥（见第 3 节），
    不是由 Rust 回调 Kotlin。效果等价（离开这台设备的 Keystore 就解不开），且避免在 tokio 线程上调 JNI。
-5. `handle_push` 的 `payload` 由 `RustBackend` 编成 JSON 字符串交给核心库（核心库目前返回 `unsupported`，界面也未调用）。
+4. `handle_push` 的 `payload` 由 `RustBackend` 编成 JSON 字符串交给核心库（核心库目前返回 `unsupported`，界面也未调用）。
 
 ## 8. 交接清单
 
@@ -657,9 +657,8 @@ Android 截图用 `adb exec-out screencap -p`（只在 FerryBeam 处于前台时
 | 数据映射单元测试 | 已验证 | `test/rust_mapping_test.dart` 20 个用例 |
 | 应用默认用 `RustBackend`，`--backend=fake` 切回演示 | 已验证 | 组件测试仍用 FakeBackend |
 | Windows：DPAPI 密钥保护 | 已验证 | `identity.key` 内容为 `FBK1` + DPAPI 头 `01000000d08c9ddf…`；重启后同一身份；`cargo test` 往返 |
-| Windows：数据目录 / 下载目录 | 已验证 | `%LOCALAPPDATA%\FerryBeam`；设置页显示 `C:\Users\…\Downloads\FerryBeam`（截图未入库，测试后已删除该目录） |
+| Windows：数据目录 | 已验证 | `%LOCALAPPDATA%\FerryBeam` |
 | Android：Keystore 包裹的 KEK | 已验证 | `files/kek.bin`（60 字节）+ `identity.key` = `FBK1FBS1…`；冷启动多次身份不变 |
-| Android：下载到 `Download/FerryBeam` | 已验证 | 三个文件落在 `/sdcard/Download/FerryBeam/` 且哈希一致 |
 | 适配修复后的核心库（`done_path`、`UploadProgress` / `uploads()`、`respond_pairing_wait`、`QUIET_LOG_DIRECTIVES`、新错误码文案） | 已验证（Windows / 测试）| 端到端测试新增断言：发送方收到 `upload … done`、`uploads()` 为空、完成条目 `via=direct`；`e2e_windows.ps1` 日志里有 `upload done … via=direct`。映射测试 21 个、确定性测试文件 1 个。Android 上传时保持前台服务：**未验证**（手机锁屏） |
 | `shutdown()` 后可立即删除数据目录 | 已验证 | 端到端测试 `tearDownAll` |
 
@@ -671,7 +670,7 @@ Android 截图用 `adb exec-out screencap -p`（只在 FerryBeam 处于前台时
 | 配对请求对话框 | 已验证（本次修了布局） | 之前在对话框里被拉伸成整屏高的白板（`PairingRequestCard` 的 `Column` 缺 `mainAxisSize.min`），截图 `windows-e2e-A-pairing-request.png` |
 | 粘贴票据加入 | 部分验证 | 错误票据 → "这不是 FerryBeam 的票据" 已在真机上看到；正确票据的**粘贴**没走通，原因是 `adb shell input text` 经过手机上的中文输入法，`:` 被换成全角、重复字母被吞。真正加入用的是 `fb_args --join=` |
 | 扫码配对 | 已写未验证 | 相机页从未在真机上打开 |
-| 改名、移除、删除条目、改下载目录、改服务器地址 | 已写未验证（删除经核心库端到端测试） | 需手点 |
+| 改名、移除、删除条目、改服务器地址 | 已写未验证（删除经核心库端到端测试） | 需手点 |
 | 组件测试 | 已验证 | `test/app_test.dart` 9 个用例 |
 
 已知的小问题（未修）：窄窗口桌面版输入提示略挤；文字链接不可点；添加设备对话框在对方加入后不会自动关闭（Windows 截图里可见）；
@@ -786,9 +785,8 @@ release 速度（Windows → 手机 120 MiB 15.5 MiB/s；手机 → Windows 110 
 现在 `pickFiles`（`lib/platform/real_platform_services.dart`）再把它**移**进 `cache/outbox/p<微秒>/<名字>`（同一分区，是改名），
 删掉 file_selector 留下的空文件夹；移失败就原地发送。Kotlin 的 `nodeEnvironment` 返回 `outboxDir = cache/outbox`，
 于是 `AppController` 在 Android 上也有 `Outbox`（`lib/state/outbox.dart`，iOS 的那一套，没有另写）：
-发送时核心库 `send_files_moving` 把文件移进 `files/sent/`，outbox 里只剩空文件夹；每次启动清掉没有条目指向、一小时内没改动的文件夹
-（空文件夹、发送失败留下的副本、旧版本直接从这里发出且条目已删的副本）；本机删除条目时删它的副本；"重新开始"清空 outbox。
-旧版本留在 `cache/<uuid>/` 下的副本不在 outbox 里，不清（缓存目录，系统空间紧张时会清）。
+发送时核心库 `send_files_moving` 把文件移进 `files/sent/`，outbox 里只剩空文件夹；每次启动清掉一小时内没改动的文件夹
+（空文件夹、发送失败留下的副本；一小时的间隔保护正在准备发送的副本）；"重新开始"清空 outbox。
 单元测试 `test/outbox_test.dart` 加了 Android 路径的用例；**真机上"+"选文件后移进 outbox、启动清理的效果未验证**（选文件要人点屏幕，release 包不能 `run-as` 看缓存目录）。
 
 ### 对外入口逐项检查（安全审查后）
@@ -902,7 +900,7 @@ tool/make_icons_macos.swift     按 macOS 图标网格画应用图标（与 Wind
 - **目录名**：`Info.plist` 的 `FBDirectoryName` 缺失或不是单纯的名字（空、以 `.` 开头、含 `/` 或 `..`）时，正式版回落为
   `FerryBeam`，其他 Bundle ID 回落为 `FerryBeam-<Bundle ID>`，不会落到正式版的目录。
 - **带钩子的构建是单独的 `dev` 风味**：Xcode 方案 `dev`、配置 `Debug-dev / Release-dev / Profile-dev`，
-  Bundle ID `app.ferrybeam.dev`、显示名 "FerryBeam Dev"、文件夹名 `FerryBeam-dev`（数据目录与下载目录），
+  Bundle ID `app.ferrybeam.dev`、显示名 "FerryBeam Dev"、数据目录的文件夹名 `FerryBeam-dev`，
   钥匙串服务名随 Bundle ID 变。所以带钩子的包读不到正式版的 KEK（访问列表只信任 `app.ferrybeam` 的指定要求），
   也不会和正式版互相"交接"。Dart 侧：macOS 上带钩子却不是 `dev` 风味（`appFlavor`）的构建一启动就退出（退出码 78）。
 - **收到的文件的隔离属性**：核心库给收到的文件和为它们新建的文件夹打 `com.apple.quarantine`（`0081`，见 `docs/core-api.md` 11.5a）。
@@ -916,8 +914,8 @@ tool/make_icons_macos.swift     按 macOS 图标网格画应用图标（与 Wind
 - **网络变化**：`NWPathMonitor` 发现网络状态或接口集合变化（启动时那一次不算），等 0.5 秒合并抖动后，
   用 `dlsym` 调桥接库导出的 `ferrybeam_network_changed`，通知所有活着的节点（和 Android 的 JNI 入口同一做法，
   不经过 Dart，界面在不在都行）。iroh 在 macOS 上本身也监听路由变化，这一层是补充。
-- **数据目录与下载目录**：`~/Library/Application Support/FerryBeam`（核心库建为 0700，`identity.key` 0600）、
-  `~/Downloads/FerryBeam`；设备名取系统的"电脑名称"（`Host.current().localizedName`）。`--data-dir=PATH` 时下载到 `PATH/downloads`（同 Windows）。
+- **数据目录**：`~/Library/Application Support/FerryBeam`（核心库建为 0700，`identity.key` 0600），收到的文件在其中的 `files/`；
+  设备名取系统的"电脑名称"（`Host.current().localizedName`）。
 - **本地网络权限与局域网发现**：`Info.plist` 有 `NSLocalNetworkUsageDescription`（英文 / 简体中文：
   "FerryBeam 会在同一个网络里把内容直接传给你的其他设备，更快，也不经过外网。"）和 `NSBonjourServices = _ferrybeam._udp`。
   核心库的 mDNS 用 `iroh-mdns-address-lookup 0.6.1`（底层 `swarm-discovery 0.6.6`），服务名 `ferrybeam`，
@@ -1049,7 +1047,7 @@ tool/build_test_hooks_ios.sh    构建正式包和带钩子的 dev 包，检查�
 tool/make_icons_ios.swift       iOS 应用图标（与其他平台同一图形，满版、无透明通道）
 test/ios_test_paths_test.dart   iosTestPaths 的单元测试
 test/app_test.dart              pumpApp 加 ios 参数；新增"iOS 设置页显示'文件'里的位置"组件测试
-lib/state/outbox.dart           outbox 副本的清理（删除条目、重新开始、启动时清无主副本）；控制器 AppController(outboxDir:) 调用
+lib/state/outbox.dart           outbox 副本的清理（重新开始、启动时清一小时前的副本）；控制器 AppController(outboxDir:) 调用
 test/outbox_test.dart、test/app_controller_test.dart   Outbox 单元测试、控制器层面的清理测试
 ```
 
@@ -1058,8 +1056,8 @@ test/outbox_test.dart、test/app_controller_test.dart   Outbox 单元测试、�
 | 项 | iOS 上 |
 |---|---|
 | 数据目录 | `Library/Application Support/FerryBeam`（0700，不进备份），"文件"App 看不到 |
-| 下载目录 | （已取消，2026-11-16 起收到的文件存在数据目录的 `files/received/`，见第 11 节）原为 `Documents`，"文件"App 里是"我的 iPhone › FerryBeam" |
-| 发出的文件 | 从照片或"文件"选中后移进 `Library/Caches/outbox/<n>/<原文件名>`；删除条目、重新开始、启动时清理（见 docs/ios.md） |
+| 收到的文件 | 数据目录的 `files/received/`（见第 11 节） |
+| 发出的文件 | 从照片或"文件"选中后移进 `Library/Caches/outbox/<n>/<原文件名>`，发送时核心库再移进 `files/sent/`；重新开始、启动时清理（见 docs/ios.md） |
 | 身份私钥 | `identity.key` 68 字节 `FBK1FBS1…`，KEK 在钥匙串（服务名 `<Bundle ID>.identity-kek`，账户 `v1`，访问组 `365SB2575S.<Bundle ID>`） |
 | 设备名 | `UIDevice.current.name`，iOS 16 起即"iPhone" |
 | 局域网发现 | 关闭（`enable_mdns = false`），原因见 `docs/ios.md` |
@@ -1086,7 +1084,6 @@ xcrun devicectl device process launch --device $DEV --terminate-existing app.fer
 
 - Flutter 在 iOS 上不把进程参数交给 `main(args)`；dev 风味的 Swift 读 `ProcessInfo` 经通道交给 Dart，正式包里没有这段代码。
 - **相对路径一律相对于应用的数据容器**（`NSHomeDirectory()`；`$HOME` 在 iOS 应用里为空，工作目录是 `/`）。
-  带 `--data-dir` 时下载在 `<data-dir>/downloads`。
 - 取回 / 推入文件：
   `xcrun devicectl device copy from --device $DEV --domain-type appDataContainer --domain-identifier app.ferrybeam.dev --source Documents/fbtest/A.log --destination ./A.log`，
   推入用 `copy to`。**推入的文件要放进应用自己建过的目录**：devicectl 新建的目录应用写不进去（`Permission denied`）。
@@ -1143,7 +1140,6 @@ xcrun devicectl device process launch --device $DEV --terminate-existing app.fer
 | 导出后 | 保存 / 另存为 / 拖出成功后调 `mark_exported`；文件超过 100 MB 时弹"已保存。要从 FerryBeam 里删除这个文件，腾出 X 空间吗？"（保留 / 从 FerryBeam 删除 → `delete_stored`） |
 | 设置 › 存储空间（`ui/settings/storage_section.dart`） | "FerryBeam 占用了 X"、文件数、设备剩余空间；说明"收到的文件保存在 FerryBeam 里……"；两个按钮"清理 30 天前的文件""清理所有已保存过的文件"：先 `cleanup(dry_run)` 算出"可以腾出 X"，二次确认后才清理；没有可清理的直接提示。原来的"文件保存位置"一行去掉 |
 | 提醒 | `storage_usage` 的 `over_limit`（5 GiB）或 `low_space`（剩余不足 10%）为真时，时间线顶部出现一次提示（去清理 / 知道了）。"只提醒一次"记在 `<数据目录>/ui-storage.json`，条件解除后清掉记录，再次满足会再提醒一次。核心库的 `storage_warning` 事件只用来触发重读 |
-| 旧版本存到"下载"目录的文件（`internal = false`） | 电脑上保留"在文件夹中显示"；不走系统预览、不能另存为 / 拖出（不在内部目录） |
 | 手机发送 | "+"选的文件、Android 分享进来的文件都是应用自己的缓存副本，改用 `send_files_moving`（核心库移进内部）；电脑和测试钩子 `--send-file` 仍用 `send_files` |
 
 ### 11.2 平台能力（`PlatformServices` 新增，输入是一个本地文件路径）
@@ -1178,7 +1174,7 @@ xcrun devicectl device process launch --device $DEV --terminate-existing app.fer
 所以这个提供者的地址分享回 FerryBeam 会被拒。带 `--data-dir` 的测试实例数据目录不在 `files/ferrybeam` 下，FileProvider 给不出地址，预览会失败（只影响测试）。
 
 **iOS 权限**：新增 `NSPhotoLibraryAddUsageDescription`（只写入，中英文）。`UIFileSharingEnabled` / `LSSupportsOpeningDocumentsInPlace`
-**已去掉**（主管决定）："文件"App 里不再出现 FerryBeam 文件夹，暴露面更小；旧版本留在 `Documents` 里的文件不管；导出走"存储到文件"不受影响。
+**已去掉**（主管决定）："文件"App 里不再出现 FerryBeam 文件夹，暴露面更小；导出走"存储到文件"不受影响。
 
 **"清除本机数据 / 作为新设备重新开始"**（老板决定，所有平台一致）：收到的文件随数据目录一起删除，不移动、不保留。
 确认框统一文案"这台设备上 FerryBeam 保存的记录、设置和收到的文件都会被删除，无法恢复。已经保存到其他地方的文件不受影响。
@@ -1199,7 +1195,6 @@ Windows 程序文件不打开、未下载的文件点了不动、手机发送走
 - 电脑"另存为"用系统保存对话框（可改名、可确认覆盖）+ 原生复制 + `mark_exported`，不用核心库的 `export`（主管同意）。
 - **待办（主管决定本轮不做）**：多个文件一次保存 / 按文件夹（`rel_path`）整体导出；导出大文件的进度；iPad 上把文件拖出；
   iOS 分享菜单里"存储到文件"不记为"已保存过"；
-  Android 旧版本存在 `Download/FerryBeam` 的外部文件在手机上不能预览、没有操作按钮；
   Windows 拖出后补发 `WM_LBUTTONUP` 的效果未验证（需要人拖）。
 
 ### 11.4 构建与本机验证（2026-11-16，接上 core-storage 的桥接层之后）
@@ -1219,7 +1214,7 @@ Windows 程序文件不打开、未下载的文件点了不动、手机发送走
 
 **编译**：在 Mac 上写的 Windows 原生代码（`received_files.cpp`、`desktop_integration.cpp` 的改动、`main.cpp` 的 `OleInitialize`）在 Windows 上第一次编译就通过
 （runner 以 `/W4 /WX` 编译，无警告）。`flutter analyze` 无问题；`flutter test` 起初 2 个失败，都是 `lib/state/outbox.dart` 的 `sweep` 拿
-`Directory.list` 的结果（Windows 上用 `\` 拼接）与 `<root>/<名字>` 比较，已改为按文件夹名比较（只有 iOS 用到 outbox，不影响其他平台）。
+`Directory.list` 的结果（Windows 上用 `\` 拼接）与 `<root>/<名字>` 比较，已改为按文件夹名比较（只有手机用到 outbox，不影响其他平台）。
 
 **"来自网络"标记（Mark of the Web）**
 
@@ -1231,7 +1226,6 @@ Windows 程序文件不打开、未下载的文件点了不动、手机发送走
 | 拖出的副本 | 资源管理器复制时连同备用数据流一起复制 | 内部文件已带标记；拖到 FAT32 / exFAT 上会丢失（系统行为，未验证） |
 
 **应用层不得给内部文件补写标记**：写备用数据流会改变文件修改时间（实测），核心库随后会认为本机这份被改过、不再提供给其他成员。
-所以旧版本收到、没有标记的内部文件不补标（开发期数据，发布前会清空）。
 
 **打开前的危险类型判断**（`windows/runner/file_safety.cpp`）：系统接口 `AssocIsDangerous`（系统内置的高危清单，加上注册表里标为"总是不安全"的类型）
 **或** FerryBeam 的名单（78 个扩展名：程序与安装包、cmd / PowerShell / WSH / mshta / Python / Git Bash 能执行的脚本、快捷方式与外壳文件、

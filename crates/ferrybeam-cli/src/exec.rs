@@ -9,8 +9,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ferrybeam_core::{
-    ConnState, DeviceId, ErrorCode, Event, FileState, ItemContent, ItemId, Node, RelayPolicy,
-    TimelineItem, UploadState,
+    ConnState, DeviceId, ErrorCode, Event, FileState, ItemContent, ItemId, Node, RelayChoice,
+    RelayPolicy, TimelineItem, UploadState,
 };
 use serde_json::{json, Value};
 use tokio::sync::Notify;
@@ -187,7 +187,11 @@ fn settings_human(s: &ferrybeam_core::Settings) -> String {
             Some(0) => "0（全部手动下载）".to_string(),
             Some(n) => human_size(n),
         },
-        s.relay_url.as_deref().unwrap_or("（默认）"),
+        match &s.relay {
+            RelayChoice::Default => "自动",
+            RelayChoice::IrohPublic => "iroh 公共中转",
+            RelayChoice::Custom(url) => url,
+        },
         s.server_url.as_deref().unwrap_or("（无）"),
     )
 }
@@ -523,7 +527,7 @@ pub async fn execute(node: &Node, cmd: Command, ctx: &Ctx) -> R {
         Command::Set {
             relay_policy,
             auto_download_limit,
-            relay_url,
+            relay,
             server_url,
         } => {
             let mut s = node.settings();
@@ -533,8 +537,8 @@ pub async fn execute(node: &Node, cmd: Command, ctx: &Ctx) -> R {
             if let Some(l) = auto_download_limit {
                 s.auto_download_limit = parse_limit(&l).map_err(CliError::usage)?;
             }
-            if let Some(u) = relay_url {
-                s.relay_url = optional_url(&u);
+            if let Some(r) = relay {
+                s.relay = parse_relay(&r);
             }
             if let Some(u) = server_url {
                 s.server_url = optional_url(&u);
@@ -566,6 +570,16 @@ pub async fn execute(node: &Node, cmd: Command, ctx: &Ctx) -> R {
 }
 
 /// `none` / empty → `None`.
+/// `default` / `iroh-public` / a relay url.
+fn parse_relay(r: &str) -> RelayChoice {
+    let t = r.trim();
+    match t.to_ascii_lowercase().replace('_', "-").as_str() {
+        "default" => RelayChoice::Default,
+        "iroh-public" => RelayChoice::IrohPublic,
+        _ => RelayChoice::Custom(t.to_string()),
+    }
+}
+
 fn optional_url(u: &str) -> Option<String> {
     let t = u.trim();
     if t.is_empty() || t.eq_ignore_ascii_case("none") {

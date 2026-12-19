@@ -125,7 +125,7 @@ class L10nZh extends L10n {
   String get preparingTitle => '正在准备发送';
 
   @override
-  String get startFailedStorage => '这台设备上保存的数据来自不兼容的旧版本，或者已经损坏，无法打开。';
+  String get startFailedStorage => '这台设备上保存的数据当前版本无法读取，或者已经损坏，无法打开。';
 
   @override
   String get startFailedKeychain =>

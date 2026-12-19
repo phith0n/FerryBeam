@@ -678,8 +678,8 @@ class ShareConfirmDialog extends StatelessWidget {
   }
 }
 
-/// The node could not start. For a data directory it cannot open (from an
-/// incompatible version, or damaged) it offers to clear it and start over.
+/// The node could not start. For a data directory it cannot open (a database
+/// this build cannot read, or damage) it offers to clear it and start over.
 class _StartFailed extends StatefulWidget {
   const _StartFailed({
     required this.error,

@@ -33,8 +33,8 @@ use crate::{
     ticket::PairingTicket,
     types::{
         Circle, CleanupReport, CleanupRule, ConnState, DeviceId, DeviceInfo, Event, FileState,
-        ItemContent, ItemId, Member, Platform, RelayPolicy, ServerStatus, Settings, StorageUsage,
-        TimelineItem, Upload,
+        ItemContent, ItemId, Member, Platform, RelayChoice, RelayPolicy, ServerStatus, Settings,
+        StorageUsage, TimelineItem, Upload,
     },
     xfer::{self, DownloadHandle},
 };
@@ -505,7 +505,10 @@ fn load_settings(store: &Store, cfg: &NodeConfig) -> Result<Settings> {
         None if cfg.platform.is_mobile() => Some(20 * 1024 * 1024),
         None => None,
     };
-    let relay_url = store.setting("relay_url")?;
+    let relay = store
+        .setting("relay")?
+        .map(|v| RelayChoice::from_stored(&v))
+        .unwrap_or_default();
     let server_url = match store.setting("server_url")? {
         Some(v) if v.is_empty() => None,
         Some(v) => Some(v),
@@ -514,7 +517,7 @@ fn load_settings(store: &Store, cfg: &NodeConfig) -> Result<Settings> {
     Ok(Settings {
         relay_policy,
         auto_download_limit,
-        relay_url,
+        relay,
         server_url,
     })
 }
@@ -526,7 +529,7 @@ fn save_settings(store: &Store, s: &Settings) -> Result<()> {
         .map(|l| l.to_string())
         .unwrap_or_else(|| "none".to_string());
     store.set_setting("auto_download_limit", Some(&limit))?;
-    store.set_setting("relay_url", s.relay_url.as_deref())?;
+    store.set_setting("relay", Some(s.relay.as_stored()))?;
     store.set_setting("server_url", Some(s.server_url.as_deref().unwrap_or("")))?;
     Ok(())
 }
@@ -1249,15 +1252,11 @@ impl Node {
     pub async fn set_settings(&self, settings: Settings) -> Result<()> {
         let inner = &self.inner;
         let mut new = settings;
-        if let Some(url) = &new.relay_url {
+        if let RelayChoice::Custom(url) = &new.relay {
             let url = url.trim();
-            if url.is_empty() {
-                new.relay_url = None;
-            } else {
-                url.parse::<iroh::RelayUrl>()
-                    .map_err(|_| Error::InvalidArgument("relay url is not a valid url".into()))?;
-                new.relay_url = Some(url.to_string());
-            }
+            url.parse::<iroh::RelayUrl>()
+                .map_err(|_| Error::InvalidArgument("relay url is not a valid url".into()))?;
+            new.relay = RelayChoice::Custom(url.to_string());
         }
         if let Some(url) = &new.server_url {
             let url = url.trim();
@@ -1278,7 +1277,7 @@ impl Node {
         server_link::settings_changed(inner);
         let offline_changed = (old.relay_policy == RelayPolicy::Offline)
             != (new.relay_policy == RelayPolicy::Offline);
-        if offline_changed || old.relay_url != new.relay_url {
+        if offline_changed || old.relay != new.relay {
             // Rebind on the node's own runtime, whichever runtime the caller
             // is on.
             let node = inner.clone();

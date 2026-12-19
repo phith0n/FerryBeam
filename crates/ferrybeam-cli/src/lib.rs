@@ -65,7 +65,7 @@ pub(crate) fn start_error(e: ferrybeam_core::Error, data_dir: &Path) -> CliError
         return CliError::new(
             ErrorCode::Storage.as_str(),
             format!(
-                "数据目录 {} 是旧版本留下的，与当前版本不兼容（不做迁移）。请删除整个目录后重新 `ferrybeam init`，并与其他设备重新配对。（{e}）",
+                "数据目录 {} 的数据库格式与当前版本不一致，无法打开。请删除整个目录后重新 `ferrybeam init`，并与其他设备重新配对。（{e}）",
                 data_dir.display()
             ),
             exit::FAILED,

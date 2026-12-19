@@ -1957,8 +1957,8 @@ fn waiting_area_is_bounded_in_bytes_and_drops_the_oldest_first() {
     assert_eq!(out.stashed_bytes, 0);
 }
 
-/// The statistics stay right when waiting operations are committed, and
-/// are rebuilt when a database is opened.
+/// The statistics stay right across a reopen and when waiting operations
+/// are committed.
 #[test]
 fn waiting_area_statistics_follow_commits_and_reopen() {
     let dir = tempfile::tempdir().unwrap();
@@ -1978,12 +1978,6 @@ fn waiting_area_statistics_follow_commits_and_reopen() {
     let (stats, real) = pending_totals(&a);
     assert_eq!(stats, real);
     assert_eq!(real.0, 5);
-    // Statistics written by an older build (or none at all) are recomputed.
-    a.store
-        .lock()
-        .unwrap()
-        .execute("DELETE FROM pending_stats", [])
-        .unwrap();
     a.store.close();
     let a = Dev {
         store: Store::open(&path, id).unwrap(),
@@ -2053,10 +2047,10 @@ fn kept_files_are_stored_relative_to_the_data_directory() {
     }
 }
 
-/// Older layouts are refused (not released yet: no upgrades), with a
-/// message that says what to do.
+/// A database with another layout is refused, with a message that says
+/// what to do.
 #[test]
-fn older_layouts_are_refused() {
+fn other_layouts_are_refused() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("ferrybeam.db");
     let id = DeviceId::from(SecretKey::generate().public());
@@ -2066,14 +2060,14 @@ fn older_layouts_are_refused() {
         store.close();
     }
     assert!(Store::open(&path, id).is_ok());
-    for old in [3, 4, 5] {
+    for other in [2, 99] {
         {
             let conn = Connection::open(&path).unwrap();
-            conn.pragma_update(None, "user_version", old).unwrap();
+            conn.pragma_update(None, "user_version", other).unwrap();
         }
         match Store::open(&path, id) {
             Err(Error::Storage(message)) => assert!(message.contains("delete the data directory")),
-            other => panic!("layout {old}: {other:?}"),
+            result => panic!("layout {other}: {result:?}"),
         }
     }
 }

@@ -11,8 +11,6 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_io.dart'
 import 'app.dart';
 import 'backend/backend.dart';
 import 'backend/fake_backend.dart';
-import 'backend/connection_choice.dart';
-import 'backend/relay_choice.dart';
 import 'backend/rust_backend.dart';
 import 'dev/flags.dart';
 import 'dev/test_hooks.dart';
@@ -121,25 +119,11 @@ Future<void> main(List<String> args) async {
     ),
   );
 
-  // A fresh install (no identity yet) starts on FerryBeam's own relay when
-  // the build names one; otherwise the core's default (iroh's public relays)
-  // stays. Existing installations keep whatever the user chose.
-  final freshInstall =
-      config.dataDir.isNotEmpty &&
-      !File('${config.dataDir}${Platform.pathSeparator}identity.key')
-          .existsSync();
   await controller.init(config);
   // Previews and exports only ever reach files below this directory; the
   // native side refuses anything else.
   final filesRoot = backend.filesRoot;
   if (filesRoot != null) await platform.setFilesRoot(filesRoot);
-  if (freshInstall && kOfficialRelay.isNotEmpty) {
-    // "Automatic" means the official relay in builds that have one.
-    await controller.updateConnection(
-      server: ServerMode.auto,
-      rule: SlowLineRule.auto,
-    );
-  }
 
   if (kTestHooks && options.hooks.any) {
     unawaited(
@@ -212,21 +196,20 @@ ExternalLibrary? _bridgeLibrary() {
   return null;
 }
 
-/// Where the node keeps its data and saves downloads, and how the identity
-/// key is protected:
+/// Where the node keeps its data (received files included, under `files/`)
+/// and how the identity key is protected:
 ///
-/// * Windows: `%LOCALAPPDATA%\FerryBeam`, downloads to the user's
-///   Downloads\FerryBeam (known folders, resolved in Rust); DPAPI in Rust.
-/// * Android: app-private `files/ferrybeam`, public `Download/FerryBeam`, and
-///   a Keystore-wrapped key-encryption key, all from Kotlin.
-/// * macOS: `~/Library/Application Support/FerryBeam`, `~/Downloads/FerryBeam`
-///   and a key-encryption key from the keychain, all from Swift. Without
-///   the key the node refuses to start (no unprotected fallback).
-/// * iOS: `Library/Application Support/FerryBeam` (excluded from backups),
-///   downloads into `Documents` (shown by the Files app), and a
-///   key-encryption key from the keychain, all from Swift. Without the key
-///   the node refuses to start.
-/// * `--data-dir=PATH`: that directory, downloads to `PATH/downloads`.
+/// * Windows: `%LOCALAPPDATA%\FerryBeam` (known folder, resolved in Rust);
+///   DPAPI in Rust.
+/// * Android: app-private `files/ferrybeam` and a Keystore-wrapped
+///   key-encryption key, both from Kotlin.
+/// * macOS: `~/Library/Application Support/FerryBeam` and a key-encryption
+///   key from the keychain, both from Swift. Without the key the node
+///   refuses to start (no unprotected key file).
+/// * iOS: `Library/Application Support/FerryBeam` (excluded from backups)
+///   and a key-encryption key from the keychain, both from Swift. Without
+///   the key the node refuses to start.
+/// * `--data-dir=PATH`: that directory.
 Future<_NodeEnvironment> _nodeEnvironment(
   RealPlatformServices platform,
   LaunchOptions options,

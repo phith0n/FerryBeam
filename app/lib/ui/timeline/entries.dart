@@ -173,7 +173,7 @@ Future<bool> _confirmDelete(BuildContext context) async {
 }
 
 /// What the context menu of an entry offers.
-enum _EntryAction { copy, save, openWith, reveal, delete }
+enum _EntryAction { copy, save, openWith, delete }
 
 /// The context menu of a timeline entry: right-click with a mouse (any
 /// platform), long-press with a finger. It holds everything the entry can
@@ -211,15 +211,6 @@ class _EntryContextMenuState extends State<_EntryContextMenu> {
     return item is FileItem && receivedFile(item) != null;
   }
 
-  /// A file an older version saved to the Downloads folder: it is the
-  /// user's already, so only point at it (computers).
-  String? _legacyPath(bool desktop) {
-    final item = widget.item;
-    if (!desktop || item is! FileItem) return null;
-    if (item.state != FileState.done || item.internal) return null;
-    return item.localPath;
-  }
-
   List<PopupMenuEntry<_EntryAction>> _entries(BuildContext context) {
     final l = L10n.of(context);
     final desktop = AppScope.platformOf(context).isDesktop;
@@ -250,8 +241,6 @@ class _EntryContextMenuState extends State<_EntryContextMenu> {
         ),
         entry(_EntryAction.openWith, Icons.open_in_new_rounded, l.fileOpenWith),
       ],
-      if (_legacyPath(desktop) != null)
-        entry(_EntryAction.reveal, Icons.folder_open_rounded, l.showInFolder),
       entry(_EntryAction.delete, Icons.delete_outline_rounded, l.delete),
     ];
   }
@@ -284,7 +273,6 @@ class _EntryContextMenuState extends State<_EntryContextMenu> {
 
   Future<void> _run(_EntryAction action) async {
     final item = widget.item;
-    final platform = AppScope.platformOf(context);
     switch (action) {
       case _EntryAction.copy:
         widget.onCopy?.call();
@@ -292,9 +280,6 @@ class _EntryContextMenuState extends State<_EntryContextMenu> {
         if (item is FileItem) await FileActions.save(context, item);
       case _EntryAction.openWith:
         if (item is FileItem) await FileActions.openWith(context, item);
-      case _EntryAction.reveal:
-        final path = _legacyPath(platform.isDesktop);
-        if (path != null) await platform.reveal(path);
       case _EntryAction.delete:
         final app = AppScope.read(context);
         if (await _confirmDelete(context)) await app.delete(item.id);

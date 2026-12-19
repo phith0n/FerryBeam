@@ -1987,10 +1987,8 @@ impl SseDecode for crate::api::node::FbDirs {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_dataDir = <Option<String>>::sse_decode(deserializer);
-        let mut var_downloadDir = <Option<String>>::sse_decode(deserializer);
         return crate::api::node::FbDirs {
             data_dir: var_dataDir,
-            download_dir: var_downloadDir,
         };
     }
 }
@@ -2237,11 +2235,13 @@ impl SseDecode for crate::api::node::FbSettings {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_relayPolicy = <String>::sse_decode(deserializer);
         let mut var_autoDownloadLimit = <Option<i64>>::sse_decode(deserializer);
+        let mut var_relay = <String>::sse_decode(deserializer);
         let mut var_relayUrl = <Option<String>>::sse_decode(deserializer);
         let mut var_serverUrl = <Option<String>>::sse_decode(deserializer);
         return crate::api::node::FbSettings {
             relay_policy: var_relayPolicy,
             auto_download_limit: var_autoDownloadLimit,
+            relay: var_relay,
             relay_url: var_relayUrl,
             server_url: var_serverUrl,
         };
@@ -2661,11 +2661,7 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::node::FbDevice> for crate::ap
 // Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::node::FbDirs {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
-        [
-            self.data_dir.into_into_dart().into_dart(),
-            self.download_dir.into_into_dart().into_dart(),
-        ]
-        .into_dart()
+        [self.data_dir.into_into_dart().into_dart()].into_dart()
     }
 }
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::node::FbDirs {}
@@ -2917,6 +2913,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::node::FbSettings {
         [
             self.relay_policy.into_into_dart().into_dart(),
             self.auto_download_limit.into_into_dart().into_dart(),
+            self.relay.into_into_dart().into_dart(),
             self.relay_url.into_into_dart().into_dart(),
             self.server_url.into_into_dart().into_dart(),
         ]
@@ -3076,7 +3073,6 @@ impl SseEncode for crate::api::node::FbDirs {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <Option<String>>::sse_encode(self.data_dir, serializer);
-        <Option<String>>::sse_encode(self.download_dir, serializer);
     }
 }
 
@@ -3264,6 +3260,7 @@ impl SseEncode for crate::api::node::FbSettings {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.relay_policy, serializer);
         <Option<i64>>::sse_encode(self.auto_download_limit, serializer);
+        <String>::sse_encode(self.relay, serializer);
         <Option<String>>::sse_encode(self.relay_url, serializer);
         <Option<String>>::sse_encode(self.server_url, serializer);
     }

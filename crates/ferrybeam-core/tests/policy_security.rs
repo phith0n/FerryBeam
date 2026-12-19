@@ -13,7 +13,7 @@ use common::*;
 use ferrybeam_core::{
     mailbox::{DeliveryError, DeliveryFuture, MailboxMessage},
     proto, ConnState, DeviceId, Error, Event, FileState, OfflineDelivery, PlainKeyProtector,
-    RelayPolicy, Settings, ALPN_SYNC, ALPN_XFER,
+    RelayChoice, RelayPolicy, Settings, ALPN_SYNC, ALPN_XFER,
 };
 use iroh::{
     endpoint::{presets, Connection},
@@ -154,7 +154,7 @@ async fn direct_only_holds_files_until_the_path_is_direct() {
     assert_eq!(b.file_state(id), Some(FileState::WaitingDirect));
     assert_eq!(b.bytes_done(id), 0);
     assert_eq!(a.debug_bytes_served(), 0, "no file byte left the sender");
-    let parts = part_files(&b.downloads());
+    let parts = part_files(&b.received_dir());
     assert!(parts
         .iter()
         .all(|p| std::fs::metadata(p).unwrap().len() == 0));
@@ -261,7 +261,7 @@ async fn path_change_mid_transfer_pauses_and_continues() {
     assert_eq!(b.bytes_done(id), paused_at, "nothing is read while paused");
     assert!(paused_at >= started && paused_at < total as u64);
     assert_eq!(
-        std::fs::metadata(&part_files(&b.downloads())[0])
+        std::fs::metadata(&part_files(&b.received_dir())[0])
             .unwrap()
             .len(),
         paused_at
@@ -624,13 +624,15 @@ async fn settings_persist_and_switching_to_offline_rebinds() {
 
     let defaults = a.settings();
     assert_eq!(defaults.relay_policy, RelayPolicy::Default);
+    assert_eq!(defaults.relay, RelayChoice::Default);
+    assert_eq!(defaults.server_url, None);
     assert_eq!(
         defaults.auto_download_limit, None,
         "desktop default: no limit"
     );
     assert!(matches!(
         a.set_settings(Settings {
-            relay_url: Some("not a url".into()),
+            relay: RelayChoice::Custom("not a url".into()),
             ..defaults.clone()
         })
         .await,
@@ -639,7 +641,7 @@ async fn settings_persist_and_switching_to_offline_rebinds() {
     let wanted = Settings {
         relay_policy: RelayPolicy::Offline,
         auto_download_limit: Some(5 * MB as u64),
-        relay_url: None,
+        relay: RelayChoice::IrohPublic,
         server_url: Some("https://fb.example".into()),
     };
     let mut b_events = b.events();

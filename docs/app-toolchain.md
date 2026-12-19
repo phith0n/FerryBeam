@@ -324,7 +324,7 @@ release 体积：arm64 单 ABI 的 release APK 52 MB；debug APK（三个 ABI、
 | 20 | PowerShell 里自定义函数 `R` / `Adb` 出怪错（`Invoke-History …`、调用深度溢出） | `r` 是 `Invoke-History` 的别名；函数名 `Adb` 与命令 `adb` 不区分大小写，函数里调 `adb` 会递归。改名或写 `adb.exe` |
 | 21 | Windows debug 包里仍能搜到钩子字符串 | debug 是 JIT，`kernel_blob.bin` 含全部源码；摇树只看 release（`data/app.so`、APK 的 `libapp.so`） |
 | 22 | 命令行端与图形端配对失败：`join failed code=protocol message=protocol error: operation must name its predecessor` | 命令行端二进制是核心库操作格式改变之前编的；核心库格式变了以后 `cargo build --release -p ferrybeam-cli` 重新编译再测 |
-| 23 | 核心库数据库格式不兼容、不迁移，旧数据目录启动报 `storage` | 应用启动页提供"清除本机数据并重新开始"；测试机手动删数据目录，手机 `pm clear app.ferrybeam` 后重新 `pm grant … POST_NOTIFICATIONS` |
+| 23 | 核心库数据库布局变了（发布前不迁移），已有的数据目录启动报 `storage` | 应用启动页提供"清除本机数据并重新开始"；测试机手动删数据目录，手机 `pm clear app.ferrybeam` 后重新 `pm grant … POST_NOTIFICATIONS` |
 
 ### 7.3 真机回归脚本的坑（2026-11-16）
 

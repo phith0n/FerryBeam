@@ -20,14 +20,13 @@ if (Test-Path $Work) { Remove-Item -Recurse -Force $Work }
 New-Item -ItemType Directory -Force "$Work\src" | Out-Null
 function Q([string]$s) { '"' + $s + '"' }
 # Where a received file (or its .fbpart) lives: <data>\files\received\
-# <author>-<seq>\<name> (docs/design.md 14.2); an older build's
-# <data>\downloads\<name> as a fallback. Returns a path even when nothing is
-# there yet (Test-Path tells).
+# <author>-<seq>\<name> (docs/design.md 14.2). Returns a path even when
+# nothing is there yet (Test-Path tells).
 function Get-Received([string]$Data, [string]$Name) {
   $hit = Get-ChildItem -Path "$Data\files\received" -Filter $Name -File -Recurse -ErrorAction SilentlyContinue |
     Where-Object { $_.Name -eq $Name } | Sort-Object FullName | Select-Object -First 1
   if ($hit) { return $hit.FullName }
-  "$Data\downloads\$Name"
+  "$Data\files\received\$Name"
 }
 function CliJson { param([Parameter(ValueFromRemainingArguments)] $rest)
   $out = & $Cli --data-dir "$Work\C" --json @rest

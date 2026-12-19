@@ -61,14 +61,13 @@ Write-Host "test files: $($small.Length) / $($big.Length) / $($back.Length) byte
 # argument that may contain a space is quoted here.
 function Q([string]$s) { '"' + $s + '"' }
 # Where a received file (or its .fbpart) lives: <data>\files\received\
-# <author>-<seq>\<name> (docs/design.md 14.2); an older build's
-# <data>\downloads\<name> as a fallback. Returns a path even when nothing is
-# there yet (Test-Path tells).
+# <author>-<seq>\<name> (docs/design.md 14.2). Returns a path even when
+# nothing is there yet (Test-Path tells).
 function Get-Received([string]$Data, [string]$Name) {
   $hit = Get-ChildItem -Path "$Data\files\received" -Filter $Name -File -Recurse -ErrorAction SilentlyContinue |
     Where-Object { $_.Name -eq $Name } | Sort-Object FullName | Select-Object -First 1
   if ($hit) { return $hit.FullName }
-  "$Data\downloads\$Name"
+  "$Data\files\received\$Name"
 }
 $common = @('--locale=zh', '--theme=light', '--window=1000x720', '--auto-download')
 if ($Policy) { $common += "--policy=$Policy" }

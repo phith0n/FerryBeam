@@ -43,10 +43,9 @@ use crate::{
     },
 };
 
-/// Layout of the database. Not released yet: an older layout is refused
-/// (the user deletes the data directory); the upgrade from layout 4 below
-/// is not used any more and goes in the clean-up before the release.
-const SCHEMA_VERSION: i64 = 6;
+/// Layout of the database. A database with any other layout is refused
+/// (the user deletes the data directory).
+const SCHEMA_VERSION: i64 = 1;
 
 const SCHEMA: &str = r#"
 CREATE TABLE meta (key TEXT PRIMARY KEY, value BLOB NOT NULL) WITHOUT ROWID;
@@ -197,13 +196,7 @@ CREATE TABLE peer_addrs (
     seen_ms INTEGER NOT NULL,
     PRIMARY KEY (device, addr)
 ) WITHOUT ROWID;
-"#;
-
-/// Tables added after schema version 1. Created with `IF NOT EXISTS` on
-/// every open instead of bumping `user_version`, so older builds of the
-/// library can still open the same database (they simply ignore the table).
-const SCHEMA_EXTRA: &str = r#"
-CREATE TABLE IF NOT EXISTS outbox (
+CREATE TABLE outbox (
     recipient BLOB NOT NULL,
     author BLOB NOT NULL,
     seq INTEGER NOT NULL,
@@ -213,40 +206,24 @@ CREATE TABLE IF NOT EXISTS outbox (
 -- Size of the waiting area per author (and in total, under the empty
 -- author), kept up to date by triggers so a limit check costs one lookup.
 -- `touched`: when an operation of the author was last put there.
-CREATE TABLE IF NOT EXISTS pending_stats (
+CREATE TABLE pending_stats (
     author BLOB PRIMARY KEY,
     n INTEGER NOT NULL,
     bytes INTEGER NOT NULL,
     touched INTEGER NOT NULL DEFAULT 0
 ) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS pending_stats_touched ON pending_stats (touched);
-CREATE TRIGGER IF NOT EXISTS pending_stats_ins AFTER INSERT ON pending BEGIN
+CREATE INDEX pending_stats_touched ON pending_stats (touched);
+CREATE TRIGGER pending_stats_ins AFTER INSERT ON pending BEGIN
     INSERT INTO pending_stats (author, n, bytes) VALUES (NEW.author, 1, length(NEW.payload))
         ON CONFLICT (author) DO UPDATE SET n = n + 1, bytes = bytes + excluded.bytes;
     INSERT INTO pending_stats (author, n, bytes) VALUES (x'', 1, length(NEW.payload))
         ON CONFLICT (author) DO UPDATE SET n = n + 1, bytes = bytes + excluded.bytes;
 END;
-CREATE TRIGGER IF NOT EXISTS pending_stats_del AFTER DELETE ON pending BEGIN
+CREATE TRIGGER pending_stats_del AFTER DELETE ON pending BEGIN
     UPDATE pending_stats SET n = n - 1, bytes = bytes - length(OLD.payload)
         WHERE author = OLD.author OR author = x'';
     DELETE FROM pending_stats WHERE author = OLD.author AND author != x'' AND n <= 0;
 END;
-"#;
-
-/// Layout 4 to 5: received files are kept inside the data directory
-/// (`docs/design.md` 14.4). Partial downloads of layout 4 live in the old
-/// download directory; they are discarded by `migrate_from_4`.
-#[allow(dead_code)] // see SCHEMA_VERSION
-const MIGRATE_4_TO_5: &str = r#"
-ALTER TABLE files ADD COLUMN stored_ms INTEGER;
-ALTER TABLE files ADD COLUMN exported_ms INTEGER;
-CREATE TABLE handed (
-    author BLOB NOT NULL,
-    seq INTEGER NOT NULL,
-    peer BLOB NOT NULL,
-    PRIMARY KEY (author, seq, peer)
-) WITHOUT ROWID;
-DELETE FROM settings WHERE key = 'download_dir';
 "#;
 
 /// Folder of the data directory that holds the files FerryBeam keeps
@@ -320,16 +297,6 @@ fn valid_part(part: &str) -> bool {
 fn is_internal_text(text: &str) -> bool {
     !Path::new(text).is_absolute()
 }
-
-/// Recomputes `pending_stats` from `pending` (at open: a database written by
-/// an older build has no statistics, or stale ones).
-const PENDING_STATS_REBUILD: &str = r#"
-DELETE FROM pending_stats;
-INSERT INTO pending_stats (author, n, bytes)
-    SELECT author, COUNT(*), COALESCE(SUM(length(payload)), 0) FROM pending GROUP BY author;
-INSERT INTO pending_stats (author, n, bytes)
-    SELECT x'', COUNT(*), COALESCE(SUM(length(payload)), 0) FROM pending;
-"#;
 
 /// One operation waiting to be mailed to a member.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -532,35 +499,6 @@ fn to_i64(v: u64) -> Result<i64> {
     i64::try_from(v).map_err(|_| Error::Protocol("number out of range".into()))
 }
 
-/// Upgrades a layout 4 database (see `MIGRATE_4_TO_5`). Partial downloads
-/// recorded by layout 4 are in the old download directory: they are deleted
-/// and those downloads start over inside the data directory. Completed
-/// files stay where they are and count as files outside FerryBeam.
-#[allow(dead_code)] // see SCHEMA_VERSION
-fn migrate_from_4(conn: &mut Connection) -> Result<()> {
-    let parts: Vec<String> = {
-        let mut stmt = conn.prepare("SELECT part_path FROM files WHERE part_path IS NOT NULL")?;
-        let rows = stmt.query_map([], |r| r.get(0))?;
-        rows.collect::<rusqlite::Result<Vec<_>>>()?
-    };
-    let tx = conn.transaction()?;
-    tx.execute_batch(MIGRATE_4_TO_5)?;
-    tx.execute(
-        "UPDATE files SET part_path = NULL, bytes_done = 0 WHERE part_path IS NOT NULL",
-        [],
-    )?;
-    tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-    tx.commit()?;
-    for part in parts {
-        let part = Path::new(&part);
-        if part.is_absolute() && part.extension().is_some_and(|e| e == "fbpart") {
-            let _ = std::fs::remove_file(part);
-        }
-    }
-    tracing::info!("database upgraded from layout 4 to 5");
-    Ok(())
-}
-
 fn path_to_text(p: &Path) -> Result<String> {
     p.to_str()
         .map(str::to_owned)
@@ -644,17 +582,10 @@ impl Store {
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             tx.commit()?;
         } else if version != SCHEMA_VERSION {
-            // Not released yet: no migration from earlier layouts.
             return Err(Error::Storage(format!(
                 "the database has an incompatible layout (version {version}, expected {SCHEMA_VERSION}); \
                  delete the data directory to start over"
             )));
-        }
-        conn.execute_batch(SCHEMA_EXTRA)?;
-        {
-            let tx = conn.transaction()?;
-            tx.execute_batch(PENDING_STATS_REBUILD)?;
-            tx.commit()?;
         }
         Ok(Self {
             conn: Mutex::new(Some(conn)),

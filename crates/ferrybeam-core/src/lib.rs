@@ -47,8 +47,8 @@ pub use mailbox::{DeliveryError, MailboxMessage, NoDelivery, OfflineDelivery};
 pub use node::{EventStream, Node, PairingRequestInfo, MAX_FILES_PER_SEND, MAX_TIMELINE_PAGE};
 pub use types::{
     Circle, CircleId, CleanupReport, CleanupRule, ConnState, DeviceId, DeviceInfo, Event, FileItem,
-    FileState, ItemContent, ItemId, Member, Platform, RelayPolicy, ServerStatus, Settings,
-    StorageUsage, TimelineItem, Upload, UploadState,
+    FileState, ItemContent, ItemId, Member, Platform, RelayChoice, RelayPolicy, ServerStatus,
+    Settings, StorageUsage, TimelineItem, Upload, UploadState,
 };
 pub use wire::{ALPN_PAIR, ALPN_SYNC, ALPN_XFER};
 

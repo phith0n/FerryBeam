@@ -281,9 +281,7 @@ class MacSide(Side):
         # (docs/design.md 14.2); the .fbpart sits next to the final name.
         base = self.root / self.inst
         hits = sorted((base / "files" / "received").glob(f"*/{name}"))
-        if hits:
-            return hits[-1]
-        return base / "downloads" / name  # layout before 14.2
+        return hits[-1] if hits else base / "files" / "received" / name
 
     def file_size(self, name: str) -> int:
         p = self._dl(name)
@@ -714,7 +712,7 @@ class IosSide(Side):
             return local.read_text(encoding="utf-8").strip() or None
         return None
 
-    # --- received files: <data dir>/downloads unless the hook says otherwise
+    # --- received files: <data dir>/files/received unless the hook says otherwise
     def _dl_rel(self, name: str) -> str:
         saved = self.saved_path(name)
         if saved and self.home and saved.startswith(self.home):

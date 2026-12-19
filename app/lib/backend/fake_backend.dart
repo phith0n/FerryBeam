@@ -87,8 +87,6 @@ class FakeBackend implements FerryBeamBackend {
     _settings = NodeSettings(
       relayPolicy: RelayPolicy.standard,
       autoDownloadLimit: mobile ? relayConfirmThresholdBytes : null,
-      relayUrl: config.relayUrl,
-      serverUrl: config.serverUrl,
     );
     _root = mobile
         ? '/data/user/0/app.ferrybeam/files/ferrybeam/files'
@@ -502,13 +500,11 @@ class FakeBackend implements FerryBeamBackend {
   /// the automatic download limit.
   /// A file from [fromId] that has already been downloaded, received at
   /// [at] (default now). For tests of what can be done with received files.
-  /// [internal] false: saved to the Downloads folder by an older version.
   ItemId simulateReceivedFile(
     String fromId,
     String name,
     int size, {
     DateTime? at,
-    bool internal = true,
   }) {
     final id = _nextId(fromId);
     final separator = _root.contains('\\') ? '\\' : '/';
@@ -522,8 +518,8 @@ class FakeBackend implements FerryBeamBackend {
         state: FileState.done,
         received: size,
         localPath: '$_root$separator$name',
-        internal: internal,
-        storedAt: internal ? at ?? _clock() : null,
+        internal: true,
+        storedAt: at ?? _clock(),
       ),
     );
     return id;

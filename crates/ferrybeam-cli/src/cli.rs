@@ -201,9 +201,9 @@ pub enum Command {
         /// 自动下载上限：字节数，可带 K/M/G 后缀；none = 不限；0 = 全部手动
         #[arg(long, value_parser = check_limit, value_name = "SIZE")]
         auto_download_limit: Option<String>,
-        /// 自建中转地址；none = 用默认中转
-        #[arg(long, value_name = "URL")]
-        relay_url: Option<String>,
+        /// 中转：default（自动）/ iroh-public（iroh 公共中转）/ 自建中转地址 https://…
+        #[arg(long, value_name = "default|iroh-public|URL")]
+        relay: Option<String>,
         /// 服务端地址（scheme://host[:port]）；none = 不使用服务端
         #[arg(long, value_name = "URL")]
         server_url: Option<String>,

@@ -28,7 +28,7 @@ use crate::{
     node::{lock, Inner},
     op::OpBody,
     pair, sync,
-    types::{ConnState, DeviceId, Event, RelayPolicy},
+    types::{ConnState, DeviceId, Event, RelayChoice, RelayPolicy},
     wire::{ALPN_PAIR, ALPN_SYNC, ALPN_XFER, CLOSE_OK, CLOSE_REMOVED},
     xfer::{self, XferConn},
 };
@@ -253,20 +253,19 @@ fn relay_mode(inner: &Inner) -> Result<RelayMode> {
         s.parse::<RelayUrl>()
             .map_err(|_| Error::InvalidArgument(format!("invalid relay url {s:?}")))
     };
-    if let Some(url) = &settings.relay_url {
-        return Ok(RelayMode::custom([parse(url)?]));
+    match &settings.relay {
+        RelayChoice::Custom(url) => Ok(RelayMode::custom([parse(url)?])),
+        RelayChoice::Default if !inner.cfg.default_relays.is_empty() => {
+            let urls = inner
+                .cfg
+                .default_relays
+                .iter()
+                .map(|s| parse(s))
+                .collect::<Result<Vec<_>>>()?;
+            Ok(RelayMode::custom(urls))
+        }
+        RelayChoice::Default | RelayChoice::IrohPublic => Ok(iroh::endpoint::default_relay_mode()),
     }
-    if !inner.cfg.default_relays.is_empty() {
-        let urls = inner
-            .cfg
-            .default_relays
-            .iter()
-            .map(|s| parse(s))
-            .collect::<Result<Vec<_>>>()?;
-        return Ok(RelayMode::custom(urls));
-    }
-    // Development default: iroh public relays.
-    Ok(iroh::endpoint::default_relay_mode())
 }
 
 fn builder(inner: &Inner, mode: &RelayMode) -> iroh::endpoint::Builder {

@@ -56,8 +56,7 @@ class LaunchOptions {
 
   /// `--data-dir=PATH` (or `FERRYBEAM_DATA_DIR`): run a separate node from
   /// this directory. On Windows this also skips the single-instance check
-  /// (done natively in `main.cpp`), so two instances can pair on one PC;
-  /// downloads then default to `PATH/downloads`.
+  /// (done natively in `main.cpp`), so two instances can pair on one PC.
   final String? dataDir;
 
   /// `--backend=fake` (or `FERRYBEAM_BACKEND=fake`): run on the in-memory

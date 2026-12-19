@@ -26,8 +26,9 @@ pub struct NodeConfig {
     /// of the `server_url` setting. Without a server url the node never
     /// talks to a server.
     pub server_url: Option<String>,
-    /// Default ("official") relay urls. Empty = iroh public relays, which is
-    /// the development default. A `relay_url` in the settings overrides this.
+    /// Default ("official") relay urls, used while the relay setting is
+    /// [`RelayChoice::Default`](crate::RelayChoice::Default). Empty = iroh
+    /// public relays, which is the development default.
     pub default_relays: Vec<String>,
     /// Protects the device secret key at rest.
     pub key_protector: Arc<dyn KeyProtector>,

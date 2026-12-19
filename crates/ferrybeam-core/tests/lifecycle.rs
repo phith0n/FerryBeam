@@ -341,7 +341,7 @@ async fn shutdown_releases_every_file_in_the_data_directory() {
     wait_download_progress(&mut b_events, id, 512 * KB as u64).await;
 
     // Receiver: database, partial file and download directory are free.
-    assert_eq!(part_files(&b.downloads()).len(), 1);
+    assert_eq!(part_files(&b.received_dir()).len(), 1);
     b.shutdown().await;
     std::fs::remove_dir_all(b.dir()).expect("receiver data directory can be deleted");
     assert!(matches!(b.device(), Err(Error::Shutdown)));

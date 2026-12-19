@@ -265,11 +265,6 @@ fn known_folder(id: &windows_sys::core::GUID) -> Option<std::path::PathBuf> {
 }
 
 #[cfg(windows)]
-pub(crate) fn known_folder_downloads() -> Option<std::path::PathBuf> {
-    known_folder(&windows_sys::Win32::UI::Shell::FOLDERID_Downloads)
-}
-
-#[cfg(windows)]
 pub(crate) fn known_folder_local_app_data() -> Option<std::path::PathBuf> {
     known_folder(&windows_sys::Win32::UI::Shell::FOLDERID_LocalAppData)
 }
@@ -300,7 +295,6 @@ mod tests {
 
     #[test]
     fn known_folders_resolve() {
-        assert!(super::known_folder_downloads().is_some());
         assert!(super::known_folder_local_app_data().is_some());
     }
 }

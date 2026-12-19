@@ -1,5 +1,5 @@
 //! Turning file names and relative paths announced by a peer into something
-//! that is safe to create inside the download directory.
+//! that is safe to create inside the received-files root.
 //!
 //! Names from the network are untrusted: they may contain path separators,
 //! `..`, control characters, characters that are illegal on Windows, or
@@ -145,11 +145,11 @@ pub fn sanitize_rel_dirs(rel_path: &str) -> Vec<String> {
         .collect()
 }
 
-/// Builds the directory a file item is saved into: `download_dir` plus the
+/// Builds the directory a file item is saved into: `received_root` plus the
 /// sanitized folders of `rel_path`. The result is always inside
-/// `download_dir`.
-pub fn target_dir(download_dir: &Path, rel_path: Option<&str>) -> PathBuf {
-    let mut dir = download_dir.to_path_buf();
+/// `received_root`.
+pub fn target_dir(received_root: &Path, rel_path: Option<&str>) -> PathBuf {
+    let mut dir = received_root.to_path_buf();
     if let Some(rel) = rel_path {
         for part in sanitize_rel_dirs(rel) {
             dir.push(part);
@@ -303,8 +303,8 @@ mod tests {
     }
 
     #[test]
-    fn target_dir_stays_inside_download_dir() {
-        let root = Path::new("/downloads");
+    fn target_dir_stays_inside_the_received_root() {
+        let root = Path::new("/received");
         for rel in [
             "../../x",
             "..\\..\\x",
@@ -324,9 +324,9 @@ mod tests {
 
     #[test]
     fn is_inside_rejects_parent_components() {
-        let root = Path::new("/downloads");
-        assert!(is_inside(root, Path::new("/downloads/a/b")));
-        assert!(!is_inside(root, Path::new("/downloads/../etc")));
+        let root = Path::new("/received");
+        assert!(is_inside(root, Path::new("/received/a/b")));
+        assert!(!is_inside(root, Path::new("/received/../etc")));
         assert!(!is_inside(root, Path::new("/other/a")));
     }
 

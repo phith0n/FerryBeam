@@ -1,19 +1,18 @@
-/// Which relay this device uses, as the settings page presents it.
+/// Which relay this device uses, as the settings page presents it, read
+/// from the relay setting (`NodeSettings.relayMode` / `relayUrl`):
 ///
-/// Nothing new is stored: the choice is read back from the saved relay
-/// address (`NodeSettings.relayUrl`):
-///
-/// * empty                         -> [RelayChoice.irohPublic] (the core's
-///   built-in default: iroh's public relays)
-/// * equal to [kOfficialRelay]     -> [RelayChoice.official]
-/// * anything else                 -> [RelayChoice.custom]
+/// * automatic (nothing chosen)         -> [RelayChoice.irohPublic] (the
+///   core's default: iroh's public relays)
+/// * iroh public                        -> [RelayChoice.irohPublic]
+/// * custom, equal to [kOfficialRelay]  -> [RelayChoice.official]
+/// * custom, anything else              -> [RelayChoice.custom]
 library;
 
 import 'models.dart';
 
 /// FerryBeam's own relay, set at build time
-/// (`--dart-define=FB_OFFICIAL_RELAY=https://…`). Empty until it is deployed;
-/// the settings page then shows the option as not available yet.
+/// (`--dart-define-from-file=config/official.json`). Empty in builds without
+/// it (test-hook builds); the settings page then does not offer it.
 const String kOfficialRelay = String.fromEnvironment('FB_OFFICIAL_RELAY');
 
 /// The server that goes with the official relay (mailbox / push), set the
@@ -34,24 +33,27 @@ String normalizeRelayUrl(String url) {
   return '${uri.scheme.toLowerCase()}://$host$port$path';
 }
 
-RelayChoice relayChoiceOf(
-  String? relayUrl, {
-  String official = kOfficialRelay,
-}) {
-  if (relayUrl == null || relayUrl.trim().isEmpty) {
-    return RelayChoice.irohPublic;
-  }
-  if (official.isNotEmpty &&
-      normalizeRelayUrl(relayUrl) == normalizeRelayUrl(official)) {
-    return RelayChoice.official;
-  }
-  return RelayChoice.custom;
-}
+/// True when [url] is the official relay of this build.
+bool isOfficialRelay(String url, {String official = kOfficialRelay}) =>
+    official.isNotEmpty &&
+    normalizeRelayUrl(url) == normalizeRelayUrl(official);
 
-/// The settings after picking [choice]. [custom] must already be valid
-/// ([validateRelayUrl]) when [choice] is [RelayChoice.custom]. Choosing the
-/// official relay also points the server address at the official server
-/// when one is configured; other choices leave the server address alone.
+RelayChoice relayChoiceOf(
+  NodeSettings settings, {
+  String official = kOfficialRelay,
+}) => switch (settings.relayMode) {
+  RelayMode.automatic || RelayMode.irohPublic => RelayChoice.irohPublic,
+  RelayMode.custom =>
+    isOfficialRelay(settings.relayUrl ?? '', official: official)
+        ? RelayChoice.official
+        : RelayChoice.custom,
+};
+
+/// The settings after picking [choice] by hand. [custom] must already be
+/// valid ([validateRelayUrl]) when [choice] is [RelayChoice.custom].
+/// Choosing the official relay also points the server address at the
+/// official server when one is configured; other choices leave the server
+/// address alone.
 NodeSettings withRelayChoice(
   NodeSettings settings,
   RelayChoice choice, {
@@ -59,7 +61,7 @@ NodeSettings withRelayChoice(
   String official = kOfficialRelay,
   String officialServer = kOfficialServer,
 }) => switch (choice) {
-  RelayChoice.irohPublic => settings.copyWith(clearRelayUrl: true),
+  RelayChoice.irohPublic => settings.copyWith(relayMode: RelayMode.irohPublic),
   RelayChoice.official =>
     officialServer.isEmpty
         ? settings.copyWith(relayUrl: official)

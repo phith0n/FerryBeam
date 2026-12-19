@@ -150,7 +150,7 @@ class L10nEn extends L10n {
 
   @override
   String get startFailedStorage =>
-      'The data saved on this device is from an older, incompatible version of FerryBeam, or it is damaged, so it cannot be opened.';
+      'The data saved on this device can\'t be read by this version of FerryBeam, or it is damaged, so it cannot be opened.';
 
   @override
   String get startFailedKeychain =>

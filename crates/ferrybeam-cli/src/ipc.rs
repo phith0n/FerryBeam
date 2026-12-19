@@ -10,7 +10,8 @@
 //! `{"hello":"<32 random bytes, hex>"}` and expects
 //! `{"proof":"<hex>"}` with `proof = BLAKE3-keyed(K, "server" || nonce)`,
 //! `K = BLAKE3-derive-key("ferrybeam cli ipc v1", token)`. Without a valid
-//! proof the client sends nothing more and removes the discovery file.
+//! proof the client sends nothing more and removes the discovery file. A
+//! connection whose first line is not a hello gets `unauthorized`.
 //!
 //! Then it sends one JSON line `{"token","command","sync_timeout"}`; the
 //! server checks the token (constant time) and answers with JSON lines
@@ -193,19 +194,26 @@ async fn serve_one(stream: TcpStream, token: &str, handler: Handler) -> std::io:
     if !read_line_limited(&mut rd, &mut line).await {
         return Ok(());
     }
-    // Handshake: prove that this process holds the token. (A client of an
-    // older version starts with the request right away.)
-    if let Ok(hello) = serde_json::from_slice::<Hello>(&line) {
-        let proof = Proof {
-            proof: proof_for(token, &hello.hello),
-        };
-        let mut answer = serde_json::to_vec(&proof).map_err(std::io::Error::other)?;
-        answer.push(b'\n');
-        wr.write_all(&answer).await?;
-        wr.flush().await?;
-        if !read_line_limited(&mut rd, &mut line).await {
-            return Ok(());
-        }
+    // Handshake: prove that this process holds the token. A client that
+    // does not start with it is refused.
+    let Ok(hello) = serde_json::from_slice::<Hello>(&line) else {
+        return write_reply(
+            &mut wr,
+            &Reply::Err {
+                error: unauthorized(),
+            },
+        )
+        .await;
+    };
+    let proof = Proof {
+        proof: proof_for(token, &hello.hello),
+    };
+    let mut answer = serde_json::to_vec(&proof).map_err(std::io::Error::other)?;
+    answer.push(b'\n');
+    wr.write_all(&answer).await?;
+    wr.flush().await?;
+    if !read_line_limited(&mut rd, &mut line).await {
+        return Ok(());
     }
     let req: Request = match serde_json::from_slice(&line) {
         Ok(r) => r,

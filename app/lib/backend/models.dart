@@ -264,8 +264,7 @@ class FileItem extends TimelineItem {
 
   /// [localPath] is inside FerryBeam's own storage (`<data dir>/files`):
   /// it can be previewed, saved elsewhere and cleaned up. False for a file
-  /// sent from a computer (the user's original) and for files an older
-  /// version saved to the Downloads folder.
+  /// sent from a computer (the user's original).
   final bool internal;
 
   /// When FerryBeam's copy appeared (download finished, or moved in).
@@ -384,14 +383,27 @@ class CleanupReport {
   final int keptForPeers;
 }
 
+/// Which relay servers the core uses.
+enum RelayMode {
+  /// Nothing chosen ("automatic"): the core's default.
+  automatic,
+
+  /// iroh's public relays, chosen explicitly.
+  irohPublic,
+
+  /// The relay at [NodeSettings.relayUrl].
+  custom,
+}
+
 @immutable
 class NodeSettings {
   const NodeSettings({
     required this.relayPolicy,
     required this.autoDownloadLimit,
+    this.relayMode = RelayMode.automatic,
     this.relayUrl,
     this.serverUrl,
-  });
+  }) : assert((relayMode == RelayMode.custom) == (relayUrl != null));
 
   final RelayPolicy relayPolicy;
 
@@ -399,28 +411,38 @@ class NodeSettings {
   /// limit; `0` means never download automatically.
   final int? autoDownloadLimit;
 
-  /// Self-hosted relay. `null` uses the default relay.
+  final RelayMode relayMode;
+
+  /// The relay for [RelayMode.custom]; `null` for the other modes.
   final String? relayUrl;
 
-  /// ferrybeam-server base URL. `null` uses the default.
+  /// ferrybeam-server base URL. `null` means no server.
   final String? serverUrl;
 
+  /// Passing [relayUrl] selects [RelayMode.custom]; passing another
+  /// [relayMode] drops the relay address.
   NodeSettings copyWith({
     RelayPolicy? relayPolicy,
     int? autoDownloadLimit,
     bool clearAutoDownloadLimit = false,
+    RelayMode? relayMode,
     String? relayUrl,
-    bool clearRelayUrl = false,
     String? serverUrl,
     bool clearServerUrl = false,
-  }) => NodeSettings(
-    relayPolicy: relayPolicy ?? this.relayPolicy,
-    autoDownloadLimit: clearAutoDownloadLimit
-        ? null
-        : (autoDownloadLimit ?? this.autoDownloadLimit),
-    relayUrl: clearRelayUrl ? null : (relayUrl ?? this.relayUrl),
-    serverUrl: clearServerUrl ? null : (serverUrl ?? this.serverUrl),
-  );
+  }) {
+    final mode = relayUrl != null
+        ? RelayMode.custom
+        : (relayMode ?? this.relayMode);
+    return NodeSettings(
+      relayPolicy: relayPolicy ?? this.relayPolicy,
+      autoDownloadLimit: clearAutoDownloadLimit
+          ? null
+          : (autoDownloadLimit ?? this.autoDownloadLimit),
+      relayMode: mode,
+      relayUrl: mode == RelayMode.custom ? (relayUrl ?? this.relayUrl) : null,
+      serverUrl: clearServerUrl ? null : (serverUrl ?? this.serverUrl),
+    );
+  }
 }
 
 /// Arguments of `Node::start` (design.md 8).
@@ -433,15 +455,11 @@ class NodeConfig {
     required this.dataDir,
     required this.deviceName,
     required this.platform,
-    this.serverUrl,
-    this.relayUrl,
   });
 
   final String dataDir;
   final String deviceName;
   final DevicePlatform platform;
-  final String? serverUrl;
-  final String? relayUrl;
 }
 
 /// A device asking to join through a pairing ticket (design.md 3.3).
