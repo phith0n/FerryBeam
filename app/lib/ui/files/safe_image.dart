@@ -13,6 +13,9 @@ const maxDecodePixels = 100 * 1000 * 1000;
 
 final _verdicts = <String, Future<bool>>{};
 
+/// The verdicts that have arrived, readable without waiting.
+final _settled = <String, bool>{};
+
 /// Replaces the check in widget tests, whose made-up paths do not exist.
 @visibleForTesting
 Future<bool> Function(String path)? debugSafeToDecode;
@@ -23,8 +26,18 @@ Future<bool> Function(String path)? debugSafeToDecode;
 Future<bool> safeToDecode(String path) {
   final override = debugSafeToDecode;
   if (override != null) return override(path);
-  return _verdicts.putIfAbsent(path, () => checkDecodable(path));
+  return _verdicts.putIfAbsent(path, () async {
+    final safe = await checkDecodable(path);
+    _settled[path] = safe;
+    return safe;
+  });
 }
+
+/// [safeToDecode]'s answer if it has arrived already, else null. Lets a
+/// picture that was checked before (its thumbnail was shown) be drawn in
+/// the very first frame instead of after a frame of placeholder.
+bool? knownSafeToDecode(String path) =>
+    debugSafeToDecode == null ? _settled[path] : null;
 
 /// The check itself, uncached.
 @visibleForTesting
@@ -47,46 +60,77 @@ Future<bool> checkDecodable(String path) async {
   }
 }
 
-/// [Image.file] behind [safeToDecode]: shows [fallback] while checking and
-/// when the picture is not safe to decode or fails to.
+/// What a picture's card on the timeline decodes: about 1.5 times the
+/// card's width in physical pixels. The viewer asks for the very same image
+/// (same key in Flutter's image cache), so it can show it at once while
+/// the full picture is decoded.
+ImageProvider thumbnailImage(String path, double devicePixelRatio) =>
+    ResizeImage.resizeIfNeeded(
+      (thumbnailWidth * devicePixelRatio * 1.5).round(),
+      null,
+      FileImage(File(path)),
+    );
+
+/// The width of a picture's thumbnail on its card, in logical pixels.
+const thumbnailWidth = 280.0;
+
+/// [image] (a picture file) behind [safeToDecode]: shows [placeholder]
+/// while checking, [fallback] when the picture is not safe to decode or
+/// fails to.
 class SafeImage extends StatelessWidget {
   const SafeImage({
     super.key,
     required this.path,
+    required this.image,
     required this.fallback,
+    this.placeholder,
     this.width,
     this.height,
     this.fit,
-    this.cacheWidth,
     this.semanticLabel,
+    this.frameBuilder,
   });
 
   final String path;
+  final ImageProvider image;
   final Widget fallback;
+
+  /// While the check runs; [fallback] when null.
+  final Widget? placeholder;
   final double? width;
   final double? height;
   final BoxFit? fit;
-  final int? cacheWidth;
   final String? semanticLabel;
+  final ImageFrameBuilder? frameBuilder;
+
+  Widget _image() => Image(
+    image: image,
+    width: width,
+    height: height,
+    fit: fit,
+    filterQuality: FilterQuality.medium,
+    gaplessPlayback: true,
+    semanticLabel: semanticLabel,
+    frameBuilder: frameBuilder,
+    errorBuilder: (context, error, _) => fallback,
+  );
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<bool>(
-      future: safeToDecode(path),
-      builder: (context, snapshot) {
-        if (snapshot.data != true) return fallback;
-        return Image.file(
-          File(path),
-          width: width,
-          height: height,
-          fit: fit,
-          cacheWidth: cacheWidth,
-          filterQuality: FilterQuality.medium,
-          gaplessPlayback: true,
-          semanticLabel: semanticLabel,
-          errorBuilder: (context, error, _) => fallback,
+    switch (knownSafeToDecode(path)) {
+      case true:
+        return _image();
+      case false:
+        return fallback;
+      case null:
+        return FutureBuilder<bool>(
+          future: safeToDecode(path),
+          builder: (context, snapshot) => switch (snapshot.data) {
+            true => _image(),
+            false => fallback,
+            null => placeholder ?? fallback,
+          },
         );
-      },
-    );
+    }
   }
 }

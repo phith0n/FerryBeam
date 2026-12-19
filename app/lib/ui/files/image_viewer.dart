@@ -1,5 +1,7 @@
+import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -8,18 +10,30 @@ import '../../l10n/gen/l10n.dart';
 import '../../theme/theme.dart';
 import '../format.dart';
 import '../scope.dart';
+import '../timeline/entry_actions.dart';
+import '../widgets/action_menu.dart';
 import 'file_actions.dart';
 import 'file_kind.dart';
 import 'safe_image.dart';
+
+/// The [Hero] tag a picture's thumbnail on the timeline shares with the
+/// viewer, so opening zooms the picture out of its thumbnail and closing
+/// puts it back.
+Object pictureHeroTag(ItemId id) => ('picture', id);
 
 /// Full-screen picture viewer: pinch or scroll to zoom, double-tap to zoom
 /// in and out, swipe (or the arrow buttons and keys on a computer) to move
 /// between the pictures on the timeline. A single tap on the picture closes
 /// it, unless it is zoomed in (then a tap is most likely the end of looking
-/// around, and closing would lose the place).
+/// around, and closing would lose the place); on a touch screen a swipe up
+/// or down closes it too. Right-click or long-press opens the picture's
+/// menu (the same actions as its "…" on the timeline).
 ///
-/// Decoding uses Flutter's own image codecs only; a picture they cannot
-/// read offers the system's viewer instead.
+/// Opening is instant: the picture grows out of its thumbnail showing the
+/// thumbnail's already decoded image, and the sharp one replaces it as soon
+/// as it is decoded (off the UI thread). Decoding uses Flutter's own image
+/// codecs only; a picture they cannot read offers the system's viewer
+/// instead.
 class ImageViewer extends StatefulWidget {
   const ImageViewer({super.key, required this.initial});
 
@@ -28,12 +42,16 @@ class ImageViewer extends StatefulWidget {
   static Future<void> show(BuildContext context, FileItem item) =>
       Navigator.of(context).push(
         PageRouteBuilder<void>(
-          opaque: true,
-          transitionDuration: const Duration(milliseconds: 160),
-          reverseTransitionDuration: const Duration(milliseconds: 120),
+          // The timeline stays visible behind the black, which fades in
+          // while the picture flies; a swipe away fades it out again.
+          opaque: false,
+          transitionDuration: const Duration(milliseconds: 220),
+          reverseTransitionDuration: const Duration(milliseconds: 180),
           pageBuilder: (context, _, _) => ImageViewer(initial: item.id),
-          transitionsBuilder: (context, animation, _, child) =>
-              FadeTransition(opacity: animation, child: child),
+          transitionsBuilder: (context, animation, _, child) => FadeTransition(
+            opacity: CurvedAnimation(parent: animation, curve: Curves.easeOut),
+            child: child,
+          ),
         ),
       );
 
@@ -51,18 +69,56 @@ List<FileItem> viewableImages(List<TimelineItem> items) => [
       item,
 ];
 
-class _ImageViewerState extends State<ImageViewer> {
+/// The longest side the sharp picture is decoded at: about twice the
+/// screen's size, enough detail to zoom in without holding a 50-megapixel
+/// bitmap in memory.
+int _fullSide(MediaQueryData view) {
+  final longSide = math.max(view.size.width, view.size.height);
+  return math.min(4096, longSide * view.devicePixelRatio * 2).round();
+}
+
+/// The sharp picture, at most [side] pixels wide and high (both are
+/// bounded, so a very tall picture is not decoded at full height).
+ImageProvider _fullImage(String path, int side) => ResizeImage(
+  FileImage(File(path)),
+  width: side,
+  height: side,
+  policy: ResizeImagePolicy.fit,
+);
+
+/// How far a swipe up or down has to go (or how fast) to close.
+const _dismissDistance = 120.0;
+const _dismissVelocity = 800.0;
+
+class _ImageViewerState extends State<ImageViewer>
+    with SingleTickerProviderStateMixin {
   PageController? _pages;
   late ItemId _current = widget.initial;
   bool _zoomed = false;
   final _focus = FocusNode();
 
+  /// Swipe to close (touch screens): how far the picture has been dragged,
+  /// and the spring that brings it back when the swipe was too short.
+  double _drag = 0;
+  int _pointers = 0;
+  late final AnimationController _dragBack =
+      AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 180),
+      )..addListener(
+        () => setState(() => _drag = _dragFrom * (1 - _dragBack.value)),
+      );
+  double _dragFrom = 0;
+
   @override
   void dispose() {
     _pages?.dispose();
     _focus.dispose();
+    _dragBack.dispose();
     super.dispose();
   }
+
+  void _close() => Navigator.of(context).maybePop();
 
   void _go(List<FileItem> images, int delta) {
     final index = images.indexWhere((f) => f.id == _current);
@@ -73,6 +129,42 @@ class _ImageViewerState extends State<ImageViewer> {
       duration: const Duration(milliseconds: 220),
       curve: Curves.easeOutCubic,
     );
+  }
+
+  /// Starts decoding the pictures either side, so swiping to them shows
+  /// them sharp at once.
+  void _warmNeighbours(List<FileItem> images, int index) {
+    final side = _fullSide(MediaQuery.of(context));
+    for (final i in [index - 1, index + 1]) {
+      if (i < 0 || i >= images.length) continue;
+      final path = viewablePath(images[i])!;
+      if (knownSafeToDecode(path) == true) {
+        precacheImage(_fullImage(path, side), context, onError: (_, _) {});
+      }
+    }
+  }
+
+  void _menu(FileItem item, Rect anchor) => showActionMenu(
+    context,
+    anchor: anchor,
+    actions: entryActions(context, item),
+  );
+
+  void _dragUpdate(DragUpdateDetails details) {
+    // Two fingers are a pinch, not a swipe.
+    if (_pointers > 1) return;
+    _dragBack.stop();
+    setState(() => _drag += details.delta.dy);
+  }
+
+  void _dragEnd(DragEndDetails details) {
+    final velocity = details.primaryVelocity ?? 0;
+    if (_drag.abs() > _dismissDistance || velocity.abs() > _dismissVelocity) {
+      _close();
+      return;
+    }
+    _dragFrom = _drag;
+    _dragBack.forward(from: 0);
   }
 
   @override
@@ -88,14 +180,23 @@ class _ImageViewerState extends State<ImageViewer> {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) Navigator.of(context).maybePop();
         });
-        return const ColoredBox(color: Colors.black);
+        return const SizedBox.shrink();
       }
       index = 0;
       _current = images.first.id;
     }
-    _pages ??= PageController(initialPage: index);
+    if (_pages == null) {
+      _pages = PageController(initialPage: index);
+      final first = index;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _warmNeighbours(images, first);
+      });
+    }
     final item = images[index];
     final received = receivedFile(item) != null;
+    final height = MediaQuery.sizeOf(context).height;
+    // 0 at rest, 1 when the picture has been dragged half the screen away.
+    final away = (_drag.abs() / (height / 2)).clamp(0.0, 1.0);
 
     const iconColor = Colors.white;
     final bar = Material(
@@ -109,7 +210,7 @@ class _ImageViewerState extends State<ImageViewer> {
               IconButton(
                 tooltip: l.close,
                 color: iconColor,
-                onPressed: () => Navigator.of(context).maybePop(),
+                onPressed: _close,
                 icon: const Icon(Icons.close_rounded),
               ),
               const SizedBox(width: 4),
@@ -138,7 +239,7 @@ class _ImageViewerState extends State<ImageViewer> {
                   ],
                 ),
               ),
-              if (received) ...[
+              if (received)
                 IconButton(
                   tooltip: desktop ? l.fileSaveAs : l.fileSave,
                   color: iconColor,
@@ -147,13 +248,15 @@ class _ImageViewerState extends State<ImageViewer> {
                     desktop ? Icons.save_alt_rounded : Icons.download_rounded,
                   ),
                 ),
-                IconButton(
-                  tooltip: l.fileOpenWith,
+              Builder(
+                builder: (button) => IconButton(
+                  key: const ValueKey('image-viewer-more'),
+                  tooltip: l.moreActions,
                   color: iconColor,
-                  onPressed: () => FileActions.openWith(context, item),
-                  icon: const Icon(Icons.open_in_new_rounded),
+                  onPressed: () => _menu(item, globalRectOf(button)),
+                  icon: const Icon(Icons.more_horiz_rounded),
                 ),
-              ],
+              ),
               const SizedBox(width: 4),
             ],
           ),
@@ -167,17 +270,38 @@ class _ImageViewerState extends State<ImageViewer> {
           ? const NeverScrollableScrollPhysics()
           : const PageScrollPhysics(),
       itemCount: images.length,
-      onPageChanged: (i) => setState(() {
-        _current = images[i].id;
-        _zoomed = false;
-      }),
+      onPageChanged: (i) {
+        setState(() {
+          _current = images[i].id;
+          _zoomed = false;
+        });
+        _warmNeighbours(images, i);
+      },
       itemBuilder: (context, i) => _ZoomableImage(
         key: ValueKey(images[i].id),
         item: images[i],
         onZoomChanged: (zoomed) {
           if (zoomed != _zoomed) setState(() => _zoomed = zoomed);
         },
-        onClose: () => Navigator.of(context).maybePop(),
+        onClose: _close,
+        onMenu: (at) => _menu(images[i], at & Size.zero),
+      ),
+    );
+
+    // Swipe up or down to close, with a finger only (a mouse drag or a
+    // trackpad is not a swipe), and not while zoomed in (then a drag pans).
+    final swipeable = Listener(
+      onPointerDown: (_) => _pointers++,
+      onPointerUp: (_) => _pointers--,
+      onPointerCancel: (_) => _pointers--,
+      child: GestureDetector(
+        supportedDevices: const {PointerDeviceKind.touch},
+        onVerticalDragUpdate: _zoomed ? null : _dragUpdate,
+        onVerticalDragEnd: _zoomed ? null : _dragEnd,
+        child: Transform.translate(
+          offset: Offset(0, _drag),
+          child: Transform.scale(scale: 1 - away * 0.2, child: pages),
+        ),
       ),
     );
 
@@ -195,52 +319,59 @@ class _ImageViewerState extends State<ImageViewer> {
           icon: Icon(icon),
         );
 
+    final chrome = 1 - away;
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
             _go(images, -1),
         const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
             _go(images, 1),
-        const SingleActivator(LogicalKeyboardKey.escape): () =>
-            Navigator.of(context).maybePop(),
+        const SingleActivator(LogicalKeyboardKey.escape): _close,
       },
       child: Focus(
         focusNode: _focus,
         autofocus: true,
         child: Scaffold(
           key: const ValueKey('image-viewer'),
-          backgroundColor: Colors.black,
+          backgroundColor: Colors.black.withValues(alpha: 1 - away * 0.9),
           body: Stack(
             children: [
-              Positioned.fill(child: pages),
-              Positioned(left: 0, right: 0, top: 0, child: bar),
-              if (desktop && images.length > 1) ...[
+              Positioned.fill(child: swipeable),
+              if (chrome > 0) ...[
                 Positioned(
-                  left: 12,
+                  left: 0,
+                  right: 0,
                   top: 0,
-                  bottom: 0,
-                  child: Center(
-                    child: arrow(
-                      Icons.chevron_left_rounded,
-                      l.imagePrevious,
-                      -1,
-                      index > 0,
+                  child: Opacity(opacity: chrome, child: bar),
+                ),
+                if (desktop && images.length > 1) ...[
+                  Positioned(
+                    left: 12,
+                    top: 0,
+                    bottom: 0,
+                    child: Center(
+                      child: arrow(
+                        Icons.chevron_left_rounded,
+                        l.imagePrevious,
+                        -1,
+                        index > 0,
+                      ),
                     ),
                   ),
-                ),
-                Positioned(
-                  right: 12,
-                  top: 0,
-                  bottom: 0,
-                  child: Center(
-                    child: arrow(
-                      Icons.chevron_right_rounded,
-                      l.imageNext,
-                      1,
-                      index < images.length - 1,
+                  Positioned(
+                    right: 12,
+                    top: 0,
+                    bottom: 0,
+                    child: Center(
+                      child: arrow(
+                        Icons.chevron_right_rounded,
+                        l.imageNext,
+                        1,
+                        index < images.length - 1,
+                      ),
                     ),
                   ),
-                ),
+                ],
               ],
             ],
           ),
@@ -256,6 +387,7 @@ class _ZoomableImage extends StatefulWidget {
     required this.item,
     required this.onZoomChanged,
     required this.onClose,
+    required this.onMenu,
   });
 
   final FileItem item;
@@ -263,6 +395,9 @@ class _ZoomableImage extends StatefulWidget {
 
   /// A single tap while not zoomed in.
   final VoidCallback onClose;
+
+  /// Right-click or long-press, at this global position.
+  final ValueChanged<Offset> onMenu;
 
   @override
   State<_ZoomableImage> createState() => _ZoomableImageState();
@@ -279,6 +414,27 @@ class _ZoomableImageState extends State<_ZoomableImage>
   TapDownDetails? _doubleTap;
   bool _zoomed = false;
 
+  late final String _path = viewablePath(widget.item)!;
+
+  /// Whether the picture may be decoded here; null while that is checked
+  /// (only for a picture whose thumbnail was never shown).
+  late bool? _safe = knownSafeToDecode(_path);
+
+  ImageProvider? _thumb;
+  ImageProvider? _full;
+
+  /// What [_thumb] and [_full] were made for: device pixel ratio and
+  /// [_fullSide].
+  (double, int)? _madeFor;
+  final List<(ImageStream, ImageStreamListener)> _streams = [];
+  bool _resolving = false;
+
+  /// The picture's width and height, from whichever of the two images is
+  /// decoded first: the box the picture is laid out in has exactly its
+  /// shape, which is what lets it grow out of a cropped thumbnail.
+  Size? _shape;
+  bool _failed = false;
+
   @override
   void initState() {
     super.initState();
@@ -287,10 +443,76 @@ class _ZoomableImageState extends State<_ZoomableImage>
       final animation = _zoomAnimation;
       if (animation != null) _transform.value = animation.value;
     });
+    if (_safe == null) {
+      safeToDecode(_path).then((safe) {
+        if (!mounted) return;
+        setState(() => _safe = safe);
+        if (safe) _resolve();
+      });
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_safe == true) _resolve();
+  }
+
+  /// Asks for both images. A thumbnail already shown on the timeline is in
+  /// Flutter's image cache, so its size arrives right here, before the
+  /// first frame.
+  void _resolve() {
+    final view = MediaQuery.of(context);
+    final madeFor = (view.devicePixelRatio, _fullSide(view));
+    if (madeFor == _madeFor) return;
+    _madeFor = madeFor;
+    _unlisten();
+    final thumb = _thumb = thumbnailImage(_path, madeFor.$1);
+    final full = _full = _fullImage(_path, madeFor.$2);
+    final configuration = createLocalImageConfiguration(context);
+    _resolving = true;
+    _listen(thumb.resolve(configuration), ImageStreamListener(_onImage));
+    _listen(
+      full.resolve(configuration),
+      ImageStreamListener(
+        _onImage,
+        onError: (_, _) {
+          if (mounted) setState(() => _failed = true);
+        },
+      ),
+    );
+    _resolving = false;
+  }
+
+  void _listen(ImageStream stream, ImageStreamListener listener) {
+    stream.addListener(listener);
+    _streams.add((stream, listener));
+  }
+
+  void _onImage(ImageInfo info, bool _) {
+    final shape = Size(
+      info.image.width.toDouble(),
+      info.image.height.toDouble(),
+    );
+    info.dispose();
+    if (_shape != null) return;
+    if (_resolving) {
+      _shape = shape;
+    } else if (mounted) {
+      setState(() => _shape = shape);
+    }
+  }
+
+  void _unlisten() {
+    for (final (stream, listener) in _streams) {
+      stream.removeListener(listener);
+    }
+    _streams.clear();
   }
 
   @override
   void dispose() {
+    _unlisten();
     _transform.dispose();
     _animation.dispose();
     super.dispose();
@@ -322,16 +544,57 @@ class _ZoomableImageState extends State<_ZoomableImage>
     _animation.forward(from: 0);
   }
 
+  /// The thumbnail's image under the sharp one; the sharp one shows once
+  /// decoded. [fit] is [BoxFit.cover] inside a box of the picture's own
+  /// shape (so nothing is cut), [BoxFit.contain] while the shape is not
+  /// known yet.
+  Widget _picture(BoxFit fit) => Stack(
+    fit: StackFit.expand,
+    children: [
+      Image(
+        image: _thumb!,
+        fit: fit,
+        filterQuality: FilterQuality.medium,
+        gaplessPlayback: true,
+        errorBuilder: (_, _, _) => const SizedBox.shrink(),
+      ),
+      Image(
+        image: _full!,
+        fit: fit,
+        filterQuality: FilterQuality.medium,
+        gaplessPlayback: true,
+        semanticLabel: widget.item.displayName,
+        frameBuilder: (context, child, frame, synchronous) =>
+            frame == null && !synchronous ? const SizedBox.shrink() : child,
+        errorBuilder: (_, _, _) => const SizedBox.shrink(),
+      ),
+    ],
+  );
+
   @override
   Widget build(BuildContext context) {
-    final path = viewablePath(widget.item)!;
-    final view = MediaQuery.of(context);
-    // Decode at most about twice the screen's size: enough detail to zoom
-    // in, without holding a 50-megapixel bitmap in memory.
-    final longSide = math.max(view.size.width, view.size.height);
-    final decodeWidth = math
-        .min(4096, longSide * view.devicePixelRatio * 2)
-        .round();
+    final Widget content;
+    if (_safe == false || _failed) {
+      content = _Unreadable(item: widget.item);
+    } else if (_safe == null || _thumb == null) {
+      content = const SizedBox.expand();
+    } else {
+      content = LayoutBuilder(
+        builder: (context, box) {
+          final shape = _shape;
+          if (shape == null) {
+            return _hero(SizedBox.expand(child: _picture(BoxFit.contain)));
+          }
+          final fitted = applyBoxFit(BoxFit.contain, shape, box.biggest);
+          return Center(
+            child: SizedBox.fromSize(
+              size: fitted.destination,
+              child: _hero(_picture(BoxFit.cover)),
+            ),
+          );
+        },
+      );
+    }
     // A single tap waits out the double-tap window first, so a double tap
     // only zooms and never closes. Drags (panning, swiping to the next
     // picture) and pinches are not taps.
@@ -342,22 +605,33 @@ class _ZoomableImageState extends State<_ZoomableImage>
       },
       onDoubleTapDown: (details) => _doubleTap = details,
       onDoubleTap: _toggleZoom,
+      onSecondaryTapUp: (details) => widget.onMenu(details.globalPosition),
+      onLongPressStart: (details) {
+        if (AppScope.platformOf(context).isAndroid) {
+          HapticFeedback.vibrate();
+        } else {
+          HapticFeedback.mediumImpact();
+        }
+        widget.onMenu(details.globalPosition);
+      },
       child: InteractiveViewer(
         transformationController: _transform,
         minScale: 1,
         maxScale: 8,
-        child: SizedBox.expand(
-          child: SafeImage(
-            path: path,
-            fit: BoxFit.contain,
-            cacheWidth: decodeWidth,
-            semanticLabel: widget.item.displayName,
-            fallback: _Unreadable(item: widget.item),
-          ),
-        ),
+        child: content,
       ),
     );
   }
+
+  /// The viewer's side of [pictureHeroTag]. The flight always shows this
+  /// side's images (sharp if decoded), in both directions.
+  Widget _hero(Widget child) => Hero(
+    tag: pictureHeroTag(widget.item.id),
+    flightShuttleBuilder: (_, _, direction, from, to) =>
+        ((direction == HeroFlightDirection.push ? to : from).widget as Hero)
+            .child,
+    child: child,
+  );
 }
 
 /// A picture Flutter cannot decode (an unusual format, or damaged).

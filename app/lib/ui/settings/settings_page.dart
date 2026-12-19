@@ -347,6 +347,7 @@ class _AutoDownloadMenu extends StatelessWidget {
     final current = value ?? _unlimited;
     return PopupMenuButton<int>(
       tooltip: l.settingsAutoDownload,
+      popUpAnimationStyle: AnimationStyle.noAnimation,
       onSelected: (choice) => onChanged(choice == _unlimited ? null : choice),
       itemBuilder: (context) => [
         for (final choice in _choices)

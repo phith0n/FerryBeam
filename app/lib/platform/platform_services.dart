@@ -133,6 +133,14 @@ abstract class PlatformServices {
   Future<SharedPayload> readClipboard();
   Future<void> copyText(String text);
 
+  /// Puts the picture at [path] on the clipboard as a picture, for pasting
+  /// into another app. Android hands over the file itself (a `content://`
+  /// address from FerryBeam's file provider, so [path] must be a received
+  /// or sent file); elsewhere the picture is decoded here and copied as PNG
+  /// (plus TIFF on macOS and a bitmap on Windows), so the caller must have
+  /// checked that it is safe to decode. Answers whether it worked.
+  Future<bool> copyImage(String path);
+
   Future<bool> requestNotificationPermission();
   Future<void> notify(AppNotification notification);
 
@@ -270,6 +278,16 @@ class NoopPlatformServices implements PlatformServices {
 
   @override
   Future<void> copyText(String text) async => copied = text;
+
+  /// Paths passed to [copyImage], and what it answers.
+  final List<String> copiedImages = [];
+  bool copyImageResult = true;
+
+  @override
+  Future<bool> copyImage(String path) async {
+    copiedImages.add(path);
+    return copyImageResult;
+  }
 
   @override
   Future<bool> requestNotificationPermission() async => true;

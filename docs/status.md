@@ -39,14 +39,27 @@
 
 ## 进行中
 
-- **连接诊断与持久日志（2026-11-17，分支 `diag-log`，未合并）**：所有构建总写 `<数据目录>/logs/ferrybeam.log`（2 MB 轮换，留一份旧的，合计约 4 MB），
+- **连接诊断与持久日志（2026-11-17 并入 `main`）**：所有构建总写 `<数据目录>/logs/ferrybeam.log`（2 MB 轮换，留一份旧的，合计约 4 MB），
   写之前打码（公网地址、设备 ID / 密钥截短）；核心库在网络启动、home relay 连上/断开、网络变化、每台设备路径变化、服务端登记、
   每次文件传输结束、配对各步骤写 info 行。设置 → 高级设置 → "连接诊断"：中转设置/地址/是否连上、各设备路径和往返时间、最新日志、复制日志；
   取代原来的隐藏页"连接详情"。核心库 `Member` 新增 `rtt_ms`（命令行 `devices` 的 JSON 多一个字段）；桥接层删 `FbConfig.log_file`、
   加 `read_log`；启动参数 `--log-file` 删除、`--open=probe` 改为 `--open=diagnostics`。细节见 `docs/app.md`"连接诊断与持久日志"。
-  四个 crate 测试、clippy、fmt、冒烟、应用 analyze 与组件测试通过（工程师报告）；本机两节点实测日志格式、打码与日志量。
+  四个 crate 测试、clippy、fmt、冒烟、应用 analyze 与组件测试通过（主管复跑）；本机两节点实测日志格式、打码与日志量。
   **没有在 Mac / iPhone / Android 应用里实际运行过**；端到端脚本（`e2e_mac_android.py`、`e2e_ios.py`、`android_followup.ps1`）
   改为读数据目录里的日志，没有运行。
+- **界面打磨：看图、菜单、复制图片（2026-11-17 并入 `main`，工程师报告）**：看图从缩略图放大打开、先显示缩略图再换清晰图、
+  触屏上下拖动关闭；所有"…"菜单和右键菜单去掉展开动画（电脑），手机上改为从底部滑出的操作面板；每条消息右侧恢复"…"按钮，
+  条目里的右键 / 长按只留给选中的文字；图片菜单新增"复制图片"（四个平台的原生实现，见 `docs/app.md` 11.1–11.2）。
+  `flutter analyze` 无问题，`flutter test` 112 通过、1 跳过；原生代码（Swift / Kotlin / C++）**没有编译过**。
+  **需要人手检查**：
+  - 编译：`flutter build macos / ios / apk / windows` 各一次（新增的 `copyImage` 原生代码）。
+  - 复制图片，粘贴到微信（或其他聊天应用）和 Word / Pages：macOS（另试"预览"→文件→从剪贴板新建）、Windows（另试"画图"，透明 PNG 粘到 Word 应保留透明）、
+    iOS（粘到微信 / 备忘录）、Android（粘到微信 / Gmail；Android 13 以上系统自己也会弹一个"已复制"的预览，和我们的提示同时出现，看是否要去掉我们的）。
+    各试一张 JPEG、一张带透明的 PNG、一张 HEIC 或 WebP。Android 上再试一张"本机发出"的图片。
+  - 看图：点缩略图是否立刻放大出来、没有黑屏或破图标一闪；大图（4000 万像素以上）打开后先模糊再变清晰；双指缩放和平移是否顺滑；
+    手机上下拖动关闭、短拖弹回、放大后拖动是平移；左右滑动切换；关闭时飞回缩略图。
+  - 菜单：电脑上"…"和查看器右键菜单立即出现、立即消失；手机上"…"和查看器长按从底部滑出，点外面或下拉关闭，"取消"可用；
+    条目里右键 / 长按不出我们的菜单，选中文字后右键 / 长按出现"复制"；macOS 上右键会先选中一个词（系统惯例，确认可以接受）。
 
 - **收到的文件存应用内部（2026-11-16 并入 `main`）**：所有平台收到的文件存进 `<数据目录>/files/`，数据库记相对位置
   （iOS 更新换容器路径后文件和续传仍可用，自动化测试覆盖）；应用内看图、系统预览、保存/另存为/拖出、导出后删除询问、
@@ -189,7 +202,7 @@
 ## 2026-11-17 晚的遗留（明天从这里接着做）
 
 - 用户在 Windows 与 Pixel 8 上试用连官方服务的正式版（当时的构建还用 `config/official.json`；`relay-fixed` 之后不再需要）。
-  刚改完、待用户手点验证：Android 点"+"选"照片"；右键 / 长按菜单；看图单击关闭；电脑端手形光标；Shift+Enter 换行与拼音组字时的 Enter。
+  刚改完、待用户手点验证：Android 点"+"选"照片"；看图单击关闭；电脑端手形光标；Shift+Enter 换行与拼音组字时的 Enter。
   macOS / iOS 上的同一批改动待在 Mac 上构建验证（右键菜单、Shift+Return、触控板双指点按、长按振动）。
 - Windows 正式版装在 `%LOCALAPPDATA%\Programs\FerryBeam`，防火墙放行规则还没加（需要管理员执行，命令见当时的对话：
   `New-NetFirewallRule -DisplayName 'FerryBeam' -Direction Inbound -Action Allow -Program "$env:LOCALAPPDATA\Programs\FerryBeam\ferrybeam.exe" -Profile Any`）。

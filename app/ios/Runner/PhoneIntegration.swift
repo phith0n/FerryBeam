@@ -16,6 +16,7 @@ import UserNotifications
 ///   (`BackgroundTime`).
 /// * `setFilesRoot`, `previewFile`, `openWith`, `saveToPhone`:
 ///   received files (`ReceivedFiles.swift`).
+/// * `copyImage`: a picture (PNG bytes) onto the general pasteboard.
 /// * `launchArgs`: the process arguments, only in the `dev` flavor (test
 ///   hooks); compiled out of the real app.
 final class PhoneIntegration: NSObject, FlutterPlugin {
@@ -110,6 +111,15 @@ final class PhoneIntegration: NSObject, FlutterPlugin {
           }
         }
       }
+    case "copyImage":
+      // "Copy image": PNG made by Dart from whatever the file is.
+      guard let png = (call.arguments as? [String: Any])?["png"] as? FlutterStandardTypedData
+      else {
+        result(false)
+        return
+      }
+      UIPasteboard.general.setData(png.data, forPasteboardType: "public.png")
+      result(true)
     case "setTransfersActive":
       background.setTransfersActive(call.arguments as? Bool ?? false)
       result(nil)

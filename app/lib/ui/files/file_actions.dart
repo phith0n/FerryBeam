@@ -85,6 +85,29 @@ abstract final class FileActions {
     }
   }
 
+  /// "Copy image": the picture on the clipboard, to paste into another app
+  /// (a chat, a document). Says briefly how it went.
+  static Future<void> copyImage(BuildContext context, FileItem item) async {
+    final path = viewablePath(item);
+    if (path == null) return;
+    final l = L10n.of(context);
+    final platform = AppScope.platformOf(context);
+    final messenger = ScaffoldMessenger.of(context);
+    // Android hands over the file itself; elsewhere FerryBeam decodes it,
+    // under the same limits as for showing it.
+    final copied =
+        (platform.isAndroid || await safeToDecode(path)) &&
+        await _guard(() => platform.copyImage(path)) == true;
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(copied ? l.imageCopied : l.imageCopyFailed),
+          duration: const Duration(milliseconds: 1400),
+        ),
+      );
+  }
+
   /// Windows: known to run something when opened, decided here without
   /// asking the native side. The native side also checks with the system
   /// (`AssocIsDangerous`) and answers [OpenResult.dangerous] for types this

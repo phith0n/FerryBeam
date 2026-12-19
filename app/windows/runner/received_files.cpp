@@ -8,6 +8,7 @@
 #include <shobjidl.h>
 
 #include <algorithm>
+#include <cstring>
 #include <cwctype>
 #include <thread>
 
@@ -48,6 +49,40 @@ const std::string* StringArg(const EncodableMap* args, const char* key) {
   auto it = args->find(EncodableValue(key));
   if (it == args->end()) return nullptr;
   return std::get_if<std::string>(&it->second);
+}
+
+const std::vector<uint8_t>* BytesArg(const EncodableMap* args, const char* key) {
+  if (!args) return nullptr;
+  auto it = args->find(EncodableValue(key));
+  if (it == args->end()) return nullptr;
+  return std::get_if<std::vector<uint8_t>>(&it->second);
+}
+
+// [bytes] in movable global memory, as SetClipboardData wants it; null on
+// failure.
+HGLOBAL GlobalCopy(const std::vector<uint8_t>& bytes) {
+  HGLOBAL handle = ::GlobalAlloc(GMEM_MOVEABLE, bytes.size());
+  if (!handle) return nullptr;
+  void* data = ::GlobalLock(handle);
+  if (!data) {
+    ::GlobalFree(handle);
+    return nullptr;
+  }
+  std::memcpy(data, bytes.data(), bytes.size());
+  ::GlobalUnlock(handle);
+  return handle;
+}
+
+// Puts [bytes] on the open clipboard as [format]; the clipboard owns the
+// memory once this succeeds.
+bool SetClipboardBytes(UINT format, const std::vector<uint8_t>& bytes) {
+  HGLOBAL handle = GlobalCopy(bytes);
+  if (!handle) return false;
+  if (!::SetClipboardData(format, handle)) {
+    ::GlobalFree(handle);
+    return false;
+  }
+  return true;
 }
 
 // A background copy's outcome, handed to the UI thread through kCopyDone.
@@ -131,10 +166,29 @@ bool ReceivedFiles::HandleMethodCall(
     const std::string* path = StringArg(args, "path");
     auto file = path ? Checked(*path) : std::nullopt;
     result->Success(EncodableValue(file ? DragOut(*file) : false));
+  } else if (method == "copyImage") {
+    const std::vector<uint8_t>* png = BytesArg(args, "png");
+    const std::vector<uint8_t>* dib = BytesArg(args, "dib");
+    result->Success(EncodableValue(png && dib && CopyImage(*png, *dib)));
   } else {
     return false;
   }
   return true;
+}
+
+bool ReceivedFiles::CopyImage(const std::vector<uint8_t>& png,
+                              const std::vector<uint8_t>& dib) const {
+  // "PNG" is the name Office, browsers and most image programs use for
+  // PNG on the clipboard; it keeps transparency, which CF_DIB loses.
+  static const UINT png_format = ::RegisterClipboardFormatW(L"PNG");
+  if (!::OpenClipboard(window_)) return false;
+  bool copied = false;
+  if (::EmptyClipboard()) {
+    copied = SetClipboardBytes(CF_DIB, dib);
+    if (png_format) SetClipboardBytes(png_format, png);
+  }
+  ::CloseClipboard();
+  return copied;
 }
 
 std::string ReceivedFiles::Preview(const std::filesystem::path& file) const {

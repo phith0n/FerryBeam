@@ -3,7 +3,9 @@ package app.ferrybeam
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -21,7 +23,8 @@ import java.util.concurrent.Executor
 /**
  * What Android can do with a file FerryBeam keeps (`lib/ui/files/file_actions.dart`):
  * open it in another app (`ACTION_VIEW`), pick the app (a chooser), save a
- * copy to the photo library or through the system's "save to" screen.
+ * copy to the photo library or through the system's "save to" screen, put a
+ * picture on the clipboard ("Copy image").
  *
  * Other apps only ever get a `content://` address from our [FileProvider]
  * (`res/xml/file_paths.xml` exposes `ferrybeam/files/received/` and
@@ -105,6 +108,25 @@ class ReceivedFiles(private val activity: Activity, private val io: Executor) {
         } catch (e: Exception) {
             Log.w(TAG, "could not offer apps for a file", e)
             "failed"
+        }
+    }
+
+    /**
+     * "Copy image": the picture's `content://` address on the clipboard. The
+     * clipboard service lets the app that pastes it read that one file (our
+     * provider allows grants; it stays unexported), for as long as the clip
+     * is current. The file goes as it is; Android reads the usual picture
+     * types itself. True if it is on the clipboard.
+     */
+    fun copyImage(path: String?): Boolean {
+        val file = checked(path) ?: return false
+        return try {
+            val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
+            clipboard.setPrimaryClip(ClipData.newUri(activity.contentResolver, file.name, contentUri(file)))
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "could not copy a picture", e)
+            false
         }
     }
 

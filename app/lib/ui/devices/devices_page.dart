@@ -6,6 +6,7 @@ import '../../theme/theme.dart';
 import '../format.dart';
 import '../scope.dart';
 import 'remove_device.dart';
+import '../widgets/action_menu.dart';
 import '../widgets/page_frame.dart';
 import '../widgets/platform_icon.dart';
 import '../widgets/route_glyph.dart';
@@ -262,26 +263,35 @@ class _MemberRow extends StatelessWidget {
               ],
             ),
           ),
-          PopupMenuButton<String>(
-            tooltip: l.moreActions,
-            icon: const Icon(Icons.more_horiz, size: 20),
-            onSelected: (value) async {
-              if (value == 'remove') {
-                await _remove(context);
-              } else if (value == 'copy') {
-                final messenger = ScaffoldMessenger.of(context);
-                await AppScope.platformOf(context).copyText(member.device.id);
-                messenger.showSnackBar(SnackBar(content: Text(l.copied)));
-              }
-            },
-            itemBuilder: (context) => [
-              PopupMenuItem(value: 'copy', height: 40, child: Text(l.copyId)),
-              PopupMenuItem(
-                value: 'remove',
-                height: 40,
-                child: Text(l.remove, style: TextStyle(color: c.danger)),
+          Builder(
+            builder: (button) => IconButton(
+              tooltip: l.moreActions,
+              icon: const Icon(Icons.more_horiz, size: 20),
+              onPressed: () => showActionMenu(
+                context,
+                anchor: globalRectOf(button),
+                actions: [
+                  MenuAction(
+                    id: 'copyId',
+                    icon: Icons.copy_rounded,
+                    label: l.copyId,
+                    run: () async {
+                      final messenger = ScaffoldMessenger.of(context);
+                      await AppScope.platformOf(context)
+                          .copyText(member.device.id);
+                      messenger.showSnackBar(SnackBar(content: Text(l.copied)));
+                    },
+                  ),
+                  MenuAction(
+                    id: 'remove',
+                    icon: Icons.link_off_rounded,
+                    label: l.remove,
+                    color: c.danger,
+                    run: () => _remove(context),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         ],
       ),

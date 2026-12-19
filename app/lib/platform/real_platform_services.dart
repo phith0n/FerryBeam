@@ -9,6 +9,7 @@ import 'package:pasteboard/pasteboard.dart';
 
 import '../dev/flags.dart';
 import '../ui/files/file_kind.dart';
+import 'clipboard_image.dart';
 import 'platform_services.dart';
 
 /// [PlatformServices] for the real Windows, macOS, Android and iOS apps.
@@ -215,6 +216,26 @@ class RealPlatformServices implements PlatformServices {
   @override
   Future<void> copyText(String text) =>
       Clipboard.setData(ClipboardData(text: text));
+
+  /// Android: `ReceivedFiles.copyImage` puts a `content://` address of the
+  /// file on the clipboard (the system lets the app that pastes read it).
+  /// iOS, macOS, Windows: decoded here and handed over as PNG; the native
+  /// side adds TIFF (macOS) or uses the bitmap made here (Windows).
+  @override
+  Future<bool> copyImage(String path) async {
+    if (Platform.isAndroid) {
+      return await _android.invokeMethod<bool>('copyImage', {'path': path}) ??
+          false;
+    }
+    final channel = Platform.isIOS ? _ios : (_desktopOs ? _desktop : null);
+    if (channel == null) return false;
+    final image = await encodeForClipboard(path, windows: Platform.isWindows);
+    return await channel.invokeMethod<bool>('copyImage', {
+          'png': image.png,
+          'dib': ?image.dib,
+        }) ??
+        false;
+  }
 
   @override
   Future<bool> requestNotificationPermission() async {

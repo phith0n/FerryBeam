@@ -97,10 +97,36 @@ final class ReceivedFiles: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDel
       // The core's cleaned name of the file on disk, never the name the
       // other device declared (it may hold "/", ".." or direction controls).
       dragOut(url, name: url.lastPathComponent, result: result)
+    case "copyImage":
+      guard let png = (args["png"] as? FlutterStandardTypedData)?.data else {
+        result(false)
+        return true
+      }
+      Self.copyImage(png, result: result)
     default:
       return false
     }
     return true
+  }
+
+  // MARK: Copy image
+
+  /// "Copy image": the picture (PNG, made by Dart from whatever the file
+  /// is) on the general pasteboard as PNG and as TIFF, the type older Mac
+  /// apps read. The TIFF is made off the main thread.
+  private static func copyImage(_ png: Data, result: @escaping FlutterResult) {
+    DispatchQueue.global(qos: .userInitiated).async {
+      let tiff = NSBitmapImageRep(data: png)?.tiffRepresentation
+      DispatchQueue.main.async {
+        let board = NSPasteboard.general
+        board.clearContents()
+        var copied = board.setData(png, forType: .png)
+        if let tiff = tiff {
+          copied = board.setData(tiff, forType: .tiff) && copied
+        }
+        result(copied)
+      }
+    }
   }
 
   // MARK: Paths

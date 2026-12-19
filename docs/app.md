@@ -1174,16 +1174,34 @@ xcrun devicectl device process launch --device $DEV --terminate-existing app.fer
 | 位置 | 行为 |
 |---|---|
 | 时间线文件卡片（`ui/timeline/entries.dart`） | 图片（按扩展名判断：jpg/jpeg/png/gif/webp/bmp/wbmp/heic/heif，不看对方声明的 mime）显示缩略图（280×180 裁切）；其他显示图标、文件名、大小。整张卡片可点 |
-| 点击 | 图片 → 应用内查看器（`ui/files/image_viewer.dart`：双指/滚轮缩放、双击放大、左右滑或箭头/方向键切换同一时间线里的图片、Esc 关闭）；其他已收到的文件 → 系统预览；系统没有能打开的应用 → "这里打不开这个文件"对话框：用其他应用打开 / 保存 |
+| 点击 | 图片 → 应用内查看器（`ui/files/image_viewer.dart`，见 11.1a）；其他已收到的文件 → 系统预览；系统没有能打开的应用 → "这里打不开这个文件"对话框：用其他应用打开 / 保存 |
 | 图片太大 | 先只读图片头（`ui/files/safe_image.dart`，`ImageDescriptor`，不解码像素）：超过 50 MB 或 1 亿像素不在应用内解码，改走系统预览；缩略图不显示 |
 | Windows 上的程序类文件 | 系统判为危险的类型（`AssocIsDangerous`）或名单里的类型（78 个扩展名，`ui/files/file_kind.dart` 与 `windows/runner/file_safety.cpp` 同一份）**不打开**（点击和"用其他应用打开"都不行），提示"这个文件可能是一个程序……可以在文件夹里找到它，自己双击打开"，按钮：取消 / 另存为… / 在文件夹中显示。详见 11.5 |
-| 已完成文件下方 | 不放按钮；保存 / 另存为…、用其他应用打开都在右键菜单（电脑）/ 长按菜单（手机）里 |
-| 右键 / 长按菜单（没有"…"按钮） | 保存 / 另存为…、用其他应用打开、删除。删除仍是"从所有设备删除这条"（核心库会一并删掉内部文件），文案已说明 |
+| 已完成文件下方 | 不放按钮；保存 / 另存为…、用其他应用打开都在条目右侧的"…"菜单里 |
+| "…"菜单（每条文字、文件、图片右侧都有，`ui/timeline/entry_actions.dart` 一份清单） | 文字：复制、删除；图片：复制图片、保存 / 另存为…、用其他应用打开、删除；其他文件：保存 / 另存为…、用其他应用打开、删除（后两项只对已收到的文件）。删除仍是"从所有设备删除这条"（核心库会一并删掉内部文件），文案已说明。不提供"在文件夹中显示"：那是 FerryBeam 自己的存储目录，用户要的副本靠保存得到 |
+| 菜单的样子（`ui/widgets/action_menu.dart`，按平台选，不按窗口宽度） | 电脑：在按钮 / 鼠标处弹出的普通菜单，**没有展开动画**，出现和消失都是即时的（`popUpAnimationStyle: AnimationStyle.noAnimation`）；手机：从底部滑上来的操作面板（200 ms 滑入、150 ms 退出），每行 56 高，最后一行"取消"，点面板外或往下拖关闭。设备页每台设备的"…"也用它 |
+| 条目里的右键 / 长按 | 不弹我们的菜单。文字条目在所有平台都可选择（`SelectableText`）：选中了文字时右键 / 长按出现系统样式的文字菜单（复制、全选），没选中时什么都不出现；macOS 上右键会先选中鼠标下的词再出菜单（系统惯例）。传输中需要当场决定的按钮（接收、取消、用慢速线路等）仍在条目上 |
+| 复制图片 | 图片的"…"菜单和查看器菜单里都有。成功提示"已复制图片"，失败"这张图片没能复制。"。各平台做法见 11.2 的 `copyImage` |
 | 拖出（电脑） | 用鼠标按住已收到的文件卡片拖动超过 8 像素，交给系统拖放：拖到桌面 / 文件夹即复制一份，内部保留 |
 | 导出后 | 保存 / 另存为 / 拖出成功后调 `mark_exported`；文件超过 100 MB 时弹"已保存。要从 FerryBeam 里删除这个文件，腾出 X 空间吗？"（保留 / 从 FerryBeam 删除 → `delete_stored`） |
 | 设置 › 存储空间（`ui/settings/storage_section.dart`） | "FerryBeam 占用了 X"、文件数、设备剩余空间；说明"收到的文件保存在 FerryBeam 里……"；两个按钮"清理 30 天前的文件""清理所有已保存过的文件"：先 `cleanup(dry_run)` 算出"可以腾出 X"，二次确认后才清理；没有可清理的直接提示。原来的"文件保存位置"一行去掉 |
 | 提醒 | `storage_usage` 的 `over_limit`（5 GiB）或 `low_space`（剩余不足 10%）为真时，时间线顶部出现一次提示（去清理 / 知道了）。"只提醒一次"记在 `<数据目录>/ui-storage.json`，条件解除后清掉记录，再次满足会再提醒一次。核心库的 `storage_warning` 事件只用来触发重读 |
 | 手机发送 | "+"选的文件、Android 分享进来的文件都是应用自己的缓存副本，改用 `send_files_moving`（核心库移进内部）；电脑和测试钩子 `--send-file` 仍用 `send_files` |
+
+### 11.1a 图片查看器
+
+- **打开**：图片从时间线上的缩略图"飞"到全屏（`Hero`，标签 `pictureHeroTag`），黑底在 220 ms 里淡入；先显示缩略图已经解码好的那张
+  （`thumbnailImage`，和缩略图同一个缓存键，第一帧就有），清晰图（`ResizeImage` 按 fit 限制长边为屏幕物理像素 ×2、最多 4096）在后台解码好后直接换上。
+  放图的框按图片本身的宽高比算出（宽高来自先解码出来的那张），所以从裁切过的缩略图放大时不会跳。左右相邻两张预先解码。
+- **关闭**：单击（放大时不关）、Esc、关闭按钮，图片飞回缩略图（180 ms）；触屏上下拖动图片跟手移动、背景变淡，拖过 120 像素或甩得够快就关闭，
+  否则弹回。放大时拖动是平移，不关闭；双指捏合不算拖动。
+- **菜单**：电脑右键、手机长按图片，或点顶栏的"…"：复制图片、保存 / 另存为…、用其他应用打开、删除（同时间线的"…"）。顶栏保留"保存"按钮。
+- **路由**：不透明度为否（拖动时能看到后面的时间线），所以时间线在查看器下面仍然在树里。
+- **卡顿的原因（2026-11-17 修）**：① `SafeImage` 每次新建都先用 `FutureBuilder` 等图片头检查的结果，即使早就查过，第一帧也显示"等待中"的内容——
+  在查看器里那就是"这张图片无法在这里显示"的破图标，在时间线上是高度为 0 的缩略图（滚动时条目跳动）；现在查过的结果同步可读（`knownSafeToDecode`）。
+  ② 查看器打开时从零解码清晰图，期间黑屏，只有一个 160 ms 的淡入，没有复用缩略图。③ 清晰图只限宽度（`cacheWidth`），很高的竖图会按全高解码。
+  没有采用 photo_view（两年未发版）、easy_image_viewer（两年未发版）、extended_image（维护中但自带一套图片加载与手势，要替换我们的图片头安全检查），
+  问题都在我们自己的代码里。
 
 ### 11.2 平台能力（`PlatformServices` 新增，输入是一个本地文件路径）
 
@@ -1195,6 +1213,7 @@ xcrun devicectl device process launch --device $DEV --terminate-existing app.fer
 | `saveToPhone` | 图片 / 视频：`PHPhotoLibrary` 只写入权限存"照片"；其他或"照片"不收：`UIDocumentPickerViewController(forExporting:asCopy:)`（存储到文件） | — | Android 10+ 图片 / 视频写 MediaStore（`Pictures/FerryBeam`、`Movies/FerryBeam`，无需权限）；其他或旧系统：`ACTION_CREATE_DOCUMENT` | — |
 | `pickSaveLocation` | — | `file_selector` 的保存对话框，起始目录"下载"（`downloadsDirectory`） | — | 同左（`FOLDERID_Downloads`） |
 | `copyOut` | — | `FileManager.copyItem` 到临时文件再替换；核对隔离标记，缺了按原值补 | — | 后台线程 `CopyFileW` 到临时文件、给临时文件写 `Zone.Identifier`（ZoneId=3）、再 `MoveFileEx` 替换；写不进（FAT32 / exFAT）也算保存成功，回 `unmarked: error N`，Dart 侧记日志 |
+| `copyImage`（复制图片，输入是图片路径） | Dart 解码后转成 PNG（长边最多 4096），`UIPasteboard.general.setData(_, "public.png")` | 同 iOS 的 PNG，另在后台线程转一份 TIFF，`NSPasteboard` 同一项里放 `.png` 和 `.tiff` | 不解码：`ClipData.newUri` 放这张图在 FileProvider 里的 `content://` 地址；粘贴的应用由剪贴板服务临时授权读这一个文件。路径同样要在 `files/` 下 | Dart 解码后给两份：`CF_DIB`（32 位，自下而上，透明处铺白）和注册格式 `"PNG"`（保留透明，Office / 浏览器读它），`OpenClipboard` + `SetClipboardData` |
 | `dragOut` | — | `NSFilePromiseProvider`：落点给出目录，我们自己复制（同 `copyOut` 的隔离标记处理，重名加"(1)"），只允许复制；结束后给 Flutter 补一个 mouseUp | — | `SHDoDragDrop`（外壳数据对象，只允许复制）；结束后补 `WM_LBUTTONUP`。COM 初始化改为 `OleInitialize` |
 
 **文件名**：另存为的建议名、拖出后的文件名一律用内部文件的名字（路径最后一段，核心库清洗过的），
@@ -1230,7 +1249,10 @@ xcrun devicectl device process launch --device $DEV --terminate-existing app.fer
 图片查看器切换与关闭、超限图片走系统预览、电脑另存为（复制 + 记录导出）、取消不动、手机保存大文件后询问并删除 / 保留、
 Windows 程序文件不打开、未下载的文件点了不动、手机发送走 `sendFilesMoving` / 电脑不走、存储空间显示、清理 30 天前（dry run 数字、取消、确认）、
 没有已保存过的文件时直接提示、只清理已保存过的、5 GB 提醒只出现一次、核心库 `storage_warning` 触发重读、剩余空间不足的提醒和"去清理"。
-`test/safe_image_test.dart`：用真实 PNG 文件验证图片头检查。
+`test/safe_image_test.dart`：用真实 PNG 文件验证图片头检查，以及查过的结果可同步读取。
+组 'entry menus'、'image viewer'：电脑"…"弹出的菜单没有动画（路由时长为 0）、各类条目的菜单项、条目里右键不弹菜单、
+手机"…"是底部面板（取消行、选项）、长按文件不弹菜单、长按文字出系统文字菜单、复制图片的成功 / 失败 / 太大不解码、Android 复制图片不解码、
+查看器右键菜单与顶栏"…"、手机长按出面板、短拖弹回、长拖关闭。`test/clipboard_image_test.dart`：Windows 位图的头和像素顺序、真实文件转 PNG。
 
 ### 11.3a 已定的取舍与待办
 
