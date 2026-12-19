@@ -9,7 +9,41 @@
 服务端不改。线上格式、数据库布局、公开接口都变，所有测试设备到时删数据后重新配对。
 1a0c830 的"文件只发给选中的设备"（账本上的 `recipients` 字段）会被取代，机主不必再测它。
 
-进度：设计完成；核心库与应用界面开工（按 `docs/p2p-design.md` 第 16 节的顺序）。下面各节描述的是改动前 `main` 的状态。
+下面"交接（2026-11-17 …）"及之后各节描述的是改动前 `main` 的状态。
+
+### 进度（2026-11-18，`origin/p2p` 到 2147e72）
+
+| 部分 | 状态 |
+|---|---|
+| 设计（`docs/p2p-design.md`） | 完成 |
+| 核心库（9e8db8b、28e5f9a） | 完成；主管复跑：单元 151、集成 81 全过 |
+| 应用界面与状态层（78c5b0c）、对接新核心库（809f1a1） | 完成；主管复跑：analyze 无问题，组件测试 156 过，`rust_backend_e2e_test` 10 过。Windows、Android 包能构建（工程师报告） |
+| 命令行端（bc35441） | 完成；主管复跑：测试 23 过，冒烟 13/13 |
+| 独立安全审查（2147e72） | 两路都完成，无高危；发现与处理见 `docs/p2p-design.md` 第 18 节 |
+| **按审查结论修核心库** | **进行中（Windows 开发机上，未提交）**。修完后数据库布局变为 3，`delete_everywhere` 的返回值会变，命令行端和桥接层要跟一处 |
+| 审查者复验修复 | 未开始 |
+| macOS / iOS：通知点击的原生回传、构建、端到端 | **未开始，在 Mac 开发机上做**（见下） |
+| 图形端端到端脚本（`app/tool/`） | 未改未跑 |
+| 真机 | 2026-11-18 凌晨把 809f1a1 的正式包装到了机主的 Windows 和 Pixel 8 上（Windows 已清数据；手机装好未打开）。没有人按清单实测过 |
+
+### 给 Mac 开发机的交接（2026-11-18）
+
+Windows 开发机上的会话仍在继续做"按审查结论修核心库 → 命令行端 / 桥接层跟进 → 审查者复验"。两边同时往 `p2p` 推送，按下面分工，互不改对方的文件：
+
+- **Mac 这边可以改**：`app/macos/`、`app/ios/`、`app/tool/` 下 macOS / iOS 用的脚本（`build_test_hooks*.sh`、`e2e_mac_android.py`、`e2e_ios.py`）、
+  `docs/ios.md`，以及 `docs/app.md` 里 macOS / iOS 的部分。
+- **Mac 这边不要改**：`crates/`、`app/rust/`、生成的绑定、`app/lib/`（发现问题记下来报给主管 / 写进本文件）。
+  推送前先 `git pull --rebase origin p2p`。
+- **要做的事**：
+  1. 通知点击进入对应对话的原生回传（Dart 侧已接好，标了 `TODO(p2p-native)`）：做法见 `docs/app.md` 里应用工程师写的 macOS / iOS 待办
+     （发通知时把 `target` 存进 `userInfo`；`UNUserNotificationCenterDelegate` 的 `didReceive` 里经 `app.ferrybeam/desktop`、`app.ferrybeam/ios`
+     通道回传 `notificationTapped`；冷启动时的补读要在 `real_platform_services.dart` 里放开平台判断——这一处 Dart 改动可以做）。
+  2. `flutter build macos` / `flutter build ios`（新增和改过的原生代码此前只在 Windows、Android 上编译过）。
+  3. 装到机主的 Mac 和 iPhone 上看新界面。旧数据目录打不开时启动页会给"清除本机数据并重新开始"，由机主自己点；**不要替机主删数据**。
+     装之前告诉机主：核心库修复完成后数据库布局还会变一次，届时要再清一次、重新配对；Mac / iPhone 现在装的 1a0c830 与新版互相连不上。
+  4. 端到端脚本：命令行端的 JSON 里 `synced` 改名 `delivered`、`delete-local` 改名 `delete-stored`（脚本目前没用到这两个名字）；
+     注释里 `files/received/<author>-<seq>` 已变为 `<作者 ID 前 16 位>-<stamp>`。先别花时间跑完整端到端，等核心库修复合入后再跑。
+- 工具链与签名见 `docs/dev-environment.md` 的 macOS 一节。
 
 ## 交接（2026-11-17 下午，主管换到 Claude 桌面端继续）
 
