@@ -452,16 +452,23 @@ jobs:
           IFS=. read -r x y z <<<"$VERSION"
           code=$((10#$x * 1000000 + 10#$y * 1000 + 10#$z))
           flutter pub get
-          # Signed straight with the Developer ID identity (the project signs by hand, with no
-          # profile); notarization needs a secure timestamp. Plain release build, never FB_TEST_HOOKS.
-          # The settings reach every target, including the plugins' Swift package bundles,
-          # which then need the team as well.
-          export FLUTTER_XCODE_CODE_SIGN_IDENTITY="$IDENTITY"
-          if [ "$IDENTITY" != - ]; then
-            export FLUTTER_XCODE_DEVELOPMENT_TEAM="$APPLE_TEAM_ID"
-            export FLUTTER_XCODE_OTHER_CODE_SIGN_FLAGS=--timestamp
-          fi
-          flutter build macos --release --build-name "$VERSION" --build-number "$code"
+          # Built with an ad-hoc signature and signed with Developer ID in the next step: an
+          # identity forced on the build reaches the plugins' Swift package targets, which Xcode
+          # signs automatically, and the two clash. Plain release build, never FB_TEST_HOOKS.
+          FLUTTER_XCODE_CODE_SIGN_IDENTITY=- flutter build macos --release --build-name "$VERSION" --build-number "$code"
+
+      # Inside out, as codesign requires: nested code first, then the app with its entitlements
+      # (app/macos/Runner/Release.entitlements). Hardened Runtime and a secure timestamp are
+      # what notarization asks for.
+      - name: Sign
+        if: env.IDENTITY != '-'
+        run: |
+          set -euo pipefail
+          while IFS= read -r nested; do
+            codesign --force --sign "$IDENTITY" --options runtime --timestamp "$nested"
+          done < <(find "$APP/Contents" -depth \( -type d \( -name '*.framework' -o -name '*.appex' -o -name '*.xpc' -o -name '*.app' \) -o -type f -name '*.dylib' \) -print)
+          codesign --force --sign "$IDENTITY" --options runtime --timestamp \
+            --entitlements app/macos/Runner/Release.entitlements "$APP"
 
       - name: Check build
         run: |
