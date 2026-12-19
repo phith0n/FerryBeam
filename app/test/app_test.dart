@@ -2048,13 +2048,20 @@ void main() {
       expect(_menuActions(tester), [
         'save',
         'openWith',
+        'reveal',
         'delete',
         'deleteEverywhere',
       ]);
       expect(find.text('Save as…'), findsOneWidget);
       expect(find.text('Open with another app'), findsOneWidget);
+      expect(find.text('Show in folder'), findsOneWidget);
       await _chooseFromMenu(tester, 'openWith');
       expect(h.platform.openedWith, [deck.localPath]);
+
+      // "Show in folder": the stored file itself.
+      await _openEntryMenu(tester, deck.id);
+      await _chooseFromMenu(tester, 'reveal');
+      expect(h.platform.revealed, [deck.localPath]);
 
       // A picture on its own.
       final photo = _file(h, await _singlePicture(tester, h));
@@ -2063,6 +2070,7 @@ void main() {
         'copyImage',
         'save',
         'openWith',
+        'reveal',
         'delete',
         'deleteEverywhere',
       ]);
@@ -2369,6 +2377,7 @@ void main() {
         'copyImage',
         'save',
         'openWith',
+        'reveal',
         'delete',
         'deleteEverywhere',
       ]);
@@ -2391,6 +2400,7 @@ void main() {
         'copyImage',
         'save',
         'openWith',
+        'reveal',
         'delete',
         'deleteEverywhere',
       ]);

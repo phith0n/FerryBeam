@@ -40,9 +40,7 @@ List<MenuAction> entryActions(BuildContext context, TimelineItem item) {
           label: l.imageCopy,
           run: () => FileActions.copyImage(context, item),
         ),
-      // Received into FerryBeam's storage. ("Show in folder" is not
-      // offered: that folder is FerryBeam's own; saving makes the user's
-      // copy.)
+      // Received into FerryBeam's storage.
       if (receivedFile(item) != null) ...[
         MenuAction(
           id: 'save',
@@ -56,6 +54,14 @@ List<MenuAction> entryActions(BuildContext context, TimelineItem item) {
           label: l.fileOpenWith,
           run: () => FileActions.openWith(context, item),
         ),
+        // Computers: the stored file itself, selected in its folder.
+        if (desktop)
+          MenuAction(
+            id: 'reveal',
+            icon: Icons.folder_open_rounded,
+            label: l.showInFolder,
+            run: () => FileActions.reveal(context, item),
+          ),
       ],
     ],
     ..._deleteActions(context, item),
