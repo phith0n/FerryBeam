@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Test-hook builds only (app.ferrybeam.dev): the normal glyph
+     (main/res/drawable/ic_launcher_foreground.xml) plus a bar underneath, so
+     the dev app also stands out with themed (monochrome) icons. Inside the
+     66dp safe zone of the 108dp canvas. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:pathData="M37,65 L71,43"
+        android:strokeColor="#FFF4F7FA"
+        android:strokeWidth="6"
+        android:strokeLineCap="round" />
+    <path
+        android:fillColor="#FFF4F7FA"
+        android:pathData="M37,65 m-8,0 a8,8 0 1,0 16,0 a8,8 0 1,0 -16,0" />
+    <path
+        android:fillColor="#FF45D3A6"
+        android:pathData="M71,43 m-8,0 a8,8 0 1,0 16,0 a8,8 0 1,0 -16,0" />
+    <path
+        android:pathData="M36,80 L72,80"
+        android:strokeColor="#FFF4F7FA"
+        android:strokeWidth="5"
+        android:strokeLineCap="round" />
+</vector>

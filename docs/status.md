@@ -87,10 +87,8 @@
   （`AssocIsDangerous` 或 `IAttachmentExecute`），补全可执行扩展名名单（见 design.md 14.8、安全审查记录）。
 - Windows 端代码（received_files.cpp 等）在 Mac 上无法编译，回 Windows 开发机时编译并验证；Android 端只做了编译和构建验证。
 - 内部存储的人工检查清单（`docs/app.md` 第 11 节）：预览、保存/另存为、拖出、导出后删除询问、存储清理、提醒。
-- Android 端到端脚本改为由 dev 包在日志里报告收到文件的校验值和下载进度（改为内部存储后电脑读不到应用私有目录；用户已同意此方案）。
 - iPhone ↔ Android 端到端（Pixel 未连接，未跑）；同一 Wi-Fi 下 iPhone/Mac 的局域网直连（未验证）。
 - iOS 人工检查清单（`docs/app.md` 10.4）：扫码、从照片/文件选、通知外观、后台收尾、网络切换。
-- Android 上分享进来和"+"选的文件副本从不清理（与 iOS 同样的问题，iOS 已修）。
 - 用户需在 developer.apple.com 同意新版计划许可协议（申请推送、分发描述文件前必须）。
 - 正式发布前：iOS 用显式 App ID + 分发描述文件签名（去掉 get-task-allow，钥匙串访问组不再是团队通配）。
 - 以后：申请 `com.apple.developer.networking.multicast` 或改走系统 Bonjour；iOS 推送（APNs）与分享扩展。
@@ -108,11 +106,26 @@
 - 官方中转的文件大小上限目前只能由接收方的应用执行（"需要确认走中转"事件只发给接收方）；
   要让发送方也执行，需要核心库把上限纳入传输请求里由发送方把关的策略。
 - 核心库提供平滑后的传输速度，供界面估算剩余时间（现在由应用自己按字节数计算）。
-- 待查：新核心库上 Windows 到手机的直连速度为 15.5 MiB/s（上一版本测得 32 MiB/s），手机侧强杀后续传 15 秒
-  （上一版本 7 秒），原因未查；真机脚本的 `cli` 阶段出现过一次配对 20 秒超时，重跑通过，原因未查。
+- **Android 分支 `android-verify`（2026-11-16 晚，Windows 开发机，未提交）**：
+  - 完成：独立测试包 `app.ferrybeam.dev`（构建期 Gradle 检查 + 运行期 Kotlin / Dart 检查，两个包已在 Pixel 8 上并存；见 `docs/app.md` 第 8 节）；
+    `android_followup.ps1` / `build_test_hooks.ps1` 只操作 dev 包，正式 APK 只做静态检查；测试钩子在日志里报告下载进度和收到文件的 SHA-256，
+    脚本据此比对；Android 发送副本并入 iOS 的 outbox 清理规则（"+"选的文件移进 `cache/outbox`）。
+  - 真机（release dev 包 ↔ Windows，同一 Wi-Fi，全程直连）：`security`、`pair`、`speed` PASS，120 MiB 两个方向约 24–26 MiB/s，
+    Windows 的 release 与 debug 包几乎一样（瓶颈不在电脑侧；两端都在同一 5 GHz 信道经路由器转发）。12 次里 1 次中途直连停顿约 15 秒
+    （转为"等待直连"后恢复），原因未查。第二轮：`pair`、`flap`（0 次中转询问，3 次哈希一致）、`upload_service`、`p2w`（110 MiB 25.3 MiB/s）、
+    `resume_w2p`（强杀时已收 116 MB，重启后第一条进度 124.5 MB 即续传，13.5 秒完成，剩余部分 22.1 MiB/s，哈希一致）、`offline`、`cli` PASS；
+    **`resume_p2w` FAIL，是脚本问题**：300 MiB 在 13 秒内正常传完（哈希由钩子日志记录），但脚本在 Windows 侧没看到 `.fbpart` 超过 90 MB，
+    没能强杀（推测 `Get-ChildItem` 枚举到的是正在写入文件的旧大小），待改为看 Windows 实例日志里的 `download progress` 后只重跑这一阶段。
+    结论文件：`app/docs/evidence/android-followup/summary-security-pair-speed.txt`、`summary.txt`。
+  - 未完成 / 未验证：macOS 上的 `build_test_hooks.sh`、`e2e_mac_android.py`、`e2e_ios.py`（Pixel 一侧）已改成 dev 包，**未运行**；
+    正式包在真机上的行为未验证（不能覆盖机主的包）；Dart 侧包名检查未在真机触发；"+"选文件移进 outbox 与启动清理未在真机验证；
+    `docs/ios.md` 里"Android 有同样的问题，没有改"一句未更新。`flutter test` 在 Windows 上有 2 个既有失败
+    （`outbox_test` 的 sweep、`app_controller_test` 的 outbox 用例：Windows 路径分隔符，与本次改动无关），其余 98 个通过。
+- 待查：真机脚本的 `cli` 阶段出现过一次配对 20 秒超时，重跑通过，原因未查。
 - 成员模型定稿后的全量回归：Windows 端到端脚本、真机脚本、命令行冒烟。
-- 测试手机（Pixel 8）上目前装的是带测试钩子的包（重装正式包时被 Google Play 保护机制的弹窗卡住，
-  该弹窗需要机主本人选择）。机主处理弹窗后要重装默认 APK、清数据、重新授予通知权限，再补跑真机脚本。
+- 测试手机（Pixel 8）上的 `app.ferrybeam` 是机主日常在用的（在 Mac 上构建，签名不同）。**真机测试只装和操作独立的测试包
+  `app.ferrybeam.dev`**（`android-verify` 分支起，见 `docs/app.md` 第 8 节"Android 测试包"）；正式包在真机上的行为（忽略 `fb_args` 等）
+  只做了静态检查，没有在真机上验证。
 - 规格 `design.md` 第 3–6 节与实现的差异同步（差异清单在 `core-api.md` 末尾）。
 - iOS 端，见 `docs/ios.md`。
 

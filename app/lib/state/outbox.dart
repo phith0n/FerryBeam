@@ -1,9 +1,13 @@
 import 'dart:io';
 
-/// Copies of files the user picked to send, which the core keeps offering
-/// from their path until other devices have downloaded them (iOS:
+/// Copies of files the user picked or shared to send (iOS:
 /// `Library/Caches/outbox/<n>/<name>`, written by
-/// `ios/Runner/FilePicker.swift`; one folder per file).
+/// `ios/Runner/FilePicker.swift`; Android: `cache/outbox/<n>/<name>`, written
+/// by `MainActivity.kt` for the share sheet and by `pickFiles` in
+/// `real_platform_services.dart` for "+"; one folder per file). The core
+/// moves them into its own storage when they are sent (`send_files_moving`),
+/// so what is left here is mostly empty folders, copies of a send that
+/// failed, and copies older versions sent from here directly.
 ///
 /// They are removed when they can no longer be needed:
 /// * the timeline entry is deleted (by this device: [remove] at once; by

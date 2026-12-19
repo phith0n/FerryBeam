@@ -37,6 +37,8 @@ Stages (default: all, in this order):
              ticket, a fresh A instance joins; text both ways
   security   for every phone side: the NORMAL build has no hook strings and
              ignores launch options. Last, so the normal build stays installed.
+             On the Pixel the normal APK is only checked statically and never
+             installed (see e2e_mac_android.android_security).
 `files`, `resume_ab` and `resume_ba` need the pairing from `pair_ab` (added
 automatically).
 
@@ -45,7 +47,7 @@ summary.json; filtered logs with public addresses masked in <work>/evidence/.
 
 Only FerryBeam is touched on the phones: on the iPhone app.ferrybeam.dev /
 app.ferrybeam (install, launch, terminate, their own data container); on the
-Pixel app.ferrybeam (see e2e_mac_android.py). A locked iPhone stops the run
+Pixel only app.ferrybeam.dev (see e2e_mac_android.py). A locked iPhone stops the run
 with "iPhone is locked" (nothing is retried; unlocking is for its owner).
 """
 from __future__ import annotations
@@ -380,36 +382,13 @@ class AndroidSide(Side):
         self.files += [name, f"{name}.fbpart"]
 
     def security(self) -> tuple[bool, list[str]]:
+        # The normal APK is only checked statically (installing it would
+        # replace the phone owner's app.ferrybeam); shares are checked on the
+        # dev app. See e2e_mac_android.android_security.
         a, ph = self.ctx.args, self.phone
-        details: list[str] = []
-        in_default, in_hooks = base.hook_strings(a.default_apk), base.hook_strings(a.hooks_apk)
-        details.append(f"Pixel: hook strings in the normal APK: {in_default}; in the hooks APK: {len(in_hooks)}/"
-                       f"{len(HOOK_STRINGS)}")
         ph.stop_log()
-        ph.install(a.default_apk)
-        self.installed = "default"
-        ph.reset()
-        ph.start_log(f"pixel-{self.role}-security.log")
-        time.sleep(1)
-        evil = f"{PHONE_DL}/fb-evil-ticket-{self.ctx.run_id}.txt"
-        self.files.append(Path(evil).name)
-        ph.sh(f"am start -n {ACTIVITY} --es fb_args '--data-dir=/data/user/0/{APK_PKG}/files/evil --auto-accept "
-              f"--log-timeline --ticket-out={evil}'")
-        time.sleep(12)
-        ph.sh(f"am start -a android.intent.action.SEND -t application/octet-stream --eu android.intent.extra.STREAM "
-              f"'file:///data/user/0/{APK_PKG}/files/kek.bin' -n {ACTIVITY}")
-        time.sleep(3)
-        ph.sh(f"am start -a android.intent.action.SEND -t application/octet-stream --eu android.intent.extra.STREAM "
-              f"'content://{APK_PKG}.androidx-startup/x' -n {ACTIVITY}")
-        time.sleep(5)
-        ph.stop_log()
-        log = ph.log()
-        ignored = "ignoring launch options" in log and "FB_TEST" not in log
-        no_ticket = Path(evil).name not in ph.sh(f"ls {evil} 2>/dev/null")
-        refused = len(re.findall(r"refused 1 shared item", log))
-        details.append(f"Pixel: fb_args ignored={ignored}, no ticket file={no_ticket}, shares refused={refused} of 2")
-        ph.force_stop()
-        return (not in_default and bool(in_hooks) and ignored and no_ticket and refused == 2), details
+        ok, details = base.android_security(ph, a.default_apk, a.hooks_apk, f"pixel-{self.role}-security.log")
+        return ok, [f"Pixel: {d}" for d in details]
 
     def evidence(self) -> list[Path]:
         return list(self.phone.logs)

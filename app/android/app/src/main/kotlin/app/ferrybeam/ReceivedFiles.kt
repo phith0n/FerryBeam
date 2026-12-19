@@ -147,7 +147,7 @@ class ReceivedFiles(private val activity: Activity, private val io: Executor) {
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, file.name)
             put(MediaStore.MediaColumns.MIME_TYPE, typeOf(file))
-            put(MediaStore.MediaColumns.RELATIVE_PATH, "$folder/FerryBeam")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "$folder/$MEDIA_FOLDER")
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
         val uri = resolver.insert(collection, values) ?: return false
@@ -219,6 +219,9 @@ class ReceivedFiles(private val activity: Activity, private val io: Executor) {
 
     companion object {
         private const val TAG = "FerryBeam"
+
+        /** Pictures/…, Movies/…: the dev app (test hooks) keeps its own. */
+        private val MEDIA_FOLDER = if (BuildConfig.FB_TEST_HOOKS) "FerryBeam-dev" else "FerryBeam"
         private const val REQUEST_SAVE = 42
     }
 }

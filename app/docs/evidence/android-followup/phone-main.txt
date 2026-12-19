@@ -1,119 +1,274 @@
-﻿11-16 03:02:44.081 I/FerryBeam(13665): network changed (available), telling the core
-11-16 03:02:44.084 I/FerryBeam(13665): network changed (link properties), telling the core
-11-16 03:02:44.307 I/flutter (13665): 2026-11-16T03:02:44.307725 FB_TEST ready id=54e6ebc460e7f1491351e4474b0bc062a3fafe309f8c7c3a0ced0c1dbdab6717 name=Pixel 8 members=1
-11-16 03:02:44.307 I/flutter (13665): 2026-11-16T03:02:44.307948 FB_TEST joining
-11-16 03:02:44.308 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::conn::connecting:  remote_id=505477816b alpn=ferrybeam/pair/1
-11-16 03:02:44.325 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::conn::connected:  conn_id=12970367428033242704 side=Client remote_id=505477816b alpn=ferrybeam/pair/1
-11-16 03:02:44.325 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::path::open:  remote=505477816b conn_id=12970367428033242704 path_id=0 network_path=Ip(192.168.1.111->192.168.1.103:62493)
-11-16 03:02:44.325 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::path::set_status:  remote=505477816b conn_id=12970367428033242704 path_id=0 network_path=Ip(192.168.1.111->192.168.1.103:62493) status=Backup prev_status=Available
-11-16 03:02:44.325 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::path::selected:  remote=505477816b network_path=Ip(192.168.1.111->192.168.1.103:62493) prev_network_path=None
-11-16 03:02:44.325 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::path::set_status:  remote=505477816b conn_id=12970367428033242704 path_id=0 network_path=Ip(192.168.1.111->192.168.1.103:62493) status=Available prev_status=Backup
-11-16 03:02:44.753 I/ferrybeam_bridge::diag(13665): DEBUG iroh::net_report::reportgen: check_captive_portal failed: error sending request for url (http://use1-1.relay.n0.iroh.link./generate_204)
-11-16 03:02:45.885 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::conn::incoming:  remote_addr=Ip(192.168.1.103:62493)
-11-16 03:02:45.900 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::conn::closed:  conn_id=12970367428033242704 remote_id=505477816b reason=LocallyClosed
-11-16 03:02:45.900 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::conn::connecting:  remote_id=505477816b alpn=ferrybeam/sync/1
-11-16 03:02:45.906 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::conn::connected:  conn_id=12970367428033273232 side=Server remote_id=505477816b alpn=ferrybeam/sync/1
-11-16 03:02:45.906 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::path::open:  remote=505477816b conn_id=12970367428033273232 path_id=0 network_path=Ip(192.168.1.111->192.168.1.103:62493)
-11-16 03:02:45.906 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::path::set_status:  remote=505477816b conn_id=12970367428033273232 path_id=0 network_path=Ip(192.168.1.111->192.168.1.103:62493) status=Backup prev_status=Available
-11-16 03:02:45.906 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::path::selected:  remote=505477816b network_path=Ip(192.168.1.111->192.168.1.103:62493) prev_network_path=None
-11-16 03:02:45.906 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::path::set_status:  remote=505477816b conn_id=12970367428033273232 path_id=0 network_path=Ip(192.168.1.111->192.168.1.103:62493) status=Available prev_status=Backup
-11-16 03:02:45.915 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::conn::connected:  conn_id=12970367428033275536 side=Client remote_id=505477816b alpn=ferrybeam/sync/1
-11-16 03:02:45.916 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::path::open:  remote=505477816b conn_id=12970367428033275536 path_id=0 network_path=Ip(192.168.1.111->192.168.1.103:62493)
-11-16 03:02:45.944 I/flutter (13665): 2026-11-16T03:02:45.944826 FB_TEST peer 505477816b is direct
-11-16 03:02:45.948 I/flutter (13665): 2026-11-16T03:02:45.948001 FB_TEST joined in 1640 ms; members=2
-11-16 03:02:45.961 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::conn::closed:  conn_id=12970367428033275536 remote_id=505477816b reason=LocallyClosed
-11-16 03:02:46.156 I/flutter (13665): 2026-11-16T03:02:46.156164 FB_TEST timeline +text from peer: "你好，来自 Windows"
-11-16 03:02:46.156 I/flutter (13665): 2026-11-16T03:02:46.156525 FB_TEST received text from PC-W: "你好，来自 Windows"
-11-16 03:02:46.918 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::conn::incoming:  remote_addr=Relay { url: RelayUrl("https://usw1-1.relay.n0.iroh.link./"), endpoint_id: PublicKey(505477816b779a8e7ce0216ceff13562aa586cb54271b6f89cc5e8abe214d9cf) }
-11-16 03:02:46.919 W/ferrybeam_bridge::diag(13665): WARN iroh::protocol: Ignoring connection: accepting failed: detected an error with protocol compliance that was not covered by more specific error codes: authentication failed
-11-16 03:02:47.951 I/flutter (13665): 2026-11-16T03:02:47.951469 FB_TEST peer PC-W connected via direct
-11-16 03:02:47.958 I/flutter (13665): 2026-11-16T03:02:47.958290 FB_TEST sent text "hello_Windows_from_Pixel"
-11-16 03:02:47.959 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::conn::incoming:  remote_addr=Relay { url: RelayUrl("https://usw1-1.relay.n0.iroh.link./"), endpoint_id: PublicKey(505477816b779a8e7ce0216ceff13562aa586cb54271b6f89cc5e8abe214d9cf) }
-11-16 03:02:47.959 W/ferrybeam_bridge::diag(13665): WARN iroh::protocol: Ignoring connection: accepting failed: detected an error with protocol compliance that was not covered by more specific error codes: authentication failed
-11-16 03:02:47.962 I/flutter (13665): 2026-11-16T03:02:47.962820 FB_TEST timeline +text from this device: "hello_Windows_from_Pixel"
-11-16 03:02:49.756 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::conn::incoming:  remote_addr=Ip(192.168.1.103:62493)
-11-16 03:02:49.777 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::conn::connected:  conn_id=12970367428033287200 side=Server remote_id=505477816b alpn=ferrybeam/sync/1
-11-16 03:02:49.778 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::path::open:  remote=505477816b conn_id=12970367428033287200 path_id=0 network_path=Ip(192.168.1.111->192.168.1.103:62493)
-11-16 03:02:49.786 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::conn::closed:  conn_id=12970367428033273232 remote_id=505477816b reason=LocallyClosed
-11-16 03:02:49.964 I/flutter (13665): 2026-11-16T03:02:49.963607 FB_TEST timeline +file from peer: speed-120M.bin size=125829120 state=remote path=null
-11-16 03:02:49.964 I/flutter (13665): 2026-11-16T03:02:49.964235 FB_TEST received file entry speed-120M.bin size=125829120 state=remote
-11-16 03:02:49.971 I/flutter (13665): 2026-11-16T03:02:49.971136 FB_TEST download requested for speed-120M.bin
-11-16 03:02:50.032 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::conn::connecting:  remote_id=505477816b alpn=ferrybeam/xfer/1
-11-16 03:02:50.056 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::conn::connected:  conn_id=12970367428033243136 side=Client remote_id=505477816b alpn=ferrybeam/xfer/1
-11-16 03:02:50.057 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::path::open:  remote=505477816b conn_id=12970367428033243136 path_id=0 network_path=Ip(192.168.1.111->192.168.1.103:62493)
-11-16 03:02:51.778 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::path::open:  remote=505477816b conn_id=12970367428033243136 path_id=1 network_path=Relay(https://usw1-1.relay.n0.iroh.link./, 505477816b)
-11-16 03:02:58.718 I/flutter (13665): 2026-11-16T03:02:58.718048 FB_TEST download done speed-120M.bin size=125829120 elapsed_ms=7749 MiB/s=15.5 via=direct saved=/storage/emulated/0/Download/FerryBeam/speed-120M.bin
-11-16 03:03:01.047 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::conn::incoming:  remote_addr=Ip(192.168.1.103:62493)
-11-16 03:03:01.056 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::conn::connected:  conn_id=12970367428033302512 side=Server remote_id=505477816b alpn=ferrybeam/sync/1
-11-16 03:03:01.058 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::path::open:  remote=505477816b conn_id=12970367428033302512 path_id=0 network_path=Ip(192.168.1.111->192.168.1.103:62493)
-11-16 03:03:01.070 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::conn::closed:  conn_id=12970367428033287200 remote_id=505477816b reason=LocallyClosed
-11-16 03:03:01.070 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::conn::closed:  conn_id=12970367428033243136 remote_id=505477816b reason=LocallyClosed
-11-16 03:03:01.407 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::path::open:  remote=505477816b conn_id=12970367428033302512 path_id=1 network_path=Relay(https://aps1-1.relay.n0.iroh.link./, 505477816b)
-11-16 03:03:01.407 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::path::set_status:  remote=505477816b conn_id=12970367428033302512 path_id=1 network_path=Relay(https://aps1-1.relay.n0.iroh.link./, 505477816b) status=Backup prev_status=Available
-11-16 03:03:44.310 I/ferrybeam_bridge::diag(13665): DEBUG iroh::socket::remote_map::remote_state: connections are not good enough, triggering holepunching
-11-16 03:04:44.311 I/ferrybeam_bridge::diag(13665): DEBUG iroh::socket::remote_map::remote_state: connections are not good enough, triggering holepunching
-11-16 03:05:44.310 I/ferrybeam_bridge::diag(13665): DEBUG iroh::socket::remote_map::remote_state: connections are not good enough, triggering holepunching
-11-16 03:06:44.310 I/ferrybeam_bridge::diag(13665): DEBUG iroh::socket::remote_map::remote_state: connections are not good enough, triggering holepunching
-11-16 03:07:44.310 I/ferrybeam_bridge::diag(13665): DEBUG iroh::socket::remote_map::remote_state: connections are not good enough, triggering holepunching
-11-16 03:08:07.953 I/ferrybeam_bridge::diag(13665): DEBUG iroh::net_report::reportgen: check_captive_portal failed: error sending request for url (http://use1-1.relay.n0.iroh.link./generate_204)
-11-16 03:08:31.263 I/flutter (13665): 2026-11-16T03:08:31.263054 FB_TEST timeline +file from peer: idle-40M.bin size=41943040 state=remote path=null
-11-16 03:08:31.263 I/flutter (13665): 2026-11-16T03:08:31.263618 FB_TEST received file entry idle-40M.bin size=41943040 state=remote
-11-16 03:08:31.300 I/flutter (13665): 2026-11-16T03:08:31.300425 FB_TEST download requested for idle-40M.bin
-11-16 03:08:31.310 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::conn::connecting:  remote_id=505477816b alpn=ferrybeam/xfer/1
-11-16 03:08:31.328 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::conn::connected:  conn_id=12970367428033284704 side=Client remote_id=505477816b alpn=ferrybeam/xfer/1
-11-16 03:08:31.328 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::path::open:  remote=505477816b conn_id=12970367428033284704 path_id=0 network_path=Ip(192.168.1.111->192.168.1.103:62493)
-11-16 03:08:31.690 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::path::open:  remote=505477816b conn_id=12970367428033284704 path_id=1 network_path=Relay(https://usw1-1.relay.n0.iroh.link./, 505477816b)
-11-16 03:08:31.690 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::path::open:  remote=505477816b conn_id=12970367428033284704 path_id=2 network_path=Relay(https://aps1-1.relay.n0.iroh.link./, 505477816b)
-11-16 03:08:31.714 W/ferrybeam_bridge::diag(13665): WARN iroh::socket::transports::relay::actor: The relay is rate-limiting this endpoint; outbound relay traffic is being throttled. Send less data over the relay, or, if you operate this relay, raise Limits::client_rx. Read more about rate limiting at https://docs.iroh.computer/relays/rate-limiting
-11-16 03:08:33.868 I/flutter (13665): 2026-11-16T03:08:33.868153 FB_TEST download done idle-40M.bin size=41943040 elapsed_ms=1600 MiB/s=25.0 via=direct saved=/storage/emulated/0/Download/FerryBeam/idle-40M.bin
-11-16 03:08:44.310 I/ferrybeam_bridge::diag(13665): DEBUG iroh::socket::remote_map::remote_state: connections are not good enough, triggering holepunching
-11-16 03:09:14.347 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::conn::closed:  conn_id=12970367428033284704 remote_id=505477816b reason=LocallyClosed
-11-16 03:09:31.265 I/flutter (13665): 2026-11-16T03:09:31.265527 FB_TEST timeline +file from peer: idle-40M.bin size=41943040 state=remote path=null
-11-16 03:09:31.266 I/flutter (13665): 2026-11-16T03:09:31.266013 FB_TEST received file entry idle-40M.bin size=41943040 state=remote
-11-16 03:09:31.273 I/flutter (13665): 2026-11-16T03:09:31.272977 FB_TEST download requested for idle-40M.bin
-11-16 03:09:31.303 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::conn::connecting:  remote_id=505477816b alpn=ferrybeam/xfer/1
-11-16 03:09:31.316 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::conn::connected:  conn_id=12970367428033312832 side=Client remote_id=505477816b alpn=ferrybeam/xfer/1
-11-16 03:09:31.316 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::path::open:  remote=505477816b conn_id=12970367428033312832 path_id=0 network_path=Ip(192.168.1.111->192.168.1.103:62493)
-11-16 03:09:31.701 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::path::open:  remote=505477816b conn_id=12970367428033312832 path_id=1 network_path=Relay(https://usw1-1.relay.n0.iroh.link./, 505477816b)
-11-16 03:09:31.706 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::path::open:  remote=505477816b conn_id=12970367428033312832 path_id=2 network_path=Relay(https://aps1-1.relay.n0.iroh.link./, 505477816b)
-11-16 03:09:33.809 I/flutter (13665): 2026-11-16T03:09:33.808835 FB_TEST download done idle-40M.bin size=41943040 elapsed_ms=1540 MiB/s=26.0 via=direct saved=/storage/emulated/0/Download/FerryBeam/idle-40M (1).bin
-11-16 03:09:44.310 I/ferrybeam_bridge::diag(13665): DEBUG iroh::socket::remote_map::remote_state: connections are not good enough, triggering holepunching
-11-16 03:10:14.355 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::conn::closed:  conn_id=12970367428033312832 remote_id=505477816b reason=LocallyClosed
-11-16 03:10:31.352 I/flutter (13665): 2026-11-16T03:10:31.351758 FB_TEST timeline +file from peer: idle-40M.bin size=41943040 state=remote path=null
-11-16 03:10:31.352 I/flutter (13665): 2026-11-16T03:10:31.352786 FB_TEST received file entry idle-40M.bin size=41943040 state=remote
-11-16 03:10:31.383 I/flutter (13665): 2026-11-16T03:10:31.383608 FB_TEST download requested for idle-40M.bin
-11-16 03:10:31.404 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::conn::connecting:  remote_id=505477816b alpn=ferrybeam/xfer/1
-11-16 03:10:31.414 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::conn::connected:  conn_id=12970367428033240928 side=Client remote_id=505477816b alpn=ferrybeam/xfer/1
-11-16 03:10:31.415 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::path::open:  remote=505477816b conn_id=12970367428033240928 path_id=0 network_path=Ip(192.168.1.111->192.168.1.103:62493)
-11-16 03:10:31.785 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::path::open:  remote=505477816b conn_id=12970367428033240928 path_id=1 network_path=Relay(https://usw1-1.relay.n0.iroh.link./, 505477816b)
-11-16 03:10:31.785 I/ferrybeam_bridge::diag(13665): DEBUG iroh::_events::path::open:  remote=505477816b conn_id=12970367428033240928 path_id=2 network_path=Relay(https://aps1-1.relay.n0.iroh.link./, 505477816b)
-11-16 03:10:34.259 I/flutter (13665): 2026-11-16T03:10:34.258698 FB_TEST download done idle-40M.bin size=41943040 elapsed_ms=1903 MiB/s=21.0 via=direct saved=/storage/emulated/0/Download/FerryBeam/idle-40M (2).bin
-11-16 03:10:35.168 I/FerryBeam(14033): network changed (available), telling the core
-11-16 03:10:35.172 I/FerryBeam(14033): network changed (link properties), telling the core
-11-16 03:10:35.356 I/flutter (14033): 2026-11-16T03:10:35.356627 FB_TEST ready id=54e6ebc460e7f1491351e4474b0bc062a3fafe309f8c7c3a0ced0c1dbdab6717 name=Pixel 8 members=2
-11-16 03:10:35.538 I/flutter (14033): 2026-11-16T03:10:35.538593 FB_TEST peer 505477816b is direct
-11-16 03:10:35.667 I/flutter (14033): 2026-11-16T03:10:35.667285 FB_TEST generated /data/user/0/app.ferrybeam/code_cache/phone-110M.bin (110 MiB)
-11-16 03:10:35.667 I/flutter (14033): 2026-11-16T03:10:35.667396 FB_TEST peer PC-W connected via direct
-11-16 03:10:35.770 I/flutter (14033): 2026-11-16T03:10:35.770088 FB_TEST sent files /data/user/0/app.ferrybeam/code_cache/phone-110M.bin (round 1); prepared in 102 ms
-11-16 03:10:35.770 I/flutter (14033): 2026-11-16T03:10:35.770836 FB_TEST timeline +file from this device: phone-110M.bin size=115343360 state=local path=/data/user/0/app.ferrybeam/code_cache/phone-110M.bin
-11-16 03:10:38.770 I/flutter (14033): 2026-11-16T03:10:38.770295 FB_TEST upload done item=54e6ebc4#7 bytes=115343360/115343360 via=direct
-11-16 03:10:44.376 I/flutter (14033): 2026-11-16T03:10:44.376519 FB_TEST timeline +file from peer: resume-300M.bin size=314572800 state=remote path=null
-11-16 03:10:44.377 I/flutter (14033): 2026-11-16T03:10:44.377168 FB_TEST received file entry resume-300M.bin size=314572800 state=remote
-11-16 03:10:44.386 I/flutter (14033): 2026-11-16T03:10:44.386448 FB_TEST download requested for resume-300M.bin
-11-16 03:10:53.500 I/FerryBeam(14212): network changed (available), telling the core
-11-16 03:10:53.502 I/FerryBeam(14212): network changed (link properties), telling the core
-11-16 03:10:53.669 I/flutter (14212): 2026-11-16T03:10:53.669219 FB_TEST ready id=54e6ebc460e7f1491351e4474b0bc062a3fafe309f8c7c3a0ced0c1dbdab6717 name=Pixel 8 members=2
-11-16 03:10:53.720 I/flutter (14212): 2026-11-16T03:10:53.720671 FB_TEST peer 505477816b is direct
-11-16 03:10:54.801 W/ferrybeam_bridge::diag(14212): WARN iroh::socket::transports::relay::actor: The relay is rate-limiting this endpoint; outbound relay traffic is being throttled. Send less data over the relay, or, if you operate this relay, raise Limits::client_rx. Read more about rate limiting at https://docs.iroh.computer/relays/rate-limiting
-11-16 03:11:08.755 I/flutter (14212): 2026-11-16T03:11:08.755683 FB_TEST download done resume-300M.bin size=314572800 elapsed_ms=13264 MiB/s=22.6 via=direct saved=/storage/emulated/0/Download/FerryBeam/resume-300M.bin
-11-16 03:11:09.308 I/FerryBeam(14467): network changed (available), telling the core
-11-16 03:11:09.312 I/FerryBeam(14467): network changed (link properties), telling the core
-11-16 03:11:09.481 I/flutter (14467): 2026-11-16T03:11:09.481502 FB_TEST ready id=54e6ebc460e7f1491351e4474b0bc062a3fafe309f8c7c3a0ced0c1dbdab6717 name=Pixel 8 members=2
-11-16 03:11:10.166 I/flutter (14467): 2026-11-16T03:11:10.166455 FB_TEST generated /data/user/0/app.ferrybeam/code_cache/phone-300M.bin (300 MiB)
-11-16 03:11:30.030 I/flutter (14467): 2026-11-16T03:11:30.030274 FB_TEST peer 505477816b is direct
-11-16 03:11:30.256 I/flutter (14467): 2026-11-16T03:11:30.256392 FB_TEST peer PC-W connected via direct
-11-16 03:11:30.553 I/flutter (14467): 2026-11-16T03:11:30.553218 FB_TEST sent files /data/user/0/app.ferrybeam/code_cache/phone-300M.bin (round 1); prepared in 296 ms
-11-16 03:11:30.572 I/flutter (14467): 2026-11-16T03:11:30.571972 FB_TEST timeline +file from this device: phone-300M.bin size=314572800 state=local path=/data/user/0/app.ferrybeam/code_cache/phone-300M.bin
-11-16 03:11:31.074 W/ferrybeam_bridge::diag(14467): WARN iroh::socket::transports::relay::actor: The relay is rate-limiting this endpoint; outbound relay traffic is being throttled. Send less data over the relay, or, if you operate this relay, raise Limits::client_rx. Read more about rate limiting at https://docs.iroh.computer/relays/rate-limiting
-11-16 03:11:37.902 I/flutter (14467): 2026-11-16T03:11:37.901895 FB_TEST upload aborted item=54e6ebc4#9 bytes=111673344/314572800 via=direct
-11-16 03:11:43.126 I/flutter (14467): 2026-11-16T03:11:43.126653 FB_TEST upload done item=54e6ebc4#9 bytes=314572800/314572800 via=direct
+﻿11-16 21:54:28.857 I/FerryBeam( 7473): network changed (available), telling the core
+11-16 21:54:28.861 I/FerryBeam( 7473): network changed (link properties), telling the core
+11-16 21:54:29.104 I/flutter ( 7473): 2026-11-16T21:54:29.104173 FB_TEST ready id=899245c7ac3a2702b6ab4588acc42c989fd6fdd7edc28565ca9f99d176bb03c7 name=Pixel 8 members=1
+11-16 21:54:29.104 I/flutter ( 7473): 2026-11-16T21:54:29.104381 FB_TEST joining
+11-16 21:54:29.113 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::conn::connecting:  remote_id=f9af37f778 alpn=ferrybeam/pair/1
+11-16 21:54:29.321 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::net_report::reportgen: check_captive_portal failed: error sending request for url (http://aps1-1.relay.n0.iroh.link./generate_204)
+11-16 21:54:30.066 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::conn::connected:  conn_id=12970367428033261136 side=Client remote_id=f9af37f778 alpn=ferrybeam/pair/1
+11-16 21:54:30.068 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033261136 path_id=0 network_path=Relay(https://euc1-1.relay.n0.iroh.link./, f9af37f778)
+11-16 21:54:30.068 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033261136 path_id=0 network_path=Relay(https://euc1-1.relay.n0.iroh.link./, f9af37f778) status=Backup prev_status=Available
+11-16 21:54:30.068 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::selected:  remote=f9af37f778 network_path=Relay(https://euc1-1.relay.n0.iroh.link./, f9af37f778) prev_network_path=None
+11-16 21:54:30.069 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033261136 path_id=0 network_path=Relay(https://euc1-1.relay.n0.iroh.link./, f9af37f778) status=Available prev_status=Backup
+11-16 21:54:30.494 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033261136 path_id=1 network_path=Ip(192.168.1.109->192.168.1.111:58800)
+11-16 21:54:30.495 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::selected:  remote=f9af37f778 network_path=Ip(192.168.1.109->192.168.1.111:58800) prev_network_path=Relay(https://euc1-1.relay.n0.iroh.link./, f9af37f778)
+11-16 21:54:30.495 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033261136 path_id=0 network_path=Relay(https://euc1-1.relay.n0.iroh.link./, f9af37f778) status=Backup prev_status=Available
+11-16 21:54:30.495 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033261136 path_id=1 network_path=Ip(192.168.1.109->192.168.1.111:58800) status=Available prev_status=Backup
+11-16 21:54:31.916 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::conn::incoming:  remote_addr=Ip(192.168.1.111:58800)
+11-16 21:54:31.932 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::conn::connecting:  remote_id=f9af37f778 alpn=ferrybeam/sync/1
+11-16 21:54:31.944 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::conn::connected:  conn_id=12970367428033158080 side=Server remote_id=f9af37f778 alpn=ferrybeam/sync/1
+11-16 21:54:31.947 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033158080 path_id=0 network_path=Ip(192.168.1.109->192.168.1.111:58800)
+11-16 21:54:31.948 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::conn::connected:  conn_id=12970367428033233968 side=Client remote_id=f9af37f778 alpn=ferrybeam/sync/1
+11-16 21:54:31.950 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033233968 path_id=0 network_path=Ip(192.168.1.109->192.168.1.111:58800)
+11-16 21:54:31.953 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::conn::closed:  conn_id=12970367428033261136 remote_id=f9af37f778 reason=LocallyClosed
+11-16 21:54:31.955 I/flutter ( 7473): 2026-11-16T21:54:31.955141 FB_TEST peer f9af37f778 is direct
+11-16 21:54:31.975 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::conn::closed:  conn_id=12970367428033158080 remote_id=f9af37f778 reason=ApplicationClosed(ApplicationClose { error_code: 2, reason: b"" })
+11-16 21:54:31.976 I/ferrybeam_bridge::diag( 7473): DEBUG ferrybeam_core::sync: sync read ended: network error: connection lost peer=f9af37f778
+11-16 21:54:31.990 I/flutter ( 7473): 2026-11-16T21:54:31.990402 FB_TEST joined in 2886 ms; members=2
+11-16 21:54:32.402 I/flutter ( 7473): 2026-11-16T21:54:32.401982 FB_TEST timeline +text from peer: "你好，来自 Windows"
+11-16 21:54:32.402 I/flutter ( 7473): 2026-11-16T21:54:32.402574 FB_TEST received text from PC-W: "你好，来自 Windows"
+11-16 21:54:32.660 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033233968 path_id=4 network_path=Relay(https://euc1-1.relay.n0.iroh.link./, f9af37f778)
+11-16 21:54:33.993 I/flutter ( 7473): 2026-11-16T21:54:33.993397 FB_TEST peer PC-W connected via direct
+11-16 21:54:34.002 I/flutter ( 7473): 2026-11-16T21:54:34.001984 FB_TEST sent text "hello_Windows_from_Pixel"
+11-16 21:54:34.006 I/flutter ( 7473): 2026-11-16T21:54:34.006415 FB_TEST timeline +text from this device: "hello_Windows_from_Pixel"
+11-16 21:54:36.066 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::conn::incoming:  remote_addr=Ip(192.168.1.111:58800)
+11-16 21:54:36.086 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::conn::connected:  conn_id=12970367428033291616 side=Server remote_id=f9af37f778 alpn=ferrybeam/sync/1
+11-16 21:54:36.088 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033291616 path_id=0 network_path=Ip(192.168.1.109->192.168.1.111:58800)
+11-16 21:54:36.096 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::conn::closed:  conn_id=12970367428033233968 remote_id=f9af37f778 reason=LocallyClosed
+11-16 21:54:36.125 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033291616 path_id=1 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802)
+11-16 21:54:36.125 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033291616 path_id=1 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) status=Backup prev_status=Available
+11-16 21:54:36.125 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::selected:  remote=f9af37f778 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) prev_network_path=Ip(192.168.1.109->192.168.1.111:58800)
+11-16 21:54:36.125 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033291616 path_id=0 network_path=Ip(192.168.1.109->192.168.1.111:58800) status=Backup prev_status=Available
+11-16 21:54:36.125 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033291616 path_id=1 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) status=Available prev_status=Backup
+11-16 21:54:36.128 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::abandoned:  remote=f9af37f778 conn_id=12970367428033291616 path_id=1 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) reason=RemoteAbandoned { error_code: 62 }
+11-16 21:54:36.130 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::selected:  remote=f9af37f778 network_path=Ip(192.168.1.109->192.168.1.111:58800) prev_network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802)
+11-16 21:54:36.130 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033291616 path_id=0 network_path=Ip(192.168.1.109->192.168.1.111:58800) status=Available prev_status=Backup
+11-16 21:54:36.452 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033291616 path_id=4 network_path=Relay(https://aps1-1.relay.n0.iroh.link./, f9af37f778)
+11-16 21:54:36.452 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033291616 path_id=4 network_path=Relay(https://aps1-1.relay.n0.iroh.link./, f9af37f778) status=Backup prev_status=Available
+11-16 21:54:36.571 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033291616 path_id=7 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802)
+11-16 21:54:36.571 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033291616 path_id=7 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) status=Backup prev_status=Available
+11-16 21:54:36.571 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::selected:  remote=f9af37f778 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) prev_network_path=Ip(192.168.1.109->192.168.1.111:58800)
+11-16 21:54:36.571 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033291616 path_id=0 network_path=Ip(192.168.1.109->192.168.1.111:58800) status=Backup prev_status=Available
+11-16 21:54:36.571 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033291616 path_id=7 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) status=Available prev_status=Backup
+11-16 21:54:36.571 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::abandoned:  remote=f9af37f778 conn_id=12970367428033291616 path_id=0 network_path=Ip(192.168.1.109->192.168.1.111:58800) reason=RemoteAbandoned { error_code: 62 }
+11-16 21:54:36.579 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033291616 path_id=8 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802)
+11-16 21:54:36.579 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033291616 path_id=8 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) status=Backup prev_status=Available
+11-16 21:54:36.579 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::abandoned:  remote=f9af37f778 conn_id=12970367428033291616 path_id=8 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) reason=RemoteAbandoned { error_code: 62 }
+11-16 21:54:37.282 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033291616 path_id=5 network_path=Relay(https://euc1-1.relay.n0.iroh.link./, f9af37f778)
+11-16 21:54:37.282 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033291616 path_id=5 network_path=Relay(https://euc1-1.relay.n0.iroh.link./, f9af37f778) status=Backup prev_status=Available
+11-16 21:54:37.369 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033291616 path_id=3 network_path=Relay(https://usw1-1.relay.n0.iroh.link./, f9af37f778)
+11-16 21:54:37.369 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033291616 path_id=3 network_path=Relay(https://usw1-1.relay.n0.iroh.link./, f9af37f778) status=Backup prev_status=Available
+11-16 21:54:37.599 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033291616 path_id=6 network_path=Relay(https://use1-1.relay.n0.iroh.link./, f9af37f778)
+11-16 21:54:37.600 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033291616 path_id=6 network_path=Relay(https://use1-1.relay.n0.iroh.link./, f9af37f778) status=Backup prev_status=Available
+11-16 21:54:41.579 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033291616 path_id=9 network_path=Ip(192.168.1.109->192.168.1.111:58800)
+11-16 21:54:41.580 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033291616 path_id=9 network_path=Ip(192.168.1.109->192.168.1.111:58800) status=Backup prev_status=Available
+11-16 21:54:41.581 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033291616 path_id=10 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802)
+11-16 21:54:41.581 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033291616 path_id=10 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) status=Backup prev_status=Available
+11-16 21:54:41.581 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::abandoned:  remote=f9af37f778 conn_id=12970367428033291616 path_id=9 network_path=Ip(192.168.1.109->192.168.1.111:58800) reason=RemoteAbandoned { error_code: 62 }
+11-16 21:54:41.581 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::abandoned:  remote=f9af37f778 conn_id=12970367428033291616 path_id=10 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) reason=RemoteAbandoned { error_code: 62 }
+11-16 21:55:36.089 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033291616 path_id=11 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802)
+11-16 21:55:36.089 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033291616 path_id=11 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) status=Backup prev_status=Available
+11-16 21:55:36.091 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::abandoned:  remote=f9af37f778 conn_id=12970367428033291616 path_id=7 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) reason=RemoteAbandoned { error_code: 62 }
+11-16 21:55:36.091 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::selected:  remote=f9af37f778 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) prev_network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802)
+11-16 21:55:36.091 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033291616 path_id=11 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) status=Available prev_status=Backup
+11-16 21:55:36.098 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033291616 path_id=12 network_path=Ip(192.168.1.109->192.168.1.111:58800)
+11-16 21:55:36.100 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033291616 path_id=12 network_path=Ip(192.168.1.109->192.168.1.111:58800) status=Backup prev_status=Available
+11-16 21:55:36.100 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::abandoned:  remote=f9af37f778 conn_id=12970367428033291616 path_id=12 network_path=Ip(192.168.1.109->192.168.1.111:58800) reason=RemoteAbandoned { error_code: 62 }
+11-16 21:57:36.100 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033291616 path_id=14 network_path=Ip(192.168.1.109->192.168.1.111:58800)
+11-16 21:57:36.100 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033291616 path_id=14 network_path=Ip(192.168.1.109->192.168.1.111:58800) status=Backup prev_status=Available
+11-16 21:57:36.101 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::abandoned:  remote=f9af37f778 conn_id=12970367428033291616 path_id=11 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) reason=RemoteAbandoned { error_code: 62 }
+11-16 21:57:36.101 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::selected:  remote=f9af37f778 network_path=Ip(192.168.1.109->192.168.1.111:58800) prev_network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802)
+11-16 21:57:36.101 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033291616 path_id=14 network_path=Ip(192.168.1.109->192.168.1.111:58800) status=Available prev_status=Backup
+11-16 21:58:25.318 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::conn::incoming:  remote_addr=Ip([2a01:4ff:x:x]:7842)
+11-16 21:58:25.319 W/ferrybeam_bridge::diag( 7473): WARN iroh::protocol: Ignoring connection: accepting failed: detected an error with protocol compliance that was not covered by more specific error codes: authentication failed
+11-16 22:00:06.419 I/flutter ( 7473): 2026-11-16T22:00:06.419234 FB_TEST timeline +file from peer: idle-40M.bin size=41943040 state=remote path=null
+11-16 22:00:06.420 I/flutter ( 7473): 2026-11-16T22:00:06.420063 FB_TEST received file entry idle-40M.bin size=41943040 state=remote
+11-16 22:00:06.428 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::conn::connecting:  remote_id=f9af37f778 alpn=ferrybeam/xfer/1
+11-16 22:00:06.451 I/flutter ( 7473): 2026-11-16T22:00:06.451925 FB_TEST download requested for idle-40M.bin
+11-16 22:00:06.452 I/flutter ( 7473): 2026-11-16T22:00:06.452966 FB_TEST download progress idle-40M.bin received=0 total=41943040 rate=0.0MiB/s state=queued via=offline first
+11-16 22:00:06.454 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::conn::connected:  conn_id=12970367428033263104 side=Client remote_id=f9af37f778 alpn=ferrybeam/xfer/1
+11-16 22:00:06.454 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033263104 path_id=0 network_path=Ip(192.168.1.109->192.168.1.111:58800)
+11-16 22:00:06.860 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033263104 path_id=3 network_path=Relay(https://aps1-1.relay.n0.iroh.link./, f9af37f778)
+11-16 22:00:07.135 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033263104 path_id=4 network_path=Relay(https://euc1-1.relay.n0.iroh.link./, f9af37f778)
+11-16 22:00:07.212 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033263104 path_id=2 network_path=Relay(https://usw1-1.relay.n0.iroh.link./, f9af37f778)
+11-16 22:00:07.312 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033263104 path_id=1 network_path=Relay(https://use1-1.relay.n0.iroh.link./, f9af37f778)
+11-16 22:00:07.504 I/flutter ( 7473): 2026-11-16T22:00:07.504752 FB_TEST download progress idle-40M.bin received=23330816 total=41943040 rate=21.9MiB/s state=transferring via=direct
+11-16 22:00:08.447 I/flutter ( 7473): 2026-11-16T22:00:08.447631 FB_TEST download progress idle-40M.bin received=41943040 total=41943040 rate=0.0MiB/s state=done via=direct all-bytes-in
+11-16 22:00:09.873 I/flutter ( 7473): 2026-11-16T22:00:09.873269 FB_TEST download done idle-40M.bin size=41943040 elapsed_ms=2027 MiB/s=19.7 transfer_ms=1757 transfer_MiB/s=21.2 verify_ms=0 via=direct sha256=ae4af9a547fa9e0e1220b7a145c3df321120ca1f1ffa1679df5ff9537df0ca91 saved=/data/user/0/app.ferrybeam.dev/files/ferrybeam/files/received/f9af37f7789a6bab-6/idle-40M.bin
+11-16 22:00:11.353 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033263104 path_id=5 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802)
+11-16 22:00:11.354 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::abandoned:  remote=f9af37f778 conn_id=12970367428033263104 path_id=5 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) reason=ApplicationClosed { error_code: 62 }
+11-16 22:00:11.355 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033263104 path_id=6 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802)
+11-16 22:00:11.356 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::abandoned:  remote=f9af37f778 conn_id=12970367428033263104 path_id=6 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) reason=ApplicationClosed { error_code: 62 }
+11-16 22:00:11.370 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033291616 path_id=17 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802)
+11-16 22:00:11.370 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033291616 path_id=17 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) status=Backup prev_status=Available
+11-16 22:00:11.373 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::abandoned:  remote=f9af37f778 conn_id=12970367428033291616 path_id=17 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) reason=RemoteAbandoned { error_code: 62 }
+11-16 22:00:11.503 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033263104 path_id=7 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802)
+11-16 22:00:11.503 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::abandoned:  remote=f9af37f778 conn_id=12970367428033263104 path_id=7 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) reason=ApplicationClosed { error_code: 62 }
+11-16 22:00:11.512 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033263104 path_id=8 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802)
+11-16 22:00:11.515 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::abandoned:  remote=f9af37f778 conn_id=12970367428033263104 path_id=8 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) reason=ApplicationClosed { error_code: 62 }
+11-16 22:00:11.518 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033291616 path_id=18 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802)
+11-16 22:00:11.518 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033291616 path_id=18 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) status=Backup prev_status=Available
+11-16 22:00:11.518 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::selected:  remote=f9af37f778 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) prev_network_path=Ip(192.168.1.109->192.168.1.111:58800)
+11-16 22:00:11.518 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033291616 path_id=18 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) status=Available prev_status=Backup
+11-16 22:00:11.518 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033291616 path_id=14 network_path=Ip(192.168.1.109->192.168.1.111:58800) status=Backup prev_status=Available
+11-16 22:00:11.518 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033263104 path_id=0 network_path=Ip(192.168.1.109->192.168.1.111:58800) status=Backup prev_status=Available
+11-16 22:00:11.521 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::abandoned:  remote=f9af37f778 conn_id=12970367428033291616 path_id=14 network_path=Ip(192.168.1.109->192.168.1.111:58800) reason=RemoteAbandoned { error_code: 62 }
+11-16 22:00:11.531 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033263104 path_id=9 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802)
+11-16 22:00:11.531 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::abandoned:  remote=f9af37f778 conn_id=12970367428033263104 path_id=0 network_path=Ip(192.168.1.109->192.168.1.111:58800) reason=ApplicationClosed { error_code: 62 }
+11-16 22:00:44.137 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::conn::closed:  conn_id=12970367428033263104 remote_id=f9af37f778 reason=LocallyClosed
+11-16 22:01:06.407 I/flutter ( 7473): 2026-11-16T22:01:06.406687 FB_TEST timeline +file from peer: idle-40M.bin size=41943040 state=remote path=null
+11-16 22:01:06.407 I/flutter ( 7473): 2026-11-16T22:01:06.407602 FB_TEST received file entry idle-40M.bin size=41943040 state=remote
+11-16 22:01:06.412 I/flutter ( 7473): 2026-11-16T22:01:06.411918 FB_TEST download requested for idle-40M.bin
+11-16 22:01:06.413 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::conn::connecting:  remote_id=f9af37f778 alpn=ferrybeam/xfer/1
+11-16 22:01:06.413 I/flutter ( 7473): 2026-11-16T22:01:06.413783 FB_TEST download progress idle-40M.bin received=0 total=41943040 rate=0.0MiB/s state=queued via=offline first
+11-16 22:01:10.414 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::conn::connected:  conn_id=12970367428033204160 side=Client remote_id=f9af37f778 alpn=ferrybeam/xfer/1
+11-16 22:01:10.415 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033204160 path_id=0 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802)
+11-16 22:01:10.444 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033291616 path_id=19 network_path=Ip(192.168.1.109->192.168.1.111:58800)
+11-16 22:01:10.444 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033291616 path_id=19 network_path=Ip(192.168.1.109->192.168.1.111:58800) status=Backup prev_status=Available
+11-16 22:01:10.445 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::selected:  remote=f9af37f778 network_path=Ip(192.168.1.109->192.168.1.111:58800) prev_network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802)
+11-16 22:01:10.445 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033204160 path_id=0 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) status=Backup prev_status=Available
+11-16 22:01:10.445 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033291616 path_id=18 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) status=Backup prev_status=Available
+11-16 22:01:10.445 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033291616 path_id=19 network_path=Ip(192.168.1.109->192.168.1.111:58800) status=Available prev_status=Backup
+11-16 22:01:10.445 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::abandoned:  remote=f9af37f778 conn_id=12970367428033291616 path_id=19 network_path=Ip(192.168.1.109->192.168.1.111:58800) reason=RemoteAbandoned { error_code: 62 }
+11-16 22:01:10.445 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::selected:  remote=f9af37f778 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) prev_network_path=Ip(192.168.1.109->192.168.1.111:58800)
+11-16 22:01:10.445 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033204160 path_id=0 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) status=Available prev_status=Backup
+11-16 22:01:10.445 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033291616 path_id=18 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) status=Available prev_status=Backup
+11-16 22:01:10.445 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033291616 path_id=20 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802)
+11-16 22:01:10.445 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033291616 path_id=20 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) status=Backup prev_status=Available
+11-16 22:01:10.445 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::selected:  remote=f9af37f778 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) prev_network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802)
+11-16 22:01:10.445 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033204160 path_id=0 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) status=Backup prev_status=Available
+11-16 22:01:10.445 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033291616 path_id=18 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) status=Backup prev_status=Available
+11-16 22:01:10.445 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033291616 path_id=20 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) status=Available prev_status=Backup
+11-16 22:01:10.445 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::abandoned:  remote=f9af37f778 conn_id=12970367428033291616 path_id=20 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) reason=RemoteAbandoned { error_code: 62 }
+11-16 22:01:10.446 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::selected:  remote=f9af37f778 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) prev_network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802)
+11-16 22:01:10.446 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033204160 path_id=0 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) status=Available prev_status=Backup
+11-16 22:01:10.446 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033291616 path_id=18 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) status=Available prev_status=Backup
+11-16 22:01:10.525 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033204160 path_id=1 network_path=Ip(192.168.1.109->192.168.1.111:58800)
+11-16 22:01:10.525 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::selected:  remote=f9af37f778 network_path=Ip(192.168.1.109->192.168.1.111:58800) prev_network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802)
+11-16 22:01:10.527 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033204160 path_id=1 network_path=Ip(192.168.1.109->192.168.1.111:58800) status=Available prev_status=Backup
+11-16 22:01:10.527 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033291616 path_id=18 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) status=Backup prev_status=Available
+11-16 22:01:10.527 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033204160 path_id=2 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802)
+11-16 22:01:10.527 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033204160 path_id=2 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) status=Backup prev_status=Available
+11-16 22:01:10.528 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::abandoned:  remote=f9af37f778 conn_id=12970367428033204160 path_id=0 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) reason=ApplicationClosed { error_code: 62 }
+11-16 22:01:10.528 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::abandoned:  remote=f9af37f778 conn_id=12970367428033204160 path_id=2 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) reason=ApplicationClosed { error_code: 62 }
+11-16 22:01:10.533 I/flutter ( 7473): 2026-11-16T22:01:10.533726 FB_TEST download progress idle-40M.bin received=0 total=41943040 rate=0.0MiB/s state=transferring via=direct
+11-16 22:01:10.543 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033291616 path_id=21 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802)
+11-16 22:01:10.543 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033291616 path_id=21 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) status=Backup prev_status=Available
+11-16 22:01:10.543 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::selected:  remote=f9af37f778 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) prev_network_path=Ip(192.168.1.109->192.168.1.111:58800)
+11-16 22:01:10.543 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033204160 path_id=1 network_path=Ip(192.168.1.109->192.168.1.111:58800) status=Backup prev_status=Available
+11-16 22:01:10.543 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033291616 path_id=21 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) status=Available prev_status=Backup
+11-16 22:01:10.545 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033204160 path_id=3 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802)
+11-16 22:01:10.545 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033204160 path_id=3 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) status=Available prev_status=Backup
+11-16 22:01:10.545 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::abandoned:  remote=f9af37f778 conn_id=12970367428033204160 path_id=1 network_path=Ip(192.168.1.109->192.168.1.111:58800) reason=ApplicationClosed { error_code: 62 }
+11-16 22:01:10.547 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033291616 path_id=22 network_path=Ip(192.168.1.109->192.168.1.111:58800)
+11-16 22:01:10.547 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033291616 path_id=22 network_path=Ip(192.168.1.109->192.168.1.111:58800) status=Backup prev_status=Available
+11-16 22:01:10.557 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::abandoned:  remote=f9af37f778 conn_id=12970367428033291616 path_id=18 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) reason=RemoteAbandoned { error_code: 62 }
+11-16 22:01:10.557 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::abandoned:  remote=f9af37f778 conn_id=12970367428033291616 path_id=22 network_path=Ip(192.168.1.109->192.168.1.111:58800) reason=RemoteAbandoned { error_code: 62 }
+11-16 22:01:10.624 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033204160 path_id=4 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802)
+11-16 22:01:10.625 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::abandoned:  remote=f9af37f778 conn_id=12970367428033204160 path_id=4 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) reason=ApplicationClosed { error_code: 62 }
+11-16 22:01:10.801 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033204160 path_id=7 network_path=Relay(https://aps1-1.relay.n0.iroh.link./, f9af37f778)
+11-16 22:01:10.853 W/ferrybeam_bridge::diag( 7473): WARN iroh::socket::transports::relay::actor: The relay is rate-limiting this endpoint; outbound relay traffic is being throttled. Send less data over the relay, or, if you operate this relay, raise Limits::client_rx. Read more about rate limiting at https://docs.iroh.computer/relays/rate-limiting
+11-16 22:01:11.097 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033204160 path_id=8 network_path=Relay(https://euc1-1.relay.n0.iroh.link./, f9af37f778)
+11-16 22:01:11.162 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033204160 path_id=6 network_path=Relay(https://usw1-1.relay.n0.iroh.link./, f9af37f778)
+11-16 22:01:11.271 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033204160 path_id=5 network_path=Relay(https://use1-1.relay.n0.iroh.link./, f9af37f778)
+11-16 22:01:11.568 I/flutter ( 7473): 2026-11-16T22:01:11.568234 FB_TEST download progress idle-40M.bin received=27000832 total=41943040 rate=24.9MiB/s state=transferring via=direct
+11-16 22:01:12.262 I/flutter ( 7473): 2026-11-16T22:01:12.262508 FB_TEST download progress idle-40M.bin received=41943040 total=41943040 rate=0.0MiB/s state=done via=direct all-bytes-in
+11-16 22:01:13.684 I/flutter ( 7473): 2026-11-16T22:01:13.684219 FB_TEST download done idle-40M.bin size=41943040 elapsed_ms=5854 MiB/s=6.8 transfer_ms=1517 transfer_MiB/s=24.2 verify_ms=0 via=direct sha256=ae4af9a547fa9e0e1220b7a145c3df321120ca1f1ffa1679df5ff9537df0ca91 saved=/data/user/0/app.ferrybeam.dev/files/ferrybeam/files/received/f9af37f7789a6bab-7/idle-40M.bin
+11-16 22:01:15.453 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033204160 path_id=9 network_path=Ip(192.168.1.109->192.168.1.111:58800)
+11-16 22:01:15.453 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::abandoned:  remote=f9af37f778 conn_id=12970367428033204160 path_id=9 network_path=Ip(192.168.1.109->192.168.1.111:58800) reason=ApplicationClosed { error_code: 62 }
+11-16 22:01:15.460 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033204160 path_id=10 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802)
+11-16 22:01:15.461 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::abandoned:  remote=f9af37f778 conn_id=12970367428033204160 path_id=10 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) reason=ApplicationClosed { error_code: 62 }
+11-16 22:01:15.467 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033204160 path_id=11 network_path=Ip(192.168.1.109->192.168.1.111:58800)
+11-16 22:01:15.468 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::abandoned:  remote=f9af37f778 conn_id=12970367428033204160 path_id=11 network_path=Ip(192.168.1.109->192.168.1.111:58800) reason=ApplicationClosed { error_code: 62 }
+11-16 22:01:15.491 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033204160 path_id=12 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802)
+11-16 22:01:15.491 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::abandoned:  remote=f9af37f778 conn_id=12970367428033204160 path_id=12 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) reason=ApplicationClosed { error_code: 62 }
+11-16 22:01:27.173 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::conn::incoming:  remote_addr=Ip(5.223.x.x:7842)
+11-16 22:01:27.173 W/ferrybeam_bridge::diag( 7473): WARN iroh::protocol: Ignoring connection: accepting failed: detected an error with protocol compliance that was not covered by more specific error codes: authentication failed
+11-16 22:01:29.117 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::socket::remote_map::remote_state: connections are not good enough, triggering holepunching
+11-16 22:01:29.172 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033204160 path_id=13 network_path=Ip(192.168.1.109->192.168.1.111:58800)
+11-16 22:01:29.173 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::abandoned:  remote=f9af37f778 conn_id=12970367428033204160 path_id=13 network_path=Ip(192.168.1.109->192.168.1.111:58800) reason=ApplicationClosed { error_code: 62 }
+11-16 22:01:36.133 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033291616 path_id=23 network_path=Ip(192.168.1.109->192.168.1.111:58800)
+11-16 22:01:36.137 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033291616 path_id=23 network_path=Ip(192.168.1.109->192.168.1.111:58800) status=Backup prev_status=Available
+11-16 22:01:36.137 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::abandoned:  remote=f9af37f778 conn_id=12970367428033291616 path_id=23 network_path=Ip(192.168.1.109->192.168.1.111:58800) reason=RemoteAbandoned { error_code: 62 }
+11-16 22:01:43.924 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033204160 path_id=15 network_path=Ip(192.168.1.109->192.168.1.111:58800)
+11-16 22:01:43.928 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033204160 path_id=14 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802)
+11-16 22:01:43.929 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::abandoned:  remote=f9af37f778 conn_id=12970367428033204160 path_id=15 network_path=Ip(192.168.1.109->192.168.1.111:58800) reason=ApplicationClosed { error_code: 62 }
+11-16 22:01:43.930 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::abandoned:  remote=f9af37f778 conn_id=12970367428033204160 path_id=14 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) reason=ApplicationClosed { error_code: 62 }
+11-16 22:01:44.143 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::conn::closed:  conn_id=12970367428033204160 remote_id=f9af37f778 reason=LocallyClosed
+11-16 22:02:06.463 I/flutter ( 7473): 2026-11-16T22:02:06.462952 FB_TEST timeline +file from peer: idle-40M.bin size=41943040 state=remote path=null
+11-16 22:02:06.463 I/flutter ( 7473): 2026-11-16T22:02:06.463473 FB_TEST received file entry idle-40M.bin size=41943040 state=remote
+11-16 22:02:06.467 I/flutter ( 7473): 2026-11-16T22:02:06.467878 FB_TEST download progress idle-40M.bin received=0 total=41943040 rate=0.0MiB/s state=queued via=offline first
+11-16 22:02:06.470 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::conn::connecting:  remote_id=f9af37f778 alpn=ferrybeam/xfer/1
+11-16 22:02:06.482 I/flutter ( 7473): 2026-11-16T22:02:06.482122 FB_TEST download requested for idle-40M.bin
+11-16 22:02:12.541 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::conn::connected:  conn_id=12970367428033295888 side=Client remote_id=f9af37f778 alpn=ferrybeam/xfer/1
+11-16 22:02:12.543 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033295888 path_id=0 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802)
+11-16 22:02:12.543 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033295888 path_id=0 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) status=Backup prev_status=Available
+11-16 22:02:12.544 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::selected:  remote=f9af37f778 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) prev_network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802)
+11-16 22:02:12.544 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033291616 path_id=21 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) status=Backup prev_status=Available
+11-16 22:02:12.544 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033295888 path_id=0 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) status=Available prev_status=Backup
+11-16 22:02:12.568 I/flutter ( 7473): 2026-11-16T22:02:12.568090 FB_TEST download progress idle-40M.bin received=0 total=41943040 rate=0.0MiB/s state=transferring via=direct
+11-16 22:02:12.580 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033291616 path_id=24 network_path=Ip(192.168.1.109->192.168.1.111:58800)
+11-16 22:02:12.581 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::set_status:  remote=f9af37f778 conn_id=12970367428033291616 path_id=24 network_path=Ip(192.168.1.109->192.168.1.111:58800) status=Backup prev_status=Available
+11-16 22:02:12.581 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::abandoned:  remote=f9af37f778 conn_id=12970367428033291616 path_id=24 network_path=Ip(192.168.1.109->192.168.1.111:58800) reason=RemoteAbandoned { error_code: 62 }
+11-16 22:02:12.584 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033295888 path_id=1 network_path=Ip(192.168.1.109->192.168.1.111:58800)
+11-16 22:02:12.585 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::abandoned:  remote=f9af37f778 conn_id=12970367428033295888 path_id=1 network_path=Ip(192.168.1.109->192.168.1.111:58800) reason=ApplicationClosed { error_code: 62 }
+11-16 22:02:12.592 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033291616 path_id=25 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802)
+11-16 22:02:12.595 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::abandoned:  remote=f9af37f778 conn_id=12970367428033291616 path_id=25 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) reason=RemoteAbandoned { error_code: 62 }
+11-16 22:02:12.598 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033295888 path_id=2 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802)
+11-16 22:02:12.599 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::abandoned:  remote=f9af37f778 conn_id=12970367428033295888 path_id=2 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) reason=ApplicationClosed { error_code: 62 }
+11-16 22:02:12.921 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033295888 path_id=5 network_path=Relay(https://aps1-1.relay.n0.iroh.link./, f9af37f778)
+11-16 22:02:13.214 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033295888 path_id=6 network_path=Relay(https://euc1-1.relay.n0.iroh.link./, f9af37f778)
+11-16 22:02:13.267 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033295888 path_id=4 network_path=Relay(https://usw1-1.relay.n0.iroh.link./, f9af37f778)
+11-16 22:02:13.361 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033295888 path_id=3 network_path=Relay(https://use1-1.relay.n0.iroh.link./, f9af37f778)
+11-16 22:02:13.409 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::open:  remote=f9af37f778 conn_id=12970367428033291616 path_id=26 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802)
+11-16 22:02:13.412 I/ferrybeam_bridge::diag( 7473): DEBUG iroh::_events::path::abandoned:  remote=f9af37f778 conn_id=12970367428033291616 path_id=21 network_path=Ip(2406:3003:x:x->[2406:3003:x:x]:58802) reason=RemoteAbandoned { error_code: 62 }
+11-16 22:02:13.630 I/flutter ( 7473): 2026-11-16T22:02:13.630025 FB_TEST download progress idle-40M.bin received=13369344 total=41943040 rate=12.0MiB/s state=transferring via=direct
+11-16 22:02:14.690 I/flutter ( 7473): 2026-11-16T22:02:14.690857 FB_TEST download progress idle-40M.bin received=39583744 total=41943040 rate=18.4MiB/s state=transferring via=direct
+11-16 22:02:15.023 I/flutter ( 7473): 2026-11-16T22:02:15.023129 FB_TEST download progress idle-40M.bin received=41943040 total=41943040 rate=0.0MiB/s state=done via=direct all-bytes-in
+11-16 22:02:16.443 I/flutter ( 7473): 2026-11-16T22:02:16.443117 FB_TEST download done idle-40M.bin size=41943040 elapsed_ms=8559 MiB/s=4.7 transfer_ms=2234 transfer_MiB/s=16.7 verify_ms=0 via=direct sha256=ae4af9a547fa9e0e1220b7a145c3df321120ca1f1ffa1679df5ff9537df0ca91 saved=/data/user/0/app.ferrybeam.dev/files/ferrybeam/files/received/f9af37f7789a6bab-8/idle-40M.bin
+11-16 22:02:17.076 I/FerryBeam( 8176): network changed (available), telling the core
+11-16 22:02:17.078 I/FerryBeam( 8176): network changed (link properties), telling the core
+11-16 22:02:17.271 I/flutter ( 8176): 2026-11-16T22:02:17.270669 FB_TEST ready id=899245c7ac3a2702b6ab4588acc42c989fd6fdd7edc28565ca9f99d176bb03c7 name=Pixel 8 members=2
+11-16 22:02:17.461 I/flutter ( 8176): 2026-11-16T22:02:17.461777 FB_TEST peer f9af37f778 is direct
+11-16 22:02:17.585 I/flutter ( 8176): 2026-11-16T22:02:17.585186 FB_TEST generated /data/user/0/app.ferrybeam.dev/code_cache/phone-110M.bin (110 MiB)
+11-16 22:02:17.585 I/flutter ( 8176): 2026-11-16T22:02:17.585307 FB_TEST peer PC-W connected via direct
+11-16 22:02:17.641 W/ferrybeam_bridge::diag( 8176): WARN iroh::socket::transports::relay::actor: The relay is rate-limiting this endpoint; outbound relay traffic is being throttled. Send less data over the relay, or, if you operate this relay, raise Limits::client_rx. Read more about rate limiting at https://docs.iroh.computer/relays/rate-limiting
+11-16 22:02:17.693 I/flutter ( 8176): 2026-11-16T22:02:17.693723 FB_TEST sent files /data/user/0/app.ferrybeam.dev/code_cache/phone-110M.bin (round 1); prepared in 108 ms
+11-16 22:02:17.695 I/flutter ( 8176): 2026-11-16T22:02:17.695879 FB_TEST timeline +file from this device: phone-110M.bin size=115343360 state=local path=/data/user/0/app.ferrybeam.dev/code_cache/phone-110M.bin
+11-16 22:02:22.102 I/flutter ( 8176): 2026-11-16T22:02:22.102375 FB_TEST upload done item=899245c7#5 bytes=115343360/115343360 via=direct
+11-16 22:02:28.490 I/flutter ( 8176): 2026-11-16T22:02:28.490345 FB_TEST timeline +file from peer: resume-300M.bin size=314572800 state=remote path=null
+11-16 22:02:28.491 I/flutter ( 8176): 2026-11-16T22:02:28.491173 FB_TEST received file entry resume-300M.bin size=314572800 state=remote
+11-16 22:02:28.494 I/flutter ( 8176): 2026-11-16T22:02:28.494677 FB_TEST download requested for resume-300M.bin
+11-16 22:02:28.495 I/flutter ( 8176): 2026-11-16T22:02:28.495685 FB_TEST download progress resume-300M.bin received=0 total=314572800 rate=0.0MiB/s state=queued via=offline first
+11-16 22:02:29.530 I/flutter ( 8176): 2026-11-16T22:02:29.530262 FB_TEST download progress resume-300M.bin received=0 total=314572800 rate=0.0MiB/s state=transferring via=direct
+11-16 22:02:30.590 I/flutter ( 8176): 2026-11-16T22:02:30.590541 FB_TEST download progress resume-300M.bin received=30146560 total=314572800 rate=27.1MiB/s state=transferring via=direct
+11-16 22:02:31.636 I/flutter ( 8176): 2026-11-16T22:02:31.636826 FB_TEST download progress resume-300M.bin received=59768832 total=314572800 rate=28.3MiB/s state=transferring via=direct
+11-16 22:02:32.660 I/flutter ( 8176): 2026-11-16T22:02:32.660193 FB_TEST download progress resume-300M.bin received=89391104 total=314572800 rate=27.1MiB/s state=transferring via=direct
+11-16 22:02:33.693 I/flutter ( 8176): 2026-11-16T22:02:33.692825 FB_TEST download progress resume-300M.bin received=116129792 total=314572800 rate=25.9MiB/s state=transferring via=direct
+11-16 22:02:37.351 I/FerryBeam( 8333): network changed (available), telling the core
+11-16 22:02:37.356 I/FerryBeam( 8333): network changed (link properties), telling the core
+11-16 22:02:37.512 I/flutter ( 8333): 2026-11-16T22:02:37.511409 FB_TEST ready id=899245c7ac3a2702b6ab4588acc42c989fd6fdd7edc28565ca9f99d176bb03c7 name=Pixel 8 members=2
+11-16 22:02:37.554 I/flutter ( 8333): 2026-11-16T22:02:37.554273 FB_TEST peer f9af37f778 is direct
+11-16 22:02:38.107 W/ferrybeam_bridge::diag( 8333): WARN iroh::socket::transports::relay::actor: The relay is rate-limiting this endpoint; outbound relay traffic is being throttled. Send less data over the relay, or, if you operate this relay, raise Limits::client_rx. Read more about rate limiting at https://docs.iroh.computer/relays/rate-limiting
+11-16 22:02:38.268 I/flutter ( 8333): 2026-11-16T22:02:38.268091 FB_TEST download progress resume-300M.bin received=124518400 total=314572800 rate=0.0MiB/s state=transferring via=direct first
+11-16 22:02:38.614 W/ferrybeam_bridge::diag( 8333): WARN iroh::socket::transports::relay::actor: The relay is rate-limiting this endpoint; outbound relay traffic is being throttled. Send less data over the relay, or, if you operate this relay, raise Limits::client_rx. Read more about rate limiting at https://docs.iroh.computer/relays/rate-limiting
+11-16 22:02:39.322 I/flutter ( 8333): 2026-11-16T22:02:39.322454 FB_TEST download progress resume-300M.bin received=150732800 total=314572800 rate=23.7MiB/s state=transferring via=direct
+11-16 22:02:40.378 I/flutter ( 8333): 2026-11-16T22:02:40.377981 FB_TEST download progress resume-300M.bin received=178520064 total=314572800 rate=24.8MiB/s state=transferring via=direct
+11-16 22:02:41.419 I/flutter ( 8333): 2026-11-16T22:02:41.419401 FB_TEST download progress resume-300M.bin received=204996608 total=314572800 rate=25.2MiB/s state=transferring via=direct
+11-16 22:02:42.455 I/flutter ( 8333): 2026-11-16T22:02:42.454695 FB_TEST download progress resume-300M.bin received=229900288 total=314572800 rate=23.8MiB/s state=transferring via=direct
+11-16 22:02:43.535 I/flutter ( 8333): 2026-11-16T22:02:43.534749 FB_TEST download progress resume-300M.bin received=257687552 total=314572800 rate=23.3MiB/s state=transferring via=direct
+11-16 22:02:44.574 I/flutter ( 8333): 2026-11-16T22:02:44.574207 FB_TEST download progress resume-300M.bin received=283639808 total=314572800 rate=23.7MiB/s state=transferring via=direct
+11-16 22:02:45.592 I/flutter ( 8333): 2026-11-16T22:02:45.592521 FB_TEST download progress resume-300M.bin received=309329920 total=314572800 rate=23.6MiB/s state=transferring via=direct
+11-16 22:02:46.487 I/flutter ( 8333): 2026-11-16T22:02:46.487013 FB_TEST download progress resume-300M.bin received=314572800 total=314572800 rate=0.0MiB/s state=done via=direct all-bytes-in
+11-16 22:02:50.256 I/flutter ( 8333): 2026-11-16T22:02:50.256331 FB_TEST download done resume-300M.bin size=314572800 elapsed_ms=8219 MiB/s=36.5 transfer_ms=8219 transfer_MiB/s=22.1 verify_ms=0 via=direct sha256=b5b879768ae9815a18d604dc5cc6f26e8cb89746f37a6460492b3ff83b6417e6 saved=/data/user/0/app.ferrybeam.dev/files/ferrybeam/files/received/f9af37f7789a6bab-9/resume-300M.bin
+11-16 22:02:51.357 I/FerryBeam( 8462): network changed (available), telling the core
+11-16 22:02:51.359 I/FerryBeam( 8462): network changed (link properties), telling the core
+11-16 22:02:51.541 I/flutter ( 8462): 2026-11-16T22:02:51.538748 FB_TEST ready id=899245c7ac3a2702b6ab4588acc42c989fd6fdd7edc28565ca9f99d176bb03c7 name=Pixel 8 members=2
+11-16 22:02:51.909 W/ferrybeam_bridge::diag( 8462): WARN iroh::socket::transports::relay::actor: The relay is rate-limiting this endpoint; outbound relay traffic is being throttled. Send less data over the relay, or, if you operate this relay, raise Limits::client_rx. Read more about rate limiting at https://docs.iroh.computer/relays/rate-limiting
+11-16 22:02:52.003 I/flutter ( 8462): 2026-11-16T22:02:52.003963 FB_TEST peer f9af37f778 is direct
+11-16 22:02:52.279 I/flutter ( 8462): 2026-11-16T22:02:52.279041 FB_TEST generated /data/user/0/app.ferrybeam.dev/code_cache/phone-300M.bin (300 MiB)
+11-16 22:02:52.279 I/flutter ( 8462): 2026-11-16T22:02:52.279207 FB_TEST peer PC-W connected via direct
+11-16 22:02:52.545 I/flutter ( 8462): 2026-11-16T22:02:52.545576 FB_TEST sent files /data/user/0/app.ferrybeam.dev/code_cache/phone-300M.bin (round 1); prepared in 266 ms
+11-16 22:02:52.548 I/flutter ( 8462): 2026-11-16T22:02:52.548312 FB_TEST timeline +file from this device: phone-300M.bin size=314572800 state=local path=/data/user/0/app.ferrybeam.dev/code_cache/phone-300M.bin
+11-16 22:03:05.500 I/flutter ( 8462): 2026-11-16T22:03:05.500122 FB_TEST upload done item=899245c7#6 bytes=314572800/314572800 via=direct
+11-16 22:04:55.532 W/ferrybeam_bridge::diag( 8462): WARN iroh::protocol: Ignoring connection: accepting failed: detected an error with protocol compliance that was not covered by more specific error codes: authentication failed
+11-16 22:04:59.580 W/ferrybeam_bridge::diag( 8462): WARN iroh::protocol: Ignoring connection: accepting failed: detected an error with protocol compliance that was not covered by more specific error codes: authentication failed

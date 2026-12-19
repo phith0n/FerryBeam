@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 
 import '../app.dart';
@@ -36,6 +38,14 @@ class TestHooks {
   final _started = <ItemId, DateTime>{};
   final _via = <ItemId, PeerConnection>{};
   final _logged = <ItemId>{};
+
+  /// Download progress lines: first event per item in this process (after a
+  /// restart it shows whether the partial file was kept), then at most one
+  /// a second, and the moment all bytes are in (the core then verifies the
+  /// whole-file hash before reporting `done`).
+  final _progressAt = <ItemId, DateTime>{};
+  final _firstBytes = <ItemId, ({DateTime at, int received})>{};
+  final _allBytesAt = <ItemId, DateTime>{};
   IOSink? _logSink;
 
   void log(String line) {
@@ -314,6 +324,7 @@ class TestHooks {
       case TransferProgress(:final item, :final via, :final state):
         _started.putIfAbsent(item, DateTime.now);
         if (via != PeerConnection.offline) _via[item] = via;
+        _logProgress(event);
         if (state == FileState.done && _logged.add(item)) {
           unawaited(_logDone(item, event.total));
         }
@@ -330,11 +341,55 @@ class TestHooks {
     }
   }
 
+  String? _nameOf(ItemId id) {
+    for (final item in controller.items) {
+      if (item is FileItem && item.id == id) return item.name;
+    }
+    return null;
+  }
+
+  void _logProgress(TransferProgress p) {
+    final now = DateTime.now();
+    final first = !_progressAt.containsKey(p.item);
+    if (p.received > 0) {
+      _firstBytes.putIfAbsent(p.item, () => (at: now, received: p.received));
+    }
+    final allIn =
+        p.total > 0 &&
+        p.received >= p.total &&
+        !_allBytesAt.containsKey(p.item);
+    if (allIn) _allBytesAt[p.item] = now;
+    final last = _progressAt[p.item];
+    if (!first &&
+        !allIn &&
+        last != null &&
+        now.difference(last) < const Duration(seconds: 1)) {
+      return;
+    }
+    _progressAt[p.item] = now;
+    log(
+      'download progress ${_nameOf(p.item) ?? p.item} '
+      'received=${p.received} total=${p.total} '
+      'rate=${(p.bytesPerSecond / 1048576).toStringAsFixed(1)}MiB/s '
+      'state=${p.state.name} via=${p.via.name}'
+      '${first ? ' first' : ''}${allIn ? ' all-bytes-in' : ''}',
+    );
+  }
+
   Future<void> _logDone(ItemId id, int size) async {
+    final done = DateTime.now();
     final started = _started[id];
-    final ms = started == null
+    final ms = started == null ? null : done.difference(started).inMilliseconds;
+    // From the first byte this process saw to `done` (excludes waiting for
+    // the download to start); verify_ms is all bytes in -> `done`.
+    final first = _firstBytes[id];
+    final transferMs = first == null
         ? null
-        : DateTime.now().difference(started).inMilliseconds;
+        : done.difference(first.at).inMilliseconds;
+    final allIn = _allBytesAt[id];
+    final verifyMs = allIn == null
+        ? null
+        : done.difference(allIn).inMilliseconds;
     // Let the timeline reload pick up the saved path.
     await Future<void>.delayed(const Duration(seconds: 1));
     String? name;
@@ -345,13 +400,31 @@ class TestHooks {
         path = item.localPath;
       }
     }
-    final rate = ms == null || ms == 0
+    String rateOf(int bytes, int? ms) => ms == null || ms <= 0
         ? '?'
-        : (size / 1048576 / (ms / 1000)).toStringAsFixed(1);
+        : (bytes / 1048576 / (ms / 1000)).toStringAsFixed(1);
+    // Received files live inside the app (a PC cannot read them on a
+    // phone), so the hook reports their SHA-256 for the scripts to compare.
+    final hash = path == null ? 'missing' : await _sha256(path);
     log(
-      'download done $name size=$size elapsed_ms=$ms MiB/s=$rate '
-      'via=${_via[id]?.name} saved=$path',
+      'download done $name size=$size elapsed_ms=$ms MiB/s=${rateOf(size, ms)} '
+      'transfer_ms=$transferMs '
+      'transfer_MiB/s=${rateOf(size - (first?.received ?? 0), transferMs)} '
+      'verify_ms=$verifyMs via=${_via[id]?.name} sha256=$hash saved=$path',
     );
     await _shot('downloaded');
+  }
+
+  /// SHA-256 of a file, hex, read in a background isolate; `error:...` when
+  /// it cannot be read.
+  static Future<String> _sha256(String path) async {
+    try {
+      return await Isolate.run(() async {
+        final digest = await sha256.bind(File(path).openRead()).first;
+        return digest.toString();
+      });
+    } catch (e) {
+      return 'error:${e.runtimeType}';
+    }
   }
 }

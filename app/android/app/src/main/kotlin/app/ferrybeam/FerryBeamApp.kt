@@ -7,6 +7,8 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
+import android.util.Log
+import kotlin.system.exitProcess
 
 /**
  * Process-level setup. Everything here must work without an Activity,
@@ -16,9 +18,29 @@ import android.net.Network
 class FerryBeamApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        refuseMismatchedBuild()
         createNotificationChannels()
         NativeBridge.init(this)
         watchNetwork()
+    }
+
+    /**
+     * Test hooks exist only in the separate app.ferrybeam.dev, and that app
+     * always has them (build.gradle.kts refuses other builds). Checked again
+     * here against the package actually installed, before anything else
+     * runs: a mismatched build stops at once instead of running hooks under
+     * the real FerryBeam's identity (or a hookless app under the dev one).
+     */
+    private fun refuseMismatchedBuild() {
+        val dev = packageName == BuildConfig.FB_DEV_APPLICATION_ID
+        if (BuildConfig.FB_TEST_HOOKS != dev) {
+            Log.e(
+                "FerryBeam",
+                "refusing to start: package $packageName with test hooks " +
+                    "${BuildConfig.FB_TEST_HOOKS}",
+            )
+            exitProcess(78)
+        }
     }
 
     private fun createNotificationChannels() {

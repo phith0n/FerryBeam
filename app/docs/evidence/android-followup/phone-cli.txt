@@ -1,20 +1,25 @@
-﻿11-16 03:27:10.321 I/FerryBeam(16724): network changed (available), telling the core
-11-16 03:27:10.324 I/FerryBeam(16724): network changed (link properties), telling the core
-11-16 03:27:10.574 I/flutter (16724): 2026-11-16T03:27:10.574665 FB_TEST ready id=efffae503146f9d3468529e61253b20528f09390250dd955e65134c33483dae0 name=Pixel 8 members=1
-11-16 03:27:10.574 I/flutter (16724): 2026-11-16T03:27:10.574868 FB_TEST joining
-11-16 03:27:10.858 I/flutter (16724): 2026-11-16T03:27:10.858147 FB_TEST joined in 283 ms; members=2
-11-16 03:27:10.860 I/flutter (16724): 2026-11-16T03:27:10.860395 FB_TEST peer 275bfa9726 is direct
-11-16 03:27:11.401 I/flutter (16724): 2026-11-16T03:27:11.400935 FB_TEST timeline +text from peer: "hello Pixel, this is the CLI"
-11-16 03:27:11.402 I/flutter (16724): 2026-11-16T03:27:11.401953 FB_TEST received text from CLI-PC: "hello Pixel, this is the CLI"
-11-16 03:27:11.425 I/flutter (16724): 2026-11-16T03:27:11.425490 FB_TEST timeline +file from peer: from-cli-25M.bin size=26214400 state=remote path=null
-11-16 03:27:11.425 I/flutter (16724): 2026-11-16T03:27:11.425661 FB_TEST received file entry from-cli-25M.bin size=26214400 state=remote
-11-16 03:27:11.430 I/flutter (16724): 2026-11-16T03:27:11.430217 FB_TEST download requested for from-cli-25M.bin
-11-16 03:27:13.007 I/flutter (16724): 2026-11-16T03:27:13.007146 FB_TEST generated /data/user/0/app.ferrybeam/code_cache/to-cli-25M.bin (25 MiB)
-11-16 03:27:13.007 I/flutter (16724): 2026-11-16T03:27:13.007309 FB_TEST peer CLI-PC connected via direct
-11-16 03:27:13.008 I/flutter (16724): 2026-11-16T03:27:13.008944 FB_TEST sent text "hello_CLI_from_Pixel"
-11-16 03:27:13.014 I/flutter (16724): 2026-11-16T03:27:13.014701 FB_TEST timeline +text from this device: "hello_CLI_from_Pixel"
-11-16 03:27:13.078 I/flutter (16724): 2026-11-16T03:27:13.078806 FB_TEST sent files /data/user/0/app.ferrybeam/code_cache/to-cli-25M.bin (round 1); prepared in 69 ms
-11-16 03:27:13.080 I/flutter (16724): 2026-11-16T03:27:13.080807 FB_TEST timeline +file from this device: to-cli-25M.bin size=26214400 state=local path=/data/user/0/app.ferrybeam/code_cache/to-cli-25M.bin
-11-16 03:27:13.396 I/flutter (16724): 2026-11-16T03:27:13.396012 FB_TEST download done from-cli-25M.bin size=26214400 elapsed_ms=967 MiB/s=25.9 via=direct saved=/storage/emulated/0/Download/FerryBeam/from-cli-25M.bin
-11-16 03:27:14.244 I/flutter (16724): 2026-11-16T03:27:14.244396 FB_TEST upload done item=efffae50#3 bytes=26214400/26214400 via=direct
-11-16 03:27:16.423 I/flutter (16724): 2026-11-16T03:27:16.423306 FB_TEST peer 275bfa9726 is offline
+﻿11-16 22:08:08.588 I/FerryBeam( 9167): network changed (available), telling the core
+11-16 22:08:08.589 I/FerryBeam( 9167): network changed (link properties), telling the core
+11-16 22:08:08.811 I/flutter ( 9167): 2026-11-16T22:08:08.811621 FB_TEST ready id=aa29527ad79d6cfa3d808bad99d7c63869a8e0257a1e17ca985758ec19f8ee26 name=Pixel 8 members=1
+11-16 22:08:08.811 I/flutter ( 9167): 2026-11-16T22:08:08.811959 FB_TEST joining
+11-16 22:08:10.369 I/flutter ( 9167): 2026-11-16T22:08:10.369706 FB_TEST peer 2fcc6e05ae is direct
+11-16 22:08:10.372 I/flutter ( 9167): 2026-11-16T22:08:10.372605 FB_TEST joined in 1560 ms; members=2
+11-16 22:08:10.575 I/flutter ( 9167): 2026-11-16T22:08:10.575157 FB_TEST timeline +text from peer: "hello Pixel, this is the CLI"
+11-16 22:08:10.575 I/flutter ( 9167): 2026-11-16T22:08:10.575760 FB_TEST received text from CLI-PC: "hello Pixel, this is the CLI"
+11-16 22:08:10.615 I/flutter ( 9167): 2026-11-16T22:08:10.615029 FB_TEST timeline +file from peer: from-cli-25M.bin size=26214400 state=remote path=null
+11-16 22:08:10.615 I/flutter ( 9167): 2026-11-16T22:08:10.615197 FB_TEST received file entry from-cli-25M.bin size=26214400 state=remote
+11-16 22:08:10.620 I/flutter ( 9167): 2026-11-16T22:08:10.620738 FB_TEST download requested for from-cli-25M.bin
+11-16 22:08:10.621 I/flutter ( 9167): 2026-11-16T22:08:10.621109 FB_TEST download progress from-cli-25M.bin received=0 total=26214400 rate=0.0MiB/s state=queued via=offline first
+11-16 22:08:10.758 I/flutter ( 9167): 2026-11-16T22:08:10.758595 FB_TEST peer 2fcc6e05ae is relay
+11-16 22:08:10.958 I/flutter ( 9167): 2026-11-16T22:08:10.958744 FB_TEST peer 2fcc6e05ae is direct
+11-16 22:08:11.711 I/flutter ( 9167): 2026-11-16T22:08:11.710878 FB_TEST download progress from-cli-25M.bin received=26214400 total=26214400 rate=0.0MiB/s state=done via=direct all-bytes-in
+11-16 22:08:12.508 I/flutter ( 9167): 2026-11-16T22:08:12.508096 FB_TEST generated /data/user/0/app.ferrybeam.dev/code_cache/to-cli-25M.bin (25 MiB)
+11-16 22:08:12.508 I/flutter ( 9167): 2026-11-16T22:08:12.508285 FB_TEST peer CLI-PC connected via direct
+11-16 22:08:12.512 I/flutter ( 9167): 2026-11-16T22:08:12.512872 FB_TEST sent text "hello_CLI_from_Pixel"
+11-16 22:08:12.516 I/flutter ( 9167): 2026-11-16T22:08:12.515983 FB_TEST timeline +text from this device: "hello_CLI_from_Pixel"
+11-16 22:08:12.578 I/flutter ( 9167): 2026-11-16T22:08:12.578241 FB_TEST sent files /data/user/0/app.ferrybeam.dev/code_cache/to-cli-25M.bin (round 1); prepared in 65 ms
+11-16 22:08:12.580 I/flutter ( 9167): 2026-11-16T22:08:12.580197 FB_TEST timeline +file from this device: to-cli-25M.bin size=26214400 state=local path=/data/user/0/app.ferrybeam.dev/code_cache/to-cli-25M.bin
+11-16 22:08:13.016 I/flutter ( 9167): 2026-11-16T22:08:13.016541 FB_TEST download done from-cli-25M.bin size=26214400 elapsed_ms=1096 MiB/s=22.8 transfer_ms=858 transfer_MiB/s=24.8 verify_ms=0 via=direct sha256=aa3ea277b119a9d836ac63d6f7a280e45bf7e56fba9c609364533b813e9e8989 saved=/data/user/0/app.ferrybeam.dev/files/ferrybeam/files/received/2fcc6e05ae624ee0-5/from-cli-25M.bin
+11-16 22:08:13.362 W/ferrybeam_bridge::diag( 9167): WARN iroh::socket::transports::relay::actor: The relay is rate-limiting this endpoint; outbound relay traffic is being throttled. Send less data over the relay, or, if you operate this relay, raise Limits::client_rx. Read more about rate limiting at https://docs.iroh.computer/relays/rate-limiting
+11-16 22:08:13.595 I/flutter ( 9167): 2026-11-16T22:08:13.594693 FB_TEST upload done item=aa29527a#4 bytes=26214400/26214400 via=direct
+11-16 22:08:15.319 I/flutter ( 9167): 2026-11-16T22:08:15.319262 FB_TEST peer 2fcc6e05ae is offline

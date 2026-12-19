@@ -13,7 +13,11 @@ The computer side is either
     `join`, `text`, `send`, `timeline`, `confirm-relay`).
 The phone runs the Android release build WITH test hooks
 (build_test_hooks.sh -> app/build/hooks/app-release-hooks.apk), driven by the
-`fb_args` intent extra.
+`fb_args` intent extra. That build is the separate app app.ferrybeam.dev
+("FerryBeam Dev"); the real FerryBeam (app.ferrybeam) on the phone is never
+installed, cleared, started or stopped. Received files live inside the app, so
+their size and SHA-256 come from the dev app's test-hook log
+(`FB_TEST download progress ...`, `FB_TEST download done ... sha256=...`).
 
 Stages (default: all, in this order):
   pair_m2p    fresh phone data; the computer writes a ticket, the phone joins
@@ -27,10 +31,11 @@ Stages (default: all, in this order):
               restarted, the download must finish; SHA-256
   pair_p2m    the other direction: the phone (own --data-dir, --auto-accept)
               writes a ticket, a fresh computer instance joins; text both ways
-  security    the NORMAL release APK ignores fb_args, refuses file:// and
-              own-provider shares, and its libapp.so has no hook strings
-              (works with the screen locked). Last, so the normal build is
-              what stays installed.
+  security    static checks of the NORMAL release APK (app.ferrybeam: package
+              name, no hook strings in libapp.so, Kotlin compiled without
+              hooks); it is not installed, so its behaviour on the phone is
+              not tested. On the dev app: file:// and own-provider shares are
+              refused (the same code as in the normal app).
 `files`, `resume_m2p` and `resume_p2m` need the pairing from `pair_m2p`; it is
 added automatically when they are selected.
 
@@ -43,9 +48,10 @@ Results: <work>/summary.txt (one `RESULT <stage>: PASS|FAIL` line per stage,
 with time and path) and <work>/summary.json; filtered logs with public
 addresses masked go to <work>/evidence/ (or --evidence DIR).
 
-Only app.ferrybeam is touched on the phone (install / uninstall, pm clear,
-pm grant, am start, am force-stop, its own logcat lines); test files are
-removed from Download/FerryBeam at the end.
+Only app.ferrybeam.dev is touched on the phone (install / uninstall, pm clear,
+pm grant, am start, am force-stop, its own logcat lines); its data (and the
+received test files with it) is cleared at the end, tickets written to
+Download/FerryBeam are removed.
 """
 from __future__ import annotations
 
@@ -69,16 +75,18 @@ import time
 import zipfile
 from pathlib import Path
 
-PKG = "app.ferrybeam"
-ACTIVITY = f"{PKG}/.MainActivity"
+# The only package this script (and e2e_ios.py, which imports it) touches.
+PKG = "app.ferrybeam.dev"
+if PKG != "app.ferrybeam.dev":
+    raise SystemExit(f"refusing to touch {PKG}")
+# The Kotlin classes stay in package app.ferrybeam; only the application ID differs.
+ACTIVITY = f"{PKG}/app.ferrybeam.MainActivity"
 PHONE_DL = "/sdcard/Download/FerryBeam"
 APP_DIR = Path(__file__).resolve().parent.parent
 REPO = APP_DIR.parent
 # Strings only the test-hook code contains; the AOT compiler drops them when
 # FB_TEST_HOOKS is off.
 HOOK_STRINGS = ["FB_TEST", "auto-accept", "send-generated", "ticket-out", "test-log", "TestHooks", "FakeBackend"]
-# `security` runs last: it installs the normal APK, which is what should stay
-# on the phone afterwards.
 ALL_STAGES = ["pair_m2p", "files", "resume_m2p", "resume_p2m", "pair_p2m", "security"]
 NEEDS_PAIRING = {"files", "resume_m2p", "resume_p2m"}
 # Only iroh's structured connection / path events, not all of iroh's debug
@@ -280,6 +288,60 @@ def hook_strings(apk: Path) -> list[str]:
     return [s for s in HOOK_STRINGS if s.encode() in data]
 
 
+# With FB_TEST_HOOKS=false R8 keeps only the "ignoring launch options" branch
+# of MainActivity; with hooks that branch is dead code and dropped. So the
+# string in the dex files shows which value BuildConfig.FB_TEST_HOOKS had.
+KOTLIN_NO_HOOKS_MARKER = b"ignoring launch options"
+
+
+def kotlin_without_hooks(apk: Path) -> bool:
+    with zipfile.ZipFile(apk) as z:
+        return any(KOTLIN_NO_HOOKS_MARKER in z.read(n) for n in z.namelist() if re.fullmatch(r"classes\d*\.dex", n))
+
+
+def apk_package(apk: Path) -> str:
+    """Package name via aapt2 from the Android SDK ("?" without it)."""
+    sdk = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
+    tools = sorted(Path(sdk).glob("build-tools/*/aapt2")) if sdk else []
+    if not tools:
+        return "?"
+    out = subprocess.run([str(tools[-1]), "dump", "badging", str(apk)], capture_output=True, text=True).stdout
+    m = re.match(r"package: name='([^']+)'", out)
+    return m.group(1) if m else "?"
+
+
+def android_security(ph: "Phone", default_apk: Path, hooks_apk: Path, log_name: str) -> tuple[bool, list[str]]:
+    """The normal APK is checked statically only: installing it would replace
+    the phone owner's FerryBeam. The share filter is checked on the dev app
+    (same code): file://, its androidx-startup provider and its FileProvider
+    must all be refused."""
+    details: list[str] = []
+    default_pkg, hooks_pkg = apk_package(default_apk), apk_package(hooks_apk)
+    in_default, in_hooks = hook_strings(default_apk), hook_strings(hooks_apk)
+    kt_default, kt_hooks = kotlin_without_hooks(default_apk), kotlin_without_hooks(hooks_apk)
+    details.append(f"normal APK package={default_pkg}, hook strings {in_default}, Kotlin without hooks={kt_default}; "
+                   f"hooks APK package={hooks_pkg}, hook strings {len(in_hooks)}/{len(HOOK_STRINGS)}, "
+                   f"Kotlin without hooks={kt_hooks}")
+    details.append("the normal APK is NOT installed (it would replace the owner's app.ferrybeam): "
+                   "its behaviour on the phone is not verified")
+    ph.reset()
+    ph.start_log(log_name)
+    time.sleep(1)
+    for uri in (f"file:///data/user/0/{PKG}/files/kek.bin", f"content://{PKG}.androidx-startup/x",
+                f"content://{PKG}.files/received/x"):
+        ph.sh(f"am start -a android.intent.action.SEND -t application/octet-stream --eu android.intent.extra.STREAM "
+              f"'{uri}' -n {ACTIVITY}")
+        time.sleep(3)
+    time.sleep(2)
+    ph.stop_log()
+    refused = len(re.findall(r"refused 1 shared item", ph.log()))
+    details.append(f"dev app: shares refused={refused} of 3")
+    ph.force_stop()
+    ok = (default_pkg in ("app.ferrybeam", "?") and hooks_pkg in (PKG, "?") and not in_default and bool(in_hooks)
+          and kt_default and not kt_hooks and refused == 3)
+    return ok, details
+
+
 def last_match(text: str, pattern: str) -> re.Match | None:
     m = None
     for m in re.finditer(pattern, text):
@@ -288,6 +350,8 @@ def last_match(text: str, pattern: str) -> re.Match | None:
 
 
 _DONE_RE = r"download done {name} size=(\d+) elapsed_ms=(\w+) MiB/s=([\d.?]+) via=(\w+)"
+_SHA_RE = r"download done {name} .*? sha256=([0-9a-f]{{64}}|missing|error:\S+)"
+_PROGRESS_RE = r"download progress {name} received=(\d+) total=(\d+)"
 
 
 def hook_done(text: str, name: str) -> dict | None:
@@ -352,6 +416,10 @@ class Phone:
     def installed_cert(self) -> str:
         return self.sh(f"pm list packages {PKG}").strip()
 
+    def packages(self) -> str:
+        """Every FerryBeam package on the phone (read only)."""
+        return " ".join(self.sh("pm list packages ferrybeam").split())
+
     def install(self, apk: Path, timeout: float = 240) -> None:
         """`adb install -r`; on a signature mismatch (an older build signed with
         another debug key) uninstalls first. Never retried: if Google Play
@@ -376,7 +444,8 @@ class Phone:
     # --- log: the app's own lines only (logcat --uid), streamed from now on
     def start_log(self, name: str) -> Path:
         self.stop_log()
-        uid = re.sub(r".*uid:", "", self.sh(f"pm list packages -U {PKG}").strip()).strip()
+        m = re.search(rf"^package:{re.escape(PKG)} uid:(\d+)", self.sh(f"pm list packages -U {PKG}"), re.M)
+        uid = m.group(1) if m else ""
         if not uid.isdigit():
             raise Fail(f"{PKG} is not installed on the phone")
         path = self.work / name
@@ -407,14 +476,25 @@ class Phone:
     def has(self, pattern: str) -> bool:
         return re.search(pattern, self.log()) is not None
 
-    # --- files in Download/FerryBeam
+    # --- received files: inside the app, so from the dev app's test-hook log
     def size(self, name: str) -> int:
-        out = self.sh(f"stat -c %s '{PHONE_DL}/{name}' 2>/dev/null").strip()
-        return int(out) if out.isdigit() else -1
+        """`<file>`: its size once the download is done; `<file>.fbpart`: bytes
+        received so far (last progress line) while it is not done; else -1."""
+        text = self.log()
+        base = name[: -len(".fbpart")] if name.endswith(".fbpart") else name
+        done = last_match(text, _DONE_RE.format(name=re.escape(base)))
+        if name != base:
+            if done:
+                return -1
+            m = last_match(text, _PROGRESS_RE.format(name=re.escape(base)))
+            return int(m.group(1)) if m else -1
+        return int(done.group(1)) if done else -1
 
     def sha(self, name: str) -> str:
-        out = self.sh(f"sha256sum '{PHONE_DL}/{name}' 2>/dev/null").split()
-        return out[0] if out else "missing"
+        m = last_match(self.log(), _SHA_RE.format(name=re.escape(name)))
+        return m.group(1) if m else "missing"
+
+    # --- files the app writes to Download/FerryBeam (tickets)
 
     def rm(self, pattern: str) -> None:
         self.sh(f"rm -f {PHONE_DL}/{pattern}")
@@ -809,34 +889,8 @@ def fmt_done(who: str, name: str, d: dict | None) -> str:
 def stage_security(ctx: Ctx) -> None:
     t0 = time.monotonic()
     a = ctx.args
-    details: list[str] = []
-    in_default = hook_strings(a.default_apk)
-    in_hooks = hook_strings(a.hooks_apk)
-    details.append(f"hook strings in the normal APK: {in_default}; in the hooks APK: {in_hooks}")
-    ph = ctx.phone
-    ph.install(a.default_apk)
-    ctx.installed = "default"
-    ph.reset()
-    ph.start_log("phone-security.log")
-    time.sleep(1)
-    evil_ticket = "/sdcard/Download/fb-evil-ticket.txt"
-    ph.sh(f"am start -n {ACTIVITY} --es fb_args '--data-dir=/data/user/0/{PKG}/files/evil --auto-accept "
-          f"--log-timeline --ticket-out={evil_ticket}'")
-    time.sleep(12)
-    ph.sh(f"am start -a android.intent.action.SEND -t application/octet-stream --eu android.intent.extra.STREAM "
-          f"'file:///data/user/0/{PKG}/files/kek.bin' -n {ACTIVITY}")
-    time.sleep(3)
-    ph.sh(f"am start -a android.intent.action.SEND -t application/octet-stream --eu android.intent.extra.STREAM "
-          f"'content://{PKG}.androidx-startup/x' -n {ACTIVITY}")
-    time.sleep(5)
-    ph.stop_log()
-    log = ph.log()
-    ignored = "ignoring launch options" in log and "FB_TEST" not in log
-    no_ticket = "fb-evil" not in ph.sh(f"ls {evil_ticket} 2>/dev/null")
-    refused = len(re.findall(r"refused 1 shared item", log))
-    details.append(f"fb_args ignored={ignored}, no ticket file={no_ticket}, shares refused={refused} of 2")
-    ph.force_stop()
-    ok = not in_default and bool(in_hooks) and ignored and no_ticket and refused == 2
+    ctx.ensure_hooks_apk()
+    ok, details = android_security(ctx.phone, a.default_apk, a.hooks_apk, "phone-security.log")
     record(ctx, "security", ok, t0, [], details)
 
 
@@ -1079,9 +1133,6 @@ def cleanup(ctx: Ctx) -> None:
             ph.rm(f"'{n}'")
             ph.rm(f"'{n}.fbpart'")
         ph.force_stop()
-        if ctx.args.finish_with_default and ctx.installed == "hooks":
-            ph.install(ctx.args.default_apk)
-            note("phone: normal release APK installed again")
         if not ctx.args.keep:
             ph.reset()
             ph.force_stop()
@@ -1116,8 +1167,6 @@ def main() -> int:
     ap.add_argument("--ticket-drop-direct", action="store_true",
                     help="diagnostic: remove the direct addresses from tickets (pair over the relay only)")
     ap.add_argument("--skip-install", action="store_true", help="use the APK already on the phone")
-    ap.add_argument("--finish-with-default", action="store_true",
-                    help="reinstall the normal APK at the end (may trigger Play Protect)")
     ap.add_argument("--keep", action="store_true", help="keep phone app data and the work directory's test data")
     ap.add_argument("--no-preflight", action="store_true", help="skip the awake / unlocked / Wi-Fi check")
     args = ap.parse_args()
@@ -1152,8 +1201,11 @@ def main() -> int:
 
     aborted = None
     try:
-        if needs_phone_up and not args.no_preflight:
+        if not args.no_preflight:
             note(f"phone ready: {ctx.phone.preflight()}")
+        if apk_package(args.hooks_apk) not in (PKG, "?"):
+            raise Fail(f"{args.hooks_apk} is not {PKG}; nothing was installed")
+        note(f"phone packages: {ctx.phone.packages()}")
         paired = True
         for s in stages:
             note(f"=== {s}")

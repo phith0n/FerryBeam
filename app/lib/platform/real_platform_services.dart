@@ -96,6 +96,11 @@ class RealPlatformServices implements PlatformServices {
     return extra.trim().split(RegExp(r'\s+'));
   }
 
+  /// The installed Android package (`app.ferrybeam`, or `app.ferrybeam.dev`
+  /// for builds with test hooks).
+  Future<String?> androidPackageName() =>
+      _android.invokeMethod<String>('packageName');
+
   /// Android, macOS and iOS: where the node lives, the device name, and the
   /// key-encryption key, unwrapped from the Android Keystore (`KeyVault.kt`)
   /// or read from the keychain (`macos/Runner/KeyVault.swift`,
@@ -116,6 +121,7 @@ class RealPlatformServices implements PlatformServices {
     if (keychainError != null) {
       debugPrint('FerryBeam: no key-encryption key: $keychainError');
     }
+    _outboxDir = raw['outboxDir'] as String?;
     return NativeNodeEnvironment(
       dataDir: raw['dataDir']! as String,
       deviceName:
@@ -141,15 +147,50 @@ class RealPlatformServices implements PlatformServices {
         true;
   }
 
+  /// Phones: copies of shared and picked files (`lib/state/outbox.dart`).
+  String? _outboxDir;
+
   /// On iOS a small native menu offers Photos or Files; the picked files are
   /// copied into the app's outbox (`ios/Runner/FilePicker.swift`).
+  /// On Android file_selector copies each picked file to
+  /// `cache/<uuid>/<name>`; it is moved on into the outbox, where share-sheet
+  /// copies already are, so one set of cleanup rules covers both.
   @override
   Future<List<String>> pickFiles() async {
     if (Platform.isIOS) {
       return await _ios.invokeListMethod<String>('pickFiles') ?? const [];
     }
     final files = await openFiles();
-    return [for (final f in files) f.path];
+    final paths = [for (final f in files) f.path];
+    final outbox = _outboxDir;
+    if (!Platform.isAndroid || outbox == null) return paths;
+    return [for (final p in paths) await _intoOutbox(p, outbox)];
+  }
+
+  /// Moves a picked file to `<outbox>/<n>/<name>` (same volume: a rename)
+  /// and drops file_selector's then-empty folder. On failure the file stays
+  /// where it is and is sent from there.
+  static Future<String> _intoOutbox(String path, String outbox) async {
+    final file = File(path);
+    final name = path.substring(path.lastIndexOf('/') + 1);
+    try {
+      Directory folder;
+      var n = DateTime.now().microsecondsSinceEpoch;
+      do {
+        folder = Directory('$outbox/p${n++}');
+      } while (await folder.exists());
+      await folder.create(recursive: true);
+      final moved = await file.rename('${folder.path}/$name');
+      try {
+        await file.parent.delete(); // only if empty
+      } on FileSystemException {
+        // Something else is in there; leave it.
+      }
+      return moved.path;
+    } on FileSystemException catch (e) {
+      debugPrint('FerryBeam: picked file stays in place: ${e.message}');
+      return path;
+    }
   }
 
   @override
