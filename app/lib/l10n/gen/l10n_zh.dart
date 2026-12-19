@@ -270,7 +270,8 @@ class L10nZh extends L10n {
   String get serverLanOnly => '不连接，仅局域网';
 
   @override
-  String get serverLanOnlyBody => '不连接任何服务器，仅可与同一 Wi-Fi 或局域网中的设备互传。';
+  String get serverLanOnlyBody =>
+      '不连接任何服务器，仅可与同一 Wi-Fi 或局域网中的设备，以及附近已打开蓝牙的设备互传。';
 
   @override
   String get advancedSlowLine => '通过慢速线路（中转）传输文件';
@@ -368,7 +369,8 @@ class L10nZh extends L10n {
   String get routeRelayDetail => '可以传输，但速度较慢。两台设备连接到同一 Wi-Fi 时更快。';
 
   @override
-  String get routeOfflineDetail => '目前无法连接。请确认该设备已打开 FerryBeam 并已联网。';
+  String get routeOfflineDetail =>
+      '目前无法连接。请确认该设备已打开 FerryBeam，并且已联网，或位于附近且已打开蓝牙。';
 
   @override
   String get useRelay => '立即传输（较慢）';
@@ -448,7 +450,7 @@ class L10nZh extends L10n {
 
   @override
   String get pairJoinFailed =>
-      '无法连接到另一台设备。请确认该设备已打开 FerryBeam，且二维码仍显示在屏幕上。两台设备连接到同一 Wi-Fi 时最容易成功。';
+      '无法连接到另一台设备。请确认该设备已打开 FerryBeam，且二维码仍显示在屏幕上。两台设备连接到同一 Wi-Fi，或彼此靠近并打开蓝牙时，最容易成功。';
 
   @override
   String get pairRequestBody => '仅当你刚刚在该设备上扫描了二维码或粘贴了配对码时，才选择“允许”。';
@@ -584,15 +586,15 @@ class L10nZh extends L10n {
 
   @override
   String get pairJoinWaiting =>
-      '正在连接另一台设备并等待确认，最长需要 1 分钟。请在另一台设备上选择“允许”。如果该设备始终未显示确认提示，则表示两台设备无法连接，请将它们连接到同一 Wi-Fi。';
+      '正在连接另一台设备并等待确认，最长需要 1 分钟。请在另一台设备上选择“允许”。如果该设备始终未显示确认提示，则表示两台设备无法连接，请将它们连接到同一 Wi-Fi，或让它们彼此靠近并打开蓝牙。';
 
   @override
   String get pairNoNetwork =>
-      '此设备未连接到任何网络（Wi-Fi 或移动数据），无法连接到另一台设备。请先连接网络：将两台设备连接到同一 Wi-Fi，或确保两台设备均可访问互联网。';
+      '此设备未连接到任何网络，也无法使用蓝牙，因此无法连接到另一台设备。请连接 Wi-Fi 或移动数据；或者打开蓝牙并允许 FerryBeam 使用，然后将两台设备彼此靠近。';
 
   @override
   String get pairInviteNoNetwork =>
-      '此设备未连接到任何网络，其他设备扫描此二维码后也无法连接。请先打开 Wi-Fi 或移动数据，然后更换配对码。';
+      '此设备未连接到任何网络，也无法使用蓝牙，其他设备扫描此二维码后无法连接。请连接 Wi-Fi 或移动数据后更换配对码，或者打开蓝牙并允许 FerryBeam 使用。';
 
   @override
   String get errRemoved => '此设备已不再与你的其他设备配对。设备上已有的内容仍然保留。如需继续使用，请重新添加此设备。';
@@ -1009,7 +1011,7 @@ class L10nZh extends L10n {
   String get storageReminderAction => '前往清理';
 
   @override
-  String get relayDownNotice => '无法连接到服务器。目前仅可与同一 Wi-Fi 下的设备互传。';
+  String get relayDownNotice => '无法连接到服务器。目前仅可与同一 Wi-Fi 下的设备，或附近已打开蓝牙的设备互传。';
 
   @override
   String get relayDownAction => '查看设置';

@@ -6,8 +6,10 @@ import 'package:ferrybeam/backend/relay_limits.dart';
 import 'package:ferrybeam/backend/connection_choice.dart';
 import 'package:ferrybeam/backend/fake_backend.dart';
 import 'package:ferrybeam/launch_options.dart';
+import 'package:ferrybeam/platform/ble_bridge.dart';
 import 'package:ferrybeam/platform/platform_services.dart';
 import 'package:ferrybeam/platform/relay_probe.dart';
+import 'package:ferrybeam/src/rust/api/node.dart' show FbBleCommand;
 import 'package:ferrybeam/state/app_controller.dart';
 import 'package:ferrybeam/theme/theme.dart';
 import 'package:ferrybeam/ui/devices/device_detail.dart';
@@ -68,13 +70,15 @@ Future<Harness> pumpApp(
   ConnectionPrefs prefs = const ConnectionPrefs(),
   int others = 3,
   Scope? open,
+  BleBridge? ble,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
 
   final backend = FakeBackend(autoSimulate: false, otherDevices: others);
-  final controller = AppController(backend)..connectionPrefs = prefs;
+  final controller = AppController(backend, ble: ble)
+    ..connectionPrefs = prefs;
   final platform = NoopPlatformServices(
     isDesktop: desktop,
     isAndroid: !desktop && !ios,
@@ -1489,8 +1493,8 @@ void main() {
       expect(banner, findsOneWidget);
       expect(
         find.text(
-          'Can’t reach the server. You can only share with '
-          'devices on the same Wi-Fi network.',
+          'Can’t reach the server. You can only share with devices on the '
+          'same Wi-Fi network, or nearby devices with Bluetooth on.',
         ),
         findsOneWidget,
       );
@@ -2930,6 +2934,56 @@ void main() {
       expect(find.byKey(const ValueKey('pair-invite-offline')), findsNothing);
       await h.close(tester);
     });
+
+    testWidgets('without any network but with Bluetooth, nothing warns and '
+        'joining goes ahead', (tester) async {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        bleChannel,
+        (call) async => call.method == 'permission' ? 'granted' : null,
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          bleChannel,
+          null,
+        ),
+      );
+      final h = await pumpApp(
+        tester,
+        tab: 1,
+        size: const Size(420, 900),
+        desktop: false,
+        ble: BleBridge(_IdleBleNode()),
+      );
+      await h.controller.enableBluetooth();
+      expect(h.controller.bluetoothAttached, isTrue);
+      h.platform.network = false;
+      await tester.tap(find.text('Add device'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Invite from this device'));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(find.byKey(const ValueKey('pair-invite-offline')), findsNothing);
+
+      await tester.tap(find.text('Join another device'));
+      await tester.pump();
+      await tester.enterText(
+        find.byType(TextField),
+        'ferrybeam:pair:AAAAAAAAAAAAAAAAAAAAAAAA',
+      );
+      await tester.pump();
+      await tester.tap(find.text('Join'));
+      await tester.pump();
+      await tester.pump();
+      expect(
+        find.textContaining('isn’t connected to a network'),
+        findsNothing,
+      );
+      expect(find.byKey(const ValueKey('join-progress')), findsOneWidget);
+      await tester.pump(const Duration(seconds: 1));
+      await h.close(tester);
+    });
   });
 
   group('Mac', () {
@@ -3518,4 +3572,26 @@ class _FixedLimit implements RelayFileLimit {
 
   @override
   int? maxBytes(ServerMode server) => bytes;
+}
+
+/// The core's Bluetooth side, doing nothing.
+class _IdleBleNode implements BleNode {
+  @override
+  Stream<FbBleCommand> attach() => const Stream<FbBleCommand>.empty();
+  @override
+  void detach() {}
+  @override
+  void adapter({required bool on}) {}
+  @override
+  void linkUp({
+    required int link,
+    required bool central,
+    required int maxChunk,
+  }) {}
+  @override
+  void linkDown({required int link}) {}
+  @override
+  void chunk({required int link, required Uint8List data}) {}
+  @override
+  void sent({required int link, required int count}) {}
 }

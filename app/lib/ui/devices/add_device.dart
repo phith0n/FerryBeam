@@ -180,9 +180,9 @@ class _InvitePaneState extends State<_InvitePane> {
   Timer? _clock;
   Object? _error;
 
-  /// This device had no network when the code was made: nobody can reach
-  /// it with the code.
-  bool _offline = false;
+  /// This device had no network when the code was made: without Bluetooth
+  /// nobody can reach it with the code.
+  bool _noNetwork = false;
 
   @override
   void initState() {
@@ -203,14 +203,11 @@ class _InvitePaneState extends State<_InvitePane> {
     });
     try {
       final platform = AppScope.platformOf(context);
-      final controller = AppScope.read(context);
-      final ticket = await controller.createPairingTicket();
-      // With Bluetooth a device nearby can join without any network.
-      final offline =
-          !await platform.hasNetwork() && !controller.bluetoothAttached;
+      final ticket = await AppScope.read(context).createPairingTicket();
+      final noNetwork = !await platform.hasNetwork();
       if (!mounted) return;
       setState(() {
-        _offline = offline;
+        _noNetwork = noNetwork;
         _ticket = ticket;
         _expires = DateTime.now().add(_validity);
       });
@@ -228,6 +225,10 @@ class _InvitePaneState extends State<_InvitePane> {
     final l = L10n.of(context);
     final c = context.fb;
     final ticket = _ticket;
+    // With Bluetooth a device nearby can join without any network. Checked
+    // on every build: the permission dialog of the first visit may still be
+    // open when the code is made.
+    final unreachable = _noNetwork && !AppScope.of(context).bluetoothAttached;
 
     if (_error != null) {
       return Column(
@@ -258,7 +259,7 @@ class _InvitePaneState extends State<_InvitePane> {
           l.pairInviteBody,
           style: context.text.bodyMedium!.copyWith(color: c.inkSoft),
         ),
-        if (_offline) ...[
+        if (unreachable) ...[
           const SizedBox(height: 12),
           Text(
             l.pairInviteNoNetwork,

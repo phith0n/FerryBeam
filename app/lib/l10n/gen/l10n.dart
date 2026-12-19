@@ -538,7 +538,7 @@ abstract class L10n {
   /// No description provided for @serverLanOnlyBody.
   ///
   /// In en, this message translates to:
-  /// **'Doesn’t connect to any server. Only devices on the same Wi-Fi or local network can exchange data.'**
+  /// **'Doesn’t connect to any server. Only devices on the same Wi-Fi or local network, or nearby devices with Bluetooth on, can exchange data.'**
   String get serverLanOnlyBody;
 
   /// No description provided for @advancedSlowLine.
@@ -724,7 +724,7 @@ abstract class L10n {
   /// No description provided for @routeOfflineDetail.
   ///
   /// In en, this message translates to:
-  /// **'Can’t connect right now. Make sure FerryBeam is open on it and it’s online.'**
+  /// **'Can’t connect right now. Make sure FerryBeam is open on it and it’s online, or nearby with Bluetooth on.'**
   String get routeOfflineDetail;
 
   /// No description provided for @useRelay.
@@ -856,7 +856,7 @@ abstract class L10n {
   /// No description provided for @pairJoinFailed.
   ///
   /// In en, this message translates to:
-  /// **'Couldn’t connect to the other device. Make sure FerryBeam is open on it and the code is still on screen. Pairing works best when both devices are on the same Wi-Fi network.'**
+  /// **'Couldn’t connect to the other device. Make sure FerryBeam is open on it and the code is still on screen. Pairing works best when both devices are on the same Wi-Fi network, or close together with Bluetooth on.'**
   String get pairJoinFailed;
 
   /// No description provided for @pairRequestBody.
@@ -1102,19 +1102,19 @@ abstract class L10n {
   /// No description provided for @pairJoinWaiting.
   ///
   /// In en, this message translates to:
-  /// **'Connecting to the other device and waiting for confirmation. This can take up to a minute. Select Allow on the other device. If no prompt appears there, the two devices can’t connect. Connect both to the same Wi-Fi network.'**
+  /// **'Connecting to the other device and waiting for confirmation. This can take up to a minute. Select Allow on the other device. If no prompt appears there, the two devices can’t connect. Connect both to the same Wi-Fi network, or bring them close together with Bluetooth on.'**
   String get pairJoinWaiting;
 
   /// No description provided for @pairNoNetwork.
   ///
   /// In en, this message translates to:
-  /// **'This device isn’t connected to a network (Wi-Fi or mobile data) and can’t reach the other device. Connect to a network first: put both devices on the same Wi-Fi network, or make sure both are online.'**
+  /// **'This device isn’t connected to a network and can’t use Bluetooth, so it can’t reach the other device. Connect to Wi-Fi or mobile data. Or turn on Bluetooth, allow FerryBeam to use it, and bring both devices close together.'**
   String get pairNoNetwork;
 
   /// No description provided for @pairInviteNoNetwork.
   ///
   /// In en, this message translates to:
-  /// **'This device isn’t connected to a network, so other devices can’t connect with this code. Turn on Wi-Fi or mobile data, then show a new code.'**
+  /// **'This device isn’t connected to a network and can’t use Bluetooth, so other devices can’t connect with this code. Connect to Wi-Fi or mobile data and show a new code, or turn on Bluetooth and allow FerryBeam to use it.'**
   String get pairInviteNoNetwork;
 
   /// No description provided for @errRemoved.
@@ -1840,7 +1840,7 @@ abstract class L10n {
   /// No description provided for @relayDownNotice.
   ///
   /// In en, this message translates to:
-  /// **'Can’t reach the server. You can only share with devices on the same Wi-Fi network.'**
+  /// **'Can’t reach the server. You can only share with devices on the same Wi-Fi network, or nearby devices with Bluetooth on.'**
   String get relayDownNotice;
 
   /// No description provided for @relayDownAction.

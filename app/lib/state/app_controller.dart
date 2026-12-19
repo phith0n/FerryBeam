@@ -352,6 +352,8 @@ class AppController extends ChangeNotifier {
       }
       if (permission == BlePermission.granted && ready && !_disposed) {
         bridge.attach();
+        // Pages that warn "no way to reach the other device" look again.
+        notifyListeners();
       }
     } finally {
       _bluetoothChecking = false;
