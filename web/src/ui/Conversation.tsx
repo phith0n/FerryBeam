@@ -3,18 +3,19 @@
 
 import type { JSX } from 'preact';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { BackendError, type FileItem, type Scope, type TimelineItem } from '../backend/backend';
+import { BackendError, type FileItem, type Scope } from '../backend/backend';
 import { authorOf, scopeDevice, scopeKey } from '../backend/model';
-import { formatBytes, formatDay, sameDay, WEB_MAX_FILE_BYTES, withoutBidiControls } from '../format';
+import { formatBytes, formatDay, WEB_MAX_FILE_BYTES, withoutBidiControls } from '../format';
 import { errorText, t } from '../i18n';
 import type { AppStore } from '../state/store';
-import { PictureViewer, TimelineEntry, ViewerContext } from './Entry';
+import { PictureGroupEntry, PictureViewer, TimelineEntry, ViewerContext } from './Entry';
 import { isApplePlatform } from '../env';
 import { useKeyboardNorm, usePrefs, useStore, useWide } from './hooks';
 import { Icon, platformIcon } from './icons';
 import { NavContext } from './nav';
 import { Spinner, toast } from './overlays';
 import { RouteGlyph } from './RouteGlyph';
+import { timelineRows } from './rows';
 import { sendsOnKey } from './send-key';
 
 const APPLE = isApplePlatform();
@@ -176,27 +177,6 @@ function ConversationHeader(props: { scope: Scope; onBack?: () => void }): JSX.E
 
 // ----------------------------------------------------------- timeline
 
-type Row = { kind: 'day'; at: number; key: string } | { kind: 'item'; item: TimelineItem; meta: boolean; key: string };
-
-/** Entries from one device less than this far apart share one name and time. */
-const GROUP_WINDOW = 5 * 60_000;
-
-export function timelineRows(items: TimelineItem[]): Row[] {
-  const rows: Row[] = [];
-  let previous: TimelineItem | null = null;
-  for (const item of items) {
-    const newDay = !previous || !sameDay(previous.timestamp_ms, item.timestamp_ms);
-    if (newDay) rows.push({ kind: 'day', at: item.timestamp_ms, key: `day-${item.id}` });
-    const meta =
-      newDay ||
-      authorOf(previous!.id) !== authorOf(item.id) ||
-      Math.abs(item.timestamp_ms - previous!.timestamp_ms) >= GROUP_WINDOW;
-    rows.push({ kind: 'item', item, meta, key: item.id });
-    previous = item;
-  }
-  return rows;
-}
-
 /** Scrolled up further than this from the newest entry: new ones are counted, not followed. */
 const AWAY = 120;
 
@@ -286,6 +266,8 @@ function Timeline(props: { scope: Scope }): JSX.Element {
                 <div class="day" key={row.key}>
                   <span>{formatDay(row.at)}</span>
                 </div>
+              ) : row.kind === 'grid' ? (
+                <PictureGroupEntry key={row.key} items={row.items} showMeta={row.meta} />
               ) : (
                 <TimelineEntry key={row.key} item={row.item} showMeta={row.meta} />
               ),

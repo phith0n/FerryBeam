@@ -73,6 +73,15 @@ const en = {
   deleteEverywhereBody:
     'It will be deleted from this device and from the devices that received it, along with the file kept in FerryBeam. Devices that haven’t received it yet won’t get it. Copies you saved elsewhere aren’t affected.',
 
+  picturesReceived: (done: number, total: number) => `${done} of ${total} received`,
+  picturesNotDownloaded: (n: number) => (n === 1 ? '1 image not downloaded' : `${n} images not downloaded`),
+  picturesGone: (n: number) => (n === 1 ? '1 image is no longer available' : `${n} images are no longer available`),
+  picturesDelete: (n: number) => `Delete these ${n} images`,
+  picturesDeleteEverywhere: (n: number) => `Delete these ${n} images from all devices`,
+  picturesDeleteEverywhereTitle: (n: number) => `Delete these ${n} images from all devices?`,
+  picturesDeleteEverywhereBody:
+    'They will be deleted from this device and from the devices that received them, along with the files kept in FerryBeam. Copies you saved elsewhere aren’t affected.',
+
   download: 'Download',
   resume: 'Resume',
   filePartial: (p: string) => `${p} downloaded`,
@@ -339,6 +348,15 @@ const zh: Strings = {
   deleteEverywhereTitle: '从所有设备删除？',
   deleteEverywhereBody:
     '此内容将从此设备和已收到它的设备上删除，FerryBeam 中的文件也将一并删除。尚未收到的设备将不再收到。你另行保存的副本不受影响。',
+
+  picturesReceived: (done, total) => `已收到 ${done} / ${total}`,
+  picturesNotDownloaded: (n) => `${n} 张未下载`,
+  picturesGone: (n) => `${n} 张已无法查看`,
+  picturesDelete: (n) => `删除这 ${n} 张图片`,
+  picturesDeleteEverywhere: (n) => `从所有设备删除这 ${n} 张图片`,
+  picturesDeleteEverywhereTitle: (n) => `从所有设备删除这 ${n} 张图片？`,
+  picturesDeleteEverywhereBody:
+    '这些图片将从此设备和已收到它们的设备上删除，FerryBeam 中的相应文件也将一并删除。你另行保存的副本不受影响。',
 
   download: '下载',
   resume: '继续下载',

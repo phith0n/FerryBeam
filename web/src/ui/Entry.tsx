@@ -61,7 +61,39 @@ export function TimelineEntry(props: { item: TimelineItem; showMeta: boolean }):
       {props.showMeta ? <Meta item={item} mine={mine} /> : wide ? <div /> : null}
       <div class="entry-body">
         {body}
-        {mine && <DeliveryLine item={item} />}
+        {mine && <DeliveryLine items={[item]} />}
+      </div>
+    </article>
+  );
+}
+
+/**
+ * Pictures sent together (one batch from one device), as a grid of up to
+ * nine; "+N" on the last one when there are more. A click on a picture opens
+ * it in the viewer. The grid's "…" acts on all of them together (delete).
+ *
+ * The grid has its full size from the moment the batch is announced:
+ * pictures that are not here yet are empty tiles (`holdsGridPlace`), and one
+ * line under the grid says how far the batch is (`GridStatus`).
+ */
+export function PictureGroupEntry(props: { items: FileItem[]; showMeta: boolean }): JSX.Element {
+  const store = useStore();
+  const wide = useWide();
+  const { items } = props;
+  const first = items[0];
+  const mine = first.is_mine || store.isSelf(authorOf(first.id));
+  return (
+    <article class={`entry${props.showMeta ? ' meta' : ''}`}>
+      {props.showMeta ? <Meta item={first} mine={mine} /> : wide ? <div /> : null}
+      <div class="entry-body">
+        <div class="picture-row">
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <PictureGrid items={items} />
+            <GridStatus items={items} />
+          </div>
+          <MoreMenu actions={() => pictureGroupActions(store, items)} />
+        </div>
+        {mine && <DeliveryLine items={items} />}
       </div>
     </article>
   );
@@ -431,49 +463,194 @@ function SendProgress(props: { item: FileItem }): JSX.Element | null {
  * that turns out not to decode becomes a file card.
  */
 function PictureEntry(props: { item: FileItem; mine: boolean; more: JSX.Element }): JSX.Element {
-  const store = useStore();
   const open = useContext(ViewerContext);
+  const picture = usePicture(props.item);
+  if (picture.broken) return <FileCard item={props.item} mine={props.mine} more={props.more} />;
+  return (
+    <div class="picture-row">
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <button class="picture" type="button" aria-label={displayName(props.item)} onClick={() => open(props.item)}>
+          {picture.url ? (
+            <img src={picture.url} alt={displayName(props.item)} onError={picture.fail} draggable={false} />
+          ) : (
+            <div class="placeholder" />
+          )}
+          <PictureSendBar item={props.item} />
+        </button>
+      </div>
+      {props.more}
+    </div>
+  );
+}
+
+/** The address of a picture this device holds (null until it is read), and whether it cannot be shown. */
+function usePicture(item: FileItem): { url: string | null; broken: boolean; fail: () => void } {
+  const store = useStore();
   const [url, setUrl] = useState<string | null>(null);
   const [broken, setBroken] = useState(false);
   useEffect(() => {
     let live = true;
     setUrl(null);
-    pictureUrl(store, props.item).then(
+    setBroken(false);
+    pictureUrl(store, item).then(
       (u) => live && setUrl(u),
       () => live && setBroken(true),
     );
     return () => {
       live = false;
     };
-  }, [props.item.id, props.item.state]);
-  if (broken) return <FileCard item={props.item} mine={props.mine} more={props.more} />;
+  }, [item.id, item.state]);
+  return { url, broken, fail: () => setBroken(true) };
+}
+
+/** A thin bar along the bottom of a picture while another device downloads it from this one. */
+function PictureSendBar(props: { item: FileItem }): JSX.Element | null {
+  const store = useStore();
   const sending = store.uploadsOf(props.item.id);
   const slowest = sending.reduce<(typeof sending)[number] | null>(
     (a, b) => (!a || b.bytes_sent / Math.max(1, b.total) < a.bytes_sent / Math.max(1, a.total) ? b : a),
     null,
   );
+  if (!slowest) return null;
+  return <Bar progress={slowest.bytes_sent / Math.max(1, slowest.total)} color={routeColor(slowest.path)} />;
+}
+
+/** A grid shows this many pictures; the last tile says how many more there are. */
+const MAX_TILES = 9;
+
+/** Up to nine pictures in a grid of two or three columns. */
+function PictureGrid(props: { items: FileItem[] }): JSX.Element {
+  const shown = props.items.slice(0, MAX_TILES);
+  const hidden = props.items.length - shown.length;
+  const columns = shown.length === 2 || shown.length === 4 ? 2 : 3;
   return (
-    <div class="picture-row">
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <button class="picture" type="button" aria-label={displayName(props.item)} onClick={() => open(props.item)}>
-          {url ? (
-            <img src={url} alt={displayName(props.item)} onError={() => setBroken(true)} draggable={false} />
-          ) : (
-            <div class="placeholder" />
-          )}
-          {slowest && (
-            <div class="bar">
-              <i
-                style={{
-                  width: `${Math.round((slowest.bytes_sent / Math.max(1, slowest.total)) * 100)}%`,
-                  background: routeColor(slowest.path),
-                }}
-              />
-            </div>
-          )}
-        </button>
-      </div>
-      {props.more}
+    <div class={`picture-grid cols-${columns}`}>
+      {shown.map((item, i) => {
+        const more = i === shown.length - 1 ? hidden : 0;
+        return showsAsPicture(item) ? (
+          <PictureTile key={item.id} item={item} more={more} />
+        ) : (
+          <EmptyTile key={item.id} item={item} more={more} />
+        );
+      })}
+    </div>
+  );
+}
+
+/** A picture of a grid, cropped to a square. One that does not decode keeps its place, empty. */
+function PictureTile(props: { item: FileItem; more: number }): JSX.Element {
+  const open = useContext(ViewerContext);
+  const picture = usePicture(props.item);
+  const name = displayName(props.item);
+  return (
+    <button class="tile" type="button" aria-label={name} onClick={() => open(props.item)}>
+      {picture.broken ? (
+        <Icon name="image" size={22} />
+      ) : (
+        picture.url && <img src={picture.url} alt={name} onError={picture.fail} draggable={false} />
+      )}
+      <PictureSendBar item={props.item} />
+      {props.more > 0 && <span class="tile-more">+{props.more}</span>}
+    </button>
+  );
+}
+
+/**
+ * The place in a grid of a picture that is not on this device: a thin bar
+ * while its bytes arrive, an arrow when it is not downloaded (a click
+ * downloads this one), a broken link when it can no longer be had.
+ */
+function EmptyTile(props: { item: FileItem; more: number }): JSX.Element {
+  const store = useStore();
+  const { item } = props;
+  const name = displayName(item);
+  const count = props.more > 0 && <span class="tile-more">+{props.more}</span>;
+  if (item.state === 'remote') {
+    return (
+      <button
+        class="tile empty remote"
+        type="button"
+        aria-label={`${t.download}: ${name}`}
+        title={t.download}
+        onClick={() => void store.download(item.id).catch(report)}
+      >
+        {!count && <Icon name="arrowDown" size={22} />}
+        {count}
+      </button>
+    );
+  }
+  return (
+    <div class="tile empty" role="img" aria-label={name}>
+      {!count && <Icon name={item.state === 'source_unavailable' ? 'linkOff' : 'image'} size={22} />}
+      {!count && item.state === 'downloading' && (
+        <Bar progress={item.size === 0 ? 1 : item.bytes_done / item.size} color={routeColor(item.path)} />
+      )}
+      {count}
+    </div>
+  );
+}
+
+/**
+ * Under a grid with pictures that are not here: how many have arrived (with
+ * "Cancel" for the rest), how many are not downloaded (with "Download"), how
+ * many can no longer be had. Each button acts on all the pictures its line
+ * counts. Nothing when every picture is here.
+ */
+function GridStatus(props: { items: FileItem[] }): JSX.Element | null {
+  const store = useStore();
+  const { items } = props;
+  const moving = items.filter((f) => f.state === 'queued' || f.state === 'waiting_peer' || f.state === 'downloading');
+  const remote = items.filter((f) => f.state === 'remote');
+  const gone = items.filter((f) => f.state === 'source_unavailable').length;
+  if (moving.length === 0 && remote.length === 0 && gone === 0) return null;
+  const all = (files: FileItem[], run: (id: FileItem['id']) => Promise<void>) => () => {
+    for (const f of files) void run(f.id).catch(report);
+  };
+  const arriving = moving.filter((f) => f.state === 'downloading');
+  // Bytes of the pictures that were to come by themselves: those here and
+  // those on their way.
+  const here = items.filter((f) => f.state === 'done' && !f.is_mine);
+  const total = [...here, ...moving].reduce((sum, f) => sum + f.size, 0);
+  const got = here.reduce((sum, f) => sum + f.size, 0) + moving.reduce((sum, f) => sum + f.bytes_done, 0);
+  const first = items[0];
+  const author = withoutBidiControls(
+    store.member(authorOf(first.id))?.name ?? (first.author_name || t.removedDevice),
+  );
+  return (
+    <div class="file-status grid-status">
+      {moving.length > 0 && (
+        <>
+          <Bar
+            progress={total === 0 ? 0 : got / total}
+            color={arriving.length > 0 ? routeColor(arriving[0].path) : 'var(--offline)'}
+          />
+          <div class="line">
+            {/* Nothing arriving: every source is away. */}
+            <span class="num">
+              {arriving.length > 0
+                ? t.picturesReceived(items.filter(showsAsPicture).length, items.length)
+                : t.fileWaitingFor(author)}
+            </span>
+            <button class="btn btn-text btn-compact" type="button" onClick={all(moving, (id) => store.cancel(id))}>
+              {t.cancel}
+            </button>
+          </div>
+        </>
+      )}
+      {remote.length > 0 && (
+        <div class="line">
+          <span class="num">{t.picturesNotDownloaded(remote.length)}</span>
+          <button class="btn btn-outlined btn-compact" type="button" onClick={all(remote, (id) => store.download(id))}>
+            <Icon name="arrowDown" size={16} />
+            {t.download}
+          </button>
+        </div>
+      )}
+      {gone > 0 && (
+        <div class="line">
+          <span class="num">{t.picturesGone(gone)}</span>
+        </div>
+      )}
     </div>
   );
 }
@@ -583,12 +760,65 @@ export function entryActions(store: AppStore, item: TimelineItem): MenuAction[] 
   return out;
 }
 
+/** What a grid's "…" offers: both deletes, for all its pictures at once. */
+function pictureGroupActions(store: AppStore, items: FileItem[]): MenuAction[] {
+  const each = (run: (id: FileItem['id']) => Promise<void>): void => {
+    for (const item of items) {
+      forgetPictures(item.id);
+      run(item.id).catch(report);
+    }
+  };
+  return [
+    {
+      id: 'deleteAll',
+      label: t.picturesDelete(items.length),
+      icon: 'trash',
+      destructive: true,
+      run: () => each((id) => store.delete(id)),
+    },
+    {
+      id: 'deleteAllEverywhere',
+      label: t.picturesDeleteEverywhere(items.length),
+      icon: 'trashAll',
+      destructive: true,
+      run: async () => {
+        const ok = await ask({
+          title: t.picturesDeleteEverywhereTitle(items.length),
+          body: t.picturesDeleteEverywhereBody,
+          confirm: t.delete,
+          destructive: true,
+        });
+        if (ok) each((id) => store.deleteEverywhere(id));
+      },
+    },
+  ];
+}
+
 // ----------------------------------------------------------- delivery
 
-/** How far a message sent from here got, per device (cancelled ones left out). */
-export function deliveryStates(item: TimelineItem): Map<string, DeliveryState> {
+/** Least first: for pictures sent together a device counts as far as the least of them got. */
+const DELIVERY_RANK: Record<DeliveryState, number> = {
+  expired: 0,
+  refused: 0,
+  waiting: 1,
+  sent: 2,
+  delivered: 3,
+  cancelled: 4,
+};
+
+/**
+ * How far a message sent from here got, per device (cancelled ones left
+ * out). `items` is the message, or the pictures sent together with it.
+ */
+export function deliveryStates(items: TimelineItem[]): Map<string, DeliveryState> {
   const states = new Map<string, DeliveryState>();
-  for (const d of item.deliveries) if (d.state !== 'cancelled') states.set(d.device, d.state);
+  for (const item of items) {
+    for (const d of item.deliveries) {
+      const seen = states.get(d.device);
+      if (seen === undefined || DELIVERY_RANK[d.state] < DELIVERY_RANK[seen]) states.set(d.device, d.state);
+    }
+  }
+  for (const [device, state] of states) if (state === 'cancelled') states.delete(device);
   return states;
 }
 
@@ -629,9 +859,9 @@ const reached = (s: DeliveryState): boolean => s === 'delivered';
 const failed = (s: DeliveryState): boolean => s === 'expired' || s === 'refused';
 
 /** To one device: one word. To several: "Delivered 2/3", and a click shows each device. */
-function DeliveryLine(props: { item: TimelineItem }): JSX.Element | null {
+function DeliveryLine(props: { items: TimelineItem[] }): JSX.Element | null {
   const [details, setDetails] = useState(false);
-  const states = deliveryStates(props.item);
+  const states = deliveryStates(props.items);
   if (states.size === 0) return null;
   let text: string;
   let look: { icon: IconName; color: string };
@@ -669,18 +899,24 @@ function DeliveryLine(props: { item: TimelineItem }): JSX.Element | null {
           <Icon name="chevron" size={14} />
         </button>
       )}
-      {details && <DeliveryDetails item={props.item} onClose={() => setDetails(false)} />}
+      {details && <DeliveryDetails items={props.items} onClose={() => setDetails(false)} />}
     </div>
   );
 }
 
-function DeliveryDetails(props: { item: TimelineItem; onClose: () => void }): JSX.Element {
+function DeliveryDetails(props: { items: TimelineItem[]; onClose: () => void }): JSX.Element {
   const store = useStore();
-  const states = deliveryStates(props.item);
-  const when = new Map(props.item.deliveries.map((d) => [d.device, d.updated_ms]));
-  const uploading = new Map(store.uploadsOf(props.item.id).map((u) => [u.peer, u]));
+  const { items } = props;
+  const states = deliveryStates(items);
+  // For pictures sent together: when the last of them got there.
+  const when = new Map<string, number>();
+  for (const item of items) {
+    for (const d of item.deliveries) when.set(d.device, Math.max(when.get(d.device) ?? 0, d.updated_ms));
+  }
+  // Bytes on their way are shown for a single file only.
+  const uploading = new Map(items.length === 1 ? store.uploadsOf(items[0].id).map((u) => [u.peer, u]) : []);
   const now = Date.now();
-  const rows = otherRecipients(props.item).filter((r) => states.has(r.device));
+  const rows = otherRecipients(items[0]).filter((r) => states.has(r.device));
   return (
     <Dialog
       title={t.deliveryDetailsTitle}

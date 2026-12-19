@@ -16,6 +16,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Web addresses in a message are now links: tap or click one to open it in your browser.
 - Web version: AVIF pictures are shown in the page, and so are HEIC pictures in Safari.
 - Web version: click a PDF's name to read it in a new tab, without saving it first.
+- Web version: pictures sent together are shown as one group, as in the apps, instead of one large picture after
+  another. The group is there from the start, with empty places for the pictures still on their way.
 - AVIF pictures are shown like other pictures and open in FerryBeam's picture viewer.
 - A file you sent can be opened from the device you sent it from: tap or click it, as with a file you received.
 - Many pictures sent together stay together while they arrive: they appear as one group from the start, with empty

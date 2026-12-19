@@ -206,6 +206,32 @@ export function showsAsPicture(item: FileItem): boolean {
 }
 
 /**
+ * A picture of a batch that is not on this device, and whose place in the
+ * batch's grid is held by an empty tile instead of a file card: on its way
+ * by itself (queued, arriving), one click away (not downloaded), or gone
+ * for good. A picture that waits for the user's answer or failed stays a
+ * card, where the question and its buttons are.
+ */
+export function holdsGridPlace(item: FileItem): boolean {
+  if (imageType(item.name) === null || item.size > MAX_PREVIEW_BYTES) return false;
+  switch (item.state) {
+    case 'queued':
+    case 'waiting_peer':
+    case 'downloading':
+    case 'remote':
+    case 'source_unavailable':
+      return true;
+    default:
+      return false;
+  }
+}
+
+/** Belongs in its batch's grid: a picture that can be shown, or the place of one that cannot yet. */
+export function inPictureGrid(item: FileItem): boolean {
+  return item.batch_id !== null && (showsAsPicture(item) || holdsGridPlace(item));
+}
+
+/**
  * A PDF this device has the bytes for; the browser's own PDF reader can
  * show it in a tab of its own (`pdfUrl` in ui/files.ts). Decided by the
  * file name only.

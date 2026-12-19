@@ -54,6 +54,7 @@ function Panel(props: { c: FakeControls }): JSX.Element {
       {button('Incoming file 40 MB (asks)', () => c.incomingFile(40 * MiB))}
       {button('Incoming file 300 MB (too large)', () => c.incomingFile(300 * MiB))}
       {button('Incoming 3 pictures', () => c.incomingPictures(3))}
+      {button('Incoming 12 pictures', () => c.incomingPictures(12))}
       {button('Pairing request', () => c.pairingRequest())}
       {button('Phone scanned the QR code', () => c.qrScanned())}
       {button('Removed from devices', () => c.removedFromCircle())}
