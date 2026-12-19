@@ -72,13 +72,16 @@ OutputBaseFilename=FerryBeam-{#AppVersion}-Setup
 [Languages]
 ; The app's languages (app/lib/l10n); the installer follows the Windows display language.
 ; Inno Setup 6 ships Simplified Chinese only as an unofficial translation, so a copy is kept here
-; (from jrsoftware/issrc, tag is-6_7_1, Files/Languages/Unofficial).
+; (from jrsoftware/issrc, tag is-6_7_1, Files/Languages/Unofficial). Japanese is an official
+; translation that comes with Inno Setup.
 Name: "en"; MessagesFile: "compiler:Default.isl"
 Name: "zh"; MessagesFile: "ChineseSimplified.isl"
+Name: "ja"; MessagesFile: "compiler:Languages\Japanese.isl"
 
 [CustomMessages]
 en.DeleteData=Also delete FerryBeam's data on this computer?%n%nThis deletes your messages, the files you received and this computer's pairing with your other devices. If you keep it, reinstalling FerryBeam picks up where you left off.
 zh.DeleteData=同时删除这台电脑上的 FerryBeam 数据吗？%n%n将删除消息、收到的文件，以及这台电脑与其他设备的配对。保留的话，重新安装 FerryBeam 后可以接着使用。
+ja.DeleteData=このパソコンの FerryBeam のデータも削除しますか？%n%nメッセージと受信ファイルが削除され、ほかのデバイスとのペアリングが解除されます。データを残すと、再インストール後も続きから使えます。
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs

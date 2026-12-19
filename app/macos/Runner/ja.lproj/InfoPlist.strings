@@ -1,0 +1,4 @@
+/* Shown by macOS when FerryBeam first looks for your other devices on the network. */
+"NSLocalNetworkUsageDescription" = "同じネットワーク上のデバイスと、インターネットを経由せずにテキストやファイルを直接送受信するために使用します。";
+/* Shown the first time FerryBeam asks to use Bluetooth. */
+"NSBluetoothAlwaysUsageDescription" = "ネットワークを利用できないとき、FerryBeam は Bluetooth を使ってお使いのほかのデバイスとテキストやファイルをやり取りします。";

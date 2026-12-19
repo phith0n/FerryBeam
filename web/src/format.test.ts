@@ -102,11 +102,16 @@ describe('format', () => {
     expect(visibleTicketPart('nonsense')).toBe('');
   });
 
-  it('picks Chinese or English from the browser languages', () => {
+  it('picks Chinese, English or Japanese from the browser languages', () => {
     expect(pickLanguage(['zh-CN', 'en'])).toBe('zh');
     expect(pickLanguage(['zh-TW'])).toBe('zh');
     expect(pickLanguage(['en-GB', 'zh-CN'])).toBe('en');
     expect(pickLanguage(['de-DE', 'zh'])).toBe('zh');
     expect(pickLanguage(['fr'])).toBe('en');
+    expect(pickLanguage(['ja-JP', 'en'])).toBe('ja');
+    expect(pickLanguage(['ja'])).toBe('ja');
+    expect(pickLanguage(['en-US', 'ja'])).toBe('en');
+    expect(pickLanguage(['zh-CN', 'ja'])).toBe('zh');
+    expect(pickLanguage(['ko-KR', 'ja-JP', 'zh'])).toBe('ja');
   });
 });

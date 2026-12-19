@@ -1,0 +1,14 @@
+/* Share → FerryBeam: while the shared items are being copied. */
+"share.preparing" = "準備中…";
+"share.cancel" = "キャンセル";
+
+/* FerryBeam could not be opened from the share sheet: the items wait in FerryBeam. */
+"share.ready.title" = "送信の準備ができました";
+"share.ready.body" = "FerryBeam を開いて送信してください。";
+
+/* Nothing could be taken from what was shared. */
+"share.failed.title" = "準備できませんでした";
+"share.failed.body" = "もう一度お試しください。";
+"share.failed.space" = "ストレージの空き容量が足りません。";
+
+"share.ok" = "OK";

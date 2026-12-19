@@ -1,4 +1,4 @@
-// Chinese and English strings, picked from the browser's language unless the
+// Chinese, English and Japanese strings, picked from the browser's language unless the
 // user picked one in Settings (state/prefs.ts). Wording is
 // the app's (app/lib/l10n/app_*.arb) wherever the app has the string; the
 // ones marked "web" are new for the web version.
@@ -533,14 +533,280 @@ const zh: Strings = {
   errMailboxForbidden: '有一台设备暂时无法接收新内容。该设备与此设备连接后将自动同步；如果该设备已被移除，可忽略此提示。',
 };
 
-export type Language = 'zh' | 'en';
+const ja: Strings = {
+  lang: 'ja',
+  cancel: 'キャンセル',
+  close: '閉じる',
+  save: '保存',
+  copy: 'コピー',
+  copied: 'コピーしました',
+  delete: '削除',
+  retry: '再試行',
+  gotIt: 'OK',
+  moreActions: 'その他',
+  back: '戻る',
 
-/** `zh` for any Chinese browser language that comes first, else English. */
+  navMessages: 'メッセージ',
+  navDevices: 'デバイス',
+  thisDevice: 'このデバイス',
+  removedDevice: '削除したデバイス',
+  otherDevices: (n) => (n === 0 ? 'ほかのデバイス' : `ほかのデバイス（${n}）`),
+  allDevices: 'すべてのデバイス',
+  allDevicesHint: 'すべてのデバイスにまとめて送信',
+  conversationNoMessages: 'メッセージはまだありません',
+  conversationRemoved: '削除済み',
+  summaryFrom: (device, text) => `${device}：${text}`,
+  summaryPicture: '画像',
+  today: '今日',
+  yesterday: '昨日',
+  timelineOnline: (n) => `${n} 台のデバイスがオンライン`,
+  timelineAllOffline: 'ほかのデバイスはすべてオフラインです',
+  timelineNoDevices: 'ほかのデバイスはありません',
+  headerRemoved: 'デバイス一覧から外れています',
+  conversationEmptyTitle: 'ここにはまだメッセージがありません',
+  conversationEmptyDevice: (d) => `ここで送信したテキストやファイルは「${d}」にだけ届きます。`,
+  conversationEmptyAll: 'すべてのデバイスにテキストやファイルをまとめて送信できます。',
+  emptyAloneTitle: '2 台目のデバイスを追加',
+  emptyAloneBody: 'もう 1 台追加すると、スマートフォンやパソコンの間でテキストや写真、ファイルを送受信できます。',
+  composerHintTo: (d) => `「${d}」にメッセージを送信`,
+  composerHintAll: 'すべてのデバイスに送信',
+  composerAlone: 'デバイスを追加すると送信できます',
+  composerReadOnly: (d) => `「${d}」は削除済みのため送信できません。履歴は引き続き閲覧・削除できます。`,
+  attachFiles: 'ファイルを追加',
+  send: '送信',
+  removeAttachment: '添付を解除',
+  view: '表示',
+  dropToSend: 'ドロップしてファイルを追加',
+  dropToSendHintTo: (d) => `「送信」を選ぶと「${d}」に送信されます`,
+  dropToSendHintAll: '「送信」を選ぶと、すべてのデバイスに送信されます',
+  noOtherDevice: 'ほかのデバイスがまだありません。デバイスを追加してから送信してください。',
+  loadingOlder: '以前のメッセージを読み込み中',
+  newEntries: (n) => `新着メッセージ ${n} 件`,
+  jumpToLatest: '最新に戻る',
+  unreadCount: (n) => `未読 ${n} 件`,
+  showAll: 'すべて表示',
+  showLess: '折りたたむ',
+  preparingSend: (done, total, pct) => `送信の準備中：${total} 個中 ${done} 個目 · ${pct}%`,
+  preparingSendOne: (pct) => `送信の準備中 · ${pct}%`,
+
+  deliveryWaiting: 'オンラインになるのを待っています',
+  deliverySent: '送信済み',
+  deliveryDelivered: '配信済み',
+  deliveryExpired: '期限切れ',
+  deliveryRefused: '送信できませんでした',
+  deliveryCancelled: 'キャンセル済み',
+  deliveryCount: (done, total) => `配信済み ${done}/${total}`,
+  deliveryCountFailed: (n) => `未配信 ${n} 台`,
+  deliveryDetailsTitle: '配信状況',
+  deleteEverywhere: 'すべてのデバイスから削除',
+  deleteEverywhereTitle: 'すべてのデバイスから削除しますか？',
+  deleteEverywhereBody: 'このデバイスと、受信済みのデバイスから削除され、FerryBeam 内に保管されているファイルも削除されます。まだ受信していないデバイスには届かなくなります。ほかの場所に保存したコピーには影響しません。',
+
+  picturesReceived: (done, total) => `${total} 枚中 ${done} 枚を受信`,
+  picturesNotDownloaded: (n) => `${n} 枚が未ダウンロード`,
+  picturesGone: (n) => `${n} 枚は利用できなくなりました`,
+  picturesDelete: (n) => `この ${n} 枚の画像を削除`,
+  picturesDeleteEverywhere: (n) => `この ${n} 枚の画像をすべてのデバイスから削除`,
+  picturesDeleteEverywhereTitle: (n) => `この ${n} 枚の画像をすべてのデバイスから削除しますか？`,
+  picturesDeleteEverywhereBody: 'このデバイスと、受信済みのデバイスから削除され、FerryBeam 内に保管されているファイルも削除されます。ほかの場所に保存したコピーには影響しません。',
+
+  download: 'ダウンロード',
+  resume: '再開',
+  filePartial: (p) => `${p} をダウンロード済み`,
+  fileWaitingFor: (d) => `「${d}」がオンラインになるのを待っています`,
+  fileSaved: (size) => `${size}、受信済み`,
+  fileSentFromHere: (size) => `${size}、このデバイスから送信`,
+  fileSourceGone: (d) => `元のファイルは「${d}」で移動または削除されました`,
+  fileSourcesLeft: (d) => `「${d}」はデバイス一覧から外れたため、このファイルはダウンロードできません。`,
+  fileFailed: 'ダウンロードが中断されました',
+  fileSave: '保存',
+  fileSaveFailed: 'ファイルを保存できませんでした。',
+  fileSendingTo: (d) => `「${d}」に送信中`,
+  imageUnreadable: 'この画像はプレビューできません。',
+  errInsufficientSpace:
+    'このブラウザの空き容量が足りません。FerryBeam からファイルをいくつか削除してから、「再試行」を選択してください。',
+  errTooLarge: '上限の 64 GiB を超えるファイルはダウンロードできません。',
+  fileHashMismatch: '受信した内容が元のファイルと一致しなかったため、破棄しました。もう一度お試しください。',
+  useRelay: '今すぐダウンロード',
+  fileSlowQuestion: (eta) =>
+    `このファイルはサイズが大きく、Web 版では転送に時間がかかります（目安：${eta}）。「今すぐダウンロード」を選択すると開始します。`,
+  fileWaitingConfirm: 'このファイルはサイズが大きいため、「今すぐダウンロード」を選択するまで待機します。',
+  fileSlowEta: (eta) => `残り時間の目安：${eta}。FerryBeam アプリのほうが高速です。`,
+  fileSlowLong: '時間がかかる場合があります。FerryBeam アプリのほうが高速です。',
+  fileTooLargeForWeb:
+    'このファイルは Web 版で扱える上限（100 MB）を超えています。ほかのデバイスの FerryBeam アプリでダウンロードしてください。',
+  sendTooLargeForWeb: (names) =>
+    `100 MB を超えるファイルは Web 版から送信できません：${names}。大きなファイルには FerryBeam アプリをご利用ください。`,
+  etaUnderMinute: '1 分未満',
+  etaMinutes: (n) => `約 ${n} 分`,
+  etaHours: (n) => `約 ${n} 時間`,
+  etaLong: '長時間',
+  remainingSeconds: (n) => `残り ${n} 秒`,
+  remainingMinutes: (n) => `残り ${n} 分`,
+  remainingHours: (n) => `残り ${n} 時間`,
+
+  routeConnected: '接続済み',
+  routeOffline: '未接続',
+  routeConnectedDetail:
+    'FerryBeam のサーバーを経由して接続しています。Web 版は常にこの方法で接続するため、アプリ同士よりもファイルの転送に時間がかかります。',
+  routeOfflineDetail:
+    '接続できません。そのデバイスで FerryBeam が開いていて、インターネットに接続されていることを確認してください。',
+
+  addDevice: 'デバイスを追加',
+  pairHowTo:
+    '両方で「デバイスを追加」を開き、QR コードをスキャンするか、コードを貼り付けます。',
+  firstRunTitle: 'ブラウザをデバイスに追加',
+  firstRunScan:
+    'スマートフォンの FerryBeam で「デバイス」>「デバイスを追加」>「コードをスキャン」を選び、QR コードを読み取ってください。',
+  firstRunOr: 'または、パソコンの「デバイスを追加」でコードをコピーし、ここに貼り付けてください。',
+  firstRunNote: 'インストールは不要です。このページを開いている間、ファイルやテキストを送受信できます。',
+  pairCopyTicket: 'ペアリングコードをコピー',
+  pairCodeHidden: 'ペアリングコード（一部非表示）',
+  pairAdd: '追加',
+  pairAdding: '追加中',
+  pairAdded: (d) => `「${d}」を追加しました`,
+  pairTicketCopied: 'ペアリングコードをコピーしました',
+  pairTicketFailed: 'ペアリングコードを作成できませんでした。もう一度お試しください。',
+  pairQr: 'ペアリング用 QR コード',
+  pairOrPaste: 'もう一方のデバイスのペアリングコードを貼り付け',
+  pairInvalidTicket: 'FerryBeam のペアリングコードではありません。もう一方のデバイスでもう一度コピーしてください。',
+  pairJoinFailed: '接続できませんでした。もう一方で「デバイスを追加」を開いたまま、インターネット接続を確認してください。',
+  pairRequestTitle: (d) => `「${d}」を追加しますか？`,
+  pairRequestBody: '今、このデバイスのコードをもう一方のデバイスにご自身で貼り付けた場合のみ許可してください。',
+  pairAccept: '許可',
+  pairReject: '拒否',
+
+  devicesEmpty: 'ほかのデバイスはまだありません。',
+  devicesFootnote: 'メッセージは選択したデバイスにのみ送信されます。',
+  deviceId: 'デバイス ID',
+  rename: '名前を変更',
+  renameTitle: 'このデバイスの名前を変更',
+  renameHint: '例：会社のブラウザ',
+  renameDuplicate: '同じ名前のデバイスがすでにあります',
+  remove: '削除',
+  removeTitle: (d) => `「${d}」を削除しますか？`,
+  removeBody: 'そのデバイスは新しい内容を受け取らなくなり、ほかのデバイスとも同期しなくなります。そのデバイスにすでに保存されている内容は削除されません。まれに、後でこのデバイスをもう一度ペアリングする必要がある場合があります。',
+  removeDevice: 'デバイスを削除',
+  removing: (d) => `「${d}」を削除中…`,
+  removedDone: (d) => `「${d}」を削除しました`,
+  errRemoveFailed: 'デバイスを削除できませんでした。しばらくしてからもう一度お試しください。',
+  detailStatus: '接続状態',
+  sendMessage: 'メッセージを送信',
+  platformWindows: 'Windows パソコン',
+  platformMac: 'Mac',
+  platformLinux: 'Linux パソコン',
+  platformAndroid: 'Android スマートフォンまたはタブレット',
+  platformIphone: 'iPhone または iPad',
+  platformCli: 'コマンドラインプログラム',
+  platformWeb: 'Web ブラウザ',
+
+  resetDevice: 'FerryBeam をリセット',
+  resetDeviceTitle: 'FerryBeam をリセットしますか？',
+  resetDeviceBody: 'ペアリングが解除され、このブラウザの FerryBeam の履歴と受信ファイルがすべて削除されます。この操作は取り消せません。ほかの場所に保存したファイルは残ります。再び使うにはペアリングが必要です。',
+  resetDeviceConfirm: 'リセット',
+  resettingDevice: 'リセット中…',
+
+  navSettings: '設定',
+  settingsDeviceName: 'デバイス名',
+  settingsFiles: 'ファイル',
+  settingsAutoDownload: '自動ダウンロード',
+  settingsAutoDownloadOn: (size) =>
+    `${size} までのファイルは自動で、それより大きいファイルは手動でダウンロードします。`,
+  settingsAutoDownloadOff: 'ファイルは手動でダウンロードします。',
+  settingsStorage: 'ストレージ',
+  storageUsed: (size) => `FerryBeam の使用量：${size}`,
+  storageUnknown: 'FerryBeam の使用量を取得できません。',
+  storageFileCount: (n) => `${n} 個のファイル`,
+  storageBrowserFree: (size) => `このブラウザの空き容量：${size}`,
+  storageExplain: '受信ファイルはブラウザ内に保管されます。ほかの場所に残すには「保存」を選択してください。',
+  storageClearOld: '30 日以上前のファイルを削除',
+  storageClearSaved: '保存済みのファイルを削除',
+  storageClearOldTitle: '30 日以上前のファイルを削除しますか？',
+  storageClearOldBody: 'このブラウザの FerryBeam に 30 日以上保管した送受信ファイルを削除します。ほかの場所に保存したファイルは残ります。',
+  storageClearSavedTitle: 'FerryBeam 内のコピーを削除しますか？',
+  storageClearSavedBody: 'ほかの場所に保存したファイルは残し、このブラウザの FerryBeam 内のコピーだけを削除します。',
+  storageFrees: (size) => `空き容量が ${size} 増えます。`,
+  storageClear: '削除',
+  storageCleared: (size) => `${size} の空き容量を確保しました`,
+  storageNothing: '削除するファイルはありません。',
+  storageClearFailed: 'ファイルを削除できませんでした。しばらくしてからもう一度お試しください。',
+  settingsEnterSends: 'Enter キーで送信',
+  settingsEnterSendsOn: 'Shift+Enter で改行します。',
+  settingsEnterSendsOff: (keys) => `Enter で改行し、${keys} で送信します。`,
+  settingsAppearance: '外観',
+  settingsTheme: 'テーマ',
+  themeSystem: 'システムに合わせる',
+  themeLight: 'ライト',
+  themeDark: 'ダーク',
+  settingsLanguage: '言語',
+  languageSystem: 'ブラウザに合わせる',
+  settingsAbout: 'FerryBeam について',
+  settingsVersion: (version) => `バージョン ${version}`,
+
+  serviceDown: 'FerryBeam のサーバーに接続できないため、現在このページはほかのデバイスとやり取りできません。このパソコンのインターネット接続を確認してください。接続が戻ると自動的に再接続します。',
+  removedBanner: 'このデバイスは、ほかのデバイスとのペアリングが解除されています。このデバイスにある内容はそのまま残ります。引き続き使うには、もう一度追加してください。',
+  webNote:
+    'ペアリング情報はこのブラウザに保存されます。受信できるのはこのページを開いている間だけです。サイトデータを消去すると再度ペアリングが必要です。',
+
+  starting: 'FerryBeam を起動しています',
+  startFailed: 'FerryBeam を起動できませんでした。',
+  startFailedStorage:
+    'このデバイスに保存されているデータが破損しているか、このバージョンの FerryBeam では読み込めないため、開けません。',
+  resetData: 'FerryBeam のデータを消去',
+  resetDataTitle: 'FerryBeam のデータを消去しますか？',
+  resetDataBody: 'このブラウザの FerryBeam の履歴と受信ファイルがすべて削除されます。この操作は取り消せません。ほかの場所に保存したファイルは残ります。消去後は再度ペアリングが必要です。',
+  clear: '消去',
+  errDetails: '詳細',
+  unsupportedTitle: 'このブラウザでは FerryBeam を使用できません',
+  unsupportedBody:
+    'FerryBeam を使うには、新しいバージョンの Chrome、Edge、Firefox、Safari のいずれかが必要です。このブラウザを更新するか、これらのブラウザでこのページを開いてください。一部のブラウザでは、プライベートウィンドウでも使用できません。',
+  otherTabTitle: 'FerryBeam はほかのタブで開かれています',
+  otherTabBody:
+    'このブラウザでは、FerryBeam を一度に 1 つのタブでしか使えません。もう一方のタブに切り替えるか、そのタブを閉じてください。閉じると、このタブで自動的に続行します。',
+  leaveWhileBusy: 'ファイルを転送中です。このページを離れると転送が中断されます。',
+
+  errGeneric: '問題が発生したため、操作を完了できませんでした。しばらくしてからもう一度お試しください。',
+  errInvalidArgument: '一部の内容が正しくないため、操作を完了できませんでした。内容を確認して、もう一度お試しください。',
+  errTicketExpired: 'ペアリングコードの有効期限が切れています。もう一度スキャンまたはコピーしてください。',
+  errTicketRefused: 'ペアリングコードが無効です。すでに使用されたか、使えなくなっている可能性があります。もう一度スキャンまたはコピーしてください。',
+  errPairingRejected: 'もう一方のデバイスでペアリングが拒否されました。',
+  errPairingTimeout: '応答がありません。新しいコードでやり直し、もう一方で確認を求められたら「許可」を選択してください。',
+  errPairingInterrupted: '接続が切れました。もう一方のデバイスで「デバイスを追加」を開いたまま、もう一度お試しください。',
+  errPairingBusy: 'デバイスを追加中です。数秒後にもう一度お試しください。',
+  errNotMember: 'そのデバイスはもうデバイス一覧にありません。',
+  errNotFound: 'この項目が見つかりません。削除された可能性があります。',
+  errInvalidState: '現在この操作は実行できません。しばらくしてからもう一度お試しください。',
+  errTooLargeGeneric: 'サイズが大きすぎるため送信できません。',
+  errSourceGone: '元のファイルが移動または削除されたため、送信できません。',
+  errIdentity: 'このデバイスの識別情報を読み込めませんでした。',
+  errStorage: 'このデバイスに保存されているデータを読み込めませんでした。',
+  errIo: 'このブラウザのストレージでファイルを読み書きできませんでした。',
+  errNetwork: 'ネットワークエラーが発生しました。接続を確認して、もう一度お試しください。',
+  errProtocol: 'もう一方のデバイスから届いたデータを、このデバイスで読み取れませんでした。2 台のデバイスで FerryBeam のバージョンが異なる可能性があります。両方を最新バージョンにアップデートしてください。',
+  errCrypto: '受信した項目を検証できなかったため、無視しました。',
+  errUnsupported: 'この機能はまだ利用できません。',
+  errShutdown: 'FerryBeam を終了しています。',
+  errRemoved: 'このデバイスは、ほかのデバイスとのペアリングが解除されています。引き続き使うには、もう一度追加してください。',
+  errNoSource:
+    '現在、このファイルを提供できるデバイスがありません。送信元のデバイスがオンラインになると、ダウンロードが再開されます。',
+  errMailboxFull: '長い間オフラインのデバイスがあるため、現在そのデバイス宛ての内容をこれ以上保管できません。オンラインに戻ると自動的に同期されます。操作は不要です。',
+  errMailboxForbidden: '現在、新しい内容を受け取れないデバイスがあります。このデバイスとつながると自動的に同期されます。そのデバイスを削除した場合は、このメッセージは無視してかまいません。',
+};
+
+export type Language = 'zh' | 'en' | 'ja';
+
+const STRINGS: Record<Language, Strings> = { zh, en, ja };
+
+/** The locale dates and times are formatted in; undefined: the browser's own. */
+const LOCALES: Record<Language, string | undefined> = { zh: 'zh-CN', en: undefined, ja: 'ja-JP' };
+
+/** Chinese, English or Japanese: whichever comes first in the browser's languages, else English. */
 export function pickLanguage(languages: readonly string[]): Language {
   for (const lang of languages) {
     const l = lang.toLowerCase();
     if (l.startsWith('zh')) return 'zh';
     if (l.startsWith('en')) return 'en';
+    if (l.startsWith('ja')) return 'ja';
   }
   return 'en';
 }
@@ -560,20 +826,20 @@ export const browserLanguage: Language = pickLanguage(langs);
 
 /** The strings of one language. */
 export function stringsFor(language: Language): Strings {
-  return language === 'zh' ? zh : en;
+  return STRINGS[language];
 }
 
 // The language on screen. `setLanguage` changes all three; modules that
 // import them see the new values (live bindings), from the next render on.
 export let lang: Language = browserLanguage;
 export let t: Strings = stringsFor(lang);
-export let locale: string | undefined = lang === 'zh' ? 'zh-CN' : undefined;
+export let locale: string | undefined = LOCALES[lang];
 
 /** Shows the page in `language` from the next render on. */
 export function setLanguage(language: Language): void {
   lang = language;
   t = stringsFor(language);
-  locale = language === 'zh' ? 'zh-CN' : undefined;
+  locale = LOCALES[language];
   if (typeof document !== 'undefined') document.documentElement.lang = t.lang;
 }
 

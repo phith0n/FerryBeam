@@ -100,6 +100,21 @@ void main() {
     expect(again.connectionPrefs.askAbove, const SlowFiles.askAbove(25 << 20));
   });
 
+  test('every language is kept by the name an older version wrote', () {
+    // Stored by name: existing names never change, and a new language
+    // (`ja`) is read back as itself.
+    expect(LanguageChoice.values.map((c) => c.name), [
+      'system',
+      'zh',
+      'en',
+      'ja',
+    ]);
+    for (final language in LanguageChoice.values) {
+      final json = jsonDecode(jsonEncode(UiPrefs(language: language).toJson()));
+      expect(UiPrefs.fromJson(json as Map<String, Object?>).language, language);
+    }
+  });
+
   test('every preference survives the file', () {
     const chosen = UiPrefs(
       enterSends: false,

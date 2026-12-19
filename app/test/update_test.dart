@@ -1274,6 +1274,7 @@ void main() {
     );
     expect(both.notesIn('zh'), 'Z');
     expect(both.notesIn('en'), 'E');
+    expect(both.notesIn('ja'), 'E');
     expect(both.notesIn('fr'), 'E');
     const onlyZh = AppUpdate(
       version: '1.2.0',

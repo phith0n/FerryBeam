@@ -145,16 +145,35 @@ extension FbTheme on BuildContext {
 /// (0/O, 1/l/I, 5/S) cannot be confused. This app asks people to compare
 /// device IDs and read pairing codes by eye, so that property is the reason
 /// for the choice, not decoration. The mono cut is used only for those
-/// strings. CJK text falls through to the platform's own UI face.
+/// strings. CJK text is drawn with the first installed face of [fallback]:
+/// the Simplified Chinese UI faces, preceded by the Japanese ones when the
+/// app is shown in Japanese (a Chinese face would draw kana and kanji with
+/// Chinese glyph shapes).
 abstract final class FbType {
   static const family = 'Atkinson Hyperlegible Next';
   static const mono = 'Atkinson Hyperlegible Mono';
-  static const fallback = <String>[
+
+  static const _chinese = <String>[
     'Microsoft YaHei UI',
     'PingFang SC',
     'Noto Sans CJK SC',
     'Noto Sans SC',
   ];
+  static const _japanese = <String>[
+    'Yu Gothic UI',
+    'Meiryo UI',
+    'Hiragino Sans',
+    'Noto Sans CJK JP',
+    'Noto Sans JP',
+  ];
+
+  /// The fallback faces for an app shown in [languageCode].
+  static List<String> fallbackFor(String languageCode) =>
+      languageCode == 'ja' ? const [..._japanese, ..._chinese] : _chinese;
+
+  /// The fallback faces of the language on screen. Set by the app's root
+  /// (`app.dart`) before it builds the theme and the pages.
+  static List<String> fallback = _chinese;
 
   static TextStyle style(
     double size, {

@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { persistentStorageRequester, type PersistStorage } from './env';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { defaultDeviceName, persistentStorageRequester, type PersistStorage } from './env';
 
 function stub(persisted: boolean) {
   const calls = { persisted: 0, persist: 0 };
@@ -50,5 +50,19 @@ describe('persistent storage', () => {
       persist: () => Promise.reject(new Error('no')),
     };
     await expect(persistentStorageRequester(() => failing)(true)).resolves.toBeUndefined();
+  });
+});
+
+describe('default device name', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('names the browser and the system in each language', () => {
+    vi.stubGlobal('navigator', {
+      userAgent:
+        'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+    });
+    expect(defaultDeviceName('en')).toBe('Chrome on Mac');
+    expect(defaultDeviceName('zh')).toBe('Mac 上的 Chrome');
+    expect(defaultDeviceName('ja')).toBe('Mac の Chrome');
   });
 });

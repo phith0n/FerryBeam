@@ -94,6 +94,7 @@ export function SettingsPage(): JSX.Element {
                 // Each language in its own words.
                 { value: 'zh', label: '中文', lang: 'zh-CN' },
                 { value: 'en', label: 'English', lang: 'en' },
+                { value: 'ja', label: '日本語', lang: 'ja' },
               ]}
               onChange={(v) => prefs.set('language', v)}
             />
@@ -290,7 +291,7 @@ function ResetDevice(): JSX.Element {
     setBusy(true);
     try {
       // The browser's language, not the page's: see defaultDeviceName.
-      await store.resetDevice({ device_name: defaultDeviceName(browserLanguage === 'zh') });
+      await store.resetDevice({ device_name: defaultDeviceName(browserLanguage) });
     } catch (e) {
       toast(e instanceof BackendError ? errorText(e.code) : t.errGeneric);
     } finally {

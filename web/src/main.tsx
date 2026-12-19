@@ -33,7 +33,7 @@ async function start(): Promise<void> {
   show({ kind: 'running', store });
   // The browser's language, never the one picked in Settings: the name the
   // core is given must not depend on a preference (see defaultDeviceName).
-  await store.init({ device_name: defaultDeviceName(browserLanguage === 'zh') });
+  await store.init({ device_name: defaultDeviceName(browserLanguage) });
   if (import.meta.env.DEV && handle.controls) {
     const { mountDevPanel } = await import('./dev/panel');
     mountDevPanel(handle.controls);

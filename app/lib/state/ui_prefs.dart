@@ -8,8 +8,9 @@ import '../platform/update_service.dart' show UpdateUrgency;
 /// "Theme" on the settings page.
 enum ThemeChoice { system, light, dark }
 
-/// "Language" on the settings page.
-enum LanguageChoice { system, zh, en }
+/// "Language" on the settings page. Stored by name in `ui-prefs.json`, so a
+/// value is never renamed and a new language goes at the end.
+enum LanguageChoice { system, zh, en, ja }
 
 /// How the app behaves on this device, chosen on the settings page or where
 /// the choice is used. Only

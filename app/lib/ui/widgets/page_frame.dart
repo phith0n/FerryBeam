@@ -95,6 +95,7 @@ class SettingRow extends StatelessWidget {
     required this.title,
     this.subtitle,
     this.subtitleMono = false,
+    this.fullWidthHintOnNarrow = false,
     this.trailing,
     this.onTap,
   });
@@ -102,39 +103,50 @@ class SettingRow extends StatelessWidget {
   final String title;
   final String? subtitle;
   final bool subtitleMono;
+
+  /// Let a long explanation run underneath a wide choice menu on phones.
+  final bool fullWidthHintOnNarrow;
   final Widget? trailing;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final c = context.fb;
+    final heading = Text(
+      title,
+      style: context.text.titleSmall!.copyWith(fontSize: 15),
+    );
+    final hint = subtitle == null
+        ? null
+        : Text(
+            subtitle!,
+            style: subtitleMono
+                ? FbType.monoStyle(12.5, color: c.inkSoft)
+                : context.text.bodySmall,
+          );
+    Widget withControl(Widget text) => Row(
+      children: [
+        Expanded(child: text),
+        if (trailing != null) ...[const SizedBox(width: 12), trailing!],
+      ],
+    );
+    Widget withHint(Widget label) => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        label,
+        if (hint != null) ...[const SizedBox(height: 3), hint],
+      ],
+    );
+
     final row = Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 10, 12),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: context.text.titleSmall!.copyWith(fontSize: 15),
-                ),
-                if (subtitle != null) ...[
-                  const SizedBox(height: 3),
-                  Text(
-                    subtitle!,
-                    style: subtitleMono
-                        ? FbType.monoStyle(12.5, color: c.inkSoft)
-                        : context.text.bodySmall,
-                  ),
-                ],
-              ],
-            ),
-          ),
-          if (trailing != null) ...[const SizedBox(width: 12), trailing!],
-        ],
-      ),
+      child: fullWidthHintOnNarrow && hint != null
+          ? LayoutBuilder(
+              builder: (_, constraints) => constraints.maxWidth < 480
+                  ? withHint(withControl(heading))
+                  : withControl(withHint(heading)),
+            )
+          : withControl(withHint(heading)),
     );
     return onTap == null
         ? row

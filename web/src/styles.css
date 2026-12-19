@@ -32,6 +32,13 @@
   color-scheme: light dark;
 }
 
+/* Japanese (<html lang="ja">, i18n.ts setLanguage): Japanese faces in place of
+   the Chinese ones, which would draw kana and kanji with Chinese shapes. */
+:root:lang(ja) {
+  --font: system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans', 'Yu Gothic UI', 'Meiryo', 'Noto Sans CJK JP',
+    'Noto Sans JP', Roboto, sans-serif;
+}
+
 /* Dark: the system's choice unless one was picked in Settings
    (<html data-theme>, state/prefs.ts). */
 @media (prefers-color-scheme: dark) {

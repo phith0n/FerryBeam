@@ -1497,6 +1497,35 @@ void main() {
       await h.close(tester);
     });
 
+    for (final width in [360, 1064]) {
+      testWidgets('Japanese slow connection hint fits two lines at $width', (
+        tester,
+      ) async {
+        final h = await pumpApp(
+          tester,
+          size: Size(width.toDouble(), 900),
+          desktop: width == 1064,
+          locale: const Locale('ja'),
+          tab: 2,
+        );
+        final hint = find.descendant(
+          of: find.byKey(const ValueKey('slow-files-row')),
+          matching: find.textContaining('今すぐ受信'),
+        );
+        expect(tester.widget<Text>(hint).data, contains('100 MB'));
+        final paragraph = tester.renderObject<RenderParagraph>(hint);
+        final painter = TextPainter(
+          text: paragraph.text,
+          textDirection: paragraph.textDirection,
+          textScaler: paragraph.textScaler,
+        )..layout(maxWidth: paragraph.constraints.maxWidth);
+        final lines = painter.computeLineMetrics();
+        painter.dispose();
+        expect(lines, hasLength(2));
+        await h.close(tester);
+      });
+    }
+
     testWidgets('the device name row renames this device', (tester) async {
       final h = await pumpApp(tester, tab: 2, size: const Size(1200, 2600));
       await tester.tap(find.byKey(const ValueKey('device-name-row')));
@@ -1774,15 +1803,36 @@ void main() {
         Brightness.dark,
       );
 
+      // The fallback fonts a label is drawn with follow the language too.
+      List<String>? fallbackOf(String label) => tester
+          .widget<RichText>(
+            find.descendant(
+              of: onPage(find.text(label)),
+              matching: find.byType(RichText),
+            ),
+          )
+          .text
+          .style
+          ?.fontFamilyFallback;
+
       await _pick(tester, 'language', 'zh');
       expect(app().locale, const Locale('zh'));
       expect(h.controller.uiPrefs.language, LanguageChoice.zh);
       expect(onPage(find.text('外观')), findsOneWidget);
       expect(onPage(find.text('深色')), findsOneWidget);
+      expect(fallbackOf('外观'), FbType.fallbackFor('zh'));
+
+      await _pick(tester, 'language', 'ja');
+      expect(app().locale, const Locale('ja'));
+      expect(h.controller.uiPrefs.language, LanguageChoice.ja);
+      expect(onPage(find.text('外観')), findsOneWidget);
+      expect(onPage(find.text('ダーク')), findsOneWidget);
+      expect(fallbackOf('外観'), FbType.fallbackFor('ja'));
 
       await _pick(tester, 'language', 'system');
       expect(app().locale, isNull);
       expect(onPage(find.text('Appearance')), findsOneWidget);
+      expect(fallbackOf('Appearance'), FbType.fallbackFor('en'));
       await h.close(tester);
     });
 

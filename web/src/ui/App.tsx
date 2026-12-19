@@ -126,7 +126,7 @@ function StartFailed(): JSX.Element {
     } catch {
       // The new start says what is wrong.
     }
-    await store.init({ device_name: defaultDeviceName(browserLanguage === 'zh') });
+    await store.init({ device_name: defaultDeviceName(browserLanguage) });
     setBusy(false);
   };
   return (

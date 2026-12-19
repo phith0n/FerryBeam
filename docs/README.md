@@ -71,5 +71,5 @@ Running the official service or your own.
 |---|---|
 | [README.md](../README.md) | What FerryBeam is, features, quick start |
 | [CHANGELOG.md](../CHANGELOG.md) | User-facing changes per release |
-| [changelog/](changelog/) | Its translations, one file per language ([zh.md](changelog/zh.md)) |
+| [changelog/](changelog/) | Its translations, one file per language ([zh.md](changelog/zh.md), [ja.md](changelog/ja.md)) |
 | [TODO.md](../TODO.md) | Completed milestones, open work, known issues, ideas |

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { browserLanguage, lang, setLanguage, t } from '../i18n';
+import { browserLanguage, lang, locale, setLanguage, t } from '../i18n';
 import {
   DEFAULT_PREFS,
   PREF_KEYS,
@@ -58,6 +58,9 @@ describe('preferences', () => {
   it('read what was kept', () => {
     const kept = memory({ [PREF_KEYS.theme]: 'dark', [PREF_KEYS.language]: 'zh', [PREF_KEYS.enterSends]: 'off' });
     expect(readPrefs(() => kept)).toEqual({ theme: 'dark', language: 'zh', enterSends: false });
+    for (const language of ['en', 'ja'] as const) {
+      expect(readPrefs(() => memory({ [PREF_KEYS.language]: language })).language).toBe(language);
+    }
   });
 
   it('ignore values they do not know', () => {
@@ -96,17 +99,28 @@ describe('preferences', () => {
     const s = memory();
     new Preferences(() => s).set('language', 'en');
     expect(new Preferences(() => s).current.language).toBe('en');
+    new Preferences(() => s).set('language', 'ja');
+    expect(s.data.get(PREF_KEYS.language)).toBe('ja');
+    expect(new Preferences(() => s).current.language).toBe('ja');
   });
 
   it('switch the language of every string', () => {
     applyToPage({ ...DEFAULT_PREFS, language: 'zh' });
     expect(lang).toBe('zh');
     expect(t.navSettings).toBe('设置');
+    expect(locale).toBe('zh-CN');
     applyToPage({ ...DEFAULT_PREFS, language: 'en' });
     expect(t.navSettings).toBe('Settings');
+    expect(locale).toBeUndefined();
+    applyToPage({ ...DEFAULT_PREFS, language: 'ja' });
+    expect(lang).toBe('ja');
+    expect(t.navSettings).toBe('設定');
+    expect(t.lang).toBe('ja');
+    expect(locale).toBe('ja-JP');
     applyToPage(DEFAULT_PREFS);
     expect(lang).toBe(browserLanguage);
     expect(languageOf('system')).toBe(browserLanguage);
     expect(languageOf('zh')).toBe('zh');
+    expect(languageOf('ja')).toBe('ja');
   });
 });

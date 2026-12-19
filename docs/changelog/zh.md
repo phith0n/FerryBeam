@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- FerryBeam 现已支持日语。
+
 ## 1.3.1 - 2026-12-18
 
 - 一直开着 FerryBeam 时，能更早知道有新版本：除了每天检查一次，回到 FerryBeam 时也会检查。

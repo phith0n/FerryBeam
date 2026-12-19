@@ -2,6 +2,7 @@
 
 import { DEVICE_LOCK } from './backend/config';
 import { setHeifDecodes } from './format';
+import type { Language } from './i18n';
 
 /**
  * The browser has what the web device needs: a secure context, WebAssembly
@@ -127,7 +128,7 @@ export async function findPictureTypes(): Promise<void> {
  * Every caller passes the browser's language (`browserLanguage`), never one
  * picked in Settings, so the name given to the core stays the same.
  */
-export function defaultDeviceName(zh: boolean): string {
+export function defaultDeviceName(language: Language): string {
   const ua = navigator.userAgent;
   const browser = /Edg\//.test(ua)
     ? 'Edge'
@@ -152,7 +153,12 @@ export function defaultDeviceName(zh: boolean): string {
               ? 'Linux'
               : '';
   if (!os) return browser;
-  return zh ? `${os} 上的 ${browser}` : `${browser} on ${os}`;
+  const named: Record<Language, string> = {
+    zh: `${os} 上的 ${browser}`,
+    en: `${browser} on ${os}`,
+    ja: `${os} の ${browser}`,
+  };
+  return named[language];
 }
 
 /** A Mac, iPhone or iPad: shortcuts use ⌘ where other systems use Ctrl. */

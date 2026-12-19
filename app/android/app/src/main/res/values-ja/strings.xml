@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="share_label">自分のデバイスに送信</string>
+    <string name="channel_transfers">ファイル転送</string>
+    <string name="channel_transfers_description">ファイルの送受信中に進行状況を表示します。</string>
+    <string name="channel_arrivals">新しいテキストとファイル</string>
+    <string name="channel_actions">確認が必要</string>
+    <string name="channel_actions_description">ペアリングや大きなファイルの受信に確認が必要なときに通知します。</string>
+</resources>

@@ -31,7 +31,7 @@ export interface PrefStorage {
 }
 
 const THEMES: readonly ThemeChoice[] = ['system', 'light', 'dark'];
-const LANGUAGES: readonly LanguageChoice[] = ['system', 'zh', 'en'];
+const LANGUAGES: readonly LanguageChoice[] = ['system', 'zh', 'en', 'ja'];
 
 function oneOf<T extends string>(value: string | null, allowed: readonly T[], fallback: T): T {
   return allowed.includes(value as T) ? (value as T) : fallback;

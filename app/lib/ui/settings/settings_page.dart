@@ -438,6 +438,7 @@ Widget _languageSetting() => ChoiceSetting<LanguageChoice>(
     LanguageChoice.system => l.followSystem,
     LanguageChoice.zh => '中文',
     LanguageChoice.en => 'English',
+    LanguageChoice.ja => '日本語',
   },
   keyOf: (choice) => choice.name,
   onChanged: (app, choice) =>
@@ -493,6 +494,7 @@ class ChoiceSetting<T> extends StatelessWidget {
       final extra = note?.call(l, app, value);
       return SettingRow(
         key: ValueKey('$id-row'),
+        fullWidthHintOnNarrow: true,
         title: title(l),
         subtitle: [?explain, ?extra].join('\n').nullIfEmpty,
         trailing: _ChoiceMenu<T>(setting: this, value: value),
@@ -500,6 +502,7 @@ class ChoiceSetting<T> extends StatelessWidget {
     }
     return SettingRow(
       key: ValueKey('$id-row'),
+      fullWidthHintOnNarrow: true,
       title: title(l),
       subtitle: explain,
       onTap: () => Navigator.of(context).push(

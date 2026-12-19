@@ -55,7 +55,7 @@ app/
       settings/                settings, advanced settings, storage, connection diagnostics
       widgets/                 route glyph, adaptive (iOS-style) widgets, action menu, QR view, page frame
     theme/                     colour, type and shape tokens; ThemeData
-    l10n/                      app_en.arb, app_zh.arb; gen/ is generated
+    l10n/                      app_en.arb, app_zh.arb, app_ja.arb; gen/ is generated
     dev/                       compiled only into test builds (kTestHooks): flags.dart, test_hooks.dart, test_file.dart
     src/rust/                  generated Dart bindings (do not edit)
   rust/                        bridge crate ferrybeam_bridge (outside the root Cargo workspace)
@@ -114,7 +114,7 @@ state.
 | `notifyMessages` | computers: notifications for new messages and finished downloads | `true` |
 | `notificationContent` | computers and Android: notifications show the text or file name | `true` |
 | `theme` | `system`, `light` or `dark` | `system` |
-| `language` | `system`, `zh` or `en` | `system` |
+| `language` | `system`, `zh`, `en` or `ja` | `system` |
 | `photosAsOriginals` | phones: "Send photos as originals" in the "+" menu | `false` |
 | `autoUpdateCheck` | "Check for updates automatically" in Advanced settings ([Updates](#updates)) | `true` |
 | `dismissedUpdate` | the version whose update banner the user closed with "Later"; absent until then | none |
@@ -709,11 +709,12 @@ FerryBeam is for people who know nothing about networks. Every rule below follow
 - **iPhone look.** On iOS the app uses iOS-style alerts, switches, spinners, action sheets and check marks
   (`ui/widgets/adaptive.dart`; Flutter's `.adaptive` constructors are not used because they also change macOS).
 - **Fonts.** Atkinson Hyperlegible Next and Mono, bundled (no download), chosen because they separate 0/O and
-  1/l/I for reading device IDs. Chinese falls back to the system font.
+  1/l/I for reading device IDs. CJK text falls back to the system's Simplified Chinese UI font, or to its Japanese
+  UI font first when the app is shown in Japanese (`FbType.fallbackFor`).
 
 ### Copy rules
 
-All UI text is in `lib/l10n/app_en.arb` and `app_zh.arb`, plus the native strings (`*.strings` and `Info.plist`
+All UI text is in `lib/l10n/app_en.arb`, `app_zh.arb` and `app_ja.arb`, plus the native strings (`*.strings` and `Info.plist`
 on Apple platforms, `strings.xml` on Android). When adding or changing text:
 
 - **Tone:** written, concise, neutral, in the style of Apple's and Microsoft's interfaces. No colloquialisms, no
@@ -729,22 +730,24 @@ on Apple platforms, `strings.xml` on Android). When adding or changing text:
   subtitles) must not get longer when rewritten.
 - **Chinese punctuation:** “” for UI element and device names; `>` for menu paths; a half-width space between
   Chinese and Latin letters or digits; `…` for ellipses.
+- **Japanese:** polite です・ます form; buttons and menu items without 。; 「」 for UI element and device names;
+  full-width 、。（）; a half-width space between Japanese and Latin letters or digits; `…` for ellipses.
 - **English:** Apple HIG tone, US spelling, sentence case (proper names such as All Devices, Photos, Settings
   excepted), short declarative sentences, the typographic apostrophe `’` (also in test literals). Terms: device,
   pair / paired, pairing code, code (QR), message, image, item, slow / faster connection, relay (advanced only).
 - Every error code has a localized sentence (`localizedError` in `ui/format.dart`); unknown codes show a generic
   sentence, and the raw code and message are behind "Details".
-- Change both languages together, run `flutter gen-l10n`, and update English literals in `test/`.
+- Change all languages together, run `flutter gen-l10n`, and update English literals in `test/`.
 
 ## Localization
 
-`l10n.yaml` generates the class `L10n` into `lib/l10n/gen/` from `app_en.arb` (the template) and `app_zh.arb`.
+`l10n.yaml` generates the class `L10n` into `lib/l10n/gen/` from `app_en.arb` (the template), `app_zh.arb` and `app_ja.arb`.
 After editing an ARB file run `flutter gen-l10n` in `app/` (builds also regenerate it, since `generate: true` is
 set). Material's own strings come from `GlobalMaterialLocalizations.delegates` of the `material_ui` package, not
 from `flutter_localizations`. The language follows the system unless one is chosen under Settings > Appearance
-(`UiPrefs.language`); test builds' `--locale=zh|en` overrides both. Native strings (permission texts, share
+(`UiPrefs.language`); test builds' `--locale=zh|en|ja` overrides both. Native strings (permission texts, share
 extension, notification placeholder, Android notification channels) are localized in the platform resource files
-for English and Simplified Chinese and always follow the system language.
+for English, Simplified Chinese and Japanese and always follow the system language.
 
 ## Launch parameters and test hooks
 
@@ -764,7 +767,7 @@ Parameters are passed on the command line (Windows, macOS, Linux), as the intent
 
 | Parameter | Effect |
 |---|---|
-| `--locale=zh\|en`, `--theme=light\|dark\|system` | override the language / theme chosen in Settings (or the system's) |
+| `--locale=zh\|en\|ja`, `--theme=light\|dark\|system` | override the language / theme chosen in Settings (or the system's) |
 | `--tab=0\|1\|2` | first page: messages / devices / settings |
 | `--open=diagnostics\|add` | open Connection diagnostics / Add a device after start |
 | `--backend=fake` (or `FERRYBEAM_BACKEND=fake`), `--script=off` | use FakeBackend; turn off its demo script |

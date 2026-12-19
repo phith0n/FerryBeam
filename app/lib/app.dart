@@ -47,7 +47,17 @@ Locale? localeOf(LanguageChoice choice) => switch (choice) {
   LanguageChoice.system => null,
   LanguageChoice.zh => const Locale('zh'),
   LanguageChoice.en => const Locale('en'),
+  LanguageChoice.ja => const Locale('ja'),
 };
+
+/// The language code of what the app shows for [locale] (null: the
+/// system's languages), resolved as [MaterialApp] resolves it.
+String shownLanguage(Locale? locale) => basicLocaleListResolution(
+  locale != null
+      ? [locale]
+      : WidgetsBinding.instance.platformDispatcher.locales,
+  L10n.supportedLocales,
+).languageCode;
 
 /// The app's navigator. Test hooks (`dev/test_hooks.dart`) use its context
 /// to run the same file actions a tap runs.
@@ -72,7 +82,8 @@ Future<void> captureApp(String path) async {
   debugPrint('FB_SHOT wrote $path');
 }
 
-class _FerryBeamAppState extends State<FerryBeamApp> {
+class _FerryBeamAppState extends State<FerryBeamApp>
+    with WidgetsBindingObserver {
   /// Back in the foreground: who is really still there is asked at once
   /// (a device may have vanished unseen meanwhile), and whether there is an
   /// update if that was not asked for hours.
@@ -117,6 +128,7 @@ class _FerryBeamAppState extends State<FerryBeamApp> {
   void initState() {
     super.initState();
     _lifecycle;
+    WidgetsBinding.instance.addObserver(this);
     final path = widget.options.shotPath;
     if (kTestHooks && path != null) {
       Future<void>.delayed(widget.options.shotDelay, () async {
@@ -128,9 +140,15 @@ class _FerryBeamAppState extends State<FerryBeamApp> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _lifecycle.dispose();
     super.dispose();
   }
+
+  /// The system's languages changed: when the app shows the system's
+  /// language, its fonts follow (see [_build]).
+  @override
+  void didChangeLocales(List<Locale>? locales) => setState(() {});
 
   @override
   Widget build(BuildContext context) {
@@ -142,6 +160,12 @@ class _FerryBeamAppState extends State<FerryBeamApp> {
   }
 
   Widget _build(UiPrefs prefs) {
+    // Launch options of test builds (`--theme`, `--locale`) come first.
+    final themeMode = widget.options.themeMode ?? themeModeOf(prefs.theme);
+    final locale = widget.options.locale ?? localeOf(prefs.language);
+    // Before the theme is built: its text styles, and those the pages make
+    // with FbType.style, take the shown language's fallback fonts.
+    FbType.fallback = FbType.fallbackFor(shownLanguage(locale));
     return RepaintBoundary(
       key: _boundary,
       child: MaterialApp(
@@ -150,9 +174,8 @@ class _FerryBeamAppState extends State<FerryBeamApp> {
         debugShowCheckedModeBanner: false,
         theme: buildTheme(Brightness.light),
         darkTheme: buildTheme(Brightness.dark),
-        // Launch options of test builds (`--theme`, `--locale`) come first.
-        themeMode: widget.options.themeMode ?? themeModeOf(prefs.theme),
-        locale: widget.options.locale ?? localeOf(prefs.language),
+        themeMode: themeMode,
+        locale: locale,
         // material_ui ships its own localisation delegates; the ones gen-l10n
         // lists (from flutter_localizations) serve the legacy
         // `package:flutter/material.dart` widgets and are not enough here.
