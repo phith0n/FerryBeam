@@ -12,7 +12,14 @@ default = []
 test-utils = ["iroh/test-utils"]
 
 [dependencies]
-iroh = { version = "1.4", default-features = false, features = ["tls-ring", "portmapper"] }
+# Pinned: the custom transport interface (Bluetooth, `src/ble*.rs`) is not
+# covered by iroh's compatibility promise.
+iroh = { version = "=1.4.1", default-features = false, features = ["tls-ring", "portmapper", "unstable-custom-transports"] }
+# Types of iroh's custom transport interface that iroh does not re-export
+# (the versions iroh itself uses, so no second copy is built).
+iroh-base = { version = "=1.4.1", default-features = false }
+noq-udp = { version = "1.4", default-features = false }
+n0-watcher = "1"
 iroh-mdns-address-lookup = "0.6"
 n0-future = "0.3"
 tokio = { version = "1.49", features = ["rt", "rt-multi-thread", "sync", "time", "fs", "io-util", "macros"] }
@@ -39,7 +46,7 @@ libc = "0.2"
 
 [dev-dependencies]
 ferrybeam-core = { path = ".", features = ["test-utils"] }
-iroh = { version = "1.4", default-features = false, features = ["tls-ring", "portmapper", "test-utils"] }
+iroh = { version = "=1.4.1", default-features = false, features = ["tls-ring", "portmapper", "unstable-custom-transports", "test-utils"] }
 tokio = { version = "1.49", features = ["rt-multi-thread", "macros", "time", "fs", "io-util", "sync"] }
 tempfile = "3"
 serde_json = "1"

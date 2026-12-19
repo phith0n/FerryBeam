@@ -20,7 +20,7 @@ flutter_rust_bridge = "=2.13.0"
 ferrybeam-core = { path = "../../crates/ferrybeam-core" }
 # Only for `iroh::dns::install_android_jni_context` (src/android.rs). Same
 # version and features as the core, so no second copy is built.
-iroh = { version = "1.4", default-features = false, features = ["tls-ring", "portmapper"] }
+iroh = { version = "=1.4.1", default-features = false, features = ["tls-ring", "portmapper", "unstable-custom-transports"] }
 tokio = { version = "1", features = ["rt-multi-thread", "time", "macros", "sync"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["registry", "std"] }

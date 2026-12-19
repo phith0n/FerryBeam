@@ -253,6 +253,9 @@ pub struct TestOptions {
     /// Bind no IP transports: every connection of this node stays on the
     /// relay. Requires `relay_map`.
     pub relay_only: bool,
+    /// Bind no IP transports, with or without a relay (Bluetooth tests:
+    /// with the `Offline` policy, Bluetooth is the only way out).
+    pub no_ip: bool,
     /// Pause this long after every chunk a file is served in, so tests can
     /// interrupt a transfer half way.
     pub send_chunk_delay: Option<Duration>,

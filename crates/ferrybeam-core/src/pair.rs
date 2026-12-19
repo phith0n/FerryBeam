@@ -157,6 +157,12 @@ impl PairingState {
         });
     }
 
+    /// Whether a ticket that has not expired is out (Bluetooth accepts a
+    /// device that introduces itself only then).
+    pub fn has_live_ticket(&self, now_ms: u64) -> bool {
+        self.tickets.iter().any(|t| now_ms < t.expires_at_ms)
+    }
+
     /// Whether `source` presented too many secrets that matched no ticket
     /// recently.
     fn source_blocked(&self, source: &DeviceId, now_ms: u64) -> bool {
@@ -538,11 +544,14 @@ pub(crate) async fn join(inner: &Arc<Inner>, ticket: &str) -> Result<()> {
         Some(url) if url.parse::<RelayUrl>().is_ok() => net.relays_for(Some(url)),
         _ => Vec::new(),
     };
-    if relays.is_empty() && ticket.direct_addrs.is_empty() {
+    // Bluetooth: the host is recognized on a link by the key in the ticket.
+    let ble = inner.ble.active();
+    if relays.is_empty() && ticket.direct_addrs.is_empty() && !ble {
         return Err(Error::PairingUnreachable(
             "the ticket has no address usable with the current relay policy".into(),
         ));
     }
+    let _ble_join = ble.then(|| crate::ble_mgr::JoinGuard::new(inner, ticket.host));
     // Just back online, this device may not be on its own relay yet (iroh
     // can take tens of seconds to redial it): give the relay path that much
     // longer instead of failing as unreachable. Direct addresses are still
@@ -556,15 +565,45 @@ pub(crate) async fn join(inner: &Arc<Inner>, ticket: &str) -> Result<()> {
     // The relay goes first: a direct address that reaches the host but
     // cannot be answered on would otherwise hold the handshake until the
     // timeout (see `Net::connect_relay_first`).
-    let conn = net
-        .connect_relay_first(
-            ticket.host.to_public()?,
+    let host_key = ticket.host.to_public()?;
+    let network = async {
+        if relays.is_empty() && ticket.direct_addrs.is_empty() {
+            return Err(String::new());
+        }
+        net.connect_relay_first(
+            host_key,
             relays,
             ticket.direct_addrs.clone(),
             ALPN_PAIR,
             inner.cfg.tuning.pairing_relay_head_start,
             dial_timeout,
         )
+        .await
+    };
+    // Over Bluetooth once a link to the host is recognized, at the same
+    // time; whichever connects first is used.
+    let bluetooth = async {
+        if !ble {
+            return Err(String::new());
+        }
+        let deadline = tokio::time::Instant::now() + dial_timeout + BLE_JOIN_EXTRA;
+        tokio::time::timeout_at(deadline, async {
+            crate::ble_mgr::wait_for_link(inner, &ticket.host).await;
+            let addr = iroh::EndpointAddr::from_parts(
+                host_key,
+                [iroh::TransportAddr::Custom(crate::ble_mgr::ble_addr(
+                    &ticket.host,
+                ))],
+            );
+            net.endpoint
+                .connect(addr, ALPN_PAIR)
+                .await
+                .map_err(|e| e.to_string())
+        })
+        .await
+        .unwrap_or_else(|_| Err("no bluetooth link to the other device".into()))
+    };
+    let conn = first_connection(network, bluetooth)
         .await
         .map_err(Error::PairingUnreachable)?;
 
@@ -578,6 +617,38 @@ pub(crate) async fn join(inner: &Arc<Inner>, ticket: &str) -> Result<()> {
     conn.close(code.into(), b"");
     result?;
     watch_join(inner, ticket.host).await
+}
+
+/// Bluetooth needs longer than a network to find the other device (scan,
+/// connect, recognize): the join waits this much longer for it.
+const BLE_JOIN_EXTRA: Duration = Duration::from_secs(10);
+
+/// The first of two connection attempts that succeeds; the error of the
+/// first one (or the second's, when the first was not tried) when neither
+/// does.
+async fn first_connection(
+    a: impl std::future::Future<Output = std::result::Result<Connection, String>>,
+    b: impl std::future::Future<Output = std::result::Result<Connection, String>>,
+) -> std::result::Result<Connection, String> {
+    tokio::pin!(a);
+    tokio::pin!(b);
+    let (mut a_err, mut b_err) = (None, None);
+    loop {
+        tokio::select! {
+            r = &mut a, if a_err.is_none() => match r {
+                Ok(conn) => return Ok(conn),
+                Err(e) => a_err = Some(e),
+            },
+            r = &mut b, if b_err.is_none() => match r {
+                Ok(conn) => return Ok(conn),
+                Err(e) => b_err = Some(e),
+            },
+        }
+        if let (Some(a), Some(b)) = (&a_err, &b_err) {
+            // An attempt that was not made has an empty error.
+            return Err(if a.is_empty() { b.clone() } else { a.clone() });
+        }
+    }
 }
 
 /// Waits until this device is a member in its own view: admissions count
