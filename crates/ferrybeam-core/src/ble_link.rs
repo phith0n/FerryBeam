@@ -43,11 +43,6 @@ pub(crate) const I_PACKET: u8 = 0x01;
 pub(crate) const I_AUTH: u8 = 0x11;
 /// `INTRO`: the 32-byte device id of a device being paired.
 pub(crate) const I_INTRO: u8 = 0x12;
-/// `PING`: `[number 4][messages sealed on this link before it 8]`;
-/// answered with `PONG` (link liveness, see `ble_mgr`).
-pub(crate) const I_PING: u8 = 0x13;
-/// `PONG`: `[number of the PING 4][messages opened on this link so far 8]`.
-pub(crate) const I_PONG: u8 = 0x14;
 
 /// Version in `HELLO`. A link whose other end speaks another version is
 /// never recognized (and is dropped after the timeout).
@@ -290,8 +285,6 @@ pub(crate) struct Handshake {
     keys: Option<Keys>,
     send_counter: u64,
     recv_counter: Option<u64>,
-    /// Messages opened on this link.
-    opened: u64,
     peer_tags: Vec<[u8; TAG_LEN]>,
     intro: Option<DeviceId>,
     /// The device on the other end, once recognized.
@@ -329,7 +322,6 @@ impl Handshake {
                 keys: None,
                 send_counter: 0,
                 recv_counter: None,
-                opened: 0,
                 peer_tags: Vec::new(),
                 intro: None,
                 device: None,
@@ -375,14 +367,9 @@ impl Handshake {
         self.eph_public
     }
 
-    /// Messages sealed on this link so far.
-    pub fn sealed(&self) -> u64 {
-        self.send_counter
-    }
-
-    /// Messages opened on this link so far.
-    pub fn opened(&self) -> u64 {
-        self.opened
+    /// Whether this device is the central of the link.
+    pub fn central(&self) -> bool {
+        self.central
     }
 
     /// Whether the keys of the link are there (the `HELLO`s crossed).
@@ -438,7 +425,6 @@ impl Handshake {
             )
             .ok()?;
         self.recv_counter = Some(counter);
-        self.opened += 1;
         if plain.is_empty() {
             return None;
         }
@@ -890,7 +876,7 @@ mod tests {
     #[test]
     fn sealed_messages_resist_tampering_replay_and_reordering() {
         let (mut ha, mut hb) = link(false);
-        let m1 = ha.seal(I_PING, &[]).unwrap();
+        let m1 = ha.seal(I_PACKET, &[]).unwrap();
         let m2 = ha.seal(I_PACKET, b"quic").unwrap();
         let m3 = ha.seal(I_PACKET, b"more").unwrap();
         // Tampered: refused, and it does not move the counter.
@@ -912,7 +898,7 @@ mod tests {
         // Nothing opens before the keys are there.
         let (mut fresh, _) = Handshake::new(false, 244);
         assert_eq!(fresh.open(&m4), None);
-        assert_eq!(fresh.seal(I_PING, &[]), None);
+        assert_eq!(fresh.seal(I_PACKET, &[]), None);
     }
 
     #[test]
@@ -977,8 +963,8 @@ mod tests {
         let auth = l2.seal(I_AUTH, &a.auth(&l2)).unwrap();
         assert_eq!(l1.open(&auth), None);
         let (mut l1, mut l2) = reflected((false, false));
-        let ping = l2.seal(I_PING, &[0; 12]).unwrap();
-        assert_eq!(l1.open(&ping), None);
+        let packet = l2.seal(I_PACKET, &[0; 12]).unwrap();
+        assert_eq!(l1.open(&packet), None);
     }
 
     #[test]
@@ -1011,21 +997,6 @@ mod tests {
         let (_, content) = l1.open(&auth).unwrap();
         l1.on_auth(&content);
         assert_eq!(l1.recognize(&joiner.recognizer()), None);
-    }
-
-    #[test]
-    fn opened_messages_are_counted() {
-        let (mut ha, mut hb) = link(false);
-        let m1 = ha.seal(I_PACKET, b"a").unwrap();
-        let _lost = ha.seal(I_PACKET, b"b").unwrap();
-        let m3 = ha.seal(I_PING, &[0; 12]).unwrap();
-        assert_eq!(ha.sealed(), 3);
-        hb.open(&m1).unwrap();
-        hb.open(b"junk that is not a message")
-            .ok_or(())
-            .unwrap_err();
-        hb.open(&m3).unwrap();
-        assert_eq!(hb.opened(), 2);
     }
 
     #[test]

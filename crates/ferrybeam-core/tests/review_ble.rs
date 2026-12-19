@@ -233,25 +233,13 @@ async fn knowing_the_device_id_confirms_nothing() {
 
 // --------------------------------------------------------------------------
 // A radio the test controls: links between nodes whose chunks the test
-// copies (and can drop). Every chunk any side sends is recorded, as a
-// passive listener in range would record it.
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Mode {
-    Pass,
-    Drop,
-    /// Copies only messages no longer than an 8-tag `AUTH` (`AUTH`, `PING`, `PONG`:
-    /// their size gives them away although they are sealed), drops the
-    /// rest (QUIC packets).
-    SmallOnly,
-}
+// copies. Every chunk any side sends is recorded, as a passive listener in
+// range would record it.
 
 #[derive(Default)]
 struct HubState {
     /// (side, link) -> (other side, its link).
     routes: HashMap<(usize, u32), (usize, u32)>,
-    /// Per sending (side, link).
-    mode: HashMap<(usize, u32), Mode>,
     /// Messages each (side, link) sent, reassembled.
     heard: Vec<(usize, u32, u8, Vec<u8>)>,
     /// Every chunk sent.
@@ -259,11 +247,6 @@ struct HubState {
     sniff: HashMap<(usize, u32), Sniff>,
     /// Disconnects the cores asked for: (side, link, ban).
     disconnects: Vec<(usize, u32, bool)>,
-    /// `Mode::SmallOnly`: whether the message being sent on (side, link)
-    /// is copied.
-    small: HashMap<(usize, u32), bool>,
-    /// The last `Start` (true) / `Stop` (false) each side was told.
-    switches: HashMap<usize, bool>,
 }
 
 #[derive(Default)]
@@ -300,8 +283,6 @@ impl Hub {
             let mut st = self.st.lock().unwrap();
             st.routes.insert((a, la), (b, lb));
             st.routes.insert((b, lb), (a, la));
-            st.mode.insert((a, la), Mode::Pass);
-            st.mode.insert((b, lb), Mode::Pass);
         }
         self.peer(a).ble_event(BleEvent::LinkUp {
             link: la,
@@ -315,14 +296,10 @@ impl Hub {
         });
     }
 
-    fn set_mode(&self, side: usize, link: u32, mode: Mode) {
-        self.st.lock().unwrap().mode.insert((side, link), mode);
-    }
-
     fn command(&self, side: usize, cmd: BleCommand) {
         match cmd {
             BleCommand::Send { link, data } => {
-                let (route, mode, small) = {
+                let route = {
                     let mut st = self.st.lock().unwrap();
                     st.air.push(data.clone());
                     if let Some((kind, body)) =
@@ -330,25 +307,12 @@ impl Hub {
                     {
                         st.heard.push((side, link, kind, body));
                     }
-                    if data.first() != Some(&T_CONT) && data.len() >= 3 {
-                        let total = u16::from_be_bytes([data[1], data[2]]) as usize;
-                        st.small.insert((side, link), total <= AUTH8_LEN);
-                    }
-                    (
-                        st.routes.get(&(side, link)).copied(),
-                        st.mode.get(&(side, link)).copied(),
-                        st.small.get(&(side, link)).copied().unwrap_or(false),
-                    )
+                    st.routes.get(&(side, link)).copied()
                 };
                 // The sender's own Bluetooth stack takes the chunk whatever
                 // the other end then does with it.
                 self.peer(side).ble_event(BleEvent::Sent { link, count: 1 });
-                let copy = match mode {
-                    Some(Mode::Pass) => true,
-                    Some(Mode::SmallOnly) => small,
-                    _ => false,
-                };
-                if let (Some((to, to_link)), true) = (route, copy) {
+                if let Some((to, to_link)) = route {
                     self.peer(to).ble_event(BleEvent::Chunk {
                         link: to_link,
                         data,
@@ -369,12 +333,7 @@ impl Hub {
                     self.peer(os).ble_event(BleEvent::LinkDown { link: ol });
                 }
             }
-            BleCommand::Start => {
-                self.st.lock().unwrap().switches.insert(side, true);
-            }
-            BleCommand::Stop => {
-                self.st.lock().unwrap().switches.insert(side, false);
-            }
+            BleCommand::Start | BleCommand::Stop => {}
         }
     }
 
@@ -460,48 +419,6 @@ async fn a_relay_without_keys_sees_only_ciphertext() {
 }
 
 // --------------------------------------------------------------------------
-// 3. A recognized link that silently drops everything is noticed within a
-//    few seconds, and traffic moves to the good link next to it.
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_relay_that_stops_forwarding_is_dropped_and_traffic_moves() {
-    let hub = Arc::new(Hub::default());
-    let host = start("host").await;
-    let joiner = start("joiner").await;
-    let sh = hub.attach(&host);
-    let sj = hub.attach(&joiner);
-    pair_over(&hub, &host, sh, &joiner, sj).await;
-
-    // Now the two devices also find each other directly: a good link.
-    hub.link(sh, 300, false, sj, 400);
-    tokio::time::sleep(Duration::from_secs(2)).await;
-    let text = host.say("both links up");
-    joiner.wait_holds(text).await;
-
-    // The relayed link stops forwarding (both ways) but stays connected.
-    hub.set_mode(sh, 100, Mode::Drop);
-    hub.set_mode(sj, 200, Mode::Drop);
-    let lost = host.say("this one arrives over the good link");
-    assert!(
-        wait_until(Duration::from_secs(10), || joiner.holds(lost)).await,
-        "the text did not arrive over the good link"
-    );
-    assert!(
-        wait_until(Duration::from_secs(6), || {
-            hub.disconnected(sh, 100).is_some() || hub.disconnected(sj, 200).is_some()
-        })
-        .await,
-        "the silent link was not closed"
-    );
-    assert_ne!(
-        hub.disconnected(sh, 100),
-        Some(true),
-        "closed without a ban"
-    );
-    assert_eq!(hub.disconnected(sh, 300), None, "the good link stays");
-}
-
-// --------------------------------------------------------------------------
 // 4. A removed device loses its link at once, and is not recognized on a
 //    new one.
 
@@ -523,16 +440,19 @@ async fn a_removed_device_loses_its_link_and_does_not_get_one_back() {
         .await,
         "the removed device's link stays"
     );
-    // It comes back in range and links again: refused, with a ban.
+    // It comes back in range and links again: neither recognizes the
+    // other, and whichever reaches the 10 s timeout first closes the link
+    // with a ban (the same code runs on both).
     hub.link(sh, 500, false, sg, 600);
     assert!(
-        wait_until(Duration::from_secs(15), || hub.disconnected(sh, 500)
-            == Some(true))
+        wait_until(Duration::from_secs(15), || {
+            hub.disconnected(sh, 500) == Some(true) || hub.disconnected(sg, 600) == Some(true)
+        })
         .await,
         "the removed device's new link is refused with a ban"
     );
     // The host sent it its HELLO and AUTH (8 tags: it is alone now), and
-    // nothing else: no packet, no probe.
+    // nothing else: no packet.
     let sent = hub.heard_on(sh, 500);
     assert!(sent.iter().any(|(k, _)| *k == T_HELLO));
     for (kind, body) in sent.iter().filter(|(k, _)| *k == T_SEALED) {
@@ -542,98 +462,10 @@ async fn a_removed_device_loses_its_link_and_does_not_get_one_back() {
 
 // ==========================================================================
 // Second review (handshake version 2).
-
-// --------------------------------------------------------------------------
-// 5. Liveness counts only messages that decrypt: a relay that stops
-//    forwarding and sends junk now and then does not keep its link alive.
-//    The link is closed within a few seconds, and the text goes over the
-//    good link next to it.
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_relay_that_sends_junk_does_not_keep_a_dead_link_alive() {
-    let hub = Arc::new(Hub::default());
-    let host = start("host").await;
-    let joiner = start("joiner").await;
-    let sh = hub.attach(&host);
-    let sj = hub.attach(&joiner);
-    pair_over(&hub, &host, sh, &joiner, sj).await;
-    hub.link(sh, 300, false, sj, 400);
-    tokio::time::sleep(Duration::from_secs(2)).await;
-    let text = host.say("both links up");
-    joiner.wait_holds(text).await;
-
-    // Mallory stops forwarding on 100 / 200 and, every half second, sends
-    // one byte of junk to each end (no key needed: it is not even a valid
-    // chunk).
-    hub.set_mode(sh, 100, Mode::Drop);
-    hub.set_mode(sj, 200, Mode::Drop);
-    let junk = {
-        let (h, j) = (host.clone(), joiner.clone());
-        tokio::spawn(async move {
-            loop {
-                h.ble_event(BleEvent::Chunk {
-                    link: 100,
-                    data: vec![0x7f],
-                });
-                j.ble_event(BleEvent::Chunk {
-                    link: 200,
-                    data: vec![0x7f],
-                });
-                tokio::time::sleep(Duration::from_millis(500)).await;
-            }
-        })
-    };
-    let lost = host.say("should move to the good link");
-    let arrived = wait_until(Duration::from_secs(12), || joiner.holds(lost)).await;
-    let closed = wait_until(Duration::from_secs(8), || {
-        hub.disconnected(sh, 100).is_some() || hub.disconnected(sj, 200).is_some()
-    })
-    .await;
-    junk.abort();
-    assert!(closed, "the silent link was not closed");
-    assert!(arrived, "the text did not arrive over the good link");
-}
-
-// --------------------------------------------------------------------------
-// 5b. A relay that copies only small sealed messages (their size tells
-//     AUTH / PING / PONG from QUIC packets) answers every probe, but the
-//     PONGs say how many messages arrived: the packets missing show, the
-//     link (the only one) is closed within a few seconds, and the devices
-//     start looking for each other again.
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_relay_that_forwards_only_small_messages_does_not_keep_a_dead_link_alive() {
-    let hub = Arc::new(Hub::default());
-    let host = start("host").await;
-    let joiner = start("joiner").await;
-    let sh = hub.attach(&host);
-    let sj = hub.attach(&joiner);
-    pair_over(&hub, &host, sh, &joiner, sj).await;
-    let text = host.say("through the relay");
-    joiner.wait_holds(text).await;
-
-    hub.set_mode(sh, 100, Mode::SmallOnly);
-    hub.set_mode(sj, 200, Mode::SmallOnly);
-    let _lost = host.say("never arrives over this relay");
-    let closed = wait_until(Duration::from_secs(10), || {
-        hub.disconnected(sh, 100).is_some() || hub.disconnected(sj, 200).is_some()
-    })
-    .await;
-    // The next evaluation (each second) starts looking again.
-    tokio::time::sleep(Duration::from_millis(1500)).await;
-    let switches = hub.st.lock().unwrap().switches.clone();
-    assert!(closed, "the black hole link was not closed");
-    assert_ne!(
-        hub.disconnected(sj, 200).or(hub.disconnected(sh, 100)),
-        Some(true),
-        "closed without a ban"
-    );
-    assert_eq!(
-        switches.get(&sj),
-        Some(&true),
-        "the joiner does not look again"
-    );
-}
+//
+// (Relays that stop forwarding or drop selectively are not detected any
+// more: docs/ble-design.md 3.3. Their tests were removed with the liveness
+// checks.)
 
 // --------------------------------------------------------------------------
 // 6. Reflection: one stranger, no key, no other device. It opens two links
@@ -679,7 +511,7 @@ async fn reflection_does_not_make_a_device_recognize_its_member() {
     let mut sniff: HashMap<u32, Sniff> = HashMap::new();
     let mut hellos: HashMap<u32, Vec<u8>> = HashMap::new();
     // Per link: whether the message being sent is copied across (small
-    // ones only: AUTH, PING, PONG; QUIC packets are dropped).
+    // ones only, such as AUTH; QUIC packets are dropped).
     let mut copying: HashMap<u32, bool> = HashMap::new();
     let mut big_messages = 0usize;
     let mut last_switch: Option<bool> = None;
