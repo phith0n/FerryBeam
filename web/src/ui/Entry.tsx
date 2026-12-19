@@ -96,12 +96,28 @@ function TextCard(props: { item: TextItem; mine: boolean; more: JSX.Element }): 
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const lineHeight = parseFloat(getComputedStyle(el).lineHeight) || 22;
-    // Measured unfolded: is it more than the limit?
-    el.classList.remove('folded');
-    const isLong = el.scrollHeight > lineHeight * FOLD_ABOVE_LINES + 14;
-    if (isLong && !open) el.classList.add('folded');
-    setLong(isLong);
+    const measure = (): void => {
+      // Not laid out (a page or panel out of sight): measured once it is.
+      if (el.clientWidth === 0) return;
+      const lineHeight = parseFloat(getComputedStyle(el).lineHeight) || 22;
+      // Measured unfolded: is it more than the limit?
+      el.classList.remove('folded');
+      const isLong = el.scrollHeight > lineHeight * FOLD_ABOVE_LINES + 14;
+      if (isLong && !open) el.classList.add('folded');
+      setLong(isLong);
+    };
+    measure();
+    // The line count follows the width: measure again when it changes (a
+    // text measured in a narrow or hidden layout is not long once wide).
+    if (typeof ResizeObserver === 'undefined') return;
+    let width = el.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (el.clientWidth === width) return;
+      width = el.clientWidth;
+      measure();
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
   }, [props.item.text, open]);
   return (
     <div class={`card text-card${props.mine ? ' mine' : ''}`}>

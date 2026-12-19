@@ -20,3 +20,4 @@ The first release of FerryBeam.
 - Delete an item from all your devices at once.
 - Received files are kept in FerryBeam until you save them, with easy ways to free up space.
 - Share to FerryBeam from other apps, drag and drop files on your computer, and get notified when something arrives.
+- On a computer where you can't install anything, use FerryBeam in a web browser.

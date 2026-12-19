@@ -91,7 +91,7 @@ const en = {
   useRelay: 'Download now', // web: nothing faster comes, so no "(slower)"
   // web: the browser always goes through FerryBeam's server; nothing faster comes.
   fileSlowQuestion: (eta: string) =>
-    `This file is large, and the web version transfers it slowly: about ${eta}. Select Download now to start.`,
+    `This file is large, and the web version transfers it slowly: it will take ${eta}. Select Download now to start.`,
   fileWaitingConfirm: 'This file is large, so it waits until you select Download now.', // web
   fileSlowEta: (eta: string) => `Time left: ${eta}. The FerryBeam app is faster.`, // web
   fileSlowLong: 'This may take a long time. The FerryBeam app is faster.', // web
@@ -99,9 +99,10 @@ const en = {
     'This file is too large for the web version (over 100 MB). Download it in the FerryBeam app on another device.', // web
   sendTooLargeForWeb: (names: string) =>
     `Files over 100 MB can’t be sent from the web version: ${names}. Use the FerryBeam app for large files.`, // web
+  // The eta* strings are complete phrases: callers put no "about" in front.
   etaUnderMinute: 'less than a minute',
-  etaMinutes: (n: number) => (n === 1 ? '1 minute' : `${n} minutes`),
-  etaHours: (n: number) => (n === 1 ? '1 hour' : `${n} hours`),
+  etaMinutes: (n: number) => (n === 1 ? 'about 1 minute' : `about ${n} minutes`),
+  etaHours: (n: number) => (n === 1 ? 'about 1 hour' : `about ${n} hours`),
   etaLong: 'a long time',
   remainingSeconds: (n: number) => `${n} s left`,
   remainingMinutes: (n: number) => `${n} min left`,
@@ -447,6 +448,16 @@ const langs = typeof navigator === 'undefined' ? ['en'] : navigator.languages?.l
 export const lang = pickLanguage(langs);
 export const t: Strings = lang === 'zh' ? zh : en;
 export const locale = lang === 'zh' ? 'zh-CN' : undefined;
+
+/**
+ * The sentence under "couldn't start" for a start that failed with `code`;
+ * null: the title alone. `io` at start is nearly always the core's module
+ * failing to load (the page sends every failure that is not the core's as
+ * `io`), so it does not get the "couldn't read or write a file" sentence.
+ */
+export function startFailureText(code: string): string | null {
+  return code === 'io' ? null : localizedError(code);
+}
 
 /** Wording for core error codes the user can act on; null: none. */
 export function localizedError(code: string): string | null {

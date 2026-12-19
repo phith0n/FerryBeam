@@ -24,6 +24,7 @@ Released changes are listed in [CHANGELOG.md](CHANGELOG.md).
 - [x] One pairing flow for QR code and text pairing code, over network or Bluetooth
 - [x] Test hooks compiled in only with `FB_TEST_HOOKS`
 - [x] Version 1.0.0 uploaded to App Store Connect
+- [x] Web version (branch `web`): a full device in a browser worker, through the relay only; hosting for `web.ferrybeam.com` in `deploy/`
 
 ## Next
 
@@ -47,6 +48,14 @@ Housekeeping:
 - [ ] Translate the CLI's human-readable output and error messages to English (they are Chinese today)
 - [ ] Align the Rust crate version (0.1.0) with the app version (1.0.0)
 - [ ] If the repository goes public: remove personal test-device IDs and machine paths from `app/tool/*` and `scripts/*`
+
+### Web version
+
+- [ ] Check in Safari and Firefox (storage quota and eviction, background tabs, private windows)
+- [ ] Build on Windows: the core code that moved into the platform layer (`sys/native`) has not been compiled there
+- [ ] Deploy to `web.ferrybeam.com`: production build into `WEB_ROOT`, `WEB_HOSTNAME` and DNS, then the `web` service
+- [ ] Settings page (device name, storage, sign out)
+- [ ] Browser notifications when something arrives
 
 ### Bugs
 

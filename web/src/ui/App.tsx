@@ -4,7 +4,7 @@
 import type { JSX } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { defaultDeviceName } from '../env';
-import { lang, localizedError, t } from '../i18n';
+import { lang, startFailureText, t } from '../i18n';
 import type { AppStore } from '../state/store';
 import { StoreContext, useStore } from './hooks';
 import { ask, AskHost, Spinner } from './overlays';
@@ -129,7 +129,7 @@ function StartFailed(): JSX.Element {
   };
   return (
     <StatePage title={recoverable ? t.startFailedStorage : t.startFailed}>
-      {!recoverable && localizedError(error.code) ? <p>{localizedError(error.code)}</p> : <></>}
+      {!recoverable && startFailureText(error.code) ? <p>{startFailureText(error.code)}</p> : <></>}
       <Details text={`${error.code}\n${error.message}`} />
       {recoverable ? (
         <div style={{ marginTop: '20px' }}>

@@ -49,6 +49,9 @@ export function OwnCodes(): JSX.Element {
 
     const startQr = (): void => {
       clearInterval(qrTimer);
+      // Out of sight (a page opened in a background tab): no code until the
+      // page is shown, which `visibility` below waits for.
+      if (document.hidden) return;
       void make('qr');
       qrTimer = setInterval(() => void make('qr'), QR_EVERY);
     };

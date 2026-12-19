@@ -32,8 +32,10 @@ crates/ferrybeam-core     core library: identity, device roster, messaging, file
 crates/ferrybeam-cli      the `ferrybeam` CLI; smoke/smoke.py is the end-to-end smoke test
 crates/ferrybeam-api      server HTTP types, request signing, async client (no iroh dependency)
 crates/ferrybeam-server   server: device registration, text mailbox, push, wake, relay admission callback (axum + SQLite)
+crates/ferrybeam-web      the core as WebAssembly for a browser worker (web device: relay only); build.sh -> web/core-pkg
+web/                      the web version's page (Vite + TypeScript + Preact) and the page's side of its backend
 app/                      Flutter app; app/rust is the flutter_rust_bridge layer and is NOT in the root workspace
-deploy/                   Dockerfile, docker-compose (iroh-relay + ferrybeam-server + domain-routing front proxy)
+deploy/                   Dockerfile, docker-compose (iroh-relay + ferrybeam-server + web page hosting + domain-routing front proxy)
 scripts/                  environment loading scripts for dev machines
 ```
 
@@ -111,6 +113,10 @@ cargo ndk -t arm64-v8a check -p ferrybeam-core
 # CLI smoke test (python3 on macOS / Linux)
 cargo build --release -p ferrybeam-cli
 python crates/ferrybeam-cli/smoke/smoke.py
+
+# Web version (in web/; Node 20+; build:core needs the wasm toolchain, see getting-started.md)
+npm run typecheck && npm test
+npm run build:core && npm run build:e2e   # production build for users: npm run build
 
 # App (in app/)
 flutter analyze

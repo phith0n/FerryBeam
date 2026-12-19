@@ -8,13 +8,16 @@ documented in [server-api.md](../reference/server-api.md).
 
 ## What runs
 
-FerryBeam works without any server on a local network. Across networks it relies on two services:
+FerryBeam works without any server on a local network. Across networks it relies on two services, and the stack
+also hosts the web version's page:
 
 - **relay** (`iroh-relay`, the official n0 image): forwards end-to-end encrypted QUIC traffic between devices that
   cannot reach each other directly, at a limited speed per connection, and helps devices learn their public address
   for hole punching (QUIC address discovery). Only devices registered with the server are admitted.
 - **server** (`ferrybeam-server`): device registrations, the text mailbox for offline devices (encrypted envelopes of
   at most 16 KiB, never files), push and wake through FCM and APNs, and the relay's admission callback.
+- **web** (Caddy): the static files of the web version (`web/dist`), a FerryBeam device that runs in the browser
+  and reaches other devices only through the relay ([web.md](../development/web.md)).
 
 The server is a lightweight intermediary by design: no file ever passes through it or is stored on it, and the relay
 only ever sees ciphertext.
@@ -26,8 +29,8 @@ needs both URLs set on each device (see [core-api.md](../reference/core-api.md) 
 
 ## Architecture of the stack
 
-`deploy/docker-compose.yml` runs four containers on one host with one public IPv4 address. Two host names share
-TCP 443: one for the relay, one for the API.
+`deploy/docker-compose.yml` runs five containers on one host with one public IPv4 address. Three host names share
+TCP 443: the relay, the API and the web version.
 
 ```mermaid
 flowchart LR
@@ -36,12 +39,14 @@ flowchart LR
         E["edge<br/>nginx, layer 4<br/>172.30.0.10"]
         H["127.0.0.1:7443<br/>(strips PROXY header)"]
         C["api-tls<br/>Caddy<br/>172.30.0.11"]
+        W["web<br/>Caddy<br/>static files"]
         R["relay<br/>iroh-relay"]
         S["server<br/>ferrybeam-server<br/>:8080 public, :8081 internal"]
     end
     I -- "TCP 443" --> E
     E -- "SNI = API host:<br/>PROXY + raw TLS" --> C
     E -- "SNI = relay host:<br/>PROXY + raw TLS" --> H
+    E -- "SNI = web host:<br/>PROXY + raw TLS" --> W
     H -- "raw TLS" --> R
     C -- "HTTP, X-Forwarded-For" --> S
     I -- "TCP 80 /generate_204" --> R
@@ -53,6 +58,7 @@ flowchart LR
 |---|---|---|
 | `edge` | `nginx:1.30.6-alpine` | Owns TCP 443. Reads only the TLS ClientHello's SNI and passes the still-encrypted stream on. Adds a PROXY protocol header so the next hop learns the client address. Unknown SNI (or none) goes to `127.0.0.1:7445`, where nothing listens by default, so the connection is closed. Logs one line per TCP connection with the real client address. |
 | `api-tls` | `caddy:2.11.9-alpine` | Terminates TLS for the API host name, gets its certificate from Let's Encrypt with TLS-ALPN-01 (HTTP-01 is disabled because port 80 belongs to the relay), and proxies to `server:8080`. Accepts PROXY headers only from the edge's address and sets `X-Forwarded-For` to the real client address, replacing anything the client sent. Paths are passed through unchanged, as request signing requires. |
+| `web` | `caddy:2.11.9-alpine` | Terminates TLS for the web host name (certificate as for `api-tls`) and serves the built page from `WEB_ROOT`, read-only. `web/entrypoint.sh` reads the page's Content-Security-Policy from the build's `index.html` and refuses to start without a production build; see [The web version](#the-web-version). |
 | `relay` | `n0computer/iroh-relay:v1.4.1` (pinned) | Terminates its own TLS on 443 (certificate via Let's Encrypt TLS-ALPN-01, through the edge). Serves the captive-portal probe `http://<relay host>/generate_204` on TCP 80 and QUIC address discovery on UDP 7842. Asks the server about every connecting client. Metrics on 9090, not published. |
 | `server` | `ferrybeam-server:local`, built from `deploy/Dockerfile` | Public listener 8080 (reached only through Caddy), internal listener 8081 for the relay callback (never published). SQLite database in the `server-data` volume. |
 
@@ -64,7 +70,7 @@ Published ports:
 
 | Port | Service | Purpose |
 |---|---|---|
-| TCP 443 | edge | Relay and API, split by SNI |
+| TCP 443 | edge | Relay, API and web version, split by SNI |
 | TCP 80 | relay | Captive-portal probe used by iroh clients |
 | UDP 7842 | relay | QUIC address discovery; without it more traffic stays on the rate-limited relay |
 
@@ -82,6 +88,7 @@ Files in `deploy/`:
 | `edge/nginx.conf`, `edge/edge.conf.stream-template` | SNI routing; the template is filled from `.env` by the nginx image's entrypoint |
 | `edge/custom.conf` | Empty extension point for sharing port 443 with other services |
 | `caddy/Caddyfile` | TLS and reverse proxy for the API host name |
+| `web/Caddyfile`, `web/entrypoint.sh` | TLS, headers and static files for the web host name; the entry point that takes the policy from the build |
 | `relay/iroh-relay.toml.template` | Relay configuration; `${NAME}` placeholders are filled from `.env` |
 | `relay/entrypoint.sh`, `relay/healthcheck.sh` | Render, validate and start the relay; its health check |
 | `dev/` | Plain-HTTP stack for a developer machine |
@@ -93,12 +100,16 @@ Files in `deploy/`:
 - Docker 24 or later with the compose plugin.
 - The clock synchronised by NTP. Requests whose timestamp differs from server time by more than 5 minutes are
   rejected, so a drifting server clock rejects every client.
-- Two DNS names pointing at the host (A records only), for example `relay.example.com` and `api.example.com`.
+- Three DNS names pointing at the host (A records only), for example `relay.example.com`, `api.example.com` and
+  `web.example.com`.
+- A production build of the web version (`web/dist`), made where the Rust and Node toolchains are installed
+  ([getting-started.md](../development/getting-started.md#the-browser-module)): in `web/`,
+  `npm run build:core && npm run build`.
 - An e-mail address for Let's Encrypt.
 
 ## Deploy on a fresh host
 
-1. **DNS.** Create A records for both host names pointing at the host. Do not create AAAA records: Docker does not
+1. **DNS.** Create A records for the three host names pointing at the host. Do not create AAAA records: Docker does not
    route IPv6 by default, so IPv6 clients would appear with the bridge address, share one rate-limit bucket, and
    break the relay's address discovery. With Cloudflare, set the records to "DNS only" (no proxying).
 2. **Firewall.** Allow inbound TCP 80, TCP 443 and UDP 7842, plus SSH. Use the cloud provider's security group:
@@ -110,14 +121,19 @@ Files in `deploy/`:
      | ssh <host> 'mkdir -p /opt/ferrybeam && cd /opt/ferrybeam && tar -xf -'
    ```
 
-   A `git clone` on the host works as well.
+   A `git clone` on the host works as well. Copy the web build next to it (the default `WEB_ROOT` is
+   `../web/dist`, seen from `deploy/`):
+
+   ```sh
+   rsync -a --delete web/dist/ <host>:/opt/ferrybeam/web/dist/
+   ```
 4. **Fill in `.env`.**
 
    ```sh
    cd /opt/ferrybeam/deploy
    cp .env.example .env && chmod 600 .env
    openssl rand -hex 32        # paste as RELAY_AUTH_TOKEN
-   vi .env                     # RELAY_HOSTNAME, API_HOSTNAME, ACME_CONTACT, MAX_DEVICES
+   vi .env                     # RELAY_HOSTNAME, API_HOSTNAME, WEB_HOSTNAME, ACME_CONTACT, MAX_DEVICES
    ```
 
    For the first start, set `RELAY_PROD_TLS=false` so the relay gets an untrusted staging certificate while you
@@ -130,8 +146,8 @@ Files in `deploy/`:
    docker compose ps            # server and relay should become "healthy"
    ```
 
-   Compose starts `server` first, then `edge`, then `relay` and `api-tls` (both certificates are validated through
-   the edge, so it must be up first).
+   Compose starts `server` first, then `edge`, then `relay`, `api-tls` and `web` (the certificates are validated
+   through the edge, so it must be up first).
 6. **Verify.**
 
    ```sh
@@ -142,6 +158,9 @@ Files in `deploy/`:
      | openssl x509 -noout -issuer
    curl -sS https://api.example.com/v1/mailbox                # 401, unsigned
    docker compose logs server | grep /v1/mailbox | tail -1    # ip= should be your own public address
+   docker compose logs web | grep web-entrypoint              # "serving ... Content-Security-Policy: ..."
+   curl -sSI https://web.example.com/                         # 200, Content-Security-Policy, no-cache
+   curl -sSI -H 'Accept-Encoding: gzip' https://web.example.com/assets/<name>.wasm   # application/wasm, gzip
    ```
 
    Whether UDP 7842 works can only be seen from clients: devices on different networks should reach a direct
@@ -154,13 +173,15 @@ Files in `deploy/`:
 |---|---|---|---|
 | `RELAY_HOSTNAME` | required | edge, relay | Relay host name, lower case. Also the relay URL clients use (`https://<RELAY_HOSTNAME>`). |
 | `API_HOSTNAME` | required | edge, api-tls | API host name (`https://<API_HOSTNAME>`). |
-| `ACME_CONTACT` | required | relay, api-tls | Let's Encrypt account e-mail for both certificates. |
+| `WEB_HOSTNAME` | required | edge, web | Host name of the web version (`https://<WEB_HOSTNAME>/`). The official one is `web.ferrybeam.com`. |
+| `WEB_ROOT` | `../web/dist` | web | Directory with the production build of the page, relative to `deploy/` or absolute; mounted read-only. |
+| `ACME_CONTACT` | required | relay, api-tls, web | Let's Encrypt account e-mail for the certificates. |
 | `RELAY_PROD_TLS` | `true` | relay | `true` = Let's Encrypt production, `false` = staging (untrusted test certificates). |
 | `RELAY_AUTH_TOKEN` | required | server, relay | Shared secret of the admission callback; `openssl rand -hex 32`. |
 | `RELAY_RATE_BYTES_PER_SECOND` | `131072` | relay | Sustained rate per relay connection, client to relay, 1–4294967295. |
 | `RELAY_RATE_BURST_BYTES` | `262144` | relay | Token bucket size of that limit, 1–4294967295. |
 | `MAX_DEVICES` | `500` | server | `limits.max_devices`; `0` = unlimited. |
-| `CORS_ALLOWED_ORIGINS` | `["https://web.ferrybeam.com"]` | server | `server.cors_allowed_origins`, a TOML array of web origins that may call the API from a browser; `[]` = none. |
+| `CORS_ALLOWED_ORIGINS` | `["https://web.ferrybeam.com"]` | server | `server.cors_allowed_origins`, a TOML array of web origins that may call the API from a browser; `[]` = none. Must contain `https://<WEB_HOSTNAME>` on the official server. |
 | `FCM_SERVICE_ACCOUNT_FILE` | empty | server | Path inside the container, e.g. `/secrets/fcm.json`. Empty = no FCM. |
 | `APNS_KEY_FILE` | empty | server | Path inside the container, e.g. `/secrets/AuthKey_ABCDE12345.p8`. Empty = no APNs. |
 | `APNS_KEY_ID` | empty | server | The key's 10-character Key ID. |
@@ -389,7 +410,7 @@ struct, and keep the image tag pinned.
 
 ```sh
 docker compose ps                 # state and health
-docker compose logs -f server     # API access log with real client addresses; same for relay, edge, api-tls
+docker compose logs -f server     # API access log with real client addresses; same for relay, edge, api-tls, web
 docker compose run --rm --no-deps server --check   # effective server configuration, secrets redacted
 ```
 
@@ -404,7 +425,8 @@ Copy the new files to the host as in step 3 of the deployment (`.env`, `secrets/
 |---|---|
 | Server code (`crates/`, `Cargo.lock`) or `Dockerfile` | `docker tag ferrybeam-server:local ferrybeam-server:prev && docker compose build server && docker compose up -d`. To roll back, set `FERRYBEAM_IMAGE_TAG=prev` in `.env` and `docker compose up -d`. |
 | `.env` or `docker-compose.yml` | `docker compose up -d` |
-| Mounted config files (`edge/`, `caddy/`, `relay/`, `EDGE_CUSTOM_CONF`) | `docker compose restart <service>` |
+| Mounted config files (`edge/`, `caddy/`, `web/`, `relay/`, `EDGE_CUSTOM_CONF`) | `docker compose restart <service>` |
+| The web build | Copy the new `web/dist` into `WEB_ROOT` (`rsync -a --delete`), then `docker compose restart web` |
 
 After changing `RELAY_AUTH_TOKEN`, run `docker compose up -d` so that both server and relay are recreated with the
 new value.
@@ -449,9 +471,35 @@ The database holds only registrations, undelivered envelopes (at most 7 days old
 recoverable: devices get `404` on their next mailbox read and register again; until a device has re-registered the
 relay refuses it, and undelivered envelopes are lost. Also keep copies of `.env` and `secrets/`.
 
+### The web version
+
+The `web` service serves the files of `WEB_ROOT` as they are; there is no server-side logic. What it adds:
+
+- **Content-Security-Policy on every response.** The device runs in a dedicated worker, and a worker is governed by
+  the headers of its own script's response, not by the page's `<meta>`. The policy is not written into the deploy
+  files: `web/csp.ts` defines it, the build writes it into `index.html`, and `web/entrypoint.sh` reads it from there
+  at start and gives it to Caddy. The entry point refuses to start when `index.html`, a worker script or the policy
+  is missing, or when `connect-src` allows a whole scheme (`https:`, as test builds from `npm run build:e2e` do). It
+  warns when the policy does not list `https://<RELAY_HOSTNAME>` and `https://<API_HOSTNAME>`: the production build
+  always talks to the official relay and server, so a page served by another deployment still uses those. The
+  policy is read once, hence the restart after every new build.
+- **Caching.** `index.html` (and `/`), `assets/worker-*.js` and `favicon.svg`: `Cache-Control: no-cache`, so a
+  release (or a changed policy) is picked up on the next load. Other files under `assets/` have content-hashed names:
+  `public, max-age=31536000, immutable`.
+- **Types and compression.** `.wasm` as `application/wasm` (the browser compiles it while it downloads). Text,
+  JavaScript, SVG and WebAssembly are compressed on the fly with zstd or gzip, whichever the browser accepts; the
+  Caddy image has no brotli encoder.
+- **Other headers.** `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`,
+  `Strict-Transport-Security: max-age=31536000`; no `Server` header. No `Cross-Origin-Opener-Policy` or
+  `Cross-Origin-Embedder-Policy`: the page needs no cross-origin isolation.
+- **HTTPS only.** TCP 80 belongs to the relay, so `http://<WEB_HOSTNAME>/` is not served and not redirected; browsers
+  that are given the bare host name try HTTPS first. Links to the web version always use `https://`.
+
+The page itself must be a production build; its servers are fixed when it is built ([web.md](../development/web.md)).
+
 ### Sharing port 443 with other services
 
-The edge hands every connection whose SNI is neither host name to `127.0.0.1:7445`, with a PROXY header in front of
+The edge hands every connection whose SNI is none of the three host names to `127.0.0.1:7445`, with a PROXY header in front of
 the untouched TLS stream. To route other host names to another service, write an nginx stream config with a server
 on that address (an example is in `edge/custom.conf`), keep it outside the checkout so upgrades do not overwrite it,
 set `EDGE_CUSTOM_CONF=<path>` in `.env` and run `docker compose up -d`; after later edits,
@@ -473,10 +521,12 @@ can reach, and start the relay with `--config-path` on a file equivalent to the 
 | `relay` keeps restarting | `docker compose logs relay \| grep FATAL` |
 | `relay` is `unhealthy` | `docker inspect --format '{{json .State.Health}}' ferrybeam-relay-1` |
 | The relay refuses every device | Is `server` healthy? After changing `RELAY_AUTH_TOKEN`, did you run `docker compose up -d`? Is the device registered (it must register before connecting)? |
-| Certificates are not issued | DNS points at this host; TCP 443 is open; no CAA record forbids Let's Encrypt; rate limits (`docker compose logs relay api-tls`) |
+| Certificates are not issued | DNS points at this host; TCP 443 is open; no CAA record forbids Let's Encrypt; rate limits (`docker compose logs relay api-tls web`) |
+| `web` keeps restarting | `docker compose logs web \| grep FATAL`: no build in `WEB_ROOT`, or a test build |
+| The web page says it cannot reach the server | `CORS_ALLOWED_ORIGINS` contains `https://<WEB_HOSTNAME>`; the browser console names the blocked request |
 | Every API request gets `401` | Server or client clock is wrong; the `401` message says which check failed |
 | All users are rate limited together (`429`) | Do server log lines show `ip=172.30.0.x`? Check the Caddyfile's `allow` address and the `api-tls` address against `FERRYBEAM__SERVER__TRUSTED_PROXIES` |
-| Address pool conflict at start | `172.30.0.0/24` is taken on the host; change the compose `subnet`, both `ipv4_address` values, `FERRYBEAM__SERVER__TRUSTED_PROXIES` and the Caddyfile's `allow` together |
+| Address pool conflict at start | `172.30.0.0/24` is taken on the host; change the compose `subnet`, both `ipv4_address` values, `FERRYBEAM__SERVER__TRUSTED_PROXIES` and the `allow` address in both Caddyfiles (`caddy/`, `web/`) together |
 | No pushes arrive | Start-up log line `push sender ready push=...` names the configured services; per-push log lines show the outcome |
 | Server exits with code 2 | Configuration error; the message names the key |
 
