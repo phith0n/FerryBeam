@@ -26,7 +26,7 @@ Released changes are listed in [CHANGELOG.md](CHANGELOG.md).
 - [x] Version 1.0.0 uploaded to App Store Connect
 - [x] Web version: a full device in a browser worker, through the relay only; live at `https://web.ferrybeam.com`, checked with a phone in Chrome and Safari
 - [x] Release workflow (`.github/workflows/release.yml`): Android APK, Windows installer and the CLI on the download site `dl.ferrybeam.com`, the web version on Cloudflare; run by hand with a version per platform
-- [x] Windows installer (Inno Setup, per user, no questions) and portable zip, and the CLI on the website's download page; the CLI speaks English
+- [x] Windows installer (Inno Setup, per user, no questions) and portable zip, and the CLI on the website's download page; the CLI speaks English. Installer checked on a real PC: first install, install over the running app, uninstall
 
 ## Next
 
@@ -35,7 +35,6 @@ Released changes are listed in [CHANGELOG.md](CHANGELOG.md).
 Checks:
 
 - [ ] On the official service: send a file through the official relay and confirm the speed limit holds
-- [ ] Windows installer on a real PC: first install passed; still to try a newer installer over the running app (it closes and comes back with "Start with Windows" still working), then uninstall
 
 Store and distribution:
 
