@@ -179,7 +179,11 @@ pub(crate) fn restrict_permissions(path: &Path) -> io::Result<()> {
         Ok(domain) if !domain.is_empty() => format!("{domain}\\{user}"),
         _ => user,
     };
+    use std::os::windows::process::CommandExt;
+    // icacls is a console program: without this a GUI app flashes a console window.
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let status = std::process::Command::new("icacls")
+        .creation_flags(CREATE_NO_WINDOW)
         .arg(path)
         .arg("/inheritance:r")
         .arg("/grant:r")
