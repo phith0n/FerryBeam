@@ -74,8 +74,9 @@ class Client:
             i += 2 + n
         return f"{head}.{body}.{b64(b''.join(parts))}"
 
-    def call(self, method, url, body=None):
-        """The JSON answer, or None for a network error or a server error (worth asking again)."""
+    def call(self, method, url, body=None, missing_ok=False):
+        """The JSON answer, or None for a network error or a server error (worth asking again).
+        With missing_ok, a 404 answers {} instead of failing."""
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(url, data=data, method=method,
                                      headers={"Authorization": "Bearer " + self.token(),
@@ -86,6 +87,9 @@ class Client:
                 return json.loads(text) if text else {}
         except urllib.error.HTTPError as e:
             detail = e.read().decode()[:1000]
+            if missing_ok and e.code == 404:
+                print(f"{method} {url}: HTTP 404, going on without it", flush=True)
+                return {}
             if e.code >= 500:
                 print(f"{method} {url}: HTTP {e.code}, trying again later", flush=True)
                 return None
@@ -94,9 +98,9 @@ class Client:
             print(f"{method} {url}: no answer ({e}), trying again later", flush=True)
             return None
 
-    def must(self, method, url, body=None):
+    def must(self, method, url, body=None, missing_ok=False):
         for _ in range(5):
-            answer = self.call(method, url, body)
+            answer = self.call(method, url, body, missing_ok)
             if answer is not None:
                 return answer
             time.sleep(10)
@@ -158,8 +162,10 @@ def export_compliance(asc, bundle, version, number):
         print("export compliance is already answered for this build")
         return
 
-    # Reuse a declaration with the same answers; make one the first time.
-    declarations = asc.must("GET", f"{API}/apps/{app}/appEncryptionDeclarations?limit=200")["data"]
+    # Reuse a declaration with the same answers; make one the first time. (The app's own
+    # /apps/{id}/appEncryptionDeclarations answers 404 although it is documented.)
+    declarations = asc.must("GET", f"{API}/appEncryptionDeclarations?filter[app]={app}&filter[platform]=IOS&limit=200",
+                            missing_ok=True).get("data", [])
     same = [d for d in declarations
             if d["attributes"].get("containsProprietaryCryptography") is False
             and d["attributes"].get("containsThirdPartyCryptography") is True
