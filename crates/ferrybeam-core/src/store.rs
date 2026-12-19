@@ -632,6 +632,22 @@ impl Store {
         self.roster().hello()
     }
 
+    /// What goes into the mailbox of `recipient` when the roster changed:
+    /// all of it for a member; for a device that is not one (it was just
+    /// removed) only the record that says so. A removed device must not
+    /// get the group's roster by mail: it may read it after it joined
+    /// another group, and would carry this one along.
+    pub fn roster_for_mail(&self, recipient: &DeviceId) -> Hello {
+        let roster = self.roster();
+        if roster.is_member(recipient) {
+            return roster.hello();
+        }
+        Hello {
+            records: roster.record(recipient).cloned().into_iter().collect(),
+            profiles: Vec::new(),
+        }
+    }
+
     /// The record that says this device was removed or left, while it has
     /// not been paired again (see [`Roster::own_removal`]).
     pub fn own_removal(&self) -> Option<Record> {

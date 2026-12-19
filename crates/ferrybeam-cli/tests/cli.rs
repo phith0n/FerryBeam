@@ -330,7 +330,6 @@ fn json_shapes_one_shot() {
     assert_eq!(
         keys(&v),
         [
-            "circle_id",
             "created",
             "daemon",
             "data_dir",
@@ -433,7 +432,7 @@ fn json_shapes_one_shot() {
     assert!(v["server_url"].is_null());
 
     let (_, v) = fb(&dir, &["devices"]);
-    assert_eq!(keys(&v), ["id", "members"]);
+    assert_eq!(keys(&v), ["members"]);
     assert_eq!(
         keys(&v["members"][0]),
         [
@@ -519,7 +518,7 @@ fn json_shapes_one_shot() {
     // Alone in the circle: leaving is a no-op and completes at once.
     let (code, v) = fb(&dir, &["leave"]);
     assert_eq!(code, 0, "{v}");
-    assert_eq!(keys(&v), ["circle_id"]);
+    assert_eq!(keys(&v), ["member_count"]);
 }
 
 // ------------------------------------------------- long-running process + channel

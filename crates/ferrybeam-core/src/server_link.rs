@@ -739,18 +739,18 @@ fn prune(inner: &Inner) -> Result<BTreeMap<DeviceId, Vec<Item>>> {
         .map(|m| m.device)
         .collect();
     let now_ms = hlc::wall_ms();
-    let hello = inner.store.roster_hello();
     let mut keep: BTreeMap<DeviceId, Vec<Item>> = BTreeMap::new();
     for (recipient, added_ms) in inner.store.outbox()? {
         let stale = recipient == inner.me
             || added_ms.saturating_add(OUTBOX_MAX_AGE_MS) < now_ms
             || inner.peer_state(&recipient) != ConnState::Offline;
-        if stale {
+        // A member gets the whole roster, a removed device only the
+        // record that says it was removed.
+        let hello = inner.store.roster_for_mail(&recipient);
+        if stale || hello.is_empty() {
             inner.store.outbox_clear(&recipient)?;
         } else {
-            keep.entry(recipient)
-                .or_default()
-                .push(Item::Roster(hello.clone()));
+            keep.entry(recipient).or_default().push(Item::Roster(hello));
         }
     }
     for (recipient, msg) in inner.store.mailable()? {
