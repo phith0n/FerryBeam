@@ -1,0 +1,13 @@
+{
+	// The official hosting of the web version: a Cloudflare Worker that serves a production build of web/
+	// (docs/operations/deployment.md, "The web version"). The release workflow copies this file next to the
+	// build's dist/ directory, writes dist/_headers with make-headers.sh and runs `wrangler deploy`.
+	"$schema": "https://unpkg.com/wrangler/config-schema.json",
+	"name": "ferrybeam-web",
+	"compatibility_date": "2026-11-01",
+	// Served only on the custom domain set in the Cloudflare dashboard, not on workers.dev.
+	"workers_dev": false,
+	"assets": {
+		"directory": "./dist"
+	}
+}

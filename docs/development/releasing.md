@@ -29,8 +29,8 @@ changes fundamentally.
   skip it.
 - **Build numbers** are separate from the version: they count uploads to the stores, only ever increase, and
   never appear in the changelog.
-- **The Rust crates and the server** keep their own workspace version; it is not shown to users and does not
-  follow the product version.
+- **The Rust crates** (core, CLI, API, server) carry the product version too, as the workspace version: the CLI
+  shows it to its users. The release workflow ships the CLI only when the two are equal.
 
 | What | Where | Rule |
 |---|---|---|
@@ -51,60 +51,79 @@ changes fundamentally.
    release builds.
 3. `CHANGELOG.md` has an entry for the version (see [Changelog](#changelog)); on release day it gets its date,
    the commit gets the tag `vX.Y.Z`, and the website's "What's new" page gets the entry.
-4. The version and build number are bumped in `app/pubspec.yaml` (and the workspace version, if the CLI or
-   server is released).
+4. The version and build number are bumped in `app/pubspec.yaml`, and the workspace version in `Cargo.toml` to the
+   same version.
 5. Release packages are built **without** test hooks and checked (next section).
 6. If the server changed, it is deployed before the apps that need it ([deployment.md](../operations/deployment.md)).
 
 ## Automated release
 
-The GitHub Actions workflow `.github/workflows/release.yml` builds the release packages and publishes them on
-the download site. It covers Android (the direct-download APK); the other platforms are built by hand as
+The GitHub Actions workflow `.github/workflows/release.yml` builds the release packages and publishes them. It
+covers Android (the direct-download APK), the CLI and the web version; the other platforms are built by hand as
 described below until their signing is set up in the workflow.
 
 - **Pushing a tag `vX.Y.Z`** builds that tag and publishes it. Before building it checks that the tag equals the
   version in `app/pubspec.yaml` and that `CHANGELOG.md` has a dated `## X.Y.Z - YYYY-MM-DD` entry.
 - **Running it by hand** (Actions > Release > Run workflow, or `gh workflow run release.yml -f ref=main`) builds
-  any branch or tag and keeps the packages as a workflow artifact for 30 days. It publishes only when `publish`
+  any branch or tag and keeps the packages as workflow artifacts for 30 days. It publishes only when `publish`
   is ticked and the ref is a `vX.Y.Z` tag.
-- **Republishing** is a manual run with `publish` ticked for a version that is already on the download site
+- **Republishing** is a manual run with `publish` ticked for a version that is already published
   (`gh workflow run release.yml -f ref=vX.Y.Z -f publish=true`). It rebuilds the tagged commit and replaces that
   version's files. Use it after a failed or partial run, after a fix to the workflow, or to publish a platform
-  added to the workflow later. The stable addresses and `latest.json` only move forward: republishing an older
-  version replaces its own files and leaves them on the newest version. A change to the app itself is a new
-  patch version, not a republish, so that one version number always means one content.
+  added to the workflow later. The stable addresses and `latest.json` only move forward, and the web version is
+  deployed only from the newest version tag: republishing an older version replaces its own files and nothing
+  else. A change to the app itself is a new patch version, not a republish, so that one version number always
+  means one content.
 
-Every Android build is checked before anything is uploaded: package name `app.ferrybeam`, `versionName` equal
-to the version, no test-hook strings in the Dart snapshot of either ABI, Kotlin compiled without hooks, and
-the signing certificate equal to the FerryBeam release key (its SHA-256 digest is `ANDROID_CERT_SHA256` in the
-workflow). A build without the signing secrets is signed with a throwaway debug key, which is fine for a trial
-run and refused for publishing.
+Each platform builds in its own job and a final `publish` job uploads whatever built, so a failing platform does
+not hold back the others; it can be republished once fixed.
 
-The APK contains 64-bit and 32-bit ARM code (`--target-platform android-arm,android-arm64`), which covers
-phones; x86 (emulators, some Chromebooks) is left out to keep the download smaller.
+| Platform | Built on | Published as |
+|---|---|---|
+| Android | Ubuntu | `FerryBeam-X.Y.Z.apk` on the download site |
+| CLI | Ubuntu (Linux x64 and arm64, static musl binaries cross-built with `cargo zigbuild`), macOS (one universal binary for Apple silicon and Intel, macOS 12 or later), Windows (x64, C runtime linked in) | `ferrybeam-X.Y.Z-<platform>.tar.gz` (`.zip` on Windows) on the download site; built only when the workspace version equals the app version |
+| Web | Ubuntu | Deployed to Cloudflare as the Worker `ferrybeam-web` ([deployment.md](../operations/deployment.md#the-web-version)) |
+
+Checks before anything is published:
+
+- **Android:** package name `app.ferrybeam`, `versionName` equal to the version, no test-hook strings in the Dart
+  snapshot of either ABI, Kotlin compiled without hooks, and the signing certificate equal to the FerryBeam
+  release key (its SHA-256 digest is `ANDROID_CERT_SHA256` in the workflow). A build without the signing secrets
+  is signed with a throwaway debug key, which is fine for a trial run and never published. The APK contains
+  64-bit and 32-bit ARM code (`--target-platform android-arm,android-arm64`), which covers phones; x86
+  (emulators, some Chromebooks) is left out to keep the download smaller.
+- **CLI:** `ferrybeam --version` shows the version (the arm64 Linux binary, which the runner cannot run, is
+  checked by its file type).
+- **Web:** type check and unit tests, then `deploy/web-cloudflare/make-headers.sh`, which refuses a build that is
+  not a production build and writes the response headers.
+
+The CLI is not signed yet; on macOS, a copy downloaded with a browser is quarantined by Gatekeeper until the user
+clears it (`xattr -d com.apple.quarantine ferrybeam`), while one fetched with `curl` is not.
+
+No job caches Rust build output: a release is built from clean sources, and the multi-GB target directories would
+crowd the small Flutter, Gradle and npm caches out of the repository's 10 GB cache.
 
 ### Download site
 
 Packages are served from the Cloudflare R2 bucket `ferrybeam-downloads` on the custom domain
 `https://dl.ferrybeam.com`. The workflow writes:
 
-| Key | Contents | Cache |
-|---|---|---|
-| `releases/X.Y.Z/FerryBeam-X.Y.Z.apk` and `.apk.sha256` | The package of that version and its SHA-256 sum; replaced only by republishing | 5 minutes |
-| `android/FerryBeam.apk` | The newest Android package, downloaded as `FerryBeam-X.Y.Z.apk`. The website's download button links here, so it needs no change per release | 5 minutes |
-| `latest.json` | The newest version per platform: `{"android": {"version", "url", "sha256", "size"}}` | 5 minutes |
+| Key | Contents |
+|---|---|
+| `releases/X.Y.Z/<file>` and `<file>.sha256` | Every package of that version and its SHA-256 sum; replaced only by republishing |
+| `android/FerryBeam.apk` | The newest Android package, downloaded as `FerryBeam-X.Y.Z.apk`. The website's download button links here, so it needs no change per release |
+| `cli/ferrybeam-<platform>.tar.gz` (`.zip` for `windows-x64`) | The newest CLI for `linux-x64`, `linux-arm64`, `macos-universal` and `windows-x64`, downloaded under its versioned name |
+| `latest.json` | The newest version per platform: `{"android": {"version", "url", "sha256", "size"}, "cli": {"version", "files": {"<platform>": {"url", "sha256", "size"}}}}` |
 
-Everything is cached for five minutes so that a republish reaches every visitor quickly; the files are small in
-number and R2 does not charge for downloads.
-
-The bucket holds only release packages; no user content ever goes there.
+Everything is cached for five minutes so that a republish reaches every visitor quickly; the files are few and
+R2 does not charge for downloads. The bucket holds only release packages; no user content ever goes there.
 
 One-time setup, in the Cloudflare dashboard of the account that hosts `ferrybeam.com`:
 
 1. R2 > Create bucket `ferrybeam-downloads`.
 2. The bucket > Settings > Custom Domains > Connect Domain: `dl.ferrybeam.com`.
-3. R2 > Manage API tokens > Create API token with **Object Read & Write**, limited to that bucket. Note the
-   Access Key ID and Secret Access Key (shown once) and the account ID.
+3. R2 > Manage API tokens > Create Account API token with **Object Read & Write**, limited to that bucket. Note
+   the Access Key ID and Secret Access Key (shown once) and the account ID. The token value itself is not needed.
 
 ### Secrets
 
@@ -115,6 +134,7 @@ The workflow reads these repository secrets (Settings > Secrets and variables > 
 | `ANDROID_KEYSTORE_BASE64` | The release keystore (`.jks`), base64 |
 | `ANDROID_STORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` | The values from `key.properties` |
 | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | The Cloudflare account ID and the R2 API token |
+| `CLOUDFLARE_API_TOKEN` | A Cloudflare account API token with **Workers Scripts: Edit**, for deploying the web version |
 
 Enter them on that page with "New repository secret". The keystore is binary; copy it as base64 with
 `base64 -i <keystore>.jks | pbcopy` (macOS) and paste. The workflow writes the keystore to the runner's
@@ -288,6 +308,8 @@ Windows Firewall show the publisher. Direct connections on the local network nee
 `ferrybeam.exe`; Windows Firewall asks the user the first time the app listens.
 
 ## CLI and server
+
+The release workflow builds and publishes the CLI ([Automated release](#automated-release)). By hand:
 
 ```sh
 cargo build --release -p ferrybeam-cli      # target/release/ferrybeam(.exe), one build per OS

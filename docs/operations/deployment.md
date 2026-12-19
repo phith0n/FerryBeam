@@ -17,7 +17,8 @@ also hosts the web version's page:
 - **server** (`ferrybeam-server`): device registrations, the text mailbox for offline devices (encrypted envelopes of
   at most 16 KiB, never files), push and wake through FCM and APNs, and the relay's admission callback.
 - **web** (Caddy): the static files of the web version (`web/dist`), a FerryBeam device that runs in the browser
-  and reaches other devices only through the relay ([web.md](../development/web.md)).
+  and reaches other devices only through the relay ([web.md](../development/web.md)). The official web version is
+  hosted on Cloudflare instead ([The web version](#the-web-version)); this service serves it from the host.
 
 The server is a lightweight intermediary by design: no file ever passes through it or is stored on it, and the relay
 only ever sees ciphertext.
@@ -473,7 +474,24 @@ relay refuses it, and undelivered envelopes are lost. Also keep copies of `.env`
 
 ### The web version
 
-The `web` service serves the files of `WEB_ROOT` as they are; there is no server-side logic. What it adds:
+The official web version (`https://web.ferrybeam.com`) is a Cloudflare Worker with static assets, `ferrybeam-web`,
+on the same Cloudflare account as the website and the download site. The release workflow builds the page from the
+newest version tag and deploys it ([releasing.md](../development/releasing.md#automated-release)); the host name is
+the Worker's custom domain, set in the dashboard (Workers & Pages > `ferrybeam-web` > Settings > Domains &
+Routes), which also creates its DNS record and certificate. `deploy/web-cloudflare/` holds what the workflow uses:
+
+- `make-headers.sh` checks the build the way the `web` service's entry point does (below) and writes `dist/_headers`,
+  the response headers Cloudflare sends: the policy from the build's `index.html` on every response, the same
+  security headers, `Cache-Control: no-cache` for the page, the worker's script and `favicon.svg`, and a year,
+  immutable, for the other content-hashed files under `assets/`.
+- `wrangler.jsonc` names the Worker and serves `dist/` only on the custom domain (not on `workers.dev`).
+
+Cloudflare sets `.wasm` to `application/wasm`, compresses text, JavaScript, SVG and WebAssembly (zstd or brotli),
+serves only HTTPS, and adds its own `Server: cloudflare` header. A deploy replaces the site at once; an earlier
+version can be restored from the dashboard (Deployments) or by republishing the newest tag.
+
+The `web` service of the stack serves the same build from the host. It serves the files of `WEB_ROOT` as they are;
+there is no server-side logic. What it adds:
 
 - **Content-Security-Policy on every response.** The device runs in a dedicated worker, and a worker is governed by
   the headers of its own script's response, not by the page's `<meta>`. The policy is not written into the deploy

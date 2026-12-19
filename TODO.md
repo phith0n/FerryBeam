@@ -39,7 +39,9 @@ Store and distribution:
 
 - [ ] App Store: export compliance (`ITSAppUsesNonExemptEncryption`), privacy questionnaire, privacy policy and support URLs, review notes
 - [ ] Download site: create the R2 bucket and its domain, add the workflow secrets, publish the Android APK for v1.0.0 and link it on the website (docs/development/releasing.md, "Automated release")
-- [ ] Release workflow: add macOS, Windows, iOS and the CLI
+- [ ] Release workflow: add macOS, Windows and iOS
+- [ ] Web version on Cloudflare: Cloudflare API token, check the deploy on a test host name, move `web.ferrybeam.com` to the Worker, then remove the `web` service from the server stack
+- [ ] CLI on the website's download page (after its output is in English)
 - [ ] Android: keep an offline backup of the release signing key (losing it means existing installs can never be updated)
 - [ ] Android: decide on Google Play; decide whether Android needs background push (FCM client + Firebase project; the server side exists but has never run against real Google)
 - [ ] Windows: code-signing certificate and an installer or MSIX package
@@ -48,7 +50,6 @@ Store and distribution:
 Housekeeping:
 
 - [ ] Translate the CLI's human-readable output and error messages to English (they are Chinese today)
-- [ ] Align the Rust crate version (0.1.0) with the app version (1.0.0)
 - [ ] If the repository goes public: remove personal test-device IDs and machine paths from `app/tool/*` and `scripts/*`
 
 ### Web version
