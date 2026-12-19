@@ -417,9 +417,24 @@ jobs:
       AWS_REQUEST_CHECKSUM_CALCULATION: when_required
       AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
     steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      # Each platform into its own directory, by name: downloading "all" puts a lone
+      # artifact straight into the target directory, without its own subdirectory.
+      - if: env.ANDROID_OK == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          path: artifacts
+          name: android
+          path: artifacts/android
+      - if: env.CLI_OK == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: cli-*
+          path: artifacts/cli
+          merge-multiple: true
+      - if: env.WEB_BUILT == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web
+          path: artifacts/web
 
       # Helpers for the steps below, sourced by each of them.
       - name: Prepare
@@ -500,7 +515,7 @@ jobs:
 
           if [ "$CLI_OK" = true ] && allowed cli; then
             files='{}'
-            for f in artifacts/cli-*/ferrybeam-"$VERSION"-*; do
+            for f in artifacts/cli/ferrybeam-"$VERSION"-*; do
               case "$f" in *.sha256) continue ;; esac
               name="$(basename "$f")"
               platform="${name#ferrybeam-$VERSION-}"
