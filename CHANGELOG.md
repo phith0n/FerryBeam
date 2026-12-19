@@ -7,24 +7,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+## 1.2.0 - 2026-12-08
+
 - FerryBeam tells you when a new version is out. On Windows and on a Mac, one click on "Update" installs it and
   reopens FerryBeam. On Android, "Update" downloads the new version inside FerryBeam and your phone then asks you
   to install it; the first time, it also asks you to allow FerryBeam to install apps. With the Windows version that
   needs no installing, "Download" gets the new version for you. On iPhone, "Update" opens FerryBeam in the App
   Store.
   To stop the reminders, turn off "Check for updates automatically" under Advanced settings.
+  Earlier versions do not look for updates, so install this one yourself, as before.
 - Web addresses in a message are now links: tap or click one to open it in your browser.
-- Web version: AVIF pictures are shown in the page, and so are HEIC pictures in Safari.
-- Web version: click a PDF's name to read it in a new tab, without saving it first.
-- Web version: pictures sent together are shown as one group, as in the apps, instead of one large picture after
-  another. The group is there from the start, with empty places for the pictures still on their way.
-- AVIF pictures are shown like other pictures and open in FerryBeam's picture viewer.
-- A file you sent can be opened from the device you sent it from: tap or click it, as with a file you received.
 - Many pictures sent together stay together while they arrive: they appear as one group from the start, with empty
   places for the pictures still on their way and one line saying how many have arrived, instead of a long list of
-  files. "Cancel" and "Download" under the group act on all of them.
-- On a computer, pasting many files no longer makes the box you type in grow over the conversation: the files
+  files. "Cancel" and "Download" under the group act on all of them. The web version shows pictures sent together
+  as one group too, instead of one large picture after another.
+- AVIF pictures are shown like other pictures and open in FerryBeam's picture viewer. The web version shows them
+  in the page, and HEIC pictures too in Safari.
+- A file you sent can be opened from the device you sent it from: tap or click it, as with a file you received.
+- Windows and Mac: pasting many files no longer makes the box you type in grow over the conversation; the files
   waiting to be sent scroll.
+- Web version: click a PDF's name to read it in a new tab, without saving it first.
 
 ## 1.1.0 - 2026-12-04
 

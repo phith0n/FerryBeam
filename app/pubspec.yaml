@@ -2,7 +2,7 @@ name: ferrybeam
 description: "FerryBeam - share text and files between your own devices"
 publish_to: 'none'
 
-version: 1.1.0+5
+version: 1.2.0+6
 
 environment:
   sdk: ^3.14.0
