@@ -467,7 +467,7 @@ jobs:
           while IFS= read -r f; do
             archs="$(lipo -archs "$f")"
             [[ " $archs " == *" arm64 "* && " $archs " == *" x86_64 "* ]] || { echo "::error::$f is only $archs"; exit 1; }
-          done < <(find "$APP" -type f -perm -u+x -exec sh -c 'file -b "$1" | grep -q Mach-O' _ {} \; -print)
+          done < <(find "$APP" -type f -exec sh -c 'file -b "$1" | grep -q Mach-O' _ {} \; -print)
           # No test hooks (docs/development/releasing.md, "No test hooks in release builds").
           for s in FB_TEST auto-accept send-generated ticket-out test-log TestHooks FakeBackend; do
             if grep -aqF -- "$s" "$APP/Contents/Frameworks/App.framework/App"; then echo "::error::hook string '$s' in App.framework"; exit 1; fi
