@@ -360,11 +360,12 @@ jobs:
             grep -q '^Authority=Apple Distribution' <<<"$info" || { echo "::error::$(basename "$b") is not signed for distribution"; exit 1; }
             grep -q "^TeamIdentifier=$APPLE_TEAM_ID\$" <<<"$info" || { echo "::error::$(basename "$b") is signed by another team"; exit 1; }
             codesign -d --entitlements - --xml "$b" 2>/dev/null > "$RUNNER_TEMP/ent.plist"
-            groups="$(plutil -extract com.apple.security.application-groups xml1 -o - "$RUNNER_TEMP/ent.plist")"
-            grep -q '<string>group.app.ferrybeam</string>' <<<"$groups" || { echo "::error::$(basename "$b") lacks the App Group"; exit 1; }
+            # PlistBuddy, not plutil: plutil reads the dots in the key as a path.
+            groups="$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.application-groups' "$RUNNER_TEMP/ent.plist" || true)"
+            grep -qx ' *group\.app\.ferrybeam' <<<"$groups" || { echo "::error::$(basename "$b") lacks the App Group"; exit 1; }
           done
           codesign -d --entitlements - --xml "$RUNNER_TEMP/ipa/Payload/Runner.app" 2>/dev/null > "$RUNNER_TEMP/app-ent.plist"
-          [ "$(plutil -extract aps-environment raw "$RUNNER_TEMP/app-ent.plist")" = production ] || { echo "::error::push is not set to production"; exit 1; }
+          [ "$(/usr/libexec/PlistBuddy -c 'Print :aps-environment' "$RUNNER_TEMP/app-ent.plist" || true)" = production ] || { echo "::error::push is not set to production"; exit 1; }
           name="FerryBeam-$VERSION-$BUILD.ipa"
           cp "$ipa" "dist/$name"
           (cd dist && shasum -a 256 "$name" > "$name.sha256")
