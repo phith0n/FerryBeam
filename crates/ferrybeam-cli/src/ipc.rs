@@ -576,6 +576,7 @@ mod tests {
             token: token.clone(),
             command: Command::Text {
                 text: vec!["secret text".into()],
+                to: vec![],
             },
             sync_timeout: 5,
         };

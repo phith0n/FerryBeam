@@ -8,17 +8,23 @@ Usage (from the repository root, after `cargo build --release -p ferrybeam-cli`)
 
 Each instance is a separate `--data-dir` with its own `ferrybeam run` process;
 the scenarios drive them with one-shot commands over the local channel.
-Scenarios:
+Scenarios (messages go to "all devices" unless a scenario says otherwise):
   1 pairing           A creates a ticket, B joins, A accepts; member lists match
   2 text              text both ways; timelines identical
   3 big file          > 100 MB random file, hash compare, time and throughput
   4 resume            kill the receiver mid-transfer, restart, transfer resumes
   5 directory         nested directory kept inside the data dir; export rebuilds structure, hashes compare
   6 policies          Offline / DirectOnly behaviour (as far as testable locally)
-  7 removal           C joins, A removes C, C can no longer sync
-  8 one-shot          A without `run`: text / send (exits after B downloaded) / ticket --yes + join
+  7 removal           C joins, A removes C; C cannot send any more, A's later "all devices" text skips C
+  8 one-shot          A without `run`: text / send (exits after B fetched) / ticket --yes + join
   9 leave             E joins, E leaves; A and B stop listing E, E ends up alone
-Scenarios 2-9 need 1. Only the Python standard library is used.
+ 10 to one device     A sends text and a file to B only; F (third member) has neither, `download` is not_found
+ 11 from a recipient  A sends a file to B and F; B downloads, A stops, F gets it from B; hashes equal
+ 12 offline recipient B offline, A texts B: waiting; B back: delivered
+ 13 delete            `delete` only here; `delete --everywhere` removes it on every device involved,
+                      including one that was offline at the time
+Scenarios 2-13 need 1; 10-13 pair a third instance F into A's circle when it is not a member yet.
+Only the Python standard library is used.
 """
 
 import argparse
@@ -201,6 +207,46 @@ def pair(host, joiner):
 def members(inst):
     c = inst.cmd("devices")[1]
     return c["id"], sorted(m["id"] for m in c["members"]), c
+
+
+def state_of(inst, device_id):
+    """Connection state `inst` reports for member `device_id` (None: not a member)."""
+    return next((m["state"] for m in members(inst)[2]["members"] if m["id"] == device_id), None)
+
+
+def has(inst, item_id):
+    return inst.cmd("item", item_id, check=False)[0] == 0
+
+
+def lacks(inst, item_id):
+    code, data = inst.cmd("item", item_id, check=False)
+    if code == 0:
+        return False
+    if (data or {}).get("error", {}).get("code") != "not_found":
+        raise Fail(f"{inst.name}: `item {item_id}` failed unexpectedly: {data}")
+    return True
+
+
+def delivery(inst, item_id, device_id):
+    """State of the delivery of `inst`'s message `item_id` to `device_id`."""
+    it = inst.item(item_id)
+    return next((d["state"] for d in it["deliveries"] if d["device"] == device_id), None)
+
+
+def third(ctx):
+    """F as the third member of A's circle, running and connected to A and B."""
+    A, B, F = ctx["A"], ctx["B"], ctx["F"]
+    if F.proc is None:
+        F.start()
+    fid = F.device_id()
+    if fid not in members(A)[1]:
+        pair(A, F)
+        ctx["f_paired"] = True
+    bid = B.device_id()
+    wait_until(lambda: fid in members(B)[1], 60, "B lists F")
+    wait_until(lambda: state_of(F, A.device_id()) not in (None, "offline") and state_of(F, bid) not in (None, "offline"),
+               60, "F connected to A and B")
+    return F
 
 
 def paths_seen(inst, since):
@@ -408,8 +454,10 @@ def s7_removal(ctx):
     wait_until(lambda: len(members(B)[1]) == 3 and len(members(C)[1]) == 3, 60, "3 members everywhere")
     cid = C.device_id()
     tid = C.cmd("text", "C before removal")[1]["id"]
-    wait_until(lambda: A.cmd("item", tid, check=False)[0] == 0 and B.cmd("item", tid, check=False)[0] == 0,
-               30, "C's text reaches A and B")
+    wait_until(lambda: has(A, tid) and has(B, tid), 30, "C's text reaches A and B")
+    sent = A.item(tid)
+    if not sent["to_all"] or len(sent["recipients"]) != 2:
+        raise Fail(f"C's text is not to all devices (A and B): {sent}")
     since = time.time()
     A.cmd("remove", cid)
     wait_until(lambda: len(members(B)[1]) == 2, 30, "B drops C")
@@ -418,15 +466,25 @@ def s7_removal(ctx):
     c_circle = members(C)
     if len(c_circle[1]) != 1 or c_circle[0] == members(A)[0]:
         raise Fail(f"C still in A's circle: {c_circle}")
-    after = C.cmd("text", "C after removal")[1]["id"]
-    time.sleep(10)
-    leaked = [x.name for x in (A, B) if x.cmd("item", after, check=False)[0] == 0]
-    if leaked:
-        raise Fail(f"text written after removal reached {leaked}")
-    # Also: A's timeline still shows the pre-removal text (cut-off preserved it)
-    kept = A.cmd("item", tid, check=False)[0] == 0
+    # C is alone now: there is nobody to send to.
+    code, out = C.cmd("text", "C after removal", check=False)
+    if code == 0 or out["error"]["code"] != "no_recipients":
+        raise Fail(f"C could still send after removal: {code} {out}")
+    # A's "all devices" text after the removal goes to B only and never reaches C.
+    after = A.cmd("text", "A after removing C")[1]["id"]
+    rcpt = [r["device"] for r in A.item(after)["recipients"]]
+    if cid in rcpt:
+        raise Fail(f"A's text after the removal lists C: {rcpt}")
+    wait_until(lambda: has(B, after), 30, "B gets A's text")
+    time.sleep(5)
+    if has(C, after):
+        raise Fail("A's text after the removal reached C")
+    # Messages are not part of the member ledger: C's earlier text stays on A and B.
+    if not (has(A, tid) and has(B, tid)):
+        raise Fail("C's text from before the removal disappeared")
     return (f"C removed; B dropped C, C got removed_from_circle and is alone in a new circle; "
-            f"C's post-removal text not on A/B after 10s; pre-removal text kept on A: {kept}")
+            f"C's `text` now fails with no_recipients; A's later all-devices text went to {len(rcpt)} device(s), "
+            f"not C, and is not on C after 5s; C's pre-removal text kept on A and B")
 
 
 def s8_oneshot(ctx):
@@ -439,14 +497,14 @@ def s8_oneshot(ctx):
     t = time.time()
     code, out = A.cmd("text", "one-shot text from A")
     dt = time.time() - t
-    if out["synced"] is not True:
+    if out["delivered"] is not True:
         raise Fail(f"one-shot text not confirmed: {out}")
-    wait_until(lambda: B.cmd("item", out["id"], check=False)[0] == 0, 10, "B has one-shot text")
-    notes.append(f"text: synced=true in {dt:.2f}s")
+    wait_until(lambda: has(B, out["id"]), 10, "B has one-shot text")
+    notes.append(f"text: delivered=true in {dt:.2f}s")
     src = work / "src" / "oneshot.bin"
     digest = random_file(src, 40 << 20)
     t = time.time()
-    # Default one-shot send: stays online until every online member has downloaded, then exits by itself.
+    # Default one-shot send: stays online until every recipient has fetched the file, then exits by itself.
     p = A.popen_cmd("send", str(src), "--idle-timeout", "30")
     item_id = wait_until(lambda: next((i["id"] for i in B.timeline(5) if i.get("name") == "oneshot.bin"), None),
                          30, "B sees the one-shot file")
@@ -468,12 +526,15 @@ def s8_oneshot(ctx):
     out, err = p.communicate(timeout=60)
     t_exit = time.time()
     res = json.loads(out.strip().splitlines()[-1])
-    if p.returncode != 0 or res["synced"] is not True or res["all_downloaded"] is not True:
+    if p.returncode != 0 or res["delivered"] is not True or res["all_downloaded"] is not True:
         raise Fail(f"one-shot send exited {p.returncode}: {out}")
+    states = [d["state"] for d in res["items"][0]["deliveries"]]
+    if states != ["fetched"]:
+        raise Fail(f"one-shot send: delivery states {states}, expected ['fetched'] (B only)")
     if t_exit - t_done > 10:
         raise Fail(f"one-shot send exited {t_exit - t_done:.1f}s after B finished")
     notes.append(f"send (default): 40 MiB downloaded by B, sender exited on its own {time.time() - t:.1f}s after start "
-                 f"(≤{t_exit - t_done:.1f}s after B done), all_downloaded=true")
+                 f"(≤{t_exit - t_done:.1f}s after B done), all_downloaded=true, deliveries {states}")
     # One-shot pairing on both sides: A `ticket --yes`, D `join`.
     tp = A.popen_cmd("ticket", "--yes", "--timeout", "60")
     try:
@@ -517,10 +578,146 @@ def s9_leave(ctx):
             f"E alone in a new circle, leaving=false")
 
 
+def s10_to_one(ctx):
+    A, B, work = ctx["A"], ctx["B"], ctx["work"]
+    F = third(ctx)
+    bid, fid = B.device_id(), F.device_id()
+    tid = A.cmd("text", "only for B", "--to", "smoke-B")[1]["id"]
+    src = work / "src" / "only-b.bin"
+    digest = random_file(src, 1 << 20)
+    mid = A.cmd("send", str(src), "--to", bid[:8])[1]["ids"][0]
+    wait_until(lambda: has(B, tid), 30, "B has the text")
+    it = wait_done(B, mid, 120)
+    if sha256(it["local_path"]) != digest:
+        raise Fail("hash mismatch on B")
+    for x in (tid, mid):
+        mine = A.item(x)
+        if mine["to_all"] or [r["device"] for r in mine["recipients"]] != [bid]:
+            raise Fail(f"A's message {x} is not to B only: {mine}")
+    wait_until(lambda: delivery(A, tid, bid) == "delivered" and delivery(A, mid, bid) == "fetched", 30,
+               "A sees text delivered and file fetched")
+    time.sleep(3)
+    for x in (tid, mid):
+        if not lacks(F, x):
+            raise Fail(f"F has {x}")
+    code, out = F.cmd("download", mid, check=False)
+    if code == 0 or out["error"]["code"] != "not_found":
+        raise Fail(f"F `download` of B's file: {code} {out}")
+    f_ids = {i["id"] for i in F.timeline()}
+    if f_ids & {tid, mid}:
+        raise Fail("F's timeline lists B's messages")
+    with_b = {i["id"] for i in A.cmd("timeline", "--with", "smoke-B")[1]["items"]}
+    with_f = {i["id"] for i in A.cmd("timeline", "--with", "smoke-F")[1]["items"]}
+    to_all = {i["id"] for i in A.cmd("timeline", "--to-all", "--limit", 500)[1]["items"]}
+    if not {tid, mid} <= with_b or {tid, mid} & (with_f | to_all):
+        raise Fail(f"scopes on A: with B {len(with_b)}, with F {len(with_f)}, to-all {len(to_all)}")
+    return ("text + 1 MiB file to B only (`--to` by name and by id prefix): B has both (hash equal), "
+            "A shows delivered / fetched for B; F has neither, `item` and `download` give not_found; "
+            "A's `timeline --with smoke-B` lists them, `--with smoke-F` and `--to-all` do not")
+
+
+def s11_from_recipient(ctx):
+    A, B, work = ctx["A"], ctx["B"], ctx["work"]
+    F = third(ctx)
+    bid, fid = B.device_id(), F.device_id()
+    F.cmd("set", "--auto-download-limit", "0")   # F downloads only when told to
+    try:
+        src = work / "src" / "shared.bin"
+        digest = random_file(src, 20 << 20)
+        since = time.time()
+        mid = A.cmd("send", str(src), "--to", "smoke-B", "--to", "smoke-F")[1]["ids"][0]
+        it = wait_done(B, mid, 300)
+        if sha256(it["local_path"]) != digest:
+            raise Fail("hash mismatch on B")
+        wait_until(lambda: has(F, mid) and F.item(mid)["state"] == "remote", 30, "F has the file message, not downloaded")
+        wait_until(lambda: delivery(A, mid, bid) == "fetched" and delivery(A, mid, fid) == "delivered", 30,
+                   "A: B fetched, F delivered")
+        aid = A.device_id()
+        A.stop()
+        wait_until(lambda: state_of(F, aid) == "offline", 30, "F sees A offline")
+        t = time.time()
+        F.cmd("download", mid, "--allow-relay", "--timeout", 300, timeout=330)
+        dt = time.time() - t
+        it = F.item(mid)
+        if it["state"] != "done" or sha256(it["local_path"]) != digest:
+            raise Fail(f"F's copy is wrong: {it}")
+        served = [e for e in B.evs("upload_progress", since)
+                  if e["item"] == mid and e["peer"] == fid and e["state"] == "done"]
+        if not served:
+            raise Fail("B did not report serving the file to F")
+    finally:
+        if A.proc is None:
+            A.start()
+        F.cmd("set", "--auto-download-limit", "none", check=False)
+    # F tells the author once they are connected again.
+    wait_until(lambda: delivery(A, mid, fid) == "fetched", 60, "A learns that F fetched the file")
+    return (f"20 MiB to B and F; B downloaded from A; A stopped; F downloaded from B in {dt:.1f}s "
+            f"(B reported the upload to F), hash equal; after A restarted its delivery to F became fetched")
+
+
+def s12_offline_recipient(ctx):
+    A, B = ctx["A"], ctx["B"]
+    bid = B.device_id()
+    B.stop()
+    try:
+        wait_until(lambda: state_of(A, bid) == "offline", 30, "A sees B offline")
+        tid = A.cmd("text", "while B is offline", "--to", "smoke-B")[1]["id"]
+        seen = [delivery(A, tid, bid)]
+        time.sleep(3)
+        seen.append(delivery(A, tid, bid))
+        if any(st not in ("waiting", "mailed") for st in seen):
+            raise Fail(f"delivery to an offline B: {seen}")
+    finally:
+        B.start()
+    t = time.time()
+    wait_until(lambda: delivery(A, tid, bid) == "delivered", 60, "delivered once B is back")
+    dt = time.time() - t
+    if B.item(tid)["text"] != "while B is offline":
+        raise Fail("B's copy differs")
+    return (f"B offline: A's delivery {' → '.join(seen)}; B back: delivered {dt:.1f}s after B's `run` was back up "
+            f"(no server in the smoke test, so never `mailed`)")
+
+
+def s13_delete(ctx):
+    A, B = ctx["A"], ctx["B"]
+    F = third(ctx)
+    fid = F.device_id()
+    m1 = A.cmd("text", "delete test: only here", "--to", "smoke-B", "--to", "smoke-F")[1]["id"]
+    wait_until(lambda: has(B, m1) and has(F, m1), 30, "B and F have m1")
+    out = B.cmd("delete", m1)[1]
+    if out["everywhere"] is not False or not lacks(B, m1):
+        raise Fail(f"B's local delete: {out}")
+    time.sleep(3)
+    if not (has(A, m1) and has(F, m1)):
+        raise Fail("`delete` on B removed the message elsewhere")
+    m2 = A.cmd("text", "delete test: everywhere", "--to", "smoke-B", "--to", "smoke-F")[1]["id"]
+    wait_until(lambda: has(B, m2) and has(F, m2), 30, "B and F have m2")
+    F.stop()
+    try:
+        wait_until(lambda: state_of(A, fid) == "offline", 30, "A sees F offline")
+        out = A.cmd("delete", m2, "--everywhere")[1]
+        if out["everywhere"] is not True or not lacks(A, m2):
+            raise Fail(f"A's delete --everywhere: {out}")
+        t = time.time()
+        wait_until(lambda: lacks(B, m2), 30, "B drops m2")
+        dt_b = time.time() - t
+    finally:
+        F.start()
+    t = time.time()
+    wait_until(lambda: lacks(F, m2), 60, "F (offline at the time) drops m2 once back")
+    dt_f = time.time() - t
+    if not has(F, m1) or not has(A, m1):
+        raise Fail("m1 (deleted on B only) disappeared from A or F")
+    return (f"`delete` on B: gone on B only (A and F keep it); `delete --everywhere` on A: gone on A, "
+            f"on B after {dt_b:.1f}s, on F (offline at the time) {dt_f:.1f}s after its `run` was back up")
+
+
 SCENARIOS = [
     ("1 pairing", s1_pairing), ("2 text", s2_text), ("3 big file", s3_big), ("4 resume", s4_resume),
     ("5 directory", s5_dir), ("6 policies", s6_policies), ("7 removal", s7_removal),
-    ("8 one-shot", s8_oneshot), ("9 leave", s9_leave),
+    ("8 one-shot", s8_oneshot), ("9 leave", s9_leave), ("10 to one device", s10_to_one),
+    ("11 from a recipient", s11_from_recipient), ("12 offline recipient", s12_offline_recipient),
+    ("13 delete", s13_delete),
 ]
 
 
@@ -530,7 +727,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--bin", default=str(DEFAULT_BIN))
     ap.add_argument("--big-mb", type=int, default=150)
-    ap.add_argument("--only", default="1,2,3,4,5,6,7,8,9")
+    ap.add_argument("--only", default=",".join(str(i) for i in range(1, 14)))
     ap.add_argument("--keep", action="store_true", help="keep the work directory")
     ap.add_argument("--work", help="work directory (default: a new temp dir)")
     args = ap.parse_args()
@@ -538,7 +735,7 @@ def main():
     work = Path(args.work) if args.work else Path(tempfile.mkdtemp(prefix="fb-smoke-"))
     work.mkdir(parents=True, exist_ok=True)
     log(f"binary {args.bin}; work dir {work}")
-    inst = {n: Instance(n, work, args.bin) for n in ("A", "B", "C", "E")}
+    inst = {n: Instance(n, work, args.bin) for n in ("A", "B", "C", "E", "F")}
     ctx = dict(inst, work=work, big_mb=args.big_mb)
     try:
         for n, i in inst.items():
@@ -560,8 +757,12 @@ def main():
                 if name.startswith("1 "):
                     break
                 for i in inst.values():  # make sure daemons are back for the next scenario
-                    if i.name in ("A", "B") and i.proc is None:
-                        i.start()
+                    wanted = i.name in ("A", "B") or (i.name == "F" and ctx.get("f_paired"))
+                    if wanted and i.proc is None:
+                        try:
+                            i.start()
+                        except Exception as e2:  # noqa: BLE001
+                            log(f"restarting {i.name}: {e2}")
     finally:
         for i in inst.values():
             try:

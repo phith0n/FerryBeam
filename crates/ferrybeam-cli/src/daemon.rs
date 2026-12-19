@@ -6,15 +6,17 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ferrybeam_core::{ErrorCode, Event, FileState, ItemId, Node, UploadState};
+use ferrybeam_core::{
+    DeliveryState, DeviceId, ErrorCode, Event, FileState, ItemId, Node, UploadState,
+};
 use serde_json::json;
 use tokio::sync::{mpsc, Notify};
 
 use crate::exec::{self, circle_human, Ctx, Note};
 use crate::ipc::{self, DaemonInfo, Handler, Reply, Request};
 use crate::output::{
-    conn_label, describe, exit, format_item, human_size, platform_str, short_item, state_label,
-    CliError,
+    conn_label, delivery_label, describe, exit, format_item, human_size, platform_str, short_item,
+    state_label, CliError,
 };
 
 /// Runs until Ctrl-C or `ferrybeam stop`.
@@ -153,6 +155,8 @@ pub async fn run(data_dir: &Path, json: bool) -> Result<(), CliError> {
 #[derive(Default)]
 struct Printer {
     seen: HashSet<ItemId>,
+    /// Last printed delivery states of this device's messages.
+    deliveries: HashMap<ItemId, Vec<(DeviceId, DeliveryState)>>,
     deleted: HashSet<ItemId>,
     progress: HashMap<ItemId, (FileState, Instant, u64)>,
     uploads: HashMap<u64, Instant>,
@@ -178,8 +182,32 @@ impl Printer {
         match ev {
             Event::TimelineChanged { item: Some(id) } => match node.item(*id) {
                 Ok(Some(it)) => {
+                    let states: Vec<(DeviceId, DeliveryState)> =
+                        it.deliveries.iter().map(|d| (d.device, d.state)).collect();
+                    let before = self.deliveries.insert(*id, states.clone());
                     if self.seen.insert(*id) {
                         println!("{now} 新条目 {}", format_item(&it));
+                    } else if it.is_mine {
+                        // Delivery states of this device's message moved.
+                        for (device, state) in &states {
+                            let old = before
+                                .as_ref()
+                                .and_then(|b| b.iter().find(|(d, _)| d == device))
+                                .map(|(_, s)| *s);
+                            if old != Some(*state) {
+                                let name = it
+                                    .recipients
+                                    .iter()
+                                    .find(|r| r.device == *device)
+                                    .map(|r| r.name.clone())
+                                    .unwrap_or_else(|| device.short());
+                                println!(
+                                    "{now} 投递 [{}] → {name}：{}",
+                                    short_item(id),
+                                    delivery_label(*state)
+                                );
+                            }
+                        }
                     }
                 }
                 Ok(None) => {

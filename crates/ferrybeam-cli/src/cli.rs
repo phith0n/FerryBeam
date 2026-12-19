@@ -97,20 +97,28 @@ pub enum Command {
         /// 文字内容，多个参数以空格连接
         #[arg(required = true, num_args = 1..)]
         text: Vec<String>,
+        /// 只发给这台设备（设备 ID、ID 前缀或名字；可重复）。不给 = 所有设备
+        #[arg(long = "to", value_name = "DEVICE")]
+        #[serde(default)]
+        to: Vec<String>,
     },
     /// 发送文件或目录（目录递归发送并保留结构）
     Send {
         /// 文件或目录
         #[arg(required = true, num_args = 1..)]
         paths: Vec<PathBuf>,
-        /// 临时模式：送达后固定在线多少秒（0 = 送达即退出）。不给时等到在线设备都下载完
+        /// 只发给这台设备（设备 ID、ID 前缀或名字；可重复）。不给 = 所有设备
+        #[arg(long = "to", value_name = "DEVICE")]
+        #[serde(default)]
+        to: Vec<String>,
+        /// 临时模式：送达后固定在线多少秒（0 = 送达即退出）。不给时等到接收设备都取走文件
         #[arg(long, value_name = "SECS")]
         linger: Option<u64>,
         /// 临时模式（未给 --linger 时）：没有任何设备在下载这些文件持续多少秒后退出
         #[arg(long, default_value_t = 15, value_name = "SECS")]
         idle_timeout: u64,
     },
-    /// 查看时间线（新的在前）
+    /// 查看时间线（新的在前）。不给范围 = 本机持有的全部消息
     Timeline {
         /// 条数（1–500）
         #[arg(long, default_value_t = 20)]
@@ -118,10 +126,18 @@ pub enum Command {
         /// 从这条之前开始（翻页）
         #[arg(long, value_name = "ITEM")]
         before: Option<String>,
+        /// 只看与这台设备的对话（不含发给所有设备的）：设备 ID、ID 前缀或名字
+        #[arg(long, value_name = "DEVICE", conflicts_with = "to_all")]
+        #[serde(default)]
+        with: Option<String>,
+        /// 只看发给"所有设备"的消息
+        #[arg(long)]
+        #[serde(default)]
+        to_all: bool,
     },
     /// 查看单个条目
     Item {
-        /// 条目 ID（完整形式或 前缀:序号）
+        /// 条目 ID（完整形式或短形式 作者前缀:短码）
         id: String,
     },
     /// 下载文件条目，默认等到完成
@@ -167,8 +183,8 @@ pub enum Command {
         #[arg(long)]
         dry_run: bool,
     },
-    /// 从 FerryBeam 删除这些条目保管的文件（条目保留）
-    DeleteLocal {
+    /// 从 FerryBeam 删除这些条目保管的文件（条目保留，收到的可以再下载）
+    DeleteStored {
         /// 条目 ID（可多个）
         #[arg(required = true, num_args = 1..)]
         ids: Vec<String>,
@@ -186,10 +202,14 @@ pub enum Command {
         #[arg(long)]
         deny: bool,
     },
-    /// 对全圈删除一个条目
+    /// 删除一个条目：默认只删本机；--everywhere 从这条消息的所有当事设备上删除
     Delete {
         /// 条目 ID
         id: String,
+        /// 同时从这条消息的作者和其他接收设备上删除（发送撤回）
+        #[arg(long)]
+        #[serde(default)]
+        everywhere: bool,
     },
     /// 查看设置
     Settings,
@@ -259,7 +279,7 @@ impl Command {
             }
             Command::Export { to, .. } => *to = std::path::absolute(&*to)?,
             Command::Download { to: Some(d), .. } => *d = std::path::absolute(&*d)?,
-            Command::Text { text } if text.len() == 1 && text[0] == "-" => {
+            Command::Text { text, .. } if text.len() == 1 && text[0] == "-" => {
                 let mut s = String::new();
                 std::io::Read::read_to_string(&mut std::io::stdin(), &mut s)?;
                 let trimmed = s.strip_suffix('\n').unwrap_or(&s);

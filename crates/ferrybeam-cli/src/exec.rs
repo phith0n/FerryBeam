@@ -2,23 +2,23 @@
 //! long-running `run` process (for requests from the local channel) and by
 //! one-shot commands that start a temporary node.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::Path;
 use std::str::FromStr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ferrybeam_core::{
-    ConnState, DeviceId, ErrorCode, Event, FileState, ItemContent, ItemId, Node, RelayChoice,
-    RelayPolicy, TimelineItem, UploadState,
+    ConnState, DeliveryState, DeviceId, ErrorCode, Event, FileState, ItemContent, ItemId, Node,
+    RelayChoice, RelayPolicy, Scope, SendTo, TimelineItem, UploadState,
 };
 use serde_json::{json, Value};
 use tokio::sync::Notify;
 
 use crate::cli::{parse_limit, Command};
 use crate::output::{
-    conn_label, enum_str, exit, format_item, human_size, platform_str, short_item, state_label,
-    CliError, Output,
+    conn_label, enum_str, exit, format_item, human_size, platform_str, recipients_human,
+    short_item, state_label, CliError, Output, ShortItem,
 };
 
 /// Message emitted while a command runs.
@@ -63,20 +63,21 @@ fn needs_daemon(what: &str) -> CliError {
     )
 }
 
-/// Waits for delivery in one-shot mode. `None` = not waited (long-running
-/// process, or no other member).
-async fn deliver(node: &Node, ctx: &Ctx) -> Result<Option<bool>, CliError> {
+/// Waits in one-shot mode until the other members have this device's
+/// ledger (membership changes, device info). `None` = not waited
+/// (long-running process, or no other member).
+async fn ledger_sync(node: &Node, ctx: &Ctx) -> Result<Option<bool>, CliError> {
     if ctx.daemon {
         return Ok(None);
     }
     if node.circle()?.members.len() <= 1 {
         return Ok(None);
     }
-    ctx.progress("等待送达在线设备…");
+    ctx.progress("等待在线设备同步…");
     let ok = node.wait_synced(ctx.sync_timeout).await;
     if !ok {
         ctx.progress(format!(
-            "提示：{} 秒内未能确认送达（对端可能离线）；内容已保存，下次连上时自动同步",
+            "提示：{} 秒内未能确认同步（对端可能离线）；已保存，下次连上时自动同步",
             ctx.sync_timeout.as_secs()
         ));
     }
@@ -85,38 +86,55 @@ async fn deliver(node: &Node, ctx: &Ctx) -> Result<Option<bool>, CliError> {
 
 fn synced_note(s: Option<bool>) -> &'static str {
     match s {
-        Some(true) => "，已送达在线设备",
-        Some(false) => "，尚未确认送达",
+        Some(true) => "，已同步到在线设备",
+        Some(false) => "，尚未确认同步",
         None => "",
     }
 }
 
-/// Resolves an item id: full `<64 hex>:<seq>`, or `<hex prefix>:<seq>`
-/// matched against the recent timeline.
+/// Waits in one-shot mode until every delivery of these messages left
+/// `waiting` (`Node::wait_delivered`). `None` = not waited (long-running
+/// process, which keeps delivering).
+async fn wait_delivery(node: &Node, ctx: &Ctx, ids: &[ItemId]) -> Option<bool> {
+    if ctx.daemon || ids.is_empty() {
+        return None;
+    }
+    ctx.progress("等待送达接收设备…");
+    let ok = node.wait_delivered(ids.to_vec(), ctx.sync_timeout).await;
+    if !ok {
+        ctx.progress(format!(
+            "提示：{} 秒内没能交给每台接收设备（对方可能离线）；消息已保存，本机下次在线时继续投递",
+            ctx.sync_timeout.as_secs()
+        ));
+    }
+    Some(ok)
+}
+
+fn delivered_note(s: Option<bool>) -> &'static str {
+    match s {
+        Some(true) => "，已交给每台接收设备",
+        Some(false) => "，尚未交给每台接收设备",
+        None => "",
+    }
+}
+
+/// Resolves an item id: the full `<64 hex>:<stamp>`, or a short form
+/// `<author hex prefix>:<code>` (see [`short_item`]) matched against the
+/// recent timeline.
 pub fn resolve_item(node: &Node, s: &str) -> Result<ItemId, CliError> {
     if let Ok(id) = ItemId::from_str(s) {
         return Ok(id);
     }
-    let (prefix, seq) = s
-        .trim()
-        .split_once(':')
-        .ok_or_else(|| CliError::usage(format!("条目 ID 格式应为 <设备ID或其前缀>:<序号>：{s}")))?;
-    let prefix = prefix.to_ascii_lowercase();
-    let seq: u64 = seq
-        .parse()
-        .map_err(|_| CliError::usage(format!("条目序号不是数字：{s}")))?;
-    if prefix.is_empty() || !prefix.chars().all(|c| c.is_ascii_hexdigit()) {
-        return Err(CliError::usage(format!("条目 ID 前缀必须是十六进制：{s}")));
-    }
+    let short = ShortItem::parse(s).ok_or_else(|| {
+        CliError::usage(format!(
+            "条目 ID 应为完整形式 <设备 ID>:<序号>，或短形式 <设备 ID 前缀>:<短码>（timeline 里显示的那种）：{s}"
+        ))
+    })?;
     let mut found: Vec<ItemId> = Vec::new();
     let mut before = None;
     for _ in 0..20 {
-        let page = node.timeline(before, 500)?;
-        for it in &page {
-            if it.id.seq == seq && it.id.author.to_string().starts_with(&prefix) {
-                found.push(it.id);
-            }
-        }
+        let page = node.timeline(Scope::Everything, before, 500)?;
+        found.extend(page.iter().map(|it| it.id).filter(|id| short.matches(id)));
         match page.last() {
             Some(last) if page.len() == 500 => before = Some(last.id),
             _ => break,
@@ -130,43 +148,117 @@ pub fn resolve_item(node: &Node, s: &str) -> Result<ItemId, CliError> {
             format!("时间线里没有条目 {s}"),
             exit::FAILED,
         )),
+        n => {
+            let list = found
+                .iter()
+                .take(10)
+                .map(|id| format!("\n  {id}"))
+                .collect::<String>();
+            let more = if n > 10 {
+                format!("\n  …共 {n} 条")
+            } else {
+                String::new()
+            };
+            Err(CliError::usage(format!(
+                "条目 ID {s} 有歧义，可能是：{list}{more}\n请写完整 ID，或更长的前缀 / 短码"
+            )))
+        }
+    }
+}
+
+/// Picks one device out of `known` (id, name): the full id, a unique id
+/// prefix (at least 4 hex digits) or an exact name.
+pub fn pick_device(known: &[(DeviceId, String)], s: &str) -> Result<DeviceId, CliError> {
+    let t = s.trim();
+    if let Ok(id) = DeviceId::from_str(t) {
+        return Ok(id);
+    }
+    let lower = t.to_ascii_lowercase();
+    let by_prefix: Vec<&(DeviceId, String)> =
+        if lower.len() >= 4 && lower.chars().all(|c| c.is_ascii_hexdigit()) {
+            known
+                .iter()
+                .filter(|(id, _)| id.to_string().starts_with(&lower))
+                .collect()
+        } else {
+            Vec::new()
+        };
+    let mut candidates = if by_prefix.is_empty() {
+        known.iter().filter(|(_, name)| name == t).collect()
+    } else {
+        by_prefix
+    };
+    candidates.dedup_by_key(|(id, _)| *id);
+    let list = |devs: &[&(DeviceId, String)]| {
+        devs.iter()
+            .map(|(id, name)| format!("{name}（{}）", id.short()))
+            .collect::<Vec<_>>()
+            .join("、")
+    };
+    match candidates.len() {
+        1 => Ok(candidates[0].0),
+        0 => Err(CliError::new(
+            ErrorCode::NotMember.as_str(),
+            format!(
+                "没有设备 {s}；已知的设备：{}",
+                list(&known.iter().collect::<Vec<_>>())
+            ),
+            exit::FAILED,
+        )),
         _ => Err(CliError::usage(format!(
-            "条目 ID {s} 有歧义，请写更长的前缀"
+            "设备 {s} 有歧义：{}；请写 ID 或更长的 ID 前缀",
+            list(&candidates)
         ))),
     }
 }
 
-/// Resolves a device: full id, unique id prefix (≥ 4 hex) or exact name.
+fn members_of(node: &Node) -> Result<Vec<(DeviceId, String)>, CliError> {
+    Ok(node
+        .circle()?
+        .members
+        .into_iter()
+        .map(|m| (m.id, m.name))
+        .collect())
+}
+
+/// Resolves a member: full id, unique id prefix (≥ 4 hex) or exact name.
 pub fn resolve_device(node: &Node, s: &str) -> Result<DeviceId, CliError> {
-    if let Ok(id) = DeviceId::from_str(s) {
-        return Ok(id);
+    pick_device(&members_of(node)?, s)
+}
+
+/// Resolves the device of a conversation (`timeline --with`): another
+/// member, or a device this one still has messages with (removed devices
+/// included).
+fn resolve_peer(node: &Node, s: &str) -> Result<DeviceId, CliError> {
+    let me = node.device()?.id;
+    let mut known: Vec<(DeviceId, String)> = members_of(node)?
+        .into_iter()
+        .filter(|(id, _)| *id != me)
+        .collect();
+    for c in node.conversations()? {
+        if let Scope::With(id) = c.scope {
+            if !known.iter().any(|(k, _)| *k == id) {
+                known.push((id, c.name));
+            }
+        }
     }
-    let members = node.circle()?.members;
-    let lower = s.trim().to_ascii_lowercase();
-    let by_prefix: Vec<_> = if lower.len() >= 4 && lower.chars().all(|c| c.is_ascii_hexdigit()) {
-        members
-            .iter()
-            .filter(|m| m.id.to_string().starts_with(&lower))
-            .collect()
-    } else {
-        Vec::new()
-    };
-    let candidates = if by_prefix.is_empty() {
-        members.iter().filter(|m| m.name == s.trim()).collect()
-    } else {
-        by_prefix
-    };
-    match candidates.len() {
-        1 => Ok(candidates[0].id),
-        0 => Err(CliError::new(
-            ErrorCode::NotMember.as_str(),
-            format!("设备圈里没有设备 {s}"),
-            exit::FAILED,
-        )),
-        _ => Err(CliError::usage(format!(
-            "设备 {s} 有歧义，请使用更长的 ID 前缀"
-        ))),
+    pick_device(&known, s)
+}
+
+/// `--to` arguments: none = all devices.
+fn send_to(node: &Node, to: &[String]) -> Result<SendTo, CliError> {
+    if to.is_empty() {
+        return Ok(SendTo::All);
     }
+    let known = members_of(node)?;
+    let mut devices = Vec::new();
+    for t in to {
+        let id = pick_device(&known, t)?;
+        if !devices.contains(&id) {
+            devices.push(id);
+        }
+    }
+    Ok(SendTo::Devices(devices))
 }
 
 fn parse_policy(s: &str) -> Result<RelayPolicy, CliError> {
@@ -277,7 +369,7 @@ pub async fn execute(node: &Node, cmd: Command, ctx: &Ctx) -> R {
         Command::Join { ticket } => {
             ctx.progress("正在连接对方并等待对方确认…");
             node.join(&ticket).await?;
-            let synced = deliver(node, ctx).await?;
+            let synced = ledger_sync(node, ctx).await?;
             let circle = node.circle()?;
             let human = format!(
                 "已加入设备圈{}\n{}",
@@ -331,7 +423,7 @@ pub async fn execute(node: &Node, cmd: Command, ctx: &Ctx) -> R {
         }
         Command::Rename { name } => {
             node.rename(&name)?;
-            let synced = deliver(node, ctx).await?;
+            let synced = ledger_sync(node, ctx).await?;
             Ok(Output::new(
                 json!({ "name": name, "synced": synced }),
                 format!("本机已改名为 {name}{}", synced_note(synced)),
@@ -340,7 +432,7 @@ pub async fn execute(node: &Node, cmd: Command, ctx: &Ctx) -> R {
         Command::Remove { device } => {
             let id = resolve_device(node, &device)?;
             node.remove_member(id).await?;
-            let synced = deliver(node, ctx).await?;
+            let synced = ledger_sync(node, ctx).await?;
             Ok(Output::new(
                 json!({ "removed": id, "synced": synced }),
                 format!("已移除设备 {}{}", id.short(), synced_note(synced)),
@@ -365,23 +457,39 @@ pub async fn execute(node: &Node, cmd: Command, ctx: &Ctx) -> R {
                 human,
             ))
         }
-        Command::Text { text } => {
+        Command::Text { text, to } => {
             let text = text.join(" ");
-            let id = node.send_text(&text)?;
-            let synced = deliver(node, ctx).await?;
+            let to = send_to(node, &to)?;
+            let id = node.send_text(&text, to)?;
+            let delivered = wait_delivery(node, ctx, &[id]).await;
+            let mut human = format!("已发送 [{}]{}", short_item(&id), delivered_note(delivered));
+            if let Some(item) = node.item(id)? {
+                human.push_str(&format!("\n    {}", recipients_human(&item)));
+            }
             Ok(Output::new(
-                json!({ "id": id, "synced": synced }),
-                format!("已发送 [{}]{}", short_item(&id), synced_note(synced)),
+                json!({ "id": id, "delivered": delivered }),
+                human,
             ))
         }
         Command::Send {
             paths,
+            to,
             linger,
             idle_timeout,
-        } => send(node, ctx, paths, linger, idle_timeout).await,
-        Command::Timeline { limit, before } => {
+        } => send(node, ctx, paths, to, linger, idle_timeout).await,
+        Command::Timeline {
+            limit,
+            before,
+            with,
+            to_all,
+        } => {
+            let scope = match (with, to_all) {
+                (Some(d), _) => Scope::With(resolve_peer(node, &d)?),
+                (None, true) => Scope::All,
+                (None, false) => Scope::Everything,
+            };
             let before = before.map(|b| resolve_item(node, &b)).transpose()?;
-            let items = node.timeline(before, limit)?;
+            let items = node.timeline(scope, before, limit)?;
             let next = if items.len() == limit.clamp(1, 500) {
                 items.last().map(|i| i.id)
             } else {
@@ -480,7 +588,7 @@ pub async fn execute(node: &Node, cmd: Command, ctx: &Ctx) -> R {
                 cleanup_human(verb, &r),
             ))
         }
-        Command::DeleteLocal { ids } => {
+        Command::DeleteStored { ids } => {
             let ids = ids
                 .iter()
                 .map(|i| resolve_item(node, i))
@@ -511,14 +619,16 @@ pub async fn execute(node: &Node, cmd: Command, ctx: &Ctx) -> R {
                 },
             ))
         }
-        Command::Delete { id } => {
+        Command::Delete { id, everywhere } => {
             let id = resolve_item(node, &id)?;
-            node.delete(id)?;
-            let synced = deliver(node, ctx).await?;
-            Ok(Output::new(
-                json!({ "id": id, "synced": synced }),
-                format!("已删除 [{}]{}", short_item(&id), synced_note(synced)),
-            ))
+            if !everywhere {
+                node.delete(id)?;
+                return Ok(Output::new(
+                    json!({ "id": id, "everywhere": false, "delivered": null }),
+                    format!("已从本机删除 [{}]（其他设备上的不受影响）", short_item(&id)),
+                ));
+            }
+            delete_everywhere(node, ctx, id).await
         }
         Command::Settings => {
             let s = node.settings();
@@ -751,29 +861,18 @@ async fn send(
     node: &Node,
     ctx: &Ctx,
     paths: Vec<std::path::PathBuf>,
+    to: Vec<String>,
     linger: Option<u64>,
     idle_timeout: u64,
 ) -> R {
+    let to = send_to(node, &to)?;
     // Subscribe first so no upload event is missed.
     let mut events = node.events();
-    let ids = prepare_send(node, ctx, paths).await?;
-    let mut items: Vec<TimelineItem> = Vec::new();
-    for id in &ids {
-        if let Some(it) = node.item(*id)? {
-            items.push(it);
-        }
-    }
-    let total: u64 = items
-        .iter()
-        .map(|i| match &i.content {
-            ItemContent::File(f) => f.size,
-            _ => 0,
-        })
-        .sum();
-    let synced = deliver(node, ctx).await?;
+    let ids = prepare_send(node, ctx, paths, to).await?;
+    let delivered = wait_delivery(node, ctx, &ids).await;
     let mut all_downloaded = None;
-    if !ctx.daemon && synced.is_some() {
-        // Sender must stay online while others download.
+    if !ctx.daemon {
+        // The sender must stay online while the recipients download.
         match linger {
             Some(0) => {}
             Some(secs) => {
@@ -785,10 +884,10 @@ async fn send(
             }
             None => {
                 all_downloaded = Some(
-                    wait_uploads(
+                    wait_fetched(
                         node,
                         ctx,
-                        &items,
+                        &ids,
                         &mut events,
                         Duration::from_secs(idle_timeout),
                     )
@@ -797,29 +896,115 @@ async fn send(
             }
         }
     }
+    // Read the items last: their delivery states are part of the result.
+    let mut items: Vec<TimelineItem> = Vec::new();
+    for id in &ids {
+        if let Some(it) = node.item(*id)? {
+            items.push(it);
+        }
+    }
+    let total: u64 = items.iter().filter_map(file_of).map(|f| f.size).sum();
     let mut human = format!(
         "已发送 {} 个文件，共 {}{}",
         ids.len(),
         human_size(total),
-        synced_note(synced)
+        delivered_note(delivered)
     );
     match all_downloaded {
-        Some(true) => human.push_str("，在线设备均已下载完"),
-        Some(false) => human.push_str("，部分在线设备尚未下载完"),
+        Some(true) => human.push_str("，接收设备均已取走文件"),
+        Some(false) => human.push_str("，还有接收设备没取走文件"),
         None => {}
     }
     for it in &items {
-        human.push_str(&format!(
-            "
-  {}",
-            format_item(it)
-        ));
+        human.push_str(&format!("\n  {}", format_item(it).replace('\n', "\n  ")));
     }
     Ok(Output::new(
-        json!({ "ids": ids, "items": to_value(&items), "total_bytes": total, "synced": synced,
+        json!({ "ids": ids, "items": to_value(&items), "total_bytes": total, "delivered": delivered,
                 "all_downloaded": all_downloaded }),
         human,
     ))
+}
+
+/// `delete --everywhere`: deletes here and sends a retraction to the other
+/// devices involved. One-shot mode waits for the retraction to be handed
+/// over (see [`find_retraction`]).
+async fn delete_everywhere(node: &Node, ctx: &Ctx, id: ItemId) -> R {
+    let item = node.item(id)?.ok_or_else(|| not_found(&id))?;
+    let members: Vec<DeviceId> = node.circle()?.members.iter().map(|m| m.id).collect();
+    let me = node.device()?.id;
+    let others: Vec<String> = std::iter::once((item.id.author, item.author_name.clone()))
+        .chain(item.recipients.iter().map(|r| (r.device, r.name.clone())))
+        .filter(|(d, _)| *d != me && members.contains(d))
+        .map(|(_, n)| n)
+        .collect();
+    let t0 = ferrybeam_core::hlc::wall_ms();
+    node.delete_everywhere(id)?;
+    let t1 = ferrybeam_core::hlc::wall_ms();
+    let mut delivered = None;
+    if !ctx.daemon && !others.is_empty() {
+        match find_retraction(node, t0, t1).await {
+            Some(r) => {
+                ctx.progress("等待撤回送达其他当事设备…");
+                let ok = node.wait_delivered(vec![r], ctx.sync_timeout).await;
+                if !ok {
+                    ctx.progress(format!(
+                        "提示：{} 秒内没能把撤回交给每台当事设备（对方可能离线）；撤回已保存，本机下次在线时继续投递",
+                        ctx.sync_timeout.as_secs()
+                    ));
+                }
+                delivered = Some(ok);
+            }
+            None => ctx.progress("提示：无法确认撤回是否送达；撤回已保存，本机在线时会投递"),
+        }
+    }
+    let human = if others.is_empty() {
+        format!(
+            "已删除 [{}]（没有其他在册的当事设备需要通知）",
+            short_item(&id)
+        )
+    } else {
+        format!(
+            "已删除 [{}]，并向 {} 发出撤回{}",
+            short_item(&id),
+            others.join("、"),
+            delivered_note(delivered)
+        )
+    };
+    Ok(Output::new(
+        json!({ "id": id, "everywhere": true, "delivered": delivered }),
+        human,
+    ))
+}
+
+/// The id of the retraction `delete_everywhere` just wrote between the wall
+/// clock times `t0` and `t1` (ms).
+///
+/// The core does not return it, and retractions are not timeline items.
+/// Its stamp is the next tick of this device's clock, `t << 16` for some
+/// `t` in `t0..=t1` unless the clock was ahead of the wall clock. A
+/// candidate counts only when this device has a message with that stamp
+/// that is still `waiting` right now, which a retraction written a moment
+/// ago is and nothing else written in that window (one-shot process) is.
+/// `None` when no candidate qualifies (the clock was ahead): not waited.
+async fn find_retraction(node: &Node, t0: u64, t1: u64) -> Option<ItemId> {
+    use ferrybeam_core::hlc::compose;
+    let me = node.device().ok()?.id;
+    if t1 < t0 || t1 - t0 > 2_000 {
+        return None;
+    }
+    for ms in (t0.saturating_sub(1)..=t1 + 1).rev() {
+        for counter in 0..4u16 {
+            let id = ItemId {
+                author: me,
+                seq: compose(ms, counter),
+            };
+            // `wait_delivered` with no time left answers "nothing waiting".
+            if !node.wait_delivered(vec![id], Duration::ZERO).await {
+                return Some(id);
+            }
+        }
+    }
+    None
 }
 
 /// Runs `send_files`, reporting its hashing phase (`send_preparing`
@@ -828,9 +1013,10 @@ async fn prepare_send(
     node: &Node,
     ctx: &Ctx,
     paths: Vec<std::path::PathBuf>,
+    to: SendTo,
 ) -> Result<Vec<ItemId>, CliError> {
     let mut events = node.events();
-    let fut = node.send_files(paths);
+    let fut = node.send_files(paths, to);
     tokio::pin!(fut);
     let mut mine: Option<u64> = None;
     let mut last = Instant::now() - Duration::from_secs(60);
@@ -885,123 +1071,140 @@ async fn prepare_send(
     }
 }
 
-/// One-shot `send`: stays online until every member that is online has
-/// downloaded every sent file (`true`), or until no upload of these files
-/// has been active for `idle` / Ctrl-C (`false`).
-/// Who still has to download what, for the one-shot `send`.
-///
-/// Only a finished upload (`UploadProgress` with `Done`) takes a file off a
-/// device's list. A device going offline does *not* count as finished: right
-/// after a one-shot process starts, the receiver's session is often replaced
-/// (both sides dial, one duplicate is closed), which reports the receiver
-/// offline for a moment before it starts downloading. Treating that as
-/// "done" made the sender exit early with `all_downloaded=true` while
-/// nothing had been delivered. A device that really went away is left to
-/// the idle timeout, and the result is then `false`.
-struct DeliveryWait {
-    pending: HashMap<DeviceId, (String, HashSet<ItemId>)>,
+/// Where the deliveries of a one-shot `send` stand.
+#[derive(Debug, PartialEq, Eq)]
+struct FetchStatus {
+    /// No delivery can make progress any more.
+    finished: bool,
+    /// Every delivery is `fetched`.
+    all_fetched: bool,
+    /// Recipients with a delivery that can still progress (names, sorted,
+    /// no duplicates).
+    waiting_for: Vec<String>,
 }
 
-impl DeliveryWait {
-    fn new(devices: impl IntoIterator<Item = (DeviceId, String)>, items: &[ItemId]) -> Self {
-        DeliveryWait {
-            pending: devices
-                .into_iter()
-                .map(|(id, name)| (id, (name, items.iter().copied().collect())))
-                .collect(),
-        }
-    }
-
-    /// Takes in one core event.
-    fn apply(&mut self, event: &Event) {
-        if let Event::UploadProgress {
-            item,
-            peer,
-            state: UploadState::Done,
-            ..
-        } = event
-        {
-            if let Some((_, items)) = self.pending.get_mut(peer) {
-                items.remove(item);
+/// Judges the deliveries (recipient name, state) of the sent files.
+/// `waiting` / `mailed` / `delivered` can still become `fetched`;
+/// `expired` / `cancelled` / `refused` cannot.
+fn fetch_status(deliveries: impl IntoIterator<Item = (String, DeliveryState)>) -> FetchStatus {
+    let mut all_fetched = true;
+    let mut waiting_for = Vec::new();
+    for (name, state) in deliveries {
+        match state {
+            DeliveryState::Fetched => {}
+            DeliveryState::Waiting | DeliveryState::Mailed | DeliveryState::Delivered => {
+                all_fetched = false;
+                waiting_for.push(name);
             }
-            self.pending.retain(|_, (_, items)| !items.is_empty());
+            DeliveryState::Expired | DeliveryState::Cancelled | DeliveryState::Refused => {
+                all_fetched = false;
+            }
         }
     }
-
-    fn finished(&self) -> bool {
-        self.pending.is_empty()
-    }
-
-    fn name_of(&self, peer: &DeviceId) -> Option<String> {
-        self.pending.get(peer).map(|(n, _)| n.clone())
-    }
-
-    fn waiting_for(&self) -> Vec<String> {
-        self.pending.values().map(|(n, _)| n.clone()).collect()
+    waiting_for.sort();
+    waiting_for.dedup();
+    FetchStatus {
+        finished: waiting_for.is_empty(),
+        all_fetched,
+        waiting_for,
     }
 }
 
-async fn wait_uploads(
+/// The (recipient name, state) of every delivery of these items; a
+/// message deleted meanwhile counts as one delivery that cannot progress.
+fn deliveries_of(node: &Node, ids: &[ItemId]) -> Result<Vec<(String, DeliveryState)>, CliError> {
+    let mut out = Vec::new();
+    for id in ids {
+        match node.item(*id)? {
+            Some(item) => {
+                for d in &item.deliveries {
+                    let name = item
+                        .recipients
+                        .iter()
+                        .find(|r| r.device == d.device)
+                        .map(|r| r.name.clone())
+                        .unwrap_or_else(|| d.device.short());
+                    out.push((name, d.state));
+                }
+            }
+            None => out.push((String::new(), DeliveryState::Cancelled)),
+        }
+    }
+    Ok(out)
+}
+
+/// One-shot `send`: stays online until every recipient has fetched every
+/// file (each delivery `fetched`: `true`), until no delivery can progress
+/// any more (`false`), or until nothing happened to these files for
+/// `idle` (no upload running, no delivery state change) / Ctrl-C
+/// (`false`). A recipient that fetches a file from another recipient
+/// reports it to this device (`file_done`), which also makes it `fetched`.
+async fn wait_fetched(
     node: &Node,
     ctx: &Ctx,
-    items: &[TimelineItem],
+    ids: &[ItemId],
     events: &mut ferrybeam_core::EventStream,
     idle: Duration,
 ) -> Result<bool, CliError> {
-    let names: HashMap<ItemId, String> = items
-        .iter()
-        .map(|i| {
-            let n = file_of(i).map(|f| f.rel_path.clone().unwrap_or_else(|| f.name.clone()));
-            (i.id, n.unwrap_or_default())
-        })
-        .collect();
-    let ids: Vec<ItemId> = names.keys().copied().collect();
-    let mut wait = DeliveryWait::new(
-        node.circle()?
-            .members
-            .into_iter()
-            .filter(|m| !m.is_self && m.state != ConnState::Offline)
-            .map(|m| (m.id, m.name)),
-        &ids,
-    );
-    if wait.finished() {
-        return Ok(false);
+    let mut names: HashMap<ItemId, String> = HashMap::new();
+    let mut peers: HashMap<DeviceId, String> = HashMap::new();
+    for id in ids {
+        if let Some(it) = node.item(*id)? {
+            for r in &it.recipients {
+                peers.insert(r.device, r.name.clone());
+            }
+            if let Some(f) = file_of(&it) {
+                names.insert(*id, f.rel_path.clone().unwrap_or_else(|| f.name.clone()));
+            }
+        }
     }
-    ctx.progress("保持在线，等在线设备下载完（Ctrl-C 退出）…");
+    let mut last = deliveries_of(node, ids)?;
+    let status = fetch_status(last.clone());
+    if status.finished {
+        return Ok(status.all_fetched);
+    }
+    ctx.progress(format!(
+        "保持在线，等接收设备取走文件：{}（Ctrl-C 退出）…",
+        status.waiting_for.join("、")
+    ));
     let mut last_activity = Instant::now();
     let mut last_print: HashMap<u64, Instant> = HashMap::new();
     loop {
-        if wait.finished() {
-            return Ok(true);
+        let now = deliveries_of(node, ids)?;
+        if now != last {
+            last_activity = Instant::now();
+            last = now;
+        }
+        let status = fetch_status(last.clone());
+        if status.finished {
+            return Ok(status.all_fetched);
         }
         if node.uploads().iter().any(|u| names.contains_key(&u.item)) {
             last_activity = Instant::now();
         } else if last_activity.elapsed() >= idle {
             ctx.progress(format!(
-                "{} 秒内没有设备在下载，退出（尚未下载完：{}）",
+                "{} 秒内没有设备在下载，退出（尚未取走：{}）",
                 idle.as_secs(),
-                wait.waiting_for().join("、")
+                status.waiting_for.join("、")
             ));
             return Ok(false);
         }
         tokio::select! {
             ev = events.recv() => match ev {
-                Some(ev) => {
-                    if let Event::UploadProgress { upload_id, item, peer, state, bytes_sent, total, path } = &ev {
-                        if let Some(name) = names.get(item) {
-                            last_activity = Instant::now();
-                            let due = last_print
-                                .get(upload_id)
-                                .is_none_or(|t| t.elapsed() >= Duration::from_secs(2));
-                            if due || *state != UploadState::Sending {
-                                last_print.insert(*upload_id, Instant::now());
-                                let to = wait.name_of(peer).unwrap_or_else(|| peer.short());
-                                ctx.progress(upload_line(name, &to, *state, *bytes_sent, *total, *path));
-                            }
+                Some(Event::UploadProgress { upload_id, item, peer, state, bytes_sent, total, path }) => {
+                    if let Some(name) = names.get(&item) {
+                        last_activity = Instant::now();
+                        let due = last_print
+                            .get(&upload_id)
+                            .is_none_or(|t| t.elapsed() >= Duration::from_secs(2));
+                        if due || state != UploadState::Sending {
+                            last_print.insert(upload_id, Instant::now());
+                            let to = peers.get(&peer).cloned().unwrap_or_else(|| peer.short());
+                            ctx.progress(upload_line(name, &to, state, bytes_sent, total, path));
                         }
                     }
-                    wait.apply(&ev);
                 }
+                Some(_) => {}
                 None => return Ok(false),
             },
             _ = tokio::time::sleep(Duration::from_millis(500)) => {}
@@ -1191,57 +1394,74 @@ async fn download(
 mod tests {
     use super::*;
 
-    fn upload_done(item: ItemId, peer: DeviceId) -> Event {
-        Event::UploadProgress {
-            upload_id: 1,
-            item,
-            peer,
-            state: UploadState::Done,
-            bytes_sent: 10,
-            total: 10,
-            path: ConnState::Direct,
+    fn st(v: &[(&str, DeliveryState)]) -> FetchStatus {
+        fetch_status(v.iter().map(|(n, s)| (n.to_string(), *s)))
+    }
+
+    #[test]
+    fn send_waits_until_every_recipient_fetched() {
+        use DeliveryState::*;
+        // Delivered is not fetched: still waiting for B.
+        let s = st(&[("B", Delivered), ("C", Fetched)]);
+        assert!(!s.finished && !s.all_fetched);
+        assert_eq!(s.waiting_for, vec!["B".to_string()]);
+        // Two files, B has one of them: B once in the list.
+        let s = st(&[("B", Fetched), ("B", Waiting), ("C", Mailed)]);
+        assert_eq!(s.waiting_for, vec!["B".to_string(), "C".to_string()]);
+        let s = st(&[("B", Fetched), ("C", Fetched)]);
+        assert_eq!(
+            s,
+            FetchStatus {
+                finished: true,
+                all_fetched: true,
+                waiting_for: vec![]
+            }
+        );
+    }
+
+    #[test]
+    fn deliveries_that_cannot_progress_end_the_wait_unsuccessfully() {
+        use DeliveryState::*;
+        for dead in [Expired, Cancelled, Refused] {
+            let s = st(&[("B", Fetched), ("C", dead)]);
+            assert!(s.finished && !s.all_fetched, "{dead:?}");
         }
+        // ... but only once nothing else can progress.
+        let s = st(&[("B", Delivered), ("C", Cancelled)]);
+        assert!(!s.finished);
+    }
+
+    fn dev(b: u8) -> DeviceId {
+        DeviceId::from_bytes([b; 32])
     }
 
     #[test]
-    fn a_receiver_going_offline_is_not_a_delivery() {
-        let b = DeviceId::from_bytes([2; 32]);
-        let item = ItemId {
-            author: DeviceId::from_bytes([1; 32]),
-            seq: 4,
-        };
-        let mut wait = DeliveryWait::new([(b, "B".to_string())], &[item]);
-        // What a one-shot sender sees right after it starts: the receiver's
-        // session is replaced and reported offline before any download.
-        wait.apply(&Event::PeerState {
-            device: b,
-            state: ConnState::Offline,
-        });
-        assert!(!wait.finished(), "offline must not count as downloaded");
-        wait.apply(&Event::PeerState {
-            device: b,
-            state: ConnState::Direct,
-        });
-        assert!(!wait.finished());
-        wait.apply(&upload_done(item, b));
-        assert!(wait.finished());
-    }
-
-    #[test]
-    fn every_device_must_finish_every_file() {
-        let author = DeviceId::from_bytes([1; 32]);
-        let (b, c) = (DeviceId::from_bytes([2; 32]), DeviceId::from_bytes([3; 32]));
-        let (one, two) = (ItemId { author, seq: 1 }, ItemId { author, seq: 2 });
-        let mut wait = DeliveryWait::new([(b, "B".into()), (c, "C".into())], &[one, two]);
-        wait.apply(&upload_done(one, b));
-        wait.apply(&upload_done(two, b));
-        assert!(!wait.finished());
-        assert_eq!(wait.waiting_for(), vec!["C".to_string()]);
-        // A device that is not waited for changes nothing.
-        wait.apply(&upload_done(one, DeviceId::from_bytes([9; 32])));
-        wait.apply(&upload_done(one, c));
-        assert!(!wait.finished());
-        wait.apply(&upload_done(two, c));
-        assert!(wait.finished());
+    fn devices_by_id_prefix_or_name() {
+        let known = vec![
+            (dev(0xab), "laptop".to_string()),
+            (dev(0xac), "phone".to_string()),
+            (dev(0x12), "phone".to_string()),
+        ];
+        assert_eq!(pick_device(&known, "laptop").unwrap(), dev(0xab));
+        assert_eq!(pick_device(&known, "abab").unwrap(), dev(0xab));
+        assert_eq!(pick_device(&known, "ACAC").unwrap(), dev(0xac));
+        assert_eq!(
+            pick_device(&known, &dev(0x12).to_string()).unwrap(),
+            dev(0x12)
+        );
+        // The same name twice: ambiguous, both listed.
+        let e = pick_device(&known, "phone").unwrap_err();
+        assert_eq!(e.code, "usage");
+        assert!(
+            e.message.contains("acacacac") && e.message.contains("12121212"),
+            "{}",
+            e.message
+        );
+        // Too short a prefix is taken as a name.
+        let e = pick_device(&known, "ab").unwrap_err();
+        assert_eq!(e.code, "not_member");
+        assert!(e.message.contains("laptop"), "{}", e.message);
+        let e = pick_device(&known, "tablet").unwrap_err();
+        assert_eq!((e.code.as_str(), e.exit), ("not_member", exit::FAILED));
     }
 }

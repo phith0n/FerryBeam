@@ -2,7 +2,9 @@
 
 use std::fmt;
 
-use ferrybeam_core::{ConnState, ErrorCode, FileState, ItemContent, Platform, TimelineItem};
+use ferrybeam_core::{
+    ConnState, DeliveryState, ErrorCode, FileState, ItemContent, ItemId, Platform, TimelineItem,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -115,6 +117,9 @@ pub fn describe(code: ErrorCode) -> &'static str {
         ErrorCode::PairingUnreachable => "连不上票据里的设备",
         ErrorCode::AlreadyInCircle => "本机已在一个多设备的圈里，请先 ferrybeam leave",
         ErrorCode::NotMember => "该设备不是设备圈成员",
+        ErrorCode::NoRecipients => {
+            "没有可发的设备：本机还没有配对其他设备，或接收名单里只有本机"
+        }
         ErrorCode::NotFound => "找不到该条目或请求",
         ErrorCode::InvalidState => "当前状态不能执行这个操作",
         ErrorCode::DataDirLocked => "数据目录正被另一个进程使用",
@@ -215,10 +220,134 @@ pub fn human_time(ms: u64) -> String {
     }
 }
 
-/// Short display form of an item id: `<author 10 hex>:<seq>`; accepted back
-/// by every command that takes an item id.
-pub fn short_item(id: &ferrybeam_core::ItemId) -> String {
-    format!("{}:{}", id.author.short(), id.seq)
+/// Digits of the send time (Unix milliseconds) shown in a short item id.
+pub const SHORT_MS_DIGITS: usize = 7;
+
+/// Short display form of an item id, accepted back by every command that
+/// takes an item id: `<author, first 8 hex>:<code>`.
+///
+/// The code is the last [`SHORT_MS_DIGITS`] digits of the send time in Unix
+/// milliseconds (the upper 48 bits of the stamp), followed by `.<n>` when
+/// the stamp's counter (lower 16 bits) is not zero, i.e. for the second,
+/// third, ... message of the same millisecond (files of one `send`).
+///
+/// A plain decimal suffix of the stamp is not used: the stamp is
+/// `ms << 16 | counter`, so its last 6 decimal digits repeat every 15.6
+/// seconds of send time.
+pub fn short_item(id: &ItemId) -> String {
+    format!("{}:{}", id.author.short(), short_code(id.seq))
+}
+
+/// The part after the colon of [`short_item`].
+pub fn short_code(stamp: u64) -> String {
+    let ms = (stamp >> 16).to_string();
+    let tail = &ms[ms.len().saturating_sub(SHORT_MS_DIGITS)..];
+    match stamp & 0xffff {
+        0 => tail.to_string(),
+        n => format!("{tail}.{n}"),
+    }
+}
+
+/// A parsed short item id (see [`short_item`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShortItem {
+    /// Lowercase hex prefix of the author.
+    pub author: String,
+    /// What follows the colon.
+    pub code: ShortCode,
+}
+
+/// The part after the colon of a short item id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ShortCode {
+    /// The whole stamp (more than 13 digits, as in the full id).
+    Stamp(u64),
+    /// A suffix of the send time in milliseconds, and the counter (0 when
+    /// not written).
+    Ms {
+        /// Decimal digits the millisecond time ends with.
+        suffix: String,
+        /// The stamp's counter.
+        counter: u64,
+    },
+}
+
+impl ShortItem {
+    /// Parses `<hex prefix>:<code>`; `None` when it has another form.
+    pub fn parse(s: &str) -> Option<ShortItem> {
+        let (author, code) = s.trim().split_once(':')?;
+        let author = author.to_ascii_lowercase();
+        if author.is_empty() || author.len() > 64 || !author.chars().all(|c| c.is_ascii_hexdigit())
+        {
+            return None;
+        }
+        let digits = |t: &str| !t.is_empty() && t.chars().all(|c| c.is_ascii_digit());
+        let code = match code.split_once('.') {
+            None if digits(code) && code.len() > 13 => ShortCode::Stamp(code.parse().ok()?),
+            None if digits(code) => ShortCode::Ms {
+                suffix: code.to_string(),
+                counter: 0,
+            },
+            Some((ms, n)) if digits(ms) && ms.len() <= 13 && digits(n) => ShortCode::Ms {
+                suffix: ms.to_string(),
+                counter: n.parse().ok()?,
+            },
+            _ => return None,
+        };
+        Some(ShortItem { author, code })
+    }
+
+    /// True when `id` has this short form.
+    pub fn matches(&self, id: &ItemId) -> bool {
+        if !id.author.to_string().starts_with(&self.author) {
+            return false;
+        }
+        match &self.code {
+            ShortCode::Stamp(s) => id.seq == *s,
+            ShortCode::Ms { suffix, counter } => {
+                id.seq & 0xffff == *counter && (id.seq >> 16).to_string().ends_with(suffix.as_str())
+            }
+        }
+    }
+}
+
+/// Chinese label of a delivery state (the CLI keeps the technical terms).
+pub fn delivery_label(s: DeliveryState) -> &'static str {
+    match s {
+        DeliveryState::Waiting => "等待（对方不在线，未送出）",
+        DeliveryState::Mailed => "已进对方信箱",
+        DeliveryState::Delivered => "已送达",
+        DeliveryState::Fetched => "已取走文件",
+        DeliveryState::Expired => "已过期，未送达",
+        DeliveryState::Cancelled => "已取消",
+        DeliveryState::Refused => "被拒收",
+    }
+}
+
+/// Who a message went to and, for this device's messages, how far it got
+/// to each recipient: `发给所有设备：B（已送达）、C（等待…）`.
+pub fn recipients_human(item: &TimelineItem) -> String {
+    let parts: Vec<String> = item
+        .recipients
+        .iter()
+        .map(|r| {
+            let name = if r.is_self {
+                "本机".to_string()
+            } else {
+                r.name.clone()
+            };
+            match item.deliveries.iter().find(|d| d.device == r.device) {
+                Some(d) => format!("{name}（{}）", delivery_label(d.state)),
+                None => name,
+            }
+        })
+        .collect();
+    let to = if item.to_all {
+        "发给所有设备"
+    } else {
+        "发给"
+    };
+    format!("{to}：{}", parts.join("、"))
 }
 
 /// One timeline line for humans.
@@ -234,8 +363,9 @@ pub fn format_item(item: &TimelineItem) -> String {
         human_time(item.timestamp_ms),
         who
     );
+    let to = recipients_human(item);
     match &item.content {
-        ItemContent::Text { text } => format!("{head}：{text}"),
+        ItemContent::Text { text } => format!("{head}：{text}\n    {to}"),
         ItemContent::File(f) => {
             let name = f.rel_path.as_deref().unwrap_or(&f.name);
             let mut s = format!(
@@ -264,6 +394,7 @@ pub fn format_item(item: &TimelineItem) -> String {
             if let Some(code) = f.error_code {
                 s.push_str(&format!("（{}：{}）", code.as_str(), describe(code)));
             }
+            s.push_str(&format!("\n    {to}"));
             s
         }
     }
@@ -278,6 +409,49 @@ mod tests {
         assert_eq!(human_size(0), "0 B");
         assert_eq!(human_size(1536), "1.5 KiB");
         assert_eq!(human_size(150 << 20), "150.0 MiB");
+    }
+
+    fn id(stamp: u64) -> ItemId {
+        ItemId {
+            author: ferrybeam_core::DeviceId::from_bytes([0xab; 32]),
+            seq: stamp,
+        }
+    }
+
+    #[test]
+    fn short_item_ids() {
+        // First message of a millisecond, and the third one.
+        let a = id(1794730797073 << 16);
+        assert_eq!(short_item(&a), "abababab:0797073");
+        let b = id((1794730797073 << 16) | 2);
+        assert_eq!(short_item(&b), "abababab:0797073.2");
+        let full_a = format!("ab:{}", a.seq);
+        let full_b = format!("ab:{}", b.seq);
+        for (s, want_a, want_b) in [
+            ("abababab:0797073", true, false),
+            ("ab:797073", true, false),
+            ("AB:73", true, false),
+            ("abababab:0797073.2", false, true),
+            ("ab:3.2", false, true),
+            ("ab:0797073.0", true, false),
+            (full_a.as_str(), true, false),
+            (full_b.as_str(), false, true),
+            ("cd:0797073", false, false),
+            ("ab:0797074", false, false),
+        ] {
+            let p = ShortItem::parse(s).unwrap_or_else(|| panic!("{s} parses"));
+            assert_eq!((p.matches(&a), p.matches(&b)), (want_a, want_b), "{s}");
+        }
+        for bad in [
+            "", "ab", ":1", "xy:1", "ab:", "ab:1x", "ab:1.", "ab:.1", "ab:1.2.3",
+        ] {
+            assert!(ShortItem::parse(bad).is_none(), "{bad:?}");
+        }
+        // Stamps 15.625 s apart share their last 6 decimal digits; their
+        // short forms differ.
+        let c = id((1794730797073 + 15625) << 16);
+        assert_eq!(a.seq % 1_000_000, c.seq % 1_000_000);
+        assert_ne!(short_item(&a), short_item(&c));
     }
 
     #[test]

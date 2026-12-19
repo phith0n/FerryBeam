@@ -1,7 +1,9 @@
 //! End-to-end tests of the `ferrybeam` binary: argument parsing, JSON output
-//! shapes, exit codes, and the local channel of `ferrybeam run` (including
-//! rejection of a wrong token). Instances use the `offline` relay policy, so
-//! no external server is contacted.
+//! shapes, exit codes, the local channel of `ferrybeam run` (including
+//! rejection of a wrong token), and messages between two paired instances
+//! (recipients, delivery states, scopes, short ids, both kinds of delete).
+//! Instances use the `offline` relay policy, so no external server is
+//! contacted.
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
@@ -19,16 +21,7 @@ fn bin() -> &'static str {
 }
 
 fn fb(dir: &Path, args: &[&str]) -> (i32, Value) {
-    let out = Proc::new(bin())
-        .arg("--data-dir")
-        .arg(dir)
-        .arg("--json")
-        .args(args)
-        .env_remove("RUST_LOG")
-        // Tests never touch FerryBeam's official relay or server.
-        .env("FERRYBEAM_NO_OFFICIAL_SERVICES", "1")
-        .output()
-        .expect("run ferrybeam");
+    let out = fb_cmd(dir, args).output().expect("run ferrybeam");
     let stdout = String::from_utf8(out.stdout).expect("utf-8");
     let last = stdout
         .lines()
@@ -38,6 +31,18 @@ fn fb(dir: &Path, args: &[&str]) -> (i32, Value) {
     let v: Value = serde_json::from_str(last)
         .unwrap_or_else(|e| panic!("not JSON ({e}): {stdout:?} / {:?}", out.stderr));
     (out.status.code().unwrap_or(-1), v)
+}
+
+fn fb_cmd(dir: &Path, args: &[&str]) -> Proc {
+    let mut p = Proc::new(bin());
+    p.arg("--data-dir")
+        .arg(dir)
+        .arg("--json")
+        .args(args)
+        .env_remove("RUST_LOG")
+        // Tests never touch FerryBeam's official relay or server.
+        .env("FERRYBEAM_NO_OFFICIAL_SERVICES", "1");
+    p
 }
 
 fn keys(v: &Value) -> Vec<String> {
@@ -72,7 +77,8 @@ fn parses_global_flags_anywhere() {
     assert_eq!(
         c.command,
         Command::Text {
-            text: vec!["hi".into(), "there".into()]
+            text: vec!["hi".into(), "there".into()],
+            to: vec![]
         }
     );
 }
@@ -144,10 +150,71 @@ fn parses_subcommands() {
         p(&["send", "a", "b"]).unwrap(),
         Command::Send {
             paths: vec!["a".into(), "b".into()],
+            to: vec![],
             linger: None,
             idle_timeout: 15
         }
     );
+    assert_eq!(
+        p(&["send", "a", "--to", "phone", "--to", "abcd"]).unwrap(),
+        Command::Send {
+            paths: vec!["a".into()],
+            to: vec!["phone".into(), "abcd".into()],
+            linger: None,
+            idle_timeout: 15
+        }
+    );
+    assert_eq!(
+        p(&["text", "--to", "phone", "hi", "there"]).unwrap(),
+        Command::Text {
+            text: vec!["hi".into(), "there".into()],
+            to: vec!["phone".into()]
+        }
+    );
+    assert_eq!(
+        p(&["timeline", "--with", "phone"]).unwrap(),
+        Command::Timeline {
+            limit: 20,
+            before: None,
+            with: Some("phone".into()),
+            to_all: false
+        }
+    );
+    assert!(matches!(
+        p(&["timeline", "--to-all", "--limit", "5"]).unwrap(),
+        Command::Timeline {
+            limit: 5,
+            with: None,
+            to_all: true,
+            ..
+        }
+    ));
+    assert!(p(&["timeline", "--with", "x", "--to-all"]).is_err());
+    assert_eq!(
+        p(&["delete", "a:1"]).unwrap(),
+        Command::Delete {
+            id: "a:1".into(),
+            everywhere: false
+        }
+    );
+    assert_eq!(
+        p(&["delete", "a:1", "--everywhere"]).unwrap(),
+        Command::Delete {
+            id: "a:1".into(),
+            everywhere: true
+        }
+    );
+    assert_eq!(
+        p(&["delete-stored", "a:1", "b:2"]).unwrap(),
+        Command::DeleteStored {
+            ids: vec!["a:1".into(), "b:2".into()]
+        }
+    );
+    assert!(
+        p(&["delete-local", "a:1"]).is_err(),
+        "renamed to delete-stored"
+    );
+    assert!(p(&["text", "--to"]).is_err());
     assert!(matches!(
         p(&["send", "a", "--idle-timeout", "3", "--linger", "0"]).unwrap(),
         Command::Send {
@@ -204,6 +271,33 @@ fn command_wire_shape_is_stable() {
     })
     .unwrap();
     assert_eq!(v["cmd"], "confirm-relay");
+    let v = serde_json::to_value(Command::Delete {
+        id: "a:1".into(),
+        everywhere: true,
+    })
+    .unwrap();
+    assert_eq!(
+        v,
+        serde_json::json!({"cmd": "delete", "id": "a:1", "everywhere": true})
+    );
+    let v = serde_json::to_value(Command::DeleteStored { ids: vec![] }).unwrap();
+    assert_eq!(v["cmd"], "delete-stored");
+    let v = serde_json::to_value(Command::Text {
+        text: vec!["hi".into()],
+        to: vec!["phone".into()],
+    })
+    .unwrap();
+    assert_eq!(v["to"], serde_json::json!(["phone"]));
+    // Fields added later default when missing.
+    let back: Command =
+        serde_json::from_value(serde_json::json!({"cmd": "text", "text": ["hi"]})).unwrap();
+    assert_eq!(
+        back,
+        Command::Text {
+            text: vec!["hi".into()],
+            to: vec![]
+        }
+    );
 }
 
 #[test]
@@ -343,46 +437,54 @@ fn json_shapes_one_shot() {
     );
     assert_eq!(v["members"][0]["is_self"], true);
 
-    let (_, v) = fb(&dir, &["text", "你好", "世界"]);
-    assert_eq!(keys(&v), ["id", "synced"]);
-    assert!(v["synced"].is_null(), "no other member: not waited");
-    let text_id = v["id"].as_str().unwrap().to_string();
-    assert!(text_id.starts_with(&me));
-
+    // Alone: nothing can be sent (no other device to send it to).
+    let (code, v) = fb(&dir, &["text", "你好", "世界"]);
+    assert_eq!(
+        (code, v["error"]["code"].as_str()),
+        (1, Some("no_recipients"))
+    );
     let f = tmp.path().join("f.txt");
     std::fs::write(&f, b"hello").unwrap();
     let (code, v) = fb(&dir, &["send", f.to_str().unwrap(), "--linger", "0"]);
-    assert_eq!(code, 0, "{v}");
     assert_eq!(
-        keys(&v),
-        ["all_downloaded", "ids", "items", "synced", "total_bytes"]
+        (code, v["error"]["code"].as_str()),
+        (1, Some("no_recipients"))
     );
-    assert!(v["all_downloaded"].is_null(), "no other member: not waited");
-    assert_eq!(v["total_bytes"], 5);
-    assert_eq!(v["items"][0]["kind"], "file");
-    assert_eq!(v["items"][0]["state"], "local");
+    let (code, v) = fb(&dir, &["text", "--to", &me, "self"]);
+    assert_eq!(
+        (code, v["error"]["code"].as_str()),
+        (1, Some("no_recipients")),
+        "only this device in the list"
+    );
+    let (code, v) = fb(&dir, &["text", "--to", "nobody", "x"]);
+    assert_eq!((code, v["error"]["code"].as_str()), (1, Some("not_member")));
 
     let (_, v) = fb(&dir, &["timeline", "--limit", "1"]);
     assert_eq!(keys(&v), ["items", "next_before"]);
-    assert_eq!(v["items"].as_array().unwrap().len(), 1);
-    assert_eq!(v["items"][0]["kind"], "file");
-    let before = v["next_before"].as_str().unwrap().to_string();
-    let (_, v) = fb(&dir, &["timeline", "--before", &before]);
-    assert_eq!(v["items"][0]["kind"], "text");
-    assert_eq!(v["items"][0]["text"], "你好 世界");
+    assert_eq!(v["items"], serde_json::json!([]));
     assert!(v["next_before"].is_null());
+    let (code, v) = fb(&dir, &["timeline", "--to-all"]);
+    assert_eq!((code, v["items"].as_array().map(Vec::len)), (0, Some(0)));
+    let (code, v) = fb(&dir, &["timeline", "--with", "nobody"]);
+    assert_eq!((code, v["error"]["code"].as_str()), (1, Some("not_member")));
 
-    // Short id form `<prefix>:<seq>`.
-    let seq = text_id.rsplit(':').next().unwrap();
-    let short = format!("{}:{seq}", &me[..10]);
-    let (code, v) = fb(&dir, &["item", &short]);
-    assert_eq!(code, 0, "{v}");
-    assert_eq!(v["id"], text_id.as_str());
+    // Item ids: short forms that match nothing, and full ids of unknown items.
+    let missing = format!("{me}:117632523434721280");
+    let (code, v) = fb(&dir, &["item", &missing]);
+    assert_eq!((code, v["error"]["code"].as_str()), (1, Some("not_found")));
+    let (code, v) = fb(&dir, &["item", &format!("{}:0797073", &me[..8])]);
+    assert_eq!((code, v["error"]["code"].as_str()), (1, Some("not_found")));
+    let (code, v) = fb(&dir, &["delete", &missing]);
+    assert_eq!((code, v["error"]["code"].as_str()), (1, Some("not_found")));
+    let (code, v) = fb(&dir, &["delete", &missing, "--everywhere"]);
+    assert_eq!((code, v["error"]["code"].as_str()), (1, Some("not_found")));
 
     // Errors: JSON with a stable code and a meaningful exit code.
     let (code, v) = fb(&dir, &["item", "nonsense"]);
     assert_eq!((code, v["error"]["code"].as_str()), (2, Some("usage")));
-    let (code, v) = fb(&dir, &["download", &text_id]);
+    let (code, v) = fb(&dir, &["item", "ab:1x"]);
+    assert_eq!((code, v["error"]["code"].as_str()), (2, Some("usage")));
+    let (code, v) = fb(&dir, &["download", &missing]);
     assert_eq!((code, v["error"]["code"].as_str()), (1, Some("not_found")));
     let (code, v) = fb(&dir, &["join", "ferrybeam:pair:garbage"]);
     assert_eq!(
@@ -407,12 +509,6 @@ fn json_shapes_one_shot() {
     assert_eq!(code, 0, "{v}");
     assert_eq!(keys(&v), ["circle_id", "leaving"]);
     assert_eq!(v["leaving"], false);
-
-    let (code, v) = fb(&dir, &["delete", &text_id]);
-    assert_eq!(code, 0);
-    assert_eq!(keys(&v), ["id", "synced"]);
-    let (code, _) = fb(&dir, &["item", &text_id]);
-    assert_eq!(code, 1);
 }
 
 // ------------------------------------------------- long-running process + channel
@@ -455,27 +551,31 @@ fn raw_request(port: u16, line: &str) -> Value {
     serde_json::from_str(&reply).unwrap()
 }
 
-#[test]
-fn run_serves_one_shot_commands_and_rejects_bad_tokens() {
-    let tmp = tempfile::tempdir().unwrap();
-    let dir = tmp.path().join("d");
-    init(&dir, "daemon");
-    let mut child = Proc::new(bin())
-        .arg("--data-dir")
-        .arg(&dir)
-        .args(["--json", "run"])
-        .env_remove("RUST_LOG")
-        // Tests never touch FerryBeam's official relay or server.
-        .env("FERRYBEAM_NO_OFFICIAL_SERVICES", "1")
+type Lines = std::io::Lines<BufReader<std::process::ChildStdout>>;
+
+/// Starts `ferrybeam --json run` on `dir`; returns it with its stdout lines
+/// (the `started` line already read).
+fn start_daemon(dir: &Path) -> (Daemon, Lines, Value) {
+    let mut child = fb_cmd(dir, &["run"])
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
     let stdout = child.stdout.take().unwrap();
-    let _guard = Daemon(child);
+    let guard = Daemon(child);
     let mut lines = BufReader::new(stdout).lines();
     let started: Value = serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
     assert_eq!(started["event"], "started");
+    wait_for("discovery file", || ipc::read_daemon_file(dir));
+    (guard, lines, started)
+}
+
+#[test]
+fn run_serves_one_shot_commands_and_rejects_bad_tokens() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("d");
+    init(&dir, "daemon");
+    let (_guard, mut lines, started) = start_daemon(&dir);
     let info = wait_for("discovery file", || ipc::read_daemon_file(&dir));
     assert_eq!(info.port, started["port"].as_u64().unwrap() as u16);
     assert_eq!(info.token.len(), 64);
@@ -510,16 +610,12 @@ fn run_serves_one_shot_commands_and_rejects_bad_tokens() {
     assert_eq!(code, 0);
     assert_eq!(keys(&v), ["expires_in_secs", "ticket"]);
     assert!(v["ticket"].as_str().unwrap().starts_with("ferrybeam:pair:"));
+    // Core errors travel through the channel unchanged.
     let (code, v) = fb(&dir, &["text", "via daemon"]);
-    assert_eq!(code, 0);
-    assert!(v["synced"].is_null());
-    // The event shows up on the running process' stdout.
-    let ev = wait_for("timeline event", || {
-        let l = lines.next()?.ok()?;
-        let v: Value = serde_json::from_str(&l).ok()?;
-        (v["event"] == "timeline_changed").then_some(v)
-    });
-    assert_eq!(ev["item"], v["id"]);
+    assert_eq!(
+        (code, v["error"]["code"].as_str()),
+        (1, Some("no_recipients"))
+    );
     // A second `run` on the same directory is refused.
     let (code, v) = fb(&dir, &["run"]);
     assert_eq!(
@@ -558,7 +654,7 @@ fn other_database_layout_gets_a_clear_message() {
         bytes.len() > 64
             && std::fs::metadata(dir.join("ferrybeam.db-wal")).map_or(true, |m| m.len() == 0)
     );
-    bytes[60..64].copy_from_slice(&2u32.to_be_bytes());
+    bytes[60..64].copy_from_slice(&99u32.to_be_bytes());
     std::fs::write(&db, bytes).unwrap();
     let (code, v) = fb(&dir, &["info"]);
     assert_eq!(code, 1, "{v}");
@@ -566,4 +662,205 @@ fn other_database_layout_gets_a_clear_message() {
     let msg = v["error"]["message"].as_str().unwrap();
     assert!(msg.contains("删除整个目录"), "{msg}");
     assert!(msg.contains(dir.to_str().unwrap()), "{msg}");
+}
+
+// ------------------------------------------------------ two paired devices
+
+/// Pairs `joiner` (one-shot `join`) into the circle of the running `host`.
+fn pair(host: &Path, joiner: &Path) {
+    let (code, v) = fb(host, &["ticket"]);
+    assert_eq!(code, 0, "{v}");
+    let ticket = v["ticket"].as_str().unwrap().to_string();
+    let join = fb_cmd(joiner, &["--sync-timeout", "20", "join", &ticket])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let id = wait_for("pairing request", || {
+        let (_, v) = fb(host, &["requests"]);
+        v["requests"][0]["request_id"].as_u64()
+    });
+    let (code, v) = fb(host, &["accept", &id.to_string()]);
+    assert_eq!(code, 0, "{v}");
+    let out = join.wait_with_output().unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{:?}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+}
+
+/// The short form the CLI prints for a full item id.
+fn short_of(full: &str) -> String {
+    let (author, stamp) = full.split_once(':').unwrap();
+    let stamp: u64 = stamp.parse().unwrap();
+    let ms = (stamp >> 16).to_string();
+    let mut s = format!("{}:{}", &author[..8], &ms[ms.len() - 7..]);
+    if stamp & 0xffff != 0 {
+        s.push_str(&format!(".{}", stamp & 0xffff));
+    }
+    s
+}
+
+fn ids_of(v: &Value) -> Vec<String> {
+    v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn messages_between_two_devices() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (a, b) = (tmp.path().join("a"), tmp.path().join("b"));
+    let a_id = init(&a, "devA")["device"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let b_id = init(&b, "devB")["device"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (_guard, mut lines, _) = start_daemon(&a);
+    pair(&a, &b);
+    // B works one-shot: every command starts a node, waits for delivery
+    // to A (online through its `run`) and exits.
+    let bt = |args: &[&str]| {
+        let mut v = vec!["--sync-timeout", "30"];
+        v.extend_from_slice(args);
+        fb(&b, &v)
+    };
+
+    // To all devices (the default): delivered, to_all, A is the recipient.
+    let (code, v) = bt(&["text", "hello all"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(keys(&v), ["delivered", "id"]);
+    assert_eq!(v["delivered"], true);
+    let all_id = v["id"].as_str().unwrap().to_string();
+    assert!(all_id.starts_with(&b_id));
+    let ev = wait_for("timeline event on A", || {
+        let l = lines.next()?.ok()?;
+        let v: Value = serde_json::from_str(&l).ok()?;
+        (v["event"] == "timeline_changed" && v["item"] == all_id.as_str()).then_some(v)
+    });
+    assert_eq!(ev["item"], all_id.as_str());
+    let (code, it) = fb(&a, &["item", &all_id]);
+    assert_eq!(code, 0, "{it}");
+    assert_eq!(it["is_mine"], false);
+    assert_eq!(it["to_all"], true);
+    assert_eq!(it["text"], "hello all");
+    assert_eq!(it["deliveries"], serde_json::json!([]));
+    assert_eq!(it["recipients"].as_array().unwrap().len(), 1);
+    assert_eq!(it["recipients"][0]["device"], a_id.as_str());
+    assert_eq!(it["recipients"][0]["is_self"], true);
+    assert_eq!(it["recipients"][0]["name"], "devA");
+    assert_eq!(
+        keys(&it["recipients"][0]),
+        ["device", "is_self", "name", "platform"]
+    );
+    let (_, it) = bt(&["item", &all_id]);
+    assert_eq!(it["is_mine"], true);
+    assert_eq!(it["deliveries"][0]["device"], a_id.as_str());
+    assert_eq!(it["deliveries"][0]["state"], "delivered");
+    assert_eq!(
+        keys(&it["deliveries"][0]),
+        ["device", "state", "updated_ms"]
+    );
+
+    // To one device by name: not to_all.
+    let (code, v) = bt(&["text", "--to", "devA", "just A"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["delivered"], true);
+    let direct_id = v["id"].as_str().unwrap().to_string();
+    let (code, v) = bt(&["text", "--to", "nobody", "x"]);
+    assert_eq!((code, v["error"]["code"].as_str()), (1, Some("not_member")));
+
+    // Scopes on A.
+    wait_for("A has the direct text", || {
+        (fb(&a, &["item", &direct_id]).0 == 0).then_some(())
+    });
+    let (_, v) = fb(&a, &["timeline"]);
+    assert_eq!(ids_of(&v), [direct_id.as_str(), all_id.as_str()]);
+    let (_, v) = fb(&a, &["timeline", "--to-all"]);
+    assert_eq!(ids_of(&v), [all_id.as_str()]);
+    let (_, v) = fb(&a, &["timeline", "--with", &b_id[..6]]);
+    assert_eq!(ids_of(&v), [direct_id.as_str()]);
+    assert_eq!(v["items"][0]["to_all"], false);
+    let (_, v) = fb(&a, &["timeline", "--with", "devB", "--limit", "1"]);
+    assert_eq!(ids_of(&v), [direct_id.as_str()]);
+
+    // Short ids work on both devices (the id is the same everywhere).
+    let short = short_of(&direct_id);
+    for dir in [&a, &b] {
+        let (code, v) = fb(dir, &["item", &short]);
+        assert_eq!(code, 0, "{short}: {v}");
+        assert_eq!(v["id"], direct_id.as_str());
+    }
+    let (_, v) = fb(
+        &a,
+        &[
+            "item",
+            &format!("{}:{}", &b_id[..4], direct_id.rsplit(':').next().unwrap()),
+        ],
+    );
+    assert_eq!(v["id"], direct_id.as_str(), "prefix with the full stamp");
+
+    // One-shot send waits until A fetched the file.
+    let f = tmp.path().join("f.bin");
+    std::fs::write(&f, vec![7u8; 100_000]).unwrap();
+    let (code, v) = bt(&[
+        "send",
+        f.to_str().unwrap(),
+        "--to",
+        &a_id[..8],
+        "--idle-timeout",
+        "30",
+    ]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(
+        keys(&v),
+        ["all_downloaded", "delivered", "ids", "items", "total_bytes"]
+    );
+    assert_eq!(v["delivered"], true);
+    assert_eq!(v["all_downloaded"], true, "{v}");
+    assert_eq!(v["items"][0]["deliveries"][0]["state"], "fetched");
+    assert!(v["items"][0].get("recipients").is_some());
+    let file_id = v["ids"][0].as_str().unwrap().to_string();
+    let it = wait_for("A downloaded the file", || {
+        let (_, it) = fb(&a, &["item", &file_id]);
+        (it["state"] == "done").then_some(it)
+    });
+    assert_eq!(it["internal"], true);
+    let (code, v) = fb(&a, &["delete-stored", &file_id]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(keys(&v), ["report"]);
+    assert_eq!(v["report"]["files"], 1);
+    let (_, it) = fb(&a, &["item", &file_id]);
+    assert_eq!(it["state"], "remote", "the message stays");
+
+    // `delete` deletes here only.
+    let (code, v) = fb(&a, &["delete", &all_id]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(keys(&v), ["delivered", "everywhere", "id"]);
+    assert_eq!(v["everywhere"], false);
+    assert!(v["delivered"].is_null());
+    assert_eq!(fb(&a, &["item", &all_id]).1["error"]["code"], "not_found");
+    let (code, _) = bt(&["item", &all_id]);
+    assert_eq!(code, 0, "B keeps its copy");
+
+    // `delete --everywhere` from B: gone on both; the one-shot B waits for
+    // the retraction to reach A.
+    let (code, v) = bt(&["delete", &direct_id, "--everywhere"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["everywhere"], true);
+    assert_eq!(v["delivered"], true, "{v}");
+    assert_eq!(bt(&["item", &direct_id]).1["error"]["code"], "not_found");
+    wait_for("A drops the retracted text", || {
+        (fb(&a, &["item", &direct_id]).1["error"]["code"] == "not_found").then_some(())
+    });
+    let (_, v) = fb(&a, &["timeline"]);
+    assert_eq!(ids_of(&v), [file_id.as_str()]);
 }
