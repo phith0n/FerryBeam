@@ -21,6 +21,10 @@ pub(crate) const T_HELLO: u8 = 0x10;
 pub(crate) const T_PROOF: u8 = 0x11;
 /// `INTRO`: the 32-byte device id of a device being paired.
 pub(crate) const T_INTRO: u8 = 0x12;
+/// `PING`: no content; answered with `PONG` (link liveness).
+pub(crate) const T_PING: u8 = 0x13;
+/// `PONG`: no content.
+pub(crate) const T_PONG: u8 = 0x14;
 
 /// Version in `HELLO`. A link whose other end speaks another version is
 /// never recognized (and is dropped after the timeout).
@@ -86,7 +90,7 @@ impl Reassembler {
                 }
                 None
             }
-            T_PACKET | T_HELLO | T_PROOF | T_INTRO => {
+            T_PACKET | T_HELLO | T_PROOF | T_INTRO | T_PING | T_PONG => {
                 self.cur = None;
                 if rest.len() < 2 {
                     return None;

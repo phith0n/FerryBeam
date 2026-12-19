@@ -53,8 +53,18 @@ const RECOGNIZE_TIMEOUT: Duration = Duration::from_secs(10);
 const UNUSED_LINK_AFTER: Duration = Duration::from_secs(120);
 /// Packets received and not yet taken by the endpoint; more are dropped.
 const RX_QUEUE: usize = 256;
-/// How often links and the on/off decision are checked.
-const TICK: Duration = Duration::from_secs(1);
+/// How often link liveness is checked; every fourth time also the
+/// candidates and the on/off decision.
+const TICK: Duration = Duration::from_millis(250);
+/// A link that was sent on and has not received anything for this long is
+/// suspect: no longer chosen when another link to the device is fine, and
+/// probed.
+const SUSPECT_AFTER: Duration = Duration::from_secs(1);
+/// ... and for this long: dead, closed (without a ban).
+const DEAD_AFTER: Duration = Duration::from_secs(3);
+/// With several links to a device, each one that received nothing for this
+/// long is probed (and a suspect one at most this often).
+const PING_EVERY: Duration = Duration::from_secs(1);
 
 /// The Bluetooth address of a device.
 pub(crate) fn ble_addr(device: &DeviceId) -> CustomAddr {
@@ -100,6 +110,12 @@ struct Link {
     in_flight: u32,
     /// When the link was recognized.
     recognized_at: Option<Instant>,
+    /// When a chunk last arrived on it.
+    last_rx: Instant,
+    /// Since when it has been sent on without receiving anything.
+    waiting_since: Option<Instant>,
+    /// When it was last probed.
+    last_ping: Option<Instant>,
 }
 
 impl Link {
@@ -155,6 +171,7 @@ impl Link {
                 self.queued_packets -= 1;
             }
             self.in_flight += 1;
+            self.waiting_since.get_or_insert_with(Instant::now);
             cmds.push(BleCommand::Send { link, data: chunk });
         }
     }
@@ -181,6 +198,8 @@ struct State {
     join_host: Option<DeviceId>,
     /// Since when a device's session has used a path other than Bluetooth.
     off_ble_since: HashMap<DeviceId, Instant>,
+    /// The link packets to a device go on while it stays fine.
+    preferred: HashMap<DeviceId, u32>,
 }
 
 /// Bluetooth state of a node.
@@ -214,18 +233,28 @@ impl Ble {
             .any(|l| l.device() == Some(*device))
     }
 
-    /// Queues a packet for `device` on its least busy recognized link, or
-    /// drops it.
+    /// Queues a packet for `device` on its chosen link (see [`choose`]),
+    /// or drops it when it has none.
     fn send_packet(&self, device: &DeviceId, data: &[u8]) {
         let mut st = lock(&self.state);
-        let Some((&id, _)) = st
+        let now = Instant::now();
+        let options: Vec<LinkView> = st
             .links
             .iter()
             .filter(|(_, l)| l.device() == Some(*device))
-            .min_by_key(|(_, l)| l.queued_packets)
-        else {
+            .map(|(id, l)| LinkView {
+                id: *id,
+                health: health(l.waiting_since, now),
+                max_chunk: l.max_chunk,
+                last_rx: l.last_rx,
+            })
+            .collect();
+        let Some(id) = choose(&options, st.preferred.get(device).copied()) else {
             return;
         };
+        if st.preferred.insert(*device, id) != Some(id) && options.len() > 1 {
+            debug!(peer = %device.short(), link = id, "bluetooth: sending on another link");
+        }
         let mut cmds = Vec::new();
         if let Some(link) = st.links.get_mut(&id) {
             if link.push_packet(data) {
@@ -289,6 +318,103 @@ impl State {
             link.pump(*id, cmds);
         }
     }
+}
+
+/// How a link is doing, judged by whether it receives while it is sent on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Health {
+    Fine,
+    Suspect,
+    Dead,
+}
+
+fn health(waiting_since: Option<Instant>, now: Instant) -> Health {
+    match waiting_since.map(|t| now.saturating_duration_since(t)) {
+        Some(w) if w >= DEAD_AFTER => Health::Dead,
+        Some(w) if w >= SUSPECT_AFTER => Health::Suspect,
+        _ => Health::Fine,
+    }
+}
+
+/// What [`choose`] knows about a link.
+#[derive(Clone, Copy, Debug)]
+struct LinkView {
+    id: u32,
+    health: Health,
+    max_chunk: usize,
+    last_rx: Instant,
+}
+
+/// The link to send on: the preferred one as long as it is fine (no
+/// switching back and forth while several are fine), otherwise the
+/// healthiest, then the one taking larger chunks, then the one that
+/// received most recently.
+fn choose(links: &[LinkView], preferred: Option<u32>) -> Option<u32> {
+    if let Some(p) = links
+        .iter()
+        .find(|l| Some(l.id) == preferred && l.health == Health::Fine)
+    {
+        return Some(p.id);
+    }
+    links
+        .iter()
+        .min_by(|a, b| {
+            a.health
+                .cmp(&b.health)
+                .then(b.max_chunk.cmp(&a.max_chunk))
+                .then(b.last_rx.cmp(&a.last_rx))
+        })
+        .map(|l| l.id)
+}
+
+/// Probes links that may be dead and closes those that are. A link is
+/// probed (`PING`, answered with `PONG`) when it has been sent on without
+/// receiving for a while, and, when a device has several links, whenever
+/// it has not received for a while; one that stays silent while sent on
+/// is closed, so traffic moves to the others within a few seconds.
+fn check_liveness(inner: &Inner) {
+    let mut cmds = Vec::new();
+    let mut st = lock(&inner.ble.state);
+    let now = Instant::now();
+    let mut per_device: HashMap<DeviceId, usize> = HashMap::new();
+    for l in st.links.values() {
+        if let Some(d) = l.device() {
+            *per_device.entry(d).or_default() += 1;
+        }
+    }
+    let ids: Vec<u32> = st.links.keys().copied().collect();
+    for id in ids {
+        let Some(l) = st.links.get_mut(&id) else {
+            continue;
+        };
+        let Some(device) = l.device() else {
+            continue;
+        };
+        match health(l.waiting_since, now) {
+            Health::Dead => {
+                info!(peer = %device.short(), link = id, "bluetooth link went silent; closing it");
+                st.drop_link(id, false, &mut cmds);
+                continue;
+            }
+            h => {
+                let several = per_device.get(&device).copied().unwrap_or(0) > 1;
+                let quiet = now.saturating_duration_since(l.last_rx) >= PING_EVERY;
+                let due = l
+                    .last_ping
+                    .is_none_or(|t| now.saturating_duration_since(t) >= PING_EVERY);
+                if due && (h == Health::Suspect || (several && quiet)) {
+                    l.last_ping = Some(now);
+                    l.push_control(ble_link::T_PING, &[]);
+                    l.pump(id, &mut cmds);
+                }
+            }
+        }
+    }
+    let State {
+        preferred, links, ..
+    } = &mut *st;
+    preferred.retain(|_, id| links.contains_key(id));
+    st.send(cmds);
 }
 
 /// Keys of the devices a link may belong to: the other active members and
@@ -396,6 +522,9 @@ pub(crate) fn event(inner: &Inner, event: BleEvent) {
                     queued_packets: 0,
                     in_flight: 0,
                     recognized_at: None,
+                    last_rx: Instant::now(),
+                    waiting_since: None,
+                    last_ping: None,
                 };
                 l.push_control(ble_link::T_HELLO, &hello);
                 l.pump(link, &mut cmds);
@@ -419,6 +548,8 @@ pub(crate) fn event(inner: &Inner, event: BleEvent) {
             let Some(l) = st.links.get_mut(&link) else {
                 return;
             };
+            l.last_rx = Instant::now();
+            l.waiting_since = None;
             let Some((kind, body)) = l.asm.push(&data) else {
                 return;
             };
@@ -428,6 +559,12 @@ pub(crate) fn event(inner: &Inner, event: BleEvent) {
                     // (QUIC sends them again).
                     if let (Some(device), Some(rx)) = (l.device(), rx) {
                         let _ = rx.try_send((device, body));
+                    }
+                }
+                ble_link::T_PING => {
+                    if l.device().is_some() {
+                        l.push_control(ble_link::T_PONG, &[]);
+                        l.pump(link, &mut cmds);
                     }
                 }
                 ble_link::T_HELLO => {
@@ -620,6 +757,7 @@ pub(crate) fn spawn_tick(inner: &Arc<Inner>) {
     let weak = Arc::downgrade(inner);
     let cancel = inner.shutdown.clone();
     inner.rt.spawn(async move {
+        let mut n: u32 = 0;
         loop {
             tokio::select! {
                 _ = cancel.cancelled() => return,
@@ -628,8 +766,12 @@ pub(crate) fn spawn_tick(inner: &Arc<Inner>) {
             let Some(inner) = weak.upgrade() else {
                 return;
             };
-            refresh(&inner);
-            evaluate(&inner);
+            check_liveness(&inner);
+            n = n.wrapping_add(1);
+            if n.is_multiple_of(4) {
+                refresh(&inner);
+                evaluate(&inner);
+            }
         }
     });
 }
@@ -832,5 +974,54 @@ impl PathSelector for TieredPathSelector {
             Some(_) => {}
         }
         selection
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn traffic_stays_on_a_fine_link_and_leaves_a_silent_one() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        // Health follows how long a link has been sent on without
+        // receiving.
+        assert_eq!(health(None, at(10_000)), Health::Fine);
+        assert_eq!(health(Some(t0), at(900)), Health::Fine);
+        assert_eq!(health(Some(t0), at(1_000)), Health::Suspect);
+        assert_eq!(health(Some(t0), at(3_000)), Health::Dead);
+
+        let view = |id, health, max_chunk, rx| LinkView {
+            id,
+            health,
+            max_chunk,
+            last_rx: at(rx),
+        };
+        // Two fine links: the preferred one stays, whichever received last.
+        let both = [
+            view(1, Health::Fine, 509, 100),
+            view(2, Health::Fine, 509, 200),
+        ];
+        assert_eq!(choose(&both, Some(1)), Some(1));
+        assert_eq!(choose(&both, Some(2)), Some(2));
+        // Without a preference: the one that received most recently, and
+        // before that the one taking larger chunks.
+        assert_eq!(choose(&both, None), Some(2));
+        let small = [
+            view(1, Health::Fine, 509, 100),
+            view(2, Health::Fine, 20, 200),
+        ];
+        assert_eq!(choose(&small, None), Some(1));
+        // The preferred link went quiet while sent on: the other one takes
+        // over, also when it takes only small chunks.
+        let quiet = [
+            view(1, Health::Suspect, 509, 100),
+            view(2, Health::Fine, 20, 200),
+        ];
+        assert_eq!(choose(&quiet, Some(1)), Some(2));
+        // Nothing better: a suspect link is still used.
+        assert_eq!(choose(&quiet[..1], Some(1)), Some(1));
+        assert_eq!(choose(&[], Some(1)), None);
     }
 }
