@@ -8,11 +8,11 @@ import '../../theme/theme.dart';
 import '../scope.dart';
 import '../widgets/page_frame.dart';
 
-/// "连接诊断" (advanced settings): the relay in effect and whether it is
-/// connected, the path to every device, and the end of the persistent log
-/// (newest line first), refreshed every few seconds. "Copy log" copies up
-/// to [copyBytes] of it. Addresses and ids in the log are masked by the
-/// core before they are written.
+/// "Connection diagnostics" (advanced settings): the relay in effect and
+/// whether it is connected, the path to every device, and the end of the
+/// persistent log (newest line first), refreshed every few seconds. "Copy
+/// log" copies up to [copyBytes] of it. Addresses and ids in the log are
+/// masked by the core before they are written.
 class DiagnosticsPage extends StatefulWidget {
   const DiagnosticsPage({super.key});
 

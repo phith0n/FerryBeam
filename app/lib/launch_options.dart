@@ -42,7 +42,7 @@ class LaunchOptions {
   /// Page to show first: 0 timeline, 1 devices, 2 settings.
   final int tab;
 
-  /// `diagnostics` opens "连接诊断", `add` the pairing flow.
+  /// `diagnostics` opens "Connection diagnostics", `add` the pairing flow.
   final String? open;
 
   /// Write a PNG of the app's own rendering here after [shotDelay], then

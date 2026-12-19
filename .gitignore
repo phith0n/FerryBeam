@@ -23,20 +23,20 @@ app/rust/target/
 .vscode/
 *.iml
 
-# Kotlin 构建缓存（Gradle 在 macOS 上构建 Android 时生成）
+# Kotlin build cache (created when Gradle builds Android on macOS)
 app/android/.kotlin/
 
-# Claude Code：worktree、本机的预览配置和个人设置
+# Claude Code: worktrees, local preview configuration and personal settings
 /.claude/worktrees/
 /.claude/launch.json
 /.claude/settings.local.json
 /CLAUDE.local.md
 
-# Python 字节码缓存
+# Python bytecode cache
 __pycache__/
 *.pyc
 
-# macOS 文件夹信息；Cloudflare wrangler 本地状态（含账号信息）
+# macOS folder metadata; Cloudflare wrangler local state (contains account details)
 .DS_Store
 .wrangler/
 

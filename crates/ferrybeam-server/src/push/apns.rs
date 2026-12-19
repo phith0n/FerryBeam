@@ -16,7 +16,7 @@
 //! * `mail`: an alert with `mutable-content`, so the app's notification
 //!   service extension can open the embedded envelope and show who sent what.
 //!   The alert itself only names a string of the app (`loc-key`
-//!   `notify.hidden`: "收到新内容" / "New item"), shown when the extension
+//!   `notify.hidden`: "New item" in English), shown when the extension
 //!   cannot do better. `t`, `from` and `p` sit next to `aps`, as in the FCM
 //!   data map.
 //! * `wake`: a background push (`content-available`), priority 5.
