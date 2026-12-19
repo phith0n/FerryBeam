@@ -35,7 +35,7 @@ Released changes are listed in [CHANGELOG.md](CHANGELOG.md).
 Checks:
 
 - [ ] On the official service: send a file through the official relay and confirm the speed limit holds
-- [ ] Windows installer on a real PC: first install, then a newer installer over the running app (it closes and comes back with "Start with Windows" still working), then uninstall
+- [ ] Windows installer on a real PC: first install passed; still to try a newer installer over the running app (it closes and comes back with "Start with Windows" still working), then uninstall
 
 Store and distribution:
 
