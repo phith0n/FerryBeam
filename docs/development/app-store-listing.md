@@ -18,7 +18,7 @@ Metadata rules that apply to every field:
 | Field | Value |
 |---|---|
 | Name (30) | `FerryBeam` [9] |
-| Subtitle (30) | `Send files to your own devices` [30] |
+| Subtitle (30) | `Send text & files to yourself` [29] |
 | Primary category | Productivity |
 | Secondary category | Utilities |
 | Content rights | Does not contain, show or access third-party content |
@@ -85,7 +85,7 @@ file transfer,send files,share,clipboard,photos,p2p,bluetooth,wifi,offline,encry
 |---|---|
 | Sign-in required | **No** (untick; FerryBeam has no accounts) |
 | Contact | The account holder's name, phone and email |
-| Attachment | The demo video (pairing, then sending both ways between an iPhone and the web version) |
+| Attachment | The demo video (pairing, then sending both ways between an iPhone and the web version). The attachment does not carry over to a new version: upload it again on every version page, since the notes refer to it. Re-record it only when the pairing or sending flow visibly changes |
 
 **Notes** (4,000):
 
