@@ -8,7 +8,6 @@ import '../devices/device_detail.dart';
 import '../format.dart';
 import '../scope.dart';
 import '../shell.dart';
-import '../devices/remove_device.dart';
 import '../../state/app_controller.dart';
 import '../widgets/platform_icon.dart';
 import '../widgets/route_glyph.dart';
@@ -757,18 +756,8 @@ class _ComposerState extends State<Composer> {
   bool get _canSend =>
       !_sending && (_text.text.trim().isNotEmpty || _staged.isNotEmpty);
 
-  /// While this device is leaving nothing new can go out; say so instead of
-  /// sending into a group it is about to leave.
-  bool _refuseWhileLeaving() {
-    if (!AppScope.read(context).leaving) return false;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(L10n.of(context).composerLeaving)));
-    return true;
-  }
-
   Future<void> _send() async {
-    if (!_canSend || _refuseWhileLeaving()) return;
+    if (!_canSend) return;
     final app = AppScope.read(context);
     final to = app.targetFor(widget.scope);
     if (to == null) return;
@@ -793,7 +782,6 @@ class _ComposerState extends State<Composer> {
   }
 
   Future<void> _attach() async {
-    if (_refuseWhileLeaving()) return;
     final app = AppScope.read(context);
     final to = app.targetFor(widget.scope);
     if (to == null) return;
@@ -1187,9 +1175,7 @@ class _PreparingBar extends StatelessWidget {
 }
 
 /// One plain sentence when this device's link to the others needs the
-/// user: it is being disconnected, it was removed, the others no longer
-/// recognise it, or one device's records do not match (a safety warning
-/// with a one-step removal).
+/// user: another device removed it (adding it again brings it back).
 class _CircleBanner extends StatelessWidget {
   const _CircleBanner({required this.onAddDevice});
 
@@ -1203,42 +1189,15 @@ class _CircleBanner extends StatelessWidget {
     final alert = app.alert;
     final String text;
     final List<Widget> actions;
-    var warning = false;
-    if (app.leaving) {
-      text = l.leavingBanner;
-      actions = const [];
-    } else {
-      switch (alert) {
-        case null:
-          return const SizedBox.shrink();
-        case RemovedAlert():
-          text = l.removedBanner;
-          actions = [
-            TextButton(onPressed: onAddDevice, child: Text(l.addDevice)),
-            TextButton(onPressed: app.dismissAlert, child: Text(l.gotIt)),
-          ];
-        case NotRecognizedAlert():
-          text = l.notRecognizedBanner;
-          actions = [
-            TextButton(onPressed: onAddDevice, child: Text(l.addDevice)),
-            TextButton(onPressed: app.dismissAlert, child: Text(l.gotIt)),
-          ];
-        case ForkedAlert(:final member, :final prefix):
-          warning = true;
-          final name = member?.device.name ?? prefix ?? '?';
-          text = l.forkedBanner(name);
-          actions = [
-            if (member != null)
-              TextButton(
-                onPressed: () async {
-                  await removeDeviceWithFeedback(context, member);
-                  app.dismissAlert();
-                },
-                child: Text(l.forkedRemove(name)),
-              ),
-            TextButton(onPressed: app.dismissAlert, child: Text(l.gotIt)),
-          ];
-      }
+    switch (alert) {
+      case null:
+        return const SizedBox.shrink();
+      case RemovedAlert():
+        text = l.removedBanner;
+        actions = [
+          TextButton(onPressed: onAddDevice, child: Text(l.addDevice)),
+          TextButton(onPressed: app.dismissAlert, child: Text(l.gotIt)),
+        ];
     }
     return Container(
       key: const ValueKey('circle-banner'),
@@ -1247,7 +1206,7 @@ class _CircleBanner extends StatelessWidget {
       decoration: BoxDecoration(
         color: c.paper,
         borderRadius: BorderRadius.circular(FbShape.control),
-        border: Border.all(color: warning ? c.danger : c.inkFaint),
+        border: Border.all(color: c.inkFaint),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1255,15 +1214,7 @@ class _CircleBanner extends StatelessWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(
-                warning
-                    ? Icons.warning_amber_rounded
-                    : (app.leaving
-                          ? Icons.sync_rounded
-                          : Icons.link_off_rounded),
-                size: 18,
-                color: warning ? c.danger : c.inkSoft,
-              ),
+              Icon(Icons.link_off_rounded, size: 18, color: c.inkSoft),
               const SizedBox(width: 10),
               Expanded(child: Text(text, style: context.text.bodyMedium)),
             ],

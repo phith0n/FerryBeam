@@ -119,11 +119,11 @@ pub fn describe(code: ErrorCode) -> &'static str {
             "两台设备各自已在有其他设备的设备圈里；请先在其中一台上 ferrybeam leave，再配对"
         }
         ErrorCode::AlreadyPaired => "这两台设备已经在同一个设备圈里",
-        ErrorCode::PairingBusy => "有一台设备正忙（正在进行另一次配对，或正在加入 / 退出设备圈）；请稍后再试",
-        ErrorCode::NotMember => "该设备不是设备圈成员",
-        ErrorCode::NoRecipients => {
-            "没有可发的设备：本机还没有配对其他设备，或接收名单里只有本机"
+        ErrorCode::PairingBusy => {
+            "有一台设备正忙（正在进行另一次配对，或正在加入 / 退出设备圈）；请稍后再试"
         }
+        ErrorCode::NotMember => "该设备不是设备圈成员",
+        ErrorCode::NoRecipients => "没有可发的设备：本机还没有配对其他设备，或接收名单里只有本机",
         ErrorCode::NotFound => "找不到该条目或请求",
         ErrorCode::InvalidState => "当前状态不能执行这个操作",
         ErrorCode::DataDirLocked => "数据目录正被另一个进程使用",
@@ -141,19 +141,10 @@ pub fn describe(code: ErrorCode) -> &'static str {
         ErrorCode::Shutdown => "节点已关闭",
         ErrorCode::RemovedFromCircle => "本机已被移出设备圈",
         ErrorCode::PairingInterrupted => {
-            "配对在完成前中断（对方未确认加入）；请重新生成票据再配对一次，或用 remove 撤销"
-        }
-        ErrorCode::NotRecognized => {
-            "有成员不认本机，且无法核实原因（两边成员名单不一致）；请 ferrybeam leave 后重新配对"
-        }
-        ErrorCode::MemberForked => {
-            "发现某个成员给不同设备看了不同的日志（不守规矩），建议用 ferrybeam remove 移除它"
+            "配对在完成前中断，两边都没有改变；请重新生成票据再配对一次"
         }
         ErrorCode::MailboxFull => "对方的服务端信箱已满，稍后自动重试",
         ErrorCode::MailboxForbidden => "服务端拒绝向该设备投递（对方未登记或已不在圈内）",
-        ErrorCode::LogRewound => {
-            "本机日志比其他设备记得的短，像是数据目录从旧备份恢复过；请 ferrybeam leave 后删除数据目录重新配对"
-        }
         _ => "",
     }
 }

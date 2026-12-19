@@ -343,7 +343,7 @@ Android 清单加了 `android:allowBackup="false"`：设备身份不应随备份
 - 设置页（`SlowLineChoice`）：第一项标题随滑块变——"超过 10 MB 的文件先询问"，拖到最右是"所有文件直接传输，不询问"；选中时下面是滑块（松手才保存）。
   第二项"不允许，仅在直连时传输"。在用共享中转时，卡片下方一行说明硬上限（"……不能超过 100 MB，此限制不随以上设置改变"）。
 - **不弹窗、不发通知**：文件超过门槛时核心库把它挡住（状态 `awaitingRelayConfirm`），条目上显示"文件较大，当前线路较慢，预计需要 X。连接到更快的线路后将自动传输。"
-  和按钮"立即传输（较慢）"（另有"取消""更改设置"）。预计时间用这条线路最近一次实测速度，没有就说"较长时间"。按钮调用 `confirm_relay(true, 该线路)`，同意只对这条线路有效。
+  和按钮"立即传输（较慢）"（另有"取消""更改设置"）。预计时间用这条线路最近一次实测速度，没有就说"较长时间"。按钮调用 `confirm_relay(true)`：每个文件只问一次，同意对所有慢速线路有效（2026-11-19 起）。
   原来的 `RelayConfirmNotice`（提示条 / 后台通知）和"等待更快线路"按钮已删除——不点按钮就是等。
 - **共享中转的硬上限**与滑块无关：`backend/relay_limits.dart` 的 `relayFileLimit`（构建参数 `FB_RELAY_MAX_FILE_MB`，默认 100）在启动节点时传给核心库
   （`FbConfig.shared_relay_file_cap` → `Tuning::shared_relay_file_cap`），由核心库执行：官方中转和 iroh 公共中转上超过它的文件不传，
@@ -368,7 +368,23 @@ Android 清单加了 `android:allowBackup="false"`：设备身份不应随备份
 
 错误码全部有文案（`ui/format.dart` 的 `localizedError`），未知码显示"出了点问题，没有完成。请稍后再试。"；提示条带"详细信息"按钮，弹出原始 `code` 与英文信息。启动失败页的原始错误也收进"详细信息"。
 
-### 成员模型变化（核心 c29b497，2026-11-16）
+### 成员模型做减法（2026-11-19）
+
+核心库按机主的新原则简化了成员模型（`docs/core-api.md` 第 13 节），应用跟着删掉了对应的状态和文案：
+
+| 核心库变化 | 应用 |
+|---|---|
+| 删除 `Circle.leaving`（退出、被移除都立即换成单人圈） | `Circle.leaving`、`AppController.leaving`、时间线的"正在断开"提示、发送框的拒绝发送都删除；文案 `leavingBanner`、`composerLeaving` 删除 |
+| 删除错误码 `not_recognized`、`member_forked`、`log_rewound` | `NotRecognizedAlert`、`ForkedAlert` 删除，`CircleAlert` 只剩 `RemovedAlert`；文案 `notRecognizedBanner`、`forkedBanner`、`forkedRemove`、`errNotRecognized`、`errMemberForked`、`errLogRewound` 删除 |
+| 被移除或退出的设备经一次新的配对直接回来 | `removedBanner` / `errRemoved`："此设备已不再与你的其他设备配对，已有的内容仍然保留。重新添加即可继续使用。"；提示条保留"添加设备""知道了" |
+| `confirm_relay(item, allow)` 去掉线路参数 | `Backend.confirmRelay(item, allow:)`、`AppController.confirmRelay` 去掉 `via`；`FakeBackend` 一次同意对所有慢速线路有效 |
+| 配对：加入方立即成功，接纳方收到确认才算（5.3） | 添加设备页配对中只显示转圈和"正在添加"（删掉 60 秒进度条和 `pairJoinWaiting`）；两台都收到 `Paired` → "已添加'X'"并关页面 |
+| 清除数据换新身份 | `resetDataAndRestart` 先单独删 `identity.key`，再逐项删其余内容，个别占用中的文件不让整个重置失败；核心库发现数据库不在而密钥还在时也会换新身份 |
+
+测试：`test/app_test.dart` 的 'my link to the other devices'（只剩被移除）和慢速线路"一次同意对换线路仍有效"；`rust_mapping_test.dart` 去掉 `leaving`。
+桥接层按 `docs/app-toolchain.md` 用 `flutter_rust_bridge_codegen generate` 重新生成。
+
+### 成员模型变化（核心 c29b497，2026-11-16；已被上一节取代，留作记录）
 
 接口变化与应用的处理：
 

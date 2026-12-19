@@ -564,27 +564,7 @@ class L10nZh extends L10n {
       '有一台设备暂时无法接收新内容。该设备与此设备连接后将自动同步；如果该设备已被移除，可忽略此提示。';
 
   @override
-  String get leavingBanner => '此设备正在与你的其他设备断开连接。其他设备收到通知后即完成，在此期间无法发送新内容。';
-
-  @override
-  String get composerLeaving => '正在断开连接，暂时无法发送。';
-
-  @override
-  String get removedBanner =>
-      '此设备已不再与你的其他设备配对。设备上已有的内容仍然保留。如需继续使用，请在另一台设备上重新添加此设备。';
-
-  @override
-  String get notRecognizedBanner => '你的其他设备已无法识别此设备。请在另一台设备上选择“添加设备”，重新添加此设备。';
-
-  @override
-  String forkedBanner(String device) {
-    return '“$device”的记录与你的其他设备不一致。为安全起见，建议将其移除后重新添加。';
-  }
-
-  @override
-  String forkedRemove(String device) {
-    return '移除“$device”';
-  }
+  String get removedBanner => '此设备已不再与你的其他设备配对，已有的内容仍然保留。重新添加即可继续使用。';
 
   @override
   String get gotIt => '好';
@@ -600,10 +580,6 @@ class L10nZh extends L10n {
   }
 
   @override
-  String get pairJoinWaiting =>
-      '正在连接另一台设备，最长需 1 分钟。如该设备询问，请选择“允许”。若长时间无响应，请将两台设备连接到同一 Wi-Fi，或靠近并打开蓝牙。';
-
-  @override
   String get pairNoNetwork => '此设备未联网，蓝牙也不可用，无法连接另一台设备。请连接网络，或打开蓝牙并将两台设备靠近。';
 
   @override
@@ -611,17 +587,7 @@ class L10nZh extends L10n {
       '此设备未联网，蓝牙也不可用，其他设备无法通过此处的二维码或配对码连接。请连接网络，或打开蓝牙。';
 
   @override
-  String get errRemoved => '此设备已不再与你的其他设备配对。设备上已有的内容仍然保留。如需继续使用，请重新添加此设备。';
-
-  @override
-  String get errNotRecognized => '你的其他设备已无法识别此设备。请重新添加此设备。';
-
-  @override
-  String get errMemberForked => '有一台设备的记录与其他设备不一致。为安全起见，建议在“设备”中将其移除后重新添加。';
-
-  @override
-  String get errLogRewound =>
-      '此设备的记录少于你的其他设备所记录的内容，可能是从旧备份恢复所致。为避免出错，请在“设置”中将此设备作为新设备重新开始，然后重新添加。';
+  String get errRemoved => '此设备已不再与你的其他设备配对。重新添加即可继续使用。';
 
   @override
   String get errRemoveFailed => '无法移除该设备。请稍后重试。';

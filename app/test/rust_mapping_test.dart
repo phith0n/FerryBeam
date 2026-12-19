@@ -122,7 +122,6 @@ void main() {
     final circle = circleFromCore(
       const FbCircle(
         id: '0123',
-        leaving: true,
         members: [
           FbMember(
             id: _a,
@@ -145,7 +144,6 @@ void main() {
       ),
     );
     expect(circle.self.device.id, _a);
-    expect(circle.leaving, isTrue);
     expect(circle.others.single.device.name, 'Phone');
     expect(circle.others.single.connection, PeerConnection.direct);
     expect(circle.others.single.relayUrl, 'https://relay.example/');
@@ -494,7 +492,8 @@ void main() {
 
     test('paired', () {
       final e =
-          eventsFromCore(const FbEvent.paired(device: _b, name: 'Pixel 8')).single
+          eventsFromCore(const FbEvent.paired(device: _b, name: 'Pixel 8'))
+                  .single
               as Paired;
       expect(e.deviceId, _b);
       expect(e.name, 'Pixel 8');
@@ -530,16 +529,16 @@ void main() {
       expect(err.device, isNull);
 
       // The device an error is about is passed on.
-      final forked =
+      final full =
           eventsFromCore(
                 const FbEvent.error(
-                  code: 'member_forked',
-                  message: 'member bbbbbbbbbb signed two operations',
+                  code: 'mailbox_full',
+                  message: 'mailbox of bbbbbbbbbb is full',
                   device: _b,
                 ),
               ).single
               as BackendError;
-      expect(forked.device, _b);
+      expect(full.device, _b);
 
       final removed = eventsFromCore(
         const FbEvent.error(code: 'removed_from_circle', message: 'removed'),

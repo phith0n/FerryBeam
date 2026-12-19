@@ -1166,15 +1166,19 @@ fn set_state(
 const NO_SOURCE: &str =
     "neither the author nor another recipient of this file is a member any more";
 
-/// Whether a device that may serve `item` is still (or may again be) a
-/// member here: its author, or another of its recipients, unless it is out
-/// for good. When none is, the file can never be fetched. (A device whose
-/// standing is only undecided for now still counts: the download waits.)
+/// Whether a device that may serve `item` is still a member here: its
+/// author, or another of its recipients. When none is, the file can never
+/// be fetched.
 fn has_source(inner: &Inner, item: &ItemId) -> Result<bool> {
     let Some(recipients) = inner.store.file_recipients(item)? else {
         return Ok(false);
     };
-    let possible = inner.store.not_out_for_good()?;
+    let possible: std::collections::BTreeSet<DeviceId> = inner
+        .store
+        .active_members()?
+        .into_iter()
+        .map(|m| m.device)
+        .collect();
     Ok(std::iter::once(&item.author)
         .chain(recipients.iter())
         .any(|device| *device != inner.me && possible.contains(device)))
@@ -1494,39 +1498,15 @@ pub(crate) fn resume_downloads(inner: &Arc<Inner>) {
     }
 }
 
-/// Records the answer to a relay confirmation and wakes the download.
-/// `line` is the slow line the user was asked about; a yes is recorded for
-/// that line only, and only while the download is held on it.
-pub(crate) fn confirm_relay(
-    inner: &Inner,
-    item: ItemId,
-    allow: bool,
-    line: ConnState,
-) -> Result<()> {
-    let Some(row) = inner.store.file(&item)? else {
+/// Records the answer to "send this file over the slow line?" and wakes
+/// the download. It is asked once per file: a yes holds for every slow
+/// line.
+pub(crate) fn confirm_relay(inner: &Inner, item: ItemId, allow: bool) -> Result<()> {
+    if inner.store.file(&item)?.is_none() {
         return Err(Error::NotFound(format!("file item {item}")));
-    };
+    }
     let choice = if allow {
-        let Some(choice) = row.relay_choice.with_yes(line) else {
-            return Err(Error::InvalidArgument(format!(
-                "{} is not a slow line",
-                line.as_str()
-            )));
-        };
-        // The question may have changed since the user saw it (the path
-        // moved to the other slow line), or there is none (no download
-        // running, or it was never held): then this yes answers nothing.
-        // The download asks again when it is held.
-        let held_on = lock(&inner.downloads)
-            .get(&item)
-            .map(|h| path_from_atom(h.held_on.load(Ordering::Relaxed)));
-        if held_on != Some(line) {
-            return Err(Error::InvalidState(format!(
-                "file item {item} is not held on {}",
-                line.as_str()
-            )));
-        }
-        choice
+        RelayChoice::AllowBoth
     } else {
         RelayChoice::Wait
     };
@@ -2540,8 +2520,8 @@ mod tests {
             assert_eq!(gate(r, line, t + 1, Unset), Gate::NeedConfirm);
             assert_eq!(gate(r, line, t + 1, yes), Gate::Open);
             assert_eq!(gate(r, line, t + 1, Wait), Gate::WaitDirect);
-            // A yes for the other slow line is no yes for this one.
-            assert_eq!(gate(r, line, t + 1, other_yes), Gate::NeedConfirm);
+            // One answer per file: a yes holds for every slow line.
+            assert_eq!(gate(r, line, t + 1, other_yes), Gate::Open);
             // Unlimited: nothing asks.
             let r = rule(Default, SlowFiles::Unlimited);
             assert_eq!(gate(r, line, 100 * MB, Unset), Gate::Open);
@@ -2598,7 +2578,7 @@ mod tests {
         assert_eq!(r.wire(), XferPolicy::Default);
         assert!(r.agrees(Relay, t, RelayChoice::Unset));
         assert!(!r.agrees(Relay, t + 1, RelayChoice::Unset));
-        assert!(!r.agrees(Relay, t + 1, RelayChoice::AllowBluetooth));
+        assert!(r.agrees(Relay, t + 1, RelayChoice::AllowBluetooth));
         assert!(r.agrees(Bluetooth, t + 1, RelayChoice::AllowBluetooth));
         let r = rule(RelayPolicy::Offline, SlowFiles::Unlimited);
         assert_eq!(r.wire(), XferPolicy::NoRelay);

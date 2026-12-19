@@ -62,13 +62,9 @@ abstract class FbNode implements RustOpaqueInterface {
     required bool dryRun,
   });
 
-  /// `path`: the slow line the user was asked about (`relay` /
-  /// `bluetooth`), see `Node::confirm_relay`.
-  Future<void> confirmRelay({
-    required FbItemId id,
-    required bool allow,
-    required String path,
-  });
+  /// Answers "send this file over the slow line?" once for the file:
+  /// a yes holds for every slow line (`Node::confirm_relay`).
+  Future<void> confirmRelay({required FbItemId id, required bool allow});
 
   /// The conversation list, most recent first.
   Future<List<FbConversation>> conversations();
@@ -214,18 +210,10 @@ class FbCircle {
   final String id;
   final List<FbMember> members;
 
-  /// This device is leaving (removed or left) and still telling the
-  /// members before it switches to a circle of its own.
-  final bool leaving;
-
-  const FbCircle({
-    required this.id,
-    required this.members,
-    required this.leaving,
-  });
+  const FbCircle({required this.id, required this.members});
 
   @override
-  int get hashCode => id.hashCode ^ members.hashCode ^ leaving.hashCode;
+  int get hashCode => id.hashCode ^ members.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -233,8 +221,7 @@ class FbCircle {
       other is FbCircle &&
           runtimeType == other.runtimeType &&
           id == other.id &&
-          members == other.members &&
-          leaving == other.leaving;
+          members == other.members;
 }
 
 /// Result of `delete_stored` / `cleanup`.
@@ -554,8 +541,7 @@ sealed class FbEvent with _$FbEvent {
     required String message,
     FbItemId? item,
 
-    /// The device it is about (`member_forked`, `not_recognized`;
-    /// the recipient for mailbox errors).
+    /// The device it is about (the recipient for mailbox errors).
     String? device,
   }) = FbEvent_Error;
 

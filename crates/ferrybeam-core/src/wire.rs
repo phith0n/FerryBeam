@@ -11,9 +11,9 @@ use prost::Message;
 use crate::error::{Error, Result};
 
 /// ALPN of the pairing protocol.
-pub const ALPN_PAIR: &[u8] = b"ferrybeam/pair/4";
+pub const ALPN_PAIR: &[u8] = b"ferrybeam/pair/5";
 /// ALPN of the sync protocol.
-pub const ALPN_SYNC: &[u8] = b"ferrybeam/sync/3";
+pub const ALPN_SYNC: &[u8] = b"ferrybeam/sync/4";
 /// ALPN of the file transfer protocol.
 pub const ALPN_XFER: &[u8] = b"ferrybeam/xfer/3";
 
@@ -27,9 +27,6 @@ pub const CLOSE_DUPLICATE: u32 = 2;
 pub const CLOSE_PROTOCOL: u32 = 3;
 /// Close code: the remote was removed from the circle.
 pub const CLOSE_REMOVED: u32 = 4;
-/// Close code: the remote has just been recognized as a member; it should
-/// connect again for a full session.
-pub const CLOSE_RETRY: u32 = 6;
 /// Close code: the remote did not answer a liveness check in time (it is
 /// gone; a new connection is dialed as usual).
 pub const CLOSE_UNRESPONSIVE: u32 = 7;

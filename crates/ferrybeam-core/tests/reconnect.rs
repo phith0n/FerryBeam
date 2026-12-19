@@ -145,7 +145,6 @@ fn hello(circle: &[u8], instance: &[u8]) -> proto::SyncFrame {
             vv: Vec::new(),
             proof: None,
             instance: instance.to_vec(),
-            removals: Vec::new(),
         })),
     }
 }

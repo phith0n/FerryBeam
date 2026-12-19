@@ -1,4 +1,4 @@
-//! Pairing protocol (`ferrybeam/pair/4`).
+//! Pairing protocol (`ferrybeam/pair/5`).
 //!
 //! One device shows a code (a ticket), the other one uses it (scans or
 //! pastes it, [`pair`]). The device that used the code dials the one that
@@ -8,8 +8,10 @@
 //! the device that showed the code, from the standing of both ([`plan`]):
 //!
 //! * it takes the other device in ([`admit`]): after asking its user where
-//!   [`needs_confirmation`] says so, it writes the `MemberAdd` operation
-//!   and sends the circle snapshot and its logs; or
+//!   [`needs_confirmation`] says so, it signs the `MemberAdd` operation and
+//!   sends it with the circle snapshot (members and removed devices); the
+//!   joining device adopts the circle at once and confirms; only then is
+//!   the admission stored; or
 //! * it answers `Reversed` and joins the other device itself: on a second
 //!   stream of the same connection it sends the very request a joining
 //!   device sends, with the one time invitation it was just given as the
@@ -37,7 +39,7 @@ use crate::{
     ticket::{PairingTicket, TicketKind, SECRET_LEN},
     types::{CircleId, DeviceId, Event, Platform},
     wire::{
-        read_frame_timeout, write_frame, write_frame_timeout, ALPN_PAIR, CLOSE_OK, CLOSE_PROTOCOL,
+        read_frame_timeout, write_frame_timeout, ALPN_PAIR, CLOSE_OK, CLOSE_PROTOCOL,
         MAX_PAIR_FRAME, MAX_PAIR_REQUEST_FRAME,
     },
 };
@@ -63,6 +65,8 @@ const STATUS_WRITE_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_PENDING_REQUESTS: usize = 8;
 /// Members accepted in a snapshot.
 const MAX_SNAPSHOT_MEMBERS: usize = 256;
+/// Removed devices accepted in a snapshot.
+const MAX_SNAPSHOT_REMOVALS: usize = 1024;
 /// How long a pairing connection may take to send its request.
 const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(5);
 /// Bytes the host accepts on the joiner's stream after the request (the
@@ -277,20 +281,9 @@ enum Standing {
     Alone,
     /// Shares its circle with other devices: it can only take in.
     Grouped,
-    /// Leaving a circle (no member has confirmed it yet): it can only
-    /// join; what it signs does not count in the circle it leaves.
-    Leaving,
-    /// Has not yet fetched the logs of the circle it is joining: neither.
-    Joining,
 }
 
 fn standing(inner: &Inner) -> Result<Standing> {
-    if inner.store.joining()?.is_some() {
-        return Ok(Standing::Joining);
-    }
-    if inner.store.leaving()? {
-        return Ok(Standing::Leaving);
-    }
     Ok(if inner.store.active_members()?.len() > 1 {
         Standing::Grouped
     } else {
@@ -311,18 +304,15 @@ enum Plan {
 
 /// Decides who moves. `mine`: where this device (which showed the code)
 /// stands. `grouped`: the other device shares a circle with other devices
-/// (it cannot join). `invites`: the other device can take this one in.
-/// `member`: the other device is a member of this device's circle.
-fn plan(mine: Standing, grouped: bool, invites: bool, member: bool) -> Plan {
+/// (it cannot join, and always invites this one). `member`: the other
+/// device is a member of this device's circle.
+fn plan(mine: Standing, grouped: bool, member: bool) -> Plan {
     match mine {
-        Standing::Joining => Plan::Refuse(PairStatus::Busy),
         Standing::Alone if !grouped => Plan::Admit,
         Standing::Alone => Plan::Join,
         Standing::Grouped if !grouped => Plan::Admit,
         Standing::Grouped if member => Plan::Refuse(PairStatus::SameCircle),
         Standing::Grouped => Plan::Refuse(PairStatus::BothInCircles),
-        Standing::Leaving if invites => Plan::Join,
-        Standing::Leaving => Plan::Refuse(PairStatus::Busy),
     }
 }
 
@@ -591,7 +581,7 @@ fn response(status: PairStatus) -> proto::PairResponse {
         circle_id: Vec::new(),
         members: Vec::new(),
         add_op: None,
-        founder: Vec::new(),
+        removals: Vec::new(),
     }
 }
 
@@ -689,9 +679,9 @@ pub(crate) async fn serve(inner: &Arc<Inner>, conn: &Connection) -> Result<()> {
     let decide = || -> Result<(Plan, Standing)> {
         let mine = standing(inner)?;
         let member = inner.store.is_active_member(&remote)?;
-        Ok((plan(mine, request.grouped, invite.is_some(), member), mine))
+        Ok((plan(mine, request.grouped, member), mine))
     };
-    let busy = (Plan::Refuse(PairStatus::Busy), Standing::Joining, None);
+    let busy = (Plan::Refuse(PairStatus::Busy), Standing::Grouped, None);
     let (planned, mine, _turn) = match decide() {
         Ok((Plan::Refuse(status), mine)) => (Plan::Refuse(status), mine, None),
         Ok((planned, _)) => {
@@ -832,9 +822,17 @@ async fn admit_checked(
     }
 }
 
-/// The admitting side, after the decision: records the new member and
-/// hands it the circle snapshot. `Ok` means the joiner confirmed that it
-/// adopted the circle.
+/// How long the admitting side waits for the joining device to confirm
+/// that it adopted the circle. Without the confirmation nothing changes on
+/// the admitting side either.
+const CONFIRM_WAIT: Duration = Duration::from_secs(10);
+
+/// The admitting side, after the decision: signs the admission and hands
+/// it to the joining device with the circle snapshot. The admission is
+/// stored only once the joining device confirmed that it adopted the
+/// circle; without that confirmation (it went away, or took longer than
+/// `CONFIRM_WAIT`) nothing is stored and the pairing can simply be tried
+/// again. `Ok` means the joiner confirmed.
 async fn admit(
     inner: &Arc<Inner>,
     conn: &Connection,
@@ -844,17 +842,15 @@ async fn admit(
     name: String,
     platform: Platform,
 ) -> Result<()> {
-    // Remember how to reach the new member before it becomes one, so the
-    // dial loop started by the membership change has an address to try.
-    net::remember_addrs(inner, &remote, conn);
-    let (add_op, outcome) =
-        inner
-            .store
-            .append_member_add(&inner.secret, remote, &name, platform)?;
-    inner.after_ingest(outcome, None);
-    // The joiner is told the circle and its founder. Who is a member it
-    // works out itself, from the logs it syncs right after.
-    let snapshot = inner.store.snapshot()?;
+    let add_op = inner
+        .store
+        .sign_member_add(&inner.secret, remote, &name, platform)?;
+    // The joiner trusts what it is told here: it scanned this device's code
+    // (or this one scanned its code) a moment ago.
+    let mut snapshot = inner.store.snapshot()?;
+    if !snapshot.names.iter().any(|(d, ..)| *d == remote) {
+        snapshot.names.push((remote, name.clone(), platform, None));
+    }
     let reply = proto::PairResponse {
         status: PairStatus::Accepted as i32,
         circle_id: snapshot.circle.as_bytes().to_vec(),
@@ -869,36 +865,17 @@ async fn admit(
             })
             .collect(),
         add_op: Some(add_op.to_signed()),
-        founder: snapshot.founder.as_bytes().to_vec(),
+        removals: snapshot.removals.iter().map(|op| op.to_signed()).collect(),
     };
-    // Sending has a deadline: a joiner that stops reading does not hold
-    // this device's pairing slot (and its turn) for ever.
-    let sending = async {
-        write_frame(send, &reply).await?;
-        // Then the logs: the joiner is a member in its own view (and can
-        // show its admission to others) once it holds them.
-        let nothing = Arc::new(std::sync::Mutex::new(std::collections::BTreeMap::new()));
-        crate::sync::send_backlog(inner, send, &nothing, true, None).await
-    };
-    let sent = match tokio::time::timeout(inner.cfg.tuning.join_sync_timeout, sending).await {
-        Ok(sent) => sent,
-        Err(_) => Err(Error::Network("timed out sending to the joiner".into())),
-    };
+    let sent = write_frame_timeout(send, &reply, CONFIRM_WAIT).await;
     let _ = send.finish();
-    // The joiner ends its side of the stream once it has stored what it
-    // was sent; that is its confirmation. It travels as stream data, which
+    // The joiner ends its side of the stream once it has adopted the
+    // circle; that is its confirmation. It travels as stream data, which
     // QUIC delivers reliably, and the joiner closes the connection only
-    // after this side acknowledged it. (A close alone is a single packet
-    // that is never sent again: lost on a path that works one way only,
-    // the confirmation never came.) A close with code 0 also counts: the
+    // after this side acknowledged it. A close with code 0 also counts: the
     // joiner sends it only after the end of the stream got here.
     let confirmed = sent.is_ok()
-        && match tokio::time::timeout(
-            inner.cfg.tuning.join_sync_timeout,
-            recv.read_to_end(MAX_CONFIRM_BYTES),
-        )
-        .await
-        {
+        && match tokio::time::timeout(CONFIRM_WAIT, recv.read_to_end(MAX_CONFIRM_BYTES)).await {
             Ok(Ok(_)) => true,
             Ok(Err(_)) => matches!(
                 conn.close_reason(),
@@ -908,21 +885,24 @@ async fn admit(
             Err(_) => false,
         };
     conn.close(CLOSE_OK.into(), b"");
-    if confirmed {
-        info!(peer = %remote.short(), "pairing: device joined the circle");
-        inner.emit(Event::Paired {
-            device: remote,
-            name,
-        });
-        return Ok(());
+    if !confirmed {
+        // Nothing was stored: the other device is not in the list here.
+        warn!(peer = %remote.short(), "the device did not confirm that it joined; nothing changed");
+        return Err(Error::PairingInterrupted(
+            "the other device did not confirm that it joined".into(),
+        ));
     }
-    // The member was recorded but may not know it. Pairing it again or
-    // removing it puts things right; tell the user.
-    warn!(peer = %remote.short(), "accepted device did not confirm that it joined");
-    let error =
-        Error::PairingInterrupted("the accepted device did not confirm that it joined".into());
-    inner.emit_error(error.code(), error.to_string(), None);
-    Err(error)
+    // Remember how to reach the new member before it becomes one, so the
+    // dial loop started by the membership change has an address to try.
+    net::remember_addrs(inner, &remote, conn);
+    let outcome = inner.store.commit_member_add(&inner.secret, &add_op)?;
+    inner.after_ingest(outcome, None);
+    info!(peer = %remote.short(), "pairing: device joined the circle");
+    inner.emit(Event::Paired {
+        device: remote,
+        name,
+    });
+    Ok(())
 }
 
 /// The side that used a code (scanned or pasted it): pairs this device
@@ -940,14 +920,8 @@ pub(crate) async fn pair(inner: &Arc<Inner>, ticket: &str) -> Result<()> {
         ));
     }
     // What this device can do. With other devices in its circle it never
-    // moves: it can only take the other device in. While it leaves a
-    // circle it can only join; the leave goes on until the other device
-    // has accepted it (see `adopt`): a pairing that fails must not cost
-    // the undelivered removal.
-    let read = || match standing(inner) {
-        Ok(Standing::Joining) => Err(Error::PairingBusy),
-        other => other,
-    };
+    // moves: it can only take the other device in.
+    let read = || standing(inner);
     let mine = read()?;
     let _turn = Turn::take(inner, mine != Standing::Grouped).ok_or(Error::PairingBusy)?;
     if read()? != mine {
@@ -1041,7 +1015,7 @@ pub(crate) async fn pair(inner: &Arc<Inner>, ticket: &str) -> Result<()> {
 
     // An invitation for the other device to join this one instead: one
     // time, for this connection only, never shown or stored.
-    let invite: Option<[u8; SECRET_LEN]> = (mine != Standing::Leaving).then(rand::random);
+    let invite: Option<[u8; SECRET_LEN]> = Some(rand::random());
     // The other device may wait for its user; allow a little more than it
     // does.
     let reply_wait = inner.cfg.tuning.pairing_response_timeout + Duration::from_secs(20);
@@ -1172,8 +1146,8 @@ async fn join_reversed(
     }
 }
 
-/// The joining side, from the accepting reply on: adopts the circle, then
-/// waits until this device is a member in its own view.
+/// The joining side, from the accepting reply on: adopts the circle and
+/// confirms it to the host.
 async fn finish_join(
     inner: &Arc<Inner>,
     host: DeviceId,
@@ -1191,7 +1165,6 @@ async fn finish_join(
     };
     conn.close(code.into(), b"");
     result?;
-    watch_join(inner, host).await?;
     let name = match inner.store.member(&host) {
         Ok(Some(member)) => member.name,
         _ => host.short(),
@@ -1230,36 +1203,6 @@ async fn first_connection(
             return Err(if a.is_empty() { b.clone() } else { a.clone() });
         }
     }
-}
-
-/// Waits until this device is a member in its own view: admissions count
-/// only on the logs of their signers, so that is once it has fetched the
-/// logs that show its admission (from the host, which it treats as
-/// connected meanwhile). After `join_sync_timeout` the join is given up:
-/// what it brought in is dropped and the device is on its own again. Also
-/// run at start when a join was under way.
-pub(crate) async fn watch_join(inner: &Arc<Inner>, host: DeviceId) -> Result<()> {
-    let deadline = tokio::time::Instant::now() + inner.cfg.tuning.join_sync_timeout;
-    let mut changed = inner.peer_gen.subscribe();
-    loop {
-        if inner.store.joining()?.is_none() {
-            return Ok(());
-        }
-        if tokio::time::Instant::now() >= deadline || inner.shutdown.is_cancelled() {
-            break;
-        }
-        net::kick(inner, &host);
-        let _ = tokio::time::timeout(Duration::from_millis(300), changed.changed()).await;
-    }
-    if inner.shutdown.is_cancelled() {
-        // Not given up: it goes on at the next start.
-        return Err(Error::Shutdown);
-    }
-    warn!("joined, but could not fetch the logs of the circle; giving up the join");
-    inner.handle_join_failed();
-    Err(Error::PairingInterrupted(
-        "the other device went away before the circle could be fetched".into(),
-    ))
 }
 
 /// Opens a stream and sends a request: `secret` is what entitles this
@@ -1326,7 +1269,7 @@ async fn adopt(
     host: DeviceId,
     conn: &Connection,
     mut send: iroh::endpoint::SendStream,
-    mut recv: iroh::endpoint::RecvStream,
+    recv: iroh::endpoint::RecvStream,
     reply: proto::PairResponse,
 ) -> Result<()> {
     // Everything below comes from the host we authenticated by its key (the
@@ -1369,21 +1312,27 @@ async fn adopt(
     if !members.iter().any(|(d, ..)| *d == host) {
         return Err(Error::Protocol("snapshot does not list the host".into()));
     }
+    if reply.removals.len() > MAX_SNAPSHOT_REMOVALS {
+        return Err(Error::Protocol("snapshot has too many removals".into()));
+    }
+    let mut removals = Vec::with_capacity(reply.removals.len());
+    for signed in &reply.removals {
+        let op = Op::verify(signed)?;
+        if !matches!(&op.body, OpBody::MemberRemove { circle: c, .. } if *c == circle) {
+            return Err(Error::Protocol("snapshot removal is not one".into()));
+        }
+        removals.push(op);
+    }
     let snapshot = Snapshot {
         circle,
-        founder: DeviceId::from_slice(&reply.founder)
-            .map_err(|_| Error::Protocol("snapshot lacks the founder".into()))?,
         names: members.clone(),
+        removals,
     };
 
-    // The host accepted. A leave that is still under way ends here.
-    inner.finish_leave();
     // Running downloads belong to the circle that is being left; what
     // they fetched so far stays on disk.
     crate::xfer::stop_all_downloads(inner);
-    let outcome = inner
-        .store
-        .begin_join(&snapshot, &add_op, host, hlc::wall_ms())?;
+    let outcome = inner.store.adopt_circle(&snapshot, &add_op)?;
     let now = hlc::wall_ms();
     for addr in net::direct_remote_addrs(conn) {
         let _ = inner
@@ -1400,21 +1349,17 @@ async fn adopt(
     );
     inner.emit(Event::CircleChanged);
     inner.emit(Event::TimelineChanged { item: None });
-    inner.after_ingest(outcome, Some(host));
-    // The host sends its logs on this connection. If that breaks off, the
-    // sync session with the host has to bring them (see `watch_join`).
-    if let Err(e) =
-        crate::sync::receive_backlog(inner, &mut recv, host, inner.cfg.tuning.join_sync_timeout)
-            .await
-    {
-        debug!("logs not received on the pairing connection: {e}");
-    }
+    inner.after_ingest(outcome, None);
     net::reconcile_peers(inner);
-    // Confirm: end the stream and wait until the host acknowledged that
-    // (`stopped` resolves once all stream data, the end included, is
-    // acknowledged). Only then may the connection be closed; see `admit`.
+    // Confirm: end the stream and wait (briefly) until the host
+    // acknowledged that (`stopped` resolves once all stream data, the end
+    // included, is acknowledged). Only then may the connection be closed;
+    // see `admit`. The logs of the circle come by sync, in the background.
+    // (Should the confirmation be lost, the host still takes this device
+    // in when it connects: it shows the admission the host signed.)
+    let _ = recv;
     let _ = send.finish();
-    match tokio::time::timeout(inner.cfg.tuning.join_sync_timeout, send.stopped()).await {
+    match tokio::time::timeout(CONFIRM_WAIT, send.stopped()).await {
         Ok(Ok(None)) => {}
         other => debug!("the host did not acknowledge the confirmation: {other:?}"),
     }
@@ -1678,33 +1623,19 @@ mod tests {
     fn who_moves() {
         use Standing::*;
         let refuse = |s| Plan::Refuse(s);
-        // (shown by, used by: grouped, invites, member) -> plan
+        // (shown by, used by: grouped, member) -> plan
         // The device that used the code is on its own.
-        assert_eq!(plan(Alone, false, true, false), Plan::Admit);
-        assert_eq!(plan(Grouped, false, true, false), Plan::Admit);
-        assert_eq!(plan(Leaving, false, true, false), Plan::Join);
+        assert_eq!(plan(Alone, false, false), Plan::Admit);
+        assert_eq!(plan(Grouped, false, false), Plan::Admit);
+        // Pairing a member again (it starts over under the same identity).
+        assert_eq!(plan(Grouped, false, true), Plan::Admit);
         // It has a group: it never moves.
-        assert_eq!(plan(Alone, true, true, false), Plan::Join);
-        assert_eq!(plan(Leaving, true, true, false), Plan::Join);
+        assert_eq!(plan(Alone, true, false), Plan::Join);
         assert_eq!(
-            plan(Grouped, true, true, false),
+            plan(Grouped, true, false),
             refuse(PairStatus::BothInCircles)
         );
-        assert_eq!(
-            plan(Grouped, true, true, true),
-            refuse(PairStatus::SameCircle)
-        );
-        // It is leaving a circle: it can only join.
-        assert_eq!(plan(Alone, false, false, false), Plan::Admit);
-        assert_eq!(plan(Grouped, false, false, false), Plan::Admit);
-        assert_eq!(plan(Leaving, false, false, false), refuse(PairStatus::Busy));
-        // A device that is joining a circle takes part in nothing.
-        for (grouped, invites) in [(false, false), (false, true), (true, true)] {
-            assert_eq!(
-                plan(Joining, grouped, invites, false),
-                refuse(PairStatus::Busy)
-            );
-        }
+        assert_eq!(plan(Grouped, true, true), refuse(PairStatus::SameCircle));
     }
 
     #[test]

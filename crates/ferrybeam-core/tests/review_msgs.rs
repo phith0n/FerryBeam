@@ -88,17 +88,16 @@ impl Dev {
             .0
     }
 
-    fn remove(&self, other: &DeviceId) -> Vec<Op> {
+    fn remove(&self, other: &DeviceId) -> Op {
         self.store.append_member_remove(&self.sk, *other).unwrap().0
     }
 
     fn join(&self, host: &Dev) {
         let add = host.add(self);
         self.store
-            .begin_join(&host.store.snapshot().unwrap(), &add, host.id, now())
+            .adopt_circle(&host.store.snapshot().unwrap(), &add)
             .unwrap();
         self.pull(host);
-        assert_eq!(self.store.joining().unwrap(), None);
     }
 
     fn all_ops(&self) -> Vec<Op> {
@@ -113,13 +112,11 @@ impl Dev {
         out
     }
 
-    /// What a sync session with `from` brings: certificates, logs,
-    /// certificates.
+    /// What a sync session with `from` brings: its logs.
     fn pull(&self, from: &Dev) {
-        let tail = from.store.membership_tail().unwrap();
-        self.store.ingest_groups(&tail, now()).unwrap();
-        self.store.ingest(&from.all_ops(), now()).unwrap();
-        self.store.ingest_groups(&tail, now()).unwrap();
+        self.store
+            .ingest(&from.all_ops(), Some(from.id), now())
+            .unwrap();
     }
 
     fn active(&self) -> BTreeSet<DeviceId> {
@@ -286,10 +283,17 @@ fn holds_p1_every_refusal_branch_on_both_paths() {
         ),
     ];
     for (what, msg) in &cases {
+        // A key that is not a member (and was never removed) may be a
+        // member b has not heard of yet: not taken, and not answered.
+        let expected = if *what == "non-member author" {
+            Verdict::Later
+        } else {
+            Verdict::Refused
+        };
         for via in [None, Some(msg.author)] {
             assert_eq!(
                 b.hear(std::slice::from_ref(msg), via),
-                vec![Verdict::Refused],
+                vec![expected],
                 "{what} via {via:?}"
             );
             assert!(!b.holds(&msg.id()), "{what}");
@@ -516,152 +520,6 @@ fn holds_p6_acks_only_move_the_answering_devices_own_delivery_forward() {
     assert_eq!(a.delivery(&msg, &b.id), DeliveryState::Waiting);
 }
 
-/// FINDING (low): a refusal is final even when its reason passes.
-///
-/// Scenario (the one of 28e5f9a, seen from the other side): d is a member
-/// whose standing is undecided at a for a while (a holds less of a log
-/// than a removal's cut-off needs). A message of d reaches a on a direct
-/// connection in that window (a session is closed only 300 ms after the
-/// member list changes, `net::reconcile_peers`, and `receive_msgs` reads
-/// the member list at that moment): a answers `refused` (rule 4), d records
-/// `refused` for good and never sends it again, although a counts d as a
-/// member again moments later.
-///
-/// Fixed (18.1 L1): an author that is only undecided gets `Later`: nothing
-/// is stored and nothing is answered, so d keeps the delivery `waiting`
-/// and sends it again once d counts again.
-#[test]
-fn fixed_refusal_for_a_passing_reason_is_not_final() {
-    let (a, b, c) = trio();
-    let d = dev("d");
-    d.join(&b);
-    d.note("d");
-    sync_all(&[&a, &b, &c, &d]);
-    assert!(a.active().contains(&d.id));
-    b.note("b1");
-    b.note("b2");
-    c.pull(&b);
-    let removal = c.remove(&b.id).remove(0);
-    a.store
-        .ingest(std::slice::from_ref(&removal), now())
-        .unwrap();
-    assert!(!a.active().contains(&d.id), "d is undecided at a");
-    assert!(a.store.not_out_for_good().unwrap().contains(&d.id));
-    // d (which counts itself a member) sends to a over the session.
-    let from_d = d.say(SendTo::Devices(vec![a.id]), "from d");
-    let verdicts = a.hear(std::slice::from_ref(&from_d), Some(d.id));
-    assert_eq!(verdicts, vec![Verdict::Later]);
-    assert!(!a.holds(&from_d.id()), "nothing stored");
-    // No answer goes back (`take_msgs` drops `Later`): d keeps waiting.
-    assert_eq!(d.delivery(&from_d, &a.id), DeliveryState::Waiting);
-    // Moments later d counts again at a.
-    a.pull(&c);
-    assert!(a.active().contains(&d.id));
-    // d sends it again and a takes it.
-    let again = d.store.outgoing_to(&a.id).unwrap();
-    assert!(again.iter().any(|m| m.id() == from_d.id()));
-    assert_eq!(a.hear(&again, Some(d.id)), vec![Verdict::Received]);
-    assert!(a.holds(&from_d.id()));
-}
-
-/// FINDING (low): a device that is first undecided and then out for good
-/// keeps its deliveries `waiting`.
-///
-/// `cancel_undelivered` runs only when the set of active members changes
-/// (`store.rs` `finish_outcome`). When d goes "member -> undecided" the set
-/// changes and d's deliveries are (rightly, 28e5f9a) kept. When d then goes
-/// "undecided -> removed" the active set does not change (d was not in
-/// it), so nothing cancels them: they stay `waiting` ("waiting for the
-/// other device") for 30 days, then show `expired` ("not delivered")
-/// instead of `cancelled`, and the file of such a message is protected
-/// from cleanup for 30 days. Nothing reaches d (it is not active, so no
-/// session and no mailbox).
-///
-/// Fixed (18.1 L2): deliveries to a device that is out for good are
-/// cancelled after every change of the evaluation, not only when the
-/// active set changes.
-#[test]
-fn fixed_undecided_then_removed_device_loses_waiting_deliveries() {
-    let (a, b, c) = trio();
-    let d = dev("d");
-    d.join(&b);
-    d.note("d");
-    sync_all(&[&a, &b, &c, &d]);
-    let msg = a.say(SendTo::All, "for everybody");
-    assert!(msg.recipients.contains(&d.id));
-    b.note("b1");
-    b.note("b2");
-    c.pull(&b);
-    let removal = c.remove(&b.id).remove(0);
-    a.store
-        .ingest(std::slice::from_ref(&removal), now())
-        .unwrap();
-    assert!(!a.active().contains(&d.id));
-    assert!(
-        a.store.not_out_for_good().unwrap().contains(&d.id),
-        "undecided"
-    );
-    assert_eq!(a.delivery(&msg, &d.id), DeliveryState::Waiting, "28e5f9a");
-    // c (which counts d) removes d; a takes in that removal.
-    let active_before = a.active();
-    let removal_of_d = c.remove(&d.id);
-    a.store.ingest(&removal_of_d, now()).unwrap();
-    a.pull(&c);
-    assert_eq!(a.active(), active_before, "the active set did not change");
-    assert!(
-        !a.store.not_out_for_good().unwrap().contains(&d.id),
-        "d is out for good now"
-    );
-    // Cancelled at once.
-    assert_eq!(a.delivery(&msg, &d.id), DeliveryState::Cancelled);
-    // And it stays cancelled (not "not delivered" after 30 days).
-    a.store
-        .expire_deliveries(now() + 31 * DAY_MS, Duration::from_secs(30 * 24 * 3600))
-        .unwrap();
-    assert_eq!(a.delivery(&msg, &d.id), DeliveryState::Cancelled);
-}
-
-/// The undecided state of 28e5f9a does not let anything flow to or from
-/// the device meanwhile (sending side), and messages written meanwhile
-/// do not name it.
-#[test]
-fn holds_p2_nothing_flows_to_an_undecided_device() {
-    let (a, b, c) = trio();
-    let d = dev("d");
-    d.join(&b);
-    d.note("d");
-    sync_all(&[&a, &b, &c, &d]);
-    let before = a.say(SendTo::All, "before");
-    b.note("b1");
-    c.pull(&b);
-    let removal = c.remove(&b.id).remove(0);
-    a.store
-        .ingest(std::slice::from_ref(&removal), now())
-        .unwrap();
-    assert!(!a.active().contains(&d.id));
-    assert_eq!(a.delivery(&before, &d.id), DeliveryState::Waiting);
-    // The mailbox flush only takes members (server_link::prune filters
-    // with the active set); the session needs `authorize` (active only).
-    // What the store would hand out is still listed, so the guard is the
-    // caller's: check the listing is the only thing that still names d.
-    assert!(a
-        .store
-        .mailable()
-        .unwrap()
-        .iter()
-        .any(|(dv, _)| *dv == d.id));
-    let during = a.say(SendTo::All, "during");
-    assert!(!during.recipients.contains(&d.id));
-    assert!(matches!(
-        a.store.send_msgs(
-            &a.sk,
-            &SendTo::Devices(vec![d.id]),
-            vec![(MsgBody::Text { text: "x".into() }, None)]
-        ),
-        Err(Error::NotMember)
-    ));
-}
-
 // ===================================================================
 // 3. Deleting and withdrawing (properties 5 and 6)
 // ===================================================================
@@ -762,8 +620,8 @@ fn holds_p5_nothing_deleted_comes_back() {
     assert!(!b.holds(&u.id()));
     // After b leaves the circle the record stays; the old message is
     // refused anyway (other circle now).
-    b.store.begin_leave(&b.sk).unwrap();
-    b.store.reset_to_solo().unwrap();
+    b.store.append_member_remove(&b.sk, b.id).unwrap();
+    b.store.reset_to_solo(None).unwrap();
     assert_ne!(b.circle(), circle);
     assert!(b.store.is_gone(&t.id()).unwrap());
     assert_eq!(
@@ -994,58 +852,6 @@ fn fixed_p7_saved_retraction_of_a_removed_party_no_longer_acts() {
     assert!(!new.recipients.contains(&c.id));
     b.hear(std::slice::from_ref(&new), Some(a.id));
     assert!(b.holds(&new.id()));
-}
-
-/// Leaving and joining: nothing is taken in, nothing can be sent, and
-/// everything that did not get through is cancelled. Leaving refuses for
-/// good; joining is a passing reason (18.1 L1): `Later`, nothing stored,
-/// nothing answered.
-#[test]
-fn holds_p1_nothing_is_taken_in_while_leaving_or_joining() {
-    let (a, b, _c) = trio();
-    let pending = b.say(SendTo::All, "from b, not delivered");
-    let to_b = a.say(SendTo::Devices(vec![b.id]), "to b");
-    b.store.begin_leave(&b.sk).unwrap();
-    for d in b.store.deliveries(pending.stamp).unwrap() {
-        assert_eq!(d.state, DeliveryState::Cancelled);
-    }
-    for via in [None, Some(a.id)] {
-        assert_eq!(
-            b.hear(std::slice::from_ref(&to_b), via),
-            vec![Verdict::Refused]
-        );
-    }
-    assert!(matches!(
-        b.store.send_msgs(
-            &b.sk,
-            &SendTo::All,
-            vec![(MsgBody::Text { text: "x".into() }, None)]
-        ),
-        Err(Error::InvalidState(_))
-    ));
-    // A device in the middle of joining.
-    let host = dev("host");
-    let joiner = dev("joiner");
-    let add = host.add(&joiner);
-    joiner
-        .store
-        .begin_join(&host.store.snapshot().unwrap(), &add, host.id, now())
-        .unwrap();
-    assert!(joiner.store.joining().unwrap().is_some());
-    let m = host.forge(
-        host.circle(),
-        stamp(),
-        &[joiner.id],
-        MsgBody::Text { text: "hi".into() },
-    );
-    for via in [None, Some(host.id)] {
-        assert_eq!(
-            joiner.hear(std::slice::from_ref(&m), via),
-            vec![Verdict::Later]
-        );
-    }
-    assert!(!joiner.holds(&m.id()));
-    assert_eq!(joiner.store.msg_count().unwrap(), 0);
 }
 
 // ===================================================================

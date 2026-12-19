@@ -73,16 +73,6 @@ pub(crate) struct Inner {
     pub deliveries_gen: watch::Sender<u64>,
     /// Bumped when sessions should ask their peer for a re-send.
     pub resync: watch::Sender<u64>,
-    /// Bumped when [`crate::store::Store::membership_tail`] changed.
-    pub tail: watch::Sender<u64>,
-    /// When the user was last told that a member refuses this device.
-    pub not_recognized_at: Mutex<Option<std::time::Instant>>,
-    /// The user was told that this device's log was rolled back.
-    pub log_rewound_told: std::sync::atomic::AtomicBool,
-    /// Operations in certificates a device presented in hellos, per device
-    /// and time window (their signatures are checked before the device is
-    /// recognized).
-    pub hello_budget: Mutex<std::collections::HashMap<DeviceId, (std::time::Instant, u64)>>,
     /// Backlogs sent (diagnostics and tests).
     pub backlogs_sent: std::sync::atomic::AtomicU64,
     pub settings: RwLock<Settings>,
@@ -142,17 +132,9 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// How long a device that found itself removed waits for a member to take
-/// its farewell before it tells the user (it tells at once when that
-/// happens sooner).
-const REMOVED_NOTICE_WAIT: Duration = Duration::from_secs(3);
-
-/// How long `leave_circle` waits for a member to learn of it before it
-/// returns (the leaving goes on in the background).
-const LEAVE_WAIT: Duration = Duration::from_secs(4);
-
-/// How long `remove_member` waits for the log of the device to arrive.
-const REMOVE_SYNC_WAIT: Duration = Duration::from_secs(5);
+/// How long `leave_circle` waits, at most, for the connected members to
+/// take the removal before this device goes on on its own.
+const LEAVE_WAIT: Duration = Duration::from_secs(2);
 
 fn bump(tx: &watch::Sender<u64>) {
     tx.send_modify(|v| *v = v.wrapping_add(1));
@@ -170,30 +152,6 @@ impl Inner {
             item,
             device: None,
         });
-    }
-
-    /// An error event about a device.
-    pub fn emit_error_about(&self, code: ErrorCode, message: impl Into<String>, device: DeviceId) {
-        self.emit(Event::Error {
-            code,
-            message: message.into(),
-            item: None,
-            device: Some(device),
-        });
-    }
-
-    /// A peer holds more of this device's own log than this device does.
-    pub(crate) fn log_rewound(&self) {
-        if !self
-            .log_rewound_told
-            .swap(true, std::sync::atomic::Ordering::Relaxed)
-        {
-            self.emit_error(
-                ErrorCode::LogRewound,
-                "another device holds more of this device's log than this device does",
-                None,
-            );
-        }
     }
 
     pub fn settings(&self) -> Settings {
@@ -364,21 +322,6 @@ impl Inner {
     /// Reacts to operations that were just stored: forwards them to peers,
     /// emits events, follows membership changes.
     pub fn after_ingest(self: &Arc<Self>, outcome: Outcome, origin: Option<DeviceId>) {
-        for device in &outcome.forked {
-            self.emit_error_about(
-                ErrorCode::MemberForked,
-                format!(
-                    "member {} signed two different operations for one position",
-                    device.short()
-                ),
-                *device,
-            );
-        }
-        if outcome.tail_changed {
-            // Removals (and what roots their signers) that do not travel
-            // with the logs: every session sends them again.
-            bump(&self.tail);
-        }
         // Deliveries to devices that are out are cancelled.
         self.deliveries_changed(&outcome.cancelled);
         if outcome.is_noop() {
@@ -531,9 +474,8 @@ impl Inner {
         let mut new = false;
         let mut refused = false;
         if !ops.is_empty() {
-            let outcome = self.store.ingest(&ops, hlc::wall_ms())?;
-            refused |=
-                outcome.applied.is_empty() && (!outcome.deferred.is_empty() || outcome.refused > 0);
+            let outcome = self.store.ingest(&ops, None, hlc::wall_ms())?;
+            refused |= outcome.applied.is_empty() && outcome.refused > 0;
             new |= !outcome.is_noop();
             self.after_ingest(outcome, None);
         }
@@ -548,116 +490,15 @@ impl Inner {
         Ok(new)
     }
 
-    /// This device learned (from a valid operation) that it was removed.
-    /// A member refused this device and nothing explains it. Told to the
-    /// user once in a while.
-    pub(crate) fn not_recognized(&self, peer: &DeviceId) {
-        let now = std::time::Instant::now();
-        let mut last = lock(&self.not_recognized_at);
-        if last.is_some_and(|t| now.duration_since(t) < Duration::from_secs(600)) {
-            return;
-        }
-        *last = Some(now);
-        self.emit_error_about(
-            ErrorCode::NotRecognized,
-            format!("member {} does not recognize this device", peer.short()),
-            *peer,
-        );
-    }
-
-    /// A member has been told that this device leaves: now it is on its
-    /// own.
-    pub(crate) fn finish_leave(self: &Arc<Self>) {
-        // Who to tell, while the old circle is still current.
-        let members: Vec<DeviceId> = match self.store.active_members() {
-            Ok(m) => m.into_iter().map(|m| m.device).collect(),
-            Err(_) => return,
-        };
-        // Checking "still leaving" and starting over is one transaction (a
-        // join that started meanwhile is not wiped out). What explains why
-        // this device is out is kept for the old circle.
-        let farewell = match self.store.end_leave() {
-            Ok(Some((farewell, cancelled))) => {
-                self.deliveries_changed(&cancelled);
-                farewell
-            }
-            Ok(None) => return,
-            Err(e) => {
-                warn!("cannot reset circle after leaving: {e}");
-                return;
-            }
-        };
-        info!("a member knows that this device left; started a new circle");
-        xfer::stop_all_downloads(self);
-        // The queue for the members of the old circle went with the circle:
-        // mail them the explanation once more, directly.
-        server_link::deliver_farewell(self, &members, &farewell);
-        net::reconcile_peers(self);
-        xfer::recheck_sources(self);
-        self.emit(Event::CircleChanged);
-        self.emit(Event::TimelineChanged { item: None });
-    }
-
-    /// A join that could not be completed: back to a circle of one.
-    pub(crate) fn handle_join_failed(self: &Arc<Self>) {
-        // What the join brought in is not content the user held: drop it.
-        if let Err(e) = self.store.rollback_join() {
-            warn!("cannot undo a failed join: {e}");
-        }
-        match self.store.reset_to_solo() {
-            Ok(cancelled) => self.deliveries_changed(&cancelled),
-            Err(e) => warn!("cannot reset circle after a failed join: {e}"),
-        }
-        net::reconcile_peers(self);
-        xfer::recheck_sources(self);
-        self.emit(Event::CircleChanged);
-    }
-
-    /// True when a connected peer says it holds more of the log of
-    /// `device` than this device does.
-    fn peer_holds_more(&self, device: &DeviceId) -> bool {
-        let mine = self.store.max_seq(device).unwrap_or(0);
-        lock(&self.peers).values().any(|slot| {
-            slot.session
-                .as_ref()
-                .is_some_and(|s| lock(&s.acked).get(device).copied().unwrap_or(0) > mine)
-        })
-    }
-
+    /// Another member removed this device: it goes on in a circle of its
+    /// own at once. Nothing it holds is deleted; partial downloads stay on
+    /// disk.
     pub(crate) fn handle_removed_self(self: &Arc<Self>) {
         info!("this device was removed from its circle; starting a new one");
-        // Partial downloads stay on disk: being removed loses no data.
         xfer::stop_all_downloads(self);
-        // This device may be the only one that holds what put it out, and
-        // if the cut-off is not on its own log it has something to say
-        // about that (see `Store::farewell`). It stays until a member has
-        // taken it; `finish_leave` ends it. (A refusal by another member,
-        // handled concurrently, may have ended it already: then `farewell`
-        // does nothing and the notice below goes out at once.)
-        if self.store.farewell(&self.secret).is_ok() {
-            net::reconcile_peers(self);
-            net::kick_all(self);
-            self.emit(Event::CircleChanged);
-            // The user is told once the device is on its own again, which
-            // takes a moment when a member is reachable; and after a few
-            // seconds in any case.
-            let inner = self.clone();
-            self.rt.spawn(async move {
-                let deadline = tokio::time::Instant::now() + REMOVED_NOTICE_WAIT;
-                while inner.store.leaving().unwrap_or(false)
-                    && tokio::time::Instant::now() < deadline
-                {
-                    tokio::time::sleep(Duration::from_millis(50)).await;
-                }
-                inner.emit_error(
-                    ErrorCode::RemovedFromCircle,
-                    "this device was removed from the circle by another device",
-                    None,
-                );
-            });
-            return;
-        }
-        match self.store.reset_to_solo() {
+        // Shown to former members that still connect.
+        let farewell = self.store.removal_of(&self.me).ok().flatten();
+        match self.store.reset_to_solo(farewell.as_ref()) {
             Ok(cancelled) => self.deliveries_changed(&cancelled),
             Err(e) => warn!("cannot reset circle after removal: {e}"),
         }
@@ -670,6 +511,24 @@ impl Inner {
         );
         self.emit(Event::CircleChanged);
         self.emit(Event::TimelineChanged { item: None });
+    }
+
+    /// Waits (at most `limit`) until every connected member confirmed that
+    /// it holds this device's log up to `seq`.
+    async fn wait_taken(&self, seq: u64, limit: Duration) {
+        let deadline = tokio::time::Instant::now() + limit;
+        loop {
+            let pending = lock(&self.peers).values().any(|slot| {
+                slot.session.as_ref().is_some_and(|s| {
+                    s.conn.close_reason().is_none()
+                        && lock(&s.acked).get(&self.me).copied().unwrap_or(0) < seq
+                })
+            });
+            if !pending || tokio::time::Instant::now() >= deadline {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
     }
 }
 
@@ -862,10 +721,19 @@ impl Node {
         })?;
         keystore::create_private_dir(&config.data_dir)?;
         let data_lock = DataDirLock::acquire(&config.data_dir)?;
+        let db_path = config.data_dir.join("ferrybeam.db");
+        // No database but an identity: the data was cleared and the key
+        // left behind (a partial delete). Clearing the data always means a
+        // new device: other devices may still hold the old identity's
+        // history, which a fresh database would contradict.
+        if !db_path.exists() && keystore::identity_exists(&config.data_dir) {
+            info!("the database is gone; starting over with a new device identity");
+            keystore::remove_identity(&config.data_dir)?;
+        }
         let (secret, created) =
             keystore::load_or_create(&config.data_dir, config.key_protector.as_ref())?;
         let me = DeviceId::from(secret.public());
-        let store = Store::open(&config.data_dir.join("ferrybeam.db"), me)?;
+        let store = Store::open(&db_path, me)?;
         let name = if config.device_name.trim().is_empty() {
             me.short()
         } else {
@@ -903,10 +771,6 @@ impl Node {
             files_done,
             deliveries_gen: watch::channel(0).0,
             resync: watch::channel(0).0,
-            tail: watch::channel(0).0,
-            not_recognized_at: Mutex::new(None),
-            log_rewound_told: Default::default(),
-            hello_budget: Mutex::new(Default::default()),
             backlogs_sent: Default::default(),
             settings: RwLock::new(settings),
             policy_gen: watch::channel(0).0,
@@ -959,14 +823,6 @@ impl Node {
         spawn_expiry(&inner);
         if inner.cfg.enable_ble {
             crate::ble_mgr::spawn_tick(&inner);
-        }
-        // A join that was in progress when the process ended: it gets the
-        // same time as a fresh one, then it is given up.
-        if let Ok(Some(host)) = inner.store.joining() {
-            let inner = inner.clone();
-            inner.rt.clone().spawn(async move {
-                let _ = crate::pair::watch_join(&inner, host).await;
-            });
         }
         info!(device = %me.short(), "node started");
         Ok(Node { inner })
@@ -1096,7 +952,6 @@ impl Node {
         Ok(Circle {
             id: inner.store.circle_id()?,
             members,
-            leaving: inner.store.leaving()?,
         })
     }
 
@@ -1205,10 +1060,9 @@ impl Node {
     /// With `accept = true` this resolves to `Ok` once the joining device
     /// confirmed that it adopted the circle, and to
     /// [`Error::PairingInterrupted`] if it disconnected or did not confirm
-    /// within ten seconds. In the latter case the device is listed as a
-    /// member here but may not know it; pairing it again with a new ticket
-    /// repairs that, `remove_member` undoes it. With `accept = false` it
-    /// resolves once the refusal was sent.
+    /// within ten seconds. In the latter case nothing changed here either:
+    /// pairing again works. With `accept = false` it resolves once the
+    /// refusal was sent.
     pub async fn respond_pairing_wait(&self, request_id: u64, accept: bool) -> Result<()> {
         let (done_tx, done_rx) = tokio::sync::oneshot::channel();
         lock(&self.inner.pairing).respond(
@@ -1227,64 +1081,51 @@ impl Node {
         lock(&self.inner.pairing).pending()
     }
 
-    /// Removes a device from the circle. Its connections are refused from
-    /// now on. Passing this device's own id is the same as
-    /// [`Node::leave_circle`].
+    /// Removes a device from the circle, for good: its connections are
+    /// refused from now on, nothing it sends is taken, and what was not
+    /// delivered to it is cancelled. Passing this device's own id is the
+    /// same as [`Node::leave_circle`].
     pub async fn remove_member(&self, id: DeviceId) -> Result<()> {
         let inner = &self.inner;
         if id == inner.me {
             return self.leave_circle().await;
         }
-        if !inner.store.is_active_member(&id)? {
-            return Err(Error::NotMember);
-        }
-        // The cut-off is what this device has verified of the other
-        // device's log; whatever that device signs beyond it is void, and
-        // so is everybody it admitted beyond it. If a connected member
-        // holds more of that log, wait a moment for it to arrive; then
-        // sign with what is here in any case (a removal must never be
-        // impossible).
-        let deadline = tokio::time::Instant::now() + REMOVE_SYNC_WAIT;
-        while inner.peer_holds_more(&id) && tokio::time::Instant::now() < deadline {
-            bump(&inner.resync);
-            tokio::time::sleep(Duration::from_millis(250)).await;
-        }
-        let (_ops, outcome) = inner.store.append_member_remove(&inner.secret, id)?;
+        let (_op, outcome) = inner.store.append_member_remove(&inner.secret, id)?;
         inner.after_ingest(outcome, None);
         Ok(())
     }
 
-    /// Leaves the circle: tells the other members, then continues as a new
-    /// single-device circle. The messages held here stay; what was not
-    /// delivered yet is not sent any more.
+    /// Leaves the circle, at once: signs the removal of this device, tells
+    /// the members it can (the connected ones, and every other one through
+    /// its mailbox once), and goes on as a new circle of its own. The
+    /// messages held here stay; what was not delivered yet is not sent any
+    /// more. Waits at most two seconds for the connected members.
     pub async fn leave_circle(&self) -> Result<()> {
         let inner = &self.inner;
-        let members = inner.store.active_members()?;
+        let members: Vec<DeviceId> = inner
+            .store
+            .active_members()?
+            .into_iter()
+            .map(|m| m.device)
+            .collect();
         if members.len() <= 1 {
             return Ok(());
         }
-        // Already leaving: it goes on in the background.
-        if inner.store.leaving()? {
-            return Ok(());
-        }
-        // Still fetching the logs of a circle it is joining: give that up.
-        if inner.store.joining()?.is_some() {
-            inner.handle_join_failed();
-            return Ok(());
-        }
-        // The removal cuts this device's own log at the removal itself:
-        // nothing it signs afterwards counts in the circle it leaves. The
-        // device stays in that circle until a member has the removal (it
-        // goes with the log to whoever is connected, to the mailbox, and
-        // with every connection attempt from now on).
-        let (ops, outcome) = inner.store.begin_leave(&inner.secret)?;
-        inner.after_ingest(outcome, None);
-        let _ = ops;
-        net::kick_all(inner);
-        let deadline = tokio::time::Instant::now() + LEAVE_WAIT;
-        while inner.store.leaving()? && tokio::time::Instant::now() < deadline {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
+        let (op, _outcome) = inner.store.append_member_remove(&inner.secret, inner.me)?;
+        // Over the live sessions, like any new operation of this device.
+        let _ = inner.new_ops.send(Arc::new(Forward {
+            op: op.clone(),
+            origin: None,
+        }));
+        server_link::deliver_farewell(inner, &members, &op);
+        inner.wait_taken(op.seq, LEAVE_WAIT).await;
+        xfer::stop_all_downloads(inner);
+        let cancelled = inner.store.reset_to_solo(Some(&op))?;
+        inner.deliveries_changed(&cancelled);
+        net::reconcile_peers(inner);
+        xfer::recheck_sources(inner);
+        inner.emit(Event::CircleChanged);
+        inner.emit(Event::TimelineChanged { item: None });
         Ok(())
     }
 
@@ -1310,8 +1151,7 @@ impl Node {
     /// Sends a text to `to` (`docs/p2p-design.md` 7). Errors:
     /// `InvalidArgument` (empty), `TooLarge` (over 1 MiB, or more than 64
     /// recipients), `NoRecipients` (nobody else to send to), `NotMember` (a
-    /// named device is not another member), `InvalidState` (joining or
-    /// leaving a circle).
+    /// named device is not another member).
     pub fn send_text(&self, text: &str, to: SendTo) -> Result<ItemId> {
         let inner = &self.inner;
         let msgs = inner.store.send_msgs(
@@ -1373,11 +1213,6 @@ impl Node {
     /// checked again when the messages are written).
     fn check_send_to(&self, to: &SendTo) -> Result<()> {
         let inner = &self.inner;
-        if inner.store.leaving()? || inner.store.joining()?.is_some() {
-            return Err(Error::InvalidState(
-                "this device is joining or leaving a circle".into(),
-            ));
-        }
         let others: Vec<DeviceId> = inner
             .store
             .active_members()?
@@ -1548,18 +1383,11 @@ impl Node {
         Ok(())
     }
 
-    /// Answers a [`Event::RelayConfirmNeeded`]. `line` is the slow line the
-    /// user was asked about (the event's `path`). `allow = true` continues
-    /// over that line, and that line only; `false` waits for a direct path
-    /// (`line` is not used).
-    ///
-    /// Errors for `allow = true`: `InvalidArgument` when `line` is not a
-    /// slow line; `InvalidState` when `line` is not the slow line the
-    /// download was last held on (not running, never held, or held on the
-    /// other slow line by now). Nothing is recorded then; the download asks
-    /// again when it is held.
-    pub fn confirm_relay(&self, item: ItemId, allow: bool, line: ConnState) -> Result<()> {
-        xfer::confirm_relay(&self.inner, item, allow, line)
+    /// Answers a [`Event::RelayConfirmNeeded`]: `allow = true` lets the file
+    /// travel over a slow line (any of them: the user is asked once per
+    /// file); `false` waits for a direct path. Errors: `NotFound`.
+    pub fn confirm_relay(&self, item: ItemId, allow: bool) -> Result<()> {
+        xfer::confirm_relay(&self.inner, item, allow)
     }
 
     /// Deletes a message on this device only. Its download stops, its
@@ -1583,8 +1411,7 @@ impl Node {
     /// of the retraction (a message of this device that is not shown in
     /// the timeline; pass it to [`Node::wait_delivered`] to wait until it
     /// got out), or `None` when there was nobody else to tell. Errors:
-    /// `NotFound`, `InvalidState` (joining or leaving a circle while others
-    /// would have to be told).
+    /// `NotFound`.
     pub fn delete_everywhere(&self, item: ItemId) -> Result<Option<ItemId>> {
         let inner = &self.inner;
         let (_, retract) = inner.store.delete_everywhere(&inner.secret, &item)?;
@@ -1917,12 +1744,6 @@ impl Node {
             .map(|session| session.id)
     }
 
-    /// Test hook: the admission tags of `device` on the held logs.
-    #[cfg(feature = "test-utils")]
-    pub fn debug_tags(&self, device: DeviceId) -> Vec<[u8; 32]> {
-        self.inner.store.tags_of(&device).unwrap_or_default()
-    }
-
     /// Test hook: how many backlogs this node has sent so far.
     #[cfg(feature = "test-utils")]
     pub fn debug_backlogs_sent(&self) -> u64 {
@@ -1980,32 +1801,8 @@ impl Node {
     /// Test hook: takes in operations as if a peer had sent them.
     #[cfg(feature = "test-utils")]
     pub fn debug_ingest(&self, ops: &[crate::op::Op]) -> Result<()> {
-        let outcome = self.inner.store.ingest(ops, hlc::wall_ms())?;
+        let outcome = self.inner.store.ingest(ops, None, hlc::wall_ms())?;
         self.inner.after_ingest(outcome, None);
-        Ok(())
-    }
-
-    /// Test hook: takes in certificates / fork proofs as if a peer had
-    /// sent them (one group each).
-    #[cfg(feature = "test-utils")]
-    pub fn debug_ingest_groups(&self, groups: &[Vec<crate::op::Op>]) -> Result<()> {
-        let outcome = self.inner.store.ingest_groups(groups, hlc::wall_ms())?;
-        self.inner.after_ingest(outcome, None);
-        Ok(())
-    }
-
-    /// Test hook: puts the node into the state of a join through `host`
-    /// that has not fetched any log yet.
-    #[cfg(feature = "test-utils")]
-    pub fn debug_begin_join(&self, host: DeviceId, add_op: &crate::op::Op) -> Result<()> {
-        let snapshot = crate::store::Snapshot {
-            circle: crate::types::CircleId::random(),
-            founder: host,
-            names: Vec::new(),
-        };
-        self.inner
-            .store
-            .begin_join(&snapshot, add_op, host, hlc::wall_ms())?;
         Ok(())
     }
 

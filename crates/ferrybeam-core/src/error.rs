@@ -48,9 +48,8 @@ pub enum Error {
     #[error("the two devices are in the same circle already")]
     AlreadyPaired,
     /// One of the two devices cannot pair right now: another pairing is
-    /// under way on it, or it is joining or leaving a circle. Nothing was
-    /// changed; trying again a little later works (with the same ticket
-    /// while it is valid).
+    /// under way on it. Nothing was changed; trying again a little later
+    /// works (with the same ticket while it is valid).
     #[error("a device is busy with another pairing; try again in a moment")]
     PairingBusy,
     /// The referenced device is not a member of the circle.
@@ -60,22 +59,6 @@ pub enum Error {
     /// devices), or only this device was named.
     #[error("there is no other device to send to")]
     NoRecipients,
-    /// Another member refuses this device, and nothing it holds explains
-    /// why (event only): the member lists of the two differ. Pairing again
-    /// repairs it.
-    #[error("another member does not recognize this device")]
-    NotRecognized,
-    /// Another device holds more of this device's own log than this device
-    /// does (event only): the data directory was restored from a copy.
-    /// Writing on would sign different operations for positions already
-    /// used; the device should be reset and paired again.
-    #[error("the log of this device was rolled back")]
-    LogRewound,
-    /// A member signed two different operations for one position of its
-    /// log (event only): it does not follow the rules and should be
-    /// removed.
-    #[error("a member showed different logs to different devices")]
-    MemberForked,
     /// The referenced timeline item, request or device does not exist.
     #[error("not found: {0}")]
     NotFound(String),
@@ -141,9 +124,6 @@ impl Error {
             Error::PairingBusy => ErrorCode::PairingBusy,
             Error::NotMember => ErrorCode::NotMember,
             Error::NoRecipients => ErrorCode::NoRecipients,
-            Error::NotRecognized => ErrorCode::NotRecognized,
-            Error::MemberForked => ErrorCode::MemberForked,
-            Error::LogRewound => ErrorCode::LogRewound,
             Error::NotFound(_) => ErrorCode::NotFound,
             Error::InvalidState(_) => ErrorCode::InvalidState,
             Error::DataDirLocked => ErrorCode::DataDirLocked,
@@ -181,8 +161,7 @@ pub enum ErrorCode {
     PairingTimeout,
     /// See [`Error::PairingUnreachable`].
     PairingUnreachable,
-    /// See [`Error::PairingInterrupted`]. Also sent as an event on the host
-    /// when a device it accepted did not confirm that it joined.
+    /// See [`Error::PairingInterrupted`].
     PairingInterrupted,
     /// See [`Error::BothInCircles`].
     BothInCircles,
@@ -194,12 +173,6 @@ pub enum ErrorCode {
     NotMember,
     /// See [`Error::NoRecipients`].
     NoRecipients,
-    /// See [`Error::NotRecognized`].
-    NotRecognized,
-    /// See [`Error::MemberForked`].
-    MemberForked,
-    /// See [`Error::LogRewound`].
-    LogRewound,
     /// See [`Error::NotFound`].
     NotFound,
     /// See [`Error::InvalidState`].
@@ -260,9 +233,6 @@ impl ErrorCode {
             ErrorCode::PairingBusy => "pairing_busy",
             ErrorCode::NotMember => "not_member",
             ErrorCode::NoRecipients => "no_recipients",
-            ErrorCode::NotRecognized => "not_recognized",
-            ErrorCode::MemberForked => "member_forked",
-            ErrorCode::LogRewound => "log_rewound",
             ErrorCode::NotFound => "not_found",
             ErrorCode::InvalidState => "invalid_state",
             ErrorCode::DataDirLocked => "data_dir_locked",
@@ -303,9 +273,6 @@ impl ErrorCode {
             ErrorCode::PairingBusy,
             ErrorCode::NotMember,
             ErrorCode::NoRecipients,
-            ErrorCode::NotRecognized,
-            ErrorCode::MemberForked,
-            ErrorCode::LogRewound,
             ErrorCode::NotFound,
             ErrorCode::InvalidState,
             ErrorCode::DataDirLocked,

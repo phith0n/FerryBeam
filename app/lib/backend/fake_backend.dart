@@ -273,9 +273,7 @@ class FakeBackend implements FerryBeamBackend {
     if (!accept) return;
     _addMember(request.device, PeerConnection.direct);
     _events.add(const CircleChanged());
-    _events.add(
-      Paired(deviceId: request.device.id, name: request.device.name),
-    );
+    _events.add(Paired(deviceId: request.device.id, name: request.device.name));
   }
 
   @override
@@ -452,24 +450,13 @@ class FakeBackend implements FerryBeamBackend {
   }
 
   @override
-  Future<void> confirmRelay(
-    ItemId item, {
-    required bool allow,
-    required PeerConnection via,
-  }) async {
+  Future<void> confirmRelay(ItemId item, {required bool allow}) async {
     final file = _file(item);
     if (file == null) return;
-    final held =
-        file.state == FileState.awaitingRelayConfirm ||
-        file.state == FileState.awaitingDirect;
     if (allow) {
-      // As in the core: a yes is for the line the file is held on now (a
-      // "wait" can still be turned into a "go").
-      if (!held || file.via != via) {
-        throw BackendException('invalid_state', 'not held on ${via.name}');
-      }
+      // As in the core: one yes per file, for every slow line.
       _relayWait.remove(item);
-      (_relayAllowed[item] ??= {}).add(via);
+      _relayAllowed[item] = {...PeerConnection.values};
       _reevaluate(item);
       return;
     }

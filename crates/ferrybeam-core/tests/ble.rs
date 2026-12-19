@@ -18,9 +18,7 @@ use std::{
 };
 
 use common::*;
-use ferrybeam_core::{
-    BleCommand, BleDriver, BleEvent, ConnState, ErrorCode, Event, FileState, SendTo,
-};
+use ferrybeam_core::{BleCommand, BleDriver, BleEvent, ConnState, Event, FileState, SendTo};
 use tokio::sync::mpsc;
 
 /// Bytes per second a link carries in each direction (unless the test sets
@@ -598,83 +596,23 @@ async fn a_large_file_over_bluetooth_asks_first() {
     assert_eq!(a.file(ids[0]).path, ConnState::Bluetooth);
     assert_eq!(a.bytes_done(ids[0]), 0);
 
-    // A yes for a line the file is not held on answers nothing.
-    let wrong = a.node.confirm_relay(ids[0], true, ConnState::Relay);
-    assert_eq!(wrong.unwrap_err().code(), ErrorCode::InvalidState);
-    assert_eq!(a.file_state(ids[0]), Some(FileState::NeedRelayConfirm));
-    a.node
-        .confirm_relay(ids[0], true, ConnState::Bluetooth)
-        .unwrap();
+    a.node.confirm_relay(ids[0], true).unwrap();
     a.wait_file(ids[0], FileState::Done).await;
     assert_eq!(hash(&a.file(ids[0]).local_path.unwrap()), hash(&src));
 }
 
-/// The user's yes is for the slow line the question was about: agreeing to
-/// Bluetooth does not let the file go over a relay the connection moves to
-/// later (the app limits what may use the relay).
+/// The user is asked once per file: a yes given while the file was held
+/// on Bluetooth also holds when the connection (or only the sender) moves
+/// to the relay.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_yes_for_bluetooth_is_no_yes_for_the_relay() {
-    let (_radio, a, b, _, _) = paired_pair_with(Opts {
-        ble: true,
-        no_ip: true,
-        confirm_threshold: Some(256 * KB as u64),
-        // The `Default` policy, with no relay to talk to.
-        relay: Some(iroh::RelayMap::empty()),
-        ..Opts::default()
-    })
-    .await;
-    let src = b.outside().join("large.bin");
-    let size = 640 * KB;
-    make_file(&src, size, 12);
-    let id = b.send_files(vec![src.clone()], SendTo::All).await.unwrap()[0];
-    // (Before a path is selected the connection counts as the relay.)
-    assert!(
-        wait_until(LONG, || {
-            a.file_state(id) == Some(FileState::NeedRelayConfirm)
-                && a.file(id).path == ConnState::Bluetooth
-        })
-        .await
-    );
-    a.node
-        .confirm_relay(id, true, ConnState::Bluetooth)
-        .unwrap();
-    assert!(wait_until(LONG, || a.bytes_done(id) > 0).await);
-
-    // The connection moves to the relay, as both ends see it.
-    a.debug_set_path_override(Some(ConnState::Relay));
-    b.debug_set_path_override(Some(ConnState::Relay));
-    a.wait_file(id, FileState::NeedRelayConfirm).await;
-    assert_eq!(a.file(id).path, ConnState::Relay);
-    let held_at = a.bytes_done(id);
-    tokio::time::sleep(Duration::from_secs(2)).await;
-    assert_eq!(a.file_state(id), Some(FileState::NeedRelayConfirm));
-    assert_eq!(a.bytes_done(id), held_at);
-    assert!(held_at < size as u64);
-
-    // The yes the user was shown a Bluetooth question for does not count
-    // for the relay the file is held on by now.
-    let late = a.node.confirm_relay(id, true, ConnState::Bluetooth);
-    assert_eq!(late.unwrap_err().code(), ErrorCode::InvalidState);
-    assert_eq!(a.file_state(id), Some(FileState::NeedRelayConfirm));
-
-    // Asked about the relay, the user may agree to that too.
-    a.node.confirm_relay(id, true, ConnState::Relay).unwrap();
-    a.wait_file(id, FileState::Done).await;
-    assert_eq!(hash(&a.file(id).local_path.unwrap()), hash(&src));
-}
-
-/// The two ends of a connection can be on different lines. The sender is
-/// the one whose line the bytes take: when only it moves to the relay it
-/// stops, and the receiver's user is asked about the relay although this
-/// device still sees Bluetooth and agreed to that.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_sender_that_moves_to_the_relay_stops_and_the_receiver_is_asked() {
+async fn one_yes_holds_for_every_slow_line() {
     let limit = Arc::new(std::sync::atomic::AtomicU64::new(256 * KB as u64));
     let (_radio, a, b, _, _) = paired_pair_with(
         Opts {
             ble: true,
             no_ip: true,
             confirm_threshold: Some(256 * KB as u64),
+            // The `Default` policy, with no relay to talk to.
             relay: Some(iroh::RelayMap::empty()),
             ..Opts::default()
         }
@@ -683,7 +621,7 @@ async fn a_sender_that_moves_to_the_relay_stops_and_the_receiver_is_asked() {
     .await;
     let src = b.outside().join("large.bin");
     let size = 640 * KB;
-    make_file(&src, size, 13);
+    make_file(&src, size, 12);
     let mut events = a.events();
     let id = b.send_files(vec![src.clone()], SendTo::All).await.unwrap()[0];
     assert!(
@@ -693,33 +631,22 @@ async fn a_sender_that_moves_to_the_relay_stops_and_the_receiver_is_asked() {
         })
         .await
     );
-    a.node
-        .confirm_relay(id, true, ConnState::Bluetooth)
-        .unwrap();
-    // The sender serves up to the limit, then only it moves to the relay.
+    a.node.confirm_relay(id, true).unwrap();
+    // The sender serves up to the limit, then the connection moves to the
+    // relay, as both ends see it.
     assert!(wait_until(LONG, || b.debug_bytes_served() >= 256 * KB as u64).await);
+    // (Events of the first question are behind us.)
+    while events.try_recv().is_some() {}
+    a.debug_set_path_override(Some(ConnState::Relay));
     b.debug_set_path_override(Some(ConnState::Relay));
     limit.store(u64::MAX, std::sync::atomic::Ordering::Relaxed);
-
-    let asked = wait_event(&mut events, LONG, |ev| match ev {
-        Event::RelayConfirmNeeded { item, path, .. }
-            if *item == id && *path == ConnState::Relay =>
-        {
-            Some(())
-        }
-        _ => None,
-    })
-    .await;
-    assert!(asked.is_some(), "the receiver is asked about the relay");
-    assert_eq!(a.file(id).path, ConnState::Relay);
-    let served = b.debug_bytes_served();
-    tokio::time::sleep(Duration::from_secs(2)).await;
-    assert_eq!(b.debug_bytes_served(), served, "nothing over the relay");
-    assert!(served < size as u64);
-
-    a.node.confirm_relay(id, true, ConnState::Relay).unwrap();
     a.wait_file(id, FileState::Done).await;
     assert_eq!(hash(&a.file(id).local_path.unwrap()), hash(&src));
+    let asked_again = wait_event(&mut events, Duration::from_millis(200), |ev| {
+        matches!(ev, Event::RelayConfirmNeeded { item, .. } if *item == id).then_some(())
+    })
+    .await;
+    assert!(asked_again.is_none(), "asked once");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -930,10 +857,7 @@ async fn pairing_is_confirmed_although_the_joiners_packets_were_lost_for_a_while
     // What a path that only works one way does to the confirmation: the
     // joiner's packets to the host are lost from the moment the host has
     // the request until two seconds after the joiner adopted the circle.
-    let opts = Opts {
-        join_sync_timeout: Some(Duration::from_secs(12)),
-        ..opts()
-    };
+    let opts = opts();
     let radio = Arc::new(Radio::default());
     let a = Arc::new(Peer::start("alpha", opts.clone()).await);
     let b = Arc::new(Peer::start("beta", opts).await);

@@ -1081,41 +1081,11 @@ abstract class L10n {
   /// **'One of your devices can’t receive new content right now. It syncs automatically once it connects to this device. If it was removed, you can ignore this message.'**
   String get errMailboxForbidden;
 
-  /// No description provided for @leavingBanner.
-  ///
-  /// In en, this message translates to:
-  /// **'This device is being disconnected from your other devices. This completes once they’ve been notified. Until then, nothing new can be sent.'**
-  String get leavingBanner;
-
-  /// No description provided for @composerLeaving.
-  ///
-  /// In en, this message translates to:
-  /// **'Disconnecting. Sending is unavailable.'**
-  String get composerLeaving;
-
   /// No description provided for @removedBanner.
   ///
   /// In en, this message translates to:
-  /// **'This device is no longer paired with your other devices. Content already on it is kept. To keep using it, add it again from one of your other devices.'**
+  /// **'This device is no longer paired with your other devices. Content already on it is kept. Add it again to keep using it.'**
   String get removedBanner;
-
-  /// No description provided for @notRecognizedBanner.
-  ///
-  /// In en, this message translates to:
-  /// **'Your other devices no longer recognize this device. To add it again, select Add device on one of your other devices.'**
-  String get notRecognizedBanner;
-
-  /// No description provided for @forkedBanner.
-  ///
-  /// In en, this message translates to:
-  /// **'The records on {device} don’t match your other devices. For security, remove it and add it again.'**
-  String forkedBanner(String device);
-
-  /// No description provided for @forkedRemove.
-  ///
-  /// In en, this message translates to:
-  /// **'Remove {device}'**
-  String forkedRemove(String device);
 
   /// No description provided for @gotIt.
   ///
@@ -1135,12 +1105,6 @@ abstract class L10n {
   /// **'{device} removed'**
   String removedDone(String device);
 
-  /// No description provided for @pairJoinWaiting.
-  ///
-  /// In en, this message translates to:
-  /// **'Connecting to the other device. This can take up to 1 minute. If that device asks, select Allow. If there is no response for a long time, connect both devices to the same Wi-Fi network, or bring them close together and turn on Bluetooth.'**
-  String get pairJoinWaiting;
-
   /// No description provided for @pairNoNetwork.
   ///
   /// In en, this message translates to:
@@ -1156,26 +1120,8 @@ abstract class L10n {
   /// No description provided for @errRemoved.
   ///
   /// In en, this message translates to:
-  /// **'This device is no longer paired with your other devices. Content already on it is kept. To keep using it, add it again.'**
+  /// **'This device is no longer paired with your other devices. Add it again to keep using it.'**
   String get errRemoved;
-
-  /// No description provided for @errNotRecognized.
-  ///
-  /// In en, this message translates to:
-  /// **'Your other devices no longer recognize this device. Add it again.'**
-  String get errNotRecognized;
-
-  /// No description provided for @errMemberForked.
-  ///
-  /// In en, this message translates to:
-  /// **'One device’s records don’t match the others. For security, remove it in Devices and add it again.'**
-  String get errMemberForked;
-
-  /// No description provided for @errLogRewound.
-  ///
-  /// In en, this message translates to:
-  /// **'This device has fewer records than your other devices expect. It may have been restored from an old backup. To avoid errors, start over as a new device in Settings, then add it again.'**
-  String get errLogRewound;
 
   /// No description provided for @errRemoveFailed.
   ///

@@ -6,9 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ferrybeam_core::{
-    DeliveryState, DeviceId, ErrorCode, Event, FileState, ItemId, Node, UploadState,
-};
+use ferrybeam_core::{DeliveryState, DeviceId, Event, FileState, ItemId, Node, UploadState};
 use serde_json::json;
 use tokio::sync::{mpsc, Notify};
 
@@ -308,15 +306,8 @@ impl Printer {
                     code.as_str(),
                     describe(*code)
                 );
-                match code {
-                    ErrorCode::NotRecognized => println!(
-                        "{now} 建议：运行 `ferrybeam leave` 退出，再在圈内另一台设备上 `ferrybeam ticket`，本机 `ferrybeam pair <票据>` 重新配对"
-                    ),
-                    ErrorCode::MemberForked => {
-                        let who = device.map(|d| d.short()).unwrap_or_else(|| "<设备>".into());
-                        println!("{now} 建议：运行 `ferrybeam remove {who}` 把它移出设备圈");
-                    }
-                    _ => {}
+                if let Some(d) = device {
+                    println!("{now} 相关设备：{}", d.short());
                 }
             }
             Event::SendPreparing {

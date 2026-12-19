@@ -108,12 +108,6 @@ class _AddDeviceViewState extends State<AddDeviceView>
   String? _error;
   bool _closed = false;
 
-  /// Pairing waits for the other device (which may ask its user) and for
-  /// this one to be brought up to date; the core gives up after this long.
-  static const _pairLimit = Duration(seconds: 60);
-  DateTime? _pairStarted;
-  Timer? _tick;
-
   @override
   void initState() {
     super.initState();
@@ -193,7 +187,6 @@ class _AddDeviceViewState extends State<AddDeviceView>
     _windowHidden?.cancel();
     _qrTimer?.cancel();
     _textTimer?.cancel();
-    _tick?.cancel();
     _field.dispose();
     // The codes this page showed stop working with it. A pairing that is
     // already under way goes on.
@@ -282,25 +275,17 @@ class _AddDeviceViewState extends State<AddDeviceView>
     setState(() {
       _pairing = true;
       _error = null;
-      _pairStarted = DateTime.now();
-    });
-    _tick?.cancel();
-    _tick = Timer.periodic(const Duration(milliseconds: 250), (_) {
-      if (mounted) setState(() {});
     });
     try {
       await _app.pair(ticket);
-      _tick?.cancel();
       _close();
     } on BackendException catch (e) {
-      _tick?.cancel();
       if (!mounted) return;
       setState(() {
         _pairing = false;
         _error = errorText(l, e.code);
       });
     } catch (e) {
-      _tick?.cancel();
       if (!mounted) return;
       setState(() {
         _pairing = false;
@@ -487,15 +472,15 @@ class _AddDeviceViewState extends State<AddDeviceView>
         ),
         if (_pairing) ...[
           const SizedBox(height: 12),
-          LinearProgressIndicator(
+          Row(
             key: const ValueKey('join-progress'),
-            value:
-                (DateTime.now().difference(_pairStarted!).inMilliseconds /
-                        _pairLimit.inMilliseconds)
-                    .clamp(0.0, 1.0),
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const FbSpinner(size: 18),
+              const SizedBox(width: 10),
+              Text(l.pairAdding, style: context.text.bodyMedium),
+            ],
           ),
-          const SizedBox(height: 6),
-          Text(l.pairJoinWaiting, style: context.text.bodySmall),
         ],
         const SizedBox(height: 12),
         Align(

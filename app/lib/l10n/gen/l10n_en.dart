@@ -643,29 +643,8 @@ class L10nEn extends L10n {
       'One of your devices can’t receive new content right now. It syncs automatically once it connects to this device. If it was removed, you can ignore this message.';
 
   @override
-  String get leavingBanner =>
-      'This device is being disconnected from your other devices. This completes once they’ve been notified. Until then, nothing new can be sent.';
-
-  @override
-  String get composerLeaving => 'Disconnecting. Sending is unavailable.';
-
-  @override
   String get removedBanner =>
-      'This device is no longer paired with your other devices. Content already on it is kept. To keep using it, add it again from one of your other devices.';
-
-  @override
-  String get notRecognizedBanner =>
-      'Your other devices no longer recognize this device. To add it again, select Add device on one of your other devices.';
-
-  @override
-  String forkedBanner(String device) {
-    return 'The records on $device don’t match your other devices. For security, remove it and add it again.';
-  }
-
-  @override
-  String forkedRemove(String device) {
-    return 'Remove $device';
-  }
+      'This device is no longer paired with your other devices. Content already on it is kept. Add it again to keep using it.';
 
   @override
   String get gotIt => 'OK';
@@ -681,10 +660,6 @@ class L10nEn extends L10n {
   }
 
   @override
-  String get pairJoinWaiting =>
-      'Connecting to the other device. This can take up to 1 minute. If that device asks, select Allow. If there is no response for a long time, connect both devices to the same Wi-Fi network, or bring them close together and turn on Bluetooth.';
-
-  @override
   String get pairNoNetwork =>
       'This device is offline and Bluetooth is unavailable, so it can’t connect to the other device. Connect to a network, or turn on Bluetooth and bring the two devices close together.';
 
@@ -694,19 +669,7 @@ class L10nEn extends L10n {
 
   @override
   String get errRemoved =>
-      'This device is no longer paired with your other devices. Content already on it is kept. To keep using it, add it again.';
-
-  @override
-  String get errNotRecognized =>
-      'Your other devices no longer recognize this device. Add it again.';
-
-  @override
-  String get errMemberForked =>
-      'One device’s records don’t match the others. For security, remove it in Devices and add it again.';
-
-  @override
-  String get errLogRewound =>
-      'This device has fewer records than your other devices expect. It may have been restored from an old backup. To avoid errors, start over as a new device in Settings, then add it again.';
+      'This device is no longer paired with your other devices. Add it again to keep using it.';
 
   @override
   String get errRemoveFailed => 'Couldn’t remove the device. Try again later.';

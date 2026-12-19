@@ -544,7 +544,6 @@ fn candidate_ids(inner: &Inner, join_host: Option<DeviceId>) -> Vec<DeviceId> {
         .active_members()
         .map(|m| m.into_iter().map(|m| m.device).collect())
         .unwrap_or_default();
-    devices.extend(inner.store.joining().ok().flatten());
     devices.extend(join_host);
     devices.sort();
     devices.dedup();
@@ -836,7 +835,7 @@ pub(crate) fn refresh(inner: &Inner) {
     // member or the pairing has had all the time it can take, unless it
     // was a member already (it has been removed).
     let intro_grace = inner.cfg.tuning.pairing_response_timeout
-        + inner.cfg.tuning.join_sync_timeout
+        + Duration::from_secs(30)
         + Duration::from_secs(30);
     let stale: Vec<u32> = st
         .links
@@ -909,7 +908,6 @@ pub(crate) fn evaluate(inner: &Inner) {
             })
             .collect()
     };
-    let join_host = join_host.or_else(|| inner.store.joining().ok().flatten());
     let ticket = ticket_out(inner);
 
     let jitter = rand::random::<f64>();

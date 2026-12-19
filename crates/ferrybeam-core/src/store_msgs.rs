@@ -28,15 +28,14 @@ pub enum Verdict {
     /// Stored, or held already, or deleted here before, or of a kind this
     /// version does not know: the sender is done.
     Received,
-    /// Not accepted, for good: another circle, an author that is out for
-    /// good (or this device), not for this device, brought by a third
-    /// device, a different message under the same id, or this device is
-    /// leaving.
+    /// Not accepted, for good: another circle, a removed author (or this
+    /// device), not for this device, brought by a third device, or a
+    /// different message under the same id.
     Refused,
-    /// Not now, for a passing reason: the author is a member whose standing
-    /// is undecided here for now, or this device is joining. Nothing is
-    /// stored and nothing is answered: the author keeps it and sends it
-    /// again on a later connection.
+    /// Not now: the author is not a member here (yet), but was not removed
+    /// either (this device may not have heard of it yet). Nothing is stored
+    /// and nothing is answered: the author keeps it and sends it again on a
+    /// later connection.
     Later,
 }
 
@@ -63,14 +62,9 @@ pub struct MsgOutcome {
 struct Ctx {
     me: DeviceId,
     circle: CircleId,
-    /// Joining: nothing is received for now.
-    joining: bool,
-    /// Leaving: nothing is received any more.
-    leaving: bool,
     active: BTreeSet<DeviceId>,
-    /// Devices that are not out for good (members, and devices whose
-    /// standing is undecided for now).
-    possible: BTreeSet<DeviceId>,
+    /// The circle's list of removed devices.
+    removed: BTreeSet<DeviceId>,
 }
 
 /// How far after a retraction's own stamp its target may lie for the
@@ -80,10 +74,6 @@ struct Ctx {
 /// rounding. Retractions of "future" messages (made-up, predicted ids) are
 /// dropped.
 const RETRACT_AHEAD: u64 = 1000 << 16;
-
-fn busy(conn: &Connection) -> Result<bool> {
-    Ok(meta_get(conn, "leaving")?.is_some() || joining(conn)?.is_some())
-}
 
 fn id_params(id: &ItemId) -> Result<(Vec<u8>, i64)> {
     Ok((id.author.as_bytes().to_vec(), to_i64(id.seq)?))
@@ -263,27 +253,22 @@ fn receive_one(
     clock: &mut Hlc,
     out: &mut MsgOutcome,
 ) -> Result<Verdict> {
-    // 3. This circle, and not joining or leaving.
+    // 3. This circle.
     // 4. From another member.
     // 5. For this device.
     // 6. On a direct connection: from the device at the other end.
-    // A passing reason (joining; an author whose standing is undecided)
-    // is answered with nothing, so the author tries again later; the rest
-    // is final.
+    // An author that is merely not known here (yet) is answered with
+    // nothing, so it tries again later; the rest is final.
     let refused = msg.circle != ctx.circle
-        || ctx.leaving
         || msg.author == ctx.me
         || msg.recipients.binary_search(&ctx.me).is_err()
-        || via.is_some_and(|peer| peer != msg.author);
-    // While joining the logs are not all here yet: nothing about the
-    // author is final.
-    let later = !refused && ctx.joining;
-    let refused = refused || (!later && !ctx.possible.contains(&msg.author));
+        || via.is_some_and(|peer| peer != msg.author)
+        || ctx.removed.contains(&msg.author);
     if refused {
         out.refused += 1;
         return Ok(Verdict::Refused);
     }
-    if later || !ctx.active.contains(&msg.author) {
+    if !ctx.active.contains(&msg.author) {
         out.refused += 1;
         return Ok(Verdict::Later);
     }
@@ -580,49 +565,23 @@ pub(super) fn cancel_all_undelivered(tx: &Transaction<'_>, me: DeviceId) -> Resu
     cancel_where(tx, me, "1 = 1")
 }
 
-/// Cancels the deliveries that did not get through to any device but
-/// those in `keep` (the members, and the devices whose standing is only
-/// undecided for now).
-pub(super) fn cancel_undelivered_except(
-    tx: &Transaction<'_>,
-    me: DeviceId,
-    keep: &BTreeSet<DeviceId>,
-) -> Result<Vec<ItemId>> {
-    let mut waiting_for = Vec::new();
-    {
-        let mut stmt =
-            tx.prepare("SELECT DISTINCT recipient FROM deliveries WHERE state IN (1, 2)")?;
-        let rows = stmt.query_map([], |r| device_from_row(r.get(0)?))?;
-        for row in rows {
-            waiting_for.push(row?);
-        }
-    }
-    let gone: Vec<String> = waiting_for
-        .iter()
-        .filter(|d| !keep.contains(d))
-        .map(|d| format!("x'{}'", d.to_hex()))
-        .collect();
-    if gone.is_empty() {
+/// Cancels this device's deliveries to devices on the circle's list of
+/// removed devices, and drops the retractions kept from them (a removed
+/// device's word has no effect any more). Returns the messages concerned.
+pub(super) fn cancel_to_removed(tx: &Transaction<'_>, me: DeviceId) -> Result<Vec<ItemId>> {
+    tx.execute(
+        "DELETE FROM retracts WHERE sender IN (SELECT device FROM removed)",
+        [],
+    )?;
+    let any = tx
+        .prepare_cached(
+            "SELECT 1 FROM deliveries WHERE state IN (1, 2) AND recipient IN (SELECT device FROM removed) LIMIT 1",
+        )?
+        .exists([])?;
+    if !any {
         return Ok(Vec::new());
     }
-    cancel_where(tx, me, &format!("recipient IN ({})", gone.join(", ")))
-}
-
-/// Drops the retractions kept from devices that are out for good (not in
-/// `keep`): a removed device's word has no effect any more.
-pub(super) fn drop_retracts_except(tx: &Transaction<'_>, keep: &BTreeSet<DeviceId>) -> Result<()> {
-    let mut senders = Vec::new();
-    {
-        let mut stmt = tx.prepare("SELECT DISTINCT sender FROM retracts")?;
-        let rows = stmt.query_map([], |r| device_from_row(r.get(0)?))?;
-        for row in rows {
-            senders.push(row?);
-        }
-    }
-    for sender in senders.iter().filter(|d| !keep.contains(d)) {
-        tx.execute("DELETE FROM retracts WHERE sender = ?1", [blob(sender)])?;
-    }
-    Ok(())
+    cancel_where(tx, me, "recipient IN (SELECT device FROM removed)")
 }
 
 // ---------------------------------------------------------------- timeline
@@ -839,11 +798,6 @@ impl Store {
             .collect::<Result<Vec<_>>>()?;
         let mut conn = self.lock()?;
         let tx = conn.transaction()?;
-        if busy(&tx)? {
-            return Err(Error::InvalidState(
-                "this device is joining or leaving a circle".into(),
-            ));
-        }
         let (recipients, to_all) = resolve(&tx, self.me, to)?;
         let circle = circle_id(&tx)?;
         let now = hlc::wall_ms();
@@ -881,10 +835,8 @@ impl Store {
         let ctx = Ctx {
             me: self.me,
             circle: circle_id(&tx)?,
-            joining: joining(&tx)?.is_some(),
-            leaving: meta_get(&tx, "leaving")?.is_some(),
             active: active_set(&tx)?,
-            possible: not_out_for_good(&tx)?,
+            removed: removed_set(&tx)?,
         };
         let mut clock = load_hlc(&tx)?;
         let mut out = MsgOutcome::default();
@@ -927,11 +879,6 @@ impl Store {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
-        if !others.is_empty() && busy(&tx)? {
-            return Err(Error::InvalidState(
-                "this device is joining or leaving a circle".into(),
-            ));
-        }
         delete_local(&tx, self.me, id)?;
         let mut retract = None;
         if !others.is_empty() {
