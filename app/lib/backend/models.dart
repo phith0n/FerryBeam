@@ -948,6 +948,14 @@ class PairingRequested extends BackendEvent {
   final PairingRequest request;
 }
 
+/// A code this device showed was used up (whatever came of it) or voided
+/// after wrong guesses: the page that shows it makes a new one.
+class TicketSpent extends BackendEvent {
+  const TicketSpent(this.kind);
+
+  final TicketKind kind;
+}
+
 /// A pairing this device took part in is complete: the device [name] and
 /// this one are together now. Sent on both devices, whichever of them used
 /// the other's code.

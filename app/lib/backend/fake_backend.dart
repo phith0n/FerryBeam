@@ -893,6 +893,14 @@ class FakeBackend implements FerryBeamBackend {
     _events.add(Paired(deviceId: id, name: name));
   }
 
+  /// A code of this device was used up without a pairing (the core tells
+  /// the page to show a new one).
+  void simulateTicketSpent(TicketKind kind) {
+    final list = liveTickets[kind]!;
+    if (list.isNotEmpty) list.removeLast();
+    _events.add(TicketSpent(kind));
+  }
+
   /// A new device presents a text code of this device, which has other
   /// devices already. Returns the request id.
   String simulatePairingRequest({

@@ -148,8 +148,9 @@ async fn a_group_uses_the_code_of_alone() {
 }
 
 /// Row 4: two devices that each have a group. Nothing is merged, nothing
-/// changes; the device that used the code is told why. The ticket was not
-/// used up by that: once one of the two is on its own, it works.
+/// changes; the device that used the code is told why. The answer uses the
+/// ticket up (its holder cannot keep asking until the answer changes), and
+/// the device that showed it is told to show a new code.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_group_uses_the_code_of_another_group() {
     let relay = relay().await;
@@ -160,6 +161,7 @@ async fn a_group_uses_the_code_of_another_group() {
     let (shown_circle, user_circle) = (circle_of(&shown), circle_of(&user));
 
     let ticket = shown.create_pairing_ticket(TicketKind::Text).await.unwrap();
+    let mut shown_events = shown.events();
     let refused = pair_unasked(&user, &ticket, &[&shown, &user]).await;
     assert!(matches!(refused, Err(Error::BothInCircles)), "{refused:?}");
     assert_eq!(refused.unwrap_err().code().as_str(), "both_in_circles");
@@ -167,18 +169,29 @@ async fn a_group_uses_the_code_of_another_group() {
     assert_eq!(circle_of(&user), user_circle);
     assert_eq!(shown.member_count(), 2);
     assert_eq!(user.member_count(), 2);
+    // The page that shows the code is told that this one is spent.
+    let spent = wait_event(&mut shown_events, LONG, |ev| match ev {
+        Event::TicketSpent { kind } => Some(*kind),
+        _ => None,
+    })
+    .await;
+    assert_eq!(spent, Some(TicketKind::Text));
 
-    // "Start over as a new device" on the phone, then the same code again:
-    // now the phone joins (a text code into a group: the desk is asked).
+    // "Start over as a new device" on the phone. The code it tried before
+    // is gone; with the new one the page shows by then, the phone joins (a
+    // text code into a group: the desk is asked).
     user.leave_circle().await.unwrap();
     assert!(
         wait_until(LONG, || user.member_count() == 1
             && !user.circle().unwrap().leaving)
         .await
     );
+    let again = user.pair(&ticket).await;
+    assert!(matches!(again, Err(Error::TicketRefused)), "{again:?}");
+    let ticket = shown.create_pairing_ticket(TicketKind::Text).await.unwrap();
     answering(&shown.node, true, user.pair(&ticket))
         .await
-        .expect("the same ticket works once the phone is on its own");
+        .expect("a new code works once the phone is on its own");
     synced(&[&shown, &user]).await;
     assert_eq!(circle_of(&user), shown_circle);
     assert_eq!(shown.member_count(), 3);
@@ -199,6 +212,9 @@ async fn a_member_uses_the_code_of_a_member() {
         let refused = pair_unasked(&user, &ticket, &[&shown, &user]).await;
         assert!(matches!(refused, Err(Error::AlreadyPaired)), "{refused:?}");
         assert_eq!(refused.unwrap_err().code().as_str(), "already_paired");
+        // That answer used the ticket up.
+        let again = user.pair(&ticket).await;
+        assert!(matches!(again, Err(Error::TicketRefused)), "{again:?}");
     }
     assert_eq!(circle_of(&shown), circle);
     assert_eq!(circle_of(&user), circle);
@@ -671,4 +687,55 @@ async fn the_reversed_exchange_needs_the_secret_of_the_ticket() {
     assert!(matches!(reused, Err(Error::TicketRefused)), "{reused:?}");
     assert_eq!(late.member_count(), 2);
     assert_eq!(shown.member_count(), 3);
+}
+
+/// A device that answered "I join you" opens its stream and asks. A peer
+/// that then says nothing does not keep it: after a few seconds it gives
+/// up, nothing has changed on it, and it can be paired with at once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_silent_peer_does_not_hold_the_device_that_reversed() {
+    let relay = relay().await;
+    let shown = Peer::start("new-pc", Opts::relay(&relay)).await;
+    let circle = circle_of(&shown);
+    let ticket =
+        PairingTicket::decode(&shown.create_pairing_ticket(TicketKind::Qr).await.unwrap()).unwrap();
+
+    let silent = raw_endpoint(&relay, iroh::SecretKey::generate(), Vec::new()).await;
+    let conn = dial(&silent, &shown).await;
+    let (mut send, mut recv) = conn.open_bi().await.unwrap();
+    let request = proto::PairRequest {
+        secret: ticket.secret.to_vec(),
+        name: "silent".into(),
+        platform: "cli".into(),
+        invite: vec![5; 16],
+        grouped: true,
+    };
+    send_frame(&mut send, &request).await;
+    let reply: proto::PairResponse = read_frame(&mut recv).await.expect("a reply");
+    assert_eq!(reply.status, proto::PairStatus::Reversed as i32);
+    // It asks to join, with the invitation...
+    let (_send2, mut recv2) = conn.accept_bi().await.unwrap();
+    let asked: proto::PairRequest = read_frame(&mut recv2).await.expect("its request");
+    assert_eq!(asked.secret, vec![5; 16]);
+    assert!(!asked.grouped && asked.invite.is_empty());
+    assert_eq!(asked.name, "new-pc");
+    // ...and gets no answer. It closes the connection by itself.
+    let started = std::time::Instant::now();
+    tokio::time::timeout(Duration::from_secs(25), conn.closed())
+        .await
+        .expect("the device gives up");
+    assert!(
+        started.elapsed() >= Duration::from_secs(5),
+        "gave up too early"
+    );
+    assert_eq!(circle_of(&shown), circle);
+    assert_eq!(shown.member_count(), 1);
+    assert!(!shown.circle().unwrap().leaving);
+    silent.close().await;
+
+    // Its turn and its slot are free again.
+    let user = Peer::start("phone", Opts::relay(&relay)).await;
+    let ticket = shown.create_pairing_ticket(TicketKind::Qr).await.unwrap();
+    user.pair(&ticket).await.expect("pairs at once");
+    synced(&[&shown, &user]).await;
 }

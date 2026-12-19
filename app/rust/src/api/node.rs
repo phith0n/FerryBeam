@@ -279,6 +279,11 @@ pub enum FbEvent {
         device: String,
         name: String,
     },
+    /// A code this device showed was used up (or voided after wrong
+    /// secrets): the page that shows it makes a new one. `qr`: which code.
+    TicketSpent {
+        qr: bool,
+    },
     PairingRequest {
         request: FbPairingRequest,
     },
@@ -604,6 +609,9 @@ fn event(e: Event) -> FbEvent {
         Event::Paired { device, name } => FbEvent::Paired {
             device: device.to_string(),
             name,
+        },
+        Event::TicketSpent { kind } => FbEvent::TicketSpent {
+            qr: kind == core::TicketKind::Qr,
         },
         Event::PairingRequest {
             request_id,

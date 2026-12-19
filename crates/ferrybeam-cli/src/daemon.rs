@@ -231,6 +231,9 @@ impl Printer {
             Event::Paired { device, name } => {
                 println!("{now} 已与 {name}（{}）配对", device.short());
             }
+            Event::TicketSpent { .. } => {
+                println!("{now} 一张配对票据已被用掉或作废（需要的话用 `ferrybeam ticket` 再出一张）");
+            }
             Event::PairingRequest {
                 request_id,
                 device,

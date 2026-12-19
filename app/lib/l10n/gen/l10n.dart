@@ -550,7 +550,7 @@ abstract class L10n {
   /// No description provided for @slowLineIntro.
   ///
   /// In en, this message translates to:
-  /// **'When two devices can’t connect directly over a network, data goes through the relay or over Bluetooth, which is much slower. Text messages are small and can always be sent this way. A direct connection is never limited by these settings.'**
+  /// **'When two devices can’t connect directly, data goes through a relay server or over Bluetooth, which is slower. The settings below apply to files only in that case. Text is not affected.'**
   String get slowLineIntro;
 
   /// No description provided for @slowAskAbove.
@@ -598,7 +598,7 @@ abstract class L10n {
   /// No description provided for @slowDirectOnlyBody.
   ///
   /// In en, this message translates to:
-  /// **'Files wait until the two devices can connect directly over a network, for example on the same Wi-Fi network. Bluetooth counts as a slow connection.'**
+  /// **'Files are sent only when the two devices are connected directly, for example on the same Wi-Fi network. Bluetooth counts as a slow connection.'**
   String get slowDirectOnlyBody;
 
   /// No description provided for @diagTitle.
@@ -736,19 +736,19 @@ abstract class L10n {
   /// No description provided for @routeRelayDetail.
   ///
   /// In en, this message translates to:
-  /// **'Connected through a server, which is slower. Both devices on the same Wi-Fi is much faster.'**
+  /// **'Connected through a server, which is slower. Connecting to the same Wi-Fi network is faster.'**
   String get routeRelayDetail;
 
   /// No description provided for @routeBluetoothDetail.
   ///
   /// In en, this message translates to:
-  /// **'Connected over Bluetooth because the device is nearby. This is slower. Both devices on the same Wi-Fi is much faster.'**
+  /// **'Connected over Bluetooth, which is slower. Connecting to the same Wi-Fi network is faster.'**
   String get routeBluetoothDetail;
 
   /// No description provided for @routeOfflineDetail.
   ///
   /// In en, this message translates to:
-  /// **'Can’t connect right now. Make sure FerryBeam is open on it and it’s online, or nearby with Bluetooth on.'**
+  /// **'Can’t connect. Make sure FerryBeam is open on that device and it is online, or nearby with Bluetooth on.'**
   String get routeOfflineDetail;
 
   /// No description provided for @useRelay.
@@ -772,7 +772,7 @@ abstract class L10n {
   /// No description provided for @fileWaitingFasterSetting.
   ///
   /// In en, this message translates to:
-  /// **'Waiting for a faster connection. Based on your settings, files are sent only when the two devices can connect directly over a network, for example on the same Wi-Fi network.'**
+  /// **'Waiting for a direct connection. With the current setting, files are sent only when the two devices are connected directly.'**
   String get fileWaitingFasterSetting;
 
   /// No description provided for @fileTooLargeForSlowLine.
@@ -784,13 +784,13 @@ abstract class L10n {
   /// No description provided for @fileSlowEta.
   ///
   /// In en, this message translates to:
-  /// **'The connection is slow. About {eta} remaining. Connecting both devices to the same Wi-Fi network is much faster.'**
+  /// **'The connection is slow. About {eta} remaining. Connecting to the same Wi-Fi network is faster.'**
   String fileSlowEta(String eta);
 
   /// No description provided for @fileSlowLong.
   ///
   /// In en, this message translates to:
-  /// **'The connection is slow, so this may take a long time. Connecting both devices to the same Wi-Fi network is much faster.'**
+  /// **'The connection is slow, so this may take a long time. Connecting to the same Wi-Fi network is faster.'**
   String get fileSlowLong;
 
   /// No description provided for @etaUnderMinute.
@@ -826,7 +826,7 @@ abstract class L10n {
   /// No description provided for @pairHowTo.
   ///
   /// In en, this message translates to:
-  /// **'Open Add device on both devices. Then scan one device’s code with the other, or copy the pairing code and paste it on the other device.'**
+  /// **'Open Add device on both devices, then scan one device’s code with the other, or paste its pairing code.'**
   String get pairHowTo;
 
   /// No description provided for @pairCodeHidden.
@@ -880,7 +880,7 @@ abstract class L10n {
   /// No description provided for @pairJoinFailed.
   ///
   /// In en, this message translates to:
-  /// **'Couldn’t connect to the other device. Make sure Add device is still open on it. Pairing works best when both devices are on the same Wi-Fi network, or close together with Bluetooth on.'**
+  /// **'Couldn’t connect to the other device. Make sure it is still on the Add device page, and connect both devices to the same Wi-Fi network, or bring them close together and turn on Bluetooth.'**
   String get pairJoinFailed;
 
   /// No description provided for @pairRequestBody.
@@ -922,13 +922,13 @@ abstract class L10n {
   /// No description provided for @errTicketExpired.
   ///
   /// In en, this message translates to:
-  /// **'This pairing code has expired. Scan the code on the other device again, or copy its pairing code again.'**
+  /// **'The pairing code has expired. Scan or copy it again.'**
   String get errTicketExpired;
 
   /// No description provided for @errTicketRefused.
   ///
   /// In en, this message translates to:
-  /// **'The other device didn’t accept this pairing code. It may already have been used, or Add device was closed on that device. Scan or copy the code again.'**
+  /// **'The pairing code is invalid. It may have been used or is no longer valid. Scan or copy it again.'**
   String get errTicketRefused;
 
   /// No description provided for @errPairingRejected.
@@ -952,19 +952,19 @@ abstract class L10n {
   /// No description provided for @errAlreadyPaired.
   ///
   /// In en, this message translates to:
-  /// **'These two devices are already connected to each other.'**
+  /// **'These two devices are already paired.'**
   String get errAlreadyPaired;
 
   /// No description provided for @errBothPaired.
   ///
   /// In en, this message translates to:
-  /// **'Each of these devices is already connected to other devices. First remove one of them on a device it is connected to (Devices > select it > Remove device), then add it again.'**
+  /// **'Both devices are already paired with other devices. Remove one of them first, then add it.'**
   String get errBothPaired;
 
   /// No description provided for @errPairingBusy.
   ///
   /// In en, this message translates to:
-  /// **'One of the devices is busy adding or removing a device. Wait a moment, then try again.'**
+  /// **'The device is busy. Try again later.'**
   String get errPairingBusy;
 
   /// No description provided for @errNotMember.
@@ -1138,19 +1138,19 @@ abstract class L10n {
   /// No description provided for @pairJoinWaiting.
   ///
   /// In en, this message translates to:
-  /// **'Connecting to the other device. This can take up to a minute. If that device asks whether to allow this one, select Allow there. If nothing happens, the two devices can’t connect. Connect both to the same Wi-Fi network, or bring them close together with Bluetooth on.'**
+  /// **'Connecting to the other device. This can take up to 1 minute. If that device asks, select Allow. If there is no response for a long time, connect both devices to the same Wi-Fi network, or bring them close together and turn on Bluetooth.'**
   String get pairJoinWaiting;
 
   /// No description provided for @pairNoNetwork.
   ///
   /// In en, this message translates to:
-  /// **'This device isn’t connected to a network and can’t use Bluetooth, so it can’t reach the other device. Connect to Wi-Fi or mobile data. Or turn on Bluetooth, allow FerryBeam to use it, and bring both devices close together.'**
+  /// **'This device is offline and Bluetooth is unavailable, so it can’t connect to the other device. Connect to a network, or turn on Bluetooth and bring the two devices close together.'**
   String get pairNoNetwork;
 
   /// No description provided for @pairInviteNoNetwork.
   ///
   /// In en, this message translates to:
-  /// **'This device isn’t connected to a network and can’t use Bluetooth, so other devices can’t reach it with these codes. Connect to Wi-Fi or mobile data, or turn on Bluetooth and allow FerryBeam to use it.'**
+  /// **'This device is offline and Bluetooth is unavailable, so other devices can’t connect using the code or pairing code shown here. Connect to a network, or turn on Bluetooth.'**
   String get pairInviteNoNetwork;
 
   /// No description provided for @errRemoved.

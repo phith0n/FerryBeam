@@ -278,7 +278,7 @@ class L10nZh extends L10n {
 
   @override
   String get slowLineIntro =>
-      '两台设备无法通过网络直接连接时，数据需经中转服务器转发，或通过蓝牙传输，速度明显较慢。文字消息体积小，始终可以通过慢速线路传输。直接连接时不受以下设置限制。';
+      '两台设备无法直接连接时，数据经中转服务器或蓝牙传输，速度较慢。以下设置仅在此情况下对文件生效，文字不受影响。';
 
   @override
   String slowAskAbove(String size) {
@@ -307,8 +307,7 @@ class L10nZh extends L10n {
   String get slowDirectOnly => '不允许，仅在直连时传输';
 
   @override
-  String get slowDirectOnlyBody =>
-      '文件将等到两台设备可以通过网络直接连接时再传输，例如连接到同一 Wi-Fi 时。蓝牙也属于慢速线路。';
+  String get slowDirectOnlyBody => '文件仅在两台设备直接连接时传输，例如连接到同一 Wi-Fi。蓝牙属于慢速线路。';
 
   @override
   String get diagTitle => '连接诊断';
@@ -377,14 +376,13 @@ class L10nZh extends L10n {
   String get routeDirectDetail => '两台设备已直接连接，全速传输。';
 
   @override
-  String get routeRelayDetail => '通过服务器连接，速度较慢。两台设备连接到同一 Wi-Fi 时更快。';
+  String get routeRelayDetail => '通过服务器连接，速度较慢。连接到同一 Wi-Fi 后更快。';
 
   @override
-  String get routeBluetoothDetail => '通过蓝牙连接，该设备就在附近，速度较慢。两台设备连接到同一 Wi-Fi 时更快。';
+  String get routeBluetoothDetail => '通过蓝牙连接，速度较慢。连接到同一 Wi-Fi 后更快。';
 
   @override
-  String get routeOfflineDetail =>
-      '目前无法连接。请确认该设备已打开 FerryBeam，并且已联网，或位于附近且已打开蓝牙。';
+  String get routeOfflineDetail => '无法连接。请确认该设备已打开 FerryBeam 并已联网，或在附近且已打开蓝牙。';
 
   @override
   String get useRelay => '立即传输（较慢）';
@@ -398,8 +396,7 @@ class L10nZh extends L10n {
   String get fileWaitingFaster => '正在等待更快的线路，连接后将自动继续。';
 
   @override
-  String get fileWaitingFasterSetting =>
-      '正在等待更快的线路。根据你的设置，文件仅在两台设备可以通过网络直接连接时传输，例如连接到同一 Wi-Fi 时。';
+  String get fileWaitingFasterSetting => '正在等待直接连接。按当前设置，文件仅在两台设备直接连接时传输。';
 
   @override
   String get fileTooLargeForSlowLine =>
@@ -407,11 +404,11 @@ class L10nZh extends L10n {
 
   @override
   String fileSlowEta(String eta) {
-    return '当前线路较慢，预计还需 $eta。将两台设备连接到同一 Wi-Fi 可明显加快速度。';
+    return '当前线路较慢，预计还需 $eta。连接到同一 Wi-Fi 可加快速度。';
   }
 
   @override
-  String get fileSlowLong => '当前线路较慢，可能需要较长时间。将两台设备连接到同一 Wi-Fi 可明显加快速度。';
+  String get fileSlowLong => '当前线路较慢，可能需要较长时间。连接到同一 Wi-Fi 可加快速度。';
 
   @override
   String get etaUnderMinute => '不到 1 分钟';
@@ -433,7 +430,7 @@ class L10nZh extends L10n {
   String get pairCopyTicket => '复制配对码';
 
   @override
-  String get pairHowTo => '在两台设备上都打开“添加设备”，用其中一台扫描另一台的二维码，或复制配对码后粘贴到另一台。';
+  String get pairHowTo => '在两台设备上打开“添加设备”，用一台扫描另一台的二维码，或粘贴其配对码。';
 
   @override
   String get pairCodeHidden => '配对码，已隐藏一部分';
@@ -463,7 +460,7 @@ class L10nZh extends L10n {
 
   @override
   String get pairJoinFailed =>
-      '无法连接到另一台设备。请确认该设备上仍打开着“添加设备”。两台设备连接到同一 Wi-Fi，或彼此靠近并打开蓝牙时，最容易成功。';
+      '无法连接另一台设备。请确认该设备仍停留在“添加设备”页面，并将两台设备连接到同一 Wi-Fi，或靠近并打开蓝牙。';
 
   @override
   String get pairRequestBody => '仅当你刚刚在该设备上粘贴了此设备的配对码时，才选择“允许”。';
@@ -484,11 +481,10 @@ class L10nZh extends L10n {
   String get errInvalidArgument => '操作未完成：部分内容不符合要求。请检查后重试。';
 
   @override
-  String get errTicketExpired => '此配对码已过期。请重新扫描另一台设备上的二维码，或重新复制它的配对码。';
+  String get errTicketExpired => '配对码已过期。请重新扫描或复制。';
 
   @override
-  String get errTicketRefused =>
-      '另一台设备未接受此配对码。配对码可能已被使用，或该设备已关闭“添加设备”。请重新扫描或复制后重试。';
+  String get errTicketRefused => '配对码无效，可能已使用或已失效。请重新扫描或复制。';
 
   @override
   String get errPairingRejected => '另一台设备拒绝了加入请求。';
@@ -500,14 +496,13 @@ class L10nZh extends L10n {
   String get errPairingInterrupted => '连接中断，配对未完成。请重试。';
 
   @override
-  String get errAlreadyPaired => '这两台设备已经连在一起了。';
+  String get errAlreadyPaired => '这两台设备已配对。';
 
   @override
-  String get errBothPaired =>
-      '这两台设备各自已经和别的设备连在一起。请先在其中一台原来相连的设备上将它移除（“设备”> 选择该设备 >“移除设备”），然后再添加。';
+  String get errBothPaired => '两台设备已分别与其他设备配对。请先移除其中一台，再添加。';
 
   @override
-  String get errPairingBusy => '有一台设备正忙于添加或移除其他设备。请稍候片刻后重试。';
+  String get errPairingBusy => '设备正忙，请稍后重试。';
 
   @override
   String get errNotMember => '该设备已不在你的设备列表中。';
@@ -606,15 +601,14 @@ class L10nZh extends L10n {
 
   @override
   String get pairJoinWaiting =>
-      '正在连接另一台设备，最长需要 1 分钟。如果该设备询问是否允许，请在该设备上选择“允许”。如果始终没有反应，则表示两台设备无法连接，请将它们连接到同一 Wi-Fi，或让它们彼此靠近并打开蓝牙。';
+      '正在连接另一台设备，最长需 1 分钟。如该设备询问，请选择“允许”。若长时间无响应，请将两台设备连接到同一 Wi-Fi，或靠近并打开蓝牙。';
 
   @override
-  String get pairNoNetwork =>
-      '此设备未连接到任何网络，也无法使用蓝牙，因此无法连接到另一台设备。请连接 Wi-Fi 或移动数据；或者打开蓝牙并允许 FerryBeam 使用，然后将两台设备彼此靠近。';
+  String get pairNoNetwork => '此设备未联网，蓝牙也不可用，无法连接另一台设备。请连接网络，或打开蓝牙并将两台设备靠近。';
 
   @override
   String get pairInviteNoNetwork =>
-      '此设备未连接到任何网络，也无法使用蓝牙，其他设备扫描或粘贴这里的配对码后无法连接。请连接 Wi-Fi 或移动数据，或者打开蓝牙并允许 FerryBeam 使用。';
+      '此设备未联网，蓝牙也不可用，其他设备无法通过此处的二维码或配对码连接。请连接网络，或打开蓝牙。';
 
   @override
   String get errRemoved => '此设备已不再与你的其他设备配对。设备上已有的内容仍然保留。如需继续使用，请重新添加此设备。';

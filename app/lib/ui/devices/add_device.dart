@@ -59,6 +59,10 @@ String visibleTicketPart(String ticket) {
 /// One page for both devices of a pairing: it shows this device's codes
 /// and takes the other device's code (scanned or pasted). Which of the two
 /// devices joins the other is worked out by the core; nothing here asks.
+///
+/// The codes work only while they are in front of the user: they are
+/// voided when the page closes, when the app goes to the background and
+/// when its window is hidden to the tray (then the page closes too).
 class AddDeviceView extends StatefulWidget {
   const AddDeviceView({super.key, required this.inDialog});
 
@@ -76,9 +80,16 @@ class AddDeviceView extends StatefulWidget {
   State<AddDeviceView> createState() => _AddDeviceViewState();
 }
 
-class _AddDeviceViewState extends State<AddDeviceView> {
+class _AddDeviceViewState extends State<AddDeviceView>
+    with WidgetsBindingObserver {
   late AppController _app;
   StreamSubscription<Notice>? _notices;
+  StreamSubscription<TicketKind>? _spent;
+  StreamSubscription<void>? _windowHidden;
+
+  /// The app is not in front of the user (in the background, minimised):
+  /// no codes are out, and none are made.
+  bool _away = false;
 
   // ---- this device's codes
   String? _qr;
@@ -106,6 +117,7 @@ class _AddDeviceViewState extends State<AddDeviceView> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       // Whichever device used the other's code: once the two are together
@@ -113,8 +125,58 @@ class _AddDeviceViewState extends State<AddDeviceView> {
       _notices = _app.notices.listen((notice) {
         if (notice is PairedNotice) _close();
       });
+      // A code on screen that was used up (or voided): show a new one.
+      _spent = _app.ticketSpent.listen((kind) {
+        if (mounted && !_away && !_closed && _codeError == null) {
+          unawaited(_newCode(kind));
+        }
+      });
+      // Hidden to the tray: nobody is looking at this page any more. The
+      // lifecycle may or may not say "hidden" for that (it depends on the
+      // platform and how the window was hidden), so the native side says
+      // it outright, and the page simply closes: its codes go with it.
+      _windowHidden = AppScope.platformOf(context).windowHidden.listen((_) {
+        _leaveForeground();
+        _close();
+      });
       _startCodes();
     });
+  }
+
+  /// The app left the foreground or came back to it.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    switch (state) {
+      case AppLifecycleState.hidden:
+      case AppLifecycleState.paused:
+      case AppLifecycleState.detached:
+        _leaveForeground();
+      case AppLifecycleState.resumed:
+        if (_away && mounted && !_closed) {
+          _away = false;
+          unawaited(_startCodes());
+        }
+      case AppLifecycleState.inactive:
+        // Still on screen (another window has the focus, the notification
+        // shade is down): the codes stay.
+        break;
+    }
+  }
+
+  /// The codes are no longer in front of the user: they stop working now,
+  /// and no new ones are made until the app is back.
+  void _leaveForeground() {
+    if (_away) return;
+    _away = true;
+    _qrTimer?.cancel();
+    _textTimer?.cancel();
+    unawaited(_app.voidPairingTickets().catchError((Object _) {}));
+    if (mounted) {
+      setState(() {
+        _qr = null;
+        _text = null;
+      });
+    }
   }
 
   @override
@@ -125,7 +187,10 @@ class _AddDeviceViewState extends State<AddDeviceView> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _notices?.cancel();
+    _spent?.cancel();
+    _windowHidden?.cancel();
     _qrTimer?.cancel();
     _textTimer?.cancel();
     _tick?.cancel();
@@ -154,7 +219,7 @@ class _AddDeviceViewState extends State<AddDeviceView> {
     _textTimer?.cancel();
     setState(() => _codeError = null);
     await Future.wait([_newCode(TicketKind.qr), _newCode(TicketKind.text)]);
-    if (!mounted || _codeError != null) return;
+    if (!mounted || _codeError != null || _away) return;
     _qrTimer = Timer.periodic(
       AddDeviceView.qrEvery,
       (_) => _newCode(TicketKind.qr),
@@ -171,6 +236,11 @@ class _AddDeviceViewState extends State<AddDeviceView> {
       final ticket = await _app.createPairingTicket(kind);
       final noNetwork = !await platform.hasNetwork();
       if (!mounted) return;
+      if (_away) {
+        // Made while the app was on its way out: not shown, not kept.
+        unawaited(_app.voidPairingTickets().catchError((Object _) {}));
+        return;
+      }
       setState(() {
         _noNetwork = noNetwork;
         if (kind == TicketKind.qr) {

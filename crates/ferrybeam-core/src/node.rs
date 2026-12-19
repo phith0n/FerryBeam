@@ -1155,8 +1155,10 @@ impl Node {
     }
 
     /// Voids every pairing ticket of this device that has not been used.
-    /// Call it when the page that shows the codes is closed. A pairing
-    /// that is already under way (its ticket was presented) goes on.
+    /// Call it when the page that shows the codes is closed, and when the
+    /// codes stop being in front of the user some other way (the app goes
+    /// to the background, its window is hidden). A pairing that is already
+    /// under way (its ticket was presented) goes on.
     pub fn void_pairing_tickets(&self) {
         lock(&self.inner.pairing).void_all();
         crate::ble_mgr::tickets_changed(&self.inner);

@@ -799,7 +799,7 @@ void main() {
         expect(
           find.descendant(
             of: _fileCard(id),
-            matching: find.textContaining('Based on your settings'),
+            matching: find.textContaining('With the current setting'),
           ),
           findsOneWidget,
         );
@@ -3122,7 +3122,7 @@ void main() {
       await shows(
         PeerConnection.bluetooth,
         'Connected, slower',
-        'Connected over Bluetooth because the device is nearby',
+        'Connected over Bluetooth, which is slower',
       );
       await shows(
         PeerConnection.relay,
@@ -3348,6 +3348,115 @@ void main() {
       await h.close(tester);
     });
 
+    testWidgets('the codes work only while the app is in front: in the '
+        'background they are voided and none are made, back in front new '
+        'ones appear', (tester) async {
+      final h = await pumpApp(
+        tester,
+        tab: 1,
+        size: const Size(420, 900),
+        desktop: false,
+      );
+      await openAddDevice(tester);
+      final tickets = h.backend.liveTickets;
+      expect(tickets[TicketKind.qr], hasLength(1));
+      expect(tickets[TicketKind.text], hasLength(1));
+      final before = tickets[TicketKind.qr]!.single;
+
+      // Another window in front, the notification shade down: still on
+      // screen, nothing changes.
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump();
+      expect(h.backend.ticketsVoided, 0);
+      expect(find.byKey(const ValueKey('pair-qr')), findsOneWidget);
+
+      // To the background.
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump();
+      expect(h.backend.ticketsVoided, 1);
+      expect(tickets[TicketKind.qr], isEmpty);
+      expect(tickets[TicketKind.text], isEmpty);
+      // (Nothing is drawn while the app is in the background, so there is
+      // no screen to look at here.) The rotation is stopped: however long
+      // it stays away, no code is made behind the user's back.
+      await tester.pump(const Duration(minutes: 11));
+      expect(tickets[TicketKind.qr], isEmpty);
+      expect(tickets[TicketKind.text], isEmpty);
+
+      // Back in front, the page is still there: new codes.
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(tickets[TicketKind.qr], hasLength(1));
+      expect(tickets[TicketKind.text], hasLength(1));
+      expect(tickets[TicketKind.qr]!.single, isNot(before));
+      expect(
+        tester.widget<QrView>(find.byKey(const ValueKey('pair-qr'))).data,
+        tickets[TicketKind.qr]!.single,
+      );
+      await tester.tap(find.text('Copy pairing code'));
+      await tester.pump();
+      expect(h.platform.copied, tickets[TicketKind.text]!.single);
+      // And they rotate again.
+      await tester.pump(const Duration(seconds: 31));
+      await tester.pump();
+      expect(tickets[TicketKind.qr], hasLength(2));
+      await h.close(tester);
+    });
+
+    testWidgets('a window hidden to the tray closes the page and voids its '
+        'codes', (tester) async {
+      final h = await pumpApp(tester, tab: 1);
+      await openAddDevice(tester);
+      expect(find.text('Copy pairing code'), findsOneWidget);
+      h.platform.windowHiddenController.add(null);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('Copy pairing code'), findsNothing);
+      expect(h.backend.ticketsVoided, greaterThanOrEqualTo(1));
+      expect(h.backend.liveTickets[TicketKind.qr], isEmpty);
+      expect(h.backend.liveTickets[TicketKind.text], isEmpty);
+      await tester.pump(const Duration(minutes: 1));
+      expect(h.backend.liveTickets[TicketKind.qr], isEmpty);
+      await h.close(tester);
+    });
+
+    testWidgets('a code that was used up without a pairing is replaced at '
+        'once', (tester) async {
+      final h = await pumpApp(tester, tab: 1);
+      await openAddDevice(tester);
+      final tickets = h.backend.liveTickets;
+      final text = tickets[TicketKind.text]!.single;
+      final qr = tickets[TicketKind.qr]!.single;
+
+      // Somebody used the text code and got "both have devices already".
+      h.backend.simulateTicketSpent(TicketKind.text);
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(tickets[TicketKind.text], hasLength(1));
+      expect(tickets[TicketKind.text]!.single, isNot(text));
+      expect(tickets[TicketKind.qr]!.single, qr);
+      await tester.tap(find.text('Copy pairing code'));
+      await tester.pump();
+      expect(h.platform.copied, tickets[TicketKind.text]!.single);
+
+      h.backend.simulateTicketSpent(TicketKind.qr);
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(tickets[TicketKind.qr]!.single, isNot(qr));
+      expect(
+        tester.widget<QrView>(find.byKey(const ValueKey('pair-qr'))).data,
+        tickets[TicketKind.qr]!.single,
+      );
+      await h.close(tester);
+    });
+
     testWidgets('pasting the other device\'s code adds it: the page closes '
         'and says which device was added', (tester) async {
       final h = await pumpApp(tester, tab: 1);
@@ -3418,7 +3527,7 @@ void main() {
       await tryToAdd('both_in_circles');
       expect(
         find.textContaining(
-          'Each of these devices is already connected to other devices.',
+          'Both devices are already paired with other devices.',
         ),
         findsOneWidget,
       );
@@ -3428,13 +3537,13 @@ void main() {
 
       await tryToAdd('already_paired');
       expect(
-        find.text('These two devices are already connected to each other.'),
+        find.text('These two devices are already paired.'),
         findsOneWidget,
       );
-      expect(find.textContaining('Each of these devices'), findsNothing);
+      expect(find.textContaining('Both devices are already paired'), findsNothing);
 
       await tryToAdd('pairing_busy');
-      expect(find.textContaining('Wait a moment, then try again'), findsOneWidget);
+      expect(find.text('The device is busy. Try again later.'), findsOneWidget);
       await h.close(tester);
     });
 
@@ -3459,7 +3568,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(
-        find.textContaining('so it can’t reach the other device'),
+        find.textContaining('so it can’t connect to the other device'),
         findsOneWidget,
       );
       // Not "waiting for the other device".
@@ -3508,7 +3617,7 @@ void main() {
       await tester.tap(find.text('Add'));
       await tester.pump();
       await tester.pump();
-      expect(find.textContaining('isn’t connected to a network'), findsNothing);
+      expect(find.textContaining('This device is offline'), findsNothing);
       expect(find.byKey(const ValueKey('join-progress')), findsOneWidget);
       await tester.pump(const Duration(seconds: 1));
       await tester.pump(const Duration(milliseconds: 400));

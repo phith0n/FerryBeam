@@ -186,6 +186,11 @@ class AppController extends ChangeNotifier {
   final _notices = StreamController<Notice>.broadcast();
   Stream<Notice> get notices => _notices.stream;
 
+  /// A code the add-device page shows was used up or voided: it makes a
+  /// new one of that kind.
+  final _ticketSpent = StreamController<TicketKind>.broadcast();
+  Stream<TicketKind> get ticketSpent => _ticketSpent.stream;
+
   StreamSubscription<BackendEvent>? _subscription;
 
   /// Every message seen since the app started, with its file state: a
@@ -443,6 +448,7 @@ class AppController extends ChangeNotifier {
     _relayTimer?.cancel();
     _subscription?.cancel();
     _notices.close();
+    _ticketSpent.close();
     super.dispose();
   }
 
@@ -490,6 +496,8 @@ class AppController extends ChangeNotifier {
       case Paired(:final name):
         _emit(PairedNotice(name));
         unawaited(_reloadCircle());
+      case TicketSpent(:final kind):
+        if (!_ticketSpent.isClosed) _ticketSpent.add(kind);
       case RelayConfirmNeeded():
         // Nothing pops up: the file's entry shows the question and the
         // "send now (slower)" button (its state is `awaitingRelayConfirm`).

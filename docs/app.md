@@ -786,7 +786,14 @@ Android 截图用 `adb exec-out screencap -p`（只在 FerryBeam 处于前台时
   - **文字配对码只显示一部分**：`visibleTicketPart` 只取前缀 `ferrybeam:pair:` 加其后最多 16 个字符，而且永远不取末尾 48 个字符——
     票据的一次性密钥在末尾 48 个字符之内（核心库 `ticket::SECRET_TAIL_CHARS`，`ticket.rs` 有单元测试）。完整的配对码从不渲染成界面文字
     （不是 `SelectableText`，也没有被遮住的隐藏文本），只在点“复制配对码”时进剪贴板。同一台设备先后两张配对码露出的部分是一样的（都是设备公钥的开头）。
-  - **离开页面时作废票据**：页面销毁时调用 `voidPairingTickets()`，屏幕上显示过的码不会在页面关掉后继续有效；已经在进行的配对不受影响。
+  - **码只在用户眼前有效**：页面销毁时调用 `voidPairingTickets()`；应用离开前台（生命周期 `hidden` / `paused` / `detached`：手机进后台、
+    桌面窗口被隐藏或最小化）时同样作废并停掉两个定时器，回到前台（`resumed`）且页面还在时重新出码；`inactive`（窗口失去焦点、下拉通知栏）不动。
+    已经在进行的配对不受影响。Windows 点关闭按钮收进托盘（`ShowWindow(SW_HIDE)`）时，runner 把 `WM_SHOWWINDOW` 交给了 Flutter
+    （`flutter_window.cpp` 的 `HandleTopLevelWindowProc`），按引擎的行为应当报 `hidden`——**这一点没有在真实窗口上确认**；
+    Dart 侧另留了一个入口：原生经 `app.ferrybeam/desktop` 调 `windowHidden` 时页面直接关闭（`PlatformServices.windowHidden`，目前没有原生代码发它）。
+  - **码被用掉就换新的**：核心库发 `TicketSpent(kind)`（对方用了码但没配成，例如两台都有设备组；或码被错误密钥作废）时，页面立刻换一张那一类的码。
+  - **待办（L4，未做）**：“复制配对码”用的是普通剪贴板。Android 13+ 的剪贴板预览会把完整的码显示出来，Windows 的剪贴板历史 / 云剪贴板会保存它；
+    要给这一处加“敏感内容”标记（Android `EXTRA_IS_SENSITIVE`、Windows 的三个排除格式、苹果平台的 localOnly / 过期），需要改原生代码。
   - **确认**：用码的一方从不询问。出码的一方只有在“对方用的是文字配对码，且本机已有其他设备”时弹“允许 / 拒绝”（原来的配对请求框）；
     二维码一律不问（核心库决定，应用不代答）。
   - **完成提示**：两台设备都会收到 `Paired` 事件（`PairedNotice`），外壳显示“已添加‘某设备’”（`pairAdded`），“添加设备”页自己关掉——

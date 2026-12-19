@@ -525,6 +525,10 @@ sealed class FbEvent with _$FbEvent {
   /// devices, whichever of them used the other's code).
   const factory FbEvent.paired({required String device, required String name}) =
       FbEvent_Paired;
+
+  /// A code this device showed was used up (or voided after wrong
+  /// secrets): the page that shows it makes a new one. `qr`: which code.
+  const factory FbEvent.ticketSpent({required bool qr}) = FbEvent_TicketSpent;
   const factory FbEvent.pairingRequest({required FbPairingRequest request}) =
       FbEvent_PairingRequest;
   const factory FbEvent.relayConfirmNeeded({

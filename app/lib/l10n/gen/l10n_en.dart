@@ -313,7 +313,7 @@ class L10nEn extends L10n {
 
   @override
   String get slowLineIntro =>
-      'When two devices can’t connect directly over a network, data goes through the relay or over Bluetooth, which is much slower. Text messages are small and can always be sent this way. A direct connection is never limited by these settings.';
+      'When two devices can’t connect directly, data goes through a relay server or over Bluetooth, which is slower. The settings below apply to files only in that case. Text is not affected.';
 
   @override
   String slowAskAbove(String size) {
@@ -343,7 +343,7 @@ class L10nEn extends L10n {
 
   @override
   String get slowDirectOnlyBody =>
-      'Files wait until the two devices can connect directly over a network, for example on the same Wi-Fi network. Bluetooth counts as a slow connection.';
+      'Files are sent only when the two devices are connected directly, for example on the same Wi-Fi network. Bluetooth counts as a slow connection.';
 
   @override
   String get diagTitle => 'Connection diagnostics';
@@ -414,15 +414,15 @@ class L10nEn extends L10n {
 
   @override
   String get routeRelayDetail =>
-      'Connected through a server, which is slower. Both devices on the same Wi-Fi is much faster.';
+      'Connected through a server, which is slower. Connecting to the same Wi-Fi network is faster.';
 
   @override
   String get routeBluetoothDetail =>
-      'Connected over Bluetooth because the device is nearby. This is slower. Both devices on the same Wi-Fi is much faster.';
+      'Connected over Bluetooth, which is slower. Connecting to the same Wi-Fi network is faster.';
 
   @override
   String get routeOfflineDetail =>
-      'Can’t connect right now. Make sure FerryBeam is open on it and it’s online, or nearby with Bluetooth on.';
+      'Can’t connect. Make sure FerryBeam is open on that device and it is online, or nearby with Bluetooth on.';
 
   @override
   String get useRelay => 'Send now (slower)';
@@ -438,7 +438,7 @@ class L10nEn extends L10n {
 
   @override
   String get fileWaitingFasterSetting =>
-      'Waiting for a faster connection. Based on your settings, files are sent only when the two devices can connect directly over a network, for example on the same Wi-Fi network.';
+      'Waiting for a direct connection. With the current setting, files are sent only when the two devices are connected directly.';
 
   @override
   String get fileTooLargeForSlowLine =>
@@ -446,12 +446,12 @@ class L10nEn extends L10n {
 
   @override
   String fileSlowEta(String eta) {
-    return 'The connection is slow. About $eta remaining. Connecting both devices to the same Wi-Fi network is much faster.';
+    return 'The connection is slow. About $eta remaining. Connecting to the same Wi-Fi network is faster.';
   }
 
   @override
   String get fileSlowLong =>
-      'The connection is slow, so this may take a long time. Connecting both devices to the same Wi-Fi network is much faster.';
+      'The connection is slow, so this may take a long time. Connecting to the same Wi-Fi network is faster.';
 
   @override
   String get etaUnderMinute => 'less than a minute';
@@ -486,7 +486,7 @@ class L10nEn extends L10n {
 
   @override
   String get pairHowTo =>
-      'Open Add device on both devices. Then scan one device’s code with the other, or copy the pairing code and paste it on the other device.';
+      'Open Add device on both devices, then scan one device’s code with the other, or paste its pairing code.';
 
   @override
   String get pairCodeHidden => 'Pairing code, partly hidden';
@@ -517,7 +517,7 @@ class L10nEn extends L10n {
 
   @override
   String get pairJoinFailed =>
-      'Couldn’t connect to the other device. Make sure Add device is still open on it. Pairing works best when both devices are on the same Wi-Fi network, or close together with Bluetooth on.';
+      'Couldn’t connect to the other device. Make sure it is still on the Add device page, and connect both devices to the same Wi-Fi network, or bring them close together and turn on Bluetooth.';
 
   @override
   String get pairRequestBody =>
@@ -544,11 +544,11 @@ class L10nEn extends L10n {
 
   @override
   String get errTicketExpired =>
-      'This pairing code has expired. Scan the code on the other device again, or copy its pairing code again.';
+      'The pairing code has expired. Scan or copy it again.';
 
   @override
   String get errTicketRefused =>
-      'The other device didn’t accept this pairing code. It may already have been used, or Add device was closed on that device. Scan or copy the code again.';
+      'The pairing code is invalid. It may have been used or is no longer valid. Scan or copy it again.';
 
   @override
   String get errPairingRejected =>
@@ -563,16 +563,14 @@ class L10nEn extends L10n {
       'Pairing wasn’t completed because the connection was lost. Try again.';
 
   @override
-  String get errAlreadyPaired =>
-      'These two devices are already connected to each other.';
+  String get errAlreadyPaired => 'These two devices are already paired.';
 
   @override
   String get errBothPaired =>
-      'Each of these devices is already connected to other devices. First remove one of them on a device it is connected to (Devices > select it > Remove device), then add it again.';
+      'Both devices are already paired with other devices. Remove one of them first, then add it.';
 
   @override
-  String get errPairingBusy =>
-      'One of the devices is busy adding or removing a device. Wait a moment, then try again.';
+  String get errPairingBusy => 'The device is busy. Try again later.';
 
   @override
   String get errNotMember => 'That device is no longer in your device list.';
@@ -684,15 +682,15 @@ class L10nEn extends L10n {
 
   @override
   String get pairJoinWaiting =>
-      'Connecting to the other device. This can take up to a minute. If that device asks whether to allow this one, select Allow there. If nothing happens, the two devices can’t connect. Connect both to the same Wi-Fi network, or bring them close together with Bluetooth on.';
+      'Connecting to the other device. This can take up to 1 minute. If that device asks, select Allow. If there is no response for a long time, connect both devices to the same Wi-Fi network, or bring them close together and turn on Bluetooth.';
 
   @override
   String get pairNoNetwork =>
-      'This device isn’t connected to a network and can’t use Bluetooth, so it can’t reach the other device. Connect to Wi-Fi or mobile data. Or turn on Bluetooth, allow FerryBeam to use it, and bring both devices close together.';
+      'This device is offline and Bluetooth is unavailable, so it can’t connect to the other device. Connect to a network, or turn on Bluetooth and bring the two devices close together.';
 
   @override
   String get pairInviteNoNetwork =>
-      'This device isn’t connected to a network and can’t use Bluetooth, so other devices can’t reach it with these codes. Connect to Wi-Fi or mobile data, or turn on Bluetooth and allow FerryBeam to use it.';
+      'This device is offline and Bluetooth is unavailable, so other devices can’t connect using the code or pairing code shown here. Connect to a network, or turn on Bluetooth.';
 
   @override
   String get errRemoved =>

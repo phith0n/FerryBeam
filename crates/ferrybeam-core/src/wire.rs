@@ -60,6 +60,19 @@ pub async fn write_frame<M: Message>(send: &mut SendStream, msg: &M) -> Result<(
     Ok(())
 }
 
+/// Writes one frame, with a deadline: a peer that does not read (its flow
+/// control window stays closed) does not hold the writer for ever.
+pub async fn write_frame_timeout<M: Message>(
+    send: &mut SendStream,
+    msg: &M,
+    timeout: Duration,
+) -> Result<()> {
+    match tokio::time::timeout(timeout, write_frame(send, msg)).await {
+        Ok(done) => done,
+        Err(_) => Err(Error::Network("timed out sending to the peer".into())),
+    }
+}
+
 /// Reads one frame. Returns `Ok(None)` when the peer finished the stream
 /// cleanly before the next frame.
 pub async fn read_frame<M: Message + Default>(

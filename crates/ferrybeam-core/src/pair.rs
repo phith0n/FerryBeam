@@ -37,8 +37,8 @@ use crate::{
     ticket::{PairingTicket, TicketKind, SECRET_LEN},
     types::{CircleId, DeviceId, Event, Platform},
     wire::{
-        read_frame_timeout, write_frame, ALPN_PAIR, CLOSE_OK, CLOSE_PROTOCOL, MAX_PAIR_FRAME,
-        MAX_PAIR_REQUEST_FRAME,
+        read_frame_timeout, write_frame, write_frame_timeout, ALPN_PAIR, CLOSE_OK, CLOSE_PROTOCOL,
+        MAX_PAIR_FRAME, MAX_PAIR_REQUEST_FRAME,
     },
 };
 
@@ -52,9 +52,13 @@ const MAX_ACTIVE_TICKETS: usize = 8;
 /// minute, less than the clocks of two devices may differ.
 const LOCAL_EXPIRY_SLACK_MS: u64 = 10 * 60 * 1000;
 /// In a reversed exchange: how long the device that used the code waits
-/// for the other one to open its stream and send its request. This is also
-/// how long the invitation lives.
+/// for the other one to open its stream and send its request (this is also
+/// how long the invitation lives), and how long the other one waits for
+/// the answer to that request. Also the time a device gives the other one
+/// to take a request it sends (open a stream, write the frame).
 const REVERSE_WAIT: Duration = Duration::from_secs(10);
+/// How long a final status may take to be written.
+const STATUS_WRITE_TIMEOUT: Duration = Duration::from_secs(3);
 /// Join requests that can wait for an answer at once.
 const MAX_PENDING_REQUESTS: usize = 8;
 /// Members accepted in a snapshot.
@@ -187,6 +191,9 @@ pub(crate) struct PairingState {
     /// An exchange is under way in which this device may move to another
     /// circle.
     moving: bool,
+    /// Kinds of the tickets that were voided by wrong secrets and not yet
+    /// reported (`take_voided`).
+    voided: Vec<TicketKind>,
 }
 
 /// This device's part in one pairing exchange, from the moment it is
@@ -336,7 +343,14 @@ impl PairingState {
             source_failures: HashMap::new(),
             admitting: 0,
             moving: false,
+            voided: Vec::new(),
         }
+    }
+
+    /// The kinds of the tickets voided by wrong secrets since the last
+    /// call.
+    pub fn take_voided(&mut self) -> Vec<TicketKind> {
+        std::mem::take(&mut self.voided)
     }
 
     pub fn add_ticket(&mut self, secret: [u8; SECRET_LEN], kind: TicketKind, expires_at_ms: u64) {
@@ -368,10 +382,13 @@ impl PairingState {
         self.epoch += 1;
     }
 
-    /// Makes a ticket usable again: it was presented correctly, but the
-    /// pairing could not even start (both devices have a group, this
-    /// device is busy) and nothing changed. Not after the tickets were
-    /// voided in between, and not once it has expired.
+    /// Makes a ticket usable again: it was presented correctly, but this
+    /// device was busy for the moment (another pairing under way, joining
+    /// a circle) and nothing changed. Only for that: an answer that says
+    /// something about this device's circle ("both have a group", "same
+    /// circle") uses the ticket up, or its holder could ask again and
+    /// again until the answer changes. Not after the tickets were voided
+    /// in between, and not once it has expired.
     pub fn put_back(&mut self, spent: Spent, now_ms: u64) {
         if spent.epoch == self.epoch && now_ms < spent.entry.expires_at_ms {
             self.insert(spent.entry);
@@ -471,7 +488,13 @@ impl PairingState {
         if attributed {
             let max = self.max_failures;
             let before = self.tickets.len();
-            self.tickets.retain(|t| t.failures < max);
+            let voided = &mut self.voided;
+            self.tickets.retain(|t| {
+                if t.failures >= max {
+                    voided.push(t.kind);
+                }
+                t.failures < max
+            });
             if self.tickets.len() != before {
                 warn!("pairing ticket voided after repeated wrong secrets");
             }
@@ -590,7 +613,7 @@ fn status_error(status: PairStatus) -> Error {
 
 /// Sends a final status, waits briefly for the joiner to read it, closes.
 async fn finish(send: &mut iroh::endpoint::SendStream, conn: &Connection, status: PairStatus) {
-    let _ = write_frame(send, &response(status)).await;
+    let _ = write_frame_timeout(send, &response(status), STATUS_WRITE_TIMEOUT).await;
     let _ = send.finish();
     let _ = tokio::time::timeout(Duration::from_secs(3), conn.closed()).await;
     conn.close(CLOSE_OK.into(), b"");
@@ -628,7 +651,15 @@ pub(crate) async fn serve(inner: &Arc<Inner>, conn: &Connection) -> Result<()> {
     let request: proto::PairRequest =
         read_frame_timeout(&mut recv, MAX_PAIR_REQUEST_FRAME, FIRST_FRAME_TIMEOUT).await?;
 
-    let check = lock(&inner.pairing).check_secret(&request.secret, hlc::wall_ms(), &remote);
+    let (check, voided) = {
+        let mut state = lock(&inner.pairing);
+        let check = state.check_secret(&request.secret, hlc::wall_ms(), &remote);
+        (check, state.take_voided())
+    };
+    // A code on screen that wrong secrets just voided: the page replaces it.
+    for kind in voided {
+        inner.emit(Event::TicketSpent { kind });
+    }
     let spent = match check {
         SecretCheck::Ok(spent) => spent,
         SecretCheck::Expired => {
@@ -646,14 +677,15 @@ pub(crate) async fn serve(inner: &Arc<Inner>, conn: &Connection) -> Result<()> {
     let kind = spent.kind();
     let invite: Option<[u8; SECRET_LEN]> = request.invite.as_slice().try_into().ok();
     if (invite.is_none() && !request.invite.is_empty()) || (request.grouped && invite.is_none()) {
+        inner.emit(Event::TicketSpent { kind });
         finish(&mut send, conn, PairStatus::Refused).await;
         return Err(Error::Protocol("malformed pairing request".into()));
     }
 
     // Who moves; then this device's turn for it, under which the question
     // is asked once more (a pairing that just ended may have changed the
-    // answer). Whatever keeps the pairing from starting leaves the ticket
-    // usable: nothing happened.
+    // answer). Only "busy for the moment" leaves the ticket usable; every
+    // other outcome uses it up (see `PairingState::put_back`).
     let decide = || -> Result<(Plan, Standing)> {
         let mine = standing(inner)?;
         let member = inner.store.is_active_member(&remote)?;
@@ -674,10 +706,20 @@ pub(crate) async fn serve(inner: &Arc<Inner>, conn: &Connection) -> Result<()> {
             busy
         }
     };
+    if planned != Plan::Refuse(PairStatus::Busy) {
+        // The code is used up, whatever comes of it: the page that shows
+        // it gets a new one.
+        inner.emit(Event::TicketSpent { kind });
+    }
     match planned {
         Plan::Refuse(status) => {
-            lock(&inner.pairing).put_back(spent, hlc::wall_ms());
-            info!(peer = %remote.short(), ?status, "pairing: not possible right now");
+            info!(peer = %remote.short(), ?status, "pairing: not possible");
+            // Answered no faster than a wrong secret: these answers cannot
+            // be asked for at a high rate either.
+            tokio::time::sleep(REFUSE_DELAY).await;
+            if status == PairStatus::Busy {
+                lock(&inner.pairing).put_back(spent, hlc::wall_ms());
+            }
             finish(&mut send, conn, status).await;
             Err(status_error(status))
         }
@@ -702,7 +744,12 @@ pub(crate) async fn serve(inner: &Arc<Inner>, conn: &Connection) -> Result<()> {
                 return Err(Error::Protocol("malformed pairing request".into()));
             };
             info!(peer = %remote.short(), "pairing: joining the device that used the code");
-            let told = write_frame(&mut send, &response(PairStatus::Reversed)).await;
+            let told = write_frame_timeout(
+                &mut send,
+                &response(PairStatus::Reversed),
+                STATUS_WRITE_TIMEOUT,
+            )
+            .await;
             let _ = send.finish();
             if let Err(e) = told {
                 conn.close(CLOSE_PROTOCOL.into(), b"");
@@ -824,13 +871,19 @@ async fn admit(
         add_op: Some(add_op.to_signed()),
         founder: snapshot.founder.as_bytes().to_vec(),
     };
-    let mut sent = write_frame(send, &reply).await;
-    if sent.is_ok() {
+    // Sending has a deadline: a joiner that stops reading does not hold
+    // this device's pairing slot (and its turn) for ever.
+    let sending = async {
+        write_frame(send, &reply).await?;
         // Then the logs: the joiner is a member in its own view (and can
         // show its admission to others) once it holds them.
         let nothing = Arc::new(std::sync::Mutex::new(std::collections::BTreeMap::new()));
-        sent = crate::sync::send_backlog(inner, send, &nothing, true, None).await;
-    }
+        crate::sync::send_backlog(inner, send, &nothing, true, None).await
+    };
+    let sent = match tokio::time::timeout(inner.cfg.tuning.join_sync_timeout, sending).await {
+        Ok(sent) => sent,
+        Err(_) => Err(Error::Network("timed out sending to the joiner".into())),
+    };
     let _ = send.finish();
     // The joiner ends its side of the stream once it has stored what it
     // was sent; that is its confirmation. It travels as stream data, which
@@ -989,14 +1042,17 @@ pub(crate) async fn pair(inner: &Arc<Inner>, ticket: &str) -> Result<()> {
     // An invitation for the other device to join this one instead: one
     // time, for this connection only, never shown or stored.
     let invite: Option<[u8; SECRET_LEN]> = (mine != Standing::Leaving).then(rand::random);
+    // The other device may wait for its user; allow a little more than it
+    // does.
+    let reply_wait = inner.cfg.tuning.pairing_response_timeout + Duration::from_secs(20);
     let asked = ask(
-        inner,
         &conn,
         &ticket.secret,
         invite.as_ref(),
         mine == Standing::Grouped,
         me.name,
         me.platform,
+        reply_wait,
     )
     .await;
     match asked {
@@ -1084,8 +1140,22 @@ async fn join_reversed(
     host: DeviceId,
     invite: [u8; SECRET_LEN],
 ) -> Result<()> {
+    // The device that used the code answers by itself (it asks nobody):
+    // a short wait is enough, and a device that keeps silent does not hold
+    // this one's pairing slot and turn.
     let asked = match inner.store.member(&inner.me) {
-        Ok(Some(me)) => ask(inner, conn, &invite, None, false, me.name, me.platform).await,
+        Ok(Some(me)) => {
+            ask(
+                conn,
+                &invite,
+                None,
+                false,
+                me.name,
+                me.platform,
+                REVERSE_WAIT,
+            )
+            .await
+        }
         Ok(None) => Err(Error::Storage("own member row is missing".into())),
         Err(e) => Err(e),
     };
@@ -1198,15 +1268,18 @@ pub(crate) async fn watch_join(inner: &Arc<Inner>, host: DeviceId) -> Result<()>
 /// `proto::PairRequest`. Returns the stream and the reply when the other
 /// device accepted this one (`adopt` goes on from there), or no reply when
 /// it answered `Reversed`; every other answer is an error.
+///
+/// The other device gets `REVERSE_WAIT` to take the request (a stream
+/// opened, the frame written) and `reply_wait` to answer it.
 #[allow(clippy::type_complexity)]
 async fn ask(
-    inner: &Arc<Inner>,
     conn: &Connection,
     secret: &[u8; SECRET_LEN],
     invite: Option<&[u8; SECRET_LEN]>,
     grouped: bool,
     name: String,
     platform: Platform,
+    reply_wait: Duration,
 ) -> Result<(
     iroh::endpoint::SendStream,
     iroh::endpoint::RecvStream,
@@ -1215,9 +1288,10 @@ async fn ask(
     // The other device was reached; whatever fails from here on is an
     // interruption.
     let interrupted = |e: Error| Error::PairingInterrupted(e.to_string());
-    let (mut send, mut recv) = conn
-        .open_bi()
+    let taken = tokio::time::Instant::now() + REVERSE_WAIT;
+    let (mut send, mut recv) = tokio::time::timeout_at(taken, conn.open_bi())
         .await
+        .map_err(|_| Error::PairingInterrupted("the other device took no request".into()))?
         .map_err(|e| Error::PairingInterrupted(e.to_string()))?;
     let request = proto::PairRequest {
         secret: secret.to_vec(),
@@ -1226,20 +1300,18 @@ async fn ask(
         invite: invite.map(|i| i.to_vec()).unwrap_or_default(),
         grouped,
     };
-    write_frame(&mut send, &request)
+    let left = taken.saturating_duration_since(tokio::time::Instant::now());
+    write_frame_timeout(&mut send, &request, left)
         .await
         .map_err(interrupted)?;
     // The stream stays open: its end is the confirmation (see `adopt`).
 
-    // The other device may wait for its user; allow a little more than it
-    // does.
-    let wait = inner.cfg.tuning.pairing_response_timeout + Duration::from_secs(20);
-    let reply: proto::PairResponse = match read_frame_timeout(&mut recv, MAX_PAIR_FRAME, wait).await
-    {
-        Ok(r) => r,
-        Err(Error::Network(m)) if m.contains("timed out") => return Err(Error::PairingTimeout),
-        Err(e) => return Err(interrupted(e)),
-    };
+    let reply: proto::PairResponse =
+        match read_frame_timeout(&mut recv, MAX_PAIR_FRAME, reply_wait).await {
+            Ok(r) => r,
+            Err(Error::Network(m)) if m.contains("timed out") => return Err(Error::PairingTimeout),
+            Err(e) => return Err(interrupted(e)),
+        };
     match PairStatus::try_from(reply.status).unwrap_or(PairStatus::Unspecified) {
         PairStatus::Accepted => Ok((send, recv, Some(reply))),
         PairStatus::Reversed => Ok((send, recv, None)),
@@ -1403,8 +1475,12 @@ mod tests {
         assert!(refused(state.check_secret(&same_tag(1, 9), 10, &src(9))));
         assert!(refused(state.check_secret(&same_tag(1, 8), 10, &src(8))));
         assert_eq!(state.ticket_count(), 2);
+        assert!(state.take_voided().is_empty());
         assert!(refused(state.check_secret(&same_tag(1, 7), 10, &src(7))));
         assert_eq!(state.ticket_count(), 1);
+        // The page that shows it is told which code to replace, once.
+        assert_eq!(state.take_voided(), vec![TEXT]);
+        assert!(state.take_voided().is_empty());
         // The right secret no longer works ...
         assert!(refused(state.check_secret(&[1; SECRET_LEN], 10, &src(1))));
         // ... but the other ticket is untouched.

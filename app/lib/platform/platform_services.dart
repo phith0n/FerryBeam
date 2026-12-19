@@ -247,6 +247,11 @@ abstract class PlatformServices {
   /// macOS: "Settings…" was chosen in the app menu (or Command-comma).
   Stream<void> get settingsRequests;
 
+  /// Desktop: the window was just hidden while the app keeps running (the
+  /// close button with the tray icon on Windows, closing the window on a
+  /// Mac). Whatever was on screen is no longer in front of the user.
+  Stream<void> get windowHidden;
+
   // Android and iOS ---------------------------------------------------------
 
   /// Android: starts, updates or (with null) stops the transfer foreground
@@ -284,6 +289,12 @@ class NoopPlatformServices implements PlatformServices {
 
   @override
   Stream<void> get settingsRequests => settingsRequestController.stream;
+
+  /// Feed this to act as the window being hidden to the tray.
+  final windowHiddenController = StreamController<void>.broadcast();
+
+  @override
+  Stream<void> get windowHidden => windowHiddenController.stream;
 
   /// The last labels passed to [configureTray].
   Map<String, String?> trayLabels = const {};

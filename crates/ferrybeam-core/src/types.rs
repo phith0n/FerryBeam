@@ -947,6 +947,15 @@ pub enum Event {
         /// Its name.
         name: String,
     },
+    /// A code this device showed stopped working before its time: it was
+    /// used (whatever came of it: a pairing, a refusal, a request that
+    /// waits for an answer), or voided after wrong secrets. Not sent when
+    /// a ticket merely expires or `void_pairing_tickets` is called. A page
+    /// that shows the code should show a new one.
+    TicketSpent {
+        /// Which code.
+        kind: crate::ticket::TicketKind,
+    },
     /// A device presented a valid text code and asks to join the group
     /// this device is in (see `Node::pair` for when the user is asked).
     /// Answer with `respond_pairing`.
