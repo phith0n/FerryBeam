@@ -7,9 +7,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
-- FerryBeam for Linux, for Ubuntu, Debian, Fedora and other distributions. It shares text and files with your
-  other devices over your network, the internet or Bluetooth, and tells you when a new version is out.
-
 ## 1.2.0 - 2026-12-08
 
 - FerryBeam tells you when a new version is out. On Windows and on a Mac, one click on "Update" installs it and
@@ -30,6 +27,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Windows and Mac: pasting many files no longer makes the box you type in grow over the conversation; the files
   waiting to be sent scroll.
 - Web version: click a PDF's name to read it in a new tab, without saving it first.
+- FerryBeam for Linux, for Ubuntu, Debian, Fedora and other distributions. It shares text and files with your
+  other devices over your network, the internet or Bluetooth, and tells you when a new version is out.
 
 ## 1.1.0 - 2026-12-04
 

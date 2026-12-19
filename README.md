@@ -82,6 +82,7 @@ The full design is in [docs/architecture/overview.md](docs/architecture/overview
 | Android | App | Share sheet, background transfers, Bluetooth |
 | macOS | App | Menu bar, open at login, drag and drop, Bluetooth |
 | iOS (iPhone) | App | Share extension, push notifications; Bluetooth while the app is open; no automatic local discovery |
+| Linux | App | Tray icon, start at login, drag and drop, Bluetooth; `.deb`, `.rpm` and `.tar.gz` packages for x86-64 |
 | Command line | `ferrybeam` | Windows, macOS, Linux; all features except Bluetooth |
 
 The apps are built with Flutter on a shared Rust core; the command-line client uses the same core.
@@ -111,7 +112,7 @@ cargo build --release -p ferrybeam-cli
 # Apps (from app/)
 cd app
 flutter test
-flutter build windows   # or: apk, macos, ios — depending on your OS
+flutter build windows   # or: apk, macos, ios, linux — depending on your OS
 
 # Local server + relay for development (needs Docker)
 docker compose -f deploy/dev/docker-compose.yml up --build
@@ -124,7 +125,7 @@ crates/ferrybeam-core     Core library: identity, roster, pairing, messages, fil
 crates/ferrybeam-cli      Command-line client `ferrybeam`
 crates/ferrybeam-api      Server HTTP types, request signing, async client
 crates/ferrybeam-server   Server: device registration, mailbox, push, wake, relay admission
-app/                      Flutter app (Windows, Android, macOS, iOS); app/rust is the bridge to the core
+app/                      Flutter app (Windows, Android, macOS, iOS, Linux); app/rust is the bridge to the core
 deploy/                   Dockerfile and Docker Compose for the relay and server
 ```
 

@@ -25,8 +25,9 @@ Released changes are listed in [CHANGELOG.md](CHANGELOG.md).
 - [x] Test hooks compiled in only with `FB_TEST_HOOKS`
 - [x] Version 1.0.0 uploaded to App Store Connect
 - [x] Web version: a full device in a browser worker, through the relay only; live at `https://web.ferrybeam.com`, checked with a phone in Chrome and Safari
-- [x] Release workflow (`.github/workflows/release.yml`): Android APK, Mac disk image, Windows installer and the CLI on the download site `dl.ferrybeam.com`, iPhone uploaded to App Store Connect, the web version on Cloudflare; run by hand with a version per platform
+- [x] Release workflow (`.github/workflows/release.yml`): Android APK, Mac disk image, Windows installer, Linux packages and the CLI on the download site `dl.ferrybeam.com`, iPhone uploaded to App Store Connect, the web version on Cloudflare; run by hand with a version per platform
 - [x] Windows installer (Inno Setup, per user, no questions) and portable zip, and the CLI on the website's download page; the CLI speaks English. Installer checked on a real PC: first install, install over the running app, uninstall
+- [x] Linux app 1.2.0 published by the release workflow on the download site: `.deb`, `.rpm` and `.tar.gz` (x86-64), with `linux`, `linux-rpm` and `linux-tar` entries in `latest.json`; tag `linux-v1.2.0`
 
 ## Next
 
@@ -67,12 +68,12 @@ workflow. Checked on Ubuntu 26.04 (GNOME 50 on Wayland, also through XWayland) i
 features, text and files both ways with the Windows command-line client over the LAN, and Bluetooth-only pairing
 and transfer both ways with a Pixel 8 in either link orientation. Bluetooth with an iPhone needs one system
 pairing and has open items (below).
-Nothing is published yet.
+Version 1.2.0 is published on the download site (`linux/FerryBeam.deb`, `linux/FerryBeam.rpm`,
+`linux/FerryBeam-linux-x64.tar.gz`); the release workflow's Linux job and package checks passed on its first run
+(checked on 2026-12-12 from the job's log).
 
-- [ ] First release: the Linux job and the Linux part of the publish job have never run. At the first run, read
-  the job's log (image build, the mounted checkout, the `.deb` and `.rpm` checks) and install the published
-  `.deb` on a real Ubuntu desktop: launcher entry, icon, notifications named "FerryBeam", an update offered at the
-  next version
+- [ ] Install the published `.deb` on a real Ubuntu desktop: launcher entry, icon, notifications named
+  "FerryBeam", an update offered at the next version
 - [ ] Website: a Linux section on the download page with the three packages and install help
   ([releasing.md](docs/development/releasing.md#linux))
 - [ ] Not checked yet: a computer with a real graphics card; logging out and in with "start when you sign in"
@@ -89,6 +90,11 @@ Nothing is published yet.
   ([bluetooth.md](docs/architecture/bluetooth.md#10-limitations))
 - [ ] Release workflow: the Linux build image's base image, rustup and the Flutter archive are not pinned
   to checksums ([releasing.md](docs/development/releasing.md#linux))
+- [ ] Release workflow, Linux package checks: the `.rpm` check finds the desktop file but neither validates it
+  (`desktop-file-validate`) nor looks for the icon, as the `.deb` check does; the missing-library check runs
+  `ldd` on the program `ferrybeam` only, not on the libraries opened at run time (`lib/libferrybeam_bridge.so`,
+  `lib/libapp.so`), and `if ldd … | grep 'not found'` passes when `ldd` itself fails. Check those libraries
+  too and fail when `ldd` fails
 - [ ] **Before the first release:** Bluetooth between Linux and an iPhone. BlueZ starts the system's pairing
   with an iPhone by itself; the Linux app registers a pairing agent that lets a member's device pair once, and
   after the bond the computer does not connect to paired devices, waits for them to connect, and registers its

@@ -142,9 +142,13 @@ Checks before anything is published:
   device with the official server. The portable zip must contain the app's main files in its `FerryBeam` folder.
 - **Linux:** the image's Flutter and Rust are the workflow's versions; the bundle carries the version, is
   `app.ferrybeam` and has no test-hook strings in `lib/libapp.so` (`package_linux.sh` checks the same again);
-  the `.deb` is installed on the runner (Ubuntu 24.04) and the `.rpm` in a `fedora:latest` container: version,
-  the `package` file, the desktop file, the icon, no missing library (`ldd`), and nothing left after removal;
-  the `.tar.gz` holds one `FerryBeam` folder with the app's main files. The app itself is not started.
+  the `.deb` is installed on the runner (Ubuntu 24.04): version, the `package` file, the desktop file
+  (`desktop-file-validate`), the icon, no missing library of the program `ferrybeam` (`ldd`), and neither
+  `/opt/ferrybeam` nor the desktop file left after removal; the `.rpm` is installed in a `fedora:latest`
+  container: version, the `package` file, the desktop file present, no missing library of the program
+  (`ldd`), and no `/opt/ferrybeam` left after removal. `ldd` is not run on the libraries the program opens at
+  run time (`lib/libferrybeam_bridge.so`, `lib/libapp.so`). The `.tar.gz` holds one `FerryBeam` folder with
+  the app's main files. The app itself is not started.
 - **CLI:** `ferrybeam --version` shows the version (the arm64 Linux binary, which the runner cannot run, is
   checked by its file type).
 - **Web:** type check and unit tests, then `deploy/web-cloudflare/make-headers.sh`, which refuses a build that is
