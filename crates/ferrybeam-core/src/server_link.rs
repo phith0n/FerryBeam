@@ -316,7 +316,7 @@ fn note_rate_limit(inner: &Inner, error: &ClientError) -> bool {
         .retry_after()
         .unwrap_or(DEFAULT_RETRY_AFTER)
         .max(Duration::from_millis(500));
-    debug!("server rate limited this device for {wait:?}");
+    info!("server rate limited this device for {wait:?}");
     let until = Instant::now() + wait;
     let mut st = lock(&inner.server.state);
     st.blocked_until = Some(st.blocked_until.map_or(until, |t| t.max(until)));
@@ -346,7 +346,15 @@ async fn register_now(inner: &Arc<Inner>, client: &Client) -> std::result::Resul
         st.max_envelope = limit.clamp(MIN_ENVELOPE, envelope::MAX_ENVELOPE_BYTES);
         std::mem::take(&mut st.relay_kick)
     };
-    info!(members = request.allow.len(), "registered with the server");
+    // The push service only (never the token).
+    let push = request
+        .push
+        .as_ref()
+        .map_or("none", |p| p.provider.as_str());
+    info!(
+        members = request.allow.len(),
+        push, "registered with the server"
+    );
     if kick_relay {
         // The relay refuses unregistered devices; iroh keeps redialing it
         // with its own backoff (at most 16 s). Nudge the endpoint and the
@@ -463,10 +471,14 @@ pub(crate) fn network_changed(inner: &Inner) {
 
 /// Reads the whole mailbox, applies every envelope and acknowledges them.
 /// Envelopes that cannot be opened are skipped (and acknowledged).
-async fn fetch_now(inner: &Arc<Inner>, client: &Client) -> std::result::Result<u64, Failure> {
+async fn fetch_now(
+    inner: &Arc<Inner>,
+    client: &Client,
+) -> std::result::Result<(u64, u64), Failure> {
     let _guard = inner.server.fetch_lock.lock().await;
     let stats = &inner.server.stats;
     let mut total = 0;
+    let mut skipped = 0;
     loop {
         let page = client
             .fetch_mailbox(Some(FETCH_PAGE))
@@ -485,11 +497,13 @@ async fn fetch_now(inner: &Arc<Inner>, client: &Client) -> std::result::Result<u
                     Err(e) => {
                         debug!(id = message.id, "skipping mailbox envelope: {e}");
                         bump(&stats.envelopes_skipped);
+                        skipped += 1;
                     }
                 },
                 Err(_) => {
                     debug!(id = message.id, "skipping undecodable mailbox envelope");
                     bump(&stats.envelopes_skipped);
+                    skipped += 1;
                 }
             }
             done_upto = Some(message.id);
@@ -502,7 +516,7 @@ async fn fetch_now(inner: &Arc<Inner>, client: &Client) -> std::result::Result<u
             return Err(Failure::Local(e));
         }
         if !page.more || page.messages.is_empty() {
-            return Ok(total);
+            return Ok((total, skipped));
         }
     }
 }
@@ -516,13 +530,23 @@ async fn fetch_and_note(inner: &Arc<Inner>, client: &Client) {
     }
     let mut st = lock(&inner.server.state);
     match &result {
-        Ok(n) => {
+        Ok((n, skipped)) => {
+            if st.fetch_failures > 0 {
+                info!("mailbox read works again");
+            }
             st.fetch_failures = 0;
+            // Empty reads (the periodic poll) are not logged.
             if *n > 0 {
-                debug!(envelopes = n, "mailbox read");
+                info!(envelopes = n, skipped, "mailbox read");
             }
         }
         Err(failure) => {
+            // The first failure of a run, then quiet until it works again.
+            if st.fetch_failures == 0 {
+                info!("mailbox read failed: {failure}");
+            } else {
+                debug!("mailbox read failed: {failure}");
+            }
             if failure.code() == Some(ApiCode::NotFound) {
                 // The server lost our registration (database reset,
                 // inactivity): register again, then read again.
@@ -536,7 +560,6 @@ async fn fetch_and_note(inner: &Arc<Inner>, client: &Client) {
             } else {
                 st.need_fetch = true;
             }
-            debug!("mailbox read failed: {failure}");
         }
     }
 }
@@ -860,7 +883,7 @@ async fn flush(inner: &Arc<Inner>, client: &Client) {
                 Err(e) => {
                     // Too large for the mailbox (the server's limit went
                     // down): it waits for a direct connection.
-                    debug!("cannot seal envelope: {e}");
+                    info!(peer = %recipient.short(), "offline delivery: cannot seal envelope, waiting for a direct connection: {e}");
                     give_up_mailing(inner, &recipient, &batch);
                     request_wake(inner, recipient);
                     continue;
@@ -868,6 +891,12 @@ async fn flush(inner: &Arc<Inner>, client: &Client) {
             };
             match client.post_envelope(to_api(&recipient), sealed).await {
                 Ok(_) => {
+                    info!(
+                        peer = %recipient.short(),
+                        messages = msgs.len(),
+                        ops = ops.len(),
+                        "offline delivery: envelope stored on the server"
+                    );
                     bump(&stats.envelopes_sent);
                     stats
                         .ops_sent
@@ -908,10 +937,11 @@ async fn flush(inner: &Arc<Inner>, client: &Client) {
                             // reported.
                             bump(&stats.deliveries_refused);
                             let tuning = &inner.cfg.tuning;
-                            let report = {
+                            let (report, first_refusal) = {
                                 let mut st = lock(&inner.server.state);
                                 let entry = st.refused.entry(recipient).or_insert((now, 0));
                                 entry.1 += 1;
+                                let first_refusal = entry.1 == 1;
                                 let since = entry.0;
                                 let factor = 1u32 << (entry.1 - 1).min(16);
                                 let pause = REFUSED_RETRY_MIN
@@ -919,9 +949,17 @@ async fn flush(inner: &Arc<Inner>, client: &Client) {
                                     .min(REFUSED_RETRY_MAX)
                                     .min(tuning.server_retry_max);
                                 st.paused.insert(recipient, now + pause);
-                                now.duration_since(since) >= tuning.mailbox_refused_report_after
+                                (
+                                    now.duration_since(since)
+                                        >= tuning.mailbox_refused_report_after,
+                                    first_refusal,
+                                )
                             };
-                            debug!(peer = %recipient.short(), "delivery refused by the server: {e}");
+                            if first_refusal {
+                                info!(peer = %recipient.short(), "delivery refused by the server (retrying later): {e}");
+                            } else {
+                                debug!(peer = %recipient.short(), "delivery refused by the server: {e}");
+                            }
                             if report {
                                 notify_once(
                                     inner,
@@ -957,7 +995,11 @@ async fn flush(inner: &Arc<Inner>, client: &Client) {
                             st.outbox_failures += 1;
                             let wait = backoff(inner, st.outbox_failures);
                             st.outbox_due = Some(Instant::now() + wait);
-                            debug!("offline delivery failed (retry in {wait:?}): {e}");
+                            if st.outbox_failures == 1 {
+                                info!("offline delivery failed (retry in {wait:?}): {e}");
+                            } else {
+                                debug!("offline delivery failed (retry in {wait:?}): {e}");
+                            }
                             return;
                         }
                     }
@@ -1051,14 +1093,17 @@ async fn process_wakes(inner: &Arc<Inner>, client: &Client) -> Option<Instant> {
         match client.wake(to_api(&device)).await {
             Ok(r) => {
                 bump(&inner.server.stats.wakes_sent);
-                debug!(peer = %device.short(), queued = r.queued, "wake requested");
+                // `queued = false`: the device has no push token, or the
+                // server has no credentials for its push service.
+                info!(peer = %device.short(), queued = r.queued, "wake requested");
             }
             Err(e) if e.code() == Some(ApiCode::RateLimited) => {
                 bump(&inner.server.stats.rate_limited);
                 let wait = e.retry_after().unwrap_or(DEFAULT_RETRY_AFTER);
+                info!(peer = %device.short(), "wake request rate limited for {wait:?}");
                 lock(&inner.server.state).wake_blocked_until = Some(Instant::now() + wait);
             }
-            Err(e) => debug!(peer = %device.short(), "wake request failed: {e}"),
+            Err(e) => info!(peer = %device.short(), "wake request failed: {e}"),
         }
     }
 }
@@ -1073,19 +1118,31 @@ pub(crate) async fn handle_push(inner: &Arc<Inner>, payload: &str) -> Result<()>
             "no server is configured, so there are no pushes".into(),
         ));
     }
-    let push: PushPayload = serde_json::from_str(payload)
-        .map_err(|e| Error::InvalidArgument(format!("push payload: {e}")))?;
+    let push: PushPayload = match serde_json::from_str(payload) {
+        Ok(p) => p,
+        Err(e) => {
+            info!("push received but not understood: {e}");
+            return Err(Error::InvalidArgument(format!("push payload: {e}")));
+        }
+    };
+    let from = DeviceId::from_slice(push.from.as_bytes()).ok();
+    info!(
+        kind = push.t.as_str(),
+        from = %from.map(|d| d.short()).unwrap_or_default(),
+        embedded = push.p.is_some(),
+        "push received"
+    );
     if let Some(envelope) = push.envelope() {
         match envelope {
             Ok(bytes) => {
                 if let Err(e) = inner.ingest_envelope(&bytes) {
-                    debug!("embedded envelope skipped: {e}");
+                    info!("embedded envelope skipped: {e}");
                 }
             }
-            Err(_) => debug!("embedded envelope is not valid base64"),
+            Err(_) => info!("embedded envelope is not valid base64"),
         }
     }
-    if let Ok(from) = DeviceId::from_slice(push.from.as_bytes()) {
+    if let Some(from) = from {
         net::kick(inner, &from);
     }
     if !active(inner) {

@@ -154,7 +154,7 @@ mDNS 和"上次直连地址"传播。
 |---|---|---|
 | `DeviceId` | 32 字节 Ed25519 公钥 = iroh `EndpointId` | 64 位小写十六进制；`FromStr`、`Display`、`short()`（前 8 位） |
 | `CircleId` | 16 字节随机数 | 32 位十六进制 |
-| `ItemId { author: DeviceId, seq: u64 }` | 一条消息（时间线条目）的标识：`seq` 是这条消息的 `stamp`（作者的混合逻辑时钟，约 18 位十进制），不是日志位置。同一条消息在所有当事设备上 ID 相同 | `<author 十六进制>:<stamp>`；`FromStr`、`Display` |
+| `ItemId { author: DeviceId, seq: u64 }` | 一条消息（时间线条目）的标识：`seq` 是这条消息的 `stamp`（作者的混合逻辑时钟，约 18 位十进制），不是日志位置。同一条消息在所有当事设备上 ID 相同 | `<author 十六进制>:<stamp>`；`FromStr`、`Display`；`short()` 是日志用的短形式 `作者前 8 位:stamp 末 6 位`（完整形式会被日志打码截短到分不开） |
 | `SendTo` | 发给谁：`All`（发送那一刻的全部其他在册成员）或 `Devices(Vec<DeviceId>)` | `{"kind":"all"}` / `{"kind":"devices","devices":["…"]}` |
 | `Scope` | 时间线范围：`Everything`（全部）、`All`（"所有设备"对话）、`With(DeviceId)`（与某台设备的对话） | `{"kind":"everything"}` / `{"kind":"all"}` / `{"kind":"with","device":"…"}` |
 | `DeliveryState` | 见 4.1 | snake_case |

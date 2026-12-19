@@ -179,6 +179,7 @@ class MainActivity : FlutterActivity() {
             KeyVault.keyEncryptionKey(this)
         } catch (e: Exception) {
             Log.e(TAG, "Keystore unavailable; identity key will not be sealed", e)
+            NativeBridge.log("Keystore unavailable (${e.javaClass.simpleName}); identity key will not be sealed", warn = true)
             null
         }
         val name = Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME)
@@ -267,7 +268,7 @@ class MainActivity : FlutterActivity() {
         val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
         val all = collectUris(intent)
         val uris = all.filter(::acceptableShareUri)
-        if (uris.size != all.size) Log.w(TAG, "refused ${all.size - uris.size} shared item(s)")
+        if (uris.size != all.size) NativeBridge.log("refused ${all.size - uris.size} shared item(s)", warn = true)
         // A share whose files were all refused is dropped as a whole (its
         // EXTRA_TEXT would only be a caption).
         if (all.isNotEmpty() && uris.isEmpty()) {

@@ -21,7 +21,7 @@ use ferrybeam_api::{
 };
 use serde::de::DeserializeOwned;
 use serde_json::json;
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
 
 use crate::{
     db::{DeliverOutcome, DeviceRecord, PushTarget, UpsertOutcome, WakeOutcome},
@@ -195,18 +195,27 @@ pub async fn post_mailbox(
         .await?;
     match outcome {
         DeliverOutcome::Stored { id, push } => {
-            if let Some(target) = push {
-                state.push.enqueue(PushMessage::new(
-                    recipient,
-                    target,
-                    PushPayload::mail(sender, &body),
-                ));
-            }
-            debug!(
+            let push = match push {
+                Some(target) => {
+                    let queued = state.push.enqueue(PushMessage::new(
+                        recipient,
+                        target,
+                        PushPayload::mail(sender, &body),
+                    ));
+                    if queued {
+                        "queued"
+                    } else {
+                        "dropped"
+                    }
+                }
+                None => "no_token",
+            };
+            info!(
                 recipient = %recipient.fmt_short(),
                 sender = %sender.fmt_short(),
                 id,
                 bytes = body.len(),
+                push,
                 "envelope stored"
             );
             Ok((StatusCode::CREATED, Json(PostEnvelopeResponse { id })))
@@ -296,6 +305,7 @@ pub async fn wake(
     }
     match state.db.wake_target(recipient, sender).await? {
         WakeOutcome::Allowed(target) => {
+            let has_token = target.is_some();
             let queued = match target {
                 Some(target) => {
                     let delivers = state.push.delivers(&target);
@@ -308,6 +318,13 @@ pub async fn wake(
                 }
                 None => false,
             };
+            info!(
+                recipient = %recipient.fmt_short(),
+                sender = %sender.fmt_short(),
+                has_token,
+                queued,
+                "wake requested"
+            );
             Ok((StatusCode::ACCEPTED, Json(WakeResponse { queued })))
         }
         WakeOutcome::RecipientNotFound => Err(ApiError::not_found("recipient is not registered")),

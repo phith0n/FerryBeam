@@ -1,8 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/services.dart' show PlatformException;
+
 import '../backend/backend.dart';
 import '../state/app_controller.dart';
+import 'app_log.dart';
 import 'platform_services.dart';
 
 /// iPhone push (docs/ios.md, step 4): registers the APNs token with the
@@ -27,16 +30,20 @@ class IosPush {
     _controller.addListener(_syncKeys);
     _syncKeys();
     final token = await _platform.apnsToken();
-    if (token == null) return;
+    if (token == null) {
+      AppLog.info('no APNs token: pushes cannot reach this device');
+      return;
+    }
     try {
       await _backend.setPushToken(
         provider: token.provider,
         token: token.token,
         topic: token.topic,
       );
-    } on BackendException {
+    } on BackendException catch (e) {
       // No server in use (builds with test hooks, or a custom setup): the
       // core keeps the token for when one is configured.
+      AppLog.info('push token not registered: ${e.code}');
     }
   }
 
@@ -54,10 +61,19 @@ class IosPush {
     if (names.isNotEmpty && !_askedNotifications) {
       _askedNotifications = true;
       unawaited(
-        _platform.requestNotificationPermission().catchError((Object _) {
-          _askedNotifications = false;
-          return false;
-        }),
+        _platform
+            .requestNotificationPermission()
+            .then((allowed) {
+              AppLog.info(
+                'notification permission: ${allowed ? 'allowed' : 'refused'}',
+              );
+              return allowed;
+            })
+            .catchError((Object e) {
+              AppLog.warn('notification permission not asked: ${_why(e)}');
+              _askedNotifications = false;
+              return false;
+            }),
       );
     }
     final state = jsonEncode([self.id, names]);
@@ -75,10 +91,15 @@ class IosPush {
           .setNotificationKeys(
             NotificationKeys(me: self.id, openKey: key, names: names),
           )
-          .catchError((Object _) {
+          .catchError((Object e) {
             // Try again on the next change.
+            AppLog.warn('notification keys not saved: ${_why(e)}');
             _sent = null;
           }),
     );
   }
+
+  static String _why(Object e) => e is PlatformException
+      ? '${e.code} ${e.message ?? ''}'
+      : e.runtimeType.toString();
 }

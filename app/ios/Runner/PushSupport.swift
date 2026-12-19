@@ -23,7 +23,10 @@ final class PushRegistrar {
     waiting.append(done)
     guard waiting.count == 1 else { return }
     UIApplication.shared.registerForRemoteNotifications()
-    let timeout = DispatchWorkItem { [weak self] in self?.finish(nil) }
+    let timeout = DispatchWorkItem { [weak self] in
+      FbLog.warn("no APNs token within a minute")
+      self?.finish(nil)
+    }
     self.timeout = timeout
     DispatchQueue.main.asyncAfter(deadline: .now() + 60, execute: timeout)
   }
@@ -34,6 +37,7 @@ final class PushRegistrar {
       finish(nil)
       return
     }
+    FbLog.info("APNs token received (sandbox: \(Self.sandbox))")
     finish([
       "token": deviceToken.map { String(format: "%02x", $0) }.joined(),
       "sandbox": Self.sandbox,
@@ -43,7 +47,7 @@ final class PushRegistrar {
 
   /// `AppDelegate`, main thread.
   func failed(_ error: Error) {
-    NSLog("FerryBeam: no push token: %@", "\(error)")
+    FbLog.warn("no APNs token: \(error.localizedDescription)")
     finish(nil)
   }
 

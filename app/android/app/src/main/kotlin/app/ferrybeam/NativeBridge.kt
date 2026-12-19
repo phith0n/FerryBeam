@@ -39,8 +39,24 @@ object NativeBridge {
     /** Tells iroh the network may have changed; safe to call at any time. */
     fun notifyNetworkChanged(reason: String) {
         if (!ready) return
-        Log.i(TAG, "network changed ($reason), telling the core")
+        log("network changed ($reason), telling the core")
         networkChanged()
+    }
+
+    /**
+     * One line into FerryBeam's persistent log (`<data dir>/logs/ferrybeam.log`,
+     * as `app::android: ...`) and logcat. Before a node has opened the log
+     * the line waits in memory. Never pass message text, file names, tokens
+     * or pairing codes.
+     */
+    fun log(message: String, warn: Boolean = false) {
+        if (warn) Log.w(TAG, message) else Log.i(TAG, message)
+        if (!ready) return
+        try {
+            writeLog(if (warn) 1 else 0, message)
+        } catch (e: Throwable) {
+            // Logging never breaks the app.
+        }
     }
 
     @JvmStatic
@@ -48,4 +64,7 @@ object NativeBridge {
 
     @JvmStatic
     private external fun networkChanged()
+
+    @JvmStatic
+    private external fun writeLog(level: Int, message: String)
 }

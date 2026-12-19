@@ -11,6 +11,8 @@ import UserNotifications
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
     networkWatcher.start()
+    // Kept in memory until the node opens its log.
+    FbLog.info("launched (\(Self.launchReason(launchOptions)))")
     // Set before launching finishes, so the tap that launched FerryBeam is
     // delivered too (NotificationTaps in PhoneIntegration.swift).
     UNUserNotificationCenter.current().delegate = self
@@ -62,9 +64,25 @@ import UserNotifications
       completionHandler(.noData)
       return
     }
+    // `from` is a device id; the log keeps its first 8 characters.
+    let from = userInfo["from"] as? String ?? "?"
+    let state = application.applicationState == .background ? "background" : "foreground"
+    FbLog.info("wake push received (from \(from), app in \(state))")
     networkWatcher.poke()
     // Time for a connection to come up; iOS allows about 30 seconds.
     DispatchQueue.main.asyncAfter(deadline: .now() + 20) { completionHandler(.newData) }
+  }
+
+  /// Why iOS started FerryBeam: tapped by the user, or in the background
+  /// for a push or Bluetooth.
+  private static func launchReason(_ options: [UIApplication.LaunchOptionsKey: Any]?) -> String {
+    guard let options else { return "by the user" }
+    if options[.remoteNotification] != nil { return "by a push" }
+    if options[.bluetoothCentrals] != nil || options[.bluetoothPeripherals] != nil {
+      return "by Bluetooth"
+    }
+    if options[.url] != nil { return "to open a link" }
+    return "with options \(options.keys.map { $0.rawValue }.sorted())"
   }
 
   // FerryBeam only notifies while it is not in front (Dart checks); one

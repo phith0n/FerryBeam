@@ -18,6 +18,14 @@ part 'node.freezed.dart';
 Future<String> readLog({required int maxBytes}) =>
     RustLib.instance.api.crateApiNodeReadLog(maxBytes: maxBytes);
 
+/// Writes one line from the Dart side into the persistent log, as
+/// `app::dart: <message>`. `level`: `info`, `warn` or `error`. Masked like
+/// every other line; never pass message text, file names, tokens or
+/// pairing codes. Lines written before a node started are kept in memory
+/// and written once it has opened the log.
+void writeLog({required String level, required String message}) =>
+    RustLib.instance.api.crateApiNodeWriteLog(level: level, message: message);
+
 /// Default data directory for this platform.
 Future<FbDirs> defaultDirs() => RustLib.instance.api.crateApiNodeDefaultDirs();
 

@@ -627,6 +627,9 @@ pub(crate) fn event(inner: &Inner, event: BleEvent) {
     match event {
         BleEvent::Adapter { on } => {
             let before = st.adapter.replace(on);
+            if before != Some(on) {
+                info!(on, "bluetooth adapter");
+            }
             if adapter_came_back(before, on) {
                 // Back on: look for everyone without a break again.
                 debug!("bluetooth available again");

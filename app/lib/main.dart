@@ -15,10 +15,11 @@ import 'backend/rust_backend.dart';
 import 'dev/flags.dart';
 import 'dev/test_hooks.dart';
 import 'launch_options.dart';
+import 'platform/app_log.dart';
 import 'platform/ble_bridge.dart';
 import 'platform/ios_push.dart';
 import 'platform/real_platform_services.dart';
-import 'src/rust/api/node.dart' show defaultDirs;
+import 'src/rust/api/node.dart' show defaultDirs, writeLog;
 import 'src/rust/frb_generated.dart';
 import 'state/app_controller.dart';
 
@@ -89,6 +90,12 @@ Future<void> main(List<String> args) async {
     );
   } else {
     await RustLib.init(externalLibrary: _bridgeLibrary());
+    // Kept in memory until the node opens the log file in its data dir.
+    AppLog.sink = (level, message) => writeLog(level: level, message: message);
+    AppLog.info(
+      'app starting (${Platform.operatingSystem} '
+      '${Platform.operatingSystemVersion})',
+    );
     final env = await _nodeEnvironment(platform, options);
     final rust = RustBackend(
       // Builds with test hooks never touch FerryBeam's official relay or

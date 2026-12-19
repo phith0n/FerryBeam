@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'l10n/gen/l10n.dart';
 import 'dev/flags.dart';
 import 'launch_options.dart';
+import 'platform/app_log.dart';
 import 'platform/platform_services.dart';
 import 'state/app_controller.dart';
 import 'theme/theme.dart';
@@ -67,7 +68,35 @@ class _FerryBeamAppState extends State<FerryBeamApp> {
         unawaited(widget.controller.backend.checkPresence().catchError((_) {}));
       }
     },
+    onStateChange: _logLifecycle,
   );
+
+  /// When the app last went to the background (null: in front).
+  DateTime? _backgroundSince;
+
+  /// Background and foreground in the persistent log, so a device's log
+  /// shows what the app was doing around a gap or a reconnect. Phones go
+  /// to the background through `hidden` to `paused`; desktop windows stop
+  /// at `hidden` (minimized, or on another space). `inactive` alone (a
+  /// system sheet, focus elsewhere) is not logged.
+  void _logLifecycle(AppLifecycleState state) {
+    final phone = Platform.isAndroid || Platform.isIOS;
+    final background = phone
+        ? AppLifecycleState.paused
+        : AppLifecycleState.hidden;
+    if (state == background && _backgroundSince == null) {
+      _backgroundSince = DateTime.now();
+      AppLog.info('app in background');
+    } else if (state == AppLifecycleState.resumed) {
+      final since = _backgroundSince;
+      if (since == null) return;
+      _backgroundSince = null;
+      final away = DateTime.now().difference(since);
+      AppLog.info('app in foreground (${away.inSeconds} s in background)');
+    } else if (state == AppLifecycleState.detached) {
+      AppLog.info('app detached (the engine is stopping)');
+    }
+  }
 
   @override
   void initState() {

@@ -348,6 +348,20 @@ mod tests {
     }
 
     #[test]
+    fn short_item_ids_survive_masking_and_differ() {
+        let author = crate::DeviceId::from_slice(&[0xab; 32]).unwrap();
+        // Two messages a second apart: the full stamps share their first
+        // eight digits, the short forms do not.
+        let a = crate::ItemId::new(author, crate::hlc::compose(1_763_620_000_000, 0));
+        let b = crate::ItemId::new(author, crate::hlc::compose(1_763_620_001_000, 0));
+        assert_eq!(mask(&format!("item={a}")), mask(&format!("item={b}")));
+        let (sa, sb) = (a.short(), b.short());
+        assert_ne!(sa, sb);
+        assert_eq!(mask(&format!("item={sa}")), format!("item={sa}"));
+        assert!(sa.starts_with("abababab:"));
+    }
+
+    #[test]
     fn timestamp_is_utc_civil_time() {
         let t = UNIX_EPOCH + std::time::Duration::from_millis(1_763_370_005_123);
         assert_eq!(timestamp(t), "2025-11-17 09:00:05.123Z");

@@ -742,7 +742,7 @@ fn servable(
 }
 
 fn mark_source_unavailable(inner: &Inner, id: &ItemId) {
-    info!(item = %id, "source file changed or missing; marking unavailable");
+    info!(item = %id.short(), "source file changed or missing; marking unavailable");
     if let Err(e) = inner.store.set_file_state(
         id,
         FileState::SourceUnavailable,
@@ -1057,7 +1057,7 @@ impl Drop for UploadTracker {
         let sent = self.info.bytes_sent - self.offset;
         info!(
             dir = "send",
-            item = %self.info.item,
+            item = %self.info.item.short(),
             peer = %self.info.peer.short(),
             size = %human_bytes(self.info.total as f64),
             result = if self.finished { "done" } else { "interrupted" },
@@ -1329,6 +1329,12 @@ pub(crate) fn start_download(inner: &Arc<Inner>, item: ItemId) -> Result<()> {
         row.bytes_done,
         task.meta.size,
     );
+    info!(
+        item = %item.short(),
+        size = %human_bytes(task.meta.size as f64),
+        have = %human_bytes(row.bytes_done as f64),
+        "download queued"
+    );
     inner.rt.spawn(task.run());
     Ok(())
 }
@@ -1441,7 +1447,7 @@ pub(crate) fn sweep_stale_parts(inner: &Inner) {
             Err(_) => true,
         };
         if stale {
-            info!(item = %item, "removing a partial download that did not change for a long time");
+            info!(item = %item.short(), "removing a partial download that did not change for a long time");
             if part.extension().is_some_and(|e| e == PART_EXTENSION) {
                 let _ = fs::remove_file(&part);
             }
@@ -1483,7 +1489,7 @@ pub(crate) fn resume_downloads(inner: &Arc<Inner>) {
     };
     for item in items {
         if let Err(e) = start_download(inner, item) {
-            debug!(item = %item, "download not resumed: {e}");
+            info!(item = %item.short(), "download not resumed: {e}");
             if !matches!(
                 e,
                 Error::TooLarge(_) | Error::InsufficientSpace(_) | Error::NotMember
@@ -1833,7 +1839,7 @@ impl DownloadTask {
         }
         info!(
             dir = "receive",
-            item = %self.item,
+            item = %self.item.short(),
             peer = %s.source.map(|d| d.short()).unwrap_or_default(),
             size = %human_bytes(self.meta.size as f64),
             result,
@@ -1957,7 +1963,7 @@ impl DownloadTask {
                         author_unavailable |= source == item.author;
                     }
                     Err(FetchError::HashMismatch) => {
-                        warn!(item = %item, "received file failed the integrity check");
+                        warn!(item = %item.short(), "received file failed the integrity check");
                         hash_failures += 1;
                         let _ = fs::write(&part, b"");
                         let _ = inner.store.set_file_progress(&item, 0);
@@ -1976,7 +1982,7 @@ impl DownloadTask {
                         break;
                     }
                     Err(FetchError::Transient(reason)) => {
-                        debug!(item = %item, peer = %source.short(), "transfer interrupted: {reason}");
+                        debug!(item = %item.short(), peer = %source.short(), "transfer interrupted: {reason}");
                     }
                     Err(FetchError::Fatal(e)) => return Self::fail(e),
                 }
@@ -2039,7 +2045,7 @@ impl DownloadTask {
         ) {
             return Self::fail(e);
         }
-        info!(item = %self.item, "download complete");
+        info!(item = %self.item.short(), "download complete");
         inner.file_completed(self.item);
         crate::storage::check_warning(inner);
         inner.emit(Event::TransferProgress {
