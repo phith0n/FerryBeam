@@ -592,10 +592,6 @@ class L10nZh extends L10n {
   String get errMemberForked => '有一台设备的记录和其他设备对不上。为了安全，建议在「设备」里把它移除，然后重新添加。';
 
   @override
-  String get errSyncStalled =>
-      '和一台设备的同步暂时卡住了，FerryBeam 会自动再试。如果一直这样，可以在「设备」里把它移除后重新添加。';
-
-  @override
   String get errLogRewound =>
       '这台设备的记录比你的其他设备记得的少，可能是从旧备份恢复过。为了避免出错，请在「设置」里作为新设备重新开始，然后重新添加。';
 

@@ -348,7 +348,7 @@ pub struct Conversation {           // 给"对话列表"用
 - `upload_progress`、`transfer_progress`、`send_preparing`、`relay_confirm_needed`、`storage_warning`：不变。
 - 新错误码 `no_recipients`（发送时没有可发的设备）。
 - `mailbox_full` / `mailbox_forbidden` / `too_large` 事件的 `item` 现在是受影响的那条消息，`device` 填接收设备。
-- `sync_stalled` 仍然存在，但只表示某成员的**账本**接不上，不再影响任何消息的显示。
+- `sync_stalled` 已随 `learned` 一起删除（18.2）。
 
 ### 11.4 现有代码的落点（给核心工程师）
 

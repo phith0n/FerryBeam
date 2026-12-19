@@ -219,7 +219,7 @@ Windows 开发机上的会话仍在继续做"按审查结论修核心库 → 命
      修法：要求拒绝方在本机收下拒绝帧里的凭证之后仍在册，或收到两个不同成员的确认。
    - `pairing_sync` 的 `mutual_removal_is_exchanged_in_the_handshake_and_takes_both_out` 偶发失败，根因未明。
    - 没有自动化测试：信箱直投退出、离开中调用 `join`、`walked`、`log_rewound`、握手验签限额。
-   - 应用没有给 `sync_stalled`、`log_rewound` 配文案（会显示通用的"出了点问题"）；命令行端同样缺中文说明。
+   - （`sync_stalled` 已随 `learned` 删除。）应用没有给 `log_rewound` 配文案（会显示通用的"出了点问题"）；命令行端同样缺中文说明。
    审查者的复现程序在 Windows 开发机的会话临时目录里，不在仓库中。
 
 2. **Windows 端回归与"来自网络"标记已并入 `main`（5fc4312）**：Mac 上写的 Windows 代码在 Windows 上编译通过；

@@ -920,7 +920,7 @@ class BackendError extends BackendEvent {
   final ItemId? item;
 
   /// The device it is about: the member in `member_forked`,
-  /// `not_recognized`, `sync_stalled`; the recipient in mailbox errors.
+  /// `not_recognized`; the recipient in mailbox errors.
   final String? device;
 }
 

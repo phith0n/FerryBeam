@@ -678,10 +678,6 @@ class L10nEn extends L10n {
       'One device’s records do not match the others. To be safe, remove it under Devices and add it again.';
 
   @override
-  String get errSyncStalled =>
-      'Syncing with one device is stuck for now. FerryBeam will keep trying. If it stays stuck, remove that device under Devices and add it again.';
-
-  @override
   String get errLogRewound =>
       'This device has fewer records than your other devices remember. It may have been restored from an old backup. To avoid problems, start over as a new device in Settings, then add it again.';
 

@@ -284,8 +284,8 @@ pub enum FbEvent {
         code: String,
         message: String,
         item: Option<FbItemId>,
-        /// The device it is about (`member_forked`, `not_recognized`,
-        /// `sync_stalled`; the recipient for mailbox errors).
+        /// The device it is about (`member_forked`, `not_recognized`;
+        /// the recipient for mailbox errors).
         device: Option<String>,
     },
     /// FerryBeam uses more than 5 GB, or the device has less than 10% free

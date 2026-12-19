@@ -466,8 +466,8 @@ sealed class FbEvent with _$FbEvent {
     required String message,
     FbItemId? item,
 
-    /// The device it is about (`member_forked`, `not_recognized`,
-    /// `sync_stalled`; the recipient for mailbox errors).
+    /// The device it is about (`member_forked`, `not_recognized`;
+    /// the recipient for mailbox errors).
     String? device,
   }) = FbEvent_Error;
 
