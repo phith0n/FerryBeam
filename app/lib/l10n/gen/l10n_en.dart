@@ -1212,6 +1212,21 @@ class L10nEn extends L10n {
   }
 
   @override
+  String get deleteConversation => 'Delete conversation';
+
+  @override
+  String deleteConversationTitle(String device) {
+    return 'Delete the conversation with $device?';
+  }
+
+  @override
+  String get deleteConversationBody =>
+      'All its messages and the files received in it will be deleted from this device. This can’t be undone. Files you saved elsewhere aren’t affected.';
+
+  @override
+  String get deleteConversationConfirm => 'Delete';
+
+  @override
   String get headerRemoved => 'No longer one of your devices';
 
   @override

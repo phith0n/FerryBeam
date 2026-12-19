@@ -80,12 +80,13 @@ class _HomePageState extends State<HomePage> {
     } else if (context.isWide) {
       final open = app.openScope;
       if (open == null && !_choosing) {
-        // Something is always open beside the list: "All devices" at first.
+        // Something is always open beside the list: its first row ("All
+        // devices", or the one other device when that row is not shown).
         _choosing = true;
         WidgetsBinding.instance.addPostFrameCallback((_) {
           _choosing = false;
           if (mounted && app.listMode && app.openScope == null) {
-            app.openConversation(Scope.allDevices);
+            app.openConversation(conversationRows(app).first.scope);
           }
         });
       }
@@ -194,10 +195,11 @@ class _HomePageState extends State<HomePage> {
       );
     }
 
-    final hint = app.listMode
-        ? l.dropToSendHintChoose
-        : others.length == 1
+    // With one other device a drop goes straight to it, list or not.
+    final hint = others.length == 1
         ? l.dropToSendHintTo(others.single.device.name)
+        : app.listMode
+        ? l.dropToSendHintChoose
         : l.noOtherDevice;
     return platform.dropTarget(
       onHover: (hovering) => setState(() => _dropHover = hovering),

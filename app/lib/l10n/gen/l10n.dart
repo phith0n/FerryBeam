@@ -1999,6 +1999,30 @@ abstract class L10n {
   /// **'{device} is no longer one of your devices, so nothing can be sent to it. Existing content can still be viewed and deleted.'**
   String composerReadOnly(String device);
 
+  /// No description provided for @deleteConversation.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete conversation'**
+  String get deleteConversation;
+
+  /// No description provided for @deleteConversationTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete the conversation with {device}?'**
+  String deleteConversationTitle(String device);
+
+  /// No description provided for @deleteConversationBody.
+  ///
+  /// In en, this message translates to:
+  /// **'All its messages and the files received in it will be deleted from this device. This can’t be undone. Files you saved elsewhere aren’t affected.'**
+  String get deleteConversationBody;
+
+  /// No description provided for @deleteConversationConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete'**
+  String get deleteConversationConfirm;
+
   /// No description provided for @headerRemoved.
   ///
   /// In en, this message translates to:

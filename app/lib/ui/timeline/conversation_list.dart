@@ -11,7 +11,9 @@ import '../shell.dart';
 import '../widgets/platform_icon.dart';
 import 'timeline_page.dart';
 
-/// The main screen with two or more other devices: "All devices" on top,
+/// The main screen with two or more other devices, or with one while
+/// devices that have left still have messages here: "All devices" on top
+/// (with one other device only when there are messages to all devices),
 /// then one row per device (newest message first), then devices that have
 /// left but still have messages here, greyed. A tap opens the
 /// conversation; on a wide window [selected] is the one open beside it.
@@ -61,9 +63,10 @@ class ConversationList extends StatelessWidget {
   }
 }
 
-/// The rows of the list in the order shown: "All devices", the devices
-/// that are members (newest message first, then those without messages by
-/// name), the ones that have left (newest first).
+/// The rows of the list in the order shown: "All devices" (with one other
+/// device only when it has messages), the devices that are members (newest
+/// message first, then those without messages by name), the ones that have
+/// left (newest first).
 List<Conversation> conversationRows(AppController app) {
   final byScope = {for (final c in app.conversations) c.scope: c};
   int newestFirst(Conversation a, Conversation b) {
@@ -95,8 +98,10 @@ List<Conversation> conversationRows(AppController app) {
           last: c.last,
         ),
   ]..sort(newestFirst);
+  final all = byScope[Scope.allDevices];
   return [
-    byScope[Scope.allDevices] ?? const Conversation(scope: Scope.allDevices),
+    if (all != null || app.others.length >= 2)
+      all ?? const Conversation(scope: Scope.allDevices),
     ...members,
     ...left,
   ];
@@ -268,60 +273,54 @@ class _ConversationRow extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        // Every part gives way on a narrow list: nothing
-                        // here has a width it insists on.
-                        Flexible(
-                          flex: 3,
-                          child: Text(
-                            name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: context.text.titleSmall!.copyWith(
-                              fontSize: 15,
-                              color: faded,
-                              fontWeight: unread > 0 ? FontWeight.w700 : null,
-                            ),
-                          ),
-                        ),
-                        if (left) ...[
-                          const SizedBox(width: 8),
-                          Flexible(
+                    // The name gives way; the time keeps its natural
+                    // width, up to half the row (a date from another year
+                    // on a narrow list). A device that left is greyed (and
+                    // last); screen readers also hear "Removed".
+                    LayoutBuilder(
+                      builder: (context, box) => Row(
+                        children: [
+                          Expanded(
                             child: Text(
-                              l.conversationRemoved,
+                              name,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: context.text.labelSmall!.copyWith(
-                                color: c.inkFaint,
+                              semanticsLabel: left
+                                  ? '$name, ${l.conversationRemoved}'
+                                  : null,
+                              style: context.text.titleSmall!.copyWith(
+                                fontSize: 15,
+                                color: faded,
+                                fontWeight: unread > 0 ? FontWeight.w700 : null,
                               ),
                             ),
                           ),
-                        ],
-                        if (last != null) ...[
-                          const SizedBox(width: 8),
-                          Flexible(
-                            flex: 2,
-                            child: Text(
-                              formatListTime(
-                                l,
-                                last.timestamp,
-                                DateTime.now(),
-                                locale,
+                          if (last != null) ...[
+                            const SizedBox(width: 8),
+                            ConstrainedBox(
+                              constraints: BoxConstraints(
+                                maxWidth: box.maxWidth / 2,
                               ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: context.text.labelSmall!.copyWith(
-                                color: c.inkFaint,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
+                              child: Text(
+                                formatListTime(
+                                  l,
+                                  last.timestamp,
+                                  DateTime.now(),
+                                  locale,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: context.text.labelSmall!.copyWith(
+                                  color: c.inkFaint,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
                               ),
                             ),
-                          ),
+                          ],
                         ],
-                      ],
+                      ),
                     ),
                     const SizedBox(height: 3),
                     Row(

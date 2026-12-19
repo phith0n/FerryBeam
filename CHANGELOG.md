@@ -7,6 +7,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- After you remove a device and only one other device is left, your messages with the removed device no longer
+  appear mixed into the conversation with the remaining one; they stay in their own greyed conversation in the list.
+  You can delete a removed device's whole conversation at once.
 - Windows and Mac: a received file's menu has "Show in folder", which opens the folder with the file selected.
 - Windows and Mac: "Save as" opens in the folder you last saved to, instead of always starting in Downloads.
 - Windows: a black window no longer flashes when you open FerryBeam for the first time.

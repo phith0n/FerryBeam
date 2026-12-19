@@ -1099,6 +1099,21 @@ class L10nZh extends L10n {
   }
 
   @override
+  String get deleteConversation => '删除此对话';
+
+  @override
+  String deleteConversationTitle(String device) {
+    return '删除与“$device”的对话？';
+  }
+
+  @override
+  String get deleteConversationBody =>
+      '此对话中的所有消息和收到的文件都会从此设备上删除，且无法恢复。已保存到其他位置的文件不受影响。';
+
+  @override
+  String get deleteConversationConfirm => '删除';
+
+  @override
   String get headerRemoved => '已不在你的设备中';
 
   @override

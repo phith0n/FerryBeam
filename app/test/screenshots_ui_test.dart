@@ -599,6 +599,21 @@ void main() {
       );
     });
 
+    testWidgets('p2p one other device and one removed $tag', (tester) async {
+      await _shoot(
+        tester,
+        name: 'p2p-one-left-$tag',
+        look: look,
+        others: 2,
+        act: (tester, backend) async {
+          await run(
+            tester,
+            () => backend.simulateRemoved(FakeBackend.laptopId),
+          );
+        },
+      );
+    });
+
     testWidgets('p2p alone $tag', (tester) async {
       await _shoot(tester, name: 'p2p-alone-$tag', look: look, others: 0);
     });

@@ -9,6 +9,7 @@ import '../format.dart';
 import '../scope.dart';
 import '../shell.dart';
 import '../../state/app_controller.dart';
+import '../widgets/adaptive.dart';
 import '../widgets/platform_icon.dart';
 import '../widgets/route_glyph.dart';
 import 'entries.dart';
@@ -908,12 +909,20 @@ class _ComposerState extends State<Composer> {
     final target = app.targetFor(scope);
     final alone = app.others.isEmpty;
 
-    // A device that has left: its conversation stays, read-only.
+    // A device that has left: its conversation stays, read-only, and can
+    // be deleted as a whole.
     final gone = scope.deviceId;
     if (gone != null && target == null && !alone) {
+      final name = app.nameOf(gone) ?? l.removedDevice;
       return _ComposerNote(
         key: const ValueKey('composer-read-only'),
-        text: l.composerReadOnly(app.nameOf(gone) ?? l.removedDevice),
+        text: l.composerReadOnly(name),
+        action: TextButton(
+          key: const ValueKey('delete-conversation'),
+          style: TextButton.styleFrom(foregroundColor: c.danger),
+          onPressed: () => _deleteConversation(context, scope, name),
+          child: Text(l.deleteConversation),
+        ),
       );
     }
 
@@ -1066,11 +1075,47 @@ class _ComposerState extends State<Composer> {
   }
 }
 
-/// In place of the send box: why nothing can be sent here.
+/// "Delete conversation" of a device that has left, after a confirmation
+/// that says what goes.
+Future<void> _deleteConversation(
+  BuildContext context,
+  Scope scope,
+  String name,
+) async {
+  final l = L10n.of(context);
+  final app = AppScope.read(context);
+  final ok = await showFbDialog<bool>(
+    context: context,
+    builder: (context) => FbAlertDialog(
+      key: const ValueKey('delete-conversation-confirm'),
+      title: Text(l.deleteConversationTitle(name)),
+      content: Text(l.deleteConversationBody),
+      actions: [
+        FbDialogAction(
+          label: l.cancel,
+          onPressed: () => Navigator.pop(context, false),
+        ),
+        FbDialogAction(
+          key: const ValueKey('delete-conversation-go'),
+          label: l.deleteConversationConfirm,
+          primary: true,
+          destructive: true,
+          onPressed: () => Navigator.pop(context, true),
+        ),
+      ],
+    ),
+  );
+  if (ok != true) return;
+  await app.deleteConversation(scope);
+}
+
+/// In place of the send box: why nothing can be sent here, and what can be
+/// done instead ([action]).
 class _ComposerNote extends StatelessWidget {
-  const _ComposerNote({super.key, required this.text});
+  const _ComposerNote({super.key, required this.text, this.action});
 
   final String text;
+  final Widget? action;
 
   @override
   Widget build(BuildContext context) {
@@ -1104,11 +1149,21 @@ class _ComposerNote extends StatelessWidget {
                     Icon(Icons.link_off_rounded, size: 18, color: c.inkFaint),
                     const SizedBox(width: 10),
                     Expanded(
-                      child: Text(
-                        text,
-                        style: context.text.bodyMedium!.copyWith(
-                          color: c.inkSoft,
-                        ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            text,
+                            style: context.text.bodyMedium!.copyWith(
+                              color: c.inkSoft,
+                            ),
+                          ),
+                          // Under the words, so a phone keeps them readable.
+                          if (action != null) ...[
+                            const SizedBox(height: 4),
+                            action!,
+                          ],
+                        ],
                       ),
                     ),
                   ],

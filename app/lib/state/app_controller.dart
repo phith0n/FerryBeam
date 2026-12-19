@@ -207,8 +207,24 @@ class AppController extends ChangeNotifier {
 
   List<Member> get others => circle?.others ?? const [];
 
-  /// The main screen is a conversation list: two or more other devices.
-  bool get listMode => others.length >= 2;
+  /// The main screen is a conversation list: two or more other devices,
+  /// or one other device while devices that are no longer members still
+  /// have messages here. Their messages then stay in their own (greyed,
+  /// read-only) conversations instead of mixing into the one with the
+  /// device that is left.
+  bool get listMode =>
+      others.length >= 2 || (others.length == 1 && hasLeftConversations);
+
+  /// A device that is no longer a member still has messages here.
+  bool get hasLeftConversations {
+    final members = {for (final m in others) m.device.id};
+    return conversations.any(
+      (c) =>
+          c.scope.deviceId != null &&
+          !members.contains(c.scope.deviceId) &&
+          c.last != null,
+    );
+  }
 
   /// The conversation on screen: [openScope] in list mode, otherwise the
   /// one conversation with everything.
@@ -298,6 +314,8 @@ class AppController extends ChangeNotifier {
     }
     lastTarget = _readLastTarget();
     listWidth = _readListWidth();
+    // The list or the one conversation depends on the conversations too.
+    await _reloadConversations();
     _wasList = listMode;
     await _reloadAll(announce: false);
     ready = true;
@@ -592,12 +610,17 @@ class AppController extends ChangeNotifier {
     if (others.isNotEmpty) unawaited(_checkBluetooth(ask: true));
     // A device added or removed can turn the main screen from one
     // conversation into a list, or back.
-    if (listMode != _wasList) {
-      _wasList = listMode;
-      _markDirty(null);
-    } else {
-      unawaited(_reloadConversations());
-    }
+    if (!_listModeChanged()) unawaited(_reloadConversations());
+  }
+
+  /// The main screen switches between one conversation and the list
+  /// (devices added or removed, or the last message of a device that left
+  /// deleted): everything is read again for the new layout.
+  bool _listModeChanged() {
+    if (listMode == _wasList) return false;
+    _wasList = listMode;
+    _markDirty(null);
+    return true;
   }
 
   bool _wasList = false;
@@ -695,6 +718,7 @@ class AppController extends ChangeNotifier {
       return;
     }
     _notify();
+    if (ready) _listModeChanged();
   }
 
   /// Re-reads one message and puts it where it belongs (or takes it out:
@@ -927,6 +951,32 @@ class AppController extends ChangeNotifier {
 
   /// Deletes the message on this device only.
   Future<void> delete(ItemId id) => backend.delete(id);
+
+  /// Deletes, on this device only, every message of the conversation
+  /// [scope] (the files kept for them too), and closes it if it is open.
+  /// Offered for a device that has left: once its conversation is empty it
+  /// leaves the list, and with one other device the main screen is one
+  /// conversation again. Returns how many messages were deleted.
+  Future<int> deleteConversation(Scope scope) async {
+    final done = <ItemId>{};
+    while (true) {
+      final page = await backend.timeline(scope, limit: 200);
+      final left = [
+        for (final item in page)
+          if (!done.contains(item.id)) item,
+      ];
+      // Nothing left, or only what would not go (a message being
+      // transferred): stop rather than try again forever.
+      if (left.isEmpty) break;
+      for (final item in left) {
+        done.add(item.id);
+        await backend.delete(item.id);
+      }
+    }
+    AppLog.info('deleted a conversation (${done.length} messages)');
+    if (openScope == scope) closeConversation();
+    return done.length;
+  }
 
   /// Deletes the message here and on every other device it was between.
   Future<void> deleteEverywhere(ItemId id) => backend.deleteEverywhere(id);

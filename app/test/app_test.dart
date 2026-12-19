@@ -4866,6 +4866,70 @@ void main() {
       await h.close(tester);
     });
 
+    testWidgets('one other device and one that left: still a list, so the '
+        'old messages stay apart from the device that is left', (tester) async {
+      final h = await pumpApp(tester, others: 2);
+      h.backend.simulateRemoved(FakeBackend.laptopId);
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(h.controller.others, hasLength(1));
+      expect(h.controller.listMode, isTrue);
+
+      final phone = find.byKey(
+        const ValueKey('conversation-${FakeBackend.phoneId}'),
+      );
+      final laptop = find.byKey(
+        const ValueKey('conversation-${FakeBackend.laptopId}'),
+      );
+      expect(phone, findsOneWidget);
+      expect(laptop, findsOneWidget);
+      expect(
+        tester.getTopLeft(phone).dy,
+        lessThan(tester.getTopLeft(laptop).dy),
+      );
+      // Greyed, with no word on screen; screen readers hear "Removed".
+      expect(
+        find.descendant(of: laptop, matching: find.text('Removed')),
+        findsNothing,
+      );
+      final semantics = tester.ensureSemantics();
+      expect(find.bySemanticsLabel(RegExp('Work laptop, Removed')), findsOneWidget);
+      semantics.dispose();
+
+      // The conversation with the device that is left has none of the
+      // messages of the one that left.
+      await tester.tap(phone);
+      await tester.pump();
+      await tester.pump();
+      expect(find.textContaining('Design review'), findsNothing);
+
+      // The old conversation can be deleted as a whole, after a question;
+      // then the main screen is the one conversation again.
+      await tester.tap(laptop);
+      await tester.pump();
+      await tester.pump();
+      final delete = find.byKey(const ValueKey('delete-conversation'));
+      expect(delete, findsOneWidget);
+      await tester.tap(delete);
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Delete the conversation with Work laptop?'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(laptop, findsOneWidget);
+      await tester.tap(delete);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('delete-conversation-go')));
+      await tester.pumpAndSettle();
+      expect(h.controller.listMode, isFalse);
+      expect(laptop, findsNothing);
+      expect(find.textContaining('Design review'), findsNothing);
+      await h.close(tester);
+    });
+
     testWidgets('a device that left: its conversation is last, greyed and '
         'read-only', (tester) async {
       final h = await pumpApp(tester);
@@ -4885,15 +4949,9 @@ void main() {
           tester.getTopLeft(find.byKey(ValueKey(key))).dy,
       ];
       expect(ys, orderedEquals([...ys]..sort()));
-      expect(
-        find.descendant(
-          of: find.byKey(
-            const ValueKey('conversation-${FakeBackend.laptopId}'),
-          ),
-          matching: find.text('Removed'),
-        ),
-        findsOneWidget,
-      );
+      final semantics = tester.ensureSemantics();
+      expect(find.bySemanticsLabel(RegExp('Work laptop, Removed')), findsOneWidget);
+      semantics.dispose();
 
       await tester.tap(
         find.byKey(const ValueKey('conversation-${FakeBackend.laptopId}')),
