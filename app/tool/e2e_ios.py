@@ -1023,7 +1023,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--combo", choices=COMBOS, default="mac-ios", help="A-B (A issues the first ticket)")
     ap.add_argument("--stages", default=",".join(ALL_STAGES), help="comma-separated, from: " + ",".join(ALL_STAGES))
-    ap.add_argument("--udid", default="82137520-76EA-57A2-8CB9-97911852ABB6", help="iPhone (devicectl identifier)")
+    ap.add_argument("--udid", help="iPhone (devicectl identifier, from `xcrun devicectl list devices`); "
+                                     "required when the combo has an iPhone")
     ap.add_argument("--ios-hooks-app", type=Path, default=hooks / "ios" / "Runner.app",
                     help="iOS dev app with test hooks (.app)")
     ap.add_argument("--ios-default-app", type=Path, default=hooks / "ios-default" / "Runner.app",
@@ -1032,7 +1033,7 @@ def main() -> int:
                     help="relative (default: the dev app resolves test paths against its container) or the container's "
                          "absolute path")
     ap.add_argument("--ios-poll", type=float, default=3.0, help="seconds between copies of the iPhone test log")
-    ap.add_argument("--serial", default="41130DLJH001A7", help="Pixel (adb serial)")
+    ap.add_argument("--serial", help="Android phone (adb serial; default: ANDROID_SERIAL or the only connected device)")
     ap.add_argument("--adb", default=shutil.which("adb") or "adb")
     ap.add_argument("--hooks-apk", type=Path, default=hooks / "app-release-hooks.apk")
     ap.add_argument("--default-apk", type=Path, default=hooks / "app-release-default.apk")
@@ -1059,6 +1060,8 @@ def main() -> int:
     unknown = [s for s in stages if s not in STAGES]
     if unknown:
         ap.error(f"unknown stage(s): {unknown}")
+    if "ios" in args.combo.split("-") and not args.udid:
+        ap.error("--udid is required for an iPhone (see `xcrun devicectl list devices`)")
     if NEEDS_PAIRING & set(stages) and "pair_ab" not in stages:
         stages.append("pair_ab")
     stages = [s for s in ALL_STAGES if s in stages]

@@ -404,8 +404,9 @@ def peer_states(text: str) -> list[str]:
 
 # ----------------------------------------------------------------- phone
 class Phone:
-    def __init__(self, serial: str, adb: str, work: Path):
-        self.serial = serial
+    def __init__(self, serial: str | None, adb: str, work: Path):
+        # No serial: adb picks ANDROID_SERIAL or the only connected device.
+        self.sel = ["-s", serial] if serial else []
         self.adb_bin = adb
         self.work = work
         self.logcat: subprocess.Popen | None = None
@@ -413,7 +414,7 @@ class Phone:
         self.logs: list[Path] = []
 
     def adb(self, *args: str, timeout: float = 60) -> subprocess.CompletedProcess:
-        return subprocess.run([self.adb_bin, "-s", self.serial, *args], capture_output=True, text=True,
+        return subprocess.run([self.adb_bin, *self.sel, *args], capture_output=True, text=True,
                               encoding="utf-8", errors="replace", timeout=timeout)
 
     def sh(self, cmd: str, timeout: float = 60) -> str:
@@ -472,7 +473,7 @@ class Phone:
         path = self.work / name
         f = open(path, "a", encoding="utf-8")
         # `-T 1` starts at the newest line instead of clearing the phone's log.
-        self.logcat = subprocess.Popen([self.adb_bin, "-s", self.serial, "logcat", "-v", "time", "-T", "1",
+        self.logcat = subprocess.Popen([self.adb_bin, *self.sel, "logcat", "-v", "time", "-T", "1",
                                         f"--uid={uid}"], stdout=f, stderr=subprocess.STDOUT)
         f.close()
         self.log_path = path
@@ -1171,7 +1172,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--peer", choices=["mac", "cli"], default="mac", help="computer side (default: mac)")
     ap.add_argument("--stages", default=",".join(ALL_STAGES), help="comma-separated, from: " + ",".join(ALL_STAGES))
-    ap.add_argument("--serial", default="41130DLJH001A7")
+    ap.add_argument("--serial", help="adb serial (default: ANDROID_SERIAL or the only connected device)")
     ap.add_argument("--adb", default=shutil.which("adb") or "adb")
     ap.add_argument("--mac-app", type=Path, default=REPO / "app" / "build" / "hooks" / "macos" / "FerryBeam.app",
                     help="macOS app with test hooks")

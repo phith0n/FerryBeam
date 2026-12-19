@@ -4,8 +4,8 @@
 # no network (Wi-Fi off, no SIM); the script reports the path the PC saw.
 # Touches only app.ferrybeam.dev on the phone; changes no system setting.
 #
-#   powershell -File tool\ble_e2e.ps1 [-SkipInstall] [-MiB 1]
-param([switch]$SkipInstall, [int]$MiB = 1, [ValidateSet('both', 'w2p', 'p2w')][string]$Direction = 'both', [string]$Serial = '41130DLJH001A7')
+#   powershell -File tool\ble_e2e.ps1 [-SkipInstall] [-MiB 1] [-Serial <adb serial>]
+param([switch]$SkipInstall, [int]$MiB = 1, [ValidateSet('both', 'w2p', 'p2w')][string]$Direction = 'both', [string]$Serial = '')
 $ErrorActionPreference = 'Stop'
 $Pkg = 'app.ferrybeam.dev'
 if ($Pkg -ne 'app.ferrybeam.dev') { throw "refusing to touch package $Pkg" }
@@ -14,7 +14,8 @@ $App = (Resolve-Path "$PSScriptRoot\..").Path
 $Exe = "$App\build\hooks\windows-release\ferrybeam.exe"
 $Apk = "$App\build\hooks\app-release-hooks.apk"
 $W = "$env:TEMP\fb-ble-e2e"
-function Adb { & adb.exe -s $Serial @args }
+$SerialArgs = @(if ($Serial) { '-s', $Serial })   # empty: adb picks ANDROID_SERIAL or the only device
+function Adb { & adb.exe @SerialArgs @args }
 function Has([string]$File, [string]$Pattern) { (Test-Path $File) -and ((Get-Content -Raw -Encoding UTF8 $File) -match $Pattern) }
 function LastLine([string]$File, [string]$Pattern) {
   if (Test-Path $File) { (Select-String -Path $File -Pattern $Pattern -Encoding UTF8 | Select-Object -Last 1).Line }
@@ -39,7 +40,7 @@ $phoneNet = if ($wifi -match 'inet ') { 'Wi-Fi ON' } else { 'no Wi-Fi address' }
 Write-Output "phone network: $phoneNet"
 
 if (-not $SkipInstall) {
-  $inst = Start-Process adb.exe -PassThru -WindowStyle Hidden -ArgumentList @('-s', $Serial, 'install', '-r', "`"$Apk`"") `
+  $inst = Start-Process adb.exe -PassThru -WindowStyle Hidden -ArgumentList @($SerialArgs + @('install', '-r', "`"$Apk`"")) `
     -RedirectStandardOutput "$W\install.out" -RedirectStandardError "$W\install.err"
   if (-not $inst.WaitForExit(180000)) { Stop-Process -Id $inst.Id -Force; Write-Output 'INSTALL TIMEOUT (a prompt on the phone?)'; exit 3 }
   $out = (Get-Content -Raw "$W\install.out") + (Get-Content -Raw "$W\install.err")
@@ -51,7 +52,7 @@ foreach ($p in 'POST_NOTIFICATIONS', 'BLUETOOTH_SCAN', 'BLUETOOTH_ADVERTISE', 'B
 }
 $uid = ((Adb shell "cmd package list packages -U $Pkg") -replace '.*uid:(\d+).*', '$1').Trim()
 Adb logcat -c
-$logcat = Start-Process adb.exe -PassThru -WindowStyle Hidden -ArgumentList @('-s', $Serial, 'logcat', '-v', 'time', "--uid=$uid") -RedirectStandardOutput "$W\phone.log"
+$logcat = Start-Process adb.exe -PassThru -WindowStyle Hidden -ArgumentList @($SerialArgs + @('logcat', '-v', 'time', "--uid=$uid")) -RedirectStandardOutput "$W\phone.log"
 
 # Fresh content every run: a file both sides already hold is not transferred again.
 $seed = Get-Random -Minimum 1 -Maximum 1000000

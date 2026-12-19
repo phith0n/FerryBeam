@@ -1,15 +1,15 @@
 # Real-radio check: the Windows test-hooks build and the phone's dev app pair
 # and exchange a text with relays off. Touches only app.ferrybeam.dev.
-param([switch]$SkipInstall, [int]$WaitSeconds = 120)
+param([switch]$SkipInstall, [int]$WaitSeconds = 120, [string]$Serial = '')
 $ErrorActionPreference = 'Stop'
-$Serial = '41130DLJH001A7'
 $Pkg = 'app.ferrybeam.dev'
 $Activity = "$Pkg/app.ferrybeam.MainActivity"
-$App = 'D:\pro\FerryBeam\app'
+$App = (Resolve-Path "$PSScriptRoot\..").Path
 $Exe = "$App\build\hooks\windows-release\ferrybeam.exe"
 $Apk = "$App\build\hooks\app-release-hooks.apk"
 $W = "$env:TEMP\fb-ble-test"
-function Adb { & adb.exe -s $Serial @args }
+$SerialArgs = @(if ($Serial) { '-s', $Serial })   # empty: adb picks ANDROID_SERIAL or the only device
+function Adb { & adb.exe @SerialArgs @args }
 function Has([string]$File, [string]$Pattern) { (Test-Path $File) -and ((Get-Content -Raw -Encoding UTF8 $File) -match $Pattern) }
 function Wait-Until([scriptblock]$Cond, [int]$Seconds) {
   $end = (Get-Date).AddSeconds($Seconds)
@@ -27,7 +27,7 @@ if (Test-Path $W) { Remove-Item -Recurse -Force $W }
 New-Item -ItemType Directory -Force $W | Out-Null
 
 if (-not $SkipInstall) {
-  $inst = Start-Process adb.exe -PassThru -WindowStyle Hidden -ArgumentList @('-s', $Serial, 'install', '-r', "`"$Apk`"") `
+  $inst = Start-Process adb.exe -PassThru -WindowStyle Hidden -ArgumentList @($SerialArgs + @('install', '-r', "`"$Apk`"")) `
     -RedirectStandardOutput "$W\install.out" -RedirectStandardError "$W\install.err"
   if (-not $inst.WaitForExit(180000)) { Stop-Process -Id $inst.Id -Force; Write-Output 'INSTALL TIMEOUT (prompt on the phone?)'; exit 3 }
   $out = (Get-Content -Raw "$W\install.out") + (Get-Content -Raw "$W\install.err")
@@ -40,7 +40,7 @@ foreach ($p in 'POST_NOTIFICATIONS', 'BLUETOOTH_SCAN', 'BLUETOOTH_ADVERTISE', 'B
 }
 $uid = (Adb shell "cmd package list packages -U $Pkg") -replace '.*uid:(\d+).*', '$1'
 Adb logcat -c
-$logcat = Start-Process adb.exe -PassThru -WindowStyle Hidden -ArgumentList @('-s', $Serial, 'logcat', '-v', 'time', "--uid=$($uid.Trim())") -RedirectStandardOutput "$W\phone.log"
+$logcat = Start-Process adb.exe -PassThru -WindowStyle Hidden -ArgumentList @($SerialArgs + @('logcat', '-v', 'time', "--uid=$($uid.Trim())")) -RedirectStandardOutput "$W\phone.log"
 
 $log = 'ferrybeam_core=debug'
 $pc = Start-Process $Exe -PassThru -ArgumentList @("`"--data-dir=$W\A`"", '--device-name=PC-A', '--auto-accept', "`"--ticket-out=$W\ticket.txt`"",
