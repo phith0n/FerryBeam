@@ -140,6 +140,10 @@ class _AddDeviceViewState extends State<AddDeviceView>
         _close();
       });
       _startCodes();
+      // A pairing started here before the page was closed may still be
+      // under way: show it (and how it ends) rather than an idle page.
+      final running = _app.pairingInProgress;
+      if (running != null) unawaited(_follow(running));
     });
   }
 
@@ -285,31 +289,59 @@ class _AddDeviceViewState extends State<AddDeviceView>
     // Without any network and without Bluetooth there is no path to the
     // other device: say so now rather than wait out the attempt.
     final bluetooth = _app.bluetoothAttached;
-    if (!bluetooth && !await AppScope.platformOf(context).hasNetwork()) {
+    final online = await AppScope.platformOf(context).hasNetwork();
+    if (!bluetooth && !online) {
       if (mounted) setState(() => _error = l.pairNoNetwork);
       return;
     }
     if (!mounted) return;
+    await _follow(_app.pair(ticket), bluetoothOnly: !online);
+  }
+
+  /// Shows [pairing] under way, then how it ended: the page closes when
+  /// the two devices are together, or says what went wrong and what to do.
+  /// [bluetoothOnly]: this device had no network, so Bluetooth was the
+  /// only way to the other device.
+  Future<void> _follow(
+    Future<void> pairing, {
+    bool bluetoothOnly = false,
+  }) async {
+    final l = L10n.of(context);
     setState(() {
       _pairing = true;
       _error = null;
     });
     try {
-      await _app.pair(ticket);
+      await pairing;
       _close();
     } on BackendException catch (e) {
       if (!mounted) return;
       setState(() {
         _pairing = false;
-        _error = errorText(l, e.code);
+        _error = _pairError(l, e.code, bluetoothOnly: bluetoothOnly);
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _pairing = false;
-        _error = l.pairJoinFailed;
+        _error = bluetoothOnly ? l.pairJoinFailedBluetooth : l.pairJoinFailed;
       });
     }
+  }
+
+  /// Why a pairing failed, in words that say what to do next. Without a
+  /// network the reasons that are about reaching the other device point at
+  /// Bluetooth (being close, both having it on).
+  String _pairError(L10n l, String code, {required bool bluetoothOnly}) {
+    if (bluetoothOnly) {
+      switch (code) {
+        case 'pairing_unreachable':
+          return l.pairJoinFailedBluetooth;
+        case 'pairing_interrupted':
+          return l.errPairingInterruptedBluetooth;
+      }
+    }
+    return errorText(l, code);
   }
 
   Future<void> _scan() async {

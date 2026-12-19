@@ -18,7 +18,9 @@ use std::{
 };
 
 use common::*;
-use ferrybeam_core::{BleCommand, BleDriver, BleEvent, ConnState, Event, FileState, SendTo};
+use ferrybeam_core::{
+    BleCommand, BleDriver, BleEvent, ConnState, ErrorCode, Event, FileState, SendTo,
+};
 use tokio::sync::mpsc;
 
 /// Bytes per second a link carries in each direction (unless the test sets
@@ -573,6 +575,36 @@ async fn a_device_with_a_group_takes_in_the_one_whose_code_it_used_over_bluetoot
     a.wait_holds(hello).await;
 }
 
+/// A device that was removed comes back with one new pairing over
+/// Bluetooth alone, as it does over a network: the device whose code it
+/// used keeps the link it introduced itself on (it once dropped such a
+/// link at once, and the pairing hung until it timed out).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_removed_device_pairs_again_over_bluetooth() {
+    let (radio, a, b, _, _) = paired_pair().await;
+    a.remove_member(b.id()).await.unwrap();
+    assert!(wait_until(LONG, || a.member_count() == 1).await);
+    // Bluetooth alone does not tell beta (alpha no longer answers it there);
+    // a device learns it over a network and starts over on its own, which
+    // `leave_circle` stands in for.
+    b.node.leave_circle().await.unwrap();
+    assert!(wait_until(LONG, || b.member_count() == 1).await);
+
+    // About the speed of a phone and a Mac: the pairing spans several of
+    // the periodic checks that dropped the link.
+    radio.set_rate(8_000.0);
+    let ticket = a.create_pairing_ticket(TicketKind::Qr).await.unwrap();
+    tokio::time::timeout(LONG, b.pair(&ticket))
+        .await
+        .expect("the pairing ends in time")
+        .expect("pairing succeeds");
+    synced(&[&a, &b]).await;
+    assert_eq!(a.member_count(), 2);
+    assert_eq!(b.member_count(), 2);
+    let hello = b.say("back over bluetooth");
+    a.wait_holds(hello).await;
+}
+
 /// Bluetooth is a slow line: a file at the confirmation threshold asks
 /// first (also under the `offline` policy these nodes run with), and goes
 /// once the user agrees.
@@ -892,6 +924,39 @@ async fn pairing_is_confirmed_although_the_joiners_packets_were_lost_for_a_while
     joined.expect("joins");
     answered.expect("the host sees the join confirmed");
     synced(&[&a, &b]).await;
+}
+
+/// A pairing whose Bluetooth link goes away while the joiner waits for the
+/// answer fails within seconds, not at QUIC's idle timeout (30 s): the
+/// user is told at once instead of watching a spinner.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_pairing_whose_link_is_gone_fails_within_seconds() {
+    let radio = Arc::new(Radio::default());
+    let a = Arc::new(Peer::start("alpha", opts()).await);
+    let b = Arc::new(Peer::start("beta", opts()).await);
+    let sa = radio.attach(&a);
+    let sb = radio.attach(&b);
+    // The host has a device already, so its user is asked: the joiner
+    // waits for the answer.
+    let _omega = with_group(&radio, &a, sa).await;
+    radio.set_range(sa, sb, true);
+    let ticket = a.create_pairing_ticket(TicketKind::Text).await.unwrap();
+    let mut a_events = a.events();
+    let cut = async {
+        wait_event(&mut a_events, LONG, |e| match e {
+            Event::PairingRequest { .. } => Some(()),
+            _ => None,
+        })
+        .await
+        .expect("a request");
+        radio.set_range(sa, sb, false);
+        Instant::now()
+    };
+    let (joined, cut_at) = tokio::join!(b.pair(&ticket), cut);
+    let err = joined.expect_err("the pairing fails");
+    assert_eq!(err.code(), ErrorCode::PairingInterrupted, "{err}");
+    let took = cut_at.elapsed();
+    assert!(took < Duration::from_secs(10), "noticed after {took:?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

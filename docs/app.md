@@ -867,6 +867,12 @@ Android 截图用 `adb exec-out screencap -p`（只在 FerryBeam 处于前台时
     `inactive` 从 `resumed` 来（窗口失去焦点、下拉通知栏）时不动。已经在进行的配对不受影响。Windows 点关闭按钮收进托盘（`ShowWindow(SW_HIDE)`）时，runner 把 `WM_SHOWWINDOW` 交给了 Flutter
     （`flutter_window.cpp` 的 `HandleTopLevelWindowProc`），按引擎的行为应当报 `hidden`——**这一点没有在真实窗口上确认**；
     Dart 侧另留了一个入口：原生经 `app.ferrybeam/desktop` 调 `windowHidden` 时页面直接关闭（`PlatformServices.windowHidden`，目前没有原生代码发它）。
+  - **配对进行中离开页面**（2026-11-23）：配对由 `AppController.pair` 发起并记在 `pairingInProgress`，离开页面不中断它；
+    在它结束前再打开添加设备页，页面直接显示“正在添加”和转圈（扫码、添加按钮不可用），结束后关页面或显示失败原因。
+    再调 `pair` 时返回正在进行的那一次，不会再起一次而得到 `pairing_busy`。
+  - **失败原因**（2026-11-23）：本机没有网络、只能靠蓝牙时，`pairing_unreachable` → `pairJoinFailedBluetooth`（没联网，用蓝牙没找到对方：靠近、两边开蓝牙、对方停在添加设备页），
+    `pairing_interrupted` → `errPairingInterruptedBluetooth`（蓝牙连接断了：靠近一些再试）；有网络时仍用 `pairJoinFailed`、`errPairingInterrupted`。
+    `errPairingBusy` 改为“还有一次添加设备在进行中，请等几秒再试”。
   - **码被用掉就换新的**：核心库发 `TicketSpent(kind)`（对方用了码但没配成，例如两台都有设备组；或码被错误密钥作废）时，页面立刻换一张那一类的码。
   - **待办（L4，未做）**：“复制配对码”用的是普通剪贴板。Android 13+ 的剪贴板预览会把完整的码显示出来，Windows 的剪贴板历史 / 云剪贴板会保存它；
     要给这一处加“敏感内容”标记（Android `EXTRA_IS_SENSITIVE`、Windows 的三个排除格式、苹果平台的 localOnly / 过期），需要改原生代码。
@@ -878,7 +884,7 @@ Android 截图用 `adb exec-out screencap -p`（只在 FerryBeam 处于前台时
     `pairing_busy` → `errPairingBusy`；原 `already_in_circle` 的文案已删。**注意**：机主拟的 `errBothPaired` 文案是“请先在其中一台的设置里选择
     ‘作为新设备重新开始’”，但设置里目前**没有**这一项（只有启动失败页有“清除此设备的数据，作为新设备重新开始”），所以现在写的是界面里已有的做法：
     在与其中一台相连的设备上把它移除，再添加。设置里加上入口之后改这一句即可。
-  - `FakeBackend`：`pair` 在有其他设备时让对方加入本机、没有时本机搬去对方那里，都发 `Paired`；`pairError` 可指定失败的错误码；
+  - `FakeBackend`：`pair` 在有其他设备时让对方加入本机、没有时本机搬去对方那里，都发 `Paired`；`pairError` 可指定失败的错误码，`pairDelay` 指定耗时；
     `simulatePaired` 模拟“别人用了本机的码”；`liveTickets` / `ticketsVoided` 供测试核对票据的生成、轮换和作废。
 - **iPhone 外观**（`widgets/adaptive.dart`）：主题平台为 iOS 时，确认框是 iOS 警告框，开关是 iOS 开关，转圈是 iOS 菊花，选择列表用右侧对勾，
   配对请求是 iOS 警告框（标题、设备图标、说明、拒绝 / 允许）。Flutter 自带的 `.adaptive` 在 macOS 上也会变 iOS 样式，所以不用它们。

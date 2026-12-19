@@ -74,6 +74,15 @@ const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_CONFIRM_BYTES: usize = 64;
 /// Pairing connections one device may hold at a time.
 const MAX_PAIR_PER_SOURCE: u32 = 2;
+/// While a device waits for the answer to its request: how long the other
+/// device may stay silent before the connection counts as lost. Both sides
+/// send something at least every 5 s (iroh's keep-alive), so this is two
+/// of them missed, with room for a slow Bluetooth link. Without it a dead
+/// connection is only noticed at QUIC's idle timeout (30 s).
+const SILENCE_LOST: Duration = Duration::from_secs(12);
+/// The same when the connection goes over Bluetooth alone and the link to
+/// the other device is gone (out of range, dropped by the other side).
+const SILENCE_LOST_NO_LINK: Duration = Duration::from_secs(4);
 
 /// Gives a device's pairing slot back when its connection is done.
 struct SourceSlot(Arc<Inner>, DeviceId);
@@ -1020,6 +1029,7 @@ pub(crate) async fn pair(inner: &Arc<Inner>, ticket: &str) -> Result<()> {
     // does.
     let reply_wait = inner.cfg.tuning.pairing_response_timeout + Duration::from_secs(20);
     let asked = ask(
+        inner,
         &conn,
         &ticket.secret,
         invite.as_ref(),
@@ -1120,6 +1130,7 @@ async fn join_reversed(
     let asked = match inner.store.member(&inner.me) {
         Ok(Some(me)) => {
             ask(
+                inner,
                 conn,
                 &invite,
                 None,
@@ -1214,8 +1225,9 @@ async fn first_connection(
 ///
 /// The other device gets `REVERSE_WAIT` to take the request (a stream
 /// opened, the frame written) and `reply_wait` to answer it.
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 async fn ask(
+    inner: &Inner,
     conn: &Connection,
     secret: &[u8; SECRET_LEN],
     invite: Option<&[u8; SECRET_LEN]>,
@@ -1249,16 +1261,49 @@ async fn ask(
         .map_err(interrupted)?;
     // The stream stays open: its end is the confirmation (see `adopt`).
 
-    let reply: proto::PairResponse =
-        match read_frame_timeout(&mut recv, MAX_PAIR_FRAME, reply_wait).await {
+    let read = read_frame_timeout(&mut recv, MAX_PAIR_FRAME, reply_wait);
+    let reply: proto::PairResponse = tokio::select! {
+        r = read => match r {
             Ok(r) => r,
             Err(Error::Network(m)) if m.contains("timed out") => return Err(Error::PairingTimeout),
             Err(e) => return Err(interrupted(e)),
-        };
+        },
+        _ = lost(inner, conn) => {
+            return Err(Error::PairingInterrupted("lost the connection to the other device".into()));
+        }
+    };
     match PairStatus::try_from(reply.status).unwrap_or(PairStatus::Unspecified) {
         PairStatus::Accepted => Ok((send, recv, Some(reply))),
         PairStatus::Reversed => Ok((send, recv, None)),
         status => Err(status_error(status)),
+    }
+}
+
+/// Resolves once the other device has been silent long enough for the
+/// connection to count as lost (see `SILENCE_LOST`).
+async fn lost(inner: &Inner, conn: &Connection) {
+    const CHECK: Duration = Duration::from_millis(500);
+    let mut seen = conn.stats().udp_rx.datagrams;
+    let mut heard = tokio::time::Instant::now();
+    loop {
+        tokio::time::sleep(CHECK).await;
+        let now = conn.stats().udp_rx.datagrams;
+        if now != seen {
+            seen = now;
+            heard = tokio::time::Instant::now();
+            continue;
+        }
+        let quiet = heard.elapsed();
+        if quiet >= SILENCE_LOST
+            || (quiet >= SILENCE_LOST_NO_LINK && crate::ble_mgr::stranded(inner, conn))
+        {
+            info!(
+                peer = %DeviceId::from(conn.remote_id()).short(),
+                quiet_ms = quiet.as_millis() as u64,
+                "pairing: no sign of the other device; giving up"
+            );
+            return;
+        }
     }
 }
 

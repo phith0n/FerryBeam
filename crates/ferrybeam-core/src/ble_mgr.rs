@@ -179,6 +179,17 @@ fn on_ble(conn: &Connection) -> Option<bool> {
     Some(is_ble(path.remote_addr()))
 }
 
+/// Whether a connection can only go over Bluetooth and no link to the
+/// other device is up: nothing it sends gets there until a new link is
+/// made. (Also when it has no open path at all.)
+pub(crate) fn stranded(inner: &Inner, conn: &Connection) -> bool {
+    let paths = conn.paths();
+    if paths.iter().any(|p| !is_ble(p.remote_addr())) {
+        return false;
+    }
+    !inner.ble.has_link(&DeviceId::from(conn.remote_id()))
+}
+
 /// One message waiting to go out on a link, already cut into chunks.
 #[derive(Debug)]
 struct Out {
@@ -813,12 +824,13 @@ pub(crate) fn refresh(inner: &Inner) {
         })
         .collect();
     let tickets = ticket_keys(inner);
-    // Devices that introduced themselves and were members once (removed
-    // since): no grace for them.
+    // Devices that introduced themselves and were members until this
+    // refresh (just removed): no grace for them, their links go at once.
+    // A device removed before it introduced itself again is pairing anew
+    // and gets the grace like any other.
     let former: Vec<DeviceId> = intro_devices
         .into_iter()
-        .filter(|d| !ids.contains(d))
-        .filter(|d| inner.store.member(d).ok().flatten().is_some())
+        .filter(|d| !ids.contains(d) && known.contains_key(d))
         .collect();
     let mut inputs = blake3::Hasher::new();
     for (d, _) in &cands {
@@ -836,7 +848,9 @@ pub(crate) fn refresh(inner: &Inner) {
     let inputs: [u8; 32] = *inputs.finalize().as_bytes();
     // A device recognized through its introduction stays until it is a
     // member or the pairing has had all the time it can take, unless it
-    // was a member already (it has been removed).
+    // was a member until now (it has just been removed). A device removed
+    // earlier gets the time too: a new pairing brings it back
+    // (`core-api.md` 13), over Bluetooth as over a network.
     let intro_grace = inner.cfg.tuning.pairing_response_timeout
         + Duration::from_secs(30)
         + Duration::from_secs(30);

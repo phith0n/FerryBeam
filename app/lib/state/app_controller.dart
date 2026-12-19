@@ -899,9 +899,29 @@ class AppController extends ChangeNotifier {
   /// The add-device page closed: the codes it showed stop working.
   Future<void> voidPairingTickets() => backend.voidPairingTickets();
 
+  Future<void>? _pairing;
+
+  /// The pairing started with [pair] that has not ended yet. It goes on
+  /// when the "Add device" page closes; the page shows it again (and its
+  /// outcome) when it is opened before the pairing ends, instead of
+  /// letting a second one start and fail as "busy".
+  Future<void>? get pairingInProgress => _pairing;
+
   /// Pairs with the device whose code was scanned or pasted. Which of the
-  /// two moves to the other's devices is the core's business.
-  Future<void> pair(String ticket) async {
+  /// two moves to the other's devices is the core's business. While one
+  /// pairing runs, asking again returns that one.
+  Future<void> pair(String ticket) {
+    final running = _pairing;
+    if (running != null) return running;
+    final pairing = _pair(ticket);
+    _pairing = pairing;
+    pairing.whenComplete(() {
+      if (identical(_pairing, pairing)) _pairing = null;
+    }).ignore();
+    return pairing;
+  }
+
+  Future<void> _pair(String ticket) async {
     await backend.pair(ticket);
     await _reloadCircle();
     await _reloadAll(announce: false);

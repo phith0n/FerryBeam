@@ -883,6 +883,12 @@ abstract class L10n {
   /// **'Couldn’t connect to the other device. Make sure it is still on the Add device page, and connect both devices to the same Wi-Fi network, or bring them close together and turn on Bluetooth.'**
   String get pairJoinFailed;
 
+  /// No description provided for @pairJoinFailedBluetooth.
+  ///
+  /// In en, this message translates to:
+  /// **'This device is offline, so it looked for the other device over Bluetooth but couldn’t find it. Bring the two devices close together, make sure Bluetooth is on for both, and keep the other one on the Add device page.'**
+  String get pairJoinFailedBluetooth;
+
   /// No description provided for @pairRequestBody.
   ///
   /// In en, this message translates to:
@@ -946,8 +952,14 @@ abstract class L10n {
   /// No description provided for @errPairingInterrupted.
   ///
   /// In en, this message translates to:
-  /// **'Pairing wasn’t completed because the connection was lost. Try again.'**
+  /// **'The connection to the other device was lost, so pairing wasn’t completed. Keep the other device on the Add device page and try again.'**
   String get errPairingInterrupted;
+
+  /// No description provided for @errPairingInterruptedBluetooth.
+  ///
+  /// In en, this message translates to:
+  /// **'The Bluetooth connection to the other device was lost, so pairing wasn’t completed. Bring the two devices closer together and try again.'**
+  String get errPairingInterruptedBluetooth;
 
   /// No description provided for @errAlreadyPaired.
   ///
@@ -964,7 +976,7 @@ abstract class L10n {
   /// No description provided for @errPairingBusy.
   ///
   /// In en, this message translates to:
-  /// **'The device is busy. Try again later.'**
+  /// **'Another attempt to add a device is still in progress. Wait a few seconds, then try again.'**
   String get errPairingBusy;
 
   /// No description provided for @errNotMember.

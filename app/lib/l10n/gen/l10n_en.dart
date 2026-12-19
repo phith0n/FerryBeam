@@ -520,6 +520,10 @@ class L10nEn extends L10n {
       'Couldn’t connect to the other device. Make sure it is still on the Add device page, and connect both devices to the same Wi-Fi network, or bring them close together and turn on Bluetooth.';
 
   @override
+  String get pairJoinFailedBluetooth =>
+      'This device is offline, so it looked for the other device over Bluetooth but couldn’t find it. Bring the two devices close together, make sure Bluetooth is on for both, and keep the other one on the Add device page.';
+
+  @override
   String get pairRequestBody =>
       'Allow only if you just pasted this device’s pairing code on that device yourself.';
 
@@ -560,7 +564,11 @@ class L10nEn extends L10n {
 
   @override
   String get errPairingInterrupted =>
-      'Pairing wasn’t completed because the connection was lost. Try again.';
+      'The connection to the other device was lost, so pairing wasn’t completed. Keep the other device on the Add device page and try again.';
+
+  @override
+  String get errPairingInterruptedBluetooth =>
+      'The Bluetooth connection to the other device was lost, so pairing wasn’t completed. Bring the two devices closer together and try again.';
 
   @override
   String get errAlreadyPaired => 'These two devices are already paired.';
@@ -570,7 +578,8 @@ class L10nEn extends L10n {
       'Both devices are already paired with other devices. Remove one of them first, then add it.';
 
   @override
-  String get errPairingBusy => 'The device is busy. Try again later.';
+  String get errPairingBusy =>
+      'Another attempt to add a device is still in progress. Wait a few seconds, then try again.';
 
   @override
   String get errNotMember => 'That device is no longer in your device list.';

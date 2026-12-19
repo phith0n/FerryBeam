@@ -3607,7 +3607,50 @@ void main() {
       );
 
       await tryToAdd('pairing_busy');
-      expect(find.text('The device is busy. Try again later.'), findsOneWidget);
+      expect(
+        find.textContaining('Another attempt to add a device is still'),
+        findsOneWidget,
+      );
+      await h.close(tester);
+    });
+
+    testWidgets('a pairing goes on when the page is closed: opened again, the '
+        'page shows it under way and then why it failed', (tester) async {
+      final h = await pumpApp(
+        tester,
+        tab: 1,
+        size: const Size(420, 900),
+        desktop: false,
+      );
+      h.backend.pairError = 'pairing_interrupted';
+      h.backend.pairDelay = const Duration(seconds: 3);
+      await openAddDevice(tester);
+      await tester.enterText(
+        find.byType(TextField),
+        'ferrybeam:pair:AAAAAAAAAAAAAAAAAAAAAAAA',
+      );
+      await tester.pump();
+      await tester.ensureVisible(find.text('Add'));
+      await tester.tap(find.text('Add'));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('join-progress')), findsOneWidget);
+      await tester.pageBack();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byType(AddDeviceView), findsNothing);
+      expect(h.controller.pairingInProgress, isNotNull);
+
+      await openAddDevice(tester);
+      expect(find.byKey(const ValueKey('join-progress')), findsOneWidget);
+      expect(find.text('Add'), findsNothing);
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('join-progress')), findsNothing);
+      expect(
+        find.textContaining('The connection to the other device was lost'),
+        findsOneWidget,
+      );
+      expect(h.controller.pairingInProgress, isNull);
       await h.close(tester);
     });
 
@@ -3672,6 +3715,7 @@ void main() {
       await openAddDevice(tester);
       expect(find.byKey(const ValueKey('pair-invite-offline')), findsNothing);
 
+      h.backend.pairError = 'pairing_unreachable';
       await tester.enterText(
         find.byType(TextField),
         'ferrybeam:pair:AAAAAAAAAAAAAAAAAAAAAAAA',
@@ -3684,7 +3728,13 @@ void main() {
       expect(find.textContaining('This device is offline'), findsNothing);
       expect(find.byKey(const ValueKey('join-progress')), findsOneWidget);
       await tester.pump(const Duration(seconds: 1));
-      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump();
+      // Bluetooth was the only way: a failure to find the other device
+      // says to bring the two close, with Bluetooth on.
+      expect(
+        find.textContaining('looked for the other device over Bluetooth'),
+        findsOneWidget,
+      );
       await h.close(tester);
     });
   });

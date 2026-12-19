@@ -463,6 +463,10 @@ class L10nZh extends L10n {
       '无法连接另一台设备。请确认该设备仍停留在“添加设备”页面，并将两台设备连接到同一 Wi-Fi，或靠近并打开蓝牙。';
 
   @override
+  String get pairJoinFailedBluetooth =>
+      '这台设备没有联网，只能用蓝牙寻找另一台设备，但没有找到。请让两台设备靠近，确认两边都打开了蓝牙，并让另一台设备停留在“添加设备”页面。';
+
+  @override
   String get pairRequestBody => '仅当你刚刚在该设备上粘贴了此设备的配对码时，才选择“允许”。';
 
   @override
@@ -493,7 +497,12 @@ class L10nZh extends L10n {
   String get errPairingTimeout => '另一台设备未响应。请在该设备上选择“允许”，然后重试。';
 
   @override
-  String get errPairingInterrupted => '连接中断，配对未完成。请重试。';
+  String get errPairingInterrupted =>
+      '和另一台设备的连接断开了，配对没有完成。请让另一台设备停留在“添加设备”页面，再试一次。';
+
+  @override
+  String get errPairingInterruptedBluetooth =>
+      '和另一台设备的蓝牙连接断开了，配对没有完成。请让两台设备靠近一些，再试一次。';
 
   @override
   String get errAlreadyPaired => '这两台设备已配对。';
@@ -502,7 +511,7 @@ class L10nZh extends L10n {
   String get errBothPaired => '两台设备已分别与其他设备配对。请先移除其中一台，再添加。';
 
   @override
-  String get errPairingBusy => '设备正忙，请稍后重试。';
+  String get errPairingBusy => '还有一次添加设备在进行中，请等几秒再试。';
 
   @override
   String get errNotMember => '该设备已不在你的设备列表中。';

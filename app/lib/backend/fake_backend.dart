@@ -99,6 +99,9 @@ class FakeBackend implements FerryBeamBackend {
   /// When set, [pair] fails with this error code (tests).
   String? pairError;
 
+  /// How long [pair] takes (tests).
+  Duration pairDelay = const Duration(milliseconds: 900);
+
   /// Last registration passed to [setPushToken] (`<provider>:<token>`);
   /// lets tests assert the wiring.
   String? pushToken;
@@ -225,7 +228,7 @@ class FakeBackend implements FerryBeamBackend {
         'This is not a FerryBeam pairing ticket.',
       );
     }
-    await Future<void>.delayed(const Duration(milliseconds: 900));
+    await Future<void>.delayed(pairDelay);
     final error = pairError;
     if (error != null) {
       throw BackendException(error, 'pairing failed: $error');
