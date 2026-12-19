@@ -127,11 +127,11 @@ JSON 请求里不认识的字段会被忽略（向前兼容）。Base64 一律�
 
 ### 2.1 `PUT /v1/device`
 
-请求体：`{"platform": "<字符串>", "push": {"provider": "fcm", "token": "<令牌>"} | null, "allow": ["<公钥>", …]}`。
+请求体：`{"platform": "<字符串>", "push": {"provider": "fcm", "token": "<令牌>"} | {"provider": "apns" | "apns-sandbox", "token": "<十六进制>", "topic": "<Bundle ID>"} | null, "allow": ["<公钥>", …]}`。
 
 - **整体替换**：每次都要带完整状态。`push: null`（或省略）会清掉已存的推送令牌，`allow` 整体替换旧名单。
 - `platform`：服务端只存不解释，接受 1–32 个 `a-z 0-9 _ -` 字符（规格列的六个值都满足；将来新增平台不需要升级服务端）。
-- `push.provider` 只接受 `fcm`；`push.token` 为 1–4096 字节且不含空白字符。
+- `push.provider` 接受 `fcm`、`apns`（正式环境）、`apns-sandbox`（开发环境：用开发描述文件签名的包）；`push.token` 为 1–4096 字节且不含空白字符。APNs 的令牌必须是十六进制（它会出现在发往 Apple 的请求路径里），并且必须带 `topic`（应用的 Bundle ID，1–255 个字母、数字、`.`、`-`）；FCM 的 `topic` 被忽略。（2026-11-20 加入 APNs，线上格式新增两个 provider 取值和 `topic` 字段。）
 - `allow` 去重后最多 64 项（可配置），把自己写进去会被忽略、不占名额。
 - 响应里的 `limits` 是服务端实际生效的限额：`max_envelope_bytes`、`max_mailbox_bytes`、`mailbox_ttl_secs`、`max_allow_entries`。
 
@@ -153,11 +153,11 @@ JSON 请求里不认识的字段会被忽略（向前兼容）。Base64 一律�
 
 ### 2.4 `POST /v1/wake/{recipient}`
 
-404 / 403 的判断与投递相同。不存任何东西。`queued` 为真表示接收方有推送令牌、服务端配置了 FCM 且推送已入队；为假表示没东西可唤醒（仍然是 202）。唤醒另有一个更严的按发送设备限速（默认每分钟 6 次）。
+404 / 403 的判断与投递相同。不存任何东西。`queued` 为真表示接收方有推送令牌、服务端配置了该令牌所属的推送服务（FCM 或 APNs）且推送已入队；为假表示没东西可唤醒（仍然是 202）。唤醒另有一个更严的按发送设备限速（默认每分钟 6 次）。
 
 ## 3. 推送（规格 7.3）
 
-- 发送器是一个接口（`push::PushSender`）。配置了 `push.fcm.service_account_file` 时用 FCM，否则用空实现（只在 debug 级别记一行日志），其余功能照常。
+- 发送器是一个接口（`push::PushSender`）。按令牌所属的服务分派：配置了 `push.fcm.service_account_file` 时 FCM 令牌走 FCM，配置了 `push.apns.key_file` 时 APNs 令牌走 APNs（3.1 节）；没配置的服务用空实现（只在 debug 级别记一行日志），其余功能照常。
 - 推送在后台队列里发送（默认队列 1024、并发 16），请求处理从不等待 FCM；队列满时丢弃推送并记警告（信封仍在信箱里）。
 - FCM HTTP v1 流程：服务账号 JSON → RS256 签名的 JWT（`iss`=`client_email`，`scope`=`https://www.googleapis.com/auth/firebase.messaging`，`aud`=`token_uri`，有效期 3600 秒）→ `POST token_uri` 换访问令牌（缓存到过期前 2 分钟，并发时只换一次）→ `POST {api_base}/v1/projects/{project_id}/messages:send`。
 - 消息体（数据消息，值全是字符串）：
@@ -171,6 +171,47 @@ JSON 请求里不认识的字段会被忽略（向前兼容）。Base64 一律�
   `p` 只在 `mail` 且 Base64 文本不超过 3000 字符（即信封不超过 2250 字节）时出现。`ttl`：`mail` 默认 86400 秒，`wake` 默认 300 秒（规格没规定，可配置）。
 - 错误处理：429 / 5xx / 网络错误最多试 3 次；401 丢弃缓存的访问令牌后重试；**只有** FCM 明确返回错误码 `UNREGISTERED` 或 `SENDER_ID_MISMATCH` 时才清除该设备的推送令牌（并且只在数据库里还是同一个令牌时清除）。不带错误码的 404、`INVALID_ARGUMENT`、凭证错误都不清令牌——以免我们自己配错项目时把所有用户的令牌清光。
 - **未对真实 FCM 验证**。上面的流程只对着测试里的模拟 Google 服务端跑过（模拟端会用公钥校验 JWT 签名、检查各声明和请求格式）。真实环境里 `android.priority` 的取值写法、错误响应里 `details[].errorCode` 的实际形状，都要等有真实凭证后确认。
+
+### 3.1 APNs（iPhone，2026-11-20）
+
+代码在 `crates/ferrybeam-server/src/push/apns.rs`，测试 `tests/apns.rs`（模拟 Apple 的 HTTP/2 服务端，会校验 JWT 签名和各请求头）。
+
+- **鉴权**：基于令牌。`.p8` 密钥（PKCS#8 的 P-256 私钥）签 ES256 JWT：头 `{"alg":"ES256","kid":<Key ID>}`，声明 `{"iss":<Team ID>,"iat":<当前秒>}`。
+  同一个 JWT 用 50 分钟（Apple 接受一小时内的，且不许 20 分钟内换新）；收到 `403 ExpiredProviderToken` 时立刻换新并重试。
+- **请求**：只用 HTTP/2（TLS 里协商 `h2`）。`POST {主机}/3/device/<设备令牌>`，请求头 `authorization: bearer <JWT>`、`apns-topic: <Bundle ID>`、
+  `apns-push-type`、`apns-priority`、`apns-expiration`（当前时间 + TTL 秒）。
+  主机按设备登记的 provider 选：`apns` → `https://api.push.apple.com`，`apns-sandbox` → `https://api.sandbox.push.apple.com`。
+  `topic` 是设备登记时带上的自己的 Bundle ID，必须在 `push.apns.bundle_ids` 里（默认 `app.ferrybeam`、`app.ferrybeam.dev`），否则不发。
+- **两种消息**：
+
+  ```json
+  mail（apns-push-type: alert，priority 10，TTL 默认 86400 秒）：
+  {"aps": {"alert": {"loc-key": "notify.hidden"}, "mutable-content": 1, "category": "app.ferrybeam.item"},
+   "t": "mail", "from": "<发送方公钥>", "p": "<信封 Base64>"}
+
+  wake（apns-push-type: background，priority 5，TTL 默认 300 秒）：
+  {"aps": {"content-available": 1}, "t": "wake", "from": "<发送方公钥>"}
+  ```
+
+  `t` / `from` / `p` 与 FCM 的 data 相同（`p` 的规则也相同，最大的内嵌信封连同其余字段约 3.2 KB，低于 APNs 的 4 KB 上限；万一超过就去掉 `p`）。
+  `mail` 的提示文字只是应用里的一个字符串键（"收到新内容" / "New item"），真正显示什么由应用的通知服务扩展决定：它用内嵌的信封解密出
+  "发送设备名：文字开头"，做不到时保留这句通用文字（见 `docs/ios.md` 第 4 步）。
+- **错误处理**：`410`（Unregistered）和 `400 BadDeviceToken` 清除该设备的令牌（同样只在数据库里还是同一个令牌时）；
+  `400 DeviceTokenNotForTopic` 等其他 4xx、`403 InvalidProviderToken` 不清令牌（可能是我们自己配错了）；`429`、`5xx`、网络错误最多试 3 次。
+- **存储**：不改表结构。`devices.push_provider` 列对 APNs 存 `apns:<topic>` 或 `apns-sandbox:<topic>`，FCM 仍存 `fcm`。
+- **未对真实 APNs 验证**（还没有 `.p8` 密钥）。
+
+**机主要做的事（拿到推送之前必须）**：
+
+1. 登录 developer.apple.com → Certificates, Identifiers & Profiles → **Keys** → "+"。名字随意（如 "FerryBeam APNs"），勾选
+   **Apple Push Notifications service (APNs)**，环境选 **Sandbox & Production**，Continue → Register。
+2. 页面上记下 **Key ID**（10 个字符），点 Download 下载 `AuthKey_<Key ID>.p8`。**只能下载一次**，丢了只能作废重建；
+   不要放进仓库（`.gitignore` 已忽略 `AuthKey_*.p8`），离线备份一份。
+3. 部署时（用 `deploy/` 的 compose）：把文件放到服务器的 `deploy/secrets/`（`chmod 644`），`.env` 加
+   `APNS_KEY_FILE=/secrets/AuthKey_<Key ID>.p8` 和 `APNS_KEY_ID=<Key ID>`，`docker compose up -d server`。
+   不用 compose 时对应的配置键是 `push.apns.key_file`、`push.apns.key_id`（环境变量 `FERRYBEAM__PUSH__APNS__KEY_FILE`、`…__KEY_ID`）；
+   `team_id` 默认就是 365SB2575S。
+4. 启动日志里 `push sender ready push=apns`（同时配了 FCM 是 `fcm+apns`）表示已生效。`--check` 会打印配置。
 
 ## 4. 中转回调 `POST /internal/relay-auth`
 
@@ -293,6 +334,7 @@ impl RequestSigner for IrohSigner {
 | `[relay]` | `auth_token`（空 = 回调一律拒绝） |
 | `[push]` | `queue_size`（1024）、`concurrency`（16） |
 | `[push.fcm]` | `service_account_file`（空 = 不推送）、`api_base`、`timeout_secs`（10）、`mail_ttl_secs`（86400）、`wake_ttl_secs`（300） |
+| `[push.apns]` | `key_file`（空 = 不发 APNs）、`key_id`、`team_id`（`365SB2575S`）、`bundle_ids`（`["app.ferrybeam", "app.ferrybeam.dev"]`）、`production_base`、`sandbox_base`、`timeout_secs`（10）、`mail_ttl_secs`（86400）、`wake_ttl_secs`（300） |
 | `[log]` | `level`（`info`）、`format`（`text` 或 `json`） |
 
 存储是单个 SQLite 文件（WAL 模式，会有 `-wal`、`-shm` 两个伴随文件）。四张表：`devices`、`allow`、`mailbox`、`nonces`。
@@ -382,7 +424,7 @@ impl RequestSigner for IrohSigner {
 - 只有一个方向：`iroh-relay` → `ferrybeam-server`。中转配置里 `access.http.url = "http://ferrybeam-server:8081/internal/relay-auth"`（同一个容器网络里用服务名，明文 HTTP 即可；主机名和端口要与 `server.internal_listen` 对上）。
 - 两边用同一个共享秘密：服务端的 `FERRYBEAM__RELAY__AUTH_TOKEN`（即 `relay.auth_token`）= 中转的 `IROH_RELAY_HTTP_BEARER_TOKEN`。
 - 启动顺序：先起 `ferrybeam-server` 并等它健康，再起中转。服务端不可达期间中转拒绝所有新连接（失败即拒绝）。
-- `ferrybeam-server` 不访问中转。它的对外访问只有 FCM：`oauth2.googleapis.com` 和 `fcm.googleapis.com` 的 443 端口。
+- `ferrybeam-server` 不访问中转。它的对外访问只有推送服务：FCM 的 `oauth2.googleapis.com`、`fcm.googleapis.com`，APNs 的 `api.push.apple.com`、`api.sandbox.push.apple.com`，都是 443 端口。
 
 ### 10.4 必须由部署者提供的东西
 
@@ -393,6 +435,7 @@ impl RequestSigner for IrohSigner {
 | Let's Encrypt 联系邮箱 | 中转配置的 `[tls] contact` |
 | 接口域名的 TLS 证书 | 由反向代理负责（自动签发或手工提供） |
 | Firebase 服务账号 JSON（可选） | FCM 推送；没有就不推送，其余功能正常 |
+| APNs 密钥 `AuthKey_<Key ID>.p8` 和 Key ID（可选） | iPhone 推送（3.1 节）；没有就不推送，其余功能正常 |
 | 设备总数上限 `MAX_DEVICES` / `limits.max_devices` | **必须设置**：默认 0 = 不限，任何人都能登记并使用中转（见第 5 节的提醒） |
 | 防火墙放行 | TCP 80、443，UDP 7842，以及接口对外的端口 |
 
@@ -410,10 +453,10 @@ impl RequestSigner for IrohSigner {
 
 1. **任何人都能登记设备。** 没有账号体系，只要会按 7.1 签名（协议是公开的），随便生成一把密钥就能 `PUT /v1/device`，登记成功就能通过中转回调使用中转。所以"访问控制"实际只挡得住不知道本协议的客户端。现有的缓解只有：按 IP 限速、`max_devices` 总量上限（默认不限，**自建或小范围部署建议设上**）、180 天不活跃自动注销、中转自身的每连接 128 KiB/s。要真正解决需要账号或设备证明（如 Play Integrity），超出第一期范围。
 2. **中转限速是按连接的，不是按设备或按 IP 的。** 一个人可以开很多密钥、很多连接来叠加带宽。上游的新连接速率限制在 1.4.1 里没有实现。中转没有流量总量上限（规格 7.4 也说了第一期没有每日限量）。
-3. **推送轰炸。** 在接收方 `allow` 里的设备可以用投递（每封信一条推送）和唤醒来消耗对方电量和我们的 FCM 配额。上限是按设备限速（每分钟 300 次请求）、信箱 1 MB、唤醒每分钟 6 次。`allow` 之外的设备做不到。被移出圈的设备要等接收方重新 `PUT /v1/device` 之后才失去投递权。
+3. **推送轰炸。** 在接收方 `allow` 里的设备可以用投递（每封信一条推送）和唤醒来消耗对方电量和我们的 FCM / APNs 配额。上限是按设备限速（每分钟 300 次请求）、信箱 1 MB、唤醒每分钟 6 次。`allow` 之外的设备做不到。被移出圈的设备要等接收方重新 `PUT /v1/device` 之后才失去投递权。
 4. **服务端能看到的元数据。** 谁给谁在什么时间投递了多大的信封、每台设备的 `allow` 名单（即圈的成员关系）、IP 地址、推送令牌。内容看不到。另外信封 id 是全局递增的，客户端能由此估计全服务器的投递总量。
 5. **404 与 403 的区别可以用来探测某个公钥是否已登记**（规格要求区分这两个错误码）。公钥是随机的，无法枚举，只能验证已知的公钥。
-6. **内嵌进推送的信封会经过 Google。** 信封是端到端加密的，但规格已注明没有前向保密。
+6. **内嵌进推送的信封会经过 Google 或 Apple。** 信封是端到端加密的，但规格已注明没有前向保密。
 7. **按 IP 限速依赖部署配置。** 反向代理后面如果没配 `trusted_proxy_header` / `trusted_proxies`，所有用户会被当成同一个 IP 一起限速；配成信任过宽的网段则可以被伪造请求头绕过。
 8. **`/internal/relay-auth` 暴露到公网的后果**：只是多一个需要令牌的接口，令牌比较是常数时间的，但没有对它做限速。用 `internal_listen` 把它放到内网监听可以彻底避免。
 9. **慢速连接。** 每个请求有 30 秒总超时（包含读请求体），但请求头阶段的慢速攻击和最大连接数要靠前面的反向代理挡。
@@ -435,6 +478,7 @@ impl RequestSigner for IrohSigner {
 未验证：
 
 - 真实 FCM：令牌交换、`messages:send` 的请求格式和错误响应形状，都只对着模拟服务端测过。
+- 真实 APNs：JWT、请求头、两种消息的格式和错误响应，都只对着模拟服务端测过（3.1 节）。
 - 容器：镜像构建、compose 编排、Linux 下的编译与运行。
 - `iroh-relay` 的生产模式：Let's Encrypt 签发、HTTPS、QUIC 地址发现。只验证了 `--dev` 明文模式下的限速配置加载和访问回调。**限速的实际效果（是否真的把流量压到 128 KiB/s）没有测量**，只确认了配置值被中转正确读取。
 - 真实进程上的 SIGTERM / Ctrl+C 优雅关闭（逻辑有进程内测试）。

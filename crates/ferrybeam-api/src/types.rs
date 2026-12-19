@@ -199,12 +199,20 @@ impl<'de> Deserialize<'de> for Platform {
     }
 }
 
-/// Push provider. Only FCM exists in phase one.
+/// Push provider.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
 pub enum PushProvider {
     /// Firebase Cloud Messaging (HTTP v1).
+    #[serde(rename = "fcm")]
     Fcm,
+    /// Apple Push Notification service, production environment (App Store
+    /// and TestFlight builds).
+    #[serde(rename = "apns")]
+    Apns,
+    /// Apple Push Notification service, development environment (builds
+    /// signed with a development profile: `aps-environment = development`).
+    #[serde(rename = "apns-sandbox")]
+    ApnsSandbox,
 }
 
 impl PushProvider {
@@ -212,17 +220,40 @@ impl PushProvider {
     pub fn as_str(&self) -> &'static str {
         match self {
             PushProvider::Fcm => "fcm",
+            PushProvider::Apns => "apns",
+            PushProvider::ApnsSandbox => "apns-sandbox",
         }
+    }
+
+    /// Parses the wire representation.
+    pub fn parse(s: &str) -> Option<PushProvider> {
+        match s {
+            "fcm" => Some(PushProvider::Fcm),
+            "apns" => Some(PushProvider::Apns),
+            "apns-sandbox" => Some(PushProvider::ApnsSandbox),
+            _ => None,
+        }
+    }
+
+    /// Whether this is one of the two APNs environments.
+    pub fn is_apns(&self) -> bool {
+        matches!(self, PushProvider::Apns | PushProvider::ApnsSandbox)
     }
 }
 
-/// A push registration: `{"provider": "fcm", "token": "..."}`.
+/// A push registration: `{"provider": "fcm", "token": "..."}`, or for APNs
+/// `{"provider": "apns" | "apns-sandbox", "token": "<hex>", "topic": "<bundle id>"}`.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PushRegistration {
     /// Which push service the token belongs to.
     pub provider: PushProvider,
     /// The provider's registration token. Treat as a secret: never log it in full.
+    /// For APNs: the device token as hex.
     pub token: String,
+    /// APNs only: the app's bundle identifier (the `apns-topic`); the server
+    /// sends only to topics it is configured for. Absent for FCM.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
 }
 
 impl PushRegistration {
@@ -231,6 +262,21 @@ impl PushRegistration {
         PushRegistration {
             provider: PushProvider::Fcm,
             token: token.into(),
+            topic: None,
+        }
+    }
+
+    /// Shorthand for an APNs registration; `sandbox` selects the development
+    /// environment.
+    pub fn apns(token: impl Into<String>, topic: impl Into<String>, sandbox: bool) -> Self {
+        PushRegistration {
+            provider: if sandbox {
+                PushProvider::ApnsSandbox
+            } else {
+                PushProvider::Apns
+            },
+            token: token.into(),
+            topic: Some(topic.into()),
         }
     }
 }
@@ -240,6 +286,7 @@ impl fmt::Debug for PushRegistration {
         f.debug_struct("PushRegistration")
             .field("provider", &self.provider)
             .field("token", &redact_token(&self.token))
+            .field("topic", &self.topic)
             .finish()
     }
 }
@@ -559,7 +606,7 @@ mod tests {
 
         // An unknown provider is an error, an unknown platform is preserved.
         assert!(serde_json::from_str::<RegisterDeviceRequest>(
-            r#"{"platform":"cli","push":{"provider":"apns","token":"t"}}"#
+            r#"{"platform":"cli","push":{"provider":"mipush","token":"t"}}"#
         )
         .is_err());
         let other: RegisterDeviceRequest =
@@ -598,6 +645,27 @@ mod tests {
             wake.to_data_pairs(),
             vec![("t", "wake".to_string()), ("from", HEX.to_string())]
         );
+    }
+
+    #[test]
+    fn apns_registration_shape() {
+        let reg = PushRegistration::apns("ab01", "app.ferrybeam", true);
+        let json = serde_json::to_string(&reg).unwrap();
+        assert_eq!(
+            json,
+            r#"{"provider":"apns-sandbox","token":"ab01","topic":"app.ferrybeam"}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<PushRegistration>(&json).unwrap(),
+            reg
+        );
+        for p in [
+            PushProvider::Fcm,
+            PushProvider::Apns,
+            PushProvider::ApnsSandbox,
+        ] {
+            assert_eq!(PushProvider::parse(p.as_str()), Some(p));
+        }
     }
 
     #[test]

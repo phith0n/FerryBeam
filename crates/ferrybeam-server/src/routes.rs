@@ -89,6 +89,23 @@ pub async fn put_device(
                 "push.token must be 1-{MAX_PUSH_TOKEN_BYTES} bytes without whitespace"
             )));
         }
+        if push.provider.is_apns() {
+            // The token goes into the request path to Apple: hex only.
+            if !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(ApiError::bad_request("an APNs push.token must be hex"));
+            }
+            let topic_ok = push.topic.as_deref().is_some_and(|t| {
+                !t.is_empty()
+                    && t.len() <= 255
+                    && t.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+            });
+            if !topic_ok {
+                return Err(ApiError::bad_request(
+                    "an APNs push needs a topic: the app's bundle identifier",
+                ));
+            }
+        }
     }
     let mut allow = request.allow;
     allow.sort_unstable();
@@ -108,6 +125,7 @@ pub async fn put_device(
         push: request.push.map(|p| PushTarget {
             provider: p.provider,
             token: p.token,
+            topic: p.topic.filter(|_| p.provider.is_apns()),
         }),
         allow,
     };
@@ -280,12 +298,13 @@ pub async fn wake(
         WakeOutcome::Allowed(target) => {
             let queued = match target {
                 Some(target) => {
+                    let delivers = state.push.delivers(&target);
                     let accepted = state.push.enqueue(PushMessage::new(
                         recipient,
                         target,
                         PushPayload::wake(sender),
                     ));
-                    accepted && state.push.delivers()
+                    accepted && delivers
                 }
                 None => false,
             };
