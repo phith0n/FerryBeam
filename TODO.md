@@ -47,7 +47,6 @@ Store and distribution:
 - [ ] Android: decide whether Android needs background push (FCM client + Firebase project; the server side exists but has never run against real Google)
 - [ ] Windows: code-signing certificate for the app and its installer (until then SmartScreen warns on download)
 - [ ] Update signing key: keep an offline backup of the private key ([releasing.md](docs/development/releasing.md#update-manifest))
-- [ ] Download site: once the update check is on `main` and before the next release, sign the current `latest.json` by hand and upload it ([releasing.md](docs/development/releasing.md#update-manifest), "Signing by hand"); the publish job stops until the site has a signed one
 - [ ] Windows: the first release after the update check ships, update an installed copy with "Update" on a real PC (the installer's `/RELAUNCH=1` has never been compiled or run), and confirm the pairings and messages are still there
 - [ ] Website: the privacy policy should say that the apps ask the download site for the newest version
 - [ ] macOS: decide on the Mac App Store, which requires App Sandbox (the app is not sandboxed today)
