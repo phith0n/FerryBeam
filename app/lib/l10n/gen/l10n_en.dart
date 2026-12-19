@@ -425,6 +425,14 @@ class L10nEn extends L10n {
       'Can’t connect. Make sure FerryBeam is open on that device and it is online, or nearby with Bluetooth on.';
 
   @override
+  String get routeRelayDetailWeb =>
+      'Connected through a server. A browser always connects this way, so files move more slowly than between the apps.';
+
+  @override
+  String get routeOfflineDetailWeb =>
+      'Can’t connect. A browser can be reached only while the FerryBeam web page is open in it and it is online.';
+
+  @override
   String get useRelay => 'Send now (slower)';
 
   @override
@@ -1152,6 +1160,9 @@ class L10nEn extends L10n {
 
   @override
   String get platformCli => 'Command-line program';
+
+  @override
+  String get platformWeb => 'Web browser';
 
   @override
   String get detailStatus => 'Connection';

@@ -385,6 +385,12 @@ class L10nZh extends L10n {
   String get routeOfflineDetail => '无法连接。请确认该设备已打开 FerryBeam 并已联网，或在附近且已打开蓝牙。';
 
   @override
+  String get routeRelayDetailWeb => '通过服务器连接。网页浏览器始终这样连接，传输文件比应用之间慢。';
+
+  @override
+  String get routeOfflineDetailWeb => '无法连接。只有在该浏览器中打开 FerryBeam 网页并已联网时才能连接。';
+
+  @override
   String get useRelay => '立即传输（较慢）';
 
   @override
@@ -1043,6 +1049,9 @@ class L10nZh extends L10n {
 
   @override
   String get platformCli => '命令行程序';
+
+  @override
+  String get platformWeb => '网页浏览器';
 
   @override
   String get detailStatus => '连接状态';

@@ -10,8 +10,9 @@ import 'relay_limits.dart';
 /// In-memory [FerryBeamBackend] for UI development, demos and widget tests.
 ///
 /// It behaves like the user's devices under the point-to-point model of
-/// docs/architecture/messaging.md: this one and up to three others ([otherDevices]:
-/// a phone, a laptop on a slow line, a home server that is offline). Every
+/// docs/architecture/messaging.md: this one and up to four others ([otherDevices]:
+/// a phone, a laptop on a slow line, a home server that is offline, a
+/// browser with the web version open). Every
 /// message names the devices it was sent to and keeps a delivery state per
 /// device; downloads advance on a timer at a speed that depends on the path,
 /// and the relay policy is enforced the way the core does, so every state
@@ -27,7 +28,7 @@ class FakeBackend implements FerryBeamBackend {
     this.chinese = false,
     this.otherDevices = 3,
     DateTime Function()? clock,
-  }) : assert(otherDevices >= 0 && otherDevices <= 3),
+  }) : assert(otherDevices >= 0 && otherDevices <= 4),
        _clock = clock ?? DateTime.now;
 
   final DevicePlatform selfPlatform;
@@ -38,7 +39,8 @@ class FakeBackend implements FerryBeamBackend {
   final bool chinese;
 
   /// How many of the seeded other devices exist: 1 = the phone only, 2 =
-  /// the phone and the laptop, 3 = also the home server.
+  /// the phone and the laptop, 3 = also the home server, 4 = also a browser
+  /// (the web version, on the relay like every web device).
   final int otherDevices;
   final DateTime Function() _clock;
 
@@ -50,6 +52,8 @@ class FakeBackend implements FerryBeamBackend {
       '6c0d4a7e1f2b39c85a6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d';
   static const nasId =
       '15e7c3a9d0b24f68a7c1e5d9b3f20846ac7e19d5b08f3a6c2e4d7b90f1a35c68';
+  static const webId =
+      'd4a8e2c6b0f94173a5e9c3d7b1f50827ce4a91f6d3b08e2a5c7f1d9b3e60a4c2';
 
   /// Simulated throughput per path, bytes per second.
   static const directRate = 14 * 1024 * 1024;
@@ -1324,6 +1328,7 @@ class FakeBackend implements FerryBeamBackend {
     final hasPhone = otherDevices >= 1;
     final hasLaptop = otherDevices >= 2;
     final hasNas = otherDevices >= 3;
+    final hasWeb = otherDevices >= 4;
     // The "other" everyday device is whichever kind this one is not.
     if (hasPhone) {
       _addMember(
@@ -1358,6 +1363,17 @@ class FakeBackend implements FerryBeamBackend {
       );
       _members[nasId] = _members[nasId]!.copyWith(
         lastSeen: now.subtract(const Duration(hours: 3, minutes: 12)),
+      );
+    }
+    if (hasWeb) {
+      // A browser has no local network path: always on the relay.
+      _addMember(
+        DeviceInfo(
+          id: webId,
+          name: chinese ? '图书馆的浏览器' : 'Library browser',
+          platform: DevicePlatform.web,
+        ),
+        PeerConnection.relay,
       );
     }
 
@@ -1568,6 +1584,17 @@ class FakeBackend implements FerryBeamBackend {
         zh ? '昨晚的备份做完了吗？' : "Did last night's backup finish?",
         to: [nasId],
         states: {nasId: DeliveryState.sent},
+      );
+    }
+
+    // The browser: a note typed on the library's computer.
+    if (hasWeb) {
+      text(
+        webId,
+        ago(hours: 1, minutes: 15),
+        zh
+            ? '借书证号 2026-0417，还书日期 12 月 3 日'
+            : 'Library card 2026-0417, books due Dec 3',
       );
     }
 

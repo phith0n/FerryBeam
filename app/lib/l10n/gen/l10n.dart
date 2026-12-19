@@ -751,6 +751,18 @@ abstract class L10n {
   /// **'Can’t connect. Make sure FerryBeam is open on that device and it is online, or nearby with Bluetooth on.'**
   String get routeOfflineDetail;
 
+  /// No description provided for @routeRelayDetailWeb.
+  ///
+  /// In en, this message translates to:
+  /// **'Connected through a server. A browser always connects this way, so files move more slowly than between the apps.'**
+  String get routeRelayDetailWeb;
+
+  /// No description provided for @routeOfflineDetailWeb.
+  ///
+  /// In en, this message translates to:
+  /// **'Can’t connect. A browser can be reached only while the FerryBeam web page is open in it and it is online.'**
+  String get routeOfflineDetailWeb;
+
   /// No description provided for @useRelay.
   ///
   /// In en, this message translates to:
@@ -1902,6 +1914,12 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'Command-line program'**
   String get platformCli;
+
+  /// No description provided for @platformWeb.
+  ///
+  /// In en, this message translates to:
+  /// **'Web browser'**
+  String get platformWeb;
 
   /// No description provided for @detailStatus.
   ///

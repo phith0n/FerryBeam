@@ -10,6 +10,7 @@ IconData platformIconData(DevicePlatform platform) => switch (platform) {
   DevicePlatform.android => Icons.smartphone_outlined,
   DevicePlatform.ios => Icons.phone_iphone_outlined,
   DevicePlatform.cli => Icons.terminal_outlined,
+  DevicePlatform.web => Icons.language_outlined,
 };
 
 class PlatformIcon extends StatelessWidget {

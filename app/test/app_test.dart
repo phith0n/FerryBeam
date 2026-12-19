@@ -3048,6 +3048,39 @@ void main() {
   });
 
   group('devices', () {
+    testWidgets('a web device: globe, "Web browser", no Wi-Fi hint', (
+      tester,
+    ) async {
+      final h = await pumpApp(
+        tester,
+        tab: 1,
+        size: const Size(420, 900),
+        desktop: false,
+        others: 4,
+      );
+      final row = find.byKey(const ValueKey('device-row-${FakeBackend.webId}'));
+      expect(
+        find.descendant(
+          of: row,
+          matching: find.byIcon(Icons.language_outlined),
+        ),
+        findsOneWidget,
+      );
+
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(find.byType(DeviceDetailPage), findsOneWidget);
+      expect(find.text('Web browser'), findsOneWidget);
+      expect(find.textContaining('A browser always connects'), findsOneWidget);
+      expect(find.textContaining('same Wi-Fi'), findsNothing);
+
+      h.backend.simulatePeerState(FakeBackend.webId, PeerConnection.offline);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('web page is open'), findsOneWidget);
+      expect(find.textContaining('Bluetooth'), findsNothing);
+      await h.close(tester);
+    });
+
     testWidgets('a row opens the device\'s page; removing it goes back', (
       tester,
     ) async {

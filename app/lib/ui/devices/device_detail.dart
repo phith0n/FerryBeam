@@ -20,6 +20,7 @@ String platformName(L10n l, DevicePlatform platform) => switch (platform) {
   DevicePlatform.android => l.platformAndroid,
   DevicePlatform.ios => l.platformIphone,
   DevicePlatform.cli => l.platformCli,
+  DevicePlatform.web => l.platformWeb,
 };
 
 /// One device's own page, like a row's page in the phone's settings: what
@@ -145,7 +146,16 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
                       RouteBadge(member.connection),
                       const SizedBox(height: 6),
                       Text(
+                        // A browser has no local network path and no
+                        // Bluetooth: the Wi-Fi and Bluetooth hints don't
+                        // apply to it.
                         switch (member.connection) {
+                          PeerConnection.relay
+                              when device.platform == DevicePlatform.web =>
+                            l.routeRelayDetailWeb,
+                          PeerConnection.offline
+                              when device.platform == DevicePlatform.web =>
+                            l.routeOfflineDetailWeb,
                           PeerConnection.direct => l.routeDirectDetail,
                           PeerConnection.relay => l.routeRelayDetail,
                           PeerConnection.bluetooth => l.routeBluetoothDetail,

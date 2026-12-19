@@ -397,6 +397,12 @@ mod tests {
         assert_eq!(human_size(150 << 20), "150.0 MiB");
     }
 
+    #[test]
+    fn platforms() {
+        assert_eq!(platform_str(Platform::Cli), "cli");
+        assert_eq!(platform_str(Platform::Web), "web");
+    }
+
     fn id(stamp: u64) -> ItemId {
         ItemId {
             author: ferrybeam_core::DeviceId::from_bytes([0xab; 32]),

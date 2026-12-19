@@ -154,7 +154,9 @@ Things the app adds or decides on its side:
 ### FakeBackend
 
 `FakeBackend` keeps everything in memory and can simulate other devices, transfers and pairing
-(`pairError`, `pairDelay`, `simulatePaired`, `liveTickets`, `ticketsVoided` for tests). It is used by widget
+(`pairError`, `pairDelay`, `simulatePaired`, `liveTickets`, `ticketsVoided` for tests). `otherDevices` seeds up
+to four other devices: a phone, a laptop on a slow line, an offline home server and, only when asked for (4), a
+web browser on the relay; the default is the first three. It is used by widget
 tests and, in test builds, by `--backend=fake` for demos and screenshots. It must follow the same contract as
 `RustBackend`; when the interface changes, update both.
 
@@ -422,6 +424,12 @@ FerryBeam is for people who know nothing about networks. Every rule below follow
   (`ui/widgets/route_glyph.dart`): a solid line for direct, a dashed line through a server ring for relay, a
   dashed line through the Bluetooth rune, a short line to a hollow dot for offline. Tokens are in
   `theme/tokens.dart`.
+- **Devices.** Every device is shown with an icon and a plain-words kind for its platform
+  (`ui/widgets/platform_icon.dart`; `platformName` in `ui/devices/device_detail.dart`): Windows PC, Mac, Linux
+  computer, Android phone or tablet, iPhone or iPad, command-line program, web browser (a globe). A platform name
+  the app does not know (from a newer peer) shows as a command-line program. A web device (the web version in a
+  browser) has no local network or Bluetooth path and is online only while its page is open, so its device page
+  explains its slower connection and "not connected" without suggesting the same Wi-Fi or Bluetooth.
 - **Conversations.** With one other device, the home page is the conversation with it. With two or more, it is a
   list: "All devices" first, then each device by latest message, removed devices greyed out and read-only.
   Phones push the conversation full screen; wide layouts (≥ 760 logical pixels) show list and conversation side by
