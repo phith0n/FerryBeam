@@ -225,7 +225,8 @@ Build quirks:
 - **Universal binary.** Release builds are arm64 + x86_64; cargokit runs `rustup target add x86_64-apple-darwin`
   on first use. A clean release build takes 15–20 minutes.
 - **Test flavour.** Xcode cannot see dart-defines, so the test build is the Flutter flavour `dev`: scheme `dev`,
-  configurations `Debug-dev`, `Release-dev`, `Profile-dev`, mapped in the Podfile, bundle ID `app.ferrybeam.dev`.
+  configurations `Debug-dev`, `Release-dev`, `Profile-dev`, mapped in the Podfile, bundle ID `app.ferrybeam.dev`,
+  icon set `AppIcon-dev` (the normal icon on an amber `#B45309` background, as on Android).
   Build with `flutter build macos --flavor dev --dart-define=FB_TEST_HOOKS=true`. If `FBDirectoryName` in
   `Info.plist` is missing or not a plain name, the directory falls back to `FerryBeam` for the normal ID and
   `FerryBeam-<bundle ID>` otherwise.
@@ -309,7 +310,8 @@ Build quirks:
   SPM, `ferrybeam_bridge` uses CocoaPods (the SPM warning is expected).
 - **Test flavour.** Scheme `dev`, configurations `Debug-dev` / `Release-dev` / `Profile-dev`
   (`Flutter/*-dev.xcconfig` include the CocoaPods `-dev` configurations), Swift condition `FB_DEV_FLAVOR`, bundle ID
-  `app.ferrybeam.dev`. The test flavour disables auto-lock while in the foreground.
+  `app.ferrybeam.dev`, icon set `AppIcon-dev` (amber background, as on Android). The test flavour disables auto-lock
+  while in the foreground.
 - **Launch arguments.** Flutter does not pass process arguments to `main(args)` on iOS. In the dev flavour only,
   `PhoneIntegration.swift` reads `ProcessInfo` (dropping the `--` that `devicectl` passes through) and hands them to
   Dart. The working directory is `/` and `HOME` is empty for Dart, so path parameters are resolved against the app
