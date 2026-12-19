@@ -204,11 +204,6 @@ docker compose run --rm --no-deps server --check
 | `.env` 或 `docker-compose.yml` | `docker compose up -d`：compose 发现定义变了，只重建受影响的容器，不构建镜像 |
 | 挂载进容器的配置文件：`edge/`、`caddy/`、`relay/` 下的文件，`EDGE_CUSTOM_CONF` 指向的文件 | `docker compose restart <服务名>`（`edge` / `api-tls` / `relay`） |
 
-挂载的配置文件改了，`up -d` 不会有反应：它只比较容器的定义（镜像、环境变量、挂载了哪个路径），不看文件内容；
-而 nginx、Caddy、中转都只在启动时读配置。`restart` 会重新挂载并重新启动进程，一定读到新内容。
-（`docker compose exec edge nginx -s reload` 能不断开现有连接，但单个文件挂载绑定的是文件本身：编辑器若是"写新文件再替换"，
-容器里看到的仍是旧内容，reload 无效，这时还是要 restart。）
-
 服务端代码有改动时：
 
 ```sh
