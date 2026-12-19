@@ -521,7 +521,9 @@ iroh 在 iPhone 上报 "IPv4 address detected by QAD varies by destination"（�
 | `pair_ba` | PASS | 14 秒 | iPhone 出票据（6 个直连地址，其中 2 个公网）、新的 Mac 实例加入 1.8 秒；relay |
 | `security` | PASS | 20 秒 | 正式包 `App.framework/App` 钩子字符串 0/7（dev 包 7/7）；正式包带 `--data-dir --auto-accept --ticket-out --test-log --send-generated` 启动 15 秒后仍在运行，容器 `Documents` / `tmp` / `Library` 里没有这些参数产生的任何文件 |
 
-第二轮（16:54，7b8529c 的 dev 包）`pair_ab`、`files` PASS 后在 `resume_ab` 卡住（上面第 2 条），已强停，结果作废，待重跑。
+第二轮（16:54，7b8529c 的 dev 包）`pair_ab`、`files` PASS 后在 `resume_ab` 卡住（上面第 2 条），已强停，结果作废，不再单独重跑：
+全部改动完成后由主管用本脚本跑一次最终轮。第 2、3 条的处理（按 PID 结束旧实例、不用 `--terminate-existing`、连续超时早失败）
+只在假设备和 `--combo mac-mac` 上验证过，最终轮是它们第一次上真机。
 `--combo ios-android`（iPhone ↔ Pixel）还没实跑。
 
 ### 路径观察（Windows 双实例，核心库路径防护之后）
