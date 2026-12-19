@@ -80,7 +80,16 @@ object BleLink {
     private const val REQUEST_MTU = 517
     private const val DEFAULT_MTU = 23
     private const val MAX_CHUNK = 509
-    private const val MAX_LINKS = 4
+    /** Connections we start (including ones being set up). */
+    private const val MAX_CENTRAL_LINKS = 4
+
+    /** Links from centrals that connected to us; counted separately so
+     *  strangers connecting in cannot stop us from connecting out. */
+    private const val MAX_PERIPHERAL_LINKS = 8
+
+    /** One address may open at most this many peripheral links per window. */
+    private const val PEER_LINKS_PER_WINDOW = 3
+    private const val PEER_LINK_WINDOW_MS = 10 * 60_000L
 
     /** Connect + MTU + discovery + subscription must finish in this time. */
     private const val SETUP_TIMEOUT_MS = 10_000L
@@ -99,6 +108,13 @@ object BleLink {
     private const val SCAN_REFRESH_MS = 25 * 60_000L
 
     private const val RETRY_MS = 30_000L
+
+    /**
+     * A central may subscribe before the MTU exchange completes (Windows
+     * does); the chunk size is fixed at `linkUp`, so wait this long for it.
+     */
+    private const val MTU_WAIT_MS = 1_000L
+    private const val MAX_EARLY = 64
     private const val BUSY_RETRY_MS = 10L
     private const val BUSY_RETRIES = 200
 
@@ -136,6 +152,9 @@ object BleLink {
     private val peers = HashMap<String, Peer>()
 
     private val backoff = HashMap<String, Long>()
+
+    /** When each address last opened peripheral links (see PEER_LINKS_PER_WINDOW). */
+    private val peerLinkTimes = HashMap<String, ArrayDeque<Long>>()
     private val banned = HashMap<String, Long>()
 
     private var server: BluetoothGattServer? = null
@@ -169,6 +188,9 @@ object BleLink {
 
     private class Client(val device: BluetoothDevice) {
         val address: String = device.address
+
+        /** For logs: never the whole address. */
+        val tail: String = address.takeLast(2)
         var gatt: BluetoothGatt? = null
         var stage = Stage.CONNECTING
         var mtu = DEFAULT_MTU
@@ -185,6 +207,12 @@ object BleLink {
         var mtu = DEFAULT_MTU
         var link: Link? = null
         var cccd: ByteArray = BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE
+
+        /** Subscribed, waiting (at most [MTU_WAIT_MS]) for the MTU exchange. */
+        var waiting: Runnable? = null
+
+        /** RX writes that arrived while [waiting]. */
+        val early = mutableListOf<ByteArray>()
     }
 
     // --------------------------------------------------------- Flutter side
@@ -429,6 +457,7 @@ object BleLink {
         shutDown(report = false)
         banned.clear()
         backoff.clear()
+        peerLinkTimes.clear()
     }
 
     /** Re-checks permission and adapter; starts or shuts down to match. */
@@ -498,6 +527,7 @@ object BleLink {
         }
         for (id in links.keys.toList()) dropLink(id, report)
         clients.values.toList().forEach { closeClient(it) }
+        peers.values.forEach(::cancelPeerWait)
         peers.clear()
         closeServer()
         pendingSent.clear()
@@ -591,7 +621,7 @@ object BleLink {
         // One connection set-up at a time: Android serialises them anyway,
         // and a queued one would eat into its own 10-second budget.
         if (clients.values.any { it.link == null }) return
-        if (links.size >= MAX_LINKS) return
+        if (links.values.count { it.central } >= MAX_CENTRAL_LINKS) return
         connect(device)
     }
 
@@ -613,13 +643,13 @@ object BleLink {
         val client = Client(device)
         client.timeout = Runnable {
             if (!client.closed && client.link == null) {
-                Log.w(TAG, "ble: set-up timed out at ${client.stage} (${client.address})")
+                Log.w(TAG, "ble: set-up timed out at ${client.stage} (${client.tail})")
                 failClient(client)
             }
         }
         clients[client.address] = client
         main.postDelayed(client.timeout, SETUP_TIMEOUT_MS)
-        Log.i(TAG, "ble: connecting to ${client.address}")
+        Log.i(TAG, "ble: connecting to ${client.tail}")
         // No handler: callbacks run on a binder thread in order, so values
         // can be copied before the next notification overwrites them
         // (before API 33 the characteristic object is shared).
@@ -701,7 +731,7 @@ object BleLink {
             Log.i(TAG, "ble: link ${link.id} lost (central, status $status)")
             dropLink(link.id, report = true)
         } else {
-            Log.w(TAG, "ble: connection to ${client.address} failed at ${client.stage} ($status)")
+            Log.w(TAG, "ble: connection to ${client.tail} failed at ${client.stage} ($status)")
             failClient(client)
         }
     }
@@ -737,7 +767,7 @@ object BleLink {
         val tx = service?.getCharacteristic(TX)
         val cccd = tx?.getDescriptor(CCCD)
         if (rx == null || cccd == null) {
-            Log.w(TAG, "ble: ${client.address} has no usable FerryBeam service ($status)")
+            Log.w(TAG, "ble: ${client.tail} has no usable FerryBeam service ($status)")
             failClient(client)
             return
         }
@@ -768,7 +798,7 @@ object BleLink {
     private fun onClientSubscribed(client: Client, status: Int) {
         if (client.closed || client.stage != Stage.SUBSCRIBING) return
         if (status != BluetoothGatt.GATT_SUCCESS) {
-            Log.w(TAG, "ble: subscribing at ${client.address} failed ($status)")
+            Log.w(TAG, "ble: subscribing at ${client.tail} failed ($status)")
             failClient(client)
             return
         }
@@ -915,7 +945,11 @@ object BleLink {
 
         override fun onMtuChanged(device: BluetoothDevice, mtu: Int) {
             onMain {
-                if (current()) peers.getOrPut(device.address) { Peer(device) }.mtu = mtu
+                if (!current()) return@onMain
+                val peer = peers.getOrPut(device.address) { Peer(device) }
+                Log.i(TAG, "ble: peer ..${device.address.takeLast(2)} mtu $mtu")
+                peer.mtu = mtu
+                if (peer.waiting != null) peerLinkUp(peer)
             }
         }
 
@@ -995,8 +1029,13 @@ object BleLink {
                     respond(device, requestId, status, 0, null)
                 }
                 if (!ok) return@onMain
-                val link = peers[device.address]?.link ?: return@onMain
-                emit("chunk", mapOf("link" to link.id, "data" to data))
+                val peer = peers[device.address] ?: return@onMain
+                val link = peer.link
+                if (link != null) {
+                    emit("chunk", mapOf("link" to link.id, "data" to data))
+                } else if (peer.waiting != null && peer.early.size < MAX_EARLY) {
+                    peer.early += data
+                }
             }
         }
 
@@ -1031,6 +1070,7 @@ object BleLink {
 
     private fun onPeerState(device: BluetoothDevice, newState: Int) {
         val address = device.address
+        Log.i(TAG, "ble: peer ..${address.takeLast(2)} state $newState")
         if (newState == BluetoothProfile.STATE_CONNECTED) {
             peers.getOrPut(address) { Peer(device) }
             // Connectable advertising ends when a central connects; make
@@ -1042,6 +1082,7 @@ object BleLink {
             return
         }
         val peer = peers.remove(address) ?: return
+        cancelPeerWait(peer)
         peer.link?.let {
             Log.i(TAG, "ble: link ${it.id} lost (peripheral)")
             dropLink(it.id, report = true)
@@ -1051,11 +1092,19 @@ object BleLink {
     private fun onPeerSubscription(device: BluetoothDevice, value: ByteArray) {
         val address = device.address
         val peer = peers.getOrPut(address) { Peer(device) }
+        Log.i(TAG, "ble: peer ..${address.takeLast(2)} cccd ${value[0]} mtu ${peer.mtu}")
         peer.cccd = value
         val on = value[0].toInt() and 0x01 != 0
         val link = peer.link
         if (on && link == null) {
-            if (blocked(banned, address)) {
+            if (peer.waiting != null) return
+            val peripheralLinks =
+                links.values.count { !it.central } + peers.values.count { it.waiting != null }
+            if (peripheralLinks >= MAX_PERIPHERAL_LINKS) {
+                Log.w(TAG, "ble: peripheral link limit reached; subscription ignored")
+                return
+            }
+            if (blocked(banned, address) || tooManyPeerLinks(address)) {
                 try {
                     server?.cancelConnection(device)
                 } catch (e: Exception) {
@@ -1063,21 +1112,65 @@ object BleLink {
                 }
                 return
             }
-            val up = Link(
-                id = nextLink++,
-                central = false,
-                device = device,
-                maxChunk = (peer.mtu - 3).coerceIn(20, MAX_CHUNK),
-                client = null,
-            )
-            peer.link = up
-            links[up.id] = up
-            Log.i(TAG, "ble: link ${up.id} up (peripheral, chunk ${up.maxChunk})")
-            emit("linkUp", mapOf("link" to up.id, "central" to false, "maxChunk" to up.maxChunk))
-        } else if (!on && link != null) {
-            Log.i(TAG, "ble: link ${link.id} unsubscribed (peripheral)")
-            dropLink(link.id, report = true)
+            if (peer.mtu != DEFAULT_MTU) {
+                peerLinkUp(peer)
+            } else {
+                val wait = Runnable { if (peers[address] === peer) peerLinkUp(peer) }
+                peer.waiting = wait
+                main.postDelayed(wait, MTU_WAIT_MS)
+            }
+        } else if (!on) {
+            cancelPeerWait(peer)
+            if (link != null) {
+                Log.i(TAG, "ble: link ${link.id} unsubscribed (peripheral)")
+                dropLink(link.id, report = true)
+            }
         }
+    }
+
+    /**
+     * Counts this subscription against the address; past the limit the
+     * address is banned like a `disconnect{ban:true}` (re-subscribing in a
+     * loop would otherwise get a fresh link, and a fresh handshake from the
+     * core, every time).
+     */
+    private fun tooManyPeerLinks(address: String): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        val times = peerLinkTimes.getOrPut(address) { ArrayDeque() }
+        while (times.isNotEmpty() && now - times.first() >= PEER_LINK_WINDOW_MS) times.removeFirst()
+        if (times.size >= PEER_LINKS_PER_WINDOW) {
+            Log.w(TAG, "ble: a central keeps re-subscribing; refusing it for 10 minutes")
+            block(banned, address, BAN_MS)
+            peerLinkTimes.remove(address)
+            return true
+        }
+        times.addLast(now)
+        return false
+    }
+
+    private fun cancelPeerWait(peer: Peer) {
+        peer.waiting?.let(main::removeCallbacks)
+        peer.waiting = null
+        peer.early.clear()
+    }
+
+    private fun peerLinkUp(peer: Peer) {
+        peer.waiting?.let(main::removeCallbacks)
+        peer.waiting = null
+        if (peer.link != null) return
+        val up = Link(
+            id = nextLink++,
+            central = false,
+            device = peer.device,
+            maxChunk = (peer.mtu - 3).coerceIn(20, MAX_CHUNK),
+            client = null,
+        )
+        peer.link = up
+        links[up.id] = up
+        Log.i(TAG, "ble: link ${up.id} up (peripheral, chunk ${up.maxChunk})")
+        emit("linkUp", mapOf("link" to up.id, "central" to false, "maxChunk" to up.maxChunk))
+        peer.early.forEach { emit("chunk", mapOf("link" to up.id, "data" to it)) }
+        peer.early.clear()
     }
 
     // ---------------------------------------------------------- advertising
