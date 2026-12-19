@@ -25,6 +25,7 @@ Released changes are listed in [CHANGELOG.md](CHANGELOG.md).
 - [x] Test hooks compiled in only with `FB_TEST_HOOKS`
 - [x] Version 1.0.0 uploaded to App Store Connect
 - [x] Web version: a full device in a browser worker, through the relay only; live at `https://web.ferrybeam.com`, checked with a phone in Chrome and Safari
+- [x] Release workflow (`.github/workflows/release.yml`): Android APK and the CLI on the download site `dl.ferrybeam.com`, the web version on Cloudflare; run by hand with a version per platform
 
 ## Next
 
@@ -38,9 +39,8 @@ Checks:
 Store and distribution:
 
 - [ ] App Store: export compliance (`ITSAppUsesNonExemptEncryption`), privacy questionnaire, privacy policy and support URLs, review notes
-- [ ] Download site: create the R2 bucket and its domain, add the workflow secrets, publish the Android APK for v1.0.0 and link it on the website (docs/development/releasing.md, "Automated release")
 - [ ] Release workflow: add macOS, Windows and iOS
-- [ ] Web version on Cloudflare: Cloudflare API token, check the deploy on a test host name, move `web.ferrybeam.com` to the Worker, then remove the `web` service from the server stack
+- [ ] Remove the `web` service from the server stack (deploy files, edge routing, `.env`, deployment.md) once the web version on Cloudflare has run for a few days
 - [ ] CLI on the website's download page (after its output is in English)
 - [ ] Android: keep an offline backup of the release signing key (losing it means existing installs can never be updated)
 - [ ] Android: decide on Google Play; decide whether Android needs background push (FCM client + Firebase project; the server side exists but has never run against real Google)
