@@ -189,6 +189,7 @@
   "pickFiles": "檔案",
   "photosAsOriginals": "照片以原圖傳送",
   "photosAsOriginalsHint": "不轉換格式，不縮小",
+  "originalSize": "原圖 {size}",
   "send": "傳送",
   "removeAttachment": "移除",
   "sentText": "已傳送",

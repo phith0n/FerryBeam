@@ -189,6 +189,7 @@
   "pickFiles": "ファイル",
   "photosAsOriginals": "写真をオリジナルのまま送信",
   "photosAsOriginalsHint": "形式の変換や縮小をしません",
+  "originalSize": "オリジナル {size}",
   "send": "送信",
   "removeAttachment": "添付を解除",
   "sentText": "送信済み",

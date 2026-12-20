@@ -625,6 +625,11 @@ class L10nZh extends L10n {
   String get photosAsOriginalsHint => '不转换格式，不缩小';
 
   @override
+  String originalSize(String size) {
+    return '原图 $size';
+  }
+
+  @override
   String get send => '发送';
 
   @override
@@ -2080,6 +2085,11 @@ class L10nZhHant extends L10nZh {
 
   @override
   String get photosAsOriginalsHint => '不轉換格式，不縮小';
+
+  @override
+  String originalSize(String size) {
+    return '原圖 $size';
+  }
 
   @override
   String get send => '傳送';

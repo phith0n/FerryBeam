@@ -17,6 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - Fixed an issue on some iOS versions where a screenshot shared straight from the screenshot editor arrived as a file that could not be opened.
+- Fixed an issue on iPhone and Android where sharing a photo into FerryBeam showed the photo's original size as if it were the size to be sent. The size is now marked as the original's, as photos are made smaller when they are sent.
 
 ## 1.3.1 - 2026-12-18
 
