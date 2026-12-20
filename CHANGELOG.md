@@ -13,11 +13,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - FerryBeam is now available in Traditional Chinese.
 - The Linux app now also runs on 64-bit ARM computers.
 - iPhone and Android: making photos smaller before sending now also supports PNG pictures.
+- iPhone and Android: when a photo is shared into FerryBeam, the size shown before sending is now marked as the original's.
 
 ### Fixed
 
 - Fixed an issue on some iOS versions where a screenshot shared straight from the screenshot editor arrived as a file that could not be opened.
-- Fixed an issue on iPhone and Android where sharing a photo into FerryBeam showed its original size as the size to be sent.
 
 ## 1.3.1 - 2026-12-18
 

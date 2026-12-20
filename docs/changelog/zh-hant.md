@@ -10,11 +10,11 @@
 - FerryBeam 現已支援繁體中文。
 - Linux 版現在也能在 64 位元 ARM 電腦上執行。
 - iPhone 和 Android：傳送前的壓縮現在也支援 PNG 圖片。
+- iPhone 和 Android：把照片分享到 FerryBeam 時，傳送前顯示的大小現在會標明是原圖大小。
 
 ### 修復
 
 - 修復了在部分 iOS 版本上，截圖後直接從截圖編輯畫面分享，收到的圖片無法開啟的問題。
-- 修復了在 iPhone 和 Android 上把照片分享到 FerryBeam 時，傳送前顯示的是原圖大小的問題。
 
 ## 1.3.1 - 2026-12-18
 
