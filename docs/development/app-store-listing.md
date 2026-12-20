@@ -313,14 +313,17 @@ reporting, advertising, contacts or location access.
 
 ## Export compliance
 
-Answered per build in App Store Connect (TestFlight → the build → Manage):
+Answered once, in the app's `Info.plist` (`ITSAppUsesNonExemptEncryption` = `false`), so App Store Connect
+asks nothing per build ([releasing.md](releasing.md#ios)). The answers behind it, also the ones to give if a
+build still asks (TestFlight → the build → Manage):
 
 - Encryption type: **Standard encryption algorithms instead of, or in addition to, the encryption in Apple's
   operating system** (QUIC/TLS and end-to-end encryption in the Rust core).
 - Available in France: **No.** With that answer no documentation is required.
 
 Adding France later means uploading a French encryption declaration under App Information → App Encryption
-Documentation first.
+Documentation first, then setting the `Info.plist` key to `true` together with
+`ITSEncryptionExportComplianceCode`, the code App Store Connect gives for the approved declaration.
 
 ## China mainland
 

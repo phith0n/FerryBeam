@@ -109,7 +109,7 @@ are still fetched by name. `web-deploy` also runs with a repository token that o
 | Platform | Built on | Published as |
 |---|---|---|
 | Android | Ubuntu | `FerryBeam-X.Y.Z.apk` on the download site. The App Bundle `FerryBeam-X.Y.Z.aab` is the workflow artifact `android-play`, uploaded to Play Console by hand ([Google Play](#google-play)) |
-| iPhone | macOS | Uploaded to App Store Connect with the run number as build number; it appears in TestFlight, and a Linux job answers its export-compliance question once it is processed. Submitting it for review stays manual ([iOS](#ios)) |
+| iPhone | macOS | Uploaded to App Store Connect with the run number as build number; it appears in TestFlight, and submitting it for review stays manual ([iOS](#ios)) |
 | Mac | macOS | `FerryBeam-X.Y.Z.dmg` on the download site: one app for Apple silicon and Intel, signed with Developer ID and notarized ([macOS](#macos)); the app's update feed names it ([Mac update feed](#mac-update-feed)) |
 | Windows | Windows (x64), on a Dev Drive | `FerryBeam-X.Y.Z-Setup.exe` and `FerryBeam-X.Y.Z-portable.zip` on the download site ([Windows](#windows)) |
 | Linux | Ubuntu, inside the image of `app/tool/linux/Dockerfile` (Ubuntu 22.04, the oldest system the app runs on) | `FerryBeam-X.Y.Z-linux-x64.deb`, `.rpm` and `.tar.gz` on the download site ([Linux](#linux)) |
@@ -525,24 +525,14 @@ Before submitting:
   starts using another such API, check the imported symbols of each binary (`nm -u`) and update the manifest.
   Flutter and the plugins ship their own manifests.
 - **Export compliance.** FerryBeam contains its own encryption (QUIC/TLS and end-to-end encryption), not only
-  the system's, using standard algorithms only. In App Store Connect the answer is "Standard encryption
-  algorithms instead of, or in addition to, using or accessing the encryption within Apple's operating system",
-  and the app is not distributed in France, so France stays unticked under Pricing and Availability (France
-  requires its own encryption declaration). `Info.plist` does not set `ITSAppUsesNonExemptEncryption`: set to
-  `true` it must come with `ITSEncryptionExportComplianceCode`, a code App Store Connect gives only for an
-  uploaded export document, and an upload without one is rejected (error 90592). So every build needs the
-  answer instead. The release workflow gives it (job `ios-compliance`, on a Linux runner): once App Store Connect
-  has processed the build, `.github/scripts/appstoreconnect.py` sets the build's `usesNonExemptEncryption` and
-  reads the build again, for up to a minute, until it shows the answer. No
-  app encryption declaration is attached: with these answers (no proprietary cryptography, standard
-  third-party cryptography, not on the French store) none is needed, and App Store Connect refuses to create
-  one. If App Store Connect refuses the answer, or the build never shows it, the job does not fail the run; a
-  warning and a line in the run's summary say to answer by hand. For such a build, or one uploaded by hand, answer
-  the questionnaire in App Store Connect (TestFlight, the build, Manage) the same way.
-  The job sees a build only once App Store Connect's API lists it, which can be later than TestFlight shows it.
-  When the build has not been ready for five minutes, a warning says that it can be answered by hand meanwhile;
-  the job then finds it answered. The job's log shows what App Store Connect returned: the app's newest builds
-  while this one is missing, the build's attributes once it is processed, and the answer to the request.
+  the system's, using standard algorithms only, and the app is not distributed in France: France stays unticked
+  under Pricing and Availability. For standard algorithms Apple asks for documentation only on the French store,
+  so none is needed, and `Info.plist` sets `ITSAppUsesNonExemptEncryption` to `false`; App Store Connect takes
+  that as the answer for every build. `true` would need `ITSEncryptionExportComplianceCode`, a code App Store
+  Connect gives only for uploaded documentation, and an upload with `true` and no code is rejected (error
+  90592). Should a build still show Missing Compliance in TestFlight, answer there (the build, Manage):
+  "Standard encryption algorithms instead of, or in addition to, using or accessing the encryption within
+  Apple's operating system", not available in France.
 - **Push environment.** Development-signed builds register for the APNs sandbox; App Store builds register for
   production (`aps-environment` becomes `production` in the distribution profile). The official server must
   hold an APNs key that can send to production (see [Push credentials](#push-credentials)).
