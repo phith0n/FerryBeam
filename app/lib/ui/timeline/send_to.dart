@@ -93,14 +93,16 @@ Future<bool> sendFromOutside(
   return true;
 }
 
-/// A file that preparing may convert, going by its name: the switch is only
-/// worth showing for these. What is converted is decided from the content.
+/// A file that preparing may convert (JPEG, HEIC / HEIF, PNG), going by its
+/// name: the switch is only worth showing for these. What is converted is
+/// decided from the content.
 bool _isPhoto(String path) {
   final name = path.toLowerCase();
   return name.endsWith('.jpg') ||
       name.endsWith('.jpeg') ||
       name.endsWith('.heic') ||
-      name.endsWith('.heif');
+      name.endsWith('.heif') ||
+      name.endsWith('.png');
 }
 
 /// Asks where something goes. One other device: "Send to Pixel 8?" with

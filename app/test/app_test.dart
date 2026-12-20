@@ -554,6 +554,15 @@ void main() {
       await send();
       expect(h.platform.preparedPhotos, hasLength(2));
 
+      // A PNG (a screenshot) is prepared like a photo: the switch is there.
+      const screenshot = '/cache/outbox/9/Screenshot_20261221-101500.PNG';
+      await share([screenshot]);
+      expect(row, findsOneWidget);
+      expect(tester.widget<FbSwitch>(toggle).value, isFalse);
+      await send();
+      expect(h.platform.preparedPhotos, hasLength(3));
+      expect(h.platform.preparedPhotos.last, [screenshot]);
+
       await h.close(tester);
     });
 
