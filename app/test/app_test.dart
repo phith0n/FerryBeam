@@ -520,10 +520,18 @@ void main() {
         await tester.pump();
       }
 
+      // The files do not exist here, so every size reads 0 B.
+      final photoAsOriginal = find.text('IMG_0001.HEIC  ·  Original 0 B');
+      final photoPlain = find.text('IMG_0001.HEIC  ·  0 B');
+      final documentPlain = find.text('report.pdf  ·  0 B');
+
       // Off at first: the photo is converted, the document is not touched.
       await share([picked, document]);
       expect(find.text('Send photos as originals'), findsOneWidget);
       expect(tester.widget<FbSwitch>(toggle).value, isFalse);
+      expect(photoAsOriginal, findsOneWidget);
+      expect(photoPlain, findsNothing);
+      expect(documentPlain, findsOneWidget);
       await send();
       expect(h.platform.preparedPhotos, [
         [picked, document],
@@ -532,27 +540,47 @@ void main() {
 
       // Turned on in the dialog: sent as shared, and remembered.
       await share([picked]);
+      expect(photoAsOriginal, findsOneWidget);
       await tester.tap(row);
       await tester.pump();
       expect(tester.widget<FbSwitch>(toggle).value, isTrue);
       expect(h.controller.uiPrefs.photosAsOriginals, isTrue);
+      expect(photoPlain, findsOneWidget);
+      expect(photoAsOriginal, findsNothing);
       await send();
       expect(h.platform.preparedPhotos, hasLength(1));
       expect(h.backend.movedPaths, [prepared, document, picked]);
 
       await share([picked]);
       expect(tester.widget<FbSwitch>(toggle).value, isTrue);
+      expect(photoPlain, findsOneWidget);
       await tester.tap(toggle);
       await tester.pump();
       expect(h.controller.uiPrefs.photosAsOriginals, isFalse);
+      expect(photoAsOriginal, findsOneWidget);
       await send();
       expect(h.platform.preparedPhotos, hasLength(2));
 
       // Nothing to convert: no switch.
       await share([document]);
       expect(row, findsNothing);
+      expect(documentPlain, findsOneWidget);
+      expect(find.textContaining('Original'), findsNothing);
       await send();
       expect(h.platform.preparedPhotos, hasLength(2));
+
+      // A PNG is prepared like a photo.
+      const screenshot = '/cache/outbox/9/Screenshot_20261221-101500.PNG';
+      await share([screenshot]);
+      expect(row, findsOneWidget);
+      expect(tester.widget<FbSwitch>(toggle).value, isFalse);
+      expect(
+        find.text('Screenshot_20261221-101500.PNG  ·  Original 0 B'),
+        findsOneWidget,
+      );
+      await send();
+      expect(h.platform.preparedPhotos, hasLength(3));
+      expect(h.platform.preparedPhotos.last, [screenshot]);
 
       await h.close(tester);
     });

@@ -10,26 +10,15 @@ import android.os.Build
 import androidx.annotation.RequiresApi
 import java.io.File
 import java.io.FileInputStream
+import java.io.RandomAccessFile
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * Converts picked photos into a form every device can show before they are
- * sent ("+" > "Photos" with "Send photos as originals" off,
- * `lib/ui/timeline/timeline_page.dart`):
- *
- *  - HEIC / HEIF becomes a JPEG (`<base>.jpg`), its long edge scaled down to
- *    at most [MAX_LONG_EDGE] (Android 9 and later; earlier versions cannot
- *    decode it and keep it as it is).
- *  - A JPEG whose long edge is over [MAX_LONG_EDGE] is re-encoded at that
- *    size under its own name.
- *  - Everything else (smaller JPEGs, PNG, GIF, WebP, RAW, videos) is kept.
- *
- * The format is read from the file's content, not its name. Orientation is
- * applied to the pixels and the result is sRGB, written at
- * [JPEG_QUALITY]. Capture time and camera settings are copied over; GPS
- * tags never are. Any failure keeps the original: preparing never makes a
- * send fail.
+ * Converts photos in the outbox before they are sent: HEIC / HEIF, large
+ * JPEGs and opaque PNGs become smaller JPEGs. Anything that fails is sent
+ * as it is. Same rule as `PhotoPreparer` in `ios/Runner/FilePicker.swift`.
  *
  * Blocking; run it on a worker thread, one call at a time.
  */
@@ -54,16 +43,29 @@ class PhotoPreparer(outboxDir: File) {
         }
         val size = file.length()
         val bounds = orientedBounds(file, format)
-        fun kept(): String {
-            NativeBridge.log("photo kept: ${format.mime} ${dims(bounds)} $size B")
+        fun kept(why: String? = null): String {
+            val reason = if (why == null) "" else " ($why)"
+            NativeBridge.log("photo kept: ${format.mime} ${dims(bounds)} $size B$reason")
             return path
         }
-        val convert = when (format) {
-            Format.HEIF -> Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
-            Format.JPEG -> bounds != null && max(bounds.first, bounds.second) > MAX_LONG_EDGE
-            else -> false
+        val png = if (format == Format.PNG) pngInfo(file) else null
+        when (format) {
+            Format.HEIF -> if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return kept()
+            Format.JPEG ->
+                if (bounds == null || min(bounds.first, bounds.second) <= MAX_SHORT_EDGE) {
+                    return kept()
+                }
+            Format.PNG -> {
+                if (bounds == null || png == null) return kept()
+                if (png.animated) return kept("animated")
+            }
+            else -> return kept()
         }
-        if (!convert) return kept()
+        if (bounds != null) {
+            // A PNG may be decoded whole; JPEG and HEIF are sampled down.
+            val (w, h) = if (format == Format.PNG) bounds else fit(bounds.first, bounds.second)
+            if (w.toLong() * h > MAX_PIXELS) return kept("too large to convert")
+        }
 
         val dir = file.parentFile ?: return kept()
         val temp = File(dir, ".${file.name}.prepare")
@@ -75,6 +77,8 @@ class PhotoPreparer(outboxDir: File) {
                 return kept()
             }
             try {
+                // Android saves screenshots as RGBA PNGs, opaque in every pixel.
+                if (png != null && !png.opaque && !isOpaque(bitmap)) return kept("transparent")
                 writeJpeg(bitmap, temp)
                 try {
                     copyMetadata(file, temp)
@@ -87,6 +91,12 @@ class PhotoPreparer(outboxDir: File) {
                     )
                     temp.delete()
                     writeJpeg(bitmap, temp)
+                }
+                // HEIF is converted for compatibility, JPEG and PNG only to shrink.
+                val converted = temp.length()
+                if (format != Format.HEIF && converted >= size) {
+                    temp.delete()
+                    return kept("converted $converted B, not smaller")
                 }
                 val target = targetFile(file, format)
                 if (!temp.renameTo(target)) throw java.io.IOException("rename failed")
@@ -120,7 +130,7 @@ class PhotoPreparer(outboxDir: File) {
         }
     }
 
-    /** HEIF becomes `<base>.jpg`; a JPEG keeps its name. */
+    /** HEIF and PNG become `<base>.jpg`; a JPEG keeps its name. */
     private fun targetFile(file: File, format: Format): File {
         if (format == Format.JPEG) return file
         val dot = file.name.lastIndexOf('.')
@@ -138,7 +148,7 @@ class PhotoPreparer(outboxDir: File) {
     private fun decode(file: File, format: Format, onSize: (Pair<Int, Int>) -> Unit): Bitmap? =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             decodeWithImageDecoder(file, onSize)
-        } else if (format == Format.JPEG) {
+        } else if (format == Format.JPEG || format == Format.PNG) {
             decodeWithBitmapFactory(file)
         } else {
             null
@@ -171,7 +181,7 @@ class PhotoPreparer(outboxDir: File) {
         BitmapFactory.decodeFile(file.path, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
         var sample = 1
-        while (max(bounds.outWidth, bounds.outHeight) / (sample * 2) >= MAX_LONG_EDGE) sample *= 2
+        while (min(bounds.outWidth, bounds.outHeight) / (sample * 2) >= MAX_SHORT_EDGE) sample *= 2
         val options = BitmapFactory.Options().apply {
             inSampleSize = sample
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -187,6 +197,71 @@ class PhotoPreparer(outboxDir: File) {
         val result = Bitmap.createBitmap(sampled, 0, 0, sampled.width, sampled.height, matrix, true)
         if (result !== sampled) sampled.recycle()
         return result
+    }
+
+    /** Whether every pixel is fully opaque. */
+    private fun isOpaque(bitmap: Bitmap): Boolean {
+        if (!bitmap.hasAlpha()) return true
+        val width = bitmap.width
+        val rows = max(1, OPAQUE_CHECK_PIXELS / width)
+        val pixels = IntArray(width * rows)
+        var y = 0
+        while (y < bitmap.height) {
+            val n = min(rows, bitmap.height - y)
+            bitmap.getPixels(pixels, 0, width, 0, y, width, n)
+            for (i in 0 until width * n) {
+                if (pixels[i] ushr 24 != 0xff) return false
+            }
+            y += n
+        }
+        return true
+    }
+
+    /** [opaque]: no alpha channel and no `tRNS`; [animated]: has `acTL`. */
+    private class PngInfo(
+        val opaque: Boolean,
+        val animated: Boolean,
+    )
+
+    /** Reads the chunk headers before the first `IDAT`; null if unreadable. */
+    private fun pngInfo(file: File): PngInfo? {
+        try {
+            RandomAccessFile(file, "r").use { input ->
+                val end = input.length()
+                val header = ByteArray(8)
+                var pos = 8L // after the signature
+                var colourType = -1
+                var transparency = false
+                var animated = false
+                while (pos + 8 <= end) {
+                    input.seek(pos)
+                    input.readFully(header)
+                    val length = ((header[0].toLong() and 0xff) shl 24) or
+                        ((header[1].toLong() and 0xff) shl 16) or
+                        ((header[2].toLong() and 0xff) shl 8) or
+                        (header[3].toLong() and 0xff)
+                    when (String(header, 4, 4, Charsets.ISO_8859_1)) {
+                        "IHDR" -> {
+                            if (length < 13) return null
+                            // Width (4), height (4), bit depth (1), colour type.
+                            input.skipBytes(9)
+                            colourType = input.read()
+                        }
+                        "tRNS" -> transparency = true
+                        "acTL" -> animated = true
+                        "IDAT", "IEND" -> break
+                    }
+                    pos += 12 + length
+                }
+                if (colourType < 0) return null
+                return PngInfo(
+                    opaque = colourType in OPAQUE_PNG_COLOUR_TYPES && !transparency,
+                    animated = animated,
+                )
+            }
+        } catch (e: Exception) {
+            return null
+        }
     }
 
     private fun writeJpeg(bitmap: Bitmap, target: File) {
@@ -306,11 +381,20 @@ class PhotoPreparer(outboxDir: File) {
         if (bounds == null) "?x?" else "${bounds.first}x${bounds.second}"
 
     companion object {
-        /** The long edge of a prepared photo, in pixels. */
-        const val MAX_LONG_EDGE = 2048
+        /** Longest short edge of a prepared photo, in pixels. */
+        const val MAX_SHORT_EDGE = 1536
 
         /** JPEG quality of a prepared photo (0–100). */
         const val JPEG_QUALITY = 80
+
+        /** Pictures that need more pixels in memory are sent as they are. */
+        const val MAX_PIXELS = 100_000_000L
+
+        /** Pixels read at a time when looking for transparency. */
+        private const val OPAQUE_CHECK_PIXELS = 1 shl 16
+
+        /** Greyscale, truecolour, palette: no alpha channel. */
+        private val OPAQUE_PNG_COLOUR_TYPES = setOf(0, 2, 3)
 
         private val HEIF_BRANDS =
             setOf("heic", "heix", "heim", "heis", "hevc", "hevx", "hevm", "hevs")
@@ -350,11 +434,11 @@ class PhotoPreparer(outboxDir: File) {
             ExifInterface.TAG_OFFSET_TIME_DIGITIZED,
         )
 
-        /** Width and height with the long edge at most [MAX_LONG_EDGE]. */
+        /** Width and height with the short edge at most [MAX_SHORT_EDGE]. */
         private fun fit(width: Int, height: Int): Pair<Int, Int> {
-            val long = max(width, height)
-            if (long <= MAX_LONG_EDGE) return width to height
-            val scale = MAX_LONG_EDGE.toDouble() / long
+            val short = min(width, height)
+            if (short <= MAX_SHORT_EDGE) return width to height
+            val scale = MAX_SHORT_EDGE.toDouble() / short
             return max(1, (width * scale).roundToInt()) to max(1, (height * scale).roundToInt())
         }
 

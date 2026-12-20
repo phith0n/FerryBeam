@@ -648,6 +648,11 @@ class L10nJa extends L10n {
   String get photosAsOriginalsHint => '形式の変換や縮小をしません';
 
   @override
+  String originalSize(String size) {
+    return 'オリジナル $size';
+  }
+
+  @override
   String get send => '送信';
 
   @override

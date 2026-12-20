@@ -419,28 +419,15 @@ received pictures, and the viewer offers nothing that acts on the picture, which
 
 **Preparing photos** (`PlatformServices.preparePhotos`; Android: `PhotoPreparer.kt`, iOS: `PhotoPreparer` in
 `FilePicker.swift`). Photos picked with "+" > "Photos", and photos shared into FerryBeam from another app, are
-converted before they are sent, so they open on any computer and website and are smaller:
-
-| Photo (format read from its content) | Sent as |
-|---|---|
-| HEIC / HEIF | JPEG, long edge at most 2048 px, quality 80, named `<name>.jpg` |
-| JPEG with a long edge over 2048 px | JPEG scaled to a long edge of 2048 px, quality 80, same name |
-| Smaller JPEG, PNG, GIF, WebP, AVIF, RAW, video | unchanged |
-
-Orientation is applied to the pixels, colours are converted to sRGB, capture time and camera settings are kept and
-location is not (Android copies a fixed list of EXIF tags without the GPS ones; iOS carries the metadata over
-without its GPS and IPTC parts). The converted file replaces the copy in the outbox; the photo library is never
-touched. Whatever fails (a format the device cannot decode, no memory, a write error), the picked file is sent as
-it is. Only the system's own image code is used (`ImageDecoder` and `ExifInterface` on Android, ImageIO on iOS), no
-bundled codec. The native side writes one line per converted photo to the system log (logcat, the Xcode console)
-with format, size in pixels and bytes before and after. Every photo sent from "+" > "Photos" or a share also gets a
-line in the app's own log (`preparePhotosForSending` in `lib/platform/photo_log.dart`), converted or not:
-`photo picked: heic 2746 KB, sent as jpg 402 KB`, `... sent unchanged` or `... sent as original`. No file names
-are logged, only the extension.
+converted before they are sent, so they open on any computer and website and are smaller: HEIC / HEIF, large JPEGs
+and PNGs without transparency become JPEGs of a limited size, and everything else is sent unchanged. A converted
+photo keeps its capture time and loses its location. The converted file replaces the copy in the outbox; the photo
+library is never touched. Whatever fails, the picked file is sent as it is. Only the system's own image code is
+used, no bundled codec. Each photo gets a line in the app's log, without its file name.
 
 The sheet has a switch "Send photos as originals" below "Photos / Files", shown where `canPreparePhotos` is true
 (phones); the "Send to X?" dialog of a share shows the same switch when a shared file is named `.jpg`, `.jpeg`,
-`.heic` or `.heif`. With it on, photos are sent exactly as they are. It is one choice, remembered
+`.heic`, `.heif` or `.png`. With it on, photos are sent exactly as they are. It is one choice, remembered
 (`photosAsOriginals` in `ui-prefs.json`) and off on a new installation. "Files" never converts anything. A share
 cannot tell where its files come from, so a large JPEG shared from a file manager is scaled down like a photo
 unless the switch is on.

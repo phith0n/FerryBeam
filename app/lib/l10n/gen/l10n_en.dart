@@ -710,6 +710,11 @@ class L10nEn extends L10n {
   String get photosAsOriginalsHint => 'Not converted, not resized';
 
   @override
+  String originalSize(String size) {
+    return 'Original $size';
+  }
+
+  @override
   String get send => 'Send';
 
   @override

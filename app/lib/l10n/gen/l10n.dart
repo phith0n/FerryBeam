@@ -1192,6 +1192,12 @@ abstract class L10n {
   /// **'Not converted, not resized'**
   String get photosAsOriginalsHint;
 
+  /// No description provided for @originalSize.
+  ///
+  /// In en, this message translates to:
+  /// **'Original {size}'**
+  String originalSize(String size);
+
   /// No description provided for @send.
   ///
   /// In en, this message translates to:

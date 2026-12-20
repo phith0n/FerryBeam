@@ -214,14 +214,10 @@ abstract class PlatformServices {
   /// is false the "+" menu offers no "send as originals" switch.
   bool get canPreparePhotos;
 
-  /// Converts picked photos into a widely usable form before sending:
-  /// HEIC / HEIF becomes JPEG, a JPEG whose long edge is over 2048 px is
-  /// scaled down to 2048, orientation is applied to the pixels, colours end
-  /// up in sRGB, and GPS tags are dropped. Anything else, and anything that
-  /// fails to convert, stays as it is. Answers one path per input, in the
-  /// same order: the input itself, or the converted file that replaced it
-  /// (next to it in the outbox; the original is deleted). Only files in the
-  /// outbox are touched. Platforms that cannot convert return [paths].
+  /// Converts picked photos before sending. Answers one path per input, in
+  /// the same order: the input itself, or the converted file that replaced
+  /// it. Only files in the outbox are touched; anything that fails stays as
+  /// it is.
   Future<List<String>> preparePhotos(List<String> paths);
   Future<String?> pickDirectory();
 

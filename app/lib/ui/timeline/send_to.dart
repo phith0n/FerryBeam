@@ -100,7 +100,8 @@ bool _isPhoto(String path) {
   return name.endsWith('.jpg') ||
       name.endsWith('.jpeg') ||
       name.endsWith('.heic') ||
-      name.endsWith('.heif');
+      name.endsWith('.heif') ||
+      name.endsWith('.png');
 }
 
 /// Asks where something goes. One other device: "Send to Pixel 8?" with
@@ -164,7 +165,12 @@ class _TargetDialogState extends State<TargetDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SharePreview(share: widget.share),
+              SharePreview(
+                share: widget.share,
+                // Photos are converted only after Send.
+                photosAsOriginalSizes:
+                    widget.photos && !app.uiPrefs.photosAsOriginals,
+              ),
               if (widget.photos) _originalsRow(context),
               if (!one) ...[
                 if (!widget.share.isEmpty) const SizedBox(height: 8),
@@ -199,63 +205,72 @@ class _TargetDialogState extends State<TargetDialog> {
       ],
     );
   }
-}
 
-Widget _originalsRow(BuildContext context) {
-  final l = L10n.of(context);
-  final app = AppScope.read(context);
-  return StatefulBuilder(
-    builder: (context, setRowState) {
-      final on = app.uiPrefs.photosAsOriginals;
-      void set(bool value) => setRowState(
-        () => app.setUiPrefs(app.uiPrefs.copyWith(photosAsOriginals: value)),
-      );
-      return InkWell(
-        key: const ValueKey('photos-as-originals-row'),
-        onTap: () => set(!on),
-        child: Padding(
-          padding: const EdgeInsets.only(top: 12),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      l.photosAsOriginals,
-                      style: context.text.titleSmall!.copyWith(fontSize: 15),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      l.photosAsOriginalsHint,
-                      style: context.text.bodySmall,
-                    ),
-                  ],
-                ),
+  /// Rebuilds the whole dialog, so the sizes above follow the switch.
+  Widget _originalsRow(BuildContext context) {
+    final l = L10n.of(context);
+    final app = AppScope.read(context);
+    final on = app.uiPrefs.photosAsOriginals;
+    void set(bool value) => setState(
+      () => app.setUiPrefs(app.uiPrefs.copyWith(photosAsOriginals: value)),
+    );
+    return InkWell(
+      key: const ValueKey('photos-as-originals-row'),
+      onTap: () => set(!on),
+      child: Padding(
+        padding: const EdgeInsets.only(top: 12),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    l.photosAsOriginals,
+                    style: context.text.titleSmall!.copyWith(fontSize: 15),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(l.photosAsOriginalsHint, style: context.text.bodySmall),
+                ],
               ),
-              const SizedBox(width: 12),
-              FbSwitch(
-                key: const ValueKey('photos-as-originals'),
-                value: on,
-                onChanged: set,
-              ),
-            ],
-          ),
+            ),
+            const SizedBox(width: 12),
+            FbSwitch(
+              key: const ValueKey('photos-as-originals'),
+              value: on,
+              onChanged: set,
+            ),
+          ],
         ),
-      );
-    },
-  );
+      ),
+    );
+  }
 }
 
 /// A shared text (shortened) and each file with its size.
 class SharePreview extends StatelessWidget {
-  const SharePreview({super.key, required this.share});
+  const SharePreview({
+    super.key,
+    required this.share,
+    this.photosAsOriginalSizes = false,
+  });
 
   final SharedPayload share;
 
+  /// Photos show their size as the original's ("Original 3.0 MB").
+  final bool photosAsOriginalSizes;
+
   @override
   Widget build(BuildContext context) {
+    final l = L10n.of(context);
     final text = share.text?.trim();
+    String size(String path) {
+      final bytes = formatBytes(_sizeOf(path));
+      return photosAsOriginalSizes && _isPhoto(path)
+          ? l.originalSize(bytes)
+          : bytes;
+    }
+
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -270,8 +285,7 @@ class SharePreview extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(top: 8),
             child: Text(
-              '${path.split(RegExp(r'[\\/]')).last}  ·  '
-              '${formatBytes(_sizeOf(path))}',
+              '${path.split(RegExp(r'[\\/]')).last}  ·  ${size(path)}',
             ),
           ),
       ],

@@ -210,6 +210,8 @@
   "pickFiles": "Files",
   "photosAsOriginals": "Send photos as originals",
   "photosAsOriginalsHint": "Not converted, not resized",
+  "originalSize": "Original {size}",
+  "@originalSize": {"placeholders": {"size": {"type": "String"}}},
   "send": "Send",
   "removeAttachment": "Remove",
   "sentText": "Sent",

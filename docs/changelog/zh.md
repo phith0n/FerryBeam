@@ -9,6 +9,8 @@
 - FerryBeam 现已支持日语。
 - FerryBeam 现已支持繁体中文。
 - Linux 版现在也能在 64 位 ARM 电脑上运行。
+- iPhone 和 Android：发送非原图时，增加对 PNG 格式的支持。
+- iPhone 和 Android：优化分享照片时关于尺寸的文案。
 
 ### 修复
 
