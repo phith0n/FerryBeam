@@ -748,31 +748,6 @@ jobs:
           python3 .github/scripts/appstoreconnect.py notarization "$NOTARY_ID"
           echo "Mac: notarized by Apple" >> "$GITHUB_STEP_SUMMARY"
 
-  # Answers the export-compliance question of the uploaded iPhone build once App Store Connect
-  # has processed it (5 to 30 minutes), on a Linux runner; otherwise App Store Connect asks it
-  # by hand for every build (docs/development/releasing.md, iOS).
-  ios-compliance:
-    name: iOS export compliance
-    needs: ios
-    if: needs.ios.outputs.uploaded == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 70
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-          sparse-checkout: .github/scripts
-          persist-credentials: false
-      - name: Answer for the build
-        env:
-          BUILD: ${{ needs.ios.outputs.build }}
-          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
-          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
-          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
-        run: |
-          # Writes its own line in the summary: answered, or to be answered by hand.
-          python3 .github/scripts/appstoreconnect.py export-compliance app.ferrybeam "$VERSION" "$BUILD"
-
   windows:
     name: Windows
     needs: prepare

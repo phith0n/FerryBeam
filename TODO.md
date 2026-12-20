@@ -41,8 +41,7 @@ Checks:
 
 Store and distribution:
 
-- [ ] App Store: export compliance (`ITSAppUsesNonExemptEncryption`), privacy questionnaire, privacy policy and support URLs, review notes
-- [ ] iPhone: the release workflow's automatic export-compliance answer has not worked yet. For 1.2.0, App Store Connect's API listed the build 17 minutes after the upload (TestFlight showed it earlier), accepted the answer, and the build still read as unanswered; it was answered by hand. At the next iPhone release, read the log of the `iOS export compliance` job, which shows what App Store Connect returned, and fix the answer accordingly
+- [ ] App Store: privacy questionnaire, privacy policy and support URLs, review notes
 - [ ] Android: keep an offline backup of the release signing key (losing it means existing installs can never be updated)
 - [ ] Google Play: personal developer account; first App Bundle upload with the FerryBeam key handed to Play App Signing; closed test with at least 12 testers for 14 days; then apply for production ([google-play-listing.md](docs/development/google-play-listing.md))
 - [ ] Google Play: phone screenshots, feature graphic and 512 px icon; the foreground service demo video
