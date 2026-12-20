@@ -707,7 +707,9 @@ anything users must do, such as pairing their devices again after an incompatibl
 The items of an entry stand in two groups, in this order: `### New and improved` for new features and changes to
 how something works, and `### Fixed` for things that did not work as they should, security fixes included. A
 group with no items is left out. An entry with only fixes is a `Z` release ([Versions](#versions)). The notes in
-the apps leave the group headings out and show one list, new things first.
+the apps leave the group headings out and show one list, new things first, so an item under `### Fixed` says itself
+that it is a fix and what went wrong, in every language: "Fixed an issue where …", not a sentence that reads like a
+new feature.
 
 `docs/changelog/` has the translations, one file per language named after its code in lower case (`zh.md`,
 `zh-hant.md`, `ja.md`), in the same form as `CHANGELOG.md`: the same headings, `## Unreleased` included, the same
