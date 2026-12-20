@@ -1374,8 +1374,25 @@ class L10nEn extends L10n {
   }
 
   @override
-  String targetAllBody(int count) {
-    return '$count devices at once';
+  String targetDeviceCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count devices',
+      one: '1 device',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String targetFiles(int count, String size) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count files',
+      one: '1 file',
+    );
+    return '$_temp0 · $size';
   }
 
   @override

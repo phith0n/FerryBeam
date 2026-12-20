@@ -1283,8 +1283,13 @@ class L10nJa extends L10n {
   }
 
   @override
-  String targetAllBody(int count) {
-    return '$count 台のデバイスにまとめて送信';
+  String targetDeviceCount(int count) {
+    return '$count 台';
+  }
+
+  @override
+  String targetFiles(int count, String size) {
+    return '$count 個のファイル · $size';
   }
 
   @override

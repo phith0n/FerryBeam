@@ -1257,8 +1257,13 @@ class L10nZh extends L10n {
   }
 
   @override
-  String targetAllBody(int count) {
-    return '同时发送给 $count 台设备';
+  String targetDeviceCount(int count) {
+    return '$count 台设备';
+  }
+
+  @override
+  String targetFiles(int count, String size) {
+    return '$count 个文件 · $size';
   }
 
   @override
@@ -2720,8 +2725,13 @@ class L10nZhHant extends L10nZh {
   }
 
   @override
-  String targetAllBody(int count) {
-    return '同時傳送給 $count 台裝置';
+  String targetDeviceCount(int count) {
+    return '$count 台裝置';
+  }
+
+  @override
+  String targetFiles(int count, String size) {
+    return '$count 個檔案 · $size';
   }
 
   @override

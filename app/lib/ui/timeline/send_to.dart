@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:material_ui/material_ui.dart';
 
 import '../../backend/backend.dart';
@@ -9,9 +10,8 @@ import '../../platform/platform_services.dart';
 import '../../theme/theme.dart';
 import '../format.dart';
 import '../scope.dart';
-import '../settings/connection_settings.dart' show ChoiceRow;
 import '../widgets/adaptive.dart';
-import '../widgets/route_glyph.dart' show routeLabel;
+import '../widgets/route_glyph.dart' show RouteGlyph, routeLabel;
 
 /// Sends what reached FerryBeam without a conversation: a share from
 /// another app, or files dropped on the window.
@@ -19,12 +19,13 @@ import '../widgets/route_glyph.dart' show routeLabel;
 /// With one other device it goes there; a share is still shown first
 /// ([confirm]: another app started this, so nothing leaves until the user
 /// has seen it and said yes). With more devices the user picks one of them
-/// or "All devices", starting on the one used last. Answers whether it was
+/// or "All devices", starting on the one used last. Both are asked in a
+/// [TargetSheet]; closing it without Send is Cancel. Answers whether it was
 /// sent.
 ///
 /// Photos shared on a phone ([appCopies]: they are copies in the outbox) are
 /// converted like photos picked with "+" (`PlatformServices.preparePhotos`),
-/// unless "Send photos as originals" is on; the dialog shows that switch.
+/// unless "Send photos as originals" is on; the sheet shows that switch.
 Future<bool> sendFromOutside(
   BuildContext context, {
   SharedPayload share = const SharedPayload(),
@@ -52,10 +53,21 @@ Future<bool> sendFromOutside(
   if (others.length == 1 && !confirm) {
     target = Scope.withDevice(others.single.device.id);
   } else {
-    target = await showFbDialog<Scope>(
+    target = await showModalBottomSheet<Scope>(
       context: context,
-      barrierDismissible: false,
-      builder: (context) => TargetDialog(share: share, photos: photos),
+      useRootNavigator: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      // As tall as what it shows, up to the cap in [TargetSheet].
+      isScrollControlled: true,
+      // Not edge to edge on a tablet or a wide window.
+      constraints: const BoxConstraints(maxWidth: 560),
+      // Quick, like the share sheets people know; closing is quicker still.
+      sheetAnimationStyle: const AnimationStyle(
+        duration: Duration(milliseconds: 200),
+        reverseDuration: Duration(milliseconds: 150),
+      ),
+      builder: (context) => TargetSheet(share: share, photos: photos),
     );
   }
   if (target == null) return false;
@@ -104,27 +116,75 @@ bool _isPhoto(String path) {
       name.endsWith('.png');
 }
 
-/// Asks where something goes. One other device: "Send to Pixel 8?" with
-/// what is being sent. More: a single choice of "All devices" or one of
-/// them, starting on the last one used. Pops the chosen [Scope], or null.
-class TargetDialog extends StatefulWidget {
-  const TargetDialog({super.key, required this.share, this.photos = false});
+/// Asks where something goes, in a bottom sheet. One other device: "Send to
+/// Pixel 8?" with what is being sent. More: a single choice of "All devices"
+/// or one of them, starting on the last one used. Pops the chosen [Scope]
+/// on Send, or null.
+///
+/// The title, what is being sent and the buttons stay in place; only the
+/// list of devices scrolls, so many devices or many files never push the
+/// choice or the buttons off the screen. On a short screen (a phone held
+/// sideways, or very large text) the title and what is being sent scroll
+/// with the list; only the buttons stay.
+class TargetSheet extends StatefulWidget {
+  const TargetSheet({super.key, required this.share, this.photos = false});
 
-  /// What is being sent, shown above the choice (a shared text, shortened;
-  /// each file with its size).
+  /// What is being sent, summed up above the choice: a shared text
+  /// (shortened), one file with its size, or how many files and their
+  /// total size.
   final SharedPayload share;
 
   /// Photos are among the files and this device can convert them: the
-  /// dialog offers "Send photos as originals", the remembered choice of the
+  /// sheet offers "Send photos as originals", the remembered choice of the
   /// "+" menu.
   final bool photos;
 
+  /// The sheet, drag handle included, is at most this share of the screen's
+  /// height.
+  static const maxHeightFactor = 0.9;
+
+  /// Below this screen height (divided by the text size the user chose, as
+  /// large text makes the title and summary taller), a fixed title and
+  /// summary would leave the list a row or two, or no room at all.
+  static const shortScreen = 520.0;
+
   @override
-  State<TargetDialog> createState() => _TargetDialogState();
+  State<TargetSheet> createState() => _TargetSheetState();
 }
 
-class _TargetDialogState extends State<TargetDialog> {
+class _TargetSheetState extends State<TargetSheet> {
   Scope? _chosen;
+
+  /// The row selected when the sheet opened, scrolled into view then.
+  Scope? _initial;
+  final _initialRow = GlobalKey();
+
+  late final List<int> _sizes = [
+    for (final path in widget.share.paths) _sizeOf(path),
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _revealInitial());
+  }
+
+  /// The row chosen at the start may be far down a long list: brought to
+  /// the middle of the visible part, unless it is already in view.
+  void _revealInitial() {
+    final row = _initialRow.currentContext;
+    if (!mounted || row == null) return;
+    final box = row.findRenderObject();
+    final scrollable = Scrollable.maybeOf(row);
+    if (box == null || scrollable == null) return;
+    final viewport = RenderAbstractViewport.maybeOf(box);
+    if (viewport == null) return;
+    final pixels = scrollable.position.pixels;
+    final atTop = viewport.getOffsetToReveal(box, 0).offset;
+    final atBottom = viewport.getOffsetToReveal(box, 1).offset;
+    if (pixels <= atTop && pixels >= atBottom) return;
+    Scrollable.ensureVisible(row, alignment: 0.5);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -141,72 +201,149 @@ class _TargetDialogState extends State<TargetDialog> {
         (one
             ? Scope.withDevice(others.single.device.id)
             : (valid ? last : Scope.allDevices));
+    _initial ??= chosen;
 
-    Widget choice(Scope scope, String title, {String? body, Member? member}) =>
-        ChoiceRow(
-          key: ValueKey(
-            scope.isAllDevices ? 'target-all' : 'target-${scope.deviceId}',
+    Widget choice(Scope scope, String title, Widget trailing) {
+      final row = _TargetRow(
+        key: ValueKey(
+          scope.isAllDevices ? 'target-all' : 'target-${scope.deviceId}',
+        ),
+        title: title,
+        trailing: trailing,
+        selected: chosen == scope,
+        onTap: () => setState(() => _chosen = scope),
+      );
+      return scope == _initial
+          ? KeyedSubtree(key: _initialRow, child: row)
+          : row;
+    }
+
+    final header = Padding(
+      padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            one ? l.targetOne(others.single.device.name) : l.targetTitle,
+            style: context.text.titleLarge,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
           ),
-          title: title,
-          body: body,
-          route: member?.connection,
-          selected: chosen == scope,
-          enabled: true,
-          onTap: () => setState(() => _chosen = scope),
-        );
+          if (!widget.share.isEmpty) ...[
+            const SizedBox(height: 12),
+            _ShareSummary(
+              share: widget.share,
+              sizes: _sizes,
+              // Photos are converted only after Send.
+              photosAsOriginalSizes:
+                  widget.photos && !app.uiPrefs.photosAsOriginals,
+            ),
+          ],
+          if (widget.photos) _originalsRow(context),
+        ],
+      ),
+    );
 
-    return FbAlertDialog(
-      key: const ValueKey('target-dialog'),
-      title: Text(one ? l.targetOne(others.single.device.name) : l.targetTitle),
-      content: SizedBox(
-        width: 400,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              SharePreview(
-                share: widget.share,
-                // Photos are converted only after Send.
-                photosAsOriginalSizes:
-                    widget.photos && !app.uiPrefs.photosAsOriginals,
+    final footer = SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+        child: Row(
+          children: [
+            OutlinedButton(
+              key: const ValueKey('target-cancel'),
+              onPressed: () => Navigator.of(context).pop(),
+              child: Text(l.cancel),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: FilledButton(
+                key: const ValueKey('target-send'),
+                onPressed: () => Navigator.of(context).pop(chosen),
+                child: Text(l.send),
               ),
-              if (widget.photos) _originalsRow(context),
-              if (!one) ...[
-                if (!widget.share.isEmpty) const SizedBox(height: 8),
-                choice(
-                  Scope.allDevices,
-                  l.allDevices,
-                  body: l.targetAllBody(others.length),
-                ),
-                for (final m in others)
-                  choice(
-                    Scope.withDevice(m.device.id),
-                    m.device.name,
-                    body: routeLabel(l, m.connection),
-                    member: m,
-                  ),
-              ],
-            ],
-          ),
+            ),
+          ],
         ),
       ),
-      actions: [
-        FbDialogAction(
-          label: l.cancel,
-          onPressed: () => Navigator.of(context).pop(),
+    );
+
+    final rows = [
+      choice(
+        Scope.allDevices,
+        l.allDevices,
+        Text(
+          l.targetDeviceCount(others.length),
+          style: context.text.bodySmall,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
         ),
-        FbDialogAction(
-          key: const ValueKey('target-send'),
-          label: l.send,
-          primary: true,
-          onPressed: () => Navigator.of(context).pop(chosen),
+      ),
+      for (final m in others)
+        choice(
+          Scope.withDevice(m.device.id),
+          m.device.name,
+          _RouteStatus(m.connection),
         ),
-      ],
+    ];
+    // Lines above and below the list: a row cut off at either one says
+    // there is more.
+    const line = Divider(height: 1);
+    Widget scrolling(List<Widget> children) => Flexible(
+      child: SingleChildScrollView(
+        key: const ValueKey('target-list'),
+        padding: const EdgeInsets.only(bottom: 4),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: children,
+        ),
+      ),
+    );
+
+    return ConstrainedBox(
+      key: const ValueKey('target-sheet'),
+      constraints: BoxConstraints(
+        // The drag handle sits above this content.
+        maxHeight:
+            MediaQuery.sizeOf(context).height * TargetSheet.maxHeightFactor -
+            kMinInteractiveDimension,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_short(context)) ...[
+            scrolling([
+              header,
+              if (!one) ...[line, const SizedBox(height: 4), ...rows],
+            ]),
+            line,
+          ] else ...[
+            header,
+            if (!one) ...[
+              line,
+              scrolling([const SizedBox(height: 4), ...rows]),
+              line,
+            ],
+          ],
+          footer,
+        ],
+      ),
     );
   }
 
-  /// Rebuilds the whole dialog, so the sizes above follow the switch.
+  /// The screen is short for this sheet: its height, counted in text of
+  /// normal size (large text makes the title and summary taller), is below
+  /// [TargetSheet.shortScreen].
+  static bool _short(BuildContext context) {
+    final height = MediaQuery.sizeOf(context).height;
+    final scale = MediaQuery.textScalerOf(context).scale(100) / 100;
+    return height / scale < TargetSheet.shortScreen;
+  }
+
+  /// Rebuilds the whole sheet, so the sizes above follow the switch.
   Widget _originalsRow(BuildContext context) {
     final l = L10n.of(context);
     final app = AppScope.read(context);
@@ -245,52 +382,6 @@ class _TargetDialogState extends State<TargetDialog> {
       ),
     );
   }
-}
-
-/// A shared text (shortened) and each file with its size.
-class SharePreview extends StatelessWidget {
-  const SharePreview({
-    super.key,
-    required this.share,
-    this.photosAsOriginalSizes = false,
-  });
-
-  final SharedPayload share;
-
-  /// Photos show their size as the original's ("Original 3.0 MB").
-  final bool photosAsOriginalSizes;
-
-  @override
-  Widget build(BuildContext context) {
-    final l = L10n.of(context);
-    final text = share.text?.trim();
-    String size(String path) {
-      final bytes = formatBytes(_sizeOf(path));
-      return photosAsOriginalSizes && _isPhoto(path)
-          ? l.originalSize(bytes)
-          : bytes;
-    }
-
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        if (text != null && text.isNotEmpty)
-          Text(
-            text.length > 300 ? '${text.substring(0, 300)}…' : text,
-            maxLines: 6,
-            overflow: TextOverflow.ellipsis,
-          ),
-        for (final path in share.paths)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Text(
-              '${path.split(RegExp(r'[\\/]')).last}  ·  ${size(path)}',
-            ),
-          ),
-      ],
-    );
-  }
 
   static int _sizeOf(String path) {
     try {
@@ -298,5 +389,218 @@ class SharePreview extends StatelessWidget {
     } on FileSystemException {
       return 0;
     }
+  }
+}
+
+/// One choice of the sheet on one line: a radio dot (on iPhone a checkmark
+/// on the chosen row, as in `ChoiceRow`), the name, and at the end what it
+/// says about the choice (the connection, or how many devices).
+/// The end never takes more than a bounded share of the row, so a long
+/// status in any language leaves the name room.
+class _TargetRow extends StatelessWidget {
+  const _TargetRow({
+    super.key,
+    required this.title,
+    required this.trailing,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String title;
+  final Widget trailing;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.fb;
+    return MergeSemantics(
+      child: Semantics(
+        inMutuallyExclusiveGroup: true,
+        checked: selected,
+        child: InkWell(
+          onTap: onTap,
+          mouseCursor: fbClickCursor,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 48),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+              child: LayoutBuilder(
+                builder: (context, box) => Row(
+                  children: [
+                    if (useCupertino(context))
+                      SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: selected
+                            ? OverflowBox(
+                                maxWidth: 22,
+                                maxHeight: 22,
+                                child: Icon(
+                                  Icons.check_rounded,
+                                  key: const ValueKey('target-check'),
+                                  size: 22,
+                                  color: c.ink,
+                                ),
+                              )
+                            : null,
+                      )
+                    else
+                      Container(
+                        key: const ValueKey('target-dot'),
+                        width: 20,
+                        height: 20,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: selected ? c.ink : c.inkFaint,
+                            width: selected ? 6 : 1.5,
+                          ),
+                        ),
+                      ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Text(
+                        title,
+                        style: context.text.titleSmall!.copyWith(fontSize: 15),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: box.maxWidth * 0.45,
+                      ),
+                      child: trailing,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The connection as its glyph and word, in its colour; the word is cut
+/// short when the row has no room for it.
+class _RouteStatus extends StatelessWidget {
+  const _RouteStatus(this.connection);
+
+  final PeerConnection connection;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = context.fb.route(connection);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        RouteGlyph(connection, width: 24),
+        const SizedBox(width: 6),
+        Flexible(
+          child: Text(
+            routeLabel(L10n.of(context), connection),
+            style: context.text.labelMedium!.copyWith(color: color),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// What is being sent, in a few lines at most: a shared text (up to three
+/// lines), one file with its size, or how many files and their total size.
+class _ShareSummary extends StatelessWidget {
+  const _ShareSummary({
+    required this.share,
+    required this.sizes,
+    this.photosAsOriginalSizes = false,
+  });
+
+  final SharedPayload share;
+
+  /// The size of each of [share]'s files, in the same order.
+  final List<int> sizes;
+
+  /// Photos will be converted: a size that includes a photo is the
+  /// original's ("Original 3.0 MB").
+  final bool photosAsOriginalSizes;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L10n.of(context);
+    final c = context.fb;
+    final text = share.text?.trim();
+    final paths = share.paths;
+    final soft = context.text.bodyMedium!.copyWith(color: c.inkSoft);
+    // [bytes] of [files]: the original's size when a photo among them will
+    // be converted.
+    String size(List<String> files, int bytes) =>
+        photosAsOriginalSizes && files.any(_isPhoto)
+        ? l.originalSize(formatBytes(bytes))
+        : formatBytes(bytes);
+    Widget fileLine(IconData icon, Widget label) => Row(
+      children: [
+        Icon(icon, size: 18, color: c.inkSoft),
+        const SizedBox(width: 8),
+        Expanded(child: label),
+      ],
+    );
+    return Container(
+      key: const ValueKey('target-summary'),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: c.fog,
+        borderRadius: BorderRadius.circular(FbShape.control),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (text != null && text.isNotEmpty)
+            Text(
+              text.length > 300 ? '${text.substring(0, 300)}…' : text,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+            ),
+          if (text != null && text.isNotEmpty && paths.isNotEmpty)
+            const SizedBox(height: 8),
+          if (paths.length == 1)
+            fileLine(
+              Icons.insert_drive_file_outlined,
+              // The name gives way; the size stays.
+              Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      paths.single.split(RegExp(r'[\\/]')).last,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  Text('  ·  ${size(paths, sizes.single)}', style: soft),
+                ],
+              ),
+            )
+          else if (paths.length > 1)
+            fileLine(
+              Icons.file_copy_outlined,
+              Text(
+                l.targetFiles(
+                  paths.length,
+                  size(paths, sizes.fold(0, (sum, bytes) => sum + bytes)),
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+        ],
+      ),
+    );
   }
 }

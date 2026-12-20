@@ -49,7 +49,7 @@ app/
       shell.dart               AppShell: navigation, notices, shares, notification taps
       scope.dart               AppScope (InheritedNotifier)
       format.dart              sizes, times, localized error texts
-      timeline/                conversation list, conversation page, entries, delivery state, send-to dialog
+      timeline/                conversation list, conversation page, entries, delivery state, send-to sheet
       devices/                 devices page, device detail, add device, scanner, removal
       files/                   file actions, dangerous-type list, image viewer, safe image decoding
       settings/                settings, advanced settings, storage, connection diagnostics
@@ -100,7 +100,7 @@ All host features (tray, sharing, clipboard, notifications, files) go through `P
 `NoopPlatformServices` and `FakeBackend`, so they touch no method channel, plugin or network.
 
 The app's own small preferences are JSON files in the data directory: `ui-prefs.json`, `ui-last-target.json`
-(last choice in the send-to dialog), `ui-list-width.json` (conversation list width on wide screens),
+(last choice in the send-to sheet), `ui-list-width.json` (conversation list width on wide screens),
 `ui-storage.json` (storage reminder shown), `ui-ble.json` (Bluetooth permission asked). Everything else is core
 state.
 
@@ -318,7 +318,7 @@ a wake push arrives. Windows and Linux rely on iroh's own route monitoring.
   below). A drop goes to the composer of the conversation on screen (`Composer.stageDropped`) when that composer
   can send. Without such a conversation (a narrow window showing only the list, or the read-only conversation of a
   device that has left), a drop is sent at once through `sendFromOutside`: straight to the only other device,
-  otherwise to the device picked in the dialog. A paste takes, in this order: files copied in the file manager;
+  otherwise to the device picked in the send-to sheet. A paste takes, in this order: files copied in the file manager;
   text that is not blank (a spreadsheet puts a picture of copied cells on the clipboard too); a picture (a
   screenshot, "Copy image"). The picture is written to
   `<system temp>/ferrybeam-paste/<random>/image-YYYYMMDD-HHMMSS.png` (local time; on Linux under
@@ -390,9 +390,9 @@ A tap that launches the app is stored natively and read with `takeNotificationTa
   time the app opens. Images and videos are taken as original files, file URLs as files, web URLs and plain text
   as text; when files are present, text is dropped.
 - **Both:** the shell waits for the node (`whenReady`) and then asks for confirmation ("Send to X?", or a device
-  picker when there are several), as for any input without an explicit target. Cancel deletes the copies. When
-  photos are among the files, the dialog has the "Send photos as originals" switch and the photos are prepared
-  before sending (see "Preparing photos" below).
+  picker when there are several), as for any input without an explicit target. Cancel, or closing the sheet,
+  deletes the copies. When photos are among the files, the sheet has the "Send photos as originals" switch and the
+  photos are prepared before sending (see "Preparing photos" below).
 
 **Outbox cleanup** (`lib/state/outbox.dart`; on computers the same sweep at start covers the folder of pasted
 pictures): copies made for sending live in the outbox until the core moves them into its storage on send. A picked
@@ -426,7 +426,7 @@ library is never touched. Whatever fails, the picked file is sent as it is. Only
 used, no bundled codec. Each photo gets a line in the app's log, without its file name.
 
 The sheet has a switch "Send photos as originals" below "Photos / Files", shown where `canPreparePhotos` is true
-(phones); the "Send to X?" dialog of a share shows the same switch when a shared file is named `.jpg`, `.jpeg`,
+(phones); the send-to sheet of a share shows the same switch when a shared file is named `.jpg`, `.jpeg`,
 `.heic`, `.heif` or `.png`. With it on, photos are sent exactly as they are. It is one choice, remembered
 (`photosAsOriginals` in `ui-prefs.json`) and off on a new installation. "Files" never converts anything. A share
 cannot tell where its files come from, so a large JPEG shared from a file manager is scaled down like a photo

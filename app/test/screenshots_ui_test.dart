@@ -763,7 +763,7 @@ void main() {
           await tester.runAsync(() async {
             if (wide) {
               // Files dropped on a conversation are staged in its send box;
-              // the target dialog is what files from outside get.
+              // the send-to sheet is what files from outside get.
               _platform.shareController.add(
                 SharedPayload(paths: [_pictures[0], _pictures[1]]),
               );
