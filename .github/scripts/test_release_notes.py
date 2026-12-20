@@ -84,6 +84,24 @@ class Notes(unittest.TestCase):
             "\u2022 Closing words.",
         ])
 
+    def test_group_headings_are_left_out(self):
+        text = release_notes.notes(changelog(
+            "### New and improved\n"
+            "\n"
+            "- A new thing.\n"
+            "- A better thing,\n"
+            "  over two lines.\n"
+            "### Fixed\n"
+            "- A fixed thing.\n"), "1.3.0")
+        self.assertEqual(text.split("\n"), [
+            "\u2022 A new thing.",
+            "\u2022 A better thing, over two lines.",
+            "\u2022 A fixed thing.",
+        ])
+        # The headings alone are no items.
+        with self.assertRaisesRegex(release_notes.NotesError, "has no items"):
+            release_notes.notes(changelog("### New and improved\n\n### Fixed\n"), "1.3.0")
+
     def test_non_ascii_and_markup_characters_pass_through(self):
         text = release_notes.notes(changelog("- Paste with ⌘V — <b>&amp; \"quotes\" ]]> 中文.\n"), "1.3.0")
         self.assertEqual(text, "\u2022 Paste with ⌘V — <b>&amp; \"quotes\" ]]> 中文.")

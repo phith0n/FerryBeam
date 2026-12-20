@@ -11,7 +11,9 @@ The notes are those of the section "## <version> - YYYY-MM-DD": plain text, one 
 starting with "• " (U+2022 and a space), lines separated by "\\n", no newline at the end. The section's Markdown
 becomes plain text: the lines of one item, wrapped lines and indented continuation paragraphs alike, are joined with
 single spaces; backticks are dropped; a link [text](address) becomes its text. A paragraph outside the list becomes
-a line of its own. The notes of one language must fit in 16384 bytes and contain no control characters.
+a line of its own. The group headings inside a section ("### New and improved", "### Fixed") are left out: the notes
+are one list, in the order of the section. The notes of one language must fit in 16384 bytes and contain no control
+characters.
 
 A missing or repeated section, a section without items, a control character or notes that are too long exit non-zero
 with a "::error::" line on stderr. Only a translation without the version's section, or with another number of items
@@ -40,6 +42,8 @@ ITEM = re.compile(r"^[-*+] +")
 # and U+FFFE and U+FFFF, which XML 1.0 does not allow.
 UNUSABLE = re.compile("[\x00-\x09\x0b-\x1f\x7f-\x9f\ufffe\uffff]")
 HEADING = "## "
+# A group heading inside a version's section: "### Fixed".
+GROUP = re.compile(r"^#{3,} ")
 
 
 class NotesError(Exception):
@@ -82,6 +86,12 @@ def notes(changelog, version, name="CHANGELOG.md"):
     for line in section(changelog, version, name):
         if not line.strip():
             after_blank = True
+            continue
+        if GROUP.match(line):
+            if current is not None:
+                items.append(current[0])
+            current = None
+            after_blank = False
             continue
         marker = ITEM.match(line)
         if marker:

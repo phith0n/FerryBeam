@@ -250,7 +250,8 @@ not have, and points the platform's entry at that key. Notes that no entry names
 
 The texts come from the version's entry in `CHANGELOG.md` (English) and in each `docs/changelog/<language>.md` at
 the built commit ([Changelog](#changelog)): `.github/scripts/release_notes.py` turns an entry into the text above
-(the lines of one item joined with single spaces, backticks dropped, a link `[text](address)` reduced to its text).
+(the lines of one item joined with single spaces, backticks dropped, a link `[text](address)` reduced to its text,
+group headings such as `### Fixed` left out).
 It fails when the English entry is missing; when any entry appears twice, has no items, contains a control
 character or comes out longer than 16384 bytes; when a `.md` file in `docs/changelog/` is not named after a
 language code; and with more than 16 languages or 120000 bytes of JSON in all. A language that does not have the
@@ -703,9 +704,15 @@ can now do, what works better, what was fixed. Leave out internal
 changes (refactoring, tests, build scripts) and technical vocabulary that the app itself avoids. Note
 anything users must do, such as pairing their devices again after an incompatible change.
 
+The items of an entry stand in two groups, in this order: `### New and improved` for new features and changes to
+how something works, and `### Fixed` for things that did not work as they should, security fixes included. A
+group with no items is left out. An entry with only fixes is a `Z` release ([Versions](#versions)). The notes in
+the apps leave the group headings out and show one list, new things first.
+
 `docs/changelog/` has the translations, one file per language named after its code in lower case (`zh.md`,
-`zh-hant.md`, `ja.md`), in the same form as `CHANGELOG.md`: the same headings, `## Unreleased` included, and the
-same items in the same order. They are written together with the English entry. The release workflow picks up every
+`zh-hant.md`, `ja.md`), in the same form as `CHANGELOG.md`: the same headings, `## Unreleased` included, the same
+groups with their headings translated (each file uses its own wording throughout), and the same items in the same
+order. They are written together with the English entry. The release workflow picks up every
 file there, so a new language needs only its file. Keep an item on one line in languages written without spaces: a
 line break becomes a space in the app.
 

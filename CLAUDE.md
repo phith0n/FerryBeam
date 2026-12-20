@@ -76,7 +76,8 @@ library is shared by every platform and the CLI. The app works on a LAN without 
 - git: every change goes on a branch and reaches `main` through a pull request that the owner merges. Never
   commit or push to `main` directly, never merge a pull request or turn on auto-merge. One pull request per
   independent piece of work. The repository is public: commit messages, branch names, pull request titles and
-  descriptions, and code review comments are written in English.
+  descriptions, and code review comments are written in English. A pull request that fixes something users
+  see gets the label `bug`; one that adds or improves something they see gets `enhancement`; others get none.
 
 ## How we work
 
@@ -114,8 +115,9 @@ library is shared by every platform and the CLI. The app works on a LAN without 
   parameters are behind the compile-time flag `FB_TEST_HOOKS`, off by default.
 - When a wire format, database layout or public interface changes, say so in the commit message and the relevant
   doc, and have the dependents follow up.
-- User-visible changes get a line in `CHANGELOG.md` under `## Unreleased`, and the same line translated in every
-  file of `docs/changelog/`; versions and the release steps are in `docs/development/releasing.md`.
+- User-visible changes get a line in `CHANGELOG.md` under `## Unreleased`, in its group `### New and improved` or
+  `### Fixed`, and the same line translated in every file of `docs/changelog/`; versions, the release steps and
+  the changelog rules are in `docs/development/releasing.md`.
 
 ## Common commands
 
