@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ffi' show Abi;
 import 'dart:io';
 
 import 'package:ferrybeam/app.dart';
@@ -168,6 +169,7 @@ Future<_H> _pump(
   bool ios = false,
   bool mac = false,
   String? linuxPackage,
+  Abi abi = Abi.linuxX64,
   Size size = const Size(1200, 1600),
   UiPrefs uiPrefs = const UiPrefs(),
   int tab = 0,
@@ -197,6 +199,7 @@ Future<_H> _pump(
     downloadRoot: _downloads.path,
     sparkleFeedUrl: sparkleFeedUrl,
     clock: clock,
+    abi: abi,
   );
   final controller = AppController(backend, updates: updates)
     ..setUiPrefs(uiPrefs);
@@ -999,16 +1002,22 @@ void main() {
     await h.close(tester);
   });
 
-  for (final (package, name) in [
-    ('rpm', 'linux-rpm'),
-    ('tar', 'linux-tar'),
-    ('', 'linux-tar'),
+  for (final (package, abi, name) in [
+    ('rpm', Abi.linuxX64, 'linux-rpm'),
+    ('tar', Abi.linuxX64, 'linux-tar'),
+    ('', Abi.linuxX64, 'linux-tar'),
+    ('deb', Abi.linuxArm64, 'linux-arm64'),
+    ('rpm', Abi.linuxArm64, 'linux-arm64-rpm'),
+    ('tar', Abi.linuxArm64, 'linux-arm64-tar'),
   ]) {
-    testWidgets('Linux: a copy from "$package" checks "$name"', (tester) async {
+    testWidgets('Linux: a $abi copy from "$package" checks "$name"', (
+      tester,
+    ) async {
       final h = await _pump(
         tester,
         mode: UpdateMode.download,
         linuxPackage: package,
+        abi: abi,
       );
       await _firstCheck(tester);
       expect(h.service.checks, [(name, '1.1.0')]);
@@ -1752,12 +1761,27 @@ void main() {
     expect(options.updateKeyFile, isNull);
   });
 
-  test('Linux: the package file names the manifest entry', () {
-    expect(linuxUpdatePlatform('deb'), 'linux');
-    expect(linuxUpdatePlatform('rpm'), 'linux-rpm');
-    expect(linuxUpdatePlatform('tar'), 'linux-tar');
+  test('Linux: the package file and the processor name the manifest '
+      'entry', () {
+    const x64 = Abi.linuxX64;
+    const arm64 = Abi.linuxArm64;
+    expect(linuxUpdatePlatform('deb', x64), 'linux');
+    expect(linuxUpdatePlatform('rpm', x64), 'linux-rpm');
+    expect(linuxUpdatePlatform('tar', x64), 'linux-tar');
+    expect(linuxUpdatePlatform('deb', arm64), 'linux-arm64');
+    expect(linuxUpdatePlatform('rpm', arm64), 'linux-arm64-rpm');
+    expect(linuxUpdatePlatform('tar', arm64), 'linux-arm64-tar');
     for (final other in [null, '', 'DEB', 'snap', 'deb rpm']) {
-      expect(linuxUpdatePlatform(other), 'linux-tar', reason: '$other');
+      expect(linuxUpdatePlatform(other, x64), 'linux-tar', reason: '$other');
+      expect(
+        linuxUpdatePlatform(other, arm64),
+        'linux-arm64-tar',
+        reason: '$other',
+      );
+    }
+    // Any other build keeps the x86-64 entries.
+    for (final abi in [Abi.linuxIA32, Abi.linuxArm, Abi.linuxRiscv64]) {
+      expect(linuxUpdatePlatform('deb', abi), 'linux', reason: '$abi');
     }
   });
 

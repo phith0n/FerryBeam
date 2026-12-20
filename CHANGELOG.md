@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - FerryBeam is now available in Japanese.
 - FerryBeam is now available in Traditional Chinese.
+- The Linux app now also runs on ARM computers, such as a Raspberry Pi.
 
 ## 1.3.1 - 2026-12-18
 

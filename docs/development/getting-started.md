@@ -150,7 +150,7 @@ Per platform (each only on a host that can build it):
 | Android | `flutter build apk --release --target-platform android-arm64` | `build/app/outputs/flutter-apk/app-release.apk` |
 | macOS | `flutter build macos --release` | `build/macos/Build/Products/Release/FerryBeam.app` (arm64 + x86_64) |
 | iOS | `flutter build ios --release` | `build/ios/iphoneos/Runner.app` |
-| Linux | `flutter build linux --release` | `build/linux/x64/release/bundle/` (the program `ferrybeam` with its `lib/` and `data/`) |
+| Linux | `flutter build linux --release` | `build/linux/x64/release/bundle/` (`arm64` instead of `x64` on an ARM computer; the program `ferrybeam` with its `lib/` and `data/`) |
 
 `--debug` builds work too, but cargokit only passes `--release` to Cargo for release and profile builds, so a
 debug app also has a debug Rust core and moves data far more slowly. A first macOS release build takes about
@@ -171,7 +171,8 @@ app/tool/linux_docker.sh 'cd app && flutter build linux --release && cd .. && ba
 ```
 
 `package_linux.sh` takes the version from `app/pubspec.yaml` (`-v X.Y.Z` for another one; it must be the
-version the bundle was built with) and writes to `app/build/linux/packages` (`-o DIR` for another folder).
+version the bundle was built with) and the architecture from the computer it runs on (`-a x64` or `-a arm64`),
+and writes to `app/build/linux/packages` (`-o DIR` for another folder).
 
 `-w NAME` picks another volume (`fb-linux-NAME`), for two runs at the same time; each holds a full build
 (several GB), so remove volumes that are no longer needed (`docker volume rm`). The image has no screen: a

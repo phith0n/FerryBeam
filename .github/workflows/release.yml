@@ -16,7 +16,7 @@
 #   iPhone   uploaded to App Store Connect (submitting it for review stays manual)
 #   Mac      signed and notarized disk image on the download site
 #   Windows  installer and portable zip on the download site
-#   Linux    .deb, .rpm and .tar.gz on the download site
+#   Linux    .deb, .rpm and .tar.gz for x86-64 and arm64 on the download site
 #   CLI      archives for Linux, macOS and Windows on the download site
 #   Web      the web version, deployed to Cloudflare
 # Each publish records the source commit on the download site (releases/<version>/<platform>.json).
@@ -139,7 +139,7 @@ jobs:
           [ "$IOS" = true ] && platforms+=(ios)
           [ "$MACOS" = true ] && platforms+=(macos)
           [ "$WINDOWS" = true ] && platforms+=(windows)
-          [ "$LINUX" = true ] && platforms+=(linux)
+          [ "$LINUX" = true ] && platforms+=(linux linux-arm64)
           [ "$CLI" = true ] && platforms+=(cli)
           [ "$WEB" = true ] && platforms+=(web)
           [ "${#platforms[@]}" -gt 0 ] || { echo "::error::no platform selected"; exit 1; }
@@ -945,20 +945,32 @@ jobs:
           path: dd/src/dist/
           retention-days: 30
 
+  # One build per architecture, each natively on a runner of that architecture.
   linux:
-    name: Linux
+    name: Linux ${{ matrix.arch }}
     needs: prepare
     if: inputs.linux
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            os: ubuntu-24.04
+          - arch: arm64
+            os: ubuntu-24.04-arm
     outputs:
-      # What this job uploaded; the jobs that publish download exactly that (see the publish job).
-      artifact: ${{ steps.artifact.outputs.artifact-id }}
+      # What each architecture uploaded; the jobs that publish download exactly that (see the
+      # publish job). Each build sets only its own, and an architecture that failed sets none.
+      artifact-x64: ${{ steps.uploaded.outputs.artifact-x64 }}
+      artifact-arm64: ${{ steps.uploaded.outputs.artifact-arm64 }}
     env:
-      BUNDLE: app/build/linux/x64/release/bundle
-      DEB_NAME: FerryBeam-${{ inputs.version }}-linux-x64.deb
-      RPM_NAME: FerryBeam-${{ inputs.version }}-linux-x64.rpm
-      TAR_NAME: FerryBeam-${{ inputs.version }}-linux-x64.tar.gz
+      ARCH: ${{ matrix.arch }}
+      BUNDLE: app/build/linux/${{ matrix.arch }}/release/bundle
+      DEB_NAME: FerryBeam-${{ inputs.version }}-linux-${{ matrix.arch }}.deb
+      RPM_NAME: FerryBeam-${{ inputs.version }}-linux-${{ matrix.arch }}.rpm
+      TAR_NAME: FerryBeam-${{ inputs.version }}-linux-${{ matrix.arch }}.tar.gz
       # Strings only test-hook code contains; none may be in a release libapp.so
       # (docs/development/releasing.md, "No test hooks in release builds").
       HOOK_STRINGS: FB_TEST auto-accept send-generated ticket-out test-log TestHooks FakeBackend
@@ -975,7 +987,8 @@ jobs:
 
       # The app is built in the image of app/tool/linux/Dockerfile: Ubuntu 22.04, the oldest
       # system it runs on, so what is built there also runs on every newer one. The image
-      # installs its own Flutter and Rust, which must be this workflow's versions.
+      # has the runner's architecture and installs its own Flutter and Rust, which must be
+      # this workflow's versions.
       - name: Build image
         run: |
           set -euo pipefail
@@ -1006,6 +1019,7 @@ jobs:
           # A test-hook build is the separate app app.ferrybeam.dev (app/linux/CMakeLists.txt).
           [ -f "$BUNDLE/data/icons/app.ferrybeam.png" ] || { echo "::error::the bundle is not app.ferrybeam"; exit 1; }
           if grep -aqF app.ferrybeam.dev "$BUNDLE/ferrybeam"; then echo "::error::the program is app.ferrybeam.dev"; exit 1; fi
+          file "$BUNDLE/ferrybeam"
           # No test hooks (docs/development/releasing.md, "No test hooks in release builds").
           for s in $HOOK_STRINGS; do
             if grep -aqF -- "$s" "$BUNDLE/lib/libapp.so"; then echo "::error::hook string '$s' in lib/libapp.so"; exit 1; fi
@@ -1018,7 +1032,7 @@ jobs:
         run: |
           set -euo pipefail
           docker run --rm -v "$PWD:/work" -w /work -e VERSION fb-linux-build \
-            bash app/tool/package_linux.sh -v "$VERSION" -o dist
+            bash app/tool/package_linux.sh -v "$VERSION" -a "$ARCH" -o dist
           sudo chown -R "$(id -u):$(id -g)" .
           for f in "$DEB_NAME" "$RPM_NAME" "$TAR_NAME"; do
             [ -f "dist/$f" ] || { echo "::error::dist/$f was not made"; exit 1; }
@@ -1030,6 +1044,7 @@ jobs:
         run: |
           set -euo pipefail
           # This runner's Ubuntu 24.04; its GTK package is libgtk-3-0t64.
+          [ "$(dpkg-deb -f "dist/$DEB_NAME" Architecture)" = "$(dpkg --print-architecture)" ] || { echo "::error::the .deb is not for $(dpkg --print-architecture)"; exit 1; }
           sudo apt-get update -q
           sudo apt-get install -y -q desktop-file-utils "./dist/$DEB_NAME"
           [ "$(dpkg-query -W -f '${Version}' ferrybeam)" = "$VERSION" ] || { echo "::error::the .deb is not version $VERSION"; exit 1; }
@@ -1042,11 +1057,13 @@ jobs:
           sudo apt-get remove -y -q ferrybeam
           if [ -e /opt/ferrybeam ] || [ -e /usr/share/applications/app.ferrybeam.desktop ]; then echo "::error::removing the .deb left files behind"; exit 1; fi
 
+      # fedora:latest of the runner's architecture.
       - name: Check .rpm
         run: |
           set -euo pipefail
           docker run --rm -v "$PWD/dist:/dist:ro" -e RPM_NAME -e VERSION fedora:latest bash -c '
             set -euo pipefail
+            [ "$(rpm -qp --qf "%{ARCH}" "/dist/$RPM_NAME")" = "$(uname -m)" ] || { echo "::error::the .rpm is not for $(uname -m)"; exit 1; }
             dnf install -y -q "/dist/$RPM_NAME"
             [ "$(rpm -q --qf "%{VERSION}" ferrybeam)" = "$VERSION" ] || { echo "::error::the .rpm is not version $VERSION"; exit 1; }
             [ "$(cat /opt/ferrybeam/package)" = rpm ] || { echo "::error::/opt/ferrybeam/package does not say rpm"; exit 1; }
@@ -1072,15 +1089,21 @@ jobs:
           for f in "$DEB_NAME" "$RPM_NAME" "$TAR_NAME"; do
             sha256sum "$f" > "$f.sha256"
             cat "$f.sha256"
-            echo "Linux: $f, $(du -h "$f" | cut -f1)" >> "$GITHUB_STEP_SUMMARY"
+            echo "Linux $ARCH: $f, $(du -h "$f" | cut -f1)" >> "$GITHUB_STEP_SUMMARY"
           done
 
       - id: artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: linux
+          name: linux-${{ matrix.arch }}
           path: dist/
           retention-days: 30
+
+      # The job's output for this architecture (artifact-x64 or artifact-arm64).
+      - id: uploaded
+        env:
+          ARTIFACT: ${{ steps.artifact.outputs.artifact-id }}
+        run: echo "artifact-$ARCH=$ARTIFACT" >> "$GITHUB_OUTPUT"
 
   cli:
     name: CLI ${{ matrix.platform }}
@@ -1311,7 +1334,9 @@ jobs:
       MACOS_BUILD: ${{ needs.macos.outputs.build }}
       MACOS_MIN_OS: ${{ needs.macos.outputs.min_os }}
       WINDOWS_OK: ${{ needs.windows.result == 'success' && needs.windows.outputs.artifact != '' }}
-      LINUX_OK: ${{ needs.linux.result == 'success' && needs.linux.outputs.artifact != '' }}
+      # Each architecture on its own: a build that failed sets no artifact and is left out.
+      LINUX_OK: ${{ needs.linux.outputs.artifact-x64 != '' }}
+      LINUX_ARM64_OK: ${{ needs.linux.outputs.artifact-arm64 != '' }}
       CLI_OK: ${{ needs.cli.result == 'success' }}
       # The web version was deployed by its own job; here it is only recorded.
       WEB_OK: ${{ needs.web-deploy.result == 'success' }}
@@ -1348,8 +1373,13 @@ jobs:
       - if: env.LINUX_OK == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          artifact-ids: ${{ needs.linux.outputs.artifact }}
+          artifact-ids: ${{ needs.linux.outputs.artifact-x64 }}
           path: artifacts/linux
+      - if: env.LINUX_ARM64_OK == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.linux.outputs.artifact-arm64 }}
+          path: artifacts/linux-arm64
       - if: env.CLI_OK == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -1474,7 +1504,8 @@ jobs:
             jq --arg p "$1" --argjson e "$2" --argjson notes "$NOTES" --arg urgency "$URGENCY" '
               def xyz: type == "string" and test("\\A(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\z");
               def num: split(".") | map(tonumber);
-              if $p | IN("android", "ios", "macos", "windows", "linux", "linux-rpm", "linux-tar") then
+              if $p | IN("android", "ios", "macos", "windows", "linux", "linux-rpm", "linux-tar",
+                  "linux-arm64", "linux-arm64-rpm", "linux-arm64-tar") then
                 (.[$p] | if type == "object" then . else {} end) as $old
                 | .notes = (.notes | if type == "object" then . else {} end)
                 | .notes[$e.version] = ((.notes[$e.version] | if type == "object" then . else {} end) + $notes)
@@ -1631,8 +1662,8 @@ jobs:
         run: |
           set -euo pipefail
           . "$RUNNER_TEMP/lib.sh"
-          echo "Android: $ANDROID_OK, iPhone: $IOS_OK, Mac: $MACOS_OK, Windows: $WINDOWS_OK, Linux: $LINUX_OK, CLI: $CLI_OK, Web: $WEB_OK" >> "$GITHUB_STEP_SUMMARY"
-          [ "$ANDROID_OK" = true ] || [ "$IOS_OK" = true ] || [ "$MACOS_OK" = true ] || [ "$WINDOWS_OK" = true ] || [ "$LINUX_OK" = true ] || [ "$CLI_OK" = true ] || [ "$WEB_OK" = true ] || exit 0
+          echo "Android: $ANDROID_OK, iPhone: $IOS_OK, Mac: $MACOS_OK, Windows: $WINDOWS_OK, Linux x64: $LINUX_OK, Linux arm64: $LINUX_ARM64_OK, CLI: $CLI_OK, Web: $WEB_OK" >> "$GITHUB_STEP_SUMMARY"
+          [ "$ANDROID_OK" = true ] || [ "$IOS_OK" = true ] || [ "$MACOS_OK" = true ] || [ "$WINDOWS_OK" = true ] || [ "$LINUX_OK" = true ] || [ "$LINUX_ARM64_OK" = true ] || [ "$CLI_OK" = true ] || [ "$WEB_OK" = true ] || exit 0
           get_latest
 
           if [ "$ANDROID_OK" = true ] && allowed android; then
@@ -1682,33 +1713,41 @@ jobs:
               --argjson p "$(entry "artifacts/windows/$zip")" '$s + {portable: $p}')"
           fi
 
-          # One publish record for the three packages; in latest.json each is an entry of its
-          # own (linux: the .deb, linux-rpm, linux-tar), since a copy updates to the kind of
-          # package it was installed from.
-          if [ "$LINUX_OK" = true ] && allowed linux && allowed linux-rpm && allowed linux-tar; then
-            deb="FerryBeam-$VERSION-linux-x64.deb"
-            rpm="FerryBeam-$VERSION-linux-x64.rpm"
-            tgz="FerryBeam-$VERSION-linux-x64.tar.gz"
+          # linux_publish <platform> <architecture> <key of the .deb> <key of the .rpm>: one
+          # architecture's three packages, with one publish record for them; in latest.json each
+          # is an entry of its own (<platform>: the .deb, <platform>-rpm, <platform>-tar), since
+          # a copy updates to the kind of package it was installed from, for its architecture.
+          linux_publish() {
+            local platform="$1" arch="$2" deb="FerryBeam-$VERSION-linux-$2.deb" rpm="FerryBeam-$VERSION-linux-$2.rpm"
+            local tgz="FerryBeam-$VERSION-linux-$2.tar.gz" dir="artifacts/$1" name f type key p
             for name in "$deb" "$rpm" "$tgz"; do
-              f="artifacts/linux/$name"
+              f="$dir/$name"
               case "$name" in
-                *.deb) type=application/vnd.debian.binary-package; key=linux/FerryBeam.deb ;;
-                *.rpm) type=application/x-rpm; key=linux/FerryBeam.rpm ;;
-                *) type=application/gzip; key=linux/FerryBeam-linux-x64.tar.gz ;;
+                *.deb) type=application/vnd.debian.binary-package; key="$3" ;;
+                *.rpm) type=application/x-rpm; key="$4" ;;
+                *) type=application/gzip; key="linux/FerryBeam-linux-$arch.tar.gz" ;;
               esac
               put "$f" "releases/$VERSION/$name" "$type"
               put "$f.sha256" "releases/$VERSION/$name.sha256" text/plain
               put "$f" "$key" "$type" --content-disposition "attachment; filename=\"$name\""
-              echo "Linux: $DOWNLOAD_BASE_URL/$key" >> "$GITHUB_STEP_SUMMARY"
+              echo "Linux $arch: $DOWNLOAD_BASE_URL/$key" >> "$GITHUB_STEP_SUMMARY"
             done
-            publish_record linux "$(jq -n --argjson d "$(entry "artifacts/linux/$deb")" \
-              --argjson r "$(entry "artifacts/linux/$rpm")" --argjson t "$(entry "artifacts/linux/$tgz")" \
+            publish_record "$platform" "$(jq -n --argjson d "$(entry "$dir/$deb")" \
+              --argjson r "$(entry "$dir/$rpm")" --argjson t "$(entry "$dir/$tgz")" \
               '$d + {rpm: $r, tar: $t}')"
             # Each entry: the record's keys, with the url, sha256 and size of its own package.
-            for p in linux linux-rpm linux-tar; do
-              set_entry "$p" "$(jq -c --arg p "$p" 'del(.platform)
-                | del(.rpm, .tar) + (if $p == "linux-rpm" then .rpm elif $p == "linux-tar" then .tar else {} end)' record-linux.json)"
+            for p in "$platform" "$platform-rpm" "$platform-tar"; do
+              set_entry "$p" "$(jq -c --arg p "$p" --arg base "$platform" 'del(.platform)
+                | del(.rpm, .tar) + (if $p == "\($base)-rpm" then .rpm elif $p == "\($base)-tar" then .tar else {} end)' "record-$platform.json")"
             done
+          }
+          # Each architecture is published on its own, so one that failed to build does not hold
+          # back the other; it is named at the end of the run and can be republished once fixed.
+          if [ "$LINUX_OK" = true ] && allowed linux && allowed linux-rpm && allowed linux-tar; then
+            linux_publish linux x64 linux/FerryBeam.deb linux/FerryBeam.rpm
+          fi
+          if [ "$LINUX_ARM64_OK" = true ] && allowed linux-arm64 && allowed linux-arm64-rpm && allowed linux-arm64-tar; then
+            linux_publish linux-arm64 arm64 linux/FerryBeam-arm64.deb linux/FerryBeam-arm64.rpm
           fi
 
           if [ "$CLI_OK" = true ] && allowed cli; then
@@ -1750,6 +1789,7 @@ jobs:
           WANT_MACOS: ${{ inputs.macos }}
           WANT_WINDOWS: ${{ inputs.windows }}
           WANT_LINUX: ${{ inputs.linux }}
+          WANT_LINUX_ARM64: ${{ inputs.linux }}
           WANT_CLI: ${{ inputs.cli }}
           WANT_WEB: ${{ inputs.web }}
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
@@ -1761,8 +1801,9 @@ jobs:
           get_latest
           failed=()
           tags=()
-          for p in android ios macos windows linux cli web; do
+          for p in android ios macos windows linux linux-arm64 cli web; do
             want="WANT_${p^^}"
+            want="${want//-/_}"
             [ "${!want}" = true ] || continue
             if [ "$(jq -r --arg p "$p" '.[$p].version // ""' latest.json)" = "$VERSION" ] && [ "$(jq -r --arg p "$p" '.[$p].commit // ""' latest.json)" = "$SHA" ]; then
               tags+=("$p-v$VERSION")

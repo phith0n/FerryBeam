@@ -27,7 +27,7 @@ only; `X` stays 1 unless the product changes fundamentally.
   download on the download site, or the web version deployed.
 - **Traceability.** The release workflow records the source commit of every publish on the download site
   (`releases/X.Y.Z/<platform>.json`, and the platform's entry in `latest.json`). Each released version also gets a
-  git tag `<platform>-vX.Y.Z` (`android`, `ios`, `macos`, `windows`, `linux`, `cli`, `web`) on its commit, made by hand: the
+  git tag `<platform>-vX.Y.Z` (`android`, `ios`, `macos`, `windows`, `linux`, `linux-arm64`, `cli`, `web`) on its commit, made by hand: the
   workflow does not tag, and its run summary lists the `git tag` commands for what it published. A version, once
   released on a platform, always means the same source on that platform: a change to the app is a new version, not
   a republish.
@@ -69,7 +69,7 @@ only; `X` stays 1 unless the product changes fundamentally.
 
 The GitHub Actions workflow `.github/workflows/release.yml` builds release packages and publishes them: Android
 (the direct-download APK, plus the App Bundle for Google Play), iPhone (uploaded to App Store Connect), Mac (a notarized disk image), Windows (an
-installer), Linux (three packages), the CLI and the web version.
+installer), Linux (three packages for each of x86-64 and arm64), the CLI and the web version.
 
 It runs only by hand: Actions > Release > Run workflow, or
 
@@ -102,7 +102,7 @@ download site's credentials. The publish job runs none but the workflow's own sc
 
 Packages travel from the build jobs to the publish job as workflow artifacts, and any job of a run can replace an
 artifact under the same name. The Android, Mac, Windows and web jobs therefore report the ID of the artifact they
-uploaded (the Linux job too), and the publish and `web-deploy` jobs download by that ID: a replacement has another ID, so each
+uploaded (the Linux job one per architecture), and the publish and `web-deploy` jobs download by that ID: a replacement has another ID, so each
 platform's package is the one its own build job made, whatever code ran in the other jobs. The CLI's archives
 are still fetched by name. `web-deploy` also runs with a repository token that opens nothing.
 
@@ -112,7 +112,7 @@ are still fetched by name. `web-deploy` also runs with a repository token that o
 | iPhone | macOS | Uploaded to App Store Connect with the run number as build number; it appears in TestFlight, and a Linux job answers its export-compliance question once it is processed. Submitting it for review stays manual ([iOS](#ios)) |
 | Mac | macOS | `FerryBeam-X.Y.Z.dmg` on the download site: one app for Apple silicon and Intel, signed with Developer ID and notarized ([macOS](#macos)); the app's update feed names it ([Mac update feed](#mac-update-feed)) |
 | Windows | Windows (x64), on a Dev Drive | `FerryBeam-X.Y.Z-Setup.exe` and `FerryBeam-X.Y.Z-portable.zip` on the download site ([Windows](#windows)) |
-| Linux | Ubuntu, inside the image of `app/tool/linux/Dockerfile` (Ubuntu 22.04, the oldest system the app runs on) | `FerryBeam-X.Y.Z-linux-x64.deb`, `.rpm` and `.tar.gz` on the download site ([Linux](#linux)) |
+| Linux | Ubuntu x64 and Ubuntu arm64 (`ubuntu-24.04-arm`), each building natively inside the image of `app/tool/linux/Dockerfile` (Ubuntu 22.04, the oldest system the app runs on) | `FerryBeam-X.Y.Z-linux-x64.deb`, `.rpm` and `.tar.gz`, and the same three as `linux-arm64`, on the download site ([Linux](#linux)) |
 | CLI | Ubuntu (Linux x64 and arm64, static musl binaries cross-built with `cargo zigbuild`), macOS (one universal binary for Apple silicon and Intel, macOS 12 or later), Windows (x64, C runtime linked in) | `ferrybeam-X.Y.Z-<platform>.tar.gz` (`.zip` on Windows) on the download site |
 | Web | Ubuntu | Deployed to Cloudflare as the Worker `ferrybeam-web` ([deployment.md](../operations/deployment.md#the-web-version)) |
 
@@ -148,12 +148,13 @@ Checks before anything is published:
   install into a scratch folder (files, Start menu shortcut, the version in the Apps list), then a silent uninstall
   that must remove the app and its Apps list entry. The app itself is not started there, since it would register a
   device with the official server. The portable zip must contain the app's main files in its `FerryBeam` folder.
-- **Linux:** the image's Flutter and Rust are the workflow's versions; the bundle carries the version, is
-  `app.ferrybeam` and has no test-hook strings in `lib/libapp.so` (`package_linux.sh` checks the same again);
-  the `.deb` is installed on the runner (Ubuntu 24.04): version, the `package` file, the desktop file
+- **Linux**, for each architecture on a runner of that architecture: the image's Flutter and Rust are the
+  workflow's versions; the bundle carries the version, is `app.ferrybeam` and has no test-hook strings in
+  `lib/libapp.so` (`package_linux.sh` checks the same again, and that the program is built for the
+  architecture); the `.deb` is installed on the runner (Ubuntu 24.04): its architecture, version, the `package` file, the desktop file
   (`desktop-file-validate`), the icon, no missing library of the program `ferrybeam` (`ldd`), and neither
   `/opt/ferrybeam` nor the desktop file left after removal; the `.rpm` is installed in a `fedora:latest`
-  container: version, the `package` file, the desktop file present, no missing library of the program
+  container of the runner's architecture: its architecture, version, the `package` file, the desktop file present, no missing library of the program
   (`ldd`), and no `/opt/ferrybeam` left after removal. `ldd` is not run on the libraries the program opens at
   run time (`lib/libferrybeam_bridge.so`, `lib/libapp.so`). The `.tar.gz` holds one `FerryBeam` folder with
   the app's main files. The app itself is not started.
@@ -183,10 +184,11 @@ Packages are served from the Cloudflare R2 bucket `ferrybeam-downloads` on the c
 | `android/FerryBeam.apk` | The newest Android package, downloaded as `FerryBeam-X.Y.Z.apk`. The website's download button links here, so it needs no change per release |
 | `windows/FerryBeam-Setup.exe`, `windows/FerryBeam-portable.zip` | The newest Windows installer and portable zip, downloaded as `FerryBeam-X.Y.Z-Setup.exe` and `FerryBeam-X.Y.Z-portable.zip`. The website's two Windows buttons link here |
 | `macos/FerryBeam.dmg` | The newest Mac disk image, downloaded as `FerryBeam-X.Y.Z.dmg` |
-| `linux/FerryBeam.deb`, `linux/FerryBeam.rpm`, `linux/FerryBeam-linux-x64.tar.gz` | The newest Linux packages, downloaded as `FerryBeam-X.Y.Z-linux-x64.deb`, `.rpm` and `.tar.gz`. One publish record, `releases/X.Y.Z/linux.json`, covers the three (the `.deb`, with `rpm` and `tar` nested) |
+| `linux/FerryBeam.deb`, `linux/FerryBeam.rpm`, `linux/FerryBeam-linux-x64.tar.gz` | The newest Linux packages for x86-64, downloaded as `FerryBeam-X.Y.Z-linux-x64.deb`, `.rpm` and `.tar.gz`. One publish record, `releases/X.Y.Z/linux.json`, covers the three (the `.deb`, with `rpm` and `tar` nested) |
+| `linux/FerryBeam-arm64.deb`, `linux/FerryBeam-arm64.rpm`, `linux/FerryBeam-linux-arm64.tar.gz` | The same for arm64, downloaded as `FerryBeam-X.Y.Z-linux-arm64.deb`, `.rpm` and `.tar.gz`, with the publish record `releases/X.Y.Z/linux-arm64.json` |
 | `macos/appcast.xml` | The Mac app's update feed: the newest Mac version and its disk image under `releases/X.Y.Z/`, signed ([Mac update feed](#mac-update-feed)) |
 | `cli/ferrybeam-<platform>.tar.gz` (`.zip` for `windows-x64`) | The newest CLI for `linux-x64`, `linux-arm64`, `macos-universal` and `windows-x64`, downloaded under its versioned name |
-| `latest.json` | The published version per platform with its record, signed ([Update manifest](#update-manifest)): `{"signed": "<text>", "signature": "<base64>"}`, where the text is `{"android": {"version", "commit", "published", "url", "sha256", "size"}, "ios": {…, "build"}, "macos": {…same keys as android}, "windows": {…same keys for the installer, "portable": {"url", "sha256", "size"}}, "linux": {…same keys as android, for the `.deb`}, "linux-rpm": {…}, "linux-tar": {…}, "cli": {…, "files": {"<platform>": {"url", "sha256", "size"}}}, "web": {…, "url"}}`. The entries of the apps (`android`, `ios`, `macos`, `windows`, `linux`, `linux-rpm`, `linux-tar`) also carry `"notes": "<key>"` and may carry `"important_below": "X.Y.Z"` and `"required_below": "X.Y.Z"`; those of the CLI and the web version do not. Beside the entries, `"notes": {"<key>": {"en": "<text>"}}` holds the release notes those keys name. The three Linux packages are entries of their own because a copy updates to the kind of package it was installed from; an app reads only its own entry and the notes that entry names, and ignores the other entries and any key it does not know |
+| `latest.json` | The published version per platform with its record, signed ([Update manifest](#update-manifest)): `{"signed": "<text>", "signature": "<base64>"}`, where the text is `{"android": {"version", "commit", "published", "url", "sha256", "size"}, "ios": {…, "build"}, "macos": {…same keys as android}, "windows": {…same keys for the installer, "portable": {"url", "sha256", "size"}}, "linux": {…same keys as android, for the x86-64 `.deb`}, "linux-rpm": {…}, "linux-tar": {…}, "linux-arm64": {…for the arm64 `.deb`}, "linux-arm64-rpm": {…}, "linux-arm64-tar": {…}, "cli": {…, "files": {"<platform>": {"url", "sha256", "size"}}}, "web": {…, "url"}}`. The entries of the apps (`android`, `ios`, `macos`, `windows`, `linux`, `linux-rpm`, `linux-tar`, `linux-arm64`, `linux-arm64-rpm`, `linux-arm64-tar`) also carry `"notes": "<key>"` and may carry `"important_below": "X.Y.Z"` and `"required_below": "X.Y.Z"`; those of the CLI and the web version do not. Beside the entries, `"notes": {"<key>": {"en": "<text>"}}` holds the release notes those keys name. The Linux packages are entries of their own because a copy updates to the kind of package it was installed from, for the architecture it was built for; an app reads only its own entry and the notes that entry names, and ignores the other entries and any key it does not know |
 
 Everything is cached for five minutes so that a republish reaches every visitor quickly; the files are few and
 R2 does not charge for downloads. The bucket holds only release packages; no user content ever goes there.
@@ -333,7 +335,8 @@ Edit with `jq`, one of these (or several in a row):
 # Copies of the Mac app older than 1.3.0 are told the update is important:
 jq '.macos.important_below = "1.3.0"' versions.json > versions.new.json
 # Copies of every app older than 1.3.0 must update (entries that are not there are left out):
-jq 'with_entries(if (.key | IN("android", "ios", "macos", "windows", "linux", "linux-rpm", "linux-tar"))
+jq 'with_entries(if (.key | IN("android", "ios", "macos", "windows", "linux", "linux-rpm", "linux-tar",
+      "linux-arm64", "linux-arm64-rpm", "linux-arm64-tar"))
       then .value += {important_below: "1.3.0", required_below: "1.3.0"} else . end)' versions.json > versions.new.json
 # Take back a threshold set by mistake, for one entry or for all of them:
 jq 'del(.macos.required_below)' versions.json > versions.new.json
@@ -660,14 +663,18 @@ need inbound access for `ferrybeam.exe`; Windows Firewall asks the user the firs
 The Linux job builds in the image of `app/tool/linux/Dockerfile` and makes the packages with
 `app/tool/package_linux.sh` ([platform-notes.md](platform-notes.md#linux) describes them): a `.deb` for
 Ubuntu, Debian and their relatives, an `.rpm` for Fedora and openSUSE, and a `.tar.gz` for everything else,
-all x86-64. None is signed and there is no package repository: users download a package from the website
+each for x86-64 (`linux-x64`) and for arm64 (`linux-arm64`: Raspberry Pi and other ARM computers). Each
+architecture is built natively on a GitHub runner of that architecture (`ubuntu-24.04`, `ubuntu-24.04-arm`) and
+published on its own: `linux` in the workflow's inputs selects both, and when one fails the other is still
+published and the run names the failed one (`linux` or `linux-arm64`). None is signed and there is no package repository: users download a package from the website
 and install it with the system's own installer, and the app later offers the download of a newer one of the
 same kind ([app.md](app.md#updates)).
 
 - The Dockerfile pins Flutter and Rust itself; the job fails when they differ from the workflow's
   `FLUTTER_VERSION` and `RUST_VERSION`, so a version change touches both files.
 - The image is built anew on every run from `ubuntu:22.04`, the distribution's current packages, rustup and
-  the Flutter archive; a release therefore depends on those downloads being available. None of them is
+  Flutter: the SDK archive on x86-64, and on arm64, for which Flutter publishes no archive, the version's git
+  tag from GitHub, after which the Flutter tool downloads the Dart SDK for arm64; a release therefore depends on those downloads being available. None of them is
   pinned to a checksum or an image digest: whoever controls Docker Hub's image or those download addresses
   could change what goes into the Linux packages, whose hashes the publish job then signs. The Linux job
   holds no secrets and cannot touch other platforms' entries.

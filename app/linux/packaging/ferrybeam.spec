@@ -1,5 +1,5 @@
 # The .rpm, built by app/tool/package_linux.sh with
-#   rpmbuild -bb --define 'fb_version X.Y.Z' --define 'fb_root <staged files>'
+#   rpmbuild -bb --target <x86_64|aarch64> --define 'fb_version X.Y.Z' --define 'fb_root <staged files>'
 # It packages the files the script staged (/opt/ferrybeam, the desktop file,
 # the icons) as they are: nothing is compiled, stripped or changed here, and
 # nothing runs when it is installed or removed. Fedora's desktop-file-utils
@@ -11,7 +11,7 @@ Release:        1
 Summary:        Share text and files between your own devices
 License:        MIT OR Apache-2.0
 URL:            https://ferrybeam.com/
-ExclusiveArch:  x86_64
+ExclusiveArch:  x86_64 aarch64
 
 # Declared by hand, as shared-library names, so that one package suits
 # Fedora and openSUSE alike (their package names differ): the same libraries

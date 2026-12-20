@@ -10,9 +10,10 @@
 # at the same time need two names.
 #
 #   -o DIR   afterwards, write the release bundle
-#            (app/build/linux/x64/release/bundle) to DIR/ferrybeam-linux.tar.gz
-#            on this computer. An archive, because unpacking on Windows would
-#            lose the program's executable bit.
+#            (app/build/linux/x64/release/bundle, or arm64 on an ARM computer)
+#            to DIR/ferrybeam-linux.tar.gz on this computer. An archive,
+#            because unpacking on Windows would lose the program's executable
+#            bit.
 #
 # Examples:
 #   app/tool/linux_docker.sh 'cd app && flutter build linux --release'
@@ -69,8 +70,10 @@ docker run --rm "${volumes[@]}" -w /work "$image" bash -c "$*" || status=$?
 
 if [ -n "$out" ] && [ "$status" -eq 0 ]; then
   mkdir -p "$out"
-  docker run --rm "${volumes[@]}" "$image" \
-    tar -czf - -C /work/app/build/linux/x64/release bundle \
+  # The image, and so the bundle, has this computer's architecture.
+  docker run --rm "${volumes[@]}" "$image" bash -c '
+    case "$(uname -m)" in aarch64) arch=arm64 ;; *) arch=x64 ;; esac
+    tar -czf - -C "/work/app/build/linux/$arch/release" bundle' \
     > "$out/ferrybeam-linux.tar.gz"
 fi
 exit "$status"

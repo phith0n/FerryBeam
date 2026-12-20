@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ffi' show Abi;
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -86,7 +87,9 @@ class UpdateController extends ChangeNotifier {
     this.installTimeout = const Duration(minutes: 2),
     this.sparkleFeedUrl,
     DateTime Function()? clock,
+    Abi? abi,
   }) : _clock = clock ?? DateTime.now,
+       abi = abi ?? Abi.current(),
        downloadRoot =
            downloadRoot ??
            '${Directory.systemTemp.path}${Platform.pathSeparator}'
@@ -121,6 +124,10 @@ class UpdateController extends ChangeNotifier {
   /// `Info.plist`. Only test builds given `--update-url` have one
   /// ([UpdateSource.sparkleFeedUrl]); null everywhere else.
   final String? sparkleFeedUrl;
+
+  /// The system and processor this copy was built for ([Abi.current]): on
+  /// Linux it picks the arm64 or the x86-64 packages ([linuxUpdatePlatform]).
+  final Abi abi;
 
   /// How this copy is updated; [UpdateMode.none] until [start] has asked.
   UpdateMode mode = UpdateMode.none;
@@ -215,7 +222,7 @@ class UpdateController extends ChangeNotifier {
       : platform.isMacOS
       ? 'macos'
       : platform.linuxPackage != null
-      ? linuxUpdatePlatform(platform.linuxPackage)
+      ? linuxUpdatePlatform(platform.linuxPackage, abi)
       : platform.isDesktop
       ? 'windows'
       : null;
@@ -650,15 +657,20 @@ class UpdateController extends ChangeNotifier {
 }
 
 /// The update manifest's entry for a Linux copy installed as [package]
-/// ([PlatformServices.linuxPackage]): `linux` (the `.deb`), `linux-rpm`, or
-/// `linux-tar` for the archive, which is also what a copy without a known
-/// package gets.
+/// ([PlatformServices.linuxPackage]) and built for [abi]: `linux` (the
+/// `.deb`), `linux-rpm`, or `linux-tar` for the archive, which is also what a
+/// copy without a known package gets. A copy built for arm64
+/// ([Abi.linuxArm64]) reads `linux-arm64`, `linux-arm64-rpm` and
+/// `linux-arm64-tar` instead; any other is the x86-64 one.
 @visibleForTesting
-String linuxUpdatePlatform(String? package) => switch (package) {
-  'deb' => 'linux',
-  'rpm' => 'linux-rpm',
-  _ => 'linux-tar',
-};
+String linuxUpdatePlatform(String? package, Abi abi) {
+  final base = abi == Abi.linuxArm64 ? 'linux-arm64' : 'linux';
+  return switch (package) {
+    'deb' => base,
+    'rpm' => '$base-rpm',
+    _ => '$base-tar',
+  };
+}
 
 /// [version] is later than [than] (null: nothing to compare with). Numeric
 /// `X.Y.Z` parts are compared as numbers; versions that are not plain
