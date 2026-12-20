@@ -526,7 +526,6 @@ void main() {
       final documentPlain = find.text('report.pdf  ·  0 B');
 
       // Off at first: the photo is converted, the document is not touched.
-      // The photo's size is marked as the original's; the document's is not.
       await share([picked, document]);
       expect(find.text('Send photos as originals'), findsOneWidget);
       expect(tester.widget<FbSwitch>(toggle).value, isFalse);
@@ -539,8 +538,7 @@ void main() {
       ]);
       expect(h.backend.movedPaths, [prepared, document]);
 
-      // Turned on in the dialog: sent as shared, and remembered. The
-      // photo's line follows the switch at once.
+      // Turned on in the dialog: sent as shared, and remembered.
       await share([picked]);
       expect(photoAsOriginal, findsOneWidget);
       await tester.tap(row);
@@ -563,7 +561,7 @@ void main() {
       await send();
       expect(h.platform.preparedPhotos, hasLength(2));
 
-      // Nothing to convert: no switch, sizes as they are.
+      // Nothing to convert: no switch.
       await share([document]);
       expect(row, findsNothing);
       expect(documentPlain, findsOneWidget);
@@ -571,7 +569,7 @@ void main() {
       await send();
       expect(h.platform.preparedPhotos, hasLength(2));
 
-      // A PNG (a screenshot) is prepared like a photo: the switch is there.
+      // A PNG is prepared like a photo.
       const screenshot = '/cache/outbox/9/Screenshot_20261221-101500.PNG';
       await share([screenshot]);
       expect(row, findsOneWidget);

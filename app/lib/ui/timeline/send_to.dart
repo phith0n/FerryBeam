@@ -93,9 +93,8 @@ Future<bool> sendFromOutside(
   return true;
 }
 
-/// A file that preparing may convert (JPEG, HEIC / HEIF, PNG), going by its
-/// name: the switch is only worth showing for these. What is converted is
-/// decided from the content.
+/// A file that preparing may convert, going by its name: the switch is only
+/// worth showing for these. What is converted is decided from the content.
 bool _isPhoto(String path) {
   final name = path.toLowerCase();
   return name.endsWith('.jpg') ||
@@ -168,8 +167,7 @@ class _TargetDialogState extends State<TargetDialog> {
             children: [
               SharePreview(
                 share: widget.share,
-                // Photos are converted after Send: the size shown is the
-                // original's, unless they are sent as originals.
+                // Photos are converted only after Send.
                 photosAsOriginalSizes:
                     widget.photos && !app.uiPrefs.photosAsOriginals,
               ),
@@ -208,7 +206,7 @@ class _TargetDialogState extends State<TargetDialog> {
     );
   }
 
-  /// The switch rebuilds the whole dialog, so the sizes above follow it.
+  /// Rebuilds the whole dialog, so the sizes above follow the switch.
   Widget _originalsRow(BuildContext context) {
     final l = L10n.of(context);
     final app = AppScope.read(context);
@@ -259,9 +257,7 @@ class SharePreview extends StatelessWidget {
 
   final SharedPayload share;
 
-  /// Photos will be converted after Send, so their size is shown as the
-  /// original's ("Original 3.0 MB"); the converted size is not known yet.
-  /// Other files show their size as it is.
+  /// Photos show their size as the original's ("Original 3.0 MB").
   final bool photosAsOriginalSizes;
 
   @override

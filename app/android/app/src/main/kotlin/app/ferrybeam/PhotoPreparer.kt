@@ -16,36 +16,11 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * Converts picked photos into a form every device can show, and makes them
- * smaller, before they are sent ("+" > "Photos" or a share, with "Send
- * photos as originals" off, `lib/ui/timeline/timeline_page.dart`). Same
- * rule as `PhotoPreparer` in `ios/Runner/FilePicker.swift`.
- *
- * Size limit: a picture whose short edge is over [MAX_SHORT_EDGE] is scaled
- * down to that short edge; a smaller one keeps its size (long screenshots
- * and panoramas are not shrunk by their length).
- *
- *  - HEIC / HEIF always becomes a JPEG (`<base>.jpg`), within the size
- *    limit (Android 9 and later; earlier versions cannot decode it and keep
- *    it as it is).
- *  - A JPEG whose short edge is over [MAX_SHORT_EDGE] is scaled and
- *    re-encoded under its own name. A smaller JPEG is never re-encoded.
- *  - A PNG with no transparent pixel becomes a JPEG (`<base>.jpg`), within
- *    the size limit. A PNG with any pixel that is not fully opaque, and an
- *    animated PNG, is kept.
- *  - A converted JPEG or PNG is used only if it is smaller in bytes than
- *    the source; otherwise the source is kept. HEIC / HEIF is converted
- *    whatever the size, as many devices cannot show it.
- *  - Everything else (GIF, WebP, AVIF, RAW, videos) is kept.
- *  - A picture that would need more than [MAX_PIXELS] pixels in memory is
- *    kept: a PNG counts at its full size (it may be decoded whole), JPEG
- *    and HEIF at the target size (their decoders sample down while reading).
- *
- * The format is read from the file's content, not its name. Orientation is
- * applied to the pixels and the result is sRGB, written at
- * [JPEG_QUALITY]. Capture time and camera settings are copied over; GPS
- * tags never are. Any failure keeps the original: preparing never makes a
- * send fail.
+ * Converts photos in the outbox before they are sent: HEIC / HEIF, large
+ * JPEGs and opaque PNGs become JPEGs within the size limit. Anything that
+ * fails is sent as it is. Same rule as `PhotoPreparer` in
+ * `ios/Runner/FilePicker.swift`; the rule is in `docs/development/app.md`,
+ * "Preparing photos".
  *
  * Blocking; run it on a worker thread, one call at a time.
  */
@@ -104,8 +79,7 @@ class PhotoPreparer(outboxDir: File) {
                 return kept()
             }
             try {
-                // The header cannot always tell: an RGBA PNG (how Android
-                // saves screenshots) is often opaque in every pixel.
+                // Android saves screenshots as RGBA PNGs, opaque in every pixel.
                 if (png != null && !png.opaque && !isOpaque(bitmap)) return kept("transparent")
                 writeJpeg(bitmap, temp)
                 try {
@@ -120,8 +94,7 @@ class PhotoPreparer(outboxDir: File) {
                     temp.delete()
                     writeJpeg(bitmap, temp)
                 }
-                // HEIF is converted for the devices that cannot show it;
-                // a JPEG or PNG only to make it smaller.
+                // HEIF is converted for compatibility, JPEG and PNG only to shrink.
                 val converted = temp.length()
                 if (format != Format.HEIF && converted >= size) {
                     temp.delete()
@@ -187,8 +160,7 @@ class PhotoPreparer(outboxDir: File) {
      * ImageDecoder applies the orientation itself (EXIF in a JPEG, the
      * rotation in a HEIF; the size it reports is already turned) and
      * samples while decoding to reach the target size, so a large photo is
-     * never held at full resolution. The short edge, which decides the
-     * size, is the same turned or not.
+     * never held at full resolution.
      */
     @RequiresApi(Build.VERSION_CODES.P)
     private fun decodeWithImageDecoder(file: File, onSize: (Pair<Int, Int>) -> Unit): Bitmap =
@@ -229,12 +201,7 @@ class PhotoPreparer(outboxDir: File) {
         return result
     }
 
-    /**
-     * Whether every pixel is fully opaque. A bitmap the decoder knows to be
-     * opaque says so ([Bitmap.hasAlpha] false); otherwise the pixels are
-     * read, a block of rows at a time ([Bitmap.getPixels] gives
-     * unpremultiplied ARGB whatever the bitmap's config).
-     */
+    /** Whether every pixel is fully opaque. */
     private fun isOpaque(bitmap: Bitmap): Boolean {
         if (!bitmap.hasAlpha()) return true
         val width = bitmap.width
@@ -252,18 +219,13 @@ class PhotoPreparer(outboxDir: File) {
         return true
     }
 
-    /** What a PNG's chunks before the image data say. */
+    /** [opaque]: no alpha channel and no `tRNS`; [animated]: has `acTL`. */
     private class PngInfo(
-        /** Certainly opaque: a colour type without alpha and no `tRNS`. */
         val opaque: Boolean,
-        /** An animated PNG (`acTL`). */
         val animated: Boolean,
     )
 
-    /**
-     * Reads the chunk headers up to the first `IDAT` (where `IHDR`,
-     * `tRNS` and `acTL` must be); null if the file is not a readable PNG.
-     */
+    /** Reads the chunk headers before the first `IDAT`; null if unreadable. */
     private fun pngInfo(file: File): PngInfo? {
         try {
             RandomAccessFile(file, "r").use { input ->
@@ -421,18 +383,15 @@ class PhotoPreparer(outboxDir: File) {
         if (bounds == null) "?x?" else "${bounds.first}x${bounds.second}"
 
     companion object {
-        /** The short edge of a prepared photo at most, in pixels. */
+        /** Longest short edge of a prepared photo, in pixels. */
         const val MAX_SHORT_EDGE = 1536
 
         /** JPEG quality of a prepared photo (0–100). */
         const val JPEG_QUALITY = 80
 
         /**
-         * Pictures that would need more pixels than this in memory (400 MB
-         * at 4 bytes a pixel) are sent as they are, so a huge picture
-         * cannot exhaust memory. The same limit as `maxDecodePixels` in
-         * `lib/ui/files/safe_image.dart`. A 1080 x 12000 long screenshot is
-         * 13 M.
+         * Pictures that need more pixels in memory are sent as they are; same
+         * limit as `maxDecodePixels` in `lib/ui/files/safe_image.dart`.
          */
         const val MAX_PIXELS = 100_000_000L
 
