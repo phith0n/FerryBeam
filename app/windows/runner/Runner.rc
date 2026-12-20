@@ -51,8 +51,14 @@ END
 //
 
 // Icon with lowest ID value placed first to ensure application icon
-// remains consistent on all systems.
+// remains consistent on all systems. Test-hook builds are the separate app
+// "FerryBeam Dev" (FB_TEST_HOOKS, see CMakeLists.txt) with an amber icon, so
+// they can't be mistaken for an installed FerryBeam.
+#ifdef FB_TEST_HOOKS
+IDI_APP_ICON            ICON                    "resources\\app_icon_dev.ico"
+#else
 IDI_APP_ICON            ICON                    "resources\\app_icon.ico"
+#endif
 
 
 /////////////////////////////////////////////////////////////////////////////
@@ -70,6 +76,12 @@ IDI_APP_ICON            ICON                    "resources\\app_icon.ico"
 #define VERSION_AS_STRING FLUTTER_VERSION
 #else
 #define VERSION_AS_STRING "1.0.0"
+#endif
+
+#ifdef FB_TEST_HOOKS
+#define APP_NAME_STRING "FerryBeam Dev"
+#else
+#define APP_NAME_STRING "FerryBeam"
 #endif
 
 VS_VERSION_INFO VERSIONINFO
@@ -90,12 +102,12 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "FerryBeam" "\0"
-            VALUE "FileDescription", "FerryBeam" "\0"
+            VALUE "FileDescription", APP_NAME_STRING "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "ferrybeam" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 The FerryBeam authors." "\0"
             VALUE "OriginalFilename", "ferrybeam.exe" "\0"
-            VALUE "ProductName", "FerryBeam" "\0"
+            VALUE "ProductName", APP_NAME_STRING "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

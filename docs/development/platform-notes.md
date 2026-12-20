@@ -46,7 +46,9 @@ Build quirks:
 - **Test-hook switch in C++.** Flutter writes the dart-defines (each base64-encoded) into
   `windows/flutter/ephemeral/generated_config.cmake`; `runner/CMakeLists.txt` matches
   `base64("FB_TEST_HOOKS=true")` and defines the `FB_TEST_HOOKS` macro. Without it, `--data-dir` cannot bypass the
-  single-instance check and `--window=` is ignored.
+  single-instance check and `--window=` is ignored. The macro also reaches `Runner.rc`, which gives the test build
+  the icon `resources/app_icon_dev.ico` (amber, as on the other platforms; written by `tool/make_icons.ps1`) and
+  the name "FerryBeam Dev".
 - **Bridge library loading.** `main.dart` loads `ferrybeam_bridge.dll` from the program's folder explicitly; never
   rely on flutter_rust_bridge's default search, which starts in the current directory.
 

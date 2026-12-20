@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 
 import '../backend/backend.dart';
+import '../dev/flags.dart';
 import '../l10n/gen/l10n.dart';
 import '../platform/platform_services.dart';
 import '../state/app_controller.dart';
@@ -123,7 +124,9 @@ class _AppShellState extends State<AppShell> {
     AppScope.platformOf(context).configureTray(
       showLabel: l.trayShow,
       quitLabel: l.trayQuit,
-      tooltip: 'FerryBeam',
+      // Test-hook builds are the separate app "FerryBeam Dev" (the native
+      // runners name the window the same way).
+      tooltip: kTestHooks ? 'FerryBeam Dev' : 'FerryBeam',
       settingsLabel: l.menuSettings,
       fileMenuLabel: l.menuFile,
       closeWindowLabel: l.menuCloseWindow,
