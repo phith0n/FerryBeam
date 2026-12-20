@@ -66,7 +66,7 @@ SDK) for the current shell. Source one before running any command in this guide:
 
 | Script | Shell | Notes |
 |---|---|---|
-| `scripts/env-macos.sh` | zsh / bash on macOS | Assumes the Homebrew layout: `android-commandlinetools` cask as the SDK root, rustup in `~/.cargo`, a JDK 21 found by `/usr/libexec/java_home -v 21`. Puts the SDK's `adb` ahead of any other copy. A tool that is not installed is skipped and its variables are left as they were, so a Mac that builds only the macOS and iOS apps needs neither the JDK nor the Android SDK; sourcing never fails, also under `set -euo pipefail`. The macOS build scripts in `app/tool/` source it themselves. |
+| `scripts/env-macos.sh` | zsh / bash on macOS | Assumes the Homebrew layout: `android-commandlinetools` cask as the SDK root, rustup in `~/.cargo`, a JDK 21 found by `/usr/libexec/java_home -v 21`. Puts the SDK's `adb` ahead of any other copy. The macOS build scripts in `app/tool/` source it themselves. |
 | `scripts/env.sh` | Git Bash on Windows | Tool locations go in the git-ignored `scripts/env.local.sh` (`env.local.ps1` for PowerShell), if the defaults don't fit. |
 | `scripts/env.ps1` | PowerShell on Windows | Same as `env.sh`. Dot-source it: `. scripts\env.ps1`. |
 
