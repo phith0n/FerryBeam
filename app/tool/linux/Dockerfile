@@ -12,7 +12,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
  && rm -rf /var/lib/apt/lists/*
 ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo
 RUN curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.100.0 -c clippy -c rustfmt
-RUN curl -sSfL https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_3.50.0-stable.tar.xz | tar -xJ -C /opt \
+# Flutter publishes its SDK archive for x86-64 Linux only. On ARM (arm64) the
+# same version comes from its git tag, and the first `flutter` command fetches
+# the Dart SDK for this computer.
+RUN case "$(uname -m)" in \
+      x86_64) curl -sSfL https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_3.50.0-stable.tar.xz | tar -xJ -C /opt ;; \
+      aarch64) git clone --quiet --depth 1 --branch 3.50.0 https://github.com/flutter/flutter.git /opt/flutter ;; \
+      *) echo "no Flutter for $(uname -m)" >&2; exit 1 ;; \
+    esac \
  && git config --global --add safe.directory '*'
 ENV PATH=/opt/flutter/bin:/opt/cargo/bin:$PATH
 RUN flutter config --no-analytics --enable-linux-desktop && flutter precache --linux && flutter --version

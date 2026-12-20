@@ -1,19 +1,22 @@
 #!/usr/bin/env bash
 # Makes the Linux packages of FerryBeam from the release bundle
-# (app/build/linux/x64/release/bundle: the program ferrybeam, lib/, data/):
+# (app/build/linux/ARCH/release/bundle: the program ferrybeam, lib/, data/),
+# where ARCH is x64 or arm64:
 #
-#   FerryBeam-X.Y.Z-linux-x64.deb     Ubuntu, Debian, Mint ...: the bundle in
-#                                     /opt/ferrybeam, the desktop file
-#                                     app.ferrybeam.desktop and the icons
-#   FerryBeam-X.Y.Z-linux-x64.rpm     Fedora, openSUSE ...: the same files
-#   FerryBeam-X.Y.Z-linux-x64.tar.gz  everything else: one folder FerryBeam/
-#                                     with the bundle, a desktop file and the
-#                                     icon; nothing to install
+#   FerryBeam-X.Y.Z-linux-ARCH.deb     Ubuntu, Debian, Mint ...: the bundle in
+#                                      /opt/ferrybeam, the desktop file
+#                                      app.ferrybeam.desktop and the icons
+#   FerryBeam-X.Y.Z-linux-ARCH.rpm     Fedora, openSUSE ...: the same files
+#   FerryBeam-X.Y.Z-linux-ARCH.tar.gz  everything else: one folder FerryBeam/
+#                                      with the bundle, a desktop file and the
+#                                      icon; nothing to install
 #
-#   bash app/tool/package_linux.sh [-v X.Y.Z] [-o DIR]
+#   bash app/tool/package_linux.sh [-v X.Y.Z] [-a x64|arm64] [-o DIR]
 #
 #   -v  the version; default X.Y.Z of app/pubspec.yaml. It must be the one
 #       the bundle was built with (the release workflow builds with its own).
+#   -a  the bundle's architecture; default this computer's (Flutter builds
+#       for the computer it runs on). The program must be built for it.
 #   -o  where the packages go (packages of that version there are replaced);
 #       default app/build/linux/packages
 #
@@ -30,14 +33,15 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
-bundle=$root/app/build/linux/x64/release/bundle
 src=$root/app/linux/packaging
 icons=$root/app/macos/Runner/Assets.xcassets/AppIcon.appiconset
 out=$root/app/build/linux/packages
 version=
-while getopts "v:o:" opt; do
+arch=
+while getopts "v:a:o:" opt; do
   case "$opt" in
     v) version=$OPTARG ;;
+    a) arch=$OPTARG ;;
     o) out=$OPTARG ;;
     *) exit 2 ;;
   esac
@@ -48,6 +52,21 @@ fail() { echo "package_linux.sh: $*" >&2; exit 1; }
 [ -n "$version" ] ||
   version=$(tr -d '\r' < "$root/app/pubspec.yaml" | sed -n 's/^version: *\([0-9.]*\)+[0-9]*$/\1/p')
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "version must be X.Y.Z, got '$version'"
+if [ -z "$arch" ]; then
+  case "$(uname -m)" in
+    x86_64) arch=x64 ;;
+    aarch64 | arm64) arch=arm64 ;;
+    *) fail "no Linux app is built for $(uname -m)" ;;
+  esac
+fi
+# The architecture as Flutter's build folder, the .deb and the .rpm name it,
+# and as `file` describes a program built for it.
+case "$arch" in
+  x64) deb_arch=amd64 rpm_arch=x86_64 elf='x86-64' ;;
+  arm64) deb_arch=arm64 rpm_arch=aarch64 elf='ARM aarch64' ;;
+  *) fail "architecture must be x64 or arm64, got '$arch'" ;;
+esac
+bundle=$root/app/build/linux/$arch/release/bundle
 for tool in dpkg-deb rpmbuild; do
   command -v "$tool" > /dev/null || fail "$tool is missing (run this in the image of app/tool/linux/Dockerfile)"
 done
@@ -56,6 +75,7 @@ done
 
 [ -x "$bundle/ferrybeam" ] || fail "no release bundle at $bundle (flutter build linux --release)"
 [ -f "$bundle/lib/libapp.so" ] || fail "$bundle has no lib/libapp.so: not a release build"
+file -L "$bundle/ferrybeam" | grep -qF ", $elf," || fail "$bundle/ferrybeam is not built for $arch"
 # A test-hook build is a separate app, app.ferrybeam.dev (app/linux/CMakeLists.txt).
 if [ -e "$bundle/data/icons/app.ferrybeam.dev.png" ] || grep -aqF app.ferrybeam.dev "$bundle/ferrybeam"; then
   fail "the bundle is a test-hook build (app.ferrybeam.dev)"
@@ -96,7 +116,7 @@ system() {
 # libraries keep their execute bits.
 tidy() { chmod -R u+rwX,go+rX,go-w "$1"; }
 
-name=FerryBeam-$version-linux-x64
+name=FerryBeam-$version-linux-$arch
 mkdir -p "$out"
 rm -f "$out/$name.deb" "$out/$name.rpm" "$out/$name.tar.gz"
 
@@ -109,7 +129,7 @@ system "$deb"
 tidy "$deb"
 size=$(du -sk --exclude=DEBIAN "$deb" | cut -f1)
 grep -v '^#' "$src/control" |
-  sed -e "s/@VERSION@/$version/" -e "s/@INSTALLED_SIZE@/$size/" > "$deb/DEBIAN/control"
+  sed -e "s/@VERSION@/$version/" -e "s/@ARCHITECTURE@/$deb_arch/" -e "s/@INSTALLED_SIZE@/$size/" > "$deb/DEBIAN/control"
 chmod 644 "$deb/DEBIAN/control"
 # xz rather than Ubuntu's default zstd: Debian's dpkg reads zstd only since
 # Debian 12.
@@ -122,13 +142,13 @@ mkdir -p "$rpmroot/opt"
 app "$rpmroot/opt/ferrybeam" rpm
 system "$rpmroot"
 tidy "$rpmroot"
-rpmbuild -bb --quiet \
+rpmbuild -bb --quiet --target "$rpm_arch" \
   --define "_topdir $work/rpmbuild" \
   --define "_binary_payload w6.xzdio" \
   --define "fb_version $version" \
   --define "fb_root $rpmroot" \
   "$src/ferrybeam.spec"
-mv "$work/rpmbuild/RPMS/x86_64/ferrybeam-$version-1.x86_64.rpm" "$out/$name.rpm"
+mv "$work/rpmbuild/RPMS/$rpm_arch/ferrybeam-$version-1.$rpm_arch.rpm" "$out/$name.rpm"
 
 # --- .tar.gz --------------------------------------------------------------
 

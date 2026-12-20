@@ -27,7 +27,7 @@ only; `X` stays 1 unless the product changes fundamentally.
   download on the download site, or the web version deployed.
 - **Traceability.** The release workflow records the source commit of every publish on the download site
   (`releases/X.Y.Z/<platform>.json`, and the platform's entry in `latest.json`). Each released version also gets a
-  git tag `<platform>-vX.Y.Z` (`android`, `ios`, `macos`, `windows`, `linux`, `cli`, `web`) on its commit, made by hand: the
+  git tag `<platform>-vX.Y.Z` (`android`, `ios`, `macos`, `windows`, `linux`, `linux-arm64`, `cli`, `web`) on its commit, made by hand: the
   workflow does not tag, and its run summary lists the `git tag` commands for what it published. A version, once
   released on a platform, always means the same source on that platform: a change to the app is a new version, not
   a republish.
@@ -74,14 +74,14 @@ installer), Linux (three packages), the CLI and the web version.
 It runs only by hand: Actions > Release > Run workflow, or
 
 ```sh
-gh workflow run release.yml -f version=1.0.2 -f ref=main -f android=true -f ios=true -f macos=true -f windows=true -f linux=true -f cli=true -f web=true -f publish=true
+gh workflow run release.yml -f version=1.0.2 -f ref=main -f android=true -f ios=true -f macos=true -f windows=true -f linux=true -f linux-arm64=true -f cli=true -f web=true -f publish=true
 ```
 
 | Input | Meaning |
 |---|---|
 | `version` | The version to release, `X.Y.Z`; written into the packages |
 | `ref` | Branch, tag or commit to build (default `main`); resolved to one commit for the whole run |
-| `android`, `ios`, `macos`, `windows`, `linux`, `cli`, `web` | The platforms to build; any combination |
+| `android`, `ios`, `macos`, `windows`, `linux`, `linux-arm64`, `cli`, `web` | The platforms to build; any combination (`linux-arm64`: the Linux app for 64-bit ARM) |
 | `publish` | Publish what built. Without it the run only builds, and the packages stay available as workflow artifacts for 30 days |
 | `urgency` | How strongly the apps ask people to update (default `normal`): `normal` is the usual reminder, `important` marks the update as important for older copies, `required` makes older copies stop sending until they update. It applies to the app platforms this run publishes ([Update manifest](#update-manifest)) |
 
@@ -184,9 +184,10 @@ Packages are served from the Cloudflare R2 bucket `ferrybeam-downloads` on the c
 | `windows/FerryBeam-Setup.exe`, `windows/FerryBeam-portable.zip` | The newest Windows installer and portable zip, downloaded as `FerryBeam-X.Y.Z-Setup.exe` and `FerryBeam-X.Y.Z-portable.zip`. The website's two Windows buttons link here |
 | `macos/FerryBeam.dmg` | The newest Mac disk image, downloaded as `FerryBeam-X.Y.Z.dmg` |
 | `linux/FerryBeam.deb`, `linux/FerryBeam.rpm`, `linux/FerryBeam-linux-x64.tar.gz` | The newest Linux packages, downloaded as `FerryBeam-X.Y.Z-linux-x64.deb`, `.rpm` and `.tar.gz`. One publish record, `releases/X.Y.Z/linux.json`, covers the three (the `.deb`, with `rpm` and `tar` nested) |
+| `linux/FerryBeam-arm64.deb`, `linux/FerryBeam-arm64.rpm`, `linux/FerryBeam-linux-arm64.tar.gz` | The same for 64-bit ARM (`-linux-arm64` in the file names, record `releases/X.Y.Z/linux-arm64.json`) |
 | `macos/appcast.xml` | The Mac app's update feed: the newest Mac version and its disk image under `releases/X.Y.Z/`, signed ([Mac update feed](#mac-update-feed)) |
 | `cli/ferrybeam-<platform>.tar.gz` (`.zip` for `windows-x64`) | The newest CLI for `linux-x64`, `linux-arm64`, `macos-universal` and `windows-x64`, downloaded under its versioned name |
-| `latest.json` | The published version per platform with its record, signed ([Update manifest](#update-manifest)): `{"signed": "<text>", "signature": "<base64>"}`, where the text is `{"android": {"version", "commit", "published", "url", "sha256", "size"}, "ios": {…, "build"}, "macos": {…same keys as android}, "windows": {…same keys for the installer, "portable": {"url", "sha256", "size"}}, "linux": {…same keys as android, for the `.deb`}, "linux-rpm": {…}, "linux-tar": {…}, "cli": {…, "files": {"<platform>": {"url", "sha256", "size"}}}, "web": {…, "url"}}`. The entries of the apps (`android`, `ios`, `macos`, `windows`, `linux`, `linux-rpm`, `linux-tar`) also carry `"notes": "<key>"` and may carry `"important_below": "X.Y.Z"` and `"required_below": "X.Y.Z"`; those of the CLI and the web version do not. Beside the entries, `"notes": {"<key>": {"en": "<text>"}}` holds the release notes those keys name. The three Linux packages are entries of their own because a copy updates to the kind of package it was installed from; an app reads only its own entry and the notes that entry names, and ignores the other entries and any key it does not know |
+| `latest.json` | The published version per platform with its record, signed ([Update manifest](#update-manifest)): `{"signed": "<text>", "signature": "<base64>"}`, where the text is `{"android": {"version", "commit", "published", "url", "sha256", "size"}, "ios": {…, "build"}, "macos": {…same keys as android}, "windows": {…same keys for the installer, "portable": {"url", "sha256", "size"}}, "linux": {…same keys as android, for the `.deb`}, "linux-rpm": {…}, "linux-tar": {…}, "linux-arm64", "linux-arm64-rpm", "linux-arm64-tar": {…the same for 64-bit ARM}, "cli": {…, "files": {"<platform>": {"url", "sha256", "size"}}}, "web": {…, "url"}}`. The entries of the apps (`android`, `ios`, `macos`, `windows`, and the six Linux entries) also carry `"notes": "<key>"` and may carry `"important_below": "X.Y.Z"` and `"required_below": "X.Y.Z"`; those of the CLI and the web version do not. Beside the entries, `"notes": {"<key>": {"en": "<text>"}}` holds the release notes those keys name. The three Linux packages are entries of their own because a copy updates to the kind of package it was installed from; an app reads only its own entry and the notes that entry names, and ignores the other entries and any key it does not know |
 
 Everything is cached for five minutes so that a republish reaches every visitor quickly; the files are few and
 R2 does not charge for downloads. The bucket holds only release packages; no user content ever goes there.
@@ -333,7 +334,8 @@ Edit with `jq`, one of these (or several in a row):
 # Copies of the Mac app older than 1.3.0 are told the update is important:
 jq '.macos.important_below = "1.3.0"' versions.json > versions.new.json
 # Copies of every app older than 1.3.0 must update (entries that are not there are left out):
-jq 'with_entries(if (.key | IN("android", "ios", "macos", "windows", "linux", "linux-rpm", "linux-tar"))
+jq 'with_entries(if (.key | IN("android", "ios", "macos", "windows", "linux", "linux-rpm", "linux-tar",
+      "linux-arm64", "linux-arm64-rpm", "linux-arm64-tar"))
       then .value += {important_below: "1.3.0", required_below: "1.3.0"} else . end)' versions.json > versions.new.json
 # Take back a threshold set by mistake, for one entry or for all of them:
 jq 'del(.macos.required_below)' versions.json > versions.new.json
@@ -659,15 +661,15 @@ need inbound access for `ferrybeam.exe`; Windows Firewall asks the user the firs
 
 The Linux job builds in the image of `app/tool/linux/Dockerfile` and makes the packages with
 `app/tool/package_linux.sh` ([platform-notes.md](platform-notes.md#linux) describes them): a `.deb` for
-Ubuntu, Debian and their relatives, an `.rpm` for Fedora and openSUSE, and a `.tar.gz` for everything else,
-all x86-64. None is signed and there is no package repository: users download a package from the website
+Ubuntu, Debian and their relatives, an `.rpm` for Fedora and openSUSE, and a `.tar.gz` for everything else.
+None is signed and there is no package repository: users download a package from the website
 and install it with the system's own installer, and the app later offers the download of a newer one of the
 same kind ([app.md](app.md#updates)).
 
 - The Dockerfile pins Flutter and Rust itself; the job fails when they differ from the workflow's
   `FLUTTER_VERSION` and `RUST_VERSION`, so a version change touches both files.
 - The image is built anew on every run from `ubuntu:22.04`, the distribution's current packages, rustup and
-  the Flutter archive; a release therefore depends on those downloads being available. None of them is
+  Flutter (its archive; on 64-bit ARM, which has none, its git tag); a release therefore depends on those downloads being available. None of them is
   pinned to a checksum or an image digest: whoever controls Docker Hub's image or those download addresses
   could change what goes into the Linux packages, whose hashes the publish job then signs. The Linux job
   holds no secrets and cannot touch other platforms' entries.
