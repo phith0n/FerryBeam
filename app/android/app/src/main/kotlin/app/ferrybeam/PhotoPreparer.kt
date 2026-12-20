@@ -17,10 +17,8 @@ import kotlin.math.roundToInt
 
 /**
  * Converts photos in the outbox before they are sent: HEIC / HEIF, large
- * JPEGs and opaque PNGs become JPEGs within the size limit. Anything that
- * fails is sent as it is. Same rule as `PhotoPreparer` in
- * `ios/Runner/FilePicker.swift`; the rule is in `docs/development/app.md`,
- * "Preparing photos".
+ * JPEGs and opaque PNGs become smaller JPEGs. Anything that fails is sent
+ * as it is. Same rule as `PhotoPreparer` in `ios/Runner/FilePicker.swift`.
  *
  * Blocking; run it on a worker thread, one call at a time.
  */
@@ -389,10 +387,7 @@ class PhotoPreparer(outboxDir: File) {
         /** JPEG quality of a prepared photo (0–100). */
         const val JPEG_QUALITY = 80
 
-        /**
-         * Pictures that need more pixels in memory are sent as they are; same
-         * limit as `maxDecodePixels` in `lib/ui/files/safe_image.dart`.
-         */
+        /** Pictures that need more pixels in memory are sent as they are. */
         const val MAX_PIXELS = 100_000_000L
 
         /** Pixels read at a time when looking for transparency. */

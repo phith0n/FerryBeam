@@ -170,10 +170,8 @@ final class FilePicker: NSObject, PHPickerViewControllerDelegate,
 }
 
 /// Converts photos in the outbox before they are sent (`preparePhotos`):
-/// HEIC / HEIF, large JPEGs and opaque PNGs become JPEGs within the size
-/// limit. Whatever goes wrong, the original is kept and its path returned.
-/// Same rule as `PhotoPreparer.kt` on Android; the rule is in
-/// `docs/development/app.md`, "Preparing photos".
+/// HEIC / HEIF, large JPEGs and opaque PNGs become smaller JPEGs. Whatever
+/// goes wrong, the original is kept. Same rule as `PhotoPreparer.kt`.
 ///
 /// One log line per photo, without file names, so real sizes can be read
 /// from the device log:
@@ -184,8 +182,7 @@ enum PhotoPreparer {
   static let maxShortEdge = 1536
   /// JPEG quality of a prepared photo, 0...1.
   static let jpegQuality = 0.8
-  /// Pictures that need more pixels in memory are sent as they are; same
-  /// limit as `maxDecodePixels` in `lib/ui/files/safe_image.dart`.
+  /// Pictures that need more pixels in memory are sent as they are.
   static let maxPixels = 100_000_000
 
   /// One photo at a time, off the main thread.
