@@ -269,28 +269,38 @@ final class ShareViewController: UIViewController {
     provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, error in
       let name = Self.fileName(suggested: provider.suggestedName, type: type, fallback: url)
       if let url = url {
-        // The file is deleted when this callback returns: copy it now.
+        // The file is deleted when this callback returns: copy it now. An
+        // in-memory image is written to such a file as it was handed over,
+        // which on some iOS versions is an archived `UIImage`.
+        if type.conforms(to: .image), let picture = Self.archivedPicture(at: url) {
+          done(self.save(picture.data, name: Self.fileName(name, as: picture.type), index: index, into: entry))
+          return
+        }
         done(self.keep(url, name: name, index: index, into: entry, scoped: false))
         return
       }
       NSLog("FerryBeam share: no file for an item: %@", "\(String(describing: error))")
       // Things that exist only in memory (an edited screenshot): their data.
       provider.loadDataRepresentation(forTypeIdentifier: type.identifier) { data, _ in
-        guard var data = data else { return done(.nothing(outOfSpace: false)) }
-        var saved = name
+        guard let data = data else { return done(.nothing(outOfSpace: false)) }
         if type.conforms(to: .image), let picture = Self.picture(from: data) {
-          data = picture.data
-          saved = Self.fileName(name, as: picture.type)
+          return done(self.save(picture.data, name: Self.fileName(name, as: picture.type), index: index, into: entry))
         }
-        do {
-          let target = try Self.slot(index: index, name: saved, in: entry)
-          try data.write(to: target)
-          done(.file("\(index)/\(target.lastPathComponent)"))
-        } catch {
-          NSLog("FerryBeam share: %@", "\(error)")
-          done(.nothing(outOfSpace: Self.isOutOfSpace(error)))
-        }
+        done(self.save(data, name: name, index: index, into: entry))
       }
+    }
+  }
+
+  /// Writes [data] to `<entry>/<index>/<name>`.
+  private func save(_ data: Data, name: String, index: Int, into entry: URL) -> Loaded {
+    if cancelled { return .nothing(outOfSpace: false) }
+    do {
+      let target = try Self.slot(index: index, name: name, in: entry)
+      try data.write(to: target)
+      return .file("\(index)/\(target.lastPathComponent)")
+    } catch {
+      NSLog("FerryBeam share: %@", "\(error)")
+      return .nothing(outOfSpace: Self.isOutOfSpace(error))
     }
   }
 
@@ -339,6 +349,21 @@ final class ShareViewController: UIViewController {
       let png = image.pngData()
     else { return nil }
     return (png, .png)
+  }
+
+  /// The picture in an image file that holds an archived `UIImage` instead
+  /// of image data. Nil for a file ImageIO can read (it is copied byte for
+  /// byte) and for anything that is not a keyed archive; only such an
+  /// archive is read into memory.
+  private static func archivedPicture(at url: URL) -> (data: Data, type: UTType)? {
+    if let source = CGImageSourceCreateWithURL(url as CFURL, nil), CGImageSourceGetType(source) != nil {
+      return nil
+    }
+    guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+    let head = try? handle.read(upToCount: 8)
+    try? handle.close()
+    guard head == Data("bplist00".utf8), let data = try? Data(contentsOf: url) else { return nil }
+    return picture(from: data)
   }
 
   /// [name] with the extension of [type]: a wrong image extension is
