@@ -12,7 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - FerryBeam is now available in Japanese.
 - FerryBeam is now available in Traditional Chinese.
 - The Linux app now also runs on 64-bit ARM computers.
-- iPhone and Android: PNG pictures are now made smaller before sending, like JPEG and HEIC photos.
+- iPhone and Android: making photos smaller before sending now also supports PNG pictures.
 
 ### Fixed
 

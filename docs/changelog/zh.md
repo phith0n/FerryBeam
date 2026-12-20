@@ -9,7 +9,7 @@
 - FerryBeam 现已支持日语。
 - FerryBeam 现已支持繁体中文。
 - Linux 版现在也能在 64 位 ARM 电脑上运行。
-- iPhone 和 Android：PNG 图片现在也会像 JPEG、HEIC 照片一样在发送前压缩。
+- iPhone 和 Android：发送前的压缩现在也支持 PNG 图片。
 
 ### 修复
 
