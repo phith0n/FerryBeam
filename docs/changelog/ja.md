@@ -9,8 +9,8 @@
 - FerryBeam が日本語に対応しました。
 - FerryBeam が繁体字中国語に対応しました。
 - Linux 版が 64 ビット ARM のコンピューターでも動くようになりました。
-- iPhone と Android：送信前の圧縮が PNG 画像にも対応しました。
-- iPhone と Android：FerryBeam に写真を共有したとき、送信前に表示されるサイズがオリジナルのサイズだと分かるようになりました。
+- iPhone と Android：写真をオリジナルのまま送信しない場合に、PNG 形式にも対応しました。
+- iPhone と Android：写真を共有するときのサイズに関する文言を改善しました。
 
 ### 修正
 
