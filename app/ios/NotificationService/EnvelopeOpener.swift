@@ -229,9 +229,14 @@ enum Blake3 {
       var blockFlags = flags
       if n == 0 { blockFlags |= chunkStart }
       if n == blocks - 1 { blockFlags |= chunkEnd | root }
-      let words = (0..<16).map { i in
-        UInt32(block[i * 4]) | UInt32(block[i * 4 + 1]) << 8 | UInt32(block[i * 4 + 2]) << 16
-          | UInt32(block[i * 4 + 3]) << 24
+      // Little-endian words, built in steps: as one expression it takes newer
+      // Swift compilers too long to type-check.
+      let words: [UInt32] = (0..<16).map { (i: Int) -> UInt32 in
+        let b0 = UInt32(block[i * 4])
+        let b1 = UInt32(block[i * 4 + 1]) << 8
+        let b2 = UInt32(block[i * 4 + 2]) << 16
+        let b3 = UInt32(block[i * 4 + 3]) << 24
+        return b0 | b1 | b2 | b3
       }
       cv = Array(compress(cv, words, counter: 0, blockLength: UInt32(end - start), flags: blockFlags)[0..<8])
     }
