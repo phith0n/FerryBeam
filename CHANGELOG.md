@@ -13,6 +13,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - FerryBeam is now available in Traditional Chinese.
 - The Linux app now also runs on 64-bit ARM computers.
 
+### Fixed
+
+- Fixed an issue on some iOS versions where a screenshot shared straight from the screenshot editor arrived as a file that could not be opened.
+
 ## 1.3.1 - 2026-12-18
 
 - If you leave FerryBeam open for days, it now tells you about a new version sooner: it also looks for one when you

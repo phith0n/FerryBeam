@@ -1,3 +1,4 @@
+import ImageIO
 import UIKit
 import UniformTypeIdentifiers
 
@@ -268,7 +269,13 @@ final class ShareViewController: UIViewController {
     provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, error in
       let name = Self.fileName(suggested: provider.suggestedName, type: type, fallback: url)
       if let url = url {
-        // The file is deleted when this callback returns: copy it now.
+        // The file is deleted when this callback returns: copy it now. An
+        // in-memory image is written to such a file as it was handed over,
+        // which on some iOS versions is an archived `UIImage`.
+        if type.conforms(to: .image), let picture = Self.archivedPicture(at: url) {
+          done(self.save(picture.data, name: Self.fileName(name, as: picture.type), index: index, into: entry))
+          return
+        }
         done(self.keep(url, name: name, index: index, into: entry, scoped: false))
         return
       }
@@ -276,15 +283,24 @@ final class ShareViewController: UIViewController {
       // Things that exist only in memory (an edited screenshot): their data.
       provider.loadDataRepresentation(forTypeIdentifier: type.identifier) { data, _ in
         guard let data = data else { return done(.nothing(outOfSpace: false)) }
-        do {
-          let target = try Self.slot(index: index, name: name, in: entry)
-          try data.write(to: target)
-          done(.file("\(index)/\(target.lastPathComponent)"))
-        } catch {
-          NSLog("FerryBeam share: %@", "\(error)")
-          done(.nothing(outOfSpace: Self.isOutOfSpace(error)))
+        if type.conforms(to: .image), let picture = Self.picture(from: data) {
+          return done(self.save(picture.data, name: Self.fileName(name, as: picture.type), index: index, into: entry))
         }
+        done(self.save(data, name: name, index: index, into: entry))
       }
+    }
+  }
+
+  /// Writes [data] to `<entry>/<index>/<name>`.
+  private func save(_ data: Data, name: String, index: Int, into entry: URL) -> Loaded {
+    if cancelled { return .nothing(outOfSpace: false) }
+    do {
+      let target = try Self.slot(index: index, name: name, in: entry)
+      try data.write(to: target)
+      return .file("\(index)/\(target.lastPathComponent)")
+    } catch {
+      NSLog("FerryBeam share: %@", "\(error)")
+      return .nothing(outOfSpace: Self.isOutOfSpace(error))
     }
   }
 
@@ -317,6 +333,52 @@ final class ShareViewController: UIViewController {
       return base + "." + ext
     }
     return base
+  }
+
+  /// The picture in an image's data, with its real format. Some apps hand
+  /// over an in-memory image (an edited screenshot) as an archived `UIImage`
+  /// instead of image data: it is turned back into a PNG. Nil when the data
+  /// is neither, and it is then kept as it came.
+  private static func picture(from data: Data) -> (data: Data, type: UTType)? {
+    if let source = CGImageSourceCreateWithData(data as CFData, nil),
+      let id = CGImageSourceGetType(source), let type = UTType(id as String)
+    {
+      return (data, type)
+    }
+    guard let image = try? NSKeyedUnarchiver.unarchivedObject(ofClass: UIImage.self, from: data),
+      let png = image.pngData()
+    else { return nil }
+    return (png, .png)
+  }
+
+  /// The picture in an image file that holds an archived `UIImage` instead
+  /// of image data. Nil for a file ImageIO can read (it is copied byte for
+  /// byte) and for anything that is not a keyed archive; only such an
+  /// archive is read into memory.
+  private static func archivedPicture(at url: URL) -> (data: Data, type: UTType)? {
+    if let source = CGImageSourceCreateWithURL(url as CFURL, nil), CGImageSourceGetType(source) != nil {
+      return nil
+    }
+    guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+    let head = try? handle.read(upToCount: 8)
+    try? handle.close()
+    guard head == Data("bplist00".utf8), let data = try? Data(contentsOf: url) else { return nil }
+    return picture(from: data)
+  }
+
+  /// [name] with the extension of [type]: a wrong image extension is
+  /// replaced, a missing one added.
+  private static func fileName(_ name: String, as type: UTType) -> String {
+    guard let ext = type.preferredFilenameExtension else { return name }
+    let current = (name as NSString).pathExtension
+    guard let had = UTType(filenameExtension: current), !current.isEmpty else {
+      return name + "." + ext
+    }
+    if had == type { return name }
+    if had.conforms(to: .image) {
+      return (name as NSString).deletingPathExtension + "." + ext
+    }
+    return name + "." + ext
   }
 
   private static func url(from item: NSSecureCoding?) -> URL? {
