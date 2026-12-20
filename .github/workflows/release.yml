@@ -16,7 +16,7 @@
 #   iPhone   uploaded to App Store Connect (submitting it for review stays manual)
 #   Mac      signed and notarized disk image on the download site
 #   Windows  installer and portable zip on the download site
-#   Linux    .deb, .rpm and .tar.gz on the download site, for x86-64 (`linux`) and arm64 (`linux-arm64`)
+#   Linux    .deb, .rpm and .tar.gz on the download site
 #   CLI      archives for Linux, macOS and Windows on the download site
 #   Web      the web version, deployed to Cloudflare
 # Each publish records the source commit on the download site (releases/<version>/<platform>.json).

@@ -1,6 +1,4 @@
-# The image app/tool/linux_docker.sh builds and tests the Linux app in, on an
-# x86-64 or an ARM (arm64) computer; the app is built for the computer's own
-# architecture.
+# The image app/tool/linux_docker.sh builds and tests the Linux app in.
 # Ubuntu 22.04 is the oldest system a FerryBeam build has to run on: what is
 # compiled here against its glibc and GTK also runs on every newer release.
 FROM ubuntu:22.04

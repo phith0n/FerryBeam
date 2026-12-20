@@ -90,16 +90,13 @@ Runtime behaviour and pitfalls:
 | Runner | `linux/runner/` (C++ in GTK's C style, compiled with `-Wall -Werror`) |
 | Native code | `my_application.cc` (window, single instance, launch arguments), `desktop_integration.cc` (channel `app.ferrybeam/desktop`, tray, close button), `notifications.cc`, `autostart.cc`, `received_files.cc`, `file_safety.cc`, `ble_channel.cc` (channel `app.ferrybeam/ble`, glue to `app/rust/src/ble_linux.rs`) |
 | Bluetooth | BlueZ over D-Bus, in the bridge library ([bluetooth.md](../architecture/bluetooth.md)) |
-| Architectures | x86-64 and arm64, each built on a computer of that architecture |
-| Packages | `.deb`, `.rpm`, `.tar.gz` per architecture from `app/tool/package_linux.sh`; installed in `/opt/ferrybeam` |
+| Packages | `.deb`, `.rpm`, `.tar.gz` from `app/tool/package_linux.sh`; installed in `/opt/ferrybeam` |
 | Updates | the app offers the download of the package kind it was installed from; it installs nothing itself |
 
 Build quirks:
 
 - **A Linux host is needed.** From a Windows or Mac checkout, `app/tool/linux_docker.sh` copies the checkout
   into a Docker volume and builds in an Ubuntu 22.04 image ([getting-started.md](getting-started.md#the-app)).
-  The image has the host's architecture, so an ARM Mac builds the arm64 app and an Intel or AMD computer the
-  x86-64 one. Flutter has no SDK archive for arm64 Linux; there the Dockerfile takes the version's git tag.
   It converts CRLF line ends back on the way in: cargokit's shell scripts do not run with them.
 - **Test-hook switch in C++.** As on Windows, the Flutter tool writes the dart-defines (each base64-encoded,
   comma-separated) into `linux/flutter/ephemeral/generated_config.cmake`; `linux/CMakeLists.txt` matches
