@@ -16,8 +16,8 @@ copy them onto build machines and the server only where the steps below say.
 Versions are `X.Y.Z` ([Semantic Versioning](https://semver.org)): raise `Y` for new features and `Z` for fixes
 only; `X` stays 1 unless the product changes fundamentally.
 
-- **Each platform has its own published version**: Android, iPhone, Mac, Windows, Linux, the CLI and the web
-  version.
+- **Each platform has its own published version**: Android, iPhone, Mac, Windows, Linux x64, Linux arm64, the
+  CLI and the web version.
   The version is chosen when a platform is published and only ever goes up on that platform. A change that
   concerns one platform ships on that platform alone; the others keep their version.
 - **Prefer one version line.** Take the next version from the same sequence for every platform and let a
@@ -74,14 +74,14 @@ installer), Linux (three packages for each of x86-64 and arm64), the CLI and the
 It runs only by hand: Actions > Release > Run workflow, or
 
 ```sh
-gh workflow run release.yml -f version=1.0.2 -f ref=main -f android=true -f ios=true -f macos=true -f windows=true -f linux=true -f cli=true -f web=true -f publish=true
+gh workflow run release.yml -f version=1.0.2 -f ref=main -f android=true -f ios=true -f macos=true -f windows=true -f linux=true -f linux-arm64=true -f cli=true -f web=true -f publish=true
 ```
 
 | Input | Meaning |
 |---|---|
 | `version` | The version to release, `X.Y.Z`; written into the packages |
 | `ref` | Branch, tag or commit to build (default `main`); resolved to one commit for the whole run |
-| `android`, `ios`, `macos`, `windows`, `linux`, `cli`, `web` | The platforms to build; any combination |
+| `android`, `ios`, `macos`, `windows`, `linux`, `linux-arm64`, `cli`, `web` | The platforms to build; any combination. `linux` is the Linux app for x86-64, `linux-arm64` the one for 64-bit ARM |
 | `publish` | Publish what built. Without it the run only builds, and the packages stay available as workflow artifacts for 30 days |
 | `urgency` | How strongly the apps ask people to update (default `normal`): `normal` is the usual reminder, `important` marks the update as important for older copies, `required` makes older copies stop sending until they update. It applies to the app platforms this run publishes ([Update manifest](#update-manifest)) |
 
@@ -663,10 +663,10 @@ need inbound access for `ferrybeam.exe`; Windows Firewall asks the user the firs
 The Linux job builds in the image of `app/tool/linux/Dockerfile` and makes the packages with
 `app/tool/package_linux.sh` ([platform-notes.md](platform-notes.md#linux) describes them): a `.deb` for
 Ubuntu, Debian and their relatives, an `.rpm` for Fedora and openSUSE, and a `.tar.gz` for everything else,
-each for x86-64 (`linux-x64`) and for arm64 (`linux-arm64`: Raspberry Pi and other ARM computers). Each
-architecture is built natively on a GitHub runner of that architecture (`ubuntu-24.04`, `ubuntu-24.04-arm`) and
-published on its own: `linux` in the workflow's inputs selects both, and when one fails the other is still
-published and the run names the failed one (`linux` or `linux-arm64`). None is signed and there is no package repository: users download a package from the website
+each for x86-64 (`linux-x64`) and for 64-bit ARM (`linux-arm64`). The two are platforms of their own, selected
+by the inputs `linux` and `linux-arm64`: each is built natively on a GitHub runner of its architecture
+(`ubuntu-24.04`, `ubuntu-24.04-arm`) and published on its own, so when one fails the other is still published
+and the run names the failed one. None is signed and there is no package repository: users download a package from the website
 and install it with the system's own installer, and the app later offers the download of a newer one of the
 same kind ([app.md](app.md#updates)).
 

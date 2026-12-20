@@ -16,7 +16,7 @@
 #   iPhone   uploaded to App Store Connect (submitting it for review stays manual)
 #   Mac      signed and notarized disk image on the download site
 #   Windows  installer and portable zip on the download site
-#   Linux    .deb, .rpm and .tar.gz for x86-64 and arm64 on the download site
+#   Linux    .deb, .rpm and .tar.gz on the download site, for x86-64 (`linux`) and arm64 (`linux-arm64`)
 #   CLI      archives for Linux, macOS and Windows on the download site
 #   Web      the web version, deployed to Cloudflare
 # Each publish records the source commit on the download site (releases/<version>/<platform>.json).
@@ -50,7 +50,11 @@ on:
         type: boolean
         default: false
       linux:
-        description: Linux
+        description: Linux x64
+        type: boolean
+        default: false
+      linux-arm64:
+        description: Linux arm64
         type: boolean
         default: false
       cli:
@@ -126,6 +130,7 @@ jobs:
           MACOS: ${{ inputs.macos }}
           WINDOWS: ${{ inputs.windows }}
           LINUX: ${{ inputs.linux }}
+          LINUX_ARM64: ${{ inputs.linux-arm64 }}
           CLI: ${{ inputs.cli }}
           WEB: ${{ inputs.web }}
           PUBLISH: ${{ inputs.publish }}
@@ -139,7 +144,8 @@ jobs:
           [ "$IOS" = true ] && platforms+=(ios)
           [ "$MACOS" = true ] && platforms+=(macos)
           [ "$WINDOWS" = true ] && platforms+=(windows)
-          [ "$LINUX" = true ] && platforms+=(linux linux-arm64)
+          [ "$LINUX" = true ] && platforms+=(linux)
+          [ "$LINUX_ARM64" = true ] && platforms+=(linux-arm64)
           [ "$CLI" = true ] && platforms+=(cli)
           [ "$WEB" = true ] && platforms+=(web)
           [ "${#platforms[@]}" -gt 0 ] || { echo "::error::no platform selected"; exit 1; }
@@ -154,7 +160,7 @@ jobs:
             normal) ;;
             important | required)
               [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "::error::urgency '$URGENCY' needs a version without leading zeros, got '$VERSION'"; exit 1; }
-              [[ " ${platforms[*]} " =~ \ (android|ios|macos|windows|linux)\  ]] || { echo "::error::urgency '$URGENCY' applies to the apps, and no app platform is selected"; exit 1; }
+              [[ " ${platforms[*]} " =~ \ (android|ios|macos|windows|linux|linux-arm64)\  ]] || { echo "::error::urgency '$URGENCY' applies to the apps, and no app platform is selected"; exit 1; }
               ;;
             *) echo "::error::urgency must be normal, important or required, got '$URGENCY'"; exit 1 ;;
           esac
@@ -945,21 +951,18 @@ jobs:
           path: dd/src/dist/
           retention-days: 30
 
-  # One build per architecture, each natively on a runner of that architecture.
+  # One build per selected architecture (`linux`: x64, `linux-arm64`: arm64), each natively
+  # on a runner of that architecture.
   linux:
     name: Linux ${{ matrix.arch }}
     needs: prepare
-    if: inputs.linux
-    runs-on: ${{ matrix.os }}
+    if: inputs.linux || inputs.linux-arm64
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - arch: x64
-            os: ubuntu-24.04
-          - arch: arm64
-            os: ubuntu-24.04-arm
+        arch: ${{ fromJSON(inputs.linux && (inputs.linux-arm64 && '["x64", "arm64"]' || '["x64"]') || '["arm64"]') }}
     outputs:
       # What each architecture uploaded; the jobs that publish download exactly that (see the
       # publish job). Each build sets only its own, and an architecture that failed sets none.
@@ -1019,7 +1022,6 @@ jobs:
           # A test-hook build is the separate app app.ferrybeam.dev (app/linux/CMakeLists.txt).
           [ -f "$BUNDLE/data/icons/app.ferrybeam.png" ] || { echo "::error::the bundle is not app.ferrybeam"; exit 1; }
           if grep -aqF app.ferrybeam.dev "$BUNDLE/ferrybeam"; then echo "::error::the program is app.ferrybeam.dev"; exit 1; fi
-          file "$BUNDLE/ferrybeam"
           # No test hooks (docs/development/releasing.md, "No test hooks in release builds").
           for s in $HOOK_STRINGS; do
             if grep -aqF -- "$s" "$BUNDLE/lib/libapp.so"; then echo "::error::hook string '$s' in lib/libapp.so"; exit 1; fi
@@ -1334,7 +1336,7 @@ jobs:
       MACOS_BUILD: ${{ needs.macos.outputs.build }}
       MACOS_MIN_OS: ${{ needs.macos.outputs.min_os }}
       WINDOWS_OK: ${{ needs.windows.result == 'success' && needs.windows.outputs.artifact != '' }}
-      # Each architecture on its own: a build that failed sets no artifact and is left out.
+      # Each architecture on its own: one that was not selected or failed sets no artifact and is left out.
       LINUX_OK: ${{ needs.linux.outputs.artifact-x64 != '' }}
       LINUX_ARM64_OK: ${{ needs.linux.outputs.artifact-arm64 != '' }}
       CLI_OK: ${{ needs.cli.result == 'success' }}
@@ -1741,8 +1743,8 @@ jobs:
                 | del(.rpm, .tar) + (if $p == "\($base)-rpm" then .rpm elif $p == "\($base)-tar" then .tar else {} end)' "record-$platform.json")"
             done
           }
-          # Each architecture is published on its own, so one that failed to build does not hold
-          # back the other; it is named at the end of the run and can be republished once fixed.
+          # Each architecture is its own platform: one that failed to build does not hold back the
+          # other; it is named at the end of the run and can be republished once fixed.
           if [ "$LINUX_OK" = true ] && allowed linux && allowed linux-rpm && allowed linux-tar; then
             linux_publish linux x64 linux/FerryBeam.deb linux/FerryBeam.rpm
           fi
@@ -1789,7 +1791,7 @@ jobs:
           WANT_MACOS: ${{ inputs.macos }}
           WANT_WINDOWS: ${{ inputs.windows }}
           WANT_LINUX: ${{ inputs.linux }}
-          WANT_LINUX_ARM64: ${{ inputs.linux }}
+          WANT_LINUX_ARM64: ${{ inputs.linux-arm64 }}
           WANT_CLI: ${{ inputs.cli }}
           WANT_WEB: ${{ inputs.web }}
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}

@@ -28,6 +28,7 @@ Released changes are listed in [CHANGELOG.md](CHANGELOG.md).
 - [x] Release workflow (`.github/workflows/release.yml`): Android APK, Mac disk image, Windows installer, Linux packages and the CLI on the download site `dl.ferrybeam.com`, iPhone uploaded to App Store Connect, the web version on Cloudflare; run by hand with a version per platform
 - [x] Windows installer (Inno Setup, per user, no questions) and portable zip, and the CLI on the website's download page; the CLI speaks English. Installer checked on a real PC: first install, install over the running app, uninstall
 - [x] Linux app 1.2.0 published by the release workflow on the download site: `.deb`, `.rpm` and `.tar.gz` (x86-64), with `linux`, `linux-rpm` and `linux-tar` entries in `latest.json`; tag `linux-v1.2.0`
+- [x] Linux app for 64-bit ARM in the release workflow: input `linux-arm64`, built and checked natively on GitHub's arm64 runner, published as `linux/FerryBeam-arm64.deb`, `linux/FerryBeam-arm64.rpm` and `linux/FerryBeam-linux-arm64.tar.gz` with `linux-arm64`, `linux-arm64-rpm` and `linux-arm64-tar` entries in `latest.json`; not run yet
 
 ## Next
 
@@ -74,6 +75,8 @@ Version 1.2.0 is published on the download site (`linux/FerryBeam.deb`, `linux/F
 
 - [ ] Install the published `.deb` on a real Ubuntu desktop: launcher entry, icon, notifications named
   "FerryBeam", an update offered at the next version
+- [ ] arm64: after the first `linux-arm64` publish, install the package on a real 64-bit ARM computer and
+  check that the app starts; then add the arm64 downloads to the website's download page and to `README.md`
 - [ ] Website: a Linux section on the download page with the three packages and install help
   ([releasing.md](docs/development/releasing.md#linux))
 - [ ] Not checked yet: a computer with a real graphics card; logging out and in with "start when you sign in"
