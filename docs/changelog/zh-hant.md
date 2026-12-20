@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+### 新功能與改進
+
 - FerryBeam 現已支援日文。
 - FerryBeam 現已支援繁體中文。
 - Linux 版現在也能在 64 位元 ARM 電腦上執行。
