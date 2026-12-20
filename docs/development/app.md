@@ -435,7 +435,7 @@ panorama 6144 × 1536; a 1080 × 2400 screenshot and a 1080 × 12000 long screen
 | GIF, WebP, AVIF, RAW, video, other files | unchanged |
 
 Transparency is judged from the decoded pixels, not from the PNG colour type: screenshots are often stored with an
-alpha channel that is opaque everywhere. A picture that would need more than 40 million pixels in memory is sent
+alpha channel that is opaque everywhere. A picture that would need more than 100 million pixels in memory is sent
 unchanged, so that a huge picture cannot exhaust the app's memory (iOS ends an app that uses too much instead of
 reporting an error); a PNG counts at its full size, as it may be decoded whole, JPEG and HEIC at the target size.
 

@@ -210,11 +210,12 @@ enum PhotoPreparer {
   static let maxShortEdge = 1536
   /// JPEG quality of a prepared photo, 0...1.
   static let jpegQuality = 0.8
-  /// Pictures that would need more pixels than this in memory (160 MB at 4
+  /// Pictures that would need more pixels than this in memory (400 MB at 4
   /// bytes a pixel, held about twice while converting) are sent as they
   /// are: iOS ends an app that uses too much memory instead of reporting a
-  /// failure. A 1080 x 12000 long screenshot is 13 M.
-  static let maxPixels = 40_000_000
+  /// failure. The same limit as `maxDecodePixels` in
+  /// `lib/ui/files/safe_image.dart`. A 1080 x 12000 long screenshot is 13 M.
+  static let maxPixels = 100_000_000
 
   /// One photo at a time, off the main thread.
   private static let queue = DispatchQueue(

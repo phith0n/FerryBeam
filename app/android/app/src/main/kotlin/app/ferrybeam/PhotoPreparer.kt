@@ -428,11 +428,13 @@ class PhotoPreparer(outboxDir: File) {
         const val JPEG_QUALITY = 80
 
         /**
-         * Pictures that would need more pixels than this in memory (160 MB
+         * Pictures that would need more pixels than this in memory (400 MB
          * at 4 bytes a pixel) are sent as they are, so a huge picture
-         * cannot exhaust memory. A 1080 x 12000 long screenshot is 13 M.
+         * cannot exhaust memory. The same limit as `maxDecodePixels` in
+         * `lib/ui/files/safe_image.dart`. A 1080 x 12000 long screenshot is
+         * 13 M.
          */
-        const val MAX_PIXELS = 40_000_000L
+        const val MAX_PIXELS = 100_000_000L
 
         /** Pixels read at a time when looking for transparency. */
         private const val OPAQUE_CHECK_PIXELS = 1 shl 16
