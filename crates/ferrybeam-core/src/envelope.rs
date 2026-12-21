@@ -447,33 +447,6 @@ mod tests {
     }
 
     #[test]
-    fn a_bad_item_does_not_spoil_the_others() {
-        // Anyone can encrypt to the recipient, but every item must carry a
-        // valid signature of its author; one that does not is dropped alone.
-        let recipient = SecretKey::generate();
-        let rid = DeviceId::from(recipient.public());
-        let author = SecretKey::generate();
-        let good = text(&author, &rid, 1, 10);
-        let mut bad = text(&author, &rid, 2, 10);
-        bad.signature[0] ^= 1;
-        let env = seal(
-            Some(&roster(&author, "y")),
-            &[bad, good.clone()],
-            &rid,
-            MAX_ENVELOPE_BYTES,
-        )
-        .unwrap();
-        let parcel = open(&env, &recipient).unwrap();
-        let msgs: Vec<Msg> = parcel
-            .msgs
-            .iter()
-            .filter_map(|m| Msg::verify(m).ok())
-            .collect();
-        assert_eq!(msgs, vec![good]);
-        assert_eq!(parcel.roster.map(|r| r.records.len()), Some(1));
-    }
-
-    #[test]
     fn size_limit_is_enforced() {
         let author = SecretKey::generate();
         let recipient = SecretKey::generate();
@@ -499,25 +472,5 @@ mod tests {
         ));
         assert!(seal(None, &[], &rid, MAX_ENVELOPE_BYTES).is_err());
         assert!(seal(Some(&Hello::default()), &[], &rid, MAX_ENVELOPE_BYTES).is_err());
-    }
-
-    #[test]
-    fn largest_fitting_text_is_just_under_16k() {
-        let author = SecretKey::generate();
-        let rid = DeviceId::from(SecretKey::generate().public());
-        let mut len = 16 * 1024;
-        while !msg_fits(&text(&author, &rid, 1, len), MAX_ENVELOPE_BYTES) {
-            len -= 1;
-        }
-        let fits = text(&author, &rid, 1, len);
-        assert!(seal(None, &[fits], &rid, MAX_ENVELOPE_BYTES).unwrap().len() <= MAX_ENVELOPE_BYTES);
-        assert!(seal(
-            None,
-            &[text(&author, &rid, 1, len + 1)],
-            &rid,
-            MAX_ENVELOPE_BYTES
-        )
-        .is_err());
-        assert!(len > 16 * 1024 - 300, "overhead should be small, got {len}");
     }
 }

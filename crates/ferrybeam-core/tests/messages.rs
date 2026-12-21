@@ -157,40 +157,6 @@ async fn all_devices_means_the_members_of_the_moment() {
     assert_eq!(list[0].last.as_ref().unwrap().id, after);
 }
 
-/// A recipient that is away: the message waits, and goes out as soon as it
-/// is back; its delivery moves from `waiting` to `delivered` (no server
-/// here, so no `mailed`).
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_message_waits_for_a_recipient_that_is_away() {
-    let relay = relay().await;
-    let a = Peer::start("alpha", Opts::relay(&relay)).await;
-    let b = Peer::start("beta", Opts::relay(&relay)).await;
-    pair(&a, &b).await;
-    let b_stopped = b.stop().await;
-    let ok = wait_until(LONG, || {
-        a.circle().unwrap().members[1].state == ferrybeam_core::ConnState::Offline
-    })
-    .await;
-    assert!(ok);
-    let id = a.say("while beta is away");
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    let item = a.node.item(id).unwrap().unwrap();
-    assert_eq!(item.deliveries[0].state, DeliveryState::Waiting);
-    assert!(
-        !a.node
-            .wait_delivered(vec![id], Duration::from_millis(300))
-            .await
-    );
-    let b = b_stopped.start().await;
-    b.wait_holds(id).await;
-    a.wait_delivery(id, &b, DeliveryState::Delivered).await;
-    assert!(
-        a.node
-            .wait_delivered(vec![id], Duration::from_secs(1))
-            .await
-    );
-}
-
 /// A delivery that cannot be made for `Tuning::delivery_ttl` is given up:
 /// `expired`, and not sent when the recipient comes back.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

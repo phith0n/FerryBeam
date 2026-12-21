@@ -36,14 +36,10 @@ mod tests {
     }
 
     #[test]
-    fn reserve_is_capped_on_small_volumes() {
+    fn fit_leaves_the_reserve_capped_on_small_volumes() {
         assert_eq!(reserve(GIB, 1000 * GIB), GIB);
         assert_eq!(reserve(GIB, 4 * GIB), 4 * GIB / 10);
         assert_eq!(reserve(GIB, 0), GIB);
-    }
-
-    #[test]
-    fn fit_leaves_the_reserve() {
         let s = Space {
             free: 10 * GIB,
             total: 100 * GIB,

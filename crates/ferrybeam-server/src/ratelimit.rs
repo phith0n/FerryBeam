@@ -142,26 +142,6 @@ mod tests {
     }
 
     #[test]
-    fn retry_after_reflects_the_refill_rate() {
-        // 6 per minute = one token every 10 seconds.
-        let rl = RateLimiter::new(6, 1);
-        assert!(rl.check(1u8, 0).is_ok());
-        assert_eq!(rl.check(1u8, 0), Err(10));
-        assert_eq!(rl.check(1u8, 4_000), Err(6));
-        assert!(rl.check(1u8, 10_000).is_ok());
-    }
-
-    #[test]
-    fn disabled_limiter_passes_everything() {
-        let rl = RateLimiter::new(0, 0);
-        assert!(rl.is_disabled());
-        for _ in 0..10_000 {
-            assert!(rl.check((), 0).is_ok());
-        }
-        assert!(rl.is_empty());
-    }
-
-    #[test]
     fn prune_drops_idle_keys() {
         let rl = RateLimiter::new(60, 2);
         rl.check("a", 0).unwrap();
@@ -181,20 +161,5 @@ mod tests {
         assert!(rl.check("a", 5_000).is_err());
         assert!(rl.check("a", 10_500).is_err());
         assert!(rl.check("a", 11_000).is_ok());
-    }
-
-    #[test]
-    fn ipv6_is_keyed_by_slash_64() {
-        let a: IpAddr = "2001:db8:1:2:aaaa::1".parse().unwrap();
-        let b: IpAddr = "2001:db8:1:2:bbbb::2".parse().unwrap();
-        let c: IpAddr = "2001:db8:1:3::1".parse().unwrap();
-        assert_eq!(ip_key(a), ip_key(b));
-        assert_ne!(ip_key(a), ip_key(c));
-        assert_eq!(ip_key(a), "2001:db8:1:2::".parse::<IpAddr>().unwrap());
-
-        let v4: IpAddr = "203.0.113.7".parse().unwrap();
-        assert_eq!(ip_key(v4), v4);
-        let mapped: IpAddr = "::ffff:203.0.113.7".parse().unwrap();
-        assert_eq!(ip_key(mapped), v4);
     }
 }

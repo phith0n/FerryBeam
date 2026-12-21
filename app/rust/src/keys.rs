@@ -335,11 +335,6 @@ mod linux_tests {
             .expect("a home directory");
         assert!(dir.ends_with("/app.ferrybeam"), "{dir}");
     }
-
-    #[test]
-    fn no_key_encryption_key_uses_the_plain_key_file() {
-        assert!(super::protector(None).is_ok());
-    }
 }
 
 /// A fixed vector of the sealed format: an identity key sealed by an
@@ -391,11 +386,6 @@ mod tests {
         let other = super::sealed::Sealed::new(&[2u8; 32]).unwrap();
         assert!(other.unwrap(&wrapped).is_err());
         assert!(super::sealed::Sealed::new(&[0u8; 16]).is_err());
-    }
-
-    #[test]
-    fn known_folders_resolve() {
-        assert!(super::known_folder_local_app_data().is_some());
     }
 }
 

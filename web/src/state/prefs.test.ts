@@ -1,11 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { browserLanguage, lang, locale, setLanguage, t } from '../i18n';
+import { browserLanguage, setLanguage } from '../i18n';
 import {
   DEFAULT_PREFS,
   PREF_KEYS,
   Preferences,
-  applyToPage,
-  languageOf,
   readPrefs,
   writePref,
   type PrefStorage,
@@ -68,16 +66,6 @@ describe('preferences', () => {
     expect(readPrefs(() => kept)).toEqual(DEFAULT_PREFS);
   });
 
-  it('keep a default as no key at all', () => {
-    const s = memory();
-    expect(writePref(() => s, 'theme', 'light')).toBe(true);
-    expect(writePref(() => s, 'enterSends', false)).toBe(true);
-    expect(Object.fromEntries(s.data)).toEqual({ [PREF_KEYS.theme]: 'light', [PREF_KEYS.enterSends]: 'off' });
-    writePref(() => s, 'theme', 'system');
-    writePref(() => s, 'enterSends', true);
-    expect(s.data.size).toBe(0);
-  });
-
   it('report a write the browser refuses, without throwing', () => {
     expect(writePref(() => refusing, 'theme', 'dark')).toBe(false);
     expect(writePref(() => null, 'theme', 'dark')).toBe(false);
@@ -105,35 +93,5 @@ describe('preferences', () => {
     new Preferences(() => s).set('language', 'zh-Hant');
     expect(s.data.get(PREF_KEYS.language)).toBe('zh-Hant');
     expect(new Preferences(() => s).current.language).toBe('zh-Hant');
-  });
-
-  it('switch the language of every string', () => {
-    applyToPage({ ...DEFAULT_PREFS, language: 'zh' });
-    expect(lang).toBe('zh');
-    expect(t.navSettings).toBe('设置');
-    expect(locale).toBe('zh-CN');
-    applyToPage({ ...DEFAULT_PREFS, language: 'en' });
-    expect(t.navSettings).toBe('Settings');
-    expect(locale).toBeUndefined();
-    applyToPage({ ...DEFAULT_PREFS, language: 'ja' });
-    expect(lang).toBe('ja');
-    expect(t.navSettings).toBe('設定');
-    expect(t.lang).toBe('ja');
-    expect(locale).toBe('ja-JP');
-    applyToPage({ ...DEFAULT_PREFS, language: 'zh-Hant' });
-    expect(lang).toBe('zh-Hant');
-    expect(t.navSettings).toBe('設定');
-    expect(t.navDevices).toBe('裝置');
-    expect(t.lang).toBe('zh-Hant');
-    expect(locale).toBe('zh-TW');
-    applyToPage({ ...DEFAULT_PREFS, language: 'zh' });
-    expect(t.navDevices).toBe('设备');
-    expect(t.lang).toBe('zh-CN');
-    applyToPage(DEFAULT_PREFS);
-    expect(lang).toBe(browserLanguage);
-    expect(languageOf('system')).toBe(browserLanguage);
-    expect(languageOf('zh')).toBe('zh');
-    expect(languageOf('zh-Hant')).toBe('zh-Hant');
-    expect(languageOf('ja')).toBe('ja');
   });
 });

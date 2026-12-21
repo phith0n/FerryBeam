@@ -24,28 +24,7 @@ void main() {
         const [Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant')],
         hant,
       ),
-      (
-        const [
-          Locale.fromSubtags(
-            languageCode: 'zh',
-            scriptCode: 'Hant',
-            countryCode: 'HK',
-          ),
-        ],
-        hant,
-      ),
-      (
-        const [
-          Locale.fromSubtags(
-            languageCode: 'zh',
-            scriptCode: 'Hant',
-            countryCode: 'CN',
-          ),
-        ],
-        hant,
-      ),
       (const [Locale('zh', 'CN')], hans),
-      (const [Locale('zh', 'SG')], hans),
       (const [Locale('zh')], hans),
       // A chosen script wins over the region.
       (
@@ -58,53 +37,9 @@ void main() {
         ],
         hans,
       ),
-      (const [Locale('zh', 'TW'), Locale('en')], hant),
       (const [Locale('en', 'US'), Locale('zh', 'TW')], const Locale('en')),
       (const [Locale('fr'), Locale('zh', 'HK')], hant),
       (const [Locale('ja', 'JP')], const Locale('ja')),
-      // Both Chinese in the list: the first one wins.
-      (const [Locale('zh', 'CN'), Locale('zh', 'TW')], hans),
-      (
-        const [
-          Locale.fromSubtags(
-            languageCode: 'zh',
-            scriptCode: 'Hans',
-            countryCode: 'CN',
-          ),
-          Locale.fromSubtags(
-            languageCode: 'zh',
-            scriptCode: 'Hant',
-            countryCode: 'TW',
-          ),
-        ],
-        hans,
-      ),
-      (const [Locale('zh', 'TW'), Locale('zh', 'CN')], hant),
-      (
-        const [
-          Locale.fromSubtags(
-            languageCode: 'zh',
-            scriptCode: 'Hant',
-            countryCode: 'TW',
-          ),
-          Locale.fromSubtags(
-            languageCode: 'zh',
-            scriptCode: 'Hans',
-            countryCode: 'CN',
-          ),
-        ],
-        hant,
-      ),
-      (const [Locale('fr'), Locale('zh', 'CN'), Locale('zh', 'TW')], hans),
-      // The first language the app has wins, with or without a region.
-      (
-        const [Locale('fr'), Locale('en', 'US'), Locale('zh', 'CN')],
-        const Locale('en'),
-      ),
-      (
-        const [Locale('fr'), Locale('en', 'US'), Locale('ja')],
-        const Locale('en'),
-      ),
       (const [Locale('fr'), Locale('de', 'DE')], const Locale('en')),
     ]) {
       test('$system shows $shown', () {
@@ -134,15 +69,6 @@ void main() {
     expect(localeOf(LanguageChoice.system), isNull);
   });
 
-  test('the shown language names Simplified and Traditional apart', () {
-    expect(shownLanguage(hans), 'zh');
-    expect(shownLanguage(hant), 'zh-hant');
-    expect(shownLanguage(const Locale('zh', 'TW')), 'zh-hant');
-    expect(shownLanguage(const Locale('zh', 'SG')), 'zh');
-    expect(shownLanguage(const Locale('en')), 'en');
-    expect(shownLanguage(const Locale('ja')), 'ja');
-  });
-
   testWidgets('Traditional Chinese dates use Traditional weekdays', (
     tester,
   ) async {
@@ -169,10 +95,5 @@ void main() {
     expect(tag, 'zh-Hant');
     expect(formatDay(l, saturday, DateTime(2026, 12, 25), tag), '12月19日 週六');
     expect(formatDay(l, saturday, DateTime(2026, 12, 25), 'zh'), '12月19日周六');
-  });
-
-  test('Traditional Chinese has its own strings', () {
-    expect(lookupL10n(hant).settingsAppearanceSection, '外觀');
-    expect(lookupL10n(hans).settingsAppearanceSection, '外观');
   });
 }

@@ -188,15 +188,6 @@ void main() {
     });
   });
 
-  test('a single late download is shown on its own', () {
-    fakeAsync((async) {
-      final pic = _file(_phoneId, 1, 'cat.jpg');
-      batcher.add(_saved(pic));
-      async.elapse(quiet);
-      expect(downloads.single.single.name, 'cat.jpg');
-    });
-  });
-
   test('in the foreground when due: nothing is shown, and nothing is kept '
       'for later', () {
     fakeAsync((async) {

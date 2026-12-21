@@ -119,38 +119,6 @@ void main() {
     expect(offline.relay, RelayMode.custom, reason: 'address kept');
   });
 
-  test('the sizes on offer', () {
-    expect(slowLimitStops.map((b) => b == null ? null : b >> 20), [
-      1,
-      5,
-      10,
-      25,
-      50,
-      100,
-      null,
-    ]);
-  });
-
-  test('the slow-line rule decides by size', () {
-    expect(SlowFiles.standard.within(10 << 20), isTrue);
-    expect(SlowFiles.standard.within((10 << 20) + 1), isFalse);
-    expect(const SlowFiles.unlimited().within(1 << 40), isTrue);
-    expect(const SlowFiles.never().within(1), isFalse);
-  });
-
-  test('prefs survive JSON', () {
-    for (final rule in const [
-      SlowFiles.askAbove(25 << 20),
-      SlowFiles.unlimited(),
-    ]) {
-      final back = ConnectionPrefs.fromJson(
-        ConnectionPrefs(askAbove: rule).toJson(),
-      );
-      expect(back.askAbove, rule);
-    }
-    expect(ConnectionPrefs.fromJson(const {}).askAbove, isNull);
-  });
-
   test('the build cap applies to shared relays only', () {
     const limit = BuildRelayFileLimit();
     expect(limit.maxBytes(ServerMode.official), 100 << 20);

@@ -1409,37 +1409,36 @@ mod tests {
     }
 
     #[test]
-    fn send_waits_until_every_recipient_fetched() {
+    fn send_waits_until_every_recipient_fetched_or_nothing_can_progress() {
         use DeliveryState::*;
-        // Sent (B knows of the file but lacks some of it): still waiting
-        // for B.
-        let s = st(&[("B", Sent), ("C", Delivered)]);
-        assert!(!s.finished && !s.all_fetched);
-        assert_eq!(s.waiting_for, vec!["B".to_string()]);
-        // Two files, B has one of them: B once in the list.
-        let s = st(&[("B", Delivered), ("B", Waiting), ("C", Sent)]);
-        assert_eq!(s.waiting_for, vec!["B".to_string(), "C".to_string()]);
-        let s = st(&[("B", Delivered), ("C", Delivered)]);
-        assert_eq!(
-            s,
-            FetchStatus {
-                finished: true,
-                all_fetched: true,
-                waiting_for: vec![]
-            }
-        );
-    }
-
-    #[test]
-    fn deliveries_that_cannot_progress_end_the_wait_unsuccessfully() {
-        use DeliveryState::*;
-        for dead in [Expired, Cancelled, Refused] {
-            let s = st(&[("B", Delivered), ("C", dead)]);
-            assert!(s.finished && !s.all_fetched, "{dead:?}");
+        // Deliveries, then: finished, all fetched, still waiting for.
+        type Case<'a> = (&'a [(&'a str, DeliveryState)], bool, bool, &'a [&'a str]);
+        let cases: &[Case] = &[
+            // Sent: B knows of the file but lacks some of it.
+            (&[("B", Sent), ("C", Delivered)], false, false, &["B"]),
+            // Two files, B has one of them: B once in the list.
+            (
+                &[("B", Delivered), ("B", Waiting), ("C", Sent)],
+                false,
+                false,
+                &["B", "C"],
+            ),
+            (&[("B", Delivered), ("C", Delivered)], true, true, &[]),
+            // Deliveries that cannot progress end the wait unsuccessfully ...
+            (&[("B", Delivered), ("C", Expired)], true, false, &[]),
+            (&[("B", Delivered), ("C", Cancelled)], true, false, &[]),
+            (&[("B", Delivered), ("C", Refused)], true, false, &[]),
+            // ... but only once nothing else can progress.
+            (&[("B", Sent), ("C", Cancelled)], false, false, &["B"]),
+        ];
+        for (deliveries, finished, all_fetched, waiting_for) in cases {
+            let expected = FetchStatus {
+                finished: *finished,
+                all_fetched: *all_fetched,
+                waiting_for: waiting_for.iter().map(|n| n.to_string()).collect(),
+            };
+            assert_eq!(st(deliveries), expected, "{deliveries:?}");
         }
-        // ... but only once nothing else can progress.
-        let s = st(&[("B", Sent), ("C", Cancelled)]);
-        assert!(!s.finished);
     }
 
     fn dev(b: u8) -> DeviceId {

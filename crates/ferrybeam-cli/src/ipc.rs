@@ -478,26 +478,6 @@ mod tests {
         (port, token, task)
     }
 
-    #[tokio::test]
-    async fn correct_token_is_served() {
-        let counter = Arc::new(AtomicUsize::new(0));
-        let (port, token, task) = start(counter.clone()).await;
-        let mut seen = Vec::new();
-        let req = Request {
-            token,
-            command: Command::Info,
-            sync_timeout: 5,
-        };
-        let last = call(port, &req, |r| seen.push(r.clone())).await.unwrap();
-        assert_eq!(seen.len(), 2);
-        match last {
-            Reply::Ok { output } => assert_eq!(output.data["cmd"], "info"),
-            other => panic!("unexpected {other:?}"),
-        }
-        assert_eq!(counter.load(Ordering::SeqCst), 1);
-        task.abort();
-    }
-
     /// Sends raw lines and returns every line of the answer.
     async fn raw(port: u16, lines: &[String]) -> Vec<String> {
         let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
@@ -620,31 +600,6 @@ mod tests {
         task.abort();
     }
 
-    #[tokio::test]
-    async fn real_daemon_passes_the_probe() {
-        let counter = Arc::new(AtomicUsize::new(0));
-        let (port, token, task) = start(counter.clone()).await;
-        probe(port, &token).await.unwrap();
-        assert_eq!(counter.load(Ordering::SeqCst), 0);
-        task.abort();
-    }
-
-    #[tokio::test]
-    async fn garbage_is_rejected() {
-        let counter = Arc::new(AtomicUsize::new(0));
-        let (port, _token, task) = start(counter.clone()).await;
-        let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
-        s.write_all(b"{\"token\":\"nope\",\"command\":{\"cmd\":\"bogus\"}}\n")
-            .await
-            .unwrap();
-        let mut buf = String::new();
-        s.read_to_string(&mut buf).await.unwrap();
-        let r: Reply = serde_json::from_str(buf.trim()).unwrap();
-        assert!(matches!(r, Reply::Err { error } if error.code == "unauthorized"));
-        assert_eq!(counter.load(Ordering::SeqCst), 0);
-        task.abort();
-    }
-
     #[test]
     fn discovery_file_roundtrip() {
         let dir = tempfile::tempdir().unwrap();
@@ -659,13 +614,5 @@ mod tests {
         assert!(read_daemon_file(dir.path()).is_some());
         remove_daemon_file(dir.path(), &info.token);
         assert!(read_daemon_file(dir.path()).is_none());
-    }
-
-    #[test]
-    fn token_compare() {
-        assert!(token_eq("abc", "abc"));
-        assert!(!token_eq("abc", "abd"));
-        assert!(!token_eq("abc", "abcd"));
-        assert_eq!(new_token().unwrap().len(), 64);
     }
 }

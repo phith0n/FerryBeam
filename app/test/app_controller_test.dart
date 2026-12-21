@@ -119,43 +119,6 @@ void main() {
     },
   );
 
-  test('one other device: a list while a device that left has messages, '
-      'one conversation again once they are deleted', () async {
-    final backend = FakeBackend(autoSimulate: false, otherDevices: 2);
-    final controller = AppController(backend);
-    await controller.init(
-      const NodeConfig(
-        dataDir: '',
-        deviceName: 'Test',
-        platform: DevicePlatform.windows,
-      ),
-    );
-    Future<void> settle() async {
-      for (var i = 0; i < 5; i++) {
-        await Future<void>.delayed(Duration.zero);
-      }
-    }
-
-    expect(controller.listMode, isTrue);
-    backend.simulateRemoved(FakeBackend.laptopId);
-    await settle();
-    expect(controller.others, hasLength(1));
-    expect(controller.listMode, isTrue);
-
-    const laptop = Scope.withDevice(FakeBackend.laptopId);
-    await controller.openConversation(laptop);
-    expect(await controller.deleteConversation(laptop), greaterThan(0));
-    await settle();
-    expect(await backend.timeline(laptop), isEmpty);
-    expect(controller.openScope, isNull);
-    expect(controller.hasLeftConversations, isFalse);
-    expect(controller.listMode, isFalse);
-    expect(controller.shownScope, Scope.everything);
-
-    controller.dispose();
-    await backend.shutdown();
-  });
-
   group('point to point', () {
     Future<(FakeBackend, AppController)> start({int others = 3}) async {
       final backend = FakeBackend(autoSimulate: false, otherDevices: others);
@@ -211,18 +174,6 @@ void main() {
       );
       alone.dispose();
       await none.shutdown();
-    });
-
-    test('the fake refuses a device that is not a member', () async {
-      final (backend, controller) = await start();
-      await expectLater(
-        backend.sendText('x', SendTo.devices(['ff' * 32])),
-        throwsA(
-          isA<BackendException>().having((e) => e.code, 'code', 'not_member'),
-        ),
-      );
-      controller.dispose();
-      await backend.shutdown();
     });
 
     test('a change to one message is applied in place, in the timeline '

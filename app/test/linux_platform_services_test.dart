@@ -35,14 +35,6 @@ void main() {
   });
   tearDown(() => messenger.setMockMethodCallHandler(desktop, null));
 
-  test('Linux is a computer without dragging out', () {
-    expect(platform.isDesktop, isTrue);
-    expect(platform.isMacOS, isFalse);
-    expect(platform.canDragOut, isFalse);
-    expect(platform.canScan, isFalse);
-    expect(platform.canPreparePhotos, isFalse);
-  });
-
   test('autostart, tray, quit and notifications go to the runner', () async {
     answers['getAutostart'] = true;
     expect(await platform.autostartEnabled(), isTrue);

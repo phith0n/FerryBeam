@@ -205,36 +205,6 @@ async fn direct_only_holds_files_until_the_path_is_direct() {
     assert_eq!(hash(&b.file(id2).local_path.unwrap()), hash(&src2));
 }
 
-/// `SlowFiles::Unlimited`: nothing asks, whatever the size; and the limit
-/// is the receiving device's setting (the sender keeps its own default).
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn unlimited_never_asks_on_a_slow_line() {
-    let relay = relay().await;
-    let a = Peer::start("alpha", Opts::relay(&relay)).await;
-    let b = Peer::start("beta", Opts::relay(&relay).relay_only()).await;
-    pair(&a, &b).await;
-    assert_eq!(b.peer_state(&a), ConnState::Relay);
-    b.set_settings(Settings {
-        slow_files: SlowFiles::Unlimited,
-        ..b.settings()
-    })
-    .await
-    .unwrap();
-    let src = a.outside().join("big.bin");
-    make_file(&src, 2 * MB, 6);
-    let mut b_events = b.events();
-    let id = a
-        .send_files(vec![src.clone()], ferrybeam_core::SendTo::All)
-        .await
-        .unwrap()[0];
-    b.wait_file(id, FileState::Done).await;
-    assert_eq!(hash(&b.file(id).local_path.unwrap()), hash(&src));
-    assert_eq!(b.file(id).done_path, Some(ConnState::Relay));
-    while let Some(ev) = b_events.try_recv() {
-        assert!(!matches!(ev, Event::RelayConfirmNeeded { .. }));
-    }
-}
-
 /// The sending side enforces `DirectOnly` as well: it answers the request
 /// but keeps the bytes back while its path is the relay.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

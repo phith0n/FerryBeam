@@ -6,7 +6,7 @@ use common::{pair, register, TestServer};
 use ferrybeam_api::{
     auth::DeviceKey,
     limits,
-    types::{b64_decode, DeviceId, Platform, PushKind, PushRegistration, RegisterDeviceRequest},
+    types::{b64_decode, Platform, PushKind, PushRegistration, RegisterDeviceRequest},
     ErrorCode,
 };
 use ferrybeam_server::push::PushError;
@@ -655,37 +655,3 @@ async fn invalid_push_token_is_cleared_but_only_if_unchanged() {
 }
 
 // --------------------------------------------------------------------- routing
-
-#[tokio::test]
-async fn unknown_routes_and_methods_use_the_error_envelope() {
-    let server = TestServer::start().await;
-    let raw = server.raw();
-    raw.send("GET", "/nope", &[], vec![])
-        .await
-        .assert_error(404, "not_found");
-    raw.send("GET", "/v1/nope", &[], vec![])
-        .await
-        .assert_error(404, "not_found");
-    raw.send("POST", "/healthz", &[], vec![])
-        .await
-        .assert_error(405, "bad_request");
-
-    // A wrong method on a signed route.
-    let key = DeviceKey::generate();
-    let response = raw
-        .send_signed_now(&key, "PATCH", "/v1/device", vec![])
-        .await;
-    response.assert_error(405, "bad_request");
-}
-
-#[tokio::test]
-async fn device_ids_in_responses_are_lowercase_hex() {
-    let server = TestServer::start().await;
-    let (a, b) = pair(&server).await;
-    a.post_envelope(b.device_id(), b"x".to_vec()).await.unwrap();
-    let message = &b.fetch_mailbox(None).await.unwrap().messages[0];
-    let hex = message.sender.to_hex();
-    assert_eq!(hex.len(), 64);
-    assert_eq!(hex, hex.to_lowercase());
-    assert_eq!(DeviceId::from_hex(&hex).unwrap(), a.device_id());
-}

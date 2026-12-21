@@ -319,3 +319,10 @@ All message state lives in the node's SQLite database:
 - A message the recipient fetched from the mailbox before it had heard of the author (step 3 of the receiving
   rules) is dropped there; it arrives only when the author offers it again over a direct connection.
 - At most 64 recipients per message, so "all devices" reaches at most 64 other devices.
+- A retraction that arrives before its message is kept for 60 days; a message that arrives after that is shown.
+- A member that is a party to another author's messages can stamp retractions ahead of time and so withdraw
+  that author's next messages on a device before they arrive; the device never shows them.
+- A device that has not yet heard of a removal takes in what members that already know of it write, so its user
+  can still pass that content on to the removed device by hand.
+- A message stamped far in the future is accepted, does not move any clock, and stays at the top of the timeline
+  and the conversation list.

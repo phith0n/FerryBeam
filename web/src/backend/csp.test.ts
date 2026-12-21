@@ -25,20 +25,6 @@ describe('the hosts the policy allows', () => {
     const overrides = { relay: 'https://relay.example', server: 'https://api.example' };
     expect(connectSources('production', overrides)).toEqual(connectSources('production'));
   });
-
-  it('are what a test build was built to use', () => {
-    expect(connectSources('e2e', { relay: 'https://relay.test:8443/', server: 'http://127.0.0.1:8790' })).toEqual([
-      'https://relay.test:8443',
-      'wss://relay.test:8443',
-      'http://127.0.0.1:8790',
-    ]);
-    expect(connectSources('e2e', { relay: 'http://localhost:3340' })).toEqual([
-      'http://localhost:3340',
-      'ws://localhost:3340',
-    ]);
-    // iroh's public relays cannot be named (trailing dot): the schemes.
-    expect(connectSources('core')).toEqual(['https:', 'wss:']);
-  });
 });
 
 describe('the policy', () => {

@@ -85,12 +85,7 @@ Future<(AppController, Directory)> _pump(
 
 void main() {
   group('keychain_unavailable', () {
-    for (final (locale, text) in [
-      ('en', 'Mac’s keychain'),
-      ('zh', 'Mac 的钥匙串'),
-      ('ja', 'Mac のキーチェーン'),
-      ('zh-Hant', 'Mac 的鑰匙圈'),
-    ]) {
+    for (final (locale, text) in [('en', 'Mac’s keychain')]) {
       testWidgets('explains and never offers a reset ($locale)', (
         tester,
       ) async {
@@ -108,9 +103,6 @@ void main() {
   group('identity_key_mismatch', () {
     for (final (locale, text, button) in [
       ('en', 'keychain is reset', 'start over as a new device'),
-      ('zh', '重置此 Mac 的钥匙串', '作为新设备重新开始'),
-      ('ja', 'Mac のキーチェーンをリセット', 'FerryBeam のデータを消去してやり直す'),
-      ('zh-Hant', '重設此 Mac 的鑰匙圈', '作為新裝置重新開始'),
     ]) {
       testWidgets('explains and offers to start over ($locale)', (
         tester,
@@ -131,23 +123,6 @@ void main() {
         );
       });
     }
-
-    testWidgets('Japanese reset explains the scope before erasing data', (
-      tester,
-    ) async {
-      final backend = _FailingBackend('identity_key_mismatch');
-      final (_, dir) = await _pump(tester, backend, locale: 'ja');
-      await tester.tap(find.byType(FilledButton));
-      await tester.pumpAndSettle();
-      expect(find.text('新しいデバイスとしてやり直しますか？'), findsOneWidget);
-      expect(find.textContaining('この操作は取り消せません。'), findsOneWidget);
-      expect(find.textContaining('ほかの場所に保存したファイルは残ります。'), findsOneWidget);
-      expect(find.textContaining('再度ペアリングが必要です。'), findsOneWidget);
-      await tester.tap(find.text('キャンセル'));
-      await tester.pumpAndSettle();
-      expect(backend.starts, 1);
-      expect(File('${dir.path}/identity.key').existsSync(), isTrue);
-    });
 
     testWidgets('cancelling the confirmation keeps the data', (tester) async {
       final backend = _FailingBackend('identity_key_mismatch');

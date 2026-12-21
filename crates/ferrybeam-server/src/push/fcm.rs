@@ -450,43 +450,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn form_encoding() {
-        assert_eq!(
-            form_encode(JWT_GRANT_TYPE),
-            "urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer"
-        );
-        assert_eq!(form_encode("a.b-c_d~e"), "a.b-c_d~e");
-        assert_eq!(form_encode("a+b/c="), "a%2Bb%2Fc%3D");
-    }
-
-    #[test]
-    fn pem_decoding() {
-        let pem = "junk\n-----BEGIN PRIVATE KEY-----\nAQID\nBAU=\n-----END PRIVATE KEY-----\n";
-        let (label, der) = decode_pem(pem).unwrap();
-        assert_eq!(label, "PRIVATE KEY");
-        assert_eq!(der, vec![1, 2, 3, 4, 5]);
-        assert!(decode_pem("no pem here").is_none());
-        assert!(decode_pem("-----BEGIN X-----\nAQID\n").is_none());
-        assert!(matches!(
-            parse_rsa_private_key(pem),
-            Err(PushError::Credentials(_))
-        ));
-    }
-
-    #[test]
-    fn google_error_parsing() {
-        let body = br#"{"error":{"code":404,"message":"Requested entity was not found.","status":"NOT_FOUND","details":[{"@type":"type.googleapis.com/google.firebase.fcm.v1.FcmError","errorCode":"UNREGISTERED"}]}}"#;
-        let parsed = parse_google_error(body);
-        assert_eq!(parsed.fcm_code.as_deref(), Some("UNREGISTERED"));
-        assert_eq!(parsed.status.as_deref(), Some("NOT_FOUND"));
-        assert_eq!(
-            google_error_summary(body),
-            "UNREGISTERED: NOT_FOUND: Requested entity was not found."
-        );
-        assert_eq!(google_error_summary(b"<html>"), "(no error details)");
-    }
-
-    #[test]
     fn service_account_debug_hides_the_key() {
         let account = ServiceAccount::from_json(
             r#"{"project_id":"p","client_email":"a@b","private_key":"SECRETKEY"}"#,

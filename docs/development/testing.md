@@ -53,9 +53,9 @@ server. None of them needs network access beyond loopback.
 | Suite | Covers |
 |---|---|
 | `pairing_sync.rs` | Pairing and text sync both ways; declined, expired, reused and malformed tickets; three devices converging; a removed member being refused; the `Offline` policy without any server; local-network (mDNS) rediscovery. |
-| `roster.rs` | One test per roster guarantee ([membership.md](../architecture/membership.md)) over real connections: pairing always succeeds, three devices converge, strangers stay out, a removed device is out once it connects, an older removal does not undo a newer pairing, membership changes delete no messages. |
+| `roster.rs` | The roster guarantees ([membership.md](../architecture/membership.md)) over real connections, apart from convergence (in `pairing_sync.rs`): pairing always succeeds, strangers stay out, a removed device is out once it connects, an older removal does not undo a newer pairing, membership changes delete no messages. |
 | `roster_sim.rs` | The merge-order property test and the user-action simulator (below). |
-| `messages.rs` | Point-to-point messages ([messaging.md](../architecture/messaging.md)): only named recipients receive, "all devices" means the members at that moment, waiting for and expiring undeliverable messages, delete here vs. everywhere, removed and leaving devices. |
+| `messages.rs` | Point-to-point messages ([messaging.md](../architecture/messaging.md)): only named recipients receive, "all devices" means the members at that moment, expiring undeliverable messages, delete here vs. everywhere, removed and leaving devices. |
 | `transfer.rs` | File transfer ([file-transfer.md](../architecture/file-transfer.md)): integrity and safe names, folders, cancel and delete, resume after either side restarts, fetching from another recipient, changed or missing sources, size and free-space limits, hash checking, quarantine (macOS) and mark-of-the-web (Windows) on received files. |
 | `policy_security.rs` | Relay policies and slow-link file rules, a path change mid-transfer, refusal of strangers and removed devices on every protocol, mailbox and direct sync giving the same result, settings persistence. |
 | `paths.rs` | Pairing and reconnecting when a direct address is one-way or a black hole, or the relay is dead; tickets naming the relay right after start; devices finding each other after both changed relays. |
@@ -64,7 +64,7 @@ server. None of them needs network access beyond loopback.
 | `storage.rs` | Files kept inside the data directory: moving the data directory, export and cleanup, files handed over for sending, orphan sweeping, storage warnings. |
 | `server_mailbox.rs` | The built-in server client against an in-process `ferrybeam-server`: mailbox delivery without duplicates, push payloads, the allow list following membership, an unreachable or full server, rate limits, wake requests. |
 | `ble.rs` | Bluetooth as the only transport, using an in-memory radio (range, ~100 KB/s, link cuts, adapter state). |
-| `review_ble.rs`, `review_msgs.rs` | Security-review reproductions kept as regression tests. In `review_msgs.rs`, `holds_*` and `fixed_*` tests assert a protection; `defect_*` and `limit_*` tests assert that a known, accepted limitation still behaves as documented and must be turned around if it is fixed. |
+| `review_ble.rs`, `review_msgs.rs` | Security-review reproductions kept as regression tests; each `holds_*` test in `review_msgs.rs` asserts a protection. |
 | `shared.rs` | The process-wide shared node driven from plain threads, as JNI code calls it. |
 
 The core also writes a fixture that pins the encrypted envelope format for the iOS notification extension:
@@ -88,14 +88,14 @@ rewritten.
 | `limits.rs` | Envelope and mailbox size, expiry and cleanup, rate limits, client address behind a reverse proxy. |
 | `relay_auth.rs` | The `iroh-relay` admission callback. |
 | `fcm.rs`, `apns.rs` | The FCM HTTP v1 and APNs senders against mock Google / Apple servers (token exchange, request format, error handling). |
-| `lifecycle.rs` | Graceful shutdown and persistence across restarts. |
+| `lifecycle.rs` | Persistence across restarts. |
 | `log_redaction.rs` | No envelope content, full push token or relay token in logs (kept in its own test binary on purpose). |
 
 ### `ferrybeam-cli/tests/cli.rs`
 
 Runs the built `ferrybeam` binary: argument parsing, JSON output shapes and exit codes, the local channel
-of `ferrybeam run` (including rejecting a wrong token), the message for a mismatched database layout, and
-messages between two paired instances. Instances use the `offline` policy.
+of `ferrybeam run` (including rejecting a wrong token), and messages between two paired instances. Instances
+use the `offline` policy.
 
 `ferrybeam-api` has unit tests only (signing, types, client errors).
 
@@ -185,7 +185,6 @@ Tests that need extra setup are skipped unless enabled:
 | Test | Enable with | What it does |
 |---|---|---|
 | `rust_backend_e2e_test.dart` | `FB_BRIDGE_LIB` = path of a release build of the bridge library (`cd rust && cargo build --release`; `ferrybeam_bridge.dll`, `libferrybeam_bridge.dylib` or `.so` under `rust/target/release/`) | Two real nodes in one process: pairing, pending pairing requests, text both ways, files both ways (one over 100 MB). |
-| `screenshots_test.dart` | `FB_SHOTS=1` | Renders the settings screen sections to PNG with the real fonts, over the fake backend. |
 | `screenshots_ui_test.dart` | `FB_SHOTS=1`, optional `FB_SHOTS_DIR` (default `build/shots`) | Renders the main screens as iOS / macOS would show them, in both languages and themes. Its `store` group (`--plain-name store`) renders the screens behind the App Store pictures, at an iPhone's full resolution ([app-store-listing.md](app-store-listing.md)). |
 
 Other native tests:

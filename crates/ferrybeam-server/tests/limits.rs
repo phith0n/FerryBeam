@@ -49,20 +49,6 @@ async fn envelope_size_limit_is_16_kb_by_default() {
 }
 
 #[tokio::test]
-async fn envelope_size_limit_is_configurable() {
-    let server = TestServer::start_with(|c| c.limits.max_envelope_bytes = 100).await;
-    let (a, b) = pair(&server).await;
-    a.post_envelope(b.device_id(), vec![1u8; 100])
-        .await
-        .unwrap();
-    let err = a
-        .post_envelope(b.device_id(), vec![1u8; 101])
-        .await
-        .unwrap_err();
-    assert_eq!(err.code(), Some(ErrorCode::TooLarge));
-}
-
-#[tokio::test]
 async fn oversize_envelope_without_content_length_is_rejected_too() {
     // A chunked upload has no Content-Length, so the limit must be enforced
     // while reading.

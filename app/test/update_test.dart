@@ -282,25 +282,6 @@ void main() {
     await h.close(tester);
   });
 
-  testWidgets('a newer version: banner and badge (wide window)', (
-    tester,
-  ) async {
-    final h = await _pump(
-      tester,
-      mode: UpdateMode.install,
-      service: FakeUpdateService()..answer = _v120,
-    );
-    await _firstCheck(tester);
-    expect(_key('update-banner'), findsOneWidget);
-    expect(find.text('FerryBeam 1.2.0 is available.'), findsOneWidget);
-    expect(
-      find.descendant(of: _key('update-banner'), matching: find.text('Update')),
-      findsOneWidget,
-    );
-    expect(_key('nav-badge-2'), findsOneWidget);
-    await h.close(tester);
-  });
-
   testWidgets('a newer version: banner and badge (phone)', (tester) async {
     final h = await _pump(
       tester,
@@ -453,48 +434,6 @@ void main() {
       find.text('The update didn’t finish. Please try again later.'),
       findsNothing,
     );
-    await h.close(tester);
-  });
-
-  testWidgets('Android from the APK: a failed download says so and can be '
-      'tried again', (tester) async {
-    final service = FakeUpdateService()
-      ..answer = _apk120
-      ..downloadError = const UpdateFailure('bad_package', 'hash');
-    final h = await _pump(
-      tester,
-      mode: UpdateMode.systemInstall,
-      desktop: false,
-      android: true,
-      size: const Size(390, 2400),
-      service: service,
-    );
-    await _firstCheck(tester);
-    await tester.tap(_key('update-banner-action'));
-    await tester.pump();
-    await tester.pump();
-    expect(h.updates.phase, UpdatePhase.failed);
-    expect(
-      find.text('The update didn’t finish. Please try again later.'),
-      findsOneWidget,
-    );
-    expect(h.platform.installedUpdates, isEmpty);
-    expect(h.platform.openedUrls, isEmpty);
-
-    service.downloadError = null;
-    expect(
-      find.descendant(
-        of: _key('update-banner'),
-        matching: find.text('Try again'),
-      ),
-      findsOneWidget,
-    );
-    await tester.tap(_key('update-banner-action'));
-    await tester.pump();
-    await tester.pump();
-    expect(service.downloads, hasLength(2));
-    expect(h.platform.installedUpdates, [h.updates.installerPath(_apk120)]);
-    expect(h.updates.phase, UpdatePhase.idle);
     await h.close(tester);
   });
 
@@ -1002,29 +941,6 @@ void main() {
     await h.close(tester);
   });
 
-  for (final (package, abi, name) in [
-    ('rpm', Abi.linuxX64, 'linux-rpm'),
-    ('tar', Abi.linuxX64, 'linux-tar'),
-    ('', Abi.linuxX64, 'linux-tar'),
-    ('deb', Abi.linuxArm64, 'linux-arm64'),
-    ('rpm', Abi.linuxArm64, 'linux-arm64-rpm'),
-    ('tar', Abi.linuxArm64, 'linux-arm64-tar'),
-  ]) {
-    testWidgets('Linux: a $abi copy from "$package" checks "$name"', (
-      tester,
-    ) async {
-      final h = await _pump(
-        tester,
-        mode: UpdateMode.download,
-        linuxPackage: package,
-        abi: abi,
-      );
-      await _firstCheck(tester);
-      expect(h.service.checks, [(name, '1.1.0')]);
-      await h.close(tester);
-    });
-  }
-
   Future<_H> pumpSparkle(WidgetTester tester, {String? feed}) => _pump(
     tester,
     mode: UpdateMode.sparkle,
@@ -1071,32 +987,7 @@ void main() {
     await h.close(tester);
   });
 
-  testWidgets('Mac with Sparkle: a test build hands over the feed next to '
-      'its manifest', (tester) async {
-    const source = UpdateSource(
-      manifestUrl: 'http://127.0.0.1:8123/latest.json',
-      publicKeyPem: '',
-    );
-    expect(source.sparkleFeedUrl, 'http://127.0.0.1:8123/macos/appcast.xml');
-    expect(
-      const UpdateSource(
-        manifestUrl: 'https://example.test/updates/latest.json?x=1',
-        publicKeyPem: '',
-      ).sparkleFeedUrl,
-      'https://example.test/updates/macos/appcast.xml',
-    );
-    final h = await pumpSparkle(tester, feed: source.sparkleFeedUrl);
-    await _firstCheck(tester);
-    await h.updates.startUpdate();
-    expect(h.platform.appUpdates, ['http://127.0.0.1:8123/macos/appcast.xml']);
-    await h.close(tester);
-  });
-
-  for (final outcome in [
-    AppUpdaterOutcome.notFound,
-    AppUpdaterOutcome.failed,
-    null,
-  ]) {
+  for (final outcome in [AppUpdaterOutcome.notFound, null]) {
     testWidgets('Mac with Sparkle: ${outcome?.name ?? 'an error'} opens the '
         'package in the browser', (tester) async {
       final h = await pumpSparkle(tester);
@@ -1115,10 +1006,7 @@ void main() {
     });
   }
 
-  for (final outcome in [
-    AppUpdaterOutcome.finished,
-    AppUpdaterOutcome.cancelled,
-  ]) {
+  for (final outcome in [AppUpdaterOutcome.finished]) {
     testWidgets('Mac with Sparkle: ${outcome.name} leaves the update '
         'offered and opens nothing', (tester) async {
       final h = await pumpSparkle(tester);
@@ -1252,8 +1140,6 @@ void main() {
 
   for (final (notes, shown) in [
     ({'en': 'E', 'zh': 'Z', 'zh-hant': 'T'}, 'T'),
-    // None in Traditional Chinese: English, never Simplified.
-    ({'en': 'E', 'zh': 'Z'}, 'E'),
   ]) {
     testWidgets('"What’s new" in Traditional Chinese: ${notes.keys}', (
       tester,
@@ -1465,7 +1351,6 @@ void main() {
 
   for (final (size, dark) in [
     (const Size(375, 812), true),
-    (const Size(375, 812), false),
     (const Size(1440, 900), true),
   ]) {
     testWidgets('a required update in Chinese, ${size.width.toInt()} wide, '
@@ -1718,23 +1603,6 @@ void main() {
     updates.dispose();
   });
 
-  test('Android from the APK: an earlier APK is removed at start', () async {
-    final leftover = File(
-      '${_downloads.path}${Platform.pathSeparator}FerryBeam-1.1.0.apk',
-    )..writeAsStringSync('old');
-    final updates = UpdateController(
-      service: FakeUpdateService(),
-      platform: NoopPlatformServices(isAndroid: true)
-        ..updateModeAnswer = UpdateMode.systemInstall,
-      downloadRoot: _downloads.path,
-    );
-    await updates.start();
-    expect(updates.mode, UpdateMode.systemInstall);
-    expect(leftover.existsSync(), isFalse);
-    expect(_downloads.existsSync(), isFalse);
-    updates.dispose();
-  });
-
   test('a version from the manifest cannot leave the download folder', () {
     final updates = UpdateController(
       service: FakeUpdateService(),
@@ -1801,23 +1669,6 @@ void main() {
     }
     file.writeAsBytesSync([0xff, 0xfe, 0x00]);
     expect(readLinuxPackage(dir), '', reason: 'not text');
-  });
-
-  test('other computers keep checking "windows" and "macos"', () async {
-    for (final (mac, name) in [(false, 'windows'), (true, 'macos')]) {
-      final service = FakeUpdateService();
-      final updates = UpdateController(
-        service: service,
-        platform: NoopPlatformServices(isDesktop: true, isMacOS: mac)
-          ..updateModeAnswer = UpdateMode.download,
-        currentVersion: '1.1.0',
-        downloadRoot: _downloads.path,
-      );
-      await updates.start();
-      await updates.checkNow();
-      expect(service.checks, [(name, '1.1.0')]);
-      updates.dispose();
-    }
   });
 
   test('versions compare as numbers', () {

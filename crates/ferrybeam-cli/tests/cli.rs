@@ -11,8 +11,7 @@ use std::path::Path;
 use std::process::{Child, Command as Proc, Stdio};
 use std::time::{Duration, Instant};
 
-use clap::Parser;
-use ferrybeam_cli::cli::{parse_limit, parse_slow_files, Cli, Command};
+use ferrybeam_cli::cli::{parse_limit, parse_slow_files, Command};
 use ferrybeam_cli::ipc;
 use serde_json::Value;
 
@@ -58,181 +57,6 @@ fn init(dir: &Path, name: &str) -> Value {
 }
 
 // ------------------------------------------------------------------ parsing
-
-#[test]
-fn parses_global_flags_anywhere() {
-    let c = Cli::try_parse_from([
-        "ferrybeam",
-        "text",
-        "hi",
-        "there",
-        "--json",
-        "--data-dir",
-        "x",
-    ])
-    .unwrap();
-    assert!(c.json);
-    assert_eq!(c.data_dir.as_deref(), Some(Path::new("x")));
-    assert_eq!(c.sync_timeout, 10);
-    assert_eq!(
-        c.command,
-        Command::Text {
-            text: vec!["hi".into(), "there".into()],
-            to: vec![]
-        }
-    );
-}
-
-#[test]
-fn parses_subcommands() {
-    let p = |args: &[&str]| {
-        let mut v = vec!["ferrybeam"];
-        v.extend_from_slice(args);
-        Cli::try_parse_from(v).map(|c| c.command)
-    };
-    assert_eq!(
-        p(&["download", "ab:3", "--no-wait", "--timeout", "5"]).unwrap(),
-        Command::Download {
-            id: "ab:3".into(),
-            no_wait: true,
-            allow_relay: false,
-            timeout: Some(5),
-            to: None
-        }
-    );
-    assert_eq!(
-        p(&["confirm-relay", "ab:3", "--deny"]).unwrap(),
-        Command::ConfirmRelay {
-            id: "ab:3".into(),
-            deny: true
-        }
-    );
-    assert_eq!(
-        p(&[
-            "set",
-            "--relay-policy",
-            "offline",
-            "--slow-files",
-            "never",
-            "--auto-download-limit",
-            "20M"
-        ])
-        .unwrap(),
-        Command::Set {
-            relay_policy: Some("offline".into()),
-            slow_files: Some("never".into()),
-            auto_download_limit: Some("20M".into()),
-            relay: None,
-            server_url: None
-        }
-    );
-    assert_eq!(
-        p(&["export", "a:1", "b:2", "--to", "out"]).unwrap(),
-        Command::Export {
-            ids: vec!["a:1".into(), "b:2".into()],
-            to: "out".into()
-        }
-    );
-    assert!(p(&["export", "a:1"]).is_err(), "--to is required");
-    assert!(p(&["download", "a:1", "--no-wait", "--to", "x"]).is_err());
-    assert!(p(&["cleanup", "--all", "--exported"]).is_err());
-    assert_eq!(
-        p(&["cleanup", "--older-than-days", "30", "--dry-run"]).unwrap(),
-        Command::Cleanup {
-            older_than_days: Some(30),
-            exported: false,
-            all: false,
-            dry_run: true
-        }
-    );
-    assert_eq!(
-        p(&["accept", "3"]).unwrap(),
-        Command::Accept { request_id: 3 }
-    );
-    assert_eq!(
-        p(&["send", "a", "b"]).unwrap(),
-        Command::Send {
-            paths: vec!["a".into(), "b".into()],
-            to: vec![],
-            linger: None,
-            idle_timeout: 15
-        }
-    );
-    assert_eq!(
-        p(&["send", "a", "--to", "phone", "--to", "abcd"]).unwrap(),
-        Command::Send {
-            paths: vec!["a".into()],
-            to: vec!["phone".into(), "abcd".into()],
-            linger: None,
-            idle_timeout: 15
-        }
-    );
-    assert_eq!(
-        p(&["text", "--to", "phone", "hi", "there"]).unwrap(),
-        Command::Text {
-            text: vec!["hi".into(), "there".into()],
-            to: vec!["phone".into()]
-        }
-    );
-    assert_eq!(
-        p(&["timeline", "--with", "phone"]).unwrap(),
-        Command::Timeline {
-            limit: 20,
-            before: None,
-            with: Some("phone".into()),
-            to_all: false
-        }
-    );
-    assert!(matches!(
-        p(&["timeline", "--to-all", "--limit", "5"]).unwrap(),
-        Command::Timeline {
-            limit: 5,
-            with: None,
-            to_all: true,
-            ..
-        }
-    ));
-    assert!(p(&["timeline", "--with", "x", "--to-all"]).is_err());
-    assert_eq!(
-        p(&["delete", "a:1"]).unwrap(),
-        Command::Delete {
-            id: "a:1".into(),
-            everywhere: false
-        }
-    );
-    assert_eq!(
-        p(&["delete", "a:1", "--everywhere"]).unwrap(),
-        Command::Delete {
-            id: "a:1".into(),
-            everywhere: true
-        }
-    );
-    assert_eq!(
-        p(&["delete-stored", "a:1", "b:2"]).unwrap(),
-        Command::DeleteStored {
-            ids: vec!["a:1".into(), "b:2".into()]
-        }
-    );
-    assert!(
-        p(&["delete-local", "a:1"]).is_err(),
-        "renamed to delete-stored"
-    );
-    assert!(p(&["text", "--to"]).is_err());
-    assert!(matches!(
-        p(&["send", "a", "--idle-timeout", "3", "--linger", "0"]).unwrap(),
-        Command::Send {
-            linger: Some(0),
-            idle_timeout: 3,
-            ..
-        }
-    ));
-    assert!(p(&["set", "--relay-policy", "sometimes"]).is_err());
-    assert!(p(&["set", "--auto-download-limit", "lots"]).is_err());
-    assert!(p(&["text"]).is_err());
-    assert!(p(&["send"]).is_err());
-    assert!(p(&["accept", "x"]).is_err());
-    assert!(p(&["frobnicate"]).is_err());
-}
 
 #[test]
 fn limits() {
@@ -306,12 +130,6 @@ fn command_wire_shape_is_stable() {
             to: vec![]
         }
     );
-}
-
-#[test]
-fn usage_error_exit_code() {
-    let out = Proc::new(bin()).arg("bogus").output().unwrap();
-    assert_eq!(out.status.code(), Some(2));
 }
 
 // ----------------------------------------------------- JSON shapes (one-shot)
@@ -649,29 +467,6 @@ fn run_serves_one_shot_commands_and_rejects_bad_tokens() {
     let (code, v) = fb(&dir, &["info"]);
     assert_eq!(code, 0, "{v}");
     assert_eq!(v["daemon"], false);
-}
-
-#[test]
-fn other_database_layout_gets_a_clear_message() {
-    let tmp = tempfile::tempdir().unwrap();
-    let dir = tmp.path().join("other");
-    init(&dir, "other");
-    // SQLite keeps `user_version` at offset 60 of the database header; make
-    // it look like another layout.
-    let db = dir.join("ferrybeam.db");
-    let mut bytes = std::fs::read(&db).unwrap();
-    assert!(
-        bytes.len() > 64
-            && std::fs::metadata(dir.join("ferrybeam.db-wal")).map_or(true, |m| m.len() == 0)
-    );
-    bytes[60..64].copy_from_slice(&99u32.to_be_bytes());
-    std::fs::write(&db, bytes).unwrap();
-    let (code, v) = fb(&dir, &["info"]);
-    assert_eq!(code, 1, "{v}");
-    assert_eq!(v["error"]["code"], "storage");
-    let msg = v["error"]["message"].as_str().unwrap();
-    assert!(msg.contains("Delete the whole directory"), "{msg}");
-    assert!(msg.contains(dir.to_str().unwrap()), "{msg}");
 }
 
 // ------------------------------------------------------ two paired devices

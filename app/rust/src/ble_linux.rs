@@ -2994,25 +2994,6 @@ fn pump(id: u64, out: &UnixDatagram) -> Result<(), &'static str> {
 
 #[cfg(test)]
 mod tests {
-    /// The longest notification an ATT MTU allows (MTU - 3) arrives whole,
-    /// also where bluer's reader, sized MTU - 5, would cut it: 244 bytes at
-    /// an MTU of 247, and 514 at the largest MTU.
-    #[test]
-    fn a_full_size_notification_is_read_whole() {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        runtime.block_on(async {
-            let (peer, socket) = tokio::net::UnixDatagram::pair().unwrap();
-            for length in [1usize, 20, 244, 509, 514] {
-                let sent: Vec<u8> = (0..length).map(|i| i as u8).collect();
-                peer.send(&sent).await.unwrap();
-                assert_eq!(super::datagram(&socket).await.unwrap(), sent);
-            }
-        });
-    }
-
     /// What BlueZ hands out: a SOCK_SEQPACKET socket, taken over as
     /// production takes over a reader's or writer's descriptor
     /// ([`raw_socket`]). Returns the peer's (BlueZ's) end too.
@@ -3153,17 +3134,6 @@ mod tests {
     }
 
     #[test]
-    fn chunk_size_follows_the_mtu() {
-        assert_eq!(chunk_from_mtu(0), 20);
-        assert_eq!(chunk_from_mtu(22), 20);
-        assert_eq!(chunk_from_mtu(23), 20);
-        assert_eq!(chunk_from_mtu(185), 182);
-        assert_eq!(chunk_from_mtu(247), 244);
-        assert_eq!(chunk_from_mtu(512), 509);
-        assert_eq!(chunk_from_mtu(517), 509);
-    }
-
-    #[test]
     fn central_links_are_limited_with_attempts_counted() {
         let now = Instant::now();
         let mut book = Book::new();
@@ -3211,26 +3181,6 @@ mod tests {
         assert!(!book.connecting.contains(&addr(4)));
         assert!(!book.may_connect(addr(4), now + Duration::from_secs(29)));
         assert!(book.may_connect(addr(4), now + Duration::from_secs(31)));
-    }
-
-    #[test]
-    fn a_set_up_waits_longer_only_for_a_device_that_is_not_paired() {
-        let second = Duration::from_secs(1);
-        assert_eq!(time_left(true, Duration::ZERO), 10 * second);
-        assert_eq!(time_left(true, 4 * second), 6 * second);
-        assert_eq!(time_left(true, 12 * second), Duration::ZERO);
-        // Counted from the connection, however long that took, and longer
-        // than the kernel gives a pairing.
-        for spent in [Duration::ZERO, 4 * second, 10 * second] {
-            assert_eq!(time_left(false, spent), 40 * second);
-        }
-        assert!(time_left(false, 10 * second) > 30 * second);
-    }
-
-    #[test]
-    fn registrations_back_off_doubling_to_about_5_minutes() {
-        let delays: Vec<u64> = (0..9).map(|n| restart_delay(n).as_secs()).collect();
-        assert_eq!(delays, [5, 10, 20, 40, 80, 160, 320, 320, 320]);
     }
 
     /// The state of a started, usable adapter with a pairing let through

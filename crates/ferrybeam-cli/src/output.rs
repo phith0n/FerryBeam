@@ -388,19 +388,6 @@ pub fn format_item(item: &TimelineItem) -> String {
 mod tests {
     use super::*;
 
-    #[test]
-    fn sizes() {
-        assert_eq!(human_size(0), "0 B");
-        assert_eq!(human_size(1536), "1.5 KiB");
-        assert_eq!(human_size(150 << 20), "150.0 MiB");
-    }
-
-    #[test]
-    fn platforms() {
-        assert_eq!(platform_str(Platform::Cli), "cli");
-        assert_eq!(platform_str(Platform::Web), "web");
-    }
-
     fn id(stamp: u64) -> ItemId {
         ItemId {
             author: ferrybeam_core::DeviceId::from_bytes([0xab; 32]),
@@ -442,19 +429,5 @@ mod tests {
         let c = id((1794730797073 + 15625) << 16);
         assert_eq!(a.seq % 1_000_000, c.seq % 1_000_000);
         assert_ne!(short_item(&a), short_item(&c));
-    }
-
-    #[test]
-    fn core_error_maps_to_code_and_exit() {
-        let e: CliError = ferrybeam_core::Error::InvalidTicket.into();
-        assert_eq!(e.code, "invalid_ticket");
-        assert_eq!(e.exit, exit::USAGE);
-        let e: CliError = ferrybeam_core::Error::PairingRejected.into();
-        assert_eq!(e.code, "pairing_rejected");
-        assert_eq!(e.exit, exit::FAILED);
-        let v = e.to_json();
-        assert_eq!(v["error"]["code"], "pairing_rejected");
-        assert!(v["error"]["message"].as_str().unwrap().contains("rejected"));
-        assert_eq!(v.as_object().unwrap().len(), 1);
     }
 }

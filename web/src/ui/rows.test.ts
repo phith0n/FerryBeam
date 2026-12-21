@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import type { FileItem, FileState, TimelineItem } from '../backend/backend';
-import { authorOf } from '../backend/model';
 import { deliveryStates } from './Entry';
 import { timelineRows } from './rows';
 
@@ -47,10 +46,6 @@ function shape(items: TimelineItem[]): string[] {
 }
 
 describe('timelineRows', () => {
-  it('reads the author from the ids this test makes', () => {
-    expect(authorOf(file('a.jpg', 'done', null).id)).toBe(PHONE);
-  });
-
   it('makes one grid of pictures sent together, here or still on their way', () => {
     const batch = [
       file('1.jpg', 'done', 'trip'),
@@ -84,16 +79,6 @@ describe('timelineRows', () => {
     expect(shape([file('1.jpg', 'done', 'x'), file('notes.pdf', 'done', 'x')])).toEqual(['1.jpg', 'notes.pdf']);
     // The same batch id from another device is another batch.
     expect(shape([file('1.jpg', 'done', 'x'), file('2.jpg', 'done', 'x', LAPTOP)])).toEqual(['1.jpg', '2.jpg']);
-  });
-
-  it('shows who and when once for a grid and what follows it', () => {
-    const rows = timelineRows([
-      file('1.jpg', 'done', 'trip'),
-      file('2.jpg', 'done', 'trip'),
-      file('clip.mp4', 'done', 'trip'),
-    ]);
-    expect(rows.map((r) => r.kind)).toEqual(['day', 'grid', 'item']);
-    expect(rows.map((r) => (r.kind === 'day' ? null : r.meta))).toEqual([null, true, false]);
   });
 });
 

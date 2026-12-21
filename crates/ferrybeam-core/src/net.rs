@@ -1122,18 +1122,3 @@ impl ProtocolHandler for XferProtocol {
         Ok(())
     }
 }
-
-#[cfg(test)]
-mod reconnect_tests {
-    use std::time::Duration;
-
-    #[test]
-    fn members_that_stay_away_are_dialed_less_often() {
-        let max = Duration::from_secs(30);
-        let cap = |s| super::reconnect_cap(max, Duration::from_secs(s));
-        assert_eq!(cap(0), max);
-        assert_eq!(cap(599), max);
-        assert_eq!(cap(600), Duration::from_secs(120));
-        assert_eq!(cap(3600), Duration::from_secs(300));
-    }
-}

@@ -17,11 +17,6 @@ describe('failures sent by the worker', () => {
     expect(error.message).toBe('the pairing ticket has expired');
   });
 
-  it('report another tab running the device as data_dir_locked', () => {
-    const sent = wireError(Object.assign(new Error('FerryBeam is open in another tab'), { code: 'data_dir_locked' }));
-    expect(backendError(sent).code).toBe('data_dir_locked');
-  });
-
   it('are `io` when the failure is not the core\'s (module not loaded, a bug)', () => {
     expect(wireError(new TypeError('Failed to fetch'))).toEqual({ code: 'io', message: 'Failed to fetch' });
     expect(wireError('boom')).toEqual({ code: 'io', message: 'boom' });

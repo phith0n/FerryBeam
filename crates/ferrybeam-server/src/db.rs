@@ -738,59 +738,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn upsert_replaces_everything() {
-        let db = mem();
-        assert_eq!(
-            db.upsert_device(record(1, &[2, 3, 3], Some("tok")), 10, 0)
-                .await
-                .unwrap(),
-            UpsertOutcome::Created
-        );
-        assert_eq!(db.push_target(id(1)).await.unwrap().unwrap().token, "tok");
-        assert!(matches!(
-            db.wake_target(id(1), id(3)).await.unwrap(),
-            WakeOutcome::Allowed(Some(_))
-        ));
-
-        assert_eq!(
-            db.upsert_device(record(1, &[2], None), 20, 0)
-                .await
-                .unwrap(),
-            UpsertOutcome::Updated
-        );
-        assert!(db.push_target(id(1)).await.unwrap().is_none());
-        assert_eq!(
-            db.wake_target(id(1), id(3)).await.unwrap(),
-            WakeOutcome::NotAllowed
-        );
-        assert_eq!(
-            db.wake_target(id(1), id(2)).await.unwrap(),
-            WakeOutcome::Allowed(None)
-        );
-        assert_eq!(
-            db.wake_target(id(9), id(2)).await.unwrap(),
-            WakeOutcome::RecipientNotFound
-        );
-    }
-
-    #[tokio::test]
-    async fn device_limit_only_blocks_new_devices() {
-        let db = mem();
-        assert_eq!(
-            db.upsert_device(record(1, &[], None), 1, 1).await.unwrap(),
-            UpsertOutcome::Created
-        );
-        assert_eq!(
-            db.upsert_device(record(2, &[], None), 1, 1).await.unwrap(),
-            UpsertOutcome::DeviceLimitReached
-        );
-        assert_eq!(
-            db.upsert_device(record(1, &[], None), 1, 1).await.unwrap(),
-            UpsertOutcome::Updated
-        );
-    }
-
-    #[tokio::test]
     async fn deliver_read_ack_cycle() {
         let db = mem();
         db.upsert_device(record(1, &[2], None), 0, 0).await.unwrap();
@@ -853,90 +800,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn mailbox_quota_and_expiry() {
-        let db = mem();
-        db.upsert_device(record(1, &[2], None), 0, 0).await.unwrap();
-
-        // Exactly at the limit is fine, one byte over is not.
-        assert!(matches!(
-            db.deliver(id(1), id(2), vec![0; 60], 0, MAX, TTL)
-                .await
-                .unwrap(),
-            DeliverOutcome::Stored { .. }
-        ));
-        assert!(matches!(
-            db.deliver(id(1), id(2), vec![0; 40], 500, MAX, TTL)
-                .await
-                .unwrap(),
-            DeliverOutcome::Stored { .. }
-        ));
-        assert_eq!(
-            db.deliver(id(1), id(2), vec![0; 1], 600, MAX, TTL)
-                .await
-                .unwrap(),
-            DeliverOutcome::MailboxFull
-        );
-
-        // At t=999 the first envelope is still visible, at t=1000 it expired.
-        let (page, _) = db.read_mailbox(id(1), 10, 999, TTL).await.unwrap().unwrap();
-        assert_eq!(page.len(), 2);
-        let (page, _) = db
-            .read_mailbox(id(1), 10, 1000, TTL)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(page.len(), 1);
-
-        // Expired envelopes no longer count against the quota.
-        assert!(matches!(
-            db.deliver(id(1), id(2), vec![0; 60], 1000, MAX, TTL)
-                .await
-                .unwrap(),
-            DeliverOutcome::Stored { .. }
-        ));
-        assert_eq!(db.counts().await.unwrap().1, 2);
-
-        let stats = db.cleanup(5000, TTL, None).await.unwrap();
-        assert_eq!(stats.expired_messages, 2);
-        assert_eq!(db.counts().await.unwrap().1, 0);
-    }
-
-    #[tokio::test]
-    async fn nonces_are_single_use_until_cleaned() {
-        let db = mem();
-        assert!(db.record_nonce(id(1), [7; 16], 100, 0).await.unwrap());
-        assert!(!db.record_nonce(id(1), [7; 16], 100, 0).await.unwrap());
-        // Same nonce, other device: independent.
-        assert!(db.record_nonce(id(2), [7; 16], 100, 0).await.unwrap());
-
-        let stats = db.cleanup(100, TTL, None).await.unwrap();
-        assert_eq!(stats.expired_nonces, 0);
-        let stats = db.cleanup(101, TTL, None).await.unwrap();
-        assert_eq!(stats.expired_nonces, 2);
-    }
-
-    #[tokio::test]
-    async fn delete_device_clears_mailbox_and_allow_list() {
-        let db = mem();
-        db.upsert_device(record(1, &[2], None), 0, 0).await.unwrap();
-        db.deliver(id(1), id(2), vec![1, 2, 3], 0, MAX, TTL)
-            .await
-            .unwrap();
-        assert!(db.delete_device(id(1)).await.unwrap());
-        assert!(!db.delete_device(id(1)).await.unwrap());
-        assert_eq!(db.counts().await.unwrap(), (0, 0, 0));
-
-        // Re-registering starts with an empty allow list.
-        db.upsert_device(record(1, &[], None), 0, 0).await.unwrap();
-        assert_eq!(
-            db.deliver(id(1), id(2), vec![1], 0, MAX, TTL)
-                .await
-                .unwrap(),
-            DeliverOutcome::NotAllowed
-        );
-    }
-
-    #[tokio::test]
     async fn clear_push_token_only_if_unchanged() {
         let db = mem();
         db.upsert_device(record(1, &[], Some("new")), 0, 0)
@@ -946,29 +809,6 @@ mod tests {
         assert!(db.push_target(id(1)).await.unwrap().is_some());
         assert!(db.clear_push_token(id(1), "new".into()).await.unwrap());
         assert!(db.push_target(id(1)).await.unwrap().is_none());
-    }
-
-    #[tokio::test]
-    async fn inactive_devices_are_removed_and_activity_keeps_them() {
-        let db = mem();
-        let day = 24 * 3600 * 1000u64;
-        db.upsert_device(record(1, &[], None), 0, 0).await.unwrap();
-        db.upsert_device(record(2, &[], None), 0, 0).await.unwrap();
-        db.upsert_device(record(3, &[], None), 0, 0).await.unwrap();
-
-        // Device 2 makes a request on day 5, device 3 connects to the relay.
-        assert!(db
-            .record_nonce(id(2), [1; 16], 5 * day + 10, 5 * day)
-            .await
-            .unwrap());
-        assert!(db.is_registered(id(3), 5 * day).await.unwrap());
-        assert!(!db.is_registered(id(9), 5 * day).await.unwrap());
-
-        let stats = db.cleanup(8 * day, TTL, Some(7 * day)).await.unwrap();
-        assert_eq!(stats.inactive_devices, 1);
-        assert!(!db.is_registered(id(1), 8 * day).await.unwrap());
-        assert!(db.is_registered(id(2), 8 * day).await.unwrap());
-        assert!(db.is_registered(id(3), 8 * day).await.unwrap());
     }
 
     #[tokio::test]

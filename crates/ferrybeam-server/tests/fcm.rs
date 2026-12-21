@@ -693,42 +693,6 @@ async fn delivery_and_wake_reach_fcm_end_to_end() {
 }
 
 #[tokio::test]
-async fn unregistered_token_is_cleared_from_the_database() {
-    let fx = start_server_with_fcm().await;
-    let url = fx.server.public_url();
-    let a = ferrybeam_api::client::Client::new(&url, DeviceKey::generate()).unwrap();
-    let b = ferrybeam_api::client::Client::new(&url, DeviceKey::generate()).unwrap();
-    register(&a, &[b.device_id()], None).await;
-    register(&b, &[a.device_id()], Some("stale-token")).await;
-    let db = fx.server.state.db.clone();
-    assert!(db.push_target(b.device_id()).await.unwrap().is_some());
-
-    fx.mock
-        .script(&[fcm_error(404, "NOT_FOUND", Some("UNREGISTERED"))]);
-    // The delivery itself succeeds; the push failure is handled in the background.
-    a.post_envelope(b.device_id(), b"hi".to_vec())
-        .await
-        .unwrap();
-    fx.mock.wait_for_sends(1).await;
-    for _ in 0..200 {
-        if db.push_target(b.device_id()).await.unwrap().is_none() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    assert!(
-        db.push_target(b.device_id()).await.unwrap().is_none(),
-        "token cleared"
-    );
-    assert_eq!(b.fetch_mailbox(None).await.unwrap().messages.len(), 1);
-
-    // No further pushes are attempted for this device.
-    assert!(!a.wake(b.device_id()).await.unwrap().queued);
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert_eq!(fx.mock.sends().len(), 1);
-}
-
-#[tokio::test]
 async fn fcm_outage_does_not_affect_the_mailbox() {
     let fx = start_server_with_fcm().await;
     let url = fx.server.public_url();

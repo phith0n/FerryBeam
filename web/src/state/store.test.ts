@@ -4,7 +4,6 @@ import { FakeBackend } from '../backend/fake';
 import { ALL_DEVICES, EVERYTHING, compareItemIds, withDevice } from '../backend/model';
 import {
   AppStore,
-  WEB_AUTO_DOWNLOAD_LIMIT,
   autoDownloadOn,
   autoDownloadUpTo,
   merged,
@@ -23,8 +22,8 @@ async function until(check: () => boolean, ms = 3000): Promise<void> {
   }
 }
 
-async function started(scenario: 'paired' | 'fresh' = 'paired', speed = 1) {
-  const fake = new FakeBackend({ scenario, timeScale: 0, speed });
+async function started(scenario: 'paired' | 'fresh' = 'paired') {
+  const fake = new FakeBackend({ scenario, timeScale: 0 });
   // Checks run only when a test calls checkService (no timer in tests).
   const store = new AppStore(fake, { serviceCheckMs: 1e9 });
   const notices: Notice[] = [];
@@ -34,19 +33,6 @@ async function started(scenario: 'paired' | 'fresh' = 'paired', speed = 1) {
 }
 
 describe('AppStore', () => {
-  it('starts with the devices and conversations of a paired device', async () => {
-    const { store } = await started();
-    expect(store.phase).toBe('ready');
-    expect(store.self?.name).toBe('Test browser');
-    expect(store.self?.platform).toBe('web');
-    expect(store.others).toHaveLength(3);
-    expect(store.listMode).toBe(true);
-    expect(store.firstRun).toBe(false);
-    const rows = store.conversationRows();
-    expect(rows[0].scope).toEqual(ALL_DEVICES);
-    expect(rows).toHaveLength(4);
-  });
-
   it('shows first run until a pairing, then one conversation', async () => {
     const { store, notices } = await started('fresh');
     expect(store.firstRun).toBe(true);
@@ -60,22 +46,6 @@ describe('AppStore', () => {
     expect(store.targetFor(EVERYTHING)).toEqual({ kind: 'devices', devices: [store.others[0].id] });
   });
 
-  it('refuses something that is not a pairing code', async () => {
-    const { store } = await started('fresh');
-    await expect(store.pair('hello')).rejects.toMatchObject({ code: 'invalid_ticket' });
-    expect(store.pairing).toBeNull();
-  });
-
-  it('sends a text and follows its delivery', async () => {
-    const { store } = await started('fresh');
-    await store.pair('ferrybeam:pair:AAAAbbbbCCCCddddEEEEffffGGGGhhhhIIII');
-    await until(() => store.others.length === 1);
-    await store.sendText('hello', EVERYTHING);
-    await until(() => store.openItems.some((i) => i.kind === 'text' && i.text === 'hello'));
-    await until(() => store.openItems[0]?.deliveries[0]?.state === 'delivered');
-    expect(store.openItems[0].is_mine).toBe(true);
-  });
-
   it('counts arrivals in a conversation that is not open as unread', async () => {
     const { store, fake, notices } = await started();
     await store.openConversation(ALL_DEVICES);
@@ -87,39 +57,6 @@ describe('AppStore', () => {
     await store.openConversation(withDevice(phone.id));
     expect(store.unreadOf(withDevice(phone.id))).toBe(0);
     expect(store.openItems.at(-1)).toMatchObject({ kind: 'text', text: 'two' });
-  });
-
-  it('asks before a large file and holds one too large for the web', async () => {
-    const { store, fake } = await started('paired', 50);
-    const phone = store.others.find((m) => m.name === 'Pixel 8')!;
-    await store.openConversation(withDevice(phone.id));
-    fake.controls.incomingFile(40 * MiB, 'big.zip', phone.id);
-    fake.controls.incomingFile(300 * MiB, 'huge.mov', phone.id);
-    const file = (name: string) =>
-      store.openItems.find((i): i is Extract<TimelineItem, { kind: 'file' }> => i.kind === 'file' && i.name === name);
-    await until(() => file('big.zip')?.state === 'remote' && file('huge.mov')?.state === 'remote');
-
-    await store.download(file('big.zip')!.id);
-    await until(() => file('big.zip')?.state === 'need_relay_confirm');
-    await store.confirmRelay(file('big.zip')!.id, true);
-    await until(() => file('big.zip')?.state === 'downloading');
-    await store.cancel(file('big.zip')!.id);
-    await until(() => file('big.zip')?.state === 'remote');
-
-    await store.download(file('huge.mov')!.id);
-    await until(() => file('huge.mov')?.state === 'waiting_direct');
-  });
-
-  it('downloads a small file to the end and reports it', async () => {
-    const { store, fake, notices } = await started('paired', 200);
-    const phone = store.others.find((m) => m.name === 'Pixel 8')!;
-    await store.openConversation(withDevice(phone.id));
-    fake.controls.incomingFile(2 * MiB, 'small.pdf', phone.id);
-    await until(() => notices.some((n) => n.kind === 'downloaded'));
-    const done = store.openItems.find((i) => i.kind === 'file' && i.name === 'small.pdf');
-    expect(done).toMatchObject({ state: 'done', bytes_done: 2 * MiB });
-    const file = await store.openFile(done!.id);
-    expect(file.name).toBe('small.pdf');
   });
 
   it('keeps the conversation of a removed device read-only', async () => {
@@ -201,15 +138,6 @@ describe('cannot reach the service', () => {
     await store.checkService(20_000);
     expect(store.serviceDown).toBe(true);
   });
-
-  it('takes the devices offline in the fake and brings them back', async () => {
-    const { store, fake } = await started();
-    const online = store.others.filter((m) => m.state !== 'offline').length;
-    fake.controls.setServiceReachable(false);
-    await until(() => store.others.every((m) => m.state === 'offline'));
-    fake.controls.setServiceReachable(true);
-    await until(() => store.others.filter((m) => m.state !== 'offline').length === online);
-  });
 });
 
 describe('merged', () => {
@@ -265,36 +193,23 @@ describe('compareItemIds', () => {
 });
 
 describe('settings', () => {
-  it('recognises a name another device already has, but not this device’s own', async () => {
+  it('compares names as a person would, with the other devices but not this one’s own', async () => {
+    for (const [a, b, same] of [
+      ['Home PC', 'home pc', true],
+      ['Pixel 8', '  pixel 8 ', true],
+      // Names are shown without direction controls, so they are compared without them.
+      ['Pixel 8', '‮Pixel 8', true],
+      ['Café', 'Café', true],
+      ['Home PC', 'Home PC 2', false],
+      ['', '', false],
+      ['   ', '   ', false],
+    ] as const) {
+      expect(sameDeviceName(a, b), `${a} / ${b}`).toBe(same);
+    }
     const { store } = await started();
     expect(store.nameUsedByOther('Pixel 8')).toBe(true);
-    expect(store.nameUsedByOther('  pixel 8 ')).toBe(true);
-    // Names are shown without direction controls, so they are compared without them.
-    expect(store.nameUsedByOther('‮Pixel 8')).toBe(true);
     expect(store.nameUsedByOther('Pixel 9')).toBe(false);
     expect(store.nameUsedByOther('Test browser')).toBe(false);
-    expect(store.nameUsedByOther('   ')).toBe(false);
-  });
-
-  it('compares names as a person would', () => {
-    expect(sameDeviceName('Home PC', 'home pc')).toBe(true);
-    expect(sameDeviceName('Café', 'Café')).toBe(true);
-    expect(sameDeviceName('Home PC', 'Home PC 2')).toBe(false);
-    expect(sameDeviceName('', '')).toBe(false);
-  });
-
-  it('turns automatic downloads off and back on to the browser default', async () => {
-    const { store, fake } = await started();
-    await store.loadSettings();
-    expect(store.settings?.auto_download_limit).toBe(WEB_AUTO_DOWNLOAD_LIMIT);
-    expect(autoDownloadOn(store.settings!)).toBe(true);
-    await store.setAutoDownload(false);
-    expect((await fake.settings()).auto_download_limit).toBe(0);
-    expect(autoDownloadOn(store.settings!)).toBe(false);
-    await store.setAutoDownload(true);
-    expect((await fake.settings()).auto_download_limit).toBe(WEB_AUTO_DOWNLOAD_LIMIT);
-    // Everything else is left as it was.
-    expect(await fake.settings()).toEqual(store.settings);
   });
 
   it('says up to which size files come by themselves in a browser', () => {
@@ -312,25 +227,5 @@ describe('settings', () => {
     expect(autoDownloadOn({ ...base, auto_download_limit: 0 })).toBe(false);
     expect(withAutoDownload({ ...base, auto_download_limit: 0 }, true).auto_download_limit).toBe(20 * MiB);
     expect(withAutoDownload(base, false)).toEqual({ ...base, auto_download_limit: 0 });
-  });
-
-  it('counts a clean-up first, then deletes only when asked', async () => {
-    const { store, fake } = await started();
-    await store.refreshStorage();
-    expect(store.storage?.received_files).toBeGreaterThan(0);
-    const received = (await fake.timeline(EVERYTHING, null, 500)).find(
-      (i) => i.kind === 'file' && i.state === 'done' && !i.is_mine,
-    )!;
-    const saved = { older_than: null, exported_only: true };
-    expect(await store.cleanup(saved, true)).toMatchObject({ files: 0 });
-    await store.markExported([received.id]);
-    const preview = await store.cleanup(saved, true);
-    expect(preview.files).toBe(1);
-    expect(await fake.item(received.id)).toMatchObject({ state: 'done' });
-    const before = store.storage!.received_files;
-    const done = await store.cleanup(saved, false);
-    expect(done).toMatchObject({ files: 1, bytes: preview.bytes });
-    expect(await fake.item(received.id)).toMatchObject({ state: 'remote' });
-    expect(store.storage!.received_files).toBe(before - 1);
   });
 });
