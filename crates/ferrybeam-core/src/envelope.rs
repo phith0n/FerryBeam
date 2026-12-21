@@ -350,7 +350,14 @@ mod tests {
         assert_eq!(fixture["author"], DeviceId::from(author.public()).to_hex());
         let env = ferrybeam_api::types::b64_decode(fixture["envelope"].as_str().unwrap()).unwrap();
         let parcel = open(&env, &recipient).unwrap();
-        assert!(parcel.roster.is_some());
+        // The roster in it, signed when the fixture was written: the same
+        // rows signed today give the same bytes, and its signatures verify.
+        // If this fails, what a record or a profile signs changed, and
+        // devices on released versions no longer accept each other's rows.
+        let hello = Hello::from_proto(parcel.roster.as_ref().unwrap());
+        assert_eq!(hello, roster(&author, "pc"));
+        assert!(hello.records.iter().all(Record::verify));
+        assert!(hello.profiles.iter().all(Profile::verify));
         let msgs: Vec<Msg> = parcel
             .msgs
             .iter()

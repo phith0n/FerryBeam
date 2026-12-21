@@ -342,6 +342,33 @@ mod linux_tests {
     }
 }
 
+/// A fixed vector of the sealed format: an identity key sealed by an
+/// installed version must keep opening. It runs on every platform; the web
+/// version has the same vector (`crates/ferrybeam-web/src/protector.rs`).
+#[cfg(test)]
+mod sealed_tests {
+    use ferrybeam_core::KeyProtector;
+
+    /// `FBS1`, the nonce (12 x 0x24), then 32 x 0x11 sealed under the
+    /// key-encryption key 00 01 .. 1f with ChaCha20-Poly1305 (no associated
+    /// data), and the tag. Computed with another implementation.
+    const SEALED: &str = "46425331242424242424242424242424\
+                          3a7ba1ff23c3e11c72efa6e11cbe0477\
+                          1784a531ca0fa7228542a3bcdaf1cd2f\
+                          95a37c291e56aa0e36819987174989e5";
+
+    #[test]
+    fn a_sealed_key_opens_from_fixed_bytes() {
+        let sealed: Vec<u8> = (0..SEALED.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&SEALED[i..i + 2], 16).unwrap())
+            .collect();
+        let kek: Vec<u8> = (0u8..32).collect();
+        let p = super::sealed::Sealed::new(&kek).unwrap();
+        assert_eq!(p.unwrap(&sealed).unwrap(), [0x11u8; 32]);
+    }
+}
+
 #[cfg(all(test, windows))]
 mod tests {
     use ferrybeam_core::KeyProtector;
