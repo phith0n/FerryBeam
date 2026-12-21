@@ -2242,11 +2242,17 @@ abstract class L10n {
   /// **'Send to {device}?'**
   String targetOne(String device);
 
-  /// No description provided for @targetAllBody.
+  /// No description provided for @targetDeviceCount.
   ///
   /// In en, this message translates to:
-  /// **'{count} devices at once'**
-  String targetAllBody(int count);
+  /// **'{count, plural, =1{1 device} other{{count} devices}}'**
+  String targetDeviceCount(int count);
+
+  /// No description provided for @targetFiles.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 file} other{{count} files}} · {size}'**
+  String targetFiles(int count, String size);
 
   /// No description provided for @dropToSendHintTo.
   ///

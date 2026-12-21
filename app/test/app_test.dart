@@ -139,6 +139,21 @@ const _laptop = Scope.withDevice(FakeBackend.laptopId);
 const _nas = Scope.withDevice(FakeBackend.nasId);
 const _web = Scope.withDevice(FakeBackend.webId);
 
+/// The sheet that asks where something from outside goes has slid in, or
+/// has closed and what was chosen has been sent.
+Future<void> _sheetMoved(WidgetTester tester) async {
+  await tester.pump();
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 300));
+}
+
+/// A choice of the sheet, announced as selected ([on]) or not.
+Matcher _picked(bool on) => isSemantics(
+  isInMutuallyExclusiveGroup: true,
+  hasCheckedState: true,
+  isChecked: on,
+);
+
 void main() {
   group('main screen', () {
     testWidgets('several devices: a list of conversations, "All devices" '
@@ -396,58 +411,47 @@ void main() {
         desktop: false,
         size: const Size(420, 860),
       );
-      ChoiceRow row(String key) => tester.widget(find.byKey(ValueKey(key)));
+      SemanticsNode row(String key) =>
+          tester.getSemantics(find.byKey(ValueKey(key)));
       final before = h.controller.items.length;
 
       h.platform.shareController.add(
         const SharedPayload(text: 'shared but refused'),
       );
-      await tester.pump();
-      await tester.pump();
+      await _sheetMoved(tester);
       expect(find.text('Send to which device?'), findsOneWidget);
       expect(find.text('shared but refused'), findsOneWidget);
-      await tester.tap(
-        find.descendant(
-          of: find.byType(AlertDialog),
-          matching: find.text('Cancel'),
-        ),
-      );
-      await tester.pump();
-      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('target-cancel')));
+      await _sheetMoved(tester);
       expect(h.controller.items.length, before);
 
       h.platform.shareController.add(
         const SharedPayload(text: 'shared and confirmed'),
       );
-      await tester.pump();
-      await tester.pump();
+      await _sheetMoved(tester);
+      // Radio dots, no checkmark (that is iPhone's).
+      expect(find.byKey(const ValueKey('target-dot')), findsNWidgets(4));
+      expect(find.byKey(const ValueKey('target-check')), findsNothing);
       // One choice: "All devices" or one of them; "All devices" at first.
-      expect(row('target-all').selected, isTrue);
-      expect(row('target-${FakeBackend.laptopId}').selected, isFalse);
+      expect(row('target-all'), _picked(true));
+      expect(row('target-${FakeBackend.laptopId}'), _picked(false));
       await tester.tap(find.byKey(ValueKey('target-${FakeBackend.laptopId}')));
       await tester.pump();
-      expect(row('target-all').selected, isFalse);
-      expect(row('target-${FakeBackend.laptopId}').selected, isTrue);
+      expect(row('target-all'), _picked(false));
+      expect(row('target-${FakeBackend.laptopId}'), _picked(true));
       await tester.tap(find.byKey(const ValueKey('target-send')));
-      await tester.pump();
-      await tester.pump();
+      await _sheetMoved(tester);
       final last = h.controller.items.last as TextItem;
       expect(last.text, 'shared and confirmed');
       expect(last.otherRecipients.map((r) => r.device), [FakeBackend.laptopId]);
 
       // The next time it starts on the one used last.
       h.platform.shareController.add(const SharedPayload(text: 'again'));
-      await tester.pump();
-      await tester.pump();
-      expect(row('target-${FakeBackend.laptopId}').selected, isTrue);
-      expect(row('target-all').selected, isFalse);
-      await tester.tap(
-        find.descendant(
-          of: find.byType(AlertDialog),
-          matching: find.text('Cancel'),
-        ),
-      );
-      await tester.pump();
+      await _sheetMoved(tester);
+      expect(row('target-${FakeBackend.laptopId}'), _picked(true));
+      expect(row('target-all'), _picked(false));
+      await tester.tap(find.byKey(const ValueKey('target-cancel')));
+      await _sheetMoved(tester);
 
       await h.close(tester);
     });
@@ -471,18 +475,11 @@ void main() {
       final before = h.controller.items.length;
 
       h.platform.shareController.add(SharedPayload(paths: [copy.path]));
-      await tester.pump();
-      await tester.pump();
+      await _sheetMoved(tester);
       expect(find.text('Send to which device?'), findsOneWidget);
       expect(find.textContaining('IMG_0001.HEIC'), findsOneWidget);
-      await tester.tap(
-        find.descendant(
-          of: find.byType(AlertDialog),
-          matching: find.text('Cancel'),
-        ),
-      );
-      await tester.pump();
-      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('target-cancel')));
+      await _sheetMoved(tester);
       expect(h.controller.items.length, before);
       expect(copy.parent.existsSync(), isFalse);
       expect(Directory('${root.path}/outbox').existsSync(), isTrue);
@@ -509,62 +506,68 @@ void main() {
         ..preparedPaths = {picked: prepared};
       Future<void> share(List<String> paths) async {
         h.platform.shareController.add(SharedPayload(paths: paths));
-        await tester.pump();
-        await tester.pump();
-        expect(find.byKey(const ValueKey('target-dialog')), findsOneWidget);
+        await _sheetMoved(tester);
+        expect(find.byKey(const ValueKey('target-sheet')), findsOneWidget);
       }
 
       Future<void> send() async {
         await tester.tap(find.byKey(const ValueKey('target-send')));
-        await tester.pump();
-        await tester.pump();
+        await _sheetMoved(tester);
       }
 
-      // The files do not exist here, so every size reads 0 B.
-      final photoAsOriginal = find.text('IMG_0001.HEIC  ·  Original 0 B');
-      final photoPlain = find.text('IMG_0001.HEIC  ·  0 B');
-      final documentPlain = find.text('report.pdf  ·  0 B');
+      // The files do not exist here, so every size reads 0 B. One file shows
+      // its name, then its size; several files one line with their total.
+      Finder inSummary(String text) => find.descendant(
+        of: find.byKey(const ValueKey('target-summary')),
+        matching: find.text(text),
+      );
+      final photoName = inSummary('IMG_0001.HEIC');
+      final asOriginal = inSummary('  ·  Original 0 B');
+      final plain = inSummary('  ·  0 B');
 
       // Off at first: the photo is converted, the document is not touched.
+      // A photo among them: the total is the originals'.
       await share([picked, document]);
       expect(find.text('Send photos as originals'), findsOneWidget);
       expect(tester.widget<FbSwitch>(toggle).value, isFalse);
-      expect(photoAsOriginal, findsOneWidget);
-      expect(photoPlain, findsNothing);
-      expect(documentPlain, findsOneWidget);
+      expect(inSummary('2 files · Original 0 B'), findsOneWidget);
+      expect(inSummary('2 files · 0 B'), findsNothing);
       await send();
       expect(h.platform.preparedPhotos, [
         [picked, document],
       ]);
       expect(h.backend.movedPaths, [prepared, document]);
 
-      // Turned on in the dialog: sent as shared, and remembered.
+      // Turned on in the sheet: sent as shared, and remembered.
       await share([picked]);
-      expect(photoAsOriginal, findsOneWidget);
+      expect(photoName, findsOneWidget);
+      expect(asOriginal, findsOneWidget);
       await tester.tap(row);
       await tester.pump();
       expect(tester.widget<FbSwitch>(toggle).value, isTrue);
       expect(h.controller.uiPrefs.photosAsOriginals, isTrue);
-      expect(photoPlain, findsOneWidget);
-      expect(photoAsOriginal, findsNothing);
+      expect(plain, findsOneWidget);
+      expect(asOriginal, findsNothing);
       await send();
       expect(h.platform.preparedPhotos, hasLength(1));
       expect(h.backend.movedPaths, [prepared, document, picked]);
 
       await share([picked]);
       expect(tester.widget<FbSwitch>(toggle).value, isTrue);
-      expect(photoPlain, findsOneWidget);
+      expect(photoName, findsOneWidget);
+      expect(plain, findsOneWidget);
       await tester.tap(toggle);
       await tester.pump();
       expect(h.controller.uiPrefs.photosAsOriginals, isFalse);
-      expect(photoAsOriginal, findsOneWidget);
+      expect(asOriginal, findsOneWidget);
       await send();
       expect(h.platform.preparedPhotos, hasLength(2));
 
       // Nothing to convert: no switch.
       await share([document]);
       expect(row, findsNothing);
-      expect(documentPlain, findsOneWidget);
+      expect(inSummary('report.pdf'), findsOneWidget);
+      expect(plain, findsOneWidget);
       expect(find.textContaining('Original'), findsNothing);
       await send();
       expect(h.platform.preparedPhotos, hasLength(2));
@@ -574,10 +577,8 @@ void main() {
       await share([screenshot]);
       expect(row, findsOneWidget);
       expect(tester.widget<FbSwitch>(toggle).value, isFalse);
-      expect(
-        find.text('Screenshot_20261221-101500.PNG  ·  Original 0 B'),
-        findsOneWidget,
-      );
+      expect(inSummary('Screenshot_20261221-101500.PNG'), findsOneWidget);
+      expect(asOriginal, findsOneWidget);
       await send();
       expect(h.platform.preparedPhotos, hasLength(3));
       expect(h.platform.preparedPhotos.last, [screenshot]);
@@ -599,14 +600,12 @@ void main() {
       await tester.pump();
 
       h.platform.simulateDrop!([r'C:\tmp\notes.txt']);
-      await tester.pump();
-      await tester.pump();
+      await _sheetMoved(tester);
       expect(find.text('Send to which device?'), findsOneWidget);
       await tester.tap(find.byKey(ValueKey('target-${FakeBackend.phoneId}')));
       await tester.pump();
       await tester.tap(find.byKey(const ValueKey('target-send')));
-      await tester.pump();
-      await tester.pump();
+      await _sheetMoved(tester);
 
       final sent = h.controller.items.whereType<FileItem>().last;
       expect(sent.name, 'notes.txt');
@@ -650,7 +649,7 @@ void main() {
       // Already in the box: not added twice.
       h.platform.simulateDrop!([notes]);
       await tester.pump();
-      expect(find.byKey(const ValueKey('target-dialog')), findsNothing);
+      expect(find.byKey(const ValueKey('target-sheet')), findsNothing);
       expect(find.byTooltip('Remove'), findsNWidgets(2));
       expect(h.controller.items, hasLength(before));
       // A picture shows a small picture of itself, other files their icon.
@@ -5705,6 +5704,57 @@ void main() {
   });
 
   group('iPhone look', () {
+    testWidgets('the send-to sheet: a checkmark on the chosen device, no '
+        'radio dots', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      try {
+        final h = await pumpApp(
+          tester,
+          size: const Size(390, 844),
+          desktop: false,
+          ios: true,
+        );
+        h.platform.shareController.add(const SharedPayload(text: 'hi'));
+        await _sheetMoved(tester);
+        final check = find.byKey(const ValueKey('target-check'));
+        expect(check, findsOneWidget);
+        expect(find.byKey(const ValueKey('target-dot')), findsNothing);
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('target-all')),
+            matching: check,
+          ),
+          findsOneWidget,
+        );
+        final laptop = find.byKey(ValueKey('target-${FakeBackend.laptopId}'));
+        await tester.tap(laptop);
+        await tester.pump();
+        expect(check, findsOneWidget);
+        expect(find.descendant(of: laptop, matching: check), findsOneWidget);
+        expect(tester.getSemantics(laptop), _picked(true));
+        // The names line up with the rows' dots elsewhere: the slot keeps
+        // its width on rows without the checkmark.
+        final all = find.byKey(const ValueKey('target-all'));
+        expect(
+          tester
+              .getRect(
+                find.descendant(of: all, matching: find.text('All Devices')),
+              )
+              .left,
+          tester
+              .getRect(
+                find.descendant(of: laptop, matching: find.text('Work laptop')),
+              )
+              .left,
+        );
+        await tester.tap(find.byKey(const ValueKey('target-cancel')));
+        await _sheetMoved(tester);
+        await h.close(tester);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+
     testWidgets('alerts, switches and choice lists look like iOS', (
       tester,
     ) async {
@@ -5935,6 +5985,448 @@ void main() {
     await h.close(tester);
   });
 
+  group('send-to sheet', () {
+    // A small phone.
+    const small = Size(360, 640);
+
+    /// [paths] as real files of [bytes] each, in a folder deleted after the
+    /// test.
+    List<String> files(List<String> names, {int bytes = 2048}) {
+      final dir = Directory.systemTemp.createTempSync('fb-sheet-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      return [
+        for (final name in names)
+          (File(
+            '${dir.path}${Platform.pathSeparator}$name',
+          )..writeAsBytesSync(List.filled(bytes, 7))).path,
+      ];
+    }
+
+    /// Fully on the screen.
+    bool onScreen(WidgetTester tester, Finder finder) {
+      final screen = tester.view.physicalSize / tester.view.devicePixelRatio;
+      final rect = tester.getRect(finder);
+      return rect.top >= 0 &&
+          rect.left >= 0 &&
+          rect.bottom <= screen.height &&
+          rect.right <= screen.width;
+    }
+
+    /// Twelve more devices, 15 in all; the last one is the one used last.
+    Future<String> manyDevices(WidgetTester tester, Harness h) async {
+      for (var i = 1; i <= 12; i++) {
+        h.backend.simulatePaired(
+          name: 'Tablet $i',
+          platform: DevicePlatform.android,
+        );
+      }
+      await tester.pump();
+      await tester.pump();
+      expect(h.controller.others, hasLength(15));
+      final far = h.controller.others.last.device.id;
+      h.controller.lastTarget = Scope.withDevice(far);
+      return far;
+    }
+
+    /// Fully inside the visible part of the device list.
+    bool inList(WidgetTester tester, Finder finder) {
+      final list = tester.getRect(find.byKey(const ValueKey('target-list')));
+      final rect = tester.getRect(finder);
+      return rect.top >= list.top - 0.5 && rect.bottom <= list.bottom + 0.5;
+    }
+
+    testWidgets('15 devices on a small phone: the title and the buttons stay, '
+        'the list scrolls, the last choice is in view', (tester) async {
+      final h = await pumpApp(tester, desktop: false, size: small);
+      for (var i = 1; i <= 12; i++) {
+        h.backend.simulatePaired(
+          name: i == 12
+              ? 'A tablet with a really long name that does not fit'
+              : 'Tablet $i',
+          platform: DevicePlatform.android,
+        );
+      }
+      await tester.pump();
+      await tester.pump();
+      final others = h.controller.others;
+      expect(others, hasLength(15));
+      final far = others.last.device.id;
+      h.backend.simulatePeerState(far, PeerConnection.relay);
+      await tester.pump();
+      h.controller.lastTarget = Scope.withDevice(far);
+      final before = h.controller.items.length;
+
+      h.platform.shareController.add(const SharedPayload(text: 'to many'));
+      await _sheetMoved(tester);
+      expect(tester.takeException(), isNull);
+      expect(onScreen(tester, find.text('Send to which device?')), isTrue);
+      expect(onScreen(tester, find.text('to many')), isTrue);
+      expect(
+        onScreen(tester, find.byKey(const ValueKey('target-cancel'))),
+        isTrue,
+      );
+      expect(
+        onScreen(tester, find.byKey(const ValueKey('target-send'))),
+        isTrue,
+      );
+      // Not taller than nine tenths of the screen.
+      expect(
+        tester.getRect(find.byType(BottomSheet)).top,
+        greaterThanOrEqualTo(small.height * 0.1 - 0.5),
+      );
+      // Started on the one used last, far down: scrolled into view.
+      final farRow = find.byKey(ValueKey('target-$far'));
+      expect(tester.getSemantics(farRow), _picked(true));
+      expect(inList(tester, farRow), isTrue);
+      expect(inList(tester, find.byKey(const ValueKey('target-all'))), isFalse);
+      // Its long name is cut short, but the status (cut short too in the
+      // test font, where every letter is a square) does not squeeze it.
+      final name = tester.getRect(
+        find.descendant(
+          of: farRow,
+          matching: find.text(
+            'A tablet with a really long name that does not fit',
+          ),
+        ),
+      );
+      expect(name.width, greaterThan(small.width * 0.35));
+      expect(
+        find.descendant(of: farRow, matching: find.text('Connected, slower')),
+        findsOneWidget,
+      );
+
+      // The list scrolls back to the top; the header stays where it was.
+      final title = tester.getRect(find.text('Send to which device?'));
+      await tester.drag(
+        find.byKey(const ValueKey('target-list')),
+        const Offset(0, 2000),
+      );
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(tester.getRect(find.text('Send to which device?')), title);
+      expect(inList(tester, find.byKey(const ValueKey('target-all'))), isTrue);
+      expect(inList(tester, farRow), isFalse);
+
+      // A tap only selects; Send sends there.
+      await tester.tap(find.byKey(ValueKey('target-${FakeBackend.laptopId}')));
+      await tester.pump();
+      expect(h.controller.items, hasLength(before));
+      expect(tester.getSemantics(farRow), _picked(false));
+      await tester.tap(find.byKey(const ValueKey('target-send')));
+      await _sheetMoved(tester);
+      expect(find.byKey(const ValueKey('target-sheet')), findsNothing);
+      final sent = h.controller.items.last as TextItem;
+      expect(sent.text, 'to many');
+      expect(sent.otherRecipients.map((r) => r.device), [FakeBackend.laptopId]);
+      expect(h.controller.lastTarget, _laptop);
+
+      await h.close(tester);
+    });
+
+    testWidgets('a phone held sideways: what is being sent scrolls with '
+        'the list, the buttons stay', (tester) async {
+      final h = await pumpApp(
+        tester,
+        desktop: false,
+        size: const Size(800, 360),
+      );
+      h.platform.photoPreparing = true;
+      final far = await manyDevices(tester, h);
+      final paths = files([
+        for (var i = 1; i <= 20; i++) 'IMG_${i.toString().padLeft(4, '0')}.jpg',
+      ]);
+
+      h.platform.shareController.add(SharedPayload(paths: paths));
+      await _sheetMoved(tester);
+      expect(tester.takeException(), isNull);
+      expect(find.text('Send photos as originals'), findsOneWidget);
+      expect(
+        onScreen(tester, find.byKey(const ValueKey('target-cancel'))),
+        isTrue,
+      );
+      expect(
+        onScreen(tester, find.byKey(const ValueKey('target-send'))),
+        isTrue,
+      );
+      // Started on the one used last, far down: scrolled into view.
+      final farRow = find.byKey(ValueKey('target-$far'));
+      expect(tester.getSemantics(farRow), _picked(true));
+      expect(inList(tester, farRow), isTrue);
+      // The title went up with the list.
+      expect(inList(tester, find.text('Send to which device?')), isFalse);
+
+      // Back to the top: the title, then the rows.
+      final list = find.byKey(const ValueKey('target-list'));
+      await tester.drag(list, const Offset(0, 3000));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(inList(tester, find.text('Send to which device?')), isTrue);
+      final laptop = find.byKey(ValueKey('target-${FakeBackend.laptopId}'));
+      await tester.dragUntilVisible(laptop, list, const Offset(0, -40));
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(laptop);
+      await tester.pump();
+      expect(tester.getSemantics(laptop), _picked(true));
+      await tester.tap(find.byKey(const ValueKey('target-send')));
+      await _sheetMoved(tester);
+      expect(h.backend.movedPaths, hasLength(20));
+      final sent = h.controller.items.whereType<FileItem>().last;
+      expect(sent.otherRecipients.map((r) => r.device), [FakeBackend.laptopId]);
+
+      await h.close(tester);
+    });
+
+    testWidgets('one other device, sideways: the summary scrolls instead of '
+        'running under the buttons', (tester) async {
+      final h = await pumpApp(
+        tester,
+        desktop: false,
+        others: 1,
+        // Narrower than the wide layout, whose side rail does not take
+        // large text (not this sheet's business).
+        size: const Size(700, 340),
+      );
+      tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      h.platform.photoPreparing = true;
+
+      h.platform.shareController.add(
+        SharedPayload(
+          text: List.generate(30, (i) => 'Line ${i + 1}').join('\n'),
+          paths: files(['IMG_0001.jpg']),
+        ),
+      );
+      await _sheetMoved(tester);
+      expect(tester.takeException(), isNull);
+      expect(find.text('Send to Pixel 8?'), findsOneWidget);
+      expect(
+        onScreen(tester, find.byKey(const ValueKey('target-send'))),
+        isTrue,
+      );
+      await tester.tap(find.byKey(const ValueKey('target-send')));
+      await _sheetMoved(tester);
+      expect(h.backend.movedPaths, hasLength(1));
+
+      await h.close(tester);
+    });
+
+    testWidgets('very large text on a small phone: no overflow, a device can '
+        'still be picked', (tester) async {
+      final h = await pumpApp(tester, desktop: false, size: small);
+      tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      h.platform.photoPreparing = true;
+      final far = await manyDevices(tester, h);
+
+      h.platform.shareController.add(
+        SharedPayload(
+          text: 'with large text',
+          paths: files(['IMG_0001.jpg', 'IMG_0002.jpg']),
+        ),
+      );
+      await _sheetMoved(tester);
+      expect(tester.takeException(), isNull);
+      expect(
+        onScreen(tester, find.byKey(const ValueKey('target-send'))),
+        isTrue,
+      );
+      final farRow = find.byKey(ValueKey('target-$far'));
+      expect(inList(tester, farRow), isTrue);
+      final list = find.byKey(const ValueKey('target-list'));
+      await tester.drag(list, const Offset(0, 3000));
+      await tester.pump(const Duration(milliseconds: 500));
+      final phone = find.byKey(ValueKey('target-${FakeBackend.phoneId}'));
+      await tester.dragUntilVisible(phone, list, const Offset(0, -40));
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(phone);
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('target-send')));
+      await _sheetMoved(tester);
+      final sent = h.controller.items.whereType<FileItem>().last;
+      expect(sent.otherRecipients.map((r) => r.device), [FakeBackend.phoneId]);
+
+      await h.close(tester);
+    });
+
+    testWidgets('a row leaves its name room in every language', (tester) async {
+      for (final locale in const [
+        Locale('en'),
+        Locale('zh'),
+        Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
+        Locale('ja'),
+      ]) {
+        final h = await pumpApp(
+          tester,
+          desktop: false,
+          size: small,
+          locale: locale,
+        );
+        // The longest status.
+        h.backend.simulatePeerState(FakeBackend.phoneId, PeerConnection.relay);
+        await tester.pump();
+        h.platform.shareController.add(const SharedPayload(text: 'hi'));
+        await _sheetMoved(tester);
+        expect(tester.takeException(), isNull, reason: '$locale');
+        for (final key in ['target-all', 'target-${FakeBackend.phoneId}']) {
+          final row = find.byKey(ValueKey(key));
+          final title = find
+              .descendant(of: row, matching: find.byType(Text))
+              .first;
+          expect(
+            tester.getRect(title).width,
+            greaterThan(small.width * 0.35),
+            reason: '$locale $key',
+          );
+        }
+        await h.close(tester);
+      }
+    });
+
+    testWidgets('20 shared photos: one line with how many and their total '
+        'size, and the devices still show', (tester) async {
+      final h = await pumpApp(tester, desktop: false, size: small);
+      h.platform.photoPreparing = true;
+      final paths = files([
+        for (var i = 1; i <= 20; i++) 'IMG_${i.toString().padLeft(4, '0')}.jpg',
+      ], bytes: 100 * 1024);
+
+      h.platform.shareController.add(SharedPayload(paths: paths));
+      await _sheetMoved(tester);
+      expect(tester.takeException(), isNull);
+      // They will be converted: the total is the originals'.
+      expect(find.text('20 files · Original 2.0 MB'), findsOneWidget);
+      expect(find.textContaining('IMG_0001'), findsNothing);
+      expect(find.text('Send photos as originals'), findsOneWidget);
+      for (final key in [
+        'target-all',
+        'target-${FakeBackend.phoneId}',
+        'target-send',
+      ]) {
+        expect(
+          onScreen(tester, find.byKey(ValueKey(key))),
+          isTrue,
+          reason: key,
+        );
+      }
+      await tester.tap(find.byKey(const ValueKey('target-cancel')));
+      await _sheetMoved(tester);
+      expect(h.backend.movedPaths, isEmpty);
+
+      await h.close(tester);
+    });
+
+    testWidgets('several shared photos: the total is the originals\' until '
+        '"Send photos as originals" is turned on', (tester) async {
+      final h = await pumpApp(tester, desktop: false, size: small);
+      h.platform.photoPreparing = true;
+      final paths = files([
+        'IMG_0001.HEIC',
+        'IMG_0002.jpg',
+        'Screenshot.png',
+      ], bytes: 1024);
+      Finder inSummary(String text) => find.descendant(
+        of: find.byKey(const ValueKey('target-summary')),
+        matching: find.text(text),
+      );
+
+      h.platform.shareController.add(SharedPayload(paths: paths));
+      await _sheetMoved(tester);
+      expect(h.controller.uiPrefs.photosAsOriginals, isFalse);
+      expect(inSummary('3 files · Original 3.0 KB'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('photos-as-originals-row')));
+      await tester.pump();
+      expect(h.controller.uiPrefs.photosAsOriginals, isTrue);
+      expect(inSummary('3 files · 3.0 KB'), findsOneWidget);
+      expect(find.textContaining('Original'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('target-cancel')));
+      await _sheetMoved(tester);
+
+      await h.close(tester);
+    });
+
+    testWidgets('one shared file: its name and size on one line; the size '
+        'stays when the name is long', (tester) async {
+      final h = await pumpApp(tester, desktop: false, size: small);
+      const long =
+          'a quarterly report with a name far too long for one line.pdf';
+      final paths = files([long]);
+
+      h.platform.shareController.add(SharedPayload(paths: paths));
+      await _sheetMoved(tester);
+      expect(tester.takeException(), isNull);
+      expect(find.text(long), findsOneWidget);
+      final size = find.text('  ·  2.0 KB');
+      expect(size, findsOneWidget);
+      expect(onScreen(tester, size), isTrue);
+      expect(tester.getRect(find.text(long)).top, tester.getRect(size).top);
+      await tester.tap(find.byKey(const ValueKey('target-cancel')));
+      await _sheetMoved(tester);
+
+      await h.close(tester);
+    });
+
+    testWidgets('a long shared text: three lines at most', (tester) async {
+      final h = await pumpApp(tester, desktop: false, size: small);
+      final text = List.generate(30, (i) => 'Line ${i + 1}').join('\n');
+
+      h.platform.shareController.add(SharedPayload(text: text));
+      await _sheetMoved(tester);
+      expect(tester.takeException(), isNull);
+      final shown = tester.widget<Text>(find.text(text));
+      expect(shown.maxLines, 3);
+      expect(tester.getRect(find.text(text)).height, lessThan(4 * 14 * 1.45));
+      expect(
+        onScreen(tester, find.byKey(const ValueKey('target-all'))),
+        isTrue,
+      );
+      await tester.tap(find.byKey(const ValueKey('target-cancel')));
+      await _sheetMoved(tester);
+
+      await h.close(tester);
+    });
+
+    testWidgets('closing the sheet without Send sends nothing', (tester) async {
+      final h = await pumpApp(tester, desktop: false, size: small);
+      final before = h.controller.items.length;
+      Future<void> share() async {
+        h.platform.shareController.add(const SharedPayload(text: 'not this'));
+        await _sheetMoved(tester);
+        expect(find.byKey(const ValueKey('target-sheet')), findsOneWidget);
+      }
+
+      // A tap above it.
+      await share();
+      await tester.tapAt(const Offset(180, 20));
+      await _sheetMoved(tester);
+      expect(find.byKey(const ValueKey('target-sheet')), findsNothing);
+
+      // A swipe down.
+      await share();
+      await tester.fling(
+        find.text('Send to which device?'),
+        const Offset(0, 500),
+        2000,
+      );
+      await _sheetMoved(tester);
+      expect(find.byKey(const ValueKey('target-sheet')), findsNothing);
+
+      // The system's back.
+      await share();
+      await tester.binding.handlePopRoute();
+      await _sheetMoved(tester);
+      expect(find.byKey(const ValueKey('target-sheet')), findsNothing);
+
+      // Esc (a keyboard on a tablet or a computer).
+      await share();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await _sheetMoved(tester);
+      expect(find.byKey(const ValueKey('target-sheet')), findsNothing);
+
+      expect(h.controller.items, hasLength(before));
+      expect(h.controller.lastTarget, isNull);
+
+      await h.close(tester);
+    });
+  });
+
   group('fewer devices', () {
     testWidgets('two devices: the main screen is the conversation with the '
         'other one, nothing to choose', (tester) async {
@@ -5977,13 +6469,13 @@ void main() {
 
       // A share is shown first, but there is nothing to choose.
       h.platform.shareController.add(const SharedPayload(text: 'shared'));
-      await tester.pump();
-      await tester.pump();
+      await _sheetMoved(tester);
       expect(find.text('Send to Pixel 8?'), findsOneWidget);
       expect(find.byKey(const ValueKey('target-all')), findsNothing);
+      expect(find.byKey(const ValueKey('target-list')), findsNothing);
+      expect(find.text('shared'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('target-send')));
-      await tester.pump();
-      await tester.pump();
+      await _sheetMoved(tester);
       final shared = h.controller.items.last as TextItem;
       expect(shared.text, 'shared');
       expect(shared.otherRecipients.single.device, FakeBackend.phoneId);
@@ -6008,7 +6500,7 @@ void main() {
       h.platform.simulateDrop!([r'C:\tmp\notes.txt']);
       await tester.pump();
       await tester.pump();
-      expect(find.byKey(const ValueKey('target-dialog')), findsNothing);
+      expect(find.byKey(const ValueKey('target-sheet')), findsNothing);
       expect(find.byKey(const ValueKey('staged-files')), findsOneWidget);
       expect(h.controller.items, hasLength(before));
 
@@ -6043,7 +6535,7 @@ void main() {
       h.platform.simulateDrop!([r'C:\tmp\notes.txt']);
       await tester.pump();
       await tester.pump();
-      expect(find.byKey(const ValueKey('target-dialog')), findsNothing);
+      expect(find.byKey(const ValueKey('target-sheet')), findsNothing);
       final sent = h.controller.items.whereType<FileItem>().last;
       expect(sent.name, 'notes.txt');
       expect(sent.otherRecipients.single.device, FakeBackend.phoneId);

@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The Linux app now also runs on 64-bit ARM computers.
 - iPhone and Android: added PNG support when photos are not sent as originals.
 - iPhone and Android: improved the wording about size when sharing a photo.
+- Improved the screen for choosing a device when sharing.
 
 ### Fixed
 
