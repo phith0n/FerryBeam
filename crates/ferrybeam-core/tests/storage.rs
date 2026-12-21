@@ -53,8 +53,12 @@ async fn everything_is_found_after_the_data_directory_moved() {
     let relay = relay().await;
     let total = 6 * MB;
     let limit = Arc::new(AtomicU64::new(3 * MB as u64));
-    let a = Peer::start("alpha", Opts::relay(&relay).send_limit(&limit)).await;
-    let b = Peer::start("beta", Opts::relay(&relay)).await;
+    let a = Peer::start(
+        "alpha",
+        Opts::relay(&relay).send_limit(&limit).slow_unlimited(),
+    )
+    .await;
+    let b = Peer::start("beta", Opts::relay(&relay).slow_unlimited()).await;
     pair(&a, &b).await;
     no_auto_download(&a).await;
 
@@ -94,7 +98,12 @@ async fn everything_is_found_after_the_data_directory_moved() {
             .is_some_and(|m| m.len() >= 2 * MB as u64)
     })
     .await;
-    assert!(ok, "the big download got going");
+    assert!(
+        ok,
+        "the big download did not get going: {} | {}",
+        b.report(big_id),
+        a.report(big_id)
+    );
     let old_dir = b.dir();
     let b_stopped = b.stop().await;
     let parts = part_files(&old_dir);
@@ -248,8 +257,8 @@ async fn export_cleanup_and_delete_from_ferrybeam() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn handed_over_files_are_kept_until_every_member_has_them() {
     let relay = relay().await;
-    let a = Peer::start("phone", Opts::relay(&relay).slow_send(40)).await;
-    let b = Peer::start("desktop", Opts::relay(&relay)).await;
+    let a = Peer::start("phone", Opts::relay(&relay).slow_send(40).slow_unlimited()).await;
+    let b = Peer::start("desktop", Opts::relay(&relay).slow_unlimited()).await;
     pair(&a, &b).await;
     no_auto_download(&b).await;
 
@@ -301,7 +310,12 @@ async fn handed_over_files_are_kept_until_every_member_has_them() {
     assert!(ok, "the entry arrived");
     b.download(video_id).unwrap();
     let ok = wait_until(LONG, || !a.uploads().is_empty()).await;
-    assert!(ok, "upload started");
+    assert!(
+        ok,
+        "upload did not start: {} | {}",
+        a.report(video_id),
+        b.report(video_id)
+    );
     let report = a.cleanup(any_age(), true).unwrap();
     assert_eq!(report.busy, 1);
     assert_eq!(report.files, 0);

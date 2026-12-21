@@ -1132,9 +1132,13 @@ async fn holds_p3_non_recipients_cannot_tell_a_file_exists() {
 async fn holds_p3_a_running_download_stops_when_the_downloader_is_removed() {
     let relay = relay().await;
     let limit = Arc::new(AtomicU64::new(MB as u64));
-    let a = Peer::start("alpha", Opts::relay(&relay).send_limit(&limit)).await;
-    let b = Peer::start("beta", Opts::relay(&relay)).await;
-    let c = Peer::start("gamma", Opts::relay(&relay)).await;
+    let a = Peer::start(
+        "alpha",
+        Opts::relay(&relay).send_limit(&limit).slow_unlimited(),
+    )
+    .await;
+    let b = Peer::start("beta", Opts::relay(&relay).slow_unlimited()).await;
+    let c = Peer::start("gamma", Opts::relay(&relay).slow_unlimited()).await;
     pair(&a, &b).await;
     pair(&a, &c).await;
     synced(&[&a, &b, &c]).await;
@@ -1144,7 +1148,12 @@ async fn holds_p3_a_running_download_stops_when_the_downloader_is_removed() {
     let file = a.send_files(vec![src], SendTo::All).await.unwrap()[0];
     // b downloads until the provider stops at 1 MB.
     let ok = wait_until(LONG, || a.debug_bytes_served() >= MB as u64).await;
-    assert!(ok, "the provider reached its limit");
+    assert!(
+        ok,
+        "the provider did not reach its limit: {} | {}",
+        b.report(file),
+        a.report(file)
+    );
     let served = a.debug_bytes_served();
     a.remove_member(b.id()).await.unwrap();
     tokio::time::sleep(Duration::from_millis(800)).await;
@@ -1173,8 +1182,12 @@ async fn holds_p3_a_running_download_stops_when_the_downloader_is_removed() {
 async fn fixed_a_running_upload_stops_on_the_authors_delete() {
     let relay = relay().await;
     let limit = Arc::new(AtomicU64::new(MB as u64));
-    let a = Peer::start("alpha", Opts::relay(&relay).send_limit(&limit)).await;
-    let b = Peer::start("beta", Opts::relay(&relay)).await;
+    let a = Peer::start(
+        "alpha",
+        Opts::relay(&relay).send_limit(&limit).slow_unlimited(),
+    )
+    .await;
+    let b = Peer::start("beta", Opts::relay(&relay).slow_unlimited()).await;
     pair(&a, &b).await;
     let src = a.outside().join("big.bin");
     make_file(&src, 3 * MB, 12);
@@ -1183,7 +1196,12 @@ async fn fixed_a_running_upload_stops_on_the_authors_delete() {
         .await
         .unwrap()[0];
     let ok = wait_until(LONG, || a.debug_bytes_served() >= MB as u64).await;
-    assert!(ok, "b is downloading, the provider waits at 1 MB");
+    assert!(
+        ok,
+        "b is not downloading up to the provider's stop at 1 MB: {} | {}",
+        b.report(file),
+        a.report(file)
+    );
     let served = a.debug_bytes_served();
     a.delete(file).unwrap();
     assert!(!a.holds(file));
