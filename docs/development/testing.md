@@ -23,6 +23,9 @@ Guidelines:
 
 - Test what a change touched, plus the automated suites that run unattended. There is no full regression
   round, by people or by agents, neither per change nor per release.
+- Every pull request to `main` runs the Rust tests of the four crates, `flutter test` and the web `npm test`
+  by itself (`.github/workflows/ci.yml`); a change to Markdown files or `docs/` alone runs nothing. Lints,
+  the smoke test, end-to-end scripts and app builds are not part of it.
 - Each change gets the narrowest test that would have caught it; do not add end-to-end runs by default. An
   end-to-end script is for a change to connectivity, pairing or transfer that nothing narrower covers.
 - A person checks on a real device only behaviour that the change touched and no automated test can see
