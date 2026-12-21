@@ -47,6 +47,10 @@ fn shared_instance_is_idempotent_and_usable_without_a_runtime() {
     };
     joiner.join().unwrap().expect("pairing succeeds");
     assert!(a.pending_pairing_requests().is_empty());
+    // The joiner is done a moment before the host has it as a member.
+    wait_for("beta is a member on alpha", || {
+        a.circle().is_ok_and(|c| c.members.len() == 2)
+    });
 
     // Synchronous calls from threads without a runtime start background
     // work (sync, downloads) on the node's own runtime.
