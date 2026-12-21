@@ -368,7 +368,7 @@ class MainActivity : FlutterActivity() {
         )
         val channel =
             if (important) FerryBeamApp.CHANNEL_ACTIONS else FerryBeamApp.CHANNEL_ARRIVALS
-        val notification = Notification.Builder(this, channel)
+        val notification = FerryBeamApp.notificationBuilder(this, channel)
             .setSmallIcon(R.drawable.ic_stat_ferrybeam)
             .setContentTitle(title)
             .setContentText(body)
