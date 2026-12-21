@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - Fixed an issue on some iOS versions where a screenshot shared straight from the screenshot editor arrived as a file that could not be opened.
+- Fixed FerryBeam closing by itself on Android 11 and earlier when sending or receiving files, and at startup on Android 7.
 
 ## 1.3.1 - 2026-12-18
 

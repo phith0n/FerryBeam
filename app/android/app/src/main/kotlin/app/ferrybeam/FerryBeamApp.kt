@@ -1,12 +1,14 @@
 package app.ferrybeam
 
 import android.app.Application
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
+import android.os.Build
 import android.util.Log
 import kotlin.system.exitProcess
 
@@ -44,6 +46,8 @@ class FerryBeamApp : Application() {
     }
 
     private fun createNotificationChannels() {
+        // Channels exist from Android 8.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannels(
             listOf(
@@ -96,5 +100,14 @@ class FerryBeamApp : Application() {
 
         const val CHANNEL_ARRIVALS = "arrivals"
         const val CHANNEL_ACTIONS = "actions"
+
+        /** A notification builder on [channel]; Android 7 has no channels. */
+        fun notificationBuilder(context: Context, channel: String): Notification.Builder =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Notification.Builder(context, channel)
+            } else {
+                @Suppress("DEPRECATION")
+                Notification.Builder(context)
+            }
     }
 }

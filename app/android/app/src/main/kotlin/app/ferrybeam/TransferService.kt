@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.IBinder
 import android.util.Log
 
@@ -34,11 +35,17 @@ class TransferService : Service() {
         val text = intent?.getStringExtra(EXTRA_TEXT) ?: ""
         val progress = intent?.getIntExtra(EXTRA_PROGRESS, -1) ?: -1
         try {
-            startForeground(
-                NOTIFICATION_ID,
-                buildNotification(title, text, progress),
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
-            )
+            val notification = buildNotification(title, text, progress)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+                )
+            } else {
+                // Android 9 and earlier: no service types.
+                startForeground(NOTIFICATION_ID, notification)
+            }
         } catch (e: Exception) {
             // ForegroundServiceStartNotAllowedException when started from the
             // background without an exemption, or when the dataSync budget is
@@ -66,7 +73,7 @@ class TransferService : Service() {
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val builder = Notification.Builder(this, FerryBeamApp.CHANNEL_TRANSFERS)
+        val builder = FerryBeamApp.notificationBuilder(this, FerryBeamApp.CHANNEL_TRANSFERS)
             .setSmallIcon(R.drawable.ic_stat_ferrybeam)
             .setContentTitle(title)
             .setContentText(text)
@@ -74,7 +81,10 @@ class TransferService : Service() {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setCategory(Notification.CATEGORY_PROGRESS)
-            .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+        // Android 12+; earlier versions show it at once anyway.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+        }
         if (progress in 0..PROGRESS_MAX) {
             builder.setProgress(PROGRESS_MAX, progress, false)
         } else {
@@ -104,7 +114,12 @@ class TransferService : Service() {
                 .putExtra(EXTRA_TEXT, text)
                 .putExtra(EXTRA_PROGRESS, progress)
             try {
-                context.startForegroundService(intent)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    // Android 7: a started service enters the foreground itself.
+                    context.startService(intent)
+                }
                 if (!running) NativeBridge.log("transfer service started")
                 running = true
             } catch (e: Exception) {
