@@ -1,11 +1,14 @@
-# Runs the core's tests that start several devices and connect them to each other: the files
-# named in crates/ferrybeam-core/tests/device-tests.txt (docs/development/testing.md). Every
-# other test runs in ci.yml.
-#
-# Their timing depends on how busy the runner is, so a failing test gives a warning and leaves
-# the pull request green. A fork's pull request runs this too: no secrets, read access only.
+# Runs the core's tests that only a change to the core can affect, as two jobs side by side
+# (docs/development/testing.md). Every other test runs in ci.yml.
+#   Roster simulator  crates/ferrybeam-core/tests/roster_sim.rs: the same fixed random
+#                     sequences every time, minutes long
+#   Device tests      the files named in crates/ferrybeam-core/tests/device-tests.txt, which
+#                     start several devices and connect them to each other. Their timing
+#                     depends on how busy the runner is, so a failing test gives a warning
+#                     and leaves the pull request green.
+# A fork's pull request runs this too: no secrets, read access only.
 
-name: Device tests
+name: Core tests
 
 on:
   # By hand, on any branch.
@@ -22,7 +25,7 @@ on:
       - 'crates/ferrybeam-server/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
-      - '.github/workflows/device-tests.yml'
+      - '.github/workflows/core-tests.yml'
   push:
     branches: [main]
     paths: *paths
@@ -32,7 +35,7 @@ permissions:
 
 # A newer push to a pull request cancels the run it made obsolete.
 concurrency:
-  group: device-tests-${{ github.event.pull_request.number || github.ref }}
+  group: core-tests-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # The same values as in ci.yml: they are part of the cache's key.
@@ -43,6 +46,29 @@ env:
   CARGO_PROFILE_DEV_DEBUG: 0
 
 jobs:
+  roster-sim:
+    name: Roster simulator
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+
+      # The cache of ci.yml's Rust job. Only that job saves it.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: rust
+          save-if: false
+
+      - name: Test
+        run: cargo test --locked -p ferrybeam-core --test roster_sim
+
   device-tests:
     name: Device tests
     runs-on: ubuntu-24.04
@@ -57,7 +83,7 @@ jobs:
           rustup toolchain install "$RUST_VERSION" --profile minimal
           rustup default "$RUST_VERSION"
 
-      # The cache of ci.yml's Rust job, which builds all these tests need. Only that job saves it.
+      # The cache of ci.yml's Rust job. Only that job saves it.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: rust
