@@ -13,7 +13,8 @@ use std::{
 pub use ferrybeam_core::TicketKind;
 use ferrybeam_core::{
     ConnState, DeliveryState, DeviceId, Event, EventStream, FileItem, FileState, ItemContent,
-    ItemId, Node, NodeConfig, OfflineDelivery, Platform, RelayPolicy, Scope, SendTo, TestOptions,
+    ItemId, Node, NodeConfig, OfflineDelivery, Platform, RelayPolicy, Scope, SendTo, SlowFiles,
+    TestOptions,
 };
 use iroh::RelayMap;
 
@@ -45,8 +46,9 @@ pub struct Opts {
     pub relay: Option<RelayMap>,
     pub relay_only: bool,
     pub policy: Option<RelayPolicy>,
-    /// `SlowFiles::Never`: no file bytes over a slow line.
-    pub slow_never: bool,
+    /// The slow-line file rule (`Settings::slow_files`) the node starts
+    /// with (default: ask from [`THRESHOLD`] up).
+    pub slow_files: Option<SlowFiles>,
     pub send_chunk_delay: Option<Duration>,
     /// `TestOptions::send_limit`: the sender serves no byte at or past this
     /// offset until the value is raised.
@@ -119,7 +121,16 @@ impl Opts {
 
     /// File bytes only on a direct path.
     pub fn slow_never(mut self) -> Self {
-        self.slow_never = true;
+        self.slow_files = Some(SlowFiles::Never);
+        self
+    }
+
+    /// Files of any size go over a slow line without asking. For tests whose
+    /// subject is not the slow-line rule: iroh can leave the sending side of
+    /// a direct connection with no selected path for a long time, which the
+    /// core then counts as the relay, and a large file would be held there.
+    pub fn slow_unlimited(mut self) -> Self {
+        self.slow_files = Some(SlowFiles::Unlimited);
         self
     }
 
@@ -145,7 +156,7 @@ pub fn config(dir: &Path, name: &str, opts: &Opts) -> NodeConfig {
     cfg.offline_delivery = opts.delivery.clone();
     // Files of `THRESHOLD` bytes or more ask before a slow line.
     cfg.tuning.default_slow_file_limit = opts.confirm_threshold.unwrap_or(THRESHOLD) - 1;
-    cfg.initial_slow_files = opts.slow_never.then_some(ferrybeam_core::SlowFiles::Never);
+    cfg.initial_slow_files = opts.slow_files;
     cfg.tuning.reconnect_min = Duration::from_millis(100);
     cfg.tuning.reconnect_max = Duration::from_secs(1);
     cfg.tuning.dial_timeout = Duration::from_secs(8);
@@ -398,12 +409,57 @@ impl Peer {
 
     pub async fn wait_file(&self, id: ItemId, state: FileState) {
         let ok = wait_until(LONG, || self.file_state(id) == Some(state)).await;
+        assert!(ok, "file {id} did not reach {state:?}: {}", self.report(id));
+    }
+
+    /// Waits until at least `at_least` bytes of file `id` (coming from
+    /// `from`) are recorded as received here.
+    pub async fn wait_bytes(&self, id: ItemId, at_least: u64, from: &Peer) {
+        let ok = wait_until(LONG, || self.bytes_done(id) >= at_least).await;
         assert!(
             ok,
-            "{}: file {id} did not reach {state:?}, it is {:?}",
-            self.name,
-            self.node.item(id)
+            "download of {id} did not reach {at_least} bytes: {} | {}",
+            self.report(id),
+            from.report(id)
         );
+    }
+
+    /// For failure messages: this node's view of file `id` (state, bytes,
+    /// the path it shows), its uploads, and the connection kind it sees for
+    /// every other member.
+    pub fn report(&self, id: ItemId) -> String {
+        let file = match self.node.item(id) {
+            Ok(Some(item)) => match item.content {
+                ItemContent::File(f) => format!(
+                    "{:?}, {} of {} bytes, path {:?}",
+                    f.state, f.bytes_done, f.size, f.path
+                ),
+                other => format!("not a file: {other:?}"),
+            },
+            Ok(None) => "unknown here".to_string(),
+            Err(e) => format!("item query failed: {e}"),
+        };
+        let uploads: Vec<String> = self
+            .node
+            .uploads()
+            .iter()
+            .map(|u| format!("{} of {} bytes on {:?}", u.bytes_sent, u.total, u.path))
+            .collect();
+        let sees: Vec<String> = match self.node.circle() {
+            Ok(circle) => circle
+                .members
+                .iter()
+                .filter(|m| !m.is_self)
+                .map(|m| format!("{} {:?}", m.name, m.state))
+                .collect(),
+            Err(e) => vec![format!("circle query failed: {e}")],
+        };
+        format!(
+            "{}: file {file}; uploads [{}]; sees [{}]",
+            self.name,
+            uploads.join(", "),
+            sees.join(", ")
+        )
     }
 
     pub async fn wait_relay(&self) {

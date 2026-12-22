@@ -335,6 +335,7 @@ async fn wait_download_progress(
     events: &mut ferrybeam_core::EventStream,
     id: ferrybeam_core::ItemId,
     at_least: u64,
+    (receiver, sender): (&Peer, &Peer),
 ) -> u64 {
     wait_event(events, LONG, |ev| match ev {
         Event::TransferProgress {
@@ -346,7 +347,13 @@ async fn wait_download_progress(
         _ => None,
     })
     .await
-    .expect("download progress")
+    .unwrap_or_else(|| {
+        panic!(
+            "no download progress to {at_least} bytes: {} | {}",
+            receiver.report(id),
+            sender.report(id)
+        )
+    })
 }
 
 /// After `shutdown()` nothing in the data directory is held open: it can be
@@ -355,8 +362,8 @@ async fn wait_download_progress(
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn shutdown_releases_every_file_in_the_data_directory() {
     let relay = relay().await;
-    let a = Peer::start("alpha", Opts::relay(&relay).slow_send(40)).await;
-    let b = Peer::start("beta", Opts::relay(&relay)).await;
+    let a = Peer::start("alpha", Opts::relay(&relay).slow_send(40).slow_unlimited()).await;
+    let b = Peer::start("beta", Opts::relay(&relay).slow_unlimited()).await;
     pair(&a, &b).await;
     let src = a.outside().join("big.bin");
     make_file(&src, 8 * MB, 3);
@@ -365,7 +372,7 @@ async fn shutdown_releases_every_file_in_the_data_directory() {
         .send_files(vec![src], ferrybeam_core::SendTo::All)
         .await
         .unwrap()[0];
-    wait_download_progress(&mut b_events, id, 512 * KB as u64).await;
+    wait_download_progress(&mut b_events, id, 512 * KB as u64, (&b, &a)).await;
 
     // Receiver: database, partial file and download directory are free.
     assert_eq!(part_files(&b.received_dir()).len(), 1);
@@ -408,8 +415,8 @@ async fn uploads_are_visible_on_the_sending_side() {
     // 24 chunks of 256 KiB with a pause of 100 ms after each: the upload
     // takes at least 2.4 s however fast the machine is, which leaves room
     // for at least two progress events (one per 0.5 s while bytes flow).
-    let a = Peer::start("alpha", Opts::relay(&relay).slow_send(100)).await;
-    let b = Peer::start("beta", Opts::relay(&relay)).await;
+    let a = Peer::start("alpha", Opts::relay(&relay).slow_send(100).slow_unlimited()).await;
+    let b = Peer::start("beta", Opts::relay(&relay).slow_unlimited()).await;
     pair(&a, &b).await;
     assert!(a.uploads().is_empty());
     let src = a.outside().join("clip.mov");
@@ -434,7 +441,7 @@ async fn uploads_are_visible_on_the_sending_side() {
     };
     let first = wait_event(&mut a_events, LONG, upload)
         .await
-        .expect("upload starts");
+        .unwrap_or_else(|| panic!("upload did not start: {} | {}", a.report(id), b.report(id)));
     assert_eq!(
         (first.1, first.2, first.3),
         (id, b.id(), UploadState::Sending)
@@ -487,7 +494,7 @@ async fn uploads_are_visible_on_the_sending_side() {
         .send_files(vec![src2], ferrybeam_core::SendTo::All)
         .await
         .unwrap()[0];
-    wait_download_progress(&mut b_events, id2, 512 * KB as u64).await;
+    wait_download_progress(&mut b_events, id2, 512 * KB as u64, (&b, &a)).await;
     b.cancel(id2).unwrap();
     let ended = wait_event(&mut a_events, LONG, |ev| {
         upload(ev).filter(|u| u.1 == id2 && u.3 != UploadState::Sending)
@@ -556,7 +563,7 @@ async fn short_relay_episode_does_not_ask_the_user() {
         .send_files(vec![src.clone()], ferrybeam_core::SendTo::All)
         .await
         .unwrap()[0];
-    wait_download_progress(&mut b_events, id, 512 * KB as u64).await;
+    wait_download_progress(&mut b_events, id, 512 * KB as u64, (&b, &a)).await;
 
     // The path drops to the relay for two seconds.
     b.debug_set_path_override(Some(ConnState::Relay));
@@ -587,7 +594,7 @@ async fn short_relay_episode_does_not_ask_the_user() {
         .send_files(vec![src2], ferrybeam_core::SendTo::All)
         .await
         .unwrap()[0];
-    wait_download_progress(&mut b_events, id2, 512 * KB as u64).await;
+    wait_download_progress(&mut b_events, id2, 512 * KB as u64, (&b, &a)).await;
     let started = Instant::now();
     b.debug_set_path_override(Some(ConnState::Relay));
     let asked = wait_event(&mut b_events, LONG, |ev| match ev {

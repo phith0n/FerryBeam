@@ -28,8 +28,8 @@ async fn no_auto_download(p: &Peer) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn files_arrive_intact_with_safe_unique_names() {
     let relay = relay().await;
-    let a = Peer::start("alpha", Opts::relay(&relay)).await;
-    let b = Peer::start("beta", Opts::relay(&relay)).await;
+    let a = Peer::start("alpha", Opts::relay(&relay).slow_unlimited()).await;
+    let b = Peer::start("beta", Opts::relay(&relay).slow_unlimited()).await;
     pair(&a, &b).await;
 
     let src = a.outside().join("outbox").join("report.bin");
@@ -209,8 +209,8 @@ async fn manual_download_cancel_and_delete() {
     let relay = relay().await;
     // Slow enough that the 12 MB file takes about two seconds: the saved
     // progress the test polls is only refreshed once per second.
-    let a = Peer::start("alpha", Opts::relay(&relay).slow_send(40)).await;
-    let b = Peer::start("beta", Opts::relay(&relay)).await;
+    let a = Peer::start("alpha", Opts::relay(&relay).slow_send(40).slow_unlimited()).await;
+    let b = Peer::start("beta", Opts::relay(&relay).slow_unlimited()).await;
     pair(&a, &b).await;
     // Auto download only up to 100 KB.
     b.set_settings(Settings {
@@ -239,8 +239,7 @@ async fn manual_download_cancel_and_delete() {
 
     // Start by hand, cancel half way: the partial file is discarded.
     b.download(ids[1]).unwrap();
-    let ok = wait_until(LONG, || b.bytes_done(ids[1]) >= 512 * KB as u64).await;
-    assert!(ok, "download did not progress");
+    b.wait_bytes(ids[1], 512 * KB as u64, &a).await;
     assert_eq!(part_files(&b.received_dir()).len(), 1);
     b.cancel(ids[1]).unwrap();
     b.wait_file(ids[1], FileState::Remote).await;
@@ -250,8 +249,7 @@ async fn manual_download_cancel_and_delete() {
 
     // Download again, then delete it on beta only while it is running.
     b.download(ids[1]).unwrap();
-    let ok = wait_until(LONG, || b.bytes_done(ids[1]) >= 256 * KB as u64).await;
-    assert!(ok);
+    b.wait_bytes(ids[1], 256 * KB as u64, &a).await;
     b.delete(ids[1]).unwrap();
     assert!(b.item(ids[1]).unwrap().is_none());
     let ok = wait_until(LONG, || part_files(&b.received_dir()).is_empty()).await;
@@ -274,15 +272,14 @@ async fn download_resumes_after_the_receiver_restarts() {
     let relay = relay().await;
     let total = 8 * MB;
     // 256 KiB per 40 ms: the whole file takes more than a second.
-    let a = Peer::start("alpha", Opts::relay(&relay).slow_send(40)).await;
-    let b = Peer::start("beta", Opts::relay(&relay)).await;
+    let a = Peer::start("alpha", Opts::relay(&relay).slow_send(40).slow_unlimited()).await;
+    let b = Peer::start("beta", Opts::relay(&relay).slow_unlimited()).await;
     pair(&a, &b).await;
     let src = a.outside().join("video.mp4");
     make_file(&src, total, 42);
     let id = a.send_files(vec![src.clone()], SendTo::All).await.unwrap()[0];
 
-    let ok = wait_until(LONG, || b.bytes_done(id) >= 3 * MB as u64).await;
-    assert!(ok, "download did not get going");
+    b.wait_bytes(id, 3 * MB as u64, &a).await;
     // The receiving process dies.
     let b_stopped = b.stop().await;
     let parts = part_files(&b_stopped.dir().join("files"));
@@ -320,8 +317,12 @@ async fn download_resumes_after_the_sender_restarts() {
     // The sender serves the first 3 MiB only, whatever the machine's speed,
     // and is stopped while it waits to go on.
     let limit = Arc::new(AtomicU64::new(3 * MB as u64));
-    let a = Peer::start("alpha", Opts::relay(&relay).send_limit(&limit)).await;
-    let b = Peer::start("beta", Opts::relay(&relay)).await;
+    let a = Peer::start(
+        "alpha",
+        Opts::relay(&relay).send_limit(&limit).slow_unlimited(),
+    )
+    .await;
+    let b = Peer::start("beta", Opts::relay(&relay).slow_unlimited()).await;
     pair(&a, &b).await;
     let src = a.outside().join("backup.tar");
     make_file(&src, total, 43);
@@ -336,7 +337,12 @@ async fn download_resumes_after_the_sender_restarts() {
             .is_some_and(|m| m.len() >= 2 * MB as u64)
     })
     .await;
-    assert!(ok);
+    assert!(
+        ok,
+        "download did not get going: {} | {}",
+        b.report(id),
+        a.report(id)
+    );
     let a_stopped = a.stop().await;
     // After its restart the sender serves the rest.
     limit.store(u64::MAX, Ordering::Relaxed);
@@ -362,9 +368,9 @@ async fn download_resumes_after_the_sender_restarts() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn p3_file_comes_from_another_recipient_when_the_author_is_away() {
     let relay = relay().await;
-    let a = Peer::start("alpha", Opts::relay(&relay)).await;
-    let b = Peer::start("beta", Opts::relay(&relay)).await;
-    let c = Peer::start("gamma", Opts::relay(&relay)).await;
+    let a = Peer::start("alpha", Opts::relay(&relay).slow_unlimited()).await;
+    let b = Peer::start("beta", Opts::relay(&relay).slow_unlimited()).await;
+    let c = Peer::start("gamma", Opts::relay(&relay).slow_unlimited()).await;
     pair(&a, &b).await;
     pair(&a, &c).await;
     synced(&[&a, &b, &c]).await;
@@ -491,7 +497,7 @@ async fn downloads_respect_the_size_limit_and_the_free_space() {
     let relay = relay().await;
     let free = Arc::new(AtomicU64::new(64 * MB as u64));
     // About five seconds for the 15 MB file below.
-    let a = Peer::start("alpha", Opts::relay(&relay).slow_send(80)).await;
+    let a = Peer::start("alpha", Opts::relay(&relay).slow_send(80).slow_unlimited()).await;
     let b = Peer::start(
         "beta",
         Opts {
@@ -499,7 +505,7 @@ async fn downloads_respect_the_size_limit_and_the_free_space() {
             // Reserve: 1 MB.
             min_free_space: Some(MB as u64),
             max_file_size: Some(16 * MB as u64),
-            ..Opts::relay(&relay)
+            ..Opts::relay(&relay).slow_unlimited()
         },
     )
     .await;
@@ -541,8 +547,7 @@ async fn downloads_respect_the_size_limit_and_the_free_space() {
     // Room again: a manual retry works.
     free.store(64 * MB as u64, Ordering::Relaxed);
     b.download(big_id).unwrap();
-    let ok = wait_until(LONG, || b.bytes_done(big_id) >= MB as u64).await;
-    assert!(ok, "download did not get going");
+    b.wait_bytes(big_id, MB as u64, &a).await;
     // The volume fills up while it runs (somebody else writes to it): the
     // download stops and its partial file is removed.
     free.store(100 * KB as u64, Ordering::Relaxed);
@@ -562,14 +567,13 @@ async fn downloads_respect_the_size_limit_and_the_free_space() {
 async fn stale_partial_files_are_removed_at_start() {
     let relay = relay().await;
     let total = 8 * MB;
-    let a = Peer::start("alpha", Opts::relay(&relay).slow_send(40)).await;
-    let b = Peer::start("beta", Opts::relay(&relay)).await;
+    let a = Peer::start("alpha", Opts::relay(&relay).slow_send(40).slow_unlimited()).await;
+    let b = Peer::start("beta", Opts::relay(&relay).slow_unlimited()).await;
     pair(&a, &b).await;
     let src = a.outside().join("old.bin");
     make_file(&src, total, 7);
     let id = a.send_files(vec![src.clone()], SendTo::All).await.unwrap()[0];
-    let ok = wait_until(LONG, || b.bytes_done(id) >= 2 * MB as u64).await;
-    assert!(ok, "download did not get going");
+    b.wait_bytes(id, 2 * MB as u64, &a).await;
     let mut b_stopped = b.stop().await;
     assert_eq!(part_files(&b_stopped.dir().join("files")).len(), 1);
     let served_before = a.debug_bytes_served();
@@ -830,9 +834,13 @@ async fn a_file_nobody_can_serve_any_more_becomes_unavailable() {
     let relay = relay().await;
     // Alpha serves the first megabyte only, then waits.
     let limit = Arc::new(AtomicU64::new(MB as u64));
-    let a = Peer::start("alpha", Opts::relay(&relay).send_limit(&limit)).await;
-    let b = Peer::start("beta", Opts::relay(&relay)).await;
-    let c = Peer::start("gamma", Opts::relay(&relay)).await;
+    let a = Peer::start(
+        "alpha",
+        Opts::relay(&relay).send_limit(&limit).slow_unlimited(),
+    )
+    .await;
+    let b = Peer::start("beta", Opts::relay(&relay).slow_unlimited()).await;
+    let c = Peer::start("gamma", Opts::relay(&relay).slow_unlimited()).await;
     pair(&a, &b).await;
     pair(&a, &c).await;
     synced(&[&a, &b, &c]).await;
@@ -863,7 +871,12 @@ async fn a_file_nobody_can_serve_any_more_becomes_unavailable() {
             .is_some_and(|m| m.len() >= 512 * KB as u64)
     })
     .await;
-    assert!(ok, "the download got going");
+    assert!(
+        ok,
+        "the download did not get going: {} | {}",
+        b.report(lone),
+        a.report(lone)
+    );
 
     // Beta removes alpha: nobody else holds the big file.
     b.remove_member(a.id()).await.unwrap();
@@ -891,14 +904,23 @@ async fn a_file_nobody_can_serve_any_more_becomes_unavailable() {
 async fn deleting_a_message_stops_its_running_uploads() {
     let relay = relay().await;
     let limit = Arc::new(AtomicU64::new(MB as u64));
-    let a = Peer::start("alpha", Opts::relay(&relay).send_limit(&limit)).await;
-    let b = Peer::start("beta", Opts::relay(&relay)).await;
+    let a = Peer::start(
+        "alpha",
+        Opts::relay(&relay).send_limit(&limit).slow_unlimited(),
+    )
+    .await;
+    let b = Peer::start("beta", Opts::relay(&relay).slow_unlimited()).await;
     pair(&a, &b).await;
     let src = a.outside().join("big.bin");
     make_file(&src, 4 * MB, 31);
     let id = a.send_files(vec![src.clone()], SendTo::All).await.unwrap()[0];
     let ok = wait_until(LONG, || a.debug_bytes_served() >= MB as u64).await;
-    assert!(ok, "beta is downloading; alpha waits at 1 MiB");
+    assert!(
+        ok,
+        "beta is not downloading up to alpha's stop at 1 MiB: {} | {}",
+        b.report(id),
+        a.report(id)
+    );
     a.delete(id).unwrap();
     let ok = wait_until(LONG, || a.uploads().is_empty()).await;
     assert!(ok, "the upload stopped");
