@@ -434,6 +434,15 @@ async fn a_removed_device_is_told_and_then_recognizes_nobody() {
         wait_until(Duration::from_secs(15), || gone.member_count() == 1).await,
         "the removed device learns that it is out"
     );
+    // The roster is stored a moment before Bluetooth follows it: until the
+    // link they had is closed, a new one would still be recognized.
+    assert!(
+        wait_until(Duration::from_secs(15), || {
+            hub.disconnected(sg, 200).is_some()
+        })
+        .await,
+        "the removed device closes the link it had"
+    );
     // On its own now, it does not recognize the host on a further link:
     // whichever reaches the 10 s timeout first closes it with a ban.
     hub.link(sh, 700, false, sg, 800);
