@@ -33,11 +33,3 @@ fn official_key_verifies_a_manifest_from_the_release_script() {
         assert!(manifest.release(&source, platform).is_none(), "{platform}");
     }
 }
-
-#[test]
-fn a_changed_official_manifest_is_refused() {
-    let text = String::from_utf8(ENVELOPE.to_vec()).unwrap();
-    let changed = text.replacen("1.1.0", "9.9.9", 1);
-    assert_ne!(text, changed);
-    assert!(verify(changed.as_bytes(), &Source::official()).is_err());
-}

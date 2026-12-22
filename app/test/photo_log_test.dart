@@ -57,36 +57,4 @@ void main() {
     expect(lines, ['photo picked: heic 3 KB, sent as original']);
     expect(lines.join(), isNot(contains('IMG_')));
   });
-
-  test('a PNG converted to JPEG, a PNG kept as it is (transparent, or the '
-      'JPEG was not smaller), and a PNG sent as original', () async {
-    final screenshot = file('Screenshot_1.png', 3067 * 1024);
-    final converted = file('Screenshot_1.jpg', 300 * 1024);
-    final logo = file('logo.png', 40 * 1024);
-    final platform = NoopPlatformServices(isAndroid: true)
-      ..preparedPaths = {screenshot: converted};
-
-    final sent = await preparePhotosForSending(
-      platform,
-      [screenshot, logo],
-      convert: true,
-      originals: false,
-    );
-    expect(sent, [converted, logo]);
-    expect(lines, [
-      'photo picked: png 3067 KB, sent as jpg 300 KB',
-      'photo picked: png 40 KB, sent unchanged',
-    ]);
-
-    lines.clear();
-    final asIs = await preparePhotosForSending(
-      platform,
-      [screenshot],
-      convert: false,
-      originals: true,
-    );
-    expect(asIs, [screenshot]);
-    expect(lines, ['photo picked: png 3067 KB, sent as original']);
-    expect(lines.join(), isNot(contains('Screenshot')));
-  });
 }

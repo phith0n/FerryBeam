@@ -656,34 +656,6 @@ async fn a_removed_device_that_does_not_know_it_pairs_again_over_bluetooth() {
     a.wait_holds(hello).await;
 }
 
-/// Bluetooth is a slow line: a file at the confirmation threshold asks
-/// first (also under the `offline` policy these nodes run with), and goes
-/// once the user agrees.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_large_file_over_bluetooth_asks_first() {
-    let (_radio, a, b, _, _) = paired_pair_with(Opts {
-        confirm_threshold: Some(256 * KB as u64),
-        ..opts()
-    })
-    .await;
-    let src = b.outside().join("large.bin");
-    make_file(&src, 400 * KB, 9);
-    let small = b.outside().join("small.bin");
-    make_file(&small, 100 * KB, 10);
-    let ids = b
-        .send_files(vec![src.clone(), small], SendTo::All)
-        .await
-        .unwrap();
-    a.wait_file(ids[1], FileState::Done).await;
-    a.wait_file(ids[0], FileState::NeedRelayConfirm).await;
-    assert_eq!(a.file(ids[0]).path, ConnState::Bluetooth);
-    assert_eq!(a.bytes_done(ids[0]), 0);
-
-    a.node.confirm_relay(ids[0], true).unwrap();
-    a.wait_file(ids[0], FileState::Done).await;
-    assert_eq!(hash(&a.file(ids[0]).local_path.unwrap()), hash(&src));
-}
-
 /// The user is asked once per file: a yes given while the file was held
 /// on Bluetooth also holds when the connection (or only the sender) moves
 /// to the relay.

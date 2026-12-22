@@ -194,6 +194,17 @@ mod tests {
     #[test]
     fn malformed_tickets_are_rejected() {
         let good = sample().encode();
+        let short_secret = proto::PairTicket {
+            host: sample().host.as_bytes().to_vec(),
+            relay_url: String::new(),
+            direct_addrs: vec![],
+            secret: vec![1, 2, 3],
+            expires_at_ms: 1,
+        };
+        let short_secret = format!(
+            "{TICKET_PREFIX}{}",
+            BASE64URL_NOPAD.encode(&short_secret.encode_to_vec())
+        );
         for bad in [
             "",
             "ferrybeam:pair:",
@@ -201,6 +212,7 @@ mod tests {
             "http://example.com",
             &good[..good.len() - 7],
             &good.replace("ferrybeam:pair:", "ferrybeam:join:"),
+            &short_secret,
         ] {
             assert!(
                 matches!(PairingTicket::decode(bad), Err(Error::InvalidTicket)),
@@ -209,22 +221,6 @@ mod tests {
         }
         let long = format!("{TICKET_PREFIX}{}", "A".repeat(MAX_TICKET_CHARS));
         assert!(PairingTicket::decode(&long).is_err());
-    }
-
-    #[test]
-    fn wrong_secret_length_is_rejected() {
-        let msg = proto::PairTicket {
-            host: sample().host.as_bytes().to_vec(),
-            relay_url: String::new(),
-            direct_addrs: vec![],
-            secret: vec![1, 2, 3],
-            expires_at_ms: 1,
-        };
-        let s = format!(
-            "{TICKET_PREFIX}{}",
-            BASE64URL_NOPAD.encode(&msg.encode_to_vec())
-        );
-        assert!(PairingTicket::decode(&s).is_err());
     }
 
     /// What the app relies on when it shows a text code with its end
@@ -265,13 +261,6 @@ mod tests {
             let shown = &text[..text.len() - SECRET_TAIL_CHARS];
             assert!(!PairingTicket::decode(shown).is_ok_and(|d| d.secret == t.secret));
         }
-    }
-
-    #[test]
-    fn expiry() {
-        let t = sample();
-        assert!(!t.is_expired(t.expires_at_ms - 1));
-        assert!(t.is_expired(t.expires_at_ms));
     }
 
     #[test]

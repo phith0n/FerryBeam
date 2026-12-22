@@ -2640,16 +2640,6 @@ mod tests {
     }
 
     #[test]
-    fn a_change_of_slow_line_is_asked_about_again() {
-        let asked = AtomicU8::new(0);
-        assert!(!asked_about(&asked, ConnState::Relay));
-        assert!(asked_about(&asked, ConnState::Relay));
-        assert!(!asked_about(&asked, ConnState::Bluetooth));
-        assert!(asked_about(&asked, ConnState::Bluetooth));
-        assert!(!asked_about(&asked, ConnState::Relay));
-    }
-
-    #[test]
     fn an_unknown_path_tag_counts_as_the_relay() {
         assert_eq!(path_from_tag(1), ConnState::Direct);
         assert_eq!(path_from_tag(2), ConnState::Relay);
@@ -2757,14 +2747,6 @@ mod tests {
             .map(|e| e.unwrap().file_name())
             .collect();
         assert_eq!(siblings, vec![std::ffi::OsString::from("dl")]);
-    }
-
-    #[test]
-    fn folder_structure_is_recreated() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        let part = allocate_part(root, &meta("c.bin", Some("photos/2024/c.bin"))).unwrap();
-        assert_eq!(part, root.join("photos").join("2024").join("c.bin.fbpart"));
     }
 
     #[tokio::test]

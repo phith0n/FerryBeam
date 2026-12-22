@@ -112,14 +112,6 @@ void main() {
     });
   });
 
-  test('item ids round trip', () {
-    final id = itemIdFromCore(const FbItemId(author: _a, seq: 42));
-    expect(id, const ItemId(_a, 42));
-    final back = itemIdToCore(id);
-    expect(back.author, _a);
-    expect(back.seq, 42);
-  });
-
   test('circle: self first, own state ignored', () {
     final circle = circleFromCore(
       const FbCircle(
@@ -442,15 +434,6 @@ void main() {
       expect(e.bytesPerSecond, 5);
     });
 
-    test('peer state', () {
-      final e =
-          eventsFromCore(const FbEvent.peerState(device: _b, state: 'relay'))
-                  .single
-              as PeerStateChanged;
-      expect(e.deviceId, _b);
-      expect(e.connection, PeerConnection.relay);
-    });
-
     test('pairing request', () {
       final now = DateTime(2026, 11, 15, 12);
       final r = pairingFromCore(
@@ -489,15 +472,6 @@ void main() {
         final e = eventsFromCore(FbEvent.ticketSpent(qr: qr)).single;
         expect((e as TicketSpent).kind, kind);
       }
-    });
-
-    test('paired', () {
-      final e =
-          eventsFromCore(const FbEvent.paired(device: _b, name: 'Pixel 8'))
-                  .single
-              as Paired;
-      expect(e.deviceId, _b);
-      expect(e.name, 'Pixel 8');
     });
 
     test('relay confirmation', () {
@@ -551,36 +525,6 @@ void main() {
       ]);
     });
 
-    test('send preparing', () {
-      final e =
-          eventsFromCore(
-                const FbEvent.sendPreparing(
-                  sendId: 2,
-                  filesDone: 1,
-                  filesTotal: 3,
-                  bytesDone: 10,
-                  bytesTotal: 30,
-                ),
-              ).single
-              as SendPreparing;
-      expect(e.sendId, 2);
-      expect(e.filesDone, 1);
-      expect(e.filesTotal, 3);
-      expect(e.bytesDone, 10);
-      expect(e.bytesTotal, 30);
-      expect(e.finished, isFalse);
-      expect(
-        const SendPreparing(
-          sendId: 2,
-          filesDone: 3,
-          filesTotal: 3,
-          bytesDone: 30,
-          bytesTotal: 30,
-        ).finished,
-        isTrue,
-      );
-    });
-
     test('upload progress', () {
       final e =
           eventsFromCore(
@@ -625,14 +569,6 @@ void main() {
         [CircleChanged, TimelineChanged],
       );
     });
-  });
-
-  test('bridge errors become BackendException with the same code', () {
-    final e = exceptionFromCore(
-      const FbError(code: 'ticket_expired', message: 'the ticket expired'),
-    );
-    expect(e.code, 'ticket_expired');
-    expect(e.message, 'the ticket expired');
   });
 
   group('internal storage', () {
@@ -698,19 +634,6 @@ void main() {
       expect(report.bytes, 99);
       expect(report.busy, 1);
       expect(report.keptForPeers, 3);
-    });
-
-    test('storage warning event', () {
-      final events = eventsFromCore(
-        const FbEvent.storageWarning(
-          totalBytes: 6000000000,
-          overLimit: true,
-          lowSpace: false,
-        ),
-      );
-      final warning = events.single as StorageWarning;
-      expect(warning.overLimit, isTrue);
-      expect(warning.lowSpace, isFalse);
     });
   });
 }

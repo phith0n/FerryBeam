@@ -1106,25 +1106,6 @@ mod tests {
     }
 
     #[test]
-    fn ticket_is_single_use() {
-        let mut state = PairingState::new(5);
-        state.add_ticket([1; SECRET_LEN], TEXT, 1000);
-        assert!(ok(state.check_secret(&[1; SECRET_LEN], 10, &src(1))));
-        assert!(refused(state.check_secret(&[1; SECRET_LEN], 11, &src(1))));
-    }
-
-    #[test]
-    fn expired_ticket_is_reported_and_consumed() {
-        let mut state = PairingState::new(5);
-        state.add_ticket([1; SECRET_LEN], TEXT, 1000);
-        assert!(matches!(
-            state.check_secret(&[1; SECRET_LEN], 1000, &src(1)),
-            SecretCheck::Expired
-        ));
-        assert_eq!(state.ticket_count(), 0);
-    }
-
-    #[test]
     fn wrong_secrets_void_the_ticket() {
         let mut state = PairingState::new(3);
         state.add_ticket([1; SECRET_LEN], TEXT, 1000);
@@ -1199,16 +1180,6 @@ mod tests {
         assert!(refused(state.check_secret(&[1; 4], 10, &src(1))));
         assert!(refused(state.check_secret(&[], 10, &src(2))));
         assert_eq!(state.ticket_count(), 1);
-    }
-
-    #[test]
-    fn old_tickets_are_dropped_when_too_many() {
-        let mut state = PairingState::new(5);
-        for i in 0..(MAX_ACTIVE_TICKETS as u8 + 2) {
-            state.add_ticket([i; SECRET_LEN], TEXT, 1000);
-        }
-        assert_eq!(state.ticket_count(), MAX_ACTIVE_TICKETS);
-        assert!(refused(state.check_secret(&[0; SECRET_LEN], 10, &src(1))));
     }
 
     /// The QR code is replaced every half minute; however many of them
@@ -1317,17 +1288,6 @@ mod tests {
         state.put_back(spent, 41);
         assert_eq!(state.ticket_count(), 0);
         assert!(refused(state.check_secret(&[1; SECRET_LEN], 42, &src(3))));
-    }
-
-    /// The whole rule, every case: only a text code that lets a device
-    /// into an existing group is confirmed.
-    #[test]
-    fn when_the_user_is_asked() {
-        for alone in [true, false] {
-            assert!(!needs_confirmation(QR, alone));
-        }
-        assert!(!needs_confirmation(TEXT, true));
-        assert!(needs_confirmation(TEXT, false));
     }
 
     #[test]

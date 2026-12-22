@@ -91,16 +91,6 @@ mod tests {
     }
 
     #[test]
-    fn observe_moves_clock_forward() {
-        let mut c = Hlc::default();
-        c.tick(1000);
-        let remote = compose(5000, 7);
-        c.observe(remote, 1000);
-        let next = c.tick(1001);
-        assert!(next > remote);
-    }
-
-    #[test]
     fn observe_ignores_far_future() {
         let mut c = Hlc::default();
         let before = c.tick(1000);

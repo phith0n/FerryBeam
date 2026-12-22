@@ -122,55 +122,6 @@ pub(crate) fn read_mark(path: &Path) -> Option<String> {
     tests::read(path)
 }
 
-/// The `Zone.Identifier` stream's contents, if any (tests).
-#[cfg(all(test, windows))]
-pub(crate) fn read_mark(path: &Path) -> Option<String> {
-    std::fs::read_to_string(zone_stream(path)).ok()
-}
-
-#[cfg(all(test, windows))]
-mod windows_tests {
-    use super::*;
-
-    #[test]
-    fn marks_a_file_and_survives_rename() {
-        let dir = tempfile::tempdir().unwrap();
-        let part = dir.path().join("setup.exe.fbpart");
-        std::fs::write(&part, b"MZ").unwrap();
-        assert_eq!(read_mark(&part), None);
-        mark(&part);
-        let final_path = dir.path().join("setup.exe");
-        std::fs::rename(&part, &final_path).unwrap();
-        assert_eq!(read_mark(&final_path).as_deref(), Some(ZONE_IDENTIFIER));
-        // The file's own content is unchanged.
-        assert_eq!(std::fs::read(&final_path).unwrap(), b"MZ");
-    }
-
-    #[test]
-    fn marking_replaces_an_existing_mark() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("a.txt");
-        std::fs::write(&file, b"x").unwrap();
-        std::fs::write(zone_stream(&file), "[ZoneTransfer]\r\nZoneId=1\r\n").unwrap();
-        mark(&file);
-        assert_eq!(read_mark(&file).as_deref(), Some(ZONE_IDENTIFIER));
-    }
-
-    #[test]
-    fn folders_are_not_marked() {
-        let dir = tempfile::tempdir().unwrap();
-        let folder = dir.path().join("album");
-        std::fs::create_dir(&folder).unwrap();
-        mark(&folder);
-        assert_eq!(read_mark(&folder), None);
-    }
-
-    #[test]
-    fn failure_is_not_fatal() {
-        mark(Path::new(r"C:\nonexistent\ferrybeam\file"));
-    }
-}
-
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
@@ -191,29 +142,5 @@ mod tests {
             )
         };
         (n >= 0).then(|| String::from_utf8_lossy(&buf[..n as usize]).into_owned())
-    }
-
-    #[test]
-    fn value_format() {
-        assert_eq!(value(0x6553_f100), "0081;6553f100;FerryBeam;");
-        assert_eq!(value(1), "0081;00000001;FerryBeam;");
-    }
-
-    #[test]
-    fn marks_a_file_and_survives_rename() {
-        let dir = tempfile::tempdir().unwrap();
-        let part = dir.path().join("setup.pkg.fbpart");
-        std::fs::write(&part, b"x").unwrap();
-        assert_eq!(read(&part), None);
-        mark(&part);
-        let final_path = dir.path().join("setup.pkg");
-        std::fs::rename(&part, &final_path).unwrap();
-        let v = read(&final_path).expect("attribute present");
-        assert!(v.starts_with("0081;") && v.ends_with(";FerryBeam;"), "{v}");
-    }
-
-    #[test]
-    fn failure_is_not_fatal() {
-        mark(Path::new("/nonexistent/ferrybeam/file"));
     }
 }

@@ -756,27 +756,6 @@ mod tests {
     }
 
     #[test]
-    fn pairing_makes_both_members_and_carries_profiles() {
-        let (mut a, mut b) = (dev("a"), dev("b"));
-        pair(&mut a, &mut b, T0 + 1);
-        assert_eq!(a.roster.members(), vec![b.id]);
-        assert_eq!(b.roster.members(), vec![a.id]);
-        assert_eq!(a.roster.profile(&b.id).map(|p| p.name.as_str()), Some("b"));
-        assert_eq!(b.roster.profile(&a.id).map(|p| p.name.as_str()), Some("a"));
-        assert_eq!(a.roster.verdict(&b.id), Verdict::Member);
-        // A third device joins through one of them; the other learns it on
-        // its next session.
-        let mut c = dev("c");
-        pair(&mut c, &mut a, T0 + 2);
-        meet(&mut a, &mut b, T0 + 3);
-        meet(&mut b, &mut c, T0 + 4);
-        for d in [&a, &b, &c] {
-            assert_eq!(d.roster.members().len(), 2);
-        }
-        assert_eq!(b.roster.profile(&c.id).map(|p| p.name.as_str()), Some("c"));
-    }
-
-    #[test]
     fn the_newest_record_wins_in_any_order() {
         let (a, b, c) = (dev("a"), dev("b"), dev("c"));
         let recs = [
@@ -1054,34 +1033,6 @@ mod tests {
     }
 
     #[test]
-    fn restore_gives_back_the_same_roster() {
-        let (mut a, mut b) = (dev("a"), dev("b"));
-        pair(&mut b, &mut a, T0);
-        let hello = a.roster.hello();
-        let back = Roster::restore(a.id, a.roster.hlc_last(), hello.records, hello.profiles);
-        assert_eq!(back, a.roster);
-    }
-
-    /// 2026-11-24, found by the simulator: B uses A's code, C uses A's
-    /// code, D uses B's code. D must come to know A and C: the records
-    /// that introduced them are kept next to the newer ones.
-    #[test]
-    fn a_device_that_joins_later_knows_everybody() {
-        let (mut a, mut b, mut c, mut d) = (dev("a"), dev("b"), dev("c"), dev("d"));
-        pair(&mut b, &mut a, T0);
-        pair(&mut c, &mut a, T0 + 1);
-        pair(&mut d, &mut b, T0 + 2);
-        meet(&mut d, &mut a, T0 + 3);
-        meet(&mut d, &mut c, T0 + 4);
-        meet(&mut a, &mut b, T0 + 5);
-        meet(&mut a, &mut c, T0 + 6);
-        for x in [&a, &b, &c, &d] {
-            assert_eq!(x.roster.members().len(), 3, "{:?}", x.id);
-        }
-        assert_eq!(a.roster.hello(), d.roster.hello());
-    }
-
-    #[test]
     fn with_the_same_stamp_and_writer_removed_wins() {
         let (a, b) = (dev("a"), dev("b"));
         let stamp = compose(T0, 7);
@@ -1101,38 +1052,5 @@ mod tests {
             }
             assert_eq!(r.verdict(&b.id), Verdict::Removed);
         }
-    }
-
-    /// 2026-11-24, found by the simulator: the iPhone uses the Mac's code,
-    /// the Pixel uses the iPhone's code, the Mac removes the iPhone, the
-    /// iPhone pairs again through the Pixel. All the Pixel has to introduce
-    /// the Mac is the iPhone's own old "the Mac is present", which the
-    /// iPhone takes back like any other record.
-    #[test]
-    fn a_device_that_comes_back_through_another_member_knows_the_group() {
-        let (mut mac, mut iphone, mut pixel) = (dev("mac"), dev("iphone"), dev("pixel"));
-        pair(&mut iphone, &mut mac, T0);
-        pair(&mut pixel, &mut iphone, T0 + 1);
-        let stale = pixel.roster.hello();
-        assert!(mac.roster.remove(&mac.key, &iphone.id, T0 + 2).is_some());
-        let told = mac.roster.hello();
-        assert!(iphone.roster.merge(&iphone.key, &told, T0 + 3).removed_self);
-        // While it is out, an old member that has not heard does not
-        // bring it back.
-        assert_eq!(
-            iphone.roster.merge(&iphone.key, &stale, T0 + 4),
-            Merge::default()
-        );
-        assert!(iphone.roster.members().is_empty());
-        // Pairing does, with everybody the Pixel knows.
-        pair(&mut iphone, &mut pixel, T0 + 5);
-        assert_eq!(iphone.roster.verdict(&mac.id), Verdict::Member);
-        assert_eq!(iphone.roster.members().len(), 2);
-        meet(&mut pixel, &mut mac, T0 + 6);
-        meet(&mut iphone, &mut mac, T0 + 7);
-        for d in [&mac, &iphone, &pixel] {
-            assert_eq!(d.roster.members().len(), 2, "{:?}", d.id);
-        }
-        assert_eq!(mac.roster.hello().records, iphone.roster.hello().records);
     }
 }

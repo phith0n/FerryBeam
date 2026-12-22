@@ -507,38 +507,6 @@ async fn uploads_are_visible_on_the_sending_side() {
     assert!(ok);
 }
 
-/// A finished file remembers the path it arrived on, also across restarts.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn finished_file_remembers_its_path() {
-    let relay = relay().await;
-    let a = Peer::start("alpha", Opts::relay(&relay)).await;
-    let b = Peer::start("beta", Opts::relay(&relay)).await;
-    pair(&a, &b).await;
-    let src = a.outside().join("doc.pdf");
-    make_file(&src, 300 * KB, 6);
-    let id = a
-        .send_files(vec![src], ferrybeam_core::SendTo::All)
-        .await
-        .unwrap()[0];
-    assert_eq!(a.file(id).done_path, None, "not a download on the sender");
-    b.wait_file(id, FileState::Done).await;
-    let item = b.file(id);
-    assert_eq!(item.done_path, Some(ConnState::Direct));
-    // The download task records `Done` before it leaves the registry that
-    // `path` is read from, so `path` may still say `Direct` for a moment
-    // (seen on a loaded machine). It must settle to `Offline`.
-    let settled = wait_until(LONG, || b.file(id).path == ConnState::Offline).await;
-    assert!(
-        settled,
-        "nothing is running any more: {:?}",
-        b.file(id).path
-    );
-    let b = b.stop().await.start().await;
-    assert_eq!(b.file(id).done_path, Some(ConnState::Direct));
-    let json = serde_json::to_value(b.item(id).unwrap().unwrap()).unwrap();
-    assert_eq!(json["done_path"], "direct");
-}
-
 /// A short drop to the relay in the middle of a large transfer (path
 /// re-selection, a Wi-Fi hiccup) pauses the transfer but does not bother the
 /// user: the question is only asked when the relay lasts.

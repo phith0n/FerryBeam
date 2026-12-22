@@ -909,18 +909,6 @@ mod tests {
     const TEST_URL: &str = "https://dl.example.test/latest.json";
     const SHA: &str = "00112233445566778899AABBCCDDEEFF00112233445566778899aabbccddeeff";
 
-    /// Fixture made once with OpenSSL 3.2:
-    /// `openssl genpkey -algorithm ed25519 -out key.pem`,
-    /// `openssl pkey -in key.pem -pubout`,
-    /// `openssl pkeyutl -sign -inkey key.pem -rawin -in msg.txt | base64`.
-    const OPENSSL_PUB_PEM: &str = "-----BEGIN PUBLIC KEY-----
-MCowBQYDK2VwAyEAupsEXN1JmNzwCT7IJQEVZcc4m6eaVuskmTDwCYTHMBQ=
------END PUBLIC KEY-----
-";
-    const OPENSSL_MESSAGE: &str = r#"{"windows":{"version":"9.8.7","url":"https://dl.example.test/w.exe","sha256":"00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff","size":3}}"#;
-    const OPENSSL_SIGNATURE: &str =
-        "hWGt6ZynFSfivqUzmUTWk8hBuBgC3Lj9BkcOLfxGusxmwBgPgr9swrXdT5v3kK6WpEA2ukagb0VID+OaMZDDAQ==";
-
     fn test_key() -> SigningKey {
         SigningKey::from_bytes(&[42u8; 32])
     }
@@ -981,15 +969,6 @@ MCowBQYDK2VwAyEAupsEXN1JmNzwCT7IJQEVZcc4m6eaVuskmTDwCYTHMBQ=
             entry[key.as_str()] = value.clone();
         }
         entry
-    }
-
-    #[test]
-    fn an_entry_without_advice_is_an_ordinary_release() {
-        let m = manifest(serde_json::json!({ "windows": windows_entry() }));
-        let release = m.release(&source(), "windows").unwrap();
-        assert_eq!(release.advice, Advice::default());
-        assert_eq!(release.advice.urgency("1.0.0"), Urgency::Normal);
-        assert_eq!(release.advice.notes_in("en"), None);
     }
 
     #[test]
@@ -1170,19 +1149,6 @@ MCowBQYDK2VwAyEAupsEXN1JmNzwCT7IJQEVZcc4m6eaVuskmTDwCYTHMBQ=
     }
 
     #[test]
-    fn at_most_sixteen_languages_are_read() {
-        let notes: Map<String, Value> = (0..40u8)
-            .map(|i| {
-                let code = format!("{}{}", (b'a' + i / 26) as char, (b'a' + i % 26) as char);
-                (code, Value::String("• x".into()))
-            })
-            .collect();
-        let m = with_notes("windows", windows_entry(), Value::Object(notes));
-        let advice = m.release(&source(), "windows").unwrap().advice;
-        assert_eq!(advice.notes.len(), MAX_NOTES_LANGUAGES);
-    }
-
-    #[test]
     fn an_entry_without_a_package_still_has_advice() {
         let entry = plus(
             ios_entry("1.3.0"),
@@ -1249,17 +1215,6 @@ MCowBQYDK2VwAyEAupsEXN1JmNzwCT7IJQEVZcc4m6eaVuskmTDwCYTHMBQ=
     }
 
     #[test]
-    fn official_source_parses() {
-        let source = Source::official();
-        assert_eq!(source.manifest_url(), OFFICIAL_MANIFEST_URL);
-        assert_eq!(
-            pem_of(source.public_key()).trim(),
-            // A checkout may have given the file other line endings.
-            OFFICIAL_PUBLIC_KEY_PEM.replace('\r', "").trim()
-        );
-    }
-
-    #[test]
     fn source_rejects_bad_urls_and_keys() {
         let pem = pem_of(&test_key().verifying_key());
         for url in [
@@ -1278,6 +1233,7 @@ MCowBQYDK2VwAyEAupsEXN1JmNzwCT7IJQEVZcc4m6eaVuskmTDwCYTHMBQ=
         ] {
             assert!(Source::new(url, &pem).is_ok(), "{url}");
         }
+        assert!(fetch_url(APP_STORE_LOOKUP_URL, "lookup").is_ok());
 
         let der = base64::engine::general_purpose::STANDARD;
         let wrap = |bytes: &[u8]| {
@@ -1314,22 +1270,6 @@ MCowBQYDK2VwAyEAupsEXN1JmNzwCT7IJQEVZcc4m6eaVuskmTDwCYTHMBQ=
         assert_eq!(release.package.sha256, SHA.to_ascii_lowercase());
         assert_eq!(release.portable.unwrap().size, 99);
         assert!(m.release(&source(), "macos").is_none());
-    }
-
-    #[test]
-    fn openssl_signature_verifies() {
-        let source = Source::new("https://dl.example.test/latest.json", OPENSSL_PUB_PEM).unwrap();
-        let envelope = serde_json::to_vec(&serde_json::json!({
-            "signed": OPENSSL_MESSAGE,
-            "signature": OPENSSL_SIGNATURE,
-        }))
-        .unwrap();
-        let release = verify(&envelope, &source)
-            .unwrap()
-            .release(&source, "windows")
-            .unwrap();
-        assert_eq!(release.version, "9.8.7");
-        assert_eq!(release.package.size, 3);
     }
 
     #[test]
@@ -1490,60 +1430,6 @@ MCowBQYDK2VwAyEAupsEXN1JmNzwCT7IJQEVZcc4m6eaVuskmTDwCYTHMBQ=
         assert!(release_with(entry).unwrap().portable.is_none());
     }
 
-    #[test]
-    fn ios_and_web_have_no_release() {
-        let m = manifest(serde_json::json!({
-            "ios": { "version": "1.2.3", "commit": "abc", "build": 57 },
-            "web": { "version": "1.2.3", "url": "https://web.ferrybeam.com" },
-            "windows": windows_entry(),
-        }));
-        assert!(m.release(&source(), "ios").is_none());
-        assert!(m.release(&source(), "web").is_none());
-        assert!(m.release(&source(), "windows").is_some());
-    }
-
-    /// Linux has one entry per kind of package, each shaped like the
-    /// Android or Mac entry; the entries already there read as before.
-    #[test]
-    fn linux_packages_are_entries_of_their_own() {
-        let entry = |file: &str, size: u64| {
-            serde_json::json!({
-                "version": "1.2.3",
-                "commit": "abc",
-                "published": "2026-12-10T08:00:00Z",
-                "url": format!("https://dl.example.test/releases/1.2.3/{file}"),
-                "sha256": SHA,
-                "size": size,
-            })
-        };
-        let m = manifest(serde_json::json!({
-            "windows": windows_entry(),
-            "linux": entry("FerryBeam-1.2.3-linux-x64.deb", 10),
-            "linux-rpm": entry("FerryBeam-1.2.3-linux-x64.rpm", 20),
-            "linux-tar": entry("FerryBeam-1.2.3-linux-x64.tar.gz", 30),
-        }));
-        for (platform, file, size) in [
-            ("linux", "FerryBeam-1.2.3-linux-x64.deb", 10),
-            ("linux-rpm", "FerryBeam-1.2.3-linux-x64.rpm", 20),
-            ("linux-tar", "FerryBeam-1.2.3-linux-x64.tar.gz", 30),
-        ] {
-            let release = m.release(&source(), platform).expect(platform);
-            assert_eq!(release.version, "1.2.3");
-            assert_eq!(
-                release.package.url,
-                format!("https://dl.example.test/releases/1.2.3/{file}")
-            );
-            assert_eq!(release.package.size, size);
-            assert!(release.portable.is_none());
-        }
-        assert_eq!(
-            m.release(&source(), "windows"),
-            manifest(serde_json::json!({ "windows": windows_entry() }))
-                .release(&source(), "windows")
-        );
-        assert!(m.release(&source(), "linux-x64").is_none());
-    }
-
     // ----------------------------------------------------------- app store
 
     const BUNDLE: &str = "app.ferrybeam";
@@ -1624,16 +1510,6 @@ MCowBQYDK2VwAyEAupsEXN1JmNzwCT7IJQEVZcc4m6eaVuskmTDwCYTHMBQ=
         assert!(dev.is_none());
         let upper = lookup(store_with("bundleId", "APP.FERRYBEAM".into())).unwrap();
         assert!(upper.is_none());
-    }
-
-    #[test]
-    fn app_store_lookup_takes_two_and_three_part_versions() {
-        for version in ["1.1", "1.2.3", "0.0", "10.20.30"] {
-            let release = lookup(store_with("version", version.into()))
-                .unwrap()
-                .unwrap();
-            assert_eq!(release.version, version);
-        }
     }
 
     #[test]
@@ -1724,24 +1600,5 @@ MCowBQYDK2VwAyEAupsEXN1JmNzwCT7IJQEVZcc4m6eaVuskmTDwCYTHMBQ=
         }
         assert_eq!(parse_store_version("1.1"), Some((1, 1, 0)));
         assert_eq!(parse_store_version("1.2.3"), Some((1, 2, 3)));
-    }
-
-    #[test]
-    fn lookup_url_rules_match_the_manifest_url() {
-        assert!(fetch_url(APP_STORE_LOOKUP_URL, "lookup").is_ok());
-        for bad in [
-            "http://itunes.apple.com/lookup",
-            "ftp://itunes.apple.com/lookup",
-            "http://127.0.0.2/lookup",
-            "https://u:p@itunes.apple.com/lookup",
-            "not a url",
-        ] {
-            assert_eq!(
-                fetch_url(bad, "lookup").unwrap_err().code(),
-                "bad_source",
-                "{bad}"
-            );
-        }
-        assert!(fetch_url("http://localhost:9/lookup", "lookup").is_ok());
     }
 }

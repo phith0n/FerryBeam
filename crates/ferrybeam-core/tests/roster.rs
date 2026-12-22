@@ -1,7 +1,8 @@
 //! The device roster end to end: one test per guarantee ("Guarantees" in
-//! `docs/architecture/membership.md`), over real connections. (The merge
-//! rules themselves are tested in `src/roster.rs`, the same situations
-//! through the database in `src/store_tests.rs`.)
+//! `docs/architecture/membership.md`), over real connections. (Guarantee 2,
+//! convergence, is in `pairing_sync.rs`. The merge rules themselves are
+//! tested in `src/roster.rs`, the same situations through the database in
+//! `src/store_tests.rs`.)
 
 // Tests use the system directly (see `clippy.toml`).
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
@@ -56,33 +57,6 @@ async fn g1_pairing_always_succeeds() {
     for p in [&a, &b, &c, &d] {
         assert_eq!(p.member_count(), 4, "{}", p.name);
     }
-}
-
-/// Guarantee 2: devices that exchanged rosters (directly or through
-/// another device) hold the same one.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn g2_three_devices_converge() {
-    let relay = relay().await;
-    let a = Peer::start("alpha", Opts::relay(&relay)).await;
-    let b = Peer::start("beta", Opts::relay(&relay)).await;
-    let c = Peer::start("gamma", Opts::relay(&relay)).await;
-    pair(&a, &b).await;
-    // Gamma joins through beta; alpha hears of it from either.
-    pair(&b, &c).await;
-    c.rename("gamma renamed").unwrap();
-    synced(&[&a, &b, &c]).await;
-    let same = wait_until(LONG, || {
-        let r = a.debug_roster();
-        b.debug_roster() == r && c.debug_roster() == r
-    })
-    .await;
-    assert!(same, "the rosters differ");
-    assert!(a
-        .circle()
-        .unwrap()
-        .members
-        .iter()
-        .any(|m| m.name == "gamma renamed"));
 }
 
 async fn raw_endpoint(relay: &Relay, secret: iroh::SecretKey) -> Endpoint {

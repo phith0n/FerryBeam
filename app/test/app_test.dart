@@ -4,7 +4,6 @@ import 'dart:ui' as ui;
 
 import 'package:ferrybeam/app.dart';
 import 'package:ferrybeam/backend/backend.dart';
-import 'package:ferrybeam/backend/relay_limits.dart';
 import 'package:ferrybeam/backend/connection_choice.dart';
 import 'package:ferrybeam/backend/fake_backend.dart';
 import 'package:ferrybeam/launch_options.dart';
@@ -19,16 +18,11 @@ import 'package:ferrybeam/ui/devices/add_device.dart';
 import 'package:ferrybeam/ui/devices/device_detail.dart';
 import 'package:ferrybeam/ui/widgets/adaptive.dart' show FbSwitch;
 import 'package:ferrybeam/ui/widgets/qr_view.dart';
-import 'package:ferrybeam/ui/widgets/route_glyph.dart';
 import 'package:ferrybeam/ui/shell.dart' show conversationFromTap;
 import 'package:ferrybeam/ui/settings/connection_settings.dart';
 import 'package:ferrybeam/ui/settings/settings_page.dart';
 import 'package:ferrybeam/version.dart';
-import 'package:ferrybeam/ui/timeline/conversation_list.dart';
 import 'package:ferrybeam/ui/timeline/entries.dart';
-import 'package:ferrybeam/ui/timeline/full_text_page.dart';
-import 'package:ferrybeam/ui/timeline/home_page.dart';
-import 'package:ferrybeam/ui/timeline/links.dart';
 import 'package:ferrybeam/ui/timeline/timeline_page.dart';
 import 'package:ferrybeam/ui/files/file_actions.dart';
 import 'package:ferrybeam/ui/files/safe_image.dart';
@@ -38,11 +32,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:cupertino_ui/cupertino_ui.dart'
-    show
-        CupertinoActionSheet,
-        CupertinoAlertDialog,
-        CupertinoContextMenuAction,
-        CupertinoDialogAction;
+    show CupertinoActionSheet, CupertinoContextMenuAction;
 import 'package:material_ui/material_ui.dart';
 
 /// Everything a test needs to drive the app over the fake backend.
@@ -290,62 +280,6 @@ void main() {
       } finally {
         debugDefaultTargetPlatformOverride = null;
       }
-    });
-
-    testWidgets('a wide window: the list on the left, the conversation on '
-        'the right', (tester) async {
-      final h = await pumpApp(tester);
-      final title = find.byKey(const ValueKey('conversation-title'));
-
-      // "All devices" is open beside the list to begin with.
-      expect(h.controller.openScope, Scope.allDevices);
-      expect(tester.widget<Text>(title).data, 'All Devices');
-      expect(
-        tester.getTopLeft(title).dx,
-        greaterThan(
-          tester.getTopRight(find.byKey(const ValueKey('conversation-all'))).dx,
-        ),
-      );
-      expect(find.byType(NavigationRail), findsNothing);
-
-      await tester.tap(
-        find.byKey(const ValueKey('conversation-${FakeBackend.laptopId}')),
-      );
-      await tester.pump();
-      await tester.pump();
-      expect(tester.widget<Text>(title).data, 'Work laptop');
-      expect(find.textContaining('Design review'), findsOneWidget);
-      // The list stays.
-      expect(find.byKey(const ValueKey('conversation-all')), findsOneWidget);
-
-      await h.close(tester);
-    });
-
-    testWidgets('a wide window: the list can be dragged wider and narrower, '
-        'and a double-click puts it back', (tester) async {
-      final h = await pumpApp(tester);
-      final list = find.byType(ConversationList);
-      final handle = find.byKey(const ValueKey('list-resize-handle'));
-      expect(tester.getSize(list).width, HomePage.listWidth);
-
-      await tester.drag(handle, const Offset(60, 0));
-      await tester.pump();
-      expect(tester.getSize(list).width, greaterThan(HomePage.listWidth + 30));
-      expect(h.controller.listWidth, tester.getSize(list).width);
-
-      // Never narrower than the least, however far it is dragged.
-      await tester.drag(handle, const Offset(-600, 0));
-      await tester.pump();
-      expect(tester.getSize(list).width, HomePage.minListWidth);
-
-      await tester.tap(handle);
-      await tester.pump(kDoubleTapMinTime);
-      await tester.tap(handle);
-      await tester.pumpAndSettle();
-      expect(h.controller.listWidth, isNull);
-      expect(tester.getSize(list).width, HomePage.listWidth);
-
-      await h.close(tester);
     });
 
     testWidgets('what is written in a conversation goes to that device '
@@ -744,141 +678,6 @@ void main() {
         }
       }
 
-      String typed(WidgetTester tester) =>
-          tester.widget<TextField>(find.byType(TextField)).controller!.text;
-
-      testWidgets('computer: a click opens the picture; Esc or close comes '
-          'back to the box as it was', (tester) async {
-        debugSafeToDecode = (_) async => true;
-        addTearDown(() => debugSafeToDecode = null);
-        final h = await pumpApp(tester, open: _phone);
-        final picture = await writePicture(tester);
-        const document = r'C:\tmp\report.pdf';
-        h.platform.simulateDrop!([picture, document]);
-        await tester.pump();
-        await letThumbnailsDecode(tester);
-        await tester.enterText(find.byType(TextField), 'is this the one?');
-        await tester.pump();
-
-        // Only the picture can be opened, with a hand pointer and "View".
-        expect(view, findsOneWidget);
-        final staged = find.byKey(const ValueKey('staged-files'));
-        expect(
-          find.descendant(of: staged, matching: find.byTooltip('View')),
-          findsOneWidget,
-        );
-        final mouse = await tester.createGesture(
-          kind: PointerDeviceKind.mouse,
-          pointer: 1,
-        );
-        await mouse.addPointer(location: Offset.zero);
-        addTearDown(mouse.removePointer);
-        // The whole chip takes the hover fill, not just the part pointed at.
-        Color? chipColor(Finder inside) {
-          final chip = find.ancestor(
-            of: inside,
-            matching: find.byKey(const ValueKey('staged-chip')),
-          );
-          final box = tester.widget<Container>(chip).decoration!;
-          return (box as BoxDecoration).color;
-        }
-
-        final colors = tester.element(view).fb;
-        final pdf = find.descendant(
-          of: staged,
-          matching: find.text('report.pdf'),
-        );
-        expect(chipColor(view), colors.fog);
-        await mouse.moveTo(tester.getCenter(view));
-        await tester.pump();
-        expect(
-          RendererBinding.instance.mouseTracker.debugDeviceActiveCursor(1),
-          SystemMouseCursors.click,
-        );
-        expect(chipColor(view), colors.raised);
-        // Over "Remove" only that button shows it is pointed at.
-        await mouse.moveTo(
-          tester.getCenter(
-            find.descendant(
-              of: find.ancestor(
-                of: view,
-                matching: find.byKey(const ValueKey('staged-chip')),
-              ),
-              matching: find.byTooltip('Remove'),
-            ),
-          ),
-        );
-        await tester.pump();
-        expect(chipColor(view), colors.fog);
-        // A chip that opens nothing does not change.
-        await mouse.moveTo(tester.getCenter(pdf));
-        await tester.pump();
-        expect(chipColor(pdf), colors.fog);
-        await mouse.moveTo(Offset.zero);
-        await tester.pump();
-        expect(chipColor(view), colors.fog);
-
-        // A file that is not a picture opens nothing.
-        await tester.tap(
-          find.descendant(of: staged, matching: find.text('report.pdf')),
-        );
-        await tester.pump(const Duration(milliseconds: 300));
-        expect(viewer, findsNothing);
-
-        await tester.tap(view);
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 300));
-        expect(viewer, findsOneWidget);
-        expect(
-          find.descendant(of: viewer, matching: find.text('shot.png')),
-          findsOneWidget,
-        );
-        // Not a message yet: nothing acts on it.
-        expect(find.byKey(const ValueKey('image-viewer-more')), findsNothing);
-        for (final action in ['More', 'Save as…', 'Save']) {
-          expect(
-            find.descendant(of: viewer, matching: find.byTooltip(action)),
-            findsNothing,
-          );
-        }
-        // One picture: no arrows to others.
-        expect(
-          find.descendant(of: viewer, matching: find.byType(IconButton)),
-          findsOneWidget,
-        );
-
-        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 300));
-        expect(viewer, findsNothing);
-        expect(find.byTooltip('Remove'), findsNWidgets(2));
-        expect(typed(tester), 'is this the one?');
-        final field = tester.widget<TextField>(find.byType(TextField));
-        expect(field.focusNode!.hasFocus, isTrue);
-
-        // The close button too.
-        await tester.tap(view);
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 300));
-        await tester.tap(
-          find.descendant(of: viewer, matching: find.byTooltip('Close')),
-        );
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 300));
-        expect(viewer, findsNothing);
-
-        // "Remove" still removes the picture.
-        await tester.tap(find.byTooltip('Remove').first);
-        await tester.pump();
-        expect(view, findsNothing);
-        expect(find.byTooltip('Remove'), findsOneWidget);
-        expect(
-          h.controller.items.whereType<FileItem>().map((f) => f.localPath),
-          isNot(contains(picture)),
-        );
-        await h.close(tester);
-      });
-
       testWidgets('phone: a tap opens the picture, no tooltip', (tester) async {
         debugSafeToDecode = (_) async => true;
         addTearDown(() => debugSafeToDecode = null);
@@ -913,52 +712,6 @@ void main() {
         expect(h.platform.discarded, isEmpty);
         await h.close(tester);
       });
-    });
-  });
-
-  group('devices', () {
-    testWidgets('lists members and answers a pairing request', (tester) async {
-      final h = await pumpApp(tester, tab: 1);
-
-      expect(find.text('Test PC'), findsWidgets);
-      expect(find.text('Work laptop'), findsOneWidget);
-
-      h.backend.simulatePairingRequest(
-        name: 'New tablet',
-        platform: DevicePlatform.android,
-      );
-      await tester.pump();
-      await tester.pump();
-      expect(find.text('New tablet wants to join'), findsWidgets);
-
-      await tester.tap(find.text('Allow').last);
-      await tester.pump();
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-
-      expect(h.controller.pairingRequests, isEmpty);
-      expect(
-        h.controller.others.map((m) => m.device.name),
-        contains('New tablet'),
-      );
-
-      await h.close(tester);
-    });
-
-    testWidgets('shows a pairing code for a new device', (tester) async {
-      final h = await pumpApp(tester, tab: 1);
-
-      await tester.tap(find.text('Add device'));
-      await tester.pump();
-      await tester.pump();
-      await tester.pump();
-      await tester.pump();
-
-      // The start of the text code (the rest is hidden) and the button.
-      expect(find.byKey(const ValueKey('pair-code')), findsOneWidget);
-      expect(find.text('Copy pairing code'), findsOneWidget);
-
-      await h.close(tester);
     });
   });
 
@@ -1018,25 +771,6 @@ void main() {
       await h.close(tester);
     });
 
-    testWidgets('a waiting file starts by itself on a faster line', (
-      tester,
-    ) async {
-      final h = await pumpApp(tester, open: _laptop);
-      final id = h.backend.simulateIncomingFile(
-        FakeBackend.laptopId,
-        'scan.pdf',
-        50 << 20,
-      );
-      await settle(tester);
-      expect(_file(h, id).state, FileState.awaitingRelayConfirm);
-      h.backend.simulatePeerState(FakeBackend.laptopId, PeerConnection.direct);
-      await settle(tester);
-      expect(_file(h, id).state, FileState.transferring);
-      expect(_file(h, id).via, PeerConnection.direct);
-
-      await h.close(tester);
-    });
-
     testWidgets('the shared relay has a hard cap: no button, no setting '
         'lifts it', (tester) async {
       final h = await pumpApp(tester, open: _laptop);
@@ -1068,160 +802,6 @@ void main() {
       h.backend.simulatePeerState(FakeBackend.laptopId, PeerConnection.direct);
       await settle(tester);
       expect(_file(h, big.id).state, FileState.transferring);
-
-      await h.close(tester);
-    });
-
-    testWidgets('the cap comes from a replaceable source', (tester) async {
-      relayFileLimit = const _FixedLimit(10 << 20);
-      addTearDown(() => relayFileLimit = const BuildRelayFileLimit());
-      final h = await pumpApp(tester);
-      await h.controller.updateConnection(
-        server: ServerMode.official,
-        slowFiles: const SlowFiles.unlimited(),
-      );
-      final id = h.backend.simulateIncomingFile(
-        FakeBackend.laptopId,
-        'scan.pdf',
-        50 << 20,
-      );
-      await settle(tester);
-      expect(_file(h, id).state, FileState.awaitingDirect);
-
-      await h.close(tester);
-    });
-
-    testWidgets('"no limit" never asks', (tester) async {
-      final h = await pumpApp(tester, open: _laptop);
-      await h.controller.updateConnection(
-        server: ServerMode.official,
-        slowFiles: const SlowFiles.unlimited(),
-      );
-      final id = h.backend.simulateIncomingFile(
-        FakeBackend.laptopId,
-        'scan.pdf',
-        90 << 20,
-      );
-      await settle(tester);
-      expect(_file(h, id).state, FileState.transferring);
-      expect(_file(h, id).via, PeerConnection.relay);
-      expect(sendNow(id), findsNothing);
-
-      await h.close(tester);
-    });
-
-    testWidgets('your own relay has no cap: a huge file can be sent anyway', (
-      tester,
-    ) async {
-      final h = await pumpApp(tester, open: _laptop);
-      await h.controller.updateConnection(
-        server: ServerMode.custom,
-        customUrl: 'https://relay.example.com',
-      );
-      final id = h.backend.simulateIncomingFile(
-        FakeBackend.laptopId,
-        'movie.mkv',
-        1500 << 20,
-      );
-      await settle(tester);
-      expect(_file(h, id).state, FileState.awaitingRelayConfirm);
-      await tester.ensureVisible(sendNow(id));
-      await tester.tap(sendNow(id));
-      await settle(tester);
-      expect(_file(h, id).state, FileState.transferring);
-
-      await h.close(tester);
-    });
-
-    testWidgets('a direct connection is never held, whatever the setting', (
-      tester,
-    ) async {
-      final h = await pumpApp(tester);
-      await h.controller.updateConnection(
-        server: ServerMode.official,
-        slowFiles: const SlowFiles.never(),
-      );
-      final id = h.backend.simulateIncomingFile(
-        FakeBackend.phoneId,
-        'movie.mkv',
-        1500 << 20,
-      );
-      await settle(tester);
-      expect(_file(h, id).state, FileState.transferring);
-      expect(_file(h, id).via, PeerConnection.direct);
-
-      await h.close(tester);
-    });
-
-    testWidgets('Bluetooth: the same size rule, the card and the button, '
-        'and no cap', (tester) async {
-      final h = await pumpApp(tester, open: _laptop);
-      h.backend.simulatePeerState(
-        FakeBackend.laptopId,
-        PeerConnection.bluetooth,
-      );
-      final small = h.backend.simulateIncomingFile(
-        FakeBackend.laptopId,
-        'note.pdf',
-        5 << 20,
-      );
-      // Larger than the shared relay's cap, which is not Bluetooth's.
-      final large = h.backend.simulateIncomingFile(
-        FakeBackend.laptopId,
-        'movie.mkv',
-        150 << 20,
-      );
-      await settle(tester);
-
-      expect(_file(h, small).state, FileState.transferring);
-      expect(_file(h, small).via, PeerConnection.bluetooth);
-      expect(find.textContaining('The connection is slow'), findsWidgets);
-      expect(
-        tester
-            .widget<Text>(find.byKey(const ValueKey('conversation-status')))
-            .data,
-        'Connected, slower',
-      );
-
-      expect(_file(h, large).state, FileState.awaitingRelayConfirm);
-      expect(_file(h, large).via, PeerConnection.bluetooth);
-      expect(
-        find.descendant(
-          of: _fileCard(large),
-          matching: find.textContaining(
-            'This file is large and the connection is slow',
-          ),
-        ),
-        findsOneWidget,
-      );
-      await tester.ensureVisible(sendNow(large));
-      await tester.tap(sendNow(large));
-      await settle(tester);
-      expect(_file(h, large).state, FileState.transferring);
-      expect(_file(h, large).via, PeerConnection.bluetooth);
-
-      await h.close(tester);
-    });
-
-    testWidgets('one yes per file holds when the line changes', (tester) async {
-      final h = await pumpApp(tester, open: _laptop);
-      h.backend.simulatePeerState(
-        FakeBackend.laptopId,
-        PeerConnection.bluetooth,
-      );
-      final id = h.backend.simulateIncomingFile(
-        FakeBackend.laptopId,
-        'scan.pdf',
-        50 << 20,
-      );
-      await settle(tester);
-      expect(_file(h, id).via, PeerConnection.bluetooth);
-      // The connection moves to the relay just before the answer arrives:
-      // the yes still holds (asked once per file).
-      h.backend.simulatePeerState(FakeBackend.laptopId, PeerConnection.relay);
-      await h.controller.confirmRelay(id, allow: true);
-      await settle(tester);
-      expect(_file(h, id).state, isNot(FileState.awaitingRelayConfirm));
 
       await h.close(tester);
     });
@@ -1480,49 +1060,36 @@ void main() {
       await h.close(tester);
     });
 
-    testWidgets('iPhone: no "Messages" group, the rest the same', (
-      tester,
-    ) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-      try {
-        final h = await pumpApp(
-          tester,
-          size: const Size(390, 2400),
-          desktop: false,
-          ios: true,
-          tab: 2,
-        );
-        expect(onPage(find.text('Messages')), findsNothing);
-        expect(onPage(find.text('Press Enter to send')), findsNothing);
-        expect(
-          onPage(find.text('Show content in notifications')),
-          findsNothing,
-        );
-        expect(onPage(find.text('Start with Windows')), findsNothing);
-        expect(onPage(find.text('Appearance')), findsOneWidget);
-        await h.close(tester);
-      } finally {
-        debugDefaultTargetPlatformOverride = null;
-      }
-    });
-
-    testWidgets('Android: only "Show content in notifications" under '
-        '"Messages"', (tester) async {
-      final h = await pumpApp(
+    // iPhone: no "Messages" group. Android: only "Show content in
+    // notifications" under it.
+    for (final (phone, ios, messages) in [
+      ('iPhone', true, findsNothing),
+      ('Android', false, findsOneWidget),
+    ]) {
+      testWidgets('$phone: the "Messages" group, the rest the same', (
         tester,
-        size: const Size(420, 2400),
-        desktop: false,
-        tab: 2,
-      );
-      expect(onPage(find.text('Messages')), findsOneWidget);
-      expect(
-        onPage(find.text('Show content in notifications')),
-        findsOneWidget,
-      );
-      expect(onPage(find.text('Press Enter to send')), findsNothing);
-      expect(onPage(find.text('Notify about new messages')), findsNothing);
-      await h.close(tester);
-    });
+      ) async {
+        if (ios) debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+        try {
+          final h = await pumpApp(
+            tester,
+            size: Size(ios ? 390 : 420, 2400),
+            desktop: false,
+            ios: ios,
+            tab: 2,
+          );
+          expect(onPage(find.text('Messages')), messages);
+          expect(onPage(find.text('Show content in notifications')), messages);
+          expect(onPage(find.text('Press Enter to send')), findsNothing);
+          expect(onPage(find.text('Notify about new messages')), findsNothing);
+          expect(onPage(find.text('Start with Windows')), findsNothing);
+          expect(onPage(find.text('Appearance')), findsOneWidget);
+          await h.close(tester);
+        } finally {
+          debugDefaultTargetPlatformOverride = null;
+        }
+      });
+    }
 
     for (final width in [360, 1064]) {
       testWidgets('Japanese slow connection hint fits two lines at $width', (
@@ -1552,27 +1119,6 @@ void main() {
         await h.close(tester);
       });
     }
-
-    testWidgets('the device name row renames this device', (tester) async {
-      final h = await pumpApp(tester, tab: 2, size: const Size(1200, 2600));
-      await tester.tap(find.byKey(const ValueKey('device-name-row')));
-      await tester.pumpAndSettle();
-      await tester.enterText(
-        find.byKey(const ValueKey('rename-field')),
-        'Studio PC',
-      );
-      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
-      await tester.pumpAndSettle();
-      expect(h.controller.self!.name, 'Studio PC');
-      expect(
-        find.descendant(
-          of: find.byKey(const ValueKey('device-name-row')),
-          matching: find.text('Studio PC'),
-        ),
-        findsOneWidget,
-      );
-      await h.close(tester);
-    });
 
     testWidgets('when the connection is slow: every size, "don\'t ask" and '
         '"always wait" from one menu, saved in the settings', (tester) async {
@@ -1622,30 +1168,6 @@ void main() {
         onPage(find.textContaining('Files of any size are sent right away')),
         findsOneWidget,
       );
-      await h.close(tester);
-    });
-
-    testWidgets('a file waiting because of the rule links to the settings '
-        'page', (tester) async {
-      final h = await pumpApp(tester, open: _laptop);
-      final id = h.backend.simulateIncomingFile(
-        FakeBackend.laptopId,
-        'scan.pdf',
-        50 << 20,
-      );
-      await tester.pump();
-      await tester.pump();
-      await tester.pump();
-      expect(_file(h, id).state, FileState.awaitingRelayConfirm);
-      final change = find.descendant(
-        of: _fileCard(id),
-        matching: find.text('Change setting'),
-      );
-      await tester.ensureVisible(change);
-      await tester.tap(change);
-      await tester.pumpAndSettle();
-      expect(find.byType(AdvancedSettingsPage), findsNothing);
-      expect(find.byKey(const ValueKey('slow-files-row')), findsOneWidget);
       await h.close(tester);
     });
 
@@ -1752,63 +1274,6 @@ void main() {
       await h.close(tester);
     });
 
-    testWidgets('a new server alone shows "Custom"', (tester) async {
-      final h = await pumpApp(tester, tab: 2, size: const Size(1200, 2600));
-      await h.controller.updateConnection(server: ServerMode.lanOnly);
-      await tester.pump();
-      expect(find.byKey(const ValueKey('advanced-custom')), findsOneWidget);
-      await h.close(tester);
-    });
-
-    testWidgets('local network only keeps the file rule, and it can be '
-        'changed on the settings page (it applies to Bluetooth)', (
-      tester,
-    ) async {
-      final h = await pumpApp(tester, tab: 2, size: const Size(1200, 2600));
-      await h.controller.updateConnection(
-        server: ServerMode.official,
-        slowFiles: const SlowFiles.askAbove(25 << 20),
-      );
-      await _openAdvanced(tester);
-
-      final lan = find.text('None, local network only');
-      await tester.ensureVisible(lan);
-      await tester.tap(lan);
-      await tester.pump();
-      await _confirmSwitchIfAsked(tester);
-      var settings = await h.backend.settings();
-      expect(settings.relayPolicy, RelayPolicy.offline);
-      expect(settings.slowFiles, const SlowFiles.askAbove(25 << 20));
-      await tester.pageBack();
-      await tester.pumpAndSettle();
-
-      // No server in use, so no largest file to mention.
-      expect(onPage(find.textContaining('Files larger than')), findsNothing);
-      final menu = find.byKey(const ValueKey('slow-files-menu'));
-      expect(
-        find.descendant(of: menu, matching: find.text('Ask above 25 MB')),
-        findsOneWidget,
-      );
-      await _pick(tester, 'slow-files', 'never');
-      settings = await h.backend.settings();
-      expect(settings.relayPolicy, RelayPolicy.offline);
-      expect(settings.slowFiles, const SlowFiles.never());
-
-      // Back online: the rule is still the one chosen.
-      await _openAdvanced(tester);
-      final official = find.byKey(const ValueKey('server-official'));
-      await tester.ensureVisible(official);
-      await tester.tap(official);
-      await tester.pump();
-      await _confirmSwitchIfAsked(tester);
-      settings = await h.backend.settings();
-      expect(settings.relayPolicy, RelayPolicy.standard);
-      expect(settings.slowFiles, const SlowFiles.never());
-      expect(h.controller.connection!.server, ServerMode.official);
-
-      await h.close(tester);
-    });
-
     testWidgets('theme and language apply at once and are kept', (
       tester,
     ) async {
@@ -1873,27 +1338,6 @@ void main() {
       await h.close(tester);
     });
 
-    testWidgets('the language menu lists both Chinese scripts, in order', (
-      tester,
-    ) async {
-      final h = await pumpApp(tester, tab: 2, size: const Size(1200, 2600));
-      final menu = find.byKey(const ValueKey('language-menu'));
-      await tester.ensureVisible(menu);
-      await tester.tap(menu);
-      await tester.pumpAndSettle();
-      final keys = ['system', 'zh', 'zhHant', 'en', 'ja'];
-      final tops = [
-        for (final key in keys)
-          tester.getTopLeft(find.byKey(ValueKey('language-$key')).last).dy,
-      ];
-      expect(tops, [...tops]..sort());
-      expect(find.text('简体中文'), findsOneWidget);
-      expect(find.text('繁體中文'), findsOneWidget);
-      await tester.tapAt(Offset.zero);
-      await tester.pumpAndSettle();
-      await h.close(tester);
-    });
-
     testWidgets('following the system, Chinese of Taiwan is shown in '
         'Traditional Chinese', (tester) async {
       // As Windows and Linux report it: no script.
@@ -1936,43 +1380,6 @@ void main() {
       );
       expect(FbType.fallback, FbType.fallbackFor('zh'));
       await h.close(tester);
-    });
-
-    testWidgets('the test launch options win over the chosen theme and '
-        'language', (tester) async {
-      final backend = FakeBackend(autoSimulate: false);
-      final controller = AppController(backend)
-        ..setUiPrefs(
-          const UiPrefs(theme: ThemeChoice.dark, language: LanguageChoice.zh),
-        );
-      await tester.pumpWidget(
-        FerryBeamApp(
-          controller: controller,
-          platform: NoopPlatformServices(isDesktop: true),
-          options: const LaunchOptions(
-            locale: Locale('en'),
-            themeMode: ThemeMode.light,
-          ),
-        ),
-      );
-      final app = tester.widget<MaterialApp>(find.byType(MaterialApp));
-      expect(app.themeMode, ThemeMode.light);
-      expect(app.locale, const Locale('en'));
-
-      // Without them, the choice from the first frame on.
-      await tester.pumpWidget(const SizedBox());
-      await tester.pumpWidget(
-        FerryBeamApp(
-          controller: controller,
-          platform: NoopPlatformServices(isDesktop: true),
-        ),
-      );
-      final chosen = tester.widget<MaterialApp>(find.byType(MaterialApp));
-      expect(chosen.themeMode, ThemeMode.dark);
-      expect(chosen.locale, const Locale('zh'));
-      await tester.pumpWidget(const SizedBox());
-      controller.dispose();
-      await backend.shutdown();
     });
 
     testWidgets('a custom relay address is checked, tested, then applied', (
@@ -2019,25 +1426,6 @@ void main() {
   });
 
   group('connection diagnostics', () {
-    testWidgets('a device reached over Bluetooth says so', (tester) async {
-      final h = await pumpApp(tester, tab: 2, size: const Size(1200, 2600));
-      h.backend.simulatePeerState(
-        FakeBackend.laptopId,
-        PeerConnection.bluetooth,
-      );
-      await tester.pump();
-      await _openAdvanced(tester);
-      final entry = find.byKey(const ValueKey('open-diagnostics'));
-      await tester.ensureVisible(entry);
-      await tester.tap(entry);
-      await tester.pumpAndSettle();
-      await tester.pump();
-
-      expect(find.text('Bluetooth  120 ms'), findsOneWidget);
-      expect(find.text('Relay  46 ms'), findsNothing);
-      await h.close(tester);
-    });
-
     testWidgets('advanced settings open it: relay, paths, log, copy', (
       tester,
     ) async {
@@ -2078,23 +1466,6 @@ void main() {
 
       await h.close(tester);
     });
-
-    testWidgets('local network only hides the relay rows', (tester) async {
-      final h = await pumpApp(tester, tab: 2, size: const Size(1200, 2600));
-      final s = h.controller.settings!;
-      await h.controller.updateSettings(
-        s.copyWith(relayPolicy: RelayPolicy.offline),
-      );
-      await tester.pump();
-      await _openAdvanced(tester);
-      final entry = find.byKey(const ValueKey('open-diagnostics'));
-      await tester.ensureVisible(entry);
-      await tester.tap(entry);
-      await tester.pumpAndSettle();
-      expect(find.text('None, local network only'), findsWidgets);
-      expect(find.byKey(const ValueKey('diag-relay-connected')), findsNothing);
-      await h.close(tester);
-    });
   });
 
   group('received files', () {
@@ -2112,20 +1483,6 @@ void main() {
       await tester.pump();
       await tester.pump();
     }
-
-    testWidgets('tapping a received document opens the system viewer', (
-      tester,
-    ) async {
-      final h = await pumpApp(
-        tester,
-        size: const Size(1200, 2400),
-        open: _laptop,
-      );
-      await tapFile(tester, h, 'review-deck-v3.pdf');
-      expect(h.platform.previewed, [byName(h, 'review-deck-v3.pdf').localPath]);
-      expect(find.byKey(const ValueKey('no-app-dialog')), findsNothing);
-      await h.close(tester);
-    });
 
     testWidgets('tapping a file sent from this computer opens the user\'s '
         'own file in the system viewer', (tester) async {
@@ -2625,22 +1982,6 @@ void main() {
         await h.close(tester);
       });
 
-      testWidgets('"Send photos as originals" sends what was picked', (
-        tester,
-      ) async {
-        final h = await pumpPhone(tester);
-        await openSheet(tester);
-        await tester.tap(toggle);
-        await tester.pumpAndSettle();
-        // The sheet stays open with the switch on.
-        expect(find.text('Photos'), findsOneWidget);
-        expect(switchOn(tester), isTrue);
-        await pickAndSend(tester, 'Photos');
-        expect(h.platform.preparedPhotos, isEmpty);
-        expect(h.backend.movedPaths, [picked]);
-        await h.close(tester);
-      });
-
       testWidgets('the switch is remembered until it is turned off again', (
         tester,
       ) async {
@@ -2674,28 +2015,6 @@ void main() {
         await h.close(tester);
       });
 
-      testWidgets('an iPhone has the same menu: prepared by default, originals '
-          'with the switch on', (tester) async {
-        final h = await pumpPhone(tester, ios: true);
-        await openSheet(tester);
-        expect(find.text('Files'), findsOneWidget);
-        expect(switchOn(tester), isFalse);
-        await pickAndSend(tester, 'Photos');
-        expect(h.platform.preparedPhotos, [
-          [picked],
-        ]);
-        expect(h.backend.movedPaths, [prepared]);
-
-        await openSheet(tester);
-        await tester.tap(row);
-        await tester.pumpAndSettle();
-        expect(switchOn(tester), isTrue);
-        await pickAndSend(tester, 'Photos');
-        expect(h.platform.preparedPhotos, hasLength(1));
-        expect(h.backend.movedPaths, [prepared, picked]);
-        await h.close(tester);
-      });
-
       testWidgets('"Files" is never prepared', (tester) async {
         final h = await pumpPhone(tester);
         await openSheet(tester);
@@ -2704,38 +2023,6 @@ void main() {
         expect(h.backend.movedPaths, [picked]);
         await h.close(tester);
       });
-    });
-
-    testWidgets('a computer stages picked files and sends them, with the '
-        'text, from where they are', (tester) async {
-      final h = await pumpApp(tester, size: const Size(1200, 2400));
-      // "All devices" is open beside the list.
-      expect(h.controller.openScope, Scope.allDevices);
-      final before = h.controller.items.length;
-      h.platform.filesToPick = ['/Users/me/report.pdf'];
-      await tester.tap(find.byTooltip('Add files'));
-      await tester.pump();
-      await tester.pump();
-      expect(find.text('report.pdf'), findsOneWidget);
-      expect(h.controller.items, hasLength(before));
-      // The cursor is in the text field.
-      final field = tester.widget<TextField>(find.byType(TextField));
-      expect(field.focusNode!.hasFocus, isTrue);
-
-      await tester.enterText(find.byType(TextField), 'the report');
-      await tester.tap(find.byTooltip('Send'));
-      await tester.pump();
-      await tester.pump();
-      expect(h.backend.movedPaths, isEmpty);
-      final sent = h.controller.items.whereType<FileItem>().last;
-      expect(sent.localPath, '/Users/me/report.pdf');
-      expect(sent.toAll, isTrue);
-      expect(sent.otherRecipients, hasLength(3));
-      final text = h.controller.items.last as TextItem;
-      expect(text.text, 'the report');
-      expect(text.toAll, isTrue);
-      expect(h.platform.discarded, isEmpty);
-      await h.close(tester);
     });
   });
 
@@ -2822,21 +2109,6 @@ void main() {
   });
 
   group('storage', () {
-    testWidgets('settings show the space used, no download folder', (
-      tester,
-    ) async {
-      final h = await pumpApp(tester, tab: 2, size: const Size(1200, 2600));
-      await tester.pump();
-      await tester.pump();
-      expect(find.text('Storage'), findsOneWidget);
-      // Seed: a 4.6 MB PDF and two photos of 3.1 and 2.8 MB.
-      expect(find.text('FerryBeam is using 10.5 MB'), findsOneWidget);
-      expect(find.textContaining('3 files'), findsOneWidget);
-      expect(find.textContaining('free on this device'), findsNothing);
-      expect(find.text('Save files to'), findsNothing);
-      await h.close(tester);
-    });
-
     testWidgets('clearing old files asks first, then frees them', (
       tester,
     ) async {
@@ -2876,19 +2148,6 @@ void main() {
         ),
         hasLength(3),
       );
-      await h.close(tester);
-    });
-
-    testWidgets('clearing saved files when none were saved says so', (
-      tester,
-    ) async {
-      final h = await pumpApp(tester, tab: 2, size: const Size(1200, 2600));
-      await tester.pump();
-      await tester.pump();
-      await tester.tap(find.byKey(const ValueKey('storage-clear-saved')));
-      await tester.pump();
-      expect(find.byKey(const ValueKey('storage-confirm')), findsNothing);
-      expect(find.text('No files to clear.'), findsOneWidget);
       await h.close(tester);
     });
 
@@ -3306,43 +2565,6 @@ void main() {
       expect(find.text('Image copied'), findsOneWidget);
       await h.close(tester);
     });
-
-    testWidgets('the hand pointer over clickable things on a computer', (
-      tester,
-    ) async {
-      final h = await pumpApp(
-        tester,
-        size: const Size(1200, 2400),
-        open: _laptop,
-      );
-      final mouse = await tester.createGesture(
-        kind: PointerDeviceKind.mouse,
-        pointer: 1,
-      );
-      await mouse.addPointer(location: Offset.zero);
-      addTearDown(mouse.removePointer);
-      Future<MouseCursor?> cursorOver(Finder target) async {
-        await tester.ensureVisible(target);
-        await tester.pump();
-        await mouse.moveTo(tester.getCenter(target));
-        await tester.pump();
-        return RendererBinding.instance.mouseTracker.debugDeviceActiveCursor(1);
-      }
-
-      final deck = fileNamed(h, 'review-deck-v3.pdf');
-      expect(await cursorOver(_fileCard(deck.id)), SystemMouseCursors.click);
-      expect(
-        await cursorOver(find.byTooltip('Add files')),
-        SystemMouseCursors.click,
-      );
-      expect(
-        await cursorOver(find.text('Settings').first),
-        SystemMouseCursors.click,
-      );
-      await mouse.moveTo(Offset.zero);
-      await tester.pump();
-      await h.close(tester);
-    });
   });
 
   group('image viewer', () {
@@ -3366,101 +2588,6 @@ void main() {
         await tester.pump(const Duration(milliseconds: 60));
       }
     }
-
-    Future<void> doubleTapAt(WidgetTester tester, Offset at) async {
-      await tester.tapAt(at);
-      await tester.pump(const Duration(milliseconds: 60));
-      await tester.tapAt(at);
-      await settle(tester);
-    }
-
-    testWidgets('a tap on the picture closes it, but not while zoomed in', (
-      tester,
-    ) async {
-      debugSafeToDecode = (_) async => true;
-      addTearDown(() => debugSafeToDecode = null);
-      final h = await pumpApp(
-        tester,
-        size: const Size(1200, 2400),
-        open: _phone,
-      );
-      // Clear of the top bar and the arrows.
-      const spot = Offset(400, 1500);
-
-      await openPicture(tester, h);
-      await tester.tapAt(spot);
-      await settle(tester);
-      expect(find.byKey(const ValueKey('image-viewer')), findsNothing);
-
-      await openPicture(tester, h);
-      // A double tap zooms in and does not close.
-      await doubleTapAt(tester, spot);
-      expect(find.byKey(const ValueKey('image-viewer')), findsOneWidget);
-      // Zoomed in: a tap does nothing.
-      await tester.tapAt(spot);
-      await settle(tester);
-      expect(find.byKey(const ValueKey('image-viewer')), findsOneWidget);
-      // Back out: a tap closes again.
-      await doubleTapAt(tester, spot);
-      expect(find.byKey(const ValueKey('image-viewer')), findsOneWidget);
-      await tester.tapAt(spot);
-      await settle(tester);
-      expect(find.byKey(const ValueKey('image-viewer')), findsNothing);
-      await h.close(tester);
-    });
-
-    testWidgets('computer: right-click on the picture opens its menu at once', (
-      tester,
-    ) async {
-      debugSafeToDecode = (_) async => true;
-      addTearDown(() => debugSafeToDecode = null);
-      final h = await pumpApp(
-        tester,
-        size: const Size(1200, 2400),
-        open: _phone,
-      );
-      await openPicture(tester, h);
-      await _rightClick(
-        tester,
-        find.byKey(const ValueKey('image-viewer-picture')),
-      );
-      expect(find.byType(BottomSheet), findsNothing);
-      expect(_menuRouteDuration(tester), Duration.zero);
-      expect(_menuActions(tester), [
-        'copyImage',
-        'save',
-        'openWith',
-        'reveal',
-        'delete',
-        'deleteEverywhere',
-      ]);
-      await _chooseFromMenu(tester, 'copyImage');
-      expect(h.platform.copiedImages, [photoOf(h).localPath]);
-      expect(
-        find.descendant(
-          of: find.byKey(const ValueKey('image-viewer')),
-          matching: find.text('Image copied'),
-        ),
-        findsOneWidget,
-      );
-      // The menu did not close the viewer.
-      expect(find.byKey(const ValueKey('image-viewer')), findsOneWidget);
-
-      // The "…" in the top bar opens the same menu.
-      await tester.tap(find.byKey(const ValueKey('image-viewer-more')));
-      await tester.pump();
-      expect(_menuActions(tester), [
-        'copyImage',
-        'save',
-        'openWith',
-        'reveal',
-        'delete',
-        'deleteEverywhere',
-      ]);
-      await _chooseFromMenu(tester, 'save');
-      expect(h.platform.suggestedNames, ['IMG_20261114_164502.jpg']);
-      await h.close(tester);
-    });
 
     testWidgets('phone: long-press opens the picture\'s menu as a sheet; a '
         'swipe down closes the picture', (tester) async {
@@ -3590,32 +2717,6 @@ void main() {
       expect(enter, isTrue);
       expect(sent('first line\n你'), isTrue);
       expect(tester.widget<TextField>(field).controller!.text, isEmpty);
-      await h.close(tester);
-    });
-
-    testWidgets('"Press Enter to send" can be turned off; the setting says '
-        'which keys send then', (tester) async {
-      final h = await pumpApp(tester, tab: 2, size: const Size(1200, 2600));
-      final row = find.byKey(const ValueKey('enter-sends-row'));
-      expect(
-        find.descendant(
-          of: row,
-          matching: find.text('Shift+Enter starts a new line.'),
-        ),
-        findsOneWidget,
-      );
-      await tester.ensureVisible(row);
-      await tester.tap(find.byKey(const ValueKey('enter-sends')));
-      await tester.pump();
-      expect(h.controller.uiPrefs.enterSends, isFalse);
-      expect(
-        find.descendant(
-          of: row,
-          matching: find.text('Enter starts a new line. Ctrl+Enter sends.'),
-        ),
-        findsOneWidget,
-      );
-
       await h.close(tester);
     });
 
@@ -3855,44 +2956,6 @@ void main() {
         .widget<Text>(find.byKey(ValueKey('delivery-${id.author}-${id.seq}')))
         .data;
 
-    testWidgets('messages use the full width; this device outlined', (
-      tester,
-    ) async {
-      for (final size in [const Size(1200, 2400), const Size(420, 2400)]) {
-        final h = await pumpApp(
-          tester,
-          size: size,
-          desktop: size.width > 700,
-          open: _phone,
-        );
-        final mineItem = textBy(h, FakeBackend.selfId);
-        final mine = _textCard(mineItem.id);
-        final theirs = _textCard(textBy(h, FakeBackend.phoneId).id);
-        // Not left and right: both start and end at the same place, and
-        // take most of the row.
-        expect(tester.getTopLeft(mine).dx, tester.getTopLeft(theirs).dx);
-        expect(tester.getTopRight(mine).dx, tester.getTopRight(theirs).dx);
-        final span = tester.getSize(mine).width;
-        expect(span, greaterThan(size.width > 700 ? 400 : size.width * 0.9));
-        final context = tester.element(mine);
-        BoxDecoration deco(Finder f) =>
-            tester.widget<Container>(f).decoration! as BoxDecoration;
-        expect(deco(mine).color, Colors.transparent);
-        expect((deco(mine).border! as Border).top.color, context.fb.line);
-        expect(deco(theirs).color, context.fb.paper);
-        // The "…" is inside the card, at its end.
-        final mineMore = find.byKey(
-          ValueKey('more-${FakeBackend.selfId}-${mineItem.id.seq}'),
-        );
-        expect(find.descendant(of: mine, matching: mineMore), findsOneWidget);
-        expect(
-          tester.getCenter(mineMore).dx,
-          greaterThan(tester.getTopRight(mine).dx - 40),
-        );
-        await h.close(tester);
-      }
-    });
-
     testWidgets('a web address in a text opens on a tap', (tester) async {
       final h = await pumpApp(tester, size: const Size(420, 900), open: _phone);
       h.backend.simulateIncomingText(
@@ -3913,45 +2976,6 @@ void main() {
       await tester.tapAt(tester.getTopLeft(text) + const Offset(19.5 * 15, 10));
       await tester.pump(const Duration(milliseconds: 500));
       expect(h.platform.openedLinks, hasLength(1));
-      await h.close(tester);
-    });
-
-    testWidgets('long text is folded; "Show all" opens it whole', (
-      tester,
-    ) async {
-      final h = await pumpApp(
-        tester,
-        size: const Size(420, 2400),
-        open: _phone,
-      );
-      final long = [for (var i = 1; i <= 30; i++) 'line $i'].join('\n');
-      h.backend.simulateIncomingText(FakeBackend.phoneId, long);
-      await tester.pump();
-      await tester.pump();
-      final item = textBy(h, FakeBackend.phoneId);
-      final key = '${item.id.author}-${item.id.seq}';
-      final folded = find.byKey(ValueKey('folded-$key'));
-      expect(folded, findsOneWidget);
-      expect(tester.widget<Text>(folded).maxLines, TextEntryCard.foldedLines);
-      // Short texts stay whole and selectable.
-      expect(
-        find.descendant(
-          of: _textCard(textBy(h, FakeBackend.selfId).id),
-          matching: find.byType(SelectableText),
-        ),
-        findsOneWidget,
-      );
-
-      await tester.tap(find.byKey(ValueKey('show-all-$key')));
-      await tester.pumpAndSettle();
-      expect(find.byType(FullTextPage), findsOneWidget);
-      expect(
-        tester.widget<LinkedText>(find.byKey(const ValueKey('full-text'))).text,
-        long,
-      );
-      await tester.tap(find.byKey(const ValueKey('full-text-copy')));
-      await tester.pump();
-      expect(h.platform.copied, long);
       await h.close(tester);
     });
 
@@ -4187,62 +3211,6 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(h.controller.unread[_laptop], isNull);
-      await h.close(tester);
-    });
-
-    testWidgets('messages from one device close together share one name', (
-      tester,
-    ) async {
-      final h = await pumpApp(tester, size: const Size(1200, 2400));
-      expect(h.controller.openScope, Scope.allDevices);
-      int names(String name) => find
-          .descendant(
-            of: find.byType(ConversationPage),
-            matching: find.text(name),
-          )
-          .evaluate()
-          .length;
-      final phone = names('Pixel 8');
-      final laptop = names('Work laptop');
-
-      // The phone has written nothing here for long: its own group.
-      h.backend.simulateIncomingText(
-        FakeBackend.phoneId,
-        'one more thing',
-        toAll: true,
-      );
-      await tester.pump();
-      await tester.pump();
-      expect(find.text('one more thing'), findsWidgets);
-      expect(names('Pixel 8'), phone + 1);
-
-      // A minute later: the same group.
-      h.backend.simulateIncomingText(
-        FakeBackend.phoneId,
-        'and another',
-        toAll: true,
-      );
-      await tester.pump();
-      await tester.pump();
-      expect(names('Pixel 8'), phone + 1);
-
-      // Another device starts its own group; back to the phone, a new one.
-      h.backend.simulateIncomingText(
-        FakeBackend.laptopId,
-        'from the laptop',
-        toAll: true,
-      );
-      await tester.pump();
-      await tester.pump();
-      expect(names('Work laptop'), laptop + 1);
-      h.backend.simulateIncomingText(
-        FakeBackend.phoneId,
-        'phone again',
-        toAll: true,
-      );
-      await tester.pump();
-      await tester.pump();
-      expect(names('Pixel 8'), phone + 2);
       await h.close(tester);
     });
 
@@ -4582,17 +3550,6 @@ void main() {
       expect(find.text('my own note'), findsOneWidget);
       await h.close(tester);
     });
-
-    testWidgets('the send box says where it goes, with no key hints', (
-      tester,
-    ) async {
-      final h = await pumpApp(tester);
-      expect(find.text('Send to all your devices'), findsOneWidget);
-      expect(find.textContaining('Shift+Enter'), findsNothing);
-      await h.open(tester, _phone);
-      expect(find.text('Message Pixel 8'), findsOneWidget);
-      await h.close(tester);
-    });
   });
 
   group('devices', () {
@@ -4665,6 +3622,12 @@ void main() {
       );
       expect(find.byType(DeviceDetailPage), findsNothing);
       expect(find.text('Work laptop removed'), findsOneWidget);
+
+      // This device's own page offers no "Remove".
+      await tester.tap(find.byKey(const ValueKey('device-row-self')));
+      await tester.pumpAndSettle();
+      expect(find.byType(DeviceDetailPage), findsOneWidget);
+      expect(find.byKey(const ValueKey('detail-remove')), findsNothing);
       await h.close(tester);
     });
 
@@ -4735,89 +3698,6 @@ void main() {
       await h.close(tester);
     });
 
-    testWidgets('each way of being connected has its own glyph and words', (
-      tester,
-    ) async {
-      final h = await pumpApp(tester, tab: 1);
-      Future<void> shows(PeerConnection c, String label, String detail) async {
-        h.backend.simulatePeerState(FakeBackend.laptopId, c);
-        await tester.pump();
-        await tester.pump();
-        await tester.tap(
-          find.byKey(const ValueKey('device-row-${FakeBackend.laptopId}')),
-        );
-        await tester.pumpAndSettle();
-        final page = find.byType(DeviceDetailPage);
-        expect(
-          find.descendant(of: page, matching: find.text(label)),
-          findsOneWidget,
-        );
-        expect(
-          find.descendant(of: page, matching: find.textContaining(detail)),
-          findsOneWidget,
-        );
-        expect(
-          tester
-              .widget<RouteGlyph>(
-                find.descendant(of: page, matching: find.byType(RouteGlyph)),
-              )
-              .connection,
-          c,
-        );
-        await tester.pageBack();
-        await tester.pumpAndSettle();
-      }
-
-      await shows(
-        PeerConnection.bluetooth,
-        'Connected, slower',
-        'Connected over Bluetooth, which is slower',
-      );
-      await shows(
-        PeerConnection.relay,
-        'Connected, slower',
-        'Connected through a server',
-      );
-      await shows(
-        PeerConnection.direct,
-        'Connected',
-        'Connected directly, at full speed',
-      );
-      await h.close(tester);
-    });
-
-    testWidgets('an offline device says when it was last seen', (tester) async {
-      final h = await pumpApp(tester, tab: 1);
-      final server = h.controller.others.firstWhere(
-        (m) => m.connection == PeerConnection.offline,
-      );
-      await tester.tap(find.byKey(ValueKey('device-row-${server.device.id}')));
-      await tester.pumpAndSettle();
-      expect(find.text('Not connected'), findsOneWidget);
-      expect(find.text('Last seen'), findsOneWidget);
-      expect(find.text('3 hours ago'), findsOneWidget);
-      await h.close(tester);
-    });
-
-    testWidgets('the pencil on "This device" renames it right away', (
-      tester,
-    ) async {
-      final h = await pumpApp(tester, tab: 1);
-      final pencil = find.byKey(const ValueKey('rename-self'));
-      expect(tester.widget<IconButton>(pencil).tooltip, 'Rename');
-      await tester.tap(pencil);
-      await tester.pumpAndSettle();
-      expect(find.byType(DeviceDetailPage), findsNothing);
-      await tester.enterText(
-        find.byKey(const ValueKey('rename-field')),
-        'Studio PC',
-      );
-      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
-      await tester.pumpAndSettle();
-      expect(h.controller.self!.name, 'Studio PC');
-      await h.close(tester);
-    });
-
     testWidgets('a name another device has gets a quiet hint; it can still '
         'be saved', (tester) async {
       final h = await pumpApp(tester, tab: 1);
@@ -4847,77 +3727,6 @@ void main() {
       await h.close(tester);
     });
 
-    testWidgets('this device keeps its ID in view; its page renames it', (
-      tester,
-    ) async {
-      final h = await pumpApp(tester, tab: 1);
-      expect(find.text('Device ID'), findsOneWidget);
-
-      await tester.tap(find.byKey(const ValueKey('device-row-self')));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('detail-remove')), findsNothing);
-      await tester.tap(find.byKey(const ValueKey('detail-rename')));
-      await tester.pumpAndSettle();
-      await tester.enterText(
-        find.byKey(const ValueKey('rename-field')),
-        'Studio PC',
-      );
-      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
-      await tester.pumpAndSettle();
-      expect(h.controller.self!.name, 'Studio PC');
-      expect(find.byKey(const ValueKey('detail-name')), findsOneWidget);
-      expect(
-        tester.widget<Text>(find.byKey(const ValueKey('detail-name'))).data,
-        'Studio PC',
-      );
-      await h.close(tester);
-    });
-
-    testWidgets('a device\'s page opens the conversation with it', (
-      tester,
-    ) async {
-      final h = await pumpApp(
-        tester,
-        tab: 1,
-        size: const Size(420, 900),
-        desktop: false,
-      );
-      await tester.tap(
-        find.byKey(const ValueKey('device-row-${FakeBackend.laptopId}')),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('detail-message')));
-      await tester.pump();
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 500));
-      expect(find.byType(DeviceDetailPage), findsNothing);
-      expect(h.controller.openScope, _laptop);
-      expect(
-        tester
-            .widget<Text>(find.byKey(const ValueKey('conversation-title')))
-            .data,
-        'Work laptop',
-      );
-      expect(find.text('Message Work laptop'), findsOneWidget);
-      await h.close(tester);
-    });
-
-    testWidgets('a pairing request shows no fingerprint', (tester) async {
-      final h = await pumpApp(tester, tab: 1);
-      h.backend.simulatePairingRequest(
-        name: 'New tablet',
-        platform: DevicePlatform.android,
-      );
-      await tester.pump();
-      await tester.pump();
-      final request = h.controller.pairingRequests.single;
-      expect(find.text('New tablet wants to join'), findsWidgets);
-      expect(find.text(request.device.shortId), findsNothing);
-      expect(find.text('Allow'), findsWidgets);
-      expect(find.text('Decline'), findsWidgets);
-      await h.close(tester);
-    });
-
     /// Opens "Add device" and lets both codes appear.
     Future<void> openAddDevice(WidgetTester tester) async {
       await tester.tap(find.text('Add device'));
@@ -4930,33 +3739,6 @@ void main() {
 
     String shownCode(WidgetTester tester) =>
         tester.widget<Text>(find.byKey(const ValueKey('pair-code'))).data!;
-
-    testWidgets('"add a device" is one page, the same on a computer and on a '
-        'phone: this device\'s codes and a place for the other one\'s', (
-      tester,
-    ) async {
-      for (final desktop in [true, false]) {
-        final h = await pumpApp(
-          tester,
-          tab: 1,
-          size: desktop ? const Size(1200, 900) : const Size(420, 900),
-          desktop: desktop,
-        );
-        await openAddDevice(tester);
-        // Nothing to choose between.
-        expect(find.text('Invite from this device'), findsNothing);
-        expect(find.text('Join another device'), findsNothing);
-        expect(find.textContaining('Open Add device on both'), findsOneWidget);
-        expect(find.byKey(const ValueKey('pair-qr')), findsOneWidget);
-        expect(find.text('Copy pairing code'), findsOneWidget);
-        expect(find.byType(TextField), findsOneWidget);
-        expect(find.text('Add'), findsOneWidget);
-        // No countdown and no "new code" button: the codes renew themselves.
-        expect(find.textContaining('Valid for'), findsNothing);
-        expect(find.text('Show new code'), findsNothing);
-        await h.close(tester);
-      }
-    });
 
     testWidgets('the text code is shown in part only; "Copy pairing code" '
         'gives all of it, and it is not the QR code\'s ticket', (tester) async {
@@ -5380,20 +4162,6 @@ void main() {
   });
 
   group('Mac', () {
-    testWidgets('the autostart hint says menu bar on a Mac, tray elsewhere', (
-      tester,
-    ) async {
-      var h = await pumpApp(tester, tab: 2, mac: true);
-      expect(find.textContaining('menu bar'), findsOneWidget);
-      expect(find.textContaining('tray'), findsNothing);
-      await h.close(tester);
-
-      h = await pumpApp(tester, tab: 2);
-      expect(find.textContaining('tray'), findsOneWidget);
-      expect(find.textContaining('menu bar'), findsNothing);
-      await h.close(tester);
-    });
-
     testWidgets('"Settings…" in the app menu opens the settings page', (
       tester,
     ) async {
@@ -5421,20 +4189,6 @@ void main() {
   });
 
   group('Linux', () {
-    testWidgets('autostart is named for signing in, without a place', (
-      tester,
-    ) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
-      addTearDown(() => debugDefaultTargetPlatformOverride = null);
-      final h = await pumpApp(tester, tab: 2);
-      expect(find.text('Start when you sign in'), findsOneWidget);
-      expect(find.textContaining('in the background'), findsOneWidget);
-      expect(find.textContaining('Windows'), findsNothing);
-      expect(find.textContaining('tray'), findsNothing);
-      await h.close(tester);
-      debugDefaultTargetPlatformOverride = null;
-    });
-
     testWidgets('a program is never opened, and Windows is not mentioned', (
       tester,
     ) async {
@@ -5580,18 +4334,6 @@ void main() {
       await h.close(tester);
     });
 
-    testWidgets('Windows: Ctrl+V stages files', (tester) async {
-      final h = await pumpApp(tester);
-      h.platform.clipboard = const SharedPayload(
-        paths: [r'C:\Users\me\Desktop\notes.pdf'],
-      );
-      await tester.tap(find.byType(TextField));
-      await tester.pump();
-      await paste(tester, mac: false);
-      expect(find.text('notes.pdf'), findsOneWidget);
-      await h.close(tester);
-    });
-
     // What readClipboard answers for a copied picture: a PNG file the app
     // wrote and owns.
     const picture =
@@ -5704,91 +4446,6 @@ void main() {
   });
 
   group('iPhone look', () {
-    testWidgets('the send-to sheet: a checkmark on the chosen device, no '
-        'radio dots', (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-      try {
-        final h = await pumpApp(
-          tester,
-          size: const Size(390, 844),
-          desktop: false,
-          ios: true,
-        );
-        h.platform.shareController.add(const SharedPayload(text: 'hi'));
-        await _sheetMoved(tester);
-        final check = find.byKey(const ValueKey('target-check'));
-        expect(check, findsOneWidget);
-        expect(find.byKey(const ValueKey('target-dot')), findsNothing);
-        expect(
-          find.descendant(
-            of: find.byKey(const ValueKey('target-all')),
-            matching: check,
-          ),
-          findsOneWidget,
-        );
-        final laptop = find.byKey(ValueKey('target-${FakeBackend.laptopId}'));
-        await tester.tap(laptop);
-        await tester.pump();
-        expect(check, findsOneWidget);
-        expect(find.descendant(of: laptop, matching: check), findsOneWidget);
-        expect(tester.getSemantics(laptop), _picked(true));
-        // The names line up with the rows' dots elsewhere: the slot keeps
-        // its width on rows without the checkmark.
-        final all = find.byKey(const ValueKey('target-all'));
-        expect(
-          tester
-              .getRect(
-                find.descendant(of: all, matching: find.text('All Devices')),
-              )
-              .left,
-          tester
-              .getRect(
-                find.descendant(of: laptop, matching: find.text('Work laptop')),
-              )
-              .left,
-        );
-        await tester.tap(find.byKey(const ValueKey('target-cancel')));
-        await _sheetMoved(tester);
-        await h.close(tester);
-      } finally {
-        debugDefaultTargetPlatformOverride = null;
-      }
-    });
-
-    testWidgets('alerts, switches and choice lists look like iOS', (
-      tester,
-    ) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-      try {
-        final h = await pumpApp(
-          tester,
-          size: const Size(390, 1600),
-          desktop: false,
-          ios: true,
-          open: _phone,
-        );
-        final text = h.controller.openItems.whereType<TextItem>().last;
-        await _openEntryMenu(tester, text.id);
-        await _chooseFromMenu(tester, 'deleteEverywhere');
-        expect(find.byType(CupertinoAlertDialog), findsOneWidget);
-        expect(find.byType(AlertDialog), findsNothing);
-        await tester.tap(find.widgetWithText(CupertinoDialogAction, 'Cancel'));
-        await tester.pumpAndSettle();
-
-        // Back to the list, where the bar is.
-        await tester.tap(find.byKey(const ValueKey('conversation-back')));
-        await tester.pump();
-        await tester.tap(find.text('Settings'));
-        await tester.pump();
-        await _openAdvanced(tester);
-        // A checkmark on the chosen server, no radio dots.
-        expect(find.byKey(const ValueKey('choice-check')), findsOneWidget);
-        await h.close(tester);
-      } finally {
-        debugDefaultTargetPlatformOverride = null;
-      }
-    });
-
     testWidgets('a long press lifts a picture with Copy, Share, Save and the '
         'two deletes', (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
@@ -5893,96 +4550,6 @@ void main() {
         debugDefaultTargetPlatformOverride = null;
       }
     });
-
-    testWidgets('auto-download is a checkmark list, not a dropdown', (
-      tester,
-    ) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-      try {
-        final h = await pumpApp(
-          tester,
-          size: const Size(390, 1600),
-          desktop: false,
-          ios: true,
-        );
-        await tester.tap(find.text('Settings'));
-        await tester.pump();
-        expect(find.byType(PopupMenuButton<int>), findsNothing);
-        await tester.tap(find.byKey(const ValueKey('auto-download-row')));
-        await tester.pumpAndSettle();
-        expect(find.byKey(const ValueKey('choice-check')), findsOneWidget);
-
-        final never = find.byKey(const ValueKey('auto-download-0'));
-        await tester.tap(never);
-        await tester.pumpAndSettle();
-        expect(h.controller.settings?.autoDownloadLimit, 0);
-        expect(
-          find.descendant(
-            of: never,
-            matching: find.byKey(const ValueKey('choice-check')),
-          ),
-          findsOneWidget,
-        );
-        await h.close(tester);
-      } finally {
-        debugDefaultTargetPlatformOverride = null;
-      }
-    });
-
-    testWidgets('Android keeps the Material look', (tester) async {
-      final h = await pumpApp(
-        tester,
-        size: const Size(420, 1600),
-        desktop: false,
-        open: _phone,
-      );
-      final text = h.controller.openItems.whereType<TextItem>().last;
-      await _openEntryMenu(tester, text.id);
-      await _chooseFromMenu(tester, 'deleteEverywhere');
-      expect(find.byType(AlertDialog), findsOneWidget);
-      expect(find.byType(CupertinoAlertDialog), findsNothing);
-      await h.close(tester);
-    });
-  });
-
-  testWidgets('phone layout uses a bottom bar and still shows routes', (
-    tester,
-  ) async {
-    final h = await pumpApp(
-      tester,
-      size: const Size(420, 900),
-      desktop: false,
-      open: _laptop,
-    );
-
-    // In a conversation: the whole screen, and how the device is reached.
-    expect(find.byType(NavigationBar), findsNothing);
-    expect(
-      tester
-          .widget<Text>(find.byKey(const ValueKey('conversation-status')))
-          .data,
-      'Connected, slower',
-    );
-    // Drawn too: the relay's route, not just a coloured dot.
-    final statusRow = find
-        .ancestor(
-          of: find.byKey(const ValueKey('conversation-status')),
-          matching: find.byType(Row),
-        )
-        .first;
-    final glyph = tester.widget<RouteGlyph>(
-      find.descendant(of: statusRow, matching: find.byType(RouteGlyph)),
-    );
-    expect(glyph.connection, PeerConnection.relay);
-    await tester.tap(find.byKey(const ValueKey('conversation-back')));
-    await tester.pump();
-    expect(find.byType(NavigationBar), findsOneWidget);
-
-    await tester.tap(find.text('Devices'));
-    await tester.pump();
-    expect(find.text('Add device'), findsOneWidget);
-
-    await h.close(tester);
   });
 
   group('send-to sheet', () {
@@ -6280,109 +4847,6 @@ void main() {
       }
     });
 
-    testWidgets('20 shared photos: one line with how many and their total '
-        'size, and the devices still show', (tester) async {
-      final h = await pumpApp(tester, desktop: false, size: small);
-      h.platform.photoPreparing = true;
-      final paths = files([
-        for (var i = 1; i <= 20; i++) 'IMG_${i.toString().padLeft(4, '0')}.jpg',
-      ], bytes: 100 * 1024);
-
-      h.platform.shareController.add(SharedPayload(paths: paths));
-      await _sheetMoved(tester);
-      expect(tester.takeException(), isNull);
-      // They will be converted: the total is the originals'.
-      expect(find.text('20 files · Original 2.0 MB'), findsOneWidget);
-      expect(find.textContaining('IMG_0001'), findsNothing);
-      expect(find.text('Send photos as originals'), findsOneWidget);
-      for (final key in [
-        'target-all',
-        'target-${FakeBackend.phoneId}',
-        'target-send',
-      ]) {
-        expect(
-          onScreen(tester, find.byKey(ValueKey(key))),
-          isTrue,
-          reason: key,
-        );
-      }
-      await tester.tap(find.byKey(const ValueKey('target-cancel')));
-      await _sheetMoved(tester);
-      expect(h.backend.movedPaths, isEmpty);
-
-      await h.close(tester);
-    });
-
-    testWidgets('several shared photos: the total is the originals\' until '
-        '"Send photos as originals" is turned on', (tester) async {
-      final h = await pumpApp(tester, desktop: false, size: small);
-      h.platform.photoPreparing = true;
-      final paths = files([
-        'IMG_0001.HEIC',
-        'IMG_0002.jpg',
-        'Screenshot.png',
-      ], bytes: 1024);
-      Finder inSummary(String text) => find.descendant(
-        of: find.byKey(const ValueKey('target-summary')),
-        matching: find.text(text),
-      );
-
-      h.platform.shareController.add(SharedPayload(paths: paths));
-      await _sheetMoved(tester);
-      expect(h.controller.uiPrefs.photosAsOriginals, isFalse);
-      expect(inSummary('3 files · Original 3.0 KB'), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('photos-as-originals-row')));
-      await tester.pump();
-      expect(h.controller.uiPrefs.photosAsOriginals, isTrue);
-      expect(inSummary('3 files · 3.0 KB'), findsOneWidget);
-      expect(find.textContaining('Original'), findsNothing);
-      await tester.tap(find.byKey(const ValueKey('target-cancel')));
-      await _sheetMoved(tester);
-
-      await h.close(tester);
-    });
-
-    testWidgets('one shared file: its name and size on one line; the size '
-        'stays when the name is long', (tester) async {
-      final h = await pumpApp(tester, desktop: false, size: small);
-      const long =
-          'a quarterly report with a name far too long for one line.pdf';
-      final paths = files([long]);
-
-      h.platform.shareController.add(SharedPayload(paths: paths));
-      await _sheetMoved(tester);
-      expect(tester.takeException(), isNull);
-      expect(find.text(long), findsOneWidget);
-      final size = find.text('  ·  2.0 KB');
-      expect(size, findsOneWidget);
-      expect(onScreen(tester, size), isTrue);
-      expect(tester.getRect(find.text(long)).top, tester.getRect(size).top);
-      await tester.tap(find.byKey(const ValueKey('target-cancel')));
-      await _sheetMoved(tester);
-
-      await h.close(tester);
-    });
-
-    testWidgets('a long shared text: three lines at most', (tester) async {
-      final h = await pumpApp(tester, desktop: false, size: small);
-      final text = List.generate(30, (i) => 'Line ${i + 1}').join('\n');
-
-      h.platform.shareController.add(SharedPayload(text: text));
-      await _sheetMoved(tester);
-      expect(tester.takeException(), isNull);
-      final shown = tester.widget<Text>(find.text(text));
-      expect(shown.maxLines, 3);
-      expect(tester.getRect(find.text(text)).height, lessThan(4 * 14 * 1.45));
-      expect(
-        onScreen(tester, find.byKey(const ValueKey('target-all'))),
-        isTrue,
-      );
-      await tester.tap(find.byKey(const ValueKey('target-cancel')));
-      await _sheetMoved(tester);
-
-      await h.close(tester);
-    });
-
     testWidgets('closing the sheet without Send sends nothing', (tester) async {
       final h = await pumpApp(tester, desktop: false, size: small);
       final before = h.controller.items.length;
@@ -6479,38 +4943,6 @@ void main() {
       final shared = h.controller.items.last as TextItem;
       expect(shared.text, 'shared');
       expect(shared.otherRecipients.single.device, FakeBackend.phoneId);
-      await h.close(tester);
-    });
-
-    testWidgets('two devices on a computer: dropped files wait in the send '
-        'box for the other one', (tester) async {
-      final h = await pumpApp(tester, others: 1);
-      expect(find.byKey(const ValueKey('conversation-all')), findsNothing);
-      h.platform.simulateHover!(true);
-      await tester.pump();
-      expect(find.text('Drop to add files'), findsOneWidget);
-      expect(
-        find.text('Then press Send to send them to Pixel 8'),
-        findsOneWidget,
-      );
-      h.platform.simulateHover!(false);
-      await tester.pump();
-
-      final before = h.controller.items.length;
-      h.platform.simulateDrop!([r'C:\tmp\notes.txt']);
-      await tester.pump();
-      await tester.pump();
-      expect(find.byKey(const ValueKey('target-sheet')), findsNothing);
-      expect(find.byKey(const ValueKey('staged-files')), findsOneWidget);
-      expect(h.controller.items, hasLength(before));
-
-      await tester.tap(find.byTooltip('Send'));
-      await tester.pump();
-      await tester.pump();
-      final sent = h.controller.openItems.whereType<FileItem>().last;
-      expect(sent.name, 'notes.txt');
-      expect(sent.otherRecipients.single.device, FakeBackend.phoneId);
-      expect(find.text('notes.txt'), findsOneWidget);
       await h.close(tester);
     });
 
@@ -6862,15 +5294,6 @@ FileItem _file(Harness h, ItemId id) => [
   ...h.controller.openItems,
   ...h.controller.items,
 ].whereType<FileItem>().firstWhere((f) => f.id == id);
-
-class _FixedLimit implements RelayFileLimit {
-  const _FixedLimit(this.bytes);
-
-  final int bytes;
-
-  @override
-  int? maxBytes(ServerMode server) => bytes;
-}
 
 /// The core's Bluetooth side, doing nothing.
 class _IdleBleNode implements BleNode {

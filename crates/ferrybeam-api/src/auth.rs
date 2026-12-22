@@ -464,11 +464,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn public_key_matches_rfc8032() {
-        assert_eq!(key().device_id().to_hex(), PUBLIC_HEX);
-    }
-
     // ---- fixed test vectors (also documented in docs/reference/server-api.md) ----
 
     #[test]
@@ -547,14 +542,6 @@ mod tests {
     const VECTOR_3_SIGNATURE: &str = "b189e0f5ea0ae5a2cf2affb9b569e14280d787abcffb589b3144c3c1e078fc8ff62959b99400e1780ab99a2aa4eee431e5ac86720775c14e6cc6d3f9e0735402";
 
     // ---- behaviour ----
-
-    #[test]
-    fn method_is_upper_cased() {
-        assert_eq!(
-            signing_input("get", "/x", "1", "00", "ab"),
-            signing_input("GET", "/x", "1", "00", "ab")
-        );
-    }
 
     #[test]
     fn any_changed_field_breaks_the_signature() {

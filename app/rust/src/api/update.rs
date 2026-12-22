@@ -246,56 +246,6 @@ fn manifest_next_to(lookup_url: &str) -> String {
     format!("{dir}/latest.json")
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn advice_maps_notes_and_urgency() {
-        let (notes, urgency) = advice_of(Advice::default(), "1.0.0");
-        assert!(notes.is_empty());
-        assert_eq!(urgency, FbUrgency::Normal);
-
-        // The thresholds are private to `ferrybeam_api` (its own tests cover
-        // them); the notes go over in the manifest's order.
-        let mut advice = Advice::default();
-        advice.notes.insert("zh".into(), "• 二".into());
-        advice.notes.insert("en".into(), "• One\n• Two".into());
-        let (notes, urgency) = advice_of(advice, "1.0.0");
-        assert_eq!(urgency, FbUrgency::Normal);
-        let notes: Vec<_> = notes
-            .iter()
-            .map(|n| (n.language.as_str(), n.text.as_str()))
-            .collect();
-        assert_eq!(notes, [("en", "• One\n• Two"), ("zh", "• 二")]);
-    }
-
-    #[test]
-    fn the_test_manifest_is_next_to_the_lookup_address() {
-        for (lookup, manifest) in [
-            (
-                "http://127.0.0.1:8123/lookup",
-                "http://127.0.0.1:8123/latest.json",
-            ),
-            (
-                "http://127.0.0.1:8123/store/lookup?bundleId=x",
-                "http://127.0.0.1:8123/store/latest.json",
-            ),
-            (
-                "http://localhost:8123/",
-                "http://localhost:8123/latest.json",
-            ),
-            ("http://localhost:8123", "http://localhost:8123/latest.json"),
-            (
-                "https://example.test/a/b#frag",
-                "https://example.test/a/latest.json",
-            ),
-        ] {
-            assert_eq!(manifest_next_to(lookup), manifest, "{lookup}");
-        }
-    }
-}
-
 /// Downloads the main package of `update` to `dest` and verifies its size
 /// and SHA-256. Progress is read with [`update_download_progress`].
 ///

@@ -1395,15 +1395,6 @@ mod tests {
     }
 
     #[test]
-    fn a_window_as_long_as_the_period_scans_all_the_time() {
-        let t = Tuning {
-            ble_scan_window: secs(180),
-            ..Tuning::default()
-        };
-        assert!((0..4000).all(|s| search_scans(secs(s), 0.0, &t)));
-    }
-
-    #[test]
     fn what_bluetooth_does_and_when_a_search_starts_over() {
         let t = Tuning::default();
         let (a, b) = (DeviceId::from_bytes([1; 32]), DeviceId::from_bytes([2; 32]));

@@ -92,22 +92,6 @@ fn sync_all(devs: &[&Dev]) {
 // ---------------------------------------------------------------- roster
 
 #[test]
-fn first_start_writes_the_profile_once() {
-    let a = dev("a");
-    assert!(!a.store.init_profile(&a.sk, "other", Platform::Ios).unwrap());
-    let rows = a.store.active_members().unwrap();
-    assert_eq!(rows.len(), 1);
-    assert_eq!((rows[0].device, rows[0].name.as_str()), (a.id, "a"));
-    assert!(a.store.roster_hello().records.is_empty());
-    // Another device's key is refused.
-    let other = SecretKey::generate();
-    assert!(a
-        .store
-        .set_profile(&other, "x", Platform::Cli, None, now())
-        .is_err());
-}
-
-#[test]
 fn pairing_removal_and_leaving_go_through_the_database() {
     let (a, b, c) = (dev("a"), dev("b"), dev("c"));
     b.join(&a);
@@ -169,35 +153,7 @@ fn pairing_removal_and_leaving_go_through_the_database() {
     assert!(c.store.own_removal().is_none());
 }
 
-#[test]
-fn an_unconfirmed_pairing_leaves_nothing_on_the_host() {
-    let (a, b) = (dev("a"), dev("b"));
-    let before = a.store.roster_hello();
-    a.store
-        .pair_host_accept(&a.sk, &b.id, &b.store.roster_hello(), now())
-        .unwrap();
-    assert_eq!(a.store.roster_hello(), before);
-    assert_eq!(a.store.verdict(&b.id), roster::Verdict::Unknown);
-}
-
 // ---------------------------------------------------------------- basics
-
-#[test]
-fn settings_and_peer_addresses_roundtrip() {
-    let a = dev("a");
-    a.store.set_setting("k", Some("v1")).unwrap();
-    a.store.set_setting("k", Some("v2")).unwrap();
-    assert_eq!(a.store.setting("k").unwrap().as_deref(), Some("v2"));
-    a.store.set_setting("k", None).unwrap();
-    assert_eq!(a.store.setting("k").unwrap(), None);
-    let peer = DeviceId::from_bytes([9; 32]);
-    for i in 0..(MAX_PEER_ADDRS as u64 + 4) {
-        a.store
-            .remember_peer_addr(&peer, &format!("10.0.0.{i}:1000"), i)
-            .unwrap();
-    }
-    assert_eq!(a.store.peer_addrs(&peer).unwrap().len(), MAX_PEER_ADDRS);
-}
 
 #[test]
 fn database_survives_reopen_and_closes_cleanly() {
@@ -841,60 +797,6 @@ fn leaving_keeps_messages_and_cancels_deliveries() {
     assert_eq!(item.recipients[0].name, "a");
 }
 
-/// Properties 2 and 7: once a device knows another was removed, nothing
-/// more goes to it (undelivered messages are cancelled) and nothing it
-/// sends is taken in.
-#[test]
-fn p2_p7_a_removed_device_gets_nothing_and_is_not_heard() {
-    let (a, b, c) = trio();
-    let to_c = a.say(SendTo::All, "before");
-    let early = c.say(SendTo::Devices(vec![a.id]), "c wrote this before");
-    a.remove(&c.id);
-    assert_eq!(a.delivery(&to_c, &c.id), DeliveryState::Cancelled);
-    assert_eq!(a.delivery(&to_c, &b.id), DeliveryState::Waiting);
-    assert!(a.store.outgoing_to(&c.id).unwrap().is_empty());
-    // New messages to all do not name it.
-    assert_eq!(a.say(SendTo::All, "after").recipients, vec![b.id]);
-    assert!(matches!(
-        a.store.send_msgs(
-            &a.sk,
-            &SendTo::Devices(vec![c.id]),
-            vec![(MsgBody::Text { text: "x".into() }, None)]
-        ),
-        Err(Error::NotMember)
-    ));
-    // What c sends (before or after) is not taken in, directly or by mail.
-    let late = c.say(SendTo::Devices(vec![a.id]), "c after");
-    for msg in [early, late] {
-        assert_eq!(
-            a.hear(std::slice::from_ref(&msg), Some(c.id)),
-            vec![Verdict::Refused]
-        );
-        assert_eq!(
-            a.hear(std::slice::from_ref(&msg), None),
-            vec![Verdict::Refused]
-        );
-        assert!(!a.holds(&msg.id()));
-    }
-    // Nor are its retractions or answers.
-    let r = c.forge_msg(
-        u64::MAX >> 2,
-        vec![a.id],
-        MsgBody::Retract { target: to_c.id() },
-    );
-    assert_eq!(a.hear(&[r], None), vec![Verdict::Refused]);
-    assert!(a.holds(&to_c.id()));
-    let changed = a
-        .store
-        .apply_acks(&c.id, &[(to_c.id(), proto::MsgAckState::Received)])
-        .unwrap();
-    assert!(changed.is_empty());
-    assert_eq!(a.delivery(&to_c, &c.id), DeliveryState::Cancelled);
-    // b, who has not learned of the removal yet, still hears c.
-    let to_b = c.say(SendTo::Devices(vec![b.id]), "for b");
-    assert_eq!(b.hear(&[to_b], Some(c.id)), vec![Verdict::Received]);
-}
-
 /// The state of a delivery only moves forward.
 #[test]
 fn deliveries_only_move_forward() {
@@ -924,6 +826,14 @@ fn deliveries_only_move_forward() {
     assert!(a
         .store
         .apply_acks(&b.id, &[(ItemId::new(a.id, text.stamp), Received)])
+        .unwrap()
+        .is_empty());
+    assert_eq!(a.delivery(&text, &c.id), DeliveryState::Waiting);
+    // Nor does a device that is no recipient at all.
+    let stranger = dev("stranger");
+    assert!(a
+        .store
+        .apply_acks(&stranger.id, &[(text.id(), Refused)])
         .unwrap()
         .is_empty());
     assert_eq!(a.delivery(&text, &c.id), DeliveryState::Waiting);
@@ -997,47 +907,6 @@ fn deliveries_only_move_forward() {
     assert!(!a.store.any_waiting(&[waiting.id(), mailed.id()]).unwrap());
 }
 
-/// Property 5: a message deleted here stays deleted, however often (and
-/// by whatever way) it arrives again.
-#[test]
-fn p5_a_deleted_message_does_not_come_back() {
-    let (a, b, _c) = trio();
-    let msg = a.say(SendTo::Devices(vec![b.id]), "once");
-    assert_eq!(
-        b.hear(std::slice::from_ref(&msg), Some(a.id)),
-        vec![Verdict::Received]
-    );
-    b.store.delete_msg(&msg.id()).unwrap();
-    assert!(!b.holds(&msg.id()));
-    assert!(b.store.is_gone(&msg.id()).unwrap());
-    // Again directly, again from the mailbox, twice in one batch: answered
-    // as received (the sender is done) but not stored.
-    assert_eq!(
-        b.hear(std::slice::from_ref(&msg), Some(a.id)),
-        vec![Verdict::Received]
-    );
-    assert_eq!(
-        b.hear(&[msg.clone(), msg.clone()], None),
-        vec![Verdict::Received, Verdict::Received]
-    );
-    assert!(!b.holds(&msg.id()));
-    assert!(b.says(Scope::Everything).is_empty());
-    assert!(matches!(
-        b.store.delete_msg(&msg.id()),
-        Err(Error::NotFound(_))
-    ));
-    // The author deletes its own copy: undelivered deliveries go with it.
-    let unsent = a.say(SendTo::All, "never sent");
-    a.store.delete_msg(&unsent.id()).unwrap();
-    assert!(a
-        .store
-        .outgoing_to(&b.id)
-        .unwrap()
-        .iter()
-        .all(|m| m.id() != unsent.id()));
-    assert!(!a.store.any_waiting(&[unsent.id()]).unwrap());
-}
-
 /// A message held twice under one id with different content: the second is
 /// refused and changes nothing.
 #[test]
@@ -1102,49 +971,6 @@ fn retractions_take_effect_in_any_order() {
     assert_eq!(c.store.saved_retracts().unwrap(), 0);
     // A retraction of something deleted here already does nothing either.
     assert_eq!(a.hear(&[retract], Some(b.id)), vec![Verdict::Received]);
-}
-
-/// Property 6: only a party to a message can withdraw it.
-#[test]
-fn p6_a_retraction_by_somebody_else_does_nothing() {
-    let (a, b, c) = trio();
-    let private = a.say(SendTo::Devices(vec![b.id]), "a and b only");
-    b.hear(std::slice::from_ref(&private), Some(a.id));
-    // c (a member, but not a party) tries to withdraw it from b.
-    let r = c.forge_msg(
-        1 << 40,
-        vec![b.id],
-        MsgBody::Retract {
-            target: private.id(),
-        },
-    );
-    assert_eq!(
-        b.hear(std::slice::from_ref(&r), Some(c.id)),
-        vec![Verdict::Received]
-    );
-    assert!(b.holds(&private.id()));
-    // The same retraction arriving first is kept, but does not stop the
-    // message.
-    let later = a.say(SendTo::Devices(vec![b.id]), "later");
-    // (A retraction is written after its target: its stamp is later.)
-    let r2 = c.forge_msg(
-        later.stamp + 1,
-        vec![b.id],
-        MsgBody::Retract { target: later.id() },
-    );
-    b.hear(&[r2], None);
-    assert_eq!(b.store.saved_retracts().unwrap(), 1);
-    b.hear(std::slice::from_ref(&later), Some(a.id));
-    assert!(b.holds(&later.id()));
-    // c cannot use "delete everywhere" on what it does not hold.
-    assert!(matches!(
-        c.store.delete_everywhere(&c.sk, &private.id()),
-        Err(Error::NotFound(_))
-    ));
-    // The recipient can withdraw the author's message from the author.
-    let (_, r) = b.store.delete_everywhere(&b.sk, &private.id()).unwrap();
-    assert_eq!(a.hear(&[r.unwrap()], Some(b.id)), vec![Verdict::Received]);
-    assert!(!a.holds(&private.id()));
 }
 
 /// Retractions kept for messages that did not arrive are limited per

@@ -256,8 +256,9 @@ async fn three_devices_converge_and_events_reach_all_subscribers() {
     let b = Peer::start("beta", Opts::relay(&relay)).await;
     let c = Peer::start("gamma", Opts::relay(&relay)).await;
     pair(&a, &b).await;
-    // Gamma joins through beta, not through the founder.
+    // Gamma joins through beta, not through the founder, and renames itself.
     pair(&b, &c).await;
+    c.rename("gamma renamed").unwrap();
     synced(&[&a, &b, &c]).await;
     for p in [&a, &b, &c] {
         assert_eq!(p.member_count(), 3, "{}", p.name);
@@ -276,6 +277,12 @@ async fn three_devices_converge_and_events_reach_all_subscribers() {
     assert_eq!(a.item_ids(), b.item_ids());
     assert_eq!(a.item_ids(), c.item_ids());
     assert!(wait_until(LONG, || a.debug_roster() == c.debug_roster()).await);
+    assert!(a
+        .circle()
+        .unwrap()
+        .members
+        .iter()
+        .any(|m| m.name == "gamma renamed"));
 
     // Two independent subscribers both saw timeline events.
     for events in [&mut first, &mut second] {

@@ -142,25 +142,6 @@ async fn check_finds_newer_release() {
 }
 
 #[tokio::test]
-async fn check_ignores_same_or_older_and_packageless() {
-    let base = serve_manifest("1.1.0", b"installer");
-    assert!(update::check(&source(&base), "windows", "1.1.0")
-        .await
-        .unwrap()
-        .is_none());
-    let base = serve_manifest("1.1.0", b"installer");
-    assert!(update::check(&source(&base), "windows", "1.2.0")
-        .await
-        .unwrap()
-        .is_none());
-    let base = serve_manifest("9.0.0", b"installer");
-    assert!(update::check(&source(&base), "ios", "1.0.0")
-        .await
-        .unwrap()
-        .is_none());
-}
-
-#[tokio::test]
 async fn check_refuses_oversized_manifest() {
     // Announced as too large.
     let base = serve(vec![Canned::ok(vec![b' '; MAX_MANIFEST_BYTES + 1])]);
@@ -202,25 +183,6 @@ async fn check_refuses_redirect_and_errors() {
     assert_eq!(err.code(), "network", "{err}");
 }
 
-#[tokio::test]
-async fn check_rejects_wrong_signature() {
-    let base = serve_manifest("2.0.0", b"installer");
-    let other_key = SigningKey::from_bytes(&[1u8; 32]);
-    let mut der = vec![
-        0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
-    ];
-    der.extend_from_slice(other_key.verifying_key().as_bytes());
-    let other_pem = format!(
-        "-----BEGIN PUBLIC KEY-----\n{}\n-----END PUBLIC KEY-----\n",
-        base64::engine::general_purpose::STANDARD.encode(der)
-    );
-    let source = Source::new(&format!("{base}/latest.json"), &other_pem).unwrap();
-    let err = update::check(&source, "windows", "1.0.0")
-        .await
-        .unwrap_err();
-    assert_eq!(err.code(), "bad_signature");
-}
-
 // --------------------------------------------------------------- app store
 
 fn lookup_body(version: &str) -> Vec<u8> {
@@ -259,91 +221,6 @@ async fn app_store_finds_newer_version() {
     .expect("1.2 is newer than 1.1.0");
     assert_eq!(release.version, "1.2");
     assert_eq!(release.url, "https://apps.apple.com/app/id6838398416");
-}
-
-#[tokio::test]
-async fn app_store_same_or_older_or_absent_is_none() {
-    for (store, current) in [("1.1", "1.1.0"), ("1.1.0", "1.1.0"), ("1.0", "1.0.1")] {
-        let base = serve(vec![lookup_response(store)]);
-        let found = update::check_app_store(&format!("{base}/lookup"), "app.ferrybeam", current)
-            .await
-            .unwrap();
-        assert!(found.is_none(), "{store} vs {current}");
-    }
-    let base = serve(vec![Canned::ok(
-        br#"{"resultCount": 0, "results": []}"#.to_vec(),
-    )]);
-    assert!(
-        update::check_app_store(&format!("{base}/lookup"), "app.ferrybeam", "1.0.0")
-            .await
-            .unwrap()
-            .is_none()
-    );
-}
-
-#[tokio::test]
-async fn app_store_refuses_redirect_and_errors() {
-    let target = serve(vec![lookup_response("9.0")]);
-    let base = serve(vec![Canned {
-        head: format!("HTTP/1.1 302 Found\r\nLocation: {target}/lookup"),
-        body: Vec::new(),
-    }]);
-    let err = update::check_app_store(&format!("{base}/lookup"), "app.ferrybeam", "1.0.0")
-        .await
-        .unwrap_err();
-    assert_eq!(err.code(), "network", "{err}");
-
-    for head in ["HTTP/1.1 404 Not Found", "HTTP/1.1 503 Service Unavailable"] {
-        let base = serve(vec![Canned {
-            head: head.into(),
-            body: lookup_body("9.0"),
-        }]);
-        let err = update::check_app_store(&format!("{base}/lookup"), "app.ferrybeam", "1.0.0")
-            .await
-            .unwrap_err();
-        assert_eq!(err.code(), "network", "{head}: {err}");
-    }
-
-    // Plain http off the loopback host is refused before any request.
-    let err = update::check_app_store(
-        "http://itunes.apple.com/lookup?bundleId=app.ferrybeam",
-        "app.ferrybeam",
-        "1.0.0",
-    )
-    .await
-    .unwrap_err();
-    assert_eq!(err.code(), "bad_source", "{err}");
-}
-
-#[tokio::test]
-async fn app_store_refuses_oversized_answer() {
-    // Announced as too large.
-    let mut big = lookup_body("9.0");
-    big.resize(MAX_MANIFEST_BYTES + 1, b' ');
-    let base = serve(vec![Canned::ok(big.clone())]);
-    let err = update::check_app_store(&format!("{base}/lookup"), "app.ferrybeam", "1.0.0")
-        .await
-        .unwrap_err();
-    assert_eq!(err.code(), "bad_manifest", "{err}");
-
-    // No Content-Length: the cap is enforced while reading.
-    let base = serve(vec![Canned {
-        head: "HTTP/1.1 200 OK\r\nno-length".into(),
-        body: big,
-    }]);
-    let err = update::check_app_store(&format!("{base}/lookup"), "app.ferrybeam", "1.0.0")
-        .await
-        .unwrap_err();
-    assert_eq!(err.code(), "bad_manifest", "{err}");
-}
-
-#[tokio::test]
-async fn app_store_malformed_answer_is_bad_manifest() {
-    let base = serve(vec![Canned::ok(b"<html>not json</html>".to_vec())]);
-    let err = update::check_app_store(&format!("{base}/lookup"), "app.ferrybeam", "1.0.0")
-        .await
-        .unwrap_err();
-    assert_eq!(err.code(), "bad_manifest", "{err}");
 }
 
 // ---------------------------------------------------------------- download

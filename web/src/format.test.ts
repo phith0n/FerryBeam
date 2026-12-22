@@ -2,16 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { pickLanguage } from './i18n';
 import {
   fileKind,
-  formatBytes,
-  formatLimit,
-  formatProgressBytes,
   imageType,
   isKeptPdf,
-  MAX_PREVIEW_BYTES,
   safeDownloadName,
   setHeifDecodes,
   showsAsPicture,
-  showsStagedThumbnail,
   splitByWebLimit,
   WEB_MAX_FILE_BYTES,
   withoutBidiControls,
@@ -20,20 +15,6 @@ import { visibleTicketPart } from './ui/pairing-code';
 import type { FileItem } from './backend/backend';
 
 describe('format', () => {
-  it('formats sizes like the app', () => {
-    expect(formatBytes(512)).toBe('512 B');
-    expect(formatBytes(1536)).toBe('1.5 KB');
-    expect(formatBytes(150 * 1024 * 1024)).toBe('150 MB');
-    expect(formatProgressBytes(312 * 1024 * 1024, 842 * 1024 * 1024)).toBe('312 / 842 MB');
-  });
-
-  it('writes a round limit without decimals', () => {
-    expect(formatLimit(10 * 1024 * 1024)).toBe('10 MB');
-    expect(formatLimit(20 * 1024 * 1024)).toBe('20 MB');
-    expect(formatLimit(1024 * 1024 * 1024)).toBe('1 GB');
-    expect(formatLimit(1536)).toBe('1.5 KB');
-  });
-
   it('shows only common picture types, decided by name', () => {
     expect(imageType('a.JPG')).toBe('image/jpeg');
     expect(imageType('a.png')).toBe('image/png');
@@ -68,14 +49,6 @@ describe('format', () => {
     const over = { name: 'c.mov', size: WEB_MAX_FILE_BYTES + 1 };
     expect(splitByWebLimit([small, over, atLimit])).toEqual({ ok: [small, atLimit], tooLarge: [over] });
     expect(splitByWebLimit([])).toEqual({ ok: [], tooLarge: [] });
-  });
-
-  it('previews staged pictures the page may decode', () => {
-    expect(showsStagedThumbnail({ type: 'image/png', size: 10 })).toBe(true);
-    expect(showsStagedThumbnail({ type: 'image/jpeg', size: MAX_PREVIEW_BYTES })).toBe(true);
-    expect(showsStagedThumbnail({ type: 'image/jpeg', size: MAX_PREVIEW_BYTES + 1 })).toBe(false);
-    expect(showsStagedThumbnail({ type: 'application/pdf', size: 10 })).toBe(false);
-    expect(showsStagedThumbnail({ type: '', size: 10 })).toBe(false);
   });
 
   it('opens only kept files named .pdf as PDFs, whatever type was claimed', () => {

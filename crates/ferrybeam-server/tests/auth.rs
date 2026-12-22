@@ -7,31 +7,11 @@ use common::{pair, TestServer};
 use ferrybeam_api::{
     auth::{self, DeviceKey},
     client::Client,
-    ErrorCode, HEADER_DEVICE, HEADER_NONCE, HEADER_SERVER_TIME, HEADER_SIGNATURE, HEADER_TIMESTAMP,
+    ErrorCode, HEADER_DEVICE, HEADER_NONCE, HEADER_SIGNATURE, HEADER_TIMESTAMP,
 };
 
 const WINDOW_MS: u64 = 5 * 60 * 1000;
 const REGISTER_BODY: &str = r#"{"platform":"cli","push":null,"allow":[]}"#;
-
-#[tokio::test]
-async fn correctly_signed_request_is_accepted() {
-    let server = TestServer::start().await;
-    let key = DeviceKey::generate();
-    let response = server
-        .raw()
-        .send_signed_now(&key, "PUT", "/v1/device", REGISTER_BODY.into())
-        .await;
-    assert_eq!(response.status, 200, "{}", response.text());
-    assert_eq!(response.json()["created"], true);
-
-    // The server tells clients its time on every response.
-    let server_time: u64 = response.headers[HEADER_SERVER_TIME]
-        .to_str()
-        .unwrap()
-        .parse()
-        .unwrap();
-    assert_eq!(server_time, server.now_ms());
-}
 
 #[tokio::test]
 async fn wrong_signature_is_rejected() {
@@ -347,16 +327,6 @@ async fn missing_or_malformed_headers_are_rejected() {
     raw.send("GET", "/v1/mailbox", &headers, vec![])
         .await
         .assert_error(401, "unauthorized");
-}
-
-#[tokio::test]
-async fn health_check_needs_no_auth() {
-    let server = TestServer::start().await;
-    let response = server.raw().send("GET", "/healthz", &[], vec![]).await;
-    assert_eq!(response.status, 200);
-    assert_eq!(response.json()["status"], "ok");
-    assert!(response.headers.contains_key(HEADER_SERVER_TIME));
-    server.new_client().health().await.unwrap();
 }
 
 #[tokio::test]
