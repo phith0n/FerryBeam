@@ -26,6 +26,12 @@ Guidelines:
 - Every pull request to `main` runs the Rust tests of the four crates, `flutter test` and the web `npm test`
   by itself (`.github/workflows/ci.yml`); a change to Markdown files or `docs/` alone runs nothing. Lints,
   the smoke test, end-to-end scripts and app builds are not part of it.
+- The core's suites that connect several devices to each other are not part of it either: their timing depends
+  on how busy the runner is. They have a workflow of their own (`.github/workflows/device-tests.yml`), which
+  runs when a change touches the core or what it is built from, and by hand on any branch
+  (`gh workflow run device-tests.yml --ref <branch>`). A failing test leaves the pull request green and shows
+  as a warning, with the test's name, on the run's page. A new suite of this kind is added to
+  `crates/ferrybeam-core/tests/device-tests.txt`; any other new test file needs nothing.
 - Each change gets the narrowest test that would have caught it; do not add end-to-end runs by default. An
   end-to-end script is for a change to connectivity, pairing or transfer that nothing narrower covers.
 - A person checks on a real device only behaviour that the change touched and no automated test can see
