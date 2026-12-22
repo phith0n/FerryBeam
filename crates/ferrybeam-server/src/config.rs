@@ -656,6 +656,10 @@ mod tests {
         assert_eq!(c.limits.max_mailbox_bytes, 1024 * 1024);
         assert_eq!(c.limits.mailbox_ttl_secs, 7 * 24 * 3600);
         assert_eq!(c.auth.timestamp_window_secs, 300);
+        let rl = &c.rate_limit;
+        assert_eq!((rl.ip_per_minute, rl.ip_burst), (600, 300));
+        assert_eq!((rl.device_per_minute, rl.device_burst), (300, 150));
+        assert_eq!((rl.wake_per_minute, rl.wake_burst), (6, 6));
         assert!(c.push.fcm.service_account_file.is_empty());
         assert!(c.relay.auth_token.is_empty());
     }

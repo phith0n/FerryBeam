@@ -320,6 +320,284 @@ fn other_layouts_are_refused() {
     }
 }
 
+// ------------------------------------------------- layouts of released versions
+//
+// `tests/data/store-v<layout>.sql` is a database as a released version left
+// it, as SQL text. The file of a released layout is never written again: a
+// new layout gets a new file, and the old ones must keep opening.
+
+/// Every layout a released version wrote.
+const RELEASED_LAYOUTS: [i64; 1] = [7];
+
+fn layout_fixture(layout: i64) -> String {
+    format!(
+        "{}/tests/data/store-v{layout}.sql",
+        env!("CARGO_MANIFEST_DIR")
+    )
+}
+
+/// The devices of the fixture (fixed seeds): this one, a member, and one
+/// that was removed.
+fn layout_keys() -> [SecretKey; 3] {
+    [0xa1, 0xb2, 0xc3].map(|seed| SecretKey::from_bytes(&[seed; 32]))
+}
+
+/// The file of the fixture, relative to the data directory.
+const LAYOUT_FILE: [&str; 4] = ["files", "received", "b2-1", "photo.jpg"];
+
+/// A value as an SQL literal.
+fn sql_literal(value: rusqlite::types::ValueRef<'_>) -> String {
+    use rusqlite::types::ValueRef;
+    match value {
+        ValueRef::Null => "NULL".into(),
+        ValueRef::Integer(i) => i.to_string(),
+        ValueRef::Real(f) => f.to_string(),
+        ValueRef::Text(t) => format!("'{}'", String::from_utf8_lossy(t).replace('\'', "''")),
+        ValueRef::Blob(b) => {
+            let hex: String = b.iter().map(|b| format!("{b:02x}")).collect();
+            format!("X'{hex}'")
+        }
+    }
+}
+
+/// The whole database as SQL text: layout number, tables, indexes, rows.
+fn sql_dump(conn: &Connection) -> String {
+    let version: i64 = conn
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .unwrap();
+    let mut out = format!("PRAGMA user_version = {version};\n");
+    let mut tables = Vec::new();
+    let mut stmt = conn
+        .prepare("SELECT type, name, sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY rowid")
+        .unwrap();
+    let mut rows = stmt.query([]).unwrap();
+    while let Some(row) = rows.next().unwrap() {
+        if row.get::<_, String>(0).unwrap() == "table" {
+            tables.push(row.get::<_, String>(1).unwrap());
+        }
+        out += &format!("{};\n", row.get::<_, String>(2).unwrap());
+    }
+    for table in tables {
+        let mut stmt = conn.prepare(&format!("SELECT * FROM {table}")).unwrap();
+        let columns = stmt.column_count();
+        let mut rows = stmt.query([]).unwrap();
+        while let Some(row) = rows.next().unwrap() {
+            let values: Vec<String> = (0..columns)
+                .map(|i| sql_literal(row.get_ref(i).unwrap()))
+                .collect();
+            out += &format!("INSERT INTO {table} VALUES ({});\n", values.join(", "));
+        }
+    }
+    out
+}
+
+/// The tables and indexes of a database with their columns, whatever SQL
+/// made them (a migration and a new database word the same column
+/// differently).
+fn layout_of(conn: &Connection) -> Vec<String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT type, name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY name",
+        )
+        .unwrap();
+    let names: Vec<(String, String)> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    let mut out = Vec::new();
+    for (kind, name) in names {
+        // A table's columns in any order; an index's in its own.
+        let sql = if kind == "table" {
+            format!(
+                "SELECT name, type, \"notnull\", dflt_value, pk FROM pragma_table_info('{name}') ORDER BY name"
+            )
+        } else {
+            format!("SELECT name FROM pragma_index_info('{name}') ORDER BY seqno")
+        };
+        let mut stmt = conn.prepare(&sql).unwrap();
+        let columns = stmt.column_count();
+        let mut rows = stmt.query([]).unwrap();
+        while let Some(row) = rows.next().unwrap() {
+            let values: Vec<String> = (0..columns)
+                .map(|i| sql_literal(row.get_ref(i).unwrap()))
+                .collect();
+            out.push(format!("{kind} {name}: {}", values.join(" ")));
+        }
+    }
+    out
+}
+
+/// Writes the fixture of the layout this code writes:
+/// `cargo test -p ferrybeam-core --lib write_layout_fixture -- --ignored`.
+/// Run it once, when a layout is new; it refuses to replace a file.
+#[test]
+#[ignore]
+fn write_layout_fixture() {
+    let target = layout_fixture(SCHEMA_VERSION);
+    assert!(
+        !Path::new(&target).exists(),
+        "{target} is the layout of a released version and stays as it is"
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("ferrybeam.db");
+    let [sk, phone, tablet] = layout_keys();
+    let id = DeviceId::from(sk.public());
+    let store = Store::open(&path, id).unwrap();
+    store
+        .init_profile(&sk, "Laptop", Platform::Windows)
+        .unwrap();
+    let me = Dev { sk, id, store };
+    let member = |sk: SecretKey, name: &str, platform| {
+        let id = DeviceId::from(sk.public());
+        let store = Store::open_in_memory(id).unwrap();
+        store.init_profile(&sk, name, platform).unwrap();
+        Dev { sk, id, store }
+    };
+    let phone = member(phone, "Phone", Platform::Android);
+    let tablet = member(tablet, "Old tablet", Platform::Ios);
+    phone.join(&me);
+    tablet.join(&me);
+    me.remove(&tablet.id);
+    phone.pull(&me);
+
+    me.say(SendTo::All, "from the laptop");
+    let text = phone.say(SendTo::All, "from the phone");
+    let file = phone
+        .store
+        .send_msgs(
+            &phone.sk,
+            &SendTo::Devices(vec![me.id]),
+            vec![(
+                MsgBody::File {
+                    name: "photo.jpg".into(),
+                    size: 5,
+                    mime: "image/jpeg".into(),
+                    batch_id: None,
+                    rel_path: None,
+                    blake3: [0x5a; 32],
+                },
+                None,
+            )],
+        )
+        .unwrap()
+        .remove(0);
+    me.hear(&[text, file.clone()], Some(phone.id));
+    let saved: PathBuf = LAYOUT_FILE.iter().fold(dir.path().into(), |p, s| p.join(s));
+    me.store
+        .set_file_done(&file.id(), &saved, 5, 1, &[0x5a; 32], ConnState::Direct)
+        .unwrap();
+    me.store.set_setting("slow_files", Some("never")).unwrap();
+
+    let dump = sql_dump(&me.store.lock().unwrap());
+    std::fs::write(target, dump).unwrap();
+}
+
+/// A database a released version left still opens, with what the user had
+/// in it, has every table and column a new database has, and goes on being
+/// written to. If this fails, the layout changed without a migration:
+/// installed users would be told to delete the data directory, or run
+/// into a column that is not there.
+#[test]
+fn databases_of_released_versions_still_open() {
+    for layout in RELEASED_LAYOUTS {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ferrybeam.db");
+        let sql = std::fs::read_to_string(layout_fixture(layout)).unwrap();
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(&sql)
+            .unwrap();
+        let [sk, phone, tablet] = layout_keys();
+        let id = DeviceId::from(sk.public());
+        let (phone, tablet) = (phone.public().into(), tablet.public().into());
+        let store = Store::open(&path, id).unwrap_or_else(|e| panic!("layout {layout}: {e}"));
+        let new = Store::open_in_memory(id).unwrap();
+        assert_eq!(
+            layout_of(&store.lock().unwrap()),
+            layout_of(&new.lock().unwrap()),
+            "layout {layout}"
+        );
+
+        // The devices: this one, a member, a removed one.
+        let members: Vec<_> = store
+            .all_members()
+            .unwrap()
+            .into_iter()
+            .map(|m| (m.device, m.name, m.platform, m.active))
+            .collect();
+        assert_eq!(
+            members,
+            [
+                (id, "Laptop".to_string(), Platform::Windows, true),
+                (tablet, "Old tablet".to_string(), Platform::Ios, false),
+                (phone, "Phone".to_string(), Platform::Android, true),
+            ]
+        );
+        let hello = store.roster_hello();
+        assert!(!hello.records.is_empty() && hello.records.iter().all(Record::verify));
+        assert!(!hello.profiles.is_empty() && hello.profiles.iter().all(Profile::verify));
+
+        // The messages, oldest first: a text of this device, a text and a
+        // file of the member.
+        let mut items = store.timeline(&Scope::Everything, None, 10).unwrap();
+        items.reverse();
+        let [mine, theirs, file] = items.as_slice() else {
+            panic!("layout {layout}: {items:?}");
+        };
+        assert!(mine.is_mine && mine.to_all);
+        assert!(
+            matches!(&mine.content, ItemContent::Text { text } if text == "from the laptop"),
+            "{mine:?}"
+        );
+        assert_eq!(mine.deliveries.len(), 1);
+        assert_eq!(
+            (mine.deliveries[0].device, mine.deliveries[0].state),
+            (phone, DeliveryState::Waiting)
+        );
+        assert!(!theirs.is_mine && theirs.author_name == "Phone");
+        assert!(
+            matches!(&theirs.content, ItemContent::Text { text } if text == "from the phone"),
+            "{theirs:?}"
+        );
+        // The received file is found under the data directory, wherever
+        // that is now.
+        let saved: PathBuf = LAYOUT_FILE
+            .iter()
+            .fold(store.root().into(), |p, s| p.join(s));
+        match &file.content {
+            ItemContent::File(f) => {
+                assert_eq!((f.name.as_str(), f.size), ("photo.jpg", 5));
+                assert_eq!((f.state, f.internal), (FileState::Done, true));
+                assert_eq!(f.local_path.as_ref(), Some(&saved));
+            }
+            other => panic!("layout {layout}: {other:?}"),
+        }
+        assert_eq!(
+            store.setting("slow_files").unwrap().as_deref(),
+            Some("never")
+        );
+        // What is stored of each message is still what its author signed.
+        let msgs = store.all_msgs().unwrap();
+        assert_eq!(msgs.len(), 3);
+        for msg in &msgs {
+            assert_eq!(Msg::verify(&msg.to_signed()).unwrap(), *msg);
+        }
+
+        // It goes on being used: a new message is newer than the old ones.
+        let sent = store
+            .send_msgs(
+                &sk,
+                &SendTo::All,
+                vec![(MsgBody::Text { text: "new".into() }, None)],
+            )
+            .unwrap();
+        assert!(sent[0].stamp > file.hlc);
+        assert_eq!(store.msg_count().unwrap(), 4);
+        store.close();
+    }
+}
+
 // ---------------------------------------------------------------- messages
 //
 // Properties every honest device keeps (`docs/architecture/messaging.md`);

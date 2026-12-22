@@ -73,6 +73,12 @@ The core also writes a fixture that pins the encrypted envelope format for the i
 format changes without regenerating it. On macOS, `sh app/ios/NotificationService/check/check_opener.sh`
 checks the extension's Swift decryption and notification wording against the same file.
 
+`tests/data/store-v7.sql` is a database in the layout released versions write, as SQL text. A unit test opens it,
+looks for what was in it and compares its tables with a new database's, so a layout change without a migration
+fails. A new layout gets a file of its own, written with
+`cargo test -p ferrybeam-core --lib write_layout_fixture -- --ignored`; the files of released layouts are never
+rewritten.
+
 ### `ferrybeam-server/tests`
 
 | Suite | Covers |

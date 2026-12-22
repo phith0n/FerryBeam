@@ -94,22 +94,24 @@ mod tests {
         assert_ne!(p.wrap(&plain).unwrap(), wrapped);
     }
 
+    /// `FBS1`, the nonce (12 x 0x24), then 32 x 0x11 sealed under the
+    /// key-encryption key 00 01 .. 1f with ChaCha20-Poly1305 (no associated
+    /// data), and the tag. Computed with another implementation; the apps
+    /// have the same vector (`app/rust/src/keys.rs`).
+    const SEALED: &str = "46425331242424242424242424242424\
+                          3a7ba1ff23c3e11c72efa6e11cbe0477\
+                          1784a531ca0fa7228542a3bcdaf1cd2f\
+                          95a37c291e56aa0e36819987174989e5";
+
     #[test]
     fn opens_what_the_apps_protector_sealed() {
-        // Sealed by `app/rust` (`sealed::Sealed`) semantics: the KEK
-        // 00 01 .. 1f, nonce 12 x 0x24, plaintext 32 x 0x11.
+        let sealed: Vec<u8> = (0..SEALED.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&SEALED[i..i + 2], 16).unwrap())
+            .collect();
         let kek: Vec<u8> = (0u8..32).collect();
-        let cipher = ChaCha20Poly1305::new(Key::from_slice(&kek));
-        let nonce = [0x24u8; 12];
-        let mut wrapped = b"FBS1".to_vec();
-        wrapped.extend_from_slice(&nonce);
-        wrapped.extend(
-            cipher
-                .encrypt(Nonce::from_slice(&nonce), [0x11u8; 32].as_slice())
-                .unwrap(),
-        );
         assert_eq!(
-            Sealed::new(&kek).unwrap().unwrap(&wrapped).unwrap(),
+            Sealed::new(&kek).unwrap().unwrap(&sealed).unwrap(),
             [0x11u8; 32]
         );
     }
