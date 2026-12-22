@@ -14,11 +14,12 @@ on:
   # hand only.
   pull_request:
     branches: [main]
-    # Extend when ferrybeam-core starts to depend on another crate of the workspace.
-    # (ferrybeam-server, which server_mailbox.rs alone uses, is left out.)
+    # The core and the workspace crates its build and its tests use; extend when there is
+    # another one.
     paths: &paths
       - 'crates/ferrybeam-core/**'
       - 'crates/ferrybeam-api/**'
+      - 'crates/ferrybeam-server/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - '.github/workflows/device-tests.yml'

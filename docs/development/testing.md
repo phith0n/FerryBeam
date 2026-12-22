@@ -28,7 +28,7 @@ Guidelines:
   the smoke test, end-to-end scripts and app builds are not part of it.
 - The core's suites that connect several devices to each other are not part of it either: their timing depends
   on how busy the runner is. They have a workflow of their own (`.github/workflows/device-tests.yml`), which
-  runs when a change touches the core or what it is built from, and by hand on any branch
+  runs when a change touches the core or a crate its build or its tests use, and by hand on any branch
   (`gh workflow run device-tests.yml --ref <branch>`). A failing test leaves the pull request green and shows
   as a warning, with the test's name, on the run's page. A new suite of this kind is added to
   `crates/ferrybeam-core/tests/device-tests.txt`; any other new test file needs nothing.
