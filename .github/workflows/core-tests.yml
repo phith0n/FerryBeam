@@ -1,0 +1,125 @@
+# Runs the core's tests that only a change to the core can affect, as two jobs side by side
+# (docs/development/testing.md). Every other test runs in ci.yml.
+#   Roster simulator  crates/ferrybeam-core/tests/roster_sim.rs: the same fixed random
+#                     sequences every time, minutes long
+#   Device tests      the files named in crates/ferrybeam-core/tests/device-tests.txt, which
+#                     start several devices and connect them to each other. Their timing
+#                     depends on how busy the runner is, so a failing test gives a warning
+#                     and leaves the pull request green.
+# A fork's pull request runs this too: no secrets, read access only.
+
+name: Core tests
+
+on:
+  # By hand, on any branch.
+  workflow_dispatch:
+  # By itself, when a change can affect these tests. Without the two blocks below it runs by
+  # hand only.
+  pull_request:
+    branches: [main]
+    # The core and the workspace crates its build and its tests use; extend when there is
+    # another one.
+    paths: &paths
+      - 'crates/ferrybeam-core/**'
+      - 'crates/ferrybeam-api/**'
+      - 'crates/ferrybeam-server/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/core-tests.yml'
+  push:
+    branches: [main]
+    paths: *paths
+
+permissions:
+  contents: read
+
+# A newer push to a pull request cancels the run it made obsolete.
+concurrency:
+  group: core-tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# The same values as in ci.yml: they are part of the cache's key.
+env:
+  RUST_VERSION: 1.100.0
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+  roster-sim:
+    name: Roster simulator
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+
+      # The cache of ci.yml's Rust job. Only that job saves it.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: rust
+          save-if: false
+
+      - name: Test
+        run: cargo test --locked -p ferrybeam-core --test roster_sim
+
+  device-tests:
+    name: Device tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+
+      # The cache of ci.yml's Rust job. Only that job saves it.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: rust
+          save-if: false
+
+      # Not covered by continue-on-error: a test that does not compile is no matter of timing.
+      - name: Build
+        run: cargo test --locked -p ferrybeam-core $(sed 's/^/--test /' crates/ferrybeam-core/tests/device-tests.txt) --no-run
+
+      # On the step, not on the job: a job with continue-on-error still shows as failed on the
+      # pull request. The time limit is here for the same reason.
+      - name: Test
+        id: test
+        continue-on-error: true
+        timeout-minutes: 20
+        shell: bash
+        run: |
+          cargo test --locked -p ferrybeam-core $(sed 's/^/--test /' crates/ferrybeam-core/tests/device-tests.txt) \
+            --no-fail-fast 2>&1 | tee "$RUNNER_TEMP/device-tests.log"
+
+      - name: Report failed tests
+        if: steps.test.outcome == 'failure'
+        shell: bash
+        run: |
+          failed=$(sed 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/device-tests.log" | awk '
+            function unfinished() { if (file && !finished) print file ": did not finish" }
+            $1 == "Running" { unfinished(); file = $2; finished = 0 }
+            /^test .* FAILED$/ { print file ": " $2 }
+            /^test result:/ { finished = 1 }
+            END { unfinished() }')
+          : "${failed:=no test was named, see the log}"
+          echo "::warning title=Device tests failed::${failed//$'\n'/, }"
+          {
+            echo '### Device tests failed'
+            echo
+            echo 'They depend on timing, so this may have nothing to do with the change. Details are in the log of the Test step.'
+            echo
+            sed 's/.*/- `&`/' <<< "$failed"
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,7 +1,8 @@
 # Runs the unit tests on every pull request to main (docs/development/testing.md).
 #
 # Three jobs side by side, so a pull request waits for the slowest one only:
-#   Rust  cargo test of the four crates of the root workspace
+#   Rust  cargo test of the four crates of the root workspace, without the core's roster
+#         simulator and its tests that connect several devices to each other (core-tests.yml)
 #   App   flutter test (over the fake backend, no Rust library)
 #   Web   npm test (no WebAssembly core needed)
 # Changes to Markdown and docs/ alone run nothing.
@@ -33,7 +34,7 @@ concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# The same versions as release.yml; change them together.
+# The same versions as release.yml and core-tests.yml; change them together.
 env:
   FLUTTER_VERSION: 3.50.0
   RUST_VERSION: 1.100.0
@@ -64,15 +65,38 @@ jobs:
 
       # The compiled dependencies and the registry, keyed on the toolchain and Cargo.lock.
       # Saved by runs on main only; a pull request restores main's and saves nothing, which
-      # keeps its run short and the repository's cache space for main.
+      # keeps its run short and the repository's cache space for main. core-tests.yml
+      # restores this cache too.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          shared-key: rust
           save-if: ${{ github.ref == 'refs/heads/main' }}
           # The dependencies are worth keeping even when a test fails.
           cache-on-failure: true
 
       - name: Test
-        run: cargo test --locked -p ferrybeam-core -p ferrybeam-cli -p ferrybeam-api -p ferrybeam-server
+        shell: bash
+        run: |
+          # The feature is the one the core's own tests turn on: with it, every command here
+          # uses the same build of the dependencies.
+          cargo test --locked -p ferrybeam-cli -p ferrybeam-api -p ferrybeam-server \
+            --features ferrybeam-core/test-utils
+
+          # The core's test files that core-tests.yml does not run: all but the roster
+          # simulator and the files device-tests.txt names.
+          tests=()
+          for file in crates/ferrybeam-core/tests/*.rs crates/ferrybeam-core/tests/*/main.rs; do
+            [[ -e $file ]] || continue
+            name=${file#crates/ferrybeam-core/tests/}
+            name=${name%/main.rs}
+            name=${name%.rs}
+            if [[ $name != roster_sim ]] &&
+              ! grep -qxF "$name" crates/ferrybeam-core/tests/device-tests.txt; then
+              tests+=(--test "$name")
+            fi
+          done
+          cargo test --locked -p ferrybeam-core --lib "${tests[@]}"
+          cargo test --locked -p ferrybeam-core --doc
 
   app:
     name: App
