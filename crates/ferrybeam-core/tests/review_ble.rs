@@ -279,13 +279,15 @@ impl Hub {
         self.peers.lock().unwrap()[side].clone()
     }
 
-    /// A link between `a` (central when `a_central`) and `b`.
+    /// A link between `a` (central when `a_central`) and `b`. Like a real
+    /// platform, the hub reports the link to a side before anything that
+    /// arrives on it: `command` waits for the lock held here, so the first
+    /// side's `HELLO` cannot overtake the second side's `LinkUp` (the core
+    /// drops chunks of a link it does not know).
     fn link(&self, a: usize, la: u32, a_central: bool, b: usize, lb: u32) {
-        {
-            let mut st = self.st.lock().unwrap();
-            st.routes.insert((a, la), (b, lb));
-            st.routes.insert((b, lb), (a, la));
-        }
+        let mut st = self.st.lock().unwrap();
+        st.routes.insert((a, la), (b, lb));
+        st.routes.insert((b, lb), (a, la));
         self.peer(a).ble_event(BleEvent::LinkUp {
             link: la,
             central: a_central,
