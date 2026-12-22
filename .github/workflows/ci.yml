@@ -1,0 +1,116 @@
+# Runs the unit tests on every pull request to main (docs/development/testing.md).
+#
+# Three jobs side by side, so a pull request waits for the slowest one only:
+#   Rust  cargo test of the four crates of the root workspace
+#   App   flutter test (over the fake backend, no Rust library)
+#   Web   npm test (no WebAssembly core needed)
+# Changes to Markdown and docs/ alone run nothing.
+#
+# Pushes to main run it too: caches saved there can be restored by every pull request,
+# while a cache saved by a pull request's run is visible to that pull request only.
+# The repository is public and forks open pull requests: the workflow reads the
+# repository and nothing else, uses no secrets and never runs on pull_request_target.
+
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+
+permissions:
+  contents: read
+
+# A newer push to a pull request cancels the run it made obsolete; runs on main all finish.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# The same versions as release.yml; change them together.
+env:
+  FLUTTER_VERSION: 3.50.0
+  RUST_VERSION: 1.100.0
+  NODE_VERSION: '24'
+
+jobs:
+  rust:
+    name: Rust
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CARGO_TERM_COLOR: always
+      # Incremental build state is never reused between runs; without it the build and the
+      # cache are smaller.
+      CARGO_INCREMENTAL: 0
+      # No debug info in test builds: less to compile, link and cache. A failing assertion
+      # still names its file and line.
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+
+      # The compiled dependencies and the registry, keyed on the toolchain and Cargo.lock.
+      # Saved by runs on main only; a pull request restores main's and saves nothing, which
+      # keeps its run short and the repository's cache space for main.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          # The dependencies are worth keeping even when a test fails.
+          cache-on-failure: true
+
+      - name: Test
+        run: cargo test --locked -p ferrybeam-core -p ferrybeam-cli -p ferrybeam-api -p ferrybeam-server
+
+  app:
+    name: App
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Caches the Flutter SDK and the pub packages.
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Test
+        working-directory: app
+        run: flutter test
+
+  web:
+    name: Web
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Test
+        working-directory: web
+        run: |
+          npm ci
+          npm test
