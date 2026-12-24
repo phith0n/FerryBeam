@@ -660,6 +660,12 @@ async fn run_session(inner: Arc<Inner>, s: Session, send: SendStream, mut recv: 
                 if cmd_tx.send(WriterCmd::Frame(pong)).await.is_err() {
                     break;
                 }
+                // A device asks when something changed on its side or a
+                // message got no answer: if it is one within Bluetooth
+                // reach, its session may be able to leave Bluetooth now.
+                if let Some(net) = inner.net().filter(|_| inner.ble.has_link(&peer)) {
+                    net.check_relay_return();
+                }
             }
             // A pong was already counted above. A second hello or a frame
             // from a newer version is ignored.

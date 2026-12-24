@@ -223,6 +223,7 @@ services.
 | `ble_scan_window` | 10 s | Bluetooth: length of each later scan window. |
 | `ble_scan_period` | 60 s | Bluetooth: one window per period (plus up to 10 % jitter) until `ble_scan_slow_after`. |
 | `ble_scan_slow_after` / `ble_scan_slow_period` | 30 min / 180 s | Bluetooth: slower window period after this long. |
+| `bluetooth_return_period` | 5 min | How often a device tries to give a session that has only Bluetooth a network path while nothing changes ([bluetooth.md](../architecture/bluetooth.md#53-path-selection)). |
 
 ### 3.3 Relay and server selection
 
@@ -678,7 +679,8 @@ connected peers still answer. Safe to call any time.
 
 `fn check_presence(&self)` — checks now whether every connected device still answers; those that do not are reported
 `offline` within seconds instead of after QUIC's idle timeout (about 30 s). Call it when presence may have changed
-unseen, e.g. when the app returns to the foreground. Returns at once; results arrive as `peer_state` events.
+unseen, e.g. when the app returns to the foreground. This device, and a connected peer that is asked, also look whether
+a session can leave Bluetooth. Returns at once; results arrive as `peer_state` events.
 
 How presence and paths are determined: [connectivity.md](../architecture/connectivity.md).
 

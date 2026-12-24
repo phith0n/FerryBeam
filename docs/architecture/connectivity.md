@@ -122,6 +122,9 @@ not answer is closed, the member is reported offline, and the dial loop takes ov
 - the network changed (`Node::network_changed`, which also redials every member),
 - the app came back to the foreground (`Node::check_presence`).
 
+For the device that is asked, a `Ping` is also a reason to look for sessions that can leave Bluetooth
+([bluetooth.md](bluetooth.md#53-path-selection)).
+
 The state reported for each member (`ConnState`) follows the path the session's QUIC connection currently sends on:
 
 | State | Meaning |

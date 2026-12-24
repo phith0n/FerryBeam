@@ -91,6 +91,15 @@ pub struct Opts {
     /// `Tuning::ble_scan_continuous`, `ble_scan_window` and
     /// `ble_scan_period` (default: the library defaults).
     pub ble_scan: Option<(Duration, Duration, Duration)>,
+    /// `TestOptions::relay_proxy`.
+    pub relay_proxy: Option<String>,
+    /// Dial and redial with the library's own timing instead of the
+    /// shortened one tests use otherwise.
+    pub real_timing: bool,
+    /// `Tuning::bluetooth_return_period` (default: the library default).
+    pub bluetooth_return_period: Option<Duration>,
+    /// `TestOptions::bluetooth_return_waits`.
+    pub bluetooth_return_waits: Option<[Duration; 5]>,
 }
 
 impl Opts {
@@ -157,9 +166,11 @@ pub fn config(dir: &Path, name: &str, opts: &Opts) -> NodeConfig {
     // Files of `THRESHOLD` bytes or more ask before a slow line.
     cfg.tuning.default_slow_file_limit = opts.confirm_threshold.unwrap_or(THRESHOLD) - 1;
     cfg.initial_slow_files = opts.slow_files;
-    cfg.tuning.reconnect_min = Duration::from_millis(100);
-    cfg.tuning.reconnect_max = Duration::from_secs(1);
-    cfg.tuning.dial_timeout = Duration::from_secs(8);
+    if !opts.real_timing {
+        cfg.tuning.reconnect_min = Duration::from_millis(100);
+        cfg.tuning.reconnect_max = Duration::from_secs(1);
+        cfg.tuning.dial_timeout = Duration::from_secs(8);
+    }
     cfg.tuning.relay_grace = opts.relay_grace.unwrap_or(Duration::from_millis(300));
     cfg.tuning.pairing_response_timeout = opts
         .pairing_response_timeout
@@ -196,6 +207,9 @@ pub fn config(dir: &Path, name: &str, opts: &Opts) -> NodeConfig {
     if let Some(ttl) = opts.delivery_ttl {
         cfg.tuning.delivery_ttl = ttl;
     }
+    if let Some(period) = opts.bluetooth_return_period {
+        cfg.tuning.bluetooth_return_period = period;
+    }
     if let Some((continuous, window, period)) = opts.ble_scan {
         cfg.tuning.ble_scan_continuous = continuous;
         cfg.tuning.ble_scan_window = window;
@@ -204,6 +218,8 @@ pub fn config(dir: &Path, name: &str, opts: &Opts) -> NodeConfig {
     cfg.test = TestOptions {
         relay_map: opts.relay.clone(),
         server_url: opts.server.clone(),
+        relay_proxy: opts.relay_proxy.clone(),
+        bluetooth_return_waits: opts.bluetooth_return_waits,
         relay_only: opts.relay_only,
         no_ip: opts.no_ip,
         send_chunk_delay: opts.send_chunk_delay,

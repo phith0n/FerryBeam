@@ -259,8 +259,9 @@ keys or push tokens; device names are written.
 What can be read from a user's log (all `info` unless noted): app start and the reason iOS launched the app;
 node start and start failures; foreground/background changes; push tokens received (not the token) and wake
 pushes; network changes as reported by the OS and by the core; relay connected/lost; server registration, mailbox
-reads, offline delivery and wake requests; `peer path` (direct/relay/ble, address class, RTT) and
-`peer offline`; messages sent and received (counts and item IDs); downloads queued, `transfer ended` (direction,
+reads, offline delivery and wake requests; `peer path` (direct/relay/ble, address class, RTT),
+`peer offline` and why a session on Bluetooth `cannot leave bluetooth yet` (`debug` for the regular attempts made
+without news); messages sent and received (counts and item IDs); downloads queued, `transfer ended` (direction,
 result, size, duration, speed, paths used, resume offset, interruptions), downloads not started and why; Android
 foreground service start/stop; Bluetooth adapter changes, start/stop, permission result, attach/detach, refused
 commands; pairing steps; platform errors that would otherwise be swallowed (`warn`). Per-link Bluetooth traffic,

@@ -238,6 +238,9 @@ pub struct Tuning {
     pub ble_scan_slow_after: Duration,
     /// See `ble_scan_slow_after`. Default: 180 seconds.
     pub ble_scan_slow_period: Duration,
+    /// While a session has no path but Bluetooth and nothing changes, this
+    /// device tries this often to give it a network path. Default: 5 minutes.
+    pub bluetooth_return_period: Duration,
 }
 
 impl Default for Tuning {
@@ -277,6 +280,7 @@ impl Default for Tuning {
             ble_scan_period: Duration::from_secs(60),
             ble_scan_slow_after: Duration::from_secs(1800),
             ble_scan_slow_period: Duration::from_secs(180),
+            bluetooth_return_period: Duration::from_secs(300),
         }
     }
 }
@@ -291,6 +295,13 @@ pub struct TestOptions {
     /// Server url used while the `server_url` setting is unset (instead of
     /// the official server, or none with `official_services` off).
     pub server_url: Option<String>,
+    /// Reach the relays through this HTTP proxy (`http://127.0.0.1:PORT`), so
+    /// a test can cut one device off while another keeps the same relays.
+    pub relay_proxy: Option<String>,
+    /// The pauses before the attempts to leave Bluetooth that follow news
+    /// (instead of a second to a minute), so a test can have them over with,
+    /// or keep this node from making any.
+    pub bluetooth_return_waits: Option<[Duration; 5]>,
     /// Bind no IP transports: every connection of this node stays on the
     /// relay. Requires `relay_map`.
     pub relay_only: bool,

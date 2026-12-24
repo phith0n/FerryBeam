@@ -276,20 +276,26 @@ change (after `network_changed`), every 5 seconds while candidates change, and e
 path exists. A punched IP path is added to the same connection and the tiered selector picks it. This is why the
 custom selector is required: iroh's default would keep the lower-RTT path even if that is Bluetooth.
 
-Moving back from Bluetooth to the relay does not interrupt the session either, but it needs a push from the core
-(`relay_return_task` in `net.rs`). iroh adds the relay to a connection only when the connection is made, and has no
-call for adding it later, so a session dialed over Bluetooth while there was no network would never get it. Making
-another connection to the same device opens the relay for it, and the path selector then moves all connections to
-that device there, the session included.
+Moving back to the relay, and out of a state hole punching does not get out of, needs a push from the core
+(`relay_return_task` in `net.rs`). The rule: **for as long as a session has no path but Bluetooth while this device is
+connected to its home relay, the device keeps trying to give it a network path.** Both devices follow it, so the
+session returns as soon as an attempt of either gets through.
 
-- **When:** the home relay connects, or `network_changed` is called, while the home relay is connected and a
-  session has a Bluetooth link but no other path. Never under the `Offline` policy, which has no relay.
-- **What:** the core makes a transfer connection to that member, asks nothing on it, and closes it as soon as the
-  session has a network path, or after 10 seconds.
-- **How often:** the core checks after pauses of 1, 5, 15, 30 and 60 seconds, then stops until the next such event.
-  It makes all five checks even when the first finds nothing to do: a path of the old network counts as open until it
-  times out (15 seconds, a relay path 30), and only then is the session left with Bluetooth alone. The device whose
-  network returned is the one that acts, so nothing is repeated while the other one has no network.
+iroh thinks again about the paths to a device only when a connection to it is made or one of its paths opens, and has
+no call for either. A session dialed over Bluetooth while there was no network would therefore not get the relay, and
+a path that died can stay the chosen one, which sends every connection this device makes nowhere, while one the other
+device makes still arrives. That is why both sides try.
+
+- **What:** the device makes a transfer connection to the member, asks nothing on it, and closes it as soon as the
+  session has a network path, or after 10 seconds. The new connection opens the relay, and the path selector moves the
+  session there. The session itself is never closed by this.
+- **When:** after news, checks follow at pauses of 1, 5, 15, 30 and 60 seconds; without news, one every
+  `Tuning::bluetooth_return_period`. News is: the home relay connected, `network_changed` or `check_presence` was
+  called, or a device within Bluetooth reach sent a `Ping` ([connectivity.md](connectivity.md) says when one is
+  sent). A check that finds no session on Bluetooth alone does nothing. The checks go on all the same: a path of the
+  old network counts as open until it times out (15 seconds, a relay path 30), and only then is the session left
+  with Bluetooth alone.
+- **Never** under the `Offline` policy, which has no relay.
 
 ### 5.4 When Bluetooth runs
 
