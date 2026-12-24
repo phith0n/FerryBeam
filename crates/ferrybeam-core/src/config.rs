@@ -238,6 +238,9 @@ pub struct Tuning {
     pub ble_scan_slow_after: Duration,
     /// See `ble_scan_slow_after`. Default: 180 seconds.
     pub ble_scan_slow_period: Duration,
+    /// While a session has no path but Bluetooth and nothing changes, this
+    /// device tries this often to give it a network path. Default: 5 minutes.
+    pub bluetooth_return_period: Duration,
 }
 
 impl Default for Tuning {
@@ -277,6 +280,7 @@ impl Default for Tuning {
             ble_scan_period: Duration::from_secs(60),
             ble_scan_slow_after: Duration::from_secs(1800),
             ble_scan_slow_period: Duration::from_secs(180),
+            bluetooth_return_period: Duration::from_secs(300),
         }
     }
 }

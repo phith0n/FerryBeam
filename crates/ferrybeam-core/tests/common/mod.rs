@@ -96,6 +96,11 @@ pub struct Opts {
     /// Dial and redial with the library's own timing instead of the
     /// shortened one tests use otherwise.
     pub real_timing: bool,
+    /// `Tuning::bluetooth_return_period` (default: the library default).
+    pub bluetooth_return_period: Option<Duration>,
+    /// `Tuning::dial_timeout` (default: 8 s, or the library's with
+    /// `real_timing`).
+    pub dial_timeout: Option<Duration>,
 }
 
 impl Opts {
@@ -202,6 +207,12 @@ pub fn config(dir: &Path, name: &str, opts: &Opts) -> NodeConfig {
     }
     if let Some(ttl) = opts.delivery_ttl {
         cfg.tuning.delivery_ttl = ttl;
+    }
+    if let Some(timeout) = opts.dial_timeout {
+        cfg.tuning.dial_timeout = timeout;
+    }
+    if let Some(period) = opts.bluetooth_return_period {
+        cfg.tuning.bluetooth_return_period = period;
     }
     if let Some((continuous, window, period)) = opts.ble_scan {
         cfg.tuning.ble_scan_continuous = continuous;
