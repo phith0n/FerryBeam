@@ -282,6 +282,30 @@ void main() {
       }
     });
 
+    testWidgets('wide window: both headers reach the line between the list '
+        'and the conversation, which still drags', (tester) async {
+      final h = await pumpApp(tester, open: Scope.allDevices);
+      final list = find.byKey(const ValueKey('home-header'));
+      final conversation = find.byKey(const ValueKey('conversation-header'));
+
+      /// The room between the two headers: the line and nothing else.
+      double between() =>
+          tester.getRect(conversation).left - tester.getRect(list).right;
+
+      expect(between(), 1);
+      final before = tester.getSize(list).width;
+      await tester.drag(
+        find.byKey(const ValueKey('list-resize-handle')),
+        const Offset(60, 0),
+      );
+      // Past the wait for a second tap (the handle takes a double-click).
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(tester.getSize(list).width, greaterThan(before));
+      expect(between(), 1);
+
+      await h.close(tester);
+    });
+
     testWidgets('what is written in a conversation goes to that device '
         'only; in "All devices" to every device', (tester) async {
       final h = await pumpApp(tester, open: _phone);

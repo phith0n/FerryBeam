@@ -54,6 +54,9 @@ class _HomePageState extends State<HomePage> {
   /// The list's width while the divider is being dragged.
   double? _dragWidth;
 
+  /// How far the divider's handle reaches to each side of its line.
+  static const _handleReach = 4.0;
+
   /// Phones: the list and, pushed over it, the open conversation.
   final _phoneNavigator = GlobalKey<NavigatorState>();
 
@@ -104,51 +107,60 @@ class _HomePageState extends State<HomePage> {
           );
           double fit(double w) => w.clamp(HomePage.minListWidth, most);
           final width = fit(_dragWidth ?? app.listWidth ?? HomePage.listWidth);
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+          return Stack(
             children: [
-              SizedBox(
-                width: width,
-                child: ConversationList(
-                  onAddDevice: widget.onAddDevice,
-                  showBanners: false,
-                  selected: open,
+              Positioned.fill(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    SizedBox(
+                      width: width,
+                      child: ConversationList(
+                        onAddDevice: widget.onAddDevice,
+                        showBanners: false,
+                        selected: open,
+                      ),
+                    ),
+                    VerticalDivider(width: 1, color: c.line),
+                    Expanded(
+                      child: open == null
+                          ? const SizedBox.shrink()
+                          : ConversationPage(
+                              key: ValueKey(open),
+                              scope: open,
+                              onAddDevice: widget.onAddDevice,
+                            ),
+                    ),
+                  ],
                 ),
               ),
               // The divider is the handle: drag to resize, double-click to
-              // go back to the usual width.
-              MouseRegion(
-                cursor: SystemMouseCursors.resizeColumn,
-                child: GestureDetector(
-                  key: const ValueKey('list-resize-handle'),
-                  behavior: HitTestBehavior.opaque,
-                  onHorizontalDragStart: (_) =>
-                      setState(() => _dragWidth = width),
-                  onHorizontalDragUpdate: (d) => setState(
-                    () => _dragWidth = fit((_dragWidth ?? width) + d.delta.dx),
-                  ),
-                  onHorizontalDragEnd: (_) {
-                    final w = _dragWidth;
-                    setState(() => _dragWidth = null);
-                    if (w != null) app.setListWidth(w);
-                  },
-                  onDoubleTap: () => app.setListWidth(null),
-                  child: SizedBox(
-                    width: 9,
-                    child: Center(
-                      child: VerticalDivider(width: 1, color: c.line),
+              // go back to the usual width. It is wider than the line and
+              // lies over the edges of both sides, so they reach the line.
+              Positioned(
+                left: width - _handleReach,
+                top: 0,
+                bottom: 0,
+                width: 1 + 2 * _handleReach,
+                child: MouseRegion(
+                  cursor: SystemMouseCursors.resizeColumn,
+                  child: GestureDetector(
+                    key: const ValueKey('list-resize-handle'),
+                    behavior: HitTestBehavior.opaque,
+                    onHorizontalDragStart: (_) =>
+                        setState(() => _dragWidth = width),
+                    onHorizontalDragUpdate: (d) => setState(
+                      () =>
+                          _dragWidth = fit((_dragWidth ?? width) + d.delta.dx),
                     ),
+                    onHorizontalDragEnd: (_) {
+                      final w = _dragWidth;
+                      setState(() => _dragWidth = null);
+                      if (w != null) app.setListWidth(w);
+                    },
+                    onDoubleTap: () => app.setListWidth(null),
                   ),
                 ),
-              ),
-              Expanded(
-                child: open == null
-                    ? const SizedBox.shrink()
-                    : ConversationPage(
-                        key: ValueKey(open),
-                        scope: open,
-                        onAddDevice: widget.onAddDevice,
-                      ),
               ),
             ],
           );
