@@ -5070,6 +5070,90 @@ void main() {
       }
     });
 
+    testWidgets('computer: a dialog in the middle of the window, buttons at '
+        'the bottom right; Escape sends nothing', (tester) async {
+      const window = Size(1200, 900);
+      final h = await pumpApp(tester, size: window, open: _laptop);
+      final id = h.backend.simulateIncomingText(
+        FakeBackend.laptopId,
+        'pass on',
+      );
+      await tester.pump();
+      await tester.pump();
+      final before = h.controller.items.length;
+      Future<void> forward() async {
+        await _openEntryMenu(tester, id);
+        await _chooseFromMenu(tester, 'forward');
+        await _sheetMoved(tester);
+      }
+
+      await forward();
+      expect(find.byType(BottomSheet), findsNothing);
+      final box = tester.getRect(find.byKey(const ValueKey('target-sheet')));
+      expect(box.center, window.center(Offset.zero));
+      expect(box.width, 480);
+      final cancel = tester.getRect(
+        find.byKey(const ValueKey('target-cancel')),
+      );
+      final send = tester.getRect(find.byKey(const ValueKey('target-send')));
+      expect(cancel.right, lessThan(send.left));
+      expect(cancel.left, greaterThan(box.center.dx));
+      expect(send.bottomRight, box.bottomRight - const Offset(24, 24));
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await _sheetMoved(tester);
+      expect(find.byKey(const ValueKey('target-sheet')), findsNothing);
+      expect(h.controller.items, hasLength(before));
+
+      await forward();
+      await tester.tap(
+        find.byKey(const ValueKey('target-${FakeBackend.phoneId}')),
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('target-send')));
+      await _sheetMoved(tester);
+      final sent = h.controller.items.last as TextItem;
+      expect(sent.text, 'pass on');
+      expect(sent.recipients.map((r) => r.device), [FakeBackend.phoneId]);
+      await h.close(tester);
+    });
+
+    testWidgets('computer: 15 devices in a small window, the list scrolls', (
+      tester,
+    ) async {
+      final h = await pumpApp(tester, size: const Size(360, 560));
+      final far = await manyDevices(tester, h);
+      h.platform.simulateDrop!(files(['notes.txt']));
+      await _sheetMoved(tester);
+      // The last one used, far down, is in view; so is what does not scroll.
+      expect(inList(tester, find.byKey(ValueKey('target-$far'))), isTrue);
+      expect(inList(tester, find.byKey(const ValueKey('target-all'))), isFalse);
+      for (final fixed in [
+        find.text('Send to which device?'),
+        find.byKey(const ValueKey('target-summary')),
+        find.byKey(const ValueKey('target-send')),
+      ]) {
+        expect(onScreen(tester, fixed), isTrue);
+      }
+
+      // The smallest window (macOS; Windows and Linux set no limit).
+      tester.view.physicalSize = const Size(360, 480);
+      await tester.pump();
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(
+        onScreen(tester, find.byKey(const ValueKey('target-send'))),
+        isTrue,
+      );
+      await tester.drag(
+        find.byKey(const ValueKey('target-list')),
+        const Offset(0, 2000),
+      );
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(inList(tester, find.text('Send to which device?')), isTrue);
+      await h.close(tester);
+    });
+
     testWidgets('closing the sheet without Send sends nothing', (tester) async {
       final h = await pumpApp(tester, desktop: false, size: small);
       final before = h.controller.items.length;

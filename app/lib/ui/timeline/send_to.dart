@@ -61,6 +61,21 @@ Future<bool> sendFromOutside(
   Scope? target;
   if (others.length == 1 && !confirm) {
     target = Scope.withDevice(others.single.device.id);
+  } else if (platform.isDesktop) {
+    target = await showFbDialog<Scope>(
+      context: context,
+      builder: (context) => Dialog(
+        clipBehavior: Clip.antiAlias,
+        // As wide as the "Add device" dialog.
+        constraints: const BoxConstraints(maxWidth: 480),
+        child: TargetSheet(
+          share: share,
+          photos: photos,
+          candidates: candidates,
+          dialog: true,
+        ),
+      ),
+    );
   } else {
     target = await showModalBottomSheet<Scope>(
       context: context,
@@ -142,7 +157,8 @@ bool _isPhoto(String path) {
       name.endsWith('.png');
 }
 
-/// Asks where something goes, in a bottom sheet. One other device: "Send to
+/// Asks where something goes, in a bottom sheet, or on a computer in a
+/// dialog in the middle of the window ([dialog]). One other device: "Send to
 /// Pixel 8?" with what is being sent. More: a single choice of "All devices"
 /// or one of them, starting on the last one used. Pops the chosen [Scope]
 /// on Send, or null.
@@ -158,6 +174,7 @@ class TargetSheet extends StatefulWidget {
     required this.share,
     this.photos = false,
     this.candidates,
+    this.dialog = false,
   });
 
   /// What is being sent, summed up above the choice: a shared text
@@ -172,6 +189,10 @@ class TargetSheet extends StatefulWidget {
 
   /// The only devices offered, by id; null for every other device.
   final List<String>? candidates;
+
+  /// Laid out like the app's other dialogs: their margins, and the buttons
+  /// at the bottom right.
+  final bool dialog;
 
   /// The sheet, drag handle included, is at most this share of the screen's
   /// height.
@@ -236,6 +257,8 @@ class _TargetSheetState extends State<TargetSheet> {
             ? Scope.withDevice(others.single.device.id)
             : (valid ? last : Scope.allDevices));
     _initial ??= chosen;
+    final dialog = widget.dialog;
+    final margin = dialog ? 24.0 : 20.0;
 
     Widget choice(Scope scope, String title, Widget trailing) {
       final row = _TargetRow(
@@ -245,6 +268,7 @@ class _TargetSheetState extends State<TargetSheet> {
         title: title,
         trailing: trailing,
         selected: chosen == scope,
+        margin: margin,
         onTap: () => setState(() => _chosen = scope),
       );
       return scope == _initial
@@ -253,7 +277,7 @@ class _TargetSheetState extends State<TargetSheet> {
     }
 
     final header = Padding(
-      padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+      padding: EdgeInsets.fromLTRB(margin, dialog ? 24 : 0, margin, 16),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -279,27 +303,43 @@ class _TargetSheetState extends State<TargetSheet> {
       ),
     );
 
+    void cancel() => Navigator.of(context).pop();
+    final sendButton = FilledButton(
+      key: const ValueKey('target-send'),
+      onPressed: () => Navigator.of(context).pop(chosen),
+      child: Text(l.send),
+    );
     final footer = SafeArea(
       top: false,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
-        child: Row(
-          children: [
-            OutlinedButton(
-              key: const ValueKey('target-cancel'),
-              onPressed: () => Navigator.of(context).pop(),
-              child: Text(l.cancel),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: FilledButton(
-                key: const ValueKey('target-send'),
-                onPressed: () => Navigator.of(context).pop(chosen),
-                child: Text(l.send),
+        padding: dialog
+            ? const EdgeInsets.fromLTRB(24, 16, 24, 24)
+            : const EdgeInsets.fromLTRB(20, 12, 20, 16),
+        child: dialog
+            ? OverflowBar(
+                alignment: MainAxisAlignment.end,
+                overflowAlignment: OverflowBarAlignment.end,
+                spacing: 8,
+                children: [
+                  TextButton(
+                    key: const ValueKey('target-cancel'),
+                    onPressed: cancel,
+                    child: Text(l.cancel),
+                  ),
+                  sendButton,
+                ],
+              )
+            : Row(
+                children: [
+                  OutlinedButton(
+                    key: const ValueKey('target-cancel'),
+                    onPressed: cancel,
+                    child: Text(l.cancel),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(child: sendButton),
+                ],
               ),
-            ),
-          ],
-        ),
       ),
     );
 
@@ -339,10 +379,10 @@ class _TargetSheetState extends State<TargetSheet> {
     return ConstrainedBox(
       key: const ValueKey('target-sheet'),
       constraints: BoxConstraints(
-        // The drag handle sits above this content.
+        // A sheet's drag handle sits above this content.
         maxHeight:
             MediaQuery.sizeOf(context).height * TargetSheet.maxHeightFactor -
-            kMinInteractiveDimension,
+            (dialog ? 0 : kMinInteractiveDimension),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -437,12 +477,16 @@ class _TargetRow extends StatelessWidget {
     required this.title,
     required this.trailing,
     required this.selected,
+    required this.margin,
     required this.onTap,
   });
 
   final String title;
   final Widget trailing;
   final bool selected;
+
+  /// Left and right of the row's content.
+  final double margin;
   final VoidCallback onTap;
 
   @override
@@ -458,7 +502,7 @@ class _TargetRow extends StatelessWidget {
           child: ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 48),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+              padding: EdgeInsets.symmetric(horizontal: margin, vertical: 10),
               child: LayoutBuilder(
                 builder: (context, box) => Row(
                   children: [
