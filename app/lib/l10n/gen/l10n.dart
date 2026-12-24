@@ -220,6 +220,12 @@ abstract class L10n {
   /// **'Copy'**
   String get copy;
 
+  /// No description provided for @forward.
+  ///
+  /// In en, this message translates to:
+  /// **'Forward'**
+  String get forward;
+
   /// No description provided for @copied.
   ///
   /// In en, this message translates to:
@@ -1929,6 +1935,12 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'{count, plural, =1{1 image is no longer available} other{{count} images are no longer available}}'**
   String picturesGone(int count);
+
+  /// No description provided for @picturesForward.
+  ///
+  /// In en, this message translates to:
+  /// **'Forward these {count} images'**
+  String picturesForward(int count);
 
   /// No description provided for @picturesDelete.
   ///

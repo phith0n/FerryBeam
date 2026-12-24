@@ -92,6 +92,9 @@ class L10nZh extends L10n {
   String get copy => '复制';
 
   @override
+  String get forward => '转发';
+
+  @override
   String get copied => '已复制';
 
   @override
@@ -1074,6 +1077,11 @@ class L10nZh extends L10n {
   }
 
   @override
+  String picturesForward(int count) {
+    return '转发这 $count 张图片';
+  }
+
+  @override
   String picturesDelete(int count) {
     return '删除这 $count 张图片';
   }
@@ -1555,6 +1563,9 @@ class L10nZhHant extends L10nZh {
 
   @override
   String get copy => '複製';
+
+  @override
+  String get forward => '轉傳';
 
   @override
   String get copied => '已複製';
@@ -2539,6 +2550,11 @@ class L10nZhHant extends L10nZh {
       other: '$count 張已無法查看',
     );
     return '$_temp0';
+  }
+
+  @override
+  String picturesForward(int count) {
+    return '轉傳這 $count 張圖片';
   }
 
   @override

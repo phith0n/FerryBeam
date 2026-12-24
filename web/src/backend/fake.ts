@@ -590,6 +590,10 @@ export class FakeBackend implements Backend {
     return ids;
   }
 
+  async forwardFiles(ids: ItemId[], to: SendTo): Promise<ItemId[]> {
+    return this.sendFiles(await Promise.all(ids.map((id) => this.openFile(id))), to);
+  }
+
   /** The recipient learns of the file; small ones it fetches at once. */
   private offerFile(id: ItemId, device: DeviceId): void {
     const peer = this.members.get(device);

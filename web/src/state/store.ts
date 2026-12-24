@@ -33,6 +33,7 @@ import {
   EVERYTHING,
   authorOf,
   compareItemIds,
+  isFile,
   isSlow,
   otherRecipients,
   sameScope,
@@ -246,6 +247,12 @@ export class AppStore {
       return others.length === 1 ? { kind: 'devices', devices: [others[0].id] } : { kind: 'all' };
     }
     return this.member(scope.device) ? { kind: 'devices', devices: [scope.device] } : null;
+  }
+
+  /** The devices messages can be forwarded to: those that neither sent nor were sent any of them. */
+  forwardTargets(items: TimelineItem[]): Member[] {
+    const parties = new Set(items.flatMap((i) => [authorOf(i.id), ...i.recipients.map((r) => r.device)]));
+    return this.others.filter((m) => !parties.has(m.id));
   }
 
   unreadOf(scope: Scope): number {
@@ -701,6 +708,16 @@ export class AppStore {
     const to = this.targetFor(scope);
     if (!to) throw new BackendError('no_recipients', 'nothing can be sent here');
     await this.backend.sendFiles(files, to);
+  }
+
+  /** Sends what messages hold (a text, or files as one batch) as new messages to `devices`. */
+  async forward(items: TimelineItem[], devices: DeviceId[]): Promise<void> {
+    // Several devices that are all there are: a message to all devices.
+    const all = devices.length > 1 && this.others.every((m) => devices.includes(m.id));
+    const to: SendTo = all ? { kind: 'all' } : { kind: 'devices', devices };
+    const files = items.filter(isFile).map((f) => f.id);
+    if (files.length > 0) await this.backend.forwardFiles(files, to);
+    for (const item of items) if (item.kind === 'text') await this.backend.sendText(item.text, to);
   }
 
   download(id: ItemId): Promise<void> {
