@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+## 1.4.0 - 2026-12-25
+
 ### New and improved
 
 - FerryBeam is now available in Japanese.
@@ -23,7 +25,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Fixed an issue on some iOS versions where a screenshot shared straight from the screenshot editor arrived as a file that could not be opened.
 - Fixed FerryBeam closing by itself on Android 11 and earlier when sending or receiving files, and at startup on Android 7.
 - Fixed devices staying on Bluetooth after the faster network connection was available again.
-- Clicking a conversation's title no longer leaves a gray patch on the Devices page.
+- Fixed a gray patch that appeared briefly on the Devices page after clicking a conversation's title.
 
 ## 1.3.1 - 2026-12-18
 
