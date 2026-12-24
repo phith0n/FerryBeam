@@ -57,7 +57,7 @@ login on computers, drag and drop, paste, and system notifications.
 
 ## Download
 
-Current version: **1.3.1**.
+Current version: **1.4.0**.
 
 | Platform | Download | Notes |
 |---|---|---|
@@ -203,7 +203,7 @@ are in [docs/development/getting-started.md](docs/development/getting-started.md
 
 ## Project status
 
-Version **1.3.1**. What changed in each release is in [CHANGELOG.md](CHANGELOG.md); planned work and known issues are
+Version **1.4.0**. What changed in each release is in [CHANGELOG.md](CHANGELOG.md); planned work and known issues are
 in [TODO.md](TODO.md).
 
 ## License
