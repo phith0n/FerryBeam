@@ -178,16 +178,17 @@ void main() {
       // On a phone nothing is open until a row is tapped.
       expect(find.byType(Composer), findsNothing);
 
-      // A tap on the header opens the devices page.
+      // A tap on the header does nothing: the list stays.
       await tester.tap(find.byKey(const ValueKey('home-header')));
       await tester.pump();
-      expect(find.text('Other devices (3)'), findsOneWidget);
+      expect(find.text('Other devices (3)'), findsNothing);
+      expect(find.byKey(const ValueKey('conversation-all')), findsOneWidget);
 
       await h.close(tester);
     });
 
-    testWidgets('wide window: a header shows its own click effect and leaves '
-        'none on the devices page', (tester) async {
+    testWidgets('wide window: the conversation header shows its own click '
+        'effect and leaves none on the devices page', (tester) async {
       final h = await pumpApp(tester, open: Scope.allDevices);
 
       /// The click effects drawn on the surface that [finder] is on.
@@ -196,23 +197,17 @@ void main() {
         return (surface.debugInkFeatures as List<InkFeature>?) ?? const [];
       }
 
-      for (final key in ['conversation-header', 'home-header']) {
-        await tester.tap(find.byKey(ValueKey(key)));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 16));
-        expect(find.text('Other devices (3)'), findsOneWidget);
-        // The effect is still fading, on the header and not on the window.
-        expect(effectsAround(find.byType(IndexedStack)), isEmpty, reason: key);
-        expect(
-          effectsAround(find.byKey(ValueKey(key), skipOffstage: false)),
-          isNotEmpty,
-          reason: key,
-        );
-
-        await tester.tap(find.text('Messages'));
-        await tester.pump();
-        await tester.pump(const Duration(seconds: 1));
-      }
+      const header = ValueKey('conversation-header');
+      await tester.tap(find.byKey(header));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(find.text('Other devices (3)'), findsOneWidget);
+      // The effect is still fading, on the header and not on the window.
+      expect(effectsAround(find.byType(IndexedStack)), isEmpty);
+      expect(
+        effectsAround(find.byKey(header, skipOffstage: false)),
+        isNotEmpty,
+      );
 
       await h.close(tester);
     });
@@ -4423,7 +4418,7 @@ void main() {
       expect(find.byKey(const ValueKey('open-advanced')), findsNothing);
 
       // Even with another page open on top.
-      await tester.tap(find.byKey(const ValueKey('home-header')));
+      await tester.tap(find.text('Devices'));
       await tester.pump();
       await tester.tap(
         find.byKey(const ValueKey('device-row-${FakeBackend.phoneId}')),

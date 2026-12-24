@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - iPhone and Android: improved the wording about size when sharing a photo.
 - Improved the screen for choosing a device when sharing.
 - Forward a message or a file to another of your devices.
+- The Messages title no longer opens the Devices page when tapped.
 
 ### Fixed
 
