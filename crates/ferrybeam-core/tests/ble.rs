@@ -1236,3 +1236,396 @@ async fn a_session_returns_from_bluetooth_to_the_relay() {
         }
     }
 }
+
+// ------------------------------------- one device cut off from the network
+
+/// What a [`Line`] does with its device's traffic.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Traffic {
+    Flows,
+    /// Nothing passes and nobody is told, as when Android blocks an app in
+    /// the background: connections stay up and go on when it flows again.
+    Stalls,
+    /// Connections break and new ones are refused.
+    Breaks,
+}
+
+/// One device's own way to the relays (an HTTP proxy): cuts this device off
+/// while the others keep the same relays.
+struct Line {
+    traffic: tokio::sync::watch::Sender<Traffic>,
+    url: String,
+}
+
+impl Line {
+    /// `slow`: relays (`host:port`) this device is that far away from.
+    async fn new(slow: Vec<(String, Duration)>) -> Line {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let (traffic, rx) = tokio::sync::watch::channel(Traffic::Flows);
+        tokio::spawn(async move {
+            while let Ok((near, _)) = listener.accept().await {
+                let mut broken = rx.clone();
+                let serve = Self::serve(near, rx.clone(), slow.clone());
+                tokio::spawn(async move {
+                    tokio::select! {
+                        _ = serve => {}
+                        _ = broken.wait_for(|t| *t == Traffic::Breaks) => {}
+                    }
+                });
+            }
+        });
+        Line { traffic, url }
+    }
+
+    async fn serve(
+        mut near: tokio::net::TcpStream,
+        traffic: tokio::sync::watch::Receiver<Traffic>,
+        slow: Vec<(String, Duration)>,
+    ) -> Option<()> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut head = Vec::new();
+        while !head.ends_with(b"\r\n\r\n") {
+            head.push(near.read_u8().await.ok()?);
+        }
+        traffic
+            .clone()
+            .wait_for(|t| *t == Traffic::Flows)
+            .await
+            .ok()?;
+        let head = String::from_utf8(head).ok()?;
+        let target = head
+            .strip_prefix("CONNECT ")?
+            .split(' ')
+            .next()?
+            .to_string();
+        let far = tokio::net::TcpStream::connect(&target).await.ok()?;
+        near.write_all(b"HTTP/1.1 200 OK\r\n\r\n").await.ok()?;
+        let delay = slow
+            .iter()
+            .find(|(t, _)| *t == target)
+            .map_or(Duration::ZERO, |(_, d)| *d);
+        let (nr, nw) = near.into_split();
+        let (fr, fw) = far.into_split();
+        tokio::select! {
+            _ = Self::copy(nr, fw, traffic.clone(), delay) => {}
+            _ = Self::copy(fr, nw, traffic, delay) => {}
+        }
+        Some(())
+    }
+
+    async fn copy(
+        mut from: tokio::net::tcp::OwnedReadHalf,
+        mut to: tokio::net::tcp::OwnedWriteHalf,
+        mut traffic: tokio::sync::watch::Receiver<Traffic>,
+        delay: Duration,
+    ) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut buf = vec![0; 64 * KB];
+        while let Ok(n @ 1..) = from.read(&mut buf).await {
+            tokio::time::sleep(delay).await;
+            if traffic.wait_for(|t| *t == Traffic::Flows).await.is_err()
+                || to.write_all(&buf[..n]).await.is_err()
+            {
+                return;
+            }
+        }
+    }
+
+    fn set(&self, traffic: Traffic) {
+        mark(&format!("line: {traffic:?}"));
+        self.traffic.send(traffic).unwrap();
+    }
+}
+
+/// A line in the test's output and in its log (`RUST_LOG`).
+fn mark(what: &str) {
+    tracing::info!(target: "bench", "==== {what}");
+    eprintln!("{what}");
+}
+
+/// Two members that reach each other over the relays or Bluetooth, only one
+/// of which (the phone) loses its network. As in the field, another member is
+/// away (so Bluetooth keeps searching and links come up although the session
+/// does not need them), the phone has the smaller id, and dialing has the
+/// library's own timing.
+struct Bench {
+    phone: Arc<Peer>,
+    pc: Arc<Peer>,
+    phone_line: Line,
+    pc_line: Line,
+    radio: Arc<Radio>,
+    sides: (usize, usize),
+    away: ferrybeam_core::DeviceId,
+    _relays: Vec<Relay>,
+}
+
+/// Starts a node, again and again until its id (hex) suits `fits`.
+async fn start_with(
+    opts: impl Fn() -> Opts,
+    name: &str,
+    fits: impl Fn(&String) -> bool,
+) -> Arc<Peer> {
+    loop {
+        let peer = Peer::start(name, opts()).await;
+        if fits(&peer.id().to_string()) {
+            return Arc::new(peer);
+        }
+        peer.shutdown().await;
+    }
+}
+
+/// How long the devices may take to leave Bluetooth once the phone has its
+/// network back.
+const RETURN: Duration = Duration::from_secs(90);
+
+impl Bench {
+    /// With two relays the PC is at home on the first and the phone on the
+    /// second, and the path over the second is the faster one: the session
+    /// runs over a relay the PC only visits.
+    async fn start(relay_count: usize) -> Bench {
+        let _ = tracing_subscriber::fmt()
+            .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+            .with_ansi(false)
+            .with_writer(std::io::stderr)
+            .try_init();
+        let map = iroh::RelayMap::empty();
+        let (mut relays, mut hosts) = (Vec::new(), Vec::new());
+        for _ in 0..relay_count {
+            let relay = relay().await;
+            let url = relay.map.urls::<Vec<_>>()[0].clone();
+            hosts.push(format!(
+                "{}:{}",
+                url.host_str().unwrap(),
+                url.port().unwrap()
+            ));
+            map.extend(&relay.map);
+            relays.push(relay);
+        }
+        let ms = Duration::from_millis;
+        let pc_slow = hosts.get(1).map(|h| (h.clone(), ms(40)));
+        let phone_slow = hosts.get(1).map(|_| (hosts[0].clone(), ms(150)));
+        let pc_line = Line::new(pc_slow.into_iter().collect()).await;
+        let phone_line = Line::new(phone_slow.into_iter().collect()).await;
+        let opts = |line: &Line| Opts {
+            relay: Some(map.clone()),
+            relay_proxy: Some(line.url.clone()),
+            real_timing: true,
+            ble: true,
+            no_ip: true,
+            ..Opts::default()
+        };
+        // Until the ids are in the wanted order.
+        let pc = start_with(|| opts(&pc_line), "pc", |id| id.as_str() >= "8").await;
+        let own = pc.id().to_string();
+        let phone = start_with(|| opts(&phone_line), "phone", |id| *id < own).await;
+        let away = Peer::start("away", opts(&pc_line)).await;
+        for p in [&*pc, &*phone, &away] {
+            p.wait_relay().await;
+        }
+        pair(&pc, &phone).await;
+        pair(&pc, &away).await;
+        synced(&[&pc, &phone]).await;
+        let away_id = away.id();
+        away.shutdown().await;
+
+        let radio = Arc::new(Radio::default());
+        let sides = (radio.attach(&phone), radio.attach(&pc));
+        let bench = Bench {
+            phone,
+            pc,
+            phone_line,
+            pc_line,
+            radio,
+            sides,
+            away: away_id,
+            _relays: relays,
+        };
+        assert!(wait_until(LONG, || bench.both(ConnState::Relay)).await);
+        mark("both on the relay");
+        bench.radio.set_range(sides.0, sides.1, true);
+        bench
+    }
+
+    fn both(&self, state: ConnState) -> bool {
+        self.phone.peer_state(&self.pc) == state && self.pc.peer_state(&self.phone) == state
+    }
+
+    async fn wait_linked(&self) {
+        assert!(
+            wait_until(LONG, || self.radio.link_count(self.sides.0, self.sides.1)
+                > 0)
+            .await
+        );
+        // The HELLO exchange.
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+
+    /// Cuts the phone off and waits until the session runs over Bluetooth
+    /// and iroh has given up on the relay paths it tried for it.
+    async fn cut(&self) {
+        self.phone_line.set(Traffic::Stalls);
+        self.wait_bluetooth().await;
+        tokio::time::sleep(Duration::from_secs(20)).await;
+        assert!(self.both(ConnState::Bluetooth));
+    }
+
+    async fn wait_bluetooth(&self) {
+        assert!(
+            wait_until(Duration::from_secs(120), || self.both(ConnState::Bluetooth)).await,
+            "not on bluetooth: {}",
+            self.states()
+        );
+        mark("both on bluetooth");
+    }
+
+    fn states(&self) -> String {
+        format!(
+            "phone sees {:?}, pc sees {:?}",
+            self.phone.peer_state(&self.pc),
+            self.pc.peer_state(&self.phone)
+        )
+    }
+
+    /// Gives the phone its network back, telling nobody, and waits for both
+    /// to leave Bluetooth.
+    async fn reopen(&self) {
+        self.phone_line.set(Traffic::Flows);
+        self.returned().await;
+    }
+
+    async fn returned(&self) {
+        let since = Instant::now();
+        let ok = wait_until(RETURN, || self.both(ConnState::Relay)).await;
+        mark(&format!(
+            "returned={ok} after {:.1} s: {}",
+            since.elapsed().as_secs_f64(),
+            self.states()
+        ));
+        assert!(ok, "still on bluetooth after {RETURN:?}: {}", self.states());
+    }
+}
+
+/// The phone alone loses its network for a while.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cut_phone_returns_from_bluetooth() {
+    let b = Bench::start(2).await;
+    b.cut().await;
+    b.reopen().await;
+}
+
+/// The same with the hint a system gives when the network changes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cut_phone_returns_from_bluetooth_when_told() {
+    let b = Bench::start(2).await;
+    b.cut().await;
+    b.phone_line.set(Traffic::Flows);
+    b.phone.network_changed().await;
+    b.returned().await;
+}
+
+/// The phone goes to the background and comes back again and again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cut_phone_returns_after_every_one_of_many_cuts() {
+    let b = Bench::start(2).await;
+    for round in 1..=6 {
+        mark(&format!("round {round}"));
+        b.cut().await;
+        b.reopen().await;
+        tokio::time::sleep(Duration::from_secs(5)).await;
+    }
+}
+
+/// The phone's network comes back only for moments, too short to return,
+/// and then for good.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cut_phone_returns_after_short_visits() {
+    let b = Bench::start(2).await;
+    b.cut().await;
+    for secs in [1, 2, 3, 4, 6, 8] {
+        b.phone_line.set(Traffic::Flows);
+        tokio::time::sleep(Duration::from_secs(secs)).await;
+        b.phone_line.set(Traffic::Stalls);
+        tokio::time::sleep(Duration::from_secs(45)).await;
+    }
+    b.reopen().await;
+}
+
+/// The PC's relay connection drops and comes back while the phone is cut
+/// off.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cut_phone_returns_after_the_pc_lost_its_relay_too() {
+    let b = Bench::start(2).await;
+    b.cut().await;
+    b.pc_line.set(Traffic::Breaks);
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    b.pc_line.set(Traffic::Flows);
+    // Until the PC's own attempts to bring the relay back are over.
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    b.reopen().await;
+}
+
+/// The Bluetooth link is replaced many times while the phone is cut off,
+/// and second links come and go.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cut_phone_returns_after_many_bluetooth_links() {
+    let b = Bench::start(2).await;
+    b.radio.new_address_on_start();
+    b.cut().await;
+    for _ in 0..15 {
+        b.radio.set_range(b.sides.0, b.sides.1, false);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        b.radio.set_range(b.sides.0, b.sides.1, true);
+        tokio::time::sleep(Duration::from_secs(4)).await;
+    }
+    mark(&format!(
+        "{} links made",
+        b.radio.links_made(b.sides.0, b.sides.1)
+    ));
+    b.wait_bluetooth().await;
+    b.reopen().await;
+}
+
+/// The PC notices first that the session is dead and dials again over
+/// Bluetooth, while the phone still holds the old connection with its relay
+/// path.
+async fn pc_dials_first(relay_count: usize) -> Bench {
+    let b = Bench::start(relay_count).await;
+    // A session made over the relay has only the relay it was made over; one
+    // that came back from Bluetooth has them all and uses the fastest.
+    b.cut().await;
+    b.reopen().await;
+    // The PC started a while ago: it has made its own checks for sessions
+    // left with Bluetooth, which follow a connection to its home relay.
+    tokio::time::sleep(Duration::from_secs(90)).await;
+    // The session's Bluetooth path ends (a later link does not bring it
+    // back), so the phone does not hear over it that the PC gave up.
+    b.radio.set_range(b.sides.0, b.sides.1, false);
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    b.radio.set_range(b.sides.0, b.sides.1, true);
+    b.wait_linked().await;
+    b.phone_line.set(Traffic::Stalls);
+    tokio::time::sleep(Duration::from_secs(8)).await;
+    assert!(b.both(ConnState::Relay), "{}", b.states());
+    b.pc.check_presence();
+    b.wait_bluetooth().await;
+    // Dialing the member that is away takes the PC to every relay. After an
+    // hour it is dialed only every five minutes, and in between the PC is at
+    // its home relay alone: iroh leaves another one after a minute without
+    // use. Here the member is removed instead of waiting that long.
+    b.pc.remove_member(b.away).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(90)).await;
+    assert!(b.both(ConnState::Bluetooth), "{}", b.states());
+    b
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cut_phone_returns_after_the_pc_dialed_first() {
+    pc_dials_first(2).await.reopen().await;
+}
+
+/// The same with a single relay, which the PC never leaves.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cut_phone_returns_after_the_pc_dialed_first_with_one_relay() {
+    pc_dials_first(1).await.reopen().await;
+}

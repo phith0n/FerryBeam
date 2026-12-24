@@ -291,6 +291,9 @@ pub struct TestOptions {
     /// Server url used while the `server_url` setting is unset (instead of
     /// the official server, or none with `official_services` off).
     pub server_url: Option<String>,
+    /// Reach the relays through this HTTP proxy (`http://127.0.0.1:PORT`), so
+    /// a test can cut one device off while another keeps the same relays.
+    pub relay_proxy: Option<String>,
     /// Bind no IP transports: every connection of this node stays on the
     /// relay. Requires `relay_map`.
     pub relay_only: bool,
