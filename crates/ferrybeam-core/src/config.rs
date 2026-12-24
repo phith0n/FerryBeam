@@ -298,6 +298,10 @@ pub struct TestOptions {
     /// Reach the relays through this HTTP proxy (`http://127.0.0.1:PORT`), so
     /// a test can cut one device off while another keeps the same relays.
     pub relay_proxy: Option<String>,
+    /// The pauses before the attempts to leave Bluetooth that follow news
+    /// (instead of a second to a minute), so a test can have them over with,
+    /// or keep this node from making any.
+    pub bluetooth_return_waits: Option<[Duration; 5]>,
     /// Bind no IP transports: every connection of this node stays on the
     /// relay. Requires `relay_map`.
     pub relay_only: bool,

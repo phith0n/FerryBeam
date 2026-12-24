@@ -386,9 +386,17 @@ async fn start_locked(inner: &Arc<Inner>) -> Result<()> {
         inner.rt.spawn(relay_status_task(net.clone()));
         if inner.cfg.enable_ble {
             let slow = inner.cfg.tuning.bluetooth_return_period;
+            #[cfg(feature = "test-utils")]
+            let waits = inner
+                .cfg
+                .test
+                .bluetooth_return_waits
+                .unwrap_or(RELAY_RETURN_WAITS);
+            #[cfg(not(feature = "test-utils"))]
+            let waits = RELAY_RETURN_WAITS;
             inner
                 .rt
-                .spawn(relay_return_task(weak.clone(), net.clone(), slow));
+                .spawn(relay_return_task(weak.clone(), net.clone(), waits, slow));
         }
     }
     inner.rt.spawn(xfer::idle_janitor(weak, cancel));
@@ -983,19 +991,18 @@ const RELAY_RETURN_SETTLE: Duration = Duration::from_secs(10);
 /// other device makes still arrives. With a new connection both ends choose
 /// again, and the path selector moves the session to what opened for it,
 /// without interrupting it. So [`regain_relay`] makes a connection and
-/// closes it again. The session itself is never touched: an attempt that
-/// fails changes nothing.
+/// closes it again. The session itself is never closed by this.
 ///
 /// When: a few times over the two minutes after news (the home relay
 /// connected, the network changed, or the other device asked whether this
 /// one is still there, which it does when something changed on its side),
 /// and every `slow` without news.
-async fn relay_return_task(weak: Weak<Inner>, net: Arc<Net>, slow: Duration) {
+async fn relay_return_task(weak: Weak<Inner>, net: Arc<Net>, waits: [Duration; 5], slow: Duration) {
     // The next pause after news; past the last one, the slow pace.
-    let mut step = RELAY_RETURN_WAITS.len();
+    let mut step = waits.len();
     loop {
-        let after_news = step < RELAY_RETURN_WAITS.len();
-        let wait = RELAY_RETURN_WAITS.get(step).copied().unwrap_or(slow);
+        let after_news = step < waits.len();
+        let wait = waits.get(step).copied().unwrap_or(slow);
         tokio::select! {
             _ = net.cancel.cancelled() => return,
             // News: start over.
@@ -1005,7 +1012,7 @@ async fn relay_return_task(weak: Weak<Inner>, net: Arc<Net>, slow: Duration) {
             }
             _ = time::sleep(wait) => {}
         }
-        step = (step + 1).min(RELAY_RETURN_WAITS.len());
+        step = (step + 1).min(waits.len());
         let Some(inner) = weak.upgrade() else {
             return;
         };

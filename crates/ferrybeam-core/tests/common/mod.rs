@@ -98,9 +98,8 @@ pub struct Opts {
     pub real_timing: bool,
     /// `Tuning::bluetooth_return_period` (default: the library default).
     pub bluetooth_return_period: Option<Duration>,
-    /// `Tuning::dial_timeout` (default: 8 s, or the library's with
-    /// `real_timing`).
-    pub dial_timeout: Option<Duration>,
+    /// `TestOptions::bluetooth_return_waits`.
+    pub bluetooth_return_waits: Option<[Duration; 5]>,
 }
 
 impl Opts {
@@ -208,9 +207,6 @@ pub fn config(dir: &Path, name: &str, opts: &Opts) -> NodeConfig {
     if let Some(ttl) = opts.delivery_ttl {
         cfg.tuning.delivery_ttl = ttl;
     }
-    if let Some(timeout) = opts.dial_timeout {
-        cfg.tuning.dial_timeout = timeout;
-    }
     if let Some(period) = opts.bluetooth_return_period {
         cfg.tuning.bluetooth_return_period = period;
     }
@@ -223,6 +219,7 @@ pub fn config(dir: &Path, name: &str, opts: &Opts) -> NodeConfig {
         relay_map: opts.relay.clone(),
         server_url: opts.server.clone(),
         relay_proxy: opts.relay_proxy.clone(),
+        bluetooth_return_waits: opts.bluetooth_return_waits,
         relay_only: opts.relay_only,
         no_ip: opts.no_ip,
         send_chunk_delay: opts.send_chunk_delay,

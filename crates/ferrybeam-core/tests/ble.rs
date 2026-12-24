@@ -14,7 +14,7 @@ mod common;
 use std::{
     collections::{HashMap, HashSet},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex,
     },
     time::{Duration, Instant},
@@ -84,6 +84,8 @@ struct State {
     rate: Option<f64>,
     /// Every `Start` and `Stop`: (side, `Some(scan)` for a start, when).
     switches: Vec<(usize, Option<bool>, Instant)>,
+    /// Bytes carried so far, over all links.
+    carried: Arc<AtomicU64>,
 }
 
 #[derive(Default)]
@@ -248,6 +250,10 @@ impl Radio {
     /// New links carry this many bytes per second.
     fn set_rate(&self, rate: f64) {
         self.st.lock().unwrap().rate = Some(rate);
+    }
+
+    fn carried(&self) -> u64 {
+        self.st.lock().unwrap().carried.load(Ordering::Relaxed)
     }
 
     fn links_made(&self, a: usize, b: usize) -> usize {
@@ -423,6 +429,7 @@ impl Radio {
         let rate = st.rate.unwrap_or(RATE);
         let ab = pipe(
             rate,
+            st.carried.clone(),
             alive.clone(),
             mute.0.clone(),
             ea.clone(),
@@ -430,7 +437,16 @@ impl Radio {
             eb.clone(),
             idb,
         );
-        let ba = pipe(rate, alive.clone(), mute.1.clone(), eb, idb, ea, ida);
+        let ba = pipe(
+            rate,
+            st.carried.clone(),
+            alive.clone(),
+            mute.1.clone(),
+            eb,
+            idb,
+            ea,
+            ida,
+        );
         st.links.push(Active {
             sides: (a, b),
             ids: (ida, idb),
@@ -443,8 +459,10 @@ impl Radio {
 
 /// One direction of a link: delivers chunks at `rate` and confirms them to
 /// the sender.
+#[allow(clippy::too_many_arguments)]
 fn pipe(
     rate: f64,
+    carried: Arc<AtomicU64>,
     alive: Arc<AtomicBool>,
     mute: Arc<AtomicBool>,
     from: mpsc::UnboundedSender<BleEvent>,
@@ -477,7 +495,7 @@ fn pipe(
             if !alive.load(Ordering::SeqCst) {
                 return;
             }
-            tracing::debug!(target: "radio", from_link, bytes = data.len(), "chunk");
+            carried.fetch_add(data.len() as u64, Ordering::Relaxed);
             let _ = from.send(BleEvent::Sent {
                 link: from_link,
                 count: 1,
@@ -1358,10 +1376,6 @@ struct Bench {
     radio: Arc<Radio>,
     sides: (usize, usize),
     away: ferrybeam_core::DeviceId,
-    /// About when the PC connected to its home relay. After that it looks
-    /// for sessions left with Bluetooth at 1, 6, 21, 51 and 111 s (later by
-    /// as long as its attempts take) and then goes on at the slow pace.
-    pc_online: Instant,
     _relays: Vec<Relay>,
 }
 
@@ -1427,8 +1441,6 @@ impl Bench {
         };
         // Until the ids are in the wanted order.
         let pc = start_with(|| opts(&pc_line, &pc), "pc", |id| id.as_str() >= "8").await;
-        pc.wait_relay().await;
-        let pc_online = Instant::now();
         let own = pc.id().to_string();
         let phone = start_with(|| opts(&phone_line, &phone), "phone", |id| *id < own).await;
         let away = Peer::start("away", opts(&pc_line, &Opts::default())).await;
@@ -1452,7 +1464,6 @@ impl Bench {
             radio,
             sides,
             away: away_id,
-            pc_online,
             _relays: relays,
         };
         assert!(wait_until(LONG, || bench.both(ConnState::Relay)).await);
@@ -1493,6 +1504,64 @@ impl Bench {
         mark("both on bluetooth");
     }
 
+    /// Cuts the phone off and brings the two near each other only once both
+    /// have given the old session up. Neither then goes on using a relay path
+    /// that died with it, so every attempt to leave Bluetooth crosses the
+    /// radio, where [`Self::wait_attempt`] sees it.
+    async fn cut_then_meet(&self) {
+        self.radio.set_range(self.sides.0, self.sides.1, false);
+        self.phone_line.set(Traffic::Stalls);
+        assert!(
+            wait_until(Duration::from_secs(120), || self.both(ConnState::Offline)).await,
+            "{}",
+            self.states()
+        );
+        mark("both offline");
+        self.radio.set_range(self.sides.0, self.sides.1, true);
+        self.wait_bluetooth().await;
+    }
+
+    /// Waits for the next attempt to leave Bluetooth, seen by its size (over
+    /// 20 KB; the session alone needs 50 B/s); returns about when it began.
+    async fn wait_attempt(&self) -> Instant {
+        let mut seen = std::collections::VecDeque::from([self.radio.carried()]);
+        let give_up = Instant::now() + Duration::from_secs(120);
+        loop {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let now = self.radio.carried();
+            seen.push_back(now);
+            if now - seen[0] > 10_000 {
+                let began = Instant::now();
+                // Until it has all crossed, so it is not seen twice.
+                self.wait_radio_idle().await;
+                return began;
+            }
+            if seen.len() > 30 {
+                seen.pop_front();
+            }
+            assert!(Instant::now() < give_up, "no attempt to leave bluetooth");
+        }
+    }
+
+    async fn wait_radio_idle(&self) {
+        loop {
+            let before = self.radio.carried();
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            if self.radio.carried() - before < 2_000 {
+                return;
+            }
+        }
+    }
+
+    /// Waits until there was no attempt to leave Bluetooth for `quiet`.
+    async fn wait_no_attempt(&self, quiet: Duration) {
+        while tokio::time::timeout(quiet, self.wait_attempt())
+            .await
+            .is_ok()
+        {}
+        mark("no attempts any more");
+    }
+
     fn states(&self) -> String {
         format!(
             "phone sees {:?}, pc sees {:?}",
@@ -1509,18 +1578,14 @@ impl Bench {
     }
 
     async fn returned(&self) {
-        self.returned_within(RETURN).await;
-    }
-
-    async fn returned_within(&self, limit: Duration) {
         let since = Instant::now();
-        let ok = wait_until(limit, || self.both(ConnState::Relay)).await;
+        let ok = wait_until(RETURN, || self.both(ConnState::Relay)).await;
         mark(&format!(
             "returned={ok} after {:.1} s: {}",
             since.elapsed().as_secs_f64(),
             self.states()
         ));
-        assert!(ok, "still on bluetooth after {limit:?}: {}", self.states());
+        assert!(ok, "still on bluetooth after {RETURN:?}: {}", self.states());
     }
 }
 
@@ -1668,29 +1733,41 @@ fn uninterrupted(events: &mut [ferrybeam_core::EventStream]) {
     }
 }
 
-/// A session on Bluetooth that only the PC can bring back: the phone has its
-/// network again, but no connection it makes itself gets through. (In the
-/// field iroh sent them over a relay path that had died with an earlier
-/// connection.) `quiet`: how long after going online the PC is between two
-/// looks for sessions left with Bluetooth.
-async fn only_the_pc_can(quiet: Duration, period: Option<Duration>) -> Bench {
-    let pc = Opts {
-        bluetooth_return_period: period,
+/// After news, attempts to leave Bluetooth follow a second after each other.
+const SOON: [Duration; 5] = [Duration::from_secs(1); 5];
+/// No attempts after news.
+const NEVER: [Duration; 5] = [Duration::from_secs(24 * 3600); 5];
+
+fn returns(waits: [Duration; 5], period: Duration) -> Opts {
+    Opts {
+        bluetooth_return_waits: Some(waits),
+        bluetooth_return_period: Some(period),
         ..Opts::default()
-    };
-    let phone = Opts {
-        dial_timeout: Some(Duration::from_millis(1)),
-        ..Opts::default()
-    };
-    let b = Bench::start_with(1, pc, phone).await;
-    b.cut().await;
-    let quiet = b.pc_online + quiet;
-    assert!(Instant::now() < quiet, "the start took too long");
-    tokio::time::sleep_until(quiet.into()).await;
+    }
+}
+
+/// A session on Bluetooth that only the PC can bring back, and has not yet:
+/// the phone has its network again but makes no attempts. (In the field they
+/// failed: iroh sent them over a relay path that had died with an earlier
+/// connection.) `period`: time between the PC's attempts without news, if it
+/// makes such attempts in this test; the next one is then half a minute away
+/// at least when this returns.
+async fn only_the_pc_can(period: Option<Duration>) -> Bench {
+    let never = returns(NEVER, NEVER[0]);
+    let b = Bench::start_with(1, returns(SOON, period.unwrap_or(NEVER[0])), never).await;
+    b.cut_then_meet().await;
+    // An attempt opens the relay for the session too and iroh goes on trying
+    // that for 15 s, after which only a new attempt can bring it back.
+    // Attempts after news are 11 s apart at most here (10 s for one that
+    // fails), so once there was none for longer than both, those are over.
+    b.wait_no_attempt(Duration::from_secs(20)).await;
+    if period.is_some() {
+        b.wait_attempt().await;
+        b.wait_no_attempt(Duration::from_secs(20)).await;
+    }
     b.phone_line.set(Traffic::Flows);
-    // The phone's own attempt comes 1 s after it is back at its relay, and
-    // would take under 2 s.
-    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert!(wait_until(LONG, || b.phone.relay_connected()).await);
+    tokio::time::sleep(Duration::from_secs(3)).await;
     assert!(b.both(ConnState::Bluetooth), "{}", b.states());
     b
 }
@@ -1699,67 +1776,43 @@ async fn only_the_pc_can(quiet: Duration, period: Option<Duration>) -> Bench {
 /// the foreground.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_session_leaves_bluetooth_when_the_other_side_is_asked() {
-    let b = only_the_pc_can(Duration::from_secs(65), None).await;
+    let b = only_the_pc_can(None).await;
     let mut events = [b.phone.events(), b.pc.events()];
     b.phone.check_presence();
-    b.returned_within(Duration::from_secs(12)).await;
+    b.returned().await;
     uninterrupted(&mut events);
 }
 
 /// Nothing tells the PC, which tries again on its own.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "3 minutes: the slow pace starts two minutes after the last news"]
+#[ignore = "3 minutes"]
 async fn a_session_leaves_bluetooth_without_news() {
-    let period = Duration::from_secs(30);
-    let b = only_the_pc_can(Duration::from_secs(135), Some(period)).await;
+    let b = only_the_pc_can(Some(Duration::from_secs(60))).await;
     let mut events = [b.phone.events(), b.pc.events()];
-    b.returned_within(period + Duration::from_secs(10)).await;
+    b.returned().await;
     uninterrupted(&mut events);
-}
-
-fn slow(period: Duration) -> Opts {
-    Opts {
-        bluetooth_return_period: Some(period),
-        ..Opts::default()
-    }
 }
 
 /// While the phone has no network the PC goes on trying, and the session
 /// goes on over Bluetooth.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "4 minutes: the slow pace starts two minutes after the last news"]
+#[ignore = "3 minutes"]
 async fn attempts_to_leave_bluetooth_do_not_disturb_the_session() {
     let period = Duration::from_secs(10);
-    let b = Bench::start_with(1, slow(period), slow(period)).await;
-    b.cut().await;
+    let b = Bench::start_with(1, returns(SOON, period), returns(SOON, period)).await;
+    b.cut_then_meet().await;
     let mut events = [b.phone.events(), b.pc.events()];
-    // Past the looks after news, each up to 10 s long here; then four slow
-    // ones (10 s apart, 10 s long).
-    let quiet = b.pc_online + Duration::from_secs(111 + 50);
-    tokio::time::sleep_until(quiet.into()).await;
-    mark("slow pace");
-    for round in 0..4 {
-        tokio::time::sleep(Duration::from_secs(20)).await;
+    // Attempts without news start 20 s apart (each takes 10 s), those after
+    // news 11 s.
+    let mut slow = 0;
+    let mut last = b.wait_attempt().await;
+    while slow < 3 {
+        let next = b.wait_attempt().await;
+        slow += usize::from(next - last > Duration::from_secs(16));
+        last = next;
         assert!(b.both(ConnState::Bluetooth), "{}", b.states());
-        let text = b.pc.say(&format!("over bluetooth {round}"));
+        let text = b.pc.say("over bluetooth");
         b.phone.wait_holds(text).await;
     }
     uninterrupted(&mut events);
-}
-
-/// Not a check: puts what crosses the radio into the log (target `radio`),
-/// for an idle session and for one with attempts to leave Bluetooth.
-/// `RELAYS`: number of relays; `PERIOD`: seconds between attempts.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "a measurement; 10 minutes, read its log"]
-async fn measure_attempts_to_leave_bluetooth() {
-    let var = |name: &str, or: u64| std::env::var(name).map_or(or, |v| v.parse().unwrap());
-    let period = Duration::from_secs(var("PERIOD", 60));
-    let b = Bench::start_with(var("RELAYS", 1) as usize, slow(period), slow(period)).await;
-    b.cut().await;
-    tokio::time::sleep_until((b.pc_online + Duration::from_secs(111 + 60)).into()).await;
-    mark("measure");
-    tokio::time::sleep(Duration::from_secs(400)).await;
-    assert!(b.both(ConnState::Bluetooth), "{}", b.states());
-    mark("measured");
 }
