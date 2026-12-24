@@ -793,7 +793,9 @@ jobs:
           path: dd/src
           persist-credentials: false
 
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+      # v2.24.0 on Windows only: it unpacks the Flutter SDK with Windows' tar.exe when the
+      # runner has no unzip, which the windows-2025 image's Git no longer ships.
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           channel: stable
           flutter-version: ${{ env.FLUTTER_VERSION }}
