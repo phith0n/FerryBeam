@@ -1695,9 +1695,13 @@ impl Node {
     /// Checks now whether every connected device still answers; those that
     /// do not are reported offline within seconds instead of after QUIC's
     /// idle timeout (about 30 s). For moments when presence may have
-    /// changed unseen, e.g. the app returning to the foreground. Returns at
-    /// once; the outcome arrives as `Event::PeerState`.
+    /// changed unseen, e.g. the app returning to the foreground. Such a
+    /// moment is also one to look for sessions that can leave Bluetooth.
+    /// Returns at once; the outcome arrives as `Event::PeerState`.
     pub fn check_presence(&self) {
+        if let Some(net) = self.inner.net() {
+            net.check_relay_return();
+        }
         crate::sync::request_check_all(&self.inner, "asked");
     }
 

@@ -679,8 +679,8 @@ connected peers still answer. Safe to call any time.
 
 `fn check_presence(&self)` — checks now whether every connected device still answers; those that do not are reported
 `offline` within seconds instead of after QUIC's idle timeout (about 30 s). Call it when presence may have changed
-unseen, e.g. when the app returns to the foreground. A connected peer that is asked also looks whether the session can
-leave Bluetooth. Returns at once; results arrive as `peer_state` events.
+unseen, e.g. when the app returns to the foreground. This device, and a connected peer that is asked, also look whether
+a session can leave Bluetooth. Returns at once; results arrive as `peer_state` events.
 
 How presence and paths are determined: [connectivity.md](../architecture/connectivity.md).
 

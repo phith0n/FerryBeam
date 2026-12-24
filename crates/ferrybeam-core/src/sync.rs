@@ -660,10 +660,10 @@ async fn run_session(inner: Arc<Inner>, s: Session, send: SendStream, mut recv: 
                 if cmd_tx.send(WriterCmd::Frame(pong)).await.is_err() {
                     break;
                 }
-                // It asks when something changed on its side (its network,
-                // its app coming to the front): a session left with
-                // Bluetooth alone may be able to leave it now.
-                if let Some(net) = inner.net() {
+                // A device asks when something changed on its side or a
+                // message got no answer: if it is one within Bluetooth
+                // reach, its session may be able to leave Bluetooth now.
+                if let Some(net) = inner.net().filter(|_| inner.ble.has_link(&peer)) {
                     net.check_relay_return();
                 }
             }

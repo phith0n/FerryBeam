@@ -288,12 +288,13 @@ device makes still arrives. That is why both sides try.
 
 - **What:** the device makes a transfer connection to the member, asks nothing on it, and closes it as soon as the
   session has a network path, or after 10 seconds. The new connection opens the relay, and the path selector moves the
-  session there. The session itself is never closed or interrupted by this; a failed attempt changes nothing.
+  session there. The session itself is never closed by this.
 - **When:** after news, checks follow at pauses of 1, 5, 15, 30 and 60 seconds; without news, one every
-  `Tuning::bluetooth_return_period`. News is: the home relay connected, `network_changed` was called, or the other
-  device sent a `Ping`, which it does when something changed on its side. A check that finds no session on Bluetooth
-  alone does nothing. The checks go on all the same: a path of the old network counts as open until it times out
-  (15 seconds, a relay path 30), and only then is the session left with Bluetooth alone.
+  `Tuning::bluetooth_return_period`. News is: the home relay connected, `network_changed` or `check_presence` was
+  called, or a device within Bluetooth reach sent a `Ping` ([connectivity.md](connectivity.md) says when one is
+  sent). A check that finds no session on Bluetooth alone does nothing. The checks go on all the same: a path of the
+  old network counts as open until it times out (15 seconds, a relay path 30), and only then is the session left
+  with Bluetooth alone.
 - **Never** under the `Offline` policy, which has no relay.
 
 ### 5.4 When Bluetooth runs
