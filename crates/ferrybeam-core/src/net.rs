@@ -297,8 +297,8 @@ fn builder(inner: &Inner, mode: &RelayMode) -> iroh::endpoint::Builder {
         if inner.cfg.test.relay_map.is_some() {
             b = b.ca_tls_config(iroh::tls::CaTlsConfig::insecure_skip_verify());
         }
-        if let Some(proxy) = &inner.cfg.test.relay_proxy {
-            b = b.proxy_url(proxy.parse().expect("proxy url"));
+        if let Some(Ok(proxy)) = inner.cfg.test.relay_proxy.as_ref().map(|p| p.parse()) {
+            b = b.proxy_url(proxy);
         }
         if inner.cfg.test.relay_only || inner.cfg.test.no_ip {
             b = b.clear_ip_transports();

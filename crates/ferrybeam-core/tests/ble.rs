@@ -1548,6 +1548,7 @@ async fn cut_phone_returns_after_short_visits() {
         b.phone_line.set(Traffic::Stalls);
         tokio::time::sleep(Duration::from_secs(45)).await;
     }
+    b.wait_bluetooth().await;
     b.reopen().await;
 }
 
