@@ -186,6 +186,37 @@ void main() {
       await h.close(tester);
     });
 
+    testWidgets('wide window: a header shows its own click effect and leaves '
+        'none on the devices page', (tester) async {
+      final h = await pumpApp(tester, open: Scope.allDevices);
+
+      /// The click effects drawn on the surface that [finder] is on.
+      List<InkFeature> effectsAround(Finder finder) {
+        final dynamic surface = Material.of(tester.element(finder));
+        return (surface.debugInkFeatures as List<InkFeature>?) ?? const [];
+      }
+
+      for (final key in ['conversation-header', 'home-header']) {
+        await tester.tap(find.byKey(ValueKey(key)));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(find.text('Other devices (3)'), findsOneWidget);
+        // The effect is still fading, on the header and not on the window.
+        expect(effectsAround(find.byType(IndexedStack)), isEmpty, reason: key);
+        expect(
+          effectsAround(find.byKey(ValueKey(key), skipOffstage: false)),
+          isNotEmpty,
+          reason: key,
+        );
+
+        await tester.tap(find.text('Messages'));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+      }
+
+      await h.close(tester);
+    });
+
     testWidgets('phone: a row opens its conversation full screen; back '
         'returns to the list', (tester) async {
       final h = await pumpApp(

@@ -125,62 +125,65 @@ class _ListHeader extends StatelessWidget {
     final status = online == 0
         ? l.timelineAllOffline
         : l.timelineOnline(online);
-    return Container(
-      decoration: BoxDecoration(
-        color: c.fog,
-        border: Border(bottom: BorderSide(color: c.line)),
-      ),
-      child: SafeArea(
-        bottom: false,
-        child: Semantics(
-          button: true,
-          child: InkWell(
-            key: const ValueKey('home-header'),
-            onTap: () => AppShell.openDevices(context),
-            mouseCursor: fbClickCursor,
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(
-                wide ? 20 : 16,
-                wide ? 12 : 8,
-                wide ? 20 : 16,
-                wide ? 12 : 8,
-              ),
-              child: Column(
-                crossAxisAlignment: wide
-                    ? CrossAxisAlignment.start
-                    : CrossAxisAlignment.center,
-                children: [
-                  Text(
-                    l.navMessages,
-                    style: wide
-                        ? context.text.titleLarge
-                        : context.text.titleMedium,
-                  ),
-                  const SizedBox(height: 2),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        width: 7,
-                        height: 7,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: online > 0 ? c.direct : c.offline,
+    // A surface of its own for the click effect, as in [ConversationHeader].
+    return Material(
+      color: c.fog,
+      child: Container(
+        decoration: BoxDecoration(
+          border: Border(bottom: BorderSide(color: c.line)),
+        ),
+        child: SafeArea(
+          bottom: false,
+          child: Semantics(
+            button: true,
+            child: InkWell(
+              key: const ValueKey('home-header'),
+              onTap: () => AppShell.openDevices(context),
+              mouseCursor: fbClickCursor,
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  wide ? 20 : 16,
+                  wide ? 12 : 8,
+                  wide ? 20 : 16,
+                  wide ? 12 : 8,
+                ),
+                child: Column(
+                  crossAxisAlignment: wide
+                      ? CrossAxisAlignment.start
+                      : CrossAxisAlignment.center,
+                  children: [
+                    Text(
+                      l.navMessages,
+                      style: wide
+                          ? context.text.titleLarge
+                          : context.text.titleMedium,
+                    ),
+                    const SizedBox(height: 2),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 7,
+                          height: 7,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: online > 0 ? c.direct : c.offline,
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 6),
-                      Flexible(
-                        child: Text(
-                          status,
-                          key: const ValueKey('home-status'),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: context.text.bodySmall,
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            status,
+                            key: const ValueKey('home-status'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: context.text.bodySmall,
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
-                ],
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ),
           ),

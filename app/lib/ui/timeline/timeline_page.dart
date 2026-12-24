@@ -225,78 +225,83 @@ class ConversationHeader extends StatelessWidget {
     }
 
     final centred = !wide && !showBack;
-    return Container(
-      width: double.infinity,
-      decoration: BoxDecoration(
-        color: c.fog,
-        border: Border(bottom: BorderSide(color: c.line)),
-      ),
-      child: SafeArea(
-        bottom: false,
-        child: Row(
-          children: [
-            if (showBack)
-              Padding(
-                padding: const EdgeInsets.only(left: 4),
-                child: IconButton(
-                  key: const ValueKey('conversation-back'),
-                  tooltip: MaterialLocalizations.of(context).backButtonTooltip,
-                  onPressed: () => AppScope.read(context).closeConversation(),
-                  icon: const Icon(Icons.arrow_back_rounded),
+    // A surface of its own, so that the click effect is drawn on the header
+    // and goes away with it when the tap opens another page.
+    return Material(
+      color: c.fog,
+      child: Container(
+        width: double.infinity,
+        decoration: BoxDecoration(
+          border: Border(bottom: BorderSide(color: c.line)),
+        ),
+        child: SafeArea(
+          bottom: false,
+          child: Row(
+            children: [
+              if (showBack)
+                Padding(
+                  padding: const EdgeInsets.only(left: 4),
+                  child: IconButton(
+                    key: const ValueKey('conversation-back'),
+                    tooltip: MaterialLocalizations.of(context)
+                        .backButtonTooltip,
+                    onPressed: () => AppScope.read(context).closeConversation(),
+                    icon: const Icon(Icons.arrow_back_rounded),
+                  ),
                 ),
-              ),
-            Expanded(
-              child: Semantics(
-                button: true,
-                child: InkWell(
-                  key: const ValueKey('conversation-header'),
-                  onTap: open,
-                  mouseCursor: fbClickCursor,
-                  child: Padding(
-                    padding: EdgeInsets.fromLTRB(
-                      showBack ? 4 : (wide ? 24 : 16),
-                      wide ? 12 : 8,
-                      wide ? 24 : 16,
-                      wide ? 12 : 8,
-                    ),
-                    child: Column(
-                      crossAxisAlignment: centred
-                          ? CrossAxisAlignment.center
-                          : CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (member != null) ...[
-                              PlatformIcon(
-                                member.device.platform,
-                                size: wide ? 18 : 16,
-                                color: c.inkSoft,
+              Expanded(
+                child: Semantics(
+                  button: true,
+                  child: InkWell(
+                    key: const ValueKey('conversation-header'),
+                    onTap: open,
+                    mouseCursor: fbClickCursor,
+                    child: Padding(
+                      padding: EdgeInsets.fromLTRB(
+                        showBack ? 4 : (wide ? 24 : 16),
+                        wide ? 12 : 8,
+                        wide ? 24 : 16,
+                        wide ? 12 : 8,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: centred
+                            ? CrossAxisAlignment.center
+                            : CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (member != null) ...[
+                                PlatformIcon(
+                                  member.device.platform,
+                                  size: wide ? 18 : 16,
+                                  color: c.inkSoft,
+                                ),
+                                const SizedBox(width: 8),
+                              ],
+                              Flexible(
+                                child: Text(
+                                  title,
+                                  key: const ValueKey('conversation-title'),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: wide
+                                      ? context.text.titleLarge
+                                      : context.text.titleMedium,
+                                ),
                               ),
-                              const SizedBox(width: 8),
                             ],
-                            Flexible(
-                              child: Text(
-                                title,
-                                key: const ValueKey('conversation-title'),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: wide
-                                    ? context.text.titleLarge
-                                    : context.text.titleMedium,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 2),
-                        statusLine,
-                      ],
+                          ),
+                          const SizedBox(height: 2),
+                          statusLine,
+                        ],
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
