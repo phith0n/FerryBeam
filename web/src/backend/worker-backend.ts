@@ -185,6 +185,9 @@ export class WorkerBackend implements Backend {
     if (!this.worker) return Promise.reject(new BackendError('shutdown', 'the node is not running'));
     return this.request({ op: 'send_files', files, to });
   }
+  forwardFiles(items: ItemId[], to: SendTo): Promise<ItemId[]> {
+    return this.call('forward_files', items, to);
+  }
   timeline(scope: Scope, before?: ItemId | null, limit?: number): Promise<TimelineItem[]> {
     return this.call('timeline', scope, before ?? null, limit ?? null);
   }

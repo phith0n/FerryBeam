@@ -8,8 +8,8 @@ use std::{
 };
 
 use ferrybeam_core::{
-    Error, ErrorCode, EventStream, FileState, ItemContent, Node, NodeConfig, Platform, RelayChoice,
-    MAX_TIMELINE_PAGE,
+    Error, ErrorCode, EventStream, FileState, ItemContent, ItemId, Node, NodeConfig, Platform,
+    RelayChoice, MAX_TIMELINE_PAGE,
 };
 use wasm_bindgen::{prelude::*, JsCast};
 use zeroize::Zeroizing;
@@ -176,7 +176,8 @@ pub async fn next_event() -> Result<Option<String>, JsValue> {
 
 /// One call on the node. `method` is the name of the `Node` method, `args`
 /// a JSON array of its arguments (the JSON of the core's types). Returns
-/// the result as JSON, `null` for none.
+/// the result as JSON, `null` for none. One is this crate's own:
+/// `forward_files(items, to)` sends files this device holds as new messages.
 #[wasm_bindgen]
 pub async fn call(method: String, args: String) -> Result<String, JsValue> {
     let node = node()?;
@@ -240,6 +241,14 @@ async fn dispatch(node: &Node, method: &str, args: &Args) -> Result<String, Fail
             NOTHING.into()
         }
         "send_text" => json(&node.send_text(args.string(0)?, args.send_to(1)?)?)?,
+        "forward_files" => {
+            let paths = args
+                .items(0)?
+                .into_iter()
+                .map(|item| kept_path(node, item))
+                .collect::<Result<Vec<_>, _>>()?;
+            json(&node.send_files(paths, args.send_to(1)?).await?)?
+        }
         "timeline" => {
             let limit = args.opt_u64(2)?.unwrap_or(MAX_TIMELINE_PAGE as u64) as usize;
             json(&node.timeline(args.scope(0)?, args.opt_item(1)?, limit)?)?
@@ -324,33 +333,35 @@ pub async fn send_files(files: js_sys::Array, to: String) -> Result<String, JsVa
     json(&ids)
 }
 
+fn none_here() -> Error {
+    Error::InvalidState("this device does not hold the file".into())
+}
+
+/// Where this device keeps the file of `item` (`done`, or `local` for one
+/// it sent). `InvalidState` when it does not hold it.
+fn kept_path(node: &Node, item: ItemId) -> Result<PathBuf, Error> {
+    let entry = node
+        .item(item)?
+        .ok_or_else(|| Error::NotFound("no such item".into()))?;
+    match entry.content {
+        ItemContent::File(file) if matches!(file.state, FileState::Done | FileState::Local) => {
+            file.local_path.ok_or_else(none_here)
+        }
+        _ => Err(none_here()),
+    }
+}
+
 /// The bytes of a file this device holds (`done`, or `local` for one it
 /// sent), as the browser's `File` under the name the core stored it with.
 /// Rejects with `invalid_state` when there are none here.
 #[wasm_bindgen]
 pub async fn open_file(item: String) -> Result<web_sys::File, JsValue> {
     let node = node()?;
-    let id = item.parse().map_err(fail)?;
-    let none_here = || {
-        failure(
-            ErrorCode::InvalidState,
-            "this device does not hold the file",
-        )
-    };
-    let entry = node
-        .item(id)
-        .map_err(fail)?
-        .ok_or_else(|| failure(ErrorCode::NotFound, "no such item"))?;
-    let path = match entry.content {
-        ItemContent::File(file) if matches!(file.state, FileState::Done | FileState::Local) => {
-            file.local_path.ok_or_else(none_here)?
-        }
-        _ => return Err(none_here()),
-    };
+    let path = kept_path(&node, item.parse().map_err(fail)?).map_err(fail)?;
     ferrybeam_core::web::export_file(&path)
         .await
         .map_err(|e| match e.kind() {
-            std::io::ErrorKind::NotFound => none_here(),
+            std::io::ErrorKind::NotFound => fail(none_here()),
             _ => fail(e.into()),
         })
 }

@@ -1699,6 +1699,28 @@ dialog.sheet::backdrop {
 .dialog-body p {
   margin: 0 0 8px;
 }
+.choice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: calc(100% + 20px);
+  min-height: 44px;
+  margin: 0 -10px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.choice:hover,
+.choice:focus-visible {
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+.choice svg {
+  color: var(--ink-soft);
+  flex: none;
+}
 .dialog-actions {
   display: flex;
   justify-content: flex-end;

@@ -359,6 +359,53 @@ async fn handed_over_files_are_kept_until_every_member_has_them() {
     assert!(received.is_file(), "still used by the forwarded entry");
 }
 
+/// A received file that was forwarded stays while the forwarded entry needs
+/// it, when the original message goes: deleted here, or by its author from
+/// every device.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_forwarded_file_outlives_the_original_message() {
+    let relay = relay().await;
+    let a = Peer::start("alpha", Opts::relay(&relay)).await;
+    let b = Peer::start("beta", Opts::relay(&relay)).await;
+    let c = Peer::start("gamma", Opts::relay(&relay)).await;
+    pair(&a, &b).await;
+    pair(&a, &c).await;
+    synced(&[&a, &b, &c]).await;
+    no_auto_download(&c).await;
+
+    for (seed, by_author) in [(1, false), (2, true)] {
+        let src = a.outside().join(format!("report-{seed}.pdf"));
+        make_file(&src, 300 * KB, seed);
+        let original = a
+            .send_files(vec![src.clone()], SendTo::Devices(vec![b.id()]))
+            .await
+            .unwrap()[0];
+        b.wait_file(original, FileState::Done).await;
+        let kept = b.file(original).local_path.unwrap();
+        let forwarded = b
+            .send_files(vec![kept.clone()], SendTo::Devices(vec![c.id()]))
+            .await
+            .unwrap()[0];
+        c.wait_file(forwarded, FileState::Remote).await;
+
+        if by_author {
+            a.delete_everywhere(original).unwrap();
+        } else {
+            b.delete(original).unwrap();
+        }
+        let gone = wait_until(LONG, || !b.holds(original)).await;
+        assert!(gone, "the original is still there (by author: {by_author})");
+        c.download(forwarded).unwrap();
+        c.wait_file(forwarded, FileState::Done).await;
+        assert_eq!(hash(&c.file(forwarded).local_path.unwrap()), hash(&src));
+        assert!(kept.is_file());
+
+        // The last entry that refers to it takes the file along.
+        b.delete(forwarded).unwrap();
+        assert!(!kept.exists(), "nothing refers to it any more");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn orphans_are_swept_and_storage_warnings_are_sent_once() {
     let relay = relay().await;

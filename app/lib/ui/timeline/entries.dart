@@ -119,7 +119,7 @@ class TimelineEntry extends StatelessWidget {
 /// Pictures sent together (one batch from one device), as a grid of up to
 /// nine; "+N" on the last one when there are more. A tap on a picture
 /// opens it in the viewer, where the others are a swipe away. The grid's
-/// "…" acts on all of them together (delete); one picture's own actions
+/// "…" acts on all of them together (forward, delete); one picture's own actions
 /// (copy, save, open with) are in the viewer.
 ///
 /// The grid has its full size from the moment the batch is announced:

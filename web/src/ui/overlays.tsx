@@ -46,6 +46,10 @@ export function Dialog(props: {
         // A click on the backdrop (the dialog element itself) closes.
         if (e.target === ref.current) onClose.current();
       }}
+      onKeyDown={(e) => {
+        // Enter still held from what opened the dialog must not answer it.
+        if (e.repeat && e.key === 'Enter' && e.target instanceof HTMLButtonElement) e.preventDefault();
+      }}
     >
       {props.title !== undefined && (
         <div class="dialog-head">
@@ -65,26 +69,41 @@ export function Dialog(props: {
   );
 }
 
-// ------------------------------------------------- confirm (one at a time)
+// --------------------------------------- confirm, choose (one at a time)
 
 export interface AskOptions {
   title: string;
-  body: string;
+  body?: string;
   confirm: string;
   destructive?: boolean;
 }
 
-type Pending = AskOptions & { resolve: (ok: boolean) => void };
+export interface ChooseOptions {
+  title: string;
+  choices: { label: string; icon: IconName }[];
+}
+
+/** `resolve` gets the index of the choice (0 for the confirming button), null when dismissed. */
+type Pending = (AskOptions | ChooseOptions) & { resolve: (answer: number | null) => void };
 let pending: Pending | null = null;
 const askListeners = new Set<() => void>();
 
-/** Asks a yes/no question in a dialog; resolves true for the confirming button. */
-export function ask(options: AskOptions): Promise<boolean> {
-  pending?.resolve(false);
+function open(options: AskOptions | ChooseOptions): Promise<number | null> {
+  pending?.resolve(null);
   return new Promise((resolve) => {
     pending = { ...options, resolve };
     for (const l of askListeners) l();
   });
+}
+
+/** Asks a yes/no question in a dialog; resolves true for the confirming button. */
+export async function ask(options: AskOptions): Promise<boolean> {
+  return (await open(options)) !== null;
+}
+
+/** Offers a list in a dialog, a click takes one; resolves its index, or null when dismissed. */
+export function choose(options: ChooseOptions): Promise<number | null> {
+  return open(options);
 }
 
 export function AskHost(): JSX.Element | null {
@@ -96,32 +115,42 @@ export function AskHost(): JSX.Element | null {
   }, []);
   const current = pending;
   if (!current) return null;
-  const done = (ok: boolean): void => {
+  const done = (answer: number | null): void => {
     if (pending === current) pending = null;
-    current.resolve(ok);
+    current.resolve(answer);
     set((n) => n + 1);
   };
   return (
     <Dialog
       key={current.title}
       title={current.title}
-      onClose={() => done(false)}
+      onClose={() => done(null)}
       actions={
         <>
-          <button class="btn btn-text" type="button" onClick={() => done(false)}>
+          {/* The focus starts here, not on a choice: a click on one acts at once. */}
+          <button class="btn btn-text" type="button" autofocus onClick={() => done(null)}>
             {t.cancel}
           </button>
-          <button
-            class={`btn ${current.destructive ? 'btn-danger' : 'btn-filled'}`}
-            type="button"
-            onClick={() => done(true)}
-          >
-            {current.confirm}
-          </button>
+          {'confirm' in current && (
+            <button
+              class={`btn ${current.destructive ? 'btn-danger' : 'btn-filled'}`}
+              type="button"
+              onClick={() => done(0)}
+            >
+              {current.confirm}
+            </button>
+          )}
         </>
       }
     >
-      <p>{current.body}</p>
+      {'choices' in current
+        ? current.choices.map((c, i) => (
+            <button key={i} class="choice" type="button" onClick={() => done(i)}>
+              <Icon name={c.icon} size={18} />
+              <span>{c.label}</span>
+            </button>
+          ))
+        : current.body && <p>{current.body}</p>}
     </Dialog>
   );
 }

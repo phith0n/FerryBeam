@@ -7,6 +7,7 @@ import '../../backend/backend.dart';
 import '../../l10n/gen/l10n.dart';
 import '../../platform/photo_log.dart';
 import '../../platform/platform_services.dart';
+import '../../state/app_controller.dart';
 import '../../theme/theme.dart';
 import '../format.dart';
 import '../scope.dart';
@@ -14,7 +15,8 @@ import '../widgets/adaptive.dart';
 import '../widgets/route_glyph.dart' show RouteGlyph, routeLabel;
 
 /// Sends what reached FerryBeam without a conversation: a share from
-/// another app, or files dropped on the window.
+/// another app, or files dropped on the window. Also forwards a message
+/// that is already here ([candidates]).
 ///
 /// With one other device it goes there; a share is still shown first
 /// ([confirm]: another app started this, so nothing leaves until the user
@@ -26,15 +28,22 @@ import '../widgets/route_glyph.dart' show RouteGlyph, routeLabel;
 /// Photos shared on a phone ([appCopies]: they are copies in the outbox) are
 /// converted like photos picked with "+" (`PlatformServices.preparePhotos`),
 /// unless "Send photos as originals" is on; the sheet shows that switch.
+///
+/// [candidates]: the only devices offered, by id (a forward leaves out the
+/// devices that have the message). "All devices" then means these.
 Future<bool> sendFromOutside(
   BuildContext context, {
   SharedPayload share = const SharedPayload(),
   bool appCopies = false,
   required bool confirm,
+  List<String>? candidates,
 }) async {
   final l = L10n.of(context);
   final app = AppScope.read(context);
   final messenger = ScaffoldMessenger.of(context);
+  // For an error at the end: a forward's own context is a message row, which
+  // may be gone by then.
+  final root = Navigator.of(context, rootNavigator: true).context;
   final platform = AppScope.platformOf(context);
   final photos =
       appCopies && platform.canPreparePhotos && share.paths.any(_isPhoto);
@@ -44,7 +53,7 @@ Future<bool> sendFromOutside(
     messenger.showSnackBar(SnackBar(content: Text(l.updateRequiredNotice)));
     return false;
   }
-  final others = app.others;
+  final others = _offered(app, candidates);
   if (others.isEmpty) {
     messenger.showSnackBar(SnackBar(content: Text(l.noOtherDevice)));
     return false;
@@ -67,13 +76,23 @@ Future<bool> sendFromOutside(
         duration: Duration(milliseconds: 200),
         reverseDuration: Duration(milliseconds: 150),
       ),
-      builder: (context) => TargetSheet(share: share, photos: photos),
+      builder: (context) =>
+          TargetSheet(share: share, photos: photos, candidates: candidates),
     );
   }
   if (target == null) return false;
-  final to = app.targetFor(target);
+  var to = app.targetFor(target);
   if (to == null) return false;
-  final text = share.text?.trim();
+  if (to.isAll && candidates != null) {
+    // Read again: the devices may have changed while the sheet was open.
+    final offered = _offered(app, candidates);
+    if (offered.isEmpty) return false;
+    if (offered.length < app.others.length) {
+      to = SendTo.devices([for (final m in offered) m.device.id]);
+    }
+  }
+  // A forwarded text goes on exactly as it is.
+  final text = candidates == null ? share.text?.trim() : share.text;
   try {
     if (share.paths.isNotEmpty) {
       // A converted photo replaces its copy in the same outbox folder.
@@ -86,13 +105,13 @@ Future<bool> sendFromOutside(
               originals: originals,
             )
           : share.paths;
-      await app.sendFiles(paths, to, appCopies: appCopies, from: target);
+      await app.sendFiles(paths, to, appCopies: appCopies);
     }
     if (text != null && text.isNotEmpty) {
-      await app.sendText(text, to, from: target);
+      await app.sendText(text, to);
     }
   } on BackendException catch (e) {
-    if (context.mounted) showErrorSnackBar(context, e.code, e.message);
+    if (root.mounted) showErrorSnackBar(root, e.code, e.message);
     return false;
   }
   messenger.showSnackBar(
@@ -104,6 +123,13 @@ Future<bool> sendFromOutside(
   );
   return true;
 }
+
+/// The other devices that can be chosen: all, or the [candidates] still
+/// among them.
+List<Member> _offered(AppController app, List<String>? candidates) => [
+  for (final m in app.others)
+    if (candidates == null || candidates.contains(m.device.id)) m,
+];
 
 /// A file that preparing may convert, going by its name: the switch is only
 /// worth showing for these. What is converted is decided from the content.
@@ -127,7 +153,12 @@ bool _isPhoto(String path) {
 /// sideways, or very large text) the title and what is being sent scroll
 /// with the list; only the buttons stay.
 class TargetSheet extends StatefulWidget {
-  const TargetSheet({super.key, required this.share, this.photos = false});
+  const TargetSheet({
+    super.key,
+    required this.share,
+    this.photos = false,
+    this.candidates,
+  });
 
   /// What is being sent, summed up above the choice: a shared text
   /// (shortened), one file with its size, or how many files and their
@@ -138,6 +169,9 @@ class TargetSheet extends StatefulWidget {
   /// sheet offers "Send photos as originals", the remembered choice of the
   /// "+" menu.
   final bool photos;
+
+  /// The only devices offered, by id; null for every other device.
+  final List<String>? candidates;
 
   /// The sheet, drag handle included, is at most this share of the screen's
   /// height.
@@ -190,12 +224,12 @@ class _TargetSheetState extends State<TargetSheet> {
   Widget build(BuildContext context) {
     final l = L10n.of(context);
     final app = AppScope.of(context);
-    final others = app.others;
+    final others = _offered(app, widget.candidates);
     final one = others.length == 1;
     final last = app.lastTarget;
     final valid =
         last != null &&
-        (last.isAllDevices || app.deviceOf(last.deviceId ?? '') != null);
+        (last.isAllDevices || others.any((m) => m.device.id == last.deviceId));
     final chosen =
         _chosen ??
         (one

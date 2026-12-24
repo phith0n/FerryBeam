@@ -1,13 +1,17 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../backend/backend.dart';
 import '../../l10n/gen/l10n.dart';
+import '../../platform/platform_services.dart';
 import '../files/file_actions.dart';
 import '../files/file_kind.dart';
 import '../format.dart';
 import '../scope.dart';
 import '../widgets/action_menu.dart';
 import '../widgets/adaptive.dart';
+import 'send_to.dart';
 
 /// What a message offers besides its main action (a tap opens a file) and
 /// the answers a transfer is waiting for, which stay on the message itself.
@@ -65,14 +69,15 @@ List<MenuAction> entryActions(BuildContext context, TimelineItem item) {
           ),
       ],
     ],
+    ..._forwardAction(context, [item], l.forward),
     ..._deleteActions(context, item),
   ];
 }
 
 /// A picture on iPhone, in the words and order of the photo apps people
 /// know (Messages, WhatsApp, Telegram): Copy, Share, Save to Photos,
-/// Delete. Share and Save need the received file in FerryBeam's storage;
-/// a picture sent from this phone is already in its photo library.
+/// Forward, Delete. Share and Save need the received file in FerryBeam's
+/// storage; a picture sent from this phone is already in its photo library.
 List<MenuAction> _iPhonePictureActions(BuildContext context, FileItem item) {
   final l = L10n.of(context);
   final received = receivedFile(item) != null;
@@ -97,7 +102,57 @@ List<MenuAction> _iPhonePictureActions(BuildContext context, FileItem item) {
         run: () => FileActions.save(context, item),
       ),
     ],
+    ..._forwardAction(context, [item], l.forward),
     ..._deleteActions(context, item),
+  ];
+}
+
+/// "Forward": sends the content of [items] (one message, or the pictures of
+/// a grid) as a new message to devices that do not have it. Empty when every
+/// other device was already part of the exchange, or a file is not
+/// completely on this device.
+List<MenuAction> _forwardAction(
+  BuildContext context,
+  List<TimelineItem> items,
+  String label,
+) {
+  final parties = {
+    for (final item in items) ...[
+      item.id.author,
+      for (final r in item.recipients) r.device,
+    ],
+  };
+  final candidates = [
+    for (final m in AppScope.read(context).others)
+      if (!parties.contains(m.device.id)) m.device.id,
+  ];
+  final files = items.whereType<FileItem>();
+  final paths = [for (final file in files) ?openableFile(file)?.path];
+  if (candidates.isEmpty || paths.length != files.length) return const [];
+  return [
+    MenuAction(
+      id: 'forward',
+      icon: Icons.shortcut_rounded,
+      label: label,
+      run: () async {
+        // The user may have moved or deleted a file sent from where it was.
+        if (!paths.every((path) => File(path).existsSync())) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(L10n.of(context).errSourceGone)),
+          );
+          return;
+        }
+        await sendFromOutside(
+          context,
+          share: SharedPayload(
+            text: items.whereType<TextItem>().firstOrNull?.text,
+            paths: paths,
+          ),
+          confirm: true,
+          candidates: candidates,
+        );
+      },
+    ),
   ];
 }
 
@@ -136,6 +191,7 @@ List<MenuAction> pictureGroupActions(
   final l = L10n.of(context);
   final ids = [for (final item in items) item.id];
   return [
+    ..._forwardAction(context, items, l.picturesForward(items.length)),
     MenuAction(
       id: 'deleteAll',
       icon: Icons.delete_outline_rounded,

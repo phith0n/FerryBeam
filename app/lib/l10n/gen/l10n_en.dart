@@ -110,6 +110,9 @@ class L10nEn extends L10n {
   String get copy => 'Copy';
 
   @override
+  String get forward => 'Forward';
+
+  @override
   String get copied => 'Copied';
 
   @override
@@ -1187,6 +1190,11 @@ class L10nEn extends L10n {
       one: '1 image is no longer available',
     );
     return '$_temp0';
+  }
+
+  @override
+  String picturesForward(int count) {
+    return 'Forward these $count images';
   }
 
   @override

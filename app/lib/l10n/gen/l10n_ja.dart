@@ -92,6 +92,9 @@ class L10nJa extends L10n {
   String get copy => 'コピー';
 
   @override
+  String get forward => '転送';
+
+  @override
   String get copied => 'コピーしました';
 
   @override
@@ -1097,6 +1100,11 @@ class L10nJa extends L10n {
       other: '$count 枚は利用できなくなりました',
     );
     return '$_temp0';
+  }
+
+  @override
+  String picturesForward(int count) {
+    return 'この $count 枚の画像を転送';
   }
 
   @override

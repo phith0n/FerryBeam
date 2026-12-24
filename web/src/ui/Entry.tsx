@@ -7,7 +7,7 @@
 import { type ComponentChildren, createContext, type JSX } from 'preact';
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { BackendError, type DeliveryState, type FileItem, type TextItem, type TimelineItem } from '../backend/backend';
-import { authorOf, otherRecipients } from '../backend/model';
+import { authorOf, isFile, otherRecipients } from '../backend/model';
 import {
   displayName,
   fileKind,
@@ -21,6 +21,7 @@ import {
   formatRemaining,
   sameDay,
   showsAsPicture,
+  splitByWebLimit,
   WEB_MAX_FILE_BYTES,
   withoutBidiControls,
 } from '../format';
@@ -31,7 +32,7 @@ import type { AppStore } from '../state/store';
 import { forgetPictures, pdfUrl, pictureUrl, saveFile } from './files';
 import { useStore, useWide } from './hooks';
 import { fileIcon, Icon, platformIcon, type IconName } from './icons';
-import { ask, Dialog, MoreMenu, toast, type MenuAction } from './overlays';
+import { ask, choose, Dialog, MoreMenu, toast, type MenuAction } from './overlays';
 import { routeColor, RouteGlyph } from './RouteGlyph';
 
 /** Opens the picture viewer (provided by the conversation). */
@@ -70,7 +71,7 @@ export function TimelineEntry(props: { item: TimelineItem; showMeta: boolean }):
 /**
  * Pictures sent together (one batch from one device), as a grid of up to
  * nine; "+N" on the last one when there are more. A click on a picture opens
- * it in the viewer. The grid's "…" acts on all of them together (delete).
+ * it in the viewer. The grid's "…" acts on all of them together.
  *
  * The grid has its full size from the moment the batch is announced:
  * pictures that are not here yet are empty tiles (`holdsGridPlace`), and one
@@ -724,6 +725,45 @@ export function PictureDialog(props: {
 
 // ------------------------------------------------------------ actions
 
+/** This device holds the whole file (received, or sent from here). */
+const isKept = (item: FileItem): boolean => item.state === 'done' || item.state === 'local';
+
+/** "Forward" for a message, or the pictures of a grid; none when a file is not all here or no device is left. */
+function forwardAction(store: AppStore, items: TimelineItem[], label: string): MenuAction[] {
+  if (!items.filter(isFile).every(isKept) || store.forwardTargets(items).length === 0) return [];
+  return [{ id: 'forward', label, icon: 'forward', run: () => void forward(store, items).catch(report) }];
+}
+
+/** Asks which device, then sends the content there as new messages. */
+async function forward(store: AppStore, items: TimelineItem[]): Promise<void> {
+  const { tooLarge } = splitByWebLimit(items.filter(isFile));
+  if (tooLarge.length > 0) {
+    toast(t.sendTooLargeForWeb(tooLarge.map((f) => `${displayName(f)} (${formatBytes(f.size)})`).join(', ')));
+    return;
+  }
+  const targets = store.forwardTargets(items);
+  if (targets.length === 0) return;
+  let to = targets;
+  if (targets.length === 1) {
+    if (!(await ask({ title: t.forwardConfirm(withoutBidiControls(targets[0].name)), confirm: t.send }))) return;
+  } else {
+    const picked = await choose({
+      title: t.forwardChoose,
+      choices: [
+        { label: t.allDevices, icon: 'devices' },
+        ...targets.map((m) => ({ label: withoutBidiControls(m.name), icon: platformIcon(m.platform) })),
+      ],
+    });
+    if (picked === null) return;
+    if (picked > 0) to = [targets[picked - 1]];
+  }
+  await store.forward(
+    items,
+    to.map((m) => m.id),
+  );
+  toast(t.deliverySent, undefined, 1400);
+}
+
 /** What a message offers besides what stays on the message itself. */
 export function entryActions(store: AppStore, item: TimelineItem): MenuAction[] {
   const out: MenuAction[] = [];
@@ -748,6 +788,7 @@ export function entryActions(store: AppStore, item: TimelineItem): MenuAction[] 
     });
   }
   out.push(
+    ...forwardAction(store, [item], t.forward),
     {
       id: 'delete',
       label: t.delete,
@@ -779,8 +820,8 @@ export function entryActions(store: AppStore, item: TimelineItem): MenuAction[] 
   return out;
 }
 
-/** What a grid's "…" offers: both deletes, for all its pictures at once. */
-function pictureGroupActions(store: AppStore, items: FileItem[]): MenuAction[] {
+/** What a grid's "…" offers: Forward and both deletes, for all its pictures at once. */
+export function pictureGroupActions(store: AppStore, items: FileItem[]): MenuAction[] {
   const each = (run: (id: FileItem['id']) => Promise<void>): void => {
     for (const item of items) {
       forgetPictures(item.id);
@@ -788,6 +829,7 @@ function pictureGroupActions(store: AppStore, items: FileItem[]): MenuAction[] {
     }
   };
   return [
+    ...forwardAction(store, items, t.picturesForward(items.length)),
     {
       id: 'deleteAll',
       label: t.picturesDelete(items.length),

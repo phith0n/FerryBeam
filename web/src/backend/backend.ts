@@ -380,6 +380,13 @@ export interface Backend {
    * storage first (like the phone apps), then sent. One item per file.
    */
   sendFiles(files: File[], to: SendTo): Promise<ItemId[]>;
+  /**
+   * `node.send_files` with the kept copies of files this device holds: new
+   * messages (one batch) that refer to the same copies. `invalid_state` when
+   * an item's file is not held here, `invalid_argument` when its kept copy is
+   * missing from the storage.
+   */
+  forwardFiles(items: ItemId[], to: SendTo): Promise<ItemId[]>;
 
   /** `node.timeline(scope, before, limit)`: newest first. */
   timeline(scope: Scope, before?: ItemId | null, limit?: number): Promise<TimelineItem[]>;

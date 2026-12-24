@@ -2351,7 +2351,12 @@ void main() {
       // A plain menu, not a sheet, and it does not animate.
       expect(find.byType(BottomSheet), findsNothing);
       expect(_menuRouteDuration(tester), Duration.zero);
-      expect(_menuActions(tester), ['copy', 'delete', 'deleteEverywhere']);
+      expect(_menuActions(tester), [
+        'copy',
+        'forward',
+        'delete',
+        'deleteEverywhere',
+      ]);
       await _chooseFromMenu(tester, 'copy');
       expect(h.platform.copied, text.text);
       expect(find.text('Copied'), findsOneWidget);
@@ -2361,6 +2366,7 @@ void main() {
         'save',
         'openWith',
         'reveal',
+        'forward',
         'delete',
         'deleteEverywhere',
       ]);
@@ -2383,6 +2389,7 @@ void main() {
         'save',
         'openWith',
         'reveal',
+        'forward',
         'delete',
         'deleteEverywhere',
       ]);
@@ -2394,7 +2401,7 @@ void main() {
       // Sent from here: nothing to save.
       final sent = fileNamed(h, 'quarterly-report.xlsx');
       await _openEntryMenu(tester, sent.id);
-      expect(_menuActions(tester), ['delete', 'deleteEverywhere']);
+      expect(_menuActions(tester), ['forward', 'delete', 'deleteEverywhere']);
       await _closeMenu(tester, desktop: true);
 
       // A right-click inside an entry opens no menu of ours.
@@ -2413,7 +2420,11 @@ void main() {
       await h.open(tester, _phone);
       final first = fileNamed(h, 'IMG_20261114_164502.jpg');
       await _openGridMenu(tester, first.id);
-      expect(_menuActions(tester), ['deleteAll', 'deleteAllEverywhere']);
+      expect(_menuActions(tester), [
+        'forward',
+        'deleteAll',
+        'deleteAllEverywhere',
+      ]);
       expect(find.text('Delete these 2 images'), findsOneWidget);
       expect(
         find.text('Delete these 2 images from all devices'),
@@ -2436,7 +2447,12 @@ void main() {
       final text = firstText(h);
       await _openEntryMenu(tester, text.id);
       expect(find.byType(BottomSheet), findsOneWidget);
-      expect(_menuActions(tester), ['copy', 'delete', 'deleteEverywhere']);
+      expect(_menuActions(tester), [
+        'copy',
+        'forward',
+        'delete',
+        'deleteEverywhere',
+      ]);
       expect(find.byKey(const ValueKey('menu-cancel')), findsOneWidget);
       await _chooseFromMenu(tester, 'copy');
       expect(h.platform.copied, text.text);
@@ -2447,6 +2463,7 @@ void main() {
       expect(_menuActions(tester), [
         'save',
         'openWith',
+        'forward',
         'delete',
         'deleteEverywhere',
       ]);
@@ -2557,12 +2574,215 @@ void main() {
         'copyImage',
         'save',
         'openWith',
+        'forward',
         'delete',
         'deleteEverywhere',
       ]);
       await _chooseFromMenu(tester, 'copyImage');
       expect(h.platform.copiedImages, [photo.localPath]);
       expect(find.text('Image copied'), findsOneWidget);
+      await h.close(tester);
+    });
+
+    /// Gives the file [item] real bytes on disk; the entry as it is then.
+    Future<FileItem> onDisk(
+      WidgetTester tester,
+      Harness h,
+      FileItem item,
+    ) async {
+      final dir = Directory.systemTemp.createTempSync('fb-forward-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}${Platform.pathSeparator}${item.name}')
+        ..writeAsBytesSync(List.filled(2048, 7));
+      h.backend.simulateLocalPath(item.id, file.path);
+      await tester.pump();
+      await tester.pump();
+      return _file(h, item.id);
+    }
+
+    testWidgets('forward: only with a device that does not have the message; '
+        'one such device is asked about by name', (tester) async {
+      // Nobody else to forward to.
+      var h = await pumpApp(tester, others: 1);
+      var id = h.backend.simulateIncomingText(FakeBackend.phoneId, 'hello');
+      await tester.pump();
+      await tester.pump();
+      await _openEntryMenu(tester, id);
+      expect(_menuActions(tester), ['copy', 'delete', 'deleteEverywhere']);
+      await _closeMenu(tester, desktop: true);
+      await h.close(tester);
+
+      h = await pumpApp(tester, others: 2, open: _phone);
+      const text = '  indented\n';
+      id = h.backend.simulateIncomingText(FakeBackend.phoneId, text);
+      await tester.pump();
+      await tester.pump();
+      await _openEntryMenu(tester, id);
+      await _chooseFromMenu(tester, 'forward');
+      await _sheetMoved(tester);
+      expect(find.text('Send to Work laptop?'), findsOneWidget);
+      expect(h.controller.items.last.id, id);
+      await tester.tap(find.byKey(const ValueKey('target-send')));
+      await _sheetMoved(tester);
+      final sent = h.controller.items.last as TextItem;
+      expect(sent.isMine, isTrue);
+      expect(sent.text, text);
+      expect(sent.recipients.map((r) => r.device), [FakeBackend.laptopId]);
+      expect(find.text('Sent'), findsOneWidget);
+      // Still in the conversation it was forwarded from.
+      expect(h.controller.openScope, _phone);
+      await h.close(tester);
+    });
+
+    testWidgets('forward a file: by reference, "All devices" are the ones '
+        'without it; not before it is here', (tester) async {
+      final h = await pumpApp(
+        tester,
+        desktop: false,
+        size: const Size(420, 2400),
+        open: _laptop,
+      );
+      final deck = await onDisk(tester, h, fileNamed(h, 'review-deck-v3.pdf'));
+      await _openEntryMenu(tester, deck.id);
+      await _chooseFromMenu(tester, 'forward');
+      await _sheetMoved(tester);
+      expect(
+        find.byKey(const ValueKey('target-${FakeBackend.laptopId}')),
+        findsNothing,
+      );
+      expect(find.text('2 devices'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('target-all')));
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('target-send')));
+      await _sheetMoved(tester);
+      final sent = h.controller.items.last as FileItem;
+      expect(sent.localPath, deck.localPath);
+      expect(sent.toAll, isFalse);
+      expect(
+        sent.recipients.map((r) => r.device),
+        unorderedEquals([FakeBackend.phoneId, FakeBackend.nasId]),
+      );
+      // Handing the kept file over would take it from the first message.
+      expect(h.backend.movedPaths, isEmpty);
+
+      // Waits on the slow line: not here yet.
+      final waiting = h.backend.simulateIncomingFile(
+        FakeBackend.laptopId,
+        'video.zip',
+        50 * 1024 * 1024,
+      );
+      await tester.pump();
+      await tester.pump();
+      await _openEntryMenu(tester, waiting);
+      expect(_menuActions(tester), ['delete', 'deleteEverywhere']);
+      await _closeMenu(tester, desktop: false);
+      await h.close(tester);
+    });
+
+    testWidgets('forward: a failed send is said even when the message has '
+        'gone meanwhile', (tester) async {
+      final h = await pumpApp(tester, open: _laptop);
+      final id = h.backend.simulateIncomingText(FakeBackend.laptopId, 'hello');
+      await tester.pump();
+      await tester.pump();
+      await _openEntryMenu(tester, id);
+      await _chooseFromMenu(tester, 'forward');
+      await _sheetMoved(tester);
+      h.backend.simulateDeletedElsewhere(id);
+      await tester.pump();
+      await tester.pump();
+      expect(_textCard(id), findsNothing);
+      h.backend.failNextSend = 'io';
+      await tester.tap(find.byKey(const ValueKey('target-send')));
+      await _sheetMoved(tester);
+      expect(find.byType(SnackBar), findsOneWidget);
+      expect(find.text('Sent'), findsNothing);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.text('Details'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('io\nsimulated send failure'), findsOneWidget);
+      await h.close(tester);
+    });
+
+    testWidgets('forward: a file that is no longer on disk is said before '
+        'anything is asked', (tester) async {
+      final h = await pumpApp(
+        tester,
+        size: const Size(1200, 2400),
+        open: _laptop,
+      );
+      final sent = await onDisk(
+        tester,
+        h,
+        fileNamed(h, 'quarterly-report.xlsx'),
+      );
+      File(sent.localPath!).deleteSync();
+      await _openEntryMenu(tester, sent.id);
+      await _chooseFromMenu(tester, 'forward');
+      await _sheetMoved(tester);
+      expect(find.byKey(const ValueKey('target-sheet')), findsNothing);
+      expect(
+        find.text('The original file was moved or deleted and can’t be sent.'),
+        findsOneWidget,
+      );
+      await h.close(tester);
+    });
+
+    testWidgets('forward pictures sent together: all of them, once every one '
+        'is here', (tester) async {
+      final h = await pumpApp(
+        tester,
+        size: const Size(1200, 2400),
+        open: _phone,
+      );
+      final first = fileNamed(h, 'IMG_20261114_164502.jpg');
+      final group = [
+        for (final item
+            in h.controller.openItems
+                .whereType<FileItem>()
+                .where((f) => f.batchId == first.batchId)
+                .toList())
+          await onDisk(tester, h, item),
+      ];
+      await _openGridMenu(tester, first.id);
+      expect(find.text('Forward these 2 images'), findsOneWidget);
+      await _chooseFromMenu(tester, 'forward');
+      await _sheetMoved(tester);
+      await tester.tap(
+        find.byKey(const ValueKey('target-${FakeBackend.nasId}')),
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('target-send')));
+      await _sheetMoved(tester);
+      final sent = h.controller.items.whereType<FileItem>().toList();
+      final last = sent.sublist(sent.length - 2);
+      expect(last.map((f) => f.localPath), group.map((f) => f.localPath));
+      for (final f in last) {
+        expect(f.isMine, isTrue);
+        expect(f.recipients.map((r) => r.device), [FakeBackend.nasId]);
+      }
+
+      // One picture is here, the other is still on its way.
+      await h.open(tester, _laptop);
+      final here = h.backend.simulateIncomingFile(
+        FakeBackend.laptopId,
+        'a.jpg',
+        100 * 1024,
+        batch: 'b',
+      );
+      h.backend.simulateIncomingFile(
+        FakeBackend.laptopId,
+        'b.jpg',
+        9 * 1024 * 1024,
+        batch: 'b',
+      );
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      expect(_file(h, here).state, FileState.done);
+      await _openGridMenu(tester, here);
+      expect(_menuActions(tester), ['deleteAll', 'deleteAllEverywhere']);
+      await _closeMenu(tester, desktop: true);
       await h.close(tester);
     });
   });
@@ -2608,6 +2828,7 @@ void main() {
         'copyImage',
         'save',
         'openWith',
+        'forward',
         'delete',
         'deleteEverywhere',
       ]);
@@ -4446,8 +4667,8 @@ void main() {
   });
 
   group('iPhone look', () {
-    testWidgets('a long press lifts a picture with Copy, Share, Save and the '
-        'two deletes', (tester) async {
+    testWidgets('a long press lifts a picture with Copy, Share, Save, '
+        'Forward and the two deletes', (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
       debugSafeToDecode = (_) async => true;
       try {
@@ -4471,11 +4692,12 @@ void main() {
         await tester.pumpAndSettle();
         await press.up();
         await tester.pumpAndSettle();
-        expect(find.byType(CupertinoContextMenuAction), findsNWidgets(5));
+        expect(find.byType(CupertinoContextMenuAction), findsNWidgets(6));
         expect(_menuActions(tester), [
           'copyImage',
           'openWith',
           'save',
+          'forward',
           'delete',
           'deleteEverywhere',
         ]);
@@ -4493,6 +4715,7 @@ void main() {
           'copyImage',
           'openWith',
           'save',
+          'forward',
           'delete',
           'deleteEverywhere',
         ]);

@@ -47,7 +47,7 @@ Between replies the worker posts what happens by itself: the node's events, and 
 |---|---|
 | `boot` | Take the device's Web Lock, finish a reset that was begun, mount the storage. Fails with `data_dir_locked` when another tab holds the lock. |
 | `start` | Open the identity key and start the node, with the device name and the build's relay and server. |
-| `call` | Any other method of the node, by name, with JSON arguments; the core's JSON comes back unchanged. |
+| `call` | Any other method of the node, by name, with JSON arguments; the core's JSON comes back unchanged. `forward_files` is the browser module's own: it sends kept files, named by their items, as new messages. |
 | `send_files` | Browser `File`s and recipients: the worker copies the files into its storage, then sends them. |
 | `open_file` | A kept file as a browser `File`, for showing a picture or saving a download. |
 | `shutdown`, `reset` | Stop the node; give the device up (the worker is then ended, and the next one removes everything before it opens anything). |
