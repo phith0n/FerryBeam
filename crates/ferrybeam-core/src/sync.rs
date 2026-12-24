@@ -397,10 +397,16 @@ fn start_session(inner: &Arc<Inner>, net: &Arc<Net>, candidate: Candidate) -> Re
             candidate.conn.close(CLOSE_DUPLICATE.into(), b"");
             return;
         }
-        debug!(peer = %candidate.peer.short(), "replacing an unresponsive sync session");
-        // If yet another session appeared meanwhile and wins, give up.
-        if let Ok(Some((candidate, _))) = register(&inner, &net, candidate, Some(incumbent.id)) {
-            candidate.conn.close(CLOSE_DUPLICATE.into(), b"");
+        let peer = candidate.peer;
+        debug!(peer = %peer.short(), "replacing an unresponsive sync session");
+        match register(&inner, &net, candidate, Some(incumbent.id)) {
+            // Yet another session appeared meanwhile and wins: give up.
+            Ok(Some((candidate, _))) => candidate.conn.close(CLOSE_DUPLICATE.into(), b""),
+            // This connection was made before the old session failed its
+            // probe and has waited since: what broke that one (a network
+            // that went away) may have broken this one too, unseen.
+            Ok(None) => request_check(&inner, &peer, "took over from an unresponsive session"),
+            Err(_) => {}
         }
     });
     Ok(())

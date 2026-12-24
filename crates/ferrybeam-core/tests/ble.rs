@@ -1200,7 +1200,12 @@ async fn a_session_returns_from_bluetooth_to_the_relay() {
 
     radio.set_range(sp, sm, true);
     gate.open.send(false).unwrap();
+    // Both lost the relay, so both are told, and a moment later: a system
+    // reports a change after it happened, when what still arrived over the
+    // old network has been dealt with.
+    tokio::time::sleep(Duration::from_millis(500)).await;
     phone.network_changed().await;
+    mac.network_changed().await;
     assert!(wait_until(LONG, || both(ConnState::Bluetooth)).await);
     // iroh tries to add the relay when the session is made over Bluetooth.
     // Wait until it has given up: before that, the relay would come back
