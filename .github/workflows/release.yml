@@ -1692,20 +1692,21 @@ jobs:
               --argjson p "$(entry "artifacts/windows/$zip")" '$s + {portable: $p}')"
           fi
 
-          # linux_publish <platform> <architecture> <key of the .deb> <key of the .rpm>: one
-          # architecture's three packages, with one publish record for them; in latest.json each
-          # is an entry of its own (<platform>: the .deb, <platform>-rpm, <platform>-tar), since
-          # a copy updates to the kind of package it was installed from, for its architecture.
+          # linux_publish <platform> <architecture>: one architecture's three packages, with one
+          # publish record for them; in latest.json each is an entry of its own (<platform>: the
+          # .deb, <platform>-rpm, <platform>-tar), since a copy updates to the kind of package it
+          # was installed from, for its architecture.
           linux_publish() {
             local platform="$1" arch="$2" deb="FerryBeam-$VERSION-linux-$2.deb" rpm="FerryBeam-$VERSION-linux-$2.rpm"
-            local tgz="FerryBeam-$VERSION-linux-$2.tar.gz" dir="artifacts/$1" name f type key p
+            local tgz="FerryBeam-$VERSION-linux-$2.tar.gz" dir="artifacts/$1" name f type ext key p
             for name in "$deb" "$rpm" "$tgz"; do
               f="$dir/$name"
               case "$name" in
-                *.deb) type=application/vnd.debian.binary-package; key="$3" ;;
-                *.rpm) type=application/x-rpm; key="$4" ;;
-                *) type=application/gzip; key="linux/FerryBeam-linux-$arch.tar.gz" ;;
+                *.deb) type=application/vnd.debian.binary-package; ext=deb ;;
+                *.rpm) type=application/x-rpm; ext=rpm ;;
+                *) type=application/gzip; ext=tar.gz ;;
               esac
+              key="linux/FerryBeam-linux-$arch.$ext"
               put "$f" "releases/$VERSION/$name" "$type"
               put "$f.sha256" "releases/$VERSION/$name.sha256" text/plain
               put "$f" "$key" "$type" --content-disposition "attachment; filename=\"$name\""
@@ -1723,10 +1724,10 @@ jobs:
           # Each architecture is its own platform: one that failed to build does not hold back the
           # other; it is named at the end of the run and can be republished once fixed.
           if [ "$LINUX_OK" = true ] && allowed linux && allowed linux-rpm && allowed linux-tar; then
-            linux_publish linux x64 linux/FerryBeam.deb linux/FerryBeam.rpm
+            linux_publish linux x64
           fi
           if [ "$LINUX_ARM64_OK" = true ] && allowed linux-arm64 && allowed linux-arm64-rpm && allowed linux-arm64-tar; then
-            linux_publish linux-arm64 arm64 linux/FerryBeam-arm64.deb linux/FerryBeam-arm64.rpm
+            linux_publish linux-arm64 arm64
           fi
 
           if [ "$CLI_OK" = true ] && allowed cli; then
