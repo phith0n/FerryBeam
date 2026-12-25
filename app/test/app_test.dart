@@ -2518,11 +2518,26 @@ void main() {
       await tester.tapAt(Offset(412, tester.getCenter(_fileCard(deck.id)).dy));
       await tester.pump(const Duration(milliseconds: 400));
 
-      // "Delete" takes it off this device at once; the others keep theirs.
+      // "Delete" asks first, then takes it off this device; the others keep
+      // theirs.
       await _openEntryMenu(tester, deck.id);
       await _chooseFromMenu(tester, 'delete');
-      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.text('Delete from this device?'), findsOneWidget);
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const ValueKey('delete-here-dialog')),
+          matching: find.text('Cancel'),
+        ),
+      );
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(h.controller.openItems.any((i) => i.id == deck.id), isTrue);
+      await _openEntryMenu(tester, deck.id);
+      await _chooseFromMenu(tester, 'delete');
+      await tester.tap(find.byKey(const ValueKey('delete-here-confirm')));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
       expect(h.controller.items.any((i) => i.id == deck.id), isFalse);
       expect(h.controller.openItems.any((i) => i.id == deck.id), isFalse);
       expect(h.backend.deletedEverywhere, isEmpty);
@@ -3635,11 +3650,18 @@ void main() {
         await tester.pump(const Duration(milliseconds: 50));
       }
 
-      // The grid's "…": "Delete" takes all of them off this device at once.
+      // The grid's "…": "Delete" asks once, then takes all of them off this
+      // device.
       await _openGridMenu(tester, trip.id);
       await _chooseFromMenu(tester, 'deleteAll');
-      expect(find.byType(AlertDialog), findsNothing);
+      expect(
+        find.text('Delete these 11 images from this device?'),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey('delete-here-confirm')));
       await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
       expect(
         h.controller.openItems.whereType<FileItem>().where(
           (f) => f.name.startsWith('trip-'),

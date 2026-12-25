@@ -794,7 +794,14 @@ export function entryActions(store: AppStore, item: TimelineItem): MenuAction[] 
       label: t.delete,
       icon: 'trash',
       destructive: true,
-      run: () => {
+      run: async () => {
+        const ok = await ask({
+          title: t.deleteHereTitle,
+          body: t.deleteHereBody,
+          confirm: t.delete,
+          destructive: true,
+        });
+        if (!ok) return;
         forgetPictures(item.id);
         store.delete(item.id).catch(report);
       },
@@ -835,7 +842,15 @@ export function pictureGroupActions(store: AppStore, items: FileItem[]): MenuAct
       label: t.picturesDelete(items.length),
       icon: 'trash',
       destructive: true,
-      run: () => each((id) => store.delete(id)),
+      run: async () => {
+        const ok = await ask({
+          title: t.picturesDeleteTitle(items.length),
+          body: t.picturesDeleteBody,
+          confirm: t.delete,
+          destructive: true,
+        });
+        if (ok) each((id) => store.delete(id));
+      },
     },
     {
       id: 'deleteAllEverywhere',

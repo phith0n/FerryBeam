@@ -1233,14 +1233,27 @@ class L10nZh extends L10n {
   String get deliveryDetailsTitle => '送达情况';
 
   @override
+  String get deleteHereTitle => '从此设备删除？';
+
+  @override
+  String get deleteHereBody => 'FerryBeam 中的文件会一并删除，其他设备上已有的不受影响。';
+
+  @override
   String get deleteEverywhere => '从所有设备删除';
 
   @override
   String get deleteEverywhereTitle => '从所有设备删除？';
 
   @override
-  String get deleteEverywhereBody =>
-      '此内容将从此设备和已收到它的设备上删除，FerryBeam 中的文件也将一并删除。尚未收到的设备将不再收到。你另行保存的副本不受影响。';
+  String get deleteEverywhereBody => 'FerryBeam 中的文件会一并删除，尚未收到的设备不会再收到。';
+
+  @override
+  String picturesDeleteTitle(int count) {
+    return '从此设备删除这 $count 张图片？';
+  }
+
+  @override
+  String get picturesDeleteBody => 'FerryBeam 中的相应文件会一并删除，其他设备上已有的不受影响。';
 
   @override
   String picturesDeleteEverywhere(int count) {
@@ -1254,7 +1267,7 @@ class L10nZh extends L10n {
 
   @override
   String get picturesDeleteEverywhereBody =>
-      '这些图片将从此设备和已收到它们的设备上删除，FerryBeam 中的相应文件也将一并删除。你另行保存的副本不受影响。';
+      'FerryBeam 中的相应文件会一并删除，尚未收到的设备不会再收到。';
 
   @override
   String get targetTitle => '发送给哪台设备？';
@@ -2709,14 +2722,27 @@ class L10nZhHant extends L10nZh {
   String get deliveryDetailsTitle => '送達情況';
 
   @override
+  String get deleteHereTitle => '從此裝置刪除？';
+
+  @override
+  String get deleteHereBody => 'FerryBeam 中的檔案會一併刪除，其他裝置上已有的不受影響。';
+
+  @override
   String get deleteEverywhere => '從所有裝置刪除';
 
   @override
   String get deleteEverywhereTitle => '從所有裝置刪除？';
 
   @override
-  String get deleteEverywhereBody =>
-      '此內容將從此裝置和已收到它的裝置上刪除，FerryBeam 中的檔案也將一併刪除。尚未收到的裝置將不再收到。你另行儲存的副本不受影響。';
+  String get deleteEverywhereBody => 'FerryBeam 中的檔案會一併刪除，尚未收到的裝置不會再收到。';
+
+  @override
+  String picturesDeleteTitle(int count) {
+    return '從此裝置刪除這 $count 張圖片？';
+  }
+
+  @override
+  String get picturesDeleteBody => 'FerryBeam 中的相應檔案會一併刪除，其他裝置上已有的不受影響。';
 
   @override
   String picturesDeleteEverywhere(int count) {
@@ -2730,7 +2756,7 @@ class L10nZhHant extends L10nZh {
 
   @override
   String get picturesDeleteEverywhereBody =>
-      '這些圖片將從此裝置和已收到它們的裝置上刪除，FerryBeam 中的相應檔案也將一併刪除。你另行儲存的副本不受影響。';
+      'FerryBeam 中的相應檔案會一併刪除，尚未收到的裝置不會再收到。';
 
   @override
   String get targetTitle => '傳送給哪台裝置？';

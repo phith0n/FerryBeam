@@ -16,8 +16,8 @@ import 'send_to.dart';
 /// What a message offers besides its main action (a tap opens a file) and
 /// the answers a transfer is waiting for, which stay on the message itself.
 /// One list for the message's "…" menu and for the picture viewer's menu;
-/// [showActionMenu] decides how it looks. Deleting comes in two: "Delete"
-/// takes it off this device only, "Delete from all devices" (asked first)
+/// [showActionMenu] decides how it looks. Deleting comes in two, both asked
+/// first: "Delete" takes it off this device only, "Delete from all devices"
 /// off every device it was between.
 List<MenuAction> entryActions(BuildContext context, TimelineItem item) {
   final l = L10n.of(context);
@@ -165,7 +165,12 @@ List<MenuAction> _deleteActions(BuildContext context, TimelineItem item) {
       icon: Icons.delete_outline_rounded,
       label: l.delete,
       destructive: true,
-      run: () => _deleteHere(context, [item.id]),
+      run: () => _deleteHere(
+        context,
+        [item.id],
+        title: l.deleteHereTitle,
+        body: l.deleteHereBody,
+      ),
     ),
     MenuAction(
       id: 'deleteEverywhere',
@@ -197,7 +202,12 @@ List<MenuAction> pictureGroupActions(
       icon: Icons.delete_outline_rounded,
       label: l.picturesDelete(items.length),
       destructive: true,
-      run: () => _deleteHere(context, ids),
+      run: () => _deleteHere(
+        context,
+        ids,
+        title: l.picturesDeleteTitle(items.length),
+        body: l.picturesDeleteBody,
+      ),
     ),
     MenuAction(
       id: 'deleteAllEverywhere',
@@ -214,12 +224,58 @@ List<MenuAction> pictureGroupActions(
   ];
 }
 
-/// "Delete": off this device only, right away; the other devices keep
-/// theirs.
-Future<void> _deleteHere(BuildContext context, List<ItemId> ids) async {
+/// Asks before deleting; true when the user chose "Delete".
+Future<bool> _confirmDelete(
+  BuildContext context, {
+  required String title,
+  required String body,
+  required Key dialogKey,
+  required Key confirmKey,
+}) async {
+  final l = L10n.of(context);
+  final confirmed = await showFbDialog<bool>(
+    context: context,
+    builder: (context) => FbAlertDialog(
+      key: dialogKey,
+      title: Text(title),
+      content: Text(body),
+      actions: [
+        FbDialogAction(
+          label: l.cancel,
+          onPressed: () => Navigator.pop(context, false),
+        ),
+        FbDialogAction(
+          key: confirmKey,
+          label: l.delete,
+          primary: true,
+          destructive: true,
+          onPressed: () => Navigator.pop(context, true),
+        ),
+      ],
+    ),
+  );
+  return confirmed == true;
+}
+
+/// "Delete": asks once, then deletes on this device only; the other devices
+/// keep theirs.
+Future<void> _deleteHere(
+  BuildContext context,
+  List<ItemId> ids, {
+  required String title,
+  required String body,
+}) async {
+  final l = L10n.of(context);
   final app = AppScope.read(context);
   final messenger = ScaffoldMessenger.of(context);
-  final l = L10n.of(context);
+  final confirmed = await _confirmDelete(
+    context,
+    title: title,
+    body: body,
+    dialogKey: const ValueKey('delete-here-dialog'),
+    confirmKey: const ValueKey('delete-here-confirm'),
+  );
+  if (!confirmed) return;
   try {
     for (final id in ids) {
       await app.delete(id);
@@ -242,28 +298,14 @@ Future<void> _deleteEverywhere(
   final l = L10n.of(context);
   final app = AppScope.read(context);
   final messenger = ScaffoldMessenger.of(context);
-  final confirmed = await showFbDialog<bool>(
-    context: context,
-    builder: (context) => FbAlertDialog(
-      key: const ValueKey('delete-everywhere-dialog'),
-      title: Text(title),
-      content: Text(body),
-      actions: [
-        FbDialogAction(
-          label: l.cancel,
-          onPressed: () => Navigator.pop(context, false),
-        ),
-        FbDialogAction(
-          key: const ValueKey('delete-everywhere-confirm'),
-          label: l.delete,
-          primary: true,
-          destructive: true,
-          onPressed: () => Navigator.pop(context, true),
-        ),
-      ],
-    ),
+  final confirmed = await _confirmDelete(
+    context,
+    title: title,
+    body: body,
+    dialogKey: const ValueKey('delete-everywhere-dialog'),
+    confirmKey: const ValueKey('delete-everywhere-confirm'),
   );
-  if (confirmed != true) return;
+  if (!confirmed) return;
   try {
     for (final id in ids) {
       await app.deleteEverywhere(id);
