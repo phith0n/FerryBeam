@@ -3332,6 +3332,74 @@ void main() {
     });
   });
 
+  group('transfers shown by the system', () {
+    void upload(Harness h, {bool done = false}) => h.backend.simulateUpload(
+      h.controller.items.first.id,
+      FakeBackend.phoneId,
+      sent: done ? 100 : 10,
+      total: 100,
+      state: done ? UploadState.done : UploadState.sending,
+    );
+
+    /// One upload has started and ended.
+    Future<Harness> quiet(WidgetTester tester, {bool ios = false}) async {
+      final h = await pumpApp(tester, desktop: false, ios: ios);
+      // The sample data has a download under way.
+      for (final file in h.controller.activeTransfers) {
+        await h.controller.cancel(file.id);
+      }
+      await tester.pump(const Duration(seconds: 4));
+      expect(h.controller.activeTransfers, isEmpty);
+      h.platform.transferStatuses.clear();
+      upload(h);
+      await tester.pump();
+      expect(h.platform.transferStatuses.single, isNotNull);
+      upload(h, done: true);
+      await tester.pump();
+      expect(h.controller.uploads, isEmpty);
+      return h;
+    }
+
+    testWidgets('one that starts soon after another: no stop in between', (
+      tester,
+    ) async {
+      final h = await quiet(tester);
+      await tester.pump(const Duration(seconds: 2));
+      upload(h);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 10));
+      // The same status again: nothing new to say either.
+      expect(h.platform.transferStatuses.single, isNotNull);
+      await h.close(tester);
+    });
+
+    for (final ios in [false, true]) {
+      testWidgets('nothing moves any more: one stop, a moment later '
+          '(${ios ? 'iOS' : 'Android'})', (tester) async {
+        final h = await quiet(tester, ios: ios);
+        await tester.pump(const Duration(seconds: 2));
+        expect(h.platform.transferStatuses, hasLength(1));
+        // Other news does not start the wait again.
+        h.backend.simulatePeerState(FakeBackend.laptopId, PeerConnection.relay);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 1100));
+        expect(h.platform.transferStatuses, [isNotNull, isNull]);
+        await tester.pump(const Duration(seconds: 10));
+        expect(h.platform.transferStatuses, hasLength(2));
+        await h.close(tester);
+      });
+    }
+
+    testWidgets('a stop still waiting is reported when the shell goes', (
+      tester,
+    ) async {
+      final h = await quiet(tester);
+      expect(h.platform.transferStatuses, hasLength(1));
+      await h.close(tester);
+      expect(h.platform.transferStatuses, [isNotNull, isNull]);
+    });
+  });
+
   group('image viewer', () {
     FileItem photoOf(Harness h) => h.controller.items
         .whereType<FileItem>()

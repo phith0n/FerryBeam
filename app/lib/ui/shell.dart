@@ -83,6 +83,9 @@ class _AppShellState extends State<AppShell> {
   static const _timeline = 0;
   static const _devices = 1;
 
+  /// How long nothing has to move before the platform hears about it.
+  static const _transferStopDelay = Duration(seconds: 3);
+
   late int _index = widget.initialTab;
   bool _initialOpenDone = false;
   bool _unseenArrivals = false;
@@ -91,12 +94,15 @@ class _AppShellState extends State<AppShell> {
   StreamSubscription<void>? _settingsRequests;
   StreamSubscription<String>? _notificationTaps;
   AppController? _controller;
+  PlatformServices? _platform;
   TransferStatus? _lastStatus;
+  Timer? _transferStop;
   final _openPairingDialogs = <String>{};
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _platform = AppScope.platformOf(context);
     final controller = AppScope.read(context);
     if (!identical(controller, _controller)) {
       _controller?.removeListener(_syncTransferStatus);
@@ -137,6 +143,7 @@ class _AppShellState extends State<AppShell> {
   void dispose() {
     if (identical(_live, this)) _live = null;
     _controller?.removeListener(_syncTransferStatus);
+    if (_transferStop != null) _reportTransfersStopped();
     _notices?.cancel();
     _shares?.cancel();
     _settingsRequests?.cancel();
@@ -359,6 +366,8 @@ class _AppShellState extends State<AppShell> {
 
   /// Mirrors active transfers into the Android foreground service, and on
   /// iOS into how long the app asks to keep running in the background.
+  /// The end is reported a moment late, so several sends in a row are one
+  /// start and one stop.
   void _syncTransferStatus() {
     final controller = _controller;
     if (controller == null || !mounted) return;
@@ -406,15 +415,29 @@ class _AppShellState extends State<AppShell> {
       );
     }
     final last = _lastStatus;
-    final same = status == null
-        ? last == null
-        : last != null &&
-              last.title == status.title &&
-              ((last.progress ?? -1) * 100).floor() ==
-                  ((status.progress ?? -1) * 100).floor();
+    if (status == null) {
+      if (last != null) {
+        _transferStop ??= Timer(_transferStopDelay, _reportTransfersStopped);
+      }
+      return;
+    }
+    _transferStop?.cancel();
+    _transferStop = null;
+    final same =
+        last != null &&
+        last.title == status.title &&
+        ((last.progress ?? -1) * 100).floor() ==
+            ((status.progress ?? -1) * 100).floor();
     if (same) return;
     _lastStatus = status;
     platform.setTransferStatus(status);
+  }
+
+  void _reportTransfersStopped() {
+    _transferStop?.cancel();
+    _transferStop = null;
+    _lastStatus = null;
+    _platform?.setTransferStatus(null);
   }
 
   // ---------------------------------------------------------------- build

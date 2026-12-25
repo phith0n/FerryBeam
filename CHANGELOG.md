@@ -12,6 +12,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Deleting a message from this device now asks first.
 - You can now select several messages to delete or forward them together.
 
+### Fixed
+
+- Fixed FerryBeam sometimes closing by itself on Android when one transfer started right after another ended.
+
 ## 1.4.0 - 2026-12-25
 
 ### New and improved
