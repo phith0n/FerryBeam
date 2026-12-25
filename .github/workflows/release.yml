@@ -1695,8 +1695,7 @@ jobs:
           # linux_publish <platform> <architecture>: one architecture's three packages, with one
           # publish record for them; in latest.json each is an entry of its own (<platform>: the
           # .deb, <platform>-rpm, <platform>-tar), since a copy updates to the kind of package it
-          # was installed from, for its architecture. The x64 .deb and .rpm also go to
-          # linux/FerryBeam.deb and .rpm, which existing links use.
+          # was installed from, for its architecture.
           linux_publish() {
             local platform="$1" arch="$2" deb="FerryBeam-$VERSION-linux-$2.deb" rpm="FerryBeam-$VERSION-linux-$2.rpm"
             local tgz="FerryBeam-$VERSION-linux-$2.tar.gz" dir="artifacts/$1" name f type ext key p
@@ -1711,9 +1710,6 @@ jobs:
               put "$f" "releases/$VERSION/$name" "$type"
               put "$f.sha256" "releases/$VERSION/$name.sha256" text/plain
               put "$f" "$key" "$type" --content-disposition "attachment; filename=\"$name\""
-              if [ "$arch" = x64 ] && [ "$ext" != tar.gz ]; then
-                put "$f" "linux/FerryBeam.$ext" "$type" --content-disposition "attachment; filename=\"$name\""
-              fi
               echo "Linux $arch: $DOWNLOAD_BASE_URL/$key" >> "$GITHUB_STEP_SUMMARY"
             done
             publish_record "$platform" "$(jq -n --argjson d "$(entry "$dir/$deb")" \

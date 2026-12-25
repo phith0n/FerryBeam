@@ -68,9 +68,8 @@ workflow. Checked on Ubuntu 26.04 (GNOME 50 on Wayland, also through XWayland) i
 features, text and files both ways with the Windows command-line client over the LAN, and Bluetooth-only pairing
 and transfer both ways with a Pixel 8 in either link orientation. Bluetooth with an iPhone needs one system
 pairing and has open items (below).
-Version 1.2.0 is published on the download site (`linux/FerryBeam.deb`, `linux/FerryBeam.rpm`,
-`linux/FerryBeam-linux-x64.tar.gz`); the release workflow's Linux job and package checks passed on its first run
-(checked on 2026-12-12 from the job's log).
+Version 1.2.0 is published on the download site; the release workflow's Linux job and package checks passed on
+its first run (checked on 2026-12-12 from the job's log).
 
 - [ ] Install the published `.deb` on a real Ubuntu desktop: launcher entry, icon, notifications named
   "FerryBeam", an update offered at the next version

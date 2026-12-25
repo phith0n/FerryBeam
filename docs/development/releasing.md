@@ -183,7 +183,7 @@ Packages are served from the Cloudflare R2 bucket `ferrybeam-downloads` on the c
 | `android/FerryBeam.apk` | The newest Android package, downloaded as `FerryBeam-X.Y.Z.apk`. The website's download button links here, so it needs no change per release |
 | `windows/FerryBeam-Setup.exe`, `windows/FerryBeam-portable.zip` | The newest Windows installer and portable zip, downloaded as `FerryBeam-X.Y.Z-Setup.exe` and `FerryBeam-X.Y.Z-portable.zip`. The website's two Windows buttons link here |
 | `macos/FerryBeam.dmg` | The newest Mac disk image, downloaded as `FerryBeam-X.Y.Z.dmg` |
-| `linux/FerryBeam-linux-x64.deb`, `.rpm` and `.tar.gz` | The newest Linux packages, downloaded as `FerryBeam-X.Y.Z-linux-x64.deb`, `.rpm` and `.tar.gz`. One publish record, `releases/X.Y.Z/linux.json`, covers the three (the `.deb`, with `rpm` and `tar` nested). The `.deb` and `.rpm` are also at `linux/FerryBeam.deb` and `linux/FerryBeam.rpm`, which existing links use |
+| `linux/FerryBeam-linux-x64.deb`, `.rpm` and `.tar.gz` | The newest Linux packages, downloaded as `FerryBeam-X.Y.Z-linux-x64.deb`, `.rpm` and `.tar.gz`. One publish record, `releases/X.Y.Z/linux.json`, covers the three (the `.deb`, with `rpm` and `tar` nested) |
 | `linux/FerryBeam-linux-arm64.deb`, `.rpm` and `.tar.gz` | The same for 64-bit ARM (`-linux-arm64` in the file names, record `releases/X.Y.Z/linux-arm64.json`) |
 | `macos/appcast.xml` | The Mac app's update feed: the newest Mac version and its disk image under `releases/X.Y.Z/`, signed ([Mac update feed](#mac-update-feed)) |
 | `cli/ferrybeam-<platform>.tar.gz` (`.zip` for `windows-x64`) | The newest CLI for `linux-x64`, `linux-arm64`, `macos-universal` and `windows-x64`, downloaded under its versioned name |
