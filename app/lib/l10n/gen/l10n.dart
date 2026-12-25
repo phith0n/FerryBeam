@@ -2215,7 +2215,7 @@ abstract class L10n {
   /// No description provided for @deleteHereBody.
   ///
   /// In en, this message translates to:
-  /// **'It will be deleted from this device only, along with the file kept in FerryBeam. Devices that already have it keep it. Copies you saved elsewhere aren’t affected.'**
+  /// **'The file kept in FerryBeam is deleted too, and other devices that already have it aren’t affected.'**
   String get deleteHereBody;
 
   /// No description provided for @deleteEverywhere.
@@ -2233,7 +2233,7 @@ abstract class L10n {
   /// No description provided for @deleteEverywhereBody.
   ///
   /// In en, this message translates to:
-  /// **'It will be deleted from this device and from the devices that received it, along with the file kept in FerryBeam. Devices that haven’t received it yet won’t get it. Copies you saved elsewhere aren’t affected.'**
+  /// **'The file kept in FerryBeam is deleted too, and devices that haven’t received it yet won’t get it.'**
   String get deleteEverywhereBody;
 
   /// No description provided for @picturesDeleteTitle.
@@ -2245,7 +2245,7 @@ abstract class L10n {
   /// No description provided for @picturesDeleteBody.
   ///
   /// In en, this message translates to:
-  /// **'They will be deleted from this device only, along with the files kept in FerryBeam. Devices that already have them keep them. Copies you saved elsewhere aren’t affected.'**
+  /// **'The files kept in FerryBeam are deleted too, and other devices that already have them aren’t affected.'**
   String get picturesDeleteBody;
 
   /// No description provided for @picturesDeleteEverywhere.
@@ -2263,7 +2263,7 @@ abstract class L10n {
   /// No description provided for @picturesDeleteEverywhereBody.
   ///
   /// In en, this message translates to:
-  /// **'They will be deleted from this device and from the devices that received them, along with the files kept in FerryBeam. Copies you saved elsewhere aren’t affected.'**
+  /// **'The files kept in FerryBeam are deleted too, and devices that haven’t received them yet won’t get them.'**
   String get picturesDeleteEverywhereBody;
 
   /// No description provided for @targetTitle.

@@ -74,11 +74,11 @@ const en = {
   forwardConfirm: (d: string) => `Send to ${d}?`,
   deleteHereTitle: 'Delete from this device?',
   deleteHereBody:
-    'It will be deleted from this device only, along with the file kept in FerryBeam. Devices that already have it keep it. Copies you saved elsewhere aren’t affected.',
+    'The file kept in FerryBeam is deleted too, and other devices that already have it aren’t affected.',
   deleteEverywhere: 'Delete from all devices',
   deleteEverywhereTitle: 'Delete from all devices?',
   deleteEverywhereBody:
-    'It will be deleted from this device and from the devices that received it, along with the file kept in FerryBeam. Devices that haven’t received it yet won’t get it. Copies you saved elsewhere aren’t affected.',
+    'The file kept in FerryBeam is deleted too, and devices that haven’t received it yet won’t get it.',
 
   picturesReceived: (done: number, total: number) => `${done} of ${total} received`,
   picturesNotDownloaded: (n: number) => (n === 1 ? '1 image not downloaded' : `${n} images not downloaded`),
@@ -87,11 +87,11 @@ const en = {
   picturesDelete: (n: number) => `Delete these ${n} images`,
   picturesDeleteTitle: (n: number) => `Delete these ${n} images from this device?`,
   picturesDeleteBody:
-    'They will be deleted from this device only, along with the files kept in FerryBeam. Devices that already have them keep them. Copies you saved elsewhere aren’t affected.',
+    'The files kept in FerryBeam are deleted too, and other devices that already have them aren’t affected.',
   picturesDeleteEverywhere: (n: number) => `Delete these ${n} images from all devices`,
   picturesDeleteEverywhereTitle: (n: number) => `Delete these ${n} images from all devices?`,
   picturesDeleteEverywhereBody:
-    'They will be deleted from this device and from the devices that received them, along with the files kept in FerryBeam. Copies you saved elsewhere aren’t affected.',
+    'The files kept in FerryBeam are deleted too, and devices that haven’t received them yet won’t get them.',
 
   download: 'Download',
   resume: 'Resume',
@@ -361,11 +361,11 @@ const zh: Strings = {
   forwardConfirm: (d) => `发送给“${d}”？`,
   deleteHereTitle: '从此设备删除？',
   deleteHereBody:
-    '此内容将仅从此设备上删除，FerryBeam 中的文件也将一并删除。已有此内容的其他设备仍会保留。你另行保存的副本不受影响。',
+    'FerryBeam 中的文件会一并删除，其他设备上已有的不受影响。',
   deleteEverywhere: '从所有设备删除',
   deleteEverywhereTitle: '从所有设备删除？',
   deleteEverywhereBody:
-    '此内容将从此设备和已收到它的设备上删除，FerryBeam 中的文件也将一并删除。尚未收到的设备将不再收到。你另行保存的副本不受影响。',
+    'FerryBeam 中的文件会一并删除，尚未收到的设备不会再收到。',
 
   picturesReceived: (done, total) => `已收到 ${done} / ${total}`,
   picturesNotDownloaded: (n) => `${n} 张未下载`,
@@ -374,11 +374,11 @@ const zh: Strings = {
   picturesDelete: (n) => `删除这 ${n} 张图片`,
   picturesDeleteTitle: (n) => `从此设备删除这 ${n} 张图片？`,
   picturesDeleteBody:
-    '这些图片将仅从此设备上删除，FerryBeam 中的相应文件也将一并删除。已有这些图片的其他设备仍会保留。你另行保存的副本不受影响。',
+    'FerryBeam 中的相应文件会一并删除，其他设备上已有的不受影响。',
   picturesDeleteEverywhere: (n) => `从所有设备删除这 ${n} 张图片`,
   picturesDeleteEverywhereTitle: (n) => `从所有设备删除这 ${n} 张图片？`,
   picturesDeleteEverywhereBody:
-    '这些图片将从此设备和已收到它们的设备上删除，FerryBeam 中的相应文件也将一并删除。你另行保存的副本不受影响。',
+    'FerryBeam 中的相应文件会一并删除，尚未收到的设备不会再收到。',
 
   download: '下载',
   resume: '继续下载',
@@ -624,11 +624,11 @@ const zhHant: Strings = {
   forwardConfirm: (d) => `傳送給「${d}」？`,
   deleteHereTitle: '從此裝置刪除？',
   deleteHereBody:
-    '此內容將僅從此裝置上刪除，FerryBeam 中的檔案也將一併刪除。已有此內容的其他裝置仍會保留。你另行儲存的副本不受影響。',
+    'FerryBeam 中的檔案會一併刪除，其他裝置上已有的不受影響。',
   deleteEverywhere: '從所有裝置刪除',
   deleteEverywhereTitle: '從所有裝置刪除？',
   deleteEverywhereBody:
-    '此內容將從此裝置和已收到它的裝置上刪除，FerryBeam 中的檔案也將一併刪除。尚未收到的裝置將不再收到。你另行儲存的副本不受影響。',
+    'FerryBeam 中的檔案會一併刪除，尚未收到的裝置不會再收到。',
 
   picturesReceived: (done, total) => `已收到 ${done} / ${total}`,
   picturesNotDownloaded: (n) => `${n} 張未下載`,
@@ -637,11 +637,11 @@ const zhHant: Strings = {
   picturesDelete: (n) => `刪除這 ${n} 張圖片`,
   picturesDeleteTitle: (n) => `從此裝置刪除這 ${n} 張圖片？`,
   picturesDeleteBody:
-    '這些圖片將僅從此裝置上刪除，FerryBeam 中的相應檔案也將一併刪除。已有這些圖片的其他裝置仍會保留。你另行儲存的副本不受影響。',
+    'FerryBeam 中的相應檔案會一併刪除，其他裝置上已有的不受影響。',
   picturesDeleteEverywhere: (n) => `從所有裝置刪除這 ${n} 張圖片`,
   picturesDeleteEverywhereTitle: (n) => `從所有裝置刪除這 ${n} 張圖片？`,
   picturesDeleteEverywhereBody:
-    '這些圖片將從此裝置和已收到它們的裝置上刪除，FerryBeam 中的相應檔案也將一併刪除。你另行儲存的副本不受影響。',
+    'FerryBeam 中的相應檔案會一併刪除，尚未收到的裝置不會再收到。',
 
   download: '下載',
   resume: '繼續下載',
@@ -885,10 +885,10 @@ const ja: Strings = {
   forwardChoose: 'どのデバイスに送信しますか？',
   forwardConfirm: (d) => `「${d}」に送信しますか？`,
   deleteHereTitle: 'このデバイスから削除しますか？',
-  deleteHereBody: 'このデバイスからのみ削除され、FerryBeam 内に保管されているファイルも削除されます。ほかのデバイスにすでにあるものは残ります。ほかの場所に保存したコピーには影響しません。',
+  deleteHereBody: 'FerryBeam 内に保管されているファイルも削除されますが、ほかのデバイスにすでにあるものは残ります。',
   deleteEverywhere: 'すべてのデバイスから削除',
   deleteEverywhereTitle: 'すべてのデバイスから削除しますか？',
-  deleteEverywhereBody: 'このデバイスと、受信済みのデバイスから削除され、FerryBeam 内に保管されているファイルも削除されます。まだ受信していないデバイスには届かなくなります。ほかの場所に保存したコピーには影響しません。',
+  deleteEverywhereBody: 'FerryBeam 内に保管されているファイルも削除され、まだ受信していないデバイスには届かなくなります。',
 
   picturesReceived: (done, total) => `${total} 枚中 ${done} 枚を受信`,
   picturesNotDownloaded: (n) => `${n} 枚が未ダウンロード`,
@@ -896,10 +896,10 @@ const ja: Strings = {
   picturesForward: (n) => `この ${n} 枚の画像を転送`,
   picturesDelete: (n) => `この ${n} 枚の画像を削除`,
   picturesDeleteTitle: (n) => `この ${n} 枚の画像をこのデバイスから削除しますか？`,
-  picturesDeleteBody: 'このデバイスからのみ削除され、FerryBeam 内に保管されているファイルも削除されます。ほかのデバイスにすでにあるものは残ります。ほかの場所に保存したコピーには影響しません。',
+  picturesDeleteBody: 'FerryBeam 内に保管されているファイルも削除されますが、ほかのデバイスにすでにあるものは残ります。',
   picturesDeleteEverywhere: (n) => `この ${n} 枚の画像をすべてのデバイスから削除`,
   picturesDeleteEverywhereTitle: (n) => `この ${n} 枚の画像をすべてのデバイスから削除しますか？`,
-  picturesDeleteEverywhereBody: 'このデバイスと、受信済みのデバイスから削除され、FerryBeam 内に保管されているファイルも削除されます。ほかの場所に保存したコピーには影響しません。',
+  picturesDeleteEverywhereBody: 'FerryBeam 内に保管されているファイルも削除され、まだ受信していないデバイスには届かなくなります。',
 
   download: 'ダウンロード',
   resume: '再開',
