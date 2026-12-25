@@ -1354,7 +1354,7 @@ class L10nEn extends L10n {
 
   @override
   String get deleteHereBody =>
-      'It will be deleted from this device only, along with the file kept in FerryBeam. Your other devices keep it. Copies you saved elsewhere aren’t affected.';
+      'It will be deleted from this device only, along with the file kept in FerryBeam. Devices that already have it keep it. Copies you saved elsewhere aren’t affected.';
 
   @override
   String get deleteEverywhere => 'Delete from all devices';
@@ -1373,7 +1373,7 @@ class L10nEn extends L10n {
 
   @override
   String get picturesDeleteBody =>
-      'They will be deleted from this device only, along with the files kept in FerryBeam. Your other devices keep them. Copies you saved elsewhere aren’t affected.';
+      'They will be deleted from this device only, along with the files kept in FerryBeam. Devices that already have them keep them. Copies you saved elsewhere aren’t affected.';
 
   @override
   String picturesDeleteEverywhere(int count) {

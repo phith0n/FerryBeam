@@ -2215,7 +2215,7 @@ abstract class L10n {
   /// No description provided for @deleteHereBody.
   ///
   /// In en, this message translates to:
-  /// **'It will be deleted from this device only, along with the file kept in FerryBeam. Your other devices keep it. Copies you saved elsewhere aren’t affected.'**
+  /// **'It will be deleted from this device only, along with the file kept in FerryBeam. Devices that already have it keep it. Copies you saved elsewhere aren’t affected.'**
   String get deleteHereBody;
 
   /// No description provided for @deleteEverywhere.
@@ -2245,7 +2245,7 @@ abstract class L10n {
   /// No description provided for @picturesDeleteBody.
   ///
   /// In en, this message translates to:
-  /// **'They will be deleted from this device only, along with the files kept in FerryBeam. Your other devices keep them. Copies you saved elsewhere aren’t affected.'**
+  /// **'They will be deleted from this device only, along with the files kept in FerryBeam. Devices that already have them keep them. Copies you saved elsewhere aren’t affected.'**
   String get picturesDeleteBody;
 
   /// No description provided for @picturesDeleteEverywhere.

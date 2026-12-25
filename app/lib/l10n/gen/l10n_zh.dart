@@ -1237,7 +1237,7 @@ class L10nZh extends L10n {
 
   @override
   String get deleteHereBody =>
-      '此内容将仅从此设备上删除，FerryBeam 中的文件也将一并删除。你的其他设备仍会保留。你另行保存的副本不受影响。';
+      '此内容将仅从此设备上删除，FerryBeam 中的文件也将一并删除。已有此内容的其他设备仍会保留。你另行保存的副本不受影响。';
 
   @override
   String get deleteEverywhere => '从所有设备删除';
@@ -1256,7 +1256,7 @@ class L10nZh extends L10n {
 
   @override
   String get picturesDeleteBody =>
-      '这些图片将仅从此设备上删除，FerryBeam 中的相应文件也将一并删除。你的其他设备仍会保留。你另行保存的副本不受影响。';
+      '这些图片将仅从此设备上删除，FerryBeam 中的相应文件也将一并删除。已有这些图片的其他设备仍会保留。你另行保存的副本不受影响。';
 
   @override
   String picturesDeleteEverywhere(int count) {
@@ -2729,7 +2729,7 @@ class L10nZhHant extends L10nZh {
 
   @override
   String get deleteHereBody =>
-      '此內容將僅從此裝置上刪除，FerryBeam 中的檔案也將一併刪除。你的其他裝置仍會保留。你另行儲存的副本不受影響。';
+      '此內容將僅從此裝置上刪除，FerryBeam 中的檔案也將一併刪除。已有此內容的其他裝置仍會保留。你另行儲存的副本不受影響。';
 
   @override
   String get deleteEverywhere => '從所有裝置刪除';
@@ -2748,7 +2748,7 @@ class L10nZhHant extends L10nZh {
 
   @override
   String get picturesDeleteBody =>
-      '這些圖片將僅從此裝置上刪除，FerryBeam 中的相應檔案也將一併刪除。你的其他裝置仍會保留。你另行儲存的副本不受影響。';
+      '這些圖片將僅從此裝置上刪除，FerryBeam 中的相應檔案也將一併刪除。已有這些圖片的其他裝置仍會保留。你另行儲存的副本不受影響。';
 
   @override
   String picturesDeleteEverywhere(int count) {

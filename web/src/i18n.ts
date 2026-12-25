@@ -72,6 +72,9 @@ const en = {
   forward: 'Forward',
   forwardChoose: 'Send to which device?',
   forwardConfirm: (d: string) => `Send to ${d}?`,
+  deleteHereTitle: 'Delete from this device?',
+  deleteHereBody:
+    'It will be deleted from this device only, along with the file kept in FerryBeam. Devices that already have it keep it. Copies you saved elsewhere aren’t affected.',
   deleteEverywhere: 'Delete from all devices',
   deleteEverywhereTitle: 'Delete from all devices?',
   deleteEverywhereBody:
@@ -82,6 +85,9 @@ const en = {
   picturesGone: (n: number) => (n === 1 ? '1 image is no longer available' : `${n} images are no longer available`),
   picturesForward: (n: number) => `Forward these ${n} images`,
   picturesDelete: (n: number) => `Delete these ${n} images`,
+  picturesDeleteTitle: (n: number) => `Delete these ${n} images from this device?`,
+  picturesDeleteBody:
+    'They will be deleted from this device only, along with the files kept in FerryBeam. Devices that already have them keep them. Copies you saved elsewhere aren’t affected.',
   picturesDeleteEverywhere: (n: number) => `Delete these ${n} images from all devices`,
   picturesDeleteEverywhereTitle: (n: number) => `Delete these ${n} images from all devices?`,
   picturesDeleteEverywhereBody:
@@ -353,6 +359,9 @@ const zh: Strings = {
   forward: '转发',
   forwardChoose: '发送给哪台设备？',
   forwardConfirm: (d) => `发送给“${d}”？`,
+  deleteHereTitle: '从此设备删除？',
+  deleteHereBody:
+    '此内容将仅从此设备上删除，FerryBeam 中的文件也将一并删除。已有此内容的其他设备仍会保留。你另行保存的副本不受影响。',
   deleteEverywhere: '从所有设备删除',
   deleteEverywhereTitle: '从所有设备删除？',
   deleteEverywhereBody:
@@ -363,6 +372,9 @@ const zh: Strings = {
   picturesGone: (n) => `${n} 张已无法查看`,
   picturesForward: (n) => `转发这 ${n} 张图片`,
   picturesDelete: (n) => `删除这 ${n} 张图片`,
+  picturesDeleteTitle: (n) => `从此设备删除这 ${n} 张图片？`,
+  picturesDeleteBody:
+    '这些图片将仅从此设备上删除，FerryBeam 中的相应文件也将一并删除。已有这些图片的其他设备仍会保留。你另行保存的副本不受影响。',
   picturesDeleteEverywhere: (n) => `从所有设备删除这 ${n} 张图片`,
   picturesDeleteEverywhereTitle: (n) => `从所有设备删除这 ${n} 张图片？`,
   picturesDeleteEverywhereBody:
@@ -610,6 +622,9 @@ const zhHant: Strings = {
   forward: '轉傳',
   forwardChoose: '傳送給哪台裝置？',
   forwardConfirm: (d) => `傳送給「${d}」？`,
+  deleteHereTitle: '從此裝置刪除？',
+  deleteHereBody:
+    '此內容將僅從此裝置上刪除，FerryBeam 中的檔案也將一併刪除。已有此內容的其他裝置仍會保留。你另行儲存的副本不受影響。',
   deleteEverywhere: '從所有裝置刪除',
   deleteEverywhereTitle: '從所有裝置刪除？',
   deleteEverywhereBody:
@@ -620,6 +635,9 @@ const zhHant: Strings = {
   picturesGone: (n) => `${n} 張已無法查看`,
   picturesForward: (n) => `轉傳這 ${n} 張圖片`,
   picturesDelete: (n) => `刪除這 ${n} 張圖片`,
+  picturesDeleteTitle: (n) => `從此裝置刪除這 ${n} 張圖片？`,
+  picturesDeleteBody:
+    '這些圖片將僅從此裝置上刪除，FerryBeam 中的相應檔案也將一併刪除。已有這些圖片的其他裝置仍會保留。你另行儲存的副本不受影響。',
   picturesDeleteEverywhere: (n) => `從所有裝置刪除這 ${n} 張圖片`,
   picturesDeleteEverywhereTitle: (n) => `從所有裝置刪除這 ${n} 張圖片？`,
   picturesDeleteEverywhereBody:
@@ -866,6 +884,8 @@ const ja: Strings = {
   forward: '転送',
   forwardChoose: 'どのデバイスに送信しますか？',
   forwardConfirm: (d) => `「${d}」に送信しますか？`,
+  deleteHereTitle: 'このデバイスから削除しますか？',
+  deleteHereBody: 'このデバイスからのみ削除され、FerryBeam 内に保管されているファイルも削除されます。ほかのデバイスにすでにあるものは残ります。ほかの場所に保存したコピーには影響しません。',
   deleteEverywhere: 'すべてのデバイスから削除',
   deleteEverywhereTitle: 'すべてのデバイスから削除しますか？',
   deleteEverywhereBody: 'このデバイスと、受信済みのデバイスから削除され、FerryBeam 内に保管されているファイルも削除されます。まだ受信していないデバイスには届かなくなります。ほかの場所に保存したコピーには影響しません。',
@@ -875,6 +895,8 @@ const ja: Strings = {
   picturesGone: (n) => `${n} 枚は利用できなくなりました`,
   picturesForward: (n) => `この ${n} 枚の画像を転送`,
   picturesDelete: (n) => `この ${n} 枚の画像を削除`,
+  picturesDeleteTitle: (n) => `この ${n} 枚の画像をこのデバイスから削除しますか？`,
+  picturesDeleteBody: 'このデバイスからのみ削除され、FerryBeam 内に保管されているファイルも削除されます。ほかのデバイスにすでにあるものは残ります。ほかの場所に保存したコピーには影響しません。',
   picturesDeleteEverywhere: (n) => `この ${n} 枚の画像をすべてのデバイスから削除`,
   picturesDeleteEverywhereTitle: (n) => `この ${n} 枚の画像をすべてのデバイスから削除しますか？`,
   picturesDeleteEverywhereBody: 'このデバイスと、受信済みのデバイスから削除され、FerryBeam 内に保管されているファイルも削除されます。ほかの場所に保存したコピーには影響しません。',
