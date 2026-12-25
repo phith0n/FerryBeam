@@ -84,6 +84,7 @@ class _HomePageState extends State<HomePage> {
       content = ConversationPage(
         scope: Scope.everything,
         onAddDevice: widget.onAddDevice,
+        active: widget.active,
       );
     } else if (context.isWide) {
       final open = app.openScope;
@@ -129,6 +130,7 @@ class _HomePageState extends State<HomePage> {
                               key: ValueKey(open),
                               scope: open,
                               onAddDevice: widget.onAddDevice,
+                              active: widget.active,
                             ),
                     ),
                   ],
@@ -175,7 +177,9 @@ class _HomePageState extends State<HomePage> {
       final background = Theme.of(context).scaffoldBackgroundColor;
       content = NavigatorPopHandler(
         enabled: widget.active && open != null,
-        onPopWithResult: (_) => app.closeConversation(),
+        // The page itself may keep a back to end selecting messages first;
+        // otherwise it is popped, and [onDidRemovePage] closes it.
+        onPopWithResult: (_) => _phoneNavigator.currentState?.maybePop(),
         child: Navigator(
           key: _phoneNavigator,
           pages: [
@@ -195,6 +199,7 @@ class _HomePageState extends State<HomePage> {
                     onAddDevice: widget.onAddDevice,
                     showBack: true,
                     showBanners: false,
+                    active: widget.active,
                   ),
                 ),
               ),

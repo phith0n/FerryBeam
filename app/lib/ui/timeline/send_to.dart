@@ -15,8 +15,7 @@ import '../widgets/adaptive.dart';
 import '../widgets/route_glyph.dart' show RouteGlyph, routeLabel;
 
 /// Sends what reached FerryBeam without a conversation: a share from
-/// another app, or files dropped on the window. Also forwards a message
-/// that is already here ([candidates]).
+/// another app, or files dropped on the window.
 ///
 /// With one other device it goes there; a share is still shown first
 /// ([confirm]: another app started this, so nothing leaves until the user
@@ -28,40 +27,130 @@ import '../widgets/route_glyph.dart' show RouteGlyph, routeLabel;
 /// Photos shared on a phone ([appCopies]: they are copies in the outbox) are
 /// converted like photos picked with "+" (`PlatformServices.preparePhotos`),
 /// unless "Send photos as originals" is on; the sheet shows that switch.
-///
-/// [candidates]: the only devices offered, by id (a forward leaves out the
-/// devices that have the message). "All devices" then means these.
 Future<bool> sendFromOutside(
   BuildContext context, {
   SharedPayload share = const SharedPayload(),
   bool appCopies = false,
+  required bool confirm,
+}) => _askAndSend(
+  context,
+  parts: [SharedPayload(text: share.text?.trim(), paths: share.paths)],
+  appCopies: appCopies,
+  confirm: confirm,
+);
+
+/// Forwards messages that are already here: asks once where they go, then
+/// sends [parts] one after the other, each as a message of its own (or, with
+/// several files, as pictures sent together). Texts go on exactly as they
+/// are. The first failure stops it.
+///
+/// [candidates]: the only devices offered, by id (the ones that have none of
+/// the messages). "All devices" then means these. [onConfirmed]: called once
+/// the user has pressed Send, before anything is sent.
+Future<void> forwardMessages(
+  BuildContext context, {
+  required List<SharedPayload> parts,
+  required List<String> candidates,
+  VoidCallback? onConfirmed,
+}) => _askAndSend(
+  context,
+  parts: parts,
+  confirm: true,
+  candidates: candidates,
+  onConfirmed: onConfirmed,
+);
+
+Future<bool> _askAndSend(
+  BuildContext context, {
+  required List<SharedPayload> parts,
+  bool appCopies = false,
+  required bool confirm,
+  List<String>? candidates,
+  VoidCallback? onConfirmed,
+}) async {
+  final l = L10n.of(context);
+  final app = AppScope.read(context);
+  final messenger = ScaffoldMessenger.of(context);
+  // For an error at the end: a forward's own context is a message row or the
+  // selection bar, which may be gone by then.
+  final root = Navigator.of(context, rootNavigator: true).context;
+  final platform = AppScope.platformOf(context);
+  final files = [for (final part in parts) ...part.paths];
+  final photos = appCopies && platform.canPreparePhotos && files.any(_isPhoto);
+  final to = await _askTarget(
+    context,
+    parts: parts,
+    photos: photos,
+    confirm: confirm,
+    candidates: candidates,
+  );
+  if (to == null) return false;
+  onConfirmed?.call();
+  try {
+    for (final part in parts) {
+      if (part.paths.isNotEmpty) {
+        // A converted photo replaces its copy in the same outbox folder.
+        final originals = app.uiPrefs.photosAsOriginals;
+        final paths = photos
+            ? await preparePhotosForSending(
+                platform,
+                part.paths,
+                convert: !originals,
+                originals: originals,
+              )
+            : part.paths;
+        await app.sendFiles(paths, to, appCopies: appCopies);
+      }
+      final text = part.text;
+      if (text != null && text.isNotEmpty) await app.sendText(text, to);
+    }
+  } on BackendException catch (e) {
+    if (root.mounted) showErrorSnackBar(root, e.code, e.message);
+    return false;
+  }
+  final mixed = parts.length > 1 && parts.any((part) => part.paths.isEmpty);
+  messenger.showSnackBar(
+    SnackBar(
+      content: Text(
+        files.isEmpty
+            ? l.sentText
+            : mixed
+            ? l.sentMessages(_messageCount(parts))
+            : l.sentFiles(files.length),
+      ),
+    ),
+  );
+  return true;
+}
+
+/// Where [parts] go: asked in a [TargetSheet], or the only other device
+/// without asking (not [confirm]). Null when the user said no, or nothing can
+/// be sent now, which is said.
+Future<SendTo?> _askTarget(
+  BuildContext context, {
+  required List<SharedPayload> parts,
+  required bool photos,
   required bool confirm,
   List<String>? candidates,
 }) async {
   final l = L10n.of(context);
   final app = AppScope.read(context);
   final messenger = ScaffoldMessenger.of(context);
-  // For an error at the end: a forward's own context is a message row, which
-  // may be gone by then.
-  final root = Navigator.of(context, rootNavigator: true).context;
-  final platform = AppScope.platformOf(context);
-  final photos =
-      appCopies && platform.canPreparePhotos && share.paths.any(_isPhoto);
   // This version must be updated first: said before anything is asked.
   // (AppController.sendFiles and sendText refuse in any case.)
   if (app.updates?.sendingBlocked ?? false) {
     messenger.showSnackBar(SnackBar(content: Text(l.updateRequiredNotice)));
-    return false;
+    return null;
   }
   final others = _offered(app, candidates);
   if (others.isEmpty) {
     messenger.showSnackBar(SnackBar(content: Text(l.noOtherDevice)));
-    return false;
+    return null;
   }
   Scope? target;
   if (others.length == 1 && !confirm) {
     target = Scope.withDevice(others.single.device.id);
-  } else if (platform.isDesktop) {
+  } else if (AppScope.platformOf(context).isDesktop) {
     target = await showFbDialog<Scope>(
       context: context,
       builder: (context) => Dialog(
@@ -69,7 +158,7 @@ Future<bool> sendFromOutside(
         // As wide as the "Add device" dialog.
         constraints: const BoxConstraints(maxWidth: 480),
         child: TargetSheet(
-          share: share,
+          parts: parts,
           photos: photos,
           candidates: candidates,
           dialog: true,
@@ -92,52 +181,28 @@ Future<bool> sendFromOutside(
         reverseDuration: Duration(milliseconds: 150),
       ),
       builder: (context) =>
-          TargetSheet(share: share, photos: photos, candidates: candidates),
+          TargetSheet(parts: parts, photos: photos, candidates: candidates),
     );
   }
-  if (target == null) return false;
-  var to = app.targetFor(target);
-  if (to == null) return false;
+  if (target == null) return null;
+  final to = app.targetFor(target);
+  if (to == null) return null;
   if (to.isAll && candidates != null) {
     // Read again: the devices may have changed while the sheet was open.
     final offered = _offered(app, candidates);
-    if (offered.isEmpty) return false;
+    if (offered.isEmpty) return null;
     if (offered.length < app.others.length) {
-      to = SendTo.devices([for (final m in offered) m.device.id]);
+      return SendTo.devices([for (final m in offered) m.device.id]);
     }
   }
-  // A forwarded text goes on exactly as it is.
-  final text = candidates == null ? share.text?.trim() : share.text;
-  try {
-    if (share.paths.isNotEmpty) {
-      // A converted photo replaces its copy in the same outbox folder.
-      final originals = app.uiPrefs.photosAsOriginals;
-      final paths = photos
-          ? await preparePhotosForSending(
-              platform,
-              share.paths,
-              convert: !originals,
-              originals: originals,
-            )
-          : share.paths;
-      await app.sendFiles(paths, to, appCopies: appCopies);
-    }
-    if (text != null && text.isNotEmpty) {
-      await app.sendText(text, to);
-    }
-  } on BackendException catch (e) {
-    if (root.mounted) showErrorSnackBar(root, e.code, e.message);
-    return false;
-  }
-  messenger.showSnackBar(
-    SnackBar(
-      content: Text(
-        share.paths.isEmpty ? l.sentText : l.sentFiles(share.paths.length),
-      ),
-    ),
-  );
-  return true;
+  return to;
 }
+
+/// How many messages [parts] make: each text and each file is one.
+int _messageCount(List<SharedPayload> parts) => parts.fold(
+  0,
+  (sum, part) => sum + part.paths.length + (part.text == null ? 0 : 1),
+);
 
 /// The other devices that can be chosen: all, or the [candidates] still
 /// among them.
@@ -171,7 +236,7 @@ bool _isPhoto(String path) {
 class TargetSheet extends StatefulWidget {
   const TargetSheet({
     super.key,
-    required this.share,
+    required this.parts,
     this.photos = false,
     this.candidates,
     this.dialog = false,
@@ -179,8 +244,9 @@ class TargetSheet extends StatefulWidget {
 
   /// What is being sent, summed up above the choice: a shared text
   /// (shortened), one file with its size, or how many files and their
-  /// total size.
-  final SharedPayload share;
+  /// total size. Several messages forwarded together: how many, and their
+  /// files.
+  final List<SharedPayload> parts;
 
   /// Photos are among the files and this device can convert them: the
   /// sheet offers "Send photos as originals", the remembered choice of the
@@ -215,7 +281,8 @@ class _TargetSheetState extends State<TargetSheet> {
   final _initialRow = GlobalKey();
 
   late final List<int> _sizes = [
-    for (final path in widget.share.paths) _sizeOf(path),
+    for (final part in widget.parts)
+      for (final path in part.paths) _sizeOf(path),
   ];
 
   @override
@@ -288,10 +355,10 @@ class _TargetSheetState extends State<TargetSheet> {
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
           ),
-          if (!widget.share.isEmpty) ...[
+          if (widget.parts.any((part) => !part.isEmpty)) ...[
             const SizedBox(height: 12),
             _ShareSummary(
-              share: widget.share,
+              parts: widget.parts,
               sizes: _sizes,
               // Photos are converted only after Send.
               photosAsOriginalSizes:
@@ -593,16 +660,17 @@ class _RouteStatus extends StatelessWidget {
 
 /// What is being sent, in a few lines at most: a shared text (up to three
 /// lines), one file with its size, or how many files and their total size.
+/// For several messages: how many, and all their files as one line.
 class _ShareSummary extends StatelessWidget {
   const _ShareSummary({
-    required this.share,
+    required this.parts,
     required this.sizes,
     this.photosAsOriginalSizes = false,
   });
 
-  final SharedPayload share;
+  final List<SharedPayload> parts;
 
-  /// The size of each of [share]'s files, in the same order.
+  /// The size of each of the files in [parts], in the same order.
   final List<int> sizes;
 
   /// Photos will be converted: a size that includes a photo is the
@@ -613,8 +681,11 @@ class _ShareSummary extends StatelessWidget {
   Widget build(BuildContext context) {
     final l = L10n.of(context);
     final c = context.fb;
-    final text = share.text?.trim();
-    final paths = share.paths;
+    final several = parts.length > 1;
+    final text = several
+        ? l.targetMessages(_messageCount(parts))
+        : parts.single.text?.trim();
+    final paths = [for (final part in parts) ...part.paths];
     final soft = context.text.bodyMedium!.copyWith(color: c.inkSoft);
     // [bytes] of [files]: the original's size when a photo among them will
     // be converted.
@@ -648,7 +719,7 @@ class _ShareSummary extends StatelessWidget {
             ),
           if (text != null && text.isNotEmpty && paths.isNotEmpty)
             const SizedBox(height: 8),
-          if (paths.length == 1)
+          if (paths.length == 1 && !several)
             fileLine(
               Icons.insert_drive_file_outlined,
               // The name gives way; the size stays.
@@ -665,7 +736,7 @@ class _ShareSummary extends StatelessWidget {
                 ],
               ),
             )
-          else if (paths.length > 1)
+          else if (paths.isNotEmpty)
             fileLine(
               Icons.file_copy_outlined,
               Text(

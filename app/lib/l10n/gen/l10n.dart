@@ -220,6 +220,18 @@ abstract class L10n {
   /// **'Copy'**
   String get copy;
 
+  /// No description provided for @select.
+  ///
+  /// In en, this message translates to:
+  /// **'Select'**
+  String get select;
+
+  /// No description provided for @selectedCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} selected'**
+  String selectedCount(int count);
+
   /// No description provided for @forward.
   ///
   /// In en, this message translates to:
@@ -1227,6 +1239,12 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'{count, plural, =1{1 file sent} other{{count} files sent}}'**
   String sentFiles(int count);
+
+  /// No description provided for @sentMessages.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 message sent} other{{count} messages sent}}'**
+  String sentMessages(int count);
 
   /// No description provided for @dropToSend.
   ///
@@ -2266,6 +2284,18 @@ abstract class L10n {
   /// **'The files kept in FerryBeam are deleted too, and devices that haven’t received them yet won’t get them.'**
   String get picturesDeleteEverywhereBody;
 
+  /// No description provided for @messagesDeleteTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete {count} messages from this device?'**
+  String messagesDeleteTitle(int count);
+
+  /// No description provided for @messagesDeleteEverywhereTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete {count} messages from all devices?'**
+  String messagesDeleteEverywhereTitle(int count);
+
   /// No description provided for @targetTitle.
   ///
   /// In en, this message translates to:
@@ -2289,6 +2319,12 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'{count, plural, =1{1 file} other{{count} files}} · {size}'**
   String targetFiles(int count, String size);
+
+  /// No description provided for @targetMessages.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 message} other{{count} messages}}'**
+  String targetMessages(int count);
 
   /// No description provided for @dropToSendHintTo.
   ///

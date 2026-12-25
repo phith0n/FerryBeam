@@ -92,6 +92,14 @@ class L10nZh extends L10n {
   String get copy => '复制';
 
   @override
+  String get select => '选择';
+
+  @override
+  String selectedCount(int count) {
+    return '已选择 $count 条';
+  }
+
+  @override
   String get forward => '转发';
 
   @override
@@ -644,6 +652,11 @@ class L10nZh extends L10n {
   @override
   String sentFiles(int count) {
     return '已发送 $count 个文件';
+  }
+
+  @override
+  String sentMessages(int count) {
+    return '已发送 $count 条消息';
   }
 
   @override
@@ -1270,6 +1283,16 @@ class L10nZh extends L10n {
       'FerryBeam 中的相应文件会一并删除，尚未收到的设备不会再收到。';
 
   @override
+  String messagesDeleteTitle(int count) {
+    return '从此设备删除 $count 条消息？';
+  }
+
+  @override
+  String messagesDeleteEverywhereTitle(int count) {
+    return '从所有设备删除 $count 条消息？';
+  }
+
+  @override
   String get targetTitle => '发送给哪台设备？';
 
   @override
@@ -1285,6 +1308,11 @@ class L10nZh extends L10n {
   @override
   String targetFiles(int count, String size) {
     return '$count 个文件 · $size';
+  }
+
+  @override
+  String targetMessages(int count) {
+    return '$count 条消息';
   }
 
   @override
@@ -1576,6 +1604,14 @@ class L10nZhHant extends L10nZh {
 
   @override
   String get copy => '複製';
+
+  @override
+  String get select => '選取';
+
+  @override
+  String selectedCount(int count) {
+    return '已選取 $count 則';
+  }
 
   @override
   String get forward => '轉傳';
@@ -2132,6 +2168,11 @@ class L10nZhHant extends L10nZh {
   @override
   String sentFiles(int count) {
     return '已傳送 $count 個檔案';
+  }
+
+  @override
+  String sentMessages(int count) {
+    return '已傳送 $count 則訊息';
   }
 
   @override
@@ -2759,6 +2800,16 @@ class L10nZhHant extends L10nZh {
       'FerryBeam 中的相應檔案會一併刪除，尚未收到的裝置不會再收到。';
 
   @override
+  String messagesDeleteTitle(int count) {
+    return '從此裝置刪除 $count 則訊息？';
+  }
+
+  @override
+  String messagesDeleteEverywhereTitle(int count) {
+    return '從所有裝置刪除 $count 則訊息？';
+  }
+
+  @override
   String get targetTitle => '傳送給哪台裝置？';
 
   @override
@@ -2774,6 +2825,11 @@ class L10nZhHant extends L10nZh {
   @override
   String targetFiles(int count, String size) {
     return '$count 個檔案 · $size';
+  }
+
+  @override
+  String targetMessages(int count) {
+    return '$count 則訊息';
   }
 
   @override
