@@ -63,7 +63,7 @@ Current version: **1.4.0**.
 |---|---|---|
 | Mac | [FerryBeam.dmg](https://dl.ferrybeam.com/macos/FerryBeam.dmg) | macOS 12 or later, Apple silicon and Intel |
 | Windows | [Installer](https://dl.ferrybeam.com/windows/FerryBeam-Setup.exe) · [Portable .zip](https://dl.ferrybeam.com/windows/FerryBeam-portable.zip) | Windows 10 or later |
-| Linux | [.deb](https://dl.ferrybeam.com/linux/FerryBeam.deb) · [.rpm](https://dl.ferrybeam.com/linux/FerryBeam.rpm) · [.tar.gz](https://dl.ferrybeam.com/linux/FerryBeam-linux-x64.tar.gz) | x86-64 |
+| Linux | [.deb](https://dl.ferrybeam.com/linux/FerryBeam-linux-x64.deb) · [.rpm](https://dl.ferrybeam.com/linux/FerryBeam-linux-x64.rpm) · [.tar.gz](https://dl.ferrybeam.com/linux/FerryBeam-linux-x64.tar.gz) | x86-64 |
 | iPhone | [App Store](https://apps.apple.com/app/id6838398416) | iOS 15 or later |
 | Android | [FerryBeam.apk](https://dl.ferrybeam.com/android/FerryBeam.apk) | Android 7.0 or later; Bluetooth needs Android 12. Not on Google Play yet |
 | Web | [web.ferrybeam.com](https://web.ferrybeam.com) | A recent browser; nothing to install |
