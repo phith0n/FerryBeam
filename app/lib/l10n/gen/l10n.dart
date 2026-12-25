@@ -2206,6 +2206,18 @@ abstract class L10n {
   /// **'Delivery status'**
   String get deliveryDetailsTitle;
 
+  /// No description provided for @deleteHereTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete from this device?'**
+  String get deleteHereTitle;
+
+  /// No description provided for @deleteHereBody.
+  ///
+  /// In en, this message translates to:
+  /// **'It will be deleted from this device only, along with the file kept in FerryBeam. Your other devices keep it. Copies you saved elsewhere aren’t affected.'**
+  String get deleteHereBody;
+
   /// No description provided for @deleteEverywhere.
   ///
   /// In en, this message translates to:
@@ -2223,6 +2235,18 @@ abstract class L10n {
   /// In en, this message translates to:
   /// **'It will be deleted from this device and from the devices that received it, along with the file kept in FerryBeam. Devices that haven’t received it yet won’t get it. Copies you saved elsewhere aren’t affected.'**
   String get deleteEverywhereBody;
+
+  /// No description provided for @picturesDeleteTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete these {count} images from this device?'**
+  String picturesDeleteTitle(int count);
+
+  /// No description provided for @picturesDeleteBody.
+  ///
+  /// In en, this message translates to:
+  /// **'They will be deleted from this device only, along with the files kept in FerryBeam. Your other devices keep them. Copies you saved elsewhere aren’t affected.'**
+  String get picturesDeleteBody;
 
   /// No description provided for @picturesDeleteEverywhere.
   ///

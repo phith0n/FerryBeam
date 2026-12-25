@@ -1259,6 +1259,13 @@ class L10nJa extends L10n {
   String get deliveryDetailsTitle => '配信状況';
 
   @override
+  String get deleteHereTitle => 'このデバイスから削除しますか？';
+
+  @override
+  String get deleteHereBody =>
+      'このデバイスからのみ削除され、FerryBeam 内に保管されているファイルも削除されます。ほかのデバイスには残ります。ほかの場所に保存したコピーには影響しません。';
+
+  @override
   String get deleteEverywhere => 'すべてのデバイスから削除';
 
   @override
@@ -1267,6 +1274,15 @@ class L10nJa extends L10n {
   @override
   String get deleteEverywhereBody =>
       'このデバイスと、受信済みのデバイスから削除され、FerryBeam 内に保管されているファイルも削除されます。まだ受信していないデバイスには届かなくなります。ほかの場所に保存したコピーには影響しません。';
+
+  @override
+  String picturesDeleteTitle(int count) {
+    return 'この $count 枚の画像をこのデバイスから削除しますか？';
+  }
+
+  @override
+  String get picturesDeleteBody =>
+      'このデバイスからのみ削除され、FerryBeam 内に保管されているファイルも削除されます。ほかのデバイスには残ります。ほかの場所に保存したコピーには影響しません。';
 
   @override
   String picturesDeleteEverywhere(int count) {

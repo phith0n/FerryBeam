@@ -1350,6 +1350,13 @@ class L10nEn extends L10n {
   String get deliveryDetailsTitle => 'Delivery status';
 
   @override
+  String get deleteHereTitle => 'Delete from this device?';
+
+  @override
+  String get deleteHereBody =>
+      'It will be deleted from this device only, along with the file kept in FerryBeam. Your other devices keep it. Copies you saved elsewhere aren’t affected.';
+
+  @override
   String get deleteEverywhere => 'Delete from all devices';
 
   @override
@@ -1358,6 +1365,15 @@ class L10nEn extends L10n {
   @override
   String get deleteEverywhereBody =>
       'It will be deleted from this device and from the devices that received it, along with the file kept in FerryBeam. Devices that haven’t received it yet won’t get it. Copies you saved elsewhere aren’t affected.';
+
+  @override
+  String picturesDeleteTitle(int count) {
+    return 'Delete these $count images from this device?';
+  }
+
+  @override
+  String get picturesDeleteBody =>
+      'They will be deleted from this device only, along with the files kept in FerryBeam. Your other devices keep them. Copies you saved elsewhere aren’t affected.';
 
   @override
   String picturesDeleteEverywhere(int count) {

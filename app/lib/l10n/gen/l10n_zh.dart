@@ -1233,6 +1233,13 @@ class L10nZh extends L10n {
   String get deliveryDetailsTitle => '送达情况';
 
   @override
+  String get deleteHereTitle => '从此设备删除？';
+
+  @override
+  String get deleteHereBody =>
+      '此内容将仅从此设备上删除，FerryBeam 中的文件也将一并删除。你的其他设备仍会保留。你另行保存的副本不受影响。';
+
+  @override
   String get deleteEverywhere => '从所有设备删除';
 
   @override
@@ -1241,6 +1248,15 @@ class L10nZh extends L10n {
   @override
   String get deleteEverywhereBody =>
       '此内容将从此设备和已收到它的设备上删除，FerryBeam 中的文件也将一并删除。尚未收到的设备将不再收到。你另行保存的副本不受影响。';
+
+  @override
+  String picturesDeleteTitle(int count) {
+    return '从此设备删除这 $count 张图片？';
+  }
+
+  @override
+  String get picturesDeleteBody =>
+      '这些图片将仅从此设备上删除，FerryBeam 中的相应文件也将一并删除。你的其他设备仍会保留。你另行保存的副本不受影响。';
 
   @override
   String picturesDeleteEverywhere(int count) {
@@ -2709,6 +2725,13 @@ class L10nZhHant extends L10nZh {
   String get deliveryDetailsTitle => '送達情況';
 
   @override
+  String get deleteHereTitle => '從此裝置刪除？';
+
+  @override
+  String get deleteHereBody =>
+      '此內容將僅從此裝置上刪除，FerryBeam 中的檔案也將一併刪除。你的其他裝置仍會保留。你另行儲存的副本不受影響。';
+
+  @override
   String get deleteEverywhere => '從所有裝置刪除';
 
   @override
@@ -2717,6 +2740,15 @@ class L10nZhHant extends L10nZh {
   @override
   String get deleteEverywhereBody =>
       '此內容將從此裝置和已收到它的裝置上刪除，FerryBeam 中的檔案也將一併刪除。尚未收到的裝置將不再收到。你另行儲存的副本不受影響。';
+
+  @override
+  String picturesDeleteTitle(int count) {
+    return '從此裝置刪除這 $count 張圖片？';
+  }
+
+  @override
+  String get picturesDeleteBody =>
+      '這些圖片將僅從此裝置上刪除，FerryBeam 中的相應檔案也將一併刪除。你的其他裝置仍會保留。你另行儲存的副本不受影響。';
 
   @override
   String picturesDeleteEverywhere(int count) {
