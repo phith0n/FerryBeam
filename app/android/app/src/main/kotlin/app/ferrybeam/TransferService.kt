@@ -28,7 +28,9 @@ class TransferService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            // Only if nothing newer: a start may already wait behind this
+            // stop, and Android kills the app when the service ends first.
+            stopSelf(startId)
             return START_NOT_STICKY
         }
         val title = intent?.getStringExtra(EXTRA_TITLE) ?: getString(R.string.app_name)

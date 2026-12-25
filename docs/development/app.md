@@ -436,10 +436,10 @@ unless the switch is on.
 ### Android foreground service
 
 `TransferService` (type `dataSync`, not exported) runs while files are being prepared, uploaded or downloaded and
-shows progress on the `transfers` channel; it stops when nothing moves. Since Android 15 a `dataSync` service may
-run at most six hours in 24; on timeout it stops itself. Android refuses to start a foreground service while the
-app is in the background; the failure is caught and logged. The service also holds the Wi-Fi multicast lock that
-mDNS needs (`setMulticastLock`).
+shows progress on the `transfers` channel; it stops shortly after nothing moves any more. Since Android 15 a
+`dataSync` service may run at most six hours in 24; on timeout it stops itself. Android refuses to start a
+foreground service while the app is in the background; the failure is caught and logged. The service also holds the
+Wi-Fi multicast lock that mDNS needs (`setMulticastLock`).
 
 ### iOS background time, push and the notification service extension
 
