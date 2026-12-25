@@ -63,7 +63,7 @@ Current version: **1.4.0**.
 |---|---|---|
 | Mac | [FerryBeam.dmg](https://dl.ferrybeam.com/macos/FerryBeam.dmg) | macOS 12 or later, Apple silicon and Intel |
 | Windows | [Installer](https://dl.ferrybeam.com/windows/FerryBeam-Setup.exe) · [Portable .zip](https://dl.ferrybeam.com/windows/FerryBeam-portable.zip) | Windows 10 or later |
-| Linux | [.deb](https://dl.ferrybeam.com/linux/FerryBeam-linux-x64.deb) · [.rpm](https://dl.ferrybeam.com/linux/FerryBeam-linux-x64.rpm) · [.tar.gz](https://dl.ferrybeam.com/linux/FerryBeam-linux-x64.tar.gz) | x86-64 |
+| Linux | x86-64: [.deb](https://dl.ferrybeam.com/linux/FerryBeam-linux-x64.deb) · [.rpm](https://dl.ferrybeam.com/linux/FerryBeam-linux-x64.rpm) · [.tar.gz](https://dl.ferrybeam.com/linux/FerryBeam-linux-x64.tar.gz)<br>ARM64: [.deb](https://dl.ferrybeam.com/linux/FerryBeam-linux-arm64.deb) · [.rpm](https://dl.ferrybeam.com/linux/FerryBeam-linux-arm64.rpm) · [.tar.gz](https://dl.ferrybeam.com/linux/FerryBeam-linux-arm64.tar.gz) | x86-64 (Intel or AMD) or 64-bit ARM |
 | iPhone | [App Store](https://apps.apple.com/app/id6838398416) | iOS 15 or later |
 | Android | [FerryBeam.apk](https://dl.ferrybeam.com/android/FerryBeam.apk) | Android 7.0 or later; Bluetooth needs Android 12. Not on Google Play yet |
 | Web | [web.ferrybeam.com](https://web.ferrybeam.com) | A recent browser; nothing to install |
@@ -128,7 +128,7 @@ Threat model and details: [docs/architecture/security.md](docs/architecture/secu
 |---|---|---|
 | macOS | App | Menu bar, open at login, drag and drop, Bluetooth |
 | Windows | App | Tray icon, start with Windows, drag and drop, Bluetooth |
-| Linux | App | Tray icon, start at login, drag and drop, Bluetooth; `.deb`, `.rpm` and `.tar.gz` packages for x86-64 |
+| Linux | App | Tray icon, start at login, drag and drop, Bluetooth; `.deb`, `.rpm` and `.tar.gz` packages for x86-64 and ARM64 |
 | iOS (iPhone) | App | Share extension, push notifications; Bluetooth while the app is open; no automatic local discovery |
 | Android | App | Share sheet, background transfers, Bluetooth |
 | Web | [web.ferrybeam.com](https://web.ferrybeam.com) | Connects through the relay only, so files up to 100 MiB; online while its tab is open; no Bluetooth or notifications |
