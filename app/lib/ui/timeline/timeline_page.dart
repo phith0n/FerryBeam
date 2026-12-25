@@ -19,21 +19,29 @@ import '../scope.dart';
 import '../shell.dart';
 import '../update_notes.dart';
 import '../../state/app_controller.dart';
+import '../widgets/action_menu.dart';
 import '../widgets/adaptive.dart';
 import '../widgets/platform_icon.dart';
 import '../widgets/route_glyph.dart';
 import 'entries.dart';
+import 'entry_actions.dart';
+import 'selection.dart';
 
 /// One conversation: the messages with one device, the ones to "All
 /// devices", or (with one other device or none) everything on this device.
 /// It shows the controller's [AppController.shownScope].
-class ConversationPage extends StatelessWidget {
+///
+/// It keeps which messages are being selected ([MessageSelection]); a bar
+/// then takes the send box's place until deleting or forwarding them is
+/// confirmed. The system's back or Escape ends that first.
+class ConversationPage extends StatefulWidget {
   const ConversationPage({
     super.key,
     required this.scope,
     required this.onAddDevice,
     this.showBack = false,
     this.showBanners = true,
+    this.active = true,
   });
 
   final Scope scope;
@@ -48,26 +56,105 @@ class ConversationPage extends StatelessWidget {
   /// messages (the list shows them instead on a phone).
   final bool showBanners;
 
+  /// This is the page on screen (the system's back concerns it only then).
+  final bool active;
+
+  @override
+  State<ConversationPage> createState() => _ConversationPageState();
+}
+
+class _ConversationPageState extends State<ConversationPage> {
+  final _selection = MessageSelection();
+  bool _selecting = false;
+
+  /// Has the keyboard while messages are being selected (Escape); taking it
+  /// from the text field also closes a phone's keyboard.
+  final _keys = FocusNode(skipTraversal: true);
+
+  @override
+  void initState() {
+    super.initState();
+    _selection.addListener(_onSelection);
+  }
+
+  @override
+  void didUpdateWidget(ConversationPage old) {
+    super.didUpdateWidget(old);
+    if (old.scope != widget.scope) _selection.end();
+  }
+
+  @override
+  void dispose() {
+    _selection.dispose();
+    _keys.dispose();
+    super.dispose();
+  }
+
+  void _onSelection() {
+    if (_selecting == _selection.active) return;
+    setState(() => _selecting = _selection.active);
+    if (_selecting) _keys.requestFocus();
+  }
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (!_selecting ||
+        event is! KeyDownEvent ||
+        event.logicalKey != LogicalKeyboardKey.escape) {
+      return KeyEventResult.ignored;
+    }
+    _selection.end();
+    return KeyEventResult.handled;
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Column(
-      children: [
-        ConversationHeader(scope: scope, showBack: showBack),
-        if (showBanners) HomeBanners(onAddDevice: onAddDevice),
-        Expanded(
-          child: _TimelineList(
-            key: ValueKey(('conversation', scope)),
-            scope: scope,
-            onAddDevice: onAddDevice,
+    final scope = widget.scope;
+    return SelectionScope(
+      selection: _selection,
+      child: PopScope(
+        canPop: !(_selecting && widget.active),
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) _selection.end();
+        },
+        child: Focus(
+          focusNode: _keys,
+          onKeyEvent: _onKey,
+          child: Column(
+            children: [
+              ConversationHeader(scope: scope, showBack: widget.showBack),
+              if (widget.showBanners)
+                HomeBanners(onAddDevice: widget.onAddDevice),
+              Expanded(
+                child: _TimelineList(
+                  key: ValueKey(('conversation', scope)),
+                  scope: scope,
+                  onAddDevice: widget.onAddDevice,
+                ),
+              ),
+              if (_selecting) const _SelectionBar(),
+              // Kept, with what is typed and staged in it, while the
+              // selection bar is in its place.
+              Offstage(
+                offstage: _selecting,
+                child: ExcludeFocus(
+                  excluding: _selecting,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const _PreparingBar(),
+                      Composer(
+                        key: ValueKey(('composer', scope)),
+                        scope: scope,
+                        bannersShown: widget.showBanners,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
-        const _PreparingBar(),
-        Composer(
-          key: ValueKey(('composer', scope)),
-          scope: scope,
-          bannersShown: showBanners,
-        ),
-      ],
+      ),
     );
   }
 }
@@ -313,6 +400,9 @@ class ConversationHeader extends StatelessWidget {
 /// lines of text stay readable on a large screen.
 const _contentMaxWidth = 960.0;
 
+/// The selection bar's least height.
+const _barHeight = 60.0;
+
 double _sidePadding(BuildContext context, double width) {
   if (!context.isWide) return 12;
   final extra = (width - _contentMaxWidth) / 2;
@@ -321,6 +411,9 @@ double _sidePadding(BuildContext context, double width) {
 
 sealed class _Row {
   const _Row();
+
+  /// The messages it shows, selected together; none for a day's heading.
+  List<TimelineItem> get items => const [];
 }
 
 class _DayRow extends _Row {
@@ -334,12 +427,16 @@ class _ItemRow extends _Row {
 
   final TimelineItem item;
   final bool showMeta;
+
+  @override
+  List<TimelineItem> get items => [item];
 }
 
 /// Pictures from one batch shown as one grid.
 class _GridRow extends _Row {
   const _GridRow(this.items, this.showMeta);
 
+  @override
   final List<FileItem> items;
   final bool showMeta;
 }
@@ -740,7 +837,7 @@ class Composer extends StatefulWidget {
     final box = _ComposerState._shown[scope];
     if (box == null || !box._takesDrops) return false;
     box._stage(paths);
-    box._focus.requestFocus();
+    box._takeCursor();
     return true;
   }
 
@@ -827,14 +924,29 @@ class _ComposerState extends State<Composer> {
   }
 
   /// Puts [paths] in the box after what is there; a path already in it is
-  /// not added twice. [copies]: they are copies the app made.
+  /// not added twice. [copies]: they are copies the app made. The box is
+  /// hidden while messages are being selected; that ends, so what was added
+  /// is seen.
   void _stage(List<String> paths, {bool copies = false}) {
+    SelectionScope.maybeRead(context)?.end();
     setState(() {
       for (final p in paths) {
         if (_staged.contains(p)) continue;
         _staged.add(p);
         if (copies) _copies.add(p);
       }
+    });
+  }
+
+  /// Puts the cursor in the text field, in the next frame if the box was
+  /// hidden until now and cannot take it yet.
+  void _takeCursor() {
+    if (_focus.canRequestFocus) {
+      _focus.requestFocus();
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focus.requestFocus();
     });
   }
 
@@ -944,8 +1056,10 @@ class _ComposerState extends State<Composer> {
   }
 
   /// Puts unsent text and files back, ahead of anything typed meanwhile;
-  /// those among [copies] stay marked as copies.
+  /// those among [copies] stay marked as copies. As in [_stage], the box is
+  /// shown again.
   void _restoreUnsent(String text, List<String> files, Set<String> copies) {
+    SelectionScope.maybeRead(context)?.end();
     setState(() {
       _copies.addAll(files.where(copies.contains));
       if (text.isNotEmpty) {
@@ -1047,7 +1161,7 @@ class _ComposerState extends State<Composer> {
     _stage(paths, copies: copies);
     // A computer's cursor goes to the text, so Enter sends. A phone keeps
     // its keyboard down until the user taps the field.
-    if (platform.isDesktop) _focus.requestFocus();
+    if (platform.isDesktop) _takeCursor();
   }
 
   /// Paste (Command-V on a Mac, Ctrl+V elsewhere): files copied in the
@@ -1082,7 +1196,6 @@ class _ComposerState extends State<Composer> {
     final c = context.fb;
     final app = AppScope.of(context);
     final platform = AppScope.platformOf(context);
-    final wide = context.isWide;
     final desktop = platform.isDesktop;
     final scope = widget.scope;
     final target = app.targetFor(scope);
@@ -1260,8 +1373,44 @@ class _ComposerState extends State<Composer> {
       ),
     );
 
+    return _BottomFrame(
+      child: Focus(
+        onFocusChange: (_) => setState(() {}),
+        child: CallbackShortcuts(
+          bindings: {
+            // Enter and Shift+Enter: _onKey.
+            // Paste: Command-V on a Mac, Ctrl+V elsewhere.
+            if (desktop) ...{
+              SingleActivator(
+                LogicalKeyboardKey.keyV,
+                control: !platform.isMacOS,
+                meta: platform.isMacOS,
+              ): _paste,
+            },
+          },
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [box],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Where the send box and the selection bar sit: along the bottom of the
+/// conversation, in the messages' column.
+class _BottomFrame extends StatelessWidget {
+  const _BottomFrame({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final wide = context.isWide;
     return Container(
-      color: c.fog,
+      color: context.fb.fog,
       child: SafeArea(
         top: false,
         child: Padding(
@@ -1277,29 +1426,98 @@ class _ComposerState extends State<Composer> {
               constraints: BoxConstraints(
                 maxWidth: wide ? _contentMaxWidth : double.infinity,
               ),
-              child: Focus(
-                onFocusChange: (_) => setState(() {}),
-                child: CallbackShortcuts(
-                  bindings: {
-                    // Enter and Shift+Enter: _onKey.
-                    // Paste: Command-V on a Mac, Ctrl+V elsewhere.
-                    if (desktop) ...{
-                      SingleActivator(
-                        LogicalKeyboardKey.keyV,
-                        control: !platform.isMacOS,
-                        meta: platform.isMacOS,
-                      ): _paste,
-                    },
-                  },
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [box],
-                  ),
+              child: child,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// In place of the send box while messages are being selected: how many
+/// are, and what can be done with them. "Forward" is there only when it
+/// applies to all of them ([forwarder]). Once either is confirmed the
+/// selection is over, and with it this bar; the work goes on without it.
+class _SelectionBar extends StatelessWidget {
+  const _SelectionBar();
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L10n.of(context);
+    final c = context.fb;
+    final selection = SelectionScope.maybeOf(context)!;
+    // What is selected and still there, in the order of the timeline.
+    final units = [
+      for (final row in _timelineRows(AppScope.of(context).openItems))
+        if (row.items.isNotEmpty && selection.contains(row.items)) row.items,
+    ];
+    final items = [for (final unit in units) ...unit];
+    final forward = forwarder(context, units);
+    // The conversation may have gone while the question was open.
+    void confirmed() {
+      if (context.mounted) selection.end();
+    }
+
+    return _BottomFrame(
+      key: const ValueKey('selection-bar'),
+      child: Container(
+        decoration: BoxDecoration(
+          color: c.paper,
+          borderRadius: BorderRadius.circular(FbShape.entry),
+          border: Border.all(color: c.line),
+        ),
+        padding: const EdgeInsets.all(4),
+        // As high as the send box with one line in it.
+        constraints: const BoxConstraints(minHeight: _barHeight),
+        child: Row(
+          children: [
+            TextButton(
+              key: const ValueKey('selection-cancel'),
+              onPressed: selection.end,
+              child: Text(l.cancel),
+            ),
+            const SizedBox(width: 4),
+            Expanded(
+              child: Semantics(
+                liveRegion: true,
+                child: Text(
+                  l.selectedCount(items.length),
+                  key: const ValueKey('selection-count'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: context.text.bodyMedium!.copyWith(color: c.inkSoft),
                 ),
               ),
             ),
-          ),
+            if (forward != null || items.isEmpty)
+              TextButton(
+                key: const ValueKey('selection-forward'),
+                onPressed: forward == null
+                    ? null
+                    : () => forward(onConfirmed: confirmed),
+                child: Text(l.forward),
+              ),
+            Builder(
+              builder: (button) => TextButton(
+                key: const ValueKey('selection-delete'),
+                style: TextButton.styleFrom(foregroundColor: c.danger),
+                // The two ways to delete, as in a message's own menu.
+                onPressed: items.isEmpty
+                    ? null
+                    : () => showActionMenu(
+                        button,
+                        anchor: globalRectOf(button),
+                        actions: deleteActions(
+                          button,
+                          items,
+                          onConfirmed: confirmed,
+                        ),
+                      ),
+                child: Text(l.delete),
+              ),
+            ),
+          ],
         ),
       ),
     );

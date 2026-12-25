@@ -21,6 +21,7 @@ import 'delivery.dart';
 import 'entry_actions.dart';
 import 'full_text_page.dart';
 import 'links.dart';
+import 'selection.dart';
 
 /// Pictures shown on their own (no file card) are at most this large, so
 /// a tall photo does not fill the screen.
@@ -88,10 +89,11 @@ class TimelineEntry extends StatelessWidget {
     final mine = item.isMine || AppScope.of(context).isSelf(item.id.author);
     final more = _MoreButton(
       key: ValueKey('more-${item.id.author}-${item.id.seq}'),
+      items: [item],
       actions: () => entryActions(context, item),
     );
     return _EntryRow(
-      item: item,
+      items: [item],
       mine: mine,
       showMeta: showMeta,
       status: mine ? DeliveryLine(items: [item]) : null,
@@ -119,8 +121,8 @@ class TimelineEntry extends StatelessWidget {
 /// Pictures sent together (one batch from one device), as a grid of up to
 /// nine; "+N" on the last one when there are more. A tap on a picture
 /// opens it in the viewer, where the others are a swipe away. The grid's
-/// "…" acts on all of them together (forward, delete); one picture's own actions
-/// (copy, save, open with) are in the viewer.
+/// "…" acts on all of them together (select, forward, delete); one picture's
+/// own actions (copy, save, open with) are in the viewer.
 ///
 /// The grid has its full size from the moment the batch is announced:
 /// pictures that are not here yet are empty tiles ([holdsGridPlace]), and
@@ -142,13 +144,14 @@ class PictureGroupEntry extends StatelessWidget {
     final first = items.first;
     final mine = first.isMine || AppScope.of(context).isSelf(first.id.author);
     return _EntryRow(
-      item: first,
+      items: items,
       mine: mine,
       showMeta: showMeta,
       status: mine ? DeliveryLine(items: items) : null,
       body: _PictureRow(
         more: _MoreButton(
           key: ValueKey('more-grid-${first.id.author}-${first.id.seq}'),
+          items: items,
           actions: () => pictureGroupActions(context, items),
         ),
         picture: (maxWidth) => Column(
@@ -303,16 +306,22 @@ ButtonStyle _compactButton(ButtonStyle? base) =>
       ),
     );
 
+/// One row of the timeline: a message, or a grid of pictures ([items]).
+///
+/// While messages are being selected ([SelectionScope]) the row is a check
+/// box: a tap anywhere on it picks it or takes it out, and nothing in it
+/// reacts. The layer that does this lies over the row, so the row itself
+/// stays as it was.
 class _EntryRow extends StatelessWidget {
   const _EntryRow({
-    required this.item,
+    required this.items,
     required this.mine,
     required this.showMeta,
     required this.body,
     this.status,
   });
 
-  final TimelineItem item;
+  final List<TimelineItem> items;
   final bool mine;
   final bool showMeta;
   final Widget body;
@@ -320,46 +329,109 @@ class _EntryRow extends StatelessWidget {
   /// Under the body: how far a message sent from here got.
   final Widget? status;
 
+  /// How far the layer over a row being selected reaches past it.
+  static const _reach = 3.0;
+
   @override
   Widget build(BuildContext context) {
-    final body = status == null
-        ? this.body
+    final selection = SelectionScope.maybeOf(context);
+    final selecting = selection?.active ?? false;
+    final wide = context.isWide;
+    final item = items.first;
+    final gap = showMeta ? (wide ? 14.0 : 16.0) : 6.0;
+    // The keyboard and screen readers stay out of the row while selecting,
+    // as the pointer does.
+    final body = ExcludeFocus(
+      excluding: selecting,
+      child: ExcludeSemantics(
+        excluding: selecting,
+        child: status == null
+            ? this.body
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [this.body, status!],
+              ),
+      ),
+    );
+    final row = wide
+        ? Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                width: _metaColumn,
+                child: showMeta
+                    ? Padding(
+                        padding: const EdgeInsets.only(top: 10, right: 16),
+                        child: _Meta(item: item, mine: mine, stacked: true),
+                      )
+                    : null,
+              ),
+              Expanded(child: body),
+            ],
+          )
         : Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [this.body, status!],
+            children: [
+              if (showMeta)
+                Padding(
+                  padding: const EdgeInsets.only(left: 2, bottom: 6),
+                  child: _Meta(item: item, mine: mine, stacked: false),
+                ),
+              body,
+            ],
           );
-    if (context.isWide) {
-      return Padding(
-        padding: EdgeInsets.only(top: showMeta ? 14 : 6),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SizedBox(
-              width: _metaColumn,
-              child: showMeta
-                  ? Padding(
-                      padding: const EdgeInsets.only(top: 10, right: 16),
-                      child: _Meta(item: item, mine: mine, stacked: true),
-                    )
-                  : null,
-            ),
-            Expanded(child: body),
-          ],
+    return Stack(
+      clipBehavior: Clip.none,
+      fit: StackFit.passthrough,
+      children: [
+        Padding(
+          padding: EdgeInsets.only(top: gap),
+          child: row,
         ),
-      );
-    }
-    return Padding(
-      padding: EdgeInsets.only(top: showMeta ? 16 : 6),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (showMeta)
-            Padding(
-              padding: const EdgeInsets.only(left: 2, bottom: 6),
-              child: _Meta(item: item, mine: mine, stacked: false),
-            ),
-          body,
-        ],
+        if (selection != null && selecting)
+          Positioned(
+            left: -2 * _reach,
+            right: -2 * _reach,
+            top: gap - _reach,
+            bottom: -_reach,
+            child: _SelectLayer(selection: selection, items: items),
+          ),
+      ],
+    );
+  }
+}
+
+/// Over a row while messages are being selected: takes every tap, tints the
+/// row when it is picked, and is what a screen reader finds.
+class _SelectLayer extends StatelessWidget {
+  const _SelectLayer({required this.selection, required this.items});
+
+  final MessageSelection selection;
+  final List<TimelineItem> items;
+
+  @override
+  Widget build(BuildContext context) {
+    final selected = selection.contains(items);
+    final shape = BorderRadius.circular(FbShape.entry);
+    return MergeSemantics(
+      child: Semantics(
+        checked: selected,
+        label: switch (items) {
+          [TextItem(:final text)] => text,
+          [final FileItem file] => file.displayName,
+          _ => L10n.of(context).transferCount(items.length),
+        },
+        child: Material(
+          color: selected
+              ? context.fb.ink.withValues(alpha: 0.08)
+              : Colors.transparent,
+          borderRadius: shape,
+          child: InkWell(
+            borderRadius: shape,
+            mouseCursor: fbClickCursor,
+            onTap: () => selection.toggle(items),
+          ),
+        ),
       ),
     );
   }
@@ -471,16 +543,25 @@ BoxDecoration _cardDecoration(BuildContext context, {required bool mine}) {
 }
 
 /// The "…" at the end of every entry: copy, save, open with another app,
-/// delete, as the entry allows ([entryActions]). Right-click and
+/// select, delete, as the entry allows ([entryActions]). Right-click and
 /// long-press inside an entry are left to the text in it (select and
-/// copy); this is the one way into the entry's actions.
+/// copy); this is the one way into the entry's actions, and into selecting
+/// several messages. While messages are being selected its place shows
+/// whether this one is picked.
 class _MoreButton extends StatelessWidget {
-  const _MoreButton({super.key, required this.actions});
+  const _MoreButton({super.key, required this.items, required this.actions});
 
+  /// The message, or the pictures of the grid.
+  final List<TimelineItem> items;
   final List<MenuAction> Function() actions;
 
   @override
   Widget build(BuildContext context) {
+    final selection = SelectionScope.maybeOf(context);
+    final selecting = selection?.active ?? false;
+    final picked = selecting && selection!.contains(items);
+    final first = items.first.id;
+    final grid = items.length > 1 ? 'grid-' : '';
     return IconButton(
       tooltip: L10n.of(context).moreActions,
       onPressed: () => showActionMenu(
@@ -488,8 +569,18 @@ class _MoreButton extends StatelessWidget {
         anchor: globalRectOf(context),
         actions: actions(),
       ),
-      icon: const Icon(Icons.more_horiz_rounded, size: 18),
-      color: context.fb.inkFaint,
+      // The same button either way, so the row keeps its layout; while
+      // selecting, the layer over the row takes the taps.
+      icon: selecting
+          ? Icon(
+              picked
+                  ? Icons.check_circle_rounded
+                  : Icons.radio_button_unchecked_rounded,
+              key: ValueKey('check-$grid${first.author}-${first.seq}'),
+              size: 20,
+            )
+          : const Icon(Icons.more_horiz_rounded, size: 18),
+      color: picked ? context.fb.ink : context.fb.inkFaint,
       style: IconButton.styleFrom(
         minimumSize: const Size(32, 32),
         padding: EdgeInsets.zero,
@@ -786,9 +877,12 @@ class SinglePicture extends StatelessWidget {
 /// of the window. On iPhone a long press lifts the picture with its menu
 /// under it, as in Messages, WhatsApp and Telegram.
 class _PictureTap extends StatelessWidget {
-  const _PictureTap({required this.item, required this.child});
+  const _PictureTap({required this.item, this.grid, required this.child});
 
   final FileItem item;
+
+  /// The pictures of the grid this one is in.
+  final List<FileItem>? grid;
   final Widget child;
 
   @override
@@ -808,7 +902,10 @@ class _PictureTap extends StatelessWidget {
       tap = CupertinoContextMenu.builder(
         key: ValueKey('lift-${item.id.author}-${item.id.seq}'),
         enableHapticFeedback: true,
-        actions: contextMenuActions(context, entryActions(context, item)),
+        actions: contextMenuActions(
+          context,
+          entryActions(context, item, grid: grid),
+        ),
         // In place: the picture as it is. Lifted: the whole picture (a grid
         // tile is a cropped square), from the thumbnail already decoded.
         // The lifted copy has no Hero: only the timeline's picture flies to
@@ -918,6 +1015,7 @@ class PictureGrid extends StatelessWidget {
         height: tile,
         child: _PictureTap(
           item: item,
+          grid: items,
           child: Stack(
             fit: StackFit.expand,
             children: [

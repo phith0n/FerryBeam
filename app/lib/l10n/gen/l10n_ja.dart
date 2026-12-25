@@ -92,6 +92,14 @@ class L10nJa extends L10n {
   String get copy => 'コピー';
 
   @override
+  String get select => '選択';
+
+  @override
+  String selectedCount(int count) {
+    return '$count 件を選択中';
+  }
+
+  @override
   String get forward => '転送';
 
   @override
@@ -667,6 +675,11 @@ class L10nJa extends L10n {
   @override
   String sentFiles(int count) {
     return '$count 個のファイルを送信しました';
+  }
+
+  @override
+  String sentMessages(int count) {
+    return '$count 件のメッセージを送信しました';
   }
 
   @override
@@ -1299,6 +1312,16 @@ class L10nJa extends L10n {
       'FerryBeam 内に保管されているファイルも削除され、まだ受信していないデバイスには届かなくなります。';
 
   @override
+  String messagesDeleteTitle(int count) {
+    return '$count 件のメッセージをこのデバイスから削除しますか？';
+  }
+
+  @override
+  String messagesDeleteEverywhereTitle(int count) {
+    return '$count 件のメッセージをすべてのデバイスから削除しますか？';
+  }
+
+  @override
   String get targetTitle => 'どのデバイスに送信しますか？';
 
   @override
@@ -1314,6 +1337,11 @@ class L10nJa extends L10n {
   @override
   String targetFiles(int count, String size) {
     return '$count 個のファイル · $size';
+  }
+
+  @override
+  String targetMessages(int count) {
+    return '$count 件のメッセージ';
   }
 
   @override

@@ -110,6 +110,14 @@ class L10nEn extends L10n {
   String get copy => 'Copy';
 
   @override
+  String get select => 'Select';
+
+  @override
+  String selectedCount(int count) {
+    return '$count selected';
+  }
+
+  @override
   String get forward => 'Forward';
 
   @override
@@ -733,6 +741,17 @@ class L10nEn extends L10n {
       locale: localeName,
       other: '$count files sent',
       one: '1 file sent',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String sentMessages(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count messages sent',
+      one: '1 message sent',
     );
     return '$_temp0';
   }
@@ -1390,6 +1409,16 @@ class L10nEn extends L10n {
       'The files kept in FerryBeam are deleted too, and devices that haven’t received them yet won’t get them.';
 
   @override
+  String messagesDeleteTitle(int count) {
+    return 'Delete $count messages from this device?';
+  }
+
+  @override
+  String messagesDeleteEverywhereTitle(int count) {
+    return 'Delete $count messages from all devices?';
+  }
+
+  @override
   String get targetTitle => 'Send to which device?';
 
   @override
@@ -1417,6 +1446,17 @@ class L10nEn extends L10n {
       one: '1 file',
     );
     return '$_temp0 · $size';
+  }
+
+  @override
+  String targetMessages(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count messages',
+      one: '1 message',
+    );
+    return '$_temp0';
   }
 
   @override

@@ -259,6 +259,7 @@ void main() {
       expect(find.byType(Composer), findsOneWidget);
       await tester.binding.handlePopRoute();
       await tester.pump();
+      await tester.pump();
       await tester.pump(const Duration(milliseconds: 600));
       expect(h.controller.openScope, isNull);
       expect(find.byType(Composer), findsNothing);
@@ -2379,6 +2380,7 @@ void main() {
       expect(_menuRouteDuration(tester), Duration.zero);
       expect(_menuActions(tester), [
         'copy',
+        'select',
         'forward',
         'delete',
         'deleteEverywhere',
@@ -2392,6 +2394,7 @@ void main() {
         'save',
         'openWith',
         'reveal',
+        'select',
         'forward',
         'delete',
         'deleteEverywhere',
@@ -2415,6 +2418,7 @@ void main() {
         'save',
         'openWith',
         'reveal',
+        'select',
         'forward',
         'delete',
         'deleteEverywhere',
@@ -2427,7 +2431,12 @@ void main() {
       // Sent from here: nothing to save.
       final sent = fileNamed(h, 'quarterly-report.xlsx');
       await _openEntryMenu(tester, sent.id);
-      expect(_menuActions(tester), ['forward', 'delete', 'deleteEverywhere']);
+      expect(_menuActions(tester), [
+        'select',
+        'forward',
+        'delete',
+        'deleteEverywhere',
+      ]);
       await _closeMenu(tester, desktop: true);
 
       // A right-click inside an entry opens no menu of ours.
@@ -2447,6 +2456,7 @@ void main() {
       final first = fileNamed(h, 'IMG_20261114_164502.jpg');
       await _openGridMenu(tester, first.id);
       expect(_menuActions(tester), [
+        'select',
         'forward',
         'deleteAll',
         'deleteAllEverywhere',
@@ -2475,6 +2485,7 @@ void main() {
       expect(find.byType(BottomSheet), findsOneWidget);
       expect(_menuActions(tester), [
         'copy',
+        'select',
         'forward',
         'delete',
         'deleteEverywhere',
@@ -2489,6 +2500,7 @@ void main() {
       expect(_menuActions(tester), [
         'save',
         'openWith',
+        'select',
         'forward',
         'delete',
         'deleteEverywhere',
@@ -2615,6 +2627,7 @@ void main() {
         'copyImage',
         'save',
         'openWith',
+        'select',
         'forward',
         'delete',
         'deleteEverywhere',
@@ -2649,7 +2662,12 @@ void main() {
       await tester.pump();
       await tester.pump();
       await _openEntryMenu(tester, id);
-      expect(_menuActions(tester), ['copy', 'delete', 'deleteEverywhere']);
+      expect(_menuActions(tester), [
+        'copy',
+        'select',
+        'delete',
+        'deleteEverywhere',
+      ]);
       await _closeMenu(tester, desktop: true);
       await h.close(tester);
 
@@ -2715,7 +2733,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       await _openEntryMenu(tester, waiting);
-      expect(_menuActions(tester), ['delete', 'deleteEverywhere']);
+      expect(_menuActions(tester), ['select', 'delete', 'deleteEverywhere']);
       await _closeMenu(tester, desktop: false);
       await h.close(tester);
     });
@@ -2822,8 +2840,494 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
       expect(_file(h, here).state, FileState.done);
       await _openGridMenu(tester, here);
-      expect(_menuActions(tester), ['deleteAll', 'deleteAllEverywhere']);
+      expect(_menuActions(tester), [
+        'select',
+        'deleteAll',
+        'deleteAllEverywhere',
+      ]);
       await _closeMenu(tester, desktop: true);
+      await h.close(tester);
+    });
+  });
+
+  group('select several messages', () {
+    const bar = ValueKey('selection-bar');
+    Finder check(ItemId id, {bool grid = false}) => find.byKey(
+      ValueKey('check-${grid ? 'grid-' : ''}${id.author}-${id.seq}'),
+    );
+    bool picked(WidgetTester tester, Finder check) =>
+        tester.widget<Icon>(check).icon == Icons.check_circle_rounded;
+    String count(WidgetTester tester) => tester
+        .widget<Text>(find.byKey(const ValueKey('selection-count')))
+        .data!;
+
+    /// Several texts from [from], oldest first.
+    Future<List<ItemId>> texts(
+      WidgetTester tester,
+      Harness h,
+      List<String> texts, {
+      String from = FakeBackend.laptopId,
+    }) async {
+      final ids = [
+        for (final text in texts) h.backend.simulateIncomingText(from, text),
+      ];
+      await tester.pump();
+      await tester.pump();
+      return ids;
+    }
+
+    Future<void> select(WidgetTester tester, ItemId id) async {
+      await _openEntryMenu(tester, id);
+      await _chooseFromMenu(tester, 'select');
+      expect(find.byKey(bar), findsOneWidget);
+    }
+
+    /// Taps the row, wherever its content is.
+    Future<void> tapRow(WidgetTester tester, Finder inRow) async {
+      await tester.tapAt(tester.getCenter(inRow));
+      await tester.pump();
+    }
+
+    Future<void> tapBar(WidgetTester tester, String button) async {
+      await tester.tap(find.byKey(ValueKey('selection-$button')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+
+    /// Gives the file [item] real bytes on disk.
+    Future<void> onDisk(WidgetTester tester, Harness h, FileItem item) async {
+      final dir = Directory.systemTemp.createTempSync('fb-select-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}${Platform.pathSeparator}${item.name}')
+        ..writeAsBytesSync(List.filled(2048, 7));
+      h.backend.simulateLocalPath(item.id, file.path);
+      await tester.pump();
+      await tester.pump();
+    }
+
+    for (final wide in [true, false]) {
+      testWidgets('${wide ? 'computer' : 'phone'}: "Select" picks the message; '
+          'taps on rows toggle and are counted, and nothing else reacts', (
+        tester,
+      ) async {
+        final semantics = tester.ensureSemantics();
+        final h = await pumpApp(
+          tester,
+          desktop: wide,
+          size: Size(wide ? 1200 : 420, 2400),
+          open: _laptop,
+        );
+        final deck = h.controller.openItems.whereType<FileItem>().firstWhere(
+          (f) => f.name == 'review-deck-v3.pdf',
+        );
+        final ids = await texts(tester, h, ['one', 'see https://a.example']);
+        final before = [
+          for (final id in ids) tester.getRect(_textCard(id)),
+          tester.getRect(_fileCard(deck.id)),
+        ];
+        await select(tester, ids.first);
+        expect(count(tester), '1 selected');
+        expect(picked(tester, check(ids.first)), isTrue);
+        expect(picked(tester, check(ids.last)), isFalse);
+        expect(find.byType(Composer), findsNothing);
+        // Every row is where it was, at its size.
+        expect([
+          for (final id in ids) tester.getRect(_textCard(id)),
+          tester.getRect(_fileCard(deck.id)),
+        ], before);
+        expect(
+          tester.getSemantics(find.bySemanticsLabel('one')),
+          isSemantics(
+            hasCheckedState: true,
+            isChecked: true,
+            hasTapAction: true,
+          ),
+        );
+
+        await tapRow(tester, _fileCard(deck.id));
+        expect(count(tester), '2 selected');
+        expect(h.platform.previewed, isEmpty);
+        // On the address itself.
+        await tester.tapAt(
+          tester.getTopLeft(_inChat(find.text('see https://a.example'))) +
+              const Offset(60, 10),
+        );
+        await tester.pump();
+        expect(count(tester), '3 selected');
+        expect(h.platform.openedLinks, isEmpty);
+        await tapRow(tester, check(ids.first));
+        expect(count(tester), '2 selected');
+
+        // Deleted on another device: no longer counted.
+        h.backend.simulateDeletedElsewhere(ids.last);
+        await tester.pump();
+        await tester.pump();
+        expect(count(tester), '1 selected');
+
+        // Nothing selected: still selecting, with nothing to do.
+        await tapRow(tester, _fileCard(deck.id));
+        expect(count(tester), '0 selected');
+        for (final button in ['forward', 'delete']) {
+          expect(
+            tester
+                .widget<TextButton>(find.byKey(ValueKey('selection-$button')))
+                .onPressed,
+            isNull,
+          );
+        }
+        await tapBar(tester, 'cancel');
+        expect(find.byKey(bar), findsNothing);
+        expect(check(ids.first), findsNothing);
+        await tester.tap(_fileCard(deck.id));
+        await tester.pump();
+        await tester.pump();
+        expect(h.platform.previewed, [deck.localPath]);
+        semantics.dispose();
+        await h.close(tester);
+      });
+    }
+
+    testWidgets('a grid is picked as a whole and counts its pictures; the '
+        'viewer has no "Select"', (tester) async {
+      debugSafeToDecode = (_) async => true;
+      addTearDown(() => debugSafeToDecode = null);
+      final h = await pumpApp(
+        tester,
+        size: const Size(1200, 2400),
+        open: _phone,
+      );
+      final photo = h.controller.openItems.whereType<FileItem>().firstWhere(
+        (f) => f.name == 'IMG_20261114_164502.jpg',
+      );
+      final id = (await texts(tester, h, [
+        'one',
+      ], from: FakeBackend.phoneId)).single;
+
+      await tester.tap(_fileCard(photo.id));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.byKey(const ValueKey('image-viewer-more')));
+      await tester.pump();
+      expect(_menuActions(tester), contains('delete'));
+      expect(_menuActions(tester), isNot(contains('select')));
+      await _closeMenu(tester, desktop: true);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(find.byKey(const ValueKey('image-viewer')), findsNothing);
+
+      await _openGridMenu(tester, photo.id);
+      await _chooseFromMenu(tester, 'select');
+      expect(count(tester), '2 selected');
+      await tapRow(tester, _textCard(id));
+      expect(count(tester), '3 selected');
+      // A tap on a picture, which would open it.
+      await tapRow(tester, _fileCard(photo.id));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byKey(const ValueKey('image-viewer')), findsNothing);
+      expect(count(tester), '1 selected');
+      expect(picked(tester, check(photo.id, grid: true)), isFalse);
+      await h.close(tester);
+    });
+
+    testWidgets('delete: asked once, then all of them, oldest first; not '
+        'confirmed, the selection stays', (tester) async {
+      final h = await pumpApp(
+        tester,
+        size: const Size(1200, 2400),
+        open: _laptop,
+      );
+      var ids = await texts(tester, h, ['one', 'two', 'three']);
+      List<ItemId> left() => [
+        for (final item in h.controller.openItems)
+          if (ids.contains(item.id)) item.id,
+      ];
+      await select(tester, ids[2]);
+      await tapRow(tester, _textCard(ids[0]));
+      await tapBar(tester, 'delete');
+      expect(_menuActions(tester), ['delete', 'deleteEverywhere']);
+      await _chooseFromMenu(tester, 'delete');
+      expect(find.text('Delete 2 messages from this device?'), findsOneWidget);
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel').last);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(count(tester), '2 selected');
+      expect(left(), ids);
+      await tapBar(tester, 'delete');
+      await _chooseFromMenu(tester, 'delete');
+      await tester.tap(find.byKey(const ValueKey('delete-here-confirm')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(left(), [ids[1]]);
+      expect(h.backend.deletedEverywhere, isEmpty);
+      expect(find.byType(Composer), findsOneWidget);
+      expect(find.byKey(bar), findsNothing);
+
+      ids = await texts(tester, h, ['four', 'five', 'six']);
+      await select(tester, ids[2]);
+      // One: the words of a single message.
+      await tapBar(tester, 'delete');
+      await _chooseFromMenu(tester, 'deleteEverywhere');
+      expect(find.text('Delete from all devices?'), findsOneWidget);
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel').last);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(count(tester), '1 selected');
+
+      await tapRow(tester, _textCard(ids[1]));
+      await tapRow(tester, _textCard(ids[0]));
+      await tapBar(tester, 'delete');
+      await _chooseFromMenu(tester, 'deleteEverywhere');
+      expect(find.text('Delete 3 messages from all devices?'), findsOneWidget);
+      // One is deleted on another device while it asks: no failure.
+      h.backend.simulateDeletedElsewhere(ids[1]);
+      await tester.tap(find.byKey(const ValueKey('delete-everywhere-confirm')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(left(), isEmpty);
+      expect(h.backend.deletedEverywhere, [ids[0], ids[2]]);
+      expect(find.byType(SnackBar), findsNothing);
+      expect(find.byKey(bar), findsNothing);
+      await h.close(tester);
+    });
+
+    testWidgets('Cancel, Escape and dropped files end it; what was typed is '
+        'still there', (tester) async {
+      final h = await pumpApp(tester, open: _laptop);
+      final id = (await texts(tester, h, ['one'])).single;
+      await tester.enterText(find.byType(TextField), 'draft');
+      await tester.pump();
+      final row = tester.getRect(_textCard(id));
+
+      await select(tester, id);
+      // One line in the send box: the messages do not move.
+      expect(tester.getRect(_textCard(id)), row);
+      // Enter does not send what is hidden.
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(h.controller.openItems.last.id, id);
+      await tapBar(tester, 'cancel');
+      expect(find.text('draft'), findsOneWidget);
+
+      await select(tester, id);
+      // Escape closes an open menu first.
+      await tapBar(tester, 'delete');
+      await _closeMenu(tester, desktop: true);
+      expect(find.byKey(bar), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect(find.byKey(bar), findsNothing);
+      expect(find.text('draft'), findsOneWidget);
+
+      await select(tester, id);
+      h.platform.simulateDrop!([r'C:\tmp\notes.txt']);
+      await tester.pump();
+      await tester.pump();
+      expect(find.byKey(bar), findsNothing);
+      expect(find.byTooltip('Remove'), findsOneWidget);
+      expect(find.text('draft'), findsOneWidget);
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).focusNode!.hasFocus,
+        isTrue,
+      );
+
+      // Another conversation.
+      await select(tester, id);
+      await h.open(tester, _phone);
+      await h.open(tester, _laptop);
+      expect(find.byKey(bar), findsNothing);
+      await h.close(tester);
+    });
+
+    testWidgets('Android: back ends it first, then leaves the conversation; '
+        'the keyboard closes', (tester) async {
+      Future<void> back() async {
+        await tester.binding.handlePopRoute();
+        await tester.pump();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 600));
+      }
+
+      var h = await pumpApp(
+        tester,
+        desktop: false,
+        size: const Size(420, 900),
+        open: _laptop,
+      );
+      var id = (await texts(tester, h, ['one'])).single;
+      await tester.showKeyboard(find.byType(TextField));
+      expect(tester.testTextInput.isVisible, isTrue);
+      await select(tester, id);
+      expect(tester.testTextInput.isVisible, isFalse);
+      await back();
+      expect(find.byKey(bar), findsNothing);
+      expect(h.controller.openScope, _laptop);
+      await back();
+      expect(h.controller.openScope, isNull);
+      await h.close(tester);
+
+      // The one conversation with a single other device.
+      h = await pumpApp(
+        tester,
+        others: 1,
+        desktop: false,
+        size: const Size(420, 900),
+      );
+      id = (await texts(tester, h, ['one'], from: FakeBackend.phoneId)).single;
+      await select(tester, id);
+      await back();
+      expect(find.byKey(bar), findsNothing);
+      expect(_textCard(id), findsOneWidget);
+      await h.close(tester);
+    });
+
+    testWidgets('iPhone: "Select" under a lifted picture of a grid picks the '
+        'grid', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      debugSafeToDecode = (_) async => true;
+      try {
+        final h = await pumpApp(
+          tester,
+          size: const Size(390, 2400),
+          desktop: false,
+          ios: true,
+          open: _phone,
+        );
+        final photo = h.controller.openItems.whereType<FileItem>().firstWhere(
+          (f) => f.name == 'IMG_20261114_164502.jpg',
+        );
+        final lift = find.byKey(
+          ValueKey('lift-${photo.id.author}-${photo.id.seq}'),
+        );
+        Future<void> press() async {
+          final press = await tester.startGesture(tester.getCenter(lift));
+          await tester.pump(const Duration(milliseconds: 600));
+          await tester.pumpAndSettle();
+          await press.up();
+          await tester.pumpAndSettle();
+        }
+
+        await press();
+        await tester.tap(find.byKey(const ValueKey('menu-select')));
+        await tester.pumpAndSettle();
+        expect(count(tester), '2 selected');
+        // Held again: nothing lifts.
+        await press();
+        expect(find.byType(CupertinoContextMenuAction), findsNothing);
+        await h.close(tester);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+        debugSafeToDecode = null;
+      }
+    });
+
+    testWidgets('forward: asked once, then each message on its own, in the '
+        'order of the conversation', (tester) async {
+      final h = await pumpApp(
+        tester,
+        size: const Size(1200, 2400),
+        open: _phone,
+      );
+      final photos = h.controller.openItems
+          .whereType<FileItem>()
+          .where((f) => f.name.startsWith('IMG_'))
+          .toList();
+      expect(photos, hasLength(2));
+      for (final photo in photos) {
+        await onDisk(tester, h, photo);
+      }
+      final paths = [for (final p in photos) _file(h, p.id).localPath];
+      final ids = await texts(tester, h, [
+        ' one\n',
+        'two',
+      ], from: FakeBackend.phoneId);
+      final last = h.controller.items.last.id;
+
+      // Picked in another order than they were written.
+      await select(tester, ids[1]);
+      await tapRow(tester, _textCard(ids[0]));
+      await tapRow(tester, check(photos.first.id, grid: true));
+      expect(count(tester), '4 selected');
+      await tapBar(tester, 'forward');
+      final summary = find.byKey(const ValueKey('target-summary'));
+      expect(
+        find.descendant(of: summary, matching: find.text('4 messages')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: summary, matching: find.text('2 files · 4.0 KB')),
+        findsOneWidget,
+      );
+      // Closed without Send: nothing changes.
+      await tester.tap(find.byKey(const ValueKey('target-cancel')));
+      await _sheetMoved(tester);
+      expect(count(tester), '4 selected');
+      expect(h.controller.items.last.id, last);
+
+      await tapBar(tester, 'forward');
+      await tester.tap(
+        find.byKey(const ValueKey('target-${FakeBackend.nasId}')),
+      );
+      await tester.pump();
+      // The send box is back as soon as Send is pressed, while a file is
+      // still being read.
+      final reading = Completer<void>();
+      h.backend.holdSendFiles = reading.future;
+      await tester.tap(find.byKey(const ValueKey('target-send')));
+      await _sheetMoved(tester);
+      expect(h.controller.items.last.id, last);
+      expect(find.byKey(bar), findsNothing);
+      expect(find.byType(Composer), findsOneWidget);
+      reading.complete();
+      await _sheetMoved(tester);
+      final all = h.controller.items;
+      final sent = all.sublist(all.indexWhere((i) => i.id == last) + 1);
+      expect(
+        [
+          for (final item in sent)
+            item is TextItem ? item.text : (item as FileItem).localPath,
+        ],
+        [...paths, ' one\n', 'two'],
+      );
+      final batches = {for (final f in sent.whereType<FileItem>()) f.batchId};
+      expect(batches.single, isNotNull);
+      for (final item in sent) {
+        expect(item.recipients.map((r) => r.device), [FakeBackend.nasId]);
+      }
+      expect(find.text('4 messages sent'), findsOneWidget);
+      await h.close(tester);
+    });
+
+    testWidgets('forward: absent when no device is left to send to; a failed '
+        'send is said, and nothing stays selected', (tester) async {
+      final h = await pumpApp(
+        tester,
+        size: const Size(1200, 2400),
+        open: Scope.allDevices,
+      );
+      // Went to every device already.
+      final all = h.controller.openItems.whereType<TextItem>().first;
+      await select(tester, all.id);
+      expect(find.byKey(const ValueKey('selection-forward')), findsNothing);
+      expect(find.byKey(const ValueKey('selection-delete')), findsOneWidget);
+
+      await h.open(tester, _laptop);
+      final ids = await texts(tester, h, ['one', 'two']);
+      await select(tester, ids[0]);
+      await tapRow(tester, _textCard(ids[1]));
+      await tapBar(tester, 'forward');
+      expect(find.text('2 messages'), findsOneWidget);
+      h.backend.failNextSend = 'io';
+      await tester.tap(find.byKey(const ValueKey('target-send')));
+      await _sheetMoved(tester);
+      expect(find.byType(SnackBar), findsOneWidget);
+      expect(find.text('Sent'), findsNothing);
+      expect(h.controller.items.last.id, ids[1]);
+      expect(find.byKey(bar), findsNothing);
+      expect(find.byType(Composer), findsOneWidget);
+      expect(check(ids[0]), findsNothing);
       await h.close(tester);
     });
   });
@@ -4636,6 +5140,7 @@ void main() {
         'save',
         'openWith',
         'reveal',
+        'select',
         'delete',
         'deleteEverywhere',
       ]);
@@ -4716,7 +5221,7 @@ void main() {
 
   group('iPhone look', () {
     testWidgets('a long press lifts a picture with Copy, Share, Save, '
-        'Forward and the two deletes', (tester) async {
+        'Select, Forward and the two deletes', (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
       debugSafeToDecode = (_) async => true;
       try {
@@ -4740,11 +5245,12 @@ void main() {
         await tester.pumpAndSettle();
         await press.up();
         await tester.pumpAndSettle();
-        expect(find.byType(CupertinoContextMenuAction), findsNWidgets(6));
+        expect(find.byType(CupertinoContextMenuAction), findsNWidgets(7));
         expect(_menuActions(tester), [
           'copyImage',
           'openWith',
           'save',
+          'select',
           'forward',
           'delete',
           'deleteEverywhere',
@@ -4763,6 +5269,7 @@ void main() {
           'copyImage',
           'openWith',
           'save',
+          'select',
           'forward',
           'delete',
           'deleteEverywhere',

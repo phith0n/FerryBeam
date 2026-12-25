@@ -347,6 +347,10 @@ class FakeBackend implements FerryBeamBackend {
   /// Test switch: the next [sendText] fails with this error code.
   String? failNextSend;
 
+  /// Test switch: [sendFiles] waits for this, as for a large file that is
+  /// being read.
+  Future<void>? holdSendFiles;
+
   @override
   Future<ItemId> sendText(String text, SendTo to) async {
     final fail = failNextSend;
@@ -372,6 +376,8 @@ class FakeBackend implements FerryBeamBackend {
 
   @override
   Future<List<ItemId>> sendFiles(List<String> paths, SendTo to) async {
+    final hold = holdSendFiles;
+    if (hold != null) await hold;
     final recipients = _expand(to);
     if (paths.isEmpty) return const [];
     final at = _clock();

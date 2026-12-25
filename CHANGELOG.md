@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### New and improved
 
 - Deleting a message from this device now asks first.
+- Select several messages to delete or forward them together.
 
 ## 1.4.0 - 2026-12-25
 
