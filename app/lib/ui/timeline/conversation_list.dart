@@ -16,7 +16,7 @@ import 'timeline_page.dart';
 /// devices that have left still have messages here: one row per
 /// conversation, in the core's order. A tap opens the conversation; on a
 /// wide window [selected] is the one open beside it. A long press or a
-/// right-click offers to pin it.
+/// right-click offers to pin it or to delete its messages.
 class ConversationList extends StatelessWidget {
   const ConversationList({
     super.key,
@@ -203,6 +203,7 @@ class _ConversationRow extends StatelessWidget {
     );
 
     final summary = _summary(context, last, all: all);
+    final actions = _actions(context, name, left: left);
     return Material(
       color: selected ? c.paper : Colors.transparent,
       child: InkWell(
@@ -210,14 +211,14 @@ class _ConversationRow extends StatelessWidget {
           all ? 'conversation-all' : 'conversation-${scope.deviceId}',
         ),
         onTap: () => app.openConversation(scope),
-        // A device that has left cannot be pinned. On a computer the menu
-        // is the right-click's alone.
-        onLongPress: left || AppScope.platformOf(context).isDesktop
+        // On a computer the menu is the right-click's alone.
+        onLongPress: actions.isEmpty || AppScope.platformOf(context).isDesktop
             ? null
-            : () => _menu(context, globalRectOf(context)),
-        onSecondaryTapUp: left
+            : () => _menu(context, globalRectOf(context), actions),
+        onSecondaryTapUp: actions.isEmpty
             ? null
-            : (details) => _menu(context, details.globalPosition & Size.zero),
+            : (details) =>
+                  _menu(context, details.globalPosition & Size.zero, actions),
         mouseCursor: fbClickCursor,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
@@ -339,24 +340,36 @@ class _ConversationRow extends StatelessWidget {
     );
   }
 
-  void _menu(BuildContext context, Rect anchor) {
+  /// What the row's menu offers. A device that has left cannot be pinned.
+  List<MenuAction> _actions(
+    BuildContext context,
+    String name, {
+    required bool left,
+  }) {
     final l = L10n.of(context);
     final pinned = conversation.pinned;
-    unawaited(
-      showActionMenu(
-        context,
-        anchor: anchor,
-        actions: [
-          MenuAction(
-            id: 'pin',
-            icon: Icons.push_pin_outlined,
-            label: pinned ? l.conversationUnpin : l.conversationPin,
-            run: () => _setPinned(context, !pinned),
-          ),
-        ],
-      ),
-    );
+    return [
+      if (!left)
+        MenuAction(
+          id: 'pin',
+          icon: Icons.push_pin_outlined,
+          label: pinned ? l.conversationUnpin : l.conversationPin,
+          run: () => _setPinned(context, !pinned),
+        ),
+      if (conversation.last != null)
+        MenuAction(
+          id: 'deleteConversation',
+          icon: Icons.delete_outline_rounded,
+          label: l.deleteConversation,
+          destructive: true,
+          run: () =>
+              confirmDeleteConversation(context, conversation.scope, name),
+        ),
+    ];
   }
+
+  void _menu(BuildContext context, Rect anchor, List<MenuAction> actions) =>
+      unawaited(showActionMenu(context, anchor: anchor, actions: actions));
 
   Future<void> _setPinned(BuildContext context, bool pinned) async {
     final l = L10n.of(context);

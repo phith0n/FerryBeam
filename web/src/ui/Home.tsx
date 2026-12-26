@@ -9,12 +9,14 @@ import type { Conversation, TimelineItem } from '../backend/backend';
 import { EVERYTHING, sameScope, scopeKey } from '../backend/model';
 import { displayName, fileKind, formatListTime, imageType, withoutBidiControls } from '../format';
 import { t } from '../i18n';
+import type { AppStore } from '../state/store';
 import { ConversationView } from './Conversation';
 import { report } from './Entry';
+import { forgetPictures } from './files';
 import { useStore, useWide } from './hooks';
 import { fileIcon, Icon, platformIcon } from './icons';
 import { NavContext } from './nav';
-import { Menu } from './overlays';
+import { ask, Menu, type MenuAction } from './overlays';
 import { routeColor } from './RouteGlyph';
 
 export function Home(): JSX.Element {
@@ -173,17 +175,7 @@ function ConversationList(): JSX.Element {
         <Menu
           anchor={menu.row}
           at={menu.at}
-          actions={[
-            {
-              id: 'pin',
-              label: menu.conversation.pinned ? t.conversationUnpin : t.conversationPin,
-              icon: 'pin',
-              run: () => {
-                const { scope, pinned } = menu.conversation;
-                store.setPinned(scope, !pinned).catch(report);
-              },
-            },
-          ]}
+          actions={rowActions(store, menu.conversation)}
           onClose={(refocus) => {
             setMenu(null);
             if (refocus) menu.row.focus();
@@ -192,6 +184,43 @@ function ConversationList(): JSX.Element {
       )}
     </nav>
   );
+}
+
+function rowName(store: AppStore, c: Conversation): string {
+  if (c.scope.kind !== 'with') return t.allDevices;
+  const id = c.scope.device;
+  return withoutBidiControls(store.member(id)?.name ?? (c.name || store.nameOf(id) || t.removedDevice));
+}
+
+/** What a row's menu offers. A device that has left cannot be pinned. */
+function rowActions(store: AppStore, c: Conversation): MenuAction[] {
+  const out: MenuAction[] = [];
+  if (c.is_member) {
+    out.push({
+      id: 'pin',
+      label: c.pinned ? t.conversationUnpin : t.conversationPin,
+      icon: 'pin',
+      run: () => void store.setPinned(c.scope, !c.pinned).catch(report),
+    });
+  }
+  if (c.last) {
+    out.push({
+      id: 'deleteConversation',
+      label: t.deleteConversation,
+      icon: 'trash',
+      destructive: true,
+      run: async () => {
+        const ok = await ask({
+          title: t.deleteConversationTitle(rowName(store, c)),
+          body: t.deleteConversationBody,
+          confirm: t.delete,
+          destructive: true,
+        });
+        if (ok) store.deleteConversation(c.scope).then((ids) => ids.forEach(forgetPictures), report);
+      },
+    });
+  }
+  return out;
 }
 
 const LONG_PRESS_MS = 500;
@@ -257,9 +286,7 @@ function ConversationRow(props: {
   const id = scope.kind === 'with' ? scope.device : null;
   const member = id ? store.member(id) : undefined;
   const left = !all && !member;
-  const name = all
-    ? t.allDevices
-    : withoutBidiControls(member?.name ?? (props.conversation.name || store.nameOf(id!) || t.removedDevice));
+  const name = rowName(store, props.conversation);
   const unread = store.unreadOf(scope);
   const menu = useRowMenu(props.onMenu);
   return (
@@ -270,7 +297,7 @@ function ConversationRow(props: {
       onClick={() => {
         if (!menu.endsPress()) void store.openConversation(scope);
       }}
-      {...(left ? {} : menu.handlers)}
+      {...(props.conversation.is_member || last ? menu.handlers : {})}
     >
       <span class="avatar">
         <Icon name={all ? 'devices' : platformIcon(member?.platform ?? props.conversation.platform)} />

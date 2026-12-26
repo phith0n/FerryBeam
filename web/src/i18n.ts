@@ -28,6 +28,10 @@ const en = {
   conversationPin: 'Pin',
   conversationUnpin: 'Unpin',
   conversationPinned: 'Pinned',
+  deleteConversation: 'Delete conversation',
+  deleteConversationTitle: (d: string) => `Delete the conversation with ${d}?`,
+  deleteConversationBody:
+    'All its messages and the files received in it will be deleted from this device. This can’t be undone. Files you saved elsewhere aren’t affected.',
   summaryFrom: (device: string, text: string) => `${device}: ${text}`,
   summaryPicture: 'Image',
   today: 'Today',
@@ -319,6 +323,10 @@ const zh: Strings = {
   conversationPin: '置顶',
   conversationUnpin: '取消置顶',
   conversationPinned: '已置顶',
+  deleteConversation: '删除此对话',
+  deleteConversationTitle: (d) => `删除与“${d}”的对话？`,
+  deleteConversationBody:
+    '此对话中的所有消息和收到的文件都会从此设备上删除，且无法恢复。已保存到其他位置的文件不受影响。',
   summaryFrom: (device, text) => `${device}：${text}`,
   summaryPicture: '图片',
   today: '今天',
@@ -585,6 +593,10 @@ const zhHant: Strings = {
   conversationPin: '置頂',
   conversationUnpin: '取消置頂',
   conversationPinned: '已置頂',
+  deleteConversation: '刪除此對話',
+  deleteConversationTitle: (d) => `刪除與「${d}」的對話？`,
+  deleteConversationBody:
+    '此對話中的所有訊息和收到的檔案都會從此裝置上刪除，且無法復原。已儲存到其他位置的檔案不受影響。',
   summaryFrom: (device, text) => `${device}：${text}`,
   summaryPicture: '圖片',
   today: '今天',
@@ -850,6 +862,10 @@ const ja: Strings = {
   conversationPin: 'ピン留め',
   conversationUnpin: 'ピン留めを解除',
   conversationPinned: 'ピン留め済み',
+  deleteConversation: '会話を削除',
+  deleteConversationTitle: (d) => `「${d}」との会話を削除しますか？`,
+  deleteConversationBody:
+    'この会話のすべてのメッセージと、この会話で受信したファイルが、このデバイスから削除されます。この操作は取り消せません。ほかの場所に保存したファイルには影響しません。',
   summaryFrom: (device, text) => `${device}：${text}`,
   summaryPicture: '画像',
   today: '今日',

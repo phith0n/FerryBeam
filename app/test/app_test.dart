@@ -6095,6 +6095,69 @@ void main() {
       });
     }
 
+    testWidgets('a row\'s menu deletes the conversation', (tester) async {
+      final h = await pumpApp(tester);
+      Finder row(String id) => find.byKey(ValueKey('conversation-$id'));
+      final pin = find.byKey(const ValueKey('menu-pin'));
+      final delete = find.byKey(const ValueKey('menu-deleteConversation'));
+
+      Future<void> openMenu(String id) async {
+        await tester.tap(row(id), buttons: kSecondaryButton);
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> confirm() async {
+        await tester.tap(delete);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('delete-conversation-go')));
+        await tester.pumpAndSettle();
+      }
+
+      // One of the user's devices: the row stays, and the conversation
+      // stays open beside the list, empty.
+      await h.open(tester, _phone);
+      expect(h.controller.openItems, isNotEmpty);
+      await openMenu(FakeBackend.phoneId);
+      expect(pin, findsOneWidget);
+      await confirm();
+      expect(
+        find.descendant(
+          of: row(FakeBackend.phoneId),
+          matching: find.text('No messages yet'),
+        ),
+        findsOneWidget,
+      );
+      expect(h.controller.openScope, _phone);
+      expect(h.controller.openItems, isEmpty);
+      expect(find.text('No messages here yet'), findsOneWidget);
+
+      // Nothing to delete any more.
+      await openMenu(FakeBackend.phoneId);
+      expect(pin, findsOneWidget);
+      expect(delete, findsNothing);
+      await tester.tapAt(const Offset(1100, 20));
+      await tester.pumpAndSettle();
+
+      // The unread count goes with the messages.
+      h.backend.simulateIncomingText(FakeBackend.nasId, 'unread');
+      await tester.pumpAndSettle();
+      final unread = find.byKey(ValueKey('unread-${_nas.key}'));
+      expect(unread, findsOneWidget);
+      await openMenu(FakeBackend.nasId);
+      await confirm();
+      expect(unread, findsNothing);
+      expect(row(FakeBackend.nasId), findsOneWidget);
+
+      // A device that has left cannot be pinned, and its row goes.
+      h.backend.simulateRemoved(FakeBackend.laptopId);
+      await tester.pumpAndSettle();
+      await openMenu(FakeBackend.laptopId);
+      expect(pin, findsNothing);
+      await confirm();
+      expect(row(FakeBackend.laptopId), findsNothing);
+      await h.close(tester);
+    });
+
     testWidgets('a device that left: its conversation is last, greyed and '
         'read-only', (tester) async {
       final h = await pumpApp(tester);
