@@ -8,6 +8,7 @@ import { BackendError, type DeviceId, type Member, type PairingRequestInfo } fro
 import { withDevice } from '../backend/model';
 import { groupedDeviceId, platformName, withoutBidiControls } from '../format';
 import { errorText, localizedError, t } from '../i18n';
+import type { AppStore } from '../state/store';
 import { useStore } from './hooks';
 import { Icon, platformIcon } from './icons';
 import { NavContext } from './nav';
@@ -184,6 +185,28 @@ export function PairingRequestDialog(props: { request: PairingRequestInfo; onDon
 // ------------------------------------------------------- device detail
 
 /** One device: what it is, how it is connected; rename (this one) or remove (another). */
+/**
+ * Asks before removing the device [id], then removes it and says how it
+ * went. [agreed] runs once the user has said yes.
+ */
+export async function confirmAndRemoveDevice(
+  store: AppStore,
+  id: DeviceId,
+  name: string,
+  agreed?: () => void,
+): Promise<void> {
+  const ok = await ask({ title: t.removeTitle(name), body: t.removeBody, confirm: t.remove, destructive: true });
+  if (!ok) return;
+  agreed?.();
+  toast(t.removing(name), undefined, 2500);
+  try {
+    await store.removeMember(id);
+    toast(t.removedDone(name));
+  } catch (e) {
+    toast((e instanceof BackendError && localizedError(e.code)) || t.errRemoveFailed);
+  }
+}
+
 export function DeviceDialog(props: { id: DeviceId; onClose: () => void }): JSX.Element | null {
   const store = useStore();
   const nav = useContext(NavContext);
@@ -198,18 +221,7 @@ export function DeviceDialog(props: { id: DeviceId; onClose: () => void }): JSX.
   }
   const name = withoutBidiControls(device.name);
 
-  const remove = async (): Promise<void> => {
-    const ok = await ask({ title: t.removeTitle(name), body: t.removeBody, confirm: t.remove, destructive: true });
-    if (!ok) return;
-    props.onClose();
-    toast(t.removing(name), undefined, 2500);
-    try {
-      await store.removeMember(props.id);
-      toast(t.removedDone(name));
-    } catch (e) {
-      toast((e instanceof BackendError && localizedError(e.code)) || t.errRemoveFailed);
-    }
-  };
+  const remove = (): Promise<void> => confirmAndRemoveDevice(store, props.id, name, props.onClose);
 
   if (renaming) return <RenameDialog current={device.name} onClose={() => setRenaming(false)} />;
 

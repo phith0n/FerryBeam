@@ -8,6 +8,7 @@ import '../../theme/theme.dart';
 import '../files/file_kind.dart';
 import '../format.dart';
 import '../scope.dart';
+import '../devices/remove_device.dart';
 import '../widgets/action_menu.dart';
 import '../widgets/platform_icon.dart';
 import 'timeline_page.dart';
@@ -16,7 +17,7 @@ import 'timeline_page.dart';
 /// devices that have left still have messages here: one row per
 /// conversation, in the core's order. A tap opens the conversation; on a
 /// wide window [selected] is the one open beside it. A long press or a
-/// right-click offers to pin it.
+/// right-click offers to pin it or to remove the device.
 class ConversationList extends StatelessWidget {
   const ConversationList({
     super.key,
@@ -214,10 +215,11 @@ class _ConversationRow extends StatelessWidget {
         // is the right-click's alone.
         onLongPress: left || AppScope.platformOf(context).isDesktop
             ? null
-            : () => _menu(context, globalRectOf(context)),
+            : () => _menu(context, globalRectOf(context), member),
         onSecondaryTapUp: left
             ? null
-            : (details) => _menu(context, details.globalPosition & Size.zero),
+            : (details) =>
+                  _menu(context, details.globalPosition & Size.zero, member),
         mouseCursor: fbClickCursor,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
@@ -339,7 +341,9 @@ class _ConversationRow extends StatelessWidget {
     );
   }
 
-  void _menu(BuildContext context, Rect anchor) {
+  /// [member] is the row's device; null for "All devices", which cannot be
+  /// removed.
+  void _menu(BuildContext context, Rect anchor, Member? member) {
     final l = L10n.of(context);
     final pinned = conversation.pinned;
     unawaited(
@@ -353,6 +357,15 @@ class _ConversationRow extends StatelessWidget {
             label: pinned ? l.conversationUnpin : l.conversationPin,
             run: () => _setPinned(context, !pinned),
           ),
+          if (member != null)
+            MenuAction(
+              id: 'remove',
+              icon: Icons.delete_outline_rounded,
+              label: l.removeDevice,
+              color: context.fb.danger,
+              destructive: true,
+              run: () => confirmAndRemoveDevice(context, member),
+            ),
         ],
       ),
     );

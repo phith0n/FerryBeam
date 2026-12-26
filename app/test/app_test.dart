@@ -6095,6 +6095,35 @@ void main() {
       });
     }
 
+    testWidgets('a conversation\'s menu removes its device, after asking; '
+        '"All devices" has no such item', (tester) async {
+      final h = await pumpApp(tester, size: const Size(1200, 900));
+      Future<void> menuOf(String key) async {
+        await tester.tap(find.byKey(ValueKey(key)), buttons: kSecondaryButton);
+        await _sheetMoved(tester);
+      }
+
+      await menuOf('conversation-all');
+      expect(find.byKey(const ValueKey('menu-pin')), findsOneWidget);
+      expect(find.byKey(const ValueKey('menu-remove')), findsNothing);
+      await tester.tapAt(const Offset(5, 5));
+      await _sheetMoved(tester);
+
+      await menuOf('conversation-${FakeBackend.nasId}');
+      await tester.tap(find.byKey(const ValueKey('menu-remove')));
+      await _sheetMoved(tester);
+      expect(find.byKey(const ValueKey('remove-confirm')), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
+      await tester.pump();
+      await tester.pump();
+      await tester.pumpAndSettle();
+      expect(
+        h.controller.others.map((m) => m.device.id),
+        isNot(contains(FakeBackend.nasId)),
+      );
+      await h.close(tester);
+    });
+
     testWidgets('a device that left: its conversation is last, greyed and '
         'read-only', (tester) async {
       final h = await pumpApp(tester);

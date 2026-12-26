@@ -9,12 +9,14 @@ import type { Conversation, TimelineItem } from '../backend/backend';
 import { EVERYTHING, sameScope, scopeKey } from '../backend/model';
 import { displayName, fileKind, formatListTime, imageType, withoutBidiControls } from '../format';
 import { t } from '../i18n';
+import type { AppStore } from '../state/store';
 import { ConversationView } from './Conversation';
+import { confirmAndRemoveDevice } from './Devices';
 import { report } from './Entry';
 import { useStore, useWide } from './hooks';
 import { fileIcon, Icon, platformIcon } from './icons';
 import { NavContext } from './nav';
-import { Menu } from './overlays';
+import { Menu, type MenuAction } from './overlays';
 import { routeColor } from './RouteGlyph';
 
 export function Home(): JSX.Element {
@@ -173,17 +175,7 @@ function ConversationList(): JSX.Element {
         <Menu
           anchor={menu.row}
           at={menu.at}
-          actions={[
-            {
-              id: 'pin',
-              label: menu.conversation.pinned ? t.conversationUnpin : t.conversationPin,
-              icon: 'pin',
-              run: () => {
-                const { scope, pinned } = menu.conversation;
-                store.setPinned(scope, !pinned).catch(report);
-              },
-            },
-          ]}
+          actions={rowActions(store, menu.conversation)}
           onClose={(refocus) => {
             setMenu(null);
             if (refocus) menu.row.focus();
@@ -192,6 +184,29 @@ function ConversationList(): JSX.Element {
       )}
     </nav>
   );
+}
+
+/** What a row's menu offers. "All devices" cannot be removed. */
+function rowActions(store: AppStore, c: Conversation): MenuAction[] {
+  const out: MenuAction[] = [
+    {
+      id: 'pin',
+      label: c.pinned ? t.conversationUnpin : t.conversationPin,
+      icon: 'pin',
+      run: () => void store.setPinned(c.scope, !c.pinned).catch(report),
+    },
+  ];
+  const member = c.scope.kind === 'with' ? store.member(c.scope.device) : undefined;
+  if (member) {
+    out.push({
+      id: 'remove',
+      label: t.removeDevice,
+      icon: 'trash',
+      destructive: true,
+      run: () => void confirmAndRemoveDevice(store, member.id, withoutBidiControls(member.name)),
+    });
+  }
+  return out;
 }
 
 const LONG_PRESS_MS = 500;
