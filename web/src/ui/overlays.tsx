@@ -249,17 +249,24 @@ export function MoreMenu(props: { actions: () => MenuAction[]; label?: string })
   );
 }
 
-function Menu(props: { anchor: HTMLElement; actions: MenuAction[]; onClose: (refocus: boolean) => void }): JSX.Element {
+/** The menu of a button ([anchor]), or, with [at], a context menu at that point. */
+export function Menu(props: {
+  anchor: HTMLElement;
+  at?: { x: number; y: number };
+  actions: MenuAction[];
+  onClose: (refocus: boolean) => void;
+}): JSX.Element {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
 
   useLayoutEffect(() => {
     const menu = ref.current!;
+    const { at } = props;
     const a = props.anchor.getBoundingClientRect();
     const m = menu.getBoundingClientRect();
-    let top = a.bottom + 4;
-    if (top + m.height > innerHeight - 8) top = Math.max(8, a.top - m.height - 4);
-    let left = a.right - m.width;
+    let top = at ? at.y : a.bottom + 4;
+    if (top + m.height > innerHeight - 8) top = Math.max(8, (at ? at.y : a.top - 4) - m.height);
+    let left = at ? at.x : a.right - m.width;
     left = Math.max(8, Math.min(left, innerWidth - m.width - 8));
     setPos({ top, left });
     (menu.querySelector('button') as HTMLButtonElement | null)?.focus();
@@ -267,7 +274,10 @@ function Menu(props: { anchor: HTMLElement; actions: MenuAction[]; onClose: (ref
 
   useEffect(() => {
     const down = (e: PointerEvent): void => {
-      if (!ref.current?.contains(e.target as Node) && !props.anchor.contains(e.target as Node)) props.onClose(false);
+      const target = e.target as Node;
+      // The button closes its own menu.
+      if (ref.current?.contains(target) || (!props.at && props.anchor.contains(target))) return;
+      props.onClose(false);
     };
     const away = (): void => props.onClose(false);
     document.addEventListener('pointerdown', down, true);

@@ -2086,6 +2086,24 @@ abstract class L10n {
   /// **'Removed'**
   String get conversationRemoved;
 
+  /// No description provided for @conversationPin.
+  ///
+  /// In en, this message translates to:
+  /// **'Pin'**
+  String get conversationPin;
+
+  /// No description provided for @conversationUnpin.
+  ///
+  /// In en, this message translates to:
+  /// **'Unpin'**
+  String get conversationUnpin;
+
+  /// No description provided for @conversationPinned.
+  ///
+  /// In en, this message translates to:
+  /// **'Pinned'**
+  String get conversationPinned;
+
   /// No description provided for @summaryFrom.
   ///
   /// In en, this message translates to:

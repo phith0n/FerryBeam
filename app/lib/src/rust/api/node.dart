@@ -77,7 +77,7 @@ abstract class FbNode implements RustOpaqueInterface {
   /// a yes holds for every slow line (`Node::confirm_relay`).
   Future<void> confirmRelay({required FbItemId id, required bool allow});
 
-  /// The conversation list, most recent first.
+  /// The conversation list, in the order to show it.
   Future<List<FbConversation>> conversations();
 
   /// A new pairing ticket: `qr` for the one shown as a QR code (lives a
@@ -167,6 +167,10 @@ abstract class FbNode implements RustOpaqueInterface {
   });
 
   Future<FbItemId> sendText({required String text, required FbSendTo to});
+
+  /// Pins a conversation to the top of the list on this device, or
+  /// unpins it.
+  Future<void> setPinned({required FbScope scope, required bool pinned});
 
   /// `Node::set_push_token`. `provider`: `fcm`, `apns` or `apns-sandbox`;
   /// `topic`: the app's bundle identifier (APNs only). `token: None`
@@ -365,6 +369,9 @@ class FbConversation {
 
   /// The device is a member now (always true for `All`).
   final bool isMember;
+
+  /// Pinned to the top on this device.
+  final bool pinned;
   final FbItem? last;
 
   const FbConversation({
@@ -372,6 +379,7 @@ class FbConversation {
     required this.name,
     this.platform,
     required this.isMember,
+    required this.pinned,
     this.last,
   });
 
@@ -381,6 +389,7 @@ class FbConversation {
       name.hashCode ^
       platform.hashCode ^
       isMember.hashCode ^
+      pinned.hashCode ^
       last.hashCode;
 
   @override
@@ -392,6 +401,7 @@ class FbConversation {
           name == other.name &&
           platform == other.platform &&
           isMember == other.isMember &&
+          pinned == other.pinned &&
           last == other.last;
 }
 

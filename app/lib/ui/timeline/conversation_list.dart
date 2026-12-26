@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../backend/backend.dart';
@@ -6,13 +8,15 @@ import '../../theme/theme.dart';
 import '../files/file_kind.dart';
 import '../format.dart';
 import '../scope.dart';
+import '../widgets/action_menu.dart';
 import '../widgets/platform_icon.dart';
 import 'timeline_page.dart';
 
 /// The main screen with two or more other devices, or with one while
 /// devices that have left still have messages here: one row per
 /// conversation, in the core's order. A tap opens the conversation; on a
-/// wide window [selected] is the one open beside it.
+/// wide window [selected] is the one open beside it. A long press or a
+/// right-click offers to pin it.
 class ConversationList extends StatelessWidget {
   const ConversationList({
     super.key,
@@ -206,6 +210,11 @@ class _ConversationRow extends StatelessWidget {
           all ? 'conversation-all' : 'conversation-${scope.deviceId}',
         ),
         onTap: () => app.openConversation(scope),
+        // A device that has left cannot be pinned.
+        onLongPress: left ? null : () => _menu(context, globalRectOf(context)),
+        onSecondaryTapUp: left
+            ? null
+            : (details) => _menu(context, details.globalPosition & Size.zero),
         mouseCursor: fbClickCursor,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
@@ -279,6 +288,16 @@ class _ConversationRow extends StatelessWidget {
                             child: summary,
                           ),
                         ),
+                        if (conversation.pinned) ...[
+                          const SizedBox(width: 8),
+                          Icon(
+                            Icons.push_pin_rounded,
+                            key: ValueKey('pinned-${scope.key}'),
+                            size: 14,
+                            color: c.inkFaint,
+                            semanticLabel: l.conversationPinned,
+                          ),
+                        ],
                         if (unread > 0) ...[
                           const SizedBox(width: 8),
                           Semantics(
@@ -315,6 +334,36 @@ class _ConversationRow extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  void _menu(BuildContext context, Rect anchor) {
+    final l = L10n.of(context);
+    final pinned = conversation.pinned;
+    unawaited(
+      showActionMenu(
+        context,
+        anchor: anchor,
+        actions: [
+          MenuAction(
+            id: 'pin',
+            icon: Icons.push_pin_outlined,
+            label: pinned ? l.conversationUnpin : l.conversationPin,
+            run: () => _setPinned(context, !pinned),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _setPinned(BuildContext context, bool pinned) async {
+    final l = L10n.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await AppScope.read(context)
+          .setPinned(conversation.scope, pinned: pinned);
+    } on BackendException catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(errorText(l, e.code))));
+    }
   }
 
   /// The newest message in one line: its text, or a file's name (a

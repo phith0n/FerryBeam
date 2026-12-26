@@ -302,6 +302,7 @@ void main() {
           name: 'Old phone',
           platform: 'android',
           isMember: false,
+          pinned: false,
         ),
       );
       expect(c.scope, const Scope.withDevice(_b));
@@ -314,11 +315,13 @@ void main() {
           scope: const FbScope.all(),
           name: '',
           isMember: true,
+          pinned: true,
           last: _fileItem(_file()),
         ),
       );
       expect(all.scope, Scope.allDevices);
       expect(all.platform, isNull);
+      expect(all.pinned, isTrue);
       expect(all.last, isA<FileItem>());
     });
 

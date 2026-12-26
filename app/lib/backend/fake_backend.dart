@@ -84,6 +84,7 @@ class FakeBackend implements FerryBeamBackend {
 
   /// When each device joined (the order of [conversations]).
   final _joined = <String, DateTime>{};
+  final _pinned = <Scope>{};
 
   /// Names of every device ever seen, kept after it leaves (the core's
   /// `names` table).
@@ -460,13 +461,19 @@ class FakeBackend implements FerryBeamBackend {
     }
     final list = <Conversation>[
       if (others.length >= 2 || _msgs.any((m) => m.toAll))
-        Conversation(scope: Scope.allDevices, last: newest(Scope.allDevices)),
+        Conversation(
+          scope: Scope.allDevices,
+          pinned: _pinned.contains(Scope.allDevices),
+          last: newest(Scope.allDevices),
+        ),
       for (final d in devices)
         Conversation(
           scope: Scope.withDevice(d),
           name: _names[d] ?? '',
           platform: _platforms[d],
           isMember: _members.containsKey(d),
+          pinned:
+              _members.containsKey(d) && _pinned.contains(Scope.withDevice(d)),
           last: newest(Scope.withDevice(d)),
         ),
     ];
@@ -478,6 +485,7 @@ class FakeBackend implements FerryBeamBackend {
     }
 
     list.sort((a, b) {
+      if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
       if (group(a) != group(b)) return group(a) - group(b);
       final x = a.last, y = b.last;
       if (x != null && y != null) return ItemId.byTimeline(y.id, x.id);
@@ -488,6 +496,17 @@ class FakeBackend implements FerryBeamBackend {
       return a.name.toLowerCase().compareTo(b.name.toLowerCase());
     });
     return list;
+  }
+
+  @override
+  Future<void> setPinned(Scope scope, {required bool pinned}) async {
+    if (!pinned) {
+      _pinned.remove(scope);
+    } else if (scope.isAllDevices || _members.containsKey(scope.deviceId)) {
+      _pinned.add(scope);
+    } else {
+      throw const BackendException('not_member', 'not one of the devices');
+    }
   }
 
   @override

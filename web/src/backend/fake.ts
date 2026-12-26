@@ -37,7 +37,7 @@ import {
   type Upload,
 } from './backend';
 import { EventHub } from './events';
-import { authorOf, compareItemIds, scopeIncludes } from './model';
+import { authorOf, compareItemIds, scopeIncludes, scopeKey } from './model';
 
 const KiB = 1024;
 const MiB = 1024 * KiB;
@@ -141,6 +141,8 @@ export class FakeBackend implements Backend {
   private members = new Map<DeviceId, FakeMember>();
   /** Last names of devices that left, for recipients and conversations. */
   private knownNames = new Map<DeviceId, { name: string; platform: Platform }>();
+  /** Scope keys of the pinned conversations. */
+  private pinned = new Set<string>();
   private items = new Map<ItemId, TimelineItem>();
   private blobs = new Map<ItemId, Blob>();
   private tasks = new Map<ItemId, Task>();
@@ -277,6 +279,7 @@ export class FakeBackend implements Backend {
     this.self = null;
     this.members.clear();
     this.knownNames.clear();
+    this.pinned.clear();
     this.items.clear();
     this.blobs.clear();
     this.uploadsById.clear();
@@ -674,7 +677,9 @@ export class FakeBackend implements Backend {
     const rows: Conversation[] = [];
     const allLast = newest({ kind: 'all' });
     if (allLast || this.members.size >= 2) {
-      rows.push({ scope: { kind: 'all' }, name: '', platform: null, is_member: true, last: allLast });
+      const scope: Scope = { kind: 'all' };
+      const pinned = this.pinned.has(scopeKey(scope));
+      rows.push({ scope, name: '', platform: null, is_member: true, pinned, last: allLast });
     }
     const devices = new Set<DeviceId>(this.members.keys());
     for (const i of this.items.values()) {
@@ -686,16 +691,30 @@ export class FakeBackend implements Backend {
     for (const d of devices) {
       const scope: Scope = { kind: 'with', device: d };
       const n = this.nameOf(d);
-      rows.push({ scope, name: n.name, platform: n.platform, is_member: this.members.has(d), last: newest(scope) });
+      const is_member = this.members.has(d);
+      const pinned = is_member && this.pinned.has(scopeKey(scope));
+      rows.push({ scope, name: n.name, platform: n.platform, is_member, pinned, last: newest(scope) });
     }
     // The core's order (docs/architecture/messaging.md).
     const group = (c: Conversation): number => (!c.is_member ? 3 : c.last ? 0 : c.scope.kind === 'all' ? 2 : 1);
     const joined = (c: Conversation): number => (c.scope.kind === 'with' && this.members.get(c.scope.device)?.joined) || 0;
     return rows.sort((a, b) => {
+      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
       if (group(a) !== group(b)) return group(a) - group(b);
       if (a.last && b.last) return compareItemIds(b.last.id, a.last.id);
       return joined(b) - joined(a) || a.name.localeCompare(b.name);
     });
+  }
+
+  async setPinned(scope: Scope, pinned: boolean): Promise<void> {
+    if (!pinned) {
+      this.pinned.delete(scopeKey(scope));
+      return;
+    }
+    if (scope.kind === 'with' && !this.members.has(scope.device)) {
+      throw new BackendError('not_member', 'not one of the devices');
+    }
+    this.pinned.add(scopeKey(scope));
   }
 
   async uploads(): Promise<Upload[]> {

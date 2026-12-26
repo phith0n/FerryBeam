@@ -41,7 +41,7 @@ export const ViewerContext = createContext<(item: FileItem) => void>(() => {});
 /** Shown until the app's free relay rate is known from a transfer. */
 const ASSUMED_RATE = 128 * 1024;
 
-function report(e: unknown): void {
+export function report(e: unknown): void {
   toast(e instanceof BackendError ? errorText(e.code) : t.errGeneric);
 }
 

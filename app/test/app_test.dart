@@ -6037,6 +6037,64 @@ void main() {
       await h.close(tester);
     });
 
+    for (final (name, desktop, ios) in [
+      ('computer', true, false),
+      ('Android', false, false),
+      ('iPhone', false, true),
+    ]) {
+      testWidgets('$name: a conversation is pinned to the top and unpinned '
+          'from its menu', (tester) async {
+        if (ios) debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+        try {
+          final h = await pumpApp(
+            tester,
+            size: desktop ? const Size(1200, 900) : const Size(420, 900),
+            desktop: desktop,
+            ios: ios,
+          );
+          final row = find.byKey(
+            const ValueKey('conversation-${FakeBackend.nasId}'),
+          );
+          final mark = find.byKey(ValueKey('pinned-${_nas.key}'));
+          final open = h.controller.openScope;
+
+          Future<void> choose(String label) async {
+            // Let go of a mouse button, or of a long press.
+            if (desktop) {
+              await tester.tap(row, buttons: kSecondaryButton);
+            } else {
+              await tester.longPress(row);
+            }
+            await _sheetMoved(tester);
+            expect(find.text(label), findsOneWidget);
+            await tester.tap(find.byKey(const ValueKey('menu-pin')));
+            await _sheetMoved(tester);
+            await tester.pump(const Duration(milliseconds: 300));
+          }
+
+          double top(String key) =>
+              tester.getTopLeft(find.byKey(ValueKey(key))).dy;
+          const phone = 'conversation-${FakeBackend.phoneId}';
+          const nas = 'conversation-${FakeBackend.nasId}';
+          expect(top(nas), greaterThan(top(phone)));
+          expect(mark, findsNothing);
+
+          await choose('Pin');
+          expect(top(nas), lessThan(top(phone)));
+          expect(mark, findsOneWidget);
+
+          await choose('Unpin');
+          expect(top(nas), greaterThan(top(phone)));
+          expect(mark, findsNothing);
+          // The menu opened no conversation.
+          expect(h.controller.openScope, open);
+          await h.close(tester);
+        } finally {
+          debugDefaultTargetPlatformOverride = null;
+        }
+      });
+    }
+
     testWidgets('a device that left: its conversation is last, greyed and '
         'read-only', (tester) async {
       final h = await pumpApp(tester);

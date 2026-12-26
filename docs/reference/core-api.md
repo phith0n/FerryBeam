@@ -346,6 +346,7 @@ pub struct Conversation {
     pub name: String,                 // the device's name; empty for All
     pub platform: Option<Platform>,   // None for All
     pub is_member: bool,              // always true for All
+    pub pinned: bool,                 // pinned on this device; never true for a non-member
     pub last: Option<TimelineItem>,
 }
 ```
@@ -585,6 +586,10 @@ file. Use it after `timeline_changed { item: Some(id) }`.
 `fn conversations(&self) -> Result<Vec<Conversation>>` — the conversation list: "all devices" (when there are messages
 to all devices or at least two other members) and every other device that is a member or shares messages with this
 one, in the order to show them ([messaging.md](../architecture/messaging.md#conversations-and-queries)).
+
+`fn set_pinned(&self, scope: Scope, pinned: bool) -> Result<()>` — pins a conversation to the top of `conversations()`,
+or unpins it, on this device only. Doing it twice is fine. Emits no event: read `conversations()` again. Errors:
+`not_member` (pinning a device that is not another member), `invalid_argument` (`Everything`).
 
 `fn delete(&self, item: ItemId) -> Result<()>` — deletes a message **on this device only**: its download stops, its
 partial file and the copy FerryBeam keeps are deleted (exported copies and source files outside FerryBeam stay), and it
