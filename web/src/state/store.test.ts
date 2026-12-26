@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Settings, TimelineItem } from '../backend/backend';
 import { FakeBackend } from '../backend/fake';
-import { ALL_DEVICES, EVERYTHING, compareItemIds, sameScope, withDevice } from '../backend/model';
+import { ALL_DEVICES, EVERYTHING, compareItemIds, withDevice } from '../backend/model';
 import {
   AppStore,
   autoDownloadOn,
@@ -87,33 +87,6 @@ describe('AppStore', () => {
     expect(store.conversations.map((c) => c.pinned)).toEqual([true, false, false, false]);
     await store.setPinned(last, false);
     expect(store.conversations.map((c) => c.scope)).toEqual(before);
-  });
-
-  it('deletes a conversation; only one with a removed device leaves the list', async () => {
-    const { store, fake } = await started();
-    const phone = store.others.find((m) => m.name === 'Pixel 8')!;
-    const mac = store.others.find((m) => m.name === 'MacBook Air')!;
-    const row = (id: string) => store.conversations.find((c) => sameScope(c.scope, withDevice(id)));
-    await store.openConversation(withDevice(phone.id));
-    fake.controls.incomingText(mac.id, 'one');
-    await until(() => store.unreadOf(withDevice(mac.id)) === 1);
-
-    await store.deleteConversation(withDevice(mac.id));
-    expect(row(mac.id)).toMatchObject({ last: null });
-    expect(store.unreadOf(withDevice(mac.id))).toBe(0);
-
-    await store.deleteConversation(withDevice(phone.id));
-    await store.settled();
-    expect(row(phone.id)).toMatchObject({ last: null });
-    expect(store.openScope).toEqual(withDevice(phone.id));
-    expect(store.openItems).toHaveLength(0);
-
-    fake.controls.incomingText(phone.id, 'two');
-    await until(() => store.openItems.length === 1);
-    await store.removeMember(phone.id);
-    await store.deleteConversation(withDevice(phone.id));
-    expect(row(phone.id)).toBeUndefined();
-    expect(store.openScope).toBeNull();
   });
 
   it('answers a join request once', async () => {

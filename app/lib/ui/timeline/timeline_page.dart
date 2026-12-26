@@ -1212,7 +1212,7 @@ class _ComposerState extends State<Composer> {
         action: TextButton(
           key: const ValueKey('delete-conversation'),
           style: TextButton.styleFrom(foregroundColor: c.danger),
-          onPressed: () => confirmDeleteConversation(context, scope, name),
+          onPressed: () => _deleteConversation(context, scope, name),
           child: Text(l.deleteConversation),
         ),
       );
@@ -1524,15 +1524,15 @@ class _SelectionBar extends StatelessWidget {
   }
 }
 
-/// "Delete conversation", after a confirmation that says what goes.
-Future<void> confirmDeleteConversation(
+/// "Delete conversation" of a device that has left, after a confirmation
+/// that says what goes.
+Future<void> _deleteConversation(
   BuildContext context,
   Scope scope,
   String name,
 ) async {
   final l = L10n.of(context);
   final app = AppScope.read(context);
-  final messenger = ScaffoldMessenger.of(context);
   final ok = await showFbDialog<bool>(
     context: context,
     builder: (context) => FbAlertDialog(
@@ -1555,11 +1555,7 @@ Future<void> confirmDeleteConversation(
     ),
   );
   if (ok != true) return;
-  try {
-    await app.deleteConversation(scope);
-  } on BackendException catch (e) {
-    messenger.showSnackBar(SnackBar(content: Text(errorText(l, e.code))));
-  }
+  await app.deleteConversation(scope);
 }
 
 /// In place of the send box: why nothing can be sent here, and what can be

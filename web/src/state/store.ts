@@ -637,34 +637,6 @@ export class AppStore {
     await this.reloadConversations();
   }
 
-  /**
-   * Deletes, on this device only, the messages a conversation has now; one
-   * that arrives meanwhile stays. An open conversation that is not in the
-   * list any more is closed. Returns the ids it had.
-   */
-  async deleteConversation(scope: Scope): Promise<ItemId[]> {
-    const ids: ItemId[] = [];
-    for (;;) {
-      const page = await this.backend.timeline(scope, ids.at(-1) ?? null, 200);
-      if (page.length === 0) break;
-      ids.push(...page.map((i) => i.id));
-    }
-    this.unread.delete(scopeKey(scope));
-    for (const id of ids) {
-      try {
-        await this.backend.delete(id);
-      } catch (e) {
-        // Gone already (deleted from another device meanwhile).
-        if (!(e instanceof BackendError && e.code === 'not_found')) throw e;
-      }
-    }
-    await this.reloadConversations();
-    if (sameScope(this.openScope, scope) && !this.conversations.some((c) => sameScope(c.scope, scope))) {
-      this.closeConversation();
-    }
-    return ids;
-  }
-
   /** Back to the list (phones). */
   closeConversation(): void {
     if (!this.openScope) return;

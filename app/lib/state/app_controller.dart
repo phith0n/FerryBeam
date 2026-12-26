@@ -1078,39 +1078,30 @@ class AppController extends ChangeNotifier {
     await _reloadConversations();
   }
 
-  /// Deletes, on this device only, the messages the conversation [scope] has
-  /// now (the files kept for them too); one that arrives meanwhile stays. A
-  /// device that has left goes from the list with its last message, and an
-  /// open conversation that is not in the list any more is closed. Returns
-  /// how many messages were deleted.
+  /// Deletes, on this device only, every message of the conversation
+  /// [scope] (the files kept for them too), and closes it if it is open.
+  /// Offered for a device that has left: once its conversation is empty it
+  /// leaves the list, and with one other device the main screen is one
+  /// conversation again. Returns how many messages were deleted.
   Future<int> deleteConversation(Scope scope) async {
-    final ids = <ItemId>[];
+    final done = <ItemId>{};
     while (true) {
-      final page = await backend.timeline(
-        scope,
-        before: ids.lastOrNull,
-        limit: 200,
-      );
-      if (page.isEmpty) break;
-      ids.addAll(page.map((item) => item.id));
-    }
-    unread.remove(scope);
-    var deleted = 0;
-    for (final id in ids) {
-      try {
-        await backend.delete(id);
-        deleted++;
-      } on BackendException catch (e) {
-        // Gone already (deleted from another device meanwhile).
-        if (e.code != 'not_found') rethrow;
+      final page = await backend.timeline(scope, limit: 200);
+      final left = [
+        for (final item in page)
+          if (!done.contains(item.id)) item,
+      ];
+      // Nothing left, or only what would not go (a message being
+      // transferred): stop rather than try again forever.
+      if (left.isEmpty) break;
+      for (final item in left) {
+        done.add(item.id);
+        await backend.delete(item.id);
       }
     }
-    AppLog.info('deleted a conversation ($deleted messages)');
-    await _reloadConversations();
-    if (openScope == scope && !conversations.any((c) => c.scope == scope)) {
-      closeConversation();
-    }
-    return deleted;
+    AppLog.info('deleted a conversation (${done.length} messages)');
+    if (openScope == scope) closeConversation();
+    return done.length;
   }
 
   /// Deletes the message here and on every other device it was between.
