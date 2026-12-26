@@ -631,6 +631,12 @@ export class AppStore {
     this.notify();
   }
 
+  /** Pins a conversation to the top of the list on this device, or unpins it. */
+  async setPinned(scope: Scope, pinned: boolean): Promise<void> {
+    await this.backend.setPinned(scope, pinned);
+    await this.reloadConversations();
+  }
+
   /** Back to the list (phones). */
   closeConversation(): void {
     if (!this.openScope) return;

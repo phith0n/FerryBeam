@@ -689,6 +689,9 @@ pub struct Conversation {
     pub platform: Option<Platform>,
     /// The device is a member now (always true for `All`).
     pub is_member: bool,
+    /// Pinned to the top on this device (`Node::set_pinned`); never true
+    /// for a device that is not a member.
+    pub pinned: bool,
     /// The most recent message of the conversation.
     pub last: Option<TimelineItem>,
 }

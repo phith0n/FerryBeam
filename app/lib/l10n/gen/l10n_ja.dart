@@ -1188,6 +1188,15 @@ class L10nJa extends L10n {
   String get conversationRemoved => '削除済み';
 
   @override
+  String get conversationPin => 'ピン留め';
+
+  @override
+  String get conversationUnpin => 'ピン留めを解除';
+
+  @override
+  String get conversationPinned => 'ピン留め済み';
+
+  @override
   String summaryFrom(String device, String text) {
     return '$device：$text';
   }

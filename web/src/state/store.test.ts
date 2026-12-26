@@ -78,6 +78,17 @@ describe('AppStore', () => {
     expect(store.conversations).toEqual(await fake.conversations());
   });
 
+  it('pins a conversation to the top and unpins it', async () => {
+    const { store } = await started();
+    const before = store.conversations.map((c) => c.scope);
+    const last = before.at(-1)!;
+    await store.setPinned(last, true);
+    expect(store.conversations.map((c) => c.scope)).toEqual([last, ...before.slice(0, -1)]);
+    expect(store.conversations.map((c) => c.pinned)).toEqual([true, false, false, false]);
+    await store.setPinned(last, false);
+    expect(store.conversations.map((c) => c.scope)).toEqual(before);
+  });
+
   it('answers a join request once', async () => {
     const { store, fake } = await started();
     fake.controls.pairingRequest();

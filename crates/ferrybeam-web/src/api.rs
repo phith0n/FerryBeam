@@ -255,6 +255,10 @@ async fn dispatch(node: &Node, method: &str, args: &Args) -> Result<String, Fail
         }
         "item" => json(&node.item(args.item(0)?)?)?,
         "conversations" => json(&node.conversations()?)?,
+        "set_pinned" => {
+            node.set_pinned(args.scope(0)?, args.bool(1)?)?;
+            NOTHING.into()
+        }
         "uploads" => json(&node.uploads())?,
         "download" => {
             node.download(args.item(0)?)?;

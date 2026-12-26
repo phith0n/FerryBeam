@@ -197,6 +197,9 @@ export class WorkerBackend implements Backend {
   conversations(): Promise<Conversation[]> {
     return this.call('conversations');
   }
+  setPinned(scope: Scope, pinned: boolean): Promise<void> {
+    return this.call('set_pinned', scope, pinned);
+  }
   uploads(): Promise<Upload[]> {
     return this.call('uploads');
   }

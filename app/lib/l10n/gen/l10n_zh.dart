@@ -1162,6 +1162,15 @@ class L10nZh extends L10n {
   String get conversationRemoved => '已移除';
 
   @override
+  String get conversationPin => '置顶';
+
+  @override
+  String get conversationUnpin => '取消置顶';
+
+  @override
+  String get conversationPinned => '已置顶';
+
+  @override
   String summaryFrom(String device, String text) {
     return '$device：$text';
   }
@@ -2677,6 +2686,15 @@ class L10nZhHant extends L10nZh {
 
   @override
   String get conversationRemoved => '已移除';
+
+  @override
+  String get conversationPin => '置頂';
+
+  @override
+  String get conversationUnpin => '取消置頂';
+
+  @override
+  String get conversationPinned => '已置頂';
 
   @override
   String summaryFrom(String device, String text) {

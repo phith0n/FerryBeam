@@ -199,6 +199,8 @@ export interface Conversation {
   name: string;
   platform: Platform | null;
   is_member: boolean;
+  /** Pinned to the top on this device; never true for a removed device. */
+  pinned: boolean;
   last: TimelineItem | null;
 }
 
@@ -394,6 +396,8 @@ export interface Backend {
   item(id: ItemId): Promise<TimelineItem | null>;
   /** `node.conversations()`. */
   conversations(): Promise<Conversation[]>;
+  /** `node.set_pinned(scope, pinned)`. */
+  setPinned(scope: Scope, pinned: boolean): Promise<void>;
   /** `node.uploads()`. */
   uploads(): Promise<Upload[]>;
 

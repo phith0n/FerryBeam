@@ -223,6 +223,10 @@ class RustBackend implements FerryBeamBackend {
   );
 
   @override
+  Future<void> setPinned(Scope scope, {required bool pinned}) =>
+      _call((n) => n.setPinned(scope: scopeToCore(scope), pinned: pinned));
+
+  @override
   Future<List<Upload>> uploads() => _call(
     (n) async => [for (final u in await n.uploads()) uploadFromCore(u)],
   );

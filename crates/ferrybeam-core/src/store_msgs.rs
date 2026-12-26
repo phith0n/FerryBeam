@@ -24,6 +24,10 @@ pub(crate) const RETRACT_TTL_MS: u64 = 60 * 24 * 3600 * 1000;
 /// Kinds shown in the timeline (texts and files).
 const VISIBLE: &str = "(1, 2)";
 
+/// The setting that holds the pinned conversations: `all` and device ids,
+/// separated by commas.
+const PINNED_KEY: &str = "pinned_conversations";
+
 /// The answer to the sender of a message on a direct connection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verdict {
@@ -1274,6 +1278,31 @@ impl Store {
         Ok(Some(rows.collect::<rusqlite::Result<Vec<_>>>()?))
     }
 
+    /// Pins or unpins a conversation (see [`crate::Node::set_pinned`]).
+    pub fn set_pinned(&self, scope: &Scope, pinned: bool) -> Result<()> {
+        let conn = self.lock()?;
+        if let (Scope::With(device), true) = (scope, pinned) {
+            if *device == self.me || !active_set(&conn)?.contains(device) {
+                return Err(Error::NotMember);
+            }
+        }
+        let name = pin_name(scope).ok_or_else(|| {
+            Error::InvalidArgument("only a conversation of the list can be pinned".into())
+        })?;
+        let mut pins = pins(&conn)?;
+        let changed = if pinned {
+            pins.insert(name)
+        } else {
+            pins.remove(&name)
+        };
+        if !changed {
+            return Ok(());
+        }
+        let value = pins.into_iter().collect::<Vec<_>>().join(",");
+        let value = Some(value.as_str()).filter(|v| !v.is_empty());
+        write_setting(&conn, PINNED_KEY, value)
+    }
+
     /// The conversation list in display order (see
     /// [`crate::Node::conversations`]).
     pub fn conversations(&self) -> Result<Vec<Conversation>> {
@@ -1288,6 +1317,8 @@ impl Store {
         };
         let conn = self.lock()?;
         let names = member_names(&conn)?;
+        let pins = pins(&conn)?;
+        let is_pinned = |scope: &Scope| pin_name(scope).is_some_and(|n| pins.contains(&n));
         let mut others = active_set(&conn)?;
         others.remove(&self.me);
         let mut devices: BTreeSet<DeviceId> = others.clone();
@@ -1319,17 +1350,20 @@ impl Store {
                 name: String::new(),
                 platform: None,
                 is_member: true,
+                pinned: is_pinned(&Scope::All),
                 last: all_last,
             });
         }
         for device in devices {
             let scope = Scope::With(device);
+            let is_member = others.contains(&device);
             out.push(Conversation {
                 last: last_of(&scope)?,
                 scope,
                 name: name_of(&names, &device),
                 platform: platform_of(&names, &device),
-                is_member: others.contains(&device),
+                is_member,
+                pinned: is_member && is_pinned(&scope),
             });
         }
         out.sort_by_cached_key(|c| {
@@ -1345,10 +1379,32 @@ impl Store {
                 _ => None,
             };
             // Reversed: newest first, and `None` last.
-            (group, Reverse(last), Reverse(joined), c.name.to_lowercase())
+            (
+                !c.pinned,
+                group,
+                Reverse(last),
+                Reverse(joined),
+                c.name.to_lowercase(),
+            )
         });
         Ok(out)
     }
+}
+
+/// How a conversation is written in [`PINNED_KEY`]; `None` for what is not
+/// a conversation of the list.
+fn pin_name(scope: &Scope) -> Option<String> {
+    match scope {
+        Scope::Everything => None,
+        Scope::All => Some("all".into()),
+        Scope::With(device) => Some(device.to_string()),
+    }
+}
+
+fn pins(conn: &Connection) -> Result<BTreeSet<String>> {
+    let value = read_setting(conn, PINNED_KEY)?.unwrap_or_default();
+    let names = value.split(',').filter(|n| !n.is_empty());
+    Ok(names.map(str::to_owned).collect())
 }
 
 /// The text or file message `id`, held here (`NotFound` otherwise).

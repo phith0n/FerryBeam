@@ -1027,26 +1027,12 @@ impl Store {
 
     /// Reads a setting.
     pub fn setting(&self, key: &str) -> Result<Option<String>> {
-        let conn = self.lock()?;
-        conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| {
-            r.get(0)
-        })
-        .optional()
-        .map_err(Into::into)
+        read_setting(&*self.lock()?, key)
     }
 
     /// Writes (`Some`) or clears (`None`) a setting.
     pub fn set_setting(&self, key: &str, value: Option<&str>) -> Result<()> {
-        let conn = self.lock()?;
-        match value {
-            Some(v) => conn.execute(
-                "INSERT INTO settings (key, value) VALUES (?1, ?2) \
-                 ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-                params![key, v],
-            )?,
-            None => conn.execute("DELETE FROM settings WHERE key = ?1", [key])?,
-        };
-        Ok(())
+        write_setting(&*self.lock()?, key, value)
     }
 
     // ------------------------------------------------------------ addresses
@@ -1331,6 +1317,26 @@ fn active_set(conn: &Connection) -> Result<BTreeSet<DeviceId>> {
         conn,
         "SELECT subject FROM roster WHERE current = 1 AND status = 1",
     )
+}
+
+fn read_setting(conn: &Connection, key: &str) -> Result<Option<String>> {
+    conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| {
+        r.get(0)
+    })
+    .optional()
+    .map_err(Into::into)
+}
+
+fn write_setting(conn: &Connection, key: &str, value: Option<&str>) -> Result<()> {
+    match value {
+        Some(v) => conn.execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2) \
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            params![key, v],
+        )?,
+        None => conn.execute("DELETE FROM settings WHERE key = ?1", [key])?,
+    };
+    Ok(())
 }
 
 /// The devices the roster lists as removed.

@@ -210,6 +210,8 @@ pub struct FbConversation {
     pub platform: Option<String>,
     /// The device is a member now (always true for `All`).
     pub is_member: bool,
+    /// Pinned to the top on this device.
+    pub pinned: bool,
     pub last: Option<FbItem>,
 }
 
@@ -504,6 +506,7 @@ fn conversation(c: core::Conversation) -> FbConversation {
         name: c.name,
         platform: c.platform.map(|p| p.as_str().to_string()),
         is_member: c.is_member,
+        pinned: c.pinned,
         last: c.last.map(item),
     }
 }
@@ -1044,7 +1047,7 @@ impl FbNode {
         Ok(items.into_iter().map(item).collect())
     }
 
-    /// The conversation list, most recent first.
+    /// The conversation list, in the order to show it.
     pub fn conversations(&self) -> Result<Vec<FbConversation>, FbError> {
         Ok(self
             .node
@@ -1052,6 +1055,12 @@ impl FbNode {
             .into_iter()
             .map(conversation)
             .collect())
+    }
+
+    /// Pins a conversation to the top of the list on this device, or
+    /// unpins it.
+    pub fn set_pinned(&self, scope: FbScope, pinned: bool) -> Result<(), FbError> {
+        Ok(self.node.set_pinned(scope_in(scope)?, pinned)?)
     }
 
     pub fn item(&self, id: FbItemId) -> Result<Option<FbItem>, FbError> {

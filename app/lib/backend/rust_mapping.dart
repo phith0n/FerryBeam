@@ -201,6 +201,7 @@ Conversation conversationFromCore(
   name: c.name,
   platform: _platformOrNull(c.platform),
   isMember: c.isMember,
+  pinned: c.pinned,
   last: c.last == null ? null : (item ?? itemFromCore)(c.last!),
 );
 

@@ -1284,6 +1284,15 @@ class L10nEn extends L10n {
   String get conversationRemoved => 'Removed';
 
   @override
+  String get conversationPin => 'Pin';
+
+  @override
+  String get conversationUnpin => 'Unpin';
+
+  @override
+  String get conversationPinned => 'Pinned';
+
+  @override
   String summaryFrom(String device, String text) {
     return '$device: $text';
   }
