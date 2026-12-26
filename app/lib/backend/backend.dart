@@ -96,6 +96,10 @@ abstract interface class FerryBeamBackend {
   /// a member or has messages here, in the order to show them.
   Future<List<Conversation>> conversations();
 
+  /// `node.set_pinned(scope, pinned)`: pins a conversation to the top of
+  /// [conversations] on this device, or unpins it.
+  Future<void> setPinned(Scope scope, {required bool pinned});
+
   /// `node.uploads()`: files this device is serving right now.
   Future<List<Upload>> uploads();
 

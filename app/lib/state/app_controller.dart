@@ -1071,6 +1071,13 @@ class AppController extends ChangeNotifier {
   /// Deletes the message on this device only.
   Future<void> delete(ItemId id) => backend.delete(id);
 
+  /// Pins the conversation [scope] to the top of the list on this device,
+  /// or unpins it.
+  Future<void> setPinned(Scope scope, {required bool pinned}) async {
+    await backend.setPinned(scope, pinned: pinned);
+    await _reloadConversations();
+  }
+
   /// Deletes, on this device only, every message of the conversation
   /// [scope] (the files kept for them too), and closes it if it is open.
   /// Offered for a device that has left: once its conversation is empty it

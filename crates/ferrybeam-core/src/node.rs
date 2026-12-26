@@ -1323,10 +1323,11 @@ impl Node {
     /// a member now or has messages with this one.
     ///
     /// The order is the one to show, wherever the user picks a conversation
-    /// or whom to send to: conversations with messages, newest message
-    /// first; members without messages, last joined first; "all devices"
-    /// without messages; devices that are not members any more, newest
-    /// message first.
+    /// or whom to send to: pinned conversations before the others
+    /// ([`Node::set_pinned`]), and in each of the two parts conversations
+    /// with messages, newest message first; members without messages, last
+    /// joined first; "all devices" without messages; devices that are not
+    /// members any more, newest message first.
     pub fn conversations(&self) -> Result<Vec<Conversation>> {
         let mut list = self.inner.store.conversations()?;
         for conversation in &mut list {
@@ -1335,6 +1336,15 @@ impl Node {
             }
         }
         Ok(list)
+    }
+
+    /// Pins a conversation (`All` or `With(device)`) to the top of
+    /// [`Node::conversations`], or unpins it. Kept on this device only.
+    /// Nothing happens when it is so already. Errors: `NotMember` (pinning
+    /// a device that is not another member), `InvalidArgument`
+    /// (`Everything`).
+    pub fn set_pinned(&self, scope: Scope, pinned: bool) -> Result<()> {
+        self.inner.store.set_pinned(&scope, pinned)
     }
 
     /// Reads one timeline item. `None` when unknown or deleted.

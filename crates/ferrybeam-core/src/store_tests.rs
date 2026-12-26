@@ -1115,6 +1115,65 @@ fn conversations_come_in_display_order() {
     assert_eq!(order(), vec![all, c_, d_, b_]);
 }
 
+/// Pinned conversations go first, in the same order among themselves.
+#[test]
+fn pinned_conversations_come_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("t.db");
+    let (sk, b, c, d) = (SecretKey::generate(), dev("b"), dev("c"), dev("d"));
+    let id = DeviceId::from(sk.public());
+    let open = || Dev {
+        sk: sk.clone(),
+        id,
+        store: Store::open(&path, id).unwrap(),
+    };
+    let a = open();
+    a.store.init_profile(&sk, "a", Platform::Cli).unwrap();
+    for joiner in [&b, &c, &d] {
+        joiner.join(&a);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let order = |a: &Dev| -> Vec<(Scope, bool)> {
+        let list = a.store.conversations().unwrap();
+        list.iter().map(|c| (c.scope, c.pinned)).collect()
+    };
+    let [all, b_, c_, d_] = [
+        Scope::All,
+        Scope::With(b.id),
+        Scope::With(c.id),
+        Scope::With(d.id),
+    ];
+    a.say(SendTo::Devices(vec![c.id]), "to c");
+    a.say(SendTo::Devices(vec![d.id]), "to d");
+    let unpinned = vec![(d_, false), (c_, false), (b_, false), (all, false)];
+    assert_eq!(order(&a), unpinned);
+    // Whatever the order of pinning, and twice is as good as once.
+    for scope in [all, b_, c_, c_] {
+        a.store.set_pinned(&scope, true).unwrap();
+    }
+    let pinned = vec![(c_, true), (b_, true), (all, true), (d_, false)];
+    assert_eq!(order(&a), pinned);
+    a.store.close();
+    let a = open();
+    assert_eq!(order(&a), pinned, "after a restart");
+    // A device that is not a member is not pinned, and stays last.
+    a.remove(&c.id);
+    assert_eq!(
+        order(&a),
+        vec![(b_, true), (all, true), (d_, false), (c_, false)]
+    );
+    assert!(matches!(
+        a.store.set_pinned(&c_, true),
+        Err(Error::NotMember)
+    ));
+    assert!(a.store.set_pinned(&Scope::Everything, true).is_err());
+    c.join(&a);
+    for scope in [all, b_, c_, c_] {
+        a.store.set_pinned(&scope, false).unwrap();
+    }
+    assert_eq!(order(&a), unpinned);
+}
+
 /// Receiving a message moves the clock: a reply sorts after it.
 #[test]
 fn a_reply_sorts_after_what_it_answers() {

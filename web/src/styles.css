@@ -534,6 +534,10 @@ button:disabled {
   border: 0;
   background: transparent;
   text-align: left;
+  /* A long press opens the row's menu, not the browser's selection. */
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 .conv-row:hover {
   background: color-mix(in srgb, var(--ink) 4%, transparent);
@@ -614,6 +618,11 @@ button:disabled {
 }
 .conv-row.left .conv-name,
 .conv-row.left .conv-summary {
+  color: var(--ink-faint);
+}
+.conv-pin {
+  flex: none;
+  align-self: center;
   color: var(--ink-faint);
 }
 .unread-count {

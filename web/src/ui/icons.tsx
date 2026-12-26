@@ -13,6 +13,7 @@ const paths = {
   plus: 'M12 5v14M5 12h14',
   arrowUp: 'M12 19V5M6 11l6-6 6 6',
   arrowDown: 'M12 5v14M6 13l6 6 6-6',
+  pin: 'M9 4h6M10 4v5.5L7 13v1.5h10V13l-3-3.5V4M12 14.5V20',
   back: 'M19 12H5M11 6l-6 6 6 6',
   more: 'M6 12h.01M12 12h.01M18 12h.01',
   close: 'M6 6l12 12M18 6 6 18',

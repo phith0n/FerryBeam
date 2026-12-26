@@ -4,15 +4,17 @@
 // phone.
 
 import type { JSX } from 'preact';
-import { useContext, useEffect, useState } from 'preact/hooks';
+import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 import type { Conversation, TimelineItem } from '../backend/backend';
 import { EVERYTHING, sameScope, scopeKey } from '../backend/model';
 import { displayName, fileKind, formatListTime, imageType, withoutBidiControls } from '../format';
 import { t } from '../i18n';
 import { ConversationView } from './Conversation';
+import { report } from './Entry';
 import { useStore, useWide } from './hooks';
 import { fileIcon, Icon, platformIcon } from './icons';
 import { NavContext } from './nav';
+import { Menu } from './overlays';
 import { routeColor } from './RouteGlyph';
 
 export function Home(): JSX.Element {
@@ -148,18 +150,107 @@ function ListHeader(): JSX.Element {
   );
 }
 
+interface RowMenu {
+  row: HTMLElement;
+  at: { x: number; y: number };
+  conversation: Conversation;
+}
+
 function ConversationList(): JSX.Element {
   const store = useStore();
+  const [menu, setMenu] = useState<RowMenu | null>(null);
   return (
     <nav class="conv-list" aria-label={t.navMessages}>
       {store.conversations.map((c) => (
-        <ConversationRow key={scopeKey(c.scope)} conversation={c} selected={sameScope(c.scope, store.openScope)} />
+        <ConversationRow
+          key={scopeKey(c.scope)}
+          conversation={c}
+          selected={sameScope(c.scope, store.openScope)}
+          onMenu={(row, at) => setMenu({ row, at, conversation: c })}
+        />
       ))}
+      {menu && (
+        <Menu
+          anchor={menu.row}
+          at={menu.at}
+          actions={[
+            {
+              id: 'pin',
+              label: menu.conversation.pinned ? t.conversationUnpin : t.conversationPin,
+              icon: 'pin',
+              run: () => {
+                const { scope, pinned } = menu.conversation;
+                store.setPinned(scope, !pinned).catch(report);
+              },
+            },
+          ]}
+          onClose={(refocus) => {
+            setMenu(null);
+            if (refocus) menu.row.focus();
+          }}
+        />
+      )}
     </nav>
   );
 }
 
-function ConversationRow(props: { conversation: Conversation; selected: boolean }): JSX.Element {
+const LONG_PRESS_MS = 500;
+/** How far a finger may move and still be pressing, in pixels. */
+const PRESS_SLOP = 10;
+
+/**
+ * A right-click or a long press on a row. iPhone and iPad browsers send no
+ * `contextmenu` for a long press, so touches are timed here.
+ */
+function useRowMenu(open: (row: HTMLElement, at: { x: number; y: number }) => void) {
+  const press = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number } | null>(null);
+  /** The menu opened under the finger: lifting it is not a click. */
+  const held = useRef(false);
+  const stop = (): void => {
+    if (press.current) clearTimeout(press.current.timer);
+    press.current = null;
+  };
+  useEffect(() => stop, []);
+  return {
+    /** Whether this click only ends a long press. */
+    endsPress: (): boolean => {
+      const was = held.current;
+      held.current = false;
+      return was;
+    },
+    handlers: {
+      onContextMenu: (e: JSX.TargetedMouseEvent<HTMLButtonElement>): void => {
+        e.preventDefault();
+        stop();
+        if (!held.current) open(e.currentTarget, { x: e.clientX, y: e.clientY });
+      },
+      onPointerDown: (e: JSX.TargetedPointerEvent<HTMLButtonElement>): void => {
+        stop();
+        held.current = false;
+        if (e.pointerType !== 'touch') return;
+        const row = e.currentTarget;
+        const { clientX: x, clientY: y } = e;
+        const timer = setTimeout(() => {
+          held.current = true;
+          open(row, { x, y });
+        }, LONG_PRESS_MS);
+        press.current = { timer, x, y };
+      },
+      onPointerMove: (e: JSX.TargetedPointerEvent<HTMLButtonElement>): void => {
+        const p = press.current;
+        if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) > PRESS_SLOP) stop();
+      },
+      onPointerUp: stop,
+      onPointerCancel: stop,
+    },
+  };
+}
+
+function ConversationRow(props: {
+  conversation: Conversation;
+  selected: boolean;
+  onMenu: (row: HTMLElement, at: { x: number; y: number }) => void;
+}): JSX.Element {
   const store = useStore();
   const { scope, last } = props.conversation;
   const all = scope.kind === 'all';
@@ -170,12 +261,16 @@ function ConversationRow(props: { conversation: Conversation; selected: boolean 
     ? t.allDevices
     : withoutBidiControls(member?.name ?? (props.conversation.name || store.nameOf(id!) || t.removedDevice));
   const unread = store.unreadOf(scope);
+  const menu = useRowMenu(props.onMenu);
   return (
     <button
       type="button"
       class={`conv-row${left ? ' left' : ''}`}
       aria-current={props.selected ? 'true' : undefined}
-      onClick={() => void store.openConversation(scope)}
+      onClick={() => {
+        if (!menu.endsPress()) void store.openConversation(scope);
+      }}
+      {...(left ? {} : menu.handlers)}
     >
       <span class="avatar">
         <Icon name={all ? 'devices' : platformIcon(member?.platform ?? props.conversation.platform)} />
@@ -189,6 +284,9 @@ function ConversationRow(props: { conversation: Conversation; selected: boolean 
         </span>
         <span class="conv-bottom">
           <Summary last={last} all={all} />
+          {props.conversation.pinned && (
+            <Icon class="conv-pin" name="pin" size={14} label={t.conversationPinned} />
+          )}
           {unread > 0 && (
             <span class="unread-count" aria-label={t.unreadCount(unread)}>
               {unread > 99 ? '99+' : unread}

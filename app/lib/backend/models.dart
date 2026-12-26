@@ -429,6 +429,7 @@ class Conversation {
     this.name = '',
     this.platform,
     this.isMember = true,
+    this.pinned = false,
     this.last,
   });
 
@@ -445,6 +446,9 @@ class Conversation {
   /// The device is one of the user's devices now (always true for "All
   /// devices"). A removed device's conversation is read-only.
   final bool isMember;
+
+  /// Pinned to the top on this device; never true for a removed device.
+  final bool pinned;
 
   /// The newest message, if there is one.
   final TimelineItem? last;
