@@ -184,7 +184,6 @@ export function PairingRequestDialog(props: { request: PairingRequestInfo; onDon
 
 // ------------------------------------------------------- device detail
 
-/** One device: what it is, how it is connected; rename (this one) or remove (another). */
 /**
  * Asks before removing the device [id], then removes it and says how it
  * went. [agreed] runs once the user has said yes.
@@ -207,6 +206,7 @@ export async function confirmAndRemoveDevice(
   }
 }
 
+/** One device: what it is, how it is connected; rename (this one) or remove (another). */
 export function DeviceDialog(props: { id: DeviceId; onClose: () => void }): JSX.Element | null {
   const store = useStore();
   const nav = useContext(NavContext);
