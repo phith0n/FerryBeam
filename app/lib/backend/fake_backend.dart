@@ -82,6 +82,9 @@ class FakeBackend implements FerryBeamBackend {
   final _events = StreamController<BackendEvent>.broadcast();
   final _members = <String, Member>{};
 
+  /// When each device joined (the order of [conversations]).
+  final _joined = <String, DateTime>{};
+
   /// Names of every device ever seen, kept after it leaves (the core's
   /// `names` table).
   final _names = <String, String>{};
@@ -467,10 +470,22 @@ class FakeBackend implements FerryBeamBackend {
           last: newest(Scope.withDevice(d)),
         ),
     ];
+    // The core's order (docs/architecture/messaging.md).
+    int group(Conversation c) {
+      if (!c.isMember) return 3;
+      if (c.last != null) return 0;
+      return c.scope.isAllDevices ? 2 : 1;
+    }
+
     list.sort((a, b) {
+      if (group(a) != group(b)) return group(a) - group(b);
       final x = a.last, y = b.last;
-      if (x == null || y == null) return x == null ? (y == null ? 0 : 1) : -1;
-      return ItemId.byTimeline(y.id, x.id);
+      if (x != null && y != null) return ItemId.byTimeline(y.id, x.id);
+      final byJoined = _joined[b.scope.deviceId]!.compareTo(
+        _joined[a.scope.deviceId]!,
+      );
+      if (byJoined != 0) return byJoined;
+      return a.name.toLowerCase().compareTo(b.name.toLowerCase());
     });
     return list;
   }
@@ -1009,7 +1024,11 @@ class FakeBackend implements FerryBeamBackend {
     return stamp;
   }
 
-  void _addMember(DeviceInfo device, PeerConnection connection) {
+  void _addMember(
+    DeviceInfo device,
+    PeerConnection connection, {
+    DateTime? joinedAt,
+  }) {
     _members[device.id] = Member(
       device: device,
       connection: connection,
@@ -1017,6 +1036,7 @@ class FakeBackend implements FerryBeamBackend {
       relayUrl: 'https://relay.ferrybeam.example',
       lastSeen: _clock(),
     );
+    _joined[device.id] = joinedAt ?? _clock();
     _names[device.id] = device.name;
     _platforms[device.id] = device.platform;
   }
@@ -1395,6 +1415,7 @@ class FakeBackend implements FerryBeamBackend {
               : DevicePlatform.android,
         ),
         PeerConnection.direct,
+        joinedAt: now.subtract(const Duration(days: 90)),
       );
     }
     if (hasLaptop) {
@@ -1410,6 +1431,7 @@ class FakeBackend implements FerryBeamBackend {
           platform: DevicePlatform.windows,
         ),
         PeerConnection.relay,
+        joinedAt: now.subtract(const Duration(days: 80)),
       );
     }
     if (hasNas) {
@@ -1425,6 +1447,7 @@ class FakeBackend implements FerryBeamBackend {
           platform: DevicePlatform.cli,
         ),
         PeerConnection.offline,
+        joinedAt: now.subtract(const Duration(days: 60)),
       );
       _members[nasId] = _members[nasId]!.copyWith(
         lastSeen: now.subtract(const Duration(hours: 3, minutes: 12)),
@@ -1444,6 +1467,7 @@ class FakeBackend implements FerryBeamBackend {
           platform: DevicePlatform.web,
         ),
         PeerConnection.relay,
+        joinedAt: now.subtract(const Duration(days: 3)),
       );
     }
 

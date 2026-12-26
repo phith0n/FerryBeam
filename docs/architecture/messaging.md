@@ -293,7 +293,14 @@ delivering, an old envelope replayed) therefore never bring a deleted message ba
 | `With(device)` | Those not sent to "all devices" whose parties include `device`. |
 
 `conversations()` lists the "all devices" conversation (when there are such messages or at least two other
-members), then each other device that is a member or has messages with this one, newest activity first.
+members) and each other device that is a member or has messages with this one. Its order is the display order, and
+every list of whom to talk with or send to shows it as it is:
+
+1. conversations with messages, newest message first;
+2. members without messages, last [joined](membership.md) first;
+3. "all devices", while it has no messages;
+4. devices that are no longer members, newest message first.
+
 `item(id)` reads one item. Each `TimelineItem` lists the recipients with names and, for this device's own
 messages, the delivery state per recipient.
 

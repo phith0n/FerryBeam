@@ -7,7 +7,7 @@
 import { type ComponentChildren, createContext, type JSX } from 'preact';
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { BackendError, type DeliveryState, type FileItem, type TextItem, type TimelineItem } from '../backend/backend';
-import { authorOf, isFile, otherRecipients } from '../backend/model';
+import { authorOf, isFile, otherRecipients, sameScope, withDevice } from '../backend/model';
 import {
   displayName,
   fileKind,
@@ -747,15 +747,18 @@ async function forward(store: AppStore, items: TimelineItem[]): Promise<void> {
   if (targets.length === 1) {
     if (!(await ask({ title: t.forwardConfirm(withoutBidiControls(targets[0].name)), confirm: t.send }))) return;
   } else {
+    // The conversation list's rows, as far as they are on offer.
+    const rows = store.conversations.flatMap(({ scope }) => {
+      if (scope.kind === 'all') return [{ to: targets, label: t.allDevices, icon: 'devices' as const }];
+      const m = targets.find((x) => sameScope(scope, withDevice(x.id)));
+      return m ? [{ to: [m], label: withoutBidiControls(m.name), icon: platformIcon(m.platform) }] : [];
+    });
     const picked = await choose({
       title: t.forwardChoose,
-      choices: [
-        { label: t.allDevices, icon: 'devices' },
-        ...targets.map((m) => ({ label: withoutBidiControls(m.name), icon: platformIcon(m.platform) })),
-      ],
+      choices: rows.map(({ label, icon }) => ({ label, icon })),
     });
     if (picked === null) return;
-    if (picked > 0) to = [targets[picked - 1]];
+    to = rows[picked].to;
   }
   await store.forward(
     items,

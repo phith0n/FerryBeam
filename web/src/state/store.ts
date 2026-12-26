@@ -87,7 +87,7 @@ export class AppStore {
   self: DeviceInfo | null = null;
   circle: Circle | null = null;
 
-  /** The conversation list (the core's order: newest message first). */
+  /** The conversation list, in the core's order. Every list of whom to talk with or send to shows it in this order. */
   conversations: Conversation[] = [];
 
   /** The conversation chosen when the main screen is a list; null while the list shows (phones). */
@@ -257,35 +257,6 @@ export class AppStore {
 
   unreadOf(scope: Scope): number {
     return this.unread.get(scopeKey(scope)) ?? 0;
-  }
-
-  /** The rows of the conversation list: "All devices", members (newest first, then by name), devices that left. */
-  conversationRows(): Conversation[] {
-    const byKey = new Map(this.conversations.map((c) => [scopeKey(c.scope), c]));
-    const newestFirst = (a: Conversation, b: Conversation): number => {
-      if (!a.last && !b.last) return a.name.localeCompare(b.name);
-      if (!a.last || !b.last) return a.last ? -1 : 1;
-      return compareItemIds(b.last.id, a.last.id);
-    };
-    const members = this.others
-      .map(
-        (m): Conversation =>
-          byKey.get(scopeKey(withDevice(m.id))) ?? {
-            scope: withDevice(m.id),
-            name: m.name,
-            platform: m.platform,
-            is_member: true,
-            last: null,
-          },
-      )
-      .sort(newestFirst);
-    const ids = new Set(this.others.map((m) => m.id));
-    const left = this.conversations
-      .filter((c) => c.scope.kind === 'with' && !ids.has(c.scope.device) && c.last)
-      .map((c) => ({ ...c, is_member: false }))
-      .sort(newestFirst);
-    const all = byKey.get('all') ?? { scope: ALL_DEVICES, name: '', platform: null, is_member: true, last: null };
-    return [all, ...members, ...left];
   }
 
   /** Bytes per second of a running download, 0 when unknown. */
@@ -519,14 +490,14 @@ export class AppStore {
     } catch {
       return;
     }
+    // Read before anything is shown: the lists take their rows from the conversations.
+    await this.reloadConversations();
     this.notify();
     // A device added or removed can turn the main screen into a list, or back.
     if (this.listMode !== this.wasList) {
       this.wasList = this.listMode;
       if (!this.listMode) this.openScope = null;
       this.markDirty(null);
-    } else {
-      await this.reloadConversations();
     }
   }
 

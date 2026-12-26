@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Deleting a message from this device now asks first.
 - You can now select several messages to delete or forward them together.
+- "All Devices" is no longer pinned to the top of the conversation list; it is ordered with your devices by latest message.
 
 ### Fixed
 

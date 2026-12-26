@@ -419,6 +419,23 @@ impl Roster {
         self.about(device).max_by_key(|r| r.rank())
     }
 
+    /// When `device` joined (Unix milliseconds): the earliest "present"
+    /// record about it since it was last removed. Not the newest one: a
+    /// device gets another with every pairing it takes part in. For
+    /// display only: a removal whose record was replaced (its writer paired
+    /// the device again before the device heard of it) does not count.
+    pub fn joined_ms(&self, device: &DeviceId) -> Option<u64> {
+        let removed = self
+            .about(device)
+            .filter(|r| r.status == Status::Removed)
+            .map(Record::rank)
+            .max();
+        self.about(device)
+            .filter(|r| r.status == Status::Present && Some(r.rank()) > removed)
+            .map(|r| physical_ms(r.stamp))
+            .min()
+    }
+
     /// Every record about `device` (one per writer).
     fn about(&self, device: &DeviceId) -> impl Iterator<Item = &Record> {
         let first = DeviceId::from_bytes([0; 32]);
@@ -1006,6 +1023,41 @@ mod tests {
         meet(&mut b, &mut c, T0 + 8);
         for x in [&a, &b, &c, &d] {
             assert_eq!(x.roster.members().len(), 3);
+        }
+    }
+
+    #[test]
+    fn the_join_time_is_the_earliest_since_the_last_removal() {
+        let (mut a, mut b, mut c) = (dev("a"), dev("b"), dev("c"));
+        assert_eq!(a.roster.joined_ms(&a.id), None);
+        assert_eq!(a.roster.joined_ms(&b.id), None);
+        pair(&mut b, &mut a, T0);
+        assert_eq!(a.roster.joined_ms(&b.id), Some(T0));
+        assert_eq!(b.roster.joined_ms(&a.id), Some(T0));
+
+        // B shows the code C uses: C writes a newer record about B, which
+        // joined no later for it.
+        pair(&mut c, &mut b, T0 + 100);
+        meet(&mut a, &mut b, T0 + 101);
+        assert_eq!(a.roster.record(&b.id).map(|r| r.writer), Some(c.id));
+        for d in [&a, &b, &c] {
+            assert_eq!(d.roster.joined_ms(&b.id), Some(T0));
+            assert_eq!(d.roster.joined_ms(&c.id), Some(T0 + 100));
+        }
+
+        // Removed: no time. Paired again: the new time, although C's record
+        // from before the removal is still there.
+        assert!(a.roster.remove(&a.key, &b.id, T0 + 200).is_some());
+        assert_eq!(a.roster.joined_ms(&b.id), None);
+        meet(&mut a, &mut b, T0 + 201);
+        pair(&mut b, &mut a, T0 + 300);
+        assert!(a
+            .roster
+            .about(&b.id)
+            .any(|r| r.writer == c.id && r.status == Status::Present));
+        meet(&mut a, &mut c, T0 + 301);
+        for d in [&a, &b, &c] {
+            assert_eq!(d.roster.joined_ms(&b.id), Some(T0 + 300));
         }
     }
 

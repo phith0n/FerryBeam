@@ -8,6 +8,8 @@
 //! never stored again, however often it arrives. A retraction that arrives
 //! before its target waits in `retracts`.
 
+use std::cmp::Reverse;
+
 use super::*;
 use crate::{
     msg::{Msg, MsgBody, MsgKind, MAX_RECIPIENTS},
@@ -1272,10 +1274,18 @@ impl Store {
         Ok(Some(rows.collect::<rusqlite::Result<Vec<_>>>()?))
     }
 
-    /// The conversation list: "all devices" (when there are messages to all
-    /// devices or at least two other members), then every other device that
-    /// is a member or has messages with this one, most recent first.
+    /// The conversation list in display order (see
+    /// [`crate::Node::conversations`]).
     pub fn conversations(&self) -> Result<Vec<Conversation>> {
+        // Read first and let go of: the roster is locked before the
+        // database, never after it.
+        let joined: BTreeMap<DeviceId, u64> = {
+            let roster = self.roster();
+            let members = roster.members().into_iter();
+            members
+                .filter_map(|d| Some((d, roster.joined_ms(&d)?)))
+                .collect()
+        };
         let conn = self.lock()?;
         let names = member_names(&conn)?;
         let mut others = active_set(&conn)?;
@@ -1322,11 +1332,20 @@ impl Store {
                 is_member: others.contains(&device),
             });
         }
-        out.sort_by(|a, b| {
-            let key = |c: &Conversation| c.last.as_ref().map(|i| (i.hlc, i.id.author));
-            key(b)
-                .cmp(&key(a))
-                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        out.sort_by_cached_key(|c| {
+            let group = match (c.is_member, &c.last, c.scope) {
+                (true, Some(_), _) => 0,
+                (true, None, Scope::With(_)) => 1,
+                (true, None, _) => 2,
+                (false, ..) => 3,
+            };
+            let last = c.last.as_ref().map(|i| (i.hlc, i.id.author));
+            let joined = match &c.scope {
+                Scope::With(device) => joined.get(device),
+                _ => None,
+            };
+            // Reversed: newest first, and `None` last.
+            (group, Reverse(last), Reverse(joined), c.name.to_lowercase())
         });
         Ok(out)
     }

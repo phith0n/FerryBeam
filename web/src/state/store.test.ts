@@ -65,8 +65,17 @@ describe('AppStore', () => {
     expect(store.targetFor(withDevice(phone.id))).toEqual({ kind: 'devices', devices: [phone.id] });
     await store.removeMember(phone.id);
     expect(store.targetFor(withDevice(phone.id))).toBeNull();
-    const left = store.conversationRows().find((c) => c.scope.kind === 'with' && c.scope.device === phone.id);
-    expect(left?.is_member).toBe(false);
+    expect(store.conversations.at(-1)).toMatchObject({ scope: withDevice(phone.id), is_member: false });
+  });
+
+  it('lists a device that joins, in the order the backend gives', async () => {
+    const { store, fake } = await started();
+    expect(store.conversations).toHaveLength(4);
+    fake.controls.pairingRequest();
+    await until(() => store.pairingRequests.length === 1);
+    await store.respondPairing(store.pairingRequests[0], true);
+    await until(() => store.conversations.length === 5);
+    expect(store.conversations).toEqual(await fake.conversations());
   });
 
   it('answers a join request once', async () => {

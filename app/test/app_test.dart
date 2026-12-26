@@ -115,7 +115,7 @@ Future<Harness> pumpApp(
   await tester.pump();
   expect(failed, isFalse);
   expect(controller.ready, isTrue);
-  // A wide window opens "All devices" beside the list.
+  // A wide window opens the first conversation beside the list.
   await tester.pump();
   await tester.pump();
   final h = Harness(backend, controller, platform);
@@ -146,8 +146,8 @@ Matcher _picked(bool on) => isSemantics(
 
 void main() {
   group('main screen', () {
-    testWidgets('several devices: a list of conversations, "All devices" '
-        'first', (tester) async {
+    testWidgets('several devices: a list of conversations, newest '
+        'message first', (tester) async {
       final h = await pumpApp(
         tester,
         size: const Size(420, 900),
@@ -158,12 +158,12 @@ void main() {
       // and the laptop are reachable, the home server is not).
       expect(find.text('Messages'), findsWidgets);
       expect(find.text('2 devices online'), findsOneWidget);
-      // "All devices" on top, then the devices, newest message first.
+      // "All devices" has its place among the devices.
       final ys = [
         for (final key in [
-          'conversation-all',
           'conversation-${FakeBackend.phoneId}',
           'conversation-${FakeBackend.laptopId}',
+          'conversation-all',
           'conversation-${FakeBackend.nasId}',
         ])
           tester.getTopLeft(find.byKey(ValueKey(key))).dy,
@@ -579,8 +579,11 @@ void main() {
     testWidgets('files dropped on a conversation wait in its send box', (
       tester,
     ) async {
-      final h = await pumpApp(tester, size: const Size(1200, 2400));
-      // "All devices" is open beside the list.
+      final h = await pumpApp(
+        tester,
+        size: const Size(1200, 2400),
+        open: Scope.allDevices,
+      );
       h.platform.simulateHover!(true);
       await tester.pump();
       expect(find.text('Drop to add files'), findsOneWidget);
@@ -3868,8 +3871,11 @@ void main() {
 
     testWidgets('to all devices: "Delivered 2/3", a tap shows each device; '
         'a file shows each download', (tester) async {
-      final h = await pumpApp(tester, size: const Size(1200, 2400));
-      expect(h.controller.openScope, Scope.allDevices);
+      final h = await pumpApp(
+        tester,
+        size: const Size(1200, 2400),
+        open: Scope.allDevices,
+      );
       // The seeded message: the phone and the laptop have it, the home
       // server's copy waits in its mailbox.
       final ferry = textBy(h, FakeBackend.selfId);
@@ -5184,7 +5190,11 @@ void main() {
 
     testWidgets('a copied picture is staged, then handed over when sent, and '
         'can be saved and found like a received one', (tester) async {
-      final h = await pumpApp(tester, size: const Size(1200, 2400));
+      final h = await pumpApp(
+        tester,
+        size: const Size(1200, 2400),
+        open: Scope.allDevices,
+      );
       h.platform.clipboard = pastedPicture;
       await tester.tap(find.byType(TextField));
       await tester.pump();
@@ -5271,7 +5281,7 @@ void main() {
 
     testWidgets('a picture left in the box is deleted when another '
         'conversation opens', (tester) async {
-      final h = await pumpApp(tester);
+      final h = await pumpApp(tester, open: Scope.allDevices);
       h.platform.clipboard = pastedPicture;
       await tester.tap(find.byType(TextField));
       await tester.pump();
@@ -5425,7 +5435,14 @@ void main() {
           rect.right <= screen.width;
     }
 
-    /// Twelve more devices, 15 in all; the last one is the one used last.
+    /// The last device of the list.
+    String lastDevice(Harness h) => h.controller.conversations
+        .lastWhere((c) => c.scope.deviceId != null)
+        .scope
+        .deviceId!;
+
+    /// Twelve more devices, 15 in all; the last one in the list is the one
+    /// used last.
     Future<String> manyDevices(WidgetTester tester, Harness h) async {
       for (var i = 1; i <= 12; i++) {
         h.backend.simulatePaired(
@@ -5436,7 +5453,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(h.controller.others, hasLength(15));
-      final far = h.controller.others.last.device.id;
+      final far = lastDevice(h);
       h.controller.lastTarget = Scope.withDevice(far);
       return far;
     }
@@ -5453,17 +5470,16 @@ void main() {
       final h = await pumpApp(tester, desktop: false, size: small);
       for (var i = 1; i <= 12; i++) {
         h.backend.simulatePaired(
-          name: i == 12
-              ? 'A tablet with a really long name that does not fit'
+          name: i == 1
+              ? 'Tablet with a really long name that does not fit'
               : 'Tablet $i',
           platform: DevicePlatform.android,
         );
       }
       await tester.pump();
       await tester.pump();
-      final others = h.controller.others;
-      expect(others, hasLength(15));
-      final far = others.last.device.id;
+      expect(h.controller.others, hasLength(15));
+      final far = lastDevice(h);
       h.backend.simulatePeerState(far, PeerConnection.relay);
       await tester.pump();
       h.controller.lastTarget = Scope.withDevice(far);
@@ -5498,7 +5514,7 @@ void main() {
         find.descendant(
           of: farRow,
           matching: find.text(
-            'A tablet with a really long name that does not fit',
+            'Tablet with a really long name that does not fit',
           ),
         ),
       );
@@ -6032,8 +6048,8 @@ void main() {
       // Two other devices are left: still a list, the laptop at the end.
       final ys = [
         for (final key in [
-          'conversation-all',
           'conversation-${FakeBackend.phoneId}',
+          'conversation-all',
           'conversation-${FakeBackend.nasId}',
           'conversation-${FakeBackend.laptopId}',
         ])

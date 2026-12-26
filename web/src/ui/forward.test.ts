@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DeviceId, FileItem, FileState, SendTo, TimelineItem } from '../backend/backend';
 import { FakeBackend } from '../backend/fake';
+import { t } from '../i18n';
 import { AppStore } from '../state/store';
 import { entryActions, pictureGroupActions } from './Entry';
 import { ask, choose, toast } from './overlays';
@@ -76,8 +77,15 @@ describe('Forward', () => {
     const { store, ids, forwardFiles } = await started();
     const item = message(store, ids[0], [], { state: 'done' });
     const targets: SendTo[] = [];
-    for (const pick of [0, 2]) {
-      vi.mocked(choose).mockResolvedValueOnce(pick);
+    // The conversation list's order, whatever it is.
+    store.conversations.reverse();
+    const nameOf = (id: DeviceId): string => store.member(id)!.name;
+    const offered = store.conversations.map((c) => c.name || t.allDevices).filter((name) => name !== nameOf(ids[0]));
+    for (const pick of [t.allDevices, nameOf(ids[2])]) {
+      vi.mocked(choose).mockImplementationOnce(async ({ choices }) => {
+        expect(choices.map((c) => c.label)).toEqual(offered);
+        return offered.indexOf(pick);
+      });
       action(store, item)!.run();
       await vi.waitFor(() => expect(forwardFiles).toHaveBeenCalledTimes(targets.length + 1));
       expect(forwardFiles.mock.lastCall![0]).toEqual([item.id]);

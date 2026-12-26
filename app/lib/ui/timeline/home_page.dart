@@ -13,8 +13,8 @@ import 'timeline_page.dart';
 ///
 /// * One other device (or none yet): the conversation with it, nothing to
 ///   choose.
-/// * Two or more: the list of conversations ("All devices" first, then one
-///   per device). On a phone a tap pushes the conversation over the list
+/// * Two or more: the list of conversations ("All devices" and one per
+///   device). On a phone a tap pushes the conversation over the list
 ///   (back, or a swipe from the left edge on iOS, returns); on a wide window
 ///   the list is on the left and the chosen conversation on the right.
 ///
@@ -89,13 +89,16 @@ class _HomePageState extends State<HomePage> {
     } else if (context.isWide) {
       final open = app.openScope;
       if (open == null && !_choosing) {
-        // Something is always open beside the list: its first row ("All
-        // devices", or the one other device when that row is not shown).
+        // Something is always open beside the list: its first row.
         _choosing = true;
         WidgetsBinding.instance.addPostFrameCallback((_) {
           _choosing = false;
-          if (mounted && app.listMode && app.openScope == null) {
-            app.openConversation(conversationRows(app).first.scope);
+          final first = app.conversations.firstOrNull;
+          if (mounted &&
+              app.listMode &&
+              app.openScope == null &&
+              first != null) {
+            app.openConversation(first.scope);
           }
         });
       }

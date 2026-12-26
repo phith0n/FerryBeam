@@ -1080,6 +1080,41 @@ fn timeline_scopes_and_conversations() {
     assert!(list.iter().any(|x| x.scope == Scope::All));
 }
 
+/// The order of the conversation list.
+#[test]
+fn conversations_come_in_display_order() {
+    let (a, b, c, d) = (dev("a"), dev("b"), dev("c"), dev("d"));
+    for joiner in [&b, &c, &d] {
+        joiner.join(&a);
+        // The next one joins at a later time.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let order = || -> Vec<Scope> {
+        let list = a.store.conversations().unwrap();
+        list.iter().map(|c| c.scope).collect()
+    };
+    let [all, b_, c_, d_] = [
+        Scope::All,
+        Scope::With(b.id),
+        Scope::With(c.id),
+        Scope::With(d.id),
+    ];
+    // No messages: last joined first, then "all devices".
+    assert_eq!(order(), vec![d_, c_, b_, all]);
+    // Conversations with messages go first, newest message first.
+    a.say(SendTo::Devices(vec![b.id]), "to b");
+    assert_eq!(order(), vec![b_, d_, c_, all]);
+    a.say(SendTo::Devices(vec![c.id]), "to c");
+    assert_eq!(order(), vec![c_, b_, d_, all]);
+    a.say(SendTo::All, "to all");
+    assert_eq!(order(), vec![all, c_, b_, d_]);
+    // A removed device goes last, however new its messages are.
+    a.say(SendTo::Devices(vec![b.id]), "to b again");
+    assert_eq!(order(), vec![b_, all, c_, d_]);
+    a.remove(&b.id);
+    assert_eq!(order(), vec![all, c_, d_, b_]);
+}
+
 /// Receiving a message moves the clock: a reply sorts after it.
 #[test]
 fn a_reply_sorts_after_what_it_answers() {

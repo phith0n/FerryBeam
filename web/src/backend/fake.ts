@@ -85,6 +85,8 @@ interface FakeMember {
   name: string;
   platform: Platform;
   state: ConnState;
+  /** When it joined (the order of `conversations`). */
+  joined: number;
 }
 
 interface Task {
@@ -258,7 +260,7 @@ export class FakeBackend implements Backend {
     if (this.started) return;
     this.started = true;
     if (!this.self) {
-      this.self = { id: randomHex(64), name: options.device_name, platform: 'web', state: 'offline' };
+      this.self = { id: randomHex(64), name: options.device_name, platform: 'web', state: 'offline', joined: Date.now() };
       if (this.scenario === 'paired') this.seed();
     }
   }
@@ -285,15 +287,15 @@ export class FakeBackend implements Backend {
 
   private seed(): void {
     const self = this.self!;
-    const phone: FakeMember = { id: randomHex(64), name: 'Pixel 8', platform: 'android', state: 'relay' };
-    const mac: FakeMember = { id: randomHex(64), name: 'MacBook Air', platform: 'macos', state: 'relay' };
-    const pc: FakeMember = { id: randomHex(64), name: 'Home PC', platform: 'windows', state: 'offline' };
-    for (const m of [phone, mac, pc]) this.members.set(m.id, m);
-    if (!this.seedHistory) return;
-
     const now = Date.now();
     const hour = 3600_000;
     const day = 24 * hour;
+    const phone: FakeMember = { id: randomHex(64), name: 'Pixel 8', platform: 'android', state: 'relay', joined: now - 60 * day };
+    const mac: FakeMember = { id: randomHex(64), name: 'MacBook Air', platform: 'macos', state: 'relay', joined: now - 90 * day };
+    const pc: FakeMember = { id: randomHex(64), name: 'Home PC', platform: 'windows', state: 'offline', joined: now - 30 * day };
+    for (const m of [phone, mac, pc]) this.members.set(m.id, m);
+    if (!this.seedHistory) return;
+
     const text = (from: FakeMember | null, body: string, at: number, toAll = false): void => {
       const author = from?.id ?? self.id;
       const s = this.stamp(author, at);
@@ -442,7 +444,7 @@ export class FakeBackend implements Backend {
   }
 
   private join(who: { name: string; platform: Platform }): FakeMember {
-    const m: FakeMember = { id: randomHex(64), name: who.name, platform: who.platform, state: 'relay' };
+    const m: FakeMember = { id: randomHex(64), name: who.name, platform: who.platform, state: 'relay', joined: Date.now() };
     this.members.set(m.id, m);
     this.emit({ event: 'paired', device: m.id, name: m.name });
     this.emit({ event: 'circle_changed' });
@@ -669,10 +671,10 @@ export class FakeBackend implements Backend {
       }
       return best ? this.present(best) : null;
     };
-    const out: Conversation[] = [];
+    const rows: Conversation[] = [];
     const allLast = newest({ kind: 'all' });
     if (allLast || this.members.size >= 2) {
-      out.push({ scope: { kind: 'all' }, name: '', platform: null, is_member: true, last: allLast });
+      rows.push({ scope: { kind: 'all' }, name: '', platform: null, is_member: true, last: allLast });
     }
     const devices = new Set<DeviceId>(this.members.keys());
     for (const i of this.items.values()) {
@@ -681,18 +683,19 @@ export class FakeBackend implements Backend {
       if (a !== self.id) devices.add(a);
       else for (const r of i.recipients) if (!r.is_self) devices.add(r.device);
     }
-    const rows: Conversation[] = [];
     for (const d of devices) {
       const scope: Scope = { kind: 'with', device: d };
       const n = this.nameOf(d);
       rows.push({ scope, name: n.name, platform: n.platform, is_member: this.members.has(d), last: newest(scope) });
     }
-    rows.sort((a, b) => {
+    // The core's order (docs/architecture/messaging.md).
+    const group = (c: Conversation): number => (!c.is_member ? 3 : c.last ? 0 : c.scope.kind === 'all' ? 2 : 1);
+    const joined = (c: Conversation): number => (c.scope.kind === 'with' && this.members.get(c.scope.device)?.joined) || 0;
+    return rows.sort((a, b) => {
+      if (group(a) !== group(b)) return group(a) - group(b);
       if (a.last && b.last) return compareItemIds(b.last.id, a.last.id);
-      if (a.last || b.last) return a.last ? -1 : 1;
-      return a.name.localeCompare(b.name);
+      return joined(b) - joined(a) || a.name.localeCompare(b.name);
     });
-    return [...out, ...rows];
   }
 
   async uploads(): Promise<Upload[]> {

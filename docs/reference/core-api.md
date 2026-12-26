@@ -583,8 +583,8 @@ placed by when it was sent). `before` is the last item of the previous page (exc
 file. Use it after `timeline_changed { item: Some(id) }`.
 
 `fn conversations(&self) -> Result<Vec<Conversation>>` — the conversation list: "all devices" (when there are messages
-to all devices or at least two other members), then every other device that is a member or shares messages with this
-one; most recent first, devices without messages last by name.
+to all devices or at least two other members) and every other device that is a member or shares messages with this
+one, in the order to show them ([messaging.md](../architecture/messaging.md#conversations-and-queries)).
 
 `fn delete(&self, item: ItemId) -> Result<()>` — deletes a message **on this device only**: its download stops, its
 partial file and the copy FerryBeam keeps are deleted (exported copies and source files outside FerryBeam stay), and it

@@ -410,23 +410,23 @@ class _TargetSheetState extends State<TargetSheet> {
       ),
     );
 
+    // The conversation list's rows, as far as they are on offer.
+    final offered = {for (final m in others) m.device.id: m};
     final rows = [
-      choice(
-        Scope.allDevices,
-        l.allDevices,
-        Text(
-          l.targetDeviceCount(others.length),
-          style: context.text.bodySmall,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-      ),
-      for (final m in others)
-        choice(
-          Scope.withDevice(m.device.id),
-          m.device.name,
-          _RouteStatus(m.connection),
-        ),
+      for (final Conversation(:scope) in app.conversations)
+        if (scope.isAllDevices)
+          choice(
+            scope,
+            l.allDevices,
+            Text(
+              l.targetDeviceCount(others.length),
+              style: context.text.bodySmall,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          )
+        else if (offered[scope.deviceId] case final m?)
+          choice(scope, m.device.name, _RouteStatus(m.connection)),
     ];
     // Lines above and below the list: a row cut off at either one says
     // there is more.

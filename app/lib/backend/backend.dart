@@ -93,7 +93,7 @@ abstract interface class FerryBeamBackend {
 
   /// `node.conversations()`: "All devices" (when there are messages to all
   /// devices or at least two other devices) and every other device that is
-  /// a member or has messages here, newest message first.
+  /// a member or has messages here, in the order to show them.
   Future<List<Conversation>> conversations();
 
   /// `node.uploads()`: files this device is serving right now.
