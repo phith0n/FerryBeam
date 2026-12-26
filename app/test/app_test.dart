@@ -5435,7 +5435,14 @@ void main() {
           rect.right <= screen.width;
     }
 
-    /// Twelve more devices, 15 in all; the last one is the one used last.
+    /// The last device of the list.
+    String lastDevice(Harness h) => h.controller.conversations
+        .lastWhere((c) => c.scope.deviceId != null)
+        .scope
+        .deviceId!;
+
+    /// Twelve more devices, 15 in all; the last one in the list is the one
+    /// used last.
     Future<String> manyDevices(WidgetTester tester, Harness h) async {
       for (var i = 1; i <= 12; i++) {
         h.backend.simulatePaired(
@@ -5446,7 +5453,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(h.controller.others, hasLength(15));
-      final far = h.controller.others.last.device.id;
+      final far = lastDevice(h);
       h.controller.lastTarget = Scope.withDevice(far);
       return far;
     }
@@ -5463,17 +5470,16 @@ void main() {
       final h = await pumpApp(tester, desktop: false, size: small);
       for (var i = 1; i <= 12; i++) {
         h.backend.simulatePaired(
-          name: i == 12
-              ? 'A tablet with a really long name that does not fit'
+          name: i == 1
+              ? 'Tablet with a really long name that does not fit'
               : 'Tablet $i',
           platform: DevicePlatform.android,
         );
       }
       await tester.pump();
       await tester.pump();
-      final others = h.controller.others;
-      expect(others, hasLength(15));
-      final far = others.last.device.id;
+      expect(h.controller.others, hasLength(15));
+      final far = lastDevice(h);
       h.backend.simulatePeerState(far, PeerConnection.relay);
       await tester.pump();
       h.controller.lastTarget = Scope.withDevice(far);
@@ -5508,7 +5514,7 @@ void main() {
         find.descendant(
           of: farRow,
           matching: find.text(
-            'A tablet with a really long name that does not fit',
+            'Tablet with a really long name that does not fit',
           ),
         ),
       );

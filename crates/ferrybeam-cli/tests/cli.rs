@@ -257,7 +257,6 @@ fn json_shapes_one_shot() {
             "id",
             "in_sync",
             "is_self",
-            "joined_ms",
             "name",
             "platform",
             "relay_url",

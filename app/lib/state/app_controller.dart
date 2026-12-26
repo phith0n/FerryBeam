@@ -176,7 +176,8 @@ class AppController extends ChangeNotifier {
   List<TimelineItem> items = const [];
   bool hasOlder = false;
 
-  /// The conversation list (the core's order: newest message first).
+  /// The conversation list, in the core's order. Every list of whom to talk
+  /// with or send to shows it in this order.
   List<Conversation> conversations = const [];
 
   /// The conversation chosen on the main screen when it is a list (at
@@ -642,11 +643,12 @@ class AppController extends ChangeNotifier {
   Future<void> _reloadCircle() async {
     circle = await backend.circle();
     self = await backend.device();
+    // Read before anything is shown: the lists take their rows from the
+    // conversations. (A device added or removed can also turn the main
+    // screen from one conversation into a list, or back.)
+    await _reloadConversations();
     _notify();
     if (others.isNotEmpty) unawaited(_checkBluetooth(ask: true));
-    // A device added or removed can turn the main screen from one
-    // conversation into a list, or back.
-    if (!_listModeChanged()) unawaited(_reloadConversations());
   }
 
   /// The main screen switches between one conversation and the list

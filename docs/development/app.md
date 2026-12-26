@@ -680,9 +680,9 @@ FerryBeam is for people who know nothing about networks. Every rule below follow
   settings page; all three open the same dialog, which quietly notes a name another device already has (it can
   still be saved).
 - **Conversations.** With one other device, the home page is the conversation with it. With two or more, it is a list:
-  conversations with messages by latest message ("All devices" is one of them), then devices without messages by the
-  time they joined, newest first, then "All devices" if it has no messages, then removed devices, greyed out and
-  read-only. A removed device that still has messages here keeps the list even when only one other device is left
+  "All devices" and one row per device, removed devices greyed out and read-only. The list and the send-to sheet show
+  the core's order as it is ([messaging.md](../architecture/messaging.md#conversations-and-queries)). A removed
+  device that still has messages here keeps the list even when only one other device is left
   (`AppController.listMode`): its messages stay in its own greyed conversation instead of mixing into the one with
   the device that is left. "All devices" is then shown only if there are messages to all devices, and the list goes
   back to one conversation once the removed device's messages are deleted. A removed device's conversation can be

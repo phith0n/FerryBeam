@@ -132,7 +132,6 @@ void main() {
             isSelf: false,
             state: 'direct',
             inSync: true,
-            joinedMs: 1800000000000,
           ),
         ],
       ),
@@ -141,11 +140,6 @@ void main() {
     expect(circle.others.single.device.name, 'Phone');
     expect(circle.others.single.connection, PeerConnection.direct);
     expect(circle.others.single.relayUrl, 'https://relay.example/');
-    expect(
-      circle.others.single.joinedAt,
-      DateTime.fromMillisecondsSinceEpoch(1800000000000),
-    );
-    expect(circle.self.joinedAt, isNull);
   });
 
   test('settings round trip', () {

@@ -85,7 +85,8 @@ interface FakeMember {
   name: string;
   platform: Platform;
   state: ConnState;
-  joined: number | null;
+  /** When it joined (the order of `conversations`). */
+  joined: number;
 }
 
 interface Task {
@@ -259,7 +260,7 @@ export class FakeBackend implements Backend {
     if (this.started) return;
     this.started = true;
     if (!this.self) {
-      this.self = { id: randomHex(64), name: options.device_name, platform: 'web', state: 'offline', joined: null };
+      this.self = { id: randomHex(64), name: options.device_name, platform: 'web', state: 'offline', joined: Date.now() };
       if (this.scenario === 'paired') this.seed();
     }
   }
@@ -394,7 +395,6 @@ export class FakeBackend implements Backend {
       state: isSelf ? 'offline' : m.state,
       in_sync: !isSelf && m.state !== 'offline',
       rtt_ms: isSelf || m.state === 'offline' ? null : 84,
-      joined_ms: m.joined,
     });
     return { members: [member(self, true), ...others.map((m) => member(m, false))] };
   }
@@ -671,10 +671,10 @@ export class FakeBackend implements Backend {
       }
       return best ? this.present(best) : null;
     };
-    const out: Conversation[] = [];
+    const rows: Conversation[] = [];
     const allLast = newest({ kind: 'all' });
     if (allLast || this.members.size >= 2) {
-      out.push({ scope: { kind: 'all' }, name: '', platform: null, is_member: true, last: allLast });
+      rows.push({ scope: { kind: 'all' }, name: '', platform: null, is_member: true, last: allLast });
     }
     const devices = new Set<DeviceId>(this.members.keys());
     for (const i of this.items.values()) {
@@ -683,18 +683,19 @@ export class FakeBackend implements Backend {
       if (a !== self.id) devices.add(a);
       else for (const r of i.recipients) if (!r.is_self) devices.add(r.device);
     }
-    const rows: Conversation[] = [];
     for (const d of devices) {
       const scope: Scope = { kind: 'with', device: d };
       const n = this.nameOf(d);
       rows.push({ scope, name: n.name, platform: n.platform, is_member: this.members.has(d), last: newest(scope) });
     }
-    rows.sort((a, b) => {
+    // The core's order (docs/architecture/messaging.md).
+    const group = (c: Conversation): number => (!c.is_member ? 3 : c.last ? 0 : c.scope.kind === 'all' ? 2 : 1);
+    const joined = (c: Conversation): number => (c.scope.kind === 'with' && this.members.get(c.scope.device)?.joined) || 0;
+    return rows.sort((a, b) => {
+      if (group(a) !== group(b)) return group(a) - group(b);
       if (a.last && b.last) return compareItemIds(b.last.id, a.last.id);
-      if (a.last || b.last) return a.last ? -1 : 1;
-      return a.name.localeCompare(b.name);
+      return joined(b) - joined(a) || a.name.localeCompare(b.name);
     });
-    return [...out, ...rows];
   }
 
   async uploads(): Promise<Upload[]> {
@@ -977,7 +978,6 @@ export class FakeBackend implements Backend {
       state: m.state,
       in_sync: m.state !== 'offline',
       rtt_ms: null,
-      joined_ms: m.joined,
     })),
 
     incomingText: (from, text, toAll = false) => {

@@ -131,7 +131,6 @@ class Member {
     this.relayUrl,
     this.lastSeen,
     this.rtt,
-    this.joinedAt,
   });
 
   final DeviceInfo device;
@@ -148,10 +147,6 @@ class Member {
   /// Round-trip time of the path in use; null while offline (and for self).
   final Duration? rtt;
 
-  /// When it became one of the user's devices, if known (the order of
-  /// devices without messages).
-  final DateTime? joinedAt;
-
   Member copyWith({
     DeviceInfo? device,
     PeerConnection? connection,
@@ -163,7 +158,6 @@ class Member {
     relayUrl: relayUrl,
     lastSeen: lastSeen ?? this.lastSeen,
     rtt: rtt,
-    joinedAt: joinedAt,
   );
 }
 

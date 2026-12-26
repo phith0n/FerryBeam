@@ -929,7 +929,6 @@ impl Node {
                     state: slot.map(|s| s.state).unwrap_or(ConnState::Offline),
                     in_sync: slot.is_some_and(|s| s.in_sync(roster_gen)),
                     rtt_ms,
-                    joined_ms: m.joined_ms,
                 }
             })
             .collect();
@@ -1320,8 +1319,14 @@ impl Node {
     }
 
     /// The conversation list: "all devices" (when there are messages to all
-    /// devices or at least two other members), then each other device that
-    /// is a member now or has messages with this one; most recent first.
+    /// devices or at least two other members) and each other device that is
+    /// a member now or has messages with this one.
+    ///
+    /// The order is the one to show, wherever the user picks a conversation
+    /// or whom to send to: conversations with messages, newest message
+    /// first; members without messages, last joined first; "all devices"
+    /// without messages; devices that are not members any more, newest
+    /// message first.
     pub fn conversations(&self) -> Result<Vec<Conversation>> {
         let mut list = self.inner.store.conversations()?;
         for conversation in &mut list {

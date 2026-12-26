@@ -87,7 +87,7 @@ export class AppStore {
   self: DeviceInfo | null = null;
   circle: Circle | null = null;
 
-  /** The conversation list (the core's order: newest message first). */
+  /** The conversation list, in the core's order. Every list of whom to talk with or send to shows it in this order. */
   conversations: Conversation[] = [];
 
   /** The conversation chosen when the main screen is a list; null while the list shows (phones). */
@@ -257,39 +257,6 @@ export class AppStore {
 
   unreadOf(scope: Scope): number {
     return this.unread.get(scopeKey(scope)) ?? 0;
-  }
-
-  /**
-   * The rows of the conversation list: conversations with messages (newest
-   * first), devices without messages (last joined first), "All devices" when
-   * it has no messages, devices that left (newest first).
-   */
-  conversationRows(): Conversation[] {
-    const byKey = new Map(this.conversations.map((c) => [scopeKey(c.scope), c]));
-    const joined = new Map(this.others.map((m) => [m.id, m.joined_ms ?? 0]));
-    const byOrder = (a: Conversation, b: Conversation): number => {
-      if (a.last && b.last) return compareItemIds(b.last.id, a.last.id);
-      if (a.last || b.last) return a.last ? -1 : 1;
-      if (a.scope.kind !== 'with') return 1;
-      if (b.scope.kind !== 'with') return -1;
-      return joined.get(b.scope.device)! - joined.get(a.scope.device)! || a.name.localeCompare(b.name);
-    };
-    const all = byKey.get('all') ?? { scope: ALL_DEVICES, name: '', platform: null, is_member: true, last: null };
-    const devices = this.others.map(
-      (m): Conversation =>
-        byKey.get(scopeKey(withDevice(m.id))) ?? {
-          scope: withDevice(m.id),
-          name: m.name,
-          platform: m.platform,
-          is_member: true,
-          last: null,
-        },
-    );
-    const left = this.conversations
-      .filter((c) => c.scope.kind === 'with' && !joined.has(c.scope.device) && c.last)
-      .map((c) => ({ ...c, is_member: false }))
-      .sort(byOrder);
-    return [...[all, ...devices].sort(byOrder), ...left];
   }
 
   /** Bytes per second of a running download, 0 when unknown. */
@@ -523,14 +490,14 @@ export class AppStore {
     } catch {
       return;
     }
+    // Read before anything is shown: the lists take their rows from the conversations.
+    await this.reloadConversations();
     this.notify();
     // A device added or removed can turn the main screen into a list, or back.
     if (this.listMode !== this.wasList) {
       this.wasList = this.listMode;
       if (!this.listMode) this.openScope = null;
       this.markDirty(null);
-    } else {
-      await this.reloadConversations();
     }
   }
 

@@ -234,8 +234,6 @@ pub struct MemberRow {
     pub platform: Platform,
     /// Announced relay url.
     pub relay_url: Option<String>,
-    /// When it joined (see [`Roster::joined_ms`]).
-    pub joined_ms: Option<u64>,
 }
 
 /// The user's answer to "send this file over the slow line?". It is asked
@@ -585,7 +583,6 @@ impl Store {
                 .unwrap_or_else(|| device.short()),
             platform: profile.map(Profile::platform).unwrap_or(Platform::Cli),
             relay_url: profile.and_then(|p| p.relay_url.clone()),
-            joined_ms: roster.joined_ms(&device),
         }
     }
 

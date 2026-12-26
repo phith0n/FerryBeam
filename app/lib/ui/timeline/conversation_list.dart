@@ -2,7 +2,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../backend/backend.dart';
 import '../../l10n/gen/l10n.dart';
-import '../../state/app_controller.dart';
 import '../../theme/theme.dart';
 import '../files/file_kind.dart';
 import '../format.dart';
@@ -12,8 +11,8 @@ import 'timeline_page.dart';
 
 /// The main screen with two or more other devices, or with one while
 /// devices that have left still have messages here: one row per
-/// conversation, in the order of [conversationRows]. A tap opens the
-/// conversation; on a wide window [selected] is the one open beside it.
+/// conversation, in the core's order. A tap opens the conversation; on a
+/// wide window [selected] is the one open beside it.
 class ConversationList extends StatelessWidget {
   const ConversationList({
     super.key,
@@ -32,7 +31,7 @@ class ConversationList extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
-    final rows = conversationRows(app);
+    final rows = app.conversations;
     final c = context.fb;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -58,56 +57,6 @@ class ConversationList extends StatelessWidget {
       ],
     );
   }
-}
-
-/// The rows of the list in the order shown: conversations with messages
-/// (newest message first), the devices without messages (last joined
-/// first), "All devices" when it has no messages (only with two or more
-/// other devices), the devices that have left (newest message first).
-List<Conversation> conversationRows(AppController app) {
-  final byScope = {for (final c in app.conversations) c.scope: c};
-  final joined = {
-    for (final m in app.others)
-      m.device.id: m.joinedAt?.millisecondsSinceEpoch ?? 0,
-  };
-  int byOrder(Conversation a, Conversation b) {
-    final x = a.last, y = b.last;
-    if (x != null && y != null) return ItemId.byTimeline(y.id, x.id);
-    if (x != null || y != null) return x == null ? 1 : -1;
-    if (a.scope.isAllDevices || b.scope.isAllDevices) {
-      return a.scope.isAllDevices ? 1 : -1;
-    }
-    final byJoined = joined[b.scope.deviceId]!.compareTo(
-      joined[a.scope.deviceId]!,
-    );
-    return byJoined != 0 ? byJoined : a.name.compareTo(b.name);
-  }
-
-  final all = byScope[Scope.allDevices];
-  final current = [
-    if (all != null || app.others.length >= 2)
-      all ?? const Conversation(scope: Scope.allDevices),
-    for (final m in app.others)
-      byScope[Scope.withDevice(m.device.id)] ??
-          Conversation(
-            scope: Scope.withDevice(m.device.id),
-            name: m.device.name,
-          ),
-  ]..sort(byOrder);
-  final left = [
-    for (final c in app.conversations)
-      if (c.scope.deviceId != null &&
-          !joined.containsKey(c.scope.deviceId) &&
-          c.last != null)
-        Conversation(
-          scope: c.scope,
-          name: c.name,
-          platform: c.platform,
-          isMember: false,
-          last: c.last,
-        ),
-  ]..sort(byOrder);
-  return [...current, ...left];
 }
 
 /// "Messages" and how many devices are online.

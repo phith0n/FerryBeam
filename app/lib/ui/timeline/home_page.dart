@@ -93,8 +93,12 @@ class _HomePageState extends State<HomePage> {
         _choosing = true;
         WidgetsBinding.instance.addPostFrameCallback((_) {
           _choosing = false;
-          if (mounted && app.listMode && app.openScope == null) {
-            app.openConversation(conversationRows(app).first.scope);
+          final first = app.conversations.firstOrNull;
+          if (mounted &&
+              app.listMode &&
+              app.openScope == null &&
+              first != null) {
+            app.openConversation(first.scope);
           }
         });
       }

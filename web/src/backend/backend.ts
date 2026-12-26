@@ -108,8 +108,6 @@ export interface Member {
   state: ConnState;
   in_sync: boolean;
   rtt_ms: number | null;
-  /** When it joined (Unix milliseconds), if known. */
-  joined_ms: number | null;
 }
 
 /** `Circle`: this device first, then by name. */

@@ -2520,8 +2520,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   FbMember dco_decode_fb_member(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 9)
-      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return FbMember(
       id: dco_decode_String(arr[0]),
       name: dco_decode_String(arr[1]),
@@ -2531,7 +2531,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       state: dco_decode_String(arr[5]),
       inSync: dco_decode_bool(arr[6]),
       rttMs: dco_decode_opt_box_autoadd_u_32(arr[7]),
-      joinedMs: dco_decode_opt_box_autoadd_i_64(arr[8]),
     );
   }
 
@@ -3343,7 +3342,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_state = sse_decode_String(deserializer);
     var var_inSync = sse_decode_bool(deserializer);
     var var_rttMs = sse_decode_opt_box_autoadd_u_32(deserializer);
-    var var_joinedMs = sse_decode_opt_box_autoadd_i_64(deserializer);
     return FbMember(
       id: var_id,
       name: var_name,
@@ -3353,7 +3351,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       state: var_state,
       inSync: var_inSync,
       rttMs: var_rttMs,
-      joinedMs: var_joinedMs,
     );
   }
 
@@ -4271,7 +4268,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.state, serializer);
     sse_encode_bool(self.inSync, serializer);
     sse_encode_opt_box_autoadd_u_32(self.rttMs, serializer);
-    sse_encode_opt_box_autoadd_i_64(self.joinedMs, serializer);
   }
 
   @protected

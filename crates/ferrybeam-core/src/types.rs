@@ -425,9 +425,6 @@ pub struct Member {
     /// Round-trip time of the path the connection uses now, in
     /// milliseconds; `None` while offline (and for self).
     pub rtt_ms: Option<u32>,
-    /// When it joined (Unix milliseconds), for display order; `None` when
-    /// no record says so (this device while it is alone).
-    pub joined_ms: Option<u64>,
 }
 
 /// The group of devices this device belongs to.

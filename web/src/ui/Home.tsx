@@ -19,11 +19,12 @@ export function Home(): JSX.Element {
   const store = useStore();
   const wide = useWide();
   const open = store.openScope;
+  const first = store.conversations.at(0);
 
   // Something is always open beside the list on a wide window: its first row.
   useEffect(() => {
-    if (store.listMode && wide && !open) void store.openConversation(store.conversationRows()[0].scope);
-  }, [store.listMode, wide, open]);
+    if (store.listMode && wide && !open && first) void store.openConversation(first.scope);
+  }, [store.listMode, wide, open, !first]);
 
   // The browser's back button closes a conversation opened over the list (phones).
   useEffect(() => {
@@ -149,10 +150,9 @@ function ListHeader(): JSX.Element {
 
 function ConversationList(): JSX.Element {
   const store = useStore();
-  const rows = store.conversationRows();
   return (
     <nav class="conv-list" aria-label={t.navMessages}>
-      {rows.map((c) => (
+      {store.conversations.map((c) => (
         <ConversationRow key={scopeKey(c.scope)} conversation={c} selected={sameScope(c.scope, store.openScope)} />
       ))}
     </nav>

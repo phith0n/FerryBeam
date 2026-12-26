@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Conversation, Member, Scope, Settings, TimelineItem } from '../backend/backend';
+import type { Settings, TimelineItem } from '../backend/backend';
 import { FakeBackend } from '../backend/fake';
 import { ALL_DEVICES, EVERYTHING, compareItemIds, withDevice } from '../backend/model';
 import {
@@ -65,38 +65,17 @@ describe('AppStore', () => {
     expect(store.targetFor(withDevice(phone.id))).toEqual({ kind: 'devices', devices: [phone.id] });
     await store.removeMember(phone.id);
     expect(store.targetFor(withDevice(phone.id))).toBeNull();
-    const left = store.conversationRows().find((c) => c.scope.kind === 'with' && c.scope.device === phone.id);
-    expect(left?.is_member).toBe(false);
+    expect(store.conversations.at(-1)).toMatchObject({ scope: withDevice(phone.id), is_member: false });
   });
 
-  it('orders the list by newest message, then by join time', async () => {
-    const { store } = await started();
-    const [a, b, c, d] = ['a', 'b', 'c', 'd'].map((x) => x.repeat(64));
-    const member = (id: string, name: string, joined_ms: number | null): Member => ({
-      ...store.others[0],
-      id,
-      name,
-      joined_ms,
-    });
-    const said = (scope: Scope, ms: number, is_member = true): Conversation => ({
-      scope,
-      name: '',
-      platform: null,
-      is_member,
-      last: { ...store.openItems[0], id: `${a}:${BigInt(ms) << 16n}` } as TimelineItem,
-    });
-    const order = (): string[] =>
-      store.conversationRows().map((r) => (r.scope.kind === 'with' ? r.scope.device[0] : r.scope.kind));
-    await store.openConversation(ALL_DEVICES);
-    const others = [member(a, 'A', 10), member(b, 'B', 30), member(c, 'C', null), member(d, 'D', 20)];
-    store.circle = { members: [...store.members.filter((m) => m.is_self), ...others] };
-
-    store.conversations = [];
-    expect(order()).toEqual(['b', 'd', 'a', 'c', 'all']);
-    store.conversations = [said(withDevice(a), 1), said(withDevice('e'.repeat(64)), 9, false)];
-    expect(order()).toEqual(['a', 'b', 'd', 'c', 'all', 'e']);
-    store.conversations = [said(withDevice(a), 1), said(ALL_DEVICES, 2), said(withDevice(d), 3)];
-    expect(order()).toEqual(['d', 'all', 'a', 'b', 'c']);
+  it('lists a device that joins, in the order the backend gives', async () => {
+    const { store, fake } = await started();
+    expect(store.conversations).toHaveLength(4);
+    fake.controls.pairingRequest();
+    await until(() => store.pairingRequests.length === 1);
+    await store.respondPairing(store.pairingRequests[0], true);
+    await until(() => store.conversations.length === 5);
+    expect(store.conversations).toEqual(await fake.conversations());
   });
 
   it('answers a join request once', async () => {

@@ -768,9 +768,6 @@ class FbMember {
   /// Round-trip time of the current path; `None` while offline.
   final int? rttMs;
 
-  /// When it joined (Unix milliseconds), if known.
-  final PlatformInt64? joinedMs;
-
   const FbMember({
     required this.id,
     required this.name,
@@ -780,7 +777,6 @@ class FbMember {
     required this.state,
     required this.inSync,
     this.rttMs,
-    this.joinedMs,
   });
 
   @override
@@ -792,8 +788,7 @@ class FbMember {
       isSelf.hashCode ^
       state.hashCode ^
       inSync.hashCode ^
-      rttMs.hashCode ^
-      joinedMs.hashCode;
+      rttMs.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -807,8 +802,7 @@ class FbMember {
           isSelf == other.isSelf &&
           state == other.state &&
           inSync == other.inSync &&
-          rttMs == other.rttMs &&
-          joinedMs == other.joinedMs;
+          rttMs == other.rttMs;
 }
 
 class FbPairingRequest {
