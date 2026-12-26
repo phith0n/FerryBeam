@@ -225,8 +225,8 @@ services.
 | `ble_scan_period` | 60 s | Bluetooth: one window per period (plus up to 10 % jitter) until `ble_scan_slow_after`. |
 | `ble_scan_slow_after` / `ble_scan_slow_period` | 30 min / 180 s | Bluetooth: slower window period after this long. |
 | `wifi_link_min_file` | 4 MiB | Wi-Fi link: bytes of a file still to fetch from which on a link is worth making ([wifi-link.md](../architecture/wifi-link.md)). |
-| `wifi_link_setup_timeout` | 60 s | Wi-Fi link: given up when not ready this long after the first `Want`. |
-| `wifi_link_near_wait` | 20 s | Wi-Fi link: how long the other device is looked for over Bluetooth before the attempt is given up. |
+| `wifi_link_setup_timeout` | 120 s | Wi-Fi link: given up when not ready this long after the first `Want`. |
+| `wifi_link_near_wait` | 60 s | Wi-Fi link: how long the other device is looked for over Bluetooth before the attempt is given up. |
 | `wifi_link_idle` | 60 s | Wi-Fi link: ends when no transfer used it for this long. |
 | `wifi_link_retry_after` / `wifi_link_retry_max` | 10 min / 24 h | Wi-Fi link: pause before the next attempt with the same member after one that did not become a link; it doubles, up to the maximum, with each time in a row that a network was started for nothing. |
 | `wifi_link_keep_alive` / `wifi_link_idle_timeout` | 1 s / 5 s | Wi-Fi link: keep-alive interval of its connection, and how long it may be silent before the link counts as dead. |

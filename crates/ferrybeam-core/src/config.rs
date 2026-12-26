@@ -246,11 +246,11 @@ pub struct Tuning {
     pub wifi_link_min_file: u64,
     /// A Wi-Fi link that is not ready this long after the first `Want` is
     /// given up; long enough for a user to read the phone's system prompt.
-    /// Default: 60 seconds.
+    /// Default: 2 minutes.
     pub wifi_link_setup_timeout: Duration,
     /// How long a device looks for the other one over Bluetooth, from the
     /// first `Want`; a Wi-Fi link is made only with a device that is near.
-    /// Default: 20 seconds.
+    /// Default: 60 seconds.
     pub wifi_link_near_wait: Duration,
     /// A Wi-Fi link no transfer has used for this long ends. Default: 60
     /// seconds.
@@ -308,8 +308,8 @@ impl Default for Tuning {
             ble_scan_slow_period: Duration::from_secs(180),
             bluetooth_return_period: Duration::from_secs(300),
             wifi_link_min_file: 4 * 1024 * 1024,
-            wifi_link_setup_timeout: Duration::from_secs(60),
-            wifi_link_near_wait: Duration::from_secs(20),
+            wifi_link_setup_timeout: Duration::from_secs(120),
+            wifi_link_near_wait: Duration::from_secs(60),
             wifi_link_idle: Duration::from_secs(60),
             wifi_link_retry_after: Duration::from_secs(600),
             wifi_link_retry_max: Duration::from_secs(24 * 3600),

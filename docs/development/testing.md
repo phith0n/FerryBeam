@@ -71,6 +71,7 @@ server. None of them needs network access beyond loopback.
 | `storage.rs` | Files kept inside the data directory: moving the data directory, export and cleanup, files handed over for sending, orphan sweeping, storage warnings. |
 | `server_mailbox.rs` | The built-in server client against an in-process `ferrybeam-server`: mailbox delivery without duplicates, push payloads, the allow list following membership, an unreachable or full server, rate limits, wake requests. |
 | `ble.rs` | Bluetooth as the only transport, using an in-memory radio (range, ~100 KB/s, link cuts, adapter state); one device losing its network and leaving Bluetooth again. The long ones among these are ignored; run them after a change to connection policy: `cargo test -p ferrybeam-core --test ble -- --ignored` (8 minutes). |
+| `wifi_link.rs` | The Wi-Fi link ([wifi-link.md](../architecture/wifi-link.md)) with drivers that answer on loopback and the in-memory radio for nearness: a large file on a slow line moving to the link and back, both devices fetching over the one connection, no link without Bluetooth nearness or without an answer, declined prompts and the pauses, idle ending, a link that dies mid-transfer. |
 | `review_ble.rs`, `review_msgs.rs` | Security-review reproductions kept as regression tests; each `holds_*` test in `review_msgs.rs` asserts a protection. |
 | `shared.rs` | The process-wide shared node driven from plain threads, as JNI code calls it. |
 

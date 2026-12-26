@@ -18,14 +18,15 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.system.OsConstants
 import android.util.Log
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import java.net.DatagramSocket
 import java.net.Inet6Address
+import java.net.InetSocketAddress
 import java.net.NetworkInterface
 
 /**
@@ -50,6 +51,7 @@ object WifiLink {
 
     /** From being connected to having a usable address. */
     private const val ADDRESS_TIMEOUT_MS = 5_000L
+    private const val ADDRESS_POLL_MS = 100L
 
     private val main = Handler(Looper.getMainLooper())
     private var ctx: Context? = null
@@ -249,7 +251,10 @@ object WifiLink {
     private class Join : ConnectivityManager.NetworkCallback() {
         private var up = false
         private val hadOwnWifi = ownWifi.isNotEmpty()
-        private val noAddress = Runnable { end("no address") }
+        private var properties: LinkProperties? = null
+        private val noAddress =
+            Runnable { end("no address on ${properties?.interfaceName}") }
+        private val retry = Runnable { reportUp() }
 
         // CHANGE_NETWORK_STATE is in the manifest; lint does not see it here.
         @SuppressLint("MissingPermission")
@@ -272,6 +277,7 @@ object WifiLink {
 
         fun release() {
             main.removeCallbacks(noAddress)
+            main.removeCallbacks(retry)
             try {
                 connectivity()?.unregisterNetworkCallback(this)
             } catch (_: IllegalArgumentException) {
@@ -302,9 +308,25 @@ object WifiLink {
         }
 
         override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) {
+            this.properties = properties
+            reportUp()
+        }
+
+        /**
+         * Reports `up` once the link-local address can be used. The system
+         * first checks that nobody else has it (about a second), and does not
+         * announce the end of that check, so the address is simply tried.
+         */
+        private fun reportUp() {
             if (joining !== this || up) return
+            val properties = properties ?: return
             val addr = linkLocal(properties) ?: return
             val scope = interfaceIndex(properties.interfaceName) ?: return
+            main.removeCallbacks(retry)
+            if (!canBind(addr, scope)) {
+                main.postDelayed(retry, ADDRESS_POLL_MS)
+                return
+            }
             up = true
             main.removeCallbacks(noAddress)
             Log.i(TAG, "wifi link: up on ${properties.interfaceName}")
@@ -320,14 +342,17 @@ object WifiLink {
     private fun connectivity(): ConnectivityManager? =
         ctx?.getSystemService(ConnectivityManager::class.java)
 
-    /** The link-local address, once the system has finished checking it. */
-    private fun linkLocal(properties: LinkProperties): Inet6Address? {
-        val unusable = OsConstants.IFA_F_TENTATIVE or OsConstants.IFA_F_DADFAILED
-        return properties.linkAddresses
-            .filter { it.flags and unusable == 0 }
-            .firstNotNullOfOrNull { entry ->
-                (entry.address as? Inet6Address)?.takeIf { it.isLinkLocalAddress }
-            }
+    private fun linkLocal(properties: LinkProperties): Inet6Address? =
+        properties.linkAddresses.firstNotNullOfOrNull { entry ->
+            (entry.address as? Inet6Address)?.takeIf { it.isLinkLocalAddress }
+        }
+
+    private fun canBind(addr: Inet6Address, scope: Int): Boolean = try {
+        val scoped = Inet6Address.getByAddress(null, addr.address, scope)
+        DatagramSocket(InetSocketAddress(scoped, 0)).close()
+        true
+    } catch (_: java.io.IOException) {
+        false
     }
 
     private fun interfaceIndex(name: String?): Int? = try {

@@ -204,3 +204,6 @@ state and reports `Able`) and `detach` when it is taken away (the native layer e
 - The first time a phone joins a given computer, Android asks its user to confirm.
 - While a link carries a transfer, both devices share one radio between the link and their own Wi-Fi
   connection, so their other traffic is slower for that time.
+- On the computer, multicast that a program leaves to the system's default interface goes to the temporary
+  network while it is up, and Windows can leave that default broken for some groups afterwards, mDNS among them,
+  until the computer restarts. Local discovery that relies on the default interface is affected.

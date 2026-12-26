@@ -195,6 +195,23 @@ Confirmed in the code; each is a small change unless noted.
   computer right after the iPhone's Bluetooth came back on
 - [ ] Seen on Linux, not investigated: while a link with a phone that is not paired is up, the Linux app still
   tries about every 31 s to connect to the address that phone advertises from, and fails
+- [ ] LAN discovery (mDNS) joins and sends on the system's default interface only (`iroh-mdns-address-lookup` does
+  not pass interfaces to `swarm-discovery`, which has the calls). On a Windows PC with several adapters the default
+  can be a disconnected one. After a Wi-Fi link, Windows itself leaves group memberships without an owner on the
+  Wi-Fi Direct adapter, and the default for mDNS, LLMNR and SSDP then fails until a restart (reproduced at will on
+  Windows 11 build 26300 with any network that was up for 2 s or more; other builds not tried). Join and send on
+  every connected interface. **Needed before the Wi-Fi link is released**; other programs that rely on the default
+  interface stay affected
+- [ ] Wi-Fi link, seen once each on devices, not investigated: after the PC app was killed during a transfer and
+  started again, the download stood still for about 20 s on the new link before it went on from its offset; and a
+  Bluetooth connect that fails once uses up most of the time the devices look for each other, which ends the attempt
+  as "not near" (the native layers retry an address after 30 s)
+- [ ] Wi-Fi link: the question about the slow connection can show for a moment when a link takes longer to come up
+  than `relay_grace`; a link that keeps dropping after it was ready is made again without a pause
+- [ ] Wi-Fi link, not yet tried on devices: declining the phone's prompt, a link held for 10 minutes, the phone's
+  hotspot on, phone and PC on different Wi-Fi channels, a second Android phone, a PC with firewall notifications on,
+  another Wi-Fi adapter than Intel AX201. Open from the security review: whether Windows admits a Wi-Fi Direct
+  device that asks without the passphrase (the PC does not show up on Android's own Wi-Fi Direct screen)
 
 ### Platform deadlines
 
@@ -221,7 +238,7 @@ Confirmed in the code; each is a small change unless noted.
 - [ ] Notification actions, such as "Copy" on a received text
 - [ ] Storage: save several files at once, export a folder, progress for large exports
 - [ ] iPhone local discovery (Bonjour or the multicast entitlement); today an iPhone finds LAN peers only through addresses it already knows
-- [ ] Faster nearby transfer without a network: Wi-Fi Direct, AWDL, Wi-Fi Aware; Bluetooth between Apple devices runs at about 16–17 KB/s
+- [ ] Faster nearby transfer for the pairs the Wi-Fi link does not cover (it covers an Android phone with a Windows PC): two Android phones (a Wi-Fi Direct group joined with a shared passphrase; no prompt expected), a Windows PC that has no Wi-Fi connection of its own joining a phone's group, Apple devices among themselves (Network.framework peer-to-peer), an iPhone with an Android phone (Wi-Fi Aware); Bluetooth between Apple devices runs at about 16–17 KB/s
 - [ ] iOS: keep transfers running in the background beyond the ~30 s the system allows
 - [ ] iPad support
 - [ ] Paid subscription that lifts the free relay's speed and file-size limits; the server's registration response would then supply the relay address and limits instead of build-time constants
