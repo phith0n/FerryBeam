@@ -69,6 +69,8 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         // The `app.ferrybeam/ble` channel (BleLink.kt).
         flutterEngine.plugins.add(BleLink.Plugin())
+        // The `app.ferrybeam/wifi_link` channel (WifiLink.kt).
+        flutterEngine.plugins.add(WifiLink.Plugin())
         channel =MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).also {
             it.setMethodCallHandler { call, result ->
                 when (call.method) {

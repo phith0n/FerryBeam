@@ -29,7 +29,7 @@ in [releasing.md](releasing.md); Bluetooth specifics in [bluetooth.md](../archit
 | Data directory | `%LOCALAPPDATA%\FerryBeam` (known-folder API; `FerryBeam-dev` for test-hook builds, which are the separate app "FerryBeam Dev"); received files under `files\received\` |
 | Identity key | DPAPI, current user |
 | Runner | `windows/runner/` (C++, compiled with `/W4 /WX`) |
-| Native code | `desktop_integration.cpp` (tray, single instance, autostart, notifications, channel `app.ferrybeam/desktop`), `received_files.cpp` (preview, open with, copy out, drag out, copy image, read a pasted PNG), `file_safety.cpp` (dangerous types, Mark of the Web), `ble_link.cpp` (Bluetooth) |
+| Native code | `desktop_integration.cpp` (tray, single instance, autostart, notifications, channel `app.ferrybeam/desktop`), `received_files.cpp` (preview, open with, copy out, drag out, copy image, read a pasted PNG), `file_safety.cpp` (dangerous types, Mark of the Web), `ble_link.cpp` (Bluetooth), `wifi_link.cpp` (Wi-Fi link) |
 
 Build quirks:
 
@@ -76,6 +76,9 @@ Runtime behaviour and pitfalls:
   the GATT service and breaks connected centrals; a Windows peripheral cannot drop a connected central; links where
   the PC is the peripheral are much slower from phone to PC. Native logs go to `OutputDebugString` (DebugView,
   prefix `[ferrybeam ble]`). Details in [bluetooth.md](../architecture/bluetooth.md).
+- **Wi-Fi link.** Windows drops a client of the temporary network after two minutes unless the program holds a
+  `WiFiDirectConnectionListener` and the `WiFiDirectDevice` of every connection request for as long as it hosts.
+  Native logs have the prefix `[ferrybeam wifi]`.
 - **Windows PowerShell 5.1** reads `.ps1` files without a BOM as the ANSI code page (use UTF-8 with BOM for files
   with non-ASCII text) and treats `’` (U+2019) as a quote character.
 
@@ -173,7 +176,7 @@ Runtime behaviour and pitfalls:
 | IDs | `app.ferrybeam`; test build `app.ferrybeam.dev`. Kotlin package and `namespace` are `app.ferrybeam` in both. |
 | SDK levels | `compileSdk`, `targetSdk`, `minSdk` from the Flutter defaults (36 / 36 / 24). Bluetooth needs Android 12 (API 31). |
 | Data directory | app-private `files/ferrybeam`; KEK in `files/kek.bin`, wrapped by the Keystore alias `ferrybeam_kek_wrap` (`ferrybeam_dev_kek_wrap` for the test build) |
-| Native code | `FerryBeamApp.kt` (library load, notification channels, network callback), `NativeBridge.kt` (JNI), `MainActivity.kt` (channel `app.ferrybeam/android`, shares, notifications, node environment), `KeyVault.kt`, `TransferService.kt`, `ReceivedFiles.kt`, `BleLink.kt` |
+| Native code | `FerryBeamApp.kt` (library load, notification channels, network callback), `NativeBridge.kt` (JNI), `MainActivity.kt` (channel `app.ferrybeam/android`, shares, notifications, node environment), `KeyVault.kt`, `TransferService.kt`, `ReceivedFiles.kt`, `BleLink.kt`, `WifiLink.kt` |
 
 Manifest (`android/app/src/main/AndroidManifest.xml`):
 
@@ -182,6 +185,7 @@ Manifest (`android/app/src/main/AndroidManifest.xml`):
 | `INTERNET` | networking (Flutter adds it only to the debug manifest) |
 | `ACCESS_NETWORK_STATE` | iroh reads the active network's DNS servers |
 | `ACCESS_WIFI_STATE`, `CHANGE_WIFI_MULTICAST_STATE` | Wi-Fi multicast lock for mDNS |
+| `CHANGE_NETWORK_STATE` | asking the system to join a computer's temporary network ([wifi-link.md](../architecture/wifi-link.md)); granted at install |
 | `POST_NOTIFICATIONS` | arrivals and transfer progress (requested on Android 13+ once another device is paired; see [app.md](app.md#notifications)) |
 | `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC` | `TransferService` (type `dataSync`, not exported) |
 | `CAMERA` (feature optional) | scanning pairing QR codes |

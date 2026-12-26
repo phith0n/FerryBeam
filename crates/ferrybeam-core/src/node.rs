@@ -108,6 +108,8 @@ pub(crate) struct Inner {
     pub moving_in: Mutex<std::collections::HashSet<PathBuf>>,
     /// Bluetooth links and their state (kept across endpoint restarts).
     pub ble: Arc<crate::ble_mgr::Ble>,
+    /// The Wi-Fi link (independent of the endpoint above).
+    pub wifi_link: crate::wifi_link_mgr::WifiLinks,
     data_lock: Mutex<Option<DataDirLock>>,
 }
 
@@ -787,6 +789,7 @@ impl Node {
             storage_warned: Mutex::new((false, false)),
             moving_in: Mutex::new(Default::default()),
             ble: Default::default(),
+            wifi_link: Default::default(),
             data_lock: Mutex::new(Some(data_lock)),
         });
         if server_link::active(&inner) {
@@ -1748,6 +1751,26 @@ impl Node {
         crate::ble_mgr::link_member(&self.inner, link)
     }
 
+    /// Attaches the platform's Wi-Fi link driver. A second call replaces the
+    /// driver and ends the link made with the old one. Without a driver the
+    /// node never makes or answers a Wi-Fi link. See
+    /// `docs/architecture/wifi-link.md`.
+    pub fn wifi_link_attach(&self, driver: Arc<dyn crate::wifi_link::WifiLinkDriver>) {
+        crate::wifi_link_mgr::attach(&self.inner, driver);
+    }
+
+    /// Detaches the Wi-Fi link driver; a link that is up or being made ends
+    /// (transfers on it go on over the usual connections).
+    pub fn wifi_link_detach(&self) {
+        crate::wifi_link_mgr::detach(&self.inner);
+    }
+
+    /// Takes one event from the platform's side of the Wi-Fi link. Never
+    /// blocks.
+    pub fn wifi_link_event(&self, event: crate::wifi_link::WifiLinkEvent) {
+        crate::wifi_link_mgr::event(&self.inner, event);
+    }
+
     /// Waits until every connected peer has a session with this device and
     /// was sent its current roster, or until `timeout` passes. Returns
     /// `true` when that holds for at least one peer and for every connected
@@ -1792,6 +1815,8 @@ impl Node {
         server_link::register_before_shutdown(inner).await;
         inner.shutdown.cancel();
         xfer::stop_all_downloads(inner);
+        // The platform takes its network down; the other side is told.
+        crate::wifi_link_mgr::stop(inner).await;
         net::stop(inner).await;
         // After the endpoint: its goodbyes may still travel over Bluetooth.
         crate::ble_mgr::detach(inner);
@@ -1837,6 +1862,20 @@ impl Node {
             .get(&peer)
             .and_then(|slot| slot.session.as_ref())
             .map(|session| session.id)
+    }
+
+    /// Test hook: `WifiLink` frames this node has sent since start.
+    #[cfg(feature = "test-utils")]
+    pub fn debug_wifi_link_frames(&self) -> u64 {
+        self.inner.wifi_link.frames_sent.load(Ordering::Relaxed)
+    }
+
+    /// Test hook: whether this device dialed the connection of its Wi-Fi
+    /// link, and the address of the other side's link endpoint (`None`: no
+    /// link is ready).
+    #[cfg(feature = "test-utils")]
+    pub fn debug_wifi_link(&self) -> Option<(bool, std::net::SocketAddr)> {
+        self.inner.wifi_link.debug()
     }
 
     /// Test hook: this device's roster.

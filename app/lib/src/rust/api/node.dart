@@ -207,6 +207,24 @@ abstract class FbNode implements RustOpaqueInterface {
   /// Voids the tickets that were not used (the page that showed them was
   /// closed).
   Future<void> voidPairingTickets();
+
+  /// What this device can do right now.
+  void wifiLinkAble({required bool host, required bool join});
+
+  /// `Node::wifi_link_attach`: the platform can start or join a temporary
+  /// Wi-Fi network. The core's commands arrive on this stream from now on.
+  /// Synchronous, so that the first `wifi_link_able` cannot overtake it.
+  Stream<FbWifiLinkCommand> wifiLinkAttach();
+
+  /// `Node::wifi_link_detach`: no more commands.
+  void wifiLinkDetach();
+
+  /// The network is gone, or the last `Host` or `Join` did not succeed.
+  void wifiLinkDown();
+
+  /// The network is up. `addr`: the 16 bytes of this device's IPv6
+  /// link-local address on it; `scope`: the interface number.
+  void wifiLinkUp({required List<int> addr, required int scope});
 }
 
 @freezed
@@ -1061,4 +1079,24 @@ class FbUpload {
           bytesSent == other.bytesSent &&
           total == other.total &&
           path == other.path;
+}
+
+@freezed
+sealed class FbWifiLinkCommand with _$FbWifiLinkCommand {
+  const FbWifiLinkCommand._();
+
+  /// Start a network and admit whoever connects with the passphrase.
+  const factory FbWifiLinkCommand.host({
+    required String ssid,
+    required String passphrase,
+  }) = FbWifiLinkCommand_Host;
+
+  /// Connect to that network, next to the current Wi-Fi connection.
+  const factory FbWifiLinkCommand.join({
+    required String ssid,
+    required String passphrase,
+  }) = FbWifiLinkCommand_Join;
+
+  /// Stop hosting, or leave. Idempotent.
+  const factory FbWifiLinkCommand.stop() = FbWifiLinkCommand_Stop;
 }

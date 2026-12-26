@@ -184,3 +184,10 @@ When two devices have no network in common but are near each other, the app carr
 Bluetooth LE. Bluetooth is a slow link and the lowest-ranked path; pairing, sessions and transfers run over it
 unchanged. When a network is available again, a session moves back to a direct path or the relay without being
 interrupted. See [bluetooth.md](bluetooth.md#53-path-selection).
+
+## Wi-Fi link
+
+When two nearby devices have only a slow link for a large file, an Android phone and a Windows computer can make a
+temporary Wi-Fi network between them and move the file over that, next to the network each of them is on. It carries file
+bytes only: sessions, their paths and the states above are not affected by it, and without one files travel as described
+here. See [wifi-link.md](wifi-link.md).

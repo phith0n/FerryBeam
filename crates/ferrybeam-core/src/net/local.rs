@@ -2,12 +2,15 @@
 //! binds (kept across restarts) and mDNS discovery.
 
 use std::{
-    net::{Ipv4Addr, SocketAddr},
+    net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6},
     sync::{Arc, Mutex, Weak},
     time::Duration,
 };
 
-use iroh::{Endpoint, RelayMode};
+use iroh::{
+    endpoint::{presets, BindOpts, IdleTimeout, PortmapperConfig, QuicTransportConfig},
+    Endpoint, RelayMode,
+};
 use iroh_mdns_address_lookup::{DiscoveryEvent, MdnsAddressLookup};
 use n0_future::StreamExt;
 use tokio::sync::watch;
@@ -104,6 +107,50 @@ pub(super) async fn bind(inner: &Inner, mode: &RelayMode, relay_only: bool) -> R
         }
     }
     Ok(endpoint)
+}
+
+/// Binds the endpoint of a Wi-Fi link: one socket on this device's address
+/// there, on a port the system picks (returned too); no relay, port mapping
+/// or discovery.
+pub(super) async fn bind_link(
+    inner: &Inner,
+    addr: Ipv6Addr,
+    scope: u32,
+) -> Result<(Endpoint, u16)> {
+    let failed = |e: String| Error::Network(format!("cannot bind the link endpoint: {e}"));
+    // The network of a link-local address; any other address (tests) stands
+    // for itself alone.
+    let prefix = if addr.is_unicast_link_local() {
+        64
+    } else {
+        128
+    };
+    let tuning = &inner.cfg.tuning;
+    let (alive, idle) = (tuning.wifi_link_keep_alive, tuning.wifi_link_idle_timeout);
+    let limit = IdleTimeout::try_from(idle).map_err(|e| failed(e.to_string()))?;
+    let transport = QuicTransportConfig::builder()
+        .keep_alive_interval(alive)
+        .default_path_keep_alive_interval(alive)
+        .max_idle_timeout(Some(limit))
+        .default_path_max_idle_timeout(idle)
+        .build();
+    let endpoint = Endpoint::builder(presets::Minimal)
+        .secret_key(inner.secret.clone())
+        .relay_mode(RelayMode::Disabled)
+        .portmapper_config(PortmapperConfig::Disabled)
+        .transport_config(transport)
+        .clear_ip_transports()
+        .bind_addr_with_opts(
+            SocketAddrV6::new(addr, 0, 0, scope),
+            BindOpts::default().set_prefix_len(prefix),
+        )
+        .map_err(|e| failed(e.to_string()))?
+        .bind()
+        .await
+        .map_err(|e| failed(e.to_string()))?;
+    let socket = endpoint.bound_sockets().first().copied();
+    let port = socket.ok_or_else(|| failed("no socket".into()))?.port();
+    Ok((endpoint, port))
 }
 
 /// The sockets the endpoint is bound to.

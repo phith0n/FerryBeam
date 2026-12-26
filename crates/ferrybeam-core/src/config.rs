@@ -241,6 +241,28 @@ pub struct Tuning {
     /// While a session has no path but Bluetooth and nothing changes, this
     /// device tries this often to give it a network path. Default: 5 minutes.
     pub bluetooth_return_period: Duration,
+    /// Bytes of a file still to fetch from which on it is worth a Wi-Fi link
+    /// (`docs/architecture/wifi-link.md`). Default: 4 MiB.
+    pub wifi_link_min_file: u64,
+    /// A Wi-Fi link that is not ready this long after the first `Want` is
+    /// given up; long enough for a user to read the phone's system prompt.
+    /// Default: 60 seconds.
+    pub wifi_link_setup_timeout: Duration,
+    /// A Wi-Fi link no transfer has used for this long ends. Default: 60
+    /// seconds.
+    pub wifi_link_idle: Duration,
+    /// After a Wi-Fi link failed, was declined or got no answer, the pair
+    /// does not try again for this long; twice as long after each further
+    /// failure in a row. Default: 10 minutes.
+    pub wifi_link_retry_after: Duration,
+    /// Longest such pause. Default: 24 hours.
+    pub wifi_link_retry_max: Duration,
+    /// Keep-alive interval of the connection of a Wi-Fi link. Default: 1
+    /// second.
+    pub wifi_link_keep_alive: Duration,
+    /// When the connection of a Wi-Fi link hears nothing for this long, the
+    /// link is dead. Default: 5 seconds.
+    pub wifi_link_idle_timeout: Duration,
 }
 
 impl Default for Tuning {
@@ -281,6 +303,13 @@ impl Default for Tuning {
             ble_scan_slow_after: Duration::from_secs(1800),
             ble_scan_slow_period: Duration::from_secs(180),
             bluetooth_return_period: Duration::from_secs(300),
+            wifi_link_min_file: 4 * 1024 * 1024,
+            wifi_link_setup_timeout: Duration::from_secs(60),
+            wifi_link_idle: Duration::from_secs(60),
+            wifi_link_retry_after: Duration::from_secs(600),
+            wifi_link_retry_max: Duration::from_secs(24 * 3600),
+            wifi_link_keep_alive: Duration::from_secs(1),
+            wifi_link_idle_timeout: Duration::from_secs(5),
         }
     }
 }

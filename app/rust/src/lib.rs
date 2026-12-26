@@ -4,6 +4,7 @@ mod diag;
 mod frb_generated;
 mod keys;
 mod runtime;
+mod wifi_link;
 
 #[cfg(target_os = "android")]
 mod android;

@@ -250,6 +250,7 @@ message SyncFrame {
     SyncPing    pong     = 4;  // echoes the ping
     SyncMsgs    msgs     = 5;
     SyncMsgAcks msg_acks = 6;
+    WifiLink    wifi_link = 7; // agreeing on a Wi-Fi link
   }
 }
 message SyncHello   { RosterHello roster = 1; bytes instance = 2; }
@@ -267,6 +268,21 @@ enum MsgAckState {
   FILE_DONE = 2;  // the message's file is complete and verified here
   REFUSED = 3;    // not accepted
 }
+message WifiLink {
+  oneof kind {
+    WifiLinkWant  want  = 1;
+    WifiLinkOffer offer = 2;
+    WifiLinkReady ready = 3;
+    WifiLinkEnd   end   = 4;
+  }
+}
+message WifiLinkWant  {}
+message WifiLinkOffer {
+  string ssid       = 1;
+  string passphrase = 2;
+}
+message WifiLinkReady { bytes addr = 1; uint32 port = 2; }  // IPv6 address (16 bytes) and UDP port the host dials
+message WifiLinkEnd   {}
 ```
 
 `instance` is 16 random bytes chosen each time a node starts; a different value on a new connection means the peer
@@ -299,6 +315,10 @@ The receiver of `Msgs` verifies and stores each message, then answers with `MsgA
 `RECEIVED` or `REFUSED`, or nothing when the author is not yet known here (the author tries again on a later
 connection). Messages are never forwarded: a message received on a session must have the peer as its author.
 
+`WifiLink` frames set up and end a temporary Wi-Fi network between the two devices; which device sends which, and when,
+is in [wifi-link.md](wifi-link.md#4-setting-a-link-up). A device that cannot take part ignores them, except that an
+`Offer` it did not ask for is answered with `End`.
+
 A `Roster` that makes either side a non-member ends the session with `CLOSE_NOT_MEMBER`. A `Msgs` frame with more
 than 1024 messages or a `MsgAcks` frame with more than 4096 answers ends it with `CLOSE_PROTOCOL`. A second `Hello`
 and unknown frame kinds are ignored.
@@ -326,6 +346,9 @@ The losing connection is closed with `CLOSE_DUPLICATE`.
 The receiver pulls. It opens a transfer connection to a device that may hold the file (the author first, then other
 recipients that completed it) and, for each file, one bidirectional stream. The serving device accepts transfer
 connections from current members only, and at most 16 streams at a time per connection.
+
+On a [Wi-Fi link](wifi-link.md#3-how-the-core-uses-a-link) there is one transfer connection, dialed by the host, and both
+devices open their streams on it; everything else is the same.
 
 ```protobuf
 message XferRequest {

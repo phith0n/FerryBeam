@@ -14,6 +14,7 @@ add_executable(${BINARY_NAME} WIN32
   "main.cpp"
   "received_files.cpp"
   "utils.cpp"
+  "wifi_link.cpp"
   "win32_window.cpp"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
   "Runner.rc"
@@ -23,7 +24,7 @@ add_executable(${BINARY_NAME} WIN32
 # Apply the standard set of build settings. This can be removed for applications
 # that need different build settings.
 apply_standard_settings(${BINARY_NAME})
-# C++/WinRT (ble_link.cpp) uses coroutines.
+# C++/WinRT (ble_link.cpp, wifi_link.cpp) uses coroutines.
 target_compile_features(${BINARY_NAME} PRIVATE cxx_std_20)
 
 # Add preprocessor definitions for the build version.
@@ -51,6 +52,8 @@ target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app)
 target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib")
 target_link_libraries(${BINARY_NAME} PRIVATE "shell32.lib" "shlwapi.lib" "ole32.lib" "uuid.lib")
 target_link_libraries(${BINARY_NAME} PRIVATE "windowsapp.lib")
+# Finding the Wi-Fi Direct adapter and its address (wifi_link.cpp).
+target_link_libraries(${BINARY_NAME} PRIVATE "cfgmgr32.lib" "iphlpapi.lib")
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 
 # Run the Flutter tool portions of the build. This must not be removed.

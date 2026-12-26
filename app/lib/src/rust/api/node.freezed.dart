@@ -2150,4 +2150,342 @@ as List<String>,
 
 }
 
+/// @nodoc
+mixin _$FbWifiLinkCommand {
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is FbWifiLinkCommand);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'FbWifiLinkCommand()';
+}
+
+
+}
+
+/// @nodoc
+class $FbWifiLinkCommandCopyWith<$Res>  {
+$FbWifiLinkCommandCopyWith(FbWifiLinkCommand _, $Res Function(FbWifiLinkCommand) __);
+}
+
+
+/// Adds pattern-matching-related methods to [FbWifiLinkCommand].
+extension FbWifiLinkCommandPatterns on FbWifiLinkCommand {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( FbWifiLinkCommand_Host value)?  host,TResult Function( FbWifiLinkCommand_Join value)?  join,TResult Function( FbWifiLinkCommand_Stop value)?  stop,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case FbWifiLinkCommand_Host() when host != null:
+return host(_that);case FbWifiLinkCommand_Join() when join != null:
+return join(_that);case FbWifiLinkCommand_Stop() when stop != null:
+return stop(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( FbWifiLinkCommand_Host value)  host,required TResult Function( FbWifiLinkCommand_Join value)  join,required TResult Function( FbWifiLinkCommand_Stop value)  stop,}){
+final _that = this;
+switch (_that) {
+case FbWifiLinkCommand_Host():
+return host(_that);case FbWifiLinkCommand_Join():
+return join(_that);case FbWifiLinkCommand_Stop():
+return stop(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( FbWifiLinkCommand_Host value)?  host,TResult? Function( FbWifiLinkCommand_Join value)?  join,TResult? Function( FbWifiLinkCommand_Stop value)?  stop,}){
+final _that = this;
+switch (_that) {
+case FbWifiLinkCommand_Host() when host != null:
+return host(_that);case FbWifiLinkCommand_Join() when join != null:
+return join(_that);case FbWifiLinkCommand_Stop() when stop != null:
+return stop(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( String ssid,  String passphrase)?  host,TResult Function( String ssid,  String passphrase)?  join,TResult Function()?  stop,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case FbWifiLinkCommand_Host() when host != null:
+return host(_that.ssid,_that.passphrase);case FbWifiLinkCommand_Join() when join != null:
+return join(_that.ssid,_that.passphrase);case FbWifiLinkCommand_Stop() when stop != null:
+return stop();case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( String ssid,  String passphrase)  host,required TResult Function( String ssid,  String passphrase)  join,required TResult Function()  stop,}) {final _that = this;
+switch (_that) {
+case FbWifiLinkCommand_Host():
+return host(_that.ssid,_that.passphrase);case FbWifiLinkCommand_Join():
+return join(_that.ssid,_that.passphrase);case FbWifiLinkCommand_Stop():
+return stop();}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( String ssid,  String passphrase)?  host,TResult? Function( String ssid,  String passphrase)?  join,TResult? Function()?  stop,}) {final _that = this;
+switch (_that) {
+case FbWifiLinkCommand_Host() when host != null:
+return host(_that.ssid,_that.passphrase);case FbWifiLinkCommand_Join() when join != null:
+return join(_that.ssid,_that.passphrase);case FbWifiLinkCommand_Stop() when stop != null:
+return stop();case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class FbWifiLinkCommand_Host extends FbWifiLinkCommand {
+  const FbWifiLinkCommand_Host({required this.ssid, required this.passphrase}): super._();
+  
+
+ final  String ssid;
+ final  String passphrase;
+
+/// Create a copy of FbWifiLinkCommand
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$FbWifiLinkCommand_HostCopyWith<FbWifiLinkCommand_Host> get copyWith => _$FbWifiLinkCommand_HostCopyWithImpl<FbWifiLinkCommand_Host>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is FbWifiLinkCommand_Host&&(identical(other.ssid, ssid) || other.ssid == ssid)&&(identical(other.passphrase, passphrase) || other.passphrase == passphrase));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,ssid,passphrase);
+}
+
+@override
+String toString() {
+    return 'FbWifiLinkCommand.host(ssid: $ssid, passphrase: $passphrase)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $FbWifiLinkCommand_HostCopyWith<$Res> implements $FbWifiLinkCommandCopyWith<$Res> {
+  factory $FbWifiLinkCommand_HostCopyWith(FbWifiLinkCommand_Host value, $Res Function(FbWifiLinkCommand_Host) _then) = _$FbWifiLinkCommand_HostCopyWithImpl;
+@useResult
+$Res call({
+ String ssid, String passphrase
+});
+
+
+
+
+}
+/// @nodoc
+class _$FbWifiLinkCommand_HostCopyWithImpl<$Res>
+    implements $FbWifiLinkCommand_HostCopyWith<$Res> {
+  _$FbWifiLinkCommand_HostCopyWithImpl(this._self, this._then);
+
+  final FbWifiLinkCommand_Host _self;
+  final $Res Function(FbWifiLinkCommand_Host) _then;
+
+/// Create a copy of FbWifiLinkCommand
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? ssid = null,Object? passphrase = null,}) {
+  return _then(FbWifiLinkCommand_Host(
+ssid: null == ssid ? _self.ssid : ssid // ignore: cast_nullable_to_non_nullable
+as String,passphrase: null == passphrase ? _self.passphrase : passphrase // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class FbWifiLinkCommand_Join extends FbWifiLinkCommand {
+  const FbWifiLinkCommand_Join({required this.ssid, required this.passphrase}): super._();
+  
+
+ final  String ssid;
+ final  String passphrase;
+
+/// Create a copy of FbWifiLinkCommand
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$FbWifiLinkCommand_JoinCopyWith<FbWifiLinkCommand_Join> get copyWith => _$FbWifiLinkCommand_JoinCopyWithImpl<FbWifiLinkCommand_Join>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is FbWifiLinkCommand_Join&&(identical(other.ssid, ssid) || other.ssid == ssid)&&(identical(other.passphrase, passphrase) || other.passphrase == passphrase));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,ssid,passphrase);
+}
+
+@override
+String toString() {
+    return 'FbWifiLinkCommand.join(ssid: $ssid, passphrase: $passphrase)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $FbWifiLinkCommand_JoinCopyWith<$Res> implements $FbWifiLinkCommandCopyWith<$Res> {
+  factory $FbWifiLinkCommand_JoinCopyWith(FbWifiLinkCommand_Join value, $Res Function(FbWifiLinkCommand_Join) _then) = _$FbWifiLinkCommand_JoinCopyWithImpl;
+@useResult
+$Res call({
+ String ssid, String passphrase
+});
+
+
+
+
+}
+/// @nodoc
+class _$FbWifiLinkCommand_JoinCopyWithImpl<$Res>
+    implements $FbWifiLinkCommand_JoinCopyWith<$Res> {
+  _$FbWifiLinkCommand_JoinCopyWithImpl(this._self, this._then);
+
+  final FbWifiLinkCommand_Join _self;
+  final $Res Function(FbWifiLinkCommand_Join) _then;
+
+/// Create a copy of FbWifiLinkCommand
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? ssid = null,Object? passphrase = null,}) {
+  return _then(FbWifiLinkCommand_Join(
+ssid: null == ssid ? _self.ssid : ssid // ignore: cast_nullable_to_non_nullable
+as String,passphrase: null == passphrase ? _self.passphrase : passphrase // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class FbWifiLinkCommand_Stop extends FbWifiLinkCommand {
+  const FbWifiLinkCommand_Stop(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is FbWifiLinkCommand_Stop);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'FbWifiLinkCommand.stop()';
+}
+
+
+}
+
+
+
+
 // dart format on

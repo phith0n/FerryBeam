@@ -8,6 +8,7 @@
 
 #include "ble_link.h"
 #include "desktop_integration.h"
+#include "wifi_link.h"
 #include "win32_window.h"
 
 // A window that does nothing but host a Flutter view.
@@ -40,6 +41,9 @@ class FlutterWindow : public Win32Window {
 
   // Bluetooth LE for the core library (app.ferrybeam/ble).
   std::unique_ptr<BleLink> ble_;
+
+  // Temporary Wi-Fi network for the core library (app.ferrybeam/wifi_link).
+  std::unique_ptr<WifiLink> wifi_link_;
 
   bool start_hidden_ = false;
 };

@@ -278,9 +278,61 @@ pub struct SyncMsgAcks {
     pub acks: Vec<MsgAck>,
 }
 
+/// Agreeing on a Wi-Fi link with the peer (`docs/architecture/wifi-link.md`).
+/// A frame without a known kind is ignored.
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct WifiLink {
+    #[prost(oneof = "wifi_link::Kind", tags = "1, 2, 3, 4")]
+    pub kind: Option<wifi_link::Kind>,
+}
+
+pub mod wifi_link {
+    #[derive(Clone, PartialEq, prost::Oneof)]
+    pub enum Kind {
+        #[prost(message, tag = "1")]
+        Want(super::WifiLinkWant),
+        #[prost(message, tag = "2")]
+        Offer(super::WifiLinkOffer),
+        #[prost(message, tag = "3")]
+        Ready(super::WifiLinkReady),
+        #[prost(message, tag = "4")]
+        End(super::WifiLinkEnd),
+    }
+}
+
+/// "A link with you would help me now, and I can take part in one."
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct WifiLinkWant {}
+
+/// From the host: its network is up.
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct WifiLinkOffer {
+    /// Network name.
+    #[prost(string, tag = "1")]
+    pub ssid: String,
+    /// WPA2 passphrase of this network.
+    #[prost(string, tag = "2")]
+    pub passphrase: String,
+}
+
+/// From the joiner: it is on the network, and the host can dial it.
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct WifiLinkReady {
+    /// IPv6 link-local address of the joiner's link endpoint (16 bytes).
+    #[prost(bytes = "vec", tag = "1")]
+    pub addr: Vec<u8>,
+    /// Its UDP port.
+    #[prost(uint32, tag = "2")]
+    pub port: u32,
+}
+
+/// The link is over, or an offer is declined.
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct WifiLinkEnd {}
+
 #[derive(Clone, PartialEq, prost::Message)]
 pub struct SyncFrame {
-    #[prost(oneof = "sync_frame::Kind", tags = "1, 2, 3, 4, 5, 6")]
+    #[prost(oneof = "sync_frame::Kind", tags = "1, 2, 3, 4, 5, 6, 7")]
     pub kind: Option<sync_frame::Kind>,
 }
 
@@ -300,6 +352,8 @@ pub mod sync_frame {
         Msgs(super::SyncMsgs),
         #[prost(message, tag = "6")]
         MsgAcks(super::SyncMsgAcks),
+        #[prost(message, tag = "7")]
+        WifiLink(super::WifiLink),
     }
 }
 

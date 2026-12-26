@@ -27,6 +27,7 @@ mod server_link;
 mod storage;
 mod sync;
 mod sys;
+mod wifi_link_mgr;
 mod wire;
 mod xfer;
 
@@ -45,6 +46,7 @@ pub mod sanitize;
 pub mod store;
 pub mod ticket;
 pub mod types;
+pub mod wifi_link;
 
 pub use ble::{BleCommand, BleDriver, BleEvent};
 #[cfg(feature = "test-utils")]
@@ -62,6 +64,7 @@ pub use types::{
     RelayChoice, RelayPolicy, Scope, SendTo, ServerStatus, Settings, SlowFiles, StorageUsage,
     TimelineItem, Upload, UploadState,
 };
+pub use wifi_link::{WifiLinkCommand, WifiLinkDriver, WifiLinkEvent};
 pub use wire::{ALPN_PAIR, ALPN_SYNC, ALPN_XFER};
 
 /// Log filter directives (in `tracing_subscriber::EnvFilter` syntax) that

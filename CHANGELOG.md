@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - You can now select several messages to delete or forward them together.
 - "All Devices" is no longer pinned to the top of the conversation list; it is ordered with your devices by latest message.
 - Press and hold a device in the list, or right-click it on a computer, to pin it to the top or remove it.
+- Large files between an Android phone and a Windows computer that are near each other now transfer much faster, even when the two are not on the same network.
 
 ### Fixed
 

@@ -56,6 +56,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RustStreamSink<FbEvent> dco_decode_StreamSink_fb_event_Sse(dynamic raw);
 
   @protected
+  RustStreamSink<FbWifiLinkCommand>
+  dco_decode_StreamSink_fb_wifi_link_command_Sse(dynamic raw);
+
+  @protected
   String dco_decode_String(dynamic raw);
 
   @protected
@@ -171,6 +175,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   FbUrgency dco_decode_fb_urgency(dynamic raw);
+
+  @protected
+  FbWifiLinkCommand dco_decode_fb_wifi_link_command(dynamic raw);
 
   @protected
   int dco_decode_i_32(dynamic raw);
@@ -289,6 +296,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RustStreamSink<FbEvent> sse_decode_StreamSink_fb_event_Sse(
     SseDeserializer deserializer,
   );
+
+  @protected
+  RustStreamSink<FbWifiLinkCommand>
+  sse_decode_StreamSink_fb_wifi_link_command_Sse(SseDeserializer deserializer);
 
   @protected
   String sse_decode_String(SseDeserializer deserializer);
@@ -410,6 +421,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   FbUrgency sse_decode_fb_urgency(SseDeserializer deserializer);
+
+  @protected
+  FbWifiLinkCommand sse_decode_fb_wifi_link_command(
+    SseDeserializer deserializer,
+  );
 
   @protected
   int sse_decode_i_32(SseDeserializer deserializer);
@@ -542,6 +558,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_StreamSink_fb_event_Sse(
     RustStreamSink<FbEvent> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_StreamSink_fb_wifi_link_command_Sse(
+    RustStreamSink<FbWifiLinkCommand> self,
     SseSerializer serializer,
   );
 
@@ -703,6 +725,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_fb_urgency(FbUrgency self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_fb_wifi_link_command(
+    FbWifiLinkCommand self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_i_32(int self, SseSerializer serializer);

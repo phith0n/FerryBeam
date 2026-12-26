@@ -3,7 +3,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    net::SocketAddr,
+    net::{Ipv6Addr, SocketAddr},
     sync::{
         atomic::{AtomicU64, Ordering},
         Arc, Mutex, Weak,
@@ -28,6 +28,7 @@ use crate::{
     pair, sync,
     sys::{task::Spawner, time},
     types::{ConnState, DeviceId, Event, RelayChoice, RelayPolicy},
+    wifi_link_mgr::LinkState,
     wire::{ALPN_PAIR, ALPN_SYNC, ALPN_XFER, CLOSE_OK, CLOSE_REMOVED},
     xfer::{self, XferConn},
 };
@@ -404,6 +405,22 @@ async fn start_locked(inner: &Arc<Inner>) -> Result<()> {
     Ok(())
 }
 
+/// Starts a link endpoint: this device's key, one socket on `addr` (with
+/// its interface), transfers only. Returns it with its port. The main
+/// endpoint is not involved.
+pub(crate) async fn start_link(
+    inner: &Arc<Inner>,
+    addr: Ipv6Addr,
+    scope: u32,
+    link: Arc<LinkState>,
+) -> Result<(Endpoint, Router, u16)> {
+    let (endpoint, port) = local::bind_link(inner, addr, scope).await?;
+    let router = Router::builder(endpoint.clone())
+        .accept(ALPN_XFER, LinkProtocol(Arc::downgrade(inner), link))
+        .spawn();
+    Ok((endpoint, router, port))
+}
+
 /// Stops the endpoint and every session.
 pub(crate) async fn stop(inner: &Arc<Inner>) {
     let _guard = inner.net_lock.lock().await;
@@ -475,6 +492,7 @@ pub(crate) fn reconcile_peers(inner: &Arc<Inner>) {
     // so do the devices Bluetooth links may belong to.
     crate::server_link::request_register(inner);
     crate::ble_mgr::membership_changed(inner);
+    crate::wifi_link_mgr::membership_changed(inner);
     let Some(net) = inner.net() else {
         return;
     };
@@ -1137,6 +1155,19 @@ impl ProtocolHandler for XferProtocol {
     async fn accept(&self, connection: Connection) -> std::result::Result<(), AcceptError> {
         let (inner, net) = upgrade(&self.0)?;
         xfer::serve_connection(inner, net, connection).await;
+        Ok(())
+    }
+}
+
+/// The transfer protocol on the endpoint of a Wi-Fi link.
+#[derive(Debug, Clone)]
+struct LinkProtocol(Weak<Inner>, Arc<LinkState>);
+
+impl ProtocolHandler for LinkProtocol {
+    async fn accept(&self, connection: Connection) -> std::result::Result<(), AcceptError> {
+        if let Some(inner) = self.0.upgrade() {
+            self.1.clone().accept(inner, connection).await;
+        }
         Ok(())
     }
 }

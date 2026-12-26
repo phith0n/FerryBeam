@@ -2,7 +2,10 @@
 //! it is reached through its relay only, there is no port to keep and no
 //! mDNS.
 
-use std::{net::SocketAddr, sync::Arc};
+use std::{
+    net::{Ipv6Addr, SocketAddr},
+    sync::Arc,
+};
 
 use iroh::{Endpoint, RelayMode};
 use tokio_util::sync::CancellationToken;
@@ -19,6 +22,15 @@ pub(super) async fn bind(inner: &Inner, mode: &RelayMode, _relay_only: bool) -> 
         .bind()
         .await
         .map_err(|e| Error::Network(format!("cannot bind endpoint: {e}")))
+}
+
+/// There is no Wi-Fi link in a browser.
+pub(super) async fn bind_link(
+    _inner: &Inner,
+    _addr: Ipv6Addr,
+    _scope: u32,
+) -> Result<(Endpoint, u16)> {
+    Err(Error::Unsupported("no sockets in a browser".into()))
 }
 
 /// None.

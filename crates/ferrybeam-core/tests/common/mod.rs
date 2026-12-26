@@ -40,6 +40,8 @@ pub async fn relay() -> Relay {
     }
 }
 
+pub type Adjust = Arc<dyn Fn(&mut NodeConfig) + Send + Sync>;
+
 /// How a test node is started.
 #[derive(Clone, Default)]
 pub struct Opts {
@@ -100,6 +102,8 @@ pub struct Opts {
     pub bluetooth_return_period: Option<Duration>,
     /// `TestOptions::bluetooth_return_waits`.
     pub bluetooth_return_waits: Option<[Duration; 5]>,
+    /// Last changes to the configuration (what no other option covers).
+    pub adjust: Option<Adjust>,
 }
 
 impl Opts {
@@ -226,6 +230,9 @@ pub fn config(dir: &Path, name: &str, opts: &Opts) -> NodeConfig {
         send_limit: opts.send_limit.clone(),
         free_space: opts.free_space.clone(),
     };
+    if let Some(adjust) = &opts.adjust {
+        adjust(&mut cfg);
+    }
     cfg
 }
 

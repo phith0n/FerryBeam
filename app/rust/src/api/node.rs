@@ -335,6 +335,18 @@ pub enum FbBleCommand {
     Disconnect { link: u32, ban: bool },
 }
 
+/// `WifiLinkCommand`: what the core asks the platform's Wi-Fi link side to do
+/// (docs/architecture/wifi-link.md). Comes out of the `wifi_link_attach`
+/// stream. Never log one: it holds the network's passphrase.
+pub enum FbWifiLinkCommand {
+    /// Start a network and admit whoever connects with the passphrase.
+    Host { ssid: String, passphrase: String },
+    /// Connect to that network, next to the current Wi-Fi connection.
+    Join { ssid: String, passphrase: String },
+    /// Stop hosting, or leave. Idempotent.
+    Stop,
+}
+
 /// `Node::storage_usage`.
 pub struct FbStorageUsage {
     pub received_files: i64,
@@ -843,6 +855,50 @@ impl FbNode {
     #[frb(sync)]
     pub fn ble_sent(&self, link: u32, count: u32) {
         self.node.ble_event(core::BleEvent::Sent { link, count });
+    }
+
+    // Wi-Fi link (docs/architecture/wifi-link.md) ---------------------------
+
+    /// `Node::wifi_link_attach`: the platform can start or join a temporary
+    /// Wi-Fi network. The core's commands arrive on this stream from now on.
+    /// Synchronous, so that the first `wifi_link_able` cannot overtake it.
+    #[frb(sync)]
+    pub fn wifi_link_attach(&self, sink: StreamSink<FbWifiLinkCommand>) {
+        self.node.wifi_link_attach(crate::wifi_link::driver(sink));
+    }
+
+    /// `Node::wifi_link_detach`: no more commands.
+    #[frb(sync)]
+    pub fn wifi_link_detach(&self) {
+        self.node.wifi_link_detach();
+    }
+
+    /// What this device can do right now.
+    #[frb(sync)]
+    pub fn wifi_link_able(&self, host: bool, join: bool) {
+        self.node
+            .wifi_link_event(core::WifiLinkEvent::Able { host, join });
+    }
+
+    /// The network is up. `addr`: the 16 bytes of this device's IPv6
+    /// link-local address on it; `scope`: the interface number.
+    #[frb(sync)]
+    pub fn wifi_link_up(&self, addr: Vec<u8>, scope: u32) {
+        let event = match <[u8; 16]>::try_from(addr) {
+            Ok(addr) => core::WifiLinkEvent::Up {
+                addr: addr.into(),
+                scope,
+            },
+            // A network without a usable address is no network.
+            Err(_) => core::WifiLinkEvent::Down,
+        };
+        self.node.wifi_link_event(event);
+    }
+
+    /// The network is gone, or the last `Host` or `Join` did not succeed.
+    #[frb(sync)]
+    pub fn wifi_link_down(&self) {
+        self.node.wifi_link_event(core::WifiLinkEvent::Down);
     }
 
     /// `Node::relay_connected`: connected to the relay right now.

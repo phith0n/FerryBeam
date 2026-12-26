@@ -70,7 +70,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1679200803;
+  int get rustContentHash => -250328066;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -272,6 +272,26 @@ abstract class RustLibApi extends BaseApi {
   Future<List<FbUpload>> crateApiNodeFbNodeUploads({required FbNode that});
 
   Future<void> crateApiNodeFbNodeVoidPairingTickets({required FbNode that});
+
+  void crateApiNodeFbNodeWifiLinkAble({
+    required FbNode that,
+    required bool host,
+    required bool join,
+  });
+
+  Stream<FbWifiLinkCommand> crateApiNodeFbNodeWifiLinkAttach({
+    required FbNode that,
+  });
+
+  void crateApiNodeFbNodeWifiLinkDetach({required FbNode that});
+
+  void crateApiNodeFbNodeWifiLinkDown({required FbNode that});
+
+  void crateApiNodeFbNodeWifiLinkUp({
+    required FbNode that,
+    required List<int> addr,
+    required int scope,
+  });
 
   Future<FbUpdate?> crateApiUpdateCheckUpdate({
     required String platform,
@@ -1954,6 +1974,168 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  void crateApiNodeFbNodeWifiLinkAble({
+    required FbNode that,
+    required bool host,
+    required bool join,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+            that,
+            serializer,
+          );
+          sse_encode_bool(host, serializer);
+          sse_encode_bool(join, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 47)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiNodeFbNodeWifiLinkAbleConstMeta,
+        argValues: [that, host, join],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiNodeFbNodeWifiLinkAbleConstMeta =>
+      const TaskConstMeta(
+        debugName: "FbNode_wifi_link_able",
+        argNames: ["that", "host", "join"],
+      );
+
+  @override
+  Stream<FbWifiLinkCommand> crateApiNodeFbNodeWifiLinkAttach({
+    required FbNode that,
+  }) {
+    final sink = RustStreamSink<FbWifiLinkCommand>();
+    handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+            that,
+            serializer,
+          );
+          sse_encode_StreamSink_fb_wifi_link_command_Sse(sink, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 48)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiNodeFbNodeWifiLinkAttachConstMeta,
+        argValues: [that, sink],
+        apiImpl: this,
+      ),
+    );
+    return sink.stream;
+  }
+
+  TaskConstMeta get kCrateApiNodeFbNodeWifiLinkAttachConstMeta =>
+      const TaskConstMeta(
+        debugName: "FbNode_wifi_link_attach",
+        argNames: ["that", "sink"],
+      );
+
+  @override
+  void crateApiNodeFbNodeWifiLinkDetach({required FbNode that}) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+            that,
+            serializer,
+          );
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 49)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiNodeFbNodeWifiLinkDetachConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiNodeFbNodeWifiLinkDetachConstMeta =>
+      const TaskConstMeta(
+        debugName: "FbNode_wifi_link_detach",
+        argNames: ["that"],
+      );
+
+  @override
+  void crateApiNodeFbNodeWifiLinkDown({required FbNode that}) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+            that,
+            serializer,
+          );
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 50)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiNodeFbNodeWifiLinkDownConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiNodeFbNodeWifiLinkDownConstMeta =>
+      const TaskConstMeta(
+        debugName: "FbNode_wifi_link_down",
+        argNames: ["that"],
+      );
+
+  @override
+  void crateApiNodeFbNodeWifiLinkUp({
+    required FbNode that,
+    required List<int> addr,
+    required int scope,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFbNode(
+            that,
+            serializer,
+          );
+          sse_encode_list_prim_u_8_loose(addr, serializer);
+          sse_encode_u_32(scope, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 51)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiNodeFbNodeWifiLinkUpConstMeta,
+        argValues: [that, addr, scope],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiNodeFbNodeWifiLinkUpConstMeta =>
+      const TaskConstMeta(
+        debugName: "FbNode_wifi_link_up",
+        argNames: ["that", "addr", "scope"],
+      );
+
+  @override
   Future<FbUpdate?> crateApiUpdateCheckUpdate({
     required String platform,
     required String currentVersion,
@@ -1969,7 +2151,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 47,
+            funcId: 52,
             port: port_,
           );
         },
@@ -1998,7 +2180,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 48,
+            funcId: 53,
             port: port_,
           );
         },
@@ -2032,7 +2214,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 49,
+            funcId: 54,
             port: port_,
           );
         },
@@ -2062,7 +2244,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 50,
+            funcId: 55,
             port: port_,
           );
         },
@@ -2090,7 +2272,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 51,
+            funcId: 56,
             port: port_,
           );
         },
@@ -2114,7 +2296,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 52)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 57)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_u_64,
@@ -2138,7 +2320,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(level, serializer);
           sse_encode_String(message, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 53)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 58)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -2207,6 +2389,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   RustStreamSink<FbEvent> dco_decode_StreamSink_fb_event_Sse(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    throw UnimplementedError();
+  }
+
+  @protected
+  RustStreamSink<FbWifiLinkCommand>
+  dco_decode_StreamSink_fb_wifi_link_command_Sse(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     throw UnimplementedError();
   }
@@ -2739,6 +2928,27 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  FbWifiLinkCommand dco_decode_fb_wifi_link_command(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    switch (raw[0]) {
+      case 0:
+        return FbWifiLinkCommand_Host(
+          ssid: dco_decode_String(raw[1]),
+          passphrase: dco_decode_String(raw[2]),
+        );
+      case 1:
+        return FbWifiLinkCommand_Join(
+          ssid: dco_decode_String(raw[1]),
+          passphrase: dco_decode_String(raw[2]),
+        );
+      case 2:
+        return FbWifiLinkCommand_Stop();
+      default:
+        throw Exception("unreachable");
+    }
+  }
+
+  @protected
   int dco_decode_i_32(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as int;
@@ -2967,6 +3177,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   RustStreamSink<FbEvent> sse_decode_StreamSink_fb_event_Sse(
     SseDeserializer deserializer,
   ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    throw UnimplementedError('Unreachable ()');
+  }
+
+  @protected
+  RustStreamSink<FbWifiLinkCommand>
+  sse_decode_StreamSink_fb_wifi_link_command_Sse(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     throw UnimplementedError('Unreachable ()');
   }
@@ -3584,6 +3801,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  FbWifiLinkCommand sse_decode_fb_wifi_link_command(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var tag_ = sse_decode_i_32(deserializer);
+    switch (tag_) {
+      case 0:
+        var var_ssid = sse_decode_String(deserializer);
+        var var_passphrase = sse_decode_String(deserializer);
+        return FbWifiLinkCommand_Host(
+          ssid: var_ssid,
+          passphrase: var_passphrase,
+        );
+      case 1:
+        var var_ssid = sse_decode_String(deserializer);
+        var var_passphrase = sse_decode_String(deserializer);
+        return FbWifiLinkCommand_Join(
+          ssid: var_ssid,
+          passphrase: var_passphrase,
+        );
+      case 2:
+        return FbWifiLinkCommand_Stop();
+      default:
+        throw UnimplementedError('');
+    }
+  }
+
+  @protected
   int sse_decode_i_32(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return deserializer.buffer.getInt32();
@@ -3948,6 +4194,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       self.setupAndSerialize(
         codec: SseCodec(
           decodeSuccessData: sse_decode_fb_event,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+      ),
+      serializer,
+    );
+  }
+
+  @protected
+  void sse_encode_StreamSink_fb_wifi_link_command_Sse(
+    RustStreamSink<FbWifiLinkCommand> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(
+      self.setupAndSerialize(
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_fb_wifi_link_command,
           decodeErrorData: sse_decode_AnyhowException,
         ),
       ),
@@ -4445,6 +4708,32 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_fb_urgency(FbUrgency self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_fb_wifi_link_command(
+    FbWifiLinkCommand self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    switch (self) {
+      case FbWifiLinkCommand_Host(
+        ssid: final ssid,
+        passphrase: final passphrase,
+      ):
+        sse_encode_i_32(0, serializer);
+        sse_encode_String(ssid, serializer);
+        sse_encode_String(passphrase, serializer);
+      case FbWifiLinkCommand_Join(
+        ssid: final ssid,
+        passphrase: final passphrase,
+      ):
+        sse_encode_i_32(1, serializer);
+        sse_encode_String(ssid, serializer);
+        sse_encode_String(passphrase, serializer);
+      case FbWifiLinkCommand_Stop():
+        sse_encode_i_32(2, serializer);
+    }
   }
 
   @protected
@@ -5019,4 +5308,31 @@ class FbNodeImpl extends RustOpaque implements FbNode {
   /// closed).
   Future<void> voidPairingTickets() =>
       RustLib.instance.api.crateApiNodeFbNodeVoidPairingTickets(that: this);
+
+  /// What this device can do right now.
+  void wifiLinkAble({required bool host, required bool join}) => RustLib
+      .instance
+      .api
+      .crateApiNodeFbNodeWifiLinkAble(that: this, host: host, join: join);
+
+  /// `Node::wifi_link_attach`: the platform can start or join a temporary
+  /// Wi-Fi network. The core's commands arrive on this stream from now on.
+  /// Synchronous, so that the first `wifi_link_able` cannot overtake it.
+  Stream<FbWifiLinkCommand> wifiLinkAttach() =>
+      RustLib.instance.api.crateApiNodeFbNodeWifiLinkAttach(that: this);
+
+  /// `Node::wifi_link_detach`: no more commands.
+  void wifiLinkDetach() =>
+      RustLib.instance.api.crateApiNodeFbNodeWifiLinkDetach(that: this);
+
+  /// The network is gone, or the last `Host` or `Join` did not succeed.
+  void wifiLinkDown() =>
+      RustLib.instance.api.crateApiNodeFbNodeWifiLinkDown(that: this);
+
+  /// The network is up. `addr`: the 16 bytes of this device's IPv6
+  /// link-local address on it; `scope`: the interface number.
+  void wifiLinkUp({required List<int> addr, required int scope}) => RustLib
+      .instance
+      .api
+      .crateApiNodeFbNodeWifiLinkUp(that: this, addr: addr, scope: scope);
 }

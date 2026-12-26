@@ -23,6 +23,7 @@ import 'platform/notification_permission.dart';
 import 'platform/real_platform_services.dart';
 import 'platform/rust_update_service.dart';
 import 'platform/update_service.dart';
+import 'platform/wifi_link_bridge.dart';
 import 'src/rust/api/node.dart' show defaultDirs, writeLog;
 import 'src/rust/frb_generated.dart';
 import 'state/app_controller.dart';
@@ -80,6 +81,7 @@ Future<void> main(List<String> args) async {
   NodeConfig config;
   String? outboxDir;
   BleBridge? ble;
+  WifiLinkBridge? wifiLink;
   UpdateController? updates;
   if (kTestHooks && options.fakeBackend) {
     backend = FakeBackend(
@@ -121,6 +123,10 @@ Future<void> main(List<String> args) async {
     );
     backend = rust;
     ble = BleBridge(RustBleNode(rust));
+    // The two platforms with a native side (docs/architecture/wifi-link.md).
+    if (Platform.isWindows || Platform.isAndroid) {
+      wifiLink = WifiLinkBridge(RustWifiLinkNode(rust));
+    }
     // Computers: pictures pasted into the send box, swept the same way.
     outboxDir = env.outboxDir ?? (platform.isDesktop ? pasteDirectory() : null);
     updates = _updateController(platform, options, env.updateDir);
@@ -134,6 +140,7 @@ Future<void> main(List<String> args) async {
     backend,
     outboxDir: outboxDir,
     ble: ble,
+    wifiLink: wifiLink,
     updates: updates,
   );
   // The chosen theme and language are known before the first frame, so the

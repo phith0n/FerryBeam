@@ -157,6 +157,10 @@ chunk, so a change of path mid-transfer takes effect at once. Frame layouts are 
 The relay and Bluetooth are **slow links**. A direct connection is never limited. Messages and roster updates
 use any link; the rules below apply to file bytes only.
 
+For a large file on a slow link, two nearby devices may make a temporary [Wi-Fi link](wifi-link.md). While it is up,
+their transfers move to it, count as direct, and a pending question about the slow link goes away; when it ends they
+continue here, from where they stopped.
+
 ### The setting
 
 `slow_files` (`SlowFiles`) is a setting of the **receiving** device, on the app's settings page as "When the connection is

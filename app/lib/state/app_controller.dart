@@ -9,6 +9,7 @@ import '../backend/connection_choice.dart';
 import '../backend/relay_limits.dart';
 import '../platform/app_log.dart';
 import '../platform/ble_bridge.dart';
+import '../platform/wifi_link_bridge.dart';
 import 'outbox.dart';
 import 'ui_prefs.dart';
 import 'update_controller.dart';
@@ -89,8 +90,13 @@ class AppController extends ChangeNotifier {
   /// [updates]: the update check (see [UpdateController]); null where the
   /// app does not look for updates (demo backend, tests that do not ask
   /// for it). It is started once the node runs.
-  AppController(this.backend, {String? outboxDir, this.ble, this.updates})
-    : outbox = outboxDir == null ? null : Outbox(outboxDir) {
+  AppController(
+    this.backend, {
+    String? outboxDir,
+    this.ble,
+    this.wifiLink,
+    this.updates,
+  }) : outbox = outboxDir == null ? null : Outbox(outboxDir) {
     final updates = this.updates;
     if (updates != null) {
       updates.bindPrefs(_uiPrefs, setUiPrefs);
@@ -105,6 +111,11 @@ class AppController extends ChangeNotifier {
   /// and Dart"); null where the
   /// app does not use Bluetooth (demo backend, tests).
   final BleBridge? ble;
+
+  /// The platform's side of the temporary Wi-Fi network between two devices
+  /// (docs/architecture/wifi-link.md); null where there is none. Attached
+  /// while the node runs.
+  final WifiLinkBridge? wifiLink;
 
   /// Looks for a newer FerryBeam (banner, About, Advanced settings).
   final UpdateController? updates;
@@ -344,6 +355,7 @@ class AppController extends ChangeNotifier {
       (_) => unawaited(_checkRelay()),
     );
     if (_bluetoothOn) unawaited(_checkBluetooth(ask: others.isNotEmpty));
+    if (!_disposed) wifiLink?.attach();
     // Never in the way: a failed check says nothing.
     unawaited(updates?.start());
   }
@@ -522,6 +534,7 @@ class AppController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     ble?.detach();
+    wifiLink?.detach();
     _relayTimer?.cancel();
     _subscription?.cancel();
     updates?.removeListener(_notify);
@@ -985,6 +998,7 @@ class AppController extends ChangeNotifier {
     AppLog.info('clearing the data directory; starting as a new device');
     _forgetSession();
     ble?.detach();
+    wifiLink?.detach();
     // A new identity: the permission question belongs to the old one's
     // directory, which goes too.
     _bluetoothAskedInMemory = false;

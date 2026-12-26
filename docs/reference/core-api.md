@@ -47,6 +47,7 @@ The crate also exposes lower-level modules. A front end normally needs none of t
 | Module | Content |
 |---|---|
 | `ble` | The Bluetooth contract between core and platform ([5.10](#510-bluetooth-driver-hooks)). |
+| `wifi_link` | The Wi-Fi link contract between core and platform ([5.10](#wi-fi-link-driver-hooks)). |
 | `config`, `error`, `keystore`, `mailbox`, `types` | Re-exported at the crate root; documented here. |
 | `logfile` | Log masking (`mask`), a size-capped writer (`LogFile`, 2 MiB, one previous file kept) and `read_tail`, for host programs that keep a diagnostics log in `<data_dir>/logs/`. |
 | `ticket` | `PairingTicket::decode` (its `Debug` output hides the secret), `TicketKind`, `SECRET_TAIL_CHARS`. |
@@ -113,7 +114,7 @@ the local network only.
    by `shutdown()` is safe;
 2. if the server does not have the latest registration yet (membership changed a moment ago), tries to send it (at most 2 s);
 3. stops downloads, closes the endpoint (connected peers are told, so they see the device go offline at once),
-   detaches the Bluetooth driver;
+   detaches the Bluetooth and Wi-Fi link drivers;
 4. waits (at most 3 s) for transfer tasks to close their files, closes the database and releases the lock.
 
 When it returns nothing in the data directory is held open: the directory can be deleted right away (an in-app
@@ -223,6 +224,11 @@ services.
 | `ble_scan_window` | 10 s | Bluetooth: length of each later scan window. |
 | `ble_scan_period` | 60 s | Bluetooth: one window per period (plus up to 10 % jitter) until `ble_scan_slow_after`. |
 | `ble_scan_slow_after` / `ble_scan_slow_period` | 30 min / 180 s | Bluetooth: slower window period after this long. |
+| `wifi_link_min_file` | 4 MiB | Wi-Fi link: bytes of a file still to fetch from which on a link is worth making ([wifi-link.md](../architecture/wifi-link.md)). |
+| `wifi_link_setup_timeout` | 60 s | Wi-Fi link: given up when not ready this long after the first `Want`. |
+| `wifi_link_idle` | 60 s | Wi-Fi link: ends when no transfer used it for this long. |
+| `wifi_link_retry_after` / `wifi_link_retry_max` | 10 min / 24 h | Wi-Fi link: pause before the next attempt with the same member after one failed, was declined or got no answer; it doubles with each failure in a row, up to the maximum. |
+| `wifi_link_keep_alive` / `wifi_link_idle_timeout` | 1 s / 5 s | Wi-Fi link: keep-alive interval of its connection, and how long it may be silent before the link counts as dead. |
 | `bluetooth_return_period` | 5 min | How often a device tries to give a session that has only Bluetooth a network path while nothing changes ([bluetooth.md](../architecture/bluetooth.md#53-path-selection)). |
 
 ### 3.3 Relay and server selection
@@ -732,6 +738,41 @@ pub enum BleEvent {
 The core calls `command` from its own tasks, in order and without holding locks, so a driver may call `ble_event`
 synchronously from inside it. Constants in `ferrybeam_core::ble`: `BLE_SERVICE_UUID`, `BLE_RX_CHAR_UUID`,
 `BLE_TX_CHAR_UUID`, `BLE_MAX_CHUNK` (509), `BLE_MIN_CHUNK` (20).
+
+#### Wi-Fi link driver hooks
+
+A Wi-Fi link is a temporary network between two nearby devices that carries file bytes when they have no fast path. The
+platform only brings the network up and down; the core decides when to make one, agrees on it with the other device and
+moves transfers onto it and back. There is no setting: without a driver the feature does not exist. The full contract:
+[wifi-link.md](../architecture/wifi-link.md).
+
+`fn wifi_link_attach(&self, driver: Arc<dyn WifiLinkDriver>)` — attaches the platform driver. A second call replaces it
+and ends the link made with the old one. The platform then reports what it can do with `Able`.
+
+`fn wifi_link_detach(&self)` — detaches the driver; a link that is up or being made ends (the driver still gets `Stop`),
+and transfers on it go on over the usual connections. `shutdown` does this.
+
+`fn wifi_link_event(&self, event: WifiLinkEvent)` — hands one platform event to the core. Never blocks. Events that do
+not fit the current state are ignored.
+
+```rust
+pub trait WifiLinkDriver: Send + Sync + 'static { fn command(&self, cmd: WifiLinkCommand); }   // must not block
+
+pub enum WifiLinkCommand {
+    Host { ssid: String, passphrase: String },  // start a network; ends in one Up or one Down
+    Join { ssid: String, passphrase: String },  // join it next to the current Wi-Fi; ends in one Up or one Down
+    Stop,                                       // stop hosting, or leave. Idempotent, no event
+}
+
+pub enum WifiLinkEvent {
+    Able { host: bool, join: bool },            // what this device can do right now
+    Up { addr: Ipv6Addr, scope: u32 },          // this device's address on the network, and its interface
+    Down,                                       // the network is gone, or did not come up
+}
+```
+
+As with Bluetooth, commands come in order from the core's own task and without locks held, so a driver may call
+`wifi_link_event` from inside `command`. Never log a passphrase.
 
 ### 5.11 Server: push and mailbox
 

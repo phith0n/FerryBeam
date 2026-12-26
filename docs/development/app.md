@@ -40,6 +40,7 @@ app/
       platform_services.dart   PlatformServices interface (+ NoopPlatformServices for tests)
       real_platform_services.dart  implementation over method channels and plugins
       ble_bridge.dart          Bluetooth channel <-> core (docs/architecture/bluetooth.md)
+      wifi_link_bridge.dart    Wi-Fi link channel <-> core (docs/architecture/wifi-link.md)
       ios_push.dart            APNs token and notification-extension keys (iOS)
       notification_permission.dart  asks for notification permission once another device is paired
       app_log.dart             Dart side of the persistent log
@@ -61,6 +62,7 @@ app/
   rust/                        bridge crate ferrybeam_bridge (outside the root Cargo workspace)
     src/api/node.rs            what Dart sees: opaque FbNode, plain structs, event enums
     src/ble.rs                 the core's Bluetooth driver as a Dart stream
+    src/wifi_link.rs           the core's Wi-Fi link driver as a Dart stream
     src/ble_linux.rs           Linux only: the Bluetooth native layer on BlueZ, behind C entry points
     src/keys.rs                identity key protectors (DPAPI, KEK sealing), Windows known folders, Linux XDG folders
     src/runtime.rs             the bridge's own tokio runtime
@@ -276,7 +278,7 @@ the one place where technical terms are shown to users.
 
 ## Platform integrations
 
-Native code talks to Dart over four method channels:
+Native code talks to Dart over five method channels:
 
 | Channel | Platforms | Native side |
 |---|---|---|
@@ -284,6 +286,7 @@ Native code talks to Dart over four method channels:
 | `app.ferrybeam/android` | Android | `MainActivity.kt`, `ReceivedFiles.kt`, `TransferService.kt` |
 | `app.ferrybeam/ios` | iOS | `PhoneIntegration.swift`, `FilePicker.swift`, `SharedItems.swift`, `ReceivedFiles.swift`, `PushSupport.swift` |
 | `app.ferrybeam/ble` | all five | `BleLink.kt`, `ble_link.cpp`, `BleLink.swift`; on Linux `linux/runner/ble_channel.cc`, which only passes calls and events between the channel and the bridge library's `rust/src/ble_linux.rs` (see [bluetooth.md](../architecture/bluetooth.md)) |
+| `app.ferrybeam/wifi_link` | Windows, Android | `wifi_link.cpp`, `WifiLink.kt` (see [wifi-link.md](../architecture/wifi-link.md)) |
 
 On Android, macOS and iOS, `nodeEnvironment` on the platform channel returns the data directory, device name, the
 KEK and (on phones) the outbox directory before the node starts.

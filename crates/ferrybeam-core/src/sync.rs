@@ -202,6 +202,20 @@ enum WriterCmd {
     Frame(SyncFrame),
 }
 
+/// Sends a `WifiLink` frame on the live session with `peer`. False when
+/// there is none, or it is not taking frames right now.
+pub(crate) fn send_wifi_link(inner: &Inner, peer: &DeviceId, kind: proto::wifi_link::Kind) -> bool {
+    #[cfg(feature = "test-utils")]
+    inner.wifi_link.frames_sent.fetch_add(1, Ordering::Relaxed);
+    let tx = lock(&inner.peers)
+        .get(peer)
+        .and_then(|s| s.session.as_ref())
+        .filter(|s| s.conn.close_reason().is_none())
+        .map(|s| s.liveness.tx.clone());
+    let frame = frame(Kind::WifiLink(proto::WifiLink { kind: Some(kind) }));
+    tx.is_some_and(|tx| tx.try_send(WriterCmd::Frame(frame)).is_ok())
+}
+
 fn frame(kind: Kind) -> SyncFrame {
     SyncFrame { kind: Some(kind) }
 }
@@ -667,6 +681,7 @@ async fn run_session(inner: Arc<Inner>, s: Session, send: SendStream, mut recv: 
                     net.check_relay_return();
                 }
             }
+            Some(Kind::WifiLink(link)) => crate::wifi_link_mgr::frame(&inner, peer, link),
             // A pong was already counted above. A second hello or a frame
             // from a newer version is ignored.
             Some(Kind::Pong(_)) | Some(Kind::Hello(_)) | None => {}

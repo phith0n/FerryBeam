@@ -30,6 +30,7 @@ How FerryBeam works and why.
 | [messaging.md](architecture/messaging.md) | Point-to-point messages, delivery status, retraction, the timeline |
 | [file-transfer.md](architecture/file-transfer.md) | Uploads and downloads, resume, slow-link rules, in-app file storage |
 | [bluetooth.md](architecture/bluetooth.md) | The Bluetooth LE transport and the contract between the core and each platform's native layer |
+| [wifi-link.md](architecture/wifi-link.md) | The temporary Wi-Fi network for large files between nearby devices, and its contract with the native layers |
 
 ## Reference
 

@@ -17,7 +17,7 @@ use std::{
     io::SeekFrom,
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering},
         Arc, Mutex, Weak,
     },
     time::Duration,
@@ -47,6 +47,7 @@ use crate::{
         time::{self, Instant},
     },
     types::{ConnState, DeviceId, Event, FileState, ItemId, RelayPolicy, Upload, UploadState},
+    wifi_link_mgr::Usage,
     wire::{
         read_frame_timeout, write_frame, ALPN_XFER, CLOSE_NOT_MEMBER, CLOSE_OK, MAX_XFER_FRAME,
     },
@@ -537,34 +538,62 @@ impl PolicyWatch {
 pub(crate) struct XferConn {
     pub conn: Connection,
     path: watch::Receiver<ConnState>,
-    users: Arc<AtomicUsize>,
-    last_used: Arc<Mutex<Instant>>,
+    usage: Arc<Usage>,
+    /// The Wi-Fi link it is on (0: none, the main endpoint).
+    pub route: u64,
 }
 
-struct XferUse {
-    users: Arc<AtomicUsize>,
-    last_used: Arc<Mutex<Instant>>,
-}
-
-impl Drop for XferUse {
-    fn drop(&mut self) {
-        self.users.fetch_sub(1, Ordering::Relaxed);
-        *lock(&self.last_used) = Instant::now();
+impl std::fmt::Debug for XferConn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("XferConn")
+            .field("route", &self.route)
+            .finish_non_exhaustive()
     }
 }
 
 impl XferConn {
-    fn hold(&self) -> XferUse {
-        self.users.fetch_add(1, Ordering::Relaxed);
-        XferUse {
-            users: self.users.clone(),
-            last_used: self.last_used.clone(),
+    pub fn new(rt: &task::Spawner, conn: Connection, usage: Arc<Usage>, route: u64) -> Self {
+        Self {
+            path: net::watch_paths(rt, &conn),
+            conn,
+            usage,
+            route,
         }
     }
 }
 
-/// Returns the transfer connection to `peer`, dialing it if necessary.
+/// Returns the transfer connection to `peer`: that of the Wi-Fi link while
+/// one is ready, otherwise one on the main endpoint, dialed if necessary.
 async fn xfer_conn(inner: &Arc<Inner>, net: &Arc<Net>, peer: &DeviceId) -> Result<XferConn> {
+    loop {
+        if let Some(x) = inner.wifi_link.conn(peer) {
+            return Ok(x);
+        }
+        tokio::select! {
+            x = main_conn(inner, net, peer) => {
+                // A link may have become ready in the meantime.
+                if x.is_err() || inner.wifi_link.conn(peer).is_none() {
+                    return x;
+                }
+            }
+            _ = inner.wifi_link.wait_ready(peer) => {}
+        }
+    }
+}
+
+/// Closes the transfer connection this device made to `peer` on the main
+/// endpoint. Downloads on it carry on over the connection they get next.
+pub(crate) async fn drop_connection(inner: &Inner, peer: &DeviceId) {
+    let cell = lock(&inner.peers).get(peer).map(|s| s.xfer.clone());
+    if let Some(cell) = cell {
+        if let Some(x) = cell.lock().await.take() {
+            x.conn.close(CLOSE_OK.into(), b"");
+        }
+    }
+}
+
+/// The transfer connection to `peer` on the main endpoint.
+async fn main_conn(inner: &Arc<Inner>, net: &Arc<Net>, peer: &DeviceId) -> Result<XferConn> {
     let cell = lock(&inner.peers)
         .get(peer)
         .map(|s| s.xfer.clone())
@@ -583,12 +612,7 @@ async fn xfer_conn(inner: &Arc<Inner>, net: &Arc<Net>, peer: &DeviceId) -> Resul
     .await
     .map_err(|_| Error::Network("connection attempt timed out".into()))?
     .map_err(|e| Error::Network(e.to_string()))?;
-    let x = XferConn {
-        path: net::watch_paths(&inner.rt, &conn),
-        conn,
-        users: Arc::new(AtomicUsize::new(0)),
-        last_used: Arc::new(Mutex::new(Instant::now())),
-    };
+    let x = XferConn::new(&inner.rt, conn, Usage::new(), 0);
     *guard = Some(x.clone());
     Ok(x)
 }
@@ -607,9 +631,9 @@ pub(crate) async fn idle_janitor(weak: Weak<Inner>, cancel: CancellationToken) {
         for slot in lock(&inner.peers).values_mut() {
             slot.incoming.retain(|(_, c)| c.close_reason().is_none());
             if let Ok(mut guard) = slot.xfer.try_lock() {
-                let idle = guard.as_ref().is_some_and(|x| {
-                    x.users.load(Ordering::Relaxed) == 0 && lock(&x.last_used).elapsed() > XFER_IDLE
-                });
+                let idle = guard
+                    .as_ref()
+                    .is_some_and(|x| x.usage.idle().is_some_and(|t| t > XFER_IDLE));
                 if idle {
                     if let Some(x) = guard.take() {
                         x.conn.close(CLOSE_OK.into(), b"idle");
@@ -630,7 +654,7 @@ pub(crate) async fn debug_request(
 ) -> Result<XferStatus> {
     let net = inner.net().ok_or(Error::Shutdown)?;
     let x = xfer_conn(inner, &net, &source).await?;
-    let _in_use = x.hold();
+    let _in_use = x.usage.hold();
     let (mut send, mut recv) = x
         .conn
         .open_bi()
@@ -673,12 +697,25 @@ pub(crate) async fn serve_connection(inner: Arc<Inner>, net: Arc<Net>, conn: Con
         conn.close(CLOSE_NOT_MEMBER.into(), b"");
         return;
     }
+    serve_streams(inner, net.cancel.clone(), conn, None).await;
+}
+
+/// Serves the file requests the other side of a transfer connection makes
+/// on it, until the connection ends or `cancel`. Which side dialed makes no
+/// difference. Every request counts as a user in `usage`.
+pub(crate) async fn serve_streams(
+    inner: Arc<Inner>,
+    cancel: CancellationToken,
+    conn: Connection,
+    usage: Option<Arc<Usage>>,
+) {
+    let remote = DeviceId::from(conn.remote_id());
     let path = net::watch_paths(&inner.rt, &conn);
     let rt = inner.rt.clone();
     let slots = Arc::new(Semaphore::new(MAX_STREAMS_PER_CONN));
     loop {
         let accepted = tokio::select! {
-            _ = net.cancel.cancelled() => break,
+            _ = cancel.cancelled() => break,
             s = conn.accept_bi() => s,
         };
         let Ok((send, recv)) = accepted else {
@@ -687,7 +724,9 @@ pub(crate) async fn serve_connection(inner: Arc<Inner>, net: Arc<Net>, conn: Con
         let permit = slots.clone().try_acquire_owned().ok();
         let inner = inner.clone();
         let path = path.clone();
+        let in_use = usage.as_ref().map(|u| u.hold());
         rt.spawn(async move {
+            let _in_use = in_use;
             if let Err(e) = serve_stream(&inner, remote, send, recv, path, permit).await {
                 debug!(peer = %remote.short(), "file request ended: {e}");
             }
@@ -1112,6 +1151,28 @@ pub(crate) struct DownloadHandle {
     /// as waiting), see [`path_atom`]; 0 before the first hold. A yes from
     /// the user is for this line.
     held_on: Arc<AtomicU8>,
+    fetching: Arc<Mutex<Fetching>>,
+}
+
+/// What a download is getting, or waiting to get.
+#[derive(Default)]
+struct Fetching {
+    source: Option<DeviceId>,
+    /// Bytes of the file it still lacks.
+    left: u64,
+}
+
+/// The members from whom at least `min` bytes of one file are still to come
+/// over a slow line (running, or held back on one).
+pub(crate) fn slow_sources(inner: &Inner, min: u64) -> std::collections::BTreeSet<DeviceId> {
+    lock(&inner.downloads)
+        .values()
+        .filter(|d| d.current_path().is_slow())
+        .filter_map(|d| {
+            let f = lock(&d.fetching);
+            f.source.filter(|_| f.left >= min)
+        })
+        .collect()
 }
 
 fn path_atom(state: ConnState) -> u8 {
@@ -1312,6 +1373,7 @@ pub(crate) fn start_download(inner: &Arc<Inner>, item: ItemId) -> Result<()> {
         discard: Arc::new(AtomicBool::new(false)),
         path: Arc::new(AtomicU8::new(0)),
         held_on: Arc::new(AtomicU8::new(0)),
+        fetching: Arc::default(),
     };
     let task = DownloadTask {
         inner: inner.clone(),
@@ -1322,6 +1384,8 @@ pub(crate) fn start_download(inner: &Arc<Inner>, item: ItemId) -> Result<()> {
         discard: handle.discard.clone(),
         path: handle.path.clone(),
         held_on: handle.held_on.clone(),
+        fetching: handle.fetching.clone(),
+        route: AtomicU64::new(0),
         held_since: Mutex::new(None),
         asked: AtomicU8::new(0),
         started: Instant::now(),
@@ -1658,6 +1722,9 @@ struct DownloadTask {
     discard: Arc<AtomicBool>,
     path: Arc<AtomicU8>,
     held_on: Arc<AtomicU8>,
+    fetching: Arc<Mutex<Fetching>>,
+    /// What the current attempt goes over ([`XferConn::route`]).
+    route: AtomicU64,
     /// Since when the sending side has been holding the file back because
     /// its path is the relay.
     held_since: Mutex<Option<Instant>>,
@@ -1984,6 +2051,12 @@ impl DownloadTask {
                     }
                     Err(FetchError::Transient(reason)) => {
                         debug!(item = %item.short(), peer = %source.short(), "transfer interrupted: {reason}");
+                        // A Wi-Fi link to it came or went: go on at once
+                        // over what there is now.
+                        if inner.wifi_link.route(&source) != self.route.load(Ordering::Relaxed) {
+                            retry_now = true;
+                            break;
+                        }
                     }
                     Err(FetchError::Fatal(e)) => return Self::fail(e),
                 }
@@ -2270,11 +2343,13 @@ impl DownloadTask {
         let transient = |e: Error| FetchError::Transient(e.to_string());
 
         let mut permit = Some(self.acquire_slot().await?);
+        self.route.store(0, Ordering::Relaxed);
         let x = tokio::select! {
             _ = self.cancel.cancelled() => return Err(FetchError::Cancelled),
             r = xfer_conn(inner, net, &source) => r.map_err(transient)?,
         };
-        let _in_use = x.hold();
+        self.route.store(x.route, Ordering::Relaxed);
+        let _in_use = x.usage.hold();
         let mut watch = PolicyWatch::new(inner, x.path.clone());
         // While the sender holds the file back, the line it holds it on
         // stays the path shown until it answers this request (asking again
@@ -2315,6 +2390,10 @@ impl DownloadTask {
             }
         }
         let mut done = offset;
+        *lock(&self.fetching) = Fetching {
+            source: Some(source),
+            left: total - offset,
+        };
 
         self.wait_for_gate(&mut watch, &mut permit, done).await?;
 
@@ -2437,6 +2516,7 @@ impl DownloadTask {
             hasher.update(&buf[..len]);
             left -= len as u64;
             done += len as u64;
+            lock(&self.fetching).left = left;
             stream.bytes += len as u64;
             stream.paths |= path_bit(self.current_path());
             if last_event.elapsed() >= PROGRESS_EVENT_INTERVAL {
