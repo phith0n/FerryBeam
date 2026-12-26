@@ -303,8 +303,10 @@ The core evaluates once per second, and immediately when a ticket is made or a j
 `Start{scan}` or `Stop` only when the decision changes.
 
 Bluetooth is **urgent** when a pairing ticket is live (the host does not know who will come), a join is waiting
-for a link to its host, or a session that runs over Bluetooth has lost its link (so the QUIC connection can
-continue on a new link). Urgent means `Start{scan: true}`.
+for a link to its host, a session that runs over Bluetooth has lost its link (so the QUIC connection can
+continue on a new link), or the device is finding out whether a member is near enough for a Wi-Fi link
+([wifi-link.md](wifi-link.md#5-when-a-link-is-made-and-ended)) and has no link to it. Urgent means
+`Start{scan: true}`.
 
 Otherwise Bluetooth runs only to look for **missing members**: members with neither a live session nor a
 recognized link. A device that already has a recognized link needs no more scanning or advertising; restarting
@@ -341,7 +343,9 @@ The schedule (`search_scans`) and the decision (`decide`) are pure functions in 
   Bluetooth links are closed without a ban, and any new link to it is closed at the next evaluation for as long as
   the session stays elsewhere. The native layer's 30-second backoff limits reconnection attempts to one per
   30 seconds. A ban is not used because a link closed just before Wi-Fi drops would then be lost for 10 minutes.
-  A session that relies on Bluetooth never loses its link.
+  A session that relies on Bluetooth never loses its link. Neither does a member this device is setting up a
+  Wi-Fi link with ([wifi-link.md](wifi-link.md)), until that attempt ends or the link is ready: the Bluetooth
+  link is how the two know they are near.
 - **Adapter off.** `Adapter{on: false}` means every link is gone; the link table is cleared.
 - **Shutdown.** `Node::shutdown` closes the endpoint first (so closing packets can still use Bluetooth), then
   detaches the driver.

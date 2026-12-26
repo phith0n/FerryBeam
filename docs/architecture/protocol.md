@@ -317,7 +317,7 @@ connection). Messages are never forwarded: a message received on a session must 
 
 `WifiLink` frames set up and end a temporary Wi-Fi network between the two devices; which device sends which, and when,
 is in [wifi-link.md](wifi-link.md#4-setting-a-link-up). A device that cannot take part ignores them, except that an
-`Offer` it did not ask for is answered with `End`.
+`Offer` it did not ask for is answered with `End`, and so is a `Want` while the host has another link.
 
 A `Roster` that makes either side a non-member ends the session with `CLOSE_NOT_MEMBER`. A `Msgs` frame with more
 than 1024 messages or a `MsgAcks` frame with more than 4096 answers ends it with `CLOSE_PROTOCOL`. A second `Hello`

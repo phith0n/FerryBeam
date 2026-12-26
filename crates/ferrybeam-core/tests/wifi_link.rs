@@ -1,5 +1,6 @@
 //! Integration tests: the Wi-Fi link. The nodes reach each other over a
-//! relay only; a platform driver in memory "starts" and "joins" a network by
+//! relay only, with a Bluetooth radio in memory to tell whether they are
+//! near each other; a platform driver in memory "starts" and "joins" a network by
 //! reporting the loopback address, so the link endpoints find each other
 //! there. A file that arrives on a direct path came over the link: there is
 //! no other.
@@ -18,7 +19,7 @@ use std::{
     time::Duration,
 };
 
-use common::*;
+use common::{radio::Radio, *};
 use ferrybeam_core::{
     ConnState, Event, FileState, ItemId, Platform, SendTo, Tuning, WifiLinkCommand, WifiLinkDriver,
     WifiLinkEvent,
@@ -31,6 +32,10 @@ enum Answer {
     Up(Duration),
     /// `Down`: it does not work, or the user said no.
     Down,
+    /// `Up`, and the network is gone again at once.
+    UpThenDown,
+    /// `Up`, and the driver is taken away at once.
+    UpThenDetach,
 }
 
 const AT_ONCE: Answer = Answer::Up(Duration::ZERO);
@@ -51,18 +56,22 @@ impl WifiLinkDriver for Platforms {
         }
         let (peer, answer) = (self.peer.clone(), self.answer);
         self.rt.spawn(async move {
-            let event = match answer {
-                Answer::Up(after) => {
-                    tokio::time::sleep(after).await;
-                    WifiLinkEvent::Up {
-                        addr: Ipv6Addr::LOCALHOST,
-                        scope: 0,
-                    }
-                }
-                Answer::Down => WifiLinkEvent::Down,
+            if let Answer::Up(after) = answer {
+                tokio::time::sleep(after).await;
+            }
+            let Some(peer) = peer.upgrade() else {
+                return;
             };
-            if let Some(peer) = peer.upgrade() {
-                peer.wifi_link_event(event);
+            if !matches!(answer, Answer::Down) {
+                peer.wifi_link_event(WifiLinkEvent::Up {
+                    addr: Ipv6Addr::LOCALHOST,
+                    scope: 0,
+                });
+            }
+            match answer {
+                Answer::Up(_) => {}
+                Answer::Down | Answer::UpThenDown => peer.wifi_link_event(WifiLinkEvent::Down),
+                Answer::UpThenDetach => peer.wifi_link_detach(),
             }
         });
     }
@@ -104,6 +113,7 @@ fn on(opts: &Opts, platform: Platform, tune: fn(&mut Tuning)) -> Opts {
             cfg.platform = platform;
             tune(&mut cfg.tuning);
         })),
+        ble: true,
         ..opts.clone().relay_only()
     }
 }
@@ -114,10 +124,21 @@ async fn pair_up(opts: Opts) -> (Arc<Peer>, Arc<Peer>) {
 }
 
 async fn pair_tuned(opts: Opts, tune: fn(&mut Tuning)) -> (Arc<Peer>, Arc<Peer>) {
+    let (radio, pc, phone) = pair_apart(opts, tune).await;
+    radio.set_range(0, 1, true);
+    (pc, phone)
+}
+
+/// The two (sides 0 and 1 of the radio) out of each other's reach.
+async fn pair_apart(opts: Opts, tune: fn(&mut Tuning)) -> (Arc<Radio>, Arc<Peer>, Arc<Peer>) {
     let pc = Peer::start("computer", on(&opts, Platform::Windows, tune)).await;
     let phone = Peer::start("phone", on(&opts, Platform::Android, tune)).await;
     pair(&pc, &phone).await;
-    (Arc::new(pc), Arc::new(phone))
+    let (pc, phone) = (Arc::new(pc), Arc::new(phone));
+    let radio = Arc::new(Radio::default());
+    radio.attach(&pc);
+    radio.attach(&phone);
+    (radio, pc, phone)
 }
 
 /// The id of the session with `other` once it has settled: right after
@@ -454,6 +475,11 @@ async fn a_lost_network_leaves_the_file_to_the_usual_rules() {
     let before = session(&pc, &phone).await;
     let mut events = phone.events();
     let id = half_way(&pc, &phone).await;
+    // For good: a link that was ready may be made again right away.
+    phone.wifi_link_event(WifiLinkEvent::Able {
+        host: false,
+        join: false,
+    });
     phone.wifi_link_event(WifiLinkEvent::Down);
     phone.wait_file(id, FileState::NeedRelayConfirm).await;
     let kept = partial(&phone);
@@ -493,6 +519,9 @@ fn a_silent_link_is_noticed_and_left() {
         let phone = on(&opts, Platform::Android, tune);
         let phone = Arc::new(Peer::start("phone", phone).await);
         pair(&pc, &phone).await;
+        let radio = Arc::new(Radio::default());
+        let sides = (radio.attach(&pc), radio.attach(&phone));
+        radio.set_range(sides.0, sides.1, true);
         let _host = Platforms::attach(&pc, AT_ONCE);
         let joiner = Platforms::attach(&phone, AT_ONCE);
         let before = session(&phone, &pc).await;
@@ -510,7 +539,17 @@ fn a_silent_link_is_noticed_and_left() {
         intact(&pc, &phone, id);
         assert_eq!(phone.debug_session_id(pc.id()), before);
         assert_eq!(joiner.starts(), 1);
+
+        // Stopping a node does not wait for a link endpoint that gets no
+        // answer. (A ready link ends without a pause, so there is a new one.)
+        limit.store(4 * MB as u64, Ordering::Relaxed);
+        half_way(&pc, &phone).await;
+        frozen.spawn(async { std::thread::sleep(Duration::from_secs(8)) });
+        let started = std::time::Instant::now();
         phone.shutdown().await;
+        let took = started.elapsed();
+        assert!(took < Duration::from_millis(2500), "{took:?}");
+        assert!(joiner.stopped());
         pc.shutdown().await;
     });
     frozen.shutdown_background();
@@ -560,4 +599,227 @@ async fn a_link_does_not_outlive_what_it_needs() {
         let ok = wait_until(LONG, || host.stopped() && joiner.stopped()).await;
         assert!(ok, "after {what}");
     }
+}
+
+fn far(t: &mut Tuning) {
+    t.wifi_link_near_wait = Duration::from_secs(3);
+}
+
+/// The two ends of the internet: the computer hears the phone's `Want`, and
+/// neither starts anything. Both leave it at that for a while, and Bluetooth
+/// is not kept busy.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn devices_apart_make_no_link() {
+    let relay = relay().await;
+    let (radio, pc, phone) = pair_apart(Opts::relay(&relay), far).await;
+    let host = Platforms::attach(&pc, AT_ONCE);
+    let joiner = Platforms::attach(&phone, AT_ONCE);
+    let id = send(&pc, 6 * MB).await;
+    phone.wait_file(id, FileState::NeedRelayConfirm).await;
+    let looking = |side| radio.switches(side).last() == Some(&Some(true));
+    assert!(wait_until(LONG, || looking(0) && looking(1)).await);
+    let quiet = |side| radio.switches(side).last() == Some(&None);
+    assert!(wait_until(LONG, || quiet(0) && quiet(1)).await);
+    // `Want`, and `End` when it gave up.
+    assert!(wait_until(LONG, || phone.debug_wifi_link_frames() == 2).await);
+    let sent = phone.debug_wifi_link_frames();
+    // They meet now, too late for this attempt.
+    radio.set_range(0, 1, true);
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert_eq!((host.starts(), joiner.starts()), (0, 0));
+    assert_eq!(phone.debug_wifi_link_frames(), sent);
+    assert!(quiet(0) && quiet(1));
+    assert_eq!(phone.file_state(id), Some(FileState::NeedRelayConfirm));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn devices_that_find_each_other_in_time_make_a_link() {
+    let relay = relay().await;
+    let (radio, pc, phone) = pair_apart(patient(&relay), |_| {}).await;
+    let host = Platforms::attach(&pc, AT_ONCE);
+    let _joiner = Platforms::attach(&phone, AT_ONCE);
+    let mut events = phone.events();
+    let id = send(&pc, 6 * MB).await;
+    assert!(wait_until(LONG, || phone.debug_wifi_link_frames() > 0).await);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(host.starts(), 0);
+    radio.set_range(0, 1, true);
+    assert_eq!(finish(&phone, &mut events, id).await.0, ConnState::Direct);
+    // The link does not need Bluetooth any more.
+    radio.set_range(0, 1, false);
+    let next = send(&pc, 5 * MB).await;
+    assert_eq!(finish(&phone, &mut events, next).await.0, ConnState::Direct);
+    assert_eq!(host.starts(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn without_bluetooth_no_link_is_wanted() {
+    let relay = relay().await;
+    let (radio, pc, phone) = pair_apart(Opts::relay(&relay), |_| {}).await;
+    radio.set_range(0, 1, true);
+    radio.set_adapter(0, false);
+    radio.set_adapter(1, false);
+    let _host = Platforms::attach(&pc, AT_ONCE);
+    let _joiner = Platforms::attach(&phone, AT_ONCE);
+    let id = send(&pc, 6 * MB).await;
+    phone.wait_file(id, FileState::NeedRelayConfirm).await;
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert_eq!(phone.debug_wifi_link_frames(), 0);
+    assert_eq!(pc.debug_wifi_link_frames(), 0);
+}
+
+/// The usual case at home: the session has been on the relay for so long
+/// that Bluetooth links nobody uses are closed right away. The one that
+/// shows that the devices are near stays while the link is being made, and
+/// goes afterwards.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "2 minutes"]
+async fn a_long_session_on_the_relay_does_not_hide_that_the_other_is_near() {
+    let relay = relay().await;
+    let (radio, pc, phone) = pair_apart(patient(&relay), |_| {}).await;
+    radio.set_range(0, 1, true);
+    tokio::time::sleep(Duration::from_secs(125)).await;
+    let _host = Platforms::attach(&pc, Answer::Up(Duration::from_secs(5)));
+    let _joiner = Platforms::attach(&phone, AT_ONCE);
+    let mut events = phone.events();
+    let id = send(&pc, 6 * MB).await;
+    assert_eq!(finish(&phone, &mut events, id).await.0, ConnState::Direct);
+    assert!(wait_until(LONG, || radio.link_count(0, 1) == 0).await);
+    assert_eq!(radio.links_made(0, 1), 1);
+}
+
+/// With nothing to do the feature does not even look at the clock.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_idle_device_is_left_asleep() {
+    let relay = relay().await;
+    let (pc, phone) = pair_up(patient(&relay)).await;
+    let _host = Platforms::attach(&pc, AT_ONCE);
+    let _joiner = Platforms::attach(&phone, AT_ONCE);
+    // Settled, with a finished small file behind them.
+    session(&pc, &phone).await;
+    let id = send(&pc, 200 * KB).await;
+    phone.wait_file(id, FileState::Done).await;
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let wakes = || (pc.debug_wifi_link_wakes(), phone.debug_wifi_link_wakes());
+    let before = wakes();
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(wakes(), before);
+}
+
+/// A changed relay setting restarts the main endpoint: the link and the file
+/// on it go on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_main_endpoint_restarting_leaves_the_link_alone() {
+    use ferrybeam_core::{RelayChoice, Settings};
+    let relay = relay().await;
+    let limit = Arc::new(AtomicU64::new(4 * MB as u64));
+    let (pc, phone) = pair_up(patient(&relay).send_limit(&limit)).await;
+    let host = Platforms::attach(&pc, AT_ONCE);
+    let joiner = Platforms::attach(&phone, AT_ONCE);
+    let mut events = phone.events();
+    let id = half_way(&pc, &phone).await;
+    let link = pc.debug_wifi_link();
+    for p in [&pc, &phone] {
+        let before = session(&pc, &phone).await;
+        // (Tests keep their own relay whatever the setting says.)
+        let relay = RelayChoice::Custom("https://relay.invalid".into());
+        let settings = Settings {
+            relay,
+            ..p.settings()
+        };
+        p.set_settings(settings).await.unwrap();
+        assert_ne!(session(&pc, &phone).await, before, "it did restart");
+    }
+    assert_eq!(pc.debug_wifi_link(), link);
+    limit.store(u64::MAX, Ordering::Relaxed);
+    assert_eq!(finish(&phone, &mut events, id).await.0, ConnState::Direct);
+    intact(&pc, &phone, id);
+    assert_eq!(pc.debug_bytes_served(), 9 * MB as u64, "in one go");
+    assert!(!host.stopped() && !joiner.stopped());
+}
+
+/// The network goes, or the driver does, while the link endpoint is only
+/// being made.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_endpoint_made_too_late_is_dropped() {
+    let relay = relay().await;
+    for answer in [Answer::UpThenDown, Answer::UpThenDetach] {
+        let (pc, phone) = pair_up(Opts::relay(&relay)).await;
+        let host = Platforms::attach(&pc, AT_ONCE);
+        let joiner = Platforms::attach(&phone, answer);
+        let mut events = phone.events();
+        let id = send(&pc, 6 * MB).await;
+        assert!(wait_until(LONG, || joiner.starts() == 1 && host.stopped()).await);
+        phone.wait_file(id, FileState::NeedRelayConfirm).await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert_eq!(pc.debug_wifi_link(), None);
+        assert_eq!(phone.debug_wifi_link(), None);
+        phone.confirm_relay(id, true).unwrap();
+        assert_eq!(finish(&phone, &mut events, id).await.0, ConnState::Relay);
+        assert_eq!((host.starts(), joiner.starts()), (1, 1));
+    }
+}
+
+/// The app attaches a new driver while the old one's link is up: that link
+/// ends on both sides, and the next one is made with the new driver.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_new_driver_starts_over() {
+    let relay = relay().await;
+    let (pc, phone) = pair_up(patient(&relay)).await;
+    let old = Platforms::attach(&pc, AT_ONCE);
+    let joiner = Platforms::attach(&phone, AT_ONCE);
+    let mut events = phone.events();
+    let id = send(&pc, 6 * MB).await;
+    assert_eq!(finish(&phone, &mut events, id).await.0, ConnState::Direct);
+    let new = Platforms::attach(&pc, AT_ONCE);
+    assert!(wait_until(LONG, || old.stopped() && joiner.stopped()).await);
+    assert_eq!(new.starts(), 0);
+    let id = send(&pc, 6 * MB + 1).await;
+    assert_eq!(finish(&phone, &mut events, id).await.0, ConnState::Direct);
+    assert_eq!((old.starts(), new.starts()), (1, 1));
+}
+
+/// A second phone wants a link while the computer has one: it is told so at
+/// once, and gets its own when the first is gone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_second_phone_waits_its_turn() {
+    let relay = relay().await;
+    let tune = |t: &mut Tuning| {
+        t.wifi_link_idle = Duration::from_secs(4);
+        t.wifi_link_retry_after = Duration::from_secs(2);
+    };
+    let (radio, pc, phone) = pair_apart(patient(&relay), tune).await;
+    let second = on(&patient(&relay), Platform::Android, tune);
+    let second = Arc::new(Peer::start("second", second).await);
+    pair(&pc, &second).await;
+    synced(&[&pc, &phone, &second]).await;
+    let side = radio.attach(&second);
+    radio.set_range(0, 1, true);
+    radio.set_range(0, side, true);
+    let host = Platforms::attach(&pc, AT_ONCE);
+    let _joiner = Platforms::attach(&phone, AT_ONCE);
+    let joiner = Platforms::attach(&second, AT_ONCE);
+    let file = |size| {
+        let path = pc.outside().join(format!("file-{size}.bin"));
+        make_file(&path, size, 1);
+        vec![path]
+    };
+    let mut events = (phone.events(), second.events());
+    let to = SendTo::Devices(vec![phone.id()]);
+    let first = pc.send_files(file(6 * MB), to).await.unwrap()[0];
+    assert_eq!(
+        finish(&phone, &mut events.0, first).await.0,
+        ConnState::Direct
+    );
+    let to = SendTo::Devices(vec![second.id()]);
+    let frames = pc.debug_wifi_link_frames();
+    let next = pc.send_files(file(7 * MB), to).await.unwrap()[0];
+    let told = wait_until(LONG, || pc.debug_wifi_link_frames() > frames).await;
+    assert!(told && host.starts() == 1 && joiner.starts() == 0);
+    assert!(pc.debug_wifi_link().is_some(), "the first link stands");
+    assert_eq!(
+        finish(&second, &mut events.1, next).await.0,
+        ConnState::Direct
+    );
+    assert_eq!((host.starts(), joiner.starts()), (2, 1));
 }

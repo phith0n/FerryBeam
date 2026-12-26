@@ -226,8 +226,9 @@ services.
 | `ble_scan_slow_after` / `ble_scan_slow_period` | 30 min / 180 s | Bluetooth: slower window period after this long. |
 | `wifi_link_min_file` | 4 MiB | Wi-Fi link: bytes of a file still to fetch from which on a link is worth making ([wifi-link.md](../architecture/wifi-link.md)). |
 | `wifi_link_setup_timeout` | 60 s | Wi-Fi link: given up when not ready this long after the first `Want`. |
+| `wifi_link_near_wait` | 20 s | Wi-Fi link: how long the other device is looked for over Bluetooth before the attempt is given up. |
 | `wifi_link_idle` | 60 s | Wi-Fi link: ends when no transfer used it for this long. |
-| `wifi_link_retry_after` / `wifi_link_retry_max` | 10 min / 24 h | Wi-Fi link: pause before the next attempt with the same member after one failed, was declined or got no answer; it doubles with each failure in a row, up to the maximum. |
+| `wifi_link_retry_after` / `wifi_link_retry_max` | 10 min / 24 h | Wi-Fi link: pause before the next attempt with the same member after one that did not become a link; it doubles, up to the maximum, with each time in a row that a network was started for nothing. |
 | `wifi_link_keep_alive` / `wifi_link_idle_timeout` | 1 s / 5 s | Wi-Fi link: keep-alive interval of its connection, and how long it may be silent before the link counts as dead. |
 | `bluetooth_return_period` | 5 min | How often a device tries to give a session that has only Bluetooth a network path while nothing changes ([bluetooth.md](../architecture/bluetooth.md#53-path-selection)). |
 
@@ -743,7 +744,8 @@ synchronously from inside it. Constants in `ferrybeam_core::ble`: `BLE_SERVICE_U
 
 A Wi-Fi link is a temporary network between two nearby devices that carries file bytes when they have no fast path. The
 platform only brings the network up and down; the core decides when to make one, agrees on it with the other device and
-moves transfers onto it and back. There is no setting: without a driver the feature does not exist. The full contract:
+moves transfers onto it and back. There is no setting: without a driver the feature does not exist, and without usable
+Bluetooth ([5.10](#510-bluetooth-driver-hooks)), which shows that the two are near each other, no link is made. The full contract:
 [wifi-link.md](../architecture/wifi-link.md).
 
 `fn wifi_link_attach(&self, driver: Arc<dyn WifiLinkDriver>)` — attaches the platform driver. A second call replaces it

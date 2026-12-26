@@ -15,7 +15,7 @@ pub struct DeviceId([u8; 32]);
 
 impl DeviceId {
     /// Wraps raw public key bytes. No curve check is done here.
-    pub fn from_bytes(bytes: [u8; 32]) -> Self {
+    pub const fn from_bytes(bytes: [u8; 32]) -> Self {
         Self(bytes)
     }
 

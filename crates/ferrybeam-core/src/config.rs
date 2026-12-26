@@ -248,14 +248,18 @@ pub struct Tuning {
     /// given up; long enough for a user to read the phone's system prompt.
     /// Default: 60 seconds.
     pub wifi_link_setup_timeout: Duration,
+    /// How long a device looks for the other one over Bluetooth, from the
+    /// first `Want`; a Wi-Fi link is made only with a device that is near.
+    /// Default: 20 seconds.
+    pub wifi_link_near_wait: Duration,
     /// A Wi-Fi link no transfer has used for this long ends. Default: 60
     /// seconds.
     pub wifi_link_idle: Duration,
-    /// After a Wi-Fi link failed, was declined or got no answer, the pair
-    /// does not try again for this long; twice as long after each further
-    /// failure in a row. Default: 10 minutes.
+    /// After an attempt at a Wi-Fi link that came to nothing the pair does
+    /// not try again for this long; twice as long after each further time in
+    /// a row that a network was started for it. Default: 10 minutes.
     pub wifi_link_retry_after: Duration,
-    /// Longest such pause. Default: 24 hours.
+    /// Longest such pause, and how long a failure counts. Default: 24 hours.
     pub wifi_link_retry_max: Duration,
     /// Keep-alive interval of the connection of a Wi-Fi link. Default: 1
     /// second.
@@ -305,6 +309,7 @@ impl Default for Tuning {
             bluetooth_return_period: Duration::from_secs(300),
             wifi_link_min_file: 4 * 1024 * 1024,
             wifi_link_setup_timeout: Duration::from_secs(60),
+            wifi_link_near_wait: Duration::from_secs(20),
             wifi_link_idle: Duration::from_secs(60),
             wifi_link_retry_after: Duration::from_secs(600),
             wifi_link_retry_max: Duration::from_secs(24 * 3600),

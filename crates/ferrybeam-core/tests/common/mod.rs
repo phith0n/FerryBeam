@@ -3,6 +3,8 @@
 
 #![allow(dead_code)]
 
+pub mod radio;
+
 use std::{
     future::Future,
     path::{Path, PathBuf},

@@ -1922,7 +1922,10 @@ impl DownloadTask {
     }
 
     fn set_path(&self, path: ConnState) {
-        self.path.store(path_atom(path), Ordering::Relaxed);
+        let atom = path_atom(path);
+        if self.path.swap(atom, Ordering::Relaxed) != atom {
+            crate::wifi_link_mgr::poke(&self.inner);
+        }
     }
 
     /// The download is held on the slow line `line`: shown as its path,
@@ -2394,6 +2397,7 @@ impl DownloadTask {
             source: Some(source),
             left: total - offset,
         };
+        crate::wifi_link_mgr::poke(inner);
 
         self.wait_for_gate(&mut watch, &mut permit, done).await?;
 

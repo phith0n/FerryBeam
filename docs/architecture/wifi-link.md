@@ -64,6 +64,9 @@ because a computer's firewall lets answers in but not connections from outside. 
 every file between the two devices travels on this connection. It has only one path, which is a direct IP
 path: the slow-link rules of [file-transfer.md](file-transfer.md) do not hold a file back on it.
 
+When a link becomes ready, the transfer connection the device had made to that member on the main endpoint is
+closed, so that downloads in progress continue on the link.
+
 When the link ends, its connection is closed and the link endpoint is dropped. A download that was
 running continues from where it stopped over the main endpoint, under the usual rules for the path it finds
 there. The main endpoint, the sync session and everything else are never touched by a link coming or going.
@@ -89,8 +92,10 @@ sequenceDiagram
 ```
 
 - **Want** says "a link with you would help me now, and I can take part in one". The host starts a network
-  only after a `Want` from the joiner. A host that wants a link itself sends `Want` first; a joiner that
-  receives one and is able to join answers with its own `Want`, and stays silent otherwise.
+  only after a `Want` from the joiner, and only when the two are near each other (section 5). A host that
+  wants a link itself sends `Want` first; a joiner that receives one answers with its own `Want` if it is able
+  to join, or as soon as it becomes able while the host is still waiting, and stays silent otherwise. A host
+  that cannot serve a `Want` because it is busy with another link answers `End`.
 - **Offer** carries what the joiner needs: the network's name and passphrase.
 - **Ready** carries the address and port of the joiner's link endpoint. The host dials it; the link is ready
   on each side once that connection is up.
@@ -109,15 +114,28 @@ A device **wants** a link with a member when all of these hold:
 - the connection it would use for that file is a slow link, or the file is waiting for a faster one;
 - the two can form a link: one of them can host and the other can join right now (section 6), judged from
   this device's own abilities and the other's platform in the roster;
-- no link exists and the last attempt with that member was not recent.
+- Bluetooth is usable on this device, because nearness is judged over Bluetooth (below);
+- no link exists and the pair is not pausing (below).
 
 Only the receiving side of a file wants a link, because only it knows what it is about to pull. A link, once
 ready, serves transfers in both directions.
 
+**Near each other.** A link is made only between two devices that have a recognized Bluetooth link with each
+other ([bluetooth.md](bluetooth.md)): that is the proof that they are a few metres apart and not at two ends
+of the internet. A device that sends or receives a `Want` and has no Bluetooth link with that member looks for
+it over Bluetooth for a short time. The host starts its network only once it has both the joiner's `Want` and
+a Bluetooth link with the joiner; the joiner joins an offered network only while it has a Bluetooth link with
+the host, and declines otherwise. Where Bluetooth is off or not permitted on either device, no link is made.
+
 A link **ends** when no transfer has used it for a while, when either native layer reports it gone, or when
-its connection fails. After a link fails or is declined, the same pair does not try again for some time, and
-for longer after each failure in a row, so a user who declined the system prompt is not asked over and over
-and a computer whose adapter cannot host is left alone.
+its connection fails.
+
+**Pauses.** When an attempt ends before a link was ready, the same pair waits before the next one. The wait
+is the same every time when nothing came of the attempt: the member did not answer, was not near, or was busy
+with another link. It grows with each time in a row that a network was started and the link still failed or
+was declined, so a user who declined the system prompt is not asked over and over and a computer whose adapter
+cannot host is left alone; such failures are forgotten after a day without one. A link that was ready ends
+without a pause. Pauses are kept in memory only.
 
 The limits and delays are `Tuning` fields (`wifi_link_*`).
 
@@ -170,13 +188,18 @@ state and reports `Able`) and `detach` when it is taken away (the native layer e
   the same device keys, as on any other path, and the link endpoint serves members only.
 - The passphrase travels inside the sync session, to a member only, and is used for one network.
 - Someone who learns a passphrase, or who sits on the temporary network by other means, is in the position of a
-  stranger on a shared Wi-Fi network: they can reach the link endpoint's port and are refused there.
+  stranger on a shared Wi-Fi network with that device: they can reach FerryBeam's ports, the link endpoint's
+  and the main endpoint's, and are refused there as on any network, and they can reach whatever else the device
+  offers on a network of that kind under its firewall settings.
 - The network's name is visible to anyone nearby while the host is hosting. It contains nothing but a value
   derived from the host's device ID.
 
 ## 8. Limitations
 
 - Only an Android phone with a Windows computer. Two phones, two computers and Apple devices form no link.
+- Both devices need Bluetooth switched on and permitted, since that is how they know they are near each other.
+- A pause is forgotten when the app restarts, so a user who declined the system prompt can be asked once more
+  after a restart while the same file is still waiting.
 - The phone must be in the foreground when the link is made.
 - The first time a phone joins a given computer, Android asks its user to confirm.
 - While a link carries a transfer, both devices share one radio between the link and their own Wi-Fi

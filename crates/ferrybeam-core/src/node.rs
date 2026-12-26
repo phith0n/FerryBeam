@@ -1870,6 +1870,12 @@ impl Node {
         self.inner.wifi_link.frames_sent.load(Ordering::Relaxed)
     }
 
+    /// Test hook: how often the Wi-Fi link's task has woken up since start.
+    #[cfg(feature = "test-utils")]
+    pub fn debug_wifi_link_wakes(&self) -> u64 {
+        self.inner.wifi_link.wakes.load(Ordering::Relaxed)
+    }
+
     /// Test hook: whether this device dialed the connection of its Wi-Fi
     /// link, and the address of the other side's link endpoint (`None`: no
     /// link is ready).

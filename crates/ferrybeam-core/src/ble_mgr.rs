@@ -108,22 +108,35 @@ fn search_scans(elapsed: Duration, jitter: f64, t: &Tuning) -> bool {
     since.as_nanos() % period.as_nanos() < t.ble_scan_window.as_nanos()
 }
 
-/// What Bluetooth does, and the search afterwards. `urgent`: a ticket is
-/// out, a join waits for its host's link, or a session on Bluetooth lost
-/// its link (scanning without a break). `missing`: members with neither a
+/// Reasons to scan without a break.
+#[derive(Clone, Copy, Debug, Default)]
+struct Urgent {
+    /// A ticket is out: the host does not know who will come.
+    ticket: bool,
+    /// A join waits for the link to its host.
+    join: bool,
+    /// A session that runs over Bluetooth lost its link.
+    session: bool,
+    /// A member is looked for to find out whether it is near enough for a
+    /// Wi-Fi link.
+    near: bool,
+}
+
+/// What Bluetooth does, and the search afterwards. Anything `urgent`:
+/// scanning without a break, no search. `missing`: members with neither a
 /// live session nor a link. A search starts (scanning without a break
 /// again) when there was none, or when a member is missing that was not
 /// missing at the last check; it ends whenever Bluetooth is urgent or not
 /// needed. `jitter` is used when a search starts.
 fn decide(
-    urgent: bool,
+    urgent: Urgent,
     missing: BTreeSet<DeviceId>,
     search: Option<Search>,
     now: Instant,
     jitter: f64,
     t: &Tuning,
 ) -> (Radio, Option<Search>) {
-    if urgent {
+    if urgent.ticket || urgent.join || urgent.session || urgent.near {
         return (Radio::On { scan: true }, None);
     }
     if missing.is_empty() {
@@ -356,6 +369,12 @@ struct State {
     /// What the platform last reported with `Adapter` (`None`: nothing since
     /// the driver was attached).
     adapter: Option<bool>,
+    /// The platform has reported it since it was last told to start. While
+    /// Bluetooth is stopped, platforms do not say that it is back on.
+    adapter_fresh: bool,
+    /// The member a Wi-Fi link is being made with ([`look_for`]), and until
+    /// when to look for it.
+    near: Option<(DeviceId, Instant)>,
     links: BTreeMap<u32, Link>,
     /// Where received packets go (the endpoint bound last).
     rx: Option<mpsc::Sender<(DeviceId, Vec<u8>)>>,
@@ -379,6 +398,15 @@ struct State {
     own_ephemerals: VecDeque<[u8; 32]>,
 }
 
+/// See [`Ble::usable`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Usable {
+    Yes,
+    /// Not known before Bluetooth runs.
+    Unknown,
+    No,
+}
+
 /// Bluetooth state of a node.
 #[derive(Debug)]
 pub(crate) struct Ble {
@@ -400,6 +428,18 @@ impl Ble {
     /// A driver is attached.
     pub fn active(&self) -> bool {
         lock(&self.state).driver.is_some()
+    }
+
+    /// Whether Bluetooth can be used right now.
+    pub fn usable(&self, enabled: bool) -> Usable {
+        let st = lock(&self.state);
+        let running = matches!(st.started, Some(Radio::On { .. }));
+        match st.adapter {
+            _ if !enabled || st.driver.is_none() => Usable::No,
+            Some(true) => Usable::Yes,
+            Some(false) if running && st.adapter_fresh => Usable::No,
+            _ => Usable::Unknown,
+        }
     }
 
     /// Whether a recognized link to `device` exists.
@@ -613,6 +653,15 @@ fn announce(inner: &Inner, found: &[(u32, DeviceId)]) {
         crate::net::kick(inner, device);
     }
     inner.ble.recognized.send_modify(|n| *n += 1);
+    crate::wifi_link_mgr::poke(inner);
+}
+
+/// A Wi-Fi link is being made with a member (`None`: not any more). Looks
+/// for the member until the given time while there is no link to it, and
+/// keeps its link although the session may not need it.
+pub(crate) fn look_for(inner: &Inner, near: Option<(DeviceId, Instant)>) {
+    lock(&inner.ble.state).near = near;
+    evaluate(inner);
 }
 
 /// `Node::ble_attach`.
@@ -633,6 +682,7 @@ pub(crate) fn attach(inner: &Inner, driver: Arc<dyn BleDriver>) {
         st.started = None;
         st.search = None;
         st.adapter = None;
+        st.adapter_fresh = false;
         st.driver = Some(Driver { tx });
     }
     info!("bluetooth driver attached");
@@ -669,6 +719,7 @@ pub(crate) fn link_member(inner: &Inner, link: u32) -> bool {
 pub(crate) fn event(inner: &Inner, event: BleEvent) {
     let mut cmds = Vec::new();
     let mut found = Vec::new();
+    let adapter = matches!(event, BleEvent::Adapter { .. });
     let mut st = lock(&inner.ble.state);
     if st.driver.is_none() {
         return;
@@ -676,6 +727,7 @@ pub(crate) fn event(inner: &Inner, event: BleEvent) {
     match event {
         BleEvent::Adapter { on } => {
             let before = st.adapter.replace(on);
+            st.adapter_fresh = true;
             if before != Some(on) {
                 info!(on, "bluetooth adapter");
             }
@@ -866,6 +918,9 @@ pub(crate) fn event(inner: &Inner, event: BleEvent) {
     }
     st.send(cmds);
     drop(st);
+    if adapter {
+        crate::wifi_link_mgr::poke(inner);
+    }
     announce(inner, &found);
 }
 
@@ -989,9 +1044,10 @@ pub(crate) fn evaluate(inner: &Inner) {
     let mut cmds = Vec::new();
     let mut st = lock(&inner.ble.state);
     // Bluetooth runs while some device needs it and has no link yet: a
-    // member without a live session, the host of a join under way, and a
+    // member without a live session, the host of a join under way, a
     // session that runs over Bluetooth and lost its link (its connection
-    // lives on while the link is replaced). A device that has a recognized
+    // lives on while the link is replaced), and a member that has to be near
+    // for a Wi-Fi link. A device that has a recognized
     // link needs no more scanning or advertising: every restart makes some
     // platforms advertise under a new address, and the other side then
     // links a second and third time. While a ticket is out it runs
@@ -1002,11 +1058,14 @@ pub(crate) fn evaluate(inner: &Inner) {
     // in windows after a while (`decide`); the other side, scanning or not,
     // finds it then.
     let linked = |d: &DeviceId| st.links.values().any(|l| l.device() == Some(*d));
-    let urgent = ticket
-        || join_host.is_some_and(|h| !linked(&h))
-        || sessions
+    let urgent = Urgent {
+        ticket,
+        join: join_host.is_some_and(|h| !linked(&h)),
+        session: sessions
             .iter()
-            .any(|(d, s)| *s == Some(Some(true)) && !linked(d));
+            .any(|(d, s)| *s == Some(Some(true)) && !linked(d)),
+        near: st.near.is_some_and(|(d, until)| now < until && !linked(&d)),
+    };
     let missing: BTreeSet<DeviceId> = sessions
         .iter()
         .filter(|(d, s)| s.is_none() && !linked(d))
@@ -1031,6 +1090,9 @@ pub(crate) fn evaluate(inner: &Inner) {
                     info!(scan, searching = st.search.is_some(), "bluetooth started");
                 }
             }
+        }
+        if !matches!(st.started, Some(Radio::On { .. })) {
+            st.adapter_fresh = false;
         }
         st.started = Some(radio);
         cmds.push(match radio {
@@ -1068,12 +1130,15 @@ pub(crate) fn evaluate(inner: &Inner) {
         st.drop_link(id, ban, &mut cmds);
     }
     // Links of devices whose sessions have used another path for a while
-    // (never while a session depends on Bluetooth). Without a ban: the
-    // platform waits 30 s before it connects to the same device again.
+    // (never while a session depends on Bluetooth, or while the link shows
+    // that the device is near enough for the Wi-Fi link being made with it).
+    // Without a ban: the platform waits 30 s before it connects to the same
+    // device again.
+    let near = st.near.map(|(d, _)| d);
     for (device, path) in &sessions {
         if *path == Some(Some(false)) {
             let since = *st.off_ble_since.entry(*device).or_insert(now);
-            if now.duration_since(since) >= UNUSED_LINK_AFTER {
+            if now.duration_since(since) >= UNUSED_LINK_AFTER && near != Some(*device) {
                 let ids: Vec<u32> = st
                     .links
                     .iter()
@@ -1403,39 +1468,62 @@ mod tests {
 
         // Nobody missing, nothing urgent: off.
         assert_eq!(
-            decide(false, set(&[]), None, t0, 0.0, &t),
+            decide(Urgent::default(), set(&[]), None, t0, 0.0, &t),
             (Radio::Off, None)
         );
-        // Urgent (ticket, join, lost link): scanning without a break, no
+        // Urgent for any reason: scanning without a break, no
         // search, whoever else is missing.
-        let (radio, search) = decide(true, set(&[a]), None, t0, 0.0, &t);
-        assert_eq!((radio, search), (Radio::On { scan: true }, None));
+        let none = Urgent::default();
+        for urgent in [
+            Urgent {
+                ticket: true,
+                ..none
+            },
+            Urgent { join: true, ..none },
+            Urgent {
+                session: true,
+                ..none
+            },
+            Urgent { near: true, ..none },
+        ] {
+            for missing in [set(&[]), set(&[a])] {
+                let (radio, search) = decide(urgent, missing, None, t0, 0.0, &t);
+                assert_eq!((radio, search), (Radio::On { scan: true }, None));
+            }
+        }
 
         // `a` is missing: a search starts, scanning at first.
-        let (radio, search) = decide(false, set(&[a]), None, t0, 0.3, &t);
+        let (radio, search) = decide(Urgent::default(), set(&[a]), None, t0, 0.3, &t);
         assert_eq!(radio, Radio::On { scan: true });
         let s = search.unwrap();
         assert_eq!((s.since, s.jitter), (t0, 0.3));
         // Six minutes on, between two windows: advertising only. The
         // search keeps its start and jitter (a new jitter is ignored).
         let later = t0 + secs(300 + 30);
-        let (radio, search) = decide(false, set(&[a]), Some(s), later, 0.9, &t);
+        let (radio, search) = decide(Urgent::default(), set(&[a]), Some(s), later, 0.9, &t);
         assert_eq!(radio, Radio::On { scan: false });
         let s = search.unwrap();
         assert_eq!((s.since, s.jitter), (t0, 0.3));
         // `b` goes missing too: the search starts over.
-        let (radio, search) = decide(false, set(&[a, b]), Some(s), later, 0.9, &t);
+        let (radio, search) = decide(Urgent::default(), set(&[a, b]), Some(s), later, 0.9, &t);
         assert_eq!(radio, Radio::On { scan: true });
         let s = search.unwrap();
         assert_eq!((s.since, s.jitter), (later, 0.9));
         // `b` is back: the search goes on; `b` going away again starts it
         // over.
         let much_later = later + secs(300 + 30);
-        let (radio, search) = decide(false, set(&[a]), Some(s), much_later, 0.0, &t);
+        let (radio, search) = decide(Urgent::default(), set(&[a]), Some(s), much_later, 0.0, &t);
         assert_eq!(radio, Radio::On { scan: false });
         let s = search.unwrap();
         assert_eq!(s.since, later);
-        let (radio, search) = decide(false, set(&[a, b]), Some(s), much_later, 0.0, &t);
+        let (radio, search) = decide(
+            Urgent::default(),
+            set(&[a, b]),
+            Some(s),
+            much_later,
+            0.0,
+            &t,
+        );
         assert_eq!(radio, Radio::On { scan: true });
         assert_eq!(search.unwrap().since, much_later);
     }
