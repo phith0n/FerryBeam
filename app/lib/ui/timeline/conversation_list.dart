@@ -361,7 +361,6 @@ class _ConversationRow extends StatelessWidget {
           id: 'deleteConversation',
           icon: Icons.delete_outline_rounded,
           label: l.deleteConversation,
-          color: context.fb.danger,
           destructive: true,
           run: () =>
               confirmDeleteConversation(context, conversation.scope, name),
