@@ -85,6 +85,7 @@ interface FakeMember {
   name: string;
   platform: Platform;
   state: ConnState;
+  joined: number | null;
 }
 
 interface Task {
@@ -258,7 +259,7 @@ export class FakeBackend implements Backend {
     if (this.started) return;
     this.started = true;
     if (!this.self) {
-      this.self = { id: randomHex(64), name: options.device_name, platform: 'web', state: 'offline' };
+      this.self = { id: randomHex(64), name: options.device_name, platform: 'web', state: 'offline', joined: null };
       if (this.scenario === 'paired') this.seed();
     }
   }
@@ -285,15 +286,15 @@ export class FakeBackend implements Backend {
 
   private seed(): void {
     const self = this.self!;
-    const phone: FakeMember = { id: randomHex(64), name: 'Pixel 8', platform: 'android', state: 'relay' };
-    const mac: FakeMember = { id: randomHex(64), name: 'MacBook Air', platform: 'macos', state: 'relay' };
-    const pc: FakeMember = { id: randomHex(64), name: 'Home PC', platform: 'windows', state: 'offline' };
-    for (const m of [phone, mac, pc]) this.members.set(m.id, m);
-    if (!this.seedHistory) return;
-
     const now = Date.now();
     const hour = 3600_000;
     const day = 24 * hour;
+    const phone: FakeMember = { id: randomHex(64), name: 'Pixel 8', platform: 'android', state: 'relay', joined: now - 60 * day };
+    const mac: FakeMember = { id: randomHex(64), name: 'MacBook Air', platform: 'macos', state: 'relay', joined: now - 90 * day };
+    const pc: FakeMember = { id: randomHex(64), name: 'Home PC', platform: 'windows', state: 'offline', joined: now - 30 * day };
+    for (const m of [phone, mac, pc]) this.members.set(m.id, m);
+    if (!this.seedHistory) return;
+
     const text = (from: FakeMember | null, body: string, at: number, toAll = false): void => {
       const author = from?.id ?? self.id;
       const s = this.stamp(author, at);
@@ -393,6 +394,7 @@ export class FakeBackend implements Backend {
       state: isSelf ? 'offline' : m.state,
       in_sync: !isSelf && m.state !== 'offline',
       rtt_ms: isSelf || m.state === 'offline' ? null : 84,
+      joined_ms: m.joined,
     });
     return { members: [member(self, true), ...others.map((m) => member(m, false))] };
   }
@@ -442,7 +444,7 @@ export class FakeBackend implements Backend {
   }
 
   private join(who: { name: string; platform: Platform }): FakeMember {
-    const m: FakeMember = { id: randomHex(64), name: who.name, platform: who.platform, state: 'relay' };
+    const m: FakeMember = { id: randomHex(64), name: who.name, platform: who.platform, state: 'relay', joined: Date.now() };
     this.members.set(m.id, m);
     this.emit({ event: 'paired', device: m.id, name: m.name });
     this.emit({ event: 'circle_changed' });
@@ -975,6 +977,7 @@ export class FakeBackend implements Backend {
       state: m.state,
       in_sync: m.state !== 'offline',
       rtt_ms: null,
+      joined_ms: m.joined,
     })),
 
     incomingText: (from, text, toAll = false) => {

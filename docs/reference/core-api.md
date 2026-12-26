@@ -280,6 +280,7 @@ pub struct Member {
     pub state: ConnState,            // path of the live session; always Offline for this device
     pub in_sync: bool,               // a session is up and this device's current roster was sent over it
     pub rtt_ms: Option<u32>,         // round-trip time of the path in use; None while offline and for self
+    pub joined_ms: Option<u64>,      // when it joined, from the roster records; None when none says so
 }
 
 pub struct PairingRequestInfo { pub request_id: u64, pub device: DeviceId, pub name: String, pub platform: Platform }

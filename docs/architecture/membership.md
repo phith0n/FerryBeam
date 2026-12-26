@@ -50,6 +50,9 @@ A roster holds two kinds of signed records.
 The **current state** of a device is the record about it with the greatest `(stamp, writer, status)`. With
 equal stamp and writer, "removed" ranks above "present".
 
+When a device **joined** is the stamp of the earliest "present" record about it that is newer than every "removed"
+one. It is only used to order devices for display.
+
 What the roster says about a device (`Verdict`):
 
 | Verdict | When |

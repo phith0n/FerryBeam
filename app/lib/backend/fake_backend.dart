@@ -191,6 +191,7 @@ class FakeBackend implements FerryBeamBackend {
             PeerConnection.bluetooth => const Duration(milliseconds: 120),
             PeerConnection.offline => null,
           },
+          joinedAt: m.joinedAt,
         ),
     ],
   );
@@ -1009,13 +1010,18 @@ class FakeBackend implements FerryBeamBackend {
     return stamp;
   }
 
-  void _addMember(DeviceInfo device, PeerConnection connection) {
+  void _addMember(
+    DeviceInfo device,
+    PeerConnection connection, {
+    DateTime? joinedAt,
+  }) {
     _members[device.id] = Member(
       device: device,
       connection: connection,
       isSelf: false,
       relayUrl: 'https://relay.ferrybeam.example',
       lastSeen: _clock(),
+      joinedAt: joinedAt ?? _clock(),
     );
     _names[device.id] = device.name;
     _platforms[device.id] = device.platform;
@@ -1395,6 +1401,7 @@ class FakeBackend implements FerryBeamBackend {
               : DevicePlatform.android,
         ),
         PeerConnection.direct,
+        joinedAt: now.subtract(const Duration(days: 90)),
       );
     }
     if (hasLaptop) {
@@ -1410,6 +1417,7 @@ class FakeBackend implements FerryBeamBackend {
           platform: DevicePlatform.windows,
         ),
         PeerConnection.relay,
+        joinedAt: now.subtract(const Duration(days: 80)),
       );
     }
     if (hasNas) {
@@ -1425,6 +1433,7 @@ class FakeBackend implements FerryBeamBackend {
           platform: DevicePlatform.cli,
         ),
         PeerConnection.offline,
+        joinedAt: now.subtract(const Duration(days: 60)),
       );
       _members[nasId] = _members[nasId]!.copyWith(
         lastSeen: now.subtract(const Duration(hours: 3, minutes: 12)),
@@ -1444,6 +1453,7 @@ class FakeBackend implements FerryBeamBackend {
           platform: DevicePlatform.web,
         ),
         PeerConnection.relay,
+        joinedAt: now.subtract(const Duration(days: 3)),
       );
     }
 

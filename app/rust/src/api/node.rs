@@ -106,6 +106,8 @@ pub struct FbMember {
     pub in_sync: bool,
     /// Round-trip time of the current path; `None` while offline.
     pub rtt_ms: Option<u32>,
+    /// When it joined (Unix milliseconds), if known.
+    pub joined_ms: Option<i64>,
 }
 
 pub struct FbCircle {
@@ -431,6 +433,7 @@ fn circle(c: core::Circle) -> FbCircle {
                 state: m.state.as_str().to_string(),
                 in_sync: m.in_sync,
                 rtt_ms: m.rtt_ms,
+                joined_ms: m.joined_ms.map(to_i64),
             })
             .collect(),
     }

@@ -259,33 +259,37 @@ export class AppStore {
     return this.unread.get(scopeKey(scope)) ?? 0;
   }
 
-  /** The rows of the conversation list: "All devices", members (newest first, then by name), devices that left. */
+  /**
+   * The rows of the conversation list: conversations with messages (newest
+   * first), devices without messages (last joined first), "All devices" when
+   * it has no messages, devices that left (newest first).
+   */
   conversationRows(): Conversation[] {
     const byKey = new Map(this.conversations.map((c) => [scopeKey(c.scope), c]));
-    const newestFirst = (a: Conversation, b: Conversation): number => {
-      if (!a.last && !b.last) return a.name.localeCompare(b.name);
-      if (!a.last || !b.last) return a.last ? -1 : 1;
-      return compareItemIds(b.last.id, a.last.id);
+    const joined = new Map(this.others.map((m) => [m.id, m.joined_ms ?? 0]));
+    const byOrder = (a: Conversation, b: Conversation): number => {
+      if (a.last && b.last) return compareItemIds(b.last.id, a.last.id);
+      if (a.last || b.last) return a.last ? -1 : 1;
+      if (a.scope.kind !== 'with') return 1;
+      if (b.scope.kind !== 'with') return -1;
+      return joined.get(b.scope.device)! - joined.get(a.scope.device)! || a.name.localeCompare(b.name);
     };
-    const members = this.others
-      .map(
-        (m): Conversation =>
-          byKey.get(scopeKey(withDevice(m.id))) ?? {
-            scope: withDevice(m.id),
-            name: m.name,
-            platform: m.platform,
-            is_member: true,
-            last: null,
-          },
-      )
-      .sort(newestFirst);
-    const ids = new Set(this.others.map((m) => m.id));
-    const left = this.conversations
-      .filter((c) => c.scope.kind === 'with' && !ids.has(c.scope.device) && c.last)
-      .map((c) => ({ ...c, is_member: false }))
-      .sort(newestFirst);
     const all = byKey.get('all') ?? { scope: ALL_DEVICES, name: '', platform: null, is_member: true, last: null };
-    return [all, ...members, ...left];
+    const devices = this.others.map(
+      (m): Conversation =>
+        byKey.get(scopeKey(withDevice(m.id))) ?? {
+          scope: withDevice(m.id),
+          name: m.name,
+          platform: m.platform,
+          is_member: true,
+          last: null,
+        },
+    );
+    const left = this.conversations
+      .filter((c) => c.scope.kind === 'with' && !joined.has(c.scope.device) && c.last)
+      .map((c) => ({ ...c, is_member: false }))
+      .sort(byOrder);
+    return [...[all, ...devices].sort(byOrder), ...left];
   }
 
   /** Bytes per second of a running download, 0 when unknown. */

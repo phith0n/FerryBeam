@@ -104,6 +104,9 @@ Circle circleFromCore(FbCircle c) => Circle(
         isSelf: m.isSelf,
         relayUrl: m.relayUrl,
         rtt: m.rttMs == null ? null : Duration(milliseconds: m.rttMs!),
+        joinedAt: m.joinedMs == null
+            ? null
+            : DateTime.fromMillisecondsSinceEpoch(m.joinedMs!.toInt()),
       ),
   ],
 );

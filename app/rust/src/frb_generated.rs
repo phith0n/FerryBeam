@@ -3136,6 +3136,7 @@ impl SseDecode for crate::api::node::FbMember {
         let mut var_state = <String>::sse_decode(deserializer);
         let mut var_inSync = <bool>::sse_decode(deserializer);
         let mut var_rttMs = <Option<u32>>::sse_decode(deserializer);
+        let mut var_joinedMs = <Option<i64>>::sse_decode(deserializer);
         return crate::api::node::FbMember {
             id: var_id,
             name: var_name,
@@ -3145,6 +3146,7 @@ impl SseDecode for crate::api::node::FbMember {
             state: var_state,
             in_sync: var_inSync,
             rtt_ms: var_rttMs,
+            joined_ms: var_joinedMs,
         };
     }
 }
@@ -4155,6 +4157,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::node::FbMember {
             self.state.into_into_dart().into_dart(),
             self.in_sync.into_into_dart().into_dart(),
             self.rtt_ms.into_into_dart().into_dart(),
+            self.joined_ms.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -4743,6 +4746,7 @@ impl SseEncode for crate::api::node::FbMember {
         <String>::sse_encode(self.state, serializer);
         <bool>::sse_encode(self.in_sync, serializer);
         <Option<u32>>::sse_encode(self.rtt_ms, serializer);
+        <Option<i64>>::sse_encode(self.joined_ms, serializer);
     }
 }
 

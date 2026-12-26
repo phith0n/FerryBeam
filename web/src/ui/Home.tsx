@@ -6,7 +6,7 @@
 import type { JSX } from 'preact';
 import { useContext, useEffect, useState } from 'preact/hooks';
 import type { Conversation, TimelineItem } from '../backend/backend';
-import { ALL_DEVICES, EVERYTHING, sameScope, scopeKey } from '../backend/model';
+import { EVERYTHING, sameScope, scopeKey } from '../backend/model';
 import { displayName, fileKind, formatListTime, imageType, withoutBidiControls } from '../format';
 import { t } from '../i18n';
 import { ConversationView } from './Conversation';
@@ -20,9 +20,9 @@ export function Home(): JSX.Element {
   const wide = useWide();
   const open = store.openScope;
 
-  // Something is always open beside the list on a wide window: "All devices" at first.
+  // Something is always open beside the list on a wide window: its first row.
   useEffect(() => {
-    if (store.listMode && wide && !open) void store.openConversation(ALL_DEVICES);
+    if (store.listMode && wide && !open) void store.openConversation(store.conversationRows()[0].scope);
   }, [store.listMode, wide, open]);
 
   // The browser's back button closes a conversation opened over the list (phones).

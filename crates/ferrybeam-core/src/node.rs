@@ -929,6 +929,7 @@ impl Node {
                     state: slot.map(|s| s.state).unwrap_or(ConnState::Offline),
                     in_sync: slot.is_some_and(|s| s.in_sync(roster_gen)),
                     rtt_ms,
+                    joined_ms: m.joined_ms,
                 }
             })
             .collect();
