@@ -210,8 +210,11 @@ class _ConversationRow extends StatelessWidget {
           all ? 'conversation-all' : 'conversation-${scope.deviceId}',
         ),
         onTap: () => app.openConversation(scope),
-        // A device that has left cannot be pinned.
-        onLongPress: left ? null : () => _menu(context, globalRectOf(context)),
+        // A device that has left cannot be pinned. On a computer the menu
+        // is the right-click's alone.
+        onLongPress: left || AppScope.platformOf(context).isDesktop
+            ? null
+            : () => _menu(context, globalRectOf(context)),
         onSecondaryTapUp: left
             ? null
             : (details) => _menu(context, details.globalPosition & Size.zero),
